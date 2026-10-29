@@ -113,7 +113,7 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
   rows.extend(self.panda_wake.rows(parked))
   cp = self.vehicle_params()
   if cp is not None and str(getattr(cp, "brand", "")) == "mazda":
-    mazda_allowed = configurable and parked and self.authority("vehicle") and self.authority("parked_preferences")
+    mazda_allowed = configurable and parked and self.authority("parked_preferences")
     for key, label, reason in (
       ("TorqueInterceptorEnabled", "Torque Interceptor",
        "Enable the More Torque torque interceptor for steering control (GEN1 hardware; GEN2/GEN3 use the TI without this toggle)."),
