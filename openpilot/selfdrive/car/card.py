@@ -1904,6 +1904,11 @@ class Car:
             limited.longActive = False
             limited.cruiseControl.cancel = CS.cruiseState.enabled
           CC = limited.as_reader()
+      if self.CP.brand == "mazda":
+        # BlendedACC needs the live CEM state; CarControl has no such field on
+        # this base, so inject it as a controller attribute (same pattern as
+        # learning_projection_observer).
+        self.CI.CC.experimental_mode = bool(self.sm['selfdriveState'].experimentalMode)
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       stock_slc = getattr(self, 'stock_slc', None)
       if stock_slc is not None:
