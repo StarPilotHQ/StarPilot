@@ -19,7 +19,7 @@ from openpilot.starpilot.car.volvo.aol import (native_observation as volvo_nativ
 
 from openpilot.starpilot.car.volkswagen.aol import qualified as qualified_volkswagen_aol
 from opendbc.car.rivian.stock_aol import qualified as qualified_rivian_aol
-from opendbc.car.mazda.stock_aol import qualified as qualified_mazda_aol
+from opendbc.car.mazda.stock_aol import admitted as qualified_mazda_aol  # GEN1 stock or marked GEN2 TI2
 from opendbc.car.hyundai.canfd_angle_aol import qualified as qualified_angle_aol
 from openpilot.starpilot.car.nissan.aol import qualified as qualified_nissan_aol
 from openpilot.starpilot.car.volvo.aol import qualified as qualified_volvo_aol

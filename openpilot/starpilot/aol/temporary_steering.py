@@ -84,7 +84,7 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
   honda_brake_release = bool(honda_eps and not cs.brakePressed and
     0 < event_ns == self.temporary_eps_event_ns == getattr(self, 'honda_eps_brake_event_ns', 0) and
     0 < getattr(self, 'honda_eps_source_ns', 0) <= now_ns <= self.honda_eps_source_ns + SAFETY_MAX_AGE_NS)
-  from opendbc.car.mazda.stock_aol import qualified as mazda_qualified
+  from opendbc.car.mazda.stock_aol import admitted as mazda_qualified  # GEN1 stock or marked GEN2 TI2
   mazda_eps = bool(mazda_qualified(cp, marked_only=True) and self.lateral_only_baseline and
     cs.cruiseState.available and cs.gearShifter == structs.CarState.GearShifter.drive and
     not cs.regenBraking and not cs.doorOpen and not cs.accFaulted and not cs.vehicleSensorsInvalid and
