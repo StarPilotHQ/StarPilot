@@ -16,7 +16,7 @@ AGGRESSIVE_COOLING_DESCRIPTION = ("Runs the fan sooner and harder to keep the co
 BOOL_DEFAULTS = {
   "VolkswagenMuteClusterTakeover": False,
   "GMPedalLongitudinal": False,
-  "TorqueInterceptorEnabled": True, "RadarInterceptorEnabled": False, "NoMRCC": False,
+  "TorqueInterceptorEnabled": False, "RadarInterceptorEnabled": False, "NoMRCC": False,
   "NoFSC": False, "BlendedACC": True, "ManualTransmission": False, "ForceStops": True, "AlwaysAllowUploads": False, "TurnAssist": True,
   "DriveModeProfiles": False, "DriveModeAcceleration": True, "DriveModeDeceleration": True,
   "SubaruAvhStartup": False,
