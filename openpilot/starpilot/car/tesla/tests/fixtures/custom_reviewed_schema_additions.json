@@ -138,6 +138,24 @@
           "ordinal": {
             "explicit": 42
           }
+        },
+        {
+          "slot": {
+            "offset": 10,
+            "type": {
+              "uint8": null
+            },
+            "defaultValue": {
+              "uint8": 0
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "preapRadarStatus",
+          "codeOrder": 43,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 43
+          }
         }
       ]
     },

@@ -632,7 +632,9 @@ class SelfdriveD:
       else:
         radar_hold = False
       if errors.canError or radar_hold and (errors.radarFault or errors.wrongConfig):
-        self.events.add(EventName.radarFault)
+        # Tesla pre-AP: invalid radar data disengages at once, as in both of its references.
+        preap_radar = self.CP.brand == 'tesla' and self.CP.carFingerprint == 'TESLA_MODEL_S_PREAP'
+        self.events.add(EventName.canError if preap_radar and errors.canError else EventName.radarFault)
       elif errors.radarUnavailableTemporary or radar_hold:
         self.events.add(EventName.radarTempUnavailable)
       elif errors.radarFault or errors.wrongConfig:

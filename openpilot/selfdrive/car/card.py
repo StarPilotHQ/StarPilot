@@ -1227,6 +1227,8 @@ class Car:
       companion.starpilotCarState.sourceCarStateMonoTime = int(cs_send.logMonoTime)
       companion.starpilotCarState.pedalLongActive = bool(internal.enableLongControl)
       companion.starpilotCarState.pedalMaxRegen = internal.pccEvent == 'pedalMaxRegen'
+      radar = getattr(getattr(self, 'RI', None), 'preap', None)
+      companion.starpilotCarState.preapRadarStatus = int(radar.status()) if radar is not None else 0
     if getattr(self, 'prius_radar_stop', None) is not None:
       stamp = int(cs_send.logMonoTime)
       if companion is None:
