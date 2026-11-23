@@ -618,7 +618,11 @@ class SelfdriveD:
           self.events.add(EventName.cameraFrameRate)
     if not REPLAY and self.rk.lagging:
       self.events.add(EventName.selfdrivedLagging)
-    if self.CP.openpilotLongitudinalControl:
+    # Tesla pre-AP with the radar retrofit: radar errors count with or without pedal longitudinal (NAP), and
+    # invalid radar data disengages at once, as in both of its references.
+    preap_radar = (getattr(self.CP, 'carFingerprint', None) == 'TESLA_MODEL_S_PREAP' and getattr(self.CP, 'brand', None) == 'tesla' and
+                   not getattr(self.CP, 'radarUnavailable', True))
+    if self.CP.openpilotLongitudinalControl or preap_radar:
       errors = self.sm['radarState'].radarErrors
       if getattr(self, 'prius_radar_stop_supported', False):
         source_ns = self.aol_car_state_log_ns
@@ -632,8 +636,6 @@ class SelfdriveD:
       else:
         radar_hold = False
       if errors.canError or radar_hold and (errors.radarFault or errors.wrongConfig):
-        # Tesla pre-AP: invalid radar data disengages at once, as in both of its references.
-        preap_radar = self.CP.brand == 'tesla' and self.CP.carFingerprint == 'TESLA_MODEL_S_PREAP'
         self.events.add(EventName.canError if preap_radar and errors.canError else EventName.radarFault)
       elif errors.radarUnavailableTemporary or radar_hold:
         self.events.add(EventName.radarTempUnavailable)
