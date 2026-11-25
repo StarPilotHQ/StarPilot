@@ -1107,7 +1107,8 @@ class Car(VehicleKeepalive):
         intent.settings.enabled and intent.main_action != 9),
       temporary_ui_process_failure=fault_context is not None and fault_context.temporary_ui_failure(event_ns, now_ns),
       temporary_selfdrive_lagging=True,
-      temporary_source_pause=(feedback.qualified or feedback.awaiting))
+      temporary_source_pause=(feedback.qualified or feedback.awaiting),
+      now_ns=now_ns, feedback=feedback)
 
   def aol_honda_native_observation(self, native, *, latched, panda_ready, restricted, now_ns, pending_since_ns):
     acknowledged = getattr(self, '_honda_aol_acknowledgment', None)
