@@ -805,7 +805,8 @@ class SelfdriveD:
         self.events.add(EventName.paramsdTemporaryError)
 
     # conservative HW alert. if the data or frequency are off, locationd will throw an error
-    if any((self.sm.frame - self.sm.recv_frame[s])*DT_CTRL > 10. for s in self.sensor_packets):
+    self.sensor_packets_stale = any((self.sm.frame - self.sm.recv_frame[s])*DT_CTRL > 10. for s in self.sensor_packets)
+    if self.sensor_packets_stale:
       self.events.add(EventName.sensorDataInvalid)
 
     if not REPLAY:
@@ -1490,6 +1491,10 @@ class SelfdriveD:
       from openpilot.selfdrive.selfdrived.events import parked_cruise_shutdown
       if parked_cruise_shutdown(CS, self.sm, time.monotonic(), enabled=self.enabled, active=self.active):
         alerts = [alert for alert in alerts if alert.alert_type != shutdown_popup]
+    if getattr(self, 'preap_bus1_tripped', False) and not getattr(self, 'sensor_packets_stale', False):
+      # Tesla pre-AP: the radar-bus bound is the only source of sensorDataInvalid; show its own text (display only).
+      from openpilot.starpilot.car.tesla.radar_bus_rate import relabel
+      alerts = relabel(alerts)
     self.AM.add_many(self.sm.frame, alerts)
     self.AM.process_alerts(self.sm.frame, clear_event_types)
     if self.CP.brand == 'gm' and self.AM.current_alert.alert_type.startswith('wrongGear/') and CS.canValid and not CS.canTimeout:
