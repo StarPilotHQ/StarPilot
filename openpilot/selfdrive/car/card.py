@@ -1229,6 +1229,9 @@ class Car:
       companion.starpilotCarState.pedalMaxRegen = internal.pccEvent == 'pedalMaxRegen'
       radar = getattr(getattr(self, 'RI', None), 'preap', None)
       companion.starpilotCarState.preapRadarStatus = int(radar.status()) if radar is not None else 0
+    elif self.CP.brand == 'tesla':
+      from openpilot.starpilot.car.tesla.pedal_events import stock_radar_companion
+      companion = stock_radar_companion(self.CP, getattr(self, 'RI', None), cs_send)
     if getattr(self, 'prius_radar_stop', None) is not None:
       stamp = int(cs_send.logMonoTime)
       if companion is None:
