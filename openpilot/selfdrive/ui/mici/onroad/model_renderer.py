@@ -1,6 +1,6 @@
 import numpy as np
 from openpilot.starpilot.ui.raylib import rl
-from openpilot.cereal import messaging
+from openpilot.cereal import log, messaging
 from opendbc.car.structs import car
 from openpilot.common.params import Params
 from openpilot.starpilot.ui.path_markers import PathMarkers, valid_lead_numbers
@@ -82,6 +82,7 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
       colors=[],
       stops=[],
     )
+    self._disengaged_path_alpha = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._rainbow_path = RainbowPath()
     self.road_style = {}
 
@@ -142,13 +143,42 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
       self._update_model(lead_one, path_x_array, update_lane_geometry=model_updated or self._transform_dirty)
       self._transform_dirty = False
 
+    active = self._visual_status() != UIStatus.DISENGAGED
+    available = active or self._can_show_disengaged_path(sm)
     self._update_markers(sm)
 
-    # Draw elements (hide when disengaged)
-    if self._visual_status() != UIStatus.DISENGAGED:
+    if active:
+      self._disengaged_path_alpha.x = 0.0
       self._draw_lane_lines()
       self._draw_path(sm)
+    else:
+      self._draw_disengaged_path(available)
     self._draw_markers()
+
+  @staticmethod
+  def _can_show_disengaged_path(sm) -> bool:
+    cp = ui_state.CP
+    if not ui_state.started or cp is None or cp.passive or not sm.all_checks(['carState', 'modelV2', 'extrinsicsCalibration']):
+      return False
+    cs = sm['carState']
+    return (sm['extrinsicsCalibration'].calStatus == log.ExtrinsicsCalibration.Status.calibrated and
+            cs.canValid and not cs.canTimeout and
+            cs.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low) and
+            not (cs.parkingBrake or cs.accFaulted or cs.steerFaultPermanent or cs.espDisabled or cs.invalidLkasSetting))
+
+  def _draw_disengaged_path(self, available: bool) -> None:
+    if not available:
+      self._disengaged_path_alpha.x = 0.0
+      return
+    alpha = round(128 * self._disengaged_path_alpha.update(True))
+    path = self._path.projected_points
+    if alpha <= 1 or len(path) < 4 or len(path) % 2 or not np.isfinite(path).all():
+      return
+    left, right = np.split(path, 2)
+    inner_left = .75 * left + .25 * right[::-1]
+    inner_right = .75 * right + .25 * left[::-1]
+    points = np.vstack((inner_left, inner_right)) + np.array(self._draw_offset(), dtype=np.float32)
+    draw_polygon(self._rect, points, rl.Color(0, 0, 0, alpha))
 
   def _update_model(self, lead, path_x_array, *, update_lane_geometry: bool = True):
     """Update model visualization data based on model message"""
