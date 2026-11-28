@@ -169,7 +169,8 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     self.assertTrue(manual.experimental_enabled)
     self.assertIsNone(manual.visual_preview)
     self.assertIsNone(manual.conditional_effective)
-    for scene, reason in (("cem_stop_light", "STOP LIGHT"), ("cem_lead", "LEAD"), ("cem_curve", "CURVE")):
+    for scene, reason, caption in (("cem_stop_light", "STOP LIGHT", "Stopping"),
+                                   ("cem_lead", "LEAD", "Lead vehicle"), ("cem_curve", "CURVE", "Curve")):
       with self.subTest(scene=scene):
         sample = sample_state(scene, document)
         self.assertTrue(sample.experimental_enabled)
@@ -181,8 +182,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
         observed = status(sample)
         assert observed is not None
         family, detail, _ = observed
-        self.assertEqual(family, "CEM")
-        self.assertFalse(detail.startswith("PREVIEW"))
+        self.assertEqual((family, detail), ("E2E", caption))
     self.assertEqual(sample_state("cem_lead", document).speed_mps, 0.0)
     with self.assertRaises(ValueError):
       sample_state("live", document)
