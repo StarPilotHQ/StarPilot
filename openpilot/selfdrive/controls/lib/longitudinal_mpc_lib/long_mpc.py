@@ -234,8 +234,8 @@ class ModelLeadHistory:
       lead = model.leadsV3[index]
       if any(len(getattr(lead, field)) != len(LEAD_T_IDXS_MODEL) for field in ('x', 'y', 'v', 't')):
         return
-      leads.append(LeadHorizon(float(lead.prob), *(tuple(float(v) for v in getattr(lead, field)) for field in ('x', 'y', 'v', 't')),
-                               tuple(float(v) for v in lead.a)))
+      leads.append(LeadHorizon(prob=float(lead.prob), x=tuple(map(float, lead.x)), y=tuple(map(float, lead.y)),
+                               v=tuple(map(float, lead.v)), t=tuple(map(float, lead.t)), a=tuple(map(float, lead.a))))
     self.frames[stamp] = ModelHorizon(stamp, receipt, int(model.timestampEof),
       HorizonVelocity((float(model.velocity.x[0]),)), tuple(leads))
     while len(self.frames) > 4:

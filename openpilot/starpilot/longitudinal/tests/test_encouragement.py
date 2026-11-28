@@ -29,6 +29,7 @@ def frame(tick):
   now = NOW + tick * 50_000_000
   sm.logMonoTime = dict.fromkeys(sm, now - 5_000_000)
   sm['selfdriveState'].experimentalMode = True
+  sm['selfdriveState'].personality = "relaxed"
   sm['modelV2'].action.desiredAcceleration = 0.
   sm['modelV2'].action.shouldStop = False
   sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False

@@ -117,7 +117,7 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
     speed_error /= np.interp(speed_error, [.5, 1.5], [CRUISE_ACCEL_RESPONSE_TIME, 1.0])
   elif ease_slc_braking and speed_error < 0.:
     speed_error /= CRUISE_ACCEL_RESPONSE_TIME  # correct an SLC overshoot as gradually as an approach
-  if e2e and not (faster_takeoffs or speed_step or ease_slc_braking or gentle_settle or downhill_error is not None):
+  if e2e and speed_error > 0. and not (faster_takeoffs or speed_step or ease_slc_braking or gentle_settle or downhill_error is not None):
     speed_error = smooth_value(speed_error, a_cruise_prev, tau=1.0, dt=dt)
   target_accel = np.clip(speed_error, cruise_min, max_accel)
   j_cruise = np.interp(v_ego, A_CRUISE_MAX_BP, J_CRUISE_VALS)
