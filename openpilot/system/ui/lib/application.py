@@ -350,6 +350,7 @@ class GuiApplication:
       rl.set_config_flags(flags)
 
       rl.init_window(self._scaled_width, self._scaled_height, title)
+      rl.set_trace_log_level(rl.TraceLogLevel.LOG_WARNING)
       if PC and not rl.is_window_ready():
         raise RuntimeError("Desktop UI window could not open; check the active monitor/display session")
 
