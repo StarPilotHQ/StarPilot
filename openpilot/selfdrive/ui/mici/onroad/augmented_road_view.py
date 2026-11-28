@@ -245,10 +245,12 @@ class AugmentedRoadView(CameraView):
     self._alert_renderer = AlertRenderer()
     self._driver_state_renderer = DriverStateRenderer()
     self._confidence_ball = ConfidenceBall()
-    self._offroad_label = UnifiedLabel("start the car to\nuse openpilot", 54, FontWeight.DISPLAY,
-                                       text_color=rl.Color(255, 255, 255, int(255 * 0.9)),
-                                       alignment=TextAlignment.CENTER,
-                                       alignment_vertical=TextAlignmentVertical.MIDDLE)
+    self._offroad_label = UnifiedLabel("start the car", 46, FontWeight.DISPLAY,
+                                       alignment=TextAlignment.LEFT,
+                                       alignment_vertical=TextAlignmentVertical.TOP)
+    self._offroad_sublabel = UnifiedLabel("to use StarPilot", 40, FontWeight.ROMAN,
+                                          text_color=rl.Color(255, 255, 255, 166),
+                                          alignment=TextAlignment.LEFT)
 
     self._fade_texture = gui_app.texture("icons_mici/onroad/onroad_fade.png")
 
@@ -302,13 +304,14 @@ class AugmentedRoadView(CameraView):
   def _update_state(self):
     super()._update_state()
 
-    # update offroad label
     if ui_state.panda_type == log.PandaState.PandaType.unknown:
-      self._offroad_label.set_text("system booting")
+      title, detail = "StarPilot starting", "system booting"
     elif ui_state.ignition and not ui_state.started:
-      self._offroad_label.set_text("openpilot can't start\ncheck alerts")
+      title, detail = "StarPilot can't start", "check alerts"
     else:
-      self._offroad_label.set_text("start the car to\nuse openpilot")
+      title, detail = "start the car", "to use StarPilot"
+    self._offroad_label.set_text(title)
+    self._offroad_sublabel.set_text(detail)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     # Don't trigger click callback if bookmark was triggered
@@ -322,7 +325,10 @@ class AugmentedRoadView(CameraView):
     # Draw text if not onroad
     if not ui_state.started:
       rl.draw_rectangle_rec(self.rect, rl.BLACK)
-      self._offroad_label.render(self._rect)
+      text = rl.Rectangle(self._rect.x + 8, self._rect.y + 8, self._rect.width - 16, self._rect.height - 16)
+      height = self._offroad_label.get_content_height(int(text.width))
+      self._offroad_label.render(rl.Rectangle(text.x, text.y, text.width, height))
+      self._offroad_sublabel.render(rl.Rectangle(text.x, text.y + height + 8, text.width, text.height - height - 8))
       return
 
     self._switch_stream_if_needed(ui_state.sm)
