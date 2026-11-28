@@ -36,6 +36,7 @@ def inputs(radar=True):
     lead.t = m.LEAD_T_IDXS_MODEL.tolist()
     lead.x = [float(36. + 8. * i + m.RADAR_TO_CAMERA + 20. * t + .15 * t * t) for t in m.LEAD_T_IDXS_MODEL]
     lead.y = [0.] * len(m.LEAD_T_IDXS_MODEL)
+    lead.a = [0.3] * len(m.LEAD_T_IDXS_MODEL)
     lead.v = [float(20. + .3 * t) for t in m.LEAD_T_IDXS_MODEL]
     sm['radarState'].leadOne.radar = radar
     sm['radarState'].leadTwo.radar = radar
@@ -159,7 +160,7 @@ class TestModelLeadTrajectory(unittest.TestCase):
     def model(**changes):
       return NS(**{**good.to_dict(), **changes})
     variants = [model(prob=.5), model(x=[1.]), model(x=[float('nan')]*len(good.x)),
-                model(v=[float('inf')]*len(good.v)), None]
+                model(v=[float('inf')]*len(good.v)), model(a=[]), model(a=[float('nan')]*len(good.a)), None]
     for model_variant in variants:
       np.testing.assert_array_equal(mpc.process_lead(lead, model_variant, model_v_ego=20.), mpc.process_lead(lead))
     lead.aLeadK = -.51
