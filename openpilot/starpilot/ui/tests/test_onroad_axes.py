@@ -340,9 +340,12 @@ class TestOnroadAxes(unittest.TestCase):
   def test_end_to_end_border_changes_when_slowing(self):
     # These manual ExperimentalMode projections use the explicitly selected stock family.
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
-    combined = replace(self.state(True, True), experimental_enabled=True)
+    self.ui.sm['selfdriveState'].experimentalMode = True
+    combined = self.state(True, True)
     self.assertEqual(rgba(axis_status_color(combined)), (22, 127, 64, 255))
-    slowing = replace(combined, e2e_slowdown="Lead vehicle")
+    self.ui.sm.put('longitudinalPlan', NS(aTarget=-0.5, hasLead=True, shouldStop=False, longitudinalPlanSource='lead0'))
+    slowing = self.state(True, True)
+    self.assertEqual(slowing.e2e_slowdown, 'Lead vehicle')
     self.assertEqual(rgba(axis_status_color(slowing)), (218, 111, 37, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, longitudinal_active=False))), (10, 186, 181, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, lateral_active=False))), (255, 105, 180, 255))

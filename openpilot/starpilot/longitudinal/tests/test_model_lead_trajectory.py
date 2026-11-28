@@ -270,6 +270,7 @@ class TestModelLeadTrajectory(unittest.TestCase):
         sm['modelV2'].timestampEof = later + BOOT_OFFSET - 20_000_000
         for lead in sm['modelV2'].leadsV3:
           lead.x = [float(value + 100.) for value in lead.x]
+          lead.a = [-5.] * len(lead.a)
         selected = []
         real_process = planner.mpc.process_lead
         def record(lead, model_lead=None, *, model_v_ego=None, selected=selected, real_process=real_process):

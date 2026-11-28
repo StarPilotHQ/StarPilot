@@ -559,10 +559,11 @@ class LongitudinalPlanner:
     personality = sm['selfdriveState'].personality
     relaxed = personality == log.LongitudinalPersonality.relaxed
     boost_blocked = (
-      not e2e_active or reset_state or self.fcw or not self.allow_throttle or self.force_stop_plan.forcing or
+      not e2e_active or not profile_eligible or reset_state or self.fcw or not self.allow_throttle or self.force_stop_plan.forcing or
       output_should_stop_mpc or output_should_stop_e2e or cruise_should_stop or self.mpc.solution_status != 0 or
       curve.effective_mps is not None or traffic_mode is not False or sm['controlsState'].forceDecel or
-      not all(getattr(sm, health).get(service, False)
+      not cs.canValid or cs.canTimeout or cs.gasPressed or cs.brakePressed or
+      not all(getattr(sm, health, {}).get(service, False)
               for health in ('alive', 'valid', 'freq_ok') for service in ('modelV2', 'carState', 'radarState'))
     )
     encouraged_model = self.encouragement.update(
