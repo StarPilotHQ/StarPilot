@@ -751,7 +751,6 @@ testing = [
     { name = "codespell" },
     { name = "coverage" },
     { name = "ruff" },
-    { name = "ty" },
 ]
 tools = [
     { name = "comma-deps-bootstrap-icons" },
@@ -774,6 +773,9 @@ vendored = [
 [package.dev-dependencies]
 standalone = [
     { name = "openpilot", extra = ["vendored"] },
+]
+typecheck = [
+    { name = "ty" },
 ]
 
 [package.metadata]
@@ -822,7 +824,6 @@ requires-dist = [
     { name = "tqdm" },
     { name = "tree-sitter", marker = "extra == 'safety'", specifier = "==0.26.0" },
     { name = "tree-sitter-c", marker = "extra == 'safety'", specifier = "==0.24.2" },
-    { name = "ty", marker = "extra == 'testing'" },
     { name = "websocket-client" },
     { name = "zstandard" },
 ]
@@ -830,6 +831,7 @@ provides-extras = ["dev", "safety", "testing", "tools", "vendored"]
 
 [package.metadata.requires-dev]
 standalone = [{ name = "openpilot", extras = ["vendored"] }]
+typecheck = [{ name = "ty", specifier = "==0.0.112" }]
 
 [[package]]
 name = "packaging"
@@ -1230,7 +1232,7 @@ requires-dist = [
     { name = "boto3", marker = "extra == 'testing'" },
     { name = "bottle", marker = "extra == 'testing'" },
     { name = "capstone", marker = "extra == 'testing-unit'" },
-    { name = "gguf", marker = "extra == 'testing-unit'", specifier = ">=0.18" },
+    { name = "gguf", marker = "extra == 'testing-unit'", specifier = ">=0.19" },
     { name = "hypothesis", marker = "extra == 'testing-minimal'", specifier = ">=6.148.9" },
     { name = "influxdb3-python", marker = "extra == 'testing'" },
     { name = "librosa", marker = "extra == 'testing'" },

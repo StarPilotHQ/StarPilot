@@ -53,7 +53,7 @@ function run_tests() {
   run "check_nomerge_comments" "$DIR/check_nomerge_comments.sh" "${ALL_FILES[@]}"
 
   if [[ -z "$FAST" ]]; then
-    run "ty" ty check openpilot
+    run "ty" uv run --isolated --frozen --only-group typecheck ty check --python "$(command -v python3)" openpilot
     run "codespell" codespell "${ALL_FILES[@]}"
   fi
 

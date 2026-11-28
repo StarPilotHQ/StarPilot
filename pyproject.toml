@@ -69,7 +69,6 @@ safety = [
 ]
 testing = [
   "coverage",   # line coverage
-  "ty",         # type checking
   "ruff",       # linting
   "codespell",  # spellcheck
 ]
@@ -104,6 +103,7 @@ Homepage = "https://github.com/commaai/openpilot"
 standalone = [
   "openpilot[vendored]",
 ]
+typecheck = ["ty==0.0.112"]
 
 [build-system]
 requires = ["hatchling"]
