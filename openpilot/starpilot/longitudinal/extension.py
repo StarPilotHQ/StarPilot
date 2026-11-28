@@ -99,7 +99,7 @@ class LongitudinalExtension:
     if self.stopping_policy is not None:
       state = self.stopping_policy.transition(state, previous_state, active, CS, a_target, should_stop,
                                               has_lead=context.has_lead)
-    if (self.toyota_pcm_resume and active and
+    if (self.toyota_pcm_resume and self.toyota_output is not None and active and
         CS.standstill and CS.cruiseState.standstill):
       # The PCM clears its hold after the controller sends a positive request.
       can_resume = (context.toyota_resume_fresh and CS.canValid and not CS.canTimeout and not CS.accFaulted and
@@ -107,7 +107,7 @@ class LongitudinalExtension:
                     not should_stop and not context.force_stop_braking and math.isfinite(a_target) and a_target >= 0.1 and
                     self.toyota_output.moving_lead_for_resume(context.leads))
       return LongCtrlState.pid if can_resume else LongCtrlState.stopping
-    if (self.toyota_stopped_lead and active and previous_state == LongCtrlState.stopping and
+    if (self.toyota_stopped_lead and self.toyota_output is not None and active and previous_state == LongCtrlState.stopping and
         state != LongCtrlState.off and not should_stop and not CS.brakePressed and
         self.toyota_output.hold_stopped_lead(CS.vEgo, context.leads)):
       state = LongCtrlState.stopping
@@ -130,6 +130,8 @@ class LongitudinalExtension:
       return self.ioniq6_start.starting_output(a_target, accel_limits)
     if hasattr(self.vehicle_stop, "starting_output"):
       return self.vehicle_stop.starting_output(a_target, accel_limits, context)
+    if self.gm_start is None:
+      raise RuntimeError("Starting controller unavailable")
     self.vehicle_policy.reset()
     return self.gm_start.output(a_target, context.gm_start_evidence)
 

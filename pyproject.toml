@@ -180,8 +180,8 @@ exclude = ["openpilot/starpilot/galaxy_bluetooth/vendor"]  # unmodified third-pa
 extra-paths = ["opendbc_repo", "msgq_repo", "rednose_repo", "tinygrad_repo", "teleoprtc_repo", "jetlink_repo"]
 
 [tool.ty.rules]
-unresolved-import = "ignore"  # Cython-compiled modules (.pyx)
-unresolved-attribute = "ignore"  # many from capnp and Cython modules
+import-not-found = "ignore"  # Cython-compiled modules (.pyx)
+missing-attribute = "ignore"  # many from capnp and Cython modules
 
 [[tool.ty.overrides]]
 # dbus-next declares D-Bus signatures as string annotations ('s', 'ay', 'a{sv}').

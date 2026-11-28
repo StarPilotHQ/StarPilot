@@ -2,7 +2,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from openpilot.selfdrive.selfdrived.events import EVENTS, ET, EventName
+from openpilot.selfdrive.selfdrived.events import Alert, EVENTS, ET, EventName
 from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert
 
@@ -25,6 +25,7 @@ def test_lateral_only_uses_original_warning_text(state, direction, blocked, even
   data['car'].leftBlindspot = blocked
   alert = lateral_lane_alert(OnroadAlert(), **data)
   native = EVENTS[getattr(EventName, event)][ET.WARNING]
+  assert isinstance(native, Alert)
   assert (alert.text1, alert.text2, alert.alert_type) == (native.alert_text_1, native.alert_text_2, event + '/warning')
 
 

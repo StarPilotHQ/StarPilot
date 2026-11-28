@@ -57,6 +57,7 @@ def test_pending_trial_is_distinct_from_replay_and_small_slewed():
   assert owner.prepare(o, now_ns=o.observed_ns, permission=True, binding=o.binding)
   assert 0 < owner.applied_full['ff_gain_left'] <= 0.00005
   assert owner.confirmed_full == o.baseline
+  assert owner.application is not None
   assert owner.application.confirmed_target_sha256 == ''
   assert owner.trace is None
 

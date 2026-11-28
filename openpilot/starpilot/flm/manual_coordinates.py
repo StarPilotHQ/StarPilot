@@ -182,7 +182,7 @@ def load(cp, controller, params=None):
   try:
     profile = parse_document(raw).get(str(cp.carFingerprint))
     manual = None if profile is None else profile.manual_coordinates
-    if manual is None or not any(v for _, v in manual.values):
+    if profile is None or manual is None or not any(v for _, v in manual.values):
       return None, 'not_configured'
     tune = cp.lateralTuning.torque
     if (profile.basis != (float(tune.latAccelFactor), float(tune.latAccelOffset), float(tune.friction))

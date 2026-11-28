@@ -3,6 +3,7 @@ from datetime import datetime
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.raylib import rl
 import pytest
 
@@ -73,7 +74,7 @@ def test_bad_distance_and_empty_instruction_do_not_render():
   nav.instruction.text = ' '
   assert navigation_display(nav, now_ns=NOW, drive_id=DRIVE) is None
   nav.status = 'arrived'
-  assert navigation_display(nav, now_ns=NOW, drive_id=DRIVE).text == 'You have arrived'
+  assert require_value(navigation_display(nav, now_ns=NOW, drive_id=DRIVE)).text == 'You have arrived'
 
 
 def test_reaching_the_arrive_maneuver_reads_arrived_before_the_car_stops():
@@ -291,7 +292,7 @@ def test_then_maneuver_comes_from_the_next_instruction_and_card_shows_it_when_cl
   nav = navigation_display(result, now_ns=NOW, drive_id=DRIVE)
   assert nav is not None
   assert (nav.then_type, nav.then_modifier, nav.then_distance_m) == ('turn', 'right', 300.)
-  assert navigation_display(message(), now_ns=NOW, drive_id=DRIVE).then_type == ''
+  assert require_value(navigation_display(message(), now_ns=NOW, drive_id=DRIVE)).then_type == ''
   fonts = Mock(profile=Profile.LARGE)
   fonts.measure.side_effect = lambda text, role, size: NS(width=len(text) * size * .48)
   card = NavigationCard(fonts, clock=lambda: datetime(2026, 10, 7, 15, 42))
@@ -332,9 +333,9 @@ def test_lanes_are_read_from_the_instruction():
   result = message()
   result.instruction = {**result.instruction.to_dict(), 'lanes': [
     {'active': False, 'directions': ['straight']}, {'active': True, 'directions': ['straight', 'right'], 'activeDirection': 'right'}]}
-  assert navigation_display(result, now_ns=NOW, drive_id=DRIVE).lanes == (
+  assert require_value(navigation_display(result, now_ns=NOW, drive_id=DRIVE)).lanes == (
     (False, ('straight',), ''), (True, ('straight', 'right'), 'right'))
-  assert navigation_display(message(), now_ns=NOW, drive_id=DRIVE).lanes == ()
+  assert require_value(navigation_display(message(), now_ns=NOW, drive_id=DRIVE)).lanes == ()
 
 
 def test_lane_strip_shows_near_the_turn_and_replaces_the_then_chip():

@@ -3,7 +3,7 @@ from openpilot.starpilot.car.ford.longitudinal_preferences import release_long_a
 from openpilot.cereal import log
 from openpilot.common.params import Params, UnknownKeyName
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.list_view import ListItem, multiple_button_item, toggle_item
+from openpilot.system.ui.widgets.list_view import ListItem, ToggleAction, multiple_button_item, toggle_item
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -213,7 +213,7 @@ class TogglesLayout(Widget):
     # TODO: make a param control list item so we don't need to manage internal state as much here
     # refresh toggles from params to mirror external changes
     for param in self._toggle_defs:
-      self._toggles[param].action_item.set_state(self._params.get_bool(param))
+      self._toggle_action(param).set_state(self._params.get_bool(param))
     self._metric_source = self._slc_offsets._raw("IsMetric")
 
     # these toggles need restart, block while engaged
@@ -227,8 +227,13 @@ class TogglesLayout(Widget):
   def _render(self, rect):
     self._scroller.render(rect)
 
+  def _toggle_action(self, param: str) -> ToggleAction:
+    action = self._toggles[param].action_item
+    assert isinstance(action, ToggleAction)
+    return action
+
   def _update_experimental_mode_icon(self):
-    icon = "experimental.png" if self._toggles["ExperimentalMode"].action_item.get_state() else "experimental_white.png"
+    icon = "experimental.png" if self._toggle_action("ExperimentalMode").get_state() else "experimental_white.png"
     self._toggles["ExperimentalMode"].set_icon(icon)
 
 
@@ -239,12 +244,12 @@ class TogglesLayout(Widget):
       return ok
     if param == "IsMetric":
       ok = self._slc_offsets.change_units(state, self._metric_source)
-      self._toggles[param].action_item.set_state(self._params.get_bool(param))
+      self._toggle_action(param).set_state(self._params.get_bool(param))
       self._metric_source = self._slc_offsets._raw("IsMetric")
       self._update_toggles()
       return ok
     self._params.put_bool(param, state, block=True)
-    self._toggles[param].action_item.set_state(state)
+    self._toggle_action(param).set_state(state)
     if param == "ExperimentalMode":
       self._update_experimental_mode_icon()
     if self._toggle_defs[param][3]:

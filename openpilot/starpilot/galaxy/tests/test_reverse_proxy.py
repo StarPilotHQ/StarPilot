@@ -3,6 +3,7 @@
 import unittest
 from tempfile import TemporaryDirectory
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.galaxy.http_server import ReverseProxy, allowed_authority
 from openpilot.starpilot.galaxy.reverse_proxy import ReverseProxySettings
 
@@ -26,13 +27,13 @@ class ReverseProxyTest(unittest.TestCase):
       with self.assertRaises(PermissionError):
         owner.save(payload, lambda: False)
       saved = owner.save(payload, lambda: True)
-      self.assertEqual(ReverseProxySettings(root).current.origin, payload['origin'])
+      self.assertEqual(require_value(ReverseProxySettings(root).current).origin, payload['origin'])
       with self.assertRaises(ValueError):
         owner.save(payload, lambda: True)
       calls = iter((True, False))
       with self.assertRaises(PermissionError):
         owner.save({**saved, 'enabled': False, 'confirmed': True}, lambda: next(calls))
-      self.assertIsNotNone(owner.current)
+      assert owner.current is not None
       owner.save({**saved, 'enabled': False, 'confirmed': True}, lambda: True)
       self.assertIsNone(ReverseProxySettings(root).current)
 

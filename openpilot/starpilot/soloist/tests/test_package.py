@@ -191,6 +191,7 @@ def test_import_job_reports_failure_and_removes_upload(tmp_path):
   job = package.ImportJob(layout, digest=lambda: ('0' * 32, 1), probe=lambda _exe: VERSION_LINE, now=NOW)
   path = write(tmp_path, archive())
   job.start(path=path, enabled=lambda: True)
+  assert job.thread is not None
   job.thread.join(timeout=5)
   assert job.status()['state'] == 'failed' and job.status()['code'] == 'NOT_OFFICIAL'
   assert not path.exists()

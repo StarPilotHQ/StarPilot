@@ -223,7 +223,7 @@ class DaemonProcess(ManagerProcess):
     self.params = None
 
   @staticmethod
-  def should_run(started, params, CP):
+  def should_run(started: bool, params: Params, CP: car.CarParams, /) -> bool:
     return True
 
   def start(self) -> None:

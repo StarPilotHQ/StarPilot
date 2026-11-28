@@ -3,7 +3,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings.network.esim_ui import EsimUI
 from openpilot.selfdrive.ui.mici.layouts.settings.network.wifi_ui import WifiUIMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle, BigParamControl, BigToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigInputDialog
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ProjectionPrimeState, ui_state, live_params
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.cellular_manager import CellularManager
 from openpilot.system.ui.lib.wifi_manager import WifiManager, Network, MeteredType
@@ -73,7 +73,7 @@ class NetworkLayoutMici(NavScroller):
     self._cellular_manager = CellularManager()
     self._esim_ui = EsimUI(
       self._cellular_manager,
-      lambda: not ui_state.prime_state.is_full_prime(),
+      self._show_cell_settings,
     )
     self._esim_button = EsimNetworkButton(self._cellular_manager)
     self._esim_button.set_click_callback(lambda: gui_app.push_widget(self._esim_ui))
@@ -104,10 +104,15 @@ class NetworkLayoutMici(NavScroller):
       # */
     ])
 
+  @staticmethod
+  def _show_cell_settings() -> bool:
+    state = ui_state.prime_state
+    return not isinstance(state, ProjectionPrimeState) and not state.is_full_prime()
+
   def _update_state(self):
     super()._update_state()
 
-    show_cell_settings = not ui_state.prime_state.is_full_prime()
+    show_cell_settings = self._show_cell_settings()
     self._wifi_manager.set_ipv4_forward(show_cell_settings)
     self._roaming_btn.set_visible(show_cell_settings)
     self._apn_btn.set_visible(show_cell_settings)
@@ -132,9 +137,9 @@ class NetworkLayoutMici(NavScroller):
     def update_apn(apn: str):
       apn = apn.strip()
       if apn == "":
-        ui_state.params.remove("GsmApn")
+        live_params(ui_state.params).remove("GsmApn")
       else:
-        ui_state.params.put("GsmApn", apn)
+        live_params(ui_state.params).put("GsmApn", apn)
 
     current_apn = ui_state.params.get("GsmApn") or ""
     dlg = BigInputDialog("enter APN...", current_apn, minimum_length=0, confirm_callback=update_apn)

@@ -29,7 +29,8 @@ class OfflineMapsOwner:
     heartbeat = status.get("heartbeat")
     running = (isinstance(heartbeat, (int, float)) and type(heartbeat) in (int, float) and math.isfinite(heartbeat)
                and 0 <= self.wall() - heartbeat < STATUS_STALE_SECONDS)
-    progress = status.get("areas") if isinstance(status.get("areas"), dict) else {}
+    progress = status.get("areas")
+    progress = progress if isinstance(progress, dict) else {}
     areas = []
     for area in self.state.areas():
       row = progress.get(area["id"]) if running else None

@@ -439,7 +439,7 @@ class Controls:
         and not any(e.overrideLongitudinal for e in self.sm['onroadEvents'])
       )
 
-      if diagnostic_entry is not None:
+      if diagnostic_entry is not None and diagnostic_observer is not None:
         diagnostic_gate = diagnostic_observer.capture(self.sm, now_ns)
         diagnostic_native = native
         diagnostic_initial_lateral = bool(CC.latActive)
@@ -501,23 +501,24 @@ class Controls:
 
     CC.latActive = bool(CC.latActive and pause_allowed)
 
-    if self.torque_host is not None:
+    torque_host = self.torque_host
+    if torque_host is not None:
       # The optional source must not keep an active torque request through lost car state.
       CC.latActive = bool(CC.latActive and CS.canValid and not CS.canTimeout)
       now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
-      tune = self.torque_host.sample(self.sm, now_ns=now_ns, lat_active=bool(CC.latActive))
+      tune = torque_host.sample(self.sm, now_ns=now_ns, lat_active=bool(CC.latActive))
       from openpilot.starpilot.flm.native_baseline import apply_native_refinement
       from openpilot.starpilot.lateral.torque_tuning import TorqueSource
 
       native_applied = bool(
         self.torque_learning_allowed
         and tune.source == TorqueSource.LEARNED
-        and self.torque_host.settings.user_factor is None
-        and self.torque_host.settings.user_friction is None
-        and apply_native_refinement(self.LaC, self.CP, self.sm, now_ns=now_ns, host=True, apply=lambda: self.torque_host.apply(self.LaC, tune))
+        and torque_host.settings.user_factor is None
+        and torque_host.settings.user_friction is None
+        and apply_native_refinement(self.LaC, self.CP, self.sm, now_ns=now_ns, host=True, apply=lambda: torque_host.apply(self.LaC, tune))
       )
       if not native_applied:
-        self.torque_host.apply(self.LaC, tune)
+        torque_host.apply(self.LaC, tune)
       if not CC.latActive:
         self.LaC.pid.reset()
 

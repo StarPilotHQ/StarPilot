@@ -112,7 +112,8 @@ class BluetoothLarge(Widget):
     pairing_action = operation in ("pairing_response", "cancel_pair")
     if not (self._pairing_ready() if pairing_action else self._ready()):
       return
-    if operation == "power" and not self.status.get("parked"):
+    status = self.status
+    if operation == "power" and (status is None or not status.get("parked")):
       return
     if pairing_action and operation == "pairing_response":
       prompt = ((self.status or {}).get("pairing") or {}).get("prompt")
@@ -195,10 +196,11 @@ class BluetoothLarge(Widget):
     if prompt and self._pairing_ready() and prompt["id"] != self.last_prompt_id and not gui_app.mouse_events:
       self.last_prompt_id = prompt["id"]
       self._prompt(prompt)
-    if (self.active and self.scan_on_ready and self._ready() and
-        self.status.get("powered") and self.status.get("parked")):
+    status = self.status
+    if (self.active and self.scan_on_ready and self._ready() and status is not None and
+        status.get("powered") and status.get("parked")):
       self.scan_on_ready = False
-      if not self.status.get("discovering"):
+      if not status.get("discovering"):
         self._request("auto_scan")
         return
     if self.pending is None and time.monotonic() >= self.next_refresh:

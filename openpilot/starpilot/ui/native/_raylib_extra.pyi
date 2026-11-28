@@ -1,0 +1,3 @@
+from types import ModuleType
+
+def install(target: ModuleType, path: str) -> None: ...

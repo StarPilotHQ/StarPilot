@@ -414,7 +414,7 @@ class LongitudinalPlanner:
                         if type(global_braking_response) is str else None)
     selected_braking = (selected_profiles.cruise_brake_magnitude
                         if profile_eligible and selected_profiles is not None else None)
-    if selected_braking is not None:
+    if selected_braking is not None and selected_profiles is not None:
       global_magnitude = selected_braking  # One resolved response, never multiplied or stacked.
       global_braking_response = selected_profiles.braking_style
     global_selected = (global_magnitude is not None and profile_eligible and (traffic_mode is False or selected_braking is not None) and

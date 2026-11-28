@@ -119,7 +119,11 @@ class TestExperimentalPersistence(unittest.TestCase):
     self.cp.pcmCruise = False
     large_panel._update_toggles()
     compact_panel._update_toggles()
-    self.assertTrue(large_panel._toggles["ExperimentalMode"].action_item.get_state())
+    from openpilot.system.ui.widgets.list_view import ToggleAction
+
+    action = large_panel._toggles["ExperimentalMode"].action_item
+    assert isinstance(action, ToggleAction)
+    self.assertTrue(action.get_state())
     self.assertTrue(large_panel._toggles["ExperimentalMode"].action_item.enabled)
     self.assertTrue(compact_panel._experimental_btn._checked)
     self.assertTrue(compact_panel._experimental_btn.enabled)

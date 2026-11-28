@@ -34,6 +34,7 @@ def test_configuration_park_authority_is_fresh_and_releases_physical_observer(tm
   messages.valid['carState'] = True
   assert authority.configuration_allowed()
   physical = authority.physical
+  assert physical is not None
   authority.close()
   assert physical.closed and physical.messages is None
   assert authority.physical is None

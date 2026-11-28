@@ -99,8 +99,9 @@ class DefaultsRecovery:
       state = self.gateway.page(page, token, generation)
       with self.gateway.lock:
         fresh = self.gateway.views[state['view']].rows
-      candidates = [(i, row) for i, row in enumerate(fresh) if row_default(row, allow_inactive=True) is not None and
-                    row_default(row, allow_inactive=True).key == row_default(original, allow_inactive=True).key]
+      default = row_default(original, allow_inactive=True)
+      candidates = [(i, row) for i, row in enumerate(fresh)
+                    if default is not None and (current := row_default(row, allow_inactive=True)) is not None and current.key == default.key]
       if len(candidates) != 1:
         return {'saved': False, 'applied': applied, 'reason': 'Settings became unavailable', 'refresh': True}
       index, row = candidates[0]

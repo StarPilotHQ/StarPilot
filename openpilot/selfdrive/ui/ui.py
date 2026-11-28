@@ -87,8 +87,9 @@ def main():
 
   pm = messaging.PubMaster(['uiDebug'])
   star = layout.star if star_ui else None
+  close_layout = getattr(layout, "close", None)
   try:
-    poll_arabesque = layout.poll_arabesque if BIG_UI else None
+    poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None
     for should_render, frame_time, cpu_time in gui_app.render(before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque)):
       if should_render:
         if camera_core_ui and not main_thread_configured:
@@ -119,9 +120,10 @@ def main():
           if controllers is not None:
             controllers.close()
         finally:
-          layout.close()
-    elif BIG_UI:
-      layout.close()
+          if close_layout is not None:
+            close_layout()
+    elif BIG_UI and close_layout is not None:
+      close_layout()
 
 
 if __name__ == "__main__":

@@ -320,10 +320,13 @@ class BrowserSession:
           self._job_closing = False
           packet(self._socket, {'type': 'job_done'})
       if self._socket is None:
+        listener, launcher = self._listener, self._launcher
+        if listener is None or launcher is None:
+          raise RuntimeError('Firefox launch resources unavailable')
         try:
-          peer, _ = self._listener.accept()
+          peer, _ = listener.accept()
         except BlockingIOError:
-          if now - self._started > 12 or self._launcher.poll() not in (None, 0):
+          if now - self._started > 12 or launcher.poll() not in (None, 0):
             raise RuntimeError('Isolated Firefox could not start; check the transient unit journal') from None
           return
         if credentials(peer)[1] != (0 if self._preparing else BROWSER_UID):
@@ -340,7 +343,7 @@ class BrowserSession:
           if self._lock_fd is not None:
             os.close(self._lock_fd)
             self._lock_fd = None
-        self._listener.close()
+        listener.close()
         self._listener = None
       if (not self._preparing and not maintenance and
           (not self.ready or self._operation == 'qualify' and not self._uploaded) and now - self._started > 45):

@@ -3,6 +3,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.longitudinal.lead_approach import (ApproachFrame, ApproachLead, LeadApproach,
                                                            LeadApproachKey, project)
 
@@ -62,7 +63,7 @@ def test_project_only_fresh_active_lead_one_after_drive():
   assert projected is not None and projected.lead == NEAR
   assert projected.model_ns == NOW - 2_000_000
   messages['radarState'].leadOne.present = False
-  assert project(sm, cp, NOW, KEY).lead is None
+  assert require_value(project(sm, cp, NOW, KEY)).lead is None
   messages['radarState'].leadOne.present = True
   sm.logMonoTime['radarState'] = DRIVE
   assert project(sm, cp, NOW, KEY) is None

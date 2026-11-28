@@ -157,7 +157,9 @@ class TestForteIntegration(unittest.TestCase):
               stream = ForteStream(car=car, source=source, main_action=9, controller_mode=mode)
               self.assertEqual(stream.cp.safetyConfigs[0].safetyParam, 0x1c00 if source else 0x1400)
               self.assertEqual(stream.cp.alternativeExperience, 32)
+              assert stream.lateral_controller is not None
               self.assertEqual(stream.lateral_controller.controller_mode, mode)
+              assert stream.lateral_controller is not None
               self.assertEqual(bool(stream.lateral_controller.starpilot_extension), mode == ControllerMode.STARPILOT)
               self.assertTrue(self.warm(stream, main=True).lateral_active, case)
               self.assertGreater(stream.cs.vEgo, 19., case)
@@ -168,6 +170,7 @@ class TestForteIntegration(unittest.TestCase):
               for _ in range(180):
                 self.assertTrue(stream.tick(main=True).lateral_active, case)
                 self.assertLessEqual(abs(stream.last_torque), 255, case)
+              assert stream.lateral_controller is not None
               context = (f'{case}; vEgo={stream.cs.vEgo}, angle={stream.cs.steeringAngleDeg}, ' +
                          f'driverTorque={stream.cs.steeringTorque}, normalized={stream.last_normalized_torque}, ' +
                          f'sentTorque={stream.last_torque}, factor={stream.lateral_controller.torque_params.latAccelFactor}')

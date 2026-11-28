@@ -154,12 +154,17 @@ def test_actual_ioniq_first_unbuckled_admission_needs_no_buckled_baseline():
     state = car_state()
     state.cruiseState.available = True
     state.seatbeltUnlatched = True
+    assert card.aol_card_intent is not None
     assert not card.aol_card_intent.allowed_latch
+    assert card.aol_card_intent is not None
     card.aol_card_intent.update(state, now_ns=9_990_000_000)
     state.buttonEvents = [car.CarState.ButtonEvent(type=car.CarState.ButtonEvent.Type.lkas, pressed=True)]
+    assert card.aol_card_intent is not None
     card.aol_card_intent.update(state, now_ns=10_000_000_000)
+    assert card.aol_card_intent is not None
     assert card.aol_card_intent.allowed_latch
     state.buttonEvents = []
+    assert card.aol_card_intent is not None
     axis, _, command = drive(0, observed_state=state, latched=card.aol_card_intent.allowed_latch,
                              native_request_long=False)
     assert axis.faultReason == 'none' and axis.lateralActive and command.latActive

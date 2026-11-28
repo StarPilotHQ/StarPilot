@@ -433,7 +433,7 @@ def starpilot_main():
         current_start_ns = (int(sm['deviceState'].startedMonoTime)
                             if 'deviceState' in subscribed_services and sm.valid['deviceState'] and
                             sm.alive['deviceState'] and 0 < sm.logMonoTime['deviceState'] <= now_ns else 0)
-        if stop_resume_sock is not None:
+        if stop_resume_sock is not None and force_stop_owner is not None:
           collect_resume(force_stop_owner.resume, stop_resume_sock, messaging.recv_one_or_none,
                          now_ns=now_ns, drive_id=current_start_ns,
                          receive_clock=time.monotonic_ns if 'REPLAY' not in os.environ else None)

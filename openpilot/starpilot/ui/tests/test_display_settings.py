@@ -439,6 +439,7 @@ class DisplaySettingsTests(unittest.TestCase):
         self.assertIn("custom display is off", row.reason)
         page = replace(disabled, scroll=index // FEATURE_VISIBLE_ROWS * FEATURE_VISIBLE_ROWS)
         target = FeatureInput.target(800, feature_row_top(page) + (index % FEATURE_VISIBLE_ROWS + .5) * FEATURE_ROW_HEIGHT, page)
+        assert target is not None
         self.assertEqual(target.kind, "details")
         self.assertFalse(self.owner.apply(requests[row.key]))
         self.assertEqual(read_choice(self.params, row.key, large=True).value, values[row.key])

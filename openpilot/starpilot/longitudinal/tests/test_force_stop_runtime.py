@@ -40,7 +40,7 @@ class Frame(dict):
     model.velocity.x = [10.] * 33
 
 
-class ForceStopRuntimeTests(unittest.TestCase):
+class ForceStopRuntimeFixture(unittest.TestCase):
   def setUp(self):
     temp = tempfile.TemporaryDirectory()
     self.addCleanup(temp.cleanup)
@@ -62,6 +62,8 @@ class ForceStopRuntimeTests(unittest.TestCase):
     self.assertTrue(output.forcing)
     return output
 
+
+class ForceStopRuntimeTests(ForceStopRuntimeFixture):
   def test_always_hold_selection_is_next_drive_and_preserves_hold(self):
     from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY
     self.params.put_bool(KEY, True, block=True)
@@ -169,6 +171,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
       self.assertFalse(step.call_args.args[0].sign)
       self.sample(vision_frame(33, first, published=BASE + 1_200_000_000))
       self.assertFalse(step.call_args.args[0].sign)
+      assert self.owner.vision_stop.previous is not None
       self.assertEqual(self.owner.vision_stop.previous.observed_ns, first.observed_ns)
       self.assertIsNone(self.owner.vision_stop.distance_m)
       self.sample(vision_frame(34, second))
@@ -200,7 +203,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
     self.owner.reset()
     self.owner.plan = self.owner.policy.step(stop_frame(0), tune)
     self.assertFalse(self.owner.policy.can_commit_next_frame)
-    self.assertIsNotNone(self.owner.plan.speed_ceiling_mps)
+    assert self.owner.plan.speed_ceiling_mps is not None
     self.assertTrue(wheel_override_blocked(self.owner, None))
   def test_distance_braking_requires_exact_ioniq_control_profile(self):
     from unittest.mock import patch

@@ -73,11 +73,12 @@ def eps_sample(cp, stamp, *, withdrawn, brake=False, gas=False):
   sm, native = sample(cp, stamp, stamp, 2, active=not withdrawn, allowed=False,
                       event_stamp=stamp if withdrawn else NOW)
   event = sm.messages['onroadEvents'].as_builder()
-  event.onroadEvents = [{'name': 'steerOverride', 'overrideLateral': True}]
+  events = [{'name': 'steerOverride', 'overrideLateral': True}]
   if brake:
-    event.onroadEvents = [*(e.to_dict() for e in event.onroadEvents), {'name': 'pedalPressed', 'userDisable': True}]
+    events.append({'name': 'pedalPressed', 'userDisable': True})
   if gas:
-    event.onroadEvents = [*(e.to_dict() for e in event.onroadEvents), {'name': 'gasPressedOverride', 'overrideLongitudinal': True}]
+    events.append({'name': 'gasPressedOverride', 'overrideLongitudinal': True})
+  event.onroadEvents = events
   sm.messages['onroadEvents'] = event.as_reader()
   return sm, native
 

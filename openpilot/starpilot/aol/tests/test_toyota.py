@@ -333,6 +333,8 @@ class TestHighlanderAol(unittest.TestCase):
           self.assertTrue(sd.aol_replay)
           state = structs.CarState(canValid=True, gearShifter=structs.CarState.GearShifter.drive)
           state.cruiseState.available = True
+          assert selected.aol_card_intent is not None
           selected.aol_card_intent.update(state.as_reader())
+          assert selected.aol_card_intent is not None
           self.assertEqual(selected.aol_card_intent.allowed_latch, enabled)
           del controls, sd, selected

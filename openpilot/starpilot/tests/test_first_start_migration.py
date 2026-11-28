@@ -10,6 +10,7 @@ SOURCE = Path(__file__).resolve().parents[1] / 'state_migration.py'
 spec = importlib.util.spec_from_file_location('isolated_state_migration', SOURCE)
 assert spec is not None
 migration = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
 spec.loader.exec_module(migration)
 
 

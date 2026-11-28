@@ -1,6 +1,7 @@
 from opendbc.can import CANPacker
 from opendbc.car import structs
 from opendbc.car.tesla.tests.test_preap_radar import frames, radar_params, radar_interface
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.selfdrive.controls.radard import RadarD
 
@@ -64,13 +65,14 @@ def test_actual_preap_decoder_to_radard_tracks_errors_retirement_and_recovery():
   source_tick(sm, 31, speed=10.0, probability=1.0, distance=30.0)
   radar.update(sm, sm["radarTracks"])
   assert radar.tracks[identifier].cnt == count + 1
-  assert radar.radar_state.leadOne.present and radar.radar_state.leadOne.radar
+  assert require_value(radar.radar_state).leadOne.present and require_value(radar.radar_state).leadOne.radar
   trigger = packer.make_can_msg("RadarPoint31_B", 1, {"Index2": 0})
   for step in range(5):
     rr = decoder.update([(4_000_000_000 + step * 125_000_000, [trigger])])
   with structs.RadarData.from_bytes(rr.to_bytes()) as decoded:
     source_tick(sm, 70, decoded)
   radar.update(sm, sm["radarTracks"])
+  assert radar.radar_state is not None
   assert radar.radar_state.radarErrors.canError
   rr = decoder.update([(4_625_000_000, frames(packer, fault=True, index=1))])
   with structs.RadarData.from_bytes(rr.to_bytes()) as decoded:

@@ -1800,6 +1800,8 @@ class FeatureSettingsOwner:
                                           })):
             return False
       if key == "CustomPersonalities":
+        if not isinstance(encoded, str):
+          return False
         dependencies = dict(request.dependencies)
         if doc is not None:
           dependencies[PERSONALITY_PROFILES_PARAM] = updated_document

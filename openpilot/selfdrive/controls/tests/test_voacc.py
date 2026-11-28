@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from openpilot.common.test import require_value
 from openpilot.selfdrive.controls import radard
 from openpilot.selfdrive.controls.radard import RadarD
 from openpilot.selfdrive.controls.tests.test_adjacent_radar_transport import Captured, MONO, Sources
@@ -31,9 +32,11 @@ class VoaccTest(unittest.TestCase):
     normal, vision = RadarD(), RadarD(use_voacc=True)
     normal.update(source, source['radarTracks'])
     vision.update(source, source['radarTracks'])
+    assert normal.radar_state is not None
     self.assertTrue(normal.radar_state.leadOne.radar)
+    assert normal.radar_state is not None
     self.assertEqual(normal.radar_state.leadOne.dRel, 5.)
-    for lead in (vision.radar_state.leadOne, vision.radar_state.leadTwo):
+    for lead in (require_value(vision.radar_state).leadOne, require_value(vision.radar_state).leadTwo):
       self.assertTrue(lead.present)
       self.assertFalse(lead.radar)
       self.assertEqual(lead.radarTrackId, -1)
@@ -45,7 +48,9 @@ class VoaccTest(unittest.TestCase):
     source = self.source(vision=False)
     radar = RadarD(use_voacc=True)
     radar.update(source, source['radarTracks'])
+    assert radar.radar_state is not None
     self.assertFalse(radar.radar_state.leadOne.present)
+    assert radar.radar_state is not None
     self.assertFalse(radar.radar_state.leadTwo.present)
 
   def test_radar_errors_and_message_validity_are_preserved(self):
@@ -70,6 +75,7 @@ class VoaccTest(unittest.TestCase):
     radar.update(source, source['radarTracks'])
     policy.update_tracks.assert_called_once_with(source, source['radarTracks'], radar)
     policy.leads.assert_not_called()
+    assert radar.radar_state is not None
     self.assertFalse(radar.radar_state.leadOne.radar)
 
   def test_default_off_keeps_normal_output(self):
@@ -77,6 +83,8 @@ class VoaccTest(unittest.TestCase):
     default, disabled = RadarD(), RadarD(use_voacc=False)
     default.update(source, source['radarTracks'])
     disabled.update(source, source['radarTracks'])
+    assert default.radar_state is not None
+    assert disabled.radar_state is not None
     self.assertEqual(default.radar_state.to_dict(), disabled.radar_state.to_dict())
 
   def test_main_latches_setting_until_next_drive(self):

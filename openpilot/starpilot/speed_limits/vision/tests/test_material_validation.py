@@ -19,6 +19,7 @@ class TestMaterialValidation(unittest.TestCase):
       hsv[:] = (hue, 255, 255)
     hsv[10:90, 15:65] = (0, 0, 255)
     hsv[40:50, 25:55] = 0
+    assert model.cv2 is not None
     return model.cv2.cvtColor(hsv, model.cv2.COLOR_HSV2BGR)
 
   def test_plain_panel_and_each_color_veto(self):
@@ -61,6 +62,7 @@ class TestMaterialValidation(unittest.TestCase):
     for image, expected in ((np.zeros((100, 80, 3), np.uint8), []),
                             (self.panel(25), [('ge', 12), ('le', 45)])):
       operations.clear()
+      assert model.cv2 is not None
       hsv = model.cv2.cvtColor(image, model.cv2.COLOR_BGR2HSV)
       with patch.object(model.cv2, 'cvtColor', return_value=HSV(hsv)):
         self.assertFalse(self.validate(image))

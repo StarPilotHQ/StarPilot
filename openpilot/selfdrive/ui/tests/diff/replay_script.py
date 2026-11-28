@@ -116,8 +116,10 @@ class Script:
 
 
 def set_prime_state(prime_type: PrimeType) -> None:
-  from openpilot.selfdrive.ui.ui_state import ui_state
-  ui_state.prime_state.set_type(prime_type)
+  from openpilot.selfdrive.ui.ui_state import ProjectionPrimeState, ui_state
+  state = ui_state.prime_state
+  assert not isinstance(state, ProjectionPrimeState)
+  state.set_type(prime_type)
 
 
 def setup_offroad_alerts() -> None:

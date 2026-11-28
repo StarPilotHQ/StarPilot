@@ -790,8 +790,11 @@ class SharedBluetoothOwner(BluetoothOwner):
         threading.Thread(target=self._accept_worker, args=(window, lambda *_: None, lambda: None), daemon=True).start()
         threading.Thread(target=self._watch_pair, args=(window,), daemon=True).start()
       elif operation == 'cancel_pair':
+        if window is None:
+          raise BluetoothRejected('Pairing prompt changed')
         window.cancel()
-      elif operation == 'pairing_response' and (prompt_id is None or type(accepted) is not bool or not window.respond(session, prompt_id, accepted, value)):
+      elif operation == 'pairing_response' and (window is None or prompt_id is None or type(accepted) is not bool or
+                                                not window.respond(session, prompt_id, accepted, value)):
         raise BluetoothRejected('Pairing prompt changed')
       result = self.snapshot(session=session)
       result['windowPaired'] = self.window_paired

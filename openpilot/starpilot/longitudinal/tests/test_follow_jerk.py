@@ -97,6 +97,7 @@ class FollowJerkTests(unittest.TestCase):
                      force_stop_provider=lambda headway: (headways.append(headway) or StopPlan(model_ns=1, forcing=True)))
     self.assertFalse(planner.force_stop_plan.forcing)
     self.assertEqual(recorded[-1], 1.75)
+    assert planner.last_profile is not None
     self.assertEqual(headways, [planner.last_profile.follow_seconds])
     self.assertEqual(detected.call_args.kwargs['t_follow_s'], headways[0])
     self.assertEqual(planner.mpc.solution_status, 0)

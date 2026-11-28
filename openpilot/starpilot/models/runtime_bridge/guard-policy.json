@@ -12,7 +12,7 @@
     "libusb_guards.so": "66a3dfe48ac17899862ab80160cf6dac2c9b9707234527ba0d808f3b68404114",
     "ops-mapping.json": "8acf8d759ffd597684fce9e0879b488cf2b32c3f05a5ca355a77ba0026c6bb95",
     "qcom.py": "da93aa4b1929fbb881056669a78e765d113a2ace2d766e1cf7cce40ddba8ab95",
-    "usb.py": "3de547d0b92b75333593fca8f985406894e3be2c4e02b34a5fd52205ddecd890",
+    "usb.py": "d9a0d17397b04d026b5065764426d43b2fc2f4129261521949f40b62d475eee4",
     "usb_guards.c": "8b3c207de74f92b74980da35428cff6f4a198ce97f9f8b6e64aded74e0110316"
   },
   "native_abi": "linux-aarch64-64bit",

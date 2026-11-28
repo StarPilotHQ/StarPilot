@@ -1,6 +1,7 @@
 import pytest
 import fcntl
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.replay.frames import HEADER_SIZE, SEQ, ReplayFramePublisher, ReplayFrameReader
 
 SESSION = 'a' * 32
@@ -13,10 +14,11 @@ def test_coherent_epoch_and_viewer_close_preserves_owned_file(tmp_path):
   try:
     publisher.publish(b'\x11' * 32, epoch=1, position=15.25, captured_ns=123)
     frame = reader.latest()
+    assert frame is not None
     assert (frame.data, frame.epoch, frame.position, frame.frame_id) == (b'\x11' * 32, 1, 15.25, 1)
     assert reader.latest() is None
     publisher.publish(b'\x22' * 32, epoch=2, position=2, captured_ns=456)
-    assert reader.latest().epoch == 2
+    assert require_value(reader.latest()).epoch == 2
     reader.close()
     assert reader.latest() is None
     assert path.exists()
@@ -75,7 +77,7 @@ def test_kernel_lock_prevents_copying_pixels_while_writer_is_active(tmp_path):
     fcntl.flock(publisher.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     assert reader.latest() is None
     fcntl.flock(publisher.fd, fcntl.LOCK_UN)
-    assert reader.latest().data == b'a' * 32
+    assert require_value(reader.latest()).data == b'a' * 32
     assert reader.fd is not None
     fcntl.flock(reader.fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
     with pytest.raises(RuntimeError, match='consumer stalled'):
@@ -83,7 +85,7 @@ def test_kernel_lock_prevents_copying_pixels_while_writer_is_active(tmp_path):
     assert publisher.frame_id == 1
     fcntl.flock(reader.fd, fcntl.LOCK_UN)
     publisher.publish(b'b' * 32, epoch=2, position=1, captured_ns=2)
-    assert reader.latest().data == b'b' * 32
+    assert require_value(reader.latest()).data == b'b' * 32
   finally:
     reader.close()
     publisher.close()

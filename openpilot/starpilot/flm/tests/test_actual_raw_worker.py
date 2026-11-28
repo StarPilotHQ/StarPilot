@@ -19,6 +19,7 @@ from opendbc.car import structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.steering_projection import install_observer, inspect_projection, normalized_applied_command
 from opendbc.car.toyota.values import CAR
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.starpilot.flm.controller_replay import SelectedControllerFactory, capture_snapshot, frame_input, final_command
@@ -112,6 +113,7 @@ def raw_job(cp, runtime, params_store, *, native_refinements=False):
         row.latAccelFactorFiltered = float(cp.lateralTuning.torque.latAccelFactor) * (1 + .002 * math.sin((block * 400 + tick) / 100))
         row.latAccelOffsetFiltered = 0.
         row.frictionCoefficientFiltered = float(cp.lateralTuning.torque.friction) * (1 + .002 * math.cos((block * 400 + tick) / 100))
+        assert native_health is not None
         native_health.update_msgs(stamp / 1e9, [packet.as_reader()])
         apply_native_refinement(controller, cp, native_health, now_ns=stamp,
           apply=lambda controller=controller, row=row: controller.update_torque_parameters(row.latAccelFactorFiltered, row.latAccelOffsetFiltered,
@@ -160,8 +162,9 @@ def raw_job(cp, runtime, params_store, *, native_refinements=False):
         identity=runtime.identity, generation=runtime.generation, control_ns=stamp, state_ns=stamp,
         domain='normalized_torque', stage_revision=runtime.descriptor.stage_revision,
         response_revision='raw-known-plant-v1', requested=final_command(raw),
-        features=tuple(observer.stage.baseline_ff * value for value in
-                       gates(Objective('feedforward', 'high', 'steady'), observer.stage.speed, observer.stage.setpoint, observer.stage.jerk)),
+        features=tuple(require_value(observer.stage).baseline_ff * value for value in
+                       gates(Objective('feedforward', 'high', 'steady'), require_value(observer.stage).speed,
+                             require_value(observer.stage).setpoint, require_value(observer.stage).jerk)),
         baseline_prediction=final_command(raw),
         enabled=True, manual=False, active=True, valid=True, override=False, fault=False,
         saturated=False, limited=False, model_wobble=False, controller_chatter=False,
@@ -211,8 +214,10 @@ def raw_job(cp, runtime, params_store, *, native_refinements=False):
   assert all(min(calibration_responses) <= value <= max(calibration_responses) for value in stage_targets), support
   cpu, wall = time.thread_time_ns(), time.perf_counter_ns()
   job_now_ns = applied.apply_ns + 2_000_000 if native_refinements else BASE + 300_000_000
+  assert adapter is not None
   snapshot = adapter.fit_job_snapshot(tuple(blocks), job_now_ns, 1, None,
                                       control=last_control, output=last_output, physical_context=CONTEXT)
+  assert adapter is not None
   export_cost = {'cpu_ns': time.thread_time_ns() - cpu, 'wall_ns': time.perf_counter_ns() - wall,
                  'json_bytes': len(json.dumps(snapshot).encode()), 'recorded_frames': len(adapter.replay.records), 'blocks': 16, 'support': support}
   assert snapshot is not None and export_cost['recorded_frames'] == 3200

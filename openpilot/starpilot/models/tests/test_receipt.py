@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.models.catalog import BUNDLED_CURRENT
 from openpilot.starpilot.models.receipt import (ModelReceiptOwner, ReceiptUnavailable, artifact_digest, artifact_identity,
                                                 clear_receipt, prepare_artifact, process_start_ticks, read_receipt,
@@ -108,20 +109,20 @@ class TestModelReceipt(unittest.TestCase):
     owner = ModelReceiptOwner(self.path, reasons.append, record=recorded.append)
     owner.start()
     identity = owner.capture(artifact)
-    self.assertIsNotNone(identity)
+    assert identity is not None
     if identity is None:
       self.fail("regular fixture artifact had no identity")
     # A diagnostic identity failure leaves model operation available.
     self.assertIsNone(owner.prepare(artifact, None))
     self.assertEqual(reasons, ["artifact-identity-unavailable"])
     prepared = owner.prepare(artifact, identity)
-    self.assertIsNotNone(prepared)
+    assert prepared is not None
     # Runtime fallback only emits a tiny receipt: even a broken hash/open path
     # cannot be reached from loaded() after startup preparation.
     with mock.patch('openpilot.starpilot.models.receipt.artifact_digest', side_effect=AssertionError('bulk I/O')):
       with mock.patch('openpilot.starpilot.models.receipt.process_start_ticks', return_value=12345):
         self.assertTrue(owner.loaded(prepared, ModelVariant.SMALL, "chestnut-load-failed"))
-    self.assertEqual(read_receipt(self.path).fallback_reason, "chestnut-load-failed")
+    self.assertEqual(require_value(read_receipt(self.path)).fallback_reason, "chestnut-load-failed")
     self.assertEqual(recorded, [read_receipt(self.path)])
     owner.start()
     self.assertIsNone(read_receipt(self.path))

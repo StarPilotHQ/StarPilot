@@ -154,11 +154,13 @@ class FakeHeadUnit:
       if encrypted:
         self.tls.write(data)
         data = self.outgoing.read()
+      assert self.sock is not None
       self.sock.sendall(struct.pack(">BBH", channel, flags, len(data)) + data)
 
   def _read_exact(self, size: int) -> bytes:
     data = bytearray()
     while len(data) < size:
+      assert self.sock is not None
       chunk = self.sock.recv(size - len(data))
       if not chunk:
         raise EOFError("phone closed")

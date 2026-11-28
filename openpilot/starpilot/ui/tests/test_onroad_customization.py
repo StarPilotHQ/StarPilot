@@ -31,6 +31,7 @@ def test_lead_marker_color_is_optional_and_kept_per_profile():
   assert 'leadMarker' not in saved['roadColors']['compact']
   assert saved['roadColors']['large']['leadMarker'] == '#22CCFF80'
   color = lead_marker_color(saved['roadColors']['large'], .5)
+  assert color is not None
   assert (color.r, color.g, color.b, color.a) == (34, 204, 255, 64)
   doc['roadColors']['large']['leadMarker'] = 'red'
   with pytest.raises(ValueError):

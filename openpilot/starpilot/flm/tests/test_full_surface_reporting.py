@@ -140,6 +140,9 @@ def test_actual_controller_changed_outside_group_sets_global_applied_status():
     output, _, log = controller.update(True, cs, vm, params, False, 0.00001, False, 0.15)
     assert owner.used and owner.changed
     runtime._finish_frame(cs, vm, params, log, desired_curvature=0.00001, curvature_limited=False, lat_delay=0.15, requested=output, selected_command=output)
+    assert runtime.outcome is not None
     assert runtime.outcome.status == 'applied'
+    assert runtime.outcome is not None
     assert runtime.outcome.actual_coordinates == (0.0,)
+    assert runtime.outcome is not None
     assert runtime.outcome.effect_applied_profile_sha256 == owner.trace.applied_full_profile_sha256

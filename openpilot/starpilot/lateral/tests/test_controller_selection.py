@@ -190,7 +190,7 @@ class TestControllerSelection(unittest.TestCase):
       first = Controls()
       self.assertEqual(first.lateral_controller_selection.mode, ControllerMode.STANDARD)
       self.assertIsNone(selected_policy(first.LaC))
-      self.assertIsNotNone(first.torque_host)
+      assert first.torque_host is not None
       source = replace(first.torque_host.vehicle, source=TorqueSource.USER, lat_accel_factor=3.3, friction=0.12)
       self.assertTrue(first.torque_host.apply(first.LaC, source))
       self.assertEqual(first.LaC.torque_params.latAccelFactor, struct.unpack('f', struct.pack('f', 3.3))[0])
@@ -199,7 +199,7 @@ class TestControllerSelection(unittest.TestCase):
       second = Controls()
       self.assertEqual(second.lateral_controller_selection.mode, ControllerMode.STARPILOT)
       self.assertIsNotNone(selected_policy(second.LaC))
-      self.assertIsNotNone(second.torque_host)
+      assert second.torque_host is not None
       self.assertTrue(second.torque_host.apply(second.LaC, source))
       self.assertEqual(second.LaC.torque_params.latAccelFactor,
                        struct.unpack('f', struct.pack('f', 3.3 * 1.22))[0])

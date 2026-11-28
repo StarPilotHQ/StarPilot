@@ -324,6 +324,7 @@ class RuntimeReplayTests(unittest.TestCase):
     held = car.CarState(cruiseState={'available': True})
     release = car.CarState(cruiseState={'available': True}, buttonEvents=[car.CarState.ButtonEvent(type='accelCruise', pressed=False)])
     helper.update_v_cruise(press, True, False, pending)
+    assert helper.slc_consumed_button is not None
     self.assertEqual(helper.slc_consumed_button.pending, pending)
     self.assertEqual(helper.v_cruise_kph, 70.0)
     for _ in range(55):
@@ -371,7 +372,10 @@ class RuntimeReplayTests(unittest.TestCase):
                                                      2_100_000_000, 'confirmationReject', runtime.session_id,
                                                      pending.decisionId, pending.presentationId))
     self.assertEqual(rejected.message.slcState.actionStatus, 'reject')
+    assert rejected.result.acceptance is not None
     self.assertEqual(rejected.result.acceptance.basis, 'driver_reject')
+    assert first.result.acceptance is not None
+    assert rejected.result.acceptance is not None
     self.assertEqual(rejected.result.acceptance.state.accepted, first.result.acceptance.state.accepted)
     self.assertFalse(rejected.message.slcState.hasPending)
     self.assertEqual(runtime.ledger.transactions, ())
@@ -383,6 +387,7 @@ class RuntimeReplayTests(unittest.TestCase):
     adopted = runtime.step(self.sm, self.cp, now_ns=2_050_000_000,
       request=Action(runtime.session_id, 1, 0, shown.presentationId, 'adopt'))
     self.assertEqual(adopted.message.slcState.actionStatus, 'adopt')
+    assert adopted.result.ceiling is not None
     self.assertEqual(adopted.result.ceiling.speed_mps, 25.)
     self.assertEqual(self.sm['carState'].vCruise, 100.)
 
@@ -666,9 +671,13 @@ class RuntimeReplayTests(unittest.TestCase):
       params.put('SLCQualifiedHistory', json.loads(raw), block=True)
       self.assertEqual(params.get('SLCQualifiedHistory')['source_schema'], json.loads(raw)['source_schema'])
       remembered = history.decode(params.get('SLCQualifiedHistory'), session_id='next-drive')
+      assert remembered is not None
       self.assertEqual(remembered.candidate.speed_mps, 20.)
+      assert remembered is not None
       self.assertEqual(remembered.candidate.observation_identity.kind, acc.IdentityKind.SESSION_VALUE)
+      assert remembered is not None
       self.assertEqual(remembered.candidate.observation_identity.session_id, 'next-drive')
+      assert remembered is not None
       self.assertNotEqual(remembered.candidate.observation_identity, candidate.observation_identity)
     tampered = json.loads(raw)
     tampered['source_schema'] = 'wrong'
@@ -772,6 +781,7 @@ class RuntimeReplayTests(unittest.TestCase):
     self.sm.advance(2_100_000_000)
     request = Action(runtime.session_id, 17, pending.message.slcState.decisionId, pending.message.slcState.presentationId, 'reject')
     rejected = runtime.step(self.sm, self.cp, now_ns=2_100_000_000, request=request)
+    assert rejected.action_result is not None
     self.assertEqual(rejected.action_result.status, 'resolved')
     self.assertEqual(rejected.message.slcState.actionSequenceId, 17)
     self.assertEqual(rejected.message.slcState.actionStatus, 'reject')
@@ -793,6 +803,8 @@ class RuntimeReplayTests(unittest.TestCase):
 
     source.carStateLogMonoTime = 2_000_000_000
     matched = runtime.step(self.sm, self.cp, now_ns=2_000_000_000)
+    assert matched.result.selection is not None
+    assert matched.result.selection.observation.candidate is not None
     first_identity = matched.result.selection.observation.candidate.observation_identity.value
     self.assertTrue(matched.message.slcState.hasAccepted)
     self.assertFalse(matched.message.slcState.hasPending)
@@ -802,6 +814,8 @@ class RuntimeReplayTests(unittest.TestCase):
     self.assertFalse(lagged.message.slcState.hasPending)
     source.producerSessionId = 'restarted-card'
     restarted = runtime.step(self.sm, self.cp, now_ns=2_010_000_000)
+    assert restarted.result.selection is not None
+    assert restarted.result.selection.observation.candidate is not None
     second_identity = restarted.result.selection.observation.candidate.observation_identity.value
     self.assertNotEqual(first_identity, second_identity)
 

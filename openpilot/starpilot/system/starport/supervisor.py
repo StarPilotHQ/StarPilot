@@ -1622,7 +1622,7 @@ class Supervisor:
                                       adapter=adapter, unofficial=unofficial)
         if outcome:
           self.log("ladder_failed", outcome=outcome, rung=strategy.rung, next=self._ladder.strategy(address, base_modern, unofficial).rung,
-                   version_major=boot.version_major, reason="rejected_reply" if rejected else "timeout", why=reason)
+                   version_major=boot.version_major if boot is not None else 0, reason="rejected_reply" if rejected else "timeout", why=reason)
         elif boot is not None and isinstance(error, BootstrapTimeout) and error.stage == "wifi_start" and boot.only_not_ready():
           self.log("ladder_not_ready", rung=strategy.rung, refusals=len(boot.refusals))
       if source == "cache" and not self._stop.is_set() and drops_cached_channel(self._status["last_stage"], error):
@@ -1685,7 +1685,8 @@ class Supervisor:
         if _stray_link(error):
           raise StrayLinkError(f"Bluetooth link to the car is stuck: {error}") from error  # retrying cannot clear it
         last_error = error
-        self.log("sdp_retry", error=str(error), settle=settle, **({"record_hex": error.raw.hex()[:400]} if getattr(error, "raw", b"") else {}))
+        raw = error.raw if isinstance(error, sdp.SdpError) else b""
+        self.log("sdp_retry", error=str(error), settle=settle, **({"record_hex": raw.hex()[:400]} if raw else {}))
         self._wait(0.35)
     raise RuntimeError(f"Could not find the car's Android Auto service: {last_error}")
 
@@ -2108,8 +2109,9 @@ class Supervisor:
       self._record_fix_outcome(session, car_ended)
       if session.audio is not None:
         session.audio.close()
-      if getattr(session, "nav", None) is not None:
-        session.nav.close()
+      nav = getattr(session, "nav", None)
+      if nav is not None:
+        nav.close()
       watch.stop()
       if radio is not None:
         radio.stop()
@@ -2279,8 +2281,9 @@ class Supervisor:
             if keyframe:
               sizes["keyframe"] = len(data)
             last_frame = frame
-            if source.view == "car":
-              source.source.mark_sent(frame.captured_ns)
+            mark_sent = getattr(source.source, "mark_sent", None)
+            if source.view == "car" and mark_sent is not None:
+              mark_sent(frame.captured_ns)
             sent_at = time.monotonic()
             ages.append(sent_at - frame.captured_ns / 1e9)
             sent_times.append(sent_at)

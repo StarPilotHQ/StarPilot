@@ -81,7 +81,8 @@ class FirehoseLayout(FirehoseLayoutBase):
     y = self._draw_wrapped_text(x, y, w, tr(INSTRUCTIONS), gui_app.font(FontWeight.NORMAL), 40, self.LIGHT_GRAY)
 
     # bottom margin + remove effect of scroll offset
-    return int(round(y - self._scroll_panel.offset + 40))
+    scroll_panel = self._scroll_panel
+    return int(round(y - (scroll_panel.offset if isinstance(scroll_panel, GuiScrollPanel) else 0) + 40))
 
   def _draw_wrapped_text(self, x, y, width, text, font, font_size, color):
     wrapped = wrap_text(font, text, font_size, width)

@@ -102,9 +102,11 @@ class TestHomeActions(unittest.TestCase):
 
   def test_nested_view_data_is_immutable(self):
     with self.assertRaises(FrozenInstanceError):
+      assert self.state.stats is not None
       self.state.stats.all_time.__setattr__("drives", 5)
     with self.assertRaises(FrozenInstanceError):
       self.state.__setattr__("experimental_enabled", True)
+    assert self.state.stats is not None
     self.assertIsInstance(self.state.stats.records, tuple)
 
 

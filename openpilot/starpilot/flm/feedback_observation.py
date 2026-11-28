@@ -3,7 +3,7 @@
 Capture only; no native/current/profile authority. Original source and native
 replay must independently verify every apply before creating a verified tape.
 """
-from dataclasses import asdict, dataclass, replace, fields, Field, _FIELD
+from dataclasses import asdict, dataclass, replace, fields, Field
 import math
 import re
 import struct
@@ -82,6 +82,9 @@ class CoPublication:
   applied_sha256: str
   native_identity: str
   carrier_observed_ns: int
+
+
+_RECORD_FIELD_KIND = fields(CoPublication)[0]._field_type
 
 
 @dataclass(frozen=True)
@@ -333,7 +336,7 @@ def _plain_record_values(item, kind):
   declared = []
   for name, field in metadata.items():
     if (type(name) is not str or type(field) is not Field or type(field.name) is not str or field.name != name or
-        field._field_type is not _FIELD or name in namespace):
+        field._field_type is not _RECORD_FIELD_KIND or name in namespace):
       return None
     declared.append(name)
   owned = object.__getattribute__(item, '__dict__')

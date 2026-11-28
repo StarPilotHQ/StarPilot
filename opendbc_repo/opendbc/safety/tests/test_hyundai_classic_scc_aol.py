@@ -1,18 +1,11 @@
 """Classic SCC physical ownership remains separate from stock longitudinal control."""
 
-import unittest
 from opendbc.car.structs import CarParams
 from opendbc.safety.tests import test_hyundai_grouped_non_scc_aol as grouped
 from opendbc.safety.tests import test_hyundai_kona_lda_aol as fixture
 
 
-class TestHyundaiClassicSccAol(unittest.TestCase):
-  setUp = fixture.TestHyundaiKonaLdaAol.setUp
-  tearDown = fixture.TestHyundaiKonaLdaAol.tearDown
-  reset = fixture.TestHyundaiKonaLdaAol.reset
-  rx = fixture.TestHyundaiKonaLdaAol.rx
-  request = fixture.TestHyundaiKonaLdaAol.request
-
+class TestHyundaiClassicSccAol(fixture.KonaAolFixture):
   def feed(self, word, main=False, source=None, pressed=False, scc11=True, main_bus=None):
     self.safety.set_timer(self.now)
     count = self.counter

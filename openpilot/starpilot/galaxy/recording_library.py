@@ -185,6 +185,8 @@ class RecordingLibrary:
             not _same_directory(fd, root, segment_name) or any(n.endswith('.lock') for n in os.listdir(fd))):
           raise PermissionError('Recording action is no longer available')
         if action == 'rename':
+          if name is None:
+            raise ValueError('Missing recording name')
           os.setxattr(fd, NAME_ATTR, name.encode())
         elif action == 'preserve':
           if payload['preserved']:

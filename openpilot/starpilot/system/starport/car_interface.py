@@ -304,10 +304,16 @@ class DedicatedLease:
     self.lease = self.iface = None
     self._ensure()
 
+  def _acquire_lease(self, credentials, cancelled, **kwargs):
+    lease = self.lease
+    if lease is None:
+      raise DedicatedUnavailable("Android Auto Wi-Fi lease unavailable")
+    return lease.acquire(credentials, cancelled=cancelled, **kwargs)
+
   def acquire(self, credentials, cancelled: Callable[[], bool] = lambda: False, **kwargs):
     self._ensure()
     try:
-      local_ip = self.lease.acquire(credentials, cancelled=cancelled, **kwargs)
+      local_ip = self._acquire_lease(credentials, cancelled, **kwargs)
     except NetworkError as error:
       if self.legacy or cancelled():
         raise
@@ -322,7 +328,7 @@ class DedicatedLease:
         self.log("wifi_dedicated_reopen", error=str(error) or type(error).__name__)
         self._reopen()
         try:
-          local_ip = self.lease.acquire(credentials, cancelled=cancelled, **kwargs)
+          local_ip = self._acquire_lease(credentials, cancelled, **kwargs)
         except NetworkError as retry_error:
           if self.legacy or cancelled() or isinstance(retry_error, JoinTimeout):
             raise
@@ -335,7 +341,7 @@ class DedicatedLease:
       # aa0 itself failed; finish this same join on wlan0 rather than report a failure to the car.
       self._fall_back(error)
       self._ensure()
-      local_ip = self.lease.acquire(credentials, cancelled=cancelled, **kwargs)
+      local_ip = self._acquire_lease(credentials, cancelled, **kwargs)
       self.aa0_failed = not isinstance(error, DedicatedUnavailable)
       return local_ip
     if not self.legacy:

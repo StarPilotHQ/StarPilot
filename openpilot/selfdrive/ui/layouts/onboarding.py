@@ -6,7 +6,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.button import Button, ButtonStyle
 from openpilot.system.ui.widgets.label import Label
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.selfdrive.ui.layouts.training_guide import TrainingGuide
 from openpilot.common.version import terms_version, training_version
 
@@ -67,7 +67,7 @@ class DeclinePage(Widget):
                                  click_callback=self._on_uninstall_clicked)
 
   def _on_uninstall_clicked(self):
-    ui_state.params.put_bool("DoUninstall", True, block=True)
+    live_params(ui_state.params).put_bool("DoUninstall", True, block=True)
     gui_app.request_close()
 
   def _render(self, _):
@@ -108,13 +108,13 @@ class OnboardingWindow(Widget):
     self._state = OnboardingState.TERMS
 
   def _on_terms_accepted(self):
-    ui_state.params.put("HasAcceptedTerms", terms_version, block=True)
+    live_params(ui_state.params).put("HasAcceptedTerms", terms_version, block=True)
     self._state = OnboardingState.ONBOARDING
     if self._training_done:
       gui_app.pop_widget()
 
   def _on_completed_training(self):
-    ui_state.params.put("CompletedTrainingVersion", training_version, block=True)
+    live_params(ui_state.params).put("CompletedTrainingVersion", training_version, block=True)
 
   def _render(self, _):
     if self._state == OnboardingState.TERMS:

@@ -292,6 +292,7 @@ async def handle_get_stream(state: ServerState, raw_body: bytes, content_type: s
       stream_dict.pop(session.identifier, None)
       schedule_teardown(state)
 
+    assert session.run_task is not None
     session.run_task.add_done_callback(remove_finished_session)
 
   return _json_response({"sdp": answer.sdp, "type": answer.type})

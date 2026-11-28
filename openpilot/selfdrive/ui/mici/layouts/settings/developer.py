@@ -7,7 +7,7 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle, Big
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog, BigConfirmationCircleButton
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.starpilot.car.hyundai.aol import ioniq6_alpha_long_available
 from openpilot.starpilot.car.ford.longitudinal_preferences import release_long_available as ford_release_long_available
 from opendbc.car.volkswagen.meb_modes import MEB_CARS, settings_capable as meb_settings_capable
@@ -199,13 +199,13 @@ class DeveloperLayoutMici(NavScroller):
 
   def _on_always_hold(self, state: bool):
     if ui_state.is_offroad():
-      ui_state.params.put_bool(HOLD_KEY, state, block=True)
+      live_params(ui_state.params).put_bool(HOLD_KEY, state, block=True)
     self._always_hold_toggle.set_checked(ui_state.params.get_bool(HOLD_KEY))
 
   def _on_joystick_debug_mode(self, state: bool):
-    ui_state.params.put_bool("JoystickDebugMode", state, block=True)
-    ui_state.params.put_bool("LongitudinalManeuverMode", False, block=True)
-    ui_state.params.put_bool("LateralManeuverMode", False, block=True)
+    live_params(ui_state.params).put_bool("JoystickDebugMode", state, block=True)
+    live_params(ui_state.params).put_bool("LongitudinalManeuverMode", False, block=True)
+    live_params(ui_state.params).put_bool("LateralManeuverMode", False, block=True)
 
   def _on_alpha_long_enabled(self, state: bool):
     def do_toggle(_state: bool):
@@ -215,7 +215,7 @@ class DeveloperLayoutMici(NavScroller):
               ui_state.is_release and not (meb_settings_capable(ui_state.CP) or ford_release_long_available(ui_state.CP))))):
         self._update_toggles()
         return
-      ui_state.params.put_bool("AlphaLongitudinalEnabled", _state, block=True)
+      live_params(ui_state.params).put_bool("AlphaLongitudinalEnabled", _state, block=True)
       restart_needed_callback()
       self._update_toggles()
 

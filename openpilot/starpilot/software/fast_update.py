@@ -112,7 +112,7 @@ def run(command, cwd, progress=None, *, timeout=None, download=False, cancelled=
             pending_progress = None
             progress_at = time.monotonic()
           for key, _ in selector.select(min(0.1, max(0.0, deadline - time.monotonic()))):
-            chunk = os.read(key.fileobj.fileno(), 4096)
+            chunk = os.read(key.fd, 4096)
             if not chunk:
               selector.unregister(key.fileobj)
               continue

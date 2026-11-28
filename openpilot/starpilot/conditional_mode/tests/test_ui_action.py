@@ -145,6 +145,7 @@ class TestUiAction(unittest.TestCase):
         event = self.request(stamp + 10_000_000, effective=effective)
         proposal, snapshot = self.sample(stamp + 20_000_000, ui_event=event, effective=effective)
         self.assertEqual(self.owner.manual.code, next_manual_status(self.choice, 0, effective))
+        assert self.owner.manual_state is not None
         self.assertEqual(self.owner.manual_state.intent, ManualIntent.FORCE_CHILL if effective else ManualIntent.FORCE_EXPERIMENTAL)
         self.assertIs(proposal.override_experimental, not effective)
         consumer = ModeConsumer()
@@ -165,6 +166,7 @@ class TestUiAction(unittest.TestCase):
         self.assertIs(result.experimental, not effective)
         event = self.request(stamp + 60_000_000, effective=not effective)
         self.sample(stamp + 70_000_000, ui_event=event, effective=not effective)
+        assert self.owner.manual_state is not None
         self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
         self.assertEqual(self.owner.manual.code, 0)
         self.assertIsNone(self.params.get('ExperimentalMode'))
@@ -232,6 +234,7 @@ class TestUiAction(unittest.TestCase):
     assert context is not None
     self.ack(stamp + 10_000_000)
     current = self.ui.context(self.sm, self.cp, now_ns=stamp + 10_001_000)
+    assert current is not None
     self.assertEqual(context.token, current.token)
     self.params.put_bool('SafeMode', True, block=True)
     self.assertFalse(self.ui.dispatch(context, self.sm, self.cp, self.publisher, now_ns=stamp + 10_002_000))
@@ -325,6 +328,7 @@ class TestUiAction(unittest.TestCase):
           return actual(fd)
         with patch.object(manual_saved.os, 'fsync', side_effect=blocked):
           self.sample(stamp + 20_000_000, ui_event=event)
+          assert self.owner.manual_state is not None
           self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
           self.sample(stamp + 21_000_000)
           self.assertTrue(entered.wait(1))
@@ -332,16 +336,20 @@ class TestUiAction(unittest.TestCase):
           repeated.slcAction.conditionalManual.sequence += 1
           self.sample(stamp + 22_000_000, ui_event=repeated)
           self.assertEqual(self.owner.manual.code, 2)
+          assert self.owner.manual_state is not None
           self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
           release.set()
+          assert self.owner.manual_saved.worker is not None
           self.owner.manual_saved.worker.join(timeout=1)
         self.sample(stamp + 30_000_000)
         if failure:
+          assert self.owner.manual_state is not None
           self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
           self.assertEqual(self.owner.manual_saved.status, 'write_failed')
           self.assertIsNone(read_codes(self.params).raw)
         else:
           self.settle(stamp + 40_000_000)
+          assert self.owner.manual_state is not None
           self.assertEqual(self.owner.manual_state.intent, ManualIntent.FORCE_EXPERIMENTAL)
           self.assertEqual(read_codes(self.params).codes, SavedCodes(2, 0))
 

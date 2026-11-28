@@ -49,7 +49,7 @@ class TransportPause:
         return False, False
       return True, False
     if (eligible and expired_healthy_source and previously_active and previous is not None and
-        previous.allowedLatch and previous.lateralArmed and raw.allowedLatch and raw.lateralArmed and
+        previous.allowedLatch and previous.lateralArmed and raw is not None and raw.allowedLatch and raw.lateralArmed and
         not user_disable):
       self.active = True
       self.producer = producer

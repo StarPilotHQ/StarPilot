@@ -301,6 +301,7 @@ class SoundsSettingsTests(unittest.TestCase):
     session._sounds_ui(FeatureUiAction("open", broken))
     editor = session.sounds_snapshot()
     repair = FeatureInput.target(1900, feature_row_top(editor) + 77, editor)
+    assert repair is not None
     self.assertEqual(repair.kind, "change")
     session._sounds_ui(repair)
     self.assertEqual(self.params.get("WarningSoftVolume"), AUTO)

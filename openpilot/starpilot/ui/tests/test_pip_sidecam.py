@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from contextlib import nullcontext
 from types import SimpleNamespace
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.onroad_customization import default_document
 from unittest.mock import patch
 from unittest.mock import Mock
@@ -458,6 +459,7 @@ def test_renderer_close_releases_every_gpu_and_ipc_resource_once():
   assert textures == [1, 2, 3]
   assert shaders == [9]
   assert images == [first, second]
+  assert isinstance(renderer.stream, PiPStream)
   assert not renderer.stream.connected
 
 
@@ -788,7 +790,7 @@ def test_camera_resolution_adaptation_preserves_saved_crop_and_side_identity():
   assert changed is not None and changed.width == 1344 and changed.height == 760
   assert changed.center_left == (315 * 1344 / 1928, 548 * 760 / 1208)
   assert changed.center_right == (1571 * 1344 / 1928, 539 * 760 / 1208)
-  assert changed.crop('right').x == changed.center_left[0] - changed.crop_size / 2
+  assert require_value(changed.crop('right')).x == changed.center_left[0] - changed.crop_size / 2
   assert mask.width == 1928 and mask.center_left == (315, 548)
   assert mask.for_frame(1928, 1208) is mask
   assert mask.for_frame(640, 480) is None

@@ -67,6 +67,12 @@ class ProjectionParams:
     return self._source.get_param_path(*args, **kwargs)
 
 
+def live_params(params: Params | ProjectionParams) -> Params:
+  if isinstance(params, ProjectionParams):
+    raise AttributeError("Projection parameters are read-only")
+  return params
+
+
 class ProjectionPrimeState:
   """Saved pairing label only; projection never starts the API or alert owner."""
 
@@ -228,8 +234,9 @@ class UIState:
     return self.sm.recv_frame[service] > self.started_frame
 
   def update(self) -> None:
-    if getattr(self, "replay_clock", None) is not None:
-      before = self.replay_clock.sample()
+    replay_clock = getattr(self, "replay_clock", None)
+    if replay_clock is not None:
+      before = replay_clock.sample()
       cache_epoch = getattr(self, "_replay_state_epoch", self.replay_sample.epoch if self.replay_sample is not None else None)
       if before.epoch is not None and before.epoch != cache_epoch:
         self._reset_replay_state()
@@ -237,7 +244,7 @@ class UIState:
         self.replay_needs_reprime = False
         self._replay_reprime_services = set()
       self.sm.update(0)
-      sample = self.replay_clock.sample()
+      sample = replay_clock.sample()
       if sample.epoch is not None and sample.epoch != before.epoch:
         # A seek straddled this receive. Keep only its eligible new primer, and
         # withhold this mixed frame until the next coherent clock sample.
@@ -501,8 +508,9 @@ class UIState:
       self.chestnut_compiled = self.chestnut_active is True or self.chestnut_output_seen
       return
     now = time.monotonic()
-    if not self.started and (self._gpu_artifacts_at is None or now < self._gpu_artifacts_at or now - self._gpu_artifacts_at >= 1.):
-      self.chestnut_compiled, self.chestnut_checking = self._gpu_artifacts.selected_gpu_status()
+    artifacts = self._gpu_artifacts
+    if artifacts is not None and not self.started and (self._gpu_artifacts_at is None or now < self._gpu_artifacts_at or now - self._gpu_artifacts_at >= 1.):
+      self.chestnut_compiled, self.chestnut_checking = artifacts.selected_gpu_status()
       self._gpu_artifacts_at = now
     if cable_connected():
       self.usb_disconnected_ts = None

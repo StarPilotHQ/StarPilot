@@ -73,6 +73,7 @@ class TestBoltManualFriction(unittest.TestCase):
         command, _ = selected.state_control()
         self.assertFalse(command.latActive)
         self.assertEqual(command.actuators.torque, 0.)
+        assert selected.torque_host is not None
         self.assertEqual(selected.torque_host.selected, selected.torque_host.vehicle)
 
   def test_estimator_default_cache_path_and_optin_fresh_session_without_gm_learning(self):
@@ -164,10 +165,13 @@ class TestBoltManualFriction(unittest.TestCase):
           for tick in range(300):
             stamp = now + tick * 10_000_000
             learned.logMonoTime['lateralTorqueParameters'] = stamp
+            assert host is not None
             host.apply(controls.LaC, host.sample(learned, now_ns=stamp, lat_active=True))
           self.assertAlmostEqual(controls.LaC.torque_params.friction, friction, places=6)
           self.assertAlmostEqual(controls.LaC.torque_params.latAccelOffset, basis[1], places=6)
+          assert host is not None
           self.assertFalse(host.allow_learning)
+          assert host is not None
           self.assertEqual(host.selected.source.value, 'user')
           if mode == ControllerMode.STARPILOT:
             self.assertEqual(controls.LaC.torque_from_lateral_accel(1., controls.LaC.torque_params),

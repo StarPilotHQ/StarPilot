@@ -432,6 +432,7 @@ def test_interface_lease_ready_heartbeat_and_close(monkeypatch):
   child = iface.child
   time.sleep(0.3)
   iface.close()
+  assert child is not None
   assert child.returncode == 0
 
 

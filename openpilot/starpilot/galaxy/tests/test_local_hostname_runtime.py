@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.galaxy.http_server import ReverseProxy
 from openpilot.starpilot.galaxy.server import make_remote_server, make_server
 from openpilot.starpilot.galaxy.tests import test_auth_runtime
@@ -45,6 +46,7 @@ class HostnameRuntimeTest(unittest.TestCase):
   def test_rebinding_matching_origin_and_forwarded_local_cookie_are_denied(self):
     cookie = self.runtime.request('/api/auth/session', local=True, headers={'Host': self.host})[2]['Set-Cookie'].split(';', 1)[0]
     for host in ('evil.example', 'comma.evil.example', 'anything.home.example'):
+      assert self.runtime.server is not None
       authority = f'{host}:{self.runtime.server.server_port}'
       headers = {'Host': authority, 'Origin': 'http://' + authority, 'Cookie': cookie}
       self.assertEqual(self.runtime.request('/api/auth/session', local=True, headers=headers)[0], 403)
@@ -68,6 +70,7 @@ class HostnameRuntimeTest(unittest.TestCase):
     self.assertEqual(self.runtime.post('/api/auth/logout', {}, local=True, headers={'Host': host, 'Origin': 'http://' + host})[0], 403)
 
   def test_arbitrary_a_only_alias_only_redirects_landing_to_socket_address(self):
+    assert self.runtime.server is not None
     port = self.runtime.server.server_port
     target = f'http://127.0.0.1:{port}/'
     for host in ('custom.home.example', f'custom.home.example:{port}', f'evil.example:{port}'):
@@ -96,7 +99,7 @@ class HostnameRuntimeTest(unittest.TestCase):
 
   def test_duplicate_host_or_origin_is_not_an_allowlist_bypass(self):
     for extra in ('Host: evil.example\r\n', f'Origin: http://evil.example\r\nOrigin: http://{self.host}\r\n'):
-      with socket.create_connection(('127.0.0.1', self.runtime.server.server_port), timeout=2) as connection:
+      with socket.create_connection(('127.0.0.1', require_value(self.runtime.server).server_port), timeout=2) as connection:
         connection.sendall(f'GET /api/auth/session HTTP/1.1\r\nHost: {self.host}\r\n{extra}Connection: close\r\n\r\n'.encode())
         response = http.client.HTTPResponse(connection)
         response.begin()

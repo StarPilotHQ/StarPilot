@@ -10,6 +10,7 @@ from openpilot.starpilot.speed_limits.vision.tests import _identity_fixture as f
 class TestIdentityNativeLifecycle(unittest.TestCase):
   def setUp(self):
     from openpilot.starpilot.speed_limits.vision import speed_face
+    assert speed_face.cv2 is not None
     loader = patch.object(speed_face.cv2.dnn, "readNetFromONNX", side_effect=fixture.load)
     loader.start()
     self.addCleanup(loader.stop)
@@ -25,6 +26,7 @@ class TestIdentityNativeLifecycle(unittest.TestCase):
     self.assertIsNone(result.speed)
     self.assertEqual(len(result.stops), 1)
     self.assertEqual(core.last_classifier_forward_count, 0)
+    assert core._stop_face_filter is not None
     self.assertTrue(core._stop_face_filter.last_rows)
     self.assertIsNone(core.net.rgb256)
 
@@ -32,7 +34,9 @@ class TestIdentityNativeLifecycle(unittest.TestCase):
     before = len(fixture.LOADS)
     core = traffic_signs.TrafficSignModelCore(is_metric=False)
     self.assertEqual(fixture.LOADS[before:], ['joint', 'reader', 'aux'])
+    assert core._stop_face_filter is not None
     net = core._stop_face_filter.net
+    assert core._speed_face_filter is not None
     self.assertIs(net, core._speed_face_filter.net)
     core.set_speed_enabled(False)
     self.assertIsNone(core.classifier_net)
@@ -40,17 +44,20 @@ class TestIdentityNativeLifecycle(unittest.TestCase):
     with patch.object(core, '_load_net', side_effect=RuntimeError('Synthetic reader refusal')), self.assertRaises(RuntimeError):
       core.set_speed_enabled(True)
     self.assertFalse(core.speed_enabled)
+    assert core._stop_face_filter is not None
     self.assertIs(core._stop_face_filter.net, net)
     self.assertIsNone(core.classifier_net)
     before = len(fixture.LOADS)
     core.set_speed_enabled(True)
     self.assertEqual(fixture.LOADS[before:], ['joint', 'reader'])
+    assert core._speed_face_filter is not None
     self.assertIs(core._speed_face_filter.net, net)
 
   def test_nonfinite_STOP_head_invalidates_entire_current_and_clears_refs(self):
     core = traffic_signs.TrafficSignModelCore(is_metric=False, speed_enabled=False)
     core.net.net.stop_hits = True
     core.published_speed_limit_mph = 55
+    assert core._stop_face_filter is not None
     core._stop_face_filter.net.logit = float('nan')
     with self.assertRaises(ValueError):
       core.infer_signs(np.zeros((760, 1344, 3), np.uint8))

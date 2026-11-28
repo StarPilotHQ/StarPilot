@@ -2,6 +2,7 @@ import hashlib
 
 import pytest
 
+from openpilot.common.test import require_value
 from openpilot.common.file_chunker import package_file
 from openpilot.starpilot.models import manager
 from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, DEFAULT_SMALL, DEFAULT_SMALL_SHA256
@@ -95,6 +96,6 @@ def test_shipped_default_is_verified_asynchronously_in_menu(tmp_path, monkeypatc
     assert row["installed"] and row["selectable"] and not row["checking"]
     owner.action("active", {"profile": "small", "model": DEFAULT_SMALL})
     selected = manager.resolve_runtime(False, root=owner.root)
-    assert selected.small_id == DEFAULT_SMALL and selected.small_path.read_bytes() == data
+    assert selected.small_id == DEFAULT_SMALL and require_value(selected.small_path).read_bytes() == data
   finally:
     owner.close()

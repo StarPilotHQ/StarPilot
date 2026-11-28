@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace as NS
 
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.starpilot.longitudinal.profile_document import migrate_profile_document
 from openpilot.starpilot.ui import feature_settings_compact as compact
@@ -331,7 +332,7 @@ class FeatureNavigationTests(unittest.TestCase):
     self.assertFalse(actions)
     controller.press(1990, feature_row_top(state) + 92, state)
     controller.release(1990, feature_row_top(state) + 92, state)
-    self.assertEqual(row_change(actions[0].row).expected, b"0")
+    self.assertEqual(require_value(row_change(actions[0].row)).expected, b"0")
 
   def test_swipes_page_from_controls_disabled_rows_and_blank_space(self):
     controls = (FeatureRow("switch", "Switch", "Off", choices=("Off", "On"), available=True),
@@ -400,7 +401,7 @@ class FeatureNavigationTests(unittest.TestCase):
         actions = []
         controller = FeatureInput(actions.append)
         controller.press(900, 1015, state)
-        self.assertIsNotNone(controller.held)
+        assert controller.held is not None
         controller.cancel_tap()
         controller.release(1800, 800, state)
         self.assertFalse(actions)
@@ -534,7 +535,7 @@ class FeatureNavigationTests(unittest.TestCase):
           controller.release(x, feature_row_top(state) + 92, state)
           self.assertEqual(len(actions), 1)
           request = row_change(actions[0].row, actions[0].direction)
-          self.assertIsNotNone(request)
+          assert request is not None
           self.assertEqual((request.value, request.expected, request.dependencies), (desired, source, row.dependencies))
           actions.clear()
           unavailable = replace(row, available=False)
@@ -554,7 +555,7 @@ class FeatureNavigationTests(unittest.TestCase):
       master = page.rows[0]
       self.assertEqual(master.key, "CurveSpeedController")
       request = row_change(master)
-      self.assertIsNotNone(request)
+      assert request is not None
       if request is None:
         self.fail("the curve master has no action")
       self.assertTrue(owner.apply(request))
@@ -698,7 +699,7 @@ class FeatureNavigationTests(unittest.TestCase):
       owner = FeatureSettingsOwner(params, lambda _group: True, vehicle_fingerprint=lambda: "TOYOTA COROLLA TSS2")
       row = next(row for row in owner.snapshot("curve", parked=True, system_long=True,
                      lateral_context=True, metric=False).rows if row.key == "curve_reset")
-      self.assertEqual(FeatureInput.target(1900, FEATURE_ROW_TOP + 77, FeatureSettingsState(page="curve", rows=(row,))).kind, "reset")
+      self.assertEqual(require_value(FeatureInput.target(1900, FEATURE_ROW_TOP + 77, FeatureSettingsState(page="curve", rows=(row,)))).kind, "reset")
       large = StarShellSession.__new__(StarShellSession)
       self.enterContext(patch.object(large, "feature_request", owner.apply))
       pushed = []

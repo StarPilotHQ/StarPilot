@@ -48,8 +48,11 @@ def main():
                                     sys.executable, '-u', '-m', 'openpilot.starpilot.galaxy.companion_uplink_worker'],
                                    cwd=BASEDIR, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, bufsize=0)
         if child is not None:
-          child.stdin.write(json.dumps({'lease': lease, 'updated': time.monotonic()}).encode() + b'\n')
-          child.stdin.flush()
+          stdin = child.stdin
+          if stdin is None:
+            raise OSError("Phone uplink lease pipe unavailable")
+          stdin.write(json.dumps({'lease': lease, 'updated': time.monotonic()}).encode() + b'\n')
+          stdin.flush()
       except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         if child is not None:
           stop_worker(child)

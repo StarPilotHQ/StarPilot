@@ -4,6 +4,7 @@ import hashlib
 import math
 import pytest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.flm.canonical_surface_adapter import NAMES
 from openpilot.starpilot.flm.live_tracking import LiveTrackingOptimizer
 from openpilot.starpilot.flm.tests.test_live_tracking import episode
@@ -176,11 +177,13 @@ def test_repeated_baseline_ack_does_not_move_first_boundary_or_erase_new_baselin
   return_phase(d)
   o = d.owner
   assert d.ack()
+  assert o.source_recheck is not None
   first = o.source_recheck.first_ack_ns
   row,_ = d.row(error=.045)
   assert [v.episode_id for v in o.source_recheck.baseline] == [row.episode_id]
   for _ in range(10):
     assert d.ack()
+    assert o.source_recheck is not None
     assert o.source_recheck.first_ack_ns == first
     assert [v.episode_id for v in o.source_recheck.baseline] == [row.episode_id]
 
@@ -266,10 +269,10 @@ def test_return_baseline_requires_its_own_current_exact_ack(bad):
     'wrong_hash': {'target_sha256': first.target_sha256},
     'stale': {'control_ns': d.now-100_000_001}}[bad]
   assert not d.ack(offer, **changes)
-  assert o.source_recheck.first_ack_ns == 0 and not offer_state(o)['accepted']
+  assert require_value(o.source_recheck).first_ack_ns == 0 and not offer_state(o)['accepted']
   row, admitted = d.row(error=.045, renew=False)
-  assert not admitted and not o.source_recheck.baseline
-  assert row.episode_id not in {v.episode_id for v in o.source_recheck.before}
+  assert not admitted and not require_value(o.source_recheck).baseline
+  assert row.episode_id not in {v.episode_id for v in require_value(o.source_recheck).before}
 
 
 def test_return_baseline_excludes_pre_ack_partial_duplicate_and_unmatched_windows():
@@ -277,11 +280,14 @@ def test_return_baseline_excludes_pre_ack_partial_duplicate_and_unmatched_window
   return_phase(d)
   o = d.owner
   assert d.ack()
+  assert o.source_recheck is not None
   boundary = o.source_recheck.first_ack_ns
   row,_ = d.row(error=.045)
+  assert o.source_recheck is not None
   assert len(o.source_recheck.baseline) == 1
   refresh(o,d.now)
   assert not o.observe_episode(row,now_ns=d.now)
+  assert o.source_recheck is not None
   assert len(o.source_recheck.baseline) == 1
   unmatched, admitted = d.row(error=0.,goal=.4,kind='large')
   assert not admitted and len(o.source_recheck.baseline) == 1
@@ -290,6 +296,7 @@ def test_return_baseline_excludes_pre_ack_partial_duplicate_and_unmatched_window
   crossing = replace(row,episode_id='e'*64,start_ns=boundary-100_000_000,end_ns=boundary+1_000_000_000)
   refresh(o,d.now)
   assert not o.observe_episode(crossing,now_ns=d.now)
+  assert o.source_recheck is not None
   assert len(o.source_recheck.baseline) == 1
 
 

@@ -85,7 +85,9 @@ class TestCurveStatus(unittest.TestCase):
     self.assertEqual(before, after)
     self.assertFalse(decoded.valid)
     status = observation(decoded.slcState, stamp)
+    assert status is not None
     self.assertTrue(status.applied)
+    assert status is not None
     self.assertFalse(status.curve_only)
 
   def test_invalid_and_contradictory_nested_status_is_not_displayable(self):

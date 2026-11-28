@@ -13,6 +13,7 @@ from unittest.mock import patch
 import wave
 import zipfile
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.audio.downloads import SoundDownloads
 from openpilot.common.params import Params
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
@@ -62,7 +63,7 @@ class SoundDownloadsHttpTest(unittest.TestCase):
                              body=None if payload is None else json.dumps(payload), headers=headers)
           response = connection.getresponse()
           if response.getheader('Set-Cookie'):
-            cookie[0] = response.getheader('Set-Cookie').split(';', 1)[0]
+            cookie[0] = require_value(response.getheader('Set-Cookie')).split(';', 1)[0]
           return response.status, json.loads(response.read())
         finally:
           connection.close()

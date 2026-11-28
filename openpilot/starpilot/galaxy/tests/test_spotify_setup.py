@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
 from openpilot.starpilot.galaxy.http_server import install_origin_allowed
 from openpilot.starpilot.galaxy.server import make_server
@@ -136,7 +137,7 @@ def api(tmp_path, owner):
                headers={'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{server.server_port}'})
   response = conn.getresponse()
   response.read()
-  cookie = response.getheader('Set-Cookie').split(';', 1)[0]
+  cookie = require_value(response.getheader('Set-Cookie')).split(';', 1)[0]
   conn.close()
   yield request, cookie, setup, layout
   server.shutdown()

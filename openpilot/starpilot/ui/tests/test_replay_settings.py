@@ -7,6 +7,7 @@ import time
 from typing import Any, NoReturn, cast
 from unittest.mock import Mock
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.raylib import rl
 import pytest
 
@@ -1084,7 +1085,7 @@ def test_compact_underlying_buttons_are_disabled_during_overlays_and_back_gestur
   from openpilot.starpilot.ui import replay_settings as module
   monkeypatch.setattr(module.gui_app, 'texture', Mock(return_value=NS(width=96, height=48)))
   page = ReplayCompactPage(NS(fonts=Mock(profile=Profile.COMPACT), profile=Profile.COMPACT), NS(close=Mock()))
-  assert page.content.enabled and page.content.cards.enabled
+  assert page.content.enabled and require_value(page.content.cards).enabled
   page.set_enabled(False)
   assert not page.content.enabled and not page.content.cards.enabled
   page.set_enabled(True)

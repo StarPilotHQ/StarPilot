@@ -80,6 +80,7 @@ def test_vision_sign_and_slc_cap_use_configured_units_without_rewriting_set(prof
     sm.advance(now)
     output = runtime.step(sm, cp, now_ns=now, now_boot_ns=now + 4_000_000_000,
                           request=Action('units', 1, state.decisionId, state.presentationId, 'accept'))
+  assert output.result.ceiling is not None
   assert output.result.ceiling.speed_mps == pytest.approx(expected_mps)
   assert car.vCruise == car.vCruiseCluster == 90.
   texts = render(output.message.slcState, car.vCruise)

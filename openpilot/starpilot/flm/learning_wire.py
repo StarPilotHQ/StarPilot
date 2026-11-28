@@ -490,7 +490,7 @@ def result_message(result, session, sequence, now_ns, *, replay_validation=None)
       for p, coefficient in zip(profile.parameters, profile.coefficients, strict=True)
     ):
       raise ValueError('profile parameter bound')
-    if not replay_accepts(replay_validation, profile):
+    if replay_validation is None or not replay_accepts(replay_validation, profile):
       raise ValueError('actual replay validation required')
     value.status = 'qualifiedFit' if result.status == 'qualified' else 'rejected'
     value.reason = _string(result.reason)

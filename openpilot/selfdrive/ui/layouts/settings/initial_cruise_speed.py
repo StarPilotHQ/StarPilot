@@ -3,7 +3,7 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import V_CRUISE_INITIAL, V_CRUISE_MAX, validated_initial_cruise_speed
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.button import Button, ButtonStyle
@@ -31,7 +31,7 @@ def get_speed_options() -> tuple[list[int], int]:
 
 def set_initial_cruise_speed(speed: int) -> None:
   """Save an initial cruise speed in display units"""
-  ui_state.params.put("InitialCruiseSpeedKph", round(speed / _speed_conversion()), block=True)
+  live_params(ui_state.params).put("InitialCruiseSpeedKph", round(speed / _speed_conversion()), block=True)
   ui_state.update_params()
 
 

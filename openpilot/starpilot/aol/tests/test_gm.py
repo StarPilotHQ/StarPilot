@@ -382,7 +382,7 @@ class TestGmAol(unittest.TestCase):
       self.assertFalse(card.CP.openpilotLongitudinalControl)
       self.assertEqual(card.CP.safetyConfigs[0].safetyParam, 16)
       self.assertEqual(card.CP.alternativeExperience, 32)
-      self.assertIsNotNone(card.aol_card_intent)
+      assert card.aol_card_intent is not None
       cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=20.)
       cs.cruiseState.available = True
       cs.cruiseState.enabled = False
@@ -1083,8 +1083,11 @@ class TestGmAol(unittest.TestCase):
           axis.aolAxisState.observedMonoTime, axis.aolAxisState.validUntilMonoTime = now, now + 30_000_000
           state = messaging.new_message('carState', valid=True, logMonoTime=now)
           state.carState = cs
+          assert controls is not None
           controls.sm.update_msgs((now + 1_000) / 1e9, [axis.as_reader(), receipt.as_reader(), state.as_reader()])
+          assert controls is not None
           command, lateral_log = controls.state_control()
+          assert controls is not None
           controls.publish(command, lateral_log)
           self.assertTrue(command.latActive)
           self.assertEqual(command.longActive, not cs.seatbeltUnlatched)

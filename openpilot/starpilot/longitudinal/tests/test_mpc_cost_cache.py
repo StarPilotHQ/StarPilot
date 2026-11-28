@@ -32,6 +32,7 @@ class SolverRecorder:
   def reset(self):
     self.resets += 1
     self.costs.clear()
+    assert self.native is not None
     return self.native.reset()
 
   def cost_set(self, stage, field, data):

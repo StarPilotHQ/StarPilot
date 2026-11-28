@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 
+from openpilot.common.test import require_value
 from openpilot.cereal import custom, log, messaging
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.car.tests.test_hyundai_aol import candidate
@@ -283,8 +284,11 @@ class _Ev6CancelCaller:
   def intent(self, *, fault=False, active=False, now=None):
     now = self.last_now if now is None else now
     owner = self.card.aol_card_intent
+    assert owner is not None
     owner.observe_physical_samples(self.card.CI.CS, now_ns=now)
+    assert owner is not None
     owner.update(self.cs, now_ns=now, fault_active=fault, standard_enabled=active)
+    assert owner is not None
     owner.observe_full_engagement(self.cs, enabled=active, active=active, source_ns=now,
                                  observation_valid=True, now_ns=now, fault_active=fault)
     return owner
@@ -298,6 +302,7 @@ class _Ev6CancelCaller:
     self.parse(Buttons.NONE)
     assert not self.intent().allowed_latch
     assert self.intent(active=True, now=self.last_now + 1).allowed_latch
+    assert self.card.aol_card_intent is not None
     assert self.card.aol_card_intent.physical.authorized
 
   def evidence(self, *, partial=False, lat_only=False, now=None, mutation=None, event=None):
@@ -362,12 +367,13 @@ class _Ev6CancelCaller:
     self.evidence()
     assert not self.fault()
     feedback = self.card.aol_transport_feedback
-    assert feedback.session and feedback.lateral_baseline_ns and feedback.lateral_inventory
+    assert require_value(feedback).session and require_value(feedback).lateral_baseline_ns and require_value(feedback).lateral_inventory
+    assert self.card.aol_card_intent is not None
     assert self.card.aol_card_intent.allowed_latch
 
   def assert_no_exemption(self):
     feedback = self.card.aol_transport_feedback
-    assert not feedback.qualified and not feedback.awaiting and not feedback.paused
+    assert not require_value(feedback).qualified and not require_value(feedback).awaiting and not require_value(feedback).paused
 
 
 @pytest.mark.parametrize('order', ['wire_before_press', 'press_before_wire'])
@@ -385,22 +391,26 @@ def test_ev6_cancel_real_card_async_orders_retain_only_existing_intent(order):
       caller.evidence()
     assert caller.card.aol_cancel_source(caller.cs, caller.last_now) > 0
     assert not caller.fault()
+    assert caller.card.aol_transport_feedback is not None
     first = caller.card.aol_transport_feedback.longitudinal_cancel_ns
     assert first > 0
     caller.assert_no_exemption()
     caller.parse(Buttons.NONE)
     caller.evidence(partial=True)
     assert not caller.fault()
+    assert caller.card.aol_transport_feedback is not None
     assert caller.card.aol_transport_feedback.longitudinal_cancel_ns == first
-    assert caller.card.aol_card_intent.allowed_latch and caller.card.aol_card_intent.output(caller.cs)[0]
+    assert require_value(caller.card.aol_card_intent).allowed_latch and require_value(caller.card.aol_card_intent).output(caller.cs)[0]
     assert not ordinary_axis_acknowledged(caller.card.sm, caller.cp, now_ns=caller.last_now)
     caller.parse()
     caller.evidence(lat_only=True)
     assert not caller.fault()
     assert ordinary_axis_acknowledged(caller.card.sm, caller.cp, now_ns=caller.last_now)
     assert not caller.native.requestedLongitudinal and not caller.native.longitudinalAllowed
+    assert caller.card.aol_transport_feedback is not None
     assert caller.card.aol_transport_feedback.longitudinal_cancel_ns == 0
     caller.assert_no_exemption()
+    assert caller.card.aol_card_intent is not None
     assert caller.card.aol_card_intent.allowed_latch
 
 
@@ -416,6 +426,7 @@ def test_ev6_cancel_rejects_changed_identity_and_continuity(mutation):
     caller.evidence(partial=True, mutation=mutation)
     assert caller.fault()
     caller.assert_no_exemption()
+    assert caller.card.aol_card_intent is not None
     assert not caller.card.aol_card_intent.allowed_latch
 
 
@@ -434,6 +445,7 @@ def test_ev6_cancel_requires_current_parser_batch_and_two_clock_receipts(source)
       assert caller.card.aol_cancel_source(caller.cs, now) == 0
     assert caller.fault()
     caller.assert_no_exemption()
+    assert caller.card.aol_card_intent is not None
     assert not caller.card.aol_card_intent.allowed_latch
 
 
@@ -445,25 +457,31 @@ def test_ev6_cancel_deadline_cannot_be_renewed_by_duplicate_held_or_release():
     caller.parse(Buttons.CANCEL)
     caller.evidence(partial=True)
     assert not caller.fault()
+    assert caller.card.aol_transport_feedback is not None
     first = caller.card.aol_transport_feedback.longitudinal_cancel_ns
     assert not caller.fault()  # Identical Card observation is not a new occurrence.
+    assert caller.card.aol_transport_feedback is not None
     assert caller.card.aol_transport_feedback.longitudinal_cancel_ns == first
     for button in (Buttons.CANCEL, Buttons.NONE):
       caller.parse(button)
       caller.evidence(partial=True)
       assert not caller.fault()
+      assert caller.card.aol_transport_feedback is not None
       assert caller.card.aol_transport_feedback.longitudinal_cancel_ns == first
     # Fresh typed IPC keeps the independent 30ms baseline current. Explicit
     # input times exercise the deadline without a global clock override/sleep.
     for offset in range(20_000_000, 180_000_001, 20_000_000):
       caller.evidence(partial=True, now=first + offset)
       assert not caller.card.aol_disarming_fault(caller.cs, caller.last_now, caller.last_now)
+      assert caller.card.aol_transport_feedback is not None
       assert caller.card.aol_transport_feedback.longitudinal_cancel_ns == first
       caller.assert_no_exemption()
+    assert caller.card.aol_transport_feedback is not None
     assert first + 200_000_001 - caller.card.aol_transport_feedback.lateral_baseline_ns <= 30_000_000
     caller.evidence(partial=True, now=first + 200_000_001)
     assert caller.fault()
     caller.assert_no_exemption()
+    assert caller.card.aol_card_intent is not None
     assert not caller.card.aol_card_intent.allowed_latch
 
 
@@ -481,6 +499,7 @@ def test_ev6_cancel_lateral_and_hard_fault_vetoes_remain_closed(mutation):
     caller.evidence(partial=True, mutation=mutation)
     assert caller.fault()
     caller.assert_no_exemption()
+    assert caller.card.aol_card_intent is not None
     assert not caller.card.aol_card_intent.allowed_latch
 
 
@@ -496,10 +515,11 @@ def test_ev6_cancel_needs_physical_occurrence_and_accepted_lateral_baseline(case
     caller.parse(Buttons.CANCEL if case == 'no_baseline' else Buttons.NONE)
     caller.evidence(partial=True)
     fault = caller.fault()
+    assert caller.card.aol_transport_feedback is not None
     assert caller.card.aol_transport_feedback.longitudinal_cancel_ns == 0
     caller.assert_no_exemption()
     if case == 'non_cancel':
-      assert fault and not caller.card.aol_card_intent.allowed_latch
+      assert fault and not require_value(caller.card.aol_card_intent).allowed_latch
     assert not caller.native.longitudinalAllowed
 
 
@@ -514,6 +534,7 @@ def test_ev6_cancel_never_exempts_controls_mismatch_or_critical_events(event):
     caller.evidence(partial=True, event=event)
     assert caller.fault()
     caller.assert_no_exemption()
+    assert caller.card.aol_card_intent is not None
     assert not caller.card.aol_card_intent.allowed_latch
 
 

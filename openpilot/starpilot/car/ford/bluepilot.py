@@ -226,10 +226,10 @@ class FordBluePilotController(BluePilotLateral):
     measured = self.inputs.get_current_curvature(CS)
     self.last_measured_curvature = measured if math.isfinite(measured) else 0.0
     self.lateral_active = bool(CC.latActive)
-    if self.starpilot_selected and (not self.starpilot_frame_valid or not self.angle.inputs_valid(CS, actuators)):
-      CC = structs.CarControl.new_message(latActive=False)
     if self.starpilot_selected:
       angle = cast("StarPilotFordController", self.angle)
+      if not self.starpilot_frame_valid or not angle.inputs_valid(CS, actuators):
+        CC = structs.CarControl.new_message(latActive=False)
       angle.native_curvature_bounds = None
       if self.measured_seen and CS.out.vEgoRaw > 10.:
         if self.native_pinion_model is not None:

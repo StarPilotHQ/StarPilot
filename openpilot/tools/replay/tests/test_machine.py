@@ -98,6 +98,7 @@ class Machine:
     self.process = subprocess.Popen(self.command, env=self.env, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=self.stderr, text=True)
     def reader():
+      assert self.process is not None
       stdout = self.process.stdout
       assert stdout is not None
       for line in stdout:
@@ -126,12 +127,17 @@ class Machine:
     raise AssertionError(f"No matching status; last={last}, stderr={self.stderr.read()[-6000:]}")
 
   def command_status(self, op, request, **fields):
+    assert self.process is not None
+    assert self.process.stdin is not None
     self.process.stdin.write(json.dumps(dict(op=op, requestId=request, **fields)) + "\n")
+    assert self.process is not None
+    assert self.process.stdin is not None
     self.process.stdin.flush()
     return self.wait(lambda status: status["lastRequestId"] == request)
 
   def close(self):
     if self.process:
+      assert self.process.stdin is not None
       self.process.stdin.close()
       if self.process.poll() is None:
         try:
@@ -139,6 +145,7 @@ class Machine:
         except subprocess.TimeoutExpired:
           self.process.kill()
           self.process.wait(timeout=3)
+      assert self.process.stdout is not None
       self.process.stdout.close()
       self.thread.join(timeout=1)
     self.stderr.close()
@@ -273,13 +280,18 @@ os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
     wrapper.chmod(0o700)
     engine.env['PATH'] = str(engine.root) + os.pathsep + os.environ['PATH']
     def rss():
+      assert engine.process is not None
       return int(Path(f'/proc/{engine.process.pid}/statm').read_text().split()[1]) * os.sysconf('SC_PAGESIZE')
     with engine:
       engine.wait(lambda value: value['state'] == 'paused')
       before = rss()
       enabled.touch()
       try:
+        assert engine.process is not None
+        assert engine.process.stdin is not None
         engine.process.stdin.write(json.dumps({'op': 'seek', 'requestId': 'b1', 'position': 240.1}) + '\n')
+        assert engine.process is not None
+        assert engine.process.stdin is not None
         engine.process.stdin.flush()
         deadline = time.monotonic() + 3
         while (not opened.exists() or rss() > before - 32 * 1024 * 1024) and time.monotonic() < deadline:
@@ -321,7 +333,11 @@ os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
       clock = DisplayClockReader(engine.env)
       enabled.touch()
       try:
+        assert engine.process is not None
+        assert engine.process.stdin is not None
         engine.process.stdin.write(json.dumps({'op': 'seek', 'requestId': 'b1', 'position': 60.1}) + '\n')
+        assert engine.process is not None
+        assert engine.process.stdin is not None
         engine.process.stdin.flush()
         deadline = time.monotonic() + 3
         while not opened.exists() and time.monotonic() < deadline:
@@ -451,12 +467,12 @@ os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
       messaging.recv_one(socket)
       engine.command_status("seek", "c0", position=.1)
       message = messaging.recv_one(socket)
-      self.assertIsNotNone(message)
+      assert message is not None
       self.assertEqual(message.logMonoTime, BOOT + 100_000_000)
       self.assertEqual(message.narrowRoadEncodeIdx.timestampSof, BOOT + 50_000_000)
       engine.command_status("seek", "c1", position=.25)
       message = messaging.recv_one(socket)
-      self.assertIsNotNone(message)
+      assert message is not None
       self.assertEqual(message.logMonoTime, BOOT + 200_000_000)
       self.assertEqual(message.narrowRoadEncodeIdx.frameId, 1)
       self.assertEqual(message.narrowRoadEncodeIdx.timestampSof, BOOT + 150_000_000)
@@ -489,7 +505,7 @@ os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
       received = messaging.recv_one(socket)
       while received is not None and received.logMonoTime < stamp:
         received = messaging.recv_one(socket)
-      self.assertIsNotNone(received)
+      assert received is not None
       self.assertEqual(received.logMonoTime, stamp)
       sample = clock.sample()
       self.assertTrue(sample.valid)
@@ -571,6 +587,7 @@ os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
     with engine:
       failed = engine.wait(lambda value: value.get('error') == 'Selected segment has no playable footage')
       self.assertTrue(failed['paused'])
+      assert engine.process is not None
       self.assertEqual(engine.process.wait(timeout=3), 2)
 
   def test_legacy_wall_correction_and_backwards_seek_follow_recorded_clock_validity(self):
@@ -617,10 +634,12 @@ print(p.pid, flush=True)
 time.sleep(30)
 """
       parent = subprocess.Popen([os.sys.executable, "-c", script, json.dumps(engine.env), *engine.command], stdout=subprocess.PIPE, text=True)
+      assert parent.stdout is not None
       child = int(parent.stdout.readline())
       time.sleep(.3)
       parent.kill()
       parent.wait(timeout=3)
+      assert parent.stdout is not None
       parent.stdout.close()
       deadline = time.monotonic() + 3
       while time.monotonic() < deadline:

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest import mock
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, BY_ID
 from openpilot.starpilot.models.status import ModelHealth, ModelStatus, ModelVariant
 from openpilot.starpilot.ui.feature_settings_state import (feature_action_rects, feature_page_rows, feature_row_top, feature_scroll, toolbar_rects,
@@ -59,7 +60,7 @@ class TestModelPage(unittest.TestCase):
     self.assertTrue(all(not row.available and not row.page for row in page.rows))
     self.assertIsNone(FeatureInput.target(1980, 300, page))
     self.assertIsNone(FeatureInput.target(600, 60, page))
-    self.assertEqual(FeatureInput.target(100, 60, replace(page, sidebar_expanded=False)).kind, "back")
+    self.assertEqual(require_value(FeatureInput.target(100, 60, replace(page, sidebar_expanded=False))).kind, "back")
 
   def test_missing_receipt_does_not_look_active(self):
     status = ModelStatus(BUNDLED_CURRENT, None, None, ModelHealth.IDENTITY_UNAVAILABLE,
@@ -176,6 +177,8 @@ class TestModelManager(unittest.TestCase):
     self.assertEqual(state.rows[0].actions, (("Small", True), ("Big", True)))
     x, y, width, height = feature_action_rects(state.rows[0], feature_row_top(state))[1]
     action = FeatureInput.target(x + width / 2, y + height / 2, state)
+    assert action is not None
+    assert action.row is not None
     self.assertEqual((action.kind, action.row.key, action.direction), ("action", "models:active", 1))
     self.assertEqual([row.label for row in state.rows[:3]], ["Active Models", "Model Randomizer", "Model Catalog"])
     self.assertTrue(all(not row.available for row in state.rows[3:]))
@@ -220,6 +223,7 @@ class TestModelManager(unittest.TestCase):
     self.assertEqual(feature_page_rows(catalog), 4)
     self.assertEqual(feature_scroll(0, 1, 9, feature_page_rows(catalog)), 4)
     first = FeatureInput.target(1000, feature_row_top(catalog) + 77, catalog)
+    assert first is not None
     self.assertEqual((first.kind, first.row), ("details", catalog.rows[0]))
     self.assertEqual(model_request(self.data, "download", "missing", allow_gpu=True),
                      ("download", {"model": "missing", "allowGpuWithoutGpu": True}))

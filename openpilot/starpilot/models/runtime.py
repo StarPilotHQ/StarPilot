@@ -72,12 +72,17 @@ class ModelStatusSource:
     if sm is None:
       from openpilot.cereal import messaging
       sm = messaging.SubMaster(list(MODEL_SERVICES))
+    if sm is None:
+      raise RuntimeError("Model runtime subscription unavailable")
     self.sm = sm
     self.params = params
     self.clock = clock
 
   def snapshot(self) -> ModelStatus:
-    self.sm.update(0)
+    sm = self.sm
+    if sm is None:
+      raise RuntimeError("Model runtime subscription unavailable")
+    sm.update(0)
     from openpilot.selfdrive.modeld.helpers import chestnut_present
     from openpilot.starpilot.models.manager import requested_runtime_id
     return snapshot(self.sm, self.params, self.clock(), requested_id=requested_runtime_id(chestnut_present()))
@@ -105,7 +110,10 @@ class ModelStatusSource:
     return home_model_label(status, commit, config if config["enabled"] else self.laboratory_json(config))
 
   def laboratory_json(self, config: dict) -> dict:
-    self.sm.update(0)
+    sm = self.sm
+    if sm is None:
+      raise RuntimeError("Model runtime subscription unavailable")
+    sm.update(0)
     now = self.clock()
     process = _process(self.sm, now, process_start_ticks)
     output = _output(self.sm, self.params, now) if process is not None else None
@@ -113,7 +121,7 @@ class ModelStatusSource:
     status = project_laboratory_status(config, process, load, output, now)
     if load is None and config['enabled']:
       normal = read_receipt() if process is not None else None
-      if (normal is not None and (normal.pid, normal.process_start_ticks) == (process.pid, process.start_ticks) and
+      if (process is not None and normal is not None and (normal.pid, normal.process_start_ticks) == (process.pid, process.start_ticks) and
           output is not None and output.model_v2_valid and output.driving_data_valid and
           all(normal.loaded_mono_ns <= stamp <= now and now - stamp <= 250_000_000
               for stamp in (output.model_v2_mono_ns, output.driving_data_mono_ns))):

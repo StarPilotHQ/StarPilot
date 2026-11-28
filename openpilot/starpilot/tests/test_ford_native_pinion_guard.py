@@ -13,6 +13,7 @@ from opendbc.car.ford.values import CAR, DBC, CarControllerParams
 from opendbc.bluepilot_lateral.hosts.starpilot.safety_param import init_ford_safety_param_starpilot
 from opendbc.safety.tests.libsafety import libsafety_py
 from openpilot.starpilot.car.ford.bluepilot import FordBluePilotController
+from openpilot.starpilot.car.ford.starpilot_controller import StarPilotFordController
 from openpilot.starpilot.car.ford.controller_selection import FordController
 
 
@@ -90,12 +91,14 @@ def test_pinion_guard_preserves_host_and_native_bounds(car, speed, sign, ratio, 
           if not safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data)):
             blocked.append((frame, hex(address)))
     assert sent > 40
+    angle = controller.bp.angle
+    assert isinstance(angle, StarPilotFordController)
     if refused:
       assert blocked
-      assert controller.bp.angle.native_curvature_bounds is None
+      assert angle.native_curvature_bounds is None
     else:
       assert not blocked, blocked
-      bounds = controller.bp.angle.native_curvature_bounds
+      bounds = angle.native_curvature_bounds
       assert bounds is not None
       low, high = bounds
       assert low <= controller.bp.angle.bp_kappa_cmd <= high
@@ -180,7 +183,9 @@ def test_yaw_guard_keeps_encoded_shadow_inside_native_measurements(car, speed, s
           sent += 1
           assert safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data)), (frame, hex(address))
     assert sent > 30
-    bounds = controller.bp.angle.native_curvature_bounds
+    angle = controller.bp.angle
+    assert isinstance(angle, StarPilotFordController)
+    bounds = angle.native_curvature_bounds
     assert bounds is not None
     assert bounds[0] <= controller.bp.angle.bp_kappa_cmd <= bounds[1]
   finally:

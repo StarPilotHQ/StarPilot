@@ -57,10 +57,13 @@ def merge_sources(sources):
     group = groups[key]
     if {window['identity'] for window in group['windows']} & {window['identity'] for window in source['windows']}:
       raise ValueError('Original advisory windows cannot be counted twice')
-    group['windows'].extend(source['windows'])
+    windows, coordinates = group['windows'], group['coordinate_baselines']
+    if not isinstance(windows, list) or not isinstance(coordinates, dict):
+      raise ValueError('Invalid advisory source group')
+    windows.extend(source['windows'])
     group['missing_metadata_rows'] += source['missing_metadata_rows']
     group['coordinate_baselines'] = {
-      name: value for name, value in group['coordinate_baselines'].items() if source['coordinate_baselines'].get(name) == value
+      name: value for name, value in coordinates.items() if source['coordinate_baselines'].get(name) == value
     }
   return list(groups.values())
 

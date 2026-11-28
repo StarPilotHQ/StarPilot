@@ -145,6 +145,7 @@ class TestSlcUiRuntime(unittest.TestCase):
     result = runtime.step(sm, cp, now_ns=START + 50_000_000, request=action)
     self.assertEqual(result.message.slcState.actionStatus, "accept")
     self.assertFalse(result.message.slcState.hasPending)
+    assert result.result.ceiling is not None
     self.assertGreater(result.result.ceiling.speed_mps, 60.0 / 3.6)
     self.assertAlmostEqual(sm['carState'].vCruise, 60.0)
 
@@ -165,6 +166,7 @@ class TestSlcUiRuntime(unittest.TestCase):
             now_ns = START + 50_000_000
           sm.advance(now_ns)
           rejected = runtime.step(sm, cp, now_ns=now_ns, request=action)
+          assert rejected.result.acceptance is not None
           self.assertEqual(rejected.result.acceptance.basis, 'driver_reject' if action else 'timeout_reject')
           self.assertFalse(rejected.message.slcState.hasPending)
           state = OnroadState(True, False, 20.0, 60.0, speed_limit_from_message(rejected.message.slcState),
@@ -177,6 +179,7 @@ class TestSlcUiRuntime(unittest.TestCase):
           sm.advance(now_ns + 50_000_000)
           restored = runtime.step(sm, cp, now_ns=now_ns + 50_000_000, request=restore)
           self.assertEqual(restored.message.slcState.actionStatus, "adopt")
+          assert restored.result.ceiling is not None
           self.assertAlmostEqual(restored.result.ceiling.speed_mps, 25.0)
 
   def test_adoption_request_still_works_with_lower_selected_cruise(self):
@@ -191,7 +194,7 @@ class TestSlcUiRuntime(unittest.TestCase):
     sm.advance(START + 50_000_000)
     result = runtime.step(sm, cp, now_ns=START + 50_000_000, request=action)
     self.assertEqual(result.message.slcState.actionStatus, "adopt")
-    self.assertIsNotNone(result.result.ceiling)
+    assert result.result.ceiling is not None
 
   def test_projection_does_not_claim_the_removed_use_button(self):
     from openpilot.starpilot.system.starport.projection_onroad import ProjectionOnroad

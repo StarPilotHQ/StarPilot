@@ -10,6 +10,7 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location('handoff_state_migration', Path(__file__).resolve().parents[1] / 'state_migration.py')
 assert spec is not None
 migration = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
 spec.loader.exec_module(migration)
 
 

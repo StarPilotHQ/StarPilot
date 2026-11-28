@@ -70,7 +70,9 @@ def test_actual_card_stock_lkas_then_main_respects_saved_binding(main_action):
         assert card.CS_prev.canValid and not card.CS_prev.canTimeout
         assert card.CS_prev.cruiseState.available
         if tick == 21:
+          assert card.aol_card_intent is not None
           assert card.aol_card_intent.allowed_latch
+      assert card.aol_card_intent is not None
       assert card.aol_card_intent.allowed_latch == (main_action == 0)
       assert not card.last_actuators_output.torqueOutputCan  # No native permission was provided.
     finally:
@@ -92,13 +94,17 @@ def test_actual_controller_dash_follows_aol_without_changing_actuation(alpha):
     ci = CarInterface(stock.params(CAR.KIA_EV6))
     ci.CP.safetyConfigs[-1].safetyParam |= 0x800
   try:
-    parser = CANParser(DBC[CAR.KIA_EV6][Bus.pt], [('LKAS', 0)], ci.CC.CAN.ACAN)
+    from opendbc.car.hyundai.carcontroller import CarController
+
+    controller = ci.CC
+    assert isinstance(controller, CarController)
+    parser = CANParser(DBC[CAR.KIA_EV6][Bus.pt], [('LKAS', 0)], controller.CAN.ACAN)
     for tick in range(120):
       now = 10_000_000_000 + tick * 10_000_000
       ci.update([(now, packets(ci, tick))])
       command = structs.CarControl(enabled=40 <= tick < 80, latActive=20 <= tick < 60)
       _, frames = ci.apply(command.as_reader(), now)
-      steering = [frame for frame in frames if frame[0] == 0x50 and frame[2] == ci.CC.CAN.ACAN]
+      steering = [frame for frame in frames if frame[0] == 0x50 and frame[2] == controller.CAN.ACAN]
       assert len(steering) == 1
       parser.update([(now, steering)])
       values = parser.vl['LKAS']

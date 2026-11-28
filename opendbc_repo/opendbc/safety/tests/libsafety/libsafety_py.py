@@ -100,7 +100,9 @@ class CANPacket:
 ffi.cdef("void mutation_set_active_mutant(int id); int mutation_get_active_mutant(void);")
 
 class LibSafety:
-  pass
+  def safety_rx_hook(self, packet: CANPacket, /) -> bool: ...
+  def aol_get_request_mask(self, /) -> int: ...
+  def aol_get_permission_mask(self, /) -> int: ...
 libsafety: LibSafety
 libpath: str
 

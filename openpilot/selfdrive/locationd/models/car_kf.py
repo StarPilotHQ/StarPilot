@@ -167,12 +167,15 @@ class CarKalman(KalmanFilter):
                               dim_state, dim_state_err, global_vars=CarKalman.global_vars, logger=cloudlog)
 
   def set_globals(self, mass, rotational_inertia, center_to_front, center_to_rear, stiffness_front, stiffness_rear):
-    self.filter.set_global("mass", mass)
-    self.filter.set_global("rotational_inertia", rotational_inertia)
-    self.filter.set_global("center_to_front", center_to_front)
-    self.filter.set_global("center_to_rear", center_to_rear)
-    self.filter.set_global("stiffness_front", stiffness_front)
-    self.filter.set_global("stiffness_rear", stiffness_rear)
+    filter_ = self.filter
+    if filter_ is None:
+      raise RuntimeError("Car Kalman filter unavailable")
+    filter_.set_global("mass", mass)
+    filter_.set_global("rotational_inertia", rotational_inertia)
+    filter_.set_global("center_to_front", center_to_front)
+    filter_.set_global("center_to_rear", center_to_rear)
+    filter_.set_global("stiffness_front", stiffness_front)
+    filter_.set_global("stiffness_rear", stiffness_rear)
 
 
 if __name__ == "__main__":

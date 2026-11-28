@@ -3,7 +3,7 @@ from openpilot.cereal import log, messaging
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
-from openpilot.selfdrive.ui.ui_state import ui_state, device
+from openpilot.selfdrive.ui.ui_state import ui_state, device, live_params
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget
@@ -39,19 +39,19 @@ class BaseCabinCameraDialog(Widget):
 
   def show_event(self):
     super().show_event()
-    ui_state.params.put_bool("IsDriverViewEnabled", True)
+    live_params(ui_state.params).put_bool("IsDriverViewEnabled", True)
     self._publish_alert_sound(None)
     device.set_override_interactive_timeout(300)
-    ui_state.params.remove("DriverTooDistracted")
+    live_params(ui_state.params).remove("DriverTooDistracted")
     self._pm = messaging.PubMaster(['selfdriveState'])
 
   def hide_event(self):
     super().hide_event()
-    ui_state.params.put_bool("IsDriverViewEnabled", False)
+    live_params(ui_state.params).put_bool("IsDriverViewEnabled", False)
     device.set_override_interactive_timeout(None)
 
   def _handle_mouse_release(self, _):
-    ui_state.params.remove("DriverTooDistracted")
+    live_params(ui_state.params).remove("DriverTooDistracted")
 
   def __del__(self):
     self.close()

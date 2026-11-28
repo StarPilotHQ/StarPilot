@@ -59,6 +59,7 @@ class TestAdjacentEvidence(unittest.TestCase):
     candidate = AdjacentTrack(raw.identifier, raw.dRel, raw.yRel, raw.vLead)
     result = evaluate(frame(tracks=(candidate,)))
     self.assertTrue(result.ambiguous)
+    assert result.left is not None
     self.assertEqual(result.left.track_id, 17)
 
   def test_left_right_closest_and_selected_primary_exclusion(self):
@@ -70,11 +71,15 @@ class TestAdjacentEvidence(unittest.TestCase):
     )
     result = evaluate(frame(tracks=tracks))
     self.assertTrue(result.ambiguous)
+    assert result.left is not None
     self.assertEqual(result.left.track_id, 3)
+    assert result.right is not None
     self.assertEqual(result.right.track_id, 4)
     excluded = evaluate(frame(tracks=tracks, primary={3, 4}))
     self.assertTrue(excluded.ambiguous)
+    assert excluded.left is not None
     self.assertEqual(excluded.left.track_id, 1)
+    assert excluded.right is not None
     self.assertEqual(excluded.right.track_id, 2)
     self.assertEqual(result.observed_mono_ns, MONO + 10_000_000)
 
@@ -84,9 +89,11 @@ class TestAdjacentEvidence(unittest.TestCase):
     tracks = (AdjacentTrack(1, 10.0, 6.0, 8.0), AdjacentTrack(2, 20.0, 3.0, 8.0))
     result = evaluate(frame(tracks=tracks))
     self.assertTrue(result.ambiguous)
+    assert result.left is not None
     self.assertEqual(result.left.track_id, 1)
     slow_near = evaluate(frame(tracks=(AdjacentTrack(1, 10.0, 3.0, 1.0), AdjacentTrack(2, 20.0, 3.0, 8.0))))
     self.assertTrue(slow_near.ambiguous)
+    assert slow_near.left is not None
     self.assertEqual(slow_near.left.track_id, 1)
     self.assertFalse(evaluate(frame()).ambiguous)
     self.assertFalse(evaluate(frame(tracks=tracks, standstill=True)).ambiguous)

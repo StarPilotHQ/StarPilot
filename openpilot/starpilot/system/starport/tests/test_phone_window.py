@@ -63,6 +63,7 @@ class PhoneWindowTest(unittest.TestCase):
     self.assertEqual(prompt['address'], '11:22:33:44:55:66')
     self.assertTrue(prompt['prompt']['displayOnly'], 'the code is shown, not waited on')
     FakeWindowBlueZ.bonded.set()
+    assert self.owner.pairing is not None
     self.assertTrue(self.owner.pairing.done.wait(2))
     final = self.owner.phone_window('status', SESSION)
     assert final is not None
@@ -115,7 +116,9 @@ class PhoneWindowTest(unittest.TestCase):
     self.assertIsNone(self.owner.phone_window('status', other))
     self.assertIsNone(self.owner.phone_window('pairing_response', other, prompt_id=prompt['prompt']['id'], accepted=True))
     self.owner.phone_window('cancel_pair', SESSION)
+    assert self.owner.pairing is not None
     self.assertTrue(self.owner.pairing.done.wait(2))
+    assert self.owner.pairing is not None
     self.assertNotEqual(self.owner.pairing.state, 'paired')
 
   def test_ending_projection_closes_the_window_before_the_lease_restores_visibility(self):
@@ -124,6 +127,7 @@ class PhoneWindowTest(unittest.TestCase):
     window = self.owner.pairing
     self.assertIsInstance(window, OpenPairingSession)
     self.owner.release_phone_role(self.lease)  # ty: ignore[invalid-argument-type]  # test double
+    assert window is not None
     self.assertTrue(window.done.is_set())
     self.assertEqual(FakeWindowBlueZ.instances[-1].visibility[-1], ('/org/bluez/hci0', True, False))
     self.assertFalse(self.owner.journal_path.exists())

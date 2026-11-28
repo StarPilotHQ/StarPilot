@@ -43,7 +43,7 @@ class SavedLaneGapTests(unittest.TestCase):
                      {'version': 2, 'enabled': True, 'minimumSpeedMps': 8.9408, 'onePerSignal': False,
                       'autoLaneChange': False, 'autoDelayS': 1.0, 'minimumLaneWidthM': 0.0}):
       restored = decode(json.dumps(document).encode())
-      self.assertIsNotNone(restored)
+      assert restored is not None
       self.assertFalse(restored.close_gap)
       self.assertEqual(restored.close_gap_seconds, 0.75)
     self.assertEqual(decode(json.dumps(to_value(POLICY)).encode()), POLICY)

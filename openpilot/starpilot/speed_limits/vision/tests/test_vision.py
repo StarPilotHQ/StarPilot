@@ -137,6 +137,7 @@ class TestVision(unittest.TestCase):
           'now_boot_ns': 5_050_000_000, 'car_fingerprint': 'IONIQ6', 'drive_session': 'drive-a'}
     valid = vision_observation(decoded, **kw)
     self.assertIs(valid.kind, ObservationKind.VALID)
+    assert valid.candidate is not None
     self.assertAlmostEqual(valid.candidate.speed_mps, 24.5872, places=4)
     self.assertIs(vision_observation(decoded, receipt_mono_ns=1_020_000_000, now_mono_ns=1_030_000_000,
                                      now_boot_ns=7_000_000_001, car_fingerprint='IONIQ6',
@@ -443,12 +444,17 @@ class TestVision(unittest.TestCase):
     self.assertTrue(accepted.message.slcState.hasAccepted)
     self.assertTrue(accepted.message.slcState.hasCeiling)
     self.assertEqual(accepted.message.slcState.sourceProducerSessionId, 'camera-a')
+    assert accepted.result.ceiling is not None
     self.assertAlmostEqual(accepted.result.ceiling.speed_mps, evidence.speedMps)
     sm.advance(2_300_000_000)
     expired = confirmed.step(sm, cp, now_ns=2_300_000_000, now_boot_ns=6_300_000_000)
     self.assertTrue(expired.message.slcState.hasCeiling)
+    assert expired.result.acceptance is not None
     self.assertEqual(expired.result.acceptance.basis, 'stale')
+    assert expired.result.acceptance is not None
     self.assertAlmostEqual(expired.result.acceptance.control_target_mps, evidence.speedMps)
+    assert accepted.result.acceptance is not None
+    assert expired.result.acceptance is not None
     self.assertEqual(expired.result.acceptance.state.accepted, accepted.result.acceptance.state.accepted)
     self.assertIs(confirmed.vision_diagnostic.kind, ObservationKind.STALE)
 
@@ -472,12 +478,18 @@ class TestVision(unittest.TestCase):
                                                    chosen.message.slcState.presentationId, 'accept'))
     self.assertTrue(chosen_accepted.message.slcState.hasAccepted)
     self.assertTrue(chosen_accepted.message.slcState.hasCeiling)
+    assert chosen_accepted.result.ceiling is not None
     self.assertAlmostEqual(chosen_accepted.result.ceiling.speed_mps, dashboard.speedMps)
     dashboard.status = 'unknown'
     sm.advance(2_350_000_000)
     missing = fallback.step(sm, cp, now_ns=2_350_000_000, now_boot_ns=6_350_000_000)
     self.assertTrue(missing.message.slcState.hasCeiling)
+    assert missing.result.acceptance is not None
     self.assertEqual(missing.result.acceptance.basis, 'unknown')
+    assert missing.result.acceptance is not None
     assert missing.result.acceptance.control_target_mps is not None
+    assert missing.result.acceptance is not None
     self.assertAlmostEqual(missing.result.acceptance.control_target_mps, dashboard.speedMps)
+    assert chosen_accepted.result.acceptance is not None
+    assert missing.result.acceptance is not None
     self.assertEqual(missing.result.acceptance.state.accepted, chosen_accepted.result.acceptance.state.accepted)

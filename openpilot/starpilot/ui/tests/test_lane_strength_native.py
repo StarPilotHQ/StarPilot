@@ -3,6 +3,7 @@ from dataclasses import replace
 import unittest
 from unittest.mock import Mock, patch
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.feature_settings_state import (
   FeatureRow, lane_strength_level, row_change, row_default, value_reason, value_text,
 )
@@ -32,7 +33,7 @@ class TestNativeLaneStrength(unittest.TestCase):
     for percent, direction, expected in ((100, -1, '83'), (100, 1, '120'), (33, 1, '50'), (200, -1, '180')):
       row = self.row(percent)
       request = row_change(row, direction)
-      self.assertIsNotNone(request)
+      assert request is not None
       self.assertEqual(request.value, expected)
       self.assertEqual(request.expected, row.source)
       self.assertEqual(request.vehicle_fingerprint, row.vehicle_fingerprint)
@@ -41,8 +42,8 @@ class TestNativeLaneStrength(unittest.TestCase):
     self.assertIsNone(row_change(self.row(33), -1))
     self.assertIsNone(row_change(self.row(200), 1))
     self.assertIsNone(row_change(replace(self.row(), available=False), 1))
-    self.assertEqual(row_default(self.row()).value, '100')
-    self.assertEqual(row_change(replace(self.row(), key='OtherStrength'), 1).value, '101.0')
+    self.assertEqual(require_value(row_default(self.row())).value, '100')
+    self.assertEqual(require_value(row_change(replace(self.row(), key='OtherStrength'), 1)).value, '101.0')
 
   def test_actual_compact_buttons_display_and_dispatch(self):
     from openpilot.starpilot.ui import feature_settings_compact as compact

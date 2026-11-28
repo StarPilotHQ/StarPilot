@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
 import numpy as np
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.raylib import rl
 import pytest
 
@@ -162,7 +163,7 @@ def test_covered_model_keeps_filters_geometry_leads_and_reveal_pixels(monkeypatc
   covered._paint = True
   output = []
   def capture(rect, points, color=None, gradient=None):
-    colors = [color] if color is not None else gradient.colors
+    colors = [color] if color is not None else require_value(gradient).colors
     output.append((points.tolist(), [tuple(getattr(c, k) for k in 'rgba') for c in colors],
                    None if gradient is None else (gradient.start, gradient.end, gradient.stops)))
   monkeypatch.setattr(module, 'draw_polygon', capture)

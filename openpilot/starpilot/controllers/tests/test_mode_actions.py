@@ -1,6 +1,7 @@
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.starpilot.controllers.mode_actions import ModeActionOwner, SwitchbackCooldown
 
@@ -122,7 +123,7 @@ def test_actual_alpha_off_wheel_switchback_mapping_and_replay_denial():
       'observedMonoTime': stamp, 'validUntilMonoTime': stamp + 100_000_000,
       'driveStartMonoTime': fixtures.DRIVE, 'sourceCarStateMonoTime': stamp,
       'settingsFingerprint': settings_fingerprint(f.settings.refresh(fixtures.NOW)),
-      'buttonMapFingerprint': read_button_map(f.params, include_ioniq_media=True).fingerprint(),
+      'buttonMapFingerprint': require_value(read_button_map(f.params, include_ioniq_media=True)).fingerprint(),
       'sourceEpoch': 0, 'sourceBootTime': fixtures.BOOT - 5_000_000,
       'toggle': True, 'button': 'mode', 'press': 'short'}
     owner = ModeActionOwner()

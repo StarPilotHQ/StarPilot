@@ -121,6 +121,8 @@ class EventFullrateCollector(FullrateCollector):
     """A known accepted result changes collection lineage, not live health."""
     try:
       trace = value.effect_trace
+      if self.fit_result is None:
+        return False
       profile = self.fit_result.profile
       trace.validate()
       previous = self.ready[-1][0]

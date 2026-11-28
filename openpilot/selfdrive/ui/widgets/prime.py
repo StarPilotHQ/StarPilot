@@ -1,6 +1,6 @@
 from openpilot.starpilot.ui.raylib import rl
 
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ProjectionPrimeState, ui_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -15,7 +15,10 @@ class PrimeWidget(Widget):
   PRIME_BG_COLOR = rl.Color(51, 51, 51, 255)
 
   def _render(self, rect):
-    if ui_state.prime_state.is_prime():
+    state = ui_state.prime_state
+    if isinstance(state, ProjectionPrimeState):
+      return
+    if state.is_prime():
       self._render_for_prime_user(rect)
     else:
       self._render_for_non_prime_users(rect)

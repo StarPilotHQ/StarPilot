@@ -64,14 +64,17 @@ class TestBoltManualGain(unittest.TestCase):
         saved.put(DOCUMENT_KEY, json.loads(serialize_document(document)), block=True)
         owner = create_gain_owner(saved, cp, controls.LaC)
         controls.LaC.pid.i = .123
+        assert owner is not None
         owner.refresh(now_ns=1_000_000_000)
         for value in (.6, .9):
           document = replace_gain(document, str(cp.carFingerprint), basis, "custom", value)
           saved.put(DOCUMENT_KEY, json.loads(serialize_document(document)), block=True)
+          assert owner is not None
           owner.refresh(now_ns=int(value * 10_000_000_000))
           self.assertEqual(controls.LaC.pid._k_p, [[0.], [value]])
           self.assertEqual(controls.LaC.pid.i, .123)
         saved.put_bool("AdvancedLateralTune", False, block=True)
+        assert owner is not None
         owner.refresh(now_ns=10_000_000_000)
         self.assertEqual(tuple(tuple(row) for row in controls.LaC.pid._k_p), basis.source_table)
         self.assertEqual(controls.LaC.pid.i, .123)

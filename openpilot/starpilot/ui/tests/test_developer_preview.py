@@ -19,7 +19,9 @@ class DeveloperPreviewTests(unittest.TestCase):
                                        (6.0, "SPEED", .0200), (8.0, "CURVE", 0.0)):
       with self.subTest(elapsed=elapsed):
         value = preview_at(flags, elapsed)
+        assert value is not None
         self.assertEqual((value.cem_reason, value.curve_curvature), (reason, curvature))
+        assert value is not None
         self.assertEqual(value.label, "SYNTHETIC REPLAY PREVIEW")
     self.assertIsNone(preview_at(frozenset(), 1.0))
 
@@ -70,7 +72,9 @@ class DeveloperPreviewTests(unittest.TestCase):
       session._visual_preview_flags = frozenset(("cem", "csc"))
       session._snapshot_cache = None
       observed = session.snapshot(ShellMode.ONROAD)
+      assert observed.onroad.visual_preview is not None
       self.assertEqual(observed.onroad.visual_preview.cem_reason, "LEAD")
+      assert observed.onroad.visual_preview is not None
       self.assertEqual(observed.onroad.visual_preview.curve_curvature, .008)
       self.assertEqual(replace(observed, onroad=baseline.onroad), baseline)
       self.assertIsNone(baseline.onroad.visual_preview)

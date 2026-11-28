@@ -29,7 +29,7 @@ class TestMaps(unittest.TestCase):
     self.assertEqual(page.rows[2].value, "3 / 12 groups")
     self.assertTrue(all(not row.available and not row.page for row in page.rows))
     hit = FeatureInput.target(1980, 150, page)
-    self.assertIsNotNone(hit)
+    assert hit is not None
     assert hit is not None
     self.assertEqual(hit.kind, "details")
     self.assertIsNone(hit.row)
@@ -51,12 +51,14 @@ class TestMaps(unittest.TestCase):
     try:
       self.assertEqual(source.snapshot().rows[0].value, "Unavailable")
       wait.set()
+      assert source.pending is not None
       source.pending.result(timeout=1)
       self.assertEqual(source.snapshot().rows[0].value, "Transferring")
       self.assertEqual(len(calls), 1)
       now[0] = source.REFRESH_NS
       source.snapshot()
       with self.assertRaises(OSError):
+        assert source.pending is not None
         source.pending.result(timeout=1)
       self.assertEqual(source.snapshot().rows[0].value, "Unavailable")
     finally:
@@ -75,6 +77,7 @@ class TestMaps(unittest.TestCase):
       session.map_snapshot.assert_not_called()
       visible.return_value = page
       compact.refresh_visible(page)
+      assert page.current is not None
       self.assertEqual(page.current.rows[0].value, "Transferring")
       self.assertIn("open galaxy", page._scroller.add_widgets.call_args.args[0][-1][1])
 

@@ -10,6 +10,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.system.athena import athenad
 
@@ -69,7 +70,7 @@ class UploadPreferencesTest(unittest.TestCase):
          patch.object(athenad, 'network_metered', return_value=True):
       self.params.put_bool('AlwaysAllowUploads', True, block=True)
       athenad.cb(master, item, 1, end, 10, 1)
-      self.assertEqual(athenad.cur_upload_items[1].progress, .1)
+      self.assertEqual(require_value(athenad.cur_upload_items[1]).progress, .1)
       self.params.put_bool('AlwaysAllowUploads', False, block=True)
       with self.assertRaises(athenad.AbortTransferException):
         athenad.cb(master, item, 1, end, 10, 2)

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.starpilot.sentry_mode.actions import commit
 from openpilot.starpilot.sentry_mode.preferences import KEY, Preferences, decode, encode
@@ -94,11 +95,11 @@ class SentryActionsTest(unittest.TestCase):
     owner = SentryOwner(self.params, lambda: True)
     self.assertTrue(owner.apply(FeatureSettingsRequest(SENSITIVITY, None, "0.005", confirmation=True)))
     first = self.path.read_bytes()
-    self.assertEqual(decode(first).settings.sensitivity, 0.005)
+    self.assertEqual(require_value(decode(first)).settings.sensitivity, 0.005)
     self.assertFalse(owner.apply(FeatureSettingsRequest(WARNING, first, "10.1", confirmation=True)))
     self.assertEqual(self.path.read_bytes(), first)
     self.assertTrue(owner.apply(FeatureSettingsRequest(WARNING, first, "10.0", confirmation=True)))
-    self.assertEqual(decode(self.path.read_bytes()).settings.warning_time_seconds, 10.0)
+    self.assertEqual(require_value(decode(self.path.read_bytes())).settings.warning_time_seconds, 10.0)
     self.path.unlink()
     calls = 0
     def parked():

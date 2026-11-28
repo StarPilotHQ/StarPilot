@@ -290,10 +290,15 @@ class AdvancedNetworkSettings(Widget):
     gui_app.push_widget(self._keyboard)
 
   def _update_state(self):
+    from openpilot.selfdrive.ui.ui_state import ProjectionPrimeState
+
     self._wifi_manager.process_callbacks()
 
     # If not using prime SIM, show GSM settings and enable IPv4 forwarding
-    show_cell_settings = self._prime_state.get_type() in self._cell_prime_types
+    prime_state = self._prime_state
+    if isinstance(prime_state, ProjectionPrimeState):
+      return
+    show_cell_settings = prime_state.get_type() in self._cell_prime_types
     if self._allowed():
       self._wifi_manager.set_ipv4_forward(show_cell_settings)
     self._roaming_btn.set_visible(show_cell_settings)

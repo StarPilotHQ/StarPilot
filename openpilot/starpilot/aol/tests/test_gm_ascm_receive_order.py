@@ -6,6 +6,7 @@ from opendbc.car.gm.tests.test_volt_sdgm_control import sdgm_params
 from opendbc.car.gm.tests.test_ascm_intercept import params as ascm_params
 from opendbc.car.gm.values import CAR, apply_gm_auto_hold
 from opendbc.car.structs import car
+from openpilot.common.test import require_value
 from openpilot.cereal import log, messaging
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.common.realtime import Ratekeeper
@@ -75,8 +76,8 @@ def test_ascm_exact_card_raw_companion_survives_older_cached_projection(c9, rada
         card.state_publish(cs, None)
 
     publish(older, fault=condition in ('sm_fault','sm_expired_fault'), valid=condition not in ('sm_invalid','sm_expired_invalid'))
-    assert actual_recv(sd.car_state_sock).logMonoTime == older
-    cached = actual_recv(latest).as_builder()
+    assert require_value(actual_recv(sd.car_state_sock)).logMonoTime == older
+    cached = require_value(actual_recv(latest)).as_builder()
     assert cached.logMonoTime == older
     if condition == 'sm_wrong_source':
       cached.starpilotCarState.sourceCarStateMonoTime -= 1
@@ -87,6 +88,7 @@ def test_ascm_exact_card_raw_companion_survives_older_cached_projection(c9, rada
     def receive_first(sock):
       publish(source, fault=condition == 'raw_fault', enabled=condition != 'missing_exact', valid=condition != 'source_invalid')
       first = actual_recv(sock)
+      assert first is not None
       assert first.logMonoTime == source
       return first
 
@@ -247,6 +249,7 @@ def test_normal_control_receipts_with_aol_disabled(sdgm, c9, initial_active, con
       with patch('openpilot.selfdrive.car.card.messaging.new_message', side_effect=lambda *a, **kw: actual_message(*a, **dict(kw, logMonoTime=stamp))):
         card.state_publish(cs, None)
       received = messaging.recv_one(cs_sock)
+      assert received is not None
       assert received.logMonoTime == stamp
       return received
 

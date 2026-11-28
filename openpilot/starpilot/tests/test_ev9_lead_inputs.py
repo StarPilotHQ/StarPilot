@@ -115,7 +115,7 @@ class TestEV9LeadInputs(unittest.TestCase):
       for parser in ci.can_parsers.values():
         for address in parser.addresses:
           name = parser.dbc.addr_to_msg[address].name
-          fields = {'GEAR': 5} if name == 'ACCELERATOR' else {}
+          fields = {'GEAR': 5.0} if name == 'ACCELERATOR' else {}
           frames.append(packer.make_can_msg(name, parser.bus, fields))
       frames.append(camera_packet(packer, 1, tick+1, 30., -1.))
       stamp = messages.now+OFFSET-1000

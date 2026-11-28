@@ -39,8 +39,10 @@ def test_real_passive_scene_survives_control_reset(aol, lead_present):
                            safe_mode=ObservedBool(False, stamp), owner_context=owner_context(stamp),
                            selected_t_follow_s=1.45, selected_t_follow_observed_mono_ns=stamp)
   # Existing stop commitment precedence is unchanged; AOL never requests control.
+  assert proposal.decision is not None
   assert proposal.decision.reason.value == ('cem_stop' if not aol and not lead_present else 'manual_chill')
   assert proposal.override_experimental is (None if aol else not lead_present)
+  assert proposal.projected is not None
   assert proposal.projected.perceived_stop is (not lead_present)
   if aol:
     assert not host.projector.stop_detector.committed
@@ -61,6 +63,7 @@ def test_real_passive_scene_survives_control_reset(aol, lead_present):
   assert light.call_count == (0 if lead_present else 1)
   data = gauge_data(state)
   if not lead_present:
+    assert data is not None
     assert data.indicator_type is IndicatorType.STOP_LIGHT
   else:
     assert data is None

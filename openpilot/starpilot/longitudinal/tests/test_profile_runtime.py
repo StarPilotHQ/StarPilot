@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.audio.departure_alert import DepartureNotifications
 from openpilot.cereal import log
 from openpilot.common.params import Params
@@ -78,10 +79,11 @@ class ProfileRuntimeTests(unittest.TestCase):
                             (15.0, 0.53), (20.0, 0.44), (25.0, 0.34), (40.0, 0.23)):
       with self.subTest(acceleration_speed=speed):
         tuning = resolve(settings, log.LongitudinalPersonality.aggressive, speed, self.cp, traffic_mode=True)
+        assert tuning is not None
         self.assertAlmostEqual(required_float(tuning.acceleration_max), expected)
     host = ProfileHost(self.params)
-    self.assertAlmostEqual(host.sample(1_000_000_000, log.LongitudinalPersonality.aggressive,
-                                       12.5, self.cp, traffic_mode=True).follow_seconds, 1.175)
+    self.assertAlmostEqual(require_value(host.sample(1_000_000_000, log.LongitudinalPersonality.aggressive,
+                                       12.5, self.cp, traffic_mode=True)).follow_seconds, 1.175)
     self.assertIsNone(host.sample(1_010_000_000, log.LongitudinalPersonality.aggressive,
                                   12.5, self.cp, traffic_mode=None))
     self.assertIsNone(ProfileSmoother().sample(None, log.LongitudinalPersonality.standard, 0.05, traffic_mode=None))
@@ -169,22 +171,31 @@ class ProfileRuntimeTests(unittest.TestCase):
     self.params.put('LongitudinalPersonalityProfiles', legacy_document(profiles, enabled=False), block=True)
     disabled_document = resolve(read_traffic_settings(self.params), log.LongitudinalPersonality.standard,
                                 12.5, self.cp, traffic_mode=True)
+    assert disabled_document is not None
     self.assertAlmostEqual(required_float(disabled_document.acceleration_max), 0.60)
+    assert disabled_document is not None
     self.assertAlmostEqual(required_float(disabled_document.cruise_brake_magnitude), 0.42)
+    assert disabled_document is not None
     self.assertFalse(disabled_document.traffic_braking_custom)
     self.params.put('LongitudinalPersonalityProfiles', legacy_document(profiles, enabled=True), block=True)
 
     self.params.put_bool('TrafficPersonalityProfile', False, block=True)
     retained_profile = resolve(read_traffic_settings(self.params), log.LongitudinalPersonality.standard,
                                12.5, self.cp, traffic_mode=True)
+    assert retained_profile is not None
     self.assertAlmostEqual(required_float(retained_profile.cruise_brake_magnitude), 0.35)
+    assert retained_profile is not None
     self.assertTrue(retained_profile.traffic_braking_custom)
+    assert retained_profile is not None
     self.assertAlmostEqual(required_float(retained_profile.acceleration_max), 1.4)
     self.params.put_bool('CustomPersonalities', False, block=True)
     disabled_master = resolve(read_traffic_settings(self.params), log.LongitudinalPersonality.standard,
                               12.5, self.cp, traffic_mode=True)
+    assert disabled_master is not None
     self.assertAlmostEqual(required_float(disabled_master.cruise_brake_magnitude), 0.42)
+    assert disabled_master is not None
     self.assertFalse(disabled_master.traffic_braking_custom)
+    assert disabled_master is not None
     self.assertNotAlmostEqual(required_float(disabled_master.acceleration_max), 1.4)
     self.assertIsNone(read_settings(self.params))
 

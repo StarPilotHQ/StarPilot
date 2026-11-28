@@ -231,7 +231,8 @@ class PathMarkers:
       lead.lose()
     else:
       lead.strip, lead.box = box, bounds(box)
-    lead.fade_filter.update(calm + (urgent - calm) * urgency(float(lead.info.dRel), lead.info.vRel) if box is not None else 0.0)
+    info = lead.info
+    lead.fade_filter.update(calm + (urgent - calm) * urgency(float(info.dRel), info.vRel) if box is not None and info is not None else 0.0)
     if lead.fade_filter.x < 0.01:
       lead.strip = lead.box = None
 

@@ -356,6 +356,9 @@ class LiveTrackingActor:
   def _submit_probe_queue(self, token, now_ns):
     from openpilot.starpilot.flm.live_tracking_probe_process import make_probe_batch
 
+    process = self.probe_process
+    if process is None:
+      return False
     # The aggregate literal snapshot bound also applies to a batch. Split only
     # numerical work; four genuine endpoints per episode remain mandatory.
     for count in range(len(self.probe_queue), 0, -1):
@@ -363,7 +366,7 @@ class LiveTrackingActor:
         batch = make_probe_batch(tuple(item[0] for item in self.probe_queue[:count]), queued_ns=now_ns)
       except ValueError:
         continue
-      if self.probe_process.submit_probe(batch, token=token, now_ns=now_ns):
+      if process.submit_probe(batch, token=token, now_ns=now_ns):
         self.probe_token = token
         del self.probe_queue[:count]
         if not self.probe_queue:
@@ -377,7 +380,8 @@ class LiveTrackingActor:
 
   def _probe_tick(self, collector, source, *, now_ns):
     """Queue optional numerical work; never update a controller in this actor."""
-    if self.probe_process is None or self.ingress is None:
+    certificate = self.certificate
+    if self.probe_process is None or self.ingress is None or certificate is None:
       return
     if self.restore_pending:
       self.probe_process.poll(token=None, now_ns=now_ns)
@@ -391,10 +395,10 @@ class LiveTrackingActor:
     optimizer = self.ingress.optimizer
     self.reason = optimizer.reason
     accepted = tuple((name, optimizer.accepted[name]) for name in NAMES)
-    profile_hash = full_profile_sha256(self.certificate.binding.baseline_revision, dict(accepted))
-    token = (self.token, self.certificate.model_revision, profile_hash)
+    profile_hash = full_profile_sha256(certificate.binding.baseline_revision, dict(accepted))
+    token = (self.token, certificate.model_revision, profile_hash)
     try:
-      result = self.probe_process.poll_probe(token=token, binding=self.certificate.binding, now_ns=now_ns)
+      result = self.probe_process.poll_probe(token=token, binding=certificate.binding, now_ns=now_ns)
       completed, self.pending_probe_results = self.pending_probe_results, []
       if result is not None:
         completed.append(result)
@@ -433,7 +437,7 @@ class LiveTrackingActor:
         ):
           raise ValueError('owned inline numerical context or deadline differs')
         numeric = self.probe_process.decode_report(
-          prepared['numeric'], expected=(prepared['job_sha256'], expected), prepared_sha=prepared['context_sha256'], binding=self.certificate.binding
+          prepared['numeric'], expected=(prepared['job_sha256'], expected), prepared_sha=prepared['context_sha256'], binding=certificate.binding
         )
         for row in numeric if type(numeric) is tuple else (numeric,):
           self.ingress.observe_probe(row, now_ns=now_ns)
@@ -458,7 +462,7 @@ class LiveTrackingActor:
       from openpilot.starpilot.flm.live_tracking_response import verified_clipped_input
 
       def known_input(candidate, applied):
-        return verified_clipped_input(collector.adapter.replay, candidate, applied, self.certificate.binding)
+        return verified_clipped_input(collector.adapter.replay, candidate, applied, certificate.binding)
 
       if output.limited and not known_input(control, output):
         return  # Missing original CAN/limiter proof is never a numerical input.
@@ -562,7 +566,7 @@ class LiveTrackingActor:
       # recomputes the complete controller/native evidence independently.
       from openpilot.starpilot.flm.live_tracking_probe_process import original_probe_context, prepare_probe_payloads
 
-      expected = original_probe_context(selected, accepted, self.certificate.binding, source, group=group, names=names, now_ns=now_ns)
+      expected = original_probe_context(selected, accepted, certificate.binding, source, group=group, names=names, now_ns=now_ns)
 
       def prepare_probe():
         import json
@@ -593,7 +597,7 @@ class LiveTrackingActor:
               control=endpoint,
               output=emission,
               accepted_full30=accepted,
-              binding=self.certificate.binding,
+              binding=certificate.binding,
               response_witness=witness,
               source=source,
               evidence_ns=now_ns,
@@ -894,7 +898,10 @@ class LiveTrackingActor:
     offer = self._current_publication_offer(now_ns)
     if offer is None:
       return None
-    pose = validate_response_witness(offer.response_witness, self.certificate.binding, now_ns).last_pose_ns
+    certificate = self.certificate
+    if certificate is None:
+      return None
+    pose = validate_response_witness(offer.response_witness, certificate.binding, now_ns).last_pose_ns
     if pose <= self.last_publication_pose_ns:
       return None
     self.last_publication_pose_ns = pose
@@ -903,23 +910,26 @@ class LiveTrackingActor:
   def _current_publication_offer(self, now_ns):
     from openpilot.starpilot.flm.live_tracking_response import response_witness_value, validate_response_witness
 
-    offer = self.ingress.latest_offer
+    ingress, certificate = self.ingress, self.certificate
+    if ingress is None or certificate is None:
+      return None
+    offer = ingress.latest_offer
     if offer is None:
       return None
     try:
       # Structural validation of the owned old message is not current permission.
       offer.validate()
       old = response_witness_value(offer.response_witness)
-      optimizer = self.ingress.optimizer
+      optimizer = ingress.optimizer
       try:
-        current = validate_response_witness(optimizer.response_witness, self.certificate.binding, now_ns)
+        current = validate_response_witness(optimizer.response_witness, certificate.binding, now_ns)
       except (TypeError, ValueError):
-        self.ingress.interrupt('expired_response_witness' if optimizer._witness_expired(now_ns)
-          and offer.binding == self.certificate.binding and old.certificate == self.certificate
+        ingress.interrupt('expired_response_witness' if optimizer._witness_expired(now_ns)
+          and offer.binding == certificate.binding and old.certificate == certificate
           else 'fresh_response_witness_unavailable')
         return None
       state = optimizer.offer_state
-      if offer.binding != self.certificate.binding or old.certificate != self.certificate or state is None:
+      if offer.binding != certificate.binding or old.certificate != certificate or state is None:
         raise ValueError('trial publication identity changed')
       if offer.trial_id != state['trial_id']:
         prior = state.get('prior_accepted')
@@ -942,11 +952,11 @@ class LiveTrackingActor:
         offer = optimizer.offer(now_ns, publication=False)
         if offer is None:
           raise ValueError('current trial publication unavailable')
-        cast(LiveTrackingIngress, self.ingress).latest_offer = offer
-      validate_response_witness(offer.response_witness, self.certificate.binding, now_ns)
+        ingress.latest_offer = offer
+      validate_response_witness(offer.response_witness, certificate.binding, now_ns)
       return offer
     except (AttributeError, TypeError, ValueError):
-      self.ingress.interrupt('fresh_response_witness_unavailable')
+      ingress.interrupt('fresh_response_witness_unavailable')
       return None
 
   def mark_publication(self, offer):
@@ -962,19 +972,20 @@ class LiveTrackingActor:
   def observe_restored(self, application, offer, *, now_ns):
     from openpilot.starpilot.flm.live_trial_owner import LiveTrialApplication
 
-    if self.ingress is None or type(application) is not LiveTrialApplication:
+    certificate = self.certificate
+    if self.ingress is None or certificate is None or type(application) is not LiveTrialApplication:
       return False
     if (
       application.status != 'restored'
-      or application.binding != self.certificate.binding
+      or application.binding != certificate.binding
       or application.trial_id != offer.history_trial_id
       or application.applied != offer.target
       or application.applied_sha256 != offer.target_sha256
       or not 0 < application.control_ns <= now_ns <= application.control_ns + 100_000_000
     ):
       return False
-    validate_response_witness(offer.response_witness, self.certificate.binding, now_ns)
-    if full_profile_sha256(self.certificate.binding.baseline_revision, dict(application.applied)) != offer.target_sha256:
+    validate_response_witness(offer.response_witness, certificate.binding, now_ns)
+    if full_profile_sha256(certificate.binding.baseline_revision, dict(application.applied)) != offer.target_sha256:
       return False
     optimizer = self.ingress.optimizer
     previous = getattr(self.ingress, 'latest_restore_offer', None)

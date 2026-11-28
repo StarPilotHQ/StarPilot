@@ -102,7 +102,7 @@ class NativeCruiseDelayTests(unittest.TestCase):
         expected_state = (20., -.35) if case == 'stock' else (20., -.2)
         np.testing.assert_allclose(current.mpc.x0[1:], expected_state)
         if case == 'profile':
-          self.assertIsNotNone(current.last_profile)
+          assert current.last_profile is not None
           # A valid ordinary profile fades from native 1.45 by dt=.05.
           self.assertAlmostEqual(current.last_profile.follow_seconds, 1.5)
           self.assertAlmostEqual(float(current.mpc.params[0, 4]), current.last_profile.follow_seconds)

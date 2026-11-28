@@ -350,6 +350,7 @@ def test_actual_canfd_card_host_native_location_recovery(family, unavailable_tic
           step(main=1, lkas=1, engaged=False)
         for _ in range(40):
           state, axis, host, command, steering = step(main=1, engaged=False)
+        assert card.aol_card_intent is not None
         assert card.aol_card_intent.allowed_latch
         assert native.aol_get_permission_mask() == 1 and not native.get_controls_allowed()
         assert axis.lateralActive and command.latActive and not host.enabled

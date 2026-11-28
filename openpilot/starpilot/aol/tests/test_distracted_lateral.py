@@ -5,7 +5,7 @@ from unittest import mock
 import pytest
 
 from openpilot.cereal import log
-from openpilot.selfdrive.selfdrived.events import EVENTS, ET, EventName
+from openpilot.selfdrive.selfdrived.events import Alert, EVENTS, ET, EventName
 from openpilot.starpilot.aol.tests.stock_lateral_test_helpers import callers
 from openpilot.starpilot.aol.tests.test_ioniq_availability import car_state
 
@@ -41,6 +41,7 @@ def test_actual_armed_dm_escalation_retains_lateral_and_drops_long(family, full,
         event = EventName.driverDistracted3 if vision else EventName.driverUnresponsive3
         assert event in sd.events.names
         alert = EVENTS[event][ET.PERMANENT]
+        assert isinstance(alert, Alert)
         assert alert.audible_alert == log.SelfdriveState.AudibleAlert.warningImmediate
         assert alert.alert_status == log.SelfdriveState.AlertStatus.critical
     assert not sd.enabled and not command.longActive

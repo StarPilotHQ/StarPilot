@@ -310,7 +310,7 @@ class LaneCenteringController:
       source = self._clearance_observation
       measured = _finite_number(source.measured_curvature) if source is not None else None
       delay = _finite_number(source.lateral_delay_s) if source is not None else None
-      guarded = (0. if measured is None or delay is None else
+      guarded = (0. if source is None or measured is None or delay is None else
                  limit_correction(source.model, base, self._correction, measured, source.speed_mps, delay, self._body))
       if guarded != self._correction:
         self._position_trim *= abs(guarded / self._correction)

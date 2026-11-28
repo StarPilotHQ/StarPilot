@@ -1,5 +1,6 @@
 """Execute the production common action join with each installed action owner."""
 import ast
+from capnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
 from pathlib import Path
 from types import SimpleNamespace
 import math
@@ -58,6 +59,7 @@ def test_actual_common_join_once_and_acceleration_unchanged(owner, tau, kona_tau
            'lat_action_t': .2, 'long_action_t': .2, 'v_ego': 2., 'subaru_tau': tau, 'volkswagen_tau': 0., 'kona_tau': kona_tau, 'filter_action': filter_action}
   exec(common_join(), scope)
   action = scope['action']
+  assert isinstance(action, (_DynamicStructBuilder, _DynamicStructReader))
   total_tau = tau + kona_tau
   alpha = 1. - math.exp(-.05 / total_tau) if total_tau > 0. else 1.
   expected = alpha * baseline.desiredCurvature + (1. - alpha) * previous.desiredCurvature

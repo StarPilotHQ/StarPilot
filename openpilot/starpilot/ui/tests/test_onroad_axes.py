@@ -348,7 +348,9 @@ class TestOnroadAxes(unittest.TestCase):
     self.assertEqual(slowing.e2e_slowdown, 'Lead vehicle')
     self.assertEqual(driving_mode_description(slowing), 'E2E · Lead vehicle')
     from openpilot.starpilot.ui.onroad_cem_gauge import IndicatorType, gauge_data
-    self.assertEqual(gauge_data(slowing).indicator_type, IndicatorType.LEAD)
+    gauge = gauge_data(slowing)
+    assert gauge is not None
+    self.assertEqual(gauge.indicator_type, IndicatorType.LEAD)
     self.assertEqual(rgba(axis_status_color(slowing)), (218, 111, 37, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, longitudinal_active=False))), (10, 186, 181, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, lateral_active=False))), (255, 105, 180, 255))

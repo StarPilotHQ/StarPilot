@@ -75,9 +75,7 @@ class TestCoherentOutput(unittest.TestCase):
     self.assertEqual(model.warp_copied, 'a NPY buffer')
 
 
-class TestCoherentFactory(unittest.TestCase):
-  setUp = load_fixture.TestLaboratoryLoad.setUp
-  factory = load_fixture.TestLaboratoryLoad.factory
+class TestCoherentFactory(load_fixture.LaboratoryLoadFixture):
 
   def test_all_supported_versions_apply_after_verification_before_warmup(self):
     original = laboratory.freeze_request(self.root)

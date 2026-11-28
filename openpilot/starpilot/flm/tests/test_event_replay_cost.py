@@ -127,6 +127,7 @@ def test_transition_reuses_only_exact_plateau_geometry_but_resets_each_real_fram
       with pytest.raises(ValueError):
         current.selected_friction(.1, original_anchor=current.original_effect_anchor)
       if tick >= 102:
+        assert last is not None
         assert current.source is last.source
       last = current
     assert constructor.call_count <= 101  # Ramp configs change; plateau configs do not.

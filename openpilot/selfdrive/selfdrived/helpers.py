@@ -148,8 +148,8 @@ def update_jetlink_swaps(owner, in_control, state=None):
     owner._jetlink_runtime_ticks = (ticks + 1) % max(round(.2 / DT_CTRL), 1)
     runtime = getattr(owner, '_jetlink_runtime', None)
     runtime_valid = getattr(owner, '_jetlink_runtime_valid', False)
-    state = runtime.state if runtime_valid else 'none'
-    if model_ok and big and runtime_valid and runtime.state == 'running' and runtime.active:
+    state = runtime.state if runtime_valid and runtime is not None else 'none'
+    if model_ok and big and runtime_valid and runtime is not None and state == 'running' and runtime.active:
       owner._jetlink_model_provenance = True
     model_ok = model_ok and runtime_valid
   swap = owner.jetlink_swaps.update(model_ok, big, in_control, state=state)

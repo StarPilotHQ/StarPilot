@@ -89,12 +89,14 @@ class ConditionalFeatureTests(unittest.TestCase):
     from opendbc.car.honda.fingerprints import FW_VERSIONS
     from opendbc.car.honda.values import CAR as HONDA
     (ecu, address, subaddress), versions = next(iter(FW_VERSIONS[HONDA.HONDA_CIVIC_BOSCH].items()))
+    assert self.cp is not None
     firmware = self.cp.init("carFw", 1)[0]
     firmware.ecu, firmware.address, firmware.subAddress = ecu, address, subaddress or 0
     firmware.fwVersion, firmware.brand = versions[0], "honda"
+    assert self.cp is not None
     self.assertIsInstance(self.cp.to_dict()["carFw"][0]["fwVersion"], bytes)
     row = self.row("conditional:mode")
-    self.assertIsNotNone(row.capability)
+    assert row.capability is not None
     for malformed in ((), (self.cp.carFingerprint,), (self.cp.carFingerprint, "invalid")):
       self.assertFalse(self.owner.apply(replace(required_change(row), value="End to End", capability=malformed)))
     self.assertTrue(self.owner.apply(replace(required_change(row), value="End to End")))
@@ -107,6 +109,7 @@ class ConditionalFeatureTests(unittest.TestCase):
     # Hashing copies the full CP instead of marking the live builder serialized.
     with warnings.catch_warnings():
       warnings.simplefilter("error", UserWarning)
+      assert self.cp is not None
       self.cp.to_bytes()
 
   def test_mode_request_rejects_changed_baseline_safe_mode_and_final_cp(self):
@@ -495,6 +498,7 @@ class ConditionalFeatureTests(unittest.TestCase):
     child = subprocess.Popen([sys.executable, "-c", script, str(manual_lock_path(self.params))],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
+      assert child.stdout is not None
       self.assertEqual(child.stdout.readline().strip(), "ready")
       self.assertFalse(self.owner.apply(request))
       self.assertEqual(decode_manual(path.read_bytes()), SavedCodes(cem=2, ccm=1))
@@ -568,6 +572,7 @@ class ConditionalFeatureTests(unittest.TestCase):
     child = subprocess.Popen([sys.executable, "-c", script, str(root / ".lock")],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
+      assert child.stdout is not None
       self.assertEqual(child.stdout.readline().strip(), "ready")
       self.assertFalse(self.owner.apply(request))
       self.assertIsNone(self.params.get("ConditionalModeConfig"))

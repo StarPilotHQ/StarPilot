@@ -260,8 +260,11 @@ class RadarD:
     car_stamp = int(sm.logMonoTime['carState'])
     camera_eof = int(sm['modelV2'].timestampEof)
     self.adjacent_sources = (radar_stamp, model_stamp, car_stamp, camera_eof)
+    state = self.radar_state
+    if state is None:
+      return
     primary_ids = frozenset(
-      int(getattr(lead, 'radarTrackId', -1)) for lead in (self.radar_state.leadOne, self.radar_state.leadTwo)
+      int(getattr(lead, 'radarTrackId', -1)) for lead in (state.leadOne, state.leadTwo)
       if bool(getattr(lead, 'present', False)) and bool(getattr(lead, 'radar', False)) and int(getattr(lead, 'radarTrackId', -1)) >= 0
     )
     frame = AdjacentFrame(

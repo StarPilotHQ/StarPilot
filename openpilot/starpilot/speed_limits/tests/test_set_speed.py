@@ -391,6 +391,7 @@ def test_automatic_adoption_does_not_consume_confirmation_actions_and_late_manua
     first = acc.step(acc.new_session('drive'), observation, authority, policy, now_ns=0)
     action = acc.DriverAction('drive', 1, first.state.next_decision_id - 1, acc.ActionKind.ACCEPT)
     output = acc.step(first.state, observation, authority, policy, now_ns=1 if automatic else acc.CONFIRMATION_NS + 1, action=action)
+    assert output.action_receipt is not None
     assert not output.action_receipt.consumed
     assert (output.state.accepted is not None) == automatic
 

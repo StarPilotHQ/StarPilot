@@ -25,8 +25,11 @@ class PandadOrder:
 
   def exchange(self, line):
     assert self.process.poll() is None
+    assert self.process.stdin is not None
     self.process.stdin.write(line + '\n')
+    assert self.process.stdin is not None
     self.process.stdin.flush()
+    assert self.process.stdout is not None
     result = self.process.stdout.readline().strip().split()
     assert result, self.process.poll()
     return result
@@ -97,8 +100,10 @@ class PandadOrder:
     return wire, {'before': before, 'plan': (capable, request, retain), 'heartbeat': self.heartbeat, 'after': after, 'session': session}
 
   def close(self):
+    assert self.process.stdin is not None
     self.process.stdin.close()
     try:
       assert self.process.wait(timeout=10) == 0
     finally:
+      assert self.process.stdout is not None
       self.process.stdout.close()

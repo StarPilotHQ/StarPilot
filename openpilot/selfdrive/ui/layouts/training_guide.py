@@ -15,7 +15,7 @@ from openpilot.selfdrive.ui.onroad.alert_renderer import (ALERT_BORDER_RADIUS, A
                                                           ALERT_LINE_SPACING, ALERT_MARGIN, ALERT_PADDING, AlertSize, AlertStatus)
 from openpilot.selfdrive.ui.onroad.augmented_road_view import BORDER_COLORS
 from openpilot.selfdrive.ui.onroad.hud_renderer import COLORS, FONT_SIZES, UI_CONFIG
-from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
+from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus, live_params
 
 ASSETS = "training"
 MARGIN = 112
@@ -573,7 +573,7 @@ class TrainingGuide(Widget):
     self._step = 0
 
   def _record_front(self, record: bool):
-    ui_state.params.put_bool("RecordFront", record, block=True)
+    live_params(ui_state.params).put_bool("RecordFront", record, block=True)
     self._next()
 
   def _render(self, rect: rl.Rectangle):

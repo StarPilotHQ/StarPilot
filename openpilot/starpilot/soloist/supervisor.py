@@ -523,11 +523,14 @@ class Supervisor:
     self._set('retrying', 'Reconnecting Spotify on the new network…')
 
   def _pull(self, now: float) -> None:
-    snapshot = self.client.snapshot() if self.client is not None else {}
+    client = self.client
+    if client is None:
+      return
+    snapshot = client.snapshot()
     if now < self.pull_at or not (snapshot.get('connected') and snapshot.get('loggedIn')) or snapshot.get('active') or parked():
       return
     self.pull_at = now + PULL_RETRY_SECONDS
-    self.client.send('activate', {})
+    client.send('activate', {})
 
   def _retry_login(self, now: float) -> None:
     self.stop_children()

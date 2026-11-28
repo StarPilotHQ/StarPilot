@@ -438,14 +438,18 @@ class GuiApplication:
 
   def _ffmpeg_writer_thread(self):
     """Background thread that writes frames to ffmpeg."""
+    frames, stop, process = self._ffmpeg_queue, self._ffmpeg_stop_event, self._ffmpeg_proc
+    stdin = process.stdin if process is not None else None
+    if frames is None or stop is None or stdin is None:
+      return
     while True:
       try:
-        data = self._ffmpeg_queue.get(timeout=1.0)
+        data = frames.get(timeout=1.0)
         if data is None:  # Sentinel to stop
           break
-        self._ffmpeg_proc.stdin.write(data)
+        stdin.write(data)
       except queue.Empty:
-        if self._ffmpeg_stop_event.is_set():
+        if stop.is_set():
           break
         continue
       except Exception:
@@ -604,13 +608,17 @@ class GuiApplication:
   def close_ffmpeg(self):
     if self._ffmpeg_thread is not None:
       # Signal thread to stop, send sentinel, then wait for it to drain
-      self._ffmpeg_stop_event.set()
-      self._ffmpeg_queue.put(None)
+      if self._ffmpeg_stop_event is not None:
+        self._ffmpeg_stop_event.set()
+      if self._ffmpeg_queue is not None:
+        self._ffmpeg_queue.put(None)
       self._ffmpeg_thread.join(timeout=30)
 
     if self._ffmpeg_proc is not None:
-      self._ffmpeg_proc.stdin.flush()
-      self._ffmpeg_proc.stdin.close()
+      stdin = self._ffmpeg_proc.stdin
+      if stdin is not None:
+        stdin.flush()
+        stdin.close()
       try:
         self._ffmpeg_proc.wait(timeout=30)
       except subprocess.TimeoutExpired:
@@ -779,7 +787,7 @@ class GuiApplication:
             (present_end - update_end) * 1000, (present_cpu_end - update_cpu_end) * 1000,
           )
 
-        if RECORD:
+        if RECORD and self._render_texture is not None and self._ffmpeg_queue is not None:
           image = rl.load_image_from_texture(self._render_texture.texture)
           data_size = image.width * image.height * 4
           data = image.to_bytes(data_size)
@@ -983,13 +991,16 @@ class GuiApplication:
     import io
     import pstats
 
-    self._render_profiler.disable()
+    profiler = self._render_profiler
+    if profiler is None:
+      return
+    profiler.disable()
     assert self._render_profile_start_time is not None
     elapsed_ms = (time.monotonic() - self._render_profile_start_time) * 1e3
     avg_frame_time = elapsed_ms / self._frame if self._frame > 0 else 0
 
     stats_stream = io.StringIO()
-    pstats.Stats(self._render_profiler, stream=stats_stream).sort_stats("cumtime").print_stats(PROFILE_STATS)
+    pstats.Stats(profiler, stream=stats_stream).sort_stats("cumtime").print_stats(PROFILE_STATS)
     print("\n=== Render loop profile ===")
     print(stats_stream.getvalue().rstrip())
 

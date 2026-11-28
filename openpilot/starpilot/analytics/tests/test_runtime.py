@@ -165,6 +165,7 @@ def test_registered_native_params_roundtrip_and_restart_context():
     assert restored.context['driving_model'] == 'verified'
     assert restored.metadata['dongle_id'] == obj.metadata['dongle_id']
     restored.poll_once()
+    assert isinstance(restored.client, Mock)
     restored.client.send.assert_not_called()
     del restored, obj, params
 

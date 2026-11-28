@@ -221,8 +221,8 @@ class ProjectionOnroad:
       from openpilot.starpilot.ui.onroad_state import OnroadInput
       def emit_slc(request) -> None:
         self.slc_action(request)
-      self._slc_input = OnroadInput(emit_slc, native.profile.LARGE, slop=30)
-      self.onroad.pressed_action = lambda: self._slc_input.pressed_action
+      slc_input = self._slc_input = OnroadInput(emit_slc, native.profile.LARGE, slop=30)
+      self.onroad.pressed_action = lambda: slc_input.pressed_action
       self.pip = None
       self._pip_saved = None
       self._pip_read_ns = None
@@ -377,7 +377,7 @@ class ProjectionOnroad:
     placed = self._map_placement()
     if self.map is not None and placed is None:
       self._release_map()
-    if self.map is None or placed is None or not self.native.ui_state.started:
+    if self.map is None or self.map_feed is None or placed is None or not self.native.ui_state.started:
       return
     self._map_lease.touch()
     document = self.favorites.document if self.favorites is not None else None
@@ -398,6 +398,8 @@ class ProjectionOnroad:
 
   def _pip_layer(self, rect, state, *, submit=None):
     """Shared camera crops, with Android Auto's own blind-spot trigger and placements."""
+    if self.pip is None:
+      return
     native = self.native
     now_ns = time.monotonic_ns()
     if self._pip_read_ns is None or not 0 <= now_ns - self._pip_read_ns < 1_000_000_000:

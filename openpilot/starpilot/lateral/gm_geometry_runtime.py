@@ -82,8 +82,9 @@ class GeometryPublicationOwner:
     if self.delay_read_ns is None or not 0 <= now - self.delay_read_ns < 1_000_000_000:
       self.delay_selected = read_delay(self.params, self.CP)
       self.delay_read_ns = now
-    if self.delay_selected.value is not None:
+    delay = self.delay_selected
+    if delay is not None and delay.value is not None:
       message = original.as_reader().as_builder()
-      message.lateralDelay.lateralDelay = self.delay_selected.value
+      message.lateralDelay.lateralDelay = delay.value
       return message
     return original

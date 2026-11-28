@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest import mock
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.raylib import rl
 
 from opendbc.car.structs import CarParams
@@ -54,7 +55,7 @@ class TestTrafficStatus(unittest.TestCase):
     self.params = Params(temporary.name)
     self.params.put('ModeButtonControl', 6, block=True)
     self.settings_hash = settings_fingerprint(ConditionalSettingsOwner(self.params).refresh(NOW))
-    self.map_hash = read_button_map(self.params, include_ioniq_media=True).fingerprint()
+    self.map_hash = require_value(read_button_map(self.params, include_ioniq_media=True)).fingerprint()
     self.reader = TrafficDisplayProjector()
 
   def project(self, event, **changes):
@@ -180,6 +181,7 @@ class TestTrafficStatus(unittest.TestCase):
     with mock.patch('openpilot.starpilot.ui.runtime_snapshot.paired_clocks_ns', return_value=(NOW, BOOT, 0)):
       shown = adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad
       self.assertTrue(shown.traffic_mode)
+      assert shown.traffic_display is not None
       self.assertEqual(shown.traffic_display.label, 'TRAFFIC')
       self.assertEqual(shown.speed_limit.kind.value, 'stale')  # Invalid SLC does not veto independent Traffic status.
       fonts = mock.Mock()

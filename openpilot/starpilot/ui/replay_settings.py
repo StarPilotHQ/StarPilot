@@ -182,7 +182,7 @@ class ReplayController:
     return {'op': 'stop', 'sessionId': session, 'clientId': self.client_id, 'requestId': uuid.uuid4().hex}
 
   def _read_frame(self, key):
-    if key != self.reader_key:
+    if key != self.reader_key or self.reader is None:
       self._close_reader()
       self.reader = self.reader_factory(*key[:3])
       self.reader_key = key
@@ -293,7 +293,7 @@ class ReplayController:
       return
     self.closed = True
     self.autoplay_at = None
-    if self.pending_op == 'start' or self.pending_op == 'status' and not self.own_session:
+    if self.pending is not None and (self.pending_op == 'start' or self.pending_op == 'status' and not self.own_session):
       def stop_late_start(future):
         try:
           response = future.result()
@@ -739,11 +739,12 @@ class ReplayPage(Widget):
       cards.append(button)
     if self.controller.error:
       cards.append(GreyBigButton('replay unavailable', self.controller.error))
-    self.cards._scroller.items.clear()
-    self.cards._scroller.add_widgets(cards)
+    if self.cards is not None:
+      self.cards._scroller.items.clear()
+      self.cards._scroller.add_widgets(cards)
 
   def _render(self, rect):
-    if self.profile == Profile.COMPACT and self.page == 'routes':
+    if self.profile == Profile.COMPACT and self.page == 'routes' and self.cards is not None:
       self._compact_cards()
       self.cards.render(rect)
       return
@@ -753,7 +754,7 @@ class ReplayPage(Widget):
         self._render_viewer()
       elif self.page == 'detail':
         self._render_detail()
-      elif self.profile == Profile.LARGE:
+      elif self.profile == Profile.LARGE and self.view is not None:
         self.view.render(self._state(), self.input.drag_x, draw_row=self._render_route_row)
 
   def _button(self, label, bounds, enabled=True):

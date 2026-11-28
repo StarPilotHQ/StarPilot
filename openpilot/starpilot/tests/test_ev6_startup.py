@@ -110,6 +110,7 @@ class TestEV6Startup(unittest.TestCase):
       self.addCleanup(holder.close)
       if (capture and requested and mode in ('sent', 'sent_restore') and not warm_fault and not wrong_bus and
           admission_results and admission_results[0]):
+        assert holder.owner is not None
         self.assertIs(holder.owner.outcome, Outcome.SENT_UNCONFIRMED)
         self.assertTrue(ci.CP.openpilotLongitudinalControl)
         self.assertEqual(ci.CP.safetyConfigs[-1].safetyParam,
