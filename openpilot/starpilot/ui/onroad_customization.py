@@ -440,6 +440,20 @@ def default_document():
     for profile, data in PROFILES.items()}}
 
 
+_DEFAULT_COMPACT_LAYOUT = default_document()['layouts']['compact']
+
+
+def compact_left_rail(document) -> bool:
+  return (document.get('layouts', {}).get('compact') == _DEFAULT_COMPACT_LAYOUT and
+          not document.get('widgetOrder', {}).get('compact'))
+
+
+def compact_touch_x(document, x: float) -> float:
+  if compact_left_rail(document):
+    return x + 476 if x < 60 else x - 60
+  return x
+
+
 def validate_map_box(placement, widget):
   box, opacity = widget["box"], widget["opacity"]
   if (type(placement["width"]) is not int or not box["minWidth"] <= placement["width"] <= box["maxWidth"] or

@@ -42,6 +42,24 @@ def placed_at(rect: rl.Rectangle, parent_clip: rl.Rectangle | None = None) -> Ge
 
 
 @contextmanager
+def shift_compact_x(offset: int) -> Generator[None]:
+  if not offset:
+    yield
+    return
+  current = _placement.get()
+  x, y, viewport, parent = current if current is not None else (0, 0, rl.Rectangle(0, 0, 536, 240), None)
+  token = _placement.set((x + offset, y, viewport, parent))
+  rl.rl_push_matrix()
+  rl.rl_translatef(offset, 0, 0)
+  try:
+    yield
+  finally:
+    rl.rl_pop_matrix()
+    _placement.reset(token)
+    end_scissor_mode()
+
+
+@contextmanager
 def clipped(rect: rl.Rectangle, parent: rl.Rectangle) -> Generator[None]:
   bounds = _intersection(rect, parent)
   rl.rl_draw_render_batch_active()

@@ -24,6 +24,7 @@ from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 
 from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
 from openpilot.starpilot.ui.onroad_border import render_compact_half_borders, render_large_half_borders
+from openpilot.starpilot.ui.onroad_customization import compact_left_rail
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_warning
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.onroad_curve import GlowPhase, controlling as curve_controlling, glow_color, intensity, render_glow, status_label
@@ -510,69 +511,73 @@ class OnroadView:
         not (state.driver_override_active or state.aol_latched) or state.alert.critical or state.alert.size == AlertSize.FULL):
       color = rl.Color(18, 40, 57, 255)
     rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
-    clip.begin_scissor_mode(0, 0, 476, 240)
-    try:
-      if self.camera_layer is not None and state.camera_available:
-        self.camera_layer(frame, state)
-      elif self.background_layer is not None:
-        self.background_layer(frame, state)
-      ordered = bool(state.customization.get("widgetOrder", {}).get("compact"))
-      if ordered:
-        self._prepare_compact_fade()
-        rl.draw_texture_ex(self._fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
+    left_rail = compact_left_rail(state.customization)
+    with clip.shift_compact_x(60 if left_rail else 0):
+      clip.begin_scissor_mode(0, 0, 476, 240)
+      try:
+        if self.camera_layer is not None and state.camera_available:
+          self.camera_layer(frame, state)
+        elif self.background_layer is not None:
+          self.background_layer(frame, state)
+        ordered = bool(state.customization.get("widgetOrder", {}).get("compact"))
+        if ordered:
+          self._prepare_compact_fade()
+          rl.draw_texture_ex(self._fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
+          clip.end_scissor_mode()
+          clip.begin_scissor_mode(0, 0, 536, 240)
+          self._ordered_widgets(frame, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None)
+          clip.end_scissor_mode()
+          clip.begin_scissor_mode(0, 0, 476, 240)
+          if self.extra_overlays is not None:
+            self.extra_overlays(frame, state)
+        else:
+          self._prepare_compact_fade()
+          rl.draw_texture_ex(self._fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
+          if state.alert.size == AlertSize.NONE and not driver_camera:
+            self.compact_hud.render(state)
+            if placement(state.customization, "compact", "torque_bar")["enabled"]:
+              self.torque_bar.render(frame, state, 536)
+            if state.stopped_duration_s is not None:
+              self._stopped_timer(state, state.stopped_duration_s)
+          elif not driver_camera and compact_wheel_warning(state):
+            self.compact_hud.render_steering_wheel(state)
+          if self.extra_overlays is not None:
+            self.extra_overlays(frame, state)
+          if monitor_layer := getattr(self, "driver_monitor_layer", None):
+            monitor_layer(frame, state)
+        if not ordered:
+          self.navigation.render(state)
+          self._driving_mode(state)
+          self._clock(state)
+          self._weather(state)
+        if not ordered and not driver_camera and manual_slc_confirmation(self.fonts.profile, state):
+          self._slc_actions(state)
+        signals = state.border_signals
+        direction = (-1 if signals.left_blinker else 1 if signals.right_blinker else 0) if signals else 0
+        if not ordered and state.alert.size != AlertSize.FULL:
+          render_rear_fog(state, "compact")
+        if not ordered and not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE and \
+           (pip_layer := self._legacy_pip_layer(state)) is not None:
+          pip_layer(frame, state)
+        self.alert.render(frame, state.alert, signal_direction=direction)
+      finally:
         clip.end_scissor_mode()
-        clip.begin_scissor_mode(0, 0, 536, 240)
-        self._ordered_widgets(frame, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None)
-        clip.end_scissor_mode()
-        clip.begin_scissor_mode(0, 0, 476, 240)
-        if self.extra_overlays is not None:
-          self.extra_overlays(frame, state)
-      else:
-        self._prepare_compact_fade()
-        rl.draw_texture_ex(self._fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
-        if state.alert.size == AlertSize.NONE and not driver_camera:
-          self.compact_hud.render(state)
-          if placement(state.customization, "compact", "torque_bar")["enabled"]:
-            self.torque_bar.render(frame, state, 536)
-          if state.stopped_duration_s is not None:
-            self._stopped_timer(state, state.stopped_duration_s)
-        elif not driver_camera and compact_wheel_warning(state):
-          self.compact_hud.render_steering_wheel(state)
-        if self.extra_overlays is not None:
-          self.extra_overlays(frame, state)
-        if monitor_layer := getattr(self, "driver_monitor_layer", None):
-          monitor_layer(frame, state)
-      if not ordered:
-        self.navigation.render(state)
-        self._driving_mode(state)
-        self._clock(state)
-        self._weather(state)
-      if not ordered and not driver_camera and manual_slc_confirmation(self.fonts.profile, state):
-        self._slc_actions(state)
-      signals = state.border_signals
-      direction = (-1 if signals.left_blinker else 1 if signals.right_blinker else 0) if signals else 0
-      if not ordered and state.alert.size != AlertSize.FULL:
-        render_rear_fog(state, "compact")
-      if not ordered and not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE and \
-         (pip_layer := self._legacy_pip_layer(state)) is not None:
-        pip_layer(frame, state)
-      self.alert.render(frame, state.alert, signal_direction=direction)
-    finally:
-      clip.end_scissor_mode()
     self._preview_badge(state)
-    if not driver_camera and not state.customization.get("widgetOrder", {}).get("compact"):
-      rail = rl.Rectangle(0, 0, 536, 240)
-      if use_stock:
-        stock_layer(rail, state)
-        self.compact_sidebar.render_personality(rail, state)
-      else:
-        self.compact_sidebar.render(rail, state)
-    clip.begin_scissor_mode(0, 0, 476, 240)
-    try:
-      rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(4, 4, 468, 232), 0.12, 16, 8, color)
-    finally:
-      clip.end_scissor_mode()
-    render_compact_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time())
+    with clip.shift_compact_x(-476 if left_rail else 0):
+      if not driver_camera and not state.customization.get("widgetOrder", {}).get("compact"):
+        rail = rl.Rectangle(0, 0, 536, 240)
+        if use_stock:
+          stock_layer(rail, state)
+          self.compact_sidebar.render_personality(rail, state)
+        else:
+          self.compact_sidebar.render(rail, state)
+    with clip.shift_compact_x(60 if left_rail else 0):
+      clip.begin_scissor_mode(0, 0, 476, 240)
+      try:
+        rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(4, 4, 468, 232), 0.12, 16, 8, color)
+      finally:
+        clip.end_scissor_mode()
+      render_compact_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time())
 
   def _stopped_timer(self, state: OnroadState, seconds: int) -> None:
     profile = str(self.fonts.profile)
