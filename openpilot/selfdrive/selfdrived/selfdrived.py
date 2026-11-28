@@ -843,12 +843,14 @@ class SelfdriveD:
       timed_out = self.sm.frame * DT_CTRL > 6.
       if all_valid or timed_out or (SIMULATION and not REPLAY):
         available_streams = VisionIpcClient.available_streams("camerad", block=False)
-        if VisionStreamType.VISION_STREAM_NARROW_ROAD not in available_streams:
-          self.sm.ignore_alive.add('narrowRoadCameraState')
-          self.sm.ignore_valid.add('narrowRoadCameraState')
-        if VisionStreamType.VISION_STREAM_WIDE_ROAD not in available_streams:
-          self.sm.ignore_alive.add('wideRoadCameraState')
-          self.sm.ignore_valid.add('wideRoadCameraState')
+        for stream, service in ((VisionStreamType.VISION_STREAM_NARROW_ROAD, 'narrowRoadCameraState'),
+                                (VisionStreamType.VISION_STREAM_WIDE_ROAD, 'wideRoadCameraState')):
+          if stream not in available_streams:
+            for ignored in (self.sm.ignore_alive, self.sm.ignore_valid):
+              if isinstance(ignored, set):
+                ignored.add(service)
+              elif service not in ignored:
+                ignored.append(service)
 
         if REPLAY and any(ps.controlsAllowed for ps in self.sm['pandaStates']):
           self.state_machine.state = State.enabled
@@ -1392,7 +1394,7 @@ class SelfdriveD:
   def ordinary_source_withdrawal(self):
     accepted = self.aol_ordinary_source_anchor[2]
     native = self.aol_ordinary_source_native
-    lateral_grant = bool(accepted.allowedLatch and accepted.lateralArmed and not accepted.pauseLateral and
+    lateral_grant = bool(accepted is not None and native is not None and accepted.allowedLatch and accepted.lateralArmed and not accepted.pauseLateral and
                          not getattr(self, 'aol_dm_lateral_inhibit', False) and
                          native.requestedLateral and native.lateralAllowed)
     # Both commands remain inactive. This ACK describes only an actual native
@@ -2178,7 +2180,7 @@ class SelfdriveD:
     """An established host LAT request lost its native grant, not a cold wait."""
     pause = getattr(self, 'aol_transport_pause', None)
     prior = getattr(pause, 'observed_native', None)
-    if (not honda_aol_qualified(self.CP, marked_only=True) or not source_current or
+    if (pause is None or not honda_aol_qualified(self.CP, marked_only=True) or not source_current or
         not self.initialized or not previous.lateral_active or not requested.desired_lateral or
         native is None or previous_intent is None or intent is None or not previous_intent.producerSessionId or
         previous_intent.producerSessionId != intent.producerSessionId or
@@ -2206,6 +2208,9 @@ class SelfdriveD:
                 current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=self.aol_session_id) == native and
                 healthy_transport(self.sm, self.CP, CS, self.aol_session_id, now_ns, native))
 
+
+  def _reconciled_input_pairs(self, companion):
+    return dict(companion.samples) if companion is not None and self.aol_reconciled_sources else {}
 
   def step(self):
     self.aol_lag_takeover_alert = False
@@ -2264,7 +2269,7 @@ class SelfdriveD:
     self.aol_decision_native = native
     if self.aol_replay:
       previous_intent = getattr(self, 'aol_last_intent', None)
-      reconciled_pairs = dict(intent_companion.samples) if intent_companion is not None and self.aol_reconciled_sources else {}
+      reconciled_pairs = self._reconciled_input_pairs(intent_companion)
       reconciled_epoch = intent_companion.integrity_epoch if intent_companion is not None else -1
       source_pair = intent_companion.samples.get(self.aol_car_state_log_ns) if intent_companion is not None else None
       verified = intent_companion.verified_sm_projection if intent_companion is not None else None

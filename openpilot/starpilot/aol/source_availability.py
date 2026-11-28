@@ -109,7 +109,8 @@ def stock_lateral_fault_proof(self, CS, message, now_ns):
   native = getattr(self, 'aol_decision_native', None)
   anchor = getattr(self, 'aol_ordinary_source_anchor', None)
   axis = message.aolAxisState
-  if (published is None or anchor is None or anchor[1] is None or not message.valid or not axis.qualified or published[1] != 'critical' or
+  if (published is None or anchor is None or anchor[1] is None or intent is None or native is None or
+      not message.valid or not axis.qualified or published[1] != 'critical' or
       any(published[4:]) or not stock_lateral_role(self, CS, native, intent) or
       self.aol_authority_lost or getattr(self, 'aol_availability_long_inhibit', False) or
       getattr(self, 'car_state_queue_invalid', False) or getattr(self, 'aol_selected_pair_future', False) or
