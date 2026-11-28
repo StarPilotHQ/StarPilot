@@ -324,6 +324,9 @@ class MiciSidebarWidgets:
                      base1 if direction > 0 else base2, blue)
 
   def _speed_icon(self, rect: rl.Rectangle, state: OnroadState) -> None:
+    fonts = self.fonts
+    if fonts is None:
+      return
     cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
     blue = rl.Color(112, 192, 216, 255)
     rl.draw_circle(int(cx), int(cy), 20, rl.WHITE)
@@ -332,14 +335,17 @@ class MiciSidebarWidgets:
     value = str(round(observation.speed_limit_mps * (3.6 if state.metric else 2.2369362921))) if \
       observation.kind == ObservationKind.VALID and observation.speed_limit_mps is not None else 'S'
     size = 19 if len(value) <= 2 else 16
-    measured = self.fonts.measure(value, FontRole.BOLD, size)
-    self.fonts.draw(value, FontRole.BOLD, size, cx - measured.width / 2, cy - measured.height / 2, rl.BLACK)
+    measured = fonts.measure(value, FontRole.BOLD, size)
+    fonts.draw(value, FontRole.BOLD, size, cx - measured.width / 2, cy - measured.height / 2, rl.BLACK)
 
   def _active_icon(self, rect: rl.Rectangle, color: rl.Color) -> None:
+    fonts = self.fonts
+    if fonts is None:
+      return
     cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
     rl.draw_ring(rl.Vector2(cx, cy), 17, 20, 0, 360, 48, color)
-    measured = self.fonts.measure('E', FontRole.BOLD, 22)
-    self.fonts.draw('E', FontRole.BOLD, 22, cx - measured.width / 2, cy - measured.height / 2, color)
+    measured = fonts.measure('E', FontRole.BOLD, 22)
+    fonts.draw('E', FontRole.BOLD, 22, cx - measured.width / 2, cy - measured.height / 2, color)
 
   def _personality(self, _rect: rl.Rectangle, state: OnroadState) -> None:
     self.personality.render(state)

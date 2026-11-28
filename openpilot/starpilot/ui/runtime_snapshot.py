@@ -196,6 +196,8 @@ def _display_speed(value: Any) -> float | None:
 
 
 def _model_confidence(model: Any | None) -> float | None:
+  if model is None:
+    return None
   try:
     predictions = model.meta.disengagePredictions
     brake = [float(value) for value in predictions.brakeDisengageProbs]
@@ -292,7 +294,10 @@ class PersonalityNotice:
     if hide and is_personality_notice(native_alert):
       native_alert = OnroadAlert()
     try:
-      personality = int(getattr(source.personality, "raw", source.personality))
+      value = getattr(source, "personality", None)
+      if value is None:
+        raise ValueError("Missing personality observation")
+      personality = int(getattr(value, "raw", value))
       if personality not in (0, 1, 2) or event_ns <= 0 or event_ns > now_ns:
         raise ValueError("Invalid personality observation")
     except (AttributeError, TypeError, ValueError):
@@ -692,7 +697,7 @@ class RuntimeSnapshotAdapter:
     experimental = bool(display_selfdrive.experimentalMode) if display_selfdrive is not None else _flag(params, "ExperimentalMode")
     observed_experimental = bool(display_selfdrive.experimentalMode) if display_selfdrive is not None else False
     try:
-      persona = _personality(log.LongitudinalPersonality.schema.enumerants[str(display_selfdrive.personality)])
+      persona = _personality(log.LongitudinalPersonality.schema.enumerants[str(getattr(display_selfdrive, "personality", None))])
     except (AttributeError, KeyError, TypeError, ValueError):
       persona = _personality(_text(params, "LongitudinalPersonality", "1"))
     torque = observe_torque_feedback(
@@ -727,7 +732,7 @@ class RuntimeSnapshotAdapter:
       display_system_long and display_control is not None and getattr(display_control, 'enabled', False) and
       cruise_state is not None and getattr(cruise_state, 'available', False) and
       not (cp is not None and getattr(cp, 'brand', '') == 'toyota' and
-           (display_car.standstill or cruise_state.standstill or not cruise_state.enabled)))
+           (getattr(display_car, "standstill", False) or cruise_state.standstill or not cruise_state.enabled)))
     developer_metrics = ()
     if not (onroad_view_only and stopped_timer_profile == "compact"):
       delay_key = ((after, str(cp.carFingerprint), str(cp.steerControlType), str(cp.lateralTuning.which()), float(cp.steerActuatorDelay))
