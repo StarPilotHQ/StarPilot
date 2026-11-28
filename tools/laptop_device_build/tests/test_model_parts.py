@@ -51,15 +51,15 @@ class TestModelParts(unittest.TestCase):
     dm.write_bytes(b'old dm')
     parts.package_file(dm, dm)
     dm.write_bytes(b'new dm')
-    rdf = source / 'cheddar_driving_tinygrad.pkl'
-    rdf.write_bytes(b'verified cheddar')
+    rdf = source / 'ch3_driving_tinygrad.pkl'
+    rdf.write_bytes(b'verified crumbly cheddar')
     parts.package_file(rdf, rdf)
     rdf.unlink()
     (source / 'driving_tinygrad.pkl').write_bytes(b'obsolete stock')
     with patch.object(sys, 'argv', ['package-models', '--source', str(source), '--destination', str(destination)]):
       package_model_chunks.main()
     self.assertEqual(parts.materialize_file_chunked(destination / dm.name).read_bytes(), b'new dm')
-    self.assertEqual(parts.materialize_file_chunked(destination / rdf.name).read_bytes(), b'verified cheddar')
+    self.assertEqual(parts.materialize_file_chunked(destination / rdf.name).read_bytes(), b'verified crumbly cheddar')
     self.assertEqual({path.name for path in destination.glob('*.chunkmanifest')},
                      {dm.name + '.chunkmanifest', rdf.name + '.chunkmanifest'})
 
