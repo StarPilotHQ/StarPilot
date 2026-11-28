@@ -1255,8 +1255,8 @@ class FeatureSettingsOwner:
       rows.append(self._bool_row(LEAD_TAKEOFF_KEY, "Faster Takeoffs", self.authority("preferences"),
                                 reason="Improves launches from a stop and responds sooner when a lead starts moving. " +
                                        "Selected acceleration profiles, stop detection and vehicle limits still apply."))
-      rows.append(self._bool_row(NUDGE_KEY, "Experimental Speed Nudge", self.authority("preferences"),
-                                reason="Gently recovers toward set speed when Experimental mode hesitates on a clear road. " +
+      rows.append(self._bool_row(NUDGE_KEY, "Speed Nudge in Relaxed", self.authority("preferences"),
+                                reason="Helps End to End return to set speed on clear roads in the Relaxed personality. " +
                                        "Leads, stops, curve limits and driver overrides retain priority."))
       downhill_allowed = allowed and self.authority("long") and self._value(PLANNER_SELECTION_KEY)[0] == "1"
       downhill = self._bool_row(DOWNHILL_KEY, "Coast Downhills", downhill_allowed,

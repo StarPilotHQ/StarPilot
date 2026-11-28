@@ -17,7 +17,7 @@ from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 @pytest.fixture(params=[
   ("LeadApproachBuffer", "Approaching lead buffer", "Off"),
   ("FasterLeadTakeoff", "Faster Takeoffs", "Off"),
-  ("ExperimentalSpeedNudge", "Experimental Speed Nudge", "On"),
+  ("ExperimentalSpeedNudge", "Speed Nudge in Relaxed", "On"),
   ("LowSpeedCruiseOnSet", "Low-Speed Cruise Start", "Off"),
   ("DisengageOnAccelerator", "Disengage on Accelerator Pedal", "Off"),
 ])

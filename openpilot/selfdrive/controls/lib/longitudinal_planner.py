@@ -6,6 +6,7 @@ from dataclasses import replace
 import numpy as np
 
 import openpilot.cereal.messaging as messaging
+from openpilot.cereal import log
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import MAX_ACCEL as TAKEOFF_ACCEL_MAX
 from openpilot.common.constants import CV
@@ -13,6 +14,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
+from openpilot.selfdrive.controls.lib.personality_accel_boost import PersonalityAccelBoost
 from openpilot.starpilot.longitudinal.encouragement import Encouragement
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (LongitudinalMpc, LongitudinalPlanSource, get_T_FOLLOW, get_jerk_factor,
@@ -146,6 +148,7 @@ class LongitudinalPlanner:
     self.clock_ns = clock_ns
     self.allow_throttle = True
     self.accel_boost = AccelBoost()
+    self.personality_accel_boost = PersonalityAccelBoost(dt)
     self.encouragement = Encouragement()
     self.plan_drive_id = 0
     self.throttle_gate = ModelThrottleGate()
@@ -552,14 +555,26 @@ class LongitudinalPlanner:
         self.a_cruise = button_target
     cruise_should_stop = should_stop(v_ego, self.a_cruise, self.stop_speed)
 
+    e2e_active = sm['selfdriveState'].experimentalMode
+    personality = sm['selfdriveState'].personality
+    relaxed = personality == log.LongitudinalPersonality.relaxed
+    boost_blocked = (
+      not e2e_active or reset_state or self.fcw or not self.allow_throttle or self.force_stop_plan.forcing or
+      output_should_stop_mpc or output_should_stop_e2e or cruise_should_stop or self.mpc.solution_status != 0 or
+      curve.effective_mps is not None or traffic_mode is not False or sm['controlsState'].forceDecel or
+      not all(getattr(sm, health).get(service, False)
+              for health in ('alive', 'valid', 'freq_ok') for service in ('modelV2', 'carState', 'radarState'))
+    )
     encouraged_model = self.encouragement.update(
       sm, self.CP, now_ns=sample_now_ns, drive_id=drive_id, dt=self.dt, target_speed=v_cruise,
       model_accel=output_a_target_e2e, mpc_accel=output_a_target_mpc, cruise_accel=self.a_cruise,
       lateral_accel=(v_ego ** 2 * steer_angle_without_offset * CV.DEG_TO_RAD / (self.CP.steerRatio * self.CP.wheelbase)
                      if self.CP.steerRatio > 0 and self.CP.wheelbase > 0 else math.inf),
-      blocked=bool(experimental_speed_nudge is not True or reset_state or self.fcw or not self.allow_throttle or self.force_stop_plan.forcing or
-                   output_should_stop_mpc or cruise_should_stop or self.mpc.solution_status != 0 or
-                   curve.effective_mps is not None or traffic_mode is not False))
+      blocked=bool(boost_blocked or not relaxed or experimental_speed_nudge is not True))
+    if boost_blocked or relaxed:
+      self.personality_accel_boost.reset()
+    else:
+      encouraged_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0)
     manual_model = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise)
     output_a_target_e2e = max(manual_model, encouraged_model)
 
@@ -611,7 +626,7 @@ class LongitudinalPlanner:
       takeoff_frame = project_takeoff(
         sm, self.CP, now_ns=sample_now_ns, drive_id=takeoff_drive_id, stop_plan=self.force_stop_plan,
         acceleration_max=takeoff_max, mpc_accel=output_a_target_mpc, follow_seconds=float(self.mpc.params[0, 4]),
-        blocked=bool(experimental_speed_nudge is not True or reset_state or self.fcw or not self.allow_throttle or traffic_mode is not False or
+        blocked=bool(reset_state or self.fcw or not self.allow_throttle or traffic_mode is not False or
                      self.mpc.solution_status != 0))
       output_a_target, self.output_should_stop = self.lead_takeoff.step(
         True, takeoff_frame, output_a_target, self.output_should_stop)

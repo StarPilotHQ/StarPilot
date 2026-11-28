@@ -15,7 +15,7 @@ def test_nudge_is_default_on_persistent_and_editable_without_a_vehicle():
     owner = FeatureSettingsOwner(params, lambda group: group == 'preferences', vehicle_fingerprint=lambda: None)
     state = owner.snapshot('profiles', parked=False, system_long=False, lateral_context=False, metric=False)
     row = next(row for row in state.rows if row.key == 'ExperimentalSpeedNudge')
-    assert row.label == 'Experimental Speed Nudge'
+    assert row.label == 'Speed Nudge in Relaxed'
     assert row.value == row.default_value == 'On'
     assert row.available and row.vehicle_fingerprint is None
     assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'Off'))
