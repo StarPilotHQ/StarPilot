@@ -672,10 +672,8 @@ class CardIntentTests(unittest.TestCase):
                          (held_ticks != CRUISE_LONG_PRESS, held_ticks == CRUISE_LONG_PRESS))
 
 
-class IpcAxisContractTests(unittest.TestCase):
-  _authority_callers = availability_fixture.IoniqAvailabilityTests._authority_callers
+class IpcAxisContractTests(availability_fixture.IoniqAuthorityFixture):
 
-  _ioniq_availability_callers = availability_fixture.IoniqAvailabilityTests._ioniq_availability_callers
 
   def test_fresh_ioniq_input_gets_full_publication_lease(self):
     from openpilot.starpilot.aol.runtime import current_axis
@@ -776,7 +774,7 @@ class IpcAxisContractTests(unittest.TestCase):
                       0x1BA: 24, 0x1E5: 16, 0x36A: 16})
         stock = CarInterface.get_params(CAR.HYUNDAI_IONIQ_6, fp, [], False, False, False)
         cp = build_ioniq6_hda2_long_candidate(stock, fp)
-        self.assertIsNotNone(cp)
+        assert cp is not None
         # Mirror Card's saved-AOL marker before publishing the LONG candidate.
         cp.safetyConfigs[-1].safetyParam |= 0x0800
         pm = messaging.PubMaster(['aolIntentWire'])
@@ -860,6 +858,7 @@ class IpcAxisContractTests(unittest.TestCase):
       card.sm.update_msgs(now / 1e9, frames)
       fault = card.aol_disarming_fault(cs if state is None else state,
         int(card.sm.logMonoTime['onroadEvents']), now)
+      assert card.aol_card_intent is not None
       card.aol_card_intent.update(cs if state is None else state, fault_active=fault, now_ns=now,
                                  standard_enabled=sd.enabled)
       return fault
@@ -1686,13 +1685,15 @@ class IpcAxisContractTests(unittest.TestCase):
     sm.alive = dict(sm.valid)
     sm.logMonoTime, sm.recv_time = {'pandaStates': 0}, {'pandaStates': 0.0}
 
+    bootstrap_sm = sm
+
     def refresh():
       # IPC receipt follows production by 1us; float seconds need not round-trip ns.
-      sm.logMonoTime.update(carControl=now[0] - 1_000, deviceState=now[0] - 1_000)
-      sm.recv_time.update(carControl=now[0] / 1e9, deviceState=now[0] / 1e9)
+      bootstrap_sm.logMonoTime.update(carControl=now[0] - 1_000, deviceState=now[0] - 1_000)
+      bootstrap_sm.recv_time.update(carControl=now[0] / 1e9, deviceState=now[0] / 1e9)
       for service in ('carControl', 'deviceState'):
-        self.assertLessEqual(sm.logMonoTime[service], int(sm.recv_time[service] * 1e9))
-        self.assertLessEqual(int(sm.recv_time[service] * 1e9), now[0])
+        self.assertLessEqual(bootstrap_sm.logMonoTime[service], int(bootstrap_sm.recv_time[service] * 1e9))
+        self.assertLessEqual(int(bootstrap_sm.recv_time[service] * 1e9), now[0])
 
     def parse_state(selected):
       stamp = now[0] + offset

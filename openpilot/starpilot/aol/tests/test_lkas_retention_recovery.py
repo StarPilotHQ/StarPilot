@@ -4,7 +4,6 @@ Factory CI/RI, actual SD/Controls and v2 native inventory use the existing
 controlled IPC fixture. CAN parsing and receive transport are synthetic;
 feedback validation and physical-button intent processing are unpatched.
 """
-import unittest
 from unittest import mock
 
 from openpilot.cereal import log, messaging
@@ -13,9 +12,7 @@ from opendbc.car.structs import car
 from openpilot.starpilot.aol.tests import test_ioniq_availability as helpers
 
 
-class LkasRetentionRecoveryTests(unittest.TestCase):
-  _authority_callers = helpers.IoniqAvailabilityTests._authority_callers
-  _ioniq_availability_callers = helpers.IoniqAvailabilityTests._ioniq_availability_callers
+class LkasRetentionRecoveryTests(helpers.IoniqAuthorityFixture):
 
   def _terminal_episode(self):
     sd, controls, step, card, receive = self._ioniq_availability_callers()
