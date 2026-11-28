@@ -23517,3 +23517,5 @@ msgstr "Lenkung und Tasten"
 msgid "Storage & Account"
 msgstr "Speicher und Konto"
 
+msgid "End to End"
+msgstr "End-to-End"

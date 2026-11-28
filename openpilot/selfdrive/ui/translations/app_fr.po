@@ -23517,3 +23517,5 @@ msgstr "Direction et boutons"
 msgid "Storage & Account"
 msgstr "Stockage et compte"
 
+msgid "End to End"
+msgstr "De bout en bout"

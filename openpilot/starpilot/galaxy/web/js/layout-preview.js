@@ -22,16 +22,18 @@ export const PREVIEW_SCENES = [
   { id: "slc_display", label: "Display-only speed limit" },
 ]
 const SCENES = PREVIEW_SCENES.map(({ id }) => id)
+const E2E_PREVIEW_REASONS = { cem_stop_light: "Stopping", cem_lead: "Lead vehicle", cem_curve: "Curve" }
 
 // Keep the sketch and its eye controls aligned with sample_state and the native onroad view.
 export function previewScene(scene) {
   const off = scene === "slc_disengaged"
   const lateral = !off && scene !== "long_only"
   const longitudinal = !off && scene !== "aol"
-  const experimental = scene === "experimental" || scene.startsWith("cem_")
+  const slowdown = E2E_PREVIEW_REASONS[scene]
+  const experimental = scene === "experimental" || Boolean(slowdown)
   return { lateral, longitudinal, experimental,
-    border: off ? "#122839" : scene === "slc_pedal" ? "#919b95" : scene.startsWith("cem_") ? "#da6f25" : !longitudinal ? "#0abab5" : !lateral ? "#ff69b4" : "#167f40",
-    mode: off ? "Disengaged" : scene === "slc_pedal" ? "ACC - Override" : !longitudinal ? "Always On Lateral" : experimental ? "ACC - End to End" : "ACC - Chill" }
+    border: off ? "#122839" : scene === "slc_pedal" ? "#919b95" : slowdown ? "#da6f25" : !longitudinal ? "#0abab5" : !lateral ? "#ff69b4" : "#167f40",
+    mode: off ? "Disengaged" : scene === "slc_pedal" ? "ACC - Override" : !longitudinal ? "Always On Lateral" : slowdown ? `E2E · ${slowdown}` : experimental ? "ACC - End to End" : "ACC - Chill" }
 }
 
 export function sceneHidesWidget(scene, profile, id, layout = {}, widgets = {}, sprites = {}) {

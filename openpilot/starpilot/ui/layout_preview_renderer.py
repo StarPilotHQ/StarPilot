@@ -37,6 +37,7 @@ from openpilot.system.ui.lib.shader_polygon import Gradient, draw_polygon
 
 
 CEM_SCENE_REASONS = {"cem_stop_light": "STOP LIGHT", "cem_lead": "LEAD", "cem_curve": "CURVE"}
+E2E_PREVIEW_REASONS = {"cem_stop_light": "Stopping", "cem_lead": "Lead vehicle", "cem_curve": "Curve"}
 IDLE_SECONDS = 30.0
 MAX_SHEET_WIDTH = 2048
 ASSET_DIRECTORY = Path(__file__).parents[2] / "selfdrive/assets"
@@ -103,7 +104,7 @@ def sample_state(scene: str, document: dict) -> OnroadState:
                      longitudinal_active=longitudinal, stock_cruise_active=False,
                      lead_detected=True, gas_pressed_override=scene == 'slc_pedal',
                      slc_system_long_available=longitudinal, slc_wheel_confirmation_available=longitudinal, torque_utilization=0.78 if lateral else 0.0,
-                     customization=document,
+                     customization=document, e2e_slowdown=E2E_PREVIEW_REASONS.get(scene),
                      slc_prompt_open=scene == 'slc_pending',
                      visual_preview=OnroadVisualPreview(cem_reason=CEM_SCENE_REASONS[scene], layout_sample=True) if scene in CEM_SCENE_REASONS else None)
 

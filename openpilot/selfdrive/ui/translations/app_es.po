@@ -23517,3 +23517,5 @@ msgstr "Dirección y botones"
 msgid "Storage & Account"
 msgstr "Almacenamiento y cuenta"
 
+msgid "End to End"
+msgstr "De extremo a extremo"

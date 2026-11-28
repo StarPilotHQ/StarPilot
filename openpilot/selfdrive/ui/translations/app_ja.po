@@ -23513,3 +23513,5 @@ msgstr "ステアリングとボタン"
 msgid "Storage & Account"
 msgstr "ストレージとアカウント"
 
+msgid "End to End"
+msgstr "エンドツーエンド"
