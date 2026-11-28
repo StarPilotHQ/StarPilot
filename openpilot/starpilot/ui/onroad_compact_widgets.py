@@ -152,6 +152,9 @@ class CompactHudRenderer:
 
   def render_steering_wheel(self, state: OnroadState) -> None:
     color = self._feedback.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback, state.observed_ns, state.drive_frame)
+    if (not state.appearance.wheel_pedal_feedback and state.longitudinal_active and
+        not state.driver_override_active):
+      color = (0, 255, 64)
     if state.lateral_active:
       wheel_alpha = self._wheel_alpha.update(255 * 0.9)
       wheel_y = self._wheel_y.update(0)

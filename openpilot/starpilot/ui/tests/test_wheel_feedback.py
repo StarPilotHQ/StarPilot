@@ -382,3 +382,17 @@ class WheelPreferenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+def test_compact_engaged_wheel_uses_green_only_without_override():
+  state = OnroadState(True, True, 10, None, SpeedLimitObservation(), lateral_active=True, longitudinal_active=True)
+  hud = CompactHudRenderer(Mock(), Path('/unused'))
+  hud._wheel = Mock()
+  with patch.object(rl, 'draw_texture_pro') as draw:
+    hud.render_steering_wheel(state)
+    assert tuple(getattr(draw.call_args.args[-1], key) for key in 'rgb') == (0, 255, 64)
+    hud.render_steering_wheel(replace(state, driver_override_active=True))
+    assert tuple(getattr(draw.call_args.args[-1], key) for key in 'rgb') == (255, 255, 255)
+    draw.reset_mock()
+    hud.render_steering_wheel(replace(state, lateral_active=False))
+    draw.assert_not_called()
