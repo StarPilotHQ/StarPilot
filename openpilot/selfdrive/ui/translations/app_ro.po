@@ -801,4 +801,3 @@ msgstr[2] "acum {} de minute"
 #: openpilot/selfdrive/ui/widgets/prime.py
 msgid "✓ SUBSCRIBED"
 msgstr "✓ ABONAT"
-
