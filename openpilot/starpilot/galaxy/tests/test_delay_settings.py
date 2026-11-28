@@ -1,5 +1,4 @@
 from pathlib import Path
-from unittest import TestCase
 
 from opendbc.car.car_helpers import interfaces
 from openpilot.starpilot.galaxy.settings import AuthorityContext
@@ -7,9 +6,7 @@ from openpilot.starpilot.galaxy.tests import test_settings as fixtures
 from openpilot.starpilot.lateral.delay_preferences import KEY, read_delay
 
 
-class TestDelaySettings(TestCase):
-  setUp = fixtures.SettingsGatewayTest.setUp
-  page = fixtures.SettingsGatewayTest.page
+class TestDelaySettings(fixtures.SettingsGatewayFixture):
 
   def test_longitudinal_developer_save_reset_and_vehicle_scope(self):
     from openpilot.starpilot.longitudinal.developer_tuning import FIELDS, read_tuning

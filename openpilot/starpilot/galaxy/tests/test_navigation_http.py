@@ -18,7 +18,27 @@ from openpilot.starpilot.navigation.owner import NavigationOwner
 PLACE = {'name': 'Library', 'latitude': 41.1, 'longitude': -88.2}
 
 
-class NavigationHttpTest(unittest.TestCase):
+class NavigationHttpFixture(unittest.TestCase):
+  def request(self, path='/api/auth/session', *, payload=None, remote=False, cookie=None, origin=None):
+    server = self.remote if remote else self.local
+    assert server is not None
+    host = f'{self.slug}.devices.local' if remote else f'127.0.0.1:{server.server_port}'
+    headers = {'Host': host}
+    if cookie is not None:
+      headers['Cookie'] = cookie
+    if payload is not None:
+      headers.update({'Content-Type': 'application/json', 'Origin': origin or ('https://galaxy.firestar.link' if remote else f'http://{host}')})
+    connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=2)
+    try:
+      connection.request('POST' if payload is not None else 'GET', path,
+                         json.dumps(payload) if payload is not None else None, headers)
+      response = connection.getresponse()
+      return response.status, json.loads(response.read()), dict(response.getheaders())
+    finally:
+      connection.close()
+
+
+class NavigationHttpTest(NavigationHttpFixture):
   def setUp(self):
     temporary = tempfile.TemporaryDirectory()
     self.addCleanup(temporary.cleanup)
@@ -49,22 +69,6 @@ class NavigationHttpTest(unittest.TestCase):
       thread.join(timeout=2)
       server.server_close()
 
-  def request(self, path='/api/auth/session', *, payload=None, remote=False, cookie=None, origin=None):
-    server = self.remote if remote else self.local
-    host = f'{self.slug}.devices.local' if remote else f'127.0.0.1:{server.server_port}'
-    headers = {'Host': host}
-    if cookie is not None:
-      headers['Cookie'] = cookie
-    if payload is not None:
-      headers.update({'Content-Type': 'application/json', 'Origin': origin or ('https://galaxy.firestar.link' if remote else f'http://{host}')})
-    connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=2)
-    try:
-      connection.request('POST' if payload is not None else 'GET', path,
-                         json.dumps(payload) if payload is not None else None, headers)
-      response = connection.getresponse()
-      return response.status, json.loads(response.read()), dict(response.getheaders())
-    finally:
-      connection.close()
 
   def test_map_tiles_recheck_authentication_after_provider(self):
     def tile(*args):

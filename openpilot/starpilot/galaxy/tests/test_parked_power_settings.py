@@ -1,14 +1,11 @@
 """Parked shutdown preferences use the shared Galaxy gateway fixture."""
 from dataclasses import replace
-import unittest
 
 from openpilot.starpilot.galaxy.settings import SettingsChanged
 from openpilot.starpilot.galaxy.tests import test_settings as settings_tests
 
 
-class ParkedPowerSettingsTest(unittest.TestCase):
-  setUp = settings_tests.SettingsGatewayTest.setUp
-  page = settings_tests.SettingsGatewayTest.page
+class ParkedPowerSettingsTest(settings_tests.SettingsGatewayFixture):
 
   def test_parked_power_sliders_preserve_defaults_and_save_policy(self):
     from openpilot.starpilot.power.offroad_preferences import KEY, read_saved, effective

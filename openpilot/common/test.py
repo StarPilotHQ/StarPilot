@@ -22,6 +22,11 @@ def clean_env():
     os.environ.update(starting_env)
 
 
+def require_value[T](value: T | None) -> T:
+  assert value is not None
+  return value
+
+
 class OpenpilotTestCase(unittest.TestCase):
   """TestCase with openpilot's per-test isolation."""
 

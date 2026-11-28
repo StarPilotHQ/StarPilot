@@ -15,8 +15,7 @@ from openpilot.starpilot.navigation.owner import NavigationOwner
 AREA = {"latitude": 36.1147, "longitude": -115.1728, "radiusKm": 25, "name": "Las Vegas"}
 
 
-class OfflineMapsHttpTest(unittest.TestCase):
-  request = navigation_http.NavigationHttpTest.request
+class OfflineMapsHttpTest(navigation_http.NavigationHttpFixture):
 
   def setUp(self):
     temporary = tempfile.TemporaryDirectory()
