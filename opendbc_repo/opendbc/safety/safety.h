@@ -628,13 +628,18 @@ int ROUND(float val) {
   return val + ((val > 0.0) ? 0.5 : -0.5);
 }
 
+void enter_controls(void) {
+  controls_allowed = true;
+  heartbeat_engaged_mismatches = 0U;
+}
+
 void pcm_cruise_check(bool cruise_engaged) {
   // Enter controls on rising edge of stock ACC, exit controls if stock ACC disengages
   if (!cruise_engaged) {
     controls_allowed = false;
   }
   if (cruise_engaged && !cruise_engaged_prev) {
-    controls_allowed = true;
+    enter_controls();
   }
   cruise_engaged_prev = cruise_engaged;
 }

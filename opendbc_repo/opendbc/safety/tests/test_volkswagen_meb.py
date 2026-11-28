@@ -295,6 +295,15 @@ class TestVolkswagenMebSafety(TestVolkswagenMebSafetyBase):
       self._rx(self._button_msg(bus=0))
       self.assertTrue(self.safety.get_controls_allowed(), f"controls not allowed on {button} falling edge")
 
+  def test_reengage_resets_heartbeat_mismatches(self):
+    self._rx(self._tsk_status_msg(False, main_switch=True))
+    for button in ("resume", "set"):
+      self._rx(self._button_msg(_set=(button == "set"), resume=(button == "resume"), bus=0))
+      self._rx(self._button_msg(bus=0))
+      self.assertTrue(self.safety.get_controls_allowed())
+      self.assertEqual(self.safety.get_heartbeat_engaged_mismatches(), 0)
+      self.safety.set_heartbeat_engaged_mismatches(2)
+
   def test_cancel_button(self):
     # Disable on rising edge of cancel button
     self._rx(self._tsk_status_msg(False, main_switch=True))
