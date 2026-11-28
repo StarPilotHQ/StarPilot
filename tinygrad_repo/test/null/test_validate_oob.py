@@ -31,6 +31,12 @@ class TestValidateOOB(unittest.TestCase):
       with self.assertRaises(RuntimeError):
         to_uops_list([buf.index(Variable("i", -5, 10)).load()])  # negative
 
+  def test_unnamed_param_slots_are_independent(self):
+    buf = UOp.param(0, dtypes.int, 1)
+    a, b = (UOp.param(slot, dtypes.int, vmin_vmax=(0, 8), addrspace=AddrSpace.ALU) for slot in (1, 2))
+    with Context(CHECK_OOB=1, SPEC=2), self.assertRaises(RuntimeError):
+      to_uops_list([buf.index(a - b).load()])
+
   def test_range_with_mask(self):
     with Context(CHECK_OOB=1, SPEC=2):
       buf = UOp.param(0, dtypes.int, 16)
@@ -184,6 +190,18 @@ class TestValidateOOB(unittest.TestCase):
       with self.assertRaises(RuntimeError):
         to_uops_list([buf.index(r.cast(dtypes.float).bitcast(dtypes.int)).load()])
 
+  def test_wrapping_int_in_index(self):
+    with Context(CHECK_OOB=1, SPEC=2):
+      buf = UOp.param(0, dtypes.int, 2)
+      c = UOp.variable("x", 256, 257, dtypes.int).cast(dtypes.uchar).cast(dtypes.int)  # wraps to 0..1
+      to_uops_list([buf.index(c).load()])
+      with self.assertRaises(RuntimeError):
+        to_uops_list([buf.index(c-256).load()])  # -256..-255 oob
+      # unsigned arithmetic wraps: u=1 gives y=0, so the index is 5
+      y = UOp.variable("u", 0, 1, dtypes.uchar) + UOp.const(255, dtypes.uchar)
+      with self.assertRaises(RuntimeError):
+        to_uops_list([buf.index((y < UOp.const(128, dtypes.uchar)).where(5, 0).cast(dtypes.int)).load()])
+
   def test_bool_cast_in_mask(self):
     with Context(CHECK_OOB=1, SPEC=2):
       buf = UOp.param(0, dtypes.int, 1)
@@ -208,6 +226,18 @@ class TestValidateOOB(unittest.TestCase):
       shrink = UOp(Ops.SHRINK, src=(buf0, UOp.const(0, dtypes.int), UOp.const(4)))
       ld0 = shrink.load().index(0)
       to_uops_list([buf1.index(ld0.valid((ld0 >= 0) & (ld0 < 64))).load()])
+
+  def test_shrink_access(self):
+    with Context(CHECK_OOB=1, SPEC=2):
+      r = UOp.range(4, 0, AxisType.GLOBAL)
+      def shrink(n): return UOp(Ops.SHRINK, src=(UOp.param(0, dtypes.int, n), r*4, UOp.const(4)))
+      vals = UOp.stack(*[UOp.const(0, dtypes.int)]*4)
+      to_uops_list([shrink(16).load()])  # 0..15 valid
+      to_uops_list([shrink(16).store(vals)])
+      with self.assertRaises(RuntimeError):
+        to_uops_list([shrink(15).load()])  # the last access reads 12..15 of 15
+      with self.assertRaises(RuntimeError):
+        to_uops_list([shrink(15).store(vals)])  # the last access writes 12..15 of 15
 
   def test_load_bool_as_mask(self):
     with Context(CHECK_OOB=1, SPEC=2):

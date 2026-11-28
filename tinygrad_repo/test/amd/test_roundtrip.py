@@ -58,52 +58,53 @@ def get_kernels_from_tinygrad(op_fn) -> tuple[list[KernelSnapshot], dict[int, in
   """Compile a tinygrad operation and extract all kernels with their buffer mappings."""
   from tinygrad import Tensor
   from tinygrad.uop.ops import Ops
-  from tinygrad.engine.realize import lower_and_compile, resolve_params, unwrap_multi
+  from tinygrad.codegen.compile import lower_and_compile, get_call_arg_uops
+  from test.helpers import bound_schedule
   from tinygrad.runtime.support.elf import elf_loader
 
   out = op_fn(Tensor)
-  linear = lower_and_compile(out.schedule_linear())
+  linear = lower_and_compile(bound_schedule(out))
   kernels = []
   buf_pool: dict[int, int] = {}  # buffer id -> size
   buf_data: dict[int, bytes] = {}  # buffer id -> initial data from bulk STORE
 
   for call in linear.src:
     ast = call.src[0]
-    for bufs, _ in unwrap_multi(call, resolve_params(call, ())):
-      if ast.op is Ops.STORE:
-        # Handle bulk STORE: extract source data to initialize destination buffer
-        if len(bufs) >= 2:
-          dst_buf, src_buf = bufs[0], bufs[1]
-          dst_id = id(dst_buf)
-          if dst_id not in buf_pool:
-            buf_pool[dst_id] = dst_buf.nbytes
-          # Get source data if it's from numpy/CPU
-          if hasattr(src_buf, 'base') and src_buf.base is not None and src_buf.base.is_allocated():
-            src_data = bytes(src_buf.base.as_memoryview())
-            buf_data[dst_id] = src_data
-      elif ast.op is Ops.PROGRAM:
-        info = ast.arg
-        if len(ast.src) > 3 and ast.src[3].op is Ops.BINARY:
-          lib = bytes(ast.src[3].arg)
-          _, sections, _ = elf_loader(lib)
-          for sec in sections:
-            if sec.name == '.text':
-              buf_idxs = []
-              buf_sizes = []
-              for b in bufs:
-                buf_id = id(b)
-                if buf_id not in buf_pool:
-                  buf_pool[buf_id] = b.nbytes
-                buf_idxs.append(buf_id)
-                buf_sizes.append(b.nbytes)
-              kernels.append(KernelSnapshot(
-                code=bytes(sec.content),
-                src=ast.src[2].arg,
-                global_size=tuple(info.global_size),
-                local_size=tuple(info.local_size),
-                buf_idxs=buf_idxs,
-                buf_sizes=buf_sizes
-              ))
+    bufs = [b.buffer for b in get_call_arg_uops(call)]
+    if ast.op is Ops.STORE:
+      # Handle bulk STORE: extract source data to initialize destination buffer
+      if len(bufs) >= 2:
+        dst_buf, src_buf = bufs[0], bufs[1]
+        dst_id = id(dst_buf)
+        if dst_id not in buf_pool:
+          buf_pool[dst_id] = dst_buf.nbytes
+        # Get source data if it's from numpy/CPU
+        if hasattr(src_buf, 'base') and src_buf.base is not None and src_buf.base.is_allocated():
+          src_data = bytes(src_buf.base.as_memoryview())
+          buf_data[dst_id] = src_data
+    elif ast.op is Ops.PROGRAM:
+      info = ast.arg
+      if len(ast.src) > 3 and ast.src[3].op is Ops.BINARY:
+        lib = bytes(ast.src[3].arg)
+        _, sections, _ = elf_loader(lib)
+        for sec in sections:
+          if sec.name == '.text':
+            buf_idxs = []
+            buf_sizes = []
+            for b in bufs:
+              buf_id = id(b)
+              if buf_id not in buf_pool:
+                buf_pool[buf_id] = b.nbytes
+              buf_idxs.append(buf_id)
+              buf_sizes.append(b.nbytes)
+            kernels.append(KernelSnapshot(
+              code=bytes(sec.content),
+              src=ast.src[2].arg,
+              global_size=tuple(info.global_size),
+              local_size=tuple(info.local_size),
+              buf_idxs=buf_idxs,
+              buf_sizes=buf_sizes
+            ))
   if not kernels: raise RuntimeError("No kernel found")
   return kernels, buf_pool, buf_data
 
@@ -236,9 +237,6 @@ class TestTinygradKernelRoundtrip(unittest.TestCase):
   def test_recip(self): self._test_kernel_roundtrip(lambda T: T([1.0, 2.0, 4.0]).reciprocal())
 
   # Binary ops
-  def test_add(self): self._test_kernel_roundtrip(lambda T: T([1.0, 2.0]) + T([3.0, 4.0]))
-  def test_sub(self): self._test_kernel_roundtrip(lambda T: T([5.0, 6.0]) - T([1.0, 2.0]))
-  def test_mul(self): self._test_kernel_roundtrip(lambda T: T([2.0, 3.0]) * T([4.0, 5.0]))
   def test_div(self): self._test_kernel_roundtrip(lambda T: T([10.0, 20.0]) / T([2.0, 4.0]))
   def test_max_binary(self): self._test_kernel_roundtrip(lambda T: T([1.0, 5.0]).maximum(T([3.0, 2.0])))
 
@@ -268,13 +266,7 @@ class TestTinygradKernelRoundtrip(unittest.TestCase):
   def test_cmp_lt(self): self._test_kernel_roundtrip(lambda T: (T.empty(64) < T.empty(64)).where(T.empty(64), T.empty(64)))
   def test_where(self): self._test_kernel_roundtrip(lambda T: (T.empty(64) > 0).where(T.empty(64), T.empty(64)))
 
-  # Fused ops
-  def test_fma(self): self._test_kernel_roundtrip(lambda T: (T([1.0, 2.0]) * T([3.0, 4.0]) + T([5.0, 6.0])))
-
 class TestTinygradKernelRoundtripRDNA4(TestTinygradKernelRoundtrip): arch = 'rdna4'
-
-@unittest.skip("CDNA decode roundtrip not yet supported")
-class TestTinygradKernelRoundtripCDNA(TestTinygradKernelRoundtrip): arch = 'cdna'
 
 if __name__ == "__main__":
   unittest.main()

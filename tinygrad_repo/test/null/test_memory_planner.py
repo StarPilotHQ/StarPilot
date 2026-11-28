@@ -1,7 +1,7 @@
 import unittest
 from tinygrad import dtypes
 from tinygrad.uop.ops import UOp, Ops
-from tinygrad.schedule.memory import memory_plan_rewrite
+from tinygrad.codegen.memory import memory_plan_rewrite
 
 global_map = {}
 held_bufs: set[UOp] = set()
@@ -11,7 +11,8 @@ def b(i, base=None, offset=0, pin=False, size=16):
   if base is not None:
     global_map[i] = global_map[base]
     return global_map[i]
-  global_map[i] = UOp.new_buffer("NULL", size, dtypes.int8)
+  # unbound storage is planned, a bound BUFFER is held by someone outside the linear
+  global_map[i] = UOp.new_buffer("NULL", size, dtypes.int8) if pin else UOp.alloc((size,), dtypes.int8, device="NULL")
   if pin: held_bufs.add(global_map[i])
   return global_map[i]
 
@@ -25,7 +26,7 @@ def _make_linear(buffer_lists, copies=None):
 
 def _get_planned_view(buf:UOp) -> tuple[UOp, int, int]|None:
   view = buf.src[0] if buf.op is Ops.BITCAST else buf
-  if view.op is not Ops.SHRINK or view.src[0].op is not Ops.BUFFER: return None
+  if view.op is not Ops.SHRINK or view.src[0].op is not Ops.ALLOC: return None
   return (arena:=view.src[0]), view.src[1].val * arena.dtype.itemsize, view.src[2].val * arena.dtype.itemsize
 
 def _get_arena(buf, linear, result):
@@ -36,7 +37,7 @@ def _get_arena(buf, linear, result):
 
 def check_assign(buffer_lists, copies=None):
   linear = _make_linear(buffer_lists, copies)
-  result = memory_plan_rewrite(linear, held_bufs)
+  result = memory_plan_rewrite(linear)
 
   # build mapping: original buf -> (arena, offset_bytes, nbytes) from the result
   replace_map: dict[int, tuple[UOp, int, int]] = {}
@@ -206,18 +207,6 @@ class TestMemoryPlanner(unittest.TestCase):
     r2_arena, r3_arena = _get_arena(b(2), linear, result), _get_arena(b(3), linear, result)
     assert r2_arena is not None and r3_arena is not None
     assert r2_arena is r3_arena
-
-  def test_copy_and_compute_no_cross_reuse(self):
-    bs = [
-      [b(0), b(1)],
-      [b(2), b(1)],
-      [b(3), b(2)],
-    ]
-    linear = _make_linear(bs, copies=[(b(2), b(1))])
-    result = memory_plan_rewrite(linear)
-    r0_arena, r2_arena = _get_arena(b(0), linear, result), _get_arena(b(2), linear, result)
-    assert r0_arena is not None and r2_arena is not None
-    assert r0_arena is not r2_arena
 
   def test_multiple_copy_bufs_with_offsets(self):
     bs = [

@@ -12,6 +12,14 @@ if TYPE_CHECKING:
 def remint(u:'UOp', dt:DType) -> 'UOp':
   return u.ccast(dt) if u.op is Ops.CONST else u.replace(src=(remint(u.src[0], dt),)+u.src[1:])
 
+def _promote(t, out_dtype:DType):
+  # nothing to promote if t has the out dtype. invalid bool is weak const
+  if t.dtype is out_dtype or t._uop.base.is_invalid: return t
+  # keep weak CONST weak, might lift weakint -> weakfloat
+  if t.dtype in dtypes.weaks and t._uop.base.op is Ops.CONST:
+    return t if t.dtype == (dt:=weak_dtype(out_dtype)) else t._wrap_uop(remint(t._uop, dt))
+  return t.cast(out_dtype)
+
 class ElementwiseMixin(CreationMixin):
   # required to implement
   def alu(self, op: Ops, *src: Self) -> Self:
@@ -19,26 +27,23 @@ class ElementwiseMixin(CreationMixin):
 
   # great functions you get!
   def ufix(self, x: 'Self|ConstType|UOp') -> Self:
-    return x if isinstance(x, type(self)) else self._wrap_uop(self._uop.ufix(x))
+    # a python const or a bare UOp becomes Self, a Tensor (a mixin wrapping a UOp) passes through so it lifts self
+    return x if isinstance(x, ElementwiseMixin) and x._uop is not x else type(self).const(x)  # type: ignore[return-value]
 
   def _broadcasted(self, y: 'Self|ConstType|UOp', reverse: bool = False) -> tuple[Self, Self]:
     y = self.ufix(y)
-    x, y = (self, y) if not reverse else (y, self)
+    x = y.ufix(self)
+    if reverse: x, y = y, x
     out_dtype = least_upper_dtype(x.dtype, y.dtype)
-    # keep weak CONST weak, might lift weakint -> weakfloat
-    def promote(t):
-      if t._uop.base.is_invalid: return t  # invalid bool is weak const
-      if t.dtype in dtypes.weaks and t._uop.base.op is Ops.CONST:
-        return t if t.dtype == (dt:=weak_dtype(out_dtype)) else t._wrap_uop(remint(t._uop, dt))
-      return t.cast(out_dtype)
-    return promote(x), promote(y)
+    return _promote(x, out_dtype), _promote(y, out_dtype)
 
   def _binop(self, op: Ops, x: Self | ConstType, reverse: bool) -> Self:
     lhs, rhs = self._broadcasted(x, reverse)
     return lhs.alu(op, rhs)
 
-  def usum(self, *uops) -> Self: return functools.reduce(operator.or_ if self.dtype is dtypes.bool else operator.add, argfix(*uops), self)
-  def uprod(self, *uops) -> Self: return functools.reduce(operator.and_ if self.dtype is dtypes.bool else operator.mul, argfix(*uops), self)
+  def usum(self, *uops) -> Self: return functools.reduce(operator.add, argfix(*uops), self)
+  def uprod(self, *uops) -> Self: return functools.reduce(operator.mul, argfix(*uops), self)
+  def uand(self, *uops) -> Self: return functools.reduce(operator.and_, argfix(*uops), self)
 
   def detach(self) -> Self:
     """
@@ -62,7 +67,7 @@ class ElementwiseMixin(CreationMixin):
     """
     uop = self._uop
     if self.dtype in dtypes.weaks or uop.op is Ops.STAGE or self.device is None or uop.has_buffer_identity(): return self
-    return self._wrap_uop(uop.alu(Ops.STAGE))
+    return self._wrap_uop(uop.stage())
 
   def contiguous_backward(self) -> Self:
     """
@@ -433,7 +438,7 @@ class ElementwiseMixin(CreationMixin):
     ```
     """
     x, y = self.ufix(x)._broadcasted(y)
-    return self.alu(Ops.WHERE, x, y)
+    return x.ufix(self).alu(Ops.WHERE, x, y)
 
   def masked_fill(self, mask:Self, value:Self|PyConst) -> Self:
     """

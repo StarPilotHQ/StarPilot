@@ -1,16 +1,51 @@
 # inspired by https://github.com/karpathy/micrograd/blob/master/micrograd/engine.py
 from __future__ import annotations
 import time, functools, sys, inspect, pathlib, hashlib, weakref
-from typing import Callable, cast, get_args, ParamSpec, TypeVar, TYPE_CHECKING
+from dataclasses import dataclass, field, replace
+from typing import Callable, cast, ParamSpec, TypeVar, TYPE_CHECKING
 if TYPE_CHECKING: import numpy
-from tinygrad.dtype import DType, DTypeLike, dtypes, ConstType, least_upper_dtype, to_dtype, _from_np_dtype, _to_np_dtype, PyConst
-from tinygrad.helpers import all_int, getenv, fetch, PROFILE, TracingKey, is_numpy_ndarray, prod
-from tinygrad.helpers import cpu_profile, suppress_finalizing, disable_gc, VIZ
-from tinygrad.uop.ops import UOp, Ops, sint, Variable, ConstLike, PatternMatcher, GroupOp, graph_rewrite, rewrite_group, pm_drop_after
-from tinygrad.mixin.rand import RandMixin
-from tinygrad.schedule import create_linear_with_vars, contiguous_mops_to_view, is_store_after
-from tinygrad.device import Buffer, canonicalize_device, is_disk_device
-from tinygrad.engine.realize import run_linear
+from tinygrad.dtype import DType, DTypeLike, dtypes, ConstType, least_upper_dtype, to_dtype, _from_np_dtype, _to_np_dtype, PyConst, AddrSpace
+from tinygrad.helpers import all_int, getenv, fetch, PROFILE, TracingKey, is_numpy_ndarray, prod, canonicalize_device_name, VALIDATE_WITH_CPU
+from tinygrad.helpers import Context, cpu_profile, disable_gc, VIZ, CAPTURING, is_disk_device, canonicalize_device, to_tuple
+from tinygrad.uop.ops import UOp, Ops, Variable, ConstLike, PatternMatcher, UPat, GroupOp, graph_rewrite, rewrite_group, pm_drop_after
+from tinygrad.uop.ops import KernelInfo, AxisType
+from tinygrad.mixin import Mixin
+from tinygrad.codegen import create_linear, contiguous_mops_to_view
+from tinygrad.engine.realize import run_linear, capturing, link_linear
+from tinygrad.codegen.compile import compile_linear
+from tinygrad.device import Buffer, Device, HCQ_RUNTIME_DEV, host_of
+
+# **** export: storage becomes EXTERN(slot), bound Variables lose their value and ALLOCs get canonical slots. ctx.externs is what it's linked to
+
+@dataclass
+class ExportCtx:
+  externs: dict[UOp, UOp] = field(default_factory=dict)
+  allocs: dict[UOp, UOp] = field(default_factory=dict)
+
+def to_extern(ctx:ExportCtx, x:UOp) -> UOp|None:
+  # realized storage and bound Variables are runtime state
+  if not (x.is_bound_var or (x.op is Ops.BUFFER and x.addrspace is AddrSpace.GLOBAL)): return None
+  return ctx.externs.setdefault(x, x.as_extern(len(ctx.externs)))
+
+# ALLOCs get canonical scope-local id slots so structurally identical calls hash identically for the schedule cache
+# (fresh slots are all positive from the global counter; negative slots are already canonical)
+def canonicalize_alloc(ctx:ExportCtx, b:UOp) -> UOp|None:
+  if b.arg.slot >= 0 and b not in ctx.allocs: ctx.allocs[b] = b.replace(arg=replace(b.arg, slot=-1-len(ctx.allocs)))
+  return ctx.allocs.get(b)
+
+def export_call(ctx:ExportCtx, c:UOp) -> UOp:
+  # a call body is its own scope for ALLOC slots, the EXTERNs are shared
+  c = c.replace(src=(graph_rewrite(c.body, pm_export, ctx=ExportCtx(ctx.externs), bottom_up=True, name="export call body"),)+c.src[1:])
+  # what it reads from the enclosing scope, the EXTERNs, the free Variables and a kernel's device number, are its args. nested calls are done
+  kernel = isinstance(c.body.arg, KernelInfo)
+  return c.lift_args([u for u in c.body.toposort() if u.op is Ops.EXTERN or (u.is_variable and u.arg.slot == -1) or
+                      (kernel and u.op is Ops.RANGE and u.axis_type is AxisType.DEVICE)])
+
+pm_export: PatternMatcher = PatternMatcher([
+  (UPat((Ops.BUFFER, Ops.PARAM), name="x"), to_extern),
+  (UPat(Ops.ALLOC, name="b"), canonicalize_alloc),
+  (UPat(Ops.CALL, name="c"), export_call),
+])
 
 # *** all in scope Tensors are here. this gets relevant UOps ***
 
@@ -35,12 +70,13 @@ def _tensor_holds(u:UOp) -> bool: return any((t:=tref()) is not None and t.uop i
 # **** Tensor helper functions ****
 
 def _fromnp(x: 'numpy.ndarray') -> UOp:
+  x = x.astype(x.dtype.newbyteorder("="), copy=False)
   ret = UOp.new_buffer("NPY", x.size, _from_np_dtype(x.dtype))
   # fake realize
   ret.buffer.allocate(x)
   return ret.reshape(x.shape)
 
-class Tensor(RandMixin):
+class Tensor(Mixin):
   """
   A `Tensor` is a multi-dimensional matrix containing elements of a single data type.
 
@@ -59,8 +95,7 @@ class Tensor(RandMixin):
       if isinstance(data, pathlib.Path): device = f"DISK:{data.resolve()}"  # keep it on the disk if device is None
       elif isinstance(data, UOp): device = data.device
     _dtype:DType|None = to_dtype(dtype) if dtype is not None else None
-    _device:str|tuple[str, ...] = canonicalize_device(device)
-    del device, dtype
+    del dtype
 
     # tensors can have gradients if you have called .backward
     self.grad:Tensor|None = None
@@ -70,7 +105,7 @@ class Tensor(RandMixin):
     # create a UOp from the different types of inputs
     if data is None:
       data = UOp.const(0.0, _dtype)
-    elif isinstance(data, get_args(ConstType)):
+    elif isinstance(data, ConstType):
       data = UOp.const(data, _dtype)
     elif is_numpy_ndarray(data) and data.shape == ():
       data = UOp.const(data.item(), _dtype or _from_np_dtype(data.dtype))
@@ -89,29 +124,25 @@ class Tensor(RandMixin):
     # by this point, it has to be a UOp
     if not isinstance(data, UOp): raise RuntimeError(f"can't create Tensor from {data!r} with type {type(data)}")
 
-    # data might be on a different device
-    self.uop:UOp = data if data.device is None or data.device == _device else data.copy_to_device(_device)
+    # data might be on a different device. NOTE: a const has no device, it doesn't need to look up the default device
+    self.uop:UOp = data if data.device is None or data.device == (_device:=canonicalize_device(device)) else data.copy_to_device(_device)
     # cast on the target device, the source may not hold the dtype (numpy has no fp8/bfloat16) or be able to compute it (DISK)
     if _dtype is not None: self.uop = self.uop.cast(_dtype)
 
     # add to all_tensors after construction succeeds
-    all_tensors[weakref.ref(self)] = None
+    all_tensors[weakref.ref(self, all_tensors.pop)] = None
 
-  @suppress_finalizing
-  def __del__(self): all_tensors.pop(weakref.ref(self), None)
-
-  def _apply_uop(self, fxn:Callable[..., UOp], *x:Tensor, **kwargs) -> Tensor:
-    srcs = (self,)+x
-    new_uop: UOp = fxn(*[t.uop for t in srcs], **kwargs)
+  def _apply_uop(self, new_uop:UOp) -> Tensor:
+    if new_uop is self.uop: return self
     # directly create the Tensor
     ret = Tensor.__new__(Tensor)
     ret.uop, ret.grad, ret.is_param = new_uop, None, True
     # add to all_tensors after construction succeeds
-    all_tensors[weakref.ref(ret)] = None
+    all_tensors[weakref.ref(ret, all_tensors.pop)] = None
     return ret
 
   # alu, _uop, _wrap_uop and const are used by the mixins
-  def alu(self, op: Ops, *src: Tensor) -> Tensor: return self._apply_uop(lambda *u: u[0].alu(op, *u[1:]), *src)
+  def alu(self, op: Ops, *src: Tensor) -> Tensor: return self._apply_uop(self.uop.alu(op, *(t.uop for t in src)))
   @property
   def _uop(self) -> UOp: return self.uop
   @classmethod
@@ -137,15 +168,6 @@ class Tensor(RandMixin):
     if not self.shape: raise TypeError("len() of a 0-d tensor")
     return self.shape[0]
 
-  @property
-  def device(self) -> str|tuple[str, ...]|None: return self.uop.device
-
-  @property
-  def shape(self) -> tuple[sint, ...]: return self.uop.shape
-
-  @property
-  def dtype(self) -> DType: return self.uop.dtype
-
   # ***** data handlers ****
 
   def as_param(self, slot:int):
@@ -162,9 +184,13 @@ class Tensor(RandMixin):
     """
     return [Tensor(u) for u in UOp.custom_kernel(*[t.uop for t in (self,)+lst], fxn=fxn, grad_fxn=grad_fxn)]
 
-  @rewrite_group(lambda *tensors,ret: f"Schedule {len(tensors)} -> {len(ret[0].src)}")
-  def linear_with_vars(self, *lst:Tensor) -> tuple[UOp, dict[str, int]]:
-    """Creates the LINEAR UOp needed to realize these Tensor(s), with Variables."""
+  @rewrite_group(lambda *tensors,ret,**_: f"Export {len(tensors)} -> {len(ret[1])} externs")
+  def export(self, *lst:Tensor) -> tuple[UOp, tuple[UOp, ...]]:
+    """
+    Gives these Tensor(s) storage and exports the stores into it as a function with no runtime state.
+    Returns the function and, for each EXTERN slot, its storage or bound Variable.
+    The Tensors now reference the storage, it holds their values once the compiled function is passed to `Tensor.run`.
+    """
     sink = UOp.sink(*[t.uop for t in (self,)+lst])
     if VIZ: graph_rewrite(sink, PatternMatcher([]), name="View Tensor Graph")
     # weakness ends where storage begins
@@ -199,27 +225,57 @@ class Tensor(RandMixin):
     sink = tensor_map.get(sink, sink)
     # Realized outputs become the storage their AFTER sequenced a store into. Compose with tensor_map before updating
     # Tensors so map values reference final storage.
-    storage = graph_rewrite(stores:=UOp.sink(*(u for u in sink.toposort() if is_store_after(u))), pm_drop_after, bottom_up=True, name="drop after")
+    # the stores are the AFTERs into storage: an AFTER on a BUFFER (an assign) or a STORE into an ALLOC. an ALLOC after a CALL is a call output
+    stores = UOp.sink(*(u for u in sink.toposort()
+                        if u.op is Ops.AFTER and (u.src[0].unsharded_base.op is not Ops.ALLOC or u.src[1].op is Ops.STORE)))
+    storage = graph_rewrite(stores, pm_drop_after, bottom_up=True, name="drop after")
     becomes_map = {u:s.shrink_to(u.shape) for u,s in zip(stores.src, storage.src)}
     assert not any(x in becomes_map for x in becomes_map.values())
     tensor_map = dict(zip(tensor_map, UOp.sink(*tensor_map.values()).substitute(becomes_map, walk=True).src))
     _apply_map_to_tensors(becomes_map | tensor_map, name="bufferize")
+    fn = graph_rewrite(stores, pm_export, ctx=(ctx:=ExportCtx()), bottom_up=True, name="export")
+    if len(names:=[v.expr for v in ctx.externs if v.is_bound_var]) != len(set(names)): raise RuntimeError(f"bind mismatch on a Variable in {names}")
+    return fn, tuple(ctx.externs)
 
-    return create_linear_with_vars(sink)
+  def linear_with_externs(self, *lst:Tensor) -> tuple[UOp, tuple[UOp, ...]]:
+    """Creates the LINEAR UOp needed to realize these Tensor(s), with its externs."""
+    fn, externs = self.export(*lst)
+    return create_linear(fn), externs
 
   def schedule_linear(self, *lst:Tensor) -> UOp:
     """Creates the schedule needed to realize these Tensor(s)."""
-    linear, var_vals = self.linear_with_vars(*lst)
-    assert len(var_vals) == 0
-    return linear
+    return self.linear_with_externs(*lst)[0]
+
+  @staticmethod
+  def compile(fn:UOp) -> UOp:
+    """Compile a function from `Tensor.export` to a LINEAR of compiled calls without binding its externs. It reads the targets in DEV."""
+
+    # validate all targets are set
+    devs = {d for u in fn.toposort(enter_calls=True) for d in to_tuple(u.device) if d is not None}
+    for d in sorted({*devs, *map(host_of, devs), HCQ_RUNTIME_DEV.device}): Device.target_for(d)
+
+    with Context(ALLOW_DEVICE_USAGE=0): return compile_linear(create_linear(fn), validate=VALIDATE_WITH_CPU, cache=True)
+
+  @staticmethod
+  def link(linear:UOp, externs:tuple[UOp, ...]) -> UOp:
+    """Links a LINEAR from `Tensor.compile` to the externs from `Tensor.export`, it opens their devices."""
+    return link_linear(linear, list(externs))
+
+  @staticmethod
+  def run(linear:UOp, externs:tuple[UOp, ...], do_update_stats=True) -> None:
+    """Links a LINEAR from `Tensor.compile` to the externs from `Tensor.export` and runs it."""
+    var_vals = {f"e{i}": x.arg.val for i,x in enumerate(externs) if x.is_bound_var}
+    run_linear(Tensor.link(linear, externs), var_vals, externs, update_stats=do_update_stats)
 
   @disable_gc()
   def realize(self, *lst:Tensor, do_update_stats=True) -> Tensor:
     """Triggers the computation needed to create these Tensor(s)."""
     to_realize = [x for x in (self,)+lst if x.uop.base.needs_storage()]
     if len(to_realize):
-      linear, var_vals = Tensor.linear_with_vars(*to_realize)
-      run_linear(linear, var_vals, update_stats=do_update_stats)
+      fn, externs = Tensor.export(*to_realize)
+      # a capturing jit compiles and runs its captured exports later
+      if capturing and CAPTURING: capturing[0].add_export(fn, externs)
+      else: Tensor.run(Tensor.compile(fn), externs, do_update_stats=do_update_stats)
     return self
 
   def replace(self, x:Tensor) -> Tensor:
@@ -271,7 +327,6 @@ class Tensor(RandMixin):
     return self
 
   def _buffer(self) -> Buffer:
-    from tinygrad.engine.realize import capturing
     if capturing and not getenv("UNSAFE_ALLOW_JIT_BUFFER"):
       from tinygrad.engine.jit import JitError
       raise JitError("cannot access tensor data during JIT capture, the value will be baked in")
@@ -362,7 +417,7 @@ class Tensor(RandMixin):
     if self.uop.device is None: return self
     if not isinstance(self.device, str): raise RuntimeError("can't shard a multi-device tensor")
     if len(devices) == 1: return self.to(devices[0])
-    devices = cast(tuple[str, ...], canonicalize_device(devices))
+    devices = tuple(canonicalize_device_name(d) for d in devices)
     # a shard of a load from a creation device (disk/npy/python) wants the copy to persist, so it inserts a clone
     src = self.uop.clone(devices) if self.uop.on_creation_device() else self.uop
     uop = src.shard(devices, None if axis is None else self._resolve_dim(axis))
@@ -455,9 +510,9 @@ class Tensor(RandMixin):
     ```
     """
     all_uops = self.uop.toposort()
-    # backward fills .grad for every in-scope float tensor with a device
-    tensors_need_grad: list[Tensor] = [t for tref in all_tensors if (t:=tref()) is not None and \
-                                       t.uop in all_uops and t.is_floating_point() and t.device is not None]
+    # backward fills .grad for every in-scope float tensor on a device that can hold it (DISK cannot)
+    tensors_need_grad: list[Tensor] = [t for tref in list(all_tensors) if (t:=tref()) is not None and \
+                                       t.uop in all_uops and t.is_floating_point() and t.device is not None and not t.uop.on_disk()]
     # clear contexts
     for t,g in zip(tensors_need_grad, self.gradient(*tensors_need_grad, gradient=gradient)):
       assert g.shape == t.shape, f"grad shape must match tensor shape, {g.shape!r} != {t.shape!r}"
@@ -468,8 +523,8 @@ class Tensor(RandMixin):
 
   # ***** movement ops *****
 
-  def _mop(self, op:Ops, arg) -> Tensor: return self._apply_uop(UOp._mop, op=op, arg=arg)
-  def _rop(self, op:Ops, axis:tuple[int, ...]) -> Tensor: return self._apply_uop(UOp._rop, op=op, axis=axis)
+  def _mop(self, op:Ops, arg) -> Tensor: return self._apply_uop(self.uop._mop(op, arg))
+  def _rop(self, op:Ops, axis:tuple[int, ...]) -> Tensor: return self._apply_uop(self.uop._rop(op, axis))
 
   def __setitem__(self, indices, v:Tensor|PyConst|list|tuple) -> None:
     if self.dtype in dtypes.weaks: raise RuntimeError("cannot setitem into a weak tensor; it has no storage")
@@ -480,14 +535,14 @@ class Tensor(RandMixin):
     v_uop, v_bw = (v.uop, v.uop.backward_slice) if isinstance(v, Tensor) else (None, {})
     if self.uop.op_in_backward_slice_with_self(Ops.BUFFER, Ops.ALLOC):
       shared = self.uop.base if self.uop.base.is_realized else None
-      if any(self.uop in t.uop.backward_slice_with_self and t.uop.base is not shared for tref in all_tensors
+      if any(self.uop in t.uop.backward_slice_with_self and t.uop.base is not shared for tref in list(all_tensors)
              if (t:=tref()) is not None and t is not self and t.uop is not v_uop and t.uop not in v_bw):
         raise RuntimeError("can't setitem on a tensor with other uses")
     idx = [indices] if (isinstance(indices, list) and all_int(indices)) or not isinstance(indices, (tuple, list)) else list(indices)
     is_disk = self.uop.on_disk()
     advanced = any(isinstance(i, (Tensor, list, tuple)) for i in idx)
     realized = is_disk or self.uop.base.op in {Ops.BUFFER, Ops.ALLOC} or self.uop.base.without_after.is_realized
-    if (not self.uop.base.is_realized and self.is_floating_point()) or not (advanced or realized):
+    if not realized and (self.is_floating_point() or not advanced):
       if not isinstance(v, Tensor): v = Tensor(v, device=self.device, dtype=self.dtype)
       self.replace(self._getitem(indices, v))
     elif advanced: # advanced setitem
@@ -503,18 +558,18 @@ class Tensor(RandMixin):
   # ***** op wrappers *****
 
   # unlike Tensors, UOps are immutable, so these don't go in mixin
-  def __iadd__(self, x) -> Tensor: return self.assign(self.add(x)) # type: ignore[misc]
-  def __isub__(self, x) -> Tensor: return self.assign(self.sub(x)) # type: ignore[misc]
-  def __imul__(self, x) -> Tensor: return self.assign(self.mul(x)) # type: ignore[misc]
-  def __itruediv__(self, x) -> Tensor: return self.assign(self.div(x)) # type: ignore[misc]
-  def __ifloordiv__(self, x) -> Tensor: return self.assign(self.__floordiv__(x)) # type: ignore[misc]
-  def __ipow__(self, x) -> Tensor: return self.assign(self.pow(x)) # type: ignore[misc]
-  def __iand__(self, x) -> Tensor: return self.assign(self.bitwise_and(x)) # type: ignore[misc]
-  def __ior__(self, x) -> Tensor: return self.assign(self.bitwise_or(x)) # type: ignore[misc]
-  def __ixor__(self, x) -> Tensor: return self.assign(self.bitwise_xor(x)) # type: ignore[misc]
-  def __ilshift__(self, x) -> Tensor: return self.assign(self.lshift(x)) # type: ignore[misc]
-  def __irshift__(self, x) -> Tensor: return self.assign(self.rshift(x)) # type: ignore[misc]
-  def __imatmul__(self, x) -> Tensor: return self.assign(self.matmul(x)) # type: ignore[misc]
+  def __iadd__(self, x:Tensor|ConstType) -> Tensor: return self.assign(self.add(x))
+  def __isub__(self, x:Tensor|ConstType) -> Tensor: return self.assign(self.sub(x))
+  def __imul__(self, x:Tensor|ConstType) -> Tensor: return self.assign(self.mul(x))
+  def __itruediv__(self, x:Tensor|ConstType) -> Tensor: return self.assign(self.div(x))
+  def __ifloordiv__(self, x:Tensor|ConstType) -> Tensor: return self.assign(self.__floordiv__(x))
+  def __ipow__(self, x:Tensor|ConstType) -> Tensor: return self.assign(self.pow(x))
+  def __iand__(self, x:Tensor|ConstType) -> Tensor: return self.assign(self.bitwise_and(x))
+  def __ior__(self, x:Tensor|ConstType) -> Tensor: return self.assign(self.bitwise_or(x))
+  def __ixor__(self, x:Tensor|ConstType) -> Tensor: return self.assign(self.bitwise_xor(x))
+  def __ilshift__(self, x:Tensor|int) -> Tensor: return self.assign(self.lshift(x))
+  def __irshift__(self, x:Tensor|int) -> Tensor: return self.assign(self.rshift(x))
+  def __imatmul__(self, x:Tensor) -> Tensor: return self.assign(self.matmul(x))
 
   def __eq__(self, x) -> Tensor: return self.eq(x)                      # type: ignore[override]
 
@@ -530,7 +585,7 @@ class Tensor(RandMixin):
     ref_frames = [x.contiguous() for x in ref_frames or []]
     assert frame_pos.is_bound_var, "frame_pos must be a bound Variable"
     srcs = (out:=Tensor.empty(*shape, device=self.device, dtype=self.dtype), self.contiguous(), state.contiguous(), *ref_frames)
-    fn = UOp.custom_function("encdec", frame_pos.unbound(), *[UOp.const(s) for s in shape])
+    fn = UOp.native("encdec", frame_pos.unbound().after(*[UOp.const(s) for s in shape]))
     return Tensor(out.uop.after(fn.call(*[s.uop for s in srcs], frame_pos)))
 
 P = ParamSpec("P")

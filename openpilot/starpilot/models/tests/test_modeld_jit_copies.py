@@ -10,7 +10,7 @@ def test_modern_copy_jit_reloads_mutated_host_inputs():
   from tinygrad.tensor import Tensor
   path = Path(__file__).resolve().parents[3] / 'selfdrive/modeld/modeld.py'
   function = next(n for n in ast.parse(path.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == 'compile_copy')
-  namespace = {}
+  namespace = {"selected_legacy": lambda: False, "Tensor": Tensor}
   exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), 'exec', flags=__future__.annotations.compiler_flag), namespace)
   source = np.arange(32, dtype=np.float32)
   tensor = Tensor(source, device='NPY').to('CPU')

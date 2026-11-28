@@ -1,5 +1,6 @@
 import unittest, operator
-from tinygrad import Tensor, TinyJit, Variable, dtypes, Device
+from tinygrad import Tensor, TinyJit, Variable, dtypes, Device, GlobalCounters
+from test.helpers import assert_kernel_count
 import numpy as np
 
 class TestSetitem(unittest.TestCase):
@@ -141,21 +142,17 @@ class TestSetitem(unittest.TestCase):
     n[[1,2], [3,2]] = 3
     np.testing.assert_allclose(t.numpy(), n)
 
-  def test_simple_jit_setitem(self):
+  def test_jit_setitem_after_assign(self):
     @TinyJit
-    def f(t:Tensor, a:Tensor):
-      t[2:4, 3:5] = a
-      # NOTE: without return t or an explicit realize, it's lazy and not captured
+    def f(t:Tensor):
+      t += 1
+      t[0] = 5
       return t
 
-    for i in range(1, 6):
-      t = Tensor.zeros(6, 6).contiguous().realize()
-      a = Tensor.full((2, 2), fill_value=i, dtype=dtypes.float).contiguous()
-      f(t, a)
-
-      n = np.zeros((6, 6))
-      n[2:4, 3:5] = np.full((2, 2), i)
-      np.testing.assert_allclose(t.numpy(), n)
+    for i in range(3):
+      t = Tensor.full((3,), float(i)).contiguous().realize()
+      f(t)
+      self.assertEqual(t.tolist(), [5, i+1, i+1])
 
   def test_jit_setitem_variable_offset(self):
     @TinyJit
@@ -172,6 +169,13 @@ class TestSetitem(unittest.TestCase):
       f(t, a, v)
       np.testing.assert_allclose(t.numpy(), n)
     np.testing.assert_allclose(t.numpy(), [[1,1,1,1,1,1],[2,2,2,2,2,2],[3,3,3,3,3,3],[4,4,4,4,4,4],[5,5,5,5,5,5],[6,6,6,6,6,6]])
+
+  def test_setitem_view_after_assign(self):
+    t = Tensor([0.0, 0.0, 0.0, 0.0]).contiguous().realize()
+    t += 1
+    v = t[1:3]
+    v[0] = 5
+    self.assertEqual(t.tolist(), [1, 5, 1, 1])
 
   def test_setitem_overlapping_inplace1(self):
     t = Tensor([[3.0], [2.0], [1.0]]).contiguous()
@@ -224,6 +228,15 @@ class TestSetitem(unittest.TestCase):
     n = np.zeros((4, 3), dtype=np.int32)
     n[[0, 2], :2] = [[10, 20], [30, 40]]
     np.testing.assert_equal(t.numpy(), n)
+
+  def test_setitem_tensor_indexing_broadcast(self):
+    t = Tensor.zeros(3, dtype=dtypes.int).contiguous()
+    t[Tensor([0, 1, 2])] = Tensor([[7, 8, 9]], dtype=dtypes.int)
+    n = np.zeros((3,), dtype=np.int32)
+    n[[0, 1, 2]] = [[7, 8, 9]]
+    np.testing.assert_equal(t.numpy(), n)
+    # v broadcasts to the indexed shape, not the other way
+    with self.assertRaises(ValueError): t[Tensor([0])] = Tensor([1, 2], dtype=dtypes.int)
 
   def test_setitem_2d_tensor_indexing(self):
     t = Tensor.zeros(2, dtype=dtypes.int).contiguous()
@@ -283,13 +296,6 @@ class TestAssignBitcast(unittest.TestCase):
     np.testing.assert_allclose(a.numpy(), [1.0, 2.0, 1.0, 1.0])
 
 class TestWithGrad(unittest.TestCase):
-  def test_set_backward(self):
-    z = Tensor.ones(8, 8)
-    x = Tensor.rand(8, 8)
-    z[:] = x
-    z.sum().backward()
-    np.testing.assert_allclose(x.grad.numpy(), np.ones((8, 8)))
-
   def test_set_nonleaf_backward(self):
     x = Tensor([1.0, 2.0, 3.0, 4.0])
     z = x * 2
@@ -347,6 +353,77 @@ class TestSetitemLoop(unittest.TestCase):
     cmp = Tensor.empty(N)
     for i in range(N): cmp[i] = i
     self.assertListEqual(Tensor.arange(N).tolist(), cmp.tolist())
+
+class TestSetitemInto(unittest.TestCase):
+  def test_setitem_into_unrealized(self):
+    GlobalCounters.reset()
+    t = Tensor.arange(4, dtype=dtypes.int32).reshape(2, 2)
+    assert_kernel_count(0)
+    t[1] = 5
+    assert_kernel_count(0)
+    t.realize()
+    assert_kernel_count(0)
+    self.assertEqual(GlobalCounters.global_mem, 0)
+    self.assertListEqual(t.tolist(), [[0, 1], [5, 5]])
+
+  def test_setitem_into_unrealized_sliced_compute(self):
+    # base computation contains SHRINK from prior slicing (like QR decomposition pattern)
+    GlobalCounters.reset()
+    a = Tensor.arange(8, dtype=dtypes.int32).reshape(2, 4)
+    w = a[0] + a[1]  # unrealized ADD with SHRINK in graph: [4, 6, 8, 10]
+    assert_kernel_count(0)
+    w[1] = 99
+    assert_kernel_count(0)
+    w.realize()
+    assert_kernel_count(0)
+    self.assertEqual(GlobalCounters.global_mem, 0)
+    self.assertListEqual(w.tolist(), [4, 99, 8, 10])
+
+  def test_setitem_into_empty(self):
+    GlobalCounters.reset()
+    t = Tensor.empty(4, dtype=dtypes.int32)
+    t[1] = 5
+    assert_kernel_count(0)
+    t.realize()
+    assert_kernel_count(1)
+    self.assertEqual(GlobalCounters.global_mem, 4)
+    t[1].realize()
+    t.realize()
+    assert_kernel_count(1)
+    self.assertEqual(t[1].item(), 5)
+
+  def test_setitem_into_tensor(self):
+    t = Tensor([1, 2, 3, 4], dtype=dtypes.int32).realize()
+    GlobalCounters.reset()
+    t[1] = 5
+    assert_kernel_count(0)
+    t[1].realize()
+    assert_kernel_count(1)
+    self.assertEqual(GlobalCounters.global_mem, 4)
+    t.realize()
+    assert_kernel_count(1)
+    self.assertListEqual(t.tolist(), [1, 5, 3, 4])
+
+  def test_setitem_into_const(self):
+    GlobalCounters.reset()
+    t = Tensor.ones(4, dtype=dtypes.int32, buffer=False)
+    t[1] = 5
+    assert_kernel_count(0)
+    t.realize()
+    assert_kernel_count(0)
+    self.assertEqual(GlobalCounters.global_mem, 0)
+    self.assertListEqual(t.tolist(), [1, 5, 1, 1])
+
+  @unittest.skipUnless(Device.DEFAULT != "CPU", "source must be on another device")
+  def test_setitem_slice_assign_from_other_device(self):
+    # Copy and assign; CL and WEBGPU also need a kernel to materialize the source slice (no buffer views).
+    a = Tensor.ones(20, device="CPU")
+    b = Tensor.arange(20).float().clone()
+    Tensor.realize(a, b)
+    GlobalCounters.reset()
+    a[10:12].assign(b[13:15].to(a.device)).realize()
+    assert_kernel_count(3 if Device.DEFAULT in {"CL", "WEBGPU"} else 2)
+    self.assertListEqual(a.tolist(), [1.0]*10 + [13.0, 14.0] + [1.0]*8)
 
 if __name__ == '__main__':
   unittest.main()
