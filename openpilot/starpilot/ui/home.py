@@ -184,7 +184,7 @@ class HomeView:
     clip.end_scissor_mode()
     line_x = rect.x + rect.width - 130
     rl.draw_line_ex(rl.Vector2(line_x, rect.y), rl.Vector2(line_x, rect.y + rect.height), 3, rl.Color(0, 0, 0, 77))
-    text = {HomeMode.CONDITIONAL_EXPERIMENTAL: "CONDITIONAL EXPERIMENTAL", HomeMode.CONDITIONAL_CHILL: "CONDITIONAL CHILL",
+    text = {HomeMode.CONDITIONAL_EXPERIMENTAL: "AUTOMATIC END TO END", HomeMode.CONDITIONAL_CHILL: "CONDITIONAL CHILL",
             HomeMode.EXPERIMENTAL: "END TO END ON", HomeMode.CHILL: "CHILL MODE ON"}[state.mode]
     size = 45
     width = self._measure(text, FontRole.NORMAL, size).width

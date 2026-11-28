@@ -337,11 +337,13 @@ class TestOnroadAxes(unittest.TestCase):
       self.assertTrue(traffic.traffic_mode)
     self.assertEqual(rgba(axis_status_color(replace(stopping, longitudinal_overridden=True))), (145, 155, 149, 255))
 
-  def test_experimental_border_requires_active_combined_axes(self):
+  def test_end_to_end_border_changes_when_slowing(self):
     # These manual ExperimentalMode projections use the explicitly selected stock family.
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     combined = replace(self.state(True, True), experimental_enabled=True)
-    self.assertEqual(rgba(axis_status_color(combined)), (218, 111, 37, 255))
+    self.assertEqual(rgba(axis_status_color(combined)), (22, 127, 64, 255))
+    slowing = replace(combined, e2e_slowdown="Lead vehicle")
+    self.assertEqual(rgba(axis_status_color(slowing)), (218, 111, 37, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, longitudinal_active=False))), (10, 186, 181, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, lateral_active=False))), (255, 105, 180, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, lateral_active=False, longitudinal_active=False))), (18, 40, 57, 255))
