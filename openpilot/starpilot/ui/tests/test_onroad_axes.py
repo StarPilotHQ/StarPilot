@@ -16,7 +16,7 @@ from openpilot.starpilot.conditional_mode.preferences import SavedPreferences, e
 from openpilot.starpilot.ui import onroad
 from openpilot.starpilot.ui.onroad import axis_status_color, clock_text, driving_mode_description
 from openpilot.starpilot.ui.onroad_customization import MODE_WIDGET
-from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer
+from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets
 from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadInput
 from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
@@ -353,6 +353,28 @@ class TestOnroadAxes(unittest.TestCase):
     self.assertEqual(rgba(axis_status_color(replace(combined, longitudinal_active=False))), (10, 186, 181, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, lateral_active=False))), (255, 105, 180, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, lateral_active=False, longitudinal_active=False))), (18, 40, 57, 255))
+
+  def test_end_to_end_sidebar_uses_a_moon_until_the_planner_reports_a_specific_reason(self):
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
+    self.ui.sm['selfdriveState'].experimentalMode = True
+    sidebar = MiciSidebarWidgets(Mock())
+    center = rl.Rectangle(476, 80, 60, 80)
+    for source, accel, stop, expected in (
+      ('cruise', 0.0, False, '_chill_icon'),
+      ('cruise', -1.0, False, '_chill_icon'),
+      ('e2e', -0.24, False, '_chill_icon'),
+      ('e2e', -0.9, True, '_stop_icon'),
+      ('lead0', -0.5, False, '_lead_icon'),
+    ):
+      with self.subTest(source=source, accel=accel, stop=stop):
+        self.ui.sm.put('longitudinalPlan', NS(aTarget=accel, hasLead=source == 'lead0', shouldStop=stop,
+                                              longitudinalPlanSource=source))
+        with patch.object(sidebar, expected) as icon, patch.object(sidebar, '_speed_icon') as speed, \
+             patch.object(sidebar, '_active_icon') as letter:
+          sidebar._conditional(center, self.state(True, True))
+          icon.assert_called_once()
+          speed.assert_not_called()
+          letter.assert_not_called()
 
   def test_both_profile_compositions_use_axis_border_and_fixtures_remain_combined(self):
     engaged_fixture = reference_onroad("onroad_engaged_no_camera")

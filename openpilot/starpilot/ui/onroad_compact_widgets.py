@@ -10,7 +10,6 @@ from pathlib import Path
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
-from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.ui.onroad_customization import offset as widget_offset, placement, rgba, widget_size
 from openpilot.starpilot.ui.onroad_state import AlertSize, ObservationKind, OnroadState, is_lane_change_notice, manual_slc_confirmation
 from openpilot.starpilot.ui.onroad_curve import controlling as curve_controlling
@@ -255,7 +254,7 @@ class MiciSidebarWidgets:
               'cem_curve': 'curve', 'cem_signal': 'turn',
               'cem_speed': 'speed', 'cem_open_road': 'speed', 'cem_speed_limit': 'speed', 'ccm_speed': 'speed'}.get(reason)
       if family == 'E2E':
-        icon = {'Lead vehicle': 'lead', 'Curve': 'curve', 'Slowing': 'speed'}.get(state.e2e_slowdown)
+        icon = {'Lead vehicle': 'lead', 'Curve': 'curve'}.get(state.e2e_slowdown)
       if icon == 'stop':
         self._stop_icon(center)
       elif icon == 'lead':
@@ -266,18 +265,12 @@ class MiciSidebarWidgets:
         self._turn_icon(center, state)
       elif icon == 'speed':
         self._speed_icon(center, state)
-      elif family == 'CEM':
+      elif family in ('CEM', 'E2E'):
         self._chill_icon(center)
       else:
         self._active_icon(center, color)
     else:
-      if (state.conditional_configured == ModeChoice.CEM or
-          state.conditional_effective is not None and state.conditional_effective.choice == ModeChoice.CEM):
-        self._chill_icon(center)
-      elif state.experimental_enabled:
-        self._active_icon(center, rl.Color(112, 192, 216, 255))
-      else:
-        self._chill_icon(center)
+      self._chill_icon(center)
 
   def _confidence_ball(self, rect: rl.Rectangle, state: OnroadState) -> None:
     radius = 18
