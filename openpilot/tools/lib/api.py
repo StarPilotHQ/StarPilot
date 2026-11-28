@@ -49,7 +49,7 @@ class CommaApi:
     return self.request('POST', endpoint, **kwargs)
 
 class APIError(Exception):
-  pass
+  status_code: int
 
 class UnauthorizedError(Exception):
   pass

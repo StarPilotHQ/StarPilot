@@ -51,7 +51,7 @@ class SwaglogRotatingFileHandler(BaseRotatingHandler):
     return sorted(log_files, reverse=True)
 
   def shouldRollover(self, record):
-    size_exceeded = self.max_bytes > 0 and self.stream.tell() >= self.max_bytes
+    size_exceeded = self.max_bytes > 0 and self.stream is not None and self.stream.tell() >= self.max_bytes
     time_exceeded = self.interval > 0 and self.last_rollover + self.interval <= time.monotonic()
     return size_exceeded or time_exceeded
 
@@ -93,6 +93,7 @@ class UnixDomainSocketHandler(logging.Handler):
       self.connect()
 
     msg = self.format(record).rstrip('\n')
+    assert self.sock is not None
     try:
       self.sock.sendto((chr(record.levelno)+msg).encode('utf8'), Paths.swaglog_ipc())
     except OSError:
