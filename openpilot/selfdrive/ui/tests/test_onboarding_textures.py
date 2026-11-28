@@ -126,6 +126,7 @@ def test_first_texture_is_private_and_settings_review_constructs_fresh(monkeypat
   from openpilot.selfdrive.ui.layouts.settings import device
 
   monkeypatch.setattr(training_guide.TextureLoader, "queue", lambda self, paths: None)
+  monkeypatch.setattr(training_guide.gui_app, "font", lambda _: training_guide.rl.Font())
   monkeypatch.setattr(training_guide.gui_app, "_load_image_from_path", lambda path: Path(path).name)
   monkeypatch.setattr(training_guide.gui_app, "_load_texture_from_image", lambda image: "private:" + image)
 
