@@ -17,7 +17,7 @@ _GUARD_HASHES = {
   'libbounded_wait.so': '24ed559861c8636c1026cad9a244854bb2236b5ee8b91bf21c5efbf688fa4a69',
   'libusb_guards.so': '66a3dfe48ac17899862ab80160cf6dac2c9b9707234527ba0d808f3b68404114',
 }
-_POLICY_SHA256 = '63c08fe4971e60f356e3b6f2e08246604ed29c16cf54e854f3fea310aa5bb390'
+_POLICY_SHA256 = '0f3ca948b6f3acac9eaceff3a341ab873d3c1948089bd4c4cb47cf6f93eef2be'
 _selection = None
 _protection = None
 _laboratory_request_json = None
