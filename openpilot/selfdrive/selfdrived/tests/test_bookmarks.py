@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from openpilot.selfdrive.selfdrived.bookmarks import BookmarkCounter
-from openpilot.selfdrive.selfdrived.events import ET, EVENTS, EventName, Events
+from openpilot.selfdrive.selfdrived.events import Alert, ET, EVENTS, EventName, Events
 from openpilot.cereal import messaging
 
 
@@ -56,6 +56,7 @@ def test_numbered_alert_preserves_native_style_and_pairing_subtitle(paired):
   events.add(event)
   alert, = events.create_alerts([ET.PERMANENT])
   baseline = EVENTS[event][ET.PERMANENT]
+  assert isinstance(baseline, Alert)
   assert alert.alert_text_1 == 'Bookmark #12 Saved'
   assert alert.alert_text_2 == baseline.alert_text_2
   for key in ('alert_size', 'alert_status', 'priority', 'visual_alert', 'audible_alert', 'duration'):
