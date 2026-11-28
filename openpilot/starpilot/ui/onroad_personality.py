@@ -47,6 +47,12 @@ class PersonalityWidget:
     width, height = right - left, bottom - top
     rect = rl.Rectangle(left, top, width, height)
     draw_widget_frame(rect, state.customization, profile, 'following_distance')
+    if profile == Profile.COMPACT and state.stock_cruise_active:
+      self.reset()
+      if routine:
+        texture = gui_app.texture('icons_mici/longitudinal/speed_dial.png')
+        self._draw_centered((texture, 56, 48), rect, 126, 0.9)
+      return
     self.draw(rect, personality=state.personality, has_lead=state.lead_detected, longitudinal_active=state.cruise_active,
               traffic_mode=state.traffic_selected or state.traffic_mode, gas_override=state.gas_pressed_override, visible=routine)
 

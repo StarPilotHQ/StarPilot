@@ -207,3 +207,12 @@ def test_invisible_art_avoids_gpu_submission_without_losing_faint_visible_art(di
   else:
     draw.assert_called_once()
     assert draw.call_args.args[-1].a == visible_alpha
+
+def test_compact_active_stock_cruise_draws_dial_instead_of_personality(display):
+  state = road(longitudinal_active=False, stock_cruise_active=True)
+  display.render(state)
+  display._draw_centered.assert_called_once()
+  assert display._draw_centered.call_args.args[0][0].path.endswith('/speed_dial.png')
+  display._draw_centered.reset_mock()
+  display.render(road())
+  assert display._draw_centered.call_count == 8
