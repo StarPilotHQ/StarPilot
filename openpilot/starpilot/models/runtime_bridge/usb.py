@@ -8,7 +8,10 @@ from typing import TYPE_CHECKING, cast
 from tinygrad import Device
 from tinygrad.device import Buffer, HCQ_RUNTIME_DEV
 from tinygrad.dtype import AddrSpace, dtypes
-from tinygrad.engine.realize import lower_and_compile
+if TYPE_CHECKING:
+  from tinygrad_model_runtime.legacy9d.tinygrad_repo.tinygrad.engine.realize import lower_and_compile
+else:
+  from tinygrad.engine.realize import lower_and_compile
 from tinygrad.runtime.autogen import libusb
 from tinygrad.renderer.cstyle import ClangRenderer
 from tinygrad.runtime.support import hcq2
