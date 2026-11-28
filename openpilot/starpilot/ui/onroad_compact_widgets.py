@@ -94,6 +94,38 @@ def compact_wheel_steer_warning(state: OnroadState) -> bool:
           state.alert.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
 
 
+class CompactStatusFade:
+  def __init__(self, time_constant: float):
+    self._time_constant = time_constant
+    self.reset()
+
+  def reset(self) -> None:
+    self._last_ns = self._override_ns = 0
+    self._drive_frame: int | None = None
+    self._amount = 0.0
+
+  def update(self, state: OnroadState, active: bool) -> float:
+    now = state.observed_ns
+    if not active:
+      self.reset()
+      return 0.0
+    if not now:
+      return float(not state.driver_override_active)
+    if state.drive_frame != self._drive_frame or now < self._last_ns:
+      self.reset()
+      self._drive_frame = state.drive_frame
+    if state.driver_override_active:
+      self._override_ns = now
+    enabled = not self._override_ns or now - self._override_ns >= 300_000_000
+    if not enabled or not self._last_ns:
+      self._amount = float(enabled)
+    else:
+      fade_start = max(self._last_ns, self._override_ns + 300_000_000) if self._override_ns else self._last_ns
+      self._amount += (1.0 - self._amount) * (1.0 - math.exp(-(now - fade_start) / 1e9 / self._time_constant))
+    self._last_ns = now
+    return self._amount
+
+
 class CompactHudRenderer:
   """Transient compact MAX, detached speed-limit sign and native steering wheel."""
 
@@ -102,6 +134,7 @@ class CompactHudRenderer:
     self.asset_directory = asset_directory
     self._wheel: rl.Texture | None = None
     self._feedback = WheelFeedbackFade()
+    self._engaged_tint = CompactStatusFade(0.25)
     self._speed_limit_widget = SpeedLimitWidget(fonts, Profile.COMPACT)
     self._set_speed_alpha = FirstOrderFilter(0.0, 0.1, 1 / 60)
     self._wheel_alpha = FirstOrderFilter(0.0, 0.05, 1 / 60)
@@ -158,12 +191,12 @@ class CompactHudRenderer:
 
   def render_steering_wheel(self, state: OnroadState) -> None:
     color = self._feedback.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback, state.observed_ns, state.drive_frame)
+    tint = self._engaged_tint.update(state, state.lateral_active and state.longitudinal_active)
     steer_warning = compact_wheel_steer_warning(state)
     if steer_warning:
       color = (255, 115, 0)
-    elif (not state.appearance.wheel_pedal_feedback and state.longitudinal_active and
-          not state.driver_override_active):
-      color = (0, 255, 64)
+    elif not state.appearance.wheel_pedal_feedback:
+      color = (round(255 * (1 - tint)), 255, round(255 - 191 * tint))
     if state.lateral_active:
       wheel_alpha = self._wheel_alpha.update(255 * 0.9)
       wheel_y = self._wheel_y.update(0)

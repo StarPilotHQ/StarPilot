@@ -413,3 +413,17 @@ def test_compact_steer_warning_tints_the_engaged_wheel_without_covering_full_ale
     hud.render_steering_wheel(replace(state, alert=replace(alert, size=AlertSize.FULL)))
     hud.render_steering_wheel(replace(state, lateral_active=False))
     draw.assert_not_called()
+
+
+def test_compact_status_tint_holds_through_one_frame_override_gap():
+  from openpilot.starpilot.ui.onroad_compact_widgets import CompactStatusFade
+
+  status = CompactStatusFade(.1)
+  drive = OnroadState(True, True, 10, None, SpeedLimitObservation(), observed_ns=NOW, drive_frame=1)
+  assert status.update(drive, True) == 1.0
+  override = replace(drive, observed_ns=NOW + 10_000_000, driver_override_active=True)
+  assert status.update(override, True) == 0.0
+  assert status.update(replace(drive, observed_ns=NOW + 20_000_000), True) == 0.0
+  after = replace(drive, observed_ns=NOW + 320_000_000)
+  assert 0 < status.update(after, True) < 1
+  assert status.update(after, False) == 0.0
