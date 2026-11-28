@@ -146,19 +146,19 @@ def test_shared_settings_exact_document_and_vehicle_guards(rig):
   assert rig.document() == {'version': 1, 'vehicle': 'TESLA_MODEL_3', 'bindings': {
     'right_wheel_left': {'key': BOOKMARK, 'value': None, 'label': 'Bookmark'}}}
   assert rig.row(LEFT).value == 'Bookmark'
-  assert not rig.feature.apply(request(row, 'Experimental Mode')), 'the row shown before the save is stale'
+  assert not rig.feature.apply(request(row, 'End to End')), 'the row shown before the save is stale'
   rig.cp.flags = int(rig.cp.flags) | int(TeslaFlags.AOL_SCREEN_BUTTON)
   # Reserved for screen-tap AOL this drive, but still assignable: the choice applies after the next startup.
   assert rig.row(SCREEN).available and rig.row(SCREEN).reason == AOL_PENDING
   current = rig.row(LEFT)
   rig.parked = False
   assert not rig.row(LEFT).available
-  assert not rig.feature.apply(request(current, 'Experimental Mode'))
+  assert not rig.feature.apply(request(current, 'End to End'))
   rig.parked = True
-  assert not rig.feature.apply(replace(request(current, 'Experimental Mode'), vehicle_fingerprint='TESLA_MODEL_Y'))
-  assert not rig.feature.apply(replace(request(current, 'Experimental Mode'), vehicle_fingerprint=None))
+  assert not rig.feature.apply(replace(request(current, 'End to End'), vehicle_fingerprint='TESLA_MODEL_Y'))
+  assert not rig.feature.apply(replace(request(current, 'End to End'), vehicle_fingerprint=None))
   assert rig.document()['bindings']['right_wheel_left']['key'] == BOOKMARK
-  assert rig.feature.apply(request(current, 'Experimental Mode'))
+  assert rig.feature.apply(request(current, 'End to End'))
 
 
 def test_unassigned_removes_a_binding_and_is_kept_over_a_default(rig):
@@ -271,11 +271,11 @@ def test_assignments_saved_on_the_other_model_are_used_and_kept(tmp_path, here, 
   rig.params.put(PARAM, json.dumps(saved).encode(), block=True)
   row = rig.row(LEFT)
   assert row.value == 'Bookmark' and row.available
-  assert rig.choose(PREFIX + 'right_wheel_right', 'Experimental Mode')
+  assert rig.choose(PREFIX + 'right_wheel_right', 'End to End')
   document = rig.document()
   assert document['vehicle'] == here
   assert document['bindings']['right_wheel_left'] == saved['bindings']['right_wheel_left']
-  assert document['bindings']['right_wheel_right']['label'] == 'Experimental Mode'
+  assert document['bindings']['right_wheel_right']['label'] == 'End to End'
 
 
 def test_three_finger_tap_can_be_always_on_lateral_on_off(rig):

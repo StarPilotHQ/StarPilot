@@ -37,7 +37,7 @@ function fixture() {
 assert.deepEqual(PREVIEW_SCENES.map(({ id }) => id), ["general", "engaged", "aol", "long_only", "experimental", "braking", "stopped",
   "cem_stop_light", "cem_lead", "cem_curve", "slc_notice", "slc_pending", "slc_max", "slc_equal",
   "slc_pedal", "slc_retained", "slc_disengaged", "slc_unavailable", "slc_display"])
-assert.equal(PREVIEW_SCENES.find(({ id }) => id === "experimental").label, "Manual experimental")
+assert.equal(PREVIEW_SCENES.find(({ id }) => id === "experimental").label, "End to End")
 for (const scene of ["general", "cem_stop_light", "cem_lead", "cem_curve", "slc_notice", "slc_pending", "slc_max", "slc_equal",
   "slc_pedal", "slc_retained", "slc_disengaged", "slc_unavailable", "slc_display"]) {
   const cem = fixture()

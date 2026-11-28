@@ -487,7 +487,7 @@ def test_scrub_preview_stays_above_touch_area_and_inside_screen(monkeypatch, pro
   assert bounds.y + bounds.height < page._transport()[0][1] - (48 if profile == Profile.LARGE else 8)
   color = paint.call_args.args[-1]
   assert [color.r, color.g, color.b] == LEGEND['experimental']['rgb']
-  assert page.fonts.draw.call_args.args[0] == '1:30 - Experimental'
+  assert page.fonts.draw.call_args.args[0] == '1:30 - End to End'
   if profile == Profile.COMPACT:
     assert (bounds.x, bounds.y, bounds.width, bounds.height) == (8, 8, 520, 42)
   page._scrub_preview(head_x, 90, 'Unavailable gap', None)

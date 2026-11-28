@@ -161,7 +161,7 @@ class TestModeTransport(unittest.TestCase):
                                            lateral_context=False, metric=False).rows if row.key == 'conditional:mode')
       change = row_change(row)
       assert change is not None
-      self.assertTrue(ui.apply(replace(change, value='Experimental')))
+      self.assertTrue(ui.apply(replace(change, value='End to End')))
       drive.refresh_saved_driving_mode(MONO + 32 * 50_000_000)
       self.assertEqual(self.owner.current.experimental_raw, b'1')
 

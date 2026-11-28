@@ -627,7 +627,7 @@ assert.doesNotMatch(OnroadLayoutPage.template, /data-preview-source="cem-hint"/)
 assert.match(OnroadLayoutPage.template, /state\.profile !== 'compact'" class="gx-layout__stage-chip" aria-hidden="true"><i class="bi bi-grid-3x3-gap"><\/i>Tap areas/)
 assert.match(OnroadLayoutPage.template, /state\.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below"/)
 // One scene dropdown, grouped, with every scene exactly once.
-assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Editing", "Driving", "Conditional experimental", "Speed limit"])
+assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Editing", "Driving", "Automatic End to End", "Speed limit"])
 assert.deepEqual(vm.sceneGroups.flatMap(group => group.scenes.map(scene => scene.id)).sort(), vm.scenes.map(scene => scene.id).sort())
 // Compact exposes its pedal and display-only states just like the large screen.
 vm.state.scene = "slc_display"
