@@ -453,9 +453,9 @@ class StarShellSession(TeslaSpeedActions):
       EXPERIMENTAL: FavoriteAction(EXPERIMENTAL, "End to End", kind="toggle",
                                   state_label=("Overridden Chill" if (state.conditional_effective is not None and
                                                                    state.conditional_effective.reason == 'manual_chill') else
-                                               "Forced Experimental" if (state.conditional_effective is not None and
+                                               "Forced End to End" if (state.conditional_effective is not None and
                                                                           state.conditional_effective.reason == 'manual_experimental') else
-                                               "Automatic Experimental" if (state.conditional_effective is not None and
+                                               "Automatic End to End" if (state.conditional_effective is not None and
                                                                              state.conditional_effective.effective_experimental) else
                                                "On" if state.experimental_enabled else "Off"), available=exp_available,
                                   reason=("Active longitudinal control and current conditional status required" if conditional else

@@ -113,6 +113,8 @@ def gauge_data(state: OnroadState, *, lead_stopped: bool = False) -> AetherGauge
       state.appearance.camera_view in (CameraViewChoice.DRIVER, CameraViewChoice.NONE) or state.reverse_driver_camera):
     return None
   current = reason(state) if status(state) is not None else None
+  if state.e2e_slowdown == 'Stopping':
+    return AetherGaugeData('STOPPING', color=COLOR_FORCE_STOP, indicator_type=IndicatorType.STOP_LIGHT)
   if current == 'cem_stop' or stop_observed(state):
     # The current receipt has no committed distance. Preserve the light/road
     # graphic without claiming a numeric distance from an unrelated model path.
@@ -135,7 +137,7 @@ def gauge_data(state: OnroadState, *, lead_stopped: bool = False) -> AetherGauge
                            color=glow_color(intensity(curvature)) if curvature is not None else COLOR_CEM_SPEED,
                            indicator_type=IndicatorType.ROAD_CURVE, indicator_value=curvature or 0.0,
                            reduction_text=f'-{reduction}' if reduction > 0 else '', is_numeric=shown is not None)
-  if current in ('cem_lead', 'ccm_lead'):
+  if state.e2e_slowdown == 'Lead vehicle' or current in ('cem_lead', 'ccm_lead'):
     lead = state.conditional_lead
     # Only current radar metrics may classify the lead as stopped/slower.
     stopped = lead is not None and lead.speed_mps < (1.2 if lead_stopped else 0.8)
@@ -143,6 +145,8 @@ def gauge_data(state: OnroadState, *, lead_stopped: bool = False) -> AetherGauge
                            color=COLOR_LEAD_STOPPED if stopped else COLOR_LEAD_SLOWER,
                            indicator_type=IndicatorType.LEAD,
                            indicator_extra='stopped' if stopped else 'slower' if lead is not None else '')
+  if state.e2e_slowdown is not None:
+    return AetherGaugeData(state.e2e_slowdown.upper(), color=COLOR_REDUCTION)
   return None
 
 

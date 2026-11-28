@@ -72,6 +72,8 @@ def driving_mode_description(state: OnroadState) -> str:
     mode = state.conditional_effective
     experimental = (mode.effective_experimental if mode is not None else
                     state.experimental_enabled and state.conditional_configured in (None, ModeChoice.STOCK))
+    if experimental and state.e2e_slowdown is not None:
+      return f"E2E · {state.e2e_slowdown}"
     return "ACC - End to End" if experimental else "ACC - Chill"
   if state.lateral_active:
     return "Always On Lateral"

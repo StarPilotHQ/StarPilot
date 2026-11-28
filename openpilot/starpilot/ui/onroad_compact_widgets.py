@@ -244,7 +244,7 @@ class MiciSidebarWidgets:
   def _conditional(self, center: rl.Rectangle, state: OnroadState) -> None:
     conditional = conditional_status(state)
     preview = state.visual_preview
-    if stop_active(state) or stop_observed(state):
+    if state.e2e_slowdown == 'Stopping' or stop_active(state) or stop_observed(state):
       self._stop_icon(center)
     elif (preview is not None and preview.curve_curvature is not None and state.alert.size != AlertSize.FULL) or curve_controlling(state):
       self._curve_icon(center)
@@ -254,6 +254,8 @@ class MiciSidebarWidgets:
       icon = {'cem_stop': 'stop', 'cem_lead': 'lead', 'ccm_lead': 'lead',
               'cem_curve': 'curve', 'cem_signal': 'turn',
               'cem_speed': 'speed', 'cem_open_road': 'speed', 'cem_speed_limit': 'speed', 'ccm_speed': 'speed'}.get(reason)
+      if family == 'E2E':
+        icon = {'Lead vehicle': 'lead', 'Curve': 'curve', 'Slowing': 'speed'}.get(state.e2e_slowdown)
       if icon == 'stop':
         self._stop_icon(center)
       elif icon == 'lead':
