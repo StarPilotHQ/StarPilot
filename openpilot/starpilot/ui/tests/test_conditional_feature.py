@@ -266,7 +266,7 @@ class ConditionalFeatureTests(unittest.TestCase):
     self.assertFalse(any(row.key.endswith((":signal_lane_detection", ":signal_lane_width_m"))
                          for row in self.rows(FeaturePage.CONDITIONAL_CEM)))
     row = self.row("conditional:cem:signal_lane_detection", FeaturePage.LANE_CHANGE)
-    self.assertIn("requests Experimental", row.reason)
+    self.assertIn("requests End to End", row.reason)
     self.assertTrue(self.owner.apply(required_change(row)))
     saved = decode_preferences(path.read_bytes())
     self.assertEqual(saved.mode, ModeChoice.STOCK)
