@@ -97,6 +97,7 @@ class AlertRenderer(Widget):
                                            letter_spacing=0.025)
 
     self._prev_alert: Alert | None = None
+    self._alert_drive_frame = None
     self._text_gen_time = 0
     self._alert_text2_gen = ''
 
@@ -121,10 +122,15 @@ class AlertRenderer(Widget):
   def get_alert(self, sm: messaging.SubMaster) -> Alert | None:
     """Generate the current alert based on selfdrive state."""
     ss = sm['selfdriveState']
+    recv_frame = sm.recv_frame['selfdriveState']
+    if self._alert_drive_frame != ui_state.started_frame:
+      self._alert_drive_frame = ui_state.started_frame
+      self._prev_alert = None
+      self._fade_time = None
+      self._alpha_filter.x = 0
 
     # Check if selfdriveState messages have stopped arriving
     if not sm.updated['selfdriveState']:
-      recv_frame = sm.recv_frame['selfdriveState']
       time_since_onroad = time.monotonic() - ui_state.started_time
 
       # 1. Never received selfdriveState since going onroad
@@ -141,7 +147,7 @@ class AlertRenderer(Widget):
           return ALERT_CRITICAL_REBOOT
 
     # No alert if size is none
-    if ss.alertSize == 0:
+    if ss.alertSize == 0 or recv_frame < ui_state.started_frame:
       return None
 
     # Return current alert
