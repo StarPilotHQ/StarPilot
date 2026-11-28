@@ -157,7 +157,7 @@ class TestSceneProjector(unittest.TestCase):
                                    now_boot_ns=BOOT + 51_000_000, sample_skew_ns=1000,
                                    safe_mode=False, owner_context=owner_context(event))
         if accepted:
-          self.assertIsNotNone(result.authority)
+          assert result.authority is not None
           self.assertEqual(result.scene.speed_mps, 0.)
           self.assertTrue(result.ready)
         else:
@@ -186,14 +186,14 @@ class TestSceneProjector(unittest.TestCase):
                                owner_context=replace(owner_context(stamp), committed_turn_scene=None))
 
     high = frame(10_000_000, speed=20.0, blinker=False, angle=0.0)
-    self.assertIsNotNone(high.slower_source_observed_mono_s)
+    assert high.slower_source_observed_mono_s is not None
     high_alpha = projector.slower_lead_detector.filter.alpha
     self.assertLess(high_alpha, 0.5)
     turn = frame(60_000_000, speed=5.0, blinker=True, angle=50.0)
-    self.assertIsNotNone(turn.slower_source_observed_mono_s)
+    assert turn.slower_source_observed_mono_s is not None
     self.assertEqual(projector.slower_lead_detector.filter.alpha, high_alpha)
     straight = frame(110_000_000, speed=5.0, blinker=False, angle=0.0)
-    self.assertIsNotNone(straight.slower_source_observed_mono_s)
+    assert straight.slower_source_observed_mono_s is not None
     self.assertEqual(projector.slower_lead_detector.filter.alpha, 1.0)
     sm.stamp(MONO + 500_000_000)
     stale = projector.project(sm, CP, now_mono_ns=MONO + 501_000_000,
@@ -238,11 +238,13 @@ class TestSceneProjector(unittest.TestCase):
     self.assertTrue(nidec.pcmCruise)
     result = projector.project(sm, nidec, now_mono_ns=MONO + 12_000_000,
                                now_boot_ns=BOOT + 12_000_000, sample_skew_ns=1000, safe_mode=False)
+    assert result.authority is not None
     self.assertTrue(result.authority.system_long_capable)
     stock_acc = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC_BOSCH)
     self.assertFalse(stock_acc.openpilotLongitudinalControl)
     blocked = projector.project(sm, stock_acc, now_mono_ns=MONO + 13_000_000,
                                 now_boot_ns=BOOT + 13_000_000, sample_skew_ns=1000, safe_mode=False)
+    assert blocked.authority is not None
     self.assertFalse(blocked.authority.system_long_capable)
 
   def test_qualified_adjacent_wire_is_source_bound_and_replay_guarded(self):
@@ -317,15 +319,17 @@ class TestSceneProjector(unittest.TestCase):
     self.assertTrue(result.ready)
     self.assertEqual(result.scene.set_speed_mps, 20.0)
     self.assertTrue(result.raw_driving_in_curve)
+    assert result.raw_lead is not None
     self.assertTrue(result.raw_lead.present)
     self.assertFalse(result.raw_model_stopped)
     self.assertTrue(result.current_model_should_stop)
     self.assertIsNone(result.scene.following_lead)
     self.assertIsNone(result.scene.curve_detected)
     self.assertIsNone(result.scene.stop_light_detected)
+    assert result.authority is not None
     self.assertFalse(result.authority.lat_active)
     observed = result.scene.observed_mono_s
-    self.assertIsNotNone(observed)
+    assert observed is not None
     if observed is not None:
       self.assertAlmostEqual(observed, (MONO + 10_000_000) / 1e9)
 
@@ -385,6 +389,7 @@ class TestSceneProjector(unittest.TestCase):
     self.assertIsNone(near.raw_model_stopped)
     self.assertIsNone(near.raw_road_curve)
     self.assertIsNone(near.scene.curve_detected)
+    assert near.raw_lead is not None
     self.assertTrue(near.raw_lead.present)
     self.assertIsNone(near.lead_observation.tracked)
 
@@ -460,7 +465,7 @@ class TestSceneProjector(unittest.TestCase):
             sample_skew_ns=1000, safe_mode=False, owner_context=owner_context(event),
             selected_t_follow_s=1.45, selected_t_follow_observed_mono_ns=event,
           )
-          self.assertIsNotNone(result.authority)
+          assert result.authority is not None
           assert result.authority is not None
           decision = policy.step((event + 5_000_000) / 1e9, ModeChoice.CEM, ManualIntent.NONE,
                                  result.authority, result.scene, ModeSettings(cem_curves=True, cem_lead=False, cem_stop=False))
@@ -511,9 +516,11 @@ class TestSceneProjector(unittest.TestCase):
         selected_t_follow_s=1.45,
         selected_t_follow_observed_mono_ns=event,
       )
+    assert result.raw_lead is not None
     self.assertTrue(result.raw_lead.present)
     self.assertTrue(result.lead_observation.tracked)
     self.assertTrue(result.lead_observation.following)
+    assert result.scene.lead is not None
     self.assertTrue(result.scene.lead.tracked)
     self.assertTrue(result.scene.following_lead)
     self.assertEqual(result.model_horizon_m, 192.0)
@@ -528,6 +535,7 @@ class TestSceneProjector(unittest.TestCase):
       selected_t_follow_s=1.45,
       selected_t_follow_observed_mono_ns=event + 1_000_000,
     )
+    assert repeated.raw_lead is not None
     self.assertTrue(repeated.raw_lead.present)
     self.assertIsNone(repeated.lead_observation.tracked)
     self.assertIsNone(repeated.scene.lead)
@@ -579,6 +587,7 @@ class TestSceneProjector(unittest.TestCase):
         selected_t_follow_s=1.45,
         selected_t_follow_observed_mono_ns=MONO + 10_000_000,
       )
+      assert result.raw_lead is not None
       self.assertTrue(result.raw_lead.present)
       self.assertIsNone(result.model_horizon_m)
       self.assertIsNone(result.lead_observation.tracked)
@@ -596,6 +605,7 @@ class TestSceneProjector(unittest.TestCase):
       selected_t_follow_s=1.45,
       selected_t_follow_observed_mono_ns=MONO - 5_000_000,
     )
+    assert stale.raw_lead is not None
     self.assertTrue(stale.raw_lead.present)
     self.assertIsNone(stale.lead_observation.tracked)
     self.assertIsNone(stale.scene.following_lead)
@@ -620,7 +630,9 @@ class TestSceneProjector(unittest.TestCase):
       selected_t_follow_s=1.45,
       selected_t_follow_observed_mono_ns=MONO + 10_000_000,
     )
+    assert result.raw_lead is not None
     self.assertTrue(result.raw_lead.present)
+    assert result.raw_lead is not None
     self.assertIsNone(result.raw_lead.distance_m)
     self.assertIsNone(result.lead_observation.tracked)
     self.assertIsNone(result.scene.lead)
@@ -717,7 +729,7 @@ class TestSceneProjector(unittest.TestCase):
       sample_skew_ns=1000,
       owner_context=context,
     )
-    self.assertIsNotNone(first.stop_source_observed_mono_s)
+    assert first.stop_source_observed_mono_s is not None
     assert first.stop_source_observed_mono_s is not None
     self.assertAlmostEqual(first.stop_source_observed_mono_s, (event - 2_000_000) / 1e9)
     repeated = projector.project(
@@ -728,7 +740,7 @@ class TestSceneProjector(unittest.TestCase):
       sample_skew_ns=1000,
       owner_context=owner_context(event + 1_000_000),
     )
-    self.assertIsNotNone(repeated.stop_source_observed_mono_s)
+    assert repeated.stop_source_observed_mono_s is not None
     assert repeated.stop_source_observed_mono_s is not None
     self.assertAlmostEqual(repeated.stop_source_observed_mono_s, (event - 2_000_000) / 1e9)
     self.assertIsNone(repeated.scene.stop_light_detected)
@@ -819,6 +831,7 @@ class TestSceneProjector(unittest.TestCase):
         selected_t_follow_observed_mono_ns=event,
         owner_context=owner_context(event),
       )
+    assert result.scene.lead is not None
     self.assertTrue(result.scene.lead.tracked)
     self.assertTrue(result.scene.slow_lead_detected)
     self.assertEqual(result.slower_source_observed_mono_s, event / 1e9)
@@ -843,8 +856,9 @@ class TestSceneProjector(unittest.TestCase):
     )
     self.assertIsNone(invalid.scene.slow_lead_detected)
     self.assertEqual(invalid.scene.speed_mps, 30.0)
+    assert invalid.raw_lead is not None
     self.assertTrue(invalid.raw_lead.present)
-    self.assertIsNotNone(invalid.scene.stop_light_detected)
+    assert invalid.scene.stop_light_detected is not None
     # Resume invalidates pre-suspend owner evidence even when its MONOTONIC
     # age is small. Fresh model and owner events are needed before rearming.
     self.assertFalse(
@@ -902,6 +916,7 @@ class TestSceneProjector(unittest.TestCase):
       )
       if tick == 44:
         self.assertTrue(result.scene.slow_lead_detected)
+    assert result.raw_lead is not None
     self.assertFalse(result.raw_lead.present)
     self.assertFalse(result.scene.slow_lead_detected)
     self.assertFalse(result.scene.following_lead)
@@ -936,6 +951,7 @@ class TestSceneProjector(unittest.TestCase):
     self.assertFalse(launched.scene.launch_forced_exit)
     self.assertFalse(launched.scene.launch_lead)
     self.assertFalse(launched.scene.low_speed_stop_scene)
+    assert launched.chill_observation is not None
     self.assertEqual(launched.chill_observation.lead_reason, 'no_lead')
 
     event = MONO + 60_000_000
@@ -949,6 +965,7 @@ class TestSceneProjector(unittest.TestCase):
     )
     self.assertFalse(stopped.scene.launch_candidate)
     self.assertTrue(stopped.scene.launch_forced_exit)
+    assert stopped.chill_observation is not None
     self.assertEqual(stopped.chill_observation.speed_reason, 'longitudinal_stop')
 
   def test_same_cycle_native_plan_owner_without_loopback_service(self):
@@ -1013,6 +1030,7 @@ class TestSceneProjector(unittest.TestCase):
     assert blocked.raw_lead is not None and blocked.raw_lead.relative_speed_mps is not None
     self.assertAlmostEqual(blocked.raw_lead.relative_speed_mps, 0.05)
     self.assertFalse(blocked.scene.launch_candidate)
+    assert blocked.chill_observation is not None
     self.assertEqual(blocked.chill_observation.lead_reason, 'not_departing')
     event = MONO + 60_000_000
     sm.stamp(event)
@@ -1025,6 +1043,7 @@ class TestSceneProjector(unittest.TestCase):
     )
     self.assertTrue(departure.scene.launch_candidate)
     self.assertTrue(departure.scene.launch_lead)
+    assert departure.chill_observation is not None
     self.assertEqual(departure.chill_observation.lead_reason, 'departing')
 
   def test_host_warms_curve_with_only_stamped_owner_context(self):
@@ -1048,6 +1067,7 @@ class TestSceneProjector(unittest.TestCase):
         safe_mode=ObservedBool(False, event), owner_context=owner_context(event),
         selected_t_follow_s=1.45, selected_t_follow_observed_mono_ns=event,
       )
+    assert result.projected is not None
     self.assertTrue(result.projected.scene.curve_detected)
     self.assertGreater(host.projector.curve_detector.value, 0.6)
 

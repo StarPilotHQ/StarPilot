@@ -20,9 +20,12 @@ def test_frozen_pixel_polygons_normalize_and_even_nv12_crop():
   assert annotation.camera_left[0] == (0.05, 0.1)
   assert crop_for_side(annotation, "right", 200, 100) is None
   crop = crop_for_side(annotation, "left", 200, 100)
+  assert crop is not None
   assert (crop.x, crop.y, crop.width, crop.height) == (10, 10, 72, 72)
+  assert crop is not None
   assert (crop.model_width, crop.model_height, crop.pad_left, crop.pad_top) == (352, 352, 0, 0)
   doubled = crop_for_side(annotation, "left", 400, 200)
+  assert doubled is not None
   assert (doubled.x, doubled.y, doubled.width, doubled.height) == (20, 20, 142, 142)
   assert decode_annotation(encode_annotation(annotation)) == annotation
 
@@ -31,7 +34,9 @@ def test_rectangular_crop_letterboxes_to_frozen_352_square():
   config = {"version": 1, "width": 200, "height": 100,
             "poly_left": [[10, 10], [110, 10], [110, 50], [10, 50]], "poly_right": []}
   crop = crop_for_side(decode_annotation(json.dumps(config)), "left", 200, 100)
+  assert crop is not None
   assert (crop.x, crop.y, crop.width, crop.height) == (10, 10, 102, 42)
+  assert crop is not None
   assert (crop.model_width, crop.model_height, crop.pad_left, crop.pad_top) == (352, 145, 0, 103)
 
 
@@ -41,15 +46,18 @@ def test_frozen_float32_pixel_projection_same_and_cross_resolution():
   annotation = decode_annotation(json.dumps(config))
   assert polygon_pixels(annotation, "left", 1928, 1208)[0] == (1609, 480)
   same = crop_for_side(annotation, "left", 1928, 1208)
+  assert same is not None
   assert (same.x, same.y, same.width, same.height) == (1608, 480, 254, 74)
   assert polygon_pixels(annotation, "left", 1344, 760)[0] == (1121, 301)
   scaled = crop_for_side(annotation, "left", 1344, 760)
+  assert scaled is not None
   assert (scaled.x, scaled.y, scaled.width, scaled.height) == (1120, 300, 178, 48)
 
   config = {"version": 1, "width": 1344, "height": 760,
             "poly_left": [[448, 253], [635, 253], [635, 346], [448, 346]], "poly_right": []}
   annotation = decode_annotation(json.dumps(config))
   crop = crop_for_side(annotation, "left", 1344, 760)
+  assert crop is not None
   assert (crop.x, crop.y, crop.width, crop.height) == (448, 252, 188, 94)
 
 

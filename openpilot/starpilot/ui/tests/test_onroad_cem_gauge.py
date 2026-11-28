@@ -12,7 +12,7 @@ from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.curve_speed.status import CurveObservation
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 from openpilot.starpilot.ui.conditional_status import ConditionalDisplay
-from openpilot.starpilot.ui.onroad_cem_gauge import AetherGauge, IndicatorType, gauge_data
+from openpilot.starpilot.ui.onroad_cem_gauge import AetherGauge, AetherGaugeData, IndicatorType, gauge_data
 from openpilot.starpilot.ui.onroad_conditional import reason, status, stop_active
 from openpilot.starpilot.ui.onroad_customization import CEM_GAUGE_WIDGET, DEFAULT_WIDGET_ORDER, default_document, validate_document
 from openpilot.starpilot.ui.onroad_state import (AlertSize, ConditionalLead, OnroadAlert, OnroadState,
@@ -26,6 +26,12 @@ def state(reason='cem_stop', *, effective=False, **changes):
                              conditional_configured=ModeChoice.CEM,
                              conditional_effective=value if effective else None,
                              conditional_perception=None if effective else value), **changes)
+
+
+def visible_gauge(sample: OnroadState, *, lead_stopped: bool = False) -> AetherGaugeData:
+  data = gauge_data(sample, lead_stopped=lead_stopped)
+  assert data is not None
+  return data
 
 
 @pytest.mark.parametrize('missing', ['scene_unavailable', 'unavailable'])
@@ -57,11 +63,11 @@ def test_gauge_never_infers_trigger_from_raw_lead_or_speed(kind):
 
 def test_current_lead_stopped_slow_hysteresis_and_absence_are_distinct():
   sample = state('cem_lead', conditional_lead=ConditionalLead(12., .7))
-  assert gauge_data(sample).text == 'STOPPED'
+  assert visible_gauge(sample).text == 'STOPPED'
   threshold = replace(sample, conditional_lead=ConditionalLead(12., 1.))
-  assert gauge_data(threshold).text == 'SLOW'
-  assert gauge_data(threshold, lead_stopped=True).text == 'STOPPED'
-  assert gauge_data(replace(sample, conditional_lead=None)).text == 'LEAD'
+  assert visible_gauge(threshold).text == 'SLOW'
+  assert visible_gauge(threshold, lead_stopped=True).text == 'STOPPED'
+  assert visible_gauge(replace(sample, conditional_lead=None)).text == 'LEAD'
 
 
 @pytest.mark.parametrize('bad', [None, NS(leadOne=NS(status=False, dRel=12., vLead=0.)),
@@ -79,20 +85,20 @@ def test_current_radar_metrics_use_native_units():
 def test_curve_selected_source_retains_speed_units_and_csc_reduction():
   curve = CurveObservation(True, 15., 15., True, True, False, 100., 2., 30., 'curve', 'selected', 'saved', True, False, .005)
   sample = state('cem_curve', effective=True, curve=curve, metric=True, show_curve_status=True)
-  data = gauge_data(sample)
+  data = visible_gauge(sample)
   assert data.indicator_type is IndicatorType.ROAD_CURVE and data.indicator_value == .005
   assert (data.text, data.unit, data.reduction_text) == ('54', 'km/h', '-36')
-  assert (gauge_data(replace(sample, metric=False)).text, gauge_data(replace(sample, metric=False)).unit) == ('34', 'mph')
+  assert (visible_gauge(replace(sample, metric=False)).text, visible_gauge(replace(sample, metric=False)).unit) == ('34', 'mph')
   cem_only = replace(sample, metric=False, show_curve_status=False)
-  assert (gauge_data(cem_only).text, gauge_data(cem_only).reduction_text) == ('45', '')
+  assert (visible_gauge(cem_only).text, visible_gauge(cem_only).reduction_text) == ('45', '')
   assert gauge_data(replace(cem_only, speed_mps=24.5)) is None
   assert gauge_data(state('cem_curve', curve=curve)) is None
   hidden = replace(sample, show_curve_status=False)
-  assert (gauge_data(hidden).text, gauge_data(hidden).reduction_text) == ('72', '')
+  assert (visible_gauge(hidden).text, visible_gauge(hidden).reduction_text) == ('72', '')
   assert gauge_data(replace(state('no_trigger', effective=True, curve=curve), show_curve_status=False)) is None
-  assert gauge_data(replace(state('no_trigger', effective=True, curve=curve), show_curve_status=True)).reduction_text == '-22'
+  assert visible_gauge(replace(state('no_trigger', effective=True, curve=curve), show_curve_status=True)).reduction_text == '-22'
   held = replace(state('no_trigger', effective=True, curve=replace(curve, applied=False, controlling=False)), show_curve_status=True)
-  assert (gauge_data(held).text, gauge_data(held).reduction_text) == ('45', '')
+  assert (visible_gauge(held).text, visible_gauge(held).reduction_text) == ('45', '')
   assert gauge_data(replace(held, curve=replace(held.curve, glow=False))) is None
 
 
