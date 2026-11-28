@@ -192,6 +192,15 @@ def test_availability_brake_lateral_and_dashcam(ui):
   assert renderer._lead.info is None
 
 
+def test_compact_scene_guard_rejects_lead_even_while_braking(ui):
+  renderer, sm = Renderer(), messages(lead(20.))
+  sm['carState'].brakePressed = True
+  run(renderer, sm)
+  assert renderer._lead.info is not None
+  renderer._update_markers(sm, scene_available=False)
+  assert renderer._lead.info is None
+
+
 def test_line_stays_on_the_path_while_the_lead_drifts_in_its_lane():
   renderer, sm = Renderer(curve=.004), messages(lead(25.))
   centers = []

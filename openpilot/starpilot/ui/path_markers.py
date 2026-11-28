@@ -210,12 +210,13 @@ class PathMarkers:
       return None
     return float(info.dRel) + RADAR_TO_CAMERA, info
 
-  def _update_markers(self, sm):
+  def _update_markers(self, sm, *, scene_available: bool | None = None):
     """Runs every frame so the filters and the stop point's dead reckoning keep time."""
     markers, path, cp = self._marker_input(), self._path.raw_points, getattr(ui_state, 'CP', None)
-    available = bool(markers.indicator and len(path) > 1 and np.isfinite(path).all() and not (cp is not None and cp.passive) and
-                     (sm['selfdriveState'].enabled or sm['selfdriveState'].engageable or sm['carState'].brakePressed or
-                      markers.lateral_active))
+    if scene_available is None:
+      scene_available = bool(sm['selfdriveState'].enabled or sm['selfdriveState'].engageable or sm['carState'].brakePressed or
+                             markers.lateral_active)
+    available = bool(scene_available and markers.indicator and len(path) > 1 and np.isfinite(path).all() and not (cp is not None and cp.passive))
     source = self._lead_source(sm) if available else None
     disengaged = self._visual_status() == UIStatus.DISENGAGED
     calm, urgent = LEAD_OPACITY[disengaged]

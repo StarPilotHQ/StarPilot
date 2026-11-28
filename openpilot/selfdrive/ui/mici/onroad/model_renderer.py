@@ -145,7 +145,7 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
 
     active = self._visual_status() != UIStatus.DISENGAGED
     available = active or self._can_show_disengaged_path(sm)
-    self._update_markers(sm)
+    self._update_markers(sm, scene_available=available)
 
     if active:
       self._disengaged_path_alpha.x = 0.0
