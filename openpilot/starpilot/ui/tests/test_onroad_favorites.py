@@ -535,7 +535,7 @@ class TestOnroadFavorites(unittest.TestCase):
     snapshot = ShellSnapshot(ShellMode.ONROAD, Mock(), Mock(), state)
     session.snapshot = Mock(return_value=snapshot)
     invoke = Mock(return_value=True)
-    action = FavoriteAction(EXPERIMENTAL, 'Experimental Mode', available=True, token='current', invoke=invoke)
+    action = FavoriteAction(EXPERIMENTAL, 'End to End', available=True, token='current', invoke=invoke)
     session._native_favorite_actions = Mock(return_value={EXPERIMENTAL: action})
     session._unavailable = Mock()
     projected = session._input_snapshot(ShellMode.ONROAD)

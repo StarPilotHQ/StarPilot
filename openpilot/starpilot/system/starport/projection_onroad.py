@@ -35,16 +35,16 @@ def driving_mode_label(state) -> str | None:
         return None  # not reported between planner updates
       # Disengaged, nothing is reported and nothing switches by itself: the flag is the driver's choice.
       experimental = getattr(state, 'experimental_enabled', None)
-      return None if not isinstance(experimental, bool) else 'Experimental Mode' if experimental else 'Chill Mode'
+      return None if not isinstance(experimental, bool) else 'End to End' if experimental else 'Chill Mode'
     if effective.reason == 'manual_experimental':
-      return 'Experimental Mode'
+      return 'End to End'
     if effective.reason == 'manual_chill':
       return 'Chill Mode'
     return 'Conditional Experimental' if choice is ModeChoice.CEM else 'Conditional Chill'
   experimental = getattr(state, 'experimental_enabled', None)
   if not isinstance(experimental, bool):
     return None
-  return 'Experimental Mode' if experimental else 'Chill Mode'
+  return 'End to End' if experimental else 'Chill Mode'
 
 
 def certificate_notice(days_left: int | None) -> str:

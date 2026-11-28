@@ -795,6 +795,20 @@ class RuntimeSnapshotAdapter:
       drive_mode_source, display_car, cp=cp, drive_frame=after,
       event_ns=int(sm.logMonoTime['starpilotCarState']) if drive_mode_source is not None else 0, now_ns=now_ns,
       native_alert=alert, traffic_active=bool(traffic is not None and traffic.state == 'active'))
+    e2e_slowdown = None
+    if (observed_experimental and self._conditional_choice in (None, ModeChoice.STOCK) and
+        display_long_active and not longitudinal_overridden and display_plan is not None):
+      target = getattr(display_plan, 'aTarget', None)
+      if bool(getattr(display_plan, 'shouldStop', False)):
+        e2e_slowdown = "Stopping"
+      elif target is not None and math.isfinite(target) and target < -0.15:
+        source = getattr(display_plan, 'longitudinalPlanSource', None)
+        if source in ('lead0', 'lead1'):
+          e2e_slowdown = "Lead vehicle"
+        elif source == 'cruise' and curve is not None and curve.applied and curve.controlling:
+          e2e_slowdown = "Curve"
+        else:
+          e2e_slowdown = "Slowing"
     onroad = OnroadState(weather_location=weather_location, developer_metrics=developer_metrics, stop_sign_observed_ns=stop_observed_ns,
                          engaged=display_lat_active or display_long_active or longitudinal_overridden, camera_available=started,
                          speed_mps=raw_speed, cruise_kph=cruise, speed_limit=observation,
@@ -802,7 +816,7 @@ class RuntimeSnapshotAdapter:
                          appearance=self._appearance_value, customization=self._customization_value,
                          alert=alert, metric=bool(ui.is_metric), slc_offset_schedule=self._slc_offset_schedule,
                          experimental_available=bool(ui.has_longitudinal_control),
-                         experimental_enabled=observed_experimental,
+                         experimental_enabled=observed_experimental, e2e_slowdown=e2e_slowdown,
                          personality=list(Personality).index(persona),
                          lead_detected=bool(display_plan is not None and display_plan.hasLead),
                          gas_pressed_override=bool(display_events is not None and any(

@@ -450,7 +450,7 @@ class StarShellSession(TeslaSpeedActions):
                                       available=personality_available, reason="" if personality_available else "Longitudinal control required",
                                       token=repr((drive, current_personality, personality_available)),
                                       invoke=lambda: cycle_personality(1)),
-      EXPERIMENTAL: FavoriteAction(EXPERIMENTAL, "Experimental Mode", kind="toggle",
+      EXPERIMENTAL: FavoriteAction(EXPERIMENTAL, "End to End", kind="toggle",
                                   state_label=("Overridden Chill" if (state.conditional_effective is not None and
                                                                    state.conditional_effective.reason == 'manual_chill') else
                                                "Forced Experimental" if (state.conditional_effective is not None and
@@ -1612,7 +1612,7 @@ class StarShellSession(TeslaSpeedActions):
       elif action.kind == HomeActionKind.OPEN_PAIRING:
         self._unavailable("device pairing")
       else:
-        self._unavailable("experimental mode owner")
+        self._unavailable("End to End owner")
     elif request.source == "settings":
       if action.kind == SettingsActionKind.CLOSE:
         if self.selected == Destination.DRIVING_CONTROLS and getattr(self, "feature_edit_key", None) is not None:

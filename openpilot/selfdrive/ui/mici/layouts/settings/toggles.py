@@ -33,7 +33,7 @@ class TogglesLayoutMici(NavScroller):
                                                                "Relaxed leaves more space.\n" +
                                                                "Use the steering wheel distance button on supported cars.")
     self._safe_mode_btn = BigParamControl("safe mode", "SafeMode", toggle_callback=restart_needed_callback)
-    self._experimental_btn = BigParamControl("experimental mode", "ExperimentalMode",
+    self._experimental_btn = BigParamControl("End to End", "ExperimentalMode",
                                        description_icon=gui_app.texture("icons_mici/experimental_mode.png", 64, 64),
                                        description="Let the driving model control gas and brakes.\n" +
                                                    "Includes stopping for red lights and stop signs.\n" +
@@ -130,7 +130,7 @@ class TogglesLayoutMici(NavScroller):
       self._experimental_btn.set_checked(False)
       self._personality_toggle.set_value("relaxed")
 
-    # CP gating for experimental mode
+    # CP gating for End to End
     if ui_state.CP is not None:
       if ui_state.has_longitudinal_control:
         self._experimental_btn.set_visible(True)

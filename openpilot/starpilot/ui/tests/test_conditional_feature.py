@@ -64,10 +64,10 @@ class ConditionalFeatureTests(unittest.TestCase):
     drive.conditional_settings = ConditionalSettingsOwner(self.params)
     drive.conditional_replay = False
     now = 1_000_000_000
-    for value, choice, baseline in (("Experimental", ModeChoice.STOCK, True), ("Chill", ModeChoice.STOCK, False),
+    for value, choice, baseline in (("End to End", ModeChoice.STOCK, True), ("Chill", ModeChoice.STOCK, False),
                                     ("Automatic", ModeChoice.CEM, False)):
       row = self.row("conditional:mode")
-      self.assertEqual(row.choices, ("Automatic", "Chill", "Experimental"))
+      self.assertEqual(row.choices, ("Automatic", "Chill", "End to End"))
       self.assertTrue(self.owner.apply(replace(required_change(row), value=value)))
       self.assertEqual(self.row("conditional:mode").value, value)
       saved = decode_preferences(Path(self.params.get_param_path("ConditionalModeConfig")).read_bytes())
@@ -79,7 +79,7 @@ class ConditionalFeatureTests(unittest.TestCase):
       drive.update_conditional_mode(None)
       self.assertEqual(drive.experimental_mode, baseline)
       now += 100_000_000
-    self.assertTrue(self.owner.apply(replace(required_change(self.row("conditional:mode")), value="Experimental")))
+    self.assertTrue(self.owner.apply(replace(required_change(self.row("conditional:mode")), value="End to End")))
     self.params.put_bool("SafeMode", True, block=True)
     drive.refresh_saved_driving_mode(now)
     drive.update_conditional_mode(None)
@@ -96,11 +96,11 @@ class ConditionalFeatureTests(unittest.TestCase):
     row = self.row("conditional:mode")
     self.assertIsNotNone(row.capability)
     for malformed in ((), (self.cp.carFingerprint,), (self.cp.carFingerprint, "invalid")):
-      self.assertFalse(self.owner.apply(replace(required_change(row), value="Experimental", capability=malformed)))
-    self.assertTrue(self.owner.apply(replace(required_change(row), value="Experimental")))
-    self.assertEqual(self.row("conditional:mode").value, "Experimental")
+      self.assertFalse(self.owner.apply(replace(required_change(row), value="End to End", capability=malformed)))
+    self.assertTrue(self.owner.apply(replace(required_change(row), value="End to End")))
+    self.assertEqual(self.row("conditional:mode").value, "End to End")
     self.assertTrue(self.owner.apply(replace(required_change(self.row("conditional:mode")), value="Chill")))
-    request = replace(required_change(self.row("conditional:mode")), value="Experimental")
+    request = replace(required_change(self.row("conditional:mode")), value="End to End")
     firmware.fwVersion = versions[0] + b"changed"
     self.assertFalse(self.owner.apply(request))
     self.assertFalse(self.params.get_bool("ExperimentalMode"))
@@ -116,7 +116,7 @@ class ConditionalFeatureTests(unittest.TestCase):
       self.params.put_bool("ExperimentalMode", False, block=True)
       self.params.put_bool("SafeMode", False, block=True)
       cp.carVin = "VIN1"
-      request = replace(required_change(self.row("conditional:mode")), value="Experimental")
+      request = replace(required_change(self.row("conditional:mode")), value="End to End")
       if change == "baseline":
         self.params.put_bool("ExperimentalMode", True, block=True)
       elif change == "safe":
@@ -129,8 +129,8 @@ class ConditionalFeatureTests(unittest.TestCase):
     self.params.put_bool("SafeMode", False, block=True)
     cp.openpilotLongitudinalControl = False
     row = self.row("conditional:mode")
-    self.assertNotIn("Experimental", row.choices)
-    self.assertFalse(self.owner.apply(replace(required_change(row), value="Experimental")))
+    self.assertNotIn("End to End", row.choices)
+    self.assertFalse(self.owner.apply(replace(required_change(row), value="End to End")))
     Path(self.params.get_param_path("ExperimentalMode")).write_bytes(b"01")
     self.assertFalse(self.row("conditional:mode").available)
     self.assertEqual(Path(self.params.get_param_path("ExperimentalMode")).read_bytes(), b"01")

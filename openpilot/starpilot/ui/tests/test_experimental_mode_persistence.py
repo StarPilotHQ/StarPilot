@@ -61,7 +61,7 @@ class TestExperimentalPersistence(unittest.TestCase):
       drive = self.drive()
       self.assertFalse(self.runtime_mode(drive))
       self.assertEqual(self.saved_raw(), b"1")
-      self.assertEqual(self.saved_mode(), "Experimental")
+      self.assertEqual(self.saved_mode(), "End to End")
       self.assertTrue(self.params.get_bool("AlphaLongitudinalEnabled"))
       self.assertEqual(self.cp.to_dict(), before)
     self.cp.openpilotLongitudinalControl = True
@@ -113,7 +113,7 @@ class TestExperimentalPersistence(unittest.TestCase):
       self.assertFalse(large_panel.request_toggle("ExperimentalMode", False))
       self.assertFalse(compact_panel.request_experimental())
       self.assertEqual(self.saved_raw(), b"1")
-      self.assertEqual(self.saved_mode(), "Experimental")
+      self.assertEqual(self.saved_mode(), "End to End")
       self.assertFalse(large_panel._toggles["ExperimentalMode"].action_item.enabled)
     self.cp.openpilotLongitudinalControl = ui.has_longitudinal_control = True
     self.cp.pcmCruise = False

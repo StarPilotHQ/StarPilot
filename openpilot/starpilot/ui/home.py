@@ -185,7 +185,7 @@ class HomeView:
     line_x = rect.x + rect.width - 130
     rl.draw_line_ex(rl.Vector2(line_x, rect.y), rl.Vector2(line_x, rect.y + rect.height), 3, rl.Color(0, 0, 0, 77))
     text = {HomeMode.CONDITIONAL_EXPERIMENTAL: "CONDITIONAL EXPERIMENTAL", HomeMode.CONDITIONAL_CHILL: "CONDITIONAL CHILL",
-            HomeMode.EXPERIMENTAL: "EXPERIMENTAL MODE ON", HomeMode.CHILL: "CHILL MODE ON"}[state.mode]
+            HomeMode.EXPERIMENTAL: "END TO END ON", HomeMode.CHILL: "CHILL MODE ON"}[state.mode]
     size = 45
     width = self._measure(text, FontRole.NORMAL, size).width
     if width > line_x - rect.x - 50:

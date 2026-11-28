@@ -55,7 +55,7 @@ class TogglesLayout(Widget):
         True,
       ),
       "ExperimentalMode": (
-        lambda: tr("Experimental Mode"),
+        lambda: tr("End to End"),
         "",
         "experimental_white.png",
         False,
@@ -194,15 +194,15 @@ class TogglesLayout(Widget):
         self._toggles["ExperimentalMode"].action_item.set_enabled(False)
         self._long_personality_setting.action_item.set_enabled(False)
 
-        unavailable = tr("Experimental mode is currently unavailable on this car since the car's stock ACC is used for longitudinal control.")
+        unavailable = tr("End to End is currently unavailable on this car since the car's stock ACC is used for longitudinal control.")
 
         long_desc = unavailable + " " + tr("openpilot longitudinal control may come in a future update.")
         if ui_state.CP.alphaLongitudinalAvailable or ioniq6_alpha_long_available(ui_state.CP):
           if self._is_release and not ford_release_long_available(ui_state.CP):
             long_desc = unavailable + " " + tr("An alpha version of openpilot longitudinal control can be tested, along with " +
-                                               "Experimental mode, on non-release branches.")
+                                               "End to End, on non-release branches.")
           else:
-            long_desc = tr("Enable the openpilot longitudinal control (alpha) toggle to allow Experimental mode.")
+            long_desc = tr("Enable the openpilot longitudinal control (alpha) toggle to allow End to End.")
 
         self._toggles["ExperimentalMode"].set_description("<b>" + long_desc + "</b><br><br>" + e2e_description)
     else:

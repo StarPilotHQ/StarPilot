@@ -206,7 +206,7 @@ export const PREVIEW_SCENARIOS = {
   },
   'With openpilot': {
     'learning-curve': scene('K while curves are learning', 'K', 4, 'front', { curve: 'learning' }),
-    experimental: scene('K in Experimental mode', 'K', 4, 'front', { border: '#DA6F25' }),
+    experimental: scene('K in End to End', 'K', 4, 'front', { border: '#DA6F25' }),
     chill: scene('K in Chill mode', 'K', 4, 'front', { border: '#FFD600' }),
     disengaged: scene('K while disengaged', 'K', 4, 'front', { border: '#122839' }),
     'tight-curve': scene('Ka in a tight curve', 'KA', 5, 'front', { curve: 'tight' }),

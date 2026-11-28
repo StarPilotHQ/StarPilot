@@ -5,7 +5,7 @@ export const PREVIEW_SCENES = [
   { id: "engaged", label: "Engaged" },
   { id: "aol", label: "Lateral only" },
   { id: "long_only", label: "Longitudinal only" },
-  { id: "experimental", label: "Manual experimental" },
+  { id: "experimental", label: "End to End" },
   { id: "braking", label: "Braking" },
   { id: "stopped", label: "Stopped timer" },
   { id: "cem_stop_light", label: "CEM · Traffic light" },
@@ -30,8 +30,8 @@ export function previewScene(scene) {
   const longitudinal = !off && scene !== "aol"
   const experimental = scene === "experimental" || scene.startsWith("cem_")
   return { lateral, longitudinal, experimental,
-    border: off ? "#122839" : scene === "slc_pedal" ? "#919b95" : experimental ? "#da6f25" : !longitudinal ? "#0abab5" : !lateral ? "#ff69b4" : "#167f40",
-    mode: off ? "Disengaged" : scene === "slc_pedal" ? "ACC - Override" : !longitudinal ? "Always On Lateral" : experimental ? "ACC - Experimental" : "ACC - Chill" }
+    border: off ? "#122839" : scene === "slc_pedal" ? "#919b95" : scene.startsWith("cem_") ? "#da6f25" : !longitudinal ? "#0abab5" : !lateral ? "#ff69b4" : "#167f40",
+    mode: off ? "Disengaged" : scene === "slc_pedal" ? "ACC - Override" : !longitudinal ? "Always On Lateral" : experimental ? "ACC - End to End" : "ACC - Chill" }
 }
 
 export function sceneHidesWidget(scene, profile, id, layout = {}, widgets = {}, sprites = {}) {

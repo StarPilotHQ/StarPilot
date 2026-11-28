@@ -180,7 +180,7 @@ export const LayoutWidgetPreview = {
     withAlpha,
     modeLines(scene, profile) {
       const { mode, experimental } = previewScene(scene), aol = scene === "aol"
-      if (profile === "compact" && (aol || experimental)) return aol ? ["Always On", "Lateral"] : ["ACC -", "Experimental"]
+      if (profile === "compact" && (aol || experimental)) return aol ? ["Always On", "Lateral"] : ["ACC -", "End to End"]
       return [mode]
     },
     pending(scene) { return scene === "general" || scene === "slc_pending" },

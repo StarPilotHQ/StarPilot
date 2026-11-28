@@ -379,7 +379,7 @@ def purpose(row):
   if key.startswith('conditional:'):
     section, field = key.split(':')[1:]
     if field in ('speed_mps', 'speed_with_lead_mps'):
-      direction, mode = ('below', 'Experimental') if section == 'cem' else ('at or above', 'Chill')
+      direction, mode = ('below', 'End to End') if section == 'cem' else ('at or above', 'Chill')
       lead = 'while following a lead' if field == 'speed_with_lead_mps' else 'without a tracked lead'
       return f'Requests {mode} {direction} this speed {lead}, when the remaining driving conditions qualify.'
     if field == 'lead':

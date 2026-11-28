@@ -420,7 +420,7 @@ class TestOnroadAxes(unittest.TestCase):
     base = self.state(True, True)
     for changes, expected in [
       ({}, 'ACC - Chill'),
-      ({'experimental_enabled': True}, 'ACC - Experimental'),
+      ({'experimental_enabled': True}, 'ACC - End to End'),
       ({'longitudinal_active': False}, 'Always On Lateral'),
       ({'lateral_active': False}, 'ACC - Chill'),
       ({'switchback_mode': True, 'traffic_mode': True}, 'Switchback Mode'),
@@ -435,7 +435,7 @@ class TestOnroadAxes(unittest.TestCase):
         self.assertEqual(driving_mode_description(replace(base, **changes)), expected)
     stop = ConditionalDisplay(ModeChoice.CEM, True, 'cem_stop', 8, 'test', 1)
     chill = replace(stop, effective_experimental=False, reason='manual_chill')
-    self.assertEqual(driving_mode_description(replace(base, conditional_effective=stop)), 'ACC - Experimental')
+    self.assertEqual(driving_mode_description(replace(base, conditional_effective=stop)), 'ACC - End to End')
     self.assertEqual(driving_mode_description(replace(base, experimental_enabled=True, conditional_effective=chill)), 'ACC - Chill')
     self.assertEqual(driving_mode_description(replace(base, traffic_mode=True, conditional_effective=stop)), 'Traffic Mode')
 

@@ -72,7 +72,7 @@ def driving_mode_description(state: OnroadState) -> str:
     mode = state.conditional_effective
     experimental = (mode.effective_experimental if mode is not None else
                     state.experimental_enabled and state.conditional_configured in (None, ModeChoice.STOCK))
-    return "ACC - Experimental" if experimental else "ACC - Chill"
+    return "ACC - End to End" if experimental else "ACC - Chill"
   if state.lateral_active:
     return "Always On Lateral"
   if state.aol_latched and state.aol_armed_at_stop:
@@ -92,7 +92,7 @@ def axis_status_color(state: OnroadState) -> rl.Color:
     return rl.Color(145, 155, 149, 255)
   if lateral and state.switchback_mode:
     return rl.Color(139, 108, 197, 255)
-  if stop_active(state):
+  if stop_active(state) or (state.longitudinal_active and state.e2e_slowdown is not None):
     return rl.Color(218, 111, 37, 255)
   if state.longitudinal_active and state.traffic_mode:
     return rl.Color(201, 34, 49, 255)
@@ -102,8 +102,6 @@ def axis_status_color(state: OnroadState) -> rl.Color:
   if mode is not None and mode.effective_experimental:
     return rl.Color(218, 111, 37, 255)
   if lateral and state.longitudinal_active:
-    if state.experimental_enabled and state.conditional_configured in (None, ModeChoice.STOCK):
-      return rl.Color(218, 111, 37, 255)
     return rl.Color(22, 127, 64, 255)
   if lateral:
     return rl.Color(22, 127, 64, 255) if state.stock_cruise_active else rl.Color(10, 186, 181, 255)
