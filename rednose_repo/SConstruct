@@ -2,7 +2,7 @@ import os
 import platform
 import subprocess
 import sysconfig
-import nanobind
+import numpy as np
 import eigen
 
 arch = subprocess.check_output(["uname", "-m"], encoding='utf8').rstrip()
@@ -16,6 +16,7 @@ cpppath = [
   '#rednose/examples/generated',
   '/usr/lib/include',
   python_path,
+  np.get_include(),
   eigen.INCLUDE_DIR,
 ]
 
@@ -37,28 +38,23 @@ env = Environment(
   CXXFLAGS="-std=c++1z",
   CPPPATH=cpppath,
   REDNOSE_ROOT=Dir("#").abspath,
-  tools=["default", "rednose_filter"],
+  tools=["default", "cython", "rednose_filter"],
 )
 
-# Python extension build environment
-envNanobind = env.Clone()
-nanobind_dir = os.path.dirname(nanobind.__file__)
-envNanobind.Append(
-  CPPPATH=[os.path.join(eigen.INCLUDE_DIR, "eigen3"), nanobind.include_dir(), os.path.join(nanobind_dir, "ext", "robin_map", "include")],
-  CCFLAGS=["-fvisibility=hidden", "-Wno-shadow"],
-)
-envNanobind["NANOBIND_SOURCE"] = os.path.join(nanobind_dir, "src", "nb_combined.cpp")
+# Cython build enviroment
+envCython = env.Clone()
+envCython["CCFLAGS"] += ["-Wno-#warnings", "-Wno-cpp", "-Wno-shadow", "-Wno-deprecated-declarations"]
 
-envNanobind["LIBS"] = []
+envCython["LIBS"] = []
 if platform.system() == "Darwin":
-  envNanobind["LINKFLAGS"] = ["-bundle", "-undefined", "dynamic_lookup"]
+  envCython["LINKFLAGS"] = ["-bundle", "-undefined", "dynamic_lookup"]
 elif arch == "aarch64":
-  envNanobind["LINKFLAGS"] = ["-shared"]
-  envNanobind["LIBS"] = [os.path.basename(python_path)]
+  envCython["LINKFLAGS"] = ["-shared"]
+  envCython["LIBS"] = [os.path.basename(python_path)]
 else:
-  envNanobind["LINKFLAGS"] = ["-pthread", "-shared"]
+  envCython["LINKFLAGS"] = ["-pthread", "-shared"]
 
-Export('env', 'envNanobind', 'common')
+Export('env', 'envCython', 'common')
 
 SConscript(['#rednose/SConscript'])
 SConscript(['#examples/SConscript'])

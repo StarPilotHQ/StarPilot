@@ -1,11 +1,6 @@
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
-
-
-if TYPE_CHECKING:
-  from rednose.helpers.ekf_sym import EKF_sym
-  from rednose.helpers.ekf_sym_pyx import EKF_sym_pyx
 
 
 class KalmanFilter:
@@ -15,8 +10,8 @@ class KalmanFilter:
   Q: np.ndarray = np.zeros((0, 0))
   obs_noise: dict[int, Any] = {}
 
-  # Initialized by each KalmanFilter implementation.
-  filter: "EKF_sym | EKF_sym_pyx"
+  # Should be initialized when initializating a KalmanFilter implementation
+  filter = None
 
   @property
   def x(self):

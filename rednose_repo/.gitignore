@@ -3,7 +3,10 @@ generated/
 *.swp
 *.tmp
 
-# SCons objects
+# Cython intermediates
+*_pyx.cpp
+*_pyx.h
+*_pyx_api.h
 *.os
 
 # Byte-compiled / optimized / DLL files
@@ -145,5 +148,5 @@ dmypy.json
 # pytype static type analyzer
 .pytype/
 
-# Generated binding stubs
-rednose/helpers/ekf_sym_pyx.pyi
+# Cython debug symbols
+cython_debug/

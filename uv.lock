@@ -648,6 +648,8 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/36/c1/6fd56f7a02a478d54a1a3e6000eccd34b446b1c45cbf0d002fe5d2937126/nanobind-3.1.0-py3-none-any.whl", hash = "sha256:96984dbe8154ffb86e653b1b60aaeed6985c710c5e75ad0279eb87943c66292d", size = 316917, upload-time = "2026-09-18T15:59:37.796Z" },
 ]
 
+
+
 [[package]]
 name = "numpy"
 version = "2.5.3"
@@ -717,7 +719,6 @@ dependencies = [
     { name = "comma-deps-json11" },
     { name = "comma-deps-raylib" },
     { name = "comma-deps-zstd" },
-    { name = "cython" },
     { name = "inputs" },
     { name = "jeepney" },
     { name = "numpy" },
@@ -762,9 +763,9 @@ tools = [
     { name = "matplotlib" },
 ]
 vendored = [
+    { name = "nanobind" },
     { name = "jetlink" },
     { name = "msgq-ipc", extra = ["build"] },
-    { name = "nanobind" },
     { name = "opendbc" },
     { name = "pandacan" },
     { name = "rednose" },
@@ -779,6 +780,7 @@ standalone = [
 
 [package.metadata]
 requires-dist = [
+    { name = "nanobind", marker = "extra == 'vendored'", specifier = "==3.1.0" },
     { name = "cffi", marker = "extra == 'safety'" },
     { name = "codespell", marker = "extra == 'testing'" },
     { name = "comma-deps-acados" },
@@ -794,14 +796,12 @@ requires-dist = [
     { name = "comma-deps-zstd" },
     { name = "coverage", marker = "extra == 'testing'" },
     { name = "cppcheck", marker = "extra == 'safety'", git = "https://github.com/commaai/dependencies.git?subdirectory=cppcheck&rev=b7253ddb101ed6add04fc2a2ce0688d5e21a55ee" },
-    { name = "cython" },
     { name = "gcovr", marker = "extra == 'safety'", specifier = "==8.6" },
     { name = "inputs" },
     { name = "jeepney" },
     { name = "jetlink", marker = "extra == 'vendored'", editable = "jetlink_repo" },
     { name = "matplotlib", marker = "extra == 'tools'" },
     { name = "msgq-ipc", extras = ["build"], marker = "extra == 'vendored'", virtual = "msgq_repo" },
-    { name = "nanobind", marker = "extra == 'vendored'", specifier = "==3.1.0" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "opendbc", marker = "extra == 'vendored'", editable = "opendbc_repo" },
     { name = "pandacan", marker = "extra == 'vendored'", editable = "panda" },
@@ -1053,7 +1053,7 @@ source = { editable = "rednose_repo" }
 dependencies = [
     { name = "cffi" },
     { name = "comma-deps-eigen" },
-    { name = "nanobind" },
+    { name = "cython" },
     { name = "numpy" },
     { name = "scons" },
     { name = "setuptools" },
@@ -1064,7 +1064,7 @@ dependencies = [
 requires-dist = [
     { name = "cffi" },
     { name = "comma-deps-eigen" },
-    { name = "nanobind", specifier = ">=2.0" },
+    { name = "cython" },
     { name = "numpy" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "scipy", marker = "extra == 'dev'" },
@@ -1242,7 +1242,7 @@ requires-dist = [
     { name = "mkdocs", marker = "extra == 'docs'" },
     { name = "mkdocs-material", marker = "extra == 'docs'" },
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'docs'" },
-    { name = "mypy", marker = "extra == 'linting'", specifier = "==2.3.1" },
+    { name = "mypy", marker = "extra == 'linting'", specifier = "==1.19.1" },
     { name = "networkx", marker = "extra == 'testing'" },
     { name = "nibabel", marker = "extra == 'testing'" },
     { name = "numba", marker = "extra == 'testing'", specifier = ">=0.55" },
@@ -1263,7 +1263,7 @@ requires-dist = [
     { name = "pytest-split", marker = "extra == 'testing-minimal'" },
     { name = "pytest-xdist", marker = "extra == 'testing-minimal'" },
     { name = "pyyaml", marker = "extra == 'autogen'" },
-    { name = "ruff", marker = "extra == 'linting'", specifier = "==0.16.4" },
+    { name = "ruff", marker = "extra == 'linting'", specifier = "==0.14.10" },
     { name = "safetensors", marker = "extra == 'testing-unit'" },
     { name = "sentencepiece", marker = "extra == 'testing'" },
     { name = "tabulate", marker = "extra == 'testing-unit'" },
@@ -1276,7 +1276,7 @@ requires-dist = [
     { name = "transformers", marker = "extra == 'testing'" },
     { name = "typeguard", marker = "extra == 'linting'" },
     { name = "typing-extensions", marker = "extra == 'linting'" },
-    { name = "z3-solver", marker = "extra == 'testing-minimal'", specifier = "==5.1.0.0" },
+    { name = "z3-solver", marker = "extra == 'testing-minimal'", specifier = "<4.15.4" },
 ]
 provides-extras = ["linting", "testing-minimal", "testing-unit", "testing", "docs", "mesa", "autogen"]
 

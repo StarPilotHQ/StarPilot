@@ -8,8 +8,6 @@ import importlib
 import re
 import stat
 import numpy as np
-import eigen
-import nanobind
 
 import SCons.Errors
 from SCons.Defaults import _stripixes
@@ -250,14 +248,6 @@ else:
 
 np_version = SCons.Script.Value(np.__version__)
 Export('envCython', 'np_version')
-
-envNanobind = envCython.Clone()
-nanobind_dir = os.path.dirname(nanobind.__file__)
-envNanobind.Append(CPPPATH=[nanobind.include_dir(), os.path.join(nanobind_dir, "ext", "robin_map", "include"),
-                           os.path.join(eigen.INCLUDE_DIR, "eigen3")],
-                   CCFLAGS=["-fvisibility=hidden"])
-envNanobind["NANOBIND_SOURCE"] = os.path.join(nanobind_dir, "src", "nb_combined.cpp")
-Export('envNanobind')
 
 Export('env', 'arch', 'acados', 'ffmpeg_libs')
 
