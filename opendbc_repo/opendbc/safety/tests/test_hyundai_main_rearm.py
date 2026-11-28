@@ -1,17 +1,9 @@
-import unittest
-
 import pytest
 
 from opendbc.can import CANPacker
 from opendbc.car.structs import CarParams
 from opendbc.safety.tests.libsafety import libsafety_py
 from opendbc.safety.tests import test_hyundai_classic_long_aol as classic_fixture
-
-
-class _ClassicSources(unittest.TestCase):
-  setUp = classic_fixture.TestHyundaiClassicLongAol.setUp
-  feed = classic_fixture.TestHyundaiClassicLongAol.feed
-  rx = classic_fixture.TestHyundaiClassicLongAol.rx
 
 
 class Sources:
@@ -22,7 +14,7 @@ class Sources:
     self.counter = 0
     self.next_health_tick = 1_000_000
     if profile == 'elantra':
-      self.classic = _ClassicSources(methodName='runTest')
+      self.classic = classic_fixture.ClassicLongAolFixture(methodName='runTest')
       self.classic.setUp()
       word, model = 0x800E, CarParams.SafetyModel.hyundai
       self.packer = self.classic.packer

@@ -1,16 +1,10 @@
-import unittest
 
 from opendbc.car.structs import CarParams
+from opendbc.safety.tests import test_hyundai_kona_lda_aol as kona
 from opendbc.safety.tests.test_hyundai_classic_scc_aol import TestHyundaiClassicSccAol as Shared
 
 
-class TestNexoStockAol(unittest.TestCase):
-  setUp = Shared.setUp
-  tearDown = Shared.tearDown
-  reset = Shared.reset
-  rx = Shared.rx
-  request = Shared.request
-
+class TestNexoStockAol(kona.KonaAolFixture):
   def feed(self, word, *, gas=0, gas_bus=0, omit=False, pressed=False):
     Shared.feed(self, word, main=True, source='BCM_PO_11', pressed=pressed)
     if not omit:

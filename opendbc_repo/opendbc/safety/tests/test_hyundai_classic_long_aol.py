@@ -1,17 +1,12 @@
 from opendbc.car.structs import CarParams
-import unittest
 from opendbc.safety.tests import test_hyundai_kona_lda_aol as fixture
 
 
-class TestHyundaiClassicLongAol(unittest.TestCase):
+class ClassicLongAolFixture(fixture.KonaAolFixture):
   def setUp(self):
-    fixture.TestHyundaiKonaLdaAol.setUp(self)
+    super().setUp()
     self.release = self.safety.set_safety_hooks(CarParams.SafetyModel.allOutput, 0) != 0
 
-  tearDown = fixture.TestHyundaiKonaLdaAol.tearDown
-  reset = fixture.TestHyundaiKonaLdaAol.reset
-  rx = fixture.TestHyundaiKonaLdaAol.rx
-  request = fixture.TestHyundaiKonaLdaAol.request
 
   def feed(self, word=0x404, button=0, main=False, available=True, tcs=True, clu=True, wrong_bus=None, corrupt_tcs=False):
     self.safety.set_timer(self.now)
@@ -29,6 +24,8 @@ class TestHyundaiClassicLongAol(unittest.TestCase):
       self.rx('CLU11', {'CF_Clu_AliveCnt1': c % 16, 'CF_Clu_CruiseSwState': button, 'CF_Clu_CruiseSwMain': int(main)})
     self.now += 10000
 
+
+class TestHyundaiClassicLongAol(ClassicLongAolFixture):
   def test_marked_long_with_foreign_experience_has_no_rx_or_tx_admission(self):
     for experience in (0, 1, 33):
       self.safety.set_alternative_experience(experience)
@@ -134,14 +131,7 @@ class TestHyundaiClassicLongAol(unittest.TestCase):
     self.assertEqual(self.request(3), 0)
 
 
-class TestHyundaiLegacyLongAol(unittest.TestCase):
-  setUp = TestHyundaiClassicLongAol.setUp
-  tearDown = TestHyundaiClassicLongAol.tearDown
-  reset = TestHyundaiClassicLongAol.reset
-  rx = TestHyundaiClassicLongAol.rx
-  request = TestHyundaiClassicLongAol.request
-  feed = TestHyundaiClassicLongAol.feed
-
+class TestHyundaiLegacyLongAol(ClassicLongAolFixture):
   def test_legacy_lda_bit_selects_real_physical_source_without_longitudinal_grant(self):
     for word in (0xE902, 0xE903, 0xE912, 0xE913):
       for source, signal in (('BCM_PO_11', 'LDA_BTN'), ('CLU13', 'CF_Clu_LdwsLkasSW')):
