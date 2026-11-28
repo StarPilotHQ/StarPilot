@@ -131,6 +131,29 @@ class TestModelLeadTrajectory(unittest.TestCase):
         self.assertFalse(np.array_equal(actual.mpc.params[:, 2], legacy.mpc.params[:, 2]))
         np.testing.assert_array_equal(actual.mpc.params[:, [0, 1, 3, 4, 5]], legacy.mpc.params[:, [0, 1, 3, 4, 5]])
 
+  def test_actual_planner_applies_automatic_boost_only_for_standard_and_aggressive(self):
+    for personality, automatic in (('relaxed', False), ('standard', True), ('aggressive', True)):
+      with self.subTest(personality=personality):
+        planner = self.planner()
+        sm, _ = inputs()
+        sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False
+        sm['selfdriveState'].experimentalMode = True
+        sm['selfdriveState'].personality = personality
+        sm['modelV2'].action.desiredAcceleration = 0.25
+        sm['modelV2'].position.x = [0.0, 250.0]
+        sm['modelV2'].position.t = [0.0, 10.0]
+        original = planner.personality_accel_boost.update
+        with patch.object(planner.personality_accel_boost, 'update', wraps=original) as boost:
+          planner.update(sm, now_ns=NOW, experimental_speed_nudge=False)
+          self.assertEqual(boost.called, automatic)
+          if automatic:
+            self.assertGreater(planner.personality_accel_boost.bias_filter.x, 0.0)
+          sm['modelV2'].action.shouldStop = True
+          boost.reset_mock()
+          planner.update(sm, now_ns=NOW, experimental_speed_nudge=False)
+          self.assertFalse(boost.called)
+          self.assertEqual(planner.personality_accel_boost.bias_filter.x, 0.0)
+
   def test_planner_fault_stale_future_and_missing_health_fall_back_exactly(self):
     variants = [lambda s: s.logMonoTime.update(modelV2=NOW-150_000_001),
                 lambda s: s.logMonoTime.update(radarState=NOW+1),
