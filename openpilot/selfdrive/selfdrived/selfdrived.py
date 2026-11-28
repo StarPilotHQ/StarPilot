@@ -254,7 +254,6 @@ class SelfdriveD:
     self.requested_experimental_mode = False
     self.personality = self.params.get("LongitudinalPersonality", return_default=True)
     self.recalibrating_seen = False
-    self.startup_cruise_checked = False
     self.dm_lockout_set = False
     self.dm_uncertain_alerted = False
     self.state_machine = StateMachine()
@@ -627,11 +626,6 @@ class SelfdriveD:
     if self.car_event_sample_count > 1:
       for event in envelope_errors:
         self.events.add(event)
-    if not getattr(self, "startup_cruise_checked", False) and CS.canValid and not envelope_errors:
-      self.startup_cruise_checked = True
-      if CS.cruiseState.enabled and not CS.accFaulted and not self.events.contains(ET.ENABLE) and not REPLAY:
-        self.events.add(EventName.startupCruiseCanceled)
-
     self.event_car_state = CS
     if reconcile_input:
       self._update_steering_authority(CS)

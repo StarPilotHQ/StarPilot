@@ -6,16 +6,12 @@ from unittest.mock import patch
 
 import numpy as np
 
-from openpilot.selfdrive.ui.soundd import (ALERT_VOLUME_KEYS, AudibleAlert, CRITICAL_MAX, SYSTEM_CRITICAL_MAX,
+from openpilot.selfdrive.ui.soundd import (ALERT_VOLUME_KEYS, AudibleAlert, CRITICAL_MAX,
                                           Soundd, sound_list)
 from openpilot.starpilot.audio.alert_volume import AUTO
 
 
-WARNINGS = {
-  AudibleAlert.warningSoft: SYSTEM_CRITICAL_MAX,
-  AudibleAlert.warningImmediate: CRITICAL_MAX,
-  AudibleAlert.warningImmediateSystem: SYSTEM_CRITICAL_MAX,
-}
+WARNINGS = (AudibleAlert.warningSoft, AudibleAlert.warningImmediate)
 
 
 def soundd(alert, *, builtin=False, saved=AUTO):
@@ -26,8 +22,7 @@ def soundd(alert, *, builtin=False, saved=AUTO):
   owner.ramp_start_time = 0.
   owner.pending_stop = False
   owner.loaded_sounds = {key: np.array([.2, .4, .2, 0.], dtype=np.float32) for key in sound_list}
-  for sound in WARNINGS.values():
-    owner.loaded_sounds[sound] = np.array([.1, .2, .3, .2, 0., 0.], dtype=np.float32)
+  owner.loaded_sounds[CRITICAL_MAX] = np.array([.1, .2, .3, .2, 0., 0.], dtype=np.float32)
   owner.pack_loader = Mock(is_builtin=Mock(return_value=builtin))
   owner.saved_volumes = dict.fromkeys(ALERT_VOLUME_KEYS.values(), saved)
   return owner
@@ -45,7 +40,7 @@ class TestCriticalMerge(TestCase):
           owner.update_critical_sound(7.999)
           assert owner.current_sound == alert
           owner.update_critical_sound(8.)
-          assert owner.current_alert == alert and owner.current_sound == WARNINGS[alert]
+          assert owner.current_alert == alert and owner.current_sound == CRITICAL_MAX
           assert owner.current_sound_frame == 0
           np.testing.assert_allclose(owner.get_sound_data(1), [.1])
           owner.update_critical_sound(9.)
@@ -62,7 +57,7 @@ class TestCriticalMerge(TestCase):
       for frame in (0, 4, 6, 12):
         with self.subTest(alert=alert, frame=frame):
           owner = soundd(alert)
-          owner.current_sound = WARNINGS[alert]
+          owner.current_sound = CRITICAL_MAX
           owner.current_sound_frame = frame
           owner.current_volume = 1.
           owner.update_alert(AudibleAlert.none)
@@ -79,7 +74,7 @@ class TestCriticalMerge(TestCase):
     for alert in WARNINGS:
       with self.subTest(alert=alert):
         owner = soundd(alert)
-        owner.current_sound = WARNINGS[alert]
+        owner.current_sound = CRITICAL_MAX
         owner.current_sound_frame = 1
         owner.current_volume = 1.
         owner.update_alert(AudibleAlert.none)
@@ -107,10 +102,10 @@ class TestCriticalMerge(TestCase):
         owner.update_alert(alert)
         assert not owner.pending_stop and owner.current_sound_frame == 1
         owner.update_critical_sound(8.)
-        assert owner.current_sound == WARNINGS[alert] and owner.current_sound_frame == 0
+        assert owner.current_sound == CRITICAL_MAX and owner.current_sound_frame == 0
         owner.current_sound_frame = 2
         owner.update_alert(AudibleAlert.none)
-        other = next(warning for warning in WARNINGS if warning != alert)
+        other = WARNINGS[1] if alert == WARNINGS[0] else WARNINGS[0]
         with patch("openpilot.selfdrive.ui.soundd.time.monotonic", return_value=20.):
           owner.update_alert(other)
         assert owner.current_alert == owner.current_sound == other

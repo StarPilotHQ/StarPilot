@@ -38,8 +38,7 @@ if HARDWARE.get_device_type() in ("tici", "tizi"):
   VOLUME_BASE = 10
 
 AudibleAlert = log.SelfdriveState.AudibleAlert
-CRITICAL_MAX = -1
-SYSTEM_CRITICAL_MAX = -2
+CRITICAL_MAX = -1 # internal sound key, not an AudibleAlert
 
 
 sound_list: dict[int, tuple[str, int | None, float]] = {
@@ -56,15 +55,7 @@ sound_list: dict[int, tuple[str, int | None, float]] = {
 
   AudibleAlert.warningSoft: ("critical.wav", None, MAX_VOLUME),
   AudibleAlert.warningImmediate: ("dm_critical.wav", None, MAX_VOLUME),
-  AudibleAlert.warningImmediateSystem: ("critical.wav", None, MAX_VOLUME),
   CRITICAL_MAX: ("dm_critical_max.wav", None, MAX_VOLUME),
-  SYSTEM_CRITICAL_MAX: ("critical_max.wav", None, MAX_VOLUME),
-}
-
-critical_max_sounds = {
-  AudibleAlert.warningSoft: SYSTEM_CRITICAL_MAX,
-  AudibleAlert.warningImmediate: CRITICAL_MAX,
-  AudibleAlert.warningImmediateSystem: SYSTEM_CRITICAL_MAX,
 }
 
 ALERT_VOLUME_KEYS = {
@@ -77,7 +68,6 @@ ALERT_VOLUME_KEYS = {
   AudibleAlert.promptDistracted: "PromptDistractedVolume",
   AudibleAlert.warningSoft: "WarningSoftVolume",
   AudibleAlert.warningImmediate: "WarningImmediateVolume",
-  AudibleAlert.warningImmediateSystem: "WarningImmediateVolume",
 }
 
 def check_selfdrive_timeout_alert(sm):
@@ -161,7 +151,7 @@ class Soundd:
       ambient = max(ambient, STARPILOT_AUTO_MIN)
     gain = ambient if key is None else effective_volume(
       key, self.saved_volumes.get(key), ambient,
-      immediate_ramp=self.current_volume if producing_alert in critical_max_sounds else None)
+      immediate_ramp=self.current_volume if producing_alert in (AudibleAlert.warningSoft, AudibleAlert.warningImmediate) else None)
     return ret * gain
 
   def _refresh_car_fingerprint(self) -> None:
@@ -228,7 +218,7 @@ class Soundd:
       return
     self.pending_stop = False
     if self.current_alert != new_alert and (new_alert != AudibleAlert.none or current_alert_played_once):
-      if new_alert in critical_max_sounds:
+      if new_alert in (AudibleAlert.warningSoft, AudibleAlert.warningImmediate):
         self.ramp_start_volume = self.current_volume
         self.ramp_start_time = time.monotonic()
       self.current_alert = new_alert
@@ -242,22 +232,21 @@ class Soundd:
       new_alert = self.axis_alerts.update(sm, new_alert, now_ns)
       self.update_alert(new_alert)
     elif check_selfdrive_timeout_alert(sm):
-      self.update_alert(AudibleAlert.warningImmediateSystem)
+      self.update_alert(AudibleAlert.warningImmediate)
       self.selfdrive_timeout_alert = True
     elif self.selfdrive_timeout_alert:
       self.update_alert(AudibleAlert.none)
       self.selfdrive_timeout_alert = False
 
   def update_critical_sound(self, now: float) -> None:
-    if self.current_alert in critical_max_sounds:
+    if self.current_alert in (AudibleAlert.warningSoft, AudibleAlert.warningImmediate):
       elapsed = now - self.ramp_start_time
       ramp_vol = float(np.interp(elapsed, [0, ALERT_RAMP_TIME], [self.ramp_start_volume, MAX_VOLUME]))
       self.current_volume = max(self.current_volume, ramp_vol)
       # Dismissal owns the current waveform's remaining tail. Escalating here
       # would reset its cursor and start an additional critical-max loop.
-      max_sound = critical_max_sounds[self.current_alert]
-      if elapsed >= ALERT_MAX_TIME and self.current_sound != max_sound and not self.pending_stop:
-        self.current_sound = max_sound
+      if elapsed >= ALERT_MAX_TIME and self.current_sound != CRITICAL_MAX and not self.pending_stop:
+        self.current_sound = CRITICAL_MAX
         self.current_sound_frame = 0
 
   def calculate_volume(self, weighted_db):

@@ -100,7 +100,6 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     startupNoControl @62;
     startupNoSecOcKey @63;
     startupMaster @64;
-    startupCruiseCanceled @105;
     fcw @65;
     steerSaturated @66;
     belowEngageSpeed @67;
@@ -845,7 +844,6 @@ struct SelfdriveState {
 
     preAlert @9;
     complete @10;
-    warningImmediateSystem @11;
   }
 
   enum OpenpilotState @0xdbe58b96d2d1ac61 {
