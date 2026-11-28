@@ -1550,7 +1550,13 @@ class StarShellSession(TeslaSpeedActions):
       if pane and self.profile == Profile.LARGE:
         getattr(self.view, pane[0]).pressed_action = getattr(self.input, pane[2]).pressed_action
       drag_x = getattr(self.input, pane[2]).drag_x if pane else 0.0
-      self.view.render(replace(snapshot, selected=Destination.NETWORK) if external else snapshot, drag_x=drag_x)
+      offroad_compact = (mode == ShellMode.ONROAD and self.profile == Profile.COMPACT and
+                         not ui_state.started and getattr(ui_state, 'replay_clock', None) is None)
+      if offroad_compact:
+        if self.camera_paint:
+          self.camera_owner.render_offroad(rl.Rectangle(0, 0, rect.width, rect.height))
+      else:
+        self.view.render(replace(snapshot, selected=Destination.NETWORK) if external else snapshot, drag_x=drag_x)
       self._pip_signals_cache = None
       if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT:
         self.favorites.render(time.monotonic())

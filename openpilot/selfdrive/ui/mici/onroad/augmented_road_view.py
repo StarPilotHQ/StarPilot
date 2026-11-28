@@ -304,6 +304,7 @@ class AugmentedRoadView(CameraView):
   def _update_state(self):
     super()._update_state()
 
+  def render_offroad(self, rect: rl.Rectangle) -> None:
     if ui_state.panda_type == log.PandaState.PandaType.unknown:
       title, detail = "StarPilot starting", "system booting"
     elif ui_state.ignition and not ui_state.started:
@@ -312,6 +313,19 @@ class AugmentedRoadView(CameraView):
       title, detail = "start the car", "to use StarPilot"
     self._offroad_label.set_text(title)
     self._offroad_sublabel.set_text(detail)
+    rl.draw_rectangle_rec(rect, rl.BLACK)
+    text = rl.Rectangle(rect.x + 8, rect.y + 8, rect.width - 76, rect.height - 16)
+    height = self._offroad_label.get_content_height(int(text.width))
+    self._offroad_label.render(rl.Rectangle(text.x, text.y, text.width, height))
+    self._offroad_sublabel.render(rl.Rectangle(text.x, text.y + height + 8, text.width, text.height - height - 8))
+    for asset, width, height, y in (
+      ("onroad/driver_monitoring/dm_person.png", 42, 42, 48),
+      ("longitudinal/speed_dial.png", 48, 41, 120),
+      ("wheel.png", 43, 43, 192),
+    ):
+      texture = gui_app.texture(f"icons_mici/{asset}", width, height)
+      pos = rl.Vector2(rect.x + rect.width - 30 - width / 2, rect.y + y - height / 2)
+      rl.draw_texture_ex(texture, pos, 0.0, 1.0, rl.Color(255, 255, 255, 82))
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     # Don't trigger click callback if bookmark was triggered
@@ -322,13 +336,8 @@ class AugmentedRoadView(CameraView):
     if not paint:
       super()._render(rect, paint=False, poll_camera=poll_camera)
       return
-    # Draw text if not onroad
     if not ui_state.started:
-      rl.draw_rectangle_rec(self.rect, rl.BLACK)
-      text = rl.Rectangle(self._rect.x + 8, self._rect.y + 8, self._rect.width - 16, self._rect.height - 16)
-      height = self._offroad_label.get_content_height(int(text.width))
-      self._offroad_label.render(rl.Rectangle(text.x, text.y, text.width, height))
-      self._offroad_sublabel.render(rl.Rectangle(text.x, text.y + height + 8, text.width, text.height - height - 8))
+      self.render_offroad(rect)
       return
 
     self._switch_stream_if_needed(ui_state.sm)
