@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_GM_H
+#define SAFETY_MODES_GM_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/can_tx.h"
@@ -1924,3 +1925,5 @@ const safety_hooks gm_hooks = {
   .tx = gm_bolt_cc_tx,
   .fwd = gm_bolt_cc_fwd,
 };
+
+#endif  // SAFETY_MODES_GM_H

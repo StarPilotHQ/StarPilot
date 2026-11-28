@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_ELM327_H
+#define SAFETY_MODES_ELM327_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/defaults.h"
@@ -39,3 +40,5 @@ const safety_hooks elm327_hooks = {
   .rx = default_rx_hook,
   .tx = elm327_tx_hook,
 };
+
+#endif  // SAFETY_MODES_ELM327_H
