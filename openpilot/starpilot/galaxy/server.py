@@ -208,6 +208,12 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   simulation_busy = threading.Event()
   last_simulation = [float("-inf")]
   notification_owner = notifications
+
+  def get_notification_owner() -> NotificationOwner:
+    if notification_owner is None:
+      raise NotificationUnavailable("Sentry notifications are unavailable")
+    return notification_owner
+
   snapshots = camera_snapshot if camera_snapshot is not None else CameraSnapshot()
   access = owner if owner is not None else default_owner()
   from openpilot.starpilot.galaxy.reverse_proxy import ReverseProxySettings
@@ -563,14 +569,17 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         server.vehicle_selection_source = vehicle_gateway
       return vehicle_gateway
 
-  def model_status():
+  def model_status_owner():
     nonlocal model_source
     with models_lock:
       if model_source is None:
         from openpilot.common.params import Params
         model_source = ModelStatusSource(Params())
         server.model_source = model_source
-      return model_source.json()
+      return model_source
+
+  def model_status():
+    return model_status_owner().json()
 
   def model_owner():
     nonlocal model_manager_source
@@ -587,8 +596,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   def model_laboratory():
     from openpilot.starpilot.models.laboratory import ModelLaboratory
     def runtime_status(config):
-      model_status()
-      return model_source.laboratory_json(config)
+      return model_status_owner().laboratory_json(config)
     return ModelLaboratory(model_owner(), runtime_status=runtime_status)
 
   def login(password):
@@ -1476,7 +1484,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         if not self.require_session():
           return
         try:
-          result = notification_owner.snapshot()
+          result = get_notification_owner().snapshot()
         except NotificationUnavailable:
           if self.require_session():
             self.json(503, {'error': 'Sentry notifications are unavailable'})
@@ -1491,7 +1499,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(400, {'error': 'Choose an event image'})
           return
         try:
-          body = notification_owner.test_image(parts[0]) if parts[1] == 'test' else motion_events.image(parts[0], parts[1])
+          body = (get_notification_owner().test_image(parts[0]) if parts[1] == 'test'
+                  else motion_events.image(parts[0], parts[1]))
           if body is None:
             raise SentryEventsUnavailable
         except SentryEventsUnavailable:
@@ -2010,7 +2019,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
 
         try:
           photo = snapshots.capture(payload['camera'], permitted=permitted, parked=True)
-          notification_owner.photo_test(payload['id'], payload['camera'], photo, permitted=permitted)
+          get_notification_owner().photo_test(payload['id'], payload['camera'], photo, permitted=permitted)
         except (SnapshotDenied, PermissionError):
           if self.require_session():
             self.json(409, {'error': 'Park the car before sending a photo test'})
@@ -2053,7 +2062,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
 
               def capture_simulation():
                 try:
-                  record_motion_event(notification_owner.store, snapshots, 'warning', time.monotonic_ns(),
+                  record_motion_event(get_notification_owner().store, snapshots, 'warning', time.monotonic_ns(),
                                       permitted, simulated=True)
                 except SnapshotDenied:
                   pass
@@ -2069,9 +2078,9 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 simulation_busy.clear()
                 raise NotificationUnavailable("Could not start Sentry simulation") from error
               last_simulation[0] = clock()
-              result = notification_owner.snapshot()
+              result = get_notification_owner().snapshot()
           else:
-            result = notification_owner.action(payload, permitted=lambda: self.settings_session() == identity)
+            result = get_notification_owner().action(payload, permitted=lambda: self.settings_session() == identity)
         except LookupError:
           self.json(404, {'error': 'Phone subscription not found'})
         except ValueError as error:
