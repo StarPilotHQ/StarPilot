@@ -90,6 +90,7 @@ class SafetyTestBase(unittest.TestCase):
     if self.DBC is not None:
       self.packer = CANPackerSafety(self.DBC)
     if self.SAFETY_MODEL is not None:
+      self.safety.set_alternative_experience(0)
       self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM)
     self.safety.init_tests()
 
