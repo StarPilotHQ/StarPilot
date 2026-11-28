@@ -481,7 +481,7 @@ def test_scrub_preview_stays_above_touch_area_and_inside_screen(monkeypatch, pro
   monkeypatch.setattr(module, 'draw_rounded_stroke', Mock())
   monkeypatch.setattr(rl, 'draw_line', Mock())
   monkeypatch.setattr(rl, 'draw_rectangle', paint)
-  page._scrub_preview(head_x, 90, 'Experimental', LEGEND['experimental'])
+  page._scrub_preview(head_x, 90, 'End to End', LEGEND['experimental'])
   bounds = fill.call_args.args[0]
   assert 0 <= bounds.x < bounds.x + bounds.width <= profile.size[0]
   assert bounds.y + bounds.height < page._transport()[0][1] - (48 if profile == Profile.LARGE else 8)

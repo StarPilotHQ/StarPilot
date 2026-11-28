@@ -648,7 +648,7 @@ class ReplayPage(Widget):
     if not reason and route.get('segments') is not None and len(self._segments()) != count:
       reason = f'{len(self._segments())} of {count} available to play'
     reason = reason or ''
-    self.detail_message = reason.rstrip() + '\n\nReplay timeline: green Chill; cyan AOL; orange Experimental; red alerts; yellow bookmarks.'
+    self.detail_message = reason.rstrip() + '\n\nReplay timeline: green Chill; cyan AOL; orange End to End; red alerts; yellow bookmarks.'
     lines, _ = self._detail_lines(reason, 392)
     for index, line in enumerate(lines[:2]):
       if index == 1:
