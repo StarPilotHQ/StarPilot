@@ -225,7 +225,7 @@ class UIState:
     return not self.started
 
   def received_since_started(self, service: str) -> bool:
-    return self.sm.recv_frame[service] >= self.started_frame
+    return self.sm.recv_frame[service] > self.started_frame
 
   def update(self) -> None:
     if getattr(self, "replay_clock", None) is not None:
@@ -431,7 +431,7 @@ class UIState:
                              ChestnutState.READY if self.chestnut_compiled else ChestnutState.UNCOMPILED)
       return
 
-    model_seen = self.sm.recv_frame["modelV2"] > self.started_frame
+    model_seen = self.received_since_started("modelV2")
     model_stamp = self.sm.logMonoTime["modelV2"]
     model_fresh = (model_seen and self.sm.valid["modelV2"] and self.sm.alive["modelV2"] and
                    0 < model_stamp <= UIState.display_time_ns(self) <= model_stamp + 250_000_000)
