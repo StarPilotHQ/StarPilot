@@ -175,11 +175,11 @@ class UserSoftDisableAlert(SoftDisableAlert):
 
 
 class ImmediateDisableAlert(Alert):
-  def __init__(self, alert_text_2: str):
+  def __init__(self, alert_text_2: str, *, user_triggered: bool = False):
     super().__init__("TAKE CONTROL IMMEDIATELY", alert_text_2,
                      AlertStatus.critical, AlertSize.full,
                      Priority.HIGHEST, VisualAlert.steerRequired,
-                     AudibleAlert.warningImmediate, 4.),
+                     AudibleAlert.warningImmediate if user_triggered else AudibleAlert.warningImmediateSystem, 4.),
 
 
 class EngagementAlert(Alert):
@@ -232,7 +232,7 @@ def soft_disable_alert(alert_text_2: str) -> AlertCallbackType:
 def user_soft_disable_alert(alert_text_2: str) -> AlertCallbackType:
   def func(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
     if soft_disable_time < int(0.5 / DT_CTRL):
-      return ImmediateDisableAlert(alert_text_2)
+      return ImmediateDisableAlert(alert_text_2, user_triggered=True)
     return UserSoftDisableAlert(alert_text_2)
   return func
 
@@ -964,7 +964,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "",
       AlertStatus.normal, AlertSize.full,
       Priority.LOWEST, VisualAlert.none, AudibleAlert.none, .2, creation_delay=0.5),
-    ET.USER_DISABLE: ImmediateDisableAlert("Reverse Gear"),
+    ET.USER_DISABLE: ImmediateDisableAlert("Reverse Gear", user_triggered=True),
     ET.NO_ENTRY: NoEntryAlert("Reverse Gear"),
   },
 
@@ -1084,7 +1084,7 @@ if HARDWARE.get_device_type() == 'mici':
         "",
         AlertStatus.normal, AlertSize.full,
         Priority.LOWEST, VisualAlert.none, AudibleAlert.none, .2, creation_delay=0.5),
-      ET.USER_DISABLE: ImmediateDisableAlert("Reverse"),
+      ET.USER_DISABLE: ImmediateDisableAlert("Reverse", user_triggered=True),
       ET.NO_ENTRY: NoEntryAlert("Reverse"),
     },
   })

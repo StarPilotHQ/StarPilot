@@ -844,6 +844,7 @@ struct SelfdriveState {
 
     preAlert @9;
     complete @10;
+    warningImmediateSystem @11;
   }
 
   enum OpenpilotState @0xdbe58b96d2d1ac61 {
