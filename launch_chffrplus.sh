@@ -34,6 +34,13 @@ function agnos_init {
   sudo chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
   sudo chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
 
+  local sound_node
+  for sound_node in /dev/snd/*C*; do
+    [ -c "$sound_node" ] || continue
+    sudo chgrp audio "$sound_node"
+    sudo chmod 660 "$sound_node"
+  done
+
   # Check if AGNOS update is required
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
     AGNOS_PY="$DIR/openpilot/common/hardware/comma/agnos.py"
