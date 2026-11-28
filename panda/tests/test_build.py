@@ -36,8 +36,10 @@ class TestBuild(unittest.TestCase):
         build_env = {"RELEASE": "1", "CERT": f"{d}/board/crypto/certs/debug"}
       elif profile == "faulttest":
         build_env = {"PANDA_FAULT_INJECTION": "1"}
-      subprocess.check_call([sys.executable, "-B", "-m", "SCons", "-u", "board/obj/panda_h7.bin.signed", "board/obj/bootstub.panda_h7.bin"], cwd=d, env=env | build_env,
-                            stdout=subprocess.DEVNULL)
+      subprocess.check_call(
+        [sys.executable, "-B", "-m", "SCons", "-u", "board/obj/panda_h7.bin.signed", "board/obj/bootstub.panda_h7.bin"],
+        cwd=d, env=env | build_env, stdout=subprocess.DEVNULL,
+      )
 
   def _read(self, profile, fn):
     with open(f"{self.tmp[profile]}/board/obj/{fn}", "rb") as f:
