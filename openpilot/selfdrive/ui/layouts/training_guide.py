@@ -508,7 +508,7 @@ class TrainingGuide(Widget):
         ),
       ), tr_noop("Tap the steering wheel to continue"), "wheel", GRAY, loader, WHEEL_RECT, nxt),
       SectionStep(4, tr_noop("How to disengage StarPilot"), (
-        tr_noop("When you encounter a potentially unsafe situation or need to exit a highway, press the brake pedal to disengage speed control and take over steering."),
+        tr_noop("Press the brake pedal to disengage speed control. Take over steering as needed."),
       ), BLUE, nxt),
       SectionStep("limited", tr_noop("Limited Features"), (
         tr_noop("Keep in mind that StarPilot will not recognize certain scenarios including construction zones, close cut-ins, or pedestrians."),
@@ -517,7 +517,7 @@ class TrainingGuide(Widget):
       PhotoStep("disengage", tr_noop("Disengage StarPilot"), (
         (
           tr_noop("While StarPilot is engaged, you may keep your hands on the wheel to override steering controls."),
-          tr_noop("Braking disengages speed control. If Always-On Lateral is armed, steering assist may continue. Use your steering assist control to turn it off."),
+          tr_noop("If Always-On Lateral is armed, steering assist can continue after braking. Use the steering assist control to turn it off."),
         ),
       ), tr_noop("Tap the brake pedal to continue"), "pedal", BLUE, loader, PEDAL_RECT, nxt),
       ChecklistStep(tr_noop("Let's review. StarPilot can:"), (
