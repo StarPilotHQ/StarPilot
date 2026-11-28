@@ -163,8 +163,9 @@ class Soundd:
       cp_bytes = None
     if cp_bytes:
       from opendbc.car.structs import car
+      from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS
       with car.CarParams.from_bytes(cp_bytes) as cp:
-        self.axis_alerts.suppress_lateral = (cp.carFingerprint == "SUBARU_LEGACY_2025")
+        self.axis_alerts.suppress_lateral = cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}
       self._cp_checked = True
 
   def refresh_saved_volumes(self, now: float) -> None:

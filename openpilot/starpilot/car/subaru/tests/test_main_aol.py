@@ -102,7 +102,7 @@ def test_impreza_main_setting_is_exact_and_preserves_stock_assist_selection():
 
 def test_outback_main_intent_uses_only_existing_exact_native_profiles():
   from opendbc.car.subaru.interface import CarInterface
-  from opendbc.car.subaru.values import CAR, SubaruFlags
+  from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS, SubaruFlags
   from opendbc.car.subaru.stock_aol import qualified
   from openpilot.starpilot.car.subaru.aol import create_intent
 
@@ -117,33 +117,34 @@ def test_outback_main_intent_uses_only_existing_exact_native_profiles():
     assert qualified(cp, marked_only=True)
     cp.safetyConfigs[0].safetyParam |= 2
     assert not qualified(cp) and not create_intent(cp, owner().settings).main_arm
-  legacy = CarInterface.get_non_essential_params(CAR.SUBARU_LEGACY_2025)
-  legacy.alternativeExperience = 32
-  legacy_intent = create_intent(legacy, owner().settings)
-  assert qualified(legacy) and legacy_intent.main_arm and legacy_intent.allow_manumatic
-  legacy_cs = state()
-  legacy_cs.gearShifter = structs.CarState.GearShifter.manumatic
-  observe(legacy_intent, legacy_cs, 1_000_000, 1_000_000, False)
-  legacy_cs.cruiseState.available = True
-  observe(legacy_intent, legacy_cs, 10_000_000, 1_000_000, False)
-  observe(legacy_intent, legacy_cs, 20_000_000, 10_000_000, False)
-  assert legacy_intent.allowed_latch
+  for candidate in sorted(FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}):
+    legacy = CarInterface.get_non_essential_params(candidate)
+    legacy.alternativeExperience = 32
+    legacy_intent = create_intent(legacy, owner().settings)
+    assert qualified(legacy) and legacy_intent.main_arm and legacy_intent.allow_manumatic
+    legacy_cs = state()
+    legacy_cs.gearShifter = structs.CarState.GearShifter.manumatic
+    observe(legacy_intent, legacy_cs, 1_000_000, 1_000_000, False)
+    legacy_cs.cruiseState.available = True
+    observe(legacy_intent, legacy_cs, 10_000_000, 1_000_000, False)
+    observe(legacy_intent, legacy_cs, 20_000_000, 10_000_000, False)
+    assert legacy_intent.allowed_latch
 
-  # Pressing MAIN while still in Park, passing through Reverse, then shifting to Drive arms AOL.
-  park_intent = create_intent(legacy, owner().settings)
-  park_cs = state()
-  park_cs.gearShifter = structs.CarState.GearShifter.park
-  observe(park_intent, park_cs, 1_000_000, 1_000_000, False)
-  park_cs.cruiseState.available = True
-  observe(park_intent, park_cs, 10_000_000, 1_000_000, False)
-  assert not park_intent.allowed_latch
-  park_cs.gearShifter = structs.CarState.GearShifter.reverse
-  observe(park_intent, park_cs, 20_000_000, 10_000_000, False)
-  assert not park_intent.allowed_latch
-  park_cs.gearShifter = structs.CarState.GearShifter.drive
-  observe(park_intent, park_cs, 30_000_000, 20_000_000, False)
-  observe(park_intent, park_cs, 40_000_000, 30_000_000, False)
-  assert park_intent.allowed_latch
+    # Pressing MAIN while still in Park, passing through Reverse, then shifting to Drive arms AOL.
+    park_intent = create_intent(legacy, owner().settings)
+    park_cs = state()
+    park_cs.gearShifter = structs.CarState.GearShifter.park
+    observe(park_intent, park_cs, 1_000_000, 1_000_000, False)
+    park_cs.cruiseState.available = True
+    observe(park_intent, park_cs, 10_000_000, 1_000_000, False)
+    assert not park_intent.allowed_latch
+    park_cs.gearShifter = structs.CarState.GearShifter.reverse
+    observe(park_intent, park_cs, 20_000_000, 10_000_000, False)
+    assert not park_intent.allowed_latch
+    park_cs.gearShifter = structs.CarState.GearShifter.drive
+    observe(park_intent, park_cs, 30_000_000, 20_000_000, False)
+    observe(park_intent, park_cs, 40_000_000, 30_000_000, False)
+    assert park_intent.allowed_latch
 
   outback = CarInterface.get_non_essential_params(CAR.SUBARU_OUTBACK)
   outback.alternativeExperience = 32
@@ -153,7 +154,7 @@ def test_outback_main_intent_uses_only_existing_exact_native_profiles():
 def test_legacy_2025_manumatic_and_aol_intent():
   from opendbc.car.subaru.interface import CarInterface
   from opendbc.car.subaru.stock_aol import qualified
-  from opendbc.car.subaru.values import CAR
+  from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS
   from openpilot.starpilot.aol.intent import independent_axis_requested
   from openpilot.starpilot.car.events import unsupported_gear
   from openpilot.starpilot.car.subaru.aol import create_intent
@@ -164,11 +165,8 @@ def test_legacy_2025_manumatic_and_aol_intent():
 
   assert Gear.manumatic in CarInterface.DRIVABLE_GEARS
 
-  legacy = CarInterface.get_non_essential_params(CAR.SUBARU_LEGACY_2025)
-  legacy.alternativeExperience = 32
   outback_2023 = CarInterface.get_non_essential_params(CAR.SUBARU_OUTBACK_2023)
   ascent_2023 = CarInterface.get_non_essential_params(CAR.SUBARU_ASCENT_2023)
-  assert not unsupported_gear(legacy, Gear.manumatic)
   assert unsupported_gear(outback_2023, Gear.manumatic)
   assert unsupported_gear(ascent_2023, Gear.manumatic)
 
@@ -177,28 +175,32 @@ def test_legacy_2025_manumatic_and_aol_intent():
   assert independent_axis_requested(aol_settings)
   assert not independent_axis_requested(disabled_settings)
 
-  legacy_intent = create_intent(legacy, aol_settings)
-  assert qualified(legacy) and legacy_intent.main_arm and legacy_intent.allow_manumatic
+  for candidate in sorted(FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}):
+    legacy = CarInterface.get_non_essential_params(candidate)
+    legacy.alternativeExperience = 32
+    assert not unsupported_gear(legacy, Gear.manumatic)
+    legacy_intent = create_intent(legacy, aol_settings)
+    assert qualified(legacy) and legacy_intent.main_arm and legacy_intent.allow_manumatic
 
-  legacy_cs = state()
-  legacy_cs.gearShifter = Gear.drive
-  observe(legacy_intent, legacy_cs, 1_000_000, 1_000_000, False)
-  legacy_cs.cruiseState.available = True
-  observe(legacy_intent, legacy_cs, 10_000_000, 1_000_000, False)
-  observe(legacy_intent, legacy_cs, 20_000_000, 10_000_000, False)
-  assert legacy_intent.allowed_latch
+    legacy_cs = state()
+    legacy_cs.gearShifter = Gear.drive
+    observe(legacy_intent, legacy_cs, 1_000_000, 1_000_000, False)
+    legacy_cs.cruiseState.available = True
+    observe(legacy_intent, legacy_cs, 10_000_000, 1_000_000, False)
+    observe(legacy_intent, legacy_cs, 20_000_000, 10_000_000, False)
+    assert legacy_intent.allowed_latch
 
-  legacy_cs.gearShifter = Gear.manumatic
-  legacy_cs.buttonEvents = [
-    ButtonEvent.new_message(type=ButtonType.lkas, pressed=True),
-    ButtonEvent.new_message(type=ButtonType.lkas, pressed=False),
-  ]
-  observe(legacy_intent, legacy_cs, 30_000_000, 20_000_000, False)
-  assert legacy_intent.allowed_latch
+    legacy_cs.gearShifter = Gear.manumatic
+    legacy_cs.buttonEvents = [
+      ButtonEvent.new_message(type=ButtonType.lkas, pressed=True),
+      ButtonEvent.new_message(type=ButtonType.lkas, pressed=False),
+    ]
+    observe(legacy_intent, legacy_cs, 30_000_000, 20_000_000, False)
+    assert legacy_intent.allowed_latch
 
-  legacy_cs.buttonEvents = []
-  observe(legacy_intent, legacy_cs, 40_000_000, 30_000_000, False)
-  assert legacy_intent.allowed_latch
+    legacy_cs.buttonEvents = []
+    observe(legacy_intent, legacy_cs, 40_000_000, 30_000_000, False)
+    assert legacy_intent.allowed_latch
 
 
 def test_legacy_2025_line_visibility_and_passive_dashcam_chimes():
@@ -244,12 +246,10 @@ def test_legacy_2025_line_visibility_and_passive_dashcam_chimes():
       return data[key]
 
   drive = SelfdriveD.__new__(SelfdriveD)
-  drive.CP = structs.CarParams(carFingerprint="SUBARU_LEGACY_2025", passive=True)
   drive.enabled = False
   drive.personality = log.LongitudinalPersonality.standard
   drive.is_metric = False
   drive.events = Events()
-  drive.AM = AlertManager()
   drive.params = Params()
   drive.switchback_capable = False
   drive.switchback_setting_ns = now
@@ -258,22 +258,26 @@ def test_legacy_2025_line_visibility_and_passive_dashcam_chimes():
   drive.aol_axis_decision = AxisDecision()
   drive.aol_fault_reason = 'none'
   drive.radar_recovery_enabled = False
-  drive.legacy_2025_green_wheel_active = True
   vars(drive)['state_machine'] = SimpleNamespace(current_alert_types=[], soft_disable_timer=0)
   vars(drive)['sm'] = _Sm()
+  for fingerprint in ("SUBARU_LEGACY_2025", "SUBARU_IMPREZA_2025", "SUBARU_CROSSTREK_2025"):
+    drive.CP = structs.CarParams(carFingerprint=fingerprint, passive=True)
+    drive.AM = AlertManager()
+    drive.legacy_2025_green_wheel_active = True
+    drive.sm.frame += 1
 
-  cs = structs.CarState(canValid=True, canTimeout=False)
-  cs.cruiseState.available = True
+    cs = structs.CarState(canValid=True, canTimeout=False)
+    cs.cruiseState.available = True
 
-  drive.update_alerts(cs)
-  assert not drive.legacy_2025_green_wheel_active
-  assert drive.AM.current_alert.alert_type == ""
+    drive.update_alerts(cs)
+    assert not drive.legacy_2025_green_wheel_active
+    assert drive.AM.current_alert.alert_type == ""
 
-  drive.CP.passive = False
-  drive.sm.frame += 1
-  drive.update_alerts(cs)
-  assert drive.legacy_2025_green_wheel_active
-  assert drive.AM.current_alert.alert_type == "legacy2025AolEngage/enable"
+    drive.CP.passive = False
+    drive.sm.frame += 1
+    drive.update_alerts(cs)
+    assert drive.legacy_2025_green_wheel_active
+    assert drive.AM.current_alert.alert_type == "legacy2025AolEngage/enable"
 
 
 def test_legacy_2025_manumatic_driver_monitoring_isolation(tmp_path):
@@ -285,7 +289,8 @@ def test_legacy_2025_manumatic_driver_monitoring_isolation(tmp_path):
 
   params = Params(str(tmp_path))
   assert _read_allow_manumatic(params) is None
-  for fingerprint, expected in (("SUBARU_OUTBACK_2023", False), ("SUBARU_LEGACY_2025", True)):
+  for fingerprint, expected in (("SUBARU_OUTBACK_2023", False), ("SUBARU_LEGACY_2025", True),
+                                ("SUBARU_IMPREZA_2025", True), ("SUBARU_CROSSTREK_2025", True)):
     params.put("CarParams", structs.CarParams(carFingerprint=fingerprint).to_bytes(), block=True)
     assert _read_allow_manumatic(params) is expected
 

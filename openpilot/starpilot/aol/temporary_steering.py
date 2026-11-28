@@ -160,6 +160,7 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
     all(not event.userDisable or event.name == log.OnroadEvent.EventName.pcmDisable and
         not event.softDisable and not event.immediateDisable for event in events))
   from opendbc.car.subaru.stock_aol import temporary_restriction as subaru_temporary_restriction
+  from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
   subaru_predecessor = bool(previous is not None and
     0 < previous[8] <= previous[2] <= now_ns <= previous[4] and
     now_ns - previous[8] <= AXIS_MAX_AGE_NS and
@@ -167,7 +168,8 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
      self.temporary_eps_event_ns and previous[6] == self.temporary_eps_event_ns))
   stock_subaru_eps = bool(subaru_temporary_restriction(cp, cs) and subaru_predecessor and
     (cs.gearShifter == structs.CarState.GearShifter.drive or
-     cp.carFingerprint == 'SUBARU_LEGACY_2025' and cs.gearShifter == structs.CarState.GearShifter.manumatic) and not cs.doorOpen and
+     cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025} and
+     cs.gearShifter == structs.CarState.GearShifter.manumatic) and not cs.doorOpen and
     not cs.vehicleSensorsInvalid and not cs.steeringDisengage and not cs.buttonEvents and
     all(not event.userDisable or event.name == log.OnroadEvent.EventName.pcmDisable and
         not event.softDisable and not event.immediateDisable for event in events))

@@ -17,8 +17,9 @@ def _read_allow_manumatic(params: Params) -> bool | None:
   if not cp_bytes:
     return None
   from opendbc.car.structs import car
+  from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS
   with car.CarParams.from_bytes(cp_bytes) as cp:
-    return cp.carFingerprint == "SUBARU_LEGACY_2025"
+    return cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}
 
 
 def dmonitoringd_thread():

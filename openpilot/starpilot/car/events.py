@@ -14,6 +14,6 @@ def unsupported_gear(cp, gear) -> bool:
     return gm_unsupported(cp, gear)
   if cp.brand == "subaru":
     from opendbc.car.structs import car
-    from opendbc.car.subaru.values import CAR
-    return cp.carFingerprint != CAR.SUBARU_LEGACY_2025 and gear == car.CarState.GearShifter.manumatic
+    from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS
+    return cp.carFingerprint not in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025} and gear == car.CarState.GearShifter.manumatic
   return False
