@@ -21,6 +21,7 @@ CONE_COLOR_ORANGE = (255, 115, 0)
 
 
 class DriverStateRenderer(Widget):
+  attention_warning = False
   BASE_SIZE = 60
   LINES_ANGLE_INCREMENT = 5
   AWARENESS_UNFULL_PERCENT = 95  # ~0.5s
@@ -102,9 +103,9 @@ class DriverStateRenderer(Widget):
     rl.draw_texture_ex(self._dm_person,
                        rl.Vector2(self._rect.x + (self._rect.width - self._dm_person.width) / 2,
                                   self._rect.y + (self._rect.height - self._dm_person.height) / 2), 0.0, 1.0,
-                       rl.Color(255, 255, 255, int(255 * 0.9 * self._fade_filter.x)))
+                       rl.Color(*((255, 115, 0) if self.attention_warning else (255, 255, 255)), int(255 * 0.9 * self._fade_filter.x)))
 
-    green_amount = self._color_fade_filter.update(0.0 if self._awareness_unfull else 1.0)
+    green_amount = self._color_fade_filter.update(0.0 if self._awareness_unfull or self.attention_warning else 1.0)
     if self.effective_active:
       source_rect = rl.Rectangle(0, 0, self._dm_cone.width, self._dm_cone.height)
       dest_rect = rl.Rectangle(

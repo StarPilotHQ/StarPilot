@@ -92,9 +92,15 @@ def draw_lead_icon(rect: rl.Rectangle) -> None:
   _line(cx - 4, cy + 9, cx + 4, cy + 9, rl.Color(20, 24, 27, 255), 2)
 
 
-def compact_wheel_steer_warning(state: OnroadState) -> bool:
-  return (state.lateral_active and state.alert.size not in (AlertSize.NONE, AlertSize.FULL) and not state.alert.critical and
-          state.alert.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
+def compact_wheel_warning(state: OnroadState) -> bool:
+  alert = state.alert
+  if not state.lateral_active or alert.size in (AlertSize.NONE, AlertSize.FULL) or alert.critical:
+    return False
+  event = alert.alert_type.partition('/')[0]
+  if event in ('brakeHold', 'resumeRequired', 'laneChangeBlocked', 'driverDistracted2', 'driverDistracted3',
+               'driverUnresponsive1', 'driverUnresponsive2', 'driverUnresponsive3'):
+    return False
+  return alert.user_prompt or alert.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired
 
 
 class CompactStatusFade:
@@ -208,7 +214,7 @@ class CompactHudRenderer:
   def render_steering_wheel(self, state: OnroadState) -> None:
     color = self._feedback.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback, state.observed_ns, state.drive_frame)
     tint = self._engaged_tint.update(state, state.lateral_active and state.longitudinal_active)
-    steer_warning = compact_wheel_steer_warning(state)
+    steer_warning = compact_wheel_warning(state)
     if steer_warning:
       color = (255, 115, 0)
     elif not state.appearance.wheel_pedal_feedback:
