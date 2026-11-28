@@ -638,3 +638,32 @@ class DisplaySettingsTests(unittest.TestCase):
     session.profile = Profile.LARGE
     session._display_ui(FeatureUiAction("back"))
     self.assertEqual(session.selected, Destination.STAR)
+
+
+def test_compact_night_auto_preserves_manual_brightness_and_critical_visibility():
+  from openpilot.selfdrive.ui import ui_state as native
+  from openpilot.system.ui.lib.application import GuiApplication
+
+  display = object.__new__(native.Device)
+  display._offroad_brightness = 65
+  display._brightness_filter = Mock(update=lambda value: value)
+  display._display_preferences = native.DisplayPreferences(enabled=True, parked_brightness=65)
+  display._brightness_event = Mock()
+  display._last_brightness = -1
+  display._awake = True
+  message = NS(alertStatus=native.log.SelfdriveState.AlertStatus.normal)
+  state = NS(started=True, light_sensor=0.0, sm={'selfdriveState': message})
+  graphics = object.__new__(GuiApplication)
+  with patch.object(native, 'ui_state', state), patch.object(native, 'gui_app', graphics), patch.object(native, 'MICI_NIGHT_MODE', True):
+    display._update_brightness()
+    assert display._brightness_target == 30
+    assert graphics._dim_alpha == 102
+    message.alertStatus = native.log.SelfdriveState.AlertStatus.critical
+    display._update_brightness()
+    assert graphics._dim_alpha == 0
+    display._display_preferences = replace(display._display_preferences, driving_brightness=20)
+    display._update_brightness()
+    assert display._brightness_target == 20 and graphics._dim_alpha == 0
+    display._awake = False
+    display._update_brightness()
+    assert display._brightness_target == 0 and graphics._dim_alpha == 0

@@ -281,6 +281,7 @@ class GuiApplication:
     self._mouse_history: deque[MousePosWithTime] = deque(maxlen=MOUSE_THREAD_RATE)
     self._show_touches = SHOW_TOUCHES
     self._show_fps = SHOW_FPS
+    self._dim_alpha = 0
     self._grid_size = GRID_SIZE
     self._frame_timing_enabled = UI_FRAME_TIMING
     self._collect_frame_timing: bool | None = None
@@ -303,6 +304,9 @@ class GuiApplication:
   def set_show_fps(self, show: bool):
     self._show_fps = show
     self._frame_timing_enabled = UI_FRAME_TIMING or show
+
+  def set_dim(self, dim: float) -> None:
+    self._dim_alpha = round(255 * max(0.0, min(1.0, dim)))
 
   def measure_frame_phase(self, name: str, callback: Callable, *args, **kwargs):
     enabled = self._frame_timing_enabled if self._collect_frame_timing is None else self._collect_frame_timing
@@ -767,6 +771,9 @@ class GuiApplication:
               rl.end_shader_mode()
             else:
               rl.draw_texture_pro(texture, src_rect, dst_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
+
+        if self._dim_alpha:
+          rl.draw_rectangle(0, 0, self._scaled_width, self._scaled_height, rl.Color(0, 0, 0, self._dim_alpha))
 
         if self._show_fps:
           rl.draw_fps(10, 10)

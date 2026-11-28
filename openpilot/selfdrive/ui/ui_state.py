@@ -26,7 +26,9 @@ from openpilot.starpilot.models.manager import ModelManager
 from openpilot.starpilot.models.jetlink_status import JetlinkStatusFeed
 from openpilot.tools.replay.display_clock import BOOT_TIME_SERVICES, DisplayClockReader
 
-BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
+MICI_NIGHT_MODE = HARDWARE.get_device_type() == "mici"
+BACKLIGHT_OFFROAD = 65 if MICI_NIGHT_MODE else 50
+BACKLIGHT_MIN = 30
 PARAM_UPDATE_TIME = 1 / 5.0
 
 
@@ -639,6 +641,7 @@ class Device:
 
   def _update_brightness(self):
     clipped_brightness = self._offroad_brightness
+    night_auto = MICI_NIGHT_MODE and ui_state.started and ui_state.light_sensor >= 0
 
     if ui_state.started and ui_state.light_sensor >= 0:
       clipped_brightness = ui_state.light_sensor
@@ -649,14 +652,24 @@ class Device:
       else:
         clipped_brightness = ((clipped_brightness + 16.0) / 116.0) ** 3.0
 
-      clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [30, 100]))
+      clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [BACKLIGHT_MIN * 0.6 if night_auto else BACKLIGHT_MIN, 100]))
 
+    saved = AUTO
     if self._display_preferences.enabled:
       saved = (self._display_preferences.driving_brightness if ui_state.started else
                self._display_preferences.parked_brightness)
       if saved != AUTO:
         clipped_brightness = saved
-    brightness = round(self._brightness_filter.update(clipped_brightness))
+        night_auto = False
+    brightness = self._brightness_filter.update(clipped_brightness)
+    if night_auto:
+      critical = ui_state.sm['selfdriveState'].alertStatus == log.SelfdriveState.AlertStatus.critical
+      gui_app.set_dim(1.0 - brightness / BACKLIGHT_MIN if self._awake and not critical else 0.0)
+    else:
+      gui_app.set_dim(0.0)
+    if MICI_NIGHT_MODE and saved == AUTO:
+      brightness = max(brightness, BACKLIGHT_MIN)
+    brightness = round(brightness)
     if not self._awake:
       brightness = 0
 
