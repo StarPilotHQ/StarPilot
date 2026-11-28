@@ -282,6 +282,13 @@ class TestVolkswagenMebSafety(TestVolkswagenMebSafetyBase):
   def test_cruise_engaged_prev(self):
     pass
 
+  def test_set_release_with_main_off_denies_controls(self):
+    self._rx(self._tsk_status_msg(False, main_switch=False))
+    self._rx(self._button_msg(_set=True, bus=0))
+    self.safety.set_controls_allowed(True)
+    self._rx(self._button_msg(bus=0))
+    self.assertFalse(self.safety.get_controls_allowed())
+
   def test_set_and_resume_buttons(self):
     for button in ["set", "resume"]:
       # ACC main switch must be on, engage on falling edge
