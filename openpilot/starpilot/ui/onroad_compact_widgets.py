@@ -9,6 +9,7 @@ from pathlib import Path
 
 from openpilot.starpilot.ui.raylib import rl
 
+from opendbc.car.structs import car
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.starpilot.ui.onroad_customization import offset as widget_offset, placement, rgba, widget_size
 from openpilot.starpilot.ui.onroad_state import AlertSize, ObservationKind, OnroadState, is_lane_change_notice, manual_slc_confirmation
@@ -88,6 +89,11 @@ def draw_lead_icon(rect: rl.Rectangle) -> None:
   _line(cx - 4, cy + 9, cx + 4, cy + 9, rl.Color(20, 24, 27, 255), 2)
 
 
+def compact_wheel_steer_warning(state: OnroadState) -> bool:
+  return (state.lateral_active and state.alert.size not in (AlertSize.NONE, AlertSize.FULL) and not state.alert.critical and
+          state.alert.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired)
+
+
 class CompactHudRenderer:
   """Transient compact MAX, detached speed-limit sign and native steering wheel."""
 
@@ -152,8 +158,11 @@ class CompactHudRenderer:
 
   def render_steering_wheel(self, state: OnroadState) -> None:
     color = self._feedback.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback, state.observed_ns, state.drive_frame)
-    if (not state.appearance.wheel_pedal_feedback and state.longitudinal_active and
-        not state.driver_override_active):
+    steer_warning = compact_wheel_steer_warning(state)
+    if steer_warning:
+      color = (255, 115, 0)
+    elif (not state.appearance.wheel_pedal_feedback and state.longitudinal_active and
+          not state.driver_override_active):
       color = (0, 255, 64)
     if state.lateral_active:
       wheel_alpha = self._wheel_alpha.update(255 * 0.9)
@@ -163,7 +172,7 @@ class CompactHudRenderer:
       self._wheel_y.x = 25.0
       wheel_alpha, wheel_y = 0.0, 25.0
     wx, wy = widget_offset(state.customization, "compact", "steering_wheel")
-    if (state.alert.size == AlertSize.NONE and wheel_alpha > 1 and
+    if ((state.alert.size == AlertSize.NONE or steer_warning) and wheel_alpha > 1 and
         placement(state.customization, "compact", "steering_wheel")["enabled"]):
       self.prepare()
       size, _ = widget_size(state.customization, "compact", "steering_wheel")

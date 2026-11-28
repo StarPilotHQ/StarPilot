@@ -24,7 +24,7 @@ from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 
 from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
 from openpilot.starpilot.ui.onroad_border import render_compact_half_borders, render_large_half_borders
-from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets
+from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_steer_warning
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.onroad_curve import GlowPhase, controlling as curve_controlling, glow_color, intensity, render_glow, status_label
 from openpilot.starpilot.ui.onroad_conditional import stop_active
@@ -355,6 +355,8 @@ class OnroadView:
           submit("torque_bar", lambda: self.torque_bar.render(content, state, 536))
         if state.stopped_duration_s is not None:
           submit(STOPPED_TIMER_WIDGET, lambda: self._stopped_timer(state, state.stopped_duration_s))
+      if not driver_camera and compact_wheel_steer_warning(state):
+        submit("steering_wheel", lambda: self.compact_hud.render_steering_wheel(state))
       if not driver_camera:
         if stock_layer is not None:
           submit("model_confidence", lambda: stock_layer(rl.Rectangle(0, 0, 536, 240), state))
@@ -534,6 +536,8 @@ class OnroadView:
             self.torque_bar.render(frame, state, 536)
           if state.stopped_duration_s is not None:
             self._stopped_timer(state, state.stopped_duration_s)
+        elif not driver_camera and compact_wheel_steer_warning(state):
+          self.compact_hud.render_steering_wheel(state)
         if self.extra_overlays is not None:
           self.extra_overlays(frame, state)
         if monitor_layer := getattr(self, "driver_monitor_layer", None):
