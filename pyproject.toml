@@ -32,6 +32,7 @@ dependencies = [
   # vendored native dependencies
   "comma-deps-capnproto",
   "comma-deps-acados",
+  "cython",  # acados and remaining native bindings
   "comma-deps-ffmpeg",
   "comma-deps-zstd",
   "comma-deps-json11",
