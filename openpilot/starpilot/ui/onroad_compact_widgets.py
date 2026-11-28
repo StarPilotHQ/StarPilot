@@ -135,10 +135,10 @@ class CompactHudRenderer:
     self.asset_directory = asset_directory
     self._wheel: rl.Texture | None = None
     self._feedback = WheelFeedbackFade()
-    self._engaged_tint = CompactStatusFade(0.25)
+    self._engaged_tint = CompactStatusFade(0.1)
     self._speed_limit_widget = SpeedLimitWidget(fonts, Profile.COMPACT)
     self._set_speed_alpha = FirstOrderFilter(0.0, 0.1, 1 / 60)
-    self._wheel_alpha = FirstOrderFilter(0.0, 0.05, 1 / 60)
+    self._wheel_alpha = FirstOrderFilter(0.0, 0.1, 1 / 60)
     self._wheel_y = FirstOrderFilter(0.0, 0.1, 1 / 60)
     self._was_cruise_active = False
     self._last_cruise_display: int | None = None
@@ -260,7 +260,7 @@ class MiciSidebarWidgets:
     self.fonts = fonts
     self.personality = PersonalityWidget(fonts)
     self._confidence_filter = FirstOrderFilter(-0.5, 0.5, 1 / 60)
-    self._confidence_tint = CompactStatusFade(0.25)
+    self._confidence_tint = CompactStatusFade(0.1)
     self._confidence_drive_frame: int | None = None
     self._confidence_stamp_ns: int | None = None
 
