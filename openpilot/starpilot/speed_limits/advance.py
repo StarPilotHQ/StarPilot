@@ -55,8 +55,11 @@ class Advance:
     self.retired_pending_speed_mps = None
     current = observations[sel.Source.MAP].candidate
     encounter = self.encounter
-    pending_preview = (pending is not None and encounter is not None and pending.candidate.source == 'map' and
-                       pending.candidate.speed_mps == encounter.speed_mps)
+    upcoming_candidate = upcoming.observation.candidate if upcoming is not None else None
+    pending_candidate = pending.candidate if pending is not None else None
+    preview_candidate = (pending_candidate if pending_candidate is not None and encounter is not None and
+                         pending_candidate.source == 'map' and pending_candidate.speed_mps == encounter.speed_mps else None)
+    pending_preview = preview_candidate is not None
     if encounter is not None and current_way_id:
       if not encounter.crossed and current_way_id == encounter.way_id and current is not None:
         self.retired_cap = encounter.applied_preview
@@ -69,8 +72,8 @@ class Advance:
       elif not encounter.crossed and (
           current_way_id not in (encounter.approach_way_id, encounter.way_id) or
           current is not None and not encounter.retired and current.speed_mps not in (encounter.from_mps, encounter.speed_mps)):
-        if (current is not None and upcoming is not None and upcoming.way_id == encounter.way_id and
-            upcoming.observation.candidate.speed_mps == encounter.speed_mps and current.speed_mps == encounter.from_mps):
+        if (current is not None and upcoming is not None and upcoming_candidate is not None and upcoming.way_id == encounter.way_id and
+            upcoming_candidate.speed_mps == encounter.speed_mps and current.speed_mps == encounter.from_mps):
           encounter.approach_way_id = current_way_id
         else:
           self.retired_cap = encounter.applied_preview
@@ -88,7 +91,7 @@ class Advance:
     held_wins = False
     if encounter is not None and not encounter.crossed and (not encounter.retired or encounter.applied_preview is not None):
       held = (encounter.applied_preview.candidate if encounter.applied_preview is not None else
-              pending.candidate if pending_preview and not encounter.retired else None)
+              preview_candidate if not encounter.retired else None)
       if held is not None:
         # Compare projected Maps candidates without publishing them as fresh observations.
         comparison = dict(observations)
@@ -96,8 +99,8 @@ class Advance:
         fallback = current is None and live is not None and live.speed_mps != encounter.from_mps
         held_wins = not fallback and sel.select_limit(comparison, policy).selected_source is sel.Source.MAP
         pending_wins = held_wins
-        if pending_preview and pending.candidate != held:
-          comparison[sel.Source.MAP] = acc.Observation(acc.ObservationKind.VALID, pending.candidate)
+        if preview_candidate is not None and preview_candidate != held:
+          comparison[sel.Source.MAP] = acc.Observation(acc.ObservationKind.VALID, preview_candidate)
           pending_wins = not fallback and sel.select_limit(comparison, policy).selected_source is sel.Source.MAP
         if not held_wins:
           self.retired_cap = encounter.applied_preview
@@ -120,8 +123,8 @@ class Advance:
                 else observation for source, observation in observations.items()}
       return None
     # A tile refresh can change the boundary ID for the same road and limit.
-    replaced = (encounter is not None and upcoming is not None and
-                (upcoming.way_id != encounter.way_id or upcoming.observation.candidate.speed_mps != encounter.speed_mps))
+    replaced = (encounter is not None and upcoming is not None and upcoming_candidate is not None and
+                (upcoming.way_id != encounter.way_id or upcoming_candidate.speed_mps != encounter.speed_mps))
     previous = encounter if replaced and not encounter.crossed else None
     if replaced and not (encounter.crossed or encounter.declined or encounter.disabled or encounter.retired) and encounter.accepted_ns is None:
       if pending_preview:
@@ -131,7 +134,7 @@ class Advance:
       else:
         encounter.started_ns = None
 
-    seconds = (higher_seconds if upcoming is not None and upcoming.observation.candidate.speed_mps > current.speed_mps
+    seconds = (higher_seconds if upcoming_candidate is not None and upcoming_candidate.speed_mps > current.speed_mps
                else lower_seconds)
     pending_current = (pending is not None and live is not None and
                        pending.candidate.source == live.source and pending.candidate.speed_mps == live.speed_mps)
@@ -140,14 +143,13 @@ class Advance:
     eligible = (can_offer and not (pending_current or current_first) and type(seconds) is int and 0 < seconds <= 10 and not standstill and
                 speed_mps is not None and type(speed_mps) in (int, float) and math.isfinite(speed_mps) and speed_mps > 0 and
                 upcoming is not None and upcoming.distance_m <= speed_mps * seconds)
-    if eligible:
+    if eligible and upcoming is not None and upcoming_candidate is not None:
       if encounter is None or replaced and not (encounter.crossed and pending_preview):
         proposed = dict(observations)
         proposed[sel.Source.MAP] = upcoming.observation
         if sel.select_limit(proposed, policy).selected_source is sel.Source.MAP:
-          assert upcoming.observation.candidate is not None
           encounter = self.encounter = Encounter(upcoming.boundary_id, current.speed_mps,
-            upcoming.observation.candidate.speed_mps, upcoming.way_id, now_ns, current_way_id,
+            upcoming_candidate.speed_mps, upcoming.way_id, now_ns, current_way_id,
             applied_preview=previous.applied_preview if previous is not None else None)
       elif not encounter.crossed:
         encounter.boundary_id = upcoming.boundary_id
@@ -167,10 +169,10 @@ class Advance:
         if not encounter.disabled and sel.select_limit(observations, policy).selected_source is sel.Source.MAP:
           self.started_ns = encounter.started_ns
         return None
-    elif (not blocked and not encounter.disabled and upcoming is not None and
+    elif (not blocked and not encounter.disabled and upcoming is not None and upcoming_candidate is not None and
           not (replaced and encounter is previous) and
           upcoming.boundary_id == encounter.boundary_id and
-          upcoming.observation.candidate.speed_mps == encounter.speed_mps):
+          upcoming_candidate.speed_mps == encounter.speed_mps):
       proposed[sel.Source.MAP] = upcoming.observation
       if sel.select_limit(proposed, policy).selected_source is sel.Source.MAP:
         self.boundary_id, self.started_ns = encounter.boundary_id, encounter.started_ns
