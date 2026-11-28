@@ -53,8 +53,10 @@ class PersonalityWidget:
         texture = gui_app.texture('icons_mici/longitudinal/speed_dial.png')
         self._draw_centered((texture, 56, 48), rect, 126, 0.9)
       return
-    self.draw(rect, personality=state.personality, has_lead=state.lead_detected, longitudinal_active=state.cruise_active,
-              traffic_mode=state.traffic_selected or state.traffic_mode, gas_override=state.gas_pressed_override, visible=routine)
+    driver_feedback = profile == Profile.LARGE or state.appearance.wheel_pedal_feedback
+    self.draw(rect, personality=state.personality, has_lead=state.lead_detected and (state.cruise_active or driver_feedback),
+              longitudinal_active=state.cruise_active, traffic_mode=state.traffic_selected or state.traffic_mode,
+              gas_override=state.gas_pressed_override and driver_feedback, visible=routine)
 
   def draw(self, rect: rl.Rectangle, *, personality: int, has_lead: bool, longitudinal_active: bool,
            traffic_mode: bool = False, gas_override: bool = False, visible: bool = True, fit: bool = True) -> None:

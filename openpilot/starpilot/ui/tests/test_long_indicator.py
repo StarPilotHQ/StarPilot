@@ -8,6 +8,7 @@ import pytest
 
 from openpilot.selfdrive.ui.mici.onroad import long_indicator as native
 from openpilot.starpilot.ui import onroad_personality as indicator
+from openpilot.starpilot.ui.appearance_preferences import OnroadAppearance
 from openpilot.starpilot.ui.onroad_customization import default_document
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadState, SpeedLimitObservation
 from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
@@ -44,7 +45,8 @@ def test_same_selected_bars_and_lead_on_both_profiles(display, profile, personal
   assert all(draws[2 + 2*i].args[3] == pytest.approx(.9 if i <= personality else .35, abs=.001) for i in range(3))
   for has_lead, active, white, green in ((False, True, .35, 0), (True, False, 1, 0), (True, True, 0, 1)):
     draws = settle(display, road(lead_detected=has_lead, longitudinal_active=active))
-    assert draws[0].args[3] == pytest.approx(white, abs=.001)
+    expected_white = .35 if profile == Profile.COMPACT and not active else white
+    assert draws[0].args[3] == pytest.approx(expected_white, abs=.001)
     assert draws[1].args[3] == pytest.approx(green, abs=.001)
 
 
@@ -86,6 +88,10 @@ def test_selection_highlight_waits_for_alert_and_then_expires(display, monkeypat
 def test_gas_override_blinks_only_selected_bars_and_clears_on_disengagement(display, monkeypatch):
   monkeypatch.setattr(rl, 'get_time', lambda: 1.1)
   state = road(personality=1, gas_pressed_override=True)
+  draws = settle(display, state)
+  assert draws[2].args[3] == pytest.approx(.9, abs=.001)
+  assert draws[4].args[3] == pytest.approx(.9, abs=.001)
+  state = replace(state, appearance=OnroadAppearance(wheel_pedal_feedback=True))
   draws = settle(display, state)
   assert draws[2].args[3] == pytest.approx(.35, abs=.001)
   assert draws[4].args[3] == pytest.approx(.35, abs=.001)
