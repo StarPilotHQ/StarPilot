@@ -17,7 +17,8 @@ from openpilot.starpilot.ui.traffic_status import TrafficDisplay
 
 def road(**changes):
   return replace(OnroadState(True, False, 15, 80, SpeedLimitObservation(),
-                             longitudinal_active=True, lead_detected=True), **changes)
+                             longitudinal_active=True, lead_detected=True,
+                             appearance=OnroadAppearance(wheel_pedal_feedback=True)), **changes)
 
 
 @pytest.fixture
@@ -45,8 +46,7 @@ def test_same_selected_bars_and_lead_on_both_profiles(display, profile, personal
   assert all(draws[2 + 2*i].args[3] == pytest.approx(.9 if i <= personality else .35, abs=.001) for i in range(3))
   for has_lead, active, white, green in ((False, True, .35, 0), (True, False, 1, 0), (True, True, 0, 1)):
     draws = settle(display, road(lead_detected=has_lead, longitudinal_active=active))
-    expected_white = .35 if profile == Profile.COMPACT and not active else white
-    assert draws[0].args[3] == pytest.approx(expected_white, abs=.001)
+    assert draws[0].args[3] == pytest.approx(white, abs=.001)
     assert draws[1].args[3] == pytest.approx(green, abs=.001)
 
 
@@ -87,10 +87,11 @@ def test_selection_highlight_waits_for_alert_and_then_expires(display, monkeypat
 
 def test_gas_override_blinks_only_selected_bars_and_clears_on_disengagement(display, monkeypatch):
   monkeypatch.setattr(rl, 'get_time', lambda: 1.1)
-  state = road(personality=1, gas_pressed_override=True)
-  draws = settle(display, state)
+  state = road(personality=1, gas_pressed_override=True, appearance=OnroadAppearance())
+  settle(display, state)
+  draws = display._draw_centered.call_args_list[-4:]
+  assert draws[1].args[3] == pytest.approx(.9, abs=.001)
   assert draws[2].args[3] == pytest.approx(.9, abs=.001)
-  assert draws[4].args[3] == pytest.approx(.9, abs=.001)
   state = replace(state, appearance=OnroadAppearance(wheel_pedal_feedback=True))
   draws = settle(display, state)
   assert draws[2].args[3] == pytest.approx(.35, abs=.001)
@@ -229,3 +230,10 @@ def test_compact_configured_stock_cruise_keeps_the_dim_dial_before_engagement(di
   display._draw_centered.assert_called_once()
   args = display._draw_centered.call_args.args
   assert args[0][0].path.endswith('/speed_dial.png') and args[3] == .32
+
+def test_default_compact_distance_draws_the_four_stock_images(display):
+  settle(display, road(personality=1, appearance=OnroadAppearance()))
+  calls = display._draw_centered.call_args_list[-4:]
+  assert [call.args[0][0].path.split('/')[-1] for call in calls] == [
+    'car.png', 'compact_distance_1.png', 'compact_distance_2.png', 'compact_distance_3.png']
+  assert [call.args[3] for call in calls] == pytest.approx([.9, .9, .9, .35], abs=.001)
