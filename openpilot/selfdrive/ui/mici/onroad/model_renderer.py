@@ -155,6 +155,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     max_distance = np.clip(path_x_array[-1], MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
     lane_distance = max_distance
     clip = self._clip_region
+    if clip is None:
+      return
     clip_key = (clip.x, clip.y, clip.width, clip.height)
     # Update path using raw points
     if lead and lead.present:
@@ -394,6 +396,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
 
     # Define clip region bounds
     clip = self._clip_region
+    if clip is None:
+      return np.empty((0, 2), dtype=np.float32)
     x_min, x_max = clip.x, clip.x + clip.width
     y_min, y_max = clip.y, clip.y + clip.height
 
@@ -456,6 +460,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     np.divide(proj[:2, 0], proj[2, 0][None, :], out=left, where=valid[None, :])
     np.divide(proj[:2, 1], proj[2, 1][None, :], out=right, where=valid[None, :])
     clip = self._clip_region
+    if clip is None:
+      return [np.empty((0, 2), dtype=np.float32) for _ in lines]
     keep = valid & ((left[0] >= clip.x) & (left[0] <= clip.x + clip.width) &
             (left[1] >= clip.y) & (left[1] <= clip.y + clip.height) &
             (right[0] >= clip.x) & (right[0] <= clip.x + clip.width) &

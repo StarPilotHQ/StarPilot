@@ -198,6 +198,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     """Update model visualization data based on model message"""
     max_distance = np.clip(path_x_array[-1], MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
     clip = self._clip_region
+    if clip is None:
+      return
     clip_key = (clip.x, clip.y, clip.width, clip.height)
     if update_lane_geometry or clip_key != getattr(self, "_lane_projection_clip", None):
       max_idx = self._get_path_length_idx(self._lane_lines[0].raw_points[:, 0], max_distance)
@@ -404,6 +406,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     np.divide(proj[:2, 1], proj[2, 1], out=right, where=valid)
 
     clip = self._clip_region
+    if clip is None:
+      return [np.empty((0, 2), dtype=np.float32) for _ in lines]
     visible = (valid &
                (left[0] >= clip.x) & (left[0] <= clip.x + clip.width) &
                (left[1] >= clip.y) & (left[1] <= clip.y + clip.height) &
