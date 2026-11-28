@@ -10,6 +10,9 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.layouts.training_guide import TrainingGuide
 from openpilot.common.version import terms_version, training_version
 
+DEBUG = False
+
+
 class OnboardingState(IntEnum):
   TERMS = 0
   ONBOARDING = 1
