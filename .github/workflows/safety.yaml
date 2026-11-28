@@ -2,7 +2,7 @@ name: safety qualification
 
 on:
   push:
-    branches: [master, Domathon, Dom, StarPilot, stable, testing, dev]
+    branches: [master, Domathon, Dom, StarPilot, stable, testing, testingupstreamsync, dev]
   pull_request:
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:

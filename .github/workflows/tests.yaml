@@ -9,6 +9,7 @@ on:
       - StarPilot
       - stable
       - testing
+      - testingupstreamsync
       - dev
   pull_request:
     types: [opened, synchronize, reopened, edited]
