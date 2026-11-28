@@ -1,4 +1,5 @@
-#pragma once
+#ifndef BOARD_MAIN_COMMS_H
+#define BOARD_MAIN_COMMS_H
 #include "opendbc/safety/modes/tesla_preap_pedal_transport.h"
 
 static bool panda_ignition_line(void) {
@@ -478,3 +479,5 @@ int comms_control_handler(ControlPacket_t *req, uint8_t *resp) {
   }
   return resp_len;
 }
+
+#endif  // BOARD_MAIN_COMMS_H

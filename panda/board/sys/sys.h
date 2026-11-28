@@ -1,4 +1,5 @@
-#pragma once
+#ifndef BOARD_SYS_SYS_H
+#define BOARD_SYS_SYS_H
 
 // ******************** critical ********************
 
@@ -81,3 +82,5 @@ extern volatile bool stop_mode_requested;
 #endif
 
 void set_power_save_state(bool enable);
+
+#endif  // BOARD_SYS_SYS_H
