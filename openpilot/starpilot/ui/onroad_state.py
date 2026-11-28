@@ -201,6 +201,7 @@ class OnroadState:
   longitudinal_overridden: bool = False
   driver_override_active: bool = False
   stock_cruise_active: bool = False
+  stock_cruise_configured: bool = False
   slc_system_long_available: bool = False
   curve: CurveObservation | None = None
   show_curve_status: bool = False
@@ -399,7 +400,7 @@ class OnroadInput:
   def _personality_target(self, state: OnroadState) -> tuple | None:
     if (not state.camera_available or state.quick_select_open or
         state.alert.size != AlertSize.NONE and not is_personality_notice(state.alert) or
-        self.profile == Profile.COMPACT and (state.stock_cruise_active or
+        self.profile == Profile.COMPACT and (state.stock_cruise_active or state.stock_cruise_configured or
                                             state.reversing and state.appearance.camera_view != CameraViewChoice.NONE)):
       return None
     return personality_bounds(self.profile, state)

@@ -222,3 +222,10 @@ def test_compact_active_stock_cruise_draws_dial_instead_of_personality(display):
   display._draw_centered.reset_mock()
   display.render(road())
   assert display._draw_centered.call_count == 8
+
+
+def test_compact_configured_stock_cruise_keeps_the_dim_dial_before_engagement(display):
+  display.render(road(longitudinal_active=False, stock_cruise_configured=True))
+  display._draw_centered.assert_called_once()
+  args = display._draw_centered.call_args.args
+  assert args[0][0].path.endswith('/speed_dial.png') and args[3] == .32

@@ -846,6 +846,7 @@ class RuntimeSnapshotAdapter:
                            display_lat_active and getattr(display_car, 'steeringPressed', False) or
                            (display_long_active or longitudinal_overridden or stock_cruise) and getattr(display_car, 'gasPressed', False))),
                          stock_cruise_active=stock_cruise,
+                         stock_cruise_configured=bool(cp is not None and not cp.openpilotLongitudinalControl),
                          slc_system_long_available=system_long,
                          slc_wheel_confirmation_available=wheel_confirmation,
                          curve=curve, show_curve_status=self._show_curve_status,
