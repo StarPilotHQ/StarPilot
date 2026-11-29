@@ -1374,7 +1374,7 @@ class FeatureSettingsOwner:
             default_curve = [TRAFFIC_CRUISE_BRAKE_MAGNITUDE] * len(ACCELERATION_SPEEDS_MPH)
           else:
             low = float(self.params.get_default_value("TrafficFollow"))
-            high = float(self.params.get_default_value("RelaxedFollow"))
+            high = float(self.params.get_default_value("AggressiveFollow"))
             default_curve = [low + (high - low) * min(speed * MPH_TO_MPS / 25.0, 1.0)
                              for speed in FOLLOWING_SPEEDS_MPH]
           for index, speed in enumerate(range(0, 91, 10)):

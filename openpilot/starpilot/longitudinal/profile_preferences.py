@@ -14,9 +14,9 @@ from openpilot.starpilot.saved_source import read_saved
 NAMES = ("aggressive", "standard", "relaxed")
 TRAFFIC_JERK_SUFFIXES = ("JerkAcceleration", "JerkDeceleration", "JerkSpeed",
                          "JerkSpeedDecrease", "JerkDanger")
-TRAFFIC_NUMBER_KEYS = ("TrafficFollow", "RelaxedFollow",
+TRAFFIC_NUMBER_KEYS = ("TrafficFollow", "AggressiveFollow", "AggressiveFollowHigh",
                        *("Traffic" + suffix for suffix in TRAFFIC_JERK_SUFFIXES),
-                       *("Relaxed" + suffix for suffix in TRAFFIC_JERK_SUFFIXES))
+                       *("Aggressive" + suffix for suffix in TRAFFIC_JERK_SUFFIXES))
 SUFFIXES = ("Follow", "FollowHigh", "JerkAcceleration", "JerkDeceleration",
             "JerkSpeed", "JerkSpeedDecrease", "JerkDanger")
 SCALARS = {name: tuple(name.title() + suffix for suffix in SUFFIXES) for name in NAMES}
