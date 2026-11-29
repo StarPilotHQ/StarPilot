@@ -79,6 +79,7 @@ TOYOTA_COROLLA_TSS2_UNWIND_SMOOTH_SPEED_ONSET_WIDTH = 0.5
 TOYOTA_COROLLA_TSS2_RELEASE_HOLD_SECONDS = 1.5
 TOYOTA_COROLLA_TSS2_RELEASE_HOLD_WN = 2.0
 TOYOTA_COROLLA_TSS2_RELEASE_HOLD_MIN_LAT = 0.3
+TOYOTA_COROLLA_TSS2_FIRM_PRESS_SECONDS = 0.3
 TOYOTA_COROLLA_TSS2_CARRY_RISE_SECONDS = 0.4
 TOYOTA_COROLLA_TSS2_CARRY_FALL_SECONDS = 0.2
 TOYOTA_COROLLA_TSS2_CARRY_DRIVER_TORQUE_SCALE = 250.0
@@ -162,6 +163,8 @@ class CorollaTSS2TorquePolicy:
     self.release_hold = 0.0
     self.carry = 0.0
     self.carry_assist = 0.0
+    self.press_seconds = 0.0
+    self.prev_firm_press = False
     self.low_speed_reset_threshold = max(CP.minSteerSpeed, 0.3)
 
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay):
@@ -183,12 +186,16 @@ class CorollaTSS2TorquePolicy:
       self.release_hold = 0.0
       self.carry = 0.0
       self.carry_assist = 0.0
+      self.press_seconds = 0.0
+      self.prev_firm_press = False
       self.prev_desired_lateral_accel = future_desired_lateral_accel
       self.prev_steering_pressed = CS.steeringPressed
       pid_log.active = False
       return 0.0, 0.0, pid_log
 
-    if self.prev_steering_pressed and not CS.steeringPressed:
+    self.press_seconds = self.press_seconds + self.dt if CS.steeringPressed else 0.0
+    firm_press = self.press_seconds >= TOYOTA_COROLLA_TSS2_FIRM_PRESS_SECONDS
+    if self.prev_firm_press and not firm_press:
       parent.pid.i *= 0.8
     roll_offset_fade = float(np.interp(CS.vEgo, FF_ROLL_OFFSET_FADE_BP, FF_ROLL_OFFSET_FADE_V))
     roll_compensation = params.roll * ACCELERATION_DUE_TO_GRAVITY * roll_offset_fade
@@ -205,9 +212,9 @@ class CorollaTSS2TorquePolicy:
     gravity_adjusted_future_lateral_accel = future_desired_lateral_accel - roll_compensation
     setpoint = expected_lateral_accel + desired_lateral_jerk * lat_delay
     in_turn = abs(measurement) > TOYOTA_COROLLA_TSS2_RELEASE_HOLD_MIN_LAT and CS.vEgo < TOYOTA_COROLLA_TSS2_SPEED_CUTOFF
-    if CS.steeringPressed and not self.prev_steering_pressed:
+    if firm_press and not self.prev_firm_press:
       self.carry = max(self.carry, self.release_hold)
-    if CS.steeringPressed and in_turn:
+    if firm_press and in_turn:
       self.carry = min(self.carry + self.dt / TOYOTA_COROLLA_TSS2_CARRY_RISE_SECONDS, 1.0)
       driver = float(np.clip(-float(getattr(CS, 'steeringTorque', 0.0)) / TOYOTA_COROLLA_TSS2_CARRY_DRIVER_TORQUE_SCALE, -1.0, 1.0))
       if driver * measurement > 0.0:
@@ -217,13 +224,13 @@ class CorollaTSS2TorquePolicy:
       self.carry_assist = float(np.clip(self.carry_assist, -TOYOTA_COROLLA_TSS2_CARRY_ASSIST_MAX, TOYOTA_COROLLA_TSS2_CARRY_ASSIST_MAX))
     else:
       self.carry = max(self.carry - self.dt / TOYOTA_COROLLA_TSS2_CARRY_FALL_SECONDS, 0.0)
-      fall = TOYOTA_COROLLA_TSS2_CARRY_FALL_SECONDS if CS.steeringPressed else TOYOTA_COROLLA_TSS2_CARRY_ASSIST_RELEASE_SECONDS
+      fall = TOYOTA_COROLLA_TSS2_CARRY_FALL_SECONDS if firm_press else TOYOTA_COROLLA_TSS2_CARRY_ASSIST_RELEASE_SECONDS
       self.carry_assist *= 1.0 - self.dt / fall
-    if CS.steeringPressed:
+    if firm_press:
       self.unwind_target = measurement
       self.unwind_target_rate = 0.0
       self.release_hold = 0.0
-    elif self.prev_steering_pressed and abs(measurement) > TOYOTA_COROLLA_TSS2_RELEASE_HOLD_MIN_LAT and CS.vEgo < TOYOTA_COROLLA_TSS2_SPEED_CUTOFF:
+    elif self.prev_firm_press and abs(measurement) > TOYOTA_COROLLA_TSS2_RELEASE_HOLD_MIN_LAT and CS.vEgo < TOYOTA_COROLLA_TSS2_SPEED_CUTOFF:
       self.release_hold = 1.0
     else:
       self.release_hold = max(self.release_hold - self.dt / TOYOTA_COROLLA_TSS2_RELEASE_HOLD_SECONDS, 0.0)
@@ -231,7 +238,7 @@ class CorollaTSS2TorquePolicy:
     self.unwind_target_rate += (wn * wn * (setpoint - self.unwind_target) - 2.0 * wn * self.unwind_target_rate) * self.dt
     self.unwind_target += self.unwind_target_rate * self.dt
     unwind_blend = self.unwind_blend.update(get_toyota_corolla_tss2_unwind_weight(setpoint, desired_lateral_jerk, CS.vEgo))
-    if CS.steeringPressed:
+    if firm_press:
       unwind_offset = self.carry * (measurement - setpoint)
     else:
       unwind_offset = max(unwind_blend, self.release_hold) * (self.unwind_target - setpoint)
@@ -276,4 +283,5 @@ class CorollaTSS2TorquePolicy:
     pid_log.desiredLateralJerk = float(desired_lateral_jerk)
     pid_log.saturated = bool(parent._check_saturation(parent.steer_max - abs(output_torque) < 1e-3, CS, steer_limited_by_safety, curvature_limited))
     self.prev_steering_pressed = CS.steeringPressed
+    self.prev_firm_press = firm_press
     return -output_torque, 0.0, pid_log
