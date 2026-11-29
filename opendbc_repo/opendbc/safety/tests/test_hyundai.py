@@ -597,7 +597,8 @@ class TestHyundaiI30StockCruiseSafety(unittest.TestCase):
       ("SCC12", {"ACCMode": 1}, checksum),
     )
     for name, values, fix_checksum in frames:
-      self.assertTrue(self.safety.safety_rx_hook(self.packer.make_can_msg_safety(name, 0, values, fix_checksum=fix_checksum)))
+      bus = 2 if name == "SCC12" else 0
+      self.assertTrue(self.safety.safety_rx_hook(self.packer.make_can_msg_safety(name, bus, values, fix_checksum=fix_checksum)))
     self.assertTrue(self.safety.get_controls_allowed())
     self.assertTrue(self.safety.safety_config_valid())
 
@@ -626,7 +627,9 @@ class TestHyundaiI30StockCruiseSafety(unittest.TestCase):
     for count in (4, 5):
       self.assertTrue(self.safety.safety_rx_hook(self._lkas(2, count)))
     self.assertTrue(self.safety.safety_tx_hook(self._lkas(0, 1, torque=1, request=True)))
-    self.assertTrue(self.safety.safety_rx_hook(common.make_msg(2, 0x421, 8)))
+    for addr in (0x38D, 0x420, 0x421, 0x485):
+      self.assertEqual(self.safety.safety_fwd_packet_hook(common.make_msg(2, addr, 8)), 0)
+    self.assertTrue(self.safety.safety_rx_hook(common.make_msg(0, 0x421, 8)))
     self.assertEqual(self.safety.safety_fwd_packet_hook(self._lkas(2, 6)), 0)
     self.assertFalse(self.safety.safety_tx_hook(self._lkas(0, 2, torque=1, request=True)))
     self.assertFalse(self.safety.safety_tx_hook(common.make_msg(0, 0x421, 8)))

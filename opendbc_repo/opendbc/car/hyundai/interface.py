@@ -147,10 +147,11 @@ class CarInterface(CarInterfaceBase):
       exact = {(fw.ecu.raw, fw.address, None): bytes(fw.fwVersion) for fw in car_fw
                if fw.subAddress == 0 and bytes(fw.fwVersion).startswith(b"\xf1\x00")}
       qualified = (not is_release and all(exact.get(key) in versions for key, versions in expected.items()) and
-                   fingerprint[0].get(0x421) == 8 and fingerprint[2].get(0x340) == 8 and
+                   fingerprint[2].get(0x420) == 8 and fingerprint[2].get(0x421) == 8 and
+                   fingerprint[2].get(0x340) == 8 and
                    fingerprint[2].get(0x485) == 8)
       if qualified:
-        ret.flags |= HyundaiFlags.CHECKSUM_CRC8.value
+        ret.flags |= (HyundaiFlags.CHECKSUM_CRC8 | HyundaiFlags.CAMERA_SCC).value
 
     if i30 and not qualified:
       # Controls may construct a PID for this profile. Keep it inert with valid gains.

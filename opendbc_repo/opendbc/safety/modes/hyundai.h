@@ -778,6 +778,7 @@ static safety_config hyundai_init(uint16_t safety_param) {
   };
 
   hyundai_common_init(param);
+  hyundai_camera_scc |= hyundai_i30_2026;
   hyundai_daw_init(false, false);
   if ((param == 0x800EU) && (alternative_experience == 0)) {
     hyundai_long_main_policy = HYUNDAI_MAIN_TRACK;
@@ -1115,10 +1116,10 @@ static safety_config hyundai_legacy_init(uint16_t param) {
 }
 
 static void hyundai_optional_rx_hook(const CANPacket_t *msg) {
-  if (hyundai_i30_2026 && (msg->bus == 2U)) {
-    if (msg->addr == 0x421U) {
+  if (hyundai_i30_2026) {
+    if ((msg->bus == 0U) && (msg->addr == 0x421U)) {
       hyundai_i30_topology_conflict = true;
-    } else if (msg->addr == 0x340U) {
+    } else if ((msg->bus == 2U) && (msg->addr == 0x340U)) {
       const uint32_t now = microsecond_timer_get();
       const uint8_t counter = msg->data[4] >> 4U;
       const bool valid = hyundai_i30_lkas_checksum_valid(msg);
