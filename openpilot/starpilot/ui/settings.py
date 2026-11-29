@@ -36,6 +36,7 @@ class SettingsView:
 
   def _large(self, state: SettingsState):
     draw_settings_header(self.fonts, state.sidebar_expanded, "StarPilot", back=True)
+    icons = []
     for (_, title, icon), bounds in zip(TILES, tile_rects(state), strict=True):
       rect = rl.Rectangle(*bounds)
       draw_hud_background(rect, ACCENT)
@@ -44,8 +45,10 @@ class SettingsView:
       text_scale = max(0.82, min(1.12, min(rect.width / 360, rect.height / 205)))
       size = max(44, round(50 * text_scale))
       top = rect.y + max(0, (rect.height - ICON_SIZE - 8 - size) / 2)
-      self.assets.icon(icon, rect.x + (rect.width - ICON_SIZE) / 2, top, ICON_SCALE, ICON_COLOR)
+      icons.append((icon, rect.x + (rect.width - ICON_SIZE) / 2, top))
       self._fit_title(title, rect.x + 16, top + ICON_SIZE + 8, rect.width - 32, size)
+    # Drawing icons after the titles is safe because the title sits below the icon's box.
+    self.assets.icons(icons, ICON_SCALE, ICON_COLOR)
     self.render_rail(state)
 
   def _fit_title(self, text, x, y, width, size):

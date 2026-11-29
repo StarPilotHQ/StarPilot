@@ -77,7 +77,7 @@ class TestBitmapFonts(unittest.TestCase):
     fonts = object.__new__(BitmapFonts)
     fonts.profile = Profile.COMPACT
     fonts._fonts = {"Inter-Regular.fnt": SimpleNamespace(texture=SimpleNamespace(id=1))}
-    fonts._display_text = {}
+    fonts._resolved = {}
     with patch("openpilot.starpilot.ui.presentation.rl._orig_draw_text_ex", create=True) as raw_draw, \
          patch("openpilot.starpilot.ui.presentation.rl.draw_text_ex") as scaled_draw:
       fonts.draw("sample", FontRole.ROMAN, 36, 10, 20)
@@ -94,7 +94,7 @@ class TestLocalizedPresentation(unittest.TestCase):
     fonts = object.__new__(BitmapFonts)
     fonts.profile = Profile.COMPACT
     fonts._measurements = {}
-    fonts._display_text = {}
+    fonts._resolved = {}
     font = SimpleNamespace(texture=SimpleNamespace(id=44))
     with patch('openpilot.starpilot.ui.presentation.tr', side_effect=lambda text: {'Home': 'ホーム'}.get(text, text)), \
          patch.object(fonts, '_text_font', return_value=font) as select, \
@@ -107,27 +107,32 @@ class TestLocalizedPresentation(unittest.TestCase):
       fonts.draw('StarPilot', FontRole.BRAND, 20, 10, 20)
       assert draw.call_args.args[1] == 'StarPilot'
 
-  def test_display_text_cache_is_per_language_and_never_retranslates_display_text(self):
+  def test_resolved_text_is_cached_per_language_and_never_retranslates_display_text(self):
     from openpilot.system.ui.lib.display_translation import DisplayText
     fonts = object.__new__(BitmapFonts)
-    fonts._display_text = {}
+    fonts.profile = Profile.LARGE
+    fonts._resolved = {}
+    font = SimpleNamespace(texture=SimpleNamespace(id=7))
     calls = []
     def translate(text):
       calls.append(text)
       return text if isinstance(text, DisplayText) else DisplayText({'Home': 'ホーム'}.get(text, text))
     with patch('openpilot.starpilot.ui.presentation.tr', side_effect=translate), \
+         patch.object(fonts, '_text_font', return_value=font) as select, \
          patch('openpilot.starpilot.ui.presentation.multilang') as language:
       language.language = 'ja'
-      assert fonts._display('Home', FontRole.NORMAL) == 'ホーム'
-      assert fonts._display('Home', FontRole.NORMAL) == 'ホーム'
-      assert calls == ['Home']
+      assert fonts._resolve('Home', FontRole.NORMAL) == ('ホーム', font, 1., 0.)
+      assert fonts._resolve('Home', FontRole.NORMAL)[0] == 'ホーム'
+      assert calls == ['Home'] and select.call_count == 1
       # Final text equal to a cached source string keeps its own value.
-      assert fonts._display(DisplayText('Home'), FontRole.NORMAL) == 'Home'
-      assert fonts._display('⠿ Grip', FontRole.NORMAL) == ':: Grip'
-      assert fonts._display('StarPilot', FontRole.BRAND) == 'StarPilot'
+      assert fonts._resolve(DisplayText('Home'), FontRole.NORMAL)[0] == 'Home'
+      assert fonts._resolve('⠿ Grip', FontRole.NORMAL)[0] == ':: Grip'
+      assert fonts._resolve('StarPilot', FontRole.BRAND)[0] == 'StarPilot'
+      assert fonts._resolve('88', FontRole.SPEED)[2:] == (1.04, .85)
+      assert fonts._resolve('88', FontRole.SPEED, fallback=True)[2:] == (1., 0.)
       before = len(calls)
       language.language = 'en'
-      fonts._display('Home', FontRole.NORMAL)
+      fonts._resolve('Home', FontRole.NORMAL)
       assert calls[before:] == ['Home']
 
   def test_native_language_font_uses_bundled_noto_and_releases_previous(self):
@@ -140,6 +145,7 @@ class TestLocalizedPresentation(unittest.TestCase):
     fonts._measurements = {}
     fonts._vertical_ink = {}
     fonts._horizontal_ink = {}
+    fonts._resolved = {}
     with patch('openpilot.starpilot.ui.presentation.multilang') as language, \
          patch('openpilot.starpilot.ui.presentation.rl.load_font_ex', return_value=new) as load, \
          patch('openpilot.starpilot.ui.presentation.rl.get_font_default', return_value=SimpleNamespace(texture=SimpleNamespace(id=99))), \
@@ -158,7 +164,7 @@ class TestLocalizedPresentation(unittest.TestCase):
     fonts = object.__new__(BitmapFonts)
     first, grown = (SimpleNamespace(texture=SimpleNamespace(id=i), glyphCount=100) for i in (30, 31))
     fonts._language_fonts, fonts._language_chars, fonts._headless_context = {}, set(), False
-    fonts._measurements, fonts._vertical_ink, fonts._horizontal_ink = {}, {}, {}
+    fonts._measurements, fonts._vertical_ink, fonts._horizontal_ink, fonts._resolved = {}, {}, {}, {}
     with patch('openpilot.starpilot.ui.presentation.multilang') as language, \
          patch('openpilot.starpilot.ui.presentation.rl.load_font_ex', side_effect=[first, grown]) as load, \
          patch('openpilot.starpilot.ui.presentation.rl.get_font_default', return_value=SimpleNamespace(texture=SimpleNamespace(id=99))), \
@@ -169,7 +175,9 @@ class TestLocalizedPresentation(unittest.TestCase):
          patch('openpilot.starpilot.ui.presentation.rl.set_texture_filter'):
       language.language = 'en'
       assert fonts._text_font('72°F', FontRole.NORMAL) is first
+      fonts._resolved['72°F'] = ('72°F', first, 1., 0.)
       assert fonts._text_font('Lead — 2 m/s²', FontRole.NORMAL) is grown
+      assert fonts._resolved == {}, 'cached text must not keep the unloaded atlas'
       codepoints = set(load.call_args.args[2].tolist())
       assert {ord('°'), ord('—'), ord('²')} <= codepoints
       flush.assert_called_once()

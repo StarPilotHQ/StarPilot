@@ -115,7 +115,7 @@ class BitmapFonts:
     self._fonts: dict[str, rl.Font] = {}
     self._language_fonts: dict[str, rl.Font] = {}
     self._language_chars: set[str] = set()
-    self._display_text: dict[tuple[str, str], str] = {}
+    self._resolved: dict[tuple, tuple[str, rl.Font, float, float]] = {}
     self._measurements: dict[tuple, TextSize] = {}
     self._vertical_ink: dict[tuple, tuple[float, float]] = {}
     self._horizontal_ink: dict[tuple, tuple[float, float]] = {}
@@ -172,6 +172,7 @@ class BitmapFonts:
         rl.unload_font(previous)
       fonts.clear()
       self._language_chars = chars
+      self._resolved.clear()
       self._measurements.clear()
       self._vertical_ink.clear()
       self._horizontal_ink.clear()
@@ -180,19 +181,17 @@ class BitmapFonts:
       rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
     return fonts[language]
 
-  def _display(self, text: str, role: FontRole) -> str:
-    """The translated, font-safe text that is drawn, cached per language."""
-    if role == FontRole.BRAND:
-      return text
-    if type(text) is not str:  # DisplayText is final and would share its source string's cache key
-      return native_text(tr(text))
-    key = multilang.language, text
-    shown = self._display_text.get(key)
-    if shown is None:
-      if len(self._display_text) >= 1024:
-        self._display_text.clear()
-      shown = self._display_text[key] = native_text(tr(text))
-    return shown
+  def _resolve(self, text: str, role: FontRole, fallback: bool = False) -> tuple[str, rl.Font, float, float]:
+    """The drawn text, its font and optical style, cached per language until the atlas is rebuilt."""
+    key = multilang.language, type(text), text, role, fallback  # final DisplayText equals its source string
+    resolved = self._resolved.get(key)
+    if resolved is None:
+      shown = text if role == FontRole.BRAND else native_text(tr(text))
+      font = self._text_font(shown, role, fallback)
+      if len(self._resolved) >= 1024:
+        self._resolved.clear()
+      resolved = self._resolved[key] = (shown, font, *self._optical_style(role, fallback))
+    return resolved
 
   def _optical_style(self, role: FontRole, fallback: bool = False) -> tuple[float, float]:
     if fallback:
@@ -204,10 +203,8 @@ class BitmapFonts:
     return 1., 0.
 
   def measure(self, text: str, role: FontRole, size: float, *, spacing: float = 0, fallback: bool = False) -> TextSize:
-    text = self._display(text, role)
-    font = self._text_font(text, role, fallback)
+    text, font, width_scale, weight = self._resolve(text, role, fallback)
     spacing = round(spacing, 4)
-    width_scale, weight = self._optical_style(role, fallback)
     key = font.texture.id, text, size, spacing, width_scale, weight
     if key not in self._measurements:
       measured = rl.measure_text_ex(font, text, size * self.profile.font_scale, spacing)  # noqa: TID251
@@ -226,10 +223,9 @@ class BitmapFonts:
 
   def vertical_ink(self, text: str, role: FontRole, size: float) -> tuple[float, float]:
     """Visible glyph top/bottom, independent of the font's padded line box."""
-    text = self._display(text, role)
+    text, font, _, _ = self._resolve(text, role)
     key = (text, role, size)
     if key not in self._vertical_ink:
-      font = self._text_font(text, role)
       glyphs = [rl.get_glyph_index(font, ord(char)) for char in text if not char.isspace()]
       scale = size * self.profile.font_scale / font.baseSize
       top = min((font.glyphs[index].offsetY for index in glyphs), default=0)
@@ -241,11 +237,9 @@ class BitmapFonts:
 
   def horizontal_ink(self, text: str, role: FontRole, size: float) -> tuple[float, float]:
     """Visible glyph left/right from the draw x, without the font's side bearings."""
-    text = self._display(text, role)
+    text, font, width_scale, weight = self._resolve(text, role)
     key = (text, role, size)
     if key not in self._horizontal_ink:
-      font = self._text_font(text, role)
-      width_scale, weight = self._optical_style(role)
       scale = size * self.profile.font_scale / font.baseSize
       left = right = None
       x = 0.
@@ -290,10 +284,8 @@ class BitmapFonts:
 
   def draw(self, text: str, role: FontRole, size: float, x: float, y: float, color: rl.Color = rl.WHITE,
            *, spacing: float = 0, fallback: bool = False) -> None:
-    text = self._display(text, role)
-    font = self._text_font(text, role, fallback)
+    text, font, width_scale, weight = self._resolve(text, role, fallback)
     draw = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
-    width_scale, weight = self._optical_style(role, fallback)
     if width_scale == 1. and weight == 0.:
       draw(font, text, rl.Vector2(x, y), size * self.profile.font_scale, spacing, color)
       return
@@ -319,7 +311,7 @@ class BitmapFonts:
     self._glyph_ink.clear()
     self._codepoints.clear()
     self._measurements.clear()
-    self._display_text.clear()
+    self._resolved.clear()
 
   def __enter__(self):
     return self
