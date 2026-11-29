@@ -162,6 +162,30 @@ class TestModelLeadTrajectory(unittest.TestCase):
           self.assertFalse(boost.called)
           self.assertEqual(planner.personality_accel_boost.bias_filter.x, 0.0)
 
+  def test_actual_planner_scales_only_the_automatic_extra_acceleration(self):
+    for personality in ('standard', 'aggressive'):
+      outputs = []
+      for scale in (0., .5, 1., 2.):
+        planner = self.planner()
+        planner.personality_boost_scale = scale
+        planner.a_cruise = .8
+        planner.output_a_target = .8
+        planner.mpc.a_prev[:] = .8
+        sm, _ = inputs()
+        sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False
+        sm['selfdriveState'].experimentalMode = True
+        sm['selfdriveState'].personality = personality
+        sm['modelV2'].action.desiredAcceleration = .10
+        sm['modelV2'].position.x = [0., 250.]
+        sm['modelV2'].position.t = [0., 10.]
+        for _ in range(50):
+          planner.update(sm, now_ns=NOW, experimental_speed_nudge=False)
+        outputs.append(planner.output_a_target)
+      self.assertAlmostEqual(outputs[0], .10)
+      self.assertGreater(outputs[2], outputs[0])
+      self.assertAlmostEqual(outputs[1], (outputs[0] + outputs[2]) / 2)
+      self.assertAlmostEqual(outputs[3], outputs[0] + 2 * (outputs[2] - outputs[0]))
+
   def test_planner_fault_stale_future_and_missing_health_fall_back_exactly(self):
     variants = [lambda s: s.logMonoTime.update(modelV2=NOW-150_000_001),
                 lambda s: s.logMonoTime.update(radarState=NOW+1),

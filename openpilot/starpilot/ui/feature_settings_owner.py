@@ -26,7 +26,7 @@ from openpilot.starpilot.longitudinal.accel_profile import A_CRUISE_MAX_VALS_TRA
 from openpilot.starpilot.longitudinal.profile_runtime import TRAFFIC_CRUISE_BRAKE_MAGNITUDE
 from openpilot.starpilot.longitudinal.lead_approach_runtime import KEY as LEAD_APPROACH_KEY
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as LEAD_TAKEOFF_KEY
-from openpilot.starpilot.longitudinal.encouragement import KEY as NUDGE_KEY
+from openpilot.starpilot.longitudinal.encouragement import BOOST_KEYS, KEY as NUDGE_KEY
 from openpilot.starpilot.longitudinal.downhill_coast import KEY as DOWNHILL_KEY, SURPLUS_KEY
 from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET
 from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_SELECTION_KEY, save_selection
@@ -1231,9 +1231,6 @@ class FeatureSettingsOwner:
       rows.append(self._bool_row(LEAD_TAKEOFF_KEY, "Faster Takeoffs", self.authority("preferences"),
                                 reason="Improves launches from a stop and responds sooner when a lead starts moving. " +
                                        "Selected acceleration profiles, stop detection and vehicle limits still apply."))
-      rows.append(self._bool_row(NUDGE_KEY, "Speed Nudge in Relaxed", self.authority("preferences"),
-                                reason="Helps End to End return to set speed on clear roads in the Relaxed personality. " +
-                                       "Leads, stops, curve limits and driver overrides retain priority."))
       downhill_allowed = allowed and self.authority("long") and self._value(PLANNER_SELECTION_KEY)[0] == "1"
       downhill = self._bool_row(DOWNHILL_KEY, "Coast Downhills", downhill_allowed,
                                 "Lets gravity carry the car above set speed without targeting a higher speed. Changes apply while driving.")
@@ -1292,6 +1289,9 @@ class FeatureSettingsOwner:
     elif page == FeaturePage.TRAFFIC:
       level = SettingLevel.ADVANCED
       title = "Traffic Profile"
+      rows.append(self._number_row(BOOST_KEYS["traffic"], "End to End Boost Strength",
+                                   configurable and system_long and self._value(PLANNER_SELECTION_KEY)[0] == "1",
+                                   level=SettingLevel.ADVANCED))
       rows.extend(self.traffic_profiles.rows(configurable, system_long, repair_allowed=parked))
       for category in PRESETS:
         rows.append(FeatureRow("", category.title(), ""))
@@ -1301,6 +1301,13 @@ class FeatureSettingsOwner:
       level = SettingLevel.ADVANCED
       allowed = configurable and system_long
       name = page.title()
+      if page == "relaxed":
+        rows.append(self._bool_row(NUDGE_KEY, "Speed Nudge in Relaxed", self.authority("preferences"),
+                                  reason="Helps End to End return to set speed on clear roads in the Relaxed personality.",
+                                  level=SettingLevel.ADVANCED))
+      rows.append(self._number_row(BOOST_KEYS[page], "End to End Boost Strength",
+                                   allowed and self._value(PLANNER_SELECTION_KEY)[0] == "1",
+                                   level=SettingLevel.ADVANCED))
       health = read_profile_health(self.params)
       for suffix, label in (
         ("Follow", "Low-speed follow"), ("FollowHigh", "High-speed follow"),
@@ -1608,6 +1615,8 @@ class FeatureSettingsOwner:
           not (reset_default and request.value == ("On" if self._default(key) == "1" else "Off"))):
         return False
       if key == "ForceStopDistanceOffset" and self._value("ForceStops")[0] != "1" and not (reset_default and float(request.value) == float(self._default(key))):
+        return False
+      if key in BOOST_KEYS.values() and self._value(PLANNER_SELECTION_KEY)[0] != "1":
         return False
       if key in (DOWNHILL_KEY, SURPLUS_KEY) and (self._value(PLANNER_SELECTION_KEY)[0] != "1" or
           key == SURPLUS_KEY and self._value(DOWNHILL_KEY)[0] != "1"):

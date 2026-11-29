@@ -151,6 +151,7 @@ class LongitudinalPlanner:
     self.allow_throttle = True
     self.accel_boost = AccelBoost()
     self.personality_accel_boost = PersonalityAccelBoost(dt)
+    self.personality_boost_scale = 1.0
     self.encouragement = Encouragement()
     self.plan_drive_id = 0
     self.throttle_gate = ModelThrottleGate()
@@ -563,21 +564,25 @@ class LongitudinalPlanner:
     boost_blocked = (
       not e2e_active or not profile_eligible or reset_state or self.fcw or not self.allow_throttle or self.force_stop_plan.forcing or
       output_should_stop_mpc or output_should_stop_e2e or cruise_should_stop or self.mpc.solution_status != 0 or
-      curve.effective_mps is not None or traffic_mode is not False or sm['controlsState'].forceDecel or
+      curve.effective_mps is not None or traffic_mode is None or sm['controlsState'].forceDecel or
       not cs.canValid or cs.canTimeout or cs.gasPressed or cs.brakePressed or
       not all(getattr(sm, health, {}).get(service, False)
               for health in ('alive', 'valid', 'freq_ok') for service in ('modelV2', 'carState', 'radarState'))
     )
+    use_nudge = traffic_mode is True or relaxed and experimental_speed_nudge is True
     encouraged_model = self.encouragement.update(
       sm, self.CP, now_ns=sample_now_ns, drive_id=drive_id, dt=self.dt, target_speed=v_cruise,
       model_accel=output_a_target_e2e, mpc_accel=output_a_target_mpc, cruise_accel=self.a_cruise,
       lateral_accel=(v_ego ** 2 * steer_angle_without_offset * CV.DEG_TO_RAD / (self.CP.steerRatio * self.CP.wheelbase)
                      if self.CP.steerRatio > 0 and self.CP.wheelbase > 0 else math.inf),
-      blocked=bool(boost_blocked or not relaxed or experimental_speed_nudge is not True))
-    if boost_blocked or relaxed:
+      blocked=bool(boost_blocked or not use_nudge or self.personality_boost_scale == 0.0),
+      scale=self.personality_boost_scale)
+    if boost_blocked or relaxed or traffic_mode is True or self.personality_boost_scale == 0.0:
       self.personality_accel_boost.reset()
     else:
-      encouraged_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0)
+      boosted_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0)
+      scale = self.personality_boost_scale if output_a_target_e2e > 0.0 else min(self.personality_boost_scale, 1.0)
+      encouraged_model = output_a_target_e2e + scale * (boosted_model - output_a_target_e2e)
     manual_model = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise)
     output_a_target_e2e = max(manual_model, encouraged_model)
 

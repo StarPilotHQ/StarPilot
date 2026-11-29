@@ -557,6 +557,9 @@ def starpilot_main():
               return force_stop_owner.sample(sm, CP, now_ns=clock_pair[0], now_boot_ns=clock_pair[1],
                                               drive_id=current_start_ns, follow_seconds=follow_seconds,
                                               traffic_mode=traffic_mode, takeoff_enabled=faster_lead_takeoff)
+        speed_nudge = nudge_preferences.sample(now_ns)
+        personality = "traffic" if traffic_mode is True else str(sm["selfdriveState"].personality)
+        longitudinal_planner.personality_boost_scale = nudge_preferences.boost_scales.get(personality, 1.0)
         curve_result = update_curve_frame(longitudinal_planner, sm, CP, now_ns, host=curve_host,
                                           cruise_ceiling=cruise_ceiling,
                                           profile_tuning=profile_tuning,
@@ -566,7 +569,7 @@ def starpilot_main():
                                           lead_approach_key=lead_approach_key, force_stop_provider=force_stop_provider,
                                           drive_id=current_start_ns, event=curve_event,
                                           faster_lead_takeoff=faster_lead_takeoff, wheel_coast=(wheel_coast, params),
-                                          experimental_speed_nudge=nudge_preferences.sample(now_ns))
+                                          experimental_speed_nudge=speed_nudge)
         if curve_preferences is not None and curve_host is not None and curve_result is not None:
           curve_preferences.persist(curve_host, curve_result, now_ns)
           assert curve_status is not None

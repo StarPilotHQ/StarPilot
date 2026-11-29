@@ -5,6 +5,8 @@ import math
 from openpilot.starpilot.saved_source import read_saved
 
 KEY = "ExperimentalSpeedNudge"
+BOOST_KEYS = {name: name.title() + "PersonalityBoost" for name in ("relaxed", "standard", "aggressive", "traffic")}
+MAX_BOOST_PERCENT = 200.0
 
 SOURCES = ('carState', 'carControl', 'controlsState', 'selfdriveState', 'radarState', 'modelV2')
 MAX_SOURCE_AGE_NS = 250_000_000
@@ -26,7 +28,7 @@ class Encouragement:
     self.hesitation_accel: float | None = None
 
   def update(self, sm, cp, *, now_ns, drive_id, dt, target_speed, model_accel, mpc_accel, cruise_accel,
-             lateral_accel, blocked):
+             lateral_accel, blocked, scale=1.0):
     eligible = False
     model_ns = 0
     try:
@@ -72,13 +74,15 @@ class Encouragement:
     if self.clear_seconds > SETTLE_SECONDS and car.aEgo < RECOVERY_ACCEL:
       self.boost = min(MAX_BOOST, self.boost + BOOST_RATE * dt)
     gap_scale = min(1., max(0., (target_speed - car.vEgo - .2) / 1.8))
-    return min(max(model_accel, self.boost * gap_scale), mpc_accel, cruise_accel)
+    bonus = max(0.0, self.boost * gap_scale - model_accel)
+    return min(model_accel + scale * bonus, mpc_accel, cruise_accel)
 
 
 class NudgePreferences:
   def __init__(self, params):
     self.params = params
     self.enabled = False
+    self.boost_scales = dict.fromkeys(BOOST_KEYS, 1.0)
     self.next_ns = 0
     self.last_ns = 0
 
@@ -90,7 +94,14 @@ class NudgePreferences:
       self.next_ns = now_ns + 1_000_000_000
       try:
         raw, readable = read_saved(self.params, KEY, 16)
-        self.enabled = readable and raw in (None, b'1')
+        self.enabled = readable and raw == b'1'
       except (OSError, RuntimeError, TypeError, ValueError):
         self.enabled = False
+      for name, key in BOOST_KEYS.items():
+        try:
+          raw, readable = read_saved(self.params, key, 16)
+          percent = float(self.params.get_default_value(key) if raw is None else raw)
+          self.boost_scales[name] = percent / 100.0 if readable and 0.0 <= percent <= MAX_BOOST_PERCENT else 0.0
+        except (OSError, RuntimeError, TypeError, ValueError):
+          self.boost_scales[name] = 0.0
     return self.enabled

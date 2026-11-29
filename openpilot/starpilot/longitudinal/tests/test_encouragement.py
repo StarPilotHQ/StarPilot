@@ -21,7 +21,7 @@ from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import ACTIVE
 class PlannerOptions(TypedDict, total=False):
   curve_ceiling: CurveCeiling
   cruise_ceiling: CruiseCeiling
-  traffic_mode: bool
+  traffic_mode: bool | None
 
 
 def frame(tick):
@@ -105,6 +105,15 @@ def test_native_planner_helps_weak_clear_road_recovery_toward_set_speed(factory,
     sm['modelV2'].action.desiredAcceleration = .2
     planner.update(sm, now_ns=now)
   assert planner.encouragement.boost == pytest.approx(MAX_BOOST)
+
+
+def test_relaxed_scale_respects_planner_ceilings():
+  owner = Encouragement()
+  for tick in range(120):
+    step(owner, tick)
+  assert step(owner, 120, scale=2.0, mpc_accel=.8, cruise_accel=1.) == pytest.approx(.8)
+  assert step(owner, 121, scale=2.0, mpc_accel=2., cruise_accel=1.5) == pytest.approx(2 * MAX_BOOST)
+  assert step(owner, 122, scale=0.0, model_accel=.2) == pytest.approx(.2)
 
 
 def test_started_recovery_keeps_building_assistance_past_weak_acceleration():
@@ -286,7 +295,7 @@ def test_native_planner_limits_and_immediate_withdrawal(case):
       if case == 'stale':
         sm.logMonoTime['modelV2'] = now - 250_000_001
       if case == 'traffic':
-        options['traffic_mode'] = True
+        options['traffic_mode'] = None
     with patch.object(original.encouragement, 'update', side_effect=lambda *a, **kw: kw['model_accel']):
       original.update(sm, now_ns=now, **options)
     current.update(sm, now_ns=now, **options)
@@ -327,6 +336,22 @@ def test_native_planner_override_release_uses_higher_request_without_stacking(fa
   sm['selfdriveState'].enabled = False
   planner.update(sm, now_ns=now)
   assert planner.accel_boost.total_boost == planner.encouragement.boost == 0.
+
+
+def test_traffic_boost_uses_clear_road_gates_with_relaxed_nudge_off():
+  planner = LongitudinalPlanner(cp(), init_v=20.)
+  planner.personality_boost_scale = 2.
+  for tick in range(200):
+    sm, now = frame(tick)
+    planner.update(sm, now_ns=now, traffic_mode=True, experimental_speed_nudge=False)
+    assert planner.output_a_target <= planner.a_cruise + 1e-6
+  assert planner.mpc.solution_status == 0
+  assert .6 < planner.output_a_target <= 2 * MAX_BOOST + 1e-6
+  sm, now = frame(200)
+  lead = sm['radarState'].leadOne
+  lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 35., 15., 15., -5.
+  planner.update(sm, now_ns=now, traffic_mode=True, experimental_speed_nudge=False)
+  assert planner.encouragement.boost == 0.
 
 
 def test_native_planner_preserves_manual_override_input_and_boost():
@@ -393,20 +418,20 @@ def test_native_planner_recovers_despite_recorded_acceleration_noise(factory, ca
   assert maximum_extra > .05
 
 
-@pytest.mark.parametrize('raw,readable,enabled', [(None, True, True), (b'1', True, True), (b'0', True, False),
+@pytest.mark.parametrize('raw,readable,enabled', [(None, True, False), (b'1', True, True), (b'0', True, False),
                                                (b'true', True, False), (None, False, False)])
-def test_speed_nudge_preference_defaults_on_and_rejects_invalid_sources(raw, readable, enabled):
+def test_speed_nudge_preference_defaults_off_and_rejects_invalid_sources(raw, readable, enabled):
   with patch('openpilot.starpilot.longitudinal.encouragement.read_saved', return_value=(raw, readable)) as read:
-    preferences = NudgePreferences(object())
+    preferences = NudgePreferences(Mock(get_default_value=lambda _: 100.))
     assert preferences.sample(1_000_000_000) is enabled
     assert preferences.sample(1_500_000_000) is enabled
-    assert read.call_count == 1
+    assert read.call_count == 5
     read.return_value = (b'0', True)
     assert not preferences.sample(2_000_000_000)
-    assert read.call_count == 2
+    assert read.call_count == 10
     read.return_value = (b'1', True)
     assert preferences.sample(500_000_000)
-    assert read.call_count == 3
+    assert read.call_count == 15
 
 
 @pytest.mark.parametrize('factory,car', [(HondaInterface, HONDA.HONDA_CIVIC),
