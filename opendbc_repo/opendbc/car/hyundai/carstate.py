@@ -777,8 +777,30 @@ class CarState(CarStateBase):
       msgs.extend((name, 0) for name in {available_msg, enabled_msg, speed_msg})
       if not CP.flags & HyundaiFlags.NON_SCC_NO_FCA:
         (msgs if CP.flags & HyundaiFlags.NON_SCC_RADAR_FCA else cam_msgs).append(("FCA11", math.nan))
+    pt_signals = None
+    if (CP.carFingerprint == CAR.HYUNDAI_SONATA_HYBRID and CP.pcmCruise and not CP.openpilotLongitudinalControl and
+        not CP.flags & (HyundaiFlags.CAMERA_SCC | HyundaiFlags.NON_SCC)):
+      pt_signals = {
+        "BCM_PO_11": ("LDA_BTN",),
+        "CGW1": ("CF_Gway_DrvDrSw", "CF_Gway_AstDrSw", "CF_Gway_DrvSeatBeltSw", "CF_Gway_TurnSigLh", "CF_Gway_TurnSigRh"),
+        "CGW2": ("CF_Gway_RLDrSw", "CF_Gway_RRDrSw"),
+        "CLU15": ("CF_Clu_VehicleSpeed",),
+        "ELECT_GEAR": ("Elect_Gear_Shifter",),
+        "E_EMS11": ("CR_Vcu_AccPedDep_Pos",),
+        "FCA11": ("CF_VSM_Warn", "CF_VSM_DecCmdAct", "FCA_CmdAct"),
+        "LCA11": ("CF_Lca_IndLeft", "CF_Lca_IndRight"),
+        "MDPS12": ("CR_Mdps_StrColTq", "CR_Mdps_OutTq", "CF_Mdps_ToiUnavail", "CF_Mdps_ToiFlt", "CF_Mdps_ToiActive"),
+        "SAS11": ("SAS_Angle", "SAS_Speed"),
+        "SCC11": ("MainMode_ACC", "SCCInfoDisplay", "VSetDis"),
+        "SCC12": ("ACCMode", "TakeOverReq", "CF_VSM_Warn", "CF_VSM_DecCmdAct", "AEB_CmdAct"),
+        "TCS11": ("TCS_PAS", "ABS_ACT"),
+        "TCS13": ("DriverOverride", "PBRAKE_ACT", "ACCEnable"),
+        "TCS15": ("AVH_LAMP",),
+        "WHL_SPD11": ("WHL_SPD_FL", "WHL_SPD_FR", "WHL_SPD_RL", "WHL_SPD_RR"),
+      }
+
     parsers = {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, 0),
+      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, 0, signals=pt_signals),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, 2),
     }
 
