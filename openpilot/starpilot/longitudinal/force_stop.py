@@ -1,6 +1,6 @@
 """Force Stop's model approach, commitment, distance and driver-release policy."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from openpilot.common.realtime import DT_MDL
@@ -206,6 +206,12 @@ class ForceStop:
       self.reset()
       return StopPlan()
     available = frame.perception_available
+    if (tune.distance_control and self.forcing and self.from_light and not self.sign_confirmed and
+        frame.dashboard_sign and frame.vision_distance_m is None and self.dash_distance is not None and
+        self.dash_distance <= max(0.0, speed) * dt and 0 < now - self.sign_evidence_ns <= SIGN_ESTIMATE_HOLD_NS):
+      # A repeated dashboard sign cannot relocate a committed light stop to an exhausted estimate.
+      self.sign_evidence_ns = now
+      frame = replace(frame, sign=False, dashboard_sign=False)
     sign_estimate = self._sign_estimate(frame, now, max(0.0, speed) * dt)
     lead = (frame.lead_present and frame.lead_distance_m < tune.lead_veto_m and frame.lead_speed_mps < speed + 2)
     self._queue_step(frame, now, max(0.0, speed) * dt, lead or frame.tracking_lead)
