@@ -484,7 +484,11 @@ class Car:
 
     can_strs = messaging.drain_sock_raw(self.can_sock, wait_for_one=True)
     can_received_ns = time.monotonic_ns()
-    can_list = can_capnp_to_list(can_strs)
+    if (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_SONATA_HYBRID and self.CP.pcmCruise and
+        not self.CP.openpilotLongitudinalControl):
+      can_list = can_capnp_to_list(can_strs, include_tx_receipts=False)
+    else:
+      can_list = can_capnp_to_list(can_strs)
 
     observe_controller_can(self.CI, can_list)
     CS = self.CI.update(can_list)
