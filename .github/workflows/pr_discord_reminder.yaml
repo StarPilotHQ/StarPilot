@@ -37,7 +37,8 @@ jobs:
           MARKER = "<!-- starpilot-pr-discord-reminder-v1 -->"
           BODY = ("Thank you for your PR! To increase communication and responsiveness, "
                   "please open a ticket describing your PR in the StarPilot discord at "
-                  "[https://firestar.link/discord](https://firestar.link/discord)\n\n" + MARKER)
+                  "[https://firestar.link/discord](https://firestar.link/discord). Follow the "
+                  "[ticket instructions](https://firestar.link/logs).\n\n" + MARKER)
 
           def remind(event, request):
               if event.get("action") != "opened" or "pull_request" not in event:
