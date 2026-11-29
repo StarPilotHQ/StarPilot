@@ -110,6 +110,7 @@ class CarController(CarControllerBase):
 
     self.accel = 0
     self.prev_accel = 0
+    self.corolla_launch = CP.carFingerprint == CAR.TOYOTA_COROLLA_TSS2 and not CP.flags & (ToyotaFlags.HYBRID | ToyotaFlags.GAS_INTERCEPTOR)
     # *** end long control state ***
 
     self.packer = CANPacker(dbc_names[Bus.pt])
@@ -392,6 +393,11 @@ class CarController(CarControllerBase):
         pcm_accel_cmd = actuators.accel if filter_allowed else 0.
         if (bypass_long or self.prius_longitudinal or rav4h_long or advert_long) and not long_active:
           pcm_accel_cmd = 0.
+        standstill_launch = (self.corolla_launch and long_active and CS.out.standstill and not stopping and actuators.accel > 0 and
+                             not (bypass_long or self.prius_longitudinal or rav4h_long or advert_long or pedal_owner))
+        if standstill_launch:
+          self.prev_accel = max(self.prev_accel, 0.)
+          self.long_pid.i = max(self.long_pid.i, 0.)
         if long_active:
           pcm_accel_cmd = rate_limit(pcm_accel_cmd, self.prev_accel, ACCEL_WINDDOWN_LIMIT, ACCEL_WINDUP_LIMIT)
         self.prev_accel = pcm_accel_cmd

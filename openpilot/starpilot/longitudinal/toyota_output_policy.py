@@ -29,6 +29,7 @@ _ACCEL_MIN, _ACCEL_MAX = -5.0, 3.0
 RADAR_MAX_AGE_NS = 100_000_000  # Two periods of the current 20 Hz radarState service.
 CLOCK_PAIR_MAX_SKEW_NS = 5_000_000
 COROLLA_BRAKE_RELEASE_RATE = 4.0  # Match the Toyota PCM acceleration unwind limit.
+COROLLA_STANDSTILL_SPEED = 0.1
 
 
 def clock_pair_ns() -> tuple[int, int] | None:
@@ -235,7 +236,8 @@ class ToyotaOutputPolicy:
     tau = 0.18 if target < self.filtered_target else 0.30
     self.filtered_target += DT_CTRL / (tau + DT_CTRL) * (target - self.filtered_target)
     if self.releasing_brake:
-      self.filtered_target = max(self.filtered_target, min(0.0, previous_output + COROLLA_BRAKE_RELEASE_RATE * DT_CTRL))
+      self.filtered_target = max(self.filtered_target, 0.0 if speed <= COROLLA_STANDSTILL_SPEED else
+                                 min(0.0, previous_output + COROLLA_BRAKE_RELEASE_RATE * DT_CTRL))
     return self.filtered_target
 
   def _sienna(self, target: float, speed: float, should_stop: bool, leads: tuple[Lead, ...]) -> float:

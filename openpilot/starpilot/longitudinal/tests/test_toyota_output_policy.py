@@ -51,6 +51,14 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
     policy.reset()
     self.assert_target(policy.target(1.0, 1.0, False, 0.0), 0.03225806451612903)
 
+  def test_corolla_standstill_release_skips_unwind(self):
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    self.assertGreaterEqual(policy.target(0.1, 0.0, False, -2.0, release_brake=True), 0.0)
+    policy.reset()
+    self.assert_target(policy.target(0.1, 0.5, False, -2.0, release_brake=True), -2.0 + 0.01 / 0.31 * 2.1)
+    policy.reset()
+    self.assertLess(policy.target(0.1, 0.0, False, -2.0), -1.5)
+
   def test_sienna_low_speed_comfort_bypass_departure_cap_and_reset(self):
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_SIENNA_4TH_GEN))
     empty = ()
