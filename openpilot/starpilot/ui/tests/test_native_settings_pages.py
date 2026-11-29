@@ -505,14 +505,14 @@ class NativeSettingsPageTests(unittest.TestCase):
     # Run the real controller methods with only device services isolated.
     source = Path('openpilot/selfdrive/ui/layouts/settings/toggles.py')
     layout = next(node for node in ast.parse(source.read_text()).body if isinstance(node, ast.ClassDef) and node.name == 'TogglesLayout')
-    methods = {'_update_toggles', '_update_state', '_toggle_callback',
+    methods = {'_update_toggles', '_update_state', '_toggle_callback', '_toggle_action',
                'request_toggle', 'request_personality', '_set_longitudinal_personality'}
     layout.bases = []
     layout.body = [node for node in layout.body if isinstance(node, ast.FunctionDef) and node.name in methods]
     ui = NS(CP=None, engaged=False, parked=True, update_params=Mock(), sm=NS(updated={'selfdriveState': False}))
     app = NS(push_widget=Mock())
     namespace = ModuleType('toggles_controller_test')
-    namespace.__dict__.update(tr=lambda text: text, ui_state=ui)
+    namespace.__dict__.update(tr=lambda text: text, ui_state=ui, ToggleAction=ToggleAction)
     exec(compile(ast.Module(body=[layout], type_ignores=[]), str(source), 'exec'), namespace.__dict__)
     owner = namespace.TogglesLayout()
     class SavedParams(Params):

@@ -69,7 +69,6 @@ static bool toyota_stock_longitudinal = false;
 static bool toyota_lta = false;
 static bool toyota_radar_diagnostics_allowed = false;
 static bool toyota_enhanced_bsm = false;
-static bool toyota_factory_bsm_seen = false;
 static uint32_t toyota_bsm_tx_ts[2] = {0U, 0U};
 static bool toyota_bsm_session[2] = {false, false};
 static int toyota_dbc_eps_torque_factor = 100;   // conversion factor for STEER_TORQUE_EPS in %: see dbc file
@@ -224,9 +223,6 @@ static void toyota_hold_observe(const CANPacket_t *msg) {
 }
 
 static void toyota_optional_rx_hook(const CANPacket_t *msg) {
-  if (toyota_enhanced_bsm && msg_matches(msg, 0x3F6U, 0U) && (GET_LEN(msg) == 8U)) {
-    toyota_factory_bsm_seen = true;
-  }
   // Only bus0 pedal RX belongs to the required catalog. A CRC-valid camera
   // copy must neither invalidate its parent nor refresh the primary lease.
   const bool camera_copy = toyota_pedal && msg_matches(msg, 0x201U, 2U) && (GET_LEN(msg) == 6U) &&
@@ -627,7 +623,7 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
       const bool paced = safety_get_ts_elapsed(now, toyota_bsm_tx_ts[side]) >= 40000U;
       const bool enable = start && !session && (vehicle_speed.values[0] > (7 * VEHICLE_SPEED_FACTOR));
       const bool poll_allowed = poll && session && paced && (vehicle_speed.values[0] > (6 * VEHICLE_SPEED_FACTOR));
-      tx &= (stop_polling && session) || (!toyota_factory_bsm_seen && ready && (enable || poll_allowed));
+      tx &= (stop_polling && session) || (ready && (enable || poll_allowed));
       if (tx) {
         toyota_bsm_session[side] = !stop_polling;
         toyota_bsm_tx_ts[side] = now;
@@ -646,7 +642,6 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
 }
 
 static safety_config toyota_init(uint16_t param) {
-  toyota_factory_bsm_seen = false;
   toyota_enhanced_bsm = (param == 73U) && ((alternative_experience & ALT_EXP_TOYOTA_ENHANCED_BSM) != 0);
   for (unsigned int i = 0U; i < 2U; i++) {
     toyota_bsm_tx_ts[i] = 0U;

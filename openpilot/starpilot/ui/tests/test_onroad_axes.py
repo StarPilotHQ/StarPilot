@@ -383,6 +383,41 @@ class TestOnroadAxes(unittest.TestCase):
     companion.sourcePlanMonoTime -= 1
     self.assertEqual(self.state(True, True).e2e_slowdown, 'Slowing')
 
+  def test_end_to_end_sidebar_previews_slowdown_without_longitudinal_engagement(self):
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
+    sm = self.ui.sm
+    sm['selfdriveState'].experimentalMode = True
+    sm['selfdriveState'].enabled = False
+    sidebar = MiciSidebarWidgets(Mock())
+    center = rl.Rectangle(476, 80, 60, 80)
+    for stop, target, source, plan_stamp, expected in (
+      (True, -0.12, 'cruise', NOW, '_stop_icon'),
+      (False, -0.25, 'e2e', NOW, '_slowdown_icon'),
+      (False, -0.12, 'lead0', NOW, '_lead_icon'),
+      (False, -0.12, 'lead0', NOW - 1, '_chill_icon'),
+      (False, -0.12, 'cruise', NOW, '_chill_icon'),
+    ):
+      with self.subTest(stop=stop, target=target, source=source, plan_stamp=plan_stamp):
+        sm.put('modelV2', NS(action=NS(shouldStop=stop, desiredAcceleration=target)))
+        sm.put('longitudinalPlan', NS(aTarget=-0.8, hasLead=source == 'lead0', shouldStop=False,
+                                      longitudinalPlanSource=source, modelMonoTime=plan_stamp))
+        for lateral in (True, False):
+          state = self.state(lateral, False)
+          self.assertFalse(state.longitudinal_active)
+          self.assertIsNone(state.e2e_slowdown)
+          self.assertEqual(rgba(axis_status_color(state)), (10, 186, 181, 255) if lateral else (18, 40, 57, 255))
+          with patch.multiple(sidebar, **{name: Mock() for name in ('_stop_icon', '_slowdown_icon', '_lead_icon',
+                                                                    '_curve_icon', '_chill_icon', '_speed_icon')}):
+            sidebar._conditional(center, state)
+            getattr(sidebar, expected).assert_called_once()
+            sidebar._speed_icon.assert_not_called()
+    sm.put('modelV2', NS(action=NS(shouldStop=True, desiredAcceleration=-0.5)))
+    sm.valid['modelV2'] = False
+    self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
+    sm.valid['modelV2'] = True
+    sm['selfdriveState'].experimentalMode = False
+    self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
+
   def test_end_to_end_sidebar_uses_a_moon_until_the_planner_reports_a_specific_reason(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     self.ui.sm['selfdriveState'].experimentalMode = True

@@ -462,12 +462,24 @@ class TestAthenadMethods(OpenpilotTestCase):
     fn = self._create_file('qlog.zst')
     item = athenad.UploadItem(path=fn, url=f"{host}/qlog.zst", headers={}, created_at=int(time.time()*1000), id='', allow_cellular=True)  # noqa: TID251
 
-    athenad.upload_queue.put_nowait(item)
-    self._wait_for_upload()
+    started, release = threading.Event(), threading.Event()
+    upload = athenad._do_upload
 
-    items = dispatcher["listUploadQueue"]()
-    assert len(items) == 1
-    assert items[0]['current']
+    def hold_upload(*args, **kwargs):
+      started.set()
+      if not release.wait(5):
+        raise TimeoutError("Upload queue assertion did not release the transfer")
+      return upload(*args, **kwargs)
+
+    with mock.patch.object(athenad, "_do_upload", side_effect=hold_upload):
+      athenad.upload_queue.put_nowait(item)
+      try:
+        assert started.wait(5)
+        items = dispatcher["listUploadQueue"]()
+        assert len(items) == 1
+        assert items[0]['current'] and items[0]['path'] == fn
+      finally:
+        release.set()
 
   def test_list_upload_queue_priority(self):
     priorities = (25, 50, 99, 75, 0)

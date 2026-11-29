@@ -538,7 +538,7 @@ class CarController(CarControllerBase):
       can_sends.append(make_tester_present_msg(0x750, 0, 0xF))
 
     if self.bsm_poller is not None:
-      can_sends.extend(self.bsm_poller.update(CS.out, self.frame, factory_bsm=CS.factory_bsm))
+      can_sends.extend(self.bsm_poller.update(CS.out, self.frame))
 
     door_command = self.door_locks.update(CS.out)
     if door_command is not None:

@@ -34,7 +34,7 @@ def test_prius_gap_button_requires_the_source_only_during_a_press(stock_aol):
   gap_message = parsers[Bus.pt].message_states[0x343]
   assert not gap_message.ignore_alive
   assert edges(12_000_000_000) == []
-  assert not gap_message.valid(12_000_000_000, False)
+  assert not gap_message.valid(12_000_000_000)
   assert edges(12_030_000_000, 0) == [False]
   assert gap_message.ignore_alive
-  assert gap_message.valid(23_000_000_000, False)
+  assert gap_message.valid(23_000_000_000)

@@ -16,7 +16,7 @@ REPLY_MAX_AGE_NS = 500_000_000
 
 def supported(cp):
   required = ToyotaFlags.TSS2 | ToyotaFlags.NO_DSU | ToyotaFlags.RAISED_ACCEL_LIMIT | ToyotaFlags.HYBRID
-  allowed = required | ToyotaFlags.AUTO_BRAKE_HOLD
+  allowed = required | ToyotaFlags.AUTO_BRAKE_HOLD | ToyotaFlags.HAS_BSM
   return (cp.carFingerprint == CAR.TOYOTA_PRIUS_TSS2 and cp.brand == 'toyota' and
           cp.pcmCruise and cp.openpilotLongitudinalControl and not (cp.passive or cp.dashcamOnly or cp.notCar or cp.secOcRequired) and
           cp.steerControlType == structs.CarParams.SteerControlType.torque and cp.flags & required == required and
@@ -55,8 +55,7 @@ class BsmCANParser(CANParser):
       for address, data, bus in frames:
         if bus == self.bus and address == 0x3F6 and len(data) == 8:
           self.factory_bsm = True
-          self.blindspots.clear()
-        if (not self.factory_bsm and bus == self.bus and address == 0x758 and len(data) == 8 and
+        if (bus == self.bus and address == 0x758 and len(data) == 8 and
             data[0] in SIDES and data[1:4] == b'\x06\x61\x69'):
           self.blindspots[data[0]] = (timestamp, max(data[5:7]) > 35)
     return super().update(strings, sendcan)
@@ -71,8 +70,8 @@ class BsmPoller:
     self.active = False
     self.started = 0
 
-  def update(self, state, frame, *, factory_bsm=False):
-    ready = (not factory_bsm and frame > 200 and state.canValid and not state.canTimeout and
+  def update(self, state, frame):
+    ready = (frame > 200 and state.canValid and not state.canTimeout and
              state.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.sport) and
              state.vEgo > (6.0 if self.active else 7.0))
     if ready != self.active:

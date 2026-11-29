@@ -185,6 +185,7 @@ class OnroadState:
   experimental_available: bool = False
   experimental_enabled: bool = False
   e2e_slowdown: str | None = None
+  e2e_preview_slowdown: str | None = None
   torque_utilization: float = 0.0
   personality: int = 1
   lead_detected: bool = False

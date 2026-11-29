@@ -90,7 +90,7 @@ class MessageState:
     self.counter = cur_count
     return self.counter_fail < MAX_BAD_COUNTER
 
-  def valid(self, current_nanos: int, bus_timeout: bool) -> bool:
+  def valid(self, current_nanos: int) -> bool:
     if self.ignore_alive:
       return True
     if not self.timestamps:
@@ -201,13 +201,12 @@ class CANParser:
   def can_valid(self) -> bool:
     valid = True
     counters_valid = True
-    bus_timeout = self.bus_timeout
     invalid_messages = set()
     for state in self.message_states.values():
       if state.counter_fail >= MAX_BAD_COUNTER:
         counters_valid = False
         state.rate_limited_log(self._last_update_nanos, f"counter invalid, {state.counter_fail=} {MAX_BAD_COUNTER=}")
-      if not state.valid(self._last_update_nanos, bus_timeout):
+      if not state.valid(self._last_update_nanos):
         valid = False
         invalid_messages.add(state.address)
 

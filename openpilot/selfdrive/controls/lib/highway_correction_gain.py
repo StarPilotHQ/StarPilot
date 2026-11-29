@@ -75,7 +75,16 @@ class HighwayCorrectionGain:
   def __init__(self):
     self.alpha = DT_CTRL / (BASELINE_TAU + DT_CTRL)
     self.alpha_curve = DT_CTRL / (CURVE_LEVEL_TAU + DT_CTRL)
+    self._prediction_model = None
+    self._prediction = None
     self.reset()
+
+  def predict(self, model) -> tuple[float, ...] | None:
+    # SubMaster retains the same immutable reader until another packet arrives.
+    if model is not self._prediction_model:
+      self._prediction = predicted_lateral_accels(model.position.t, model.velocity.x, model.orientationRate.z)
+      self._prediction_model = model
+    return self._prediction
 
   def reset(self, curvature: float = 0.0) -> None:
     self.baseline = curvature

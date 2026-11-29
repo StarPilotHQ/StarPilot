@@ -15,6 +15,19 @@ def settings(monkeypatch, topology):
   monkeypatch.ford_topology = topology
   monkeypatch.ford_nonzero = True
   monkeypatch.ford_native_10hz = True
+  calls = []
+  observe = card_native.ford_native_observation
+
+  def traced_native(native, **kwargs):
+    result = observe(native, **kwargs)
+    calls.append({'now': kwargs['now_ns'], 'latched': kwargs['latched'], 'pending': kwargs['pending_since_ns'],
+                  'restricted': kwargs['restricted'], 'result': result,
+                  'native': None if native is None else [native.requestedLateral, native.lateralAllowed,
+                                                       native.requestedLongitudinal, native.longitudinalAllowed]})
+    return result
+
+  monkeypatch.setattr(card_native, 'ford_native_observation', traced_native)
+  return calls
 
 
 @pytest.mark.parametrize('identity,alpha,hands_free,topology', [
@@ -28,10 +41,10 @@ def settings(monkeypatch, topology):
   ('startup', 'paired'), ('startup', 'axis-delayed'), ('startup', 'state-delayed'),
   ('brake', 'health-first'), ('brake', 'wire-first'), ('startup', 'native-timeout'),
 ])
-def test_initial_request_and_longitudinal_withdrawal(ford_joined, monkeypatch, scenario, delivery):
+def test_initial_request_and_longitudinal_withdrawal(settings, ford_joined, monkeypatch, scenario, delivery):
   invalid = [False]
   injected = [False]
-  calls = []
+  calls = settings
   delayed = {}
   negative_checked = [False]
   if delivery == 'native-timeout':
@@ -65,17 +78,6 @@ def test_initial_request_and_longitudinal_withdrawal(ford_joined, monkeypatch, s
       return update(timestamp, adjusted)
 
     local.setattr(sd.sm, 'update_msgs', calibration)
-    observe = card_native.ford_native_observation
-
-    def traced_native(native, **kwargs):
-      result = observe(native, **kwargs)
-      calls.append({'now': kwargs['now_ns'], 'latched': kwargs['latched'], 'pending': kwargs['pending_since_ns'],
-                    'restricted': kwargs['restricted'], 'result': result,
-                    'native': None if native is None else [native.requestedLateral, native.lateralAllowed,
-                                                         native.requestedLongitudinal, native.longitudinalAllowed]})
-      return result
-
-    local.setattr(card_native, 'ford_native_observation', traced_native)
     pending = getattr(card_module, 'ford_awaiting_initial_request', None)
     if pending is not None:
       def checked_pending(cp, cs, sm, native, feedback, intent, **kwargs):

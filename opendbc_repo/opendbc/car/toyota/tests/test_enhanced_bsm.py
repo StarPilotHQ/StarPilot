@@ -21,11 +21,12 @@ def params(car=CAR.TOYOTA_PRIUS_TSS2, *, factory=False, requested=True):
 
 @pytest.mark.parametrize('car,factory,requested,configured', (
   (CAR.TOYOTA_PRIUS_TSS2, False, True, True),
-  (CAR.TOYOTA_PRIUS_TSS2, True, True, False),
+  (CAR.TOYOTA_PRIUS_TSS2, True, True, True),
+  (CAR.TOYOTA_PRIUS_TSS2, True, False, False),
   (CAR.TOYOTA_PRIUS_TSS2, False, False, False),
   (CAR.TOYOTA_COROLLA_TSS2, False, True, False),
 ))
-def test_fallback_admission(car, factory, requested, configured):
+def test_polling_admission(car, factory, requested, configured):
   cp = params(car, factory=factory, requested=requested)
   ci = CarInterface(cp)
   assert isinstance(ci.can_parsers[Bus.pt], enhanced_bsm.BsmCANParser) == configured
@@ -53,15 +54,20 @@ def test_fresh_bsm_replies_are_independent_and_use_recorded_idle_format():
   assert not parser.occupied(0x42)
 
 
-def test_late_factory_broadcast_takes_priority():
-  cp = params()
+@pytest.mark.parametrize('factory_at_startup', (False, True))
+def test_factory_and_diagnostic_detections_are_combined(factory_at_startup):
+  cp = params(factory=factory_at_startup)
   ci = CarInterface(cp)
   packer = CANPacker(DBC[CAR.TOYOTA_PRIUS_TSS2][Bus.pt])
-  factory = packer.make_can_msg('BSM', 0, {'L_APPROACHING': 1})
-  right = (0x758, bytes.fromhex('4206616900390089'), 0)
-  state = ci.update([(1_000_000_000, [factory, right])])
+  wheel = packer.make_can_msg('WHEEL_SPEEDS', 0, {f'WHEEL_SPEED_{side}': 36 for side in ('FL', 'FR', 'RL', 'RR')})
+  left_factory = packer.make_can_msg('BSM', 0, {'L_APPROACHING': 1})
+  left_idle = (0x758, bytes.fromhex('4106616900000089'), 0)
+  right_active = (0x758, bytes.fromhex('4206616900390089'), 0)
+  ci.update([(990_000_000, [])])  # The wheel message is registered on first access.
+  state = ci.update([(1_000_000_000, [wheel, left_factory, left_idle, right_active])])
+  assert state.leftBlindspot and state.rightBlindspot
+  state = ci.update([(1_500_000_001, [wheel, left_factory])])
   assert state.leftBlindspot and not state.rightBlindspot
-  assert ci.CS.factory_bsm
 
 
 def test_poll_cadence_and_cleanup():
@@ -132,8 +138,12 @@ def test_native_diagnostics_are_scoped_and_require_a_paced_moving_session(tmp_pa
   assert tx(end)
   assert not tx(end)
   wheel(8.)
+  rx('BSM', {'L_ADJACENT': 1})
   assert tx(enable)
-  rx('BSM', {})
+  safety.set_timer(1_141_000)
+  rx('BSM', {'L_ADJACENT': 1})
+  assert tx(poll)
+  wheel(0.)
   assert not tx(poll)
   assert tx(end)
   assert not tx(enable)
