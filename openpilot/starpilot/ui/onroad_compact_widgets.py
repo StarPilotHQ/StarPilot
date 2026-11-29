@@ -341,7 +341,7 @@ class MiciSidebarWidgets:
       elif icon == 'curve':
         self._curve_icon(center)
       elif icon == 'slowdown':
-        self._active_slowdown_icon(center)
+        self._slowdown_icon(center)
       elif icon == 'turn':
         self._turn_icon(center, state)
       elif icon == 'speed':
@@ -392,12 +392,6 @@ class MiciSidebarWidgets:
     draw_lead_icon(rect)
 
   def _slowdown_icon(self, rect: rl.Rectangle) -> None:
-    cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
-    blue = rl.Color(112, 192, 216, 255)
-    _line(cx - 12, cy - 5, cx, cy + 7, blue, 4)
-    _line(cx, cy + 7, cx + 12, cy - 5, blue, 4)
-
-  def _active_slowdown_icon(self, rect: rl.Rectangle) -> None:
     cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
     amber = rl.Color(255, 155, 63, 255)
     _line(cx, cy - 13, cx, cy + 13, amber, 4)

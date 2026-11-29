@@ -409,8 +409,11 @@ class TestOnroadAxes(unittest.TestCase):
           with patch.multiple(sidebar, **{name: Mock() for name in ('_stop_icon', '_slowdown_icon', '_lead_icon',
                                                                     '_curve_icon', '_chill_icon', '_speed_icon')}):
             sidebar._conditional(center, state)
-            getattr(sidebar, expected).assert_called_once()
+            getattr(sidebar, expected).assert_called_once_with(center)
             sidebar._speed_icon.assert_not_called()
+            if expected == '_slowdown_icon':
+              sidebar._conditional(center, replace(state, alert=OnroadAlert(size=AlertSize.FULL)))
+              sidebar._slowdown_icon.assert_called_once_with(center)
     sm.put('modelV2', NS(action=NS(shouldStop=True, desiredAcceleration=-0.5)))
     sm.valid['modelV2'] = False
     self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
@@ -428,14 +431,14 @@ class TestOnroadAxes(unittest.TestCase):
     for source, accel, stop, expected in (
       ('cruise', 0.0, False, '_chill_icon'),
       ('cruise', -1.0, False, '_chill_icon'),
-      ('e2e', -0.24, False, '_active_slowdown_icon'),
+      ('e2e', -0.24, False, '_slowdown_icon'),
       ('e2e', -0.9, True, '_stop_icon'),
       ('lead0', -0.5, False, '_lead_icon'),
     ):
       with self.subTest(source=source, accel=accel, stop=stop):
         self.ui.sm.put('longitudinalPlan', NS(aTarget=accel, hasLead=source == 'lead0', shouldStop=stop,
                                               longitudinalPlanSource=source))
-        icons = {name: Mock() for name in ('_chill_icon', '_active_slowdown_icon', '_slowdown_icon', '_stop_icon',
+        icons = {name: Mock() for name in ('_chill_icon', '_slowdown_icon', '_stop_icon',
                                            '_lead_icon', '_curve_icon', '_speed_icon', '_active_icon')}
         with patch.multiple(sidebar, **icons):
           state = self.state(True, True)
@@ -444,7 +447,7 @@ class TestOnroadAxes(unittest.TestCase):
           for name, icon in icons.items():
             if name != expected:
               icon.assert_not_called()
-          if expected == '_active_slowdown_icon':
+          if expected == '_slowdown_icon':
             self.assertEqual(state.e2e_slowdown, 'Slowing')
             self.assertEqual(rgba(axis_status_color(state)), (218, 111, 37, 255))
             sidebar._conditional(center, replace(state, alert=OnroadAlert(size=AlertSize.FULL)))
