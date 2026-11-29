@@ -73,7 +73,7 @@ DESCRIPTIONS = {
                          'SET uses your current speed when you are above that floor.'),
   'StandardPersonalityBoost': 'Scales the Standard End to End acceleration boost. 100% is stock and 0% is off.',
   'AggressivePersonalityBoost': 'Scales the Aggressive End to End acceleration boost. 100% is stock and 0% is off.',
-  'RelaxedPersonalityBoost': 'Scales Relaxed assistance when Converge to Set Speed is on. 0% turns it off.',
+  'RelaxedPersonalityBoost': 'Scales Relaxed assistance when Add Extra Boost is on. 0% turns it off.',
   'TrafficPersonalityBoost': 'Scales clear-road End to End assistance in Traffic Mode. 200% is the default and 0% is off.',
   'ConvergeToSetSpeed': ('Helps End to End ease back toward set speed when there is room. Adjust the amount with each personality’s Boost Strength. ' +
                          'Lead spacing, stops, speed limits, curves and driver overrides still take priority.'),
