@@ -220,6 +220,12 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         turn_weight = np.interp(abs(setpoint), (.75, 1.25), (1., 0.))
         error_weight = np.interp(abs(setpoint - measurement), (.16, .60), (0., 1.))
         value *= 1.0 - .35 * speed_weight * turn_weight * error_weight
+      if (16.0 < speed < 31.0 and abs(setpoint) < 1.35 and abs(setpoint - measurement) > .16 and
+          not (self.steering_pressed or self.previous_pressed)):
+        speed_weight = np.interp(speed, (16., 20., 27., 31.), (0., 1., 1., 0.))
+        turn_weight = np.interp(abs(setpoint), (.85, 1.35), (1., 0.))
+        error_weight = np.interp(abs(setpoint - measurement), (.16, .52), (0., 1.))
+        value *= 1.0 - .28 * speed_weight * turn_weight * error_weight
       return value
     if self.profile == 'kona_non_scc':
       value *= shaping.get_kona_non_scc_center_taper_scale(setpoint, speed)

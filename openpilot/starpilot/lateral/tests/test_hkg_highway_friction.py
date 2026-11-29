@@ -224,6 +224,26 @@ def test_tucson_damps_large_shallow_turn_corrections_at_city_speeds():
       assert near == nominal
       assert math.isclose(moderate, nominal * .825)
       assert math.isclose(far, nominal * .65)
-      for unmodified_request, unmodified_speed in ((request, 5.), (request, 21.), (side * 1.25, speed)):
+      for unmodified_request, unmodified_speed in ((request, 5.), (side * 1.25, speed)):
         assert policy.output_context(side, unmodified_request, 0., unmodified_request - side, unmodified_speed) == \
           policy.output_context(side, unmodified_request, 0., unmodified_request, unmodified_speed)
+
+
+
+def test_tucson_damps_large_road_speed_corrections_in_both_cruise_modes():
+  for alpha_long in (False, True):
+    _, controller = controller_for(CAR.HYUNDAI_TUCSON_4TH_GEN, ControllerMode.STARPILOT,
+                                   openpilotLongitudinalControl=alpha_long, pcmCruise=not alpha_long)
+    policy = controller.starpilot_extension.policy
+    for side in (-1., 1.):
+      def scale(speed, request, error, policy=policy, side=side):
+        return policy.output_context(side, side * request, 0., side * (request - error), speed) / side
+
+      assert math.isclose(scale(22., .7, .52) / scale(22., .7, .0), .72)
+      assert math.isclose(scale(21., .7, .34) / scale(21., .7, .0), .86)
+      for speed, request, error in ((22., .7, .1), (31., .7, .52), (22., 1.35, .52)):
+        assert scale(speed, request, error) == scale(speed, request, .0)
+      for pressed in ('steering_pressed', 'previous_pressed'):
+        setattr(policy, pressed, True)
+        assert scale(22., .7, .52) == scale(22., .7, .0)
+        setattr(policy, pressed, False)
