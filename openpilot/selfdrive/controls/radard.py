@@ -203,8 +203,18 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
   return lead_dict
 
 
+def _has(message, field: str) -> bool:
+  has = getattr(message, '_has', None)
+  return has is None or bool(has(field))
+
+
 def model_path(model) -> tuple[np.ndarray, np.ndarray] | None:
-  x, y = np.asarray(model.position.x, dtype=float), np.asarray(model.position.y, dtype=float)
+  if not _has(model, 'position'):
+    return None
+  position = model.position
+  if not _has(position, 'x') or not _has(position, 'y'):
+    return None
+  x, y = np.asarray(position.x, dtype=float), np.asarray(position.y, dtype=float)
   if len(x) < 2 or len(x) != len(y) or not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)) or np.any(np.diff(x) < 0):
     return None
   return x, y
