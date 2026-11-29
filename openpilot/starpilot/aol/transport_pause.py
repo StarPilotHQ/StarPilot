@@ -1181,7 +1181,8 @@ class TransportPauseFeedback:
     self.retention_pending = False
     try:
       axis = sm['aolAxisState']
-      if not latched or cp_identity(cp) != self.cp or self.session and str(axis.sessionId) != self.session:
+      same_cp = cp_identity(cp) == self.cp
+      if not latched or not same_cp or self.session and str(axis.sessionId) != self.session:
         self.fit_eps_intent = self.fit_eps_grant = None
         self.ordinary_warning_retained = False
         self.ordinary_brake_proof = None
@@ -1207,7 +1208,7 @@ class TransportPauseFeedback:
         axis.qualified and axis.sessionId and axis.sequence > 0 and stamp == axis.observedMonoTime and
         0 < stamp <= now_ns <= axis.validUntilMonoTime and now_ns - stamp <= AXIS_MAX_AGE_NS and
         axis.validUntilMonoTime - stamp <= AXIS_MAX_AGE_NS and axis.faultSessionId == axis.sessionId and
-        cp_identity(cp) == self.cp)
+        same_cp)
       continuity = bool(not self.session or axis.sessionId == self.session and
         (axis.sequence > self.sequence or axis.sequence == self.sequence and signature == self.signature))
       pending_paddle = self.subaru_paddle_denial

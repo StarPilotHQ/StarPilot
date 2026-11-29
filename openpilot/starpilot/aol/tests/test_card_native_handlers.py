@@ -1,7 +1,9 @@
+from types import SimpleNamespace
 from itertools import product
 
 import pytest
 
+from opendbc.car import structs
 from opendbc.car.ford import aol as ford
 from opendbc.car.honda import stock_aol as honda
 from opendbc.car.hyundai import canfd_angle_aol as hyundai
@@ -12,7 +14,7 @@ from opendbc.car.volkswagen import stock_aol as volkswagen_observer
 from openpilot.starpilot.car.nissan import aol as nissan
 from openpilot.starpilot.car.volkswagen import aol as volkswagen_restriction
 from openpilot.starpilot.car.volvo import aol as volvo
-from openpilot.starpilot.aol.card_native import native_handlers
+from openpilot.starpilot.aol.card_native import aol_configuration, native_handlers
 
 
 class _Card:
@@ -41,3 +43,18 @@ def test_native_handlers_keep_card_priority_and_lazy_honda_binding(admitted):
   selected = native_handlers(card, **dict(zip(names, admitted, strict=True)))
   assert selected == (observations[expected], restrictions[expected])
   assert card.honda_lookups == int(expected == 6)
+
+
+
+def test_aol_configuration_binds_only_finalized_car_params():
+  card = SimpleNamespace(CP=structs.CarParams(brand='ford', carFingerprint='FORD_MAVERICK_MK1', flags=2,
+    transmissionType='automatic', steerControlType='angle', pcmCruise=True,
+    safetyConfigs=[{'safetyModel': 'ford', 'safetyParam': 16384}], alternativeExperience=32))
+  first = aol_configuration(card)
+  assert first[2] == (ford.native_observation, ford.temporary_restriction)
+  assert aol_configuration(card) is first
+  card.CP = structs.CarParams(brand='mock', passive=True)
+  second = aol_configuration(card)
+  assert second is not first
+  assert second[2] is None
+  assert not second[0].intent_supported

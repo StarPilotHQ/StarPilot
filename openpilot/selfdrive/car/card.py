@@ -39,16 +39,10 @@ from openpilot.starpilot.aol.intent import AolProcessFaultContext, claim_remappe
 from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback, cp_identity
 from opendbc.car.honda.stock_aol import qualified as qualified_honda_stock_aol, native_observation as honda_native_observation
 from opendbc.car.volkswagen.stock_aol import safety_config as volkswagen_aol_safety_config
-from openpilot.starpilot.car.volkswagen.aol import qualified as qualified_volkswagen_aol
 from openpilot.starpilot.car.rivian.aol import retained_brake_lateral_intent as rivian_brake_intent_retained
-from opendbc.car.rivian.stock_aol import qualified as qualified_rivian_aol
-from opendbc.car.mazda.stock_aol import qualified as qualified_mazda_aol
 from opendbc.car.tesla.preap.aol import qualified as qualified_tesla_preap
-from opendbc.car.hyundai.canfd_angle_aol import qualified as qualified_angle_aol
 from opendbc.car.hyundai.canfd_owner import config_index as hyundai_canfd_config_index
 from opendbc.car.hyundai.captured_adrv_startup import CapturedADRVStartup
-from openpilot.starpilot.car.nissan.aol import qualified as qualified_nissan_aol
-from openpilot.starpilot.car.volvo.aol import qualified as qualified_volvo_aol
 from openpilot.starpilot.car.hyundai.aol import aol_safety_config as hyundai_aol_safety_config, pending_stock_angle_arm
 from openpilot.starpilot.car.hyundai.aol import retained_shared_long_cancel_intent as hkg_cancel_intent_retained
 from openpilot.starpilot.car.ford.aol import (brake_pause_active as ford_brake_pause_active,
@@ -56,7 +50,7 @@ from openpilot.starpilot.car.ford.aol import (brake_pause_active as ford_brake_p
                                                qualification_cycle as ford_qualification_cycle,
                                                qualified as qualified_ford_aol)
 from openpilot.starpilot.car.subaru import aol as subaru_aol
-from openpilot.starpilot.aol.card_native import native_handlers
+from openpilot.starpilot.aol.card_native import aol_configuration
 from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, current_axis, current_native
 from openpilot.starpilot.aol.vehicle import create_intent as create_aol_intent, native_latch_rejected, policy_for as aol_policy_for
 from openpilot.starpilot.aol.wire import IntentState, encode_intent
@@ -388,6 +382,8 @@ class Car:
         self._prepare_feedback_capture()
     except Exception:
       pass  # Optional learning setup cannot stop native startup.
+    if self.aol_card_intent is not None:
+      aol_configuration(self)
     self.aol_transport_feedback = TransportPauseFeedback(self.CP) if self.aol_replay else None
     if isinstance(self.CI, GMInterface) and self.CI.CC is not None and self.CI.CC.volt_sng_plan_input is not None:
       self.CI.CC.volt_sng_plan_input.boottime = self.volt_startup_keepalive()
@@ -644,11 +640,9 @@ class Car:
           not any(e.immediateDisable or e.softDisable or e.userDisable for e in self.sm['onroadEvents']))
         fault_active = transport_reset or self.aol_disarming_fault(CS, event_ns, now_ns,
           transport_observed_healthy=reuse_transport or angle_arm_pending or ford_initial_wait or volkswagen_initial_wait)
-      angle_aol, ford_aol, honda_aol, mazda_aol, preap_aol, volkswagen_aol = self.aol_permission_owners()
-      nissan_aol = qualified_nissan_aol(self.CP, marked_only=True)
-      rivian_aol = qualified_rivian_aol(self.CP, marked_only=True)
-      volvo_aol = qualified_volvo_aol(self.CP, marked_only=True)
-      permission_owner = angle_aol or ford_aol or honda_aol or mazda_aol or preap_aol or nissan_aol or volkswagen_aol or rivian_aol or volvo_aol
+      _, owners, handlers = aol_configuration(self)
+      angle_aol, ford_aol, honda_aol, mazda_aol, preap_aol, volkswagen_aol, rivian_aol = owners
+      permission_owner = handlers is not None
       angle_panda_ready = not permission_owner or self.startup_panda_configured()
       native = (
         current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=self.aol_axis_session() if permission_owner else None)
@@ -658,11 +652,8 @@ class Car:
       honda_eps_pending = bool(honda_aol and not transport_reset and native is not None and
         getattr(self.aol_transport_feedback, 'honda_eps_retained_native_ns', 0) == int(native.observedMonoTime))
       native_reset = False
-      if permission_owner:
-        observe, restrict = native_handlers(
-          self, volvo_aol=volvo_aol, rivian_aol=rivian_aol, volkswagen_aol=volkswagen_aol, nissan_aol=nissan_aol,
-          preap_aol=preap_aol, mazda_aol=mazda_aol, honda_aol=honda_aol, ford_aol=ford_aol,
-        )
+      if handlers is not None:
+        observe, restrict = handlers
         preap_observation = {}
         if preap_aol:
           cancel_stamp = int(self.CI.CS.preap.cancel_echo_stamp_ns)
@@ -938,29 +929,31 @@ class Car:
       getattr(self, '_aol_can_observation', None), now_ns)
 
   def aol_disarming_fault(self, CS, event_ns: int, now_ns: int, *, transport_observed_healthy=False) -> bool:
-    if not aol_policy_for(self.CP).intent_supported:
+    if not aol_configuration(self)[0].intent_supported:
       return True
     from openpilot.starpilot.aol.vehicle import intent_disarming_fault
     feedback = getattr(self, 'aol_transport_feedback', None)
     if feedback is None:
       feedback = self.aol_transport_feedback = TransportPauseFeedback(self.CP)
-    hkg_cancel_retained = hkg_cancel_intent_retained(self.CP, CS, self.sm, feedback,
-      self.aol_card_intent, cancel_source_ns=self.aol_cancel_source(CS, now_ns), now_ns=now_ns,
-      producer=getattr(self, 'slc_producer_session', ''))
-    if not transport_observed_healthy and not hkg_cancel_retained and feedback.observe(self.sm, self.CP, CS, now_ns,
-        latched=getattr(getattr(self, 'aol_card_intent', None), 'allowed_latch', True),
-        cancel_source_ns=self.aol_cancel_source(CS, now_ns), brake_source_ns=self.aol_honda_brake_source(CS, now_ns),
-        gm_withdrawal_source_ns=self.aol_gm_withdrawal_source(CS, now_ns),
-        intent_producer_session=getattr(self, 'slc_producer_session', ''),
-        main_arm_ns=(getattr(self.aol_card_intent, 'main_arm_ns', 0) or
-          getattr(self.aol_card_intent, 'physical_arm_ns', 0)),
-        startup_calibration_pending=getattr(self.aol_card_intent, 'startup_calibration_pending', False),
-        intent_paused=(getattr(self.aol_card_intent, 'pause_lateral', False) or
-          ford_brake_pause_active(self.CP, CS, self.aol_settings) or
-          self.CP.brand == 'volkswagen' and CS.canValid and not CS.canTimeout and
-          not CS.steerFaultPermanent and (CS.gearShifter == car.CarState.GearShifter.reverse or
-          getattr(self.aol_card_intent, 'reverse_pause', False)))):
-      return True
+    if not transport_observed_healthy:
+      cancel_source_ns = self.aol_cancel_source(CS, now_ns)
+      hkg_cancel_retained = hkg_cancel_intent_retained(self.CP, CS, self.sm, feedback,
+        self.aol_card_intent, cancel_source_ns=cancel_source_ns, now_ns=now_ns,
+        producer=getattr(self, 'slc_producer_session', ''))
+      if not hkg_cancel_retained and feedback.observe(self.sm, self.CP, CS, now_ns,
+          latched=getattr(getattr(self, 'aol_card_intent', None), 'allowed_latch', True),
+          cancel_source_ns=cancel_source_ns, brake_source_ns=self.aol_honda_brake_source(CS, now_ns),
+          gm_withdrawal_source_ns=self.aol_gm_withdrawal_source(CS, now_ns),
+          intent_producer_session=getattr(self, 'slc_producer_session', ''),
+          main_arm_ns=(getattr(self.aol_card_intent, 'main_arm_ns', 0) or
+            getattr(self.aol_card_intent, 'physical_arm_ns', 0)),
+          startup_calibration_pending=getattr(self.aol_card_intent, 'startup_calibration_pending', False),
+          intent_paused=(getattr(self.aol_card_intent, 'pause_lateral', False) or
+            ford_brake_pause_active(self.CP, CS, self.aol_settings) or
+            self.CP.brand == 'volkswagen' and CS.canValid and not CS.canTimeout and
+            not CS.steerFaultPermanent and (CS.gearShifter == car.CarState.GearShifter.reverse or
+            getattr(self.aol_card_intent, 'reverse_pause', False)))):
+        return True
     events = self.sm['onroadEvents']
     if feedback.retention_qualified or feedback.retention_pending:
       from openpilot.starpilot.aol.transport_pause import AVAILABILITY_EVENTS
@@ -976,18 +969,8 @@ class Car:
       startup_calibration_pending=bool(intent is not None and getattr(intent, 'startup_calibration_pending', False) and
         intent.settings.enabled and intent.main_action != 9),
       temporary_ui_process_failure=fault_context is not None and fault_context.temporary_ui_failure(event_ns, now_ns),
-      temporary_selfdrive_lagging=(qualified_gm(self.CP) or aol_policy_for(self.CP).intent_supported),
+      temporary_selfdrive_lagging=True,
       temporary_source_pause=(feedback.qualified or feedback.awaiting))
-
-  def aol_permission_owners(self) -> tuple[bool, bool, bool, bool, bool, bool]:
-    # CP is fixed once the drive starts; these checks ran five times per 100 Hz frame.
-    cached = getattr(self, '_aol_owner_cache', None)
-    if cached is None or cached[0] is not self.CP:
-      owners = (bool(qualified_angle_aol(self.CP, marked_only=True)), bool(qualified_ford_aol(self.CP, marked_only=True)),
-                bool(qualified_honda_stock_aol(self.CP, marked_only=True)), bool(qualified_mazda_aol(self.CP, marked_only=True)),
-                bool(qualified_tesla_preap(self.CP, marked_only=True)), bool(qualified_volkswagen_aol(self.CP, marked_only=True)))
-      cached = self._aol_owner_cache = (self.CP, owners)
-    return cached[1]
 
   def aol_honda_native_observation(self, native, *, latched, panda_ready, restricted, now_ns, pending_since_ns):
     acknowledged = getattr(self, '_honda_aol_acknowledgment', None)
