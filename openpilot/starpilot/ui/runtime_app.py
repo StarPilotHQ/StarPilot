@@ -30,7 +30,6 @@ from openpilot.selfdrive.ui.ui_state import device as native_device, ui_state, l
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question as vehicle_question
 from openpilot.starpilot.ui.vehicle_large import SELECTION_PAGE, VehicleLarge
 from openpilot.starpilot.ui.clip import placed_at
-from openpilot.starpilot.ui.onroad_customization import compact_left_rail, compact_touch_x
 from openpilot.starpilot.ui.device_state import DeviceAction, DeviceRequest
 from openpilot.starpilot.drive_state.owner import DriveStateOwner, Rejected as DriveStateRejected
 from openpilot.starpilot.drive_state.evidence import PhysicalSource
@@ -1771,8 +1770,6 @@ class StarShellSession(TeslaSpeedActions):
 
   def press(self, mode: ShellMode, x: float, y: float) -> None:
     self._request_emitted = False
-    self._compact_touch_left = None
-    self._compact_touch_shift = 0.0
     self._mode = mode
     if self.uniden and self.uniden.press(mode, x, y):
       return
@@ -1794,14 +1791,10 @@ class StarShellSession(TeslaSpeedActions):
         self._favorite_claimed = self.favorites.press(x, y, now)
         self.input.cancel()
         return
-    logical_x = compact_touch_x(snapshot.onroad.customization, x) if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT else x
-    self._compact_touch_shift = logical_x - x
-    self._compact_touch_left = (compact_left_rail(snapshot.onroad.customization)
-                                if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT else None)
-    self.input.press(logical_x, y, now, self._input_snapshot(mode))
+    self.input.press(x, y, now, self._input_snapshot(mode))
     self._onroad_claimed = mode == ShellMode.ONROAD and self.input.onroad.claimed
     if mode == ShellMode.ONROAD and not self.input.onroad.claimed:
-      if self.view.onroad.navigation.press(logical_x, y, snapshot.onroad):
+      if self.view.onroad.navigation.press(x, y, snapshot.onroad):
         self._navigation_claimed = True
         self.input.cancel()
         return
@@ -1817,18 +1810,14 @@ class StarShellSession(TeslaSpeedActions):
       if snapshot := self._settings_gesture_snapshot():
         self.input.move(x, y, timestamp, snapshot)
       return
-    left = getattr(self, "_compact_touch_left", None)
-    if mode == ShellMode.ONROAD and left is not None and left != compact_left_rail(self.snapshot(mode).onroad.customization):
-      self.cancel()
-      return
     if getattr(self, "_navigation_claimed", False):
-      self.view.onroad.navigation.move(x + getattr(self, "_compact_touch_shift", 0.0), y, self.snapshot(mode).onroad)
+      self.view.onroad.navigation.move(x, y, self.snapshot(mode).onroad)
       return
     if self._favorite_claimed:
       self._update_favorites(self.snapshot(mode).onroad, time.monotonic())
       self.favorites.move(x, y)
       return
-    self.input.move(x + getattr(self, "_compact_touch_shift", 0.0), y, time.monotonic(), self._input_snapshot(mode))
+    self.input.move(x, y, time.monotonic(), self._input_snapshot(mode))
 
   def release(self, mode: ShellMode, x: float, y: float, *, timestamp: float | None = None) -> bool:
     self._mode = mode
@@ -1840,13 +1829,9 @@ class StarShellSession(TeslaSpeedActions):
       if snapshot is not None:
         self.input.release(x, y, timestamp, snapshot)
       return self._request_emitted
-    left = getattr(self, "_compact_touch_left", None)
-    if mode == ShellMode.ONROAD and left is not None and left != compact_left_rail(self.snapshot(mode).onroad.customization):
-      self.cancel()
-      return True
     if getattr(self, "_navigation_claimed", False):
       self._navigation_claimed = False
-      self.view.onroad.navigation.release(x + getattr(self, "_compact_touch_shift", 0.0), y, self.snapshot(mode).onroad)
+      self.view.onroad.navigation.release(x, y, self.snapshot(mode).onroad)
       return True
     if self._favorite_claimed:
       self._favorite_claimed = False
@@ -1854,12 +1839,10 @@ class StarShellSession(TeslaSpeedActions):
       self._update_favorites(self.snapshot(mode).onroad, now)
       self.favorites.release(x, y, now)
       return True
-    self.input.release(x + getattr(self, "_compact_touch_shift", 0.0), y, time.monotonic(), self._input_snapshot(mode))
+    self.input.release(x, y, time.monotonic(), self._input_snapshot(mode))
     return self._request_emitted or getattr(self, '_onroad_claimed', False)
 
   def cancel(self) -> None:
-    self._compact_touch_left = None
-    self._compact_touch_shift = 0.0
     if self.uniden:
       self.uniden.cancel()
     if pending := getattr(self, "_aol_save", None):

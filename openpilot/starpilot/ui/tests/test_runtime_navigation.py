@@ -150,33 +150,3 @@ class TestNativeCameraComposition(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
-
-
-def test_compact_left_rail_touch_tracks_the_rendered_region_and_cancels_layout_changes():
-  from openpilot.starpilot.ui.onroad_customization import default_document
-  from openpilot.starpilot.ui.runtime_app import StarShellSession
-  from openpilot.starpilot.ui.shell import ShellMode
-
-  session = object.__new__(StarShellSession)
-  session.profile = Profile.COMPACT
-  session.uniden = None
-  session.input = Mock()
-  session.input.onroad.claimed = True
-  session.favorites = Mock(is_open=False)
-  session.favorites.claims_corner.return_value = False
-  session._update_favorites = Mock()
-  session.cancel = Mock()
-  layout = default_document()
-  snapshot = NS(onroad=NS(customization=layout))
-  session.snapshot = Mock(return_value=snapshot)
-  session._input_snapshot = Mock(return_value=snapshot)
-
-  session.press(ShellMode.ONROAD, 30, 200)
-  assert session.input.press.call_args.args[:2] == (506, 200)
-  session.move(ShellMode.ONROAD, 31, 200)
-  assert session.input.move.call_args.args[:2] == (507, 200)
-
-  layout['layouts']['compact']['following_distance']['x'] = 400
-  assert session.release(ShellMode.ONROAD, 30, 200)
-  session.cancel.assert_called_once()
-  session.input.release.assert_not_called()

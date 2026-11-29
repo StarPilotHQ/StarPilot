@@ -1071,17 +1071,3 @@ def test_c4_camera_upgrade_preserves_visibility_and_other_widgets():
   assert migrated["layouts"]["large"] == document["layouts"]["large"]
   assert migrated["layouts"]["compact"]["max_speed"] == document["layouts"]["compact"]["max_speed"]
   assert validate_document(migrated) == migrated
-
-
-def test_default_compact_left_rail_keeps_paint_and_input_in_the_same_regions():
-  from openpilot.starpilot.ui.onroad_customization import compact_left_rail, compact_touch_x
-
-  layout = default_document()
-  assert compact_left_rail(layout)
-  assert [compact_touch_x(layout, x) for x in (0, 30, 59, 60, 90, 535)] == [476, 506, 535, 0, 30, 475]
-  layout['layouts']['compact']['following_distance']['x'] = 400
-  assert not compact_left_rail(layout)
-  assert compact_touch_x(layout, 30) == 30
-  layout = default_document()
-  layout['widgetOrder'] = {'compact': ['following_distance']}
-  assert not compact_left_rail(layout)
