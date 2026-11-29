@@ -27,6 +27,7 @@ def test_all_gm_initializing_steps_keep_servicing_handoff(cp):
                          state_update=Mock(return_value=(cs, None)), state_publish=Mock(),
                          controls_update=Mock(), _deferred_radar_can=None,
                          radar_update=Mock(), radar_publish=Mock())
+  card._step = Car._step.__get__(card)
   events = [SimpleNamespace(name=1)]
   card.sm = type('SM', (), {'seen': {'onroadEvents': True}, '__getitem__': lambda _, key: events if key == 'onroadEvents' else None})()
   for method in ('gm_startup_keepalive', 'volt_startup_keepalive', 'volt_sdgm_startup_keepalive'):

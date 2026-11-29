@@ -16,7 +16,7 @@ def test_native_chestnut_status_accepts_typed_params(raw, expected, tmp_path):
   params.get_param_path.side_effect = lambda key: str(tmp_path / key)
   params.get.return_value = raw
   params.get_bool.return_value = False
-  state = Mock(spec=UIState, params=params, started=True, chestnut_compiled=True, usb_connected=False)
+  state = Mock(spec=UIState, params=params, started=True, chestnut_compiled=True, usb_connected=False, _gpu_artifacts=None)
   with patch('openpilot.selfdrive.ui.ui_state.get_cache', return_value=None), \
        patch('openpilot.selfdrive.ui.ui_state.cable_connected', return_value=False):
     UIState.update_params(state)

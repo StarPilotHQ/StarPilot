@@ -148,7 +148,9 @@ class LocalModelManagerHttpTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(laboratory['runtimeSupported'])
         self.assertFalse(laboratory['runtime']['active'])
-        self.assertEqual(laboratory['summary']['published'], 92)
+        published = {row['value'] for row in laboratory['models'] if row['modelLabArtifactAvailable']}
+        self.assertLessEqual({'gwm8223', 'sc23'}, published)
+        self.assertEqual(laboratory['summary']['published'], len(published))
         pair = {'enabled': False, 'lateralModel': 'gwm8223', 'longitudinalModel': 'sc23'}
         self.assertEqual(request('/api/models/laboratory', pair)[0], 200)
         self.assertEqual(request('/api/models/laboratory', {**pair, 'enabled': True})[0], 409)

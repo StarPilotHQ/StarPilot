@@ -7,8 +7,12 @@ Reset and migration actions additionally require a parked vehicle.
 
 from __future__ import annotations
 
-from openpilot.starpilot.ui.feature_profile_edit import (edit_document, PRESETS as PRESETS,
-                                                        PROFILE_NAMES as PROFILE_NAMES, DOCUMENT_PROFILE_NAMES as DOCUMENT_PROFILE_NAMES)
+from openpilot.starpilot.ui.feature_profile_edit import (
+  edit_document,
+  PRESETS as PRESETS,
+  PROFILE_NAMES as PROFILE_NAMES,
+  DOCUMENT_PROFILE_NAMES as DOCUMENT_PROFILE_NAMES,
+)
 
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -37,9 +41,12 @@ from openpilot.starpilot.longitudinal.profile_document import (
   personality_reference_curves, serialize_personality_profiles,
   synchronise_profile_document_enabled,
 )
-from openpilot.starpilot.ui.feature_defaults import (AGGRESSIVE_COOLING_DESCRIPTION as AGGRESSIVE_COOLING_DESCRIPTION,
-                                                  AGGRESSIVE_COOLING_KEY as AGGRESSIVE_COOLING_KEY,
-                                                  BOOL_DEFAULTS as BOOL_DEFAULTS, FLOAT_SPECS as FLOAT_SPECS)
+from openpilot.starpilot.ui.feature_defaults import (
+  AGGRESSIVE_COOLING_DESCRIPTION as AGGRESSIVE_COOLING_DESCRIPTION,
+  AGGRESSIVE_COOLING_KEY as AGGRESSIVE_COOLING_KEY,
+  BOOL_DEFAULTS as BOOL_DEFAULTS,
+  FLOAT_SPECS as FLOAT_SPECS,
+)
 from openpilot.starpilot.ui.feature_settings_state import (
   FeaturePage, FeatureRow, FeatureSettingsRequest, FeatureSettingsState, SettingLevel, SLC_CONFIRM_ACTIONS, SLC_OFFSET_KEYS, TORQUE_CONFIRM_ACTIONS,
 )
@@ -59,8 +66,14 @@ from openpilot.starpilot.ui.controller_feature import ControllerFeature, SETUP_A
 from openpilot.starpilot.ui.slc_offset_feature import SlcOffsetOwner
 from openpilot.starpilot.ui.slc_policy_feature import SLC_ADVANCE_CHOICES, policy_rows
 from openpilot.starpilot.longitudinal.profile_preferences import read_document_value, read_profile_health
-from openpilot.starpilot.ui.long_profile_feature import (LongProfileFeature, is_long_confirm_action, VALUE_HELP, CATEGORY_HELP,
-                                                       preset_label, preset_value)
+from openpilot.starpilot.ui.long_profile_feature import (
+  LongProfileFeature,
+  is_long_confirm_action,
+  VALUE_HELP,
+  CATEGORY_HELP,
+  preset_label,
+  preset_value,
+)
 from openpilot.starpilot.ui.traffic_feature import TrafficFeature, EDIT_KEYS as TRAFFIC_EDIT_KEYS
 from openpilot.starpilot.ui.cruise_steps_feature import CRUISE_KEYS, apply_cruise, apply_reverse_cruise, cruise_rows
 from openpilot.starpilot.ui.lane_change_feature import LaneChangeFeature, KEYS as LANE_CHANGE_KEYS
@@ -87,8 +100,6 @@ from openpilot.starpilot.curve_speed.preferences import (
   DOCUMENT_LIMIT as CURVE_DOCUMENT_LIMIT, read_learning,
 )
 from openpilot.starpilot.curve_speed.actions import ACTION_KEYS as CURVE_ACTION_KEYS, apply_learning, learning_snapshot
-
-
 from openpilot.starpilot.controllers.toyota_cruise import capability as toyota_cruise_capability
 
 
@@ -164,8 +175,8 @@ class FeatureSettingsOwner:
     self.volt_radar = VoltRadarFeature(self, galaxy=galaxy)
     self.panda_wake = PandaWakeFeature(self, galaxy=galaxy)
     self.traffic_profiles = TrafficFeature(self)
-    self.lane_changes = LaneChangeFeature(params, authority, vehicle_fingerprint, self.vehicle_params,
-                                          configuration_longitudinal=self.configuration_longitudinal)
+    self.lane_changes = LaneChangeFeature(
+      params, authority, vehicle_fingerprint, self.vehicle_params, configuration_longitudinal=self.configuration_longitudinal)
     self.conditional = ConditionalFeature(self)
     self.wheel = TeslaWheelRows(self)
 
