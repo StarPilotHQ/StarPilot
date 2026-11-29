@@ -558,6 +558,7 @@ def starpilot_main():
                                               drive_id=current_start_ns, follow_seconds=follow_seconds,
                                               traffic_mode=traffic_mode, takeoff_enabled=faster_lead_takeoff)
         speed_nudge = nudge_preferences.sample(now_ns)
+        longitudinal_planner.gentle_curve_slowdown = nudge_preferences.gentle_curve_slowdown
         personality = "traffic" if traffic_mode is True else str(sm["selfdriveState"].personality)
         longitudinal_planner.personality_boost_scale = nudge_preferences.boost_scales.get(personality, 1.0)
         curve_result = update_curve_frame(longitudinal_planner, sm, CP, now_ns, host=curve_host,

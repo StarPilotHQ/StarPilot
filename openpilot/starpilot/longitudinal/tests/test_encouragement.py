@@ -425,13 +425,16 @@ def test_speed_nudge_preference_defaults_off_and_rejects_invalid_sources(raw, re
     preferences = NudgePreferences(Mock(get_default_value=lambda _: 100.))
     assert preferences.sample(1_000_000_000) is enabled
     assert preferences.sample(1_500_000_000) is enabled
-    assert read.call_count == 5
+    assert read.call_count == 6
+    assert preferences.gentle_curve_slowdown is (readable and raw in (None, b"1"))
     read.return_value = (b'0', True)
     assert not preferences.sample(2_000_000_000)
-    assert read.call_count == 10
+    assert read.call_count == 12
+    assert not preferences.gentle_curve_slowdown
     read.return_value = (b'1', True)
     assert preferences.sample(500_000_000)
-    assert read.call_count == 15
+    assert read.call_count == 18
+    assert preferences.gentle_curve_slowdown
 
 
 @pytest.mark.parametrize('factory,car', [(HondaInterface, HONDA.HONDA_CIVIC),

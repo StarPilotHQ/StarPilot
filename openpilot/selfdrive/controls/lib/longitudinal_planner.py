@@ -14,6 +14,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
+from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.personality_accel_boost import PersonalityAccelBoost
 from openpilot.starpilot.longitudinal.encouragement import Encouragement
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
@@ -150,6 +151,8 @@ class LongitudinalPlanner:
     self.clock_ns = clock_ns
     self.allow_throttle = True
     self.accel_boost = AccelBoost()
+    self.curve_speed = CurveSpeed(dt)
+    self.gentle_curve_slowdown = True
     self.personality_accel_boost = PersonalityAccelBoost(dt)
     self.personality_boost_scale = 1.0
     self.encouragement = Encouragement()
@@ -206,6 +209,7 @@ class LongitudinalPlanner:
       self.previous_manual_cruise_kph = None
       self.manual_cruise_step_until_ns = 0
       self.model_lead_history.clear()
+      self.curve_speed.reset()
     self.plan_drive_id = drive_id
     model_y_no_lead_takeoff = (faster_lead_takeoff and self.CP.carFingerprint == 'TESLA_MODEL_Y' and
                                not any(lead.present for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo)))
@@ -561,10 +565,22 @@ class LongitudinalPlanner:
     e2e_active = sm['selfdriveState'].experimentalMode
     personality = sm['selfdriveState'].personality
     relaxed = personality == log.LongitudinalPersonality.relaxed
+    curve_offset = 0.0
+    roll = sm['vehicleParameters'].roll
+    if (self.gentle_curve_slowdown and e2e_active and self.CP.openpilotLongitudinalControl and not reset_state and
+        sm['selfdriveState'].enabled and sm['carControl'].longActive and curve.effective_mps is None and not sm['controlsState'].forceDecel and
+        not self.force_stop_plan.forcing and not self.force_stop_plan.should_stop and
+        not (output_should_stop_mpc or output_should_stop_e2e or cruise_should_stop) and
+        cs.canValid and not cs.canTimeout and not cs.gasPressed and not cs.brakePressed and math.isfinite(roll) and
+        all(fresh_service(sm, name, drive_id, sample_now_ns) for name in ('modelV2', 'vehicleParameters'))):
+      curve_offset = self.curve_speed.update(sm['modelV2'], roll)
+    else:
+      self.curve_speed.reset()
+
     boost_blocked = (
       not e2e_active or not profile_eligible or reset_state or self.fcw or not self.allow_throttle or self.force_stop_plan.forcing or
       output_should_stop_mpc or output_should_stop_e2e or cruise_should_stop or self.mpc.solution_status != 0 or
-      curve.effective_mps is not None or traffic_mode is None or sm['controlsState'].forceDecel or
+      curve.effective_mps is not None or curve_offset < 0.0 or traffic_mode is None or sm['controlsState'].forceDecel or
       not cs.canValid or cs.canTimeout or cs.gasPressed or cs.brakePressed or
       not all(getattr(sm, health, {}).get(service, False)
               for health in ('alive', 'valid', 'freq_ok') for service in ('modelV2', 'carState', 'radarState'))
@@ -584,7 +600,7 @@ class LongitudinalPlanner:
       scale = self.personality_boost_scale if output_a_target_e2e > 0.0 else min(self.personality_boost_scale, 1.0)
       encouraged_model = output_a_target_e2e + scale * (boosted_model - output_a_target_e2e)
     manual_model = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise)
-    output_a_target_e2e = max(manual_model, encouraged_model)
+    output_a_target_e2e = output_a_target_e2e + curve_offset if curve_offset < 0.0 else max(manual_model, encouraged_model)
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
@@ -634,7 +650,7 @@ class LongitudinalPlanner:
       takeoff_frame = project_takeoff(
         sm, self.CP, now_ns=sample_now_ns, drive_id=takeoff_drive_id, stop_plan=self.force_stop_plan,
         acceleration_max=takeoff_max, mpc_accel=output_a_target_mpc, follow_seconds=float(self.mpc.params[0, 4]),
-        blocked=bool(reset_state or self.fcw or not self.allow_throttle or traffic_mode is not False or
+        blocked=bool(reset_state or self.fcw or not self.allow_throttle or traffic_mode is not False or curve_offset < 0.0 or
                      self.mpc.solution_status != 0))
       output_a_target, self.output_should_stop = self.lead_takeoff.step(
         True, takeoff_frame, output_a_target, self.output_should_stop)

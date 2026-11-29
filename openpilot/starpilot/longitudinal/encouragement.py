@@ -2,6 +2,7 @@
 
 import math
 
+from openpilot.starpilot.curve_speed.preferences import GENTLE_KEY
 from openpilot.starpilot.saved_source import read_saved
 
 KEY = "ExperimentalSpeedNudge"
@@ -82,6 +83,7 @@ class NudgePreferences:
   def __init__(self, params):
     self.params = params
     self.enabled = False
+    self.gentle_curve_slowdown = True
     self.boost_scales = dict.fromkeys(BOOST_KEYS, 1.0)
     self.next_ns = 0
     self.last_ns = 0
@@ -97,6 +99,11 @@ class NudgePreferences:
         self.enabled = readable and raw == b'1'
       except (OSError, RuntimeError, TypeError, ValueError):
         self.enabled = False
+      try:
+        raw, readable = read_saved(self.params, GENTLE_KEY, 8)
+        self.gentle_curve_slowdown = readable and raw in (None, b'1')
+      except (OSError, RuntimeError, TypeError, ValueError):
+        self.gentle_curve_slowdown = False
       for name, key in BOOST_KEYS.items():
         try:
           raw, readable = read_saved(self.params, key, 16)

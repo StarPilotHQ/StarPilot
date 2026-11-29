@@ -1,7 +1,7 @@
 """Default values and numeric bounds for saved driving settings."""
 
 from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET
-from openpilot.starpilot.curve_speed.preferences import MASTER_KEY as CURVE_MASTER_KEY, NO_LEAD_KEY as CURVE_NO_LEAD_KEY
+from openpilot.starpilot.curve_speed.preferences import GENTLE_KEY, MASTER_KEY as CURVE_MASTER_KEY, NO_LEAD_KEY as CURVE_NO_LEAD_KEY
 from openpilot.starpilot.lateral.lane_centering import STRENGTH_MAX
 from openpilot.starpilot.longitudinal.downhill_coast import KEY as DOWNHILL_KEY, SURPLUS_KEY, MAX_SURPLUS_MPH
 from openpilot.starpilot.longitudinal.encouragement import BOOST_KEYS, MAX_BOOST_PERCENT, KEY as NUDGE_KEY
@@ -38,7 +38,7 @@ BOOL_DEFAULTS = {
   LOW_SPEED_CRUISE_ON_SET: False,
   "DisengageOnAccelerator": False,
   AGGRESSIVE_COOLING_KEY: False,
-  CURVE_MASTER_KEY: False, CURVE_NO_LEAD_KEY: False,
+  CURVE_MASTER_KEY: False, CURVE_NO_LEAD_KEY: False, GENTLE_KEY: True,
   "ShowCSCStatus": False,
   "ForceAutoTuneOff": False, "AlwaysOnLateral": True, "NostalgiaMode": False,
 }

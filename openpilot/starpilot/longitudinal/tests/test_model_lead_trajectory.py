@@ -6,6 +6,7 @@ from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.values import CAR
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib import long_mpc as m
+from openpilot.starpilot.longitudinal.cruise_ceiling import CurveCeiling
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import messages
 
 NOW = 100_000_000_000
@@ -16,6 +17,7 @@ class Inputs(dict):
     super().__init__(data)
     self.valid = dict.fromkeys(data, True)
     self.alive = dict(self.valid)
+    self.seen = dict(self.valid)
     self.freq_ok = dict(self.valid)
     self.logMonoTime = dict.fromkeys(data, NOW)
     self.recv_time = dict.fromkeys(data, NOW / 1e9)
@@ -161,6 +163,37 @@ class TestModelLeadTrajectory(unittest.TestCase):
           planner.update(sm, now_ns=NOW, experimental_speed_nudge=False)
           self.assertFalse(boost.called)
           self.assertEqual(planner.personality_accel_boost.bias_filter.x, 0.0)
+
+  def test_gentle_curve_slowdown_without_star_pilot_target(self):
+    sm, _ = inputs()
+    sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False
+    sm['selfdriveState'].experimentalMode = True
+    sm['modelV2'].action.desiredAcceleration = .1
+    sm['modelV2'].position.t = [0., 10.]
+    sm['modelV2'].position.x = [0., 250.]
+    sm['modelV2'].orientationRate.z = [.2]
+    planner = self.planner()
+    planner.personality_boost_scale = 2.0
+    for frame in range(21):
+      now = NOW + frame * 50_000_000
+      sm.logMonoTime.update(dict.fromkeys(sm, now))
+      sm.recv_time.update(dict.fromkeys(sm, now / 1e9))
+      planner.update(sm, now_ns=now, drive_id=NOW - 1_000_000_000)
+      if frame == 0:
+        self.assertAlmostEqual(planner.curve_speed.accel_offset, -.025)
+    self.assertAlmostEqual(planner.curve_speed.accel_offset, -.5)
+    self.assertAlmostEqual(planner.output_a_target, -.4)
+    planner.update(sm, now_ns=now, drive_id=NOW - 1_000_000_000, curve_ceiling=CurveCeiling(19., now))
+    self.assertEqual(planner.last_curve_ceiling_status, "selected")
+    self.assertEqual(planner.curve_speed.accel_offset, 0.)
+    sm.seen['vehicleParameters'] = False
+    planner.update(sm, now_ns=now, drive_id=NOW - 1_000_000_000)
+    self.assertEqual(planner.curve_speed.accel_offset, 0.)
+    sm.seen['vehicleParameters'] = True
+    planner.gentle_curve_slowdown = False
+    planner.update(sm, now_ns=now, drive_id=NOW - 1_000_000_000)
+    self.assertEqual(planner.curve_speed.accel_offset, 0.)
+    self.assertGreater(planner.output_a_target, -.4)
 
   def test_actual_planner_scales_only_the_automatic_extra_acceleration(self):
     for personality in ('standard', 'aggressive'):

@@ -843,6 +843,15 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
     self.assertEqual(decode(manual.read_bytes()), SavedCodes())
 
+  def test_gentle_curve_defaults_on_independently_of_the_learned_controller(self):
+    page = self.page("curve")
+    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Gentle Curve Slowdown")
+    self.assertEqual(page["rows"][index]["value"], "On")
+    self.assertFalse(self.params.get_bool("CurveSpeedController"))
+    intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation, value="Off")
+    self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
+    self.assertFalse(self.params.get_bool("GentleCurveSlowdown"))
+
   def test_curve_page_uses_one_use_source_bound_long_intent(self):
     page = self.page("curve")
     index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Curve Speed Controller")

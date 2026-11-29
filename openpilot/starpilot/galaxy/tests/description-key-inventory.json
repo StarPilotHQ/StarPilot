@@ -38,6 +38,7 @@
   "ForceAutoTuneOff",
   "ForceStopDistanceOffset",
   "ForceStops",
+  "GentleCurveSlowdown",
   "FordHighSpeedDampening_ang",
   "FordHighSpeedFactor_ang",
   "FordLowSpeedFactor_ang",

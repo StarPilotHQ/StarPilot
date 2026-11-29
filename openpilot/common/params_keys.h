@@ -381,6 +381,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SafeMode", {PERSISTENT, BOOL, "0"}},
     {"CurveSpeedController", {PERSISTENT | DONT_LOG, BOOL, "0"}},
     {"CurveSpeedControllerNoLead", {PERSISTENT | DONT_LOG, BOOL, "0"}},
+    {"GentleCurveSlowdown", {PERSISTENT | DONT_LOG, BOOL, "1"}},
     {"ShowCSCStatus", {PERSISTENT | DONT_LOG, BOOL, "0"}},
     {"CurvatureData", {PERSISTENT | DONT_LOG, JSON}},
     {"CurveComfortData", {PERSISTENT | DONT_LOG, JSON}},
