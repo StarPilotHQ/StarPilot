@@ -418,27 +418,38 @@ class TestOnroadAxes(unittest.TestCase):
     sm['selfdriveState'].experimentalMode = False
     self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
 
-  def test_end_to_end_sidebar_uses_a_moon_until_the_planner_reports_a_specific_reason(self):
+  def test_end_to_end_sidebar_uses_the_active_slowdown_reason(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     self.ui.sm['selfdriveState'].experimentalMode = True
+    self.ui.sm['carState'].vEgo, self.ui.sm['carState'].vCruise = 31.0, 97.0
+    self.ui.sm['slcState'].hasCeiling = False
     sidebar = MiciSidebarWidgets(Mock())
     center = rl.Rectangle(476, 80, 60, 80)
     for source, accel, stop, expected in (
       ('cruise', 0.0, False, '_chill_icon'),
       ('cruise', -1.0, False, '_chill_icon'),
-      ('e2e', -0.24, False, '_chill_icon'),
+      ('e2e', -0.24, False, '_active_slowdown_icon'),
       ('e2e', -0.9, True, '_stop_icon'),
       ('lead0', -0.5, False, '_lead_icon'),
     ):
       with self.subTest(source=source, accel=accel, stop=stop):
         self.ui.sm.put('longitudinalPlan', NS(aTarget=accel, hasLead=source == 'lead0', shouldStop=stop,
                                               longitudinalPlanSource=source))
-        with patch.object(sidebar, expected) as icon, patch.object(sidebar, '_speed_icon') as speed, \
-             patch.object(sidebar, '_active_icon') as letter:
-          sidebar._conditional(center, self.state(True, True))
-          icon.assert_called_once()
-          speed.assert_not_called()
-          letter.assert_not_called()
+        icons = {name: Mock() for name in ('_chill_icon', '_active_slowdown_icon', '_slowdown_icon', '_stop_icon',
+                                           '_lead_icon', '_curve_icon', '_speed_icon', '_active_icon')}
+        with patch.multiple(sidebar, **icons):
+          state = self.state(True, True)
+          sidebar._conditional(center, state)
+          icons[expected].assert_called_once_with(center)
+          for name, icon in icons.items():
+            if name != expected:
+              icon.assert_not_called()
+          if expected == '_active_slowdown_icon':
+            self.assertEqual(state.e2e_slowdown, 'Slowing')
+            self.assertEqual(rgba(axis_status_color(state)), (218, 111, 37, 255))
+            sidebar._conditional(center, replace(state, alert=OnroadAlert(size=AlertSize.FULL)))
+            icons['_chill_icon'].assert_called_once_with(center)
+            icons[expected].assert_called_once()
 
   def test_both_profile_compositions_use_axis_border_and_fixtures_remain_combined(self):
     engaged_fixture = reference_onroad("onroad_engaged_no_camera")

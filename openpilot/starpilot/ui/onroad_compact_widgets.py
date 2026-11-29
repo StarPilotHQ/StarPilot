@@ -333,13 +333,15 @@ class MiciSidebarWidgets:
               'cem_curve': 'curve', 'cem_signal': 'turn',
               'cem_speed': 'speed', 'cem_open_road': 'speed', 'cem_speed_limit': 'speed', 'ccm_speed': 'speed'}.get(reason)
       if family == 'E2E':
-        icon = {'Lead vehicle': 'lead', 'Curve': 'curve'}.get(state.e2e_slowdown)
+        icon = {'Lead vehicle': 'lead', 'Curve': 'curve', 'Slowing': 'slowdown'}.get(state.e2e_slowdown)
       if icon == 'stop':
         self._stop_icon(center)
       elif icon == 'lead':
         self._lead_icon(center)
       elif icon == 'curve':
         self._curve_icon(center)
+      elif icon == 'slowdown':
+        self._active_slowdown_icon(center)
       elif icon == 'turn':
         self._turn_icon(center, state)
       elif icon == 'speed':
@@ -394,6 +396,13 @@ class MiciSidebarWidgets:
     blue = rl.Color(112, 192, 216, 255)
     _line(cx - 12, cy - 5, cx, cy + 7, blue, 4)
     _line(cx, cy + 7, cx + 12, cy - 5, blue, 4)
+
+  def _active_slowdown_icon(self, rect: rl.Rectangle) -> None:
+    cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
+    amber = rl.Color(255, 155, 63, 255)
+    _line(cx, cy - 13, cx, cy + 13, amber, 4)
+    _line(cx - 11, cy + 2, cx, cy + 13, amber, 4)
+    _line(cx, cy + 13, cx + 11, cy + 2, amber, 4)
 
   def _stop_icon(self, rect: rl.Rectangle) -> None:
     draw_stop_light_icon(rect)
