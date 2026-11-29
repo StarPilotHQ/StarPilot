@@ -385,6 +385,20 @@ class ForceStopTests(unittest.TestCase):
     plan = self.owner.step(frame(17, horizon_m=60., sign=True, vision_distance_m=31.), self.tune)
     self.assertAlmostEqual(plan.tracked_distance_m, 32.5)
 
+  def test_expired_dashboard_distance_does_not_relocate_light_stop(self):
+    owner = ForceStop()
+    tune = vehicle_tune('HYUNDAI_IONIQ_6')
+    for tick in range(45):
+      plan = owner.step(frame(tick, speed_mps=15., horizon_m=90., moving_preview=True,
+                              sign=True, dashboard_sign=True), tune)
+    self.assertTrue(plan.forcing)
+    self.assertEqual(owner.dash_distance, 0.)
+    plan = owner.step(frame(45, speed_mps=9.47, horizon_m=49.9, moving_preview=True,
+                            sign=True, dashboard_sign=True), tune)
+    self.assertTrue(plan.forcing)
+    self.assertFalse(plan.should_stop or owner.sign_confirmed)
+    self.assertAlmostEqual(plan.tracked_distance_m, 49.9)
+
   def test_dashboard_and_vision_distances_are_averaged(self):
     for tick in range(15):
       self.owner.step(frame(tick, horizon_m=60.), self.tune)

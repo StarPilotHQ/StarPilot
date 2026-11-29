@@ -2,9 +2,10 @@ from __future__ import annotations
 import ctypes, hashlib, functools
 from tinygrad.runtime.autogen import opencl as cl, libc
 from tinygrad.runtime.support import c
-from tinygrad.helpers import to_char_p_p, from_mv, cpu_profile, OSX, DEBUG, suppress_finalizing, unwrap, round_up, is_image_shape
+from tinygrad.helpers import to_char_p_p, from_mv, cpu_profile, OSX, DEBUG, suppress_finalizing, unwrap, round_up, is_image_shape, to_name
 from tinygrad.renderer.cstyle import OpenCLRenderer
-from tinygrad.device import BufferStorage, BufferSpec, HostAllocator, Compiled, Compiler, CompileError, MMIOInterface
+from tinygrad.device import BufferStorage, BufferSpec, HostAllocator, Compiled, MMIOInterface
+from tinygrad.renderer import Compiler, CompileError, TinyELF
 from tinygrad.dtype import dtypes
 from tinygrad.uop.ops import Ops, UOp, UPat, PatternMatcher, KernelInfo, uopfunc
 from tinygrad.engine.realize import get_call_kernel_args
@@ -40,34 +41,37 @@ class CLCompiler(Compiler):
 def cl_run(buf:UOp, cmds:tuple) -> UOp: # one in-order queue, every call after the last
   cb = buf
   for fn, *args in cmds:
-    h = ccall(fn, *[cb.index(a[0]) if isinstance(a, tuple) else a if isinstance(a, UOp) else cb.bitcast(dtypes.uint64).index(a).load() for a in args])
+    h = ccall(fn, *[cb.index(a[0]) if isinstance(a, tuple) else cb.bitcast(dtypes.uint64).index(a).load() if isinstance(a, int) else a for a in args])
     if fn is cl.clCreateImage: h = buf.bitcast(dtypes.uint64).index(args[-1][0] // 8).store(h) # the image replaces its errcode, not chained
     cb = cb.after(h)
   return cb.sink()
 
 class CLQueue(HWQueue):
-  dev:CLDevice
   def q64(self, *vals) -> int: return self.q(*[UOp.const(v, dtypes.uint64) if isinstance(v, int) else v.cast(dtypes.uint64) for v in vals])
-  def call(self, fn, *args): self.cmds.append((fn, *[UOp.const(a, dtypes.uint64) if isinstance(a, int) else a for a in args]))
+  @property
+  def handles(self) -> list[UOp]: return [UOp.variable(to_name(self.devs[0], n), 0, 2**64 - 1, dtypes.uint64) for n in ("context", "queue")]
+  def call(self, fn, *args):
+    self.cmds.append((fn, *[UOp.const(a, dtypes.uint64) if isinstance(a, int) else self.q64(a) // 8 - 1 if isinstance(a, UOp) else a for a in args]))
 
   def exec(self, call:UOp, prg:UOp):
     args, images = get_call_kernel_args(call, prg, self.devs), []
     kernel = (p:=make_program(prg, 8, self.devs[0])).after(p.store(prg)).bitcast(dtypes.u64).index(0).load()
-    for i, (_, _, dt, shape) in enumerate(prg.to_elf().signature):
+    for i, (_, _, dt, shape) in enumerate(TinyELF.from_program(prg).signature):
       if is_image_shape(shape): # [format][desc][errcode]
         desc = (cl.CL_MEM_OBJECT_IMAGE2D, shape[1], shape[0], 0, 0, round_up(shape[1], 256 if OSX else 1) * 4 * dt.itemsize, 0, 0, args[i])
         end = self.q64(cl.CL_RGBA | {2:cl.CL_HALF_FLOAT, 4:cl.CL_FLOAT}[dt.itemsize] << 32, *desc, 0)
-        self.call(cl.clCreateImage, self.dev.handles[0], cl.CL_MEM_READ_WRITE, (end - 88,), (end - 80,), 0, (end - 8,))
+        self.call(cl.clCreateImage, self.handles[0], cl.CL_MEM_READ_WRITE, (end - 88,), (end - 80,), 0, (end - 8,))
         images.append((end - 8) // 8)
       else: end = self.q64(args[i])
       self.call(cl.clSetKernelArg, kernel, i, args[i].dtype.itemsize, (end - 8,))
-    end = self.q64(*[g * l for g, l in zip(prg.arg.global_size, prg.arg.local_size)], *prg.arg.local_size) # [global][local]
-    self.call(cl.clEnqueueNDRangeKernel, self.dev.handles[1], kernel, 3, 0, (end - 48,), (end - 24,), 0, 0, 0)
+    global_size, local_size = prg.arg.launch_dims(call)
+    end = self.q64(*[g * l for g, l in zip(global_size, local_size)], *local_size) # [global][local]
+    self.call(cl.clEnqueueNDRangeKernel, self.handles[1], kernel, 3, 0, (end - 48,), (end - 24,), 0, 0, 0)
     self.cmds += [(cl.clReleaseMemObject, w) for w in images]
 
   def wait(self, sig:UOp, val:UOp, eq=False): pass # the queue is in order
   def signal(self, sig:UOp, val:UOp): self.call(libc.memcpy, sig.getaddr(self.devs), (self.q64(val) - 8,), 8) # synchronize finishes the queue
-  def timestamp(self, sig:UOp): self.call(cl.clEnqueueMarkerWithWaitList, self.dev.handles[1], 0, 0, sig.getaddr(self.devs)) # [event][time]
+  def timestamp(self, sig:UOp): self.call(cl.clEnqueueMarkerWithWaitList, self.handles[1], 0, 0, sig.getaddr(self.devs)) # [event][time]
 
   def encode(self) -> UOp:
     self.cmds:list[tuple] = []
@@ -93,6 +97,7 @@ class CLAllocator(HostAllocator):
   def _copyout(self, dest:memoryview, src:int): self._copy(cl.clEnqueueReadBuffer, f"{self.dev.device} -> TINY", src, from_mv(dest), dest.nbytes)
 
 class CLDevice(Compiled):
+  renderers = [OpenCLRenderer]
   device_ids = None                 # this is global and only initted once
   timestamp_divider = 3000 / 125 if OSX else 1000.0
 
@@ -109,13 +114,13 @@ class CLDevice(Compiled):
     if DEBUG >= 1: print(f"CLDevice: opening {self.device_name} with version {self.driver_version}")
     self.context = checked(cl.clCreateContext, None, 1, self.cl_dev, CC_CB(), None)
     self.queue = checked(cl.clCreateCommandQueue, self.context, self.cl_dev, cl.CL_QUEUE_PROFILING_ENABLE)
-    self.handles = [int.from_bytes(bytes(h), "little") for h in (self.context, self.queue)]
+    self.var_vals = {to_name(device, n): int.from_bytes(bytes(h), "little") for n, h in (("context", self.context), ("queue", self.queue))}
 
     arch = ",".join(exts:=info(cl.clGetDeviceInfo, self.cl_dev, cl.CL_DEVICE_EXTENSIONS).split())
     if "cl_khr_image2d_from_buffer" in exts:
       check(cl.clGetDeviceInfo(self.cl_dev, cl.CL_DEVICE_IMAGE_PITCH_ALIGNMENT, 4, ctypes.byref(ipa := ctypes.c_uint32()), None))
       arch += f",IMAGE_PITCH_ALIGNMENT={ipa.value}"
-    super().__init__(device, CLAllocator(self), [OpenCLRenderer], None, arch=arch)
+    super().__init__(device, CLAllocator(self), None, arch=arch)
     Compiled.pm_link += PatternMatcher([(UPat(Ops.ALLOC, name="p").store(UPat(Ops.PROGRAM, name="prg")), lambda p, prg, d=self:
       p.store(UOp(Ops.BINARY, arg=d.function(prg.src[3].arg, prg.src[0].arg.function_name))) if p.device == d.device else None)])
 

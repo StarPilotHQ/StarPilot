@@ -156,6 +156,7 @@ class CatalogModelState:
 
   lat_delay: float
   frame_drop_ratio: float
+  model_id: str
   vision_input_names = ("img", "big_img")
 
   def __init__(self, cam_w: int, cam_h: int, artifact_path: Path, behavior_version: str, chestnut: bool):

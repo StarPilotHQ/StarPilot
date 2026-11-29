@@ -1474,7 +1474,8 @@ class OffroadWorker:
                      for name, _ in qualification_summary(checked)['refusals']):
                 report['refused_parameters'] = [name for name in NAMES if proposal['values'][name] != current[name]]
             break
-      if not saved and offered is not None and offered['parameter'].startswith('stable:'):
+      parameter = offered['parameter'] if offered is not None else None
+      if not saved and offered is not None and isinstance(parameter, str) and parameter.startswith('stable:'):
         profile_suggestions = [
           {'parameter': name, 'delta': value - current[name], 'whole_windows': selected_profile_windows, 'qualification': 'controller_native_checks_not_passed'}
           for name, value in offered['values'].items()

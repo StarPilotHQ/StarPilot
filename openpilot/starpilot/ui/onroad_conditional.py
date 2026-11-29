@@ -63,6 +63,9 @@ def stop_active(state: OnroadState) -> bool:
 
 
 def status(state: OnroadState) -> tuple[str, str, rl.Color] | None:
+  if (state.e2e_slowdown is not None and state.longitudinal_active and not state.longitudinal_overridden
+      and state.alert.size != AlertSize.FULL):
+    return 'E2E', state.e2e_slowdown, rl.Color(255, 155, 63, 255)
   preview = state.visual_preview
   if preview is not None and preview.cem_reason in ('CURVE', 'LEAD', 'STOP LIGHT', 'SPEED'):
     if state.alert.size == AlertSize.FULL:

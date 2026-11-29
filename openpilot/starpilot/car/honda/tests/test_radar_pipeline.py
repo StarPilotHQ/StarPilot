@@ -9,6 +9,7 @@ from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.radar_interface import RadarInterface
 from opendbc.car.honda.tests.test_bosch_a_radar import make_f0, sweep
 from opendbc.car.honda.values import CAR
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.selfdrive.controls.radard import RadarD
 
@@ -95,8 +96,10 @@ def test_actual_decoder_radard_maturity_stale_retirement_and_recovery(identity):
     source_tick(sm, index, rr)
     radar.update(sm, sm['radarTracks'])
     if index < 3:
+      assert radar.radar_state is not None
       assert not radar.radar_state.leadOne.present
-  assert radar.radar_state.leadOne.present and radar.radar_state.leadOne.radar
+  assert require_value(radar.radar_state).leadOne.present and require_value(radar.radar_state).leadOne.radar
+  assert radar.radar_state is not None
   assert radar.radar_state.leadOne.radarTrackId == 1
   stale = decoder.update([(1_500_000_000, [])])
   assert stale.errors.radarUnavailableTemporary and not stale.points

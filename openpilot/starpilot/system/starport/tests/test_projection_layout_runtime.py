@@ -179,6 +179,7 @@ class TestProjectionLayoutRuntime(unittest.TestCase):
           self.assertIsNone(watcher.take(), 'each save is handed over once')
         finally:
           watcher.close()
+      assert watcher._thread is not None
       self.assertFalse(watcher._thread.is_alive())
 
   def test_take_never_touches_files(self):

@@ -448,6 +448,7 @@ def test_preview_sprite_keeps_the_full_confirmation_and_sign_scenes(profile):
         sprite = sheet.crop((slot['x'], slot['y'], slot['x']+slot['width'], slot['y']+slot['height']))
         rebuilt = Image.new('RGBA', profile.size)
         rebuilt.paste(sprite, (round(document['layouts'][profile][owner]['x']+slot['offsetX']), round(y+slot['offsetY'])))
+      assert canvas.target is not None
       image = rl.load_image_from_texture(canvas.target.texture)
       try:
         rl.image_flip_vertical(image)

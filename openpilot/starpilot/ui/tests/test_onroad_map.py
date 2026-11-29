@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pytest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.navigation.offline_roads import TileStore
 from openpilot.starpilot.navigation.road_tiles import (
   DATA_ZOOM, EXTENT, MAJOR, MINOR, MOTORWAY, STREET, TileKey, decode_road_tile, encode_road_tile, lat_lon, world_xy,
@@ -49,7 +50,7 @@ def test_line_strip_culls_offscreen_lines_and_caps_spikes():
 def test_split_route_at_the_car():
   route = np.array([[0, 0], [0, 10], [10, 10]], float)
   done, ahead = split_route(route, (0.5, 4.0))
-  assert done.tolist() == [[0, 0], [0, 4]] and ahead.tolist() == [[0, 4], [0, 10], [10, 10]]
+  assert require_value(done).tolist() == [[0, 0], [0, 4]] and require_value(ahead).tolist() == [[0, 4], [0, 10], [10, 10]]
   assert split_route(None, (0, 0)) == (None, None)
 
 
@@ -383,10 +384,10 @@ def test_map_feed_uses_navigation_gps_choice_with_car_fallback(monkeypatch):
   assert feed.read().fix is None
   sm.put("starpilotCarState", now - 200_000_000, latitude=36.2)
   fix = feed.read().fix
-  assert fix.latitude == 36.2 and fix.monotonic == (now - 200_000_000) / 1e9, "the car's GPS when no receiver has a fix"
+  assert require_value(fix).latitude == 36.2 and require_value(fix).monotonic == (now - 200_000_000) / 1e9, "the car's GPS when no receiver has a fix"
   sm.put("gpsLocationExternal", now - 100_000_000, latitude=36.3, bearingAccuracyDeg=200.0)
   fix = feed.read().fix
-  assert fix.latitude == 36.3 and fix.bearing is None, "a receiver wins; an unusable heading is dropped"
+  assert require_value(fix).latitude == 36.3 and require_value(fix).bearing is None, "a receiver wins; an unusable heading is dropped"
   nav = sm.ns(version=2, enabled=True, status="guiding", frameMonoTime=now, destinationName="Home",
               instruction=sm.ns(distanceMeters=120.0), route=[sm.ns(latitude=36.1, longitude=-115.1)])
   published = {"starpilotNavigation": sm.ns(navigation=nav)}

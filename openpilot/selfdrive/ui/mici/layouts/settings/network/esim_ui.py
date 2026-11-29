@@ -9,7 +9,7 @@ from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.common import qrcode
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import CabinCameraView
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.nav_widget import NavWidget
 
@@ -70,13 +70,13 @@ class QRScannerDialog(NavWidget):
 
   def show_event(self):
     super().show_event()
-    ui_state.params.put_bool("DisableDriverCameraIR", True)
-    ui_state.params.put_bool("IsDriverViewEnabled", True)
+    live_params(ui_state.params).put_bool("DisableDriverCameraIR", True)
+    live_params(ui_state.params).put_bool("IsDriverViewEnabled", True)
 
   def hide_event(self):
     super().hide_event()
-    ui_state.params.put_bool("IsDriverViewEnabled", False)
-    ui_state.params.put_bool("DisableDriverCameraIR", False)
+    live_params(ui_state.params).put_bool("IsDriverViewEnabled", False)
+    live_params(ui_state.params).put_bool("DisableDriverCameraIR", False)
 
   def __del__(self):
     self._camera_view.close()

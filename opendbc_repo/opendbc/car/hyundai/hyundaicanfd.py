@@ -45,7 +45,8 @@ LFA_FAULT_MASK = bytes.fromhex("00000000c001c0f00000000000000000")
 
 
 def create_steering_messages(packer, CP, CAN, enabled, lat_active, apply_torque, *, stock_lfa=None, stock_lfa_faults=None,
-                             stock_lkas_damping=None, stock_lfa_owned_status=False, lfa_counter=None):
+                             stock_lkas_damping=None, stock_lfa_owned_status=False,
+                             legacy_lane_display=False):
   values = {
     "LKA_OptUsmSta": 2,
     "LKA_SysIndReq": 2 if enabled else 1,
@@ -73,16 +74,15 @@ def create_steering_messages(packer, CP, CAN, enabled, lat_active, apply_torque,
       lkas_values = {**values, "Damping_Gain": damping}
     ret.append(packer.make_can_msg(lkas_msg, CAN.ACAN, lkas_values))
   else:
-    if lfa_counter is not None:
-      values["COUNTER"] = lfa_counter
     message = packer.make_can_msg("LFA", CAN.ECAN, values)
     source = stock_lfa if stock_lfa is not None else stock_lfa_faults
     if source is not None:
       # Stale samples retain only faults; a fresh healthy camera sample clears them.
       mask = LFA_CONTROL_MASK if stock_lfa is not None else bytes(value ^ 0xFF for value in LFA_FAULT_MASK)
       stock_indication = (source[4] >> 6) | ((source[5] & 1) << 2)
-      owned_status = (stock_lfa is not None and stock_lfa_owned_status and stock_indication == 4 and
-                      source[7] >> 4 == 15 and not source[6] & 0xF0)
+      owned_status = (stock_lfa is not None and stock_indication == 4 and source[7] >> 4 == 15 and
+                      not source[6] & 0xC0 and
+                      (legacy_lane_display or (stock_lfa_owned_status and not source[6] & 0x30)))
       if owned_status:
         mask = bytearray(mask)
         mask[7] |= 0xF0
@@ -228,7 +228,7 @@ def create_acc_cancel(packer, CP, CAN, cruise_info_copy):
 CLUSTER_CONTROL_MASK = bytes.fromhex("ffffff80008001000000000000000000")
 
 
-def create_lfahda_cluster(packer, CAN, enabled, *, lfa_icon=None, stock_cluster=None, owned_lfa_status=False):
+def create_lfahda_cluster(packer, CAN, enabled, *, lfa_icon=None, stock_cluster=None, owned_lfa_status=False, legacy_lane_display=False):
   values = {
     "HDA_ICON": 1 if enabled else 0,
     "LFA_ICON": (2 if enabled else 0) if lfa_icon is None else lfa_icon,
@@ -237,7 +237,8 @@ def create_lfahda_cluster(packer, CAN, enabled, *, lfa_icon=None, stock_cluster=
   if stock_cluster is not None:
     data = bytearray((old & ~owned) | (new & owned)
                      for old, new, owned in zip(stock_cluster, message[1], CLUSTER_CONTROL_MASK, strict=True))
-    if owned_lfa_status and stock_cluster[4] & 7 == 3:
+    popup = stock_cluster[4] & 7
+    if (owned_lfa_status and popup == 3) or (legacy_lane_display and popup in (3, 5, 6)):
       data[4] &= 0xF8
     data[:2] = hkg_can_fd_checksum(message[0], None, data).to_bytes(2, "little")
     message = (message[0], bytes(data), message[2])
@@ -329,7 +330,7 @@ def create_ioniq6_blindspot_status(counter: int, status: BlindspotStatus, *, bus
 
 # Source-derived CCNC camera display transform; the repository MIT notice applies.
 def create_ccnc(packer, CAN, openpilot_longitudinal, enabled, hud, left_blinker, right_blinker, msg_161, msg_162, msg_1b5,
-                is_metric, out, main_cruise_enabled, lfa_icon, *, owned_lfa_status=None, owned_cruise_status=False):
+                is_metric, out, main_cruise_enabled, lfa_icon, *, owned_lfa_status=None, owned_cruise_status=False, lateral_paused=False):
   if owned_lfa_status or (owned_lfa_status is None and lfa_icon):
     # The host owns lateral; keep unrelated faults and obstruction warnings.
     for field in ("FAULT_LSS", "FAULT_HDA", "FAULT_DAS", "FAULT_LFA", "FAULT_DAW"):
@@ -399,7 +400,7 @@ def create_ccnc(packer, CAN, openpilot_longitudinal, enabled, hud, left_blinker,
   else:
     # Stock steering commands are suppressed in this topology. Its active
     # lane indicators cannot describe the host's inactive lateral command.
-    msg_161.update({"LKA_ICON": 0, "LFA_ICON": 0, "CENTERLINE": 0, "LANELINE_LEFT": 0, "LANELINE_RIGHT": 0,
+    msg_161.update({"LKA_ICON": 0, "LFA_ICON": int(lateral_paused), "CENTERLINE": 0, "LANELINE_LEFT": 0, "LANELINE_RIGHT": 0,
                     "LCA_LEFT_ICON": 0, "LCA_RIGHT_ICON": 0, "LCA_LEFT_ARROW": 0, "LCA_RIGHT_ARROW": 0})
 
   if openpilot_longitudinal:
@@ -416,6 +417,8 @@ def create_ccnc(packer, CAN, openpilot_longitudinal, enabled, hud, left_blinker,
     if owned_cruise_status:
       msg_161["SETSPEED"] = msg_161["SETSPEED_HUD"]
       msg_161["DISTANCE"] = hud.leadDistanceBars if main_cruise_enabled else 0
+      msg_161["HDA_ICON"] = msg_161["SETSPEED_HUD"]
+      msg_161["TARGET"] = int(main_cruise_enabled and enabled)
     msg_162["LEAD"] = 0 if not main_cruise_enabled else 2 if enabled else 1
     if msg_1b5 is not None:
       msg_162["LEAD_DISTANCE"] = msg_1b5["Longitudinal_Distance"]

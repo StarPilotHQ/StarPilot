@@ -159,6 +159,7 @@ def test_trial_group_switch_preserves_full30_state_and_cas_without_step_jump():
   )
   context2 = dict(context, current_full_profile_sha256=old.full_profile_sha256)
   next_owner.prepare(Admission(p2, NOW + 10_000_000, True, False, True, v2), active=True, current_context=context2)
+  assert next_owner.trace is not None
   assert next_owner.trace.before == tuple(before.items())
   assert next_owner.applied_full['ff_gain_left'] >= before['ff_gain_left']
   assert 0 < next_owner.applied_full['turn_in_threshold_reduction_left'] <= 0.005 * 0.01

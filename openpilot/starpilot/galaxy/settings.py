@@ -319,11 +319,14 @@ class LiveContextSource:
         return False
       try:
         self._messages()
-        if not self.borrowed_messages and not hasattr(self.messages, 'snapshot'):
-          self.messages.update(0)
+        messages = self.messages
+        if messages is None:
+          return False
+        if not self.borrowed_messages and not hasattr(messages, 'snapshot'):
+          messages.update(0)
         if self.physical is None:
           from openpilot.starpilot.drive_state.evidence import PhysicalSource
-          self.physical = PhysicalSource(self.messages, mono=self.mono_clock, boot=self.boot_clock)
+          self.physical = PhysicalSource(messages, mono=self.mono_clock, boot=self.boot_clock)
         return self.physical.allowed()
       except (OSError, RuntimeError, AttributeError, KeyError, TypeError, ValueError):
         return False
@@ -409,7 +412,8 @@ def _session_key(token: str) -> bytes:
 
 
 def _projection(row: FeatureRow, default_level: SettingLevel = SettingLevel.SIMPLE) -> dict:
-  return {"id": row.key, "level": row.level if row.level is not None else default_level, "label": row.label, "value": row.value, "choices": list(row.choices), "step": row.step,
+  return {"id": row.key, "level": row.level if row.level is not None else default_level, "label": row.label,
+          "value": row.value, "choices": list(row.choices), "step": row.step,
           "minimum": row.minimum, "maximum": row.maximum, "unit": row.unit,
           "available": row.available, "reason": description(row), "learnedValue": row.learned_value,
           "page": row.page if row.page in PAGES else "", "action": bool(row.key and row.available and not row.page),
@@ -671,7 +675,7 @@ class SettingsGateway:
     if page == "power":
       state = self._power_owner(ctx).snapshot()
       rows = tuple(replace(row, value=row.value.removesuffix(" h").removesuffix(" V"), choices=(),
-                           default_value=row.default_value.removesuffix(" h").removesuffix(" V"),
+                           default_value=None if row.default_value is None else row.default_value.removesuffix(" h").removesuffix(" V"),
                            minimum=1 if row.key == HOURS else 11.8, maximum=30 if row.key == HOURS else 12.5,
                            step=1 if row.key == HOURS else 0.1, unit="h" if row.key == HOURS else "V")
                    if row.key in (HOURS, VOLTS) else row for row in state.rows)
@@ -776,11 +780,12 @@ class SettingsGateway:
         visible[name] = found
         return found
       if page == "hub":
-        result["sections"] = []
+        sections = []
         for section_id, title, names in CAR_CONTROL_SECTIONS:
           pages = [{"id": name, "title": page_state(name).title} for name in names if has_car_control(name)]
           if pages:
-            result["sections"].append({"id": section_id, "title": title, "pages": pages})
+            sections.append({"id": section_id, "title": title, "pages": pages})
+        result["sections"] = sections
       else:
         for source, projected in zip(state.rows, result["rows"], strict=False):
           if source.page:

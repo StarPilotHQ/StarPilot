@@ -151,7 +151,7 @@ class NativeLeadApproachTests(unittest.TestCase):
       params.put_bool('LeadApproachBuffer', True, block=True)
       sm = Frame(20).with_drive()
       key = lead_approach_for_frame(preferences, sm, self.cp, sm.now_ns)
-      self.assertIsNotNone(key)
+      assert key is not None
       self.assertEqual(key.drive_id, DRIVE_NS)
       for defect in ('invalid', 'dead', 'future', 'stale', 'not_started', 'unknown_drive'):
         bad = Frame(20).with_drive()

@@ -32,6 +32,8 @@ class NativeMapLayer:
       from openpilot.starpilot.ui.onroad_map import MapFeed, live_overlay
       self.map = live_overlay(self.fonts)
       self.feed = MapFeed()
+    if self.feed is None:
+      return
     self.map.prepare(self.feed.read(self.ui.sm), placed["width"], placed["height"])
     self.prepared_size = (placed["width"], placed["height"])
 

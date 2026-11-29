@@ -233,7 +233,8 @@ static void toyota_aol_observe(const CANPacket_t *msg) {
 }
 
 static void toyota_aol_configure(uint16_t param) {
-  const bool aol_requested = (alternative_experience == 32) || (alternative_experience == 160) || (alternative_experience == 288);
+  const int aol_experience = ((param == 73U) && (current_safety_param == 73U)) ? (alternative_experience & ~ALT_EXP_TOYOTA_ENHANCED_BSM) : alternative_experience;
+  const bool aol_requested = (aol_experience == 32) || (aol_experience == 160) || (aol_experience == 288);
   toyota_aol_reset();
   toyota_camera_2aa_ambiguous = false;
   toyota_prius_sdsu_ambiguous = false;

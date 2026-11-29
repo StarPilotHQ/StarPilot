@@ -4,9 +4,8 @@ This module provides encoding and decoding of raw SQTT byte streams.
 The format is nibble-based with variable-width packets determined by a state machine.
 Uses BitField infrastructure from dsl.py, similar to GPU instruction encoding.
 """
-from __future__ import annotations
 from dataclasses import dataclass
-from typing import Iterator
+from typing import Iterator, ClassVar
 from enum import Enum
 from tinygrad.helpers import getenv, colored
 from tinygrad.renderer.amd.dsl import BitField, FixedBitField, Inst, bits
@@ -186,11 +185,13 @@ class PacketType:
   encoding: FixedBitField
   _raw: int
   _time: int
+  _fields: ClassVar[dict[str, BitField]]
+  _size_nibbles: ClassVar[int]
 
   def __init_subclass__(cls, **kwargs):
     super().__init_subclass__(**kwargs)
-    cls._fields = {k: v for k, v in cls.__dict__.items() if isinstance(v, BitField)}  # type: ignore[attr-defined]
-    cls._size_nibbles = ((max((f.hi for f in cls._fields.values()), default=0) + 4) // 4)  # type: ignore[attr-defined]
+    cls._fields = {k: v for k, v in cls.__dict__.items() if isinstance(v, BitField)}
+    cls._size_nibbles = ((max((f.hi for f in cls._fields.values()), default=0) + 4) // 4)
 
   @classmethod
   def from_raw(cls, raw: int, time: int = 0):
@@ -199,7 +200,7 @@ class PacketType:
     return inst
 
   def __repr__(self) -> str:
-    fields_str = ", ".join(f"{k}={getattr(self, k)}" for k in self._fields if not k.startswith('_') and k != 'encoding')  # type: ignore[attr-defined]
+    fields_str = ", ".join(f"{k}={getattr(self, k)}" for k in self._fields if not k.startswith('_') and k != 'encoding')
     return f"{self.__class__.__name__}({fields_str})"
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -579,7 +580,7 @@ def _build_decode_tables(packet_types: dict[int, type[PacketType]]) -> tuple[dic
   for opcode, pkt_cls in packet_types.items():
     delta_field = getattr(pkt_cls, 'delta', delta_base)
     special = _special.get(pkt_cls, 0)
-    decode_info[opcode] = (pkt_cls, pkt_cls._size_nibbles, delta_field.lo if delta_field else 0, delta_field.mask if delta_field else 0, delta_mul,  # type: ignore[attr-defined]
+    decode_info[opcode] = (pkt_cls, pkt_cls._size_nibbles, delta_field.lo if delta_field else 0, delta_field.mask if delta_field else 0, delta_mul,
                            special)
   return decode_info, state_table
 
@@ -669,6 +670,10 @@ def map_insts(data:bytes, lib:bytes, target:str) -> Iterator[tuple[PacketType, I
       if (inst:=pc_map[pc:=wave_pc[key]]).op_name not in {'S_NOP', 'S_WAITCNT', 'S_SETPRIO'}: continue
       wave_pc[key] += inst.size()
       yield (p, InstructionInfo(pc, key[1], inst))
+  # s_delay_alu, s_wait_alu and s_barrier_wait instructions are skipped
+  def next_inst(key:tuple[int, int]) -> tuple[int, Inst]:
+    while getattr(inst:=pc_map[pc:=wave_pc[key]], 'op_name', '') in {"S_DELAY_ALU", "S_WAIT_ALU", "S_BARRIER_WAIT"}: wave_pc[key] += inst.size()
+    return pc, inst
   # RDNA selects one SIMD for instruction tracing, CDNA traces multiple SIMDs
   simd:int = 0
   for p in decode(data):
@@ -684,7 +689,7 @@ def map_insts(data:bytes, lib:bytes, target:str) -> Iterator[tuple[PacketType, I
       # immediate mask may yield multiple times per packet
       for wave in range(16):
         if p.mask & (1 << wave):
-          inst = pc_map[pc:=wave_pc[(simd, wave)]]
+          pc, inst = next_inst((simd, wave))
           wave_pc[(simd, wave)] += inst.size()
           yield (p, InstructionInfo(pc, wave, inst))
     elif isinstance(p, CDNA_ISSUE):
@@ -704,13 +709,9 @@ def map_insts(data:bytes, lib:bytes, target:str) -> Iterator[tuple[PacketType, I
       yield from cdna_imm_dequeue((p.simd, p.wave))
     # map INST events on this SIMD to the program counter, we know the waves
     elif isinstance(p, (VALUINST, INST, INST_RDNA4, IMMEDIATE)) and not (isinstance(p, (INST, INST_RDNA4)) and p.op.name.startswith("OTHER_")):
-      inst = pc_map[pc:=wave_pc[(simd, p.wave)]]
-      # s_delay_alu, s_wait_alu and s_barrier_wait instructions are skipped
-      while (inst_op:=getattr(inst, 'op_name', '')) in {"S_DELAY_ALU", "S_WAIT_ALU", "S_BARRIER_WAIT"}:
-        wave_pc[(simd, p.wave)] += inst.size()
-        inst = pc_map[pc:=wave_pc[(simd, p.wave)]]
+      pc, inst = next_inst((simd, p.wave))
       # assert branch always has a JUMP packet
-      if "BRANCH" in inst_op and not (isinstance(p, (INST, INST_RDNA4)) and p.op.name.startswith("JUMP")):
+      if "BRANCH" in (inst_op:=getattr(inst, 'op_name', '')) and not (isinstance(p, (INST, INST_RDNA4)) and p.op.name.startswith("JUMP")):
         raise AssertionError(f"{inst_op} can only be followed by JUMP, got {p}")
       # JUMP handling
       if isinstance(p, (INST, INST_RDNA4)) and p.op in {InstOp.JUMP, InstOpRDNA4.JUMP}:

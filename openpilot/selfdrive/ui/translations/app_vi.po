@@ -23513,3 +23513,5 @@ msgstr "Đánh lái và nút bấm"
 msgid "Storage & Account"
 msgstr "Bộ nhớ và tài khoản"
 
+msgid "End to End"
+msgstr "Đầu cuối toàn trình"

@@ -16,7 +16,7 @@ from openpilot.starpilot.conditional_mode.preferences import SavedPreferences, e
 from openpilot.starpilot.ui import onroad
 from openpilot.starpilot.ui.onroad import axis_status_color, clock_text, driving_mode_description
 from openpilot.starpilot.ui.onroad_customization import MODE_WIDGET
-from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer
+from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets
 from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadInput
 from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
@@ -115,21 +115,22 @@ class TestOnroadAxes(unittest.TestCase):
   def test_legacy_2025_armed_stop_covers_creep_threshold_and_manumatic(self):
     self.ui.aol_runtime = True
     self.ui.CP.brand = 'subaru'
-    self.ui.CP.carFingerprint = 'SUBARU_LEGACY_2025'
     self.ui.CP.minSteerSpeed = 0.0
     car = self.ui.sm['carState']
     car.steerFaultTemporary = car.steerFaultPermanent = car.accFaulted = False
     self.publish_latch()
-    for gear in ('drive', 'manumatic'):
-      car.gearShifter = gear
-      car.standstill = False
-      for speed, expected_stop in ((0.0, True), (0.2, True), (0.3, True), (0.35, False)):
-        car.vEgo = speed
-        with self.subTest(gear=gear, speed=speed):
-          st = self.state(False, False)
-          self.assertEqual(st.aol_armed_at_stop, expected_stop)
-          expected_color = (10, 100, 98, 255) if expected_stop else (18, 40, 57, 255)
-          self.assertEqual(rgba(axis_status_color(st)), expected_color)
+    for fingerprint in ('SUBARU_LEGACY_2025', 'SUBARU_IMPREZA_2025', 'SUBARU_CROSSTREK_2025'):
+      self.ui.CP.carFingerprint = fingerprint
+      for gear in ('drive', 'manumatic'):
+        car.gearShifter = gear
+        car.standstill = False
+        for speed, expected_stop in ((0.0, True), (0.2, True), (0.3, True), (0.35, False)):
+          car.vEgo = speed
+          with self.subTest(fingerprint=fingerprint, gear=gear, speed=speed):
+            st = self.state(False, False)
+            self.assertEqual(st.aol_armed_at_stop, expected_stop)
+            expected_color = (10, 100, 98, 255) if expected_stop else (18, 40, 57, 255)
+            self.assertEqual(rgba(axis_status_color(st)), expected_color)
 
     self.ui.CP.carFingerprint = 'SUBARU_OUTBACK_2023'
     for gear, standstill, speed, expected_stop in (
@@ -337,14 +338,72 @@ class TestOnroadAxes(unittest.TestCase):
       self.assertTrue(traffic.traffic_mode)
     self.assertEqual(rgba(axis_status_color(replace(stopping, longitudinal_overridden=True))), (145, 155, 149, 255))
 
-  def test_experimental_border_requires_active_combined_axes(self):
+  def test_end_to_end_border_changes_when_slowing(self):
     # These manual ExperimentalMode projections use the explicitly selected stock family.
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
-    combined = replace(self.state(True, True), experimental_enabled=True)
-    self.assertEqual(rgba(axis_status_color(combined)), (218, 111, 37, 255))
+    self.ui.sm['selfdriveState'].experimentalMode = True
+    combined = self.state(True, True)
+    self.assertEqual(rgba(axis_status_color(combined)), (22, 127, 64, 255))
+    self.ui.sm.put('longitudinalPlan', NS(aTarget=-0.5, hasLead=True, shouldStop=False, longitudinalPlanSource='lead0'))
+    slowing = self.state(True, True)
+    self.assertEqual(slowing.e2e_slowdown, 'Lead vehicle')
+    self.assertEqual(driving_mode_description(slowing), 'E2E · Lead vehicle')
+    from openpilot.starpilot.ui.onroad_cem_gauge import IndicatorType, gauge_data
+    gauge = gauge_data(slowing)
+    assert gauge is not None
+    self.assertEqual(gauge.indicator_type, IndicatorType.LEAD)
+    self.assertEqual(rgba(axis_status_color(slowing)), (218, 111, 37, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, longitudinal_active=False))), (10, 186, 181, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, lateral_active=False))), (255, 105, 180, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, lateral_active=False, longitudinal_active=False))), (18, 40, 57, 255))
+
+  def test_end_to_end_cruise_reduction_does_not_color_the_border(self):
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
+    self.ui.sm['selfdriveState'].experimentalMode = True
+    car = self.ui.sm['carState']
+    self.ui.sm['slcState'].hasCeiling = False
+    car.vEgo, car.vCruise = 31.0, 97.0
+    plan = NS(aTarget=-0.6, hasLead=False, shouldStop=False, longitudinalPlanSource='cruise')
+    self.ui.sm.put('longitudinalPlan', plan)
+    self.assertEqual(rgba(axis_status_color(self.state(True, True))), (22, 127, 64, 255))
+    plan.longitudinalPlanSource = 'e2e'
+    self.assertEqual(rgba(axis_status_color(self.state(True, True))), (218, 111, 37, 255))
+    plan.longitudinalPlanSource = 'cruise'
+    plan.shouldStop = True
+    self.assertEqual(self.state(True, True).e2e_slowdown, 'Stopping')
+    plan.shouldStop = False
+    car.vEgo = 19.0
+    self.assertEqual(self.state(True, True).e2e_slowdown, 'Slowing')
+    self.ui.sm['deviceState'].startedMonoTime = NOW - 2_000_000_000
+    plan.modelMonoTime = NOW - 10_000_000
+    companion = NS(version=1, driveStartMonoTime=NOW - 2_000_000_000, forceStopEpisodeMonoTime=NOW - 20_000_000,
+                   forceStopBraking=False, forceStopHolding=False, modelMonoTime=plan.modelMonoTime, sourcePlanMonoTime=NOW)
+    self.ui.sm.put('starpilotLongitudinalPlan', companion)
+    self.assertEqual(self.state(True, True).e2e_slowdown, 'Stopping')
+    companion.sourcePlanMonoTime -= 1
+    self.assertEqual(self.state(True, True).e2e_slowdown, 'Slowing')
+
+  def test_end_to_end_sidebar_uses_a_moon_until_the_planner_reports_a_specific_reason(self):
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
+    self.ui.sm['selfdriveState'].experimentalMode = True
+    sidebar = MiciSidebarWidgets(Mock())
+    center = rl.Rectangle(476, 80, 60, 80)
+    for source, accel, stop, expected in (
+      ('cruise', 0.0, False, '_chill_icon'),
+      ('cruise', -1.0, False, '_chill_icon'),
+      ('e2e', -0.24, False, '_chill_icon'),
+      ('e2e', -0.9, True, '_stop_icon'),
+      ('lead0', -0.5, False, '_lead_icon'),
+    ):
+      with self.subTest(source=source, accel=accel, stop=stop):
+        self.ui.sm.put('longitudinalPlan', NS(aTarget=accel, hasLead=source == 'lead0', shouldStop=stop,
+                                              longitudinalPlanSource=source))
+        with patch.object(sidebar, expected) as icon, patch.object(sidebar, '_speed_icon') as speed, \
+             patch.object(sidebar, '_active_icon') as letter:
+          sidebar._conditional(center, self.state(True, True))
+          icon.assert_called_once()
+          speed.assert_not_called()
+          letter.assert_not_called()
 
   def test_both_profile_compositions_use_axis_border_and_fixtures_remain_combined(self):
     engaged_fixture = reference_onroad("onroad_engaged_no_camera")
@@ -420,7 +479,7 @@ class TestOnroadAxes(unittest.TestCase):
     base = self.state(True, True)
     for changes, expected in [
       ({}, 'ACC - Chill'),
-      ({'experimental_enabled': True}, 'ACC - Experimental'),
+      ({'experimental_enabled': True}, 'ACC - End to End'),
       ({'longitudinal_active': False}, 'Always On Lateral'),
       ({'lateral_active': False}, 'ACC - Chill'),
       ({'switchback_mode': True, 'traffic_mode': True}, 'Switchback Mode'),
@@ -435,7 +494,7 @@ class TestOnroadAxes(unittest.TestCase):
         self.assertEqual(driving_mode_description(replace(base, **changes)), expected)
     stop = ConditionalDisplay(ModeChoice.CEM, True, 'cem_stop', 8, 'test', 1)
     chill = replace(stop, effective_experimental=False, reason='manual_chill')
-    self.assertEqual(driving_mode_description(replace(base, conditional_effective=stop)), 'ACC - Experimental')
+    self.assertEqual(driving_mode_description(replace(base, conditional_effective=stop)), 'ACC - End to End')
     self.assertEqual(driving_mode_description(replace(base, experimental_enabled=True, conditional_effective=chill)), 'ACC - Chill')
     self.assertEqual(driving_mode_description(replace(base, traffic_mode=True, conditional_effective=stop)), 'Traffic Mode')
 

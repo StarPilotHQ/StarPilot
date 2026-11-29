@@ -128,13 +128,14 @@ class TestOptInLayouts(unittest.TestCase):
     self.assertEqual(home.alert_notif_rect.x, 340)
 
   def test_compact_constructor_replaces_scroller_pages_and_keeps_camera_owner(self):
+    from openpilot.selfdrive.ui.mici.layouts.main import AugmentedRoadView, MiciHomeLayout
     session = self._session()
-    camera = Mock()
+    camera = Mock(spec=AugmentedRoadView)
     scroller = NS(items=[Mock(), Mock(), Mock(), Mock()], set_scrolling_enabled=Mock())
 
     def parent_init(layout):
       layout._car_onroad_layout = camera
-      layout._home_layout = Mock()
+      layout._home_layout = Mock(spec=MiciHomeLayout, _alerts_pill=Mock())
       layout._scroller = scroller
 
     with patch.object(runtime_app, "validate_runtime_fonts"), patch.object(runtime_app, "validate_runtime_assets"), \
@@ -166,7 +167,11 @@ class TestOptInLayouts(unittest.TestCase):
 
         stack.enter_context(patch.object(main.Scroller, "__init__", scroller_init))
         for owner in ("MiciHomeLayout", "MiciOffroadAlerts", "AugmentedRoadView", "BodyLayout", "OnboardingWindow"):
-          stack.enter_context(patch.object(main, owner))
+          spec = getattr(main, owner)
+          factory = stack.enter_context(patch.object(main, owner))
+          factory.return_value = Mock(spec=spec)
+          if owner == "MiciHomeLayout":
+            factory.return_value._alerts_pill = Mock()
         settings_factory = stack.enter_context(patch.object(main, "SettingsLayout"))
         stack.enter_context(patch.object(main.messaging, "PubMaster"))
         stack.enter_context(patch.object(main, "gui_app"))

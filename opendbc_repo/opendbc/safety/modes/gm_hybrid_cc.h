@@ -208,7 +208,7 @@ static void gm_hybrid_rx(const CANPacket_t *msg) {
               if (!gm_hybrid_button_seen) { gm_hybrid_semantic_reset = button != 1U; }
               else if (!gm_hybrid_stock && !gm_hybrid_semantic_reset && gm_hybrid_ready(gm_hybrid_pedal) &&
                        (((button == 2U) && (gm_hybrid_button != 2U)) || ((button == 1U) && (gm_hybrid_button == 3U)))) {
-                controls_allowed = true;
+                enter_controls();
               } else {
               }
               if (gm_hybrid_semantic_reset && (button == 1U)) { gm_hybrid_semantic_reset = false; }

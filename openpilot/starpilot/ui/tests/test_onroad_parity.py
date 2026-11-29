@@ -57,6 +57,7 @@ def test_aol_model_geometry_uses_fresh_lateral_display_context(monkeypatch):
   renderer._init_markers()
   renderer._markers = PathMarkerInput()
   renderer._torque_filter = Mock()
+  renderer._disengaged_path_alpha = native_model.FirstOrderFilter(0.0, 0.1, 1 / 60)
   renderer._transform_dirty = False
   monkeypatch.setattr(renderer, '_path', NS(raw_points=np.array([[1.0, 0.0, 0.0]], dtype=np.float32)), raising=False)
   renderer._draw_lane_lines = Mock()
@@ -73,7 +74,7 @@ def test_aol_model_geometry_uses_fresh_lateral_display_context(monkeypatch):
       return values[key]
   source = SubMaster()
   source.recv_frame, source.updated, source.valid = sm.recv_frame, sm.updated, sm.valid
-  ui = NS(sm=source, started_frame=1, status=UIStatus.DISENGAGED, display_time_ns=lambda: 1_000_000_000)
+  ui = NS(sm=source, CP=None, started=True, started_frame=1, status=UIStatus.DISENGAGED, display_time_ns=lambda: 1_000_000_000)
   with patch.object(native_model, 'ui_state', ui), patch.object(path_markers, 'ui_state', ui):
     renderer._render(rl.Rectangle(0, 0, 476, 240))
     renderer._draw_lane_lines.assert_not_called()

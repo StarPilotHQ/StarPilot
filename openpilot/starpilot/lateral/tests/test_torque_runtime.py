@@ -213,7 +213,7 @@ class TorqueRuntimeTests(unittest.TestCase):
       with mock.patch.dict(os.environ, {'TORQUE_REPLAY_RUNTIME': '1'}):
         selected = Controls()
       self.assertIsNone(baseline.torque_host)
-      self.assertIsNotNone(selected.torque_host)
+      assert selected.torque_host is not None
       for tick in range(110):
         now = 1_000_000_000 + tick * 10_000_000
         for controls in (baseline, selected):
@@ -270,6 +270,7 @@ class TorqueRuntimeTests(unittest.TestCase):
       cp = publish_corolla_params(params)
       Path(params.get_param_path(CONTROLLER_KEY)).write_bytes(replace_mode(None, cp, ControllerMode.STANDARD))
       controls = Controls()
+      assert controls.torque_host is not None
       base = controls.torque_host.vehicle
       target = base.lat_accel_factor * 1.1
       for tick in range(120):
@@ -285,7 +286,9 @@ class TorqueRuntimeTests(unittest.TestCase):
           state.frictionCoefficientFiltered = base.friction
           controls.sm.update_msgs(now / 1e9, [event.as_reader()])
         controls.state_control()
+      assert controls.torque_host is not None
       self.assertEqual(controls.torque_host.selected.source, TorqueSource.LEARNED)
+      assert controls.torque_host is not None
       self.assertGreater(controls.torque_host.applied.lat_accel_factor, base.lat_accel_factor)
       params.put_bool('AdvancedLateralTune', True, block=True)
       params.put('SteerLatAccel', base.lat_accel_factor * 1.2, block=True)
@@ -293,8 +296,11 @@ class TorqueRuntimeTests(unittest.TestCase):
         now = 1_000_000_000 + tick * 10_000_000
         feed(controls, now, tick)
         controls.state_control()
+      assert controls.torque_host is not None
       self.assertEqual(controls.torque_host.selected.source, TorqueSource.USER)
+      assert controls.torque_host is not None
       self.assertEqual(controls.torque_host.selected.lat_accel_offset, base.lat_accel_offset)
+      assert controls.torque_host is not None
       self.assertGreater(controls.torque_host.applied.lat_accel_factor, target)
       params.put_bool('AdvancedLateralTune', False, block=True)
       params.put('SteerLatAccel', base.lat_accel_factor, block=True)
@@ -302,7 +308,9 @@ class TorqueRuntimeTests(unittest.TestCase):
         now = 1_000_000_000 + tick * 10_000_000
         feed(controls, now, tick)
         controls.state_control()
+      assert controls.torque_host is not None
       self.assertEqual(controls.torque_host.selected, base)
+      assert controls.torque_host is not None
       self.assertAlmostEqual(controls.torque_host.applied.lat_accel_factor, base.lat_accel_factor)
 
 

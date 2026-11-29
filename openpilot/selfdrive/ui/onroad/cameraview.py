@@ -213,12 +213,15 @@ class CameraView(Widget):
 
     if not self._ensure_connection():
       return False
+    client = self.client
+    if client is None:
+      return False
 
-    buffer = self.client.recv(timeout_ms=0)
+    buffer = client.recv(timeout_ms=0)
     if buffer:
       self._texture_needs_update = True
       self.frame = buffer
-    elif not self.client.is_connected():
+    elif not client.is_connected():
       self.frame = None
 
     return self.frame is not None
@@ -320,7 +323,10 @@ class CameraView(Widget):
     rl.set_shader_value(self.shader, self._road_camera_loc, self._road_camera_val, rl.ShaderUniformDataType.SHADER_UNIFORM_INT)
 
   def _ensure_connection(self) -> bool:
-    if not self.client.is_connected():
+    client = self.client
+    if client is None:
+      return False
+    if not client.is_connected():
       self.frame = None
       self.available_streams.clear()
 
@@ -330,12 +336,12 @@ class CameraView(Widget):
         return False
       self.last_connection_attempt = current_time
 
-      if not self.client.connect(False) or not self.client.num_buffers:
+      if not client.connect(False) or not client.num_buffers:
         return False
 
-      cloudlog.debug(f"Connected to {self._name} stream: {self._stream_type}, buffers: {self.client.num_buffers}")
+      cloudlog.debug(f"Connected to {self._name} stream: {self._stream_type}, buffers: {client.num_buffers}")
       self._initialize_textures()
-      self.available_streams = {VisionStreamType(s) for s in self.client.available_streams(self._name, block=False)}
+      self.available_streams = {VisionStreamType(s) for s in client.available_streams(self._name, block=False)}
 
     return True
 
@@ -376,8 +382,9 @@ class CameraView(Widget):
 
   def _initialize_textures(self):
     self._clear_textures()
-    if not self._use_egl:
-      width, stride, height = self.client.width, self.client.stride, self.client.height
+    client = self.client
+    if not self._use_egl and client is not None:
+      width, stride, height = client.width, client.stride, client.height
       if width is None or stride is None or height is None or not 0 < width <= stride or height <= 0 or stride % 2 or height % 2:
         return
       self.texture_y = rl.load_texture_from_image(rl.Image(None, stride, height, 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_GRAYSCALE))

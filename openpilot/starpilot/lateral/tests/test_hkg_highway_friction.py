@@ -85,7 +85,8 @@ class HKGHighwayFrictionTests(unittest.TestCase):
 
   def test_kona_se_uses_highway_friction_with_ordinary_torque_controller(self):
     cp, controller = controller_for(CAR.HYUNDAI_KONA_EV_2023_NON_SCC, dashcamOnly=False)
-    self.assertEqual(controller.controller_mode, ControllerMode.STANDARD)
+    self.assertEqual(controller.controller_mode, ControllerMode.STARPILOT)
+    self.assertEqual(controller.controller_policy, "generic")
     self.assertFalse(cp.flags & HyundaiFlags.CANFD)
     cs = SimpleNamespace(vEgo=65 * CV.MPH_TO_MS, steeringPressed=False)
     self.assertLess(abs(controller.friction(.1, 0., .2, cs, .1)),
@@ -173,7 +174,7 @@ def test_tucson_softens_shallow_curve_feedback_in_both_cruise_modes():
     policy = controller.starpilot_extension.policy
     for direction in (-1., 1.):
       assert math.isclose(policy.pid_error_context(direction, direction * .5, 13.), direction * .55)
-      for speed, demand in ((4., .5), (22., .5), (13., 1.15)):
+      for speed, demand in ((4., .5), (31., .5), (13., 1.15)):
         assert policy.pid_error_context(direction, direction * demand, speed) == direction
     for demand, speed, base_scale in ((.5, 19., .8875), (.9, 13., .925)):
       assert math.isclose(policy.pid_error_context(1., demand, speed), base_scale)
@@ -189,3 +190,60 @@ def test_tucson_softens_shallow_curve_feedback_in_both_cruise_modes():
   assert other.starpilot_extension.policy.pid_error_context(1., .5, 13.) == 1.
   _, standard = controller_for(CAR.HYUNDAI_TUCSON_4TH_GEN, ControllerMode.STANDARD)
   assert standard.starpilot_extension is None
+
+
+def test_tucson_highway_feedback_damps_large_errors_without_touching_steady_tracking():
+  _, controller = controller_for(CAR.HYUNDAI_TUCSON_4TH_GEN, ControllerMode.STARPILOT)
+  policy = controller.starpilot_extension.policy
+  for side in (-1., 1.):
+    assert math.isclose(policy.pid_error_context(side * .5, side * .8, 25.), side * .325)
+    assert policy.pid_error_context(side * .1, side * .8, 25.) == side * .1
+    assert policy.pid_error_context(side * .5, side * 1.7, 25.) == side * .5
+    assert policy.pid_error_context(side * .5, side * .8, 31.) == side * .5
+    policy.jerk_filter.x = 1.5
+    assert policy.pid_error_context(side * .5, side * .8, 25.) == side * .5
+    policy.jerk_filter.x = 0.
+  for field in ('steering_pressed', 'previous_pressed'):
+    setattr(policy, field, True)
+    assert policy.pid_error_context(.5, .8, 25.) == .5
+    setattr(policy, field, False)
+
+
+def test_tucson_damps_large_shallow_turn_corrections_at_city_speeds():
+  for alpha_long in (False, True):
+    _, controller = controller_for(CAR.HYUNDAI_TUCSON_4TH_GEN, ControllerMode.STARPILOT,
+                                   openpilotLongitudinalControl=alpha_long, pcmCruise=not alpha_long)
+    policy = controller.starpilot_extension.policy
+    for side in (-1., 1.):
+      request = side * .55
+      speed = 12.
+      nominal = policy.output_context(side, request, 0., request, speed)
+      near = policy.output_context(side, request, 0., request - side * .1, speed)
+      moderate = policy.output_context(side, request, 0., request - side * .38, speed)
+      far = policy.output_context(side, request, 0., request - side * .6, speed)
+      assert near == nominal
+      assert math.isclose(moderate, nominal * .825)
+      assert math.isclose(far, nominal * .65)
+      for unmodified_request, unmodified_speed in ((request, 5.), (side * 1.25, speed)):
+        assert policy.output_context(side, unmodified_request, 0., unmodified_request - side, unmodified_speed) == \
+          policy.output_context(side, unmodified_request, 0., unmodified_request, unmodified_speed)
+
+
+
+def test_tucson_damps_large_road_speed_corrections_in_both_cruise_modes():
+  for alpha_long in (False, True):
+    _, controller = controller_for(CAR.HYUNDAI_TUCSON_4TH_GEN, ControllerMode.STARPILOT,
+                                   openpilotLongitudinalControl=alpha_long, pcmCruise=not alpha_long)
+    policy = controller.starpilot_extension.policy
+    for side in (-1., 1.):
+      def scale(speed, request, error, policy=policy, side=side):
+        return policy.output_context(side, side * request, 0., side * (request - error), speed) / side
+
+      assert math.isclose(scale(22., .7, .52) / scale(22., .7, .0), .72)
+      assert math.isclose(scale(21., .7, .34) / scale(21., .7, .0), .86)
+      for speed, request, error in ((22., .7, .1), (31., .7, .52), (22., 1.35, .52)):
+        assert scale(speed, request, error) == scale(speed, request, .0)
+      for pressed in ('steering_pressed', 'previous_pressed'):
+        setattr(policy, pressed, True)
+        assert scale(22., .7, .52) == scale(22., .7, .0)
+        setattr(policy, pressed, False)

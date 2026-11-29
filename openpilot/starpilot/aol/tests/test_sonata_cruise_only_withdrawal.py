@@ -15,6 +15,7 @@ from opendbc.car.hyundai.values import CAR
 from opendbc.car.hyundai.classic_scc_aol import qualified as qualified_classic
 from opendbc.safety.tests.libsafety import libsafety_py
 from opendbc.safety.tests.test_hyundai import checksum
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
@@ -349,7 +350,7 @@ def test_cruise_only_withdrawal_keeps_authorized_aol(raw_fault, withdrawal, monk
             brake=withdrawal == 'brake', button=4 if withdrawal == 'cruise-cancel' and index < 2 else 0)
           observations.append({'cruise_enabled': state.cruiseState.enabled, 'main_available': state.cruiseState.available,
             'brake': state.brakePressed, 'buttons': [event.to_dict() for event in state.buttonEvents],
-            'native_before_allowed': last_native[0].lateralAllowed, 'native_before_requested': last_native[0].requestedLateral,
+            'native_before_allowed': require_value(last_native[0]).lateralAllowed, 'native_before_requested': require_value(last_native[0]).requestedLateral,
             'native_controls': native.get_controls_allowed(), 'native_after_mask': native.aol_get_permission_mask(),
             'axis': axis.to_dict(), 'command_lat': command.latActive, 'command_long': command.longActive,
             'intent_allowed': card.aol_card_intent.allowed_latch, 'fault_rearm': card.aol_card_intent.fault_rearm,

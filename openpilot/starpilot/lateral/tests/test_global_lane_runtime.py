@@ -85,6 +85,7 @@ def test_actual_controller_paths_apply_generic_lane_curvature_then_withdraw_for_
       feed(controls, now, tick)
       command, _ = controls.state_control()
     assert command.latActive
+    assert controls.last_lane_centering_result is not None
     assert controls.last_lane_centering_result.correction > 0.
     assert controls.lane_centering_applied > 0.
     for tick in range(60, 65):
@@ -128,6 +129,7 @@ def test_actual_controller_paths_track_one_current_line_and_withdraw_for_fault(i
         feed(controls, 2_000_000_000 + tick * 10_000_000, tick)
         command, _ = controls.state_control()
       assert command.latActive
+      assert controls.last_lane_centering_result is not None
       assert controls.last_lane_centering_result.correction > 0.
       assert controls.lane_centering_applied > 0.
       feed(controls, 2_900_000_000, 90, fault=True)

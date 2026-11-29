@@ -112,8 +112,10 @@ def configuration_data(cp, ci, controller, params, *, manual_status):
     raise ValueError('Invalid reset generation')
   # Settings identity only. It does not describe current physical calibration.
   unit = persistent_unit(cp, raw)
-  epoch = digest(('persistent_vehicle_source_v1', descriptor.cp_sha256, tuple((k, None if raw[k] is None else raw[k].hex()) for k in keys
-    if k != 'SteeringDelayPreferences' or raw[k] is not None), str(cp.carVin) if unit is None else unit))
+  sources = tuple((key, None if value is None else value.hex())
+                  for key, value in ((name, raw[name]) for name in keys)
+                  if key != 'SteeringDelayPreferences' or value is not None)
+  epoch = digest(('persistent_vehicle_source_v1', descriptor.cp_sha256, sources, str(cp.carVin) if unit is None else unit))
   numeric = baseline_values(controller)
   if tuple((key, read_saved(params, key, MAX_DOCUMENT_BYTES)) for key in keys) != snapshots:
     raise ValueError('Steering settings changed during startup')

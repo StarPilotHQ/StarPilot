@@ -8,7 +8,10 @@ from typing import TYPE_CHECKING, cast
 from tinygrad import Device
 from tinygrad.device import Buffer, HCQ_RUNTIME_DEV
 from tinygrad.dtype import AddrSpace, dtypes
-from tinygrad.engine.realize import lower_and_compile
+if TYPE_CHECKING:
+  from tinygrad_model_runtime.legacy9d.tinygrad_repo.tinygrad.engine.realize import lower_and_compile
+else:
+  from tinygrad.engine.realize import lower_and_compile
 from tinygrad.runtime.autogen import libusb
 from tinygrad.renderer.cstyle import ClangRenderer
 from tinygrad.runtime.support import hcq2
@@ -34,11 +37,14 @@ class USBProtection(Protection):
     if ctypes.sizeof(ctypes.c_ulong) != 8 or ctypes.sizeof(ctypes.c_void_p) != 8:
       raise ValueError('Only the qualified 64-bit CPU host ABI is supported')
     self.names = [*self.ffi_names.values(), 'sp_loop_touch', 'sp_loop_check']
-    addresses = [ctypes.cast(getattr(self.usb_library, name), ctypes.c_void_p).value for name in self.names]
-    if any(address is None for address in addresses):
-      raise ValueError('Missing native submission guard')
+    addresses = []
+    for name in self.names:
+      address = ctypes.cast(getattr(self.usb_library, name), ctypes.c_void_p).value
+      if address is None:
+        raise ValueError('Missing native submission guard')
+      addresses.append(address.to_bytes(8, 'little'))
     self.usb_pointer = cast("LegacyBufferFactory", Buffer)(cast(str, HCQ_RUNTIME_DEV.value), len(addresses), dtypes.uint64,
-                              initial_value=b''.join(address.to_bytes(8, 'little') for address in addresses))
+                              initial_value=b''.join(addresses))
     self.fresh_records = []
 
   def protect_call(self, call, *, fresh_source=False):

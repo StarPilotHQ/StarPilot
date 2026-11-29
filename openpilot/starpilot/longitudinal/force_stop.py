@@ -1,6 +1,6 @@
 """Force Stop's model approach, commitment, distance and driver-release policy."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from openpilot.common.realtime import DT_MDL
@@ -38,6 +38,7 @@ class StopTune:
   reanchor_speed_tolerance: float | None = None
   low_speed_hold_mps: float | None = None
   distance_control: bool = False
+  distance_handoff: bool = False
 
 
 def vehicle_tune(fingerprint: str) -> StopTune:
@@ -205,6 +206,12 @@ class ForceStop:
       self.reset()
       return StopPlan()
     available = frame.perception_available
+    if (tune.distance_control and self.forcing and self.from_light and not self.sign_confirmed and
+        frame.dashboard_sign and frame.vision_distance_m is None and self.dash_distance is not None and
+        self.dash_distance <= max(0.0, speed) * dt and 0 < now - self.sign_evidence_ns <= SIGN_ESTIMATE_HOLD_NS):
+      # A repeated dashboard sign cannot relocate a committed light stop to an exhausted estimate.
+      self.sign_evidence_ns = now
+      frame = replace(frame, sign=False, dashboard_sign=False)
     sign_estimate = self._sign_estimate(frame, now, max(0.0, speed) * dt)
     lead = (frame.lead_present and frame.lead_distance_m < tune.lead_veto_m and frame.lead_speed_mps < speed + 2)
     self._queue_step(frame, now, max(0.0, speed) * dt, lead or frame.tracking_lead)
@@ -402,6 +409,8 @@ class ForceStop:
       obstacle = max(0.0,min(self.distance * .93 + offset + tune.distance_bias_m,
                              (self.distance + offset + tune.distance_bias_m) * .93))
     should_stop = self.stop_requested if tune.distance_control else bool(self.forcing and ceiling is not None and ceiling <= .5)
+    if tune.distance_handoff and should_stop and not frame.standstill:
+      obstacle = max(0.0, self.distance * .93 + offset + tune.distance_bias_m)
     return StopPlan(now, ceiling, obstacle, self.forcing, should_stop,
                     max(0.0,self.distance) if self.forcing else 0.0, approach,
                     tune.jerk_scale if self.forcing or approach > 0 else 1.0, bool(held and self.forcing and not overridden),

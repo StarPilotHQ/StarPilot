@@ -147,6 +147,7 @@ class TestModeTransport(unittest.TestCase):
         # replaced. A model tick must keep the prior accepted pair and stop.
         now = MONO + 31 * 50_000_000
         self.assertIs(self.owner.refresh(now, force=True), accepted)
+        assert self.owner.current is not None
         self.assertEqual(self.owner.current.verified_mono_ns, accepted.verified_mono_ns)
         model_tick(31, ModeChoice.CEM)
       return original_replace(source, destination)
@@ -161,8 +162,9 @@ class TestModeTransport(unittest.TestCase):
                                            lateral_context=False, metric=False).rows if row.key == 'conditional:mode')
       change = row_change(row)
       assert change is not None
-      self.assertTrue(ui.apply(replace(change, value='Experimental')))
+      self.assertTrue(ui.apply(replace(change, value='End to End')))
       drive.refresh_saved_driving_mode(MONO + 32 * 50_000_000)
+      assert self.owner.current is not None
       self.assertEqual(self.owner.current.experimental_raw, b'1')
 
     model_tick(32, ModeChoice.STOCK, after_verdict=refresh_experimental_between_main_snapshot_and_baseline)

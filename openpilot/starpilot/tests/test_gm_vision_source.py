@@ -160,6 +160,7 @@ class TestGmVisionSource(unittest.TestCase):
             assert_cap(repeated, 55, sm, driver_set)
             if confirmation:
               self.assertEqual(repeated.result.state.acceptance.accepted, approved)
+              assert repeated.result.acceptance is not None
               self.assertIsNone(repeated.result.acceptance.history_write)
             evidence.speedMps = next_mph * .44704
             evidence.episode += 1
@@ -172,6 +173,7 @@ class TestGmVisionSource(unittest.TestCase):
             accepted_mph = 55 if confirmation else next_mph
             self.assertAlmostEqual(changed.message.slcState.acceptedSpeedLimit, accepted_mph * .44704, places=4)
             assert_cap(changed, accepted_mph, sm, driver_set)
+            assert changed.result.acceptance is not None
             self.assertEqual(changed.result.acceptance.policy, runtime.settings.acceptance)
             sm.data['carControl'].longActive = False
             sm.advance(5_080_000_000)

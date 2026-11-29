@@ -504,10 +504,12 @@ class TestOnroadFavorites(unittest.TestCase):
     with patch.object(runtime_app, 'ui_state', native), patch.object(runtime_app, '_slc_action_publisher') as publisher:
       action = session.native_favorite_actions(Mock(), Mock(), experimental)[EXPERIMENTAL]
       assert action.available and action.invoke()
+      assert session.conditional_actions is not None
       args = session.conditional_actions.dispatch.call_args.args
       assert args == (context, native.sm, native.CP, publisher.return_value)
       experimental.assert_not_called()
       assert action.token == session.native_favorite_actions(Mock(), Mock(), experimental)[EXPERIMENTAL].token
+      assert session.conditional_actions is not None
       session.conditional_actions.context.return_value = NS(token='changed-settings')
       assert action.token != session.native_favorite_actions(Mock(), Mock(), experimental)[EXPERIMENTAL].token
       session._favorite_authority.return_value = False
@@ -518,6 +520,7 @@ class TestOnroadFavorites(unittest.TestCase):
       native.params.get_bool = lambda key: False
       session._conditional_favorite_active.return_value = False
       assert not action.invoke()
+      assert session.conditional_actions is not None
       assert session.conditional_actions.dispatch.call_count == 1
       experimental.assert_not_called()
 
@@ -535,7 +538,7 @@ class TestOnroadFavorites(unittest.TestCase):
     snapshot = ShellSnapshot(ShellMode.ONROAD, Mock(), Mock(), state)
     session.snapshot = Mock(return_value=snapshot)
     invoke = Mock(return_value=True)
-    action = FavoriteAction(EXPERIMENTAL, 'Experimental Mode', available=True, token='current', invoke=invoke)
+    action = FavoriteAction(EXPERIMENTAL, 'End to End', available=True, token='current', invoke=invoke)
     session._native_favorite_actions = Mock(return_value={EXPERIMENTAL: action})
     session._unavailable = Mock()
     projected = session._input_snapshot(ShellMode.ONROAD)

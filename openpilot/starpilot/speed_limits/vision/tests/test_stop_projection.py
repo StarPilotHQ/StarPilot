@@ -82,7 +82,9 @@ class TestStopProjection(unittest.TestCase):
     wrapped.setInput(blob)
     captured = wrapped.rgb256
     blob.fill(1)
+    assert captured is not None
     self.assertEqual(float(captured.max()), 0)
+    assert captured is not None
     self.assertFalse(captured.flags.writeable)
     wrapped.forward_stops()
     wrapped.setInput(blob)
@@ -93,7 +95,7 @@ class TestStopProjection(unittest.TestCase):
     self.assertEqual(self.loads, ['traffic_signs_us_stop_detector.onnx'])
     self.assertIsNone(core.classifier_net)
     self.assertIsNone(core._speed_face_filter)
-    self.assertIsNotNone(core._stop_face_filter.net)
+    assert core._stop_face_filter.net is not None
 
   def test_mode_changes_validate_and_share_one_identity_network(self):
     core = self.core(True)

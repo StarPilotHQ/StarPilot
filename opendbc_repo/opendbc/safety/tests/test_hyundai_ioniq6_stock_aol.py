@@ -7,7 +7,7 @@ from opendbc.safety.tests.libsafety import libsafety_py
 from opendbc.safety.tests.test_hyundai_ioniq6_long import params
 
 
-class TestHyundaiIoniq6StockAol(unittest.TestCase):
+class Ioniq6StockAolFixture(unittest.TestCase):
   def mode(self, raw):
     self.safety = libsafety_py.libsafety
     self.assertEqual(self.safety.set_safety_hooks(structs.CarParams.SafetyModel.hyundaiCanfd, raw), 0)
@@ -44,6 +44,8 @@ class TestHyundaiIoniq6StockAol(unittest.TestCase):
     self.safety.set_aol_test_heartbeat(True)
     self.safety.aol_set_host_request(3)
 
+
+class TestHyundaiIoniq6StockAol(Ioniq6StockAolFixture):
   def test_stock_scc_and_physical_gesture_share_request_gate(self):
     for raw in (0x811, 0x891):
       with self.subTest(raw=raw):

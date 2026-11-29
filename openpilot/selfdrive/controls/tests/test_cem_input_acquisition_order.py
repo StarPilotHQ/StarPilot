@@ -103,7 +103,7 @@ class TestCemInputAcquisitionOrder(unittest.TestCase):
            patch.object(feature_runtime, 'read_slc_settings', side_effect=read):
         runtime, changed = owner.refresh(MONO)
         self.assertTrue(changed)
-        self.assertIsNotNone(runtime)
+        assert runtime is not None
         self.assertEqual(owner.configuration, expected)
         self.assertEqual(len(reads), 1)
         self.assertEqual(owner.refresh(MONO+50_000_000), (runtime, False))
@@ -167,6 +167,7 @@ class TestCemDelayedBatchTransport(unittest.TestCase):
           manual=manual_for_drive(ManualIntent.NONE, self.fixture.drive_id, self.fixture.drive_id+1),
           owner_context=owner_context(source), selected_t_follow_s=1.45,
           selected_t_follow_observed_mono_ns=source)
+        assert result.projected is not None
         self.assertIsNone(result.projected.authority)
         self.assertIsNone(result.override_experimental)
         self.assertEqual(result.status, 'authority_unavailable')
@@ -191,7 +192,7 @@ class TestCemDelayedBatchTransport(unittest.TestCase):
         self.assertEqual(sm['modelV2'].as_builder().to_bytes(), model)
         self.assertEqual(sm.logMonoTime['modelV2'], model_stamp)
         wire = observation(event.slcState, now)
-        self.assertIsNotNone(wire)
+        assert wire is not None
         assert wire is not None
         self.assertEqual(wire.model_ns, model_stamp)
         ack = publish_ack(session='a'*32, sequence=1, observed_ns=now,
@@ -200,7 +201,7 @@ class TestCemDelayedBatchTransport(unittest.TestCase):
         displayed = ConditionalDisplayProjector().project(ack.starpilotSelfdriveState, now_ns=now,
           event_ns=now, selfdrive_ns=now-1_000_000, drive_id=self.fixture.drive_id,
           selfdrive_experimental=True, selfdrive_enabled=True, long_active=True, car_valid=True, system_long=True)
-        self.assertIsNotNone(displayed)
+        assert displayed is not None
         self.assertEqual(displayed.reason, 'cem_stop')
         self.assertTrue(displayed.effective_experimental)
 

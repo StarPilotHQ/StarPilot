@@ -156,7 +156,8 @@ def load_laboratory_pair(cam_w: int, cam_h: int, config: dict, *, root: Path = R
     loaded.append(load_verified_model(cam_w, cam_h, Path(role['path']), role['version'], role['chestnut'],
                                       role['model_id'], role['sha256'], root=root, coherent_warp=coherent))
     if coherent is not None:
-      from openpilot.starpilot.models.laboratory_replay import enable_replay
+      from openpilot.starpilot.models.laboratory_replay import enable_replay, keep_mapped_image_on_qcom
+      keep_mapped_image_on_qcom(loaded[-1][0])
       enable_replay(loaded[-1][0])
     contracts.append(role['source_contract'])
   pair = LaboratoryPair(loaded[0][0], loaded[1][0], loaded[0][1], loaded[1][1], tuple(contracts))

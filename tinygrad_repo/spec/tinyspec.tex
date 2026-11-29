@@ -52,6 +52,8 @@ All nodes in the tinygrad graph are \textbf{UOps}. A UOp is a tuple $(\mathrm{op
   Unbound storage of $n$ elements. \\
 \op{Param} & ($n$) & \texttt{ParamArg} &
   Caller-provided storage. \\
+\op{Extern} & ($n$) & \texttt{ParamArg} &
+  Storage or a bound Variable from outside an exported function. \\
 \op{Const} & () & value &
   A scalar constant with shape $(\ )$. \\
 \op{Binary} & () & data & Raw binary data, has dtype uint8 and shape len($data$)  \\
@@ -59,7 +61,7 @@ All nodes in the tinygrad graph are \textbf{UOps}. A UOp is a tuple $(\mathrm{op
 \end{tabular}
 
 \smallskip
-\texttt{ParamArg} contains slot, dtype, value bounds, name, addrspace, device, volatility, optional image shape, and an optional bound device buffer (absent for \op{Alloc}s). \textbf{addrspace} is \texttt{GLOBAL}, \texttt{LOCAL}, or \texttt{REG}. The flat size $n$ is stated as a concrete weakint \op{Const} in src (an empty \op{Stack} for a scalar), followed by a \texttt{DEVICE} \op{Range} for multi-device storage.
+\texttt{ParamArg} contains slot, dtype, value bounds, name, addrspace, device, volatility, optional image shape, and an optional bound device buffer (absent for \op{Alloc}s and \op{Extern}s). \textbf{addrspace} is \texttt{GLOBAL}, \texttt{LOCAL}, or \texttt{REG}. The flat size $n$ is stated as a concrete weakint \op{Const} in src (an empty \op{Stack} for a scalar), followed by a \texttt{DEVICE} \op{Range} for multi-device storage.
 
 %% ============================================================
 \subsection*{{\color{callblue}Call Ops} \normalfont\small--- function abstraction, like the lambda calculus}
@@ -114,7 +116,7 @@ A value \op{Call} is void: its \op{Sink} body stores to output \op{Param}s bound
 \midrule
 \op{Load} & (buf, alt?, gate?) & --- & Read from buffer into AddrSpace.ALU. \\
 \op{Copy} & (buf,) & device & Copy buf to device arg. \\
-\op{Stage} & $(T, r_0, r_1, \ldots)$ & \texttt{BufferizeOpts?} & Materialize $T$ into storage. \\
+\op{Stage} & $(T, r_0, r_1, \ldots)$ & \texttt{StageOpts?} & Materialize $T$ into storage. \\
   & & & Ranges become leading dimensions. \\
 \bottomrule
 \end{tabular}
@@ -236,15 +238,13 @@ Ternary & $(P, A, B)$
 \textbf{Op} & \textbf{src} & \textbf{arg} & \textbf{Semantics} \\
 \midrule
 \op{Barrier} & (deps\ldots) & --- & Synchronize threads within a workgroup. \\
-\op{Ins} & \ldots & \ldots & A single machine instruction (e.g.\ AMD ISA). \\
 \op{GetAddr} & (buf,) & dev & Lower buf to its address on device dev. \\
 \op{Special} & (bound,) & name & GPU thread/workgroup index (e.g.\ \texttt{gidx0}, \texttt{lidx1}). \\
 \op{If} & (gate,) & --- & Begin conditional execution block. \\
 \op{Endif} & (if,) & --- & End conditional execution block. \\
 \op{Wmma} & (A, B, acc) & config & Warp matrix multiply-accumulate (tensor cores). \\
-\op{Custom} & (args\ldots) & fmt & Inject custom code string into generated source. \\
 \op{AtomicAdd} & (idx, val) & --- & Atomic read-modify-write: \texttt{buf[idx] += val}. \\[4pt]
-\op{CustomFunction} & (meta\ldots) & name & Opaque device function (e.g.\ HW decode). Via \op{Call}. \\
+\op{Native} & (meta\ldots) & native & Opaque native code or device function (e.g.\ HW decode). Via \op{Call}. \\
 \op{Program} & (linear, source, binary) & --- & Compiled kernel: instructions, source, and machine code. \\
 \op{Source} & () & str & Human-readable rendered source code. \\
 \op{Binary} & () & bytes & Compiled machine code. \\
@@ -265,7 +265,7 @@ Every UOp has a \textbf{dtype}, \textbf{shape}, \textbf{device}, \textbf{addrspa
 \textbf{Op} & \textbf{dtype} & \textbf{shape} & \textbf{device} & \textbf{min\_max} \\
 \midrule
 \op{Buffer}, \op{Alloc} & from arg & $(n)$ from src, or $()$ & from arg & dtype range \\
-\op{Param} & from arg & $(n)$ from src, or $()$ & from arg & from src or dtype range \\
+\op{Param}, \op{Extern} & from arg & $(n)$ from src, or $()$ & from arg & from src or dtype range \\
 \op{Const} & from arg & $()$ & \textsc{null} & $[v, v]$ \\[3pt]
 Movement ops & $\mathrm{src}[0].\mathrm{dtype}$ & (see op) & $\mathrm{src}[0].\mathrm{device}$ & $\mathrm{src}[0]$ \\
 \op{Unshard} & $\mathrm{src}[0].\mathrm{dtype}$ & $\mathrm{src}[0]$, each $a_k \times n_k$ & $\mathrm{src}[0].\mathrm{device}$ & $\mathrm{src}[0]$ \\
@@ -312,8 +312,8 @@ Each kernel's iteration space is a set of \op{Range} axes. Every range has an \t
 {\color{axblue}\texttt{GLOBAL}} & \texttt{g} & --- & --- & GPU global workgroup dimension. \\
 {\color{axcyan}\texttt{LOCAL}} & \texttt{l} & g, L & inner/outer & Workgroup local dimension (shared memory). \\
 {\color{axbrcyan}\texttt{WARP}} & \texttt{w} & \multicolumn{2}{l}{(created by \op{TC})} & Warp-level lanes for tensor cores. \\
-{\color{axwhite}\texttt{WEAK}} & \texttt{L} & --- & --- & Optimizable range (default). \\
-{\color{axwhite}\texttt{LOOP}} & \texttt{L} & --- & --- & Pinned sequential loop. \\
+{\color{axwhite}\texttt{WEAK}} & \texttt{L} & --- & --- & Optimizable range. \\
+{\color{axwhite}\texttt{LOOP}} & \texttt{L} & --- & --- & Pinned sequential loop (default). \\
 {\color{axyellow}\texttt{UPCAST}} & \texttt{u} & g, l, L & inner/outer & Vectorization, including reduction unrolling. \\
 \bottomrule
 \end{tabular}
@@ -456,7 +456,7 @@ The result is a reusable graph fragment: the body's storage is represented by \o
 \toprule
 \textbf{Stage} & \textbf{Semantics} \\
 \midrule
-\textbf{Callify} & Transform the Tensor graph into a single stateless function. \\
+\textbf{Export} & Replace the runtime state of the Tensor graph with \op{Extern}s: bound storage (and contiguous views of it) loses its buffer, bound Variables lose their value. The result is a function that can be cached and serialized. \\
 \textbf{Rangeify} & Determine the kernel split of the function. Break everything down to shape () \\
 \textbf{Optimize} & Insert local buffers. Swap and split ranges, and determine which axes are parallel and which are serial. \\
 \textbf{Expand} & Expand the parallel ranges into shape. \\

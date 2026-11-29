@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_SUBARU_H
+#define SAFETY_MODES_SUBARU_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/subaru_stock_aol.h"
@@ -421,7 +422,7 @@ static safety_config subaru_init(uint16_t raw_param) {
   subaru_aol_reset();
   subaru_aol_gear_bus = (uint8_t)(subaru_d_platform ? SUBARU_ALT_BUS : SUBARU_MAIN_BUS);
   const bool legacy_2025 = (base_param == 145U);
-  subaru_aol_legacy_2025 = legacy_2025;
+  subaru_aol_legacy_2025 = legacy_2025 || (base_param == 17U) || sibling_hud;
   subaru_aol_enabled = ((unsigned int)alternative_experience == 32U) &&
     ((param == 209U) || (param == 465U) || (param == 16U) || (param == 0U) || (param == 1U) || (param == 17U) || (param == 145U) ||
      avh || sibling_hud || (param == 177U) || (param == 401U) || (param == 8U) || (param == 520U) || (param == 512U) || (param == 2225U));
@@ -524,3 +525,5 @@ const safety_hooks subaru_hooks = {
   .get_checksum = subaru_get_checksum,
   .compute_checksum = subaru_compute_checksum,
 };
+
+#endif  // SAFETY_MODES_SUBARU_H

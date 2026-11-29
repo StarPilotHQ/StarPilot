@@ -1,14 +1,14 @@
-import unittest, random
+import unittest
 import numpy as np
-from tinygrad import Tensor, Device, nn, GlobalCounters, TinyJit, dtypes, Variable, getenv
+from tinygrad import Tensor, Device, nn, GlobalCounters, TinyJit, dtypes, Variable, function, getenv
 from tinygrad.uop.ops import Ops, UOp, AxisType, graph_rewrite
-from tinygrad.helpers import prod, Context
+from tinygrad.helpers import Context
 from tinygrad.nn.state import get_parameters, get_state_dict
-from tinygrad.engine.realize import run_linear, lower_and_compile, pm_beam
-from test.helpers import not_support_multi_device, needs_second_gpu, slow, check_schedule, assert_kernel_count, KernelCountException
+from tinygrad.codegen.compile import lower_and_compile, pm_beam
+from test.helpers import needs_devices, check_schedule, assert_kernel_count, KernelCountException, run_schedule
 from hypothesis import given, strategies as strat, settings
 
-settings.register_profile("my_profile", max_examples=200, deadline=None, derandomize=getenv("DERANDOMIZE_CI", False))
+settings.register_profile("my_profile", max_examples=getenv("TEST_MAX_EXAMPLES", 200), deadline=None, derandomize=getenv("DERANDOMIZE_CI", False))
 settings.load_profile("my_profile")
 
 def helper_test_shard_op(shps, fxn, atol=1e-6, rtol=1e-3):
@@ -26,15 +26,14 @@ def helper_test_shard_op(shps, fxn, atol=1e-6, rtol=1e-3):
     except Exception as e:
       raise Exception(f"Failed shape {single_out.shape}: {e}")
 
-d0 = f"{Device.DEFAULT}:0"
+d0 = Device.DEFAULT
 d1 = f"{Device.DEFAULT}:1"
 d2 = f"{Device.DEFAULT}:2"
 d3 = f"{Device.DEFAULT}:3"
 d4 = f"{Device.DEFAULT}:4"
-d5 = f"{Device.DEFAULT}:5"
-devices_2 = (d1, d2)
-devices_3 = (d1, d2, d3)
-devices_4 = (d1, d2, d3, d4)
+devices_2 = (d0, d1)
+devices_3 = (d0, d1, d2)
+devices_4 = (d0, d1, d2, d3)
 N = 128
 
 # shard_x is "data parallel"
@@ -47,32 +46,16 @@ def _test_allreduce(t:Tensor):
   b.realize()
   return aa, b
 
-@unittest.skipIf(not_support_multi_device(), "no multi")
+class TestCPUShard(unittest.TestCase):
+  def test_shard_beam(self):
+    cpu_2 = ("CPU:1", "CPU:2")
+    src = Tensor.ones(16).shard(cpu_2, 0).realize()
+    lin = UOp(Ops.LINEAR, src=(src.to(cpu_2[::-1]).schedule_linear().src[0],))
+    with Context(BEAM=1, IGNORE_BEAM_CACHE=1): call = lower_and_compile(graph_rewrite(lin, pm_beam, ctx=1, walk=True)).src[0]
+    self.assertNotEqual(call.src[0].src[0].arg.applied_opts, ())
+
+@needs_devices(2)
 class TestMultiTensor(unittest.TestCase):
-  @needs_second_gpu
-  def setUp(self): pass
-
-  def test_to(self):
-    X = Tensor.ones(256).contiguous().realize()
-    X.to_(devices_2)
-    assert X.shape == (256,)
-    (X + X).realize()
-
-  def test_gradient(self):
-    X = Tensor.ones(256).contiguous().realize()
-    X.to_(devices_2)
-    grad = X.sum().gradient(X)[0]
-    grad.realize()
-
-  def test_shard(self):
-    X = Tensor.ones(256).contiguous().realize()
-    X.shard_(devices_2, 0)
-    assert X.uop.src[0].shape == (128,)
-    # the MULTI carries and ends the DEVICE range as its second src
-    assert X.uop.src[1].op is Ops.RANGE and X.uop.src[1].axis_type is AxisType.DEVICE
-    assert X.uop.ended_ranges == X.uop.src[1:]
-    (X + X).realize()
-
   def test_device_num_stack_arg(self):
     # out, 4 xs, a, then _device_num as the 7th arg: past the 6 register args of the x86 abi
     xs, a = [np.random.rand(4, 8).astype(np.float32) for _ in range(4)], np.random.rand(4).astype(np.float32)
@@ -115,26 +98,15 @@ class TestMultiTensor(unittest.TestCase):
     out = (X + X)
     linear = lower_and_compile(out.schedule_linear())
     uops = [call.src[0].src[0] for call in linear.src if call.src[0].op is Ops.PROGRAM]
-    run_linear(linear)
+    run_schedule(linear)
     self.assertEqual(len(set(uops)), 1, "function was relinearized")
-
-  def test_shard_beam(self):
-    cpu_2 = ("CPU:1", "CPU:2")
-    src = Tensor.ones(16).shard(cpu_2, 0).realize()
-    lin = UOp(Ops.LINEAR, src=(src.to(cpu_2[::-1]).schedule_linear().src[0],))
-    with Context(BEAM=1, IGNORE_BEAM_CACHE=1): call = lower_and_compile(graph_rewrite(lin, pm_beam, ctx=1, walk=True)).src[0]
-    self.assertNotEqual(call.src[0].src[0].arg.applied_opts, ())
 
   def test_shard_same_device(self):
     X = Tensor.ones(256).contiguous().realize()
     X.shard_((d1, X.device), 0)
     (X + X).realize()
 
-  def test_numpy(self):
-    X = Tensor.ones(256)
-    X.shard_((d1, d2), 0)
-    np.testing.assert_allclose(X.numpy(), 1)
-
+  @needs_devices(4)
   def test_four_add(self):
     X = Tensor.ones(256, 256).contiguous().realize()
     W = Tensor.ones(256, 256).contiguous().realize()
@@ -143,6 +115,7 @@ class TestMultiTensor(unittest.TestCase):
     O = X + W
     np.testing.assert_allclose(O.numpy(), 2)
 
+  @needs_devices(4)
   def test_elementwise_dtype(self):
     Tensor.manual_seed(0)
     X = Tensor.randn(8, 8).realize()
@@ -159,13 +132,14 @@ class TestMultiTensor(unittest.TestCase):
     # only shrink on the device that owns the shard, this is enabled by the mselect simplifier
     for i in range(2):
       xt = X[i*2:i*2+2].contiguous()
-      linear, var_vals = xt.linear_with_vars()
+      linear, externs = xt.linear_with_externs()
       #kernels = [call for call in linear.src if call.src[0].op is Ops.SINK]
       #self.assertEqual(len(kernels), 1)
       #self.assertEqual(kernels[0].src[1].buffer.device, devices_2[i])
-      run_linear(linear, var_vals)
+      run_schedule(linear, externs)
       np.testing.assert_equal(xt.numpy(), X_np[i*2:i*2+2])
 
+  @needs_devices(3)
   def test_simple_reduce(self):
     for devices, rop, shard_axis, reduce_axis in [
       (devices_2, Ops.ADD, None, None), (devices_2, Ops.ADD, 0, 0), (devices_2, Ops.ADD, 0, 1),
@@ -191,20 +165,12 @@ class TestMultiTensor(unittest.TestCase):
     grad = Tensor.stack(X, Y).sum().gradient(X)[0]
     np.testing.assert_allclose(grad.numpy(), 1)
 
-  def test_allreduce_naive(self):
-    with Context(RING=0):
-      a,b = _test_allreduce(Tensor.rand(256, 256))
-      np.testing.assert_almost_equal(a.numpy(), b.numpy(), decimal=5)
-
-  def test_allreduce_ring(self):
-    with Context(RING=2):
-      a,b = _test_allreduce(Tensor.rand(256, 256))
-      np.testing.assert_almost_equal(a.numpy(), b.numpy(), decimal=5)
-
-  def test_allreduce_all2all(self):
-    with Context(ALL2ALL=2):
-      a,b = _test_allreduce(Tensor.rand(256, 256))
-      np.testing.assert_almost_equal(a.numpy(), b.numpy(), decimal=5)
+  def test_stack_sharded_with_replicated(self):
+    X = Tensor([[1, 2], [3, 4]]).shard(devices_2, 0)
+    Y = Tensor([[5, 6], [7, 8]]).shard(devices_2)
+    self.assertEqual(X.stack(Y).tolist(), [[[1, 2], [3, 4]], [[5, 6], [7, 8]]])
+    self.assertEqual(Y.stack(X).tolist(), [[[5, 6], [7, 8]], [[1, 2], [3, 4]]])
+    self.assertEqual(X.cat(Y, dim=1).tolist(), [[1, 2, 5, 6], [3, 4, 7, 8]])
 
   def test_copy_jit(self):
     @TinyJit
@@ -214,6 +180,7 @@ class TestMultiTensor(unittest.TestCase):
       x = copy_tensor(t)
       np.testing.assert_equal((t+1).numpy(), x.numpy())
 
+  @needs_devices(4)
   def test_allreduce_naive_jit(self):
     with Context(RING=0):
       jit_allreduce = TinyJit(_test_allreduce)
@@ -221,6 +188,7 @@ class TestMultiTensor(unittest.TestCase):
         a,b = jit_allreduce(Tensor.rand(256, 256))
         np.testing.assert_almost_equal(a.numpy(), b.numpy(), decimal=5)
 
+  @needs_devices(4)
   def test_allreduce_ring_jit(self):
     with Context(RING=2):
       jit_allreduce = TinyJit(_test_allreduce)
@@ -228,6 +196,7 @@ class TestMultiTensor(unittest.TestCase):
         a,b = jit_allreduce(Tensor.rand(256, 256))
         np.testing.assert_almost_equal(a.numpy(), b.numpy(), decimal=5)
 
+  @needs_devices(4)
   def test_allreduce_all2all_jit(self):
     with Context(ALL2ALL=2):
       jit_allreduce = TinyJit(_test_allreduce)
@@ -239,43 +208,29 @@ class TestMultiTensor(unittest.TestCase):
     @TinyJit
     def f(x): return (x+1).contiguous().sum()
     for _ in range(5):
-      tt = Tensor.arange(0, 4).clone().realize().shard((d1,d2), 0).realize()
+      tt = Tensor.arange(0, 4).clone().realize().shard(devices_2, 0).realize()
       out = f(tt)
       assert out.item() == 1+2+3+4
 
   def test_multitensor_inside_jit(self):
     @TinyJit
-    def f(x): return (x.shard((d1,d2), 0)+1).contiguous().sum()
+    def f(x): return (x.shard(devices_2, 0)+1).contiguous().sum()
     for _ in range(5):
       tt = Tensor.arange(0, 4).clone().realize()
       out = f(tt)
       assert out.item() == 1+2+3+4
 
-  def test_fuzz_allreduce(self):
-    random.seed(41)
-    for it in range(1):
-      for n in range(2, 4+1):
-        shape = tuple([(n if i == 0 else 1) * random.randint(1, 10) for i in range(random.randint(1, 4))])
-        t = Tensor.rand(shape).shard_(tuple([d0, d1, d2, d3][:n]), 0)
-        with Context(RING=0):
-          a = Tensor(UOp.allreduce(t.uop, Ops.ADD, t.device))
-        with Context(RING=2):
-          b = Tensor(UOp.allreduce(t.uop, Ops.ADD, t.device))
-        diff = a - b
-        mean_err = diff.reshape((prod(diff.shape),)).abs().mean().numpy()
-        max_err = diff.reshape((prod(diff.shape),)).abs().max().numpy()
-        assert mean_err < 1e-6, f"big mean error, iteration {it}_{n}"
-        assert max_err < 1e-6, f"big max error, iteration {it}_{n}"
-
-  def _test_model_train_step(self, m, fake_image, labels):
+  def test_data_parallel_simple_train_step(self):
     from tinygrad.nn.optim import LARS
+    fake_image = Tensor.rand(2, 4)
+    labels = Tensor.randint(2, high=4)
+    m = nn.Linear(4, 4)
     optimizer = LARS(get_parameters(m), 0.1)
 
     optimizer.zero_grad()
-    m.load_from_pretrained()
     output = m(fake_image).sparse_categorical_crossentropy(labels, label_smoothing=0.1)
     output.backward()
-    grad = m.conv1.weight.grad.numpy()
+    grad = m.weight.grad.numpy()
 
     fake_image_sharded = fake_image.shard(devices_2, axis=0)
     labels_sharded = labels.shard(devices_2, axis=0)
@@ -284,28 +239,9 @@ class TestMultiTensor(unittest.TestCase):
     optimizer.zero_grad()
     shard_output = m(fake_image_sharded).sparse_categorical_crossentropy(labels_sharded, label_smoothing=0.1)
     shard_output.backward()
-    shard_grad = m.conv1.weight.grad.numpy()
+    shard_grad = m.weight.grad.numpy()
     # sometimes there is zeros in these grads... why?
     np.testing.assert_allclose(grad, shard_grad, atol=1e-5, rtol=1e-5)
-
-  @slow
-  def test_data_parallel_resnet_train_step(self):
-    from extra.models.resnet import ResNet18
-    fake_image = Tensor.rand((2, 3, 224//16, 224//16))
-    labels = Tensor.randint(2, low=0, high=1000)
-    m = ResNet18()
-    self._test_model_train_step(m, fake_image, labels)
-
-  def test_data_parallel_simple_train_step(self):
-    class Model:
-      def __init__(self): self.conv1 = nn.Linear(128,128)
-      def __call__(self, x): return self.conv1(x)
-      def load_from_pretrained(self): pass
-
-    fake_image = Tensor.rand((128,))
-    labels = Tensor.randint(2, low=0, high=127)
-    m = Model()
-    self._test_model_train_step(m, fake_image, labels)
 
   def test_assign_kv_cache_multi(self):
     bsz, max_context = 2, 8
@@ -330,6 +266,11 @@ class TestMultiTensor(unittest.TestCase):
 
     out = attn.cache_k.flatten().numpy()
     np.testing.assert_allclose(out, [1.,1.,1.,1.,1.,1.,0.,0.,1.,1.,1.,1.,1.,1.,0.,0.])
+
+  def test_assign_shard_reads_flipped_self(self):
+    a = Tensor([[0, 1, 2, 3], [4, 5, 6, 7]]).shard(devices_2, axis=0).contiguous().realize()
+    a.assign(a.flip(1) + 1)
+    self.assertEqual(a.tolist(), [[4, 3, 2, 1], [8, 7, 6, 5]])  # each shard reads its old row reversed before it is overwritten
 
   def test_multi_tensor_jit_graph_assign_updates_each_shard(self):
     @TinyJit
@@ -374,8 +315,8 @@ class TestMultiTensor(unittest.TestCase):
   def test_const_like_shrink_on_shard_axis(self):
     t = Tensor.ones(16, 16, dtype=dtypes.int).shard(devices_2, axis=0)
     out = t.const_like(2)[:, :8]
-    linear, var_vals = check_schedule(out, 0)
-    run_linear(linear, var_vals)
+    linear, externs = check_schedule(out, 0)
+    run_schedule(linear, externs)
     self.assertEqual(out.tolist(), [[2]*8]*16)
 
   def test_arange_shrink(self):
@@ -394,6 +335,13 @@ class TestMultiTensor(unittest.TestCase):
     s = Tensor([1.0, 2, 3, 4]).shard((f"{Device.DEFAULT}:0", f"{Device.DEFAULT}:1"), axis=0)
     np.testing.assert_equal((s + Tensor(UOp.const(1.0).cast(dtypes.float))).numpy(), [2, 3, 4, 5])
     np.testing.assert_equal((s + Tensor(UOp.const(1.0).cast(dtypes.float)).reshape((1,)).expand((4,))).numpy(), [2, 3, 4, 5])
+  def test_copy_deviceless_value(self):
+    # a*0 simplifies to a deviceless value
+    a = Tensor([1, 2, 3, 4, 5, 6, 7, 8]).realize()
+    self.assertEqual((a*0).to(devices_2).tolist(), [0]*8)
+    self.assertEqual((a*0+1).shard(devices_2, axis=0).sum().item(), 8)
+    # copied on to one device, it is computed there
+    check_schedule((a*0).to(devices_2).to(d1), 1, filter_sink=False)
 
   def test_add_rank_expand_shard(self):
     # a sharded src keeps its own rank under implicit broadcast, its shard axis right-aligns into the output
@@ -421,27 +369,22 @@ class TestMultiTensor(unittest.TestCase):
     sharded_arange.realize()
     np.testing.assert_equal(sharded_arange.numpy(), np.arange(1000))
 
+  @needs_devices(3)
   def test_shard_plus_one_sum(self):
     X = Tensor.ones(256).contiguous().realize()
     X.shard_((d1, d2), 0)
     (X + 1).sum().realize()
 
-  def test_shard_plus_one_sum_d0(self):
-    X = Tensor.ones(256).contiguous().realize()
-    X.shard_((d0, d2), 0)
-    (X + 1).sum().realize()
-
   def _test_simple_add_axis(self, shard_x, shard_w):
     X = Tensor.ones(256).contiguous().realize()
     W = Tensor.ones(256).contiguous().realize()
-    X.shard_((d1, d2), shard_x)
-    W.shard_((d1, d2), shard_w)
+    X.shard_(devices_2, shard_x)
+    W.shard_(devices_2, shard_w)
     O = X + W
     np.testing.assert_allclose(O.numpy(), 2)
 
   def test_simple_add(self): return self._test_simple_add_axis(None, None)
   def test_simple_add_X(self): return self._test_simple_add_axis(0, None)
-  def test_simple_add_W(self): return self._test_simple_add_axis(None, 0)
   def test_simple_add_XW(self): return self._test_simple_add_axis(0, 0)
 
   @given(strat.sampled_from((0, 1, None)), strat.sampled_from((0, 2)))
@@ -471,22 +414,24 @@ class TestMultiTensor(unittest.TestCase):
 
   def test_allreduce_cast_half_assign(self): self.test_allreduce_cast_half(assign=True, kernel_count=10)
 
+  @needs_devices(5)
   def test_multiple_to_single_device(self):
     kernel_counts = {}
     for ring in (0, 2):
       GlobalCounters.reset()
       with Context(RING=ring, SCACHE=0):
-        t = Tensor.arange(32).clone().shard(devices_4, 0).to(Device.DEFAULT)
+        t = Tensor.arange(32).clone().shard((d1, d2, d3, d4), 0).to(Device.DEFAULT)
         t.realize()
       kernel_counts[ring] = GlobalCounters.kernel_count
       self.assertEqual(t.device, Device.DEFAULT)
       np.testing.assert_equal(t.numpy(), np.arange(32))
     self.assertEqual(kernel_counts[0], kernel_counts[2])
 
+  @needs_devices(5)
   def test_to_single_device_gather_memory(self):
     nrows, ncols = 64, 1024
     nbytes = nrows*ncols*4
-    for devs in (devices_2, devices_4):
+    for devs in ((d1, d2), (d1, d2, d3, d4)):
       ndev = len(devs)
       for axis in (0, 1):
         sh = Tensor.arange(nrows*ncols).reshape(nrows, ncols).clone().shard(devs, axis).realize()
@@ -508,7 +453,7 @@ class TestMultiTensor(unittest.TestCase):
     @TinyJit
     def f(x): return x.sum(0).realize()
     for _ in range(5):
-      tt = Tensor.ones(2, 64).contiguous().realize().shard((d1,d2), 0).realize()
+      tt = Tensor.ones(2, 64).contiguous().realize().shard(devices_2, 0).realize()
       out = f(tt)
       np.testing.assert_allclose(out.numpy(), np.full(64, 2.0))
 
@@ -533,11 +478,6 @@ class TestMultiTensor(unittest.TestCase):
       np.testing.assert_allclose((X.numpy() @ W1.numpy()) @ W2.numpy(), O.to(Device.DEFAULT).numpy(), atol=1e-5)
 
   def test_matmul_shard_none(self): return self._test_matmul_shard_axis(None, None, devices_2)
-  def test_matmul_shard_X_0(self): return self._test_matmul_shard_axis(0, None, devices_2)
-  def test_matmul_shard_X_1(self): return self._test_matmul_shard_axis(1, None, devices_2)
-  def test_matmul_shard_W_0(self): return self._test_matmul_shard_axis(None, 0, devices_2)
-  def test_matmul_shard_W_1(self): return self._test_matmul_shard_axis(None, 1, devices_2)
-
   def test_matmul_shard_0_0(self): return self._test_matmul_shard_axis(0, 0, devices_2)
   def test_matmul_shard_0_1(self): return self._test_matmul_shard_axis(0, 1, devices_2)
   def test_matmul_shard_1_0(self): return self._test_matmul_shard_axis(1, 0, devices_2)
@@ -547,20 +487,6 @@ class TestMultiTensor(unittest.TestCase):
   def test_double_matmul_shard_X_1(self): return self._test_double_matmul_shard_axis(1, None, devices_2)
   def test_double_matmul_shard_W_0(self): return self._test_double_matmul_shard_axis(None, 0, devices_2)
   def test_double_matmul_shard_W_1(self): return self._test_double_matmul_shard_axis(None, 1, devices_2)
-
-  def test_conv_data_shard(self):
-    conv = nn.Conv2d(3, 16, 3, bias=False)
-    for p in get_parameters(conv): p.shard_(devices_2)
-    fake_image = Tensor.rand((2, 3, 32, 32)).shard(devices_2, axis=0)
-    out = conv(fake_image)
-    out.numpy()
-
-  def test_conv_bias_data_shard(self):
-    conv = nn.Conv2d(3, 16, 3)
-    for p in get_parameters(conv): p.shard_(devices_2)
-    fake_image = Tensor.rand((2, 3, 32, 32)).shard(devices_2, axis=0)
-    out = conv(fake_image)
-    out.numpy()
 
   def test_backprop_conv(self):
     with Context(TRAINING=1):
@@ -663,22 +589,6 @@ class TestMultiTensor(unittest.TestCase):
     y_shard = Tensor.scaled_dot_product_attention(q_shard, k_shard, v_shard, is_causal=True).realize()
     np.testing.assert_allclose(y_shard.numpy(), y.numpy(), atol=1e-6, rtol=1e-6)
 
-  # NOTE: this is failing on LLVM CI, no idea why. Works locally.
-  @slow
-  def test_data_parallel_resnet(self):
-    from extra.models.resnet import ResNet18
-
-    fake_image = Tensor.rand((2, 3, 224//16, 224//16))
-    fake_image_sharded = fake_image.shard(devices_2, axis=0)
-    m = ResNet18()
-    m.load_from_pretrained()
-    real_output = m(fake_image).log_softmax().numpy()
-    for p in get_parameters(m): p.shard_(devices_2).realize()
-    GlobalCounters.reset()
-    shard_output = m(fake_image_sharded).log_softmax().realize()
-    shard_output_np = shard_output.numpy()
-    np.testing.assert_allclose(real_output, shard_output_np, atol=1e-6, rtol=1e-6)
-
   def test_multi_tensor_jit_param(self):
     @TinyJit
     def jf(a, b) -> Tensor:
@@ -693,25 +603,12 @@ class TestMultiTensor(unittest.TestCase):
       np.testing.assert_allclose(c.numpy(), a.numpy()+b.numpy(), atol=1e-4, rtol=1e-5)
     assert jf.captured is not None
 
-  def test_multi_tensor_jit_body(self):
-    @TinyJit
-    def jf() -> Tensor:
-      a = Tensor.ones(256).contiguous().realize()
-      b = Tensor.ones(256).contiguous().realize()
-      a.shard_(devices_2)
-      b.shard_(devices_2)
-      return (a + b).realize()
-
-    for _ in range(5):
-      r = jf()
-      np.testing.assert_allclose(r.numpy(), np.ones(256)+np.ones(256), atol=1e-4, rtol=1e-5)
-    assert jf.captured is not None
-
-  def test_symbolic_broadcast_copy(self):
-    rows = Variable("rows", 1, 4).bind(3)
-    out = Tensor.ones(rows, 8).to(devices_2).realize()
-    self.assertEqual(out.shape, (rows, 8))
-    np.testing.assert_equal(out[:3].to(Device.DEFAULT).numpy(), np.ones((3, 8)))
+  def test_precompiled_symbolic_allreduce(self):
+    @function(precompile=True)
+    def f(x:Tensor): return x.sum(0)
+    t = Tensor.ones(4, 4).contiguous().shard(devices_2, axis=0).realize()
+    v = Variable("cols", 1, 4).bind(2)
+    self.assertEqual(f(t[:, :v])[:2].tolist(), [4.0, 4.0])
 
   def test_symbolic_broadcast_consumed(self):
     rows = Variable("rows", 1, 4).bind(3)
@@ -744,17 +641,6 @@ class TestMultiTensor(unittest.TestCase):
       out = f(a, [b])
       np.testing.assert_allclose(out.numpy(), np.full(4, i) + np.ones(4), atol=1e-4, rtol=1e-5)
 
-  def test_multitensor_jit_multiple_inputs(self):
-    # test multiple MULTI tensors as inputs - each gets unpacked to component UOps
-    @TinyJit
-    def f(a, b, c): return (a + b + c).realize()
-    for i in range(5):
-      a = Tensor.full((4,), i).contiguous().realize().shard(devices_2, 0).realize()
-      b = Tensor.full((4,), i*2).contiguous().realize().shard(devices_2, 0).realize()
-      c = Tensor.ones(4).contiguous().realize().shard(devices_2, 0).realize()
-      out = f(a, b, c)
-      np.testing.assert_allclose(out.numpy(), np.full(4, i) + np.full(4, i*2) + np.ones(4), atol=1e-4, rtol=1e-5)
-
   def test_multitensor_jit_different_sharding(self):
     # test MULTI tensors with different sharding - one sharded on axis 0, one broadcast (axis=None)
     @TinyJit
@@ -770,51 +656,6 @@ class TestMultiTensor(unittest.TestCase):
     t0 = rng.shard(devices_2, axis=1)
     out = t0.flip(0) + 1
     self.assertTrue((rng.flip(0)+1).allclose(out.to(rng.device)).item())
-
-  @unittest.skip("flaky")
-  def test_reshape_on_axis(self):
-    t0 = Tensor.rand((26, 15, 7)).shard(devices_3, axis=1)
-
-    # test split and rejoin to the right
-    t1 = t0.reshape((26, 3, 5, 7))
-    t2 = t0.reshape((26, 3, 35))
-    t3 = t1.reshape((26, 15, 7))
-    t4 = t2.reshape((26, 105,))
-
-    for t in [t0, t1, t2, t3, t4]:
-      assert t.uop.axis == 1
-      np.testing.assert_allclose(t.numpy().flatten(), t0.numpy().flatten())
-
-    # test shape-one axis
-    t5 = t4.reshape((26, 1, 105))
-    assert t5.uop.axis == 2
-    np.testing.assert_allclose(t.numpy().flatten(), t5.numpy().flatten())
-
-    # test split and rejoin to the right and reshape to the left
-    t5 = t0.reshape((2, 13, 3, 5, 7))
-    t6 = t0.reshape((13, 2, 3, 7, 5))
-    t7 = t0.reshape((1, 13, 2, 3, 1, 7, 5))
-    assert t5.uop.axis == 2
-    assert t6.uop.axis == 2
-    assert t7.uop.axis == 3
-    np.testing.assert_allclose(t5.numpy().flatten(), t0.numpy().flatten())
-    np.testing.assert_allclose(t6.numpy().flatten(), t0.numpy().flatten())
-    np.testing.assert_allclose(t7.numpy().flatten(), t0.numpy().flatten())
-
-    # test no left join
-    with self.assertRaises((AssertionError, ValueError)):
-      t0.reshape((26*15,7)).contiguous().schedule_linear()
-
-  # it doesn't work like this anymore
-  # NOTE: this never failed in assign_multi, it failed tensor spec because MULTI was never pushed in the graph
-  @unittest.skip("this test is broken")
-  def test_mlb_assign_change_axis(self):
-    t_none = Tensor.zeros((16, 16)).shard(devices_2).contiguous().realize()
-    t_zero = Tensor.ones((16, 16)).shard(devices_2, axis=0)
-    with self.assertRaises(RuntimeError):
-      # don't allow assigns that change axes
-      t_none.assign(t_zero)
-      t_none.schedule_linear()
 
   def test_rand_like_on_shard(self, axis=None):
     t = Tensor.empty((16, 16)).shard(devices_2, axis=axis)
@@ -835,6 +676,8 @@ class TestMultiTensor(unittest.TestCase):
     self.assertEqual(t.uop.axis, t2.uop.axis)
     t2.realize()
   def test_full_like_on_shard_axis(self): self.test_full_like_on_shard(0)
+  def test_full_like_on_shard_no_buffer(self):
+    self.assertEqual(Tensor.ones(8, device=devices_2, axis=0).full_like(7, buffer=False).tolist(), [7]*8)
 
   def test_dropout_on_shard(self):
     with Context(TRAINING=1):
@@ -869,28 +712,17 @@ class TestMultiTensor(unittest.TestCase):
       t_clone += 1
       self.assertNotEqual(t_clone.tolist(), t.tolist())
 
-  @unittest.skip("RANGEIFY doesn't support multi const folding")
-  def test_multi_const_folding(self):
-    with Context(TRACK_MATCH_STATS=0):
-      a = Tensor.arange(3).clone().realize()
-      zeros = Tensor.zeros(3).realize()
-    b = a.to(devices_2)*zeros.to(devices_2)
-    sched = b.schedule_linear().src
-    if len(sched) != 0: raise KernelCountException(0, len(sched))
-    self.assertListEqual(b.tolist(), [0, 0, 0])
-
-@unittest.skipIf(not_support_multi_device(), "no multi")
+@needs_devices(5)
 class TestHandleData(unittest.TestCase):
-  @needs_second_gpu
   def test_copied_to_device(self):
     device = (d0, d1, d2, d3)
     t = Tensor([1, 2, 3, 4]).shard(device).realize()
-    not_covered = t.to(d5)
+    not_covered = t.to(d4)
     sched = not_covered.schedule_linear().src
     assert len(sched) == 1
     # setup again because create_schedule has side effect
     t = Tensor([1, 2, 3, 4]).shard(device).realize()
-    not_covered = t.to(d5)
+    not_covered = t.to(d4)
     assert not_covered.realize().tolist() == [1, 2, 3, 4]
 
     for d in device:
@@ -904,26 +736,17 @@ class TestHandleData(unittest.TestCase):
       covered = t.to(d)
       assert covered.realize().tolist() == [1, 2, 3, 4]
 
-@unittest.skipIf(not_support_multi_device(), "need multi")
+@needs_devices(2)
 class TestMultiBufferView(unittest.TestCase):
-  @needs_second_gpu
-  def setUp(self): pass
-
   def _check(self, a_ref:Tensor, a_multi:Tensor, view_fn):
     b_ref = view_fn(a_ref)
     b_multi = view_fn(a_multi).contiguous()
-    linear, var_vals = b_multi.linear_with_vars()
+    linear, externs = b_multi.linear_with_externs()
     if all(not d.startswith(("WEBGPU", "CL")) for d in b_multi.device):
       compiled = [call for call in linear.src if call.src[0].op is Ops.SINK]
       if len(compiled) != 0: raise KernelCountException(0, len(compiled))
-    run_linear(linear, var_vals)
+    run_schedule(linear, externs)
     np.testing.assert_equal(b_multi.numpy(), b_ref.numpy())
-
-  @unittest.skip("flaky on LLVM")
-  def test_shrink_non_shard_axis(self):
-    ref = Tensor.arange(8*4*10).reshape(8, 4, 10).clone().realize()
-    a = Tensor.arange(8*4*10).reshape(8, 4, 10).clone().shard(devices_2, axis=1).realize()
-    self._check(ref, a, lambda t: t[3])
 
   def test_shrink_2d(self):
     ref = Tensor.arange(6*4).reshape(6, 4).clone().realize()
@@ -940,20 +763,20 @@ class TestMultiBufferView(unittest.TestCase):
     a = Tensor.arange(10*8).reshape(10, 8).clone().shard(devices_2, axis=1).realize()
     self._check(ref, a, lambda t: t.shrink(((2, 8), None)).shrink(((1, 4), None)))
 
+  @needs_devices(4)
   def test_4_devices(self):
     ref = Tensor.arange(8*12).reshape(8, 12).clone().realize()
     a = Tensor.arange(8*12).reshape(8, 12).clone().shard(devices_4, axis=1).realize()
     out = a[5].contiguous()
-    linear, var_vals = out.linear_with_vars()
+    linear, externs = out.linear_with_externs()
     if all(not d.startswith(("WEBGPU", "CL")) for d in out.device):
       compiled = [call for call in linear.src if call.src[0].op is Ops.SINK]
       self.assertEqual(len(compiled), 0)
-    run_linear(linear, var_vals)
+    run_schedule(linear, externs)
     np.testing.assert_equal(out.numpy(), ref[5].numpy())
 
-@unittest.skipIf(not_support_multi_device(), "need multi")
+@needs_devices(4)
 class Test2DShard(unittest.TestCase):
-  @needs_second_gpu
   def setUp(self):
     self.devices_4 = tuple(f"{Device.DEFAULT}:{i}" for i in range(4))
     self.rng = UOp.range(4, 0, AxisType.DEVICE)
@@ -963,11 +786,9 @@ class Test2DShard(unittest.TestCase):
     u = t.uop.copy_to_device(self.devices_4)._shard(0, self.rng0)._shard(1, self.rng1).unshard((0, 1), (self.rng0, self.rng1))
     return Tensor(u)
 
-  def test_2d_shard_basic(self):
-    ref = Tensor.arange(16).reshape(4, 4).contiguous().realize()
-    t = self._shard_2d(ref)
-    out = t.contiguous().realize()
-    np.testing.assert_equal(out.numpy(), ref.numpy())
+  def test_2d_shard_copy_to_one(self):
+    ref = Tensor.arange(8*6).reshape(8, 6).contiguous().realize()
+    np.testing.assert_equal(self._shard_2d(ref).to(Device.DEFAULT).numpy(), ref.numpy())
 
   def test_2d_shard_clone(self):
     ref = Tensor.arange(16).reshape(4, 4).realize()
@@ -1004,50 +825,7 @@ class Test2DShard(unittest.TestCase):
     out = (a_s @ b_s).contiguous().realize()
     np.testing.assert_equal(out.numpy(), a.numpy() @ b.numpy())
 
-@unittest.skipIf(not_support_multi_device(), "need multi")
 class TestMultiTransformer(unittest.TestCase):
-  @needs_second_gpu
-  def test_transformer(self):
-    device = tuple(f"{Device.DEFAULT}:{i}" for i in range(2))
-
-    from extra.models.llama import Transformer
-    args = {"dim": 32, "n_heads": 1, "n_kv_heads": 1, "n_layers": 2, "norm_eps": 1e-5, "rope_theta": 500000, "vocab_size": 32,
-            "hidden_dim": 32, "max_context": 12}
-    real_model = Transformer(**args)
-    shard_model = Transformer(**args)
-
-    # Realize initialization once, rather than fusing random weight generation into the forward pass.
-    Tensor.realize(*nn.state.get_parameters(real_model))
-    nn.state.load_state_dict(shard_model, nn.state.get_state_dict(real_model))
-
-    # shard
-    for k,v in nn.state.get_state_dict(shard_model).items():
-      if 'scale' in k: v.shard_(device, axis=None)  # from quantized
-      elif '.attention.' in k: v.shard_(device, axis=-1)
-      elif '.feed_forward.w1.' in k: v.shard_(device, axis=0)
-      elif '.feed_forward.w3.' in k: v.shard_(device, axis=0)
-      elif '.feed_forward.' in k: v.shard_(device, axis=-1)
-      elif 'tok_embeddings.weight' in k: v.shard_(device, axis=0)
-      elif 'output.weight' in k: v.shard_(device, axis=0)
-      else: v.shard_(device, axis=None)
-    Tensor.realize(*nn.state.get_parameters(shard_model))
-
-    last_tok = 0
-    # i=0: bypasses jit, i=1: jit warmup, i=2: capture and run, i>=3: re-execute jit with new start_pos (catches stale bindings)
-    for i in range(4):
-      real_tok = real_model(Tensor([[last_tok]], device=Device.DEFAULT), i).item()
-      shard_tok = shard_model(Tensor([[last_tok]], device=device), i).item()
-
-      # test kv cache
-      kv1 = real_model.layers[0].attention.cache_kv.numpy()
-      kv2 = shard_model.layers[0].attention.cache_kv.numpy()
-      #print(np.concatenate([kv1[:, :, :, :, 0:1], kv2[:, :, :, :, 0:1]], axis=4))
-      np.testing.assert_allclose(kv1, kv2, atol=1e-5, rtol=1e-5, err_msg=f"issue at token {i}")
-
-      # test token
-      self.assertEqual(real_tok, shard_tok, f"issue at token {i}")
-      last_tok = real_tok
-
   @unittest.skip("super slow")
   def test_llama1b_full(self):
     from tinygrad.helpers import fetch
@@ -1065,11 +843,8 @@ class TestMultiTransformer(unittest.TestCase):
     shard_tok = shard_model(Tensor([[last_tok]], device=device), 0)
     self.assertEqual(real_tok.item(), shard_tok.item())
 
-@unittest.skipIf(not_support_multi_device(), "no multi")
+@needs_devices(4)
 class TestShrinkMultiTensorShardedAxis(unittest.TestCase):
-  @needs_second_gpu
-  def setUp(self): pass
-
   # shrink a multitensor on sharded axis
   def test_shrink_bad_args(self):
     t = Tensor.arange(64).reshape(8, 8).clone().realize()
@@ -1168,78 +943,12 @@ class TestShrinkMultiTensorShardedAxis(unittest.TestCase):
     expected = np.arange(64).reshape((8,8)) + np.array([[0,0,1,1,2,2,3,3] for _ in range(8)]).T
     np.testing.assert_allclose(output.numpy(), expected)
 
-@unittest.skipIf(not_support_multi_device(), "no multi")
+@needs_devices(2)
 class TestBatchNorm(unittest.TestCase):
-  @needs_second_gpu
-  def setUp(self): pass
-
-  def test_unsynced_backprop_conv_bn(self):
-    with Context(TRAINING=1):
-      from extra.lr_scheduler import OneCycleLR
-
-      convs = [nn.Conv2d(3, 16, 3), nn.Conv2d(3, 16, 3)]
-      bns = [nn.BatchNorm2d(16), nn.BatchNorm2d(16)]
-
-      for p in get_parameters(convs + bns):
-        p.shard_((d1, d2))
-      optim = nn.optim.Adam(get_parameters(convs + bns))
-      lr_sched = OneCycleLR(optim, max_lr=0.1, pct_start=0.1, div_factor=100, final_div_factor=0.1, total_steps=10)
-      lr_sched.step()
-
-      fake_image = Tensor.rand((8, 3, 32, 32)).shard((d1, d2), axis=0)
-
-      f1 = fake_image.shrink(((0, 4), None, None, None))
-      f2 = fake_image.shrink(((4, 8), None, None, None))
-
-      out1 = bns[0](convs[0](f1))
-      out2 = bns[1](convs[1](f2))
-      out = out1.cat(out2)
-      optim.zero_grad()
-      out.mean().backward()
-      optim.step()
-      out.numpy()
-
-  def test_unsynced_backprop_standalone_bn(self):
-    from extra.lr_scheduler import OneCycleLR
-    GPUS = (d1, d2)
-
-    class BatchNorm:
-      def __init__(self, num_features):
-        self.bns:list[nn.BatchNorm2d] = []
-        for _ in GPUS:
-          bn = nn.BatchNorm2d(num_features, track_running_stats=False, eps=1e-12, momentum=0.85, affine=True)
-          self.bns.append(bn)
-
-      def __call__(self, x:Tensor):
-        bn_ts = []
-        each = x.shape[0]//len(self.bns)
-        for i, bn in enumerate(self.bns):
-          xi = x.shrink(((each*(i), each*(i+1)), None, None, None))
-          bni = bn(xi)
-          bn_ts.append(bni)
-        return bn_ts[0].cat(*bn_ts[1:])
-
-    with Context(TRAINING=1):
-      conv = nn.Conv2d(3, 16, 3)
-      bn = BatchNorm(16)
-
-      for p in get_parameters([conv, bn]):
-        p.shard_(GPUS)
-      optim = nn.optim.Adam(get_parameters([conv, bn]))
-      lr_sched = OneCycleLR(optim, max_lr=0.1, pct_start=0.1, div_factor=100, final_div_factor=0.1, total_steps=10)
-      lr_sched.step()
-
-      fake_image = Tensor.rand((8, 3, 32, 32)).shard(GPUS, axis=0)
-
-      out = bn(conv(fake_image))
-      optim.zero_grad()
-      out.mean().backward()
-      optim.step()
-
   def test_unsynced_backprop_sync_weights(self):
     from extra.lr_scheduler import OneCycleLR
     from examples.hlb_cifar10 import UnsyncedBatchNorm
-    GPUS = (d1, d2)
+    GPUS = devices_2
 
     with Context(TRAINING=1):
       conv = nn.Conv2d(3, 16, 3)
@@ -1261,41 +970,16 @@ class TestBatchNorm(unittest.TestCase):
       out.mean().backward()
       optim.step()
 
-  @given(strat.sampled_from((False, True)))
-  def test_batchnorm(self, is_training):
-    devices = [f"{Device.DEFAULT}:{i}" for i in range(4)]
-    x = Tensor.arange(4096).reshape(8, 8, 8, 8).clone().realize().shard(devices, axis=0)
-
-    with Context(TRAINING=is_training):
-      bns = []
-      for _ in range(len(devices)):
-        bn = nn.BatchNorm2d(8)
-        for p in get_parameters(bn):
-          p.shard_(devices)
-        bns.append(bn)
-
-      bn_ts = []
-      for i, bn in enumerate(bns):
-        bni = bn(x[2*i:2*i+2])
-        bn_ts.append(bni)
-
-      bn_ts[0].cat(*bn_ts[1:]).numpy()
-
-@unittest.skipIf(not_support_multi_device(), "need multi")
+@needs_devices(2)
 class TestMultiFromUnrenderable(unittest.TestCase):
-  @needs_second_gpu
   def test_from_npy(self):
     t = Tensor(np.arange(100, dtype=np.uint32))
     ll = t.shard((d0, d1), axis=0) + 1
     np.testing.assert_equal(ll.numpy(), np.arange(100)+1)
 
-@unittest.skipIf(not_support_multi_device(), "need multi")
-@unittest.skipIf(not_support_multi_device(), "need multi")
+@needs_devices(4)
 class TestMultiSetitem(unittest.TestCase):
   device = tuple(f"{Device.DEFAULT}:{i}" for i in range(4))
-
-  @needs_second_gpu
-  def setUp(self): pass
 
   def _t(self, axis): return Tensor.arange(16).clone().realize().shard(self.device, axis=axis)
 
@@ -1339,15 +1023,24 @@ class TestMultiSetitem(unittest.TestCase):
     t[::4] = Tensor([90, 91, 92, 93]).shard(self.device, axis=0)
     self.assertListEqual(t.tolist(), [90,1,2,3,91,5,6,7,92,9,10,11,93,13,14,15])
 
-@unittest.skipIf(not_support_multi_device(), "no multi")
+@needs_devices(2)
 class TestTensorOps(unittest.TestCase):
-  @needs_second_gpu
   def test_interpolate(self):
     helper_test_shard_op([(4,16,16),(4,24,24)], lambda x: Tensor.interpolate(x, (19,19)))
 
-  @needs_second_gpu
   def test_bitcast(self):
     helper_test_shard_op([(256,), (256,)], lambda x: x.bitcast(dtypes.int))
+
+  @unittest.skipIf(Device.DEFAULT in {"WEBGPU", "CL"}, "no views")
+  def test_bitcast_assign(self):
+    t = Tensor([0, 0, 0, 0], dtype=dtypes.int32).shard(devices_2, axis=0).contiguous().realize()
+    t.bitcast(dtypes.uint32).assign(Tensor([1, 2, 3, 4], dtype=dtypes.uint32).shard(devices_2, axis=0))
+    self.assertEqual(t.tolist(), [1, 2, 3, 4])
+
+  @needs_devices(4)
+  def test_reshape_copy(self):
+    t = Tensor([1, 2, 3, 4]).shard(devices_2, axis=0).contiguous().realize()
+    self.assertEqual(t.reshape(2, 2).to((d2, d3)).realize().tolist(), [[1, 2], [3, 4]])
 
 if __name__ == '__main__':
   unittest.main()

@@ -7,7 +7,7 @@ from opendbc.car.subaru.carcontroller import CarController
 from opendbc.car.subaru.carstate import CarState
 from opendbc.car.subaru.interface import CarInterface
 from opendbc.car.subaru.tests.test_ascent_angle import setup_controller, step
-from opendbc.car.subaru.values import CAR, CanBus, DBC
+from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS, CanBus, DBC
 from opendbc.safety.tests import test_subaru_gen2_angle_pair as pair
 
 
@@ -23,94 +23,98 @@ def _step_to_hud(controller, command, state):
 
 class TestLegacy2025Aol(unittest.TestCase):
   def test_lkas_dash_state_toggle_emits_button_event_and_toggles_aol(self):
-    cp = CarInterface.get_params(CAR.SUBARU_LEGACY_2025, {0: {}, 1: {}, 2: {}}, [], False, False, False)
-    _, frames = pair.TestSubaruGen2AnglePair.sources(CAR.SUBARU_LEGACY_2025)
-    packer = CANPacker(DBC[CAR.SUBARU_LEGACY_2025][Bus.pt])
-    state = CarState(cp)
-    self.assertTrue(state.aol_enabled)
-    parsers = state.get_can_parsers(cp)
-    state.update(parsers)
-    for parser in parsers.values():
-      parser.update([(1_000_000_000, frames)])
-    ret = state.update(parsers)
-    self.assertTrue(ret.cruiseState.available)
-    self.assertFalse(state.lateral_off)
-    self.assertEqual(len(ret.buttonEvents), 0)
+    for candidate in sorted(FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}):
+      with self.subTest(candidate=candidate):
+        cp = CarInterface.get_params(candidate, {0: {}, 1: {}, 2: {}}, [], False, False, False)
+        _, frames = pair.TestSubaruGen2AnglePair.sources(candidate)
+        packer = CANPacker(DBC[candidate][Bus.pt])
+        state = CarState(cp)
+        self.assertTrue(state.aol_enabled)
+        parsers = state.get_can_parsers(cp)
+        state.update(parsers)
+        for parser in parsers.values():
+          parser.update([(1_000_000_000, frames)])
+        ret = state.update(parsers)
+        self.assertTrue(ret.cruiseState.available)
+        self.assertFalse(state.lateral_off)
+        self.assertEqual(len(ret.buttonEvents), 0)
 
-    # Flip LKAS_Dash_State (0 -> 1) on bus 2: toggles AOL off once and holds Type.lkas press/release for 5 frames.
-    lkas_on = packer.make_can_msg('ES_LKAS_State', CanBus.camera, {'LKAS_Dash_State': 1})
-    parsers[Bus.cam].update([(1_020_000_000, [lkas_on])])
-    ret = state.update(parsers)
-    self.assertTrue(state.lateral_off)
-    lkas_events = [be for be in ret.buttonEvents if be.type == structs.CarState.ButtonEvent.Type.lkas]
-    self.assertEqual([be.pressed for be in lkas_events], [True, False])
-    for idx in range(4):
-      ret = state.update(parsers)
-      self.assertTrue(state.lateral_off)
-      lkas_events = [be for be in ret.buttonEvents if be.type == structs.CarState.ButtonEvent.Type.lkas]
-      self.assertEqual([be.pressed for be in lkas_events], [True, False], f"hold frame {idx + 2}")
-    ret = state.update(parsers)
-    self.assertTrue(state.lateral_off)
-    self.assertEqual([be for be in ret.buttonEvents if be.type == structs.CarState.ButtonEvent.Type.lkas], [])
+        # Flip LKAS_Dash_State (0 -> 1) on bus 2: toggles AOL off once and holds Type.lkas press/release for 5 frames.
+        lkas_on = packer.make_can_msg('ES_LKAS_State', CanBus.camera, {'LKAS_Dash_State': 1})
+        parsers[Bus.cam].update([(1_020_000_000, [lkas_on])])
+        ret = state.update(parsers)
+        self.assertTrue(state.lateral_off)
+        lkas_events = [be for be in ret.buttonEvents if be.type == structs.CarState.ButtonEvent.Type.lkas]
+        self.assertEqual([be.pressed for be in lkas_events], [True, False])
+        for idx in range(4):
+          ret = state.update(parsers)
+          self.assertTrue(state.lateral_off)
+          lkas_events = [be for be in ret.buttonEvents if be.type == structs.CarState.ButtonEvent.Type.lkas]
+          self.assertEqual([be.pressed for be in lkas_events], [True, False], f"hold frame {idx + 2}")
+        ret = state.update(parsers)
+        self.assertTrue(state.lateral_off)
+        self.assertEqual([be for be in ret.buttonEvents if be.type == structs.CarState.ButtonEvent.Type.lkas], [])
 
-    # Flip LKAS_Dash_State (1 -> 0): restores AOL active cleanly.
-    lkas_off = packer.make_can_msg('ES_LKAS_State', CanBus.camera, {'LKAS_Dash_State': 0})
-    parsers[Bus.cam].update([(1_040_000_000, [lkas_off])])
-    ret = state.update(parsers)
-    self.assertFalse(state.lateral_off)
+        # Flip LKAS_Dash_State (1 -> 0): restores AOL active cleanly.
+        lkas_off = packer.make_can_msg('ES_LKAS_State', CanBus.camera, {'LKAS_Dash_State': 0})
+        parsers[Bus.cam].update([(1_040_000_000, [lkas_off])])
+        ret = state.update(parsers)
+        self.assertFalse(state.lateral_off)
 
-    # Toggle off, then drop Cruise_On -> lateral_off resets to False when AOL is enabled.
-    parsers[Bus.cam].update([(1_060_000_000, [lkas_on])])
-    state.update(parsers)
-    self.assertTrue(state.lateral_off)
-    dash_off = packer.make_can_msg('ES_DashStatus', CanBus.camera, {'Cruise_On': 0})
-    parsers[Bus.cam].update([(1_080_000_000, [dash_off])])
-    state.update(parsers)
-    self.assertFalse(state.lateral_off)
+        # Toggle off, then drop Cruise_On -> lateral_off resets to False when AOL is enabled.
+        parsers[Bus.cam].update([(1_060_000_000, [lkas_on])])
+        state.update(parsers)
+        self.assertTrue(state.lateral_off)
+        dash_off = packer.make_can_msg('ES_DashStatus', CanBus.camera, {'Cruise_On': 0})
+        parsers[Bus.cam].update([(1_080_000_000, [dash_off])])
+        state.update(parsers)
+        self.assertFalse(state.lateral_off)
 
   def test_aol_mode_transitions_and_lkas_button_behavior(self):
-    cp = CarInterface.get_params(CAR.SUBARU_LEGACY_2025, {0: {}, 1: {}, 2: {}}, [], False, False, False)
-    _, frames = pair.TestSubaruGen2AnglePair.sources(CAR.SUBARU_LEGACY_2025)
-    packer = CANPacker(DBC[CAR.SUBARU_LEGACY_2025][Bus.pt])
+    for candidate in sorted(FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}):
+      with self.subTest(candidate=candidate):
+        cp = CarInterface.get_params(candidate, {0: {}, 1: {}, 2: {}}, [], False, False, False)
+        _, frames = pair.TestSubaruGen2AnglePair.sources(candidate)
+        packer = CANPacker(DBC[candidate][Bus.pt])
 
-    def init_state(aol_enabled: bool):
-      state = CarState(cp)
-      state.aol_enabled = aol_enabled
-      parsers = state.get_can_parsers(cp)
-      state.update(parsers)
-      for parser in parsers.values():
-        parser.update([(1_000_000_000, frames)])
-      state.update(parsers)
-      return state, parsers
+        def init_state(aol_enabled: bool, cp=cp, frames=frames):
+          state = CarState(cp)
+          state.aol_enabled = aol_enabled
+          parsers = state.get_can_parsers(cp)
+          state.update(parsers)
+          for parser in parsers.values():
+            parser.update([(1_000_000_000, frames)])
+          state.update(parsers)
+          return state, parsers
 
-    def press_lkas(state, parsers, ts_ns: int, dash_state: int):
-      msg = packer.make_can_msg('ES_LKAS_State', CanBus.camera, {'LKAS_Dash_State': dash_state})
-      parsers[Bus.cam].update([(ts_ns, [msg])])
-      return state.update(parsers)
+        def press_lkas(state, parsers, ts_ns: int, dash_state: int, packer=packer):
+          msg = packer.make_can_msg('ES_LKAS_State', CanBus.camera, {'LKAS_Dash_State': dash_state})
+          parsers[Bus.cam].update([(ts_ns, [msg])])
+          return state.update(parsers)
 
-    # 1. AOL ON: AOL Active <-> AOL Off.
-    state, parsers = init_state(True)
-    self.assertFalse(state.lateral_off)
-    press_lkas(state, parsers, 1_020_000_000, 1)
-    self.assertTrue(state.lateral_off)
-    press_lkas(state, parsers, 1_040_000_000, 0)
-    self.assertFalse(state.lateral_off)
+        # 1. AOL ON: AOL Active <-> AOL Off.
+        state, parsers = init_state(True)
+        self.assertFalse(state.lateral_off)
+        press_lkas(state, parsers, 1_020_000_000, 1)
+        self.assertTrue(state.lateral_off)
+        press_lkas(state, parsers, 1_040_000_000, 0)
+        self.assertFalse(state.lateral_off)
 
-    # 2. AOL OFF: forced Off even after LKAS presses.
-    state, parsers = init_state(False)
-    self.assertTrue(state.lateral_off)
-    press_lkas(state, parsers, 1_020_000_000, 1)
-    self.assertTrue(state.lateral_off)
+        # 2. AOL OFF: forced Off even after LKAS presses.
+        state, parsers = init_state(False)
+        self.assertTrue(state.lateral_off)
+        press_lkas(state, parsers, 1_020_000_000, 1)
+        self.assertTrue(state.lateral_off)
 
-    # 3. Dynamic transitions across AOL settings changes.
-    state, parsers = init_state(True)
-    self.assertFalse(state.lateral_off)
-    state.aol_enabled = False
-    state.update(parsers)
-    self.assertTrue(state.lateral_off)
-    state.aol_enabled = True
-    state.update(parsers)
-    self.assertFalse(state.lateral_off)
+        # 3. Dynamic transitions across AOL settings changes.
+        state, parsers = init_state(True)
+        self.assertFalse(state.lateral_off)
+        state.aol_enabled = False
+        state.update(parsers)
+        self.assertTrue(state.lateral_off)
+        state.aol_enabled = True
+        state.update(parsers)
+        self.assertFalse(state.lateral_off)
 
   def test_carcontroller_dash_state_and_steering_across_lateral_modes(self):
     _, controller, command, state = setup_controller(CAR.SUBARU_LEGACY_2025)
@@ -366,53 +370,57 @@ class TestLegacy2025Aol(unittest.TestCase):
       self.assertEqual(info_parser.vl['ES_Infotainment']['LKAS_State_Infotainment'], 3)
 
   def test_carcontroller_aol_manumatic_and_unauthorized_gate(self):
-    cp, _, command, state = setup_controller(CAR.SUBARU_LEGACY_2025)
-    cp.alternativeExperience = 32
-    controller = CarController(DBC[CAR.SUBARU_LEGACY_2025], cp)
-    state.out.gearShifter = structs.CarState.GearShifter.manumatic
-    state.lateral_off = False
-    state.out.steeringAngleDeg = 0.0
-    state.out.steeringRateDeg = 0.0
-    state.out.steeringTorque = 0.0
+    for candidate in sorted(FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}):
+      with self.subTest(candidate=candidate):
+        cp, _, command, state = setup_controller(candidate)
+        cp.alternativeExperience = 32
+        controller = CarController(DBC[candidate], cp)
+        state.out.gearShifter = structs.CarState.GearShifter.manumatic
+        state.lateral_off = False
+        state.out.steeringAngleDeg = 0.0
+        state.out.steeringRateDeg = 0.0
+        state.out.steeringTorque = 0.0
 
-    # Active AOL in manumatic: angle requested, green wheel icon (2), visible left line (1).
-    command.enabled = False
-    command.latActive = True
-    command.hudControl.lanesVisible = True
-    command.hudControl.leftLaneVisible = True
-    command.hudControl.rightLaneVisible = False
-    command.actuators.steeringAngleDeg = -8.0
-    _, decoded = step(controller, command, state)
-    self.assertEqual(decoded['LKAS_Request'], 1)
-    self.assertLess(decoded['LKAS_Output'], 0.0)
-    hud = _step_to_hud(controller, command, state)
-    self.assertEqual(hud['LKAS_Dash_State'], 2)
-    self.assertEqual(hud['LKAS_Left_Line_Visible'], 1)
+        # Active AOL in manumatic: angle requested, green wheel icon (2), visible left line (1).
+        command.enabled = False
+        command.latActive = True
+        command.hudControl.lanesVisible = True
+        command.hudControl.leftLaneVisible = True
+        command.hudControl.rightLaneVisible = False
+        command.actuators.steeringAngleDeg = -8.0
+        _, decoded = step(controller, command, state)
+        self.assertEqual(decoded['LKAS_Request'], 1)
+        self.assertLess(decoded['LKAS_Output'], 0.0)
+        hud = _step_to_hud(controller, command, state)
+        self.assertEqual(hud['LKAS_Dash_State'], 2)
+        self.assertEqual(hud['LKAS_Left_Line_Visible'], 1)
 
-    # Unauthorized gate: when controlsd keeps latActive=False, CarController must never request 0x124 torque/angle.
-    command.latActive = False
-    _, decoded = step(controller, command, state)
-    self.assertEqual(decoded['LKAS_Request'], 0)
-    _, decoded = step(controller, command, state)
-    self.assertEqual(decoded['LKAS_Request'], 0)
+        # Unauthorized gate: when controlsd keeps latActive=False, CarController must never request 0x124 torque/angle.
+        command.latActive = False
+        _, decoded = step(controller, command, state)
+        self.assertEqual(decoded['LKAS_Request'], 0)
+        _, decoded = step(controller, command, state)
+        self.assertEqual(decoded['LKAS_Request'], 0)
 
   def test_legacy_2025_manumatic_transition_and_between_detent_gears(self):
-    cp = CarInterface.get_params(CAR.SUBARU_LEGACY_2025, {0: {}, 1: {}, 2: {}}, [], False, False, False)
-    _, frames = pair.TestSubaruGen2AnglePair.sources(CAR.SUBARU_LEGACY_2025)
-    packer = CANPacker(DBC[CAR.SUBARU_LEGACY_2025][Bus.pt])
-    state = CarState(cp)
-    parsers = state.get_can_parsers(cp)
-    state.update(parsers)
-    for parser in parsers.values():
-      parser.update([(1_000_000_000, frames)])
-    state.update(parsers)
+    for candidate in sorted(FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}):
+      with self.subTest(candidate=candidate):
+        cp = CarInterface.get_params(candidate, {0: {}, 1: {}, 2: {}}, [], False, False, False)
+        _, frames = pair.TestSubaruGen2AnglePair.sources(candidate)
+        packer = CANPacker(DBC[candidate][Bus.pt])
+        state = CarState(cp)
+        parsers = state.get_can_parsers(cp)
+        state.update(parsers)
+        for parser in parsers.values():
+          parser.update([(1_000_000_000, frames)])
+        state.update(parsers)
 
-    Gear = structs.CarState.GearShifter
-    for can_gear, expected_gear in ((121, Gear.drive), (129, Gear.manumatic), (177, Gear.manumatic), (0, Gear.neutral), (4, Gear.park)):
-      msg = packer.make_can_msg('Transmission', 0, {'Gear': can_gear})
-      parsers[Bus.pt].update([(1_020_000_000, [msg])])
-      ret = state.update(parsers)
-      self.assertEqual(ret.gearShifter, expected_gear, f'can_gear={can_gear}')
+        Gear = structs.CarState.GearShifter
+        for can_gear, expected_gear in ((121, Gear.drive), (129, Gear.manumatic), (177, Gear.manumatic), (0, Gear.neutral), (4, Gear.park)):
+          msg = packer.make_can_msg('Transmission', 0, {'Gear': can_gear})
+          parsers[Bus.pt].update([(1_020_000_000, [msg])])
+          ret = state.update(parsers)
+          self.assertEqual(ret.gearShifter, expected_gear, f'{candidate} can_gear={can_gear}')
 
   def test_legacy_2025_acc_lead_led_preserved_and_aol_line_visibility_passthrough(self):
     _, _, command, state = setup_controller(CAR.SUBARU_LEGACY_2025)
@@ -493,47 +501,51 @@ class TestLegacy2025Aol(unittest.TestCase):
     self.assertEqual(hud['LKAS_Left_Line_Visible'], 1)
 
   def test_aol_wheel_icon_park_reverse_neutral_and_shift_debounce(self):
-    _, controller, command, state = setup_controller(CAR.SUBARU_LEGACY_2025)
-    state.out.cruiseState.available = True
-    state.out.vEgo = 0.0
-    state.out.vEgoRaw = 0.0
-    state.out.standstill = True
-    state.aol_enabled = True
-    state.lateral_off = False
-    command.enabled = False
-    command.latActive = False
-    command.hudControl.lanesVisible = True
+    for candidate in sorted(FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}):
+      with self.subTest(candidate=candidate):
+        cp, _, command, state = setup_controller(candidate)
+        cp.alternativeExperience = 32
+        controller = CarController(DBC[candidate], cp)
+        state.out.cruiseState.available = True
+        state.out.vEgo = 0.0
+        state.out.vEgoRaw = 0.0
+        state.out.standstill = True
+        state.aol_enabled = True
+        state.lateral_off = False
+        command.enabled = False
+        command.latActive = False
+        command.hudControl.lanesVisible = True
 
-    # In Park: stays solid green even if steering wheel is moved slightly.
-    state.out.gearShifter = structs.CarState.GearShifter.park
-    state.out.steeringPressed = True
-    self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 2)
-
-    # Fast Park -> Reverse -> Neutral -> Drive shift (< 0.8s) holds green without flashing white.
-    state.out.steeringPressed = False
-    for gear, steps in (
-      (structs.CarState.GearShifter.reverse, 3),
-      (structs.CarState.GearShifter.neutral, 3),
-    ):
-      state.out.gearShifter = gear
-      for _ in range(steps):
+        # In Park: stays solid green even if steering wheel is moved slightly.
+        state.out.gearShifter = structs.CarState.GearShifter.park
+        state.out.steeringPressed = True
         self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 2)
-    state.out.gearShifter = structs.CarState.GearShifter.drive
-    self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 2)
 
-    # Settling in Reverse (>= 0.8s) switches to solid white regardless of steering input.
-    state.out.gearShifter = structs.CarState.GearShifter.reverse
-    for _ in range(9):
-      hud = _step_to_hud(controller, command, state)
-    self.assertEqual(hud['LKAS_Dash_State'], 1)
-    state.out.steeringPressed = True
-    self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 1)
-    state.out.gearShifter = structs.CarState.GearShifter.neutral
-    self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 1)
+        # Fast Park -> Reverse -> Neutral -> Drive shift (< 0.8s) holds green without flashing white.
+        state.out.steeringPressed = False
+        for gear, steps in (
+          (structs.CarState.GearShifter.reverse, 3),
+          (structs.CarState.GearShifter.neutral, 3),
+        ):
+          state.out.gearShifter = gear
+          for _ in range(steps):
+            self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 2)
+        state.out.gearShifter = structs.CarState.GearShifter.drive
+        self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 2)
 
-    # Returning to Park restores solid green cleanly.
-    state.out.gearShifter = structs.CarState.GearShifter.park
-    self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 2)
+        # Settling in Reverse (>= 0.8s) switches to solid white regardless of steering input.
+        state.out.gearShifter = structs.CarState.GearShifter.reverse
+        for _ in range(9):
+          hud = _step_to_hud(controller, command, state)
+        self.assertEqual(hud['LKAS_Dash_State'], 1)
+        state.out.steeringPressed = True
+        self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 1)
+        state.out.gearShifter = structs.CarState.GearShifter.neutral
+        self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 1)
+
+        # Returning to Park restores solid green cleanly.
+        state.out.gearShifter = structs.CarState.GearShifter.park
+        self.assertEqual(_step_to_hud(controller, command, state)['LKAS_Dash_State'], 2)
 
 
 if __name__ == '__main__':

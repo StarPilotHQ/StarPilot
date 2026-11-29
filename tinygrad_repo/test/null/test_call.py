@@ -5,9 +5,9 @@ from tinygrad.codegen import to_program
 from tinygrad.helpers import Target
 from tinygrad.renderer.cstyle import ClangRenderer
 from tinygrad.uop.ops import KernelInfo, Ops
-from tinygrad.schedule import transform_to_call, resolve_linear_call
+from tinygrad.codegen import resolve_linear_call
 
-def sched_key(t:Tensor): return transform_to_call(UOp.sink(t.uop)).body.key
+def sched_key(t:Tensor): return t.export()[0].key
 
 class TestCall(unittest.TestCase):
   def test_call_scalar_param_shape_mismatch(self):
@@ -43,14 +43,6 @@ class TestCallShape(unittest.TestCase):
     self.assertTrue(shape[0].is_bound_var)
     self.assertEqual(shape[1], 4)
 
-  def test_call_shape_no_param_passthrough(self):
-    # a non-PARAM UOp shape element passes through unchanged
-    @function
-    def f(x:Tensor) -> Tensor: return x * 3
-    sz = UOp.variable("sz", 1, 8)
-    shape = f(Tensor.empty(8)[:sz.bind(5)]).shape
-    self.assertEqual(shape[0], sz.bind(5))
-
 class TestCallSchedule(unittest.TestCase):
   def test_precompile_schedule_cache_hit(self):
     """two instances of the same @function should produce identical scheduled function keys without aliasing their outputs"""
@@ -76,10 +68,10 @@ class TestCallSchedule(unittest.TestCase):
     a, b = f(x[:left]), f(x[:right])
     self.assertEqual(a.shape, (left,))
     self.assertEqual(b.shape, (right,))
-    self.assertEqual(sched_key(a), sched_key(b))
     for v in a.uop.src[1].body.variables():
       self.assertIsNone(v.arg.name)
       self.assertGreaterEqual(v.arg.slot, 0)
+    self.assertEqual(sched_key(a), sched_key(b))
 
 class TestArgOrder(unittest.TestCase):
   def _dev(self, x): return x.device if isinstance(x.device, str) else (x.device or (Device.DEFAULT,))[0]
@@ -130,7 +122,7 @@ class TestCallCodegen(unittest.TestCase):
 
   def test_call_stack_pointer(self):
     slot = UOp.placeholder((1,), dtypes.uint32, addrspace=AddrSpace.REG)
-    call = UOp.custom_function("callback").call(slot[0])
+    call = UOp.native("callback").call(slot[0])
     prg = to_program(call.sink(arg=KernelInfo("call_stack")), ClangRenderer(Target("CPU", arch="x86_64,x86-64")))
     self.assertIn("(unsigned int*)((buf", prg.src[2].arg)
 

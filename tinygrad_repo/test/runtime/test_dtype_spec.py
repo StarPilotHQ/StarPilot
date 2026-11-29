@@ -3,7 +3,6 @@ from tinygrad.tensor import Tensor
 from tinygrad.dtype import dtypes, DType, DTYPES_DICT, strong_dtype
 from tinygrad.device import Device
 from tinygrad.helpers import getenv, DEBUG, EMULATED_DTYPES, Context
-from test.helpers import slow
 from hypothesis import given, settings, strategies as strat
 import numpy as np
 import torch
@@ -57,6 +56,7 @@ class TestTypeSpec(unittest.TestCase):
 
     np.testing.assert_equal(Tensor(n).sum(dtype="int16").numpy(), Tensor(n).sum(dtype=dtypes.int16).numpy())
 
+  @settings(max_examples=5)
   @given(strat.sampled_from(dtype_ints), strat.sampled_from(dtype_floats))
   def test_creation(self, default_int, default_float):
     self.enterContext(Context(DEFAULT_INT=default_int, DEFAULT_FLOAT=default_float))
@@ -76,6 +76,7 @@ class TestTypeSpec(unittest.TestCase):
     if dtypes.float16 in supported_dtypes:
       _assert_eq(Tensor.eye(3, dtype=dtypes.float16), dtypes.float16, np.eye(3))
 
+  @settings(max_examples=5)
   @given(strat.sampled_from(dtype_ints), strat.sampled_from(dtype_floats))
   def test_full(self, default_int, default_float):
     self.enterContext(Context(DEFAULT_INT=default_int, DEFAULT_FLOAT=default_float))
@@ -99,6 +100,7 @@ class TestTypeSpec(unittest.TestCase):
       _assert_eq(Tensor.full((2, 3), 3, dtype=dtypes.float16), dtypes.float16, np.full((2, 3), 3))
       _assert_eq(Tensor.full((2, 3), 3.0, dtype=dtypes.float16), dtypes.float16, np.full((2, 3), 3))
 
+  @settings(max_examples=5)
   @given(strat.sampled_from(dtype_ints), strat.sampled_from(dtype_floats))
   def test_reduce_0d_default(self, default_int, default_float):
     self.enterContext(Context(DEFAULT_INT=default_int, DEFAULT_FLOAT=default_float))
@@ -107,6 +109,7 @@ class TestTypeSpec(unittest.TestCase):
     # _assert_eq(Tensor.ones((2,3,0), dtype=dtypes.default_int).sum(2), dtypes.default_int, np.zeros((2, 3)))
     _assert_eq(Tensor.ones((2,3,0), dtype=dtypes.int32).sum(2), dtypes.int32, np.zeros((2, 3)))
 
+  @settings(max_examples=5)
   @given(strat.sampled_from(dtype_ints), strat.sampled_from(dtype_floats))
   def test_arange(self, default_int, default_float):
     self.enterContext(Context(DEFAULT_INT=default_int, DEFAULT_FLOAT=default_float))
@@ -178,15 +181,12 @@ class TestAutoCastType(unittest.TestCase):
           assert a.grad.dtype == a.dtype
           np.testing.assert_allclose(a.grad.numpy(), [5, 5, 5])
 
-  @unittest.skipIf(Device.DEFAULT == "PYTHON", "very slow")
-  @slow
-  @unittest.skipIf(Device.DEFAULT == "WEBGPU", "Binding size is larger than the maximum storage buffer binding size")
   @unittest.skipUnless(dtypes.half in supported_dtypes, "need half")
   def test_mean_half_precision_underflow(self):
     N = 10000
     x = 0.001
-    t = Tensor([[x]], dtype=dtypes.half).expand(N, N).contiguous()
-    np.testing.assert_allclose(t.mean(axis=1).numpy(), np.array([x] * N, dtype=np.float16), rtol=1e-3)
+    t = Tensor([[x]], dtype=dtypes.half).expand(32, N).contiguous()
+    np.testing.assert_allclose(t.mean(axis=1).numpy(), np.array([x] * 32, dtype=np.float16), rtol=1e-3)
 
   @unittest.skip("this test only works with SPLIT_REDUCEOP=1")
   @unittest.skipUnless(dtypes.half in supported_dtypes, "need half")

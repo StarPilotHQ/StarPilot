@@ -222,3 +222,42 @@ def test_replay_missing_longitudinal_plan_uses_neutral_path_feedback(monkeypatch
   renderer._draw_path(sm)
   renderer._blend_filter.update.assert_not_called()
   assert rgba(draw.call_args.args[2]) == (255, 255, 255, 30)
+
+
+def test_compact_disengaged_path_narrows_around_original_center():
+  renderer = object.__new__(compact.ModelRenderer)
+  renderer._rect = rl.Rectangle(10, 20, 476, 240)
+  renderer._path = compact.ModelPoints()
+  renderer._path.projected_points = np.array([[0, 20], [0, 10], [20, 10], [20, 20]], dtype=np.float32)
+  renderer._disengaged_path_alpha = compact.FirstOrderFilter(0., 0.1, 1 / 60)
+  with patch.object(compact, 'draw_polygon') as draw:
+    renderer._draw_disengaged_path(False)
+    draw.assert_not_called()
+    renderer._draw_disengaged_path(True)
+  _, points, color = draw.call_args.args
+  np.testing.assert_array_equal(points, [[15, 40], [15, 30], [25, 30], [25, 40]])
+  assert rgba(color)[:3] == (0, 0, 0) and color.a > 0
+
+
+def test_compact_available_path_requires_fresh_drive_calibration_and_hardware():
+  from openpilot.cereal import log
+  from opendbc.car.structs import car
+
+  cs = car.CarState.new_message(canValid=True, gearShifter=car.CarState.GearShifter.drive)
+  calibration = log.ExtrinsicsCalibration.new_message(calStatus=log.ExtrinsicsCalibration.Status.calibrated)
+  services = {'carState': cs, 'extrinsicsCalibration': calibration}
+  from unittest.mock import MagicMock
+  sm = MagicMock()
+  sm.__getitem__.side_effect = services.__getitem__
+  sm.all_checks.return_value = True
+  with patch.object(compact, 'ui_state', NS(started=True, CP=NS(passive=False))):
+    assert compact.ModelRenderer._can_show_disengaged_path(sm)
+    cs.brakePressed = True
+    assert compact.ModelRenderer._can_show_disengaged_path(sm)
+    cs.gearShifter = car.CarState.GearShifter.reverse
+    assert not compact.ModelRenderer._can_show_disengaged_path(sm)
+    cs.gearShifter = car.CarState.GearShifter.drive
+    calibration.calStatus = log.ExtrinsicsCalibration.Status.uncalibrated
+    assert not compact.ModelRenderer._can_show_disengaged_path(sm)
+    sm.all_checks.return_value = False
+    assert not compact.ModelRenderer._can_show_disengaged_path(sm)

@@ -31,21 +31,25 @@ with Context(TRAINING=1):
   optim.schedule_step()   # this will step the optimizer without running realize
 
 # *****
-# 3. Create a schedule (linear uop).
+# 3. Export and compile to a linear uop of compiled calls.
 
 # The weight Tensors have been assigned to, but not yet realized. Everything is still lazy at this point
 # l1.uop and l2.uop define a computation graph
 
-from tinygrad.engine.realize import run_linear
-linear = Tensor.schedule_linear(l1, l2)
+# export gives the Tensors storage and returns the graph of stores into it as a function with no runtime state,
+# its EXTERNs are the storage (and bound Variables) listed in externs
+fn, externs = Tensor.export(l1, l2)
 
-print(f"The schedule contains {len(linear.src)} items.")
+# the compiler turns the function into a linear of compiled calls, it only sees fn and the targets in DEV
+linear = Tensor.compile(fn)
+
+print(f"The compiled linear contains {len(linear.src)} calls.")
 for call in linear.src: print(str(call)[:80])
 
 # *****
-# 4. Lower and run the schedule (linear uop).
+# 4. Run the compiled linear on the storage, it's linked first.
 
-run_linear(linear)
+Tensor.run(linear, externs)
 
 # *****
 # 5. Print the weight change

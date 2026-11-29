@@ -94,7 +94,7 @@ class TestExistingToggleOwner(unittest.TestCase):
 
   def test_personality_no_op_uses_typed_integer_value(self):
     owner = TogglesLayout.__new__(TogglesLayout)
-    owner._long_personality_setting = NS(action_item=NS(enabled=True))
+    self.enterContext(patch.object(owner, "_long_personality_setting", NS(action_item=NS(enabled=True)), create=True))
     with patch.object(owner, "_params", NS(get=lambda *_args, **_kwargs: 1), create=True), \
          patch.object(owner, "_update_toggles"), patch.object(owner, "_set_longitudinal_personality") as write:
       self.assertTrue(owner.request_personality(1))
@@ -105,7 +105,7 @@ class TestExistingToggleOwner(unittest.TestCase):
   def test_locked_control_rejects_request_without_write(self):
     owner = TogglesLayout.__new__(TogglesLayout)
     owner._toggle_defs = {"IsMetric": (lambda: "title", "description", "icon", False)}
-    owner._toggles = {"IsMetric": NS(action_item=NS(enabled=False))}
+    self.enterContext(patch.object(owner, "_toggles", {"IsMetric": NS(action_item=NS(enabled=False))}, create=True))
     with patch.object(owner, "_params", NS(get_bool=lambda _: False), create=True), \
          patch.object(owner, "_update_toggles"), patch.object(owner, "_toggle_callback") as write:
       self.assertFalse(owner.request_toggle("IsMetric", True))
@@ -114,7 +114,7 @@ class TestExistingToggleOwner(unittest.TestCase):
   def test_acknowledged_control_calls_existing_guarded_owner_once(self):
     owner = TogglesLayout.__new__(TogglesLayout)
     owner._toggle_defs = {"IsMetric": (lambda: "title", "description", "icon", False)}
-    owner._toggles = {"IsMetric": NS(action_item=NS(enabled=True))}
+    self.enterContext(patch.object(owner, "_toggles", {"IsMetric": NS(action_item=NS(enabled=True))}, create=True))
     with patch.object(owner, "_params", NS(get_bool=lambda _: False), create=True), \
          patch.object(owner, "_update_toggles"), patch.object(owner, "_toggle_callback") as write:
       self.assertTrue(owner.request_toggle("IsMetric", True))

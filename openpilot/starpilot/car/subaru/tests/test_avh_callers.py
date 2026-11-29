@@ -199,7 +199,7 @@ def test_actual_startup_factory_card_controls_native(enabled, combined, aol, sub
           expected = ci.CC.angle_was_active if steering_name == 'ES_LKAS_ANGLE' else card.sm['carControl'].latActive
           if sibling or candidate == CAR.SUBARU_LEGACY_2025:
             assert bool(dash['LKAS_ACTIVE']), (candidate, tick, expected, dash)
-            dash_green = ci.CC.aol_dash_green_last if candidate == CAR.SUBARU_LEGACY_2025 else expected
+            dash_green = ci.CC.aol_dash_green_last
             if not cs.cruiseState.available or cs.steerFaultTemporary or cs.steerFaultPermanent:
               assert not ci.CC.aol_dash_green_last, (candidate, tick, dash)
             if expected:

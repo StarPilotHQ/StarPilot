@@ -41,7 +41,7 @@ from opendbc.car.hyundai.torque_ev_scc import eligible as torque_ev_scc_eligible
 from opendbc.car.hyundai.ccnc_ev_stock import replacement_requested, qualified as qualified_ccnc_ev_stock
 from opendbc.car.hyundai.angle_tx_recovery import AngleTxRecovery
 from opendbc.car.hyundai.values import is_blended, HyundaiFlags, HyundaiSafetyFlags, Buttons, CarControllerParams, CAR
-from opendbc.car.interfaces import CarControllerBase
+from opendbc.car.interfaces import CarControllerBase, V_CRUISE_MAX
 from opendbc.car.vehicle_model import VehicleModel
 
 EV9_OP_LONG_ANGLE_TARGET_MAX = 140.0
@@ -178,7 +178,6 @@ class CarController(CarControllerBase):
                                   int(CP.safetyConfigs[-1].safetyParam) in (0x0811, 0x0891))
     self.canfd_torque_aol_status = (qualified_canfd_stock_aol(CP) or qualified_canfd_long_aol(CP))
     self.ccnc_fault_ownership_required = preserves_stock_lfa(CP)
-    self.kona_last_lfa_counter = None
     self.canfd_dash_icons = CanFDDashIcons() if ioniq6_status or self.canfd_torque_aol_status else None
     self.classic_dash_icons = CanFDDashIcons() if classic_aol_dash_enabled(CP) else None
     self.classic_lfa_icon = None
@@ -388,6 +387,9 @@ class CarController(CarControllerBase):
     if self.CP.carFingerprint == CAR.KIA_RAY_EV:
       self._ray_lkas11_active = True
 
+    if self.CP.carFingerprint == CAR.HYUNDAI_I30_2026:
+      return can_sends if CC.enabled and CC.latActive and CS.out.cruiseState.enabled else []
+
     # Button messages
     if not self.CP.openpilotLongitudinalControl or self._ray_pedal:
       if self._ray_pedal and CC.enabled and CS.out.cruiseState.enabled:
@@ -447,7 +449,13 @@ class CarController(CarControllerBase):
     _projection = self.learning_projection_observer
     can_sends = []
     stock_popup_owned = False
+    sportage_legacy_display = False
     stock_ccnc_owned = False
+    kona_handoff = (self.CP.carFingerprint == CAR.HYUNDAI_KONA_2ND_GEN and
+                    self.CP.safetyConfigs[-1].safetyParam == KONA_IDLE_AOL_WORD)
+    show_cruise = CS.out.cruiseState.available and (not kona_handoff or CC.enabled or
+                                                   0. < CS.out.vCruiseCluster <= V_CRUISE_MAX)
+    show_ccnc_lateral = CC.latActive
     canfd_lfa_icon = (self.canfd_dash_icons.update(self.frame, CC.enabled, CC.latActive)
                        if self.canfd_dash_icons is not None else None)
 
@@ -574,36 +582,29 @@ class CarController(CarControllerBase):
       stock_lfa = stock_source.current(clock_boot_ns()) if stock_source is not None else None
       stock_faults = stock_source.last_fault() if stock_source is not None and stock_lfa is None else None
       stock_owned_status = False
+      if kona_handoff:
+        show_ccnc_lateral = bool(apply_steer_req and stock_source is not None and stock_source.steering_active_current(clock_boot_ns()))
       if stock_source is not None:
         display_healthy = CS.out.canValid and not (CS.out.canTimeout or CS.out.steerFaultTemporary or
                                                    CS.out.steerFaultPermanent or CS.out.accFaulted)
         stock_owned_status = stock_source.owns_display_status(apply_steer_req, clock_boot_ns(), healthy=display_healthy)
         stock_popup_owned = stock_source.owns_disengage_popup(apply_steer_req, clock_boot_ns(), healthy=display_healthy,
                                                             qualified_warning=stock_owned_status)
-        if ccnc_non_lka:
+        if self.CP.carFingerprint == CAR.KIA_SPORTAGE_5TH_GEN:
+          sportage_legacy_display = stock_source.sportage_legacy_display(self.CP, clock_boot_ns(), healthy=display_healthy)
+        if ccnc_non_lka and not kona_handoff:
           stock_ccnc_owned = stock_source.owns_ccnc_fault_status(clock_boot_ns(), display_sample_ns=CS.ccnc_162_ts_ns,
                                                                healthy=display_healthy, qualified_warning=stock_owned_status)
       damping_source = getattr(CS, "stock_lkas_damping", None)
-      kona_handoff = (self.CP.carFingerprint == CAR.HYUNDAI_KONA_2ND_GEN and
-                      self.CP.safetyConfigs[-1].safetyParam == KONA_IDLE_AOL_WORD)
-      lfa_counter = None
-      if kona_handoff:
-        if (CC.enabled or CC.latActive) and stock_lfa is not None:
-          if stock_lfa[2] != self.kona_last_lfa_counter:
-            lfa_counter = stock_lfa[2]
-            self.kona_last_lfa_counter = lfa_counter
-        else:
-          self.kona_last_lfa_counter = None
-      if not kona_handoff or lfa_counter is not None:
-        can_sends.extend(hyundaicanfd.create_steering_messages(self.packer, self.CP, self.CAN,
-                                                              steering_status_active, apply_steer_req, apply_torque,
-                                                              stock_lfa=stock_lfa, stock_lfa_faults=stock_faults,
-                                                              stock_lfa_owned_status=stock_owned_status,
-                                                              stock_lkas_damping=(damping_source.current_damping(clock_boot_ns())
-                                                                if damping_source is not None else None),
-                                                              lfa_counter=lfa_counter))
-        if _projection is not None:
-          _projection.emit('hyundai.CANFD_TORQUE', apply_torque, apply_steer_req, can_sends[-1])
+      can_sends.extend(hyundaicanfd.create_steering_messages(self.packer, self.CP, self.CAN,
+                                                            steering_status_active, apply_steer_req, apply_torque,
+                                                            stock_lfa=stock_lfa, stock_lfa_faults=stock_faults,
+                                                            stock_lfa_owned_status=stock_owned_status and not kona_handoff,
+                                                            stock_lkas_damping=(damping_source.current_damping(clock_boot_ns())
+                                                              if damping_source is not None else None),
+                                                            legacy_lane_display=sportage_legacy_display))
+      if _projection is not None:
+        _projection.emit('hyundai.CANFD_TORQUE', apply_torque, apply_steer_req, can_sends[-1])
 
     # prevent LFA from activating on LKA steering cars by sending "no lane lines detected" to ADAS ECU
     if (
@@ -628,22 +629,25 @@ class CarController(CarControllerBase):
                       now_nanos - min(CS.ccnc_161_ts_ns, CS.ccnc_162_ts_ns) <= 50_000_000 and
                       abs(CS.ccnc_161_ts_ns - CS.ccnc_162_ts_ns) <= 50_000_000)
         if fresh_pair:
-          show_cruise = CS.out.cruiseState.available and (not kona_handoff or CC.enabled)
           support_current = (CS.ccnc_1b5_ts_ns > 0 and CS.ccnc_1b5_ts_ns <= now_nanos and
                              abs(CS.ccnc_1b5_ts_ns - pair_ts) <= 50_000_000)
+          kona_armed_at_stop = (kona_handoff and CS.kona_lateral_armed and CS.out.standstill and not CC.latActive and
+                                display_healthy and stock_source is not None and
+                                stock_source.steering_feedback_current(clock_boot_ns()))
           can_sends.extend(hyundaicanfd.create_ccnc(self.packer, self.CAN, self.CP.openpilotLongitudinalControl,
                                                     CC.enabled, hud_control, CC.leftBlinker, CC.rightBlinker,
                                                     CS.ccnc_161.copy(), CS.ccnc_162.copy(), CS.ccnc_1b5 if support_current else None,
-                                                    CS.is_metric, CS.out, show_cruise, CC.latActive,
-                                                    owned_lfa_status=(stock_ccnc_owned if self.ccnc_fault_ownership_required else None),
-                                                    owned_cruise_status=kona_handoff))
+                                                    CS.is_metric, CS.out, show_cruise, show_ccnc_lateral,
+                                                    owned_lfa_status=stock_ccnc_owned if kona_handoff or self.ccnc_fault_ownership_required else None,
+                                                    owned_cruise_status=kona_handoff, lateral_paused=kona_armed_at_stop))
           self.last_ccnc_161_ts_ns = CS.ccnc_161_ts_ns
           self.last_ccnc_162_ts_ns = CS.ccnc_162_ts_ns
       else:
         cluster_source = getattr(CS, "stock_cluster_status", None)
         stock_cluster = cluster_source.current(clock_boot_ns()) if cluster_source is not None else None
         can_sends.append(hyundaicanfd.create_lfahda_cluster(self.packer, self.CAN, CC.enabled, lfa_icon=canfd_lfa_icon,
-                                                         stock_cluster=stock_cluster, owned_lfa_status=stock_popup_owned))
+                                                         stock_cluster=stock_cluster, owned_lfa_status=stock_popup_owned,
+                                                         legacy_lane_display=sportage_legacy_display))
 
     # blinkers
     if lka_steering and self.CP.flags & HyundaiFlags.CANFD_ENABLE_BLINKERS:
@@ -691,17 +695,21 @@ class CarController(CarControllerBase):
         can_sends.extend(hyundaicanfd.create_fca_warning_light(self.packer, self.CAN, self.frame))
       if self.frame % 2 == 0:
         acc_enabled = CC.enabled
+        stop_request = stopping
         acc_options = {}
         if self.torque_ev_scc_enabled:
           lead = (self.torque_ev_lead_inputs.update(CS.torque_ev_camera_lead, hud_control.leadVisible, now_nanos)
                   if self.torque_ev_lead_inputs is not None else
                   fallback_lead(CS.torque_ev_camera_lead, hud_control.leadVisible, self.torque_ev_floor_boot_ns))
-          acc_options = torque_ev_scc_options(CS.out.cruiseState.available and (not kona_handoff or CC.enabled),
+          acc_options = torque_ev_scc_options(show_cruise,
                                                CC.actuators.longControlState, lead)
           if (kona_handoff and CC.longActive and not CC.cruiseControl.override and stopping and
               not (CS.out.standstill or CS.out.brakePressed or CS.out.gasPressed or hud_control.leadVisible or lead.visible) and
-              0.0 < CS.out.vEgo < 3.0 and self.CP.stopAccel < accel < 0.0 and accel >= self.accel_last - 0.02):
+              0.0 < CS.out.vEgo < 3.0 and self.CP.stopAccel - 0.02 <= accel < 0.0 and accel >= self.accel_last - 0.02):
             acc_options["jerk_lower"] = 1.2
+          if (kona_handoff and CC.longActive and not CC.cruiseControl.override and
+              not (CS.out.brakePressed or CS.out.gasPressed or hud_control.leadVisible or lead.visible)):
+            stop_request = stopping and (CS.out.standstill or 0.0 <= CS.out.vEgo < 0.3)
         elif is_gv70(self.CP):
           request = scc_request(CC.enabled, CC.cruiseControl.override, stopping, accel, self.accel_last)
           accel = request.accel
@@ -737,8 +745,8 @@ class CarController(CarControllerBase):
             int(CS.out.cruiseState.available), lead_distance, lead_rel_speed, lead_visible, CS.out.vEgo,
             jerk_lower=jerk_lower, jerk_upper=jerk_upper))
         else:
-          can_sends.append(hyundaicanfd.create_acc_control(self.packer, self.CAN, acc_enabled, self.accel_last, accel, stopping, CC.cruiseControl.override,
-                                                           set_speed_in_units, hud_control, **acc_options))
+          can_sends.append(hyundaicanfd.create_acc_control(self.packer, self.CAN, acc_enabled, self.accel_last, accel, stop_request,
+                                                           CC.cruiseControl.override, set_speed_in_units, hud_control, **acc_options))
         self.accel_last = accel
     else:
       # button presses

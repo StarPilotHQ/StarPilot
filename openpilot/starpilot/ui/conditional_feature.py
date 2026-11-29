@@ -33,11 +33,11 @@ LABELS = {
   "signal_lane_detection": "Signal lane detection", "signal_lane_width_m": "Signal lane width",
   "set_speed_margin_mps": "Set speed margin", "launch_assist": "Launch assist",
 }
-MODES = ("Automatic", "Chill", "Experimental")
+MODES = ("Automatic", "Chill", "End to End")
 SIGNAL_LANE_FIELDS = frozenset(("signal_lane_detection", "signal_lane_width_m"))
 SIGNAL_LANE_HELP = {
   "signal_lane_detection": "Distinguish a turn from a lane change using the space beside your car. With this on, a turn signal requests " +
-                           "Experimental only when there is no adjacent lane.",
+                           "End to End only when there is no adjacent lane.",
   "signal_lane_width_m": "Minimum width of the space beside your car that counts as a lane, rather than a turn.",
 }
 MEDIA_LABELS = ("MODE press", "MODE long press", "MODE very long press",
@@ -164,14 +164,14 @@ class ConditionalFeature:
       (mode_document, mode_readable), (baseline, baseline_readable), (mode_safe, mode_safe_readable) = read_mode_sources(self.owner.params)
       mode_valid = (mode_readable and mode_document == document and baseline_readable and baseline in (None, b"0", b"1") and
                     mode_safe_readable and mode_safe in (None, b"0", b"1"))
-      choice = {"stock": "Experimental" if baseline == b"1" else "Chill",
+      choice = {"stock": "End to End" if baseline == b"1" else "Chill",
                 "conditional_experimental": "Automatic", "conditional_chill": "Automatic"}[preferences.mode.value]
       cp = self.owner.vehicle_params()
-      choices = MODES if choice == "Experimental" or experimental_available(cp) and mode_safe in (None, b"0") else tuple(
-        mode for mode in MODES if mode != "Experimental")
+      choices = MODES if choice == "End to End" or experimental_available(cp) and mode_safe in (None, b"0") else tuple(
+        mode for mode in MODES if mode != "End to End")
       rows.append(FeatureRow(MODE, "Driving Mode", choice if mode_valid else "Unavailable", document,
                              choices if mode_valid else (), default_value=MODES[0], available=allowed and mode_valid,
-                             reason="Automatic switches between Chill and Experimental using your saved conditions." if allowed and mode_valid else unavailable,
+                             reason="Automatic switches between Chill and End to End using your saved conditions." if allowed and mode_valid else unavailable,
                              vehicle_fingerprint=self.owner.vehicle_fingerprint(), capability=_mode_capability(cp),
                              dependencies=dependencies + (("ExperimentalMode", baseline), ("SafeMode", mode_safe))))
       rows.append(FeatureRow("", "Automatic conditions", "Saved options", page="conditional/cem", available=True))
@@ -252,7 +252,7 @@ class ConditionalFeature:
       def authorized_mode() -> bool:
         cp = self.owner.vehicle_params()
         return bool(self.owner.authority("preferences") and
-                    (request.value != "Experimental" or request.capability is not None and
+                    (request.value != "End to End" or request.capability is not None and
                      _mode_capability(cp) == request.capability and self.owner.vehicle_fingerprint() == request.capability[0] and
                      experimental_available(cp) and safe in (None, b"0")))
 
@@ -260,11 +260,11 @@ class ConditionalFeature:
         return False
       try:
         preferences = SavedPreferences() if document is None else decode_preferences(document)
-        value = "Stock" if request.value in ("Chill", "Experimental") else "Conditional Experimental"
+        value = "Stock" if request.value in ("Chill", "End to End") else "Conditional Experimental"
         raw = edit(preferences, MODE, value, metric=units == b"1")
       except PreferenceError:
         return False
-      next_baseline = b"1" if request.value == "Experimental" else b"0" if request.value == "Chill" else baseline or b"0"
+      next_baseline = b"1" if request.value == "End to End" else b"0" if request.value == "Chill" else baseline or b"0"
       result = commit_mode(self.owner.params, raw, next_baseline, expected=document, expected_baseline=baseline,
                            expected_units=units, expected_safe=safe, authorized=authorized_mode)
       return result.committed and result.verified

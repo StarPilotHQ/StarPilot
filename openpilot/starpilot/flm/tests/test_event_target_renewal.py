@@ -28,7 +28,7 @@ class BoundaryAdapter(SyntheticAdapter):
     self.last_physical_ns = physical['response_ns']
     return super().cohort(control, physical)
 
-  def current_admission(self, profile, control, output, context):
+  def current_admission(self, profile, control, output, physical_context):
     healthy = self.current_physical_valid and self.last_physical_ns > control.control_ns
     return CurrentAdmission(control.identity, 'a' * 64, 'b' * 64, min(control.control_ns, output.apply_ns),
       healthy, control.enabled, control.manual, healthy)

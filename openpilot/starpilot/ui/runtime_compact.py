@@ -9,11 +9,16 @@ class StarMiciMainLayout(MiciMainLayout):
   """Compact existing scroller/nav stack with StarPilot content pages."""
 
   def __init__(self):
+    from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
+    from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
     from openpilot.starpilot.ui import runtime_app as runtime
     runtime.validate_runtime_fonts(runtime.Profile.COMPACT)
     runtime.validate_runtime_assets()
     super().__init__()
-    self._native_onroad = self._car_onroad_layout
+    native_onroad, native_home = self._car_onroad_layout, self._home_layout
+    if not isinstance(native_onroad, AugmentedRoadView) or not isinstance(native_home, MiciHomeLayout):
+      raise RuntimeError("Compact native layouts unavailable")
+    self._native_onroad = native_onroad
     self._compact_panels: dict[runtime.Destination, runtime.Widget] = {}
     try:
       self.star = runtime.StarShellSession(runtime.Profile.COMPACT, self._native_onroad)
@@ -21,7 +26,7 @@ class StarMiciMainLayout(MiciMainLayout):
       self._native_onroad.close()
       raise
     # Upstream's alerts pill is already wired to the alerts page; keep it on the StarPilot home
-    self._home_layout = runtime.StarShellPage(self.star, runtime.ShellMode.HOME, alerts_pill=self._home_layout._alerts_pill)
+    self._home_layout = runtime.StarShellPage(self.star, runtime.ShellMode.HOME, alerts_pill=native_home._alerts_pill)
     self._car_onroad_layout = runtime.StarShellPage(self.star, runtime.ShellMode.ONROAD,
                                             on_background_tap=lambda: self._scroll_to(self._home_layout))
     self._settings_layout = runtime.StarCompactSettings(self.star)
@@ -76,6 +81,8 @@ class StarMiciMainLayout(MiciMainLayout):
   def _handle_transitions(self):
     from openpilot.starpilot.ui import runtime_app as runtime
     from openpilot.starpilot.ui.spacepilot.native import SpacePilotPage, Stage, live_witness
+    if isinstance(self._home_layout, runtime.StarShellPage):
+      self._home_layout.update_home_ignition(runtime.ui_state.ignition)
     page = runtime.gui_app.get_active_widget()
     if (isinstance(page, SpacePilotPage) and not page.closed and page.session.stage != Stage.CLOSED and
         live_witness() is not None):

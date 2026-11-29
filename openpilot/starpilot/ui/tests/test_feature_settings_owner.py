@@ -30,7 +30,26 @@ def required_document(raw: object) -> dict:
   return document
 
 
-class FeatureSettingsOwnerTests(unittest.TestCase):
+class FeatureSettingsOwnerFixture(unittest.TestCase):
+  def setUp(self):
+    self.temp = tempfile.TemporaryDirectory()
+    self.addCleanup(self.temp.cleanup)
+    self.params = Params(self.temp.name)
+    self.allowed = True
+    self.groups = []
+    self.fingerprint = "TOYOTA COROLLA TSS2"
+    self.owner = FeatureSettingsOwner(self.params, self._authority, vehicle_fingerprint=lambda: self.fingerprint)
+
+  def _authority(self, group):
+    self.groups.append(group)
+    return self.allowed
+
+  def _row(self, page, key):
+    state = self.owner.snapshot(page, parked=True, system_long=True, lateral_context=True, metric=False)
+    return next(row for row in state.rows if row.key == key)
+
+
+class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
   def test_setting_levels_follow_tuning_and_convenience_policy(self):
     from openpilot.starpilot.ui.feature_settings_state import SettingLevel
 
@@ -223,23 +242,6 @@ class FeatureSettingsOwnerTests(unittest.TestCase):
     self.assertTrue(self.owner.apply(reset))
     self.assertEqual(path.read_bytes(), b"0")
 
-  def setUp(self):
-    self.temp = tempfile.TemporaryDirectory()
-    self.addCleanup(self.temp.cleanup)
-    self.params = Params(self.temp.name)
-    self.allowed = True
-    self.groups = []
-    self.fingerprint = "TOYOTA COROLLA TSS2"
-    self.owner = FeatureSettingsOwner(self.params, self._authority, vehicle_fingerprint=lambda: self.fingerprint)
-
-  def _authority(self, group):
-    self.groups.append(group)
-    return self.allowed
-
-  def _row(self, page, key):
-    state = self.owner.snapshot(page, parked=True, system_long=True, lateral_context=True, metric=False)
-    return next(row for row in state.rows if row.key == key)
-
   def test_camera_interceptor_setup_reports_actual_owner_and_preserves_preferences(self):
     from opendbc.car.gm.tests.test_camera_acc_pedal import params
     from opendbc.car.gm.startup_preferences import prepare_disable_longitudinal
@@ -398,17 +400,17 @@ class FeatureSettingsOwnerTests(unittest.TestCase):
     self.assertTrue(self.owner.apply(required_change(self._row("torque", "TurnAssist"))))
     self.assertTrue(VehicleStartupPreferences.read(self.params, enabled=True).turn_assist)
 
-  def test_lane_centering_default_and_saved_off_are_distinct(self):
+  def test_lane_centering_default_and_saved_on_are_distinct(self):
     self.assertIsNone(self.params.get("LaneCentering"))
-    row = self._row("lane", "LaneCentering")
-    self.assertEqual(row.value, "On")
-    self.assertEqual(row.default_value, "On")
-    self.assertIsNone(self.params.get("LaneCentering"))
-    self.params.put_bool("LaneCentering", False, block=True)
     row = self._row("lane", "LaneCentering")
     self.assertEqual(row.value, "Off")
-    self.assertEqual(row.default_value, "On")
-    self.assertFalse(self.params.get_bool("LaneCentering"))
+    self.assertEqual(row.default_value, "Off")
+    self.assertIsNone(self.params.get("LaneCentering"))
+    self.params.put_bool("LaneCentering", True, block=True)
+    row = self._row("lane", "LaneCentering")
+    self.assertEqual(row.value, "On")
+    self.assertEqual(row.default_value, "Off")
+    self.assertTrue(self.params.get_bool("LaneCentering"))
 
   def test_live_lane_owner_maps_only_explicit_keys(self):
     self.params.put_bool("LaneCentering", False, block=True)
@@ -889,10 +891,7 @@ if __name__ == "__main__":
   unittest.main()
 
 
-class TruckTuningFeatureTests(unittest.TestCase):
-  setUp = FeatureSettingsOwnerTests.setUp
-  _authority = FeatureSettingsOwnerTests._authority
-  _row = FeatureSettingsOwnerTests._row
+class TruckTuningFeatureTests(FeatureSettingsOwnerFixture):
 
   def test_truck_saved_choice_exact_owner_and_stale_request(self):
     from opendbc.car.gm.tests.test_ordinary_camera import params
@@ -932,10 +931,7 @@ class TruckTuningFeatureTests(unittest.TestCase):
     self.assertEqual(path.read_bytes(), b'0')
 
 
-class EvPresetFeatureTests(unittest.TestCase):
-  setUp = FeatureSettingsOwnerTests.setUp
-  _authority = FeatureSettingsOwnerTests._authority
-  _row = FeatureSettingsOwnerTests._row
+class EvPresetFeatureTests(FeatureSettingsOwnerFixture):
 
   def test_saved_ev_choice_is_atomic_and_stock_owner_cannot_change_it(self):
     from opendbc.car.gm.tests.test_ordinary_camera import params

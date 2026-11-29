@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_HYUNDAI_COMMON_H
+#define SAFETY_MODES_HYUNDAI_COMMON_H
 
 #include "opendbc/safety/declarations.h"
 
@@ -130,7 +131,7 @@ void hyundai_common_cruise_state_check(const bool cruise_engaged) {
   // enter controls on rising edge of ACC and recent user button press, exit controls when ACC off
   if (!hyundai_longitudinal) {
     if (cruise_engaged && !cruise_engaged_prev && (hyundai_last_button_interaction < HYUNDAI_PREV_BUTTON_SAMPLES)) {
-      controls_allowed = true;
+      enter_controls();
     }
 
     if (!cruise_engaged) {
@@ -165,7 +166,7 @@ void hyundai_common_cruise_buttons_check(const int cruise_button, const bool mai
       bool set = (cruise_button != HYUNDAI_BTN_SET) && (cruise_button_prev == HYUNDAI_BTN_SET);
       bool res = (cruise_button != HYUNDAI_BTN_RESUME) && (cruise_button_prev == HYUNDAI_BTN_RESUME);
       if (set || res) {
-        controls_allowed = true;
+        enter_controls();
       }
 
       // exit controls on cancel press
@@ -201,3 +202,5 @@ uint32_t hyundai_common_canfd_compute_checksum(const CANPacket_t *msg) {
 
   return crc;
 }
+
+#endif  // SAFETY_MODES_HYUNDAI_COMMON_H

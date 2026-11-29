@@ -1,16 +1,15 @@
 import unittest, contextlib, functools
 from tinygrad import Device, Tensor, Context, TinyJit, dtypes
 from tinygrad.dtype import AddrSpace
-from test.helpers import is_hcq2_device
+from test.helpers import is_hcq2_device, run_schedule, bound_schedule
 from tinygrad.uop.ops import UOp, Ops, KernelInfo
 from tinygrad.device import Compiled, ProfileProgramEvent
 from tinygrad.runtime.ops_amd import ProfileSQTTEvent
-from tinygrad.engine.realize import run_linear
 from tinygrad.codegen import to_program
 from tinygrad.viz.serve import load_amd_counters, VizData
-from tinygrad.renderer.amd.sqtt import decode, print_packets
+from tinygrad.renderer.amd.sqtt import decode, print_packets, map_insts, IMMEDIATE_MASK
 from tinygrad.renderer.amd.dsl import s, v
-from tinygrad.helpers import getenv
+from tinygrad.helpers import getenv, DEV
 
 @contextlib.contextmanager
 def save_sqtt():
@@ -92,7 +91,7 @@ def custom_asm_rdna(A:UOp):
 def custom_asm(A, insts, num_threads, lds_size=0) -> UOp:
   lds = UOp.placeholder((lds_size,), dtypes.uint8, addrspace=AddrSpace.LOCAL) if lds_size else None
   return UOp(Ops.PROGRAM, src=(UOp.sink(A, lds, UOp.special(num_threads, "lidx0"), arg=KernelInfo("asm")), \
-      UOp(Ops.LINEAR, src=tuple([UOp(Ops.INS,arg=(x,dtypes.void)) for x in insts]))))
+      UOp(Ops.LINEAR, src=tuple([UOp.native(x).call() for x in insts]))))
 
 @unittest.skipUnless(Device.DEFAULT == "AMD", "only runs on AMD")
 class TestSQTTProfiler(unittest.TestCase):
@@ -104,8 +103,8 @@ class TestSQTTProfiler(unittest.TestCase):
   def test_simple(self):
     t = Tensor.empty(1) + 1
     with save_sqtt() as data:
-      linear = t.schedule_linear()
-      run_linear(linear)
+      linear = bound_schedule(t)
+      run_schedule(linear)
     fn_name = to_program(linear.src[0].src[0], renderer=Device[Device.DEFAULT].renderer).src[0].arg.function_name
     sqtt = map_sqtt(data)
     self.assertEqual(len(sqtt), 1)
@@ -145,11 +144,23 @@ class TestSQTTProfiler(unittest.TestCase):
       Tensor.empty(1).custom_kernel(fxn=functools.partial(setprio_kernel, priority=3))[0].realize()
       Tensor.empty(1).custom_kernel(fxn=functools.partial(setprio_kernel, priority=0))[0].realize()
 
+  def test_immediate_mask(self):
+    if not self.arch.startswith("gfx11") or DEV.interface.startswith("MOCK"): self.skipTest("needs RDNA3 hardware")
+    from tinygrad.runtime.autogen.amd.rdna3 import ins as isa
+    # the two waves on SIMD 0 leave the barrier together and retire the s_nop in one IMMEDIATE_MASK packet
+    insts = [isa.s_barrier(), isa.s_delay_alu(1), isa.s_nop(0), isa.s_endpgm()]
+    with save_sqtt() as data:
+      Tensor.empty(1).custom_kernel(fxn=lambda A: custom_asm(A, insts, 32*4))[0].realize()
+    prgs = {e.tag:e for e in data if isinstance(e, ProfileProgramEvent)}
+    masked = [info.inst for e in data if isinstance(e, ProfileSQTTEvent) and e.itrace
+              for p, info in map_insts(e.blob, prgs[e.kern].lib, self.arch) if isinstance(p, IMMEDIATE_MASK)]
+    self.assertEqual(masked, [isa.s_nop(0), isa.s_nop(0)])
+
   def test_multiple_runs(self):
     t = Tensor.empty(1) + 1
     with save_sqtt() as data:
-      linear = t.schedule_linear()
-      for _ in range(N:=3): run_linear(linear)
+      linear = bound_schedule(t)
+      for _ in range(N:=3): run_schedule(linear)
     fn_name = to_program(linear.src[0].src[0], renderer=Device[Device.DEFAULT].renderer).src[0].arg.function_name
     sqtt = map_sqtt(data)
     self.assertEqual(len(sqtt), N)
@@ -158,9 +169,9 @@ class TestSQTTProfiler(unittest.TestCase):
 
   def test_multiple_kernels(self):
     t = ((Tensor.empty(1) + 1).contiguous() + 2)
-    linear = t.schedule_linear()
+    linear = bound_schedule(t)
     with save_sqtt() as data:
-      run_linear(linear)
+      run_schedule(linear)
     sqtt = map_sqtt(data)
     self.assertEqual(len(sqtt), len(linear.src))
     for i,call in enumerate(linear.src):
@@ -169,9 +180,9 @@ class TestSQTTProfiler(unittest.TestCase):
 
   def test_multiple_kernels_lower(self):
     t = ((Tensor.empty(1) + 1).contiguous() + 2)
-    linear = t.schedule_linear()
+    linear = bound_schedule(t)
     with save_sqtt() as data:
-      run_linear(linear)
+      run_schedule(linear)
     sqtt = map_sqtt(data)
     self.assertEqual(len(sqtt), len(linear.src))
     for i,call in enumerate(linear.src):

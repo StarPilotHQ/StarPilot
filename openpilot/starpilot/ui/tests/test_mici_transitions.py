@@ -231,3 +231,48 @@ def test_closed_camera_is_not_reopened_by_later_transition(camera):
   assert c.view.client is None
   assert c.created == []
   assert c.events == after_close
+
+
+def test_compact_home_wakes_once_when_visible_and_after_a_long_ignition_stop(monkeypatch):
+  from openpilot.starpilot.ui import runtime_shell_page as shell
+  from openpilot.starpilot.ui.presentation import Profile
+  from openpilot.starpilot.ui.shell import ShellMode
+
+  clock = [0.]
+  draw = Mock()
+  monkeypatch.setattr(shell.rl, 'get_time', lambda: clock[0])
+  monkeypatch.setattr(shell.rl, 'draw_rectangle_rec', draw)
+  monkeypatch.setattr(shell.time, 'monotonic', lambda: clock[0])
+  session = Mock(profile=Profile.COMPACT)
+  alerts = Mock(rect=shell.rl.Rectangle(0, 0, 100, 48))
+  page = shell.StarShellPage(session, ShellMode.HOME, alerts_pill=alerts)
+  visible = shell.rl.Rectangle(0, 0, 536, 240)
+  off_center = shell.rl.Rectangle(100, 0, 536, 240)
+
+  page._render(off_center)
+  draw.assert_not_called()
+  page._render(visible)
+  assert draw.call_count == 2 and alerts.render.call_count == 2
+  clock[0] = .9
+  draw.reset_mock()
+  page._render(visible)
+  draw.assert_called_once()
+  assert draw.call_args.args[0].height == 48 and 0 < draw.call_args.args[1].a < 255
+
+  clock[0] = 2.
+  page.update_home_ignition(True)
+  draw.reset_mock()
+  page._render(visible)
+  page.update_home_ignition(False)
+  clock[0] += 10.
+  page.update_home_ignition(True)
+  page._render(visible)
+  draw.assert_not_called()
+
+  page.update_home_ignition(False)
+  clock[0] += shell.GREET_IGNITION_OFF_TIME + 1.
+  page.update_home_ignition(True)
+  page._render(off_center)
+  draw.assert_not_called()
+  page._render(visible)
+  assert draw.call_count == 2

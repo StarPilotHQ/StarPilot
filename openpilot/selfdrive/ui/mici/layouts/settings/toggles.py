@@ -4,7 +4,7 @@ from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle, BigToggle
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.selfdrive.ui.mici.layouts.settings.initial_cruise_speed import InitialCruiseSpeedButton
 from openpilot.starpilot.ui.slc_offset_feature import SlcOffsetOwner, native_parked
 from openpilot.starpilot.galaxy.localization_settings import LocalizationSettingsOwner
@@ -33,7 +33,7 @@ class TogglesLayoutMici(NavScroller):
                                                                "Relaxed leaves more space.\n" +
                                                                "Use the steering wheel distance button on supported cars.")
     self._safe_mode_btn = BigParamControl("safe mode", "SafeMode", toggle_callback=restart_needed_callback)
-    self._experimental_btn = BigParamControl("experimental mode", "ExperimentalMode",
+    self._experimental_btn = BigParamControl("End to End", "ExperimentalMode",
                                        description_icon=gui_app.texture("icons_mici/experimental_mode.png", 64, 64),
                                        description="Let the driving model control gas and brakes.\n" +
                                                    "Includes stopping for red lights and stop signs.\n" +
@@ -124,13 +124,13 @@ class TogglesLayoutMici(NavScroller):
     self._personality_toggle.set_enabled(not safe_mode)
     if safe_mode:
       if ui_state.params.get_bool("ExperimentalMode"):
-        ui_state.params.put_bool("ExperimentalMode", False, block=True)
+        live_params(ui_state.params).put_bool("ExperimentalMode", False, block=True)
       if ui_state.params.get("LongitudinalPersonality", return_default=True) != int(log.LongitudinalPersonality.relaxed):
-        ui_state.params.put("LongitudinalPersonality", int(log.LongitudinalPersonality.relaxed), block=True)
+        live_params(ui_state.params).put("LongitudinalPersonality", int(log.LongitudinalPersonality.relaxed), block=True)
       self._experimental_btn.set_checked(False)
       self._personality_toggle.set_value("relaxed")
 
-    # CP gating for experimental mode
+    # CP gating for End to End
     if ui_state.CP is not None:
       if ui_state.has_longitudinal_control:
         self._experimental_btn.set_visible(True)
@@ -160,8 +160,8 @@ class TogglesLayoutMici(NavScroller):
   def _on_record_audio(self, desired: bool) -> None:
     # Keep filesystem waits off the UI thread, and persist the preference before
     # publishing the restart request through the same Params writer queue.
-    ui_state.params.put_bool("RecordAudio", desired)
-    ui_state.params.put_bool("OnroadCycleRequested", True)
+    live_params(ui_state.params).put_bool("RecordAudio", desired)
+    live_params(ui_state.params).put_bool("OnroadCycleRequested", True)
 
 
   def request_personality(self, index: int) -> bool:
@@ -175,6 +175,6 @@ class TogglesLayoutMici(NavScroller):
     if ui_state.CP is None or not ui_state.has_longitudinal_control or not self._experimental_btn.enabled:
       return False
     desired = not ui_state.sm["selfdriveState"].experimentalMode
-    ui_state.params.put_bool("ExperimentalMode", desired)
+    live_params(ui_state.params).put_bool("ExperimentalMode", desired)
     self._experimental_btn.set_checked(desired)
     return True

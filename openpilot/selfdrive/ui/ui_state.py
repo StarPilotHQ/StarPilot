@@ -26,7 +26,9 @@ from openpilot.starpilot.models.manager import ModelManager
 from openpilot.starpilot.models.jetlink_status import JetlinkStatusFeed
 from openpilot.tools.replay.display_clock import BOOT_TIME_SERVICES, DisplayClockReader
 
-BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
+MICI_NIGHT_MODE = HARDWARE.get_device_type() == "mici"
+BACKLIGHT_OFFROAD = 65 if MICI_NIGHT_MODE else 50
+BACKLIGHT_MIN = 30
 PARAM_UPDATE_TIME = 1 / 5.0
 
 
@@ -65,6 +67,12 @@ class ProjectionParams:
 
   def get_param_path(self, *args, **kwargs):
     return self._source.get_param_path(*args, **kwargs)
+
+
+def live_params(params: Params | ProjectionParams) -> Params:
+  if isinstance(params, ProjectionParams):
+    raise AttributeError("Projection parameters are read-only")
+  return params
 
 
 class ProjectionPrimeState:
@@ -224,9 +232,13 @@ class UIState:
   def is_offroad(self) -> bool:
     return not self.started
 
+  def received_since_started(self, service: str) -> bool:
+    return self.sm.recv_frame[service] > self.started_frame
+
   def update(self) -> None:
-    if getattr(self, "replay_clock", None) is not None:
-      before = self.replay_clock.sample()
+    replay_clock = getattr(self, "replay_clock", None)
+    if replay_clock is not None:
+      before = replay_clock.sample()
       cache_epoch = getattr(self, "_replay_state_epoch", self.replay_sample.epoch if self.replay_sample is not None else None)
       if before.epoch is not None and before.epoch != cache_epoch:
         self._reset_replay_state()
@@ -234,7 +246,7 @@ class UIState:
         self.replay_needs_reprime = False
         self._replay_reprime_services = set()
       self.sm.update(0)
-      sample = self.replay_clock.sample()
+      sample = replay_clock.sample()
       if sample.epoch is not None and sample.epoch != before.epoch:
         # A seek straddled this receive. Keep only its eligible new primer, and
         # withhold this mixed frame until the next coherent clock sample.
@@ -498,8 +510,9 @@ class UIState:
       self.chestnut_compiled = self.chestnut_active is True or self.chestnut_output_seen
       return
     now = time.monotonic()
-    if not self.started and (self._gpu_artifacts_at is None or now < self._gpu_artifacts_at or now - self._gpu_artifacts_at >= 1.):
-      self.chestnut_compiled, self.chestnut_checking = self._gpu_artifacts.selected_gpu_status()
+    artifacts = self._gpu_artifacts
+    if artifacts is not None and not self.started and (self._gpu_artifacts_at is None or now < self._gpu_artifacts_at or now - self._gpu_artifacts_at >= 1.):
+      self.chestnut_compiled, self.chestnut_checking = artifacts.selected_gpu_status()
       self._gpu_artifacts_at = now
     if cable_connected():
       self.usb_disconnected_ts = None
@@ -628,6 +641,7 @@ class Device:
 
   def _update_brightness(self):
     clipped_brightness = self._offroad_brightness
+    night_auto = MICI_NIGHT_MODE and ui_state.started and ui_state.light_sensor >= 0
 
     if ui_state.started and ui_state.light_sensor >= 0:
       clipped_brightness = ui_state.light_sensor
@@ -638,14 +652,24 @@ class Device:
       else:
         clipped_brightness = ((clipped_brightness + 16.0) / 116.0) ** 3.0
 
-      clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [30, 100]))
+      clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [BACKLIGHT_MIN * 0.6 if night_auto else BACKLIGHT_MIN, 100]))
 
+    saved = AUTO
     if self._display_preferences.enabled:
       saved = (self._display_preferences.driving_brightness if ui_state.started else
                self._display_preferences.parked_brightness)
       if saved != AUTO:
         clipped_brightness = saved
-    brightness = round(self._brightness_filter.update(clipped_brightness))
+        night_auto = False
+    brightness = self._brightness_filter.update(clipped_brightness)
+    if night_auto:
+      critical = ui_state.sm['selfdriveState'].alertStatus == log.SelfdriveState.AlertStatus.critical
+      gui_app.set_dim(1.0 - brightness / BACKLIGHT_MIN if self._awake and not critical else 0.0)
+    else:
+      gui_app.set_dim(0.0)
+    if MICI_NIGHT_MODE and saved == AUTO:
+      brightness = max(brightness, BACKLIGHT_MIN)
+    brightness = round(brightness)
     if not self._awake:
       brightness = 0
 

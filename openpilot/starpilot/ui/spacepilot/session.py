@@ -131,7 +131,8 @@ class GameSession:
       if self.stage != Stage.PLAYING:
         self.stage = Stage.PLAYING
         # Pre-admission presses/releases cannot arm a wheel action.
-        self.wheel = WheelInput(self.vehicle.sample.source_boot_ns if self.vehicle is not None else 0)
+        sample = self.vehicle.sample if self.vehicle is not None else None
+        self.wheel = WheelInput(sample.source_boot_ns if sample is not None else 0)
         return False
       fire = False
       for sample in samples:

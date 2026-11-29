@@ -12,7 +12,13 @@ from openpilot.starpilot.models.runtime_bridge.runtime import prepare as prepare
 prepare_model_runtime('driving')
 from tinygrad.device import Buffer, Device
 from tinygrad.dtype import DType, dtypes
-from tinygrad.engine.realize import lower_and_compile
+if selected_legacy():
+  if TYPE_CHECKING:
+    from tinygrad_model_runtime.legacy9d.tinygrad_repo.tinygrad.engine.realize import lower_and_compile
+  else:
+    from tinygrad.engine.realize import lower_and_compile
+else:
+  from tinygrad.codegen.compile import lower_and_compile
 from tinygrad.tensor import Tensor
 from tinygrad.helpers import all_int, round_up
 from tinygrad.uop.ops import UOp
@@ -173,8 +179,16 @@ def input_view(buffer: Buffer, shape: tuple[int, ...], dtype: DType, offset: int
 
 def compile_copy(tensor: Tensor) -> Callable[[], Tensor]:
   from tinygrad.engine.jit import CapturedJit
-  from tinygrad.engine.realize import compile_linear
-  jit = CapturedJit(tensor, compile_linear(tensor.schedule_linear()), [], [])
+  if selected_legacy():
+    if TYPE_CHECKING:
+      from tinygrad_model_runtime.legacy9d.tinygrad_repo.tinygrad.engine.jit import CapturedJit
+      from tinygrad_model_runtime.legacy9d.tinygrad_repo.tinygrad.engine.realize import compile_linear
+    else:
+      from tinygrad.engine.realize import compile_linear
+    jit = CapturedJit(tensor, compile_linear(tensor.schedule_linear()), [], [])
+  else:
+    fn, externs = Tensor.export(tensor)
+    jit = CapturedJit(tensor, Tensor.compile(fn), externs, [], [], {})
   return lambda: jit([], {})
 
 

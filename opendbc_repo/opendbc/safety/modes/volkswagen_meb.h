@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_VOLKSWAGEN_MEB_H
+#define SAFETY_MODES_VOLKSWAGEN_MEB_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/volkswagen_common.h"
@@ -218,7 +219,11 @@ static void volkswagen_meb_rx_hook(const CANPacket_t *msg) {
     bool resume_button = GET_BIT(msg, 19U);
     if (!volkswagen_meb_stock_acc &&
         ((volkswagen_set_button_prev && !set_button) || (volkswagen_resume_button_prev && !resume_button))) {
-      controls_allowed = acc_main_on;
+      if (acc_main_on) {
+        enter_controls();
+      } else {
+        controls_allowed = false;
+      }
     }
     volkswagen_set_button_prev = set_button;
     volkswagen_resume_button_prev = resume_button;
@@ -329,3 +334,5 @@ const safety_hooks volkswagen_meb_hooks = {
   .get_checksum = volkswagen_mxb_get_checksum,
   .compute_checksum = volkswagen_meb_alt_crc_compute,
 };
+
+#endif  // SAFETY_MODES_VOLKSWAGEN_MEB_H

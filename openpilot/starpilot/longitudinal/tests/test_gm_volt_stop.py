@@ -94,6 +94,7 @@ class TestVoltStop(unittest.TestCase):
       owner = volt_policy_for(cp)
       self.assertEqual(owner is not None, selected)
       if selected:
+        assert owner is not None
         self.assertEqual((owner.stopping_decel_rate, owner.starting_speed, cp.stopAccel),
                          (1., .25, -.25) if sascm else (3., .75, -1.5))
       captured = {}

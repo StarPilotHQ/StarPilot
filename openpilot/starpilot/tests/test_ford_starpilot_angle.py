@@ -275,7 +275,9 @@ def test_new_invalid_frame_cannot_reuse_cached_turn_intent(invalid):
   host.update(frame, 5)
   assert host.inputs.model is not None  # Upstream correctly retains its previous complete snapshot.
   packets, _ = host.step_lateral(cc, cs, cc.actuators, 0.)
-  assert host.angle.conditioner.curvature is None
+  angle = host.angle
+  assert isinstance(angle, StarPilotFordController)
+  assert angle.conditioner.curvature is None
   assert host.angle.bp_path_angle_final == 0.
   assert all((data[0] >> 4) & 7 == 0 for address, data, _ in packets if address == 0x3D6)
 

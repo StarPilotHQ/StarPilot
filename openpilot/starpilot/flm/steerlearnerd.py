@@ -5,7 +5,7 @@ from received source-bound evidence, never another process's startup preference.
 """
 
 from collections.abc import Callable
-from typing import cast
+from typing import TypeGuard, cast
 from openpilot.starpilot.flm.runtime_adapter_registry import SourceState
 
 import os
@@ -47,12 +47,14 @@ class _SourceDelivery:
         # A received pose may still need a genuinely newer consumed state.
         # Poll existing tapes without consuming/reordering their FIFO heads.
         sockets = (sm.sock['deviceMotion'], *pending_evidence)
-        if len(sockets) != len(self.evidence_sockets) or any(a is not b for a, b in zip(sockets, self.evidence_sockets, strict=True)):
-          self.evidence_poller = messaging.Poller()
+        poller = self.evidence_poller
+        if (poller is None or len(sockets) != len(self.evidence_sockets) or
+            any(a is not b for a, b in zip(sockets, self.evidence_sockets, strict=True))):
+          poller = self.evidence_poller = messaging.Poller()
           for socket in sockets:
-            self.evidence_poller.registerSocket(socket)
+            poller.registerSocket(socket)
           self.evidence_sockets = sockets
-        self.evidence_poller.poll(10)
+        poller.poll(10)
         sm.update(0)
       else:
         sm.update()
@@ -157,9 +159,8 @@ def _source_config_binding(source):
           source.enabled, source.manual, source.persistent_source_epoch, tuple(source.manual_baseline), source.manual_kp)
 
 
-def _source_config_known(source, now_ns):
+def _source_config_known(source: object, now_ns: int) -> TypeGuard[SourceState]:
   import math
-  from openpilot.starpilot.flm.runtime_adapter_registry import SourceState
   return bool(isinstance(source, SourceState) and type(source.configuration_known) is bool and source.configuration_known and
     type(source.enabled) is bool and type(source.manual) is bool and
     type(source.observed_ns) is int and type(source.expires_ns) is int and
@@ -502,18 +503,17 @@ def run(
       source = cast(Callable[[int], SourceState | None], reader)(now)
       now = clock()
     known = _source_config_known(source, now)
-    if known and (not source.enabled or source.manual):
+    if source is not None and known and (not source.enabled or source.manual):
       source_rejected = True
       clear('manual_profile_override' if source.manual else 'learning_disabled')
       last_accepted_source = None
       return False, now
-    valid = bool(known and source.enabled and not source.manual and
+    if not (source is not None and known and source.enabled and not source.manual and
       type(source.source_epoch) is str and len(source.source_epoch) == 64 and
       not source.source_epoch.strip('0123456789abcdef') and
-      (source_cp_sha256 is None or source.cp_sha256 == source_cp_sha256))
-    if not valid:
+      (source_cp_sha256 is None or source.cp_sha256 == source_cp_sha256)):
       source_rejected = True
-      if known and source_cp_sha256 is not None and source.cp_sha256 != source_cp_sha256:
+      if source is not None and known and source_cp_sha256 is not None and source.cp_sha256 != source_cp_sha256:
         clear('actual_source_identity_changed')
       else:
         uncertain('settings_receipt_expired' if source is not None and type(source.expires_ns) is int and source.expires_ns < now
@@ -660,7 +660,7 @@ def run(
       def control(event, current, stamp):
         nonlocal collector, raw_context, active_key, unavailable_reason
         valid_source, received_now = source_current()
-        if not valid_source:
+        if not valid_source or source is None:
           return
         if event.which() == 'starpilotLateralState' and event.starpilotLateralState.learningEvidence.version == 0:
           if collector is not None:
@@ -848,7 +848,7 @@ def run(
           pending_key = pending_token = None
         if fitter.child is None:
           pending_key = pending_token = None
-          if collector is not None and current_native and active_key is not None:
+          if collector is not None and current_native and active_key is not None and source is not None:
             collector.adapter.select_objective(active_key)
             if collector.context is not None:
               scope = (collector.context[0], active_key, source.reset)
@@ -1053,7 +1053,8 @@ def run(
           ):
             publication_result = cached[1][0]
           message = result_message(publication_result, collector.session, publication_sequence, now, replay_validation=collector.last_validation)
-          persistence.save_current(collector, now_ns=now, source_epoch=source.source_epoch, reset=source.reset)
+          if source is not None:
+            persistence.save_current(collector, now_ns=now, source_epoch=source.source_epoch, reset=source.reset)
         else:
           message = messaging.new_message('autoSteeringLearning')
           value = message.autoSteeringLearning.learning

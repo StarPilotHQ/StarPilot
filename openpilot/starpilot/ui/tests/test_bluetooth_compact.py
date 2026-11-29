@@ -165,6 +165,7 @@ class TestBluetoothCompact(unittest.TestCase):
     page.return_to_root = False
     with patch.object(BluetoothCompact, "_rebuild") as rebuild:
       page._request("power", enabled=True)
+      assert page.executor is not None
       page.executor.submit.assert_called_once_with(page._power_request, True)
       owner.request.assert_not_called()
       self.assertIs(page.pending, future)
@@ -186,11 +187,14 @@ class TestBluetoothCompact(unittest.TestCase):
     page.queued = None
     with patch.object(page, "_rebuild"):
       page._request("power", enabled=True)
+    assert executor is not None
     executor.submit.assert_not_called()
     with patch("openpilot.starpilot.ui.bluetooth_compact.gui_app.remove_nav_stack_tick"), \
          patch("openpilot.starpilot.ui.bluetooth_compact.NavScroller.hide_event"):
       page.hide_event()
+    assert executor is not None
     executor.submit.assert_called_once_with(owner.close)
+    assert executor is not None
     executor.shutdown.assert_called_once_with(wait=False, cancel_futures=False)
     self.assertIsNone(page.executor)
 
@@ -236,9 +240,11 @@ class TestBluetoothCompact(unittest.TestCase):
     page.next_refresh = float("inf")
     with patch.object(BluetoothCompact, "_rebuild"):
       page._request("scan")
+      assert page.executor is not None
       page.executor.submit.assert_not_called()
       refreshing.set_result(page.status)
       page._tick()
+    assert page.executor is not None
     page.executor.submit.assert_called_once_with(owner.request, "scan", address=None, enabled=None)
     self.assertIs(page.pending, action)
     self.assertIsNone(page.queued)

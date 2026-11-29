@@ -175,6 +175,7 @@ def test_actual_rivian_aol_engage_brake_reverse_fault_recovery(alpha, monkeypatc
         # This conveys no actuator request and cannot arm a native token.
         if prior_axis is not None and armed is not None:
           axis = prior_axis.aolAxisState
+          assert prior_intent is not None
           stamp = int(prior_intent.logMonoTime)
           retained = bool(armed.settingsQualified and armed.lateralArmed and
             armed.producerSessionId == axis.intentProducerSessionId and
@@ -274,6 +275,7 @@ def test_actual_rivian_aol_engage_brake_reverse_fault_recovery(alpha, monkeypatc
           for frame in received['sendcan'].sendcan:
             tx.append(bool(safety.safety_tx_hook(make_msg(frame.src, frame.address, dat=frame.dat))))
           assert all(tx)
+        assert card.aol_card_intent is not None
         row = {
           'tick': tick,
           'feature': feature,

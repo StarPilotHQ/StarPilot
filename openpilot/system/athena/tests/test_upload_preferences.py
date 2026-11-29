@@ -10,6 +10,7 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.system.athena import athenad
 
@@ -53,6 +54,7 @@ class UploadPreferencesTest(unittest.TestCase):
 
         with patch.object(athenad, 'Params', return_value=self.params), \
              patch.object(athenad.messaging, 'SubMaster', return_value=self.master(metered)), \
+             patch.object(athenad, 'network_metered', return_value=metered), \
              patch.object(athenad, 'upload_queue', pending), patch.object(athenad, 'cur_upload_items', {}), \
              patch.object(athenad, 'cancelled_uploads', set()), patch.object(athenad, '_do_upload', side_effect=upload), \
              patch.object(athenad.UploadQueueCache, 'cache'), \
@@ -64,10 +66,11 @@ class UploadPreferencesTest(unittest.TestCase):
   def test_callback_rechecks_live_override_and_still_aborts_shutdown(self):
     master = self.master(True)
     item, end = self.item(), threading.Event()
-    with patch.object(athenad, 'Params', return_value=self.params), patch.object(athenad, 'cur_upload_items', {}):
+    with patch.object(athenad, 'Params', return_value=self.params), patch.object(athenad, 'cur_upload_items', {}), \
+         patch.object(athenad, 'network_metered', return_value=True):
       self.params.put_bool('AlwaysAllowUploads', True, block=True)
       athenad.cb(master, item, 1, end, 10, 1)
-      self.assertEqual(athenad.cur_upload_items[1].progress, .1)
+      self.assertEqual(require_value(athenad.cur_upload_items[1]).progress, .1)
       self.params.put_bool('AlwaysAllowUploads', False, block=True)
       with self.assertRaises(athenad.AbortTransferException):
         athenad.cb(master, item, 1, end, 10, 2)

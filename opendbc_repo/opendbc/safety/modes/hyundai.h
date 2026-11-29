@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_HYUNDAI_H
+#define SAFETY_MODES_HYUNDAI_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/hyundai_common.h"
@@ -338,7 +339,7 @@ static void hyundai_rx_hook(const CANPacket_t *msg) {
         }
         cruise_button_prev = cruise_button;
       } else if (hyundai_kona_ev_label_cruise) {
-        hyundai_common_cruise_buttons_check(cruise_button == HYUNDAI_BTN_CANCEL ? HYUNDAI_BTN_NONE : cruise_button,
+        hyundai_common_cruise_buttons_check((cruise_button == HYUNDAI_BTN_CANCEL) ? HYUNDAI_BTN_NONE : cruise_button,
                                            false, false, hyundai_long_main_policy);
         if ((cruise_button == HYUNDAI_BTN_CANCEL) || main_button) {
           controls_allowed = false;
@@ -384,6 +385,70 @@ static void hyundai_rx_hook(const CANPacket_t *msg) {
   if (hyundai_ray_pedal && !acc_main_on) {
     controls_allowed = false;
   }
+}
+
+static bool hyundai_i30_2026 = false;
+static bool hyundai_i30_topology_conflict = false;
+static bool hyundai_i30_camera_idle = false;
+static bool hyundai_i30_host_steering = false;
+static bool hyundai_i30_camera_seen = false;
+static uint8_t hyundai_i30_camera_counter = 0U;
+static uint32_t hyundai_i30_camera_ts = 0U;
+static uint32_t hyundai_i30_host_ts = 0U;
+
+static bool hyundai_i30_lkas_checksum_valid(const CANPacket_t *msg) {
+  uint8_t crc = 0xFDU ^ 0xDFU;
+  for (unsigned int i = 0U; i < 6U; i++) {
+    crc = crc8_update(crc, msg->data[i], 0x1DU);
+  }
+  crc = crc8_update(crc, msg->data[7], 0x1DU);
+  return (GET_LEN(msg) == 8U) && ((crc ^ 0xDFU) == msg->data[6]);
+}
+
+static bool hyundai_i30_camera_is_idle(const CANPacket_t *msg) {
+  return hyundai_i30_lkas_checksum_valid(msg) && ((msg->data[3] & 0x1FU) == 4U) && (msg->data[2] == 0U);
+}
+
+static bool hyundai_i30_can_steer(uint32_t now) {
+  return !hyundai_i30_topology_conflict && hyundai_i30_camera_idle &&
+         (safety_get_ts_elapsed(now, hyundai_i30_camera_ts) <= 30000U) &&
+         controls_allowed && cruise_engaged_prev && vehicle_moving && !brake_pressed &&
+         !relay_malfunction && !safety_rx_checks_invalid && aol_rx_healthy();
+}
+
+static bool hyundai_i30_fwd_packet(const CANPacket_t *msg) {
+  bool blocked;
+  if (hyundai_i30_2026 && (msg->bus == 2U) && (msg->addr == 0x340U)) {
+    const uint32_t now = microsecond_timer_get();
+    blocked = hyundai_i30_camera_is_idle(msg) && hyundai_i30_host_steering &&
+           (safety_get_ts_elapsed(now, hyundai_i30_host_ts) <= 30000U) &&
+           hyundai_i30_can_steer(now);
+  } else {
+    blocked = hyundai_daw_fwd(msg);
+  }
+  return blocked;
+}
+
+static bool hyundai_i30_steer_tx(const CANPacket_t *msg, int desired_torque, bool steer_req) {
+  bool tx = false;
+  const uint32_t now = microsecond_timer_get();
+  const TorqueSteeringLimits i30_limits = HYUNDAI_LIMITS(90, 2, 3);
+  if (!hyundai_i30_can_steer(now) || !hyundai_i30_lkas_checksum_valid(msg)) {
+    desired_torque_last = 0;
+    rt_torque_last = 0;
+    valid_steer_req_count = 0;
+    invalid_steer_req_count = 0;
+    ts_torque_check_last = now;
+    ts_steer_req_mismatch_last = now;
+    hyundai_i30_host_steering = false;
+  } else {
+    tx = !steer_torque_cmd_checks(desired_torque, steer_req, i30_limits);
+    if (tx) {
+      hyundai_i30_host_steering = true;
+      hyundai_i30_host_ts = now;
+    }
+  }
+  return tx;
 }
 
 static bool hyundai_tx_hook(const CANPacket_t *msg) {
@@ -527,6 +592,8 @@ static bool hyundai_tx_hook(const CANPacket_t *msg) {
     hyundai_blended_mirror_pending = false;
   }
 
+  const bool i30_lkas = (msg->addr == 0x340U) && !hyundai_blended_hda2 && hyundai_i30_2026;
+
   // LKA STEER: safety check
   if ((msg->addr == 0x340U) && !hyundai_blended_hda2) {
     int desired_torque = ((GET_BYTES_LE(msg, 0, 4) >> 16) & 0x7ffU) - 1024U;
@@ -536,10 +603,14 @@ static bool hyundai_tx_hook(const CANPacket_t *msg) {
                                         hyundai_alt_limits_2 ? HYUNDAI_STEERING_LIMITS_ALT_2 :
                                         hyundai_alt_limits ? HYUNDAI_STEERING_LIMITS_ALT : HYUNDAI_STEERING_LIMITS;
 
-    if (steer_torque_cmd_checks(desired_torque, steer_req, limits) ||
-        (hyundai_kona_ev_label_cruise && ((desired_torque != 0) || steer_req) &&
-         (!hyundai_kona_ev_label_fresh() || !aol_rx_healthy()))) {
-      tx = false;
+    if (i30_lkas) {
+      tx = hyundai_i30_steer_tx(msg, desired_torque, steer_req);
+    } else {
+      if (steer_torque_cmd_checks(desired_torque, steer_req, limits) ||
+          (hyundai_kona_ev_label_cruise && ((desired_torque != 0) || steer_req) &&
+           (!hyundai_kona_ev_label_fresh() || !aol_rx_healthy()))) {
+        tx = false;
+      }
     }
   }
 
@@ -585,15 +656,17 @@ static bool hyundai_tx_hook(const CANPacket_t *msg) {
     }
   }
 
-  tx &= blended_aol_integrity(msg);
-  if (hyundai_blended_alpha && hyundai_blended_hda2 && (msg->addr == 0x50U)) {
-    hyundai_blended_mirror_pending = tx && !relay_malfunction && !safety_rx_checks_invalid;
-    const uint32_t mirror_torque_raw = (((uint32_t)msg->data[6] & 0xFU) << 7U) | ((uint32_t)msg->data[5] >> 1U);
-    hyundai_blended_mirror_torque = (int)mirror_torque_raw - 1024;
-    hyundai_blended_mirror_request = GET_BIT(msg, 52U);
-    hyundai_blended_mirror_ts = microsecond_timer_get();
+  if (!i30_lkas) {
+    tx &= blended_aol_integrity(msg);
+    if (hyundai_blended_alpha && hyundai_blended_hda2 && (msg->addr == 0x50U)) {
+      hyundai_blended_mirror_pending = tx && !relay_malfunction && !safety_rx_checks_invalid;
+      const uint32_t mirror_torque_raw = (((uint32_t)msg->data[6] & 0xFU) << 7U) | ((uint32_t)msg->data[5] >> 1U);
+      hyundai_blended_mirror_torque = (int)mirror_torque_raw - 1024;
+      hyundai_blended_mirror_request = GET_BIT(msg, 52U);
+      hyundai_blended_mirror_ts = microsecond_timer_get();
+    }
+    blended_aol_tx(msg, tx);
   }
-  blended_aol_tx(msg, tx);
   return tx;
 }
 
@@ -655,6 +728,15 @@ static const CanMsg HYUNDAI_LONG_TX_MSGS[] = {
 #endif
 
 static safety_config hyundai_init(uint16_t safety_param) {
+  static const uint16_t HYUNDAI_I30_2026_STOCK = 0x6200U;
+  hyundai_i30_2026 = safety_param == HYUNDAI_I30_2026_STOCK;
+  hyundai_i30_topology_conflict = false;
+  hyundai_i30_camera_idle = false;
+  hyundai_i30_host_steering = false;
+  hyundai_i30_camera_seen = false;
+  hyundai_i30_camera_counter = 0U;
+  hyundai_i30_camera_ts = 0U;
+  hyundai_i30_host_ts = 0U;
   hyundai_non_scc_software_cruise = hyundai_non_scc_software_cruise_param(safety_param) &&
                                    ((alternative_experience == 0) || (alternative_experience == 32));
   const uint16_t param = hyundai_non_scc_software_cruise ? (safety_param & ~0x0020U) : safety_param;
@@ -696,6 +778,7 @@ static safety_config hyundai_init(uint16_t safety_param) {
   };
 
   hyundai_common_init(param);
+  hyundai_camera_scc |= hyundai_i30_2026;
   hyundai_daw_init(false, false);
   if ((param == 0x800EU) && (alternative_experience == 0)) {
     hyundai_long_main_policy = HYUNDAI_MAIN_TRACK;
@@ -968,10 +1051,19 @@ static safety_config hyundai_init(uint16_t safety_param) {
     const safety_config denied = {0};
     ret = denied;
   }
-  return hyundai_daw_configure(ret, false, !hyundai_blended_stock && !hyundai_blended_alpha);
+  if (hyundai_i30_2026) {
+    static const CanMsg i30_tx[] = {
+      {0x340, 0, 8, .check_relay = true, .disable_static_blocking = true, .check_relay_immediately = true},
+    };
+    SET_TX_MSGS(i30_tx, ret);
+  } else {
+    ret = hyundai_daw_configure(ret, false, !hyundai_blended_stock && !hyundai_blended_alpha);
+  }
+  return ret;
 }
 
 static safety_config hyundai_legacy_init(uint16_t param) {
+  hyundai_i30_2026 = false;
   hyundai_non_scc_software_cruise = false;
   // older hyundai models have less checks due to missing counters and checksums
   static const RxCheck hyundai_legacy_rx_checks[] = {
@@ -1024,6 +1116,25 @@ static safety_config hyundai_legacy_init(uint16_t param) {
 }
 
 static void hyundai_optional_rx_hook(const CANPacket_t *msg) {
+  if (hyundai_i30_2026) {
+    if ((msg->bus == 0U) && (msg->addr == 0x421U)) {
+      hyundai_i30_topology_conflict = true;
+    } else if ((msg->bus == 2U) && (msg->addr == 0x340U)) {
+      const uint32_t now = microsecond_timer_get();
+      const uint8_t counter = msg->data[4] >> 4U;
+      const bool valid = hyundai_i30_lkas_checksum_valid(msg);
+      hyundai_i30_camera_idle = valid && hyundai_i30_camera_seen && hyundai_i30_camera_is_idle(msg) &&
+                                (counter == ((hyundai_i30_camera_counter + 1U) & 0xFU)) &&
+                                (safety_get_ts_elapsed(now, hyundai_i30_camera_ts) <= 30000U);
+      hyundai_i30_camera_seen = valid;
+      hyundai_i30_camera_counter = counter;
+      hyundai_i30_camera_ts = now;
+      if (!hyundai_i30_camera_idle) {
+        hyundai_i30_host_steering = false;
+      }
+    } else {
+    }
+  }
   hyundai_daw_rx(msg);
   if ((msg->addr == 0x391U) || (msg->addr == 0x50CU)) {
     blended_aol_rx(msg);
@@ -1037,7 +1148,7 @@ static void hyundai_optional_rx_hook(const CANPacket_t *msg) {
 }
 
 const safety_hooks hyundai_hooks = {
-  .fwd_packet = hyundai_daw_fwd,
+  .fwd_packet = hyundai_i30_fwd_packet,
   .fwd = blended_aol_fwd,
   .init = hyundai_init,
   .optional_rx = hyundai_optional_rx_hook,
@@ -1058,3 +1169,5 @@ const safety_hooks hyundai_legacy_hooks = {
   .get_checksum = hyundai_get_checksum,
   .compute_checksum = hyundai_compute_checksum,
 };
+
+#endif  // SAFETY_MODES_HYUNDAI_H

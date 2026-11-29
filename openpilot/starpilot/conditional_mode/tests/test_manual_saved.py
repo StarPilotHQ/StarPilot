@@ -8,6 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.starpilot.conditional_mode.manual_saved import (
   KEY, ManualSavedOwner, SavedCodes, decode, encode, read_codes,
@@ -76,6 +77,7 @@ class ManualSavedTests(unittest.TestCase):
     restored = second.begin_drive(second_snapshot, choice=ModeChoice.CCM, drive_id=self.drive_id + 2_000_000_000,
                                   now_ns=self.now)
     self.assertEqual((restored.code, restored.intent), (None, None))
+    assert second_snapshot.preferences is not None
     self.assertEqual(second_snapshot.preferences.mode, ModeChoice.CEM)
     self.assertEqual(read_codes(self.params).codes, SavedCodes(0, 1))
 
@@ -155,6 +157,7 @@ class ManualSavedTests(unittest.TestCase):
       owner.close()
       self.assertLess(time.monotonic() - before, 0.1)
       release.set()
+      assert owner.worker is not None
       owner.worker.join(timeout=1.0)
     self.assertIsNone(read_codes(self.params).raw)
 
@@ -193,7 +196,7 @@ class ManualSavedTests(unittest.TestCase):
       release.set()
       assert owner.worker is not None
       owner.worker.join(timeout=1.0)
-    self.assertEqual(owner.poll(snapshot=snapshot, drive_id=self.drive_id, now_ns=self.now).status, 'external_edit')
+    self.assertEqual(require_value(owner.poll(snapshot=snapshot, drive_id=self.drive_id, now_ns=self.now)).status, 'external_edit')
     self.assertEqual(read_codes(self.params).codes, SavedCodes(2, 2))
 
   def test_same_source_refresh_allows_queue_and_staged_commit(self):
@@ -224,7 +227,7 @@ class ManualSavedTests(unittest.TestCase):
       release.set()
       assert owner.worker is not None
       owner.worker.join(timeout=1.0)
-    self.assertEqual(owner.poll(snapshot=again, drive_id=self.drive_id, now_ns=self.now).status, 'saved')
+    self.assertEqual(require_value(owner.poll(snapshot=again, drive_id=self.drive_id, now_ns=self.now)).status, 'saved')
     self.assertEqual(read_codes(self.params).codes, SavedCodes(1, 0))
 
   def test_invalid_saved_bytes_do_not_disable_nonpersistent_manual_start(self):

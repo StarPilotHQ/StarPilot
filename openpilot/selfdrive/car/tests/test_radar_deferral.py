@@ -51,6 +51,7 @@ def healthy_stock_card_step(mode="normal"):
       return frames
 
     def radar_bank():
+      assert radar.rcp is not None
       return [radar_packer.make_can_msg(f'RADAR_TRACK_{addr:x}', radar.rcp.bus,
               {'STATE': 3, 'LONG_DIST': float(addr - radar.start_addr + 10), 'LAT_DIST': 0., 'REL_SPEED': -1.})
               for addr in range(radar.start_addr, radar.start_addr + radar.msg_count)]

@@ -9,11 +9,11 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.button import SmallCircleIconButton
 from openpilot.system.ui.widgets.scroller import NavScroller, Scroller
 from openpilot.system.ui.widgets.nav_widget import NavWidget
-from openpilot.system.ui.mici_setup import GreyBigButton, BigPillButton
+from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton, BigPillButton
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.common.version import terms_version, training_version
-from openpilot.selfdrive.ui.ui_state import ui_state, device
+from openpilot.selfdrive.ui.ui_state import ui_state, device, live_params
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationCircleButton
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import BaseCabinCameraDialog
@@ -69,7 +69,7 @@ class TrainingGuidePreDMTutorial(NavScroller):
   def show_event(self):
     super().show_event()
     # Get driver monitoring model ready for next step
-    ui_state.params.put_bool("IsDriverViewEnabled", True)
+    live_params(ui_state.params).put_bool("IsDriverViewEnabled", True)
 
 
 class DMBadFaceDetected(NavScroller):
@@ -109,7 +109,7 @@ class TrainingGuideDMTutorial(NavWidget):
 
     # Disable driver monitoring model when device times out for inactivity
     def inactivity_callback():
-      ui_state.params.put_bool("IsDriverViewEnabled", False)
+      live_params(ui_state.params).put_bool("IsDriverViewEnabled", False)
 
     device.add_interactive_timeout_callback(inactivity_callback)
 
@@ -121,13 +121,12 @@ class TrainingGuideDMTutorial(NavWidget):
   def _update_state(self):
     super()._update_state()
     if device.awake and not ui_state.params.get_bool("IsDriverViewEnabled"):
-      ui_state.params.put_bool("IsDriverViewEnabled", True)
+      live_params(ui_state.params).put_bool("IsDriverViewEnabled", True)
 
-    sm = ui_state.sm
-    if sm.recv_frame.get("driverMonitoringState", 0) == 0:
+    if not ui_state.received_since_started("driverMonitoringState"):
       return
 
-    dm_state = sm["driverMonitoringState"]
+    dm_state = ui_state.sm["driverMonitoringState"]
     driver_data = self._dialog.driver_state_renderer.get_driver_data()
 
     if len(driver_data.faceOrientation) == 3:
@@ -217,11 +216,11 @@ class TrainingGuideRecordFront(NavScroller):
     super().__init__()
 
     def on_accept():
-      ui_state.params.put_bool("RecordFront", True)
+      live_params(ui_state.params).put_bool("RecordFront", True)
       continue_callback()
 
     def on_decline():
-      ui_state.params.put_bool("RecordFront", False)
+      live_params(ui_state.params).put_bool("RecordFront", False)
       continue_callback()
 
     self._accept_button = BigConfirmationCircleButton("allow data uploading", gui_app.texture("icons_mici/setup/driver_monitoring/dm_check.png", 64, 64),
@@ -318,7 +317,7 @@ class OnboardingWindow(Widget):
     self._training_guide.set_enabled(lambda: self.enabled)  # for nav stack
 
   def _on_uninstall(self):
-    ui_state.params.put_bool("DoUninstall", True, block=True)
+    live_params(ui_state.params).put_bool("DoUninstall", True, block=True)
 
   def show_event(self):
     super().show_event()
@@ -336,15 +335,15 @@ class OnboardingWindow(Widget):
     return self._accepted_terms and self._training_done
 
   def close(self):
-    ui_state.params.put_bool("IsDriverViewEnabled", False)
+    live_params(ui_state.params).put_bool("IsDriverViewEnabled", False)
     self._completed_callback()
 
   def _on_terms_accepted(self):
-    ui_state.params.put("HasAcceptedTerms", terms_version, block=True)
+    live_params(ui_state.params).put("HasAcceptedTerms", terms_version, block=True)
     gui_app.push_widget(self._training_guide)
 
   def _on_completed_training(self):
-    ui_state.params.put("CompletedTrainingVersion", training_version, block=True)
+    live_params(ui_state.params).put("CompletedTrainingVersion", training_version, block=True)
     self.close()
 
   def _render(self, _):

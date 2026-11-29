@@ -6,6 +6,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.starpilot.conditional_mode.consumer import ConsumerResult, ModeConsumer
 from openpilot.starpilot.conditional_mode.effective_status import LIFETIME_NS, observation, publish_ack
@@ -59,7 +60,7 @@ class TestEffectiveStatus(unittest.TestCase):
     state = messaging.log_from_bytes(sent['selfdriveState'])
     ack = messaging.log_from_bytes(sent['starpilotSelfdriveState'])
     value = observation(ack.starpilotSelfdriveState, ack.logMonoTime)
-    self.assertIsNotNone(value)
+    assert value is not None
     self.assertEqual(value.selfdrive_state_ns, state.logMonoTime)
     self.assertEqual(value.effective_experimental, state.selfdriveState.experimentalMode)
     self.assertEqual(value.reason, 'cem_speed')
@@ -69,7 +70,7 @@ class TestEffectiveStatus(unittest.TestCase):
     daemon.publish_selfdriveState(NS(vEgo=12.0))
     fallback = messaging.log_from_bytes(sent['starpilotSelfdriveState'])
     value = observation(fallback.starpilotSelfdriveState, fallback.logMonoTime)
-    self.assertIsNotNone(value)
+    assert value is not None
     self.assertFalse(value.accepted)
     self.assertIsNone(value.reason)
 
@@ -85,7 +86,7 @@ class TestEffectiveStatus(unittest.TestCase):
     self.assertEqual(str(decoded.starpilotSelfdriveState.alertStatus), 'userPrompt')
     self.assertEqual(str(decoded.starpilotSelfdriveState.alertSound), 'prompt')
     value = observation(decoded.starpilotSelfdriveState, NOW)
-    self.assertIsNotNone(value)
+    assert value is not None
     self.assertTrue(value.accepted)
     self.assertEqual(value.choice, ModeChoice.CEM)
     self.assertEqual(value.selfdrive_state_ns, NOW - 1_000_000)
@@ -100,7 +101,7 @@ class TestEffectiveStatus(unittest.TestCase):
     raw = event.to_bytes()
     decoded = messaging.log_from_bytes(raw).starpilotSelfdriveState
     value = observation(decoded, NOW)
-    self.assertIsNotNone(value)
+    assert value is not None
     self.assertFalse(value.accepted)
     self.assertIsNone(value.reason)
     self.assertEqual(value.planner_sequence, 0)
@@ -116,4 +117,4 @@ class TestEffectiveStatus(unittest.TestCase):
     wrong_mode = publish_ack(session=SESSION, sequence=6, observed_ns=NOW, selfdrive_state_ns=NOW - 1_000_000,
                              drive_id=NOW - 1_000_000_000, effective_experimental=False,
                              result=ConsumerResult(False, True, 'proposed'), accepted_proposal=proposal())
-    self.assertFalse(observation(messaging.log_from_bytes(wrong_mode.to_bytes()).starpilotSelfdriveState, NOW).accepted)
+    self.assertFalse(require_value(observation(messaging.log_from_bytes(wrong_mode.to_bytes()).starpilotSelfdriveState, NOW)).accepted)

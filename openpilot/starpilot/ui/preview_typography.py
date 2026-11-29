@@ -15,7 +15,7 @@ def samples(profile: Profile) -> list[dict]:
     return [
       {"text": "StarPilot", "role": "brand", "size": 96, "x": 40, "y": 25},
       {"text": "StarPilot - Baseline model", "role": "normal", "size": 48, "x": 40, "y": 180},
-      {"text": "CONDITIONAL EXPERIMENTAL", "role": "normal", "size": 45, "x": 40, "y": 290},
+      {"text": "AUTOMATIC END TO END", "role": "normal", "size": 45, "x": 40, "y": 290},
       {"text": "ALL TIME     PAST WEEK     PERSONAL RECORDS", "role": "semi_bold", "size": 40, "x": 40, "y": 390},
       {"text": "TAKE CONTROL IMMEDIATELY", "role": "bold", "size": 76, "x": 40, "y": 500},
       {"text": "45 mph   120 kilometers   0.0 miles", "role": "medium", "size": 58, "x": 40, "y": 650},

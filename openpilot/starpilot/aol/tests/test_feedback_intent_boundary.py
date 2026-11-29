@@ -1,4 +1,3 @@
-import unittest
 from unittest import mock
 
 from openpilot.cereal import log, messaging
@@ -9,9 +8,7 @@ from openpilot.starpilot.aol.tests import test_ioniq_availability as availabilit
 from openpilot.starpilot.car.gm.aol import intent_disarming_fault
 
 
-class TestFeedbackIntentBoundary(unittest.TestCase):
-  _authority_callers = availability.IoniqAvailabilityTests._authority_callers
-  _ioniq_availability_callers = availability.IoniqAvailabilityTests._ioniq_availability_callers
+class TestFeedbackIntentBoundary(availability.IoniqAuthorityFixture):
 
   def accepted_long_output(self):
     sd, controls, step, card, receive = self._ioniq_availability_callers()

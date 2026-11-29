@@ -120,6 +120,10 @@ class TestLoggerd(OpenpilotTestCase):
       (VisionStreamType.VISION_STREAM_WIDE_ROAD, frame_spec, "wideRoadCameraState"),
     ]
 
+    # set env before start_listener(), its thread calls getenv() which races with setenv()
+    os.environ["LOGGERD_TEST"] = "1"
+    os.environ["LOGGERD_SEGMENT_LENGTH"] = str(segment_length)
+
     sm = messaging.SubMaster(["narrowRoadEncodeData"])
     pm = messaging.PubMaster([s for _, _, s in streams] + ["rawAudioData"])
     vipc_server = VisionIpcServer("camerad")
@@ -127,8 +131,6 @@ class TestLoggerd(OpenpilotTestCase):
       vipc_server.create_buffers_with_sizes(stream_type, 40, *(frame_spec))
     vipc_server.start_listener()
 
-    os.environ["LOGGERD_TEST"] = "1"
-    os.environ["LOGGERD_SEGMENT_LENGTH"] = str(segment_length)
     managed_processes["loggerd"].start()
     managed_processes["encoderd"].start()
     assert pm.wait_for_readers_to_update("narrowRoadCameraState", timeout=5, dt=0.001)
@@ -256,6 +258,8 @@ class TestLoggerd(OpenpilotTestCase):
     # next one should increment by one
     bl1 = re.match(RE.LOG_ID_V2, bootlog_path.name)
     bl2 = re.match(RE.LOG_ID_V2, self._gen_bootlog().name)
+    assert bl1 is not None
+    assert bl2 is not None
     assert bl1.group('uid') != bl2.group('uid')
     assert int(bl1.group('count')) == 0 and int(bl2.group('count')) == 1
 

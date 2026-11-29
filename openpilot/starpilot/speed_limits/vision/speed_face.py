@@ -58,6 +58,8 @@ def crop(np, cv2, rgb256, box):
 
 
 def warning_context_box(rgb256, box):
+  if cv2 is None:
+    raise RuntimeError('OpenCV is required for vision inference')
   from openpilot.starpilot.speed_limits.vision import model
 
   image = np.rint(rgb256.transpose(1, 2, 0) * np.float32(255)).astype(np.uint8)
@@ -92,6 +94,8 @@ def warning_context_box(rgb256, box):
 
 
 def inset_context_box(rgb256, box):
+  if cv2 is None:
+    raise RuntimeError('OpenCV is required for vision inference')
   image = np.rint(rgb256.transpose(1, 2, 0) * np.float32(255)).astype(np.uint8)
   edges = cv2.Canny(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), 30, 90)
   edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
@@ -201,6 +205,8 @@ class SpeedFaceVerifier:
     started = time.monotonic()
     self.last_forward_count += 1
     try:
+      if self.net is None:
+        raise RuntimeError('The speed-face verifier is closed')
       self.net.setInput(patch[None])
       output = self.net.forward(['speed_face_logit'])[0]
       if output.shape != (1, 1) or output.dtype != np.float32 or not np.isfinite(output).all():

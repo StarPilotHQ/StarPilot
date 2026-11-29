@@ -1,5 +1,4 @@
 """Optional torque-AOL release owns a separate, negotiated physical lease."""
-import unittest
 
 from opendbc.car import structs
 from opendbc.safety.tests.libsafety import libsafety_py
@@ -7,9 +6,7 @@ import opendbc.safety.tests.test_hyundai_ioniq6_stock_aol as stock_helpers
 import opendbc.safety.tests.test_hyundai_hda2_long_aol as long_helpers
 
 
-class TestHyundaiOptionalRelease(unittest.TestCase):
-  packet = stock_helpers.TestHyundaiIoniq6StockAol.packet
-  rx = stock_helpers.TestHyundaiIoniq6StockAol.rx
+class TestHyundaiOptionalRelease(stock_helpers.Ioniq6StockAolFixture):
 
   def assert_rx_profile(self):
     self.assertFalse(self.safety.get_relay_malfunction(), self.context)
@@ -29,7 +26,7 @@ class TestHyundaiOptionalRelease(unittest.TestCase):
                            ("MDPS", {"MDPS_StrTqSnsrVal": 0}), ("CRUISE_BUTTONS", {})):
         self.rx(name, values)
     else:
-      stock_helpers.TestHyundaiIoniq6StockAol.healthy(self, acc)
+      super().healthy(acc)
     self.assert_rx_profile()
 
   def tx(self, torque, request):

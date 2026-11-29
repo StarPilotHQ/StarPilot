@@ -12,7 +12,7 @@ _SOURCES = {'adapter.py': '36ba945bbbf2d954474de5499f791804ecec3a6cf2b52e92c1661
  'ops-mapping.json': '8acf8d759ffd597684fce9e0879b488cf2b32c3f05a5ca355a77ba0026c6bb95',
  'dom_admission.py': 'f02dd5d30a2a38bd9ca03481c2d4fb42982453da052d3551bdd6f05a5ada1a92',
  'dom_usb.py': 'b329c614eeef71698e8acee8acafa727cc7e2635f9a595bfac1b50e668747aaf',
- 'qcom.py': 'da93aa4b1929fbb881056669a78e765d113a2ace2d766e1cf7cce40ddba8ab95'}
+ 'qcom.py': 'e461b6b33a7183648a0e40f5b3e82911dd2882aee1d6393ba2aca1e7ba35ca49'}
 
 
 def verify_dom_sources():

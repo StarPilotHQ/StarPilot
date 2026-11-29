@@ -8,6 +8,7 @@ import pytest
 
 from openpilot.selfdrive.ui.mici.onroad import long_indicator as native
 from openpilot.starpilot.ui import onroad_personality as indicator
+from openpilot.starpilot.ui.appearance_preferences import OnroadAppearance
 from openpilot.starpilot.ui.onroad_customization import default_document
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadState, SpeedLimitObservation
 from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
@@ -16,7 +17,8 @@ from openpilot.starpilot.ui.traffic_status import TrafficDisplay
 
 def road(**changes):
   return replace(OnroadState(True, False, 15, 80, SpeedLimitObservation(),
-                             longitudinal_active=True, lead_detected=True), **changes)
+                             longitudinal_active=True, lead_detected=True,
+                             appearance=OnroadAppearance(wheel_pedal_feedback=True)), **changes)
 
 
 @pytest.fixture
@@ -85,7 +87,11 @@ def test_selection_highlight_waits_for_alert_and_then_expires(display, monkeypat
 
 def test_gas_override_blinks_only_selected_bars_and_clears_on_disengagement(display, monkeypatch):
   monkeypatch.setattr(rl, 'get_time', lambda: 1.1)
-  state = road(personality=1, gas_pressed_override=True)
+  state = road(personality=1, gas_pressed_override=True, appearance=OnroadAppearance())
+  draws = settle(display, state)
+  assert draws[2].args[3] == pytest.approx(.9, abs=.001)
+  assert draws[4].args[3] == pytest.approx(.9, abs=.001)
+  state = replace(state, appearance=OnroadAppearance(wheel_pedal_feedback=True))
   draws = settle(display, state)
   assert draws[2].args[3] == pytest.approx(.35, abs=.001)
   assert draws[4].args[3] == pytest.approx(.35, abs=.001)
@@ -207,3 +213,36 @@ def test_invisible_art_avoids_gpu_submission_without_losing_faint_visible_art(di
   else:
     draw.assert_called_once()
     assert draw.call_args.args[-1].a == visible_alpha
+
+def test_compact_active_stock_cruise_draws_dial_instead_of_personality(display):
+  state = road(longitudinal_active=False, stock_cruise_active=True)
+  display.render(state)
+  display._draw_centered.assert_called_once()
+  assert display._draw_centered.call_args.args[0][0].path.endswith('/speed_dial.png')
+  display._draw_centered.reset_mock()
+  display.render(road())
+  assert display._draw_centered.call_count == 8
+
+
+def test_compact_configured_stock_cruise_keeps_the_dim_dial_before_engagement(display):
+  display.render(road(longitudinal_active=False, stock_cruise_configured=True))
+  display._draw_centered.assert_called_once()
+  args = display._draw_centered.call_args.args
+  assert args[0][0].path.endswith('/speed_dial.png') and args[3] == .32
+
+def test_default_compact_lead_and_distance_feedback(display, monkeypatch):
+  state = road(personality=1, lead_detected=False, appearance=OnroadAppearance())
+  settle(display, state)
+  assert display._draw_centered.call_args_list[-8].args[3] == pytest.approx(.35)
+  settle(display, replace(state, longitudinal_active=False))
+  assert display._draw_centered.call_args_list[-8].args[3] == pytest.approx(1.)
+  settle(display, replace(state, lead_detected=True))
+  assert display._draw_centered.call_args_list[-7].args[3] == pytest.approx(1., abs=.001)
+
+  monkeypatch.setattr(rl, 'get_time', lambda: 10.)
+  settle(display, replace(state, personality=2))
+  assert display._draw_centered.call_args_list[-1].args[3] > .99
+  monkeypatch.setattr(rl, 'get_time', lambda: 13.)
+  settle(display, replace(state, personality=2))
+  assert display._draw_centered.call_args_list[-1].args[3] < .001
+  assert display._draw_centered.call_args_list[-2].args[3] == pytest.approx(.9, abs=.001)

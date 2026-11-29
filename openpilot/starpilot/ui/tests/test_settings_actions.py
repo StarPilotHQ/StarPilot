@@ -3,6 +3,7 @@
 from dataclasses import FrozenInstanceError, replace
 import unittest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.device_state import DeviceInput, DeviceRequest, button_rect
 from openpilot.starpilot.ui.home_state import HomeAction, HomeActionKind, HomeInput
 from openpilot.starpilot.ui.presentation import Profile
@@ -157,7 +158,7 @@ class TestSettingsActions(unittest.TestCase):
         handler.release(x + width / 2, y + height / 2, router.settings)
         self.assertEqual(len(router.requests), 1)
         self.assertEqual(router.requests[0].destination, router.settings.destination(destination))
-        self.assertFalse(router.requests[0].destination.available)
+        self.assertFalse(require_value(router.requests[0].destination).available)
         self.assertIn("not implemented", router.notice)
         self.assertTrue(router.in_settings)
 

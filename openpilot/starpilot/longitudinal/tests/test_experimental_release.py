@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import numpy as np
 
+from openpilot.common.test import require_value
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.starpilot.longitudinal.experimental_release import (
   ExperimentalRelease, ReleaseFrame, ReleaseLead, SOURCES, MAX_FRAME_GAP_NS, MAX_SOURCE_AGE_NS, project,
@@ -133,12 +134,13 @@ class ExperimentalReleaseTests(unittest.TestCase):
   def test_projection_preserves_mpc_lead_selection_and_rejects_unavailable_sources(self):
     cp = SimpleNamespace(openpilotLongitudinalControl=True)
     sm, now = native_frame(0)
-    self.assertIsNotNone(project(sm, cp, now, lead_index=0, conditional_handoff=KEY).lead)
-    self.assertIsNone(project(sm, cp, now, lead_index=1, conditional_handoff=KEY).lead)
-    self.assertEqual(project(sm, cp, now, lead_index=None, conditional_handoff=KEY).lead, project(sm, cp, now, lead_index=0, conditional_handoff=KEY).lead)
+    self.assertIsNotNone(require_value(project(sm, cp, now, lead_index=0, conditional_handoff=KEY)).lead)
+    self.assertIsNone(require_value(project(sm, cp, now, lead_index=1, conditional_handoff=KEY)).lead)
+    self.assertEqual(require_value(project(sm, cp, now, lead_index=None, conditional_handoff=KEY)).lead,
+                     require_value(project(sm, cp, now, lead_index=0, conditional_handoff=KEY)).lead)
     sm['radarState'].leadTwo = sm['radarState'].leadOne
     sm['radarState'].leadTwo.dRel = 30.
-    self.assertEqual(project(sm, cp, now, lead_index=1, conditional_handoff=KEY).lead.distance, 30.)
+    self.assertEqual(require_value(require_value(project(sm, cp, now, lead_index=1, conditional_handoff=KEY)).lead).distance, 30.)
     for name in SOURCES:
       for defect in ('invalid', 'dead', 'stale', 'future'):
         value, now = native_frame(0)

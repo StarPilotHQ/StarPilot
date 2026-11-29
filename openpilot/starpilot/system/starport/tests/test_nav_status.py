@@ -182,7 +182,9 @@ def test_image_head_units_get_the_turn_arrow_at_their_size():
   feed.value = GUIDING
   tick(stream, now)
   turn = parse_fields(next(body for _, kind, body in session.sent if kind == ns.NAV_TURN))
-  assert turn[4][0].startswith(b'\x89PNG')
+  image = turn[4][0]
+  assert isinstance(image, bytes)
+  assert image.startswith(b'\x89PNG')
 
 
 def test_enum_head_units_get_no_image(nav):

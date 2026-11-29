@@ -1,6 +1,6 @@
 """Read-only saved settings for the current vehicle, never startup authority."""
 
-from capnp import KjException
+from capnp.lib.capnp import KjException
 from opendbc.car.structs import car
 from openpilot.starpilot.flm.learned_lifecycle import decode
 from openpilot.starpilot.flm.offroad_store import KEY, MAX_BYTES, NAMESPACE

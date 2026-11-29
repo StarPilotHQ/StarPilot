@@ -10,6 +10,7 @@ from openpilot.cereal import log
 
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.system.sensord import sensord
+from openpilot.system.manager.process import PythonProcess
 from openpilot.system.manager.process_config import managed_processes
 
 
@@ -54,6 +55,7 @@ class TestSensorWorkerLifecycle(OpenpilotTestCase):
 
   def test_sensor_manager_recovery_is_enabled_without_changing_onroad_gate(self):
     process = managed_processes['sensord']
+    assert isinstance(process, PythonProcess)
     self.assertTrue(process.restart_on_exit)
     self.assertFalse(process.sigkill)
 

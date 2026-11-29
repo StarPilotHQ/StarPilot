@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_DEFAULTS_H
+#define SAFETY_MODES_DEFAULTS_H
 
 #include "opendbc/safety/declarations.h"
 
@@ -48,3 +49,5 @@ const safety_hooks alloutput_hooks = {
   .rx = default_rx_hook,
   .tx = alloutput_tx_hook,
 };
+
+#endif  // SAFETY_MODES_DEFAULTS_H

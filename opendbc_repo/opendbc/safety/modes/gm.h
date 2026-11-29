@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_GM_H
+#define SAFETY_MODES_GM_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/can_tx.h"
@@ -412,7 +413,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
       bool set = (button != GM_BTN_SET) && (cruise_button_prev == GM_BTN_SET);
       bool res = (button == GM_BTN_RESUME) && (cruise_button_prev != GM_BTN_RESUME);
       if (set || res) {
-        controls_allowed = true;
+        enter_controls();
       }
 
       // exit controls on cancel press
@@ -1924,3 +1925,5 @@ const safety_hooks gm_hooks = {
   .tx = gm_bolt_cc_tx,
   .fwd = gm_bolt_cc_fwd,
 };
+
+#endif  // SAFETY_MODES_GM_H

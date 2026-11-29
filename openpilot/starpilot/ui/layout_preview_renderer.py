@@ -37,6 +37,7 @@ from openpilot.system.ui.lib.shader_polygon import Gradient, draw_polygon
 
 
 CEM_SCENE_REASONS = {"cem_stop_light": "STOP LIGHT", "cem_lead": "LEAD", "cem_curve": "CURVE"}
+E2E_PREVIEW_REASONS = {"cem_stop_light": "Stopping", "cem_lead": "Lead vehicle", "cem_curve": "Curve"}
 IDLE_SECONDS = 30.0
 MAX_SHEET_WIDTH = 2048
 ASSET_DIRECTORY = Path(__file__).parents[2] / "selfdrive/assets"
@@ -103,7 +104,7 @@ def sample_state(scene: str, document: dict) -> OnroadState:
                      longitudinal_active=longitudinal, stock_cruise_active=False,
                      lead_detected=True, gas_pressed_override=scene == 'slc_pedal',
                      slc_system_long_available=longitudinal, slc_wheel_confirmation_available=longitudinal, torque_utilization=0.78 if lateral else 0.0,
-                     customization=document,
+                     customization=document, e2e_slowdown=E2E_PREVIEW_REASONS.get(scene),
                      slc_prompt_open=scene == 'slc_pending',
                      visual_preview=OnroadVisualPreview(cem_reason=CEM_SCENE_REASONS[scene], layout_sample=True) if scene in CEM_SCENE_REASONS else None)
 
@@ -300,9 +301,10 @@ class _Canvas:
   def _render_driver_monitor(self, rect: rl.Rectangle, state: OnroadState, *, general: bool = False) -> None:
     top_icons = (not general and self.profile == Profile.COMPACT and state.alert.size == AlertSize.NONE and
                  state.appearance.camera_view != CameraViewChoice.DRIVER and not state.reverse_driver_camera and
-                 self.view.compact_hud._set_speed_alpha.x > 0.01 and
+                 self.view is not None and self.view.compact_hud._set_speed_alpha.x > 0.01 and
                  placement(state.customization, self.profile, "max_speed")["enabled"])
-    self.monitor.render(rect, state, top_icons=top_icons, y_offset=self.viewport[1] - 1080 if self.viewport else 0)
+    if self.monitor is not None:
+      self.monitor.render(rect, state, top_icons=top_icons, y_offset=self.viewport[1] - 1080 if self.viewport else 0)
 
   def render(self, state: OnroadState, scene: str) -> bytes:
     if self.view is None or self.fonts is None or self.target is None:
@@ -310,7 +312,7 @@ class _Canvas:
     self._settle(state)
     width, height = self.viewport or self.profile.size
     placed = self._map_placement(state) if self.map is not None else None
-    if placed is not None:
+    if placed is not None and self.map is not None:
       from openpilot.starpilot.ui.onroad_map import sample_input
       self.map.prepare(sample_input(), placed["width"], placed["height"])  # offscreen, before the preview target
     rl.begin_texture_mode(self.target)

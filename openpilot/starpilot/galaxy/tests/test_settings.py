@@ -14,6 +14,7 @@ from unittest import mock
 from opendbc.car.structs import car
 from opendbc.car.toyota.interface import CarInterface as ToyotaInterface
 from opendbc.car.toyota.values import CAR as ToyotaCar
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.starpilot.galaxy.tests.settings_http_fixture import MutableContext, SettingsHttpFixture
 from openpilot.starpilot.galaxy.settings import (
@@ -25,7 +26,7 @@ from openpilot.starpilot.lateral.learning_preferences import KEY as LEARNING_KEY
 from openpilot.starpilot import saved_document
 
 
-class SettingsGatewayTest(unittest.TestCase):
+class SettingsGatewayFixture(unittest.TestCase):
   def setUp(self):
     temporary = tempfile.TemporaryDirectory()
     self.addCleanup(temporary.cleanup)
@@ -43,6 +44,8 @@ class SettingsGatewayTest(unittest.TestCase):
   def page(self, name):
     return self.gateway.page(name, self.session, self.generation)
 
+
+class SettingsGatewayTest(SettingsGatewayFixture):
   def test_category_defaults_and_navigation_levels_use_shared_metadata(self):
     from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsState, SettingLevel
 
@@ -116,7 +119,7 @@ class SettingsGatewayTest(unittest.TestCase):
     self.params.put('VehicleSelection', json.loads(encode(str(CAR.CHEVROLET_SILVERADO_CC))), block=True)
     self.params.put_bool('OpenpilotEnabledToggle', True, block=True)
     cp, token = configuration_context(self.params, None, None)
-    self.assertIsNotNone(cp)
+    assert cp is not None
     self.assertTrue(cp.dashcamOnly)
     self.assertFalse(cp.openpilotLongitudinalControl)
     self.assertEqual(cp.safetyConfigs[0].safetyParam, 16)
@@ -274,8 +277,8 @@ class SettingsGatewayTest(unittest.TestCase):
     self.assertNotEqual(first["view"], second["view"])
     self.assertEqual(first["rows"], second["rows"])
     first_row = first["rows"][0]
-    self.assertEqual(first_row["value"], "On")
-    self.params.put_bool("LaneCentering", True, block=True)
+    self.assertEqual(first_row["value"], "Off")
+    self.params.put_bool("LaneCentering", False, block=True)
     row = self.page("lane")["rows"][0]
     self.assertEqual(first_row["value"], row["value"])
     self.assertNotEqual(first_row["revision"], row["revision"])
@@ -640,7 +643,7 @@ class SettingsGatewayTest(unittest.TestCase):
     page = self.page("pip")
     self.assertFalse(any('camera format' in row['label'] for row in page['rows']))
     self.assertIsNone(read_pip(self.params).source(MASK)[0])
-    self.assertEqual((read_pip(self.params).mask.width, read_pip(self.params).mask.height), (1928, 1208))
+    self.assertEqual((require_value(read_pip(self.params).mask).width, require_value(read_pip(self.params).mask).height), (1928, 1208))
 
   def test_pip_visual_crop_editor_binds_saved_source_and_one_use_confirmation(self):
     from openpilot.starpilot.ui.pip_preferences import MASK, encode_mask, read_pip, starting_mask
@@ -660,7 +663,7 @@ class SettingsGatewayTest(unittest.TestCase):
     intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation, draft=draft)
     self.assertIsNone(read_pip(self.params).source(MASK)[0])
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
-    self.assertEqual(read_pip(self.params).mask.center_right, (1570.0, 540.0))
+    self.assertEqual(require_value(read_pip(self.params).mask).center_right, (1570.0, 540.0))
     with self.assertRaises(SettingsChanged):
       self.gateway.confirm(intent["intent"], self.session, self.generation)
 
@@ -689,7 +692,7 @@ class SettingsGatewayTest(unittest.TestCase):
     self.assertFalse(Path(self.params.get_param_path(KEY)).exists())
     self.context.value = AuthorityContext(False, None, None)
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
-    self.assertTrue(decode(Path(self.params.get_param_path(KEY)).read_bytes()).enabled)
+    self.assertTrue(require_value(decode(Path(self.params.get_param_path(KEY)).read_bytes())).enabled)
     with self.assertRaises(SettingsChanged):
       self.gateway.confirm(intent["intent"], self.session, self.generation)
 
@@ -713,7 +716,7 @@ class SettingsGatewayTest(unittest.TestCase):
     page = self.page("sentry")
     intent = self.gateway.preview(page["view"], 1, 0, self.session, self.generation)
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
-    self.assertFalse(decode(source.read_bytes()).enabled)
+    self.assertFalse(require_value(decode(source.read_bytes())).enabled)
 
   def test_sentry_unverified_write_is_not_reported_as_saved(self):
     from openpilot.starpilot.sentry_mode.preferences import KEY, decode
@@ -732,7 +735,7 @@ class SettingsGatewayTest(unittest.TestCase):
     with mock.patch("openpilot.starpilot.saved_document.os.fsync", side_effect=uncertain):
       self.assertFalse(self.gateway.confirm(intent["intent"], self.session, self.generation))
     source = Path(self.params.get_param_path(KEY))
-    self.assertTrue(decode(source.read_bytes()).enabled)
+    self.assertTrue(require_value(decode(source.read_bytes())).enabled)
     with self.assertRaises(SettingsChanged):
       self.gateway.confirm(intent["intent"], self.session, self.generation)
 
@@ -839,6 +842,15 @@ class SettingsGatewayTest(unittest.TestCase):
     self.assertIn("both", intent["question"].lower())
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
     self.assertEqual(decode(manual.read_bytes()), SavedCodes())
+
+  def test_gentle_curve_defaults_on_independently_of_the_learned_controller(self):
+    page = self.page("curve")
+    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Gentle Curve Slowdown")
+    self.assertEqual(page["rows"][index]["value"], "On")
+    self.assertFalse(self.params.get_bool("CurveSpeedController"))
+    intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation, value="Off")
+    self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
+    self.assertFalse(self.params.get_bool("GentleCurveSlowdown"))
 
   def test_curve_page_uses_one_use_source_bound_long_intent(self):
     page = self.page("curve")
@@ -1413,14 +1425,14 @@ class SettingsGatewayTest(unittest.TestCase):
       def get(self, key):
         path = root / key
         return path.read_bytes() == b"1" if path.exists() else None
-    self.params = Files()
-    self.gateway = SettingsGateway(self.params, self.context, clock=lambda: 100.0)
+    files = Files()
+    self.gateway = SettingsGateway(files, self.context, clock=lambda: 100.0)
     self.context.value = AuthorityContext(False, None, None)
     for saved in (None, False, True):
       if saved is None:
-        self.params.remove("AlwaysAllowUploads")
+        files.remove("AlwaysAllowUploads")
       else:
-        self.params.put_bool("AlwaysAllowUploads", saved, block=True)
+        files.put_bool("AlwaysAllowUploads", saved, block=True)
       page = self.page("data")
       row = page["rows"][0]
       self.assertEqual(row["value"], "On" if saved else "Off")
@@ -1429,9 +1441,9 @@ class SettingsGatewayTest(unittest.TestCase):
       intent = self.gateway.preview(page["view"], 0, 0, self.session, self.generation,
                                      value="Off" if saved else "On")
       self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
-      self.assertEqual(self.params.get("AlwaysAllowUploads"), not bool(saved))
-      self.assertIsNone(self.params.get("RecordFront"))
-      self.assertIsNone(self.params.get("RecordFrontLock"))
+      self.assertEqual(files.get("AlwaysAllowUploads"), not bool(saved))
+      self.assertIsNone(files.get("RecordFront"))
+      self.assertIsNone(files.get("RecordFrontLock"))
 
   def test_data_page_has_only_upload_preference(self):
     self.context.value = AuthorityContext(False, None, None)
@@ -1687,6 +1699,7 @@ class SettingsHttpTest(SettingsHttpFixture):
       payload={"intent": preview["intent"], "confirmed": True})
     self.assertEqual((status, result), (200, {"saved": True}))
     saved = read_pip(self.params)
+    assert saved.mask is not None
     self.assertEqual((saved.mask.width, saved.mask.height), (1928, 1208))
     self.assertFalse(saved.enabled)
     self.assertEqual(self.request("/api/settings/confirm", cookie=cookie,
@@ -1715,8 +1728,11 @@ class SettingsHttpTest(SettingsHttpFixture):
     saved = read_pip(self.params)
     assert original.center_left is not None
     self.assertEqual((row["minimum"], row["maximum"], row["step"]), (183, 1161, 10))
+    assert saved.mask is not None
     self.assertEqual(saved.mask.center_left, (193, original.center_left[1]))
+    assert saved.mask is not None
     self.assertEqual(saved.mask.center_right, original.center_right)
+    assert saved.mask is not None
     self.assertEqual(saved.mask.crop_size, original.crop_size)
     self.assertFalse(saved.enabled)
 
@@ -1728,7 +1744,9 @@ class SettingsHttpTest(SettingsHttpFixture):
                                  payload={"intent": preview["intent"], "confirmed": True})[:2],
                      (200, {"saved": True}))
     updated = read_pip(self.params)
+    assert updated.mask is not None
     assert updated.mask.center_left is not None
+    assert updated.mask is not None
     self.assertEqual(updated.mask.center_left[0], 203)
 
   def test_sentry_saved_motion_settings_over_authenticated_http(self):
@@ -1748,7 +1766,7 @@ class SettingsHttpTest(SettingsHttpFixture):
     status, result, _ = self.request("/api/settings/confirm", cookie=cookie,
       payload={"intent": preview["intent"], "confirmed": True})
     self.assertEqual((status, result), (200, {"saved": True}))
-    self.assertTrue(decode(Path(self.params.get_param_path(KEY)).read_bytes()).enabled)
+    self.assertTrue(require_value(decode(Path(self.params.get_param_path(KEY)).read_bytes())).enabled)
     page = self.request("/api/settings/pages/sentry", cookie=cookie)[1]
     status, preview, _ = self.request("/api/settings/preview", cookie=cookie,
       payload={"view": page["view"], "row": 1, "direction": 1})
@@ -1756,7 +1774,7 @@ class SettingsHttpTest(SettingsHttpFixture):
     self.assertEqual(self.request("/api/auth/logout", cookie=cookie, payload={})[0], 200)
     self.assertEqual(self.request("/api/settings/confirm", cookie=cookie,
                                   payload={"intent": preview["intent"], "confirmed": True})[0], 401)
-    self.assertEqual(decode(Path(self.params.get_param_path(KEY)).read_bytes()).settings.sensitivity, 0.04)
+    self.assertEqual(require_value(decode(Path(self.params.get_param_path(KEY)).read_bytes())).settings.sensitivity, 0.04)
 
   def test_pip_http_rejects_native_change_and_logout_but_allows_drive_transition(self):
     from openpilot.starpilot.ui.pip_preferences import BLINKER, MASK, encode_mask, starting_mask

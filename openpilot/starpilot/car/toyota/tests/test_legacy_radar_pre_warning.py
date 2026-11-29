@@ -8,6 +8,7 @@ from opendbc.car import Bus, gen_empty_fingerprint
 from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.radar_interface import RadarInterface
 from opendbc.car.toyota.values import CAR, DBC
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.starpilot.aol.tests import test_ioniq_availability as fixture
@@ -55,6 +56,7 @@ def test_legacy_ready_radar_pre_warning_keeps_live_measurements(candidate, alpha
   radar = RadarInterface(cp)
   packer = CANPacker(DBC[cp.carFingerprint][Bus.radar])
   result = feed(radar, packer, counter=counter, target=target)
+  assert radar.rcp is not None
   assert radar.rcp.can_valid
   assert not result.errors.radarUnavailableTemporary, 'LEGACY_RADAR_PRE_WARNING'
   assert not result.errors.canError
@@ -90,7 +92,7 @@ def test_real_radar_faults_and_receive_checks_remain(profile, condition):
   result = feed(radar, packer, **options)
   assert result.errors.canError or result.errors.radarUnavailableTemporary
   if condition.startswith('missing'):
-    assert result.errors.canError and not radar.rcp.can_valid
+    assert result.errors.canError and not require_value(radar.rcp).can_valid
   else:
     assert result.errors.radarUnavailableTemporary
 

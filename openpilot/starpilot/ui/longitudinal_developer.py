@@ -53,8 +53,10 @@ def apply(owner, request):
   except (ValueError, TypeError, OverflowError):
     return False
 
+  row_key = row.key
+
   def authorized():
-    current = next((entry for entry in rows(owner) if entry.key == row.key), None)
+    current = next((entry for entry in rows(owner) if entry.key == row_key), None)
     return current is not None and current.available and current.capability == row.capability
 
   return commit_exact(owner.params, key=KEY, max_bytes=LIMIT, raw=encoded, expected=row.source,

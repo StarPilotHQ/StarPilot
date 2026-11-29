@@ -37,5 +37,6 @@ def test_actual_card_and_ui_publisher_coexist_and_modes_use_only_ui_channel():
     request = ModeActionPublisher()
     assert request.dispatch('traffic', sm, cp, ui, now_ns=NOW)
     event = messaging.recv_one(planner_ui)
+    assert event is not None
     assert str(event.slcAction.kind) == 'trafficModeToggle'
     assert ModeActionOwner().update(event, sm, cp, now_ns=NOW)

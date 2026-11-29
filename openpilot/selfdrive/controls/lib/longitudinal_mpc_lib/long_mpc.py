@@ -3,6 +3,7 @@ import os
 import time
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 import numpy as np
 from openpilot.cereal import log
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
@@ -15,6 +16,8 @@ from openpilot.selfdrive.controls.radard import _LEAD_ACCEL_TAU, RADAR_TO_CAMERA
 
 if __name__ == '__main__':  # generating code
   from acados.acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
+elif TYPE_CHECKING:
+  from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.acados_ocp_solver_pyx import AcadosOcpSolverCython
 else:
   from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.c_generated_code.acados_ocp_solver_pyx import AcadosOcpSolverCython
 
@@ -60,6 +63,9 @@ COMFORT_BRAKE = 2.5
 STOP_DISTANCE = 6.0
 MIN_X_LEAD_FACTOR = 0.5
 LEAD_T_IDXS_MODEL = np.asarray(ModelConstants.LEAD_T_IDXS, dtype=np.float64)
+RADAR_RESIDUAL_W = np.exp(-T_IDXS / 2.0)
+CLIP_MODEL_LEAD_ACCEL = 2.0
+LEAD_FALLBACK_RANGE = [2.5, 3.5]
 MODEL_LEAD_TRAJECTORY_MAX_LEAD_BRAKE = 0.5
 MODEL_LEAD_TRAJECTORY_MAX_CLOSING_TTC = 7.0
 
@@ -84,13 +90,14 @@ def build_model_lead_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None)
     model_v = np.asarray(model_lead.v, dtype=np.float64)
     model_y = np.asarray(model_lead.y, dtype=np.float64)
     model_t = np.asarray(model_lead.t, dtype=np.float64)
+    model_a = np.asarray(model_lead.a, dtype=np.float64)
   except (AttributeError, TypeError, ValueError):
     return None
 
   expected_len = len(LEAD_T_IDXS_MODEL)
-  if any(value.shape != (expected_len,) for value in (model_x, model_v, model_y, model_t)):
+  if any(value.shape != (expected_len,) for value in (model_x, model_v, model_y, model_t, model_a)):
     return None
-  if (any(not np.all(np.isfinite(value)) for value in (model_x, model_v, model_y, model_t)) or
+  if (any(not np.all(np.isfinite(value)) for value in (model_x, model_v, model_y, model_t, model_a)) or
       not np.array_equal(model_t, LEAD_T_IDXS_MODEL) or not lead_horizon_matches(model_lead, radar_lead, v_ego, model_v_ego)):
     return None
 
@@ -113,17 +120,35 @@ def build_model_lead_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None)
       (closing_speed > 0.75 and ttc < MODEL_LEAD_TRAJECTORY_MAX_CLOSING_TTC)):
     return None
 
-  x_lead_traj = raw_d_rel + (model_x - model_x[0])
-  v_lead_traj = raw_v_lead + (model_v - model_v[0])
-  v_lead_traj = np.clip(v_lead_traj, 0.0, 1e8)
+  tau = float(radar_lead.aLeadTau)
+  if not math.isfinite(tau) or tau < 0.0:
+    return None
+  min_x = MIN_X_LEAD_FACTOR * (v_ego + raw_v_lead) * (v_ego - raw_v_lead) / (-ACCEL_MIN * 2.0)
+  x = np.clip(raw_d_rel, min_x, 1e8)
+  v = np.clip(raw_v_lead, 0.0, 1e8)
+  a = np.clip(raw_accel, -10.0, 5.0)
+  radar_a = a * np.exp(-tau * T_IDXS**2 / 2.0)
+  radar_xv = integrate_lead(x, v, radar_a)
+  model_a = np.interp(T_IDXS, LEAD_T_IDXS_MODEL, np.clip(model_a, -10.0, CLIP_MODEL_LEAD_ACCEL))
+  fused_a = np.clip(model_a + (a - model_a[0]) * RADAR_RESIDUAL_W, -10.0, np.maximum(radar_a, CLIP_MODEL_LEAD_ACCEL))
+  fused_xv = integrate_lead(x, v, fused_a)
 
-  v_ego = float(v_ego)
-  min_x_lead = (MIN_X_LEAD_FACTOR * (v_ego + v_lead_traj[0])) * (v_ego - v_lead_traj[0]) / (-ACCEL_MIN * 2.0)
-  x_lead_traj[0] = max(x_lead_traj[0], min_x_lead)
+  radar_obstacle = radar_xv[:, 0] + get_stopped_equivalence_factor(radar_xv[:, 1], brake=-ACCEL_MIN)
+  required_brake = v_ego**2 / (2.0 * max(np.min(radar_obstacle) - STOP_DISTANCE, 0.5))
+  radar_weight = np.interp(required_brake, LEAD_FALLBACK_RANGE, [0.0, 1.0])
+  if radar_weight > 0.0:
+    radar_comfort = radar_xv[:, 0] + get_stopped_equivalence_factor(radar_xv[:, 1])
+    fused_comfort = fused_xv[:, 0] + get_stopped_equivalence_factor(fused_xv[:, 1])
+    pessimistic = np.where((radar_comfort < fused_comfort)[:, None], radar_xv, fused_xv)
+    return (1.0 - radar_weight) * fused_xv + radar_weight * pessimistic
+  return fused_xv
 
-  x_lead_mpc = np.maximum.accumulate(np.interp(T_IDXS, LEAD_T_IDXS_MODEL, x_lead_traj))
-  v_lead_mpc = np.interp(T_IDXS, LEAD_T_IDXS_MODEL, v_lead_traj)
-  return np.column_stack((x_lead_mpc, v_lead_mpc))
+
+def integrate_lead(x, v, acceleration):
+  speed = np.clip(v + np.cumsum(T_DIFFS * acceleration), 0.0, 1e8)
+  distance = x + np.cumsum(T_DIFFS * speed)
+  return np.column_stack((distance, speed))
+
 
 def lead_horizon_matches(model_lead, lead, v_ego, model_v_ego):
   try:
@@ -169,6 +194,7 @@ class LeadHorizon:
   y: tuple[float, ...]
   v: tuple[float, ...]
   t: tuple[float, ...]
+  a: tuple[float, ...]
 
 
 @dataclass(frozen=True)
@@ -208,7 +234,8 @@ class ModelLeadHistory:
       lead = model.leadsV3[index]
       if any(len(getattr(lead, field)) != len(LEAD_T_IDXS_MODEL) for field in ('x', 'y', 'v', 't')):
         return
-      leads.append(LeadHorizon(float(lead.prob), *(tuple(float(v) for v in getattr(lead, field)) for field in ('x', 'y', 'v', 't'))))
+      leads.append(LeadHorizon(prob=float(lead.prob), x=tuple(map(float, lead.x)), y=tuple(map(float, lead.y)),
+                               v=tuple(map(float, lead.v)), t=tuple(map(float, lead.t)), a=tuple(map(float, lead.a))))
     self.frames[stamp] = ModelHorizon(stamp, receipt, int(model.timestampEof),
       HorizonVelocity((float(model.velocity.x[0]),)), tuple(leads))
     while len(self.frames) > 4:
@@ -277,8 +304,8 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
-def get_stopped_equivalence_factor(v_lead):
-  return (v_lead**2) / (2 * COMFORT_BRAKE)
+def get_stopped_equivalence_factor(v_lead, brake=COMFORT_BRAKE):
+  return (v_lead**2) / (2 * brake)
 
 def get_safe_obstacle_distance(v_ego, t_follow):
   return (v_ego**2) / (2 * COMFORT_BRAKE) + t_follow * v_ego + STOP_DISTANCE
@@ -511,10 +538,7 @@ class LongitudinalMpc:
   @staticmethod
   def extrapolate_lead(x_lead, v_lead, a_lead, a_lead_tau):
     a_lead_traj = a_lead * np.exp(-a_lead_tau * (T_IDXS**2)/2.)
-    v_lead_traj = np.clip(v_lead + np.cumsum(T_DIFFS * a_lead_traj), 0.0, 1e8)
-    x_lead_traj = x_lead + np.cumsum(T_DIFFS * v_lead_traj)
-    lead_xv = np.column_stack((x_lead_traj, v_lead_traj))
-    return lead_xv
+    return integrate_lead(x_lead, v_lead, a_lead_traj)
 
   def process_lead(self, lead, model_lead=None, *, model_v_ego=None):
     v_ego = self.x0[1]

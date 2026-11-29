@@ -1,5 +1,5 @@
 import unittest, time, itertools
-from tinygrad import Tensor, Context, dtypes
+from tinygrad import Tensor, Context
 
 class TestScheduleScaling(unittest.TestCase):
   """Test that .schedule() scales linearly with graph size (no O(n^2) behavior)."""
@@ -94,7 +94,7 @@ class TestScheduleScaling(unittest.TestCase):
       return result
     self._assert_linear(matmul_chain)
 
-  # contiguous chain stresses remove_bufferize callbacks (toposort per BUFFERIZE node)
+  # contiguous chain stresses remove_stage callbacks (toposort per STAGE node)
   def test_contiguous_scaling(self):
     def contiguous_chain(n):
       x = Tensor.empty(256, 256)
@@ -138,7 +138,7 @@ class TestScheduleScaling(unittest.TestCase):
     def custom_kernel_assign(n):
       def custom_asm(out):
         return UOp(Ops.PROGRAM, src=(UOp.sink(out, arg=KernelInfo(f"fxn_{next(count)}")),
-                                     UOp(Ops.LINEAR, src=tuple(UOp(Ops.INS, arg=(s_nop(i), dtypes.void)) for i in range(n*8)))))
+                                     UOp(Ops.LINEAR, src=tuple(UOp.native(s_nop(i)).call() for i in range(n*8)))))
       call = Tensor.custom_kernel(Tensor.empty(1), fxn=custom_asm)[0]
       return Tensor.cat(*[Tensor.empty(1).assign(call+i) for i in range(n)])
     self._assert_linear(custom_kernel_assign, n_small=50, n_large=500)

@@ -100,7 +100,7 @@ class Ioniq6TorqueSourceTests(unittest.TestCase):
         with self.subTest(long=cp.openpilotLongitudinalControl):
           params.put('CarParams', cp.as_reader().as_builder().to_bytes(), block=True)
           selected = Controls()
-          self.assertIsNotNone(selected.torque_host)
+          assert selected.torque_host is not None
           learner = LearnedFrame(1_000_000_000, factor=3.15, offset=0.03, friction=0.10)
           tune = selected.torque_host.sample(learner, now_ns=1_000_000_000, lat_active=True)
           self.assertEqual(selected.torque_host.selected.source, TorqueSource.USER)

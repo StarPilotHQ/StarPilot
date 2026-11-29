@@ -8,6 +8,7 @@ import weakref
 
 import numpy as np
 from tinygrad import Tensor
+from tinygrad.device import Buffer
 from tinygrad.uop.ops import UOp
 
 from openpilot.starpilot.models.laboratory_layout import WeakLayoutMemo
@@ -46,12 +47,17 @@ class TestWeakLayout(unittest.TestCase):
     base = Tensor(np.arange(16, dtype=np.float32), device='NPY').realize()
     view = base[2:8]
     with installed(cache):
-      first = view.uop.buffer.ensure_allocated()
+      buffer = view.uop.buffer
+      assert isinstance(buffer, Buffer)
+      first = buffer.ensure_allocated()
       np.testing.assert_array_equal(np.frombuffer(first.as_memoryview(), dtype=np.float32), np.arange(2, 8, dtype=np.float32))
       storage = base.uop.base.buffer
+      assert isinstance(storage, Buffer)
       storage.deallocate()
       storage.allocate(opaque=np.arange(16, dtype=np.float32) + 100)
-      second = view.uop.buffer.ensure_allocated()
+      buffer = view.uop.buffer
+      assert isinstance(buffer, Buffer)
+      second = buffer.ensure_allocated()
       self.assertIsNot(first, second)
       np.testing.assert_array_equal(np.frombuffer(second.as_memoryview(), dtype=np.float32), np.arange(2, 8, dtype=np.float32) + 100)
 

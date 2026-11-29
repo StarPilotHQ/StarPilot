@@ -3,6 +3,7 @@
 from dataclasses import replace
 from types import SimpleNamespace
 import pytest
+from openpilot.common.test import require_value
 from openpilot.starpilot.flm.full_surface_profile import FullSurfaceEnvelope, RESTORE_POLICY, neutral_coordinates
 from openpilot.starpilot.flm.full_surface_store import remember_full, load_prior
 from openpilot.starpilot.flm.tests.test_full_surface_profile import base, profile, wire_profile
@@ -12,7 +13,7 @@ def history():
   raw = None
   proposed = None
   for value in (0.005, 0.010, 0.015, 0.020):
-    current = base() if raw is None else load_prior(raw, binding=proposed.source_binding()).envelope
+    current = base() if raw is None else load_prior(raw, binding=require_value(proposed).source_binding()).envelope
     proposed = current.for_trial(('ff_gain_left',)).with_proposal({'ff_gain_left': value})
     raw = remember_full(raw, profile(proposed), validation_sha256='3' * 64)
   return raw, proposed

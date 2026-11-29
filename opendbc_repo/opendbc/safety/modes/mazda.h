@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_MAZDA_H
+#define SAFETY_MODES_MAZDA_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/mazda_stock_aol.h"
@@ -128,3 +129,5 @@ const safety_hooks mazda_hooks = {
   .optional_rx = mazda_aol_optional_rx,
   .fwd = mazda_aol_fwd,
 };
+
+#endif  // SAFETY_MODES_MAZDA_H

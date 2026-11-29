@@ -8,6 +8,7 @@ import pytest
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.radar_interface import RadarInterface
 from opendbc.car.structs import car
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
@@ -68,13 +69,18 @@ def factory_callers(cleanup, full_op, *, pause_brake_mps=0., arm=True):
   assert sd.CP.as_builder().to_bytes() == card.CP.as_reader().as_builder().to_bytes()
   state = fixture.car_state()
   state.cruiseState.available, state.seatbeltUnlatched = True, True
+  assert card.aol_card_intent is not None
   assert not card.aol_card_intent.allowed_latch
   if arm:
+    assert card.aol_card_intent is not None
     card.aol_card_intent.update(state, now_ns=9_980_000_000)
     state.buttonEvents = [car.CarState.ButtonEvent(type=car.CarState.ButtonEvent.Type.lkas, pressed=True)]
+    assert card.aol_card_intent is not None
     card.aol_card_intent.update(state, now_ns=9_990_000_000)
+    assert card.aol_card_intent is not None
     assert card.aol_card_intent.allowed_latch
     state.buttonEvents = [car.CarState.ButtonEvent(type=car.CarState.ButtonEvent.Type.lkas, pressed=False)]
+    assert card.aol_card_intent is not None
     card.aol_card_intent.update(state, now_ns=9_999_000_000)
     state.buttonEvents = []
   class Publisher:
@@ -88,6 +94,7 @@ def factory_callers(cleanup, full_op, *, pause_brake_mps=0., arm=True):
     observed = kwargs['observed_state']
     now = 10_000_000_000 + tick * 10_000_000
     if 'latched' in kwargs:
+      assert card.aol_card_intent is not None
       assert kwargs['latched'] == card.aol_card_intent.allowed_latch
     def stamped_message(*args, **options):
       options.setdefault('logMonoTime', now)
@@ -99,7 +106,7 @@ def factory_callers(cleanup, full_op, *, pause_brake_mps=0., arm=True):
     intent = decode_intent(actual.aolIntentWire)
     assert actual.valid and intent.producerSessionId == card.slc_producer_session
     assert intent.carStateLogMonoTime == card.pm.messages['carState'].logMonoTime == now
-    assert intent.settingsQualified and intent.lateralArmed == card.aol_card_intent.allowed_latch
+    assert intent.settingsQualified and intent.lateralArmed == require_value(card.aol_card_intent).allowed_latch
     kwargs['intent_message'] = actual
     return drive(tick, **kwargs)
   return card, sd, controls, published_drive, state

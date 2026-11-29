@@ -48,7 +48,7 @@ class TestLeadApproachPreferences(unittest.TestCase):
         self.now += self.owner.REFRESH_NS
     self.write(KEY, b"1")
     key = self.sample()
-    self.assertIsNotNone(key)
+    assert key is not None
     self.assertEqual(key.drive_id, 1_000_000_000)
     for safe in (b"1", b"invalid", b"", b"1" * 20):
       with self.subTest(safe=safe):
@@ -88,7 +88,7 @@ class TestLeadApproachPreferences(unittest.TestCase):
   def test_backwards_clock_and_read_failure_clear_cached_positive(self):
     self.write(KEY, b"1")
     first = self.sample()
-    self.assertIsNotNone(first)
+    assert first is not None
     self.write(KEY, b"0")
     self.assertEqual(self.sample(now=self.now + 100_000_000), first)
     self.now -= 1
@@ -111,7 +111,7 @@ class TestLeadApproachPreferences(unittest.TestCase):
   def test_current_drive_and_cp_capability_are_required(self):
     self.write(KEY, b"1")
     key = self.sample()
-    self.assertIsNotNone(key)
+    assert key is not None
     next_drive = self.sample(drive=1_100_000_000)
     self.assertNotEqual(next_drive, key)
     self.assertNotEqual(next_drive.settings_fingerprint, key.settings_fingerprint)
@@ -132,7 +132,7 @@ class TestLeadApproachPreferences(unittest.TestCase):
     toyota = ToyotaCarInterface.get_non_essential_params(TOYOTA_CAR.TOYOTA_COROLLA_TSS2)
     self.assertTrue(toyota.openpilotLongitudinalControl)
     other = self.owner.sample(toyota, 2_000_000_000, 1_000_000_000)
-    self.assertIsNotNone(other)
+    assert other is not None
     self.assertNotEqual(other.settings_fingerprint, honda.settings_fingerprint)
 
   def test_unreadable_saved_source_is_inert(self):

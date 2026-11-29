@@ -89,28 +89,28 @@ class ShellView:
       self.home.render(snapshot.home)
     elif snapshot.mode == ShellMode.ONROAD:
       self.onroad.render(snapshot.onroad)
-    elif self.profile == Profile.LARGE and snapshot.selected == Destination.DEVICE:
+    elif self.profile == Profile.LARGE and snapshot.selected == Destination.DEVICE and self.device is not None:
       self.device.render(snapshot.device)
       self.settings.render_rail(snapshot.settings, selected=Destination.DEVICE)
-    elif self.profile == Profile.LARGE and snapshot.selected == Destination.SOFTWARE:
+    elif self.profile == Profile.LARGE and snapshot.selected == Destination.SOFTWARE and self.software is not None:
       self.software.render(snapshot.software)
       self.settings.render_rail(snapshot.settings, selected=Destination.SOFTWARE)
-    elif self.profile == Profile.LARGE and snapshot.selected == Destination.TOGGLES:
+    elif self.profile == Profile.LARGE and snapshot.selected == Destination.TOGGLES and self.toggles is not None:
       self.toggles.render(snapshot.toggles)
       self.settings.render_rail(snapshot.settings, selected=Destination.TOGGLES)
-    elif self.profile == Profile.LARGE and snapshot.selected == Destination.DRIVING_CONTROLS:
+    elif self.profile == Profile.LARGE and snapshot.selected == Destination.DRIVING_CONTROLS and self.features is not None:
       self.features.render(snapshot.features, drag_x)
       self.settings.render_rail(snapshot.settings, selected=Destination.STAR)
-    elif self.profile == Profile.LARGE and snapshot.selected == Destination.SOUNDS:
+    elif self.profile == Profile.LARGE and snapshot.selected == Destination.SOUNDS and self.sounds is not None:
       self.sounds.render(snapshot.sounds, drag_x)
       self.settings.render_rail(snapshot.settings, selected=Destination.STAR)
-    elif self.profile == Profile.LARGE and snapshot.selected == Destination.APPEARANCE:
+    elif self.profile == Profile.LARGE and snapshot.selected == Destination.APPEARANCE and self.appearance is not None:
       self.appearance.render(snapshot.appearance, drag_x)
       self.settings.render_rail(snapshot.settings, selected=Destination.STAR)
-    elif self.profile == Profile.LARGE and snapshot.selected == Destination.SYSTEM:
+    elif self.profile == Profile.LARGE and snapshot.selected == Destination.SYSTEM and self.display is not None:
       self.display.render(snapshot.display, drag_x)
       self.settings.render_rail(snapshot.settings, selected=Destination.STAR)
-    elif self.profile == Profile.LARGE and snapshot.selected == Destination.DRIVING_MODEL:
+    elif self.profile == Profile.LARGE and snapshot.selected == Destination.DRIVING_MODEL and self.models is not None:
       self.models.render(snapshot.models, drag_x)
       self.settings.render_rail(snapshot.settings, selected=Destination.STAR)
     elif self.profile == Profile.LARGE and snapshot.selected == Destination.NETWORK:

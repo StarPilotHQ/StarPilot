@@ -42,6 +42,7 @@ def test_dom_guard_preserves_qualified_qcom_dispatch(fresh_source, qualified):
   guard_type = namespace['DomUSBProtection']
   assert isinstance(guard_type, type)
   guard = guard_type.__new__(guard_type)
+  assert isinstance(guard, Protection)
   call = SimpleNamespace(arg=SimpleNamespace(aux=HCQInfo() if qualified else object()), body=SimpleNamespace(op=sink))
   if qualified:
     assert guard.protect_call(call, fresh_source=fresh_source) is call

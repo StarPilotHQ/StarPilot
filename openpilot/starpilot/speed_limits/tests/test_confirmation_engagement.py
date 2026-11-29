@@ -37,6 +37,7 @@ def test_runtime_cancels_old_action_and_restarts_confirmation_after_disengagemen
   sm['controlsState'].longControlState = 'off'
   inactive = runtime.step(sm, cp, now_ns=START+50_000_000, request=action)
   assert not inactive.message.slcState.hasPending and not inactive.message.slcState.hasAccepted
+  assert inactive.action_result is not None
   assert not inactive.action_result.change
   now = START+20_000_000_000
   sm.advance(now)

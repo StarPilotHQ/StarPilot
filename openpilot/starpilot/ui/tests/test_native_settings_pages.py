@@ -526,7 +526,7 @@ class NativeSettingsPageTests(unittest.TestCase):
     owner._params = saved
     owner._localization = LocalizationSettingsOwner(saved, lambda: True, lambda: ui.parked)
     toggle = item('Lane Departure Warnings', ToggleAction())
-    experimental = item('Experimental Mode', ToggleAction())
+    experimental = item('End to End', ToggleAction())
     rhd = item('Right Hand Driving', ToggleAction())
     experimental.set_description = Mock()
     with patch.object(gui_app, 'font', return_value=rl.Font()):

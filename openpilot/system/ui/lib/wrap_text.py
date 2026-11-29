@@ -6,7 +6,7 @@ from openpilot.system.ui.lib.multilang import tr_display
 from openpilot.system.ui.lib.display_translation import DisplayText, native_text
 
 
-def _break_long_word(font: rl.Font, word: str, font_size: int, max_width: int, spacing: float = 0) -> list[str]:
+def _break_long_word(font: rl.Font, word: str, font_size: int, max_width: float, spacing: float = 0) -> list[str]:
   if not word:
     return []
 
@@ -44,7 +44,7 @@ _CACHE_MAXSIZE = 8192
 _cache: LRUCache[int, list[str]] = LRUCache(_CACHE_MAXSIZE)
 
 
-def wrap_text(font: rl.Font, text: str, font_size: int, max_width: int, spacing: float = 0) -> list[str]:
+def wrap_text(font: rl.Font, text: str, font_size: int, max_width: float, spacing: float = 0) -> list[str]:
   text = native_text(tr_display(text))
   font = font_fallback(font)
   spacing = round(spacing, 4)

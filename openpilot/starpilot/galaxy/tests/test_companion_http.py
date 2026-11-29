@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
 from openpilot.starpilot.galaxy.companion import CompanionRegistry
 from openpilot.starpilot.galaxy.server import make_server
@@ -186,7 +187,7 @@ def test_phone_location_needs_local_session(tmp_path):
     with patch('openpilot.starpilot.galaxy.server.direct_local_connection', return_value=True):
       connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
       connection.request('GET', '/api/auth/session')
-      cookie = connection.getresponse().getheader('Set-Cookie').split(';', 1)[0]
+      cookie = require_value(connection.getresponse().getheader('Set-Cookie')).split(';', 1)[0]
       connection.close()
       assert post(fix, cookie) == (200, {'ok': True})
       assert post({**fix, 'ageMs': 5000}, cookie) == (400, {'error': 'Location is too old'})

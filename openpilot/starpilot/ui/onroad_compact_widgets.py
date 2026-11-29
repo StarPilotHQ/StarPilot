@@ -7,10 +7,13 @@ import json
 import time
 from pathlib import Path
 
+import numpy as np
+
 from openpilot.starpilot.ui.raylib import rl
 
+from opendbc.car.structs import car
 from openpilot.common.filter_simple import FirstOrderFilter
-from openpilot.starpilot.conditional_mode.policy import ModeChoice
+from openpilot.selfdrive.ui.mici.onroad import blend_colors
 from openpilot.starpilot.ui.onroad_customization import offset as widget_offset, placement, rgba, widget_size
 from openpilot.starpilot.ui.onroad_state import AlertSize, ObservationKind, OnroadState, is_lane_change_notice, manual_slc_confirmation
 from openpilot.starpilot.ui.onroad_curve import controlling as curve_controlling
@@ -89,6 +92,49 @@ def draw_lead_icon(rect: rl.Rectangle) -> None:
   _line(cx - 4, cy + 9, cx + 4, cy + 9, rl.Color(20, 24, 27, 255), 2)
 
 
+def compact_wheel_warning(state: OnroadState) -> bool:
+  alert = state.alert
+  if not state.lateral_active or alert.size in (AlertSize.NONE, AlertSize.FULL) or alert.critical:
+    return False
+  event = alert.alert_type.partition('/')[0]
+  if event in ('brakeHold', 'resumeRequired', 'laneChangeBlocked', 'driverDistracted2', 'driverDistracted3',
+               'driverUnresponsive1', 'driverUnresponsive2', 'driverUnresponsive3'):
+    return False
+  return alert.user_prompt or alert.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired
+
+
+class CompactStatusFade:
+  def __init__(self, time_constant: float):
+    self._time_constant = time_constant
+    self.reset()
+
+  def reset(self) -> None:
+    self._last_ns = self._override_ns = 0
+    self._drive_frame: int | None = None
+    self._amount = 0.0
+
+  def update(self, state: OnroadState, active: bool) -> float:
+    now = state.observed_ns
+    if not active:
+      self.reset()
+      return 0.0
+    if not now:
+      return float(not state.driver_override_active)
+    if state.drive_frame != self._drive_frame or now < self._last_ns:
+      self.reset()
+      self._drive_frame = state.drive_frame
+    if state.driver_override_active:
+      self._override_ns = now
+    enabled = not self._override_ns or now - self._override_ns >= 300_000_000
+    if not enabled or not self._last_ns:
+      self._amount = float(enabled)
+    else:
+      fade_start = max(self._last_ns, self._override_ns + 300_000_000) if self._override_ns else self._last_ns
+      self._amount += (1.0 - self._amount) * (1.0 - math.exp(-(now - fade_start) / 1e9 / self._time_constant))
+    self._last_ns = now
+    return self._amount
+
+
 class CompactHudRenderer:
   """Transient compact MAX, detached speed-limit sign and native steering wheel."""
 
@@ -96,10 +142,11 @@ class CompactHudRenderer:
     self.fonts = fonts
     self.asset_directory = asset_directory
     self._wheel: rl.Texture | None = None
+    self._wheel_highlight: rl.Texture | None = None
     self._feedback = WheelFeedbackFade()
     self._speed_limit_widget = SpeedLimitWidget(fonts, Profile.COMPACT)
     self._set_speed_alpha = FirstOrderFilter(0.0, 0.1, 1 / 60)
-    self._wheel_alpha = FirstOrderFilter(0.0, 0.05, 1 / 60)
+    self._wheel_alpha = FirstOrderFilter(0.0, 0.1, 1 / 60)
     self._wheel_y = FirstOrderFilter(0.0, 0.1, 1 / 60)
     self._was_cruise_active = False
     self._last_cruise_display: int | None = None
@@ -124,6 +171,18 @@ class CompactHudRenderer:
       self._wheel = rl.load_texture_from_image(image)
       if not self._wheel.id:
         raise RuntimeError("Unable to create compact wheel texture")
+      rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+      width, height = image.width, image.height
+      mask = np.frombuffer(image.to_bytes(width * height * 4), dtype=np.uint8).reshape(height, width, 4)[:, :, 3]
+      y, x = np.ogrid[:height, :width]
+      radius = np.hypot(2 * (x + .5) / width - 1, 2 * (y + .5) / height - 1)
+      pixels = np.full((height, width, 4), 255, dtype=np.uint8)
+      pixels[:, :, 3] = mask * np.clip((1 - radius) * .5, 0, .5)
+      overlay = rl.load_texture_from_image(rl.Image(None, width, height, 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8))
+      if overlay.id:
+        rl.update_texture(overlay, pixels)
+        rl.set_texture_filter(overlay, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+        self._wheel_highlight = overlay
     finally:
       if image.data is not None:
         rl.unload_image(image)
@@ -153,6 +212,9 @@ class CompactHudRenderer:
 
   def render_steering_wheel(self, state: OnroadState) -> None:
     color = self._feedback.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback, state.observed_ns, state.drive_frame)
+    steer_warning = compact_wheel_warning(state)
+    if steer_warning:
+      color = (255, 115, 0)
     if state.lateral_active:
       wheel_alpha = self._wheel_alpha.update(255 * 0.9)
       wheel_y = self._wheel_y.update(0)
@@ -161,20 +223,25 @@ class CompactHudRenderer:
       self._wheel_y.x = 25.0
       wheel_alpha, wheel_y = 0.0, 25.0
     wx, wy = widget_offset(state.customization, "compact", "steering_wheel")
-    if (state.alert.size == AlertSize.NONE and wheel_alpha > 1 and
+    if ((state.alert.size == AlertSize.NONE or steer_warning) and wheel_alpha > 1 and
         placement(state.customization, "compact", "steering_wheel")["enabled"]):
       self.prepare()
       size, _ = widget_size(state.customization, "compact", "steering_wheel")
-      rl.draw_texture_pro(self._wheel, rl.Rectangle(0, 0, 50, 50),
-                          rl.Rectangle(21 + wx + size / 2, 176 + wy + size / 2 + wheel_y, size, size),
-                          rl.Vector2(size / 2, size / 2), 0,
-                          rl.Color(*color, int(wheel_alpha)))
+      source = rl.Rectangle(0, 0, 50, 50)
+      dest = rl.Rectangle(21 + wx + size / 2, 176 + wy + size / 2 + wheel_y, size, size)
+      origin = rl.Vector2(size / 2, size / 2)
+      rl.draw_texture_pro(self._wheel, source, dest, origin, 0, rl.Color(*color, int(wheel_alpha)))
+      highlight = int(wheel_alpha) if steer_warning else 0
+      if self._wheel_highlight is not None and highlight:
+        rl.draw_texture_pro(self._wheel_highlight, source, dest, origin, 0, rl.Color(255, 255, 255, highlight))
 
   def close(self) -> None:
     self._speed_limit_widget.close()
     if self._wheel is not None and rl.is_window_ready():
       rl.unload_texture(self._wheel)
-    self._wheel = None
+    if self._wheel_highlight is not None and rl.is_window_ready():
+      rl.unload_texture(self._wheel_highlight)
+    self._wheel = self._wheel_highlight = None
 
   def _set_speed_opacity(self, state: OnroadState, now_ns: int) -> float:
     if state.drive_frame != self._cruise_drive_frame:
@@ -215,6 +282,7 @@ class MiciSidebarWidgets:
     self.fonts = fonts
     self.personality = PersonalityWidget(fonts)
     self._confidence_filter = FirstOrderFilter(-0.5, 0.5, 1 / 60)
+    self._confidence_tint = CompactStatusFade(0.1)
     self._confidence_drive_frame: int | None = None
     self._confidence_stamp_ns: int | None = None
 
@@ -244,7 +312,7 @@ class MiciSidebarWidgets:
   def _conditional(self, center: rl.Rectangle, state: OnroadState) -> None:
     conditional = conditional_status(state)
     preview = state.visual_preview
-    if stop_active(state) or stop_observed(state):
+    if state.e2e_slowdown == 'Stopping' or stop_active(state) or stop_observed(state):
       self._stop_icon(center)
     elif (preview is not None and preview.curve_curvature is not None and state.alert.size != AlertSize.FULL) or curve_controlling(state):
       self._curve_icon(center)
@@ -254,6 +322,8 @@ class MiciSidebarWidgets:
       icon = {'cem_stop': 'stop', 'cem_lead': 'lead', 'ccm_lead': 'lead',
               'cem_curve': 'curve', 'cem_signal': 'turn',
               'cem_speed': 'speed', 'cem_open_road': 'speed', 'cem_speed_limit': 'speed', 'ccm_speed': 'speed'}.get(reason)
+      if family == 'E2E':
+        icon = {'Lead vehicle': 'lead', 'Curve': 'curve'}.get(state.e2e_slowdown)
       if icon == 'stop':
         self._stop_icon(center)
       elif icon == 'lead':
@@ -264,18 +334,12 @@ class MiciSidebarWidgets:
         self._turn_icon(center, state)
       elif icon == 'speed':
         self._speed_icon(center, state)
-      elif family == 'CEM':
+      elif family in ('CEM', 'E2E'):
         self._chill_icon(center)
       else:
         self._active_icon(center, color)
     else:
-      if (state.conditional_configured == ModeChoice.CEM or
-          state.conditional_effective is not None and state.conditional_effective.choice == ModeChoice.CEM):
-        self._chill_icon(center)
-      elif state.experimental_enabled:
-        self._active_icon(center, rl.Color(112, 192, 216, 255))
-      else:
-        self._chill_icon(center)
+      self._chill_icon(center)
 
   def _confidence_ball(self, rect: rl.Rectangle, state: OnroadState) -> None:
     radius = 18
@@ -285,9 +349,12 @@ class MiciSidebarWidgets:
     if (stamp is None or state.model_confidence is None or state.stock_confidence_drive_frame != self._confidence_drive_frame or
         self._confidence_stamp_ns is not None and (stamp < self._confidence_stamp_ns or stamp - self._confidence_stamp_ns > 200_000_000)):
       self._confidence_filter.x = -0.5
+      self._confidence_tint.reset()
     self._confidence_drive_frame = state.stock_confidence_drive_frame
     self._confidence_stamp_ns = stamp
-    if active and stamp is not None and state.model_confidence is not None:
+    visible = active and stamp is not None and state.model_confidence is not None
+    tint = self._confidence_tint.update(state, visible)
+    if visible and state.model_confidence is not None:
       confidence = self._confidence_filter.update(state.model_confidence)
       if confidence > 0.5:
         top, bottom = rl.Color(0, 255, 204, 255), rl.Color(0, 255, 38, 255)
@@ -295,6 +362,8 @@ class MiciSidebarWidgets:
         top, bottom = rl.Color(255, 200, 0, 255), rl.Color(255, 115, 0, 255)
       else:
         top, bottom = rl.Color(255, 0, 21, 255), rl.Color(255, 0, 89, 255)
+      top = blend_colors(rl.WHITE, top, tint)
+      bottom = blend_colors(rl.Color(82, 82, 82, 255), bottom, tint)
     else:
       top, bottom = rl.Color(50, 50, 50, 255), rl.Color(13, 13, 13, 255)
     rl.draw_rectangle_gradient_v(int(center_x - radius), int(center_y - radius), 2 * radius, 2 * radius, top, bottom)
@@ -329,6 +398,9 @@ class MiciSidebarWidgets:
                      base1 if direction > 0 else base2, blue)
 
   def _speed_icon(self, rect: rl.Rectangle, state: OnroadState) -> None:
+    fonts = self.fonts
+    if fonts is None:
+      return
     cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
     blue = rl.Color(112, 192, 216, 255)
     rl.draw_circle(int(cx), int(cy), 20, rl.WHITE)
@@ -337,14 +409,17 @@ class MiciSidebarWidgets:
     value = str(round(observation.speed_limit_mps * (3.6 if state.metric else 2.2369362921))) if \
       observation.kind == ObservationKind.VALID and observation.speed_limit_mps is not None else 'S'
     size = 19 if len(value) <= 2 else 16
-    measured = self.fonts.measure(value, FontRole.BOLD, size)
-    self.fonts.draw(value, FontRole.BOLD, size, cx - measured.width / 2, cy - measured.height / 2, rl.BLACK)
+    measured = fonts.measure(value, FontRole.BOLD, size)
+    fonts.draw(value, FontRole.BOLD, size, cx - measured.width / 2, cy - measured.height / 2, rl.BLACK)
 
   def _active_icon(self, rect: rl.Rectangle, color: rl.Color) -> None:
+    fonts = self.fonts
+    if fonts is None:
+      return
     cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
     rl.draw_ring(rl.Vector2(cx, cy), 17, 20, 0, 360, 48, color)
-    measured = self.fonts.measure('E', FontRole.BOLD, 22)
-    self.fonts.draw('E', FontRole.BOLD, 22, cx - measured.width / 2, cy - measured.height / 2, color)
+    measured = fonts.measure('E', FontRole.BOLD, 22)
+    fonts.draw('E', FontRole.BOLD, 22, cx - measured.width / 2, cy - measured.height / 2, color)
 
   def _personality(self, _rect: rl.Rectangle, state: OnroadState) -> None:
     self.personality.render(state)

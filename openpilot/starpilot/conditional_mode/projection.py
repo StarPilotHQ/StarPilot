@@ -521,15 +521,16 @@ class SceneProjector:
     raw_road = None
     filtered_curve = None
     curve_usable = False
+    left_blinker, right_blinker = _field(car, 'leftBlinker'), _field(car, 'rightBlinker')
     if (
       model is not None
       and horizon is not None
       and speed is not None
       and curvature is not None
-      and type(_field(car, 'leftBlinker')) is bool
-      and type(_field(car, 'rightBlinker')) is bool
+      and type(left_blinker) is bool
+      and type(right_blinker) is bool
     ):
-      raw = frozen_raw_curve(model, speed, curvature, car.leftBlinker, car.rightBlinker)
+      raw = frozen_raw_curve(model, speed, curvature, left_blinker, right_blinker)
       if raw is not None:
         raw_road, raw_curve = raw
         if type(curve_mode) is bool:

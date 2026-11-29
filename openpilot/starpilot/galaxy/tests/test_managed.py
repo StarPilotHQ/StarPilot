@@ -78,7 +78,7 @@ managed.main()
 class ManagedGalaxyTest(unittest.TestCase):
   def test_manager_runs_offroad_and_onroad_until_explicitly_disabled(self):
     proc = managed_processes['galaxy']
-    self.assertIsInstance(proc, PythonProcess)
+    assert isinstance(proc, PythonProcess)
     self.assertEqual(proc.module, 'openpilot.starpilot.galaxy.managed')
     with tempfile.TemporaryDirectory() as directory, \
          mock.patch.object(proc, 'start') as start, mock.patch.object(proc, 'stop') as stop:

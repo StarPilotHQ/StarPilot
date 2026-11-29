@@ -214,10 +214,13 @@ class SharedDeviceStateTest(unittest.TestCase):
       factory.assert_called_once_with()
       self.assertIs(local.device_state_source.messages, self.shared)
       self.assertIs(local.evidence_source, self.shared)
+      assert self.shared.thread is not None
       self.assertTrue(self.shared.thread.is_alive())
       remote.server_close()
+      assert self.shared.thread is not None
       self.assertTrue(self.shared.thread.is_alive())
       local.server_close()
+      assert self.shared.thread is not None
       self.assertFalse(self.shared.thread.is_alive())
       self.assertIsNone(local.device_state_source.sample()['state'])
 

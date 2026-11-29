@@ -301,6 +301,7 @@ class DiscordFollowUpTest(unittest.TestCase):
     self.assertEqual(job.status()["fork"], True)
     self.assertEqual(job.status()["available"], True)
     job.start("hi")
+    assert job._thread is not None
     job._thread.join(2)
     self.assertEqual(job.status()["state"], "sent")
     sender.assert_called_once()

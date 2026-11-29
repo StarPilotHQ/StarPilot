@@ -1,7 +1,13 @@
-import unittest, itertools
+import unittest, itertools, dis
+from tinygrad.helpers import DEBUG
+from tinygrad.uop.upat import _get_code, upat_compile
 from tinygrad.dtype import dtypes
 from tinygrad.uop.ops import Ops, UOp, GroupOp # noqa: F401
-from tinygrad.uop.ops import PatternMatcher, UPat
+from tinygrad.uop.ops import PatternMatcher, UPat, rewrite_group
+
+# the rewrite uses a global defined after its PatternMatcher, like codegen's lower_call -> to_program
+late_pms = [PatternMatcher([(UPat(Ops.CONST, name="x"), lambda x: late_global(x))], compiled=c) for c in (False, True)]
+def late_global(x:UOp) -> UOp: return x.sink()
 
 class TestPatternMatcher(unittest.TestCase):
   def test_simple_match(self):
@@ -179,6 +185,35 @@ class TestPatternMatcher(unittest.TestCase):
     self.assertEqual(matcher.rewrite(c3), c3.sink())
     self.assertEqual(matcher.rewrite(c4), None)
 
+  def test_src_repeat_named_first_mismatch(self):
+    matcher = PatternMatcher([(UPat(Ops.STACK, src=UPat(Ops.CMPLT, src=(UPat.var("y"), UPat()))), lambda y: y)])
+    a = UOp.variable("a", 0, 10)
+    self.assertIsNone(matcher.rewrite(UOp.stack(UOp.const(False, dtypes.bool), a < 5)))
+    self.assertEqual(matcher.rewrite(UOp.stack(a < 5, a < 6)), a)
+
+  def test_any_wildcard(self):
+    p = UPat.any(UPat.var("x"), UPat()).sink(name="s")
+    for compiled in (False, True):
+      pm = PatternMatcher([(p, lambda s,x=None: s.src[0] if x is None else None)], compiled=compiled)
+      self.assertIs(pm.rewrite(UOp.const(1).sink()), UOp.const(1))
+
+  def test_named_any(self):
+    p = UPat.any(UPat(Ops.CONST, name="inner"), UPat(Ops.CAST)).named("x").sink()
+    a = UOp.const(1)
+    for compiled in (False, True):
+      pm = PatternMatcher([(p, lambda x,inner=None: inner if x.op is Ops.CONST else x)], compiled=compiled)
+      self.assertIs(pm.rewrite(a.sink()), a)
+      self.assertIs(pm.rewrite((b:=a.cast(dtypes.int)).sink()), b)
+      self.assertIsNone(pm.rewrite((a+a).sink()))
+
+  def test_empty_dtype_set(self):
+    for compiled in (False, True):
+      pm = PatternMatcher([(UPat(Ops.SINK, dtype=set()), lambda: True)], compiled=compiled)
+      self.assertIsNone(pm.rewrite(UOp.sink()))
+
+  def test_global_defined_after_matcher(self):
+    for pm in late_pms: self.assertEqual(pm.rewrite(UOp.const(1)), UOp.const(1).sink())
+
   def test_allow_len(self):
     matcher = PatternMatcher([(UPat(Ops.MULACC, name="x", src=(UPat(Ops.CONST),), allow_any_len=True), lambda x: x.sink())])
     c1 = UOp.const(1.0)
@@ -211,6 +246,49 @@ class TestPatternMatcher(unittest.TestCase):
       if isinstance(u.src, itertools.repeat): return next(u.src[0])
       return u.src[0]
     for a,b in zip(simple_src(a), simple_src(b)): self._assert_eq_upat(a, b)
+
+@rewrite_group()
+def do_compile(up):
+  print("\n***** COMPILE", up)
+  match_code = _get_code(up, False)
+  match = upat_compile(up, lambda **kwargs: None)
+  print(match_code[0])
+  if DEBUG >= 2: dis.dis(match)
+  return match_code[0]
+
+class TestUPatCompile(unittest.TestCase):
+  def test_double(self):
+    up = UPat.var("x") * UPat.cvar("c0") + UPat.var("x") * UPat.cvar("c1")
+    do_compile(up)
+
+  def test_single(self):
+    up = UPat.var("x") + UPat.var("y")
+    do_compile(up)
+
+  def test_xpx(self):
+    up = UPat.var("x") + UPat.var("x")
+    do_compile(up)
+
+  def test_xp0(self):
+    up = UPat.var("x") + 0
+    do_compile(up)
+
+  def test_bool(self):
+    up = UPat.var('x', dtype=dtypes.bool) * UPat.var('y', dtype=dtypes.bool)
+    do_compile(up)
+
+  def test_single_c(self):
+    up = (UPat.var("x") + UPat.var("y")) * UPat.var("c")
+    do_compile(up)
+
+  def test_const_folding(self):
+    up = UPat(GroupOp.ALU-{Ops.THREEFRY}, name="a", src=UPat((Ops.CONST, Ops.STACK)))
+    do_compile(up)
+
+  def test_range_named(self):
+    # this should be one src, but this should also still work
+    up = UPat(Ops.CAST, dtypes.float, UPat.var("x", dtypes.bfloat16))
+    do_compile(up)
 
 if __name__ == '__main__':
   unittest.main(verbosity=2)

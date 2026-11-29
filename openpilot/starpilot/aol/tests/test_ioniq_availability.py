@@ -51,7 +51,7 @@ def assert_fresh_ordinary_recovery(sd, axis, command, source):
   assert not sd.aol_authority_lost and not getattr(sd, 'aol_availability_long_inhibit', False)
 
 
-class IoniqAvailabilityTests(unittest.TestCase):
+class IoniqAuthorityFixture(unittest.TestCase):
   def _authority_callers(self, full_op, *, cp=None, intent_companion=None, genuine_events=False, initial_panda_config=None):
     self.enterContext(mock.patch('openpilot.selfdrive.selfdrived.selfdrived.REPLAY', False))
     from opendbc.car.gm.tests.test_bolt_volt_configurations import ordinary_params
@@ -115,7 +115,8 @@ class IoniqAvailabilityTests(unittest.TestCase):
     steering_receipts = []
 
     def optional_receive(sock):
-      if getattr(sd, 'steering_companion', None) is not None and sock is sd.steering_companion.sock:
+      companion = getattr(sd, 'steering_companion', None)
+      if companion is not None and sock is companion.sock:
         return steering_receipts.pop(0) if steering_receipts else None
       return None if sock is sd.car_state_sock else original_optional_receive(sock)
 
@@ -268,6 +269,7 @@ class IoniqAvailabilityTests(unittest.TestCase):
                                                      intent_ns + 200_000_000, latched, pause, pause_long, True, latched))
       if intent_message is not None:
         intent = intent_message
+      assert cp is not None
       native = messaging.new_message('aolSafetyWire', 0, valid=native_valid, logMonoTime=now)
       native.aolSafetyWire = encode_safety(SafetyState(1, True, now, now + 200_000_000,
         int(cp.safetyConfigs[-1].safetyModel.raw), cp.safetyConfigs[-1].safetyParam,
@@ -362,20 +364,25 @@ class IoniqAvailabilityTests(unittest.TestCase):
     elif not supplied_profile:
       _, cp = candidate(True)
       cp.safetyConfigs[-1].safetyParam |= 0x0800
+    assert cp is not None
     sd, controls, step = self._authority_callers(full_op, cp=cp, genuine_events=True)
     card_cp = cp.as_reader().as_builder() if startup_owner is None else startup_owner.owner.cp
     card = Car(CI=CarInterface(card_cp), RI=RadarInterface(card_cp), startup_owner=startup_owner)
     self.assertEqual(card.CP.to_dict(), sd.CP.to_dict())
     self.assertEqual(card.CP.safetyConfigs[-1].safetyParam, cp.safetyConfigs[-1].safetyParam if stock_angle or supplied_profile else 0x8895)
+    assert card.aol_card_intent is not None
     self.assertTrue(card.aol_card_intent.explicit_latch)
     card.slc_producer_session = 'authority-card'
     cs = car_state()
     cs.cruiseState.available = True
+    assert card.aol_card_intent is not None
     card.aol_card_intent.update(cs, now_ns=9_980_000_000)
     if initially_armed:
       cs.buttonEvents = [car.CarState.ButtonEvent(type=car.CarState.ButtonEvent.Type.lkas, pressed=True)]
+      assert card.aol_card_intent is not None
       card.aol_card_intent.update(cs, now_ns=9_990_000_000)
       cs.buttonEvents = []
+    assert card.aol_card_intent is not None
     self.assertEqual(card.aol_card_intent.allowed_latch, initially_armed)
 
     def receive(now, *, axis=None, event=None, state=None, preserve_cruise_state=False, can_packets=()):
@@ -403,9 +410,11 @@ class IoniqAvailabilityTests(unittest.TestCase):
            mock.patch.object(card.RI, 'update', return_value=None), mock.patch.object(card.sm, 'update'):
         actual, _ = card.state_update()
       self.assertIs(actual, observed)
+      assert card.aol_card_intent is not None
       return card.aol_card_intent.allowed_latch
 
     def drive(tick, **kwargs):
+      assert card.aol_card_intent is not None
       kwargs.setdefault('latched', card.aol_card_intent.allowed_latch)
       if stock_angle and 'observed_state' not in kwargs:
         state = car_state(brake=kwargs.get('brake', False))
@@ -424,6 +433,9 @@ class IoniqAvailabilityTests(unittest.TestCase):
                               axis=sd.pm.messages['aolAxisState'], event=sd.pm.messages['onroadEvents']), initially_armed)
     return sd, controls, drive, card, receive
 
+
+
+class IoniqAvailabilityTests(IoniqAuthorityFixture):
   def test_full_set_engagement_arms_aol_and_brake_keeps_lateral_without_lkas(self):
     from opendbc.car.hyundai.values import Buttons
 
@@ -590,7 +602,7 @@ class IoniqAvailabilityTests(unittest.TestCase):
 
       combined, _, command = step(316, native_request_long=True)
       native = current_native(sd.sm, sd.CP, now_ns=13_160_000_000, axis_session_id=sd.aol_session_id)
-      self.assertIsNotNone(native)
+      assert native is not None
       self.assertTrue(native.requestedLongitudinal and native.longitudinalAllowed)
       self.assertEqual(native.observedMonoTime, 13_160_000_000)
       self.assertTrue(combined.lateralActive and combined.longitudinalActive and command.latActive and command.longActive)
@@ -715,7 +727,7 @@ class IoniqAvailabilityTests(unittest.TestCase):
         self.assertFalse(axis.lateralActive or axis.longitudinalActive or command.latActive or command.longActive)
         if fault == 'native_denied':
           native = current_native(sd.sm, sd.CP, now_ns=10_030_000_000, axis_session_id=sd.aol_session_id)
-          self.assertIsNotNone(native)
+          assert native is not None
           self.assertTrue(native.requestedLateral)
           self.assertFalse(native.lateralAllowed)
           self.assertEqual(str(axis.faultReason), 'availabilityPause')

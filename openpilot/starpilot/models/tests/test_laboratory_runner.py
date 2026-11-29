@@ -202,7 +202,7 @@ class TestLaboratoryFrame(unittest.TestCase):
           LaboratoryPair(pair.lateral, pair.longitudinal, prepared, prepared)
 
 
-class TestLaboratoryLoad(unittest.TestCase):
+class LaboratoryLoadFixture(unittest.TestCase):
   def setUp(self):
     directory = tempfile.TemporaryDirectory()
     self.addCleanup(directory.cleanup)
@@ -239,6 +239,8 @@ class TestLaboratoryLoad(unittest.TestCase):
     model.warmup = Mock()
     return model
 
+
+class TestLaboratoryLoad(LaboratoryLoadFixture):
   def test_separate_verified_loads_preserve_both_identities_and_warmup(self):
     with patch("openpilot.starpilot.models.runner.CatalogModelState", side_effect=self.factory) as loader:
       pair = load_laboratory_pair(8, 8, self.config, root=self.root)

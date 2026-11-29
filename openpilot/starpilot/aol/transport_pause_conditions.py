@@ -55,13 +55,16 @@ def stock_lateral_off(cp, cs, native, *, allow_independent_cancel=False, allow_i
 
 def forward_gear_allowed(cp, gear) -> bool:
   from opendbc.car import structs
+  from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
   gears = structs.CarState.GearShifter
   return gear in (gears.drive, gears.sport, gears.low, gears.brake) or (
-    cp.carFingerprint == 'SUBARU_LEGACY_2025' and gear == gears.manumatic)
+    cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025} and gear == gears.manumatic)
 
 
 def subaru_stop_drive_gear(cp, gear, subaru_stop: bool) -> bool:
   from opendbc.car import structs
+  from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
   gears = structs.CarState.GearShifter
   return gear == gears.drive or (
-    subaru_stop and cp.carFingerprint == 'SUBARU_LEGACY_2025' and gear == gears.manumatic)
+    subaru_stop and cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025} and
+    gear == gears.manumatic)

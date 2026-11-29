@@ -82,7 +82,7 @@ class TestGmGeometryRuntime(unittest.TestCase):
           controls = Controls()
           self.assertEqual(controls.lateral_controller_selection.mode, mode)
           self.assertTrue(controls.torque_learning_allowed)
-          self.assertIsNotNone(controls.torque_host)
+          assert controls.torque_host is not None
           estimator = TorqueEstimator(cp.as_reader(), allow_learning=learning_allowed(saved, cp))
           self.assertTrue(estimator.learning_allowed)
           self.assertFalse(estimator.use_params, 'brand eligibility semantics remain unchanged')
@@ -250,8 +250,11 @@ class TestGmGeometryRuntime(unittest.TestCase):
       apply_value('torque:ratio:value', str(ratio))
       apply_value('steering_delay', '.7')
       stored_profile = parse_document(Path(saved.get_param_path(DOCUMENT_KEY)).read_bytes())[identity]
+      assert stored_profile.geometry is not None
       self.assertEqual(stored_profile.geometry.ratio, FieldChoice('custom', ratio))
+      assert stored_profile.geometry is not None
       self.assertEqual(stored_profile.geometry.full_delay, FieldChoice())
+      assert stored_profile.geometry is not None
       self.assertTrue(stored_profile.geometry.automatic_delay)
       parameters = messaging.new_message('vehicleParameters', valid=True)
       parameters.vehicleParameters.steerRatio = cp.steerRatio
@@ -271,8 +274,11 @@ class TestGmGeometryRuntime(unittest.TestCase):
       self.assertIs(publisher.parameters(parameters), parameters, 'source ratio withdraws custom projection')
       self.assertIs(publisher.delay(delay), delay, 'reset restores the actual learned publication')
       source = parse_document(Path(saved.get_param_path(DOCUMENT_KEY)).read_bytes())[identity]
+      assert source.geometry is not None
       self.assertEqual(source.geometry.ratio, FieldChoice('source', ratio))
+      assert source.geometry is not None
       self.assertEqual(source.geometry.full_delay, FieldChoice())
+      assert source.geometry is not None
       self.assertTrue(source.geometry.automatic_delay)
       apply_value('torque:ratio:value', str(ratio))
       apply_value('steering_delay', '.7')

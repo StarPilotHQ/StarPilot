@@ -500,12 +500,15 @@ class GlobalRuntime:
 
       if not current_authority(self._live_sm, self.cp, now_ns=now_ns, required=False)[0]:
         raise ValueError('live_ordinary_native_permission_unavailable')
+    descriptor = self.descriptor
+    if descriptor is None:
+      raise ValueError('live_controller_unavailable')
     if not self.live_vehicle_model_generation:
       raise ValueError('live_vehicle_model_unobserved')
     expected = LiveTrialBinding(
       self.identity,
-      self.descriptor.cp_sha256,
-      self.descriptor.controller_revision,
+      descriptor.cp_sha256,
+      descriptor.controller_revision,
       self.baseline_revision,
       source.source_epoch,
       source.reset,
@@ -521,7 +524,7 @@ class GlobalRuntime:
     validate_response_witness(offer.response_witness, expected, now_ns)
     if offer.binding != expected:
       raise ValueError('live_current_source_binding_changed')
-    if self.descriptor.domain == 'torque_pid':
+    if descriptor.domain == 'torque_pid':
       from openpilot.starpilot.flm.pid_stages import SUPPORTED, coordinates_supported
 
       if (not restoring and any(name not in SUPPORTED for name in offer.names)) or not coordinates_supported(dict(offer.target)):
@@ -530,7 +533,7 @@ class GlobalRuntime:
     if owner is None or owner.binding != expected:
       if owner is not None:
         owner.neutral('live_binding_changed')
-      owner = TrackingTrialOwner(expected, domain=self.descriptor.domain)
+      owner = TrackingTrialOwner(expected, domain=descriptor.domain)
       self.live_trial_owner = owner
     permission = bool(active and healthy and self.eligible)
     if restoring:
@@ -584,10 +587,13 @@ class GlobalRuntime:
     from openpilot.starpilot.flm.event_objective import EffectObjective
     from openpilot.starpilot.flm.selected_effects import EffectOwner
 
+    descriptor = self.descriptor
+    if descriptor is None:
+      raise ValueError('missing controller descriptor')
     envelope = profile.effect_envelope
     if not isinstance(envelope, FullSurfaceEnvelope):
       raise ValueError('missing typed full30 envelope')
-    if self.descriptor.domain == 'torque_pid':
+    if descriptor.domain == 'torque_pid':
       from openpilot.starpilot.flm.pid_stages import coordinates_supported
 
       if not coordinates_supported(dict(envelope.coordinates)):
@@ -603,8 +609,8 @@ class GlobalRuntime:
     # proposal must compare-and-swap the exact previously accepted target.
     renewing = envelope == self.effect_envelope
     context = {
-      'cp_sha256': self.descriptor.cp_sha256,
-      'controller_revision': self.descriptor.controller_revision,
+      'cp_sha256': descriptor.cp_sha256,
+      'controller_revision': descriptor.controller_revision,
       'source_epoch': source.source_epoch,
       'reset_generation': source.reset,
       'selected_baseline_revision': self.baseline_revision,
@@ -635,7 +641,10 @@ class GlobalRuntime:
     self.controller.automatic_flm_effects = owner
 
   def response_parameters(self):
-    return (Parameter('response', self.descriptor.stage_revision, -0.03, 0.03, 0.03, 0.005, 1e-5 if self.descriptor.domain == 'curvature' else 0.01),)
+    descriptor = self.descriptor
+    if descriptor is None:
+      raise ValueError('missing controller descriptor')
+    return (Parameter('response', descriptor.stage_revision, -0.03, 0.03, 0.03, 0.005, 1e-5 if descriptor.domain == 'curvature' else 0.01),)
 
   def _read_centre_ack(self, event, now_ns):
     return None
@@ -671,6 +680,7 @@ class GlobalRuntime:
         desired_curvature=desired_curvature,
         curvature_limited=curvature_limited,
         lat_delay=lat_delay,
+        capture_turn_signals=getattr(self.controller, "accord_center_friction", False),
       ) + (
         ('control_frame', float(self.frame_sequence)),
         ('raw_model_curvature', float(raw_model_curvature)),
@@ -873,7 +883,10 @@ class GlobalRuntime:
     cs, vm, params, log, desired, curvature_limited, delay, requested, values, p, i, d, raw_command = self.frame
     if self.descriptor.domain in ('torque', 'torque_pid'):
       # Exact policy-specific normalized counterfactual trace is mandatory.
-      trace = self.observation.finish_frame(
+      observation = self.observation
+      if observation is None or observation.stage is None:
+        return None
+      trace = observation.finish_frame(
         self.controller, log, selected_command=raw_command, prior_policy_output=self.prior_policy_output, prior_policy_ff=self.prior_policy_ff
       )
       if trace is None:
@@ -884,8 +897,15 @@ class GlobalRuntime:
         coordinates = (0.0, 0.0)
       if self.centre_raw:
         stage_values = tuple(stage_values) + self.centre_raw
+      stage = observation.stage
+      if stage is None:
+        return None
       if self.descriptor.domain == 'torque_pid':
-        stage_values = tuple(stage_values) + (('actual_delta_ff', self.observation.learned_ff - self.observation.stage.baseline_ff),)
+        from openpilot.starpilot.flm.pid_stages import PidObservation
+
+        if not isinstance(observation, PidObservation):
+          return None
+        stage_values = tuple(stage_values) + (('actual_delta_ff', observation.learned_ff - stage.baseline_ff),)
       else:
         stage_values = tuple(stage_values) + (
           ('actual_delta_ff', self.torque_result[0]),
@@ -899,7 +919,6 @@ class GlobalRuntime:
         coordinates = (0.0, 0.0)
       # Raw basis is identified by schema; separate learner actual replay turns
       # it into normalized same-state command sensitivities before collection.
-      stage = self.observation.stage
       from openpilot.starpilot.flm.torque_adapter import gates
 
       objective = (
@@ -985,7 +1004,7 @@ class GlobalRuntime:
       and self.reason == 'qualified'
       and 0 < self.profile.observed_ns <= control_ns <= self.profile.expires_ns <= self.profile.observed_ns + SOURCE_LEASE_NS
     )
-    if current_profile and self.centre_source is not None:
+    if current_profile and self.centre_source is not None and self.validation is not None:
       key = (
         self.profile.sequence,
         self.profile.observed_ns,

@@ -214,6 +214,7 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
         for addr, data, bus in incoming:
           if panda_gear_ahead and addr == 0x48 and bus == 0:
             raw = bytearray(data)
+            assert manual_ratio is not None
             raw[3] = manual_ratio
             raw[0] = (0x48 + sum(raw[1:])) & 255
             data = bytes(raw)
@@ -374,7 +375,7 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
           expected = ci.CC.angle_was_active if steering_name == 'ES_LKAS_ANGLE' else card.sm['carControl'].latActive
           if candidate in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}:
             assert bool(dash['LKAS_ACTIVE']), (candidate, tick, expected, dash)
-            dash_green = ci.CC.aol_dash_green_last if candidate == CAR.SUBARU_LEGACY_2025 else expected
+            dash_green = ci.CC.aol_dash_green_last
             if not cs.cruiseState.available or cs.steerFaultTemporary or cs.steerFaultPermanent:
               assert not ci.CC.aol_dash_green_last, (candidate, tick, dash)
             if expected:
@@ -753,15 +754,15 @@ def test_actual_main_during_temporary_eps_waits_for_clear(subaru_native_pair, tm
     CAR.SUBARU_IMPREZA_2020, subaru_native_pair, tmp_path, main_only=True, main_during_eps=True)
 
 
-@pytest.mark.parametrize('full_startup', [False, True])
-def test_actual_impreza2025_automatic_full_stack(subaru_native_pair, tmp_path, full_startup):
+@pytest.mark.parametrize(('full_startup', 'base'), [(False, False), (True, False), (False, True)], ids=('rs-padded', 'rs-full', 'base'))
+def test_actual_impreza2025_automatic_full_stack(subaru_native_pair, tmp_path, full_startup, base):
   from opendbc.car.subaru.tests.test_supported_firmware import recorded_impreza_startup_firmware
 
   camera_version = '1d21080046142108003d' if full_startup else '1d210800460000000000'
-  firmware = recorded_impreza_startup_firmware(camera_version)
+  firmware = recorded_impreza_startup_firmware(camera_version, base=base)
   test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(
     CAR.SUBARU_IMPREZA_2025, subaru_native_pair, tmp_path, main_only=True,
-    stop_resume=True, hard_stop_native_first=True, firmware=firmware)
+    stop_resume=True, hard_stop_native_first=True, firmware=firmware, camera_hud=base)
 
 
 @pytest.mark.parametrize('candidate', [CAR.SUBARU_CROSSTREK_2025, CAR.SUBARU_IMPREZA_2025])

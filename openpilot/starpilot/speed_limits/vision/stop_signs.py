@@ -52,7 +52,7 @@ def decode_stop_signs(predictions, *, ratio, pad_width, pad_height, region_width
     boxes.append([x1 + origin_x, y1 + origin_y, x2 - x1, y2 - y1])
     scores.append(float(predictions[0, 4, index]))
     ids.append(int(index))
-  if not boxes:
+  if not boxes or cv2 is None:
     return ()
   keep = np.asarray(cv2.dnn.NMSBoxes(boxes, scores, threshold, .4)).reshape(-1)
   retained = keep[:4]

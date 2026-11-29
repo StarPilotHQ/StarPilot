@@ -78,7 +78,8 @@ class StatusPublisher:
     self.sequence += 1
     fingerprint = settings_fingerprint(snapshot)
     decision = proposal.decision
-    authority = proposal.projected.authority if proposal.projected is not None else None
+    projected = proposal.projected
+    authority = projected.authority if projected is not None else None
     permitted = (
       fingerprint is not None
       and proposal.status == 'proposed'
@@ -95,7 +96,7 @@ class StatusPublisher:
       and type(proposal.override_experimental) is bool
       and proposal.override_experimental == decision.requested_experimental
       and (proposal.choice in (ModeChoice.CEM, ModeChoice.CCM) or
-           proposal.choice is ModeChoice.STOCK and proposal.projected.scene.committed_stop is True and
+           proposal.choice is ModeChoice.STOCK and projected is not None and projected.scene.committed_stop is True and
            decision.reason.value == 'cem_stop' and proposal.override_experimental is True)
     )
     event.slcState.conditionalMode = {

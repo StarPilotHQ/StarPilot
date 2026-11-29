@@ -78,6 +78,7 @@ class TestLaneChangeAlert(unittest.TestCase):
 
   def test_fresh_manual_keeps_stock_and_waiting_copy_does_not_mutate_template(self):
     stock = EVENTS[EventName.preLaneChangeLeft][ET.WARNING]
+    assert isinstance(stock, Alert)
     original = stock.alert_text_1
     manual = LaneChangeStatus("session", 1, 77, 10_000_000_000, 1_000_000_000, 1_100_000_000,
                               Phase.MANUAL_REQUIRED, Direction.LEFT, False, True)

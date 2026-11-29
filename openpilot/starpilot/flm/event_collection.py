@@ -187,7 +187,8 @@ class EventCollectionAdapter(TorqueCollectionAdapter):
       self.original_context_receipts.record_control(evidence)
     return prepared
 
-  def physical_observable(self, value):
+  @staticmethod
+  def physical_observable(value):
     # Raw storage is shared by all scheduled groups, including crawl FF.
     # Per-coordinate excitation and independent model/admission stay in child.
     return value.speed_mps >= 2 and abs(value.roll_rad) < .3

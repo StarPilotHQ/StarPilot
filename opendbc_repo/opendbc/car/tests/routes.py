@@ -21,8 +21,9 @@ from opendbc.car.psa.values import CAR as PSA
 from opendbc.car.mg.values import CAR as MG
 from opendbc.car.leapmotor.values import CAR as LEAPMOTOR
 
-# Configurations with source tests but no matching recorded route.
+# Configurations with source tests but no matching CI recording.
 unrecorded_route_gaps = {
+  HYUNDAI.HYUNDAI_I30_2026: "hyundai/tests/test_hyundai.py",
   SUBARU.SUBARU_CROSSTREK_2018: "subaru/tests/test_supported_firmware.py",
   GM.CHEVROLET_VOLT_CC: "gm/tests/test_volt_cc_gas.py",
   GM.CHEVROLET_MALIBU_HYBRID_CC: "gm/tests/test_ordinary_cc.py",

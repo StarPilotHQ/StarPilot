@@ -324,9 +324,9 @@ def test_supervisor_records_build_at_session_start(monkeypatch):
   sup.config = {"connection": "wired", "receiver_name": ""}
   sup._stop = threading.Event()
   sup._stop.set()
-  sup._set = lambda **_: None  # ty: ignore[invalid-assignment]  # test double
+  sup._set = lambda **_: None
   sup._count_dedicated = lambda _: None  # ty: ignore[invalid-assignment]  # test double
-  sup._release_phone = lambda: None  # ty: ignore[invalid-assignment]  # test double
+  sup._release_phone = lambda: None
   sup._run(1)
   assert records[0]["software"] == {"repo": "unknown", "commit": "session-build", "branch": "session-branch"}
 

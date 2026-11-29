@@ -109,7 +109,7 @@ class CarEvents:
       #   events.add(EventName.steerTimeLimit)
 
     elif self.CP.brand == 'leapmotor':
-      if self.leapmotor_cancel.update(CS, CS_prev):
+      if self.leapmotor_cancel is not None and self.leapmotor_cancel.update(CS, CS_prev):
         from openpilot.starpilot.car.leapmotor.events import announce
         announce(events)
 

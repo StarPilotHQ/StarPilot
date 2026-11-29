@@ -507,6 +507,7 @@ def run_case(stock, scenario='nominal', *, aol=True, candidate=CAR.TOYOTA_RAV4H,
           native_tx_accepted += int(accepted_tx)
           native_tx_rejected += int(not accepted_tx)
           if accepted_tx != expected_tx:
+            assert outgoing is not None
             refusal = {'tick': tick, 'candidate': str(candidate), 'scenario': scenario, 'address': f.address,
                        'data': bytes(f.dat).hex(), 'bus': f.src, 'outgoingValid': bool(outgoing.valid),
                        'CP': host.CP.to_dict(), 'CS': cs.to_dict(), 'CC': cc.to_dict(), 'beforeNativeTX': before_tx,

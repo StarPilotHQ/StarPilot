@@ -69,7 +69,7 @@ def qualified(cp, *, marked_only=False):
 def temporary_restriction(cp, state):
   allowed_gears = (
     (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.manumatic)
-    if cp is not None and cp.carFingerprint == CAR.SUBARU_LEGACY_2025 else
+    if cp is not None and cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025} else
     (structs.CarState.GearShifter.drive,)
   )
   return bool(state is not None and qualified(cp, marked_only=True) and state.canValid and not state.canTimeout and

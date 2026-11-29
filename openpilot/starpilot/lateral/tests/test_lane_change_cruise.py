@@ -6,6 +6,7 @@ from dataclasses import replace
 import unittest
 
 from opendbc.car import structs
+from openpilot.common.test import require_value
 from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.starpilot.lateral.auto_lane_change import auto_trigger_engaged
@@ -111,7 +112,7 @@ class CruiseGateTests(unittest.TestCase):
     self.assertEqual(decode(json.dumps(current).encode()), self.policy)
     old = {k: v for k, v in current.items() if k != 'autoRequiresCruise'}
     old['version'] = 5
-    self.assertFalse(decode(json.dumps(old).encode()).auto_requires_cruise)
+    self.assertFalse(require_value(decode(json.dumps(old).encode())).auto_requires_cruise)
     for bad in (1, 'true', None, [], {}):
       self.assertIsNone(decode(json.dumps({**current, 'autoRequiresCruise': bad}).encode()))
     with self.assertRaises(ValueError):

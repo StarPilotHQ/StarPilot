@@ -50,12 +50,13 @@ class ClockedBoundaryAdapter(BoundaryAdapter, EventCollectionAdapter):
     super().__init__(*args, **kwargs)
     self.original_context_receipts = None
 
-  def physical_observable(self, row=None, *, value=None):
-    return super().physical_observable(row if value is None else value)
+  @staticmethod
+  def physical_observable(value):
+    return EventCollectionAdapter.physical_observable(value)
 
-  def current_admission(self, profile, control, output, context, *, now_ns=None):
+  def current_admission(self, profile, control, output, physical_context, *, now_ns=None):
     self.decisions = now_ns
-    return BoundaryAdapter.current_admission(self, profile, control, output, context)
+    return BoundaryAdapter.current_admission(self, profile, control, output, physical_context)
 
 
 def collector_ready(*, clocked):

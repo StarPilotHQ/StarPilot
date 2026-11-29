@@ -90,7 +90,7 @@ class ViewSource:
         self.process = subprocess.Popen(self.renderer_command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                                         close_fds=True)
       finally:
-        if output is not subprocess.DEVNULL:
+        if not isinstance(output, int):
           output.close()
       self.touch = TouchSender(self.touch_path)
     except BaseException:

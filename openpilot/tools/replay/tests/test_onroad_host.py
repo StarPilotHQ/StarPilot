@@ -452,42 +452,60 @@ int main() {
       process = subprocess.Popen([str(binary)], env={**os.environ, **self.env}, stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
       try:
+        assert process.stdout is not None
         self.assertEqual(process.stdout.readline().strip(), 'ready')
         sample = self.reader.sample()
         self.assertTrue(sample.valid)
         assert sample.now_ns is not None
         assert sample.epoch is not None
         self.assertLess(abs(sample.now_ns - 30_000_000_000), 250_000_000)
+        assert process.stdin is not None
         process.stdin.write('p\n')
+        assert process.stdin is not None
         process.stdin.flush()
+        assert process.stdout is not None
         self.assertEqual(process.stdout.readline().strip(), 'done')
         paused = self.reader.sample()
         time.sleep(.3)
         self.assertTrue(self.reader.sample().valid)
         self.assertEqual(self.reader.sample().now_ns, paused.now_ns)
+        assert process.stdin is not None
         process.stdin.write('s\n')
+        assert process.stdin is not None
         process.stdin.flush()
+        assert process.stdout is not None
         self.assertEqual(process.stdout.readline().strip(), 'done')
         seek = self.reader.sample()
         self.assertFalse(seek.valid)
         self.assertEqual(seek.epoch, sample.epoch + 1)
+        assert process.stdin is not None
         process.stdin.write('n\n')
+        assert process.stdin is not None
         process.stdin.flush()
+        assert process.stdout is not None
         self.assertEqual(process.stdout.readline().strip(), 'done')
         self.assertEqual(self.reader.sample().now_ns, 2_000_000_000)
+        assert process.stdin is not None
         process.stdin.write('o\n')
+        assert process.stdin is not None
         process.stdin.flush()
+        assert process.stdout is not None
         self.assertEqual(process.stdout.readline().strip(), 'done')
         self.assertFalse(self.reader.sample().valid)
+        assert process.stdin is not None
         process.stdin.write('b\n')
+        assert process.stdin is not None
         process.stdin.flush()
+        assert process.stdout is not None
         self.assertEqual(process.stdout.readline().strip(), 'done')
         below_overflow = self.reader.sample()
         self.assertTrue(below_overflow.valid)
         assert below_overflow.now_ns is not None
         self.assertGreaterEqual(below_overflow.now_ns, 18_446_462_598_732_840_960)
         self.assertLess(below_overflow.now_ns, 2**64)
+        assert process.stdin is not None
         process.stdin.write('q\n')
+        assert process.stdin is not None
         process.stdin.flush()
         self.assertEqual(process.wait(timeout=3), 0)
         self.assertFalse(self.reader.sample().valid)

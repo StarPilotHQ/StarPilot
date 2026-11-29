@@ -52,7 +52,7 @@ class CameraSnapshotBatchTest(unittest.TestCase):
     self.request = self.enterContext(patch('openpilot.starpilot.galaxy.camera_request.request'))
     self.mark_frame = self.enterContext(patch('openpilot.starpilot.galaxy.camera_request.mark_frame'))
     self.enterContext(patch('openpilot.starpilot.galaxy.camera_request.boot_ns', return_value=123))
-    self.readers = {}
+    self.readers: dict[str, Reader | OSError] = {}
     self.launched = []
 
   def spawn(self, args, **kwargs):
@@ -62,6 +62,11 @@ class CameraSnapshotBatchTest(unittest.TestCase):
     reader = self.readers[camera]
     if isinstance(reader, Exception):
       raise reader
+    return reader
+
+  def reader(self, name: str) -> Reader:
+    reader = self.readers[name]
+    assert isinstance(reader, Reader)
     return reader
 
   def owner(self):
@@ -80,8 +85,9 @@ class CameraSnapshotBatchTest(unittest.TestCase):
     self.request.assert_called_once_with()
     self.mark_frame.assert_called_once()
     self.assertEqual(self.mark_frame.call_args.kwargs['clock'](), 123)
-    for reader in self.readers.values():
-      self.assertIsNotNone(reader.waited_at)
+    for name in self.readers:
+      reader = self.reader(name)
+      assert reader.waited_at is not None
       self.assertTrue(reader.stdout.closed)
       self.assertIsNone(reader.killed_at)
       self.assertLessEqual(max(reader.poll_timeouts), .1)
@@ -95,9 +101,11 @@ class CameraSnapshotBatchTest(unittest.TestCase):
         result = self.owner().capture_many(cameras, permitted=lambda: True)
         for name, deadline in [('wide', 19), ('cabin', 24)]:
           self.assertIsInstance(result[name], SnapshotUnavailable)
-          self.assertAlmostEqual(self.readers[name].killed_at, deadline)
-          self.assertAlmostEqual(self.readers[name].waited_at, deadline)
-          self.assertTrue(self.readers[name].stdout.closed)
+          reader = self.reader(name)
+          assert reader.killed_at is not None and reader.waited_at is not None
+          self.assertAlmostEqual(reader.killed_at, deadline)
+          self.assertAlmostEqual(reader.waited_at, deadline)
+          self.assertTrue(reader.stdout.closed)
         self.assert_released()
 
   def test_slow_first_spawn_does_not_extend_shared_capture_budget(self):
@@ -112,8 +120,10 @@ class CameraSnapshotBatchTest(unittest.TestCase):
     self.assertAlmostEqual(self.clock.now, 24)
     for name, reaped_at in [('wide', 20), ('cabin', 24)]:
       self.assertIsInstance(result[name], SnapshotUnavailable)
-      self.assertAlmostEqual(self.readers[name].waited_at, reaped_at)
-      self.assertTrue(self.readers[name].stdout.closed)
+      reader = self.reader(name)
+      assert reader.waited_at is not None
+      self.assertAlmostEqual(reader.waited_at, reaped_at)
+      self.assertTrue(reader.stdout.closed)
     self.assert_released()
 
   def test_spawn_exhausting_budget_does_not_launch_next_reader(self):
@@ -125,8 +135,8 @@ class CameraSnapshotBatchTest(unittest.TestCase):
     result = CameraSnapshot(spawn=slow_spawn, clock=self.clock).capture_many(self.readers, permitted=lambda: True)
     self.assertEqual(self.launched, [('wide', 0, [])])
     self.assertTrue(all(isinstance(value, SnapshotUnavailable) for value in result.values()))
-    self.assertEqual(self.readers['wide'].waited_at, 25)
-    self.assertTrue(self.readers['wide'].stdout.closed)
+    self.assertEqual(self.reader('wide').waited_at, 25)
+    self.assertTrue(self.reader('wide').stdout.closed)
     self.assert_released()
 
   def test_revocation_during_spawn_prevents_next_launch(self):
@@ -134,8 +144,8 @@ class CameraSnapshotBatchTest(unittest.TestCase):
     with self.assertRaises(SnapshotDenied):
       self.owner().capture_many(self.readers, permitted=lambda: not self.launched)
     self.assertEqual(self.launched, [('wide', 0, [])])
-    self.assertEqual(self.readers['wide'].waited_at, 0)
-    self.assertTrue(self.readers['wide'].stdout.closed)
+    self.assertEqual(self.reader('wide').waited_at, 0)
+    self.assertTrue(self.reader('wide').stdout.closed)
     self.assert_released()
 
   def test_partial_failure_preserves_other_camera(self):
@@ -150,7 +160,7 @@ class CameraSnapshotBatchTest(unittest.TestCase):
           result = self.owner().capture_many(cameras, permitted=lambda: True)
           self.assertEqual(result['cabin'], JPEG)
           self.assertIsInstance(result['wide'], SnapshotUnavailable)
-          self.assertTrue(self.readers['cabin'].stdout.closed)
+          self.assertTrue(self.reader('cabin').stdout.closed)
           self.assert_released()
 
   def test_invalid_collections_have_no_side_effects(self):
@@ -170,9 +180,10 @@ class CameraSnapshotBatchTest(unittest.TestCase):
     self.readers = {name: Reader(self.clock) for name in ['wide', 'cabin']}
     with self.assertRaises(SnapshotDenied):
       self.owner().capture_many(self.readers, permitted=lambda: self.clock.now < .2)
-    for reader in self.readers.values():
-      self.assertIsNotNone(reader.killed_at)
-      self.assertIsNotNone(reader.waited_at)
+    for name in self.readers:
+      reader = self.reader(name)
+      assert reader.killed_at is not None
+      assert reader.waited_at is not None
       self.assertTrue(reader.stdout.closed)
     self.mark_frame.assert_not_called()
     self.assert_released()
@@ -200,18 +211,19 @@ class CameraSnapshotBatchTest(unittest.TestCase):
 
   def test_unexpected_poll_failure_still_cleans_up_every_reader(self):
     self.readers = {name: Reader(self.clock) for name in ['wide', 'cabin']}
-    self.readers['wide'].communicate = Mock(side_effect=RuntimeError('reader failed'))
+    self.enterContext(patch.object(self.reader('wide'), 'communicate', side_effect=RuntimeError('reader failed')))
     with self.assertRaisesRegex(RuntimeError, 'reader failed'):
       self.owner().capture_many(self.readers, permitted=lambda: True)
-    for reader in self.readers.values():
-      self.assertIsNotNone(reader.killed_at)
-      self.assertIsNotNone(reader.waited_at)
+    for name in self.readers:
+      reader = self.reader(name)
+      assert reader.killed_at is not None
+      assert reader.waited_at is not None
       self.assertTrue(reader.stdout.closed)
     self.assert_released()
 
   def test_cleanup_failure_keeps_reader_tracked_for_final_retry(self):
     self.readers = {name: Reader(self.clock) for name in ['wide', 'cabin']}
-    wide = self.readers['wide']
+    wide = self.reader('wide')
     original_kill = wide.kill
     calls = 0
     def fail_first_kill():
@@ -220,13 +232,14 @@ class CameraSnapshotBatchTest(unittest.TestCase):
       if calls == 1:
         raise OSError('transient kill failure')
       original_kill()
-    wide.kill = fail_first_kill
+    self.enterContext(patch.object(wide, 'kill', new=fail_first_kill))
     with self.assertRaises(SnapshotUnavailable):
       self.owner().capture_many(self.readers, permitted=lambda: True)
     self.assertEqual(calls, 2)
-    for reader in self.readers.values():
-      self.assertIsNotNone(reader.killed_at)
-      self.assertIsNotNone(reader.waited_at)
+    for name in self.readers:
+      reader = self.reader(name)
+      assert reader.killed_at is not None
+      assert reader.waited_at is not None
       self.assertTrue(reader.stdout.closed)
     self.assert_released()
 
@@ -236,10 +249,10 @@ class CameraSnapshotBatchTest(unittest.TestCase):
     def exit_during_kill():
       reader.returncode = 0
       raise ProcessLookupError('already exited')
-    reader.kill = Mock(side_effect=exit_during_kill)
+    self.enterContext(patch.object(reader, 'kill', side_effect=exit_during_kill))
     result = self.owner().capture_many(['wide'], permitted=lambda: True)
     self.assertIsInstance(result['wide'], SnapshotUnavailable)
-    self.assertIsNotNone(reader.waited_at)
+    assert reader.waited_at is not None
     self.assertTrue(reader.stdout.closed)
     self.assert_released()
 

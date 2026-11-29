@@ -161,7 +161,7 @@ class TestGmManualTorque(unittest.TestCase):
         self.assertTrue(settings.valid)
         self.assertEqual(settings.user_friction,.8)
         owner=create_gain_owner(saved,cp,lateral)
-        self.assertIsNotNone(owner)
+        assert owner is not None
         self.assertEqual(lateral.pid._k_p,[[0.],[.7]])
         self.assertEqual(cp.as_reader().as_builder().to_bytes(),native_cp)
       raw=serialize_document(profiles)
@@ -189,7 +189,7 @@ class TestGmManualTorque(unittest.TestCase):
           saved.put_bool('AdvancedLateralTune', False, block=True)
           stored(saved, replace_gain({}, str(cp.carFingerprint), basis, 'custom', custom))
           selected = Controls()
-          self.assertIsNotNone(selected.lateral_gain_owner)
+          assert selected.lateral_gain_owner is not None
           self.assertIsNone(selected.torque_host)
           self.assertEqual(selected.torque_learning_allowed, baseline.torque_learning_allowed)
           self.assertEqual(selected.lateral_controller_selection.mode, mode)
@@ -232,8 +232,8 @@ class TestGmManualTorque(unittest.TestCase):
         saved.put_bool('AdvancedLateralTune', False, block=True)
         stored(saved, profiles)
         selected = Controls()
-        self.assertIsNotNone(selected.torque_host)
-        self.assertIsNotNone(selected.lateral_gain_owner)
+        assert selected.torque_host is not None
+        assert selected.lateral_gain_owner is not None
         values=[]
         for tick in range(120):
           now=1_000_000_000+tick*10_000_000

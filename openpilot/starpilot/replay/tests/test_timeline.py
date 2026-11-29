@@ -33,7 +33,7 @@ def test_paged_history_is_atomic_and_seek_independent(tmp_path):
   history.append({**page, 'ownerId': OWNER, 'sessionId': SESSION}, [[0, 3]])
   assert history.rows == rows and history.cursor is None
   assert history.label(2.995) == 'Chill'
-  assert history.label(.005) == 'Experimental'
+  assert history.label(.005) == 'End to End'
   assert history.source == 'qlog'
 
 

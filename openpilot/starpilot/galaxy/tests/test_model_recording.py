@@ -61,6 +61,6 @@ class ModelRecordingTest(unittest.TestCase):
     time.sleep(0.05)
     self.assertTrue(owner.publish(publisher, BASE + 5_000_000_000))
     received = messaging.recv_one(subscriber)
-    self.assertIsNotNone(received)
+    assert received is not None
     self.assertEqual(received.which(), 'logMessage')
     self.assertEqual(logged_model_load(str(received.logMessage)), load)

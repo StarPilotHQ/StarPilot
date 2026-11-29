@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.flm import event_fit_factory as factory
 from openpilot.starpilot.flm.canonical_surface_adapter import GROUPS
 from openpilot.starpilot.flm.event_objective import EffectObjective
@@ -167,7 +168,7 @@ def test_actual_encoder_endpoint_repeated_under_new_packet_id_is_rejected_before
   objective = EffectObjective('deadband.low', envelope.trial_names, envelope.trial_anchor, envelope.context_key)
   # First packet has40 different genuine encoded endpoints; the next NEW ID
   # repeats them. Renaming a packet cannot manufacture independent support.
-  packets = tuple({'identity': engine.identity, 'block_id': 'distinct-packet-' + str(index),
+  packets = tuple({'identity': require_value(engine).identity, 'block_id': 'distinct-packet-' + str(index),
                    'samples': tuple(points)} for index in range(8))
   payload = {'effect_envelope': asdict(envelope), 'physical_context': context, 'raw_blocks': packets}
   def no_model(*args, **kwargs):

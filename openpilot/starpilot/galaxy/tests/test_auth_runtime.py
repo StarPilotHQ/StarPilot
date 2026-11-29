@@ -10,6 +10,7 @@ import threading
 import unittest
 from unittest import mock
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
 from openpilot.starpilot.galaxy.http_server import ReverseProxy
 from openpilot.starpilot.galaxy.server import _LocalHTTPServer, allowed_authority, direct_local_connection, make_server
@@ -104,6 +105,7 @@ class AuthRuntimeTest(unittest.TestCase):
       self.server = None
 
   def request(self, path, *, method='GET', body=None, headers=None, local=False):
+    assert self.server is not None
     connection = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=2)
     try:
       request_headers = {} if local else {'Forwarded': 'for=203.0.113.8'}
@@ -115,6 +117,7 @@ class AuthRuntimeTest(unittest.TestCase):
       connection.close()
 
   def post(self, path, payload, *, headers=None, local=False):
+    assert self.server is not None
     merged = {'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{self.server.server_port}'}
     merged.update(headers or {})
     return self.request(path, method='POST', body=json.dumps(payload), headers=merged, local=local)
@@ -267,10 +270,10 @@ class AuthRuntimeTest(unittest.TestCase):
 
   def test_idle_connection_and_incomplete_body_do_not_block_other_requests(self):
     for pending in (b'', ('POST /api/auth/login HTTP/1.1\r\n' +
-                          f'Host: 127.0.0.1:{self.server.server_port}\r\n' +
-                          f'Origin: http://127.0.0.1:{self.server.server_port}\r\n' +
+                          f'Host: 127.0.0.1:{require_value(self.server).server_port}\r\n' +
+                          f'Origin: http://127.0.0.1:{require_value(self.server).server_port}\r\n' +
                           'Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{').encode()):
-      with self.subTest(pending=bool(pending)), socket.create_connection(('127.0.0.1', self.server.server_port), timeout=2) as held:
+      with self.subTest(pending=bool(pending)), socket.create_connection(('127.0.0.1', require_value(self.server).server_port), timeout=2) as held:
         if pending:
           held.sendall(pending)
         self.assertEqual(self.request('/api/auth/session')[0], 200)
@@ -282,7 +285,9 @@ class AuthRuntimeTest(unittest.TestCase):
     condition = threading.Condition()
     accepted = 0
     finished = 0
+    assert self.server is not None
     setup = self.server.RequestHandlerClass.setup
+    assert self.server is not None
     finish = self.server.RequestHandlerClass.finish
 
     def observed_setup(handler):
@@ -307,10 +312,12 @@ class AuthRuntimeTest(unittest.TestCase):
          mock.patch.object(self.server, 'loopback', return_value=False):
       try:
         for _ in range(self.server.MAX_CONNECTIONS):
+          assert self.server is not None
           held.append(socket.create_connection(('127.0.0.1', self.server.server_port), timeout=2))
         with condition:
-          self.assertTrue(condition.wait_for(lambda: accepted == self.server.MAX_CONNECTIONS, timeout=2))
+          self.assertTrue(condition.wait_for(lambda: accepted == require_value(self.server).MAX_CONNECTIONS, timeout=2))
         admission_started = threading.Event()
+        assert self.server is not None
         process_request = self.server.process_request
 
         def waiting_request(request, address):
@@ -330,7 +337,7 @@ class AuthRuntimeTest(unittest.TestCase):
         for connection in held:
           connection.close()
       with condition:
-        self.assertTrue(condition.wait_for(lambda: finished >= self.server.MAX_CONNECTIONS, timeout=2))
+        self.assertTrue(condition.wait_for(lambda: finished >= require_value(self.server).MAX_CONNECTIONS, timeout=2))
     self.assertEqual(self.request('/api/auth/session')[0], 200)
     with mock.patch.object(_LocalHTTPServer, 'REQUEST_TIMEOUT', 0.05):
       with socket.create_connection(('127.0.0.1', self.server.server_port), timeout=2) as idle:

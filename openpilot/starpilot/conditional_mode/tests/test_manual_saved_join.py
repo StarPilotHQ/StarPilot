@@ -80,6 +80,7 @@ class ManualSavedJoinTests(unittest.TestCase):
     self.sample(MONO)
     stamp = MONO + 50_000_000
     self.sample(stamp, self.receipt(stamp, 1, button='mode'))
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)  # Honda cannot consume Ioniq media.
     self.assertEqual(self.owner.card_last_sequence, 0)
     self.cp.carFingerprint = HYUNDAI_CAR.HYUNDAI_IONIQ_6
@@ -88,18 +89,22 @@ class ManualSavedJoinTests(unittest.TestCase):
     self.sample(stamp + 50_000_000, self.receipt(stamp + 50_000_000, 2, button='mode'))
     self.assertEqual(self.owner.card_last_sequence, 2)
     self.settle(stamp + 100_000_000)
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.FORCE_EXPERIMENTAL)
 
   def test_restored_override_then_physical_toggle_saves_automatic_zero(self):
     self.params.put(KEY, json.loads(encode(SavedCodes(2, 1))), block=True)
     self.sample(MONO)
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.FORCE_EXPERIMENTAL)
     self.assertEqual(self.owner.manual.code, 2)
     stamp = MONO + 50_000_000
     self.sample(stamp, self.receipt(stamp, 1))
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.FORCE_EXPERIMENTAL)  # Pending durable zero.
     self.assertEqual(self.owner.manual.code, 0)
     self.settle(stamp + 50_000_000)
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
     self.assertEqual(read_codes(self.params).codes, SavedCodes(0, 1))
 
@@ -110,9 +115,11 @@ class ManualSavedJoinTests(unittest.TestCase):
     raw = b'{"version":1,"cem":true,"ccm":0}'
     Path(self.params.get_param_path(KEY)).write_bytes(raw)
     self.sample(MONO)
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
     stamp = MONO + 50_000_000
     self.sample(stamp, self.receipt(stamp, 1))
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.FORCE_EXPERIMENTAL)
     self.assertEqual(Path(self.params.get_param_path(KEY)).read_bytes(), raw)
 
@@ -120,9 +127,11 @@ class ManualSavedJoinTests(unittest.TestCase):
     raw = b'{"version":1,"cem":true,"ccm":0}'
     Path(self.params.get_param_path(KEY)).write_bytes(raw)
     self.sample(MONO)
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
     stamp = MONO + 50_000_000
     self.sample(stamp, self.receipt(stamp, 1))
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
     self.assertEqual(Path(self.params.get_param_path(KEY)).read_bytes(), raw)
 
@@ -141,6 +150,7 @@ class ManualSavedJoinTests(unittest.TestCase):
 
     with patch.object(manual_saved.os, 'fsync', side_effect=blocked_fsync):
       self.sample(stamp, self.receipt(stamp, 1))
+      assert self.owner.manual_state is not None
       self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)  # Unsaved gesture is not applied.
       self.sample(stamp + 1_000_000)
       self.assertTrue(entered.wait(1.0))
@@ -151,8 +161,10 @@ class ManualSavedJoinTests(unittest.TestCase):
     later = stamp + 50_000_000
     self.sample(later)
     self.assertTrue(self.owner.manual_saved.conflicted)
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
     self.sample(later + 50_000_000, self.receipt(later + 50_000_000, 2))
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
     self.assertEqual(read_codes(self.params).codes, SavedCodes(2, 2))
 
@@ -166,6 +178,7 @@ class ManualSavedJoinTests(unittest.TestCase):
       self.owner.manual_saved.worker.join(timeout=1.0)
     self.sample(stamp + 2_000_000)
     self.assertEqual(self.owner.manual_saved.status, 'write_failed')
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
     self.assertIsNone(read_codes(self.params).raw)
 
@@ -193,16 +206,19 @@ class ManualSavedJoinTests(unittest.TestCase):
       self.assertTrue(entered.wait(1.0))
       second = stamp + 2_000_000
       self.sample(second, self.receipt(second, 2))  # Requested automatic code 0 while first is staged.
+      assert self.owner.manual_state is not None
       self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
       release.set()
       assert self.owner.manual_saved.worker is not None
       self.owner.manual_saved.worker.join(timeout=1.0)
       self.sample(stamp + 3_000_000)  # First save acknowledged; second starts.
+      assert self.owner.manual_state is not None
       self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
       assert self.owner.manual_saved.worker is not None
       self.owner.manual_saved.worker.join(timeout=1.0)
     self.sample(stamp + 4_000_000)
     self.assertEqual(self.owner.manual_saved.status, 'write_failed')
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.FORCE_EXPERIMENTAL)
     self.assertEqual(read_codes(self.params).codes, SavedCodes(2, 0))
 
@@ -225,19 +241,23 @@ class ManualSavedJoinTests(unittest.TestCase):
       self.assertTrue(entered.wait(1.0))
       restart = stamp + 2_000_000
       self.sample(restart, self.receipt(restart, 1, session='c' * 32))
+      assert self.owner.manual_state is not None
       self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
       self.assertEqual(self.owner.manual_live_code, 0)
       release.set()
       assert self.owner.manual_saved.worker is not None
       self.owner.manual_saved.worker.join(timeout=1.0)
     self.sample(stamp + 3_000_000)
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.FORCE_EXPERIMENTAL)
     self.assertEqual(read_codes(self.params).codes, SavedCodes(2, 0))
     resumed = stamp + 4_000_000
     self.sample(resumed, self.receipt(resumed, 2, session='c' * 32))
     self.assertEqual(self.owner.manual.last_sequence, 2)
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.FORCE_EXPERIMENTAL)  # Code-zero write pending.
     self.settle(resumed + 50_000_000)
+    assert self.owner.manual_state is not None
     self.assertEqual(self.owner.manual_state.intent, ManualIntent.NONE)
 
 

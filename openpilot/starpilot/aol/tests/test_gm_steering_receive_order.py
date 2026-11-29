@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 from opendbc.car.gm.tests.test_volt_sdgm_control import sdgm_params
 from opendbc.car.structs import car
+from openpilot.common.test import require_value
 from openpilot.cereal import log, messaging
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.common.realtime import Ratekeeper
@@ -61,8 +62,8 @@ def test_exact_card_raw_companion_survives_older_cached_projection(c9, full_op, 
         card.state_publish(cs, None)
 
     publish(older, fault=condition in ('sm_fault','sm_expired_fault'), valid=condition not in ('sm_invalid','sm_expired_invalid'))
-    assert actual_recv(sd.car_state_sock).logMonoTime == older
-    cached = actual_recv(latest).as_builder()
+    assert require_value(actual_recv(sd.car_state_sock)).logMonoTime == older
+    cached = require_value(actual_recv(latest)).as_builder()
     assert cached.logMonoTime == older
     if condition == 'sm_wrong_source':
       cached.starpilotCarState.sourceCarStateMonoTime -= 1
@@ -73,6 +74,7 @@ def test_exact_card_raw_companion_survives_older_cached_projection(c9, full_op, 
     def receive_first(sock):
       publish(source, fault=condition == 'raw_fault', enabled=condition != 'missing_exact')
       first = actual_recv(sock)
+      assert first is not None
       assert first.logMonoTime == source
       return first
 

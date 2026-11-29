@@ -91,10 +91,11 @@ class LocalHostnameTest(unittest.TestCase):
   def test_bad_child_results_and_concurrent_lookup_fail_closed(self):
     for stdout in (b'bad JSON', b'{}', b'[null]', b'["evil.example:8082"]', b'["10.0.2.244"]', b'x' * 8193):
       self.assertEqual(LocalHostnames(run=Mock(return_value=SimpleNamespace(stdout=stdout))).names(DESTINATION), ())
-    source = LocalHostnames(run=Mock())
+    run = Mock()
+    source = LocalHostnames(run=run)
     with source.lock:
       self.assertEqual(source.names(DESTINATION), ())
-    source.run.assert_not_called()
+    run.assert_not_called()
 
   def test_slow_ptr_keeps_names_already_independently_confirmed(self):
     published = []

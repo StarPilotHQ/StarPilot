@@ -115,8 +115,11 @@ class _Session:
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0,
         # A fresh server inherits this UI's environment, including the private host Params namespace.
         env={key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')})
-      os.set_blocking(self._process.stdin.fileno(), False)
-      os.set_blocking(self._process.stdout.fileno(), False)
+      stdin, stdout = self._process.stdin, self._process.stdout
+      if stdin is None or stdout is None:
+        raise OSError('Missing tmux pipes')
+      os.set_blocking(stdin.fileno(), False)
+      os.set_blocking(stdout.fileno(), False)
     except OSError:
       self.error = tr('Local shell unavailable. Bash and tmux must be installed.')
       self.close()
@@ -189,8 +192,12 @@ class _Session:
   def _flush(self):
     if not self._out:
       return True
+    process = self._process
+    stdin = process.stdin if process is not None else None
     try:
-      del self._out[:os.write(self._process.stdin.fileno(), self._out)]
+      if stdin is None:
+        raise OSError('Missing tmux input')
+      del self._out[:os.write(stdin.fileno(), self._out)]
     except BlockingIOError:
       pass
     except OSError:
@@ -207,11 +214,14 @@ class _Session:
     try:
       if not self._flush():
         return
+      stdout = process.stdout
+      if stdout is None:
+        raise OSError('Missing tmux output')
       # Snapshot-only output avoids copying arbitrary command output into Python queues.
       remaining = 65536
       while remaining > 0:
         try:
-          chunk = os.read(process.stdout.fileno(), min(16384, remaining))
+          chunk = os.read(stdout.fileno(), min(16384, remaining))
         except BlockingIOError:
           break
         if not chunk:
@@ -243,12 +253,13 @@ class _Session:
   def close(self):
     process, self._process = self._process, None
     if process is not None:
-      try:
-        # This socket belongs only to this tool; never address the launcher server.
-        os.write(process.stdin.fileno(), b'kill-server\n')
-      except OSError:
-        pass
-      process.stdin.close()
+      if process.stdin is not None:
+        try:
+          # This socket belongs only to this tool; never address the launcher server.
+          os.write(process.stdin.fileno(), b'kill-server\n')
+        except OSError:
+          pass
+        process.stdin.close()
       try:
         process.wait(timeout=0.02)
       except subprocess.TimeoutExpired:
@@ -258,7 +269,8 @@ class _Session:
         except subprocess.TimeoutExpired:
           # shortcut: Popen reaps a stalled child on its next launch; add async reaping only if observed on device.
           pass
-      process.stdout.close()
+      if process.stdout is not None:
+        process.stdout.close()
     if self._folder is not None:
       self._folder.cleanup()
     self._out.clear()
@@ -332,14 +344,15 @@ class Terminal(Widget):
       self._previous_rows = session.rows
 
   def _font_text(self, text):
-    if text.isascii():
+    font = self._fallback_font
+    if text.isascii() or font is None:
       return text
     result = []
     borders = {'─': '-', '│': '|', **dict.fromkeys('┌┐└┘├┤┴┬┼', '+')}
     for char in unicodedata.normalize('NFC', text):
       if unicodedata.combining(char):
         continue
-      if ord(char) >= 128 and self._fallback_font.glyphs[rl.get_glyph_index(self._fallback_font, ord(char))].value != ord(char):
+      if ord(char) >= 128 and font.glyphs[rl.get_glyph_index(font, ord(char))].value != ord(char):
         # Unsupported wide characters must still occupy two terminal columns.
         char = borders.get(char, '?') + (' ' if unicodedata.east_asian_width(char) in ('W', 'F') else '')
       result.append(char)
@@ -370,8 +383,9 @@ class Terminal(Widget):
     self._fallback_size = 31.2 * s * FONT_SCALE
     self._cell_w = self._fallback_size / 2  # Keep Unifont's 8×16 grid, enlarged 20% as in preview C.
     self._cell_h = self._fallback_size * 1.2
-    advance = self._font.glyphs[rl.get_glyph_index(self._font, ord('M'))].advanceX if self._font else 0
-    self._font_size = self._cell_w * self._font.baseSize / advance if advance else self._fallback_size
+    font = self._font
+    advance = font.glyphs[rl.get_glyph_index(font, ord('M'))].advanceX if font is not None else 0
+    self._font_size = self._cell_w * font.baseSize / advance if font is not None and advance else self._fallback_size
     keyboard_height = 368 * s if self._keyboard else 0
     self._screen = rl.Rectangle(rect.x + 20 * s, rect.y + 16 * s, rect.width - 40 * s, rect.height - 128 * s - keyboard_height)
     self._size = (max(20, min(240, int(self._screen.width / max(1, self._cell_w)))),

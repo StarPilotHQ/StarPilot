@@ -17,6 +17,9 @@ from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.honda.values import CAR as HONDA_CAR, accord_angle_steer_ratio
+from opendbc.car.toyota import radar_filter
+from opendbc.car.toyota.values import CAR as TOYOTA_CAR, ToyotaFlags
+from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.selfdrive.controls.lib.highway_correction_gain import HighwayCorrectionGain, predicted_lateral_accels, read_gain
@@ -63,7 +66,7 @@ from openpilot.starpilot.lateral.parked_runtime import ParkedClearanceHost, runt
 from openpilot.starpilot.lateral.live_preferences import LiveSteeringPreferences
 from openpilot.starpilot.lateral.torque_runtime import TorqueHost, runtime_enabled as torque_runtime_enabled
 from openpilot.starpilot.feature_capabilities import lateral_supported
-from openpilot.starpilot.lateral.controller_selection import learning_allowed, read_selection
+from openpilot.starpilot.lateral.controller_selection import ControllerMode, learning_allowed, read_selection
 from openpilot.starpilot.lateral.gain_runtime import create_gain_owner
 from openpilot.starpilot.flm.global_runtime import GlobalRuntime
 from openpilot.starpilot.flm.evidence_hooks import control_message
@@ -172,10 +175,15 @@ class Controls:
     self._prev_cruise_available = False
     self._prev_aol_enabled: bool | None = None
     self._prev_lkas_button_pressed = False
-    if self.CP.carFingerprint == "SUBARU_LEGACY_2025":
+    if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
       self._refresh_subaru_aol_setting(0, force=True)
-    self.lane_centering_controller = (
-      LaneCenteringController(body=interface_dimensions(self.CI, self.CP), body_required=True) if predict_lane_clearance else LaneCenteringController()
+    camry_highway_damping = (self.CP.carFingerprint == TOYOTA_CAR.TOYOTA_CAMRY and bool(self.CP.flags & ToyotaFlags.HYBRID) and
+                             self.CP.openpilotLongitudinalControl and radar_filter.configured(self.CP) and
+                             self.lateral_controller_selection.mode == ControllerMode.STARPILOT)
+    self.lane_centering_controller = LaneCenteringController(
+      body=interface_dimensions(self.CI, self.CP) if predict_lane_clearance else None,
+      body_required=predict_lane_clearance,
+      damp_centered_highway=camry_highway_damping,
     )
     self.highway_correction_gain = HighwayCorrectionGain()
     self.highway_smoothing_supported = lateral_supported(self.CP)
@@ -437,7 +445,7 @@ class Controls:
         and not any(e.overrideLongitudinal for e in self.sm['onroadEvents'])
       )
 
-      if diagnostic_entry is not None:
+      if diagnostic_entry is not None and diagnostic_observer is not None:
         diagnostic_gate = diagnostic_observer.capture(self.sm, now_ns)
         diagnostic_native = native
         diagnostic_initial_lateral = bool(CC.latActive)
@@ -499,29 +507,30 @@ class Controls:
 
     CC.latActive = bool(CC.latActive and pause_allowed)
 
-    if self.torque_host is not None:
+    torque_host = self.torque_host
+    if torque_host is not None:
       # The optional source must not keep an active torque request through lost car state.
       CC.latActive = bool(CC.latActive and CS.canValid and not CS.canTimeout)
       now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
-      tune = self.torque_host.sample(self.sm, now_ns=now_ns, lat_active=bool(CC.latActive))
+      tune = torque_host.sample(self.sm, now_ns=now_ns, lat_active=bool(CC.latActive))
       from openpilot.starpilot.flm.native_baseline import apply_native_refinement
       from openpilot.starpilot.lateral.torque_tuning import TorqueSource
 
       native_applied = bool(
         self.torque_learning_allowed
         and tune.source == TorqueSource.LEARNED
-        and self.torque_host.settings.user_factor is None
-        and self.torque_host.settings.user_friction is None
-        and apply_native_refinement(self.LaC, self.CP, self.sm, now_ns=now_ns, host=True, apply=lambda: self.torque_host.apply(self.LaC, tune))
+        and torque_host.settings.user_factor is None
+        and torque_host.settings.user_friction is None
+        and apply_native_refinement(self.LaC, self.CP, self.sm, now_ns=now_ns, host=True, apply=lambda: torque_host.apply(self.LaC, tune))
       )
       if not native_applied:
-        self.torque_host.apply(self.LaC, tune)
+        torque_host.apply(self.LaC, tune)
       if not CC.latActive:
         self.LaC.pid.reset()
 
     if cycle_timing is not None:
       cycle_timing.mark()
-    legacy_2025 = self.CP.carFingerprint == "SUBARU_LEGACY_2025"
+    legacy_2025 = self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}
     if legacy_2025:
       mode_now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
       self._refresh_subaru_aol_setting(mode_now_ns)
@@ -634,7 +643,7 @@ class Controls:
     elif getattr(self, 'model_turn_assist', None) is not None:
       self.model_turn_assist.reset()
       self.model_turn_assist.twitch_guard_armed = update_twitch_guard(False, CS.vEgo, CS.standstill)
-    if not assist_ready and self.CP.carFingerprint == "SUBARU_LEGACY_2025":
+    if not assist_ready and self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
       subaru_gear_ok = CS.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low, car.CarState.GearShifter.manumatic)
       if self.sm.all_checks(['modelV2']) and not CS.steerFaultTemporary and not CS.steerFaultPermanent and subaru_gear_ok:
         self.subaru_twitch_guard_armed = update_twitch_guard(self.subaru_twitch_guard_armed, CS.vEgo, CS.standstill)
@@ -902,7 +911,7 @@ class Controls:
     hudControl.leadDistanceBars = self.sm['selfdriveState'].personality.raw + 1
     hudControl.visualAlert = self.sm['selfdriveState'].alertHudVisual
 
-    if self.CP.carFingerprint == "SUBARU_LEGACY_2025":
+    if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
       lines_allowed = bool(
         CS.cruiseState.available and (
           (self.aol_enabled_setting and not self.lateral_off) or

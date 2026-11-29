@@ -134,7 +134,7 @@ MESSAGES = (
   tr_noop("Aggressive"),
   tr_noop("Relaxed"),
   tr_noop("Chill"),
-  tr_noop("Experimental"),
+  tr_noop("End to End"),
   tr_noop("Personality"),
   tr_noop("Personalities"),
   tr_noop("Saved settings"),

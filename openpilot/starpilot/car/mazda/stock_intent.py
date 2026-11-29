@@ -57,7 +57,7 @@ class MazdaStockCardIntent(AolCardIntent):
         now_ns - axis.sourceCarStateMonoTime <= AXIS_MAX_AGE_NS)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       self.startup_native_ready = False
-    if self.startup_native_ready:
+    if self.startup_native_ready and native is not None:
       binding = (str(axis.sessionId), producer, int(axis.intentIntegrityEpoch), native.pandaSerial,
                  tuple(slot.hardwareSerial for slot in native.pandaInventory))
       if binding != self.startup_binding:

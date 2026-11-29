@@ -15,7 +15,7 @@ from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import CabinCameraDi
 from openpilot.selfdrive.ui.mici.layouts.onboarding import TrainingGuide, TermsPage
 from openpilot.system.ui.lib.application import gui_app, MousePos
 from openpilot.system.ui.lib.multilang import tr
-from openpilot.selfdrive.ui.ui_state import device, ui_state
+from openpilot.selfdrive.ui.ui_state import ProjectionPrimeState, device, ui_state, live_params
 from openpilot.starpilot.ui.slc_offset_feature import native_parked
 from openpilot.starpilot.ui.calibration_reset import calibration_reset
 from openpilot.system.ui.widgets.html_render import HtmlRenderer
@@ -40,7 +40,7 @@ class ReviewTrainingGuide(TrainingGuide):
   def hide_event(self):
     super().hide_event()
     device.set_override_interactive_timeout(None)
-    ui_state.params.put_bool("IsDriverViewEnabled", False)
+    live_params(ui_state.params).put_bool("IsDriverViewEnabled", False)
 
 
 class MiciFccModal(NavRawScrollPanel):
@@ -110,15 +110,19 @@ class PairBigButton(BigButton):
   def _update_state(self):
     super()._update_state()
 
-    self._show_commacare = (ui_state.prime_state.is_paired() and ui_state.prime_state.is_prime()
-                            and ui_state.prime_state.has_commacare())
-    if ui_state.prime_state.is_paired():
-      self.set_icon(self._provider_icons.get(ui_state.prime_state.get_pairing_provider(), self._comma_icon))
+    prime_state = ui_state.prime_state
+    if isinstance(prime_state, ProjectionPrimeState):
+      self._show_commacare = False
+      return
+    self._show_commacare = (prime_state.is_paired() and prime_state.is_prime()
+                            and prime_state.has_commacare())
+    if prime_state.is_paired():
+      self.set_icon(self._provider_icons.get(prime_state.get_pairing_provider(), self._comma_icon))
       self.set_text("paired")
-      if ui_state.prime_state.is_prime():
-        self.set_value("prime" if ui_state.prime_state.is_full_prime() else "prime lite")
+      if prime_state.is_prime():
+        self.set_value("prime" if prime_state.is_full_prime() else "prime lite")
       else:
-        self.set_value("claim prime trial" if ui_state.prime_state.can_claim_prime_trial() else "upgrade to prime")
+        self.set_value("claim prime trial" if prime_state.can_claim_prime_trial() else "upgrade to prime")
     else:
       self.set_icon(self._comma_icon)
       self.set_text("pair to connect")
@@ -154,10 +158,10 @@ class DeviceLayoutMici(NavScroller):
     self._pending_pairing_grow_animation = False
 
     def power_off_callback():
-      ui_state.params.put_bool("DoShutdown", True, block=True)
+      live_params(ui_state.params).put_bool("DoShutdown", True, block=True)
 
     def reboot_callback():
-      ui_state.params.put_bool("DoReboot", True, block=True)
+      live_params(ui_state.params).put_bool("DoReboot", True, block=True)
 
     reset_calibration_btn = EngagedConfirmationButton("reset calibration", "reset", gui_app.texture("icons_mici/settings/device/lkas.png", 122, 64),
                                                       self._reset_calibration,
@@ -188,7 +192,8 @@ class DeviceLayoutMici(NavScroller):
     reset_dm_btn.set_enabled(self._can_reset_driver_monitoring)
 
     review_training_guide_btn = BigButton("review\ntraining guide", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
-    review_training_guide_btn.set_click_callback(lambda: gui_app.push_widget(ReviewTrainingGuide(completed_callback=lambda: gui_app.pop_widgets_to(self))))
+    review_training_guide_btn.set_click_callback(lambda: gui_app.push_widget(
+      ReviewTrainingGuide(completed_callback=lambda: gui_app.pop_widgets_to(self, self._update_toggles))))
     review_training_guide_btn.set_enabled(lambda: ui_state.is_offroad())
 
     terms_btn = BigButton("terms &\nconditions", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
@@ -217,8 +222,8 @@ class DeviceLayoutMici(NavScroller):
   def _reset_driver_monitoring(self) -> None:
     if not self._can_reset_driver_monitoring():
       return
-    ui_state.params.remove("IsRhdDetected")
-    ui_state.params.put_bool("OnroadCycleRequested", True, block=True)
+    live_params(ui_state.params).remove("IsRhdDetected")
+    live_params(ui_state.params).put_bool("OnroadCycleRequested", True, block=True)
 
   def _update_state(self):
     super()._update_state()

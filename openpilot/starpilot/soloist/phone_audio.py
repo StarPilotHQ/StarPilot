@@ -69,6 +69,8 @@ class PhoneInput:
 
   def _call(self, *args, **kwargs):
     try:
+      if self.client is None:
+        raise RuntimeError("Bluetooth service unavailable")
       return self.client._call(*args, **kwargs)
     except Exception as error:
       raise RuntimeError(str(error)) from error
@@ -219,8 +221,11 @@ def relay(address: str, server: str, config: Path):
                            '-r', '48000', '-c', '2', '--buffer-time=200000', '--period-time=20000'],
                           env={**os.environ, 'ALSA_CONFIG_PATH': str(config)}, stdout=subprocess.PIPE) as capture:
       try:
+        source = capture.stdout
+        if source is None:
+          raise RuntimeError("Phone audio pipe unavailable")
         mute_until = 0.0
-        while data := capture.stdout.read(3840):
+        while data := source.read(3840):
           now = time.monotonic()
           if len(data) % 4:
             raise RuntimeError('Incomplete phone audio frame')

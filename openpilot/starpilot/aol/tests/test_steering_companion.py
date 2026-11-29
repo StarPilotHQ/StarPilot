@@ -1,5 +1,4 @@
 import time
-import unittest
 from unittest import mock
 
 from openpilot.cereal import log, messaging
@@ -12,8 +11,7 @@ from openpilot.starpilot.car.gm.steering_companion import MAX_COMPANIONS, MAX_DR
 from opendbc.car.structs import car
 
 
-class SteeringCompanionContractTests(unittest.TestCase):
-  _authority_callers = runtime_fixture.IpcAxisContractTests._authority_callers
+class SteeringCompanionContractTests(runtime_fixture.availability_fixture.IoniqAuthorityFixture):
 
   def test_card_socket_first_seen_companion_overrun_reaches_controls(self):
     from openpilot.selfdrive.car.card import Car
@@ -68,6 +66,7 @@ class SteeringCompanionContractTests(unittest.TestCase):
                                     pm=pm, consumer_clock=consumer_clock):
             publish(source_ns, fault=case == 'old_fault', enabled=case != 'missing_exact')
             first_seen = real_recv(sock)
+            assert first_seen is not None
             self.assertEqual(first_seen.logMonoTime, source_ns)
             publish(now_ns + 1 if case == 'future_latest' else later_ns, fault=case in ('new_fault', 'sm_fault_before_raw'),
                     valid=case != 'invalid_latest')
@@ -81,7 +80,7 @@ class SteeringCompanionContractTests(unittest.TestCase):
 
           def update_latest(_timeout, *, latest_sock=latest_sock, source_ns=source_ns, sd=sd, now_ns=now_ns):
             latest = real_recv(latest_sock)
-            self.assertIsNotNone(latest)
+            assert latest is not None
             self.assertGreater(latest.logMonoTime, source_ns)
             sd.sm.update_msgs(now_ns / 1e9, [latest])
 

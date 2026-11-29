@@ -23513,3 +23513,5 @@ msgstr "조향 및 버튼"
 msgid "Storage & Account"
 msgstr "저장 공간 및 계정"
 
+msgid "End to End"
+msgstr "엔드투엔드"

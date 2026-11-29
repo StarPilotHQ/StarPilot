@@ -5,6 +5,7 @@
 openpilot/selfdrive/modeld/models/big_*_tinygrad.pkl -text
 *.svg -text
 *.png -text
+openpilot/selfdrive/assets/emoji.npz -text
 *.gif -text
 *.ttf -text
 *.otf -text

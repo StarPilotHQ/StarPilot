@@ -13,6 +13,7 @@ from opendbc.car import Bus, structs
 from opendbc.car.gm.tests.test_volt_sdgm_control import sdgm_params
 from opendbc.car.gm.values import DBC
 from opendbc.safety.tests.libsafety import libsafety_py as native
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.starpilot.aol.intent import read_settings
@@ -323,7 +324,7 @@ def exercise_sdgm(c9, alpha, condition="healthy"):
           sd.CS_prev = sd.CS_prev.as_builder()
           sd.CS_prev.cruiseState.enabled = True
         if condition in ("future_current", "old_current"):
-          source = decision_ns + 1 if condition == "future_current" else old_axis.sourceCarStateMonoTime
+          source = decision_ns + 1 if condition == "future_current" else require_value(old_axis).sourceCarStateMonoTime
           state = captured["carState"]
           assert state is not None
           state.logMonoTime = source
@@ -357,6 +358,7 @@ def exercise_sdgm(c9, alpha, condition="healthy"):
         authority_message=captured.get("starpilotCarState"),
       )
       if negative:
+        assert old_axis is not None
         assert old_axis.validUntilMonoTime < decision_ns
         assert not axis.lateralActive and not cc.latActive, (condition, axis.to_dict(), sd.events.names)
         assert not axis.longitudinalActive and not cc.longActive
@@ -365,9 +367,12 @@ def exercise_sdgm(c9, alpha, condition="healthy"):
         old_axis = axis
       receive_card(decision_ns, control=False)
       if tick == 390:
+        assert old_axis is not None
         assert old_axis.validUntilMonoTime < decision_ns
+        assert old_axis is not None
         old_deadline = old_axis.validUntilMonoTime
         receive_card(decision_ns)
+        assert old_axis is not None
         assert old_axis.validUntilMonoTime == old_deadline
         assert axis.validUntilMonoTime == decision_ns + 30_000_000
       assert not cc.enabled and not cc.longActive and not safety.get_controls_allowed()

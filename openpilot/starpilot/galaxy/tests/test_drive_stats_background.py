@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from unittest import TestCase
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.galaxy.drive_stats import DriveStatsOwner
 
 
@@ -71,7 +72,7 @@ class BackgroundHistoryTest(TestCase):
         allowed.set()
         self.assertTrue(complete.wait(2), 'offroad must resume without requests')
         deadline = time.monotonic() + 2
-        while owner._worker.is_alive() and time.monotonic() < deadline:
+        while require_value(owner._worker).is_alive() and time.monotonic() < deadline:
           time.sleep(0.01)
         self.assertEqual(owner.snapshot()['totals']['drives'], 1)
       finally:
@@ -82,10 +83,13 @@ class BackgroundHistoryTest(TestCase):
         deadline = time.monotonic() + 2
         while restored._worker is None and time.monotonic() < deadline:
           time.sleep(0.01)
+        assert restored._worker is not None
         restored._worker.join(2)
         self.assertEqual(calls, ['example', 'example'])
         self.assertEqual(restored.snapshot()['totals']['drives'], 1)
       finally:
         restored.close()
+      assert owner._scheduler is not None
       self.assertFalse(owner._scheduler.is_alive())
+      assert restored._scheduler is not None
       self.assertFalse(restored._scheduler.is_alive())

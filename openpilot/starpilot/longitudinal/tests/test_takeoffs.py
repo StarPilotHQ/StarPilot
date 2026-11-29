@@ -153,6 +153,7 @@ def test_galaxy_single_toggle_roundtrip_global_and_both_runtime_readers(tmp_path
   assert gateway.confirm(intent['intent'], 'session', b'generation')
   assert params.get_bool('FasterLeadTakeoff')
   inputs = LongitudinalInputs(cp, params, lambda: None)
+  assert inputs.takeoff_preferences is not None
   assert inputs.takeoff_preferences.sample(1_000_000_000)
   from openpilot.starpilot.longitudinal.lead_takeoff_preferences import TakeoffPreferences
   assert TakeoffPreferences(params).sample(1_000_000_000)

@@ -174,6 +174,7 @@ def extract_identity(path: Path, *, root_sha256: str = GOOGLE_ROOT_SHA256, now: 
   """Return ({file name: PEM bytes}, metadata) for the identity in an Android Auto APK/XAPK/APKM."""
   from cryptography import x509
   from cryptography.hazmat.primitives import padding, serialization
+  from cryptography.hazmat.primitives.asymmetric import dh, dsa, ec, rsa
   from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
   progress("reading")
@@ -208,7 +209,11 @@ def extract_identity(path: Path, *, root_sha256: str = GOOGLE_ROOT_SHA256, now: 
   progress("decrypting")
   for leaf_pem in leaves:
     leaf = certs[leaf_pem]
-    wanted = leaf.public_key().public_numbers()
+    public_types = (rsa.RSAPublicKey, dsa.DSAPublicKey, ec.EllipticCurvePublicKey, dh.DHPublicKey)
+    leaf_key = leaf.public_key()
+    if not isinstance(leaf_key, public_types):
+      continue
+    wanted = leaf_key.public_numbers()
     for mask in masks:
       material = derive_aes_material(leaf_pem, root_pem, mask)
       for blob in blobs:
@@ -219,7 +224,8 @@ def extract_identity(path: Path, *, root_sha256: str = GOOGLE_ROOT_SHA256, now: 
           key = serialization.load_pem_private_key(plain, password=None)
         except Exception:
           continue
-        if key.public_key().public_numbers() != wanted:
+        public = key.public_key()
+        if not isinstance(public, public_types) or public.public_numbers() != wanted:
           continue
         progress("verifying")
         now = now or datetime.now(UTC)

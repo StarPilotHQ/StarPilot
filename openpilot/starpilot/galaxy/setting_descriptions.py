@@ -9,6 +9,7 @@ from openpilot.starpilot.ui.feature_settings_state import SLC_OFFSET_KEYS
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, DESCRIPTION as HOLD_DESCRIPTION
 
 DESCRIPTIONS = {
+  'VolkswagenMuteClusterTakeover': 'Hides StarPilot’s takeover message and chime in the instrument cluster. StarPilot’s device alerts stay active.',
   HOLD_KEY: HOLD_DESCRIPTION,
   'GreenLightAlert': 'Chimes once when the model’s traffic-light stop prediction clears while you remain stopped.',
   'LeadDepartingAlert': 'Chimes once when the tracked vehicle ahead starts moving while you remain stopped.',
@@ -73,7 +74,11 @@ DESCRIPTIONS = {
   'RedneckCruise': 'Adjusts conventional factory cruise with Resume and Set after the next startup.',
   'LowSpeedCruiseOnSet': ('Uses the vehicle’s minimum engagement speed as the floor when pressing SET with StarPilot cruise. ' +
                          'SET uses your current speed when you are above that floor.'),
-  'ExperimentalSpeedNudge': ('Gently recovers toward set speed when Experimental mode hesitates on a clear road. ' +
+  'StandardPersonalityBoost': 'Scales the Standard End to End acceleration boost. 100% is stock and 0% is off.',
+  'AggressivePersonalityBoost': 'Scales the Aggressive End to End acceleration boost. 100% is stock and 0% is off.',
+  'RelaxedPersonalityBoost': 'Scales clear-road assistance when Speed Nudge in Relaxed is on. 100% is the regular nudge.',
+  'TrafficPersonalityBoost': 'Scales clear-road End to End assistance in Traffic Mode. 200% is the default and 0% is off.',
+  'ExperimentalSpeedNudge': ('Helps End to End return to set speed on clear roads in the Relaxed personality. ' +
                             'Leads, stops, curve limits and driver overrides retain priority.'),
   'FasterLeadTakeoff': ('Improves launches from a stop and responds sooner when a lead starts moving. ' +
                         'Selected acceleration profiles, stop detection and vehicle limits still apply.'),
@@ -83,6 +88,7 @@ DESCRIPTIONS = {
   'profile:global_braking': 'Chooses the braking response used by personalities set to Use global preset.',
   'reset_profiles': 'Restores the default acceleration, braking and following curves and presets.',
   'CurveSpeedController': 'Adjusts cruise speed for curves ahead using available learned cornering preferences.',
+  'GentleCurveSlowdown': 'Gently slows for curves in End to End when Curve Speed Controller has no speed target.',
   'CurveSpeedControllerNoLead': 'Pauses curve-speed adjustments while following a lead vehicle.',
   'ShowCSCStatus': 'Shows when Curve Speed Controller is adjusting speed on the driving screen.',
   'curve_reset': 'Deletes saved cornering learning so Curve Speed Controller can learn your preferences again.',
@@ -181,7 +187,7 @@ DESCRIPTIONS = {
   'sentry:sensitivity': 'Sets how large an acceleration change must be to count as parked motion. Lower values detect smaller changes.',
   'sentry:warning': 'Sets how long detected motion must persist before a warning is recorded.',
   'sentry:reset': 'Turns off parked motion monitoring and restores its sensitivity and warning persistence defaults.',
-  'conditional:mode': 'Chooses Chill, Experimental or automatic switching based on the configured driving conditions.',
+  'conditional:mode': 'Chooses Chill, End to End or automatic switching based on the configured driving conditions.',
   'conditional:reset': 'Restores the default conditional driving-mode settings.',
   'conditional:manual_reset': 'Returns both remembered manual driving-mode choices to Automatic.',
   'FordPrefLateralControl': ('Chooses BluePilot Curvature, BluePilot Angle or StarPilot Controller. Mach-E and classic Explorer' +
@@ -203,6 +209,7 @@ DESCRIPTIONS = {
 
 # These are initialization explanations, not a second defaults table.
 INITIALIZATION = {
+  'VolkswagenMuteClusterTakeover': 'Applies after the next startup.',
   'StarPortAllowHevc': 'Applies from the next StarPort connection.',
   'StarPortKeyframeTest': 'Applies from the next StarPort connection.',
   'StarPortTallHevc': 'Applies from the next StarPort connection.',
@@ -233,17 +240,17 @@ INITIALIZATION = {
 CONDITIONS = {
   'speed_mps': 'Sets the speed threshold for automatic mode switching without a tracked lead vehicle.',
   'speed_with_lead_mps': 'Sets the speed threshold for automatic mode switching while tracking a lead vehicle.',
-  'signal_speed_mps': 'Requests Experimental below this speed while signaling, subject to the configured adjacent-lane check.',
-  'open_road': 'Requests Experimental on an open road without a tracked lead vehicle.',
-  'curves': 'Requests Experimental for curves without a tracked lead vehicle.',
-  'curves_with_lead': 'Requests Experimental for curves while tracking a lead vehicle.',
+  'signal_speed_mps': 'Requests End to End below this speed while signaling, subject to the configured adjacent-lane check.',
+  'open_road': 'Requests End to End on an open road without a tracked lead vehicle.',
+  'curves': 'Requests End to End for curves without a tracked lead vehicle.',
+  'curves_with_lead': 'Requests End to End for curves while tracking a lead vehicle.',
   'lead': 'Uses a tracked lead vehicle as a condition for automatic mode switching.',
-  'slower_lead': 'Requests Experimental when approaching a slower lead vehicle.',
-  'stopped_lead': 'Requests Experimental for a detected stopped lead vehicle.',
-  'stop_lights': 'Requests Experimental for detected traffic lights and stop scenes.',
+  'slower_lead': 'Requests End to End when approaching a slower lead vehicle.',
+  'stopped_lead': 'Requests End to End for a detected stopped lead vehicle.',
+  'stop_lights': 'Requests End to End for detected traffic lights and stop scenes.',
   'model_stop_s': 'Sets how far ahead in time to look for a stop predicted by the driving model.',
   'signal_lane_detection': ('Distinguishes a turn from a lane change using the space beside the car. A signal ' +
-    'requests Experimental only when no adjacent lane is detected.'),
+    'requests End to End only when no adjacent lane is detected.'),
   'signal_lane_width_m': 'Sets the minimum adjacent width that counts as a lane when distinguishing a turn from a lane change.',
   'set_speed_margin_mps': 'Sets the margin below cruise speed required before Conditional Chill selects Chill.',
   'launch_assist': 'Temporarily selects Chill when a tracked lead moves away from a stop and the launch conditions are met.',
@@ -382,11 +389,11 @@ def purpose(row):
   if key.startswith('conditional:'):
     section, field = key.split(':')[1:]
     if field in ('speed_mps', 'speed_with_lead_mps'):
-      direction, mode = ('below', 'Experimental') if section == 'cem' else ('at or above', 'Chill')
+      direction, mode = ('below', 'End to End') if section == 'cem' else ('at or above', 'Chill')
       lead = 'while following a lead' if field == 'speed_with_lead_mps' else 'without a tracked lead'
       return f'Requests {mode} {direction} this speed {lead}, when the remaining driving conditions qualify.'
     if field == 'lead':
-      return ('Requests Experimental when a qualified slower lead is detected.' if section == 'cem' else
+      return ('Requests End to End when a qualified slower lead is detected.' if section == 'cem' else
               'Allows Chill while following a qualified stable lead above the lead-speed threshold.')
     return CONDITIONS.get(key.rsplit(':', 1)[-1])
   if key.startswith('profile:'):

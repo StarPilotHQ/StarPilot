@@ -192,9 +192,13 @@ def test_radar_only_reuses_lane_geometry_without_changing_path_filters_or_clip(r
   np.testing.assert_array_equal(renderer._path.projected_points, reference._path.projected_points)
   assert renderer._path.projected_points.shape != old_path.shape
   filter_updates = 2 if renderer_class is ModelRenderer else 0
-  assert renderer._acceleration_x_filter.update.call_count == reference._acceleration_x_filter.update.call_count == filter_updates
-  assert renderer._acceleration_x_filter2.update.call_count == reference._acceleration_x_filter2.update.call_count == filter_updates
-  assert renderer._update_experimental_gradient.call_count == reference._update_experimental_gradient.call_count == 2
+  for name in ("_acceleration_x_filter", "_acceleration_x_filter2"):
+    current, expected = getattr(renderer, name), getattr(reference, name)
+    assert isinstance(current, Mock) and isinstance(expected, Mock)
+    assert current.update.call_count == expected.update.call_count == filter_updates
+  gradient, expected_gradient = renderer._update_experimental_gradient, reference._update_experimental_gradient
+  assert isinstance(gradient, Mock) and isinstance(expected_gradient, Mock)
+  assert gradient.call_count == expected_gradient.call_count == 2
   renderer._car_space_transform[0, 0] += 1
   renderer._update_model(lead, points[:, 0], update_lane_geometry=True)
   batch_calls = renderer._map_lines_to_polygons.call_args_list
@@ -205,6 +209,7 @@ def test_radar_only_reuses_lane_geometry_without_changing_path_filters_or_clip(r
     assert batch_calls[-1].kwargs['invert_last'] is True
     assert batch_calls[-1].kwargs['z_offsets'] == (0, 0, 0, 0, 0, 0, renderer._path_offset_z)
   renderer._map_lines_to_polygons.reset_mock()
+  assert renderer._clip_region is not None
   renderer._clip_region.x += 1
   renderer._update_model(lead, points[:, 0], update_lane_geometry=False)
   batch_calls = renderer._map_lines_to_polygons.call_args_list

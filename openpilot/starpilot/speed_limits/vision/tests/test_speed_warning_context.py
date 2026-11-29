@@ -22,6 +22,7 @@ class TestSpeedWarningContext(unittest.TestCase):
 
   def diamond(self, image, points=None):
     points = points or [[128, 40], [216, 128], [128, 216], [40, 128]]
+    assert cv2 is not None
     cv2.fillConvexPoly(image, np.asarray(points, np.int32), (255, 255, 0))
     return image
 
@@ -34,9 +35,13 @@ class TestSpeedWarningContext(unittest.TestCase):
 
   def test_circle_ellipse_rectangle_and_school_header_fall_back(self):
     circle, ellipse, rectangle, header = [self.image() for _ in range(4)]
+    assert cv2 is not None
     cv2.circle(circle, (128, 128), 85, (255, 255, 0), -1)
+    assert cv2 is not None
     cv2.ellipse(ellipse, (128, 128), (95, 60), 20, 0, 360, (255, 255, 0), -1)
+    assert cv2 is not None
     cv2.rectangle(rectangle, (40, 40), (216, 216), (255, 255, 0), -1)
+    assert cv2 is not None
     cv2.rectangle(header, (70, 30), (180, 65), (255, 255, 0), -1)
     for image in [circle, ellipse, rectangle, header]:
       with self.subTest(kind=id(image)):
@@ -94,10 +99,14 @@ class TestSpeedWarningContext(unittest.TestCase):
   def test_concave_outline_cannot_borrow_its_convex_hull_shape(self):
     contour = np.asarray([[128, 40], [216, 128], [145, 128], [128, 216],
                           [40, 128], [110, 128]], np.int32)[:, None]
+    assert cv2 is not None
     hull = cv2.convexHull(contour)
+    assert cv2 is not None
     quad = cv2.approxPolyDP(hull, .02 * cv2.arcLength(hull, True), True)
     self.assertEqual(len(quad), 4)
+    assert cv2 is not None
     self.assertTrue(cv2.isContourConvex(quad))
+    assert cv2 is not None
     self.assertFalse(cv2.isContourConvex(contour))
     with mock.patch.object(cv2, 'findContours', return_value=([contour], None)):
       self.assertIsNone(speed_face.warning_context_box(self.blob(self.image()), [100, 100, 160, 160]))

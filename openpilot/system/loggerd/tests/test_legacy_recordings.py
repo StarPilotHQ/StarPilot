@@ -122,6 +122,7 @@ class TestLegacyRecordings(unittest.TestCase):
       'fcntl.flock(f,fcntl.LOCK_SH); print("ready",flush=True); sys.stdin.read(1); os.close(f)', str(old)],
       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
+      assert child.stdout is not None
       self.assertEqual(child.stdout.readline().strip(), 'ready')
       self.assertEqual(deleter.deleter_step(), (True, None))
       self.assertTrue((old / 'qlog.zst').exists())

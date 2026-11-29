@@ -105,6 +105,8 @@ class DriverMonitorLayer:
     if self.profile == Profile.COMPACT:
       ready = fresh and valid_observation(monitor, driver)
       visible = monitor_visible(self.profile, state, fresh=ready, onroad=onroad, top_icons=top_icons)
+      self.renderer.attention_warning = bool(visible and ready and state.alert.user_prompt and
+                                             state.alert.alert_type.partition('/')[0] in ('driverDistracted2', 'driverDistracted3'))
       self.renderer.set_should_draw(visible)
       is_rhd = monitor.isRHD if ready else getattr(self.renderer, '_is_rhd', False)
       bounds = monitor_bounds(state.customization, self.profile, is_rhd)

@@ -2,7 +2,7 @@
 
 # Supported Cars
 
-A supported vehicle is one that just works when you install a comma device. All supported cars provide a better experience than any stock system. Supported vehicles reference the US market unless otherwise specified.
+See the [full StarPilot vehicle compatibility list](VEHICLE_COMPATIBILITY.md) for Stable and Testing vehicle coverage, steering and speed control, and setup requirements. The table below is the upstream openpilot reference.
 
 # 335 Supported Cars
 

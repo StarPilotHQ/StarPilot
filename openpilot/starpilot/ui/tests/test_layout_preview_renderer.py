@@ -169,20 +169,22 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     self.assertTrue(manual.experimental_enabled)
     self.assertIsNone(manual.visual_preview)
     self.assertIsNone(manual.conditional_effective)
-    for scene, reason in (("cem_stop_light", "STOP LIGHT"), ("cem_lead", "LEAD"), ("cem_curve", "CURVE")):
+    for scene, reason, caption in (("cem_stop_light", "STOP LIGHT", "Stopping"),
+                                   ("cem_lead", "LEAD", "Lead vehicle"), ("cem_curve", "CURVE", "Curve")):
       with self.subTest(scene=scene):
         sample = sample_state(scene, document)
         self.assertTrue(sample.experimental_enabled)
+        assert sample.visual_preview is not None
         self.assertEqual(sample.visual_preview.cem_reason, reason)
         self.assertIsNone(sample.conditional_effective)
+        assert sample.visual_preview is not None
         self.assertTrue(sample.visual_preview.layout_sample)  # Drawn as the car would, without replay labels.
         from openpilot.starpilot.ui.onroad_conditional import status
         # The gauge still reads the real reason, but the mode caption itself is not drawn in the editor.
         observed = status(sample)
         assert observed is not None
         family, detail, _ = observed
-        self.assertEqual(family, "CEM")
-        self.assertFalse(detail.startswith("PREVIEW"))
+        self.assertEqual((family, detail), ("E2E", caption))
     self.assertEqual(sample_state("cem_lead", document).speed_mps, 0.0)
     with self.assertRaises(ValueError):
       sample_state("live", document)
@@ -254,11 +256,17 @@ class LayoutPreviewRendererTests(unittest.TestCase):
                      torque_bar=NS(_torque_filter=NS(x=0.0), _alpha_filter=NS(x=0.0))), create=True))
     braking = sample_state("braking", default_document())
     canvas._settle(braking)
+    assert canvas.view is not None
     self.assertTrue(canvas.view.compact_hud._was_cruise_active)
+    assert canvas.view is not None
     self.assertEqual(canvas.view.compact_hud._set_speed_alpha.x, 1.0)
+    assert canvas.view is not None
     self.assertGreater(canvas.view.compact_hud._wheel_alpha.x, 200)
+    assert canvas.view is not None
     self.assertEqual(canvas.view.compact_hud._wheel_y.x, 0.0)
+    assert canvas.view is not None
     self.assertEqual(canvas.view.torque_bar._torque_filter.x, braking.torque_utilization)
+    assert canvas.view is not None
     self.assertEqual(canvas.view.torque_bar._alpha_filter.x, 1.0)
 
   def test_preview_uses_runtime_monitor_occlusion_for_default_and_moved_widgets(self):
@@ -286,6 +294,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
       matrix.reset_mock()
       canvas.monitor.renderer._render.reset_mock()
       state.customization["layouts"]["compact"]["driver_monitor"].update(x=16, y=10)
+      assert canvas.view is not None
       canvas.view.compact_hud._set_speed_alpha.x = 0.0
       canvas._render_driver_monitor(rl.Rectangle(), state)
       canvas.monitor.renderer._render.assert_called_once()

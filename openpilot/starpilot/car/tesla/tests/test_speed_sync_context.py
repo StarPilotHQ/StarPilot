@@ -395,6 +395,7 @@ def test_the_real_controller_scrolls_only_with_cards_admission(tmp_path, model):
     for _ in range(frames):
       now = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
       counter = (counter + 1) % 16
+      assert controller.speed_sync is not None
       controller.speed_sync.observe([(now, [(0x286, di_frame(counter, 50, 0), 0), (0x3C2, NEUTRAL, 1)])])
       if admit:
         publish_context(card, cs.out)

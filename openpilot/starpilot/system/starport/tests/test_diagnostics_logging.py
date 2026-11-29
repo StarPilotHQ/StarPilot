@@ -456,8 +456,10 @@ def test_session_log_full_queue_close_then_reopen_retires_old_writer(tmp_path, m
     log.close()
   finally:
     release.set()
+    assert old_writer is not None
     old_writer.join(timeout=2)
     log.close()
+  assert old_writer is not None
   assert not old_writer.is_alive()
   assert all(handle.closed for handle in handles)
   files = sorted(tmp_path.glob("session-*.jsonl"))

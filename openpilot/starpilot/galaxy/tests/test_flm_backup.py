@@ -257,7 +257,7 @@ class FlmBackupTest(unittest.TestCase):
     cp = self.fixture.context.value.cp
     effect, status = load(cp, self.scope.controller_mode, self.params)
     self.assertEqual(status, 'configured')
-    self.assertIsNotNone(effect)
+    assert effect is not None
     self.assertEqual(dict(effect.profile.values), self.row['values'])
     frame = StageFrame(25., .3, 0., .3, .3, True, False, False)
     effect.begin_frame()
@@ -291,7 +291,9 @@ class FlmBackupTest(unittest.TestCase):
       intent = self.gateway.preview(page['view'], index, 0, *self.identity, value=.5)
       self.assertTrue(self.gateway.confirm(intent['intent'], *self.identity))
     profile = parse_document(Path(self.params.get_param_path(DOCUMENT_KEY)).read_bytes())[str(self.fixture.context.value.cp.carFingerprint)]
+    assert profile.manual_coordinates is not None
     self.assertEqual(dict(profile.manual_coordinates.values)['friction_threshold_mid'], .0036)
+    assert profile.manual_coordinates is not None
     self.assertEqual(dict(profile.manual_coordinates.values)['ff_gain_left'], .005)
     self.assertEqual(decode(self.stored()).get(NAMESPACE, {}), {})
 

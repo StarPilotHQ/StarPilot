@@ -20,7 +20,7 @@ class RawEventFixture:
   envelope = object()
   identity = IDENTITY
   source_epoch = '2' * 64
-  physical_observable = EventCollectionAdapter.physical_observable
+  physical_observable = staticmethod(EventCollectionAdapter.physical_observable)
   cohort = EventCollectionAdapter.cohort
   raw_maneuver_complete = EventCollectionAdapter.raw_maneuver_complete
 

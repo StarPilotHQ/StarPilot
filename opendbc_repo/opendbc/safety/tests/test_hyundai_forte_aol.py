@@ -7,7 +7,7 @@ from opendbc.safety.tests.libsafety import libsafety_py
 from opendbc.safety.tests.test_hyundai import checksum
 
 
-class TestHyundaiForteAol(unittest.TestCase):
+class ForteAolFixture(unittest.TestCase):
   def setUp(self):
     self.safety = libsafety_py.libsafety
     self.packer = CANPackerSafety('hyundai_can_generated')
@@ -48,6 +48,8 @@ class TestHyundaiForteAol(unittest.TestCase):
     self.safety.aol_set_host_request(mask)
     return self.safety.aol_get_permission_mask()
 
+
+class TestHyundaiForteAol(ForteAolFixture):
   def test_main_before_cruise_and_exact_mode_word_experience(self):
     for word, source in ((0x1400, None), (0x1c00, 'BCM_PO_11'), (0x1c00, 'CLU13')):
       self.reset(word)
@@ -132,6 +134,7 @@ class TestHyundaiForteAol(unittest.TestCase):
     self.reset(0x1400)
     for _ in range(3):
       self.feed(main=True, source=None)
+
     def steer(torque, request):
       return self.packer.make_can_msg_safety('LKAS11', 0, {
         'CR_Lkas_StrToqReq': torque, 'CF_Lkas_ActToi': request})

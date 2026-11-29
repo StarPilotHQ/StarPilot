@@ -210,7 +210,8 @@ def session_sdp(events: list[dict]) -> dict:
 def session_setup(events: list[dict]) -> dict:
   """The setup type and profile the owner chose, as recorded when the session started."""
   start = next((event for event in events if event["event"] == "session_start"), {})
-  setup = start.get("setup") if isinstance(start.get("setup"), dict) else {}
+  setup = start.get("setup")
+  setup = setup if isinstance(setup, dict) else {}
   kind = setup.get("type")
   return {key: value for key, value in (
     ("type", kind if kind in SETUP_TYPES else None),
@@ -282,7 +283,8 @@ def session_strategy(events: list[dict], setup: dict) -> dict:
     return {}
   ready = next((event for event in reversed(events) if event["event"] == "video_setup"), {})
   reply = next((event for event in events if event["event"] == "bootstrap_version_reply"), {})
-  mode = ready.get("mode") if isinstance(ready.get("mode"), dict) else {}
+  mode = ready.get("mode")
+  mode = mode if isinstance(mode, dict) else {}
   # Only a wireless bootstrap has a version reply; the modern one is logged, the standard one is its absence.
   style = reply.get("style") or ("standard" if any(event["event"] == "bootstrap_start_response" for event in events) else None)
   strategy = {"profile": setup.get("profile"), "window_offered": ready.get("window"), "window_used": ready.get("used_window"),

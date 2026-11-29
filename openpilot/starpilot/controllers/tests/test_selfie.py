@@ -46,6 +46,7 @@ def test_async_capture_records_real_index_and_galaxy_image(tmp_path):
   assert not owner.submit(lambda: True)
   camera.release.set()
   assert store.done.wait(2)
+  assert owner.worker is not None
   owner.worker.join(2)
   assert not owner.busy
   events = SentryEvents(store).snapshot()['events']
@@ -66,6 +67,7 @@ def test_denied_or_revoked_capture_never_publishes_event(tmp_path):
   assert camera.entered.wait(2)
   allowed[0] = False
   camera.release.set()
+  assert owner.worker is not None
   owner.worker.join(2)
   assert not owner.busy
   assert SentryEvents(store).snapshot()['events'] == []
@@ -121,6 +123,7 @@ def test_no_fresh_camera_frame_releases_worker_without_record(tmp_path):
   store = EventStore(tmp_path / 'events')
   owner = SelfieCapture(camera=MissingCamera(), store=store)
   assert owner.submit(lambda: True)
+  assert owner.worker is not None
   owner.worker.join(2)
   assert not owner.busy and owner.last_result is None
   assert SentryEvents(store).snapshot()['events'] == []

@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import warnings
 
 import pytest
-from capnp import KjException
+from capnp.lib.capnp import KjException
 
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.car_helpers import interfaces

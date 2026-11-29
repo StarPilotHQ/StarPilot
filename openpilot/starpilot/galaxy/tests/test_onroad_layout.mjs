@@ -627,7 +627,7 @@ assert.doesNotMatch(OnroadLayoutPage.template, /data-preview-source="cem-hint"/)
 assert.match(OnroadLayoutPage.template, /state\.profile !== 'compact'" class="gx-layout__stage-chip" aria-hidden="true"><i class="bi bi-grid-3x3-gap"><\/i>Tap areas/)
 assert.match(OnroadLayoutPage.template, /state\.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below"/)
 // One scene dropdown, grouped, with every scene exactly once.
-assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Editing", "Driving", "Conditional experimental", "Speed limit"])
+assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Editing", "Driving", "Automatic End to End", "Speed limit"])
 assert.deepEqual(vm.sceneGroups.flatMap(group => group.scenes.map(scene => scene.id)).sort(), vm.scenes.map(scene => scene.id).sort())
 // Compact exposes its pedal and display-only states just like the large screen.
 vm.state.scene = "slc_display"
@@ -1408,7 +1408,7 @@ for (const invalidOffset of [true, null, "1", NaN, Infinity, -5.1, 5.1]) {
   const document = { ...speedAdjustment.document, speedDisplayOffset: invalidOffset }
   assert.equal(validDocument(document, speedAdjustment.metadata), false)
 }
-assert.ok(SETTINGS_SECTIONS.find(section => section.id === "developer").pages.includes("developer"))
+assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.includes("developer"))
 
 
 // C4 has one locked camera widget covering the road panel.

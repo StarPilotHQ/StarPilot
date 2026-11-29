@@ -290,7 +290,7 @@ assert 'opendbc.car.car_helpers' not in sys.modules
         process = PythonProcess('steerlearnerd', 'openpilot.starpilot.flm.offroad_daemon', lambda *args: True, restart_on_exit=True)
         process.start()
         child = process.proc
-        self.assertIsNotNone(child)
+        assert child is not None
         assert child is not None
         pid = child.pid
         try:
@@ -308,6 +308,7 @@ assert 'opendbc.car.car_helpers' not in sys.modules
             self.fail('Manager-launched driving image did not become ready')
           self.assertTrue(process.recover())
           self.assertIs(process.proc, child)
+          assert process.proc is not None
           self.assertEqual(process.proc.pid, pid)
           self.assertIsNone(child.exitcode)
           self.assertEqual(params.get(KEY), b'declared-preserved-manager-store')
@@ -356,6 +357,7 @@ with patch.object(daemon.messaging,'SubMaster',return_value=sm), patch.object(da
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
           if child.poll() is not None:
+            assert child.stderr is not None
             self.fail('Lifecycle child exited early: ' + child.stderr.read()[-2000:])
           try:
             state = json.loads(report.read_text())

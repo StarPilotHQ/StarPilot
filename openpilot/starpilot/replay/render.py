@@ -191,9 +191,13 @@ class Engine:
     self.reader.start()
 
   def _read(self):
+    stdout = self.process.stdout
+    if stdout is None:
+      self.error = "Replay status pipe unavailable"
+      return
     try:
       while not self.closed.is_set():
-        line = self.process.stdout.readline(MAX_WORKER_STATUS + 1)
+        line = stdout.readline(MAX_WORKER_STATUS + 1)
         if not line:
           break
         if len(line) > MAX_WORKER_STATUS or not line.endswith('\n'):
@@ -228,8 +232,11 @@ class Engine:
       return True
 
   def _write(self, value):
-    self.process.stdin.write(json.dumps(value, allow_nan=False, separators=(',', ':')) + '\n')
-    self.process.stdin.flush()
+    stdin = self.process.stdin
+    if stdin is None:
+      raise RuntimeError('Replay command pipe unavailable')
+    stdin.write(json.dumps(value, allow_nan=False, separators=(',', ':')) + '\n')
+    stdin.flush()
 
   def resume(self, epoch):
     with self.write_lock:
@@ -245,7 +252,8 @@ class Engine:
     self.closed.set()
     if self.process.poll() is None:
       try:
-        self.process.stdin.close()
+        if self.process.stdin is not None:
+          self.process.stdin.close()
         self.process.wait(timeout=2)
       except (OSError, subprocess.TimeoutExpired):
         self.process.terminate()
@@ -254,7 +262,8 @@ class Engine:
         except subprocess.TimeoutExpired:
           self.process.kill()
           self.process.wait(timeout=2)
-    self.process.stdout.close()
+    if self.process.stdout is not None:
+      self.process.stdout.close()
 
 
 # A hidden model/path must retain its update until a later draw reads it.
@@ -353,8 +362,10 @@ class Compositor:
     self.monitor = DriverMonitorLayer(self.profile)
     self.view.driver_monitor_layer = self._monitor_layer
     if self.profile == 'compact':
-      self.view.stock_confidence_layer = lambda rect, state: self.camera.render_stock_confidence_layer(rect, lateral_active=state.lateral_active)
-      self.view.stock_confidence_reset = self.camera.reset_stock_confidence_layer
+      confidence_layer = getattr(self.camera, 'render_stock_confidence_layer', None)
+      if confidence_layer is not None:
+        self.view.stock_confidence_layer = lambda rect, state: confidence_layer(rect, lateral_active=state.lateral_active)
+        self.view.stock_confidence_reset = getattr(self.camera, 'reset_stock_confidence_layer', None)
       self.view.extra_overlays = lambda rect, state: self.camera.render_model_source_layer(rect, show_long_indicator=None)
 
   def _camera_layer(self, rect, state):
@@ -550,6 +561,8 @@ class Compositor:
     if self._draw_rejection(epoch) is not None:
       return False
     sample = self.ui.replay_sample
+    if sample is None or sample.now_ns is None:
+      return False
     key = epoch, sample.now_ns
     from openpilot.starpilot.system.starport import gpu_nv12
     from openpilot.starpilot.ui.shell import ShellMode
@@ -591,9 +604,10 @@ class Compositor:
       return
     try:
       pixels = self.readback.finish()
-      sample = self.ui.replay_clock.sample()
+      replay_clock = self.ui.replay_clock
+      sample = replay_clock.sample() if replay_clock is not None else None
       meta = self.meta
-      yield (pixels, meta) if meta is not None and sample.valid and sample.epoch == meta[0] else None
+      yield (pixels, meta) if meta is not None and sample is not None and sample.valid and sample.epoch == meta[0] else None
     finally:
       self.readback.release()
 
@@ -711,11 +725,11 @@ def run(session_dir: Path, route_id: str, data_dir: Path, target: str, profile: 
             if publisher is not None:
               publisher.publish(pixels, epoch=epoch, position=position, captured_ns=captured_ns)
             elif export_budget:
-              if exporter is not None:
+              if exporter is not None and encoder is not None:
                 packet, keyframe = encoder.encode_nv12(pixels, keyframe=not exporter.seen or epoch != published_epoch or exporter.frames % 10 == 0)
                 exporter.frame(packet, position=position, keyframe=keyframe)
                 published_epoch, published_at = epoch, captured_ns / 1e9
-            else:
+            elif media is not None and encoder is not None:
               new_epoch = epoch != media.epoch
               pts_us, keyframe = timeline.next(epoch, captured_ns)
               packet, actual_keyframe = encoder.encode_nv12(pixels, keyframe=keyframe)
@@ -736,6 +750,8 @@ def run(session_dir: Path, route_id: str, data_dir: Path, target: str, profile: 
         pending_frame = None
         timeline.flush()
       for frame, duration in ready_frames:
+        if mux is None or media is None:
+          raise RuntimeError("Replay media output unavailable")
         packet, keyframe, epoch, position, captured_ns, pts_us = frame
         fragment = mux.frame(packet, pts_us=pts_us, duration_us=duration, keyframe=keyframe)
         media.publish(fragment, position=position, keyframe=keyframe)

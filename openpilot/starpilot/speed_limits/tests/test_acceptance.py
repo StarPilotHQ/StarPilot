@@ -55,7 +55,7 @@ class TestAcceptance(unittest.TestCase):
         self.assertIsNone(inactive.history_write)
         self.assertIsNone(inactive.control_target_mps)
         engaged = step(inactive.state, valid(candidate), ACTIVE, Policy(), now_ns=20 * NS)
-        self.assertIsNotNone(engaged.state.pending)
+        assert engaged.state.pending is not None
         self.assertEqual(engaged.state.pending.active_elapsed_ns, 0)
 
   def test_disengagement_cancels_confirmation_without_declining_or_consuming_an_old_action(self):
@@ -65,13 +65,15 @@ class TestAcceptance(unittest.TestCase):
     self.assertIsNone(inactive.state.pending)
     self.assertFalse(inactive.state.timer_running)
     self.assertFalse(inactive.state.rejected)
+    assert inactive.action_receipt is not None
     self.assertFalse(inactive.action_receipt.consumed)
     self.assertEqual(inactive.state.accepted, pending.state.accepted)
     resumed = step(inactive.state, valid(LOW), ACTIVE, Policy(), now_ns=20 * NS,
                    action=replace(action, sequence_id=2))
-    self.assertIsNotNone(resumed.state.pending)
+    assert resumed.state.pending is not None
     self.assertNotEqual(resumed.state.pending.decision_id, pending.state.pending.decision_id)
     self.assertEqual(resumed.state.pending.active_elapsed_ns, 0)
+    assert resumed.action_receipt is not None
     self.assertFalse(resumed.action_receipt.consumed)
     self.assertEqual(resumed.state.accepted, pending.state.accepted)
 
@@ -79,6 +81,7 @@ class TestAcceptance(unittest.TestCase):
     pending = self.pending()
     overriding = replace(ACTIVE, longitudinal_active=False, accelerator_override=True)
     held = step(pending.state, valid(LOW), overriding, Policy(), now_ns=NS)
+    assert held.state.pending is not None
     self.assertEqual(held.state.pending.decision_id, pending.state.pending.decision_id)
     accepted = self.act(held.state, ActionKind.ACCEPT, authority=overriding, now_ns=2 * NS)
     self.assertTrue(accepted.action_receipt.consumed)
@@ -104,16 +107,16 @@ class TestAcceptance(unittest.TestCase):
   def pending(self, candidate=LOW, authority=ACTIVE, policy=DEFAULT_POLICY, state=None, now_ns=0):
     decision = step(saved() if state is None else state, valid(candidate), authority, policy, now_ns=now_ns)
     self.assertEqual(decision.errors, ())
-    self.assertIsNotNone(decision.state.pending)
+    assert decision.state.pending is not None
     return decision
 
   def act(self, state, kind, *, now_ns=NS, sequence=0, authority=ACTIVE, policy=DEFAULT_POLICY):
-    self.assertIsNotNone(state.pending)
+    assert state.pending is not None
     action = DriverAction(state.session_id, sequence, state.pending.decision_id, kind)
     return step(state, state.observation, authority, policy, now_ns=now_ns, action=action)
 
   def adopt_request(self, state, sequence=0):
-    self.assertIsNotNone(state.presentation)
+    assert state.presentation is not None
     return AdoptRequest(state.session_id, sequence, state.presentation.presentation_id, state.presentation.candidate)
 
   def test_reject_then_source_loss_never_activates_rejected_limit(self):
@@ -142,6 +145,7 @@ class TestAcceptance(unittest.TestCase):
         prior = saved(replace(HIGH, source=source))
         policy = Policy()
         result = step(prior, Observation(kind), ACTIVE, policy, now_ns=300 * NS)
+        assert prior.accepted is not None
         self.assertEqual(result.control_target_mps, prior.accepted.candidate.speed_mps)
         self.assertEqual(result.state.accepted, prior.accepted)
         self.assertEqual(result.state.observation.kind, kind)
@@ -161,7 +165,7 @@ class TestAcceptance(unittest.TestCase):
     next_sign = replace(LOW, source='vision')
     pending = step(lost.state, valid(next_sign), ACTIVE, policy, now_ns=2 * NS)
     self.assertEqual(pending.control_target_mps, first.speed_mps)
-    self.assertIsNotNone(pending.state.pending)
+    assert pending.state.pending is not None
     recovered = step(pending.state, valid(first), ACTIVE, policy, now_ns=3 * NS)
     self.assertIsNone(recovered.state.pending)
     self.assertFalse(step(recovered.state, valid(first), ACTIVE, policy, now_ns=4 * NS).errors)
@@ -171,6 +175,7 @@ class TestAcceptance(unittest.TestCase):
       target = next_sign.speed_mps if kind is ActionKind.ACCEPT else first.speed_mps
       gap = step(acted.state, Observation(ObservationKind.UNKNOWN), ACTIVE, policy, now_ns=300 * NS)
       self.assertEqual(gap.control_target_mps, target)
+      assert gap.state.accepted is not None
       self.assertEqual(gap.state.accepted.candidate.speed_mps, target)
     timeout = step(pending.state, valid(next_sign), ACTIVE, policy, now_ns=33 * NS)
     self.assertEqual(timeout.basis, 'timeout_reject')
@@ -182,6 +187,7 @@ class TestAcceptance(unittest.TestCase):
         before = self.pending()
         missing = step(before.state, Observation(kind), ACTIVE, Policy(), now_ns=NS)
         after = self.pending(state=missing.state, now_ns=2 * NS)
+        assert missing.state.pending is not None
         self.assertEqual(missing.state.pending.decision_id, before.state.pending.decision_id)
         self.assertEqual(missing.state.presentation, before.state.presentation)
         self.assertEqual(missing.control_target_mps, HIGH.speed_mps)
@@ -189,8 +195,10 @@ class TestAcceptance(unittest.TestCase):
         self.assertEqual(after.state.pending.active_elapsed_ns, 2 * NS)
         late = DriverAction("drive", 1, before.state.pending.decision_id, ActionKind.ACCEPT)
         result = step(missing.state, valid(LOW), ACTIVE, Policy(), now_ns=3 * NS, action=late)
+        assert result.action_receipt is not None
         self.assertTrue(result.action_receipt.consumed)
         self.assertEqual(result.action_receipt.status, "accept")
+        assert result.state.accepted is not None
         self.assertEqual(result.state.accepted.candidate, LOW)
         expired = step(after.state, Observation(kind), ACTIVE, Policy(), now_ns=CONFIRMATION_NS)
         self.assertEqual(expired.basis, 'timeout_reject')
@@ -207,7 +215,9 @@ class TestAcceptance(unittest.TestCase):
         result = step(before.state, ABSENT, ACTIVE, Policy(), now_ns=NS, action=action)
         expected = LOW if kind is ActionKind.ACCEPT else HIGH
         self.assertEqual(result.control_target_mps, expected.speed_mps)
+        assert result.state.accepted is not None
         self.assertEqual(result.state.accepted.candidate, expected)
+        assert result.action_receipt is not None
         self.assertTrue(result.action_receipt.consumed)
         self.assertIsNone(result.state.pending)
         self.assertIsNone(result.state.presentation)
@@ -224,6 +234,7 @@ class TestAcceptance(unittest.TestCase):
         before = self.pending()
         action = DriverAction('drive', 1, before.state.pending.decision_id, kind)
         result = step(before.state, ABSENT, ACTIVE, Policy(), now_ns=CONFIRMATION_NS + int(late), action=action)
+        assert result.action_receipt is not None
         self.assertEqual(result.action_receipt.consumed, not late)
         self.assertEqual(result.basis, 'timeout_reject' if late else f'driver_{kind.value}')
         self.assertEqual(result.control_target_mps, LOW.speed_mps if kind is ActionKind.ACCEPT and not late else HIGH.speed_mps)
@@ -250,6 +261,7 @@ class TestAcceptance(unittest.TestCase):
           if result.history_write is not None:
             writes.append(result.history_write)
           if not available:
+            assert result.state.accepted is not None
             self.assertEqual(result.control_target_mps, result.state.accepted.candidate.speed_mps)
         self.assertEqual(len(set(ids)), 1 if manual else 0)
         self.assertEqual(len(writes), 0 if manual else 1)
@@ -270,12 +282,14 @@ class TestAcceptance(unittest.TestCase):
         self.assertEqual(result.history_write is not None, not manual)
         if manual:
           self.assertEqual(result.state.accepted, first.state.accepted)
+          assert result.state.pending is not None
           self.assertEqual(result.state.pending.active_elapsed_ns, 0)
           expired = step(result.state, valid(reading), ACTIVE, policy, now_ns=NS + CONFIRMATION_NS)
           self.assertEqual(expired.basis, 'timeout_reject')
           self.assertEqual(expired.control_target_mps, mapped.speed_mps)
         else:
           self.assertIsNone(result.state.pending)
+          assert result.state.accepted is not None
           self.assertEqual(result.state.accepted.candidate, reading)
 
   def test_explicit_adoption_of_a_replacement_still_requires_its_current_presentation(self):
@@ -284,15 +298,19 @@ class TestAcceptance(unittest.TestCase):
     automatic = Policy(confirm_lower=False, confirm_higher=False)
     first = step(new_session('drive'), valid(mapped), ACTIVE, automatic, now_ns=0)
     shown = step(first.state, valid(vision), ACTIVE, Policy(), now_ns=NS)
+    assert shown.state.presentation is not None
     request = AdoptRequest('drive', 1, shown.state.presentation.presentation_id, vision)
     for invalid in (replace(request, session_id='foreign'), replace(request, presentation_id=request.presentation_id + 1)):
       held = step(shown.state, valid(vision), ACTIVE, Policy(), now_ns=NS + 1, adopt=invalid)
       self.assertEqual(held.basis, 'pending')
+      assert held.adoption_receipt is not None
       self.assertFalse(held.adoption_receipt.consumed)
       self.assertIsNone(held.history_write)
       self.assertEqual(held.state.accepted, first.state.accepted)
     explicit = step(shown.state, valid(vision), ACTIVE, Policy(), now_ns=NS + 1, adopt=request)
+    assert explicit.adoption_receipt is not None
     self.assertTrue(explicit.adoption_receipt.consumed)
+    assert explicit.state.accepted is not None
     self.assertEqual(explicit.state.accepted.candidate, vision)
 
   def test_same_received_speed_does_not_prompt_again_for_a_new_zone(self):
@@ -320,9 +338,9 @@ class TestAcceptance(unittest.TestCase):
   def test_confirmation_expires_at_thirty_seconds(self):
     pending = self.pending()
     ten_seconds = step(pending.state, valid(LOW), ACTIVE, Policy(), now_ns=10 * NS)
-    self.assertIsNotNone(ten_seconds.state.pending)
+    assert ten_seconds.state.pending is not None
     before = step(ten_seconds.state, valid(LOW), ACTIVE, Policy(), now_ns=30 * NS - 1)
-    self.assertIsNotNone(before.state.pending)
+    assert before.state.pending is not None
     expired = step(before.state, valid(LOW), ACTIVE, Policy(), now_ns=30 * NS)
     self.assertEqual(expired.basis, "timeout_reject")
     self.assertEqual(expired.state.rejected, LOW)
@@ -342,6 +360,7 @@ class TestAcceptance(unittest.TestCase):
     self.assertEqual(resumed.state.pending.active_elapsed_ns, 0)
     expired = step(resumed.state, valid(LOW), ACTIVE, Policy(), now_ns=2 * CONFIRMATION_NS + NS)
     self.assertEqual(expired.basis, 'timeout_reject')
+    assert expired.state.accepted is not None
     self.assertEqual(expired.state.accepted.candidate, HIGH)
 
   def test_no_implicit_ttl_or_maximum_active_gap(self):
@@ -365,10 +384,12 @@ class TestAcceptance(unittest.TestCase):
           first = step(prior, valid(candidate), ACTIVE, policy, now_ns=0)
           self.assertEqual(first.state.pending is not None, confirmation)
           if confirmation:
+            assert first.state.pending is not None
             self.assertFalse(first.state.pending.automatic)
             self.assertEqual(first.state.accepted, prior.accepted)
             self.assertIsNone(first.history_write)
           else:
+            assert first.state.accepted is not None
             self.assertEqual(first.state.accepted.candidate, candidate)
             self.assertEqual(first.history_write, first.state.accepted)
             self.assertEqual(first.control_target_mps, candidate.speed_mps)
@@ -384,6 +405,7 @@ class TestAcceptance(unittest.TestCase):
     result = step(saved(), valid(same_speed), ACTIVE, Policy(), now_ns=0)
     self.assertIsNone(result.state.pending)
     self.assertIsNone(result.history_write)
+    assert result.state.accepted is not None
     self.assertEqual(result.state.accepted.candidate, HIGH)
     unchanged = step(result.state, valid(same_speed), ACTIVE, Policy(), now_ns=NS)
     self.assertIsNone(unchanged.history_write)
@@ -392,8 +414,9 @@ class TestAcceptance(unittest.TestCase):
 
   def test_disengaged_automatic_adoption_is_immediate_without_commanding_speed(self):
     ready = step(saved(), valid(LOW), DISENGAGED, Policy(False, False), now_ns=0)
+    assert ready.state.accepted is not None
     self.assertEqual(ready.state.accepted.candidate, LOW)
-    self.assertIsNotNone(ready.history_write)
+    assert ready.history_write is not None
     self.assertIsNone(ready.control_target_mps)
 
   def test_automatic_adoption_still_waits_for_authority_then_adopts_without_delay(self):
@@ -408,6 +431,7 @@ class TestAcceptance(unittest.TestCase):
   def test_zero_active_axes_does_not_imply_fully_disengaged(self):
     result = step(saved(), valid(LOW), PAUSED, Policy(), now_ns=0)
     self.assertIsNone(result.state.pending)
+    assert result.state.accepted is not None
     self.assertEqual(result.state.accepted.candidate, HIGH)
     self.assertIsNone(result.history_write)
     self.assertIsNone(result.control_target_mps)
@@ -473,6 +497,7 @@ class TestAcceptance(unittest.TestCase):
         self.assertIsNone(result.history_write)
         self.assertIsNone(result.control_target_mps)
         self.assertEqual(result.display_candidate, observation.candidate)
+        assert result.action_receipt is not None
         self.assertFalse(result.action_receipt.consumed)
         self.assertEqual(result.state.last_action_sequence, 1)
 
@@ -495,6 +520,7 @@ class TestAcceptance(unittest.TestCase):
     pending = self.pending()
     foreign = DriverAction("other-drive", 10_000, pending.state.pending.decision_id, ActionKind.ACCEPT)
     result = step(pending.state, valid(LOW), ACTIVE, Policy(), now_ns=NS, action=foreign)
+    assert result.action_receipt is not None
     self.assertEqual(result.action_receipt.status, "foreign_session")
     self.assertFalse(result.action_receipt.consumed)
     self.assertEqual(result.state.last_action_sequence, -1)
@@ -505,6 +531,7 @@ class TestAcceptance(unittest.TestCase):
     pending = self.pending()
     unrelated = DriverAction("drive", 3, 987, ActionKind.REJECT)
     result = step(pending.state, valid(LOW), ACTIVE, Policy(), now_ns=NS, action=unrelated)
+    assert result.action_receipt is not None
     self.assertTrue(result.action_receipt.acknowledged)
     self.assertFalse(result.action_receipt.consumed)
     self.assertEqual(result.action_receipt.status, "different_decision")
@@ -514,10 +541,13 @@ class TestAcceptance(unittest.TestCase):
   def test_event_cannot_accept_a_decision_not_previously_presented(self):
     action = DriverAction("drive", 0, 1, ActionKind.ACCEPT)
     result = step(saved(), valid(LOW), ACTIVE, Policy(), now_ns=0, action=action)
+    assert result.state.pending is not None
     self.assertEqual(result.state.pending.decision_id, 1)
+    assert result.action_receipt is not None
     self.assertEqual(result.action_receipt.status, "not_presented")
     self.assertFalse(result.action_receipt.consumed)
     self.assertEqual(result.state.last_action_sequence, 0)
+    assert result.state.accepted is not None
     self.assertEqual(result.state.accepted.candidate, HIGH)
 
   def test_invalid_input_fails_closed_and_valid_action_is_still_seen(self):
@@ -530,6 +560,7 @@ class TestAcceptance(unittest.TestCase):
     self.assertFalse(result.state.timer_running)
     self.assertEqual(result.state.last_timestamp_ns, 10 * NS)
     self.assertIsNone(result.history_write)
+    assert result.action_receipt is not None
     self.assertFalse(result.action_receipt.consumed)
     self.assertEqual(result.action_receipt.status, "invalid_input")
     self.assertEqual(result.state.last_action_sequence, 2)
@@ -545,6 +576,7 @@ class TestAcceptance(unittest.TestCase):
         self.assertIsNone(result.control_target_mps)
     pending = self.pending(now_ns=NS)
     same = step(pending.state, valid(LOW), ACTIVE, Policy(), now_ns=NS)
+    assert same.state.pending is not None
     self.assertEqual(same.state.pending.active_elapsed_ns, 0)
 
   def test_candidate_requires_finite_positive_speed_and_explicit_bounded_identity(self):
@@ -602,6 +634,7 @@ class TestAcceptance(unittest.TestCase):
     self.assertIsNone(result.control_target_mps)
     self.assertIsNone(result.history_write)
     self.assertIs(result.state, state)
+    assert result.state.accepted is not None
     self.assertEqual(result.state.accepted.candidate, HIGH)
 
   def test_returning_to_the_previous_limit_clears_the_obsolete_choice(self):
@@ -612,6 +645,7 @@ class TestAcceptance(unittest.TestCase):
     self.assertFalse(held.errors)
     self.assertEqual(held.basis, 'accepted')
     self.assertIsNone(returned.state.pending)
+    assert held.action_receipt is not None
     self.assertFalse(held.action_receipt.consumed)
     self.assertEqual(held.state.accepted, returned.state.accepted)
     self.assertFalse(held.state.rejected)
@@ -659,6 +693,7 @@ class TestAcceptance(unittest.TestCase):
                                                     LOW.speed_mps)), ACTIVE, Policy(), now_ns=4 * NS)
     self.assertEqual(returned.state.rejected, candidate)
     self.assertEqual(returned.basis, "rejected")
+    assert returned.state.accepted is not None
     self.assertEqual(returned.state.accepted.candidate, HIGH)
     self.assertIsNone(alternate.state.pending)
     self.assertIsNone(returned.state.pending)
@@ -694,9 +729,11 @@ class TestAcceptance(unittest.TestCase):
     request = self.adopt_request(shown.state, sequence=2)
     adopted = step(shown.state, valid(LOW), ACTIVE, Policy(), now_ns=5 * NS, adopt=request)
     self.assertEqual(adopted.basis, "driver_adopt")
+    assert adopted.adoption_receipt is not None
     self.assertTrue(adopted.adoption_receipt.consumed)
     self.assertIsNone(adopted.action_receipt)
     self.assertIsNone(adopted.state.rejected)
+    assert adopted.history_write is not None
     self.assertEqual(adopted.history_write.candidate, LOW)
     self.assertEqual(adopted.control_target_mps, LOW.speed_mps)
     self.assertIsNone(adopted.state.pending)
@@ -709,6 +746,7 @@ class TestAcceptance(unittest.TestCase):
     shown = step(saved(), valid(HIGH), ACTIVE, Policy(), now_ns=0)
     for authority in (ACTIVE, replace(ACTIVE, mode=Mode.COMBINED, lateral_active=True)):
       result = step(shown.state, valid(HIGH), authority, Policy(), now_ns=NS, adopt=self.adopt_request(shown.state))
+      assert result.adoption_receipt is not None
       self.assertTrue(result.adoption_receipt.consumed)
       self.assertIsNone(result.history_write)
       self.assertEqual(result.state.accepted, shown.state.accepted)
@@ -720,6 +758,7 @@ class TestAcceptance(unittest.TestCase):
     shown = step(rejected.state, valid(refreshed), ACTIVE, Policy(), now_ns=2 * NS)
     adopted = step(shown.state, valid(refreshed), ACTIVE, Policy(), now_ns=3 * NS,
                    adopt=self.adopt_request(shown.state, sequence=1))
+    assert adopted.adoption_receipt is not None
     self.assertTrue(adopted.adoption_receipt.consumed)
     self.assertFalse(adopted.state.rejected)
     held = step(adopted.state, valid(refreshed), ACTIVE, Policy(), now_ns=4 * NS)
@@ -730,19 +769,24 @@ class TestAcceptance(unittest.TestCase):
     pending = self.pending()
     result = step(pending.state, valid(LOW), ACTIVE, Policy(), now_ns=CONFIRMATION_NS, adopt=self.adopt_request(pending.state))
     self.assertEqual(result.basis, "driver_adopt")
+    assert result.state.accepted is not None
     self.assertEqual(result.state.accepted.candidate, LOW)
     self.assertIsNone(result.state.rejected)
 
   def test_adopt_requires_prior_presentation_even_when_new_id_is_guessed(self):
     guessed = AdoptRequest("drive", 0, 1, LOW)
     unseen = step(saved(), valid(LOW), ACTIVE, Policy(), now_ns=0, adopt=guessed)
+    assert unseen.state.presentation is not None
     self.assertEqual(unseen.state.presentation.presentation_id, guessed.presentation_id)
+    assert unseen.adoption_receipt is not None
     self.assertFalse(unseen.adoption_receipt.consumed)
     self.assertEqual(unseen.adoption_receipt.status, "different_presentation")
     self.assertIsNone(unseen.history_write)
     replay = step(unseen.state, valid(LOW), ACTIVE, Policy(), now_ns=NS, adopt=guessed)
+    assert replay.adoption_receipt is not None
     self.assertEqual(replay.adoption_receipt.status, "already_seen")
     fresh = step(replay.state, valid(LOW), ACTIVE, Policy(), now_ns=2 * NS, adopt=replace(guessed, sequence_id=1))
+    assert fresh.adoption_receipt is not None
     self.assertTrue(fresh.adoption_receipt.consumed)
 
   def test_adopt_requires_live_evidence_and_an_unchanged_presentation(self):
@@ -751,17 +795,24 @@ class TestAcceptance(unittest.TestCase):
     for observation in (valid(replace(LOW, source="map")), ABSENT, Observation(ObservationKind.UNKNOWN), Observation(ObservationKind.STALE)):
       with self.subTest(observation=observation):
         changed = step(shown.state, observation, ACTIVE, Policy(), now_ns=NS, adopt=request)
+        assert changed.adoption_receipt is not None
         self.assertFalse(changed.adoption_receipt.consumed)
         self.assertIsNone(changed.history_write)
         replayed = step(changed.state, valid(LOW), ACTIVE, Policy(), now_ns=2 * NS, adopt=request)
+        assert replayed.adoption_receipt is not None
         self.assertFalse(replayed.adoption_receipt.consumed)
         returned = step(changed.state, valid(LOW), ACTIVE, Policy(), now_ns=2 * NS, adopt=replace(request, sequence_id=1))
         if observation.kind is ObservationKind.VALID:
+          assert returned.adoption_receipt is not None
           self.assertFalse(returned.adoption_receipt.consumed)
+          assert returned.state.presentation is not None
           self.assertNotEqual(returned.state.presentation.presentation_id, request.presentation_id)
         else:
+          assert returned.adoption_receipt is not None
           self.assertTrue(returned.adoption_receipt.consumed)
+          assert returned.state.accepted is not None
           self.assertEqual(returned.state.accepted.candidate, LOW)
+          assert returned.state.presentation is not None
           self.assertEqual(returned.state.presentation.presentation_id, request.presentation_id)
 
   def test_adopt_exact_candidate_cannot_be_swapped_under_existing_context(self):
@@ -770,6 +821,7 @@ class TestAcceptance(unittest.TestCase):
                   replace(LOW, observation_identity=geographic("other-road"))):
       request = replace(self.adopt_request(shown.state), candidate=other)
       result = step(shown.state, valid(LOW), ACTIVE, Policy(), now_ns=NS, adopt=request)
+      assert result.adoption_receipt is not None
       self.assertFalse(result.adoption_receipt.consumed)
       self.assertEqual(result.adoption_receipt.status, "different_presentation")
 
@@ -783,13 +835,16 @@ class TestAcceptance(unittest.TestCase):
     for authority in contexts:
       with self.subTest(authority=authority):
         result = step(rejected.state, valid(LOW), authority, Policy(), now_ns=2 * NS, adopt=request)
+        assert result.adoption_receipt is not None
         self.assertTrue(result.adoption_receipt.consumed)
         self.assertEqual(result.adoption_receipt.status, "adopt")
         self.assertIsNone(result.state.rejected)
+        assert result.state.accepted is not None
         self.assertEqual(result.state.accepted.candidate, LOW)
         self.assertIsNone(result.control_target_mps)
         self.assertEqual(result.state.last_action_sequence, 1)
     display = step(rejected.state, valid(LOW), ACTIVE, Policy(display_only=True), now_ns=2 * NS, adopt=request)
+    assert display.adoption_receipt is not None
     self.assertFalse(display.adoption_receipt.consumed)
     self.assertEqual(display.adoption_receipt.status, "display_only")
     self.assertEqual(display.state.rejected, LOW)
@@ -799,9 +854,11 @@ class TestAcceptance(unittest.TestCase):
     shown = self.pending()
     foreign = replace(self.adopt_request(shown.state, sequence=999), session_id="other")
     result = step(shown.state, valid(LOW), ACTIVE, Policy(), now_ns=NS, adopt=foreign)
+    assert result.adoption_receipt is not None
     self.assertEqual(result.adoption_receipt.status, "foreign_session")
     self.assertEqual(result.state.last_action_sequence, -1)
     accepted = step(result.state, valid(LOW), ACTIVE, Policy(), now_ns=2 * NS, adopt=self.adopt_request(result.state))
+    assert accepted.adoption_receipt is not None
     self.assertTrue(accepted.adoption_receipt.consumed)
 
   def test_adoption_and_confirmation_share_seen_sequence_watermark(self):
@@ -811,12 +868,16 @@ class TestAcceptance(unittest.TestCase):
     self.assertIsNone(paused.state.pending)
     repeated_action = DriverAction("drive", 5, shown.state.pending.decision_id, ActionKind.ACCEPT)
     repeated = step(paused.state, valid(LOW), ACTIVE, Policy(), now_ns=2 * NS, action=repeated_action)
+    assert repeated.action_receipt is not None
     self.assertEqual(repeated.action_receipt.status, "already_seen")
     self.assertFalse(repeated.action_receipt.consumed)
+    assert repeated.state.pending is not None
     fresh = step(repeated.state, valid(LOW), ACTIVE, Policy(), now_ns=3 * NS,
                  action=replace(repeated_action, sequence_id=6, decision_id=repeated.state.pending.decision_id))
+    assert fresh.action_receipt is not None
     self.assertTrue(fresh.action_receipt.consumed)
     old_adopt = step(fresh.state, valid(LOW), ACTIVE, Policy(), now_ns=4 * NS, adopt=request)
+    assert old_adopt.adoption_receipt is not None
     self.assertFalse(old_adopt.adoption_receipt.consumed)
 
   def test_ambiguous_action_and_adopt_fail_closed_and_watermark_both(self):
@@ -827,11 +888,14 @@ class TestAcceptance(unittest.TestCase):
         adopt = self.adopt_request(shown.state, sequence=adopt_sequence)
         result = step(shown.state, valid(LOW), ACTIVE, Policy(), now_ns=NS, action=action, adopt=adopt)
         self.assertIn("ambiguous action and adopt request", result.errors)
+        assert result.action_receipt is not None
         self.assertFalse(result.action_receipt.consumed)
+        assert result.adoption_receipt is not None
         self.assertFalse(result.adoption_receipt.consumed)
         self.assertEqual(result.state.last_action_sequence, 7)
         self.assertIsNone(result.control_target_mps)
         self.assertIsNone(result.history_write)
+        assert result.state.accepted is not None
         self.assertEqual(result.state.accepted.candidate, HIGH)
         self.assertIsNone(result.state.presentation)
 
@@ -847,6 +911,7 @@ class TestAcceptance(unittest.TestCase):
       self.assertEqual(result.state.last_action_sequence, -1)
     reversed_clock = step(shown.state, valid(LOW), ACTIVE, Policy(), now_ns=9 * NS, adopt=request)
     self.assertTrue(reversed_clock.errors)
+    assert reversed_clock.adoption_receipt is not None
     self.assertFalse(reversed_clock.adoption_receipt.consumed)
     self.assertEqual(reversed_clock.state.last_action_sequence, 1)
 

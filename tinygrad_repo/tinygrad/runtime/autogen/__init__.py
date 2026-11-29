@@ -19,6 +19,7 @@ cudart_src = "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cud
 nvrtc_src = "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/linux-x86_64/cuda_nvrtc-linux-x86_64-12.0.140-archive.tar.xz"
 opencl_src = "https://github.com/KhronosGroup/OpenCL-Headers/archive/2e30669d48718fd460f085b4b35b160dad51ce9d.tar.gz"
 comgr_2_src = "https://repo.radeon.com/rocm/apt/6.2/pool/main/c/comgr/comgr_2.8.0.60200-66~24.04_amd64.deb"
+tcc_src = "https://github.com/TinyCC/tinycc/archive/aade7bafb59641660bc9a0e21ad0a9a4a1ed346e.tar.gz"
 def macossdk(): return system("xcrun --show-sdk-path")
 
 llvm_lib = (
@@ -51,6 +52,7 @@ def load(name, files, **kwargs):
     kwargs['epilog'] = (epi(srcpath) if srcs else epi()) if callable(epi:=kwargs.get('epilog', [])) else epi
     try: f.write_text(kwargs.pop("gen", importlib.import_module("tinygrad.runtime.support.autogen").gen)(name, files, **kwargs))
     except Exception as e: raise RuntimeError(f"error while generating {name}") from e
+    importlib.invalidate_caches()  # the new module may not be in the finder's directory listing yet
     if srcs: td.cleanup()
   return importlib.import_module(f"{path}.{name.replace('/', '.')}")
 
@@ -114,6 +116,7 @@ def __getattr__(nm):
     case "webgpu": return load("webgpu", [root/"extra/webgpu/webgpu.h"], dll=webgpu_lib,
                                prolog=["from tinygrad.helpers import OSX", "import sysconfig, os"])
     case "libusb": return load("libusb", ["/usr/include/libusb-1.0/libusb.h"], dll="'usb-1.0'")
+    case "tcc": return load("tcc", ["{}/libtcc.h"], dll="'tcc'", srcs=tcc_src)
     case "hip": return load("hip", ["/opt/rocm/include/hip/hip_ext.h", "/opt/rocm/include/hip/hiprtc.h",
                                     "/opt/rocm/include/hip/hip_runtime_api.h", "/opt/rocm/include/hip/driver_types.h"],
                             dll="os.getenv('ROCM_PATH', '/opt/rocm')+'/lib/libamdhip64.so'",
@@ -135,6 +138,9 @@ def __getattr__(nm):
                                 args=["-I/opt/rocm/include", "-x", "c++"])
     case "amdgpu_drm": return load("amdgpu_drm", [ "/usr/include/drm/drm.h", *[root/f"extra/hip_gpu_driver/{s}.h" for s in ["amdgpu_drm"]]])
     case "kgsl": return load("kgsl", [root/"extra/qcom_gpu_driver/msm_kgsl.h"], args=["-D__user="])
+    case "msm_drm":
+      return load("msm_drm", ["{}/usr/include/drm/drm.h", "{}/usr/include/drm/msm_drm.h"], args=["-I{}/usr/include"], srcs=linux_headers_deb,
+                  preprocess=_extract_deb)
     case "qcom_dsp":
       return load("qcom_dsp", [root/f"extra/dsp/include/{s}.h" for s in ["ion", "msm_ion", "adsprpc_shared", "remote_default", "apps_std"]])
     case "sqtt": return load("sqtt", [root/"extra/sqtt/sqtt.h"])
@@ -187,7 +193,9 @@ def __getattr__(nm):
                   preprocess=_extract_deb)
     case "nvme":
       kh = "{}/usr/src/linux-headers-6.18.9+deb14-common/include"
-      return load("nvme", [f"{kh}/linux/nvme.h"], srcs=linux_headers_kern_deb, args=["-D__KERNEL__", f"-I{kh}"], preprocess=_extract_deb)
+      # __print_symbolic is a kernel tracing macro, not a callable in the generated module.
+      return load("nvme", [f"{kh}/linux/nvme.h"], srcs=linux_headers_kern_deb, args=["-D__KERNEL__", f"-I{kh}"], preprocess=_extract_deb,
+                  rules=[(r"(?s)^.*\b__print_symbolic\(.*$", "")])
     case "bnxt":
       kh = "{}/usr/src/linux-headers-6.18.9+deb14-common/include"
       return load("bnxt", [f"{kh}/linux/bnxt/hsi.h", *[f"{{}}/{s.split('/')[-1].split('?')[0]}" for s in bnxt_src]],

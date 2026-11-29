@@ -505,12 +505,12 @@ class UnidenWidget:
     return claimed
 
   def _state(self, mode):
-    return self.session.snapshot(mode).onroad if mode == ShellMode.ONROAD else None
+    return self.session.snapshot(mode).onroad if mode == ShellMode.ONROAD and self.session is not None else None
 
   def press(self, mode, x, y):
     session = self.session
-    self.claimed = bool(mode == ShellMode.ONROAD and not session.favorites.is_open and self.touch('down', x, y, self._state(mode)))
-    if self.claimed:
+    self.claimed = bool(session is not None and mode == ShellMode.ONROAD and not session.favorites.is_open and self.touch('down', x, y, self._state(mode)))
+    if self.claimed and session is not None:
       session.input.cancel()
     return self.claimed
 

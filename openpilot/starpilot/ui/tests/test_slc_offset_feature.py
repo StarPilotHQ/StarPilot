@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 from typing import Any, cast
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from opendbc.car.structs import car
 from openpilot.common.params import Params
@@ -35,6 +35,11 @@ class SlcOffsetFeatureTests(unittest.TestCase):
   def raw(self, key):
     path = Path(self.params.get_param_path(key))
     return path.read_bytes() if path.exists() else None
+
+  def document(self) -> od.OffsetDocument:
+    document = od.decode(self.raw(DOCUMENT_KEY))
+    assert isinstance(document, od.OffsetDocument)
+    return document
 
   def row(self, key):
     state = self.owner.snapshot("slc", parked=self.parked, system_long=True, lateral_context=True, metric=False)
@@ -92,7 +97,7 @@ class SlcOffsetFeatureTests(unittest.TestCase):
           edit = row_change(offsets[0])
           assert edit is not None
           self.assertTrue(self.owner.apply(replace(edit, value="3", direction=0)))
-          document = od.decode(self.raw(DOCUMENT_KEY))
+          document = self.document()
           self.assertEqual(document.bounds_mps, od.default_document(metric).bounds_mps)
           factor = od.KPH_TO_MPS if metric else od.MPH_TO_MPS
           self.assertAlmostEqual(document.offsets_mps[0], 3 * factor)
@@ -174,14 +179,14 @@ class SlcOffsetFeatureTests(unittest.TestCase):
     request = row_change(row)
     assert request is not None
     self.assertTrue(self.owner.apply(request))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)).offsets_mps[0], row.minimum * od.MPH_TO_MPS)
+    self.assertEqual(self.document().offsets_mps[0], row.minimum * od.MPH_TO_MPS)
     # Unit conversion can leave a fractional value less than one step above the minimum.
     document = od.OffsetDocument(od.IMPERIAL_BOUNDS, ((row.minimum + .5) * od.MPH_TO_MPS, 0, 0, 0, 0, 0, 0))
     self.params.put(DOCUMENT_KEY, od.to_value(document), block=True)
     request = row_change(self.row('slc:offset:1'), -1)
     assert request is not None
     self.assertTrue(self.owner.apply(request))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)).offsets_mps[0], row.minimum * od.MPH_TO_MPS)
+    self.assertEqual(self.document().offsets_mps[0], row.minimum * od.MPH_TO_MPS)
 
   def test_onroad_adopted_offsets_edit_without_repair_authority(self):
     self.params.put_bool("IsMetric", False, block=True)
@@ -200,7 +205,7 @@ class SlcOffsetFeatureTests(unittest.TestCase):
     assert request is not None
     self.assertTrue(owner.apply(request))
     self.assertFalse(owner.apply(self.confirm(reset)))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)).offsets_mps[1], od.MPH_TO_MPS)
+    self.assertEqual(self.document().offsets_mps[1], od.MPH_TO_MPS)
     self.params.put_bool("IsMetric", True, block=True)
     self.assertFalse(owner.apply(request))
 
@@ -226,17 +231,17 @@ class SlcOffsetFeatureTests(unittest.TestCase):
     edit = row_change(self.row("slc:offset:1"))
     assert edit is not None
     self.assertTrue(self.owner.apply(edit))
-    document = od.decode(self.raw(DOCUMENT_KEY))
+    document = self.document()
     self.assertEqual(document.offsets_mps[0], od.MPH_TO_MPS)
     self.assertTrue(self.units.change_units(True, None))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)), document)
+    self.assertEqual(self.document(), document)
     metric_edit = row_change(self.row("slc:offset:1"))
     assert metric_edit is not None
     self.assertTrue(self.owner.apply(metric_edit))
-    adjusted = od.decode(self.raw(DOCUMENT_KEY))
+    adjusted = self.document()
     self.assertAlmostEqual(adjusted.offsets_mps[0], 3 * od.KPH_TO_MPS)
     self.assertTrue(self.units.change_units(False, b"1"))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)), adjusted)
+    self.assertEqual(self.document(), adjusted)
 
   def test_first_edit_rejects_a_stale_missing_schedule(self):
     edit = row_change(self.row("slc:offset:1"))
@@ -244,7 +249,7 @@ class SlcOffsetFeatureTests(unittest.TestCase):
     document = od.OffsetDocument(od.IMPERIAL_BOUNDS, (5 * od.MPH_TO_MPS,) * 7)
     self.params.put(DOCUMENT_KEY, od.to_value(document), block=True)
     self.assertFalse(self.owner.apply(edit))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)), document)
+    self.assertEqual(self.document(), document)
 
   def test_converted_offsets_use_whole_units_without_round_trip_drift(self):
     cases = ((False, 3, 5), (True, 5, 3), (True, 4, 2), (False, -3, -5), (True, -5, -3))
@@ -267,14 +272,14 @@ class SlcOffsetFeatureTests(unittest.TestCase):
           edit = row_change(self.row("slc:offset:1"), direction)
           assert edit is not None
           self.assertTrue(self.owner.apply(edit))
-          changed = od.decode(self.raw(DOCUMENT_KEY))
+          changed = self.document()
           self.assertAlmostEqual(changed.offsets_mps[0], (converted + direction) * other_factor)
           self.assertEqual(changed.offsets_mps[1:], document.offsets_mps[1:])
           edit = row_change(self.row("slc:offset:1"))
           assert edit is not None
           entry = replace(edit, direction=0, value="4.83")
           self.assertTrue(self.owner.apply(entry))
-          self.assertAlmostEqual(od.decode(self.raw(DOCUMENT_KEY)).offsets_mps[0], 5 * other_factor)
+          self.assertAlmostEqual(self.document().offsets_mps[0], 5 * other_factor)
 
   def test_failed_unit_write_preserves_current_schedule_and_units(self):
     document = od.OffsetDocument(od.IMPERIAL_BOUNDS, (5 * od.MPH_TO_MPS,) * 7)
@@ -282,7 +287,7 @@ class SlcOffsetFeatureTests(unittest.TestCase):
     with patch("openpilot.starpilot.saved_document.os.replace", side_effect=OSError("write failed")):
       self.assertFalse(self.units.change_units(True, None))
     self.assertIsNone(self.raw("IsMetric"))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)), document)
+    self.assertEqual(self.document(), document)
 
   def test_retired_offset_corruption_does_not_block_unit_changes(self):
     Path(self.params.get_param_path("Offset1")).write_bytes(b"nan")
@@ -310,13 +315,13 @@ class SlcOffsetFeatureTests(unittest.TestCase):
 
   def test_valid_document_ignores_legacy_bytes_and_reset_keeps_bounds(self):
     self.params.put(DOCUMENT_KEY, od.to_value(od.default_document(False)), block=True)
-    original = od.decode(self.raw(DOCUMENT_KEY))
+    original = self.document()
     Path(self.params.get_param_path("Offset1")).write_bytes(b"bad")
     self.assertTrue(self.units.change_units(True, None))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)), original)
+    self.assertEqual(self.document(), original)
     reset = self.row("slc_reset")
     self.assertTrue(self.owner.apply(self.confirm(reset)))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)).bounds_mps, original.bounds_mps)
+    self.assertEqual(self.document().bounds_mps, original.bounds_mps)
 
   def test_corrupt_document_and_units_require_explicit_repairs(self):
     self.params.put_bool("SpeedLimitController", True, block=True)
@@ -327,7 +332,7 @@ class SlcOffsetFeatureTests(unittest.TestCase):
     self.assertFalse(read_params(self.params).enabled)
     reset = self.row("slc_reset")
     self.assertTrue(self.owner.apply(self.confirm(reset)))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)).offsets_mps, (0.0,) * 7)
+    self.assertEqual(self.document().offsets_mps, (0.0,) * 7)
     self.assertTrue(read_params(self.params).enabled)
 
   def test_all_seven_edits_and_stale_unit_request(self):
@@ -336,16 +341,17 @@ class SlcOffsetFeatureTests(unittest.TestCase):
       edit = row_change(row, -1)
       assert edit is not None
       self.assertTrue(self.owner.apply(edit))
-    document = od.decode(self.raw(DOCUMENT_KEY))
+    document = self.document()
     self.assertEqual(document.offsets_mps, (-od.MPH_TO_MPS,) * 7)
     self.assertEqual(document.schedule().bands[-1].offset_mps, 0.0)
     self.params.put_bool("IsMetric", True, block=True)
     self.assertFalse(self.units.change_units(False, None))
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)), document)
+    self.assertEqual(self.document(), document)
 
   def test_large_and_compact_metric_callbacks_use_same_owner_and_restore_veto(self):
     from openpilot.selfdrive.ui.layouts.settings.toggles import TogglesLayout
     from openpilot.selfdrive.ui.mici.layouts.settings import toggles as compact
+    from openpilot.system.ui.widgets.list_view import ToggleAction
 
     self.cp = None
     self.params.put(DOCUMENT_KEY, od.to_value(od.default_document(False)), block=True)
@@ -353,13 +359,15 @@ class SlcOffsetFeatureTests(unittest.TestCase):
     large._params = self.params
     large._slc_offsets = self.units
     large._metric_source = None
-    large._toggles = {"IsMetric": NS(action_item=NS(set_state=lambda value: setattr(large, "shown", value)))}
+    action = Mock(spec=ToggleAction)
+    action.set_state.side_effect = lambda value: setattr(large, "shown", value)
+    self.enterContext(patch.object(large, "_toggles", {"IsMetric": NS(action_item=action)}, create=True))
     large._toggle_defs = {"IsMetric": (lambda: "metric", "", "", False)}
     self.enterContext(patch.object(large, "_update_toggles", return_value=None))
     self.assertTrue(large._toggle_callback(True, "IsMetric"))
     self.assertTrue(large.shown)
     self.assertEqual(self.raw("IsMetric"), b"1")
-    adopted = od.decode(self.raw(DOCUMENT_KEY))
+    adopted = self.document()
 
     compact_layout = compact.TogglesLayoutMici.__new__(compact.TogglesLayoutMici)
     compact_layout._slc_offsets = self.units
@@ -374,7 +382,7 @@ class SlcOffsetFeatureTests(unittest.TestCase):
       compact_layout._on_metric(False)
       self.assertFalse(compact_layout.shown)
     self.assertEqual(self.raw("IsMetric"), b"0")
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)), adopted)
+    self.assertEqual(self.document(), adopted)
 
   def test_both_native_reset_confirmations_recover_current_document_and_recheck_source(self):
     from openpilot.starpilot.ui import feature_settings_compact as compact
@@ -399,7 +407,7 @@ class SlcOffsetFeatureTests(unittest.TestCase):
       large._confirm_feature_reset(self.row("slc_reset"))
       pushed[-1].confirmed(DialogResult.CONFIRM)
     self.assertFalse(read_params(self.params).enabled)
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)).offsets_mps, (0.0,) * 7)
+    self.assertEqual(self.document().offsets_mps, (0.0,) * 7)
     Path(self.params.get_param_path(DOCUMENT_KEY)).unlink()
 
     self.params.put_bool("SpeedLimitController", True, block=True)
@@ -413,7 +421,7 @@ class SlcOffsetFeatureTests(unittest.TestCase):
       pushed[-1].confirmed()
     self.assertTrue(read_params(self.params).enabled)
     self.assertEqual(self.raw("SpeedLimitController"), b"1")
-    self.assertEqual(od.decode(self.raw(DOCUMENT_KEY)).offsets_mps, (0.0,) * 7)
+    self.assertEqual(self.document().offsets_mps, (0.0,) * 7)
 
   def test_both_native_reset_dialogs_describe_saved_or_default_ranges(self):
     from openpilot.starpilot.ui import feature_settings_compact as compact

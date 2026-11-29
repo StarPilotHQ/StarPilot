@@ -5,6 +5,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
 import numpy as np
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.raylib import rl
 import pytest
 
@@ -162,7 +163,7 @@ def test_covered_model_keeps_filters_geometry_leads_and_reveal_pixels(monkeypatc
   covered._paint = True
   output = []
   def capture(rect, points, color=None, gradient=None):
-    colors = [color] if color is not None else gradient.colors
+    colors = [color] if color is not None else require_value(gradient).colors
     output.append((points.tolist(), [tuple(getattr(c, k) for k in 'rgba') for c in colors],
                    None if gradient is None else (gradient.start, gradient.end, gradient.stops)))
   monkeypatch.setattr(module, 'draw_polygon', capture)
@@ -305,3 +306,22 @@ def test_large_shell_forwards_the_saved_camera_and_temporary_reverse(monkeypatch
 def test_side_camera_shape_follows_device_profile(lifecycle, monkeypatch, request, profile, shape):
   make_session(monkeypatch, request, profile, Mock())
   runtime_app.PiPRenderer.assert_called_once_with(shape)
+
+
+def test_compact_offroad_panel_only_draws_dim_static_icons(monkeypatch):
+  from openpilot.cereal import log
+
+  view = Mock(spec=native.AugmentedRoadView)
+  view._offroad_label = Mock(get_content_height=Mock(return_value=48))
+  view._offroad_sublabel = Mock()
+  view._switch_stream_if_needed = Mock()
+  icons = Mock()
+  monkeypatch.setattr(native.rl, 'draw_texture_ex', icons)
+  monkeypatch.setattr(native.rl, 'draw_rectangle_rec', Mock())
+  monkeypatch.setattr(native.gui_app, 'texture', Mock())
+  monkeypatch.setattr(native, 'ui_state', NS(ignition=False, panda_type=log.PandaState.PandaType.unknown))
+  native.AugmentedRoadView.render_offroad(view, native.rl.Rectangle(0, 0, 536, 240))
+  assert [call.args[-1].a for call in icons.call_args_list] == [82, 82, 82]
+  view._offroad_label.set_text.assert_called_once_with('StarPilot starting')
+  view._offroad_sublabel.set_text.assert_called_once_with('system booting')
+  view._switch_stream_if_needed.assert_not_called()

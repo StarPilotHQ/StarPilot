@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_SUBARU_PREGLOBAL_H
+#define SAFETY_MODES_SUBARU_PREGLOBAL_H
 
 #include "opendbc/safety/declarations.h"
 
@@ -125,3 +126,5 @@ const safety_hooks subaru_preglobal_hooks = {
   .tx = subaru_preglobal_tx_hook,
   .get_counter = subaru_preglobal_counter,
 };
+
+#endif  // SAFETY_MODES_SUBARU_PREGLOBAL_H

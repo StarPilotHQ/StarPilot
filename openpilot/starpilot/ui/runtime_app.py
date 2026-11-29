@@ -26,7 +26,7 @@ from openpilot.selfdrive.ui.layouts.home import HomeLayoutState
 from openpilot.selfdrive.ui.layouts.main import MainLayout, MainState
 from openpilot.selfdrive.ui.mici.layouts.main import MiciMainLayout as MiciMainLayout
 from openpilot.starpilot.ui.runtime_compact import StarMiciMainLayout as StarMiciMainLayout
-from openpilot.selfdrive.ui.ui_state import device as native_device, ui_state
+from openpilot.selfdrive.ui.ui_state import device as native_device, ui_state, live_params
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question as vehicle_question
 from openpilot.starpilot.ui.vehicle_large import SELECTION_PAGE, VehicleLarge
 from openpilot.starpilot.ui.clip import placed_at
@@ -67,7 +67,7 @@ from openpilot.starpilot.ui.models_state import model_needs_gpu, model_toolbar, 
 from openpilot.starpilot.ui.maps_state import MapStatusSource
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner, default_owner
 from openpilot.starpilot.ui.galaxy_access import GalaxyAccessFlow
-from openpilot.starpilot.ui.home_state import HomeActionKind
+from openpilot.starpilot.ui.home_state import HomeAction, HomeActionKind
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, default_font_directory
 from openpilot.starpilot.ui.startup import slc_action_transport_enabled, validate_artwork, validate_fonts
 from openpilot.starpilot.speed_limits.vision_gate import diagnostic_choice_enabled
@@ -450,12 +450,12 @@ class StarShellSession(TeslaSpeedActions):
                                       available=personality_available, reason="" if personality_available else "Longitudinal control required",
                                       token=repr((drive, current_personality, personality_available)),
                                       invoke=lambda: cycle_personality(1)),
-      EXPERIMENTAL: FavoriteAction(EXPERIMENTAL, "Experimental Mode", kind="toggle",
+      EXPERIMENTAL: FavoriteAction(EXPERIMENTAL, "End to End", kind="toggle",
                                   state_label=("Overridden Chill" if (state.conditional_effective is not None and
                                                                    state.conditional_effective.reason == 'manual_chill') else
-                                               "Forced Experimental" if (state.conditional_effective is not None and
+                                               "Forced End to End" if (state.conditional_effective is not None and
                                                                           state.conditional_effective.reason == 'manual_experimental') else
-                                               "Automatic Experimental" if (state.conditional_effective is not None and
+                                               "Automatic End to End" if (state.conditional_effective is not None and
                                                                              state.conditional_effective.effective_experimental) else
                                                "On" if state.experimental_enabled else "Off"), available=exp_available,
                                   reason=("Active longitudinal control and current conditional status required" if conditional else
@@ -905,11 +905,13 @@ class StarShellSession(TeslaSpeedActions):
         width, height = widget_size(state.customization, self.profile, key)
         shift = (state.viewport_width - 1860) if self.profile == Profile.LARGE and key == "pip_right" else 0
         camera_positions[side] = Rect(position["x"] + shift, position["y"], width, height)
+    draw_submit = submit
+    if submit is not None and self.profile == Profile.COMPACT:
+      def draw_submit(_key, draw):
+        return submit("pip_left", draw)
     status = self.pip_renderer.render(rect, saved.mask, signals, enabled=True,
                                       on_blinker=saved.on_blinker, on_bsm=saved.on_bsm, invert=saved.invert,
-                                      placements=camera_positions,
-                                      **({"submit": (lambda _key, draw: submit("pip_left", draw)) if self.profile == Profile.COMPACT else submit}
-                                         if submit is not None else {}))
+                                      placements=camera_positions, submit=draw_submit)
     if status not in ("rendered", "inactive") and state.alert.size == AlertSize.NONE:
       self.fonts.draw("ADJ SPOT CAMERA UNAVAILABLE", FontRole.MEDIUM,
                       18 if self.profile == Profile.COMPACT else 25,
@@ -957,9 +959,10 @@ class StarShellSession(TeslaSpeedActions):
     return state
 
   def map_snapshot(self):
-    if getattr(self, "map_source", None) is None:
-      self.map_source = MapStatusSource()
-    return self.map_source.snapshot()
+    source = getattr(self, "map_source", None)
+    if source is None:
+      source = self.map_source = MapStatusSource()
+    return source.snapshot()
 
   def model_snapshot(self):
     try:
@@ -1131,7 +1134,7 @@ class StarShellSession(TeslaSpeedActions):
         self.selected = Destination.STAR
         self.display_scroll = 0
       self.input.cancel()
-    elif action.kind == "open" and not state.editor and action.row in state.rows:
+    elif action.kind == "open" and not state.editor and action.row is not None and action.row in state.rows:
       if action.row.key == DISPLAY_MASTER and action.row.page == "display":
         self.display_page = "display"
         self.display_scroll = 0
@@ -1270,7 +1273,8 @@ class StarShellSession(TeslaSpeedActions):
         self.selected = Destination.STAR
         self.sounds_scroll = 0
       self.input.cancel()
-    elif action.kind == "open" and state.page == "sounds:overview" and action.row in state.rows and action.row.available:
+    elif (action.kind == "open"
+          and state.page == "sounds:overview" and action.row is not None and action.row in state.rows and action.row.available):
       self.sounds_edit_key = action.row.key
       self.input.cancel()
     elif action.kind == "scroll" and self.sounds_edit_key is None:
@@ -1299,7 +1303,7 @@ class StarShellSession(TeslaSpeedActions):
       self.input.cancel()
     elif action.kind == "scroll" and not state.editor:
       self.feature_scroll = feature_scroll(self.feature_scroll, action.direction, len(state.rows))
-    elif action.kind == "open" and not state.editor and action.row in state.rows and action.row.page:
+    elif action.kind == "open" and not state.editor and action.row is not None and action.row in state.rows and action.row.page:
       self._lane_change_request_epoch = getattr(self, "_lane_change_request_epoch", 0) + 1
       if action.row.presets:
         if not action.row.available:
@@ -1546,7 +1550,13 @@ class StarShellSession(TeslaSpeedActions):
       if pane and self.profile == Profile.LARGE:
         getattr(self.view, pane[0]).pressed_action = getattr(self.input, pane[2]).pressed_action
       drag_x = getattr(self.input, pane[2]).drag_x if pane else 0.0
-      self.view.render(replace(snapshot, selected=Destination.NETWORK) if external else snapshot, drag_x=drag_x)
+      offroad_compact = (mode == ShellMode.ONROAD and self.profile == Profile.COMPACT and
+                         not ui_state.started and getattr(ui_state, 'replay_clock', None) is None)
+      if offroad_compact:
+        if self.camera_paint:
+          self.camera_owner.render_offroad(rl.Rectangle(0, 0, rect.width, rect.height))
+      else:
+        self.view.render(replace(snapshot, selected=Destination.NETWORK) if external else snapshot, drag_x=drag_x)
       self._pip_signals_cache = None
       if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT:
         self.favorites.render(time.monotonic())
@@ -1591,13 +1601,13 @@ class StarShellSession(TeslaSpeedActions):
       if self._wheel_personality is not None:
         self._wheel_personality()
       return
-    if request.source == "onroad" and getattr(action, "kind", None) == "set_experimental":
+    if request.source == "onroad" and isinstance(action, OnroadRequest) and action.kind == "set_experimental":
       binding = self._native_favorite_actions().get(EXPERIMENTAL)
       if not (binding is not None and binding.available and binding.invoke is not None and
               action.action_token == binding.token and binding.invoke()):
         self._unavailable("experimental shortcut in this context")
       return
-    if request.source == "home":
+    if request.source == "home" and isinstance(action, HomeAction):
       if action.kind == HomeActionKind.OPEN_ALERTS and self._on_alerts is not None and self._on_alerts():
         pass  # on_alerts returns False when no alert is active, so the tap falls through to settings
       elif action.kind in (HomeActionKind.OPEN_SETTINGS, HomeActionKind.OPEN_ALERTS) and self._on_settings is not None:
@@ -1612,8 +1622,8 @@ class StarShellSession(TeslaSpeedActions):
       elif action.kind == HomeActionKind.OPEN_PAIRING:
         self._unavailable("device pairing")
       else:
-        self._unavailable("experimental mode owner")
-    elif request.source == "settings":
+        self._unavailable("End to End owner")
+    elif request.source == "settings" and isinstance(action, SettingsAction):
       if action.kind == SettingsActionKind.CLOSE:
         if self.selected == Destination.DRIVING_CONTROLS and getattr(self, "feature_edit_key", None) is not None:
           self._feature_ui(FeatureUiAction("back"))
@@ -1956,7 +1966,7 @@ class StarMainLayout(MainLayout):
 
     def save(state: bool) -> None:
       try:
-        ui_state.params.put_bool(AGGRESSIVE_COOLING_KEY, state, block=True)
+        live_params(ui_state.params).put_bool(AGGRESSIVE_COOLING_KEY, state, block=True)
       except UnknownKeyName:
         item.action_item.set_state(False)
 

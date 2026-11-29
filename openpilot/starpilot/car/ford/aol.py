@@ -1,9 +1,32 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from math import isfinite
 from opendbc.car import structs
-from opendbc.car.ford.aol import qualified, AOL_WORDS, MANUAL, temporary_restriction, aol_safety_config, profile_word
+from opendbc.car.ford.aol import qualified as qualify_config
+from opendbc.car.ford.aol import AOL_WORDS, MANUAL, temporary_restriction, aol_safety_config, profile_word
 from openpilot.starpilot.aol.intent import AolCardIntent, AOL_TOGGLE
 from openpilot.starpilot.aol.policy import AolVehiclePolicy
+
+
+_cycle_qualification: ContextVar[tuple[object, bool] | None] = ContextVar('ford_cycle_qualification', default=None)
+
+
+@contextmanager
+def qualification_cycle(cp):
+  """Share the finalized Ford configuration check within one Card tick."""
+  token = _cycle_qualification.set((cp, qualify_config(cp, marked_only=True)))
+  try:
+    yield
+  finally:
+    _cycle_qualification.reset(token)
+
+
+def qualified(cp, *, marked_only=False):
+  cycle = _cycle_qualification.get()
+  if cycle is not None and cycle[0] is cp and (marked_only or cycle[1]):
+    return cycle[1]
+  return qualify_config(cp, marked_only=marked_only)
 
 
 def policy_for(cp):

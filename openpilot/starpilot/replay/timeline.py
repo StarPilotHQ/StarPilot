@@ -11,7 +11,7 @@ from openpilot.starpilot.replay.client import parse
 
 LEGEND = {
   'chill': {'label': 'Chill', 'rgb': [22, 127, 64]},
-  'experimental': {'label': 'Experimental', 'rgb': [218, 111, 37]},
+  'experimental': {'label': 'End to End', 'rgb': [218, 111, 37]},
   'aol': {'label': 'AOL', 'rgb': [10, 186, 181]},
   'error': {'label': 'Alert', 'rgb': [201, 34, 49]},
   'bookmark': {'label': 'Bookmark', 'rgb': [255, 214, 0]},

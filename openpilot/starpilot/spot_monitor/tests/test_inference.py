@@ -108,6 +108,7 @@ def test_exact_asset_cpu_mask_crop_class_one_and_loaded_bytes_pinned(tiny_model,
   assert model.load()
   assert cv2.threads == 1
   assert model.loaded_sha256 == inference.MODEL_SHA256
+  assert cv2.dnn.loaded is not None
   assert cv2.dnn.loaded.tobytes() == tiny_model.read_bytes()
   assert (net.backend, net.target) == (cv2.dnn.DNN_BACKEND_OPENCV, cv2.dnn.DNN_TARGET_CPU)
   annotation = decode_annotation(b'{"version":1,"width":32,"height":32,"poly_left":[[4,4],[20,4],[4,20]],"poly_right":[]}')
@@ -117,7 +118,9 @@ def test_exact_asset_cpu_mask_crop_class_one_and_loaded_bytes_pinned(tiny_model,
   assert cv2.mask is not None
   assert cv2.mask[2, 2] == 255
   assert cv2.mask[-2, -2] == 0
+  assert net.blob is not None
   assert net.blob.shape == (1, 3, 352, 352)
+  assert net.blob is not None
   assert net.blob.dtype == np.float32
   assert net.blob.max() == 1.0 and net.blob.min() == 0.0
   tiny_model.write_bytes(b"small tampered ONNX fixture")

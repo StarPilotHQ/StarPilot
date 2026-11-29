@@ -150,8 +150,10 @@ class PhoneWindow:
       status, data = 0, {}
     if status == 200:
       self.adapter = str(data.get('adapterName') or self.adapter)[:80]
-      pairing = data.get('pairing') if isinstance(data.get('pairing'), dict) else {}
-      prompt = pairing.get('prompt') if isinstance(pairing.get('prompt'), dict) else {}
+      pairing = data.get('pairing')
+      pairing = pairing if isinstance(pairing, dict) else {}
+      prompt = pairing.get('prompt')
+      prompt = prompt if isinstance(prompt, dict) else {}
       self.code = str(prompt.get('value') or '') if prompt.get('kind') == 'confirmation' and prompt.get('displayOnly') else ''
       if pairing.get('incoming') and pairing.get('state') == 'paired':
         self.music = str(pairing.get('name') or 'Phone')[:40]

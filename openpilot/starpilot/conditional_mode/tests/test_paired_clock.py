@@ -26,7 +26,7 @@ class TestPairedClock(unittest.TestCase):
          patch.object(projection.time, 'monotonic_ns', side_effect=(before, after)), \
          patch.object(projection.time, 'clock_gettime_ns', return_value=now + offset):
       result = projection.paired_clocks_ns()
-    self.assertIsNotNone(result)
+    assert result is not None
     assert result is not None
     self.assertEqual(result, (now, now + offset, skew))
     return result
@@ -103,6 +103,7 @@ class TestPairedClock(unittest.TestCase):
                                  model_ns=expiry + 1, car_state_ns=expiry + 1).accepted)
     self.assertEqual(self.fixture.consumer.rejection, 'proposal_invalid')
     self.assertEqual(self.fixture.consumer.last, original)
+    assert self.fixture.consumer.last is not None
     self.assertEqual(self.fixture.consumer.last.expires_ns, expiry)
     self.assertEqual(event.as_reader().as_builder().to_bytes(), original_envelope)
 

@@ -17,6 +17,7 @@ from opendbc.car.volkswagen.interface import CarInterface
 from opendbc.car.volkswagen.values import CAR
 from opendbc.safety.tests.common import make_msg
 from opendbc.safety.tests.libsafety import libsafety_py
+from openpilot.common.test import require_value
 from openpilot.cereal import log, messaging
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
@@ -97,6 +98,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         for envelope in messages:
           if envelope.which() == 'pandaStates':
             envelope = envelope.as_builder()
+            assert quiet is not None
             envelope.pandaStates[0].controlsAllowed = bool(quiet.get_controls_allowed())
           actual.append(envelope)
         return original_update(timestamp, actual)
@@ -175,7 +177,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       native.set_timer(1_000_000 + tick * 10_000)
       update_heartbeat = (parked_boot or main_cycle or creep_start and tick >= 12) and (not delayed_heartbeat or tick % 10 == 1)
       if update_heartbeat and not heartbeat_after_can:
-        native.set_aol_test_heartbeat(bool((card.aol_card_intent.allowed_latch or request) and tick >= startup_block_until))
+        native.set_aol_test_heartbeat(bool((require_value(card.aol_card_intent).allowed_latch or request) and tick >= startup_block_until))
       if quiet is not None:
         quiet.set_timer(1_000_000 + tick * 10_000)
         quiet.safety_tick()
@@ -239,7 +241,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         native.safety_rx_hook(make_msg(bus - offset, addr, dat=data))
       native.safety_tick()
       if update_heartbeat and heartbeat_after_can:
-        native.set_aol_test_heartbeat(bool((card.aol_card_intent.allowed_latch or request) and tick >= startup_block_until))
+        native.set_aol_test_heartbeat(bool((require_value(card.aol_card_intent).allowed_latch or request) and tick >= startup_block_until))
       native.aol_set_host_request(request)
       permission = native.aol_get_permission_mask()
       if early_brake and tick == 60:
@@ -269,6 +271,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       if tick >= 15 and startup_stall is None:
         assert state.canValid and not state.canTimeout
       if (parked_boot and 15 <= tick < 30) or (reverse_boot and 15 <= tick < (35 if reverse_unbraked else 40)):
+        assert card.aol_card_intent is not None
         assert not card.aol_card_intent.allowed_latch, 'VW_PARKED_START_CONSUMED_MAIN_ARM'
       if delayed_heartbeat and not startup_vetoes_checked:
         from copy import copy
@@ -339,7 +342,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       if startup_floor_dip and getattr(card.aol_card_intent, 'startup_floor_pending', False) and not floor_vetoes_checked:
         assert_floor_recovery_vetoes(card, state, now)
         floor_vetoes_checked = True
-      if startup_probe_denials and not route2c_denials_checked and card.aol_card_intent.startup_ready:
+      if startup_probe_denials and not route2c_denials_checked and require_value(card.aol_card_intent).startup_ready:
         assert_readiness_denials(card, state, now)
         route2c_denials_checked = True
       intent = card.pm.messages['aolIntentWire'].as_builder()
@@ -354,13 +357,16 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
             'companion': 'starpilotCarState' in card.pm.messages,
             'timeout': stalled and startup_stall_mode == 'frozen-timeout'} if startup_stall is not None else {}))
       if rushed_start and 30 <= tick < 42:
+        assert card.aol_card_intent is not None
         assert not card.aol_card_intent.allowed_latch, 'VW_STARTUP_ARMED_BEFORE_HOST_READY'
         assert not command.latActive and not command.longActive
       if startup_floor_dip and state.vEgo <= cp.minSteerSpeed:
         assert not command.latActive and not command.longActive
-      if startup_floor_dip and command.latActive and not card.aol_card_intent.startup_granted:
+      if startup_floor_dip and command.latActive and not require_value(card.aol_card_intent).startup_granted:
+        assert card.aol_card_intent is not None
         assert now <= card.aol_card_intent.startup_arm_ns + 200_000_000
       if brake_delivery_delay and 66 <= tick < 75:
+        assert card.aol_card_intent is not None
         assert card.aol_card_intent.allowed_latch
         assert command.latActive and not command.longActive
       if early_brake and tick == 60:
@@ -371,6 +377,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
           return
         assert log.OnroadEvent.EventName.controlsMismatch not in sd.events.names, 'VW_EARLY_BRAKE_STEERING_MISMATCH'
         assert not command.longActive
+        assert card.aol_card_intent is not None
         assert card.aol_card_intent.allowed_latch
       if brake_held_engagement and 22 <= tick < 29:
         assert state.standstill and state.brakePressed
@@ -387,6 +394,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         from openpilot.starpilot.aol.wire import encode_safety
         feedback = card.aol_transport_feedback
         def retained(sources=card.sm, cs=state, latched=True, feedback=feedback, now=now):
+          assert feedback is not None
           return feedback._native_long_withdrawal_lateral_current(sources, card.CP, cs, sources['aolAxisState'], now,
             latched=latched, producer=card.slc_producer_session)
         proof = retained()
@@ -413,29 +421,36 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
               assert retained(sources=bad_sources) is not None
           cancel_join_vetoes_checked = True
       if cancel_axis_expiry and tick == 58:
+        assert card.aol_card_intent is not None
         assert not card.aol_card_intent.allowed_latch
         assert not command.latActive and not command.longActive
         return
       if cruise_cancel and 58 <= tick < 65:
+        assert card.aol_card_intent is not None
+        assert card.aol_transport_feedback is not None
         assert card.aol_card_intent.allowed_latch, ('VW_CANCEL_CLEARED_LATERAL_INTENT', tick, native_phase,
           card.aol_card_intent.latch_clear_reason, card.aol_transport_feedback.failed,
           card.aol_transport_feedback.signature, axis.to_dict(), list(sd.events.names))
         assert command.latActive and permission & 1, 'VW_CANCEL_WITHDREW_LATERAL_PERMISSION'
         assert not command.longActive and not permission & 2, 'VW_CANCEL_RESTORED_LONG'
       if main_cycle and 62 <= tick < 65:
+        assert card.aol_card_intent is not None
         assert card.aol_card_intent.allowed_latch
         assert command.latActive, 'VW_MAIN_ON_REQUIRES_SET_AFTER_HEARTBEAT_WITHDRAWAL'
         assert not command.longActive
       if pq_eps_pause and 46 <= tick < 50:
         assert state.steerFaultTemporary and not command.latActive
+        assert card.aol_card_intent is not None
         assert card.aol_card_intent.allowed_latch
       if pq_eps_pause and 51 <= tick < 60:
         assert not command.latActive  # Await the next genuine 10 Hz native acknowledgment.
       if pq_eps_pause and 62 <= tick < 65:
+        assert card.aol_card_intent is not None
         assert command.latActive and permission & 1, (tick, permission, request, state.to_dict(), axis.to_dict(),
           list(sd.events.names), card.aol_card_intent.allowed_latch, card.aol_card_intent._fault_inhibit)
         assert log.OnroadEvent.EventName.controlsMismatch not in sd.events.names
       if manual_speed_withdrawal and 50 <= tick < 65:
+        assert card.aol_card_intent is not None
         assert card.aol_card_intent.allowed_latch, 'VW_MANUAL_CRUISE_MINIMUM_CLEARED_AOL'
         assert command.latActive and not command.longActive
       if tick >= 112:
@@ -443,6 +458,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       if stop_and_resume and 45 <= tick < 56:
         assert state.standstill and not command.latActive and not axis.desiredLateral, "VW_STOP_LATERAL_REQUEST_NOT_PAUSED"
         assert log.OnroadEvent.EventName.controlsMismatch not in sd.events.names, "VW_STOP_CONTROLS_MISMATCH"
+        assert card.aol_card_intent is not None
         assert card.aol_card_intent.allowed_latch
         if alpha and not cp.autoResumeSng:
           assert cp.minEnableSpeed > 0 and not command.longActive
@@ -450,7 +466,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
           assert axis.desiredLongitudinal and axis.longitudinalActive and command.longActive, (
             "VW_STOP_LONG_DROPPED", tick, gearbox, alpha, permission, request, axis.to_dict(), list(sd.events.names))
       if stop_and_resume and 60 <= tick < 65:
-        assert command.latActive and card.aol_card_intent.allowed_latch
+        assert command.latActive and require_value(card.aol_card_intent).allowed_latch
       request = int(axis.desiredLateral) | (int(axis.desiredLongitudinal) << 1)
       # Feed the exact serialized Controls publication into the actual Card caller.
       frames = [controls.pm.messages['carControl'], sd.pm.messages['aolAxisState'],
@@ -499,6 +515,8 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
           assert not quiet.safety_tx_hook(make_msg(bus - offset, addr, dat=data))
       if receipt_sink is not None:
         native_wire = card.sm['aolSafetyWire']
+        assert card.aol_card_intent is not None
+        assert card.aol_transport_feedback is not None
         receipt_sink.append({
           'tick': tick, 'now_ns': now, 'permission_mask': int(permission), 'host_request': request,
           'card_stalled': stalled, 'published_car_state_ns': int(card.pm.messages['carState'].logMonoTime),
@@ -537,8 +555,11 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       lat_commands.append(command.latActive)
       long_commands.append(command.longActive)
     if startup_stall is not None:
+      assert card.aol_card_intent is not None
       assert card.aol_card_intent.startup_arm_ns == 10_350_000_000
+      assert card.aol_card_intent is not None
       assert card.aol_card_intent.startup_aborted
+      assert card.aol_card_intent is not None
       assert not card.aol_card_intent.allowed_latch
       return
     if delayed_heartbeat and not reverse_boot and alpha and gearbox == 'manual' and native_phase == 0:
@@ -554,11 +575,12 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       assert not any(long_commands[:46]), 'Creep AOL must not enable longitudinal below its independent minimum'
     if startup_expect_expiry:
       assert not any(lat_commands[35:]) and not any(long_commands)
-      assert card.aol_card_intent.startup_aborted and not card.aol_card_intent.allowed_latch
+      assert require_value(card.aol_card_intent).startup_aborted and not require_value(card.aol_card_intent).allowed_latch
       return
     if rushed_start:
       assert any(lat_commands[43:75])
-    elif reverse_boot and not startup_floor_dip and card.aol_card_intent.startup_drive_identity is not None:
+    elif reverse_boot and not startup_floor_dip and require_value(card.aol_card_intent).startup_drive_identity is not None:
+      assert card.aol_card_intent is not None
       arm_tick = (card.aol_card_intent.startup_arm_ns - 10_000_000_000) // 10_000_000
       first_active = next((tick for tick, active in enumerate(lat_commands) if active), None)
       assert first_active is not None and max(45, arm_tick) <= first_active <= arm_tick + 20

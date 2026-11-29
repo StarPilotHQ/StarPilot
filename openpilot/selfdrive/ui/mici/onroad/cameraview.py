@@ -91,7 +91,7 @@ class CameraView(BaseCameraView):
 
   def __init__(self, name: str, stream_type: VisionStreamType):
     super().__init__(name, stream_type)
-    self.available_streams: list[VisionStreamType] = []
+    self.available_streams = []
 
   def _init_clients(self, name: str, stream_type: VisionStreamType):
     self.client = VisionIpcClient(name, stream_type, conflate=True)
@@ -203,7 +203,10 @@ class CameraView(BaseCameraView):
     rl.set_shader_value(self.shader, self._enhance_driver_loc, self._enhance_driver_val, rl.ShaderUniformDataType.SHADER_UNIFORM_INT)
 
   def _ensure_connection(self) -> bool:
-    if not self.client.is_connected():
+    client = self.client
+    if client is None:
+      return False
+    if not client.is_connected():
       self.frame = None
       self.available_streams.clear()
 
@@ -213,12 +216,12 @@ class CameraView(BaseCameraView):
         return False
       self.last_connection_attempt = current_time
 
-      if not self.client.connect(False) or not self.client.num_buffers:
+      if not client.connect(False) or not client.num_buffers:
         return False
 
-      cloudlog.debug(f"Connected to {self._name} stream: {self._stream_type}, buffers: {self.client.num_buffers}")
+      cloudlog.debug(f"Connected to {self._name} stream: {self._stream_type}, buffers: {client.num_buffers}")
       self._initialize_textures()
-      self.available_streams = self.client.available_streams(self._name, block=False)
+      self.available_streams = client.available_streams(self._name, block=False)
 
     return True
 

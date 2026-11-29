@@ -522,7 +522,7 @@ class ReplayOwner:
             self.timeline_identity = file_identity(directory / 'cache/timeline.jsonl')
           except (OSError, ValueError):
             self.status['timelineState'] = 'unavailable'
-      if self.status.get('purpose') == 'export':
+      if self.status.get('purpose') == 'export' and self.export is not None:
         phase, progress = value.get('exportState'), value.get('exportProgress')
         if phase is not None:
           if phase not in {'rendering', 'finalizing', 'ready'} or not _finite(progress) or not 0 <= progress <= 1:
@@ -779,6 +779,8 @@ class ReplayOwner:
           raise Rejected('export_incomplete')
         destination = self.root / 'exports' / sid
         _owned_dir(destination)
+        if self.export is None:
+          raise Rejected('export_incomplete')
         path.replace(destination / 'replay.mp4')
         self.export.update(bytes=info.st_size)
     except Exception as failure:
@@ -815,7 +817,7 @@ class ReplayOwner:
       with self.lock:
         if reaped:
           previous_error = self.status.get('errorCode')
-          if export_budget:
+          if export_budget and self.export is not None:
             self.export.update(state='failed' if error else 'cancelled' if self.cancel.is_set() else 'ready',
                                error=error, expires=self.clock() + EXPORT_TTL)
           self.status = self._idle(error or previous_error)
@@ -824,7 +826,7 @@ class ReplayOwner:
           self.pending = None
           self.session_dir = None
         else:
-          if export_budget:
+          if export_budget and self.export is not None:
             self.export.update(state='failed', error=error or 'stop_unconfirmed')
           self.retained_lease = lease
           self.status.update(state='failed', errorCode=error or 'stop_unconfirmed', frameReady=False, mediaReady=False)
