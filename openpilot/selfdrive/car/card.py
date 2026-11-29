@@ -44,7 +44,6 @@ from openpilot.starpilot.car.rivian.aol import retained_brake_lateral_intent as 
 from opendbc.car.rivian.stock_aol import qualified as qualified_rivian_aol
 from opendbc.car.mazda.stock_aol import qualified as qualified_mazda_aol
 from opendbc.car.tesla.preap.aol import qualified as qualified_tesla_preap
-from opendbc.car.ford.aol import qualified as qualified_ford_aol
 from opendbc.car.hyundai.canfd_angle_aol import qualified as qualified_angle_aol
 from opendbc.car.hyundai.canfd_owner import config_index as hyundai_canfd_config_index
 from opendbc.car.hyundai.captured_adrv_startup import CapturedADRVStartup
@@ -53,7 +52,9 @@ from openpilot.starpilot.car.volvo.aol import qualified as qualified_volvo_aol
 from openpilot.starpilot.car.hyundai.aol import aol_safety_config as hyundai_aol_safety_config, pending_stock_angle_arm
 from openpilot.starpilot.car.hyundai.aol import retained_shared_long_cancel_intent as hkg_cancel_intent_retained
 from openpilot.starpilot.car.ford.aol import (brake_pause_active as ford_brake_pause_active,
-                                               awaiting_initial_request as ford_awaiting_initial_request)
+                                               awaiting_initial_request as ford_awaiting_initial_request,
+                                               qualification_cycle as ford_qualification_cycle,
+                                               qualified as qualified_ford_aol)
 from openpilot.starpilot.car.subaru import aol as subaru_aol
 from openpilot.starpilot.aol.card_native import native_handlers
 from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, current_axis, current_native
@@ -1932,6 +1933,12 @@ class Car:
       self.CC_prev = CC
 
   def step(self):
+    if self.CP.brand == 'ford' and self.aol_card_intent is not None:
+      with ford_qualification_cycle(self.CP):
+        return self._step()
+    return self._step()
+
+  def _step(self):
     CS, RD = self.state_update(defer_radar=True)
 
     if self.vehicle_startup.owner is not None:

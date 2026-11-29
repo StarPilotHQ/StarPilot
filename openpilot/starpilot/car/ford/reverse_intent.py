@@ -1,6 +1,6 @@
 """Ford qualification for the shared physical Reverse/native join."""
 
-from opendbc.car.ford.aol import qualified
+from openpilot.starpilot.car.ford.aol import qualified
 from openpilot.cereal import log
 from openpilot.starpilot.aol.reverse_intent import retain_reverse_intent as retain_qualified_reverse_intent
 

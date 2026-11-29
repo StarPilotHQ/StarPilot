@@ -173,7 +173,7 @@ class TransportPauseFeedback:
 
   def _first_ford_gas_lateral_grant(self, sm, cp, cs, axis, now_ns, *, latched, producer):
     from opendbc.car import structs
-    from opendbc.car.ford.aol import qualified as ford_qualified
+    from openpilot.starpilot.car.ford.aol import qualified as ford_qualified
     first_long = ford_qualified(cp, marked_only=True) and cp.openpilotLongitudinalControl
     pending_ack = str(axis.mode) == 'off' and not axis.lateralActive
     if (not first_long or not latched or self.failed or self.paused or
@@ -212,7 +212,7 @@ class TransportPauseFeedback:
     from openpilot.starpilot.car.hyundai.aol import qualified_ccnc_long_aol as ev9_qualified
     from opendbc.car import structs
     ev9 = cp.brand == 'hyundai' and ev9_qualified(cp, marked_only=True)
-    from opendbc.car.ford.aol import qualified as ford_qualified
+    from openpilot.starpilot.car.ford.aol import qualified as ford_qualified
     ford_withdrawal = bool(cp.brand == 'ford' and ford_qualified(cp, marked_only=True) and cp.openpilotLongitudinalControl and
       (cs.brakePressed or not cs.cruiseState.enabled or physical_cancel(cs, cp) or
        not axis.desiredLongitudinal and not axis.longitudinalActive) and not cs.regenBraking and
@@ -451,7 +451,7 @@ class TransportPauseFeedback:
       return False
     from opendbc.car.chrysler.aol_contract import qualified as chrysler_qualified
     from openpilot.starpilot.car.nissan.aol import qualified as nissan_qualified
-    from opendbc.car.ford.aol import qualified as ford_qualified
+    from openpilot.starpilot.car.ford.aol import qualified as ford_qualified
     from opendbc.car.rivian.stock_aol import qualified as rivian_qualified
     from openpilot.starpilot.car.volkswagen.aol import qualified as volkswagen_qualified
     from opendbc.car.mazda.stock_aol import qualified as mazda_qualified

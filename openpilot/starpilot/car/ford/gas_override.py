@@ -1,7 +1,7 @@
 """Current Ford Alpha gas-override LAT evidence; no LONG authority or lease writes."""
 
 from opendbc.car import structs
-from opendbc.car.ford.aol import qualified
+from openpilot.starpilot.car.ford.aol import qualified
 from openpilot.cereal import log
 from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS
 from openpilot.starpilot.aol.transport_pause import cp_identity, independent_lateral_health, _healthy_transport_native

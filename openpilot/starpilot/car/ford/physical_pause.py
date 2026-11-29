@@ -1,7 +1,7 @@
 """Intent only for the first full-engagement Ford gas/brake or temporary-EPS join."""
 
 from opendbc.car import structs
-from opendbc.car.ford.aol import qualified
+from openpilot.starpilot.car.ford.aol import qualified
 from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, current_native
 from openpilot.starpilot.aol.transport_pause import cp_identity
 
