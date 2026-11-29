@@ -39,11 +39,11 @@ def native_template(tmp_path_factory, request):
   timers = (ROOT / 'panda/board/drivers/timers.h').read_text()
   timer_check = timers[timers.index('bool timer_check('):timers.index('\nvoid interrupt_timer_init(')]
   interrupts = (ROOT / 'panda/board/drivers/interrupts.h').read_text()
-  interrupts = interrupts[interrupts.index('static void unused_interrupt_handler'):]
+  interrupts = interrupts[interrupts.index('static void unused_interrupt_handler'):interrupts.index('#endif  // BOARD_DRIVERS_INTERRUPTS_H')]
   sys = (ROOT / 'panda/board/sys/sys.h').read_text()
   faults = sys[sys.index('#define FAULT_STATUS_NONE'):sys.index('// ******************** power_saving')]
   fault_impl = (ROOT / 'panda/board/sys/faults.h').read_text()
-  faults += fault_impl[fault_impl.index('uint8_t fault_status'):]
+  faults += fault_impl[fault_impl.index('uint8_t fault_status'):fault_impl.index('#endif  // BOARD_SYS_FAULTS_H')]
   code = r'''
 #include "opendbc/safety/tests/libsafety/safety.c"
 uint32_t heartbeat_counter, heartbeat_tick_counter, uptime_cnt, ignition_can_cnt, wake_on_can_cnt;
