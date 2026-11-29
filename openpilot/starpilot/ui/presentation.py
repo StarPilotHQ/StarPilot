@@ -115,6 +115,7 @@ class BitmapFonts:
     self._fonts: dict[str, rl.Font] = {}
     self._language_fonts: dict[str, rl.Font] = {}
     self._language_chars: set[str] = set()
+    self._display_text: dict[tuple[str, str], str] = {}
     self._measurements: dict[tuple, TextSize] = {}
     self._vertical_ink: dict[tuple, tuple[float, float]] = {}
     self._horizontal_ink: dict[tuple, tuple[float, float]] = {}
@@ -179,6 +180,20 @@ class BitmapFonts:
       rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
     return fonts[language]
 
+  def _display(self, text: str, role: FontRole) -> str:
+    """The translated, font-safe text that is drawn, cached per language."""
+    if role == FontRole.BRAND:
+      return text
+    if type(text) is not str:  # DisplayText is final and would share its source string's cache key
+      return native_text(tr(text))
+    key = multilang.language, text
+    shown = self._display_text.get(key)
+    if shown is None:
+      if len(self._display_text) >= 1024:
+        self._display_text.clear()
+      shown = self._display_text[key] = native_text(tr(text))
+    return shown
+
   def _optical_style(self, role: FontRole, fallback: bool = False) -> tuple[float, float]:
     if fallback:
       return 1., 0.
@@ -189,7 +204,7 @@ class BitmapFonts:
     return 1., 0.
 
   def measure(self, text: str, role: FontRole, size: float, *, spacing: float = 0, fallback: bool = False) -> TextSize:
-    text = native_text(tr(text)) if role != FontRole.BRAND else text
+    text = self._display(text, role)
     font = self._text_font(text, role, fallback)
     spacing = round(spacing, 4)
     width_scale, weight = self._optical_style(role, fallback)
@@ -211,7 +226,7 @@ class BitmapFonts:
 
   def vertical_ink(self, text: str, role: FontRole, size: float) -> tuple[float, float]:
     """Visible glyph top/bottom, independent of the font's padded line box."""
-    text = native_text(tr(text)) if role != FontRole.BRAND else text
+    text = self._display(text, role)
     key = (text, role, size)
     if key not in self._vertical_ink:
       font = self._text_font(text, role)
@@ -226,7 +241,7 @@ class BitmapFonts:
 
   def horizontal_ink(self, text: str, role: FontRole, size: float) -> tuple[float, float]:
     """Visible glyph left/right from the draw x, without the font's side bearings."""
-    text = native_text(tr(text)) if role != FontRole.BRAND else text
+    text = self._display(text, role)
     key = (text, role, size)
     if key not in self._horizontal_ink:
       font = self._text_font(text, role)
@@ -275,7 +290,7 @@ class BitmapFonts:
 
   def draw(self, text: str, role: FontRole, size: float, x: float, y: float, color: rl.Color = rl.WHITE,
            *, spacing: float = 0, fallback: bool = False) -> None:
-    text = native_text(tr(text)) if role != FontRole.BRAND else text
+    text = self._display(text, role)
     font = self._text_font(text, role, fallback)
     draw = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
     width_scale, weight = self._optical_style(role, fallback)
@@ -304,6 +319,7 @@ class BitmapFonts:
     self._glyph_ink.clear()
     self._codepoints.clear()
     self._measurements.clear()
+    self._display_text.clear()
 
   def __enter__(self):
     return self

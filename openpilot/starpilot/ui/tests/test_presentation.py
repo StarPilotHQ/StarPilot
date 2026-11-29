@@ -77,6 +77,7 @@ class TestBitmapFonts(unittest.TestCase):
     fonts = object.__new__(BitmapFonts)
     fonts.profile = Profile.COMPACT
     fonts._fonts = {"Inter-Regular.fnt": SimpleNamespace(texture=SimpleNamespace(id=1))}
+    fonts._display_text = {}
     with patch("openpilot.starpilot.ui.presentation.rl._orig_draw_text_ex", create=True) as raw_draw, \
          patch("openpilot.starpilot.ui.presentation.rl.draw_text_ex") as scaled_draw:
       fonts.draw("sample", FontRole.ROMAN, 36, 10, 20)
@@ -93,6 +94,7 @@ class TestLocalizedPresentation(unittest.TestCase):
     fonts = object.__new__(BitmapFonts)
     fonts.profile = Profile.COMPACT
     fonts._measurements = {}
+    fonts._display_text = {}
     font = SimpleNamespace(texture=SimpleNamespace(id=44))
     with patch('openpilot.starpilot.ui.presentation.tr', side_effect=lambda text: {'Home': 'ホーム'}.get(text, text)), \
          patch.object(fonts, '_text_font', return_value=font) as select, \
@@ -104,6 +106,29 @@ class TestLocalizedPresentation(unittest.TestCase):
       assert select.call_args.args[:2] == ('ホーム', FontRole.NORMAL)
       fonts.draw('StarPilot', FontRole.BRAND, 20, 10, 20)
       assert draw.call_args.args[1] == 'StarPilot'
+
+  def test_display_text_cache_is_per_language_and_never_retranslates_display_text(self):
+    from openpilot.system.ui.lib.display_translation import DisplayText
+    fonts = object.__new__(BitmapFonts)
+    fonts._display_text = {}
+    calls = []
+    def translate(text):
+      calls.append(text)
+      return text if isinstance(text, DisplayText) else DisplayText({'Home': 'ホーム'}.get(text, text))
+    with patch('openpilot.starpilot.ui.presentation.tr', side_effect=translate), \
+         patch('openpilot.starpilot.ui.presentation.multilang') as language:
+      language.language = 'ja'
+      assert fonts._display('Home', FontRole.NORMAL) == 'ホーム'
+      assert fonts._display('Home', FontRole.NORMAL) == 'ホーム'
+      assert calls == ['Home']
+      # Final text equal to a cached source string keeps its own value.
+      assert fonts._display(DisplayText('Home'), FontRole.NORMAL) == 'Home'
+      assert fonts._display('⠿ Grip', FontRole.NORMAL) == ':: Grip'
+      assert fonts._display('StarPilot', FontRole.BRAND) == 'StarPilot'
+      before = len(calls)
+      language.language = 'en'
+      fonts._display('Home', FontRole.NORMAL)
+      assert calls[before:] == ['Home']
 
   def test_native_language_font_uses_bundled_noto_and_releases_previous(self):
     fonts = object.__new__(BitmapFonts)
