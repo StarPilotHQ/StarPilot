@@ -202,7 +202,7 @@ class LongitudinalPlanner:
              lead_approach_key: LeadApproachKey | None = None,
              force_stop_provider: Callable[[float], StopPlan] | None = None,
              faster_lead_takeoff: bool = False, takeoff_drive_id: int = 0,
-             now_ns: int | None = None, drive_id: int = 0, wheel_coast=None, experimental_speed_nudge: bool = True):
+             now_ns: int | None = None, drive_id: int = 0, wheel_coast=None, experimental_speed_nudge: bool = False):
     if curve_ceiling is not None and curve_provider is not None:
       raise ValueError('choose explicit Curve ceiling or same-cycle provider')
     if self.plan_drive_id != drive_id:
@@ -585,20 +585,28 @@ class LongitudinalPlanner:
       not all(getattr(sm, health, {}).get(service, False)
               for health in ('alive', 'valid', 'freq_ok') for service in ('modelV2', 'carState', 'radarState'))
     )
-    use_nudge = traffic_mode is True or relaxed and experimental_speed_nudge is True
+    converge = experimental_speed_nudge is True
+    convergence_blocked = converge and (self.force_stop_plan.should_stop or
+                                        self.force_stop_plan.approach_distance_m > 0.0 or
+                                        downhill_error is not None or
+                                        (coast_plan is not None and (coast_plan.force_decel or coast_plan.pulse_coasting or
+                                                                     coast_plan.brake_floor is not None)))
     encouraged_model = self.encouragement.update(
       sm, self.CP, now_ns=sample_now_ns, drive_id=drive_id, dt=self.dt, target_speed=v_cruise,
       model_accel=output_a_target_e2e, mpc_accel=output_a_target_mpc, cruise_accel=self.a_cruise,
       lateral_accel=(v_ego ** 2 * steer_angle_without_offset * CV.DEG_TO_RAD / (self.CP.steerRatio * self.CP.wheelbase)
                      if self.CP.steerRatio > 0 and self.CP.wheelbase > 0 else math.inf),
-      blocked=bool(boost_blocked or not use_nudge or self.personality_boost_scale == 0.0),
-      scale=self.personality_boost_scale)
+      blocked=bool(boost_blocked or convergence_blocked or
+                   not (converge or traffic_mode is True) or self.personality_boost_scale == 0.0),
+      scale=self.personality_boost_scale, converge=converge,
+      follow_seconds=float(self.mpc.params[0, 4]) if converge else None)
     if boost_blocked or relaxed or traffic_mode is True or self.personality_boost_scale == 0.0:
       self.personality_accel_boost.reset()
     else:
       boosted_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0)
       scale = self.personality_boost_scale if output_a_target_e2e > 0.0 else min(self.personality_boost_scale, 1.0)
-      encouraged_model = output_a_target_e2e + scale * (boosted_model - output_a_target_e2e)
+      personality_model = output_a_target_e2e + scale * (boosted_model - output_a_target_e2e)
+      encouraged_model = max(personality_model, encouraged_model)
     manual_model = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise)
     output_a_target_e2e = output_a_target_e2e + curve_offset if curve_offset < 0.0 else max(manual_model, encouraged_model)
 

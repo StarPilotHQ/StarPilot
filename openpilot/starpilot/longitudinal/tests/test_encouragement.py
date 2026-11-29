@@ -92,7 +92,7 @@ def test_native_planner_helps_weak_clear_road_recovery_toward_set_speed(factory,
     sm['carState'].aEgo = .2
     sm['carState'].vCruise = 22.24 * 3.6
     sm['modelV2'].action.desiredAcceleration = .2
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.mpc.solution_status == 0
     assert planner.output_a_target <= planner.a_cruise + 1e-6
     assert not planner.output_should_stop
@@ -103,7 +103,7 @@ def test_native_planner_helps_weak_clear_road_recovery_toward_set_speed(factory,
     sm['carState'].aEgo = .2
     sm['carState'].vCruise = 22.24 * 3.6
     sm['modelV2'].action.desiredAcceleration = .2
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
   assert planner.encouragement.boost == pytest.approx(MAX_BOOST)
 
 
@@ -149,8 +149,8 @@ def test_native_planner_normal_acceleration_is_unchanged(factory, car):
     sm['carState'].aEgo = .4
     sm['modelV2'].action.desiredAcceleration = .4
     with patch.object(original.encouragement, 'update', side_effect=lambda *a, **kw: kw['model_accel']):
-      original.update(sm, now_ns=now)
-    current.update(sm, now_ns=now)
+      original.update(sm, now_ns=now, experimental_speed_nudge=True)
+    current.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert current.output_a_target == original.output_a_target
     assert current.output_should_stop == original.output_should_stop
     assert current.encouragement.boost == 0.
@@ -249,8 +249,8 @@ def test_real_native_planner_clear_road_across_families(factory, car):
   for tick in range(120):
     sm, now = frame(tick)
     with patch.object(original.encouragement, 'update', side_effect=lambda *a, **kw: kw['model_accel']):
-      original.update(sm, now_ns=now)
-    current.update(sm, now_ns=now)
+      original.update(sm, now_ns=now, experimental_speed_nudge=True)
+    current.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert current.mpc.solution_status == original.mpc.solution_status == 0
     assert current.output_a_target >= original.output_a_target
     assert current.output_a_target <= current.a_cruise + 1e-6
@@ -281,7 +281,7 @@ def test_native_planner_limits_and_immediate_withdrawal(case):
       if case == 'slc':
         options['cruise_ceiling'] = CruiseCeiling(19., ACTIVE)
       if case == 'turn':
-        sm['carState'].steeringAngleDeg = 5.
+        sm['carState'].steeringAngleDeg = 20.
       if case == 'force':
         sm['controlsState'].forceDecel = True
       if case == 'throttle':
@@ -297,8 +297,8 @@ def test_native_planner_limits_and_immediate_withdrawal(case):
       if case == 'traffic':
         options['traffic_mode'] = None
     with patch.object(original.encouragement, 'update', side_effect=lambda *a, **kw: kw['model_accel']):
-      original.update(sm, now_ns=now, **options)
-    current.update(sm, now_ns=now, **options)
+      original.update(sm, now_ns=now, experimental_speed_nudge=True, **options)
+    current.update(sm, now_ns=now, experimental_speed_nudge=True, **options)
     assert current.mpc.solution_status == original.mpc.solution_status == 0
     if tick >= 90:
       assert current.output_a_target <= original.output_a_target + 1e-6
@@ -315,17 +315,17 @@ def test_native_planner_override_release_uses_higher_request_without_stacking(fa
   planner = LongitudinalPlanner(params, init_v=20.)
   for tick in range(220):
     sm, now = frame(tick)
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
   assert planner.encouragement.boost == pytest.approx(MAX_BOOST)
   for tick in range(220, 260):
     sm, now = frame(tick)
     sm['carState'].gasPressed = True
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.encouragement.boost == 0.
   assert planner.accel_boost.total_boost == pytest.approx(.05)
   for tick in range(260, 480):
     sm, now = frame(tick)
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.mpc.solution_status == 0
     assert planner.accel_boost.total_boost == pytest.approx(.05)
     assert planner.output_a_target <= max(.05, planner.encouragement.boost) + 1e-6
@@ -334,7 +334,7 @@ def test_native_planner_override_release_uses_higher_request_without_stacking(fa
   assert planner.output_a_target == pytest.approx(MAX_BOOST, abs=.01)
   sm, now = frame(480)
   sm['selfdriveState'].enabled = False
-  planner.update(sm, now_ns=now)
+  planner.update(sm, now_ns=now, experimental_speed_nudge=True)
   assert planner.accel_boost.total_boost == planner.encouragement.boost == 0.
 
 
@@ -359,14 +359,14 @@ def test_native_planner_preserves_manual_override_input_and_boost():
   for tick in range(120):
     sm, now = frame(tick)
     with patch.object(planner.accel_boost, 'update', wraps=planner.accel_boost.update) as manual:
-      planner.update(sm, now_ns=now)
+      planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert manual.call_args.args[1] == 0.
   assert planner.encouragement.boost > 0.
   assert planner.accel_boost.boost_eligible
   for tick in range(120, 160):
     sm, now = frame(tick)
     sm['carState'].gasPressed = True
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.encouragement.boost == 0.
   assert planner.accel_boost.total_boost == pytest.approx(.05)
 
@@ -380,7 +380,7 @@ def test_native_planner_reaches_clear_road_boost_plateau(factory, car):
   planner = LongitudinalPlanner(params, init_v=20.)
   for tick in range(220):
     sm, now = frame(tick)
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.mpc.solution_status == 0
     assert planner.output_a_target <= planner.a_cruise + 1e-6
   assert planner.encouragement.boost == pytest.approx(MAX_BOOST)
@@ -408,7 +408,7 @@ def test_native_planner_recovers_despite_recorded_acceleration_noise(factory, ca
     sm['carState'].vEgo, sm['carState'].aEgo, sm['carState'].vCruise = speed, accel, set_kph
     sm['selfdriveState'].experimentalMode = experimental
     sm['modelV2'].action.desiredAcceleration = model_accel
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.mpc.solution_status == 0
     assert planner.output_a_target <= planner.a_cruise + 1e-6
     assert not planner.output_should_stop
@@ -446,7 +446,7 @@ def test_native_planner_speed_nudge_off_removes_entire_automatic_floor(factory, 
   planner = LongitudinalPlanner(params, init_v=20.)
   for tick in range(220):
     sm, now = frame(tick)
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
   assert planner.encouragement.boost > 0.
   for tick in range(220, 300):
     sm, now = frame(tick)
@@ -467,3 +467,42 @@ def test_plannerd_forwards_speed_nudge_choice_through_both_curve_paths(host):
   with patch('openpilot.selfdrive.controls.plannerd.confirm_curve_frame'):
     update_curve_frame(planner, sm, cp(), now, host=host, experimental_speed_nudge=False)
   assert planner.update.call_args.kwargs['experimental_speed_nudge'] is False
+
+
+@pytest.mark.parametrize('personality,traffic', [('relaxed', False), ('standard', False), ('aggressive', False), ('relaxed', True)])
+@pytest.mark.parametrize('scale', [0.0, .5, 1.0])
+def test_opt_in_convergence_uses_each_profile_strength(personality, traffic, scale):
+  current, off = (LongitudinalPlanner(cp(), init_v=20.) for _ in range(2))
+  current.personality_boost_scale = off.personality_boost_scale = scale
+  for tick in range(120):
+    sm, now = frame(tick)
+    sm['selfdriveState'].personality = personality
+    sm['carState'].steeringAngleDeg = 6.0
+    lead = sm['radarState'].leadOne
+    lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 85., 28., 28., 8.
+    current.update(sm, now_ns=now, traffic_mode=traffic, experimental_speed_nudge=True)
+    off.update(sm, now_ns=now, traffic_mode=traffic, experimental_speed_nudge=False)
+  assert current.mpc.solution_status == off.mpc.solution_status == 0
+  assert current.output_a_target <= current.a_cruise + 1e-6
+  if scale:
+    assert current.output_a_target > off.output_a_target + .05
+    assert current.output_a_target <= MAX_BOOST * scale + 1e-6
+  else:
+    assert current.output_a_target == off.output_a_target
+    assert current.encouragement.boost == 0.
+
+
+@pytest.mark.parametrize('field,value', [('vRel', -.01), ('vLead', 26.0), ('aLeadK', -.4), ('dRel', 20.)])
+def test_convergence_withdraws_immediately_when_either_lead_binds(field, value):
+  owner = Encouragement()
+  for tick in range(100):
+    step(owner, tick, converge=True, follow_seconds=1.5, lateral_accel=1.6)
+  assert owner.boost > 0.
+  sm, now = frame(100)
+  lead = sm['radarState'].leadTwo
+  lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 80., 29., 29., 9.
+  setattr(lead, field, value)
+  assert owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=27., model_accel=0.,
+                      mpc_accel=.8, cruise_accel=.8, lateral_accel=1.6, blocked=False,
+                      converge=True, follow_seconds=1.5) == 0.
+  assert owner.boost == 0.

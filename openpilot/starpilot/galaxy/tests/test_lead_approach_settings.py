@@ -17,7 +17,7 @@ from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 @pytest.fixture(params=[
   ("LeadApproachBuffer", "Approaching lead buffer", "Off"),
   ("FasterLeadTakeoff", "Faster Takeoffs", "Off"),
-  ("ExperimentalSpeedNudge", "Speed Nudge in Relaxed", "Off"),
+  ("ConvergeToSetSpeed", "Converge to Set Speed", "Off"),
   ("LowSpeedCruiseOnSet", "Low-Speed Cruise Start", "Off"),
   ("DisengageOnAccelerator", "Disengage on Accelerator Pedal", "Off"),
 ])
@@ -32,7 +32,7 @@ def setup(tmp_path, request):
 
 
 def page_row(gateway, label, section=None):
-  section = section or ("relaxed" if label == "Speed Nudge in Relaxed" else "profiles")
+  section = section or "profiles"
   page = gateway.page(section, "session", b"generation")
   index = next(index for index, row in enumerate(page["rows"]) if row["label"] == label)
   return page, index, page["rows"][index]
@@ -163,8 +163,8 @@ def test_galaxy_boost_slider_round_trip_and_planner_preference(tmp_path):
     intent = gateway.preview(page["view"], index, 0, "session", b"generation", value=str(chosen))
     assert gateway.confirm(intent["intent"], "session", b"generation")
     assert params.get(BOOST_KEYS[name]) == chosen
-  _, _, nudge = page_row(gateway, "Speed Nudge in Relaxed")
-  assert nudge["level"] == "advanced" and nudge["value"] == nudge["defaultValue"] == "Off"
+  _, _, nudge = page_row(gateway, "Converge to Set Speed")
+  assert nudge["level"] == "simple" and nudge["value"] == nudge["defaultValue"] == "Off"
   assert not viewer.sample(2_000_000_000)
   assert viewer.boost_scales == {"relaxed": .65, "standard": 1.5, "aggressive": 2., "traffic": 1.}
   Path(params.get_param_path(BOOST_KEYS["relaxed"])).write_bytes(b"201")
