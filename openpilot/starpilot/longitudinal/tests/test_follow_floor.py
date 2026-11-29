@@ -18,7 +18,7 @@ def test_registered_half_second_follow_reaches_mpc_and_resets_to_stock_owner(tmp
   params = Params(str(tmp_path))
   params.put_bool('CustomPersonalities', True, block=True)
   params.put('TrafficFollow', .5, block=True)
-  params.put('RelaxedFollow', .5, block=True)
+  params.put('AggressiveFollow', .5, block=True)
   settings = read_traffic_settings(params)
   assert settings.valid
   cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
