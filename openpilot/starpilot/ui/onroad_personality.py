@@ -56,16 +56,15 @@ class PersonalityWidget:
     driver_feedback = profile == Profile.LARGE or state.appearance.wheel_pedal_feedback
     self.draw(rect, personality=state.personality, has_lead=state.lead_detected,
               longitudinal_active=state.cruise_active, traffic_mode=state.traffic_selected or state.traffic_mode,
-              gas_override=state.gas_pressed_override and driver_feedback, visible=routine,
-              white_disengaged=profile == Profile.COMPACT)
+              gas_override=state.gas_pressed_override and driver_feedback, visible=routine)
 
   def draw(self, rect: rl.Rectangle, *, personality: int, has_lead: bool, longitudinal_active: bool,
-           traffic_mode: bool = False, gas_override: bool = False, visible: bool = True, fit: bool = True, white_disengaged: bool = False) -> None:
+           traffic_mode: bool = False, gas_override: bool = False, visible: bool = True, fit: bool = True) -> None:
     self._prepare()
     assert self._lead_car is not None
     alpha = self._alpha_filter.update(visible)
     engaged_lead = has_lead and longitudinal_active
-    white_target = 0.0 if engaged_lead else (1.0 if has_lead or white_disengaged and not longitudinal_active else 0.35)
+    white_target = 0.0 if engaged_lead else (1.0 if has_lead else 0.35)
     white_f, green_f = self._lead_car_filters
     if not longitudinal_active:
       white_f.x, green_f.x = white_target, 0.0
