@@ -43,6 +43,7 @@ from opendbc.car.gm.steering_authority import monitored_profile
 from openpilot.starpilot.car.gm.steering_companion import SteeringCompanion
 from openpilot.starpilot.car.hyundai.aol import qualified_ioniq6
 from opendbc.car.gm.values import CAR as GM_CAR
+from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car.gm.values import (GMFlags, bolt_pedal_in_drive_requires_low, is_bolt_euv_longitudinal, is_ordinary_ascm_profile,
                                   is_ordinary_camera_profile, is_ordinary_sdgm_profile, is_volt_ascm_longitudinal, malibu_hybrid_profile)
 from openpilot.starpilot.aol.intent import read_settings
@@ -1013,7 +1014,8 @@ class SelfdriveD:
            qualified_gm(self.CP) and not sample.cruiseState.available or
            (sample.gearShifter not in (car.CarState.GearShifter.drive, car.CarState.GearShifter.sport,
                                        car.CarState.GearShifter.low, car.CarState.GearShifter.brake) and
-            not (self.CP.carFingerprint == "SUBARU_LEGACY_2025" and sample.gearShifter == car.CarState.GearShifter.manumatic))
+            not (self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025} and
+                 sample.gearShifter == car.CarState.GearShifter.manumatic))
            for sample, valid in samples):
       return 0
     native = current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=session)
@@ -1319,7 +1321,7 @@ class SelfdriveD:
       # Saturation is already ignored during override; retire its held presentation too.
       alerts = [alert for alert in alerts if alert.alert_type != 'steerSaturated/warning']
       self.AM.alerts.pop('steerSaturated/warning', None)
-    if self.CP.carFingerprint == "SUBARU_LEGACY_2025":
+    if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
       alerts = [alert for alert in alerts if alert.alert_type not in ("pcmEnable/enable", "pcmDisable/userDisable")]
       self.AM.alerts.pop("pcmEnable/enable", None)
       self.AM.alerts.pop("pcmDisable/userDisable", None)

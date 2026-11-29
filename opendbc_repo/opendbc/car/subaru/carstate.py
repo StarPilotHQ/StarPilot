@@ -4,7 +4,7 @@ from opendbc.car import Bus, structs, create_button_events
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.subaru.stock_aol import qualified as stock_aol_qualified
-from opendbc.car.subaru.values import CAR, DBC, CanBus, SubaruFlags
+from opendbc.car.subaru.values import CAR, DBC, CanBus, FROGGER_ANGLE_SIBLINGS, SubaruFlags
 from opendbc.car import CanSignalRateCalculator
 
 # 8-speed Lineartronic CVT simulated paddle-shift ratios 1..8 on 0x48 Transmission.Gear
@@ -146,14 +146,14 @@ class CarState(CarStateBase):
 
     cp_transmission = cp_alt if self.CP.flags & SubaruFlags.HYBRID else cp
     can_gear = int(cp_transmission.vl["Transmission"]["Gear"])
-    if self.CP.carFingerprint == CAR.SUBARU_LEGACY_2025 and can_gear in SUBARU_CVT_MANUAL_GEARS:
+    if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025} and can_gear in SUBARU_CVT_MANUAL_GEARS:
       ret.gearShifter = structs.CarState.GearShifter.manumatic
     elif self.CP.carFingerprint == CAR.SUBARU_IMPREZA_2020 and (
       self._paddle_exit_paused(cp_transmission) or
       self.shifter_values.get(can_gear) in ("1", "2", "3", "4", "5", "6")
     ):
       ret.gearShifter = structs.CarState.GearShifter.manumatic
-    elif self.CP.carFingerprint == CAR.SUBARU_LEGACY_2025 and can_gear == 0:
+    elif self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025} and can_gear == 0:
       ret.gearShifter = structs.CarState.GearShifter.neutral
     else:
       ret.gearShifter = self.parse_gear_shifter(self.shifter_values.get(can_gear, None))
@@ -181,7 +181,7 @@ class CarState(CarStateBase):
     cp_cruise = cp_alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else cp
     cp_es_brake = cp_alt if self.CP.flags & SubaruFlags.GLOBAL_GEN2 else cp_cam
     soft_disable = False
-    if self.CP.carFingerprint == CAR.SUBARU_LEGACY_2025:
+    if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}:
       soft_disable = cp_cam.vl["ES_DashStatus"].get("Cruise_Soft_Disable", 0) != 0
 
     if self.CP.carFingerprint in (CAR.SUBARU_CROSSTREK_2025, CAR.SUBARU_IMPREZA_2025, CAR.SUBARU_LEGACY_2025,
@@ -229,7 +229,7 @@ class CarState(CarStateBase):
       self.es_lkas_state_msg = copy.copy(cp_cam.vl["ES_LKAS_State"])
       self.es_brake_msg = copy.copy(cp_es_brake.vl["ES_Brake"])
 
-      if self.CP.carFingerprint == CAR.SUBARU_LEGACY_2025:
+      if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}:
         cam_lkas_toggle = int(self.es_lkas_state_msg.get("LKAS_Dash_State", 0)) > 0
         steer_fault = bool(ret.steerFaultTemporary or ret.steerFaultPermanent)
         lkas_pressed = False

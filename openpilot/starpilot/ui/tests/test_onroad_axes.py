@@ -115,21 +115,22 @@ class TestOnroadAxes(unittest.TestCase):
   def test_legacy_2025_armed_stop_covers_creep_threshold_and_manumatic(self):
     self.ui.aol_runtime = True
     self.ui.CP.brand = 'subaru'
-    self.ui.CP.carFingerprint = 'SUBARU_LEGACY_2025'
     self.ui.CP.minSteerSpeed = 0.0
     car = self.ui.sm['carState']
     car.steerFaultTemporary = car.steerFaultPermanent = car.accFaulted = False
     self.publish_latch()
-    for gear in ('drive', 'manumatic'):
-      car.gearShifter = gear
-      car.standstill = False
-      for speed, expected_stop in ((0.0, True), (0.2, True), (0.3, True), (0.35, False)):
-        car.vEgo = speed
-        with self.subTest(gear=gear, speed=speed):
-          st = self.state(False, False)
-          self.assertEqual(st.aol_armed_at_stop, expected_stop)
-          expected_color = (10, 100, 98, 255) if expected_stop else (18, 40, 57, 255)
-          self.assertEqual(rgba(axis_status_color(st)), expected_color)
+    for fingerprint in ('SUBARU_LEGACY_2025', 'SUBARU_IMPREZA_2025', 'SUBARU_CROSSTREK_2025'):
+      self.ui.CP.carFingerprint = fingerprint
+      for gear in ('drive', 'manumatic'):
+        car.gearShifter = gear
+        car.standstill = False
+        for speed, expected_stop in ((0.0, True), (0.2, True), (0.3, True), (0.35, False)):
+          car.vEgo = speed
+          with self.subTest(fingerprint=fingerprint, gear=gear, speed=speed):
+            st = self.state(False, False)
+            self.assertEqual(st.aol_armed_at_stop, expected_stop)
+            expected_color = (10, 100, 98, 255) if expected_stop else (18, 40, 57, 255)
+            self.assertEqual(rgba(axis_status_color(st)), expected_color)
 
     self.ui.CP.carFingerprint = 'SUBARU_OUTBACK_2023'
     for gear, standstill, speed, expected_stop in (
