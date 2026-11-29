@@ -375,7 +375,7 @@ class CarState(CarStateBase):
       bus_timeout = cp.bus_timeout
       self.ev6_aol_source_healthy = bool(
         not bus_timeout and source is not None and source.timestamps
-        and source.valid(now, bus_timeout) and source.counter_fail < MAX_BAD_COUNTER
+        and source.valid(now) and source.counter_fail < MAX_BAD_COUNTER
         and 0 < self.ev6_aol_sample_stamp_ns <= now
         and now - self.ev6_aol_sample_stamp_ns <= source.timeout_threshold)
       values = cp.vl_all['CLU11']
@@ -578,7 +578,7 @@ class CarState(CarStateBase):
       bus_timeout = cp.bus_timeout
       self.ev6_aol_source_healthy = bool(
         not bus_timeout and source is not None and source.timestamps
-        and source.valid(now, bus_timeout) and source.counter_fail < MAX_BAD_COUNTER
+        and source.valid(now) and source.counter_fail < MAX_BAD_COUNTER
         and 0 < self.ev6_aol_sample_stamp_ns <= now
         and now - self.ev6_aol_sample_stamp_ns <= source.timeout_threshold)
       values = cp.vl_all[self.cruise_btns_msg_canfd]

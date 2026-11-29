@@ -2,6 +2,7 @@ import math
 
 import numpy as np
 
+from openpilot.cereal import messaging
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.highway_correction_gain import KEY, HighwayCorrectionGain, predicted_lateral_accels, read_gain
 
@@ -166,6 +167,26 @@ def test_gain_is_clamped():
   low = _run(HighwayCorrectionGain(), raw, gain=0.0)
   floor = _run(HighwayCorrectionGain(), raw, gain=0.1)
   np.testing.assert_allclose(low, floor, rtol=0, atol=1e-15)
+
+
+def test_prediction_reuses_only_the_same_model_packet():
+  hcg = HighwayCorrectionGain()
+
+  def packet(yaw_rate):
+    msg = messaging.new_message('modelV2')
+    msg.modelV2.position.t = [0., 2.]
+    msg.modelV2.velocity.x = [30., 30.]
+    msg.modelV2.orientationRate.z = [yaw_rate, yaw_rate]
+    return msg.as_reader().modelV2
+
+  first = packet(0.03125)
+  second = packet(0.0625)
+  predicted = hcg.predict(first)
+  assert predicted == (0.9375, 0.9375)
+  hcg.reset()
+  assert hcg.predict(first) is predicted
+  assert hcg.predict(second) == (1.875, 1.875)
+  assert hcg.predict(messaging.new_message('modelV2').as_reader().modelV2) is None
 
 
 def test_predicted_lateral_accels():
