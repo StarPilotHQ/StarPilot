@@ -52,6 +52,50 @@ def test_confidence_uses_model_probabilities_and_marks_unknown_as_unknown():
     assert gradient.call_args.args[4].r == 50
 
 
+def test_stationary_confidence_ball_tracks_native_color_with_no_movement():
+  from openpilot.selfdrive.ui.mici.onroad import confidence_ball
+  from openpilot.system.ui.lib.application import gui_app
+
+  with patch.object(gui_app, '_target_fps', 20):
+    native = confidence_ball.ConfidenceBall()
+    widget = MiciSidebarWidgets()
+  rect = rl.Rectangle(476, 0, 60, 80)
+  native._rect = rect
+  model = NS(meta=NS(disengagePredictions=NS(brakeDisengageProbs=[0.05], steerOverrideProbs=[0.05])))
+  native_ui = NS(status=UIStatus.ENGAGED, sm={'modelV2': model})
+  colors = set()
+  stamp = 1_000_000_000
+  with patch.object(confidence_ball, 'ui_state', native_ui), patch.object(confidence_ball, 'draw_circle_gradient') as moving, \
+       patch.object(rl, 'draw_rectangle_gradient_v') as stationary, patch.object(rl, 'draw_ring'):
+    for status, lateral, brake, steer, count in (
+        (UIStatus.ENGAGED, True, 0.05, 0.05, 30),
+        (UIStatus.OVERRIDE, True, 0.05, 0.05, 10),
+        (UIStatus.DISENGAGED, False, 0.05, 0.05, 30),
+        (UIStatus.DISENGAGED, True, 0.6, 0.2, 35),
+        (UIStatus.ENGAGED, True, 0.8, 0.8, 35),
+        (UIStatus.ENGAGED, True, 0.05, 0.05, 30)):
+      native_ui.status = status
+      native._render_lateral_active = lateral
+      model.meta.disengagePredictions.brakeDisengageProbs = [brake]
+      model.meta.disengagePredictions.steerOverrideProbs = [steer]
+      for _ in range(count):
+        native._update_state()
+        native._render(None)
+        widget._confidence_ball(rect, road(lateral_active=lateral, model_confidence=_model_confidence(model),
+                                          stock_confidence_source_fresh=True, stock_confidence_source_stamp_ns=stamp,
+                                          stock_confidence_drive_frame=1, model_confidence_engaged=status == UIStatus.ENGAGED,
+                                          model_confidence_overriding=status == UIStatus.OVERRIDE))
+        assert widget._confidence_filter.x == native._confidence_filter.x
+        assert stationary.call_args.args[:4] == (488, 22, 36, 36)
+        color = stationary.call_args.args[4]
+        rgb = (color.r, color.g, color.b)
+        stock_color = moving.call_args.args[-2]
+        assert rgb == (stock_color.r, stock_color.g, stock_color.b)
+        colors.add(rgb)
+        stamp += 50_000_000
+  assert colors == {(0, 255, 204), (255, 200, 0), (255, 0, 21), (255, 255, 255), (50, 50, 50)}
+
+
 def test_aol_model_geometry_uses_fresh_lateral_display_context(monkeypatch):
   renderer = native_model.ModelRenderer.__new__(native_model.ModelRenderer)
   renderer._init_markers()

@@ -892,6 +892,8 @@ class RuntimeSnapshotAdapter:
                          stock_confidence_source_stamp_ns=int(sm.logMonoTime["modelV2"]) if display_model is not None else None,
                          stock_confidence_drive_frame=after if started else None,
                          model_confidence=_model_confidence(display_model),
+                         model_confidence_engaged=bool(getattr(display_selfdrive, 'enabled', False)),
+                         model_confidence_overriding=str(getattr(display_selfdrive, 'state', '')) in ('preEnabled', 'overriding'),
                          lead_indicator_source_fresh=display_model is not None and display_radar is not None,
                          force_stop=bool(display_force_stop is not None and
                                          (display_force_stop.forceStopBraking or display_force_stop.forceStopHolding)))
