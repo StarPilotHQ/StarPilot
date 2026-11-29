@@ -356,6 +356,32 @@ class TestOnroadAxes(unittest.TestCase):
     self.assertEqual(rgba(axis_status_color(replace(combined, lateral_active=False))), (255, 105, 180, 255))
     self.assertEqual(rgba(axis_status_color(replace(combined, lateral_active=False, longitudinal_active=False))), (18, 40, 57, 255))
 
+  def test_end_to_end_cruise_reduction_does_not_color_the_border(self):
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
+    self.ui.sm['selfdriveState'].experimentalMode = True
+    car = self.ui.sm['carState']
+    self.ui.sm['slcState'].hasCeiling = False
+    car.vEgo, car.vCruise = 31.0, 97.0
+    plan = NS(aTarget=-0.6, hasLead=False, shouldStop=False, longitudinalPlanSource='cruise')
+    self.ui.sm.put('longitudinalPlan', plan)
+    self.assertEqual(rgba(axis_status_color(self.state(True, True))), (22, 127, 64, 255))
+    plan.longitudinalPlanSource = 'e2e'
+    self.assertEqual(rgba(axis_status_color(self.state(True, True))), (218, 111, 37, 255))
+    plan.longitudinalPlanSource = 'cruise'
+    plan.shouldStop = True
+    self.assertEqual(self.state(True, True).e2e_slowdown, 'Stopping')
+    plan.shouldStop = False
+    car.vEgo = 19.0
+    self.assertEqual(self.state(True, True).e2e_slowdown, 'Slowing')
+    self.ui.sm['deviceState'].startedMonoTime = NOW - 2_000_000_000
+    plan.modelMonoTime = NOW - 10_000_000
+    companion = NS(version=1, driveStartMonoTime=NOW - 2_000_000_000, forceStopEpisodeMonoTime=NOW - 20_000_000,
+                   forceStopBraking=False, forceStopHolding=False, modelMonoTime=plan.modelMonoTime, sourcePlanMonoTime=NOW)
+    self.ui.sm.put('starpilotLongitudinalPlan', companion)
+    self.assertEqual(self.state(True, True).e2e_slowdown, 'Stopping')
+    companion.sourcePlanMonoTime -= 1
+    self.assertEqual(self.state(True, True).e2e_slowdown, 'Slowing')
+
   def test_end_to_end_sidebar_uses_a_moon_until_the_planner_reports_a_specific_reason(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     self.ui.sm['selfdriveState'].experimentalMode = True

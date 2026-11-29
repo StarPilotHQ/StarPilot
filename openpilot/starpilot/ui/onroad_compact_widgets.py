@@ -144,7 +144,6 @@ class CompactHudRenderer:
     self._wheel: rl.Texture | None = None
     self._wheel_highlight: rl.Texture | None = None
     self._feedback = WheelFeedbackFade()
-    self._engaged_tint = CompactStatusFade(0.1)
     self._speed_limit_widget = SpeedLimitWidget(fonts, Profile.COMPACT)
     self._set_speed_alpha = FirstOrderFilter(0.0, 0.1, 1 / 60)
     self._wheel_alpha = FirstOrderFilter(0.0, 0.1, 1 / 60)
@@ -213,12 +212,9 @@ class CompactHudRenderer:
 
   def render_steering_wheel(self, state: OnroadState) -> None:
     color = self._feedback.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback, state.observed_ns, state.drive_frame)
-    tint = self._engaged_tint.update(state, state.lateral_active and state.longitudinal_active)
     steer_warning = compact_wheel_warning(state)
     if steer_warning:
       color = (255, 115, 0)
-    elif not state.appearance.wheel_pedal_feedback:
-      color = (round(255 * (1 - tint)), 255, round(255 - 191 * tint))
     if state.lateral_active:
       wheel_alpha = self._wheel_alpha.update(255 * 0.9)
       wheel_y = self._wheel_y.update(0)
@@ -235,7 +231,7 @@ class CompactHudRenderer:
       dest = rl.Rectangle(21 + wx + size / 2, 176 + wy + size / 2 + wheel_y, size, size)
       origin = rl.Vector2(size / 2, size / 2)
       rl.draw_texture_pro(self._wheel, source, dest, origin, 0, rl.Color(*color, int(wheel_alpha)))
-      highlight = int(wheel_alpha * (1.0 if steer_warning else tint if not state.appearance.wheel_pedal_feedback else 0.0))
+      highlight = int(wheel_alpha) if steer_warning else 0
       if self._wheel_highlight is not None and highlight:
         rl.draw_texture_pro(self._wheel_highlight, source, dest, origin, 0, rl.Color(255, 255, 255, highlight))
 

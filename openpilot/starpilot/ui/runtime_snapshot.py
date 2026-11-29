@@ -810,10 +810,21 @@ class RuntimeSnapshotAdapter:
         source = getattr(display_plan, 'longitudinalPlanSource', None)
         if source in ('lead0', 'lead1'):
           e2e_slowdown = "Lead vehicle"
+        elif (display_force_stop is not None and display_force_stop.version == 1 and
+              0 < drive_id == display_force_stop.driveStartMonoTime < display_force_stop.forceStopEpisodeMonoTime <=
+              display_force_stop.modelMonoTime == display_plan.modelMonoTime <= display_force_stop.sourcePlanMonoTime ==
+              sm.logMonoTime['longitudinalPlan'] == sm.logMonoTime['starpilotLongitudinalPlan']):
+          e2e_slowdown = "Stopping"
         elif source == 'cruise' and curve is not None and curve.applied and curve.controlling:
           e2e_slowdown = "Curve"
         else:
-          e2e_slowdown = "Slowing"
+          set_kph = _finite(getattr(display_car, 'vCruise', None), positive=True) if display_car_valid else None
+          road_speed = _finite(display_car.vEgo) if display_car_valid else None
+          speed_limit_braking = (slc is not None and slc.hasCeiling and set_kph is not None and
+                                 slc.effectiveCap < set_kph / 3.6)
+          if (source != 'cruise' or set_kph is None or road_speed is None or
+              road_speed <= set_kph / 3.6 or speed_limit_braking):
+            e2e_slowdown = "Slowing"
     onroad = OnroadState(weather_location=weather_location, developer_metrics=developer_metrics, stop_sign_observed_ns=stop_observed_ns,
                          engaged=display_lat_active or display_long_active or longitudinal_overridden, camera_available=started,
                          speed_mps=raw_speed, cruise_kph=cruise, speed_limit=observation,

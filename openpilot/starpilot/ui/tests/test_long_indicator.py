@@ -88,10 +88,9 @@ def test_selection_highlight_waits_for_alert_and_then_expires(display, monkeypat
 def test_gas_override_blinks_only_selected_bars_and_clears_on_disengagement(display, monkeypatch):
   monkeypatch.setattr(rl, 'get_time', lambda: 1.1)
   state = road(personality=1, gas_pressed_override=True, appearance=OnroadAppearance())
-  settle(display, state)
-  draws = display._draw_centered.call_args_list[-4:]
-  assert draws[1].args[3] == pytest.approx(.9, abs=.001)
+  draws = settle(display, state)
   assert draws[2].args[3] == pytest.approx(.9, abs=.001)
+  assert draws[4].args[3] == pytest.approx(.9, abs=.001)
   state = replace(state, appearance=OnroadAppearance(wheel_pedal_feedback=True))
   draws = settle(display, state)
   assert draws[2].args[3] == pytest.approx(.35, abs=.001)
@@ -231,9 +230,19 @@ def test_compact_configured_stock_cruise_keeps_the_dim_dial_before_engagement(di
   args = display._draw_centered.call_args.args
   assert args[0][0].path.endswith('/speed_dial.png') and args[3] == .32
 
-def test_default_compact_distance_draws_the_four_stock_images(display):
-  settle(display, road(personality=1, appearance=OnroadAppearance()))
-  calls = display._draw_centered.call_args_list[-4:]
-  assert [call.args[0][0].path.split('/')[-1] for call in calls] == [
-    'car.png', 'compact_distance_1.png', 'compact_distance_2.png', 'compact_distance_3.png']
-  assert [call.args[3] for call in calls] == pytest.approx([.9, .9, .9, .35], abs=.001)
+def test_default_compact_lead_and_distance_feedback(display, monkeypatch):
+  state = road(personality=1, lead_detected=False, appearance=OnroadAppearance())
+  settle(display, state)
+  assert display._draw_centered.call_args_list[-8].args[3] == pytest.approx(.35)
+  settle(display, replace(state, longitudinal_active=False))
+  assert display._draw_centered.call_args_list[-8].args[3] == pytest.approx(1.)
+  settle(display, replace(state, lead_detected=True))
+  assert display._draw_centered.call_args_list[-7].args[3] == pytest.approx(1., abs=.001)
+
+  monkeypatch.setattr(rl, 'get_time', lambda: 10.)
+  settle(display, replace(state, personality=2))
+  assert display._draw_centered.call_args_list[-1].args[3] > .99
+  monkeypatch.setattr(rl, 'get_time', lambda: 13.)
+  settle(display, replace(state, personality=2))
+  assert display._draw_centered.call_args_list[-1].args[3] < .001
+  assert display._draw_centered.call_args_list[-2].args[3] == pytest.approx(.9, abs=.001)

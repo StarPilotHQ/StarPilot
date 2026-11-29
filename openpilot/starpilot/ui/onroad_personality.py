@@ -16,7 +16,6 @@ class PersonalityWidget:
     self.fonts = fonts
     self._lead_car = None
     self._distance = []
-    self._compact_art: list[tuple[rl.Texture, int, int]] = []
     self._alpha_filter = FirstOrderFilter(0.0, 0.05, 1 / gui_app.target_fps)
     self._lead_car_filters = tuple(FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps) for _ in range(2))
     self._distance_filters = [(FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps),
@@ -55,33 +54,18 @@ class PersonalityWidget:
         self._draw_centered((texture, 56, 48), rect, 126, 0.9 if state.stock_cruise_active else 0.32)
       return
     driver_feedback = profile == Profile.LARGE or state.appearance.wheel_pedal_feedback
-    if not driver_feedback and not (state.traffic_selected or state.traffic_mode):
-      self._draw_compact_distance(rect, state, routine)
-      return
-    self.draw(rect, personality=state.personality, has_lead=state.lead_detected and (state.cruise_active or driver_feedback),
+    self.draw(rect, personality=state.personality, has_lead=state.lead_detected,
               longitudinal_active=state.cruise_active, traffic_mode=state.traffic_selected or state.traffic_mode,
-              gas_override=state.gas_pressed_override and driver_feedback, visible=routine)
-
-  def _draw_compact_distance(self, rect: rl.Rectangle, state: OnroadState, visible: bool) -> None:
-    if not self._compact_art:
-      self._compact_art = [(gui_app.texture(f'icons_mici/longitudinal/{name}.png'), width, height)
-                           for name, width, height in (('car', 40, 31), ('compact_distance_1', 33, 8),
-                                                       ('compact_distance_2', 40, 9), ('compact_distance_3', 48, 10))]
-    alpha = self._alpha_filter.update(visible)
-    active = state.cruise_active
-    lit_alpha = .9 if active else .63
-    for i, (art, y, intensity) in enumerate(zip(self._compact_art, (96, 123, 138, 155),
-                                               (self._lead_car_filters[0], *(f for f, _ in self._distance_filters)), strict=True)):
-      selected = state.lead_detected and active if i == 0 else i <= 1 + state.personality
-      self._draw_centered(art, rect, y, (.35 + (lit_alpha - .35) * intensity.update(selected)) * alpha)
+              gas_override=state.gas_pressed_override and driver_feedback, visible=routine,
+              white_disengaged=profile == Profile.COMPACT)
 
   def draw(self, rect: rl.Rectangle, *, personality: int, has_lead: bool, longitudinal_active: bool,
-           traffic_mode: bool = False, gas_override: bool = False, visible: bool = True, fit: bool = True) -> None:
+           traffic_mode: bool = False, gas_override: bool = False, visible: bool = True, fit: bool = True, white_disengaged: bool = False) -> None:
     self._prepare()
     assert self._lead_car is not None
     alpha = self._alpha_filter.update(visible)
     engaged_lead = has_lead and longitudinal_active
-    white_target = 0.0 if engaged_lead else (1.0 if has_lead else 0.35)
+    white_target = 0.0 if engaged_lead else (1.0 if has_lead or white_disengaged and not longitudinal_active else 0.35)
     white_f, green_f = self._lead_car_filters
     if not longitudinal_active:
       white_f.x, green_f.x = white_target, 0.0
