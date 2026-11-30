@@ -30,7 +30,8 @@ from openpilot.starpilot.system.starport.frame_source import (DEFAULT_PATH as DE
 from openpilot.starpilot.system.starport.projection_control import DEFAULT_CONTROL_SOCKET, NATIVE_FOCUS
 from openpilot.starpilot.system.starport.reachability import _open_projection, _tcp_failure_kind
 from openpilot.starpilot.system.starport.radio_watch import (RADIO_CHANGE_WINDOW as RADIO_CHANGE_WINDOW,
-                                                           RADIO_CHECK_INTERVAL as RADIO_CHECK_INTERVAL, SharedRadioWatch)
+                                                           RADIO_CHECK_INTERVAL as RADIO_CHECK_INTERVAL,
+                                                           SharedRadioWatch as SharedRadioWatch, watch_shared_radio)
 from openpilot.starpilot.system.starport.touch import DEFAULT_TOUCH_SOCKET, TouchEvent
 from openpilot.starpilot.system.starport.view import CAR_FRAME_PATH, ViewSource, renderer_available
 from openpilot.starpilot.system.starport.session import CODEC_H265, AuthenticationRejected, PeerRequestedStop, ProjectionSession, SharedRadioStall
@@ -2082,14 +2083,7 @@ class Supervisor:
                         renderer_log=identity_store.LOG_DIR / "car_ui.log")
     self._set(view=source.label, encoder=getattr(encoder, "backend", "libx264"), target_fps=fps)
     watch = LinkWatch(lease, self.log).start()
-    radio = None
-    if getattr(lease, "dedicated", False) and getattr(lease, "interface", "wlan0") != "wlan0":
-      radio = SharedRadioWatch(self.log, on_down=getattr(lease, "hold_home_wifi", None),
-                               on_stall=getattr(lease, "stop_home_join", None)).start()
-      session.radio_change = radio.recent
-      session.radio_stalled = radio.stalled
-      if not radio._carrier() and getattr(lease, "hold_home_wifi", None) is not None:
-        lease.hold_home_wifi()  # wlan0 is not on a network: it joins one under StarPort's control, not by itself
+    radio = watch_shared_radio(session, lease, self.log)
     try:
       from openpilot.starpilot.system.starport.media_audio import MediaAudio, music_control
       from openpilot.starpilot.system.starport.media_status import MediaStatus
