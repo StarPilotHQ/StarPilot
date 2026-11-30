@@ -6,17 +6,20 @@ and the 2026-11-24 standstill failure is unrepresentable in it. Here the
 100 Hz Throttle source is delivered pandad-style: every fifth tick the packet
 carries two Throttle frames, the CANParser accepts both, and capture() can only
 store the newest -- the stored counter jumps by 2. The StopAndGo ready clock
-must still reach 51 consecutive frames and emit the 3 kph hold pulse.
+must still reach 51 consecutive frames and send complete source-backed bursts.
 """
 
 import time as time_module
+
+import pytest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from opendbc.car import Bus, gen_empty_fingerprint
+from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.subaru.interface import CarInterface
 from opendbc.car.subaru.sng import prepare, selected
 from opendbc.car.subaru.values import CAR
+from opendbc.safety.tests.libsafety import libsafety_py
 from openpilot.cereal import messaging
 from openpilot.starpilot.car.subaru.sng_caller import update as sng_caller_update
 from openpilot.starpilot.car.subaru.tests.caller_helpers import CompleteCan
@@ -54,7 +57,12 @@ class FakeSubMaster:
       self.recv_time[name] = (now_ns - 1000) / 1e9
 
 
-def test_sng_hold_pulse_with_batched_throttle_delivery():
+@pytest.mark.parametrize('tick_ns', (10_000_000, 9_600_000))
+def test_sng_hold_pulse_with_batched_throttle_delivery(tick_ns):
+  safety = libsafety_py.libsafety
+  safety.init_tests()
+  safety.set_alternative_experience(0)
+  assert safety.set_safety_hooks(structs.CarParams.SafetyModel.subaru, 8) == 0
   cp = CarInterface.get_params(CAR.SUBARU_IMPREZA_2020, gen_empty_fingerprint(), [], False, False, False)
   prepare(cp, True)
   assert selected(cp)
@@ -90,8 +98,9 @@ def test_sng_hold_pulse_with_batched_throttle_delivery():
       throttle_taps = []
       ready_ticks = []
       max_duration = 0
-      for tick in range(200):
-        now = base_ns + tick * 10_000_000
+      for tick in range(670):
+        now = base_ns + tick * tick_ns
+        values['CruiseControl']['Cruise_Activated'] = int(tick >= 12)
         _virtual['ns'] = now
         frames = []
         if tick % 5 == 4:
@@ -99,6 +108,10 @@ def test_sng_hold_pulse_with_batched_throttle_delivery():
           # parser accepts from this tick's packet; frames() packs the newer.
           frames.append(stream.packers[Bus.pt].make_can_msg('Throttle', pt_bus, values["Throttle"]))
         frames.extend(stream.frames(values, tick=tick, omit=((Bus.pt, 'Brake_Pedal'),) if tick % 2 else ()))
+        safety.set_timer((now // 1000) & 0xffffffff)
+        for address, data, bus in frames:
+          safety.safety_rx_hook(libsafety_py.make_CANPacket(address, bus, data))
+        safety.safety_tick()
         ci.update([(now, frames)])
         assert ci.CS.out.standstill
         sm.update(now)
@@ -107,9 +120,12 @@ def test_sng_hold_pulse_with_batched_throttle_delivery():
         if tick >= 20:
           ready_ticks.append(bool(ci.CS.sng_lead_ready))
         max_duration = max(max_duration, ci.CC.frame - ci.CC.sng_owner.last_standstill_frame)
-        for address, data, _bus in sends:
+        for address, data, bus in sends:
           if address == 0x139 and data[2] == 53 and (data[3] & 15) == 0:
-            pulses.append(tick)
+            assert safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data)), tick
+            pulses.append(now)
+          elif address in (0x139, 0x40):
+            safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data))
           if address == 0x40 and data[4] == 5:
             throttle_taps.append(tick)
       # The batched ticks must not flap the lead-ready health signal...
@@ -117,11 +133,18 @@ def test_sng_hold_pulse_with_batched_throttle_delivery():
       # ...the standstill clock must run past the 51 consecutive frames the
       # hold pulse requires (it peaked at 24 in the 2026-11-24 incident)...
       assert max_duration > 50, max_duration
-      # ...and the spoofed 3 kph Brake_Pedal hold pulse must reach the wire,
-      # on roughly the designed 0.55 s cadence (two pulses in 2 s).
-      assert len(pulses) >= 2, pulses
+      bursts: list[list[int]] = []
+      for stamp in pulses:
+        if not bursts or stamp - bursts[-1][0] > 50_000_000:
+          bursts.append([])
+        bursts[-1].append(stamp)
+      assert len(bursts) >= 10, pulses
+      assert all(len(burst) == 3 for burst in bursts[:-1]), [len(burst) for burst in bursts]
+      assert all(b[0] - a[0] <= 570_000_000 for a, b in zip(bursts, bursts[1:], strict=False))
       # The departure tap must not fire: Close_Distance never enters 3.0-4.5 m.
       assert not throttle_taps, throttle_taps
   finally:
+    safety.init_tests()
+    safety.set_safety_hooks(structs.CarParams.SafetyModel.noOutput, 0)
     if _ADDED_BOOTTIME:
       del time_module.CLOCK_BOOTTIME
