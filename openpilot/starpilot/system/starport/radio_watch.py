@@ -42,6 +42,10 @@ class SharedRadioWatch:
     now = time.monotonic() if now is None else now
     return changed_at is not None and now - changed_at <= RADIO_CHANGE_WINDOW
 
+  def sharing(self) -> bool:
+    """Whether the other network is up, sharing the radio's airtime with the car."""
+    return self._carrier()
+
   def _read(self) -> str | None:
     try:
       return self.counter.read_text().strip()
@@ -77,3 +81,16 @@ class SharedRadioWatch:
       return self.carrier.read_text().strip() == "1"
     except OSError:
       return False  # reading carrier of a down interface fails with EINVAL
+
+
+def watch_shared_radio(session, lease, log: Callable[..., None]) -> SharedRadioWatch | None:
+  """Watch wlan0 while the car is on its own interface; None when the car link is wlan0 itself."""
+  if not getattr(lease, "dedicated", False) or getattr(lease, "interface", "wlan0") == "wlan0":
+    return None
+  hold = getattr(lease, "hold_home_wifi", None)
+  radio = SharedRadioWatch(log, on_down=hold, on_stall=getattr(lease, "stop_home_join", None)).start()
+  session.radio_change = lambda: radio.recent() or radio.sharing()
+  session.radio_stalled = radio.stalled
+  if not radio._carrier() and hold is not None:
+    hold()  # wlan0 is not on a network: it joins one under StarPort's control, not by itself
+  return radio

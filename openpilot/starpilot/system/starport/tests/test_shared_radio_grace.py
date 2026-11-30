@@ -148,6 +148,16 @@ def test_stall_keeps_a_join_that_already_connected(tmp_path, carrier, stopped):
   assert logged == ([] if stopped else ["other_wifi_join_kept"])
 
 
+@pytest.mark.parametrize("carrier, sharing", [("1\n", True), ("0\n", False), (None, False)])
+def test_watch_reports_a_joined_network_as_sharing_the_radio(tmp_path, carrier, sharing):
+  carrier_path = tmp_path / "carrier"
+  if carrier is not None:
+    carrier_path.write_text(carrier)
+  watch = SharedRadioWatch(lambda *a, **k: None, counter=tmp_path / "carrier_changes", carrier=carrier_path)
+  assert watch.sharing() == sharing
+  assert not watch.recent()  # no change happened, so only sharing grants the grace
+
+
 def test_watch_without_the_counter_never_reports(tmp_path):
   watch = SharedRadioWatch(lambda *a, **k: None, interval=0.01, counter=tmp_path / "missing").start()
   try:
