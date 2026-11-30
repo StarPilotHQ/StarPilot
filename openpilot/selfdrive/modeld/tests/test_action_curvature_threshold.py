@@ -52,18 +52,22 @@ def test_legacy_plan_action_is_unchanged():
   assert action.desiredAcceleration == pytest.approx(smooth_value(0.4, 0.1, 0.3))
 
 
-def test_bolt_interceptor_restores_legacy_smoothing_without_touching_longitudinal_action():
+@pytest.mark.parametrize("pedal", [False, True])
+@pytest.mark.parametrize("candidate, seconds", [
+  (CAR.CHEVROLET_BOLT_CC_2017, .1),
+  (CAR.CHEVROLET_BOLT_CC_2018_2021, .1),
+  (CAR.CHEVROLET_BOLT_CC_2022_2023, .1),
+  (CAR.CHEVROLET_BOLT_ACC_2022_2023, .1),
+  (CAR.CHEVROLET_BOLT_ACC_2022_2023_PEDAL, .1),
+  (CAR.CHEVROLET_BOLT_EUV, .1),
+  (CAR.CHEVROLET_VOLT_2019, 0.),
+])
+def test_bolt_restores_legacy_smoothing_without_touching_longitudinal_action(candidate, pedal, seconds):
   previous = log.ModelDataV2.Action(desiredCurvature=.001, desiredAcceleration=.1)
-  for candidate, pedal, seconds in (
-    (CAR.CHEVROLET_BOLT_CC_2017, True, 0.),
-    (CAR.CHEVROLET_BOLT_CC_2018_2021, False, 0.),
-    (CAR.CHEVROLET_BOLT_CC_2018_2021, True, .1),
-    (CAR.CHEVROLET_BOLT_CC_2022_2023, True, 0.),
-  ):
-    tau = bolt_smoothing(bolt_params(candidate, pedal=pedal))
-    assert tau == seconds
-    action = log.ModelDataV2.Action(desiredCurvature=.0016, desiredAcceleration=-.1, shouldStop=True)
-    filter_action(action, previous, 34., tau)
-    assert action.desiredCurvature == pytest.approx(smooth_value(.0016, .001, seconds))
-    assert action.desiredAcceleration == pytest.approx(-.1)
-    assert action.shouldStop
+  tau = bolt_smoothing(bolt_params(candidate, pedal=pedal))
+  assert tau == seconds
+  action = log.ModelDataV2.Action(desiredCurvature=.0016, desiredAcceleration=-.1, shouldStop=True)
+  filter_action(action, previous, 34., tau)
+  assert action.desiredCurvature == pytest.approx(smooth_value(.0016, .001, seconds))
+  assert action.desiredAcceleration == pytest.approx(-.1)
+  assert action.shouldStop
