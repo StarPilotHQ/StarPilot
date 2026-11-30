@@ -10,6 +10,7 @@ from opendbc.car.volkswagen.values import CAR
 from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.drive_helpers import get_curvature_from_plan, smooth_value
 from openpilot.selfdrive.modeld.constants import ModelConstants
+from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
 from openpilot.starpilot.car.subaru.smoothing import filter_action
 from openpilot.starpilot.car.volkswagen.model_smoothing import ControlSmoothing, POPV2_SHA256, seconds
 from openpilot.starpilot.models.status import ModelLoad, ModelVariant
@@ -109,11 +110,11 @@ def test_model_join_applies_matching_input_delay_and_exactly_one_filter():
   cp, load = setup()
   previous = log.ModelDataV2.Action(desiredCurvature=0.)
   action = log.ModelDataV2.Action(desiredCurvature=.001, desiredAcceleration=-.25, shouldStop=True)
-  env = {'CP': cp, 'receipt_owner': SimpleNamespace(load=load), 'v_ego': 18., 'subaru_smoothing': 0.,
+  env = {'CP': cp, 'bolt_smoothing': bolt_smoothing, 'receipt_owner': SimpleNamespace(load=load), 'v_ego': 18., 'subaru_smoothing': 0.,
          'subaru_smooth_seconds': lambda speed, maximum: 0., 'volkswagen_smoothing': seconds,
          'kona_tau': 0., 'LAT_SMOOTH_SECONDS': 0., 'sm': {'lateralDelay': SimpleNamespace(lateralDelay=.2893982231616974)},
          'action': action, 'prev_action': previous, 'filter_action': filter_action}
-  wanted = {'subaru_tau', 'volkswagen_tau', 'lat_delay'}
+  wanted = {'subaru_tau', 'volkswagen_tau', 'bolt_tau', 'steering_smoothing', 'lat_delay'}
   nodes = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and
            any(isinstance(t, ast.Name) and t.id in wanted for t in n.targets)]
   filters = [n for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and
