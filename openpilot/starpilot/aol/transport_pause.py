@@ -102,6 +102,7 @@ class TransportPauseFeedback:
     self.session = ''
     self.sequence = 0
     self.subaru_paddle_denial = None
+    self.subaru_paddle_eps_ns = 0
     self.signature = None
     self.paused = False
     self.qualified = False
@@ -1196,6 +1197,7 @@ class TransportPauseFeedback:
         self.cold_main_sparse_waiting = False
         self.subaru_braked_main = None
         self.subaru_paddle_denial = None
+        self.subaru_paddle_eps_ns = 0
         self.subaru_eps_brake_event_ns = 0
       stamp = int(sm.logMonoTime['aolAxisState'])
       reason = str(axis.faultReason)
@@ -1692,6 +1694,7 @@ class TransportPauseFeedback:
           if cp.brand == 'subaru' and self.availability_producer:
             self.subaru_lateral_grant_ns = max(self.subaru_lateral_grant_ns, int(native.observedMonoTime))
           self.subaru_braked_main = None
+          self.subaru_paddle_eps_ns = 0
           self.subaru_eps_brake_event_ns = 0
           self.lag_withdrawal_ns = 0
           self.cold_main_wait_ns = 0

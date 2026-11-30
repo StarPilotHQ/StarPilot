@@ -195,23 +195,33 @@ def retain_paused_restriction(feedback, sm, cp, state, axis, stamp, now_ns, *, l
   if retain_pending_restriction_recovery(feedback, sm, cp, state, axis, stamp, now_ns, latched=latched, producer=producer):
     return True
   from openpilot.starpilot.aol.transport_pause import _configured_transport_native
+  from openpilot.starpilot.car.subaru.aol import known_paddle_pause
   previous = feedback.signature
+  paddle = known_paddle_pause(cp, state)
+  # Keep the OFF proof through the same warning if the driver returns to Drive before it clears.
+  last_paddle_eps = getattr(feedback, 'subaru_paddle_eps_ns', 0)
+  held_off = (0 < last_paddle_eps <= now_ns <= last_paddle_eps + AXIS_MAX_AGE_NS and
+              (paddle or state.gearShifter == structs.CarState.GearShifter.drive))
+  paddle_eps = (paddle and state.steerFaultTemporary) or held_off
+  if paddle_eps and (previous is None or any(previous[9:13]) or axis.desiredLateral or axis.lateralActive):
+    return False
   if (not qualified(cp, marked_only=True) or cp.openpilotLongitudinalControl or
       not latched or feedback.failed or feedback.paused or
       feedback.retention_started_ns or feedback.source_retention_started_ns or
       previous is None or not feedback.session or not producer or
       previous[0] != previous[7] or previous[0] != feedback.session or previous[5] != 'none' or
-      previous[10] or previous[12] or previous[9] and not previous[11] or not previous[13] or previous[14:16] != (producer, int(axis.intentIntegrityEpoch)) or
+      previous[10] or previous[12] or previous[9] and not previous[11] or not (previous[13] or held_off) or
+      previous[14:16] != (producer, int(axis.intentIntegrityEpoch)) or
       axis.intentProducerSessionId != producer or str(axis.sessionId) != feedback.session or
-      str(axis.faultReason) != 'none' or not axis.nativeAcknowledged or
+      str(axis.faultReason) != 'none' or not (axis.nativeAcknowledged or paddle_eps) or
       str(axis.mode) != ('lateralOnly' if axis.lateralActive else 'off') or
       axis.lateralActive and not axis.desiredLateral or axis.desiredLongitudinal or axis.longitudinalActive or
       not 0 < previous[8] <= previous[2] <= now_ns <= previous[4] or now_ns - previous[8] > AXIS_MAX_AGE_NS or
       not previous[8] <= axis.sourceCarStateMonoTime <= stamp <= now_ns or now_ns - axis.sourceCarStateMonoTime > AXIS_MAX_AGE_NS or
-      not state.steerFaultTemporary or state.steerFaultPermanent or not state.canValid or state.canTimeout or
+      not (state.steerFaultTemporary or held_off) or state.steerFaultPermanent or not state.canValid or state.canTimeout or
       state.accFaulted or state.doorOpen or state.seatbeltUnlatched or state.vehicleSensorsInvalid or
-      state.steeringDisengage or state.buttonEvents or state.gasPressed or state.regenBraking or
-      (state.gearShifter != structs.CarState.GearShifter.drive and
+      state.steeringDisengage or state.buttonEvents or state.gasPressed and not paddle_eps or state.regenBraking or
+      (not paddle and state.gearShifter != structs.CarState.GearShifter.drive and
        not (cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025} and
             state.gearShifter == structs.CarState.GearShifter.manumatic)) or
       not state.cruiseState.available or state.cruiseState.enabled or
@@ -222,7 +232,10 @@ def retain_paused_restriction(feedback, sm, cp, state, axis, stamp, now_ns, *, l
   pending = feedback.pending_event
   matched = axis.faultEventMonoTime == event_ns <= stamp
   joined_event = max(axis.faultEventMonoTime, event_ns)
-  joining = bool(0 < restriction and previous[6] in (restriction, pending) and
+  paddle_onset = bool(paddle and not restriction and not pending and
+    0 < min(axis.faultEventMonoTime, event_ns) == previous[6] < joined_event <= now_ns and
+    now_ns - joined_event <= AXIS_MAX_AGE_NS)
+  joining = paddle_onset or bool(0 < restriction and previous[6] in (restriction, pending) and
     min(axis.faultEventMonoTime, event_ns) in (restriction, pending) and
     restriction < joined_event <= now_ns and now_ns - joined_event <= AXIS_MAX_AGE_NS and
     (not pending or joined_event >= pending))
@@ -232,17 +245,23 @@ def retain_paused_restriction(feedback, sm, cp, state, axis, stamp, now_ns, *, l
   if (not sm.seen['onroadEvents'] or not sm.valid['onroadEvents'] or not sm.alive['onroadEvents'] or
       not 0 < event_ns <= now_ns or now_ns - event_ns > 1_500_000_000 or not (matched or joining) or
       any(event.immediateDisable or
-          event.softDisable and event.name != log.OnroadEvent.EventName.steerTempUnavailable or
+          event.softDisable and event.name != log.OnroadEvent.EventName.steerTempUnavailable and
+          not (paddle_eps and event.name == log.OnroadEvent.EventName.wrongGear) or
           event.userDisable and not (event.name == log.OnroadEvent.EventName.pcmDisable or
             (state.brakePressed or feedback.subaru_eps_brake_event_ns == event_ns) and
             event.name == log.OnroadEvent.EventName.pedalPressed) for event in sm['onroadEvents'])):
     return False
   native = _configured_transport_native(sm, cp, feedback.session, now_ns, allow_restricted_lateral=True)
   if (native is None or not native.pandaInventory or native.requestedLateral != native.lateralAllowed or
+      paddle_eps and not native_off(native) or
       axis.lateralActive and not native.lateralAllowed or native.requestedLongitudinal or native.longitudinalAllowed or
       native.observedMonoTime < feedback.healthy_native_ns or
       feedback.healthy_inventory != (native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory))):
     return False
+  if paddle_eps and state.steerFaultTemporary:
+    feedback.subaru_paddle_eps_ns = now_ns
+  if paddle_onset:
+    feedback.temporary_eps_event_ns = min(axis.faultEventMonoTime, event_ns)
   if matched:
     feedback.pending_event = 0
     feedback.temporary_eps_event_ns = event_ns
@@ -257,6 +276,8 @@ def retain_paused_restriction(feedback, sm, cp, state, axis, stamp, now_ns, *, l
 def retain_pending_restriction_recovery(feedback, sm, cp, state, axis, stamp, now_ns, *, latched, producer):
   """Complete an existing EPS event join after recovery; never renew authority."""
   from openpilot.starpilot.aol.transport_pause import _healthy_transport_native, cp_identity
+  from openpilot.starpilot.car.subaru.aol import known_paddle_pause
+  paddle = known_paddle_pause(cp, state)
   previous = feedback.signature
   pending, restriction = feedback.pending_event, getattr(feedback, 'temporary_eps_event_ns', 0)
   if (not qualified(cp, marked_only=True) or not cp.pcmCruise or cp.openpilotLongitudinalControl or
@@ -279,26 +300,27 @@ def retain_pending_restriction_recovery(feedback, sm, cp, state, axis, stamp, no
       state.steerFaultTemporary or state.steerFaultPermanent or not state.canValid or state.canTimeout or
       state.accFaulted or state.doorOpen or state.seatbeltUnlatched or state.vehicleSensorsInvalid or
       state.steeringDisengage or state.buttonEvents or state.regenBraking or
-      (state.gearShifter != structs.CarState.GearShifter.drive and
+      (not paddle and state.gearShifter != structs.CarState.GearShifter.drive and
        not (cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025} and
             state.gearShifter == structs.CarState.GearShifter.manumatic)) or
       not state.cruiseState.available or state.cruiseState.enabled):
     return False
   event_ns = int(sm.logMonoTime['onroadEvents'])
-  temporary = (log.OnroadEvent.EventName.steerTempUnavailable, log.OnroadEvent.EventName.steerTempUnavailableSilent)
-  allowed = (*temporary, log.OnroadEvent.EventName.pcmDisable, log.OnroadEvent.EventName.gasPressedOverride,
-    log.OnroadEvent.EventName.steerOverride, log.OnroadEvent.EventName.pedalPressed)
+  names = log.OnroadEvent.EventName
+  temporary = (names.steerTempUnavailable, names.steerTempUnavailableSilent)
+  soft_allowed = (temporary[0], names.wrongGear) if paddle else (temporary[0],)
+  allowed = (temporary[1], *soft_allowed, names.pcmDisable, names.gasPressedOverride, names.steerOverride, names.pedalPressed)
   if (not sm.seen['onroadEvents'] or not sm.valid['onroadEvents'] or not sm.alive['onroadEvents'] or
       axis.faultEventMonoTime not in (restriction, pending) or event_ns not in (restriction, pending) or
       max(axis.faultEventMonoTime, event_ns) != pending or event_ns > stamp or
       not any(event.name in temporary for event in sm['onroadEvents']) or
-      any(event.name not in allowed or event.immediateDisable or event.softDisable and event.name != temporary[0] or
+      any(event.name not in allowed or event.immediateDisable or event.softDisable and event.name not in soft_allowed or
           event.userDisable and not (event.name == log.OnroadEvent.EventName.pcmDisable or
             (state.brakePressed or feedback.subaru_eps_brake_event_ns in (restriction, pending)) and
             event.name == log.OnroadEvent.EventName.pedalPressed) for event in sm['onroadEvents'])):
     return False
   native = _healthy_transport_native(sm, cp, state, feedback.session, now_ns)
-  if (native is None or not native.pandaInventory or native.requestedLateral != native.lateralAllowed or
+  if (native is None or not native.pandaInventory or native.requestedLateral != native.lateralAllowed or paddle and not native_off(native) or
       native.requestedLongitudinal or native.longitudinalAllowed or native.observedMonoTime < feedback.healthy_native_ns or
       feedback.healthy_inventory != (native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory))):
     return False

@@ -12,7 +12,7 @@ from opendbc.car import CanSignalRateCalculator
 SUBARU_CVT_MANUAL_GEARS = frozenset({129, 137, 145, 153, 161, 169, 177, 185, 193})
 # Drive range with ratio zero, with either state of the manual-mode bit.
 PADDLE_EXIT_GEARS = (1, 129)
-PADDLE_EXIT_WINDOW_NS = 750_000_000
+PADDLE_EXIT_WINDOW_NS = 2_000_000_000
 PADDLE_EXIT_PAUSE_NS = 150_000_000
 
 
