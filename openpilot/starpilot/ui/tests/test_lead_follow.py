@@ -13,7 +13,9 @@ from openpilot.starpilot.ui.tests.test_runtime_snapshot import NOW, ui_fake
 
 class FollowTimeTests(unittest.TestCase):
   def test_live_time_removes_the_planner_stop_margin(self):
-    self.assertAlmostEqual(follow_time_s(STOP_DISTANCE_M + 30.0, 20.0), 1.5)
+    current = follow_time_s(STOP_DISTANCE_M + 30.0, 20.0)
+    assert current is not None
+    self.assertAlmostEqual(current, 1.5)
     self.assertEqual(follow_time_s(3.0, 20.0), 0.0)
     for distance, speed in ((30.0, 1.0), (0.0, 20.0), (float("nan"), 20.0), ("x", 20.0), (30.0, None)):
       self.assertIsNone(follow_time_s(distance, speed))

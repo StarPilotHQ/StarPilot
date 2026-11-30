@@ -21,7 +21,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, LEAD_GAP_WIDGET, MODE_WIDGET, RAIL_WIDGETS, STOPPED_TIMER_WIDGET,
                                                          placement, rgba, widget_order, widget_size)
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
-from openpilot.starpilot.ui.lead_follow import follow_state
+from openpilot.starpilot.ui.lead_follow import follow_state, follow_text
 
 from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
 from openpilot.starpilot.ui.onroad_border import render_compact_half_borders, render_large_half_borders
@@ -53,8 +53,8 @@ ProjectionControlLayer = Callable[[OnroadState], None]
 LEAD_GAP_IDLE_COLOR = rl.Color(159, 178, 187, 255)
 FOLLOW_STATE_COLORS = {"far": LEAD_GAP_IDLE_COLOR, "target": rl.Color(61, 220, 132, 255),
                        "near": rl.Color(255, 176, 59, 255), "close": rl.Color(255, 77, 94, 255)}
-# Padding, live text size, target text size, divider width and height, gap.
-LEAD_GAP_GEOMETRY = {Profile.LARGE: (20, 64, 44, 3, 60, 16), Profile.COMPACT: (10, 40, 28, 2, 28, 8)}
+# Live text size, target text size, divider width and height, gap.
+LEAD_GAP_GEOMETRY = {Profile.LARGE: (64, 44, 3, 60, 16), Profile.COMPACT: (40, 28, 2, 28, 8)}
 
 
 def _load_fade(path: Path) -> rl.Texture:
@@ -302,7 +302,7 @@ class OnroadView:
       return
     rl.draw_rectangle_rounded(rl.Rectangle(left, top, width, height), 0.5, 8,
                               rl.Color(*rgba(state.customization, "cardFill", profile, LEAD_GAP_WIDGET)))
-    pad, live_size, target_size, divider_width, divider_height, gap = LEAD_GAP_GEOMETRY[profile]
+    live_size, target_size, divider_width, divider_height, gap = LEAD_GAP_GEOMETRY[profile]
     offset_px = 2 if profile == Profile.LARGE else 1
 
     def draw(text, role, size, x, color):
@@ -313,13 +313,15 @@ class OnroadView:
       return measured.width
 
     current, target = state.follow_time_s, state.follow_target_s
-    x = left + pad
-    x += draw("--" if current is None else f"{min(current, 9.9):.1f}", FontRole.BOLD, live_size, x,
+    content = (self.fonts.measure(follow_text(current), FontRole.BOLD, live_size).width + 2 * gap + divider_width +
+               self.fonts.measure(follow_text(target), FontRole.SEMI_BOLD, target_size).width)
+    x = left + (width - content) / 2
+    x += draw(follow_text(current), FontRole.BOLD, live_size, x,
               FOLLOW_STATE_COLORS.get(follow_state(current, target), LEAD_GAP_IDLE_COLOR)) + gap
     rl.draw_rectangle_rounded(rl.Rectangle(x, top + (height - divider_height) / 2, divider_width, divider_height), 1.0, 4,
                               rl.Color(255, 255, 255, 90))
     x += divider_width + gap
-    draw("--" if target is None else f"{target:.1f}", FontRole.SEMI_BOLD, target_size, x,
+    draw(follow_text(target), FontRole.SEMI_BOLD, target_size, x,
          rl.Color(*rgba(state.customization, "text", profile, LEAD_GAP_WIDGET)))
 
   def _weather(self, state: OnroadState, center_shift: float = 0) -> None:

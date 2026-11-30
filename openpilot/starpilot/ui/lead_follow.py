@@ -10,9 +10,10 @@ STOP_DISTANCE_M = 6.0
 MIN_SPEED_MPS = 2.0
 # get_T_FOLLOW defaults when no personality profile applies; traffic from the traffic follow table.
 DEFAULT_FOLLOW_S = {'traffic': 0.75, 'aggressive': 1.25, 'standard': 1.45, 'relaxed': 1.75}
-# Bands of live / target: on target within 15%, slightly close down to 70%, closer is too close.
-TARGET_BAND = 0.15
-CLOSE_RATIO = 0.7
+# Tenths of a second from the target: on target within 0.2 s either way, slightly close down to 0.4 s under, closer is too close.
+TARGET_BAND_TENTHS = 2
+CLOSE_BAND_TENTHS = 4
+MAX_SHOWN_S = 9.9
 
 
 def _finite(value) -> float | None:
@@ -31,16 +32,21 @@ def follow_time_s(distance_m, speed_mps) -> float | None:
   return max(0.0, (distance - STOP_DISTANCE_M) / speed)
 
 
+def follow_text(seconds: float | None) -> str:
+  return "--" if seconds is None else f"{min(seconds, MAX_SHOWN_S):.1f}"
+
+
 def follow_state(current: float | None, target: float | None) -> str:
   """'none', 'far', 'target', 'near' or 'close' for the live follow time against its target."""
   if current is None or target is None or not target > 0.0:
     return 'none'
-  ratio = current / target
-  if ratio > 1.0 + TARGET_BAND:
+  # Compare the numbers as shown, so the color always matches the display.
+  difference = round((float(follow_text(current)) - float(follow_text(target))) * 10)
+  if difference > TARGET_BAND_TENTHS:
     return 'far'
-  if ratio >= 1.0 - TARGET_BAND:
+  if difference >= -TARGET_BAND_TENTHS:
     return 'target'
-  return 'near' if ratio >= CLOSE_RATIO else 'close'
+  return 'near' if difference >= -CLOSE_BAND_TENTHS else 'close'
 
 
 class FollowTargetReader:
