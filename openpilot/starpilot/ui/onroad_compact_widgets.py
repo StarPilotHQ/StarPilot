@@ -13,7 +13,7 @@ from openpilot.starpilot.ui.raylib import rl
 
 from opendbc.car.structs import car
 from openpilot.common.filter_simple import FirstOrderFilter
-from openpilot.selfdrive.ui.mici.onroad import blend_colors
+from openpilot.selfdrive.ui.mici.onroad import confidence_colors
 from openpilot.starpilot.ui.onroad_customization import offset as widget_offset, placement, rgba, widget_size
 from openpilot.starpilot.ui.onroad_state import AlertSize, ObservationKind, OnroadState, is_lane_change_notice, manual_slc_confirmation
 from openpilot.starpilot.ui.onroad_curve import controlling as curve_controlling
@@ -101,38 +101,6 @@ def compact_wheel_warning(state: OnroadState) -> bool:
                'driverUnresponsive1', 'driverUnresponsive2', 'driverUnresponsive3'):
     return False
   return alert.user_prompt or alert.visual_alert == car.CarControl.HUDControl.VisualAlert.steerRequired
-
-
-class CompactStatusFade:
-  def __init__(self, time_constant: float):
-    self._time_constant = time_constant
-    self.reset()
-
-  def reset(self) -> None:
-    self._last_ns = self._override_ns = 0
-    self._drive_frame: int | None = None
-    self._amount = 0.0
-
-  def update(self, state: OnroadState, active: bool) -> float:
-    now = state.observed_ns
-    if not active:
-      self.reset()
-      return 0.0
-    if not now:
-      return float(not state.driver_override_active)
-    if state.drive_frame != self._drive_frame or now < self._last_ns:
-      self.reset()
-      self._drive_frame = state.drive_frame
-    if state.driver_override_active:
-      self._override_ns = now
-    enabled = not self._override_ns or now - self._override_ns >= 300_000_000
-    if not enabled or not self._last_ns:
-      self._amount = float(enabled)
-    else:
-      fade_start = max(self._last_ns, self._override_ns + 300_000_000) if self._override_ns else self._last_ns
-      self._amount += (1.0 - self._amount) * (1.0 - math.exp(-(now - fade_start) / 1e9 / self._time_constant))
-    self._last_ns = now
-    return self._amount
 
 
 class CompactHudRenderer:
@@ -281,8 +249,8 @@ class MiciSidebarWidgets:
   def __init__(self, fonts: BitmapFonts | None = None):
     self.fonts = fonts
     self.personality = PersonalityWidget(fonts)
-    self._confidence_filter = FirstOrderFilter(-0.5, 0.5, 1 / 60)
-    self._confidence_tint = CompactStatusFade(0.1)
+    from openpilot.system.ui.lib.application import gui_app
+    self._confidence_filter = FirstOrderFilter(-0.5, 0.5, 1 / gui_app.target_fps)
     self._confidence_drive_frame: int | None = None
     self._confidence_stamp_ns: int | None = None
 
@@ -333,13 +301,15 @@ class MiciSidebarWidgets:
               'cem_curve': 'curve', 'cem_signal': 'turn',
               'cem_speed': 'speed', 'cem_open_road': 'speed', 'cem_speed_limit': 'speed', 'ccm_speed': 'speed'}.get(reason)
       if family == 'E2E':
-        icon = {'Lead vehicle': 'lead', 'Curve': 'curve'}.get(state.e2e_slowdown)
+        icon = {'Lead vehicle': 'lead', 'Curve': 'curve', 'Slowing': 'slowdown'}.get(state.e2e_slowdown)
       if icon == 'stop':
         self._stop_icon(center)
       elif icon == 'lead':
         self._lead_icon(center)
       elif icon == 'curve':
         self._curve_icon(center)
+      elif icon == 'slowdown':
+        self._slowdown_icon(center)
       elif icon == 'turn':
         self._turn_icon(center, state)
       elif icon == 'speed':
@@ -354,28 +324,19 @@ class MiciSidebarWidgets:
   def _confidence_ball(self, rect: rl.Rectangle, state: OnroadState) -> None:
     radius = 18
     center_x, center_y = rect.x + rect.width / 2, rect.y + rect.height / 2
-    active = (state.lateral_active or state.longitudinal_active) and (state.alert.size == AlertSize.NONE or is_lane_change_notice(state.alert))
     stamp = state.stock_confidence_source_stamp_ns if state.stock_confidence_source_fresh else None
-    if (stamp is None or state.model_confidence is None or state.stock_confidence_drive_frame != self._confidence_drive_frame or
-        self._confidence_stamp_ns is not None and (stamp < self._confidence_stamp_ns or stamp - self._confidence_stamp_ns > 200_000_000)):
+    value = state.model_confidence if stamp is not None else None
+    if (value is None or state.stock_confidence_drive_frame != self._confidence_drive_frame or
+        self._confidence_stamp_ns is not None and stamp is not None and
+        (stamp < self._confidence_stamp_ns or stamp - self._confidence_stamp_ns > 200_000_000)):
       self._confidence_filter.x = -0.5
-      self._confidence_tint.reset()
     self._confidence_drive_frame = state.stock_confidence_drive_frame
     self._confidence_stamp_ns = stamp
-    visible = active and stamp is not None and state.model_confidence is not None
-    tint = self._confidence_tint.update(state, visible)
-    if visible and state.model_confidence is not None:
-      confidence = self._confidence_filter.update(state.model_confidence)
-      if confidence > 0.5:
-        top, bottom = rl.Color(0, 255, 204, 255), rl.Color(0, 255, 38, 255)
-      elif confidence > 0.2:
-        top, bottom = rl.Color(255, 200, 0, 255), rl.Color(255, 115, 0, 255)
-      else:
-        top, bottom = rl.Color(255, 0, 21, 255), rl.Color(255, 0, 89, 255)
-      top = blend_colors(rl.WHITE, top, tint)
-      bottom = blend_colors(rl.Color(82, 82, 82, 255), bottom, tint)
-    else:
-      top, bottom = rl.Color(50, 50, 50, 255), rl.Color(13, 13, 13, 255)
+    engaged = state.model_confidence_engaged or state.lateral_active
+    overriding = state.model_confidence_overriding
+    target = value if value is not None and (engaged or overriding) else -0.5
+    confidence = self._confidence_filter.update(target)
+    top, bottom = confidence_colors(confidence, engaged=value is not None and engaged, overriding=value is not None and overriding)
     rl.draw_rectangle_gradient_v(int(center_x - radius), int(center_y - radius), 2 * radius, 2 * radius, top, bottom)
     outer = math.ceil(radius * math.sqrt(2)) + 1
     rl.draw_ring(rl.Vector2(int(center_x), int(center_y)), radius, outer, 0, 360, 20, rl.BLACK)
@@ -391,9 +352,10 @@ class MiciSidebarWidgets:
 
   def _slowdown_icon(self, rect: rl.Rectangle) -> None:
     cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
-    blue = rl.Color(112, 192, 216, 255)
-    _line(cx - 12, cy - 5, cx, cy + 7, blue, 4)
-    _line(cx, cy + 7, cx + 12, cy - 5, blue, 4)
+    amber = rl.Color(255, 155, 63, 255)
+    _line(cx, cy - 13, cx, cy + 13, amber, 4)
+    _line(cx - 11, cy + 2, cx, cy + 13, amber, 4)
+    _line(cx, cy + 13, cx + 11, cy + 2, amber, 4)
 
   def _stop_icon(self, rect: rl.Rectangle) -> None:
     draw_stop_light_icon(rect)

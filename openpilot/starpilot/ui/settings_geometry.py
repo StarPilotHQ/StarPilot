@@ -225,7 +225,12 @@ def draw_constellation_nodes(
     rl.draw_circle(nx, ny, max(1.0, core_r), rl.Color(col.r, col.g, col.b, min(255, ca)))
 
 def constellation(title, rect):
-  rng = random.Random(f"{title}:{int(rect.x)}:{int(rect.y)}")
+  return _constellation(title, int(rect.x), int(rect.y))
+
+
+@lru_cache(maxsize=128)
+def _constellation(title: str, x: int, y: int) -> tuple[list[dict], list[tuple[int, int]]]:
+  rng = random.Random(f"{title}:{x}:{y}")
   return _build_constellation_nodes(rng, 3 + rng.randint(0, 2), _CONST_REGIONS_TILE,
                                     r_min=0.05, r_max=0.11, min_sep=0.07, x_margin=0.04, y_margin=0.04)
 

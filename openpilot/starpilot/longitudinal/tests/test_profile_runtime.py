@@ -66,14 +66,15 @@ class ProfileRuntimeTests(unittest.TestCase):
     settings = read_traffic_settings(self.params)
     self.assertTrue(settings.valid)
     self.assertFalse(settings.profile_enabled)
-    for speed, expected in ((0.0, 0.75), (12.5, 1.175), (25.0, 1.6), (30.0, 1.6)):
+    for speed, expected in ((0.0, 0.75), (12.5, 1.0), (25.0, 1.25), (30.0, 1.25)):
       with self.subTest(speed=speed):
         tuning = resolve(settings, log.LongitudinalPersonality.aggressive, speed, self.cp, traffic_mode=True)
         assert tuning is not None
         self.assertEqual(tuning.personality_id, 'traffic')
         self.assertAlmostEqual(tuning.follow_seconds, expected)
+        jerk = 1.0 - 0.5 * min(speed / 25.0, 1.0)
         self.assertEqual((tuning.acceleration_jerk, tuning.deceleration_jerk, tuning.speed_jerk,
-                          tuning.speed_decrease_jerk, tuning.danger_jerk), (1.0,) * 5)
+                          tuning.speed_decrease_jerk, tuning.danger_jerk), (jerk, jerk, jerk, jerk, 1.0))
         self.assertAlmostEqual(required_float(tuning.cruise_brake_magnitude), 0.42)
     for speed, expected in ((0.0, 1.10), (5.0, 0.87), (10.0, 0.67), (12.5, 0.60),
                             (15.0, 0.53), (20.0, 0.44), (25.0, 0.34), (40.0, 0.23)):
@@ -83,7 +84,7 @@ class ProfileRuntimeTests(unittest.TestCase):
         self.assertAlmostEqual(required_float(tuning.acceleration_max), expected)
     host = ProfileHost(self.params)
     self.assertAlmostEqual(require_value(host.sample(1_000_000_000, log.LongitudinalPersonality.aggressive,
-                                       12.5, self.cp, traffic_mode=True)).follow_seconds, 1.175)
+                                       12.5, self.cp, traffic_mode=True)).follow_seconds, 1.0)
     self.assertIsNone(host.sample(1_010_000_000, log.LongitudinalPersonality.aggressive,
                                   12.5, self.cp, traffic_mode=None))
     self.assertIsNone(ProfileSmoother().sample(None, log.LongitudinalPersonality.standard, 0.05, traffic_mode=None))
@@ -127,10 +128,13 @@ class ProfileRuntimeTests(unittest.TestCase):
   def test_traffic_saved_jerk_and_follow_interpolate_on_0_to_25_mps(self):
     self.params.put_bool('CustomPersonalities', True, block=True)
     self.params.put('TrafficFollow', 0.9, block=True)
-    self.params.put('RelaxedFollow', 1.7, block=True)
+    self.params.put('RelaxedFollow', 2.1, block=True)
+    self.params.put('AggressiveFollow', 1.7, block=True)
+    self.params.put('AggressiveFollowHigh', 1.7, block=True)
     for suffix in ('JerkAcceleration', 'JerkDeceleration', 'JerkSpeed', 'JerkSpeedDecrease', 'JerkDanger'):
       self.params.put('Traffic' + suffix, 150.0, block=True)
-      self.params.put('Relaxed' + suffix, 50.0, block=True)
+      self.params.put('Relaxed' + suffix, 175.0, block=True)
+      self.params.put('Aggressive' + suffix, 50.0, block=True)
     settings = read_traffic_settings(self.params)
     self.assertTrue(settings.valid)
     for speed, follow, jerk in ((0.0, 0.9, 1.5), (12.5, 1.3, 1.0),
@@ -142,6 +146,11 @@ class ProfileRuntimeTests(unittest.TestCase):
         for component in (tuning.acceleration_jerk, tuning.deceleration_jerk, tuning.speed_jerk,
                           tuning.speed_decrease_jerk, tuning.danger_jerk):
           self.assertAlmostEqual(component, jerk)
+    self.params.put('AggressiveFollowHigh', 1.0, block=True)
+    settings = read_traffic_settings(self.params)
+    fast = resolve(settings, log.LongitudinalPersonality.relaxed, 40.0, self.cp, traffic_mode=True)
+    assert fast is not None
+    self.assertAlmostEqual(fast.follow_seconds, 1.0)
     profiles = default_personality_profiles(False)
     profiles['traffic']['following'] = {'preset': 'custom', 'curve': [2.25] * 10}
     self.params.put('LongitudinalPersonalityProfiles', legacy_document(profiles, enabled=True), block=True)
@@ -252,7 +261,7 @@ class ProfileRuntimeTests(unittest.TestCase):
     self.params.put('TrafficFollow', 0.5, block=True)
     half_second = host.sample(1_030_000_000, log.LongitudinalPersonality.standard, 12.5, self.cp, traffic_mode=True)
     assert half_second is not None
-    self.assertAlmostEqual(half_second.follow_seconds, 1.05)
+    self.assertAlmostEqual(half_second.follow_seconds, 0.875)
 
   def test_traffic_smoother_rejects_invalid_target_and_starts_from_native_personality(self):
     smoother = ProfileSmoother()
@@ -261,7 +270,7 @@ class ProfileRuntimeTests(unittest.TestCase):
     assert target is not None
     first = smoother.sample(target, log.LongitudinalPersonality.standard, 0.05, traffic_mode=True)
     assert first is not None
-    self.assertAlmostEqual(first.follow_seconds, 1.50)  # Ordinary standard starts at 1.45 s.
+    self.assertAlmostEqual(first.follow_seconds, 1.40)  # Ordinary standard starts at 1.45 s.
     self.assertGreaterEqual(first.follow_seconds, min(1.45, target.follow_seconds))
     invalid = ProfileTuning('traffic', 0.49, 1.0, 1.0, 1.0, 1.0, 1.0)
     self.assertIsNone(smoother.sample(invalid, log.LongitudinalPersonality.standard, 0.05,

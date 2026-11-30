@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from opendbc.car.structs import car
 from openpilot.starpilot.longitudinal.accel_profile import A_CRUISE_MAX_VALS_TRAFFIC_ALL, interpolate_accel_profile
-from openpilot.starpilot.longitudinal.profile_runtime import TRAFFIC_CRUISE_BRAKE_MAGNITUDE
+from openpilot.starpilot.longitudinal.profile_runtime import TRAFFIC_CRUISE_BRAKE_MAGNITUDE, read_traffic_settings, traffic_follow_seconds
 from openpilot.starpilot.longitudinal.profile_document import (
   ACCELERATION_PRESETS, ACCELERATION_SPEEDS_MPH, BRAKING_PRESETS, FOLLOWING_PRESETS, CURVE_BOUNDS,
   DEFAULT_DECELERATION_PROFILE, MAX_EXTRA_STOPPED_GAP_M, default_personality_profiles, initial_custom_curve,
@@ -92,12 +92,10 @@ def edit_document(self: FeatureSettingsOwner, key: str, value: str, *, seed_capa
         elif category == "braking":
           reference = [round(TRAFFIC_CRUISE_BRAKE_MAGNITUDE, 4)] * len(ACCELERATION_SPEEDS_MPH)
         else:
-          source = dict(self.traffic_profiles._sources()[0])
-          low, low_valid = self.traffic_profiles._value("TrafficFollow", source["TrafficFollow"])
-          high, high_valid = self.traffic_profiles._value("RelaxedFollow", source["RelaxedFollow"])
-          if not low_valid or not high_valid or low is None or high is None:
+          traffic = read_traffic_settings(self.params)
+          if not traffic.valid:
             return None
-          reference = [round(low + (high - low) * min(speed * MPH_TO_MPS / 25.0, 1.0), 4)
+          reference = [round(traffic_follow_seconds(traffic, speed * MPH_TO_MPS), 4)
                        for speed in FOLLOWING_SPEEDS_MPH]
       else:
         low, high = CURVE_BOUNDS[category]

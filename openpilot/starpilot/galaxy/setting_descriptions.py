@@ -407,10 +407,10 @@ def purpose(row):
               'braking': 'Sets braking response at this speed. Higher values allow stronger braking.'}[category]
   if key.startswith(('Aggressive', 'Standard', 'Relaxed', 'Traffic')):
     if key == 'TrafficFollow':
-      return 'Sets following time at low speeds in Traffic mode, blending toward Relaxed as speed rises.'
+      return 'Sets following time at low speeds in Traffic mode, blending toward Aggressive as speed rises.'
     suffix = next((name for name in VALUE_HELP if key.endswith(name)), None)
     value = VALUE_HELP.get(suffix)
-    return value + ' Blends toward Relaxed as speed rises in Traffic mode.' if value and key.startswith('Traffic') else value
+    return value + ' Blends toward Aggressive as speed rises in Traffic mode.' if value and key.startswith('Traffic') else value
   if key in SLC_OFFSET_KEYS:
     return 'Adds or subtracts this offset from the accepted speed limit within the displayed speed range.'
   if key.startswith('long_repair:'):

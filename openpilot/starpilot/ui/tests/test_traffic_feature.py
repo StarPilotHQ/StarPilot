@@ -155,10 +155,12 @@ class TrafficFeatureTests(unittest.TestCase):
     self.assertEqual(self.owner.snapshot("traffic/braking", parked=True, system_long=True,
                                         lateral_context=False, metric=False).rows[1].minimum, 0.35)
 
+    self.params.put_bool("CustomPersonalities", True, block=True)
     self.params.put("TrafficFollow", 0.8, block=True)
     self.params.put("RelaxedFollow", 1.8, block=True)
+    self.params.put("AggressiveFollowHigh", 1.1, block=True)
     following = select("following", "custom")
-    self.assertEqual((following["curve"][0], following["curve"][-1]), (0.8, 1.8))
+    self.assertEqual((following["curve"][0], following["curve"][-1]), (0.8, 1.1))
 
     self.cp.transmissionType = car.CarParams.TransmissionType.direct
     Path(self.params.get_param_path("LongitudinalPersonalityProfiles")).write_bytes(

@@ -152,7 +152,7 @@ assert.match(SettingsPage.template, /:initial-panel="state\.layoutPanel" @target
 assert.doesNotMatch(SettingsPage.template, /Use Colors &amp; Layout to arrange widgets and change colors/)
 assert.match(SettingsPage.template, /Configure lane-change assistance, signal timing, steering pace and following gap\./)
 assert.match(SettingsPage.template, /Adjust acceleration, braking and following for each driving personality\./)
-assert.match(SettingsPage.template, /Tune low-speed following and jerk, blending toward Relaxed at higher speeds\./)
+assert.match(SettingsPage.template, /Tune low-speed following and jerk, blending toward Aggressive at higher speeds\./)
 const app = (await import('node:fs')).readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8')
 assert.match(app, /:initial-panel="route\.path === '\/appearance' \? 'display' : 'widgets'"/)
 const pageRows = SettingsPage.computed.visibleRows.call({ state: { data: { rows: [

@@ -92,14 +92,16 @@ class SettingsAssets:
       raise
     self._icons[key] = target
 
-  def icon(self, name: str, x: float, y: float, scale: float, color: rl.Color) -> None:
-    target = self._icons[(name, scale, color.r, color.g, color.b, color.a)]
+  def icons(self, placed: list[tuple[str, float, float]], scale: float, color: rl.Color) -> None:
+    """Draw prepared (name, x, y) icons in one premultiplied pass, since each blend change flushes Raylib's batch."""
     padding = max(1, math.ceil(3 * scale))
-    width, height = target.texture.width, target.texture.height
     rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
     try:
-      rl.draw_texture_pro(target.texture, rl.Rectangle(0, 0, width, -height),
-                          rl.Rectangle(x - padding, y - padding, width, height), rl.Vector2(0, 0), 0, rl.WHITE)
+      for name, x, y in placed:
+        target = self._icons[(name, scale, color.r, color.g, color.b, color.a)]
+        width, height = target.texture.width, target.texture.height
+        rl.draw_texture_pro(target.texture, rl.Rectangle(0, 0, width, -height),
+                            rl.Rectangle(x - padding, y - padding, width, height), rl.Vector2(0, 0), 0, rl.WHITE)
     finally:
       rl.end_blend_mode()
 

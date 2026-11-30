@@ -3,6 +3,7 @@
 import math
 
 from openpilot.starpilot.longitudinal.profile_document import PERSONALITY_PROFILES_PARAM
+from openpilot.starpilot.longitudinal.profile_preferences import TRAFFIC_NUMBER_KEYS
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest
@@ -12,9 +13,7 @@ from openpilot.starpilot.ui.long_profile_feature import VALUE_HELP
 FOLLOW = "TrafficFollow"
 JERKS = ("TrafficJerkAcceleration", "TrafficJerkDeceleration", "TrafficJerkSpeed",
          "TrafficJerkSpeedDecrease", "TrafficJerkDanger")
-RELAXED = ("RelaxedFollow", "RelaxedJerkAcceleration", "RelaxedJerkDeceleration", "RelaxedJerkSpeed",
-           "RelaxedJerkSpeedDecrease", "RelaxedJerkDanger")
-SOURCES = ("CustomPersonalities", PERSONALITY_PROFILES_PARAM, FOLLOW, *JERKS, *RELAXED)
+SOURCES = ("CustomPersonalities", PERSONALITY_PROFILES_PARAM, *TRAFFIC_NUMBER_KEYS)
 EDIT_KEYS = frozenset((FOLLOW, *JERKS))
 LABELS = {FOLLOW: "Low-speed follow", "TrafficJerkAcceleration": "Acceleration jerk",
           "TrafficJerkDeceleration": "Deceleration jerk", "TrafficJerkSpeed": "Speed jerk",
@@ -73,12 +72,12 @@ class TrafficFeature:
                              minimum=0.5 if key == FOLLOW else 25.0,
                              maximum=3.0 if key == FOLLOW else 200.0, unit=unit,
                              available=allowed and valid,
-                             reason=(active_note + ". " + ("Following time at low speeds; blends toward Relaxed as speed rises." if key == FOLLOW else
+                             reason=(active_note + ". " + ("Following time at low speeds; blends toward Aggressive as speed rises." if key == FOLLOW else
                                                           VALUE_HELP[key.removeprefix("Traffic")]) if valid else
                                      "Invalid saved value; original bytes remain unchanged"),
                              vehicle_fingerprint=fingerprint, capability=capability, dependencies=dependencies))
-    rows.append(FeatureRow("", "Higher-speed values", "Inherited from Relaxed follow and jerk settings",
-                           reason="With Custom Driving Profiles On, blends toward saved Relaxed values; otherwise defaults apply"))
+    rows.append(FeatureRow("", "Higher-speed values", "Inherited from Aggressive follow and jerk settings",
+                           reason="With Custom Driving Profiles On, blends toward saved Aggressive values; otherwise defaults apply"))
     return rows
 
   def apply(self, request: FeatureSettingsRequest) -> bool:
