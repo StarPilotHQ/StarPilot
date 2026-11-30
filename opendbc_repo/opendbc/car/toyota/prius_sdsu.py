@@ -40,9 +40,11 @@ def apply(cp):
 
 
 def configured(cp):
+  if cp is None or not cp.flags & int(ToyotaFlags.LONG_FILTER):
+    return False
   from opendbc.car.toyota.pedal_composite import parent_cp
   cp = parent_cp(cp)
-  if (cp is None or cp.brand != 'toyota' or cp.carFingerprint != CAR.TOYOTA_PRIUS or cp.notCar or cp.passive or
+  if (cp.brand != 'toyota' or cp.carFingerprint != CAR.TOYOTA_PRIUS or cp.notCar or cp.passive or
       cp.dashcamOnly or cp.secOcRequired or not cp.pcmCruise or len(cp.safetyConfigs) != 1 or
       cp.steerControlType != structs.CarParams.SteerControlType.torque):
     return False

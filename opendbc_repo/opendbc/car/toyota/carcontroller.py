@@ -338,6 +338,8 @@ class CarController(CarControllerBase):
     else:
       self.reset_auto_hold_state()
     if self.CP.openpilotLongitudinalControl:
+      legacy_advert_long = legacy_advert_filter.configured(self.CP)
+      legacy_rav4h_long = legacy_advert_long and self.CP.carFingerprint == CAR.TOYOTA_RAV4H
       # if user engages at a stop with foot on brake, PCM starts in a special cruise standstill mode. on resume press,
       # brakes can take a while to ramp up causing a lurch forward. prevent resume press until planner wants to move.
       # don't use CC.cruiseControl.resume since it is gated on CS.cruiseState.standstill which goes false for 3s after resume press
@@ -356,12 +358,12 @@ class CarController(CarControllerBase):
           CS.pcm_acc_status, CC.cruiseControl.resume, long_active)
         self.last_standstill = CS.out.standstill
       elif self.sdsu_hybrid or (advert_long and bool(self.CP.flags & ToyotaFlags.HYBRID) and
-                              not (legacy_advert_filter.enabled(self.CP) and self.CP.carFingerprint == CAR.TOYOTA_RAV4H)):
+                              not legacy_rav4h_long):
         # Retain the existing hybrid resume behavior while active. The shared
         # owner guard below still holds neutral when LONG or its source is lost.
         self.standstill_req = not long_active and CS.out.standstill
-      elif rav4h_long or (legacy_advert_filter.enabled(self.CP) and self.CP.carFingerprint == CAR.TOYOTA_RAV4H) or not self.CP.flags & ToyotaFlags.HYBRID.value:
-        should_resume = long_active and actuators.accel > 0 if rav4h_long or legacy_advert_filter.enabled(self.CP) else actuators.accel > 0
+      elif rav4h_long or legacy_rav4h_long or not self.CP.flags & ToyotaFlags.HYBRID.value:
+        should_resume = long_active and actuators.accel > 0 if rav4h_long or legacy_advert_long else actuators.accel > 0
         if should_resume:
           self.standstill_req = False
 
