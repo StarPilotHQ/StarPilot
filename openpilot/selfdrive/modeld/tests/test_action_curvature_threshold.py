@@ -6,8 +6,12 @@ import numpy as np
 import pytest
 
 from openpilot.cereal import log
+from opendbc.car.gm.values import CAR
 from openpilot.selfdrive.controls.lib.drive_helpers import smooth_value
 from openpilot.selfdrive.modeld.constants import LAT_SMOOTH_SECONDS
+from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
+from openpilot.starpilot.car.subaru.smoothing import filter_action
+from openpilot.starpilot.longitudinal.tests.test_bolt_cc_integrator import params as bolt_params
 
 
 def action_function():
@@ -46,3 +50,20 @@ def test_legacy_plan_action_is_unchanged():
   assert len(calls) == 1
   assert action.desiredCurvature == pytest.approx(smooth_value(0.02, 0.01, LAT_SMOOTH_SECONDS))
   assert action.desiredAcceleration == pytest.approx(smooth_value(0.4, 0.1, 0.3))
+
+
+def test_bolt_interceptor_restores_legacy_smoothing_without_touching_longitudinal_action():
+  previous = log.ModelDataV2.Action(desiredCurvature=.001, desiredAcceleration=.1)
+  for candidate, pedal, seconds in (
+    (CAR.CHEVROLET_BOLT_CC_2017, True, 0.),
+    (CAR.CHEVROLET_BOLT_CC_2018_2021, False, 0.),
+    (CAR.CHEVROLET_BOLT_CC_2018_2021, True, .1),
+    (CAR.CHEVROLET_BOLT_CC_2022_2023, True, 0.),
+  ):
+    tau = bolt_smoothing(bolt_params(candidate, pedal=pedal))
+    assert tau == seconds
+    action = log.ModelDataV2.Action(desiredCurvature=.0016, desiredAcceleration=-.1, shouldStop=True)
+    filter_action(action, previous, 34., tau)
+    assert action.desiredCurvature == pytest.approx(smooth_value(.0016, .001, seconds))
+    assert action.desiredAcceleration == pytest.approx(-.1)
+    assert action.shouldStop

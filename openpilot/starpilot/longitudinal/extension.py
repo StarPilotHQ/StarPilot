@@ -9,7 +9,7 @@ from opendbc.car.toyota.pedal import supports_standstill_resume
 from openpilot.starpilot.longitudinal.toyota_output_policy import COROLLA, ToyotaOutputPolicy, development_enabled, production_enabled
 from openpilot.starpilot.longitudinal.ioniq6_start import Ioniq6StartPolicy, StartEvidence, eligible as ioniq6_start_eligible
 from openpilot.starpilot.longitudinal.vehicle_policy import policy_for as vehicle_policy_for, stopping_decel_rate, stopping_policy_for
-from opendbc.car.gm.longitudinal import GMPedalStartPolicy, volt_sng_resume_policy_for
+from opendbc.car.gm.longitudinal import GMPedalLongitudinalPolicy, GMPedalStartPolicy, volt_sng_resume_policy_for
 from opendbc.car.gm.bolt_mode import policy_for as bolt_mode_policy_for
 
 LongCtrlState = car.CarControl.Actuators.LongControlState
@@ -30,6 +30,7 @@ class LongitudinalContext:
   force_stop_braking: bool = False
   toyota_resume_fresh: bool = False
   toyota_brake_release: bool = False
+  bolt_cruise_settle: bool = False
 
 
 class LongitudinalExtension:
@@ -168,9 +169,13 @@ class LongitudinalExtension:
       self.bolt_mode.update(context.experimental_mode, DT_CTRL)
     feedforward = (self.vehicle_policy.feedforward(a_target, CS.vEgo, last_output)
                    if self.vehicle_policy is not None else a_target)
-    freeze_integrator = (self.vehicle_policy.prepare_pid(pid, a_target, error, CS.vEgo, last_output, accel_limits,
-                                                        should_stop=should_stop, has_lead=context.has_lead)
-                         if self.vehicle_policy is not None else False)
+    freeze_integrator = False
+    if context.bolt_cruise_settle and isinstance(self.vehicle_policy, GMPedalLongitudinalPolicy):
+      freeze_integrator = self.vehicle_policy.prepare_pid(pid, a_target, error, CS.vEgo, last_output, accel_limits,
+                                                          should_stop=should_stop, gentle_cruise_settle=True)
+    elif self.vehicle_policy is not None:
+      freeze_integrator = self.vehicle_policy.prepare_pid(pid, a_target, error, CS.vEgo, last_output, accel_limits,
+                                                          should_stop=should_stop, has_lead=context.has_lead)
     if self.stopping_policy is not None:
       feedforward, stop_freeze = self.stopping_policy.prepare_pid(pid, a_target, error, CS, context)
       freeze_integrator |= stop_freeze
