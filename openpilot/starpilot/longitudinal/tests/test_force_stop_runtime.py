@@ -64,6 +64,31 @@ class ForceStopRuntimeFixture(unittest.TestCase):
 
 
 class ForceStopRuntimeTests(ForceStopRuntimeFixture):
+  def test_bolt_acc_default_offset_only_applies_to_no_lead_model_stops(self):
+    from unittest.mock import patch
+    from opendbc.car import gen_empty_fingerprint
+    from opendbc.car.gm.interface import CarInterface as GMInterface
+    from opendbc.car.gm.values import CAR as GM, is_bolt_euv_longitudinal
+
+    self.cp = GMInterface.get_params(GM.CHEVROLET_BOLT_ACC_2022_2023, gen_empty_fingerprint(), [], True, False, False)
+    self.assertTrue(is_bolt_euv_longitudinal(self.cp))
+    with patch.object(self.owner.policy, 'step', wraps=self.owner.policy.step) as step:
+      self.prime()
+      self.assertEqual(step.call_args.args[2], 4)
+      model_dropout = Frame(40)
+      model_dropout['modelV2'].position.x = []
+      self.sample(model_dropout)
+      self.assertFalse(step.call_args.args[0].perception_available)
+      self.assertEqual(step.call_args.args[2], 4)
+      with_lead = Frame(41)
+      lead = with_lead['radarState'].leadOne
+      lead.present, lead.dRel, lead.radar = True, 12., True
+      self.sample(with_lead)
+      self.assertEqual(step.call_args.args[2], 0)
+      self.params.put('ForceStopDistanceOffset', 4, block=True)
+      self.sample(Frame(70))
+      self.assertEqual(step.call_args.args[2], 4)
+
   def test_always_hold_selection_is_next_drive_and_preserves_hold(self):
     from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY
     self.params.put_bool(KEY, True, block=True)

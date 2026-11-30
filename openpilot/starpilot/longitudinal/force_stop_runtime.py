@@ -3,6 +3,7 @@
 from dataclasses import replace
 import math
 
+from opendbc.car.gm.values import CAR as GM, is_bolt_euv_longitudinal
 from openpilot.starpilot.conditional_mode.curve import frozen_raw_curve
 from openpilot.starpilot.conditional_mode.preferences import CEMOptions, decode_preferences, PreferenceError
 from openpilot.starpilot.conditional_mode.projection import _horizon
@@ -215,7 +216,13 @@ class ForceStopRuntime:
       kona_handoff = distance_enabled and kona_eligible(cp)
       tune = replace(vehicle_tune(str(cp.carFingerprint)), distance_control=distance_enabled and not kona_handoff,
                      distance_handoff=kona_handoff)
-      self.plan = self.policy.step(frame, tune, self.offset)
+      offset_ft = self.offset
+      model_stop = frame.light or (self.policy.forcing and self.policy.from_light)
+      if (offset_ft == 0 and cp.carFingerprint == GM.CHEVROLET_BOLT_ACC_2022_2023 and is_bolt_euv_longitudinal(cp) and
+          model_stop and not (frame.sign or frame.lead_present or frame.tracking_lead or self.policy.sign_confirmed or
+                              self.policy.queue_line is not None)):
+        offset_ft = 4
+      self.plan = self.policy.step(frame, tune, offset_ft)
       if takeoff_enabled:
         self.plan = replace(self.plan, takeoff_light_observed=takeoff_observed, takeoff_light=takeoff_light)
       return self.plan
