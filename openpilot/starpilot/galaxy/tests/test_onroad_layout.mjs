@@ -67,6 +67,17 @@ for (const name of ["layoutDocument", "previewDocument", "withDisplay", "ordered
   assert.equal(layoutModule[name], documentHelpers[name], name)
 
 const data = snapshot()
+for (const width of [50, 65, 100])
+  assert.equal(validDocument({ ...data.document, borderWidth: width }, data.metadata), true)
+for (const width of [0, 49, 51, 102, null, "60"])
+  assert.equal(validDocument({ ...data.document, borderWidth: width }, data.metadata), false)
+const borderEditor = { state: { draft: copy(data.document), notice: "" }, editable: true, projection: false,
+  recordChange: (before, group) => assert.equal(group, "borderWidth") }
+OnroadLayoutPage.methods.setBorderWidth.call(borderEditor, 55)
+assert.equal(previewDocument(borderEditor.state.draft).borderWidth, 55)
+OnroadLayoutPage.methods.setBorderWidth.call(borderEditor, 100)
+assert.deepEqual(borderEditor.state.draft, data.document)
+assert.ok(ONROAD_LAYOUT_TEMPLATE.includes('aria-label="Edit Screen Border"'))
 const restoredCompact = copy(data)
 for (const [id, width, height, x, y] of [["max_speed", 162, 162, 0, 0], ["speed_limit", 118, 132, 330, 20]]) {
   Object.assign(restoredCompact.metadata.profiles.compact.widgets[id], { width, height, default: {x, y, enabled:true} })

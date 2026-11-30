@@ -515,6 +515,10 @@ class TestOnroadAxes(unittest.TestCase):
                patch.object(onroad, "render_corner_hint"), \
                patch.object(view, "_slc_actions"):
             view.render(state)
+            stock_width = 30 if profile == Profile.LARGE else 8
+            self.assertEqual(border.call_args.args[-2], stock_width)
+            view.render(replace(state, customization={**state.customization, "borderWidth": 50}))
+            self.assertEqual(border.call_args.args[-2], stock_width // 2)
           expected = compact_color if profile == Profile.COMPACT else rgba(axis_status_color(state))
           self.assertEqual(rgba(border.call_args.args[-1]), expected)
           if alert.size == AlertSize.NONE:
