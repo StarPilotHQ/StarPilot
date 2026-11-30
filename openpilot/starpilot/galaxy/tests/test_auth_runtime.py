@@ -306,16 +306,25 @@ class AuthRuntimeTest(unittest.TestCase):
           finished += 1
           condition.notify_all()
 
+    get_request = self.server.get_request
+
+    def hold_idle_request():
+      request, address = get_request()
+      # Saturation ends when the test closes a client, even if CI pauses the test thread.
+      request.settimeout(None)
+      return request, address
+
     held = []
     with mock.patch.object(self.server.RequestHandlerClass, 'setup', observed_setup), \
          mock.patch.object(self.server.RequestHandlerClass, 'finish', observed_finish), \
          mock.patch.object(self.server, 'loopback', return_value=False):
       try:
-        for _ in range(self.server.MAX_CONNECTIONS):
-          assert self.server is not None
-          held.append(socket.create_connection(('127.0.0.1', self.server.server_port), timeout=2))
-        with condition:
-          self.assertTrue(condition.wait_for(lambda: accepted == require_value(self.server).MAX_CONNECTIONS, timeout=2))
+        with mock.patch.object(self.server, 'get_request', side_effect=hold_idle_request):
+          for _ in range(self.server.MAX_CONNECTIONS):
+            assert self.server is not None
+            held.append(socket.create_connection(('127.0.0.1', self.server.server_port), timeout=2))
+          with condition:
+            self.assertTrue(condition.wait_for(lambda: accepted == require_value(self.server).MAX_CONNECTIONS, timeout=2))
         admission_started = threading.Event()
         assert self.server is not None
         process_request = self.server.process_request
