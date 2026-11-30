@@ -16,6 +16,14 @@ Two ways in, as head units differ:
 * direct: present as Google's accessory from the start, for head units that
   never send START to a device they do not recognize as a phone.
 
+Phone identity (the "Present as a phone over USB" switch) changes how the
+handshake starts: the comma enumerates as an Android phone in MTP mode (Google's
+VID/PID, phone strings, an MTP interface with its Microsoft OS descriptor) with
+the accessory function created but not linked, exactly as Android does. The
+kernel's configfs answers the AOA control requests through that unlinked
+instance, so a head unit that only sends the handshake to phones sees one; after
+START the comma re-enumerates as the accessory alone.
+
 Either way the car then opens bulk endpoints carrying the same Android Auto
 protocol as the Wi-Fi link. ``/dev/usb_accessory`` has no poll() and each
 read() consumes one whole USB transfer, so ``AccessoryBridge`` copies between
@@ -28,6 +36,7 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import hashlib
 import os
 import socket
 import subprocess
@@ -43,10 +52,16 @@ LEGACY_GADGET_NAMES = ("starpilot_aa",)  # a pre-rename session may still hold t
 CONFIG = "configs/c.1"
 UDC_NAME = "a600000.dwc3"
 ACCESSORY_FUNCTION = "accessory.gs2"
+MTP_FUNCTION = "mtp.gs0"               # phone identity only: what an Android phone shows before the handshake
 ACCESSORY_DEVICE = "/dev/usb_accessory"
 COMMA_VID, COMMA_PID = 0x04D8, 0x1234  # the comma's own gadget identity, before the handshake
 GOOGLE_VID = 0x18D1
 ACCESSORY_PID = 0x2D00                 # accessory only: nothing else for the car to open instead
+PHONE_MTP_PID = 0x4EE1                 # a Google phone in MTP mode, before the handshake
+PHONE_MANUFACTURER, PHONE_PRODUCT = "Google", "Pixel 8"
+PHONE_MAX_POWER = "500"                # phones ask the host for the full 500 mA
+OS_DESC_SIGN, OS_DESC_VENDOR_CODE = "MSFT100", "0x1"  # Android's Microsoft OS descriptor, which hosts use to spot MTP
+MACHINE_ID = Path("/etc/machine-id")
 MAX_SPEED = "high-speed"               # head units are USB 2.0 hosts
 READ_SIZE = 16384  # f_accessory's bulk buffer; a read must cover a whole transfer
 MAX_EMPTY_READS = 64
@@ -78,6 +93,15 @@ def read_accessory_strings(fd: int, ioctl: Callable = fcntl.ioctl) -> dict[str, 
     if value:
       strings[name] = "redacted" if name == "serial" else value  # a per-car identifier; logs are shared
   return strings
+
+
+def phone_serial(machine_id: Path | None = None) -> str:
+  """A stable phone-like serial for this comma, not tied to anything readable from it."""
+  try:
+    seed = (machine_id or MACHINE_ID).read_text().strip()
+  except OSError:
+    seed = ""
+  return hashlib.sha256(f"starport-usb-phone:{seed}".encode()).hexdigest()[:14].upper() if seed else "STARPILOT0001"
 
 
 def configfs_mount(mounts: str = "/proc/mounts") -> Path | None:
@@ -153,6 +177,7 @@ class AccessoryGadget:
     self.adb_wanted = adb_wanted
     self.root: Path | None = None
     self.released: Path | None = None  # the gadget that had the controller, rebound by restore()
+    self.phone = False  # present as an Android phone (MTP) until the handshake
 
   def _sudo(self, *args: str, data: str | None = None) -> None:
     result = self.run(["sudo", "-n", *args], input=data, capture_output=True, text=True, timeout=10)
@@ -236,8 +261,45 @@ class AccessoryGadget:
     self._write(self.root / "idProduct", f"0x{pid:04x}")
     self._write(self.root / "UDC", self.udc)
 
-  def prepare(self, direct: bool = False) -> None:
-    """Take the controller with the accessory gadget; ``direct`` presents as Google's accessory at once."""
+  def _link_only(self, name: str) -> None:
+    """Make ``name`` the configuration's one function, so the car finds it at interface 0. Only while unbound."""
+    assert self.root is not None
+    config = self.root / CONFIG
+    for link in config.iterdir():
+      if link.is_symlink() and link.name != name:
+        self._sudo("rm", "-f", str(link))
+    if not (config / name).is_symlink():
+      self._sudo("ln", "-s", str(self.root / "functions" / name), str(config / name))
+
+  def _set_os_desc(self, enabled: bool) -> None:
+    """Android's Microsoft OS descriptor (MTP compatible ID), which hosts read to tell a phone; best effort."""
+    assert self.root is not None
+    os_desc = self.root / "os_desc"
+    if not os_desc.is_dir():
+      return
+    try:
+      link = os_desc / Path(CONFIG).name
+      if enabled:
+        self._write(os_desc / "b_vendor_code", OS_DESC_VENDOR_CODE)
+        self._write(os_desc / "qw_sign", OS_DESC_SIGN)
+        interface = self.root / "functions" / MTP_FUNCTION / "os_desc" / "interface.MTP"
+        if interface.is_dir():
+          self._write(interface / "compatible_id", "MTP")
+        if not link.is_symlink():
+          self._sudo("ln", "-s", str(self.root / CONFIG), str(link))
+        self._write(os_desc / "use", "1")
+      else:
+        self._write(os_desc / "use", "0")
+        if link.is_symlink():
+          self._sudo("rm", "-f", str(link))
+    except RuntimeError as error:
+      self.log("usb_os_desc_unset", error=str(error))
+
+  def prepare(self, direct: bool = False, phone: bool = False) -> None:
+    """Take the controller with the accessory gadget; ``direct`` presents as Google's accessory at once.
+
+    ``phone`` (handshake only) presents as an Android phone in MTP mode until the car's START.
+    """
     base = self._base()
     self.root = self._our_gadget(base)
     config = self.root / CONFIG
@@ -256,28 +318,41 @@ class AccessoryGadget:
         self._sudo("mkdir", "-p", str(function))
       except RuntimeError as error:
         raise RuntimeError(f"This comma's kernel does not support USB accessory mode ({error})") from error
-    for name, value in (("strings/0x409/manufacturer", "comma.ai"), ("strings/0x409/product", "StarPilot"),
-                        ("strings/0x409/serialnumber", "StarPilot"), (f"{CONFIG}/strings/0x409/configuration", "Android Auto"),
-                        (f"{CONFIG}/MaxPower", "250")):
+    self.phone = phone and not direct
+    if self.phone:
+      mtp = self.root / "functions" / MTP_FUNCTION
+      if not mtp.is_dir():
+        try:
+          self._sudo("mkdir", "-p", str(mtp))
+        except RuntimeError as error:
+          raise RuntimeError(f"This comma's kernel cannot present as a phone over USB ({error})") from error
+    identity = ((PHONE_MANUFACTURER, PHONE_PRODUCT, phone_serial(), "mtp", PHONE_MAX_POWER) if self.phone else
+                ("comma.ai", "StarPilot", "StarPilot", "Android Auto", "250"))
+    for name, value in zip(("strings/0x409/manufacturer", "strings/0x409/product", "strings/0x409/serialnumber",
+                            f"{CONFIG}/strings/0x409/configuration", f"{CONFIG}/MaxPower"), identity, strict=True):
       self._write(self.root / name, value)
     try:
       self._write(self.root / "max_speed", MAX_SPEED)
     except RuntimeError as error:
       self.log("usb_max_speed_unset", error=str(error))
-    for link in config.iterdir():
-      if link.is_symlink() and link.name != ACCESSORY_FUNCTION:
-        self._sudo("rm", "-f", str(link))  # only the accessory: the car must find it at interface 0
-    if not (config / ACCESSORY_FUNCTION).is_symlink():
-      self._sudo("ln", "-s", str(self.root / "functions" / ACCESSORY_FUNCTION), str(config / ACCESSORY_FUNCTION))
+    # A phone shows MTP until the handshake; otherwise only the accessory: the car must find it at interface 0
+    self._link_only(MTP_FUNCTION if self.phone else ACCESSORY_FUNCTION)
+    self._set_os_desc(self.phone)
     self._release_controller(base)
-    self._bind(GOOGLE_VID if direct else COMMA_VID, ACCESSORY_PID if direct else COMMA_PID)
-    self.log("usb_gadget_prepared", mode="direct" if direct else "handshake",
+    if direct:
+      self._bind(GOOGLE_VID, ACCESSORY_PID)
+    else:
+      self._bind(GOOGLE_VID if self.phone else COMMA_VID, PHONE_MTP_PID if self.phone else COMMA_PID)
+    self.log("usb_gadget_prepared", mode="direct" if direct else "phone" if self.phone else "handshake",
              released=self.released.name if self.released else "")
     if direct:
       self._await_device()
 
   def switch_to_accessory(self) -> None:
     """Re-enumerate as Google's accessory, as a phone does after the AOA START request."""
+    if self.phone:  # the accessory alone from here: MTP must not take interface 0
+      self.detach()
+      self._link_only(ACCESSORY_FUNCTION)
     self._bind(GOOGLE_VID, ACCESSORY_PID)
     self._await_device()
     self.log("usb_accessory_mode", vid=f"{GOOGLE_VID:04x}", pid=f"{ACCESSORY_PID:04x}")

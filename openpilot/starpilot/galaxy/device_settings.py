@@ -34,6 +34,10 @@ STARPORT_WIRED_HANDSFREE_DESCRIPTION = ("Experimental. For a car that stays on i
                                         "Connects hands-free to the car and sends the Bluetooth pairing request before asking for the " +
                                         "screen, as a phone does. Pair the comma in the car's Bluetooth menu first. It may take the " +
                                         "car's hands-free link from your phone. Applies from the next StarPort connection.")
+STARPORT_USB_PHONE_KEY = "StarPortUsbPhone"
+STARPORT_USB_PHONE_DESCRIPTION = ("Experimental. For a car that sees the comma over USB but never starts Android Auto. Presents the " +
+                                  "comma to the car as an Android phone until the car asks for Android Auto, as a phone plugged " +
+                                  "into its port does. Applies from the next StarPort connection.")
 STARPORT_PATIENT_TCP_DESCRIPTION = ("Experimental. For a wireless adapter that hands over its Wi-Fi but then refuses the connection, " +
                                     "as if it is still starting up. Keeps trying for up to a minute instead of about 15 seconds. " +
                                     "Applies from the next StarPort connection.")
@@ -94,6 +98,11 @@ class DeviceSettingsOwner:
       rows.append(FeatureRow(STARPORT_WIRED_HANDSFREE_KEY, "Wired hands-free", "On" if wired_handsfree else "Off",
                              b"1" if wired_handsfree else b"0",
                              ("Off", "On"), available=parked, reason=STARPORT_WIRED_HANDSFREE_DESCRIPTION if parked else held,
+                             default_value="Off"))
+      usb_phone = bool(status.get("usb_phone"))
+      rows.append(FeatureRow(STARPORT_USB_PHONE_KEY, "Present as a phone over USB", "On" if usb_phone else "Off",
+                             b"1" if usb_phone else b"0",
+                             ("Off", "On"), available=parked, reason=STARPORT_USB_PHONE_DESCRIPTION if parked else held,
                              default_value="Off"))
       experiments = bool(status.get("head_unit_experiments"))
       chosen = set(status.get("head_unit_experiment_rules") or ())
@@ -189,6 +198,8 @@ class DeviceSettingsOwner:
       return self._apply_starport(request, "patient_tcp", "set_patient_tcp")
     if request.key == STARPORT_WIRED_HANDSFREE_KEY:
       return self._apply_starport(request, "wired_handsfree", "set_wired_handsfree")
+    if request.key == STARPORT_USB_PHONE_KEY:
+      return self._apply_starport(request, "usb_phone", "set_usb_phone")
     if request.key == STARPORT_EXPERIMENTS_KEY:
       return self._apply_starport(request, "head_unit_experiments", "set_head_unit_experiments")
     if request.key.startswith(STARPORT_EXPERIMENT_PREFIX):
