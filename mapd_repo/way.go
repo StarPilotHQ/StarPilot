@@ -57,8 +57,8 @@ func (w *CurrentWay) EffectiveMaxSpeed() float64 {
 	return w.MaxSpeed()
 }
 
-// ErrAmbiguousWay means more than one distinct loaded-tile road fits the same
-// GPS uncertainty envelope. The rank scorer must not turn that into a limit.
+// ErrAmbiguousWay means the loaded-tile candidates do not support keeping
+// the current road or choosing a unique match.
 var ErrAmbiguousWay = errors.New("multiple plausible road IDs")
 
 // plausibleLoadedWays considers every way in the current tile before sticky or
@@ -107,12 +107,24 @@ func GetCurrentWay(currentWay CurrentWay, nextWays []maps.NextWayResult, offline
 	if len(candidates) == 0 {
 		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, errors.New("no plausible loaded-tile way")
 	}
-	if len(candidates) > 1 {
-		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, ErrAmbiguousWay
-	}
 	// Use the loaded tile's representation, even when a prior sticky way has the
 	// same ID. This prevents an old tile's geometry/limit from being republished.
 	way := candidates[0]
+	if len(candidates) > 1 {
+		if currentWay.Way.Nodes.Len() < 2 {
+			return CurrentWay{SelectionType: custom.WaySelectionType_fail}, ErrAmbiguousWay
+		}
+		for _, candidate := range candidates {
+			if candidate.Id() == currentWay.Way.Id() {
+				way = candidate
+				continue
+			}
+			alignment, err := candidate.BearingAlignment(location)
+			if err != nil || !(alignment >= 0.7) {
+				return CurrentWay{SelectionType: custom.WaySelectionType_fail}, ErrAmbiguousWay
+			}
+		}
+	}
 	onWay, err := way.OnWay(location, 2)
 	if err != nil || !onWay.OnWay {
 		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, errors.New("sole way lost geographic match")
@@ -129,6 +141,12 @@ func GetCurrentWay(currentWay CurrentWay, nextWays []maps.NextWayResult, offline
 			selection = custom.WaySelectionType_current
 			confidence = currentWay.ConfidenceCounter + 1
 			onWay = narrow
+		}
+	}
+	if len(candidates) > 1 {
+		alignment, err := way.BearingAlignment(location)
+		if selection != custom.WaySelectionType_current || err != nil || !(alignment <= 0.5) {
+			return CurrentWay{SelectionType: custom.WaySelectionType_fail}, ErrAmbiguousWay
 		}
 	}
 	if selection == custom.WaySelectionType_fail && narrowErr == nil && narrow.OnWay {
