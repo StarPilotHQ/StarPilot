@@ -5,6 +5,7 @@ import os
 import time
 
 from opendbc.car.interfaces import ACCEL_MAX
+from opendbc.car.toyota.pedal import supports_standstill_resume
 
 from openpilot.starpilot.longitudinal.extension import LongitudinalContext
 from opendbc.car.hyundai.blended_stopping import eligible as blended_longitudinal_eligible
@@ -85,6 +86,7 @@ class LongitudinalInputs:
     self.toyota_sienna_replay = toyota_development_enabled(self.CP) and str(self.CP.carFingerprint) == SIENNA_4G
     toyota_production = toyota_production_enabled(self.CP)
     self.toyota_corolla_stop = toyota_production and str(self.CP.carFingerprint) == COROLLA
+    self.toyota_pedal_resume = supports_standstill_resume(self.CP)
     self.toyota_sienna_production = toyota_production and str(self.CP.carFingerprint) == SIENNA_4G
     self.ioniq6_start_enabled = ioniq6_start_eligible(self.CP)
     self.force_stop_distance_braking = distance_braking_eligible(self.CP)
@@ -179,6 +181,11 @@ class LongitudinalInputs:
       can_release_brake = (resume_fresh and self.sm['longitudinalPlan'].allowThrottle and
                            not self.sm['longitudinalPlan'].fcw)
       return LongitudinalContext(leads=leads, toyota_resume_fresh=resume_fresh, toyota_brake_release=can_release_brake)
+    if self.toyota_pedal_resume and active:
+      cs = self.sm['carState']
+      plan = self.sm['longitudinalPlan']
+      if cs.standstill and cs.cruiseState.standstill:
+        return LongitudinalContext(toyota_brake_release=self.resume_sources_current() and plan.allowThrottle and not plan.fcw)
     cc_evidence = (self.gm_cc_evidence if self.gm_cc_enabled else self._gm_cc_evidence()
                    if self.gm_cc_stop_enabled and active else None)
     volt_observation = self._gm_volt_observation() if self.gm_volt_enabled and active else None

@@ -125,6 +125,11 @@ def command(packer, value, counter):
   return CanData(address, bytes(data), bus)
 
 
+def supports_standstill_resume(cp):
+  return (cp is not None and cp.brand == 'toyota' and cp.carFingerprint == CAR.TOYOTA_RAV4 and cp.openpilotLongitudinalControl and
+          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyParam == 0xB549 and configured(cp))
+
+
 def amount(cp, cc, cs, accel):
   if not (configured(cp) and cp.openpilotLongitudinalControl and cc.longActive and
           cs.out.canValid and not cs.out.canTimeout and cs.pedal_ready and
