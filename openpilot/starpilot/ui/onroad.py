@@ -18,9 +18,10 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.onroad_rear_fog import render_rear_fog
 from openpilot.starpilot.ui import clip
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDGET, RAIL_WIDGETS, STOPPED_TIMER_WIDGET, placement, rgba,
-                                                         widget_order, widget_size)
+from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, LEAD_GAP_WIDGET, MODE_WIDGET, RAIL_WIDGETS, STOPPED_TIMER_WIDGET,
+                                                         placement, rgba, widget_order, widget_size)
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
+from openpilot.starpilot.ui.lead_follow import follow_state
 
 from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
 from openpilot.starpilot.ui.onroad_border import render_compact_half_borders, render_large_half_borders
@@ -47,6 +48,14 @@ CameraLayer = Callable[[rl.Rectangle, OnroadState], None]
 OverlayLayer = Callable[[rl.Rectangle, OnroadState], None]
 PipLayer = Callable[[rl.Rectangle, OnroadState], None]
 ProjectionControlLayer = Callable[[OnroadState], None]
+
+# Actual/Target Lead Time colors: too far, on target, slightly close, too close; gray without a lead.
+LEAD_GAP_IDLE_COLOR = rl.Color(159, 178, 187, 255)
+FOLLOW_STATE_COLORS = {"far": LEAD_GAP_IDLE_COLOR, "target": rl.Color(61, 220, 132, 255),
+                       "near": rl.Color(255, 176, 59, 255), "close": rl.Color(255, 77, 94, 255)}
+# Padding, live text size, target text size, divider width and height, gap.
+LEAD_GAP_GEOMETRY = {Profile.LARGE: (20, 64, 44, 3, 60, 16), Profile.COMPACT: (10, 40, 28, 2, 28, 8)}
+
 
 def _load_fade(path: Path) -> rl.Texture:
   entry = next(item for item in json.loads(Path(__file__).with_name('onroad-assets.json').read_text())['files']
@@ -280,6 +289,39 @@ class OnroadView:
     self.fonts.draw(text, role, size, x + offset_px, y + offset_px, rl.Color(0, 0, 0, min(color.a, 170)))
     self.fonts.draw(text, role, size, x, y, color)
 
+  def _lead_gap(self, state: OnroadState, center_shift: float = 0) -> None:
+    """The live follow time in its state color, a divider, then the profile's target."""
+    profile = self.fonts.profile
+    position = state.customization["layouts"][str(profile)].get(LEAD_GAP_WIDGET)
+    if (position is None or not position["enabled"] or state.alert.size != AlertSize.NONE or
+        state.appearance.camera_view == CameraViewChoice.DRIVER or state.reverse_driver_camera):
+      return
+    width, height = widget_size(state.customization, profile, LEAD_GAP_WIDGET)
+    left, top = position["x"] + center_shift, position["y"]
+    if slc_action_occludes(profile, state, (left, top, left + width, top + height)):
+      return
+    rl.draw_rectangle_rounded(rl.Rectangle(left, top, width, height), 0.5, 8,
+                              rl.Color(*rgba(state.customization, "cardFill", profile, LEAD_GAP_WIDGET)))
+    pad, live_size, target_size, divider_width, divider_height, gap = LEAD_GAP_GEOMETRY[profile]
+    offset_px = 2 if profile == Profile.LARGE else 1
+
+    def draw(text, role, size, x, color):
+      measured = self.fonts.measure(text, role, size)
+      y = top + (height - measured.height) / 2
+      self.fonts.draw(text, role, size, x + offset_px, y + offset_px, rl.Color(0, 0, 0, min(color.a, 170)))
+      self.fonts.draw(text, role, size, x, y, color)
+      return measured.width
+
+    current, target = state.follow_time_s, state.follow_target_s
+    x = left + pad
+    x += draw("--" if current is None else f"{min(current, 9.9):.1f}", FontRole.BOLD, live_size, x,
+              FOLLOW_STATE_COLORS.get(follow_state(current, target), LEAD_GAP_IDLE_COLOR)) + gap
+    rl.draw_rectangle_rounded(rl.Rectangle(x, top + (height - divider_height) / 2, divider_width, divider_height), 1.0, 4,
+                              rl.Color(255, 255, 255, 90))
+    x += divider_width + gap
+    draw("--" if target is None else f"{target:.1f}", FontRole.SEMI_BOLD, target_size, x,
+         rl.Color(*rgba(state.customization, "text", profile, LEAD_GAP_WIDGET)))
+
   def _weather(self, state: OnroadState, center_shift: float = 0) -> None:
     if (not placement(state.customization, self.fonts.profile, 'weather')['enabled'] or
         state.alert.size != AlertSize.NONE or state.appearance.camera_view == CameraViewChoice.DRIVER or state.reverse_driver_camera):
@@ -366,6 +408,7 @@ class OnroadView:
       submit("driver_monitor", lambda: monitor(content, state))
     submit(MODE_WIDGET, lambda: self._driving_mode(state, (width - 1860) / 2 if large else 0))
     submit(CLOCK_WIDGET, lambda: self._clock(state, (width - 1860) / 2 if large else 0))
+    submit(LEAD_GAP_WIDGET, lambda: self._lead_gap(state, (width - 1860) / 2 if large else 0))
     submit("weather", lambda: self._weather(state, (width - 1860) / 2 if large else 0))
     if state.alert.size != AlertSize.FULL:
       submit("rear_fog", lambda: render_rear_fog(state, profile))
@@ -448,6 +491,7 @@ class OnroadView:
           signal.render(state)
         self._driving_mode(state, right_shift / 2)
         self._clock(state, right_shift / 2)
+        self._lead_gap(state, right_shift / 2)
         self._weather(state, right_shift / 2)
         if exit_layer := getattr(self, "projection_exit_layer", None):
           exit_layer(state)
@@ -542,6 +586,7 @@ class OnroadView:
         self.navigation.render(state)
         self._driving_mode(state)
         self._clock(state)
+        self._lead_gap(state)
         self._weather(state)
       if not ordered and not driver_camera and manual_slc_confirmation(self.fonts.profile, state):
         self._slc_actions(state)

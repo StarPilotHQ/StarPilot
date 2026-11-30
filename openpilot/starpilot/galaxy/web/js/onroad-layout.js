@@ -226,6 +226,12 @@ export const LayoutWidgetPreview = {
           :font-size="profile === 'large' ? 48 : 21" font-weight="600"
           style="filter: drop-shadow(2px 2px 1px #000000aa)">{{ clock24Hour ? '18:00' : '12:00 PM' }}</text>
       </template>
+      <g v-else-if="widget.kind === 'lead_gap'" :transform="'scale(' + Math.min(widget.width / 156, widget.height / 48) + ')'">
+        <rect width="156" height="48" rx="12" :fill="palette.cardFill" />
+        <text x="10" y="39" font-size="40" font-weight="700" fill="#3ddc84" style="filter: drop-shadow(1px 1px 0 #000000aa)">1.5</text>
+        <rect x="76" y="10" width="2" height="28" rx="1" fill="#ffffff" fill-opacity=".35" />
+        <text x="88" y="36" font-size="28" font-weight="600" style="filter: drop-shadow(1px 1px 0 #000000aa)">1.5</text>
+      </g>
       <g v-else-if="widget.kind === 'now_playing' && widget.size === 'big'">
         <defs><linearGradient id="gx-np-wash" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8a3a52" /><stop offset=".45" stop-color="#5a2350" /><stop offset="1" stop-color="#22143f" /></linearGradient></defs>
         <rect x="0" y="0" :width="widget.width" :height="widget.height" rx="40" fill="url(#gx-np-wash)" :fill-opacity="(widget.opacity ?? 85) / 100" />

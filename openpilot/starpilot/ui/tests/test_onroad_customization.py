@@ -12,7 +12,7 @@ import pytest
 
 from openpilot.starpilot.ui.appearance_preferences import OnroadAppearance
 from openpilot.starpilot.ui.onroad_customization import (
-  CLOCK_WIDGET, DEFAULT_WIDGET_ORDER, MAX_BYTES, STOPPED_TIMER_WIDGET, customization_metadata, default_document, offset, read_customization,
+  CLOCK_WIDGET, DEFAULT_WIDGET_ORDER, LEAD_GAP_WIDGET, MAX_BYTES, STOPPED_TIMER_WIDGET, customization_metadata, default_document, offset, read_customization,
   validate_document, camera_widgets, decode_document, widget_palette, rgba, widget_size)
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer
 from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget, SteeringWheelWidget
@@ -281,21 +281,22 @@ def test_v8_layout_without_rails_preserves_customizations():
   assert migrated['widgetColors'] == original['widgetColors']
 
 
-def test_clock_is_an_opt_in_widget_and_migrates_saved_layout_and_layer_order():
+@pytest.mark.parametrize('key', [CLOCK_WIDGET, LEAD_GAP_WIDGET])
+def test_opt_in_widgets_migrate_saved_layout_and_layer_order(key):
   document = default_document()
   metadata = customization_metadata()['profiles']
   for profile in ('large', 'compact'):
-    assert metadata[profile]['widgets'][CLOCK_WIDGET]['kind'] == CLOCK_WIDGET
-    assert document['layouts'][profile][CLOCK_WIDGET]['enabled'] is False
-    document['layouts'][profile].pop(CLOCK_WIDGET)
+    assert metadata[profile]['widgets'][key]['kind'] == key
+    assert document['layouts'][profile][key]['enabled'] is False
+    document['layouts'][profile].pop(key)
   document['widgetOrder'] = {
-    profile: [key for key in DEFAULT_WIDGET_ORDER[profile] if key != CLOCK_WIDGET]
+    profile: [item for item in DEFAULT_WIDGET_ORDER[profile] if item != key]
     for profile in ('large', 'compact')
   }
   migrated = validate_document(document)
   for profile in ('large', 'compact'):
-    assert migrated['layouts'][profile][CLOCK_WIDGET] == metadata[profile]['widgets'][CLOCK_WIDGET]['default']
-    assert migrated['widgetOrder'][profile][-1] == CLOCK_WIDGET
+    assert migrated['layouts'][profile][key] == metadata[profile]['widgets'][key]['default']
+    assert migrated['widgetOrder'][profile][-1] == key
 
 
 def test_clock_format_preference_defaults_migrates_and_validates():

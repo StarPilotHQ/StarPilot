@@ -11,7 +11,8 @@ from openpilot.starpilot.system.starport.projection_layout import (
   projection_customization, ProjectionLayoutSource,
   PROJECTION_WIDGETS, NAV_CARD, NAV_MAP, FAVORITE_WIDGETS, BOOKMARK_WIDGET, CAR_EXIT, ACTION_WIDGETS, placement_size,
 )
-from openpilot.starpilot.ui.onroad_customization import CLOCK_WIDGET, MODE_WIDGET, STOPPED_TIMER_WIDGET, default_document, customization_metadata, NAV_CARD_SIZE
+from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, LEAD_GAP_WIDGET, MODE_WIDGET, STOPPED_TIMER_WIDGET, default_document,
+                                                         customization_metadata, NAV_CARD_SIZE)
 from openpilot.starpilot.saved_document import commit_exact
 
 SCREEN = {'version': 1, 'width': 1280, 'height': 720, 'margin_width': 0,
@@ -389,7 +390,7 @@ class TestProjectionLayout(unittest.TestCase):
       validate_layout(document, SCREEN)
 
   def test_new_optional_widgets_preserve_saved_projection_layout(self):
-    for key in (MODE_WIDGET, CLOCK_WIDGET):
+    for key in (MODE_WIDGET, CLOCK_WIDGET, LEAD_GAP_WIDGET):
       with self.subTest(key=key):
         document = default_layout(SCREEN)
         self.assertFalse(document['widgets'].pop(key)['enabled'])

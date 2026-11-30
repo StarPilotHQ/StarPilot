@@ -550,8 +550,11 @@ class ProjectionOnroad:
     self.camera_stream = None
     if ui.started:
       now_ns = time.monotonic_ns()
-      timer_enabled = bool((self.customization or {}).get('widgets', {}).get('stopped_timer', {}).get('enabled', False))
-      state = self.adapter.build(self.native.shell_mode.ONROAD, now_ns=now_ns, stopped_timer_enabled=timer_enabled).onroad
+      widgets = (self.customization or {}).get('widgets', {})
+      timer_enabled = bool(widgets.get('stopped_timer', {}).get('enabled', False))
+      lead_gap_enabled = bool(widgets.get('lead_gap', {}).get('enabled', False))
+      state = self.adapter.build(self.native.shell_mode.ONROAD, now_ns=now_ns, stopped_timer_enabled=timer_enabled,
+                                 lead_gap_enabled=lead_gap_enabled).onroad
       if self.customization is not None:
         from openpilot.starpilot.system.starport.projection_layout import projection_customization
         if state.customization is not self._base_customization:

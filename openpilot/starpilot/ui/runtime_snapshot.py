@@ -4,7 +4,7 @@ No message default, missing drive history, or old onroad message is presented as
 an observed value. This module has no transport construction or write path.
 """
 
-from openpilot.starpilot.ui.onroad_customization import STOPPED_TIMER_WIDGET, default_document, placement, read_customization
+from openpilot.starpilot.ui.onroad_customization import LEAD_GAP_WIDGET, STOPPED_TIMER_WIDGET, default_document, placement, read_customization
 # Temporary old-route replay compatibility; remove with the marked hook below.
 from openpilot.starpilot.ui.old_starpilot_route_shim import speed_limit_fallback
 
@@ -44,6 +44,7 @@ from opendbc.car.structs import car as car_schema
 from openpilot.starpilot.ui.device_state import DeviceRequest, DeviceState
 from openpilot.starpilot.ui.home_state import DriveStatsData, HomeMode, HomeState
 from openpilot.starpilot.models.jetlink_status import JetlinkStatusFeed
+from openpilot.starpilot.ui.lead_follow import FollowTargetReader, follow_time_s
 from openpilot.starpilot.ui.onroad_state import conditional_lead_from_message
 from openpilot.starpilot.ui.onroad_state import (AlertSize, BorderSignals, ObservationKind, OnroadAlert,
                                                 OnroadState, SpeedLimitObservation, is_personality_notice, speed_limit_from_message)
@@ -355,6 +356,7 @@ class RuntimeSnapshotAdapter:
     self._personality_notice = PersonalityNotice()
     self._drive_mode_notice = DriveModeNotice(ui_state.params)
     self._stopped_timer = StoppedTimer()
+    self._follow_target = FollowTargetReader(ui_state.params)
     self._replay_stopped_history = False
     self._developer_metrics = DeveloperMetrics()
     self._developer_delay = None
@@ -419,7 +421,7 @@ class RuntimeSnapshotAdapter:
 
   def build(self, mode: ShellMode, selected: Destination = Destination.STAR, *, compact_y: float = 0,
             compact_scroll_x: float = 0, sidebar_expanded: bool = True, now_ns: int | None = None,
-            menu_only: bool = False, stopped_timer_enabled: bool | None = None,
+            menu_only: bool = False, stopped_timer_enabled: bool | None = None, lead_gap_enabled: bool | None = None,
             onroad_view_only: bool = False, stopped_timer_profile: str = "compact") -> ShellSnapshot:
     replay = getattr(self.ui_state, "replay_sample", None)
     if getattr(self.ui_state, "replay_clock", None) is not None:
@@ -783,6 +785,18 @@ class RuntimeSnapshotAdapter:
       armed_at_stop = bool(aol_latched and cp is not None and getattr(cp, 'brand', '') == 'subaru' and display_car_valid and
                            display_car.standstill and str(display_car.gearShifter) == 'drive' and
                            not display_car.steerFaultTemporary and not display_car.steerFaultPermanent and not display_car.accFaulted)
+    conditional_lead = conditional_lead_from_message(display_radar) if display_car_valid else None
+    follow_time = follow_target = None
+    if lead_gap_enabled is None:
+      lead_gap_enabled = any(layout.get(LEAD_GAP_WIDGET, {}).get('enabled', False) for layout in self._customization_value['layouts'].values())
+    if started and display_car_valid and lead_gap_enabled:
+      # vEgo, not the dashboard speed: the planner follows by it.
+      if conditional_lead is not None:
+        follow_time = follow_time_s(conditional_lead.distance_m, display_car.vEgo)
+      if ui.has_longitudinal_control:
+        follow_target = self._follow_target.sample(
+          now_ns, list(Personality).index(persona), display_car.vEgo, cp,
+          traffic_mode=bool(traffic is not None and traffic.state == 'active'))
     drive_mode_source = display_message(sm, 'starpilotCarState', now_ns, after_frame=after) if started else None
     alert = self._drive_mode_notice.update(
       drive_mode_source, display_car, cp=cp, drive_frame=after,
@@ -825,7 +839,7 @@ class RuntimeSnapshotAdapter:
                          curve=curve, show_curve_status=self._show_curve_status,
                          conditional_configured=self._conditional_choice, conditional_effective=conditional,
                          conditional_perception=perception,
-                         conditional_lead=conditional_lead_from_message(display_radar) if display_car_valid else None,
+                         conditional_lead=conditional_lead, follow_time_s=follow_time, follow_target_s=follow_target,
                          navigation=displayed_navigation,
                          border_signals=border_signals, stopped_duration_s=stopped_duration,
                          reverse_driver_camera=reverse_driver_camera,
