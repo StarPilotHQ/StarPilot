@@ -54,6 +54,69 @@ def udc_writes(calls, gadget):
   return [call[-1] for call in calls if call[0] == "tee" and call[1] == str(gadget / "UDC")]
 
 
+def test_phone_identity_shows_mtp_until_start_then_the_accessory_alone(tmp_path, monkeypatch):
+  configfs, adb, calls, run = fake_configfs(tmp_path)
+  device = tmp_path / "usb_accessory"
+  device.write_text("")
+  machine_id = tmp_path / "machine-id"
+  machine_id.write_text("abc123\n")
+  monkeypatch.setattr(usb, "ACCESSORY_DEVICE", str(device))
+  monkeypatch.setattr(usb, "MACHINE_ID", machine_id)
+  ours = configfs / "usb_gadget" / usb.GADGET_NAME
+  (ours / "os_desc").mkdir(parents=True)  # configfs creates these itself
+  (ours / "functions" / usb.MTP_FUNCTION / "os_desc" / "interface.MTP").mkdir(parents=True)
+  events = []
+  gadget = usb.AccessoryGadget(lambda name, **k: events.append((name, k)), configfs=configfs, run=run, adb_wanted=lambda: None)
+  gadget.prepare(phone=True)
+
+  def links():
+    return sorted(link.name for link in (ours / usb.CONFIG).iterdir() if link.is_symlink())
+
+  def ids():
+    return (ours / "idVendor").read_text().strip(), (ours / "idProduct").read_text().strip()
+
+  assert links() == [usb.MTP_FUNCTION], "a phone in MTP mode, as the car sees one before the handshake"
+  assert (ours / "functions" / usb.ACCESSORY_FUNCTION).is_dir(), "the unlinked accessory answers the AOA requests"
+  assert ids() == ("0x18d1", "0x4ee1")
+  assert (ours / "strings/0x409/manufacturer").read_text().strip() == "Google"
+  serial = (ours / "strings/0x409/serialnumber").read_text().strip()
+  assert serial == usb.phone_serial(machine_id) and serial != "StarPilot" and len(serial) == 14
+  assert (ours / "os_desc/use").read_text().strip() == "1" and (ours / "os_desc" / "c.1").is_symlink()
+  assert (ours / "functions" / usb.MTP_FUNCTION / "os_desc/interface.MTP/compatible_id").read_text().strip() == "MTP"
+  assert ("usb_gadget_prepared", {"mode": "phone", "released": "g1"}) in events
+
+  gadget.switch_to_accessory()
+  assert links() == [usb.ACCESSORY_FUNCTION], "after START the accessory alone, at interface 0"
+  assert ids() == ("0x18d1", "0x2d00")
+  assert udc_writes(calls, ours) == ["a600000.dwc3", "", "a600000.dwc3"]
+  gadget.restore()
+  assert udc_writes(calls, adb) == ["", "a600000.dwc3"], "ADB is rebound afterwards"
+
+  gadget.prepare()  # switched off again: back to the comma's own identity, without the phone's descriptors
+  assert links() == [usb.ACCESSORY_FUNCTION] and ids() == ("0x04d8", "0x1234")
+  assert (ours / "os_desc/use").read_text().strip() == "0" and not (ours / "os_desc" / "c.1").is_symlink()
+  assert (ours / "strings/0x409/manufacturer").read_text().strip() == "comma.ai"
+
+
+def test_phone_identity_is_ignored_for_direct(tmp_path, monkeypatch):
+  configfs, _adb, _calls, run = fake_configfs(tmp_path)
+  device = tmp_path / "usb_accessory"
+  device.write_text("")
+  monkeypatch.setattr(usb, "ACCESSORY_DEVICE", str(device))
+  gadget = usb.AccessoryGadget(lambda *a, **k: None, configfs=configfs, run=run, adb_wanted=lambda: None)
+  gadget.prepare(direct=True, phone=True)
+  ours = configfs / "usb_gadget" / usb.GADGET_NAME
+  assert [link.name for link in (ours / usb.CONFIG).iterdir() if link.is_symlink()] == [usb.ACCESSORY_FUNCTION]
+  assert (ours / "idProduct").read_text().strip() == "0x2d00" and not gadget.phone
+
+
+def test_phone_serial_is_stable_and_falls_back(tmp_path):
+  machine_id = tmp_path / "machine-id"
+  machine_id.write_text("abc\n")
+  assert usb.phone_serial(machine_id) == usb.phone_serial(machine_id)
+  assert usb.phone_serial(tmp_path / "missing") == "STARPILOT0001"
+
+
 @pytest.mark.parametrize("direct", [False, True])
 def test_accessory_gadget_takes_the_controller_and_gives_it_back(tmp_path, monkeypatch, direct):
   configfs, adb, calls, run = fake_configfs(tmp_path)
@@ -161,7 +224,7 @@ def test_supervisor_wired_session_end_to_end(tmp_path, monkeypatch):
     def __init__(self, log):
       pass
 
-    def prepare(self, direct=False):
+    def prepare(self, direct=False, phone=False):
       calls.append("prepare")
 
     def switch_to_accessory(self):
@@ -459,7 +522,7 @@ def test_usb_attempt_keeps_a_car_requested_stop(monkeypatch):
 
   class Gadget:
     def __init__(self, log): pass
-    def prepare(self, direct=False): pass
+    def prepare(self, direct=False, phone=False): pass
     def connection_state(self): return "CONFIGURED"
     def detach(self): pass
     def restore(self): pass

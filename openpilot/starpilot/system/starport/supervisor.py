@@ -69,7 +69,8 @@ STREAM_STALL_LOG = 1.0       # a streaming loop pass slower than this is logged
 REPORTED_SETTINGS = ("connection", "usb_mode", "view", "encoder", "fps", "bitrate_kbps", "rate_control", "gpu_nv12",
                      "async_readback", "wifi_interface", "dedicated_wifi_interface", "verify_head_unit", "version_status",
                      "rfcomm_channel", "phone_class", "auto_connect", "allow_hevc", "keyframe_test", "tall_hevc",
-                     "unacked_video", "patient_tcp", "wired_handsfree", "head_unit_experiments", "head_unit_experiment_rules")
+                     "unacked_video", "patient_tcp", "wired_handsfree", "usb_phone", "head_unit_experiments",
+                     "head_unit_experiment_rules")
 
 
 HANDSFREE_UUID = "0000111e-0000-1000-8000-00805f9b34fb"
@@ -365,6 +366,7 @@ class Supervisor:
     status["unacked_video"] = bool(self.config["unacked_video"])
     status["patient_tcp"] = bool(self.config["patient_tcp"])
     status["wired_handsfree"] = bool(self.config["wired_handsfree"])
+    status["usb_phone"] = bool(self.config["usb_phone"])
     status["head_unit_experiments"] = bool(self.config["head_unit_experiments"])
     status["head_unit_experiment_rules"] = list(self.config["head_unit_experiment_rules"])
     status["experimental_fixes"] = head_unit_fixes.experimental_entries()
@@ -440,6 +442,13 @@ class Supervisor:
       self.config["wired_handsfree"] = bool(enabled)
       identity_store.save_config(self.config)
     self.log("wired_handsfree_selected", enabled=bool(enabled))
+
+  def set_usb_phone(self, enabled: bool) -> None:
+    """Wired sessions present as an Android phone (MTP) until the car's accessory handshake; from the next session."""
+    with self._lock:
+      self.config["usb_phone"] = bool(enabled)
+      identity_store.save_config(self.config)
+    self.log("usb_phone_selected", enabled=bool(enabled))
 
   def set_head_unit_experiments(self, enabled: bool) -> None:
     """The master switch for car and dongle fixes; off gives the standard connection to every car from the next session."""
@@ -1703,7 +1712,7 @@ class Supervisor:
     failed = False
     try:
       direct = mode == "direct"
-      gadget.prepare(direct=direct)
+      gadget.prepare(direct=direct, phone=bool(self.config.get("usb_phone")))
       self._stage("waiting_for_usb")
       if direct:
         self._await_usb_configured(listener, None, gadget.connection_state)
