@@ -27,8 +27,8 @@ class TestVolvoEUCD(common.CarSafetyTest, common.AngleSteeringSafetyTest):
              [0x127, VOLVO_PARTY_BUS], [0x325, VOLVO_PARTY_BUS], [0x12A, VOLVO_PARTY_BUS]]
   GAS_PRESSED_THRESHOLD = 10
   STANDSTILL_THRESHOLD = 0.1
-  RELAY_MALFUNCTION_ADDRS = {VOLVO_MAIN_BUS: [0x051, 0x262, 0x31A],
-                             VOLVO_PARTY_BUS: [0x246, 0x220, 0x299, 0x1FF, 0x325, 0x12A, 0x127]}
+  RELAY_MALFUNCTION_ADDRS = {VOLVO_MAIN_BUS: (0x051, 0x262, 0x31A),
+                             VOLVO_PARTY_BUS: (0x246, 0x220, 0x299, 0x1FF, 0x325, 0x12A, 0x127)}
   FWD_BLACKLISTED_ADDRS = {VOLVO_PARTY_BUS: [0x051, 0x262, 0x31A],
                            VOLVO_MAIN_BUS: [0x051, 0x246, 0x220, 0x299, 0x1FF, 0x325, 0x12A, 0x127]}
 
