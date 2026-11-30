@@ -114,8 +114,12 @@ def parent_modules():
   return (dsu_bypass, prius_longitudinal, advert_filter, rav4h_filter, radar_filter)
 
 
-@cached_config
 def configured(cp):
+  return bool(cp is not None and cp.flags & int(ToyotaFlags.GAS_INTERCEPTOR) and _configured(cp))
+
+
+@cached_config
+def _configured(cp):
   return marked(cp) and not cp.secOcRequired and any(module.configured(parent_cp(cp)) for module in parent_modules())
 
 

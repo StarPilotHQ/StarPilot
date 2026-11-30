@@ -5,12 +5,14 @@ import os
 import time
 
 from opendbc.car.interfaces import ACCEL_MAX
+from opendbc.car.toyota.pedal import supports_standstill_resume
 
 from openpilot.starpilot.longitudinal.extension import LongitudinalContext
 from opendbc.car.hyundai.blended_stopping import eligible as blended_longitudinal_eligible
 
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
 from openpilot.starpilot.conditional_mode.traffic_launch import TrafficLaunchState
+from openpilot.starpilot.conditional_mode.ui_action import fresh_service
 from openpilot.starpilot.longitudinal.toyota_output_policy import (CLOCK_PAIR_MAX_SKEW_NS, COROLLA, SIENNA_4G, clock_pair_ns,
                                                                  development_enabled as toyota_development_enabled,
                                                                  production_enabled as toyota_production_enabled, leads_from_radar)
@@ -19,6 +21,7 @@ from openpilot.starpilot.longitudinal.force_stop_braking import eligible as dist
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import TakeoffPreferences
 from openpilot.starpilot.longitudinal.takeoffs import eligible as takeoff_eligible
 from opendbc.car.gm.conventional_pedal import policy_for as conventional_pedal_policy_for
+from opendbc.car.gm.values import NO_ACC_BOLT_CAR
 from opendbc.car.gm.ordinary_cc import policy_for as ordinary_cc_policy_for
 from opendbc.car.gm.hybrid_cc import policy_for as hybrid_policy_for
 from opendbc.car.gm.suburban import SuburbanStopEvidence
@@ -85,11 +88,13 @@ class LongitudinalInputs:
     self.toyota_sienna_replay = toyota_development_enabled(self.CP) and str(self.CP.carFingerprint) == SIENNA_4G
     toyota_production = toyota_production_enabled(self.CP)
     self.toyota_corolla_stop = toyota_production and str(self.CP.carFingerprint) == COROLLA
+    self.toyota_pedal_resume = supports_standstill_resume(self.CP)
     self.toyota_sienna_production = toyota_production and str(self.CP.carFingerprint) == SIENNA_4G
     self.ioniq6_start_enabled = ioniq6_start_eligible(self.CP)
     self.force_stop_distance_braking = distance_braking_eligible(self.CP)
     gm_policy = gm_pedal_policy_for(self.CP)
     self.gm_start_enabled = gm_policy is not None and gm_policy.friction_variant
+    self.bolt_cruise_settle = gm_policy is not None and cp.carFingerprint in NO_ACC_BOLT_CAR
     installed_policy = installed_policy_for(self.CP)
     stop_policy = installed_policy.stop_policy() if hasattr(installed_policy, 'stop_policy') else None
     evidence_type = getattr(stop_policy, 'evidence_type', None)
@@ -139,7 +144,7 @@ class LongitudinalInputs:
       return ['radarState', 'deviceState', 'starpilotLongitudinalPlan'] + (['slcState'] if self.ev9_long_enabled else [])
     if (self.toyota_sienna_replay or self.toyota_sienna_production or self.toyota_corolla_stop or
         self.ioniq6_start_enabled or self.gm_start_enabled or self.gm_volt_enabled or self.gm_euv_enabled or
-        self.gm_cc_enabled or self.gm_cc_stop_enabled or self.gm_ascm_enabled or self.gm_suburban_enabled):
+        self.gm_cc_enabled or self.gm_cc_stop_enabled or self.gm_ascm_enabled or self.gm_suburban_enabled or self.bolt_cruise_settle):
       return ['radarState', 'deviceState'] + (['slcState'] if self.gm_start_enabled or self.ev9_long_enabled else [])
     if self.ev9_long_enabled:
       return ['radarState', 'deviceState', 'slcState']
@@ -179,6 +184,11 @@ class LongitudinalInputs:
       can_release_brake = (resume_fresh and self.sm['longitudinalPlan'].allowThrottle and
                            not self.sm['longitudinalPlan'].fcw)
       return LongitudinalContext(leads=leads, toyota_resume_fresh=resume_fresh, toyota_brake_release=can_release_brake)
+    if self.toyota_pedal_resume and active:
+      cs = self.sm['carState']
+      plan = self.sm['longitudinalPlan']
+      if cs.standstill and cs.cruiseState.standstill:
+        return LongitudinalContext(toyota_brake_release=self.resume_sources_current() and plan.allowThrottle and not plan.fcw)
     cc_evidence = (self.gm_cc_evidence if self.gm_cc_enabled else self._gm_cc_evidence()
                    if self.gm_cc_stop_enabled and active else None)
     volt_observation = self._gm_volt_observation() if self.gm_volt_enabled and active else None
@@ -186,6 +196,7 @@ class LongitudinalInputs:
       experimental_mode=bool(self.sm['selfdriveState'].experimentalMode) if self.sm.all_checks(['selfdriveState']) else None,
       start_evidence=self._ioniq6_start_evidence() if self.ioniq6_start_enabled else None,
       gm_start_evidence=self._gm_start_evidence() if self.gm_start_enabled and active else None,
+      bolt_cruise_settle=active and self.bolt_cruise_settle and self._bolt_cruise_settle(),
       has_lead=(bool(self.sm['longitudinalPlan'].hasLead)
                 if self.blended_longitudinal_enabled and self.sm.all_checks(['longitudinalPlan'])
                 else cc_evidence.has_lead if cc_evidence is not None else volt_observation[0]
@@ -196,6 +207,21 @@ class LongitudinalInputs:
         if self.gm_euv_enabled and active else self._gm_volt_stop_from_observation(volt_observation),
     )
 
+
+  def _bolt_cruise_settle(self):
+    sm = self.sm
+    cs, plan, state, device = (sm[name] for name in ('carState', 'longitudinalPlan', 'selfdriveState', 'deviceState'))
+    if (not device.started or not state.enabled or state.experimentalMode or
+        not cs.canValid or cs.canTimeout or cs.gasPressed or cs.brakePressed or cs.regenBraking or
+        cs.vEgo < 20. or not 0. < cs.vEgo - cs.vCruise / 3.6 < .224 or
+        not -.10 < plan.aTarget < -.05 or plan.longitudinalPlanSource != 'cruise' or
+        plan.hasLead or plan.shouldStop or plan.fcw or not plan.allowThrottle):
+      return False
+    radar = sm['radarState']
+    now, drive = time.monotonic_ns(), device.startedMonoTime
+    return (not (radar.leadOne.present or radar.leadTwo.present) and 0 < drive < now and
+            fresh_service(sm, 'deviceState', drive, now, 2_000_000_000) and
+            all(fresh_service(sm, name, drive, now) for name in ('carState', 'longitudinalPlan', 'selfdriveState', 'radarState')))
 
   def resume_sources_current(self):
     return self.resume_freshness.current(self.sm)

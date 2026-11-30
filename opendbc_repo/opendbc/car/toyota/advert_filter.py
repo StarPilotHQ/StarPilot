@@ -57,8 +57,12 @@ def apply(cp, *, camera_twoaa=False):
   cp.alphaLongitudinalAvailable = bool(cp.flags & (ToyotaFlags.NO_DSU | ToyotaFlags.RADAR_ACC))
 
 
-@cached_config
 def configured(cp):
+  return bool(cp is not None and cp.flags & int(ToyotaFlags.RADAR_CAN_FILTER) and _configured(cp))
+
+
+@cached_config
+def _configured(cp):
   from opendbc.car.toyota.pedal_composite import parent_cp
   cp = parent_cp(cp)
   from opendbc.car.toyota import camera_2aa_filter

@@ -29,8 +29,12 @@ def configured(cp):
           cp.openpilotLongitudinalControl == (cp.safetyConfigs[0].safetyParam == 0x8049))
 
 
-@cached_config
 def eps73_status_configured(cp):
+  return bool(cp is not None and cp.flags & int(ToyotaFlags.LONG_FILTER) and _eps73_status_configured(cp))
+
+
+@cached_config
+def _eps73_status_configured(cp):
   from opendbc.car.toyota.pedal_composite import parent_cp
   cp = parent_cp(cp)
   return configured(cp) and cp.carFingerprint in (CAR.TOYOTA_PRIUS, CAR.TOYOTA_PRIUS_RETROFIT) and cp.safetyConfigs[0].safetyParam in (0x8049, 0x8249)

@@ -20,9 +20,10 @@ def lateral_output_inhibited(cp, state):
 
 
 def temporary_restriction(cp, state):
+  from openpilot.starpilot.aol.runtime import ordinary_lateral_requested
   gears = structs.CarState.GearShifter
-  return bool(state is not None and qualified(cp, marked_only=True) and state.canValid and not state.canTimeout and
-              not state.steerFaultPermanent and (state.steerFaultTemporary or lateral_output_inhibited(cp, state) or
+  return bool(state is not None and state.canValid and not state.canTimeout and not state.steerFaultPermanent and
+              qualified(cp, marked_only=True) and (state.steerFaultTemporary or not ordinary_lateral_requested(True, state, cp) or
               state.gearShifter not in (gears.drive, gears.sport, gears.eco, gears.manumatic)))
 
 
@@ -124,7 +125,7 @@ class VolkswagenStockCardIntent(AolCardIntent):
     if (kwargs.get('fault_active') is False and 0 < rejection_ns <= self.eps_recovery_ns <= now_ns and
         now_ns - self.eps_recovery_ns <= SAFETY_MAX_AGE_NS):
       kwargs['native_rejection_ns'] = 0
-    state = structs.CarState(**CS.to_dict())
+    state = CS
     events = []
     for event in CS.buttonEvents:
       if event.type == ButtonType.mainCruise and self.settings.main_action != AOL_TOGGLE:
@@ -172,8 +173,11 @@ class VolkswagenStockCardIntent(AolCardIntent):
     else:
       self.main_neutral = False
       self.main_pulse = False
-    state.buttonEvents = events
-    super().update(state.as_reader(), **kwargs)
+    if CS.buttonEvents or events:
+      state = structs.CarState(**CS.to_dict())
+      state.buttonEvents = events
+      state = state.as_reader()
+    super().update(state, **kwargs)
     if (self.startup_deferred and not self.startup_granted and
         (now_ns > self.startup_arm_ns + SAFETY_MAX_AGE_NS or kwargs.get('fault_active') or
          kwargs.get('native_rejection_ns') or not state.canValid or state.canTimeout or not available or

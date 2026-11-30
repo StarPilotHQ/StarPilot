@@ -104,9 +104,17 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                 </g>
                 </template>
                 <rect v-if="!nativeBackdropReady" data-preview-source="scene-border"
-                  :x="state.profile === 'compact' ? 4 : profile.bounds.x" :y="state.profile === 'compact' ? 4 : profile.bounds.y"
-                  :width="state.profile === 'compact' ? 468 : roadBounds.width" :height="state.profile === 'compact' ? 232 : profile.bounds.height"
-                  :rx="state.profile === 'compact' ? 14 : 61" fill="none" :stroke="sceneBorder" :stroke-width="state.profile === 'compact' ? 8 : 30" />
+                  :x="projection ? profile.bounds.x : borderInset" :y="projection ? profile.bounds.y : borderInset"
+                  :width="state.profile === 'compact' ? 476 - borderStroke : roadBounds.width + (projection ? 0 : 60 - 2 * borderInset)"
+                  :height="projection ? profile.bounds.height : profile.height - 2 * borderInset"
+                  :rx="state.profile === 'compact' ? 14 : 61" fill="none" :stroke="sceneBorder" :stroke-width="borderStroke" />
+                <rect v-if="!projection" class="gx-layout__widget" role="button" tabindex="0" style="cursor: pointer"
+                  :class="{'is-editing': state.inspectorPanel === 'border'}" aria-label="Edit Screen Border"
+                  :aria-pressed="state.inspectorPanel === 'border'" :x="borderInset" :y="borderInset"
+                  :width="state.profile === 'compact' ? 476 - borderStroke : roadBounds.width + 60 - 2 * borderInset"
+                  :height="profile.height - 2 * borderInset" :rx="state.profile === 'compact' ? 14 : 61"
+                  fill="none" stroke="transparent" :stroke-width="state.profile === 'compact' ? 16 : 48"
+                  @pointerdown.stop @click="openBorderEditor" @keydown.enter.prevent="openBorderEditor" @keydown.space.prevent="openBorderEditor" />
                 <rect v-if="state.showEditingAids" :x="roadBounds.x" :y="roadBounds.y" :width="roadBounds.width" :height="roadBounds.height" fill="none" stroke="#8495a855" stroke-width="2" stroke-dasharray="8 8" />
                 <g v-if="!projection && state.showFavoriteZones && state.showEditingAids" aria-hidden="true" pointer-events="none">
                   <g v-if="state.profile === 'large'">
@@ -198,6 +206,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
               <nav ref="sections" class="gx-layout__switcher gx-layout__sections gx-settings-tabs" :class="{'is-stuck': state.stuck.sections}" aria-label="Editor sections">
                 <button class="gx-btn gx-btn--tonal" :aria-pressed="state.inspectorPanel === 'widgets'" :disabled="!!state.drag || !!state.layerDrag" @click="state.inspectorPanel = 'widgets'">Widgets</button>
                 <button class="gx-btn gx-btn--tonal" :aria-pressed="['edit', 'lead'].includes(state.inspectorPanel)" :disabled="!!state.drag || !!state.layerDrag" @click="state.inspectorPanel === 'lead' ? revealEditPanel() : openEditPanel()"><span>Edit<span class="gx-layout__long"> widget</span></span></button>
+                <button v-if="!projection" class="gx-btn gx-btn--tonal" :aria-pressed="state.inspectorPanel === 'border'" :disabled="!!state.drag || !!state.layerDrag" @click="openBorderEditor">Border</button>
                 <button v-if="!projection" class="gx-btn gx-btn--tonal" :aria-pressed="state.inspectorPanel === 'road'" :disabled="!!state.drag || !!state.layerDrag" @click="state.inspectorPanel = 'road'"><span>Road<span class="gx-layout__long"> colors</span></span></button>
                 <button v-if="projection || displayGroups.length" class="gx-btn gx-btn--tonal" :aria-pressed="state.inspectorPanel === 'display'" :disabled="!!state.drag || !!state.layerDrag" @click="state.inspectorPanel = 'display'">Options</button>
               </nav>
@@ -384,6 +393,14 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                 <p v-if="!projection && !colorFields.length" class="gx-note">This widget uses its original status colors.</p>
               </div>
               </div>
+              <section v-if="!projection && state.inspectorPanel === 'border'" ref="borderPanel" class="gx-layout__panel gx-layout__edit" aria-label="Edit Screen Border">
+                <div class="gx-layout__subhead"><h4>Screen Border</h4></div>
+                <label for="layout-border-width">Width · {{ borderWidth }}%</label>
+                <input id="layout-border-width" class="gx-slider" type="range" min="50" max="100" step="5" :value="borderWidth"
+                  :disabled="!editAvailable || !!state.drag || !!state.layerDrag"
+                  @input="setBorderWidth($event.target.valueAsNumber)" @change="finishColorEdit" @blur="finishColorEdit">
+                <p class="gx-note">Applies to both comma layouts. The border stays in place and keeps its status colors.</p>
+              </section>
               <section v-if="!projection && state.inspectorPanel === 'lead'" ref="leadPanel" class="gx-layout__panel gx-layout__edit" aria-label="Edit Lead Indicator">
                 <div class="gx-layout__subhead"><h4>Lead Indicator</h4></div>
                 <GalaxySettingRow feedback="draft" v-for="(row, index) in leadRows" :key="row.key" :row="displaySettingRow(row)" :index="index"

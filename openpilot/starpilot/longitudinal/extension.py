@@ -5,10 +5,11 @@ import math
 from openpilot.common.realtime import DT_CTRL
 from openpilot.starpilot.longitudinal.force_stop_braking import eligible as distance_braking_eligible
 from opendbc.car.structs import car
+from opendbc.car.toyota.pedal import supports_standstill_resume
 from openpilot.starpilot.longitudinal.toyota_output_policy import COROLLA, ToyotaOutputPolicy, development_enabled, production_enabled
 from openpilot.starpilot.longitudinal.ioniq6_start import Ioniq6StartPolicy, StartEvidence, eligible as ioniq6_start_eligible
 from openpilot.starpilot.longitudinal.vehicle_policy import policy_for as vehicle_policy_for, stopping_decel_rate, stopping_policy_for
-from opendbc.car.gm.longitudinal import GMPedalStartPolicy, volt_sng_resume_policy_for
+from opendbc.car.gm.longitudinal import GMPedalLongitudinalPolicy, GMPedalStartPolicy, volt_sng_resume_policy_for
 from opendbc.car.gm.bolt_mode import policy_for as bolt_mode_policy_for
 
 LongCtrlState = car.CarControl.Actuators.LongControlState
@@ -29,6 +30,7 @@ class LongitudinalContext:
   force_stop_braking: bool = False
   toyota_resume_fresh: bool = False
   toyota_brake_release: bool = False
+  bolt_cruise_settle: bool = False
 
 
 class LongitudinalExtension:
@@ -44,6 +46,7 @@ class LongitudinalExtension:
     toyota_production = production_enabled(CP)
     self.toyota_stopped_lead = toyota_production and str(CP.carFingerprint) == COROLLA
     self.toyota_pcm_resume = self.toyota_stopped_lead and CP.autoResumeSng
+    self.toyota_pedal_resume = supports_standstill_resume(CP)
     self.toyota_output = ToyotaOutputPolicy(CP) if toyota_production or development_enabled(CP) else None
     self.ioniq6_start = Ioniq6StartPolicy() if ioniq6_start_eligible(CP) else None
     self.force_stop_distance_braking = distance_braking_eligible(CP)
@@ -99,6 +102,16 @@ class LongitudinalExtension:
     if self.stopping_policy is not None:
       state = self.stopping_policy.transition(state, previous_state, active, CS, a_target, should_stop,
                                               has_lead=context.has_lead)
+    if self.toyota_pedal_resume and active and CS.standstill and CS.cruiseState.standstill:
+      # This PCM stays latched until it receives a positive request. Only a
+      # current departure plan may release it through the existing pedal path.
+      can_resume = (context.toyota_brake_release and not should_stop and not context.force_stop_braking and
+                    math.isfinite(a_target) and a_target >= 0.1 and CS.canValid and not CS.canTimeout and
+                    CS.cruiseState.available and CS.cruiseState.enabled and not CS.stockAeb and not CS.accFaulted and
+                    not CS.brakePressed and not CS.gasPressed and not CS.doorOpen and not CS.seatbeltUnlatched and
+                    not CS.steerFaultTemporary and not CS.steerFaultPermanent and
+                    CS.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.sport))
+      return LongCtrlState.pid if can_resume else LongCtrlState.stopping
     if (self.toyota_pcm_resume and self.toyota_output is not None and active and
         CS.standstill and CS.cruiseState.standstill):
       # The PCM clears its hold after the controller sends a positive request.
@@ -156,9 +169,13 @@ class LongitudinalExtension:
       self.bolt_mode.update(context.experimental_mode, DT_CTRL)
     feedforward = (self.vehicle_policy.feedforward(a_target, CS.vEgo, last_output)
                    if self.vehicle_policy is not None else a_target)
-    freeze_integrator = (self.vehicle_policy.prepare_pid(pid, a_target, error, CS.vEgo, last_output, accel_limits,
-                                                        should_stop=should_stop, has_lead=context.has_lead)
-                         if self.vehicle_policy is not None else False)
+    freeze_integrator = False
+    if context.bolt_cruise_settle and isinstance(self.vehicle_policy, GMPedalLongitudinalPolicy):
+      freeze_integrator = self.vehicle_policy.prepare_pid(pid, a_target, error, CS.vEgo, last_output, accel_limits,
+                                                          should_stop=should_stop, gentle_cruise_settle=True)
+    elif self.vehicle_policy is not None:
+      freeze_integrator = self.vehicle_policy.prepare_pid(pid, a_target, error, CS.vEgo, last_output, accel_limits,
+                                                          should_stop=should_stop, has_lead=context.has_lead)
     if self.stopping_policy is not None:
       feedforward, stop_freeze = self.stopping_policy.prepare_pid(pid, a_target, error, CS, context)
       freeze_integrator |= stop_freeze
@@ -182,7 +199,7 @@ def create_extension(cp, startup_preferences=None):
   extension = LongitudinalExtension(cp, startup_preferences)
   if (extension.vehicle_policy is None and extension.toyota_output is None and extension.ioniq6_start is None and
       extension.bolt_mode is None and extension.stopping_policy is None and extension.stopping_decel_rate == 1.0 and
-      not extension.ignore_cruise_standstill and not extension.force_stop_distance_braking):
+      not extension.ignore_cruise_standstill and not extension.force_stop_distance_braking and not extension.toyota_pedal_resume):
     return None
   return extension
 

@@ -174,9 +174,9 @@ def test_tucson_softens_shallow_curve_feedback_in_both_cruise_modes():
     policy = controller.starpilot_extension.policy
     for direction in (-1., 1.):
       assert math.isclose(policy.pid_error_context(direction, direction * .5, 13.), direction * .55)
-      for speed, demand in ((4., .5), (31., .5), (13., 1.15)):
+      for speed, demand in ((1., .5), (31., .5), (13., 1.15)):
         assert policy.pid_error_context(direction, direction * demand, speed) == direction
-    for demand, speed, base_scale in ((.5, 19., .8875), (.9, 13., .925)):
+    for demand, speed, base_scale in ((.5, 19., .8875 * .58), (.9, 13., .925)):
       assert math.isclose(policy.pid_error_context(1., demand, speed), base_scale)
     policy.jerk_filter.x = -1.0
     assert math.isclose(policy.pid_error_context(1., .5, 13.), .85)
@@ -196,7 +196,7 @@ def test_tucson_highway_feedback_damps_large_errors_without_touching_steady_trac
   _, controller = controller_for(CAR.HYUNDAI_TUCSON_4TH_GEN, ControllerMode.STARPILOT)
   policy = controller.starpilot_extension.policy
   for side in (-1., 1.):
-    assert math.isclose(policy.pid_error_context(side * .5, side * .8, 25.), side * .325)
+    assert math.isclose(policy.pid_error_context(side * .5, side * .8, 25.), side * .325 * (1. - .42 * (1.55 - .8) / (1.55 - .62)))
     assert policy.pid_error_context(side * .1, side * .8, 25.) == side * .1
     assert policy.pid_error_context(side * .5, side * 1.7, 25.) == side * .5
     assert policy.pid_error_context(side * .5, side * .8, 31.) == side * .5
@@ -247,3 +247,24 @@ def test_tucson_damps_large_road_speed_corrections_in_both_cruise_modes():
         setattr(policy, pressed, True)
         assert scale(22., .7, .52) == scale(22., .7, .0)
         setattr(policy, pressed, False)
+
+
+
+def test_tucson_reduces_wobble_feedback_without_dulling_small_corrections():
+  for alpha_long in (False, True):
+    _, controller = controller_for(CAR.HYUNDAI_TUCSON_4TH_GEN, ControllerMode.STARPILOT,
+                                   openpilotLongitudinalControl=alpha_long, pcmCruise=not alpha_long)
+    policy = controller.starpilot_extension.policy
+    for side in (-1., 1.):
+      assert math.isclose(policy.pid_error_context(side * .5, side * .5, 2.5), side * .39)
+      assert math.isclose(policy.pid_error_context(side * .5, side * .5, 20.), side * .5 * .925 * .58)
+      assert policy.pid_error_context(side * .1, side * .5, 2.5) == side * .1
+      assert policy.pid_error_context(side * .5, side * 1.55, 20.) == side * .5
+      assert policy.pid_error_context(side * .5, side * .5, 1.) == side * .5
+      policy.jerk_filter.x = 1.5
+      assert math.isclose(policy.pid_error_context(side * .5, side * .5, 20.), side * .5 * .925)
+      policy.jerk_filter.x = 0.
+      for field in ('steering_pressed', 'previous_pressed'):
+        setattr(policy, field, True)
+        assert policy.pid_error_context(side * .5, side * .5, 20.) == side * .5
+        setattr(policy, field, False)

@@ -78,6 +78,19 @@ def test_developer_choice_saved_and_startup_snapshot_is_frozen(tmp_path, identit
   assert not owner.apply(replace(request, value='Invented Controller'))
 
 
+@pytest.mark.parametrize('identity', PID_CARS)
+def test_reader_car_params_exposes_steering_controller_in_settings(tmp_path, identity):
+  cp = factory(identity).as_reader()
+  assert torque_choice_cp(cp) is not None
+  params = Params(str(tmp_path))
+  owner = FeatureSettingsOwner(params, lambda _: True, vehicle_fingerprint=lambda: identity, vehicle_params=lambda: cp)
+  for page in ('torque', 'torque/developer'):
+    state = owner.snapshot(page, parked=True, system_long=False, lateral_context=True, metric=False)
+    current = next(r for r in state.rows if r.key == DOCUMENT_KEY)
+    assert current.available and current.value == 'Stock Controller'
+    assert current.choices == ('Stock Controller', 'Torque Controller', 'StarPilot Controller')
+
+
 @pytest.mark.parametrize('field,value', [('steerControlType', 'angle'), ('steerControlType', 'curvature'),
   ('brand', 'toyota'), ('notCar', True), ('passive', True), ('dashcamOnly', True), ('carFingerprint', 'UNKNOWN')])
 def test_forced_choice_refuses_unsupported_configuration(field, value):
@@ -150,3 +163,67 @@ def test_every_eligible_factory_pid_can_select_and_restore():
     assert original.to_dict() == before, identity
     supported.append(identity)
   assert set(PID_CARS).issubset(supported)
+
+
+@pytest.mark.parametrize('automatic', (False, True))
+@pytest.mark.parametrize('alpha', (False, True))
+def test_gateway_golf_upgrades_once_and_can_keep_stock_pid(tmp_path, automatic, alpha):
+  from opendbc.car import gen_empty_fingerprint
+
+  identity = 'VOLKSWAGEN_GOLF_MK7'
+  interface = interfaces[identity]
+  fingerprints = gen_empty_fingerprint()
+  fingerprints[1][0xFD] = 8
+  if automatic:
+    fingerprints[0][0xAD] = 8
+
+  def golf():
+    return interface.get_params(identity, fingerprints, [], alpha, False, False)
+
+  params = Params(str(tmp_path))
+  cp = golf()
+  factory_config = cp.to_dict()
+  legacy = {'version': 1, 'vehicles': {identity: {'brand': 'volkswagen', 'mode': 'standard'}}}
+  for saved in (None, json.dumps(legacy).encode()):
+    torque = prepare_controller(golf(), saved)
+    assert torque.lateralTuning.which() == 'torque'
+    before = torque.to_dict()
+    before['lateralTuning'] = factory_config['lateralTuning']
+    assert before == factory_config
+    choice = selection_from_bytes(torque, saved)
+    assert choice.force_torque and choice.mode == ControllerMode.STANDARD
+    ci = interface(torque)
+    control = create_lateral_controller(torque.as_reader(), ci, DT_CTRL, mode=choice.mode)
+    assert type(control).__name__ == 'LatControlTorque' and control.starpilot_extension is None
+
+  params.put(DOCUMENT_KEY, legacy, block=True)
+  owner = FeatureSettingsOwner(params, lambda _: True, vehicle_fingerprint=lambda: identity, vehicle_params=lambda: torque.as_reader())
+
+  def row():
+    state = owner.snapshot('torque/developer', parked=True, system_long=alpha, lateral_context=True, metric=False)
+    return next(r for r in state.rows if r.key == DOCUMENT_KEY)
+
+  current = row()
+  assert current.value == current.default_value == 'Torque Controller'
+  assert owner.apply(FeatureSettingsRequest(current.key, current.source, 'Stock Controller', vehicle_fingerprint=identity,
+                                            capability=current.capability, dependencies=current.dependencies))
+  current = row()
+  assert current.value == 'Stock Controller' and 'Torque Controller' in current.choices
+  assert parse_document(current.source)['vehicles'][identity]['forceTorque'] is False
+  for _ in range(2):
+    assert VehicleStartupPreferences.read(params, enabled=True).prepare(golf()).to_dict() == factory_config
+
+  assert owner.apply(FeatureSettingsRequest(current.key, current.source, 'StarPilot Controller', vehicle_fingerprint=identity,
+                                            capability=current.capability, dependencies=current.dependencies))
+  other_raw = row().source
+  assert parse_document(other_raw)['vehicles'][identity]['forceTorque'] is True
+  assert selection_from_bytes(golf(), other_raw).mode == ControllerMode.STARPILOT
+  assert VehicleStartupPreferences.read(params, enabled=False).prepare(golf()).to_dict() == factory_config
+  assert prepare_controller(golf(), b'{}').to_dict() == factory_config
+
+  fingerprints[1].clear()
+  assert prepare_controller(golf(), None).lateralTuning.which() == 'pid'
+  fingerprints[1][0xFD] = 8
+  fingerprints[0].pop(0xAD, None)
+  fingerprints[0][0x187] = 8
+  assert prepare_controller(golf(), None).lateralTuning.which() == 'pid'

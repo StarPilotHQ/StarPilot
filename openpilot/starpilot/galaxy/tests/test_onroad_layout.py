@@ -308,6 +308,24 @@ class TestOnroadLayoutHttp(unittest.TestCase):
     self.assertEqual(self.request('/api/ui/layout', {'revision': saved['revision'], 'document': saved['document']}, cookie)[0], 409)
     self.assertEqual(self.params.get(PARAM_KEY), default_document())
 
+  def test_border_width_persists_without_moving_widgets(self):
+    cookie = self.login()
+    _, snapshot, _ = self.request('/api/ui/layout', cookie=cookie)
+    request = {key: snapshot[key] for key in ('revision', 'document')}
+    initial = copy.deepcopy(request["document"])
+    request["document"]["borderWidth"] = 0
+    self.assertEqual(self.request('/api/ui/layout', request, cookie)[0], 400)
+    request["document"]["borderWidth"] = 60
+    code, saved, _ = self.request('/api/ui/layout', request, cookie)
+    self.assertEqual(saved["document"]["borderWidth"], 60)
+    self.assertEqual(saved["document"]["layouts"], initial["layouts"])
+    _, reread, _ = self.request('/api/ui/layout', cookie=cookie)
+    self.assertEqual(reread["document"]["borderWidth"], 60)
+    reset = {'revision': reread['revision'], 'document': {**reread['document'], 'borderWidth': 100}}
+    reset_code, reset_saved, _ = self.request('/api/ui/layout', reset, cookie)
+    self.assertEqual(reset_code, 200)
+    self.assertEqual(reset_saved['document'], initial)
+
   def test_mutation_requires_origin_session_and_unique_fields(self):
     cookie = self.login()
     _, snapshot, _ = self.request('/api/ui/layout', cookie=cookie)

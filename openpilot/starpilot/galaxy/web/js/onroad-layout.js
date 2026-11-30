@@ -539,14 +539,19 @@ export const OnroadLayoutPage = {
       publish: update => Object.assign(state.backdrop, update) })
     const artFeed = new LayoutPreviewFeed({ art: true, unauthorized: props.unauthorized, queue,
       publish: update => Object.assign(state.art, update) })
-    watch(() => [state.draft && JSON.stringify(state.draft), state.profile, state.scene, !!state.drag,
+    const widgetArtDraft = () => {
+      if (!state.draft || props.projection) return state.draft
+      const { borderWidth, ...document } = state.draft
+      return document
+    }
+    watch(() => [state.draft && JSON.stringify(widgetArtDraft()), state.profile, state.scene, !!state.drag,
                  !!state.layerDrag, state.data?.revision, state.data?.editable], () => {
       if (props.mode !== "local" || !state.data?.editable || !state.draft) {
         artFeed.stop()
         return
       }
       if (!artFeed.active) artFeed.start()
-      const document = props.projection ? projectionPayload({document: state.draft}, state.data.metadata).document : layoutDocument(state.draft)
+      const document = props.projection ? projectionPayload({document: state.draft}, state.data.metadata).document : layoutDocument(widgetArtDraft())
       artFeed.update(document, props.projection ? "projection" : state.profile, state.scene, !!state.drag || !!state.layerDrag)
     }, {flush: "sync"})
     // The real screen behind the arrangement: status border, road, alerts and sidebar, without the movable widgets.
@@ -605,6 +610,9 @@ export const OnroadLayoutPage = {
         ["Speed limit", scene => scene.id.startsWith("slc_")]].map(([label, test]) => ({ label, scenes: this.availableScenes.filter(test) }))
     },
     sceneBorder() { return previewScene(this.state.scene).border },
+    borderWidth() { return this.projection ? 100 : this.state.draft?.borderWidth ?? 100 },
+    borderStroke() { return Math.round((this.state.profile === "compact" ? 8 : 30) * this.borderWidth / 100) },
+    borderInset() { return this.state.profile === "compact" ? this.borderStroke / 2 : this.borderStroke },
     expandedRoad() { return !this.projection && this.state.profile === "large" && this.displayValue("DeveloperSidebar") !== "On" },
     roadBounds() { return this.expandedRoad ? { ...this.profile.bounds, width: this.profile.bounds.width + 300 } : this.profile.bounds },
     favoriteZones() {
@@ -905,13 +913,19 @@ export const OnroadLayoutPage = {
       this.state.inspectorPanel = "lead"
       this.revealEditPanel()
     },
+    openBorderEditor() {
+      if (this.projection || this.state.drag || this.state.layerDrag) return
+      this.deselectWidget()
+      this.state.inspectorPanel = "border"
+      this.revealEditPanel()
+    },
     // On narrow screens the edit controls always open with their top just under the pinned tabs.
     revealEditPanel() {
       if (typeof window === "undefined") return
       const align = () => {
         const section = this.state.inspectorPanel
-        if (!["edit", "lead"].includes(section)) return
-        const tabs = this.$refs.sections, panel = section === "lead" ? this.$refs.leadPanel : this.$refs.editPanel
+        if (!["edit", "lead", "border"].includes(section)) return
+        const tabs = this.$refs.sections, panel = this.$refs[section + "Panel"]
         if (!tabs || !panel || getComputedStyle(tabs).position !== "sticky") return
         const gap = panel.getBoundingClientRect().top - tabs.getBoundingClientRect().bottom - 8
         if (Math.abs(gap) >= 1) window.scrollBy(0, gap)
@@ -1240,6 +1254,16 @@ export const OnroadLayoutPage = {
       const before = clone(this.state.draft)
       this.state.draft.clock24Hour = event.target.checked
       this.recordChange(before)
+      this.state.notice = ""
+      showDraftChange()
+    },
+    setBorderWidth(value) {
+      if (!this.editable || this.projection || this.state.drag || this.state.layerDrag ||
+          !Number.isInteger(value) || value < 50 || value > 100 || value % 5) return
+      const before = clone(this.state.draft)
+      if (value === 100) delete this.state.draft.borderWidth
+      else this.state.draft.borderWidth = value
+      this.recordChange(before, "borderWidth")
       this.state.notice = ""
       showDraftChange()
     },

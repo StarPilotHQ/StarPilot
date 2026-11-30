@@ -64,6 +64,8 @@ def hardware_supported(candidate, fingerprint, car_fw):
 
 
 def configured(cp):
+  if cp is None or not cp.flags & int(ToyotaFlags.GAS_INTERCEPTOR):
+    return False
   from opendbc.car.toyota.pedal_composite import hold_base_cp
   cp = hold_base_cp(cp)
   from opendbc.car.toyota import pedal_composite
@@ -121,6 +123,11 @@ def command(packer, value, counter):
     data[:4] = bytes(4)
   data[-1] = checksum(data)
   return CanData(address, bytes(data), bus)
+
+
+def supports_standstill_resume(cp):
+  return (cp is not None and cp.brand == 'toyota' and cp.carFingerprint == CAR.TOYOTA_RAV4 and cp.openpilotLongitudinalControl and
+          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyParam == 0xB549 and configured(cp))
 
 
 def amount(cp, cc, cs, accel):

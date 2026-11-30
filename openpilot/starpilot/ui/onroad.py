@@ -23,7 +23,7 @@ from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDG
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 
 from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
-from openpilot.starpilot.ui.onroad_border import render_compact_half_borders, render_large_half_borders
+from openpilot.starpilot.ui.onroad_border import compact_border, render_compact_half_borders, render_large_half_borders
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_warning
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.onroad_curve import GlowPhase, controlling as curve_controlling, glow_color, intensity, render_glow, status_label
@@ -388,16 +388,18 @@ class OnroadView:
     right_shift = width - 1860
     frame = rl.Rectangle(0, 0, width, height)
     content = rl.Rectangle(30, 30, width - 60, height - 60)
+    stroke = 30 if self.projection_viewport else (30 * state.customization.get("borderWidth", 100) + 50) // 100
+    road = content if stroke == 30 else rl.Rectangle(stroke, stroke, width - 2 * stroke, height - 2 * stroke)
     # Current CameraView's no-frame placeholder stays at the disengaged blue.
     color = rl.Color(18, 40, 57, 255)
     edge = axis_status_color(state)
-    rl.draw_rectangle_rec(content, color)
-    clip.begin_scissor_mode(30, 30, int(content.width), int(content.height))
+    rl.draw_rectangle_rec(road, color)
+    clip.begin_scissor_mode(stroke, stroke, int(road.width), int(road.height))
     try:
       if self.camera_layer is not None and state.camera_available:
-        self.camera_layer(content, state)
+        self.camera_layer(road, state)
       elif self.background_layer is not None:
-        self.background_layer(content, state)
+        self.background_layer(road, state)
       draw_top_scrim(content)
       ordered = bool(state.customization.get("widgetOrder", {}).get("large"))
       if ordered:
@@ -479,11 +481,11 @@ class OnroadView:
       self.fonts.draw(label, FontRole.SEMI_BOLD, 29, 1390 + right_shift, 56,
                       curve_color)
     self._traffic_badge(state, 56 + 45 * int(label is not None))
-    render_glow(content, state, border_width=30, time_s=state.observed_ns / 1e9 if state.observed_ns else rl.get_time(),
+    render_glow(road, state, border_width=stroke, time_s=state.observed_ns / 1e9 if state.observed_ns else rl.get_time(),
                 phase=getattr(self, "_curve_glow_phase", None))
-    rl.draw_rectangle_lines_ex(frame, 30, rl.BLACK)
-    rl.draw_rectangle_rounded_lines_ex(content, 0.12, 10, 30, edge)
-    render_large_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time(), content, int(height))
+    rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
+    rl.draw_rectangle_rounded_lines_ex(road, 0.12, 10, stroke, edge)
+    render_large_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time(), road, int(height), stroke)
     self._preview_badge(state)
 
   def _compact(self, state: OnroadState) -> None:
@@ -569,7 +571,8 @@ class OnroadView:
         self.compact_sidebar.render(rail, state)
     clip.begin_scissor_mode(0, 0, 476, 240)
     try:
-      rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(4, 4, 468, 232), 0.12, 16, 8, color)
+      border, stroke = compact_border(state.customization)
+      rl.draw_rectangle_rounded_lines_ex(border, 0.12, 16, stroke, color)
     finally:
       clip.end_scissor_mode()
     render_compact_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time())
