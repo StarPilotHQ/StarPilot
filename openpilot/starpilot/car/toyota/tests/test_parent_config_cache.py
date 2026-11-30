@@ -9,7 +9,8 @@ ROWS = (
   (advert_filter.configured, advert_filter._configured, advert_filter, CAR.TOYOTA_RAV4_TSS2, '2FF4', 'catalog'),
   (rav4h_filter.configured, rav4h_filter._configured, rav4h_filter, CAR.TOYOTA_RAV4H, '2FF8', 'catalog'),
   (prius_longitudinal.configured, prius_longitudinal.configured, prius_longitudinal, CAR.TOYOTA_PRIUS_RETROFIT, '2FF8', 'EPS73_8965B47070'),
-  (prius_longitudinal.eps73_status_configured, prius_longitudinal._eps73_status_configured, prius_longitudinal, CAR.TOYOTA_PRIUS_RETROFIT, '2FF8', 'EPS73_8965B47070'),
+  (prius_longitudinal.eps73_status_configured, prius_longitudinal._eps73_status_configured, prius_longitudinal,
+   CAR.TOYOTA_PRIUS_RETROFIT, '2FF8', 'EPS73_8965B47070'),
   (prius_advert_filter.configured, prius_advert_filter._configured, prius_advert_filter, CAR.TOYOTA_PRIUS_RETROFIT, '2FF4', 'EPS73_8965B47070'),
 )
 
