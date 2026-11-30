@@ -21,7 +21,7 @@ from openpilot.starpilot.longitudinal.force_stop_braking import eligible as dist
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import TakeoffPreferences
 from openpilot.starpilot.longitudinal.takeoffs import eligible as takeoff_eligible
 from opendbc.car.gm.conventional_pedal import policy_for as conventional_pedal_policy_for
-from opendbc.car.gm.values import CAR as GM
+from opendbc.car.gm.values import NO_ACC_BOLT_CAR
 from opendbc.car.gm.ordinary_cc import policy_for as ordinary_cc_policy_for
 from opendbc.car.gm.hybrid_cc import policy_for as hybrid_policy_for
 from opendbc.car.gm.suburban import SuburbanStopEvidence
@@ -94,7 +94,7 @@ class LongitudinalInputs:
     self.force_stop_distance_braking = distance_braking_eligible(self.CP)
     gm_policy = gm_pedal_policy_for(self.CP)
     self.gm_start_enabled = gm_policy is not None and gm_policy.friction_variant
-    self.bolt_cruise_settle = gm_policy is not None and cp.carFingerprint == GM.CHEVROLET_BOLT_CC_2018_2021
+    self.bolt_cruise_settle = gm_policy is not None and cp.carFingerprint in NO_ACC_BOLT_CAR
     installed_policy = installed_policy_for(self.CP)
     stop_policy = installed_policy.stop_policy() if hasattr(installed_policy, 'stop_policy') else None
     evidence_type = getattr(stop_policy, 'evidence_type', None)

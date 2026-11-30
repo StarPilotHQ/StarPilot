@@ -1,4 +1,4 @@
-from openpilot.starpilot.longitudinal.tests.extension_helpers import extension_state
+from openpilot.starpilot.longitudinal.tests.extension_helpers import empty_params, extension_state
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -26,6 +26,25 @@ def params(identity, pedal=False):
 
 
 class TestBoltCcIntegrator(unittest.TestCase):
+  def test_non_acc_pedal_bolts_share_the_same_cruise_correction(self):
+    settings = empty_params(self)
+    state = structs.CarState.new_message(vEgo=34.483, aEgo=.292)
+    expected = None
+    for identity in (CAR.CHEVROLET_BOLT_CC_2017, CAR.CHEVROLET_BOLT_CC_2018_2021, CAR.CHEVROLET_BOLT_CC_2022_2023):
+      cp = params(identity, pedal=True)
+      inputs = LongitudinalInputs(cp, settings, dict)
+      self.assertTrue(inputs.bolt_cruise_settle)
+      self.assertIn('radarState', inputs.optional_services)
+      control = LongControl(cp)
+      control.pid.i = .34
+      result = control.update(True, state, -.06, False, (-3., 2.),
+                              context=LongitudinalContext(bolt_cruise_settle=inputs.bolt_cruise_settle))
+      if expected is None:
+        expected = result
+      self.assertEqual(result, expected)
+    for cp in (params(CAR.CHEVROLET_BOLT_ACC_2022_2023_PEDAL, pedal=True), params(CAR.CHEVROLET_BOLT_CC_2022_2023)):
+      self.assertFalse(LongitudinalInputs(cp, settings, dict).bolt_cruise_settle)
+
   def test_mild_cruise_correction_retains_pedal_integrator_only_with_current_evidence(self):
     cp = params(CAR.CHEVROLET_BOLT_CC_2018_2021, pedal=True)
     sm, _ = messages()
