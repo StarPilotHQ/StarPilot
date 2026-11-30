@@ -5,7 +5,7 @@ import math
 from openpilot.starpilot.curve_speed.preferences import GENTLE_KEY
 from openpilot.starpilot.saved_source import read_saved
 
-KEY = "ExperimentalSpeedNudge"
+KEY = "ConvergeToSetSpeed"
 BOOST_KEYS = {name: name.title() + "PersonalityBoost" for name in ("relaxed", "standard", "aggressive", "traffic")}
 MAX_BOOST_PERCENT = 200.0
 
@@ -18,6 +18,17 @@ MIN_HESITATION_GAP = 1.
 HESITATION_ACCEL = .3
 RECOVERY_ACCEL = .6
 HESITATION_FILTER_SECONDS = .5
+CONVERGENCE_MAX_LATERAL_ACCEL = 2.0
+
+
+def opening_lead(lead, target_speed, follow_seconds):
+  if not lead.present:
+    return True
+  if follow_seconds is None or not math.isfinite(follow_seconds) or follow_seconds <= 0.0:
+    return False
+  return (all(math.isfinite(x) for x in (lead.dRel, lead.vRel, lead.vLead, lead.vLeadK, lead.aLeadK)) and
+          lead.dRel > max(20., 11. + target_speed * follow_seconds) and lead.vRel > .5 and
+          min(lead.vLead, lead.vLeadK) >= target_speed - .25 and lead.aLeadK > -.25)
 
 
 class Encouragement:
@@ -26,10 +37,11 @@ class Encouragement:
     self.boost = 0.
     self.drive_id = None
     self.last_model_ns = 0
+    self.converging = False
     self.hesitation_accel: float | None = None
 
   def update(self, sm, cp, *, now_ns, drive_id, dt, target_speed, model_accel, mpc_accel, cruise_accel,
-             lateral_accel, blocked, scale=1.0):
+             lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None):
     eligible = False
     model_ns = 0
     try:
@@ -45,18 +57,21 @@ class Encouragement:
                   sm['carControl'].longActive and car.canValid and not car.canTimeout and
                   not car.gasPressed and not car.brakePressed and not car.standstill and
                   not sm['controlsState'].forceDecel and not sm['modelV2'].action.shouldStop and
-                  not sm['radarState'].leadOne.present and not sm['radarState'].leadTwo.present and
+                  all(opening_lead(lead, target_speed, follow_seconds) if converge else not lead.present
+                      for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo)) and
                   not any(sm['radarState'].radarErrors.to_dict().values()) and
                   all(math.isfinite(x) for x in (dt, target_speed, model_accel, mpc_accel, cruise_accel, lateral_accel, car.vEgo, car.aEgo)) and
                   0 < dt <= .1 and car.vEgo >= 4.5 and target_speed - car.vEgo > .2 and
-                  model_accel >= 0 and abs(lateral_accel) < .5 and min(mpc_accel, cruise_accel) > model_accel)
+                  model_accel >= 0 and abs(lateral_accel) < (CONVERGENCE_MAX_LATERAL_ACCEL if converge else .5) and
+                  min(mpc_accel, cruise_accel) > model_accel)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       eligible = False
     if type(model_ns) is not int or model_ns <= 0:
       model_ns = 0
       eligible = False
-    if drive_id != self.drive_id or model_ns <= self.last_model_ns:
+    if drive_id != self.drive_id or model_ns <= self.last_model_ns or converge != self.converging:
       eligible = False
+    self.converging = converge
     self.drive_id = drive_id
     self.last_model_ns = model_ns
     if not eligible:
@@ -75,7 +90,8 @@ class Encouragement:
     if self.clear_seconds > SETTLE_SECONDS and car.aEgo < RECOVERY_ACCEL:
       self.boost = min(MAX_BOOST, self.boost + BOOST_RATE * dt)
     gap_scale = min(1., max(0., (target_speed - car.vEgo - .2) / 1.8))
-    bonus = max(0.0, self.boost * gap_scale - model_accel)
+    turn_scale = min(1., (CONVERGENCE_MAX_LATERAL_ACCEL - abs(lateral_accel)) / .25) if converge else 1.
+    bonus = max(0.0, self.boost * gap_scale * turn_scale - model_accel)
     return min(model_accel + scale * bonus, mpc_accel, cruise_accel)
 
 

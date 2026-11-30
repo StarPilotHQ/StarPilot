@@ -32,7 +32,7 @@ assert.deepEqual(entries().map(entry => [entry.index, entry.visible]), [[0, true
 assert.equal(state.data.rows, rows)
 assert.equal(rows[1].value, '42')
 // Owners alone classify rows. Names, route prefixes and IDs never imply a level or create links.
-for (const id of ['lane_change:speed', 'AlphaLongitudinalEnabled', 'ExperimentalSpeedNudge']) assert.equal(settingLevel({ id }), 'simple')
+for (const id of ['lane_change:speed', 'AlphaLongitudinalEnabled', 'ConvergeToSetSpeed']) assert.equal(settingLevel({ id }), 'simple')
 assert.equal(settingLevel({ level: 'unknown' }), 'simple')
 state.data = { page: 'hub', rows: [{ page: 'lane_change', label: 'Lane Changes' }] }
 assert.deepEqual(entries().map(entry => entry.row.page), ['lane_change'])

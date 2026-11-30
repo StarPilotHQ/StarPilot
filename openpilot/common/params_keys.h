@@ -257,6 +257,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AlphaLongitudinalEnabled", {PERSISTENT, BOOL}},
     {"ExperimentalMode", {PERSISTENT, BOOL}},
     {"ExperimentalSpeedNudge", {PERSISTENT, BOOL, "0"}},
+    {"ConvergeToSetSpeed", {PERSISTENT, BOOL, "0"}},
     {"AggressivePersonalityBoost", {PERSISTENT, FLOAT, "100"}},
     {"StandardPersonalityBoost", {PERSISTENT, FLOAT, "100"}},
     {"RelaxedPersonalityBoost", {PERSISTENT, FLOAT, "100"}},

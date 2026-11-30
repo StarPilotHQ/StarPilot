@@ -26,7 +26,7 @@ const web = path.resolve(__dirname, '../../web')
           { id: 'experiment', label: 'Turn experiment', value: 'Off', choices: ['Off', 'On'], available: true, action: true, level: 'advanced' },
         ] : name === 'hub' ? [{ label: 'Lane Changes', page: 'lane_change', available: true, value: 'Configure lane changes', levels: ['simple', 'advanced'] },
             { label: 'Developer', page: 'torque/developer', available: true, levels: ['advanced'] }]
-          : [{ id: 'ExperimentalSpeedNudge', label: 'Default control', value: 'Off', choices: ['Off', 'On'], available: true, action: true, ...(name === 'torque/developer' ? { level: 'advanced' } : {}) }]
+          : [{ id: 'ConvergeToSetSpeed', label: 'Default control', value: 'Off', choices: ['Off', 'On'], available: true, action: true, ...(name === 'torque/developer' ? { level: 'advanced' } : {}) }]
         return route.fulfill({ json: { page: name, title: name, view: 'test-view', parked: true, rows, settingsMode: deviceMode, ...(name === 'torque/developer' ? { levels: ['advanced'] } : {}),
           ...(name === 'hub' ? { pageLevels: { aol: [], lane: [], torque: [], 'torque/developer': ['advanced'], lane_change: ['simple', 'advanced'], wheel: ['advanced'] } } : {}) } })
       }

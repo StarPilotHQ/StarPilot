@@ -33,7 +33,7 @@
   "StandardPersonalityBoost",
   "RelaxedPersonalityBoost",
   "TrafficPersonalityBoost",
-  "ExperimentalSpeedNudge",
+  "ConvergeToSetSpeed",
   "FasterLeadTakeoff",
   "ForceAutoTuneOff",
   "ForceStopDistanceOffset",
