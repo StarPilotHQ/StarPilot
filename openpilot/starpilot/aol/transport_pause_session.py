@@ -18,10 +18,12 @@ class TransportPause:
     self.epoch = None
 
   def observe(self, *, cp, session, sm, cs, native, now_ns, companion, previous_intent,
-              intent, expired_healthy_source, previously_active, hard_fault, model_ready, user_disable):
+              intent, expired_healthy_source, previously_active, hard_fault, model_ready, user_disable,
+              current_cp_identity=None):
     from openpilot.starpilot.aol import transport_pause as transport
     self.observed_native = None
-    context_current = bool(transport.cp_identity(cp) == self.cp and session == self.session and model_ready and companion is not None)
+    identity = transport.cp_identity(cp) if current_cp_identity is None else current_cp_identity
+    context_current = bool(identity == self.cp and session == self.session and model_ready and companion is not None)
     if context_current:
       self.observed_native = transport._healthy_transport_native(sm, cp, cs, session, now_ns, native)
       if self.observed_native is None and cp.brand == 'ford':
@@ -73,11 +75,13 @@ class AvailabilityPause:
     self.active = False
 
   def observe(self, *, cp, session, sm, cs, native, now_ns, companion, intent,
-              events, model_ready, source_current, prior_lateral_active, hard_fault, healthy_native, source_expired=False):
+              events, model_ready, source_current, prior_lateral_active, hard_fault, healthy_native, source_expired=False,
+              current_cp_identity=None):
     from openpilot.starpilot.aol import transport_pause as transport
     try:
       healthy = healthy_native
-      eligible = bool(transport.cp_identity(cp) == self.cp and
+      identity = transport.cp_identity(cp) if current_cp_identity is None else current_cp_identity
+      eligible = bool(identity == self.cp and
         session == self.session and not hard_fault and model_ready and (source_current or source_expired) and companion is not None and
         companion.last_drain_ok and intent is not None and intent.allowedLatch and intent.lateralArmed and
         healthy is not None and healthy.requestedLateral and healthy.lateralAllowed and healthy.pandaInventory)

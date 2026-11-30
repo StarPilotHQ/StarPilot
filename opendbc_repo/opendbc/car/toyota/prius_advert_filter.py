@@ -83,16 +83,11 @@ class PriusAdvertCANParser(AdvertFilterCANParser):
     super().__init__(*args)
     self.hardware_ambiguous = False
 
+  def _accept_accessory(self, address, data, bus):
+    # Buses >= 128 carry Panda TX receipts, not physical RX.
+    if bus < 128 and (address in (0x201, 0x2AA) or address == 0x2FF and (bus not in (0, 2) or len(data) != 4)):
+      self.hardware_ambiguous = True
+    return True
+
   def update(self, strings, sendcan=False):
-    batches = []
-    for stamp, frames in strings:
-      frames = list(frames)
-      for address, data, bus in frames:
-        # pandad marks TX confirmations/rejections with bus >= 128; they
-        # are not received hardware (see panda.h CAN_*_BUS_OFFSET).
-        if bus >= 128:
-          continue
-        if address in (0x201, 0x2AA) or address == 0x2FF and (bus not in (0, 2) or len(data) != 4):
-          self.hardware_ambiguous = True
-      batches.append((stamp, frames))
-    return super().update(batches, sendcan)
+    return self._update_filtered(strings, sendcan, self._accept_accessory)

@@ -93,24 +93,18 @@ class CameraTwoAACANParser(AdvertFilterCANParser):
     super().__init__(*args)
     self.hardware_ambiguous = False
 
+  def _accept_accessory(self, address, data, bus):
+    if address in (0x201, 0x2FF):
+      self.hardware_ambiguous = True
+      return False
+    if address == 0x2AA:
+      self.hardware_ambiguous |= bus not in (0, 2) or len(data) != 8
+      return False
+    return True
+
   def update(self, strings, sendcan=False):
-    batches = []
-    for stamp, frames in strings:
-      accepted = []
-      for address, data, bus in frames:
-        # pandad marks TX confirmations/rejections with bus >= 128; they
-        # are not received hardware (see panda.h CAN_*_BUS_OFFSET).
-        if bus >= 128:
-          continue
-        if address in (0x201, 0x2FF):
-          self.hardware_ambiguous = True
-          continue
-        if address == 0x2AA:
-          self.hardware_ambiguous |= bus not in (0, 2) or len(data) != 8
-          continue
-        accepted.append((address, data, bus))
-      batches.append((stamp, accepted))
-    result = super().update(batches, sendcan)
+    # Buses >= 128 carry Panda TX receipts, not physical RX.
+    result = self._update_filtered(strings, sendcan, self._accept_accessory, physical_only=True)
     if self.hardware_ambiguous:
       self.main_valid = self.eps_valid = False
     return result

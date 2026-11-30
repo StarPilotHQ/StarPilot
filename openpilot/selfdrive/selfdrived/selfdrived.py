@@ -107,6 +107,9 @@ class SelfdriveD:
       cloudlog.info("selfdrived got CarParams")
     else:
       self.CP = CP
+    # The Params reader owns its immutable bytes. Injected CarParams can change.
+    self._startup_cp = self.CP if CP is None else None
+    self._startup_cp_identity = cp_identity(self.CP) if self._startup_cp is not None else None
 
     self.aol_replay = feature_enabled(self.params, self.CP, 'aol', os.environ)
     self.ordinary_axis_ack_required = axis_policy_for(self.CP).ordinary_axis_ack_required
@@ -124,8 +127,11 @@ class SelfdriveD:
     self.aol_transport_pause = TransportPause(self.CP, self.aol_session_id)
     self.aol_fault_reason = 'none'
     self.steering_authority_unavailable = False
+    from openpilot.starpilot.car.gm.aol import steering_raw_projection_owner
+    self._startup_steering_monitored = self.CP.brand == 'gm' and monitored_profile(self.CP)
+    self._startup_raw_projection = steering_raw_projection_owner(self.CP, monitored=self._startup_steering_monitored)
     self.steering_companion = (SteeringCompanion(messaging.sub_sock('starpilotCarState', conflate=False))
-                               if monitored_profile(self.CP) else None)
+                               if self._startup_steering_monitored else None)
     self.force_stop_hold_alert = HoldAlertState()
     self.aol_car_state_log_ns = 0
     self.aol_last_intent = None
@@ -293,7 +299,8 @@ class SelfdriveD:
     return update_big_model_status(self)
 
   def _update_steering_authority(self, CS):
-    if self.CP.brand != 'gm' or not monitored_profile(self.CP):
+    fixed_cp = self.CP is getattr(self, '_startup_cp', None)
+    if self.CP.brand != 'gm' or not (self._startup_steering_monitored if fixed_cp else monitored_profile(self.CP)):
       self.steering_authority_unavailable = False
       return
     companion = getattr(self, 'steering_companion', None)
@@ -307,15 +314,17 @@ class SelfdriveD:
     source_current = bool(getattr(self, 'conditional_car_state_valid', False) and CS.canValid and not CS.canTimeout and
                           0 < source_ns <= now_ns and now_ns - source_ns <= INTENT_MAX_AGE_NS)
     from openpilot.starpilot.car.gm.aol import steering_raw_projection_owner, steering_source_gap_intent_only
+    raw_projection = drained and (self._startup_raw_projection if fixed_cp else
+                                   steering_raw_projection_owner(self.CP, monitored=True))
     pair = companion.current(self.sm, source_ns=source_ns, now_ns=now_ns, drain=False,
-                             allow_raw_projection=steering_raw_projection_owner(self.CP)) if drained else None
+                             allow_raw_projection=raw_projection) if drained else None
     if not source_current:
       pair = None
     previous_axes = self.aol_axis_decision
     expected_active = self.active or previous_axes.lateral_active or previous_axes.longitudinal_active
     if pair is not None:
       self.steering_authority_unavailable = pair
-    elif expected_active and not (drained and steering_source_gap_intent_only(self, CS, companion, now_ns)):
+    elif expected_active and not (drained and steering_source_gap_intent_only(self, CS, companion, now_ns, raw_projection=raw_projection)):
       self.steering_authority_unavailable = True
     if getattr(self, 'steering_authority_unavailable', False):
       self.events.add(EventName.controlsMismatch)
@@ -2327,15 +2336,18 @@ class SelfdriveD:
         not self.events.contains(ET.OVERRIDE_LONGITUDINAL)))
       if not hasattr(self, 'aol_transport_pause'):
         self.aol_transport_pause = TransportPause(self.CP, self.aol_session_id)
+      current_cp_identity = (self._startup_cp_identity if self.CP is getattr(self, '_startup_cp', None) else cp_identity(self.CP))
+      model_ready = bool(self.sm.all_checks(['modelV2', 'extrinsicsCalibration']) and
+                         self.sm['extrinsicsCalibration'].calStatus == log.ExtrinsicsCalibration.Status.calibrated)
       pause, upgraded = self.aol_transport_pause.observe(
+        current_cp_identity=current_cp_identity,
         cp=self.CP, session=self.aol_session_id, sm=self.sm, cs=CS, native=native, now_ns=now_ns,
         companion=getattr(self, 'aol_intent_companion', None), previous_intent=previous_intent, intent=intent,
         expired_healthy_source=getattr(self, 'aol_expired_healthy_source', False),
         previously_active=previous.lateral_active, hard_fault=bool(
           self.aol_selected_pair_future or self.aol_authority_lost or lost_active_aol or lost_permission or aol_immediate_disable or
           any(event.softDisable and event.name not in LONGITUDINAL_ONLY_EVENTS for event in self.events.to_msg())),
-        model_ready=bool(self.sm.all_checks(['modelV2', 'extrinsicsCalibration']) and
-          self.sm['extrinsicsCalibration'].calStatus == log.ExtrinsicsCalibration.Status.calibrated),
+        model_ready=model_ready,
         user_disable=self.events.contains(ET.USER_DISABLE))
       if source_current:
         self.observe_ordinary_source_metadata(CS, intent, self.aol_transport_pause.observed_native, now_ns)
@@ -2355,10 +2367,10 @@ class SelfdriveD:
         source_expiry_events.add(EventName.commIssue)
         availability_events += source_expiry_events.to_msg()
       availability = self.aol_availability_pause.observe(
+        current_cp_identity=current_cp_identity,
         cp=self.CP, session=self.aol_session_id, sm=self.sm, cs=CS, native=native, now_ns=now_ns,
         companion=intent_companion, intent=intent if intent is not None else retained_intent, events=availability_events,
-        model_ready=bool(self.sm.all_checks(['modelV2', 'extrinsicsCalibration']) and
-          self.sm['extrinsicsCalibration'].calStatus == log.ExtrinsicsCalibration.Status.calibrated),
+        model_ready=model_ready,
         source_current=source_current, source_expired=publication_expiry, prior_lateral_active=previous.lateral_active,
         hard_fault=bool(self.aol_selected_pair_future or self.aol_authority_lost or lost_active_aol or
           lost_companion and not publication_expiry or lost_permission or upgraded),

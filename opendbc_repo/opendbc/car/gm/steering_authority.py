@@ -7,6 +7,7 @@ from opendbc.car.gm.values import (GMFlags, camera_acc_pedal_profile, is_volt_as
 EPS_STATUS_TIMEOUT_NS = 300_000_000
 STEERING_COMMAND_TIMEOUT_NS = 100_000_000
 ButtonType = structs.CarState.ButtonEvent.Type
+STEERING_SOURCE_LENGTHS = {0xC9: 8, 0xBE: 6, 0xBD: 7, 0x1E1: 7}
 
 
 @cached_config
@@ -42,24 +43,30 @@ class SteeringAuthority:
     if not self.enabled:
       return
     self.source_ns.clear()
-    malformed = any(bus == 0 and address == 0x184 and (stamp <= 0 or len(data) != 8)
-                    for stamp, packets in can_packets for address, data, bus in packets)
-    lengths = {0xC9: 8, 0xBE: 6, 0xBD: 7, 0x1E1: 7}
-    invalid = {address for stamp, packets in can_packets for address, data, bus in packets
-               if bus == 0 and address in lengths and (stamp <= 0 or len(data) != lengths[address])}
-    for address in invalid:
-      self.source_ns.pop(address, None)
+    malformed_status = False
+    previous_status_ns = self.status_ns
+    invalid_sources = set()
     for stamp, packets in can_packets:
       for address, data, bus in packets:
-        if bus != 0 or stamp <= 0:
+        if bus != 0:
           continue
-        if address in lengths and address not in invalid:
-          self.source_ns[address] = max(stamp, self.source_ns.get(address, 0))
-        if address == 0x184 and stamp > self.status_ns:
-          if self.active_since_ns and stamp - max(self.status_ns, self.active_since_ns) > EPS_STATUS_TIMEOUT_NS:
-            self.latched = True
-          self.status_ns = stamp
-          self.status = -1 if malformed else (data[0] >> 3) & 7
+        if address == 0x184:
+          valid = stamp > 0 and len(data) == 8
+          malformed_status |= not valid
+          if stamp > self.status_ns and stamp > 0:
+            if self.active_since_ns and stamp - max(self.status_ns, self.active_since_ns) > EPS_STATUS_TIMEOUT_NS:
+              self.latched = True
+            self.status_ns = stamp
+            self.status = (data[0] >> 3) & 7 if valid else -1
+        elif (length := STEERING_SOURCE_LENGTHS.get(address)) is not None:
+          if stamp > 0 and len(data) == length:
+            self.source_ns[address] = max(stamp, self.source_ns.get(address, 0))
+          else:
+            invalid_sources.add(address)
+    for address in invalid_sources:
+      self.source_ns.pop(address, None)
+    if malformed_status and self.status_ns > previous_status_ns:
+      self.status = -1
 
   def command(self, now_ns: int, active: bool):
     if not self.enabled:

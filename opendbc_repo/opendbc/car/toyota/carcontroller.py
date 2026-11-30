@@ -152,7 +152,8 @@ class CarController(CarControllerBase):
 
   def update(self, CC, CS, now_nanos):
     from opendbc.car.toyota import dsu_bypass
-    bypass_long = dsu_bypass.enabled(self.CP)
+    bypass_owner = dsu_bypass.configured(self.CP)
+    bypass_long = bypass_owner and self.CP.openpilotLongitudinalControl
     _projection = self.learning_projection_observer
     if _projection is not None:
       _projection.begin(CC.actuators.torque, self.frame)
@@ -190,10 +191,6 @@ class CarController(CarControllerBase):
       CS.out.canValid and not CS.out.canTimeout and CS.out.cruiseState.available and not CS.out.accFaulted and
       not CS.out.stockAeb and not CS.out.steerFaultTemporary and not CS.out.steerFaultPermanent and not CS.out.doorOpen and
       not CS.out.seatbeltUnlatched and CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.sport))
-    if pedal_owner:
-      hold_source_ready = hold_source_ready and bool(self.pedal_input is not None and self.pedal_input.update(now_nanos) and CS.pedal_ready)
-    if bypass_long:
-      hold_source_ready = hold_source_ready and bool(self.bypass_input is not None and self.bypass_input.update(now_nanos))
     composite_pedal = pedal_composite.configured(self.CP)
     if composite_pedal:
       filter_allowed = filter_allowed and bool(
@@ -202,11 +199,16 @@ class CarController(CarControllerBase):
         (not CS.out.brakePressed or CS.out.standstill) and
         CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.sport))
     if pedal_owner:
-      filter_allowed = filter_allowed and bool(self.pedal_input is not None and self.pedal_input.update(now_nanos) and CS.pedal_ready)
+      pedal_ready = bool((hold_source_ready or filter_allowed) and self.pedal_input is not None and
+                         self.pedal_input.update(now_nanos) and CS.pedal_ready)
+      hold_source_ready = hold_source_ready and pedal_ready
+      filter_allowed = filter_allowed and pedal_ready
     if bypass_long:
       preference = getattr(self, 'bypass_input', None)
-      filter_allowed = filter_allowed and bool(
-        preference is not None and preference.update(now_nanos) and CS.out.canValid and not CS.out.canTimeout and
+      bypass_ready = bool((hold_source_ready or filter_allowed) and preference is not None and preference.update(now_nanos))
+      hold_source_ready = hold_source_ready and bypass_ready
+      filter_allowed = filter_allowed and bypass_ready and bool(
+        CS.out.canValid and not CS.out.canTimeout and
         CS.out.cruiseState.available and not CS.out.accFaulted and not CS.out.stockAeb and
         not CS.out.steerFaultTemporary and not CS.out.steerFaultPermanent and not CS.out.doorOpen and
         not CS.out.seatbeltUnlatched and (not CS.out.brakePressed or CS.out.standstill) and
@@ -223,7 +225,7 @@ class CarController(CarControllerBase):
     if (bypass_long or rav4h_long or pedal_owner or advert_long or original_prius_long) and not filter_allowed and CS.out.cruiseState.enabled:
       pcm_cancel_cmd = True
     lat_active = CC.latActive and abs(CS.out.steeringTorque) < MAX_USER_TORQUE
-    if dsu_bypass.configured(self.CP):
+    if bypass_owner:
       lat_active = lat_active and CS.out.canValid and not CS.out.canTimeout and CS.out.cruiseState.available and not (
         CS.out.steerFaultTemporary or CS.out.steerFaultPermanent or CS.out.doorOpen)
     if self.original_prius_filter:
@@ -376,7 +378,7 @@ class CarController(CarControllerBase):
       if (bypass_long or rav4h_long or pedal_owner or advert_long or original_prius_long) and (not filter_allowed or not long_active and CS.out.standstill):
         self.standstill_req = True
 
-      if pedal_owner and (self.CP.carFingerprint in pedal.RADAR_PEDAL_CARS or pedal_composite.configured(self.CP)) and not long_active:
+      if pedal_owner and (self.CP.carFingerprint in pedal.RADAR_PEDAL_CARS or composite_pedal) and not long_active:
         # A radar-disable safety handoff starts with fresh native RX checks.
         # Neutral output must not request release before LONG is admitted.
         self.standstill_req = True
