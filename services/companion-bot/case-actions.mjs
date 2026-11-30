@@ -202,6 +202,9 @@ export async function caseInteraction(i,env,origin,ctx) {
     try{
       const response=await owner.fetch('https://reports/case-action',{method:'POST',body:JSON.stringify({user,platform,channel,action,actor,value,build,commit,commaTesting,appTesting,interaction:i.id,origin})});
       content=(await response.json()).message||content;
+    }catch(error){
+      console.warn('Case action failed',channel,action,error.message);
+      content='Could not finish the action: '+error.message;
     }finally{
       await fetch('https://discord.com/api/v10/webhooks/'+i.application_id+'/'+i.token+'/messages/@original',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({...privateCard(content),content:null,embeds:[]}),redirect:'manual'});
     }
@@ -304,10 +307,16 @@ export async function caseAction(storage,env,b){
     const statuses=['Open','In Progress','Closed'].map(name=>supportTags[name]);
     const tags=[...thread.applied_tags.filter(id=>!statuses.includes(id)),supportTags[status]];
     if(tags.length>5)return result('Remove a forum tag to make room for the status.');
-    await discordTags(env,'/channels/'+channel,{applied_tags:tags,...rename,...(reopening&&thread.thread_metadata?.archived?{archived:false}:{})});
+    const update={applied_tags:tags,...(reopening&&thread.thread_metadata?.archived?{archived:false}:{})};
+    await discordTags(env,'/channels/'+channel,{...update,...rename}).catch(error=>{
+      if(!rename.name)throw error;
+      console.warn('Report rename failed',channel,error.message);
+      return discordTags(env,'/channels/'+channel,update);
+    });
     message=action==='investigate'?'Staff are investigating this report again.':action==='fulfilled'?'The reporter marked this request fulfilled.':action==='working'?'<@'+actor+'> is working on this report.':'Status changed to '+status+'.';
   }else if(action==='testing'||action==='awaiting'){
-    if(rename.name && rename.name!==thread.name)await discordTags(env,'/channels/'+channel,rename);
+    if(rename.name && rename.name!==thread.name)
+      await discordTags(env,'/channels/'+channel,rename).catch(error=>console.warn('Report rename failed',channel,error.message));
     patch.releaseStage=action==='testing'?'Ready for testing':'Awaiting deploy';
     if(b.build)patch.build=b.build;
     if(b.commit)patch.commit=b.commit;

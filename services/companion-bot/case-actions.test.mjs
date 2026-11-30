@@ -400,3 +400,27 @@ test('choosing driving hands the ticket to StarBot without changing it',async t=
   assert.ok(posts[0].components[0].components[0].content.startsWith('**Driving review requested**'));
   assert.deepEqual(posts[0].allowed_mentions,{parse:[]});
 });
+
+test('a rate limited rename still posts the testing request and applies the status',async t=>{
+  const records=new Map([['thread:4',{platform:'ios'}]]);
+  const storage={get:key=>records.get(key),put:(key,val)=>records.set(key,val),transaction:fn=>fn(storage)};
+  const thread={id:'4',type:11,parent_id:supportForum,name:'🟠 Sentry preview',applied_tags:[],thread_metadata:{}};
+  const posts=[];
+  t.mock.method(console,'warn',()=>{});
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    if(options.method==='PATCH'){
+      const body=JSON.parse(options.body);
+      if(body.name)return new Response('{}',{status:429});
+      Object.assign(thread,body);
+    }
+    if(options.method==='POST')posts.push(JSON.parse(options.body));
+    return Response.json(thread);
+  });
+  const run=(action,extra={})=>caseAction(storage,env,{channel:'4',user:'1',actor:'3',platform:'ios',action,interaction:action,...extra});
+  assert.equal((await (await run('testing',{value:'Check the preview.'})).json()).message,'Updated this report.');
+  assert.equal(posts.length,1);
+  assert.equal(records.get('thread:4').releaseStage,'Ready for testing');
+  assert.equal((await (await run('working')).json()).message,'Updated this report.');
+  assert.ok(thread.applied_tags.includes('1565237023265263657'));
+  assert.equal(thread.name,'🟠 Sentry preview');
+});
