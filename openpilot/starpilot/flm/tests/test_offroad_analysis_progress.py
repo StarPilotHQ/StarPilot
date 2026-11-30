@@ -70,6 +70,81 @@ class TestAnalysisProgress(unittest.TestCase):
       self.assertEqual(consumed, [0, 1])
       self.assertEqual(len(receipt.segments), 2)
 
+  def test_missing_route_end_recovers_entire_closed_prefix_as_provisional(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      for number in range(2):
+        name, path, raw = recording(root, 8, closed=False, segment=number)
+        closing = log.Event.new_message(logMonoTime=1_500_000_000 + number, valid=True)
+        closing.init('sentinel').type = 'endOfSegment'
+        path.write_bytes(bz2.compress(bz2.decompress(raw) + closing.to_bytes()))
+      route = route_inventory(root)['routes'][0]
+      consumed = []
+      with self.assertRaises(RouteInputError):
+        walk_completed_route(root, route, permitted=lambda: True, consume=lambda n, _: consumed.append(n))
+      self.assertEqual(consumed, [])
+      receipt = walk_partial_route(root, partial_inventory(root, name, permitted=lambda: True),
+        permitted=lambda: True, consume=lambda n, _: consumed.append(n))
+      self.assertEqual(receipt.decoded_segments, (0, 1))
+      self.assertEqual(receipt.omitted_segments, ())
+      self.assertEqual(receipt.completed_wall_ns, 0)
+
+      closing = log.Event.new_message(logMonoTime=1_500_000_001, valid=True)
+      closing.init('sentinel').type = 'endOfRoute'
+      path.write_bytes(bz2.compress(bz2.decompress(raw) + closing.to_bytes()))
+      with self.assertRaisesRegex(RouteInputError, 'complete input must be retried'):
+        walk_partial_route(root, partial_inventory(root, name, permitted=lambda: True),
+          permitted=lambda: True, consume=lambda *_: None)
+
+  def test_evidence_refresh_reuses_the_completed_latest_scan(self):
+    from openpilot.common.params import Params
+    from openpilot.starpilot.flm import offroad_processor as processor
+    from openpilot.starpilot.flm.offroad_worker import OffroadWorker
+    from openpilot.starpilot.flm.tests.test_offroad_backend import scope
+
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      routes = [recording(root / 'logs', i)[0] for i in (18, 17)]
+      params = Params(str(root / 'params'))
+      params.put('CurrentRoute', routes[0], block=True)
+      progress = []
+      worker = OffroadWorker(params, root / 'logs', root / 'cache', permitted=lambda: True,
+                             scope_for=lambda *_: scope(), on_progress=progress.append)
+      revision = [0]
+      real = processor.collect_route_inputs
+      def collect(*args, **kwargs):
+        observed = real(*args, **kwargs)
+        observed.counts['active_lateral_request_rows'] = 50
+        return observed
+
+      assert worker.evidence_bank is not None
+      with (patch.object(processor, 'collect_route_inputs', side_effect=collect) as read,
+            patch.object(worker.evidence_bank, 'revision', side_effect=lambda: f'{revision[0]:064x}')):
+        for name in routes:
+          self.assertEqual(worker.run_once()['completed_route'], name)
+        revision[0] += 1
+        progress.clear()
+        refreshed = worker.run_once()
+        self.assertEqual(refreshed['completed_route'], routes[0])
+        self.assertEqual(refreshed['evidence_revision'], f'{revision[0]:064x}')
+        self.assertEqual(worker.run_once()['completed_route'], routes[0])
+        self.assertEqual([call.args[1]['routeId'] for call in read.call_args_list], routes)
+        self.assertEqual([row['phase'] for row in progress], ['verifying', 'checking'])
+        self.assertTrue(all(row['recording_position'] == 0 for row in progress))
+
+  def test_refresh_refuses_recording_bytes_that_differ_from_the_receipt(self):
+    from openpilot.starpilot.flm.offroad_route import verify_completed_source
+
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      _, path, raw = recording(root, 8)
+      route = route_inventory(root)['routes'][0]
+      receipt = walk_completed_route(root, route, permitted=lambda: True, consume=lambda *_: None)
+      verify_completed_source(root, route, receipt=receipt, permitted=lambda: True)
+      path.write_bytes(raw + b'changed')
+      with self.assertRaisesRegex(RouteInputError, 'Original recording changed'):
+        verify_completed_source(root, route, receipt=receipt, permitted=lambda: True)
+
   def test_optional_display_failure_does_not_turn_valid_source_into_a_corrupt_route(self):
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory)
