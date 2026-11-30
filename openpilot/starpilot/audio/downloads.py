@@ -1,4 +1,4 @@
-"""Bounded installation of published sound packs while the car is parked."""
+"""Bounded management of published sound packs while the car is parked."""
 
 import fcntl
 import hashlib
@@ -42,8 +42,9 @@ class _Cancelled(Exception):
 
 
 class SoundDownloads:
-  def __init__(self, parked, root: Path = PACK_ROOT, catalog_path: Path = CATALOG_PATH, opener=None):
+  def __init__(self, parked, root: Path = PACK_ROOT, catalog_path: Path = CATALOG_PATH, opener=None, selection=lambda: None):
     self.parked = parked
+    self.selection = selection
     self.root = Path(root)
     self.opener = opener or urllib.request.urlopen
     self._lock = threading.Lock()
@@ -104,6 +105,24 @@ class SoundDownloads:
         if not self._job or data.get("job") != self._job["id"] or self._job["state"] not in ("downloading", "verifying"):
           raise SoundDownloadError("download job not active", 409)
         self._cancel.set()
+      elif command == "delete":
+        slug = data.get("pack")
+        if set(data) != {"pack"} or not isinstance(slug, str) or slug not in self._packs:
+          raise SoundDownloadError("unknown sound pack")
+        if not self._safe_parked():
+          raise SoundDownloadError("park the car before removing a sound pack", 409)
+        if self._thread and self._thread.is_alive():
+          raise SoundDownloadError("a download is already running", 409)
+        selected = self.selection()
+        if selected is None or slug == selected:
+          raise SoundDownloadError("select a different sound pack before removing this one", 409)
+        self._prepare_root()
+        with self._acquire_storage_lock():
+          if not cleanup_removed_packs(self.root, parked=lambda: self._safe_parked() and self.selection() == selected,
+                                       downloaded=slug):
+            raise SoundDownloadError("sound pack could not be removed", 409)
+        if self._job and self._job["pack"] == slug:
+          self._job = None
       elif command == "download":
         if set(data) != {"pack"}:
           raise SoundDownloadError("invalid request")
@@ -117,19 +136,7 @@ class SoundDownloads:
         self._prepare_root()
         if (self.root / slug).exists() or (self.root / slug).is_symlink():
           raise SoundDownloadError("sound pack already exists", 409)
-        try:
-          descriptor = os.open(self.root / ".sound-download.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-          if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            os.close(descriptor)
-            raise OSError("unsafe lock file")
-          lock_file = os.fdopen(descriptor, "r+b")
-        except OSError as exc:
-          raise SoundDownloadError("sound storage unavailable", 503) from exc
-        try:
-          fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-          lock_file.close()
-          raise SoundDownloadError("a download is already running", 409) from exc
+        lock_file = self._acquire_storage_lock()
         if (self.root / slug).exists() or (self.root / slug).is_symlink():
           fcntl.flock(lock_file, fcntl.LOCK_UN)
           lock_file.close()
@@ -144,6 +151,22 @@ class SoundDownloads:
       else:
         raise SoundDownloadError("unknown action")
     return self.snapshot()
+
+  def _acquire_storage_lock(self):
+    try:
+      descriptor = os.open(self.root / ".sound-download.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+      if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise OSError("unsafe lock file")
+      lock_file = os.fdopen(descriptor, "r+b")
+    except OSError as exc:
+      raise SoundDownloadError("sound storage unavailable", 503) from exc
+    try:
+      fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+      lock_file.close()
+      raise SoundDownloadError("a download is already running", 409) from exc
+    return lock_file
 
   def _safe_parked(self) -> bool:
     try:

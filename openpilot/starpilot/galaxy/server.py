@@ -367,8 +367,13 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     with sounds_lock:
       if sound_source is None:
         from openpilot.common.params import Params
-        authority = context_source(Params())
-        sound_source = SoundDownloads(parked=authority.parked)
+        from openpilot.starpilot.audio.sound_pack import read_selection
+        params = Params()
+        authority = context_source(params)
+        def selection():
+          _, selected, readable = read_selection(params)
+          return selected if readable else None
+        sound_source = SoundDownloads(parked=authority.parked, selection=selection)
         server.sound_authority = authority
       server.sound_source = sound_source
       return sound_source
@@ -1805,7 +1810,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/models/active', '/api/models/preferences', '/api/models/download', '/api/models/download_all',
                       '/api/models/cancel', '/api/models/delete', '/api/models/refresh_manifest', '/api/models/jetlink',
                       '/api/models/laboratory', '/api/models/laboratory/download', '/api/models/laboratory/delete',
-                      '/api/sounds/preview', '/api/sounds/download', '/api/sounds/cancel', '/api/software/action', '/api/drives/ignore',
+                      '/api/sounds/preview', '/api/sounds/download', '/api/sounds/cancel', '/api/sounds/delete', '/api/software/action', '/api/drives/ignore',
                       '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
                       '/api/crash-reports/delete',
                       '/api/navigation/search', '/api/navigation/action', '/api/navigation/offline', '/api/drive-state/action',

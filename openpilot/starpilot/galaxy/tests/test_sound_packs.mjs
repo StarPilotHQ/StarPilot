@@ -25,6 +25,25 @@ function fixture() {
   return { feed, requests, states, installed, timers, respond, fire, get unauthorized() { return unauthorized } }
 }
 
+const removing = fixture()
+removing.feed.start()
+await removing.respond(0, snapshot(null, false, [{ ...packs[0], installed: true }, packs[1]]))
+removing.feed.remove("one")
+assert.equal(removing.requests.length, 1)
+removing.feed.refresh()
+await removing.respond(1, snapshot(null, true, [{ ...packs[0], installed: true }, packs[1]]))
+removing.feed.remove("missing")
+assert.equal(removing.requests.length, 2)
+const deleted = []
+removing.feed.removed = (pack) => deleted.push(pack)
+removing.feed.remove("one")
+assert.equal(removing.requests[2].url, "./api/sounds/delete")
+assert.deepEqual(JSON.parse(removing.requests[2].options.body), { pack: "one" })
+await removing.respond(2, snapshot())
+assert.deepEqual(deleted, ["one"])
+assert.equal(removing.feed.snapshot.packs[0].installed, false)
+removing.feed.stop()
+
 const normal = fixture()
 normal.feed.start()
 assert.equal(normal.requests[0].url, "./api/sounds")

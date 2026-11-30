@@ -41,7 +41,7 @@ class SoundDownloadsHttpTest(unittest.TestCase):
       }]}))
       parked = [True]
       downloads = SoundDownloads(parked=lambda: parked[0], root=root / 'packs', catalog_path=catalog,
-                                 opener=lambda *args, **kwargs: io.BytesIO(data))
+                                 opener=lambda *args, **kwargs: io.BytesIO(data), selection=lambda: params.get("SoundPack"))
       params = Params(str(root / 'params'))
       params.put('SoundPack', 'stock', block=True)
       context = SimpleNamespace(sample=lambda: AuthorityContext(parked[0], None, None))
@@ -99,6 +99,19 @@ class SoundDownloadsHttpTest(unittest.TestCase):
         self.assertEqual(request('/api/sounds/download', {'pack': 'test'})[0], 409)
         self.assertEqual(request('/api/sounds/download', {'pack': 'test', 'url': 'https://unrelated.example'})[0], 400)
         self.assertEqual(request('/api/sounds/cancel', {'job': 'not-current'})[0], 409)
+        require_value(downloads._thread).join(timeout=2)
+        self.assertEqual(request('/api/sounds/delete', {'pack': 'test'}, origin='https://unrelated.example')[0], 403)
+        parked[0] = False
+        self.assertEqual(request('/api/sounds/delete', {'pack': 'test'})[0], 409)
+        parked[0] = True
+        params.put('SoundPack', 'test', block=True)
+        self.assertEqual(request('/api/sounds/delete', {'pack': 'test'})[0], 409)
+        params.put('SoundPack', 'stock', block=True)
+        status, removed = request('/api/sounds/delete', {'pack': 'test'})
+        self.assertEqual(status, 200)
+        self.assertFalse(removed['packs'][0]['installed'])
+        self.assertFalse((root / 'packs/test').exists())
+        self.assertEqual(params.get('SoundPack'), 'stock')
       finally:
         server.shutdown()
         thread.join(timeout=2)
