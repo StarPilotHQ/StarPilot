@@ -34,8 +34,12 @@ def hardware_supported(candidate, fingerprint, car_fw):
   return True
 
 
-@cached_config
 def configured(cp):
+  return bool(cp is not None and cp.flags & int(ToyotaFlags.LONG_FILTER) and _configured(cp))
+
+
+@cached_config
+def _configured(cp):
   from opendbc.car.toyota.pedal_composite import parent_cp
   cp = parent_cp(cp)
   from opendbc.car.toyota import eps8_sdsu, legacy_sdsu

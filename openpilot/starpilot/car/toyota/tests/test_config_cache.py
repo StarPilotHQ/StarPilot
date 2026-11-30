@@ -13,6 +13,7 @@ from openpilot.starpilot.car.toyota.tests.test_pedal_parent_configurations impor
 
 
 CHECKS = (dsu_bypass.configured, pedal_composite.configured, aol.qualified)
+CACHED_CHECKS = (dsu_bypass._configured, pedal_composite._configured, aol.qualified)
 
 
 def params():
@@ -23,23 +24,26 @@ def params():
   return cp
 
 
-@pytest.mark.parametrize('check', CHECKS)
+@pytest.mark.parametrize('check,cached', zip(CHECKS, CACHED_CHECKS, strict=True))
 @pytest.mark.parametrize('field,value', [
   ('brand', 'other'), ('carFingerprint', 'unknown'), ('flags', 0), ('passive', True),
   ('dashcamOnly', True), ('notCar', True), ('pcmCruise', False), ('secOcRequired', True),
   ('openpilotLongitudinalControl', False), ('alternativeExperience', 1), ('autoResumeSng', True),
   ('alphaLongitudinalAvailable', True), ('steerControlType', 'angle'), ('carVin', 'changed'),
 ])
-def test_mutable_builder_and_reader_alias(check, field, value):
+def test_mutable_builder_and_reader_alias(check, cached, field, value):
   cp = params()
   alias = cp.as_reader()
   assert check(cp)
-  before = check.cache_info().misses
+  before = cached.cache_info().misses
   assert getattr(cp, field) != value
   setattr(cp, field, value)
-  expected = check.__wrapped__(cp)
+  expected = cached.__wrapped__(cp)
   assert check(cp) == check(alias) == expected
-  assert check.cache_info().misses > before
+  if field == 'flags' and check is not cached:
+    assert not expected and cached.cache_info().misses == before
+  else:
+    assert cached.cache_info().misses > before
 
 
 @pytest.mark.parametrize('check', CHECKS)
