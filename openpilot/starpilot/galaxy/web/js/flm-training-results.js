@@ -353,7 +353,8 @@ export function offroadView(report) {
   const partial = details['Drive analysis is partial'] === true
   const partialSegments = details['Partial drive segments']
   if (partial && (!Array.isArray(partialSegments) || partialSegments.length !== 2 || !partialSegments.every(stamp) ||
-      partialSegments[0] < 1 || partialSegments[0] >= partialSegments[1] || partialSegments[1] > 180)) return null
+      partialSegments[0] < 1 || partialSegments[0] > partialSegments[1] || partialSegments[1] > 2048 ||
+      (partialSegments[1] > 180 && partialSegments[0] > 32))) return null
   const latestRecording = details['Latest completed recording reviewed'], earlierSource = details['Findings retained from earlier drive']
   const earlierDrive = latestRecording !== undefined || earlierSource !== undefined
   if (earlierDrive && (!text(latestRecording, 180) || !latestRecording || latestRecording === details['Completed drive analyzed'] ||
@@ -439,8 +440,11 @@ export function tunerStatus(report, live = false, choiceLive = false, error = ""
     return { key: 'waiting-parked', tone: 'muted', title: 'Waiting to analyze your drive', description: learningReason(current.reason) }
   const route = reportFresh && (!preference || preference.parked) ? offroadView(report) : null
   if (route) {
-    if (route.partial)
-      return { key: 'partial', tone: 'warning', title: 'Part of your drive reviewed', description: learningReason(route.reason) }
+    if (route.partial) {
+      const allSections = route.partialSegments[0] === route.partialSegments[1]
+      const title = allSections ? 'Drive reviewed, ending missing' : 'Part of your drive reviewed'
+      return { key: 'partial', tone: 'warning', title, description: learningReason(route.reason) }
+    }
     if (route.configurationState === 'ready_for_next_drive')
       return { key: 'next-drive', tone: 'ready', title: 'Tune saved for the next drive', description: learningReason(
         ['trial_started_waiting_for_comparable_drive', 'trial_measurement_inconclusive'].includes(route.reason)

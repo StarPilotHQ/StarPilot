@@ -7,6 +7,8 @@ from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
 def pedal_fraction(accel: float, speed: float) -> float:
   """Original Silverado generic pedal fraction; no regen paddle owner."""
   accel_gain = np.interp(speed, [0.0, 3.0, 8.0, 20.0], [0.47, 0.52, 0.57, 0.61])
+  # Speed-dependent pedal offset adapted from the Chevrolet Bolt EV tune measured by geniuth and jc01rho.
+  # https://github.com/geniuth2/openpilot/commit/baff2e88ec9872db757cb29d150f2bd821c7016c
   offset = np.interp(speed, [0.0, 1.0, 3.0, 6.0, 15.0, 30.0], [0.085, 0.11, 0.17, 0.23, 0.235, 0.23])
   accel = 0.0 if abs(accel) < 0.04 else accel
   scale = np.interp(abs(accel), [0.0, 0.35, 0.8, 1.5, 2.5],

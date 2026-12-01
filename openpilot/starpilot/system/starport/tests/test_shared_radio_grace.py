@@ -93,6 +93,13 @@ def test_unfocus_outside_a_grace_is_the_normal_reverse_camera(identity):
   end_session(session, hu)
 
 
+def update_carrier_count(counter, value):
+  # Publish a complete sample, as the kernel's sysfs counter does.
+  pending = counter.with_suffix(".next")
+  pending.write_text(value)
+  pending.replace(counter)
+
+
 def test_watch_reports_a_carrier_change_without_naming_the_network(tmp_path):
   counter = tmp_path / "carrier_changes"
   counter.write_text("4\n")
@@ -101,7 +108,7 @@ def test_watch_reports_a_carrier_change_without_naming_the_network(tmp_path):
   try:
     time.sleep(0.05)
     assert not watch.recent()  # the starting value is not a change
-    counter.write_text("5\n")
+    update_carrier_count(counter, "5\n")
     deadline = time.monotonic() + 2
     while not watch.recent():
       assert time.monotonic() < deadline
@@ -124,7 +131,7 @@ def test_watch_holds_home_wifi_only_when_it_was_lost(tmp_path, carrier, held):
                            on_down=lambda: holds.append(True)).start()
   try:
     time.sleep(0.05)
-    counter.write_text("5\n")
+    update_carrier_count(counter, "5\n")
     deadline = time.monotonic() + 2
     while not watch.recent():
       assert time.monotonic() < deadline
@@ -146,6 +153,16 @@ def test_stall_keeps_a_join_that_already_connected(tmp_path, carrier, stopped):
   watch.stalled()
   assert stops == ([True] if stopped else [])
   assert logged == ([] if stopped else ["other_wifi_join_kept"])
+
+
+@pytest.mark.parametrize("carrier, sharing", [("1\n", True), ("0\n", False), (None, False)])
+def test_watch_reports_a_joined_network_as_sharing_the_radio(tmp_path, carrier, sharing):
+  carrier_path = tmp_path / "carrier"
+  if carrier is not None:
+    carrier_path.write_text(carrier)
+  watch = SharedRadioWatch(lambda *a, **k: None, counter=tmp_path / "carrier_changes", carrier=carrier_path)
+  assert watch.sharing() == sharing
+  assert not watch.recent()  # no change happened, so only sharing grants the grace
 
 
 def test_watch_without_the_counter_never_reports(tmp_path):
@@ -171,12 +188,12 @@ def test_watch_continues_after_hold_failure(tmp_path):
                            counter=counter, carrier=carrier, on_down=fail_hold).start()
   try:
     time.sleep(0.05)
-    counter.write_text('2\n')
+    update_carrier_count(counter, '2\n')
     deadline = time.monotonic() + 2
     while len(calls) < 1:
       assert time.monotonic() < deadline
       time.sleep(0.01)
-    counter.write_text('3\n')
+    update_carrier_count(counter, '3\n')
     while len(calls) < 2:
       assert time.monotonic() < deadline
       time.sleep(0.01)

@@ -4,6 +4,8 @@ from opendbc.car import rate_limit
 RAY_PEDAL_COMMAND_CAP = 0.70
 RAY_PEDAL_CAP_SPEED_BP = [0.0, 12.0, 20.0, 25.0]
 RAY_PEDAL_CAP_V = [0.55, 0.55, 0.65, RAY_PEDAL_COMMAND_CAP]
+# Speed-dependent offset approach adapted from the Chevrolet Bolt EV tune by geniuth and jc01rho; values are Ray-specific.
+# https://github.com/geniuth2/openpilot/commit/baff2e88ec9872db757cb29d150f2bd821c7016c
 RAY_PEDAL_OFFSET_SPEED_BP = [0.0, 2.0, 4.0, 8.0, 12.0, 16.0, 20.0, 25.0]
 RAY_PEDAL_OFFSET_V = [0.08, 0.13, 0.20, 0.32, 0.42, 0.51, 0.565, 0.60]
 RAY_PEDAL_ACCEL_GAIN = 0.22

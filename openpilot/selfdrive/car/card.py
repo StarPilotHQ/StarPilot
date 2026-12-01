@@ -1880,12 +1880,13 @@ class Car:
         from openpilot.starpilot.car.tesla_speed_sync_context import publish_context
         publish_context(self, CS)
       learning_snapshot = None
-      try:
-        from openpilot.starpilot.flm.evidence_hooks import begin_applied_frame, applied_snapshot
-        begin_applied_frame(self)
-        learning_snapshot = applied_snapshot
-      except Exception:
-        self._clear_learning_evidence()
+      if getattr(self, 'learning_stamp_observer', None) is not None:
+        try:
+          from openpilot.starpilot.flm.evidence_hooks import begin_applied_frame, applied_snapshot
+          begin_applied_frame(self)
+          learning_snapshot = applied_snapshot
+        except Exception:
+          self._clear_learning_evidence()
       self._invalidate_feedback_output(assignment=True)
       if self.CP.brand == "subaru":
         from openpilot.starpilot.car.subaru.software_cruise_caller import update as update_subaru_software_cruise

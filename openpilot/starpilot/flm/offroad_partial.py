@@ -65,6 +65,7 @@ def walk_partial_route(root, route, *, permitted, consume, on_progress=None):
   if len(route['segments']) > MAX_SEGMENTS and len(available) > MAX_LONG_REVIEW_SEGMENTS:
     selected = {available[i * (len(available) - 1) // (MAX_LONG_REVIEW_SEGMENTS - 1)] for i in range(MAX_LONG_REVIEW_SEGMENTS)}
   byte_bound = False
+  route_ended = False
 
   def allowed():
     return permitted() and time.monotonic() - started <= MAX_ANALYSIS_SECONDS
@@ -116,6 +117,7 @@ def walk_partial_route(root, route, *, permitted, consume, on_progress=None):
           raise LogDecodeError('Segment has no complete identity, closing record or clock')
         if not current() or not allowed():
           raise RouteInputCancelled('Partial source changed or review cancelled')
+        route_ended |= 'endOfRoute' in endings
         cp_hash = cp
         consume(number, events)
         for event in events:
@@ -131,7 +133,7 @@ def walk_partial_route(root, route, *, permitted, consume, on_progress=None):
       raise
     except (LogDecodeError, _Incomplete, OSError) as error:
       omitted.append((number, str(error)[:160]))
-  if not decoded or cp_hash is None or first is None or not omitted:
+  if not decoded or cp_hash is None or first is None or (route_ended and not omitted):
     raise ValueError('No independently closed partial segments, or complete input must be retried')
   _reading_progress(on_progress, 'verifying', len(decoded), len(route['segments']))
   if (source_revisions(root, route) != before or partial_inventory(root, route_id, permitted=allowed) != route or not allowed()):

@@ -102,6 +102,7 @@ class TransportPauseFeedback:
     self.session = ''
     self.sequence = 0
     self.subaru_paddle_denial = None
+    self.subaru_paddle_eps_ns = 0
     self.signature = None
     self.paused = False
     self.qualified = False
@@ -737,7 +738,7 @@ class TransportPauseFeedback:
     if reason not in ('none', 'availabilityPause') or reason == 'none' and not availability_only(events):
       return False
     if not (latched and current and continuity and not self.paused and not self.pending_event and
-      cp_identity(cp) == self.cp and intent_producer_session and
+      intent_producer_session and
       getattr(axis, 'intentProducerSessionId', '') == intent_producer_session == self.availability_producer and
       int(getattr(axis, 'intentIntegrityEpoch', 0)) == self.availability_epoch and
       self.session and
@@ -1196,6 +1197,7 @@ class TransportPauseFeedback:
         self.cold_main_sparse_waiting = False
         self.subaru_braked_main = None
         self.subaru_paddle_denial = None
+        self.subaru_paddle_eps_ns = 0
         self.subaru_eps_brake_event_ns = 0
       stamp = int(sm.logMonoTime['aolAxisState'])
       reason = str(axis.faultReason)
@@ -1230,8 +1232,8 @@ class TransportPauseFeedback:
         self.retention_pending = not self.retention_qualified
         return False
       from openpilot.starpilot.car.gm.aol import sdgm_alpha_lateral_owner
-      if (sdgm_alpha_lateral_owner(cp) and latched and current and continuity and self.signature is not None and
-          signature[14:16] != self.signature[14:16]):
+      if (latched and current and continuity and self.signature is not None and
+          signature[14:16] != self.signature[14:16] and sdgm_alpha_lateral_owner(cp)):
         self.failed = True
         return True
       if ((self.cold_main_wait_ns or self.cold_park_waiting) and current and continuity and self.signature is not None and
@@ -1479,7 +1481,7 @@ class TransportPauseFeedback:
         cs.cruiseState.available and not cs.doorOpen and not cs.vehicleSensorsInvalid and not cs.steeringDisengage and
         not cs.regenBraking and
         sm.seen['aolAxisState'] and sm.valid['aolAxisState'] and sm.alive['aolAxisState'] and
-        axis.qualified and str(axis.faultSessionId) == self.session and cp_identity(cp) == self.cp and
+        axis.qualified and str(axis.faultSessionId) == self.session and same_cp and
         0 < stamp == axis.observedMonoTime < axis.validUntilMonoTime < now_ns)
       brake_native = (self._honda_brake_lateral_current(sm, cp, cs, axis, now_ns,
         latched=latched, brake_source_ns=brake_source_ns) if (current or honda_driver_pending) and continuity else None)
@@ -1692,6 +1694,7 @@ class TransportPauseFeedback:
           if cp.brand == 'subaru' and self.availability_producer:
             self.subaru_lateral_grant_ns = max(self.subaru_lateral_grant_ns, int(native.observedMonoTime))
           self.subaru_braked_main = None
+          self.subaru_paddle_eps_ns = 0
           self.subaru_eps_brake_event_ns = 0
           self.lag_withdrawal_ns = 0
           self.cold_main_wait_ns = 0

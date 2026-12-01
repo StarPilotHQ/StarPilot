@@ -1,7 +1,7 @@
 """Original EPS66 Prius smartDSU ownership; the EPS73 retrofit remains distinct."""
+from opendbc.can import CANParser
 from opendbc.car import structs
 from opendbc.car.dashboard_speed_limit import parser_expiry
-from opendbc.car.toyota.rav4h_filter import Rav4hCANParser
 from opendbc.car.toyota.toyotacan import toyota_checksum
 from opendbc.car.toyota.values import CAR, ToyotaFlags
 
@@ -75,7 +75,7 @@ def source_current(parser, message, signal):
   return bound > 0 and stamp > 0 and stamp <= parser._last_update_nanos <= expiry
 
 
-class PriusSDSUCANParser(Rav4hCANParser):
+class PriusSDSUCANParser(CANParser):
   """Keep independent status, MAIN/EPS quality and receiver identity evidence."""
   def __init__(self, *args):
     super().__init__(*args)
@@ -93,6 +93,8 @@ class PriusSDSUCANParser(Rav4hCANParser):
           continue
         if address in (0x201, 0x2AA) or address == 0x2FF and (bus not in (0, 2) or len(data) == 4):
           self.hardware_ambiguous = True
+        if bus == self.bus and address == 0x2FF and len(data) != 8:
+          continue
         if bus == self.bus and address in (0x1D3, 0x262):
           valid = len(data) == 8 and data[-1] == toyota_checksum(address, None, bytearray(data))
           if address == 0x1D3:

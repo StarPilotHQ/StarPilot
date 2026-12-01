@@ -12,6 +12,7 @@ from openpilot.starpilot.analytics.credentials import CLIENT_TOKEN
 
 WRITE_URL = "https://stats.firestar.link/api/v2/write"
 COMMITS_URL = "https://api.github.com/repos/StarPilotHQ/StarPilot/commits/"
+GITLAB_BRANCHES_URL = "https://gitlab.com/api/v4/projects/StarPilotHQ%2Fstarpilot/repository/branches/"
 MAX_PAYLOAD = 128 * 1024
 MAX_SETTINGS = 2051
 MAX_TEXT_BYTES = 256
@@ -23,9 +24,9 @@ METRICS = frozenset(("blocked_user", "current_months_kilometers", "event", "star
                     "lagd_learned_delay_seconds", "lagd_learned_delay_std_seconds", "lagd_valid_blocks", "rainbow_path",
                     "random_events", "total_aol_seconds", "total_lateral_seconds", "total_longitudinal_seconds",
                     "total_tracked_seconds", "tuning_level", "up_to_date", "using_stock_acc", "model_sha256",
-                    "model_variant", "commit", "software_major"))
+                    "model_variant", "commit", "software_major", "update_host"))
 INT_FIELDS = frozenset(("current_months_kilometers", "event", "starpilot_drives",
-                        "lagd_calibration_percent", "lagd_valid_blocks", "tuning_level", "software_major"))
+                        "lagd_calibration_percent", "lagd_valid_blocks", "tuning_level", "software_major", "update_host"))
 FLOAT_FIELDS = frozenset(("starpilot_hours", "starpilot_miles", "lagd_applied_delay_seconds", "lagd_learned_delay_seconds",
                          "lagd_learned_delay_std_seconds", "total_aol_seconds", "total_lateral_seconds",
                          "total_longitudinal_seconds", "total_tracked_seconds"))
@@ -79,6 +80,8 @@ def _fields(snapshot, settings):
       valid = type(value) is int and _scalar(value) is not None
       if key == "software_major":
         valid = valid and 0 < value < 100
+      elif key == "update_host":
+        valid = valid and value in (1, 2)
     elif key in FLOAT_FIELDS:
       valid = _number(value)
       if valid:
@@ -201,12 +204,23 @@ def fetch_branch_commit(branch: str, *, session=None, allowed=None) -> str | Non
     return None
   client = session if session is not None else requests.Session()
   try:
-    try:
-      if allowed is not None and not allowed():
-        return None
-    except Exception:
+    commit = _read_branch_commit(client, COMMITS_URL + quote(branch, safe=""), allowed)
+    if commit is not None or branch not in ("stable", "testing"):
+      return commit
+    return _read_branch_commit(client, GITLAB_BRANCHES_URL + branch, allowed, gitlab=True)
+  finally:
+    if session is None:
+      client.close()
+
+
+def _read_branch_commit(client, url, allowed, *, gitlab=False):
+  try:
+    if allowed is not None and not allowed():
       return None
-    response = client.get(COMMITS_URL + quote(branch, safe=""), timeout=(3, 5), allow_redirects=False, stream=True)
+  except Exception:
+    return None
+  try:
+    response = client.get(url, timeout=(3, 5), allow_redirects=False, stream=True)
     try:
       if response.status_code != 200:
         return None
@@ -221,12 +235,11 @@ def fetch_branch_commit(branch: str, *, session=None, allowed=None) -> str | Non
         if len(data) > 65_536:
           return None
       value = json.loads(data)
-      commit = value.get("sha") if isinstance(value, dict) else None
+      if gitlab and isinstance(value, dict):
+        value = value.get("commit")
+      commit = value.get("id" if gitlab else "sha") if isinstance(value, dict) else None
       return commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit) else None
     finally:
       response.close()
   except (requests.RequestException, ValueError):
     return None
-  finally:
-    if session is None:
-      client.close()

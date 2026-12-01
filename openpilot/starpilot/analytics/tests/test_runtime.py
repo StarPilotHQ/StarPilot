@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from openpilot.starpilot.analytics.runtime import AnalyticsWorker
 
 
@@ -365,14 +367,23 @@ def test_unknown_saved_identity_does_not_get_guessed_from_selection():
 
 
 
-def test_real_worker_metadata_reports_product_major_independently_of_branch():
+@pytest.mark.parametrize(('origin', 'host'), [
+  ('https://github.com/StarPilotHQ/StarPilot.git', 1),
+  ('https://github.com/StarPilotHQ/openpilot.git', 1),
+  ('git@gitlab.com:StarPilotHQ/starpilot.git', 2),
+  ('https://example.test/private-fork', None),
+])
+def test_real_worker_metadata_reports_product_major_independently_of_branch(origin, host):
   from unittest.mock import patch
   from openpilot.starpilot.analytics import runtime
   from openpilot.starpilot.ui.brand import DISPLAY_VERSION
-  metadata = SimpleNamespace(channel='StarPilot', openpilot=SimpleNamespace(git_commit='a' * 40))
+  metadata = SimpleNamespace(channel='StarPilot', openpilot=SimpleNamespace(git_commit='a' * 40, git_origin=origin))
   with patch('openpilot.common.hardware.COMMA_HARDWARE', True), \
        patch('openpilot.common.version.get_build_metadata', return_value=metadata), \
        patch('openpilot.cereal.messaging.SubMaster'), patch.object(runtime, 'AnalyticsWorker') as factory:
     runtime.build_worker()
   assert factory.call_args.kwargs['metadata']['branch'] == 'StarPilot'
-  assert factory.call_args.kwargs['metadata']['metrics'] == {'commit': 'a' * 40, 'software_major': int(DISPLAY_VERSION.split('.')[0])}
+  metrics = {'commit': 'a' * 40, 'software_major': int(DISPLAY_VERSION.split('.')[0])}
+  if host is not None:
+    metrics['update_host'] = host
+  assert factory.call_args.kwargs['metadata']['metrics'] == metrics

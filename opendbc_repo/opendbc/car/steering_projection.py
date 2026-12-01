@@ -54,21 +54,23 @@ class TorqueProjection(NamedTuple):
   reported_torque: float
 
 
-def projection_from_dict(data: Any) -> TorqueProjection | None:
-  """Decode bounded observation metadata; this grants no output permission."""
+_PROJECTION_FIELDS = frozenset(TorqueProjection._fields)
+_INTEGER_BOUNDS = (
+  ('version', 1, 1),
+  ('flags', 0, 2**64 - 1),
+  ('frame', 0, 2**64 - 1),
+  ('final_raw', -(2**31), 2**31 - 1),
+  ('can_address', 0, 2**32 - 1),
+  ('can_bus', 0, 255),
+)
+
+
+def _projection_values(data: Any, *, normalize: bool) -> dict | None:
   try:
-    if type(data) is not dict or set(data) != set(TorqueProjection._fields):
+    if type(data) is not dict or data.keys() != _PROJECTION_FIELDS:
       return None
-    values = dict(data)
-    integer_bounds = {
-      'version': (1, 1),
-      'flags': (0, 2**64 - 1),
-      'frame': (0, 2**64 - 1),
-      'final_raw': (-(2**31), 2**31 - 1),
-      'can_address': (0, 2**32 - 1),
-      'can_bus': (0, 255),
-    }
-    for name, (lower, upper) in integer_bounds.items():
+    values = data.copy() if normalize else data
+    for name, lower, upper in _INTEGER_BOUNDS:
       if type(values[name]) is not int or not lower <= values[name] <= upper:
         return None
     if values['unlimited_raw'] is not None and (type(values['unlimited_raw']) is not int or not -(2**31) <= values['unlimited_raw'] < 2**31):
@@ -90,14 +92,16 @@ def projection_from_dict(data: Any) -> TorqueProjection | None:
     for name in ('requested_torque', 'codec_input_torque', 'effective_max', 'previous_torque', 'measured_torque', 'reported_torque'):
       if type(values[name]) not in (int, float) or not math.isfinite(values[name]):
         return None
-      values[name] = float(values[name])
+      if normalize:
+        values[name] = float(values[name])
     if values['effective_max'] <= 0:
       return None
     for name in ('lookup_x', 'lookup_y'):
       rows = values[name]
       if type(rows) not in (list, tuple) or len(rows) > 16 or any(type(v) not in (int, float) or not math.isfinite(v) for v in rows):
         return None
-      values[name] = tuple(float(v) for v in rows)
+      if normalize:
+        values[name] = tuple(float(v) for v in rows)
     xs, ys = values['lookup_x'], values['lookup_y']
     if values['family'] == 'honda':
       if not 2 <= len(xs) == len(ys) <= 16 or any(a >= b for a, b in zip(xs, xs[1:], strict=False)) or any(a >= b for a, b in zip(ys, ys[1:], strict=False)):
@@ -112,12 +116,11 @@ def projection_from_dict(data: Any) -> TorqueProjection | None:
       expected += ('STEER_ERROR_MAX',)
     if type(rows) not in (list, tuple) or len(rows) != len(expected):
       return None
-    limits = []
     for row, name in zip(rows, expected, strict=True):
       if type(row) not in (list, tuple) or len(row) != 2 or row[0] != name or type(row[1]) not in (int, float) or not math.isfinite(row[1]) or row[1] < 0:
         return None
-      limits.append((name, float(row[1])))
-    values['limits'] = tuple(limits)
+    if normalize:
+      values['limits'] = tuple((name, float(row[1])) for name, row in zip(expected, rows, strict=True))
     shape = values['shape']
     if type(shape) not in (list, tuple) or len(shape) not in (0, 7) or (shape and values['family'] != 'honda'):
       return None
@@ -127,9 +130,19 @@ def projection_from_dict(data: Any) -> TorqueProjection | None:
           return None
       elif type(value) not in (int, float) or not math.isfinite(value):
         return None
-    values['shape'] = tuple(v if i in (3, 5) else float(v) for i, v in enumerate(shape))
-    return TorqueProjection(**values)
+    if normalize:
+      values['shape'] = tuple(v if i in (3, 5) else float(v) for i, v in enumerate(shape))
+    return values
   except Exception:
+    return None
+
+
+def projection_from_dict(data: Any) -> TorqueProjection | None:
+  """Decode bounded observation metadata; this grants no output permission."""
+  values = _projection_values(data, normalize=True)
+  try:
+    return TorqueProjection(**values) if values is not None else None
+  except (TypeError, ValueError):
     return None
 
 
@@ -137,7 +150,7 @@ def projection_to_dict(witness: Any) -> dict | None:
   if not isinstance(witness, TorqueProjection):
     return None
   data = witness._asdict()
-  return data if projection_from_dict(data) is not None else None
+  return _projection_values(data, normalize=False)
 
 
 def float32(value: float) -> float:

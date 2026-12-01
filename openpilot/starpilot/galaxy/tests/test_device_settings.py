@@ -12,7 +12,7 @@ from openpilot.starpilot.galaxy.device_settings import (CALIBRATION_RESET, DRIVE
                                                           STARPORT_EXPERIMENTS_KEY,
                                                           STARPORT_HEVC_KEY, STARPORT_KEYFRAME_TEST_KEY,
                                                           STARPORT_TALL_HEVC_KEY, STARPORT_UNACKED_VIDEO_KEY, STARPORT_PATIENT_TCP_KEY,
-                                                          STARPORT_WIRED_HANDSFREE_KEY,
+                                                          STARPORT_WIRED_HANDSFREE_KEY, STARPORT_USB_PHONE_KEY,
                                                           STARPORT_WIFI_KEY, DeviceSettingsOwner)
 from openpilot.starpilot.galaxy.settings import AuthorityContext, ContextSource, SettingsChanged, SettingsGateway, PAGES
 from openpilot.starpilot.longitudinal.voacc import KEY, selected
@@ -47,6 +47,7 @@ class FakeStarPort:
   def __init__(self, enabled=False, running=True):
     self.enabled, self.running, self.hevc = enabled, running, False
     self.keyframe_test = self.tall_hevc = self.unacked_video = self.patient_tcp = self.wired_handsfree = False
+    self.usb_phone = False
     self.experiments, self.rules = False, []
 
   def call(self, command, **payload):
@@ -70,6 +71,9 @@ class FakeStarPort:
     if command == "set_wired_handsfree":
       self.wired_handsfree = payload["enabled"]
       return {"ok": True}
+    if command == "set_usb_phone":
+      self.usb_phone = payload["enabled"]
+      return {"ok": True}
     if command == "set_unacked_video":
       self.unacked_video = payload["enabled"]
       return {"ok": True}
@@ -81,7 +85,7 @@ class FakeStarPort:
       return {"ok": True, "changed": True}
     return {"ok": True, "status": {"dedicated_wifi_interface": self.enabled, "allow_hevc": self.hevc, "keyframe_test": self.keyframe_test,
                                    "tall_hevc": self.tall_hevc, "unacked_video": self.unacked_video, "patient_tcp": self.patient_tcp,
-                                   "wired_handsfree": self.wired_handsfree,
+                                   "wired_handsfree": self.wired_handsfree, "usb_phone": self.usb_phone,
                                    "head_unit_experiments": self.experiments, "head_unit_experiment_rules": self.rules}}
 
 
@@ -363,6 +367,21 @@ class DeviceSettingsTest(unittest.TestCase):
     self.assertTrue(owner.apply(FeatureSettingsRequest(STARPORT_WIRED_HANDSFREE_KEY, row.source, "On")))
     self.assertTrue(service.wired_handsfree)
     self.assertFalse(service.unacked_video or service.experiments)
+
+  def test_usb_phone_defaults_off_and_follows_the_daemon(self):
+    service = FakeStarPort()
+    owner = DeviceSettingsOwner(self.params, lambda: self.parked, starport=lambda: service)
+    rows = owner.snapshot("starport_options").rows
+    keys = [row.key for row in rows]
+    self.assertEqual(keys.index(STARPORT_USB_PHONE_KEY), keys.index(STARPORT_WIRED_HANDSFREE_KEY) + 1)
+    row = rows[keys.index(STARPORT_USB_PHONE_KEY)]
+    self.assertEqual((row.label, row.value, row.default_value, row.available), ("Present as a phone over USB", "Off", "Off", True))
+    self.assertTrue(owner.apply(FeatureSettingsRequest(STARPORT_USB_PHONE_KEY, row.source, "On")))
+    self.assertTrue(service.usb_phone)
+    self.assertFalse(service.wired_handsfree or service.experiments)
+    self.assertFalse(owner.apply(FeatureSettingsRequest(STARPORT_USB_PHONE_KEY, row.source, "Off")))  # stale view
+    self.parked = False
+    self.assertFalse(owner.apply(FeatureSettingsRequest(STARPORT_USB_PHONE_KEY, b"1", "Off")))
 
   def test_try_experimental_fixes_defaults_off_and_is_the_only_master_switch(self):
     service = FakeStarPort()

@@ -46,11 +46,11 @@ def test_one_bounded_departure_burst_and_no_old_request_after_disable():
   assert owner.update(cc, cs, 101) == (False, False)
 
 
-def test_dom_global_hold_timing_and_clear_on_lead_loss():
+def test_hold_readiness_after_settling_and_clear_on_lead_loss():
   owner = StopAndGo()
   cc, cs = state()
   pulses = [frame for frame in range(111) if owner.update(cc, cs, frame)[1]]
-  assert pulses == [51, 52, 53, 54, 55, 106, 107, 108, 109, 110]
+  assert pulses == list(range(51, 111))
   cs.close_distance += 0.02
   assert owner.update(cc, cs, 111)[0]
   cc.hudControl.leadVisible = False

@@ -394,3 +394,28 @@ def test_stopped_source_proof_depends_on_zero_wheel_speed_not_brake(brake_presse
     assert sd.aol_stopped_intent_proof is proof
     assert (leases(feedback), feedback.signature, intent.validUntilMonoTime, sd.aol_axis_decision) == before
   assert not retain_stopped_source(sd, state, intent, stamp, stamp + 200_000_001)
+
+
+@pytest.mark.parametrize('axis_first', (False, True), ids=('event-first', 'axis-first'))
+@pytest.mark.parametrize('hard_fault', (False, True), ids=('temporary', 'controls-mismatch'))
+def test_subaru_paddle_eps_onset_preserves_only_the_off_intent(axis_first, hard_fault):
+  cp, state, feedback, _, _, stamp = paused_case()
+  state.gearShifter = 'manumatic'
+  state.gasPressed = True
+  now = stamp + 20_000_000
+  earlier, later = int(feedback.signature[6]), stamp + 10_000_000
+  sm, _ = sample(cp, now, now, 3, active=False, requested=False, allowed=False,
+                 event_stamp=earlier if axis_first else later)
+  change(sm, 'aolAxisState', lambda a: (setattr(a, 'faultEventMonoTime', later if axis_first else earlier),
+                                       setattr(a, 'intentIntegrityEpoch', 0)))
+  event = sm.messages['onroadEvents'].as_builder()
+  event.onroadEvents = [{'name': 'pcmDisable', 'userDisable': True}, {'name': 'wrongGear', 'softDisable': True},
+                       {'name': 'gasPressedOverride'}, {'name': 'steerOverride'}]
+  if hard_fault:
+    event.onroadEvents = [*event.onroadEvents, {'name': 'controlsMismatch', 'immediateDisable': True}]
+  sm.messages['onroadEvents'] = event.as_reader()
+  before = leases(feedback), feedback.healthy_feedback_ns, feedback.healthy_native_ns
+  assert feedback.observe(sm, cp, state, now, latched=True, intent_producer_session=PRODUCER) == hard_fault
+  if not hard_fault:
+    assert feedback.pending_event == later
+    assert (leases(feedback), feedback.healthy_feedback_ns, feedback.healthy_native_ns) == before

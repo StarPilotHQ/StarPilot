@@ -536,13 +536,25 @@ def collect_latest_steering_inputs(params, root, *, permitted, selected_route=No
   return route, collected
 
 
-def analyze_latest(params, root, previous, *, permitted, selected_route=None, evidence_bank=None, history_identity=None, on_progress=None):
+def analyze_latest(params, root, previous, *, permitted, selected_route=None, evidence_bank=None, history_identity=None, on_progress=None,
+                   on_inputs=None, refresh_inputs=None):
   permitted = route_permission(permitted)
   progress = {'on_progress': on_progress} if on_progress is not None else {}
-  if selected_route is None:
+  if refresh_inputs is not None:
+    from openpilot.starpilot.flm.offroad_route import verify_completed_source, _reading_progress
+
+    if selected_route is None:
+      raise ValueError('Selected original route required for evidence refresh')
+    route, collected = selected_route, refresh_inputs
+    sections = len(collected.receipt.segments)
+    _reading_progress(on_progress, 'verifying', sections, sections)
+    verify_completed_source(root, route, receipt=collected.receipt, permitted=permitted)
+  elif selected_route is None:
     route, collected = collect_latest_steering_inputs(params, root, permitted=permitted, **progress)
   else:
     route, collected = collect_latest_steering_inputs(params, root, permitted=permitted, selected_route=selected_route, **progress)
+  if on_inputs is not None:
+    on_inputs(collected)
   if on_progress is not None:
     from openpilot.starpilot.flm.offroad_route import _reading_progress
     _reading_progress(on_progress, 'checking', len(collected.receipt.segments), len(collected.receipt.segments))

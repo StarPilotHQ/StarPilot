@@ -87,6 +87,9 @@ class CarState(CarStateBase):
 
     ret = structs.CarState()
     bypass = dsu_bypass.configured(self.CP)
+    advert_owner = advert_filter.configured(self.CP)
+    pedal_owner = pedal.configured(self.CP)
+    composite_pedal = pedal_owner and pedal_composite.configured(self.CP)
     cp_acc = cp_cam if bypass or (self.CP.flags & ToyotaFlags.TSS2) and not (self.CP.flags & ToyotaFlags.RADAR_ACC) else cp
 
     if not self.CP.flags & ToyotaFlags.SECOC.value:
@@ -153,7 +156,7 @@ class CarState(CarStateBase):
     ret.steerFaultTemporary = cp.vl["EPS_STATUS"]["LKA_STATE"] in TEMP_STEER_FAULTS
     ret.steerFaultPermanent = cp.vl["EPS_STATUS"]["LKA_STATE"] in PERM_STEER_FAULTS
 
-    if advert_filter.configured(self.CP):
+    if advert_owner:
       stamp, expiry = parser_expiry(cp, 'EPS_STATUS', 'LKA_STATE')
       expiry = min(expiry, stamp + 400_000_000)
       ret.steerFaultTemporary |= not (cp.eps_valid and stamp > 0 and stamp <= cp._last_update_nanos <= expiry)
@@ -180,7 +183,7 @@ class CarState(CarStateBase):
       ret.accFaulted = cp.vl["PCM_CRUISE_2"]["ACC_FAULTED"] != 0
       ret.carFaultedNonCritical = cp.vl["PCM_CRUISE_SM"]["TEMP_ACC_FAULTED"] != 0
       ret.cruiseState.available = cp.vl["PCM_CRUISE_2"]["MAIN_ON"] != 0
-      if (pedal.configured(self.CP) and not pedal_composite.configured(self.CP)) or advert_filter.configured(self.CP):
+      if (pedal_owner and not composite_pedal) or advert_owner:
         stamp = cp.ts_nanos["PCM_CRUISE_2"]["MAIN_ON"]
         ret.cruiseState.available &= bool(cp.main_valid and stamp > 0 and 0 <= cp._last_update_nanos - stamp <= 303_031_000)
       ret.cruiseState.speed = cp.vl["PCM_CRUISE_2"]["SET_SPEED"] * CV.KPH_TO_MS
@@ -266,7 +269,7 @@ class CarState(CarStateBase):
         buttonEvents.extend(create_button_events(1, 0, {1: ButtonType.lkas}) +
                             create_button_events(0, 1, {1: ButtonType.lkas}))
 
-      if (self.CP.flags & ToyotaFlags.TSS2 and not advert_filter.configured(self.CP) and
+      if (self.CP.flags & ToyotaFlags.TSS2 and not advert_owner and
           not (self.CP.flags & (ToyotaFlags.RADAR_ACC | ToyotaFlags.SECOC | ToyotaFlags.LONG_FILTER))):
         # distance button is wired to the ACC module (camera or radar)
         prev_distance_button = self.distance_button
@@ -275,9 +278,9 @@ class CarState(CarStateBase):
         buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
 
     if (self.CP.carFingerprint in (CAR.TOYOTA_PRIUS, CAR.TOYOTA_PRIUS_RETROFIT) or
-        self.CP.flags & (ToyotaFlags.LONG_FILTER | ToyotaFlags.FILTER_BUTTONS) or advert_filter.configured(self.CP)):
+        self.CP.flags & (ToyotaFlags.LONG_FILTER | ToyotaFlags.FILTER_BUTTONS) or advert_owner):
       prev_distance_button = self.distance_button
-      if self.CP.flags & ToyotaFlags.FILTER_BUTTONS or advert_filter.configured(self.CP) or prius_advert_filter.configured(self.CP):
+      if self.CP.flags & ToyotaFlags.FILTER_BUTTONS or advert_owner or prius_advert_filter.configured(self.CP):
         fresh = cp.advert_button_ns > 0 and 0 <= cp._last_update_nanos - cp.advert_button_ns <= 200_000_000
         self.distance_button = cp.advert_distance_button if fresh else 0
       elif not bypass and has_optional_prius_gap_button(self.CP):
@@ -338,12 +341,12 @@ class CarState(CarStateBase):
       ret.steerFaultTemporary |= not (cp.eps_valid and eps_stamp > 0 and
                                      0 <= cp._last_update_nanos - eps_stamp <= 400_000_000)
 
-    if pedal.configured(self.CP):
-      cp_pedal = can_parsers[Bus.alt] if pedal_composite.configured(self.CP) else cp
+    if pedal_owner:
+      cp_pedal = can_parsers[Bus.alt] if composite_pedal else cp
       stamp = cp_pedal.ts_nanos.get("GAS_SENSOR", {}).get("STATE", 0)
       self.pedal_ready = bool(cp_pedal.pedal_valid and stamp > 0 and 0 <= cp_pedal._last_update_nanos - stamp <= 200_000_000)
       pedal_gas = (cp_pedal.vl['GAS_SENSOR']['INTERCEPTOR_GAS'] + cp_pedal.vl['GAS_SENSOR']['INTERCEPTOR_GAS2']) / 2 > 805
-      ret.gasPressed = (ret.gasPressed or pedal_gas) if pedal_composite.configured(self.CP) else pedal_gas
+      ret.gasPressed = (ret.gasPressed or pedal_gas) if composite_pedal else pedal_gas
       ret.accFaulted = ret.accFaulted or not self.pedal_ready
     ret.buttonEvents = buttonEvents
     timestamp, expiry = parser_expiry(cp_cam, "RSA1", "TSGN1")

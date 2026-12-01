@@ -130,11 +130,15 @@ class AdvertFilterCANParser(CANParser):
     self.advert_distance_button = 0
     self.advert_button_ns = 0
 
-  def update(self, strings, sendcan=False):
+  def _update_filtered(self, strings, sendcan, accept_accessory=None, *, physical_only=False):
     batches = []
     for stamp, frames in strings:
       accepted = []
       for address, data, bus in frames:
+        if physical_only and bus >= 128:
+          continue
+        if accept_accessory is not None and address in (0x201, 0x2AA, 0x2FF) and not accept_accessory(address, data, bus):
+          continue
         if bus == self.bus:
           if address in (0x1D3, 0x262):
             valid = len(data) == 8 and data[-1] == toyota_checksum(address, None, bytearray(data))
@@ -152,3 +156,6 @@ class AdvertFilterCANParser(CANParser):
         accepted.append((address, data, bus))
       batches.append((stamp, accepted))
     return super().update(batches, sendcan)
+
+  def update(self, strings, sendcan=False):
+    return self._update_filtered(strings, sendcan)

@@ -88,9 +88,8 @@ class StopAndGo:
       self.departure_seen = False
       self.remaining = 0
     duration = frame - self.last_standstill_frame
+    # The sender starts each burst on its first fresh brake frame and owns the repeat interval.
     speed = state.standstill and duration > 50
-    if duration >= 55:
-      self.last_standstill_frame = frame
     if state.standstill and self.previous_distance is not None and 3.0 < distance < 4.5 and distance > self.previous_distance and not self.departure_seen:
       self.departure_seen = True
       self.remaining = 15

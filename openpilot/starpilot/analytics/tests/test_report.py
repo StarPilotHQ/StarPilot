@@ -159,3 +159,28 @@ def test_software_major_is_a_validated_integer_not_a_branch_guess(major):
     assert f'software_major={major}i' in payload
   else:
     assert 'software_major=' not in payload
+
+
+@pytest.mark.parametrize('primary_status,expected,requests_made', [(200, 'a', 1), (404, 'b', 2)])
+def test_mirrored_branch_lookup_prefers_github(primary_status, expected, requests_made):
+  primary, mirror, session = Mock(status_code=primary_status), Mock(status_code=200), Mock()
+  primary.iter_content.return_value = [b'{"sha":"' + b'a' * 40 + b'"}']
+  mirror.iter_content.return_value = [b'{"commit":{"id":"' + b'b' * 40 + b'"}}']
+  session.get.side_effect = [primary, mirror]
+  assert fetch_branch_commit('testing', session=session) == expected * 40
+  assert session.get.call_count == requests_made
+  if requests_made == 2:
+    assert session.get.call_args.args[0] == 'https://gitlab.com/api/v4/projects/StarPilotHQ%2Fstarpilot/repository/branches/testing'
+    assert session.get.call_args.kwargs['allow_redirects'] is False
+    mirror.close.assert_called_once()
+
+
+def test_host_change_preserves_measurement_tags_and_dongle_identity():
+  def report(host):
+    return build_payload({'branch': 'testing', 'dongle_id': 'same-dongle', 'metrics': {'update_host': host}}, {}, 1).decode()
+
+  github, gitlab, unknown = report(1), report(2), report('gitlab.com')
+  assert github.split()[0] == gitlab.split()[0] == unknown.split()[0]
+  assert 'dongle_id=same-dongle' in github
+  assert 'update_host=1i' in github and 'update_host=2i' in gitlab
+  assert 'update_host=' not in unknown
