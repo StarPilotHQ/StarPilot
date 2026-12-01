@@ -5,7 +5,7 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.cereal.visionipc import VisionStreamType
 from msgq.visionipc import VisionIpcClient
 from openpilot.common.swaglog import cloudlog
-from openpilot.common.hardware import COMMA_HARDWARE
+from openpilot.common.hardware import COMMA_HARDWARE, HARDWARE
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView as BaseCameraView, VERSION, VERTEX_SHADER as VERTEX_SHADER, CONNECTION_RETRY_INTERVAL
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -50,6 +50,10 @@ FRAME_FRAGMENT_SHADER = """
   }
   """
 
+FRAME_PACED = COMMA_HARDWARE and HARDWARE.get_device_type() == 'mici'
+PACE_TIMEOUT_MS = 100
+PACE_ACTIVE_S = 0.2
+
 TEXTURE_FRAGMENT_SHADER = VERSION + """
   in vec2 fragTexCoord;
   uniform sampler2D texture0;
@@ -92,6 +96,7 @@ class CameraView(BaseCameraView):
   def __init__(self, name: str, stream_type: VisionStreamType):
     super().__init__(name, stream_type)
     self.available_streams = []
+    self._painted_at = 0.0
 
   def _init_clients(self, name: str, stream_type: VisionStreamType):
     self.client = VisionIpcClient(name, stream_type, conflate=True)
@@ -157,7 +162,21 @@ class CameraView(BaseCameraView):
 
 
 
+  def _wait_for_frame(self) -> bool:
+    client = self.client
+    if time.monotonic() - self._painted_at > PACE_ACTIVE_S or not ui_state.started or self._switching or \
+       client is None or not client.is_connected():
+      return False
+    buffer = client.recv(timeout_ms=PACE_TIMEOUT_MS)
+    if buffer:
+      self._texture_needs_update = True
+      self.frame = buffer
+    return True
+
   def _render(self, rect: rl.Rectangle, *, paint: bool = True, poll_camera: bool = True):
+    if FRAME_PACED and paint and poll_camera and ui_state.replay_clock is None:
+      self._painted_at = time.monotonic()
+      gui_app.set_frame_pacer(self._wait_for_frame)
     if (poll_camera and not self._poll_camera()) or self.frame is None:
       if paint:
         self._draw_placeholder(rect)
