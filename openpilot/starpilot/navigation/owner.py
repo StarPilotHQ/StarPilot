@@ -53,6 +53,9 @@ CONFIGURABLE = {'enabled', 'token', 'gpsSource', 'mapProvider', 'routeProvider',
 KEEPS_ACTIVE = {'gpsSource', 'mapProvider', 'routeProvider', 'googleKey', 'turnSlowdownPercent'}
 GOOGLE_KEY_CHARS = set('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-')
 SAFE_ID = re.compile(r'[a-zA-Z0-9_-]{1,64}')
+PHONE_TRIP = 'phone-route.trip'
+MAX_PHONE_ROUTE = 256 * 1024
+PHONE_ROUTE_END_M = 300.
 
 
 def valid_google_key(key: str) -> bool:
@@ -418,6 +421,9 @@ class NavigationOwner:
     result['googlePlaces'] = {'usage': places_budget(self.google_root).snapshot(), 'suggestions': suggestions_budget(self.google_root).snapshot()}
     result['alternatives'] = [dict(row, geometry=rounded(row['geometry'])) for row in self.route_options(document['revision'])]
     result['selectedRoute'] = document.get('routeChoice', 0)
+    result['phoneRouteTripVersion'] = 1
+    result['phoneRouteTripOnroad'] = True
+    result['activeRouteSource'] = None if document['destination'] is None else 'iphone' if self.read_phone_trip(document) else 'comma'
     result.update(hasKey=bool(document['token']), status=status, instruction=None, route=[], isMetric=self._is_metric(), location=None,
                   network='unknown')
     if document['enabled'] and document['token']:
@@ -490,6 +496,76 @@ class NavigationOwner:
       value = {'revision': result['revision'], 'expires': time.monotonic() + ACTIVE_TTL, 'routes': rows}
       (self.transient_root / 'routes.cache').write_text(json.dumps(value, allow_nan=False))
     return self.snapshot()
+
+  def phone_trip(self, value, place, expected_revision: str, authorized) -> dict:
+    from openpilot.starpilot.navigation.route_engine import NavigationRoute, distance
+    if (not isinstance(value, dict) or set(value) != {'version', 'route'} or type(value['version']) is not int or
+        value['version'] != 1 or not isinstance(value['route'], dict)):
+      raise ValidationError('The iPhone route is invalid')
+    selected = destination(place)
+    route = NavigationRoute(value['route'])
+    if distance(route.points[-1], (selected['longitude'], selected['latitude'])) > PHONE_ROUTE_END_M:
+      raise ValidationError('The iPhone route does not reach the destination')
+    if len(json.dumps(value['route'], allow_nan=False, separators=(',', ':'))) > MAX_PHONE_ROUTE:
+      raise ValidationError('The iPhone route is too long')
+    current = self.read_routing()
+    if current['revision'] != expected_revision:
+      raise ConflictError('Navigation changed; refresh and try again')
+    same = current['destination'] is not None and current['destination']['id'] == selected['id']
+    self._change((lambda doc: None) if same else (lambda doc: self._navigate(doc, selected)),
+                 expected_revision, authorized, preserve_active=same)
+    trip = {'version': 1, 'trip': uuid.uuid4().hex, 'routingRevision': self.read_routing()['routingRevision'],
+            'destination': selected['id'], 'route': value['route']}
+    directory = self._temporary_directory()
+    name = '.trip-' + uuid.uuid4().hex
+    try:
+      fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+      with os.fdopen(fd, 'w') as out:
+        json.dump(trip, out, allow_nan=False, separators=(',', ':'))
+      os.replace(name, PHONE_TRIP, src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
+      try:
+        os.unlink(name, dir_fd=directory)
+      except FileNotFoundError:
+        pass
+      os.close(directory)
+    return self.snapshot()
+
+  def read_phone_trip(self, routing) -> tuple[str, dict] | None:
+    if routing['destination'] is None:
+      return None
+    try:
+      with (self.transient_root / PHONE_TRIP).open('rb') as source:
+        info = os.fstat(source.fileno())
+        key = (info.st_ino, info.st_mtime_ns, info.st_size)
+        cached = getattr(self, '_trip_cache', None)
+        if cached is None or cached[0] != key:
+          if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            return None
+          raw = source.read(MAX_PHONE_ROUTE + 4097)
+          value = json.loads(raw)
+          if (len(raw) > MAX_PHONE_ROUTE + 4096 or not isinstance(value, dict) or
+              set(value) != {'version', 'trip', 'routingRevision', 'destination', 'route'} or value['version'] != 1 or
+              not all(isinstance(value[field], str) for field in ('trip', 'routingRevision', 'destination')) or
+              not isinstance(value['route'], dict)):
+            return None
+          cached = self._trip_cache = (key, value)
+    except (OSError, ValueError):
+      return None
+    value = cached[1]
+    if value['routingRevision'] != routing['routingRevision'] or value['destination'] != routing['destination']['id']:
+      return None
+    return value['trip'], value['route']
+
+  def drop_phone_trip(self, trip: str | None) -> None:
+    path = self.transient_root / PHONE_TRIP
+    try:
+      with path.open('rb') as source:
+        value = json.loads(source.read(MAX_PHONE_ROUTE + 4097))
+      if isinstance(value, dict) and value.get('trip') == trip:
+        path.unlink()
+    except (OSError, ValueError):
+      pass
 
   def map_tile(self, z: int, x: int, y: int, theme: str = 'light', *, provider: str = 'mapbox') -> bytes:
     if theme not in MAP_STYLES or provider not in ('mapbox', 'google'):
