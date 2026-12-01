@@ -125,3 +125,52 @@ def test_valid_explicit_pack_survives_restart(tmp_path, name):
   soundd.Soundd(params, pack_root=packs)
   soundd.Soundd(params, pack_root=packs)
   assert params.get("SoundPack") == name
+
+
+def test_comma_speaker_mute_silences_output_while_advancing_cursor_and_native_gain(tmp_path):
+  from openpilot.starpilot.audio.native_playback import NativePlayback
+  from openpilot.starpilot.audio.starport_alerts import AlertTap
+
+  daemon = soundd.Soundd(Params(str(tmp_path / "params")), pack_root=tmp_path / "packs")
+  daemon.update_alert(soundd.AudibleAlert.engage)
+  daemon.current_volume = 0.5
+  daemon.comma_speaker_muted = True
+
+  samples = daemon.get_sound_data(2048)
+  assert samples.shape == (2048,) and not np.any(samples)
+  assert daemon.current_sound_frame == 2048
+
+  sent = []
+  tap = AlertTap()
+  tap.connected = lambda: True
+  tap.sock = NS(send=sent.append)
+  tap.capture(daemon)
+  assert len(sent) == 1 and len(sent[0]) == 2048 * 2
+  assert np.any(np.frombuffer(sent[0], dtype='<i2'))
+
+  commands = []
+  native = NativePlayback.__new__(NativePlayback)
+  native.owner = daemon
+  native.slots = {soundd.AudibleAlert.engage: 0}
+  native.specs = soundd.sound_list
+  native.volume_keys = soundd.ALERT_VOLUME_KEYS
+  native.critical_alerts = (soundd.AudibleAlert.warningSoft, soundd.AudibleAlert.warningImmediate)
+  native.auto_min = soundd.STARPILOT_AUTO_MIN
+  native.sounds = dict(daemon.loaded_sounds)
+  native.builtin = {}
+  native.previous_alert = soundd.AudibleAlert.engage
+  native.previous_sound = soundd.AudibleAlert.engage
+  native.restart = 0
+  native.bank_sequence = 1
+  native.stop_frame = 0
+  native.last_command = None
+  native.selection_sequence = 0
+  native.command_sequence = 0
+  native.handle = 1
+  native.lib = NS(audio_command=lambda _h, *cmd: (commands.append(cmd) or len(commands)))
+
+  native.publish_command()
+  assert commands[-1][4] == 0.0
+  daemon.comma_speaker_muted = False
+  native.publish_command()
+  assert commands[-1][4] > 0.0
