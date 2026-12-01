@@ -43,3 +43,37 @@ def test_hybrid_corolla_keeps_unwind():
   cp, _, _, _ = launch()
   cp.flags |= int(ToyotaFlags.HYBRID)
   assert not CarController(DBC[cp.carFingerprint], cp).corolla_launch
+
+
+def hold(pitch=0., ticks=40, **kwargs):
+  cp, controller, command, cs = launch(accel=-2.0, state=LONG_STATE.stopping, **kwargs)
+  if pitch is not None:
+    command.orientationNED = [0., pitch, 0.]
+  values = None
+  for _ in range(ticks):
+    values = tick_acc(cp, controller, command, cs)
+  return cp, controller, command, cs, values
+
+
+def test_corolla_flat_stop_eases_hold_after_settling():
+  assert hold(ticks=20)[4]['ACCEL_CMD'] < -1.5
+  assert hold()[4]['ACCEL_CMD'] == pytest.approx(-0.8)
+
+
+@pytest.mark.parametrize('pitch', (0.04, -0.04, None, float('nan')))
+def test_corolla_slope_or_unknown_pitch_keeps_full_hold(pitch):
+  assert hold(pitch=pitch)[4]['ACCEL_CMD'] < -1.5
+
+
+def test_corolla_roll_restores_full_hold_until_next_stop():
+  cp, controller, command, cs, _ = hold()
+  cs.out.standstill = False
+  assert tick_acc(cp, controller, command, cs)['ACCEL_CMD'] < -0.8
+  cs.out.standstill = True
+  for _ in range(60):
+    values = tick_acc(cp, controller, command, cs)
+  assert values['ACCEL_CMD'] < -1.5
+
+
+def test_camry_keeps_full_hold_on_flat():
+  assert hold(car=CAR.TOYOTA_CAMRY_TSS2)[4]['ACCEL_CMD'] < -1.5

@@ -42,6 +42,9 @@ MAX_USER_TORQUE = 500
 
 
 TOYOTA_AUTO_HOLD_ACCEL = -1.0
+COROLLA_FLAT_HOLD_ACCEL = -0.8
+COROLLA_FLAT_HOLD_PITCH = 0.025
+COROLLA_FLAT_HOLD_SETTLE_FRAMES = 100
 TOYOTA_AUTO_HOLD_ACTIVATION_FRAMES = 100
 
 
@@ -111,6 +114,8 @@ class CarController(CarControllerBase):
     self.accel = 0
     self.prev_accel = 0
     self.corolla_launch = CP.carFingerprint == CAR.TOYOTA_COROLLA_TSS2 and not CP.flags & (ToyotaFlags.HYBRID | ToyotaFlags.GAS_INTERCEPTOR)
+    self.flat_hold_frames = 0
+    self.flat_hold_blocked = False
     # *** end long control state ***
 
     self.packer = CANPacker(dbc_names[Bus.pt])
@@ -242,6 +247,16 @@ class CarController(CarControllerBase):
     if len(CC.orientationNED) == 3:
       self.pitch.update(CC.orientationNED[1])
       self.pitch_hp.update(CC.orientationNED[1])
+    held = self.corolla_launch and CC.longActive and stopping
+    if not held:
+      self.flat_hold_frames, self.flat_hold_blocked = 0, False
+    elif CS.out.standstill and not self.flat_hold_blocked:
+      self.flat_hold_frames += 1
+    elif self.flat_hold_frames > 0:
+      self.flat_hold_frames, self.flat_hold_blocked = 0, True
+    flat_hold = (held and self.flat_hold_frames >= COROLLA_FLAT_HOLD_SETTLE_FRAMES and len(CC.orientationNED) == 3 and
+                 math.isfinite(CC.orientationNED[1]) and abs(CC.orientationNED[1]) <= COROLLA_FLAT_HOLD_PITCH and
+                 abs(self.pitch.x) <= COROLLA_FLAT_HOLD_PITCH and CS.out.canValid and not CS.out.brakePressed)
 
     # *** control msgs ***
     can_sends = []
@@ -470,6 +485,8 @@ class CarController(CarControllerBase):
             pcm_accel_cmd = prius_longitudinal.limit_prius_stopping_accel(
               pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, lead)
         pcm_accel_cmd = float(np.clip(pcm_accel_cmd, self.params.ACCEL_MIN, accel_max))
+        if flat_hold and not (bypass_long or self.prius_longitudinal or rav4h_long or advert_long or pedal_owner):
+          pcm_accel_cmd = max(pcm_accel_cmd, COROLLA_FLAT_HOLD_ACCEL)
 
         if self.brake_hold_active and not uses_toyota_auto_hold_aeb(self.CP):
           pcm_accel_cmd = TOYOTA_AUTO_HOLD_ACCEL
