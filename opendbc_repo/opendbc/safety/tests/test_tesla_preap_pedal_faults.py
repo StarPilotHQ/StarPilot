@@ -749,3 +749,74 @@ def test_owner_calibration_rest_spike_over_the_gas_threshold_is_a_driver_press_n
   assert not car.rejected, car.rejected[:3]
   after = car.sent[mark:]
   assert after and after[0] == 'dis' and 'en' in after and car.rig.safety.get_controls_allowed()
+
+
+# *** round-9 review items U5' and N9 ***
+
+def _owner_di(one):
+  """The panda's DI for a raw channel-1 count at the owner's calibration, in float32 as tesla_preap_pedal_di computes it."""
+  f = _f32
+  return f(f(f(f(f(one) * f(M1)) - f(22.85856576)) - f(OWNER['zero'])) * f(OWNER['factor']))
+
+
+def test_owner_calibration_gas_threshold_is_two_di_on_channel_one():
+  # U5': the 2 DI threshold at the owner's calibration (0.973 / 6.062), not only at the unit calibration. One raw count
+  # is 0.049 DI here; the counts on either side of 2 DI and 1.8 / 2.2 DI are pinned.
+  below = max(one for one in range(500, 800) if _owner_di(one) <= 2.0)
+  above = below + 1
+  assert _owner_di(above) > 2.0 and above - below == 1
+  assert _owner_di(below) == pytest.approx(2.0, abs=0.05)
+  for one, pressed in ((int((OWNER['zero'] + 1.8 / OWNER['factor'] - D) / M1), False), (below, False),
+                       (above, True), (int((OWNER['zero'] + 2.2 / OWNER['factor'] - D) / M1) + 1, True)):
+    rig = Rig(factor=OWNER['factor'], zero=OWNER['zero']).engaged()
+    rest = int((rig.cal.physical(OWNER['rest_di']) - D) / M1)
+    rig.step(2, raw_one=rest, raw_two=expected_two(rest))
+    assert rig.mask() == 3 and rig.cmd(0., enabled=True), 'the released pedal is not gas'
+    rig.step(2, raw_one=one, raw_two=expected_two(one))
+    assert rig.safety.get_controls_allowed(), one
+    assert (rig.mask() == 1) == pressed, (one, _owner_di(one))
+    assert rig.cmd(0., enabled=True) == (not pressed), (one, _owner_di(one))
+
+
+@pytest.mark.parametrize('rest_di', [-6.6, -7.5, -9.])
+@pytest.mark.parametrize('jitter', [3, 10])
+@pytest.mark.parametrize('phase', [0, 1])
+def test_owner_calibration_minus_5_di_clamp_with_jitter_and_the_panda_one_frame_ahead(rest_di, jitter, phase):
+  # N9: the pedal reads under -6.5 DI, so the car's first enabled frame is clamped to the panda's -5 DI floor, while
+  # channel 1 alternates by 2*jitter+1 counts every frame (0.15 / 0.99 DI) and the panda judges each first frame against
+  # a frame one newer than the car's. The clamp is at most 4 DI + one swing above the panda's reading, inside its +5 DI
+  # first step: nothing is refused.
+  car = CarOnPanda(zero_torque=30., **dict(OWNER, rest_di=rest_di))
+  car.noise_fn = lambda tick: -jitter if (tick // 2 + phase) % 2 else jitter + 1
+  car.car_frame_lag = True
+  for _ in range(6):                         # repeated engagements: run, a short driver press, release
+    car.run(80)
+    car.gas_di = 6.
+    car.run(8)
+    car.gas_di = car.rest_di
+  car.run(80)
+  assert car.sent.count('en') > 250 and not car.rejected, car.rejected[:3]
+  assert not car.cs.pedal_command_failed and car.rig.safety.get_controls_allowed()
+
+
+@pytest.mark.parametrize('phase', [0, 1])
+def test_owner_calibration_clamp_beyond_the_first_step_fails_safe(phase):
+  # N9, past the margin: the pedal at -9 DI swinging by 68 counts (3.4 DI) every frame, the panda one frame ahead.
+  # Phase 0: the panda's newer frame is the high one (-7.3 DI): the clamped -5 DI first frame is accepted. Phase 1: it is
+  # the low one (-10.7 DI), 5.6 DI under the clamp: the panda refuses the first frame and every enabled frame after it,
+  # so no throttle is applied; within about 120 ms the car reports the pedal command failed and sends a disabled frame,
+  # and the panda withdraws longitudinal (lateral stays).
+  car = CarOnPanda(zero_torque=30., **dict(OWNER, rest_di=-9.))
+  car.noise_fn = lambda tick: -34 if (tick // 2 + phase) % 2 else 34
+  car.car_frame_lag = True
+  car.run(300)
+  if phase == 0:
+    assert car.sent.count('en') > 100 and not car.rejected, car.rejected[:3]
+    assert not car.cs.pedal_command_failed and car.rig.mask() == 3
+    return
+  first = car.sent.index('en')
+  assert car.rejected and len(car.rejected) == car.sent.count('en'), 'no enabled frame is ever accepted'
+  assert all(kind == 'en' for _, kind, _ in car.rejected)
+  assert car.rejected[-1][0] - car.rejected[0][0] <= 12, 'the car gives up within about 120 ms'
+  assert car.cs.pedal_command_failed and car.sent[-1] == 'dis' and 'en' not in car.sent[first:][car.sent[first:].index('dis'):]
+  assert car.rig.safety.get_controls_allowed() and car.rig.mask() == 1, 'longitudinal withdrawn, lateral kept'
