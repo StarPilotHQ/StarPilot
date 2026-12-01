@@ -382,13 +382,18 @@ def classic_brake_withdrawal(CP, CS) -> bool:
               CP.safetyConfigs[0].safetyModel == car.CarParams.SafetyModel.hyundai)
 
 
+def factory_non_scc_lateral(CP) -> bool:
+  return bool(qualified_non_scc(CP) and CP.alternativeExperience == AOL_EXPERIENCE and
+              CP.safetyConfigs[0].safetyParam == aol_word(CP) and not CP.safetyConfigs[0].safetyParam & SOFTWARE_CRUISE)
+
+
 def _source_deadline_supported_uncached(CP) -> bool:
   """Admit only an already marked HKG axis owner to original-proof waits."""
   from openpilot.starpilot.aol.vehicle import policy_for as vehicle_policy_for
 
   config = aol_safety_config(CP)
   policy = vehicle_policy_for(CP)
-  return bool(policy.runtime_supported and policy.full_axis_runtime_required and config is not None and
+  return bool(policy.runtime_supported and (policy.full_axis_runtime_required or factory_non_scc_lateral(CP)) and config is not None and
               native_accepts_cp(CP, int(config.safetyModel.raw), int(config.safetyParam)))
 
 

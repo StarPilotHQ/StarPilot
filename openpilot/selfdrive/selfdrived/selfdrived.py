@@ -951,6 +951,21 @@ class SelfdriveD:
     self.aol_step_intent_drain_ok = bool(getattr(self, 'aol_step_intent_drain_ok', True) and drained)
     return drained
 
+  def factory_non_scc_cruise_already_off(self, CS, proof):
+    from openpilot.starpilot.car.hyundai.aol import factory_non_scc_lateral
+
+    if (proof is None or not proof[6] or proof[7] or not proof[8] or proof[9] or
+        self.enabled or self.active or not factory_non_scc_lateral(self.CP) or
+        getattr(self, 'car_state_queue_invalid', False)):
+      return False
+    samples = ((self.CS_prev, True), (CS, True), *getattr(self, 'car_state_samples', ()))
+    return all(valid and sample.canValid and not sample.canTimeout and
+               sample.cruiseState.available and not sample.cruiseState.enabled and not sample.buttonEvents and
+               not sample.steerFaultPermanent and not sample.steerFaultTemporary and
+               not sample.doorOpen and not sample.seatbeltUnlatched and not sample.accFaulted and
+               sample.gearShifter == car.CarState.GearShifter.drive
+               for sample, valid in samples)
+
   def event_input_wait_ns(self, CS, now_ns, *, final_held_override=False):
     """Bound an input wait by an original published lease; grant no new output."""
     proof = getattr(self, 'aol_published_input_proof', None)
@@ -964,7 +979,8 @@ class SelfdriveD:
       not self.enabled and not self.active and not CS.cruiseState.enabled and
       (qualified_stock_hkg(self.CP, marked_only=True) or
        (self.ford_source_deadline_supported() and (held_brake or held_gas)) or
-       qualified_angle_aol(self.CP, marked_only=True) and self.CP.pcmCruise and not self.CP.openpilotLongitudinalControl) and
+       qualified_angle_aol(self.CP, marked_only=True) and self.CP.pcmCruise and not self.CP.openpilotLongitudinalControl or
+       self.factory_non_scc_cruise_already_off(CS, proof)) and
       EventName.pcmDisable in self.events_prev and self.events.names == self.events_prev)
     user_disable = any(event.userDisable and
       not (held_brake and event.name == EventName.pedalPressed) and
@@ -1651,10 +1667,16 @@ class SelfdriveD:
       from opendbc.car.volkswagen.long_aol import qualified as mqb_long_qualified
       from opendbc.car.volkswagen.stock_aol import qualified as mqb_stock_qualified
       fresh_mqb_brake = mqb_long_qualified(self.CP, marked_only=True) or mqb_stock_qualified(self.CP, marked_only=True)
+    non_scc_already_off = bool(user_disable and fresh_successor and decision.desired_lateral and
+      not decision.desired_longitudinal and not decision.longitudinal_active and intent.allowedLatch and intent.lateralArmed and
+      not intent.pauseLateral and self.factory_non_scc_cruise_already_off(CS, proof))
     held_brake, held_gas = self.held_axis_override_wait(CS, proof, now_ns,
-      fresh_successor=fresh_successor and (qualified_gm(self.CP) or self.ford_source_deadline_supported()),
+      fresh_successor=fresh_successor and (qualified_gm(self.CP) or self.ford_source_deadline_supported() or non_scc_already_off),
       fresh_mqb_brake=fresh_mqb_brake)
-    if user_disable and (held_brake or self.ford_source_deadline_supported() and held_gas):
+    if non_scc_already_off:
+      user_disable = any(event.userDisable and event.name != EventName.pcmDisable and
+        not (held_brake and event.name == EventName.pedalPressed) for event in self.events.to_msg())
+    elif user_disable and (held_brake or self.ford_source_deadline_supported() and held_gas):
       # A fresh same-owner source can establish its own LAT permission after
       # an old output expires. Held-brake continuity does not renew that output;
       # the current native proof below still has to grant the new decision.
