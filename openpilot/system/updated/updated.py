@@ -29,6 +29,7 @@ from openpilot.starpilot.software.fast_update import (
   validate_legacy_return,
 )
 from openpilot.starpilot.software.history import MAX_COMMITS, METADATA_ROOT, commit_history
+from openpilot.starpilot.software.update_sources import official_origin, update_is_forward, update_source
 from openpilot.starpilot.software.auto_install import InstallSettings, cron_matches, scheduled_restart
 from openpilot.starpilot.ui.brand import read_display_version
 
@@ -395,6 +396,8 @@ class Updater:
     self.params = Params()
     self.branches: dict[str, str] = {}
     self._branches_checked = False
+    self._update_source = None
+    self._require_forward_update = False
     self._has_internet: bool = False
     self._progress_lock = threading.RLock()
     self._metadata_lock = threading.Lock()
@@ -630,11 +633,17 @@ class Updater:
     run(['git', 'config', 'remote.origin.url', remote], str(metadata))
     setup_git_options(str(metadata))
     try:
-      output = run(["git", "ls-remote", "--heads", "origin"], str(metadata), cancelled=self._closed.is_set, timeout=30)
-    except subprocess.CalledProcessError:
+      def probe(remote):
+        return run(["git", "ls-remote", "--heads", remote], str(metadata), cancelled=self._closed.is_set,
+                   timeout=30 if remote == "origin" else 12)
+
+      self._update_source, output, self._require_forward_update = update_source(remote, probe)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
       self._has_internet = False
       raise
     self._has_internet = True
+    if self._update_source != remote:
+      run(['git', 'config', 'remote.origin.url', self._update_source], str(metadata))
 
     branches = {}
     for line in output.split('\n'):
@@ -803,8 +812,17 @@ class Updater:
     # Validate using the running updater before checking out or executing any update.
     # A branch containing gitlinks or an invalid dependency manifest is not installable.
     fetched_commit = selected_commit or self.branches[branch]
-    run(['git', 'fetch', '--progress', '--depth=1', '--filter=blob:none', '--no-tags', '--no-recurse-submodules',
+    if self._update_source is not None and official_origin(self._update_source):
+      run(['git', 'config', 'remote.origin.url', self._update_source], OVERLAY_MERGED)
+    check_forward = self._require_forward_update and selected_commit is None and branch == self.get_branch(BASEDIR)
+    depth = MAX_COMMITS if check_forward else 1
+    run(['git', 'fetch', '--progress', f'--depth={depth}', '--filter=blob:none', '--no-tags', '--no-recurse-submodules',
          'origin', f'+{fetched_commit}:refs/remotes/origin/{branch}'], OVERLAY_MERGED, progress=git_progress)
+    if check_forward:
+      def lineage_git(*args):
+        return run(['git', *args], OVERLAY_MERGED)
+      if not update_is_forward(lineage_git, self.get_commit_hash(BASEDIR), fetched_commit):
+        raise FastUpdateError('This update host has no verified forward update for the installed branch')
     # Validate before checkout or executing any target code. Legacy returns are
     # restricted to known release branches and must already support this OS.
     legacy_return = validate_update_revision(OVERLAY_MERGED, fetched_commit, branch)

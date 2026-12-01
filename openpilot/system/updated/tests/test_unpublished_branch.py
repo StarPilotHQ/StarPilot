@@ -63,6 +63,40 @@ class TestUnpublishedBranch(unittest.TestCase):
 
     self.updated.run = run
 
+  def test_official_fallback_and_recovery_use_the_same_metadata_host_for_fetch(self):
+    from openpilot.starpilot.software.update_sources import GITHUB, GITLAB
+
+    self.remote_heads = f"{REMOTE}\trefs/heads/{TARGET}\n"
+    original_run = self.updated.run
+    host = None
+    github_available = False
+
+    def run(command, cwd, **kwargs):
+      nonlocal host
+      if command == ["git", "remote", "get-url", "origin"]:
+        return GITHUB
+      if command[:4] == ["git", "config", "remote.origin.url", GITHUB] or command[:4] == ["git", "config", "remote.origin.url", GITLAB]:
+        host = command[3]
+        return ""
+      if command == ["git", "ls-remote", "--heads", GITHUB]:
+        if not github_available:
+          raise subprocess.CalledProcessError(128, command)
+        return self.remote_heads
+      if command == ["git", "ls-remote", "--heads", GITLAB]:
+        return self.remote_heads
+      if command[:2] == ["git", "fetch"]:
+        self.assertEqual(host, GITHUB if github_available else GITLAB)
+      return original_run(command, cwd, **kwargs)
+
+    self.updated.run = run
+    self.updater.check_for_update()
+    self.assertEqual(self.updater._update_source, GITLAB)
+    self.assertTrue(self.updater._require_forward_update)
+    github_available = True
+    self.updater.check_for_update()
+    self.assertEqual(self.updater._update_source, GITHUB)
+    self.assertFalse(self.updater._require_forward_update)
+
   def test_check_clock_requires_successful_remote_check(self):
     self.assertNotIn("UpdaterLastCheckTime", self.updater.params.values)
     self.updater.check_for_update()
