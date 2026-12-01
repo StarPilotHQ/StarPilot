@@ -16,7 +16,7 @@ test('reporter can add details and staff get a private action menu',async()=>{
   const picker=menu.data.components[0].components[1].components[0];
   assert.equal(picker.type,3);
   assert.deepEqual(picker.options.slice(0,3).map(o=>o.value),['tags','working','assign']);
-  assert.equal(new Set(picker.options.map(o=>o.value)).size,20);
+  assert.equal(new Set(picker.options.map(o=>o.value)).size,21);
   for(const option of picker.options) assert.ok(option.label && option.emoji.name && option.description.length <= 100 && option.description.length > 0);
   assert.match((await (await caseInteraction(interaction('priority:5','2'),env)).json()).data.components[0].components[0].content,/original/);
 });
@@ -315,4 +315,88 @@ test('Android beta request links the group and Play opt-in and asks for fresh ap
   await caseAction(store,env,{action:'testing',appTesting:true,platform:'android',channel:'4',user:'1',actor:'3',interaction:'android-beta'});
   for(const text of ['groups.google.com/g/galaxy-starpilot-android-beta','play.google.com/apps/testing/com.starpilot.galaxy','Debugging options','fresh app logs','existing ticket'])assert.ok(posted.includes(text));
   assert.doesNotMatch(posted,/TestFlight|build number/i);
+});
+
+test('staff can move a report to another type and its controls follow the new platform',async t=>{
+  const pick=interaction('pick:4','3');
+  pick.data.values=['reportType'];
+  const picker=(await (await caseInteraction(pick,env)).json()).data.components[0].components[1].components[0];
+  assert.equal(picker.custom_id,'case:1:ios:reportType:4');
+  assert.deepEqual(picker.options.map(o=>o.value),['ios','android','galaxy','starport','controller','driving']);
+  const bad=interaction('reportType:4','3');
+  bad.data.values=['phone'];
+  assert.match(JSON.stringify(await (await caseInteraction(bad,env)).json()),/valid value/);
+
+  const url='https://discord.com/channels/1387432184121393333/4/7';
+  const data=new Map([['thread:4',{platform:'ios',reportKind:'connection',title:'iOS — Map freezes',reporter:'Sam',created:5}],
+    ['reference:ABC',{threadURL:url}],['reference:DEF',{threadURL:'https://discord.com/channels/1387432184121393333/44/7'}]]);
+  const store={get:k=>data.get(k),put:(k,v)=>data.set(k,v),delete:k=>data.delete(k),list:({prefix})=>new Map([...data].filter(([k])=>k.startsWith(prefix))),transaction:fn=>fn(store)};
+  const calls=[];
+  const runtime={...env,STARPORT_FORUM_TAG_ID:'1567000000000000001',REPORTS:{idFromName:v=>v,get:name=>({fetch:async(u,o)=>{calls.push([name,new URL(u).pathname,JSON.parse(o.body)]);return Response.json({ok:true});}})}};
+  const patches=[],posts=[];
+  t.mock.method(globalThis,'fetch',async(u,o)=>{
+    if(o.method==='PATCH'){patches.push([u,JSON.parse(o.body)]);return Response.json({});}
+    if(o.method==='POST'){posts.push(JSON.parse(o.body));return Response.json({id:'8'});}
+    if(u.endsWith('/messages/4'))return Response.json({author:{id:'9',bot:true},components:caseButtons('1','ios')});
+    return Response.json({id:'4',type:11,name:'⚪ iOS — Map freezes',parent_id:supportForum,applied_tags:['1565237023265263657','1567744790856990730','1565237084447445122']});
+  });
+  const message=await (await caseAction(store,runtime,{channel:'4',platform:'ios',user:'1',actor:'3',action:'reportType',value:'starport',interaction:'12'})).json();
+  assert.equal(message.message,'Moved this report to StarPort.');
+  assert.deepEqual(patches[0][1],{name:'⚪ StarPort — Map freezes',applied_tags:['1565237023265263657','1565237084447445122','1567000000000000001']});
+  assert.deepEqual(data.get('thread:4'),{platform:'android',reportKind:'starport',title:'StarPort — Map freezes',reporter:'Sam',created:5});
+  assert.equal(data.get('reference:ABC'),undefined);
+  assert.deepEqual(data.get('reference:android:ABC'),{threadURL:url});
+  assert.ok(data.get('reference:DEF'));
+  assert.deepEqual(calls.map(c=>[c[0],c[1]]),[['dashboard:android','/dashboard-put'],['driving-referral-review','/referrals/retype']]);
+  assert.equal(calls[0][2].record.title,'StarPort — Map freezes');
+  assert.equal(calls[0][2].record.created,5);
+  assert.equal(calls[0][2].record.reporter,'Sam');
+  assert.match(JSON.stringify(patches[1][1]),/case:1:android:menu/);
+  assert.doesNotMatch(JSON.stringify(patches[1][1]),/case:1:ios:/);
+  assert.match(JSON.stringify(posts[0]),/moved this report to \*\*StarPort\*\*/);
+  assert.match(JSON.stringify(posts[0]),/case:1:android:menu/);
+  assert.deepEqual(posts[0].allowed_mentions.users,[]);
+
+  const again=await (await caseAction(store,runtime,{channel:'4',platform:'ios',user:'1',actor:'3',action:'reportType',value:'galaxy',interaction:'13'})).json();
+  assert.match(again.message,/could not be verified/);
+});
+
+test('changing to galaxy keeps the platform and a galaxy topic tag survives other moves',async t=>{
+  const data=new Map([['thread:4',{platform:'ios',title:'iOS — Car play drops'}]]);
+  const store={get:k=>data.get(k),put:(k,v)=>data.set(k,v),delete:k=>data.delete(k),list:()=>new Map(),transaction:fn=>fn(store)};
+  let tags=['1565236988913913887','1567744790856990730','1567747425047941200'],name='🟠 iOS — Car play drops';
+  const patches=[];
+  t.mock.method(globalThis,'fetch',async(u,o)=>{
+    if(o.method==='PATCH'){const b=JSON.parse(o.body);patches.push(b);tags=b.applied_tags;name=b.name;return Response.json({});}
+    if(o.method==='POST')return Response.json({id:'8'});
+    return Response.json({id:'4',type:11,name,parent_id:supportForum,applied_tags:tags});
+  });
+  const run=(value,n)=>caseAction(store,env,{channel:'4',platform:'ios',user:'1',actor:'2',action:'reportType',value,interaction:n}).then(r=>r.json());
+  assert.match((await run('ios','a')).message,/already iPhone app/);
+  await run('android','b');
+  assert.deepEqual(patches[0],{name:'🟠 Android — Car play drops',applied_tags:['1565236988913913887','1567747425047941200','1567744808926322811']});
+  data.set('thread:4',{...data.get('thread:4'),platform:'ios'});
+  await run('galaxy','c');
+  assert.equal(name,'🟠 Galaxy — Car play drops');
+  assert.equal(data.get('thread:4').platform,'ios');
+  await run('controller','d');
+  assert.equal(name,'🟠 Bluetooth controller — Car play drops');
+  assert.deepEqual(tags,['1565236988913913887']);
+});
+
+test('choosing driving hands the ticket to StarBot without changing it',async t=>{
+  const data=new Map([['thread:4',{platform:'ios',title:'iOS — Brakes hard'}]]);
+  const store={get:k=>data.get(k),put:(k,v)=>data.set(k,v),delete:k=>data.delete(k),list:()=>new Map(),transaction:fn=>fn(store)};
+  const posts=[],patches=[];
+  t.mock.method(globalThis,'fetch',async(u,o)=>{
+    if(o.method==='PATCH'){patches.push(o.body);return Response.json({});}
+    if(o.method==='POST'){posts.push(JSON.parse(o.body));return Response.json({id:'8'});}
+    return Response.json({id:'4',type:11,name:'🟠 iOS — Brakes hard',parent_id:supportForum,applied_tags:[]});
+  });
+  const r=await (await caseAction(store,env,{channel:'4',platform:'ios',user:'1',actor:'3',action:'reportType',value:'driving',interaction:'d1'})).json();
+  assert.match(r.message,/Sent to StarBot/);
+  assert.equal(patches.length,0);
+  assert.equal(data.get('thread:4').title,'iOS — Brakes hard');
+  assert.ok(posts[0].components[0].components[0].content.startsWith('**Driving review requested**'));
+  assert.deepEqual(posts[0].allowed_mentions,{parse:[]});
 });
