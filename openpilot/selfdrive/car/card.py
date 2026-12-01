@@ -487,7 +487,13 @@ class Car:
     self.vehicle_startup.seal_publication()
     cp_bytes = self.CP.to_bytes()
     from openpilot.starpilot.car.tesla.pedal_startup import install as install_preap_pedal
-    install_preap_pedal(self.CI, self.CP, cp_bytes, startup_preferences.tesla_preap_pedal, self.params)
+    preap_pedal = install_preap_pedal(self.CI, self.CP, cp_bytes, startup_preferences.tesla_preap_pedal, self.params)
+    try:
+      from openpilot.starpilot.car.tesla.pedal_calibration_log import log_startup as log_preap_pedal
+      log_preap_pedal(self.CP, startup_preferences.tesla_preap_pedal, startup_preferences.tesla_preap_radar, preap_pedal,
+                      self.params)
+    except Exception:
+      pass  # A diagnostic record cannot stop native startup.
     from openpilot.starpilot.car.tesla.radar_context import install_startup_context
     self.tesla_preap_radar_context = install_startup_context(
       self.RI, self.CP, cp_bytes, startup_preferences.tesla_preap_radar)
