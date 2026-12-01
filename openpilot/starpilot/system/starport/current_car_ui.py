@@ -178,13 +178,7 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
     geometry = projection_geometry(request.width, request.height, request.margin_w, request.margin_h)
     context = HeadlessContext(request.width, request.height)
     resources.callback(context.close)
-
-    def close_gui_textures():
-      for texture in gui_app._textures.values():
-        rl.unload_texture(texture)
-      gui_app._textures.clear()
-
-    resources.callback(close_gui_textures)
+    resources.callback(gui_app.unload_assets)
     gui_app._width, gui_app._height = geometry.logical_width, geometry.logical_height
     gui_app._scale = 1.0
     gui_app._render_texture = None
