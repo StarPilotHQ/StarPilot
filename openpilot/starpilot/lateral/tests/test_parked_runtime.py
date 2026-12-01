@@ -26,14 +26,14 @@ class Bus:
     self.data[name], self.logMonoTime[name], self.valid[name] = message, stamp, valid
 
 
-def model_message(left_line=-1.7, line_prob=0.9, right_edge=6.0, edge_std=0.3):
+def model_message(left_line=-1.7, line_prob=0.9, right_edge=6.0, edge_std=0.3, right_prob=0.1):
   model = log.ModelDataV2.new_message()
   xs = [float(x) for x in range(0, 100, 3)]
   model.position.x, model.position.y = xs, [0.0] * len(xs)
   lines = model.init('laneLines', 4)
   for line, y in zip(lines, (-5.0, left_line, 1.7, 5.0), strict=True):
     line.x, line.y = xs, [y] * len(xs)
-  model.laneLineProbs, model.laneLineStds = [0.9, line_prob, 0.9, 0.9], [0.1] * 4
+  model.laneLineProbs, model.laneLineStds = [0.9, line_prob, right_prob, 0.9], [0.1] * 4
   edges = model.init('roadEdges', 2)
   for edge, y in zip(edges, (-6.0, right_edge), strict=True):
     edge.x, edge.y = xs, [y] * len(xs)
@@ -89,6 +89,20 @@ class TestParkedRuntime(unittest.TestCase):
     correction = drive(subject, 4.0, [(7, 20.0, -3.1, -11.0)])[0]
     self.assertAlmostEqual(subject.detector.shift, 0.1, places=5)
     self.assertAlmostEqual(correction, -2.0 * 0.1 / 11.0 ** 2 * runtime.GAIN, places=7)
+
+  def test_target_beyond_painted_right_line_is_ignored(self):
+    subject = host()
+    self.assertEqual(drive(subject, 4.0, PARKED, model=model_message(right_prob=0.9))[0], 0.0)
+    self.assertEqual(subject.shift, 0.0)
+
+  def test_target_inside_painted_right_line_still_counts(self):
+    subject = host()
+    self.assertLess(drive(subject, 4.0, [(7, 20.0, -1.8, -11.0)], model=model_message(right_prob=0.9))[0], 0.0)
+
+  def test_painted_right_line_is_held_through_flicker(self):
+    subject = host()
+    _, _, now = drive(subject, 1.0, [], model=model_message(right_prob=0.9))
+    self.assertEqual(drive(subject, 0.8, PARKED, model=model_message(right_prob=0.1), start=now)[0], 0.0)
 
   def test_limit_setting_scales_cap(self):
     small, large = host(limit=0.1), host(gap=2.0, limit=0.5)

@@ -20,6 +20,9 @@ DEFAULT_LIMIT = MAX_SHIFT
 MAX_RADAR_GAP_S = 0.25
 MAX_PATH_SLOPE = 0.1
 MAX_AGE_NS = {'carState': 100_000_000, 'modelV2': 200_000_000, 'radarTracks': 200_000_000}
+RIGHT_LINE_PROB = 0.5
+RIGHT_LINE_HOLD_NS = 1_000_000_000
+RIGHT_LINE_MARGIN = 0.3
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,7 @@ class ParkedClearanceHost:
     self.detector = ParkedClearance()
     self.last_refresh_ns: int | None = None
     self.last_radar_ns = 0
+    self.right_line_ns = 0
     self.correction = 0.0
     self.shift = 0.0
     self.reason = 'inactive'
@@ -76,6 +80,7 @@ class ParkedClearanceHost:
   def _stop(self, reason: str) -> float:
     self.detector.reset()
     self.last_radar_ns = 0
+    self.right_line_ns = 0
     self.correction = 0.0
     self.shift = 0.0
     self.reason = reason
@@ -113,6 +118,11 @@ class ParkedClearanceHost:
         xs, ys = list(model.position.x), list(model.position.y)
         right_edge, right_edge_std = model.roadEdges[1], float(model.roadEdgeStds[1])
         ex, ey = list(right_edge.x), list(right_edge.y)
+        right_line = model.laneLines[2]
+        lx, ly = list(right_line.x), list(right_line.y)
+        if float(model.laneLineProbs[2]) >= RIGHT_LINE_PROB:
+          self.right_line_ns = radar_ns
+        marked = self.right_line_ns > 0 and 0 <= radar_ns - self.right_line_ns <= RIGHT_LINE_HOLD_NS
         points, candidates = [], []
         for point in radar.points:
           lateral = path_lateral(xs, ys, float(point.dRel), float(point.yRel))
@@ -121,7 +131,9 @@ class ParkedClearanceHost:
             points.append(target)
             edge = path_lateral(xs, ys, target.distance, 0.0)
             edge_y = path_lateral(ex, ey, target.distance, 0.0)
-            if on_road(lateral, None if edge is None or edge_y is None else edge - edge_y, right_edge_std):
+            line_y = path_lateral(lx, ly, target.distance, 0.0) if marked else None
+            beyond_line = edge is not None and line_y is not None and lateral > edge - line_y + RIGHT_LINE_MARGIN
+            if on_road(lateral, None if edge is None or edge_y is None else edge - edge_y, right_edge_std) and not beyond_line:
               candidates.append(target)
         center = _at(xs, ys, lookahead)
         if abs(center) > MAX_PATH_SLOPE * lookahead:
