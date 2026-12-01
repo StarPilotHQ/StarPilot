@@ -345,3 +345,18 @@ def test_gas_highlander_actual_factory_planner_keeps_confirmed_departure_floor(c
   assert owner.output_a_target == pytest.approx(result[0])
   if cap is not None:
     assert owner.output_a_target <= cap + 1e-6
+
+
+def _departure(standstill=True, present=True, radar=True, d=5.4, y=0., v=.4, a=.3, stop=False, model_accel=.2):
+  lead = NS(present=present, radar=radar, dRel=d, yRel=y, vLead=v, aLeadK=a)
+  model = NS(action=NS(shouldStop=stop, desiredAcceleration=model_accel))
+  return lead, model, NS(standstill=standstill)
+
+
+@pytest.mark.parametrize('changes,expected', [
+  ({}, True), ({'standstill': False}, False), ({'present': False}, False), ({'radar': False}, False),
+  ({'d': 12.5}, False), ({'y': 1.2}, False), ({'v': .2}, False), ({'a': .1}, False), ({'stop': True}, False),
+  ({'model_accel': .05}, False), ({'v': float('nan')}, False)])
+def test_corolla_lead_departure_requires_a_moving_radar_lead_and_go_plan(changes, expected):
+  from openpilot.starpilot.longitudinal.force_stop_runtime import lead_departing
+  assert lead_departing(*_departure(**changes)) is expected
