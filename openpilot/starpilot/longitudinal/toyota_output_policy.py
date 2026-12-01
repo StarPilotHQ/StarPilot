@@ -30,6 +30,8 @@ RADAR_MAX_AGE_NS = 100_000_000  # Two periods of the current 20 Hz radarState se
 CLOCK_PAIR_MAX_SKEW_NS = 5_000_000
 COROLLA_BRAKE_RELEASE_RATE = 4.0  # Match the Toyota PCM acceleration unwind limit.
 COROLLA_STANDSTILL_SPEED = 0.1
+COROLLA_BREAKAWAY_TARGET = 0.15
+COROLLA_BREAKAWAY_ACCEL = 1.0
 
 
 def clock_pair_ns() -> tuple[int, int] | None:
@@ -214,7 +216,11 @@ class ToyotaOutputPolicy:
       self.reset()
       return None
     if self.corolla:
-      return self._corolla(float(a_target), float(v_ego), should_stop, float(last_output_accel), release_brake)
+      shaped = self._corolla(float(a_target), float(v_ego), should_stop, float(last_output_accel), release_brake)
+      if (not should_stop and v_ego <= COROLLA_STANDSTILL_SPEED and a_target >= COROLLA_BREAKAWAY_TARGET and
+          self._leads_valid(leads) and not self.hold_stopped_lead(v_ego, leads)):
+        return max(shaped, COROLLA_BREAKAWAY_ACCEL)
+      return shaped
     if not self._leads_valid(leads):
       self.reset()
       return None

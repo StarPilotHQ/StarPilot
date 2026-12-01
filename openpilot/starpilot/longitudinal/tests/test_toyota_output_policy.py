@@ -60,6 +60,24 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
     policy.reset()
     self.assertLess(require_value(policy.target(0.1, 0.0, False, -2.0)), -1.5)
 
+  def test_corolla_breakaway_floor_only_at_standstill_with_known_clear_leads(self):
+    clear = (Lead(False, 0.0, 0.0, 0.0, 0.0), Lead(False, 0.0, 0.0, 0.0, 0.0))
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    self.assertEqual(policy.target(0.2, 0.0, False, -2.0, leads=clear, release_brake=True), 1.0)
+    self.assertLess(require_value(policy.target(0.2, 0.5, False, 1.0, leads=clear)), 1.0)
+    policy.reset()
+    self.assertLess(require_value(policy.target(0.1, 0.0, False, 0.0, leads=clear)), 1.0)
+    policy.reset()
+    self.assertLess(require_value(policy.target(0.2, 0.0, False, 0.0)), 1.0)
+    policy.reset()
+    self.assertEqual(policy.target(0.2, 0.0, True, -2.0, leads=clear), 0.2)
+    stopped = (Lead(True, 5.0, 0.0, 0.0, 0.0),)
+    policy.reset()
+    self.assertLess(require_value(policy.target(0.2, 0.0, False, 0.0, leads=stopped)), 1.0)
+    moving = (Lead(True, 6.0, 0.0, 1.0, 0.5),)
+    policy.reset()
+    self.assertEqual(policy.target(0.2, 0.0, False, 0.0, leads=moving), 1.0)
+
   def test_sienna_low_speed_comfort_bypass_departure_cap_and_reset(self):
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_SIENNA_4TH_GEN))
     empty = ()
