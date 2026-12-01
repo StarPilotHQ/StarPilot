@@ -324,12 +324,33 @@ the panda's own LONG request bit, and a panda that clears its whole request mask
     this calibration (coast point -8 DI). Open (review N1): the logged rest maximum (raw 575, +1.28 DI) is about 15 counts
     under the 2 DI gas threshold; BogPilot keeps the saved zero at least rest p99 + 0.25 at capture, the port has no
     load-time check like it. Check rest noise on the first drive.
-  - Safety review of the calibration and relabel round: NON-BLOCKING ONLY (two passes). Still open: the 2 DI gas
-    threshold is pinned in tests at the unit calibration only (car-side at the owner's); the -5 DI clamp is tested with a
-    steady reading, not with 0x552 jitter and the panda one frame ahead (fails safe as a pedal fault); five caller faults
+  - Safety review of the calibration and relabel round: NON-BLOCKING ONLY (two passes). Still open: five caller faults
     still run at factor 1 through card and selfdrived, the rest only at the owner's calibration (the panda-level 'unit'
-    cases cover factor 1); the IMU going stale after "Radar Bus Fault" is already showing is untested; the two new texts
-    have no translations.
+    cases cover factor 1); the two new texts have no translations; the IMU going stale after "Radar Bus Fault" is
+    already showing (N10/U6): a real-selfdrived test (not committed, `work/regress_r9_verify/n10_candidate_test.py`)
+    gave different texts in different runs (generic text in three runs, "Radar Bus Fault" kept in every later run, the
+    AOL soft-disable alert then being added once with a 4 s window); the event, soft disable and no immediate disable
+    held in all runs. Open for the supervisor. Closed by tests (2026-12-01, no behaviour change):
+    the panda's 2 DI gas threshold pinned at the owner's calibration (raw counts either side of 2 DI and 1.8 / 2.2 DI);
+    the -5 DI clamp with 0x552 jitter and the panda one frame ahead (pedal at -6.6 / -7.5 / -9 DI, swings of 0.3 and 1 DI,
+    both phases: nothing refused), and past the margin (-9 DI swinging 3.4 DI): either accepted or, when the panda's newer
+    frame is the low one, the first frame and every enabled frame after it are refused, the car reports the pedal command
+    failed within about 120 ms and the panda withdraws longitudinal only.
+  - Startup record of the loaded calibration (2026-12-01, owner request: "the first log shows the loaded values").
+    `starpilot/car/tesla/pedal_calibration_log.py`, called from `card.py` right after the pedal startup install, for this
+    car only: one `cloudlog.event('tesla_preap_pedal_calibration', error=True, ...)` per card start with the five
+    `NAPPedal*` values as read (strings, `None` if absent), the derived coast zero (`zero - 1/factor`, float32) and its raw
+    channel-1 count, the calibration actually installed (factor, coast zero, bus) or `None`, the mode (`pedal_active`,
+    `stock_cruise`, `dashcam_only`) and, for `dashcam_only`, the reason (`pedal_preferences.read_pedal_settings` now names
+    each refusal: `enabled_unreadable`, `unreadable_or_changing`, `calib_not_done`, `bad_can_bus`, `default_calibration`,
+    `factor_out_of_range`, `calibration_invalid`, `zero_at_command_limit`, `unparsable_or_read_error`; `not_admitted`
+    when the pedal settings were fine but the car or radar configuration was not). ERROR level so that logmessaged also
+    puts it on `errorLogMessage`, which loggerd keeps in the qlog (`logMessage` is rlog-only), like car_helpers'
+    `fingerprinted` record (in the owner's logs that one is in segment 0, before the first `carParams`, in rlog and qlog).
+    The raw `NAPPedal*` params are not in the logs otherwise (not in `initData.params` of any logged route). Diagnostic
+    only: no check, fallback or default changed; the reason field is excluded from comparisons. Tests:
+    `test_pedal_calibration_log.py` (real card startup in each mode, each refusal reason, no record or param read for
+    other cars).
   - Closed-loop replay, all 600 segments, both trees at this calibration (`work/replay2/out_cal`, `tables_cal.md`;
     the earlier runs used factor 1.0 / zero 0.01): engagements 12 port / 13 NAP and disengagements 3 / 5, all driver
     actions, as before; 0 `controlsMismatch`, 0 `sensorDataInvalid`; refused 0x551 frames 2 -> **0**. Longitudinal
