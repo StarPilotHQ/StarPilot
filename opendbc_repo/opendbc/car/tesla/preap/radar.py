@@ -132,6 +132,7 @@ class PreAPRadarInterface(RadarInterfaceBase):
     self.radar_off_can = not valid_context(CP, context, cp_bytes) or Bus.radar not in DBC[CP.carFingerprint]
     self.updated_messages: set[int] = set()
     self.radar_offset = context.offset if not self.radar_off_can else 0.0
+    self.radar_upside_down = context.upside_down if not self.radar_off_can else False
     self.tracks = BoschTrackLifecycle()
     self.table_freeze = BoschTableFreezeWatch()
     try:
@@ -290,11 +291,19 @@ class PreAPRadarInterface(RadarInterfaceBase):
       return None
     if not msg_a["Tracked"] or msg_a["LongDist"] <= 0.0 or msg_a["LongDist"] > 250.0 or msg_a["ProbExist"] < 50.0:
       return REJECTED
+    y_rel = msg_a["LatDist"] + self.radar_offset
+    yv_rel = msg_b["LatSpeed"]
+    if self.radar_upside_down:
+      # An upside-down radar reports left/right mirrored. Formula of NAP naponsp-alpha-prebuilt (757af40a3,
+      # radar_interface.py:279,282): negate AFTER adding the offset, so the offset acts mirrored when this is on.
+      # (nap-dev 604d9e01c / opendbc 851e9e1c instead adds the offset after the flip; see PORT_NOTES.md.)
+      y_rel = -y_rel
+      yv_rel = -yv_rel
     return BoschTrackObservation(
       d_rel=msg_a["LongDist"],
-      y_rel=msg_a["LatDist"] + self.radar_offset,
+      y_rel=y_rel,
       v_rel=msg_a["LongSpeed"],
       a_rel=msg_a["LongAccel"],
-      yv_rel=msg_b["LatSpeed"],
+      yv_rel=yv_rel,
       measured=bool(msg_a["Meas"]),
     )

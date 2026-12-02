@@ -19,7 +19,7 @@ def encode_context(cp, cp_bytes, context):
   if not valid_context(cp, context, cp_bytes):
     raise ValueError("Invalid Tesla radar startup context")
   message = SCHEMA.new_message(version=VERSION, kind=KIND, carParamsSha256=context.car_params_sha256,
-                               safetyModel=39, safetyParam=context.safety_param, lateralOffset=context.offset)
+                               safetyModel=39, safetyParam=context.safety_param, lateralOffset=context.offset, upsideDown=context.upside_down)
   raw = message.to_bytes()
   if len(raw) > MAX_BYTES:
     raise ValueError("Oversized Tesla radar startup context")
@@ -36,7 +36,8 @@ def decode_context(cp, cp_bytes, raw):
     with SCHEMA.from_bytes(raw, traversal_limit_in_words=MAX_WORDS, nesting_limit=4) as value:
       if int(value.version) != VERSION or int(value.kind) != KIND or int(value.safetyModel) != 39:
         return None
-      context = RadarStartupContext(int(value.version), int(value.safetyParam), bytes(value.carParamsSha256), float(value.lateralOffset))
+      context = RadarStartupContext(int(value.version), int(value.safetyParam), bytes(value.carParamsSha256), float(value.lateralOffset),
+                                    bool(value.upsideDown))
     return context if valid_context(cp, context, cp_bytes) else None
   except (ValueError, TypeError, OverflowError, RuntimeError, capnp.KjException):
     return None
@@ -48,9 +49,11 @@ def install_startup_context(ri, cp, cp_bytes, settings):
   word = int(cp.safetyConfigs[0].safetyParam)
   if (type(settings) is not RadarSettings or type(settings.valid) is not bool or not settings.valid or
       type(settings.enabled) is not bool or not settings.enabled or type(settings.behind_nosecone) is not bool or
+      type(settings.upside_down) is not bool or
       word != ((6 if settings.behind_nosecone else 2) | int(cp.openpilotLongitudinalControl))):
     raise ValueError("Tesla radar capability does not match its frozen startup settings")
-  context = RadarStartupContext(VERSION, word, hashlib.sha256(cp_bytes).digest(), offset_float32(settings.offset))
+  context = RadarStartupContext(VERSION, word, hashlib.sha256(cp_bytes).digest(), offset_float32(settings.offset),
+                               settings.upside_down)
   decoded = decode_context(cp, cp_bytes, encode_context(cp, cp_bytes, context))
   if decoded is None:
     raise ValueError("Tesla radar startup context did not survive serialization")

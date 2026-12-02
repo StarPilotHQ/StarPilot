@@ -150,6 +150,24 @@ Third review (of `7a8f3acf6`) found four blocking items, fixed in the commit aft
 | `radarState` validity ignored `radarTracks` (NAP) | `sm.all_checks()` as BogPilot. As radard polls `modelV2`, the `radarTracks` rate floor is 8 Hz; this radar sends 8.7-16.7 Hz. |
 | Radar `canError` only soft-disabled (StarPilot maps it to `radarFault`); both references disengage at once | `selfdrived.py`: for `TESLA_MODEL_S_PREAP` only, radar `canError` raises `canError` (immediate disable). Other cars unchanged. StarPilot's text for that event is "Unknown Vehicle Variant". |
 
+#### Upside-down radar (`NAPRadarUpsideDown`, owner request 2026-12-02)
+
+NAP added this after our reference tip (naponsp-alpha-prebuilt `604d9e01c`/`757af40a3`/`c4739e370`). Persistent BOOL, default off.
+When on, `preap/radar.py` builds `yRel = -(LatDist + offset)` and `yvRel = -LatSpeed`, exactly NAP naponsp-alpha-prebuilt
+(`radar_interface.py:279,282` there). The offset is negated with the position, so a NAP-tuned `NAPRadarOffset` /
+document offset keeps its numeric meaning but **acts mirrored** while this setting is on. Note: NAP's `nap-dev` opendbc
+(`851e9e1c`) uses the other convention (`-LatDist + offset`); an offset tuned on that build would need its sign flipped.
+Also, naponsp-alpha-prebuilt stores the flag only as `radar_upside_down` in `/data/nap_params.json` (no `NAPRadarUpsideDown`
+param there); nap-dev uses the param. A device set up on naponsp-alpha-prebuilt therefore has no param, and this port runs
+unflipped until `NAPRadarUpsideDown=1` is set explicitly (the startup record shows `radar_upside_down`).
+Off or unset: output unchanged (byte-identical test). Read once at startup by `radar_settings.read_radar_settings` (both the
+legacy `NAPRadar*` path and the `TeslaPreAPRadarConfig` document path, only when the radar is used), recorded in `sources`,
+frozen into the radar startup context (`PreapRadarStartup.upsideDown`, absent = false) and logged as `radar_upside_down`
+in the startup record. Fail-safe: an unreadable or non-0/1 value makes the radar configuration invalid (dashcam-only, as an
+invalid offset does), never a guessed orientation. Changing it needs a restart. No UI toggle: StarPilot's radar rows edit
+the `TeslaPreAPRadarConfig` document, not `NAPRadar*` params. Every consumer of lateral radar data (radard matching,
+low-speed override, lead selection) reads the decoded points, so none bypasses the flip.
+
 ### Radar silence
 
 Cause, from the logs (`work/log-analyst/radar_gaps_all.csv`, all 45 radar routes, 10.1 h radar-active): the radar reboots

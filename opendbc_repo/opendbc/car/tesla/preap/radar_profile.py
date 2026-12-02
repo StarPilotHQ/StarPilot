@@ -16,6 +16,7 @@ class RadarStartupContext:
   safety_param: int
   car_params_sha256: bytes
   offset: float
+  upside_down: bool = False  # NAPRadarUpsideDown: mirror lateral position and speed (NAP semantics)
 
 
 def qualified(cp):
@@ -32,7 +33,7 @@ def valid_context(cp, context, cp_bytes):
       context.safety_param != int(cp.safetyConfigs[0].safetyParam) or
       type(context.car_params_sha256) is not bytes or len(context.car_params_sha256) != 32 or
       hashlib.sha256(cp_bytes).digest() != context.car_params_sha256 or
-      type(context.offset) is not float or not math.isfinite(context.offset)):
+      type(context.offset) is not float or not math.isfinite(context.offset) or type(context.upside_down) is not bool):
     return False
   try:
     if struct.unpack('<f', struct.pack('<f', context.offset))[0] != context.offset:

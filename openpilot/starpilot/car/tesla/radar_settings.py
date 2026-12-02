@@ -26,6 +26,8 @@ class RadarSettings:
   offset: float
   valid: bool
   sources: tuple = ()
+  # NAP's NAPRadarUpsideDown: the radar is mounted upside down, so it reports left/right mirrored.
+  upside_down: bool = False
 
 
 def encode(mode, offset):
@@ -33,6 +35,18 @@ def encode(mode, offset):
     raise ValueError("Invalid radar mode")
   return json.dumps({"version": 1, "mode": mode, "offset": offset_float32(offset)},
                     sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+UPSIDE_DOWN_KEY = "NAPRadarUpsideDown"
+
+
+def _read_upside_down(params):
+  """NAPRadarUpsideDown as (sources entry, value). Unset is off; anything unreadable or not 0/1 raises, so the
+  caller marks the whole radar configuration invalid instead of guessing an orientation."""
+  raw, readable = read_saved(params, UPSIDE_DOWN_KEY, 8)
+  if not readable or raw not in (None, b"0", b"1"):
+    raise ValueError("Invalid radar orientation")
+  return (UPSIDE_DOWN_KEY, raw), raw == b"1"
 
 
 def read_radar_settings(params):
@@ -57,7 +71,12 @@ def read_radar_settings(params):
           type(value["offset"]) not in (int, float)):
         raise ValueError("Invalid radar configuration")
       offset = offset_float32(value["offset"])
-      return RadarSettings(value["mode"] != "off", value["mode"] == "nosecone", offset, True, sources)
+      if value["mode"] == "off":
+        return RadarSettings(False, False, offset, True, sources)
+      # The document has no orientation field; the NAP flag applies to it too (read only when the radar is used).
+      source, upside_down = _read_upside_down(params)
+      sources += (source,)
+      return RadarSettings(True, value["mode"] == "nosecone", offset, True, sources, upside_down)
     enabled, enabled_ok = read_saved(params, "NAPRadarEnabled", 8)
     mount, mount_ok = read_saved(params, "NAPRadarBehindNosecone", 8)
     sources += (("NAPRadarEnabled", enabled), ("NAPRadarBehindNosecone", mount))
@@ -69,6 +88,10 @@ def read_radar_settings(params):
     raw, offset_ok = read_saved(params, "NAPRadarOffset", 64)
     sources += (("NAPRadarOffset", raw),)
     offset = offset_float32(0.0 if raw is None else float(raw))
-    return RadarSettings(True, mount == b"1", offset, bool(offset_ok), sources)
+    if not offset_ok:
+      return RadarSettings(True, mount == b"1", offset, False, sources)
+    source, upside_down = _read_upside_down(params)
+    sources += (source,)
+    return RadarSettings(True, mount == b"1", offset, True, sources, upside_down)
   except (OSError, TypeError, ValueError, OverflowError):
     return RadarSettings(False, False, 0.0, False, sources)

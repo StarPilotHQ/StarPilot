@@ -107,6 +107,7 @@ struct StarPilotCarControl @0x81c2f05a394cf4af {
     safetyModel @3 :UInt16;
     safetyParam @4 :UInt16;
     lateralOffset @5 :Float32;
+    upsideDown @6 :Bool;  # NAPRadarUpsideDown; absent in older records = false
   }
 
   struct PreapPedalStartup {
