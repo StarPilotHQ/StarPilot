@@ -86,7 +86,7 @@ def native_dependencies():
   from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
   from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
   from opendbc.car.structs import car as car_schema
-  from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, default_font_directory
+  from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, default_font_directory, shared_gui_fonts
   from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter, current_message, display_message
   from openpilot.starpilot.ui.shell import ShellMode
   from openpilot.starpilot.system.starport.projection_favorites import ProjectionFavorites
@@ -143,7 +143,9 @@ def native_dependencies():
     return texture
 
   return SimpleNamespace(rl=rl, ui_state=ui_state, camera=ProjectionRoadCamera,
-                         onroad=OnroadView, monitor=DriverMonitorLayer, fonts=BitmapFonts,
+                         onroad=OnroadView, monitor=DriverMonitorLayer,
+                         fonts=lambda profile, directory, **kwargs: BitmapFonts(
+                           profile, directory, shared_fonts=shared_gui_fonts(directory), **kwargs),
                          font_role=FontRole, profile=Profile, font_directory=default_font_directory,
                          adapter=RuntimeSnapshotAdapter, current_message=current_message, display_message=display_message,
                          shell_mode=ShellMode, pip_renderer=PiPRenderer, read_pip=read_pip, pip_signals=Signals,

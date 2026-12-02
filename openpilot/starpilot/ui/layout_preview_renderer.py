@@ -28,7 +28,7 @@ from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice, Onro
 from openpilot.starpilot.ui.onroad_dm import draw_monitor_art, monitor_bounds, monitor_visible
 from openpilot.starpilot.ui.onroad_stopped_timer import PREVIEW_DURATION_S
 from openpilot.starpilot.ui.layout_preview_sidebar import SIDEBAR_WIDTH, render_sidebar
-from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, default_font_directory
+from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, configured_font_directory, shared_gui_fonts
 from openpilot.starpilot.speed_limits.speed_domain import OffsetBand, OffsetSchedule
 from openpilot.starpilot.ui.rainbow_path import RainbowPath
 from openpilot.starpilot.ui.road_colors import edge_gradient, lane_color, path_mode, solid_gradient
@@ -225,7 +225,8 @@ class _Canvas:
     self.target: rl.RenderTexture | None = None
     self.map = None
     try:
-      self.fonts = BitmapFonts(profile, default_font_directory())
+      font_dir = configured_font_directory()
+      self.fonts = BitmapFonts(profile, font_dir, shared_fonts=shared_gui_fonts(font_dir))
       layers = {'background_layer': self._render_background}
       if viewport is None:
         self.view = OnroadView(self.fonts, ASSET_DIRECTORY, background_layer=layers['background_layer'])

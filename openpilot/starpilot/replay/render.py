@@ -290,7 +290,7 @@ class Compositor:
       from openpilot.starpilot.ui.raylib import rl
       from openpilot.system.ui.lib.application import gui_app
       from openpilot.selfdrive.ui.ui_state import ui_state
-      from openpilot.starpilot.ui.presentation import BitmapFonts, Profile, default_font_directory
+      from openpilot.starpilot.ui.presentation import BitmapFonts, Profile, default_font_directory, shared_gui_fonts
       from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter
       self.rl, self.gui, self.ui = rl, gui_app, ui_state
       self.wide, self.cabin = wide, cabin
@@ -307,10 +307,10 @@ class Compositor:
       gui_app._scale = self.scale
       gui_app._target_fps = 20
       gui_app._patch_scissor_mode()
+      self.resources.callback(gui_app.unload_assets)
       gui_app._load_fonts()
       gui_app._patch_text_functions()
-      self.resources.callback(self._close_gui)
-      self.fonts = BitmapFonts(self.profile, default_font_directory(), headless_context=True)
+      self.fonts = BitmapFonts(self.profile, default_font_directory(), headless_context=True, shared_fonts=shared_gui_fonts())
       self.resources.callback(self.fonts.close)
       if self.profile == Profile.LARGE:
         from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
@@ -487,15 +487,6 @@ class Compositor:
     if self.camera._offroad_transition in callbacks:
       callbacks.remove(self.camera._offroad_transition)
     self.camera.close()
-
-  def _close_gui(self):
-    for texture in self.gui._textures.values():
-      self.rl.unload_texture(texture)
-    self.gui._textures.clear()
-    for font in (*self.gui._fonts.values(), *self.gui._fallback_fonts.values()):
-      self.rl.unload_font(font)
-    self.gui._fonts.clear()
-    self.gui._fallback_fonts.clear()
 
   def update(self):
     # Select the camera before HUD messages and keep that selection through drawing.

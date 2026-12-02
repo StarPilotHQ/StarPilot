@@ -26,7 +26,7 @@ const staffActions = [
   ["investigate", "🔎", "Mark the report for further investigation."],
   ["overview", "🗂️", "Privately view status, priority, assignment, and diagnostics."],
   ["rename", "✏️", "Change the title displayed in the forum."],
-  ["reportType", "🔀", "Move this report to another report type or to driving."],
+  ["reportType", "🔀", "Move this report to another report type."],
   ["duplicate", "🔗", "Link this duplicate to the original report."],
   ["unassign", "👥", "Clear the current staff assignment."],
   ["removeTags", "➖", "Remove selected topic tags."],
@@ -202,6 +202,9 @@ export async function caseInteraction(i,env,origin,ctx) {
     try{
       const response=await owner.fetch('https://reports/case-action',{method:'POST',body:JSON.stringify({user,platform,channel,action,actor,value,build,commit,commaTesting,appTesting,interaction:i.id,origin})});
       content=(await response.json()).message||content;
+    }catch(error){
+      console.warn('Case action failed',channel,action,error.message);
+      content='Could not finish the action: '+error.message;
     }finally{
       await fetch('https://discord.com/api/v10/webhooks/'+i.application_id+'/'+i.token+'/messages/@original',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({...privateCard(content),content:null,embeds:[]}),redirect:'manual'});
     }
@@ -304,10 +307,16 @@ export async function caseAction(storage,env,b){
     const statuses=['Open','In Progress','Closed'].map(name=>supportTags[name]);
     const tags=[...thread.applied_tags.filter(id=>!statuses.includes(id)),supportTags[status]];
     if(tags.length>5)return result('Remove a forum tag to make room for the status.');
-    await discordTags(env,'/channels/'+channel,{applied_tags:tags,...rename,...(reopening&&thread.thread_metadata?.archived?{archived:false}:{})});
+    const update={applied_tags:tags,...(reopening&&thread.thread_metadata?.archived?{archived:false}:{})};
+    await discordTags(env,'/channels/'+channel,{...update,...rename}).catch(error=>{
+      if(!rename.name)throw error;
+      console.warn('Report rename failed',channel,error.message);
+      return discordTags(env,'/channels/'+channel,update);
+    });
     message=action==='investigate'?'Staff are investigating this report again.':action==='fulfilled'?'The reporter marked this request fulfilled.':action==='working'?'<@'+actor+'> is working on this report.':'Status changed to '+status+'.';
   }else if(action==='testing'||action==='awaiting'){
-    if(rename.name && rename.name!==thread.name)await discordTags(env,'/channels/'+channel,rename);
+    if(rename.name && rename.name!==thread.name)
+      await discordTags(env,'/channels/'+channel,rename).catch(error=>console.warn('Report rename failed',channel,error.message));
     patch.releaseStage=action==='testing'?'Ready for testing':'Awaiting deploy';
     if(b.build)patch.build=b.build;
     if(b.commit)patch.commit=b.commit;
@@ -379,11 +388,7 @@ export async function caseAction(storage,env,b){
 
 async function changeReportType(storage,env,b,record,thread){
   const {channel,user,actor,value}=b;
-  if(value==='driving'){
-    const card=supportCard('','**Driving review requested**\n<@'+actor+'> asked staff to review moving this report to Driving Reports. StarBot will post the review card in the staff room.',caseButtons(user,record.platform===undefined?'ios':record.platform));
-    const post=await botPost(env,channel,{...card,nonce:b.interaction,enforce_nonce:true,allowed_mentions:{parse:[]}});
-    return post.ok?'Sent to StarBot. Confirm the move on its review card in the staff room.':'Discord did not confirm the request. Check the thread before retrying.';
-  }
+  if(value==='driving')return 'StarBot handles driving reports. Run `/review-for-driving` in this ticket to send it for review.';
   const from=record.platform===undefined?'ios':record.platform;
   const platform=['ios','android'].includes(value)?value:value==='starport'?'android':from;
   const reportKind={starport:'starport',controller:'controller'}[value]||'connection';

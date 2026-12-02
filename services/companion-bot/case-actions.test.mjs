@@ -384,7 +384,7 @@ test('changing to galaxy keeps the platform and a galaxy topic tag survives othe
   assert.deepEqual(tags,['1565236988913913887']);
 });
 
-test('choosing driving hands the ticket to StarBot without changing it',async t=>{
+test('choosing driving points staff to StarBot without posting or changing the ticket',async t=>{
   const data=new Map([['thread:4',{platform:'ios',title:'iOS — Brakes hard'}]]);
   const store={get:k=>data.get(k),put:(k,v)=>data.set(k,v),delete:k=>data.delete(k),list:()=>new Map(),transaction:fn=>fn(store)};
   const posts=[],patches=[];
@@ -394,9 +394,32 @@ test('choosing driving hands the ticket to StarBot without changing it',async t=
     return Response.json({id:'4',type:11,name:'🟠 iOS — Brakes hard',parent_id:supportForum,applied_tags:[]});
   });
   const r=await (await caseAction(store,env,{channel:'4',platform:'ios',user:'1',actor:'3',action:'reportType',value:'driving',interaction:'d1'})).json();
-  assert.match(r.message,/Sent to StarBot/);
+  assert.match(r.message,/\/review-for-driving/);
   assert.equal(patches.length,0);
   assert.equal(data.get('thread:4').title,'iOS — Brakes hard');
-  assert.ok(posts[0].components[0].components[0].content.startsWith('**Driving review requested**'));
-  assert.deepEqual(posts[0].allowed_mentions,{parse:[]});
+  assert.equal(posts.length,0);
+});
+
+test('a rate limited rename still posts the testing request and applies the status',async t=>{
+  const records=new Map([['thread:4',{platform:'ios'}]]);
+  const storage={get:key=>records.get(key),put:(key,val)=>records.set(key,val),transaction:fn=>fn(storage)};
+  const thread={id:'4',type:11,parent_id:supportForum,name:'🟠 Sentry preview',applied_tags:[],thread_metadata:{}};
+  const posts=[];
+  t.mock.method(console,'warn',()=>{});
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    if(options.method==='PATCH'){
+      const body=JSON.parse(options.body);
+      if(body.name)return new Response('{}',{status:429});
+      Object.assign(thread,body);
+    }
+    if(options.method==='POST')posts.push(JSON.parse(options.body));
+    return Response.json(thread);
+  });
+  const run=(action,extra={})=>caseAction(storage,env,{channel:'4',user:'1',actor:'3',platform:'ios',action,interaction:action,...extra});
+  assert.equal((await (await run('testing',{value:'Check the preview.'})).json()).message,'Updated this report.');
+  assert.equal(posts.length,1);
+  assert.equal(records.get('thread:4').releaseStage,'Ready for testing');
+  assert.equal((await (await run('working')).json()).message,'Updated this report.');
+  assert.ok(thread.applied_tags.includes('1565237023265263657'));
+  assert.equal(thread.name,'🟠 Sentry preview');
 });

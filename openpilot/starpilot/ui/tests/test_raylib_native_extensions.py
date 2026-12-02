@@ -56,3 +56,29 @@ def test_zero_copy_strip_checks_bounds_before_drawing():
   for count in (-1, 5):
     with pytest.raises(ValueError, match='bounds'):
       rl.draw_triangle_strip(points, count, rl.WHITE)
+
+
+def test_release_font_glyph_images_frees_owned_buffers_and_guards_default_font():
+  from openpilot.starpilot.ui.presentation import default_font_directory
+  with pytest.raises(TypeError):
+    rl.release_font_glyph_images(object())
+  rl.release_font_glyph_images(rl.Font())
+  owns_context = not rl.is_window_ready()
+  if owns_context:
+    rl.init_window(64, 64, 'glyph release test')
+  try:
+    default = rl.get_font_default()
+    rl.release_font_glyph_images(default)
+    assert any(default.glyphs[i].image.data is not None for i in range(default.glyphCount))
+    font = rl.load_font(str(default_font_directory() / 'DINish-Speed.fnt'))
+    try:
+      assert any(font.glyphs[i].image.data is not None for i in range(font.glyphCount))
+      rl.release_font_glyph_images(font)
+      assert all(font.glyphs[i].image.data is None for i in range(font.glyphCount))
+      assert rl.measure_text_ex(font, '88', 64, 0).x > 0  # noqa: TID251
+      rl.release_font_glyph_images(font)
+    finally:
+      rl.unload_font(font)
+  finally:
+    if owns_context:
+      rl.close_window()

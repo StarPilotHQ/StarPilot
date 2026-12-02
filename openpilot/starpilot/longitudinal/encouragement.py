@@ -18,6 +18,8 @@ MIN_HESITATION_GAP = 1.
 HESITATION_ACCEL = .3
 RECOVERY_ACCEL = .6
 HESITATION_FILTER_SECONDS = .5
+MIN_BRIEF_COAST_ACCEL = -.02
+MAX_BRIEF_COAST_SECONDS = .5
 CONVERGENCE_MAX_LATERAL_ACCEL = 2.0
 
 
@@ -39,6 +41,7 @@ class Encouragement:
     self.last_model_ns = 0
     self.converging = False
     self.hesitation_accel: float | None = None
+    self.coast_seconds = 0.
 
   def update(self, sm, cp, *, now_ns, drive_id, dt, target_speed, model_accel, mpc_accel, cruise_accel,
              lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None):
@@ -62,8 +65,9 @@ class Encouragement:
                   not any(sm['radarState'].radarErrors.to_dict().values()) and
                   all(math.isfinite(x) for x in (dt, target_speed, model_accel, mpc_accel, cruise_accel, lateral_accel, car.vEgo, car.aEgo)) and
                   0 < dt <= .1 and car.vEgo >= 4.5 and target_speed - car.vEgo > .2 and
-                  model_accel >= 0 and abs(lateral_accel) < (CONVERGENCE_MAX_LATERAL_ACCEL if converge else .5) and
-                  min(mpc_accel, cruise_accel) > model_accel)
+                  (model_accel >= 0. or (converge and model_accel >= MIN_BRIEF_COAST_ACCEL)) and
+                  abs(lateral_accel) < (CONVERGENCE_MAX_LATERAL_ACCEL if converge else .5) and
+                  min(mpc_accel, cruise_accel) > max(0., model_accel))
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       eligible = False
     if type(model_ns) is not int or model_ns <= 0:
@@ -77,7 +81,17 @@ class Encouragement:
     if not eligible:
       self.clear_seconds = self.boost = 0.
       self.hesitation_accel = None
+      self.coast_seconds = 0.
       return model_accel
+    if model_accel < 0.:
+      # Keep the clear-road timer briefly, while yielding the full model deceleration.
+      self.boost = 0.
+      self.coast_seconds += dt
+      if self.coast_seconds > MAX_BRIEF_COAST_SECONDS + 1e-9:
+        self.clear_seconds = 0.
+        self.hesitation_accel = None
+      return model_accel
+    self.coast_seconds = 0.
     if self.hesitation_accel is None:
       self.hesitation_accel = car.aEgo
     else:

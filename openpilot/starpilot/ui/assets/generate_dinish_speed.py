@@ -23,11 +23,11 @@ def main():
     x, row_height = x + width + 8, max(row_height, height)
   assert y + row_height + 6 <= 512
   assert len({record[-1] for record in records if record[0].isdigit()}) == 1
-  atlas = Image.new('RGBA', (512, 512), (255, 255, 255, 0))
+  atlas = Image.new('LA', (512, 512), (255, 0))
   for char, x, y, width, height, left, top, _ in records:
     mask = Image.new('L', (width, height))
     ImageDraw.Draw(mask).text((-left, -top), char, font=font, anchor='ls', fill=255, features=['tnum'])
-    glyph = Image.new('RGBA', mask.size, 'white')
+    glyph = Image.new('LA', mask.size, (255, 0))
     glyph.putalpha(mask)
     atlas.paste(glyph, (x, y))
   atlas.save(DIRECTORY / 'DINish-Speed.png')

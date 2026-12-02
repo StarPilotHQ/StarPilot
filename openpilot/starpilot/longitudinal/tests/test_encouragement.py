@@ -506,3 +506,27 @@ def test_convergence_withdraws_immediately_when_either_lead_binds(field, value):
                       mpc_accel=.8, cruise_accel=.8, lateral_accel=1.6, blocked=False,
                       converge=True, follow_seconds=1.5) == 0.
   assert owner.boost == 0.
+
+
+@pytest.mark.parametrize('model_accel,pause_ticks,converge,retain', [
+  (-.01, 4, True, True),
+  (-.01, 10, True, True),
+  (-.01, 11, True, False),
+  (-.03, 1, True, False),
+  (-.01, 4, False, False),
+])
+def test_extra_boost_respects_deceleration_and_recovers_after_a_brief_model_dip(model_accel, pause_ticks, converge, retain):
+  owner = Encouragement()
+  for tick in range(85):
+    step(owner, tick, converge=converge, model_accel=.03)
+  assert owner.boost > 0.
+
+  for tick in range(85, 85 + pause_ticks):
+    assert step(owner, tick, converge=converge, model_accel=model_accel) == model_accel
+    assert owner.boost == 0.
+
+  first = 85 + pause_ticks
+  values = [step(owner, tick, converge=converge, model_accel=.03) for tick in range(first, first + 8)]
+  assert values[0] == .03
+  assert (values[-1] > .03) is retain
+  assert all(b - a <= BOOST_RATE * .05 + 1e-9 for a, b in zip(values, values[1:], strict=False))
