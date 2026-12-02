@@ -61,6 +61,8 @@ def feedback_panel_region(image):
   left, bottom = int(width * .45), int(height * .65)
   hsv = cv2.cvtColor(image[:bottom, left:], cv2.COLOR_BGR2HSV)
   amber = cv2.inRange(hsv, np.array((5, 160, 120)), np.array((35, 255, 255)))
+  if cv2.countNonZero(amber) < 10:
+    return None
   joined = cv2.morphologyEx(amber, cv2.MORPH_CLOSE, np.ones((21, 21), np.uint8))
   _, _, stats, _ = cv2.connectedComponentsWithStats(joined)
   matches = []
