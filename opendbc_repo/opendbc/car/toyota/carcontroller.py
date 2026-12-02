@@ -45,6 +45,7 @@ TOYOTA_AUTO_HOLD_ACCEL = -1.0
 COROLLA_FLAT_HOLD_ACCEL = -0.8
 COROLLA_FLAT_HOLD_PITCH = 0.025
 COROLLA_FLAT_HOLD_SETTLE_FRAMES = 100
+COROLLA_LAUNCH_STEP_ACCEL = 2.0
 TOYOTA_AUTO_HOLD_ACTIVATION_FRAMES = 100
 
 
@@ -415,7 +416,7 @@ class CarController(CarControllerBase):
         standstill_launch = (self.corolla_launch and long_active and CS.out.standstill and not stopping and actuators.accel > 0 and
                              not (bypass_long or self.prius_longitudinal or rav4h_long or advert_long or pedal_owner))
         if standstill_launch:
-          self.prev_accel = max(self.prev_accel, 0.)
+          self.prev_accel = max(self.prev_accel, min(actuators.accel, COROLLA_LAUNCH_STEP_ACCEL))
           self.long_pid.i = max(self.long_pid.i, 0.)
         if long_active:
           pcm_accel_cmd = rate_limit(pcm_accel_cmd, self.prev_accel, ACCEL_WINDDOWN_LIMIT, ACCEL_WINDUP_LIMIT)

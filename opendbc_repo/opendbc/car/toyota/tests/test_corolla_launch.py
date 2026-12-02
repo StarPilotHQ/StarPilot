@@ -77,3 +77,14 @@ def test_corolla_roll_restores_full_hold_until_next_stop():
 
 def test_camry_keeps_full_hold_on_flat():
   assert hold(car=CAR.TOYOTA_CAMRY_TSS2)[4]['ACCEL_CMD'] < -1.5
+
+
+def test_corolla_standstill_launch_steps_to_the_request_up_to_the_cap():
+  cp, controller, command, cs = launch(accel=1.0)
+  assert tick_acc(cp, controller, command, cs)['ACCEL_CMD'] == pytest.approx(1.0, abs=0.05)
+  cp, controller, command, cs = launch(accel=3.5)
+  first = tick_acc(cp, controller, command, cs)['ACCEL_CMD']
+  assert 2.0 <= first < 2.6
+  cp, controller, command, cs = launch(accel=3.5, car=CAR.TOYOTA_CAMRY_TSS2)
+  assert tick_acc(cp, controller, command, cs)['ACCEL_CMD'] < -1.
+
