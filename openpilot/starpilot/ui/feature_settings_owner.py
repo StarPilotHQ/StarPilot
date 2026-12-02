@@ -581,6 +581,8 @@ class FeatureSettingsOwner:
     return self._read_saved(key)[1]
 
   def _default(self, key: str) -> str:
+    if key == "KonaRadarTesting":
+      return "0"
     if key == "AlwaysOnLateral":
       from openpilot.starpilot.aol.defaults import default_enabled
       return "1" if default_enabled(self.vehicle_params()) else "0"
@@ -949,6 +951,12 @@ class FeatureSettingsOwner:
           row = replace(row, reason="Factory camera not detected. Turn this setting off and restart to restore StarPilot speed control.")
         rows.append(replace(row, available=row.available and self._readable("DisableOpenpilotLongitudinal"),
                             capability=bolt_capability))
+      from openpilot.starpilot.car.hyundai.kona_radar_test import capability as kona_radar_capability
+      kona_radar = kona_radar_capability(self)
+      if kona_radar is not None:
+        row = self._bool_row("KonaRadarTesting", "Radar Testing", parked and self.authority("parked_preferences"),
+                             "Runs one parked probe at the next startup. StarPilot steering and speed control stay off for that drive.")
+        rows.append(replace(row, available=row.available and self._readable("KonaRadarTesting"), capability=kona_radar))
       avh_capability = self._subaru_avh_capability()
       if avh_capability is not None:
         row = self._bool_row("SubaruAvhStartup", "AVH On at Startup", parked and self.authority("parked_preferences"),
@@ -1489,6 +1497,9 @@ class FeatureSettingsOwner:
       return self._apply_bolt_disable(request)
     if key in ("DeveloperUI", "LatSmoothSeconds"):
       return self.subaru_smoothing.apply(request)
+    if key == "KonaRadarTesting":
+      from openpilot.starpilot.car.hyundai.kona_radar_test import apply
+      return apply(self, request)
     if key == "SubaruAvhStartup":
       from openpilot.starpilot.car.subaru.avh_settings import apply
       return apply(self, request)

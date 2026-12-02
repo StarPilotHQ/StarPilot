@@ -190,6 +190,7 @@ class Car:
         self.sm = messaging.SubMaster(subscribed_services)
         self.pm.sock['aolIntentWire'] = messaging.pub_sock('aolIntentWire')
 
+    self.kona_radar_test = None
     if CI is None:
       print("Waiting for CAN messages...")
       while True:
@@ -206,6 +207,14 @@ class Car:
           cached_params = _cached_params
 
       def pre_create_hook(cp, candidate, fingerprints, car_fw):
+        if candidate == HYUNDAI_CAR.HYUNDAI_KONA_EV and not is_release and not REPLAY:
+          from openpilot.starpilot.car.hyundai.kona_radar_test import KEY, KonaRadarTest, eligible
+          if self.params.get_bool(KEY) and eligible(self.params, cp):
+            self.kona_radar_test = KonaRadarTest(lambda phase, outcome: cloudlog.event("kona_radar_test", phase=phase, outcome=outcome))
+            cp.dashcamOnly = True
+            cp.openpilotLongitudinalControl = False
+            cp.pcmCruise = True
+            return cp
         initialize_aol_preference(cp)
         if candidate == HYUNDAI_CAR.HYUNDAI_IONIQ_6:
           # Verify the opt-in before constructing the interface and publishing CarParams.
@@ -1940,7 +1949,11 @@ class Car:
 
     initialized = (not any(e.name == EventName.selfdriveInitializing for e in self.sm['onroadEvents']) and
                    self.sm.seen['onroadEvents'])
-    if not self.CP.passive and initialized:
+    probe = getattr(self, 'kona_radar_test', None)
+    if probe is not None:
+      if not probe.done and self.CP.passive:
+        probe.update(time.monotonic(), CS, self._deferred_radar_can, self.startup_diagnostic_admission, self.can_callbacks[1])
+    elif not self.CP.passive and initialized:
       self.controls_update(CS, self.sm['carControl'])
     elif self.ioniq6_startup_keepalive():
       self.controls_update(CS, self.sm['carControl'], initialize_only=True)
