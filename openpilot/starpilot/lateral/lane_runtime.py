@@ -8,7 +8,7 @@ from openpilot.common.realtime import DT_CTRL
 from openpilot.common.params import UnknownKeyName
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.lateral.lane_centering import (
-  CURVE_SENSITIVITY_DEFAULT, ControlMode, LaneCenteringRequest, LaneCenteringSettings, STRAIGHT_STRENGTH_DEFAULT, STRENGTH_BASELINE, STRENGTH_MAX,
+  CURVE_SENSITIVITY_DEFAULT, ControlMode, LaneCenteringRequest, LaneCenteringSettings, STRAIGHT_STRENGTH_DEFAULT, STRENGTH_BASELINE, STRENGTH_MAX, CURVE_STRENGTH_MAX,
 )
 from openpilot.starpilot.feature_capabilities import lateral_supported
 
@@ -35,7 +35,7 @@ def read_settings(params) -> LaneCenteringSettings:
       strength = float(raw('LaneCenteringStrength', str(STRENGTH_BASELINE).encode()))
     except UnknownKeyName:
       strength = STRENGTH_BASELINE
-    if not math.isfinite(strength) or not 0.5 <= strength <= STRENGTH_MAX:
+    if not math.isfinite(strength) or not 0.5 <= strength <= CURVE_STRENGTH_MAX:
       raise ValueError('Invalid lane strength')
     if not math.isfinite(offset) or not -0.3 <= offset <= 0.3 or not math.isfinite(authority) or not 0 <= authority <= 1:
       raise ValueError('Invalid lane tuning')

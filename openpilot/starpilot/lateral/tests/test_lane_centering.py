@@ -388,7 +388,7 @@ class TestLaneCentering(unittest.TestCase):
         previous = correction
       self.assertEqual(controller.update(replace(source, lateral_active=False)).correction, 0)
       self.assertEqual(controller.update(replace(source, time_discontinuity=True)).correction, 0)
-    for invalid in (True, float("nan"), 0.49, 3.001):
+    for invalid in (True, float("nan"), 0.49, 6.001):
       self.assertEqual(LaneCenteringController().update(replace(observation(), settings=LaneCenteringSettings(True, strength=invalid))).reason,
                        "invalid_input")
 
@@ -1313,6 +1313,17 @@ class TestCurveAwareStrength(unittest.TestCase):
     self.assertAlmostEqual(curve, normal * 2.0, delta=abs(normal) * 0.01)
     off = replace(settings, straight_strength=0.0)
     self.assertEqual(settled(LaneCenteringController(), observation(curved(0.1), settings=off)).correction, 0.0)
+
+  def test_strength_above_the_stock_maximum_only_counts_in_curve_mode(self):
+    normal = settled(LaneCenteringController(), observation(curved(0.1))).correction
+    plain = settled(LaneCenteringController(), observation(curved(0.1), settings=LaneCenteringSettings(True, 0.0, 0.0, True, strength=6.0))).correction
+    capped = settled(LaneCenteringController(), observation(curved(0.1), settings=LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0))).correction
+    self.assertEqual(plain, capped)
+    settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=6.0, curve_aware=True, straight_strength=0.75)
+    self.assertAlmostEqual(settled(LaneCenteringController(), observation(curved(0.1), settings=settings)).correction, normal * 0.5, delta=1e-12)
+    curve = settled(LaneCenteringController(), observation(curved(1.2), settings=settings), ticks=600).correction
+    self.assertGreater(abs(curve), abs(capped))
+    self.assertLessEqual(abs(curve), MAX_CORRECTION + 1e-12)
 
   def test_reason_marks_curve_mode_only_when_curve_aware(self):
     settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)

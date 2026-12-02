@@ -440,7 +440,7 @@ def _question(row: FeatureRow, request: FeatureSettingsRequest) -> str:
     raw = float(request.value)
     low = row.minimum if row.minimum > 0 else 33
     level = (raw / low if raw < low else 1 + (raw - low) * 4 / (100 - low) if raw <= 100 else
-             5 + (raw - 100) * 5 / (row.maximum - 100))
+             5 + (raw - 100) / 20)
     return f"Set {row.label.lower()} to {level:.2f}? 5 is normal."
   if key == "UseStarPilotLongitudinalPlanner":
     return f"Select {request.value} for {row.label.lower()}? The selected planner starts with the next driving process."

@@ -231,6 +231,11 @@ def value_buttons(state: FeatureSettingsState, row: FeatureRow, y: float = 0) ->
 
 LANE_STRENGTH_KEYS = frozenset(("LaneCenteringStrength", "LaneCenteringStraightStrength"))
 LANE_STRENGTH_LOW = 33
+LANE_STRENGTH_STEP = 20
+
+
+def lane_strength_top(row: FeatureRow) -> float:
+  return 5 + (row.maximum - 100) / LANE_STRENGTH_STEP
 
 
 def lane_strength_low(row: FeatureRow) -> float:
@@ -248,13 +253,13 @@ def lane_strength_level(row: FeatureRow) -> float | None:
     return None
   low = lane_strength_low(row)
   return round(raw / low if raw < low else 1 + (raw - low) * 4 / (100 - low) if raw <= 100 else
-               5 + (raw - 100) * 5 / (row.maximum - 100), 2)
+               5 + (raw - 100) / LANE_STRENGTH_STEP, 2)
 
 
 def value_reason(row: FeatureRow) -> str:
   if row.available and lane_strength_level(row) is not None:
     return ("0–10; 5 is normal and 0 is off" if row.minimum <= 0 else
-            "1–10; 5 is normal. Lower values reduce centering and higher values strengthen it")
+            f"1–{lane_strength_top(row):g}; 5 is normal. Lower values reduce centering and higher values strengthen it")
   return (row.learned_value + ' · ' + row.reason) if row.learned_value else row.reason
 
 
@@ -637,9 +642,9 @@ def row_change(row: FeatureRow, direction: int = 1) -> FeatureSettingsRequest | 
       if direction not in (-1, 1):
         return None
       low = lane_strength_low(row)
-      next_level = max(1 if row.minimum > 0 else 0, min(10, level + direction))
+      next_level = max(1 if row.minimum > 0 else 0, min(lane_strength_top(row), level + direction))
       raw = (next_level * low if next_level < 1 else low + (next_level - 1) * (100 - low) / 4 if next_level <= 5 else
-             100 + (next_level - 5) * (row.maximum - 100) / 5)
+             100 + (next_level - 5) * LANE_STRENGTH_STEP)
       value = str(math.floor(raw + 0.5))
     else:
       precision = 8 if row.key.startswith("torque:") else 4

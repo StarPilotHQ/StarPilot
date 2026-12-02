@@ -651,7 +651,7 @@ class LaneRuntimeTests(unittest.TestCase):
       self.assertEqual((root / 'LaneCenteringStrength').read_bytes(), b'3.0')
       assert updated is not None
       self.assertTrue(updated.time_discontinuity)
-      for invalid in (b'nan', b'0.49', b'3.001', b'true'):
+      for invalid in (b'nan', b'0.49', b'6.001', b'true'):
         (root / 'LaneCenteringStrength').write_bytes(invalid)
         self.assertFalse(read_settings(params).enabled)
         now += host.REFRESH_NS

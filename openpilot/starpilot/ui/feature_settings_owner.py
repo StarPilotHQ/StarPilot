@@ -21,7 +21,7 @@ from typing import Any
 import json
 import math
 from openpilot.starpilot.lateral.pause import KEYS as LATERAL_PAUSE_KEYS
-from openpilot.starpilot.lateral.lane_centering import STRENGTH_BASELINE, STRENGTH_MAX
+from openpilot.starpilot.lateral.lane_centering import CURVE_STRENGTH_MAX, STRENGTH_BASELINE, STRENGTH_MAX
 
 from opendbc.car.structs import car
 from openpilot.common.hardware import HARDWARE
@@ -1217,6 +1217,7 @@ class FeatureSettingsOwner:
                            reason="Higher values let a confident model path reduce lane-centering correction when it differs from the lane center")))
       curve_allowed = allowed and strength_supported and lane_enabled == "1"
       curve_on = curve_allowed and self._value("LaneCenteringCurveAware")[0] == "1"
+      strength_top = round((CURVE_STRENGTH_MAX if curve_on else STRENGTH_MAX) / STRENGTH_BASELINE * 100)
       strength_row = self._number_row("LaneCenteringStrength", "Curve strength" if curve_on else "Lane Centering Strength",
                                       allowed and strength_supported, scale=100 / STRENGTH_BASELINE, unit="%", level=SettingLevel.ADVANCED)
       straight_row = self._number_row("LaneCenteringStraightStrength", "No curve strength", curve_on,
@@ -1225,9 +1226,9 @@ class FeatureSettingsOwner:
                            reason="Uses one strength in curves and another when there is no curve, fading between them"
                            if curve_allowed else "Enable Lane Centering first"),
                    replace(strength_row,
-                           value=str(round(float(strength_row.value))) if strength_row.step > 0 else strength_row.value,
+                           value=str(min(round(float(strength_row.value)), strength_top)) if strength_row.step > 0 else strength_row.value,
                            default_value=str(round(float(strength_row.default_value))) if strength_row.default_value is not None else None,
-                           minimum=33, maximum=round(STRENGTH_MAX / STRENGTH_BASELINE * 100), step=1 if strength_row.step > 0 else 0,
+                           minimum=33, maximum=strength_top, step=1 if strength_row.step > 0 else 0,
                            reason=("Strength used in curves; 100% is normal" if curve_on else
                                    "100% is normal; lower values reduce centering and higher values strengthen it") if strength_supported else
                            "Not available with this vehicle configuration"),
@@ -1783,7 +1784,8 @@ class FeatureSettingsOwner:
         low, high, _, _ = FLOAT_SPECS[key]
         number = float(request.value)
         if key == "LaneCenteringStrength":
-          if not 33 <= number <= STRENGTH_MAX / STRENGTH_BASELINE * 100:
+          top = CURVE_STRENGTH_MAX if self._value("LaneCenteringCurveAware")[0] == "1" else STRENGTH_MAX
+          if not 33 <= number <= top / STRENGTH_BASELINE * 100:
             return False
           number = max(low, number * STRENGTH_BASELINE / 100)
         elif key == "LaneCenteringStraightStrength":

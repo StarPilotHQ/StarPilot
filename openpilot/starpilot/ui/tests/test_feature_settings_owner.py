@@ -347,7 +347,17 @@ class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
                          ("LaneCenteringStraightStrength", "nan"), ("LaneCenteringCurveSensitivity", "101"),
                          ("LaneCenteringCurveSensitivity", "-5")):
       self.assertFalse(apply(key, invalid))
+    curve = self._row("lane", "LaneCenteringStrength")
+    self.assertEqual((curve.label, curve.minimum, curve.maximum), ("Curve strength", 33, 400))
+    self.assertTrue(apply("LaneCenteringStrength", "400"))
+    self.assertEqual((root / "LaneCenteringStrength").read_bytes(), b"6.0")
+    self.assertFalse(apply("LaneCenteringStrength", "401"))
+    self.assertEqual(read_settings(self.owner.params).strength, 6.0)
     self.assertTrue(apply("LaneCenteringCurveAware", "Off"))
+    plain = self._row("lane", "LaneCenteringStrength")
+    self.assertEqual((plain.label, plain.value, plain.maximum), ("Lane Centering Strength", "200", 200))
+    self.assertFalse(apply("LaneCenteringStrength", "250"))
+    self.assertTrue(apply("LaneCenteringStrength", "100"))
     self.assertFalse(apply("LaneCenteringStraightStrength", "80"))
     self.assertEqual(read_settings(self.owner.params).curve_aware, False)
 

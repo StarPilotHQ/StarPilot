@@ -40,13 +40,13 @@ export function settingControl(row) {
 export function laneStrengthDisplay(value, row) {
   const raw = Number(value), min = Number(row.minimum), max = Number(row.maximum), low = min > 0 ? min : 33
   if (!Number.isFinite(raw) || min >= 100 || max <= 100) return value
-  return Number((raw < low ? raw / low : raw <= 100 ? 1 + (raw - low) * 4 / (100 - low) : 5 + (raw - 100) * 5 / (max - 100)).toFixed(2))
+  return Number((raw < low ? raw / low : raw <= 100 ? 1 + (raw - low) * 4 / (100 - low) : 5 + (raw - 100) / 20).toFixed(2))
 }
 
 export function laneStrengthSaved(value, row) {
   const display = Number(value), min = Number(row.minimum), max = Number(row.maximum), low = min > 0 ? min : 33
-  if (!Number.isFinite(display) || display < (min > 0 ? 1 : 0) || display > 10) return null
-  return Math.round(display < 1 ? display * low : display <= 5 ? low + (display - 1) * (100 - low) / 4 : 100 + (display - 5) * (max - 100) / 5)
+  if (!Number.isFinite(display) || display < (min > 0 ? 1 : 0) || display > 5 + (max - 100) / 20) return null
+  return Math.round(display < 1 ? display * low : display <= 5 ? low + (display - 1) * (100 - low) / 4 : 100 + (display - 5) * 20)
 }
 
 export function presentedSetting(row) {
@@ -58,8 +58,8 @@ export function presentedSetting(row) {
   if (row.displayScale !== "lane-strength") return row
   return { ...row, value: laneStrengthDisplay(row.value, row),
     defaultValue: row.defaultValue == null ? row.defaultValue : laneStrengthDisplay(row.defaultValue, row),
-    minimum: row.minimum > 0 ? 1 : 0, maximum: 10, step: row.step > 0 ? 1 : 0, unit: "",
-    reason: row.available ? (row.minimum > 0 ? "1–10; 5 is normal. Lower values reduce centering and higher values strengthen it"
+    minimum: row.minimum > 0 ? 1 : 0, maximum: 5 + (Number(row.maximum) - 100) / 20, step: row.step > 0 ? 1 : 0, unit: "",
+    reason: row.available ? (row.minimum > 0 ? `1–${5 + (Number(row.maximum) - 100) / 20}; 5 is normal. Lower values reduce centering and higher values strengthen it`
       : "0–10; 5 is normal and 0 is off") : row.reason }
 }
 

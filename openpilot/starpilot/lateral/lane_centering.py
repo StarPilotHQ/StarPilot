@@ -23,6 +23,7 @@ from openpilot.starpilot.model_geometry import road_curvature
 
 STRENGTH_BASELINE = 1.5
 STRENGTH_MAX = 2 * STRENGTH_BASELINE
+CURVE_STRENGTH_MAX = 2 * STRENGTH_MAX
 
 MIN_SPEED = 5.0
 MIN_LANE_PROB = 0.6
@@ -412,7 +413,7 @@ class LaneCenteringController:
       self.reset()
       return LaneCenteringResult(base, 0.0, 0, "invalid_input")
     if (base is None or speed is None or dt is None or dt <= 0 or
-        offset is None or authority is None or strength is None or not 0.5 <= strength <= STRENGTH_MAX or type(observation.model_sample_id) is not int or
+        offset is None or authority is None or strength is None or not 0.5 <= strength <= CURVE_STRENGTH_MAX or type(observation.model_sample_id) is not int or
         observation.model_sample_id < 0 or not isinstance(observation.mode, ControlMode) or
         type(observation.model_valid) is not bool or type(observation.lateral_active) is not bool or
         type(observation.turn_signal_active) is not bool or type(observation.driver_override) is not bool or
@@ -466,6 +467,8 @@ class LaneCenteringController:
                                                      _paths=paths, _single_target=tracked.y)
     if raw is None or not math.isfinite(raw):
       return self._fade(base, dt, "unqualified_model")
+    if not curve_aware:
+      strength = min(strength, STRENGTH_MAX)
     trim_scale = 1.0
     if curve_aware:
       weight = curve_weight(observation.model, speed, sensitivity)
