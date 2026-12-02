@@ -301,3 +301,64 @@ def test_real_selfdrived_keeps_the_generic_text_when_the_imu_check_also_fires():
     assert sd.preap_bus1_tripped and EventName.sensorDataInvalid in sd.events.names
     texts = {(entry.alert.alert_text_1, entry.alert.alert_text_2) for entry in sd.AM.alerts.values() if entry.active(sd.sm.frame)}
     assert ('TAKE CONTROL IMMEDIATELY', 'Sensor Data Invalid') in texts and not any('Radar Bus Fault' in t for t in texts)
+
+
+def test_real_selfdrived_imu_going_stale_while_radar_bus_fault_is_showing_keeps_the_showing_alert():
+  """N10/U6: the bus-1 bound trips first and the AOL takeover alert "TAKE CONTROL IMMEDIATELY / Radar Bus Fault" is
+  showing; then the IMU goes stale too (15 frames), then recovers. The event, its soft disable on AOL lateral and the
+  absence of an immediate disable never change. The takeover alert is raised once, on the frame AOL withdraws steering,
+  and stays up for its own duration with the text it was raised with: the IMU going stale later neither re-raises it
+  nor changes its text (display only; the generic text is used when the IMU is already stale on that frame, see
+  test_real_selfdrived_keeps_the_generic_text_when_the_imu_check_also_fires). This pins the 4 s takeover alert only,
+  within 0.4 s of the trip: the PERMANENT sensorDataInvalid alert (1 s creation delay) is re-added every frame and so
+  follows the relabel rule frame by frame (generic text while the IMU is stale)."""
+  from contextlib import ExitStack
+  from unittest import mock
+  from openpilot.starpilot.car.tesla.tests.test_preap_radar_end_to_end import aol_callers
+  with ExitStack() as cleanup:
+    sd, _, step = aol_callers(cleanup)
+    for tick in (0, 1):
+      axis, _, command = step(tick, native_request_long=False, panda_controls_allowed=False)
+    assert axis.lateralActive and command.latActive
+    clock, original, imu = [50 * S], sd.update_events, [False]
+
+    def update(cs):
+      clock[0] += S // 10
+      states = []
+      for panda in sd.sm['pandaStates']:
+        builder = panda.as_builder()
+        builder.canState1.irq2CallRate = STORM
+        states.append(builder.as_reader())
+      sd.sm.data['pandaStates'] = states
+      sd.sm.updated['pandaStates'] = True
+      sd.sm.logMonoTime['pandaStates'] = clock[0]
+      if imu[0]:
+        sd.sm.recv_frame['accelerometer'] = sd.sm.frame - 2000
+      original(cs)
+
+    def showing():
+      return {(e.alert.alert_text_1, e.alert.alert_text_2, e.start_frame, e.end_frame)
+              for e in sd.AM.alerts.values() if e.active(sd.sm.frame) and e.alert.alert_type.startswith('sensorDataInvalid/')}
+
+    phases = []
+    with mock.patch.object(sd, 'update_events', side_effect=update):
+      tick = 2
+      while not sd.preap_bus1_tripped:
+        step(tick, native_request_long=False, panda_controls_allowed=False)
+        tick += 1
+        assert tick < 60
+      for stale, frames in ((False, 10), (True, 15), (False, 15)):
+        imu[0] = stale
+        for _ in range(frames):
+          axis, _, command = step(tick, native_request_long=False, panda_controls_allowed=False)
+          tick += 1
+          assert sd.preap_bus1_tripped and sd.sensor_packets_stale == stale
+          assert EventName.sensorDataInvalid in sd.events.names and not sd.events.contains(ET.IMMEDIATE_DISABLE)
+          assert not axis.lateralActive and not command.latActive and not command.longActive
+          assert not sd.enabled
+        phases.append(showing())
+    assert len(phases[0]) == 1, phases[0]
+    (text_1, text_2, start, end), = phases[0]
+    assert (text_1, text_2) == ('TAKE CONTROL IMMEDIATELY', 'Radar Bus Fault')
+    assert end - start >= 100, 'raised once with its own display duration'
+    assert phases[1] == phases[2] == phases[0], 'the showing alert is neither re-raised nor relabelled'
