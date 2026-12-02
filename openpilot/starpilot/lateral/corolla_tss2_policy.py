@@ -91,6 +91,14 @@ TOYOTA_COROLLA_TSS2_TIGHT_UNWIND_LAT_ONSET = 1.0
 TOYOTA_COROLLA_TSS2_TIGHT_UNWIND_LAT_WIDTH = 0.25
 TOYOTA_COROLLA_TSS2_TIGHT_UNWIND_SPEED_CUTOFF = 9.0
 TOYOTA_COROLLA_TSS2_TIGHT_UNWIND_SPEED_CUTOFF_WIDTH = 1.0
+TOYOTA_COROLLA_TSS2_YIELD_PRESS_TORQUE = 100.0
+TOYOTA_COROLLA_TSS2_YIELD_HOLD_TORQUE = 60.0
+TOYOTA_COROLLA_TSS2_YIELD_CONFIRM_SECONDS = 0.3
+TOYOTA_COROLLA_TSS2_YIELD_RISE_SECONDS = 0.4
+TOYOTA_COROLLA_TSS2_YIELD_FALL_SECONDS = 1.0
+TOYOTA_COROLLA_TSS2_YIELD_OUTPUT_MAX = 0.4
+TOYOTA_COROLLA_TSS2_YIELD_LAT_CUTOFF = 0.8
+TOYOTA_COROLLA_TSS2_YIELD_LAT_CUTOFF_WIDTH = 0.15
 
 
 def get_toyota_corolla_tss2_ff_scale(desired_lateral_accel: float, desired_lateral_jerk: float, v_ego: float) -> float:
@@ -173,6 +181,8 @@ class CorollaTSS2TorquePolicy:
     self.carry_assist = 0.0
     self.press_seconds = 0.0
     self.prev_firm_press = False
+    self.oppose_seconds = 0.0
+    self.yielding = 0.0
     self.low_speed_reset_threshold = max(CP.minSteerSpeed, 0.3)
 
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay):
@@ -196,6 +206,8 @@ class CorollaTSS2TorquePolicy:
       self.carry_assist = 0.0
       self.press_seconds = 0.0
       self.prev_firm_press = False
+      self.oppose_seconds = 0.0
+      self.yielding = 0.0
       self.prev_desired_lateral_accel = future_desired_lateral_accel
       self.prev_steering_pressed = CS.steeringPressed
       pid_log.active = False
@@ -280,6 +292,18 @@ class CorollaTSS2TorquePolicy:
     output_torque = parent.torque_from_lateral_accel(output_lataccel, parent.torque_params)
     output_torque = apply_turn_assist(parent, CS, VM, params, desired_curvature, output_torque)
     output_torque *= get_toyota_corolla_tss2_center_output_scale(setpoint, CS.vEgo)
+    driver_torque = -float(getattr(CS, 'steeringTorque', 0.0))
+    held = self.oppose_seconds > 0.0 or self.yielding > 0.0
+    threshold = TOYOTA_COROLLA_TSS2_YIELD_HOLD_TORQUE if held else TOYOTA_COROLLA_TSS2_YIELD_PRESS_TORQUE
+    opposing = math.isfinite(driver_torque) and abs(driver_torque) > threshold and driver_torque * output_torque < 0.0
+    self.oppose_seconds = self.oppose_seconds + self.dt if opposing else 0.0
+    if self.oppose_seconds >= TOYOTA_COROLLA_TSS2_YIELD_CONFIRM_SECONDS:
+      self.yielding = min(self.yielding + self.dt / TOYOTA_COROLLA_TSS2_YIELD_RISE_SECONDS, 1.0)
+    else:
+      self.yielding = max(self.yielding - self.dt / TOYOTA_COROLLA_TSS2_YIELD_FALL_SECONDS, 0.0)
+    straight = _sigmoid((TOYOTA_COROLLA_TSS2_YIELD_LAT_CUTOFF - abs(setpoint)) / TOYOTA_COROLLA_TSS2_YIELD_LAT_CUTOFF_WIDTH)
+    output_max = parent.steer_max * (1.0 - (1.0 - TOYOTA_COROLLA_TSS2_YIELD_OUTPUT_MAX) * self.yielding * straight)
+    output_torque = float(np.clip(output_torque, -output_max, output_max))
     pid_log.active = True
     pid_log.p = float(parent.pid.p)
     pid_log.i = float(parent.pid.i)
