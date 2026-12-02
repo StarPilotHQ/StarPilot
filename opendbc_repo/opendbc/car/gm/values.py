@@ -545,6 +545,11 @@ class CAR(Platforms):
                merged=False, support_type=SupportType.COMMUNITY, support_link="#community")],
     CHEVROLET_VOLT.specs, dbc_dict=CHEVROLET_VOLT.dbc_dict,
   )
+  CHEVROLET_VOLT_CAMERA_CC = GMPlatformConfig(
+    [GMCarDocs("Chevrolet Volt (Camera Harness, CC) 2018", "Factory camera and conventional cruise",
+               support_type=SupportType.COMMUNITY, support_link="#community")],
+    CHEVROLET_VOLT.specs, dbc_dict=CHEVROLET_VOLT.dbc_dict,
+  )
   CHEVROLET_VOLT_ASCM = GMPlatformConfig(
     [GMCarDocs("Chevrolet Volt (ASCM Harness) 2017-18", "Adaptive Cruise Control (ACC); custom ASCM harness install",
                support_type=SupportType.COMMUNITY, support_link="#community")], CHEVROLET_VOLT.specs,
@@ -833,7 +838,8 @@ PEDAL_BOLT_CAR = {
 NO_ACC_BOLT_CAR = PEDAL_BOLT_CAR - {CAR.CHEVROLET_BOLT_ACC_2022_2023_PEDAL}
 VOLT_BSM_CAR = {CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_2019,
                 CAR.CHEVROLET_VOLT_CAMERA}
-EV_CAR = {CAR.CHEVROLET_MALIBU_HYBRID_CC, CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_2019,
+EV_CAR = {CAR.CHEVROLET_MALIBU_HYBRID_CC, CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_VOLT_CAMERA_CC,
+          CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_2019,
           CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_BOLT_EUV, CAR.CHEVROLET_BOLT_ACC_2022_2023} | PEDAL_BOLT_CAR
 
 ASCM_INTERCEPT_CAR = {
@@ -1060,6 +1066,7 @@ def is_silverado_cc_stock_profile(cp):
 
 ORDINARY_CC_CAR = CC_GATEWAY_STOCK_CAR - {CAR.CHEVROLET_SILVERADO_CC}
 ORDINARY_CC_WORD = 0xC160
+VOLT_CAMERA_CC_WORD = 0xC164
 
 def is_ordinary_cc_stock_profile(cp):
   """Conventional cruise retains the stock owner when speed control is disabled."""

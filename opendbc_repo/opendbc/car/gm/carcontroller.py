@@ -570,7 +570,8 @@ class CarController(CarControllerBase):
         can_sends.append(gmcan.create_pedal_command(self.packer_pt, 0., pending[0][4] & 0xF))
         self.bolt_pedal_last_command = None
 
-    cc_gateway = self.CP.carFingerprint in CC_GATEWAY_STOCK_CAR or self.volt_cc_profile
+    volt_camera_cc = self.CP.carFingerprint == CAR.CHEVROLET_VOLT_CAMERA_CC
+    cc_gateway = self.CP.carFingerprint in CC_GATEWAY_STOCK_CAR or self.volt_cc_profile or volt_camera_cc
     stock_cruise_fresh = (not cc_gateway or
                           (CS.cc_gateway_cruise_ts_nanos > 0 and
                            0 <= now_nanos - CS.cc_gateway_cruise_ts_nanos <= CC_GATEWAY_CRUISE_TIMEOUT_NS))
@@ -578,6 +579,11 @@ class CarController(CarControllerBase):
                          (stock_cruise_fresh and CS.out.cruiseState.available and CS.out.cruiseState.enabled and
                           not CS.out.brakePressed and not CS.out.gasPressed))
     aol_lateral = aol_lateral_request(self.CP, CC)
+    if volt_camera_cc:
+      stock_steer_ready = (stock_cruise_fresh and CS.out.canValid and not CS.out.canTimeout and
+                           CS.out.cruiseState.available and volt_cc_forward_gear(CS.out.gearShifter) and
+                           (aol_lateral or CS.out.cruiseState.enabled and not
+                            (CS.out.brakePressed or CS.out.gasPressed or CS.out.regenBraking)))
     if self.hybrid_profile is not None:
       stock_steer_ready = hybrid_lateral_ready(CS, now_nanos) and (aol_lateral or
                            CS.out.cruiseState.enabled and not CS.out.brakePressed and not CS.out.gasPressed)
@@ -682,7 +688,7 @@ class CarController(CarControllerBase):
       # Initialize ASCMLKASteeringCmd counter using the camera until we get a msg on the bus
       if (CS.loopback_lka_steering_cmd_ts_nanos == 0 and not self.bolt_steering_receipt_seeded and
           not self.bolt_pedal_removed and not (self.hybrid_profile is not None and self.hybrid_profile.removed)):
-        self.lka_steering_cmd_counter = CS.pt_lka_steering_cmd_counter + 1
+        self.lka_steering_cmd_counter = (CS.cam_lka_steering_cmd_counter if volt_camera_cc else CS.pt_lka_steering_cmd_counter) + 1
 
       if lat_active and not (self.ordinary_cc_profile and CC.enabled and not CS.out.cruiseState.enabled and not aol_lateral):
         new_torque = int(round(actuators.torque * self.params.STEER_MAX))
@@ -1232,7 +1238,7 @@ class CarController(CarControllerBase):
       # While car is braking, cancel button causes ECM to enter a soft disable state with a fault status.
       # A delayed cancellation allows camera to cancel and avoids a fault when user depresses brake quickly
       cancel_requested = CC.cruiseControl.cancel
-      if (is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP)):
+      if is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP) or volt_camera_cc:
         cancel_requested = cancel_requested and stock_cruise_fresh and CS.out.cruiseState.available and CS.out.cruiseState.enabled
       self.cancel_counter = self.cancel_counter + 1 if cancel_requested else 0
 
