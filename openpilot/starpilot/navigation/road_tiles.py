@@ -95,6 +95,13 @@ def tiles_in_radius(latitude: float, longitude: float, radius_m: float, zoom: in
   return [key for _, key in sorted(keys)]
 
 
+def _segment_samples(start: tuple[float, float], end: tuple[float, float]):
+  dx, dy = end[0] - start[0], end[1] - start[1]
+  intervals = int(max(abs(dx), abs(dy)) * 2) + 1
+  for i in range(1, intervals + 1):
+    yield start[0] + dx * i / intervals, start[1] + dy * i / intervals
+
+
 def corridor_tiles(points: Sequence[tuple[float, float]], radius_tiles: int = 1, zoom: int = DATA_ZOOM,
                    limit: int = 4000) -> list[TileKey]:
   """Tiles along a (latitude, longitude) polyline, in travel order."""
@@ -105,11 +112,7 @@ def corridor_tiles(points: Sequence[tuple[float, float]], radius_tiles: int = 1,
   wrap = 1 << zoom
   for latitude, longitude in points:
     point = world_xy(latitude, longitude, zoom)
-    samples = [point]
-    if previous is not None:
-      steps = int(max(abs(point[0] - previous[0]), abs(point[1] - previous[1])) * 2)
-      samples = [(previous[0] + (point[0] - previous[0]) * i / (steps + 1),
-                  previous[1] + (point[1] - previous[1]) * i / (steps + 1)) for i in range(1, steps + 2)]
+    samples = (point,) if previous is None else _segment_samples(previous, point)
     previous = point
     for sx, sy in samples:
       x, y = int(sx), int(sy)

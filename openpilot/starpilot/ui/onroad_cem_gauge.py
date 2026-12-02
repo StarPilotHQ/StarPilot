@@ -35,6 +35,9 @@ ROAD_THICKNESS = 4.0 * SCALE
 ROAD_HALF_SIZE = 40.0 * SCALE
 ROAD_EDGE_INSET = 2.0 * SCALE
 FILL_ALPHA = 90
+_ROAD_T = tuple(i / ROAD_SEGMENTS for i in range(ROAD_SEGMENTS + 1))
+_ROAD_ROWS = tuple((t, t ** PERSPECTIVE_EXPONENT, ROAD_W_BOTTOM - t * (ROAD_W_BOTTOM - ROAD_W_TOP)) for t in _ROAD_T)
+_ROAD_STROKES = tuple(ROAD_THICKNESS * (1.0 - 0.6 * t) for t in _ROAD_T[:-1])
 
 STOP_DISTANCE_MAX = 60.0
 
@@ -190,20 +193,16 @@ class AetherGauge:
     self._current_road_h = self._road_h_filter.update(_get_road_height(data))
     road_h = self._current_road_h
 
-    for i in range(ROAD_SEGMENTS + 1):
-      t = i / ROAD_SEGMENTS
-      offset = _get_perspective_offset(t, data)
-      cx_t = icx + offset
+    top_offset = _get_perspective_offset(1.0, data)
+    for t, perspective, w_t in _ROAD_ROWS:
+      cx_t = icx + top_offset * perspective
       y_t = bottom - t * road_h
-      w_t = ROAD_W_BOTTOM - t * (ROAD_W_BOTTOM - ROAD_W_TOP)
 
       points_left.append(rl.Vector2(cx_t - w_t, y_t))
       points_right.append(rl.Vector2(cx_t + w_t, y_t))
 
     fill_color = _with_alpha(data.color, FILL_ALPHA)
-    for i in range(ROAD_SEGMENTS):
-      t = i / ROAD_SEGMENTS
-      stroke = ROAD_THICKNESS * (1.0 - 0.6 * t)
+    for i, stroke in enumerate(_ROAD_STROKES):
       rl.draw_triangle(points_left[i], points_right[i], points_left[i+1], fill_color)
       rl.draw_triangle(points_right[i], points_right[i+1], points_left[i+1], fill_color)
       rl.draw_line_ex(points_left[i], points_left[i+1], stroke, COLOR_SHADOW)

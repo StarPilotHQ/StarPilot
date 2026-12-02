@@ -52,18 +52,25 @@ def read_log(path: Path, limit: int, *, tail: bool = False) -> bytes:
     fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
   finally:
     os.close(directory)
-  with os.fdopen(fd, "rb") as handle:
-    info = os.fstat(handle.fileno())
-    if not stat.S_ISREG(info.st_mode):
-      raise OSError("Not a regular Android Auto log")
-    if tail:
-      handle.seek(max(0, info.st_size - limit))
-    elif info.st_size > limit:
-      raise OSError("Android Auto log exceeds the size limit")
-    data = handle.read(limit + 1)
-    if len(data) > limit:
-      raise OSError("Android Auto log exceeds the size limit")
-    return data
+  try:
+    with os.fdopen(fd, "rb", closefd=False) as handle:
+      info = os.fstat(handle.fileno())
+      if not stat.S_ISREG(info.st_mode):
+        raise OSError("Not a regular Android Auto log")
+      if tail:
+        handle.seek(max(0, info.st_size - limit))
+      elif info.st_size > limit:
+        raise OSError("Android Auto log exceeds the size limit")
+      expected = min(info.st_size, limit)
+      data = handle.read(expected + 1)
+      if expected < len(data) <= limit:
+        # A session may still be growing. Keep the same hard bound on its tail.
+        data += handle.read(limit + 1 - len(data))
+      if len(data) > limit:
+        raise OSError("Android Auto log exceeds the size limit")
+      return data
+  finally:
+    os.close(fd)
 
 
 def events_from_bytes(data: bytes) -> list[dict]:
