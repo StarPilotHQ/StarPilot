@@ -83,6 +83,10 @@ class LongitudinalExtension:
   def transition(self, native_state, previous_state, active, CS, a_target, should_stop, accel_limits, *,
                  context):
     self.corolla_prerelease = False
+    if self.toyota_stopped_lead and self.toyota_output is not None:
+      self.toyota_output.observe_go(
+        a_target, CS.vEgo, should_stop, context.leads,
+        interrupted=bool(not active or CS.brakePressed or CS.gasPressed or context.force_stop_braking or not CS.canValid or CS.canTimeout))
     start_evidence = context.start_evidence
     gm_start_evidence = context.gm_start_evidence
     vehicle_stop_evidence = context.vehicle_stop_evidence
