@@ -599,7 +599,8 @@ class LongitudinalPlanner:
       blocked=bool(boost_blocked or convergence_blocked or
                    not (converge or traffic_mode is True) or self.personality_boost_scale == 0.0),
       scale=self.personality_boost_scale, converge=converge,
-      follow_seconds=float(self.mpc.params[0, 4]) if converge else None)
+      follow_seconds=float(self.mpc.params[0, 4]) if converge else None,
+      uncapped=ceiling.effective_mps is None and navigation_target is None)
     if boost_blocked or relaxed or traffic_mode is True or self.personality_boost_scale == 0.0:
       self.personality_accel_boost.reset()
     else:
