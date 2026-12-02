@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from functools import lru_cache
 import gzip
+import hashlib
 from ipaddress import IPv4Address, ip_address, ip_network
 import json
 import mimetypes
@@ -229,7 +230,9 @@ def static_asset(path: str, identity: tuple[int, int, int]):
   packed = gzip.compress(body, compresslevel=5, mtime=0) if compressible and len(body) > 1024 else body
   if len(packed) >= len(body):
     packed = body
-  return body, packed, content_type
+  plain_etag = '"' + hashlib.sha256(body).hexdigest() + '"'
+  packed_etag = plain_etag if packed is body else '"' + hashlib.sha256(packed).hexdigest() + '"'
+  return body, packed, content_type, plain_etag, packed_etag
 
 
 class _LocalHTTPHandler(BaseHTTPRequestHandler):

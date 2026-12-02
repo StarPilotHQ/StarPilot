@@ -4,8 +4,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import json
 
-from opendbc.car.mock.values import CAR as MOCK
-from opendbc.car.values import PLATFORMS
 from openpilot.starpilot.saved_document import WriteResult, commit_exact
 from openpilot.starpilot.saved_source import read_saved
 
@@ -31,6 +29,8 @@ class SelectionSnapshot:
 
 
 def choices() -> tuple[VehicleChoice, ...]:
+  from opendbc.car.mock.values import CAR as MOCK
+  from opendbc.car.values import PLATFORMS
   result = []
   for platform, member in PLATFORMS.items():
     if platform == MOCK.MOCK:
@@ -50,8 +50,14 @@ def choices() -> tuple[VehicleChoice, ...]:
   return tuple(sorted(result, key=lambda item: (item.make, item.label, item.platform)))
 
 
+def _registered(platform: str) -> bool:
+  from opendbc.car.mock.values import CAR as MOCK
+  from opendbc.car.values import PLATFORMS
+  return type(platform) is str and platform in PLATFORMS and platform != MOCK.MOCK
+
+
 def encode(platform: str | None) -> bytes:
-  if platform is not None and (type(platform) is not str or platform not in PLATFORMS or platform == MOCK.MOCK):
+  if platform is not None and not _registered(platform):
     raise ValueError('unregistered vehicle')
   return json.dumps({'version': VERSION, 'platform': platform}, separators=(',', ':'), sort_keys=True).encode()
 
@@ -72,7 +78,7 @@ def decode(raw: bytes | None) -> str | None:
   if type(document) is not dict or set(document) != {'version', 'platform'} or type(document['version']) is not int or document['version'] != VERSION:
     raise ValueError('invalid vehicle selection')
   platform = document['platform']
-  if platform is not None and (type(platform) is not str or platform not in PLATFORMS or platform == MOCK.MOCK):
+  if platform is not None and not _registered(platform):
     raise ValueError('unregistered vehicle')
   return platform
 
@@ -92,7 +98,10 @@ def startup_candidate(params, *, developer_fingerprint: bool = False) -> str | N
     return None
   snapshot = read_selection(params)
   # Invalid saved intent must not quietly select a different car through CAN.
-  return snapshot.platform if snapshot.readable and snapshot.valid else MOCK.MOCK
+  if snapshot.readable and snapshot.valid:
+    return snapshot.platform
+  from opendbc.car.mock.values import CAR as MOCK
+  return MOCK.MOCK
 
 
 class VehicleSelectionOwner:

@@ -72,6 +72,17 @@ class TestScalarProjection(unittest.TestCase):
     self.assertFalse(collision["valid_page_a_b"])
     self.assertNotIn("setting_page_a_b", collision)
 
+  def test_encoded_limit_counts_overwritten_fields_and_escaped_values(self):
+    mode = replace(self.row(), choices=("🧀", "On"), default_value="🧀")
+    rows = (("known_lane", replace(mode, key="Mode")), ("lane", replace(mode, key="Mode")))
+    result = settings._fields(rows)
+    fields = {key: value for key, value in result.items() if not key.startswith("settings_")}
+    budget = len(json.dumps(fields).encode()) + 128
+    with patch.object(settings, "MAX_BYTES", budget):
+      self.assertEqual(settings._fields(rows), result)
+    with patch.object(settings, "MAX_BYTES", budget - 1):
+      self.assertEqual(settings._fields(rows)["settings_count"], 1)
+
 
 class TestActualSettingsOwners(unittest.TestCase):
   def setUp(self):
