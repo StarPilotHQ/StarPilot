@@ -303,6 +303,10 @@ class CarController(CarControllerBase):
       can_sends.extend(self.create_can_msgs(apply_steer_req, apply_torque, torque_fault, set_speed_in_units, accel,
                                             stopping, hud_control, actuators, CS, CC, lead_data=lead_data))
 
+      if self.CP.carFingerprint == CAR.HYUNDAI_I30_2026 and not can_sends:
+        apply_torque = self.apply_torque_last = 0
+        self.angle_limit_counter = 0
+
       if (self.software_cruise_enabled and self.cancel_counter <= CANCEL_BUTTON_DELAY_FRAMES and
           not CC.cruiseControl.resume and not CC.cruiseControl.cancel and not CC.cruiseControl.override):
         command = self.software_cruise_command
@@ -332,6 +336,12 @@ class CarController(CarControllerBase):
                       hud_control, actuators, CS, CC, *, lead_data=None):
     _projection = self.learning_projection_observer
     can_sends = []
+
+    if self.CP.carFingerprint == CAR.HYUNDAI_I30_2026:
+      camera = CS.lkas11
+      if (not (CC.enabled and CC.latActive and CS.out.cruiseState.enabled) or
+          not camera or camera["CR_Lkas_StrToqReq"] != 0 or camera["CF_Lkas_ActToi"] or camera["CF_Lkas_ToiFlt"]):
+        return can_sends
 
     # HUD messages
     hud_enabled = CC.enabled or (self.CP.carFingerprint == CAR.KIA_STINGER_2022 and CC.latActive)
@@ -388,7 +398,7 @@ class CarController(CarControllerBase):
       self._ray_lkas11_active = True
 
     if self.CP.carFingerprint == CAR.HYUNDAI_I30_2026:
-      return can_sends if CC.enabled and CC.latActive and CS.out.cruiseState.enabled else []
+      return can_sends
 
     # Button messages
     if not self.CP.openpilotLongitudinalControl or self._ray_pedal:
