@@ -414,6 +414,8 @@ export const ONROAD_LAYOUT_TEMPLATE = `
               </section>
               <section v-if="!projection" v-show="state.inspectorPanel === 'road'" class="gx-layout__colors" aria-label="Path and lane colors">
                 <div class="gx-layout__subhead"><h4>Path &amp; Lane Colors</h4><button class="gx-btn gx-btn--tonal" type="button" :disabled="!editAvailable || !!state.drag" @click="resetRoad" aria-label="Reset road colors" title="Reset road colors">Reset</button></div>
+                <GalaxySettingRow feedback="draft" :row="switchRow('Blind-Spot Lane Shading', state.draft.blindSpotLaneShading === true, 'Shade the adjacent lane red when a vehicle is detected in your blind spot. Applies to both comma layouts.')" :index="0"
+                  :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(_, value) => setBlindSpotLaneShading(value === 'On')" />
                 <label>Path style<GalaxySelect class="gx-field gx-field--full" :value="roadMode" :disabled="!editAvailable || !!state.drag" @change="setRoadMode($event.target.value)">
                   <option value="acceleration">Acceleration colors</option>
                   <option value="color">Custom color</option><option value="rainbow">Rainbow Road</option>

@@ -50,6 +50,26 @@ class ModelGeometry:
   _road_edge_stds: np.ndarray
   _acceleration_x: np.ndarray
 
+  def _draw_blind_spot_lanes(self, *, offset: tuple[float, float] = (0.0, 0.0)) -> None:
+    sides = self.road_style.get("blindSpotSides")
+    if not sides or not ui_state.sm.all_checks(["modelV2", "extrinsicsCalibration"]):
+      return
+
+    for occupied, first in zip(sides, (0, 2), strict=True):
+      if not occupied or len(self._lane_line_probs) <= first + 1 or not np.all(self._lane_line_probs[first:first + 2] > 0.25):
+        continue
+      left, right = (line.raw_points for line in self._lane_lines[first:first + 2])
+      count = min(len(left), len(right))
+      boundaries = np.stack((left[:count], right[:count]))
+      projected = boundaries @ self._car_space_transform.T
+      valid = (np.isfinite(projected).all(axis=(0, 2)) & (projected[:, :, 2] > 1e-6).all(axis=0) &
+               (boundaries[:, :, 0] <= MAX_DRAW_DISTANCE).all(axis=0) & (boundaries[0, :, 1] < boundaries[1, :, 1]))
+      projected = projected[:, valid]
+      if projected.shape[1] < 2:
+        continue
+      points = projected[:, :, :2] / projected[:, :, 2:3] + np.asarray(offset, dtype=np.float32)
+      draw_polygon(self._rect, np.vstack((points[0], points[1, ::-1])), rl.Color(219, 41, 56, 112))
+
   def set_transform(self, transform: np.ndarray):
     transform = transform.astype(np.float32)
     if not np.array_equal(transform, self._car_space_transform):
@@ -190,6 +210,7 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     self._update_markers(sm)
 
     # Draw elements
+    self._draw_blind_spot_lanes()
     self._draw_lane_lines()
     self._draw_path(sm)
     self._draw_markers()

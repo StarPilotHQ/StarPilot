@@ -1267,6 +1267,15 @@ export const OnroadLayoutPage = {
       this.state.notice = ""
       showDraftChange()
     },
+    setBlindSpotLaneShading(enabled) {
+      if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) this.state.draft.blindSpotLaneShading = true
+      else delete this.state.draft.blindSpotLaneShading
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
     setReduceMotion(value) {
       if (this.state.profile !== 'large' || !this.editable || this.projection || this.state.drag || this.state.layerDrag || typeof value !== 'boolean') return
       const before = clone(this.state.draft)
