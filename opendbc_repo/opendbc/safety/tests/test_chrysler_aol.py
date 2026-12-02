@@ -108,8 +108,8 @@ class TestChryslerAolSafety(unittest.TestCase):
       self.assertEqual(self.native.aol_get_permission_mask(), 1)
       self.assertFalse(self.native.get_controls_allowed())
 
-  def test_main_cancel_permanent_and_heartbeat_revoke_native_arm(self):
-    for reason in ('main', 'cancel', 'permanent', 'heartbeat'):
+  def test_main_permanent_and_heartbeat_revoke_native_arm(self):
+    for reason in ('main', 'permanent', 'heartbeat'):
       self.arm()
       if reason == 'heartbeat':
         self.native.set_aol_test_heartbeat(False)
@@ -122,7 +122,7 @@ class TestChryslerAolSafety(unittest.TestCase):
       self.assertEqual(self.native.aol_get_permission_mask(), 0, reason)
       if reason == 'main':
         # Non-Hybrid default MAIN mode admits a new physical MAIN cycle.
-        # This does not excuse a still-current cancel/permanent-fault inhibit.
+        # This does not excuse a still-current permanent-fault inhibit.
         self.feed(25, main=True)
         self.assertEqual(self.native.aol_get_permission_mask(), 1)
 
@@ -202,27 +202,29 @@ class TestChryslerAolSafety(unittest.TestCase):
     frame = create_lkas_command(self.packer, self.cp, 0, False)
     self.assertFalse(self.native.safety_tx_hook(self.packet(frame)))
 
-  def test_cancel_with_still_active_stock_requires_a_fresh_set_epoch(self):
+  def test_cancel_preserves_armed_lateral_and_blocks_unarmed_arming(self):
     for candidate in CHRYSLER_AOL_CARS:
       with self.subTest(candidate=candidate):
         self.select(candidate)
         for tick in range(1, 21):
           self.feed(tick)
-        self.feed(21, active=True)
+        # Unarmed CANCEL cannot arm lateral and inhibits until a fresh stock engagement.
+        self.feed(21, active=False, cancel=True)
+        self.native.aol_set_host_request(1)
+        self.assertEqual(self.native.aol_get_permission_mask(), 0)
+        self.feed(22, active=True)
         self.native.aol_set_host_request(1)
         self.assertEqual(self.native.aol_get_permission_mask(), 1)
-        self.feed(22, active=True, cancel=True)
-        self.assertEqual(self.native.aol_get_permission_mask(), 0)
-        self.feed(23, active=True)
-        self.native.aol_set_host_request(1)
-        self.assertEqual(self.native.aol_get_permission_mask(), 0)
+        # Armed CANCEL drops stock ACC (controls_allowed) while preserving native lateral permission.
+        self.feed(23, active=True, cancel=True)
+        self.assertEqual(self.native.aol_get_permission_mask(), 1)
         self.feed(24, active=False)
-        self.feed(25, active=True)
         self.native.aol_set_host_request(1)
-        self.assertEqual(self.native.aol_get_permission_mask(), 1)
-        self.feed(26, active=False, brake=True)
-        self.assertEqual(self.native.aol_get_permission_mask(), 1)
         self.assertFalse(self.native.get_controls_allowed())
+        self.assertEqual(self.native.aol_get_permission_mask(), 1)
+        # Turning Cruise MAIN off still immediately revokes lateral permission.
+        self.feed(25, active=False, main=False)
+        self.assertEqual(self.native.aol_get_permission_mask(), 0)
 
   def test_malformed_physical_buttons_require_fresh_engagement(self):
     for candidate in CHRYSLER_AOL_CARS:
