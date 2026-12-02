@@ -13,7 +13,8 @@ from opendbc.car.gm.pedal_capability import automatic_bolt_candidate
 from opendbc.car.gm.discovery import (automatic_trax_candidate, automatic_volt_ascm_candidate, automatic_volt_candidate,
                                      normal_bus0_topology as gm_normal_bus0_topology)
 from opendbc.car.gm.values import CAR as GM
-from opendbc.car.ford.discovery import (normal_bus0_selection as ford_normal_bus0_selection,
+from opendbc.car.ford.discovery import (LIGHTNING_EPS_ADDRESS, lightning_eps_retry_bus,
+                                       normal_bus0_selection as ford_normal_bus0_selection,
                                        normal_bus0_queries as ford_normal_bus0_queries, normal_bus_query_brand)
 from opendbc.car.volvo.discovery import normal_bus_topology as volvo_normal_bus_topology, v60_bus_topology as volvo_v60_bus_topology
 from opendbc.car.hyundai.discovery import kona_electric_se_candidate, normal_bus_topology
@@ -241,6 +242,12 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
         vin_rx_addr, vin_rx_bus, vin = get_vin(can_recv, can_send, (0, 1))
         ecu_rx_addrs = get_present_ecus(can_recv, can_send, set_obd_multiplexing)
         car_fw = get_fw_versions_ordered(can_recv, can_send, set_obd_multiplexing, vin, ecu_rx_addrs)
+      if (retry_bus := lightning_eps_retry_bus(car_fw)) is not None:
+        set_obd_multiplexing(False)
+        retry_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand='ford',
+                                   normal_bus_only=True, query_bus=retry_bus, identification_address=LIGHTNING_EPS_ADDRESS)
+        car_fw.extend(retry_fw)
+        ecu_rx_addrs.update((fw.responseAddress, fw.subAddress or None, fw.bus) for fw in retry_fw if fw.responseAddress > 0)
       cached = False
 
     exact_fw_match, fw_candidates = match_fw_to_car(car_fw, vin)
