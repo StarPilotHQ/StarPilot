@@ -734,6 +734,8 @@ class Controls:
       self.last_lane_centering_result = result
       if result.candidate_curvature is not None:
         new_desired_curvature = result.candidate_curvature
+    if self.last_lane_centering_result is None and parked_clearance is not None and parked_clearance.shift > 0.0:
+      self.lane_centering_inactive_reason = 'parked_clearance'
     previous_curvature = self.desired_curvature
     turn_now_ns, turn_boot_ns, turn_skew_ns = paired_clocks_ns()
     intersection_turn = self.lane_change_smoother.turn_evidence.observe(

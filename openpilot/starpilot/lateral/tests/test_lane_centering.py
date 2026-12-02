@@ -1314,6 +1314,12 @@ class TestCurveAwareStrength(unittest.TestCase):
     off = replace(settings, straight_strength=0.0)
     self.assertEqual(settled(LaneCenteringController(), observation(curved(0.1), settings=off)).correction, 0.0)
 
+  def test_reason_marks_curve_mode_only_when_curve_aware(self):
+    settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
+    self.assertEqual(settled(LaneCenteringController(), observation(curved(1.2), settings=settings), ticks=600).reason, 'curve')
+    self.assertEqual(settled(LaneCenteringController(), observation(curved(0.1), settings=settings)).reason, 'qualified')
+    self.assertEqual(settled(LaneCenteringController(), observation(curved(1.2)), ticks=600).reason, 'qualified')
+
   def test_strength_fades_between_curve_and_straight(self):
     settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
     controller = LaneCenteringController()

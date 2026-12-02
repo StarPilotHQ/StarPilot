@@ -528,4 +528,4 @@ class LaneCenteringController:
     max_step = MAX_CORRECTION_JERK * dt / speed / speed
     self._correction += clip_scalar(step, -max_step, max_step)
     self._correction = clip_scalar(self._correction, -MAX_CORRECTION, MAX_CORRECTION)
-    return self._result(base, "qualified")
+    return self._result(base, "curve" if curve_aware and self._curve >= 0.5 else "qualified")
