@@ -26,7 +26,7 @@ const staffActions = [
   ["investigate", "🔎", "Mark the report for further investigation."],
   ["overview", "🗂️", "Privately view status, priority, assignment, and diagnostics."],
   ["rename", "✏️", "Change the title displayed in the forum."],
-  ["reportType", "🔀", "Move this report to another report type or to driving."],
+  ["reportType", "🔀", "Move this report to another report type."],
   ["duplicate", "🔗", "Link this duplicate to the original report."],
   ["unassign", "👥", "Clear the current staff assignment."],
   ["removeTags", "➖", "Remove selected topic tags."],
@@ -388,11 +388,7 @@ export async function caseAction(storage,env,b){
 
 async function changeReportType(storage,env,b,record,thread){
   const {channel,user,actor,value}=b;
-  if(value==='driving'){
-    const card=supportCard('','**Driving review requested**\n<@'+actor+'> asked staff to review moving this report to Driving Reports. StarBot will post the review card in the staff room.',caseButtons(user,record.platform===undefined?'ios':record.platform));
-    const post=await botPost(env,channel,{...card,nonce:b.interaction,enforce_nonce:true,allowed_mentions:{parse:[]}});
-    return post.ok?'Sent to StarBot. Confirm the move on its review card in the staff room.':'Discord did not confirm the request. Check the thread before retrying.';
-  }
+  if(value==='driving')return 'StarBot handles driving reports. Run `/review-for-driving` in this ticket to send it for review.';
   const from=record.platform===undefined?'ios':record.platform;
   const platform=['ios','android'].includes(value)?value:value==='starport'?'android':from;
   const reportKind={starport:'starport',controller:'controller'}[value]||'connection';
