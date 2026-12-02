@@ -360,3 +360,42 @@ def _departure(standstill=True, present=True, radar=True, d=5.4, y=0., v=.4, a=.
 def test_corolla_lead_departure_requires_a_moving_radar_lead_and_go_plan(changes, expected):
   from openpilot.starpilot.longitudinal.force_stop_runtime import lead_departing
   assert lead_departing(*_departure(**changes)) is expected
+
+
+def _released(tolerant):
+  policy = LeadTakeoff()
+  for tick in range(8):
+    result = policy.step(True, frame(tick, track_swap_tolerant=tolerant), 0., True)
+  assert result == (.35, False)
+  return policy
+
+
+def test_radar_track_swap_on_the_same_car_keeps_the_departure():
+  swapped = replace(frame().leads[0], track_id=9, distance=4.7, speed=.5)
+  policy = _released(True)
+  assert policy.step(True, frame(8, leads=(swapped,), track_swap_tolerant=True), 0., True)[1] is False
+  back = replace(swapped, track_id=7, distance=4.6)
+  assert policy.step(True, frame(9, leads=(back,), track_swap_tolerant=True), 0., True)[1] is False
+
+
+def test_track_swap_still_resets_without_the_flag_or_for_a_different_object():
+  swapped = replace(frame().leads[0], track_id=9, distance=4.7, speed=.5)
+  assert _released(False).step(True, frame(8, leads=(swapped,)), 0., True) == (0., True)
+  farther = replace(frame().leads[0], track_id=9, distance=4.5 + 1.1 - .4)
+  faster = replace(frame().leads[0], track_id=9, speed=.4 + .7, acceleration=0.)
+  vision = replace(frame().leads[0], track_id=-1, radar=False)
+  for lead in (replace(farther, distance=5.2, speed=.2), faster, vision):
+    policy = _released(True)
+    policy.step(True, frame(8, leads=(lead,), track_swap_tolerant=True), 0., True)
+    assert policy.hold_floor is None or policy.confident_since in (None, frame(8).now_ns)
+
+
+@pytest.mark.parametrize('fingerprint,tolerant', [('TOYOTA_COROLLA_TSS2', True), ('TOYOTA_CAMRY_TSS2', False), ('HYUNDAI_IONIQ_6', False)])
+def test_only_corolla_projects_track_swap_tolerance(fingerprint, tolerant):
+  from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame as NativeFrame
+  sm = NativeFrame()
+  sm.recv_time = dict.fromkeys(sm, (NOW-5_000_000)/1e9)
+  cp = NS(carFingerprint=fingerprint, flags=1048, openpilotLongitudinalControl=True, passive=False, dashcamOnly=False, notCar=False)
+  observed = project(sm, cp, stop_plan=StopPlan(model_ns=NOW-5_000_000, takeoff_light_observed=True),
+                     now_ns=NOW, drive_id=DRIVE, acceleration_max=3.5, mpc_accel=0., follow_seconds=1.45)
+  assert observed is not None and observed.track_swap_tolerant is tolerant
