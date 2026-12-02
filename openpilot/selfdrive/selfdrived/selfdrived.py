@@ -1377,6 +1377,11 @@ class SelfdriveD:
     for alert_type in DEPARTURE_ALERTS:
       if alert_type not in retained_types:
         self.AM.alerts.pop(alert_type, None)
+    shutdown_popup = 'accFaulted/permanent'
+    if any(alert.alert_type == shutdown_popup for alert in alerts):
+      from openpilot.selfdrive.selfdrived.events import parked_cruise_shutdown
+      if parked_cruise_shutdown(CS, self.sm, time.monotonic(), enabled=self.enabled, active=self.active):
+        alerts = [alert for alert in alerts if alert.alert_type != shutdown_popup]
     self.AM.add_many(self.sm.frame, alerts)
     self.AM.process_alerts(self.sm.frame, clear_event_types)
     if self.CP.brand == 'gm' and self.AM.current_alert.alert_type.startswith('wrongGear/') and CS.canValid and not CS.canTimeout:

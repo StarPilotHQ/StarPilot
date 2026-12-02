@@ -49,6 +49,17 @@ class ET:
 EVENT_NAME = {v: k for k, v in EventName.schema.enumerants.items()}
 
 
+def parked_cruise_shutdown(CS, sm, now: float, *, enabled: bool, active: bool) -> bool:
+  if enabled or active or CS.gearShifter != 'park' or not CS.standstill or CS.cruiseState.enabled:
+    return False
+  if not all(sm.seen[s] and sm.valid[s] and sm.alive[s] and 0 <= now - sm.recv_time[s] <= .25
+             for s in ('deviceState', 'pandaStates')):
+    return False
+  pandas = sm['pandaStates']
+  return (not sm['deviceState'].started and len(pandas) > 0 and
+          all(not p.ignitionLine and not p.ignitionCan and not p.controlsAllowed and not len(p.faults) for p in pandas))
+
+
 class Events:
   def __init__(self, event_rules: dict | None = None):
     self.event_rules = EVENTS | event_rules if event_rules else EVENTS
