@@ -582,6 +582,10 @@ class SelfdriveD:
     from openpilot.starpilot.car.hyundai.aol import source_deadline_supported
     input_proof = getattr(self, 'aol_step_input_proof', None)
     from opendbc.car.mazda.stock_aol import qualified as qualified_mazda
+    from openpilot.starpilot.car.volkswagen.aol import manual_mqb_cancel_join
+    mqb_cancel_join = (input_proof is not None and input_proof[8] and not REPLAY and self.aol_replay and self.axis_transport_required and
+      self.CP.brand == 'volkswagen' and manual_mqb_cancel_join(self.CP) and self.aol_settings is not None and
+      self.aol_settings.enabled and not any(self.aol_settings.cancel_actions))
     reconcile_input = bool(input_proof is not None and not REPLAY and self.aol_replay and self.axis_transport_required and
                            (source_deadline_supported(self.CP) or self.ford_source_deadline_supported() or
                             qualified_mazda(self.CP, marked_only=True) or getattr(self, 'hybrid_input_reconcile', False)) and
@@ -589,6 +593,9 @@ class SelfdriveD:
                            (input_proof[8] or input_proof[9]))
     self.aol_event_input_reconcile = reconcile_input
     CS = self.refresh_event_car_state(CS)
+    if mqb_cancel_join and input_proof[0] == self.aol_session_id and any(
+        valid and physical_cancel(sample, self.CP) for sample, valid in getattr(self, 'car_state_samples', ())):
+      self.aol_event_input_reconcile = reconcile_input = True
     if not reconcile_input:
       # Other vehicle owners retain their original ordering. In particular,
       # GM's exact steering companion must not lose an earlier source's fault
@@ -1656,7 +1663,8 @@ class SelfdriveD:
       from openpilot.starpilot.car.volkswagen.aol import physical_cancel_lateral_allowed
       native = current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=self.aol_session_id)
       if physical_cancel_lateral_allowed(self.CP, CS, intent, native, settings=self.aol_settings,
-          previous=decision, source_ns=source_ns, now_ns=now_ns, axis_session_id=self.aol_session_id):
+          previous=decision, source_ns=source_ns, now_ns=now_ns, axis_session_id=self.aol_session_id,
+          cancel_samples=getattr(self, 'car_state_envelopes', ())):
         user_disable = any(event.userDisable and event.name != EventName.buttonCancel for event in self.events.to_msg())
     if (user_disable and fresh_successor and self.CP.brand == 'chrysler' and
         decision.lateral_active and not decision.longitudinal_active):
@@ -2048,7 +2056,8 @@ class SelfdriveD:
                              volkswagen_cancel_lateral_allowed(self.CP, CS, intent, native,
                                settings=self.aol_settings, previous=getattr(self, 'aol_axis_decision', None),
                                source_ns=getattr(self, 'aol_car_state_log_ns', 0), now_ns=now_ns,
-                               axis_session_id=getattr(self, 'aol_session_id', '')) or
+                               axis_session_id=getattr(self, 'aol_session_id', ''),
+                               cancel_samples=getattr(self, 'car_state_envelopes', ())) or
                              chrysler_cancel_lateral_allowed(self.CP, CS, intent, native,
                                settings=self.aol_settings, previous=getattr(self, 'aol_axis_decision', None),
                                source_ns=getattr(self, 'aol_car_state_log_ns', 0), now_ns=now_ns,
