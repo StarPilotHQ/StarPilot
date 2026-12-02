@@ -85,10 +85,10 @@ class SignDetections:
 
 
 class TrafficSignModelCore(model.VisionModelCore):
-  DETECTOR_SHA256 = 'dd9398ca0df68abdbc1120d41859d17d634a21a625b1191d10b5e4ddf88de7c8'
+  DETECTOR_SHA256 = '56c847ce33ef4d46a41660b13e02c90b0bd7fb5b80746905b8d5ae152fc50f01'
   PROPOSAL_LOGIT_CALIBRATION = .16
   PUBLISHED_SCORE_MARGIN = .001
-  STOP_PROJECTION_SHA256 = "a744df1b585bfd80a2a983229509f52bf2f09714d9df011109ad1b8b875aaecc"
+  STOP_PROJECTION_SHA256 = "f1740735f21c43cd51b7fdd18d33ac2ad8398d45f4d5a1469879878f8e76f270"
   ASSET_MANIFEST = (DETECTOR_SHA256, model.VisionModelCore.CLASSIFIER_SHA256, MODEL_SHA256, STOP_PROJECTION_SHA256)
   MODEL_ID = (hashlib.sha256(("vision_joint_stop_projection_identity_v1\n" + "\n".join(ASSET_MANIFEST) + "\n").encode()).hexdigest() +
               ":" + model.VisionModelCore.CLASSIFIER_SHA256)

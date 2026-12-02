@@ -1,3 +1,17 @@
+## Detector execution graph (December 2, 2026)
+
+The joint detector and STOP-only projection use the standard ONNX opset 24
+Swish operator for single-consumer sigmoid-and-multiply pairs with the same
+input. Both graphs retain the trained weights and output names of the prior
+release. The joint graph SHA-256 is `56c847ce33ef4d46a41660b13e02c90b0bd7fb5b80746905b8d5ae152fc50f01`;
+the STOP-only graph SHA-256 is `f1740735f21c43cd51b7fdd18d33ac2ad8398d45f4d5a1469879878f8e76f270`.
+
+OpenCV 4.11 loaded and ran both models on Linux ARM64. Offline comparison
+preserved the selected speeds and STOP boxes on 1,486 development frames.
+The maximum published confidence differences were 0.000000675 for speed
+and 0.00000114 for STOP. Fifty-three ordered source frames retained their
+confirmation outcomes. Timing measurements came from offline replay.
+
 ## Current small-sign recovery branch (November 12, 2026)
 
 The joint detector is 9,742,928 bytes, SHA-256
