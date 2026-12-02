@@ -8,7 +8,7 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.starpilot.ui import clip
 from openpilot.starpilot.ui.feature_settings_state import (
-  FeatureRow, FeatureSettingsState, FeatureUiAction, FEATURE_CONFIRM_ACTIONS, is_long_confirm_action, boolean_value as _boolean_value,
+  FeatureRow, FeatureSettingsState, FeatureUiAction, lane_strength_level, FEATURE_CONFIRM_ACTIONS, is_long_confirm_action, boolean_value as _boolean_value,
   FEATURE_ROW_HEIGHT, FEATURE_CONTROL_LEFT, FEATURE_CONTROL_RIGHT,
   FEATURE_BUTTON_TOP, FEATURE_BUTTON_HEIGHT, FEATURE_ACTION_MARGIN, FEATURE_HEADER_HEIGHT,
   FEATURE_TAP_SLOP, FEATURE_FLICK_DISTANCE, FEATURE_PAGE_COUNTER_WIDTH, TOOLBAR_LABEL_WIDTH,
@@ -171,7 +171,7 @@ class FeatureSettingsView:
             continue
           has_control = bool(row.actions or row.page or _confirmation(row) or row.available or value is not None)
           width = (feature_action_left(row) - 24 if has_control else 2094) - (left + 55)
-          detail = value_text(row) if row.key == "LaneCenteringStrength" else row.value + (" " + row.unit if row.unit and row.value != "Auto" else "")
+          detail = value_text(row) if lane_strength_level(row) is not None else row.value + (" " + row.unit if row.unit and row.value != "Auto" else "")
           if value is not None or (row.available and not row.actions and not row.page and not _confirmation(row) and not row.repair_value):
             detail = ""
           if row.page and detail in ("Saved settings", "Saved preferences", "Saved profiles"):
@@ -261,7 +261,7 @@ class FeatureSettingsView:
                 self._center(self._elide(row.repair_value, FontRole.MEDIUM, DETAIL_SIZE, action.width - 24), DETAIL_SIZE,
                              rl.Rectangle(action.x, action.y + action.height / 2, action.width, action.height / 2))
             else:
-              display_value = (value_text(row) if row.key == "LaneCenteringStrength" else
+              display_value = (value_text(row) if lane_strength_level(row) is not None else
                                row.value + (" " + row.unit if row.unit and row.value != "Auto" else ""))
               self._center(self._elide(display_value, FontRole.NORMAL, LABEL_SIZE, action.width - 24), LABEL_SIZE,
                            rl.Rectangle(action.x, y + 12, action.width, FEATURE_BUTTON_TOP - 24), role=FontRole.NORMAL)
