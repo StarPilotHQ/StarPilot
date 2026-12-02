@@ -23,6 +23,8 @@ from opendbc.car.gm.values import (malibu_hybrid_profile, MALIBU_HYBRID_SOURCES,
                                    is_volt_sdgm_accepted_envelope, volt_sdgm_accepted_accel_max)
 from opendbc.car.interfaces import CarInterfaceBase, TorqueFromLateralAccelCallbackType, LateralAccelFromTorqueCallbackType
 from opendbc.car.vin import VIN_UNKNOWN, is_valid_vin
+from opendbc.car.gm.discovery import volt_camera_cc_layout
+from opendbc.car.gm.values import VOLT_CAMERA_CC_WORD
 
 TransmissionType = structs.CarParams.TransmissionType
 NetworkLocation = structs.CarParams.NetworkLocation
@@ -274,6 +276,13 @@ class CarInterface(CarInterfaceBase):
         ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.noOutput)]
       else:
         ret.safetyConfigs[0].safetyParam = VOLT_CC_F1_WORD if f1 else int(GMSafetyFlags.EV | GMSafetyFlags.NO_ACC)
+
+    elif candidate == CAR.CHEVROLET_VOLT_CAMERA_CC:
+      ret.networkLocation = NetworkLocation.fwdCamera
+      ret.radarUnavailable = True
+      ret.pcmCruise = True
+      ret.minEnableSpeed = -1.
+      ret.openpilotLongitudinalControl = ret.alphaLongitudinalAvailable = False
 
     elif candidate in CC_GATEWAY_STOCK_CAR:
       # Start with stock PCM ownership; qualified button-control owners override below.
@@ -794,7 +803,14 @@ class CarInterface(CarInterfaceBase):
       ret.longitudinalTuning.kiV = [.09, .13, .19, .28]
       ret.stopAccel = -.25
 
-    if candidate in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CAMERA,
+    if candidate == CAR.CHEVROLET_VOLT_CAMERA_CC:
+      ret.dashcamOnly = not volt_camera_cc_layout(fingerprint)
+      ret.steerActuatorDelay = .2
+      CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.gm, VOLT_CAMERA_CC_WORD) if not ret.dashcamOnly else
+                           get_safety_config(structs.CarParams.SafetyModel.noOutput)]
+
+    if candidate in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_VOLT_CAMERA_CC,
                      CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_VOLT_2019):
       ret.minSteerSpeed = 7 * CV.MPH_TO_MS
     if candidate == CAR.CHEVROLET_VOLT_CC and supported_pedal_detected(fingerprint, CanBus.POWERTRAIN, supported=True):
