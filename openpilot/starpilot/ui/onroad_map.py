@@ -148,10 +148,13 @@ def line_strip(points: np.ndarray, offsets: np.ndarray, half_width: float, bound
     return np.empty((0, 2), np.float32)
   lengths = (ends - starts)[keep]
   line_offsets = np.concatenate(([0], np.cumsum(lengths)[:-1]))
-  index = np.arange(int(lengths.sum())) - np.repeat(line_offsets, lengths) + np.repeat(starts[keep], lengths)
-  p = points[index].astype(np.float32)
+  if keep.all():
+    p = points[starts[0]:ends[-1]].astype(np.float32, copy=False)
+  else:
+    index = np.arange(int(lengths.sum())) - np.repeat(line_offsets, lengths) + np.repeat(starts[keep], lengths)
+    p = points[index].astype(np.float32, copy=False)
   first = np.zeros(len(p), bool)
-  first[np.concatenate(([0], np.cumsum(lengths)[:-1]))] = True
+  first[line_offsets] = True
   last = np.roll(first, -1)
   last[-1] = True
 
@@ -179,8 +182,10 @@ def line_strip(points: np.ndarray, offsets: np.ndarray, half_width: float, bound
   strip[1::2] = p + offset
   # Repeat the last vertex of each line and the first of the next: two zero-area
   # triangles bridge the gap and keep every real triangle's winding.
+  if len(line_offsets) == 1:
+    return strip
   repeat = np.ones(len(strip), np.int64)
-  line_starts = np.flatnonzero(first) * 2
+  line_starts = line_offsets * 2
   repeat[line_starts[1:]] += 1
   repeat[line_starts[1:] - 1] += 1
   return np.repeat(strip, repeat, axis=0)

@@ -598,13 +598,20 @@ class DriveStatsOwner:
     day = now.date()
     monday = day - timedelta(days=day.weekday())
     dates = [(monday + timedelta(days=n)).isoformat() for n in range(7)]
-    complete = [r for r in self._records.values() if _has_stats(r) and not r['ignored']]
-    complete.sort(key=lambda r: (r.get('startTime') or 0, r['routeId']), reverse=True)
     recent = sorted(self._records.values(), key=lambda r: (r.get('startTime') or 0, r['routeId']), reverse=True)
-    week = [r for r in complete if datetime.fromtimestamp(r['startTime'], zone).date().isoformat() in dates]
+    complete = [r for r in recent if _has_stats(r) and not r['ignored']]
+    week = []
+    past_seven_days = []
     daily = defaultdict(float)
-    for record in week:
-      daily[datetime.fromtimestamp(record['startTime'], zone).date().isoformat()] += record['distanceMeters']
+    sunday = monday + timedelta(days=6)
+    rolling_start = day - timedelta(days=6) if complete else day
+    for record in complete:
+      record_day = datetime.fromtimestamp(record['startTime'], zone).date()
+      if monday <= record_day <= sunday:
+        week.append(record)
+        daily[record_day.isoformat()] += record['distanceMeters']
+      if rolling_start <= record_day <= day:
+        past_seven_days.append(record)
     def sums(drives):
       return {'distanceMeters': sum(r['distanceMeters'] for r in drives),
               'durationSeconds': sum(r['durationSeconds'] for r in drives),
@@ -620,8 +627,7 @@ class DriveStatsOwner:
     totals = sums(complete)
     for key, value in self._legacy_totals.items():
       totals[key] += value
-    past_week = sums([r for r in complete if day - timedelta(days=6) <=
-                      datetime.fromtimestamp(r['startTime'], zone).date() <= day])
+    past_week = sums(past_seven_days)
     totals.update(aol_sums(complete))
     week_totals = sums(week)
     week_result = {'days': [{'date': date, 'distanceMeters': daily[date]} for date in dates],
@@ -647,7 +653,7 @@ class DriveStatsOwner:
                for f in self._failures.values()) else 'failed' if self._failures else 'ready')
     def public(record):
       return {key: value for key, value in record.items() if key not in ('sourceSignature', 'sourceManifest')}
-    included_recent = [record for record in recent if not record['ignored']]
+    last_drive = next((record for record in recent if not record['ignored']), None)
     return {'schemaVersion': SCHEMA_VERSION, 'isMetric': is_metric,
             'analysis': {'running': running, 'pending': pending, 'state': state,
                          'failed': len(self._failures),
@@ -658,7 +664,7 @@ class DriveStatsOwner:
                                                        self.clock() - f['firstAt'] >= MAX_RETRY_AGE_SECONDS}
                                       for key, f in self._failures.items()],
                          'scanIncomplete': self._scan_incomplete},
-            'totals': totals, 'pastWeek': past_week, 'week': week_result, 'lastDrive': public(included_recent[0]) if included_recent else None,
+            'totals': totals, 'pastWeek': past_week, 'week': week_result, 'lastDrive': public(last_drive) if last_drive is not None else None,
             'recentDrives': [public(r) for r in recent[:RECENT_LIMIT]], 'records': records, 'models': models,
             'coverage': {'scope': 'analyzedLocalRoutes', 'timezone': timezone, 'partialHistory': True,
                          'scanIncomplete': self._scan_incomplete, 'scanned': self._scanned,

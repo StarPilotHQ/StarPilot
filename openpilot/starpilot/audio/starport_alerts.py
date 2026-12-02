@@ -39,7 +39,12 @@ class AlertTap:
     try:
       samples = owner.loaded_sounds[sound]
       start = max(start, end - MAX_FRAMES)
-      part = samples.take(np.arange(start, end), mode='wrap')
+      count = end - start
+      offset = start % len(samples) if len(samples) else 0
+      if offset + count <= len(samples):
+        part = samples[offset:offset + count]
+      else:
+        part = samples.take(np.arange(offset, offset + count), mode='wrap')
       self.sock.send((part * 32768).clip(-32768, 32767).astype('<i2').tobytes())
     except OSError:
       if self.sock is not None:
