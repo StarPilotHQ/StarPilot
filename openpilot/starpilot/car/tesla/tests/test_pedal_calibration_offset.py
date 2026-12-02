@@ -42,20 +42,27 @@ def test_saved_onset_at_the_command_limit_is_refused(monkeypatch):
   assert not settings(monkeypatch, b'1.0', b'102.3').valid
 
 
-OWNER_FACTOR, OWNER_ZERO = b'0.973', b'6.062'   # harness session, models/pedal_calib.json (factor, zero_gp); to be
-                                                 # confirmed against the device's /data/params_bogpilot
+# (saved factor, saved zero, coast zero, coast raw, rest min bound, rest median range). owner: harness session,
+# models/pedal_calib.json (factor, zero_gp). device: the calibration the device most likely stored, inferred by the
+# harness from BogPilot's behaviour (models/pedal_calib_device.json). Both to be confirmed against /data/params_bogpilot.
+SAVED = {'owner': (b'0.973', b'6.062', 5.0343, 549, -6.2, (-4.7, -4.4)),
+         'device': (b'1.0095', b'6.0956', 5.1050, 550, -6.5, (-4.95, -4.65))}
 
 
-def test_owner_calibration_coast_zero_and_logged_rest_pedal(monkeypatch):
+@pytest.mark.parametrize('name', SAVED)
+def test_owner_calibration_coast_zero_and_logged_rest_pedal(monkeypatch, name):
   import json, os
   from opendbc.car.tesla.preap.pedal_contract import D, M1
-  result = settings(monkeypatch, OWNER_FACTOR, OWNER_ZERO)
+  factor, zero, coast, coast_raw, rest_min, (med_lo, med_hi) = SAVED[name]
+  result = settings(monkeypatch, factor, zero)
   assert result.valid and result.enabled
   cal = result.calibration
-  assert cal.zero == pytest.approx(6.062 - 1.0 / 0.973, abs=1e-4) == pytest.approx(5.0343, abs=1e-4)   # BogPilot calib.py
-  assert round((cal.zero - D) / M1) == 549                                         # coast point, raw channel 1
+  assert cal.zero == pytest.approx(float(zero) - 1.0 / float(factor), abs=1e-4) == pytest.approx(coast, abs=1e-4)   # BogPilot calib.py
+  assert round((cal.zero - D) / M1) == coast_raw                                   # coast point, raw channel 1
   path = os.path.join(os.path.dirname(pedal_preferences.__file__), '..', '..', '..', '..', 'opendbc_repo', 'opendbc',
                       'safety', 'tests', 'tesla_preap_pedal_rest_frames.json')
   rest = [cal.di(one * M1 + D) for one, _ in json.load(open(os.path.normpath(path)))]
-  # Logged resting pedal (1,790 frames): well below the panda's 2 DI gas threshold and inside its -5 DI floor margin.
-  assert max(rest) < 2.0 and -6.2 < min(rest) and -4.7 < sorted(rest)[len(rest) // 2] < -4.4
+  # Logged resting pedal (1,790 frames): well below the panda's 2 DI gas threshold, and above -6.5 DI, where the car's
+  # first enabled frame would start clamped at the panda's -5 DI floor (owner -6.08, device -6.38; the clamp path itself is
+  # covered in the panda tests, including the device range end where a few logged frames read under -6.5 DI).
+  assert max(rest) < 2.0 and rest_min < min(rest) and med_lo < sorted(rest)[len(rest) // 2] < med_hi

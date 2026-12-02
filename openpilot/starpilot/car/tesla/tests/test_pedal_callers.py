@@ -40,7 +40,7 @@ FAULTS = ['gas', 'brake', 'dropout', 'reverse', 'feedback_state', 'counter', 'ch
 
 @pytest.mark.parametrize('bus', [0, 2])
 @pytest.mark.parametrize('radar_mode', ['off', 'front', 'nosecone'])
-@pytest.mark.parametrize('fault,cal', [(fault, 'owner') for fault in FAULTS] +
+@pytest.mark.parametrize('fault,cal', [(fault, cal) for cal in ('owner', 'device') for fault in FAULTS] +
                          [(fault, 'unit') for fault in ('gas', 'brake', 'gas_state5', 'single_pull', 'bus1_runaway')])
 @pytest.mark.parametrize('aol', [False, True])
 def test_real_selected_pedal_fault_withdrawal_and_physical_reengagement(bus, radar_mode, fault, aol, cal, monkeypatch):

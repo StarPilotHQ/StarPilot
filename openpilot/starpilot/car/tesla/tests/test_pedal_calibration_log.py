@@ -65,17 +65,24 @@ def env(monkeypatch):
   monkeypatch.delenv('FINGERPRINT', raising=False)
 
 
+# saved strings as the device stores them -> (coast zero, coast raw). owner 0.973 / 6.062; device 1.0095 / 6.0956 (the
+# calibration the harness inferred from BogPilot's behaviour). The owner has not chosen yet: both are tested.
+RECORDED = {'owner': ('0.973', '6.062', 5.0343, 549), 'device': ('1.0095', '6.0956', 5.1050, 550)}
+
+
+@pytest.mark.parametrize('cal', RECORDED)
 @pytest.mark.parametrize('bus', (0, 2))
-def test_pedal_active_records_owner_calibration(bus, monkeypatch, env):
+def test_pedal_active_records_owner_calibration(bus, cal, monkeypatch, env):
+  factor, zero, coast, coast_raw = RECORDED[cal]
   handler = captured()
   try:
-    with actual_pedal_startup(bus, 'front', False, monkeypatch) as (card, _, calibration, _):
+    with actual_pedal_startup(bus, 'front', False, monkeypatch, calibration=cal) as (card, _, calibration, _):
       msg = only_record(handler)
       assert msg['mode'] == 'pedal_active' and msg['reason'] == ''
       assert msg['saved'] == {'NAPPedalEnabled': '1', 'NAPPedalCalibDone': '1', 'NAPPedalCanBus': str(bus),
-                              'NAPPedalCalibFactor': '0.973', 'NAPPedalCalibZero': '6.062'}
-      assert msg['coast_zero'] == pytest.approx(6.062 - 1 / 0.973, abs=1e-4) == pytest.approx(5.0343, abs=1e-4)
-      assert msg['coast_zero_raw'] == 549
+                              'NAPPedalCalibFactor': factor, 'NAPPedalCalibZero': zero}
+      assert msg['coast_zero'] == pytest.approx(float(zero) - 1 / float(factor), abs=1e-4) == pytest.approx(coast, abs=1e-4)
+      assert msg['coast_zero_raw'] == coast_raw
       assert msg['loaded'] == {'factor': calibration.factor, 'zero': calibration.zero, 'bus': bus}
       assert msg['coast_zero'] == calibration.zero
       assert msg['pedal_enabled'] and msg['pedal_valid'] and msg['radar_valid']

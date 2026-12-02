@@ -492,7 +492,21 @@ class CarOnPanda:
 # released pedal where the logged rest frames put it (median -4.55 DI); to be confirmed against /data/params_bogpilot.
 from opendbc.car.tesla.preap.pedal_contract import float32 as _f32
 OWNER = {'factor': _f32(0.973), 'zero': _f32(_f32(6.062) - 1.0 / _f32(0.973)), 'rest_di': -4.55}   # as pedal_preferences
-CALIBRATIONS = {'unit': {}, 'owner': OWNER}
+# The calibration the device most likely stored, inferred by the harness from BogPilot's own behaviour (first enabled
+# 0x551 raw 550 on 7 drives; gasPressed bracket [7.0608, 7.1116)): factor 1.0095, saved zero 6.0956, coast zero 5.105
+# (raw 550). The released pedal reads median -4.79 DI there (logged rest frames). DEVICE_LO / DEVICE_HI are the ends of
+# the plausible factor range (0.984, 1.036), each with the coast zero at the end of the coast-zero bracket [5.0797,
+# 5.1305) that keeps the gasPressed point inside its bracket: DEVICE_LO coast 5.0797 (raw 550.0), DEVICE_HI coast 5.1303
+# (raw 550.99: 550 truncated, as the command codec does, 551 rounded); saved zero about 6.096 for both. At DEVICE_HI the
+# logged rest minimum is -6.58 DI, under -6.5 DI, so a few logged frames take the -5 DI clamp path. The owner has not
+# chosen yet: all are tested.
+def _cal(factor, saved_zero, rest_di):
+  return {'factor': _f32(factor), 'zero': _f32(_f32(saved_zero) - 1.0 / _f32(factor)), 'rest_di': rest_di}
+DEVICE = _cal(1.0095, 6.0956, -4.79)
+DEVICE_LO = _cal(0.984, 6.0960, -4.65)
+DEVICE_HI = _cal(1.036, 6.0956, -4.95)
+CALIBRATIONS = {'unit': {}, 'owner': OWNER, 'device': DEVICE, 'device_lo': DEVICE_LO, 'device_hi': DEVICE_HI}
+SAVED = {name: cal for name, cal in CALIBRATIONS.items() if cal}        # the saved (non-unit) calibrations
 
 
 @pytest.mark.parametrize('calibration', CALIBRATIONS)
@@ -703,13 +717,14 @@ def test_without_aol_feedback_faults_still_withdraw_control(monkeypatch, fault):
 
 
 
-@pytest.mark.parametrize('factor,coast,zero', [(1., 30., 0.), (1.25, 30., 0.), (1., 0., 0.),
-                                               (OWNER['factor'], 30., OWNER['zero']), (OWNER['factor'], -8., OWNER['zero'])])
+@pytest.mark.parametrize('factor,coast,zero', [(1., 30., 0.), (1.25, 30., 0.), (1., 0., 0.)] +
+                         [(cal['factor'], coast, cal['zero']) for cal in SAVED.values() for coast in (30., -8.)])
 def test_first_enabled_frames_over_logged_rest_frames_with_the_panda_one_frame_ahead(factor, coast, zero):
   # 1,790 consecutive logged 0x552 frames at rest (00000021 seg 5, working hardware), replayed in order. About 35
   # engagements, each judged by the panda against a frame one newer than the car's. Coast 30: first frame at
-  # measured + 1.5 DI; coast 0 at factor 1 / zero 0 and coast -8 at the owner's calibration (the released pedal reads about
-  # -4.5 DI there): a coast point at or under the pedal, so the first frame is the measured pedal (NAP's seed).
+  # measured + 1.5 DI; coast 0 at factor 1 / zero 0 and coast -8 at the saved calibrations (the released pedal reads about
+  # -4.5 DI there; -4.65 to -4.95 at the device calibrations): a coast point at or under the pedal, so the first frame is
+  # the measured pedal (NAP's seed).
   import json
   import os
   with open(os.path.join(os.path.dirname(__file__), 'tesla_preap_pedal_rest_frames.json')) as f:
@@ -728,19 +743,21 @@ def test_first_enabled_frames_over_logged_rest_frames_with_the_panda_one_frame_a
   assert car.sent.count('en') > 25 * engagements and not car.rejected, car.rejected[:3]
 
 
+@pytest.mark.parametrize('calibration', SAVED)
 @pytest.mark.parametrize('rest_di', [-6.6, -7.5, -9.])
-def test_owner_calibration_pedal_reading_under_minus_6_5_di_starts_at_the_panda_floor(rest_di):
+def test_owner_calibration_pedal_reading_under_minus_6_5_di_starts_at_the_panda_floor(rest_di, calibration):
   # Not logged (lowest -6.08 DI), but possible: the seed (measured + 1.5) is under -5 DI and is clamped to the panda's
   # -5 DI floor, i.e. up to 4 DI above the pedal, inside the panda's +5 DI first-step limit.
-  car = CarOnPanda(zero_torque=30., **dict(OWNER, rest_di=rest_di)).run(200)
+  car = CarOnPanda(zero_torque=30., **dict(SAVED[calibration], rest_di=rest_di)).run(200)
   assert car.sent.count('en') > 80 and not car.rejected, car.rejected[:3]
   assert not car.cs.pedal_command_failed and car.rig.safety.get_controls_allowed()
 
 
-def test_owner_calibration_rest_spike_over_the_gas_threshold_is_a_driver_press_not_a_fault():
+@pytest.mark.parametrize('calibration', SAVED)
+def test_owner_calibration_rest_spike_over_the_gas_threshold_is_a_driver_press_not_a_fault(calibration):
   # A rest reading above 2 DI (logged max 1.28 at this calibration) is a gas press for both the car and the panda: the
   # stream pauses with a disabled frame and resumes, nothing rejected.
-  car = CarOnPanda(zero_torque=30., **OWNER).run(150)
+  car = CarOnPanda(zero_torque=30., **SAVED[calibration]).run(150)
   car.gas_di = 2.3
   car.run(4)
   car.gas_di = car.rest_di
@@ -753,40 +770,46 @@ def test_owner_calibration_rest_spike_over_the_gas_threshold_is_a_driver_press_n
 
 # *** round-9 review items U5' and N9 ***
 
-def _owner_di(one):
-  """The panda's DI for a raw channel-1 count at the owner's calibration, in float32 as tesla_preap_pedal_di computes it."""
+def _owner_di(one, cal=OWNER):
+  """The panda's DI for a raw channel-1 count at a saved calibration, in float32 as tesla_preap_pedal_di computes it."""
   f = _f32
-  return f(f(f(f(f(one) * f(M1)) - f(22.85856576)) - f(OWNER['zero'])) * f(OWNER['factor']))
+  return f(f(f(f(f(one) * f(M1)) - f(22.85856576)) - f(cal['zero'])) * f(cal['factor']))
 
 
-def test_owner_calibration_gas_threshold_is_two_di_on_channel_one():
-  # U5': the 2 DI threshold at the owner's calibration (0.973 / 6.062), not only at the unit calibration. One raw count
-  # is 0.049 DI here; the counts on either side of 2 DI and 1.8 / 2.2 DI are pinned.
-  below = max(one for one in range(500, 800) if _owner_di(one) <= 2.0)
+@pytest.mark.parametrize('calibration', SAVED)
+def test_owner_calibration_gas_threshold_is_two_di_on_channel_one(calibration):
+  # U5': the 2 DI threshold at each saved calibration (owner 0.973 / 6.062, device 1.0095 / 6.0956 and the ends of its
+  # range), not only at the unit calibration. One raw count
+  # is 0.049 DI here (0.050-0.053 at the device calibrations); the counts on either side of 2 DI and 1.8 / 2.2 DI are
+  # pinned. Expected first pressed count: 590 at owner and device, 591 at device_lo, 590 at device_hi.
+  cal = SAVED[calibration]
+  below = max(one for one in range(500, 800) if _owner_di(one, cal) <= 2.0)
   above = below + 1
-  assert _owner_di(above) > 2.0 and above - below == 1
-  assert _owner_di(below) == pytest.approx(2.0, abs=0.05)
-  for one, pressed in ((int((OWNER['zero'] + 1.8 / OWNER['factor'] - D) / M1), False), (below, False),
-                       (above, True), (int((OWNER['zero'] + 2.2 / OWNER['factor'] - D) / M1) + 1, True)):
-    rig = Rig(factor=OWNER['factor'], zero=OWNER['zero']).engaged()
-    rest = int((rig.cal.physical(OWNER['rest_di']) - D) / M1)
+  assert above == {'owner': 590, 'device': 590, 'device_lo': 591, 'device_hi': 590}[calibration]
+  assert _owner_di(above, cal) > 2.0 and above - below == 1
+  assert _owner_di(below, cal) == pytest.approx(2.0, abs=min(0.05, M1 * cal['factor']))   # within one count
+  for one, pressed in ((int((cal['zero'] + 1.8 / cal['factor'] - D) / M1), False), (below, False),
+                       (above, True), (int((cal['zero'] + 2.2 / cal['factor'] - D) / M1) + 1, True)):
+    rig = Rig(factor=cal['factor'], zero=cal['zero']).engaged()
+    rest = int((rig.cal.physical(cal['rest_di']) - D) / M1)
     rig.step(2, raw_one=rest, raw_two=expected_two(rest))
     assert rig.mask() == 3 and rig.cmd(0., enabled=True), 'the released pedal is not gas'
     rig.step(2, raw_one=one, raw_two=expected_two(one))
     assert rig.safety.get_controls_allowed(), one
-    assert (rig.mask() == 1) == pressed, (one, _owner_di(one))
-    assert rig.cmd(0., enabled=True) == (not pressed), (one, _owner_di(one))
+    assert (rig.mask() == 1) == pressed, (one, _owner_di(one, cal))
+    assert rig.cmd(0., enabled=True) == (not pressed), (one, _owner_di(one, cal))
 
 
+@pytest.mark.parametrize('calibration', SAVED)
 @pytest.mark.parametrize('rest_di', [-6.6, -7.5, -9.])
 @pytest.mark.parametrize('jitter', [3, 10])
 @pytest.mark.parametrize('phase', [0, 1])
-def test_owner_calibration_minus_5_di_clamp_with_jitter_and_the_panda_one_frame_ahead(rest_di, jitter, phase):
+def test_owner_calibration_minus_5_di_clamp_with_jitter_and_the_panda_one_frame_ahead(rest_di, jitter, phase, calibration):
   # N9: the pedal reads under -6.5 DI, so the car's first enabled frame is clamped to the panda's -5 DI floor, while
   # channel 1 alternates by 2*jitter+1 counts every frame (0.15 / 0.99 DI) and the panda judges each first frame against
   # a frame one newer than the car's. The clamp is at most 4 DI + one swing above the panda's reading, inside its +5 DI
   # first step: nothing is refused.
-  car = CarOnPanda(zero_torque=30., **dict(OWNER, rest_di=rest_di))
+  car = CarOnPanda(zero_torque=30., **dict(SAVED[calibration], rest_di=rest_di))
   car.noise_fn = lambda tick: -jitter if (tick // 2 + phase) % 2 else jitter + 1
   car.car_frame_lag = True
   for _ in range(6):                         # repeated engagements: run, a short driver press, release
@@ -799,14 +822,15 @@ def test_owner_calibration_minus_5_di_clamp_with_jitter_and_the_panda_one_frame_
   assert not car.cs.pedal_command_failed and car.rig.safety.get_controls_allowed()
 
 
+@pytest.mark.parametrize('calibration', SAVED)
 @pytest.mark.parametrize('phase', [0, 1])
-def test_owner_calibration_clamp_beyond_the_first_step_fails_safe(phase):
+def test_owner_calibration_clamp_beyond_the_first_step_fails_safe(phase, calibration):
   # N9, past the margin: the pedal at -9 DI swinging by 68 counts (3.4 DI) every frame, the panda one frame ahead.
   # Phase 0: the panda's newer frame is the high one (-7.3 DI): the clamped -5 DI first frame is accepted. Phase 1: it is
   # the low one (-10.7 DI), 5.6 DI under the clamp: the panda refuses the first frame and every enabled frame after it,
   # so no throttle is applied; within about 120 ms the car reports the pedal command failed and sends a disabled frame,
   # and the panda withdraws longitudinal (lateral stays).
-  car = CarOnPanda(zero_torque=30., **dict(OWNER, rest_di=-9.))
+  car = CarOnPanda(zero_torque=30., **dict(SAVED[calibration], rest_di=-9.))
   car.noise_fn = lambda tick: -34 if (tick // 2 + phase) % 2 else 34
   car.car_frame_lag = True
   car.run(300)

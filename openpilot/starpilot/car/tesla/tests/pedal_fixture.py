@@ -18,7 +18,11 @@ from openpilot.selfdrive.controls.controlsd import Controls
 OWNER_FACTOR, OWNER_ZERO = 0.973, 6.062
 REST_DI = -4.55        # the released pedal at the owner's calibration (median of the logged rest frames)
 # name -> (saved factor, saved zero, where the released pedal reads in DI). 'unit' is the earlier fixture calibration.
-CALIBRATIONS = {'owner': (OWNER_FACTOR, OWNER_ZERO, REST_DI), 'unit': (1.0, 1.0, 0.0)}
+# The calibration the device most likely stored (harness, ~/op-harness/models/pedal_calib_device.json: inferred from
+# BogPilot's first enabled 0x551 frame and its gasPressed point): coast zero 5.105 (raw 550), released pedal median -4.79 DI.
+DEVICE_FACTOR, DEVICE_ZERO, DEVICE_REST_DI = 1.0095, 6.0956, -4.79
+CALIBRATIONS = {'owner': (OWNER_FACTOR, OWNER_ZERO, REST_DI), 'device': (DEVICE_FACTOR, DEVICE_ZERO, DEVICE_REST_DI),
+                'unit': (1.0, 1.0, 0.0)}
 
 
 def native_words(calibration, word, cp_bytes):
