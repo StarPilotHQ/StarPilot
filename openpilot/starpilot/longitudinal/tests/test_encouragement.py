@@ -559,3 +559,20 @@ def test_extra_boost_qualifies_model_coasting_against_the_road_forecast(conditio
     assert planner.output_a_target <= 0.
   if condition == 'stop':
     assert planner.output_should_stop
+
+
+@pytest.mark.parametrize('gap,recovers_early', [(1.7, False), (1.9, True), (2.5, True)])
+def test_extra_boost_shortens_steady_road_coast_at_moderate_speed_gap(gap, recovers_early):
+  owner = Encouragement()
+  params = cp()
+  for tick in range(25):
+    sm, now = frame(tick)
+    sm['carState'].aEgo = 0.
+    model = sm['modelV2']
+    model.velocity.x = [20.] * 33
+    model.orientationRate.z = [.001] * 33
+    output = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=20. + gap,
+                          model_accel=-.08, mpc_accel=.8, cruise_accel=.8, lateral_accel=0.,
+                          blocked=False, converge=True, uncapped=True)
+    assert output <= .8
+  assert (output > 0.) is recovers_early
