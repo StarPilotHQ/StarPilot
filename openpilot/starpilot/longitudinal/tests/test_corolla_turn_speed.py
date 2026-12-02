@@ -1,0 +1,63 @@
+import math
+from types import SimpleNamespace as NS
+
+import pytest
+
+from opendbc.car.toyota.values import CAR
+from openpilot.selfdrive.modeld.constants import ModelConstants
+from openpilot.starpilot.longitudinal.corolla_turn_speed import (
+  CorollaTurnSpeed, HOLD_SECONDS, MAX_LATERAL_ACCEL, MIN_SPEED, planned_curvature, supported,
+)
+
+
+def model(curvature=0.0, speed=6.0, start=0.0, spike=None):
+  rates = [curvature * speed if stamp >= start else 0.0 for stamp in ModelConstants.T_IDXS]
+  if spike is not None:
+    rates[spike] = 0.5
+  return NS(velocity=NS(x=[speed] * ModelConstants.IDX_N), orientationRate=NS(z=rates))
+
+
+def test_only_corolla_with_longitudinal_control():
+  assert supported(NS(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=True))
+  assert not supported(NS(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=False))
+  assert not supported(NS(carFingerprint=CAR.TOYOTA_CAMRY_TSS2, openpilotLongitudinalControl=True))
+
+
+def test_tight_planned_turn_sets_ceiling_from_steering_authority():
+  policy = CorollaTurnSpeed()
+  assert policy.update(model(0.06, start=3.0), 9.0, 0.05, True) == pytest.approx(math.sqrt(MAX_LATERAL_ACCEL / 0.06))
+  assert policy.update(model(0.5), 5.0, 0.05, True) == MIN_SPEED
+
+
+@pytest.mark.parametrize('case', ('gentle', 'beyond_horizon', 'single_spike', 'fast', 'inactive', 'short', 'nan'))
+def test_no_ceiling_without_a_credible_tight_turn(case):
+  frame, speed, active = model(0.06), 9.0, True
+  if case == 'gentle':
+    frame = model(0.02)
+  elif case == 'beyond_horizon':
+    frame = model(0.06, start=5.0)
+  elif case == 'single_spike':
+    frame = model(0.0, spike=10)
+  elif case == 'fast':
+    speed = 20.0
+  elif case == 'inactive':
+    active = False
+  elif case == 'short':
+    frame = NS(velocity=NS(x=[6.0] * 5), orientationRate=NS(z=[0.4] * 5))
+  elif case == 'nan':
+    frame.orientationRate.z[3] = float('nan')
+  assert CorollaTurnSpeed().update(frame, speed, 0.05, active) is None
+  if case in ('short', 'nan'):
+    assert planned_curvature(frame) is None
+
+
+def test_ceiling_latches_lowest_then_releases_after_hold():
+  policy = CorollaTurnSpeed()
+  low = policy.update(model(0.07), 8.0, 0.05, True)
+  assert policy.update(model(0.04), 8.0, 0.05, True) == low
+  steps = 0
+  while policy.update(model(0.0), 8.0, 0.05, True) == low:
+    steps += 1
+  assert abs(steps - HOLD_SECONDS / 0.05) <= 1 and policy.ceiling is None
+  policy.update(model(0.07), 8.0, 0.05, True)
+  assert policy.update(model(0.07), 8.0, 0.05, False) is None
