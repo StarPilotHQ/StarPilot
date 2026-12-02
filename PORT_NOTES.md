@@ -327,15 +327,33 @@ the panda's own LONG request bit, and a panda that clears its whole request mask
   - Safety review of the calibration and relabel round: NON-BLOCKING ONLY (two passes). Still open: five caller faults
     still run at factor 1 through card and selfdrived, the rest only at the owner's calibration (the panda-level 'unit'
     cases cover factor 1); the two new texts have no translations; the IMU going stale after "Radar Bus Fault" is
-    already showing (N10/U6): a real-selfdrived test (not committed, `work/regress_r9_verify/n10_candidate_test.py`)
-    gave different texts in different runs (generic text in three runs, "Radar Bus Fault" kept in every later run, the
-    AOL soft-disable alert then being added once with a 4 s window); the event, soft disable and no immediate disable
-    held in all runs. Open for the supervisor. Closed by tests (2026-12-01, no behaviour change):
+    already showing (N10/U6): closed 2026-12-02 by a test, no behaviour change. The earlier "non-deterministic" result
+    was a test-run artefact: the three 2026-12-01 "passes" never ran the candidate test (two runs deselected it with
+    `-k`, the third ran only a mutant), and every real run since has given the same result. With AOL lateral only, the
+    takeover alert is raised once, on the frame steering is withdrawn, and stays up for its own duration with the text
+    it was raised with; the IMU going stale afterwards neither re-raises nor relabels it ("Radar Bus Fault" stays up;
+    event, soft disable, no immediate disable unchanged). The PERMANENT alert (after its 1 s creation delay) is re-added
+    every frame and so shows the generic text while the IMU is stale (not pinned by a test; display only). `test_preap_radar_bus_rate.py`
+    `test_real_selfdrived_imu_going_stale_while_radar_bus_fault_is_showing_keeps_the_showing_alert`. Closed by tests
+    (2026-12-01, no behaviour change):
     the panda's 2 DI gas threshold pinned at the owner's calibration (raw counts either side of 2 DI and 1.8 / 2.2 DI);
     the -5 DI clamp with 0x552 jitter and the panda one frame ahead (pedal at -6.6 / -7.5 / -9 DI, swings of 0.3 and 1 DI,
     both phases: nothing refused), and past the margin (-9 DI swinging 3.4 DI): either accepted or, when the panda's newer
     frame is the low one, the first frame and every enabled frame after it are refused, the car reports the pedal command
     failed within about 120 ms and the panda withdraws longitudinal only.
+  - **Device-inferred calibration (2026-12-02, not chosen yet).** The harness inferred what the device actually stored
+    from BogPilot's own behaviour (`~/op-harness/models/pedal_calib_device.json`, commit 8dbcebf): first enabled 0x551
+    raw 550 on 7 drives (coast zero in [5.0797, 5.1305)), gasPressed bracket [7.0608, 7.1116): factor **1.0095**
+    (plausible 0.984-1.036), saved zero **6.0956**, coast zero 5.105 (raw 550). The round-9 checks re-run at it
+    (`work/calib_v2/REPORT.md`): rest median -4.79 DI, range -6.38 to +1.26 DI, margin to 2 DI 0.74 DI / 15 counts
+    (first pressed raw 590, as at 0.973); first-frame refusals 23 (0.023 %, coast 0 DI) / 39 (0.039 %, coast 30 DI) of
+    98,911, none at rest. Over the whole factor range: rest max +1.20..+1.32 DI (never over 2 DI), refusals
+    0.019-0.045 %, none at rest; at factor 1.036 the logged rest minimum is -6.53..-6.58 DI, so a few logged frames take
+    the -5 DI clamp path (tested, nothing refused). Correction: at coast 0 DI a few refusals are a pedal held slightly
+    pressed (channel 1 -0.6..+2 DI), not a moving one; still none at rest. Tests now run at both 0.973 / 6.062 and
+    1.0095 / 6.0956 (car-on-panda, logged rest-frame replay, U5' gas-threshold pin, N9 clamp, every caller fault through
+    card/selfdrived/controlsd, the startup record, the coast-zero test); the panda-level tests also at the range ends
+    (0.984 / 6.0960 and 1.036 / 6.0956). No production change.
   - Startup record of the loaded calibration (2026-12-01, owner request: "the first log shows the loaded values").
     `starpilot/car/tesla/pedal_calibration_log.py`, called from `card.py` right after the pedal startup install, for this
     car only: one `cloudlog.event('tesla_preap_pedal_calibration', error=True, ...)` per card start with the five
