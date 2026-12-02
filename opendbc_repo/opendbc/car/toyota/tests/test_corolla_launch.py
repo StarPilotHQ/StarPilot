@@ -88,3 +88,20 @@ def test_corolla_standstill_launch_steps_to_the_request_up_to_the_cap():
   cp, controller, command, cs = launch(accel=3.5, car=CAR.TOYOTA_CAMRY_TSS2)
   assert tick_acc(cp, controller, command, cs)['ACCEL_CMD'] < -1.
 
+
+def test_corolla_early_release_follows_request_only_on_a_settled_flat_stop():
+  cp, controller, command, cs, values = hold()
+  command.actuators.accel = 0.0
+  for _ in range(15):
+    values = tick_acc(cp, controller, command, cs)
+  assert -0.25 <= values['ACCEL_CMD'] <= 0.0 and values['PERMIT_BRAKING'] == 1
+  command.actuators.accel = -2.0
+  for _ in range(40):
+    values = tick_acc(cp, controller, command, cs)
+  assert values['ACCEL_CMD'] == pytest.approx(-0.8)
+  for pitch in (0.04, None):
+    cp, controller, command, cs, before = hold(pitch=pitch)
+    command.actuators.accel = 0.0
+    for _ in range(15):
+      values = tick_acc(cp, controller, command, cs)
+    assert values['ACCEL_CMD'] < -1.5 and before['ACCEL_CMD'] < -1.5

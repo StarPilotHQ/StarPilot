@@ -32,6 +32,12 @@ COROLLA_BRAKE_RELEASE_RATE = 4.0  # Match the Toyota PCM acceleration unwind lim
 COROLLA_STANDSTILL_SPEED = 0.1
 COROLLA_BREAKAWAY_TARGET = 0.15
 COROLLA_BREAKAWAY_ACCEL = 1.0
+COROLLA_CREEP_MIN_DISTANCE = 2.5
+COROLLA_CREEP_MAX_DISTANCE = 12.0
+COROLLA_CREEP_SPEED = 0.25
+COROLLA_CREEP_ACCEL = 0.12
+COROLLA_CREEP_CONFIRM_FRAMES = 12
+COROLLA_PRERELEASE_ACCEL = 0.0
 
 
 def clock_pair_ns() -> tuple[int, int] | None:
@@ -180,6 +186,7 @@ class ToyotaOutputPolicy:
     if not eligible(cp):
       raise ValueError('unsupported Toyota longitudinal controller')
     self.corolla = str(cp.carFingerprint) == COROLLA
+    self.creep_frames = 0
     self.reset()
 
   def reset(self) -> None:
@@ -200,6 +207,18 @@ class ToyotaOutputPolicy:
                 self._leads_valid(leads) and any(
                   lead.present and 0 < lead.distance_m <= 8.0 and
                   abs(lead.lateral_m) <= 1.75 and abs(lead.speed_mps) <= 0.35 for lead in leads))
+
+  def lead_creeping(self, speed_mps, leads) -> bool:
+    """The stopped Corolla's nearest in-path lead has just begun to pull away."""
+    if not (self.corolla and math.isfinite(speed_mps) and speed_mps <= COROLLA_STANDSTILL_SPEED and self._leads_valid(leads)):
+      self.creep_frames = 0
+      return False
+    nearest = min((lead for lead in leads if lead.present and lead.distance_m > 0 and abs(lead.lateral_m) <= 1.75),
+                  key=lambda lead: lead.distance_m, default=None)
+    creeping = (nearest is not None and COROLLA_CREEP_MIN_DISTANCE <= nearest.distance_m <= COROLLA_CREEP_MAX_DISTANCE and
+                nearest.speed_mps >= COROLLA_CREEP_SPEED and nearest.accel_mps2 >= COROLLA_CREEP_ACCEL)
+    self.creep_frames = self.creep_frames + 1 if creeping else 0
+    return self.creep_frames >= COROLLA_CREEP_CONFIRM_FRAMES
 
   def moving_lead_for_resume(self, leads):
     if not self._leads_valid(leads):

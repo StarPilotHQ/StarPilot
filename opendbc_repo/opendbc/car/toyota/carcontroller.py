@@ -420,6 +420,11 @@ class CarController(CarControllerBase):
           self.long_pid.i = max(self.long_pid.i, 0.)
         if long_active:
           pcm_accel_cmd = rate_limit(pcm_accel_cmd, self.prev_accel, ACCEL_WINDDOWN_LIMIT, ACCEL_WINDUP_LIMIT)
+        if self.corolla_launch and long_active and stopping and CS.out.standstill:
+          if not flat_hold:
+            pcm_accel_cmd = min(pcm_accel_cmd, self.prev_accel)
+          elif actuators.accel > COROLLA_FLAT_HOLD_ACCEL:
+            self.long_pid.i = max(self.long_pid.i, 0.)
         self.prev_accel = pcm_accel_cmd
 
         # calculate amount of acceleration PCM should apply to reach target, given pitch.

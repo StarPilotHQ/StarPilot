@@ -6,7 +6,9 @@ from openpilot.common.realtime import DT_CTRL
 from openpilot.starpilot.longitudinal.force_stop_braking import eligible as distance_braking_eligible
 from opendbc.car.structs import car
 from opendbc.car.toyota.pedal import supports_standstill_resume
-from openpilot.starpilot.longitudinal.toyota_output_policy import COROLLA, ToyotaOutputPolicy, development_enabled, production_enabled
+from openpilot.starpilot.longitudinal.toyota_output_policy import (
+  COROLLA, COROLLA_PRERELEASE_ACCEL, ToyotaOutputPolicy, development_enabled, production_enabled,
+)
 from openpilot.starpilot.longitudinal.ioniq6_start import Ioniq6StartPolicy, StartEvidence, eligible as ioniq6_start_eligible
 from openpilot.starpilot.longitudinal.vehicle_policy import policy_for as vehicle_policy_for, stopping_decel_rate, stopping_policy_for
 from opendbc.car.gm.longitudinal import GMPedalLongitudinalPolicy, GMPedalStartPolicy, volt_sng_resume_policy_for
@@ -48,6 +50,7 @@ class LongitudinalExtension:
     self.toyota_pcm_resume = self.toyota_stopped_lead and CP.autoResumeSng
     self.toyota_pedal_resume = supports_standstill_resume(CP)
     self.toyota_output = ToyotaOutputPolicy(CP) if toyota_production or development_enabled(CP) else None
+    self.corolla_prerelease = False
     self.ioniq6_start = Ioniq6StartPolicy() if ioniq6_start_eligible(CP) else None
     self.force_stop_distance_braking = distance_braking_eligible(CP)
     self.vehicle_target = getattr(self.vehicle_policy, "target", None)
@@ -79,6 +82,7 @@ class LongitudinalExtension:
 
   def transition(self, native_state, previous_state, active, CS, a_target, should_stop, accel_limits, *,
                  context):
+    self.corolla_prerelease = False
     start_evidence = context.start_evidence
     gm_start_evidence = context.gm_start_evidence
     vehicle_stop_evidence = context.vehicle_stop_evidence
@@ -124,13 +128,19 @@ class LongitudinalExtension:
         state != LongCtrlState.off and not should_stop and not CS.brakePressed and
         self.toyota_output.hold_stopped_lead(CS.vEgo, context.leads)):
       state = LongCtrlState.stopping
+    self.corolla_prerelease = bool(
+      self.toyota_stopped_lead and self.toyota_output is not None and active and state == LongCtrlState.stopping and
+      CS.standstill and CS.canValid and not CS.canTimeout and not CS.brakePressed and not CS.gasPressed and
+      not context.force_stop_braking and self.toyota_output.lead_creeping(CS.vEgo, context.leads))
     return state
 
   def stopping_output(self, output_accel, a_target, should_stop, CS):
     if self.stopping_policy is not None:
       output_accel = self.stopping_policy.stopping_output(output_accel, a_target, should_stop, CS)
     if hasattr(self.vehicle_policy, "stopping_output"):
-      return self.vehicle_policy.stopping_output(output_accel, a_target, should_stop, CS)
+      output_accel = self.vehicle_policy.stopping_output(output_accel, a_target, should_stop, CS)
+    if self.corolla_prerelease:
+      output_accel = max(output_accel, COROLLA_PRERELEASE_ACCEL)
     return output_accel
 
   def starting_output(self, pid, a_target, accel_limits, context):

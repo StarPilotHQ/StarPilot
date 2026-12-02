@@ -78,6 +78,24 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
     policy.reset()
     self.assertEqual(policy.target(0.2, 0.0, False, 0.0, leads=moving), 1.0)
 
+  def test_corolla_lead_creep_needs_a_confirmed_close_accelerating_lead(self):
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    creeping = (Lead(True, 5.0, 0.0, 0.3, 0.2),)
+    self.assertFalse(policy.lead_creeping(0.0, creeping))
+    for _ in range(11):
+      confirmed = policy.lead_creeping(0.0, creeping)
+    self.assertTrue(confirmed)
+    policy.reset()
+    self.assertTrue(policy.lead_creeping(0.0, creeping))
+    for other in ((Lead(True, 5.0, 0.0, 0.2, 0.2),), (Lead(True, 5.0, 0.0, 0.3, 0.1),), (Lead(True, 13.0, 0.0, 0.3, 0.2),),
+                  (Lead(True, 2.0, 0.0, 0.3, 0.2),), (Lead(True, 5.0, 2.0, 0.3, 0.2),), (Lead(False, 5.0, 0.0, 0.3, 0.2),), None,
+                  (Lead(True, 4.0, 0.0, 0.0, 0.0), Lead(True, 9.0, 0.0, 1.0, 0.5))):
+      self.assertFalse(policy.lead_creeping(0.0, other))
+      for _ in range(14):
+        policy.lead_creeping(0.0, creeping)
+    self.assertFalse(policy.lead_creeping(0.5, creeping))
+    self.assertFalse(ToyotaOutputPolicy(self.cp(CAR.TOYOTA_SIENNA_4TH_GEN)).lead_creeping(0.0, creeping))
+
   def test_sienna_low_speed_comfort_bypass_departure_cap_and_reset(self):
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_SIENNA_4TH_GEN))
     empty = ()
