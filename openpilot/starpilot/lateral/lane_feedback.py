@@ -10,8 +10,6 @@ MAX_AGE_NS = 250_000_000
 MAX_PAIR_SKEW_NS = 100_000_000
 DIRECTION_EPSILON = 1e-6
 BLUE = (0, 176, 220)
-AMBER = (255, 170, 0)
-INDICATORS = {'parked_clearance': AMBER, 'curve': BLUE}
 
 
 def feedback_message(result, applied, lateral_active, *, model_mono_time, car_control_mono_time, valid, inactive_reason='inactive'):
@@ -50,17 +48,3 @@ def direction(sm, now_ns: int, after_frame: int) -> int:
     return (applied > DIRECTION_EPSILON) - (applied < -DIRECTION_EPSILON)
   except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
     return 0
-
-
-def indicator(sm, now_ns: int, after_frame: int):
-  try:
-    stamp = int(sm.logMonoTime[SERVICE])
-    if (not sm.alive[SERVICE] or not sm.valid[SERVICE] or sm.recv_frame[SERVICE] <= after_frame or
-        not 0 < stamp <= now_ns or now_ns - stamp > MAX_AGE_NS):
-      return None
-    state = sm[SERVICE].laneCentering
-    if state.version != 1 or not state.lateralActive:
-      return None
-    return INDICATORS.get(state.reason)
-  except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
-    return None

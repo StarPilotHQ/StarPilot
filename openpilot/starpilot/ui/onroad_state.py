@@ -198,6 +198,7 @@ class OnroadState:
   aol_latched: bool | None = None
   aol_armed_at_stop: bool = False
   lateral_active: bool = False
+  lane_indicator: str = ''
   longitudinal_active: bool = False
   longitudinal_overridden: bool = False
   driver_override_active: bool = False

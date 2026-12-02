@@ -7,7 +7,7 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.cereal import messaging
 from openpilot.starpilot.lateral.lane_centering import LaneCenteringResult
-from openpilot.starpilot.lateral.lane_feedback import AMBER, BLUE, MAX_AGE_NS, SERVICE, direction, feedback_message, indicator
+from openpilot.starpilot.lateral.lane_feedback import BLUE, MAX_AGE_NS, SERVICE, direction, feedback_message
 
 
 class TestLaneFeedback(unittest.TestCase):
@@ -69,51 +69,6 @@ class TestLaneFeedback(unittest.TestCase):
     control.carControl.latActive = False
     sm.update_msgs(now / 1e9 + 0.01, [control.as_reader()])
     self.assertEqual(direction(sm, now, 0), 0)
-
-  def test_indicator_colours_parked_shift_and_curve_mode_only_when_fresh_and_active(self):
-    def reader(reason, active=True):
-      now = 1_000_000_000
-      result = LaneCenteringResult(0.001, 0.0, 0, reason) if reason != 'none' else None
-      event = feedback_message(result, 0.0, active, model_mono_time=now, car_control_mono_time=now, valid=True,
-                               inactive_reason='parked_clearance')
-      event.logMonoTime = now
-      sm = messaging.SubMaster([SERVICE], frequency=20)
-      sm.update_msgs(now / 1e9 - 0.01, [])
-      sm.update_msgs(now / 1e9, [event.as_reader()])
-      return sm, now
-
-    for reason, expected in (('curve', BLUE), ('parked_clearance', AMBER), ('none', AMBER), ('qualified', None), ('clearance_limited', None)):
-      sm, now = reader(reason)
-      self.assertEqual(indicator(sm, now, 0), expected)
-    sm, now = reader('curve', active=False)
-    self.assertIsNone(indicator(sm, now, 0))
-    sm, now = reader('curve')
-    self.assertIsNone(indicator(sm, now + MAX_AGE_NS + 1, 0))
-    self.assertIsNone(indicator(sm, now, sm.frame))
-    for flag in ('alive', 'valid'):
-      sm, now = reader('curve')
-      getattr(sm, flag)[SERVICE] = False
-      self.assertIsNone(indicator(sm, now, 0))
-    self.assertIsNone(indicator(object(), 1, 0))
-
-  def test_compact_wheel_icon_takes_the_indicator_colour_unless_critical(self):
-    from openpilot.selfdrive.ui.mici.onroad import hud_renderer as hud
-    from openpilot.selfdrive.ui.ui_state import UIStatus
-
-    for tint, critical, expected in ((AMBER, False, AMBER), (BLUE, False, BLUE), (None, False, (255, 255, 255)), (AMBER, True, (255, 255, 255))):
-      renderer = hud.HudRenderer.__new__(hud.HudRenderer)
-      texture = SimpleNamespace(width=50, height=50)
-      renderer._txt_wheel = renderer._txt_wheel_critical = renderer._txt_exclamation_point = texture
-      renderer._show_wheel_critical = critical
-      renderer._wheel_alpha_filter = renderer._wheel_y_filter = renderer._wheel_angle_filter = SimpleNamespace(x=200.0, update=lambda value: 1.0)
-      renderer._turn_intent = SimpleNamespace(render=lambda rect: None)
-      state = SimpleNamespace(status=UIStatus.ENGAGED, started=True, started_frame=0, sm={'carState': SimpleNamespace(steeringAngleDeg=0.0)},
-                              received_since_started=lambda service: True, display_time_ns=lambda: 1)
-      with patch.object(hud, 'ui_state', state), patch.object(hud, 'lateral_indicator', return_value=tint), \
-           patch.object(hud.rl, 'draw_texture_pro') as draw, patch.object(hud.rl, 'draw_texture_ex'):
-        renderer._draw_steering_wheel(rl.Rectangle(0, 0, 500, 200))
-      color = draw.call_args.args[5]
-      self.assertEqual((color.r, color.g, color.b, color.a), (*expected, 200))
 
   def test_model_renderer_blue_retains_alpha_and_overrides_torque_color(self):
     from openpilot.selfdrive.ui.onroad import model_renderer as large

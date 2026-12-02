@@ -243,6 +243,24 @@ class CompactHudRenderer:
     self._speed_limit_widget.render(state, defer_confirmation=True)
 
 
+def draw_lane_centering_icon(rect: rl.Rectangle) -> None:
+  cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
+  blue = rl.Color(0, 176, 220, 255)
+  for side in (-1, 1):
+    _line(cx + side * 22, cy - 24, cx + side * 22, cy + 24, rl.WHITE, 3)
+    _line(cx + side * 17, cy, cx + side * 9, cy, blue, 3)
+    rl.draw_triangle(*((rl.Vector2(cx + side * 7, cy), rl.Vector2(cx + side * 13, cy - 6), rl.Vector2(cx + side * 13, cy + 6))[::-side]), blue)
+  rl.draw_circle(int(cx), int(cy), 5, blue)
+
+
+def draw_parked_shift_icon(rect: rl.Rectangle) -> None:
+  cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
+  amber = rl.Color(255, 170, 0, 255)
+  rl.draw_rectangle_rounded(rl.Rectangle(cx + 8, cy - 16, 14, 32), 0.4, 8, rl.WHITE)
+  _line(cx + 2, cy, cx - 16, cy, amber, 4)
+  rl.draw_triangle(rl.Vector2(cx - 24, cy), rl.Vector2(cx - 14, cy + 9), rl.Vector2(cx - 14, cy - 9), amber)
+
+
 class MiciSidebarWidgets:
   """The frozen compact confidence/CEM/personality rail, supplied externally."""
 
@@ -282,6 +300,10 @@ class MiciSidebarWidgets:
     preview = state.visual_preview
     if state.e2e_slowdown == 'Stopping' or stop_active(state) or stop_observed(state):
       self._stop_icon(center)
+    elif state.lane_indicator == 'parked' and state.alert.size != AlertSize.FULL:
+      draw_parked_shift_icon(center)
+    elif state.lane_indicator == 'curve' and state.alert.size != AlertSize.FULL:
+      draw_lane_centering_icon(center)
     elif (preview is not None and preview.curve_curvature is not None and state.alert.size != AlertSize.FULL) or curve_controlling(state):
       self._curve_icon(center)
     elif state.e2e_preview_slowdown is not None and state.alert.size != AlertSize.FULL:

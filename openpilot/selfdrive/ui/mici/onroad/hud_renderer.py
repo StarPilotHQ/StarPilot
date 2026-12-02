@@ -10,7 +10,6 @@ from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.cereal import log
-from openpilot.starpilot.lateral.lane_feedback import indicator as lateral_indicator
 
 EventName = log.OnroadEvent.EventName
 
@@ -220,8 +219,7 @@ class HudRenderer(Widget):
     origin = rl.Vector2(wheel_txt.width / 2, wheel_txt.height / 2)
 
     # color and draw
-    tint = None if self._show_wheel_critical else lateral_indicator(ui_state.sm, ui_state.display_time_ns(), ui_state.started_frame)
-    color = rl.Color(*(tint or (255, 255, 255)), int(self._wheel_alpha_filter.x))
+    color = rl.Color(255, 255, 255, int(self._wheel_alpha_filter.x))
     rl.draw_texture_pro(wheel_txt, src_rect, dest_rect, origin, rotation, color)
 
     if self._show_wheel_critical:
