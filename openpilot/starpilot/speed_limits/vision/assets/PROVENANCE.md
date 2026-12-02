@@ -1,3 +1,25 @@
+## Numeric reader activation fusion and advisory update (December 2, 2026)
+
+The numeric reader SHA-256 is
+`6e3c599951a62a4dd843953f06052c37c1f11705e32773ef7f2aa5ff4c3ce0ab`.
+The fit updated the existing advisory residual's final linear weights and
+bias using 5,645 admitted training examples with group-separated internal
+selection. Numeric weights and class order were retained. The exported
+opset 24 graph uses standard Swish for 35 single-consumer sigmoid/multiply
+pairs. Outputs include the original 19-class logits and the advisory-adjusted
+probabilities. Existing model attribution and license terms apply.
+
+On 3,920 validation crops the combined reader rejected five additional
+reviewed advisory numerals and preserved the other decoded values. The five
+corresponding full frames already produced no numeric speed with either
+reader. Across 1,486 full-frame comparisons the speed values, strong
+consensus flags and STOP outputs matched. One advisory frame retained a
+false 20 reading with confidence reduced from 0.9500 to 0.9457.
+
+On 160 actual crops the median Mac CPU reader call fell from 3.32 ms
+to 2.38 ms with activation fusion. Linux ARM64 OpenCV 4.11 passed 63 tests
+covering the reader, identity checks, advisory rejection and detector modes.
+
 ## Detector execution graph (December 2, 2026)
 
 The joint detector and STOP-only projection use the standard ONNX opset 24
