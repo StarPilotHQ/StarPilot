@@ -29,7 +29,7 @@ BOOL_DEFAULTS = {
   "SLCOnEngage": False,
   WHEEL_OVERRIDE_KEY: False,
   "PauseLateralOnSignal": False,
-  "LaneCentering": False, "LaneCenteringPauseOnSignal": True,
+  "LaneCentering": False, "LaneCenteringPauseOnSignal": True, "LaneCenteringCurveAware": False,
   "ParkedClearance": False,
   "CustomPersonalities": False, PLANNER_SELECTION_KEY: True,
   LEAD_APPROACH_KEY: False,
@@ -52,6 +52,8 @@ FLOAT_SPECS = {
   "ParkedClearanceShift": (0.1, 0.8, 0.05, "m"),
   "LaneCenteringE2EAuthority": (0.0, 1.0, 0.05, "fraction"),
   "LaneCenteringStrength": (0.5, STRENGTH_MAX, 0.015, "fraction"),
+  "LaneCenteringStraightStrength": (0.0, STRENGTH_MAX, 0.015, "fraction"),
+  "LaneCenteringCurveSensitivity": (0.0, 1.0, 0.05, "fraction"),
   **{f"{name}{suffix}": (0.5, 3.0, 0.05, "s")
      for name in ("Aggressive", "Standard", "Relaxed") for suffix in ("Follow", "FollowHigh")},
   **{f"{name}{suffix}": (25.0, 200.0, 5.0, "%")

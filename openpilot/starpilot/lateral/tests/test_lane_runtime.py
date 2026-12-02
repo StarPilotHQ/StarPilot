@@ -604,6 +604,27 @@ class LaneRuntimeTests(unittest.TestCase):
         self.assertFalse(command.longActive)
         self.assertFalse(command.enabled)
 
+  def test_curve_aware_saved_values_default_off_and_reject_bad_bytes(self):
+    with tempfile.TemporaryDirectory() as temporary:
+      root = Path(temporary)
+      params = SimpleNamespace(get_param_path=lambda key: str(root / key))
+      (root / 'LaneCentering').write_bytes(b'1')
+      default = read_settings(params)
+      self.assertEqual((default.curve_aware, default.straight_strength, default.curve_sensitivity), (False, 0.75, 0.75))
+      (root / 'LaneCenteringCurveAware').write_bytes(b'1')
+      (root / 'LaneCenteringStraightStrength').write_bytes(b'0.0')
+      (root / 'LaneCenteringCurveSensitivity').write_bytes(b'1.0')
+      saved = read_settings(params)
+      self.assertEqual((saved.enabled, saved.curve_aware, saved.straight_strength, saved.curve_sensitivity), (True, True, 0.0, 1.0))
+      for key, invalid in (('LaneCenteringCurveAware', b'yes'), ('LaneCenteringStraightStrength', b'-0.01'),
+                           ('LaneCenteringStraightStrength', b'3.001'), ('LaneCenteringStraightStrength', b'nan'),
+                           ('LaneCenteringCurveSensitivity', b'1.01'), ('LaneCenteringCurveSensitivity', b'')):
+        original = (root / key).read_bytes()
+        (root / key).write_bytes(invalid)
+        self.assertFalse(read_settings(params).enabled)
+        (root / key).write_bytes(original)
+      self.assertTrue(read_settings(params).enabled)
+
   def test_strength_saved_values_and_live_refresh_keep_existing_admission(self):
     with tempfile.TemporaryDirectory() as temporary:
       root = Path(temporary)

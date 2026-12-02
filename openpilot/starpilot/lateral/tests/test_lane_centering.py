@@ -1272,3 +1272,71 @@ class TestCamryHighwayCentering(unittest.TestCase):
       TestCurvePositionFeedback.run_fresh(controller, source, 300, following=False)
     self.assertGreater(baseline._position_trim, 0.)
     self.assertEqual(damped._position_trim, baseline._position_trim)
+
+
+def curved(planned_lateral_accel, speed=20.0, **kwargs):
+  m = model(**kwargs)
+  from openpilot.selfdrive.modeld.constants import ModelConstants
+  times = list(ModelConstants.T_IDXS)
+  m.orientationRate.t, m.velocity.t = times, times
+  m.velocity.x = [speed] * len(times)
+  m.orientationRate.z = [planned_lateral_accel / speed] * len(times)
+  return m
+
+
+class TestCurveAwareStrength(unittest.TestCase):
+  def test_sensitivity_maps_to_planned_lateral_acceleration(self):
+    from openpilot.starpilot.lateral.lane_centering import curve_threshold, curve_weight
+    self.assertAlmostEqual(curve_threshold(0.0), 1.5)
+    self.assertAlmostEqual(curve_threshold(0.75), 0.6)
+    self.assertAlmostEqual(curve_threshold(1.0), 0.3)
+    self.assertEqual(curve_weight(curved(0.3), 20.0, 0.75), 0.0)
+    self.assertAlmostEqual(curve_weight(curved(0.6), 20.0, 0.75), 0.5)
+    self.assertEqual(curve_weight(curved(0.9), 20.0, 0.75), 1.0)
+    self.assertEqual(curve_weight(curved(0.9), 20.0, 0.0), 0.0)
+    self.assertIsNone(curve_weight(model(), 20.0, 0.75))
+
+  def test_off_by_default_and_matching_strengths_change_nothing(self):
+    for m in (curved(0.1), curved(1.2)):
+      plain = settled(LaneCenteringController(), observation(m)).correction
+      same = settled(LaneCenteringController(), observation(m, settings=LaneCenteringSettings(
+        True, 0.0, 0.0, True, curve_aware=True, straight_strength=1.5))).correction
+      self.assertNotEqual(plain, 0.0)
+      self.assertAlmostEqual(same, plain, delta=1e-15)
+
+  def test_straight_uses_straight_strength_and_curve_uses_curve_strength(self):
+    settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
+    normal = settled(LaneCenteringController(), observation(curved(0.1))).correction
+    straight = settled(LaneCenteringController(), observation(curved(0.1), settings=settings)).correction
+    curve = settled(LaneCenteringController(), observation(curved(1.2), settings=settings), ticks=600).correction
+    self.assertAlmostEqual(straight, normal * 0.5, delta=1e-12)
+    self.assertAlmostEqual(curve, normal * 2.0, delta=abs(normal) * 0.01)
+    off = replace(settings, straight_strength=0.0)
+    self.assertEqual(settled(LaneCenteringController(), observation(curved(0.1), settings=off)).correction, 0.0)
+
+  def test_strength_fades_between_curve_and_straight(self):
+    settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
+    controller = LaneCenteringController()
+    settled(controller, observation(curved(1.2), settings=settings), ticks=600)
+    self.assertGreater(controller._curve, 0.99)
+    previous = controller._curve
+    for tick in range(300):
+      controller.update(observation(curved(0.1), settings=settings))
+      self.assertLess(controller._curve, previous)
+      self.assertLess(previous - controller._curve, 0.011)
+      previous = controller._curve
+    self.assertLess(controller._curve, 0.06)
+    for _ in range(100):
+      controller.update(observation(curved(1.2), settings=settings))
+    self.assertGreater(controller._curve, 0.9)
+
+  def test_missing_curve_data_holds_the_last_blend_and_bad_settings_are_rejected(self):
+    settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
+    controller = LaneCenteringController()
+    settled(controller, observation(curved(1.2), settings=settings), ticks=600)
+    held = controller._curve
+    controller.update(observation(model(), settings=settings))
+    self.assertEqual(controller._curve, held)
+    for bad in ({'straight_strength': -0.1}, {'straight_strength': 3.01}, {'straight_strength': float('nan')},
+                {'curve_sensitivity': 1.1}, {'curve_sensitivity': -0.1}, {'curve_aware': 1}):
+      self.assertEqual(LaneCenteringController().update(observation(settings=replace(settings, **bad))).reason, 'invalid_input')

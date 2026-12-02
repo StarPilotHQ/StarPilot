@@ -298,6 +298,59 @@ class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
     self.assertEqual(preset.default_value, "Use global preset")
     self.assertEqual(self._row("profiles", "profile:global_braking").default_value, "Comfort")
 
+  def test_curve_aware_strength_rows_gate_scale_and_reach_runtime(self):
+    from openpilot.starpilot.lateral.lane_centering import LaneCenteringSettings
+    from openpilot.starpilot.lateral.lane_runtime import read_settings
+    from openpilot.starpilot.lateral.tests.test_lane_runtime import ioniq_candidate
+    _, tagged = ioniq_candidate()
+    root = Path(self.params.get_param_path("LaneCentering")).parent
+    registered = self.params
+    class Files:
+      def get_param_path(self, key):
+        return str(root / key)
+      def get_default_value(self, key):
+        return registered.get_default_value(key)
+      def put(self, key, value, block=True):
+        (root / key).write_bytes(str(value).encode())
+      def put_bool(self, key, value, block=True):
+        (root / key).write_bytes(b"1" if value else b"0")
+    self.owner.params = Files()
+    self.owner.vehicle_params = lambda: tagged
+    self.fingerprint = tagged.carFingerprint
+    def apply(key, value):
+      row = self._row("lane", key)
+      return self.owner.apply(FeatureSettingsRequest(row.key, row.source, value, vehicle_fingerprint=row.vehicle_fingerprint))
+    self.assertFalse(self._row("lane", "LaneCenteringCurveAware").available)
+    self.assertFalse(apply("LaneCenteringCurveAware", "On"))
+    (root / "LaneCentering").write_bytes(b"1")
+    toggle = self._row("lane", "LaneCenteringCurveAware")
+    self.assertEqual((toggle.available, toggle.value, toggle.default_value), (True, "Off", "Off"))
+    for key in ("LaneCenteringStraightStrength", "LaneCenteringCurveSensitivity"):
+      self.assertFalse(self._row("lane", key).available)
+      self.assertFalse(apply(key, "50"))
+    self.assertEqual(read_settings(self.owner.params), LaneCenteringSettings(True, 0.0, 0.5, True, 1.5))
+    self.assertTrue(apply("LaneCenteringCurveAware", "On"))
+    straight = self._row("lane", "LaneCenteringStraightStrength")
+    self.assertEqual((straight.available, straight.value, straight.minimum, straight.maximum, straight.step, straight.unit, straight.default_value),
+                     (True, "50", 0, 200, 1, "%", "50"))
+    sensitivity = self._row("lane", "LaneCenteringCurveSensitivity")
+    self.assertEqual((sensitivity.available, sensitivity.value, sensitivity.minimum, sensitivity.maximum, sensitivity.unit),
+                     (True, "75.0", 0.0, 100.0, "%"))
+    self.assertEqual(read_settings(self.owner.params), LaneCenteringSettings(True, 0.0, 0.5, True, 1.5, True, 0.75, 0.75))
+    for percent, expected in ((0, b"0.0"), (100, b"1.5"), (200, b"3.0"), (40, b"0.6")):
+      self.assertTrue(apply("LaneCenteringStraightStrength", str(percent)))
+      self.assertEqual((root / "LaneCenteringStraightStrength").read_bytes(), expected)
+    self.assertTrue(apply("LaneCenteringCurveSensitivity", "50"))
+    self.assertEqual((root / "LaneCenteringCurveSensitivity").read_bytes(), b"0.5")
+    self.assertEqual(read_settings(self.owner.params), LaneCenteringSettings(True, 0.0, 0.5, True, 1.5, True, 0.6, 0.5))
+    for key, invalid in (("LaneCenteringStraightStrength", "201"), ("LaneCenteringStraightStrength", "-1"),
+                         ("LaneCenteringStraightStrength", "nan"), ("LaneCenteringCurveSensitivity", "101"),
+                         ("LaneCenteringCurveSensitivity", "-5")):
+      self.assertFalse(apply(key, invalid))
+    self.assertTrue(apply("LaneCenteringCurveAware", "Off"))
+    self.assertFalse(apply("LaneCenteringStraightStrength", "80"))
+    self.assertEqual(read_settings(self.owner.params).curve_aware, False)
+
   def test_strength_has_actual_runtime_admission_percent_range_and_source_guard(self):
     from openpilot.starpilot.lateral.tests.test_lane_runtime import ioniq_candidate
     _, tagged = ioniq_candidate()
