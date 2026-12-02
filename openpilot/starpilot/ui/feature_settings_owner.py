@@ -1215,30 +1215,31 @@ class FeatureSettingsOwner:
                    self._number_row("LaneCenterOffset", "Lane offset", allowed, level=SettingLevel.ADVANCED),
                    replace(self._number_row("LaneCenteringE2EAuthority", "Model path preference", allowed, scale=100, unit="%", level=SettingLevel.ADVANCED),
                            reason="Higher values let a confident model path reduce lane-centering correction when it differs from the lane center")))
-      strength_row = self._number_row("LaneCenteringStrength", "Lane Centering Strength",
-                                      allowed and strength_supported, scale=100 / STRENGTH_BASELINE, unit="%", level=SettingLevel.ADVANCED)
-      rows.append(replace(strength_row,
-                          value=str(round(float(strength_row.value))) if strength_row.step > 0 else strength_row.value,
-                          default_value=str(round(float(strength_row.default_value))) if strength_row.default_value is not None else None,
-                          minimum=33, maximum=round(STRENGTH_MAX / STRENGTH_BASELINE * 100), step=1 if strength_row.step > 0 else 0,
-                          reason="100% is normal; lower values reduce centering and higher values strengthen it" if strength_supported else
-                          "Not available with this vehicle configuration"))
       curve_allowed = allowed and strength_supported and lane_enabled == "1"
       curve_on = curve_allowed and self._value("LaneCenteringCurveAware")[0] == "1"
-      straight_row = self._number_row("LaneCenteringStraightStrength", "Straight road strength", curve_on,
+      strength_row = self._number_row("LaneCenteringStrength", "Curve strength" if curve_on else "Lane Centering Strength",
+                                      allowed and strength_supported, scale=100 / STRENGTH_BASELINE, unit="%", level=SettingLevel.ADVANCED)
+      straight_row = self._number_row("LaneCenteringStraightStrength", "No curve strength", curve_on,
                                       scale=100 / STRENGTH_BASELINE, unit="%", level=SettingLevel.ADVANCED)
-      rows.extend((replace(self._bool_row("LaneCenteringCurveAware", "Curve-aware strength", curve_allowed, level=SettingLevel.ADVANCED),
-                           reason="Uses Lane Centering Strength in curves and the straight road strength elsewhere, fading between them"
+      rows.extend((replace(self._bool_row("LaneCenteringCurveAware", "Separate curve strength", curve_allowed, level=SettingLevel.ADVANCED),
+                           reason="Uses one strength in curves and another when there is no curve, fading between them"
                            if curve_allowed else "Enable Lane Centering first"),
+                   replace(strength_row,
+                           value=str(round(float(strength_row.value))) if strength_row.step > 0 else strength_row.value,
+                           default_value=str(round(float(strength_row.default_value))) if strength_row.default_value is not None else None,
+                           minimum=33, maximum=round(STRENGTH_MAX / STRENGTH_BASELINE * 100), step=1 if strength_row.step > 0 else 0,
+                           reason=("Strength used in curves; 100% is normal" if curve_on else
+                                   "100% is normal; lower values reduce centering and higher values strengthen it") if strength_supported else
+                           "Not available with this vehicle configuration"),
                    replace(straight_row,
                            value=str(round(float(straight_row.value))) if straight_row.step > 0 else straight_row.value,
                            default_value=str(round(float(straight_row.default_value))) if straight_row.default_value is not None else None,
                            minimum=0, maximum=round(STRENGTH_MAX / STRENGTH_BASELINE * 100), step=1 if straight_row.step > 0 else 0,
-                           reason="Strength used when no curve is detected; 0% turns centering off on straights" if curve_on else
-                           "Turn on curve-aware strength first"),
+                           reason="Strength used when there is no curve; 0% turns centering off" if curve_on else
+                           "Turn on separate curve strength first"),
                    replace(self._number_row("LaneCenteringCurveSensitivity", "Curve sensitivity", curve_on, scale=100, unit="%",
                                             level=SettingLevel.ADVANCED),
-                           reason="Higher values treat gentler bends as curves" if curve_on else "Turn on curve-aware strength first")))
+                           reason="Higher values treat gentler bends as curves" if curve_on else "Turn on separate curve strength first")))
       from openpilot.starpilot.lateral.parked_runtime import runtime_supported as parked_supported
       parked_allowed = bool(configurable and lateral_context and parked_supported(self.vehicle_params()))
       parked_on = parked_allowed and self._value("ParkedClearance")[0] == "1"
