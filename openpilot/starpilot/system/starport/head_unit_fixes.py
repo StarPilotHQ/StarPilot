@@ -45,14 +45,21 @@ class Rule:
   setting_path: str = "Settings → Developer → StarPort → Try experimental fixes"
 
 
+GM_W28E = {"car_make": "Chevrolet", "car_model": "myChevrolet", "car_year": "2021", "head_unit_make": "Chevrolet",
+           "head_unit_model": "myChevrolet", "head_unit_software_version": "W28E-V155.3.8-MIHS21A-107"}
+
 RULES: tuple[Rule, ...] = (
   Rule(id="gm_mychevrolet_w28e", label="2021 Chevrolet myChevrolet (W28E build)",
-       match={"car_make": "Chevrolet", "car_model": "myChevrolet", "car_year": "2021", "head_unit_make": "Chevrolet",
-              "head_unit_model": "myChevrolet", "head_unit_software_version": "W28E-V155.3.8-MIHS21A-107"},
-       transports=(WIRELESS, WIRED), status=EXPERIMENTAL,
+       match=GM_W28E, transports=(WIRED,), status=EXPERIMENTAL,
        evidence=Evidence("The car ends every session 10-25 s after video starts (shutdown reason 1), wired and wireless.",
                          ("2026-10-12 sessions 5-8", "2026-11-08 sessions 1, 2, 4")),
        ladder=(OPEN_BLUETOOTH, OPEN_PHONE_STATUS, OPEN_SENSORS, OPEN_VENDOR, REQUEST_BT_PAIRING),
+       summary="This car's screen keeps ending after about 25 seconds."),
+  Rule(id="gm_mychevrolet_w28e_pairing", label="2021 Chevrolet myChevrolet (W28E build), wireless",
+       match=GM_W28E, transports=(WIRELESS,), status=VALIDATED,
+       evidence=Evidence("With the pairing request carrying this comma's address the car stopped hanging up and streamed over 5 minutes.",
+                         ("2026-12-01 session 9",)),
+       ladder=(OPEN_SENSORS, OPEN_BLUETOOTH, REQUEST_BT_PAIRING), validated_level=3,
        summary="This car's screen keeps ending after about 25 seconds."),
   Rule(id="polestar_ps2_aar_301433653", label="2022 Polestar 2 (AAR.301433653 build)",
        match={"car_make": "Polestar", "car_model": "PS2", "car_year": "2022", "head_unit_make": "VolvoCars",
@@ -161,10 +168,10 @@ class Selection:
 
 
 def _enabled(config: dict, rule: Rule) -> bool:
-  """Try experimental fixes is the master switch: off, no rule of either status runs, whatever has been learned."""
-  if not config.get("head_unit_experiments"):
-    return False
-  return rule.status == VALIDATED or rule.id in (config.get("head_unit_experiment_rules") or [])
+  """A validated rule always runs. An experimental one needs Try experimental fixes and its own toggle."""
+  if rule.status == VALIDATED:
+    return True
+  return bool(config.get("head_unit_experiments")) and rule.id in (config.get("head_unit_experiment_rules") or [])
 
 
 def eligible(car_type: str, profile: str) -> bool:
@@ -180,12 +187,15 @@ def select(config: dict, labels: dict[str, str], transport: str, quirks: QuirkSt
   for rule in RULES:
     if not matches(rule, labels) or transport not in rule.transports or not _enabled(config, rule):
       continue
+    if rule.status == VALIDATED:
+      # The tested sequence, every session: no trial, so early hang-ups can't turn it off.
+      return Selection(rule, rule.validated_level, rule.ladder[:rule.validated_level], quirks.generation)
     if not key:
       return None
     trial = quirks.trial(key, rule.id) or quirks.begin(key, labels, rule.id)
     if trial is None or trial["state"] == "off":
       return None
-    level = min(trial["level"], rule.validated_level) if rule.status == VALIDATED else trial["level"]
+    level = trial["level"]
     if not 1 <= level <= len(rule.ladder):
       return None
     return Selection(rule, level, rule.ladder[:level], trial["generation"])

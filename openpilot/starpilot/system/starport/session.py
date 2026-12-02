@@ -753,6 +753,7 @@ class ProjectionSession(Session):
     self.phone_services = False  # open the car-data and Bluetooth channels like a phone (adapter profile)
     self.phone_frames = False  # send picture NAL units only (adapter profile)
     self.phone_address = ""  # this comma's Bluetooth address, for the pairing request
+    self.own_address: Callable[[], str] | None = None  # set by the supervisor: looks up that address when a fix needs it
     self.sensor_channel: int | None = None
     self.sensor_events: dict[int, int] = {}
     self.bluetooth_channel: int | None = None
@@ -927,6 +928,8 @@ class ProjectionSession(Session):
       elif action == "unacked_video":
         self.unacked_video = done = True
       elif action == "request_bt_pairing":
+        if not self.phone_address and self.own_address is not None:
+          self.phone_address = self.own_address()
         if self.bluetooth_channel is not None and self.phone_address:
           bluetooth = next((ch for ch in self.channels if ch.get("id") == self.bluetooth_channel), {})
           self._send_pairing_request((bluetooth.get("bluetooth") or {}).get("pairing_methods") or [])

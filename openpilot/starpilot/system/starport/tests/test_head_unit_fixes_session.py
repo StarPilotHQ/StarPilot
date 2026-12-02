@@ -18,11 +18,14 @@ def identity(tmp_path_factory):
   return make_identity(tmp_path_factory.mktemp("fixes-identity"))
 
 
-def run(identity, tmp_path, config, level=None, **hu_options):
+def run(identity, tmp_path, config, level=None, transport="wired", own_address=None, **hu_options):
   quirks = QuirkState(tmp_path / "q.json")
   hu = FakeHeadUnit(identity, bolt=True, **hu_options)
   session = connect(hu, identity)
-  session.phone_address = "39:90:21:64:07:00"
+  if own_address is None:
+    session.phone_address = "39:90:21:64:07:00"
+  else:
+    session.own_address = lambda: own_address
 
   def choose(info):
     labels = hf.head_unit_labels(info)
@@ -30,7 +33,7 @@ def run(identity, tmp_path, config, level=None, **hu_options):
       trial = quirks.begin("bt:AA", labels, RULE.id)
       assert trial is not None
       trial["level"] = level
-    selection = hf.select(config, labels, "wireless", quirks, "bt:AA", car_type="builtin", profile="default")
+    selection = hf.select(config, labels, transport, quirks, "bt:AA", car_type="builtin", profile="default")
     return selection.actions if selection else ()
 
   session.on_discovered = choose
@@ -115,12 +118,12 @@ def test_pairing_request_only_at_the_last_level(identity, tmp_path):
   assert hu.pairing_requests == [("39:90:21:64:07:00", 2)]
 
 
-def bolt_hangs_up(identity, tmp_path, config):
+def bolt_hangs_up(identity, tmp_path, config, transport="wired"):
   hu = FakeHeadUnit(identity, bolt=True, hang_up_after_s=0.2, hang_up_unless=frozenset({BLUETOOTH_CHANNEL}))
   session = connect(hu, identity)
   quirks = QuirkState(tmp_path / "q.json")
   session.on_discovered = lambda info: getattr(
-    hf.select(config, hf.head_unit_labels(info), "wireless", quirks, "bt:AA", car_type="builtin", profile="default"), "actions", ())
+    hf.select(config, hf.head_unit_labels(info), transport, quirks, "bt:AA", car_type="builtin", profile="default"), "actions", ())
   session.authenticate()
   session.start("StarPilot", "comma.ai")
   pump_until(session, lambda: session.focused, timeout=8.0)
@@ -142,3 +145,15 @@ def bolt_hangs_up(identity, tmp_path, config):
 def test_fix_stops_the_bolt_hang_up(identity, tmp_path):
   assert bolt_hangs_up(identity, tmp_path, {}) is True
   assert bolt_hangs_up(identity, tmp_path, ON) is False
+
+
+def test_wireless_bolt_sends_the_pairing_request_with_its_own_address_without_opt_in(identity, tmp_path):
+  hu, session = run(identity, tmp_path, {}, transport="wireless", own_address="39:90:21:64:07:00")
+  assert SENSOR_CHANNEL in hu.opened and BLUETOOTH_CHANNEL in hu.opened
+  assert hu.pairing_requests == [("39:90:21:64:07:00", 2)]
+  assert session.phone_address == "39:90:21:64:07:00"
+
+
+def test_wireless_bolt_without_an_address_sends_no_pairing_request(identity, tmp_path):
+  hu, _ = run(identity, tmp_path, {}, transport="wireless", own_address="")
+  assert BLUETOOTH_CHANNEL in hu.opened and hu.pairing_requests == []
