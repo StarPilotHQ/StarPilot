@@ -76,3 +76,12 @@ def test_live_source_updates_keep_raw_calibration_and_limits():
     assert controller.torque_params.friction == pytest.approx(0.08)
     assert controller.pid.pos_limit == controller.lateral_accel_from_torque(1.0, controller.torque_params)
     assert controller.pid.neg_limit == controller.lateral_accel_from_torque(-1.0, controller.torque_params)
+
+
+def test_tight_low_speed_unwind_releases_more_feedforward():
+  from openpilot.starpilot.lateral.corolla_tss2_policy import get_toyota_corolla_tss2_ff_scale as scale
+  assert scale(-2.0, 1.5, 6.0) < scale(-2.0, 1.5, 14.0) - 0.1
+  assert scale(-2.0, 1.5, 14.0) == pytest.approx(scale(-0.6, 1.5, 14.0), abs=0.01)
+  assert scale(-0.5, 1.5, 6.0) > scale(-2.0, 1.5, 6.0) + 0.1
+  assert scale(-2.0, -1.5, 6.0) > 1.0
+
