@@ -379,6 +379,13 @@ class Car:
     self.vehicle_startup.finalize_aol_configuration(self.CI)
     from openpilot.starpilot.car.hyundai.redneck_cruise import configure
     self.redneck_cruise = configure(self, subscribed_services)
+    self.stock_slc = None
+    if self.CP.brand == 'hyundai':
+      from openpilot.starpilot.car.hyundai.stock_slc import configure as configure_stock_slc
+      self.stock_slc = configure_stock_slc(self)
+      if self.stock_slc is not None and 'controlsState' not in subscribed_services:
+        subscribed_services.append('controlsState')
+        self.sm = messaging.SubMaster(subscribed_services)
     self.learning_stamp_observer = None
     self.learning_send_mono_ns = self.learning_send_committed_mono_ns = 0
     self.learning_car_state_source_ns = 0
@@ -1915,6 +1922,10 @@ class Car:
         suppressed.latActive = False
         CC = suppressed.as_reader()
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
+      if getattr(self, 'stock_slc', None) is not None:
+        frame = self.stock_slc.update(self, CS, CC, now_nanos)
+        if frame is not None:
+          can_sends.append(frame)
       self.publish_sendcan(can_sends, valid=CS.canValid)
       if learning_snapshot is not None and self.learning_send_committed_mono_ns:
         try:

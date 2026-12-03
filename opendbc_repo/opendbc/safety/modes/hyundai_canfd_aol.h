@@ -1,8 +1,16 @@
 #pragma once
 
+static inline bool hyundai_canfd_stock_slc_param(uint16_t param) {
+  const uint16_t fuel = param & 3U;
+  return ((param & (uint16_t)~0x0883U) == 0x1010U) && (fuel != 3U);
+}
+
 // Bit 11 selects the shared axis lease only for these ordinary torque layouts.
 // Angle model selectors and the separate Ioniq 6 actuator profile stay separate.
 static inline bool hyundai_canfd_stock_torque_aol_param(uint16_t param) {
+  if (hyundai_canfd_stock_slc_param(param)) {
+    param ^= 0x1000U;
+  }
   const uint16_t base = param & (uint16_t)~0x0800U;
   const uint16_t gas = base & 3U;
   const uint16_t topology = base & 0x00B8U;

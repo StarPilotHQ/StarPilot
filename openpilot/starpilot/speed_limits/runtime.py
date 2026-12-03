@@ -434,7 +434,8 @@ class Runtime:
     authority = _authority(CP, sm, host_long, lateral, long_enabled=long_enabled)
     if authority.owner is acc.LongitudinalOwner.STOCK and CP.brand == 'hyundai':
       from opendbc.car.hyundai.software_cruise import selected as button_cruise_selected
-      if (button_cruise_selected(CP) and car_fresh and controls_fresh and selfdrive_fresh and
+      from opendbc.car.hyundai.canfd_stock_aol import stock_slc_selected
+      if ((button_cruise_selected(CP) or stock_slc_selected(CP)) and car_fresh and controls_fresh and selfdrive_fresh and
           car_control_fresh and selfdrive.active and sm['carControl'].enabled and car_state.canValid and
           car_state.cruiseState.available and str(car_state.gearShifter) == 'drive' and
           not (car_state.standstill or car_state.brakePressed or car_state.gasPressed or car_state.accFaulted)):

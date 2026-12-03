@@ -3,7 +3,7 @@
 from opendbc.car.structs import CarParams
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.canfd_owner import config_index
+from opendbc.car.hyundai.canfd_owner import STOCK_HDA2_WORDS, STOCK_SLC_WORDS, config_index, stock_cruise_base_param
 
 # Integer masks avoid constructing IntFlag objects in live 100 Hz admission checks.
 _FLAG_CANFD = HyundaiFlags.CANFD.value
@@ -109,7 +109,28 @@ def qualified(cp, *, marked_only=False):
   word = _base_word(cp)
   if word is None or cp.openpilotLongitudinalControl or not cp.pcmCruise:
     return False
-  return cp.safetyConfigs[config_index(cp)].safetyParam in ((word | STOCK_AOL_MARKER,) if marked_only else (word, word | STOCK_AOL_MARKER))
+  param = stock_cruise_base_param(cp.safetyConfigs[config_index(cp)].safetyParam)
+  return param in ((word | STOCK_AOL_MARKER,) if marked_only else (word, word | STOCK_AOL_MARKER))
+
+
+def stock_slc_owner(cp):
+  if cp is None or cp.brand != 'hyundai' or not cp.pcmCruise or cp.openpilotLongitudinalControl:
+    return None
+  word = _base_word(cp)
+  if word not in STOCK_HDA2_WORDS:
+    return None
+  owner = config_index(cp)
+  param = stock_cruise_base_param(cp.safetyConfigs[owner].safetyParam)
+  return owner if param in (word, word | STOCK_AOL_MARKER) else None
+
+
+def stock_slc_eligible(cp):
+  return stock_slc_owner(cp) is not None
+
+
+def stock_slc_selected(cp):
+  owner = stock_slc_owner(cp)
+  return owner is not None and cp.safetyConfigs[owner].safetyParam in STOCK_SLC_WORDS
 
 
 SPORTAGE_LONG_AOL_WORDS = frozenset(0x0804 | fuel | topology for fuel in (0, 2) for topology in (0, 8, 16, 144, 32, 40))

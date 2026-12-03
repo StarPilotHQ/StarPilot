@@ -41,6 +41,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SubaruSNG", {PERSISTENT, BOOL, "0"}},
     {"SubaruRedneckCruise", {PERSISTENT, BOOL, "0"}},
     {"RedneckCruise", {PERSISTENT, BOOL, "0"}},
+    {"SLCCruiseAdjustments", {PERSISTENT, BOOL, "0"}},
     {"VoltSNG", {PERSISTENT, BOOL, "0"}},
     {"GMAutoHold", {PERSISTENT, BOOL, "0"}},
     {"VoltOnePedalMode", {PERSISTENT, BOOL, "0"}},

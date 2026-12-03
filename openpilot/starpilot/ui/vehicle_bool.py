@@ -3,7 +3,7 @@
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER
 
 VEHICLE_BOOL_KEYS = frozenset((MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG",
-                              "SubaruRedneckCruise", "RedneckCruise", "ToyotaEnhancedBsm",
+                              "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaEnhancedBsm",
                               "GMPedalLongitudinal", "DisableOpenpilotLongitudinal", "LongPitch", "VoltSNG", "SNGHack", "GMAutoHold", "VoltOnePedalMode",
                               "TeslaCoopSteering", "TeslaAOLDisengageOnBrake", "TeslaSpeedSync",
                               "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN"))
@@ -36,6 +36,8 @@ def confirmation_question(request):
     return f"{verb} Stop/Start OFF at the next startup? A bounded request runs once while stationary in Park or Neutral."
   if request.key == "SubaruSNG":
     return f"{verb} Subaru stop-and-go assistance after the next startup? Factory ACC retains speed control."
+  if request.key == "SLCCruiseAdjustments":
+    return f"{verb} SLC Cruise Adjustments after the next startup? Factory ACC keeps control of the pedals."
   if request.key == "RedneckCruise":
     return f"{verb} Redneck Cruise after the next startup? Factory cruise keeps control of the pedals."
   if request.key == "SubaruRedneckCruise":

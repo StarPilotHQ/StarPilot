@@ -101,7 +101,8 @@ def slc_runtime_settings(params, cp, environment: Mapping[str, str], *, saved_sl
   """Stock display startup cannot inherit a saved speed-control request."""
   settings = read_slc_settings(params) if saved_slc is None else saved_slc
   from opendbc.car.hyundai.software_cruise import selected as button_cruise_selected
-  if environment.get('SLC_REPLAY_RUNTIME') != '1' and not (longitudinal_supported(cp) or button_cruise_selected(cp)):
+  from opendbc.car.hyundai.canfd_stock_aol import stock_slc_selected
+  if environment.get('SLC_REPLAY_RUNTIME') != '1' and not (longitudinal_supported(cp) or button_cruise_selected(cp) or stock_slc_selected(cp)):
     return replace(settings, enabled=False, display=settings.display or settings.enabled, acceptance=replace(settings.acceptance, display_only=True))
   return settings
 

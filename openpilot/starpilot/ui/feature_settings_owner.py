@@ -56,7 +56,7 @@ from openpilot.starpilot.speed_limits.runtime_settings import (
   PEDAL_OVERRIDE_BYTES, PEDAL_OVERRIDE_CHOICES, PEDAL_OVERRIDE_KEY, SOURCE_PRIORITY_KEYS, WHEEL_OVERRIDE_KEY, PedalOverride,
 )
 from openpilot.starpilot.aol.vehicle import policy_for as aol_policy_for
-from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise
+from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise, stock_slc_settings
 from openpilot.starpilot.car.subaru import software_cruise_settings as subaru_software_cruise
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER, cluster_takeover_mute_supported
 from openpilot.starpilot.feature_capabilities import longitudinal_supported as feature_longitudinal_supported
@@ -581,7 +581,7 @@ class FeatureSettingsOwner:
     return self._read_saved(key)[1]
 
   def _default(self, key: str) -> str:
-    if key == "KonaRadarTesting":
+    if key in ("KonaRadarTesting", "SLCCruiseAdjustments"):
       return "0"
     if key == "AlwaysOnLateral":
       from openpilot.starpilot.aol.defaults import default_enabled
@@ -854,7 +854,8 @@ class FeatureSettingsOwner:
           self._mqb_cluster_takeover_capability() is not None or self._pedal_setup_capability() is not None or
           self.subaru_smoothing.capability() is not None or
           self._subaru_avh_capability() is not None or self._subaru_startup_capability() is not None or self._subaru_sng_capability() is not None or
-          hyundai_software_cruise.capability(self) is not None or subaru_software_cruise.capability(self) is not None or
+          hyundai_software_cruise.capability(self) is not None or stock_slc_settings.capability(self) is not None or
+          subaru_software_cruise.capability(self) is not None or
           self._gm_stop_capability("VoltSNG") is not None or
           self._gm_stop_capability("GMAutoHold") is not None or self.tesla_screen.capability() is not None or self.tesla_coop.capability() is not None or
           self.gm_tune.capability() is not None or self.gm_truck.capability() is not None or
@@ -973,6 +974,7 @@ class FeatureSettingsOwner:
                              "Assists lead departure and standstill hold with factory ACC. Applies after the next startup.")
         rows.append(replace(row, available=row.available and self._readable("SubaruSNG"), capability=subaru_sng_capability))
       rows.extend(hyundai_software_cruise.rows(self, parked))
+      rows.extend(stock_slc_settings.rows(self, parked))
       rows.extend(subaru_software_cruise.rows(self, parked))
       sng_capability = self._gm_stop_capability("VoltSNG")
       if sng_capability is not None:
@@ -1156,7 +1158,8 @@ class FeatureSettingsOwner:
     elif page == FeaturePage.SLC:
       cp = self.vehicle_params()
       button_cruise = hyundai_software_cruise.slc_configurable(cp, self.params)
-      slc_available = system_long if cp is None else self.longitudinal_available() or button_cruise
+      slc_available = system_long if cp is None else (self.longitudinal_available() or button_cruise or
+                                                       stock_slc_settings.slc_configurable(cp, self.params))
       system_long = slc_available and self.authority("slc")
       allowed = configurable and system_long
       offsets_ready, offset_rows = self.slc_offsets.rows(allowed, repair_allowed=parked and allowed)
@@ -1511,6 +1514,8 @@ class FeatureSettingsOwner:
       return apply(self, request)
     if key == "RedneckCruise":
       return hyundai_software_cruise.apply(self, request)
+    if key == "SLCCruiseAdjustments":
+      return stock_slc_settings.apply(self, request)
     if key == "SubaruRedneckCruise":
       return subaru_software_cruise.apply(self, request)
     if key in ("VoltSNG", "GMAutoHold", "VoltOnePedalMode"):

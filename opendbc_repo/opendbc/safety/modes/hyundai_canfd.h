@@ -652,6 +652,17 @@ static uint8_t hyundai_canfd_ioniq6_bsm_level(bool detected, bool lamp, uint32_t
   return detected ? (held_lamp ? 2U : 1U) : 0U;
 }
 
+static struct {
+  bool enabled;
+  bool idle;
+  bool cruise_ready;
+  bool sent;
+  uint8_t counter;
+  uint32_t button_ts;
+  uint32_t cruise_ts;
+  uint32_t send_ts;
+} hyundai_stock_slc;
+
 static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
   if (hyundai_angle_aol_enabled) {
     const unsigned int pt = hyundai_canfd_lka_steer_msg ? 1U : 0U;
@@ -701,6 +712,11 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     if (msg_matches(msg, 0x1cfU, pt_bus)) {
       cruise_button = msg->data[2] & 0x7U;
       main_button = GET_BIT(msg, 19U);
+      if (hyundai_stock_slc.enabled) {
+        hyundai_stock_slc.idle = ((msg->data[2] & 0xAFU) == 0U) && ((msg->data[3] & 0xAU) == 0U);
+        hyundai_stock_slc.counter = hyundai_canfd_get_counter(msg);
+        hyundai_stock_slc.button_ts = microsecond_timer_get();
+      }
     } else {
       cruise_button = (msg->data[4] >> 4) & 0x7U;
       main_button = GET_BIT(msg, 34U);
@@ -888,6 +904,11 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     int cruise_status = ((msg->data[8] >> 4) & 0x7U);
     bool cruise_engaged = (cruise_status == 1) || (cruise_status == 2);
     hyundai_common_cruise_state_check(cruise_engaged);
+    if (hyundai_stock_slc.enabled) {
+      hyundai_stock_slc.cruise_ready = (cruise_status == 1) && ((msg->data[9] & 0x10U) == 0U) &&
+                                       (msg->data[12] > 0U) && (msg->data[12] < 255U);
+      hyundai_stock_slc.cruise_ts = microsecond_timer_get();
+    }
   }
 }
 
@@ -1216,6 +1237,21 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
     bool is_resume = (button == HYUNDAI_BTN_RESUME);
 
     bool allowed = (is_cancel && cruise_engaged_prev) || (is_resume && controls_allowed);
+    if (hyundai_stock_slc.enabled && (msg->data[2] == HYUNDAI_BTN_SET)) {
+      const uint32_t now = microsecond_timer_get();
+      const uint8_t counter = (hyundai_stock_slc.counter + 1U) % 15U;
+      allowed = (msg->bus == 1U) && controls_allowed && cruise_engaged_prev && vehicle_moving &&
+                !brake_pressed && !gas_pressed && !safety_rx_checks_invalid && aol_rx_healthy() && !relay_malfunction &&
+                hyundai_stock_slc.idle && safety_get_ts_elapsed(now, hyundai_stock_slc.button_ts) <= 40000U &&
+                hyundai_stock_slc.cruise_ready && safety_get_ts_elapsed(now, hyundai_stock_slc.cruise_ts) <= 60000U &&
+                (!hyundai_stock_slc.sent || safety_get_ts_elapsed(now, hyundai_stock_slc.send_ts) >= 200000U) &&
+                ((msg->data[1] & 0xFU) == 0U) && (hyundai_canfd_get_counter(msg) == counter) &&
+                (msg->data[0] == 0U) && (msg->data[3] == 0x20U) && (GET_BYTES_LE(msg, 4, 4) == 0U);
+      if (allowed && tx) {
+        hyundai_stock_slc.sent = true;
+        hyundai_stock_slc.send_ts = now;
+      }
+    }
     if (!allowed) {
       tx = false;
     }
@@ -2440,6 +2476,13 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
 }
 
 static safety_config hyundai_canfd_init(uint16_t raw_param) {
+  hyundai_stock_slc.enabled = hyundai_canfd_stock_slc_param(raw_param) && (alternative_experience == 0);
+  hyundai_stock_slc.idle = false;
+  hyundai_stock_slc.cruise_ready = false;
+  hyundai_stock_slc.sent = false;
+  if (hyundai_stock_slc.enabled) {
+    raw_param ^= 0x1000U;
+  }
   hyundai_daw_init(true, false);
   hyundai_canfd_reset_ioniq6_state();
   hyundai_ordinary_angle_reset();

@@ -1,0 +1,109 @@
+from opendbc.car import Bus
+from opendbc.car.hyundai.canfd_owner import STOCK_SLC_MARKER
+from opendbc.car.hyundai.canfd_stock_aol import stock_slc_owner
+from opendbc.car.hyundai.hyundaicanfd import create_buttons
+from opendbc.car.hyundai.values import Buttons
+from openpilot.common.constants import CV
+from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
+from openpilot.starpilot.car.hyundai.redneck_cruise import current, get_minimum_set_speed, ready
+from openpilot.starpilot.car.hyundai.stock_slc_settings import KEY
+from openpilot.starpilot.saved_source import read_saved
+from openpilot.starpilot.speed_limits import physical_actions
+from openpilot.starpilot.speed_limits.selection import Source
+
+
+ACTION_AGE_NS = 250_000_000
+STEP_NS = 200_000_000
+ACK_NS = 450_000_000
+ADJUSTMENT_NS = 8_000_000_000
+
+
+class Adjustment:
+  def __init__(self):
+    self.identity = None
+    self.last_action = 0
+    self.expected = 0
+    self.previous = 0
+    self.sent_at = 0
+    self.awaiting = False
+
+  def step(self, now, identity, action, speed, target):
+    fresh_action = self.last_action < action <= now <= action + ACTION_AGE_NS
+    if fresh_action:
+      self.last_action = action
+    if identity is None:
+      self.identity = None
+      return None
+    if fresh_action:
+      self.identity = identity
+      self.expected = speed
+      self.previous = speed
+      self.awaiting = False
+    elif self.identity != identity:
+      self.identity = None
+      return None
+    if (now > self.last_action + ADJUSTMENT_NS or self.awaiting and now > self.sent_at + ACK_NS or
+        speed not in (self.expected, self.previous)):
+      self.identity = None
+      return None
+    if speed == target:
+      self.identity = None
+      return None
+    if speed != self.expected:
+      return None
+    self.awaiting = False
+    self.previous = speed
+    if now - self.sent_at < STEP_NS:
+      return None
+    self.expected = speed + (1 if target > speed else -1)
+    self.sent_at = now
+    self.awaiting = True
+    return Buttons.RES_ACCEL if target > speed else Buttons.SET_DECEL
+
+  def update(self, card, cs, cc, now):
+    state = card.CI.CS
+    parser = card.CI.can_parsers[Bus.pt]
+    scc, buttons = parser.vl['SCC_CONTROL'], parser.vl['CRUISE_BUTTONS']
+    scc_ns = parser.ts_nanos['SCC_CONTROL']['ACCMode']
+    button_ns = parser.ts_nanos['CRUISE_BUTTONS']['COUNTER']
+    units_ns = parser.ts_nanos['CRUISE_BUTTONS_ALT']['DISTANCE_UNIT']
+    evidence = getattr(state, 'dashboard_limit', None)
+    limit = physical_actions.state_current(card.sm, evidence.observation if evidence is not None else None, card.slc_producer_session, now)
+    action = int(limit.wheelAdoptMonoTime) if limit is not None else 0
+    identity = None
+    speed, target = int(scc['VSetDis']), 0
+    if (card.slc_control_enabled and current(card.sm, 'controlsState', now) and
+        not card.sm['controlsState'].forceDecel and ready(cs, cc) and not cs.cruiseState.standstill and
+        not cs.cruiseState.nonAdaptive and not cs.buttonEvents and not cc.cruiseControl.cancel and
+        not cc.cruiseControl.resume and not cc.cruiseControl.override and
+        0 < scc_ns <= now <= scc_ns + 60_000_000 and scc['ACCMode'] == 1 and
+        0 < button_ns <= now <= button_ns + 40_000_000 and 0 < units_ns <= now <= units_ns + 1_000_000_000 and
+        not any(buttons[name] for name in ('CRUISE_BUTTONS', 'ADAPTIVE_CRUISE_MAIN_BTN', 'NORMAL_CRUISE_MAIN_BTN',
+                                           'LDA_BTN', 'LEFT_PADDLE', 'RIGHT_PADDLE')) and
+        limit is not None and limit.hasAcceptedAdjustedLimit and limit.hasPresentationAdjustedLimit and not limit.acceptedIsPreview and
+        not limit.upcomingBoundaryId and limit.acceptedSource == limit.source and str(limit.source) != Source.ONLINE and
+        (str(limit.source) != Source.VISION or 0 < limit.sourceObservedMonoTime <= now <= limit.sourceValidUntilMonoTime) and
+        abs(limit.acceptedAdjustedLimit - limit.presentationAdjustedLimit) <= 0.02 and
+        abs(limit.acceptedSpeedLimit - limit.speedLimit) <= 0.02 and
+        (not action or card.slc_source_floor_ns < action and abs(limit.wheelAdoptTargetMps - limit.acceptedAdjustedLimit) <= 0.02)):
+      unit = CV.KPH_TO_MS if state.is_metric else CV.MPH_TO_MS
+      target = round(limit.acceptedAdjustedLimit / unit)
+      if (get_minimum_set_speed(state.is_metric) <= min(speed, target) and
+          max(speed, target) * unit <= V_CRUISE_MAX * CV.KPH_TO_MS):
+        identity = (str(limit.sessionId), int(limit.acceptedMonoTime), str(limit.source), int(limit.sourceEpisode),
+                    str(limit.sourceProducerSessionId), card.slc_source_floor_ns, state.is_metric, target)
+    button = self.step(now, identity, action, speed, target)
+    if button is None:
+      return None
+    controller = card.CI.CC
+    return create_buttons(controller.packer, card.CP, controller.CAN, (int(buttons['COUNTER']) + 1) % 15, button)
+
+
+def configure(card):
+  owner = stock_slc_owner(card.CP)
+  if (owner is None or card.CI.CC is None or card.vehicle_startup.owner is not None or
+      read_saved(card.params, KEY, 8) != (b'1', True) or
+      read_saved(card.params, 'SafeMode', 8) not in ((None, True), (b'0', True))):
+    return None
+  card.CP.safetyConfigs[owner].safetyParam |= STOCK_SLC_MARKER
+  return Adjustment()

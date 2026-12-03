@@ -543,6 +543,7 @@ int main() {
     0x0C08U, 0x0C09U, 0x0C0AU, 0x0C28U, 0x0C29U, 0x0C2AU,
     0x2820U, 0x2822U, 0x2828U, 0x282AU, 0x2830U, 0x2832U,
     0x28B0U, 0x28B2U, 0x2C28U, 0x2C2AU,
+    0x1810U, 0x1811U, 0x1812U, 0x1890U, 0x1891U, 0x1892U,
   };
   constexpr uint16_t stock_angle_words[] = {
     0x4008U, 0x4010U, 0x4028U, 0x4090U, 0x4208U, 0x4228U, 0x4408U, 0x440AU,
@@ -647,7 +648,7 @@ int main() {
   assert(aol_capable(ioniq, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
   ioniq.safety_param = 0x8895U;
   assert(aol_capable(ioniq, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
-  for (uint16_t raw : {0x0811U, 0x0891U}) {
+  for (uint16_t raw : {0x0811U, 0x0891U, 0x1811U, 0x1891U}) {
     ioniq.safety_param = raw;
     assert(aol_capable(ioniq, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
     assert(aol_runtime_enabled(false, ioniq, VEHICLE_REGISTRY));
