@@ -33,7 +33,7 @@ def test_tight_planned_turn_sets_ceiling_from_steering_authority():
 def test_no_ceiling_without_a_credible_tight_turn(case):
   frame, speed, active = model(0.06), 9.0, True
   if case == 'gentle':
-    frame = model(0.02)
+    frame = model(0.006)
   elif case == 'beyond_horizon':
     frame = model(0.06, start=5.0)
   elif case == 'single_spike':
@@ -75,3 +75,18 @@ def test_ceiling_lets_go_at_the_apex_and_stays_off_through_the_exit():
     assert policy.update(model(0.0), 6.0, 0.05, True) is None
   assert not policy.released
   assert policy.update(model(0.07, start=2.0), 8.0, 0.05, True) is not None
+
+
+def test_long_bend_is_held_to_what_the_steering_can_carry_and_lets_go_when_it_opens():
+  from openpilot.starpilot.longitudinal.corolla_turn_speed import SUSTAINED_LATERAL_ACCEL
+  policy = CorollaTurnSpeed()
+  ramp = policy.update(model(0.014, speed=13.0), 13.0, 0.05, True)
+  assert ramp == pytest.approx(math.sqrt(SUSTAINED_LATERAL_ACCEL / 0.014))
+  assert policy.update(model(0.014, speed=13.0, start=3.0), 13.0, 0.05, True) == ramp
+  assert policy.update(model(0.010, speed=13.0), 13.0, 0.05, True) == pytest.approx(math.sqrt(SUSTAINED_LATERAL_ACCEL / 0.010))
+  assert policy.update(model(0.0, speed=13.0), 12.0, 0.05, True) is None
+  for curvature, speed in ((0.006, 13.0), (0.014, 26.0)):
+    assert CorollaTurnSpeed().update(model(curvature, speed=13.0), speed, 0.05, True) is None
+  assert CorollaTurnSpeed().update(model(0.014, speed=13.0), 13.0, 0.05, False) is None
+  tight = CorollaTurnSpeed()
+  assert tight.update(model(0.07, start=2.0), 8.0, 0.05, True) == pytest.approx(math.sqrt(MAX_LATERAL_ACCEL / 0.07))

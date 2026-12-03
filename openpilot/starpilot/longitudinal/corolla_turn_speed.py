@@ -12,6 +12,9 @@ MAX_EGO_SPEED = 14.0
 HORIZON_SECONDS = 4.0
 HOLD_SECONDS = 0.5
 APEX_FRACTION = 0.95
+SUSTAINED_LATERAL_ACCEL = 2.0
+SUSTAINED_MIN_CURVATURE = 0.008
+SUSTAINED_MAX_EGO_SPEED = 25.0
 
 
 def supported(cp) -> bool:
@@ -47,11 +50,27 @@ class CorollaTurnSpeed:
     self.ceiling = None
     self.hold = 0.0
     self.released = False
+    self.sustained = None
 
   def reset(self):
-    self.ceiling, self.hold, self.released = None, 0.0, False
+    self.ceiling, self.hold, self.released, self.sustained = None, 0.0, False, None
 
   def update(self, model, v_ego: float, dt: float, active: bool) -> float | None:
+    tight = self._tight(model, v_ego, dt, active)
+    sustained = self._sustained(model, v_ego, dt, active)
+    return tight if sustained is None else sustained if tight is None else min(tight, sustained)
+
+  def _sustained(self, model, v_ego: float, dt: float, active: bool) -> float | None:
+    """Keep a long bend, such as a loop ramp, inside the lateral acceleration the steering can hold."""
+    planned = planned_curvatures(model) if active and math.isfinite(v_ego) and 0.0 <= v_ego <= SUSTAINED_MAX_EGO_SPEED else None
+    if planned is None:
+      self.sustained = None
+      return None
+    curvature = planned[0]
+    self.sustained = math.sqrt(SUSTAINED_LATERAL_ACCEL / curvature) if SUSTAINED_MIN_CURVATURE <= curvature < MIN_CURVATURE else None
+    return self.sustained
+
+  def _tight(self, model, v_ego: float, dt: float, active: bool) -> float | None:
     planned = planned_curvatures(model) if active and math.isfinite(v_ego) and 0.0 <= v_ego <= MAX_EGO_SPEED else None
     curvature, present = planned if planned is not None else (None, 0.0)
     if curvature is not None and curvature >= MIN_CURVATURE:
@@ -66,5 +85,5 @@ class CorollaTurnSpeed:
       if self.hold == 0.0:
         self.ceiling, self.released = None, False
     else:
-      self.reset()
+      self.ceiling, self.hold, self.released = None, 0.0, False
     return self.ceiling
