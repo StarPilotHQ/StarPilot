@@ -113,6 +113,26 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
       self.assertFalse(policy.observe_go(0.5, 0.0, False, (Lead(True, 6.0, 0.0, 1.0, 0.5),)))
     self.assertFalse(ToyotaOutputPolicy(self.cp(CAR.TOYOTA_SIENNA_4TH_GEN)).observe_go(0.5, 0.0, False, clear))
 
+  def test_corolla_kick_fades_instead_of_dropping_once_rolling(self):
+    moving = (Lead(True, 6.0, 0.0, 1.0, 0.5), Lead(False, 0.0, 0.0, 0.0, 0.0))
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    self.assertEqual(policy.target(0.3, 0.0, False, 0.0, leads=moving), 1.0)
+    outputs = [require_value(policy.target(0.3, 0.5, False, 1.0, leads=moving)) for _ in range(250)]
+    self.assertAlmostEqual(outputs[0], 1.0, delta=0.01)
+    self.assertTrue(all(-0.001 <= before - after <= 0.0051 for before, after in zip(outputs, outputs[1:], strict=False)))
+    self.assertAlmostEqual(outputs[99], 0.5, delta=0.01)
+    self.assertLess(outputs[-1], 0.35)
+    for kwargs in ({'a_target': -0.1}, {'should_stop': True}, {'leads': None}):
+      policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+      policy.target(0.3, 0.0, False, 0.0, leads=moving)
+      policy.target(0.3, 0.5, False, 1.0, leads=moving)
+      policy.target(kwargs.get('a_target', 0.3), 0.5, kwargs.get('should_stop', False), 1.0, leads=kwargs.get('leads', moving))
+      self.assertEqual(policy.kick, 0.0)
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    policy.target(0.3, 0.0, False, 0.0, leads=moving)
+    policy.observe_go(0.3, 0.5, False, moving, interrupted=True)
+    self.assertEqual(policy.kick, 0.0)
+
   def test_corolla_lead_creep_needs_a_confirmed_close_accelerating_lead(self):
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
     creeping = (Lead(True, 5.0, 0.0, 0.3, 0.2),)

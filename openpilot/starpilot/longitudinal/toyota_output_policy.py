@@ -44,6 +44,7 @@ COROLLA_LAUNCH_ACCEL = 1.5
 COROLLA_LAUNCH_SPEED = 15 / 3.6
 COROLLA_LAUNCH_ABORT_TARGET = 0.0
 COROLLA_LAUNCH_CLEAR_DISTANCE = 12.0
+COROLLA_KICK_DECAY = 0.5
 
 
 def clock_pair_ns() -> tuple[int, int] | None:
@@ -195,6 +196,7 @@ class ToyotaOutputPolicy:
     self.creep_frames = 0
     self.go_frames = 0
     self.launching = False
+    self.kick = 0.0
     self.reset()
 
   def reset(self) -> None:
@@ -237,6 +239,8 @@ class ToyotaOutputPolicy:
     if not self.corolla:
       return False
     valid = math.isfinite(a_target) and math.isfinite(speed_mps)
+    if not valid or interrupted:
+      self.kick = 0.0
     if (not valid or interrupted or should_stop or a_target <= COROLLA_LAUNCH_ABORT_TARGET or
         speed_mps >= COROLLA_LAUNCH_SPEED or not self.launch_clear(leads)):
       self.launching = False
@@ -266,11 +270,18 @@ class ToyotaOutputPolicy:
       shaped = self._corolla(float(a_target), float(v_ego), should_stop, float(last_output_accel), release_brake)
       if (self.launching and not should_stop and a_target > COROLLA_LAUNCH_ABORT_TARGET and v_ego < COROLLA_LAUNCH_SPEED and
           self.launch_clear(leads)):
+        self.kick = COROLLA_LAUNCH_ACCEL
         return max(shaped, COROLLA_LAUNCH_ACCEL)
       if (not should_stop and v_ego <= COROLLA_STANDSTILL_SPEED and a_target >= COROLLA_BREAKAWAY_TARGET and
           self._leads_valid(leads) and not self.hold_stopped_lead(v_ego, leads) and
           (self.go_frames >= COROLLA_GO_CONFIRM_FRAMES or self.moving_lead_for_resume(leads))):
+        self.kick = COROLLA_BREAKAWAY_ACCEL
         return max(shaped, COROLLA_BREAKAWAY_ACCEL)
+      if (self.kick > 0.0 and not should_stop and a_target > COROLLA_LAUNCH_ABORT_TARGET and
+          COROLLA_STANDSTILL_SPEED < v_ego < 2 * COROLLA_LAUNCH_SPEED and self._leads_valid(leads)):
+        self.kick = max(0.0, self.kick - COROLLA_KICK_DECAY * DT_CTRL)
+        return max(shaped, self.kick)
+      self.kick = 0.0
       return shaped
     if not self._leads_valid(leads):
       self.reset()
