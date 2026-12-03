@@ -92,6 +92,7 @@ class CarState(CarStateBase):
     self.angle_steering_angle = 0.0
     self.angle_steering_fault = False
     self.hba_icon = 0
+    self.niro_mirror_side_bits = None
     self.left_blindspot_from_radar = False
     self.right_blindspot_from_radar = False
     self.gv70_camera_lead = GV70CameraLead(CP) if gv70_lead_eligible(CP) else None
@@ -498,9 +499,11 @@ class CarState(CarStateBase):
     ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(50, cp.vl["BLINKERS"][left_blinker_sig],
                                                                       cp.vl["BLINKERS"][right_blinker_sig])
     if self.CP.deprecated.enableBsm and niro_hda2_alpha_disables_bsm(self.CP):
+      self.niro_mirror_side_bits = None
       side_ts = cp.ts_nanos["BLINDSPOTS_FRONT_CORNER_2"]["SIDE_DETECT_STATE"]
       if 0 < side_ts and 0 <= cp._last_update_nanos - side_ts <= CORNER_MAX_AGE_NS:
-        ret.leftBlindspot, ret.rightBlindspot = decode_ioniq_6_corner_bsm(int(cp.vl["BLINDSPOTS_FRONT_CORNER_2"]["SIDE_DETECT_STATE"]))
+        self.niro_mirror_side_bits = int(cp.vl["BLINDSPOTS_FRONT_CORNER_2"]["SIDE_DETECT_STATE"])
+        ret.leftBlindspot, ret.rightBlindspot = decode_ioniq_6_corner_bsm(self.niro_mirror_side_bits)
     elif self.CP.deprecated.enableBsm:
       rear = cp.vl["ADAS_CMD_50_50ms"]
       ret.leftBlindspot = rear["BCW_LtIndSta"] in (1, 2)

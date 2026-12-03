@@ -595,7 +595,43 @@ static void hyundai_kona_forward_output(const CANPacket_t *msg, CANPacket_t *out
 }
 #endif
 
+#ifdef ALLOW_DEBUG
+typedef struct {
+  bool active;
+  bool source_seen;
+  bool source_valid;
+  uint8_t source_count;
+  uint8_t lamp_bits;
+  uint32_t source_time;
+  bool tx_seen;
+  uint8_t tx_count;
+  uint32_t tx_time;
+} NiroMirror;
+static NiroMirror niro_mirror;
+
+static void hyundai_niro_mirror_rx(const CANPacket_t *msg) {
+  if (!niro_mirror.active || (msg->addr != 0x36AU) || (msg->bus != 1U) || (GET_LEN(msg) != 16U)) {
+    return;
+  }
+  const uint32_t now = microsecond_timer_get();
+  const uint8_t delta = (uint8_t)(msg->data[2] - niro_mirror.source_count);
+  const bool checksum_valid = hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ 0x041DU);
+  const bool ordered = !niro_mirror.source_seen || (delta > 0U && delta <= 127U);
+  niro_mirror.source_valid = checksum_valid && ordered;
+  if (niro_mirror.source_valid) {
+    niro_mirror.source_seen = true;
+    niro_mirror.source_count = msg->data[2];
+    niro_mirror.source_time = now;
+    niro_mirror.lamp_bits = ((msg->data[3] & 16U) != 0U ? 1U : 0U) |
+                            ((msg->data[3] & 8U) != 0U ? 4U : 0U);
+  }
+}
+#endif
+
 static void hyundai_canfd_optional_rx_hook(const CANPacket_t *msg) {
+#ifdef ALLOW_DEBUG
+  hyundai_niro_mirror_rx(msg);
+#endif
 #if defined(ALLOW_DEBUG) && !defined(STM32F4)
   hyundai_kona_camera_rx(msg);
 #endif
@@ -1375,7 +1411,42 @@ static bool hyundai_canfd_tx_hook_checked(const CANPacket_t *msg) {
   return tx;
 }
 
+#ifdef ALLOW_DEBUG
+static bool hyundai_niro_mirror_tx(const CANPacket_t *msg) {
+  const uint32_t now = microsecond_timer_get();
+  if ((msg->bus != 1U) || (GET_LEN(msg) != 24U) || !niro_mirror.source_valid || relay_malfunction ||
+      safety_rx_checks_invalid || !hyundai_canfd_ioniq6_rx_healthy() ||
+      (safety_get_ts_elapsed(now, niro_mirror.source_time) > 100000U) ||
+      (hyundai_canfd_get_checksum(msg) != hyundai_common_canfd_compute_checksum(msg))) {
+    return false;
+  }
+  const uint8_t delta = (uint8_t)(msg->data[2] - niro_mirror.tx_count);
+  if (niro_mirror.tx_seen && (delta == 0U || delta > 127U || safety_get_ts_elapsed(now, niro_mirror.tx_time) < 40000U)) {
+    return false;
+  }
+  uint8_t body[24] = {0};
+  body[3] = 2U;
+  body[7] = 0x88U;
+  body[8] = 2U;
+  body[16] = niro_mirror.lamp_bits;
+  for (int i = 3; i < 24; ++i) {
+    if (msg->data[i] != body[i]) {
+      return false;
+    }
+  }
+  niro_mirror.tx_seen = true;
+  niro_mirror.tx_count = msg->data[2];
+  niro_mirror.tx_time = now;
+  return true;
+}
+#endif
+
 static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
+#ifdef ALLOW_DEBUG
+  if (niro_mirror.active && (msg->addr == 0x1BAU)) {
+    return hyundai_niro_mirror_tx(msg);
+  }
+#endif
   bool allowed;
 #if defined(ALLOW_DEBUG) && !defined(STM32F4)
   if (hyundai_kona_ccnc_feedback && (msg->addr == 0x12AU)) {
@@ -2332,6 +2403,23 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
     }
     ret = hyundai_canfd_gv60_extend_tx(ret, expected, expected_len, replacement, replacement_len);
   }
+  if (niro_mirror.active) {
+    static const CanMsg niro_mirror_tx_msgs[] = {
+      HYUNDAI_CANFD_LKA_STEER_MSG_ALT_LONG_TX_MSGS_BODY
+      {0x1BA, 1, 24, .check_relay = true, .check_relay_immediately = true},
+    };
+    const int expected_len = (int)(sizeof(HYUNDAI_CANFD_LKA_STEER_MSG_ALT_LONG_TX_MSGS) / sizeof(CanMsg));
+    const int mirror_len = (int)(sizeof(niro_mirror_tx_msgs) / sizeof(CanMsg));
+    if ((ret.tx_msgs == HYUNDAI_CANFD_LKA_STEER_MSG_ALT_LONG_TX_MSGS) &&
+        (ret.tx_msgs_len == expected_len)) {
+      ret.tx_msgs = niro_mirror_tx_msgs;
+      ret.tx_msgs_len = mirror_len;
+    } else {
+      niro_mirror.active = false;
+      ret.rx_checks_len = 0;
+      ret.tx_msgs_len = 0;
+    }
+  }
 #endif
   if (ccnc_long_requested && ((unsigned int)alternative_experience == 32U)) {
     // Keep the LONG RX/TX catalogs. Stock-SCC RX and lateral-only policy cannot own this ECU.
@@ -2355,6 +2443,13 @@ static safety_config hyundai_canfd_init(uint16_t raw_param) {
   hyundai_daw_init(true, false);
   hyundai_canfd_reset_ioniq6_state();
   hyundai_ordinary_angle_reset();
+#ifdef ALLOW_DEBUG
+  niro_mirror = (NiroMirror){0};
+  niro_mirror.active = (raw_param == 0x1895U) && (alternative_experience == 32);
+  if (niro_mirror.active) {
+    raw_param = 0x0895U;
+  }
+#endif
 #if defined(ALLOW_DEBUG) && !defined(STM32F4) && !defined(PANDA_BODY)
   hyundai_kona_ccnc_feedback = (raw_param == 0x1C0CU) && (alternative_experience == 32);
   hyundai_kona_camera.seen = false;

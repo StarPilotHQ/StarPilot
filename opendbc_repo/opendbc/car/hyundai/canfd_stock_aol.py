@@ -196,6 +196,9 @@ def qualified_long(cp, *, marked_only=False):
     if not raw & 0x2000:
       return False
     raw &= ~0x2000
+  if raw == 0x1895:
+    from opendbc.car.hyundai.niro_mirror import supported
+    return cp.alternativeExperience == 32 and word == 0x91 and supported(cp)
   if raw == KONA_IDLE_AOL_WORD:
     return cp.alternativeExperience == 32 and kona_idle_handoff_profile(cp)
   return (raw == (word | 0x804) and cp.alternativeExperience == 32) or (

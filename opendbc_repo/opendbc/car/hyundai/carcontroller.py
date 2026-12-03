@@ -172,6 +172,7 @@ class CarController(CarControllerBase):
                               if CP.carFingerprint == CAR.GENESIS_G90 and CP.openpilotLongitudinalControl else None)
     ioniq6_status = (self.ioniq6_longitudinal is not None and
                      int(CP.safetyConfigs[-1].safetyParam) in (0x8015, 0x8095, 0x8815, 0x8895))
+    self.niro_mirror_counter = 0
     self.ioniq6_bsm_enabled = ioniq6_status
     self.ioniq6_stock_aol_status = (CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and
                                   not CP.openpilotLongitudinalControl and CP.pcmCruise and
@@ -268,6 +269,12 @@ class CarController(CarControllerBase):
     set_speed_in_units = hud_control.setSpeed * (CV.MS_TO_KPH if CS.is_metric else CV.MS_TO_MPH)
 
     can_sends = []
+
+    if (self.CP.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and self.CP.safetyConfigs[-1].safetyParam == 0x1895 and
+        self.frame % 5 == 0 and CS.out.canValid and not CS.out.canTimeout and CS.niro_mirror_side_bits is not None):
+      from opendbc.car.hyundai.niro_mirror import frame
+      can_sends.append(frame(self.niro_mirror_counter, CS.niro_mirror_side_bits))
+      self.niro_mirror_counter = (self.niro_mirror_counter + 1) & 0xff
 
     # *** common hyundai stuff ***
 

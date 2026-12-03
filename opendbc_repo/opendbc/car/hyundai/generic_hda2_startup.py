@@ -88,6 +88,11 @@ class GenericHDA2Startup(RadarHDA2Startup):
       expected['alternativeExperience'] = 32
     if ci.CP.to_dict() != expected:
       raise RuntimeError('Ordinary HDA-II finalization changed unrelated CarParams')
+    if long_aol and ci.CP.safetyConfigs[0].safetyParam == 0x895:
+      from opendbc.car.hyundai.niro_mirror import supported
+      if supported(ci.CP):
+        ci.CP.safetyConfigs[0].safetyParam = 0x1895
+        configs[0]['safetyParam'] = 0x1895
     self.prepared_cp = expected
 
   def prepare_when_controls_ready(self, *, admission):

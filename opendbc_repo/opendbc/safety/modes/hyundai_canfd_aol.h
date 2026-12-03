@@ -26,6 +26,6 @@ static inline bool hyundai_canfd_torque_long_aol_param(uint16_t param) {
                         ((topology == 0U) || (topology == 8U) || (topology == 16U) ||
                          (topology == 144U) || (topology == 32U) || (topology == 40U));
   return (param == 0x1C0CU) || (param == 0x0C0CU) || (param == 0x0C0EU) || (param == 0x0C2CU) || (param == 0x0C2EU) ||
-         (param == 0x28B4U) || sportage || (param == 0x080DU) || (param == 0x0815U) || (param == 0x0895U) || (param == 0x2815U) || (param == 0x2895U);
+         (param == 0x28B4U) || sportage || (param == 0x080DU) || (param == 0x0815U) || (param == 0x0895U) || (param == 0x1895U) || (param == 0x2815U) || (param == 0x2895U);
 }
 #endif

@@ -2,16 +2,23 @@ import pytest
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus, gen_empty_fingerprint, structs
+from opendbc.car.hyundai.canfd_stock_aol import qualified_long
+from opendbc.car.hyundai.ecu_startup import Outcome
+from opendbc.car.hyundai.generic_hda2_startup import GenericHDA2Startup
+from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
 from opendbc.car.hyundai.interface import CarInterface
+from opendbc.car.hyundai.niro_mirror import frame
 from opendbc.car.hyundai.values import CAR, niro_hda2_alpha_disables_bsm
 
 
-def niro_interface(alpha):
+def niro_interface(alpha, adas_version=b''):
   fingerprint = gen_empty_fingerprint()
   fingerprint[1].update({0x1BA: 24, 0x1A0: 32, 0x130: 32, 0x1CF: 8})
   fingerprint[2].update({0x110: 32, 0x362: 32})
-  firmware = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.adas, address=0x730, bus=1)]
-  return CarInterface(CarInterface.get_params(CAR.KIA_NIRO_EV_2ND_GEN, fingerprint, firmware, alpha, False, False))
+  firmware = [structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.adas, address=0x730, bus=1, fwVersion=adas_version)]
+  cp = CarInterface.get_params(CAR.KIA_NIRO_EV_2ND_GEN, fingerprint, firmware, alpha, False, False)
+  cp.carFw = firmware
+  return CarInterface(cp)
 
 
 @pytest.mark.parametrize('alpha', [True, False])
@@ -47,3 +54,34 @@ def test_niro_alpha_warns_only_from_fresh_side_packet(side_state, detection):
   assert read(ts, frame) == detection
   unrelated = packer.make_can_msg("TCS", ecs.bus, {"COUNTER": 1})
   assert read(ts + 100_000_001, unrelated) == (False, False)
+
+
+@pytest.mark.parametrize('adas_version,expected_param', [(b'\xf1\x00SG2 ADRV 1.00 1.05 220609', 0x1895), (b'other', 0x895)])
+def test_niro_mirror_selector_preserves_alpha_long(adas_version, expected_param):
+  ci = niro_interface(True, adas_version)
+  owner = GenericHDA2Startup(ci.CP, (list, list))
+  owner.prepared_cp = ci.CP.to_dict()
+  owner.outcome = Outcome.SENT_UNCONFIRMED
+  owner.ci = ci
+  owner.ready = True
+  ci.CP.safetyConfigs[0].safetyParam = 0x895
+  ci.CP.alternativeExperience = 32
+  expected = ci.CP.to_dict()
+
+  owner.finalize_aol_configuration(ci)
+
+  actual = ci.CP.to_dict()
+  assert actual['safetyConfigs'][0]['safetyParam'] == expected_param
+  actual['safetyConfigs'][0]['safetyParam'] = 0x895
+  assert actual == expected
+  assert qualified_long(ci.CP, marked_only=True) and owner.prepared_for(ci.CP)
+
+
+@pytest.mark.parametrize('side_bits,lamps', [(2, 0), (0x12, 1), (0x0A, 4), (0x1A, 5)])
+def test_niro_mirror_frame_changes_only_lamps_and_integrity_fields(side_bits, lamps):
+  address, data, bus = frame(87, side_bits)
+  assert (address, bus, len(data)) == (0x1BA, 1, 24)
+  assert data[16] == lamps
+  assert data[3:16] + data[17:] == frame(0, 0)[1][3:16] + frame(0, 0)[1][17:]
+  assert data[2] == 87
+  assert int.from_bytes(data[:2], 'little') == hkg_can_fd_checksum(address, None, data)

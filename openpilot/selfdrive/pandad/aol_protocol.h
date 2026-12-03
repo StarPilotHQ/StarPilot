@@ -139,7 +139,7 @@ public:
         return {true, static_cast<uint8_t>((axis.desired_lateral ? 0x1U : 0U) |
                                            (axis.desired_longitudinal ? 0x2U : 0U) |
                                            ((axis.optional_set_release && (before->capability_flags & 0x2U) != 0U &&
-                                             (before->safety_param == 0x815U || before->safety_param == 0x895U)) ? 0x4U : 0U)),
+                                             (before->safety_param == 0x815U || before->safety_param == 0x895U || before->safety_param == 0x1895U)) ? 0x4U : 0U)),
                 axis.retain_lateral_arm};
       }
     }
