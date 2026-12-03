@@ -274,14 +274,17 @@ def is_bolt_euv_longitudinal(cp: CarParams) -> bool:
 
 
 def is_volt_flashed_profile(cp: CarParams) -> bool:
-  """Manual plain-Volt OBD owner: flashed, no camera/radar, F1 brake input."""
+  """Flashed OBD-II owners with direct longitudinal control."""
   try:
-    return (cp.brand == 'gm' and cp.carFingerprint == CAR.CHEVROLET_VOLT and
+    word = int(GMSafetyFlags.EV | GMSafetyFlags.VOLT_GATEWAY_LONG)
+    if cp.carFingerprint == CAR.CHEVROLET_VOLT:
+      word |= int(GMSafetyFlags.VOLT_GATEWAY_ALT_BRAKE)
+    return (cp.brand == 'gm' and cp.carFingerprint in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_FLASHED) and
             cp.networkLocation == CarParams.NetworkLocation.gateway and cp.radarUnavailable and
             cp.alphaLongitudinalAvailable and not cp.pcmCruise and control_flags(cp) == 0 and
             not cp.passive and not cp.dashcamOnly and not cp.notCar and len(cp.safetyConfigs) == 1 and
             cp.safetyConfigs[0].safetyModel == CarParams.SafetyModel.gm and
-            gm_control_word(cp) == int(GMSafetyFlags.EV | GMSafetyFlags.VOLT_GATEWAY_LONG | GMSafetyFlags.VOLT_GATEWAY_ALT_BRAKE))
+            gm_control_word(cp) == word)
   except (AttributeError, IndexError, TypeError, ValueError):
     return False
 
@@ -543,6 +546,11 @@ class CAR(Platforms):
   CHEVROLET_VOLT_CC = GMPlatformConfig(
     [GMCarDocs("Chevrolet Volt (CC)", "Manual development configuration; installation must be verified",
                merged=False, support_type=SupportType.COMMUNITY, support_link="#community")],
+    CHEVROLET_VOLT.specs, dbc_dict=CHEVROLET_VOLT.dbc_dict,
+  )
+  CHEVROLET_VOLT_FLASHED = GMPlatformConfig(
+    [GMCarDocs("Chevrolet Volt (Flashed, OBD-II Harness) 2017-18", "ACC firmware retrofit (alpha long)", merged=False,
+               support_type=SupportType.COMMUNITY, support_link="#community")],
     CHEVROLET_VOLT.specs, dbc_dict=CHEVROLET_VOLT.dbc_dict,
   )
   CHEVROLET_VOLT_CAMERA_CC = GMPlatformConfig(
@@ -836,10 +844,10 @@ PEDAL_BOLT_CAR = {
   CAR.CHEVROLET_BOLT_ACC_2022_2023_PEDAL,
 }
 NO_ACC_BOLT_CAR = PEDAL_BOLT_CAR - {CAR.CHEVROLET_BOLT_ACC_2022_2023_PEDAL}
-VOLT_BSM_CAR = {CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_2019,
+VOLT_BSM_CAR = {CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_FLASHED, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_2019,
                 CAR.CHEVROLET_VOLT_CAMERA}
 EV_CAR = {CAR.CHEVROLET_MALIBU_HYBRID_CC, CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_VOLT_CAMERA_CC,
-          CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_2019,
+          CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_FLASHED, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_2019,
           CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_BOLT_EUV, CAR.CHEVROLET_BOLT_ACC_2022_2023} | PEDAL_BOLT_CAR
 
 ASCM_INTERCEPT_CAR = {

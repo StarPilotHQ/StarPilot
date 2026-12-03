@@ -187,7 +187,8 @@ class CarInterface(CarInterfaceBase):
     return 0.10006696 * sigmoid * (v_ego + 3.12485927)
 
   def get_steer_feedforward_function(self):
-    if self.CP.carFingerprint in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_VOLT_CC):
+    if self.CP.carFingerprint in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_FLASHED, CAR.CHEVROLET_VOLT_ASCM,
+                                  CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_VOLT_CC):
       return self.get_steer_feedforward_volt
     else:
       return CarInterfaceBase.get_steer_feedforward_default
@@ -490,6 +491,25 @@ class CarInterface(CarInterfaceBase):
         ret.safetyConfigs[0].safetyParam = int(GMSafetyFlags.EV | GMSafetyFlags.VOLT_GATEWAY_LONG |
                                              GMSafetyFlags.VOLT_GATEWAY_ALT_BRAKE)
 
+    if candidate == CAR.CHEVROLET_VOLT_FLASHED:
+      pt, chassis = fingerprint[CanBus.POWERTRAIN], fingerprint[CanBus.CHASSIS]
+      required = {0x184: 8, 0x34A: 5, 0x348: 5, 0x1C4: 8, 0xC9: 8, 0x1E1: 7,
+                  0x1F5: 8, 0xBD: 7, 0xBE: 6, 0xF1: 6, 0x232: 8}
+      # Route 09 has the gateway brake input and an eight-byte chassis frame at the LKAS address.
+      flashed_volt = (not is_release and all(pt.get(a) == size for a, size in required.items()) and
+                      chassis.get(0x180) == 8 and 0x180 not in pt and
+                      not any(a in bus for bus in (pt, chassis) for a in (0x201, 0x2CB, 0x2FF, 0x315, 0x320, 0x370)) and
+                      not any(messages for bus, messages in fingerprint.items() if bus not in (CanBus.POWERTRAIN, CanBus.CHASSIS)))
+      ret.radarUnavailable = True
+      ret.alphaLongitudinalAvailable = flashed_volt
+      ret.openpilotLongitudinalControl = flashed_volt and alpha_long
+      ret.pcmCruise = False
+      ret.minEnableSpeed = -1.
+      ret.longitudinalTuning.kiV = [0.5, 0.5]
+      ret.stopAccel = -1.5
+      ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.gm, int(GMSafetyFlags.EV | GMSafetyFlags.VOLT_GATEWAY_LONG))
+                           if flashed_volt else get_safety_config(structs.CarParams.SafetyModel.noOutput)]
+
     # These cars have been put into dashcam only due to both a lack of users and test coverage.
     # These cars likely still work fine. Once a user confirms each car works and a test route is
     # added to opendbc/car/tests/routes.py, we can remove it from this list.
@@ -504,7 +524,8 @@ class CarInterface(CarInterfaceBase):
 
     ret.steerLimitTimer = 0.4
 
-    if candidate in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_MALIBU_ASCM):
+    if candidate in (CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_FLASHED, CAR.CHEVROLET_VOLT_ASCM,
+                     CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_MALIBU_ASCM):
       CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
       ret.steerActuatorDelay = 0.2
 

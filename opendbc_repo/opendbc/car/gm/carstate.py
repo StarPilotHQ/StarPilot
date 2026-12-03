@@ -777,6 +777,8 @@ class CarState(CarStateBase):
                       ("ECMPRDNL2", 10), ("AcceleratorPedal2", 33), ("ECMEngineStatus", 100),
                       ("BCMTurnSignals", 1), ("BCMDoorBeltStatus", 10), ("BCMGeneralPlatformStatus", 10),
                       ("ASCMSteeringButton", 33), ("EBCMRegenPaddle", 40)]
+      if CP.carFingerprint == CAR.CHEVROLET_VOLT_FLASHED:
+        pt_messages.append(("ECMAcceleratorPos", 80))
     if CP.carFingerprint in VOLT_BSM_CAR and CP.flags & GMFlags.HAS_BSM.value:
       pt_messages.append(("BCMBlindSpotMonitor", float('nan')))
     if CP.flags & GMFlags.PEDAL_LONG.value and not is_bolt_pedal_removed_profile(CP, stock_only=True):
