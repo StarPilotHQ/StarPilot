@@ -21,7 +21,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.non_scc_aol import NonSccLkasSources, qualified as qualified_non_scc
 from opendbc.car.hyundai.gv70_camera_lead import GV70CameraLead, eligible as gv70_lead_eligible
-from opendbc.car.hyundai.ioniq6_bsm import Ioniq6BlindspotSources
+from opendbc.car.hyundai.ioniq6_bsm import CORNER_MAX_AGE_NS, Ioniq6BlindspotSources
 from opendbc.car.hyundai.ray_pedal import ray_pedal_enabled
 from opendbc.car.hyundai.values import is_blended, HyundaiFlags, HyundaiSafetyFlags, CAR, DBC, Buttons, CarControllerParams, niro_hda2_alpha_disables_bsm
 from opendbc.car.interfaces import CarStateBase
@@ -497,7 +497,11 @@ class CarState(CarStateBase):
       left_blinker_sig, right_blinker_sig = "LEFT_LAMP_ALT", "RIGHT_LAMP_ALT"
     ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(50, cp.vl["BLINKERS"][left_blinker_sig],
                                                                       cp.vl["BLINKERS"][right_blinker_sig])
-    if self.CP.deprecated.enableBsm and not niro_hda2_alpha_disables_bsm(self.CP):
+    if self.CP.deprecated.enableBsm and niro_hda2_alpha_disables_bsm(self.CP):
+      side_ts = cp.ts_nanos["BLINDSPOTS_FRONT_CORNER_2"]["SIDE_DETECT_STATE"]
+      if 0 < side_ts and 0 <= cp._last_update_nanos - side_ts <= CORNER_MAX_AGE_NS:
+        ret.leftBlindspot, ret.rightBlindspot = decode_ioniq_6_corner_bsm(int(cp.vl["BLINDSPOTS_FRONT_CORNER_2"]["SIDE_DETECT_STATE"]))
+    elif self.CP.deprecated.enableBsm:
       rear = cp.vl["ADAS_CMD_50_50ms"]
       ret.leftBlindspot = rear["BCW_LtIndSta"] in (1, 2)
       ret.rightBlindspot = rear["BCW_RtIndSta"] in (1, 2)
@@ -647,6 +651,8 @@ class CarState(CarStateBase):
       # The separately gated exact-long controller may use a fresh source for
       # paired dashboard status; parsing alone never authorizes TX.
       msgs.extend((("ADAS_CMD_50_50ms", math.nan), ("BLINDSPOTS_FRONT_CORNER_2", math.nan)))
+    if CP.deprecated.enableBsm and niro_hda2_alpha_disables_bsm(CP):
+      msgs.append(("BLINDSPOTS_FRONT_CORNER_2", math.nan))
     if CP.flags & HyundaiFlags.EV:
       msgs.append(("MANUAL_SPEED_LIMIT_ASSIST", math.nan))
     if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6:

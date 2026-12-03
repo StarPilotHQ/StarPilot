@@ -1244,7 +1244,11 @@ class SelfdriveD:
     drive = int(self.sm['deviceState'].startedMonoTime) if self.sm['deviceState'].started else 0
     from openpilot.starpilot.audio.blindspot_alert import ALERT_TYPE as BSM_ALERT, blindspot_alert
     loud, without_lateral, mute_at_standstill = getattr(self, 'blindspot_alert_settings', (False, False, False))
-    blindspot = blindspot_alert(CS, self.sm, loud=loud, without_lateral=without_lateral,
+    side_detector_only = False
+    if loud and self.CP.carFingerprint == 'KIA_NIRO_EV_2ND_GEN':
+      from opendbc.car.hyundai.values import niro_hda2_alpha_disables_bsm
+      side_detector_only = niro_hda2_alpha_disables_bsm(self.CP)
+    blindspot = blindspot_alert(CS, self.sm, loud=loud, without_lateral=without_lateral, side_detector_only=side_detector_only,
                                 lane_change_blocked=EventName.laneChangeBlocked in self.events.names, now_ns=now_ns,
                                 car_ns=getattr(self, 'aol_car_state_log_ns', 0),
                                 car_valid=getattr(self, 'conditional_car_state_valid', False),
