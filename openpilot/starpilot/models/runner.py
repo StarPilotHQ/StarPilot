@@ -56,7 +56,13 @@ def load_verified_model(cam_w: int, cam_h: int, artifact_path: Path, behavior_ve
     prepared = prepare_artifact(artifact_path, identity)
     if prepared.sha256 != expected_sha256:
       raise ValueError("selected catalog model changed before loading")
-    model = CatalogModelState(cam_w, cam_h, artifact_path, behavior_version, chestnut)
+    if model_id == "chronos":
+      from openpilot.starpilot.models.chronos import ChronosModelState
+      if chestnut or behavior_version != "v16":
+        raise ValueError("Chronos requires its on-device v16 configuration")
+      model = ChronosModelState(cam_w, cam_h, artifact_path)
+    else:
+      model = CatalogModelState(cam_w, cam_h, artifact_path, behavior_version, chestnut)
     if coherent_warp is not None:
       model.move_warp_output(coherent_warp)
     model.warmup()

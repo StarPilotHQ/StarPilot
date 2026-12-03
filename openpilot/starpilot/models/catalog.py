@@ -46,7 +46,7 @@ CATALOG = BUNDLED + tuple(ModelEntry(
   model_id=m["id"], name=m["name"],
   source_sha256=DEFAULT_SMALL_SHA256 if m["id"] == DEFAULT_SMALL else "",
   source_path="openpilot/selfdrive/modeld/models/ch3_driving_tinygrad.pkl" if m["id"] == DEFAULT_SMALL else "",
-  compiler_revision=COMPILER_REVISION, artifact_abi=ARTIFACT_ABI, selectable=True,
+  compiler_revision=COMPILER_REVISION, artifact_abi=m.get("artifact_format", ARTIFACT_ABI), selectable=True,
   version=m["version"], uses_external_gpu=bool(m.get("uses_external_gpu", False)),
 ) for m in json.loads(CATALOG_PATH.read_text())["models"])
 

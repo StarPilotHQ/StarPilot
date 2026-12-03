@@ -4,6 +4,19 @@
   "artifact_abi": "tinygrad_single_v1_arena",
   "models": [
     {
+      "id": "chronos",
+      "name": "Chronos",
+      "series": "sunnypilot Custom",
+      "released": "2026-12-02",
+      "model_size": "small",
+      "version": "v16",
+      "model_lab_eligible": false,
+      "artifact_format": "sunny_chronos_qcom_v1",
+      "artifact_sha256": "5d8d09419fe0aaffbf145243b76eab866fecb37718c37ce42894112629a668f0",
+      "artifact_size": 132877253,
+      "artifact_chunk_count": 3
+    },
+    {
       "id": "tr14223",
       "name": "TR14 👀📡",
       "version": "v8",
