@@ -770,6 +770,10 @@ class CarController(CarControllerBase):
             ccnc_longitudinal.stop.cruise_standstill, CC.cruiseControl.override, set_speed_in_units,
             int(CS.out.cruiseState.available), lead_distance, lead_rel_speed, lead_visible, CS.out.vEgo,
             jerk_lower=jerk_lower, jerk_upper=jerk_upper))
+        elif (self.CP.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and self.CP.safetyConfigs[-1].safetyParam == 0x1895 and
+              not acc_enabled and not CC.longActive and CS.out.standstill and CS.out.canValid and not CS.out.canTimeout and
+              CS.out.gearShifter == structs.CarState.GearShifter.park):
+          can_sends.append(hyundaicanfd.create_niro_parked_acc_control(self.packer, self.CAN))
         else:
           can_sends.append(hyundaicanfd.create_acc_control(self.packer, self.CAN, acc_enabled, self.accel_last, accel, stop_request,
                                                            CC.cruiseControl.override, set_speed_in_units, hud_control, **acc_options))

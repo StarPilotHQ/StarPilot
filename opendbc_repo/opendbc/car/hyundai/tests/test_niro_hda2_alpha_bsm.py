@@ -85,3 +85,30 @@ def test_niro_mirror_frame_changes_only_lamps_and_integrity_fields(side_bits, la
   assert data[3:16] + data[17:] == frame(0, 0)[1][3:16] + frame(0, 0)[1][17:]
   assert data[2] == 87
   assert int.from_bytes(data[:2], 'little') == hkg_can_fd_checksum(address, None, data)
+
+
+@pytest.mark.parametrize(('gear', 'profile', 'enabled', 'expect_factory_idle'), (
+  ('park', 0x1895, False, True),
+  ('park', 0x0895, False, False),
+  ('drive', 0x1895, False, False),
+  ('park', 0x1895, True, False),
+))
+def test_niro_only_replaces_parked_inactive_scc_with_observed_factory_body(gear, profile, enabled, expect_factory_idle):
+  ci = niro_interface(True, b'\xf1\x00SG2 ADRV 1.00 1.05 220609')
+  ci.CP.safetyConfigs[0].safetyParam = profile
+  ci.CP.alternativeExperience = 32
+  ci.CS.update_canfd(ci.can_parsers)
+  ci.CS.out = structs.CarState(gearShifter=gear, standstill=True, canValid=True)
+  control = structs.CarControl(enabled=enabled, longActive=enabled, hudControl={'setSpeed': 70.833333})
+  idle = bytes.fromhex('fef77f64000000000000080000fff33f0e0a000000fe07000000000000')
+  for t in (1_000_000_000, 1_010_000_000, 1_020_000_000):
+    _, frames = ci.CC.update(control.as_reader(), ci.CS, t)
+    for address, data, bus in frames:
+      if address != 0x1A0:
+        continue
+      assert bus == 1 and len(data) == 32
+      assert int.from_bytes(data[:2], 'little') == hkg_can_fd_checksum(address, None, data)
+      assert (data[3:] == idle) is expect_factory_idle
+      if expect_factory_idle:
+        assert data[8] == data[12] == 0
+  assert any(address == 0x1A0 for address, _, _ in frames)
