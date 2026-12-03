@@ -24,9 +24,19 @@ def test_only_corolla_with_longitudinal_control():
 
 
 def test_tight_planned_turn_sets_ceiling_from_steering_authority():
+  from openpilot.starpilot.longitudinal.corolla_turn_speed import ENTRY_DECEL
   policy = CorollaTurnSpeed()
-  assert policy.update(model(0.06, start=3.0), 9.0, 0.05, True) == pytest.approx(math.sqrt(MAX_LATERAL_ACCEL / 0.06))
-  assert CorollaTurnSpeed().update(model(0.5, start=1.0), 5.0, 0.05, True) == MIN_SPEED
+  goal = math.sqrt(MAX_LATERAL_ACCEL / 0.06)
+  first = policy.update(model(0.06, start=3.0), 9.0, 0.05, True)
+  assert first == pytest.approx(9.0 - ENTRY_DECEL * 0.05) and policy.ceiling == pytest.approx(goal)
+  previous = first
+  for _ in range(200):
+    current = policy.update(model(0.06, start=3.0), 9.0, 0.05, True)
+    assert 0.0 <= previous - current <= ENTRY_DECEL * 0.05 + 1e-9
+    previous = current
+  assert current == pytest.approx(goal)
+  slow = CorollaTurnSpeed()
+  assert slow.update(model(0.5, start=1.0), 4.0, 0.05, True) == MIN_SPEED and slow.ceiling == MIN_SPEED
 
 
 @pytest.mark.parametrize('case', ('gentle', 'beyond_horizon', 'single_spike', 'fast', 'inactive', 'short', 'nan'))
@@ -53,10 +63,11 @@ def test_no_ceiling_without_a_credible_tight_turn(case):
 
 def test_ceiling_latches_lowest_then_releases_after_hold():
   policy = CorollaTurnSpeed()
-  low = policy.update(model(0.07, start=2.0), 8.0, 0.05, True)
-  assert policy.update(model(0.04, start=2.0), 8.0, 0.05, True) == low
+  policy.update(model(0.07, start=2.0), 5.0, 0.05, True)
+  low = policy.ceiling
+  assert policy.update(model(0.04, start=2.0), 5.0, 0.05, True) == low == policy.ceiling
   steps = 0
-  while policy.update(model(0.0), 8.0, 0.05, True) == low:
+  while policy.update(model(0.0), 5.0, 0.05, True) == low:
     steps += 1
   assert abs(steps - HOLD_SECONDS / 0.05) <= 1 and policy.ceiling is None
   policy.update(model(0.07, start=2.0), 8.0, 0.05, True)
@@ -89,4 +100,5 @@ def test_long_bend_is_held_to_what_the_steering_can_carry_and_lets_go_when_it_op
     assert CorollaTurnSpeed().update(model(curvature, speed=13.0), speed, 0.05, True) is None
   assert CorollaTurnSpeed().update(model(0.014, speed=13.0), 13.0, 0.05, False) is None
   tight = CorollaTurnSpeed()
-  assert tight.update(model(0.07, start=2.0), 8.0, 0.05, True) == pytest.approx(math.sqrt(MAX_LATERAL_ACCEL / 0.07))
+  tight.update(model(0.07, start=2.0), 8.0, 0.05, True)
+  assert tight.ceiling == pytest.approx(math.sqrt(MAX_LATERAL_ACCEL / 0.07))

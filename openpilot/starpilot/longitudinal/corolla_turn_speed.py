@@ -5,9 +5,10 @@ import math
 from opendbc.car.toyota.values import CAR
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
-MAX_LATERAL_ACCEL = 1.4
+MAX_LATERAL_ACCEL = 2.5
 MIN_CURVATURE = 0.03
-MIN_SPEED = 4.0
+MIN_SPEED = 4.5
+ENTRY_DECEL = 1.5
 MAX_EGO_SPEED = 14.0
 HORIZON_SECONDS = 4.0
 HOLD_SECONDS = 0.5
@@ -51,9 +52,10 @@ class CorollaTurnSpeed:
     self.hold = 0.0
     self.released = False
     self.sustained = None
+    self.applied = None
 
   def reset(self):
-    self.ceiling, self.hold, self.released, self.sustained = None, 0.0, False, None
+    self.ceiling, self.hold, self.released, self.sustained, self.applied = None, 0.0, False, None, None
 
   def update(self, model, v_ego: float, dt: float, active: bool) -> float | None:
     tight = self._tight(model, v_ego, dt, active)
@@ -80,10 +82,13 @@ class CorollaTurnSpeed:
       else:
         target = max(math.sqrt(MAX_LATERAL_ACCEL / curvature), MIN_SPEED)
         self.ceiling = target if self.ceiling is None else min(self.ceiling, target)
+        self.applied = max(self.ceiling, (max(v_ego, self.ceiling) if self.applied is None else self.applied) - ENTRY_DECEL * dt)
     elif self.hold > 0.0 and active:
       self.hold = max(self.hold - dt, 0.0)
       if self.hold == 0.0:
         self.ceiling, self.released = None, False
     else:
       self.ceiling, self.hold, self.released = None, 0.0, False
-    return self.ceiling
+    if self.ceiling is None:
+      self.applied = None
+    return self.applied
