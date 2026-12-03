@@ -29,16 +29,20 @@ def eligible(cp):
     return False
 
 
-def distance_target(speed, acceleration, distance, delay, *, existing_brake=False):
+def distance_target(speed, acceleration, distance, delay, *, existing_brake=False, approach_decel=None):
   if (not all(math.isfinite(x) for x in (speed, acceleration, distance, delay)) or
       speed < 0 or distance < 0 or not 0 <= delay <= 2):
     return MIN_ACCEL
   realized_accel = max(acceleration, 0.)
-  if existing_brake and acceleration < 0. and delay > 0.:
+  if (existing_brake or approach_decel is not None) and acceleration < 0. and delay > 0.:
     realized_accel = max(acceleration, -speed / delay)
   remaining = distance - speed * delay - .5 * realized_accel * delay**2 - STOP_RESERVE_M
   future_speed = speed + realized_accel * delay
-  return max(MIN_ACCEL, -future_speed**2 / (2 * max(remaining, .01)))
+  target = max(MIN_ACCEL, -future_speed**2 / (2 * max(remaining, .01)))
+  if approach_decel is not None:
+    # Keep the braking that made the handoff reachable and ease it out at walking pace.
+    target = min(target, max(MIN_ACCEL, approach_decel, -speed / .25))
+  return target
 
 
 def model_approach_target(target, previous_target, speed, acceleration, distance, delay, age, dt):

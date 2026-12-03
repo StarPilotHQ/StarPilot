@@ -102,6 +102,7 @@ class StopPlan:
   resume_override: bool = False
   episode_ns: int = 0
   model_approach_age_s: float | None = None
+  sign_approach_decel: float | None = None
 
 
 class ForceStop:
@@ -124,6 +125,7 @@ class ForceStop:
     self.standstill_reason = None
     self.sign_confirmed = False
     self.sign_distance_committed = False
+    self.sign_approach_decel = None
     self.ranged_stop = False
     self.braking_samples: tuple[tuple[int, float], ...] = ()
     self.previously_enabled = False
@@ -380,6 +382,17 @@ class ForceStop:
                                                     frame.actuator_delay_s + DT_MDL) >= -SIGN_LONG_PATH_MAX_DECEL):
             self.distance = sign_distance
             self.sign_distance_committed = True
+          elif (vision_handoff and permitted and not frame.lead_present and frame.sign and self.sign_confirmed and self.vision_samples >= 2 and
+                0. < speed <= 5. and frame.acceleration_mps2 < 0. and self.braking_samples and
+                frame.vision_source_ns == self.vision_sample_ns and now - frame.vision_source_ns <= CONTROL_STOP_MAX_AGE_NS and
+                current_range is not None and sign_distance < current_range <= cap and
+                distance_target(speed, frame.acceleration_mps2, current_range * .93,
+                                frame.actuator_delay_s + DT_MDL, existing_brake=True) >=
+                max(-SIGN_LONG_PATH_MAX_DECEL, frame.acceleration_mps2)):
+            # Reanchor the lagging average only when measured braking already makes the fresh range reachable.
+            self.distance = self.vision_distance = current_range
+            self.sign_distance_committed = True
+            self.sign_approach_decel = frame.acceleration_mps2
         if self.queue_line is not None and self.sign_confirmed:
           self.distance = self.queue_line
         if (self.ranged_stop and current_range is not None and math.isfinite(current_range) and current_range >= 0 and
@@ -399,6 +412,7 @@ class ForceStop:
       self.preview_tracking = False
       self.sign_confirmed = False
       self.sign_distance_committed = False
+      self.sign_approach_decel = None
       self.ranged_stop = False
       self._clear_standstill()
       self.distance = self.distance_cap = horizon if available else 0.0
@@ -431,5 +445,6 @@ class ForceStop:
                     max(0.0,self.distance) if self.forcing else 0.0, approach,
                     tune.jerk_scale if self.forcing or approach > 0 else 1.0, bool(held and self.forcing and not overridden),
                     resume_override=now < self.resume_until_ns, episode_ns=self.episode_ns,
-                    model_approach_age_s=(now - self.episode_ns) / 1e9 if model_approach else None)
+                    model_approach_age_s=(now - self.episode_ns) / 1e9 if model_approach else None,
+                    sign_approach_decel=self.sign_approach_decel)
 

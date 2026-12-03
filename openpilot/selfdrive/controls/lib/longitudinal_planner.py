@@ -616,7 +616,8 @@ class LongitudinalPlanner:
     if (self.force_stop_distance_braking and self.force_stop_plan.forcing and self.force_stop_plan.obstacle_m is not None and
         (not self.kona_distance_handoff or self.force_stop_plan.should_stop)):
       stop_target = distance_target(v_ego, sm['carState'].aEgo, self.force_stop_plan.obstacle_m, action_t,
-                                    existing_brake=self.kona_distance_handoff)
+                                    existing_brake=self.kona_distance_handoff,
+                                    approach_decel=self.force_stop_plan.sign_approach_decel)
       if (self.force_stop_plan.model_approach_age_s is not None and sm['selfdriveState'].experimentalMode and
           not sm['controlsState'].forceDecel and not self.fcw and
           not output_should_stop_mpc and not output_should_stop_e2e and output_a_target_e2e < 0. and not relevant_lead and
