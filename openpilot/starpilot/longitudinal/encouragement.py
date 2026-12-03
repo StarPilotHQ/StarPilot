@@ -29,6 +29,11 @@ MIN_STEADY_HESITATION_GAP = .9
 STEADY_TAPER_RANGE = 1.35
 LARGE_STEADY_SPEED_GAP = 1.8
 LARGE_STEADY_SETTLE_SECONDS = .75
+FAST_RECOVERY_MIN_GAP = 2.25
+FAST_RECOVERY_FULL_GAP = 4.0
+FAST_RECOVERY_EXTRA_ACCEL = .4
+FAST_RECOVERY_EXTRA_RATE = .35
+FAST_RECOVERY_MAX_LATERAL_ACCEL = .8
 CONVERGENCE_MAX_LATERAL_ACCEL = 2.0
 
 
@@ -42,14 +47,14 @@ def opening_lead(lead, target_speed, follow_seconds):
           min(lead.vLead, lead.vLeadK) >= target_speed - .25 and lead.aLeadK > -.25)
 
 
-def steady_road_forecast(model, speed):
+def steady_road_forecast(model, speed, lateral_limit=MAX_STEADY_LATERAL_ACCEL):
   velocities, yaw_rates = model.velocity.x, model.orientationRate.z
   if len(velocities) < STEADY_FORECAST_SAMPLES or len(yaw_rates) < STEADY_FORECAST_SAMPLES:
     return False
   earliest_speed = velocities[0]
   return (math.isfinite(earliest_speed) and
           all(math.isfinite(velocities[i]) and velocities[i] >= earliest_speed - MAX_STEADY_SPEED_DROP and
-              abs(yaw_rates[i]) * speed < MAX_STEADY_LATERAL_ACCEL for i in range(STEADY_FORECAST_SAMPLES)))
+              abs(yaw_rates[i]) * speed < lateral_limit for i in range(STEADY_FORECAST_SAMPLES)))
 
 
 class Encouragement:
@@ -67,6 +72,7 @@ class Encouragement:
     eligible = False
     model_ns = 0
     steady_road = False
+    recovery_road = False
     try:
       car = sm['carState']
       model = sm['modelV2']
@@ -94,6 +100,9 @@ class Encouragement:
           not (sm['radarState'].leadOne.present or sm['radarState'].leadTwo.present)):
         try:
           steady_road = steady_road_forecast(model, car.vEgo)
+          recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and
+                           (steady_road or (model_accel >= 0. and abs(lateral_accel) < FAST_RECOVERY_MAX_LATERAL_ACCEL and
+                                            steady_road_forecast(model, car.vEgo, FAST_RECOVERY_MAX_LATERAL_ACCEL))))
         except (AttributeError, TypeError, ValueError, OverflowError):
           pass
       if eligible and model_accel < 0.:
@@ -127,14 +136,20 @@ class Encouragement:
     else:
       self.hesitation_accel += dt / (HESITATION_FILTER_SECONDS + dt) * (car.aEgo - self.hesitation_accel)
     hesitation_gap = MIN_STEADY_HESITATION_GAP if steady_road else MIN_HESITATION_GAP
+    recovery_scale = (min(1., max(0., (speed_gap - FAST_RECOVERY_MIN_GAP) /
+                                  (FAST_RECOVERY_FULL_GAP - FAST_RECOVERY_MIN_GAP))) if recovery_road else 0.)
+    extra_accel = FAST_RECOVERY_EXTRA_ACCEL * recovery_scale
+    boost_limit = MAX_BOOST + extra_accel
+    hesitation_limit = RECOVERY_ACCEL + extra_accel if recovery_road else HESITATION_ACCEL
     if self.boost == 0. and (speed_gap < hesitation_gap or
-                            car.aEgo >= RECOVERY_ACCEL or self.hesitation_accel > HESITATION_ACCEL):
+                            car.aEgo >= RECOVERY_ACCEL + extra_accel or self.hesitation_accel > hesitation_limit):
       self.clear_seconds = 0.
       return model_accel
     self.clear_seconds += dt
-    settle = LARGE_STEADY_SETTLE_SECONDS if steady_road and speed_gap >= LARGE_STEADY_SPEED_GAP else SETTLE_SECONDS
-    if self.clear_seconds > settle and car.aEgo < RECOVERY_ACCEL:
-      self.boost = min(MAX_BOOST, self.boost + BOOST_RATE * dt)
+    settle = LARGE_STEADY_SETTLE_SECONDS if (steady_road or recovery_road) and speed_gap >= LARGE_STEADY_SPEED_GAP else SETTLE_SECONDS
+    if self.clear_seconds > settle and car.aEgo < RECOVERY_ACCEL + extra_accel:
+      self.boost += (BOOST_RATE + FAST_RECOVERY_EXTRA_RATE * recovery_scale) * dt
+    self.boost = min(self.boost, boost_limit)
     taper_range = STEADY_TAPER_RANGE if steady_road else 1.8
     gap_scale = min(1., max(0., (speed_gap - .2) / taper_range))
     turn_scale = min(1., (CONVERGENCE_MAX_LATERAL_ACCEL - abs(lateral_accel)) / .25) if converge else 1.

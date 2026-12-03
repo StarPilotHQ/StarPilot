@@ -576,3 +576,26 @@ def test_extra_boost_shortens_steady_road_coast_at_moderate_speed_gap(gap, recov
                           blocked=False, converge=True, uncapped=True)
     assert output <= .8
   assert (output > 0.) is recovers_early
+
+
+def test_extra_boost_recovers_large_clear_road_gaps_faster():
+  owner = Encouragement()
+  for tick in range(125):
+    sm, now = frame(tick)
+    sm['carState'].aEgo = .5 if tick > 65 else .08
+    model = sm['modelV2']
+    model.velocity.x = [20.] * 33
+    model.orientationRate.z = [.001] * 33
+    output = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=24.,
+                          model_accel=.05, mpc_accel=1.2, cruise_accel=1.2, lateral_accel=0.,
+                          blocked=False, converge=True, uncapped=True)
+  assert .9 <= output <= 1.0
+
+  lead = sm['radarState'].leadOne
+  lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 90., 17., 17., -3.
+  for service in sm.logMonoTime:
+    sm.logMonoTime[service] += 50_000_000
+  output = owner.update(sm, cp(), now_ns=now + 50_000_000, drive_id=1, dt=.05, target_speed=24.,
+                        model_accel=.05, mpc_accel=1.2, cruise_accel=1.2, lateral_accel=0.,
+                        blocked=False, converge=True, uncapped=True)
+  assert output == .05
