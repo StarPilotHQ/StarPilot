@@ -701,6 +701,7 @@ class ProjectionSession(Session):
   ACK_GRACE_TIMEOUT = 8.0
   ACK_DRAIN_SECONDS = 0.1  # before calling an ACK late, read what already arrived, for at most this long
   MAX_WINDOW = 2
+  ack_timeout = ACK_TIMEOUT  # longer for unofficial dongles, which relay acks from the car
   nav = None
   grace_frame: float | None = None  # send time of the frame whose late ack is being waited out
   grace_focus_lost = False
@@ -1195,7 +1196,7 @@ class ProjectionSession(Session):
     return self.focused and self.unacked < self.window
 
   def _ack_overdue(self, now: float) -> bool:
-    return bool(self.focused and self.pending and now - self.pending[0] > self.ACK_TIMEOUT)
+    return bool(self.focused and self.pending and now - self.pending[0] > self.ack_timeout)
 
   def check_progress(self, now: float | None = None) -> None:
     measured = now is None
@@ -1242,14 +1243,14 @@ class ProjectionSession(Session):
     return now
 
   def _wait_out_radio_change(self, now: float) -> None:
-    """The oldest frame is past ACK_TIMEOUT: give up, unless the comma's other Wi-Fi just changed networks."""
+    """The oldest frame is past ack_timeout: give up, unless the comma's other Wi-Fi just changed networks."""
     oldest = self.pending[0]
     if self.grace_frame != oldest:
       if not self.radio_change():
         if not self.acked and not self.video_confirmed:
           self.event("video_never_acknowledged", frames_sent=self.frames_sent,
                      last_rx_ms=round((time.monotonic() - self.last_rx) * 1000))
-        raise TimeoutError(f"Video acknowledgement older than {self.ACK_TIMEOUT:.1f} s")
+        raise TimeoutError(f"Video acknowledgement older than {self.ack_timeout:.1f} s")
       self.grace_frame = oldest
       self.event("ack_grace", after_ms=round((now - oldest) * 1000))
       self.radio_stalled()
