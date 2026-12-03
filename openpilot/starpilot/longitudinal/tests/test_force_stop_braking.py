@@ -4,7 +4,7 @@ import math
 import tempfile
 from unittest.mock import patch
 
-from openpilot.starpilot.longitudinal.force_stop_braking import current_braking, distance_target
+from openpilot.starpilot.longitudinal.force_stop_braking import current_braking, distance_target, model_approach_target
 
 BASE = 100_000_000_000
 NOW = BASE+1_000_000_000
@@ -60,6 +60,17 @@ class ForceStopBrakingTests(TestCase):
     self.assertEqual(distance_target(4.,float('nan'),12.,.5),-3.5)
     self.assertEqual(distance_target(4.,0.,12.,-1.),-3.5)
     self.assertEqual(distance_target(0.,0.,0.,.5),0.)
+
+  def test_model_stop_handoff_softens_only_while_there_is_braking_reserve(self):
+    speed, accel, delay = 15.2, -.88, .55
+    distance = 87.
+    target = distance_target(speed, accel, distance, delay)
+    eased = model_approach_target(target, -.91, speed, accel, distance, delay, 0., .05)
+    self.assertAlmostEqual(eased, -.985)
+    self.assertEqual(model_approach_target(target, -.91, speed, accel, distance, delay, .6, .05), target)
+    self.assertEqual(model_approach_target(target, -.91, speed, accel, distance, delay, None, .05), target)
+    close = distance_target(speed, accel, 60., delay)
+    self.assertEqual(model_approach_target(close, -.91, speed, accel, 60., delay, 0., .05), close)
 
 
 class NativeForceStopBrakingTests(TestCase):

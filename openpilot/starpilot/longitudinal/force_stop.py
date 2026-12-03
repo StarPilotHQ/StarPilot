@@ -101,6 +101,7 @@ class StopPlan:
   takeoff_light: bool = False
   resume_override: bool = False
   episode_ns: int = 0
+  model_approach_age_s: float | None = None
 
 
 class ForceStop:
@@ -423,8 +424,12 @@ class ForceStop:
     should_stop = self.stop_requested if tune.distance_control else bool(self.forcing and ceiling is not None and ceiling <= .5)
     if tune.distance_handoff and should_stop and not frame.standstill:
       obstacle = max(0.0, self.distance * .93 + offset + tune.distance_bias_m)
+    model_approach = (tune.distance_control and self.forcing and model_path and not should_stop and
+                      not frame.model_should_stop and not frame.sign and not self.sign_confirmed and
+                      not frame.lead_present and self.queue_line is None and offset == 0. and tune.distance_bias_m == 0.)
     return StopPlan(now, ceiling, obstacle, self.forcing, should_stop,
                     max(0.0,self.distance) if self.forcing else 0.0, approach,
                     tune.jerk_scale if self.forcing or approach > 0 else 1.0, bool(held and self.forcing and not overridden),
-                    resume_override=now < self.resume_until_ns, episode_ns=self.episode_ns)
+                    resume_override=now < self.resume_until_ns, episode_ns=self.episode_ns,
+                    model_approach_age_s=(now - self.episode_ns) / 1e9 if model_approach else None)
 

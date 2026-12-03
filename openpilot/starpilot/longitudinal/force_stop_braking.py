@@ -9,6 +9,9 @@ from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as ioniq5pe_qual
 MAX_AGE_NS = 150_000_000
 STOP_RESERVE_M = .5
 MIN_ACCEL = -3.5
+MODEL_HANDOFF_S = .6
+MODEL_HANDOFF_JERK = 1.5
+MODEL_HANDOFF_RESERVE_BRAKING = -2.0
 
 
 def kona_eligible(cp):
@@ -37,6 +40,14 @@ def distance_target(speed, acceleration, distance, delay, *, existing_brake=Fals
   future_speed = speed + realized_accel * delay
   return max(MIN_ACCEL, -future_speed**2 / (2 * max(remaining, .01)))
 
+
+def model_approach_target(target, previous_target, speed, acceleration, distance, delay, age, dt):
+  if (age is None or not 0. <= age < MODEL_HANDOFF_S or not math.isfinite(previous_target) or
+      not math.isfinite(dt) or dt <= 0. or
+      distance_target(speed, acceleration, distance, delay + MODEL_HANDOFF_S - age) < MODEL_HANDOFF_RESERVE_BRAKING):
+    return target
+  # Ease into a model-only stop while enough distance remains even if braking is delayed.
+  return max(target, min(0., previous_target) - MODEL_HANDOFF_JERK * dt)
 
 def current_braking(sm, now_ns):
   try:
