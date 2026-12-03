@@ -23,7 +23,7 @@ from opendbc.car.hyundai.non_scc_aol import NonSccLkasSources, qualified as qual
 from opendbc.car.hyundai.gv70_camera_lead import GV70CameraLead, eligible as gv70_lead_eligible
 from opendbc.car.hyundai.ioniq6_bsm import Ioniq6BlindspotSources
 from opendbc.car.hyundai.ray_pedal import ray_pedal_enabled
-from opendbc.car.hyundai.values import is_blended, HyundaiFlags, HyundaiSafetyFlags, CAR, DBC, Buttons, CarControllerParams
+from opendbc.car.hyundai.values import is_blended, HyundaiFlags, HyundaiSafetyFlags, CAR, DBC, Buttons, CarControllerParams, niro_hda2_alpha_disables_bsm
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.dashboard_speed_limit import Tracker as LimitTracker, hyundai_canfd_sign, parser_expiry
 
@@ -497,7 +497,7 @@ class CarState(CarStateBase):
       left_blinker_sig, right_blinker_sig = "LEFT_LAMP_ALT", "RIGHT_LAMP_ALT"
     ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(50, cp.vl["BLINKERS"][left_blinker_sig],
                                                                       cp.vl["BLINKERS"][right_blinker_sig])
-    if self.CP.deprecated.enableBsm:
+    if self.CP.deprecated.enableBsm and not niro_hda2_alpha_disables_bsm(self.CP):
       rear = cp.vl["ADAS_CMD_50_50ms"]
       ret.leftBlindspot = rear["BCW_LtIndSta"] in (1, 2)
       ret.rightBlindspot = rear["BCW_RtIndSta"] in (1, 2)

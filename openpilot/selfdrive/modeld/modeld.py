@@ -530,7 +530,9 @@ def main(demo=False):
 
   lane_preferences = LiveLaneChangePolicy(params, now_ns=time.monotonic_ns())
   saved_lane_policy = lane_preferences.applied
-  auto_vehicle_capable = steering_capable(CP)
+  from opendbc.car.hyundai.values import niro_hda2_alpha_disables_bsm
+  lane_change_available = not niro_hda2_alpha_disables_bsm(CP)
+  auto_vehicle_capable = lane_change_available and steering_capable(CP)
   runtime_lane_policy = session_policy(saved_lane_policy, auto_vehicle_capable)
   initial_mono_ns, initial_boot_ns, initial_skew_ns = paired_clocks_ns()
   lane_clock_guard = ClockEpochGuard(initial_mono_ns, initial_boot_ns, initial_skew_ns)
@@ -706,7 +708,7 @@ def main(demo=False):
                                                   navigation_turn.automatic_turn_enabled),
         clock_skew_ns=clock_skew_ns, lane_change_state=DH.lane_change_state)
       engaged = bool(sm['carControl'].latActive)
-      DH.update(car_state, sm['carControl'].latActive, lane_change_prob,
+      DH.update(car_state, lane_change_available and sm['carControl'].latActive, lane_change_prob,
                 auto_evidence=auto_ready, engaged=auto_trigger_engaged(sm, runtime_lane_policy,
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
                 navigation_turn=signal_turn, route_turn=matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled))

@@ -1200,3 +1200,8 @@ def is_blended_alpha(CP) -> bool:
     return False
   safety = CP.safetyConfigs[0]
   return safety.safetyModel == CarParams.SafetyModel.hyundai and safety.safetyParam == (0x2014 if hdaii else 0x2004)
+
+
+def niro_hda2_alpha_disables_bsm(cp):
+  return (cp.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and cp.openpilotLongitudinalControl and
+          bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG) and not cp.flags & HyundaiFlags.CANFD_CAMERA_SCC)
