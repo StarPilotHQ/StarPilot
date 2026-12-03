@@ -153,3 +153,18 @@ def test_validated_rule_keeps_running_after_early_hang_ups(tmp_path):
 @pytest.mark.parametrize("kwargs", [{"car_type": "adapter"}, {"profile": "aawireless"}, {"labels": {**BOLT, "head_unit_software_version": "W46E"}}])
 def test_validated_rule_respects_the_gates(kwargs):
   assert pick({}, transport="wireless", **kwargs) is None
+
+
+
+def test_manual_gm_pairing_scope_and_exact_rule_priority():
+  config = {"head_unit_experiments": True, "head_unit_experiment_rules": [hf.GM_PAIRING.id]}
+  labels = {"car_make": "GMC", "car_year": "2023"}
+  assert hf.GM_PAIRING.id in hf.experiment_ids()
+  assert any(entry["id"] == hf.GM_PAIRING.id for entry in hf.experimental_entries())
+  assert pick(config, labels, "wireless").actions == PAIRING.ladder
+  assert pick(config, BOLT, "wireless").rule is PAIRING
+  assert pick({}, labels, "wireless") is None
+  assert pick({**config, "head_unit_experiments": False}, labels, "wireless") is None
+  assert pick(config, labels, "wired") is None
+  assert pick(config, POLESTAR, "wireless") is None
+  assert pick(config, labels, "wireless", car_type="adapter") is None

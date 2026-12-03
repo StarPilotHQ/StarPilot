@@ -452,7 +452,7 @@ class Supervisor:
     self.log("usb_phone_selected", enabled=bool(enabled))
 
   def set_head_unit_experiments(self, enabled: bool) -> None:
-    """The master switch for car and dongle fixes; off gives the standard connection to every car from the next session."""
+    """Enable or disable opt-in car and dongle fixes for future sessions."""
     with self._lock:
       self.config["head_unit_experiments"] = bool(enabled)
       identity_store.save_config(self.config)

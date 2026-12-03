@@ -753,7 +753,7 @@ class ProjectionSession(Session):
     self.phone_services = False  # open the car-data and Bluetooth channels like a phone (adapter profile)
     self.phone_frames = False  # send picture NAL units only (adapter profile)
     self.phone_address = ""  # this comma's Bluetooth address, for the pairing request
-    self.own_address: Callable[[], str] | None = None  # set by the supervisor: looks up that address when a fix needs it
+    self.own_address: Callable[[], str] | None = None
     self.sensor_channel: int | None = None
     self.sensor_events: dict[int, int] = {}
     self.bluetooth_channel: int | None = None
