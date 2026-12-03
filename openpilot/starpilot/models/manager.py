@@ -24,7 +24,7 @@ from urllib.request import urlopen
 from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_ID, CHRONOS_SHA256, CHRONOS_SIZE
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
-  DEFAULT_SMALL_SIZE, GENERATION, model_entries,
+  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, model_entries,
 )
 
 RESOURCE_URL = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve"
@@ -85,9 +85,10 @@ def state_lock(root: Path):
     yield
 
 
-def validate_manifest(data: object) -> dict[str, dict]:
+def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
   if (not isinstance(data, dict) or data.get("generation") != GENERATION or data.get("compiler_revision") != COMPILER_REVISION or
-      data.get("artifact_abi") != ARTIFACT_ABI or not isinstance(data.get("models"), list)):
+      data.get("artifact_abi") != ARTIFACT_ABI or not isinstance(data.get("models"), list) or
+      data.get("manifest_version") not in ((MANIFEST_VERSION,) if online else (None, MANIFEST_VERSION))):
     raise ModelError("The model catalog targets a different runtime")
   rows = {}
   for entry in data["models"]:
@@ -136,7 +137,8 @@ def validate_manifest(data: object) -> dict[str, dict]:
       if "artifact_sha256" not in artifact:
         continue
       size, chunks = artifact.get("artifact_size"), artifact.get("artifact_chunk_count")
-      chronos = (model_id == CHRONOS_ID and artifact is entry and not variants and not runtime_artifacts and
+      chronos = (model_id == CHRONOS_ID and data.get("manifest_version") == MANIFEST_VERSION and
+                 artifact is entry and not variants and not runtime_artifacts and
                  entry.get("version") == "v16" and not entry.get("uses_external_gpu") and
                  not entry.get("model_lab_eligible") and artifact["artifact_sha256"] == CHRONOS_SHA256 and
                  size == CHRONOS_SIZE and chunks == 3 and artifact.get("artifact_format") == CHRONOS_FORMAT)
@@ -820,13 +822,13 @@ class ModelManager:
       raise ModelError("Unknown model action")
 
   def _refresh(self) -> None:
-    url = f"{RESOURCE_URL}/manifests/model_names_{GENERATION}.json"
+    url = f"{RESOURCE_URL}/manifests/model_names_v{MANIFEST_VERSION}.json"
     with self.opener(url, timeout=30) as response:
       raw = response.read(MAX_MANIFEST + 1)
     if len(raw) > MAX_MANIFEST:
       raise ModelError("Model catalog is too large")
     data = json.loads(raw)
-    validate_manifest(data)
+    validate_manifest(data, online=True)
     atomic_json(self.root / "catalog.json", data)
 
   def _work(self, action: str, payload: dict, lock) -> None:
