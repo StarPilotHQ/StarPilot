@@ -1240,7 +1240,8 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
     if (hyundai_stock_slc.enabled && (msg->data[2] == HYUNDAI_BTN_SET)) {
       const uint32_t now = microsecond_timer_get();
       const uint8_t counter = (hyundai_stock_slc.counter + 1U) % 15U;
-      allowed = (msg->bus == 1U) && controls_allowed && cruise_engaged_prev && vehicle_moving &&
+      const unsigned int button_tx_bus = hyundai_canfd_lka_steer_msg ? 1U : 2U;
+      allowed = (msg->bus == button_tx_bus) && controls_allowed && cruise_engaged_prev && vehicle_moving &&
                 !brake_pressed && !gas_pressed && !safety_rx_checks_invalid && aol_rx_healthy() && !relay_malfunction &&
                 hyundai_stock_slc.idle && safety_get_ts_elapsed(now, hyundai_stock_slc.button_ts) <= 40000U &&
                 hyundai_stock_slc.cruise_ready && safety_get_ts_elapsed(now, hyundai_stock_slc.cruise_ts) <= 60000U &&

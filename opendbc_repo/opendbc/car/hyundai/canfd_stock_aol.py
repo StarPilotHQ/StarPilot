@@ -3,7 +3,7 @@
 from opendbc.car.structs import CarParams
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.canfd_owner import STOCK_HDA2_WORDS, STOCK_SLC_WORDS, config_index, stock_cruise_base_param
+from opendbc.car.hyundai.canfd_owner import STOCK_SLC_BASE_WORDS, STOCK_SLC_WORDS, config_index, stock_cruise_base_param
 
 # Integer masks avoid constructing IntFlag objects in live 100 Hz admission checks.
 _FLAG_CANFD = HyundaiFlags.CANFD.value
@@ -117,7 +117,7 @@ def stock_slc_owner(cp):
   if cp is None or cp.brand != 'hyundai' or not cp.pcmCruise or cp.openpilotLongitudinalControl:
     return None
   word = _base_word(cp)
-  if word not in STOCK_HDA2_WORDS:
+  if word not in STOCK_SLC_BASE_WORDS:
     return None
   owner = config_index(cp)
   param = stock_cruise_base_param(cp.safetyConfigs[owner].safetyParam)

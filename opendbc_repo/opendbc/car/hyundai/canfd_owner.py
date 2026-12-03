@@ -24,9 +24,9 @@ _EXCLUDED = (_FLAG_CANFD_ANGLE_STEERING | _FLAG_CANFD_LKA_STEER_MSG_ALT |
 
 
 STOCK_SLC_MARKER = 0x1000
-STOCK_HDA2_WORDS = frozenset((0x10, 0x11, 0x12, 0x90, 0x91, 0x92))
+STOCK_SLC_BASE_WORDS = frozenset(topology | fuel for topology in (0x00, 0x08, 0x10, 0x90) for fuel in (0, 1, 2))
 STOCK_SLC_WORDS = frozenset(
-  base | aol | STOCK_SLC_MARKER for base in STOCK_HDA2_WORDS for aol in (0, 0x0800)
+  base | aol | STOCK_SLC_MARKER for base in STOCK_SLC_BASE_WORDS for aol in (0, 0x0800)
 )
 
 

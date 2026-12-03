@@ -2,7 +2,9 @@
 
 static inline bool hyundai_canfd_stock_slc_param(uint16_t param) {
   const uint16_t fuel = param & 3U;
-  return ((param & (uint16_t)~0x0883U) == 0x1010U) && (fuel != 3U);
+  const uint16_t topology = param & 0x98U;
+  const bool standard = (topology == 0U) || (topology == 8U) || (topology == 16U) || (topology == 144U);
+  return ((param & (uint16_t)~0x089BU) == 0x1000U) && standard && (fuel != 3U);
 }
 
 // Bit 11 selects the shared axis lease only for these ordinary torque layouts.

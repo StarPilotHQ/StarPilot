@@ -2,7 +2,7 @@ from opendbc.car import Bus
 from opendbc.car.hyundai.canfd_owner import STOCK_SLC_MARKER
 from opendbc.car.hyundai.canfd_stock_aol import stock_slc_owner
 from opendbc.car.hyundai.hyundaicanfd import create_buttons
-from opendbc.car.hyundai.values import Buttons
+from opendbc.car.hyundai.values import Buttons, HyundaiFlags
 from openpilot.common.constants import CV
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX
 from openpilot.starpilot.car.hyundai.redneck_cruise import current, get_minimum_set_speed, ready
@@ -63,8 +63,9 @@ class Adjustment:
   def update(self, card, cs, cc, now):
     state = card.CI.CS
     parser = card.CI.can_parsers[Bus.pt]
-    scc, buttons = parser.vl['SCC_CONTROL'], parser.vl['CRUISE_BUTTONS']
-    scc_ns = parser.ts_nanos['SCC_CONTROL']['ACCMode']
+    scc_parser = card.CI.can_parsers[Bus.cam] if card.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC.value else parser
+    scc, buttons = scc_parser.vl['SCC_CONTROL'], parser.vl['CRUISE_BUTTONS']
+    scc_ns = scc_parser.ts_nanos['SCC_CONTROL']['ACCMode']
     button_ns = parser.ts_nanos['CRUISE_BUTTONS']['COUNTER']
     units_ns = parser.ts_nanos['CRUISE_BUTTONS_ALT']['DISTANCE_UNIT']
     evidence = getattr(state, 'dashboard_limit', None)
