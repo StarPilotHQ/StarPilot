@@ -848,7 +848,9 @@ class FeatureSettingsOwner:
               FeatureRow("", "Developer Parameters", "Advanced acceleration and braking parameters",
                          page=FeaturePage.DEVELOPER_LONGITUDINAL, available=True),
               FeatureRow("", "Wheel Controls", "Assign steering-wheel buttons and cruise behavior", page=FeaturePage.WHEEL, available=True)]
-      if (self._long_pitch_capability() is not None or self._bolt_disable_capability() is not None or
+      from openpilot.starpilot.car.hyundai.kona_radar_test import capability as kona_radar_capability
+      if (kona_radar_capability(self) is not None or
+          self._long_pitch_capability() is not None or self._bolt_disable_capability() is not None or
           self._auto_hold_capability() is not None or self._enhanced_bsm_capability() is not None or
           self._toyota_sng_capability() is not None or self._jeep_hold_capability() is not None or
           self._mqb_cluster_takeover_capability() is not None or self._pedal_setup_capability() is not None or
@@ -956,7 +958,7 @@ class FeatureSettingsOwner:
       kona_radar = kona_radar_capability(self)
       if kona_radar is not None:
         row = self._bool_row("KonaRadarTesting", "Radar Testing", parked and self.authority("parked_preferences"),
-                             "Runs one parked probe at the next startup. StarPilot steering and speed control stay off for that drive.")
+                             "Logs radar and cruise traffic after restart. Keep the vehicle parked. StarPilot steering and speed control stay off.")
         rows.append(replace(row, available=row.available and self._readable("KonaRadarTesting"), capability=kona_radar))
       avh_capability = self._subaru_avh_capability()
       if avh_capability is not None:

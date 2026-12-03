@@ -190,7 +190,7 @@ class Car:
         self.sm = messaging.SubMaster(subscribed_services)
         self.pm.sock['aolIntentWire'] = messaging.pub_sock('aolIntentWire')
 
-    self.kona_radar_test = None
+    self.kona_radar_capture = False
     if CI is None:
       print("Waiting for CAN messages...")
       while True:
@@ -206,15 +206,14 @@ class Car:
         with car.CarParams.from_bytes(cached_params_raw) as _cached_params:
           cached_params = _cached_params
 
+      if not is_release and not REPLAY:
+        from openpilot.starpilot.car.hyundai import kona_radar_test
+        self.kona_radar_capture = kona_radar_test.capture_requested(self.params)
+
       def pre_create_hook(cp, candidate, fingerprints, car_fw):
-        if candidate == HYUNDAI_CAR.HYUNDAI_KONA_EV and not is_release and not REPLAY:
-          from openpilot.starpilot.car.hyundai.kona_radar_test import KEY, KonaRadarTest, eligible
-          if self.params.get_bool(KEY) and eligible(self.params, cp):
-            self.kona_radar_test = KonaRadarTest(lambda phase, outcome: cloudlog.event("kona_radar_test", phase=phase, outcome=outcome))
-            cp.dashcamOnly = True
-            cp.openpilotLongitudinalControl = False
-            cp.pcmCruise = True
-            return cp
+        if self.kona_radar_capture:
+          cloudlog.event("kona_radar_test", phase="passive_capture")
+          return kona_radar_test.prepare_capture(cp)
         initialize_aol_preference(cp)
         if candidate == HYUNDAI_CAR.HYUNDAI_IONIQ_6:
           # Verify the opt-in before constructing the interface and publishing CarParams.
@@ -308,8 +307,6 @@ class Car:
       safety_config = structs.CarParams.SafetyConfig()
       safety_config.safetyModel = structs.CarParams.SafetyModel.noOutput
       self.CP.safetyConfigs = [safety_config]
-      if self.kona_radar_test is not None:
-        self.kona_radar_test.configure_passive_parser(self.CI)
 
     startup_preferences.finalize(self.CP)
     from opendbc.car.gm.cancel_remap import migrate_assignments as migrate_gm_cancel_assignments
@@ -1962,22 +1959,19 @@ class Car:
 
     initialized = (not any(e.name == EventName.selfdriveInitializing for e in self.sm['onroadEvents']) and
                    self.sm.seen['onroadEvents'])
-    probe = getattr(self, 'kona_radar_test', None)
-    if probe is not None:
-      if not probe.done and self.CP.passive:
-        probe.update(time.monotonic(), CS, self._deferred_radar_can, self.startup_diagnostic_admission, self.can_callbacks[1])
-    elif not self.CP.passive and initialized:
-      self.controls_update(CS, self.sm['carControl'])
-    elif self.ioniq6_startup_keepalive():
-      self.controls_update(CS, self.sm['carControl'], initialize_only=True)
-    elif ((not self.ci_initialized or self.ioniq6_startup_keepalive() or self.gm_startup_keepalive() or self.ev6_startup_keepalive() or
-           self.classic_startup_keepalive() or self.torque_ev_startup_keepalive() or self.mixed_startup_keepalive()) and
-          self.sm.seen['onroadEvents'] and
-          any(e.name == EventName.selfdriveInitializing for e in self.sm['onroadEvents']) and
-          (self.ioniq6_startup_keepalive() or self.gm_startup_keepalive() or
-           (self.aol_replay and native_bootstrap_supported(self.CP)) or self.ev6_startup_keepalive() or
-           self.classic_startup_keepalive() or self.torque_ev_startup_keepalive() or self.mixed_startup_keepalive())):
-      self.controls_update(CS, self.sm['carControl'], initialize_only=True)
+    if not getattr(self, 'kona_radar_capture', False):
+      if not self.CP.passive and initialized:
+        self.controls_update(CS, self.sm['carControl'])
+      elif self.ioniq6_startup_keepalive():
+        self.controls_update(CS, self.sm['carControl'], initialize_only=True)
+      elif ((not self.ci_initialized or self.ioniq6_startup_keepalive() or self.gm_startup_keepalive() or self.ev6_startup_keepalive() or
+             self.classic_startup_keepalive() or self.torque_ev_startup_keepalive() or self.mixed_startup_keepalive()) and
+            self.sm.seen['onroadEvents'] and
+            any(e.name == EventName.selfdriveInitializing for e in self.sm['onroadEvents']) and
+            (self.ioniq6_startup_keepalive() or self.gm_startup_keepalive() or
+             (self.aol_replay and native_bootstrap_supported(self.CP)) or self.ev6_startup_keepalive() or
+             self.classic_startup_keepalive() or self.torque_ev_startup_keepalive() or self.mixed_startup_keepalive())):
+        self.controls_update(CS, self.sm['carControl'], initialize_only=True)
 
     radar_can = self._deferred_radar_can
     self._deferred_radar_can = None
