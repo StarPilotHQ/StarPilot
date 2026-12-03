@@ -1343,25 +1343,24 @@ def malibu_hybrid_profile(cp):
   try:
     if cp.brand != 'gm' or cp.carFingerprint != CAR.CHEVROLET_MALIBU_HYBRID_CC:
       return None
-    if len(cp.safetyConfigs) != 1:
+    safety_configs = cp.safetyConfigs
+    if len(safety_configs) != 1:
       return None
-    profile = MALIBU_HYBRID_PROFILES.get(int(cp.safetyConfigs[0].safetyParam))
+    safety = safety_configs[0]
+    profile = MALIBU_HYBRID_PROFILES.get(int(safety.safetyParam))
     if profile is None:
       return None
-    flags = int(GMFlags.CC_LONG | (GMFlags.NO_CAMERA if profile and profile.removed else 0))
-    if cp.flags & GMFlags.PEDAL_LONG:
-      flags |= int(GMFlags.PEDAL_LONG)
-    if cp.flags & GMFlags.NO_ACCELERATOR_POS_MSG:
-      flags |= int(GMFlags.NO_ACCELERATOR_POS_MSG)
-    if (profile is not None and cp.brand == 'gm' and cp.carFingerprint == CAR.CHEVROLET_MALIBU_HYBRID_CC and
+    flags = int(cp.flags) & _GM_CONTROL_FLAGS_MASK
+    pedal = bool(flags & _GM_PEDAL_LONG_FLAG)
+    expected = int(GMFlags.CC_LONG) | (_GM_NO_CAMERA_FLAG if profile.removed else 0)
+    if (flags & ~(_GM_PEDAL_LONG_FLAG | _GM_NO_ACCELERATOR_POS_FLAG) == expected and
+        safety.safetyModel == CarParams.SafetyModel.gm and
         cp.networkLocation == CarParams.NetworkLocation.fwdCamera and
         cp.transmissionType == CarParams.TransmissionType.direct and not cp.alphaLongitudinalAvailable and
         cp.steerControlType == CarParams.SteerControlType.torque and cp.lateralTuning.which() == 'torque' and
-        not cp.passive and not cp.dashcamOnly and not cp.notCar and control_flags(cp) == flags and
-        cp.safetyConfigs[0].safetyModel == CarParams.SafetyModel.gm and
+        not cp.passive and not cp.dashcamOnly and not cp.notCar and
         cp.openpilotLongitudinalControl == profile.longitudinal and cp.pcmCruise == (not profile.longitudinal) and
-        (not profile.longitudinal or bool(cp.flags & GMFlags.PEDAL_LONG) == profile.pedal) and
-        (bool(cp.flags & GMFlags.PEDAL_LONG) or cp.radarUnavailable)):
+        (not profile.longitudinal or pedal == profile.pedal) and (pedal or cp.radarUnavailable)):
       return profile
   except (AttributeError, IndexError, TypeError, ValueError):
     pass
