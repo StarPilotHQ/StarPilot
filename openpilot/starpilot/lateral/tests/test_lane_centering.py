@@ -1325,6 +1325,17 @@ class TestCurveAwareStrength(unittest.TestCase):
     self.assertGreater(abs(curve), abs(capped))
     self.assertLessEqual(abs(curve), MAX_CORRECTION + 1e-12)
 
+  def test_curve_mode_keeps_centering_when_the_model_path_disagrees(self):
+    def run(planned, **settings):
+      return settled(LaneCenteringController(), observation(curved(planned, path=0.9), settings=LaneCenteringSettings(True, 0.0, **settings)),
+                     ticks=600).correction
+    full = run(1.2, e2e_authority=0.0, pause_on_signal=True)
+    yielding = run(1.2, e2e_authority=0.75, pause_on_signal=True)
+    aware = dict(e2e_authority=0.75, pause_on_signal=True, curve_aware=True, straight_strength=1.5, curve_sensitivity=1.0)
+    self.assertLess(abs(yielding), abs(full) * 0.5)
+    self.assertAlmostEqual(run(1.2, **aware), full, delta=abs(full) * 0.01)
+    self.assertAlmostEqual(run(0.1, **aware), run(0.1, e2e_authority=0.75, pause_on_signal=True), delta=1e-12)
+
   def test_reason_marks_curve_mode_only_when_curve_aware(self):
     settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
     self.assertEqual(settled(LaneCenteringController(), observation(curved(1.2), settings=settings), ticks=600).reason, 'curve')

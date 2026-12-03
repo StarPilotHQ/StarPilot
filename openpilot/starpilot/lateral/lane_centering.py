@@ -463,6 +463,11 @@ class LaneCenteringController:
     else:
       self._geometry_cache = None
     tracked = self._tracker.target(observation.model, observation.model_sample_id, speed, dt, offset, revision=geometry)
+    if curve_aware:
+      weight = curve_weight(observation.model, speed, sensitivity)
+      if weight is not None:
+        self._curve += (weight - self._curve) * dt / ((CURVE_RISE_TAU if weight > self._curve else CURVE_FALL_TAU) + dt)
+      authority *= 1.0 - self._curve
     raw = None if tracked.blocked else raw_correction(observation.model, speed, offset, authority,
                                                      _paths=paths, _single_target=tracked.y)
     if raw is None or not math.isfinite(raw):
@@ -471,9 +476,6 @@ class LaneCenteringController:
       strength = min(strength, STRENGTH_MAX)
     trim_scale = 1.0
     if curve_aware:
-      weight = curve_weight(observation.model, speed, sensitivity)
-      if weight is not None:
-        self._curve += (weight - self._curve) * dt / ((CURVE_RISE_TAU if weight > self._curve else CURVE_FALL_TAU) + dt)
       strength = straight + (strength - straight) * self._curve
       trim_scale = clip_scalar(strength / STRENGTH_BASELINE, 0.0, 1.0)
     target = clip_scalar(raw, -0.004, 0.004) * 0.30
