@@ -250,9 +250,11 @@ def test_compact_home_wakes_once_when_visible_and_after_a_long_ignition_stop(mon
   off_center = shell.rl.Rectangle(100, 0, 536, 240)
 
   page._render(off_center)
-  draw.assert_not_called()
+  draw.assert_called_once_with(off_center, shell.rl.BLACK)
+  draw.reset_mock()
   page._render(visible)
-  assert draw.call_count == 2 and alerts.render.call_count == 2
+  assert [call.args[1].a for call in draw.call_args_list] == [255, 255]
+  assert alerts.render.call_count == 2
   clock[0] = .9
   draw.reset_mock()
   page._render(visible)
@@ -273,6 +275,7 @@ def test_compact_home_wakes_once_when_visible_and_after_a_long_ignition_stop(mon
   clock[0] += shell.GREET_IGNITION_OFF_TIME + 1.
   page.update_home_ignition(True)
   page._render(off_center)
-  draw.assert_not_called()
+  draw.assert_called_once_with(off_center, shell.rl.BLACK)
+  draw.reset_mock()
   page._render(visible)
-  assert draw.call_count == 2
+  assert [call.args[1].a for call in draw.call_args_list] == [255, 255]

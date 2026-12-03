@@ -41,14 +41,16 @@ class StarShellPage(Widget):
       self._ignition_off_time = time.monotonic()
 
   def _render_home_wake(self, rect: rl.Rectangle) -> None:
-    if abs(rect.x) >= 1:
-      return
+    now = rl.get_time()
     if self._wake_pending:
+      if abs(rect.x) >= 1:
+        rl.draw_rectangle_rec(rect, rl.BLACK)
+        return
       self._wake_pending = False
-      self._wake_start = rl.get_time()
+      self._wake_start = now
     if self._wake_start is None:
       return
-    elapsed = rl.get_time() - self._wake_start
+    elapsed = now - self._wake_start
     footer = 48
     for region, start, duration in (
       (rl.Rectangle(rect.x, rect.y, rect.width, rect.height - footer), 0.0, 0.8),
