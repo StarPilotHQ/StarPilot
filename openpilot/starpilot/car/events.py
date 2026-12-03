@@ -1,4 +1,12 @@
 def event_rules(cp) -> dict:
+  if cp.brand == "ford" and cp.openpilotLongitudinalControl and cp.pcmCruise:
+    from opendbc.car.ford.values import CAR
+    if cp.carFingerprint == CAR.FORD_ESCAPE_MK4_5:
+      from openpilot.cereal import log
+      from openpilot.selfdrive.selfdrived.events import ET, NoEntryAlert
+      # The Escape can report movement before the next brake-release frame.
+      # Require a fresh cruise engagement after release so Panda keeps its veto.
+      return {log.OnroadEvent.EventName.preEnableStandstill: {ET.NO_ENTRY: NoEntryAlert("Release Brake, Then Set Cruise")}}
   if cp.brand == "gm":
     from openpilot.starpilot.car.gm.events import event_rules as gm_rules
     return gm_rules(cp)
