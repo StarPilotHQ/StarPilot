@@ -504,6 +504,9 @@ class CarController(CarControllerBase):
     angle_aol_active = angle_aol and CC.latActive and angle_aol_command_allowed(self.CP, CS.out)
     ccnc_ev_stock = self.CP.carFingerprint in (CAR.HYUNDAI_IONIQ_5_PE, CAR.KIA_EV9) and not ev9_long
     ccnc_ev_replacement = replacement_requested(self.CP, CC, CS.out) if ccnc_ev_stock else False
+    santa_fe_stock = (self.angle_vm is not None and self.CP.carFingerprint == CAR.HYUNDAI_SANTA_FE_HEV_5TH_GEN and self.CP.pcmCruise and
+                      not self.CP.openpilotLongitudinalControl and self.CP.alternativeExperience == 0 and
+                      self.CP.safetyConfigs[-1].safetyParam == 0x4492)
 
     # steering control
     if ev9_long:
@@ -569,6 +572,9 @@ class CarController(CarControllerBase):
         angle_active = angle_aol_active
       if ccnc_ev_stock:
         angle_active = ccnc_ev_replacement
+      if santa_fe_stock:
+        angle_active &= (CS.out.canValid and not CS.out.canTimeout and not CS.out.standstill and
+                         CS.out.vEgoRaw > 0.3 and not CS.out.steerFaultPermanent)
       if self.angle_tx_recovery is not None and self.angle_tx_recovery.take_rejection(self.frame):
         self.apply_angle_last = CS.out.steeringAngleDeg
         self.angle_gain_last = 0.0
@@ -581,7 +587,7 @@ class CarController(CarControllerBase):
       self.angle_gain_last = angle_torque_reduction_gain(CS.out.steeringTorque, CS.out.vEgoRaw,
                                                          angle_active, self.angle_gain_last)
       stock_angle_handoff = angle_aol and lka_steering and not ccnc_ev_stock
-      if ((not ccnc_ev_stock or ccnc_ev_replacement) and
+      if ((not ccnc_ev_stock or ccnc_ev_replacement) and (not santa_fe_stock or angle_active) and
           (not stock_angle_handoff or angle_active or self.stock_angle_lka_active)):
         can_sends.extend(
           hyundaicanfd.create_angle_steering_messages(
@@ -638,6 +644,7 @@ class CarController(CarControllerBase):
       and lka_steering
       and (not angle_aol or angle_aol_active)
       and (not ccnc_ev_stock or ccnc_ev_replacement)
+      and (not santa_fe_stock or angle_active)
       and (not ev9_long or ev9_lateral_allowed)
     ):
       can_sends.append(hyundaicanfd.create_suppress_lfa(self.packer, self.CAN, CS.lfa_block_msg,

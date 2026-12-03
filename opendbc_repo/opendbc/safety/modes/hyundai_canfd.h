@@ -84,6 +84,7 @@ static uint8_t hyundai_angle_aol_fault_mask = 2U;
 static uint8_t hyundai_angle_aol_permission_mask(void);
 static bool hyundai_ordinary_angle_stock = false;
 static bool hyundai_ordinary_angle_drive = false;
+static bool hyundai_santa_fe_stock_angle = false;
 static bool hyundai_ordinary_angle_eps_fault = false;
 static bool hyundai_ordinary_angle_owned = false;
 static bool hyundai_ordinary_angle_counter_seen = false;
@@ -93,7 +94,7 @@ static uint32_t hyundai_ordinary_angle_accepted_ts = 0U;
 static void hyundai_ordinary_angle_release(void) {
   hyundai_ordinary_angle_owned = false;
   hyundai_ordinary_angle_counter_seen = false;
-  if (hyundai_ordinary_angle_stock || hyundai_angle_aol_enabled) {
+  if (hyundai_ordinary_angle_stock || hyundai_santa_fe_stock_angle || hyundai_angle_aol_enabled) {
     // Match the shared limiter's inactive/violation baseline. Its rate and
     // acceleration envelopes and real-time message budget remain unchanged.
     desired_angle_last = SAFETY_CLAMP(angle_meas.values[0], -3600, 3600);
@@ -109,6 +110,7 @@ static void hyundai_ordinary_angle_reset(void) {
   hyundai_angle_aol_gear_ts = 0U;
   hyundai_ordinary_angle_release();
   hyundai_ordinary_angle_stock = false;
+  hyundai_santa_fe_stock_angle = false;
   hyundai_canfd_ccnc_ev_long = false;
   hyundai_canfd_pe_long = false;
   hyundai_ev9_inactive_accel_count = 0U;
@@ -143,8 +145,10 @@ static uint8_t hyundai_ordinary_angle_permission_mask(void) {
     if (result == 0U) {
       hyundai_ordinary_angle_release();
     }
-  } else if (aol_rx_healthy() && controls_allowed && vehicle_moving && hyundai_ordinary_angle_drive && !hyundai_ordinary_angle_eps_fault &&
-             !brake_pressed && !gas_pressed && ((hyundai_ordinary_angle_request_mask() & 1U) != 0U)) {
+  } else if (aol_rx_healthy() && controls_allowed && vehicle_moving && !hyundai_ordinary_angle_eps_fault &&
+             !brake_pressed && !gas_pressed &&
+             (hyundai_santa_fe_stock_angle ? (!relay_malfunction && !safety_rx_checks_invalid) :
+               (hyundai_ordinary_angle_drive && ((hyundai_ordinary_angle_request_mask() & 1U) != 0U)))) {
     result = 1U;
   } else {
     hyundai_ordinary_angle_release();
@@ -162,7 +166,8 @@ static bool hyundai_ordinary_angle_owner_current(void) {
 
 static bool hyundai_canfd_fwd_hook(int bus, int addr) {
   bool blocked = false;
-  if ((bus == 2) && ((hyundai_ordinary_angle_stock && ((addr == 0x110) || (addr == 0x362))) ||
+  if ((bus == 2) && (((hyundai_ordinary_angle_stock || hyundai_santa_fe_stock_angle) &&
+      ((addr == 0x110) || (addr == 0x362))) ||
       (!hyundai_ev9_long_aol && hyundai_angle_aol_enabled && ((addr == 0x50) || (addr == 0x110) || (addr == 0x12A) || (addr == 0xCB) || (addr == 0x2A4) || (addr == 0x362))))) {
     blocked = hyundai_ordinary_angle_owner_current();
   }
@@ -681,9 +686,12 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     hyundai_ordinary_angle_drive = (msg->data[24] & 0x7U) == 5U;
   }
 
-  if ((hyundai_ordinary_angle_stock || hyundai_canfd_ccnc_ev_long) && (msg->bus == 1U) && (msg->addr == 0xEAU)) {
+  if ((hyundai_ordinary_angle_stock || hyundai_canfd_ccnc_ev_long || hyundai_santa_fe_stock_angle) &&
+      (msg->bus == 1U) && (msg->addr == 0xEAU)) {
     const uint8_t fault = (msg->data[18] >> 4U) & 0x7U;
-    if (hyundai_canfd_ccnc_ev_long && !hyundai_canfd_pe_long) {
+    if (hyundai_santa_fe_stock_angle) {
+      hyundai_ordinary_angle_eps_fault = ((fault & 2U) != 0U) || (((msg->data[6] >> 6U) & 3U) != 0U);
+    } else if (hyundai_canfd_ccnc_ev_long && !hyundai_canfd_pe_long) {
       hyundai_ordinary_angle_eps_fault = (fault & 2U) != 0U;
     } else {
       hyundai_ordinary_angle_eps_fault = (fault != 0U) || (hyundai_canfd_pe_long && (((msg->data[6] >> 6U) & 3U) != 0U));
@@ -1377,7 +1385,8 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
 
 static bool hyundai_canfd_tx_hook_checked(const CANPacket_t *msg) {
   bool tx = false;
-  const bool ordinary_angle_frame = hyundai_ordinary_angle_stock && ((msg->addr == 0x110U) || (msg->addr == 0x362U));
+  const bool ordinary_angle_mode = hyundai_ordinary_angle_stock || hyundai_santa_fe_stock_angle;
+  const bool ordinary_angle_frame = ordinary_angle_mode && ((msg->addr == 0x110U) || (msg->addr == 0x362U));
   bool ordinary_angle_valid = true;
   const bool stock_angle_hda2 = hyundai_angle_aol_enabled && hyundai_canfd_lka_steer_msg && !hyundai_canfd_ccnc_ev_long;
   const bool independent_command = hyundai_angle_aol_enabled &&
@@ -1408,7 +1417,7 @@ static bool hyundai_canfd_tx_hook_checked(const CANPacket_t *msg) {
     ordinary_angle_valid = hyundai_ordinary_angle_owner_current() &&
       (hyundai_canfd_get_checksum(msg) == hyundai_common_canfd_compute_checksum(msg));
   }
-  if (hyundai_ordinary_angle_stock && !hyundai_angle_aol_enabled) {
+  if (ordinary_angle_mode && !hyundai_angle_aol_enabled) {
     // Core whitelisting precedes this hook; relay is its only final denial.
     ordinary_angle_valid = !relay_malfunction;
     if (ordinary_angle_frame) {
@@ -1434,7 +1443,7 @@ static bool hyundai_canfd_tx_hook_checked(const CANPacket_t *msg) {
   if (ordinary_angle_valid && !((hyundai_canfd_ioniq6_long || hyundai_canfd_ccnc_ev_long) && safety_rx_checks_invalid)) {
     tx = (msg->addr == 0x11AU) ? hyundai_daw_tx(msg) : hyundai_canfd_tx_hook_valid(msg);
   }
-  if ((hyundai_ordinary_angle_stock && !hyundai_angle_aol_enabled && (msg->addr == 0x110U) && tx) ||
+  if ((ordinary_angle_mode && !hyundai_angle_aol_enabled && (msg->addr == 0x110U) && tx) ||
       (independent_command && independent_active && tx)) {
     // Commit only after every shape, CRC, counter and actuation guard accepts.
     hyundai_ordinary_angle_owned = true;
@@ -1442,7 +1451,8 @@ static bool hyundai_canfd_tx_hook_checked(const CANPacket_t *msg) {
     hyundai_ordinary_angle_counter_seen = true;
     hyundai_ordinary_angle_counter = msg->data[2];
   }
-  if (hyundai_angle_aol_enabled && independent_command && !tx) {
+  if (((hyundai_angle_aol_enabled && independent_command) ||
+       (hyundai_santa_fe_stock_angle && (msg->addr == 0x110U))) && !tx) {
     hyundai_ordinary_angle_release();
   }
   return tx;
@@ -1863,7 +1873,16 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
     if (topology == 16U) {
       ret = BUILD_SAFETY_CFG(hyundai_canfd_angle_lka_rx_checks, HYUNDAI_CANFD_LKA_STEER_MSG_TX_MSGS);
     } else if (topology == (16U | 128U)) {
+      static const CanMsg santa_fe_stock_angle_tx_msgs[] = {
+        HYUNDAI_CANFD_CRUISE_BUTTON_TX_MSGS(1)
+        {0x110, 0, 32, .check_relay = true, .disable_static_blocking = true},
+        {0x362, 0, 32, .check_relay = true, .disable_static_blocking = true},
+      };
+      hyundai_santa_fe_stock_angle = (param == 0x4492U) && (alternative_experience == 0);
       ret = BUILD_SAFETY_CFG(hyundai_canfd_angle_lka_rx_checks, HYUNDAI_CANFD_LKA_STEER_MSG_ALT_TX_MSGS);
+      if (hyundai_santa_fe_stock_angle) {
+        SET_TX_MSGS(santa_fe_stock_angle_tx_msgs, ret);
+      }
     } else if (topology == 8U) {
       static RxCheck hyundai_canfd_angle_lfa_rx_checks[] = {
         HYUNDAI_CANFD_STD_BUTTONS_RX_CHECKS(0)
