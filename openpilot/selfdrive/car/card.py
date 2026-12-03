@@ -308,6 +308,8 @@ class Car:
       safety_config = structs.CarParams.SafetyConfig()
       safety_config.safetyModel = structs.CarParams.SafetyModel.noOutput
       self.CP.safetyConfigs = [safety_config]
+      if self.kona_radar_test is not None:
+        self.kona_radar_test.configure_passive_parser(self.CI)
 
     startup_preferences.finalize(self.CP)
     from opendbc.car.gm.cancel_remap import migrate_assignments as migrate_gm_cancel_assignments

@@ -5,6 +5,7 @@ import pytest
 from opendbc.car import structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.hyundai.values import CAR
+from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.starpilot.car.hyundai import kona_radar_test as radar
 
 
@@ -22,7 +23,8 @@ class Trial:
                               canValid=True, canTimeout=False)
 
   def update(self, now, *frames, admitted=True):
-    self.probe.update(now, self.cs, [(0, frames)], lambda: admitted, self.sent.extend)
+    batches = can_capnp_to_list([can_list_to_can_capnp(frames)])
+    self.probe.update(now, self.cs, batches, lambda: admitted, self.sent.extend)
 
   def baseline(self, admitted=True):
     frames = (CanData(0x421, bytes(8), 0), CanData(0x601, bytes(8), 1))

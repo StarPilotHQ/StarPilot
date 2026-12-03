@@ -1,6 +1,6 @@
 import hashlib
 
-from opendbc.car import structs
+from opendbc.car import Bus, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.hyundai.values import CAR
 from openpilot.starpilot.saved_document import commit_exact
@@ -57,18 +57,23 @@ class KonaRadarTest:
     self.radar_at = self.scc_at = -1.
     self.start_time = None
 
+  def configure_passive_parser(self, ci):
+    parser = ci.can_parsers[Bus.pt]
+    _ = parser.vl["BCM_PO_11"]
+    parser.message_states[0x391].ignore_alive = True
+
   @property
   def done(self):
     return self.phase == "done"
 
   def update(self, now, cs, batches, admit, send):
     messages = [msg for _, batch in batches for msg in batch]
-    scc = [msg.dat for msg in messages if msg.src == 0 and msg.address == 0x421 and len(msg.dat) == 8]
+    scc = [data for address, data, src in messages if src == 0 and address == 0x421 and len(data) == 8]
     if scc:
       self.scc_at = now
-    if any(msg.src == 1 and msg.address == 0x601 and len(msg.dat) == 8 for msg in messages):
+    if any(src == 1 and address == 0x601 and len(data) == 8 for address, data, src in messages):
       self.radar_at = now
-    responses = {msg.dat[:3] for msg in messages if msg.src == 0 and msg.address == 0x7d8 and len(msg.dat) == 8}
+    responses = {data[:3] for address, data, src in messages if src == 0 and address == 0x7d8 and len(data) == 8}
     parked = (cs.gearShifter == structs.CarState.GearShifter.park and cs.parkingBrake and
               cs.standstill and abs(cs.vEgo) < .1 and not cs.cruiseState.enabled)
 
