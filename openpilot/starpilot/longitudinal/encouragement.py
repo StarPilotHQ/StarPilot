@@ -35,6 +35,8 @@ FAST_RECOVERY_EXTRA_ACCEL = .4
 FAST_RECOVERY_EXTRA_RATE = .35
 FAST_RECOVERY_MAX_LATERAL_ACCEL = .8
 CONVERGENCE_MAX_LATERAL_ACCEL = 2.0
+DISTANT_LEAD_MIN_GAP = 60.0
+DISTANT_LEAD_LOOKAHEAD = 10.0
 
 
 def opening_lead(lead, target_speed, follow_seconds):
@@ -45,6 +47,18 @@ def opening_lead(lead, target_speed, follow_seconds):
   return (all(math.isfinite(x) for x in (lead.dRel, lead.vRel, lead.vLead, lead.vLeadK, lead.aLeadK)) and
           lead.dRel > max(20., 11. + target_speed * follow_seconds) and lead.vRel > .5 and
           min(lead.vLead, lead.vLeadK) >= target_speed - .25 and lead.aLeadK > -.25)
+
+
+def distant_lead(lead, target_speed, follow_seconds):
+  if follow_seconds is None or not math.isfinite(follow_seconds) or follow_seconds <= 0.0:
+    return False
+  if not all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vLeadK, lead.aLeadK)):
+    return False
+  lead_speed = min(lead.vLead, lead.vLeadK)
+  closing_speed = max(0., target_speed - lead_speed)
+  # Project from set speed, even while ego is still below it.
+  room_needed = 11. + target_speed * follow_seconds + closing_speed * DISTANT_LEAD_LOOKAHEAD
+  return lead_speed >= 4.5 and lead.aLeadK > -.25 and lead.dRel > max(DISTANT_LEAD_MIN_GAP, room_needed)
 
 
 def steady_road_forecast(model, speed, lateral_limit=MAX_STEADY_LATERAL_ACCEL):
@@ -81,15 +95,20 @@ class Encouragement:
                   getattr(sm, 'freq_ok', {}).get(name, True) and
                   0 < sm.logMonoTime[name] <= now_ns and now_ns - sm.logMonoTime[name] <= MAX_SOURCE_AGE_NS
                   for name in SOURCES)
+      radar = sm['radarState']
+      leads = tuple(lead for lead in (radar.leadOne, radar.leadTwo) if lead.present)
+      allow_distant = (converge and uncapped and bool(leads) and abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
+                       steady_road_forecast(model, car.vEgo))
+      unimpeded = not leads or (allow_distant and all(distant_lead(lead, target_speed, follow_seconds) for lead in leads))
       eligible = (not blocked and fresh and cp.openpilotLongitudinalControl and
                   not cp.passive and not cp.dashcamOnly and not cp.notCar and
                   sm['selfdriveState'].experimentalMode and sm['selfdriveState'].enabled and
                   sm['carControl'].longActive and car.canValid and not car.canTimeout and
                   not car.gasPressed and not car.brakePressed and not car.standstill and
                   not sm['controlsState'].forceDecel and not model.action.shouldStop and
-                  all(opening_lead(lead, target_speed, follow_seconds) if converge else not lead.present
-                      for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo)) and
-                  not any(sm['radarState'].radarErrors.to_dict().values()) and
+                  (unimpeded or (converge and all((allow_distant and distant_lead(lead, target_speed, follow_seconds)) or
+                                                  opening_lead(lead, target_speed, follow_seconds) for lead in leads))) and
+                  not any(radar.radarErrors.to_dict().values()) and
                   all(math.isfinite(x) for x in (dt, target_speed, model_accel, mpc_accel, cruise_accel, lateral_accel, car.vEgo, car.aEgo)) and
                   0 < dt <= .1 and car.vEgo >= 4.5 and target_speed - car.vEgo > .2 and
                   abs(lateral_accel) < (CONVERGENCE_MAX_LATERAL_ACCEL if converge else .5) and
@@ -97,7 +116,7 @@ class Encouragement:
       speed_gap = target_speed - car.vEgo
       if (eligible and converge and uncapped and model_accel >= MIN_STEADY_MODEL_ACCEL and
           speed_gap >= MIN_STEADY_HESITATION_GAP and abs(lateral_accel) < MAX_STEADY_STEERING_ACCEL and
-          not (sm['radarState'].leadOne.present or sm['radarState'].leadTwo.present)):
+          unimpeded):
         try:
           steady_road = steady_road_forecast(model, car.vEgo)
           recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and

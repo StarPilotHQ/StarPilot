@@ -599,3 +599,31 @@ def test_extra_boost_recovers_large_clear_road_gaps_faster():
                         model_accel=.05, mpc_accel=1.2, cruise_accel=1.2, lateral_accel=0.,
                         blocked=False, converge=True, uncapped=True)
   assert output == .05
+
+
+@pytest.mark.parametrize('distance, lead_speed, lead_accel, secondary_close, eligible', [
+  (125., 16., 0., False, True),
+  (55., 16., 0., False, False),
+  (75., 12., 0., False, False),
+  (125., 0., 0., False, False),
+  (125., 16., -.4, False, False),
+  (125., 16., 0., True, False),
+])
+def test_distant_lead_does_not_cancel_speed_recovery(distance, lead_speed, lead_accel, secondary_close, eligible):
+  owner = Encouragement()
+  for tick in range(100):
+    sm, now = frame(tick)
+    sm['carState'].aEgo = .08
+    model = sm['modelV2']
+    model.velocity.x = [20.] * 33
+    model.orientationRate.z = [.001] * 33
+    lead = sm['radarState'].leadOne
+    lead.present, lead.dRel = True, distance
+    lead.vLead, lead.vLeadK, lead.vRel, lead.aLeadK = lead_speed, lead_speed, lead_speed - 20., lead_accel
+    if secondary_close:
+      other = sm['radarState'].leadTwo
+      other.present, other.dRel, other.vLead, other.vLeadK, other.vRel = True, 18., 18., 18., -2.
+    output = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=22.3,
+                          model_accel=-.06, mpc_accel=.45, cruise_accel=.5, lateral_accel=0.,
+                          blocked=False, converge=True, follow_seconds=1.5, uncapped=True)
+  assert output == pytest.approx(.45 if eligible else -.06)
