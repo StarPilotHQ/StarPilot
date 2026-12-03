@@ -10,16 +10,21 @@ from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.values import CAR
 
 
-def test_i30_yields_to_factory_camera_before_sending_any_torque():
+def i30_interface():
   model = CAR.HYUNDAI_I30_2026
   fp = gen_empty_fingerprint()
   fp[2].update(dict.fromkeys((0x340, 0x420, 0x421, 0x485), 8))
   firmware = [structs.CarParams.CarFw.new_message(ecu=int(ecu), address=address, subAddress=subaddress or 0, fwVersion=versions[0])
               for (ecu, address, subaddress), versions in FW_VERSIONS[model].items()]
   cp = CarInterface.get_params(model, fp, firmware, False, False, False)
-  ci = CarInterface(cp)
+  return CarInterface(cp)
+
+
+
+def test_i30_yields_to_factory_camera_before_sending_any_torque():
+  ci = i30_interface()
   assert ci.CC.params.STEER_MAX == 150
-  assert cp.safetyConfigs[0].safetyParam == 0x6200
+  assert ci.CP.safetyConfigs[0].safetyParam == 0x6200
   state = structs.CarState.new_message(vEgo=12)
   state.cruiseState.enabled = True
   ci.CS.out = state.as_reader()
@@ -66,3 +71,39 @@ def test_i30_lkas_hud_uses_host_state_only_with_a_healthy_idle_camera(camera_sta
   assert ((data[0] >> 2) & 15, (data[0] >> 6) | ((data[1] & 3) << 2)) == expected
   assert bool(data[3] & 16) == camera_fault
   assert data[6] == hyundai_checksum(data[:6] + data[7:])
+
+
+
+def test_i30_replaces_15_15_only_after_a_healthy_steering_handoff():
+  ci = i30_interface()
+  state = structs.CarState.new_message(vEgo=16, canValid=True)
+  state.cruiseState.enabled = True
+  control = structs.CarControl.new_message(enabled=True, latActive=True)
+  control.hudControl.leftLaneVisible = control.hudControl.rightLaneVisible = True
+  quiet = dict.fromkeys(ci.can_parsers[Bus.cam].vl["LKAS11"], 0)
+  warning = {**quiet, "CF_Lkas_LdwsSysState": 15, "CF_Lkas_SysWarning": 15}
+
+  def send(camera):
+    ci.CS.lkas11 = camera
+    ci.CS.out = state.as_reader()
+    _, frames = ci.CC.update(control.as_reader(), ci.CS, 0)
+    _, data, _ = frames[0]
+    assert data[6] == hyundai_checksum(data[:6] + data[7:])
+    return (data[0] >> 2) & 15, (data[0] >> 6) | ((data[1] & 3) << 2)
+
+  assert send(warning) == (15, 15)
+  assert send(quiet) == (3, 0)
+  assert send(warning) == (3, 0)
+
+  control.hudControl.visualAlert = structs.CarControl.HUDControl.VisualAlert.steerRequired
+  assert send(warning) == (3, 3)
+  control.hudControl.visualAlert = structs.CarControl.HUDControl.VisualAlert.none
+
+  state.steerFaultTemporary = True
+  assert send(warning) == (15, 15)
+  state.steerFaultTemporary = False
+  assert send(warning) == (15, 15)
+
+  assert send(quiet) == (3, 0)
+  assert send({**warning, "CF_Lkas_SysWarning": 4}) == (15, 4)
+  assert send(warning) == (15, 15)

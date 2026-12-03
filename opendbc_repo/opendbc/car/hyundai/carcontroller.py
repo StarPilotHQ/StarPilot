@@ -182,6 +182,7 @@ class CarController(CarControllerBase):
     self.canfd_dash_icons = CanFDDashIcons() if ioniq6_status or self.canfd_torque_aol_status else None
     self.classic_dash_icons = CanFDDashIcons() if classic_aol_dash_enabled(CP) else None
     self.classic_lfa_icon = None
+    self.i30_hud_owned = False
     self.ioniq6_bsm_counter = 0
     self.ioniq6_bsm_last_can_ns = 0
     self._ray_pedal = ray_pedal_enabled(CP)
@@ -348,7 +349,14 @@ class CarController(CarControllerBase):
       camera = CS.lkas11
       if (not (CC.enabled and CC.latActive and CS.out.cruiseState.enabled) or
           not camera or camera["CR_Lkas_StrToqReq"] != 0 or camera["CF_Lkas_ActToi"] or camera["CF_Lkas_ToiFlt"]):
+        self.i30_hud_owned = False
         return can_sends
+      healthy = (apply_steer_req and CS.out.canValid and not CS.out.canTimeout and
+                 not CS.out.steerFaultTemporary and not CS.out.steerFaultPermanent and not CS.out.brakePressed and
+                 not camera["CF_Lkas_FcwBasReq"] and not camera["CF_Lkas_FcwCollisionWarning"] and
+                 not camera["CF_Lkas_LdwsLHWarning"] and not camera["CF_Lkas_LdwsRHWarning"])
+      display = (camera["CF_Lkas_LdwsSysState"], camera["CF_Lkas_SysWarning"])
+      self.i30_hud_owned = healthy and (display == (0, 0) or (self.i30_hud_owned and display == (15, 15)))
 
     # HUD messages
     hud_enabled = CC.enabled or (self.CP.carFingerprint == CAR.KIA_STINGER_2022 and CC.latActive)
@@ -397,7 +405,8 @@ class CarController(CarControllerBase):
                                               hud_control.leftLaneVisible, hud_control.rightLaneVisible,
                                               left_lane_warning, right_lane_warning,
                                               ray_lka_icon=(self._ray_lfa_icon or 1) if self.CP.carFingerprint == CAR.KIA_RAY_EV else None,
-                                              aol_lka_icon=(self.classic_lfa_icon or 1) if self.classic_lfa_icon is not None else None))
+                                              aol_lka_icon=(self.classic_lfa_icon or 1) if self.classic_lfa_icon is not None else None,
+                                              i30_hud_owned=self.i30_hud_owned))
     if _projection is not None and can_sends:
       if not is_blended(self.CP) and (self.CP.carFingerprint != CAR.KIA_RAY_EV or self._ray_lkas11_active):
         _projection.emit('hyundai.LKAS11', apply_torque, apply_steer_req, can_sends[-1])
