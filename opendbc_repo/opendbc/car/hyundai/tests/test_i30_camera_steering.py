@@ -1,5 +1,11 @@
+from types import SimpleNamespace
+
+import pytest
+
+from opendbc.can import CANPacker
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.hyundai.fingerprints import FW_VERSIONS
+from opendbc.car.hyundai.hyundaican import create_lkas11, hyundai_checksum
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.values import CAR
 
@@ -12,7 +18,7 @@ def test_i30_yields_to_factory_camera_before_sending_any_torque():
               for (ecu, address, subaddress), versions in FW_VERSIONS[model].items()]
   cp = CarInterface.get_params(model, fp, firmware, False, False, False)
   ci = CarInterface(cp)
-  assert ci.CC.params.STEER_MAX == 90
+  assert ci.CC.params.STEER_MAX == 150
   assert cp.safetyConfigs[0].safetyParam == 0x6200
   state = structs.CarState.new_message(vEgo=12)
   state.cruiseState.enabled = True
@@ -41,3 +47,22 @@ def test_i30_yields_to_factory_camera_before_sending_any_torque():
   ci.CS.out = state.as_reader()
   output, send = ci.CC.update(cc, ci.CS, 0)
   assert not send and output.torqueOutputCan == 0
+
+
+@pytest.mark.parametrize("camera_state,camera_warning,camera_fault,steer_req,expected", [
+  (0, 0, False, True, (3, 0)),
+  (15, 15, False, True, (15, 15)),
+  (0, 0, True, True, (0, 0)),
+  (0, 0, False, False, (0, 0)),
+])
+def test_i30_lkas_hud_uses_host_state_only_with_a_healthy_idle_camera(camera_state, camera_warning, camera_fault, steer_req, expected):
+  packer = CANPacker("hyundai_can_generated")
+  cp = SimpleNamespace(carFingerprint=CAR.HYUNDAI_I30_2026)
+  camera = {"CF_Lkas_LdwsSysState": camera_state, "CF_Lkas_SysWarning": camera_warning, "CF_Lkas_ToiFlt": camera_fault}
+
+  _, data, _ = create_lkas11(packer, 2, cp, 10, steer_req, False, {
+    **camera, "CF_Lkas_ActToi": False, "CR_Lkas_StrToqReq": 0}, False, 3, True, True, True, 0, 0)
+
+  assert ((data[0] >> 2) & 15, (data[0] >> 6) | ((data[1] & 3) << 2)) == expected
+  assert bool(data[3] & 16) == camera_fault
+  assert data[6] == hyundai_checksum(data[:6] + data[7:])

@@ -39,6 +39,11 @@ def create_lkas11(packer, frame, CP, apply_torque, steer_req,
                   left_lane_depart, right_lane_depart, ray_lka_icon=None, aol_lka_icon=None):
   if CP.carFingerprint == CAR.HYUNDAI_I30_2026:
     values = dict(lkas11)
+    if (steer_req and not torque_fault and not lkas11["CF_Lkas_ToiFlt"] and not lkas11["CF_Lkas_ActToi"] and
+        lkas11["CR_Lkas_StrToqReq"] == 0 and
+        lkas11["CF_Lkas_LdwsSysState"] == lkas11["CF_Lkas_SysWarning"] == 0):
+      values["CF_Lkas_LdwsSysState"] = sys_state
+      values["CF_Lkas_SysWarning"] = 3 if sys_warning else 0
     values["CR_Lkas_StrToqReq"] = apply_torque
     values["CF_Lkas_ActToi"] = steer_req
     values["CF_Lkas_ToiFlt"] = torque_fault or lkas11["CF_Lkas_ToiFlt"]
