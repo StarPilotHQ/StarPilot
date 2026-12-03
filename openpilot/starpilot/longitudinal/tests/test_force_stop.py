@@ -702,3 +702,32 @@ class Ioniq5PreviewTests(unittest.TestCase):
                                      perception_available=False, moving_preview=True), tune)
     self.assertAlmostEqual(after.tracked_distance_m, before.tracked_distance_m - .2)
     self.assertFalse(owner.step(preview_frame(16, pedal_override=True), tune).forcing)
+
+
+class VisionStopHandoffTests(unittest.TestCase):
+  def test_confirmed_sign_cannot_abruptly_shorten_an_active_model_approach(self):
+    owner = ForceStop()
+    tune = vehicle_tune('HYUNDAI_IONIQ_6')
+    for tick in range(15):
+      before = owner.step(frame(tick, speed_mps=10., horizon_m=44., moving_preview=True), tune)
+    self.assertTrue(before.forcing)
+    sign = frame(15, speed_mps=10., horizon_m=44., moving_preview=True, sign=True,
+                 vision_distance_m=19., vision_source_ns=BASE + 15 * TICK, acceleration_mps2=-1.4,
+                 actuator_delay_s=.5)
+    after = owner.step(sign, tune)
+    self.assertTrue(after.forcing and owner.sign_confirmed)
+    self.assertAlmostEqual(after.tracked_distance_m, before.tracked_distance_m - .5)
+    self.assertGreater(after.obstacle_m, 39.)
+    closer_model = owner.step(replace(sign, model_ns=BASE + 16 * TICK, horizon_m=12., model_should_stop=True), tune)
+    self.assertLessEqual(closer_model.tracked_distance_m, 12.)
+
+  def test_sign_can_supply_a_consistent_distance_during_a_model_approach(self):
+    owner = ForceStop()
+    tune = vehicle_tune('HYUNDAI_IONIQ_6')
+    for tick in range(15):
+      owner.step(frame(tick, speed_mps=10., horizon_m=44., moving_preview=True), tune)
+    plan = owner.step(frame(15, speed_mps=10., horizon_m=44., moving_preview=True, sign=True,
+                            vision_distance_m=35., vision_source_ns=BASE + 15 * TICK, acceleration_mps2=-1.4,
+                            actuator_delay_s=.5), tune)
+    self.assertTrue(plan.forcing and owner.sign_confirmed)
+    self.assertAlmostEqual(plan.tracked_distance_m, 35.)

@@ -122,6 +122,7 @@ class ForceStop:
     self.standstill_clear_ns = 0
     self.standstill_reason = None
     self.sign_confirmed = False
+    self.sign_distance_committed = False
     self.ranged_stop = False
     self.braking_samples: tuple[tuple[int, float], ...] = ()
     self.previously_enabled = False
@@ -335,6 +336,7 @@ class ForceStop:
     approach = 0.0
     ceiling = None
     native_stop = False
+    was_model_approach = self.forcing and self.from_light
     if force and not overridden:
       if sign_path and not permitted:
         self.ranged_stop = True
@@ -367,7 +369,16 @@ class ForceStop:
           self.distance = self.distance_cap = horizon
         terminal_distance = self.distance
         if sign_estimate is not None and (self.sign_confirmed or frame.sign and available and horizon < SIGN_MODEL_AGREE_M):
-          self.distance = min(sign_estimate, cap)
+          sign_distance = min(sign_estimate, cap)
+          vision_handoff = (tune.distance_control and was_model_approach and not self.sign_distance_committed and
+                            self.vision_distance is not None and self.dash_distance is None and self.queue_line is None and
+                            not self.ranged_stop and offset_ft == 0 and tune.distance_bias_m == 0. and
+                            sign_distance >= 0. and frame.actuator_delay_s is not None and frame.acceleration_mps2 is not None)
+          # A sign can confirm the hold without replacing a moving model approach with an abrupt braking target.
+          if (not vision_handoff or distance_target(speed, frame.acceleration_mps2, sign_distance * .93,
+                                                    frame.actuator_delay_s + DT_MDL) >= -SIGN_LONG_PATH_MAX_DECEL):
+            self.distance = sign_distance
+            self.sign_distance_committed = True
         if self.queue_line is not None and self.sign_confirmed:
           self.distance = self.queue_line
         if (self.ranged_stop and current_range is not None and math.isfinite(current_range) and current_range >= 0 and
@@ -386,6 +397,7 @@ class ForceStop:
       self.entry_speed = None
       self.preview_tracking = False
       self.sign_confirmed = False
+      self.sign_distance_committed = False
       self.ranged_stop = False
       self._clear_standstill()
       self.distance = self.distance_cap = horizon if available else 0.0
