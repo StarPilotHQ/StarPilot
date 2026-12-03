@@ -1656,6 +1656,22 @@ class SelfdriveD:
           previous=decision, source_ns=source_ns, now_ns=now_ns, axis_session_id=self.aol_session_id,
           cancel_samples=getattr(self, 'car_state_envelopes', ())):
         user_disable = any(event.userDisable and event.name != EventName.buttonCancel for event in self.events.to_msg())
+      elif self.CP.carFingerprint == 'HONDA_CIVIC_2022' and self.CP.pcmCruise and not self.CP.openpilotLongitudinalControl:
+        from opendbc.car.honda.stock_aol import qualified
+
+        if (qualified(self.CP, marked_only=True) and proof[6] and not proof[7] and proof[8] and not proof[9] and
+            decision.desired_lateral and decision.lateral_active and not decision.desired_longitudinal and
+            not decision.longitudinal_active and not self.enabled and not self.active and
+            intent.allowedLatch and intent.lateralArmed and not intent.pauseLateral and
+            all(valid and sample.canValid and not sample.canTimeout and sample.standstill and sample.brakePressed and
+                not sample.gasPressed and not sample.regenBraking and not sample.steerFaultTemporary and
+                not sample.steerFaultPermanent and not sample.accFaulted and not sample.doorOpen and
+                not sample.vehicleSensorsInvalid and not sample.steeringDisengage and not sample.buttonEvents and
+                sample.gearShifter == car.CarState.GearShifter.drive and
+                sample.cruiseState.available and not sample.cruiseState.enabled
+                for sample, valid in ((self.CS_prev, True), (CS, True), *getattr(self, 'car_state_samples', ())))):
+          # The stock cruise minimum speed doesn't revoke a fresh LAT-only successor.
+          user_disable = any(event.userDisable and event.name != EventName.speedTooLow for event in self.events.to_msg())
     if user_disable and fresh_successor and decision.lateral_active and not decision.longitudinal_active and self.CP.brand == 'mazda':
       from openpilot.starpilot.car.mazda.aol import physical_cancel_lateral_allowed
       native = current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=self.aol_session_id)

@@ -301,6 +301,10 @@ def honda_eps_recovery_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
   fit_eps_join = bool(cp.carFingerprint == CAR.HONDA_FIT and cp.pcmCruise and
     not cs.cruiseState.enabled and known_eps and 0 < source <= now_ns <= source + SAFETY_MAX_AGE_NS)
   active_recovery = bool(known_eps and (cs.steerFaultTemporary or fit_eps_join) and axis.desiredLateral and axis.lateralActive)
+  first_recovered_withdrawal = bool(known_eps and cp.carFingerprint == CAR.HONDA_CIVIC_2022 and cp.pcmCruise and not cp.openpilotLongitudinalControl and
+    not cs.cruiseState.enabled and not cs.steerFaultTemporary and previous is not None and
+    previous[8] == source and now_ns - source <= AXIS_MAX_AGE_NS and previous[9] and previous[11] and previous[13] and
+    not axis.desiredLateral and not axis.lateralActive and axis.sequence > previous[1])
   brake_continuation = bool(known_eps and cs.brakePressed and
     event_ns == self.temporary_eps_event_ns == getattr(self, 'honda_eps_brake_event_ns', 0))
   event_successor = bool(known_eps and previous is not None and
@@ -311,7 +315,8 @@ def honda_eps_recovery_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
       not self.lateral_only_baseline or not self.lateral_inventory or not self.lateral_baseline_ns or
       not 0 < source <= now_ns or now_ns - source > SAFETY_MAX_AGE_NS or
       not (known_eps or first_native_eps) or previous is None or
-      previous[5] != 'none' or (previous[9] and not (first_native_eps or active_recovery or fit_eps_join)) or previous[10] or previous[12] or
+      previous[5] != 'none' or previous[10] or previous[12] or
+      (previous[9] and not (first_native_eps or active_recovery or fit_eps_join or first_recovered_withdrawal)) or
       (previous[6] != self.temporary_eps_event_ns and not (first_native_eps or event_successor)) or
       not self.session or str(axis.sessionId) != self.session or
       not producer or producer != self.availability_producer or
@@ -350,6 +355,7 @@ def honda_eps_recovery_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
   native = _configured_transport_native(sm, cp, self.session, now_ns, allow_restricted_lateral=True)
   retained = bool(native is not None and native.pandaInventory and (native.requestedLateral or known_eps) and
     (not native.lateralAllowed or native.requestedLateral and (known_eps or first_native_eps and axis.lateralActive)) and
+    (not first_recovered_withdrawal or native.requestedLateral and not native.lateralAllowed) and
     not native.requestedLongitudinal and not native.longitudinalAllowed and
     native.observedMonoTime >= self.lateral_native_ns and
     self.lateral_inventory == (native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory)))
