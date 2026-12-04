@@ -1098,6 +1098,11 @@ def test_network_lease_settings_keep_internet_route():
   assert settings["802-11-wireless"]["bssid"] == ("ay", bytes.fromhex("AABBCCDDEEFF"))
 
 
+def test_network_lease_settings_keep_wifi_awake_while_the_car_shows_its_own_screen():
+  from openpilot.starpilot.system.starport.network import NM_POWERSAVE_DISABLE, connection_settings
+  assert connection_settings(credentials(), "wlan0")["802-11-wireless"]["powersave"] == ("u", NM_POWERSAVE_DISABLE)
+
+
 def test_network_lease_retries_without_bssid_and_restores_previous():
   nm = FakeNetworkManager(fail_with_bssid=True)
   lease = make_lease(nm)

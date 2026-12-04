@@ -37,6 +37,7 @@ NM_SETTINGS_CONNECTION_IFACE = "org.freedesktop.NetworkManager.Settings.Connecti
 NM_IP4_CONFIG_IFACE = "org.freedesktop.NetworkManager.IP4Config"
 NM_WIRELESS_IFACE = "org.freedesktop.NetworkManager.Device.Wireless"
 NM_AP_IFACE = "org.freedesktop.NetworkManager.AccessPoint"
+NM_POWERSAVE_DISABLE = 2
 DEVICE_TYPE_WIFI = 2
 DEVICE_STATE_DISCONNECTED = 30
 DEVICE_STATE_PREPARE = 40
@@ -193,6 +194,7 @@ def connection_settings(credentials: WifiCredentials, interface: str, static_ip:
     "ssid": ("ay", credentials.ssid.encode("utf-8")),
     "mode": ("s", "infrastructure"),
     "hidden": ("b", True),  # projection networks are often hidden; harmless when broadcast
+    "powersave": ("u", NM_POWERSAVE_DISABLE),  # an idle link in power save misses the car's beacons and drops
   }
   if credentials.bssid:
     wireless["bssid"] = ("ay", bytes.fromhex(credentials.bssid.replace(":", "")))
