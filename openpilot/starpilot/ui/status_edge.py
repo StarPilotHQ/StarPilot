@@ -86,28 +86,26 @@ class Sweep:
     if self.boosting:
       head = elapsed / BOOST_DURATION
       if boost_active:
-        if self.last_boost_lap is not None and head >= self.last_boost_lap:
-          self.start_boost(now)
-          head = 0.0
         self.last_boost_lap = None
       elif self.last_boost_lap is None:
         self.last_boost_lap = max(1, math.ceil(head))
-      returning = self.last_boost_lap is not None and head >= self.last_boost_lap
-      if returning and head >= self.last_boost_lap + 1:
-        self.stop_boost()
-        return
+      if self.last_boost_lap is not None and head >= self.last_boost_lap:
+        self.started += self.last_boost_lap * BOOST_DURATION
+        self.origin[:] = BOOST_BASE
+        self.boosting = False
+        elapsed = max(0.0, now - self.started)
+    if self.boosting:
       age = head - PHASE
-      behind = age - (self.last_boost_lap - 1) if returning else np.where(age < 0, age, age % 1)
+      behind = np.where(age < 0, age, age % 1)
+      # Let the gold glint land at noon on an even base for the next Slingshot.
+      landing = 1.0 if self.last_boost_lap is None else smooth((self.last_boost_lap - head) / 0.115)
       onset = smooth(behind / 0.026)
       tail = onset * (1 - smooth(behind / 0.115))
       glint = onset * np.clip(sum(strength * np.exp(-((behind - offset) / 0.017) ** 2)
                                  for offset, strength in ((.014, .9), (.061, .42), (.09, .25))), 0, 1)
-      base = self.origin + (BOOST_BASE - self.origin) * smooth(age / 0.115)[:, None]
-      color = base + (BOOST_BODY - base) * (.85 * tail[:, None])
-      color += (BOOST_GLINT - color) * glint[:, None]
-      if returning:
-        front = (head - self.last_boost_lap) * 1.115
-        color += (self.static - color) * smooth((front - PHASE) / 0.115)[:, None]
+      base = self.origin + (BOOST_BASE - self.origin) * smooth(age / max(1e-9, 0.115 * landing))[:, None]
+      color = base + (BOOST_BODY - base) * (.85 * landing * tail[:, None])
+      color += (BOOST_GLINT - color) * (landing * glint[:, None])
       self.pixels[:, :3] = np.rint(color)
       return
     n = elapsed / LAP

@@ -40,12 +40,15 @@ def test_boost_sweep_circles_until_release_then_finishes_the_current_lap():
   np.testing.assert_array_equal(sweep.pixels, at_quarter)
   sweep.advance(1. + 3.99 * BOOST_DURATION, boost_active=False)
   assert sweep.boosting
-  sweep.advance(1. + 4.01 * BOOST_DURATION, boost_active=False)
-  assert sweep.boosting
-  sweep.advance(1. + 4.5 * BOOST_DURATION, boost_active=False)
-  np.testing.assert_array_equal(sweep.pixels[20:300], resting[20:300])
-  assert np.all(sweep.pixels[750:950, :3] == (159, 119, 77))
-  sweep.advance(1. + 5.01 * BOOST_DURATION, boost_active=False)
+  boundary = 1. + 4 * BOOST_DURATION
+  reference = Sweep()
+  reference.select(OFF, diagonal, 0)
+  reference.pixels[:, :3] = (159, 119, 77)
+  reference.select(engaged, diagonal, boundary)
+  for dt in np.linspace(0, 3 * LAP + .01, 100):
+    sweep.advance(boundary + dt, boost_active=False)
+    reference.advance(boundary + dt)
+    np.testing.assert_array_equal(sweep.pixels, reference.pixels)
   assert not sweep.boosting and sweep.started is None
   np.testing.assert_array_equal(sweep.pixels, resting)
 
