@@ -2,7 +2,7 @@
 import pytest
 from opendbc.can import CANPacker
 from opendbc.car import Bus, structs
-from opendbc.car.toyota import legacy_advert_filter
+from opendbc.car.toyota import legacy_advert_filter, pedal
 from opendbc.car.toyota.values import CAR, DBC
 from opendbc.safety.tests.libsafety import libsafety_py
 from openpilot.starpilot.car.toyota.tests import test_rav4h_caller_native as helpers
@@ -103,3 +103,61 @@ def test_native_sources_limits_and_angle_denial(candidate, stock, experience):
   assert safety.get_torque_meas_max() == factor + 1
   safety.set_alternative_experience(0)
   safety.set_safety_hooks(structs.CarParams.SafetyModel.noOutput, 0)
+
+def test_rav4_smartdsu_pedal_does_not_override_itself():
+  safety = libsafety_py.libsafety
+  packer = CANPacker(DBC[CAR.TOYOTA_RAV4][Bus.pt])
+  safety.init_tests()
+  safety.set_alternative_experience(160)
+  assert safety.set_safety_hooks(structs.CarParams.SafetyModel.toyota, 0xB549) == 0
+  safety.set_aol_test_heartbeat(True)
+  now = 1_000_000
+  counter = 0
+
+  def tick(*, cruise=True, pcm_gas=False, pedal_gas=False, brake=False, healthy=True, pedal_present=True):
+    nonlocal now, counter
+    now += 20_000
+    safety.set_timer(now)
+    frames = helpers.physical(packer, cruise=cruise, gas=pcm_gas, brake=brake, stopped=True, sdsu=None)
+    if pedal_present:
+      frames.append(packer.make_can_msg('GAS_SENSOR', 0, {
+        'INTERCEPTOR_GAS': 560 if pedal_gas else 479, 'INTERCEPTOR_GAS2': 1060 if pedal_gas else 978,
+        'COUNTER_PEDAL': counter, 'STATE': 0 if healthy else 1,
+      }))
+      address, data, bus = frames[-1]
+      frames[-1] = (address, data[:-1] + bytes((pedal.checksum(data),)), bus)
+      counter = (counter + 1) & 15
+    for address, data, bus in frames:
+      safety.safety_rx_hook(libsafety_py.make_CANPacket(address, bus, data))
+    safety.safety_tick()
+    safety.aol_set_host_request(3)
+
+  def tx(frame):
+    address, data, bus = frame
+    return safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data))
+
+  throttle = pedal.command(packer, .12, 1)
+  neutral = pedal.command(packer, 0, 1)
+  departure = packer.make_can_msg('ACC_CONTROL', 0, {'ACCEL_CMD': .15, 'RELEASE_STANDSTILL': 1})
+  try:
+    for fault in ('pedal_gas', 'brake', 'unhealthy', 'missing'):
+      for _ in range(30):
+        tick(cruise=False)
+      for _ in range(30):
+        tick()
+      assert safety.safety_config_valid()
+      assert tx(throttle) and tx(departure)
+      for _ in range(12):
+        tick(pcm_gas=True)
+        assert not safety.get_gas_pressed_prev()
+        assert safety.aol_get_permission_mask() == 3
+        assert tx(throttle) and tx(departure)
+      for _ in range(30):
+        tick(pcm_gas=fault != 'pedal_gas', pedal_gas=fault == 'pedal_gas', brake=fault == 'brake',
+             healthy=fault != 'unhealthy', pedal_present=fault != 'missing')
+      assert not tx(throttle) and not tx(departure) and tx(neutral), fault
+      if fault == 'pedal_gas':
+        assert safety.get_gas_pressed_prev()
+  finally:
+    safety.set_alternative_experience(0)
+    safety.set_safety_hooks(structs.CarParams.SafetyModel.noOutput, 0)
