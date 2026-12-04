@@ -167,29 +167,29 @@ class AlertRenderer:
       text = text.removeprefix('driving personality: ')
       subtitle = 'driving personality'
     font_size = 82 if len(text) <= 12 else 70 if len(text) <= 16 else 54
-    text_x = rect.x + 18
-    available_width = rect.width - 36
+    text_x = rect.x + 24
+    available_width = rect.width - 48
     while alert.size != AlertSize.FULL and font_size > 30 and self.fonts.measure(
         text, FontRole.DISPLAY, font_size, spacing=-0.02 * font_size).width > available_width:
       font_size -= 2
     spacing = -0.02 * font_size
     if alert.size == AlertSize.FULL:
       # Match word wrapping and line spacing to measured glyph height, not nominal font size.
-      available_width = rect.width - 18
+      available_width = rect.width - 24
       def wrapped(size):
         return _wrap_display(text, lambda value: self.fonts.measure(value, FontRole.DISPLAY, size, spacing=-0.02 * size).width,
                              available_width)
       lines = wrapped(font_size)
-      while font_size > 26 and len(lines) * self.fonts.measure(text, FontRole.DISPLAY, font_size).height * .86 * .9 > rect.height - 12:
+      while font_size > 26 and len(lines) * self.fonts.measure(text, FontRole.DISPLAY, font_size).height * .86 * .9 > rect.height - 18:
         font_size -= 2
         lines = wrapped(font_size)
       spacing = -0.02 * font_size
-      y = animated_y - 4
+      y = animated_y + 2
       for line in lines:
         self.fonts.draw(line, FontRole.DISPLAY, font_size, text_x, y, title_color, spacing=spacing)
         y += self.fonts.measure(line, FontRole.DISPLAY, font_size, spacing=spacing).height * 0.86 * 0.9
       return
-    title_y = animated_y + 12
+    title_y = animated_y + 18
     lines = [text]
     bottom = title_y
     for line in lines:
