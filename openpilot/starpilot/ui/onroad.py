@@ -581,6 +581,7 @@ class OnroadView:
     clip.begin_scissor_mode(0, 0, 476, 240)
     try:
       border, stroke = compact_border(state.customization)
+      rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
       self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical,
                             boost=boost_displayed(state), roundness=compact_roundness(stroke))
     finally:
