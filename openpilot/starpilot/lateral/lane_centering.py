@@ -53,6 +53,8 @@ CURVE_ACCEL_MOST_SENSITIVE = 0.3
 CURVE_FADE_BAND = 1.0 / 3.0
 CURVE_RISE_TAU = 0.3
 CURVE_FALL_TAU = 1.0
+CURVE_TRIM_PASS = 0.25
+CURVE_ACQUIRE_ERROR = 0.12
 
 
 def curve_threshold(sensitivity: float) -> float:
@@ -326,6 +328,14 @@ class LaneCenteringController:
     self._geometry_cache = None
     self._tracker.reset()
 
+  def _pass_curve_trim(self, wanted: float, allowed: float, speed: float) -> float:
+    """In curve mode let a bounded part of the slow position trim through the tracking limit."""
+    trim = self._position_trim / speed / speed
+    if self._curve <= 0.0 or wanted * trim <= 0.0 or allowed * wanted < 0.0:
+      return allowed
+    floor = min(abs(trim), abs(wanted), CURVE_TRIM_PASS / speed / speed) * self._curve
+    return allowed if abs(allowed) >= floor else math.copysign(floor, wanted)
+
   def _remember_command(self, curvature: float) -> None:
     source = self._clearance_observation
     base = source.base_curvature if source is not None else curvature
@@ -383,7 +393,7 @@ class LaneCenteringController:
     delta = candidate - base
     allowed = 0. if checked_delay is None else delta
     if checked_delay is not None:
-      allowed = self._tracking_correction(base, allowed, measured, speed, checked_delay)
+      allowed = self._pass_curve_trim(delta, self._tracking_correction(base, allowed, measured, speed, checked_delay), speed)
       if self._body is not None:
         allowed = limit_correction(model, base, allowed, measured, speed, checked_delay, self._body)
     if allowed != delta:
@@ -494,7 +504,8 @@ class LaneCenteringController:
           position_error = near + clip_scalar(offset, -bound, bound)
           indices = (1, 2) if self._tracker.side is None else (self._tracker.side + 1,)
           line_std = max(float(observation.model.laneLineStds[i]) for i in indices)
-          acquire_error = max(CENTER_ERROR_DEADBAND, min(POSITION_ACQUIRE_ERROR, 2. * line_std))
+          acquire_error = max(CENTER_ERROR_DEADBAND, min(POSITION_ACQUIRE_ERROR - (POSITION_ACQUIRE_ERROR - CURVE_ACQUIRE_ERROR) * self._curve,
+                                                         2. * line_std))
           self._position_age = self._position_age + dt if abs(position_error) > acquire_error or self._position_trim != 0. else 0.
           error = math.copysign(max(0., abs(position_error) - CENTER_ERROR_DEADBAND), position_error)
           unattenuated = raw_correction(observation.model, speed, offset, 0., _paths=paths, _single_target=tracked.y)
@@ -522,7 +533,7 @@ class LaneCenteringController:
       else:
         self._position_trim = 0.
         self._position_age = 0.
-      allowed = self._tracking_correction(base, target, measured, speed, delay, damp_recovery=True)
+      allowed = self._pass_curve_trim(target, self._tracking_correction(base, target, measured, speed, delay, damp_recovery=True), speed)
       if allowed != target and target != 0.:
         self._position_trim = clip_scalar(self._position_trim, -abs(allowed) * speed * speed, abs(allowed) * speed * speed)
       target = allowed

@@ -1336,6 +1336,26 @@ class TestCurveAwareStrength(unittest.TestCase):
     self.assertAlmostEqual(run(1.2, **aware), full, delta=abs(full) * 0.01)
     self.assertAlmostEqual(run(0.1, **aware), run(0.1, e2e_authority=0.75, pause_on_signal=True), delta=1e-12)
 
+  def test_curve_mode_lets_a_bounded_slow_trim_through_the_tracking_limit(self):
+    from openpilot.starpilot.lateral.lane_centering import CURVE_TRIM_PASS
+    controller = LaneCenteringController()
+    speed = 30.0
+    controller._position_trim = 0.4
+    self.assertEqual(controller._pass_curve_trim(0.0005, 0.0, speed), 0.0)
+    controller._curve = 1.0
+    self.assertAlmostEqual(controller._pass_curve_trim(0.0005, 0.0, speed), CURVE_TRIM_PASS / speed ** 2)
+    self.assertAlmostEqual(controller._pass_curve_trim(0.0001, 0.0, speed), 0.0001)
+    self.assertEqual(controller._pass_curve_trim(0.0005, 0.0004, speed), 0.0004)
+    self.assertEqual(controller._pass_curve_trim(-0.0005, 0.0, speed), 0.0)
+    self.assertEqual(controller._pass_curve_trim(0.0005, -0.0001, speed), -0.0001)
+    controller._position_trim = 0.09
+    self.assertAlmostEqual(controller._pass_curve_trim(0.0005, 0.0, speed), 0.09 / speed ** 2)
+    controller._curve = 0.5
+    self.assertAlmostEqual(controller._pass_curve_trim(0.0005, 0.0, speed), 0.045 / speed ** 2)
+    controller._position_trim = -0.4
+    controller._curve = 1.0
+    self.assertAlmostEqual(controller._pass_curve_trim(-0.0005, 0.0, speed), -CURVE_TRIM_PASS / speed ** 2)
+
   def test_reason_marks_curve_mode_only_when_curve_aware(self):
     settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
     self.assertEqual(settled(LaneCenteringController(), observation(curved(1.2), settings=settings), ticks=600).reason, 'curve')
