@@ -35,6 +35,9 @@ class Adjustment:
       self.identity = None
       return None
     if fresh_action:
+      if self.awaiting and now <= self.sent_at + ACK_NS and speed != self.expected:
+        self.identity = None
+        return None
       self.identity = identity
       self.expected = speed
       self.previous = speed
@@ -70,7 +73,11 @@ class Adjustment:
     units_ns = parser.ts_nanos['CRUISE_BUTTONS_ALT']['DISTANCE_UNIT']
     evidence = getattr(state, 'dashboard_limit', None)
     limit = physical_actions.state_current(card.sm, evidence.observation if evidence is not None else None, card.slc_producer_session, now)
-    action = int(limit.wheelAdoptMonoTime) if limit is not None else 0
+    wheel_action = int(limit.wheelAdoptMonoTime) if limit is not None else 0
+    action = wheel_action
+    # A new acceptance while SLC owns the cruise adjustment, never a restored limit.
+    if limit is not None and not wheel_action and limit.hasCeiling and limit.acceptedMonoTime == limit.frameMonoTime:
+      action = int(limit.acceptedMonoTime)
     identity = None
     speed, target = int(scc['VSetDis']), 0
     if (card.slc_control_enabled and current(card.sm, 'controlsState', now) and
@@ -86,7 +93,8 @@ class Adjustment:
         (str(limit.source) != Source.VISION or 0 < limit.sourceObservedMonoTime <= now <= limit.sourceValidUntilMonoTime) and
         abs(limit.acceptedAdjustedLimit - limit.presentationAdjustedLimit) <= 0.02 and
         abs(limit.acceptedSpeedLimit - limit.speedLimit) <= 0.02 and
-        (not action or card.slc_source_floor_ns < action and abs(limit.wheelAdoptTargetMps - limit.acceptedAdjustedLimit) <= 0.02)):
+        (not action or card.slc_source_floor_ns < action) and
+        (not wheel_action or abs(limit.wheelAdoptTargetMps - limit.acceptedAdjustedLimit) <= 0.02)):
       unit = CV.KPH_TO_MS if state.is_metric else CV.MPH_TO_MS
       target = round(limit.acceptedAdjustedLimit / unit)
       if (get_minimum_set_speed(state.is_metric) <= min(speed, target) and

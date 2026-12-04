@@ -1,0 +1,102 @@
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+
+from opendbc.can import CANPacker, CANParser
+from opendbc.car import Bus
+from opendbc.car.hyundai.hyundaicanfd import CanBus, create_buttons
+from opendbc.car.hyundai.values import Buttons, CAR, HyundaiFlags
+from opendbc.car.structs import CarControl, CarParams, CarState
+from openpilot.starpilot.car.hyundai.stock_slc import Adjustment
+from openpilot.starpilot.controllers import wheel_actions
+from openpilot.starpilot.ui.wheel_feature import WheelFeature
+
+
+def car_params(marked):
+  return CarParams.new_message(
+    brand='hyundai', carFingerprint=CAR.HYUNDAI_IONIQ_5, pcmCruise=True,
+    flags=int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.EV),
+    safetyConfigs=[{'safetyModel': 'hyundaiCanfd', 'safetyParam': 0x1811 if marked else 0x811}],
+  )
+
+
+class Subscriptions(dict):
+  def __init__(self, now, limit):
+    super().__init__(slcState=limit, controlsState=SimpleNamespace(forceDecel=False))
+    self.logMonoTime = dict.fromkeys(self, now)
+    self.recv_time = dict.fromkeys(self, now / 1e9)
+    self.valid = self.alive = self.seen = dict.fromkeys(self, True)
+
+
+@pytest.mark.parametrize(('source', 'action', 'factory_active', 'expected'), (
+  ('map', 'automatic', True, Buttons.RES_ACCEL),
+  ('map', 'old', True, None),
+  ('map', 'restored', True, None),
+  ('map', 'accepted_while_off', True, None),
+  ('map', 'wheel', True, Buttons.RES_ACCEL),
+  ('map', 'wheel', False, None),
+  ('map', 'wheel_wrong_target', True, None),
+  ('online', 'automatic', True, None),
+))
+def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action, factory_active, expected):
+  now = 10_000_000_000
+  accepted = 0 if action == 'restored' else now - 50_000_000 if action == 'old' else now
+  wheel = now - 20_000_000 if action.startswith('wheel') else 0
+  limit = SimpleNamespace(enabled=True, displayOnly=False, sessionId='planner', frameMonoTime=now,
+                          observationKind='valid', source=source, speedLimit=26., upcomingBoundaryId='',
+                          acceptedIsPreview=False, hasAcceptedAdjustedLimit=True, hasPresentationAdjustedLimit=True,
+                          acceptedSource=source, acceptedSpeedLimit=26., acceptedAdjustedLimit=26., presentationAdjustedLimit=26.,
+                          hasCeiling=action != 'accepted_while_off', acceptedMonoTime=accepted, wheelAdoptMonoTime=wheel,
+                          wheelAdoptTargetMps=25. if action == 'wheel_wrong_target' else 26., sourceEpisode=0,
+                          sourceProducerSessionId='')
+  cp = car_params(True)
+  packer = CANPacker('hyundai_canfd_generated')
+  parser = CANParser('hyundai_canfd_generated', [
+    ('SCC_CONTROL', 50), ('CRUISE_BUTTONS', 50), ('CRUISE_BUTTONS_ALT', float('nan')),
+  ], 1)
+  parser.update([(now, [
+    packer.make_can_msg('SCC_CONTROL', 1, {'ACCMode': 1, 'VSetDis': 80}),
+    packer.make_can_msg('CRUISE_BUTTONS', 1, {'COUNTER': 7}),
+    packer.make_can_msg('CRUISE_BUTTONS_ALT', 1, {'DISTANCE_UNIT': 0}),
+  ])])
+  cs = CarState.new_message(canValid=True, gearShifter='drive', cruiseState={'available': True, 'enabled': factory_active})
+  cc = CarControl.new_message(enabled=True)
+  card = SimpleNamespace(CP=cp, slc_control_enabled=True, slc_source_floor_ns=now - 1_000_000_000,
+                         slc_producer_session='card', sm=Subscriptions(now, limit),
+                         CI=SimpleNamespace(CS=SimpleNamespace(is_metric=True), can_parsers={Bus.pt: parser},
+                                            CC=SimpleNamespace(packer=packer, CAN=CanBus(cp))))
+  controller = Adjustment()
+  expected_frame = create_buttons(packer, cp, CanBus(cp), 8, expected) if expected is not None else None
+  assert controller.update(card, cs, cc, now) == expected_frame
+  assert controller.update(card, cs, cc, now + 1) is None
+
+
+def test_factory_main_cannot_adopt_and_another_button_can(tmp_path):
+  params = SimpleNamespace(get_param_path=lambda key: tmp_path / key)
+  (tmp_path / 'SLCCruiseAdjustments').write_bytes(b'1')
+  owner = SimpleNamespace(vehicle_params=lambda: car_params(True), params=params, configuration_vehicle=lambda: False,
+                          configuration_longitudinal=lambda: False, longitudinal_available=lambda: False)
+  feature = WheelFeature(owner)
+  policy = SimpleNamespace(settings_supported=False, fixed_cruise_buttons=False, lkas_button_supported=True,
+                           auxiliary_lkas_supported=False, distance_pause_only=False)
+  with mock.patch.object(feature, '_policy', return_value=policy):
+    assert 'Adopt speed limit' not in feature.choices('MainCruiseButtonControl')
+    assert 'Adopt speed limit' in feature.choices('LKASButtonControl')
+    owner.vehicle_params = lambda: car_params(False)
+    owner.longitudinal_available = lambda: True
+    (tmp_path / 'SLCCruiseAdjustments').write_bytes(b'0')
+    assert 'Adopt speed limit' in feature.choices('MainCruiseButtonControl')
+  assert not wheel_actions.main_adopt_allowed(car_params(True))
+  assert wheel_actions.main_adopt_allowed(car_params(False))
+
+
+def test_new_acceptance_does_not_send_while_a_step_is_unacknowledged():
+  controller = Adjustment()
+  first = 10_000_000_000
+  assert controller.step(first, ('first',), first, 60, 65) == Buttons.RES_ACCEL
+  second = first + 250_000_000
+  assert controller.step(second, ('second',), second, 60, 50) is None
+  assert controller.step(second + 50_000_000, ('second',), second, 61, 50) is None
+  third = first + 500_000_000
+  assert controller.step(third, ('third',), third, 61, 50) == Buttons.SET_DECEL

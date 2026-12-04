@@ -49,5 +49,5 @@ def rows(owner, parked):
   if identity is None:
     return ()
   row = owner._bool_row(KEY, "SLC Cruise Adjustments", parked and owner.authority("parked_preferences"),
-                        "Use Adopt Speed Limit to change the factory ACC set speed. Applies after the next startup.")
+                        "Match accepted speed limits using factory ACC. Applies after the next startup.")
   return (replace(row, available=row.available and owner._readable(KEY), capability=identity),)

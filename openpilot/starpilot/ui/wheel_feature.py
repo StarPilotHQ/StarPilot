@@ -1,6 +1,7 @@
 import hashlib
 
 from openpilot.starpilot.aol.vehicle import policy_for
+from openpilot.starpilot.car.hyundai.stock_slc_settings import slc_configurable
 from openpilot.starpilot.conditional_mode.manual import ioniq6_media_eligible
 from openpilot.starpilot.feature_capabilities import lateral_supported
 from openpilot.starpilot.controllers.wheel_actions import (
@@ -92,10 +93,13 @@ class WheelFeature:
         codes.update((3, 4, 9))
     elif policy.distance_pause_only and key in KEYS[2:5]:
       codes.update((3, 4))
+    stock_acc_adjustment = slc_configurable(cp, self.owner.params)
     if key == "MainCruiseButtonControl":
       codes &= {0, 9}
-      if self.owner.longitudinal_available():
+      if self.owner.longitudinal_available() and not stock_acc_adjustment:
         codes.add(10)
+    elif stock_acc_adjustment:
+      codes.add(10)
     return tuple(label for label, code in ACTIONS.items() if code in codes)
 
   def rows(self):
@@ -119,6 +123,9 @@ class WheelFeature:
       raw, readable = read_saved(self.owner.params, key, 8)
       number = DEFAULTS.get(key, 0) if raw is None else int(raw) if raw in ACTION_VALUES else -1
       selected = next((name for name, code in ACTIONS.items() if code == number), None)
+      main_controls_factory_acc = key == KEYS[1] and number == 10 and slc_configurable(cp, self.owner.params)
+      if main_controls_factory_acc:
+        selected = "Factory cruise"
       implicit_toggle = False
       if cp.brand == 'hyundai' and policy.explicit_latch and key in KEYS[:2]:
         from openpilot.starpilot.car.hyundai.aol import independent_cruise_buttons_supported
@@ -134,7 +141,9 @@ class WheelFeature:
         selected = "Toggle AOL"
       rows.append(FeatureRow(PREFIX + key, label, selected or "Invalid saved action", raw, choices,
                              available=readable and self.owner.authority("preferences"),
-                             reason=(("When AOL is enabled, this button can still toggle it by default. Using only the other button " +
+                             reason=("This button still turns factory cruise on and off. Choose another button to adopt a speed limit."
+                                     if main_controls_factory_acc else
+                                     ("When AOL is enabled, this button can still toggle it by default. Using only the other button " +
                                       "requires assigning Toggle AOL to it and restarting.") if key == KEYS[1] and implicit_toggle and raw == b"0" else
                                      "Bookmark on release. Available while Left Paddle Longitudinal Pause is Off." if key == PADDLE_KEY else
                                      ("Off clears the LKAS assignment. " if key == KEYS[0] else
