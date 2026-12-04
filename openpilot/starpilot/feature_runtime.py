@@ -29,7 +29,7 @@ def _read(params, key: str, limit: int = 4096) -> tuple[bytes | None, bool]:
 
 
 def requested(params, feature: str, *, include_auxiliary: bool = False, saved_slc: SlcSettings | None = None) -> bool:
-  """Read one feature request, including the readable factory CEM default."""
+  """Read one feature request, including the default Stock mode lifecycle."""
   if feature == 'vision_stop':
     return (_read(params, 'ForceStops', 8) == (b'1', True) and
             _read(params, 'SafeMode', 8) in ((None, True), (b'0', True)))
@@ -39,7 +39,7 @@ def requested(params, feature: str, *, include_auxiliary: bool = False, saved_sl
     if not document_readable or not safe_readable or safe not in (None, b'0'):
       return False
     if raw is None:
-      return True  # Readable absence selects the factory CEM choice.
+      return True  # Stock still owns its optional wheel/session lifecycle.
     try:
       decode_preferences(raw)
       return True  # Stock still owns its optional wheel/session lifecycle.

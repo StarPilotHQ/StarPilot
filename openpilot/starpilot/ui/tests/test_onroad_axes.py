@@ -453,7 +453,7 @@ class TestOnroadAxes(unittest.TestCase):
 
     self.ui.sm['selfdriveState'].experimentalMode = True
     sidebar = MiciSidebarWidgets(Mock())
-    self.assertEqual(sidebar._cue_name(self.state(True, True)), 'chill')
+    self.assertEqual(sidebar._cue_name(self.state(True, True)), 'gibbous')
     self.ui.replay_clock = object()
     self.ui.replay_sample = self.ui.sm.replay_sample = ClockSample(NOW, None, NOW, epoch=1, valid=True)
     self.assertEqual(sidebar._cue_name(self.state(True, True)), 'gibbous')

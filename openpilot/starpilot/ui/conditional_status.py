@@ -19,7 +19,7 @@ class ConditionalDisplay:
   perceived_stop: bool = False
 
 
-def configured_choice(params, *, default: ModeChoice | None = ModeChoice.CEM) -> ModeChoice | None:
+def configured_choice(params, *, default: ModeChoice | None = ModeChoice.STOCK) -> ModeChoice | None:
   """Read saved configuration only; it says nothing about active control."""
   try:
     raw, readable = read_saved(params, 'ConditionalModeConfig', MAX_DOCUMENT_BYTES)

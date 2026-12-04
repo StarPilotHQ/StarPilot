@@ -41,6 +41,14 @@ def manager_init() -> None:
     from openpilot.starpilot.models.manager import ROOT as model_preferences_root
     for issue in reset_external_preferences(starpilot_storage_root(), model_preferences_root):
       cloudlog.warning('Fresh software preferences: %s', issue)
+  build_metadata = get_build_metadata()
+  if not PC and build_metadata.channel == "testing":
+    from openpilot.starpilot.testing_driving_defaults import enroll
+    try:
+      if issue := enroll(params, build_metadata.openpilot.git_origin, build_metadata.channel):
+        cloudlog.warning("Testing driving defaults: %s", issue)
+    except (OSError, ValueError, KeyError, UnknownKeyName):
+      cloudlog.exception("Testing driving defaults interrupted; retrying at next startup")
   from openpilot.starpilot.settings_retirement import retire_settings
   try:
     for issue in retire_settings(params):
@@ -59,8 +67,6 @@ def manager_init() -> None:
     os.environ['STARPILOT_CLOUD_DISABLED'] = '1'
     cloudlog.warning('Cloud provider state needs repair; cloud services disabled for this session')
   save_bootlog()
-
-  build_metadata = get_build_metadata()
 
   clear_bookmark_checkpoint()
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
