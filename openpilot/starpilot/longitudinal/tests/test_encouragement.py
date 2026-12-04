@@ -107,6 +107,27 @@ def test_native_planner_helps_weak_clear_road_recovery_toward_set_speed(factory,
   assert planner.encouragement.boost == pytest.approx(MAX_BOOST)
 
 
+def test_extra_boost_telemetry_counts_only_the_acceleration_left_after_arbitration():
+  params = cp()
+  params.openpilotLongitudinalControl = True
+  planner = LongitudinalPlanner(params, init_v=20.)
+  for tick in range(80):
+    sm, now = frame(tick)
+    sm['carState'].vCruise = 27. * 3.6
+    sm['modelV2'].action.desiredAcceleration = .2
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
+  assert planner.extra_boost_mps2 == pytest.approx(planner.output_a_target - .2)
+  assert planner.extra_boost_mps2 > .1
+  planner.max_accel_override = .2
+  sm, now = frame(81)
+  sm['carState'].vCruise = 27. * 3.6
+  sm['modelV2'].action.desiredAcceleration = .2
+  planner.update(sm, now_ns=now, experimental_speed_nudge=True)
+  assert planner.encouragement.boost > 0.
+  assert planner.extra_boost_mps2 == 0.
+  assert planner.output_a_target == pytest.approx(.2)
+
+
 def test_relaxed_scale_respects_planner_ceilings():
   owner = Encouragement()
   for tick in range(120):

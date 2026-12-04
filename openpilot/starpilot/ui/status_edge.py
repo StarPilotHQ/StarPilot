@@ -10,6 +10,9 @@ from openpilot.system.ui.lib.application import GL_VERSION
 
 LAP = 2.05
 TAIL = 0.48
+BOOST_DURATION = 1.2
+BOOST_BODY = np.array((255, 220, 83), dtype=np.float32)
+BOOST_GLINT = np.array((255, 250, 219), dtype=np.float32)
 SAMPLES = 1024
 OFF = (18, 40, 57)
 COLORS = {
@@ -46,6 +49,7 @@ def smooth(value):
 class Sweep:
   def __init__(self):
     self.role = self.started = None
+    self.boosting = False
     self.pixels = np.full((SAMPLES, 4), 255, dtype=np.uint8)
     self.origin = self.pixels[:, :3].copy()
 
@@ -53,16 +57,40 @@ class Sweep:
     if role == self.role:
       return
     self.origin[:] = self.pixels[:, :3]
+    self.boosting = False
     self.started = None if self.role is None or role not in COLORS else now
     self.role = role
     self.static = ramp(role)[((1.0 - diagonal) * 511).astype(int)] if role in COLORS else role
     if self.started is None:
       self.pixels[:, :3] = self.static
 
+  def start_boost(self, now):
+    self.boosting = True
+    self.started = now
+
+  def stop_boost(self):
+    self.boosting = False
+    self.started = None
+    self.pixels[:, :3] = self.static
+
   def advance(self, now):
     if self.started is None:
       return
-    n = max(0.0, (now - self.started) / LAP)
+    elapsed = max(0.0, now - self.started)
+    if self.boosting:
+      if elapsed >= BOOST_DURATION:
+        self.stop_boost()
+        return
+      head = elapsed / BOOST_DURATION * 1.10
+      behind = head - PHASE
+      onset = smooth(behind / 0.026)
+      tail = onset * (1 - smooth(behind / 0.115))
+      glint = onset * np.clip(sum(strength * np.exp(-((behind - offset) / 0.017) ** 2)
+                                 for offset, strength in ((.014, .9), (.061, .42), (.09, .25))), 0, 1)
+      color = self.static + (BOOST_BODY - self.static) * (.85 * tail[:, None])
+      self.pixels[:, :3] = np.rint(color + (BOOST_GLINT - color) * glint[:, None])
+      return
+    n = elapsed / LAP
     if n >= 3:
       self.pixels[:, :3] = self.static
       self.started = None
@@ -126,6 +154,7 @@ class StatusEdge:
     self.shader = self.texture = self.bounds = None
     self.failed = False
     self.sweep = Sweep()
+    self.boost_active = False
 
   def prepare(self):
     if self.shader is not None or self.failed or not rl.is_window_ready():
@@ -163,10 +192,13 @@ class StatusEdge:
     py = np.interp(distance, [0, w, w + h, 2 * w + h, 2 * (w + h)], [0, 0, 1, 1, 0])
     self.diagonal = 0.74 * px + 0.26 * py
 
-  def draw(self, rect, segments, stroke, color, warning):
+  def draw(self, rect, segments, stroke, color, warning, *, boost=False):
     role = color.r, color.g, color.b
+    boost_changed = self.boost_active != boost
+    self.boost_active = boost
     if warning or role not in COLORS and role != OFF or self.failed:
       self.sweep.role = self.sweep.started = None
+      self.sweep.boosting = False
       rl.draw_rectangle_rounded_lines_ex(rect, 0.12, segments, stroke, color)
       return
     self.prepare()
@@ -179,9 +211,13 @@ class StatusEdge:
       self.bounds = bounds
       self.layout(rect, stroke)
       self.sweep.role = None
-    if role != self.sweep.role or self.sweep.started is not None:
+    if role != self.sweep.role or self.sweep.started is not None or boost_changed:
       now = rl.get_time()
       self.sweep.select(role, self.diagonal, now)
+      if boost_changed and boost and role in COLORS:
+        self.sweep.start_boost(now)
+      elif boost_changed and not boost and self.sweep.boosting:
+        self.sweep.stop_boost()
       self.sweep.advance(now)
       rl.update_texture(self.texture, self.sweep.pixels)
     if role == OFF:

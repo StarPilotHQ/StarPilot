@@ -421,6 +421,33 @@ class TestOnroadAxes(unittest.TestCase):
     sm['selfdriveState'].experimentalMode = False
     self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
 
+  def test_extra_boost_needs_matching_current_plan_and_yields_to_slowdown(self):
+    from openpilot.starpilot.ui.onroad_cem_gauge import gauge_data
+
+    sm = self.ui.sm
+    sm['deviceState'].startedMonoTime = NOW - 1_000_000_000
+    sm['selfdriveState'].experimentalMode = True
+    plan = NS(aTarget=.4, hasLead=False, shouldStop=False, longitudinalPlanSource='e2e', modelMonoTime=NOW - 10_000_000)
+    sm.put('longitudinalPlan', plan)
+    receipt = NS(version=1, driveStartMonoTime=sm['deviceState'].startedMonoTime, modelMonoTime=plan.modelMonoTime,
+                 sourcePlanMonoTime=NOW, extraBoostMps2=.2, forceStopBraking=False, forceStopHolding=False)
+    sm.put('starpilotLongitudinalPlan', receipt)
+    state = self.state(True, True)
+    self.assertTrue(state.extra_boost_active)
+    self.assertEqual(rgba(axis_status_color(state)), rgba(axis_status_color(replace(state, extra_boost_active=False))))
+    self.assertEqual(driving_mode_description(state), "E2E · Boost")
+    self.assertEqual(gauge_data(state).text, 'BOOST')
+    sidebar = MiciSidebarWidgets(Mock())
+    self.assertEqual(sidebar._cue_name(state), 'boost')
+    self.assertNotEqual(sidebar._cue_name(replace(state, alert=OnroadAlert(size=AlertSize.FULL))), 'boost')
+    self.assertIsNone(gauge_data(replace(state, alert=OnroadAlert(size=AlertSize.FULL))))
+    self.assertFalse(self.state(True, False).extra_boost_active)
+    receipt.modelMonoTime -= 1
+    self.assertFalse(self.state(True, True).extra_boost_active)
+    receipt.modelMonoTime = plan.modelMonoTime
+    plan.shouldStop = True
+    self.assertFalse(self.state(True, True).extra_boost_active)
+
   def test_end_to_end_sidebar_uses_the_active_slowdown_reason(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     self.ui.sm['selfdriveState'].experimentalMode = True

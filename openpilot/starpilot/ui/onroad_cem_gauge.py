@@ -11,7 +11,9 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
-from openpilot.starpilot.ui.onroad_conditional import curve_slowing, reason, status, stop_active, stop_observed
+from openpilot.starpilot.ui.onroad_conditional import (
+  BOOST_COLOR, boost_displayed, curve_slowing, draw_boost_arrow, reason, status, stop_active, stop_observed,
+)
 from openpilot.starpilot.ui.onroad_curve import controlling, glow_color, glowing, intensity
 from openpilot.starpilot.ui.onroad_customization import CEM_GAUGE_FRAME, CEM_GAUGE_INSET, placement
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState
@@ -96,6 +98,7 @@ class IndicatorType(Enum):
   ROAD_CURVE = "road_curve"
   STOP_LIGHT = "stop_light"
   LEAD = "lead"
+  BOOST = "boost"
 
 
 @dataclass(frozen=True)
@@ -150,6 +153,8 @@ def gauge_data(state: OnroadState, *, lead_stopped: bool = False) -> AetherGauge
                            indicator_extra='stopped' if stopped else 'slower' if lead is not None else '')
   if state.e2e_slowdown is not None:
     return AetherGaugeData(state.e2e_slowdown.upper(), color=COLOR_REDUCTION)
+  if boost_displayed(state):
+    return AetherGaugeData('BOOST', color=BOOST_COLOR, indicator_type=IndicatorType.BOOST)
   return None
 
 
@@ -180,7 +185,14 @@ class AetherGauge:
     self._speed_mps = state.speed_mps or 0.0
     # Draw in the gauge's full frame; the saved box is the inset part it actually fills.
     rect = rl.Rectangle(saved['x'] - CEM_GAUGE_INSET[0], saved['y'] - CEM_GAUGE_INSET[1], *CEM_GAUGE_FRAME)
-    self._render_unified_road(rect, rect.x + rect.width / 2, rect.y + 145 - ROAD_HALF_SIZE, data)
+    cx = rect.x + rect.width / 2
+    if data.indicator_type == IndicatorType.BOOST:
+      draw_boost_arrow(rl.Rectangle(cx - 30, rect.y + 38, 60, 60))
+      size = 34
+      text = self.fonts.measure(data.text, FontRole.BOLD, size)
+      self.fonts.draw(data.text, FontRole.BOLD, size, cx - text.width / 2, rect.y + 107, data.color)
+      return
+    self._render_unified_road(rect, cx, rect.y + 145 - ROAD_HALF_SIZE, data)
 
   def _render_unified_road(self, rect, icx, icy, data):
     bottom = icy + ROAD_HALF_SIZE

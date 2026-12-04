@@ -29,7 +29,7 @@ from openpilot.starpilot.ui.onroad_border import compact_border, render_compact_
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_warning
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.onroad_curve import GlowPhase, controlling as curve_controlling, glow_color, intensity, render_glow, status_label
-from openpilot.starpilot.ui.onroad_conditional import stop_active
+from openpilot.starpilot.ui.onroad_conditional import boost_displayed, stop_active
 from openpilot.starpilot.ui.onroad_corner import CornerHintCache, render_corner_hint
 from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget, SteeringWheelWidget
 from openpilot.starpilot.ui.onroad_widget_style import draw_top_scrim
@@ -76,6 +76,8 @@ def driving_mode_description(state: OnroadState) -> str:
                     state.experimental_enabled and state.conditional_configured in (None, ModeChoice.STOCK))
     if experimental and state.e2e_slowdown is not None:
       return f"E2E · {state.e2e_slowdown}"
+    if boost_displayed(state):
+      return "E2E · Boost"
     return "ACC - End to End" if experimental else "ACC - Chill"
   if state.lateral_active:
     return "Always On Lateral"
@@ -493,7 +495,8 @@ class OnroadView:
     render_glow(road, state, border_width=stroke, time_s=state.observed_ns / 1e9 if state.observed_ns else rl.get_time(),
                 phase=getattr(self, "_curve_glow_phase", None))
     rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
-    self.status_edge.draw(road, 10, stroke, edge, state.alert.size != AlertSize.NONE or state.alert.critical)
+    self.status_edge.draw(road, 10, stroke, edge, state.alert.size != AlertSize.NONE or state.alert.critical,
+                          boost=boost_displayed(state))
     render_large_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time(), road, int(height), stroke)
     self._preview_badge(state)
 
@@ -578,7 +581,8 @@ class OnroadView:
     clip.begin_scissor_mode(0, 0, 476, 240)
     try:
       border, stroke = compact_border(state.customization)
-      self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical)
+      self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical,
+                            boost=boost_displayed(state))
     finally:
       clip.end_scissor_mode()
     render_compact_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time())

@@ -24,6 +24,7 @@ from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
 from openpilot.starpilot.ui.wheel_feedback import WheelFeedbackFade
 from openpilot.starpilot.ui.speed_limit_widget import SpeedLimitWidget
 from openpilot.starpilot.ui.moon import draw_moon
+from openpilot.starpilot.ui.onroad_conditional import BOOST_COLOR, boost_displayed, draw_boost_arrow
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 
 
@@ -297,6 +298,8 @@ class MiciSidebarWidgets:
           return 'curve'
         case _:
           return 'slowdown'
+    elif boost_displayed(state):
+      return 'boost'
     elif conditional is not None and self.fonts is not None:
       family, _, _ = conditional
       reason = conditional_reason(state)
@@ -354,6 +357,13 @@ class MiciSidebarWidgets:
     finally:
       if moving:
         rl.rl_pop_matrix()
+
+  def _boost_icon(self, rect: rl.Rectangle) -> None:
+    cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
+    draw_boost_arrow(rl.Rectangle(cx - 13, cy - 21, 26, 26))
+    if self.fonts is not None:
+      text = self.fonts.measure("BOOST", FontRole.BOLD, 11)
+      self.fonts.draw("BOOST", FontRole.BOLD, 11, cx - text.width / 2, cy + 10, BOOST_COLOR)
 
   def _gibbous_icon(self, rect: rl.Rectangle) -> None:
     if self._moon is None:
