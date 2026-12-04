@@ -44,13 +44,15 @@ def test_boost_sweep_circles_until_release_then_finishes_the_current_lap():
   for dt in (0, .04, .08):
     sweep.advance(head_end + dt, boost_active=False)
     assert sweep.boosting
-    assert np.all(sweep.pixels[PHASE < .85, :3] == BOOST_BASE)
+    assert np.all(sweep.pixels[(PHASE > .2) & (PHASE < .85), :3] == BOOST_BASE)
+    if dt:
+      assert np.any(sweep.pixels[PHASE < .1, :3] != BOOST_BASE)
     assert np.any(sweep.pixels[PHASE > .9, :3] > BOOST_BASE)
   boundary = 1. + (4 + BOOST_TAIL) * BOOST_DURATION
   reference = Sweep()
   reference.select(OFF, diagonal, 0)
   reference.pixels[:, :3] = (159, 119, 77)
-  reference.select(engaged, diagonal, boundary)
+  reference.select(engaged, diagonal, head_end)
   for dt in np.linspace(0, 3 * LAP + .01, 100):
     sweep.advance(boundary + dt, boost_active=False)
     reference.advance(boundary + dt)

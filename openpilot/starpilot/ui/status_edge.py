@@ -90,9 +90,9 @@ class Sweep:
         self.last_boost_lap = None
       elif self.last_boost_lap is None:
         self.last_boost_lap = max(1, math.ceil(head))
-      tail_end = None if self.last_boost_lap is None else self.started + (self.last_boost_lap + BOOST_TAIL) * BOOST_DURATION
-      if tail_end is not None and now >= tail_end:
-        self.started = tail_end
+      handoff = None if self.last_boost_lap is None else self.started + self.last_boost_lap * BOOST_DURATION
+      if handoff is not None and now >= handoff + BOOST_TAIL * BOOST_DURATION:
+        self.started = handoff
         self.origin[:] = BOOST_BASE
         self.boosting = False
         elapsed = max(0.0, now - self.started)
@@ -115,8 +115,15 @@ class Sweep:
         edge = smooth((1 - PHASE) / .025)
         arrival = smooth((head - self.last_boost_lap + .025) / .025)
         color = base + (color - base) * (1 - arrival * (1 - edge))[:, None]
-      self.pixels[:, :3] = np.rint(color)
+      if handoff is not None and now >= handoff:
+        # Green leaves noon while the last champagne tail is still approaching it.
+        self._advance_slingshot(now - handoff, color)
+      else:
+        self.pixels[:, :3] = np.rint(color)
       return
+    self._advance_slingshot(elapsed, self.origin)
+
+  def _advance_slingshot(self, elapsed, background):
     n = elapsed / LAP
     if n >= 3:
       self.pixels[:, :3] = self.static
@@ -140,7 +147,7 @@ class Sweep:
     color = color + (self.static.astype(float) - color) * settle[:, None]
     origin = smooth(PHASE / 0.024)
     alpha = smooth(age / 0.018) * (origin + (1 - origin) * smooth((age - 1) / 0.018))
-    self.pixels[:, :3] = np.rint(self.origin + (color - self.origin) * alpha[:, None])
+    self.pixels[:, :3] = np.rint(background + (color - background) * alpha[:, None])
 
 
 # UVs stay local under every camera, projection and preview transform.
