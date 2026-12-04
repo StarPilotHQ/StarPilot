@@ -507,7 +507,7 @@ int main() {
   // both require the native capability; adjacent unqualified words stay denied.
   auto pe = status();
   pe.safety_mode = HYUNDAI_AOL_PROFILE.mode;
-  for (uint16_t admitted : {0x5491U, 0x5495U}) {
+  for (uint16_t admitted : {0x5491U, 0x5495U, 0xD491U, 0xD495U}) {
     pe.safety_param = admitted;
     assert(aol_capable(pe, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
     assert(aol_runtime_enabled(false, pe, VEHICLE_REGISTRY));
@@ -523,7 +523,7 @@ int main() {
   auto ev9 = status();
   ev9.safety_mode = HYUNDAI_AOL_PROFILE.mode;
   // Stock and the separately qualified paired LONG profile are both published.
-  for (uint16_t admitted : {0x5C91U, 0x5C95U}) {
+  for (uint16_t admitted : {0x5C91U, 0x5C95U, 0xDC91U, 0xDC95U}) {
     ev9.safety_param = admitted;
     assert(aol_capable(ev9, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
     assert(aol_runtime_enabled(false, ev9, VEHICLE_REGISTRY));
@@ -562,6 +562,7 @@ int main() {
                                               0x0894U, 0x0896U, 0x0824U, 0x0826U, 0x082CU, 0x082EU};
   for (uint32_t word = 0U; word <= 0xFFFFU; ++word) {
     bool expected = word == 0x1C0CU || word == 0x0C0CU || word == 0x0C0EU || word == 0x0C2CU || word == 0x0C2EU || word == 0x28B4U || word == 0x080DU || word == 0x2815U || word == 0x2895U || word == 0x0815U || word == 0x0895U || word == 0x1895U || word == 0x8815U || word == 0x8895U || word == 0x5491U || word == 0x5C91U || word == 0x5C95U || word == 0x5495U;
+    expected = expected || word == 0xD491U || word == 0xD495U || word == 0xDC91U || word == 0xDC95U;
     for (uint16_t stock_word : stock_canfd_words) {
       expected = expected || word == stock_word;
     }

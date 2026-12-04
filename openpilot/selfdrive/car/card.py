@@ -217,10 +217,19 @@ class Car:
           return kona_radar_test.prepare_capture(cp)
         initialize_aol_preference(cp)
         if not REPLAY and cp.brand == 'hyundai':
-          from opendbc.car.hyundai.adas_drv_interceptor import InterceptorProbe, interceptor_bus
+          from opendbc.car.hyundai.adas_drv_interceptor import InterceptorProbe, candidate as interceptor_candidate, interceptor_bus
           bus = interceptor_bus(cp, fingerprints)
           if bus is not None:
             self.adas_interceptor_probe = InterceptorProbe(bus)
+            if not is_release and openpilot_enabled_toggle:
+              for _ in range(5):
+                can_batches = [(msg.log_mono_time_ns, msg) for msg in self.can_callbacks[0](True)]
+                heartbeat = self.adas_interceptor_probe.observe(can_batches, time.monotonic_ns())
+                if heartbeat is not None:
+                  selected = interceptor_candidate(cp, fingerprints, heartbeat, alpha=alpha_long_allowed)
+                  if selected is not None:
+                    return selected
+                  break
         if candidate == HYUNDAI_CAR.HYUNDAI_IONIQ_6:
           # Verify the opt-in before constructing the interface and publishing CarParams.
           eligible = alpha_long_allowed and IONIQ6_LONG_PREARM_ENABLED and not is_release and openpilot_enabled_toggle and not self.params.get_bool("IsOffroad")
@@ -320,6 +329,10 @@ class Car:
     startup_preferences.configure_controller(self.CI)
     configure_controller(self.CI, self.params)
     self.vehicle_startup.configure(self.CI)
+    if self.CP.brand == 'hyundai' and self.CI.CC is not None:
+      from opendbc.car.hyundai.adas_drv_interceptor import InterceptorDrive, qualified as interceptor_qualified
+      if interceptor_qualified(self.CP):
+        self.CI.CC.interceptor = InterceptorDrive(self.CP)
 
     if self.CP.secOcRequired:
       try:
@@ -520,8 +533,12 @@ class Car:
           cloudlog.event('hyundai_adas_interceptor_detected', bus=probe.bus, mode=heartbeat.mode,
                          protocol=heartbeat.version, features=heartbeat.features)
 
+    if (interceptor := getattr(self.CI.CC, 'interceptor', None)) is not None:
+      interceptor.observe(can_list)
     observe_controller_can(self.CI, can_list)
     CS = self.CI.update(can_list)
+    if interceptor is not None:
+      CS.stockAeb |= interceptor.emergency_active(can_received_ns, braking_only=True)
     self.RI.v_ego = CS.vEgo   # the Honda Bosch-A decoder bounds a reversing coast with it
     from openpilot.starpilot.car.gm.aol import f1_conventional_lateral_owner
     cancel_boot_ns = (time.clock_gettime_ns(time.CLOCK_BOOTTIME)

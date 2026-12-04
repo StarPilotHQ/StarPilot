@@ -49,6 +49,9 @@ class CarInterface(CarInterfaceBase):
 
   @staticmethod
   def startup_required(cp):
+    from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
+    if interceptor_qualified(cp):
+      return False
     from opendbc.car.hyundai.g90_startup import required
     from opendbc.car.hyundai.ev6_startup import required as ev6_required
     from opendbc.car.hyundai.gv70_startup import required as gv70_required
@@ -67,6 +70,9 @@ class CarInterface(CarInterfaceBase):
 
   @staticmethod
   def startup_owner(cp, callbacks, *, requested):
+    from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
+    if interceptor_qualified(cp):
+      return None
     from opendbc.car.hyundai.ioniq5pe_startup import PEPendingStartup
     pe_cp = pe_long_candidate(cp, enabled=requested, is_release=False)
     if pe_cp is not None:
@@ -497,7 +503,9 @@ class CarInterface(CarInterfaceBase):
     if communication_control is None:
       communication_control = bytes([uds.SERVICE_TYPE.COMMUNICATION_CONTROL, 0x80 | uds.CONTROL_TYPE.DISABLE_RX_DISABLE_TX, uds.MESSAGE_TYPE.NORMAL])
 
-    if CP.openpilotLongitudinalControl and CP.carFingerprint != CAR.KIA_RAY_EV and not (CP.flags & (HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CAMERA_SCC)):
+    from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
+    if (CP.openpilotLongitudinalControl and CP.carFingerprint != CAR.KIA_RAY_EV and not interceptor_qualified(CP) and
+        not (CP.flags & (HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CAMERA_SCC))):
       addr, bus = 0x7d0, CanBus(CP).ECAN if CP.flags & HyundaiFlags.CANFD else 0
       if CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG.value:
         addr, bus = 0x730, CanBus(CP).ECAN

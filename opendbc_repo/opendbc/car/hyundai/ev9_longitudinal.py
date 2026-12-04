@@ -310,9 +310,10 @@ def candidate(stock, *, enabled, is_release):
 
 
 def qualified(cp):
+  from opendbc.car.hyundai.adas_drv_interceptor import base_safety_param
   if (cp.carFingerprint != CAR.KIA_EV9 or not cp.openpilotLongitudinalControl or cp.pcmCruise or
       cp.alternativeExperience not in (0, 32) or
-      not cp.alphaLongitudinalAvailable or len(cp.safetyConfigs) != 1 or cp.safetyConfigs[0].safetyParam != LONG_PARAM):
+      not cp.alphaLongitudinalAvailable or len(cp.safetyConfigs) != 1 or base_safety_param(cp.safetyConfigs[0].safetyParam) != LONG_PARAM):
     return False
   if type(cp) in (_DynamicStructBuilder, _DynamicStructReader) and cp.schema == structs.CarParams.schema:
     return metadata_qualified(cp)

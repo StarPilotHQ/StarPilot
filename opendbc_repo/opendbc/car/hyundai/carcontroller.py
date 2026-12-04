@@ -284,7 +284,8 @@ class CarController(CarControllerBase):
 
     # tester present - w/ no response (keeps relevant ECU disabled)
     if (self.frame % 100 == 0 and not (self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC) and
-        self.CP.openpilotLongitudinalControl and not self._ray_pedal and self.blended_longitudinal is None):
+        self.CP.openpilotLongitudinalControl and not self._ray_pedal and self.blended_longitudinal is None and
+        getattr(self, 'interceptor', None) is None):
       # for longitudinal control, either radar or ADAS driving ECU
       addr, bus = 0x7d0, self.CAN.ECAN if self.CP.flags & HyundaiFlags.CANFD else 0
       if self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG.value:
@@ -471,7 +472,81 @@ class CarController(CarControllerBase):
 
     return can_sends
 
+  def create_standard_canfd_cruise_button(self, CS, button):
+    frames = [hyundaicanfd.create_buttons(self.packer, self.CP, self.CAN, CS.buttons_counter + 1, button)
+              for _ in range(20)]
+    self.last_button_frame = self.frame
+    return frames
+
   def create_canfd_msgs(self, apply_steer_req, apply_torque, set_speed_in_units, accel, stopping, hud_control, CS, CC, now_nanos):
+    if (interceptor := getattr(self, 'interceptor', None)) is not None:
+      from opendbc.car.hyundai.adas_drv_interceptor import angle_frames, display_frames, options, torque_frames
+
+      sends = []
+      if CS.out.canValid and not CS.out.canTimeout and not CS.out.accFaulted:
+        ready = interceptor.ready(now_nanos)
+        parked = CS.out.standstill and CS.out.gearShifter == structs.CarState.GearShifter.park
+        if ready or (parked and not CC.enabled):
+          sends.append(options(self.packer, self.CAN, self.CP.openpilotLongitudinalControl))
+        if ready:
+          driver_braking = CS.out.brakePressed or CS.out.gasPressed
+          driving = CS.out.gearShifter == structs.CarState.GearShifter.drive
+          request = apply_steer_req and driving and not driver_braking and not (
+            CS.out.steerFaultTemporary or CS.out.steerFaultPermanent)
+          ccnc = self.angle_vm is not None or bool(self.CP.flags & HyundaiFlags.CCNC)
+          panel = 0x161 if ccnc else 0x1e0
+          press = interceptor.lfa_press(panel, self.frame, now_nanos)
+          emergency = interceptor.emergency_active(now_nanos)
+          if emergency:
+            self.apply_torque_last = 0
+            self.apply_angle_last = CS.angle_steering_angle
+            self.angle_gain_last = 0.0
+          if (camera := interceptor.camera_current(now_nanos)) and not emergency:
+            if self.angle_vm is None:
+              sends.extend(torque_frames(self.packer, self.CAN, request, apply_torque if request else 0, CC.enabled, camera, lfa_button=press))
+            else:
+              pe = self.CP.carFingerprint == CAR.HYUNDAI_IONIQ_5_PE
+              target_max = PE_OP_LONG_ANGLE_TARGET_MAX if pe else EV9_OP_LONG_ANGLE_TARGET_MAX
+              measured = CS.angle_steering_angle
+              safety_speed = max(CS.out.vEgoRaw - 1.0, 1.0)
+              bound = min(target_max, get_max_angle_vm(safety_speed, self.angle_vm, self.params))
+              active = CC.latActive and lateral_request_allowed(
+                CC, CS.out, CS.angle_steering_fault, independent=self.CP.alternativeExperience == 32) and (
+                abs(measured) <= bound and abs(self.apply_angle_last) <= bound and not self.angle_fault_driver_override)
+              desired = float(np.clip(CC.actuators.steeringAngleDeg, -target_max, target_max))
+              self.apply_angle_last = apply_steer_angle_limits_vm(desired, self.apply_angle_last, safety_speed, measured,
+                                                                active, self.params, self.angle_vm)
+              self.angle_gain_last = angle_torque_reduction_gain(CS.out.steeringTorque, CS.out.vEgoRaw, active, self.angle_gain_last)
+              sends.extend(angle_frames(self.packer, self.CAN, active, self.apply_angle_last, self.angle_gain_last, camera, lfa_button=press))
+          accel_active = CC.enabled and CC.longActive and driving and not driver_braking and not CC.cruiseControl.override
+          if self.frame % 5 == 0 and not emergency:
+            sends.extend(display_frames(self.packer, self.CAN, interceptor, self.frame, now_nanos, ccnc, CC, CS.out,
+                                        set_speed_in_units, accel_active))
+          if self.CP.openpilotLongitudinalControl and self.frame % 2 == 0 and not emergency:
+            active = accel_active
+            request_accel = accel if active else 0.
+            if parked and not CC.enabled:
+              sends.append(self.packer.make_can_msg('SCC_CONTROL', self.CAN.ECAN, {'aReqValue': 0, 'aReqRaw': 0}))
+            else:
+              lead = interceptor.lead_current(now_nanos)
+              visible = hud_control.leadVisible and lead is not None
+              dist, rel_speed = lead if visible else (0., 0.)
+              sends.append(hyundaicanfd.create_acc_control(self.packer, self.CAN, active, self.accel_last, request_accel,
+                                                           active and stopping, False, set_speed_in_units, hud_control,
+                                                           direct_accel=not active, lead_distance=dist, lead_rel_speed=rel_speed,
+                                                           lead_visible=visible))
+            self.accel_last = request_accel
+          if not self.CP.openpilotLongitudinalControl and (self.frame - self.last_button_frame) * DT_CTRL > 0.25:
+            cancel = CC.cruiseControl.cancel and not suppress_stock_cancel(
+              self.CP, CS.out.brakePressed, CC.latActive, stock_fallback=self.gv70_stock_fallback)
+            if cancel and self.cancel_counter > CANCEL_BUTTON_DELAY_FRAMES:
+              sends.extend(self.create_standard_canfd_cruise_button(CS, Buttons.CANCEL))
+            elif not cancel and CC.cruiseControl.resume:
+              sends.extend(self.create_standard_canfd_cruise_button(CS, Buttons.RES_ACCEL))
+        else:
+          self.accel_last = 0.
+      return sends
+
     _projection = self.learning_projection_observer
     can_sends = []
     stock_popup_owned = False
@@ -796,9 +871,7 @@ class CarController(CarControllerBase):
             can_sends.append(hyundaicanfd.create_acc_cancel(self.packer, self.CP, self.CAN, CS.cruise_info))
             self.last_button_frame = self.frame
           elif self.cancel_counter > CANCEL_BUTTON_DELAY_FRAMES:
-            for _ in range(20):
-              can_sends.append(hyundaicanfd.create_buttons(self.packer, self.CP, self.CAN, CS.buttons_counter + 1, Buttons.CANCEL))
-            self.last_button_frame = self.frame
+            can_sends.extend(self.create_standard_canfd_cruise_button(CS, Buttons.CANCEL))
 
         # cruise standstill resume
         elif CC.cruiseControl.resume:
@@ -814,8 +887,6 @@ class CarController(CarControllerBase):
           elif self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS:
             pass
           else:
-            for _ in range(20):
-              can_sends.append(hyundaicanfd.create_buttons(self.packer, self.CP, self.CAN, CS.buttons_counter + 1, Buttons.RES_ACCEL))
-            self.last_button_frame = self.frame
+            can_sends.extend(self.create_standard_canfd_cruise_button(CS, Buttons.RES_ACCEL))
 
     return can_sends
