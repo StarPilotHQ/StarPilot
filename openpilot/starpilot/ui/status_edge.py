@@ -12,6 +12,7 @@ from openpilot.system.ui.lib.application import GL_VERSION
 LAP = 1.025
 TAIL = 0.48
 BOOST_DURATION = 1.2
+BOOST_BASE = np.array((159, 119, 77), dtype=np.float32)
 BOOST_BODY = np.array((255, 220, 83), dtype=np.float32)
 BOOST_GLINT = np.array((255, 250, 219), dtype=np.float32)
 SAMPLES = 1024
@@ -63,22 +64,14 @@ class Sweep:
       self.role = role
     elif not resized:
       return
-    self.diagonal = diagonal
     self.static = ramp(role)[((1.0 - diagonal) * 511).astype(int)] if role in COLORS else role
-    if self.boosting:
-      self.set_boost_gradient()
     if self.started is None:
-      self.pixels[:, :3] = self.boost_static if self.boosting else self.static
-
-  def set_boost_gradient(self):
-    shade = np.array((133, 89, 48))
-    light = np.array((255, 234, 189))
-    self.boost_static = np.rint(light + (shade - light) * self.diagonal[:, None]).astype(np.uint8)
+      self.pixels[:, :3] = self.static
 
   def start_boost(self, now):
     self.boosting = True
     self.last_boost_lap = None
-    self.set_boost_gradient()
+    self.origin[:] = self.pixels[:, :3]
     self.started = now
 
   def stop_boost(self):
@@ -93,21 +86,29 @@ class Sweep:
     if self.boosting:
       head = elapsed / BOOST_DURATION
       if boost_active:
+        if self.last_boost_lap is not None and head >= self.last_boost_lap:
+          self.start_boost(now)
+          head = 0.0
         self.last_boost_lap = None
       elif self.last_boost_lap is None:
         self.last_boost_lap = max(1, math.ceil(head))
-      if self.last_boost_lap is not None and head >= self.last_boost_lap:
+      returning = self.last_boost_lap is not None and head >= self.last_boost_lap
+      if returning and head >= self.last_boost_lap + 1:
         self.stop_boost()
         return
       age = head - PHASE
-      behind = np.where(age < 0, age, age % 1)
+      behind = age - (self.last_boost_lap - 1) if returning else np.where(age < 0, age, age % 1)
       onset = smooth(behind / 0.026)
       tail = onset * (1 - smooth(behind / 0.115))
       glint = onset * np.clip(sum(strength * np.exp(-((behind - offset) / 0.017) ** 2)
                                  for offset, strength in ((.014, .9), (.061, .42), (.09, .25))), 0, 1)
-      base = self.static + (self.boost_static.astype(float) - self.static) * smooth(age / 0.115)[:, None]
+      base = self.origin + (BOOST_BASE - self.origin) * smooth(age / 0.115)[:, None]
       color = base + (BOOST_BODY - base) * (.85 * tail[:, None])
-      self.pixels[:, :3] = np.rint(color + (BOOST_GLINT - color) * glint[:, None])
+      color += (BOOST_GLINT - color) * glint[:, None]
+      if returning:
+        front = (head - self.last_boost_lap) * 1.115
+        color += (self.static - color) * smooth((front - PHASE) / 0.115)[:, None]
+      self.pixels[:, :3] = np.rint(color)
       return
     n = elapsed / LAP
     if n >= 3:
