@@ -114,17 +114,20 @@ class Sweep:
       self.started = None
       return
     head = n - 0.24 * 0.82 * (1 - math.exp(-n / 0.3)) * max(0.0, 1 - n / 3) ** 2
+    # Ease out before the tail gets shorter than a single on-road frame of travel.
+    dock = np.clip((head - 2.55) / 0.45, 0., 1.)
+    head += 0.45 * dock**2 * (1 - dock) * (3 - 2 * dock)
     age = head - PHASE
     last = age >= 2
     behind = np.where(last, age - 2, age % 1)
     incoming = (age >= 1) * smooth((PHASE - 0.90) / 0.10)
     closing = np.where(last, 1.0, incoming)
-    width = np.maximum(1e-9, TAIL * (1 - closing * smooth(head - 2)))
+    width = TAIL * (1 - 0.85 * closing * smooth(head - 2))
     body = 1 - smooth(behind / width)
     heat = smooth(behind / np.minimum(0.036, 0.18 * width)) * (body + (1 - body) * closing)
     color = ramp(self.role)[(511 * heat).astype(int)]
     settle = closing * (1 - body)
-    settle += last * (1 - settle) * incoming
+    settle += last * (1 - settle) * np.maximum(incoming, 1 - (1 - smooth(dock))**2)
     color = color + (self.static.astype(float) - color) * settle[:, None]
     origin = smooth(PHASE / 0.024)
     alpha = smooth(age / 0.018) * (origin + (1 - origin) * smooth((age - 1) / 0.018))

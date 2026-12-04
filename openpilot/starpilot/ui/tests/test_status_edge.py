@@ -82,3 +82,12 @@ def test_resizing_changes_the_target_gradient_without_interrupting_motion():
       reference.start_boost(1.)
       reference.advance(10.)
     np.testing.assert_array_equal(sweep.pixels, reference.pixels)
+
+def test_last_two_onroad_frames_land_without_a_bright_remnant():
+  sweep = Sweep()
+  sweep.select(OFF, PHASE, 0)
+  sweep.select((22, 127, 64), PHASE, 1)
+  for seconds_left, tolerance in ((2 / 24, 8), (1 / 24, 2)):
+    sweep.advance(1 + 3 * LAP - seconds_left)
+    difference = sweep.pixels[:, :3].astype(int) - sweep.static
+    assert np.max(np.abs(difference)) <= tolerance
