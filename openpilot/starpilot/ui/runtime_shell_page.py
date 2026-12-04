@@ -15,7 +15,7 @@ if TYPE_CHECKING:
   from openpilot.starpilot.ui.runtime_app import StarShellSession
 
 
-GREET_IGNITION_OFF_TIME = 60 * 60
+GREET_IGNITION_OFF_TIME = 2 * 60
 
 
 class StarShellPage(Widget):
@@ -34,7 +34,7 @@ class StarShellPage(Widget):
 
   def update_home_ignition(self, ignition: bool) -> None:
     if ignition and self._ignition_off_time is not None:
-      if time.monotonic() - self._ignition_off_time > GREET_IGNITION_OFF_TIME:
+      if time.monotonic() - self._ignition_off_time >= GREET_IGNITION_OFF_TIME:
         self._wake_pending = True
       self._ignition_off_time = None
     elif not ignition and self._ignition_off_time is None:

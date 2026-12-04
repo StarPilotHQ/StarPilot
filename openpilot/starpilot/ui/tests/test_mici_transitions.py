@@ -266,13 +266,13 @@ def test_compact_home_wakes_once_when_visible_and_after_a_long_ignition_stop(mon
   draw.reset_mock()
   page._render(visible)
   page.update_home_ignition(False)
-  clock[0] += 10.
+  clock[0] += 119.
   page.update_home_ignition(True)
   page._render(visible)
   draw.assert_not_called()
 
   page.update_home_ignition(False)
-  clock[0] += shell.GREET_IGNITION_OFF_TIME + 1.
+  clock[0] += 120.
   page.update_home_ignition(True)
   page._render(off_center)
   draw.assert_called_once_with(off_center, shell.rl.BLACK)
