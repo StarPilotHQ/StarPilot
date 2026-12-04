@@ -232,6 +232,29 @@ class TestOnroadAxes(unittest.TestCase):
     self.ui.sm.logMonoTime['selfdriveState'] = NOW - 300_000_000
     self.assertFalse(self.state(True, False).longitudinal_overridden)
 
+  def test_set_with_gas_held_uses_the_mode_border_until_first_lift(self):
+    from openpilot.starpilot.ui.onroad import displayed_edge_color
+    car = self.ui.sm['carState']
+    car.gasPressed = True
+    self.ui.sm['selfdriveState'].enabled = False
+    self.assertEqual(rgba(displayed_edge_color(self.state(True, False))), (10, 186, 181, 255))
+    self.ui.sm['selfdriveState'].enabled = True
+    self.ui.sm['selfdriveState'].state = 'overriding'
+    for long_active in (False, True, False):
+      held = self.state(True, long_active)
+      self.assertTrue(held.driver_override_active)
+      self.assertEqual(rgba(displayed_edge_color(held)), (22, 127, 64, 255))
+    car.steeringPressed = True
+    self.assertEqual(rgba(displayed_edge_color(self.state(True, False))), (145, 155, 149, 255))
+    car.gasPressed = car.steeringPressed = False
+    self.assertEqual(rgba(displayed_edge_color(self.state(True, True))), (22, 127, 64, 255))
+    car.gasPressed = True
+    self.assertEqual(rgba(displayed_edge_color(self.state(True, False))), (145, 155, 149, 255))
+    self.ui.sm['selfdriveState'].enabled = False
+    self.assertEqual(rgba(displayed_edge_color(self.state(True, False))), (10, 186, 181, 255))
+    self.ui.sm['selfdriveState'].enabled = True
+    self.assertEqual(rgba(displayed_edge_color(self.state(True, False))), (22, 127, 64, 255))
+
   def test_driver_inputs_only_gray_their_active_axis_and_clear_on_release(self):
     car = self.ui.sm['carState']
     gray, blue, cyan, pink = (145, 155, 149, 255), (18, 40, 57, 255), (10, 186, 181, 255), (255, 105, 180, 255)

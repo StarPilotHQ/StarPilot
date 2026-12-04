@@ -47,19 +47,6 @@ def compact_roundness(stroke: int) -> float:
   return 2 * (240 * COMPACT_CORNER_FRACTION - stroke) / (240 - 2 * stroke)
 
 
-def render_compact_half_borders(state: OnroadState, time_s: float) -> None:
-  left, right = half_colors(state, time_s)
-  border, stroke = compact_border(state.customization)
-  for x, width, color in ((0, 238, left), (238, 238, right)):
-    if color is None:
-      continue
-    clip.begin_scissor_mode(x, 0, width, 240)
-    try:
-      rl.draw_rectangle_rounded_lines_ex(border, compact_roundness(stroke), 16, stroke, color)
-    finally:
-      clip.end_scissor_mode()
-
-
 def render_large_half_borders(state: OnroadState, time_s: float, content: rl.Rectangle, frame_height: int, stroke: int = 30) -> None:
   """Android Auto: tint each half of the large status edge, matching the C4 half borders."""
   left, right = half_colors(state, time_s)

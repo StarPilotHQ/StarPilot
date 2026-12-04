@@ -5,6 +5,7 @@ import math
 
 import numpy as np
 
+from openpilot.starpilot.ui import clip
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.system.ui.lib.application import GL_VERSION
 
@@ -76,6 +77,7 @@ class Sweep:
 
   def start_boost(self, now):
     self.boosting = True
+    self.last_boost_lap = None
     self.set_boost_gradient()
     self.started = now
 
@@ -84,22 +86,26 @@ class Sweep:
     self.started = None
     self.pixels[:, :3] = self.static
 
-  def advance(self, now):
+  def advance(self, now, *, boost_active=True):
     if self.started is None:
       return
     elapsed = max(0.0, now - self.started)
     if self.boosting:
-      if elapsed >= BOOST_DURATION:
-        self.started = None
-        self.pixels[:, :3] = self.boost_static
+      head = elapsed / BOOST_DURATION
+      if boost_active:
+        self.last_boost_lap = None
+      elif self.last_boost_lap is None:
+        self.last_boost_lap = max(1, math.ceil(head))
+      if self.last_boost_lap is not None and head >= self.last_boost_lap:
+        self.stop_boost()
         return
-      head = elapsed / BOOST_DURATION * 1.12
-      behind = head - PHASE
+      age = head - PHASE
+      behind = np.where(age < 0, age, age % 1)
       onset = smooth(behind / 0.026)
       tail = onset * (1 - smooth(behind / 0.115))
       glint = onset * np.clip(sum(strength * np.exp(-((behind - offset) / 0.017) ** 2)
                                  for offset, strength in ((.014, .9), (.061, .42), (.09, .25))), 0, 1)
-      base = self.static + (self.boost_static.astype(float) - self.static) * smooth(behind / 0.115)[:, None]
+      base = self.static + (self.boost_static.astype(float) - self.static) * smooth(age / 0.115)[:, None]
       color = base + (BOOST_BODY - base) * (.85 * tail[:, None])
       self.pixels[:, :3] = np.rint(color + (BOOST_GLINT - color) * glint[:, None])
       return
@@ -131,6 +137,7 @@ FRAGMENT = (
   GL_VERSION
   + """
 in vec2 fragTexCoord;
+in vec4 fragColor;
 uniform sampler2D texture0;
 uniform vec4 geometry; // outer width, outer height, inner radius, stroke
 out vec4 finalColor;
@@ -149,7 +156,8 @@ void main() {
   float dist=abs(p.y)>=abs(p.x) ? (p.y<0.0 ? hit.x*w : w+h+(1.0-hit.x)*w)
                                 : (p.x>0.0 ? w+hit.y*h : 2.0*w+h+(1.0-hit.y)*h);
   float phase=(dist-w*0.5)/(2.0*(w+h));
-  finalColor=vec4(texture(texture0,vec2(fract(phase+0.5/1024.0),0.5)).rgb*bezelEdge,coverage);
+  vec3 rgb = all(equal(fragColor.rgb, vec3(1.0))) ? texture(texture0,vec2(fract(phase+0.5/1024.0),0.5)).rgb : fragColor.rgb;
+  finalColor=vec4(rgb*bezelEdge,coverage);
 }
 """
 )
@@ -158,9 +166,11 @@ VERTEX = (
   + """
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
+in vec4 vertexColor;
+out vec4 fragColor;
 uniform mat4 mvp;
 out vec2 fragTexCoord;
-void main() { fragTexCoord=vertexTexCoord; gl_Position=mvp*vec4(vertexPosition,1.0); }
+void main() { fragColor=vertexColor; fragTexCoord=vertexTexCoord; gl_Position=mvp*vec4(vertexPosition,1.0); }
 """
 )
 
@@ -204,7 +214,21 @@ class StatusEdge:
     bands = [(i, j, band, band) for i in (0, w - band) for j in (0, h - band)]
     bands += [(band, j, w - 2 * band, narrow) for j in (0, h - narrow)]
     bands += [(i, band, narrow, h - 2 * band) for i in (0, w - narrow)]
-    self.tiles = [(rl.Rectangle(i / w * SAMPLES, j / h, b / w * SAMPLES, c / h), rl.Rectangle(x + i, y + j, b, c)) for i, j, b, c in bands if b > 0 and c > 0]
+    def tile(i, j, width, height):
+      return rl.Rectangle(i / w * SAMPLES, j / h, width / w * SAMPLES, height / h), rl.Rectangle(x + i, y + j, width, height)
+
+    self.tiles = []
+    self.half_tiles = ([], [])
+    for i, j, width, height in bands:
+      if width <= 0 or height <= 0:
+        continue
+      whole = tile(i, j, width, height)
+      self.tiles.append(whole)
+      if i < w / 2 < i + width:
+        self.half_tiles[0].append(tile(i, j, w / 2 - i, height))
+        self.half_tiles[1].append(tile(w / 2, j, i + width - w / 2, height))
+      else:
+        self.half_tiles[int(i >= w / 2)].append(whole)
     self.geometry = np.array([w, h, radius, stroke], dtype=np.float32)
     self.zero = rl.Vector2(0, 0)
     distance = (PHASE * (2 * (w + h)) + w / 2) % (2 * (w + h))
@@ -243,7 +267,7 @@ class StatusEdge:
     for source, target in self.corner_tiles:
       rl.draw_texture_pro(self.corner_mask, source, target, self.corner_origin, 0, rl.WHITE)
 
-  def draw(self, rect, segments, stroke, color, warning, *, boost=False, finish_boost=True, roundness=0.12):
+  def draw(self, rect, segments, stroke, color, warning, *, boost=False, finish_boost=True, roundness=0.12, halves=(None, None)):
     role = color.r, color.g, color.b
     boost_changed = self.boost_active != boost
     self.boost_active = boost
@@ -251,7 +275,16 @@ class StatusEdge:
     if self.texture is None:
       if not rl.is_window_ready():
         return
-      self.draw_solid(rect, roundness, segments, stroke, color)
+      if halves == (None, None):
+        self.draw_solid(rect, roundness, segments, stroke, color)
+      else:
+        width = rect.width + 2 * stroke
+        for side, tint in enumerate(halves):
+          clip.begin_scissor_mode(rect.x - stroke + side * width / 2, rect.y - stroke, width / 2, rect.height + 2 * stroke)
+          try:
+            self.draw_solid(rect, roundness, segments, stroke, tint or color)
+          finally:
+            clip.end_scissor_mode()
       return
     bounds = rect.x, rect.y, rect.width, rect.height, stroke
     resized = bounds != self.bounds
@@ -280,14 +313,11 @@ class StatusEdge:
       if from_override and role in COLORS and self.established_role not in (None, role):
         self.release_sweep = True
         self.sweep.started = now
-        self.established_role = role
+      self.established_role = role
       if boost and not self.sweep.boosting and role in COLORS and not self.release_sweep:
         self.sweep.start_boost(now)
-      self.sweep.advance(now)
+      self.sweep.advance(now, boost_active=boost)
       if self.sweep.started is None:
-        if self.sweep.boosting and not boost:
-          self.sweep.stop_boost()
-        self.established_role = role
         if self.release_sweep and boost:
           self.sweep.start_boost(now)
         self.release_sweep = False
@@ -297,8 +327,10 @@ class StatusEdge:
       if resized or getattr(self, '_uploaded_geometry', None) is not self.geometry:
         rl.set_shader_value(self.shader, self.location, self.geometry, rl.ShaderUniformDataType.SHADER_UNIFORM_VEC4)
         self._uploaded_geometry = self.geometry
-      for src, dest in self.tiles:
-        rl.draw_texture_pro(self.texture, src, dest, self.zero, 0.0, rl.WHITE)
+      groups = ((self.tiles, rl.WHITE),) if halves == (None, None) else zip(self.half_tiles, halves, strict=True)
+      for tiles, tint in groups:
+        for src, dest in tiles:
+          rl.draw_texture_pro(self.texture, src, dest, self.zero, 0.0, tint or rl.WHITE)
     finally:
       rl.end_shader_mode()
 

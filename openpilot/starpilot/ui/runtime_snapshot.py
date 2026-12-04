@@ -348,6 +348,8 @@ class RuntimeSnapshotAdapter:
     self._onroad_view_ancillary: tuple[int, tuple[bool, int, bool], ShellSnapshot] | None = None
     self._conditional = ConditionalDisplayProjector()
     self._conditional_perception = ConditionalPerceptionProjector()
+    self._last_cruise = None
+    self._initial_gas = False
     self._conditional_choice: ModeChoice | None = None
     self._saved_e2e: bool | None = None
     self._conditional_read_ns: int | None = None
@@ -728,6 +730,13 @@ class RuntimeSnapshotAdapter:
       display_car_valid and getattr(display_car, 'gasPressed', False) and long_engaged and
       str(getattr(display_selfdrive, 'state', '')) == 'overriding' and
       cp is not None and cp.openpilotLongitudinalControl)
+    cruise_active = display_long_active or longitudinal_overridden or stock_cruise
+    gas_down = display_car_valid and getattr(display_car, 'gasPressed', False)
+    if not cruise_active or not gas_down or self._last_cruise is None or self._last_cruise[0] != drive_id:
+      self._initial_gas = False
+    elif not self._last_cruise[1]:
+      self._initial_gas = True
+    self._last_cruise = drive_id, cruise_active
     # Display hint only: 100 Hz messages miss the 20 ms action gate on ~10% of frames, which blinked the cue.
     display_system_long = bool(display_long_active and display_controls is not None and
                                str(display_controls.longControlState) != "off" and
@@ -889,6 +898,7 @@ class RuntimeSnapshotAdapter:
                          aol_latched=aol_latched, aol_armed_at_stop=armed_at_stop,
                          lateral_active=display_lat_active, longitudinal_active=display_long_active,
                          longitudinal_overridden=longitudinal_overridden,
+                         initial_gas_handoff=self._initial_gas and not getattr(display_car, 'steeringPressed', False),
                          driver_override_active=bool(display_car_valid and (
                            display_lat_active and getattr(display_car, 'steeringPressed', False) or
                            (display_long_active or longitudinal_overridden or stock_cruise) and getattr(display_car, 'gasPressed', False))),

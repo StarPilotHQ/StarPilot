@@ -201,6 +201,7 @@ class OnroadState:
   aol_armed_at_stop: bool = False
   lateral_active: bool = False
   longitudinal_active: bool = False
+  initial_gas_handoff: bool = False
   longitudinal_overridden: bool = False
   driver_override_active: bool = False
   stock_cruise_active: bool = False

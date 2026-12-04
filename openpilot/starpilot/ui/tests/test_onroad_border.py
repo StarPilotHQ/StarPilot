@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from openpilot.starpilot.ui import onroad_border
 from openpilot.starpilot.ui.appearance_preferences import OnroadAppearance
-from openpilot.starpilot.ui.onroad_border import half_colors, render_compact_half_borders, render_large_half_borders
+from openpilot.starpilot.ui.onroad_border import half_colors, render_large_half_borders
 from openpilot.starpilot.ui.onroad_state import AlertSize, BorderSignals, OnroadAlert
 from openpilot.starpilot.ui.preview_shell import reference_onroad
 from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter
@@ -47,16 +47,19 @@ class TestOnroadBorder(unittest.TestCase):
     self.assertEqual(half_colors(state(None), 0.1), (None, None))
 
   def test_each_half_is_clipped_to_camera_content_and_draws_same_inset_border(self):
-    current = state(BorderSignals(True, False, True, True))
+    from openpilot.starpilot.ui.status_edge import StatusEdge
+    edge = StatusEdge()
+    edge.failed = True
+    rect, stroke = onroad_border.compact_border({})
+    halves = (onroad_border.BLINDSPOT_RED, None)
     with patch.object(onroad_border.clip, 'begin_scissor_mode') as begin, \
          patch.object(onroad_border.clip, 'end_scissor_mode') as end, \
-         patch.object(onroad_border.rl, 'draw_rectangle_rounded_lines_ex') as draw:
-      render_compact_half_borders(current, 0.1)
+         patch.object(onroad_border.rl, 'is_window_ready', return_value=True), patch.object(edge, 'draw_solid') as draw:
+      edge.draw(rect, 16, stroke, onroad_border.BLINKER_AMBER, False, halves=halves)
     self.assertEqual([call.args for call in begin.call_args_list], [(0, 0, 238, 240), (238, 0, 238, 240)])
     self.assertEqual(end.call_count, 2)
-    self.assertEqual(draw.call_count, 2)
-    self.assertEqual([(call.args[0].x, call.args[0].y, call.args[0].width, call.args[0].height)
-                      for call in draw.call_args_list], [(6, 6, 464, 228)] * 2)
+    self.assertEqual([call.args[-1] for call in draw.call_args_list], [onroad_border.BLINDSPOT_RED, onroad_border.BLINKER_AMBER])
+    self.assertTrue(all(call.args[0] is rect and call.args[3] == stroke for call in draw.call_args_list))
 
   def test_compact_outer_arc_fits_the_road_at_every_galaxy_width(self):
     for doc, expected in (({}, 6), ({"borderWidth": 80}, 6), ({"borderWidth": 100}, 7)):

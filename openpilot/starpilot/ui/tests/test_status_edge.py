@@ -21,7 +21,7 @@ def test_clockwise_takeover_interrupt_and_painted_finish():
   assert sweep.started is None
   np.testing.assert_array_equal(sweep.pixels[:, :3], sweep.static)
 
-def test_boost_sweep_holds_champagne_until_release():
+def test_boost_sweep_circles_until_release_then_finishes_the_current_lap():
   sweep = Sweep()
   diagonal = np.linspace(0, 1, len(PHASE))
   engaged = (22, 127, 64)
@@ -32,14 +32,16 @@ def test_boost_sweep_holds_champagne_until_release():
   rgb = sweep.pixels[:, :3].astype(int)
   assert np.any((rgb[:, 0] > 210) & (rgb[:, 1] > 175) & (rgb[:, 2] < 190))
   assert np.any(np.all(sweep.pixels == resting, axis=1))
-  sweep.advance(1. + BOOST_DURATION + .01)
-  assert sweep.started is None and sweep.boosting
-  settled = sweep.pixels.copy()
-  np.testing.assert_array_equal(settled[:, :3], sweep.boost_static)
-  assert not np.array_equal(settled, resting)
-  sweep.advance(9.26)
-  np.testing.assert_array_equal(sweep.pixels, settled)
-  sweep.stop_boost()
+  sweep.advance(1. + 2.25 * BOOST_DURATION)
+  at_quarter = sweep.pixels.copy()
+  sweep.advance(1. + 2.75 * BOOST_DURATION)
+  assert not np.array_equal(at_quarter, sweep.pixels)
+  sweep.advance(1. + 3.25 * BOOST_DURATION, boost_active=False)
+  np.testing.assert_array_equal(sweep.pixels, at_quarter)
+  sweep.advance(1. + 3.99 * BOOST_DURATION, boost_active=False)
+  assert sweep.boosting
+  sweep.advance(1. + 4.01 * BOOST_DURATION, boost_active=False)
+  assert not sweep.boosting and sweep.started is None
   np.testing.assert_array_equal(sweep.pixels, resting)
 
   sweep.start_boost(3.)
@@ -69,6 +71,6 @@ def test_resizing_changes_the_target_gradient_without_interrupting_motion():
     reference = Sweep()
     reference.select(engaged, new_diagonal, 10.)
     if boost:
-      reference.start_boost(2.)
+      reference.start_boost(1.)
       reference.advance(10.)
     np.testing.assert_array_equal(sweep.pixels, reference.pixels)
