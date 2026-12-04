@@ -453,7 +453,7 @@ class CarController(CarControllerBase):
       can_sends.extend(hyundaican.create_acc_commands(self.packer, CC.enabled, accel, jerk, int(self.frame / 2),
                                                       hud_control, set_speed_in_units, stopping,
                                                       CC.cruiseControl.override, use_fca, self.CP, lead_data=lead_data, legacy_fca11=self.legacy_fca11,
-                                                      legacy_scc14=self.legacy_fca11))
+                                                      legacy_scc14=self.legacy_fca11 and self.CP.carFingerprint == CAR.HYUNDAI_KONA_EV))
 
     # 20 Hz LFA MFA message
     if self.frame % 5 == 0 and (self.CP.flags & HyundaiFlags.SEND_LFA.value or

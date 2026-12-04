@@ -8,15 +8,22 @@ from opendbc.car.hyundai.values import is_blended, CAR, HyundaiFlags
 
 hyundai_checksum = mk_crc8_fun(CRC8J1850, init_crc=0xFD, xor_out=0xDF)
 
-_LEGACY_FCA_RADAR_FW = b"\xf1\x00OSev SCC F-CUP      1.00 1.01 99110-K4000         "
-_LEGACY_FCA_REQUIRED = int(HyundaiFlags.EV | HyundaiFlags.USE_FCA)
+_LEGACY_FCA_RADARS = {
+  CAR.HYUNDAI_KONA_EV: (HyundaiFlags.EV, b"\xf1\x00OSev SCC F-CUP      1.00 1.01 99110-K4000         "),
+  CAR.KIA_NIRO_PHEV_2022: (HyundaiFlags.HYBRID, b"\xf1\x00DEhe SCC FHCUP      1.00 1.00 99110-G5600         "),
+}
 _LEGACY_FCA_EXCLUDED = int(HyundaiFlags.CANFD | HyundaiFlags.CAMERA_SCC)
 
 
 def uses_legacy_fca11(CP):
-  if (CP.brand != 'hyundai' or CP.carFingerprint != CAR.HYUNDAI_KONA_EV or
+  radar = _LEGACY_FCA_RADARS.get(CP.carFingerprint)
+  if radar is None:
+    return False
+  fuel, expected_version = radar
+  required_flags = fuel | HyundaiFlags.USE_FCA
+  if (CP.brand != 'hyundai' or
       not CP.openpilotLongitudinalControl or CP.passive or CP.dashcamOnly or CP.notCar or
-      CP.flags & _LEGACY_FCA_REQUIRED != _LEGACY_FCA_REQUIRED or CP.flags & _LEGACY_FCA_EXCLUDED or is_blended(CP)):
+      CP.flags & required_flags != required_flags or CP.flags & _LEGACY_FCA_EXCLUDED or is_blended(CP)):
     return False
   versions = []
   for fw in CP.carFw:
@@ -26,7 +33,7 @@ def uses_legacy_fca11(CP):
       version = bytes(fw.fwVersion)
       if version.startswith(b'\xf1\x00'):
         versions.append(version)
-  return bool(versions) and all(version == _LEGACY_FCA_RADAR_FW for version in versions)
+  return bool(versions) and all(version == expected_version for version in versions)
 
 
 def _legacy_fca11_checksum(data):
