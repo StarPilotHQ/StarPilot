@@ -413,15 +413,21 @@ class NetworkLease:
           ip_config_since = 0.0
       time.sleep(0.25)
 
-  def _frequency(self, path: str) -> int:
+  def _access_point(self, path: str) -> str:
     access_point = self._get(path, NM_WIRELESS_IFACE, "ActiveAccessPoint")
-    return int(self._get(access_point, NM_AP_IFACE, "Frequency")) if access_point and access_point != "/" else 0
+    return access_point if access_point and access_point != "/" else ""
+
+  def _frequency(self, path: str) -> int:
+    access_point = self._access_point(path)
+    return int(self._get(access_point, NM_AP_IFACE, "Frequency")) if access_point else 0
 
   def _radio(self) -> dict:
     """Channels at join time; a car and home Wi-Fi on different channels share the radio's airtime."""
     radio = {}
     try:
       radio["freq"] = self._frequency(self.device_path)
+      if access_point := self._access_point(self.device_path):
+        radio["signal"] = int(self._get(access_point, NM_AP_IFACE, "Strength"))
       if self.dedicated:
         for path, name in self._wifi_devices():
           if name == "wlan0":
@@ -711,6 +717,14 @@ class NetworkLease:
           self.log("wifi_stale_profile_removed")
       except NetworkError:
         continue
+
+  def signal(self) -> int | None:
+    """Signal strength (0-100) of the joined network as NetworkManager last saw it."""
+    with self._lock:
+      if not self.device_path:
+        return None
+      access_point = self._access_point(self.device_path)
+      return int(self._get(access_point, NM_AP_IFACE, "Strength")) if access_point else None
 
   def still_connected(self) -> bool:
     with self._lock:

@@ -169,19 +169,6 @@ class UsbLease:
     return not self.bridge.closed.is_set()
 
 
-def _wifi_dbm(interface: str = "wlan0") -> int | None:
-  """Signal level of the joined network from /proc/net/wireless (a plain file read, never D-Bus)."""
-  try:
-    with open("/proc/net/wireless") as handle:
-      for line in handle:
-        name, _, rest = line.partition(":")
-        if name.strip() == interface:
-          return int(float(rest.split()[2].rstrip(".")))
-  except (OSError, ValueError, IndexError):
-    pass
-  return None
-
-
 LOCAL_SOCKET_ERRORS = (errno.ENOSYS, errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT)
 
 
@@ -228,6 +215,7 @@ class LinkWatch:
     self.lease, self.log, self.interval = lease, log, interval
     self.lost = ""
     self.wifi_dbm: int | None = None
+    self.wifi_signal: int | None = None
     self._stop = threading.Event()
     self._thread = threading.Thread(target=self._run, name="aa_link_watch", daemon=True)
 
@@ -243,7 +231,8 @@ class LinkWatch:
     wireless = not isinstance(self.lease, (NoLease, UsbLease))
     while not self._stop.is_set():
       if wireless:
-        self.wifi_dbm = _wifi_dbm(getattr(self.lease, "interface", "wlan0"))
+        self.wifi_dbm = device_health.wireless_link(getattr(self.lease, "interface", "wlan0")).get("wifi_dbm")
+        self.wifi_signal = self._signal()
       if check is not None:
         started = time.monotonic()
         try:
@@ -258,9 +247,17 @@ class LinkWatch:
             self.log("link_check_slow", ms=round(spent * 1000), connected=connected)
         if not connected and not self._stop.is_set():
           self.lost = getattr(self.lease, "lost", "Lost the car's Wi-Fi network")
-          self.log("link_lost", reason=self.lost, wifi_dbm=self.wifi_dbm)
+          self.log("link_lost", reason=self.lost, wifi_dbm=self.wifi_dbm, wifi_signal=self.wifi_signal)
           return
       self._stop.wait(self.interval)
+
+  def _signal(self) -> int | None:
+    from openpilot.starpilot.system.starport.network import NetworkError
+    signal = getattr(self.lease, "signal", None)
+    try:
+      return signal() if signal is not None else None
+    except (NetworkError, TimeoutError, ValueError):
+      return None
 
 
 class Supervisor:
@@ -2320,7 +2317,8 @@ class Supervisor:
         stats = {**session.stats(), **audio_stats, "fps": round(len(window) / 5.0, 1), "encode_ms": round(encoder.last_encode_ms, 1),
                  "encode_peak_ms": round(encode_peak, 1), "encoder_recoveries": len(recoveries),
                  "frame_age_p95_ms": round(ordered[int(len(ordered) * 0.95) - 1] * 1000) if ordered else None,
-                 "uptime_s": round(now - started), "frames_from_view": source.frames, "wifi_dbm": watch.wifi_dbm}
+                 "uptime_s": round(now - started), "frames_from_view": source.frames, "wifi_dbm": watch.wifi_dbm,
+                 "wifi_signal": watch.wifi_signal}
         self._set(stats=stats)
         if int(now - started) % 30 == 0:
           picture = {"frame_bytes_avg": sizes["bytes"] // sizes["frames"] if sizes["frames"] else None,

@@ -1050,7 +1050,7 @@ class FakeNetworkManager:
   def get(self, path, interface, name):
     values = {"WirelessEnabled": True, "DeviceType": 2, "Interface": "wlan0", "ActiveConnection": self.active_device_connection,
               "Connection": "/settings/home", "Ip4Config": "/ip4/1", "Autoconnect": self.autoconnect,
-              "ActiveAccessPoint": "/ap/1", "Frequency": 5745}
+              "ActiveAccessPoint": "/ap/1", "Frequency": 5745, "Strength": 62}
     if name == "State" and interface.endswith("Device"):
       return 70
     if name == "State":
@@ -1101,6 +1101,16 @@ def test_network_lease_settings_keep_internet_route():
 def test_network_lease_settings_keep_wifi_awake_while_the_car_shows_its_own_screen():
   from openpilot.starpilot.system.starport.network import NM_POWERSAVE_DISABLE, connection_settings
   assert connection_settings(credentials(), "wlan0")["802-11-wireless"]["powersave"] == ("u", NM_POWERSAVE_DISABLE)
+
+
+def test_network_lease_reports_signal_at_join_and_on_request():
+  nm = FakeNetworkManager()
+  lease = make_lease(nm)
+  events = []
+  lease.log = lambda name, **values: events.append((name, values))
+  lease.acquire(credentials(), timeout=2.0)
+  assert [values for name, values in events if name == "wifi_joined"][0]["signal"] == 62
+  assert lease.signal() == 62
 
 
 def test_network_lease_retries_without_bssid_and_restores_previous():

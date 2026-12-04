@@ -122,6 +122,16 @@ def _video_offer(channels: list | None) -> list[str]:
   return offered
 
 
+def _note_wifi(wifi: dict, record: dict) -> None:
+  """Signal at join and the weakest signal seen while streaming."""
+  signal = record.get("signal") if record["event"] == "wifi_joined" else record.get("wifi_signal")
+  if not isinstance(signal, (int, float)) or isinstance(signal, bool):
+    return
+  if record["event"] == "wifi_joined":
+    wifi["signal_at_join"] = signal
+  wifi["signal_min"] = min(signal, wifi.get("signal_min", signal))
+
+
 def summarize(events: list[dict]) -> dict:
   """Everything a compatibility report needs from one session log, as plain JSON-able values."""
   report: dict = {"started": events[0].get("t", "") if events else "", "events": len(events), "transport": "",
@@ -134,8 +144,17 @@ def summarize(events: list[dict]) -> dict:
   failed_after = None
   car_off = False
   frames = 0  # handshake messages since the attempt began, for logs written before attempt_failed carried hung_up
+  unfocused_at = None
   for record in events:
     name = record["event"]
+    _note_wifi(report["wifi"], record)
+    if name == "video_focus":
+      unfocused_at = None if record.get("focused") else record.get("mono_s")
+    elif name == "attempt_start":
+      unfocused_at = None
+    elif name == "attempt_failed" and record.get("stage") == "streaming" and unfocused_at is not None:
+      if isinstance(record.get("mono_s"), (int, float)):
+        report["wifi"]["dropped_on_car_screen_after_s"] = round(record["mono_s"] - unfocused_at, 1)
     if name == "session_start":
       report["transport"] = {"usb": "wired", "headunitpad": "headunitpad", "openheadunit": "openheadunit"}.get(record.get("receiver"), "wireless")
       report["trigger"] = record.get("trigger", "")
