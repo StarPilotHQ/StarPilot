@@ -160,7 +160,8 @@ DESCRIPTIONS = {
   'ScreenTimeout': 'Sets how long the parked screen remains on after interaction.',
   'ScreenTimeoutOnroad': 'Sets the wait after interaction before returning to the driving view or turning off the screen if configured.',
   'KeepScreenOnGpuLoading': 'Keeps the driving screen visible while an eGPU model loads. Manual Screen Off still works.',
-  'TurnOffCommaScreen': 'Pauses comma UI rendering to reduce CPU and GPU use. Tap once to wake the screen.',
+  'TurnOffCommaScreenWhenStarted': 'Keep the screen off when onroad. Use Toggle display hotkey to turn on.',
+  'TurnOffCommaScreen': 'Automatically put the display to sleep after timeout. Tap once to wake.',
   'LoudBlindspotAlert': 'Uses the soft-warning sound when a lane change is blocked by a detected blind-spot vehicle.',
   'LoudBlindspotAlertMuteAtStandstill': 'Mutes Blindspot Alert While Lateral Is Off when stopped or moving below 1 mph.',
   'LoudBlindspotAlertWhenDisengaged': ('Warns when signaling toward a detected blind-spot vehicle with steering assistance off or paused. ' +

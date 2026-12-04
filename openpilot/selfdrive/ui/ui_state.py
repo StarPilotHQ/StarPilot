@@ -223,6 +223,10 @@ class UIState:
     self._on_body_changed_callbacks.append(callback)
 
   @property
+  def active(self) -> bool:
+    return self.started and self.sm["carState"].cruiseState.available
+
+  @property
   def engaged(self) -> bool:
     return self.started and self.sm["selfdriveState"].enabled
 
@@ -554,6 +558,9 @@ class Device:
     self._display_started = False
     self._screen_off = False
     self._screen_off_started = False
+    self._screen_off_engaged = False
+    self._screen_off_override = False
+    self._turn_off_screen = False
     self._wake_touch_active = False
 
   def invalidate_display_preferences(self) -> None:
@@ -578,6 +585,8 @@ class Device:
       return False
     self._screen_off = self._awake
     self._screen_off_started = ui_state.started
+    self._screen_off_engaged = ui_state.active
+    self._screen_off_override = not self._screen_off
     self._reset_interactive_timeout()
     self._set_awake(not self._screen_off)
     return True
@@ -694,11 +703,16 @@ class Device:
       self._reset_interactive_timeout()
 
     road_changed = ui_state.started != self._screen_off_started
+    engaged_changed = ui_state.active != self._screen_off_engaged
     self._screen_off_started = ui_state.started
+    self._screen_off_engaged = ui_state.active
     critical = (ui_state.sm.valid.get('selfdriveState', False) and ui_state.sm.alive.get('selfdriveState', False) and
                 ui_state.sm['selfdriveState'].alertStatus == log.SelfdriveState.AlertStatus.critical)
-    if not ui_state.started or road_changed or touched or critical:
+    if not ui_state.started or road_changed or engaged_changed or touched or critical:
       self._screen_off = False
+      if self._display_preferences.turn_off_screen:
+        self._turn_off_screen = True
+        self._reset_interactive_timeout()
     if critical:
       self._reset_interactive_timeout()
     gpu_loading = (ui_state.started and self._display_preferences.keep_screen_on_gpu_loading and ui_state.chestnut_loading)
@@ -710,7 +724,11 @@ class Device:
         callback()
     self._prev_timed_out = interaction_timeout
 
-    auto_screen_off = ui_state.started and self._display_preferences.turn_off_screen and interaction_timeout and not critical and not gpu_loading
+    if self._turn_off_screen and interaction_timeout and not self._screen_off_override:
+      self._screen_off = True
+      self._turn_off_screen = False
+
+    auto_screen_off = ui_state.started and self._display_preferences.auto_screen_off and interaction_timeout and not critical and not gpu_loading
     self._set_awake(not self._screen_off and not auto_screen_off and (ui_state.started or not interaction_timeout or PC),
                     after_frame=self.defer_ignition_wake and self._ignition and not critical)
     # The entire wake gesture belongs to the display, including its release.

@@ -188,6 +188,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ScreenBrightnessOnroad", {PERSISTENT, INT}},
     {"ScreenTimeout", {PERSISTENT, INT}},
     {"ScreenTimeoutOnroad", {PERSISTENT, INT}},
+    {"TurnOffCommaScreenWhenStarted", {PERSISTENT, BOOL, "0"}},
     {"TurnOffCommaScreen", {PERSISTENT, BOOL, "0"}},
     {"KeepScreenOnGpuLoading", {PERSISTENT, BOOL, "0"}},
     {"LKASButtonControl", {PERSISTENT, INT, "0"}},

@@ -5,7 +5,7 @@ from dataclasses import replace
 import math
 
 from openpilot.starpilot.ui.display_preferences import (
-  AUTO, GPU_LOADING, BRIGHTNESS, CUSTOM_KEYS, KEYS, MASTER, SCREEN_OFF, SCREEN_OFF_DESCRIPTION, default_value, read_choice,
+  AUTO, GPU_LOADING, BRIGHTNESS, CUSTOM_KEYS, KEYS, MASTER, TURN_OFF_SCREEN, TURN_OFF_SCREEN_DESCRIPTION, AUTO_SCREEN_OFF, AUTO_SCREEN_OFF_DESCRIPTION, default_value, read_choice,
 )
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest, FeatureSettingsState
 from openpilot.starpilot.ui.presentation import Profile
@@ -17,7 +17,8 @@ LABELS = {
   "ScreenBrightnessOnroad": "Driving Brightness",
   "ScreenTimeout": "Parked Screen Timeout",
   "ScreenTimeoutOnroad": "Driving Interaction Timeout",
-  SCREEN_OFF: "Turn Off Comma Screen",
+  TURN_OFF_SCREEN: "Turn Off Comma Screen",
+  AUTO_SCREEN_OFF: "Automatic Screen Sleep",
   GPU_LOADING: "Keep Screen On While eGPU Loads",
 }
 AUTO_PREFIX = "display:auto:"
@@ -30,7 +31,7 @@ def _display(key: str, value: int | None, valid: bool, unsupported: bool) -> str
     return "Saved Off (unsupported)"
   if not valid or value is None:
     return "Invalid saved choice"
-  if key in (MASTER, SCREEN_OFF, GPU_LOADING):
+  if key in (MASTER, TURN_OFF_SCREEN, AUTO_SCREEN_OFF, GPU_LOADING):
     return "On" if value else "Off"
   if key in BRIGHTNESS:
     return "Auto" if value == AUTO else str(value)
@@ -62,8 +63,10 @@ class DisplayOwner:
         reason = "Choose Auto before enabling custom display"
       elif not valid:
         reason = "Choose default to repair"
-      elif key in (SCREEN_OFF, GPU_LOADING):
-        reason = (SCREEN_OFF_DESCRIPTION if key == SCREEN_OFF else
+      elif key == TURN_OFF_SCREEN:
+        reason = TURN_OFF_SCREEN_DESCRIPTION
+      elif key in (AUTO_SCREEN_OFF, GPU_LOADING):
+        reason = (AUTO_SCREEN_OFF_DESCRIPTION if key == AUTO_SCREEN_OFF else
                   "Keep the driving screen awake while an eGPU model loads. Manual Screen Off still takes priority.")
       elif key != MASTER and master.value != 1:
         reason = "Saved; custom display is off"
@@ -71,10 +74,10 @@ class DisplayOwner:
         reason = "Returns to driving view; turns off screen if Turn Off Comma Screen is on"
       else:
         reason = ""
-      boolean = key in (MASTER, SCREEN_OFF, GPU_LOADING)
+      boolean = key in (MASTER, TURN_OFF_SCREEN, AUTO_SCREEN_OFF, GPU_LOADING)
       repair = "Off" if boolean else "Auto" if key in BRIGHTNESS else "30 s" if key == "ScreenTimeout" else \
         "10 s" if large else "5 s"
-      dependencies = (() if key in (SCREEN_OFF, GPU_LOADING) else tuple((name, saved[name].raw) for name in CUSTOM_KEYS) if key == MASTER else
+      dependencies = (() if key in (TURN_OFF_SCREEN, AUTO_SCREEN_OFF, GPU_LOADING) else tuple((name, saved[name].raw) for name in CUSTOM_KEYS) if key == MASTER else
                       ((MASTER, master.raw),))
       editable = parked and choice.readable and (boolean or master.valid and master.value == 1 or not valid)
       numeric = valid and not boolean and choice.value != AUTO
@@ -91,7 +94,7 @@ class DisplayOwner:
         rows.append(FeatureRow(AUTO_PREFIX + key, "Use Auto " + LABELS[key], "Fixed level saved",
                                source=choice.raw, available=editable,
                                repair_value="Auto", dependencies=((MASTER, master.raw),)))
-    defaults = {key: ('Off' if key in (MASTER, SCREEN_OFF, GPU_LOADING) else 'Auto' if key in BRIGHTNESS else str(default_value(key, large=large)))
+    defaults = {key: ('Off' if key in (MASTER, TURN_OFF_SCREEN, AUTO_SCREEN_OFF, GPU_LOADING) else 'Auto' if key in BRIGHTNESS else str(default_value(key, large=large)))
                 for key in KEYS}
     rows = tuple(replace(row, default_value=defaults[row.key]) if row.key in defaults else row for row in rows)
     return FeatureSettingsState(page="display", title="Display", subtitle="Saved brightness and interaction timing.",
@@ -103,7 +106,7 @@ class DisplayOwner:
       return False
     if request.key.startswith(AUTO_PREFIX) and key not in BRIGHTNESS:
       return False
-    if key in (MASTER, SCREEN_OFF, GPU_LOADING):
+    if key in (MASTER, TURN_OFF_SCREEN, AUTO_SCREEN_OFF, GPU_LOADING):
       if request.value not in ("Off", "On"):
         return False
       desired = int(request.value == "On")
@@ -134,7 +137,7 @@ class DisplayOwner:
         return False
       # Turning the master off stays available even when other saved choices
       # are corrupt or have changed while the user was viewing the page.
-      if key not in (SCREEN_OFF, GPU_LOADING) and not (key == MASTER and desired == 0):
+      if key not in (TURN_OFF_SCREEN, AUTO_SCREEN_OFF, GPU_LOADING) and not (key == MASTER and desired == 0):
         expected = dict(request.dependencies)
         required = set(CUSTOM_KEYS) if key == MASTER else {MASTER}
         if set(expected) != required:
@@ -148,7 +151,7 @@ class DisplayOwner:
       if not final:
         continue
     try:
-      if key in (MASTER, SCREEN_OFF, GPU_LOADING):
+      if key in (MASTER, TURN_OFF_SCREEN, AUTO_SCREEN_OFF, GPU_LOADING):
         self.params.put_bool(key, bool(desired), block=True)
       else:
         self.params.put(key, desired, block=True)
