@@ -53,13 +53,14 @@ class Sweep:
     self.pixels = np.full((SAMPLES, 4), 255, dtype=np.uint8)
     self.origin = self.pixels[:, :3].copy()
 
-  def select(self, role, diagonal, now):
-    if role == self.role:
+  def select(self, role, diagonal, now, *, resized=False):
+    if role != self.role:
+      self.origin[:] = self.pixels[:, :3]
+      self.boosting = False
+      self.started = None if self.role is None or role not in COLORS else now
+      self.role = role
+    elif not resized:
       return
-    self.origin[:] = self.pixels[:, :3]
-    self.boosting = False
-    self.started = None if self.role is None or role not in COLORS else now
-    self.role = role
     self.static = ramp(role)[((1.0 - diagonal) * 511).astype(int)] if role in COLORS else role
     if self.started is None:
       self.pixels[:, :3] = self.static
@@ -210,10 +211,9 @@ class StatusEdge:
     if resized:
       self.bounds = bounds
       self.layout(rect, stroke)
-      self.sweep.role = None
-    if role != self.sweep.role or self.sweep.started is not None or boost_changed:
+    if resized or role != self.sweep.role or self.sweep.started is not None or boost_changed:
       now = rl.get_time()
-      self.sweep.select(role, self.diagonal, now)
+      self.sweep.select(role, self.diagonal, now, resized=resized)
       if boost_changed and boost and role in COLORS:
         self.sweep.start_boost(now)
       elif boost_changed and not boost and self.sweep.boosting:

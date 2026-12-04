@@ -42,3 +42,24 @@ def test_boost_gold_sweep_preserves_the_engaged_resting_color():
   assert not sweep.boosting
   sweep.advance(3.4 + 3 * LAP + .01)
   np.testing.assert_array_equal(sweep.pixels[:, :3], sweep.static)
+
+
+def test_resizing_changes_the_target_gradient_without_interrupting_motion():
+  diagonal = np.linspace(0, 1, len(PHASE))
+  new_diagonal = diagonal**2
+  engaged = (22, 127, 64)
+  for boost in (False, True):
+    sweep = Sweep()
+    sweep.select(OFF, diagonal, 0.)
+    sweep.select(engaged, diagonal, 1.)
+    if boost:
+      sweep.start_boost(1.)
+    sweep.advance(1.2)
+    before = sweep.pixels.copy()
+    sweep.select(engaged, new_diagonal, 1.2, resized=True)
+    assert sweep.started == 1. and sweep.boosting == boost
+    np.testing.assert_array_equal(sweep.pixels, before)
+    sweep.advance(10.)
+    reference = Sweep()
+    reference.select(engaged, new_diagonal, 10.)
+    np.testing.assert_array_equal(sweep.pixels, reference.pixels)
