@@ -627,3 +627,59 @@ def test_distant_lead_does_not_cancel_speed_recovery(distance, lead_speed, lead_
                           model_accel=-.06, mpc_accel=.45, cruise_accel=.5, lateral_accel=0.,
                           blocked=False, converge=True, follow_seconds=1.5, uncapped=True)
   assert output == pytest.approx(.45 if eligible else -.06)
+
+@pytest.mark.parametrize('gap, pitch, forecast_drop, clear_road, expect_boost', [
+  (.84, 0., 0., True, True),
+  (.6, 0., 0., True, False),
+  (4., .055, .7, True, True),
+  (4., 0., .7, True, False),
+  (4., .055, .7, False, False),
+])
+def test_extra_boost_recovers_small_speed_gaps_and_gentle_grade_coasting(gap, pitch, forecast_drop, clear_road, expect_boost):
+  owner = Encouragement()
+  for tick in range(100):
+    sm, now = frame(tick)
+    sm['carControl'].orientationNED = [0., pitch, 0.]
+    model = sm['modelV2']
+    model.velocity.x = [20. - min(i / 20, 1.) * forecast_drop for i in range(33)]
+    model.orientationRate.z = [.002 if clear_road else .05] * 33
+    target = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=20. + gap, model_accel=-.07,
+                          mpc_accel=.5, cruise_accel=.9, lateral_accel=.2, blocked=False, converge=True, uncapped=True)
+    assert target <= .5
+  assert (target > .08) is expect_boost
+
+
+@pytest.mark.parametrize('distance, lead_speed, expect_boost', [(70., 32.9, True), (59., 32.9, False), (70., 29., False)])
+def test_extra_boost_can_partially_recover_behind_a_distant_lead(distance, lead_speed, expect_boost):
+  owner = Encouragement()
+  for tick in range(100):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = 33.
+    model = sm['modelV2']
+    model.velocity.x = [33.] * 33
+    model.orientationRate.z = [.002] * 33
+    lead = sm['radarState'].leadOne
+    lead.present, lead.dRel, lead.vLead, lead.vLeadK = True, distance, lead_speed, lead_speed
+    lead.vRel, lead.aLeadK = lead_speed - 33., 0.
+    output = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=35.5, model_accel=.02,
+                          mpc_accel=.4, cruise_accel=.9, lateral_accel=.2, blocked=False, converge=True,
+                          follow_seconds=1.25, uncapped=True)
+    assert output <= .4
+  assert (output > .08) is expect_boost
+
+
+def test_uncapped_clear_road_keeps_the_timer_but_yields_braking_through_a_short_forecast_dip():
+  owner = Encouragement()
+  for tick in range(88):
+    sm, now = frame(tick)
+    dipping = 80 <= tick < 85
+    model = sm['modelV2']
+    model.velocity.x = [20. - (i * .08 if dipping else 0.) for i in range(33)]
+    model.orientationRate.z = [.002] * 33
+    target = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=22.,
+                          model_accel=-.08, mpc_accel=.7, cruise_accel=.8, lateral_accel=.2,
+                          blocked=False, converge=True, uncapped=True)
+    if dipping:
+      assert target == -.08
+      assert owner.boost == 0.
+  assert owner.clear_seconds > 3.

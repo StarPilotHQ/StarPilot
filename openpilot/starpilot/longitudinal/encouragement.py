@@ -20,12 +20,14 @@ RECOVERY_ACCEL = .6
 HESITATION_FILTER_SECONDS = .5
 MIN_BRIEF_COAST_ACCEL = -.02
 MAX_BRIEF_COAST_SECONDS = .5
-MIN_STEADY_MODEL_ACCEL = -.1
+MIN_STEADY_MODEL_ACCEL = -.15
 STEADY_FORECAST_SAMPLES = 21
-MAX_STEADY_SPEED_DROP = .25
-MAX_STEADY_LATERAL_ACCEL = .5
+MAX_STEADY_SPEED_DROP = .4
+MAX_GRADE_SPEED_DROP = .8
+RECOVERY_GRADE_RAD = .025
+MAX_STEADY_LATERAL_ACCEL = .8
 MAX_STEADY_STEERING_ACCEL = 1.0
-MIN_STEADY_HESITATION_GAP = .9
+MIN_STEADY_HESITATION_GAP = .75
 STEADY_TAPER_RANGE = 1.35
 LARGE_STEADY_SPEED_GAP = 1.8
 LARGE_STEADY_SETTLE_SECONDS = .75
@@ -61,13 +63,28 @@ def distant_lead(lead, target_speed, follow_seconds):
   return lead_speed >= 4.5 and lead.aLeadK > -.25 and lead.dRel > max(DISTANT_LEAD_MIN_GAP, room_needed)
 
 
-def steady_road_forecast(model, speed, lateral_limit=MAX_STEADY_LATERAL_ACCEL):
+def distant_recovery_speed(lead, speed, target_speed, follow_seconds):
+  if distant_lead(lead, target_speed, follow_seconds):
+    return target_speed
+  if (follow_seconds is None or not math.isfinite(follow_seconds) or follow_seconds <= 0.0 or
+      not all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vLeadK, lead.aLeadK))):
+    return speed
+  lead_speed = min(lead.vLead, lead.vLeadK)
+  if lead.dRel <= DISTANT_LEAD_MIN_GAP or lead.aLeadK <= -.25 or lead_speed < max(4.5, speed - .9):
+    return speed
+  # Keep one metre of extra room when recovering toward a lower speed than set speed.
+  room = lead.dRel - 12.
+  return min(target_speed, room / follow_seconds,
+             (room + lead_speed * DISTANT_LEAD_LOOKAHEAD) / (follow_seconds + DISTANT_LEAD_LOOKAHEAD))
+
+
+def steady_road_forecast(model, speed, lateral_limit=MAX_STEADY_LATERAL_ACCEL, *, speed_drop=MAX_STEADY_SPEED_DROP):
   velocities, yaw_rates = model.velocity.x, model.orientationRate.z
   if len(velocities) < STEADY_FORECAST_SAMPLES or len(yaw_rates) < STEADY_FORECAST_SAMPLES:
     return False
   earliest_speed = velocities[0]
   return (math.isfinite(earliest_speed) and
-          all(math.isfinite(velocities[i]) and velocities[i] >= earliest_speed - MAX_STEADY_SPEED_DROP and
+          all(math.isfinite(velocities[i]) and velocities[i] >= earliest_speed - speed_drop and
               abs(yaw_rates[i]) * speed < lateral_limit for i in range(STEADY_FORECAST_SAMPLES)))
 
 
@@ -97,9 +114,18 @@ class Encouragement:
                   for name in SOURCES)
       radar = sm['radarState']
       leads = tuple(lead for lead in (radar.leadOne, radar.leadTwo) if lead.present)
+      orientation = sm['carControl'].orientationNED
+      grade_recovery = (converge and len(orientation) == 3 and math.isfinite(orientation[1]) and
+                        abs(orientation[1]) >= RECOVERY_GRADE_RAD and target_speed - car.vEgo >= FAST_RECOVERY_MIN_GAP)
+      forecast_speed_drop = MAX_GRADE_SPEED_DROP if grade_recovery else MAX_STEADY_SPEED_DROP
       allow_distant = (converge and uncapped and bool(leads) and abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
-                       steady_road_forecast(model, car.vEgo))
-      unimpeded = not leads or (allow_distant and all(distant_lead(lead, target_speed, follow_seconds) for lead in leads))
+                       steady_road_forecast(model, car.vEgo, speed_drop=forecast_speed_drop))
+      recovery_speed = target_speed
+      if allow_distant:
+        recovery_speed = min(distant_recovery_speed(lead, car.vEgo, target_speed, follow_seconds) for lead in leads)
+      unimpeded = not leads or (allow_distant and recovery_speed > car.vEgo + .2)
+      if unimpeded:
+        target_speed = recovery_speed
       eligible = (not blocked and fresh and cp.openpilotLongitudinalControl and
                   not cp.passive and not cp.dashcamOnly and not cp.notCar and
                   sm['selfdriveState'].experimentalMode and sm['selfdriveState'].enabled and
@@ -118,14 +144,15 @@ class Encouragement:
           speed_gap >= MIN_STEADY_HESITATION_GAP and abs(lateral_accel) < MAX_STEADY_STEERING_ACCEL and
           unimpeded):
         try:
-          steady_road = steady_road_forecast(model, car.vEgo)
+          steady_road = steady_road_forecast(model, car.vEgo, speed_drop=forecast_speed_drop)
           recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and
                            (steady_road or (model_accel >= 0. and abs(lateral_accel) < FAST_RECOVERY_MAX_LATERAL_ACCEL and
                                             steady_road_forecast(model, car.vEgo, FAST_RECOVERY_MAX_LATERAL_ACCEL))))
         except (AttributeError, TypeError, ValueError, OverflowError):
           pass
       if eligible and model_accel < 0.:
-        eligible = converge and (model_accel >= MIN_BRIEF_COAST_ACCEL or steady_road)
+        brief_clear_road_coast = (uncapped and not leads and abs(lateral_accel) < .5 and model_accel >= MIN_STEADY_MODEL_ACCEL)
+        eligible = converge and (model_accel >= MIN_BRIEF_COAST_ACCEL or steady_road or brief_clear_road_coast)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       eligible = False
     if type(model_ns) is not int or model_ns <= 0:
