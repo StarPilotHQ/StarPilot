@@ -149,6 +149,7 @@
   "TurnByTurnAutoHide",
   "TurnByTurnPopout",
   "TurnOffCommaScreen",
+  "TurnOffCommaScreenWhenStarted",
   "UseStarPilotLongitudinalPlanner",
   "UseVOACC",
   "VoltOnePedalMode",

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui import ui_state as module
 from openpilot.system.ui.lib.application import MouseEvent, MousePos
-from openpilot.starpilot.ui.display_preferences import SCREEN_OFF, read_preferences
+from openpilot.starpilot.ui.display_preferences import AUTO_SCREEN_OFF, read_preferences
 
 
 class DisplayDeviceTests(unittest.TestCase):
@@ -155,7 +155,7 @@ class DisplayDeviceTests(unittest.TestCase):
         self._check_screen_off_timeout_single_tap_wake_and_critical_alerts(large)
 
   def _check_screen_off_timeout_single_tap_wake_and_critical_alerts(self, large):
-    self.params.put_bool(SCREEN_OFF, True, block=True)
+    self.params.put_bool(AUTO_SCREEN_OFF, True, block=True)
     self.state.started = self.state.ignition = True
     with patch.object(self.device, "_start_brightness_thread"), \
          patch.object(module.gui_app, "_mouse_events", []), \
@@ -214,7 +214,7 @@ class DisplayDeviceTests(unittest.TestCase):
   def test_screen_off_setting_changes_wake_and_use_saved_driving_timeout(self):
     self.params.put_bool("StarPilotDisplayPreferencesEnabled", True, block=True)
     self.params.put("ScreenTimeoutOnroad", 20, block=True)
-    self.params.put_bool(SCREEN_OFF, True, block=True)
+    self.params.put_bool(AUTO_SCREEN_OFF, True, block=True)
     self.state.started = self.state.ignition = True
     with patch.object(self.device, "_start_brightness_thread"), \
          patch.object(module.gui_app, "_mouse_events", []), \
@@ -227,7 +227,7 @@ class DisplayDeviceTests(unittest.TestCase):
       clock.return_value = 121.
       self.device.update()
       self.assertFalse(self.device.awake)
-      self.params.put_bool(SCREEN_OFF, False, block=True)
+      self.params.put_bool(AUTO_SCREEN_OFF, False, block=True)
       self.device.invalidate_display_preferences()
       self.device.update()
       self.assertTrue(self.device.awake)
