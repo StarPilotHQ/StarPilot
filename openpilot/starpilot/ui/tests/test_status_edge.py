@@ -1,6 +1,6 @@
 import numpy as np
 
-from openpilot.starpilot.ui.status_edge import BOOST_DURATION, LAP, OFF, PHASE, Sweep
+from openpilot.starpilot.ui.status_edge import BOOST_BASE, BOOST_DURATION, BOOST_TAIL, LAP, OFF, PHASE, Sweep
 
 
 def test_clockwise_takeover_interrupt_and_painted_finish():
@@ -40,7 +40,13 @@ def test_boost_sweep_circles_until_release_then_finishes_the_current_lap():
   np.testing.assert_array_equal(sweep.pixels, at_quarter)
   sweep.advance(1. + 3.99 * BOOST_DURATION, boost_active=False)
   assert sweep.boosting
-  boundary = 1. + 4 * BOOST_DURATION
+  head_end = 1. + 4 * BOOST_DURATION
+  for dt in (0, .04, .08):
+    sweep.advance(head_end + dt, boost_active=False)
+    assert sweep.boosting
+    assert np.all(sweep.pixels[PHASE < .85, :3] == BOOST_BASE)
+    assert np.any(sweep.pixels[PHASE > .9, :3] > BOOST_BASE)
+  boundary = 1. + (4 + BOOST_TAIL) * BOOST_DURATION
   reference = Sweep()
   reference.select(OFF, diagonal, 0)
   reference.pixels[:, :3] = (159, 119, 77)

@@ -12,6 +12,7 @@ from openpilot.system.ui.lib.application import GL_VERSION
 LAP = 1.025
 TAIL = 0.48
 BOOST_DURATION = 1.2
+BOOST_TAIL = 0.115  # Fraction of a lap behind the head.
 BOOST_BASE = np.array((159, 119, 77), dtype=np.float32)
 BOOST_BODY = np.array((255, 220, 83), dtype=np.float32)
 BOOST_GLINT = np.array((255, 250, 219), dtype=np.float32)
@@ -89,23 +90,31 @@ class Sweep:
         self.last_boost_lap = None
       elif self.last_boost_lap is None:
         self.last_boost_lap = max(1, math.ceil(head))
-      if self.last_boost_lap is not None and head >= self.last_boost_lap:
-        self.started += self.last_boost_lap * BOOST_DURATION
+      tail_end = None if self.last_boost_lap is None else self.started + (self.last_boost_lap + BOOST_TAIL) * BOOST_DURATION
+      if tail_end is not None and now >= tail_end:
+        self.started = tail_end
         self.origin[:] = BOOST_BASE
         self.boosting = False
         elapsed = max(0.0, now - self.started)
     if self.boosting:
       age = head - PHASE
       behind = np.where(age < 0, age, age % 1)
-      # Let the gold glint land at noon on an even base for the next Slingshot.
-      landing = 1.0 if self.last_boost_lap is None else smooth((self.last_boost_lap - head) / 0.115)
+      if self.last_boost_lap is not None and head >= self.last_boost_lap:
+        # The head has crossed noon. Only the trailing portion of this pass remains.
+        behind = age - (self.last_boost_lap - 1)
       onset = smooth(behind / 0.026)
-      tail = onset * (1 - smooth(behind / 0.115))
+      tail = onset * (1 - smooth(behind / BOOST_TAIL))
       glint = onset * np.clip(sum(strength * np.exp(-((behind - offset) / 0.017) ** 2)
                                  for offset, strength in ((.014, .9), (.061, .42), (.09, .25))), 0, 1)
-      base = self.origin + (BOOST_BASE - self.origin) * smooth(age / max(1e-9, 0.115 * landing))[:, None]
-      color = base + (BOOST_BODY - base) * (.85 * landing * tail[:, None])
-      color += (BOOST_GLINT - color) * (landing * glint[:, None])
+      glint *= 1 - smooth((behind - .095) / (BOOST_TAIL - .095))
+      base = self.origin + (BOOST_BASE - self.origin) * smooth(age / BOOST_TAIL)[:, None]
+      color = base + (BOOST_BODY - base) * (.85 * tail[:, None])
+      color += (BOOST_GLINT - color) * glint[:, None]
+      if self.last_boost_lap is not None:
+        # Feather the endpoint only as the final moving highlight reaches it.
+        edge = smooth((1 - PHASE) / .025)
+        arrival = smooth((head - self.last_boost_lap + .025) / .025)
+        color = base + (color - base) * (1 - arrival * (1 - edge))[:, None]
       self.pixels[:, :3] = np.rint(color)
       return
     n = elapsed / LAP
