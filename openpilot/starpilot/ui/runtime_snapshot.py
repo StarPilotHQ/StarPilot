@@ -476,6 +476,7 @@ class RuntimeSnapshotAdapter:
         now_ns - self._conditional_read_ns >= 1_000_000_000):
       # A route with no recorded preference must not acquire the live Automatic default.
       self._conditional_choice = configured_choice(params, default=None) if replay is not None else configured_choice(params)
+      self._saved_e2e = self._conditional_choice is ModeChoice.STOCK and _flag(params, "ExperimentalMode")
       self._conditional_read_ns = now_ns
     sm = ui.sm
     device = current_message(sm, "deviceState", now_ns)
@@ -863,7 +864,7 @@ class RuntimeSnapshotAdapter:
                          appearance=self._appearance_value, customization=self._customization_value,
                          alert=alert, metric=bool(ui.is_metric), slc_offset_schedule=self._slc_offset_schedule,
                          experimental_available=bool(ui.has_longitudinal_control),
-                         experimental_enabled=observed_experimental, e2e_slowdown=e2e_slowdown, e2e_preview_slowdown=e2e_preview_slowdown,
+                         experimental_enabled=observed_experimental, e2e_selected=self._saved_e2e, e2e_slowdown=e2e_slowdown, e2e_preview_slowdown=e2e_preview_slowdown,
                          extra_boost_active=extra_boost_active,
                          personality=list(Personality).index(persona),
                          lead_detected=bool(display_plan is not None and display_plan.hasLead),

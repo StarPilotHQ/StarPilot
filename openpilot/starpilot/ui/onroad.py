@@ -91,31 +91,38 @@ def clock_text(now: datetime | None = None, use_24_hour: bool = False) -> str:
   return value.strftime('%H:%M') if use_24_hour else value.strftime('%I:%M %p').lstrip('0')
 
 
-def axis_status_color(state: OnroadState) -> rl.Color:
+def axis_status_color(state: OnroadState, *, under_override: bool = False) -> rl.Color:
   """Retain StarPilot's existing off, AOL, long-only, and combined edge colors."""
   lateral = state.lateral_active and state.aol_latched is not False
-  if state.driver_override_active or state.longitudinal_overridden:
+  if not under_override and (state.driver_override_active or state.longitudinal_overridden):
     return rl.Color(145, 155, 149, 255)
+  longitudinal = state.longitudinal_active or (under_override and state.longitudinal_overridden)
   if lateral and state.switchback_mode:
     return rl.Color(139, 108, 197, 255)
-  if stop_active(state) or (state.longitudinal_active and state.e2e_slowdown is not None):
+  if stop_active(state) or (longitudinal and state.e2e_slowdown is not None):
     return rl.Color(218, 111, 37, 255)
-  if state.longitudinal_active and state.traffic_mode:
+  if longitudinal and state.traffic_mode:
     return rl.Color(201, 34, 49, 255)
-  mode = state.conditional_effective if state.longitudinal_active else None
+  mode = state.conditional_effective if longitudinal else None
   if mode is not None and mode.reason == 'manual_chill':
     return rl.Color(255, 214, 0, 255)
   if mode is not None and mode.effective_experimental:
     return rl.Color(218, 111, 37, 255)
-  if lateral and state.longitudinal_active:
+  if lateral and longitudinal:
     return rl.Color(22, 127, 64, 255)
   if lateral:
     return rl.Color(22, 127, 64, 255) if state.stock_cruise_active else rl.Color(10, 186, 181, 255)
-  if state.longitudinal_active:
+  if longitudinal:
     return rl.Color(255, 105, 180, 255)
   if state.aol_latched and state.aol_armed_at_stop:
     return rl.Color(10, 100, 98, 255)
   return rl.Color(18, 40, 57, 255)
+
+
+def override_mode_color(state: OnroadState) -> rl.Color | None:
+  if state.driver_override_active or state.longitudinal_overridden:
+    return axis_status_color(state, under_override=True)
+  return None
 
 
 def displayed_edge_color(state: OnroadState) -> rl.Color:
@@ -496,6 +503,7 @@ class OnroadView:
                 phase=getattr(self, "_curve_glow_phase", None))
     rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
     self.status_edge.draw(road, 10, stroke, edge, state.alert.size != AlertSize.NONE or state.alert.critical,
+                          override_mode=override_mode_color(state),
                           boost=boost_displayed(state))
     render_large_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time(), road, int(height), stroke)
     self._preview_badge(state)
@@ -583,6 +591,7 @@ class OnroadView:
       border, stroke = compact_border(state.customization)
       rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
       self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical,
+                            override_mode=override_mode_color(state),
                             boost=boost_displayed(state), roundness=compact_roundness(stroke))
     finally:
       clip.end_scissor_mode()

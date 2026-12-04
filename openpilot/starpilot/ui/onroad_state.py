@@ -184,6 +184,7 @@ class OnroadState:
   show_slc_offset: bool = True
   experimental_available: bool = False
   experimental_enabled: bool = False
+  e2e_selected: bool = False
   e2e_slowdown: str | None = None
   extra_boost_active: bool = False
   e2e_preview_slowdown: str | None = None

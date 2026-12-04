@@ -461,6 +461,19 @@ class TestOnroadAxes(unittest.TestCase):
     self.adapter._conditional_read_ns = None
     self.assertEqual(sidebar._cue_name(self.state(True, True)), 'chill')
 
+  def test_selected_e2e_keeps_gibbous_in_reverse(self):
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
+    self.ui.params.put_bool('ExperimentalMode', True, block=True)
+    self.ui.sm['carState'].gearShifter = 'reverse'
+    self.ui.sm['selfdriveState'].experimentalMode = False
+    sidebar = MiciSidebarWidgets(Mock())
+    state = self.state(False, False)
+    for size in (AlertSize.NONE, AlertSize.FULL):
+      self.assertEqual(sidebar._cue_name(replace(state, alert=OnroadAlert(size=size))), 'gibbous')
+    self.assertEqual(sidebar._cue_name(replace(state, e2e_slowdown='Stopping')), 'stop')
+    self.assertEqual(sidebar._cue_name(replace(state, conditional_configured=ModeChoice.CEM)), 'chill')
+    self.assertEqual(sidebar._cue_name(replace(state, e2e_selected=False)), 'chill')
+
   def test_end_to_end_sidebar_uses_the_active_slowdown_reason(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     self.ui.sm['selfdriveState'].experimentalMode = True
@@ -491,7 +504,8 @@ class TestOnroadAxes(unittest.TestCase):
             self.assertEqual(state.e2e_slowdown, 'Slowing')
             self.assertEqual(rgba(axis_status_color(state)), (218, 111, 37, 255))
             sidebar._conditional(center, replace(state, alert=OnroadAlert(size=AlertSize.FULL)))
-            icons['_chill_icon'].assert_called_once_with(center)
+            icons['_gibbous_icon'].assert_called_once_with(center)
+            icons['_chill_icon'].assert_not_called()
             icons[expected].assert_called_once()
 
   def test_both_profile_compositions_use_axis_border_and_fixtures_remain_combined(self):
@@ -551,16 +565,16 @@ class TestOnroadAxes(unittest.TestCase):
           with patch.object(onroad.clip, "begin_scissor_mode"), patch.object(onroad.clip, "end_scissor_mode"), \
                patch.object(onroad.rl, "draw_rectangle_rec"), patch.object(onroad.rl, "draw_rectangle_gradient_v"), \
                patch.object(onroad.rl, "draw_rectangle_lines_ex"), patch.object(onroad.rl, "draw_rectangle"), \
-               patch.object(onroad.rl, "draw_texture_ex"), patch.object(onroad.rl, "draw_rectangle_rounded_lines_ex") as border, \
+               patch.object(onroad.rl, "draw_texture_ex"), patch.object(onroad.StatusEdge, "draw") as border, \
                patch.object(onroad, "render_corner_hint"), \
                patch.object(view, "_slc_actions"):
             view.render(state)
             stock_width = 30 if profile == Profile.LARGE else 6
-            self.assertEqual(border.call_args.args[-2], stock_width)
+            self.assertEqual(border.call_args.args[2], stock_width)
             view.render(replace(state, customization={**state.customization, "borderWidth": 50}))
-            self.assertEqual(border.call_args.args[-2], 15 if profile == Profile.LARGE else 4)
+            self.assertEqual(border.call_args.args[2], 15 if profile == Profile.LARGE else 4)
           expected = compact_color
-          self.assertEqual(rgba(border.call_args.args[-1]), expected)
+          self.assertEqual(rgba(border.call_args.args[3]), expected)
           if alert.size == AlertSize.NONE:
             self.assertIn(driving_mode_description(state), [call.args[0] for call in view.fonts.draw.call_args_list])
 

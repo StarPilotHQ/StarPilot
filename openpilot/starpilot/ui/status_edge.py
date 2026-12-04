@@ -14,6 +14,9 @@ BOOST_DURATION = 1.2
 BOOST_BODY = np.array((255, 220, 83), dtype=np.float32)
 BOOST_GLINT = np.array((255, 250, 219), dtype=np.float32)
 SAMPLES = 1024
+OVERRIDE = (145, 155, 149)
+ENGAGED = (22, 127, 64)
+AOL = (10, 186, 181)
 OFF = (18, 40, 57)
 COLORS = {
   (10, 186, 181): ('07364D', '007FA4', '00CFD7', '77FFF0'),
@@ -74,7 +77,7 @@ class Sweep:
     self.started = None
     self.pixels[:, :3] = self.static
 
-  def advance(self, now):
+  def advance(self, now, *, over_grey=False):
     if self.started is None:
       return
     elapsed = max(0.0, now - self.started)
@@ -93,7 +96,7 @@ class Sweep:
       return
     n = elapsed / LAP
     if n >= 3:
-      self.pixels[:, :3] = self.static
+      self.pixels[:, :3] = OVERRIDE if over_grey else self.static
       self.started = None
       return
     head = n - 0.24 * 0.82 * (1 - math.exp(-n / 0.3)) * max(0.0, 1 - n / 3) ** 2
@@ -111,7 +114,11 @@ class Sweep:
     color = color + (self.static.astype(float) - color) * settle[:, None]
     origin = smooth(PHASE / 0.024)
     alpha = smooth(age / 0.018) * (origin + (1 - origin) * smooth((age - 1) / 0.018))
-    self.pixels[:, :3] = np.rint(self.origin + (color - self.origin) * alpha[:, None])
+    if over_grey:
+      grey = np.asarray(OVERRIDE)
+      self.pixels[:, :3] = np.rint(grey + (color - grey) * (alpha * body)[:, None])
+    else:
+      self.pixels[:, :3] = np.rint(self.origin + (color - self.origin) * alpha[:, None])
 
 
 # UVs stay local under every camera, projection and preview transform.
@@ -157,6 +164,8 @@ class StatusEdge:
   def __init__(self):
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
+    self.last_mode = None
+    self.entry_sweep = False
     self.solid_role = None
     self.failed = False
     self.sweep = Sweep()
@@ -229,7 +238,7 @@ class StatusEdge:
     for source, target in self.corner_tiles:
       rl.draw_texture_pro(self.corner_mask, source, target, self.corner_origin, 0, rl.WHITE)
 
-  def draw(self, rect, segments, stroke, color, warning, *, boost=False, roundness=0.12):
+  def draw(self, rect, segments, stroke, color, warning, *, boost=False, roundness=0.12, override_mode=None):
     role = color.r, color.g, color.b
     boost_changed = self.boost_active != boost
     self.boost_active = boost
@@ -244,6 +253,16 @@ class StatusEdge:
     if resized:
       self.bounds = bounds
       self.layout(rect, stroke, roundness)
+    mode = (override_mode.r, override_mode.g, override_mode.b) if override_mode is not None else role
+    entering = not warning and mode == ENGAGED and self.last_mode in (OFF, AOL)
+    self.last_mode = None if warning else mode
+    if entering:
+      self.entry_sweep = True
+    elif warning or mode != ENGAGED:
+      self.entry_sweep = False
+    over_grey = self.entry_sweep and role == OVERRIDE
+    if over_grey:
+      role = ENGAGED
     if warning or (role not in COLORS and role != OFF):
       if role != self.solid_role:
         self.sweep.role = self.sweep.started = None
@@ -255,11 +274,18 @@ class StatusEdge:
       self.solid_role = None
       now = rl.get_time()
       self.sweep.select(role, self.diagonal, now, resized=resized)
-      if boost_changed and boost and role in COLORS:
+      if entering:
+        self.sweep.started = now
+      if boost_changed and boost and role in COLORS and not over_grey:
         self.sweep.start_boost(now)
       elif boost_changed and not boost and self.sweep.boosting:
         self.sweep.stop_boost()
-      self.sweep.advance(now)
+      self.sweep.advance(now, over_grey=over_grey)
+      if self.sweep.started is None:
+        self.entry_sweep = False
+        if over_grey:
+          self.sweep.role = None
+          self.solid_role = OVERRIDE
       rl.update_texture(self.texture, self.sweep.pixels)
     rl.begin_shader_mode(self.shader)
     try:
@@ -281,4 +307,6 @@ class StatusEdge:
         rl.unload_shader(self.shader)
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
+    self.last_mode = None
+    self.entry_sweep = False
     self.solid_role = None
