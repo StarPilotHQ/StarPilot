@@ -448,6 +448,19 @@ class TestOnroadAxes(unittest.TestCase):
     plan.shouldStop = True
     self.assertFalse(self.state(True, True).extra_boost_active)
 
+  def test_replay_with_no_saved_mode_uses_the_recorded_experimental_state(self):
+    from openpilot.tools.replay.display_clock import ClockSample
+
+    self.ui.sm['selfdriveState'].experimentalMode = True
+    sidebar = MiciSidebarWidgets(Mock())
+    self.assertEqual(sidebar._cue_name(self.state(True, True)), 'chill')
+    self.ui.replay_clock = object()
+    self.ui.replay_sample = self.ui.sm.replay_sample = ClockSample(NOW, None, NOW, epoch=1, valid=True)
+    self.assertEqual(sidebar._cue_name(self.state(True, True)), 'gibbous')
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.CEM))), block=True)
+    self.adapter._conditional_read_ns = None
+    self.assertEqual(sidebar._cue_name(self.state(True, True)), 'chill')
+
   def test_end_to_end_sidebar_uses_the_active_slowdown_reason(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     self.ui.sm['selfdriveState'].experimentalMode = True

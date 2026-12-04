@@ -474,7 +474,8 @@ class RuntimeSnapshotAdapter:
     ui, params = self.ui_state, self.ui_state.params
     if (self._conditional_read_ns is None or now_ns < self._conditional_read_ns or
         now_ns - self._conditional_read_ns >= 1_000_000_000):
-      self._conditional_choice = configured_choice(params)
+      # A route with no recorded preference must not acquire the live Automatic default.
+      self._conditional_choice = configured_choice(params, default=None) if replay is not None else configured_choice(params)
       self._conditional_read_ns = now_ns
     sm = ui.sm
     device = current_message(sm, "deviceState", now_ns)
@@ -801,7 +802,8 @@ class RuntimeSnapshotAdapter:
       drive_mode_source, display_car, cp=cp, drive_frame=after,
       event_ns=int(sm.logMonoTime['starpilotCarState']) if drive_mode_source is not None else 0, now_ns=now_ns,
       native_alert=alert, traffic_active=bool(traffic is not None and traffic.state == 'active'))
-    e2e_mode = observed_experimental and self._conditional_choice in (None, ModeChoice.STOCK)
+    display_choice = conditional.choice if replay is not None and self._conditional_choice is None and conditional else self._conditional_choice
+    e2e_mode = observed_experimental and display_choice in (None, ModeChoice.STOCK)
     e2e_preview_slowdown = None
     if e2e_mode and not display_long_active and ui.has_longitudinal_control and display_car_valid:
       model_action = getattr(display_model, 'action', None)
@@ -891,7 +893,7 @@ class RuntimeSnapshotAdapter:
                          slc_system_long_available=system_long,
                          slc_wheel_confirmation_available=wheel_confirmation,
                          curve=curve, show_curve_status=self._show_curve_status,
-                         conditional_configured=self._conditional_choice, conditional_effective=conditional,
+                         conditional_configured=display_choice, conditional_effective=conditional,
                          conditional_perception=perception,
                          conditional_lead=conditional_lead_from_message(display_radar) if display_car_valid else None,
                          navigation=displayed_navigation,
