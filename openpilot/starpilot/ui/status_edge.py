@@ -243,7 +243,7 @@ class StatusEdge:
     for source, target in self.corner_tiles:
       rl.draw_texture_pro(self.corner_mask, source, target, self.corner_origin, 0, rl.WHITE)
 
-  def draw(self, rect, segments, stroke, color, warning, *, boost=False, roundness=0.12):
+  def draw(self, rect, segments, stroke, color, warning, *, boost=False, finish_boost=True, roundness=0.12):
     role = color.r, color.g, color.b
     boost_changed = self.boost_active != boost
     self.boost_active = boost
@@ -272,7 +272,7 @@ class StatusEdge:
       from_override = self.solid_role == OVERRIDE
       self.solid_role = None
       now = rl.get_time()
-      if not boost and self.sweep.boosting:
+      if self.sweep.boosting and (not finish_boost or role != self.sweep.role):
         self.sweep.stop_boost()
       if self.sweep.role != role:
         self.release_sweep = False
@@ -285,6 +285,8 @@ class StatusEdge:
         self.sweep.start_boost(now)
       self.sweep.advance(now)
       if self.sweep.started is None:
+        if self.sweep.boosting and not boost:
+          self.sweep.stop_boost()
         self.established_role = role
         if self.release_sweep and boost:
           self.sweep.start_boost(now)

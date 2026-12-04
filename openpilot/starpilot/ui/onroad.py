@@ -496,7 +496,7 @@ class OnroadView:
                 phase=getattr(self, "_curve_glow_phase", None))
     rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
     self.status_edge.draw(road, 10, stroke, edge, state.alert.size != AlertSize.NONE or state.alert.critical,
-                          boost=boost_displayed(state))
+                          boost=boost_displayed(state), finish_boost=state.longitudinal_active and not state.traffic_mode)
     render_large_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time(), road, int(height), stroke)
     self._preview_badge(state)
 
@@ -583,7 +583,8 @@ class OnroadView:
       border, stroke = compact_border(state.customization)
       rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
       self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical,
-                            boost=boost_displayed(state), roundness=compact_roundness(stroke))
+                            boost=boost_displayed(state), finish_boost=state.longitudinal_active and not state.traffic_mode,
+                            roundness=compact_roundness(stroke))
     finally:
       clip.end_scissor_mode()
     render_compact_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time())
