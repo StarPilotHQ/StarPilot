@@ -3,15 +3,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from opendbc.car import gen_empty_fingerprint, structs
+from opendbc.can import CANPacker
+from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.toyota import pedal
 from opendbc.car.toyota.interface import CarInterface, apply_toyota_auto_hold
-from opendbc.car.toyota.values import CAR
+from opendbc.car.toyota.values import CAR, DBC
 from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.selfdrive.car.car_events import CarEvents
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
-from openpilot.starpilot.car.toyota.tests.test_rav4h_caller_native import decode, firmware
+from openpilot.starpilot.car.toyota.tests.test_rav4h_caller_native import decode, firmware, physical
 from openpilot.starpilot.longitudinal.extension import LongitudinalContext
 from openpilot.starpilot.longitudinal.inputs import LongitudinalInputs
 from openpilot.starpilot.longitudinal.toyota_output_policy import Lead
@@ -100,3 +101,28 @@ def test_resume_context_requires_fresh_plan_and_throttle_permission(cp, monkeypa
   plan.allowThrottle = True
   monkeypatch.setattr(inputs, 'resume_sources_current', lambda: False)
   assert not inputs.context(True).toyota_brake_release
+
+
+
+@pytest.mark.parametrize('stopped', (True, False))
+def test_pedal_driver_input_is_independent_of_pcm_gas_feedback(cp, stopped):
+  ci = CarInterface(cp)
+  packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
+
+  for counter, (gas1, gas2, pcm_gas, sensor_fault, expected_gas) in enumerate((
+    (479, 978, False, False, False),
+    (494, 989, True, False, False),   # PCM sees the interceptor output at driver-pedal idle.
+    (560, 1060, False, False, True), # Real pedal input can precede PCM feedback.
+    (494, 989, True, True, True),    # An invalid interceptor must not replace PCM feedback.
+  )):
+    frames = physical(packer, cruise=True, gas=pcm_gas, stopped=stopped, sdsu=None)
+    frames.append((0x2FF, bytes(4), 0))
+    address, data, bus = packer.make_can_msg('GAS_SENSOR', 0, {
+      'INTERCEPTOR_GAS': gas1, 'INTERCEPTOR_GAS2': gas2,
+      'COUNTER_PEDAL': counter, 'STATE': int(sensor_fault),
+    })
+    frames.append((address, data[:-1] + bytes((pedal.checksum(data),)), bus))
+    cs = ci.update([(1_000_000_000 + counter * 20_000_000, frames)])
+    assert ci.CS.pedal_ready is not sensor_fault
+    assert cs.gasPressed == expected_gas
+    assert not sensor_fault or cs.accFaulted
