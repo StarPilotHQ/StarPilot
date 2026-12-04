@@ -37,7 +37,7 @@ def half_colors(state: OnroadState, time_s: float) -> tuple[rl.Color | None, rl.
 
 
 def compact_border(document) -> tuple[rl.Rectangle, int]:
-  width = round(8 * document.get("borderWidth", 100) / 100)
+  width = round(7 * document.get("borderWidth", 100) / 100)
   # Raylib extends the outline outward from this rectangle. Keep the entire arc inside the road viewport.
   return rl.Rectangle(width, width, 476 - 2 * width, 240 - 2 * width), width
 

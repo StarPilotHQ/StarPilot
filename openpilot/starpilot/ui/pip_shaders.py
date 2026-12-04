@@ -82,8 +82,8 @@ void main() {
 }
 """
 
-# Big UI's default outer radius is its inner radius plus the outward stroke.
-COMPACT_CORNER_FRACTION = (0.06 * (1080 - 2 * 30) + 30) / 1080
+# Keep the selected compact outer silhouette as the border grows inward.
+COMPACT_CORNER_FRACTION = 36.53333333333333 / 240
 
 PIP_CURVED_FRAGMENT_SHADER = PIP_SHADER_VERSION + """
 in vec2 fragTexCoord;
