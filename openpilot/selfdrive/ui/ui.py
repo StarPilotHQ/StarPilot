@@ -85,7 +85,8 @@ def main():
     preview = None
     controllers = None
 
-  pm = messaging.PubMaster(['uiDebug'])
+  # Desktop replay profiles can share a single message namespace.
+  pm = messaging.PubMaster(['uiDebug']) if ui_state.replay_clock is None else None
   star = layout.star if star_ui else None
   device.defer_ignition_wake = star_ui and not BIG_UI
   close_layout = getattr(layout, "close", None)
@@ -110,10 +111,11 @@ def main():
           except OSError:
             pass
 
-        msg = messaging.new_message('uiDebug')
-        msg.uiDebug.cpuTimeMillis = cpu_time * 1000
-        msg.uiDebug.frameTimeMillis = frame_time * 1000
-        pm.send('uiDebug', msg)
+        if pm is not None:
+          msg = messaging.new_message('uiDebug')
+          msg.uiDebug.cpuTimeMillis = cpu_time * 1000
+          msg.uiDebug.frameTimeMillis = frame_time * 1000
+          pm.send('uiDebug', msg)
   finally:
     if star_ui:
       try:
