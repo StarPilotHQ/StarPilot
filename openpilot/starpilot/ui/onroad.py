@@ -25,7 +25,7 @@ from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 
 from openpilot.starpilot.ui.status_edge import StatusEdge
 from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
-from openpilot.starpilot.ui.onroad_border import compact_border, render_compact_half_borders, render_large_half_borders
+from openpilot.starpilot.ui.onroad_border import compact_border, compact_roundness, render_compact_half_borders, render_large_half_borders
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_warning
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.onroad_curve import GlowPhase, controlling as curve_controlling, glow_color, intensity, render_glow, status_label
@@ -582,7 +582,7 @@ class OnroadView:
     try:
       border, stroke = compact_border(state.customization)
       self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical,
-                            boost=boost_displayed(state))
+                            boost=boost_displayed(state), roundness=compact_roundness(stroke))
     finally:
       clip.end_scissor_mode()
     render_compact_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time())

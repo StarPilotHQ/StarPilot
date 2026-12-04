@@ -7,6 +7,7 @@ import math
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.starpilot.ui import clip
+from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState
 
@@ -37,8 +38,13 @@ def half_colors(state: OnroadState, time_s: float) -> tuple[rl.Color | None, rl.
 
 def compact_border(document) -> tuple[rl.Rectangle, int]:
   width = round(8 * document.get("borderWidth", 100) / 100)
-  inset = width / 2
-  return rl.Rectangle(inset, inset, 476 - width, 240 - width), width
+  # Raylib extends the outline outward from this rectangle. Keep the entire arc inside the road viewport.
+  return rl.Rectangle(width, width, 476 - 2 * width, 240 - 2 * width), width
+
+
+def compact_roundness(stroke: int) -> float:
+  # The outline grows outward. Subtract the stroke to keep the outside corner fixed.
+  return 2 * (240 * COMPACT_CORNER_FRACTION - stroke) / (240 - 2 * stroke)
 
 
 def render_compact_half_borders(state: OnroadState, time_s: float) -> None:
@@ -49,7 +55,7 @@ def render_compact_half_borders(state: OnroadState, time_s: float) -> None:
       continue
     clip.begin_scissor_mode(x, 0, width, 240)
     try:
-      rl.draw_rectangle_rounded_lines_ex(border, 0.12, 16, stroke, color)
+      rl.draw_rectangle_rounded_lines_ex(border, compact_roundness(stroke), 16, stroke, color)
     finally:
       clip.end_scissor_mode()
 

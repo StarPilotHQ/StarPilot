@@ -178,10 +178,10 @@ class StatusEdge:
     rl.set_texture_filter(self.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
     rl.set_texture_wrap(self.texture, rl.TextureWrap.TEXTURE_WRAP_REPEAT)
 
-  def layout(self, rect, stroke):
+  def layout(self, rect, stroke, roundness):
     x, y = rect.x - stroke, rect.y - stroke
     w, h = rect.width + 2 * stroke, rect.height + 2 * stroke
-    radius = min(rect.width, rect.height) * 0.06
+    radius = min(rect.width, rect.height) * roundness / 2
     band = min(math.ceil(radius + stroke + 1), h / 2, w / 2)
     # Batch straight strips and four corner tiles. The shader never covers the road interior.
     narrow = min(stroke + 1, band)
@@ -196,24 +196,24 @@ class StatusEdge:
     py = np.interp(distance, [0, w, w + h, 2 * w + h, 2 * (w + h)], [0, 0, 1, 1, 0])
     self.diagonal = 0.74 * px + 0.26 * py
 
-  def draw(self, rect, segments, stroke, color, warning, *, boost=False):
+  def draw(self, rect, segments, stroke, color, warning, *, boost=False, roundness=0.12):
     role = color.r, color.g, color.b
     boost_changed = self.boost_active != boost
     self.boost_active = boost
     if warning or role not in COLORS and role != OFF or self.failed:
       self.sweep.role = self.sweep.started = None
       self.sweep.boosting = False
-      rl.draw_rectangle_rounded_lines_ex(rect, 0.12, segments, stroke, color)
+      rl.draw_rectangle_rounded_lines_ex(rect, roundness, segments, stroke, color)
       return
     self.prepare()
     if self.texture is None:
-      rl.draw_rectangle_rounded_lines_ex(rect, 0.12, segments, stroke, color)
+      rl.draw_rectangle_rounded_lines_ex(rect, roundness, segments, stroke, color)
       return
     bounds = rect.x, rect.y, rect.width, rect.height, stroke
     resized = bounds != self.bounds
     if resized:
       self.bounds = bounds
-      self.layout(rect, stroke)
+      self.layout(rect, stroke, roundness)
     if resized or role != self.sweep.role or self.sweep.started is not None or boost_changed:
       now = rl.get_time()
       self.sweep.select(role, self.diagonal, now, resized=resized)
@@ -224,7 +224,7 @@ class StatusEdge:
       self.sweep.advance(now)
       rl.update_texture(self.texture, self.sweep.pixels)
     if role == OFF:
-      rl.draw_rectangle_rounded_lines_ex(rect, 0.12, segments, stroke, color)
+      rl.draw_rectangle_rounded_lines_ex(rect, roundness, segments, stroke, color)
       return
     rl.begin_shader_mode(self.shader)
     try:
