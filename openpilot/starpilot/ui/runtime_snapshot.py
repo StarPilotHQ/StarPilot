@@ -27,7 +27,7 @@ from openpilot.starpilot.conditional_mode.runtime_settings import ConditionalSet
 from openpilot.starpilot.conditional_mode.status import settings_fingerprint
 from openpilot.starpilot.longitudinal.profile_runtime import read_traffic_settings
 from openpilot.starpilot.parked_evidence import ParkedEvidence, RESUME_SKEW_NS, fresh_offroad, host_parked
-from openpilot.starpilot.ui.conditional_status import ConditionalDisplayProjector, ConditionalPerceptionProjector, configured_choice
+from openpilot.starpilot.ui.conditional_status import ConditionalDisplayProjector, ConditionalPerceptionProjector, configured_mode
 from openpilot.starpilot.ui.traffic_status import TrafficDisplayProjector
 from openpilot.starpilot.ui.drive_mode_notice import DriveModeNotice
 from openpilot.starpilot.controllers.mode_actions import SwitchbackStatusOwner
@@ -349,6 +349,7 @@ class RuntimeSnapshotAdapter:
     self._conditional = ConditionalDisplayProjector()
     self._conditional_perception = ConditionalPerceptionProjector()
     self._conditional_choice: ModeChoice | None = None
+    self._saved_e2e: bool | None = None
     self._conditional_read_ns: int | None = None
     self._traffic = TrafficDisplayProjector()
     self._switchback = SwitchbackStatusOwner()
@@ -475,9 +476,11 @@ class RuntimeSnapshotAdapter:
     if (self._conditional_read_ns is None or now_ns < self._conditional_read_ns or
         now_ns - self._conditional_read_ns >= 1_000_000_000):
       # A route with no recorded preference must not acquire the live Automatic default.
-      self._conditional_choice = configured_choice(params, default=None) if replay is not None else configured_choice(params)
-      self._saved_e2e = self._conditional_choice is ModeChoice.STOCK and _flag(params, "ExperimentalMode")
-      self._conditional_read_ns = now_ns
+      try:
+        self._conditional_choice, self._saved_e2e = configured_mode(params, default=None if replay is not None else ModeChoice.STOCK)
+        self._conditional_read_ns = now_ns
+      except BlockingIOError:
+        pass  # Keep the last selection while a mode change is being committed.
     sm = ui.sm
     device = current_message(sm, "deviceState", now_ns)
     if getattr(ui, "replay_clock", None) is not None:

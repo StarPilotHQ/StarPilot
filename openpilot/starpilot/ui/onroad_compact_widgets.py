@@ -283,7 +283,8 @@ class MiciSidebarWidgets:
 
   def _cue_name(self, state: OnroadState) -> str:
     conditional = conditional_status(state)
-    full_e2e = state.conditional_configured in (None, ModeChoice.STOCK) and (state.e2e_selected or state.experimental_enabled)
+    experimental = state.experimental_enabled if state.e2e_selected is None else state.e2e_selected
+    full_e2e = experimental and state.conditional_configured in (None, ModeChoice.STOCK)
     resting = 'gibbous' if full_e2e else 'chill'
     preview = state.visual_preview
     if state.e2e_slowdown == 'Stopping' or stop_active(state) or stop_observed(state):

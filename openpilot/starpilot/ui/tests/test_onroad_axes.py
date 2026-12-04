@@ -474,6 +474,20 @@ class TestOnroadAxes(unittest.TestCase):
     self.assertEqual(sidebar._cue_name(replace(state, conditional_configured=ModeChoice.CEM)), 'chill')
     self.assertEqual(sidebar._cue_name(replace(state, e2e_selected=False)), 'chill')
 
+  def test_saved_mode_owns_the_resting_moon_when_live_mode_disagrees(self):
+    sidebar = MiciSidebarWidgets(Mock())
+    for choice, baseline, expected in ((ModeChoice.STOCK, True, 'gibbous'),
+                                       (ModeChoice.STOCK, False, 'chill'),
+                                       (ModeChoice.CEM, True, 'chill')):
+      self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=choice))), block=True)
+      self.ui.params.put_bool('ExperimentalMode', baseline, block=True)
+      self.adapter._conditional_read_ns = None
+      for gear in ('drive', 'reverse'):
+        self.ui.sm['carState'].gearShifter = gear
+        for live in (False, True):
+          self.ui.sm['selfdriveState'].experimentalMode = live
+          self.assertEqual(sidebar._cue_name(self.state(False, False)), expected, (choice, baseline, gear, live))
+
   def test_end_to_end_sidebar_uses_the_active_slowdown_reason(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     self.ui.sm['selfdriveState'].experimentalMode = True
