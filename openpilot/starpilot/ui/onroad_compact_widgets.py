@@ -12,6 +12,7 @@ import numpy as np
 from openpilot.starpilot.ui.raylib import rl
 
 from opendbc.car.structs import car
+from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.mici.onroad import confidence_colors
 from openpilot.starpilot.ui.onroad_customization import offset as widget_offset, placement, rgba, widget_size
@@ -251,6 +252,8 @@ class MiciSidebarWidgets:
     self.personality = PersonalityWidget(fonts)
     from openpilot.system.ui.lib.application import gui_app
     self._confidence_filter = FirstOrderFilter(-0.5, 0.5, 1 / gui_app.target_fps)
+    self._cue = self._cue_start = self._moon = None
+    self._ball_key = self._ball_start = self._ball_bottom = None
     self._confidence_drive_frame: int | None = None
     self._confidence_stamp_ns: int | None = None
 
@@ -277,49 +280,90 @@ class MiciSidebarWidgets:
     bounds = rl.Rectangle(position["x"], position["y"], 60, 80)
     self._personality(bounds, state)
 
-  def _conditional(self, center: rl.Rectangle, state: OnroadState) -> None:
+  def _cue_name(self, state: OnroadState) -> str:
     conditional = conditional_status(state)
     preview = state.visual_preview
     if state.e2e_slowdown == 'Stopping' or stop_active(state) or stop_observed(state):
-      self._stop_icon(center)
+      return 'stop'
     elif (preview is not None and preview.curve_curvature is not None and state.alert.size != AlertSize.FULL) or curve_controlling(state):
-      self._curve_icon(center)
+      return 'curve'
     elif state.e2e_preview_slowdown is not None and state.alert.size != AlertSize.FULL:
       match state.e2e_preview_slowdown:
         case 'Stopping':
-          self._stop_icon(center)
+          return 'stop'
         case 'Lead vehicle':
-          self._lead_icon(center)
+          return 'lead'
         case 'Curve':
-          self._curve_icon(center)
+          return 'curve'
         case _:
-          self._slowdown_icon(center)
+          return 'slowdown'
     elif conditional is not None and self.fonts is not None:
-      family, _, color = conditional
+      family, _, _ = conditional
       reason = conditional_reason(state)
       icon = {'cem_stop': 'stop', 'cem_lead': 'lead', 'ccm_lead': 'lead',
               'cem_curve': 'curve', 'cem_signal': 'turn',
               'cem_speed': 'speed', 'cem_open_road': 'speed', 'cem_speed_limit': 'speed', 'ccm_speed': 'speed'}.get(reason)
       if family == 'E2E':
         icon = {'Lead vehicle': 'lead', 'Curve': 'curve', 'Slowing': 'slowdown'}.get(state.e2e_slowdown)
-      if icon == 'stop':
-        self._stop_icon(center)
-      elif icon == 'lead':
-        self._lead_icon(center)
-      elif icon == 'curve':
-        self._curve_icon(center)
-      elif icon == 'slowdown':
-        self._slowdown_icon(center)
-      elif icon == 'turn':
-        self._turn_icon(center, state)
-      elif icon == 'speed':
-        self._speed_icon(center, state)
+      if icon:
+        return icon
       elif family in ('CEM', 'E2E'):
-        self._chill_icon(center)
+        return 'chill'
       else:
-        self._active_icon(center, color)
+        return 'active'
+    elif (state.experimental_enabled and state.conditional_configured in (None, ModeChoice.STOCK)
+          and (state.conditional_effective is None or state.conditional_effective.choice == ModeChoice.STOCK)
+          and not state.traffic_mode and state.alert.size == AlertSize.NONE):
+      return 'gibbous'
     else:
-      self._chill_icon(center)
+      return 'chill'
+
+  def _conditional(self, center: rl.Rectangle, state: OnroadState) -> None:
+    name = self._cue_name(state)
+    key = name
+    if name == 'turn':
+      signals = state.border_signals
+      key = (name, bool(signals and signals.left_blinker and not signals.right_blinker))
+    elif name == 'speed':
+      key = (name, state.speed_limit.speed_limit_mps, state.metric)
+    if state.alert.size != AlertSize.NONE:
+      self._cue_start = None
+    elif key != self._cue and self._cue is not None:
+      self._cue_start = rl.get_time()
+    self._cue = key
+    moving = False
+    if self._cue_start is not None:
+      t = min(1., (rl.get_time() - self._cue_start) / .36)
+      if t >= 1:
+        self._cue_start = None
+      elif rl.is_window_ready():
+        scale = .92 + .08*t*t*(3-2*t)
+        x, y = center.x + center.width/2, center.y + center.height/2
+        rl.rl_push_matrix()
+        rl.rl_translatef(x*(1-scale), y*(1-scale), 0)
+        rl.rl_scalef(scale, scale, 1)
+        moving = True
+    try:
+      draw = getattr(self, f'_{name}_icon')
+      if name in ('turn', 'speed'):
+        draw(center, state)
+      elif name == 'active':
+        draw(center, conditional_status(state)[2])
+      else:
+        draw(center)
+    finally:
+      if moving:
+        rl.rl_pop_matrix()
+
+  def _gibbous_icon(self, rect: rl.Rectangle) -> None:
+    if self._moon is None:
+      self._moon = rl.load_texture(str(Path(__file__).with_name('assets') / 'waxing_gibbous.png'))
+    rl.draw_texture(self._moon, int(rect.x + rect.width/2 - 20), int(rect.y + rect.height/2 - 20), rl.WHITE)
+
+  def close(self):
+    if self._moon is not None and rl.is_window_ready():
+      rl.unload_texture(self._moon)
+    self._moon = None
 
   def _confidence_ball(self, rect: rl.Rectangle, state: OnroadState) -> None:
     radius = 18
@@ -337,6 +381,21 @@ class MiciSidebarWidgets:
     target = value if value is not None and (engaged or overriding) else -0.5
     confidence = self._confidence_filter.update(target)
     top, bottom = confidence_colors(confidence, engaged=value is not None and engaged, overriding=value is not None and overriding)
+    key = top.r, top.g, top.b
+    if value is None or overriding or not engaged or state.alert.size != AlertSize.NONE:
+      self._ball_start = None
+    elif self._ball_key is not None and key != self._ball_key:
+      self._ball_origin = self._ball_bottom
+      self._ball_start = rl.get_time()
+    self._ball_key = key
+    if self._ball_start is not None:
+      t = min(1., (rl.get_time() - self._ball_start) / .36)
+      if t == 1:
+        self._ball_start = None
+      else:
+        t = t*t*(3-2*t)
+        bottom = rl.color_lerp(self._ball_origin, bottom, t)
+    self._ball_bottom = bottom
     rl.draw_rectangle_gradient_v(int(center_x - radius), int(center_y - radius), 2 * radius, 2 * radius, top, bottom)
     outer = math.ceil(radius * math.sqrt(2)) + 1
     rl.draw_ring(rl.Vector2(int(center_x), int(center_y)), radius, outer, 0, 360, 20, rl.BLACK)

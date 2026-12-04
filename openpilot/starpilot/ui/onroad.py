@@ -7,6 +7,7 @@ LICENSE, while the application owns all state and action transport.
 """
 
 from collections.abc import Callable
+from functools import cached_property
 from datetime import datetime
 from pathlib import Path
 import hashlib
@@ -22,6 +23,7 @@ from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDG
                                                          widget_order, widget_size)
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 
+from openpilot.starpilot.ui.status_edge import StatusEdge
 from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
 from openpilot.starpilot.ui.onroad_border import compact_border, render_compact_half_borders, render_large_half_borders
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_warning
@@ -112,6 +114,13 @@ def axis_status_color(state: OnroadState) -> rl.Color:
   if state.aol_latched and state.aol_armed_at_stop:
     return rl.Color(10, 100, 98, 255)
   return rl.Color(18, 40, 57, 255)
+
+
+def displayed_edge_color(state: OnroadState) -> rl.Color:
+  if state.alert.size != AlertSize.NONE and (
+      not (state.driver_override_active or state.aol_latched) or state.alert.critical or state.alert.size == AlertSize.FULL):
+    return rl.Color(18, 40, 57, 255)
+  return axis_status_color(state)
 
 
 class JetlinkRenderLayer(Protocol):
@@ -392,7 +401,7 @@ class OnroadView:
     road = content if stroke == 30 else rl.Rectangle(stroke, stroke, width - 2 * stroke, height - 2 * stroke)
     # Current CameraView's no-frame placeholder stays at the disengaged blue.
     color = rl.Color(18, 40, 57, 255)
-    edge = axis_status_color(state)
+    edge = displayed_edge_color(state)
     rl.draw_rectangle_rec(road, color)
     clip.begin_scissor_mode(stroke, stroke, int(road.width), int(road.height))
     try:
@@ -484,7 +493,7 @@ class OnroadView:
     render_glow(road, state, border_width=stroke, time_s=state.observed_ns / 1e9 if state.observed_ns else rl.get_time(),
                 phase=getattr(self, "_curve_glow_phase", None))
     rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
-    rl.draw_rectangle_rounded_lines_ex(road, 0.12, 10, stroke, edge)
+    self.status_edge.draw(road, 10, stroke, edge, state.alert.size != AlertSize.NONE or state.alert.critical)
     render_large_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time(), road, int(height), stroke)
     self._preview_badge(state)
 
@@ -507,10 +516,7 @@ class OnroadView:
       self._stock_confidence_last_drive_frame = state.stock_confidence_drive_frame
     else:
       self._stock_confidence_last_source_ns = None
-    color = axis_status_color(state)
-    if state.alert.size != AlertSize.NONE and (
-        not (state.driver_override_active or state.aol_latched) or state.alert.critical or state.alert.size == AlertSize.FULL):
-      color = rl.Color(18, 40, 57, 255)
+    color = displayed_edge_color(state)
     rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
     clip.begin_scissor_mode(0, 0, 476, 240)
     try:
@@ -572,7 +578,7 @@ class OnroadView:
     clip.begin_scissor_mode(0, 0, 476, 240)
     try:
       border, stroke = compact_border(state.customization)
-      rl.draw_rectangle_rounded_lines_ex(border, 0.12, 16, stroke, color)
+      self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical)
     finally:
       clip.end_scissor_mode()
     render_compact_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time())
@@ -602,7 +608,12 @@ class OnroadView:
       self.fonts.draw(text, role, size, x + 2, y + 2, rl.Color(0, 0, 0, 170))
       self.fonts.draw(text, role, size, x, y, tint)
 
+  @cached_property
+  def status_edge(self) -> StatusEdge:
+    return StatusEdge()
+
   def close(self) -> None:
+    self.status_edge.close()
     self.quick_select_layer = None
     gui_app.remove_render_prepare(self._corner_cache.prepare)
     self._corner_cache.close()
@@ -617,6 +628,7 @@ class OnroadView:
       self.unified_speed.close()
       self.steering_wheel.close()
     else:
+      self.compact_sidebar.close()
       self.compact_hud.close()
       if self._fade is not None and rl.is_window_ready():
         rl.unload_texture(self._fade)

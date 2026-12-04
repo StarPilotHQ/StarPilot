@@ -394,8 +394,8 @@ class TestOnroadAxes(unittest.TestCase):
       (True, -0.12, 'cruise', NOW, '_stop_icon'),
       (False, -0.25, 'e2e', NOW, '_slowdown_icon'),
       (False, -0.12, 'lead0', NOW, '_lead_icon'),
-      (False, -0.12, 'lead0', NOW - 1, '_chill_icon'),
-      (False, -0.12, 'cruise', NOW, '_chill_icon'),
+      (False, -0.12, 'lead0', NOW - 1, '_gibbous_icon'),
+      (False, -0.12, 'cruise', NOW, '_gibbous_icon'),
     ):
       with self.subTest(stop=stop, target=target, source=source, plan_stamp=plan_stamp):
         sm.put('modelV2', NS(action=NS(shouldStop=stop, desiredAcceleration=target)))
@@ -407,7 +407,7 @@ class TestOnroadAxes(unittest.TestCase):
           self.assertIsNone(state.e2e_slowdown)
           self.assertEqual(rgba(axis_status_color(state)), (10, 186, 181, 255) if lateral else (18, 40, 57, 255))
           with patch.multiple(sidebar, **{name: Mock() for name in ('_stop_icon', '_slowdown_icon', '_lead_icon',
-                                                                    '_curve_icon', '_chill_icon', '_speed_icon')}):
+                                                                    '_curve_icon', '_gibbous_icon', '_chill_icon', '_speed_icon')}):
             sidebar._conditional(center, state)
             getattr(sidebar, expected).assert_called_once_with(center)
             sidebar._speed_icon.assert_not_called()
@@ -429,8 +429,8 @@ class TestOnroadAxes(unittest.TestCase):
     sidebar = MiciSidebarWidgets(Mock())
     center = rl.Rectangle(476, 80, 60, 80)
     for source, accel, stop, expected in (
-      ('cruise', 0.0, False, '_chill_icon'),
-      ('cruise', -1.0, False, '_chill_icon'),
+      ('cruise', 0.0, False, '_gibbous_icon'),
+      ('cruise', -1.0, False, '_gibbous_icon'),
       ('e2e', -0.24, False, '_slowdown_icon'),
       ('e2e', -0.9, True, '_stop_icon'),
       ('lead0', -0.5, False, '_lead_icon'),
@@ -438,7 +438,7 @@ class TestOnroadAxes(unittest.TestCase):
       with self.subTest(source=source, accel=accel, stop=stop):
         self.ui.sm.put('longitudinalPlan', NS(aTarget=accel, hasLead=source == 'lead0', shouldStop=stop,
                                               longitudinalPlanSource=source))
-        icons = {name: Mock() for name in ('_chill_icon', '_slowdown_icon', '_stop_icon',
+        icons = {name: Mock() for name in ('_chill_icon', '_gibbous_icon', '_slowdown_icon', '_stop_icon',
                                            '_lead_icon', '_curve_icon', '_speed_icon', '_active_icon')}
         with patch.multiple(sidebar, **icons):
           state = self.state(True, True)
@@ -519,7 +519,7 @@ class TestOnroadAxes(unittest.TestCase):
             self.assertEqual(border.call_args.args[-2], stock_width)
             view.render(replace(state, customization={**state.customization, "borderWidth": 50}))
             self.assertEqual(border.call_args.args[-2], stock_width // 2)
-          expected = compact_color if profile == Profile.COMPACT else rgba(axis_status_color(state))
+          expected = compact_color
           self.assertEqual(rgba(border.call_args.args[-1]), expected)
           if alert.size == AlertSize.NONE:
             self.assertIn(driving_mode_description(state), [call.args[0] for call in view.fonts.draw.call_args_list])

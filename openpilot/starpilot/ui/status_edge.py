@@ -1,0 +1,206 @@
+"""Retained status border. Only a moving sweep updates the one-row color texture."""
+
+from functools import lru_cache
+import math
+
+import numpy as np
+
+from openpilot.starpilot.ui.raylib import rl
+from openpilot.system.ui.lib.application import GL_VERSION
+
+LAP = 2.05
+TAIL = 0.48
+SAMPLES = 1024
+OFF = (18, 40, 57)
+COLORS = {
+  (10, 186, 181): ('07364D', '007FA4', '00CFD7', '77FFF0'),
+  (22, 127, 64): ('0A3F25', '07863C', '65D527', 'D7FF60'),
+  (218, 111, 37): ('B92B0C', 'F34B0D', 'FF9718', 'FFDA65'),
+  (201, 34, 49): ('520D36', '882047', 'BD2055', 'EC4372'),
+  (255, 105, 180): ('832667', 'B84088', 'F16BB3', 'FFACDA'),
+  (139, 108, 197): ('482B91', '7549B5', 'AF87EB', 'D4BCFF'),
+  (255, 214, 0): ('996908', 'BF9300', 'F2C700', 'FFE779'),
+  (10, 100, 98): ('064044', '0A555A', '147675', '399690'),
+}
+PHASE = np.arange(SAMPLES, dtype=np.float32) / SAMPLES
+
+
+@lru_cache(maxsize=len(COLORS))
+def ramp(role):
+  # Interpolate the four approved stops in Oklab once per role.
+  rgb = np.array([tuple(bytes.fromhex(c)) for c in COLORS[role]]) / 255.0
+  linear = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+  lms = np.array([[0.41222147, 0.53633254, 0.05144599], [0.21190350, 0.68069955, 0.10739696], [0.08830246, 0.28171884, 0.62997870]])
+  axes = np.array([[0.21045426, 0.79361779, -0.00407205], [1.97799850, -2.42859221, 0.45059371], [0.02590404, 0.78277177, -0.80867577]])
+  lab = np.cbrt(linear @ lms.T) @ axes.T
+  samples = np.column_stack([np.interp(np.linspace(0, 3, 512), range(4), v) for v in lab.T])
+  linear = np.clip(((samples @ np.linalg.inv(axes).T) ** 3) @ np.linalg.inv(lms).T, 0, 1)
+  return np.rint(255 * np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055)).astype(np.uint8)
+
+
+def smooth(value):
+  x = np.clip(value, 0.0, 1.0)
+  return x * x * (3.0 - 2.0 * x)
+
+
+class Sweep:
+  def __init__(self):
+    self.role = self.started = None
+    self.pixels = np.full((SAMPLES, 4), 255, dtype=np.uint8)
+    self.origin = self.pixels[:, :3].copy()
+
+  def select(self, role, diagonal, now):
+    if role == self.role:
+      return
+    self.origin[:] = self.pixels[:, :3]
+    self.started = None if self.role is None or role not in COLORS else now
+    self.role = role
+    self.static = ramp(role)[((1.0 - diagonal) * 511).astype(int)] if role in COLORS else role
+    if self.started is None:
+      self.pixels[:, :3] = self.static
+
+  def advance(self, now):
+    if self.started is None:
+      return
+    n = max(0.0, (now - self.started) / LAP)
+    if n >= 3:
+      self.pixels[:, :3] = self.static
+      self.started = None
+      return
+    head = n - 0.24 * 0.82 * (1 - math.exp(-n / 0.3)) * max(0.0, 1 - n / 3) ** 2
+    age = head - PHASE
+    last = age >= 2
+    behind = np.where(last, age - 2, age % 1)
+    incoming = (age >= 1) * smooth((PHASE - 0.90) / 0.10)
+    closing = np.where(last, 1.0, incoming)
+    width = np.maximum(1e-9, TAIL * (1 - closing * smooth(head - 2)))
+    body = 1 - smooth(behind / width)
+    heat = smooth(behind / np.minimum(0.036, 0.18 * width)) * (body + (1 - body) * closing)
+    color = ramp(self.role)[(511 * heat).astype(int)]
+    settle = closing * (1 - body)
+    settle += last * (1 - settle) * incoming
+    color = color + (self.static.astype(float) - color) * settle[:, None]
+    origin = smooth(PHASE / 0.024)
+    alpha = smooth(age / 0.018) * (origin + (1 - origin) * smooth((age - 1) / 0.018))
+    self.pixels[:, :3] = np.rint(self.origin + (color - self.origin) * alpha[:, None])
+
+
+# UVs stay local under every camera, projection and preview transform.
+FRAGMENT = (
+  GL_VERSION
+  + """
+in vec2 fragTexCoord;
+uniform sampler2D texture0;
+uniform vec4 geometry; // outer width, outer height, inner radius, stroke
+out vec4 finalColor;
+void main() {
+  vec2 size = geometry.xy, p = fragTexCoord - 0.5;
+  float radius = geometry.z + geometry.w;
+  vec2 q = abs(p)*size - size*0.5 + radius;
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  float aa = max(fwidth(d), 0.001);
+  float coverage = clamp(0.5-d/aa,0.0,1.0)*clamp(0.5+(d+geometry.w)/aa,0.0,1.0);
+  vec2 hit = 0.5 + p*(0.5/max(max(abs(p.x),abs(p.y)),0.00001));
+  float w=size.x, h=size.y;
+  float dist=abs(p.y)>=abs(p.x) ? (p.y<0.0 ? hit.x*w : w+h+(1.0-hit.x)*w)
+                                : (p.x>0.0 ? w+hit.y*h : 2.0*w+h+(1.0-hit.y)*h);
+  float phase=(dist-w*0.5)/(2.0*(w+h));
+  finalColor=vec4(texture(texture0,vec2(fract(phase+0.5/1024.0),0.5)).rgb,coverage);
+}
+"""
+)
+VERTEX = (
+  GL_VERSION
+  + """
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+uniform mat4 mvp;
+out vec2 fragTexCoord;
+void main() { fragTexCoord=vertexTexCoord; gl_Position=mvp*vec4(vertexPosition,1.0); }
+"""
+)
+
+
+class StatusEdge:
+  def __init__(self):
+    self.shader = self.texture = self.bounds = None
+    self.failed = False
+    self.sweep = Sweep()
+
+  def prepare(self):
+    if self.shader is not None or self.failed or not rl.is_window_ready():
+      return
+    self.shader = rl.load_shader_from_memory(VERTEX, FRAGMENT)
+    self.location = rl.get_shader_location(self.shader, 'geometry')
+    if self.location >= 0:
+      image = rl.gen_image_color(SAMPLES, 1, rl.WHITE)
+      try:
+        self.texture = rl.load_texture_from_image(image)
+      finally:
+        rl.unload_image(image)
+    if self.texture is None or not self.texture.id:
+      self.close()
+      self.failed = True
+      return
+    rl.set_texture_filter(self.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+    rl.set_texture_wrap(self.texture, rl.TextureWrap.TEXTURE_WRAP_REPEAT)
+
+  def layout(self, rect, stroke):
+    x, y = rect.x - stroke, rect.y - stroke
+    w, h = rect.width + 2 * stroke, rect.height + 2 * stroke
+    radius = min(rect.width, rect.height) * 0.06
+    band = min(math.ceil(radius + stroke + 1), h / 2, w / 2)
+    # Batch straight strips and four corner tiles. The shader never covers the road interior.
+    narrow = min(stroke + 1, band)
+    bands = [(i, j, band, band) for i in (0, w - band) for j in (0, h - band)]
+    bands += [(band, j, w - 2 * band, narrow) for j in (0, h - narrow)]
+    bands += [(i, band, narrow, h - 2 * band) for i in (0, w - narrow)]
+    self.tiles = [(rl.Rectangle(i / w * SAMPLES, j / h, b / w * SAMPLES, c / h), rl.Rectangle(x + i, y + j, b, c)) for i, j, b, c in bands if b > 0 and c > 0]
+    self.geometry = np.array([w, h, radius, stroke], dtype=np.float32)
+    self.zero = rl.Vector2(0, 0)
+    distance = (PHASE * (2 * (w + h)) + w / 2) % (2 * (w + h))
+    px = np.interp(distance, [0, w, w + h, 2 * w + h, 2 * (w + h)], [0, 1, 1, 0, 0])
+    py = np.interp(distance, [0, w, w + h, 2 * w + h, 2 * (w + h)], [0, 0, 1, 1, 0])
+    self.diagonal = 0.74 * px + 0.26 * py
+
+  def draw(self, rect, segments, stroke, color, warning):
+    role = color.r, color.g, color.b
+    if warning or role not in COLORS and role != OFF or self.failed:
+      self.sweep.role = self.sweep.started = None
+      rl.draw_rectangle_rounded_lines_ex(rect, 0.12, segments, stroke, color)
+      return
+    self.prepare()
+    if self.texture is None:
+      rl.draw_rectangle_rounded_lines_ex(rect, 0.12, segments, stroke, color)
+      return
+    bounds = rect.x, rect.y, rect.width, rect.height, stroke
+    resized = bounds != self.bounds
+    if resized:
+      self.bounds = bounds
+      self.layout(rect, stroke)
+      self.sweep.role = None
+    if role != self.sweep.role or self.sweep.started is not None:
+      now = rl.get_time()
+      self.sweep.select(role, self.diagonal, now)
+      self.sweep.advance(now)
+      rl.update_texture(self.texture, self.sweep.pixels)
+    if role == OFF:
+      rl.draw_rectangle_rounded_lines_ex(rect, 0.12, segments, stroke, color)
+      return
+    rl.begin_shader_mode(self.shader)
+    try:
+      if resized or getattr(self, '_uploaded_geometry', None) is not self.geometry:
+        rl.set_shader_value(self.shader, self.location, self.geometry, rl.ShaderUniformDataType.SHADER_UNIFORM_VEC4)
+        self._uploaded_geometry = self.geometry
+      for src, dest in self.tiles:
+        rl.draw_texture_pro(self.texture, src, dest, self.zero, 0.0, rl.WHITE)
+    finally:
+      rl.end_shader_mode()
+
+  def close(self):
+    if rl.is_window_ready():
+      if self.texture is not None:
+        rl.unload_texture(self.texture)
+      if self.shader is not None:
+        rl.unload_shader(self.shader)
+    self.shader = self.texture = self.bounds = None

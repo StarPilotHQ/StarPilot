@@ -118,7 +118,10 @@ def test_gas_override_blinks_only_selected_bars_and_clears_on_disengagement(disp
 
 
 @pytest.mark.parametrize('profile', list(Profile))
-def test_traffic_accent_is_stable_without_labels_and_restores_personality(display, profile):
+def test_traffic_accent_is_stable_without_labels_and_restores_personality(display, profile, monkeypatch):
+  from itertools import count
+  frames = count()
+  monkeypatch.setattr(rl, 'get_time', lambda: next(frames) / 60)
   display.fonts.profile = profile
   state = road(personality=2, traffic_mode=True, traffic_display=TrafficDisplay('active', 'TRAFFIC'))
   draws = settle(display, state)
