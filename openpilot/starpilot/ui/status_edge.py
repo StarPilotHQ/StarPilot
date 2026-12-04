@@ -64,12 +64,21 @@ class Sweep:
       self.role = role
     elif not resized:
       return
+    self.diagonal = diagonal
     self.static = ramp(role)[((1.0 - diagonal) * 511).astype(int)] if role in COLORS else role
+    if self.boosting:
+      self.set_boost_gradient()
     if self.started is None:
-      self.pixels[:, :3] = self.static
+      self.pixels[:, :3] = self.boost_static if self.boosting else self.static
+
+  def set_boost_gradient(self):
+    shade = np.array((133, 89, 48))
+    light = np.array((255, 234, 189))
+    self.boost_static = np.rint(light + (shade - light) * self.diagonal[:, None]).astype(np.uint8)
 
   def start_boost(self, now):
     self.boosting = True
+    self.set_boost_gradient()
     self.started = now
 
   def stop_boost(self):
@@ -83,15 +92,17 @@ class Sweep:
     elapsed = max(0.0, now - self.started)
     if self.boosting:
       if elapsed >= BOOST_DURATION:
-        self.stop_boost()
+        self.started = None
+        self.pixels[:, :3] = self.boost_static
         return
-      head = elapsed / BOOST_DURATION * 1.10
+      head = elapsed / BOOST_DURATION * 1.12
       behind = head - PHASE
       onset = smooth(behind / 0.026)
       tail = onset * (1 - smooth(behind / 0.115))
       glint = onset * np.clip(sum(strength * np.exp(-((behind - offset) / 0.017) ** 2)
                                  for offset, strength in ((.014, .9), (.061, .42), (.09, .25))), 0, 1)
-      color = self.static + (BOOST_BODY - self.static) * (.85 * tail[:, None])
+      base = self.static + (self.boost_static.astype(float) - self.static) * smooth(behind / 0.115)[:, None]
+      color = base + (BOOST_BODY - base) * (.85 * tail[:, None])
       self.pixels[:, :3] = np.rint(color + (BOOST_GLINT - color) * glint[:, None])
       return
     n = elapsed / LAP
@@ -273,13 +284,14 @@ class StatusEdge:
     elif resized or role != self.sweep.role or self.sweep.started is not None or boost_changed:
       self.solid_role = None
       now = rl.get_time()
+      if not boost and self.sweep.boosting:
+        self.sweep.stop_boost()
       self.sweep.select(role, self.diagonal, now, resized=resized)
       if entering:
         self.sweep.started = now
-      if boost_changed and boost and role in COLORS and not over_grey:
+      if boost and not self.sweep.boosting and role in COLORS and not over_grey:
+        self.entry_sweep = False
         self.sweep.start_boost(now)
-      elif boost_changed and not boost and self.sweep.boosting:
-        self.sweep.stop_boost()
       self.sweep.advance(now, over_grey=over_grey)
       if self.sweep.started is None:
         self.entry_sweep = False
