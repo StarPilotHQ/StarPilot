@@ -17,6 +17,7 @@ from dataclasses import replace
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.starpilot.ui.layout_preview_transport import SCENES, validate_preview_document
+from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION
 from openpilot.starpilot.ui.developer_preview import OnroadVisualPreview
 from openpilot.starpilot.ui.onroad_customization import (camera_widgets, PROFILES, ROAD_BASE_WIDTH, RUNTIME_PREVIEW_WIDGETS, fit_to_road, placement,
                                                          validate_document, widget_size)
@@ -291,7 +292,7 @@ class _Canvas:
       widget = PROFILES[str(self.profile)]["widgets"][key]
       if self.profile == Profile.COMPACT:
         target = rl.Rectangle(position["x"], position["y"], widget["width"], widget["height"])
-        rl.draw_rectangle_rounded(target, 0.44, 16, rl.Color(21, 44, 57, 90))
+        rl.draw_rectangle_rounded(target, 2 * COMPACT_CORNER_FRACTION, 16, rl.Color(21, 44, 57, 90))
         continue
       radius = widget["width"] / 2
       shift = state.viewport_width - 1860 if self.profile == Profile.LARGE and key == "pip_right" and self.viewport is None else 0

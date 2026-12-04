@@ -82,8 +82,8 @@ void main() {
 }
 """
 
-# Fraction of the compact panel's short side used by the road, side camera and its warning rim.
-COMPACT_CORNER_FRACTION = 0.22
+# Big UI's default outer radius is its inner radius plus the outward stroke.
+COMPACT_CORNER_FRACTION = (0.06 * (1080 - 2 * 30) + 30) / 1080
 
 PIP_CURVED_FRAGMENT_SHADER = PIP_SHADER_VERSION + """
 in vec2 fragTexCoord;

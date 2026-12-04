@@ -62,7 +62,7 @@ class TestOnroadBorder(unittest.TestCase):
     for percent in range(50, 101, 5):
       rect, stroke = onroad_border.compact_border({"borderWidth": percent})
       outer_radius = min(rect.width, rect.height) * onroad_border.compact_roundness(stroke) / 2 + stroke
-      self.assertAlmostEqual(outer_radius, 52.8)
+      self.assertAlmostEqual(outer_radius / 240, 91.2 / 1080)
       self.assertEqual((rect.x - stroke, rect.y - stroke, rect.x + rect.width + stroke, rect.y + rect.height + stroke),
                        (0, 0, 476, 240))
 

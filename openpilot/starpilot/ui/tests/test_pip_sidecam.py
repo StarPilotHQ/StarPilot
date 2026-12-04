@@ -349,7 +349,7 @@ def test_curved_pip_draws_red_rim_only_for_warning():
   with patch.object(pip_render, "rl") as graphics, patch.object(pip_render, "COMMA_HARDWARE", False):
     renderer._draw(Mock(), Mock(), frame, Rect(10, 20, 200, 100), 0, 0, 50, False, warning=True)
     graphics.draw_rectangle_rounded_lines_ex.assert_called_once()
-    assert graphics.draw_rectangle_rounded_lines_ex.call_args.args[1:4] == (0.44, 16, 4)
+    assert graphics.draw_rectangle_rounded_lines_ex.call_args.args[1:4] == (2 * pip_render.COMPACT_CORNER_FRACTION, 16, 4)
     graphics.draw_rectangle_rounded_lines_ex.reset_mock()
     renderer._draw(Mock(), Mock(), frame, Rect(10, 20, 200, 100), 0, 0, 50, False)
     graphics.draw_rectangle_rounded_lines_ex.assert_not_called()
