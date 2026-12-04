@@ -349,6 +349,13 @@ class CarInterface(CarInterfaceBase):
     from opendbc.car.hyundai.legacy_long_aol import CARS as legacy_long_cars
     if candidate == CAR.KIA_CARNIVAL_2025 and any(fw.ecu == Ecu.fwdCamera and fw.fwVersion == CARNIVAL_2027_CAMERA_FW for fw in car_fw):
       ret.alphaLongitudinalAvailable = False
+    if (candidate == CAR.KIA_NIRO_EV_2ND_GEN and
+        ret.flags == (HyundaiFlags.CANFD | HyundaiFlags.EV | HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.CANFD_LKA_STEER_MSG_ALT) and
+        any(fw.ecu == Ecu.adas and fw.address == 0x730 and fw.bus == 1 and
+            fw.fwVersion == b'\xf1\x00SG2 ADRV 1.00 1.05 220609' for fw in car_fw) and
+        any(fw.ecu == Ecu.fwdCamera and fw.address == 0x7C4 and fw.bus == 1 and
+            fw.fwVersion == b'\xf1\x00SG2EMFC  AT USA LHD 1.01 1.08 99211-AT000 220531' for fw in car_fw)):
+      ret.alphaLongitudinalAvailable = False
     ret.openpilotLongitudinalControl = not i30 and alpha_long and ret.alphaLongitudinalAvailable and candidate not in legacy_long_cars
     if (candidate in (CAR.KIA_CARNIVAL_2025, CAR.KIA_CARNIVAL_HEV_4TH_GEN) and
         ret.flags & HyundaiFlags.CANFD_ALT_BUTTONS and 0x1aa in fingerprint[CAN.ECAN] and

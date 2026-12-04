@@ -112,3 +112,37 @@ def test_niro_only_replaces_parked_inactive_scc_with_observed_factory_body(gear,
       if expect_factory_idle:
         assert data[8] == data[12] == 0
   assert any(address == 0x1A0 for address, _, _ in frames)
+
+
+@pytest.mark.parametrize(('hda2', 'both_firmware_match', 'alpha', 'allowed'), (
+  (True, True, True, False),
+  (True, True, False, False),
+  (True, False, True, True),
+  (False, True, True, True),
+))
+def test_niro_cruise_fault_firmware_keeps_factory_cruise(hda2, both_firmware_match, alpha, allowed):
+  from opendbc.car.hyundai.canfd_stock_aol import qualified as stock_qualified
+  from opendbc.car.hyundai.generic_hda2_startup import required
+
+  fingerprint = gen_empty_fingerprint()
+  fingerprint[int(hda2)].update({0x130: 16, 0x1CF: 8, 0x1BA: 24})
+  fingerprint[1 if hda2 else 2][0x1A0] = 32
+  if hda2:
+    fingerprint[2].update({0x110: 32, 0x362: 32})
+  firmware = [
+    structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.adas, address=0x730, bus=1,
+                           fwVersion=b'\xf1\x00SG2 ADRV 1.00 1.05 220609'),
+    structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.fwdCamera, address=0x7C4, bus=1,
+                           fwVersion=b'\xf1\x00SG2EMFC  AT USA LHD 1.01 1.08 99211-AT000 220531' if both_firmware_match else b'other'),
+  ]
+  cp = CarInterface.get_params(CAR.KIA_NIRO_EV_2ND_GEN, fingerprint, firmware, alpha, False, False)
+  assert cp.alphaLongitudinalAvailable == allowed
+  assert cp.openpilotLongitudinalControl == (allowed and alpha)
+  if hda2 and both_firmware_match:
+    assert not required(cp)
+    assert cp.pcmCruise and not cp.dashcamOnly and cp.deprecated.enableBsm
+    assert cp.safetyConfigs[0].safetyParam == 0x91
+    assert stock_qualified(cp)
+    ci = CarInterface(cp)
+    ci.CS.update_canfd(ci.can_parsers)
+    assert 0x1BA in ci.can_parsers[Bus.pt].message_states
