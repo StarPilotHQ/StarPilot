@@ -210,6 +210,7 @@ class DriveStatsOwner:
     self._corrupt = False
     self._pending = 0
     self._cursor = 0
+    self._inventory_cursor = 0
     self._legacy_imported = False
     self._legacy_totals = {}
     self._load()
@@ -379,8 +380,17 @@ class DriveStatsOwner:
         self._pending = 0
         route_ids = {route.get('routeId') for route in routes if isinstance(route, dict) and type(route.get('routeId')) is str}
         self._failures = {key: value for key, value in self._failures.items() if key in route_ids}
+      def scan_order(route):
+        route_id = route.get('routeId', '') if isinstance(route, dict) else ''
+        token = route_id.rsplit('|', 1)[-1] if isinstance(route_id, str) else ''
+        return token[8:10] == '--', token
+
+      ordered = sorted(routes, key=scan_order, reverse=True)
+      start = self._inventory_cursor % len(ordered) if ordered else 0
+      end = min(start + MAX_SCAN_ROUTES, len(ordered))
+      self._inventory_cursor = end if end < len(ordered) else 0
       candidates = []
-      for route in routes[:MAX_SCAN_ROUTES]:
+      for route in ordered[start:end]:
         if not self._allowed():
           break
         route_id = route.get('routeId')

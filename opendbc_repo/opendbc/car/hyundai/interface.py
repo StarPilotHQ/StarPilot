@@ -456,7 +456,7 @@ class CarInterface(CarInterfaceBase):
       ret.radarUnavailable = True
       ret.autoResumeSng = False
       ret.flags &= ~HyundaiFlags.SEND_LFA.value
-      ret.minSteerSpeed = 5.0
+      ret.minSteerSpeed = 0.0
       ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.hyundai, 0x6200)]
 
     return ret

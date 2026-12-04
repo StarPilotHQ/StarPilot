@@ -352,12 +352,16 @@ class CarController(CarControllerBase):
           not camera or camera["CR_Lkas_StrToqReq"] != 0 or camera["CF_Lkas_ActToi"] or camera["CF_Lkas_ToiFlt"]):
         self.i30_hud_owned = False
         return can_sends
-      healthy = (apply_steer_req and CS.out.canValid and not CS.out.canTimeout and
+      healthy = (CS.out.canValid and not CS.out.canTimeout and
                  not CS.out.steerFaultTemporary and not CS.out.steerFaultPermanent and not CS.out.brakePressed and
                  not camera["CF_Lkas_FcwBasReq"] and not camera["CF_Lkas_FcwCollisionWarning"] and
                  not camera["CF_Lkas_LdwsLHWarning"] and not camera["CF_Lkas_LdwsRHWarning"])
       display = (camera["CF_Lkas_LdwsSysState"], camera["CF_Lkas_SysWarning"])
-      self.i30_hud_owned = healthy and (display == (0, 0) or (self.i30_hud_owned and display == (15, 15)))
+      self.i30_hud_owned = healthy and (
+        (apply_steer_req and hyundaican.i30_camera_quiet(camera)) or
+        (self.i30_hud_owned and (apply_steer_req or torque_fault) and
+         (hyundaican.i30_camera_quiet(camera) or display == (15, 15)))
+      )
 
     # HUD messages
     hud_enabled = CC.enabled or (self.CP.carFingerprint == CAR.KIA_STINGER_2022 and CC.latActive)

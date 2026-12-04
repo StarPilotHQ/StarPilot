@@ -25,6 +25,7 @@ def test_i30_yields_to_factory_camera_before_sending_any_torque():
   ci = i30_interface()
   assert ci.CC.params.STEER_MAX == 150
   assert ci.CP.safetyConfigs[0].safetyParam == 0x6200
+  assert ci.CP.minSteerSpeed == 0
   state = structs.CarState.new_message(vEgo=12)
   state.cruiseState.enabled = True
   ci.CS.out = state.as_reader()
@@ -56,6 +57,10 @@ def test_i30_yields_to_factory_camera_before_sending_any_torque():
 
 @pytest.mark.parametrize("camera_state,camera_warning,camera_fault,steer_req,expected", [
   (0, 0, False, True, (3, 0)),
+  (1, 0, False, True, (3, 0)),
+  (3, 0, False, True, (3, 0)),
+  (4, 0, False, True, (4, 0)),
+  (1, 4, False, True, (1, 4)),
   (15, 15, False, True, (15, 15)),
   (0, 0, True, True, (0, 0)),
   (0, 0, False, False, (0, 0)),
@@ -74,13 +79,15 @@ def test_i30_lkas_hud_uses_host_state_only_with_a_healthy_idle_camera(camera_sta
 
 
 
-def test_i30_replaces_15_15_only_after_a_healthy_steering_handoff():
+@pytest.mark.parametrize("idle_state", (0, 1, 3))
+def test_i30_replaces_15_15_only_after_a_healthy_steering_handoff(idle_state):
   ci = i30_interface()
   state = structs.CarState.new_message(vEgo=16, canValid=True)
   state.cruiseState.enabled = True
   control = structs.CarControl.new_message(enabled=True, latActive=True)
   control.hudControl.leftLaneVisible = control.hudControl.rightLaneVisible = True
   quiet = dict.fromkeys(ci.can_parsers[Bus.cam].vl["LKAS11"], 0)
+  quiet["CF_Lkas_LdwsSysState"] = idle_state
   warning = {**quiet, "CF_Lkas_LdwsSysState": 15, "CF_Lkas_SysWarning": 15}
 
   def send(camera):
@@ -98,6 +105,14 @@ def test_i30_replaces_15_15_only_after_a_healthy_steering_handoff():
   control.hudControl.visualAlert = structs.CarControl.HUDControl.VisualAlert.steerRequired
   assert send(warning) == (3, 3)
   control.hudControl.visualAlert = structs.CarControl.HUDControl.VisualAlert.none
+
+  # Scheduled EPS request cuts still clear ActToi and set the Toi fault bit.
+  # Only the redundant camera cluster warning stays under display ownership.
+  frames = ci.CC.create_can_msgs(False, 0, True, 0, 0, False, control.hudControl, control.actuators, ci.CS, control)
+  _, inactive, _ = frames[0]
+  assert ((inactive[0] >> 2) & 15, (inactive[0] >> 6) | ((inactive[1] & 3) << 2)) == (3, 0)
+  assert inactive[3] & 0x18 == 0x10
+  assert send(warning) == (3, 0)
 
   state.steerFaultTemporary = True
   assert send(warning) == (15, 15)
