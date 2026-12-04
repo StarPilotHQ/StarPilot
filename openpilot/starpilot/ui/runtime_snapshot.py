@@ -532,6 +532,8 @@ class RuntimeSnapshotAdapter:
     display_plan = display_message(sm, 'longitudinalPlan', now_ns, after_frame=after) if started else None
     display_lead = bool(display_plan is not None and
                         (display_plan.hasLead or getattr(display_plan, 'longitudinalPlanSource', None) == 'lead1'))
+    radar_lead = bool(display_plan is not None and
+                        (display_plan.hasRadarLead or getattr(display_plan, 'longitudinalPlanSource', None) == 'lead1'))
     display_force_stop = display_message(sm, 'starpilotLongitudinalPlan', now_ns, after_frame=after) if started else None
     display_events = _message_at_age(sm, 'onroadEvents', now_ns, after, EVENTS_DISPLAY_MAX_AGE_NS) if started else None
     display_monitor = display_message(sm, 'driverMonitoringState', now_ns, after_frame=after) if started else None
@@ -926,6 +928,7 @@ class RuntimeSnapshotAdapter:
                                                              not display_car.brakePressed) else 0.,
                          personality=list(Personality).index(persona),
                          lead_detected=display_lead,
+                         radar_lead_detected=radar_lead,
                          gas_pressed_override=bool(display_events is not None and any(
                            e.name == log.OnroadEvent.EventName.gasPressedOverride for e in display_events)),
                          right_hand_drive=getattr(self, '_display_rhd', False),
