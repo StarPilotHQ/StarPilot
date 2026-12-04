@@ -263,7 +263,8 @@ class StatusEdge:
       y, x = np.ogrid[:side, :side]
       distance = np.hypot(radius - x - 0.5, radius - y - 0.5) - radius
       mask = np.zeros((side, side, 4), dtype=np.uint8)
-      mask[:, :, 3] = np.rint(255 * np.clip(distance + 0.5, 0, 1))
+      mask[:, :, :3] = np.rint(255 * np.clip(0.5 - distance, 0, 1))[:, :, None]
+      mask[:, :, 3] = np.rint(255 * np.clip(distance + stroke + 0.5, 0, 1))
       if self.corner_mask is not None:
         rl.unload_texture(self.corner_mask)
       image = rl.gen_image_color(side, side, rl.BLACK)
@@ -281,9 +282,15 @@ class StatusEdge:
           self.corner_tiles.append((source, rl.Rectangle(left, top, side, side)))
       self.corner_origin = rl.Vector2(0, 0)
       self.corner_key = key
-    rl.draw_rectangle_rounded_lines_ex(rect, roundness, segments, stroke, color)
+    left, top = int(rect.x - stroke), int(rect.y - stroke)
+    w, h = int(rect.width + 2 * stroke), int(rect.height + 2 * stroke)
+    side = self.corner_mask.width
+    for y in (top, top + h - stroke):
+      rl.draw_rectangle(left + side, y, w - 2 * side, stroke, color)
+    for x in (left, left + w - stroke):
+      rl.draw_rectangle(x, top + side, stroke, h - 2 * side, color)
     for source, target in self.corner_tiles:
-      rl.draw_texture_pro(self.corner_mask, source, target, self.corner_origin, 0, rl.WHITE)
+      rl.draw_texture_pro(self.corner_mask, source, target, self.corner_origin, 0, color)
 
   def draw(self, rect, segments, stroke, color, warning, *, boost=False, finish_boost=True, roundness=0.12, halves=(None, None)):
     role = color.r, color.g, color.b

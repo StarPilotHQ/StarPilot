@@ -16,7 +16,7 @@ SOURCE_ROW_HEIGHT = 76
 PADDING = 24
 
 LIMIT_RECTS = {'large': (318, 75, math.ceil(SIGN_WIDTH * LARGE_SIGN_SCALE), LIMIT_ROW_HEIGHT),
-               'compact': (320, 16, SIGN_WIDTH, SIGN_HEIGHT)}
+               'compact': (314, 10, SIGN_WIDTH, SIGN_HEIGHT)}
 
 CONFIRMATION_SCALE = {'large': LARGE_SIGN_SCALE, 'compact': 1.0}
 # The open prompt's Accept/Reject buttons are sized for fingers, which do not change with viewing distance.
@@ -31,9 +31,10 @@ CONFIRMATION_PADDING = 8
 def confirmation_bounds(profile, x, y, *, opened=False):
   # Opening keeps the notice's top; the buttons' width stays at finger size.
   scale = CONFIRMATION_SCALE[profile]
-  width = 2 * CONFIRMATION_PADDING + 2 * CONFIRMATION_BUTTON[profile] + CONFIRMATION_GAP if opened else 240
+  padding = 3 if profile == 'compact' else CONFIRMATION_PADDING
+  width = 2 * padding + 2 * CONFIRMATION_BUTTON[profile] + CONFIRMATION_GAP if opened else 240
   # Large starts where the sign's tap area does, clear of a three-digit SET.
-  left = x + 218 if profile == 'large' else x - 172 if opened else x - 100
+  left = x + 218 if profile == 'large' else x - 162 if opened else x - 100
   top = y - (12 if profile == 'large' else 8)
   # The large notice keeps its original spacing below a number on SET's row; its box is transparent.
   height = CONFIRMATION_HEIGHT[profile] if opened else (184 if profile == 'large' else 159)
@@ -43,8 +44,9 @@ def confirmation_bounds(profile, x, y, *, opened=False):
 def confirmation_buttons(profile, bounds):
   left, top, _, bottom = bounds
   scale = PROMPT_SCALE[profile]
-  return tuple((left + (CONFIRMATION_PADDING + x) * scale, top + CONFIRMATION_HEADER * CONFIRMATION_SCALE[profile],
-                left + (CONFIRMATION_PADDING + x + CONFIRMATION_BUTTON[profile]) * scale, bottom)
+  padding = 3 if profile == 'compact' else CONFIRMATION_PADDING
+  return tuple((left + (padding + x) * scale, top + CONFIRMATION_HEADER * CONFIRMATION_SCALE[profile],
+                left + (padding + x + CONFIRMATION_BUTTON[profile]) * scale, bottom)
                for x in (0, CONFIRMATION_BUTTON[profile] + CONFIRMATION_GAP))
 
 
