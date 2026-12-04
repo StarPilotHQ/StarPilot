@@ -250,3 +250,8 @@ def test_an_adapter_without_hands_free_yet_waits_or_asks_for_the_car(sup, profil
   with pytest.raises(RuntimeError, match=expected):
     sup._attempt(None)
   bluez.connect_device.assert_not_called()
+
+
+def test_unofficial_dongle_keeps_projecting_after_the_drive():
+  # These dongles drop hands-free after Wi-Fi setup; without this the session is cut every 60 s offroad.
+  assert car_profiles.tuning(config(car_profile_override="unofficial"))["stay_while_projecting"] is True
