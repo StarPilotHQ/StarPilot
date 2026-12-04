@@ -135,6 +135,7 @@ class TransportPauseFeedback:
     self.last_cancel_source_ns = 0
     self.honda_brake_ns = 0
     self.volkswagen_brake_event = None
+    self.ford_cancel = None
     self.honda_cancel_ns = 0
     self.gm_withdrawal_ns = 0
     self.retention_qualified = False
@@ -273,12 +274,17 @@ class TransportPauseFeedback:
               log.OnroadEvent.EventName.buttonCancel)) for event in sm['onroadEvents'])):
       return None
     native = independent_lateral_health(sm, cp, cs, self.session, now_ns)
+    ford_cancel_event = bool(ford_withdrawal and 0 < event_ns <= now_ns and (now_ns - event_ns <= AXIS_MAX_AGE_NS or
+      native is not None and native.observedMonoTime < event_ns == axis.faultEventMonoTime <= axis.observedMonoTime) and
+      any(event.userDisable and event.name in (log.OnroadEvent.EventName.buttonCancel,
+        log.OnroadEvent.EventName.pcmDisable) for event in sm['onroadEvents']))
+    physical_ford_cancel = self.ford_cancel
+    ford_cancel_receipt = bool(physical_ford_cancel is not None and
+      physical_ford_cancel[1:] == (self.session, producer, int(axis.intentIntegrityEpoch)) and
+      0 < physical_ford_cancel[0] <= axis.sourceCarStateMonoTime <= now_ns <= physical_ford_cancel[0] + SAFETY_MAX_AGE_NS)
     ford_cancel_health = bool(ford_withdrawal and not cs.cruiseState.enabled and
       not axis.desiredLongitudinal and not axis.longitudinalActive and
-      0 < event_ns <= now_ns and (now_ns - event_ns <= AXIS_MAX_AGE_NS or
-        native is not None and native.observedMonoTime < event_ns == axis.faultEventMonoTime <= axis.observedMonoTime) and
-      any(event.userDisable and event.name in (log.OnroadEvent.EventName.buttonCancel,
-        log.OnroadEvent.EventName.pcmDisable) for event in sm['onroadEvents']) and
+      (ford_cancel_event or ford_cancel_receipt) and
       0 < int(sm.logMonoTime['pandaStates']) <= now_ns and
       now_ns - int(sm.logMonoTime['pandaStates']) <= SAFETY_MAX_AGE_NS)
     brake_health = bool(((ford_withdrawal or classic_brake) and cs.brakePressed or volkswagen_withdrawal or
@@ -1188,6 +1194,7 @@ class TransportPauseFeedback:
         self.ordinary_warning_retained = False
         self.ordinary_brake_proof = None
         self.volkswagen_brake_event = None
+        self.ford_cancel = None
         self.ordinary_warning_pending_baseline = None
         self.temporary_eps_event_ns = 0
         self.mazda_restriction_ns = 0
@@ -1213,6 +1220,16 @@ class TransportPauseFeedback:
         same_cp)
       continuity = bool(not self.session or axis.sessionId == self.session and
         (axis.sequence > self.sequence or axis.sequence == self.sequence and signature == self.signature))
+      if cp.brand == 'ford' and latched and current and continuity and cs.buttonEvents and self.ford_cancel is None:
+        from opendbc.car import structs
+        from openpilot.starpilot.car.ford.aol import qualified as ford_qualified
+        if (cp.openpilotLongitudinalControl and ford_qualified(cp, marked_only=True) and
+            cs.canValid and not cs.canTimeout and cs.cruiseState.enabled and axis.longitudinalActive and
+            self.lateral_inventory and self.session and intent_producer_session == self.availability_producer and
+            signature[14:16] == (intent_producer_session, self.availability_epoch) and
+            any(b.type == structs.CarState.ButtonEvent.Type.cancel and b.pressed for b in cs.buttonEvents)):
+          # The parsed edge can precede both the cruise-off event and native echo.
+          self.ford_cancel = (now_ns, self.session, intent_producer_session, int(axis.intentIntegrityEpoch))
       pending_paddle = self.subaru_paddle_denial
       if pending_paddle is not None and not pending_paddle[3] and (
           not current or not continuity or now_ns - pending_paddle[0] > AXIS_MAX_AGE_NS):
@@ -1648,6 +1665,10 @@ class TransportPauseFeedback:
         self.signature = signature
         return False
       if transport_healthy:
+        if self.ford_cancel is not None and (
+            now_ns - self.ford_cancel[0] > SAFETY_MAX_AGE_NS or
+            native is not None and not native.requestedLongitudinal):
+          self.ford_cancel = None
         if not latched or native is not None and not native.requestedLongitudinal:
           self.gm_withdrawal_ns = 0
         if native is not None and not native.requestedLongitudinal:
