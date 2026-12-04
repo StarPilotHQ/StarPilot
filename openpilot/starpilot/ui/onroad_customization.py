@@ -808,7 +808,7 @@ def validate_document(value):
   if 'speedAlign' in value:
     result['speedAlign'] = value['speedAlign']
   result['reduceMotion'] = value.get('reduceMotion', False)
-  if value.get('borderWidth', 100) != 100:
+  if 'borderWidth' in value:
     result['borderWidth'] = value['borderWidth']
   if 'clock24Hour' in value:
     result['clock24Hour'] = value['clock24Hour']

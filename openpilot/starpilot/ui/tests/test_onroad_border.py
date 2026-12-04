@@ -56,9 +56,11 @@ class TestOnroadBorder(unittest.TestCase):
     self.assertEqual(end.call_count, 2)
     self.assertEqual(draw.call_count, 2)
     self.assertEqual([(call.args[0].x, call.args[0].y, call.args[0].width, call.args[0].height)
-                      for call in draw.call_args_list], [(7, 7, 462, 226)] * 2)
+                      for call in draw.call_args_list], [(6, 6, 464, 228)] * 2)
 
   def test_compact_outer_arc_fits_the_road_at_every_galaxy_width(self):
+    for doc, expected in (({}, 6), ({"borderWidth": 80}, 6), ({"borderWidth": 100}, 7)):
+      self.assertEqual(onroad_border.compact_border(doc)[1], expected)
     for percent in range(50, 101, 5):
       rect, stroke = onroad_border.compact_border({"borderWidth": percent})
       outer_radius = min(rect.width, rect.height) * onroad_border.compact_roundness(stroke) / 2 + stroke

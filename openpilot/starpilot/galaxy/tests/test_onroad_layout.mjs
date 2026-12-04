@@ -76,7 +76,7 @@ const borderEditor = { state: { draft: copy(data.document), notice: "" }, editab
 OnroadLayoutPage.methods.setBorderWidth.call(borderEditor, 55)
 assert.equal(previewDocument(borderEditor.state.draft).borderWidth, 55)
 OnroadLayoutPage.methods.setBorderWidth.call(borderEditor, 100)
-assert.deepEqual(borderEditor.state.draft, data.document)
+assert.deepEqual(borderEditor.state.draft, { ...data.document, borderWidth: 100 })
 assert.ok(ONROAD_LAYOUT_TEMPLATE.includes('aria-label="Edit Screen Border"'))
 const restoredCompact = copy(data)
 for (const [id, width, height, x, y] of [["max_speed", 162, 162, 0, 0], ["speed_limit", 118, 132, 330, 20]]) {
