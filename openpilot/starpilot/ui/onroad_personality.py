@@ -35,7 +35,7 @@ class PersonalityWidget:
     def art(name, width, height):
       # Keep the full source resolution so the large profile never enlarges compact-sized textures.
       return gui_app.texture(f'icons_mici/longitudinal/{name}.png'), width, height
-    self._lead_car = (art('car', 35, 27), art('car_green', 50, 42))
+    self._lead_car = (art('car', 35, 27), art('car_radar', 50, 42), art('car_green', 50, 42), art('car_green_radar', 50, 42))
     self._distance = [(art(f'distance_{i}', w, h), art(f'distance_{i}_green', w + 28, h + 28))
                       for i, w, h in ((1, 32, 7), (2, 40, 9), (3, 48, 11))]
 
@@ -56,11 +56,11 @@ class PersonalityWidget:
         self._draw_centered((texture, 56, 48), rect, 126, 0.9 if state.stock_cruise_active else 0.32)
       return
     driver_feedback = profile == Profile.LARGE or state.appearance.wheel_pedal_feedback
-    self.draw(rect, personality=state.personality, has_lead=state.lead_detected,
+    self.draw(rect, personality=state.personality, has_lead=state.lead_detected, has_radar_lead=state.radar_lead_detected,
               longitudinal_active=state.cruise_active, traffic_mode=state.traffic_selected or state.traffic_mode,
               gas_override=state.gas_pressed_override and driver_feedback, visible=routine)
 
-  def draw(self, rect: rl.Rectangle, *, personality: int, has_lead: bool, longitudinal_active: bool,
+  def draw(self, rect: rl.Rectangle, *, personality: int, has_lead: bool, has_radar_lead: bool, longitudinal_active: bool,
            traffic_mode: bool = False, gas_override: bool = False, visible: bool = True, fit: bool = True) -> None:
     self._prepare()
     assert self._lead_car is not None
@@ -70,8 +70,8 @@ class PersonalityWidget:
     white_f, green_f = self._lead_car_filters
     if not longitudinal_active:
       white_f.x, green_f.x = white_target, 0.0
-    self._draw_centered(self._lead_car[0], rect, 100, white_f.update(white_target) * alpha, fit=fit)
-    self._draw_centered(self._lead_car[1], rect, 100, green_f.update(float(engaged_lead)) * alpha, fit=fit)
+    self._draw_centered(self._lead_car[1] if has_radar_lead else self._lead_car[0], rect, 100, white_f.update(white_target) * alpha, fit=fit)
+    self._draw_centered(self._lead_car[3] if has_radar_lead else self._lead_car[2], rect, 100, green_f.update(float(engaged_lead)) * alpha, fit=fit)
 
     now = rl.get_time()
     if self._personality is not None and personality != self._personality:
