@@ -72,7 +72,7 @@ def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action,
   assert controller.update(card, cs, cc, now + 1) is None
 
 
-def test_factory_main_cannot_adopt_and_another_button_can(tmp_path):
+def test_factory_cruise_buttons_cannot_adopt_and_another_button_can(tmp_path):
   params = SimpleNamespace(get_param_path=lambda key: tmp_path / key)
   (tmp_path / 'SLCCruiseAdjustments').write_bytes(b'1')
   owner = SimpleNamespace(vehicle_params=lambda: car_params(True), params=params, configuration_vehicle=lambda: False,
@@ -81,14 +81,18 @@ def test_factory_main_cannot_adopt_and_another_button_can(tmp_path):
   policy = SimpleNamespace(settings_supported=False, fixed_cruise_buttons=False, lkas_button_supported=True,
                            auxiliary_lkas_supported=False, distance_pause_only=False)
   with mock.patch.object(feature, '_policy', return_value=policy):
-    assert 'Adopt speed limit' not in feature.choices('MainCruiseButtonControl')
+    for key in wheel_actions.FACTORY_CRUISE_KEYS:
+      assert 'Adopt speed limit' not in feature.choices(key)
+      assert not wheel_actions.factory_button_adopt_allowed(car_params(True), key)
     assert 'Adopt speed limit' in feature.choices('LKASButtonControl')
+    assert wheel_actions.factory_button_adopt_allowed(car_params(True), 'LKASButtonControl')
     owner.vehicle_params = lambda: car_params(False)
     owner.longitudinal_available = lambda: True
     (tmp_path / 'SLCCruiseAdjustments').write_bytes(b'0')
     assert 'Adopt speed limit' in feature.choices('MainCruiseButtonControl')
-  assert not wheel_actions.main_adopt_allowed(car_params(True))
-  assert wheel_actions.main_adopt_allowed(car_params(False))
+    for key in wheel_actions.FACTORY_CRUISE_KEYS:
+      assert 'Adopt speed limit' in feature.choices(key)
+      assert wheel_actions.factory_button_adopt_allowed(car_params(False), key)
 
 
 def test_new_acceptance_does_not_send_while_a_step_is_unacknowledged():
@@ -100,3 +104,25 @@ def test_new_acceptance_does_not_send_while_a_step_is_unacknowledged():
   assert controller.step(second + 50_000_000, ('second',), second, 61, 50) is None
   third = first + 500_000_000
   assert controller.step(third, ('third',), third, 61, 50) == Buttons.SET_DECEL
+
+
+@pytest.mark.parametrize('marked', (False, True))
+def test_cancel_adoption_receipt_respects_stock_acc_mode(tmp_path, marked):
+  from openpilot.cereal import messaging
+  from openpilot.starpilot.controllers.tests.test_wheel_actions import DRIVE, NOW, TYPE, Publisher, services, state
+
+  key = 'CancelButtonControl'
+  (tmp_path / key).write_bytes(b'10')
+  params = SimpleNamespace(get_param_path=lambda name: tmp_path / name)
+  cp = car_params(marked)
+  publisher = wheel_actions.WheelPublisher()
+  publisher.observe(params, cp, state(), now_ns=NOW, drive_id=DRIVE)
+  publisher.observe(params, cp, state(True, button=TYPE.cancel), now_ns=NOW + 10_000_000, drive_id=DRIVE)
+  released = publisher.observe(params, cp, state(False, button=TYPE.cancel), now_ns=NOW + 20_000_000, drive_id=DRIVE)
+  assert tuple((key, code) for key, code in released if code) == (() if marked else ((key, 10),))
+
+  sink = Publisher()
+  publisher.publish(((key, 10),), cp, sink, now_ns=NOW, drive_id=DRIVE, source_car_ns=NOW, source_control_ns=NOW)
+  event = messaging.log_from_bytes(sink.events[0][1])
+  accepted = wheel_actions.WheelConsumer().accept(event, params, cp, services(cp), now_ns=NOW)
+  assert (accepted is not None) == (not marked)

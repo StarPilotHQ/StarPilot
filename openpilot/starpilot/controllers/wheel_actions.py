@@ -95,9 +95,12 @@ def button_reported(cp, key):
   return True
 
 
-def main_adopt_allowed(cp):
+FACTORY_CRUISE_KEYS = (KEYS[1], *KEYS[5:8])
+
+
+def factory_button_adopt_allowed(cp, key):
   from opendbc.car.hyundai.canfd_stock_aol import stock_slc_selected
-  return not stock_slc_selected(cp)
+  return key not in FACTORY_CRUISE_KEYS or not stock_slc_selected(cp)
 
 
 def paddle_bookmark_available(params, cp):
@@ -260,7 +263,8 @@ class WheelPublisher:
         self.paddle_held = self.paddle_armed = False
     commands = [(key, mapping[key]) for key, _ in gestures if key is not None and key not in blocked_keys and
                 key not in self.axis_keys and button_reported(cp, key) and mapping[key] in DELIVERED_ACTIONS and
-                (key != "MainCruiseButtonControl" or mapping[key] == 10 and main_adopt_allowed(cp))]
+                (key != KEYS[1] or mapping[key] == 10) and
+                (mapping[key] != 10 or factory_button_adopt_allowed(cp, key))]
     commands.extend(paddle_commands)
     if commands and not audit:
       current = capture(params)
@@ -337,9 +341,8 @@ class WheelConsumer:
       if action == 0:
         if key:
           return None
-      elif key not in KEYS or action not in DELIVERED_ACTIONS or not button_reported(cp, key):
-        return None
-      elif key == "MainCruiseButtonControl" and action == 10 and not main_adopt_allowed(cp):
+      elif (key not in KEYS or action not in DELIVERED_ACTIONS or not button_reported(cp, key) or
+            action == 10 and not factory_button_adopt_allowed(cp, key)):
         return None
       elif key == PADDLE_KEY and (action != 8 or not paddle_bookmark_available(params, cp)):
         return None
