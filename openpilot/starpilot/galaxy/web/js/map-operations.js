@@ -25,6 +25,12 @@ const PACKAGE_DETAILS = {
   missing_manifest: "The device is missing the verification file for its map software.",
   invalid_package: "The installed map software did not pass verification.",
 }
+const CATALOG_ERRORS = {
+  catalog_timeout: "The map software took too long to return the region list. Reload this page to try again.",
+  catalog_launch_failed: "The device couldn't start the software that lists map regions.",
+  catalog_process_failed: "The map software stopped with an error before it could list regions.",
+  catalog_invalid: "The map software returned a region list that Galaxy couldn't verify.",
+}
 const integer = (value) => Number.isSafeInteger(value) && value >= 0
 const nullableText = (value) => value === null || typeof value === "string" && value.length <= 128
 const bounds = (value) => value === null || Array.isArray(value) && value.length === 4 &&
@@ -157,6 +163,8 @@ export class MapOperationsClient {
         }
         if (body?.code === "package_unavailable")
           throw new Error("Offline map package is unavailable on this device.")
+        if (Object.hasOwn(CATALOG_ERRORS, body?.code))
+          throw new Error(CATALOG_ERRORS[body.code])
         if (SERVICE_PENDING.has(body?.code))
           throw new Error("Offline maps are starting up. Reconnecting automatically…")
         throw new Error(typeof body?.error === "string" && body.error ? body.error : "Offline maps are unavailable. Try again shortly.")
@@ -355,7 +363,7 @@ export const MapOperationsPanel = {
           <template v-if="setup"><p role="status">{{ setup.packageReady ? 'Map service ready.' : 'Map service setup required.' }} {{ setup.snapshotReady ? 'An offline map database is saved and selected for the next Maps service start.' : setup.packageReady && !catalogError ? 'Choose a region to download its maps.' : '' }}</p>
             <p class="gx-note">{{ formatBytes(setup.freeDiskBytes) }} available storage. {{ setup.parked ? 'Parked downloads available.' : 'Park to download maps.' }}</p></template>
           <GxNotice tone="danger" title="Speed Limit Maps error" v-if="needsSupport">
-            <p v-if="error">{{ error }}</p>
+            <p v-if="error && !(setup?.packageReady && error === 'Offline map package is unavailable on this device.')">{{ error }}</p>
             <p v-if="operation?.errorCode">{{ errorLabel(operation.errorCode) }} ({{ operation.errorCode }}).</p>
             <p>{{ packageDetail }}</p>
             <p v-if="setup?.packageReady === false">Check for a device software update, then try again. Your saved map selection is retained.</p>
