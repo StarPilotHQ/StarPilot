@@ -128,13 +128,16 @@ void main() {
   vec2 q = abs(p)*size - size*0.5 + radius;
   float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
   float aa = max(fwidth(d), 0.001);
-  float coverage = clamp(0.5-d/aa,0.0,1.0)*clamp(0.5+(d+geometry.w)/aa,0.0,1.0);
+  // Composite the rounded outer edge against the black bezel. Transparent exterior
+  // texels would expose the rectangular camera and HUD underneath the corners.
+  float bezelEdge = clamp(0.5-d/aa,0.0,1.0);
+  float coverage = clamp(0.5+(d+geometry.w)/aa,0.0,1.0);
   vec2 hit = 0.5 + p*(0.5/max(max(abs(p.x),abs(p.y)),0.00001));
   float w=size.x, h=size.y;
   float dist=abs(p.y)>=abs(p.x) ? (p.y<0.0 ? hit.x*w : w+h+(1.0-hit.x)*w)
                                 : (p.x>0.0 ? w+hit.y*h : 2.0*w+h+(1.0-hit.y)*h);
   float phase=(dist-w*0.5)/(2.0*(w+h));
-  finalColor=vec4(texture(texture0,vec2(fract(phase+0.5/1024.0),0.5)).rgb,coverage);
+  finalColor=vec4(texture(texture0,vec2(fract(phase+0.5/1024.0),0.5)).rgb*bezelEdge,coverage);
 }
 """
 )
