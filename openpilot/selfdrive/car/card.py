@@ -191,6 +191,7 @@ class Car:
         self.pm.sock['aolIntentWire'] = messaging.pub_sock('aolIntentWire')
 
     self.kona_radar_capture = False
+    self.adas_interceptor_probe = None
     if CI is None:
       print("Waiting for CAN messages...")
       while True:
@@ -215,6 +216,11 @@ class Car:
           cloudlog.event("kona_radar_test", phase="passive_capture")
           return kona_radar_test.prepare_capture(cp)
         initialize_aol_preference(cp)
+        if not REPLAY and cp.brand == 'hyundai':
+          from opendbc.car.hyundai.adas_drv_interceptor import InterceptorProbe, interceptor_bus
+          bus = interceptor_bus(cp, fingerprints)
+          if bus is not None:
+            self.adas_interceptor_probe = InterceptorProbe(bus)
         if candidate == HYUNDAI_CAR.HYUNDAI_IONIQ_6:
           # Verify the opt-in before constructing the interface and publishing CarParams.
           eligible = alpha_long_allowed and IONIQ6_LONG_PREARM_ENABLED and not is_release and openpilot_enabled_toggle and not self.params.get_bool("IsOffroad")
@@ -504,6 +510,15 @@ class Car:
       can_list = can_capnp_to_list(can_strs, include_tx_receipts=False)
     else:
       can_list = can_capnp_to_list(can_strs)
+
+    probe = getattr(self, 'adas_interceptor_probe', None)
+    if probe is not None:
+      heartbeat = probe.observe(can_list, can_received_ns)
+      if heartbeat is not None or can_received_ns >= probe.deadline_ns:
+        self.adas_interceptor_probe = None
+        if heartbeat is not None:
+          cloudlog.event('hyundai_adas_interceptor_detected', bus=probe.bus, mode=heartbeat.mode,
+                         protocol=heartbeat.version, features=heartbeat.features)
 
     observe_controller_can(self.CI, can_list)
     CS = self.CI.update(can_list)
