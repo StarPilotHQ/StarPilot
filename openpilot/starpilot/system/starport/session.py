@@ -701,6 +701,7 @@ class ProjectionSession(Session):
   ACK_GRACE_TIMEOUT = 8.0
   ACK_DRAIN_SECONDS = 0.1  # before calling an ACK late, read what already arrived, for at most this long
   MAX_WINDOW = 2
+  ack_timeout = ACK_TIMEOUT  # longer for unofficial dongles, which relay acks from the car
   nav = None
   grace_frame: float | None = None  # send time of the frame whose late ack is being waited out
   grace_focus_lost = False
@@ -753,6 +754,7 @@ class ProjectionSession(Session):
     self.phone_services = False  # open the car-data and Bluetooth channels like a phone (adapter profile)
     self.phone_frames = False  # send picture NAL units only (adapter profile)
     self.phone_address = ""  # this comma's Bluetooth address, for the pairing request
+    self.own_address: Callable[[], str] | None = None
     self.sensor_channel: int | None = None
     self.sensor_events: dict[int, int] = {}
     self.bluetooth_channel: int | None = None
@@ -927,6 +929,8 @@ class ProjectionSession(Session):
       elif action == "unacked_video":
         self.unacked_video = done = True
       elif action == "request_bt_pairing":
+        if not self.phone_address and self.own_address is not None:
+          self.phone_address = self.own_address()
         if self.bluetooth_channel is not None and self.phone_address:
           bluetooth = next((ch for ch in self.channels if ch.get("id") == self.bluetooth_channel), {})
           self._send_pairing_request((bluetooth.get("bluetooth") or {}).get("pairing_methods") or [])
@@ -1192,7 +1196,7 @@ class ProjectionSession(Session):
     return self.focused and self.unacked < self.window
 
   def _ack_overdue(self, now: float) -> bool:
-    return bool(self.focused and self.pending and now - self.pending[0] > self.ACK_TIMEOUT)
+    return bool(self.focused and self.pending and now - self.pending[0] > self.ack_timeout)
 
   def check_progress(self, now: float | None = None) -> None:
     measured = now is None
@@ -1239,14 +1243,14 @@ class ProjectionSession(Session):
     return now
 
   def _wait_out_radio_change(self, now: float) -> None:
-    """The oldest frame is past ACK_TIMEOUT: give up, unless the comma's other Wi-Fi just changed networks."""
+    """The oldest frame is past ack_timeout: give up, unless the comma's other Wi-Fi just changed networks."""
     oldest = self.pending[0]
     if self.grace_frame != oldest:
       if not self.radio_change():
         if not self.acked and not self.video_confirmed:
           self.event("video_never_acknowledged", frames_sent=self.frames_sent,
                      last_rx_ms=round((time.monotonic() - self.last_rx) * 1000))
-        raise TimeoutError(f"Video acknowledgement older than {self.ACK_TIMEOUT:.1f} s")
+        raise TimeoutError(f"Video acknowledgement older than {self.ack_timeout:.1f} s")
       self.grace_frame = oldest
       self.event("ack_grace", after_ms=round((now - oldest) * 1000))
       self.radio_stalled()

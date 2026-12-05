@@ -17,6 +17,7 @@ from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.honda.values import CAR as HONDA_CAR, accord_angle_steer_ratio
+from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR
 from opendbc.car.toyota import radar_filter
 from opendbc.car.toyota.values import CAR as TOYOTA_CAR, ToyotaFlags
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
@@ -752,9 +753,12 @@ class Controls:
       turn_assist=assist, intersection_turn=intersection_turn,
     )
     new_desired_curvature = limit_rate(CS.vEgo, previous_curvature, new_desired_curvature, factor)
-    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, previous_curvature, new_desired_curvature, lp.roll)
+    accel_limit = 4.0 if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_I30_2026 else None
+    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, previous_curvature, new_desired_curvature, lp.roll,
+                                                               absolute_lat_accel_limit=accel_limit)
     if self.last_lane_centering_result is not None and self.last_lane_centering_result.correction != 0.0:
-      baseline_curvature, _ = clip_curvature(CS.vEgo, previous_curvature, limit_rate(CS.vEgo, previous_curvature, lane_base_curvature, factor), lp.roll)
+      baseline_curvature, _ = clip_curvature(CS.vEgo, previous_curvature, limit_rate(CS.vEgo, previous_curvature, lane_base_curvature, factor),
+                                            lp.roll, absolute_lat_accel_limit=accel_limit)
       guarded = self.lane_centering_controller.guard_applied(model_v2, baseline_curvature, self.desired_curvature, self.curvature, CS.vEgo, lane_delay)
       if guarded != self.desired_curvature:
         self.desired_curvature = guarded

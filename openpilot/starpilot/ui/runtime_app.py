@@ -181,14 +181,18 @@ class StarShellSession(TeslaSpeedActions):
       self.camera_owner = camera_owner
       self.camera_paint = True
       def camera_layer(rect, state):
+        road_style = state.customization["roadColors"][profile.value]
+        signals = state.border_signals
+        if state.customization.get("blindSpotLaneShading") and signals is not None and (signals.left_blindspot or signals.right_blindspot):
+          road_style = {**road_style, "blindSpotSides": (signals.left_blindspot, signals.right_blindspot)}
         if profile == Profile.COMPACT:
           camera_owner.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
                                                  reverse_driver=state.reverse_driver_camera, markers=path_markers(state),
-                                                 road_style=state.customization["roadColors"]["compact"], paint=self.camera_paint)
+                                                 road_style=road_style, paint=self.camera_paint)
         else:
           camera_owner.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
                                                  reverse_driver=state.reverse_driver_camera, markers=path_markers(state),
-                                                 road_style=state.customization["roadColors"]["large"])
+                                                 road_style=road_style)
       self.view = ShellView(self.fonts, Path(__file__).parents[2] / "selfdrive/assets",
                             camera_layer=camera_layer,
                             pip_layer=self._render_pip)
@@ -740,7 +744,8 @@ class StarShellSession(TeslaSpeedActions):
         return lateral_supported(cp)
       if group == "slc":
         from openpilot.starpilot.car.hyundai.software_cruise_settings import slc_configurable
-        if slc_configurable(cp, ui_state.params):
+        from openpilot.starpilot.car.hyundai.stock_slc_settings import slc_configurable as stock_slc_configurable
+        if slc_configurable(cp, ui_state.params) or stock_slc_configurable(cp, ui_state.params):
           return True
       if group in ("conditional", "conditional_wheel", "long_output", "slc"):
         return bool(cp.openpilotLongitudinalControl and not cp.notCar and not cp.passive and not cp.dashcamOnly)

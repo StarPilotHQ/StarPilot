@@ -10,7 +10,7 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.starpilot.ui.camera_availability import CameraAvailability
-from openpilot.starpilot.ui.pip_shaders import PIP_CURVED_FRAGMENT_SHADER, PIP_FRAGMENT_SHADER, PIP_VERTEX_SHADER
+from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION, PIP_CURVED_FRAGMENT_SHADER, PIP_FRAGMENT_SHADER, PIP_VERTEX_SHADER
 from openpilot.starpilot.ui.pip_sidecam import Mask, PiPStream, Rect, Signals, bubble_rect, selected_sides
 from openpilot.system.ui.lib.egl import EGLImage, bind_egl_image_to_texture, create_egl_image, destroy_egl_image, init_egl
 
@@ -325,4 +325,4 @@ class PiPRenderer:
       rl.draw_ring(rl.Vector2(rect.x + radius, rect.y + radius), max(0, radius - 3), radius,
                    0, 360, 64, rl.Color(255, 60, 60, 255) if warning else rl.Color(94, 229, 238, 255))
     elif warning:
-      rl.draw_rectangle_rounded_lines_ex(target, 0.44, 16, 4, rl.Color(255, 60, 60, 255))
+      rl.draw_rectangle_rounded_lines_ex(target, 2 * COMPACT_CORNER_FRACTION, 16, 4, rl.Color(255, 60, 60, 255))

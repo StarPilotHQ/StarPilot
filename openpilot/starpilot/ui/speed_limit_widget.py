@@ -339,7 +339,7 @@ class SpeedLimitWidget:
       heading_size *= LABEL_SCALE[self.profile]
     left, right, a, b = ink(heading, FontRole.SEMI_BOLD, heading_size)
     # Leave room for a pending limit's arrow (12 wide plus a 6 gap) beside the heading.
-    fit = 108 - (18 if arrow_direction else 0)
+    fit = (92 if large and heading == "VISION" else 108) - (18 if arrow_direction else 0)
     if not vienna and right - left > fit:
       heading_size *= fit / (right - left)
       left, right, a, b = ink(heading, FontRole.SEMI_BOLD, heading_size)

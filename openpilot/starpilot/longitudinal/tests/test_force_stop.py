@@ -702,3 +702,89 @@ class Ioniq5PreviewTests(unittest.TestCase):
                                      perception_available=False, moving_preview=True), tune)
     self.assertAlmostEqual(after.tracked_distance_m, before.tracked_distance_m - .2)
     self.assertFalse(owner.step(preview_frame(16, pedal_override=True), tune).forcing)
+
+
+class VisionStopHandoffTests(unittest.TestCase):
+  def test_confirmed_sign_cannot_abruptly_shorten_an_active_model_approach(self):
+    owner = ForceStop()
+    tune = vehicle_tune('HYUNDAI_IONIQ_6')
+    for tick in range(15):
+      before = owner.step(frame(tick, speed_mps=10., horizon_m=44., moving_preview=True), tune)
+    self.assertTrue(before.forcing)
+    sign = frame(15, speed_mps=10., horizon_m=44., moving_preview=True, sign=True,
+                 vision_distance_m=19., vision_source_ns=BASE + 15 * TICK, acceleration_mps2=-1.4,
+                 actuator_delay_s=.5)
+    after = owner.step(sign, tune)
+    self.assertTrue(after.forcing and owner.sign_confirmed)
+    self.assertAlmostEqual(after.tracked_distance_m, before.tracked_distance_m - .5)
+    self.assertGreater(after.obstacle_m, 39.)
+    closer_model = owner.step(replace(sign, model_ns=BASE + 16 * TICK, horizon_m=12., model_should_stop=True), tune)
+    self.assertLessEqual(closer_model.tracked_distance_m, 12.)
+
+  def test_sign_can_supply_a_consistent_distance_during_a_model_approach(self):
+    owner = ForceStop()
+    tune = vehicle_tune('HYUNDAI_IONIQ_6')
+    for tick in range(15):
+      owner.step(frame(tick, speed_mps=10., horizon_m=44., moving_preview=True), tune)
+    plan = owner.step(frame(15, speed_mps=10., horizon_m=44., moving_preview=True, sign=True,
+                            vision_distance_m=35., vision_source_ns=BASE + 15 * TICK, acceleration_mps2=-1.4,
+                            actuator_delay_s=.5), tune)
+    self.assertTrue(plan.forcing and owner.sign_confirmed)
+    self.assertAlmostEqual(plan.tracked_distance_m, 35.)
+
+  def test_fresh_slow_sign_range_can_finish_a_stop_after_a_sharp_handoff_was_rejected(self):
+    from collections import deque
+
+    from openpilot.starpilot.longitudinal.force_stop_braking import distance_target
+
+    owner = ForceStop()
+    tune = vehicle_tune('HYUNDAI_IONIQ_6')
+    for tick in range(15):
+      owner.step(frame(tick, speed_mps=8.2, horizon_m=44., moving_preview=True), tune)
+    sign = frame(15, speed_mps=8.2, horizon_m=44., moving_preview=True, sign=True,
+                 vision_distance_m=13.39, vision_source_ns=BASE + 15 * TICK, acceleration_mps2=-1.63,
+                 actuator_delay_s=.5, acceleration_ns=BASE + 15 * TICK, sample_ns=BASE + 15 * TICK)
+    early = owner.step(sign, tune)
+    self.assertGreater(early.tracked_distance_m, 40.)
+    for tick in range(16, 52):
+      speed = 8.2 - .1 * (tick - 15)
+      sample_ns = BASE + tick * TICK
+      fresh = tick == 34
+      owner.step(replace(sign, model_ns=sample_ns, speed_mps=speed, sign=fresh,
+                         vision_distance_m=9.81 if fresh else None, vision_source_ns=sample_ns if fresh else 0,
+                         acceleration_mps2=-2., acceleration_ns=sample_ns, sample_ns=sample_ns), tune)
+    speed, acceleration = 4.46, -1.94
+    sample_ns = BASE + 52 * TICK
+    latest = replace(sign, model_ns=sample_ns, speed_mps=speed, vision_distance_m=6.37,
+                     vision_source_ns=sample_ns, acceleration_mps2=acceleration,
+                     acceleration_ns=sample_ns, sample_ns=sample_ns)
+    handoff = owner.step(latest, tune)
+    self.assertAlmostEqual(handoff.tracked_distance_m, 6.37)
+    self.assertEqual(handoff.sign_approach_decel, acceleration)
+    self.assertGreaterEqual(distance_target(speed, acceleration, handoff.obstacle_m, .55, existing_brake=True), acceleration)
+
+    # Use a delayed point-mass response to check that the comfort-qualified distance remains reachable.
+    traveled = 0.
+    peak = 0.
+    commands = deque([acceleration] * 10)
+    plan = handoff
+    for tick in range(53, 153):
+      command = distance_target(speed, acceleration, plan.obstacle_m, .55, approach_decel=plan.sign_approach_decel)
+      peak = min(peak, command)
+      commands.append(command)
+      acceleration = commands.popleft()
+      next_speed = max(0., speed + .05 * acceleration)
+      traveled += (speed + next_speed) * .025
+      speed = next_speed
+      sample_ns = BASE + tick * TICK
+      plan = owner.step(replace(latest, model_ns=sample_ns, speed_mps=speed, standstill=speed == 0.,
+                                sign=False, vision_distance_m=None, vision_source_ns=0, acceleration_mps2=acceleration,
+                                acceleration_ns=sample_ns, sample_ns=sample_ns), tune)
+      if speed < .02:
+        break
+    self.assertLess(speed, .02)
+    plan = owner.step(replace(latest, model_ns=sample_ns + TICK, speed_mps=0., standstill=True,
+                              sign=False, vision_distance_m=None, vision_source_ns=0), tune)
+    self.assertTrue(plan.should_stop and plan.manual_hold)
+    self.assertLess(traveled, 6.37)
+    self.assertGreater(peak, -2.5)

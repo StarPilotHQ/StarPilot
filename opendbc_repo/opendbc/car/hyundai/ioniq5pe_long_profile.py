@@ -34,9 +34,10 @@ def candidate(stock, *, enabled, is_release):
 
 
 def qualified(cp):
+  from opendbc.car.hyundai.adas_drv_interceptor import base_safety_param
   if (not required(cp) or cp.pcmCruise or not cp.alphaLongitudinalAvailable or
       cp.alternativeExperience not in (0, 32) or len(cp.safetyConfigs) != 1 or
-      cp.safetyConfigs[0].safetyParam != LONG_PARAM or
+      base_safety_param(cp.safetyConfigs[0].safetyParam) != LONG_PARAM or
       cp.steerControlType != structs.CarParams.SteerControlType.angle):
     return False
   deprecated = cp.deprecated

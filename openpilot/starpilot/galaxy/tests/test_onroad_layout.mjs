@@ -55,7 +55,7 @@ export function snapshot() {
   metadata.roadColorFields = [{ id: 'path', label: 'Path', default: '#30FF9CFF' },
     { id: 'pathEdge', label: 'Path edges', default: '#00FF40FF' }, { id: 'laneLines', label: 'Lane lines', default: '#FFFFFFFF' }]
   metadata.profiles.compact.widgets.speed_limit.visualInsetTop = 32
-  const document = { version: 17, roadColors: { large: {}, compact: {} }, widgetColors: { large: {}, compact: {} }, palette: Object.fromEntries(metadata.paletteFields.map((field) => [field.id, field.default])),
+  const document = { version: 18, roadColors: { large: {}, compact: {} }, widgetColors: { large: {}, compact: {} }, palette: Object.fromEntries(metadata.paletteFields.map((field) => [field.id, field.default])),
     layouts: Object.fromEntries(Object.entries(metadata.profiles).map(([id, profile]) => [id,
       Object.fromEntries(Object.entries(profile.widgets).map(([key, definition]) => [key,
         { ...definition.default, ...(definition.resizable ? { size: definition.resizable.default } : {}) }]))])) }
@@ -76,7 +76,7 @@ const borderEditor = { state: { draft: copy(data.document), notice: "" }, editab
 OnroadLayoutPage.methods.setBorderWidth.call(borderEditor, 55)
 assert.equal(previewDocument(borderEditor.state.draft).borderWidth, 55)
 OnroadLayoutPage.methods.setBorderWidth.call(borderEditor, 100)
-assert.deepEqual(borderEditor.state.draft, data.document)
+assert.deepEqual(borderEditor.state.draft, { ...data.document, borderWidth: 100 })
 assert.ok(ONROAD_LAYOUT_TEMPLATE.includes('aria-label="Edit Screen Border"'))
 const restoredCompact = copy(data)
 for (const [id, width, height, x, y] of [["max_speed", 162, 162, 0, 0], ["speed_limit", 118, 132, 330, 20]]) {

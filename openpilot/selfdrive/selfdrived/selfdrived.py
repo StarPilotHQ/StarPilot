@@ -582,6 +582,10 @@ class SelfdriveD:
     from openpilot.starpilot.car.hyundai.aol import source_deadline_supported
     input_proof = getattr(self, 'aol_step_input_proof', None)
     from opendbc.car.mazda.stock_aol import qualified as qualified_mazda
+    from openpilot.starpilot.car.volkswagen.aol import manual_mqb_cancel_join
+    mqb_cancel_join = (input_proof is not None and input_proof[8] and not REPLAY and self.aol_replay and self.axis_transport_required and
+      self.CP.brand == 'volkswagen' and manual_mqb_cancel_join(self.CP) and self.aol_settings is not None and
+      self.aol_settings.enabled and not any(self.aol_settings.cancel_actions))
     reconcile_input = bool(input_proof is not None and not REPLAY and self.aol_replay and self.axis_transport_required and
                            (source_deadline_supported(self.CP) or self.ford_source_deadline_supported() or
                             qualified_mazda(self.CP, marked_only=True) or getattr(self, 'hybrid_input_reconcile', False)) and
@@ -589,6 +593,9 @@ class SelfdriveD:
                            (input_proof[8] or input_proof[9]))
     self.aol_event_input_reconcile = reconcile_input
     CS = self.refresh_event_car_state(CS)
+    if mqb_cancel_join and input_proof[0] == self.aol_session_id and any(
+        valid and physical_cancel(sample, self.CP) for sample, valid in getattr(self, 'car_state_samples', ())):
+      self.aol_event_input_reconcile = reconcile_input = True
     if not reconcile_input:
       # Other vehicle owners retain their original ordering. In particular,
       # GM's exact steering companion must not lose an earlier source's fault
@@ -1237,7 +1244,11 @@ class SelfdriveD:
     drive = int(self.sm['deviceState'].startedMonoTime) if self.sm['deviceState'].started else 0
     from openpilot.starpilot.audio.blindspot_alert import ALERT_TYPE as BSM_ALERT, blindspot_alert
     loud, without_lateral, mute_at_standstill = getattr(self, 'blindspot_alert_settings', (False, False, False))
-    blindspot = blindspot_alert(CS, self.sm, loud=loud, without_lateral=without_lateral,
+    side_detector_only = False
+    if loud and self.CP.carFingerprint == 'KIA_NIRO_EV_2ND_GEN':
+      from opendbc.car.hyundai.values import niro_hda2_alpha_disables_bsm
+      side_detector_only = niro_hda2_alpha_disables_bsm(self.CP)
+    blindspot = blindspot_alert(CS, self.sm, loud=loud, without_lateral=without_lateral, side_detector_only=side_detector_only,
                                 lane_change_blocked=EventName.laneChangeBlocked in self.events.names, now_ns=now_ns,
                                 car_ns=getattr(self, 'aol_car_state_log_ns', 0),
                                 car_valid=getattr(self, 'conditional_car_state_valid', False),
@@ -1377,6 +1388,11 @@ class SelfdriveD:
     for alert_type in DEPARTURE_ALERTS:
       if alert_type not in retained_types:
         self.AM.alerts.pop(alert_type, None)
+    shutdown_popup = 'accFaulted/permanent'
+    if any(alert.alert_type == shutdown_popup for alert in alerts):
+      from openpilot.selfdrive.selfdrived.events import parked_cruise_shutdown
+      if parked_cruise_shutdown(CS, self.sm, time.monotonic(), enabled=self.enabled, active=self.active):
+        alerts = [alert for alert in alerts if alert.alert_type != shutdown_popup]
     self.AM.add_many(self.sm.frame, alerts)
     self.AM.process_alerts(self.sm.frame, clear_event_types)
     if self.CP.brand == 'gm' and self.AM.current_alert.alert_type.startswith('wrongGear/') and CS.canValid and not CS.canTimeout:
@@ -1640,6 +1656,22 @@ class SelfdriveD:
           previous=decision, source_ns=source_ns, now_ns=now_ns, axis_session_id=self.aol_session_id,
           cancel_samples=getattr(self, 'car_state_envelopes', ())):
         user_disable = any(event.userDisable and event.name != EventName.buttonCancel for event in self.events.to_msg())
+      elif self.CP.carFingerprint == 'HONDA_CIVIC_2022' and self.CP.pcmCruise and not self.CP.openpilotLongitudinalControl:
+        from opendbc.car.honda.stock_aol import qualified
+
+        if (qualified(self.CP, marked_only=True) and proof[6] and not proof[7] and proof[8] and not proof[9] and
+            decision.desired_lateral and decision.lateral_active and not decision.desired_longitudinal and
+            not decision.longitudinal_active and not self.enabled and not self.active and
+            intent.allowedLatch and intent.lateralArmed and not intent.pauseLateral and
+            all(valid and sample.canValid and not sample.canTimeout and sample.standstill and sample.brakePressed and
+                not sample.gasPressed and not sample.regenBraking and not sample.steerFaultTemporary and
+                not sample.steerFaultPermanent and not sample.accFaulted and not sample.doorOpen and
+                not sample.vehicleSensorsInvalid and not sample.steeringDisengage and not sample.buttonEvents and
+                sample.gearShifter == car.CarState.GearShifter.drive and
+                sample.cruiseState.available and not sample.cruiseState.enabled
+                for sample, valid in ((self.CS_prev, True), (CS, True), *getattr(self, 'car_state_samples', ())))):
+          # The stock cruise minimum speed doesn't revoke a fresh LAT-only successor.
+          user_disable = any(event.userDisable and event.name != EventName.speedTooLow for event in self.events.to_msg())
     if user_disable and fresh_successor and decision.lateral_active and not decision.longitudinal_active and self.CP.brand == 'mazda':
       from openpilot.starpilot.car.mazda.aol import physical_cancel_lateral_allowed
       native = current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=self.aol_session_id)
@@ -1649,6 +1681,14 @@ class SelfdriveD:
     if (user_disable and fresh_successor and proof[8] and self.CP.brand == 'volkswagen' and
         decision.lateral_active and not decision.longitudinal_active):
       from openpilot.starpilot.car.volkswagen.aol import physical_cancel_lateral_allowed
+      native = current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=self.aol_session_id)
+      if physical_cancel_lateral_allowed(self.CP, CS, intent, native, settings=self.aol_settings,
+          previous=decision, source_ns=source_ns, now_ns=now_ns, axis_session_id=self.aol_session_id,
+          cancel_samples=getattr(self, 'car_state_envelopes', ())):
+        user_disable = any(event.userDisable and event.name != EventName.buttonCancel for event in self.events.to_msg())
+    if (user_disable and fresh_successor and self.CP.brand == 'chrysler' and
+        decision.lateral_active and not decision.longitudinal_active):
+      from openpilot.starpilot.car.chrysler.aol import physical_cancel_lateral_allowed
       native = current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=self.aol_session_id)
       if physical_cancel_lateral_allowed(self.CP, CS, intent, native, settings=self.aol_settings,
           previous=decision, source_ns=source_ns, now_ns=now_ns, axis_session_id=self.aol_session_id):
@@ -1972,6 +2012,7 @@ class SelfdriveD:
     from openpilot.starpilot.car.honda.aol import (below_engage_lateral_allowed as honda_below_engage_lateral_allowed,
                                                    physical_cancel_lateral_allowed as honda_cancel_lateral_allowed)
     from openpilot.starpilot.car.ford.aol import physical_cancel_lateral_allowed as ford_cancel_lateral_allowed
+    from openpilot.starpilot.car.chrysler.aol import physical_cancel_lateral_allowed as chrysler_cancel_lateral_allowed
     from openpilot.starpilot.car.subaru.aol import known_paddle_pause, sng_standstill_lateral_inhibit
     from openpilot.starpilot.car.volkswagen.aol import (lateral_output_inhibited as volkswagen_lateral_output_inhibited,
                                                          below_engage_lateral_allowed as volkswagen_below_engage_lateral_allowed,
@@ -2033,6 +2074,11 @@ class SelfdriveD:
                                source_ns=getattr(self, 'aol_car_state_log_ns', 0), now_ns=now_ns,
                                axis_session_id=getattr(self, 'aol_session_id', '')) or
                              volkswagen_cancel_lateral_allowed(self.CP, CS, intent, native,
+                               settings=self.aol_settings, previous=getattr(self, 'aol_axis_decision', None),
+                               source_ns=getattr(self, 'aol_car_state_log_ns', 0), now_ns=now_ns,
+                               axis_session_id=getattr(self, 'aol_session_id', ''),
+                               cancel_samples=getattr(self, 'car_state_envelopes', ())) or
+                             chrysler_cancel_lateral_allowed(self.CP, CS, intent, native,
                                settings=self.aol_settings, previous=getattr(self, 'aol_axis_decision', None),
                                source_ns=getattr(self, 'aol_car_state_log_ns', 0), now_ns=now_ns,
                                axis_session_id=getattr(self, 'aol_session_id', '')),

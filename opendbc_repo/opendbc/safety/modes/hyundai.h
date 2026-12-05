@@ -432,7 +432,7 @@ static bool hyundai_i30_fwd_packet(const CANPacket_t *msg) {
 static bool hyundai_i30_steer_tx(const CANPacket_t *msg, int desired_torque, bool steer_req) {
   bool tx = false;
   const uint32_t now = microsecond_timer_get();
-  const TorqueSteeringLimits i30_limits = HYUNDAI_LIMITS(90, 2, 3);
+  const TorqueSteeringLimits i30_limits = HYUNDAI_LIMITS(150, 2, 3);
   if (!hyundai_i30_can_steer(now) || !hyundai_i30_lkas_checksum_valid(msg)) {
     desired_torque_last = 0;
     rt_torque_last = 0;

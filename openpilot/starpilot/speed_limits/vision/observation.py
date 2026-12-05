@@ -13,7 +13,7 @@ MAX_FRAME_AGE_NS = 250_000_000
 # Bound sign-processing latency independently of raw camera admission.
 MAX_RESULT_AGE_NS = 2_000_000_000
 MAX_PAIR_SKEW_NS = 5_000_000
-MODEL_ID = '3c56192512265feb32c0e876241d700dc0fe8e85ae5a9a55bf240f86977e815f:f70477aa34a5557b69103ed65066b5a7a678f5bc35dfb4ee19914aec3c108918'
+MODEL_ID = 'be6f4726bfa4f3d881932a28714d34d32368c2474df07cd77d082b41c16ddc4b:6e3c599951a62a4dd843953f06052c37c1f11705e32773ef7f2aa5ff4c3ce0ab'
 
 
 def clock_pair_ns() -> tuple[int, int] | None:

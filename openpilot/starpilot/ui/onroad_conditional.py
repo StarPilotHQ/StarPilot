@@ -15,6 +15,7 @@ _CCM_HOLD_REASONS = {4: "ccm_lead", 6: "ccm_speed"}
 _REASONS = {reason.value: (reason.name[4:] if reason.name.startswith(('CEM_', 'CCM_')) else reason.name).replace('_', ' ')
             for reason in Reason}
 CURVE_SLOWING_DELTA_MPS = 1.0
+BOOST_COLOR = rl.Color(255, 230, 117, 255)
 _HIDDEN_REASONS = frozenset((Reason.SCENE_UNAVAILABLE.value, Reason.UNAVAILABLE.value))
 
 
@@ -60,6 +61,21 @@ def stop_active(state: OnroadState) -> bool:
   return bool(reason(state) == 'cem_stop' and
               (preview is not None and preview.cem_reason == 'STOP LIGHT' or
                state.longitudinal_active and value is not None and value.choice is ModeChoice.CEM and value.effective_experimental))
+
+
+def boost_displayed(state: OnroadState) -> bool:
+  return (state.extra_boost_active and state.longitudinal_active and not state.longitudinal_overridden and
+          not state.driver_override_active and not state.traffic_mode and state.e2e_slowdown is None and
+          state.alert.size == AlertSize.NONE and not state.alert.critical and not stop_active(state))
+
+
+def draw_boost_arrow(rect: rl.Rectangle) -> None:
+  cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
+  step = min(rect.width, rect.height) / 2
+  tip = rl.Vector2(cx, cy - step)
+  rl.draw_line_ex(tip, rl.Vector2(cx, cy + step), 4., BOOST_COLOR)
+  rl.draw_line_ex(tip, rl.Vector2(cx - .85 * step, cy - .15 * step), 4., BOOST_COLOR)
+  rl.draw_line_ex(tip, rl.Vector2(cx + .85 * step, cy - .15 * step), 4., BOOST_COLOR)
 
 
 def status(state: OnroadState) -> tuple[str, str, rl.Color] | None:

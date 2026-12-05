@@ -694,7 +694,7 @@ class GuiApplication:
   def last_mouse_event(self) -> MouseEvent:
     return self._last_mouse_event
 
-  def render(self, before_frame: Callable[[], None] | None = None):
+  def render(self, before_frame: Callable[[], None] | None = None, *, after_present: Callable[[], None] | None = None):
     try:
       if self._profile_render_frames > 0:
         import cProfile
@@ -809,6 +809,8 @@ class GuiApplication:
           self._draw_grid()
 
         rl.end_drawing()
+        if after_present is not None:
+          after_present()
         if collect_timing:
           present_end = time.monotonic()
           present_cpu_end = time.thread_time()

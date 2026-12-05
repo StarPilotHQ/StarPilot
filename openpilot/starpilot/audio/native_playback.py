@@ -166,6 +166,8 @@ class NativePlayback:
     if key is not None:
       gain = effective_volume(key, owner.saved_volumes.get(key), gain,
                               immediate_ramp=owner.current_volume if alert in self.critical_alerts else None)
+    if owner.comma_speaker_muted:
+      gain = 0.0
     length = len(samples) if samples is not None else 1
     if owner.pending_stop:
       if not self.stop_frame or (self.last_command is not None and self.last_command[6] != self.bank_sequence):

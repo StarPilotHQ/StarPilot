@@ -239,3 +239,40 @@ def test_real_ford_intent_owner_cancel_does_not_rearm_explicit_lateral_off():
   cs.buttonEvents = [{'type': 'lkas', 'pressed': True}]
   owner.update(cs, now_ns=now+8, fault_active=False)
   assert owner.allowed_latch and not owner.pause_lateral
+
+
+@pytest.mark.parametrize('fault', [None, 'no_press', 'native_denial', 'raw_fault', 'wrong_epoch', 'expired', 'disarmed'])
+def test_physical_ford_cancel_survives_raw_before_event_and_native_echo(fault):
+  cp, cs, feedback, _, native, _ = fixture()
+  cs.cruiseState.enabled = True
+  stamp = NOW + 10_000_000
+  cs.buttonEvents = [] if fault == 'no_press' else [{'type': 'cancel', 'pressed': True}]
+  pressed = sample(cp, stamp, 2, native, combined=True, event=False, raw_controls=True)
+  assert not invoke(cp, cs, feedback, pressed, stamp)
+  receipt = feedback.ford_cancel
+  assert bool(receipt) == (fault != 'no_press')
+  assert not invoke(cp, cs, feedback, pressed, stamp + 1_000_000)
+  assert feedback.ford_cancel == receipt
+
+  cs.cruiseState.enabled = False
+  cs.buttonEvents = []
+  later = NOW + (201_000_000 if fault == 'expired' else 40_000_000)
+  withdrawn = sample(cp, later, 3, native, combined=False, event=False, raw_controls=False)
+  if fault == 'native_denial':
+    wire(withdrawn, replace(native, lateralAllowed=False))
+  if fault == 'raw_fault':
+    change(withdrawn, 'pandaStates', lambda slots: setattr(slots[0], 'safetyRxChecksInvalid', True))
+  if fault == 'wrong_epoch':
+    change(withdrawn, 'aolAxisState', lambda axis: setattr(axis, 'intentIntegrityEpoch', 2))
+  latched = fault != 'disarmed'
+  assert (feedback._native_long_withdrawal_lateral_current(
+    withdrawn, cp, cs, withdrawn['aolAxisState'], later, latched=latched, producer='producer') is not None) == (fault is None)
+  if fault is None:
+    assert not invoke(cp, cs, feedback, withdrawn, later)
+    assert feedback.ford_cancel == receipt
+    ack = replace(native, observedMonoTime=later, validUntilMonoTime=later + 200_000_000,
+                  sourcePandaStatesMonoTime=later, requestedLongitudinal=False, longitudinalAllowed=False,
+                  pandaInventory=(replace(native.pandaInventory[0], controlsAllowed=False),))
+    joined = sample(cp, later + 5_000_000, 4, ack, combined=False, event=False, raw_controls=False)
+    assert not invoke(cp, cs, feedback, joined, later+5_000_000)
+    assert feedback.ford_cancel is None

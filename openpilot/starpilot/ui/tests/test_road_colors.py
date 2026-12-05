@@ -261,3 +261,57 @@ def test_compact_available_path_requires_fresh_drive_calibration_and_hardware():
     assert not compact.ModelRenderer._can_show_disengaged_path(sm)
     sm.all_checks.return_value = False
     assert not compact.ModelRenderer._can_show_disengaged_path(sm)
+
+
+def test_blind_spot_shading_is_optional_and_strictly_boolean():
+  document = default_document()
+  assert 'blindSpotLaneShading' not in validate_document(document)
+  document['blindSpotLaneShading'] = True
+  assert validate_document(document)['blindSpotLaneShading'] is True
+  document['blindSpotLaneShading'] = False
+  assert 'blindSpotLaneShading' not in validate_document(document)
+  document['blindSpotLaneShading'] = 'true'
+  with pytest.raises(ValueError, match='blind-spot'):
+    validate_document(document)
+
+
+@pytest.mark.parametrize('module', [large, compact])
+def test_blind_spot_shading_tracks_each_side_and_requires_current_geometry(module):
+  renderer = module.ModelRenderer.__new__(module.ModelRenderer)
+  renderer._rect = rl.Rectangle(0, 0, 600, 400)
+  renderer._car_space_transform = np.array([[300, 100, 0], [100, 0, 100], [1, 0, 0]], dtype=np.float32)
+  renderer._lane_line_probs = np.array([.9, .9, .9, .9], dtype=np.float32)
+  renderer._lane_lines = [
+    NS(raw_points=np.array([[5, y, 1], [10, y, 1]], dtype=np.float32)) for y in (-5, -2, 2, 5)
+  ]
+  renderer.road_style = {}
+  sm = NS(all_checks=Mock(return_value=True))
+
+  with patch.object(large, 'ui_state', NS(sm=sm)), patch.object(large, 'draw_polygon') as draw:
+    renderer._draw_blind_spot_lanes()
+    draw.assert_not_called()
+    sm.all_checks.assert_not_called()
+
+    renderer.road_style = {'blindSpotSides': (True, False)}
+    renderer._draw_blind_spot_lanes(offset=(10, 0))
+    np.testing.assert_array_less(draw.call_args.args[1][:, 0], 310)
+    assert rgba(draw.call_args.args[2]) == (219, 41, 56, 112)
+
+    renderer.road_style = {'blindSpotSides': (False, True)}
+    renderer._draw_blind_spot_lanes()
+    np.testing.assert_array_less(300, draw.call_args.args[1][:, 0])
+
+    draw.reset_mock()
+    renderer.road_style = {'blindSpotSides': (True, True)}
+    renderer._draw_blind_spot_lanes()
+    assert draw.call_count == 2
+
+    draw.reset_mock()
+    sm.all_checks.return_value = False
+    renderer._draw_blind_spot_lanes()
+    draw.assert_not_called()
+
+    sm.all_checks.return_value = True
+    renderer._lane_line_probs[:] = 0
+    renderer._draw_blind_spot_lanes()
+    draw.assert_not_called()

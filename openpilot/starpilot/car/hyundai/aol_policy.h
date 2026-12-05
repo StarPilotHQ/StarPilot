@@ -5,6 +5,10 @@
 #include "opendbc/safety/modes/hyundai_canfd_angle_aol.h"
 
 inline bool hyundai_aol_param(uint16_t param) {
+  // Interceptor angle modes keep the ordinary mode's host lease.
+  if (param == 0xD491U || param == 0xD495U || param == 0xDC91U || param == 0xDC95U) {
+    param &= 0x7FFFU;
+  }
   // Mode28 transports exact stock-angle requests and the paired EV9 LONG profile.
   return hyundai_canfd_angle_aol_param(param) || hyundai_canfd_stock_torque_aol_param(param) || hyundai_canfd_torque_long_aol_param(param) || param == 0x8815U || param == 0x8895U || param == 0x5491U || param == 0x5C91U || param == 0x5C95U || param == 0x5495U;
 }

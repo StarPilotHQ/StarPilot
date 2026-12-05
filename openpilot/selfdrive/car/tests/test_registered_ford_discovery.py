@@ -6,7 +6,7 @@ import pytest
 
 from opendbc.car import car_helpers, fw_versions, structs, gen_empty_fingerprint
 from opendbc.car.can_definitions import CanData
-from opendbc.car.ford.discovery import normal_bus0_queries
+from opendbc.car.ford.discovery import NORMAL_BUS0_LAYOUT, normal_bus0_queries
 from opendbc.car.ford.values import CAR, FordFlags
 from opendbc.car.hyundai.values import CAR as HYUNDAI
 from openpilot.common.params import Params
@@ -121,6 +121,46 @@ def test_wrong_brand_cache_cannot_replace_live_ford_responses():
   transport = FordEcus()
   ci = discover(transport, CAR.FORD_MUSTANG_MACH_E_MK1, cached=cached)
   assert transport.sent and ci.CP.carFw and all(f.brand == 'ford' for f in ci.CP.carFw)
+
+
+@pytest.mark.parametrize(('skip_first', 'eps_version', 'expected_candidate', 'expected_requests'), [
+  (False, b'NL38-14D003-AA' + bytes(10), CAR.FORD_F_150_LIGHTNING_MK1, 1),
+  (True, b'NL38-14D003-AA' + bytes(10), CAR.FORD_F_150_LIGHTNING_MK1, 2),
+  (True, None, None, 2),
+  (True, b'UNKNOWN-EPS', None, 2),
+])
+def test_automatic_lightning_retries_only_missing_eps_identification(skip_first, eps_version, expected_candidate, expected_requests):
+  identification = b'\x22\xf1\x88'
+  catalog = fw_versions.VERSIONS['ford'][CAR.FORD_F_150_LIGHTNING_MK1]
+  versions = {(address, identification): entries[0] for (_ecu, address, _subaddr), entries in catalog.items()}
+  versions[0x730, b'\x22\xde\x00'] = bytes(8)
+  background = [CanData(address, bytes(size), bus) for (bus, address), size in NORMAL_BUS0_LAYOUT.items()]
+  background.append(CanData(0x3D6, bytes(8), 2))
+  transport = FordEcus(firmware=versions, background=background, vin='1FTVW1EV0PWG00001')
+
+  def sleep_or_reply(frames):
+    for address, data, bus in frames:
+      if address == 0x730 and bus == 0 and data[:4] == b'\x03' + identification:
+        count = sum(frame.address == address and frame.src == bus and frame.dat[:4] == data[:4] for frame in transport.sent)
+        if skip_first and (not count or eps_version is None):
+          transport.versions.pop((address, identification), None)
+        else:
+          transport.versions[address, identification] = eps_version
+    send(frames)
+
+  send = transport.send
+  with mock.patch.dict(car_helpers.os.environ, {'FINGERPRINT': '', 'SKIP_FW_QUERY': '', 'DISABLE_FW_CACHE': ''}), \
+       mock.patch.object(car_helpers.time, 'monotonic', side_effect=lambda: transport.clock), \
+       mock.patch.object(car_helpers.time, 'sleep', side_effect=transport.sleep):
+    candidate, _, _, _, _, exact = car_helpers.fingerprint(transport.recv, sleep_or_reply, transport.mux, None)
+
+  assert candidate == expected_candidate
+  if expected_candidate is not None:
+    assert exact
+  assert set(transport.mux_calls) == {False}
+  requested = [frame.address for frame in transport.sent if frame.src == 0 and frame.dat[:4] == b'\x03' + identification]
+  assert requested.count(0x730) == expected_requests
+  assert all(requested.count(address) == 1 for address in (0x706, 0x760, 0x764))
 
 
 @pytest.mark.parametrize('drift', [

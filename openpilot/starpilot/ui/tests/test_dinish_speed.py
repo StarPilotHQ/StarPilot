@@ -167,9 +167,9 @@ def test_set_and_slc_keep_their_profile_specific_typography(pending):
                 sign.render_confirmation(current)
             rows = {row[0]: row for row in calls if row[-1].a > 0 and (row[-1].r, row[-1].g, row[-1].b) not in ((0, 0, 0), (6, 14, 10), (7, 16, 12))}
             if profile == Profile.COMPACT:
-              assert rows['MAX'][1:5] == (FontRole.SEMI_BOLD, 36, 25, 109)
+              assert rows['MAX'][1:5] == (FontRole.SEMI_BOLD, 36, 31, 115)
               assert rows['140'][1] == FontRole.SET_SPEED
-              assert rows['140'][3:5] == (17, -4)
+              assert rows['140'][3:5] == (23, 2)
               assert fonts.measure(*rows['140'][:3]).width <= 128
               assert str(value) in rows and 'OSM' in rows and 'LIMIT' not in rows
               assert not any('mph' in text or 'km/h' in text for text in rows)
@@ -259,8 +259,8 @@ def test_status_below_set_has_real_ink_clearance_and_fits_its_widget():
         left, right = fonts.horizontal_ink(*caption[:3])
         number_left, number_right = fonts.horizontal_ink(*number[:3])
         if profile == Profile.COMPACT:
-          assert caption[3:5] == (25, 109)
-          assert number[3:5] == (17, -4)
+          assert caption[3:5] == (31, 115)
+          assert number[3:5] == (23, 2)
           assert number_right - number_left <= 128
         else:
           assert caption[3] + (left + right) / 2 == pytest.approx(saved['x'] + 92)
@@ -432,7 +432,7 @@ def test_preview_sprite_keeps_the_full_confirmation_and_sign_scenes(profile):
     rl.init_window(128, 128, 'SLC preview crop fixture')
   canvas = _Canvas(profile)
   owner = 'speed_limit' if profile == Profile.COMPACT else 'cruise_limits'
-  positions = (12, 16) if profile == Profile.COMPACT else (75, 95)
+  positions = (8, 10) if profile == Profile.COMPACT else (75, 95)
   width, height = profile.size
   try:
     for y, scene, vienna in product(positions, ('slc_notice', 'slc_pending', 'slc_retained', 'slc_display', 'slc_max'), (False, True)):
@@ -458,9 +458,9 @@ def test_preview_sprite_keeps_the_full_confirmation_and_sign_scenes(profile):
       assert np.array_equal(direct[..., 3], np.asarray(rebuilt)[..., 3])
       if profile == Profile.COMPACT:
         if scene in ('slc_notice', 'slc_pending'):
-          assert (slot['offsetX'], slot['offsetY'], slot['width'], slot['height']) == (-172, -8, 328, 159)
+          assert (slot['offsetX'], slot['offsetY'], slot['width'], slot['height']) == (-162, -8, 318, 159)
         else:
-          assert (slot['offsetX'], slot['offsetY'], slot['width'], slot['height']) == (-12, 12-y, SIGN_WIDTH+24, SIGN_HEIGHT+20)
+          assert (slot['offsetX'], slot['offsetY'], slot['width'], slot['height']) == (-12, 0, SIGN_WIDTH+24, SIGN_HEIGHT+20+12-y)
       assert np.any(direct[..., 3]), (profile, y, scene)
   finally:
     canvas.close()
@@ -726,7 +726,7 @@ def test_sign_profiles_share_layout_and_keep_aligned_numbers():
             # Numbers, and all Vienna text, share size and position relative to the sign on both profiles.
             assert abs(small_size-large_size) < 1e-9
             small_x, large_x = (fonts_x + sum(f.horizontal_ink(*call[:3])) / 2 for f, fonts_x, call in ((small, a[3], a), (large, b[3], b)))
-            assert abs((small_x-320-64)-(large_x-318-64*LARGE_SIGN_SCALE)/LARGE_SIGN_SCALE/ring) <= 1
+            assert abs((small_x-314-64)-(large_x-318-64*LARGE_SIGN_SCALE)/LARGE_SIGN_SCALE/ring) <= 1
             # Except the large no-offset US sign, whose outline centers on its text rather than its 150-unit box.
             if vienna or offset:
               assert abs((a[4]+sum(small.vertical_ink(*a[:3]))/2-small_center)-(b[4]+sum(large.vertical_ink(*b[:3]))/2-large_center)/LARGE_SIGN_SCALE/ring) <= 1
@@ -752,7 +752,7 @@ def test_v5_geometry_migrates_the_card():
   doc['layouts']['large']['cruise_limits'].update(x=1550, y=638)
   doc['layouts']['large']['speed_limit_actions'] = {'x': 1550, 'y': 954, 'enabled': True}
   migrated = validate_document(doc)
-  assert migrated['version'] == 17
+  assert migrated['version'] == 18
   assert migrated['layouts']['large']['cruise_limits'] == default_document()['layouts']['large']['cruise_limits']
   assert 'speed_limit_actions' not in migrated['layouts']['large']
   assert migrated['speedSources'] is True

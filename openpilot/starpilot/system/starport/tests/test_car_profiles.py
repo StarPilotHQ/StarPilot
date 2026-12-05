@@ -41,7 +41,7 @@ def test_aawireless_tuning_applies_only_when_chosen():
   assert car_profiles.resolve(chosen) == ("aawireless", "override")
   assert car_profiles.tuning(chosen) == {"connect_delay_s": 0.0, "max_window": 30, "phone_services": True, "phone_frames": True,
                                           "bootstrap_experiments": False, "stay_while_projecting": True, "dhcp_patience_s": 6.0,
-                                          "own_handsfree": True, "static_ip": True}
+                                          "own_handsfree": True, "static_ip": True, "ack_timeout_s": 0.0}
   assert car_profiles.summary(chosen)["car_profile_label"] == "AAWireless"
   for other in (config(receiver_name="AAWireless-4F2A"), config(car_profile_override="default")):
     assert car_profiles.tuning(other) == car_profiles.DEFAULTS
@@ -232,6 +232,12 @@ def test_unofficial_dongle_turns_on_the_handshake_experiments_only_when_chosen()
     assert car_profiles.tuning(other)["bootstrap_experiments"] is False
 
 
+def test_only_the_unofficial_dongle_waits_longer_for_video_acks():
+  assert car_profiles.tuning(config(car_profile_override="unofficial"))["ack_timeout_s"] == 6.0
+  for other in (config(), config(car_profile_override="default"), config(car_profile_override="aawireless")):
+    assert car_profiles.tuning(other)["ack_timeout_s"] == 0.0
+
+
 @pytest.mark.parametrize("profile, expected", [("aawireless", "Waiting for the adapter to finish starting up"),
                                                ("default", "Connect your paired car in Galaxy Bluetooth first")])
 def test_an_adapter_without_hands_free_yet_waits_or_asks_for_the_car(sup, profile, expected):
@@ -244,3 +250,8 @@ def test_an_adapter_without_hands_free_yet_waits_or_asks_for_the_car(sup, profil
   with pytest.raises(RuntimeError, match=expected):
     sup._attempt(None)
   bluez.connect_device.assert_not_called()
+
+
+def test_unofficial_dongle_keeps_projecting_after_the_drive():
+  # These dongles drop hands-free after Wi-Fi setup; without this the session is cut every 60 s offroad.
+  assert car_profiles.tuning(config(car_profile_override="unofficial"))["stay_while_projecting"] is True

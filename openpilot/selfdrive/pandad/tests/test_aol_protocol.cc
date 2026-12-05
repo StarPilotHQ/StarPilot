@@ -419,7 +419,7 @@ int main() {
     forte.safety_mode = HYUNDAI_AOL_PROFILE.mode;
     assert(!aol_capable(forte, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
   }
-  for (const uint16_t word : {0U, 16U, 0xC161U, 0xC162U, 0xC163U, 0x80U,
+  for (const uint16_t word : {0U, 16U, 0xC161U, 0xC162U, 0xC163U, 0xC164U, 0x80U,
                             0xE100U, 0xE101U, 0xE102U, 0xE103U,
                             0xE110U, 0xE111U, 0xE112U, 0xE113U,
                             0xE200U, 0xE201U, 0xE202U, 0xE203U,
@@ -507,7 +507,7 @@ int main() {
   // both require the native capability; adjacent unqualified words stay denied.
   auto pe = status();
   pe.safety_mode = HYUNDAI_AOL_PROFILE.mode;
-  for (uint16_t admitted : {0x5491U, 0x5495U}) {
+  for (uint16_t admitted : {0x5491U, 0x5495U, 0xD491U, 0xD495U}) {
     pe.safety_param = admitted;
     assert(aol_capable(pe, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
     assert(aol_runtime_enabled(false, pe, VEHICLE_REGISTRY));
@@ -523,7 +523,7 @@ int main() {
   auto ev9 = status();
   ev9.safety_mode = HYUNDAI_AOL_PROFILE.mode;
   // Stock and the separately qualified paired LONG profile are both published.
-  for (uint16_t admitted : {0x5C91U, 0x5C95U}) {
+  for (uint16_t admitted : {0x5C91U, 0x5C95U, 0xDC91U, 0xDC95U}) {
     ev9.safety_param = admitted;
     assert(aol_capable(ev9, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
     assert(aol_runtime_enabled(false, ev9, VEHICLE_REGISTRY));
@@ -543,6 +543,8 @@ int main() {
     0x0C08U, 0x0C09U, 0x0C0AU, 0x0C28U, 0x0C29U, 0x0C2AU,
     0x2820U, 0x2822U, 0x2828U, 0x282AU, 0x2830U, 0x2832U,
     0x28B0U, 0x28B2U, 0x2C28U, 0x2C2AU,
+    0x1800U, 0x1801U, 0x1802U, 0x1808U, 0x1809U, 0x180AU,
+    0x1810U, 0x1811U, 0x1812U, 0x1890U, 0x1891U, 0x1892U,
   };
   constexpr uint16_t stock_angle_words[] = {
     0x4008U, 0x4010U, 0x4028U, 0x4090U, 0x4208U, 0x4228U, 0x4408U, 0x440AU,
@@ -559,7 +561,8 @@ int main() {
   constexpr uint16_t sportage_long_words[] = {0x0804U, 0x0806U, 0x080CU, 0x080EU, 0x0814U, 0x0816U,
                                               0x0894U, 0x0896U, 0x0824U, 0x0826U, 0x082CU, 0x082EU};
   for (uint32_t word = 0U; word <= 0xFFFFU; ++word) {
-    bool expected = word == 0x1C0CU || word == 0x0C0CU || word == 0x0C0EU || word == 0x0C2CU || word == 0x0C2EU || word == 0x28B4U || word == 0x080DU || word == 0x2815U || word == 0x2895U || word == 0x0815U || word == 0x0895U || word == 0x8815U || word == 0x8895U || word == 0x5491U || word == 0x5C91U || word == 0x5C95U || word == 0x5495U;
+    bool expected = word == 0x1C0CU || word == 0x0C0CU || word == 0x0C0EU || word == 0x0C2CU || word == 0x0C2EU || word == 0x28B4U || word == 0x080DU || word == 0x2815U || word == 0x2895U || word == 0x0815U || word == 0x0895U || word == 0x1895U || word == 0x8815U || word == 0x8895U || word == 0x5491U || word == 0x5C91U || word == 0x5C95U || word == 0x5495U;
+    expected = expected || word == 0xD491U || word == 0xD495U || word == 0xDC91U || word == 0xDC95U;
     for (uint16_t stock_word : stock_canfd_words) {
       expected = expected || word == stock_word;
     }
@@ -647,7 +650,7 @@ int main() {
   assert(aol_capable(ioniq, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
   ioniq.safety_param = 0x8895U;
   assert(aol_capable(ioniq, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
-  for (uint16_t raw : {0x0811U, 0x0891U}) {
+  for (uint16_t raw : {0x0811U, 0x0891U, 0x1811U, 0x1891U}) {
     ioniq.safety_param = raw;
     assert(aol_capable(ioniq, HYUNDAI_AOL_PROFILE.mode, VEHICLE_REGISTRY));
     assert(aol_runtime_enabled(false, ioniq, VEHICLE_REGISTRY));

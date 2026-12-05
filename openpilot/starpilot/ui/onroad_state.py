@@ -184,7 +184,9 @@ class OnroadState:
   show_slc_offset: bool = True
   experimental_available: bool = False
   experimental_enabled: bool = False
+  e2e_selected: bool | None = None
   e2e_slowdown: str | None = None
+  extra_boost_active: bool = False
   e2e_preview_slowdown: str | None = None
   torque_utilization: float = 0.0
   personality: int = 1
@@ -200,6 +202,7 @@ class OnroadState:
   lateral_active: bool = False
   lane_indicator: str = ''
   longitudinal_active: bool = False
+  initial_gas_handoff: bool = False
   longitudinal_overridden: bool = False
   driver_override_active: bool = False
   stock_cruise_active: bool = False

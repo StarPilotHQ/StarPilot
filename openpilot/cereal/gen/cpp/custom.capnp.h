@@ -4346,6 +4346,8 @@ public:
 
   inline  ::uint64_t getDepartureAlertMonoTime() const;
 
+  inline float getExtraBoostMps2() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -4400,6 +4402,9 @@ public:
 
   inline  ::uint64_t getDepartureAlertMonoTime();
   inline void setDepartureAlertMonoTime( ::uint64_t value);
+
+  inline float getExtraBoostMps2();
+  inline void setExtraBoostMps2(float value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -19360,6 +19365,20 @@ inline  ::uint64_t StarPilotLongitudinalPlan::Builder::getDepartureAlertMonoTime
 inline void StarPilotLongitudinalPlan::Builder::setDepartureAlertMonoTime( ::uint64_t value) {
   _builder.setDataField< ::uint64_t>(
       ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
+inline float StarPilotLongitudinalPlan::Reader::getExtraBoostMps2() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline float StarPilotLongitudinalPlan::Builder::getExtraBoostMps2() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void StarPilotLongitudinalPlan::Builder::setExtraBoostMps2(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
 }
 
 inline bool SlcState::Reader::hasSlotId() const {

@@ -17,7 +17,7 @@ from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 @pytest.fixture(params=[
   ("LeadApproachBuffer", "Approaching lead buffer", "Off"),
   ("FasterLeadTakeoff", "Faster Takeoffs", "Off"),
-  ("ConvergeToSetSpeed", "Add Extra Boost", "Off"),
+  ("ConvergeToSetSpeed", "Add Extra Boost", "On"),
   ("LowSpeedCruiseOnSet", "Low-Speed Cruise Start", "Off"),
   ("DisengageOnAccelerator", "Disengage on Accelerator Pedal", "Off"),
 ])
@@ -164,7 +164,7 @@ def test_galaxy_boost_slider_round_trip_and_planner_preference(tmp_path):
     assert gateway.confirm(intent["intent"], "session", b"generation")
     assert params.get(BOOST_KEYS[name]) == chosen
   _, _, nudge = page_row(gateway, "Add Extra Boost")
-  assert nudge["level"] == "simple" and nudge["value"] == nudge["defaultValue"] == "Off"
+  assert nudge["level"] == "simple" and nudge["value"] == nudge["defaultValue"] == "On"
   assert not viewer.sample(2_000_000_000)
   assert viewer.boost_scales == {"relaxed": .65, "standard": 1.5, "aggressive": 2., "traffic": 1.}
   Path(params.get_param_path(BOOST_KEYS["relaxed"])).write_bytes(b"201")

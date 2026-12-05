@@ -357,7 +357,7 @@ class AppearanceSettingsTests(unittest.TestCase):
     with patch.object(onroad.clip, "begin_scissor_mode"), patch.object(onroad.clip, "end_scissor_mode"), \
          patch.object(onroad.rl, "draw_rectangle_rec"), patch.object(onroad.rl, "draw_rectangle_gradient_v"), \
          patch.object(onroad.rl, "draw_rectangle"), patch.object(onroad.rl, "draw_texture_ex"), \
-         patch.object(onroad.rl, "draw_rectangle_rounded_lines_ex"), patch.object(onroad, "render_compact_half_borders"), \
+         patch.object(onroad.rl, "draw_rectangle_lines_ex"), patch.object(onroad.StatusEdge, "draw"), \
          patch.object(view, "_slc_actions"):
       view.render(base)
       view.stock_confidence_layer.assert_called_once()

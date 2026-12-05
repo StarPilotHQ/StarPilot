@@ -122,6 +122,19 @@ assert.match(missingPackage.publishes.at(-1).error, /Offline map package is unav
 assert.equal(missingPackage.client.catalog, null)
 missingPackage.client.stop()
 
+for (const [code, message] of [
+  ['catalog_timeout', /took too long/], ['catalog_launch_failed', /couldn't start/],
+  ['catalog_process_failed', /stopped with an error/], ['catalog_invalid', /couldn't verify/],
+]) {
+  const failure = fixture()
+  failure.client.start()
+  await failure.reply(0, { code }, 503)
+  await failure.reply(1, status)
+  assert.match(failure.publishes.at(-1).catalogError, message)
+  assert.equal(failure.client.catalog, null)
+  failure.client.stop()
+}
+
 const restarted = fixture()
 restarted.client.start()
 await restarted.reply(0, catalog)

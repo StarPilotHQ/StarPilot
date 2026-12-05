@@ -40,14 +40,14 @@ def acknowledged(*, sequence=1, accepted=True, experimental=True, session=SESSIO
 
 
 class TestConditionalStatus(unittest.TestCase):
-  def test_factory_choice_and_saved_stock_remain_distinct(self):
+  def test_factory_stock_and_explicit_automatic_remain_distinct(self):
     with tempfile.TemporaryDirectory() as directory:
       params = Params(directory)
       path = params.get_param_path('ConditionalModeConfig')
-      self.assertIs(configured_choice(params), ModeChoice.CEM)
-      self.assertIsNone(params.get('ConditionalModeConfig'))
-      params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
       self.assertIs(configured_choice(params), ModeChoice.STOCK)
+      self.assertIsNone(params.get('ConditionalModeConfig'))
+      params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.CEM))), block=True)
+      self.assertIs(configured_choice(params), ModeChoice.CEM)
       with open(path, 'wb') as stream:
         stream.write(b'{invalid')
       self.assertIsNone(configured_choice(params))

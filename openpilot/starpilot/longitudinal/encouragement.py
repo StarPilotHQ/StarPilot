@@ -20,7 +20,25 @@ RECOVERY_ACCEL = .6
 HESITATION_FILTER_SECONDS = .5
 MIN_BRIEF_COAST_ACCEL = -.02
 MAX_BRIEF_COAST_SECONDS = .5
+MIN_STEADY_MODEL_ACCEL = -.15
+STEADY_FORECAST_SAMPLES = 21
+MAX_STEADY_SPEED_DROP = .4
+MAX_GRADE_SPEED_DROP = .8
+RECOVERY_GRADE_RAD = .025
+MAX_STEADY_LATERAL_ACCEL = .8
+MAX_STEADY_STEERING_ACCEL = 1.0
+MIN_STEADY_HESITATION_GAP = .75
+STEADY_TAPER_RANGE = 1.35
+LARGE_STEADY_SPEED_GAP = 1.8
+LARGE_STEADY_SETTLE_SECONDS = .75
+FAST_RECOVERY_MIN_GAP = 2.25
+FAST_RECOVERY_FULL_GAP = 4.0
+FAST_RECOVERY_EXTRA_ACCEL = .4
+FAST_RECOVERY_EXTRA_RATE = .35
+FAST_RECOVERY_MAX_LATERAL_ACCEL = .8
 CONVERGENCE_MAX_LATERAL_ACCEL = 2.0
+DISTANT_LEAD_MIN_GAP = 60.0
+DISTANT_LEAD_LOOKAHEAD = 10.0
 
 
 def opening_lead(lead, target_speed, follow_seconds):
@@ -31,6 +49,43 @@ def opening_lead(lead, target_speed, follow_seconds):
   return (all(math.isfinite(x) for x in (lead.dRel, lead.vRel, lead.vLead, lead.vLeadK, lead.aLeadK)) and
           lead.dRel > max(20., 11. + target_speed * follow_seconds) and lead.vRel > .5 and
           min(lead.vLead, lead.vLeadK) >= target_speed - .25 and lead.aLeadK > -.25)
+
+
+def distant_lead(lead, target_speed, follow_seconds):
+  if follow_seconds is None or not math.isfinite(follow_seconds) or follow_seconds <= 0.0:
+    return False
+  if not all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vLeadK, lead.aLeadK)):
+    return False
+  lead_speed = min(lead.vLead, lead.vLeadK)
+  closing_speed = max(0., target_speed - lead_speed)
+  # Project from set speed, even while ego is still below it.
+  room_needed = 11. + target_speed * follow_seconds + closing_speed * DISTANT_LEAD_LOOKAHEAD
+  return lead_speed >= 4.5 and lead.aLeadK > -.25 and lead.dRel > max(DISTANT_LEAD_MIN_GAP, room_needed)
+
+
+def distant_recovery_speed(lead, speed, target_speed, follow_seconds):
+  if distant_lead(lead, target_speed, follow_seconds):
+    return target_speed
+  if (follow_seconds is None or not math.isfinite(follow_seconds) or follow_seconds <= 0.0 or
+      not all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vLeadK, lead.aLeadK))):
+    return speed
+  lead_speed = min(lead.vLead, lead.vLeadK)
+  if lead.dRel <= DISTANT_LEAD_MIN_GAP or lead.aLeadK <= -.25 or lead_speed < max(4.5, speed - .9):
+    return speed
+  # Keep one metre of extra room when recovering toward a lower speed than set speed.
+  room = lead.dRel - 12.
+  return min(target_speed, room / follow_seconds,
+             (room + lead_speed * DISTANT_LEAD_LOOKAHEAD) / (follow_seconds + DISTANT_LEAD_LOOKAHEAD))
+
+
+def steady_road_forecast(model, speed, lateral_limit=MAX_STEADY_LATERAL_ACCEL, *, speed_drop=MAX_STEADY_SPEED_DROP):
+  velocities, yaw_rates = model.velocity.x, model.orientationRate.z
+  if len(velocities) < STEADY_FORECAST_SAMPLES or len(yaw_rates) < STEADY_FORECAST_SAMPLES:
+    return False
+  earliest_speed = velocities[0]
+  return (math.isfinite(earliest_speed) and
+          all(math.isfinite(velocities[i]) and velocities[i] >= earliest_speed - speed_drop and
+              abs(yaw_rates[i]) * speed < lateral_limit for i in range(STEADY_FORECAST_SAMPLES)))
 
 
 class Encouragement:
@@ -44,30 +99,60 @@ class Encouragement:
     self.coast_seconds = 0.
 
   def update(self, sm, cp, *, now_ns, drive_id, dt, target_speed, model_accel, mpc_accel, cruise_accel,
-             lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None):
+             lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None, uncapped=False):
     eligible = False
     model_ns = 0
+    steady_road = False
+    recovery_road = False
     try:
       car = sm['carState']
+      model = sm['modelV2']
       model_ns = sm.logMonoTime['modelV2']
       fresh = all(sm.valid[name] and sm.alive[name] and
                   getattr(sm, 'freq_ok', {}).get(name, True) and
                   0 < sm.logMonoTime[name] <= now_ns and now_ns - sm.logMonoTime[name] <= MAX_SOURCE_AGE_NS
                   for name in SOURCES)
+      radar = sm['radarState']
+      leads = tuple(lead for lead in (radar.leadOne, radar.leadTwo) if lead.present)
+      orientation = sm['carControl'].orientationNED
+      grade_recovery = (converge and len(orientation) == 3 and math.isfinite(orientation[1]) and
+                        abs(orientation[1]) >= RECOVERY_GRADE_RAD and target_speed - car.vEgo >= FAST_RECOVERY_MIN_GAP)
+      forecast_speed_drop = MAX_GRADE_SPEED_DROP if grade_recovery else MAX_STEADY_SPEED_DROP
+      allow_distant = (converge and uncapped and bool(leads) and abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
+                       steady_road_forecast(model, car.vEgo, speed_drop=forecast_speed_drop))
+      recovery_speed = target_speed
+      if allow_distant:
+        recovery_speed = min(distant_recovery_speed(lead, car.vEgo, target_speed, follow_seconds) for lead in leads)
+      unimpeded = not leads or (allow_distant and recovery_speed > car.vEgo + .2)
+      if unimpeded:
+        target_speed = recovery_speed
       eligible = (not blocked and fresh and cp.openpilotLongitudinalControl and
                   not cp.passive and not cp.dashcamOnly and not cp.notCar and
                   sm['selfdriveState'].experimentalMode and sm['selfdriveState'].enabled and
                   sm['carControl'].longActive and car.canValid and not car.canTimeout and
                   not car.gasPressed and not car.brakePressed and not car.standstill and
-                  not sm['controlsState'].forceDecel and not sm['modelV2'].action.shouldStop and
-                  all(opening_lead(lead, target_speed, follow_seconds) if converge else not lead.present
-                      for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo)) and
-                  not any(sm['radarState'].radarErrors.to_dict().values()) and
+                  not sm['controlsState'].forceDecel and not model.action.shouldStop and
+                  (unimpeded or (converge and all((allow_distant and distant_lead(lead, target_speed, follow_seconds)) or
+                                                  opening_lead(lead, target_speed, follow_seconds) for lead in leads))) and
+                  not any(radar.radarErrors.to_dict().values()) and
                   all(math.isfinite(x) for x in (dt, target_speed, model_accel, mpc_accel, cruise_accel, lateral_accel, car.vEgo, car.aEgo)) and
                   0 < dt <= .1 and car.vEgo >= 4.5 and target_speed - car.vEgo > .2 and
-                  (model_accel >= 0. or (converge and model_accel >= MIN_BRIEF_COAST_ACCEL)) and
                   abs(lateral_accel) < (CONVERGENCE_MAX_LATERAL_ACCEL if converge else .5) and
                   min(mpc_accel, cruise_accel) > max(0., model_accel))
+      speed_gap = target_speed - car.vEgo
+      if (eligible and converge and uncapped and model_accel >= MIN_STEADY_MODEL_ACCEL and
+          speed_gap >= MIN_STEADY_HESITATION_GAP and abs(lateral_accel) < MAX_STEADY_STEERING_ACCEL and
+          unimpeded):
+        try:
+          steady_road = steady_road_forecast(model, car.vEgo, speed_drop=forecast_speed_drop)
+          recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and
+                           (steady_road or (model_accel >= 0. and abs(lateral_accel) < FAST_RECOVERY_MAX_LATERAL_ACCEL and
+                                            steady_road_forecast(model, car.vEgo, FAST_RECOVERY_MAX_LATERAL_ACCEL))))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+          pass
+      if eligible and model_accel < 0.:
+        brief_clear_road_coast = (uncapped and not leads and abs(lateral_accel) < .5 and model_accel >= MIN_STEADY_MODEL_ACCEL)
+        eligible = converge and (model_accel >= MIN_BRIEF_COAST_ACCEL or steady_road or brief_clear_road_coast)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       eligible = False
     if type(model_ns) is not int or model_ns <= 0:
@@ -83,7 +168,7 @@ class Encouragement:
       self.hesitation_accel = None
       self.coast_seconds = 0.
       return model_accel
-    if model_accel < 0.:
+    if model_accel < 0. and not steady_road:
       # Keep the clear-road timer briefly, while yielding the full model deceleration.
       self.boost = 0.
       self.coast_seconds += dt
@@ -96,16 +181,25 @@ class Encouragement:
       self.hesitation_accel = car.aEgo
     else:
       self.hesitation_accel += dt / (HESITATION_FILTER_SECONDS + dt) * (car.aEgo - self.hesitation_accel)
-    if self.boost == 0. and (target_speed - car.vEgo < MIN_HESITATION_GAP or
-                            car.aEgo >= RECOVERY_ACCEL or self.hesitation_accel > HESITATION_ACCEL):
+    hesitation_gap = MIN_STEADY_HESITATION_GAP if steady_road else MIN_HESITATION_GAP
+    recovery_scale = (min(1., max(0., (speed_gap - FAST_RECOVERY_MIN_GAP) /
+                                  (FAST_RECOVERY_FULL_GAP - FAST_RECOVERY_MIN_GAP))) if recovery_road else 0.)
+    extra_accel = FAST_RECOVERY_EXTRA_ACCEL * recovery_scale
+    boost_limit = MAX_BOOST + extra_accel
+    hesitation_limit = RECOVERY_ACCEL + extra_accel if recovery_road else HESITATION_ACCEL
+    if self.boost == 0. and (speed_gap < hesitation_gap or
+                            car.aEgo >= RECOVERY_ACCEL + extra_accel or self.hesitation_accel > hesitation_limit):
       self.clear_seconds = 0.
       return model_accel
     self.clear_seconds += dt
-    if self.clear_seconds > SETTLE_SECONDS and car.aEgo < RECOVERY_ACCEL:
-      self.boost = min(MAX_BOOST, self.boost + BOOST_RATE * dt)
-    gap_scale = min(1., max(0., (target_speed - car.vEgo - .2) / 1.8))
+    settle = LARGE_STEADY_SETTLE_SECONDS if (steady_road or recovery_road) and speed_gap >= LARGE_STEADY_SPEED_GAP else SETTLE_SECONDS
+    if self.clear_seconds > settle and car.aEgo < RECOVERY_ACCEL + extra_accel:
+      self.boost += (BOOST_RATE + FAST_RECOVERY_EXTRA_RATE * recovery_scale) * dt
+    self.boost = min(self.boost, boost_limit)
+    taper_range = STEADY_TAPER_RANGE if steady_road else 1.8
+    gap_scale = min(1., max(0., (speed_gap - .2) / taper_range))
     turn_scale = min(1., (CONVERGENCE_MAX_LATERAL_ACCEL - abs(lateral_accel)) / .25) if converge else 1.
-    bonus = max(0.0, self.boost * gap_scale * turn_scale - model_accel)
+    bonus = max(0.0, self.boost * gap_scale * turn_scale - max(0., model_accel))
     return min(model_accel + scale * bonus, mpc_accel, cruise_accel)
 
 

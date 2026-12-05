@@ -164,7 +164,8 @@ def qualified(cp, *, marked_only=False):
     return False
   if identity in ('HYUNDAI_IONIQ_5_PE', 'KIA_EV9'):
     expected = 0x5491 if identity == 'HYUNDAI_IONIQ_5_PE' else 0x5C91
-    return stock_word(cp) == expected and cp.safetyConfigs[0].safetyParam == expected
+    from opendbc.car.hyundai.adas_drv_interceptor import base_safety_param
+    return stock_word(cp) == expected and base_safety_param(cp.safetyConfigs[0].safetyParam) == expected
   if identity == 'KIA_EV6_2025' and stock_word(cp) not in (0x7809, 0x7829):
     return False
   if flags & HyundaiFlags.HYBRID and identity not in (

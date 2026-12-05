@@ -54,7 +54,7 @@ class CarControllerParams:
       self.STEER_DELTA_DOWN = 3
 
     elif CP.carFingerprint == CAR.HYUNDAI_I30_2026:
-      self.STEER_MAX = 90
+      self.STEER_MAX = 150
       self.STEER_DELTA_UP = 2
       self.STEER_DELTA_DOWN = 3
 
@@ -1200,3 +1200,8 @@ def is_blended_alpha(CP) -> bool:
     return False
   safety = CP.safetyConfigs[0]
   return safety.safetyModel == CarParams.SafetyModel.hyundai and safety.safetyParam == (0x2014 if hdaii else 0x2004)
+
+
+def niro_hda2_alpha_disables_bsm(cp):
+  return (cp.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and cp.openpilotLongitudinalControl and
+          bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG) and not cp.flags & HyundaiFlags.CANFD_CAMERA_SCC)

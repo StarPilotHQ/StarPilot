@@ -7,6 +7,7 @@ LICENSE, while the application owns all state and action transport.
 """
 
 from collections.abc import Callable
+from functools import cached_property
 from datetime import datetime
 from pathlib import Path
 import hashlib
@@ -22,12 +23,13 @@ from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDG
                                                          widget_order, widget_size)
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 
+from openpilot.starpilot.ui.status_edge import StatusEdge
 from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
-from openpilot.starpilot.ui.onroad_border import compact_border, render_compact_half_borders, render_large_half_borders
+from openpilot.starpilot.ui.onroad_border import compact_border, compact_roundness, half_colors
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_warning
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.onroad_curve import GlowPhase, controlling as curve_controlling, glow_color, intensity, render_glow, status_label
-from openpilot.starpilot.ui.onroad_conditional import stop_active
+from openpilot.starpilot.ui.onroad_conditional import boost_displayed, stop_active
 from openpilot.starpilot.ui.onroad_corner import CornerHintCache, render_corner_hint
 from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget, SteeringWheelWidget
 from openpilot.starpilot.ui.onroad_widget_style import draw_top_scrim
@@ -74,6 +76,8 @@ def driving_mode_description(state: OnroadState) -> str:
                     state.experimental_enabled and state.conditional_configured in (None, ModeChoice.STOCK))
     if experimental and state.e2e_slowdown is not None:
       return f"E2E · {state.e2e_slowdown}"
+    if boost_displayed(state):
+      return "E2E · Boost"
     return "ACC - End to End" if experimental else "ACC - Chill"
   if state.lateral_active:
     return "Always On Lateral"
@@ -87,31 +91,39 @@ def clock_text(now: datetime | None = None, use_24_hour: bool = False) -> str:
   return value.strftime('%H:%M') if use_24_hour else value.strftime('%I:%M %p').lstrip('0')
 
 
-def axis_status_color(state: OnroadState) -> rl.Color:
+def axis_status_color(state: OnroadState, *, initial_gas: bool = False) -> rl.Color:
   """Retain StarPilot's existing off, AOL, long-only, and combined edge colors."""
   lateral = state.lateral_active and state.aol_latched is not False
-  if state.driver_override_active or state.longitudinal_overridden:
+  longitudinal = state.longitudinal_active or (initial_gas and state.longitudinal_overridden)
+  if not initial_gas and (state.driver_override_active or state.longitudinal_overridden):
     return rl.Color(145, 155, 149, 255)
   if lateral and state.switchback_mode:
     return rl.Color(139, 108, 197, 255)
-  if stop_active(state) or (state.longitudinal_active and state.e2e_slowdown is not None):
+  if stop_active(state) or (longitudinal and state.e2e_slowdown is not None):
     return rl.Color(218, 111, 37, 255)
-  if state.longitudinal_active and state.traffic_mode:
+  if longitudinal and state.traffic_mode:
     return rl.Color(201, 34, 49, 255)
-  mode = state.conditional_effective if state.longitudinal_active else None
+  mode = state.conditional_effective if longitudinal else None
   if mode is not None and mode.reason == 'manual_chill':
     return rl.Color(255, 214, 0, 255)
   if mode is not None and mode.effective_experimental:
     return rl.Color(218, 111, 37, 255)
-  if lateral and state.longitudinal_active:
+  if lateral and longitudinal:
     return rl.Color(22, 127, 64, 255)
   if lateral:
     return rl.Color(22, 127, 64, 255) if state.stock_cruise_active else rl.Color(10, 186, 181, 255)
-  if state.longitudinal_active:
+  if longitudinal:
     return rl.Color(255, 105, 180, 255)
   if state.aol_latched and state.aol_armed_at_stop:
     return rl.Color(10, 100, 98, 255)
   return rl.Color(18, 40, 57, 255)
+
+
+def displayed_edge_color(state: OnroadState) -> rl.Color:
+  if state.alert.size != AlertSize.NONE and (
+      not (state.driver_override_active or state.aol_latched) or state.alert.critical or state.alert.size == AlertSize.FULL):
+    return rl.Color(18, 40, 57, 255)
+  return axis_status_color(state, initial_gas=state.initial_gas_handoff and state.alert.size == AlertSize.NONE and not state.alert.critical)
 
 
 class JetlinkRenderLayer(Protocol):
@@ -392,7 +404,7 @@ class OnroadView:
     road = content if stroke == 30 else rl.Rectangle(stroke, stroke, width - 2 * stroke, height - 2 * stroke)
     # Current CameraView's no-frame placeholder stays at the disengaged blue.
     color = rl.Color(18, 40, 57, 255)
-    edge = axis_status_color(state)
+    edge = displayed_edge_color(state)
     rl.draw_rectangle_rec(road, color)
     clip.begin_scissor_mode(stroke, stroke, int(road.width), int(road.height))
     try:
@@ -484,8 +496,9 @@ class OnroadView:
     render_glow(road, state, border_width=stroke, time_s=state.observed_ns / 1e9 if state.observed_ns else rl.get_time(),
                 phase=getattr(self, "_curve_glow_phase", None))
     rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
-    rl.draw_rectangle_rounded_lines_ex(road, 0.12, 10, stroke, edge)
-    render_large_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time(), road, int(height), stroke)
+    self.status_edge.draw(road, 10, stroke, edge, state.alert.size != AlertSize.NONE or state.alert.critical,
+                          boost=boost_displayed(state), finish_boost=state.longitudinal_active and not state.traffic_mode,
+                          halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))
     self._preview_badge(state)
 
   def _compact(self, state: OnroadState) -> None:
@@ -507,10 +520,7 @@ class OnroadView:
       self._stock_confidence_last_drive_frame = state.stock_confidence_drive_frame
     else:
       self._stock_confidence_last_source_ns = None
-    color = axis_status_color(state)
-    if state.alert.size != AlertSize.NONE and (
-        not (state.driver_override_active or state.aol_latched) or state.alert.critical or state.alert.size == AlertSize.FULL):
-      color = rl.Color(18, 40, 57, 255)
+    color = displayed_edge_color(state)
     rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
     clip.begin_scissor_mode(0, 0, 476, 240)
     try:
@@ -572,10 +582,13 @@ class OnroadView:
     clip.begin_scissor_mode(0, 0, 476, 240)
     try:
       border, stroke = compact_border(state.customization)
-      rl.draw_rectangle_rounded_lines_ex(border, 0.12, 16, stroke, color)
+      rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
+      self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical,
+                            boost=boost_displayed(state), finish_boost=state.longitudinal_active and not state.traffic_mode,
+                            roundness=compact_roundness(stroke),
+                            halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))
     finally:
       clip.end_scissor_mode()
-    render_compact_half_borders(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time())
 
   def _stopped_timer(self, state: OnroadState, seconds: int) -> None:
     profile = str(self.fonts.profile)
@@ -602,7 +615,12 @@ class OnroadView:
       self.fonts.draw(text, role, size, x + 2, y + 2, rl.Color(0, 0, 0, 170))
       self.fonts.draw(text, role, size, x, y, tint)
 
+  @cached_property
+  def status_edge(self) -> StatusEdge:
+    return StatusEdge()
+
   def close(self) -> None:
+    self.status_edge.close()
     self.quick_select_layer = None
     gui_app.remove_render_prepare(self._corner_cache.prepare)
     self._corner_cache.close()
@@ -617,6 +635,7 @@ class OnroadView:
       self.unified_speed.close()
       self.steering_wheel.close()
     else:
+      self.compact_sidebar.close()
       self.compact_hud.close()
       if self._fade is not None and rl.is_window_ready():
         rl.unload_texture(self._fade)

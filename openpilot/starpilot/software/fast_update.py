@@ -232,7 +232,7 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
       if source != origin:
         route_config = ['-c', f'url.{source}.insteadOf={origin}']
     check_forward = check_forward and branch == initial_branch and selected_commit is None
-    depth = MAX_COMMITS if check_forward else history_limit if recent else 1
+    depth = history_limit if recent else 1
     git('fetch', '--progress', f'--depth={depth}', '--filter=blob:none',
         '--no-tags', '--no-recurse-submodules', 'origin', f'refs/heads/{branch}')
     target = git('rev-parse', 'FETCH_HEAD^{commit}').strip()

@@ -248,6 +248,19 @@ def test_sign_heading_identifies_the_displayed_source(profile, pending, vienna, 
     assert rgba_tuple(foreground_calls(font.draw)[0].args[-1]) == (244, 247, 245, 255)
 
 
+def test_large_vision_heading_leaves_room_inside_the_us_sign():
+  current = state(metric=False, longitudinal_active=False)
+  current = replace(current, appearance=replace(current.appearance, use_vienna_sign=False),
+                    speed_limit=SpeedLimitObservation(ObservationKind.VALID, 'vision', 30 * CV.MPH_TO_MS))
+  font = fonts()
+  font.horizontal_ink = lambda text, role, size: (0, len(text) * size * .6)
+  widget = SpeedLimitWidget(font, Profile.LARGE)
+  render_sign(widget, current)
+  label, number = foreground_calls(font.draw)
+  assert (label.args[0], number.args[0]) == ('VISION', '30')
+  assert font.horizontal_ink('VISION', FontRole.SEMI_BOLD, label.args[2])[1] / widget.scale == pytest.approx(92)
+
+
 @pytest.mark.parametrize('metric', [False, True])
 @pytest.mark.parametrize('vienna', [False, True])
 @pytest.mark.parametrize('offset', [None, 0., .01, -.01])

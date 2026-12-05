@@ -1,3 +1,5 @@
+CM_ "IMPORT _hyundai_adas_drv_interceptor.dbc";
+
 CM_ "IMPORT _hyundai_canfd_common.dbc";
 
 BO_ 1096 STEERING_WHEEL_MEDIA_BUTTONS: 8 XXX

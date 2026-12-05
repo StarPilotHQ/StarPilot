@@ -27,7 +27,7 @@ from openpilot.starpilot.conditional_mode.runtime_settings import ConditionalSet
 from openpilot.starpilot.conditional_mode.status import settings_fingerprint
 from openpilot.starpilot.longitudinal.profile_runtime import read_traffic_settings
 from openpilot.starpilot.parked_evidence import ParkedEvidence, RESUME_SKEW_NS, fresh_offroad, host_parked
-from openpilot.starpilot.ui.conditional_status import ConditionalDisplayProjector, ConditionalPerceptionProjector, configured_choice
+from openpilot.starpilot.ui.conditional_status import ConditionalDisplayProjector, ConditionalPerceptionProjector, configured_mode
 from openpilot.starpilot.ui.traffic_status import TrafficDisplayProjector
 from openpilot.starpilot.ui.drive_mode_notice import DriveModeNotice
 from openpilot.starpilot.controllers.mode_actions import SwitchbackStatusOwner
@@ -358,7 +358,10 @@ class RuntimeSnapshotAdapter:
     self._onroad_view_ancillary: tuple[int, tuple[bool, int, bool], ShellSnapshot] | None = None
     self._conditional = ConditionalDisplayProjector()
     self._conditional_perception = ConditionalPerceptionProjector()
+    self._last_cruise = None
+    self._initial_gas = False
     self._conditional_choice: ModeChoice | None = None
+    self._saved_e2e: bool | None = None
     self._conditional_read_ns: int | None = None
     self._traffic = TrafficDisplayProjector()
     self._switchback = SwitchbackStatusOwner()
@@ -484,8 +487,12 @@ class RuntimeSnapshotAdapter:
     ui, params = self.ui_state, self.ui_state.params
     if (self._conditional_read_ns is None or now_ns < self._conditional_read_ns or
         now_ns - self._conditional_read_ns >= 1_000_000_000):
-      self._conditional_choice = configured_choice(params)
-      self._conditional_read_ns = now_ns
+      # A route with no recorded preference must not acquire the live Automatic default.
+      try:
+        self._conditional_choice, self._saved_e2e = configured_mode(params, default=None if replay is not None else ModeChoice.STOCK)
+        self._conditional_read_ns = now_ns
+      except BlockingIOError:
+        pass  # Keep the last selection while a mode change is being committed.
     sm = ui.sm
     device = current_message(sm, "deviceState", now_ns)
     if getattr(ui, "replay_clock", None) is not None:
@@ -733,6 +740,13 @@ class RuntimeSnapshotAdapter:
       display_car_valid and getattr(display_car, 'gasPressed', False) and long_engaged and
       str(getattr(display_selfdrive, 'state', '')) == 'overriding' and
       cp is not None and cp.openpilotLongitudinalControl)
+    cruise_active = display_long_active or longitudinal_overridden or stock_cruise
+    gas_down = display_car_valid and getattr(display_car, 'gasPressed', False)
+    if not cruise_active or not gas_down or self._last_cruise is None or self._last_cruise[0] != drive_id:
+      self._initial_gas = False
+    elif not self._last_cruise[1]:
+      self._initial_gas = True
+    self._last_cruise = drive_id, cruise_active
     # Display hint only: 100 Hz messages miss the 20 ms action gate on ~10% of frames, which blinked the cue.
     display_system_long = bool(display_long_active and display_controls is not None and
                                str(display_controls.longControlState) != "off" and
@@ -811,7 +825,8 @@ class RuntimeSnapshotAdapter:
       drive_mode_source, display_car, cp=cp, drive_frame=after,
       event_ns=int(sm.logMonoTime['starpilotCarState']) if drive_mode_source is not None else 0, now_ns=now_ns,
       native_alert=alert, traffic_active=bool(traffic is not None and traffic.state == 'active'))
-    e2e_mode = observed_experimental and self._conditional_choice in (None, ModeChoice.STOCK)
+    display_choice = conditional.choice if replay is not None and self._conditional_choice is None and conditional else self._conditional_choice
+    e2e_mode = observed_experimental and display_choice in (None, ModeChoice.STOCK)
     e2e_preview_slowdown = None
     if e2e_mode and not display_long_active and ui.has_longitudinal_control and display_car_valid:
       model_action = getattr(display_model, 'action', None)
@@ -855,6 +870,15 @@ class RuntimeSnapshotAdapter:
           if (source != 'cruise' or set_kph is None or road_speed is None or
               road_speed <= set_kph / 3.6 or speed_limit_braking):
             e2e_slowdown = "Slowing"
+    extra_boost = getattr(display_force_stop, 'extraBoostMps2', 0.)
+    extra_boost_active = bool(
+      observed_experimental and display_long_active and not longitudinal_overridden and e2e_slowdown is None and
+      math.isfinite(extra_boost) and extra_boost >= .08 and
+      display_plan is not None and not getattr(display_plan, 'shouldStop', False) and getattr(display_plan, 'aTarget', 0.) > 0. and
+      display_force_stop is not None and display_force_stop.version == 1 and
+      0 < drive_id == display_force_stop.driveStartMonoTime < display_force_stop.modelMonoTime ==
+      getattr(display_plan, 'modelMonoTime', None) <= display_force_stop.sourcePlanMonoTime ==
+      sm.logMonoTime['longitudinalPlan'] == sm.logMonoTime['starpilotLongitudinalPlan'])
     onroad = OnroadState(weather_location=weather_location, developer_metrics=developer_metrics, stop_sign_observed_ns=stop_observed_ns,
                          engaged=display_lat_active or display_long_active or longitudinal_overridden, camera_available=started,
                          speed_mps=raw_speed, cruise_kph=cruise, speed_limit=observation,
@@ -862,7 +886,8 @@ class RuntimeSnapshotAdapter:
                          appearance=self._appearance_value, customization=self._customization_value,
                          alert=alert, metric=bool(ui.is_metric), slc_offset_schedule=self._slc_offset_schedule,
                          experimental_available=bool(ui.has_longitudinal_control),
-                         experimental_enabled=observed_experimental, e2e_slowdown=e2e_slowdown, e2e_preview_slowdown=e2e_preview_slowdown,
+                         experimental_enabled=observed_experimental, e2e_selected=self._saved_e2e, e2e_slowdown=e2e_slowdown, e2e_preview_slowdown=e2e_preview_slowdown,
+                         extra_boost_active=extra_boost_active,
                          personality=list(Personality).index(persona),
                          lead_detected=bool(display_plan is not None and display_plan.hasLead),
                          gas_pressed_override=bool(display_events is not None and any(
@@ -885,6 +910,7 @@ class RuntimeSnapshotAdapter:
                          lane_indicator=lane_indicator(current_message(sm, 'starpilotLateralState', now_ns, after_frame=after))
                          if started and display_lat_active else '',
                          longitudinal_overridden=longitudinal_overridden,
+                         initial_gas_handoff=self._initial_gas and not getattr(display_car, 'steeringPressed', False),
                          driver_override_active=bool(display_car_valid and (
                            display_lat_active and getattr(display_car, 'steeringPressed', False) or
                            (display_long_active or longitudinal_overridden or stock_cruise) and getattr(display_car, 'gasPressed', False))),
@@ -893,7 +919,7 @@ class RuntimeSnapshotAdapter:
                          slc_system_long_available=system_long,
                          slc_wheel_confirmation_available=wheel_confirmation,
                          curve=curve, show_curve_status=self._show_curve_status,
-                         conditional_configured=self._conditional_choice, conditional_effective=conditional,
+                         conditional_configured=display_choice, conditional_effective=conditional,
                          conditional_perception=perception,
                          conditional_lead=conditional_lead_from_message(display_radar) if display_car_valid else None,
                          navigation=displayed_navigation,

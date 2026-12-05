@@ -112,10 +112,10 @@ PROFILES: dict[str, LayoutProfile] = {
               "bounds": {"x": 0, "y": 0, "width": 476, "height": 240},
               "reservedZones": [],
               "widgets": {
-                "max_speed": _widget("Set speed", "max_speed", 146, 162, 0, 0),
+                "max_speed": _widget("Set speed", "max_speed", 146, 162, 6, 6),
                 "speed_limit": _widget("Speed limit", "speed_limit", *LIMIT_RECTS['compact'][2:], *LIMIT_RECTS['compact'][:2]),
-                "steering_wheel": _widget("Steering wheel", "steering_wheel", 50, 50, 21, 176),
-                "driver_monitor": _widget("Driver monitoring", "driver_monitor", 60, 60, 16, 10)}}}
+                "steering_wheel": _widget("Steering wheel", "steering_wheel", 50, 50, 27, 170),
+                "driver_monitor": _widget("Driver monitoring", "driver_monitor", 60, 60, 22, 16)}}}
 
 PROFILES['large']['widgets']['steering_wheel']['rotateToggle'] = True
 
@@ -433,7 +433,7 @@ def customization_metadata():
 
 
 def default_document():
-  return {"version": 17, "clock24Hour": False, "reduceMotion": False, "palette": dict(PALETTE), "roadColors": {profile: {} for profile in PROFILES},
+  return {"version": 18, "clock24Hour": False, "reduceMotion": False, "palette": dict(PALETTE), "roadColors": {profile: {} for profile in PROFILES},
           "widgetColors": {profile: {} for profile in PROFILES}, "layouts": {
     profile: {key: {**widget["default"], **({"size": WIDGET_SIZES[key][profile][1]} if key in WIDGET_SIZES else {})}
               for key, widget in data["widgets"].items()}
@@ -515,7 +515,7 @@ def migrate_confirmation_layout(layout, profile, widgets, bounds, *, extra_heigh
 
 
 def validate_document(value):
-  if type(value) is not dict or type(value.get("version")) is not int or value["version"] not in range(1, 18):
+  if type(value) is not dict or type(value.get("version")) is not int or value["version"] not in range(1, 19):
     raise ValueError("Invalid customization version")
   if value["version"] < 16:
     # Version 16 folded the separate speed limit actions widget into the speed limit sign.
@@ -574,6 +574,10 @@ def validate_document(value):
     fields.add('reduceMotion')
     if type(value['reduceMotion']) is not bool:
       raise ValueError('Invalid motion preference')
+  if 'blindSpotLaneShading' in value:
+    fields.add('blindSpotLaneShading')
+    if type(value['blindSpotLaneShading']) is not bool:
+      raise ValueError('Invalid blind-spot lane shading preference')
   if 'showMaxSpeed' in value:
     fields.add('showMaxSpeed')
     if type(value['showMaxSpeed']) is not bool:
@@ -804,10 +808,12 @@ def validate_document(value):
   if 'speedAlign' in value:
     result['speedAlign'] = value['speedAlign']
   result['reduceMotion'] = value.get('reduceMotion', False)
-  if value.get('borderWidth', 100) != 100:
+  if 'borderWidth' in value:
     result['borderWidth'] = value['borderWidth']
   if 'clock24Hour' in value:
     result['clock24Hour'] = value['clock24Hour']
+  if value.get('blindSpotLaneShading') is True:
+    result['blindSpotLaneShading'] = True
   if 'showMaxSpeed' in value:
     result['showMaxSpeed'] = value['showMaxSpeed']
   if 'speedDisplayOffset' in value:
@@ -827,6 +833,8 @@ def validate_document(value):
     for profile, data in PROFILES.items():
       migrate_confirmation_layout(result['layouts'][profile], profile, data['widgets'], data['bounds'],
                                   extra_height=sources_extent(result) if profile == 'large' else 0)
+    # The older geometry is normalized. Apply the compact border inset on revalidation.
+    result["version"] = 17
     return validate_document(result)
   for profile, data in PROFILES.items():
     if value['version'] < 13:
@@ -840,6 +848,17 @@ def validate_document(value):
     elif not confirmation_layout_valid(result['layouts'][profile], profile, data['widgets'], data['bounds'],
                                        extra_height=sources_extent(result) if profile == 'large' else 0):
       raise ValueError('Speed-limit confirmation overlaps set speed, torque, or screen bounds')
+  if value['version'] < 18:
+    compact = result['layouts']['compact']
+    widgets = PROFILES['compact']['widgets']
+    updated = dict(compact)
+    for key, old in (('max_speed', (0, 0)), ('speed_limit', (320, 16)), ('steering_wheel', (21, 176)),
+                     ('driver_monitor', (16, 10)), ('torque_bar', (widgets['torque_bar']['default']['x'], widgets['torque_bar']['default']['y'] + 6))):
+      saved, default = compact[key], widgets[key]['default']
+      if (saved['x'], saved['y']) == old:
+        updated[key] = {**saved, 'x': default['x'], 'y': default['y']}
+    if confirmation_layout_valid(updated, 'compact', widgets, PROFILES['compact']['bounds']):
+      result['layouts']['compact'] = updated
   if len(json.dumps(result, separators=(",", ":")).encode()) > MAX_BYTES:
     raise ValueError("Customization too large")
   return result

@@ -159,3 +159,7 @@ The angle-primary adaptation in `openpilot/starpilot/car/ford/starpilot_controll
 ## Uniden detector protocol
 
 The detector alert parser and command framing in `openpilot/starpilot/uniden/` are based on [AegisX86/UnidenR8wlink](https://github.com/AegisX86/UnidenR8wlink)'s MIT-licensed protocol documentation, copyright (c) 2026 Aegis "P.R Aigis". The complete notice is retained in [UPSTREAM-LICENSE](openpilot/starpilot/uniden/UPSTREAM-LICENSE).
+
+## Hyundai ADAS Driving ECU Interceptor protocol
+
+The wire definitions come from [sunnypilot/opendbc](https://github.com/sunnypilot/opendbc/tree/eb59c0e0e9ccb15867de1de044329d709e5e515c/opendbc/sunnypilot/car/hyundai/interceptors), including contributions by Haibin Wen and DevTekVE. The upstream MIT and custom license notices reproduced above apply. Both notices and the acknowledgment are retained.

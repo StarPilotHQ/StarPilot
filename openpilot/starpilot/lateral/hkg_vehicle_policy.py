@@ -159,7 +159,12 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
       return (threshold + shaping.KIA_CARNIVAL_HEV_CENTER_FRICTION_INCREMENT * self.hev_center_weight,
               shaping.get_kia_carnival_friction_center_fade_scale(setpoint, speed))
     if self.profile == 'tucson_4th_gen':
-      return shaping.get_tucson_4th_gen_friction_threshold(speed, setpoint, jerk), 1
+      threshold = shaping.get_tucson_4th_gen_friction_threshold(speed, setpoint, jerk)
+      if self.steering_pressed or self.previous_pressed:
+        return threshold, 1.0
+      road_speed = np.interp(speed, (4., 10.), (0., 1.))
+      shallow_turn = np.interp(abs(setpoint), (.30, .85), (1., 0.))
+      return threshold, 1.0 - .45 * road_speed * shallow_turn
     if self.profile == 'kona_non_scc':
       return shaping.get_kona_non_scc_friction_threshold(speed, setpoint, jerk), 1
     if self.profile == 'kona_ev_2022':

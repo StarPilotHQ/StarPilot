@@ -23,6 +23,8 @@ class PersonalityWidget:
     self.reset()
 
   def reset(self) -> None:
+    self._gap_key = self._gap_start = None
+    self._gap_levels = (0., 0., 0.)
     self._personality = None
     self._personality_changed_time = -HIGHLIGHT_TIME
     self._alpha_filter.x = 0.0
@@ -81,8 +83,24 @@ class PersonalityWidget:
     highlight = now - self._personality_changed_time < HIGHLIGHT_TIME
     blink = 0.35 / 0.9 if gas_override and longitudinal_active and not traffic_mode and now % 0.375 > 0.1875 else 1.0
     count = 1 if traffic_mode else personality + 1
+    compact = self.fonts is not None and self.fonts.profile == Profile.COMPACT
+    if compact:
+      if count != self._gap_key:
+        self._gap_origin = self._gap_levels
+        self._gap_start = now if visible and self._gap_key is not None else None
+        self._gap_key = count
+        self._gap_target = tuple(float(i < count) for i in range(3))
+      if self._gap_start is not None:
+        p = min(1., (now - self._gap_start) / .36)
+        if p == 1 or not visible:
+          self._gap_start = None
+        else:
+          t = p*p*(3-2*p)
+          self._gap_levels = tuple(a + (b-a)*t for a,b in zip(self._gap_origin, self._gap_target, strict=True))
+      if self._gap_start is None:
+        self._gap_levels = self._gap_target
     for i, ((white, green), y, (active_f, green_f)) in enumerate(zip(self._distance, (122, 136, 152), self._distance_filters, strict=True)):
-      active = active_f.update(float(i < count))
+      active = self._gap_levels[i] if compact else active_f.update(float(i < count))
       green_alpha = green_f.update(float(highlight and i == count - 1 and not traffic_mode))
       color = (200, 32, 48) if traffic_mode and i < count else (255, 255, 255)
       self._draw_centered(white, rect, y, (0.35 * (1 - active) + 0.9 * (active - green_alpha) * blink) * alpha, color, fit=fit)

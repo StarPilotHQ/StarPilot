@@ -221,7 +221,7 @@ class TestVisionProducer(unittest.TestCase):
       messages.append(messaging.log_from_bytes(event.to_bytes()).slcVisionObservation.vision)
 
     opencv = Mock()
-    opencv.cvtColor.side_effect = lambda array, _format: array.copy()
+    opencv.cvtColorTwoPlane.side_effect = lambda y, uv, _format: y.copy()
     with patch('msgq.visionipc.VisionIpcClient', camera), \
          patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: False)), \
          patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=send)), \
@@ -232,7 +232,7 @@ class TestVisionProducer(unittest.TestCase):
          self.assertRaises(EndProducer):
       producer.main()
     self.assertEqual(released, [12, 13, 14, 15, 16, 17])
-    self.assertEqual(opencv.cvtColor.call_count, 2)
+    self.assertEqual(opencv.cvtColorTwoPlane.call_count, 2)
     self.assertEqual(core.observe.call_count, 2)
     self.assertEqual([str(message.status) for message in messages], ['unknown', 'stale', 'unavailable', 'unknown'])
     self.assertEqual(messages[2].validUntilMonoTime, 0)

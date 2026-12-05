@@ -324,7 +324,7 @@ class TestOnroadLayoutHttp(unittest.TestCase):
     reset = {'revision': reread['revision'], 'document': {**reread['document'], 'borderWidth': 100}}
     reset_code, reset_saved, _ = self.request('/api/ui/layout', reset, cookie)
     self.assertEqual(reset_code, 200)
-    self.assertEqual(reset_saved['document'], initial)
+    self.assertEqual(reset_saved['document'], {**initial, 'borderWidth': 100})
 
   def test_mutation_requires_origin_session_and_unique_fields(self):
     cookie = self.login()
