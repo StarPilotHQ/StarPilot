@@ -101,7 +101,7 @@ class Encouragement:
     self.coast_seconds = 0.
 
   def update(self, sm, cp, *, now_ns, drive_id, dt, target_speed, model_accel, mpc_accel, cruise_accel,
-             lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None, uncapped=False):
+             lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None, uncapped=False, slc_limited=False):
     eligible = False
     model_ns = 0
     steady_road = False
@@ -116,6 +116,7 @@ class Encouragement:
                   for name in SOURCES)
       radar = sm['radarState']
       leads = tuple(lead for lead in (radar.leadOne, radar.leadTwo) if lead.present)
+      clear_road_recovery = uncapped or (slc_limited and not leads)
       orientation = sm['carControl'].orientationNED
       grade_recovery = (converge and len(orientation) == 3 and math.isfinite(orientation[1]) and
                         abs(orientation[1]) >= RECOVERY_GRADE_RAD and target_speed - car.vEgo >= FAST_RECOVERY_MIN_GAP)
@@ -143,7 +144,7 @@ class Encouragement:
                   min(mpc_accel, cruise_accel) > max(0., model_accel))
       speed_gap = target_speed - car.vEgo
       # Once active on a clear road, let the existing taper carry boost toward set speed.
-      if (eligible and converge and uncapped and model_accel >= MIN_STEADY_MODEL_ACCEL and
+      if (eligible and converge and clear_road_recovery and model_accel >= MIN_STEADY_MODEL_ACCEL and
           (speed_gap >= MIN_STEADY_HESITATION_GAP or (self.boost > 0. and not leads)) and
           abs(lateral_accel) < MAX_STEADY_STEERING_ACCEL and unimpeded):
         try:
@@ -154,7 +155,7 @@ class Encouragement:
         except (AttributeError, TypeError, ValueError, OverflowError):
           pass
       if eligible and model_accel < 0.:
-        brief_clear_road_coast = (uncapped and not leads and abs(lateral_accel) < .5 and model_accel >= MIN_STEADY_MODEL_ACCEL)
+        brief_clear_road_coast = (clear_road_recovery and not leads and abs(lateral_accel) < .5 and model_accel >= MIN_STEADY_MODEL_ACCEL)
         eligible = converge and (model_accel >= MIN_BRIEF_COAST_ACCEL or steady_road or brief_clear_road_coast)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       eligible = False

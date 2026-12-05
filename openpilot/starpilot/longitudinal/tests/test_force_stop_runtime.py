@@ -64,6 +64,36 @@ class ForceStopRuntimeFixture(unittest.TestCase):
 
 
 class ForceStopRuntimeTests(ForceStopRuntimeFixture):
+  def test_bolt_pedal_default_offset_requires_a_clear_qualified_approach(self):
+    from unittest.mock import patch
+    from opendbc.car.gm.tests.test_bolt_cc import params as bolt_params
+    from opendbc.car.gm.values import CAR as GM, is_bolt_pedal_profile
+
+    self.cp = bolt_params(GM.CHEVROLET_BOLT_CC_2018_2021, present=True)
+    self.assertTrue(is_bolt_pedal_profile(self.cp))
+    with patch.object(self.owner.policy, 'step', wraps=self.owner.policy.step) as step:
+      self.prime()
+      self.assertEqual(step.call_args.args[2], 4)
+      for tick in range(40, 46):
+        sm = Frame(tick, horizon=24.)
+        self.owner.vision_stop.distance_m = 18.
+        with patch.object(self.owner.vision_stop, 'observe_message', return_value=sm.stamp):
+          self.sample(sm)
+      self.assertTrue(self.owner.policy.sign_confirmed)
+      self.assertEqual(step.call_args.args[2], 8)
+      for tick, guard in enumerate(('stale_range', 'secondary_lead', 'model_stop', 'user_offset'), start=46):
+        with self.subTest(guard=guard):
+          sm = Frame(tick, horizon=24.)
+          sm['radarState'].leadTwo.present = guard == 'secondary_lead'
+          sm['modelV2'].action.shouldStop = guard == 'model_stop'
+          if guard == 'user_offset':
+            self.params.put('ForceStopDistanceOffset', -3, block=True)
+            self.owner.next_refresh_ns = 0
+          stamp = sm.stamp - 1_000_000_000 if guard == 'stale_range' else sm.stamp
+          with patch.object(self.owner.vision_stop, 'observe_message', return_value=stamp):
+            self.sample(sm)
+          self.assertEqual(step.call_args.args[2], -3 if guard == 'user_offset' else 0)
+
   def test_bolt_acc_default_offset_only_applies_to_no_lead_model_stops(self):
     from unittest.mock import patch
     from opendbc.car import gen_empty_fingerprint
