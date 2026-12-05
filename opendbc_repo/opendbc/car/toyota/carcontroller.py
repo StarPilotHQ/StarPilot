@@ -3,7 +3,7 @@ import numpy as np
 from opendbc.car import ACCEL_MAX_TAKEOFF
 from opendbc.car.toyota import enhanced_bsm
 from opendbc.car import Bus, make_tester_present_msg, rate_limit, structs, ACCELERATION_DUE_TO_GRAVITY, DT_CTRL
-from opendbc.car.lateral import apply_meas_steer_torque_limits, apply_std_steer_angle_limits, common_fault_avoidance
+from opendbc.car.lateral import apply_meas_steer_torque_limits, apply_steer_angle_limits_vm, common_fault_avoidance, get_max_angle_vm
 from opendbc.car.carlog import carlog
 from opendbc.car.common.filter_simple import FirstOrderFilter, HighPassFilter
 from opendbc.car.common.pid import PIDController
@@ -15,6 +15,7 @@ from opendbc.car.toyota import (dom_defaults, prius_longitudinal, rav4h_filter, 
 from opendbc.car.toyota import pedal_composite, camera_2aa_filter, prius_sdsu, prius_advert_filter, radar_filter
 from opendbc.car.toyota.door_locks import DoorLocks
 from opendbc.car.toyota.values import CAR, CarControllerParams, ToyotaFlags, TOYOTA_AUTO_HOLD_CARS, uses_toyota_auto_hold_aeb
+from opendbc.car.vehicle_model import VehicleModel
 from opendbc.can import CANPacker
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
@@ -87,6 +88,7 @@ class CarController(CarControllerBase):
     self.rav4h_filter_input = None
     self.advert_filter_input = None
     self.params = CarControllerParams(self.CP)
+    self.VM = VehicleModel(self.CP)
     self.last_torque = 0
     self.last_angle = 0
     self.lta_active = False
@@ -284,10 +286,6 @@ class CarController(CarControllerBase):
         steering_angle = CS.out.steeringAngleDeg + CS.out.steeringAngleOffsetDeg
         apply_angle = actuators.steeringAngleDeg + CS.out.steeringAngleOffsetDeg
 
-        # Angular rate limit based on speed
-        self.last_angle = apply_std_steer_angle_limits(apply_angle, self.last_angle, CS.out.vEgoRaw, steering_angle,
-                                                       CC.latActive, self.params.ANGLE_LIMITS)
-
         # Release LTA while the driver turns the wheel fast or past what LTA can command, and briefly after: the EPS
         # faults LTA when the wheel turns fast with LTA requested, not when it is released
         if abs(CS.out.steeringTorque) >= self.params.LTA_RELEASE_DRIVER_TORQUE and \
@@ -296,7 +294,14 @@ class CarController(CarControllerBase):
         elif self.lta_release_frames > 0:
           self.lta_release_frames -= 1
 
-        self.lta_active = lat_active and self.lta_release_frames == 0
+        # Don't start steering while the last angle sent, which safety checks the next one against, is beyond the
+        # lateral accel limit: safety would block every frame until the driver brings the wheel back
+        max_angle = get_max_angle_vm(max(CS.out.vEgoRaw, 1), self.VM, self.params)
+        self.lta_active = lat_active and self.lta_release_frames == 0 and (self.lta_active or abs(self.last_angle) < max_angle)
+
+        # Lateral accel and jerk limits from the vehicle model
+        self.last_angle = apply_steer_angle_limits_vm(apply_angle, self.last_angle, CS.out.vEgoRaw, steering_angle,
+                                                      self.lta_active, self.params, self.VM)
 
     self.last_torque = apply_torque
 
