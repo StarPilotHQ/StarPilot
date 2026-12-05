@@ -5,7 +5,7 @@ from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.fw_versions import match_fw_to_car
 from opendbc.car.hyundai.fingerprints import FW_VERSIONS
 from opendbc.car.hyundai.interface import CarInterface
-from opendbc.car.hyundai.values import CAR, DBC, HyundaiFlags
+from opendbc.car.hyundai.values import CAR, DBC, EV6_2026_HDA2_CAMERA_FW, EV6_2026_HDA2_RADAR_FW, HyundaiFlags
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 
 
@@ -67,6 +67,34 @@ class TestEv62025(unittest.TestCase):
         ci.init(cp, list, lambda _: None)
       disable.assert_not_called()
 
+  def test_2026_wind_firmware_cannot_select_either_active_ev6_profile(self):
+    camera = structs.CarParams.CarFw(ecu='fwdCamera', address=0x7c4, brand='hyundai', fwVersion=EV6_2026_HDA2_CAMERA_FW)
+    radar = structs.CarParams.CarFw(ecu='fwdRadar', address=0x7d0, brand='hyundai', fwVersion=EV6_2026_HDA2_RADAR_FW)
+    _, matched = match_fw_to_car([camera, radar], '', log=False)
+    self.assertEqual(matched, {CAR.KIA_EV6_2025})
+
+    for car in (CAR.KIA_EV6, CAR.KIA_EV6_2025):
+      for fw in ([camera], [radar], [camera, radar]):
+        for camera_seen in (False, True):
+          with self.subTest(car=car, fw=len(fw), camera_seen=camera_seen):
+            fp = gen_empty_fingerprint()
+            fp[1 if camera_seen else 0][0x1cf] = 8
+            if camera_seen:
+              fp[2][0x110] = fp[2][0x362] = 32
+            cp = CarInterface.get_params(car, fp, fw, True, False, False)
+            self.assertTrue(cp.dashcamOnly)
+            self.assertFalse(cp.alphaLongitudinalAvailable)
+            self.assertFalse(cp.openpilotLongitudinalControl)
+            self.assertTrue(cp.pcmCruise)
+            self.assertEqual(cp.safetyConfigs[-1].safetyModel, structs.CarParams.SafetyModel.noOutput)
+            ci = CarInterface(cp)
+            command = structs.CarControl(enabled=True, latActive=True, longActive=True)
+            _, frames = ci.CC.update(command.as_reader(), ci.CS, 1_000_000_000)
+            self.assertEqual(frames, [])
+            with patch('opendbc.car.hyundai.interface.disable_ecu') as disable:
+              ci.init(cp, list, lambda _: None)
+            disable.assert_not_called()
+
   def test_mrr30_real_dbc_layout_units_and_cycle_freshness(self):
     from opendbc.can import CANPacker
     from opendbc.car.hyundai.radar_interface import RadarInterface
@@ -101,7 +129,7 @@ class TestEv62025(unittest.TestCase):
 
   def test_original_camera_radar_versions_identify_distinct_vehicle(self):
     entries = FW_VERSIONS[CAR.KIA_EV6_2025]
-    self.assertEqual(sum(map(len, entries.values())), 4)
+    self.assertEqual(sum(map(len, entries.values())), 6)
     for radar in entries[(structs.CarParams.Ecu.fwdRadar, 0x7d0, None)]:
       for camera in entries[(structs.CarParams.Ecu.fwdCamera, 0x7c4, None)]:
         fw = []

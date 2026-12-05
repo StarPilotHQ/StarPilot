@@ -8,7 +8,8 @@ from opendbc.car.hyundai.fingerprints import FW_VERSIONS
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.non_scc_aol import NON_SCC_IDS
 from opendbc.car.hyundai.values import (is_blended, is_blended_alpha, HyundaiFlags, CAR, DBC, HyundaiSafetyFlags, CANFD_ANGLE_MODEL_BITS,
-                                        CANFD_ANGLE_OBSERVED_ADAS_BIT, CARNIVAL_2027_CAMERA_FW, HYUNDAI_MRR35_RADAR_DBC, HYUNDAI_MRR30_RADAR_DBC,
+                                        CANFD_ANGLE_OBSERVED_ADAS_BIT, CARNIVAL_2027_CAMERA_FW, EV6_2026_HDA2_CAMERA_FW, EV6_2026_HDA2_RADAR_FW,
+                                        HYUNDAI_MRR35_RADAR_DBC, HYUNDAI_MRR30_RADAR_DBC,
                                         HYUNDAI_GV70_RADAR_DBC, HYUNDAI_G90_RADAR_DBC, HYUNDAI_MRREVO14F_RADAR_DBC)
 from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR, MRR35_RADAR_START_ADDR, MRR30_RADAR_START_ADDR, radar_bus, \
                                                stinger_2022_radar_available
@@ -430,9 +431,19 @@ class CarInterface(CarInterfaceBase):
     if candidate in (CAR.KIA_OPTIMA_H,):
       ret.dashcamOnly = True
 
-    if candidate == CAR.KIA_EV6_2025 and ret.flags & (HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.HYBRID):
-      ret.dashcamOnly = True
-      ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.noOutput)]
+    if candidate in (CAR.KIA_EV6, CAR.KIA_EV6_2025):
+      ev6_2026_hda2 = any(
+        fw.subAddress == 0 and (
+          fw.ecu == Ecu.fwdCamera and fw.address == 0x7c4 and fw.fwVersion == EV6_2026_HDA2_CAMERA_FW or
+          fw.ecu == Ecu.fwdRadar and fw.address == 0x7d0 and fw.fwVersion == EV6_2026_HDA2_RADAR_FW
+        ) for fw in car_fw
+      )
+      if ev6_2026_hda2 or (candidate == CAR.KIA_EV6_2025 and ret.flags & (HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.HYBRID)):
+        ret.dashcamOnly = True
+        ret.alphaLongitudinalAvailable = False
+        ret.openpilotLongitudinalControl = False
+        ret.pcmCruise = True
+        ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.noOutput)]
 
     # Advertise only the exact developer stock profile. Startup still owns the
     # saved-choice promotion, so availability never selects LONG during fingerprinting.

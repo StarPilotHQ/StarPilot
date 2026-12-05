@@ -268,6 +268,8 @@ class HyundaiCanFDPlatformConfig(PlatformConfig):
       self.dbc_dict = {Bus.pt: "hyundai_canfd_generated", Bus.radar: self.radar_dbc}
 
 
+EV6_2026_HDA2_CAMERA_FW = b'\xf1\x00CV  MFC  AT USA LHD 1.00 1.04 99210-XG600 250922'
+EV6_2026_HDA2_RADAR_FW = b'\xf1\x00CV__ RDR -----      1.00 1.02 99110-XG600         '
 CARNIVAL_2027_CAMERA_FW = b'\xf1\x00KA4 MFC  AT USA LHD 1.00 1.02 99210-R0800 251031'
 
 
