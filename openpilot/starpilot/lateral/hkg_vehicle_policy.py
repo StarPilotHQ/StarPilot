@@ -116,7 +116,14 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     if self.profile == 'kia_forte':
       return value * shaping.get_kia_forte_ff_scale(setpoint, jerk, speed) * shaping.get_kia_forte_center_taper_scale(setpoint, speed)
     if self.profile == 'kia_ev6':
-      return value * shaping.get_kia_ev6_ff_scale(setpoint, jerk, speed) * shaping.get_kia_ev6_center_taper_scale(setpoint, speed)
+      ff_scale = shaping.get_kia_ev6_ff_scale(setpoint, jerk, speed)
+      if (17.0 < speed < 23.0 and 0.65 < abs(setpoint) < 3.1 and jerk != 0.0 and
+          not (self.steering_pressed or self.previous_pressed)):
+        road_speed = float(np.interp(speed, (17., 18.5, 21., 23.), (0., 1., 1., 0.)))
+        curve_weight = float(np.interp(abs(setpoint), (.65, 1., 2.5, 3.1), (0., 1., 1., 0.)))
+        steady_scale = shaping.get_kia_ev6_ff_scale(setpoint, 0.0, speed)
+        ff_scale += .60 * road_speed * curve_weight * (steady_scale - ff_scale)
+      return value * ff_scale * shaping.get_kia_ev6_center_taper_scale(setpoint, speed)
     if self.profile == 'kia_carnival':
       return value * shaping.get_kia_carnival_unwind_ff_scale(setpoint, measurement, jerk, speed)
     return value
