@@ -341,27 +341,3 @@ def test_following_unmeasured_frame_clears_prior_payload(frame, monkeypatch):
   with pytest.raises(StopIteration):
     next(loop)
   assert app.frame_timing is None
-
-
-def test_frame_pacer_runs_before_frame_and_sets_monitor_target(frame):
-  app, advance, _, warning = frame
-  order = []
-  app.set_frame_pacer(lambda: order.append("pacer") or True)
-  loop = app.render(before_frame=lambda: order.append("before"))
-  next(loop)
-  with pytest.raises(StopIteration):
-    next(loop)
-  assert order == ["pacer", "before"]
-  warning.assert_called_once_with("FPS dropped below 20: 10")
-
-
-def test_inactive_or_hidden_pacer_keeps_display_target(frame):
-  app, advance, _, warning = frame
-  pacer = Mock(return_value=False)
-  app.set_frame_pacer(pacer)
-  loop = app.render()
-  next(loop)
-  with pytest.raises(StopIteration):
-    next(loop)
-  pacer.assert_called_once_with()
-  warning.assert_called_once_with("FPS dropped below 60: 10")

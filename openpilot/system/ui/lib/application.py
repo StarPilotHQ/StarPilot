@@ -23,7 +23,6 @@ from openpilot.common.realtime import Ratekeeper
 
 _DEFAULT_FPS = int(os.getenv("FPS", {'tizi': 20}.get(HARDWARE.get_device_type(), 60)))
 FPS_LOG_INTERVAL = 5  # Seconds between logging FPS drops
-PACED_FPS = 20
 AUTO_TIMING_DURATION = 6.0
 AUTO_TIMING_COOLDOWN = 60.0
 AUTO_TIMING_MAX_SAMPLES = 360
@@ -289,8 +288,6 @@ class GuiApplication:
     self._last_mouse_event: MouseEvent = MouseEvent(MousePos(0, 0), 0, False, False, False, 0.0)
 
     self._should_render = True
-    self._frame_pacer: Callable[[], bool] | None = None
-    self._paced = False
 
     # Debug variables
     self._mouse_history: deque[MousePosWithTime] = deque(maxlen=MOUSE_THREAD_RATE)
@@ -546,9 +543,6 @@ class GuiApplication:
     if tick_function in self._nav_stack_ticks:
       self._nav_stack_ticks.remove(tick_function)
 
-  def set_frame_pacer(self, pacer: Callable[[], bool] | None):
-    self._frame_pacer = pacer
-
   def set_should_render(self, should_render: bool):
     self._should_render = should_render
 
@@ -703,7 +697,6 @@ class GuiApplication:
         self._render_profiler.enable()
 
       while not (self._window_close_requested or rl.window_should_close()):
-        self._paced = self._should_render and self._frame_pacer is not None and self._frame_pacer()
         if self._frame % self._target_fps == 0:
           multilang.refresh_language()
         frame_start = time.monotonic()
@@ -957,8 +950,7 @@ class GuiApplication:
   def _monitor_fps(self):
     fps = rl.get_fps()
     current_time = time.monotonic()
-    target_fps = PACED_FPS if self._paced else self._target_fps
-    slow = fps < target_fps * FPS_DROP_THRESHOLD
+    slow = fps < self._target_fps * FPS_DROP_THRESHOLD
     if self._auto_timing_end:
       if slow and self.frame_timing is not None:
         timing = self.frame_timing
@@ -985,7 +977,7 @@ class GuiApplication:
         self._auto_timing_samples.clear()
 
     # Log FPS drop below threshold at regular intervals
-    if fps < target_fps * FPS_DROP_THRESHOLD:
+    if fps < self._target_fps * FPS_DROP_THRESHOLD:
       current_time = time.monotonic()
       if current_time - self._last_fps_log_time >= FPS_LOG_INTERVAL:
         detail = ""
@@ -997,7 +989,7 @@ class GuiApplication:
           for name in FRAME_PHASES:
             if phase := self._frame_phases.get(name):
               detail += f", {name} wall/cpu {phase[0]:.1f}/{phase[1]:.1f}ms"
-        cloudlog.warning(f"FPS dropped below {target_fps}: {fps}{detail}")
+        cloudlog.warning(f"FPS dropped below {self._target_fps}: {fps}{detail}")
         self._last_fps_log_time = current_time
         if not self._auto_timing_end and current_time >= self._auto_timing_next:
           self._auto_timing_end = current_time + AUTO_TIMING_DURATION
