@@ -120,6 +120,8 @@ def _create_angle_frame(packer, name, bus, enabled, lat_active, apply_angle, red
     "LKA_RcgSta": 3 if lat_active else 0,
     "Damping_Gain": 100,
   })
+  if name == "LKAS_ALT":
+    values["FCA_ESA_CtrlSta"] = 0
   address, packed, _ = packer.make_can_msg(name, bus, values)
   data = bytearray(packed)
   angle = float(np.clip(apply_angle, -360.0, 360.0))
