@@ -5,6 +5,7 @@ from opendbc.car.hyundai.classic_scc_aol import CLASSIC_SCC_IDS
 from opendbc.car import Bus, get_safety_config, structs, uds
 from opendbc.car.hyundai.discovery import kona_electric_se_candidate
 from opendbc.car.hyundai.fingerprints import FW_VERSIONS
+from opendbc.car.hyundai.ccnc_ev_stock import EV6_HDA2_STOCK_PARAM
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.non_scc_aol import NON_SCC_IDS
 from opendbc.car.hyundai.values import (is_blended, is_blended_alpha, HyundaiFlags, CAR, DBC, HyundaiSafetyFlags, CANFD_ANGLE_MODEL_BITS,
@@ -432,13 +433,20 @@ class CarInterface(CarInterfaceBase):
       ret.dashcamOnly = True
 
     if candidate in (CAR.KIA_EV6, CAR.KIA_EV6_2025):
-      ev6_2026_hda2 = any(
-        fw.subAddress == 0 and (
-          fw.ecu == Ecu.fwdCamera and fw.address == 0x7c4 and fw.fwVersion == EV6_2026_HDA2_CAMERA_FW or
-          fw.ecu == Ecu.fwdRadar and fw.address == 0x7d0 and fw.fwVersion == EV6_2026_HDA2_RADAR_FW
-        ) for fw in car_fw
-      )
-      if ev6_2026_hda2 or (candidate == CAR.KIA_EV6_2025 and ret.flags & (HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.HYBRID)):
+      ev6_camera = {bytes(fw.fwVersion) for fw in car_fw if fw.ecu == Ecu.fwdCamera and fw.address == 0x7c4 and
+                    fw.subAddress == 0 and bytes(fw.fwVersion).startswith(b"\xf1\x00")}
+      ev6_radar = {bytes(fw.fwVersion) for fw in car_fw if fw.ecu == Ecu.fwdRadar and fw.address == 0x7d0 and
+                   fw.subAddress == 0 and bytes(fw.fwVersion).startswith(b"\xf1\x00")}
+      ev6_wind_firmware_seen = EV6_2026_HDA2_CAMERA_FW in ev6_camera or EV6_2026_HDA2_RADAR_FW in ev6_radar
+      ev6_hda2 = (candidate == CAR.KIA_EV6_2025 and ev6_camera == {EV6_2026_HDA2_CAMERA_FW} and
+                  ev6_radar == {EV6_2026_HDA2_RADAR_FW} and not ret.dashcamOnly and
+                  len(ret.safetyConfigs) == 1 and ret.safetyConfigs[0].safetyParam == EV6_HDA2_STOCK_PARAM and
+                  (CAN.ACAN, CAN.ECAN, CAN.CAM) == (0, 1, 2) and
+                  all(fingerprint[CAN.CAM].get(address) == 32 for address in (0x110, 0x362)) and
+                  all(fingerprint[CAN.ECAN].get(address) == length for address, length in
+                      ((0x35, 32), (0xa0, 24), (0xea, 24), (0x175, 24), (0x1a0, 32), (0x1cf, 8))))
+      if not ev6_hda2 and (ev6_wind_firmware_seen or
+                           (candidate == CAR.KIA_EV6_2025 and ret.flags & (HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.HYBRID))):
         ret.dashcamOnly = True
         ret.alphaLongitudinalAvailable = False
         ret.openpilotLongitudinalControl = False

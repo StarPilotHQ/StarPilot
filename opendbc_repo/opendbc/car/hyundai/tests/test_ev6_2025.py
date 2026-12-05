@@ -73,6 +73,15 @@ class TestEv62025(unittest.TestCase):
     _, matched = match_fw_to_car([camera, radar], '', log=False)
     self.assertEqual(matched, {CAR.KIA_EV6_2025})
 
+    exact = gen_empty_fingerprint()
+    exact[1].update({0x35: 32, 0xa0: 24, 0xea: 24, 0x175: 24, 0x1a0: 32, 0x1cf: 8})
+    exact[2].update({0x110: 32, 0x362: 32})
+    cp = CarInterface.get_params(CAR.KIA_EV6_2025, exact, [camera, radar], True, False, False)
+    self.assertFalse(cp.dashcamOnly)
+    self.assertFalse(cp.alphaLongitudinalAvailable)
+    self.assertFalse(cp.openpilotLongitudinalControl)
+    self.assertEqual(cp.safetyConfigs[-1].safetyParam, 0x7891)
+
     for car in (CAR.KIA_EV6, CAR.KIA_EV6_2025):
       for fw in ([camera], [radar], [camera, radar]):
         for camera_seen in (False, True):

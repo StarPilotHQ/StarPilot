@@ -3,12 +3,14 @@ import unittest
 
 from opendbc.can import CANPacker
 from opendbc.car.structs import CarParams
+from opendbc.car.hyundai.canfd_owner import STOCK_SLC_WORDS
 from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
 from opendbc.safety.tests.libsafety import libsafety_py
 
 
 class HyundaiOrdinaryAngleOwnershipChecks:
   DEFAULT_PARAM = None
+  MEASURED_ANGLE_FIELD = 'MDPS_PaStrAnglVal'
   def setUp(self):
     self.safety = libsafety_py.libsafety
     self.packer = CANPacker('hyundai_canfd_generated')
@@ -32,7 +34,7 @@ class HyundaiOrdinaryAngleOwnershipChecks:
     entries = [('ACCELERATOR', {'GEAR': gear}),
                ('TCS', {'DriverBraking': int(brake)}),
                ('WHEEL_SPEEDS', dict.fromkeys(('WHL_SpdFLVal', 'WHL_SpdFRVal', 'WHL_SpdRLVal', 'WHL_SpdRRVal'), speed)),
-               ('MDPS', {'MDPS_ADAS_AciFltSig_Lv2': fault, 'MDPS_PaStrAnglVal': measured}),
+               ('MDPS', {'MDPS_ADAS_AciFltSig_Lv2': fault, self.MEASURED_ANGLE_FIELD: measured}),
                ('CRUISE_BUTTONS', {'CRUISE_BUTTONS': 2}),
                ('SCC_CONTROL', {'ACCMode': 0}), ('SCC_CONTROL', {'ACCMode': int(cruise)})]
     for name, values in entries:
@@ -121,6 +123,8 @@ class HyundaiOrdinaryAngleOwnershipChecks:
     self.safety.set_aol_test_heartbeat(False)
     self.assertEqual(self.safety.safety_fwd_hook(2, 0x110), 0)
     for bit in (2, 4, 8, 32, 256, 512, 2048, 8192, 32768):
+      if self.DEFAULT_PARAM & bit:
+        continue
       self.reset(self.DEFAULT_PARAM | bit)
       self.assertEqual(self.safety.aol_get_permission_mask(), 0)
 
@@ -178,10 +182,10 @@ class HyundaiOrdinaryAngleOwnershipChecks:
       0x0C08, 0x0C09, 0x0C0A, 0x0C28, 0x0C29, 0x0C2A,
       0x2820, 0x2822, 0x2828, 0x282A, 0x2830, 0x2832,
       0x28B0, 0x28B2, 0x2C28, 0x2C2A,
-      0x8815, 0x8895, 0x5491, 0x5C91,
+      0x8815, 0x8895, 0x5491, 0x5C91, 0x7891, 0xD491, 0xDC91,
     }
     for word in range(0x10000):
-      if word in supported:
+      if word in supported or word in STOCK_SLC_WORDS:
         continue
       self.reset(word)
       self.safety.aol_set_host_request(3)
