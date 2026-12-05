@@ -815,8 +815,7 @@ class Updater:
     if self._update_source is not None and official_origin(self._update_source):
       run(['git', 'config', 'remote.origin.url', self._update_source], OVERLAY_MERGED)
     check_forward = self._require_forward_update and selected_commit is None and branch == self.get_branch(BASEDIR)
-    depth = MAX_COMMITS if check_forward else 1
-    run(['git', 'fetch', '--progress', f'--depth={depth}', '--filter=blob:none', '--no-tags', '--no-recurse-submodules',
+    run(['git', 'fetch', '--progress', '--depth=1', '--filter=blob:none', '--no-tags', '--no-recurse-submodules',
          'origin', f'+{fetched_commit}:refs/remotes/origin/{branch}'], OVERLAY_MERGED, progress=git_progress)
     if check_forward:
       def lineage_git(*args):

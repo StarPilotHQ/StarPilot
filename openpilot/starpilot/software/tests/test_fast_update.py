@@ -103,8 +103,11 @@ class TestFastUpdate(unittest.TestCase):
 
     self.git(self.repo, 'remote', 'set-url', 'origin', GITHUB)
     probes = []
+    fetches = []
 
     def run(command, cwd, **kwargs):
+      if 'fetch' in command:
+        fetches.append(command)
       if 'ls-remote' in command:
         host = command[command.index('--heads') + 1]
         probes.append(host)
@@ -117,6 +120,7 @@ class TestFastUpdate(unittest.TestCase):
 
     self.assertEqual(self.update(run=run), 'reboot-requested')
     self.assertEqual(probes, [GITHUB, GITLAB])
+    self.assertIn('--depth=1', fetches[0])
     self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.target)
     self.assertEqual(self.git(self.repo, 'remote', 'get-url', 'origin'), GITHUB)
 

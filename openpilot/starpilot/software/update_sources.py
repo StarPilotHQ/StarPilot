@@ -35,8 +35,17 @@ def update_source(origin, probe):
 def update_is_forward(git, installed, target):
   if installed == target:
     return True
-  try:
-    git('merge-base', '--is-ancestor', installed, target)
-  except subprocess.CalledProcessError:
-    return False
-  return True
+  deepen = 100
+  while True:
+    try:
+      git('merge-base', '--is-ancestor', installed, target)
+      return True
+    except subprocess.CalledProcessError as e:
+      if e.returncode != 1:
+        raise
+
+    if git('rev-parse', '--is-shallow-repository').strip() != 'true':
+      return False
+    git('fetch', f'--deepen={deepen}', '--filter=blob:none',
+        '--no-tags', '--no-recurse-submodules', 'origin', target)
+    deepen *= 2
