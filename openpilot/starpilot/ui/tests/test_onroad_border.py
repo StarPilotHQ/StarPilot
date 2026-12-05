@@ -27,19 +27,19 @@ class TestOnroadBorder(unittest.TestCase):
     current = state(BorderSignals(False, True, False, False))
     visual = visual_border_state(current, Signals(True, False, False, False, False, True, False))
     self.assertEqual(visual.border_signals, BorderSignals(False, True, True, False))
-    self.assertEqual(half_colors(visual, 0.1)[0], onroad_border.SIGNAL_YELLOW)
+    self.assertEqual(half_colors(visual, 0.1)[0], onroad_border.BLINDSPOT_RED)
     self.assertIs(visual_border_state(current, Signals(True, False, False, False, False)), current)
 
-  def test_steady_yellow_blindspot_wins_over_blinker(self):
+  def test_steady_red_blindspot_wins_over_blinker(self):
     current = state(BorderSignals(True, True, True, False))
     left, right = half_colors(current, 0.3)
-    self.assertEqual((left.r, left.g, left.b, left.a), (255, 214, 0, 255))
+    self.assertEqual((left.r, left.g, left.b, left.a), (201, 34, 49, 255))
     self.assertIsNone(right)  # 250 ms flicker is off; blindspot remains steady.
-    self.assertEqual(half_colors(current, 0.1), (onroad_border.SIGNAL_YELLOW, onroad_border.SIGNAL_YELLOW))
+    self.assertEqual(half_colors(current, 0.1), (onroad_border.BLINDSPOT_RED, onroad_border.SIGNAL_YELLOW))
 
   def test_saved_switches_and_full_alert_preserve_visual_priority(self):
     signals = BorderSignals(True, False, True, False)
-    self.assertEqual(half_colors(state(signals, signal_enabled=False), 0.1)[0], onroad_border.SIGNAL_YELLOW)
+    self.assertEqual(half_colors(state(signals, signal_enabled=False), 0.1)[0], onroad_border.BLINDSPOT_RED)
     self.assertEqual(half_colors(state(signals, blindspot_enabled=False), 0.1)[0], onroad_border.SIGNAL_YELLOW)
     self.assertEqual(half_colors(state(signals, signal_enabled=False, blindspot_enabled=False), 0.1), (None, None))
     self.assertEqual(half_colors(replace(state(signals), alert=OnroadAlert(size=AlertSize.FULL)), 0.1), (None, None))
@@ -53,14 +53,14 @@ class TestOnroadBorder(unittest.TestCase):
     edge.failed = True
     rect, stroke = onroad_border.compact_border({})
     base = onroad_border.rl.Color(22, 127, 64, 255)
-    halves = (onroad_border.SIGNAL_YELLOW, None)
+    halves = (onroad_border.BLINDSPOT_RED, None)
     with patch.object(clip, 'begin_scissor_mode') as begin, \
          patch.object(clip, 'end_scissor_mode') as end, \
          patch.object(onroad_border.rl, 'is_window_ready', return_value=True), patch.object(edge, 'draw_solid') as draw:
       edge.draw(rect, 16, stroke, base, False, halves=halves)
     self.assertEqual([call.args for call in begin.call_args_list], [(0, 0, 238, 240), (238, 0, 238, 240)])
     self.assertEqual(end.call_count, 2)
-    self.assertEqual([call.args[-1] for call in draw.call_args_list], [onroad_border.SIGNAL_YELLOW, base])
+    self.assertEqual([call.args[-1] for call in draw.call_args_list], [onroad_border.BLINDSPOT_RED, base])
     self.assertTrue(all(call.args[0] is rect and call.args[3] == stroke for call in draw.call_args_list))
 
   def test_compact_outer_arc_fits_the_road_at_every_galaxy_width(self):

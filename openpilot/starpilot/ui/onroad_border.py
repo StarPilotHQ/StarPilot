@@ -11,6 +11,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState
 
 
+BLINDSPOT_RED = rl.Color(201, 34, 49, 255)
 SIGNAL_YELLOW = rl.Color(255, 214, 0, 255)
 
 
@@ -26,7 +27,7 @@ def half_colors(state: OnroadState, time_s: float) -> tuple[rl.Color | None, rl.
 
   def color(blindspot: bool, blinker: bool) -> rl.Color | None:
     if appearance.show_blindspot_border and blindspot:
-      return SIGNAL_YELLOW
+      return BLINDSPOT_RED
     if appearance.show_signal_border and blinker and blinker_on:
       return SIGNAL_YELLOW
     return None
