@@ -12,7 +12,7 @@ from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
 from openpilot.starpilot.controllers.mode_actions import SwitchbackCooldown
-from openpilot.starpilot.longitudinal.force_stop_alert import HoldAlertState
+from openpilot.starpilot.longitudinal.enhanced_stop_alert import HoldAlertState
 from openpilot.starpilot.car.tesla.stock_events import StockCruiseConsumer, publish_stock_status
 
 

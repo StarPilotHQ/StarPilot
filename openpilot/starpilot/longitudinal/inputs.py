@@ -17,7 +17,7 @@ from openpilot.starpilot.longitudinal.toyota_output_policy import (CLOCK_PAIR_MA
                                                                  development_enabled as toyota_development_enabled,
                                                                  production_enabled as toyota_production_enabled, leads_from_radar)
 from openpilot.starpilot.longitudinal.ioniq6_start import StartEvidence, eligible as ioniq6_start_eligible
-from openpilot.starpilot.longitudinal.force_stop_braking import eligible as distance_braking_eligible
+from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import TakeoffPreferences
 from openpilot.starpilot.longitudinal.takeoffs import eligible as takeoff_eligible
 from opendbc.car.gm.conventional_pedal import policy_for as conventional_pedal_policy_for
@@ -163,7 +163,7 @@ class LongitudinalInputs:
   def context(self, active):
     context = self._vehicle_context(active)
     if active and self.force_stop_distance_braking:
-      from openpilot.starpilot.longitudinal.force_stop_braking import current_braking
+      from openpilot.starpilot.longitudinal.enhanced_stop_braking import current_braking
       context = replace(context, force_stop_braking=current_braking(self.sm, time.monotonic_ns()))
     self.faster_takeoffs = bool(self.takeoff_preferences is not None and
                                self.takeoff_preferences.sample(time.monotonic_ns()))

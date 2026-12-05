@@ -2,7 +2,7 @@ from dataclasses import replace
 import math
 import unittest
 
-from openpilot.starpilot.longitudinal.force_stop import ForceStop, StopFrame, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFrame, vehicle_tune
 
 
 BASE = 100_000_000_000
@@ -17,13 +17,13 @@ def frame(tick, **changes):
 class ForceStopTests(unittest.TestCase):
   def test_negative_offset_keeps_the_cold_approach_obstacle(self):
     for vehicle in ['OTHER','HYUNDAI_IONIQ_6']:
-      plan = ForceStop().step(frame(0,speed_mps=8.,horizon_m=10.),vehicle_tune(vehicle),-20)
+      plan = EnhancedStop().step(frame(0,speed_mps=8.,horizon_m=10.),vehicle_tune(vehicle),-20)
       self.assertFalse(plan.forcing)
       assert plan.obstacle_m is not None
       self.assertAlmostEqual(plan.obstacle_m,10*.93-20*.3048)
 
   def test_ioniq_negative_offset_keeps_the_existing_conservative_obstacle(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     owner.last_model_ns = BASE+10*TICK
     owner.distance = 10.
     owner.distance_cap = 10.
@@ -34,7 +34,7 @@ class ForceStopTests(unittest.TestCase):
     self.assertAlmostEqual(plan.obstacle_m,9.8*.93-20*.3048)
 
   def test_ioniq_offset_moves_the_endpoint_without_rescaling_the_offset(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     owner.last_model_ns = BASE+10*TICK
     owner.distance = -1.
     owner.forcing = True
@@ -44,7 +44,7 @@ class ForceStopTests(unittest.TestCase):
     self.assertAlmostEqual(plan.obstacle_m,(-1.2+8*.3048)*.93)
 
   def test_ioniq_positive_offset_continues_to_consume_remaining_distance(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     tune = vehicle_tune('HYUNDAI_IONIQ_6')
     for tick in range(100):
       plan = owner.step(frame(tick,speed_mps=4.,horizon_m=10.),tune,8)
@@ -53,7 +53,7 @@ class ForceStopTests(unittest.TestCase):
     self.assertEqual(plan.obstacle_m,0.)
 
   def test_ioniq_keeps_rolling_goal_and_stop_intent_separate(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     tune = vehicle_tune('HYUNDAI_IONIQ_6')
     for tick in range(35):
       plan = owner.step(frame(tick,speed_mps=4.,horizon_m=10.),tune)
@@ -65,7 +65,7 @@ class ForceStopTests(unittest.TestCase):
     self.assertTrue(plan.should_stop)
 
   def test_episode_is_retained_until_release_and_new_commit_gets_new_identity(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     tune = vehicle_tune('HYUNDAI_IONIQ_6')
     for tick in range(20):
       plan = owner.step(frame(tick),tune)
@@ -79,7 +79,7 @@ class ForceStopTests(unittest.TestCase):
     self.assertGreater(plan.episode_ns,episode)
 
   def setUp(self):
-    self.owner = ForceStop()
+    self.owner = EnhancedStop()
     self.tune = vehicle_tune('HYUNDAI_IONIQ_6')
 
   def test_original_approach_commit_kinematics_and_obstacle(self):
@@ -101,7 +101,7 @@ class ForceStopTests(unittest.TestCase):
       plan = self.owner.step(frame(tick, horizon_m=99. if tick % 2 == 0 else 103.), self.tune)
     self.assertTrue(plan.forcing)
     self.assertGreaterEqual(self.owner.timer, .5)
-    cold = ForceStop()
+    cold = EnhancedStop()
     for tick in range(20):
       plan = cold.step(frame(tick, horizon_m=103.), self.tune)
     self.assertFalse(plan.forcing)
@@ -118,11 +118,23 @@ class ForceStopTests(unittest.TestCase):
           self.assertIsNone(plan.speed_ceiling_mps)
           self.assertIsNone(plan.obstacle_m)
 
-  def test_lead_appearing_does_not_abandon_committed_stop(self):
+  def test_lead_appearing_takes_over_before_standstill(self):
     for tick in range(15):
-      self.owner.step(frame(tick), self.tune)
-    plan = self.owner.step(frame(15, lead_present=True, lead_distance_m=20, lead_speed_mps=0, tracking_lead=True), self.tune)
+      plan = self.owner.step(frame(tick), self.tune)
     self.assertTrue(plan.forcing)
+    plan = self.owner.step(frame(15, speed_mps=0., standstill=True, perception_available=False, horizon_m=None,
+                                 lead_present=True, lead_distance_m=3., lead_speed_mps=4., always_hold=True), self.tune)
+    self.assertFalse(plan.forcing)
+    self.assertFalse(plan.manual_hold)
+    self.assertFalse(plan.should_stop)
+    self.assertIsNone(plan.speed_ceiling_mps)
+    self.assertIsNone(plan.obstacle_m)
+
+  def test_stopped_behind_lead_does_not_start_a_hold_on_engagement(self):
+    plan = self.owner.step(frame(0, speed_mps=0., standstill=True, raw_model_stopped=True, always_hold=True,
+                                 lead_present=True, lead_distance_m=5., lead_speed_mps=0.), self.tune)
+    self.assertFalse(plan.manual_hold)
+    self.assertFalse(plan.should_stop)
 
   def test_accelerator_releases_then_suppresses_for_ten_seconds(self):
     for tick in range(15):
@@ -221,7 +233,9 @@ class ForceStopTests(unittest.TestCase):
         self.owner.reset()
         for tick in range(15):
           self.owner.step(frame(tick, horizon_m=30., always_hold=True), self.tune)
-        for tick in range(15, 415):
+        held = self.owner.step(frame(15, speed_mps=0., horizon_m=30., standstill=True, always_hold=True), self.tune)
+        self.assertTrue(held.manual_hold)
+        for tick in range(16, 415):
           plan = self.owner.step(frame(tick, speed_mps=.01 if tick > 200 else 0., horizon_m=190., light=False,
                                        standstill=tick <= 200, lead_present=True, tracking_lead=True,
                                        lead_distance_m=50., lead_speed_mps=10., always_hold=True), self.tune)
@@ -236,8 +250,8 @@ class ForceStopTests(unittest.TestCase):
 
   def test_always_hold_does_not_acquire_an_idle_stop_or_change_the_approach(self):
     from dataclasses import replace
-    from openpilot.starpilot.longitudinal.force_stop import ForceStop
-    baseline = ForceStop()
+    from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop
+    baseline = EnhancedStop()
     for tick in range(80):
       current = frame(tick, horizon_m=30., always_hold=True)
       self.assertEqual(self.owner.step(current, self.tune), baseline.step(replace(current, always_hold=False), self.tune))
@@ -386,7 +400,7 @@ class ForceStopTests(unittest.TestCase):
     self.assertAlmostEqual(plan.tracked_distance_m, 32.5)
 
   def test_expired_dashboard_distance_does_not_relocate_light_stop(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     tune = vehicle_tune('HYUNDAI_IONIQ_6')
     for tick in range(45):
       plan = owner.step(frame(tick, speed_mps=15., horizon_m=90., moving_preview=True,
@@ -547,7 +561,7 @@ def preview_frame(tick, **changes):
 
 class MovingPreviewTests(unittest.TestCase):
   def test_moving_preview_does_not_become_an_odometry_countdown(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     for tick in range(180):
       plan = owner.step(preview_frame(tick, moving_preview=True), vehicle_tune('HYUNDAI_IONIQ_6'))
     self.assertTrue(plan.forcing)
@@ -556,7 +570,7 @@ class MovingPreviewTests(unittest.TestCase):
 
   def test_both_fresh_horizons_extend_the_rolling_preview(self):
     for horizon in [24.59375, 32.34375]:
-      owner = ForceStop()
+      owner = EnhancedStop()
       owner.last_model_ns = BASE
       owner.distance = owner.distance_cap = 6.19
       owner.forcing = True
@@ -568,7 +582,7 @@ class MovingPreviewTests(unittest.TestCase):
       self.assertEqual(plan.tracked_distance_m, horizon)
 
   def test_terminal_stop_cannot_reopen(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     for tick in range(15):
       plan = owner.step(preview_frame(tick, horizon_m=5.0, moving_preview=True), vehicle_tune('HYUNDAI_IONIQ_6'))
     self.assertTrue(plan.should_stop)
@@ -578,7 +592,7 @@ class MovingPreviewTests(unittest.TestCase):
     self.assertLess(plan.tracked_distance_m, before)
 
   def test_missing_geometry_keeps_last_preview_and_odometry(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     for tick in range(15):
       before = owner.step(preview_frame(tick, moving_preview=True), vehicle_tune('HYUNDAI_IONIQ_6'))
     after = owner.step(preview_frame(15, horizon_m=None, road_curvature=None, perception_available=False, moving_preview=True), vehicle_tune('HYUNDAI_IONIQ_6'))
@@ -586,7 +600,7 @@ class MovingPreviewTests(unittest.TestCase):
 
   def test_confirmed_stop_and_sign_cannot_resume_preview_tracking(self):
     for kw in [{'model_should_stop': True}, {'sign': True}]:
-      owner = ForceStop()
+      owner = EnhancedStop()
       owner.last_model_ns = BASE
       owner.distance = owner.distance_cap = 8.0
       owner.forcing = True
@@ -599,7 +613,7 @@ class MovingPreviewTests(unittest.TestCase):
       self.assertLess(after.tracked_distance_m, fixed.tracked_distance_m)
 
   def test_terminal_stop_distance_cannot_reopen_on_new_sign_range(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     for tick in range(15):
       before = owner.step(preview_frame(tick, horizon_m=5.0), vehicle_tune('HYUNDAI_IONIQ_6'))
     self.assertTrue(before.should_stop)
@@ -608,7 +622,7 @@ class MovingPreviewTests(unittest.TestCase):
     self.assertLess(after.tracked_distance_m, before.tracked_distance_m)
 
   def test_once_stationary_endpoint_seen_it_cannot_become_a_moving_preview_again(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     for tick in range(15):
       owner.step(preview_frame(tick, moving_preview=True), vehicle_tune('HYUNDAI_IONIQ_6'))
     fixed = owner.step(preview_frame(15, horizon_m=20.0, moving_preview=False), vehicle_tune('HYUNDAI_IONIQ_6'))
@@ -616,7 +630,7 @@ class MovingPreviewTests(unittest.TestCase):
     self.assertLess(reopened.tracked_distance_m, fixed.tracked_distance_m)
 
   def test_fixed_endpoint_above_forty_metres_cannot_reopen(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     owner.last_model_ns = BASE
     owner.distance = owner.distance_cap = 80.
     owner.entry_speed = 4.
@@ -626,7 +640,7 @@ class MovingPreviewTests(unittest.TestCase):
     self.assertLess(plan.tracked_distance_m, 80.)
 
   def test_other_profiles_retain_existing_distance_policy(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     for tick in range(180):
       plan = owner.step(preview_frame(tick, moving_preview=True), vehicle_tune('OTHER'))
     self.assertTrue(plan.should_stop)
@@ -640,7 +654,7 @@ class Ioniq5PreviewTests(unittest.TestCase):
       self.assertFalse(vehicle_tune(fingerprint).distance_control)
 
   def test_recorded_early_stop_input_keeps_the_fresh_preview(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     owner.last_model_ns = BASE
     owner.distance = owner.distance_cap = 6.29
     owner.forcing = True
@@ -654,7 +668,7 @@ class Ioniq5PreviewTests(unittest.TestCase):
     self.assertEqual(plan.tracked_distance_m, 27.711849212646484)
 
   def test_rolling_preview_is_not_counted_down(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     for tick in range(180):
       plan = owner.step(preview_frame(tick, moving_preview=True), vehicle_tune('HYUNDAI_IONIQ_5_PE'))
     self.assertTrue(plan.forcing)
@@ -662,7 +676,7 @@ class Ioniq5PreviewTests(unittest.TestCase):
     self.assertEqual(plan.tracked_distance_m, 30.)
 
   def test_fixed_endpoint_above_forty_metres_cannot_reopen(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     owner.last_model_ns = BASE
     owner.distance = owner.distance_cap = 80.
     owner.entry_speed = 4.
@@ -672,7 +686,7 @@ class Ioniq5PreviewTests(unittest.TestCase):
     self.assertLess(plan.tracked_distance_m, 80.)
 
   def test_terminal_stop_cannot_resume_preview_tracking(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     tune = vehicle_tune('HYUNDAI_IONIQ_5_PE')
     for tick in range(15):
       before = owner.step(preview_frame(tick, horizon_m=5., moving_preview=True), tune)
@@ -683,7 +697,7 @@ class Ioniq5PreviewTests(unittest.TestCase):
 
   def test_fixed_model_or_confirmed_sign_ends_preview_tracking(self):
     for signal in ({'model_should_stop': True}, {'sign': True}):
-      owner = ForceStop()
+      owner = EnhancedStop()
       tune = vehicle_tune('HYUNDAI_IONIQ_5_PE')
       for tick in range(15):
         owner.step(preview_frame(tick, moving_preview=True), tune)
@@ -694,7 +708,7 @@ class Ioniq5PreviewTests(unittest.TestCase):
       self.assertLess(after.tracked_distance_m, before)
 
   def test_missing_geometry_keeps_odometry_and_gas_still_releases(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     tune = vehicle_tune('HYUNDAI_IONIQ_5_PE')
     for tick in range(15):
       before = owner.step(preview_frame(tick, moving_preview=True), tune)
@@ -706,7 +720,7 @@ class Ioniq5PreviewTests(unittest.TestCase):
 
 class VisionStopHandoffTests(unittest.TestCase):
   def test_confirmed_sign_cannot_abruptly_shorten_an_active_model_approach(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     tune = vehicle_tune('HYUNDAI_IONIQ_6')
     for tick in range(15):
       before = owner.step(frame(tick, speed_mps=10., horizon_m=44., moving_preview=True), tune)
@@ -722,7 +736,7 @@ class VisionStopHandoffTests(unittest.TestCase):
     self.assertLessEqual(closer_model.tracked_distance_m, 12.)
 
   def test_sign_can_supply_a_consistent_distance_during_a_model_approach(self):
-    owner = ForceStop()
+    owner = EnhancedStop()
     tune = vehicle_tune('HYUNDAI_IONIQ_6')
     for tick in range(15):
       owner.step(frame(tick, speed_mps=10., horizon_m=44., moving_preview=True), tune)
@@ -735,9 +749,9 @@ class VisionStopHandoffTests(unittest.TestCase):
   def test_fresh_slow_sign_range_can_finish_a_stop_after_a_sharp_handoff_was_rejected(self):
     from collections import deque
 
-    from openpilot.starpilot.longitudinal.force_stop_braking import distance_target
+    from openpilot.starpilot.longitudinal.enhanced_stop_braking import distance_target
 
-    owner = ForceStop()
+    owner = EnhancedStop()
     tune = vehicle_tune('HYUNDAI_IONIQ_6')
     for tick in range(15):
       owner.step(frame(tick, speed_mps=8.2, horizon_m=44., moving_preview=True), tune)

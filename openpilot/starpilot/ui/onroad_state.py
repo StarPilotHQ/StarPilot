@@ -227,7 +227,7 @@ class OnroadState:
   model_confidence_engaged: bool = False
   model_confidence_overriding: bool = False
   lead_indicator_source_fresh: bool = False
-  force_stop: bool = False  # Force Stop is braking for, or holding at, a stop
+  force_stop: bool = False  # Enhanced Stop is braking for, or holding at, a stop
   customization: dict = field(default_factory=default_document)
   wheel_acceleration: float | None = None
   wheel_rotation: float = 0.0

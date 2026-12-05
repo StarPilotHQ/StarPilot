@@ -248,7 +248,7 @@ class GasOverrideBoostTests(unittest.TestCase):
     self.assertIn(planner.mpc.source, (1, 2))
 
   def test_boost_retains_model_stop_and_committed_force_stop(self):
-    from openpilot.starpilot.longitudinal.force_stop import StopPlan
+    from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
     planner, sm = self.overridden_plan()
     sm['carState'].gasPressed = False
     sm['modelV2'].action.shouldStop = True

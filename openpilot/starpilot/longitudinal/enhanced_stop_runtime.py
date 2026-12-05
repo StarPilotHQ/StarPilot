@@ -1,4 +1,4 @@
-"""Current-drive Force Stop owner with bounded preference reads and live scene inputs."""
+"""Current-drive Enhanced Stop owner with bounded preference reads and live scene inputs."""
 
 from dataclasses import replace
 import math
@@ -12,11 +12,11 @@ from openpilot.starpilot.conditional_mode.stop import (
 )
 from openpilot.starpilot.lead_tracking import LeadDetector
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import selected as always_hold_selected
-from openpilot.starpilot.longitudinal.force_stop import ForceStop, StopFrame, StopPlan, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFrame, StopPlan, vehicle_tune
 from openpilot.starpilot.model_geometry import road_curvature, standstill_clear_horizon, standstill_release_speed
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.longitudinal.stop_resume import StopResume
-from openpilot.starpilot.longitudinal.force_stop_braking import eligible as distance_braking_eligible, kona_eligible
+from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible, kona_eligible
 from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STOP_MAX_AGE_NS, StopConfirmation
 
 
@@ -26,7 +26,7 @@ SOURCE_AGE_NS = 150_000_000
 
 
 def standstill_takeoff_light(model, car) -> bool | None:
-  """Fresh takeoff metadata only; Force Stop keeps its strict spatial policy."""
+  """Fresh takeoff metadata only; Enhanced Stop keeps its strict spatial policy."""
   if not standstill_release_speed(car.standstill, car.vEgo, car.vEgoRaw):
     return None
   should_stop = model.action.shouldStop
@@ -49,10 +49,10 @@ def dashboard_stop_sign(sm, *, now_ns: int, drive_id: int) -> bool:
     return False
 
 
-class ForceStopRuntime:
+class EnhancedStopRuntime:
   def __init__(self, params):
     self.params = params
-    self.policy = ForceStop()
+    self.policy = EnhancedStop()
     self.resume = StopResume()
     self.vision_stop = StopConfirmation()
     self.vision_ranged_ns = 0
@@ -90,10 +90,10 @@ class ForceStopRuntime:
         self.reset()
       self.sources = values
       if not all(readable for _, readable in values):
-        raise ValueError('unreadable Force Stop settings')
+        raise ValueError('unreadable Enhanced Stop settings')
       master, offset, safe, conditional = (raw for raw, _ in values)
       if master not in (None, b'0', b'1') or safe not in (None, b'0', b'1'):
-        raise ValueError('invalid Force Stop switch')
+        raise ValueError('invalid Enhanced Stop switch')
       self.offset = int(offset) if offset is not None else 0
       if not -20 <= self.offset <= 20:
         raise ValueError('invalid stop offset')
@@ -173,7 +173,7 @@ class ForceStopRuntime:
         if fallback is not None:
           takeoff_observed, takeoff_light = True, fallback
       if takeoff_enabled and not self.enabled:
-        # Perception may veto takeoff while Force Stop stays entirely inactive.
+        # Perception may veto takeoff while Enhanced Stop stays entirely inactive.
         self.resume.reset()
         self.policy.reset()
         self.plan = StopPlan(model_ns=stamp, takeoff_light_observed=takeoff_observed,
