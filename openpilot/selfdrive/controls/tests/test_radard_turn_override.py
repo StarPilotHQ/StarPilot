@@ -1,7 +1,14 @@
 import numpy as np
 from types import SimpleNamespace as NS
+from unittest.mock import Mock, patch
 
-from openpilot.selfdrive.controls.radard import KalmanParams, Track, get_lead, model_path
+import pytest
+
+from opendbc.car.honda.values import CAR as HONDA
+from opendbc.car.toyota.values import CAR as TOYOTA
+from openpilot.selfdrive.controls import radard
+from openpilot.selfdrive.controls.radard import KalmanParams, RadarD, Track, get_lead, model_path
+from openpilot.selfdrive.controls.tests.test_adjacent_radar_transport import Captured, MONO, Sources
 
 XS = np.linspace(0., 30., 33)
 
@@ -31,3 +38,60 @@ def test_short_or_invalid_path_falls_back_to_straight_ahead():
   assert lead((np.linspace(0., 2., 33), np.linspace(0., -5., 33)))['present']
   assert model_path(NS(position=NS(x=[0., 1.], y=[0., float('nan')]))) is None
   assert model_path(NS(position=NS(x=[1., 0.], y=[0., 0.]))) is None
+
+
+def turning_source():
+  source = Sources(MONO, points=((1, 8., 0., 0.),))
+  source.data['radarTracks'].init('errors')
+  source.data['carState'].vEgo = 0.
+  model = source.data['modelV2']
+  model.position.x = XS.tolist()
+  model.position.y = (-XS ** 2 / 12.).tolist()
+  for lead in model.leadsV3:
+    lead.prob = 0.
+    lead.x, lead.y, lead.v, lead.a = [0.], [0.], [0.], [0.]
+    lead.xStd, lead.yStd, lead.vStd = [1.], [1.], [1.]
+  return source
+
+
+def radar_lead(**kwargs):
+  source = turning_source()
+  radar = RadarD(**kwargs)
+  radar.update(source, source['radarTracks'])
+  return radar.radar_state.leadOne
+
+
+def test_path_aware_lead_is_off_by_default():
+  assert radar_lead().present
+  assert not radar_lead(path_aware_low_speed=True).present
+
+
+@pytest.mark.parametrize("fingerprint, expected", [
+  (TOYOTA.TOYOTA_COROLLA_TSS2, True),
+  (TOYOTA.TOYOTA_RAV4_TSS2, False),
+  (TOYOTA.TOYOTA_COROLLA, False),
+  (HONDA.HONDA_CIVIC_2022, False),
+])
+def test_main_locks_path_aware_lead_to_corolla_tss2(fingerprint, expected):
+  params = NS(get=lambda *args, **kwargs: b'cp')
+  cp = NS(brand='toyota', carFingerprint=fingerprint, radarDelay=0., radarUnavailable=False)
+  source = turning_source()
+  source.update = Mock(side_effect=(None, StopIteration))
+  instances = []
+
+  def create(*args, **kwargs):
+    instances.append(RadarD(*args, **kwargs))
+    return instances[-1]
+
+  with patch.object(radard, 'Params', return_value=params), \
+       patch.object(radard, 'config_realtime_process'), patch.object(radard, 'set_core_affinity'), \
+       patch.object(radard, 'feature_enabled', return_value=False), \
+       patch.object(radard, 'voacc_selected', return_value=False), \
+       patch.object(radard.messaging, 'log_from_bytes', return_value=cp), \
+       patch.object(radard.messaging, 'SubMaster', return_value=source), \
+       patch.object(radard.messaging, 'PubMaster', return_value=Captured()), \
+       patch.object(radard, 'RadarD', side_effect=create):
+    with pytest.raises(StopIteration):
+      radard.main()
+  assert instances[0].path_aware_low_speed is expected
+  assert instances[0].radar_state.leadOne.present is not expected
