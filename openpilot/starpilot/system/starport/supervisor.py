@@ -1417,7 +1417,8 @@ class Supervisor:
              settings={key: self.config.get(key) for key in REPORTED_SETTINGS},
              # What the owner chose, so a report can tell a built-in unit from a dongle and say which profile applied.
              setup={"type": {"wired": "usb", "headunitpad": "app", "openheadunit": "app"}.get(connection) or self.car_type(),
-                    "profile": profile, "profile_source": profile_source})
+                    "profile": profile, "profile_source": profile_source},
+             identity=identity_store.identity_summary())
     self._flush_reset_note()   # a handshake reset made while nothing was running
     lease = self._lease() if wireless else NoLease()
     attempt = 0

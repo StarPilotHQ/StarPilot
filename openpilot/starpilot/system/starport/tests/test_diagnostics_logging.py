@@ -592,3 +592,13 @@ def test_focus_change_logs_progress_and_time_since_last_change():
   first, second = events[0][1], events[1][1]
   assert first["frames_sent"] == 12 and first["frames_acked"] == 10 and first["was_focused"] is False
   assert "since_last_s" not in first and second["since_last_s"] >= 0
+
+
+def test_report_shows_certificate_line():
+  events = [{"t": "2026-12-04T13:47:20+00:00", "event": "session_start", "receiver": "usb", "trigger": "manual",
+             "identity": {"installed": True, "sha256": "abcd1234abcd1234", "expires": "2026-12-23", "days_left": 18,
+                          "app_version": "15.8.1"}}]
+  report = compat_report.summarize(events)
+  assert report["certificate"]["sha256"] == "abcd1234abcd1234"
+  assert "Certificate: installed: True; sha256: abcd1234abcd1234; expires: 2026-12-23; days left: 18; app version: 15.8.1" in \
+    compat_report.render_text(report)
