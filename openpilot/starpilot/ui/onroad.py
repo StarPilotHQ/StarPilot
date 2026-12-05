@@ -91,11 +91,11 @@ def clock_text(now: datetime | None = None, use_24_hour: bool = False) -> str:
   return value.strftime('%H:%M') if use_24_hour else value.strftime('%I:%M %p').lstrip('0')
 
 
-def axis_status_color(state: OnroadState, *, initial_gas: bool = False) -> rl.Color:
+def axis_status_color(state: OnroadState, *, initial_gas: bool = False, initial_steering: bool = False) -> rl.Color:
   """Retain StarPilot's existing off, AOL, long-only, and combined edge colors."""
   lateral = state.lateral_active and state.aol_latched is not False
   longitudinal = state.longitudinal_active or (initial_gas and state.longitudinal_overridden)
-  if not initial_gas and (state.driver_override_active or state.longitudinal_overridden):
+  if not (initial_gas or initial_steering) and (state.driver_override_active or state.longitudinal_overridden):
     return rl.Color(145, 155, 149, 255)
   if lateral and state.switchback_mode:
     return rl.Color(139, 108, 197, 255)
@@ -123,7 +123,9 @@ def displayed_edge_color(state: OnroadState) -> rl.Color:
   if state.alert.size != AlertSize.NONE and (
       not (state.driver_override_active or state.aol_latched) or state.alert.critical or state.alert.size == AlertSize.FULL):
     return rl.Color(18, 40, 57, 255)
-  return axis_status_color(state, initial_gas=state.initial_gas_handoff and state.alert.size == AlertSize.NONE and not state.alert.critical)
+  handoff_visible = state.alert.size == AlertSize.NONE and not state.alert.critical
+  return axis_status_color(state, initial_gas=state.initial_gas_handoff and handoff_visible,
+                           initial_steering=state.initial_aol_handoff and handoff_visible)
 
 
 class JetlinkRenderLayer(Protocol):
