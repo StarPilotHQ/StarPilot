@@ -446,15 +446,15 @@ def test_speed_nudge_preference_defaults_off_and_rejects_invalid_sources(raw, re
     preferences = NudgePreferences(Mock(get_default_value=lambda _: 100.))
     assert preferences.sample(1_000_000_000) is enabled
     assert preferences.sample(1_500_000_000) is enabled
-    assert read.call_count == 6
+    assert read.call_count == 9
     assert preferences.gentle_curve_slowdown is (readable and raw in (None, b"1"))
     read.return_value = (b'0', True)
     assert not preferences.sample(2_000_000_000)
-    assert read.call_count == 12
+    assert read.call_count == 18
     assert not preferences.gentle_curve_slowdown
     read.return_value = (b'1', True)
     assert preferences.sample(500_000_000)
-    assert read.call_count == 18
+    assert read.call_count == 27
     assert preferences.gentle_curve_slowdown
 
 
@@ -511,6 +511,24 @@ def test_opt_in_convergence_uses_each_profile_strength(personality, traffic, sca
   else:
     assert current.output_a_target == off.output_a_target
     assert current.encouragement.boost == 0.
+
+
+@pytest.mark.parametrize('personality,default_strength', [('relaxed', 0.0), ('standard', 0.5), ('aggressive', 1.0)])
+def test_normalized_boost_preserves_default_and_shares_aggressive_reference(personality, default_strength):
+  from openpilot.selfdrive.controls.lib.personality_accel_boost import PersonalityAccelBoost
+
+  legacy, normalized, shared, aggressive = (PersonalityAccelBoost() for _ in range(4))
+  for tick in range(100):
+    sm, _ = frame(tick)
+    sm['selfdriveState'].personality = personality
+    sm['carState'].vEgo = 20.0
+    sm['modelV2'].position.x = [0.0, 220.0]
+    sm['modelV2'].position.t = [0.0, 10.0]
+    assert normalized.update(sm, .2, 0.0, strength=default_strength) == pytest.approx(legacy.update(sm, .2, 0.0))
+    result = shared.update(sm, .2, 0.0, strength=1.0)
+    sm['selfdriveState'].personality = 'aggressive'
+    assert result == pytest.approx(aggressive.update(sm, .2, 0.0))
+    assert result > .2
 
 
 @pytest.mark.parametrize('field,value', [('vRel', -.01), ('vLead', 26.0), ('aLeadK', -.4), ('dRel', 20.)])

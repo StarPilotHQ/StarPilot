@@ -155,6 +155,7 @@ class LongitudinalPlanner:
     self.gentle_curve_slowdown = True
     self.personality_accel_boost = PersonalityAccelBoost(dt)
     self.personality_boost_scale = 1.0
+    self.personality_boost_strength: float | None = None
     self.encouragement = Encouragement()
     self.plan_drive_id = 0
     self.throttle_gate = ModelThrottleGate()
@@ -604,13 +605,20 @@ class LongitudinalPlanner:
       uncapped=ceiling.effective_mps is None and navigation_target is None)
     extra_boost_model = encouraged_model
     personality_model = output_a_target_e2e
-    if boost_blocked or relaxed or traffic_mode is True or self.personality_boost_scale == 0.0:
+    strength = self.personality_boost_strength
+    if boost_blocked or traffic_mode is True or (relaxed if strength is None else strength == 0.0):
       self.personality_accel_boost.reset()
-    else:
+    elif strength is not None:
+      personality_strength = strength if output_a_target_e2e > 0.0 else min(strength, 1.0)
+      personality_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0, strength=personality_strength)
+      encouraged_model = max(personality_model, encouraged_model)
+    elif self.personality_boost_scale:
       boosted_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0)
       scale = self.personality_boost_scale if output_a_target_e2e > 0.0 else min(self.personality_boost_scale, 1.0)
       personality_model = output_a_target_e2e + scale * (boosted_model - output_a_target_e2e)
       encouraged_model = max(personality_model, encouraged_model)
+    else:
+      self.personality_accel_boost.reset()
     manual_model = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise)
     output_a_target_e2e = output_a_target_e2e + curve_offset if curve_offset < 0.0 else max(manual_model, encouraged_model)
 

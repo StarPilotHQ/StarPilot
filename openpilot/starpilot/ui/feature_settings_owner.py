@@ -30,7 +30,7 @@ from openpilot.starpilot.longitudinal.accel_profile import A_CRUISE_MAX_VALS_TRA
 from openpilot.starpilot.longitudinal.profile_runtime import TRAFFIC_CRUISE_BRAKE_MAGNITUDE
 from openpilot.starpilot.longitudinal.lead_approach_runtime import KEY as LEAD_APPROACH_KEY
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as LEAD_TAKEOFF_KEY
-from openpilot.starpilot.longitudinal.encouragement import BOOST_KEYS, KEY as NUDGE_KEY
+from openpilot.starpilot.longitudinal.encouragement import BOOST_DEFAULT_PERCENT, BOOST_KEYS, BOOST_STRENGTH_KEYS, KEY as NUDGE_KEY, MAX_BOOST_PERCENT
 from openpilot.starpilot.longitudinal.downhill_coast import KEY as DOWNHILL_KEY, SURPLUS_KEY
 from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET
 from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_SELECTION_KEY, save_selection
@@ -1329,9 +1329,14 @@ class FeatureSettingsOwner:
       allowed = configurable and system_long
       name = page.title()
 
-      rows.append(self._number_row(BOOST_KEYS[page], "End to End Boost Strength",
-                                   allowed and self._value(PLANNER_SELECTION_KEY)[0] == "1",
-                                   level=SettingLevel.ADVANCED))
+      boost = self._number_row(BOOST_STRENGTH_KEYS[page], "End to End Boost Strength",
+                               allowed and self._value(PLANNER_SELECTION_KEY)[0] == "1", level=SettingLevel.ADVANCED)
+      if boost.source is None:
+        legacy = self._finite(self._raw(BOOST_KEYS[page]))
+        if legacy is not None:
+          percent = legacy * BOOST_DEFAULT_PERCENT[page] / 100.0 if 0.0 <= legacy <= MAX_BOOST_PERCENT else 0.0
+          boost = replace(boost, value=str(round(percent, 3)))
+      rows.append(boost)
       health = read_profile_health(self.params)
       for suffix, label in (
         ("Follow", "Low-speed follow"), ("FollowHigh", "High-speed follow"),
@@ -1645,7 +1650,7 @@ class FeatureSettingsOwner:
         return False
       if key == "ForceStopDistanceOffset" and self._value("ForceStops")[0] != "1" and not (reset_default and float(request.value) == float(self._default(key))):
         return False
-      if key in BOOST_KEYS.values() and self._value(PLANNER_SELECTION_KEY)[0] != "1":
+      if key in (*BOOST_STRENGTH_KEYS.values(), BOOST_KEYS["traffic"]) and self._value(PLANNER_SELECTION_KEY)[0] != "1":
         return False
       if key in (DOWNHILL_KEY, SURPLUS_KEY) and (self._value(PLANNER_SELECTION_KEY)[0] != "1" or
           key == SURPLUS_KEY and self._value(DOWNHILL_KEY)[0] != "1"):
