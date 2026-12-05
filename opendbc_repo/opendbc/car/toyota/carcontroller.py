@@ -89,6 +89,8 @@ class CarController(CarControllerBase):
     self.params = CarControllerParams(self.CP)
     self.last_torque = 0
     self.last_angle = 0
+    self.lta_active = False
+    self.lta_release_frames = 0
     self.alert_active = False
     self.standstill_req = False
     self.sng_hack = False
@@ -279,12 +281,22 @@ class CarController(CarControllerBase):
       apply_steer_req = False
       if self.frame % 2 == 0:
         # EPS uses the torque sensor angle to control with, offset to compensate
+        steering_angle = CS.out.steeringAngleDeg + CS.out.steeringAngleOffsetDeg
         apply_angle = actuators.steeringAngleDeg + CS.out.steeringAngleOffsetDeg
 
         # Angular rate limit based on speed
-        self.last_angle = apply_std_steer_angle_limits(apply_angle, self.last_angle, CS.out.vEgoRaw,
-                                                       CS.out.steeringAngleDeg + CS.out.steeringAngleOffsetDeg,
+        self.last_angle = apply_std_steer_angle_limits(apply_angle, self.last_angle, CS.out.vEgoRaw, steering_angle,
                                                        CC.latActive, self.params.ANGLE_LIMITS)
+
+        # Release LTA while the driver turns the wheel fast or past what LTA can command, and briefly after: the EPS
+        # faults LTA when the wheel turns fast with LTA requested, not when it is released
+        if abs(CS.out.steeringTorque) >= self.params.LTA_RELEASE_DRIVER_TORQUE and \
+           (abs(CS.out.steeringRateDeg) >= self.params.LTA_RELEASE_RATE or abs(steering_angle) >= self.params.LTA_RELEASE_ANGLE):
+          self.lta_release_frames = self.params.LTA_RELEASE_FRAMES
+        elif self.lta_release_frames > 0:
+          self.lta_release_frames -= 1
+
+        self.lta_active = lat_active and self.lta_release_frames == 0
 
     self.last_torque = apply_torque
 
@@ -306,16 +318,15 @@ class CarController(CarControllerBase):
 
     # STEERING_LTA does not seem to allow more rate by sending faster, and may wind up easier
     if self.frame % 2 == 0 and self.CP.flags & ToyotaFlags.TSS2:
-      lta_active = lat_active and self.CP.steerControlType == SteerControlType.angle
       # cut steering torque with TORQUE_WIND_DOWN when either EPS torque or driver torque is above
       # the threshold, to limit max lateral acceleration and for driver torque blending respectively.
       full_torque_condition = (abs(CS.out.steeringTorqueEps) < self.params.STEER_MAX and
                                abs(CS.out.steeringTorque) < self.params.MAX_LTA_DRIVER_TORQUE_ALLOWANCE)
 
       # TORQUE_WIND_DOWN at 0 ramps down torque at roughly the max down rate of 1500 units/sec
-      torque_wind_down = 100 if lta_active and full_torque_condition else 0
+      torque_wind_down = 100 if self.lta_active and full_torque_condition else 0
       can_sends.append(toyotacan.create_lta_steer_command(self.packer, self.CP.steerControlType, self.last_angle,
-                                                          lta_active, self.frame // 2, torque_wind_down))
+                                                          self.lta_active, self.frame // 2, torque_wind_down))
 
       if self.CP.flags & ToyotaFlags.SECOC.value:
         lta_steer_2 = toyotacan.create_lta_steer_command_2(self.packer, self.frame // 2)
