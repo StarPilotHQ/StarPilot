@@ -31,6 +31,7 @@ class CarControllerParams:
   )
 
   MAX_LTA_DRIVER_TORQUE_ALLOWANCE = 150  # slightly above steering pressed allows some resistance when changing lanes
+  LTA_DRIVER_BLEND_START = 40  # the stock camera starts reducing LTA PERCENTAGE here
 
   # Release LTA while the driver turns the wheel fast or past the LTA angle range (EPS faults otherwise)
   LTA_RELEASE_DRIVER_TORQUE = 60

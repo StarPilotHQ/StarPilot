@@ -286,6 +286,12 @@ class CarController(CarControllerBase):
         steering_angle = CS.out.steeringAngleDeg + CS.out.steeringAngleOffsetDeg
         apply_angle = actuators.steeringAngleDeg + CS.out.steeringAngleOffsetDeg
 
+        # Yield to the driver like the stock camera's PERCENTAGE ramp, in angle space: blend the command toward the
+        # wheel as driver torque rises, following it fully where torque is wound down below
+        driver_blend = np.interp(abs(CS.out.steeringTorque), [self.params.LTA_DRIVER_BLEND_START,
+                                                               self.params.MAX_LTA_DRIVER_TORQUE_ALLOWANCE], [0., 1.])
+        apply_angle += driver_blend * (steering_angle - apply_angle)
+
         # Release LTA while the driver turns the wheel fast or past what LTA can command, and briefly after: the EPS
         # faults LTA when the wheel turns fast with LTA requested, not when it is released
         if abs(CS.out.steeringTorque) >= self.params.LTA_RELEASE_DRIVER_TORQUE and \
