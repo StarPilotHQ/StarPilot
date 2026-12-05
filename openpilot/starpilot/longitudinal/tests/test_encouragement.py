@@ -688,6 +688,35 @@ def test_extra_boost_recovers_small_speed_gaps_and_gentle_grade_coasting(gap, pi
   assert (target > .08) is expect_boost
 
 
+@pytest.mark.parametrize('interrupt', ['set_speed', 'lead', 'curve', 'braking', 'pedal', 'capped'])
+def test_active_extra_boost_tapers_below_its_start_gap(interrupt):
+  owner = Encouragement()
+  params = cp()
+  def at_gap(tick, gap, block=None):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = 20.
+    sm['modelV2'].velocity.x = [20.] * 33
+    sm['modelV2'].orientationRate.z = [.05 if block == 'curve' else .001] * 33
+    sm['carState'].gasPressed = block == 'pedal'
+    lead = sm['radarState'].leadOne
+    if block == 'lead':
+      lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 20., 17., 17., -3.
+    decel = -.25 if block == 'braking' else -.04
+    return owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=20. + gap,
+                        model_accel=decel, mpc_accel=.8, cruise_accel=.8, lateral_accel=0.,
+                        blocked=False, converge=True, uncapped=block != 'capped')
+
+  for tick in range(90):
+    far = at_gap(tick, .9)
+  stored = owner.boost
+  near = at_gap(90, .65)
+  closer = at_gap(91, .35)
+  assert far > near > closer > 0.
+  assert owner.boost == stored
+  assert at_gap(92, .1 if interrupt == 'set_speed' else .35, interrupt) <= 0.
+  assert owner.boost == 0.
+
+
 @pytest.mark.parametrize('distance, lead_speed, expect_boost', [(70., 32.9, True), (59., 32.9, False), (70., 29., False)])
 def test_extra_boost_can_partially_recover_behind_a_distant_lead(distance, lead_speed, expect_boost):
   owner = Encouragement()
