@@ -432,10 +432,12 @@ class Runtime:
       long_enabled = long_enabled and bool(axis is not None and axis.nativeAcknowledged and axis.desiredLongitudinal)
     lateral = bool(car_control_fresh and sm['carControl'].latActive and selfdrive_fresh)
     authority = _authority(CP, sm, host_long, lateral, long_enabled=long_enabled)
+    stock_slc = False
     if authority.owner is acc.LongitudinalOwner.STOCK and CP.brand == 'hyundai':
       from opendbc.car.hyundai.software_cruise import selected as button_cruise_selected
       from opendbc.car.hyundai.canfd_stock_aol import stock_slc_selected
-      if ((button_cruise_selected(CP) or stock_slc_selected(CP)) and car_fresh and controls_fresh and selfdrive_fresh and
+      stock_slc = stock_slc_selected(CP)
+      if ((button_cruise_selected(CP) or stock_slc) and car_fresh and controls_fresh and selfdrive_fresh and
           car_control_fresh and selfdrive.active and sm['carControl'].enabled and car_state.canValid and
           car_state.cruiseState.available and str(car_state.gearShifter) == 'drive' and
           not (car_state.standstill or car_state.brakePressed or car_state.gasPressed or car_state.accFaulted)):
@@ -503,7 +505,7 @@ class Runtime:
         lower_seconds=self.settings.advance_lower_seconds,
         speed_mps=float(car_state.vEgo) if ego_valid else None,
         standstill=bool(car_state.standstill) or str(car_state.gearShifter) == 'reverse',
-        can_offer=self.settings.enabled and authority.can_control and not host.force_decel,
+        can_offer=self.settings.enabled and authority.can_control and not host.force_decel and not stock_slc,
         confirmation_active=authority.can_control, now_ns=now_ns, pending=self.state.acceptance.pending, live=current,
         current_unresolved=current_unresolved)
     pending = self.state.acceptance.pending
