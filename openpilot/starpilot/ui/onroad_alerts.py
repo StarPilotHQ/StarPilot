@@ -37,6 +37,8 @@ class AlertRenderer:
     self._alpha = FirstOrderFilter(0, 0.05, 1 / 60)
     self._lane_renderer: NativeAlertRenderer | None = None
     self._lane_visible = False
+    self._compact_layout_key = None
+    self._compact_rows = []
     self._previous: OnroadAlert | None = None
     self.text_only_alert_names: frozenset[str] = frozenset()
 
@@ -166,39 +168,36 @@ class AlertRenderer:
     if event_name == 'personalityChanged' and text.startswith('driving personality: '):
       text = text.removeprefix('driving personality: ')
       subtitle = 'driving personality'
-    font_size = 82 if len(text) <= 12 else 70 if len(text) <= 16 else 54
-    text_x = rect.x + 24
-    available_width = rect.width - 48
-    while alert.size != AlertSize.FULL and font_size > 30 and self.fonts.measure(
-        text, FontRole.DISPLAY, font_size, spacing=-0.02 * font_size).width > available_width:
-      font_size -= 2
-    spacing = -0.02 * font_size
-    if alert.size == AlertSize.FULL:
-      # Match word wrapping and line spacing to measured glyph height, not nominal font size.
-      available_width = rect.width - 24
-      def wrapped(size):
-        return _wrap_display(text, lambda value: self.fonts.measure(value, FontRole.DISPLAY, size, spacing=-0.02 * size).width,
-                             available_width)
-      lines = wrapped(font_size)
-      while font_size > 26 and len(lines) * self.fonts.measure(text, FontRole.DISPLAY, font_size).height * .86 * .9 > rect.height - 18:
-        font_size -= 2
-        lines = wrapped(font_size)
-      spacing = -0.02 * font_size
-      y = animated_y + 2
-      for line in lines:
-        self.fonts.draw(line, FontRole.DISPLAY, font_size, text_x, y, title_color, spacing=spacing)
-        y += self.fonts.measure(line, FontRole.DISPLAY, font_size, spacing=spacing).height * 0.86 * 0.9
-      return
-    title_y = animated_y + 18
-    lines = [text]
-    bottom = title_y
-    for line in lines:
-      measured = self.fonts.measure(line, FontRole.DISPLAY, font_size, spacing=spacing)
-      x = text_x
-      self.fonts.draw(line, FontRole.DISPLAY, font_size, x, title_y, title_color, spacing=spacing)
-      bottom = title_y + measured.height
-      title_y += measured.height * .86 * .9
-    if subtitle:
-      subtitle_y = bottom - 4
-      self.fonts.draw(subtitle, FontRole.ROMAN, 36, text_x, subtitle_y,
-                      subtitle_color, spacing=36 * 0.025)
+    top = 2 if alert.size == AlertSize.FULL else 18
+    width, height = rect.width - 48, rect.height - top - 12
+    key = text, subtitle, width, height
+    if key != self._compact_layout_key:
+      self._compact_rows = self._layout_rows(text, subtitle, width, height)
+      self._compact_layout_key = key
+    for line, role, size, spacing, y in self._compact_rows:
+      color = title_color if role == FontRole.DISPLAY else subtitle_color
+      self.fonts.draw(line, role, size, rect.x + 24, animated_y + top + y, color, spacing=spacing)
+
+  def _layout_rows(self, title, subtitle, width, height):
+    title_size = 82 if len(title) <= 12 else 70 if len(title) <= 16 else 54
+    subtitle_size = 36
+    while True:
+      rows = []
+      bottom = 0
+      for text, role, size, spacing in ((title, FontRole.DISPLAY, title_size, -0.02 * title_size),
+                                        (subtitle, FontRole.ROMAN, subtitle_size, 0.025 * subtitle_size)):
+        if not text:
+          continue
+        def measure(line, role=role, size=size, spacing=spacing):
+          return self.fonts.measure(line, role, size, spacing=spacing)
+        y = max(0, bottom - 4)
+        for paragraph in text.split('\n'):
+          lines = _wrap_display(paragraph, lambda line: measure(line).width, width) or [DisplayText('')]
+          for line in lines:
+            rows.append((line, role, size, spacing, y))
+            bottom = y + measure(line or ' ').height
+            y = bottom
+      if bottom <= height or (title_size == 12 and subtitle_size == 12):
+        return rows
+      title_size = max(12, title_size - 2)
+      subtitle_size = max(12, subtitle_size - 2)

@@ -266,3 +266,26 @@ def test_translated_cjk_and_long_words_wrap_within_alert_width():
     lines = onroad_alerts._wrap_display(DisplayText(text), len, 8)
     assert all(len(line) <= 8 and isinstance(line, DisplayText) for line in lines)
     assert ''.join(lines).replace(' ', '') == text.replace(' ', '')
+
+
+@pytest.mark.parametrize('size', [AlertSize.SMALL, AlertSize.MID, AlertSize.FULL])
+@pytest.mark.parametrize('title,detail', [
+  ('Calibration Invalid', 'Remount Device (Pitch: 3.7°, Yaw: -12.4°)'),
+  ('Calibration Invalid: Remount Device & Recalibrate', 'First instruction\nSecond instruction'),
+  ('Calibration', '再調整してください' * 6),
+])
+def test_compact_alert_wraps_all_text_inside_the_border(size, title, detail):
+  fonts = Mock(profile=Profile.COMPACT)
+  fonts.measure.side_effect = lambda line, role, size, **kw: NS(width=len(line) * size * .5, height=size)
+  renderer = onroad_alerts.AlertRenderer(fonts)
+  bounds = rl.Rectangle(0, 0, 476, 240)
+  with patch.object(rl, 'draw_rectangle'), patch.object(rl, 'draw_rectangle_gradient_v'):
+    renderer.render(bounds, OnroadAlert(size, title, detail))
+  rows = [call.args for call in fonts.draw.call_args_list]
+  for role, original in ((FontRole.DISPLAY, title), (FontRole.ROMAN, detail)):
+    lines = [line for line, r, *_ in rows if r == role]
+    assert ''.join(''.join(lines).split()) == ''.join(original.lower().split())
+  for line, role, font_size, x, y, _ in rows:
+    measured = fonts.measure(line, role, font_size)
+    assert 24 <= x <= x + measured.width <= 452
+    assert 0 <= y <= y + measured.height <= 228
