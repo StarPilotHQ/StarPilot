@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from opendbc.car import structs
 from opendbc.car.gm.carcontroller import CarController, bolt_pedal_fraction, bolt_pedal_slew
 from opendbc.car.gm.tests.test_bolt_pedal import params
-from opendbc.car.gm.values import CAR, DBC, PEDAL_BOLT_CAR
+from opendbc.car.gm.values import CAR, DBC, NO_ACC_BOLT_CAR, PEDAL_BOLT_CAR
 
 
 def linear(x, xs, ys):
@@ -52,6 +52,19 @@ def pedal_wire(fraction, counter):
 
 
 class TestBoltPedalSlew(unittest.TestCase):
+  def test_measured_braking_does_not_add_paddle_regen_on_a_gentle_bolt_stop(self):
+    for candidate in PEDAL_BOLT_CAR:
+      with self.subTest(candidate=candidate):
+        cp = params(candidate, setting=True, pedal=True)
+        cc = CarController(DBC[candidate], cp)
+        for _ in range(12):
+          pressed = cc.update_bolt_paddle(-.33, -.95, 3.25, True)
+        self.assertEqual(pressed, candidate not in NO_ACC_BOLT_CAR)
+        for _ in range(12):
+          pressed = cc.update_bolt_paddle(-.92, -.45, 3.25, True)
+        self.assertTrue(pressed)
+        self.assertFalse(cc.update_bolt_paddle(-.92, -.45, 3.25, False))
+
   def test_paddle_switching_matches_original_scalar_outputs(self):
     import json
     from pathlib import Path
