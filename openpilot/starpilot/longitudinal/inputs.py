@@ -211,7 +211,8 @@ class LongitudinalInputs:
   def _bolt_cruise_settle(self):
     sm = self.sm
     cs, plan, state, device = (sm[name] for name in ('carState', 'longitudinalPlan', 'selfdriveState', 'deviceState'))
-    if (not device.started or not state.enabled or state.experimentalMode or
+    # The cruise candidate can own a small set-speed correction during End-to-End.
+    if (not device.started or not state.enabled or
         not cs.canValid or cs.canTimeout or cs.gasPressed or cs.brakePressed or cs.regenBraking or
         cs.vEgo < 20. or not 0. < cs.vEgo - cs.vCruise / 3.6 < .224 or
         not -.10 < plan.aTarget < -.05 or plan.longitudinalPlanSource != 'cruise' or
