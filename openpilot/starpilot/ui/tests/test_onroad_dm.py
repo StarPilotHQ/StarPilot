@@ -88,11 +88,14 @@ class TestDriverMonitor(unittest.TestCase):
     right = monitor_bounds(document, Profile.LARGE, True)
     self.assertEqual((left.x, left.y, left.width, left.height), (270, 840, 128, 128))
     self.assertEqual((right.x, right.y), (1462, 840))
+    for rhd in (False, True):
+      native = monitor_bounds(document, Profile.LARGE, rhd, horizon=True)
+      self.assertEqual((native.x, native.y), (292, 856))
     document['layouts']['large']['driver_monitor'].update(x=700.5, y=600.25)
     custom = monitor_bounds(validate_document(document), Profile.LARGE, True)
     self.assertEqual((custom.x, custom.y), (700.5, 600.25))
     compact = monitor_bounds(default_document(), Profile.COMPACT, True)
-    self.assertEqual((compact.x, compact.y, compact.width, compact.height), (16, 10, 60, 60))
+    self.assertEqual((compact.x, compact.y, compact.width, compact.height), (22, 16, 60, 60))
 
   def test_saved_monitor_box_tightens_without_moving_icon_and_round_trips_size(self):
     document = default_document()
@@ -199,6 +202,9 @@ class TestDriverMonitor(unittest.TestCase):
   def test_native_renderer_receives_moved_origin_and_updates_policy_without_forcing(self):
     monitor, driver = observation()
     document = default_document()
+    for rhd in (False, True):
+      native = monitor_bounds(document, Profile.LARGE, rhd, horizon=True)
+      self.assertEqual((native.x, native.y), (292, 856))
     document['layouts']['large']['driver_monitor'].update(x=700.5, y=600.25)
     layer = DriverMonitorLayer.__new__(DriverMonitorLayer)
     layer.profile = Profile.LARGE

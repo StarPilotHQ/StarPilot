@@ -28,8 +28,10 @@ from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
 from openpilot.starpilot.ui.onroad_border import compact_border, compact_roundness, half_colors
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_warning
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
-from openpilot.starpilot.ui.onroad_curve import GlowPhase, active_curve_curvature, controlling as curve_controlling, glow_color, intensity, render_glow, status_label
+from openpilot.starpilot.ui.onroad_curve import (GlowPhase, active_curve_curvature, controlling as curve_controlling,
+                                                glow_color, intensity, render_glow, status_label)
 from openpilot.starpilot.ui.onroad_conditional import boost_displayed, stop_active
+from openpilot.starpilot.ui import horizon
 from openpilot.starpilot.ui.onroad_corner import CornerHintCache, render_corner_hint
 from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget, SteeringWheelWidget
 from openpilot.starpilot.ui.onroad_widget_style import draw_top_scrim
@@ -415,6 +417,9 @@ class OnroadView:
       elif self.background_layer is not None:
         self.background_layer(road, state)
       draw_top_scrim(content)
+      if state.horizon_layout:
+        height = content.height * .46
+        horizon.draw_art('bottom-feather.png', rl.Rectangle(content.x, content.y + content.height - height, content.width, height))
       ordered = bool(state.customization.get("widgetOrder", {}).get("large"))
       if ordered:
         self._ordered_widgets(content, state)
@@ -485,7 +490,7 @@ class OnroadView:
     # Projection has its own permanent escape control in this corner; the native
     # favorite-menu hint would overlap it and does not control projected input.
     if not self.projection_viewport and not state.quick_select_open and state.alert.size == AlertSize.NONE:
-      render_corner_hint(content, cache=self._corner_cache)
+      render_corner_hint(content, cache=self._corner_cache, horizon_layout=state.horizon_layout)
     label = status_label(state)
     if label is not None:
       preview = state.visual_preview

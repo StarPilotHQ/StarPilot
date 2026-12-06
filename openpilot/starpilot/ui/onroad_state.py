@@ -255,6 +255,7 @@ class OnroadState:
   ford_rear_fog_source_ns: int = 0
   slc_offset_schedule: OffsetSchedule | None = None
   speed_display_offset_percent: float = 0.0
+  horizon_layout: bool = False
 
   @property
   def display_speed_mps(self) -> float | None:
@@ -330,12 +331,25 @@ def slc_action_occludes(profile: Profile, state: OnroadState, bounds) -> bool:
   return False
 
 
+def horizon_wheel_center(state):
+  dx, dy = offset(state.customization, Profile.LARGE, 'steering_wheel')
+  if dx or dy:
+    saved = placement(state.customization, Profile.LARGE, 'steering_wheel')
+    size, _ = widget_size(state.customization, Profile.LARGE, 'steering_wheel')
+    return saved['x'] + state.viewport_width - 1860 + size / 2, saved['y'] + size / 2
+  return (145 if state.right_hand_drive else state.viewport_width - 145), 920
+
+
 def _inside_widget(x, y, state, widget, bounds):
   if not placement(state.customization, Profile.LARGE, widget)["enabled"]:
     return False
   dx, dy = offset(state.customization, Profile.LARGE, widget)
   left, top, right, bottom = bounds
   if widget == "steering_wheel":
+    if state.horizon_layout:
+      cx, cy = horizon_wheel_center(state)
+      radius = widget_size(state.customization, Profile.LARGE, widget)[0] / 2
+      return abs(x - cx) <= radius and abs(y - cy) <= radius
     left += state.viewport_width - 1860
     size, _ = widget_size(state.customization, Profile.LARGE, widget)
     right, bottom = left + size, top + size
@@ -344,6 +358,11 @@ def _inside_widget(x, y, state, widget, bounds):
 
 # Tap area above and below the sign, grown with the large sign so its tallest outline stays inside.
 SIGN_PADDING = {Profile.LARGE: (19, 26), Profile.COMPACT: (12, 8)}
+
+
+def horizon_speed_group(profile, state):
+  return (profile == Profile.LARGE and state.horizon_layout and
+          offset(state.customization, profile, 'cruise_limits') == (0, 0) and not state.customization.get('speedSources'))
 
 
 def speed_limit_bounds(profile: Profile, state: OnroadState) -> tuple[float, float, float, float] | None:
@@ -365,6 +384,11 @@ def speed_limit_bounds(profile: Profile, state: OnroadState) -> tuple[float, flo
     if profile == Profile.COMPACT and bounds[1] < 12:
       shift = 12 - bounds[1]
       bounds = bounds[0], bounds[1] + shift, bounds[2], bounds[3] + shift
+  if horizon_speed_group(profile, state):
+    left, top, right, bottom = bounds
+    scale = 1 if manual_slc_confirmation(profile, state) else .88
+    right_edge = state.viewport_width - 80
+    bounds = right_edge - (right - left) * scale, 76, right_edge, 76 + (bottom - top) * scale
   return bounds
 
 
@@ -374,6 +398,9 @@ def personality_bounds(profile: Profile, state: OnroadState) -> tuple[float, flo
     return None
   width, height = widget_size(state.customization, profile, 'following_distance')
   x, y = position['x'], position['y']
+  if profile == Profile.LARGE and state.horizon_layout and offset(state.customization, profile, 'following_distance') == (0, 0):
+    cx = state.viewport_width - 148 if state.right_hand_drive else 148
+    return cx - width / 2, 920 - height / 2, cx + width / 2, 920 + height / 2
   if profile == Profile.LARGE and state.right_hand_drive:
     widgets = PROFILES['large']['widgets']
     monitor = placement(state.customization, profile, 'driver_monitor')

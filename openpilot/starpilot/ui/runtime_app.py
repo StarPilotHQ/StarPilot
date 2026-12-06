@@ -203,7 +203,17 @@ class StarShellSession(TeslaSpeedActions):
         self.view.onroad.stock_confidence_reset = camera_owner.reset_stock_confidence_layer
         self.view.onroad.extra_overlays = lambda rect, state: camera_owner.render_model_source_layer(rect, show_long_indicator=None)
       else:
-        self.view.onroad.extra_overlays = lambda rect, state: camera_owner.render_model_source_layer(rect)
+        def gpu_layer(rect, state):
+          # Keep the model source's native status, fade and warning artwork.
+          scale = 104 / 180
+          rl.rl_push_matrix()
+          try:
+            rl.rl_translatef(state.viewport_width - 367, 920, 0)
+            rl.rl_scalef(scale, scale, 1)
+            camera_owner.render_model_source_layer(rl.Rectangle(-90, -66, 210, 132))
+          finally:
+            rl.rl_pop_matrix()
+        self.view.onroad.extra_overlays = gpu_layer
     except Exception:
       self.fonts.close()
       raise
@@ -1443,6 +1453,7 @@ class StarShellSession(TeslaSpeedActions):
     if mode == ShellMode.ONROAD and self.profile == Profile.LARGE:
       width = getattr(self, '_onroad_page_width', 2160.0) - (SIDEBAR_WIDTH if snapshot.onroad.appearance.show_developer_sidebar else 0)
       snapshot = fit_road_snapshot(snapshot, width)
+      snapshot = replace(snapshot, onroad=replace(snapshot.onroad, horizon_layout=True))
     if mode == ShellMode.HOME:
       now = time.monotonic()
       previous = getattr(self, "_home_model", None)

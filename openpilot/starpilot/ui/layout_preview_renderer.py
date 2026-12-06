@@ -200,12 +200,12 @@ class _DriverMonitorArt:
       raise
 
   def render(self, _content: rl.Rectangle, state: OnroadState, *, top_icons: bool = False, y_offset=0) -> None:
-    bounds = monitor_bounds(state.customization, self.profile, state.right_hand_drive)
+    bounds = monitor_bounds(state.customization, self.profile, state.right_hand_drive, horizon=state.horizon_layout)
     bounds.y += y_offset
     if not monitor_visible(self.profile, state, fresh=True, onroad=True, top_icons=top_icons, bounds=bounds):
       return
     draw_widget_frame(bounds, state.customization, self.profile, "driver_monitor")
-    draw_monitor_art(self.renderer, bounds, self.profile)
+    draw_monitor_art(self.renderer, bounds, self.profile, horizon=state.horizon_layout)
 
   def close(self) -> None:
     if rl.is_window_ready():
@@ -311,6 +311,8 @@ class _Canvas:
   def render(self, state: OnroadState, scene: str) -> bytes:
     if self.view is None or self.fonts is None or self.target is None:
       raise RuntimeError("Layout preview resources are closed")
+    if self.profile == Profile.LARGE and self.viewport is None:
+      state = replace(state, horizon_layout=True)
     self._settle(state)
     width, height = self.viewport or self.profile.size
     placed = self._map_placement(state) if self.map is not None else None

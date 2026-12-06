@@ -433,7 +433,7 @@ def customization_metadata():
 
 
 def default_document():
-  return {"version": 18, "clock24Hour": False, "reduceMotion": False, "palette": dict(PALETTE), "roadColors": {profile: {} for profile in PROFILES},
+  return {"version": 19, "clock24Hour": False, "reduceMotion": False, "palette": dict(PALETTE), "roadColors": {profile: {} for profile in PROFILES},
           "widgetColors": {profile: {} for profile in PROFILES}, "layouts": {
     profile: {key: {**widget["default"], **({"size": WIDGET_SIZES[key][profile][1]} if key in WIDGET_SIZES else {})}
               for key, widget in data["widgets"].items()}
@@ -515,7 +515,7 @@ def migrate_confirmation_layout(layout, profile, widgets, bounds, *, extra_heigh
 
 
 def validate_document(value):
-  if type(value) is not dict or type(value.get("version")) is not int or value["version"] not in range(1, 19):
+  if type(value) is not dict or type(value.get("version")) is not int or value["version"] not in range(1, 20):
     raise ValueError("Invalid customization version")
   if value["version"] < 16:
     # Version 16 folded the separate speed limit actions widget into the speed limit sign.
@@ -859,6 +859,9 @@ def validate_document(value):
         updated[key] = {**saved, 'x': default['x'], 'y': default['y']}
     if confirmation_layout_valid(updated, 'compact', widgets, PROFILES['compact']['bounds']):
       result['layouts']['compact'] = updated
+  if value['version'] < 19:
+    for layout in result['layouts'].values():
+      layout['following_distance']['enabled'] = True
   if len(json.dumps(result, separators=(",", ":")).encode()) > MAX_BYTES:
     raise ValueError("Customization too large")
   return result

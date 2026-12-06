@@ -40,7 +40,17 @@ class TorqueBarWidget:
       return
     cap_radius = LARGE_CAP_RADIUS if screen_width == 2160 else CAP_RADIUS
     dx, dy = widget_offset(state.customization, profile, 'torque_bar')
-    self._painter.render(rect, torque, alpha, screen_width, cap_radius, (dx, dy - 6 if profile == 'compact' else dy))
+    if state.horizon_layout and profile == 'large' and not (dx or dy):
+      rl.rl_push_matrix()
+      try:
+        rl.rl_translatef(state.viewport_width / 2 - 7, 900, 0)
+        rl.rl_scalef(.82, .82, 1)
+        rl.rl_translatef(-rect.x - rect.width / 2, -rect.y - rect.height + 155, 0)
+        self._painter.render(rect, torque, alpha, screen_width, cap_radius, (0, 0))
+      finally:
+        rl.rl_pop_matrix()
+    else:
+      self._painter.render(rect, torque, alpha, screen_width, cap_radius, (dx, dy - 6 if profile == 'compact' else dy))
 
   def close(self) -> None:
     self._painter.close()
