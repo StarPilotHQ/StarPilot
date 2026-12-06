@@ -968,6 +968,13 @@ class FeatureSettingsOwner:
         row = self._bool_row("KonaRadarTesting", "Radar Testing", parked and self.authority("parked_preferences"),
                              "Logs radar and cruise traffic after restart. Keep the vehicle parked. StarPilot steering and speed control stay off.")
         rows.append(replace(row, available=row.available and self._readable("KonaRadarTesting"), capability=kona_radar))
+      from openpilot.starpilot.car.hyundai.wind_parked_test import capability as wind_test_capability
+      wind_test = wind_test_capability(self)
+      if wind_test is not None:
+        row = self._bool_row("KonaRadarTesting", "Alpha Long Startup Test", parked and self.authority("parked_preferences"),
+                             "Runs once in Park before READY. StarPilot steering and speed control stay off for this startup.")
+        rows.append(replace(row, available=row.available and self._readable("KonaRadarTesting"),
+                            vehicle_fingerprint=wind_test[0], capability=wind_test))
       avh_capability = self._subaru_avh_capability()
       if avh_capability is not None:
         row = self._bool_row("SubaruAvhStartup", "AVH On at Startup", parked and self.authority("parked_preferences"),
@@ -1516,6 +1523,9 @@ class FeatureSettingsOwner:
     if key in ("DeveloperUI", "LatSmoothSeconds"):
       return self.subaru_smoothing.apply(request)
     if key == "KonaRadarTesting":
+      from openpilot.starpilot.car.hyundai import wind_parked_test
+      if request.capability == wind_parked_test.capability(self) and request.capability is not None:
+        return wind_parked_test.apply(self, request)
       from openpilot.starpilot.car.hyundai.kona_radar_test import apply
       return apply(self, request)
     if key == "SubaruAvhStartup":
