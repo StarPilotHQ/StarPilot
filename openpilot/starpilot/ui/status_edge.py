@@ -342,7 +342,7 @@ class StatusEdge:
       if self.boost_started is None:
         self.boost_started = now
       elapsed = now - self.boost_started
-      return role, -(.48 * math.sin(2 * math.pi * elapsed)**2 if self.compact_boost else self.pulse_strength(elapsed))
+      return role, -(.48 * math.sin(math.pi * elapsed)**2 if self.compact_boost else self.pulse_strength(elapsed))
     self.boost_started = None
     return role, 0.
 

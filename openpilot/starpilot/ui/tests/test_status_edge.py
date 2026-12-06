@@ -150,3 +150,18 @@ def test_boost_repeats_until_release_and_curve_uses_one_warm_cue(monkeypatch):
   now += 2.
   edge.glow(CRUISE, False, .001, True, False)
   assert edge.curve_started == now
+
+
+def test_compact_boost_breathes_once_per_second_until_release(monkeypatch):
+  from openpilot.starpilot.ui.status_edge import CRUISE, StatusEdge, rl
+
+  edge = StatusEdge(compact_boost=True)
+  monkeypatch.setattr(rl, 'get_time', lambda: now)
+  for i in range(121):
+    now = 30 + i / 24
+    role, pulse = edge.glow(CRUISE, False, None, True, True)
+    assert role == CRUISE
+    if i % 24 in (0, 6, 12, 18):
+      expected = (0., -.24, -.48, -.24)[i % 24 // 6]
+      assert abs(pulse - expected) < 1e-9
+  assert edge.glow(CRUISE, False, None, True, False) == (CRUISE, 0.)
