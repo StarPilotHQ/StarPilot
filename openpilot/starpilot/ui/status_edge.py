@@ -151,7 +151,12 @@ void main() {
     }
 #endif
     float delta = max(inner, 0.0) / spread;
-    finalColor = vec4(tint/255.0 * (power * exp(-.5*delta*delta) + rim) * clamp(-d,0.0,1.0), 0.0);
+    vec3 light = tint/255.0 * (power * exp(-.5*delta*delta) + rim) * clamp(-d,0.0,1.0);
+#ifdef COMPACT_BOOST
+    // Two screen-blended passes in one: 1 - (1 - light)^2.
+    if (!warm) light *= 2.0 - light;
+#endif
+    finalColor = vec4(light, 0.0);
     return;
   }
   float aa = max(fwidth(d), 0.001);
