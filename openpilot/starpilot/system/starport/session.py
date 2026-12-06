@@ -705,6 +705,8 @@ class ProjectionSession(Session):
   nav = None
   grace_frame: float | None = None  # send time of the frame whose late ack is being waited out
   grace_focus_lost = False
+  phone_focus = False  # stop video on focus loss and ask for the screen back on touch (unofficial dongle profile)
+  focus_reclaimed = False
 
   # Replaced by the supervisor: whether the comma's other Wi-Fi joined or roamed in the last few seconds.
   radio_change: Callable[..., bool] = staticmethod(lambda: False)
@@ -1035,6 +1037,11 @@ class ProjectionSession(Session):
         self.input_events += 1
         mapped = []
         disposition = "no_mapper" if self.touch is None else "unfocused" if not self.focused else "no_touch_event"
+        if not self.focused and self.phone_focus and self.media_started and not self.focus_reclaimed:
+          # The car shows Android Auto again without granting focus
+          self.focus_reclaimed = True
+          self.event("focus_reclaim", after_s=round(time.monotonic() - self.focus_changed_at, 1) if self.focus_changed_at else None)
+          self.request_projection()
         if self.touch is not None and self.focused:
           try:
             switched, calibrating = self.touch.units_switched, self.touch.calibrating
@@ -1111,6 +1118,10 @@ class ProjectionSession(Session):
       self.grace_focus_lost = True  # the car gave up on the stalled video: reconnect rather than wait unfocused
     if was_focused and not self.focused and self.touch is not None:
       self.touch_events.extend(self.touch.reset())
+    if was_focused and not self.focused and self.phone_focus and self.mode is not None:
+      self.focus_reclaimed = False
+      self.send(self.mode.channel, AV_STOP_INDICATION)
+      self.event("video_stopped", session=self.session_id)
     if self.focused and not was_focused:
       assert self.mode is not None
       if self.media_started:

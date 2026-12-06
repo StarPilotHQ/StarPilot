@@ -41,10 +41,16 @@ def test_aawireless_tuning_applies_only_when_chosen():
   assert car_profiles.resolve(chosen) == ("aawireless", "override")
   assert car_profiles.tuning(chosen) == {"connect_delay_s": 0.0, "max_window": 30, "phone_services": True, "phone_frames": True,
                                           "bootstrap_experiments": False, "stay_while_projecting": True, "dhcp_patience_s": 6.0,
-                                          "own_handsfree": True, "static_ip": True, "ack_timeout_s": 0.0}
+                                          "own_handsfree": True, "static_ip": True, "ack_timeout_s": 0.0,
+                                          "phone_focus": False}
   assert car_profiles.summary(chosen)["car_profile_label"] == "AAWireless"
   for other in (config(receiver_name="AAWireless-4F2A"), config(car_profile_override="default")):
     assert car_profiles.tuning(other) == car_profiles.DEFAULTS
+
+
+def test_only_unofficial_dongles_get_phone_focus():
+  assert car_profiles.tuning(config(car_profile_override="unofficial"))["phone_focus"]
+  assert not car_profiles.tuning(config(car_profile_override="default"))["phone_focus"]
 
 
 def test_leaving_the_adapter_setup_clears_the_adapter_model(sup):

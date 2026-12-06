@@ -2025,6 +2025,7 @@ class Supervisor:
     tuning = car_profiles.tuning(config)
     session.max_window = tuning["max_window"]
     session.phone_frames = tuning["phone_frames"]
+    session.phone_focus = tuning["phone_focus"]
     session.allow_hevc = bool(config["allow_hevc"])
     session.keyframe_test = bool(config["keyframe_test"])
     session.tall_hevc = bool(config["tall_hevc"])

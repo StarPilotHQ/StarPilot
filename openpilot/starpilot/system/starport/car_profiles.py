@@ -3,7 +3,7 @@ import re
 
 DEFAULTS = {"connect_delay_s": 0.0, "max_window": 2, "phone_services": False, "phone_frames": False,
             "bootstrap_experiments": False, "stay_while_projecting": False, "dhcp_patience_s": 0.0,
-            "own_handsfree": False, "static_ip": False, "ack_timeout_s": 0.0}
+            "own_handsfree": False, "static_ip": False, "ack_timeout_s": 0.0, "phone_focus": False}
 
 FINGERPRINT_KEYS = ("head_unit_make", "head_unit_model", "car_make", "car_model", "car_year")
 
@@ -12,7 +12,8 @@ RULES: list[dict] = [
    "tuning": {"max_window": 30, "phone_services": True, "phone_frames": True, "stay_while_projecting": True,
               "dhcp_patience_s": 6.0, "own_handsfree": True, "static_ip": True}},
   {"id": "unofficial", "label": "Unofficial dongle", "match": {}, "tuning": {"bootstrap_experiments": True, "stay_while_projecting": True,
-                                                                     "dhcp_patience_s": 6.0, "ack_timeout_s": 6.0}},
+                                                                     "dhcp_patience_s": 6.0, "ack_timeout_s": 6.0,
+                                                                     "phone_focus": True}},
 ]
 
 
