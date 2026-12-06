@@ -38,9 +38,17 @@ def test_boost_sweep_circles_until_release_then_finishes_the_current_lap():
   assert not np.array_equal(at_quarter, sweep.pixels)
   sweep.advance(1. + 3.25 * BOOST_DURATION, boost_active=False)
   np.testing.assert_array_equal(sweep.pixels, at_quarter)
-  sweep.advance(1. + 3.99 * BOOST_DURATION, boost_active=False)
+  assert sweep.last_boost_lap is None
+  sweep.advance(1. + 4.25 * BOOST_DURATION)
+  assert sweep.boost_off_since is None
+  sweep.advance(1. + 5.25 * BOOST_DURATION, boost_active=False)
+  sweep.advance(1. + 5.25 * BOOST_DURATION + 1.99, boost_active=False)
+  assert sweep.last_boost_lap is None
+  sweep.advance(1. + 5.25 * BOOST_DURATION + 2.01, boost_active=False)
+  assert sweep.last_boost_lap == 7
+  sweep.advance(1. + 6.99 * BOOST_DURATION, boost_active=False)
   assert sweep.boosting
-  head_end = 1. + 4 * BOOST_DURATION
+  head_end = 1. + 7 * BOOST_DURATION
   for dt in (0, .04, .08):
     sweep.advance(head_end + dt, boost_active=False)
     assert sweep.boosting
@@ -48,7 +56,7 @@ def test_boost_sweep_circles_until_release_then_finishes_the_current_lap():
     if dt:
       assert np.any(sweep.pixels[PHASE < .1, :3] != BOOST_BASE)
     assert np.any(sweep.pixels[PHASE > .9, :3] > BOOST_BASE)
-  boundary = 1. + (4 + BOOST_TAIL) * BOOST_DURATION
+  boundary = 1. + (7 + BOOST_TAIL) * BOOST_DURATION
   reference = Sweep()
   reference.select(OFF, diagonal, 0)
   reference.pixels[:, :3] = (159, 119, 77)
@@ -102,7 +110,7 @@ def test_last_two_onroad_frames_land_without_a_bright_remnant():
 
 
 def test_cruise_border_dwell_and_one_lap_return(monkeypatch):
-  from openpilot.starpilot.ui.status_edge import CRUISE, EXPERIMENTAL, EXPERIMENTAL_DWELL, StatusEdge, rl
+  from openpilot.starpilot.ui.status_edge import CRUISE, EXPERIMENTAL, StatusEdge, rl
 
   now = 0.
   monkeypatch.setattr(rl, 'get_time', lambda: now)
@@ -115,18 +123,11 @@ def test_cruise_border_dwell_and_one_lap_return(monkeypatch):
     return shown
 
   assert frame(CRUISE) == CRUISE
-  for i in range(1, 8 * 24):
-    now = i / 24
-    assert frame(EXPERIMENTAL if i // 12 % 2 else CRUISE) == CRUISE
-    assert edge.sweep.started is None
-
-  now = 9.
-  assert frame(CRUISE) == CRUISE
-  assert frame(EXPERIMENTAL) == CRUISE
-  now += EXPERIMENTAL_DWELL
+  now = 1.
   assert frame(EXPERIMENTAL) == EXPERIMENTAL
+  assert edge.sweep.started == now
   for i in range(1, 77):
-    now = 9 + EXPERIMENTAL_DWELL + i / 24
+    now = 1 + i / 24
     role = frame(CRUISE)
     if role == CRUISE:
       break

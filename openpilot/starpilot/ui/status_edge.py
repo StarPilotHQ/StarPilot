@@ -20,7 +20,6 @@ SAMPLES = 1024
 OVERRIDE = (145, 155, 149)
 CRUISE = (22, 127, 64)
 EXPERIMENTAL = (218, 111, 37)
-EXPERIMENTAL_DWELL = 0.75
 CRUISE_DWELL = 2.0
 OFF = (18, 40, 57)
 COLORS = {
@@ -78,7 +77,7 @@ class Sweep:
   def start_boost(self, now):
     self.single_lap = False
     self.boosting = True
-    self.last_boost_lap = None
+    self.last_boost_lap = self.boost_off_since = None
     self.origin[:] = self.pixels[:, :3]
     self.started = now
 
@@ -94,8 +93,10 @@ class Sweep:
     if self.boosting:
       head = elapsed / BOOST_DURATION
       if boost_active:
-        self.last_boost_lap = None
-      elif self.last_boost_lap is None:
+        self.last_boost_lap = self.boost_off_since = None
+      elif self.boost_off_since is None:
+        self.boost_off_since = now
+      if self.boost_off_since is not None and now - self.boost_off_since >= CRUISE_DWELL and self.last_boost_lap is None:
         self.last_boost_lap = max(1, math.ceil(head))
       handoff = None if self.last_boost_lap is None else self.started + self.last_boost_lap * BOOST_DURATION
       if handoff is not None and now >= handoff + BOOST_TAIL * BOOST_DURATION:
@@ -317,14 +318,13 @@ class StatusEdge:
       self.cruise_mode = self.pending_since = None
       return role, False
     single_lap = False
-    if self.cruise_mode is not None and role != self.cruise_mode:
+    if self.cruise_mode == EXPERIMENTAL and role == CRUISE:
       now = rl.get_time()
       if self.pending_since is None:
         self.pending_since = now
-      dwell = CRUISE_DWELL if role == CRUISE else EXPERIMENTAL_DWELL
-      if now - self.pending_since < dwell or (self.sweep.started is not None and not self.sweep.boosting):
+      if now - self.pending_since < CRUISE_DWELL or (self.sweep.started is not None and not self.sweep.boosting):
         return self.cruise_mode, False
-      single_lap = role == CRUISE
+      single_lap = True
     self.cruise_mode = role
     self.pending_since = None
     return role, single_lap
