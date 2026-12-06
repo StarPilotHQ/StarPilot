@@ -325,7 +325,7 @@ export const SettingsPage = {
     const navigation = route.view
     const navigationKey = `${props.initialPage}:${props.initialSection || ""}`
     const saved = navigation.settings?.key === navigationKey ? navigation.settings : null
-    const state = reactive({ status: "idle", data: null, pending: null, error: "", modeError: "", section: props.initialSection || "lateral", layoutOpen: false, layoutPanel: "widgets", favoritesOpen: false, soundChoicesDirty: false, testingSound: false, openCards: [], parents: [], panelDirection: 1, settingsPreference, pageLevels: {} })
+    const state = reactive({ status: "idle", data: null, pending: null, error: "", modeError: "", section: props.initialSection || "lateral", layoutOpen: false, layoutPanel: "widgets", favoritesOpen: false, soundChoicesDirty: false, testingSound: false, openCards: [], jerkOpen: false, parents: [], panelDirection: 1, settingsPreference, pageLevels: {} })
     if (saved) Object.assign(state, { section: saved.section, parents: saved.parents.slice() })
     const feed = new SettingsFeed({ publish: (update) => Object.assign(state, update), unauthorized: props.unauthorized })
     return { state, feed, sections: SETTINGS_SECTIONS, navigation, navigationKey, restoredPage: saved?.page }
@@ -383,10 +383,26 @@ export const SettingsPage = {
       const cards = [{ title: "", key: "main", entries: [], collapsible: false, open: true }, ...heads.map(({ title, key, collapsible }) => ({ title, key, entries: [], collapsible, open: !collapsible }))]
       for (const entry of this.visibleRows) if (!entry.row.heading) cards[owner[entry.index] || 0].entries.push(entry)
       for (const card of cards) if (card.collapsible) card.open = this.state.openCards.includes(card.key)
+      const page = this.state.data?.page
+      if (["aggressive", "standard", "relaxed"].includes(page)) {
+        const name = page[0].toUpperCase() + page.slice(1)
+        const main = cards[0]
+        const jerk = main.entries.filter(({ row }) => row.id?.startsWith(name + "Jerk"))
+        const follow = main.entries.filter(({ row }) => [name + "Follow", name + "FollowHigh"].includes(row.id))
+        main.entries = main.entries.filter(entry => !jerk.includes(entry) && !follow.includes(entry))
+        const preset = "profile:" + page + ":following"
+        const following = cards.find(card => card.entries.some(({ row }) => row.id === preset))
+        if (following?.entries.find(({ row }) => row.id === preset)?.row.value === "StarPilot Default") {
+          following.entries.push(...follow)
+        }
+        if (this.state.jerkOpen) return [{ title: "Jerk settings", key: "jerk", entries: jerk, open: true }]
+        main.jerkLink = jerk.some(entry => entry.visible)
+      }
       return cards.filter((card, index) => !index || card.entries.length)
     },
   },
   watch: {
+    "state.data.page"() { this.state.jerkOpen = false },
     "state.data"(data) {
       if (data) {
         Object.assign(this.state.pageLevels, data.pageLevels || {})
@@ -506,6 +522,7 @@ export const SettingsPage = {
       if (this.busy) return true
       if (this.state.layoutOpen) { this.$refs.layoutEditor.requestLeave("back"); return true }
       if (this.state.favoritesOpen) { if (!this.$refs.favoritesEditor?.busy) this.closeFavorites(); return true }
+      if (this.state.jerkOpen) { this.state.jerkOpen = false; return true }
       const nested = this.initialPage === "hub" ? !this.atSectionRoot : this.state.data?.page !== this.initialPage
       if (!nested) return false
       this.back()
@@ -576,10 +593,13 @@ export const SettingsPage = {
             <div v-if="state.data.page === 'pip'" class="gx-settings__actions gx-actions">
               <button type="button" class="gx-btn gx-btn--tonal" @click="openCropEditor"><i class="bi bi-crop" aria-hidden="true"></i> Crop editor</button>
             </div>
+            <div v-if="state.jerkOpen" class="gx-settings__actions gx-actions">
+              <button type="button" class="gx-btn gx-btn--tonal" @click="state.jerkOpen = false"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ state.data.title }}</button>
+            </div>
             <GxCollapse v-for="(card, cardIndex) in rowCards" :key="card.key"><section v-show="!card.entries.length || card.entries.some(entry => entry.visible)" class="gx-card gx-settings__section">
               <button v-if="card.collapsible" type="button" class="gx-section__header gx-section__header--toggle" :aria-expanded="card.open" @click="toggleCard(card.key)"><i class="bi bi-car-front" aria-hidden="true"></i><span class="gx-section__title">{{ card.title }}</span><i class="bi" :class="card.open ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i></button>
               <div v-else-if="cardIndex" class="gx-section__header"><i class="bi bi-car-front" aria-hidden="true"></i><span class="gx-section__title">{{ card.title }}</span></div>
-              <div v-else class="gx-section__header"><i class="bi" :class="activeSection.icon" aria-hidden="true"></i><span class="gx-section__title">{{ state.data.page === 'hub' ? activeSection.label : state.data.title }}</span>
+              <div v-else class="gx-section__header"><i class="bi" :class="activeSection.icon" aria-hidden="true"></i><span class="gx-section__title">{{ state.jerkOpen ? card.title : state.data.page === 'hub' ? activeSection.label : state.data.title }}</span>
                 <div v-if="state.data.page === 'sentry'" class="gx-sentry-status" :class="'gx-sentry-status--' + sentryStatus.tone" role="status">
                   <strong class="gx-sentry-status__label"><span class="gx-status-dot" aria-hidden="true"></span>{{ sentryStatus.label }}</strong>
                   <span class="gx-sentry-status__detail">{{ sentryStatus.detail }}</span>
@@ -591,6 +611,10 @@ export const SettingsPage = {
               <GxCollapse v-for="{ row, index, visible } in card.entries" :key="rowKey(row, index)"><div v-show="visible" :inert="!visible"><GalaxySettingRow :row="row" :index="index"
                 :busy="busy" :disabled="!!state.error || !row.available" :save-value="(index, value) => feed.previewValue(index, value)" :test-alert="state.data.page === 'sounds' ? testAlert : null"
                 @open="open" @review="(index, direction) => feed.preview(index, direction)" @reset-default="index => feed.resetDefault(index)" /></div></GxCollapse>
+              <div v-if="card.jerkLink" class="gx-row">
+                <span class="gx-row__label">Jerk settings</span>
+                <button type="button" class="gx-btn gx-btn--tonal" @click="state.jerkOpen = true">Manage</button>
+              </div>
               </div></GxCollapse>
               <div v-if="!cardIndex && !visibleRows.length" class="gx-empty"><template v-if="state.data.page === 'starport_options'">Turn on StarPort to manage connection options. <a class="gx-link" href="#/starport">Open StarPort setup</a></template><template v-else>No matching settings.</template></div>
             </section></GxCollapse>
