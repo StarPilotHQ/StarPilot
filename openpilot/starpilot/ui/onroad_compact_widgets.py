@@ -394,7 +394,8 @@ class MiciSidebarWidgets:
   def _curve_icon(self, rect: rl.Rectangle) -> None:
     if self._curve_texture is None:
       self._curve_texture = rl.load_texture(str(Path(__file__).with_name('assets') / 'curve_road.png'))
-    rl.draw_texture(self._curve_texture, int(rect.x + rect.width / 2 - 22), int(rect.y + rect.height / 2 - 26), rl.WHITE)
+    rl.draw_texture(self._curve_texture, int(rect.x + (rect.width - self._curve_texture.width) / 2),
+                    int(rect.y + (rect.height - self._curve_texture.height) / 2), rl.WHITE)
 
   def _lead_icon(self, rect: rl.Rectangle) -> None:
     draw_lead_icon(rect)
