@@ -423,7 +423,7 @@ def _projection(row: FeatureRow, default_level: SettingLevel = SettingLevel.SIMP
           "confirm": bool(row.key in CONFIRM_ACTIONS or is_long_confirm_action(row.key) or
                           row.key in (PIP_RESET, PIP_EDITOR, VASM_RESET, VASM_ANNOTATION) or row.key.startswith(PIP_FORMAT_PREFIX)),
           "repairValue": row.repair_value, "defaultValue": row.default_value, "resetAvailable": row_default(row) is not None,
-          "displayScale": ("lane-strength" if row.key in ("LaneCenteringStrength", "LaneCenteringStraightStrength") else
+          "displayScale": ("lane-strength" if row.key == "LaneCenteringStrength" else
                            "selected-profile" if row.key in ("profile:global_acceleration", "profile:global_braking") else None),
           **({"coordinate": row.key.removeprefix("torque:surface:")} if row.key.startswith("torque:surface:") and row.key != "torque:surface:reset" else {}),
           **({"acceptedFindingValue": row.accepted_finding_value} if row.accepted_finding_value is not None else {}),
@@ -439,12 +439,11 @@ def _question(row: FeatureRow, request: FeatureSettingsRequest) -> str:
   key = request.key
   if key in POWER_KEYS:
     return power_question(_power_request(request))
-  if key in ("LaneCenteringStrength", "LaneCenteringStraightStrength"):
+  if key == "LaneCenteringStrength":
     raw = float(request.value)
-    low = row.minimum if row.minimum > 0 else 33
-    level = (raw / low if raw < low else 1 + (raw - low) * 4 / (100 - low) if raw <= 100 else
-             5 + (raw - 100) / 20)
-    return f"Set {row.label.lower()} to {level:.2f}? 5 is normal."
+    level = (1 + (raw - row.minimum) * 4 / (100 - row.minimum) if raw <= 100 else
+             5 + (raw - 100) * 5 / (row.maximum - 100))
+    return f"Set lane centering strength to {level:.2f}? 5 is normal."
   if key == "UseStarPilotLongitudinalPlanner":
     return f"Select {request.value} for {row.label.lower()}? The selected planner starts with the next driving process."
   if key in ("CustomCruise", "CustomCruiseLong"):

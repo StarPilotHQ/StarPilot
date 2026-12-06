@@ -63,21 +63,22 @@ def test_large_aol_light_uses_same_perception_without_control_authority():
   assert (axis_status_color(state).r, axis_status_color(state).g, axis_status_color(state).b) == (10, 186, 181)
 
 
-def test_compact_slot_shows_lane_indicators_and_falls_back_when_off():
+def test_compact_slot_shows_parked_indicator_and_falls_back_when_off():
   from openpilot.starpilot.ui import onroad_compact_widgets as compact
   from openpilot.starpilot.ui.runtime_snapshot import lane_indicator
   widget = MiciSidebarWidgets(Mock())
   rect = rl.Rectangle(476, 80, 60, 80)
-  for indicator, drawn in (('curve', 'curve'), ('parked', 'parked'), ('', 'chill')):
-    with patch.object(compact, 'draw_lane_centering_icon') as curve, patch.object(compact, 'draw_parked_shift_icon') as parked, \
+  for indicator, drawn in (('parked', 'parked'), ('', 'chill')):
+    with patch.object(compact, 'draw_parked_shift_icon') as parked, \
          patch.object(widget, '_chill_icon') as chill, patch.object(compact, 'conditional_status', return_value=None):
       widget._conditional(rect, OnroadState(True, False, 10., 50., SpeedLimitObservation(), lane_indicator=indicator))
-    assert {'curve': curve.called, 'parked': parked.called, 'chill': chill.called} == {key: key == drawn for key in ('curve', 'parked', 'chill')}
-  with patch.object(compact, 'draw_lane_centering_icon') as curve, patch.object(widget, '_stop_icon') as stop:
-    widget._conditional(rect, OnroadState(True, False, 10., 50., SpeedLimitObservation(), lane_indicator='curve', e2e_slowdown='Stopping'))
-  assert stop.called and not curve.called
+    assert {'parked': parked.called, 'chill': chill.called} == {key: key == drawn for key in ('parked', 'chill')}
+  with patch.object(compact, 'draw_parked_shift_icon') as parked, patch.object(widget, '_stop_icon') as stop:
+    widget._conditional(rect, OnroadState(True, False, 10., 50., SpeedLimitObservation(), lane_indicator='parked', e2e_slowdown='Stopping'))
+  assert stop.called and not parked.called
 
   def message(reason, active=True, version=1):
     return NS(laneCentering=NS(version=version, lateralActive=active, reason=reason))
-  assert [lane_indicator(message(reason)) for reason in ('curve', 'parked_clearance', 'qualified', 'inactive')] == ['curve', 'parked', '', '']
-  assert lane_indicator(message('curve', active=False)) == '' and lane_indicator(message('curve', version=0)) == '' and lane_indicator(None) == ''
+  assert [lane_indicator(message(reason)) for reason in ('parked_clearance', 'curve', 'qualified', 'inactive')] == ['parked', '', '', '']
+  assert lane_indicator(message('parked_clearance', active=False)) == '' and lane_indicator(message('parked_clearance', version=0)) == ''
+  assert lane_indicator(None) == ''

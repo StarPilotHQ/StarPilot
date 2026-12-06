@@ -61,7 +61,7 @@ def test_other_cars_get_no_corolla_features(interface, car):
 @pytest.mark.parametrize('interface,car', [(ToyotaInterface, TOYOTA.TOYOTA_COROLLA_TSS2), (ToyotaInterface, TOYOTA.TOYOTA_RAV4_TSS2),
                                          (ToyotaInterface, TOYOTA.TOYOTA_CAMRY_TSS2), (HyundaiInterface, HYUNDAI.HYUNDAI_IONIQ_6)],
                          ids=lambda v: str(v) if isinstance(v, str) else None)
-def test_lane_centering_with_curve_strength_follows_plain_lane_centering(interface, car):
+def test_lane_centering_follows_plain_lane_centering(interface, car):
   cp = _cp(interface, car)
   assert lane_supported(cp) is True
 

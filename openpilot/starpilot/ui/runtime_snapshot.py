@@ -109,7 +109,7 @@ def _message_at_age(sm: Any, service: str, now_ns: int, after_frame: int, max_ag
     return None
 
 
-LANE_INDICATORS = {'curve': 'curve', 'parked_clearance': 'parked'}
+LANE_INDICATORS = {'parked_clearance': 'parked'}
 
 
 def lane_indicator(message: Any | None) -> str:

@@ -44,16 +44,11 @@ DESCRIPTIONS = {
   'LaneCentering': 'Uses detected lane lines to help keep the vehicle centered in its lane.',
   'LaneCenteringPauseOnSignal': 'Pauses lane-centering correction while a turn signal is on.',
   'LaneCenterOffset': 'Moves the lane-centering target left or right of the detected lane center.',
-  'LaneCenteringCurveAware': ('Uses one lane-centering strength in curves and another when there is no curve, fading smoothly between them. ' +
-                              'Curves come from the same planned road curvature as the curve display and Curve Speed.'),
-  'LaneCenteringCurveSensitivity': 'Sets how gentle a bend counts as a curve. Higher values treat gentler bends as curves.',
-  'LaneCenteringStraightStrength': 'Sets lane-centering strength when there is no curve. 100% is normal; 0% turns centering off.',
   'LaneCenteringE2EAuthority': 'Lets a confident driving-model path reduce lane-centering correction when the model path differs from the lane center.',
   'ParkedClearance': 'Leaves extra room beside parked cars detected by radar. Adds nothing when no parked car is detected.',
   'ParkedClearanceGap': 'The room to aim for beside a parked car. The car moves left only as far as needed to reach it.',
   'ParkedClearanceShift': 'The most the car will move left for a parked car, even if the target gap is not reached.',
-  'LaneCenteringStrength': ('Sets the strength of lane-centering correction. With separate curve strength on, this is the strength used in curves. ' +
-                            '100% is normal; higher values strengthen it.'),
+  'LaneCenteringStrength': 'Sets the strength of lane-centering correction. 100% is normal; higher values strengthen it.',
   'PauseLateralSpeed': 'Pauses steering assistance below this speed. Zero disables the speed-based pause.',
   'PauseLateralOnSignal': 'Limits the low-speed steering pause to times when a turn signal is on.',
   'LateralResumeDelay': 'Waits before resuming steering after signaling ends, if speed fell below half the steering-pause threshold.',

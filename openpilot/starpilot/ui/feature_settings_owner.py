@@ -21,7 +21,7 @@ from typing import Any
 import json
 import math
 from openpilot.starpilot.lateral.pause import KEYS as LATERAL_PAUSE_KEYS
-from openpilot.starpilot.lateral.lane_centering import CURVE_STRENGTH_MAX, STRENGTH_BASELINE, STRENGTH_MAX
+from openpilot.starpilot.lateral.lane_centering import STRENGTH_BASELINE, STRENGTH_MAX
 
 from opendbc.car.structs import car
 from openpilot.common.hardware import HARDWARE
@@ -122,10 +122,8 @@ AOL_PAUSE_ACTIONS = {name: code for name, code in AOL_ACTIONS.items() if code !=
 AOL_THRESHOLD = "AolBrakePauseSpeedMps"
 AOL_LEGACY_THRESHOLD = "PauseAOLOnBrake"
 TORQUE_NUMBERS = LEGACY_KEYS
-LANE_CURVE_KEYS = frozenset(("LaneCenteringStraightStrength", "LaneCenteringCurveSensitivity"))
 LANE_LIVE_KEYS = frozenset(("LaneCentering", "LaneCenteringPauseOnSignal", "LaneCenterOffset",
-                            "LaneCenteringE2EAuthority", "LaneCenteringStrength", "LaneCenteringCurveAware"))
-LANE_GATED_KEYS = LANE_LIVE_KEYS | LANE_CURVE_KEYS
+                            "LaneCenteringE2EAuthority", "LaneCenteringStrength"))
 PARKED_KEYS = frozenset(("ParkedClearance", "ParkedClearanceGap", "ParkedClearanceShift"))
 CURVE_KEYS = frozenset((CURVE_MASTER_KEY, CURVE_NO_LEAD_KEY))
 CURVE_PAGE_KEYS = CURVE_KEYS | {"ShowCSCStatus", GENTLE_KEY}
@@ -1235,32 +1233,14 @@ class FeatureSettingsOwner:
                    self._number_row("LaneCenterOffset", "Lane offset", allowed, level=SettingLevel.ADVANCED),
                    replace(self._number_row("LaneCenteringE2EAuthority", "Model path preference", allowed, scale=100, unit="%", level=SettingLevel.ADVANCED),
                            reason="Higher values let a confident model path reduce lane-centering correction when it differs from the lane center")))
-      curve_allowed = allowed and strength_supported and lane_enabled == "1"
-      curve_on = curve_allowed and self._value("LaneCenteringCurveAware")[0] == "1"
-      strength_top = round((CURVE_STRENGTH_MAX if curve_on else STRENGTH_MAX) / STRENGTH_BASELINE * 100)
-      strength_row = self._number_row("LaneCenteringStrength", "Curve strength" if curve_on else "Lane Centering Strength",
+      strength_row = self._number_row("LaneCenteringStrength", "Lane Centering Strength",
                                       allowed and strength_supported, scale=100 / STRENGTH_BASELINE, unit="%", level=SettingLevel.ADVANCED)
-      straight_row = self._number_row("LaneCenteringStraightStrength", "No curve strength", curve_on,
-                                      scale=100 / STRENGTH_BASELINE, unit="%", level=SettingLevel.ADVANCED)
-      rows.extend((replace(self._bool_row("LaneCenteringCurveAware", "Separate curve strength", curve_allowed, level=SettingLevel.ADVANCED),
-                           reason="Uses one strength in curves and another when there is no curve, fading between them"
-                           if curve_allowed else "Enable Lane Centering first"),
-                   replace(strength_row,
-                           value=str(min(round(float(strength_row.value)), strength_top)) if strength_row.step > 0 else strength_row.value,
-                           default_value=str(round(float(strength_row.default_value))) if strength_row.default_value is not None else None,
-                           minimum=33, maximum=strength_top, step=1 if strength_row.step > 0 else 0,
-                           reason=("Strength used in curves; 100% is normal" if curve_on else
-                                   "100% is normal; lower values reduce centering and higher values strengthen it") if strength_supported else
-                           "Not available with this vehicle configuration"),
-                   replace(straight_row,
-                           value=str(round(float(straight_row.value))) if straight_row.step > 0 else straight_row.value,
-                           default_value=str(round(float(straight_row.default_value))) if straight_row.default_value is not None else None,
-                           minimum=0, maximum=round(STRENGTH_MAX / STRENGTH_BASELINE * 100), step=1 if straight_row.step > 0 else 0,
-                           reason="Strength used when there is no curve; 0% turns centering off" if curve_on else
-                           "Turn on separate curve strength first"),
-                   replace(self._number_row("LaneCenteringCurveSensitivity", "Curve sensitivity", curve_on, scale=100, unit="%",
-                                            level=SettingLevel.ADVANCED),
-                           reason="Higher values treat gentler bends as curves" if curve_on else "Turn on separate curve strength first")))
+      rows.append(replace(strength_row,
+                          value=str(round(float(strength_row.value))) if strength_row.step > 0 else strength_row.value,
+                          default_value=str(round(float(strength_row.default_value))) if strength_row.default_value is not None else None,
+                          minimum=33, maximum=round(STRENGTH_MAX / STRENGTH_BASELINE * 100), step=1 if strength_row.step > 0 else 0,
+                          reason="100% is normal; lower values reduce centering and higher values strengthen it" if strength_supported else
+                          "Not available with this vehicle configuration"))
       from openpilot.starpilot.lateral.parked_runtime import runtime_supported as parked_supported, vehicle_supported as parked_vehicle
       if parked_vehicle(self.vehicle_params()):
         parked_allowed = bool(configurable and lateral_context and parked_supported(self.vehicle_params()))
@@ -1643,7 +1623,7 @@ class FeatureSettingsOwner:
                   "Personality" in key or key.endswith(("Follow", "FollowHigh")) or "Jerk" in key)
       if key in ("ShowSpeedLimits", "AlwaysAllowUploads", *SOURCE_PRIORITY_KEYS) or (key == "ForceStops" and request.value == "Off"):
         group = "preferences"
-      elif key in LANE_GATED_KEYS and not self.authority("lane"):
+      elif key in LANE_LIVE_KEYS and not self.authority("lane"):
         group = "lane_live"
       else:
         group = "lane" if key.startswith("LaneCenter") or key in PARKED_KEYS else "long" if long_key else "slc"
@@ -1679,7 +1659,7 @@ class FeatureSettingsOwner:
           return False
       if key in SOURCE_PRIORITY_KEYS and request.capability != self._source_capability():
         return False
-      if key in LANE_GATED_KEYS:
+      if key in LANE_LIVE_KEYS:
         from openpilot.starpilot.lateral.lane_runtime import runtime_supported
         if not runtime_supported(self.vehicle_params()):
           return False
@@ -1687,10 +1667,6 @@ class FeatureSettingsOwner:
         from openpilot.starpilot.lateral.parked_runtime import runtime_supported as parked_supported
         if not parked_supported(self.vehicle_params()) or key != "ParkedClearance" and self._value("ParkedClearance")[0] != "1":
           return False
-      if key in LANE_CURVE_KEYS and self._value("LaneCenteringCurveAware")[0] != "1":
-        return False
-      if key == "LaneCenteringCurveAware" and self._value("LaneCentering")[0] != "1" and not reset_default:
-        return False
       if (key == "LaneCenteringPauseOnSignal" and self._value("LaneCentering")[0] != "1" and
           not (reset_default and request.value == ("On" if self._default(key) == "1" else "Off"))):
         return False
@@ -1818,15 +1794,10 @@ class FeatureSettingsOwner:
         low, high, _, _ = FLOAT_SPECS[key]
         number = float(request.value)
         if key == "LaneCenteringStrength":
-          top = CURVE_STRENGTH_MAX if self._value("LaneCenteringCurveAware")[0] == "1" else STRENGTH_MAX
-          if not 33 <= number <= top / STRENGTH_BASELINE * 100:
+          if not 33 <= number <= STRENGTH_MAX / STRENGTH_BASELINE * 100:
             return False
           number = max(low, number * STRENGTH_BASELINE / 100)
-        elif key == "LaneCenteringStraightStrength":
-          if not 0 <= number <= STRENGTH_MAX / STRENGTH_BASELINE * 100:
-            return False
-          number = number * STRENGTH_BASELINE / 100
-        elif key in ("LaneCenteringE2EAuthority", "LaneCenteringCurveSensitivity"):
+        elif key == "LaneCenteringE2EAuthority":
           number /= 100
         if not valid or not math.isfinite(float(current)) or not low <= float(current) <= high or not math.isfinite(number) or not low <= number <= high:
           return False
@@ -1837,12 +1808,10 @@ class FeatureSettingsOwner:
         if request.value not in self._source_choices(key=key):
           return False
         encoded = "Map Data" if request.value == "Maps" else request.value
-      if key in LANE_GATED_KEYS:
+      if key in LANE_LIVE_KEYS:
         from openpilot.starpilot.lateral.lane_runtime import runtime_supported
         if not runtime_supported(self.vehicle_params()):
           return False
-      if key in LANE_CURVE_KEYS and self._value("LaneCenteringCurveAware")[0] != "1":
-        return False
       if key in PARKED_KEYS:
         from openpilot.starpilot.lateral.parked_runtime import runtime_supported as parked_supported
         if not parked_supported(self.vehicle_params()) or key != "ParkedClearance" and self._value("ParkedClearance")[0] != "1":

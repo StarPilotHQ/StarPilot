@@ -29,28 +29,6 @@ class TestNativeLaneStrength(unittest.TestCase):
     self.assertIsNone(lane_strength_level(replace(self.row(), value='Invalid saved value', step=0)))
     self.assertEqual(value_text(replace(self.row(), key='OtherStrength')), '100%')
 
-  def test_no_curve_strength_shares_the_level_scale_down_to_off(self):
-    def row(percent):
-      return replace(self.row(percent), key='LaneCenteringStraightStrength', label='No curve strength', minimum=0)
-    for percent, label in ((0, '0'), (33, '1'), (50, '2.01'), (100, '5'), (200, '10')):
-      self.assertEqual(value_text(row(percent)), label)
-      self.assertEqual(value_text(row(percent)), value_text(self.row(percent)) if percent >= 33 else label)
-    self.assertIn('0–10; 5 is normal and 0 is off', value_reason(row(100)))
-    for percent, direction, expected in ((33, -1, '0'), (0, 1, '33'), (100, -1, '83'), (100, 1, '120')):
-      self.assertEqual(require_value(row_change(row(percent), direction)).value, expected)
-    self.assertIsNone(row_change(row(0), -1))
-    self.assertIsNone(row_change(row(200), 1))
-
-  def test_curve_strength_extends_the_same_scale_to_twenty(self):
-    def row(percent):
-      return replace(self.row(percent), label='Curve strength', maximum=400)
-    for percent, label in ((33, '1'), (100, '5'), (200, '10'), (300, '15'), (400, '20')):
-      self.assertEqual(value_text(row(percent)), label)
-    self.assertIn('1–20; 5 is normal', value_reason(row(100)))
-    for percent, direction, expected in ((200, 1, '220'), (400, -1, '380'), (100, 1, '120'), (100, -1, '83')):
-      self.assertEqual(require_value(row_change(row(percent), direction)).value, expected)
-    self.assertIsNone(row_change(row(400), 1))
-
   def test_one_level_steps_preserve_owner_transport_and_guards(self):
     for percent, direction, expected in ((100, -1, '83'), (100, 1, '120'), (33, 1, '50'), (200, -1, '180')):
       row = self.row(percent)

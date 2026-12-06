@@ -2,7 +2,7 @@
 
 from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET
 from openpilot.starpilot.curve_speed.preferences import GENTLE_KEY, MASTER_KEY as CURVE_MASTER_KEY, NO_LEAD_KEY as CURVE_NO_LEAD_KEY
-from openpilot.starpilot.lateral.lane_centering import CURVE_STRENGTH_MAX, STRENGTH_MAX
+from openpilot.starpilot.lateral.lane_centering import STRENGTH_MAX
 from openpilot.starpilot.longitudinal.downhill_coast import KEY as DOWNHILL_KEY, SURPLUS_KEY, MAX_SURPLUS_MPH
 from openpilot.starpilot.longitudinal.encouragement import BOOST_KEYS, BOOST_STRENGTH_KEYS, MAX_BOOST_PERCENT, KEY as NUDGE_KEY
 from openpilot.starpilot.longitudinal.lead_approach_runtime import KEY as LEAD_APPROACH_KEY
@@ -29,7 +29,7 @@ BOOL_DEFAULTS = {
   "SLCOnEngage": False,
   WHEEL_OVERRIDE_KEY: False,
   "PauseLateralOnSignal": False,
-  "LaneCentering": False, "LaneCenteringPauseOnSignal": True, "LaneCenteringCurveAware": False,
+  "LaneCentering": False, "LaneCenteringPauseOnSignal": True,
   "ParkedClearance": False,
   "CustomPersonalities": False, PLANNER_SELECTION_KEY: True,
   LEAD_APPROACH_KEY: False,
@@ -51,9 +51,7 @@ FLOAT_SPECS = {
   "ParkedClearanceGap": (1.0, 2.5, 0.1, "m"),
   "ParkedClearanceShift": (0.1, 0.8, 0.05, "m"),
   "LaneCenteringE2EAuthority": (0.0, 1.0, 0.05, "fraction"),
-  "LaneCenteringStrength": (0.5, CURVE_STRENGTH_MAX, 0.015, "fraction"),
-  "LaneCenteringStraightStrength": (0.0, STRENGTH_MAX, 0.015, "fraction"),
-  "LaneCenteringCurveSensitivity": (0.0, 1.0, 0.05, "fraction"),
+  "LaneCenteringStrength": (0.5, STRENGTH_MAX, 0.015, "fraction"),
   **{f"{name}{suffix}": (0.5, 3.0, 0.05, "s")
      for name in ("Aggressive", "Standard", "Relaxed") for suffix in ("Follow", "FollowHigh")},
   **{f"{name}{suffix}": (25.0, 200.0, 5.0, "%")

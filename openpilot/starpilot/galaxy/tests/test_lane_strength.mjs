@@ -9,18 +9,6 @@ assert.equal(display.value, 5); assert.equal(display.defaultValue, 5); assert.eq
 for (let value = 33; value <= 200; value++) assert.equal(laneStrengthSaved(laneStrengthDisplay(value, row), row), value)
 assert.equal(laneStrengthSaved(0, row), null); assert.equal(laneStrengthSaved(11, row), null)
 assert.equal(presentedSetting({ value: "100" }).value, "100")
-const wide = { ...row, maximum: 400 }
-assert.deepEqual([33, 100, 200, 300, 400].map(v => laneStrengthDisplay(v, wide)), [1, 5, 10, 15, 20])
-assert.deepEqual([1, 5, 10, 15, 20].map(v => laneStrengthSaved(v, wide)), [33, 100, 200, 300, 400])
-for (let value = 33; value <= 400; value++) assert.equal(laneStrengthSaved(laneStrengthDisplay(value, wide), wide), value)
-assert.equal(presentedSetting(wide).maximum, 20); assert.equal(laneStrengthSaved(21, wide), null)
-const open = { ...row, minimum: 0, value: "50", defaultValue: "50" }
-assert.deepEqual([0, 33, 100, 200].map(v => laneStrengthDisplay(v, open)), [0, 1, 5, 10])
-assert.deepEqual([0, 1, 5, 10].map(v => laneStrengthSaved(v, open)), [0, 33, 100, 200])
-for (let value = 0; value <= 200; value++) assert.equal(laneStrengthSaved(laneStrengthDisplay(value, open), open), value)
-for (let value = 33; value <= 200; value++) assert.equal(laneStrengthDisplay(value, open), laneStrengthDisplay(value, row))
-assert.equal(presentedSetting(open).minimum, 0); assert.equal(presentedSetting(open).maximum, 10)
-assert.equal(laneStrengthSaved(-1, open), null); assert.equal(laneStrengthSaved(11, open), null)
 const saves = []
 const context = { row, presentedRow: display, locked: false, saveValue: async (index, value) => saves.push(value), index: 0 }
 await GalaxySettingRow.methods.commit.call(context, 5)

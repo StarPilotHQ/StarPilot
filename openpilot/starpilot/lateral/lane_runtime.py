@@ -7,10 +7,7 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.realtime import DT_CTRL
 from openpilot.common.params import UnknownKeyName
 from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.lateral.lane_centering import (
-  CURVE_SENSITIVITY_DEFAULT, ControlMode, LaneCenteringRequest, LaneCenteringSettings, STRAIGHT_STRENGTH_DEFAULT, STRENGTH_BASELINE, STRENGTH_MAX,
-  CURVE_STRENGTH_MAX,
-)
+from openpilot.starpilot.lateral.lane_centering import ControlMode, LaneCenteringRequest, LaneCenteringSettings, STRENGTH_BASELINE, STRENGTH_MAX
 from openpilot.starpilot.feature_capabilities import lateral_supported
 
 
@@ -36,20 +33,11 @@ def read_settings(params) -> LaneCenteringSettings:
       strength = float(raw('LaneCenteringStrength', str(STRENGTH_BASELINE).encode()))
     except UnknownKeyName:
       strength = STRENGTH_BASELINE
-    if not math.isfinite(strength) or not 0.5 <= strength <= CURVE_STRENGTH_MAX:
+    if not math.isfinite(strength) or not 0.5 <= strength <= STRENGTH_MAX:
       raise ValueError('Invalid lane strength')
     if not math.isfinite(offset) or not -0.3 <= offset <= 0.3 or not math.isfinite(authority) or not 0 <= authority <= 1:
       raise ValueError('Invalid lane tuning')
-    try:
-      curve_aware = boolean('LaneCenteringCurveAware', b'0')
-      straight = float(raw('LaneCenteringStraightStrength', str(STRAIGHT_STRENGTH_DEFAULT).encode()))
-      sensitivity = float(raw('LaneCenteringCurveSensitivity', str(CURVE_SENSITIVITY_DEFAULT).encode()))
-    except UnknownKeyName:
-      curve_aware, straight, sensitivity = False, STRAIGHT_STRENGTH_DEFAULT, CURVE_SENSITIVITY_DEFAULT
-    if (not math.isfinite(straight) or not 0 <= straight <= STRENGTH_MAX or
-        not math.isfinite(sensitivity) or not 0 <= sensitivity <= 1):
-      raise ValueError('Invalid lane curve tuning')
-    return LaneCenteringSettings(enabled, offset, authority, pause, strength, curve_aware, straight, sensitivity)
+    return LaneCenteringSettings(enabled, offset, authority, pause, strength)
   except (OSError, ValueError):
     return LaneCenteringSettings()
 

@@ -18,12 +18,10 @@ from openpilot.cereal import log
 from openpilot.common.scalar_clip import clip_scalar
 from openpilot.starpilot.lateral.lane_tracking import SingleLineTracker
 from openpilot.starpilot.lateral.lane_clearance import BodyDimensions, limit_correction, limit_tracking
-from openpilot.starpilot.model_geometry import road_curvature
 
 
 STRENGTH_BASELINE = 1.5
 STRENGTH_MAX = 2 * STRENGTH_BASELINE
-CURVE_STRENGTH_MAX = 2 * STRENGTH_MAX
 
 MIN_SPEED = 5.0
 MIN_LANE_PROB = 0.6
@@ -46,30 +44,6 @@ POSITION_GAIN = 0.5
 POSITION_MAX_JERK = 0.1
 POSITION_TRACKING_ERROR = 0.1
 POSITION_ACQUIRE_ERROR = 0.2
-CURVE_SENSITIVITY_DEFAULT = 0.75
-STRAIGHT_STRENGTH_DEFAULT = 0.5 * STRENGTH_BASELINE
-CURVE_ACCEL_LEAST_SENSITIVE = 1.5
-CURVE_ACCEL_MOST_SENSITIVE = 0.3
-CURVE_FADE_BAND = 1.0 / 3.0
-CURVE_RISE_TAU = 0.3
-CURVE_FALL_TAU = 1.0
-CURVE_TRIM_PASS = 0.25
-CURVE_ACQUIRE_ERROR = 0.12
-
-
-def curve_threshold(sensitivity: float) -> float:
-  """Planned lateral acceleration, m/s2, that counts as a curve at this sensitivity."""
-  return CURVE_ACCEL_LEAST_SENSITIVE + (CURVE_ACCEL_MOST_SENSITIVE - CURVE_ACCEL_LEAST_SENSITIVE) * clip_scalar(sensitivity, 0.0, 1.0)
-
-
-def curve_weight(model: Any, speed_mps: float, sensitivity: float) -> float | None:
-  """0 on a straight, 1 in a curve, from the shared planned road curvature."""
-  road = road_curvature(model, speed_mps)
-  if road is None:
-    return None
-  threshold = curve_threshold(sensitivity)
-  low, high = threshold * (1.0 - CURVE_FADE_BAND), threshold * (1.0 + CURVE_FADE_BAND)
-  return clip_scalar((abs(road[0]) * speed_mps * speed_mps - low) / (high - low), 0.0, 1.0)
 
 
 class ControlMode(StrEnum):
@@ -90,9 +64,6 @@ class LaneCenteringSettings:
   e2e_authority: float = 0.5
   pause_on_signal: bool = True
   strength: float = STRENGTH_BASELINE
-  curve_aware: bool = False
-  straight_strength: float = STRAIGHT_STRENGTH_DEFAULT
-  curve_sensitivity: float = CURVE_SENSITIVITY_DEFAULT
 
 
 @dataclass(frozen=True)
@@ -306,7 +277,6 @@ class LaneCenteringController:
   def __init__(self, *, body: BodyDimensions | None = None, body_required: bool = False,
                damp_centered_highway: bool = False) -> None:
     self._correction = 0.0
-    self._curve = 0.0
     self._position_trim = 0.0
     self._position_age = 0.0
     self._position_clock = 0.0
@@ -320,21 +290,12 @@ class LaneCenteringController:
 
   def reset(self) -> None:
     self._correction = 0.0
-    self._curve = 0.0
     self._position_trim = 0.0
     self._position_age = 0.0
     self._position_clock = 0.0
     self._command_history.clear()
     self._geometry_cache = None
     self._tracker.reset()
-
-  def _pass_curve_trim(self, wanted: float, allowed: float, speed: float) -> float:
-    """In curve mode let a bounded part of the slow position trim through the tracking limit."""
-    trim = self._position_trim / speed / speed
-    if self._curve <= 0.0 or wanted * trim <= 0.0 or allowed * wanted < 0.0:
-      return allowed
-    floor = min(abs(trim), abs(wanted), CURVE_TRIM_PASS / speed / speed) * self._curve
-    return allowed if abs(allowed) >= floor else math.copysign(floor, wanted)
 
   def _remember_command(self, curvature: float) -> None:
     source = self._clearance_observation
@@ -393,7 +354,7 @@ class LaneCenteringController:
     delta = candidate - base
     allowed = 0. if checked_delay is None else delta
     if checked_delay is not None:
-      allowed = self._pass_curve_trim(delta, self._tracking_correction(base, allowed, measured, speed, checked_delay), speed)
+      allowed = self._tracking_correction(base, allowed, measured, speed, checked_delay)
       if self._body is not None:
         allowed = limit_correction(model, base, allowed, measured, speed, checked_delay, self._body)
     if allowed != delta:
@@ -415,15 +376,8 @@ class LaneCenteringController:
     offset = _finite_number(settings.offset_m) if isinstance(settings, LaneCenteringSettings) else None
     authority = _finite_number(settings.e2e_authority) if isinstance(settings, LaneCenteringSettings) else None
     strength = _finite_number(settings.strength) if isinstance(settings, LaneCenteringSettings) else None
-    curve_aware = settings.curve_aware if isinstance(settings, LaneCenteringSettings) else None
-    straight = _finite_number(settings.straight_strength) if isinstance(settings, LaneCenteringSettings) else None
-    sensitivity = _finite_number(settings.curve_sensitivity) if isinstance(settings, LaneCenteringSettings) else None
-    if (type(curve_aware) is not bool or straight is None or not 0.0 <= straight <= STRENGTH_MAX or
-        sensitivity is None or not 0.0 <= sensitivity <= 1.0):
-      self.reset()
-      return LaneCenteringResult(base, 0.0, 0, "invalid_input")
     if (base is None or speed is None or dt is None or dt <= 0 or
-        offset is None or authority is None or strength is None or not 0.5 <= strength <= CURVE_STRENGTH_MAX or type(observation.model_sample_id) is not int or
+        offset is None or authority is None or strength is None or not 0.5 <= strength <= STRENGTH_MAX or type(observation.model_sample_id) is not int or
         observation.model_sample_id < 0 or not isinstance(observation.mode, ControlMode) or
         type(observation.model_valid) is not bool or type(observation.lateral_active) is not bool or
         type(observation.turn_signal_active) is not bool or type(observation.driver_override) is not bool or
@@ -473,21 +427,10 @@ class LaneCenteringController:
     else:
       self._geometry_cache = None
     tracked = self._tracker.target(observation.model, observation.model_sample_id, speed, dt, offset, revision=geometry)
-    if curve_aware:
-      weight = curve_weight(observation.model, speed, sensitivity)
-      if weight is not None:
-        self._curve += (weight - self._curve) * dt / ((CURVE_RISE_TAU if weight > self._curve else CURVE_FALL_TAU) + dt)
-      authority *= 1.0 - self._curve
     raw = None if tracked.blocked else raw_correction(observation.model, speed, offset, authority,
                                                      _paths=paths, _single_target=tracked.y)
     if raw is None or not math.isfinite(raw):
       return self._fade(base, dt, "unqualified_model")
-    if not curve_aware:
-      strength = min(strength, STRENGTH_MAX)
-    trim_scale = 1.0
-    if curve_aware:
-      strength = straight + (strength - straight) * self._curve
-      trim_scale = clip_scalar(strength / STRENGTH_BASELINE, 0.0, 1.0)
     target = clip_scalar(raw, -0.004, 0.004) * 0.30
     if strength != 1.0:
       target = clip_scalar(target * strength, -MAX_CORRECTION, MAX_CORRECTION)
@@ -504,8 +447,7 @@ class LaneCenteringController:
           position_error = near + clip_scalar(offset, -bound, bound)
           indices = (1, 2) if self._tracker.side is None else (self._tracker.side + 1,)
           line_std = max(float(observation.model.laneLineStds[i]) for i in indices)
-          acquire_error = max(CENTER_ERROR_DEADBAND, min(POSITION_ACQUIRE_ERROR - (POSITION_ACQUIRE_ERROR - CURVE_ACQUIRE_ERROR) * self._curve,
-                                                         2. * line_std))
+          acquire_error = max(CENTER_ERROR_DEADBAND, min(POSITION_ACQUIRE_ERROR, 2. * line_std))
           self._position_age = self._position_age + dt if abs(position_error) > acquire_error or self._position_trim != 0. else 0.
           error = math.copysign(max(0., abs(position_error) - CENTER_ERROR_DEADBAND), position_error)
           unattenuated = raw_correction(observation.model, speed, offset, 0., _paths=paths, _single_target=tracked.y)
@@ -526,14 +468,14 @@ class LaneCenteringController:
             highway = clip_scalar((speed - 18.0) / 3.0, 0.0, 1.0)
             centered = clip_scalar((0.32 - abs(position_error)) / 0.14, 0.0, 1.0)
             target *= 1.0 - 0.75 * highway * centered
-          target = clip_scalar(target + trim_scale * self._position_trim / speed / speed, -MAX_CORRECTION, MAX_CORRECTION)
+          target = clip_scalar(target + self._position_trim / speed / speed, -MAX_CORRECTION, MAX_CORRECTION)
         else:
           self._position_trim = 0.
           self._position_age = 0.
       else:
         self._position_trim = 0.
         self._position_age = 0.
-      allowed = self._pass_curve_trim(target, self._tracking_correction(base, target, measured, speed, delay, damp_recovery=True), speed)
+      allowed = self._tracking_correction(base, target, measured, speed, delay, damp_recovery=True)
       if allowed != target and target != 0.:
         self._position_trim = clip_scalar(self._position_trim, -abs(allowed) * speed * speed, abs(allowed) * speed * speed)
       target = allowed
@@ -544,4 +486,4 @@ class LaneCenteringController:
     max_step = MAX_CORRECTION_JERK * dt / speed / speed
     self._correction += clip_scalar(step, -max_step, max_step)
     self._correction = clip_scalar(self._correction, -MAX_CORRECTION, MAX_CORRECTION)
-    return self._result(base, "curve" if curve_aware and self._curve >= 0.5 else "qualified")
+    return self._result(base, "qualified")

@@ -12,7 +12,6 @@ from unittest.mock import patch
 import numpy as np
 
 from openpilot.cereal import messaging
-from openpilot.common.test import require_value
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.starpilot.lateral.lane_centering import (ControlMode, LaneCenteringController, LaneCenteringInput,
                                                        LaneCenteringSettings, MAX_CORRECTION, raw_correction)
@@ -389,7 +388,7 @@ class TestLaneCentering(unittest.TestCase):
         previous = correction
       self.assertEqual(controller.update(replace(source, lateral_active=False)).correction, 0)
       self.assertEqual(controller.update(replace(source, time_discontinuity=True)).correction, 0)
-    for invalid in (True, float("nan"), 0.49, 6.001):
+    for invalid in (True, float("nan"), 0.49, 3.001):
       self.assertEqual(LaneCenteringController().update(replace(observation(), settings=LaneCenteringSettings(True, strength=invalid))).reason,
                        "invalid_input")
 
@@ -1273,141 +1272,3 @@ class TestCamryHighwayCentering(unittest.TestCase):
       TestCurvePositionFeedback.run_fresh(controller, source, 300, following=False)
     self.assertGreater(baseline._position_trim, 0.)
     self.assertEqual(damped._position_trim, baseline._position_trim)
-
-
-def curved(planned_lateral_accel, speed=20.0, **kwargs):
-  m = model(**kwargs)
-  from openpilot.selfdrive.modeld.constants import ModelConstants
-  times = list(ModelConstants.T_IDXS)
-  m.orientationRate.t, m.velocity.t = times, times
-  m.velocity.x = [speed] * len(times)
-  m.orientationRate.z = [planned_lateral_accel / speed] * len(times)
-  return m
-
-
-class TestCurveAwareStrength(unittest.TestCase):
-  def test_sensitivity_maps_to_planned_lateral_acceleration(self):
-    from openpilot.starpilot.lateral.lane_centering import curve_threshold, curve_weight
-    self.assertAlmostEqual(curve_threshold(0.0), 1.5)
-    self.assertAlmostEqual(curve_threshold(0.75), 0.6)
-    self.assertAlmostEqual(curve_threshold(1.0), 0.3)
-    self.assertEqual(curve_weight(curved(0.3), 20.0, 0.75), 0.0)
-    self.assertAlmostEqual(require_value(curve_weight(curved(0.6), 20.0, 0.75)), 0.5)
-    self.assertEqual(curve_weight(curved(0.9), 20.0, 0.75), 1.0)
-    self.assertEqual(curve_weight(curved(0.9), 20.0, 0.0), 0.0)
-    self.assertIsNone(curve_weight(model(), 20.0, 0.75))
-
-  def test_off_by_default_and_matching_strengths_change_nothing(self):
-    for m in (curved(0.1), curved(1.2)):
-      plain = settled(LaneCenteringController(), observation(m)).correction
-      same = settled(LaneCenteringController(), observation(m, settings=LaneCenteringSettings(
-        True, 0.0, 0.0, True, curve_aware=True, straight_strength=1.5))).correction
-      self.assertNotEqual(plain, 0.0)
-      self.assertAlmostEqual(same, plain, delta=1e-15)
-
-  def test_straight_uses_straight_strength_and_curve_uses_curve_strength(self):
-    settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
-    normal = settled(LaneCenteringController(), observation(curved(0.1))).correction
-    straight = settled(LaneCenteringController(), observation(curved(0.1), settings=settings)).correction
-    curve = settled(LaneCenteringController(), observation(curved(1.2), settings=settings), ticks=600).correction
-    self.assertAlmostEqual(straight, normal * 0.5, delta=1e-12)
-    self.assertAlmostEqual(curve, normal * 2.0, delta=abs(normal) * 0.01)
-    off = replace(settings, straight_strength=0.0)
-    self.assertEqual(settled(LaneCenteringController(), observation(curved(0.1), settings=off)).correction, 0.0)
-
-  def test_strength_above_the_stock_maximum_only_counts_in_curve_mode(self):
-    normal = settled(LaneCenteringController(), observation(curved(0.1))).correction
-    plain = settled(LaneCenteringController(), observation(curved(0.1), settings=LaneCenteringSettings(True, 0.0, 0.0, True, strength=6.0))).correction
-    capped = settled(LaneCenteringController(), observation(curved(0.1), settings=LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0))).correction
-    self.assertEqual(plain, capped)
-    settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=6.0, curve_aware=True, straight_strength=0.75)
-    self.assertAlmostEqual(settled(LaneCenteringController(), observation(curved(0.1), settings=settings)).correction, normal * 0.5, delta=1e-12)
-    curve = settled(LaneCenteringController(), observation(curved(1.2), settings=settings), ticks=600).correction
-    self.assertGreater(abs(curve), abs(capped))
-    self.assertLessEqual(abs(curve), MAX_CORRECTION + 1e-12)
-
-  def test_curve_mode_keeps_centering_when_the_model_path_disagrees(self):
-    def run(planned, **settings):
-      return settled(LaneCenteringController(), observation(curved(planned, path=0.9), settings=LaneCenteringSettings(True, 0.0, **settings)),
-                     ticks=600).correction
-    full = run(1.2, e2e_authority=0.0, pause_on_signal=True)
-    yielding = run(1.2, e2e_authority=0.75, pause_on_signal=True)
-    aware = {'e2e_authority': 0.75, 'pause_on_signal': True, 'curve_aware': True, 'straight_strength': 1.5, 'curve_sensitivity': 1.0}
-    self.assertLess(abs(yielding), abs(full) * 0.5)
-    self.assertAlmostEqual(run(1.2, **aware), full, delta=abs(full) * 0.01)
-    self.assertAlmostEqual(run(0.1, **aware), run(0.1, e2e_authority=0.75, pause_on_signal=True), delta=1e-12)
-
-  def test_curve_mode_lets_a_bounded_slow_trim_through_the_tracking_limit(self):
-    from openpilot.starpilot.lateral.lane_centering import CURVE_TRIM_PASS
-    controller = LaneCenteringController()
-    speed = 30.0
-    controller._position_trim = 0.4
-    self.assertEqual(controller._pass_curve_trim(0.0005, 0.0, speed), 0.0)
-    controller._curve = 1.0
-    self.assertAlmostEqual(controller._pass_curve_trim(0.0005, 0.0, speed), CURVE_TRIM_PASS / speed ** 2)
-    self.assertAlmostEqual(controller._pass_curve_trim(0.0001, 0.0, speed), 0.0001)
-    self.assertEqual(controller._pass_curve_trim(0.0005, 0.0004, speed), 0.0004)
-    self.assertEqual(controller._pass_curve_trim(-0.0005, 0.0, speed), 0.0)
-    self.assertEqual(controller._pass_curve_trim(0.0005, -0.0001, speed), -0.0001)
-    controller._position_trim = 0.09
-    self.assertAlmostEqual(controller._pass_curve_trim(0.0005, 0.0, speed), 0.09 / speed ** 2)
-    controller._curve = 0.5
-    self.assertAlmostEqual(controller._pass_curve_trim(0.0005, 0.0, speed), 0.045 / speed ** 2)
-    controller._position_trim = -0.4
-    controller._curve = 1.0
-    self.assertAlmostEqual(controller._pass_curve_trim(-0.0005, 0.0, speed), -CURVE_TRIM_PASS / speed ** 2)
-
-  def test_reason_marks_curve_mode_only_when_curve_aware(self):
-    settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
-    self.assertEqual(settled(LaneCenteringController(), observation(curved(1.2), settings=settings), ticks=600).reason, 'curve')
-    self.assertEqual(settled(LaneCenteringController(), observation(curved(0.1), settings=settings)).reason, 'qualified')
-    self.assertEqual(settled(LaneCenteringController(), observation(curved(1.2)), ticks=600).reason, 'qualified')
-
-  def test_strength_fades_between_curve_and_straight(self):
-    settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
-    controller = LaneCenteringController()
-    settled(controller, observation(curved(1.2), settings=settings), ticks=600)
-    self.assertGreater(controller._curve, 0.99)
-    previous = controller._curve
-    for _ in range(300):
-      controller.update(observation(curved(0.1), settings=settings))
-      self.assertLess(controller._curve, previous)
-      self.assertLess(previous - controller._curve, 0.011)
-      previous = controller._curve
-    self.assertLess(controller._curve, 0.06)
-    for _ in range(100):
-      controller.update(observation(curved(1.2), settings=settings))
-    self.assertGreater(controller._curve, 0.9)
-
-  def test_missing_curve_data_holds_the_last_blend_and_bad_settings_are_rejected(self):
-    settings = LaneCenteringSettings(True, 0.0, 0.0, True, strength=3.0, curve_aware=True, straight_strength=0.75)
-    controller = LaneCenteringController()
-    settled(controller, observation(curved(1.2), settings=settings), ticks=600)
-    held = controller._curve
-    controller.update(observation(model(), settings=settings))
-    self.assertEqual(controller._curve, held)
-    for bad in ({'straight_strength': -0.1}, {'straight_strength': 3.01}, {'straight_strength': float('nan')},
-                {'curve_sensitivity': 1.1}, {'curve_sensitivity': -0.1}, {'curve_aware': 1}):
-      self.assertEqual(LaneCenteringController().update(observation(settings=replace(settings, **bad))).reason, 'invalid_input')
-
-
-class TestCurveStrengthLimits(unittest.TestCase):
-  def test_maximum_curve_strength_never_exceeds_correction_or_jerk_limits(self):
-    from openpilot.starpilot.lateral.lane_centering import CURVE_STRENGTH_MAX, MAX_CORRECTION_JERK
-    settings = LaneCenteringSettings(True, 0.0, 0.0, True, CURVE_STRENGTH_MAX, True, 0.0, 1.0)
-    for speed in (6.0, 12.0, 20.0, 30.0):
-      for damp in (False, True):
-        for measured in (None, 0.003):
-          with self.subTest(speed=speed, damp=damp, measured=measured):
-            controller = LaneCenteringController(damp_centered_highway=damp)
-            source = observation(curved(1.5, speed=speed, left=-1.0, right=2.6), speed_mps=speed, settings=settings,
-                                 measured_curvature=measured, lateral_delay_s=0.2 if measured is not None else None)
-            previous = 0.0
-            peak = 0.0
-            for _ in range(600):
-              result = controller.update(source)
-              self.assertLessEqual(abs(result.correction), MAX_CORRECTION + 1e-12)
-              self.assertLessEqual(abs(result.correction - previous), MAX_CORRECTION_JERK * source.elapsed_seconds / speed / speed + 1e-12)
-              previous = result.correction
-              peak = max(peak, abs(result.correction))
-            self.assertGreater(peak, 0.0)
