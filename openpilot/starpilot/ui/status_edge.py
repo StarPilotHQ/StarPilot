@@ -11,11 +11,6 @@ from openpilot.system.ui.lib.application import GL_VERSION
 
 LAP = 1.025
 TAIL = 0.48
-BOOST_DURATION = 1.2
-BOOST_TAIL = 0.115  # Fraction of a lap behind the head.
-BOOST_BASE = np.array((159, 119, 77), dtype=np.float32)
-BOOST_BODY = np.array((255, 220, 83), dtype=np.float32)
-BOOST_GLINT = np.array((255, 250, 219), dtype=np.float32)
 SAMPLES = 1024
 OVERRIDE = (145, 155, 149)
 CRUISE = (22, 127, 64)
@@ -57,7 +52,6 @@ class Sweep:
   def __init__(self):
     self.single_lap = False
     self.role = self.started = None
-    self.boosting = False
     self.pixels = np.full((SAMPLES, 4), 255, dtype=np.uint8)
     self.origin = self.pixels[:, :3].copy()
 
@@ -65,7 +59,6 @@ class Sweep:
     if role != self.role:
       self.single_lap = single_lap
       self.origin[:] = self.pixels[:, :3]
-      self.boosting = False
       self.started = None if self.role is None or role not in COLORS else now
       self.role = role
     elif not resized:
@@ -74,62 +67,9 @@ class Sweep:
     if self.started is None:
       self.pixels[:, :3] = self.static
 
-  def start_boost(self, now):
-    self.single_lap = False
-    self.boosting = True
-    self.last_boost_lap = self.boost_off_since = None
-    self.origin[:] = self.pixels[:, :3]
-    self.started = now
-
-  def stop_boost(self):
-    self.boosting = False
-    self.started = None
-    self.pixels[:, :3] = self.static
-
-  def advance(self, now, *, boost_active=True):
-    if self.started is None:
-      return
-    elapsed = max(0.0, now - self.started)
-    if self.boosting:
-      head = elapsed / BOOST_DURATION
-      if boost_active:
-        self.last_boost_lap = self.boost_off_since = None
-      elif self.boost_off_since is None:
-        self.boost_off_since = now
-      if self.boost_off_since is not None and now - self.boost_off_since >= CRUISE_DWELL and self.last_boost_lap is None:
-        self.last_boost_lap = max(1, math.ceil(head))
-      handoff = None if self.last_boost_lap is None else self.started + self.last_boost_lap * BOOST_DURATION
-      if handoff is not None and now >= handoff + BOOST_TAIL * BOOST_DURATION:
-        self.started = handoff
-        self.origin[:] = BOOST_BASE
-        self.boosting = False
-        elapsed = max(0.0, now - self.started)
-    if self.boosting:
-      age = head - PHASE
-      behind = np.where(age < 0, age, age % 1)
-      if self.last_boost_lap is not None and head >= self.last_boost_lap:
-        # The head has crossed noon. Only the trailing portion of this pass remains.
-        behind = age - (self.last_boost_lap - 1)
-      onset = smooth(behind / 0.026)
-      tail = onset * (1 - smooth(behind / BOOST_TAIL))
-      glint = onset * np.clip(sum(strength * np.exp(-((behind - offset) / 0.017) ** 2)
-                                 for offset, strength in ((.014, .9), (.061, .42), (.09, .25))), 0, 1)
-      glint *= 1 - smooth((behind - .095) / (BOOST_TAIL - .095))
-      base = self.origin + (BOOST_BASE - self.origin) * smooth(age / BOOST_TAIL)[:, None]
-      color = base + (BOOST_BODY - base) * (.85 * tail[:, None])
-      color += (BOOST_GLINT - color) * glint[:, None]
-      if self.last_boost_lap is not None:
-        # Feather the endpoint only as the final moving highlight reaches it.
-        edge = smooth((1 - PHASE) / .025)
-        arrival = smooth((head - self.last_boost_lap + .025) / .025)
-        color = base + (color - base) * (1 - arrival * (1 - edge))[:, None]
-      if handoff is not None and now >= handoff:
-        # Green leaves noon while the last champagne tail is still approaching it.
-        self._advance_slingshot(now - handoff, color)
-      else:
-        self.pixels[:, :3] = np.rint(color)
-      return
-    self._advance_slingshot(elapsed, self.origin)
+  def advance(self, now):
+    if self.started is not None:
+      self._advance_slingshot(max(0., now - self.started), self.origin)
 
   def _advance_slingshot(self, elapsed, background):
     n = elapsed / LAP
@@ -232,12 +172,10 @@ class StatusEdge:
     self.corner_mask = self.corner_key = None
     self.cruise_mode = self.pending_since = None
     self.established_role = None
-    self.release_sweep = False
     self.solid_role = None
     self.failed = False
     self.sweep = Sweep()
-    self.boost_active = False
-    self.curve_kind = 0
+    self.boost_started = None
     self.curve_started = self.curve_left = None
 
   def prepare(self):
@@ -343,55 +281,50 @@ class StatusEdge:
       now = rl.get_time()
       if self.pending_since is None:
         self.pending_since = now
-      if now - self.pending_since < CRUISE_DWELL or (self.sweep.started is not None and not self.sweep.boosting):
+      if now - self.pending_since < CRUISE_DWELL or self.sweep.started is not None:
         return self.cruise_mode, False
       single_lap = True
     self.cruise_mode = role
     self.pending_since = None
     return role, single_lap
 
-  def curve_pulse(self, curvature, now):
-    if curvature is None:
-      if self.curve_kind and self.curve_left is None:
-        self.curve_left = now
-      if self.curve_left is not None and now - self.curve_left >= CRUISE_DWELL:
-        self.curve_kind = 0
-        self.curve_started = self.curve_left = None
-      return 0.
-    # Promote once per curve at the orange end of the existing severity scale.
-    kind = 2 if curvature >= .0122 else 1
-    if self.curve_left is not None and now - self.curve_left >= CRUISE_DWELL:
-      self.curve_kind = 0
-    if kind > self.curve_kind:
-      self.curve_started = now
-      self.curve_kind = kind
-    self.curve_left = None
-    if self.curve_started is None:
-      return 0.
-    elapsed = now - self.curve_started
-    if elapsed >= 19 / 6:
-      self.curve_started = None
-      return 0.
+  @staticmethod
+  def pulse_strength(elapsed):
     phase = elapsed % (2 / 3)
-    strength = .48 * math.sin(2 * math.pi * phase)**2 if phase < .5 else 0.
-    return strength if self.curve_kind == 2 else -strength
+    return .48 * math.sin(2 * math.pi * phase)**2 if phase < .5 else 0.
 
-  def draw(self, rect, segments, stroke, color, warning, *, curvature=None, longitudinal_active=False, boost=False, finish_boost=True, roundness=0.12, halves=(None, None)):
-    role = color.r, color.g, color.b
-    pulse = 0.
+  def glow(self, role, warning, curvature, longitudinal_active, boost):
     if warning or role not in (CRUISE, EXPERIMENTAL, OFF, (255, 105, 180)):
-      self.curve_kind = 0
-      self.curve_started = self.curve_left = None
-    elif curvature is not None or self.curve_kind:
-      pulse = self.curve_pulse(curvature, rl.get_time())
-      if curvature is not None and self.curve_kind == 2 and longitudinal_active and role in (CRUISE, EXPERIMENTAL):
+      self.curve_started = self.curve_left = self.boost_started = None
+      return role, 0.
+    if curvature is not None:
+      now = rl.get_time()
+      if self.curve_started is None or (self.curve_left is not None and now - self.curve_left >= CRUISE_DWELL):
+        self.curve_started = now
+      self.curve_left = self.boost_started = None
+      elapsed = now - self.curve_started
+      if longitudinal_active:
         role = EXPERIMENTAL
-        boost = finish_boost = False
+      return role, self.pulse_strength(elapsed) if elapsed < 19 / 6 else 0.
+    if self.curve_started is not None:
+      now = rl.get_time()
+      if self.curve_left is None:
+        self.curve_left = now
+      elif now - self.curve_left >= CRUISE_DWELL:
+        self.curve_started = self.curve_left = None
+    if boost and longitudinal_active:
+      now = rl.get_time()
+      if self.boost_started is None:
+        self.boost_started = now
+      return role, -self.pulse_strength(now - self.boost_started)
+    self.boost_started = None
+    return role, 0.
+
+  def draw(self, rect, segments, stroke, color, warning, *, curvature=None, longitudinal_active=False, boost=False, roundness=0.12, halves=(None, None)):
+    role, pulse = self.glow((color.r, color.g, color.b), warning, curvature, longitudinal_active, boost)
     role, single_lap = self.cruise_handoff(role, longitudinal_active and not warning)
     if role != (color.r, color.g, color.b):
       color = rl.Color(*role, color.a)
-    boost_changed = self.boost_active != boost
-    self.boost_active = boost
     self.prepare()
     if self.texture is None:
       if not rl.is_window_ready():
@@ -413,35 +346,22 @@ class StatusEdge:
       self.bounds = bounds
       self.layout(rect, stroke, roundness)
     if warning or (role not in COLORS and role != OFF):
-      self.release_sweep = False
       if warning or role != OVERRIDE:
         self.established_role = None
       if role != self.solid_role:
         self.sweep.role = self.sweep.started = None
-        self.sweep.boosting = False
         self.sweep.pixels[:, :3] = role
         rl.update_texture(self.texture, self.sweep.pixels)
         self.solid_role = role
-    elif resized or role != self.sweep.role or self.sweep.started is not None or boost_changed:
+    elif resized or role != self.sweep.role or self.sweep.started is not None:
       from_override = self.solid_role == OVERRIDE
       self.solid_role = None
       now = rl.get_time()
-      if self.sweep.boosting and (not finish_boost or role != self.sweep.role):
-        self.sweep.stop_boost()
-      if self.sweep.role != role:
-        self.release_sweep = False
       self.sweep.select(role, self.diagonal, now, resized=resized, single_lap=single_lap)
       if from_override and role in COLORS and self.established_role not in (None, role):
-        self.release_sweep = True
         self.sweep.started = now
       self.established_role = role
-      if boost and not self.sweep.boosting and role in COLORS and not self.release_sweep:
-        self.sweep.start_boost(now)
-      self.sweep.advance(now, boost_active=boost)
-      if self.sweep.started is None:
-        if self.release_sweep and boost:
-          self.sweep.start_boost(now)
-        self.release_sweep = False
+      self.sweep.advance(now)
       rl.update_texture(self.texture, self.sweep.pixels)
     rl.begin_shader_mode(self.shader)
     try:
@@ -479,9 +399,8 @@ class StatusEdge:
         rl.unload_shader(self.shader)
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
-    self.curve_kind = 0
+    self.boost_started = None
     self.curve_started = self.curve_left = None
     self.cruise_mode = self.pending_since = None
     self.established_role = None
-    self.release_sweep = False
     self.solid_role = None
