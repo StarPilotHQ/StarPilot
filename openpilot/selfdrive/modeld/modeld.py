@@ -69,6 +69,7 @@ import uuid
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
+from openpilot.selfdrive.modeld.loop_timing import ModelLoopTiming
 from openpilot.selfdrive.modeld.constants import LAT_SMOOTH_SECONDS, ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, modeld_pkl_path, load_oob, wait_for_chestnut
 
@@ -541,8 +542,10 @@ def main(demo=False):
   navigation_turn = TurnIntent(params, CP)
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
+  loop_timing = ModelLoopTiming(cloudlog.event)
 
   while True:
+    loop_started = time.perf_counter()
     # Keep receiving frames until we are at least 1 frame ahead of previous extra frame
     while meta_main.timestamp_sof < meta_extra.timestamp_sof + 25000000:
       buf_main = vipc_client_main.recv()
@@ -575,6 +578,7 @@ def main(demo=False):
       buf_extra = buf_main
       meta_extra = meta_main
 
+    received = time.perf_counter()
     sm.update(0)
     turn_models = (model.lateral, model.longitudinal) if isinstance(model, LaboratoryPair) else (model,)
     turn_supported = all(state.npy.get('desire') is not None and state.npy['desire'].shape[-1] == 8 for state in turn_models)
@@ -640,6 +644,7 @@ def main(demo=False):
 
     model.lat_delay = lat_delay
     model.frame_drop_ratio = frame_drop_ratio
+    inference_cpu_start = time.thread_time()
     mt1 = time.perf_counter()
     try:
       send_chestnut = (chestnut_state is not None and
@@ -666,6 +671,7 @@ def main(demo=False):
       run_count = 0
       model_output = None
     mt2 = time.perf_counter()
+    inference_cpu = time.thread_time() - inference_cpu_start
     model_execution_time = mt2 - mt1
     if model is jetlink_model and HOOKS.handed_over(model):
       frame_dropped_filter.x = 0.
@@ -676,7 +682,8 @@ def main(demo=False):
         receipt_owner.loaded(small_prepared, ModelVariant.SMALL, model_id=small_model.model_id)
       cloudlog.event("jetlinkHandover", state=HOOKS.state(model), handovers=model.handovers)
 
-    if model_output is not None and vipc_dropped_frames == 0:
+    published = model_output is not None and vipc_dropped_frames == 0
+    if published:
       modelv2_send = messaging.new_message('modelV2')
       drivingdata_send = messaging.new_message('drivingModelData')
       posenet_send = messaging.new_message('cameraOdometry')
@@ -743,6 +750,9 @@ def main(demo=False):
         pm.send('laneChangeAssistWire', lane_status_msg)
       pm.send('drivingModelData', drivingdata_send)
       pm.send('cameraOdometry', posenet_send)
+    loop_timing.observe(meta_main.frame_id, meta_extra.frame_id, meta_main.timestamp_eof, vipc_dropped_frames,
+                        published, loop_started, received, mt1, mt2, time.perf_counter(), inference_cpu,
+                        warmed_up=run_count > 10)
     last_vipc_frame_id = meta_main.frame_id
 
 if __name__ == "__main__":
