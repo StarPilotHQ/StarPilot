@@ -115,8 +115,6 @@ class CarController(CarControllerBase):
     super().__init__(dbc_names, CP)
     from opendbc.car.hyundai.gv60_startup import qualified as gv60_long_qualified
     self.gv60_longitudinal = gv60_long_qualified(CP)
-    from opendbc.car.hyundai.generic_hda2_startup import niro_alpha_startup_fault
-    self.niro_alpha_startup_fault = niro_alpha_startup_fault(CP)
     self.CAN = CanBus(CP)
     self.params = CarControllerParams(CP)
     self.packer = CANPacker(dbc_names[Bus.pt])
@@ -199,7 +197,7 @@ class CarController(CarControllerBase):
 
   def update(self, CC, CS, now_nanos):
     pending_startup_required = self.pe_longitudinal is not None or self.ev9_longitudinal is not None
-    if self.niro_alpha_startup_fault or (pending_startup_required and (self.pe_startup is None or not self.pe_startup.can_emit(self))):
+    if pending_startup_required and (self.pe_startup is None or not self.pe_startup.can_emit(self)):
       return structs.CarControl.Actuators.new_message(), []
     if pending_startup_required and not self.pe_startup.handed_off:
       CC = structs.CarControl.new_message().as_reader()

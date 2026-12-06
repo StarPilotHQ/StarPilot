@@ -357,10 +357,8 @@ class CarInterface(CarInterfaceBase):
     from opendbc.car.hyundai.legacy_long_aol import CARS as legacy_long_cars
     if candidate == CAR.KIA_CARNIVAL_2025 and any(fw.ecu == Ecu.fwdCamera and fw.fwVersion == CARNIVAL_2027_CAMERA_FW for fw in car_fw):
       ret.alphaLongitudinalAvailable = False
-    from opendbc.car.hyundai.generic_hda2_startup import niro_alpha_fault_firmware
-    niro_fault_firmware = niro_alpha_fault_firmware(ret, car_fw)
-    niro_startup_fault = niro_fault_firmware and alpha_long and not is_release
-    if niro_fault_firmware:
+    from opendbc.car.hyundai.generic_hda2_startup import niro_requires_factory_cruise
+    if niro_requires_factory_cruise(ret, car_fw):
       ret.alphaLongitudinalAvailable = not is_release
       alpha_long = False
     ret.openpilotLongitudinalControl = not i30 and alpha_long and ret.alphaLongitudinalAvailable and candidate not in legacy_long_cars
@@ -466,10 +464,6 @@ class CarInterface(CarInterfaceBase):
 
     from opendbc.car.hyundai.gv60_startup import select_profile as gv60_select_profile
     gv60_select_profile(ret, is_release=is_release)
-
-    if niro_startup_fault:
-      ret.pcmCruise = False
-      ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.noOutput)]
 
     if i30:
       ret.alphaLongitudinalAvailable = False

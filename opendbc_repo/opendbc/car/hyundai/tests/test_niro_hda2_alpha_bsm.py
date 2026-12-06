@@ -121,7 +121,7 @@ def test_niro_only_replaces_parked_inactive_scc_with_observed_factory_body(gear,
   (True, False, True, False),
   (False, True, True, False),
 ))
-def test_niro_alpha_fault_honors_driver_selection(hda2, both_firmware_match, alpha, release, tmp_path):
+def test_niro_factory_fallback_preserves_alpha_selection(hda2, both_firmware_match, alpha, release, tmp_path):
   from types import SimpleNamespace
   from unittest.mock import patch
   from opendbc.car.hyundai.canfd_stock_aol import qualified as stock_qualified
@@ -143,7 +143,6 @@ def test_niro_alpha_fault_honors_driver_selection(hda2, both_firmware_match, alp
   cp = CarInterface.get_params(CAR.KIA_NIRO_EV_2ND_GEN, fingerprint, firmware, alpha, release, False)
   cp.carFw = firmware
   affected = hda2 and both_firmware_match
-  fault = affected and alpha and not release
   assert cp.alphaLongitudinalAvailable == (not release)
   assert cp.openpilotLongitudinalControl == (alpha and not affected and not release)
 
@@ -152,21 +151,18 @@ def test_niro_alpha_fault_honors_driver_selection(hda2, both_firmware_match, alp
   cs = structs.CarState(gearShifter='drive', canValid=True, cruiseState={'available': True, 'enabled': True})
   cc = structs.CarControl(enabled=True, longActive=True, latActive=True)
   events = CarEvents(cp).update(cs, structs.CarState(), cc)
-  assert (EventName.accFaulted in events.names) == fault
+  assert EventName.accFaulted not in events.names
+  cs.accFaulted = True
+  assert EventName.accFaulted in CarEvents(cp).update(cs, structs.CarState(), cc).names
 
   if affected:
     assert not required(cp) and not cp.dashcamOnly and cp.deprecated.enableBsm
-    assert cp.pcmCruise == (not fault)
-    assert (cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.noOutput) == fault
-    assert stock_qualified(cp) == (not fault)
+    assert cp.pcmCruise and stock_qualified(cp)
+    assert cp.safetyConfigs[0].safetyParam == 0x91
     assert 0x1BA in ci.can_parsers[Bus.pt].message_states
     with patch('opendbc.car.hyundai.interface.disable_ecu') as disable:
       ci.init(cp, list, list)
     disable.assert_not_called()
-    if fault:
-      ci.CS.out = cs.as_reader()
-      _, frames = ci.CC.update(cc.as_reader(), ci.CS, 1_000_000_000)
-      assert frames == []
 
   owner = SimpleNamespace(
     vehicle_params=lambda: cp,
