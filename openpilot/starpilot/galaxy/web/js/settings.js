@@ -279,6 +279,7 @@ export class SettingsFeed {
     const result = await operation
     if (result?.saved === true) {
       if (page === "localization") globalThis.dispatchEvent?.(new Event("galaxy-language-changed"))
+      if (page === "conditional") globalThis.dispatchEvent?.(new Event("galaxy-driving-mode-changed"))
       for (const feed of activeSettings) {
         if (feed !== this && !feed.pending && !feed.saving) feed.load(feed.page, { keepData: true, quiet: true })
       }
