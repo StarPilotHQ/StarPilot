@@ -187,6 +187,7 @@ class OnroadState:
   e2e_selected: bool | None = None
   e2e_slowdown: str | None = None
   extra_boost_active: bool = False
+  extra_boost_mps2: float | None = None
   e2e_preview_slowdown: str | None = None
   torque_utilization: float = 0.0
   personality: int = 1

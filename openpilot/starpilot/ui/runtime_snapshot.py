@@ -871,9 +871,9 @@ class RuntimeSnapshotAdapter:
               road_speed <= set_kph / 3.6 or speed_limit_braking):
             e2e_slowdown = "Slowing"
     extra_boost = getattr(display_force_stop, 'extraBoostMps2', 0.)
-    extra_boost_active = bool(
+    extra_boost_valid = bool(
       observed_experimental and display_long_active and not longitudinal_overridden and e2e_slowdown is None and
-      math.isfinite(extra_boost) and extra_boost >= .08 and
+      math.isfinite(extra_boost) and extra_boost > 0. and
       display_plan is not None and not getattr(display_plan, 'shouldStop', False) and getattr(display_plan, 'aTarget', 0.) > 0. and
       display_force_stop is not None and display_force_stop.version == 1 and
       0 < drive_id == display_force_stop.driveStartMonoTime < display_force_stop.modelMonoTime ==
@@ -887,7 +887,9 @@ class RuntimeSnapshotAdapter:
                          alert=alert, metric=bool(ui.is_metric), slc_offset_schedule=self._slc_offset_schedule,
                          experimental_available=bool(ui.has_longitudinal_control),
                          experimental_enabled=observed_experimental, e2e_selected=self._saved_e2e, e2e_slowdown=e2e_slowdown, e2e_preview_slowdown=e2e_preview_slowdown,
-                         extra_boost_active=extra_boost_active,
+                         extra_boost_active=extra_boost_valid and extra_boost >= .08,
+                         extra_boost_mps2=extra_boost if (extra_boost_valid and display_car_valid and
+                                                             not display_car.brakePressed) else 0.,
                          personality=list(Personality).index(persona),
                          lead_detected=bool(display_plan is not None and display_plan.hasLead),
                          gas_pressed_override=bool(display_events is not None and any(

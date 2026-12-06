@@ -191,6 +191,7 @@ void main() { fragColor=vertexColor; fragTexCoord=vertexTexCoord; gl_Position=mv
 
 class StatusEdge:
   def __init__(self, *, compact_boost=False):
+    self.compact_boost = compact_boost
     self.fragment = COMPACT_BOOST_FRAGMENT if compact_boost else FRAGMENT
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
@@ -340,7 +341,8 @@ class StatusEdge:
       now = rl.get_time()
       if self.boost_started is None:
         self.boost_started = now
-      return role, -self.pulse_strength(now - self.boost_started)
+      elapsed = now - self.boost_started
+      return role, -(.48 * math.sin(2 * math.pi * elapsed)**2 if self.compact_boost else self.pulse_strength(elapsed))
     self.boost_started = None
     return role, 0.
 
