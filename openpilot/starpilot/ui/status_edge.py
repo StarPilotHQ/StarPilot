@@ -18,11 +18,15 @@ BOOST_BODY = np.array((255, 220, 83), dtype=np.float32)
 BOOST_GLINT = np.array((255, 250, 219), dtype=np.float32)
 SAMPLES = 1024
 OVERRIDE = (145, 155, 149)
+CRUISE = (22, 127, 64)
+EXPERIMENTAL = (218, 111, 37)
+EXPERIMENTAL_DWELL = 0.75
+CRUISE_DWELL = 2.0
 OFF = (18, 40, 57)
 COLORS = {
   (10, 186, 181): ('07364D', '007FA4', '00CFD7', '77FFF0'),
-  (22, 127, 64): ('0A3F25', '07863C', '65D527', 'D7FF60'),
-  (218, 111, 37): ('B92B0C', 'F34B0D', 'FF9718', 'FFDA65'),
+  CRUISE: ('0A3F25', '07863C', '65D527', 'D7FF60'),
+  EXPERIMENTAL: ('B92B0C', 'F34B0D', 'FF9718', 'FFDA65'),
   (201, 34, 49): ('520D36', '882047', 'BD2055', 'EC4372'),
   (255, 105, 180): ('832667', 'B84088', 'F16BB3', 'FFACDA'),
   (139, 108, 197): ('482B91', '7549B5', 'AF87EB', 'D4BCFF'),
@@ -52,13 +56,15 @@ def smooth(value):
 
 class Sweep:
   def __init__(self):
+    self.single_lap = False
     self.role = self.started = None
     self.boosting = False
     self.pixels = np.full((SAMPLES, 4), 255, dtype=np.uint8)
     self.origin = self.pixels[:, :3].copy()
 
-  def select(self, role, diagonal, now, *, resized=False):
+  def select(self, role, diagonal, now, *, resized=False, single_lap=False):
     if role != self.role:
+      self.single_lap = single_lap
       self.origin[:] = self.pixels[:, :3]
       self.boosting = False
       self.started = None if self.role is None or role not in COLORS else now
@@ -70,6 +76,7 @@ class Sweep:
       self.pixels[:, :3] = self.static
 
   def start_boost(self, now):
+    self.single_lap = False
     self.boosting = True
     self.last_boost_lap = None
     self.origin[:] = self.pixels[:, :3]
@@ -125,7 +132,19 @@ class Sweep:
 
   def _advance_slingshot(self, elapsed, background):
     n = elapsed / LAP
-    if n >= 3:
+    if self.single_lap:
+      # The head makes one turn. Its trailing edge paints the resting gradient.
+      width = 0.24
+      if n < 1 + width:
+        head = n - 0.16 * math.sin(math.pi * min(n, 1)) ** 2
+        age = head - PHASE
+        heat = smooth(age / .035) * (1 - smooth(age / width))
+        moving = ramp(self.role)[(511 * heat).astype(int)]
+        color = moving + (self.static.astype(float) - moving) * smooth(age / width)[:, None]
+        alpha = smooth(age / .025)[:, None]
+        self.pixels[:, :3] = np.rint(background + (color - background) * alpha)
+        return
+    if self.single_lap or n >= 3:
       self.pixels[:, :3] = self.static
       self.started = None
       return
@@ -197,6 +216,7 @@ class StatusEdge:
   def __init__(self):
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
+    self.cruise_mode = self.pending_since = None
     self.established_role = None
     self.release_sweep = False
     self.solid_role = None
@@ -292,8 +312,28 @@ class StatusEdge:
     for source, target in self.corner_tiles:
       rl.draw_texture_pro(self.corner_mask, source, target, self.corner_origin, 0, color)
 
-  def draw(self, rect, segments, stroke, color, warning, *, boost=False, finish_boost=True, roundness=0.12, halves=(None, None)):
+  def cruise_handoff(self, role, active):
+    if not active or role not in (CRUISE, EXPERIMENTAL):
+      self.cruise_mode = self.pending_since = None
+      return role, False
+    single_lap = False
+    if self.cruise_mode is not None and role != self.cruise_mode:
+      now = rl.get_time()
+      if self.pending_since is None:
+        self.pending_since = now
+      dwell = CRUISE_DWELL if role == CRUISE else EXPERIMENTAL_DWELL
+      if now - self.pending_since < dwell or (self.sweep.started is not None and not self.sweep.boosting):
+        return self.cruise_mode, False
+      single_lap = role == CRUISE
+    self.cruise_mode = role
+    self.pending_since = None
+    return role, single_lap
+
+  def draw(self, rect, segments, stroke, color, warning, *, longitudinal_active=False, boost=False, finish_boost=True, roundness=0.12, halves=(None, None)):
     role = color.r, color.g, color.b
+    role, single_lap = self.cruise_handoff(role, longitudinal_active and not warning)
+    if role != (color.r, color.g, color.b):
+      color = rl.Color(*role, color.a)
     boost_changed = self.boost_active != boost
     self.boost_active = boost
     self.prepare()
@@ -334,7 +374,7 @@ class StatusEdge:
         self.sweep.stop_boost()
       if self.sweep.role != role:
         self.release_sweep = False
-      self.sweep.select(role, self.diagonal, now, resized=resized)
+      self.sweep.select(role, self.diagonal, now, resized=resized, single_lap=single_lap)
       if from_override and role in COLORS and self.established_role not in (None, role):
         self.release_sweep = True
         self.sweep.started = now
@@ -369,6 +409,7 @@ class StatusEdge:
         rl.unload_shader(self.shader)
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
+    self.cruise_mode = self.pending_since = None
     self.established_role = None
     self.release_sweep = False
     self.solid_role = None

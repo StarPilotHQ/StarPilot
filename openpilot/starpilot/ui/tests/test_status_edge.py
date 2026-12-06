@@ -99,3 +99,78 @@ def test_last_two_onroad_frames_land_without_a_bright_remnant():
     sweep.advance(1 + 3 * LAP - seconds_left)
     difference = sweep.pixels[:, :3].astype(int) - sweep.static
     assert np.max(np.abs(difference)) <= tolerance
+
+
+def test_cruise_border_dwell_and_one_lap_return(monkeypatch):
+  from openpilot.starpilot.ui.status_edge import CRUISE, EXPERIMENTAL, EXPERIMENTAL_DWELL, StatusEdge, rl
+
+  now = 0.
+  monkeypatch.setattr(rl, 'get_time', lambda: now)
+  edge = StatusEdge()
+
+  def frame(role, active=True):
+    shown, single = edge.cruise_handoff(role, active)
+    edge.sweep.select(shown, PHASE, now, single_lap=single)
+    edge.sweep.advance(now)
+    return shown
+
+  assert frame(CRUISE) == CRUISE
+  for i in range(1, 8 * 24):
+    now = i / 24
+    assert frame(EXPERIMENTAL if i // 12 % 2 else CRUISE) == CRUISE
+    assert edge.sweep.started is None
+
+  now = 9.
+  assert frame(CRUISE) == CRUISE
+  assert frame(EXPERIMENTAL) == CRUISE
+  now += EXPERIMENTAL_DWELL
+  assert frame(EXPERIMENTAL) == EXPERIMENTAL
+  for i in range(1, 77):
+    now = 9 + EXPERIMENTAL_DWELL + i / 24
+    role = frame(CRUISE)
+    if role == CRUISE:
+      break
+    assert edge.sweep.role == EXPERIMENTAL
+  assert role == CRUISE and edge.sweep.single_lap
+  start = now
+  origin = edge.sweep.pixels.copy()
+  now += .5 * LAP
+  frame(CRUISE)
+  assert np.any(origin[:200] != edge.sweep.pixels[:200])
+  np.testing.assert_array_equal(origin[512:], edge.sweep.pixels[512:])
+  now = start + LAP
+  frame(CRUISE)
+  np.testing.assert_array_equal(edge.sweep.pixels[:700, :3], edge.sweep.static[:700])
+  now = start + 1.25 * LAP
+  frame(CRUISE)
+  np.testing.assert_array_equal(edge.sweep.pixels[:, :3], edge.sweep.static)
+  assert edge.sweep.started is None
+
+
+def test_warning_control_loss_and_other_roles_cancel_pending_cruise_return(monkeypatch):
+  from openpilot.starpilot.ui.status_edge import CRUISE, EXPERIMENTAL, StatusEdge, rl
+
+  now = 0.
+  monkeypatch.setattr(rl, 'get_time', lambda: now)
+  for role, active in ((CRUISE, False), (OFF, False), ((10, 186, 181), False), ((201, 34, 49), True)):
+    edge = StatusEdge()
+    assert edge.cruise_handoff(EXPERIMENTAL, True) == (EXPERIMENTAL, False)
+    assert edge.cruise_handoff(CRUISE, True) == (EXPERIMENTAL, False)
+    assert edge.cruise_handoff(role, active) == (role, False)
+    now += 5
+    assert edge.cruise_handoff(CRUISE, True) == (CRUISE, False)
+
+
+def test_following_a_lead_brief_cruise_gaps_hold_orange(monkeypatch):
+  from openpilot.starpilot.ui.status_edge import CRUISE, EXPERIMENTAL, StatusEdge, rl
+
+  edge = StatusEdge()
+  monkeypatch.setattr(rl, 'get_time', lambda: now)
+  for frame in range(15 * 24):
+    now = frame / 24
+    requested = CRUISE if 8 <= frame % 48 < 44 else EXPERIMENTAL
+    assert edge.cruise_handoff(requested, True) == (EXPERIMENTAL, False)
+  now = 16.
+  assert edge.cruise_handoff(CRUISE, True) == (EXPERIMENTAL, False)
+  now += 2
+  assert edge.cruise_handoff(CRUISE, True) == (CRUISE, True)

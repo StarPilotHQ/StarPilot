@@ -499,7 +499,8 @@ class OnroadView:
                 phase=getattr(self, "_curve_glow_phase", None))
     rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
     self.status_edge.draw(road, 10, stroke, edge, state.alert.size != AlertSize.NONE or state.alert.critical,
-                          boost=boost_displayed(state), finish_boost=state.longitudinal_active and not state.traffic_mode,
+                          longitudinal_active=state.longitudinal_active, boost=boost_displayed(state),
+                          finish_boost=state.longitudinal_active and not state.traffic_mode,
                           halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))
     self._preview_badge(state)
 
@@ -586,7 +587,8 @@ class OnroadView:
       border, stroke = compact_border(state.customization)
       rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
       self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical,
-                            boost=boost_displayed(state), finish_boost=state.longitudinal_active and not state.traffic_mode,
+                            longitudinal_active=state.longitudinal_active, boost=boost_displayed(state),
+                            finish_boost=state.longitudinal_active and not state.traffic_mode,
                             roundness=compact_roundness(stroke),
                             halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))
     finally:
