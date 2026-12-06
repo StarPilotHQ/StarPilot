@@ -25,13 +25,19 @@ EXISTING_OWNERS_OR_DISTINCT_RECEIVERS = frozenset((
   CAR.GENESIS_GV80,
 ))
 
-def niro_requires_factory_cruise(cp, car_fw):
+def niro_alpha_fault_firmware(cp, car_fw):
   return (cp.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and
           cp.flags == (HyundaiFlags.CANFD | HyundaiFlags.EV | HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.CANFD_LKA_STEER_MSG_ALT) and
           any(fw.ecu == CarParams.Ecu.adas and fw.address == 0x730 and fw.bus == 1 and
               fw.fwVersion == b'\xf1\x00SG2 ADRV 1.00 1.05 220609' for fw in car_fw) and
           any(fw.ecu == CarParams.Ecu.fwdCamera and fw.address == 0x7C4 and fw.bus == 1 and
               fw.fwVersion == b'\xf1\x00SG2EMFC  AT USA LHD 1.01 1.08 99211-AT000 220531' for fw in car_fw))
+
+
+def niro_alpha_startup_fault(cp):
+  return (cp.alphaLongitudinalAvailable and not cp.pcmCruise and not cp.openpilotLongitudinalControl and
+          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == CarParams.SafetyModel.noOutput and
+          niro_alpha_fault_firmware(cp, cp.carFw))
 
 
 def carnival_long(cp):

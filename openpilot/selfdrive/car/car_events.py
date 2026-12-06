@@ -24,6 +24,8 @@ class CarEvents:
 
     from opendbc.car.gm.values import is_volt_cc_profile
     self.volt_cc_profile = CP.brand == "gm" and is_volt_cc_profile(CP)
+    from opendbc.car.hyundai.generic_hda2_startup import niro_alpha_startup_fault
+    self.niro_alpha_startup_fault = CP.brand == 'hyundai' and niro_alpha_startup_fault(CP)
     self.steering_unpressed = 0
     self.low_speed_alert = False
     self.no_steer_warning = False
@@ -158,7 +160,7 @@ class CarEvents:
       events.add(EventName.brakeHold)
     if CS.parkingBrake:
       events.add(EventName.parkBrake)
-    if CS.accFaulted:
+    if CS.accFaulted or self.niro_alpha_startup_fault:
       events.add(EventName.accFaulted)
     if CS.carNotReady:
       events.add(EventName.carNotReady)

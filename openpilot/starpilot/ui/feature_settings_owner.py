@@ -222,14 +222,6 @@ class FeatureSettingsOwner:
   def _alpha_long_rows(self, parked):
     capability = self._alpha_long_capability()
     if capability is None:
-      cp = self.vehicle_params()
-      if self._galaxy() and cp is not None and cp.pcmCruise and not cp.passive and not cp.dashcamOnly:
-        from opendbc.car.hyundai.generic_hda2_startup import niro_requires_factory_cruise
-        release, readable = read_saved(self.params, 'IsReleaseBranch', 8)
-        if readable and release in (None, b'0') and niro_requires_factory_cruise(cp, cp.carFw):
-          return (FeatureRow('AlphaLongitudinalEnabled', 'Alpha Longitudinal', 'Unavailable', status=True,
-                             reason='Factory cruise remains active because Alpha Long causes a cruise fault on this firmware.',
-                             level=SettingLevel.ADVANCED),)
       return ()
     raw, readable = read_saved(self.params, 'AlphaLongitudinalEnabled', 8)
     valid = readable and raw in (None, b'0', b'1')
