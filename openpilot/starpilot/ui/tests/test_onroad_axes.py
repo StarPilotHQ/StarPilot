@@ -41,6 +41,7 @@ class TestOnroadAxes(unittest.TestCase):
     self.ui = vehicle_ui(self.enterContext(TemporaryDirectory()),
                          carFingerprint='', openpilotLongitudinalControl=True, pcmCruise=False)
     car = self.ui.sm["carState"]
+    car.brakePressed = False
     car.canValid = True
     car.canTimeout = False
     car.cruiseState = NS(enabled=False)
@@ -466,6 +467,24 @@ class TestOnroadAxes(unittest.TestCase):
     sm['selfdriveState'].experimentalMode = False
     self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
 
+  def test_generic_slowdown_requires_continuous_deceleration(self):
+    show = self.adapter._show_generic_slowdown
+    for ms in range(0, 1000, 50):
+      self.assertEqual(show(-.35, NOW + ms * 1_000_000), ms >= 750)
+    self.assertFalse(show(-.2, NOW + 1_000_000_000))
+    self.assertTrue(show(-.5, NOW + 1_050_000_000))
+    self.assertFalse(show(-.35, NOW + 2_000_000_000))
+
+  def test_boost_rejects_brief_requests_and_accepts_sustained_requests(self):
+    from openpilot.starpilot.ui.onroad_conditional import BoostDisplay
+
+    boost = BoostDisplay()
+    for ms in range(0, 2000, 50):
+      self.assertFalse(boost.update(ms * 1_000_000, .16 if ms % 700 < 500 else .08))
+    for ms in range(2000, 3500, 50):
+      self.assertEqual(boost.update(ms * 1_000_000, .16), ms >= 3250)
+    self.assertFalse(boost.update(3_500_000_000, 0.))
+
   def test_extra_boost_needs_matching_current_plan_and_yields_to_slowdown(self):
     from openpilot.starpilot.ui.onroad_cem_gauge import gauge_data
 
@@ -543,7 +562,8 @@ class TestOnroadAxes(unittest.TestCase):
     for source, accel, stop, expected in (
       ('cruise', 0.0, False, '_gibbous_icon'),
       ('cruise', -1.0, False, '_gibbous_icon'),
-      ('e2e', -0.24, False, '_slowdown_icon'),
+      ('e2e', -0.24, False, '_gibbous_icon'),
+      ('e2e', -0.5, False, '_slowdown_icon'),
       ('e2e', -0.9, True, '_stop_icon'),
       ('lead0', -0.5, False, '_lead_icon'),
     ):

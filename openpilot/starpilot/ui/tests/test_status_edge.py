@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from openpilot.starpilot.ui.status_edge import LAP, OFF, PHASE, Sweep
 
@@ -126,7 +127,7 @@ def test_boost_repeats_until_release_and_curve_uses_one_warm_cue(monkeypatch):
     now = i / 24
     role, pulse = edge.glow(CRUISE, False, None, True, True)
     assert role == CRUISE
-    if i % 16 == 6:
+    if i % 24 == 12:
       assert pulse < -.479
   assert edge.glow(CRUISE, False, None, True, False) == (CRUISE, 0)
   for i in range(120):
@@ -152,10 +153,11 @@ def test_boost_repeats_until_release_and_curve_uses_one_warm_cue(monkeypatch):
   assert edge.curve_started == now
 
 
-def test_compact_boost_breathes_once_per_second_until_release(monkeypatch):
+@pytest.mark.parametrize("compact", [False, True])
+def test_boost_breathes_once_per_second_until_release(monkeypatch, compact):
   from openpilot.starpilot.ui.status_edge import CRUISE, StatusEdge, rl
 
-  edge = StatusEdge(compact_boost=True)
+  edge = StatusEdge(compact_boost=compact)
   monkeypatch.setattr(rl, 'get_time', lambda: now)
   for i in range(121):
     now = 30 + i / 24
@@ -167,13 +169,14 @@ def test_compact_boost_breathes_once_per_second_until_release(monkeypatch):
   assert edge.glow(CRUISE, False, None, True, False) == (CRUISE, 0.)
 
 
-def test_compact_finishes_only_the_displayed_breath(monkeypatch):
+@pytest.mark.parametrize("compact", [False, True])
+def test_finishes_only_the_displayed_breath(monkeypatch, compact):
   from openpilot.starpilot.ui.status_edge import CRUISE, StatusEdge, rl
 
   monkeypatch.setattr(rl, 'get_time', lambda: now)
   for release_frame in (3, 12, 19, 24, 39):
-    edge = StatusEdge(compact_boost=True)
-    reference = StatusEdge(compact_boost=True)
+    edge = StatusEdge(compact_boost=compact)
+    reference = StatusEdge(compact_boost=compact)
     end = ((release_frame - 1 + 23) // 24) * 24
     for frame in range(73):
       now = 30 + frame / 24
@@ -182,7 +185,7 @@ def test_compact_finishes_only_the_displayed_breath(monkeypatch):
       assert abs(actual - expected) < 1e-9
 
   for cancel in ('warning', 'curve', 'disengage', 'override', 'resume'):
-    edge = StatusEdge(compact_boost=True)
+    edge = StatusEdge(compact_boost=compact)
     for frame in range(17):
       now = frame / 24
       edge.glow(CRUISE, False, None, True, frame < 12)

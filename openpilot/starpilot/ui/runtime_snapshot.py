@@ -364,6 +364,8 @@ class RuntimeSnapshotAdapter:
     self._traffic_map_assigned = False
     self._traffic_profile_valid = False
     self._personality_notice = PersonalityNotice()
+    self._slowdown_since = None
+    self._slowdown_last = None
     self._drive_mode_notice = DriveModeNotice(ui_state.params)
     self._stopped_timer = StoppedTimer()
     self._replay_stopped_history = False
@@ -433,6 +435,15 @@ class RuntimeSnapshotAdapter:
   def connectivity_allowed(self) -> bool:
     """Fresh effective offroad admission for connectivity setup, regardless of ignition."""
     return self.confirmed_offroad()
+
+  def _show_generic_slowdown(self, target: float | None, now_ns: int) -> bool:
+    if target is None or target > -.30:
+      self._slowdown_since = self._slowdown_last = None
+      return False
+    if self._slowdown_last is None or not 0 <= now_ns - self._slowdown_last <= 250_000_000:
+      self._slowdown_since = now_ns
+    self._slowdown_last = now_ns
+    return target <= -.45 or now_ns - self._slowdown_since >= 750_000_000
 
   def build(self, mode: ShellMode, selected: Destination = Destination.STAR, *, compact_y: float = 0,
             compact_scroll_x: float = 0, sidebar_expanded: bool = True, now_ns: int | None = None,
@@ -870,6 +881,9 @@ class RuntimeSnapshotAdapter:
           if (source != 'cruise' or set_kph is None or road_speed is None or
               road_speed <= set_kph / 3.6 or speed_limit_braking):
             e2e_slowdown = "Slowing"
+    generic_target = target if e2e_slowdown == "Slowing" and not speed_limit_braking else None
+    if not self._show_generic_slowdown(generic_target, now_ns) and generic_target is not None:
+      e2e_slowdown = None
     extra_boost = getattr(display_force_stop, 'extraBoostMps2', 0.)
     extra_boost_valid = bool(
       observed_experimental and display_long_active and not longitudinal_overridden and e2e_slowdown is None and

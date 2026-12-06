@@ -31,7 +31,7 @@ from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, Mi
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.onroad_curve import (GlowPhase, active_curve_curvature, controlling as curve_controlling,
                                                 glow_color, intensity, render_glow, status_label)
-from openpilot.starpilot.ui.onroad_conditional import CompactBoostDisplay, boost_display_allowed, boost_displayed, stop_active
+from openpilot.starpilot.ui.onroad_conditional import BoostDisplay, boost_display_allowed, boost_displayed, stop_active
 from openpilot.starpilot.ui import horizon
 from openpilot.starpilot.ui.onroad_corner import CornerHintCache, render_corner_hint
 from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget, SteeringWheelWidget
@@ -149,6 +149,8 @@ class JetlinkRenderLayer(Protocol):
 
 
 class OnroadView:
+  boost_display: BoostDisplay | None = None
+
   preview_pip_layer: PipLayer | None
   jetlink_status: JetlinkRenderLayer
 
@@ -157,7 +159,7 @@ class OnroadView:
                background_layer: OverlayLayer | None = None, projection_viewport: tuple[float, float] | None = None,
                wall_clock: Callable[[], datetime | None] | None = None):
     self.projection_viewport = projection_viewport
-    self.compact_boost_display = CompactBoostDisplay() if fonts.profile == Profile.COMPACT and projection_viewport is None else None
+    self.boost_display = BoostDisplay() if projection_viewport is None else None
     self.wall_clock = wall_clock or (lambda: datetime.now().astimezone())
     self._corner_cache = CornerHintCache()
     self.quick_select_layer = None
@@ -413,6 +415,7 @@ class OnroadView:
     return getattr(self, "pip_layer", None) if state.camera_available else getattr(self, "preview_pip_layer", None)
 
   def _large(self, state: OnroadState) -> None:
+    state = self._boost_state(state, state)
     width, height = self.projection_viewport or (state.viewport_width, 1080)
     right_shift = width - 1860
     frame = rl.Rectangle(0, 0, width, height)
@@ -519,23 +522,23 @@ class OnroadView:
                   phase=getattr(self, "_curve_glow_phase", None))
     rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
     self.status_edge.draw(road, 10, stroke, edge, state.alert.size != AlertSize.NONE or state.alert.critical,
-                          curvature=curvature, longitudinal_active=state.longitudinal_active, boost=boost_displayed(state),
+                          curvature=curvature, longitudinal_active=state.longitudinal_active, boost=state.extra_boost_active,
+                          boost_allowed=boost_display_allowed(state),
                           halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))
     self._preview_badge(state)
 
+  def _boost_state(self, state, edge_state):
+    if self.boost_display is None:
+      return state
+    sample = state.extra_boost_mps2
+    allowed = boost_display_allowed(edge_state) and active_curve_curvature(edge_state) is None
+    now = state.observed_ns or int(rl.get_time() * 1e9)
+    visible = self.boost_display.update(now, sample if sample is not None and allowed else 0.)
+    return replace(state, extra_boost_active=visible) if sample is not None and visible != state.extra_boost_active else state
+
   def _compact(self, state: OnroadState) -> None:
-    edge_state = state if self.compact_boost_display is None else compact_edge_state(state)
-    if self.compact_boost_display is not None:
-      boost = state.extra_boost_mps2
-      if boost is None or not boost_display_allowed(edge_state) or active_curve_curvature(edge_state) is not None:
-        sample = 0.
-      else:
-        sample = boost
-      now_ns = state.observed_ns or int(rl.get_time() * 1e9)
-      visible = self.compact_boost_display.update(now_ns, sample)
-      if boost is not None and visible != state.extra_boost_active:
-        state = replace(state, extra_boost_active=visible)
-        edge_state = replace(edge_state, extra_boost_active=visible)
+    state = self._boost_state(state, compact_edge_state(state))
+    edge_state = compact_edge_state(state) if self.boost_display is not None else state
     frame = rl.Rectangle(0, 0, 476, 240)
     driver_camera = state.appearance.camera_view == CameraViewChoice.DRIVER or state.reverse_driver_camera
     stock_layer = getattr(self, "stock_confidence_layer", None)

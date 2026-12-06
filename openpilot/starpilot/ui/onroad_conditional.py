@@ -73,8 +73,8 @@ def boost_displayed(state: OnroadState) -> bool:
   return state.extra_boost_active and boost_display_allowed(state)
 
 
-class CompactBoostDisplay:
-  """Stabilize the C4 indicator without retaining stale or suppressed Boost."""
+class BoostDisplay:
+  """Stabilize the Boost indicator without retaining stale or suppressed Boost."""
 
   def __init__(self) -> None:
     self.active = False
@@ -86,12 +86,12 @@ class CompactBoostDisplay:
       self.active = False
       self.edge_ns = None
     self.last_ns = now_ns
-    eligible = 0. < boost < float('inf') and (boost < .06 if self.active else boost >= .08)
+    eligible = 0. < boost < float('inf') and (boost < .06 if self.active else boost >= .12)
     if not eligible:
       self.edge_ns = None
     elif self.edge_ns is None:
       self.edge_ns = now_ns
-    elif now_ns - self.edge_ns >= 500_000_000:
+    elif now_ns - self.edge_ns >= (500_000_000 if self.active else 1_250_000_000):
       self.active = not self.active
       self.edge_ns = None
     return self.active

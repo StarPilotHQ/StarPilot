@@ -191,7 +191,6 @@ void main() { fragColor=vertexColor; fragTexCoord=vertexTexCoord; gl_Position=mv
 
 class StatusEdge:
   def __init__(self, *, compact_boost=False):
-    self.compact_boost = compact_boost
     self.fragment = COMPACT_BOOST_FRAGMENT if compact_boost else FRAGMENT
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
@@ -338,13 +337,11 @@ class StatusEdge:
         self.curve_left = now
       elif now - self.curve_left >= CRUISE_DWELL:
         self.curve_started = self.curve_left = None
-    if longitudinal_active and boost_allowed and (boost or self.compact_boost and self.boost_started is not None):
+    if longitudinal_active and boost_allowed and (boost or self.boost_started is not None):
       now = rl.get_time()
       if self.boost_started is None:
         self.boost_started = now
       elapsed = now - self.boost_started
-      if not self.compact_boost:
-        return role, -self.pulse_strength(elapsed)
       if boost:
         # Only finish a breath that has already been displayed.
         self.boost_breath_end = self.boost_started + math.ceil(elapsed)
