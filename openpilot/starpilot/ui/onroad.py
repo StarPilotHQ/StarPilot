@@ -39,7 +39,7 @@ from openpilot.starpilot.ui.onroad_widget_style import draw_top_scrim
 from openpilot.starpilot.ui.onroad_cem_gauge import AetherGauge
 from openpilot.starpilot.ui.live_developer_sidebar import render_sidebar as render_live_sidebar
 from openpilot.starpilot.ui.layout_preview_sidebar import SIDEBAR_WIDTH
-from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState, manual_slc_confirmation, slc_action_occludes
+from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadState, is_personality_notice, manual_slc_confirmation, slc_action_occludes
 from openpilot.starpilot.ui.onroad_stopped_timer import duration_color, duration_text, timer_size
 from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
 from openpilot.starpilot.ui.onroad_navigation import NavigationCard
@@ -129,6 +129,17 @@ def displayed_edge_color(state: OnroadState) -> rl.Color:
   handoff_visible = state.alert.size == AlertSize.NONE and not state.alert.critical
   return axis_status_color(state, initial_gas=state.initial_gas_handoff and handoff_visible,
                            initial_steering=state.initial_aol_handoff and handoff_visible)
+
+
+def compact_edge_state(state: OnroadState) -> OnroadState:
+  """Keep transient profile notices from resetting the native C4 border."""
+  alert = state.alert
+  info_notice = (alert.alert_type in ("driveModeChanged/warning", "userBookmark/permanent") and
+                 alert.size in (AlertSize.SMALL, AlertSize.MID) and not alert.critical and
+                 not alert.user_prompt and alert.visual_alert == 0)
+  if is_personality_notice(alert) or info_notice:
+    return replace(state, alert=OnroadAlert())
+  return state
 
 
 class JetlinkRenderLayer(Protocol):
@@ -513,9 +524,10 @@ class OnroadView:
     self._preview_badge(state)
 
   def _compact(self, state: OnroadState) -> None:
+    edge_state = state if self.compact_boost_display is None else compact_edge_state(state)
     if self.compact_boost_display is not None:
       boost = state.extra_boost_mps2
-      if boost is None or not boost_display_allowed(state) or active_curve_curvature(state) is not None:
+      if boost is None or not boost_display_allowed(edge_state) or active_curve_curvature(edge_state) is not None:
         sample = 0.
       else:
         sample = boost
@@ -523,6 +535,7 @@ class OnroadView:
       visible = self.compact_boost_display.update(now_ns, sample)
       if boost is not None and visible != state.extra_boost_active:
         state = replace(state, extra_boost_active=visible)
+        edge_state = replace(edge_state, extra_boost_active=visible)
     frame = rl.Rectangle(0, 0, 476, 240)
     driver_camera = state.appearance.camera_view == CameraViewChoice.DRIVER or state.reverse_driver_camera
     stock_layer = getattr(self, "stock_confidence_layer", None)
@@ -541,7 +554,7 @@ class OnroadView:
       self._stock_confidence_last_drive_frame = state.stock_confidence_drive_frame
     else:
       self._stock_confidence_last_source_ns = None
-    color = displayed_edge_color(state)
+    color = displayed_edge_color(edge_state)
     rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
     clip.begin_scissor_mode(0, 0, 476, 240)
     try:
@@ -604,8 +617,9 @@ class OnroadView:
     try:
       border, stroke = compact_border(state.customization)
       rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
-      self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical,
-                            curvature=active_curve_curvature(state), longitudinal_active=state.longitudinal_active, boost=boost_displayed(state),
+      self.status_edge.draw(border, 16, stroke, color, edge_state.alert.size != AlertSize.NONE or edge_state.alert.critical,
+                            curvature=active_curve_curvature(edge_state), longitudinal_active=state.longitudinal_active,
+                            boost=boost_displayed(edge_state),
                             roundness=compact_roundness(stroke),
                             halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))
     finally:
