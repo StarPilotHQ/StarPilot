@@ -146,7 +146,17 @@ class SpeedLimitWidget:
       if not defer_confirmation:
         self.render_confirmation(state)
       return
-    self._sign(state, bounds, now)
+    from openpilot.starpilot.ui.onroad_state import horizon_speed_group
+    if horizon_speed_group(self.profile, state):
+      rl.rl_push_matrix()
+      try:
+        rl.rl_translatef(bounds[0], bounds[1], 0)
+        rl.rl_scalef(.88, .88, 1)
+        self._sign(state, (0, 0, 0, 0), now)
+      finally:
+        rl.rl_pop_matrix()
+    else:
+      self._sign(state, bounds, now)
 
   def render_confirmation(self, state: OnroadState, pressed=None):
     bounds = speed_limit_bounds(self.profile, state)
@@ -289,7 +299,10 @@ class SpeedLimitWidget:
       # Snap only the final draw, after fitting the visible glyphs inside the sign.
       origin = round(x + ((center_x if cx is None else cx) - (left + right) / 2) * scale)
       y = round(top + (ink_top - a) * scale)
-      draw_text(self.fonts, text, role, size * text_scale, origin, y, color)
+      if state.horizon_layout and large:
+        self.fonts.draw(text, role, size * text_scale, origin, y, color)
+      else:
+        draw_text(self.fonts, text, role, size * text_scale, origin, y, color)
       return origin + left * scale, y + a * scale, origin + right * scale, y + b * scale
 
     vienna_center_y = 67
@@ -328,21 +341,27 @@ class SpeedLimitWidget:
         # The number sits on the shared row; without an offset the outline centers on the heading and number.
         top = card_top + (SHARED_NUMBER_ROW - number_center) * scale
         outline_row = outline_row if offset_text else 54.5
-      draw = self.shapes.thick_outline if shown.limit_in_use else self.shapes.outline
-      draw(x + center_x * scale, top + outline_row * scale, IN_USE if shown.limit_in_use else white,
-           scale=scale * sign_scale, width_scale=SIGN_HEIGHT * 4 / 5 / SIGN_WIDTH)
+      if state.horizon_layout and large:
+        span = SIGN_HEIGHT * sign_scale * scale
+        rect = rl.Rectangle(x + center_x * scale - .4 * span, top + outline_row * scale - .5 * span, .8 * span, span)
+        rl.draw_rectangle_rounded_lines_ex(rect, .17, 16, (3.3 if shown.limit_in_use else 2.) * scale, IN_USE if shown.limit_in_use else white)
+      else:
+        draw = self.shapes.thick_outline if shown.limit_in_use else self.shapes.outline
+        draw(x + center_x * scale, top + outline_row * scale, IN_USE if shown.limit_in_use else white,
+             scale=scale * sign_scale, width_scale=SIGN_HEIGHT * 4 / 5 / SIGN_WIDTH)
 
+    heading_role = FontRole.BOLD if state.horizon_layout and large else FontRole.SEMI_BOLD
     heading_size = HEADING_SIZE if not vienna else 18
     if vienna and self.profile == Profile.LARGE and not shown.pending:
       heading_size = 21
     if not vienna:
       heading_size *= LABEL_SCALE[self.profile]
-    left, right, a, b = ink(heading, FontRole.SEMI_BOLD, heading_size)
+    left, right, a, b = ink(heading, heading_role, heading_size)
     # Leave room for a pending limit's arrow (12 wide plus a 6 gap) beside the heading.
-    fit = (92 if large and heading == "VISION" else 108) - (18 if arrow_direction else 0)
+    fit = ((82 if state.horizon_layout else 92) if large and heading == "VISION" else 108) - (18 if arrow_direction else 0)
     if not vienna and right - left > fit:
       heading_size *= fit / (right - left)
-      left, right, a, b = ink(heading, FontRole.SEMI_BOLD, heading_size)
+      left, right, a, b = ink(heading, heading_role, heading_size)
     arrow_scale = 1.
     if vienna:
       # Fit the heading and arrow inside the circle at the top of their ink.
@@ -353,12 +372,12 @@ class SpeedLimitWidget:
       if row_width + gap > width:
         arrow_scale = (width - gap) / row_width
         heading_size *= arrow_scale
-        left, right, a, b = ink(heading, FontRole.SEMI_BOLD, heading_size)
+        left, right, a, b = ink(heading, heading_role, heading_size)
     heading_width = right - left
     # The small arrow's visible ink is 12 x 16, with a six-pixel label gap.
     arrow_width = 12 * arrow_scale
     header_left = center_x - (heading_width + (6 + arrow_width if arrow_direction else 0)) / 2
-    centered(heading, FontRole.SEMI_BOLD, heading_size, header_y - (b - a) / 2, color, header_left + heading_width / 2)
+    centered(heading, heading_role, heading_size, header_y - (b - a) / 2, color, header_left + heading_width / 2)
     if arrow_direction:
       self.shapes.arrow('compact', round(x + (header_left + heading_width + 6 + arrow_width / 2) * scale),
                         round(top + header_y * scale), arrow_direction, color, scale=scale * arrow_scale)
@@ -386,6 +405,11 @@ class SpeedLimitWidget:
         offset_size *= .95
     if vienna:
       centered(shown.posted_text, role, size, number_top, color)
+    elif state.horizon_layout and large:
+      left, right = ink(shown.posted_text, role, size)[:2]
+      a, b = ink('0123456789', role, size)[2:]
+      self.fonts.draw(shown.posted_text, role, size * text_scale, x + (center_x - (left + right) / 2) * scale,
+                      top + (number_center - (a + b) / 2) * scale, color)
     else:
       draw_speed_row(self.fonts, shown.posted_text, role, size * text_scale, x + center_x * scale,
                      top + number_center * scale, color, '0123456789')

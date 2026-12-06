@@ -41,7 +41,7 @@ def params(car, topology="lfa", *, hybrid=False, adas=False, release=False, alph
 
 
 def source_frames(cp, topology, *, speed=36.0, measured=0.0, gear=5, brake=False, gas=False,
-                  cruise=True, wrong_fuel=False, packer=None):
+                  cruise=True, wrong_fuel=False, packer=None, lkas_values=None):
   can = CanBus(cp)
   if packer is None:
     packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
@@ -65,7 +65,7 @@ def source_frames(cp, topology, *, speed=36.0, measured=0.0, gear=5, brake=False
              ("SCC_CONTROL", scc_bus, {"ACCMode": 0}),
              ("SCC_CONTROL", scc_bus, {"ACCMode": int(cruise)})]
   if topology.startswith("lka"):
-    entries.append(("LKAS_ALT" if topology == "lka_alt" else "LKAS", can.CAM, {}))
+    entries.append(("LKAS_ALT" if topology == "lka_alt" else "LKAS", can.CAM, lkas_values or {}))
   return packer, [packer.make_can_msg(name, bus, values) for name, bus, values in entries]
 
 
@@ -85,13 +85,13 @@ class TestHyundaiCcncAngleTwo(unittest.TestCase):
     return safety
 
   def joined(self, car, topology, *, hybrid=False, adas=False, speed=36.0, measured=0.0, gear=5,
-             brake=False, gas=False, cruise=True, desired=1.0, display=False):
+             brake=False, gas=False, cruise=True, desired=1.0, display=False, lkas_values=None):
     cp = params(car, topology, hybrid=hybrid, adas=adas, release=True, alpha=True)
     can = CanBus(cp)
     state = CarState(cp)
     parsers = state.get_can_parsers(cp)
     packer, frames = source_frames(cp, topology, speed=speed, measured=measured, gear=gear,
-                                   brake=brake, gas=gas, cruise=cruise)
+                                   brake=brake, gas=gas, cruise=cruise, lkas_values=lkas_values)
     safety = self.mode(cp)
     for frame in frames:
       self.assertTrue(safety.safety_rx_hook(self.packet(frame)), (car, topology, hex(frame[0])))
@@ -179,6 +179,13 @@ class TestHyundaiCcncAngleTwo(unittest.TestCase):
     safety.set_controls_allowed(False)
     self.assertEqual(safety.safety_fwd_hook(2, 0x362), 0)
     self.assertFalse(safety.safety_tx_hook(self.packet(active[0])))
+
+  def test_santa_fe_hybrid_hda2_clears_factory_fca_esa_status(self):
+    car = CAR.HYUNDAI_SANTA_FE_HEV_5TH_GEN
+    _, _, safety, _, _, steering, _, _ = self.joined(car, "lka_alt", hybrid=True, lkas_values={"FCA_ESA_CtrlSta": 1})
+    self.assertEqual(steering[0][0], 0x110)
+    self.assertEqual(steering[0][1][13] & 0x8, 0)
+    self.assertTrue(safety.safety_tx_hook(self.packet(steering[0])))
 
   def test_stock_ownership_topology_and_joint_firmware_discovery(self):
     for car in CARS:

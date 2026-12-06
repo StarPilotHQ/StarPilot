@@ -1,8 +1,7 @@
 """Default-off onroad cabin observation; never starts cameras or controls a car."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
-import math
 import os
 from pathlib import Path
 import signal
@@ -32,44 +31,19 @@ RESUME_SKEW_NS = 5_000_000
 BASE_INTERVAL_NS = 1_000_000_000
 FOLLOWUP_INTERVAL_NS = 300_000_000
 FOLLOWUP_WINDOW_NS = 1_000_000_000
+BACKOFF_START_NS = SOURCE_TTL_NS * 4 // 5
+MAX_BACKOFF_FACTOR = 4
 MODEL_RETRY_NS = 5_000_000_000
 DIAGNOSTIC_INTERVAL_NS = 30_000_000_000
 HEALTH_INTERVAL_NS = 60_000_000_000
 MAX_BUFFER_BYTES = 32 * 1024 * 1024
 
 
-class CpuBudget:
-  """Frozen V-ASM cadence scaling over the fresh deviceState reported cores."""
-
-  def __init__(self):
-    self.factor = 1.0
-    self.last_mono_ns: int | None = None
-
-  def update(self, usage: Iterable[int | float] | None, *, now_mono_ns: int,
-             cores: tuple[int, ...] | None = None) -> float:
-    try:
-      values = list(usage) if usage is not None and not isinstance(usage, (str, bytes)) else []
-      if cores is not None:
-        values = [values[core] for core in cores if core < len(values)]
-    except TypeError:
-      values = []
-    if (type(now_mono_ns) is not int or now_mono_ns < 0 or
-        (self.last_mono_ns is not None and now_mono_ns < self.last_mono_ns) or
-        not values or len(values) > 32 or
-        any(type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 100 for value in values)):
-      self.factor = 4.0
-      self.last_mono_ns = now_mono_ns if type(now_mono_ns) is int and now_mono_ns >= 0 else None
-      return self.factor
-    average = sum(values) / len(values)
-    hot = sum(value >= 89.0 for value in values)
-    average_target = 1.0 if average < 74.0 else 1.0 + (average - 74.0) / 8.0
-    hot_target = 1.0 + max(0, hot - 4 + 1) * 0.5
-    target = min(max(average_target, hot_target), 4.0)
-    dt = (now_mono_ns - self.last_mono_ns) / 1e9 if self.last_mono_ns is not None else 0.0
-    alpha = min(1.0 - math.exp(-0.8 * dt), 1.0)
-    self.factor = min(max(target * alpha + self.factor * (1.0 - alpha), 1.0), 4.0)
-    self.last_mono_ns = now_mono_ns
-    return self.factor
+def _post_completion_interval_ns(base_interval_ns: int, inference_duration_ns: int) -> int:
+  """Keep healthy cadence; increase the wait from 1x at 400 ms to 4x at 500 ms."""
+  ramp_ns = SOURCE_TTL_NS - BACKOFF_START_NS
+  slowdown_ns = min(max(inference_duration_ns - BACKOFF_START_NS, 0), ramp_ns)
+  return base_interval_ns + base_interval_ns * (MAX_BACKOFF_FACTOR - 1) * slowdown_ns // ramp_ns
 
 
 @dataclass(frozen=True)
@@ -180,13 +154,13 @@ class VASMRuntime:
     self.model: VASMInference | None = None
     self.last_model_attempt_ns = -MODEL_RETRY_NS
     self.policy = WarningPolicy()
-    self.cpu_budget = CpuBudget()
     self.client = None
     self.last_pair_offset_ns: int | None = None
     self.last_frame_id = -1
     self.last_eof_boot_ns = 0
     self.camera_after_boot_ns = 0
     self.last_processed_ns = 0
+    self.last_inference_duration_ns = 0
     self.last_side_mono_ns = {"left": 0, "right": 0}
     self.side_frame_id = {"left": 0, "right": 0}
     self.side_eof_boot_ns = {"left": 0, "right": 0}
@@ -222,6 +196,7 @@ class VASMRuntime:
     self.last_frame_id = -1
     self.last_eof_boot_ns = 0
     self.last_processed_ns = 0
+    self.last_inference_duration_ns = 0
     self.last_side_mono_ns = {"left": 0, "right": 0}
     self.side_frame_id = {"left": 0, "right": 0}
     self.side_eof_boot_ns = {"left": 0, "right": 0}
@@ -319,9 +294,7 @@ class VASMRuntime:
         self.client.connect(False)
         return None
       base_interval_ns = FOLLOWUP_INTERVAL_NS if now_ns < self.followup_until_ns else BASE_INTERVAL_NS
-      cpu_usage = getattr(self.messages["deviceState"], "cpuUsagePercent", None)
-      interval_ns = int(base_interval_ns * self.cpu_budget.update(
-        cpu_usage, now_mono_ns=now_ns, cores=self.inference_cores))
+      interval_ns = _post_completion_interval_ns(base_interval_ns, self.last_inference_duration_ns)
       if self.last_processed_ns and now_ns - self.last_processed_ns < interval_ns:
         return None
       frame = copy_cabin_nv12(self.client)
@@ -350,8 +323,10 @@ class VASMRuntime:
       source_mono_ns = eof_boot_ns - offset_ns
       previous_side_ns = self.last_side_mono_ns[side]
       dt = (source_mono_ns - previous_side_ns) / 1e9 if previous_side_ns else interval_ns / 1e9
+      inference_started_ns = self.mono_clock()
       score = self.model.infer_nv12(image, width=image.shape[1], height=image.shape[0] * 2 // 3,
                                     annotation=self.saved.preferences.annotation, side=side)
+      inference_duration_ns = self.mono_clock() - inference_started_ns
       if score is None:
         self._diagnostic(self.mono_clock(), "stale", "inference", detail=self.model.last_error, side=side)
         self.model = None
@@ -361,24 +336,31 @@ class VASMRuntime:
       self.messages.update(0)
       saved_current = self._settings_current()
       after = self.pair_clock()
-      if (after is None or abs((after[1] - after[0]) - offset_ns) > RESUME_SKEW_NS or
-          not 0 <= after[1] - eof_boot_ns <= SOURCE_TTL_NS):
-        self._reset("stale", now_ns, reason="camera_expired_after_inference",
-                    frame_age_ms=(after[1] - eof_boot_ns) / 1e6 if after is not None else None,
-                    inference_ms=(self.mono_clock() - pair[0]) / 1e6)
+      if (after is None or inference_duration_ns < 0 or abs((after[1] - after[0]) - offset_ns) > RESUME_SKEW_NS or
+          after[1] < eof_boot_ns):
+        self._reset("stale", self.mono_clock(), reason="clock_changed_after_inference")
         return None
       if not saved_current or not self._fresh_authority(after[0]):
         self._reset("unavailable", after[0], reason="state_or_settings_after_inference", settings_current=saved_current)
+        return None
+      self.last_processed_ns = after[0]
+      self.last_inference_duration_ns = inference_duration_ns
+      self.next_side = sides[(sides.index(side) + 1) % len(sides)]
+      if after[1] - eof_boot_ns > SOURCE_TTL_NS:
+        self._diagnostic(after[0], "stale", "camera_expired_after_inference",
+                         frame_age_ms=(after[1] - eof_boot_ns) / 1e6,
+                         inference_ms=(after[0] - pair[0]) / 1e6)
+        self.status = "stale"
+        self.sequence += 1
+        self.emit(self._observation("stale", after[0], after[1], eof_boot_ns, frame_id, side))
         return None
       if self.policy.threshold != self.saved.preferences.confidence or \
          self.policy.smooth_seconds != self.saved.preferences.smooth_seconds:
         self.policy = WarningPolicy(threshold=self.saved.preferences.confidence,
                                     smooth_seconds=self.saved.preferences.smooth_seconds)
       self.policy.update(side, [1.0 - score, score, 0.0], now=source_mono_ns / 1e9, dt=dt)
-      self.last_processed_ns = after[0]
       self.last_side_mono_ns[side] = source_mono_ns
       self.side_frame_id[side], self.side_eof_boot_ns[side] = frame_id, eof_boot_ns
-      self.next_side = sides[(sides.index(side) + 1) % len(sides)]
       state = self.policy.state(source_mono_ns / 1e9)
       if state.display_left or state.display_right:
         self.followup_until_ns = after[0] + FOLLOWUP_WINDOW_NS

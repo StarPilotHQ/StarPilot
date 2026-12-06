@@ -249,14 +249,21 @@ assert 'opendbc.car.car_helpers' not in sys.modules
     self.assertIn('child-reaped', events)
 
   def test_reexec_uses_the_existing_manager_launcher(self):
+    previous = signal.getsignal(signal.SIGUSR2)
+
+    def check_signal_during_exec(*_):
+      self.assertEqual(signal.getsignal(signal.SIGUSR2), signal.SIG_IGN)
+
     with patch.object(sys, 'argv', ['-c', daemon._CLEAN_IMAGE]), \
-         patch.object(daemon, '_run', return_value=True), patch.object(daemon.os, 'execv') as execute:
+         patch.object(daemon, '_run', return_value=True), \
+         patch.object(daemon.os, 'execv', side_effect=check_signal_during_exec) as execute:
       daemon.main()
       executable, argv = execute.call_args.args
       self.assertEqual(executable, sys.executable)
       self.assertEqual(argv[:2], [sys.executable, '-c'])
       self.assertEqual(argv[-1], daemon._CLEAN_IMAGE)
       self.assertIn("launcher('openpilot.starpilot.flm.offroad_daemon', 'steerlearnerd')", argv[2])
+    self.assertEqual(signal.getsignal(signal.SIGUSR2), previous)
     with patch.object(sys, 'argv', ['-c', daemon._CLEAN_IMAGE]), \
          patch.object(daemon, '_run', return_value=None), patch.object(daemon.os, 'execv') as execute:
       daemon.main()

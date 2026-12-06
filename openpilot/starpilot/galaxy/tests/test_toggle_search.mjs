@@ -43,6 +43,35 @@ test("global search reads every current settings section and nested page, then r
   assert.deepEqual(state.entries, [])
 })
 
+test("changing driving mode refreshes an open search and clears a closed search", (t) => {
+  const listeners = new EventTarget()
+  t.mock.method(listeners, "addEventListener")
+  t.mock.method(listeners, "removeEventListener")
+  for (const [property, value] of Object.entries({
+    window: listeners,
+    document: listeners,
+    addEventListener: listeners.addEventListener.bind(listeners),
+    removeEventListener: listeners.removeEventListener.bind(listeners),
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, property)
+    Object.defineProperty(globalThis, property, { configurable: true, value })
+    t.after(() => original ? Object.defineProperty(globalThis, property, original) : delete globalThis[property])
+  }
+  const index = { stop: t.mock.fn(), load: t.mock.fn() }
+  const search = { state: { open: false }, onOutsidePointer() {}, index, settingsEnabled: true, showResults: true }
+  ToggleSearch.mounted.call(search)
+  listeners.dispatchEvent(new Event("galaxy-driving-mode-changed"))
+  assert.equal(index.stop.mock.callCount(), 1)
+  assert.equal(index.load.mock.callCount(), 1)
+  search.showResults = false
+  listeners.dispatchEvent(new Event("galaxy-driving-mode-changed"))
+  assert.equal(index.stop.mock.callCount(), 2)
+  assert.equal(index.load.mock.callCount(), 1)
+  ToggleSearch.beforeUnmount.call(search)
+  listeners.dispatchEvent(new Event("galaxy-driving-mode-changed"))
+  assert.equal(index.stop.mock.callCount(), 3)
+})
+
 test("search revokes cached labels on unauthorized response and ignores late reads", async () => {
   let finish
   const late = new Promise((resolve) => { finish = resolve })

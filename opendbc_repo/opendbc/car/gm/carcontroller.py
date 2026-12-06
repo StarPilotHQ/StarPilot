@@ -438,7 +438,10 @@ class CarController(CarControllerBase):
     press_frames += boost
     release_frames += boost
 
-    if self.bolt_regen_hold or commanded_accel <= press_cmd or measured_accel <= press_measured:
+    # Existing deceleration during a gentle low-speed approach is not a request for more regen.
+    gentle_pedal_stop = (2.68 < speed <= 4.0 and commanded_accel > -0.40 and self.maneuver_paddle_mode == "auto" and
+                         self.CP.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(self.CP))
+    if self.bolt_regen_hold or commanded_accel <= press_cmd or (measured_accel <= press_measured and not gentle_pedal_stop):
       self.regen_press_count += 1
     else:
       self.regen_press_count = max(self.regen_press_count - 1, 0)

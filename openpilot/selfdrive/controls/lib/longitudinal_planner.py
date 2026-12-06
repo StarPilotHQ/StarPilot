@@ -40,8 +40,8 @@ from openpilot.starpilot.longitudinal.throttle_gate import ModelThrottleGate
 from openpilot.starpilot.longitudinal.ioniq6_start import eligible as ioniq6_long_eligible
 from openpilot.starpilot.longitudinal.lane_change_gap import LaneChangeGap, project as project_lane_gap
 from openpilot.starpilot.longitudinal.experimental_release import ConditionalHandoff, ExperimentalRelease, project as project_release
-from openpilot.starpilot.longitudinal.force_stop import StopPlan
-from openpilot.starpilot.longitudinal.force_stop_braking import distance_target, eligible as distance_braking_eligible, kona_eligible, model_approach_target
+from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
+from openpilot.starpilot.longitudinal.enhanced_stop_braking import distance_target, eligible as distance_braking_eligible, kona_eligible, model_approach_target
 from openpilot.starpilot.longitudinal.follow_jerk import FollowJerk
 from openpilot.starpilot.longitudinal.highlander_cruise import owner_for as highlander_cruise_owner
 from openpilot.starpilot.longitudinal.lead_takeoff import LeadTakeoff, project as project_takeoff
@@ -612,7 +612,8 @@ class LongitudinalPlanner:
                    not (converge or traffic_mode is True) or self.personality_boost_scale == 0.0),
       scale=self.personality_boost_scale, converge=converge,
       follow_seconds=float(self.mpc.params[0, 4]) if converge else None,
-      uncapped=ceiling.effective_mps is None and navigation_target is None)
+      uncapped=ceiling.effective_mps is None and navigation_target is None,
+      slc_limited=ceiling.effective_mps is not None and navigation_target is None)
     extra_boost_model = encouraged_model
     personality_model = output_a_target_e2e
     if boost_blocked or relaxed or traffic_mode is True or self.personality_boost_scale == 0.0:

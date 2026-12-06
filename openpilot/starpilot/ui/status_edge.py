@@ -11,18 +11,16 @@ from openpilot.system.ui.lib.application import GL_VERSION
 
 LAP = 1.025
 TAIL = 0.48
-BOOST_DURATION = 1.2
-BOOST_TAIL = 0.115  # Fraction of a lap behind the head.
-BOOST_BASE = np.array((159, 119, 77), dtype=np.float32)
-BOOST_BODY = np.array((255, 220, 83), dtype=np.float32)
-BOOST_GLINT = np.array((255, 250, 219), dtype=np.float32)
 SAMPLES = 1024
 OVERRIDE = (145, 155, 149)
+CRUISE = (22, 127, 64)
+EXPERIMENTAL = (218, 111, 37)
+CRUISE_DWELL = 2.0
 OFF = (18, 40, 57)
 COLORS = {
   (10, 186, 181): ('07364D', '007FA4', '00CFD7', '77FFF0'),
-  (22, 127, 64): ('0A3F25', '07863C', '65D527', 'D7FF60'),
-  (218, 111, 37): ('B92B0C', 'F34B0D', 'FF9718', 'FFDA65'),
+  CRUISE: ('0A3F25', '07863C', '65D527', 'D7FF60'),
+  EXPERIMENTAL: ('B92B0C', 'F34B0D', 'FF9718', 'FFDA65'),
   (201, 34, 49): ('520D36', '882047', 'BD2055', 'EC4372'),
   (255, 105, 180): ('832667', 'B84088', 'F16BB3', 'FFACDA'),
   (139, 108, 197): ('482B91', '7549B5', 'AF87EB', 'D4BCFF'),
@@ -52,15 +50,15 @@ def smooth(value):
 
 class Sweep:
   def __init__(self):
+    self.single_lap = False
     self.role = self.started = None
-    self.boosting = False
     self.pixels = np.full((SAMPLES, 4), 255, dtype=np.uint8)
     self.origin = self.pixels[:, :3].copy()
 
-  def select(self, role, diagonal, now, *, resized=False):
+  def select(self, role, diagonal, now, *, resized=False, single_lap=False):
     if role != self.role:
+      self.single_lap = single_lap
       self.origin[:] = self.pixels[:, :3]
-      self.boosting = False
       self.started = None if self.role is None or role not in COLORS else now
       self.role = role
     elif not resized:
@@ -69,63 +67,25 @@ class Sweep:
     if self.started is None:
       self.pixels[:, :3] = self.static
 
-  def start_boost(self, now):
-    self.boosting = True
-    self.last_boost_lap = None
-    self.origin[:] = self.pixels[:, :3]
-    self.started = now
-
-  def stop_boost(self):
-    self.boosting = False
-    self.started = None
-    self.pixels[:, :3] = self.static
-
-  def advance(self, now, *, boost_active=True):
-    if self.started is None:
-      return
-    elapsed = max(0.0, now - self.started)
-    if self.boosting:
-      head = elapsed / BOOST_DURATION
-      if boost_active:
-        self.last_boost_lap = None
-      elif self.last_boost_lap is None:
-        self.last_boost_lap = max(1, math.ceil(head))
-      handoff = None if self.last_boost_lap is None else self.started + self.last_boost_lap * BOOST_DURATION
-      if handoff is not None and now >= handoff + BOOST_TAIL * BOOST_DURATION:
-        self.started = handoff
-        self.origin[:] = BOOST_BASE
-        self.boosting = False
-        elapsed = max(0.0, now - self.started)
-    if self.boosting:
-      age = head - PHASE
-      behind = np.where(age < 0, age, age % 1)
-      if self.last_boost_lap is not None and head >= self.last_boost_lap:
-        # The head has crossed noon. Only the trailing portion of this pass remains.
-        behind = age - (self.last_boost_lap - 1)
-      onset = smooth(behind / 0.026)
-      tail = onset * (1 - smooth(behind / BOOST_TAIL))
-      glint = onset * np.clip(sum(strength * np.exp(-((behind - offset) / 0.017) ** 2)
-                                 for offset, strength in ((.014, .9), (.061, .42), (.09, .25))), 0, 1)
-      glint *= 1 - smooth((behind - .095) / (BOOST_TAIL - .095))
-      base = self.origin + (BOOST_BASE - self.origin) * smooth(age / BOOST_TAIL)[:, None]
-      color = base + (BOOST_BODY - base) * (.85 * tail[:, None])
-      color += (BOOST_GLINT - color) * glint[:, None]
-      if self.last_boost_lap is not None:
-        # Feather the endpoint only as the final moving highlight reaches it.
-        edge = smooth((1 - PHASE) / .025)
-        arrival = smooth((head - self.last_boost_lap + .025) / .025)
-        color = base + (color - base) * (1 - arrival * (1 - edge))[:, None]
-      if handoff is not None and now >= handoff:
-        # Green leaves noon while the last champagne tail is still approaching it.
-        self._advance_slingshot(now - handoff, color)
-      else:
-        self.pixels[:, :3] = np.rint(color)
-      return
-    self._advance_slingshot(elapsed, self.origin)
+  def advance(self, now):
+    if self.started is not None:
+      self._advance_slingshot(max(0., now - self.started), self.origin)
 
   def _advance_slingshot(self, elapsed, background):
     n = elapsed / LAP
-    if n >= 3:
+    if self.single_lap:
+      # The head makes one turn. Its trailing edge paints the resting gradient.
+      width = 0.24
+      if n < 1 + width:
+        head = n - 0.16 * math.sin(math.pi * min(n, 1)) ** 2
+        age = head - PHASE
+        heat = smooth(age / .035) * (1 - smooth(age / width))
+        moving = ramp(self.role)[(511 * heat).astype(int)]
+        color = moving + (self.static.astype(float) - moving) * smooth(age / width)[:, None]
+        alpha = smooth(age / .025)[:, None]
+        self.pixels[:, :3] = np.rint(background + (color - background) * alpha)
+        return
+    if self.single_lap or n >= 3:
       self.pixels[:, :3] = self.static
       self.started = None
       return
@@ -157,6 +117,7 @@ FRAGMENT = (
 in vec2 fragTexCoord;
 in vec4 fragColor;
 uniform sampler2D texture0;
+uniform float curvePulse;
 uniform vec4 geometry; // outer width, outer height, inner radius, stroke
 out vec4 finalColor;
 void main() {
@@ -164,6 +125,18 @@ void main() {
   float radius = geometry.z + geometry.w;
   vec2 q = abs(p)*size - size*0.5 + radius;
   float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  if (curvePulse != 0.0) {
+    float u = 3.0 * clamp(1.0 - dot(fragTexCoord, vec2(.74,.26)), 0.0, 1.0);
+    bool warm = curvePulse > 0.0;
+    vec3 a = warm ? vec3(179,45,49) : vec3(0,117,94);
+    vec3 b = warm ? vec3(245,87,38) : vec3(30,201,105);
+    vec3 c = warm ? vec3(255,164,56) : vec3(133,246,95);
+    vec3 e = warm ? vec3(255,236,153) : vec3(224,255,166);
+    vec3 tint = u < 1.0 ? mix(a,b,u) : u < 2.0 ? mix(b,c,u-1.0) : mix(c,e,u-2.0);
+    float delta = max(-d-geometry.w, 0.0) / (size.y/48.0);
+    finalColor = vec4(tint/255.0 * abs(curvePulse) * exp(-.5*delta*delta) * clamp(-d,0.0,1.0), 0.0);
+    return;
+  }
   float aa = max(fwidth(d), 0.001);
   // Composite the rounded outer edge against the black bezel. Transparent exterior
   // texels would expose the rectangular camera and HUD underneath the corners.
@@ -197,18 +170,21 @@ class StatusEdge:
   def __init__(self):
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
+    self.cruise_mode = self.pending_since = None
     self.established_role = None
-    self.release_sweep = False
     self.solid_role = None
     self.failed = False
     self.sweep = Sweep()
-    self.boost_active = False
+    self.boost_started = None
+    self.curve_started = self.curve_left = None
 
   def prepare(self):
     if self.shader is not None or self.failed or not rl.is_window_ready():
       return
     self.shader = rl.load_shader_from_memory(VERTEX, FRAGMENT)
     self.location = rl.get_shader_location(self.shader, 'geometry')
+    self.pulse_location = rl.get_shader_location(self.shader, 'curvePulse')
+    self.pulse_value = np.zeros(1, dtype=np.float32)
     if self.location >= 0:
       image = rl.gen_image_color(SAMPLES, 1, rl.WHITE)
       try:
@@ -235,6 +211,10 @@ class StatusEdge:
     def tile(i, j, width, height):
       return rl.Rectangle(i / w * SAMPLES, j / h, width / w * SAMPLES, height / h), rl.Rectangle(x + i, y + j, width, height)
 
+    depth = min(math.ceil(radius + stroke + h / 12), h / 2, w / 2)
+    self.glow_tiles = [tile(0, 0, w, depth), tile(0, h - depth, w, depth)]
+    if h > 2 * depth:
+      self.glow_tiles.extend(tile(i, depth, depth, h - 2 * depth) for i in (0, w - depth))
     self.tiles = []
     self.half_tiles = ([], [])
     for i, j, width, height in bands:
@@ -292,10 +272,59 @@ class StatusEdge:
     for source, target in self.corner_tiles:
       rl.draw_texture_pro(self.corner_mask, source, target, self.corner_origin, 0, color)
 
-  def draw(self, rect, segments, stroke, color, warning, *, boost=False, finish_boost=True, roundness=0.12, halves=(None, None)):
-    role = color.r, color.g, color.b
-    boost_changed = self.boost_active != boost
-    self.boost_active = boost
+  def cruise_handoff(self, role, active):
+    if not active or role not in (CRUISE, EXPERIMENTAL):
+      self.cruise_mode = self.pending_since = None
+      return role, False
+    single_lap = False
+    if self.cruise_mode == EXPERIMENTAL and role == CRUISE:
+      now = rl.get_time()
+      if self.pending_since is None:
+        self.pending_since = now
+      if now - self.pending_since < CRUISE_DWELL or self.sweep.started is not None:
+        return self.cruise_mode, False
+      single_lap = True
+    self.cruise_mode = role
+    self.pending_since = None
+    return role, single_lap
+
+  @staticmethod
+  def pulse_strength(elapsed):
+    phase = elapsed % (2 / 3)
+    return .48 * math.sin(2 * math.pi * phase)**2 if phase < .5 else 0.
+
+  def glow(self, role, warning, curvature, longitudinal_active, boost):
+    if warning or role not in (CRUISE, EXPERIMENTAL, OFF, (255, 105, 180)):
+      self.curve_started = self.curve_left = self.boost_started = None
+      return role, 0.
+    if curvature is not None:
+      now = rl.get_time()
+      if self.curve_started is None or (self.curve_left is not None and now - self.curve_left >= CRUISE_DWELL):
+        self.curve_started = now
+      self.curve_left = self.boost_started = None
+      elapsed = now - self.curve_started
+      if longitudinal_active:
+        role = EXPERIMENTAL
+      return role, self.pulse_strength(elapsed) if elapsed < 19 / 6 else 0.
+    if self.curve_started is not None:
+      now = rl.get_time()
+      if self.curve_left is None:
+        self.curve_left = now
+      elif now - self.curve_left >= CRUISE_DWELL:
+        self.curve_started = self.curve_left = None
+    if boost and longitudinal_active:
+      now = rl.get_time()
+      if self.boost_started is None:
+        self.boost_started = now
+      return role, -self.pulse_strength(now - self.boost_started)
+    self.boost_started = None
+    return role, 0.
+
+  def draw(self, rect, segments, stroke, color, warning, *, curvature=None, longitudinal_active=False, boost=False, roundness=0.12, halves=(None, None)):
+    role, pulse = self.glow((color.r, color.g, color.b), warning, curvature, longitudinal_active, boost)
+    role, single_lap = self.cruise_handoff(role, longitudinal_active and not warning)
+    if role != (color.r, color.g, color.b):
+      color = rl.Color(*role, color.a)
     self.prepare()
     if self.texture is None:
       if not rl.is_window_ready():
@@ -317,35 +346,22 @@ class StatusEdge:
       self.bounds = bounds
       self.layout(rect, stroke, roundness)
     if warning or (role not in COLORS and role != OFF):
-      self.release_sweep = False
       if warning or role != OVERRIDE:
         self.established_role = None
       if role != self.solid_role:
         self.sweep.role = self.sweep.started = None
-        self.sweep.boosting = False
         self.sweep.pixels[:, :3] = role
         rl.update_texture(self.texture, self.sweep.pixels)
         self.solid_role = role
-    elif resized or role != self.sweep.role or self.sweep.started is not None or boost_changed:
+    elif resized or role != self.sweep.role or self.sweep.started is not None:
       from_override = self.solid_role == OVERRIDE
       self.solid_role = None
       now = rl.get_time()
-      if self.sweep.boosting and (not finish_boost or role != self.sweep.role):
-        self.sweep.stop_boost()
-      if self.sweep.role != role:
-        self.release_sweep = False
-      self.sweep.select(role, self.diagonal, now, resized=resized)
+      self.sweep.select(role, self.diagonal, now, resized=resized, single_lap=single_lap)
       if from_override and role in COLORS and self.established_role not in (None, role):
-        self.release_sweep = True
         self.sweep.started = now
       self.established_role = role
-      if boost and not self.sweep.boosting and role in COLORS and not self.release_sweep:
-        self.sweep.start_boost(now)
-      self.sweep.advance(now, boost_active=boost)
-      if self.sweep.started is None:
-        if self.release_sweep and boost:
-          self.sweep.start_boost(now)
-        self.release_sweep = False
+      self.sweep.advance(now)
       rl.update_texture(self.texture, self.sweep.pixels)
     rl.begin_shader_mode(self.shader)
     try:
@@ -356,6 +372,20 @@ class StatusEdge:
       for tiles, tint in groups:
         for src, dest in tiles:
           rl.draw_texture_pro(self.texture, src, dest, self.zero, 0.0, tint or rl.WHITE)
+      if pulse and halves == (None, None) and self.pulse_location >= 0:
+        # Screen blend the tinted halo over the finished border and road.
+        rl.rl_draw_render_batch_active()
+        self.pulse_value[0] = pulse
+        rl.set_shader_value(self.shader, self.pulse_location, self.pulse_value, rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
+        rl.rl_set_blend_factors(0x0307, 1, 0x8006)  # ONE_MINUS_DST_COLOR, ONE, FUNC_ADD
+        rl.begin_blend_mode(rl.BlendMode.BLEND_CUSTOM)
+        try:
+          for src, dest in self.glow_tiles:
+            rl.draw_texture_pro(self.texture, src, dest, self.zero, 0., rl.WHITE)
+        finally:
+          rl.end_blend_mode()
+          self.pulse_value[0] = 0.
+          rl.set_shader_value(self.shader, self.pulse_location, self.pulse_value, rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
     finally:
       rl.end_shader_mode()
 
@@ -369,6 +399,8 @@ class StatusEdge:
         rl.unload_shader(self.shader)
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
+    self.boost_started = None
+    self.curve_started = self.curve_left = None
+    self.cruise_mode = self.pending_since = None
     self.established_role = None
-    self.release_sweep = False
     self.solid_role = None

@@ -120,6 +120,7 @@ static bool hyundai_interceptor_emergency(void) {
   {.msg = {{0x1a0, (scc_bus), 32, 50U, .max_counter = 0xffU, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
 
 // Exact stock-SCC Ioniq 5 PE banked angle profile.
+#define HYUNDAI_EV6_HDA2_STOCK_PARAM 0x7891U
 #define HYUNDAI_IONIQ5_PE_STOCK_PARAM 0x5491U
 #define HYUNDAI_EV9_STOCK_PARAM 0x5C91U
 #define HYUNDAI_EV9_LONG_PARAM 0x5C95U
@@ -137,6 +138,7 @@ static uint32_t hyundai_angle_aol_gear_ts = 0U;
 static uint8_t hyundai_angle_aol_fault_mask = 2U;
 static uint8_t hyundai_angle_aol_permission_mask(void);
 static bool hyundai_ordinary_angle_stock = false;
+static bool hyundai_ev6_hda2_stock = false;
 static bool hyundai_ordinary_angle_drive = false;
 static bool hyundai_santa_fe_stock_angle = false;
 static bool hyundai_ordinary_angle_eps_fault = false;
@@ -164,6 +166,7 @@ static void hyundai_ordinary_angle_reset(void) {
   hyundai_angle_aol_gear_ts = 0U;
   hyundai_ordinary_angle_release();
   hyundai_ordinary_angle_stock = false;
+  hyundai_ev6_hda2_stock = false;
   hyundai_santa_fe_stock_angle = false;
   hyundai_canfd_ccnc_ev_long = false;
   hyundai_canfd_pe_long = false;
@@ -854,7 +857,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
     torque_driver_new -= 4095;
     update_sample(&torque_driver, torque_driver_new);
     if (hyundai_canfd_angle_steering) {
-      const unsigned int offset = hyundai_canfd_ccnc_ev_long ? 16U : 12U;
+      const unsigned int offset = (hyundai_canfd_ccnc_ev_long || hyundai_ev6_hda2_stock) ? 16U : 12U;
       int angle_meas_new = (msg->data[offset + 1U] << 8U) | msg->data[offset];
       update_sample(&angle_meas, to_signed(angle_meas_new, 16));
     }
@@ -1897,7 +1900,8 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
   const bool angle_aol_requested = hyundai_canfd_angle_aol_param(param) && ((unsigned int)alternative_experience == 32U);
   const bool pe_requested = (param == HYUNDAI_IONIQ5_PE_STOCK_PARAM) && (((unsigned int)alternative_experience == 0U) || angle_aol_requested);
   const bool ev9_requested = (param == HYUNDAI_EV9_STOCK_PARAM) && (((unsigned int)alternative_experience == 0U) || angle_aol_requested);
-  const bool ordinary_angle_requested = pe_requested || ev9_requested;
+  const bool ev6_hda2_requested = (param == HYUNDAI_EV6_HDA2_STOCK_PARAM) && ((alternative_experience == 0) || angle_aol_requested);
+  const bool ordinary_angle_requested = pe_requested || ev9_requested || ev6_hda2_requested;
 #ifdef ALLOW_DEBUG
   const bool ev9_long_requested = (param == HYUNDAI_EV9_LONG_PARAM) &&
                                   (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U));
@@ -2117,7 +2121,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
                                         HYUNDAI_PARAM_ANGLE_TOPOLOGY_MASK | 1U | 2U;
     const uint8_t model = (uint8_t)((param & HYUNDAI_PARAM_ANGLE_MODEL_MASK) >> 11U);
     const bool ccnc_bank = GET_FLAG(param, HYUNDAI_PARAM_ANGLE_CCNC_MODEL_BANK);
-    const bool ev6_stock_profile = (param == 0x7809U) || (param == 0x7829U);
+    const bool ev6_stock_profile = (param == 0x7809U) || (param == 0x7829U) || ev6_hda2_requested;
     const bool model_ev = ordinary_angle_requested || (!ccnc_bank && ((model == 1U) || (model == 3U) || ev6_stock_profile));
     const bool model_hybrid_capable = (!ccnc_bank && (model >= 4U) && (model <= 6U)) || (ccnc_bank && (model == 0U));
     const bool ev_flag = GET_FLAG(param, 1U);
@@ -2285,6 +2289,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
       };
       ret = BUILD_SAFETY_CFG(ordinary_angle_rx_checks, ordinary_angle_tx_msgs);
       hyundai_ordinary_angle_stock = true;
+      hyundai_ev6_hda2_stock = ev6_hda2_requested;
       static const AolSafetyPolicy ordinary_angle_policy = {
         .reset = hyundai_ordinary_angle_reset,
         .host_request = hyundai_ordinary_angle_host_request,
@@ -2714,7 +2719,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
       }
       ret.tx_msgs = independent_tx_msgs;
       hyundai_angle_aol_enabled = true;
-      hyundai_angle_aol_fault_mask = (pe_requested || ev9_requested) ? 7U : 2U;
+      hyundai_angle_aol_fault_mask = (pe_requested || ev9_requested || ev6_hda2_requested) ? 7U : 2U;
       aol_ioniq6_long = true;
       static const AolSafetyPolicy independent_policy = {
         .reset = aol_ioniq6_reset,

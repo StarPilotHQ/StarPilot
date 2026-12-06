@@ -358,6 +358,8 @@ class RuntimeSnapshotAdapter:
     self._onroad_view_ancillary: tuple[int, tuple[bool, int, bool], ShellSnapshot] | None = None
     self._conditional = ConditionalDisplayProjector()
     self._conditional_perception = ConditionalPerceptionProjector()
+    self._last_aol = None
+    self._initial_steering = False
     self._last_cruise = None
     self._initial_gas = False
     self._conditional_choice: ModeChoice | None = None
@@ -791,6 +793,14 @@ class RuntimeSnapshotAdapter:
           break
     aol_latched = (display_aol_latch(sm, now_ns, after_frame=after)
                    if started and getattr(ui, "aol_runtime", False) and not legacy_2025_lateral_off else None)
+    # Keep the AOL entry sweep visible while the driver finishes handing over steering.
+    aol_active = display_lat_active and aol_latched is not False and not cruise_active
+    known_axes = started and display_car_valid and display_control is not None and display_selfdrive is not None
+    if not known_axes or not aol_active or not getattr(display_car, 'steeringPressed', False):
+      self._initial_steering = False
+    elif self._last_aol != (drive_id, True):
+      self._initial_steering = self._last_aol == (drive_id, False)
+    self._last_aol = (drive_id, aol_active) if known_axes else None
     perception = self._conditional_perception.project(
       curve_envelope, now_ns=now_ns, event_ns=int(sm.logMonoTime['slcState']) if curve_envelope is not None else 0,
       drive_id=drive_id, choice=self._conditional_choice,
@@ -910,6 +920,7 @@ class RuntimeSnapshotAdapter:
                          lane_indicator=lane_indicator(current_message(sm, 'starpilotLateralState', now_ns, after_frame=after))
                          if started and display_lat_active else '',
                          longitudinal_overridden=longitudinal_overridden,
+                         initial_aol_handoff=self._initial_steering,
                          initial_gas_handoff=self._initial_gas and not getattr(display_car, 'steeringPressed', False),
                          driver_override_active=bool(display_car_valid and (
                            display_lat_active and getattr(display_car, 'steeringPressed', False) or

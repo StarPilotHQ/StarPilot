@@ -17,6 +17,8 @@ def confirmation_question(request):
   if request.key in LABELS:
     return f"{verb} {LABELS[request.key][0].lower()}? This changes Panda firmware after the next device restart."
   if request.key == "KonaRadarTesting":
+    if request.vehicle_fingerprint == "KIA_EV6_2025":
+      return f"{verb} the parked Alpha Long startup test? Keep the car in Park and out of READY until the test finishes."
     return f"{verb} Radar Testing after restart? StarPilot steering and speed control will be off for the entire drive."
   if request.key == "AlphaLongitudinalEnabled":
     return (f"{verb} Alpha Longitudinal after the next startup? StarPilot will request speed control instead of factory ACC. " +

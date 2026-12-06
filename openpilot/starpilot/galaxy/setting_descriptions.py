@@ -77,11 +77,13 @@ DESCRIPTIONS = {
   'RedneckCruise': 'Adjusts conventional factory cruise with Resume and Set after the next startup.',
   'LowSpeedCruiseOnSet': ('Uses the vehicle’s minimum engagement speed as the floor when pressing SET with StarPilot cruise. ' +
                          'SET uses your current speed when you are above that floor.'),
-  'StandardPersonalityBoost': 'Scales the Standard End to End acceleration boost. 100% is stock and 0% is off.',
-  'AggressivePersonalityBoost': 'Scales the Aggressive End to End acceleration boost. 100% is stock and 0% is off.',
-  'RelaxedPersonalityBoost': 'Scales Relaxed assistance when Add Extra Boost is on. 0% turns it off.',
+  'StandardPersonalityBoostStrength': 'Sets how strongly End to End accelerates on clear roads. 100% matches the Aggressive default.',
+  'AggressivePersonalityBoostStrength': 'Sets how strongly End to End accelerates on clear roads. 100% matches the Aggressive default.',
+  'RelaxedPersonalityBoostStrength': ('Sets how strongly End to End accelerates on clear roads. 0% leaves normal boost off. ' +
+                                     'Add Extra Boost can still help return to set speed.'),
   'TrafficPersonalityBoost': 'Scales clear-road End to End assistance in Traffic Mode. 200% is the default and 0% is off.',
-  'ConvergeToSetSpeed': ('Helps End to End ease back toward set speed when there is room. Adjust the amount with each personality’s Boost Strength. ' +
+  'ConvergeToSetSpeed': ('Helps End to End reach set speed when the road is clear, even when normal boost would do little or nothing. ' +
+                         'Adjust the amount with your driving personality’s Boost Strength. ' +
                          'Lead spacing, stops, speed limits, curves and driver overrides still take priority.'),
   'FasterLeadTakeoff': ('Improves launches from a stop and responds sooner when a lead starts moving. ' +
                         'Selected acceleration profiles, stop detection and vehicle limits still apply.'),

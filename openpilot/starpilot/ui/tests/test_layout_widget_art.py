@@ -62,7 +62,7 @@ def test_native_prompt_art_parses_in_galaxy_and_reports_obscured_widgets(profile
   layout = document['layouts'][profile]
   if profile == 'compact':
     layout['max_speed']['enabled'] = False
-    layout['speed_limit'].update(x=200, y=16)
+    layout['speed_limit'].update(x=200, y=10)
     x, y, obscured = 200, 0, 'driver_monitor'
   else:
     layout['cruise_limits']['x'] = 600
@@ -260,3 +260,32 @@ def test_starport_widgets_get_sprites_and_empty_ones_keep_the_sketch(monkeypatch
   canvas.render_widget_art(renderer.sample_state('general', document), layout['widgets'], general=True)
   assert 'nav_home' in drawn and 'nav_map' not in drawn
   assert set(png.call_args.kwargs['widget_art']['sprites']) == {'nav_card'}
+
+
+@pytest.mark.parametrize('sidebar', [False, True])
+def test_large_editor_divider_uses_the_same_saved_toggle_as_the_hud(sidebar):
+  import io
+  from PIL import Image
+  from openpilot.starpilot.ui.layout_preview_renderer import LayoutPreviewRenderer
+  from openpilot.starpilot.ui.raylib import rl
+
+  document = default_document()
+  owns_window = not rl.is_window_ready()
+  if owns_window:
+    rl.init_window(128, 128, 'Galaxy Horizon artwork')
+  render = LayoutPreviewRenderer()
+  try:
+    for enabled in (False, True):
+      if enabled:
+        document['centerSpeedDisplay'] = True
+      image = render({'document': {**document, 'developerSidebar': sidebar}, 'profile': 'large', 'scene': 'engaged', 'art': True})
+      with Image.open(io.BytesIO(image)) as sheet:
+        sprites = json.loads(sheet.info['starpilot-widget-art'])['sprites']
+      cluster = sprites['cruise_limits']
+      left = document['layouts']['large']['cruise_limits']['x'] + cluster['offsetX'] + cluster['hitBands'][0][0]
+      assert left == ((1860 if sidebar else 2160) // 2 - 3 if enabled else 356)
+      assert all(sprites[key]['horizon'] for key in ('current_speed', 'driver_monitor', 'torque_bar', 'steering_wheel', 'following_distance'))
+  finally:
+    render.close()
+    if owns_window:
+      rl.close_window()

@@ -324,7 +324,7 @@ _torque['confirmationObstacle'] = {
 
 # These editor sprites use the runtime components and their canonical assets/fonts.
 RUNTIME_PREVIEW_WIDGETS = {
-  "large": (WEATHER_WIDGET, "current_speed", "cruise_limits", CEM_GAUGE_WIDGET, "steering_wheel", "following_distance",
+  "large": (WEATHER_WIDGET, "torque_bar", "current_speed", "cruise_limits", CEM_GAUGE_WIDGET, "steering_wheel", "following_distance",
             "driver_monitor", "rear_fog", MODE_WIDGET, CLOCK_WIDGET),
   "compact": (WEATHER_WIDGET, "max_speed", "speed_limit", "steering_wheel", "conditional_mode", "following_distance",
               "model_confidence", "driver_monitor", "rear_fog", MODE_WIDGET, CLOCK_WIDGET),
@@ -399,7 +399,7 @@ def widget_bounds(profile, widget):
 
 def customization_metadata():
   profiles = copy.deepcopy(PROFILES)
-  profiles["large"]["widgets"]["driver_monitor"]["defaultAnchor"] = "driver_side"
+  profiles["large"]["widgets"]["driver_monitor"]["note"] = "The default position stays on the left for either driving side."
   profiles["large"]["widgets"]["following_distance"]["defaultAnchor"] = "driver_side"
   # The editor grows the cruise box by these while speed-limit sources are shown.
   profiles["large"]["widgets"]["cruise_limits"]["sourcesExtent"] = {
@@ -433,7 +433,7 @@ def customization_metadata():
 
 
 def default_document():
-  return {"version": 18, "clock24Hour": False, "reduceMotion": False, "palette": dict(PALETTE), "roadColors": {profile: {} for profile in PROFILES},
+  return {"version": 19, "clock24Hour": False, "reduceMotion": False, "palette": dict(PALETTE), "roadColors": {profile: {} for profile in PROFILES},
           "widgetColors": {profile: {} for profile in PROFILES}, "layouts": {
     profile: {key: {**widget["default"], **({"size": WIDGET_SIZES[key][profile][1]} if key in WIDGET_SIZES else {})}
               for key, widget in data["widgets"].items()}
@@ -515,7 +515,7 @@ def migrate_confirmation_layout(layout, profile, widgets, bounds, *, extra_heigh
 
 
 def validate_document(value):
-  if type(value) is not dict or type(value.get("version")) is not int or value["version"] not in range(1, 19):
+  if type(value) is not dict or type(value.get("version")) is not int or value["version"] not in range(1, 20):
     raise ValueError("Invalid customization version")
   if value["version"] < 16:
     # Version 16 folded the separate speed limit actions widget into the speed limit sign.
@@ -561,6 +561,10 @@ def validate_document(value):
       raise ValueError('Invalid speed card alignment')
   if value['version'] >= 4 and 'widgetOrder' in value:
     fields.add('widgetOrder')
+  if 'centerSpeedDisplay' in value:
+    fields.add('centerSpeedDisplay')
+    if type(value['centerSpeedDisplay']) is not bool:
+      raise ValueError('Invalid center speed display preference')
   if 'clock24Hour' in value:
     fields.add('clock24Hour')
     if type(value['clock24Hour']) is not bool:
@@ -807,6 +811,8 @@ def validate_document(value):
     result['speedSourcesCard'] = value['speedSourcesCard']
   if 'speedAlign' in value:
     result['speedAlign'] = value['speedAlign']
+  if value.get('centerSpeedDisplay') is True:
+    result['centerSpeedDisplay'] = True
   result['reduceMotion'] = value.get('reduceMotion', False)
   if 'borderWidth' in value:
     result['borderWidth'] = value['borderWidth']
@@ -859,6 +865,9 @@ def validate_document(value):
         updated[key] = {**saved, 'x': default['x'], 'y': default['y']}
     if confirmation_layout_valid(updated, 'compact', widgets, PROFILES['compact']['bounds']):
       result['layouts']['compact'] = updated
+  if value['version'] < 19:
+    for layout in result['layouts'].values():
+      layout['following_distance']['enabled'] = True
   if len(json.dumps(result, separators=(",", ":")).encode()) > MAX_BYTES:
     raise ValueError("Customization too large")
   return result

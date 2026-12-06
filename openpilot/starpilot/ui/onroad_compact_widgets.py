@@ -39,30 +39,6 @@ def _line(x1: float, y1: float, x2: float, y2: float, color: rl.Color, width: fl
   rl.draw_line_ex(*_line_points(x1, y1, x2, y2), width, color)
 
 
-def _curve_center(t: float) -> tuple[float, float]:
-  points = ((-2, 24), (-3, 9), (-1, -9), (4, -24))
-  u = 1 - t
-  x = u**3 * points[0][0] + 3 * u**2 * t * points[1][0] + 3 * u * t**2 * points[2][0] + t**3 * points[3][0]
-  y = u**3 * points[0][1] + 3 * u**2 * t * points[1][1] + 3 * u * t**2 * points[2][1] + t**3 * points[3][1]
-  return x, y
-
-
-_CURVE_DASHES = tuple((_curve_center(start), _curve_center(end))
-                      for start, end in ((0.18, 0.28), (0.39, 0.50), (0.61, 0.72)))
-
-
-def draw_curve_road_icon(rect: rl.Rectangle) -> None:
-  cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
-  blue = rl.Color(112, 192, 216, 255)
-  def point(x: float, y: float) -> rl.Vector2:
-    return rl.Vector2(cx + x, cy + y)
-  for x in (-18, 14):
-    rl.draw_spline_segment_bezier_cubic(point(x, 24), point(x - 1, 9),
-                                        point(x + 1, -9), point(x + 6, -24), 3, rl.WHITE)
-  for start, end in _CURVE_DASHES:
-    _line(cx + start[0], cy + start[1], cx + end[0], cy + end[1], blue, 4)
-
-
 def draw_stop_light_icon(rect: rl.Rectangle) -> None:
   cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
   housing = rl.Rectangle(cx - 13, cy - 29, 26, 58)
@@ -272,7 +248,7 @@ class MiciSidebarWidgets:
     self.personality = PersonalityWidget(fonts)
     from openpilot.system.ui.lib.application import gui_app
     self._confidence_filter = FirstOrderFilter(-0.5, 0.5, 1 / gui_app.target_fps)
-    self._cue = self._cue_start = self._moon = None
+    self._cue = self._cue_start = self._moon = self._curve_texture = None
     self._ball_key = self._ball_start = self._ball_bottom = None
     self._confidence_drive_frame: int | None = None
     self._confidence_stamp_ns: int | None = None
@@ -401,6 +377,9 @@ class MiciSidebarWidgets:
     if self._moon is not None and rl.is_window_ready():
       rl.unload_texture(self._moon)
     self._moon = None
+    if self._curve_texture is not None and rl.is_window_ready():
+      rl.unload_texture(self._curve_texture)
+    self._curve_texture = None
 
   def _confidence_ball(self, rect: rl.Rectangle, state: OnroadState) -> None:
     radius = 18
@@ -441,7 +420,10 @@ class MiciSidebarWidgets:
     draw_moon(rl.Rectangle(rect.x + rect.width / 2 - 21, rect.y + rect.height / 2 - 21, 42, 42))
 
   def _curve_icon(self, rect: rl.Rectangle) -> None:
-    draw_curve_road_icon(rect)
+    if self._curve_texture is None:
+      self._curve_texture = rl.load_texture(str(Path(__file__).with_name('assets') / 'curve_road.png'))
+    rl.draw_texture(self._curve_texture, int(rect.x + (rect.width - self._curve_texture.width) / 2),
+                    int(rect.y + (rect.height - self._curve_texture.height) / 2), rl.WHITE)
 
   def _lead_icon(self, rect: rl.Rectangle) -> None:
     draw_lead_icon(rect)

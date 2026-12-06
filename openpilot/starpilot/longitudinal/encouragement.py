@@ -8,6 +8,8 @@ from openpilot.starpilot.saved_source import read_saved
 KEY = "ConvergeToSetSpeed"
 BOOST_KEYS = {name: name.title() + "PersonalityBoost" for name in ("relaxed", "standard", "aggressive", "traffic")}
 MAX_BOOST_PERCENT = 200.0
+BOOST_DEFAULT_PERCENT = {"relaxed": 0.0, "standard": 50.0, "aggressive": 100.0}
+BOOST_STRENGTH_KEYS = {name: BOOST_KEYS[name] + "Strength" for name in BOOST_DEFAULT_PERCENT}
 
 SOURCES = ('carState', 'carControl', 'controlsState', 'selfdriveState', 'radarState', 'modelV2')
 MAX_SOURCE_AGE_NS = 250_000_000
@@ -21,6 +23,7 @@ HESITATION_FILTER_SECONDS = .5
 MIN_BRIEF_COAST_ACCEL = -.02
 MAX_BRIEF_COAST_SECONDS = .5
 MIN_STEADY_MODEL_ACCEL = -.15
+MIN_SLC_COAST_ACCEL = -.25
 STEADY_FORECAST_SAMPLES = 21
 MAX_STEADY_SPEED_DROP = .4
 MAX_GRADE_SPEED_DROP = .8
@@ -99,7 +102,7 @@ class Encouragement:
     self.coast_seconds = 0.
 
   def update(self, sm, cp, *, now_ns, drive_id, dt, target_speed, model_accel, mpc_accel, cruise_accel,
-             lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None, uncapped=False):
+             lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None, uncapped=False, slc_limited=False):
     eligible = False
     model_ns = 0
     steady_road = False
@@ -114,11 +117,12 @@ class Encouragement:
                   for name in SOURCES)
       radar = sm['radarState']
       leads = tuple(lead for lead in (radar.leadOne, radar.leadTwo) if lead.present)
+      recovery_allowed = uncapped or slc_limited
       orientation = sm['carControl'].orientationNED
       grade_recovery = (converge and len(orientation) == 3 and math.isfinite(orientation[1]) and
                         abs(orientation[1]) >= RECOVERY_GRADE_RAD and target_speed - car.vEgo >= FAST_RECOVERY_MIN_GAP)
       forecast_speed_drop = MAX_GRADE_SPEED_DROP if grade_recovery else MAX_STEADY_SPEED_DROP
-      allow_distant = (converge and uncapped and bool(leads) and abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
+      allow_distant = (converge and recovery_allowed and bool(leads) and abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
                        steady_road_forecast(model, car.vEgo, speed_drop=forecast_speed_drop))
       recovery_speed = target_speed
       if allow_distant:
@@ -140,18 +144,21 @@ class Encouragement:
                   abs(lateral_accel) < (CONVERGENCE_MAX_LATERAL_ACCEL if converge else .5) and
                   min(mpc_accel, cruise_accel) > max(0., model_accel))
       speed_gap = target_speed - car.vEgo
-      if (eligible and converge and uncapped and model_accel >= MIN_STEADY_MODEL_ACCEL and
-          speed_gap >= MIN_STEADY_HESITATION_GAP and abs(lateral_accel) < MAX_STEADY_STEERING_ACCEL and
-          unimpeded):
+      deeper_slc_coast = (slc_limited and not leads and speed_gap >= LARGE_STEADY_SPEED_GAP and
+                          abs(lateral_accel) < .5 and MIN_SLC_COAST_ACCEL < model_accel < MIN_STEADY_MODEL_ACCEL)
+      # Once active on a clear road, let the existing taper carry boost toward set speed.
+      if (eligible and converge and recovery_allowed and (model_accel >= MIN_STEADY_MODEL_ACCEL or deeper_slc_coast) and
+          (speed_gap >= MIN_STEADY_HESITATION_GAP or (self.boost > 0. and not leads)) and
+          abs(lateral_accel) < MAX_STEADY_STEERING_ACCEL and unimpeded):
         try:
-          steady_road = steady_road_forecast(model, car.vEgo, speed_drop=forecast_speed_drop)
+          steady_road = steady_road_forecast(model, car.vEgo, speed_drop=MAX_STEADY_SPEED_DROP if deeper_slc_coast else forecast_speed_drop)
           recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and
                            (steady_road or (model_accel >= 0. and abs(lateral_accel) < FAST_RECOVERY_MAX_LATERAL_ACCEL and
                                             steady_road_forecast(model, car.vEgo, FAST_RECOVERY_MAX_LATERAL_ACCEL))))
         except (AttributeError, TypeError, ValueError, OverflowError):
           pass
       if eligible and model_accel < 0.:
-        brief_clear_road_coast = (uncapped and not leads and abs(lateral_accel) < .5 and model_accel >= MIN_STEADY_MODEL_ACCEL)
+        brief_clear_road_coast = (recovery_allowed and not leads and abs(lateral_accel) < .5 and model_accel >= MIN_STEADY_MODEL_ACCEL)
         eligible = converge and (model_accel >= MIN_BRIEF_COAST_ACCEL or steady_road or brief_clear_road_coast)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       eligible = False
@@ -193,7 +200,8 @@ class Encouragement:
       return model_accel
     self.clear_seconds += dt
     settle = LARGE_STEADY_SETTLE_SECONDS if (steady_road or recovery_road) and speed_gap >= LARGE_STEADY_SPEED_GAP else SETTLE_SECONDS
-    if self.clear_seconds > settle and car.aEgo < RECOVERY_ACCEL + extra_accel:
+    if (self.clear_seconds > settle and car.aEgo < RECOVERY_ACCEL + extra_accel and
+        (not steady_road or speed_gap >= MIN_STEADY_HESITATION_GAP)):
       self.boost += (BOOST_RATE + FAST_RECOVERY_EXTRA_RATE * recovery_scale) * dt
     self.boost = min(self.boost, boost_limit)
     taper_range = STEADY_TAPER_RANGE if steady_road else 1.8
@@ -209,6 +217,7 @@ class NudgePreferences:
     self.enabled = False
     self.gentle_curve_slowdown = True
     self.boost_scales = dict.fromkeys(BOOST_KEYS, 1.0)
+    self.boost_strengths: dict[str, float | None] = {}
     self.next_ns = 0
     self.last_ns = 0
 
@@ -235,4 +244,19 @@ class NudgePreferences:
           self.boost_scales[name] = percent / 100.0 if readable and 0.0 <= percent <= MAX_BOOST_PERCENT else 0.0
         except (OSError, RuntimeError, TypeError, ValueError):
           self.boost_scales[name] = 0.0
+      for name, key in BOOST_STRENGTH_KEYS.items():
+        try:
+          raw, readable = read_saved(self.params, key, 16)
+          if readable and raw is None:
+            self.boost_strengths[name] = None
+            continue
+          percent = float(raw) if readable and raw is not None else -1.0
+          if not 0.0 <= percent <= MAX_BOOST_PERCENT:
+            raise ValueError("Invalid saved Boost Strength")
+          self.boost_strengths[name] = percent / 100.0
+          baseline = BOOST_DEFAULT_PERCENT[name]
+          extra_scale = 1.0 + (percent - baseline) / 100.0
+          self.boost_scales[name] = min(MAX_BOOST_PERCENT / 100.0, extra_scale)
+        except (OSError, RuntimeError, TypeError, ValueError):
+          self.boost_strengths[name] = self.boost_scales[name] = 0.0
     return self.enabled

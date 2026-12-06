@@ -15,7 +15,7 @@ _CCM_HOLD_REASONS = {4: "ccm_lead", 6: "ccm_speed"}
 _REASONS = {reason.value: (reason.name[4:] if reason.name.startswith(('CEM_', 'CCM_')) else reason.name).replace('_', ' ')
             for reason in Reason}
 CURVE_SLOWING_DELTA_MPS = 1.0
-BOOST_COLOR = rl.Color(255, 230, 117, 255)
+BOOST_COLOR = rl.Color(215, 255, 96, 255)
 _HIDDEN_REASONS = frozenset((Reason.SCENE_UNAVAILABLE.value, Reason.UNAVAILABLE.value))
 
 

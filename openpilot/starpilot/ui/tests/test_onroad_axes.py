@@ -232,6 +232,28 @@ class TestOnroadAxes(unittest.TestCase):
     self.ui.sm.logMonoTime['selfdriveState'] = NOW - 300_000_000
     self.assertFalse(self.state(True, False).longitudinal_overridden)
 
+  def test_initial_aol_steering_handoff_ends_on_release(self):
+    car = self.ui.sm['carState']
+    car.steeringPressed = True
+    cyan, gray = (10, 186, 181, 255), (145, 155, 149, 255)
+    for from_engaged in (False, True):
+      with self.subTest(from_engaged=from_engaged):
+        self.state(from_engaged, from_engaged)
+        for _ in range(2):
+          held = self.state(True, False)
+          self.assertTrue(held.driver_override_active)
+          self.assertEqual(rgba(onroad.displayed_edge_color(held)), cyan)
+        warning = replace(held, alert=OnroadAlert(size=AlertSize.FULL, critical=True))
+        self.assertEqual(rgba(onroad.displayed_edge_color(warning)), (18, 40, 57, 255))
+        car.steeringPressed = False
+        self.assertEqual(rgba(onroad.displayed_edge_color(self.state(True, False))), cyan)
+        car.steeringPressed = True
+        self.assertEqual(rgba(onroad.displayed_edge_color(self.state(True, False))), gray)
+
+  def test_first_observation_inside_aol_is_not_a_handoff(self):
+    self.ui.sm['carState'].steeringPressed = True
+    self.assertEqual(rgba(onroad.displayed_edge_color(self.state(True, False))), (145, 155, 149, 255))
+
   def test_set_with_gas_held_uses_the_mode_border_until_first_lift(self):
     from openpilot.starpilot.ui.onroad import displayed_edge_color
     car = self.ui.sm['carState']

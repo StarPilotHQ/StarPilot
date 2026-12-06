@@ -2,12 +2,13 @@
 
 The identity (phone certificate, its key, and the Google Automotive Link root used
 to verify the head unit) is extracted from the user's own Android Auto app by
-``apk_identity`` into ``IDENTITY_DIR``. It is never
-committed, never logged, and the key must be readable only by its owner.
+``apk_identity`` into ``IDENTITY_DIR``. It is never committed; logs carry only the
+certificate's fingerprint and dates, never the key, which must be readable only by its owner.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -104,6 +105,35 @@ def load_identity(directory: Path | None = None, now: datetime | None = None) ->
   days_left = (expires - now).days if expires is not None else -1
   return Identity(str(cert), str(key), str(root) if root.is_file() else None,
                   expires.isoformat() if expires is not None else "unknown", days_left)
+
+
+
+def identity_summary(directory: Path | None = None, now: datetime | None = None) -> dict:
+  directory = directory or IDENTITY_DIR
+  cert = directory / CERT_NAME
+  try:
+    with open(cert, "rb") as handle:
+      pem = handle.read(64 * 1024).decode("ascii", "replace")
+  except OSError:
+    return {"installed": False}
+  summary: dict[str, Any] = {"installed": True}
+  block = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", pem, re.S)
+  try:
+    summary["sha256"] = hashlib.sha256(ssl.PEM_cert_to_DER_cert(block.group(0))).hexdigest()[:16] if block else "unreadable"
+  except ValueError:
+    summary["sha256"] = "unreadable"
+  if (expires := _not_after(cert)) is not None:
+    summary["expires"] = expires.date().isoformat()
+    summary["days_left"] = (expires - (now or datetime.now(UTC))).days
+  try:
+    provenance = json.loads((directory / "provenance.json").read_text())
+  except (OSError, ValueError):
+    provenance = {}
+  if isinstance(provenance, dict):
+    for key in ("app_version", "imported"):
+      if isinstance(provenance.get(key), str) and provenance[key]:
+        summary[key] = provenance[key][:40]
+  return summary
 
 
 CONFIG_VERSION = 7

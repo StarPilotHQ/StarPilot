@@ -2,6 +2,7 @@ from copy import deepcopy
 from typing import Any
 import time
 
+from opendbc.car.structs import CarParams
 from opendbc.car.hyundai.canfd_stock_aol import GENERIC_HDA2_CARS as CARS, qualified as stock_qualified, qualified_long
 from opendbc.car.hyundai.ecu_continuity import ContinuousECUStartup, StartupKeeper
 from opendbc.car.hyundai.ecu_startup import Outcome, stock_copy
@@ -23,6 +24,15 @@ EXISTING_OWNERS_OR_DISTINCT_RECEIVERS = frozenset((
   CAR.GENESIS_GV70_1ST_GEN,
   CAR.GENESIS_GV80,
 ))
+
+def niro_requires_factory_cruise(cp, car_fw):
+  return (cp.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and
+          cp.flags == (HyundaiFlags.CANFD | HyundaiFlags.EV | HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.CANFD_LKA_STEER_MSG_ALT) and
+          any(fw.ecu == CarParams.Ecu.adas and fw.address == 0x730 and fw.bus == 1 and
+              fw.fwVersion == b'\xf1\x00SG2 ADRV 1.00 1.05 220609' for fw in car_fw) and
+          any(fw.ecu == CarParams.Ecu.fwdCamera and fw.address == 0x7C4 and fw.bus == 1 and
+              fw.fwVersion == b'\xf1\x00SG2EMFC  AT USA LHD 1.01 1.08 99211-AT000 220531' for fw in car_fw))
+
 
 def carnival_long(cp):
   return (cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and qualified_long(cp) and

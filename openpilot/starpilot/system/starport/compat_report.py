@@ -136,7 +136,7 @@ def summarize(events: list[dict]) -> dict:
   """Everything a compatibility report needs from one session log, as plain JSON-able values."""
   report: dict = {"started": events[0].get("t", "") if events else "", "events": len(events), "transport": "",
                   "trigger": "", "car": {}, "stages": [], "furthest_stage": "", "outcome": "no session",
-                  "errors": [], "ended": [], "wifi": {}, "tls": {}, "video": {}, "usb": {}, "bluetooth": {},
+                  "errors": [], "ended": [], "wifi": {}, "tls": {}, "certificate": {}, "video": {}, "usb": {}, "bluetooth": {},
                   "focus": {"granted": 0, "lost": 0}, "ignored": [], "stats": {}, "health": {},
                   "ladder": {}, "hangups": 0, "restarts": []}
   ignored: dict[tuple, dict] = {}
@@ -158,6 +158,9 @@ def summarize(events: list[dict]) -> dict:
     if name == "session_start":
       report["transport"] = {"usb": "wired", "headunitpad": "headunitpad", "openheadunit": "openheadunit"}.get(record.get("receiver"), "wireless")
       report["trigger"] = record.get("trigger", "")
+      if isinstance(record.get("identity"), dict):
+        report["certificate"] = {key: value for key, value in record["identity"].items()
+                                 if key in ("installed", "sha256", "expires", "days_left", "app_version", "imported")}
       if record.get("receiver") and record.get("receiver") != "usb":
         report["car"].setdefault("bluetooth_name", record["receiver"])
     elif name == "stage":
@@ -318,7 +321,7 @@ def render_text(report: dict, name: str = "") -> str:
   for reason in report["ended"][-3:]:
     lines.append(f"Ended by car: {reason}")
   for title, section in (("Wi-Fi", report["wifi"]), ("Bluetooth", report["bluetooth"]), ("TLS", report["tls"]),
-                         ("USB", report["usb"]), ("Video", report["video"])):
+                         ("Certificate", report.get("certificate") or {}), ("USB", report["usb"]), ("Video", report["video"])):
     if section:
       lines.append(f"{title}: " + "; ".join(f"{key.replace('_', ' ')}: {value}" for key, value in section.items()))
   lines.append(f"Focus: granted {report['focus']['granted']}, lost {report['focus']['lost']}")

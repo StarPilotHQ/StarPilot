@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from openpilot.starpilot.longitudinal.lead_takeoff import Frame, Lead, LeadTakeoff, project
-from openpilot.starpilot.longitudinal.force_stop import StopPlan
+from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
 
 NOW = 100_000_000_000
 DRIVE = NOW - 10_000_000_000
@@ -144,12 +144,12 @@ def test_force_stops_off_still_exposes_current_red_light_and_never_owns_control(
   from openpilot.common.params import Params
   from opendbc.car.honda.interface import CarInterface
   from opendbc.car.honda.values import CAR
-  from openpilot.starpilot.longitudinal.force_stop_runtime import ForceStopRuntime
+  from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
   from openpilot.starpilot.longitudinal.tests.test_force_stop_runtime import Frame as StopFrame, DRIVE as STOP_DRIVE
   params = Params(str(tmp_path))
   params.put_bool('ForceStops', False, block=True)
   cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
-  owner = ForceStopRuntime(params)
+  owner = EnhancedStopRuntime(params)
   for tick in range(40):
     sm = StopFrame(tick)
     plan = owner.sample(sm, cp, now_ns=sm.stamp+1_000_000, now_boot_ns=sm.stamp+2_001_000_000,
@@ -159,7 +159,7 @@ def test_force_stops_off_still_exposes_current_red_light_and_never_owns_control(
   assert not owner.policy.forcing
   from pathlib import Path
   assert Path(params.get_param_path('ForceStops')).read_bytes() == b'0'
-  owner = ForceStopRuntime(params)
+  owner = EnhancedStopRuntime(params)
   with patch.object(owner.light, 'step') as detect:
     for tick in range(2):
       sm = StopFrame(tick)
@@ -201,13 +201,13 @@ def test_takeoff_light_carrier_rejects_corrupt_stop_preferences(tmp_path):
   from openpilot.common.params import Params
   from opendbc.car.honda.interface import CarInterface
   from opendbc.car.honda.values import CAR
-  from openpilot.starpilot.longitudinal.force_stop_runtime import ForceStopRuntime
+  from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
   from openpilot.starpilot.longitudinal.tests.test_force_stop_runtime import Frame as StopFrame, DRIVE as STOP_DRIVE
   params = Params(str(tmp_path))
   path = Path(params.get_param_path('ConditionalModeConfig'))
   path.write_bytes(b'{')
   cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
-  owner = ForceStopRuntime(params)
+  owner = EnhancedStopRuntime(params)
   for tick in range(40):
     sm = StopFrame(tick)
     assert owner.sample(sm, cp, now_ns=sm.stamp+1_000_000, now_boot_ns=sm.stamp+2_001_000_000,
@@ -219,7 +219,7 @@ def test_takeoff_light_carrier_rejects_corrupt_stop_preferences(tmp_path):
   (True, -0.0008, 0., False), (True, .044, .044, False), (True, .06, .06, None),
   (True, -0.0008, .02, None), (True, -.02, 0., None), (False, 0., 0., None)])
 def test_takeoff_metadata_accepts_recorded_standstill_speed_noise(standstill, speed, raw, expected):
-  from openpilot.starpilot.longitudinal.force_stop_runtime import standstill_takeoff_light
+  from openpilot.starpilot.longitudinal.enhanced_stop_runtime import standstill_takeoff_light
   xs = [70. * index / 32 for index in range(33)]
   xs[1:3] = [0.0005, 0.0002]
   model = NS(position=NS(x=xs), action=NS(shouldStop=False))
@@ -231,12 +231,12 @@ def test_actual_takeoff_metadata_uses_fresh_prefix_without_force_stop_authority(
   from openpilot.common.params import Params
   from opendbc.car.honda.interface import CarInterface
   from opendbc.car.honda.values import CAR
-  from openpilot.starpilot.longitudinal.force_stop_runtime import ForceStopRuntime
+  from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
   from openpilot.starpilot.longitudinal.tests.test_force_stop_runtime import Frame as StopFrame, DRIVE as STOP_DRIVE
   params = Params(str(tmp_path))
   params.put_bool('ForceStops', False, block=True)
   cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
-  owner = ForceStopRuntime(params)
+  owner = EnhancedStopRuntime(params)
   for tick in range(3):
     sm = StopFrame(tick, horizon=horizon, stopped=True)
     xs = list(sm['modelV2'].position.x)
@@ -358,7 +358,7 @@ def _departure(standstill=True, present=True, radar=True, d=5.4, y=0., v=.4, a=.
   ({'d': 12.5}, False), ({'y': 1.2}, False), ({'v': .2}, False), ({'a': .1}, False), ({'stop': True}, False),
   ({'model_accel': .05}, False), ({'v': float('nan')}, False)])
 def test_corolla_lead_departure_requires_a_moving_radar_lead_and_go_plan(changes, expected):
-  from openpilot.starpilot.longitudinal.force_stop_runtime import lead_departing
+  from openpilot.starpilot.longitudinal.enhanced_stop_runtime import lead_departing
   assert lead_departing(*_departure(**changes)) is expected
 
 

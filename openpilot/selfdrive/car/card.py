@@ -212,6 +212,16 @@ class Car:
         self.kona_radar_capture = kona_radar_test.capture_requested(self.params)
 
       def pre_create_hook(cp, candidate, fingerprints, car_fw):
+        if candidate == HYUNDAI_CAR.KIA_EV6_2025 and not is_release and not REPLAY:
+          from openpilot.starpilot.car.hyundai import kona_radar_test, wind_parked_test
+          if wind_parked_test.requested(self.params, cp):
+            self.kona_radar_capture = True
+            cp = kona_radar_test.prepare_capture(cp)
+            self.params.put_bool(kona_radar_test.KEY, False, block=True)
+            if not self.params.get_bool(kona_radar_test.KEY):
+              result = wind_parked_test.probe(*self.can_callbacks, self.startup_diagnostic_admission)
+              cloudlog.event("wind_parked_test", **result)
+            return cp
         if self.kona_radar_capture:
           cloudlog.event("kona_radar_test", phase="passive_capture")
           return kona_radar_test.prepare_capture(cp)

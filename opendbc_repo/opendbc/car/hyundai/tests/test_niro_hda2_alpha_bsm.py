@@ -114,15 +114,20 @@ def test_niro_only_replaces_parked_inactive_scc_with_observed_factory_body(gear,
   assert any(address == 0x1A0 for address, _, _ in frames)
 
 
-@pytest.mark.parametrize(('hda2', 'both_firmware_match', 'alpha', 'allowed'), (
+@pytest.mark.parametrize(('hda2', 'both_firmware_match', 'alpha', 'release'), (
   (True, True, True, False),
   (True, True, False, False),
-  (True, False, True, True),
-  (False, True, True, True),
+  (True, True, True, True),
+  (True, False, True, False),
+  (False, True, True, False),
 ))
-def test_niro_cruise_fault_firmware_keeps_factory_cruise(hda2, both_firmware_match, alpha, allowed):
+def test_niro_factory_fallback_preserves_alpha_selection(hda2, both_firmware_match, alpha, release, tmp_path):
+  from types import SimpleNamespace
+  from unittest.mock import patch
   from opendbc.car.hyundai.canfd_stock_aol import qualified as stock_qualified
   from opendbc.car.hyundai.generic_hda2_startup import required
+  from openpilot.selfdrive.car.car_events import CarEvents, EventName
+  from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 
   fingerprint = gen_empty_fingerprint()
   fingerprint[int(hda2)].update({0x130: 16, 0x1CF: 8, 0x1BA: 24})
@@ -135,14 +140,45 @@ def test_niro_cruise_fault_firmware_keeps_factory_cruise(hda2, both_firmware_mat
     structs.CarParams.CarFw(ecu=structs.CarParams.Ecu.fwdCamera, address=0x7C4, bus=1,
                            fwVersion=b'\xf1\x00SG2EMFC  AT USA LHD 1.01 1.08 99211-AT000 220531' if both_firmware_match else b'other'),
   ]
-  cp = CarInterface.get_params(CAR.KIA_NIRO_EV_2ND_GEN, fingerprint, firmware, alpha, False, False)
-  assert cp.alphaLongitudinalAvailable == allowed
-  assert cp.openpilotLongitudinalControl == (allowed and alpha)
-  if hda2 and both_firmware_match:
-    assert not required(cp)
-    assert cp.pcmCruise and not cp.dashcamOnly and cp.deprecated.enableBsm
+  cp = CarInterface.get_params(CAR.KIA_NIRO_EV_2ND_GEN, fingerprint, firmware, alpha, release, False)
+  cp.carFw = firmware
+  affected = hda2 and both_firmware_match
+  assert cp.alphaLongitudinalAvailable == (not release)
+  assert cp.openpilotLongitudinalControl == (alpha and not affected and not release)
+
+  ci = CarInterface(cp)
+  ci.CS.update_canfd(ci.can_parsers)
+  cs = structs.CarState(gearShifter='drive', canValid=True, cruiseState={'available': True, 'enabled': True})
+  cc = structs.CarControl(enabled=True, longActive=True, latActive=True)
+  events = CarEvents(cp).update(cs, structs.CarState(), cc)
+  assert EventName.accFaulted not in events.names
+  cs.accFaulted = True
+  assert EventName.accFaulted in CarEvents(cp).update(cs, structs.CarState(), cc).names
+
+  if affected:
+    assert not required(cp) and not cp.dashcamOnly and cp.deprecated.enableBsm
+    assert cp.pcmCruise and stock_qualified(cp)
     assert cp.safetyConfigs[0].safetyParam == 0x91
-    assert stock_qualified(cp)
-    ci = CarInterface(cp)
-    ci.CS.update_canfd(ci.can_parsers)
     assert 0x1BA in ci.can_parsers[Bus.pt].message_states
+    with patch('opendbc.car.hyundai.interface.disable_ecu') as disable:
+      ci.init(cp, list, list)
+    disable.assert_not_called()
+
+  owner = SimpleNamespace(
+    vehicle_params=lambda: cp,
+    vehicle_fingerprint=lambda: str(cp.carFingerprint),
+    authority=lambda _: True,
+    _galaxy=lambda: True,
+    params=SimpleNamespace(get_param_path=lambda key: tmp_path / key),
+  )
+  owner._alpha_long_capability = lambda: FeatureSettingsOwner._alpha_long_capability(owner)
+  saved = tmp_path / 'AlphaLongitudinalEnabled'
+  saved.write_bytes(b'1' if alpha else b'0')
+  (tmp_path / 'IsReleaseBranch').write_bytes(b'1' if release else b'0')
+  rows = FeatureSettingsOwner._alpha_long_rows(owner, parked=True)
+  if release:
+    assert rows == ()
+  else:
+    row, = rows
+    assert row.value == ('On' if alpha else 'Off') and row.available and row.choices == ('Off', 'On')
+  assert saved.read_bytes() == (b'1' if alpha else b'0')

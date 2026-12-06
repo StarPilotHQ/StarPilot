@@ -730,6 +730,10 @@ def test_sign_profiles_share_layout_and_keep_aligned_numbers():
             # Except the large no-offset US sign, whose outline centers on its text rather than its 150-unit box.
             if vienna or offset:
               assert abs((a[4]+sum(small.vertical_ink(*a[:3]))/2-small_center)-(b[4]+sum(large.vertical_ink(*b[:3]))/2-large_center)/LARGE_SIGN_SCALE/ring) <= 1
+          elif a[0] == 'VISION':
+            # The longer source name retains the large sign's inset even when an arrow is present.
+            left, right = large.horizontal_ink(*b[:3])
+            assert 0 < (right - left) / large_widget.scale <= 92 - (18 if pending else 0) + 1
           else:
             # Large labels are up to LABEL_SCALE larger, less when they shrink to fit the sign.
             assert small_size - 1e-9 <= large_size <= small_size * LABEL_SCALE[Profile.LARGE] + 1e-9
@@ -752,7 +756,7 @@ def test_v5_geometry_migrates_the_card():
   doc['layouts']['large']['cruise_limits'].update(x=1550, y=638)
   doc['layouts']['large']['speed_limit_actions'] = {'x': 1550, 'y': 954, 'enabled': True}
   migrated = validate_document(doc)
-  assert migrated['version'] == 18
+  assert migrated['version'] == 19
   assert migrated['layouts']['large']['cruise_limits'] == default_document()['layouts']['large']['cruise_limits']
   assert 'speed_limit_actions' not in migrated['layouts']['large']
   assert migrated['speedSources'] is True

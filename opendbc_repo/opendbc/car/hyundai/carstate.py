@@ -23,6 +23,7 @@ from opendbc.car.hyundai.non_scc_aol import NonSccLkasSources, qualified as qual
 from opendbc.car.hyundai.gv70_camera_lead import GV70CameraLead, eligible as gv70_lead_eligible
 from opendbc.car.hyundai.ioniq6_bsm import CORNER_MAX_AGE_NS, Ioniq6BlindspotSources
 from opendbc.car.hyundai.ray_pedal import ray_pedal_enabled
+from opendbc.car.hyundai.ccnc_ev_stock import ev6_hda2_profile
 from opendbc.car.hyundai.values import is_blended, HyundaiFlags, HyundaiSafetyFlags, CAR, DBC, Buttons, CarControllerParams, niro_hda2_alpha_disables_bsm
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.dashboard_speed_limit import Tracker as LimitTracker, hyundai_canfd_sign, parser_expiry
@@ -90,6 +91,7 @@ class CarState(CarStateBase):
                                if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and CP.openpilotLongitudinalControl else None)
     self.torque_ev_camera_lead = CANFDCameraLead(CP, CanBus(CP).ECAN) if torque_ev_scc_eligible(CP) else None
     self.angle_steering_angle = 0.0
+    self.ev6_hda2_angle = ev6_hda2_profile(CP)
     self.angle_steering_fault = False
     self.hba_icon = 0
     self.niro_mirror_side_bits = None
@@ -477,9 +479,9 @@ class CarState(CarStateBase):
     ret.steerFaultTemporary = cp.vl["MDPS"]["MDPS_LkaFailSta"] != 0
     if self.CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING.value:
       angle_fault = int(cp.vl["MDPS"]["MDPS_ADAS_AciFltSig_Lv2"])
-      if self.ev9_long:
+      if self.ev9_long or self.ev6_hda2_angle:
         self.angle_steering_angle = cp.vl["MDPS"]["MDPS_EstStrAnglVal"]
-        self.angle_steering_fault = bool(angle_fault) if self.pe_long else bool(angle_fault & 2)
+        self.angle_steering_fault = bool(angle_fault) if self.pe_long or self.ev6_hda2_angle else bool(angle_fault & 2)
         ret.steerFaultTemporary |= self.angle_steering_fault
       else:
         ret.steerFaultTemporary |= bool(angle_fault if self.CP.carFingerprint in (CAR.HYUNDAI_IONIQ_5_PE, CAR.KIA_EV9) else angle_fault & 2)

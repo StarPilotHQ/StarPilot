@@ -1,6 +1,7 @@
 import {issueSummary} from './issue-summary.mjs';
 import {botPost,ticketTitle,ticketStates,messageText,privateCard,supportCard} from './bot-delivery.mjs';
 import {caseButtons} from './case-actions.mjs';
+import {openTicketDefinition} from './open-ticket.mjs';
 import {discordTags,galaxyReportTags,supportForum,supportTags} from './thread-tags.mjs';
 
 const guild='1387432184121393333';
@@ -203,6 +204,7 @@ export async function referralStore(path,request,store,env){
     await ensureGuildCommand(store,env,'test-app-command-v1',{name:'test-app',type:1,description:'Ask the reporter to test the latest available iPhone or Android app beta'});
     await ensureGuildCommand(store,env,'report-type-command-v1',{name:'change-report-type',type:1,description:'Move this Companion ticket to another report type'});
     await ensureGuildCommand(store,env,'staff-action-command-v1',{name:'companion-staff-action',type:1,description:'Open Staff Actions privately for this Companion ticket'});
+    await ensureGuildCommand(store,env,'open-ticket-command-v1',openTicketDefinition);
     const start=await store.get('start');
     if(!start){await store.put('start',Date.now());return Response.json({ready:true});}
     const {threads}=await discordTags(env,'/guilds/'+guild+'/threads/active');

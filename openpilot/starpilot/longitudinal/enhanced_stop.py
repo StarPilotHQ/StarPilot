@@ -1,11 +1,11 @@
-"""Force Stop's model approach, commitment, distance and driver-release policy."""
+"""Enhanced Stop's model approach, commitment, distance and driver-release policy."""
 
 from dataclasses import dataclass, replace
 import math
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STOP_MAX_AGE_NS
-from openpilot.starpilot.longitudinal.force_stop_braking import STOP_RESERVE_M, distance_target
+from openpilot.starpilot.longitudinal.enhanced_stop_braking import STOP_RESERVE_M, distance_target
 
 STANDSTILL_HOLD_NS = 2_000_000_000
 STANDSTILL_CLEAR_NS = 750_000_000
@@ -105,7 +105,7 @@ class StopPlan:
   sign_approach_decel: float | None = None
 
 
-class ForceStop:
+class EnhancedStop:
   def __init__(self):
     self.reset()
 
@@ -126,7 +126,6 @@ class ForceStop:
     self.sign_confirmed = False
     self.sign_distance_committed = False
     self.sign_approach_decel = None
-    self.ranged_stop = False
     self.braking_samples: tuple[tuple[int, float], ...] = ()
     self.previously_enabled = False
     self.distance = 0.0
@@ -217,8 +216,14 @@ class ForceStop:
       self.sign_evidence_ns = now
       frame = replace(frame, sign=False, dashboard_sign=False)
     sign_estimate = self._sign_estimate(frame, now, max(0.0, speed) * dt)
-    lead = (frame.lead_present and frame.lead_distance_m < tune.lead_veto_m and frame.lead_speed_mps < speed + 2)
-    self._queue_step(frame, now, max(0.0, speed) * dt, lead or frame.tracking_lead)
+    lead = frame.tracking_lead or (frame.lead_present and 0.0 < frame.lead_distance_m < tune.lead_veto_m)
+    self._queue_step(frame, now, max(0.0, speed) * dt, lead)
+    if lead and self.standstill_reason not in ('sign', 'manual'):
+      queue_sign_ns, queue_line, override_until_ns = self.queue_sign_ns, self.queue_line, self.override_until_ns
+      self.reset()
+      self.last_model_ns, self.previously_enabled = now, True
+      self.queue_sign_ns, self.queue_line, self.override_until_ns = queue_sign_ns, queue_line, override_until_ns
+      return StopPlan(model_ns=now)
     if available and (frame.light or frame.raw_model_stopped) or frame.sign or self.queue_line is not None:
       if not frame.standstill:
         self.stop_seen_ns = now
@@ -230,9 +235,8 @@ class ForceStop:
     model_active = available and horizon < (108.0 if self.activation_gate and frame.light else 100.0)
     self.activation_gate = model_active and frame.light
     spatial_permitted = available and now >= self.override_until_ns and not frame.driving_in_curve and not turn
-    # Keep source-bound delivered braking while a lead eases during sign acquisition.
+    # Keep source-bound delivered braking for the stop sign handoff.
     braking = frame.acceleration_mps2
-    braking_proof = braking if braking is not None and math.isfinite(braking) else 0.0
     if (spatial_permitted and not frame.standstill and not frame.pedal_override and not frame.resume_requested and
         braking is not None and math.isfinite(braking) and braking < 0 and
         type(frame.acceleration_ns) is int and type(frame.sample_ns) is int and
@@ -244,23 +248,13 @@ class ForceStop:
         self.braking_samples = (*self.braking_samples, (frame.acceleration_ns, braking))[-6:]
       elif frame.acceleration_ns < self.braking_samples[-1][0] or braking != self.braking_samples[-1][1]:
         self.braking_samples = ()
-      braking_proof = min((accel for _, accel in self.braking_samples), default=braking_proof)
     else:
       self.braking_samples = ()
-    permitted = spatial_permitted and not frame.tracking_lead and not lead
+    permitted = spatial_permitted and not lead
     model_path = frame.light and model_active and permitted and not curved
     plausible = sign_estimate is None or speed * speed <= 2 * SIGN_LONG_PATH_MAX_DECEL * max(sign_estimate, 1.0)
     current_range = frame.vision_distance_m
-    ranged_sign = (not frame.standstill and offset_ft == 0 and tune.distance_bias_m == 0 and not frame.dashboard_sign and
-                   type(frame.vision_source_ns) is int and 0 < frame.vision_source_ns <= now and
-                   now - frame.vision_source_ns <= CONTROL_STOP_MAX_AGE_NS and
-                   frame.vision_source_ns == self.vision_sample_ns and current_range is not None and
-                   frame.acceleration_mps2 is not None and frame.acceleration_mps2 < 0 and frame.actuator_delay_s is not None and
-                   0 <= frame.actuator_delay_s <= 2 - DT_MDL and
-                   distance_target(speed, frame.acceleration_mps2, current_range, frame.actuator_delay_s + DT_MDL) >=
-                   max(-SIGN_LONG_PATH_MAX_DECEL, braking_proof))
-    # Retain sufficient existing braking for a confirmed sign, never for a light alone.
-    sign_path = (frame.sign and spatial_permitted and (permitted or ranged_sign) and speed < SIGN_MAX_SPEED_MPS and
+    sign_path = (frame.sign and permitted and speed < SIGN_MAX_SPEED_MPS and
                  (horizon < SIGN_MODEL_AGREE_M or self.forcing and plausible))
     line_blocked = (self.queue_line is not None and frame.lead_present and
                     frame.lead_distance_m < self.queue_line + QUEUE_CLEAR_M)
@@ -341,8 +335,6 @@ class ForceStop:
     native_stop = False
     was_model_approach = self.forcing and self.from_light
     if force and not overridden:
-      if sign_path and not permitted:
-        self.ranged_stop = True
       if self.entry_speed is None and not frame.standstill:
         self.entry_speed = speed
         self.preview_tracking = tune.distance_control and frame.moving_preview
@@ -375,7 +367,7 @@ class ForceStop:
           sign_distance = min(sign_estimate, cap)
           vision_handoff = (tune.distance_control and was_model_approach and not self.sign_distance_committed and
                             self.vision_distance is not None and self.dash_distance is None and self.queue_line is None and
-                            not self.ranged_stop and offset_ft == 0 and tune.distance_bias_m == 0. and
+                            offset_ft == 0 and tune.distance_bias_m == 0. and
                             sign_distance >= 0. and frame.actuator_delay_s is not None and frame.acceleration_mps2 is not None)
           # A sign can confirm the hold without replacing a moving model approach with an abrupt braking target.
           if (not vision_handoff or distance_target(speed, frame.acceleration_mps2, sign_distance * .93,
@@ -395,10 +387,7 @@ class ForceStop:
             self.sign_approach_decel = frame.acceleration_mps2
         if self.queue_line is not None and self.sign_confirmed:
           self.distance = self.queue_line
-        if (self.ranged_stop and current_range is not None and math.isfinite(current_range) and current_range >= 0 and
-            frame.vision_source_ns == self.vision_sample_ns and frame.sign):
-          self.distance = min(self.distance, max(0., current_range))
-        if self.ranged_stop or tune.distance_control and self.stop_requested:
+        if tune.distance_control and self.stop_requested:
           self.distance = min(self.distance, terminal_distance)
         effective = self.distance + offset + tune.distance_bias_m
         decel = SIGN_APPROACH_DECEL if frame.sign else MODEL_APPROACH_DECEL
@@ -413,7 +402,6 @@ class ForceStop:
       self.sign_confirmed = False
       self.sign_distance_committed = False
       self.sign_approach_decel = None
-      self.ranged_stop = False
       self._clear_standstill()
       self.distance = self.distance_cap = horizon if available else 0.0
       if frame.light and permitted and not curved and not overridden:

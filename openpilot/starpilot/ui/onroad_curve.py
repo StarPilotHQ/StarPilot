@@ -75,6 +75,16 @@ def glowing(state: OnroadState) -> bool:
               state.longitudinal_active and state.slc_system_long_available and state.alert.size == AlertSize.NONE)
 
 
+def active_curve_curvature(state: OnroadState) -> float | None:
+  if state.alert.critical or state.alert.size != AlertSize.NONE:
+    return None
+  if state.visual_preview is not None and state.visual_preview.curve_curvature is not None:
+    return abs(state.visual_preview.curve_curvature)
+  if glowing(state) or curve_slowing(state):
+    return abs(state.curve.road_curvature or 0.) if state.curve is not None else 0.
+  return None
+
+
 def status_label(state: OnroadState) -> str | None:
   """Only a selected, current cap can appear as a controlled target."""
   preview = state.visual_preview
