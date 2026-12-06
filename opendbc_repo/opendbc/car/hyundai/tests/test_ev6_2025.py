@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.fw_versions import match_fw_to_car
 from opendbc.car.hyundai.fingerprints import FW_VERSIONS
@@ -23,6 +25,53 @@ def params(*, alternate=False, topology='lfa', alpha=False, release=False, adas=
   if adas:
     fp[2][0xCB] = 24
   return CarInterface.get_params(CAR.KIA_EV6_2025, fp, [], alpha, release, False)
+
+
+def wind_hda2():
+  camera = structs.CarParams.CarFw(ecu='fwdCamera', address=0x7c4, brand='hyundai', fwVersion=EV6_2026_HDA2_CAMERA_FW)
+  radar = structs.CarParams.CarFw(ecu='fwdRadar', address=0x7d0, brand='hyundai', fwVersion=EV6_2026_HDA2_RADAR_FW)
+  fp = gen_empty_fingerprint()
+  fp[1].update({0x35: 32, 0xa0: 24, 0xea: 24, 0x175: 24, 0x1a0: 32, 0x1cf: 8})
+  fp[2].update({0x110: 32, 0x362: 32})
+  return fp, [camera, radar]
+
+
+@pytest.mark.parametrize('safety_param', [0x7809, 0x7829, 0x7891])
+def test_angle_ev6_alpha_request_preserves_factory_acc(safety_param):
+  from opendbc.car.hyundai import adas_drv_interceptor, ev6_startup, ev9_longitudinal, ioniq5pe_long_profile
+
+  if safety_param == 0x7891:
+    fp, fw = wind_hda2()
+  else:
+    fp, fw = gen_empty_fingerprint(), []
+    addr, length = (0x1aa, 16) if safety_param == 0x7829 else (0x1cf, 8)
+    fp[0][addr] = length
+  cp = CarInterface.get_params(CAR.KIA_EV6_2025, fp, fw, True, False, False)
+  assert cp.safetyConfigs[-1].safetyParam == safety_param
+  assert not cp.dashcamOnly and cp.pcmCruise
+  assert not cp.alphaLongitudinalAvailable and not cp.openpilotLongitudinalControl
+  assert not ev6_startup.eligible(cp)
+  assert ioniq5pe_long_profile.candidate(cp, enabled=True, is_release=False) is None
+  assert ev9_longitudinal.candidate(cp, enabled=True, is_release=False) is cp
+  heartbeat = adas_drv_interceptor.InterceptorHeartbeat(1, adas_drv_interceptor.INTERCEPTOR_MODE,
+                                                       adas_drv_interceptor.INTERCEPTOR_VERSION, 0)
+  assert adas_drv_interceptor.candidate(cp, fp, heartbeat, alpha=True) is None
+
+  ci = CarInterface(cp)
+  with patch('opendbc.car.hyundai.interface.disable_ecu') as disable:
+    ci.init(cp, list, lambda _: None)
+  disable.assert_not_called()
+  state = structs.CarState(canValid=True, gearShifter='drive', vEgo=10., vEgoRaw=10., cruiseState={'available': True, 'enabled': True})
+  ci.CS.out = state.as_reader()
+  if safety_param == 0x7891:
+    ci.CS.lfa_block_msg = ci.can_parsers[Bus.cam].vl["CAM_0x362"]
+
+  control = structs.CarControl(enabled=True, latActive=True, longActive=True)
+  control.actuators.accel = -1.
+  control.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
+  for frame in range(25):
+    _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + frame * 10_000_000)
+    assert not {address for address, _, _ in sends} & {0x1a0, 0x730, 0x7d0}
 
 
 class TestEv62025(unittest.TestCase):
@@ -67,20 +116,10 @@ class TestEv62025(unittest.TestCase):
         ci.init(cp, list, lambda _: None)
       disable.assert_not_called()
 
-  def test_2026_wind_firmware_cannot_select_either_active_ev6_profile(self):
-    camera = structs.CarParams.CarFw(ecu='fwdCamera', address=0x7c4, brand='hyundai', fwVersion=EV6_2026_HDA2_CAMERA_FW)
-    radar = structs.CarParams.CarFw(ecu='fwdRadar', address=0x7d0, brand='hyundai', fwVersion=EV6_2026_HDA2_RADAR_FW)
+  def test_2026_wind_firmware_requires_the_exact_active_topology(self):
+    _, (camera, radar) = wind_hda2()
     _, matched = match_fw_to_car([camera, radar], '', log=False)
     self.assertEqual(matched, {CAR.KIA_EV6_2025})
-
-    exact = gen_empty_fingerprint()
-    exact[1].update({0x35: 32, 0xa0: 24, 0xea: 24, 0x175: 24, 0x1a0: 32, 0x1cf: 8})
-    exact[2].update({0x110: 32, 0x362: 32})
-    cp = CarInterface.get_params(CAR.KIA_EV6_2025, exact, [camera, radar], True, False, False)
-    self.assertFalse(cp.dashcamOnly)
-    self.assertFalse(cp.alphaLongitudinalAvailable)
-    self.assertFalse(cp.openpilotLongitudinalControl)
-    self.assertEqual(cp.safetyConfigs[-1].safetyParam, 0x7891)
 
     for car in (CAR.KIA_EV6, CAR.KIA_EV6_2025):
       for fw in ([camera], [radar], [camera, radar]):
