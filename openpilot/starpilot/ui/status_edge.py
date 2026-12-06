@@ -111,9 +111,7 @@ class Sweep:
 
 
 # UVs stay local under every camera, projection and preview transform.
-FRAGMENT = (
-  GL_VERSION
-  + """
+FRAGMENT_BODY = """
 in vec2 fragTexCoord;
 in vec4 fragColor;
 uniform sampler2D texture0;
@@ -133,8 +131,27 @@ void main() {
     vec3 c = warm ? vec3(255,164,56) : vec3(133,246,95);
     vec3 e = warm ? vec3(255,236,153) : vec3(224,255,166);
     vec3 tint = u < 1.0 ? mix(a,b,u) : u < 2.0 ? mix(b,c,u-1.0) : mix(c,e,u-2.0);
-    float delta = max(-d-geometry.w, 0.0) / (size.y/48.0);
-    finalColor = vec4(tint/255.0 * abs(curvePulse) * exp(-.5*delta*delta) * clamp(-d,0.0,1.0), 0.0);
+    float inner = -d - geometry.w;
+    float spread = size.y/48.0;
+    float power = abs(curvePulse);
+    float rim = 0.0;
+#ifdef COMPACT_BOOST
+    if (!warm) {
+      a = vec3(0,160,115);
+      b = vec3(38,236,125);
+      c = vec3(167,255,120);
+      e = vec3(226,255,183);
+      tint = u < 1.0 ? mix(a,b,u) : u < 2.0 ? mix(b,c,u-1.0) : mix(c,e,u-2.0);
+      spread = 7.0;
+      float aa = max(fwidth(d), 0.001);
+      // Grow inward by 2 px only as the Boost pulse brightens.
+      rim = (.18/.48) * power * clamp(.5+inner/aa,0.0,1.0) * clamp(.5+(2.0-inner)/aa,0.0,1.0);
+      inner -= 2.0;
+      power *= 1.5;
+    }
+#endif
+    float delta = max(inner, 0.0) / spread;
+    finalColor = vec4(tint/255.0 * (power * exp(-.5*delta*delta) + rim) * clamp(-d,0.0,1.0), 0.0);
     return;
   }
   float aa = max(fwidth(d), 0.001);
@@ -151,7 +168,8 @@ void main() {
   finalColor=vec4(rgb*bezelEdge,coverage);
 }
 """
-)
+FRAGMENT = GL_VERSION + FRAGMENT_BODY
+COMPACT_BOOST_FRAGMENT = GL_VERSION + "#define COMPACT_BOOST\n" + FRAGMENT_BODY
 VERTEX = (
   GL_VERSION
   + """
@@ -167,7 +185,8 @@ void main() { fragColor=vertexColor; fragTexCoord=vertexTexCoord; gl_Position=mv
 
 
 class StatusEdge:
-  def __init__(self):
+  def __init__(self, *, compact_boost=False):
+    self.fragment = COMPACT_BOOST_FRAGMENT if compact_boost else FRAGMENT
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
     self.cruise_mode = self.pending_since = None
@@ -181,7 +200,7 @@ class StatusEdge:
   def prepare(self):
     if self.shader is not None or self.failed or not rl.is_window_ready():
       return
-    self.shader = rl.load_shader_from_memory(VERTEX, FRAGMENT)
+    self.shader = rl.load_shader_from_memory(VERTEX, self.fragment)
     self.location = rl.get_shader_location(self.shader, 'geometry')
     self.pulse_location = rl.get_shader_location(self.shader, 'curvePulse')
     self.pulse_value = np.zeros(1, dtype=np.float32)

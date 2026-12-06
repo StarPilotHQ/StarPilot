@@ -626,7 +626,7 @@ class OnroadView:
 
   @cached_property
   def status_edge(self) -> StatusEdge:
-    return StatusEdge()
+    return StatusEdge(compact_boost=self.fonts.profile == Profile.COMPACT and self.projection_viewport is None)
 
   def close(self) -> None:
     self.status_edge.close()
