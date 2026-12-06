@@ -323,6 +323,12 @@ class _Canvas:
     try:
       rl.clear_background(rl.BLACK)
       self.view.render(state)
+      if state.horizon_layout and scene == 'general':
+        from openpilot.system.ui.lib.application import gui_app
+        icon = gui_app.texture('icons_mici/chestnut_green.png')
+        icon_height = 104 * icon.height / icon.width
+        rl.draw_texture_pro(icon, rl.Rectangle(0, 0, icon.width, icon.height),
+                            rl.Rectangle(state.viewport_width - 419, 920 - icon_height / 2, 104, icon_height), rl.Vector2(0, 0), 0, rl.WHITE)
       if self.viewport is not None:
         # ProjectionOnroad adds this permanent brand after the shared onroad view.
         self.fonts.draw('StarPilot', FontRole.BRAND, 30, width - 210, height - 90)
@@ -346,6 +352,7 @@ class _Canvas:
     """Transparent arrangement art from the same widgets/fonts as the live view."""
     if self.view is None or self.fonts is None or self.target is None:
       raise RuntimeError("Layout preview resources are closed")
+    live_state = state
     # Sprite crops use the saved 1860px road layout; the editor applies runtime anchor offsets.
     if self.profile == Profile.LARGE and self.viewport is None:
       state = replace(state, viewport_width=1860)
@@ -365,6 +372,14 @@ class _Canvas:
       extra = {key: metadata[key] for key in SPRITE_WIDGETS if positions.get(key, {}).get('enabled')}
       keys = (*keys, *extra)
     for key in keys:
+      horizon_art = live_state.horizon_layout and key in (
+        'current_speed', 'cruise_limits', 'driver_monitor', 'following_distance', 'steering_wheel', 'torque_bar')
+      if horizon_art:
+        state = live_state
+        content.width = state.viewport_width - 60
+      elif live_state.horizon_layout:
+        state = replace(live_state, viewport_width=ROAD_BASE_WIDTH)
+        content.width = ROAD_BASE_WIDTH - 60
       position = positions[key]
       if key in extra:
         widget = extra[key]
@@ -391,6 +406,8 @@ class _Canvas:
         offset_x, offset_y = crop_x - position['x'], crop_y - position['y']
       if self.profile == Profile.COMPACT and key == 'speed_limit' and 0 <= crop_y < canvas_height:
         height = min(height, canvas_height - crop_y)
+      if horizon_art:
+        crop_x, crop_y, width, height = 0, 0, canvas_width, canvas_height
       if not (0 <= crop_x <= canvas_width - width and 0 <= crop_y <= canvas_height - height):
         if key in extra:
           continue
@@ -420,6 +437,18 @@ class _Canvas:
         rl.end_texture_mode()
       image = rl.load_image_from_texture(self.target.texture)
       try:
+        if horizon_art:
+          # Horizon can place a widget outside its saved pre-Horizon layout box.
+          rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+          alpha = np.frombuffer(image.data, dtype=np.uint8, count=canvas_width * canvas_height * 4).reshape(canvas_height, canvas_width, 4)[:, :, 3]
+          cols, rows = np.flatnonzero(alpha.any(axis=0)), np.flatnonzero(alpha.any(axis=1))
+          if cols.size:
+            crop_x, crop_y = int(cols[0]), canvas_height - 1 - int(rows[-1])
+            width, height = int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1)
+          else:
+            width = height = 1
+          shift = widget.get('anchorShift', 0) * (state.viewport_width - ROAD_BASE_WIDTH)
+          offset_x, offset_y = crop_x - position['x'] - shift, crop_y - position['y']
         # The render texture is bottom-up. Crop first so only the sprite is flipped.
         rl.image_crop(image, rl.Rectangle(crop_x, canvas_height - crop_y - height, width, height))
         rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
@@ -434,7 +463,13 @@ class _Canvas:
         x, y, row_height = 0, y + row_height, 0
       sprites[key] = {'x': x, 'y': y, 'width': width, 'height': height, 'offsetX': offset_x, 'offsetY': offset_y,
                       'visible': any(data[3::4])}
-      if key in ('cruise_limits', 'speed_limit', 'current_speed') and sprites[key]['visible']:
+      if horizon_art:
+        sprites[key]['horizon'] = True
+        sprites[key]['ink'] = [0, 0, width, height]
+        if key == 'cruise_limits' and cols.size:
+          groups = np.split(cols, np.flatnonzero(np.diff(cols) > 64) + 1)
+          sprites[key]['hitBands'] = [[int(group[0] - crop_x), int(group[-1] - group[0] + 1)] for group in groups]
+      if not horizon_art and key in ('cruise_limits', 'speed_limit', 'current_speed') and sprites[key]['visible']:
         alpha = np.frombuffer(data, dtype=np.uint8).reshape(height, width, 4)[:, :, 3]
         cols = np.flatnonzero(alpha.any(axis=0))
         rows = np.flatnonzero(alpha.any(axis=1))
@@ -558,7 +593,7 @@ class LayoutPreviewRenderer:
       document = fit_to_road(document, ROAD_BASE_WIDTH if payload.get('art') is True else width)
     state = sample_state(scene, document)
     if profile == Profile.LARGE and viewport is None:
-      state = replace(state, viewport_width=width, appearance=replace(state.appearance, show_developer_sidebar=sidebar))
+      state = replace(state, viewport_width=width, horizon_layout=True, appearance=replace(state.appearance, show_developer_sidebar=sidebar))
     elif viewport is not None:
       # Match ProjectionOnroad, which draws at the car canvas width.
       state = replace(state, viewport_width=viewport[0])

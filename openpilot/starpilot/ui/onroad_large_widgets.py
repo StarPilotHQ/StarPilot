@@ -81,18 +81,21 @@ class UnifiedSpeedWidget:
     fill = rl.Color(*rgba(state.customization, 'cardFill', 'large', 'cruise_limits'))
     border = rl.Color(*rgba(state.customization, 'cardBorder', 'large', 'cruise_limits'))
     text = rl.Color(*rgba(state.customization, 'text', 'large', 'cruise_limits'))
+    centered = state.horizon_layout and state.customization.get('centerSpeedDisplay', False)
+    horizon_max = centered or horizon_speed_group(Profile.LARGE, state)
     if shown.mode != 'limit_only':
-      if horizon_speed_group(Profile.LARGE, state):
+      if horizon_max:
         digits = len(str(round((state.display_speed_mps or 0) * (3.6 if state.metric else 2.2369362921))))
-        divider = 356 + max(0, digits - 2) * 104
-        rl.draw_rectangle(divider, 102, 6, 119, rl.Color(255, 255, 255, 167))
-        horizon.label('MAX', divider + 34, 112, 23, text)
-        horizon.label(shown.max_text, divider + 32, 150 if shown.max_text != '–' else 177, 64 if shown.max_text != '–' else 10, text)
+        divider = round(state.viewport_width / 2) - 3 if centered else 356 + max(0, digits - 2) * 104
+        dy = 23 if centered else 0
+        rl.draw_rectangle(divider, 102 + dy, 6, 119, rl.Color(255, 255, 255, 167))
+        horizon.label('MAX', divider + 34, 112 + dy, 23, text)
+        horizon.label(shown.max_text, divider + 32, dy + (150 if shown.max_text != '–' else 177), 64 if shown.max_text != '–' else 10, text)
       else:
         draw_set_speed(self.fonts, shown, rect.x + 92, rect.y, text)
       if label := set_speed_status(state, Profile.LARGE, shown):
-        center = divider + 80 if horizon_speed_group(Profile.LARGE, state) else rect.x + 92
-        draw_set_status(self.fonts, label, center, rect.y, OVERRIDE)
+        center = divider + 80 if horizon_max else rect.x + 92
+        draw_set_status(self.fonts, label, center, (30 + dy if horizon_max else rect.y), OVERRIDE)
     self.sign.render(state, defer_confirmation=True)
     if sources:
       row = rl.Rectangle(rect.x, rect.y + max(height, SOURCE_TOP) + (GAP if separate else 0), WIDTH, SOURCE_ROW_HEIGHT)
@@ -113,15 +116,19 @@ class CurrentSpeedHud:
       return
     speed = str(round(speed_mps * (3.6 if state.metric else 2.2369362921)))
     dx, dy = offset(state.customization, "large", "current_speed")
-    if state.horizon_layout and not (dx or dy):
+    centered = state.horizon_layout and state.customization.get("centerSpeedDisplay", False)
+    if state.horizon_layout and (centered or not (dx or dy)):
       color = rl.Color(*rgba(state.customization, 'text', 'large', 'current_speed'))
       top, bottom = self.fonts.vertical_ink('0123456789', FontRole.BOLD, 100)
-      size = 14500 / max(1, bottom - top)
-      left, _ = self.fonts.horizontal_ink(speed, FontRole.BOLD, size)
+      size = (13400 if centered else 14500) / max(1, bottom - top)
+      left, right = self.fonts.horizontal_ink(speed, FontRole.BOLD, size)
       top, _ = self.fonts.vertical_ink('0123456789', FontRole.BOLD, size)
-      self.fonts.draw(speed, FontRole.BOLD, size, 89 - left, 87 - top, rl.Color(0, 0, 0, 95))
-      self.fonts.draw(speed, FontRole.BOLD, size, 88 - left, 85 - top, color)
-      horizon.label('KM/H' if state.metric else 'MPH', 92, 252, 22, color)
+      x = round(state.viewport_width / 2) - 37 - right if centered else 88 - left
+      y = (113 if centered else 85) - top
+      self.fonts.draw(speed, FontRole.BOLD, size, x + 1, y + 2, rl.Color(0, 0, 0, 95))
+      self.fonts.draw(speed, FontRole.BOLD, size, x, y, color)
+      unit_x = x + (left + right) / 2 - 139 / 4 if centered else 92
+      horizon.label('KM/H' if state.metric else 'MPH', unit_x, 266 if centered else 252, 22, color)
       return
     rect = rl.Rectangle(content.x + 610 + dx, content.y + dy, 580, 300)
     number_top, _ = self.fonts.vertical_ink(speed, FontRole.SPEED, 176)

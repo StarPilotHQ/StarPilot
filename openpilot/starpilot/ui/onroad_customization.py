@@ -324,7 +324,7 @@ _torque['confirmationObstacle'] = {
 
 # These editor sprites use the runtime components and their canonical assets/fonts.
 RUNTIME_PREVIEW_WIDGETS = {
-  "large": (WEATHER_WIDGET, "current_speed", "cruise_limits", CEM_GAUGE_WIDGET, "steering_wheel", "following_distance",
+  "large": (WEATHER_WIDGET, "torque_bar", "current_speed", "cruise_limits", CEM_GAUGE_WIDGET, "steering_wheel", "following_distance",
             "driver_monitor", "rear_fog", MODE_WIDGET, CLOCK_WIDGET),
   "compact": (WEATHER_WIDGET, "max_speed", "speed_limit", "steering_wheel", "conditional_mode", "following_distance",
               "model_confidence", "driver_monitor", "rear_fog", MODE_WIDGET, CLOCK_WIDGET),
@@ -399,7 +399,7 @@ def widget_bounds(profile, widget):
 
 def customization_metadata():
   profiles = copy.deepcopy(PROFILES)
-  profiles["large"]["widgets"]["driver_monitor"]["defaultAnchor"] = "driver_side"
+  profiles["large"]["widgets"]["driver_monitor"]["note"] = "The default position stays on the left for either driving side."
   profiles["large"]["widgets"]["following_distance"]["defaultAnchor"] = "driver_side"
   # The editor grows the cruise box by these while speed-limit sources are shown.
   profiles["large"]["widgets"]["cruise_limits"]["sourcesExtent"] = {
@@ -561,6 +561,10 @@ def validate_document(value):
       raise ValueError('Invalid speed card alignment')
   if value['version'] >= 4 and 'widgetOrder' in value:
     fields.add('widgetOrder')
+  if 'centerSpeedDisplay' in value:
+    fields.add('centerSpeedDisplay')
+    if type(value['centerSpeedDisplay']) is not bool:
+      raise ValueError('Invalid center speed display preference')
   if 'clock24Hour' in value:
     fields.add('clock24Hour')
     if type(value['clock24Hour']) is not bool:
@@ -807,6 +811,8 @@ def validate_document(value):
     result['speedSourcesCard'] = value['speedSourcesCard']
   if 'speedAlign' in value:
     result['speedAlign'] = value['speedAlign']
+  if value.get('centerSpeedDisplay') is True:
+    result['centerSpeedDisplay'] = True
   result['reduceMotion'] = value.get('reduceMotion', False)
   if 'borderWidth' in value:
     result['borderWidth'] = value['borderWidth']
