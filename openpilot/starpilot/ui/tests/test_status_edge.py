@@ -175,3 +175,18 @@ def test_following_a_lead_brief_cruise_gaps_hold_orange(monkeypatch):
   assert edge.cruise_handoff(CRUISE, True) == (EXPERIMENTAL, False)
   now += 2
   assert edge.cruise_handoff(CRUISE, True) == (CRUISE, True)
+
+
+def test_curve_glow_pulses_five_times_and_rearms_after_stable_exit():
+  from openpilot.starpilot.ui.status_edge import StatusEdge
+
+  edge = StatusEdge()
+  assert edge.curve_pulse(.0005, 0) == 0
+  assert edge.curve_pulse(.0005, .25) < 0
+  values = [edge.curve_pulse(.013 if i == 0 else .011, 1 + i / 24) for i in range(120)]
+  assert [i for i, value in enumerate(values) if value > .479] == [6, 22, 38, 54, 70]
+  assert max(values[77:]) == 0
+  assert edge.curve_pulse(None, 6) == 0
+  assert edge.curve_pulse(.013, 7) == 0 and edge.curve_started is None
+  assert edge.curve_pulse(None, 8) == 0
+  assert edge.curve_pulse(.0005, 10) == 0 and edge.curve_started == 10

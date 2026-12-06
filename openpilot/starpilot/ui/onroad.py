@@ -28,7 +28,7 @@ from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
 from openpilot.starpilot.ui.onroad_border import compact_border, compact_roundness, half_colors
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_warning
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
-from openpilot.starpilot.ui.onroad_curve import GlowPhase, controlling as curve_controlling, glow_color, intensity, render_glow, status_label
+from openpilot.starpilot.ui.onroad_curve import GlowPhase, active_curve_curvature, controlling as curve_controlling, glow_color, intensity, render_glow, status_label
 from openpilot.starpilot.ui.onroad_conditional import boost_displayed, stop_active
 from openpilot.starpilot.ui.onroad_corner import CornerHintCache, render_corner_hint
 from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget, SteeringWheelWidget
@@ -495,11 +495,13 @@ class OnroadView:
       self.fonts.draw(label, FontRole.SEMI_BOLD, 29, 1390 + right_shift, 56,
                       curve_color)
     self._traffic_badge(state, 56 + 45 * int(label is not None))
-    render_glow(road, state, border_width=stroke, time_s=state.observed_ns / 1e9 if state.observed_ns else rl.get_time(),
-                phase=getattr(self, "_curve_glow_phase", None))
+    curvature = active_curve_curvature(state)
+    if curvature is None and not state.alert.critical and state.alert.size == AlertSize.NONE:
+      render_glow(road, state, border_width=stroke, time_s=state.observed_ns / 1e9 if state.observed_ns else rl.get_time(),
+                  phase=getattr(self, "_curve_glow_phase", None))
     rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
     self.status_edge.draw(road, 10, stroke, edge, state.alert.size != AlertSize.NONE or state.alert.critical,
-                          longitudinal_active=state.longitudinal_active, boost=boost_displayed(state),
+                          curvature=curvature, longitudinal_active=state.longitudinal_active, boost=boost_displayed(state),
                           finish_boost=state.longitudinal_active and not state.traffic_mode and state.e2e_slowdown is None and not stop_active(state),
                           halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))
     self._preview_badge(state)
@@ -587,7 +589,7 @@ class OnroadView:
       border, stroke = compact_border(state.customization)
       rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
       self.status_edge.draw(border, 16, stroke, color, state.alert.size != AlertSize.NONE or state.alert.critical,
-                            longitudinal_active=state.longitudinal_active, boost=boost_displayed(state),
+                            curvature=active_curve_curvature(state), longitudinal_active=state.longitudinal_active, boost=boost_displayed(state),
                             finish_boost=state.longitudinal_active and not state.traffic_mode and state.e2e_slowdown is None and not stop_active(state),
                             roundness=compact_roundness(stroke),
                             halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))

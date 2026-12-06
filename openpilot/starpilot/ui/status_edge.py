@@ -177,6 +177,7 @@ FRAGMENT = (
 in vec2 fragTexCoord;
 in vec4 fragColor;
 uniform sampler2D texture0;
+uniform float curvePulse;
 uniform vec4 geometry; // outer width, outer height, inner radius, stroke
 out vec4 finalColor;
 void main() {
@@ -184,6 +185,18 @@ void main() {
   float radius = geometry.z + geometry.w;
   vec2 q = abs(p)*size - size*0.5 + radius;
   float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  if (curvePulse != 0.0) {
+    float u = 3.0 * clamp(1.0 - dot(fragTexCoord, vec2(.74,.26)), 0.0, 1.0);
+    bool warm = curvePulse > 0.0;
+    vec3 a = warm ? vec3(179,45,49) : vec3(0,117,94);
+    vec3 b = warm ? vec3(245,87,38) : vec3(30,201,105);
+    vec3 c = warm ? vec3(255,164,56) : vec3(133,246,95);
+    vec3 e = warm ? vec3(255,236,153) : vec3(224,255,166);
+    vec3 tint = u < 1.0 ? mix(a,b,u) : u < 2.0 ? mix(b,c,u-1.0) : mix(c,e,u-2.0);
+    float delta = max(-d-geometry.w, 0.0) / (size.y/48.0);
+    finalColor = vec4(tint/255.0 * abs(curvePulse) * exp(-.5*delta*delta) * clamp(-d,0.0,1.0), 0.0);
+    return;
+  }
   float aa = max(fwidth(d), 0.001);
   // Composite the rounded outer edge against the black bezel. Transparent exterior
   // texels would expose the rectangular camera and HUD underneath the corners.
@@ -224,12 +237,16 @@ class StatusEdge:
     self.failed = False
     self.sweep = Sweep()
     self.boost_active = False
+    self.curve_kind = 0
+    self.curve_started = self.curve_left = None
 
   def prepare(self):
     if self.shader is not None or self.failed or not rl.is_window_ready():
       return
     self.shader = rl.load_shader_from_memory(VERTEX, FRAGMENT)
     self.location = rl.get_shader_location(self.shader, 'geometry')
+    self.pulse_location = rl.get_shader_location(self.shader, 'curvePulse')
+    self.pulse_value = np.zeros(1, dtype=np.float32)
     if self.location >= 0:
       image = rl.gen_image_color(SAMPLES, 1, rl.WHITE)
       try:
@@ -256,6 +273,10 @@ class StatusEdge:
     def tile(i, j, width, height):
       return rl.Rectangle(i / w * SAMPLES, j / h, width / w * SAMPLES, height / h), rl.Rectangle(x + i, y + j, width, height)
 
+    depth = min(math.ceil(radius + stroke + h / 12), h / 2, w / 2)
+    self.glow_tiles = [tile(0, 0, w, depth), tile(0, h - depth, w, depth)]
+    if h > 2 * depth:
+      self.glow_tiles.extend(tile(i, depth, depth, h - 2 * depth) for i in (0, w - depth))
     self.tiles = []
     self.half_tiles = ([], [])
     for i, j, width, height in bands:
@@ -329,8 +350,43 @@ class StatusEdge:
     self.pending_since = None
     return role, single_lap
 
-  def draw(self, rect, segments, stroke, color, warning, *, longitudinal_active=False, boost=False, finish_boost=True, roundness=0.12, halves=(None, None)):
+  def curve_pulse(self, curvature, now):
+    if curvature is None:
+      if self.curve_kind and self.curve_left is None:
+        self.curve_left = now
+      if self.curve_left is not None and now - self.curve_left >= CRUISE_DWELL:
+        self.curve_kind = 0
+        self.curve_started = self.curve_left = None
+      return 0.
+    # Promote once per curve at the orange end of the existing severity scale.
+    kind = 2 if curvature >= .0122 else 1
+    if self.curve_left is not None and now - self.curve_left >= CRUISE_DWELL:
+      self.curve_kind = 0
+    if kind > self.curve_kind:
+      self.curve_started = now
+      self.curve_kind = kind
+    self.curve_left = None
+    if self.curve_started is None:
+      return 0.
+    elapsed = now - self.curve_started
+    if elapsed >= 19 / 6:
+      self.curve_started = None
+      return 0.
+    phase = elapsed % (2 / 3)
+    strength = .48 * math.sin(2 * math.pi * phase)**2 if phase < .5 else 0.
+    return strength if self.curve_kind == 2 else -strength
+
+  def draw(self, rect, segments, stroke, color, warning, *, curvature=None, longitudinal_active=False, boost=False, finish_boost=True, roundness=0.12, halves=(None, None)):
     role = color.r, color.g, color.b
+    pulse = 0.
+    if warning or role not in (CRUISE, EXPERIMENTAL, OFF, (255, 105, 180)):
+      self.curve_kind = 0
+      self.curve_started = self.curve_left = None
+    elif curvature is not None or self.curve_kind:
+      pulse = self.curve_pulse(curvature, rl.get_time())
+      if curvature is not None and self.curve_kind == 2 and longitudinal_active and role in (CRUISE, EXPERIMENTAL):
+        role = EXPERIMENTAL
+        boost = finish_boost = False
     role, single_lap = self.cruise_handoff(role, longitudinal_active and not warning)
     if role != (color.r, color.g, color.b):
       color = rl.Color(*role, color.a)
@@ -396,6 +452,20 @@ class StatusEdge:
       for tiles, tint in groups:
         for src, dest in tiles:
           rl.draw_texture_pro(self.texture, src, dest, self.zero, 0.0, tint or rl.WHITE)
+      if pulse and halves == (None, None) and self.pulse_location >= 0:
+        # Screen blend the tinted halo over the finished border and road.
+        rl.rl_draw_render_batch_active()
+        self.pulse_value[0] = pulse
+        rl.set_shader_value(self.shader, self.pulse_location, self.pulse_value, rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
+        rl.rl_set_blend_factors(0x0307, 1, 0x8006)  # ONE_MINUS_DST_COLOR, ONE, FUNC_ADD
+        rl.begin_blend_mode(rl.BlendMode.BLEND_CUSTOM)
+        try:
+          for src, dest in self.glow_tiles:
+            rl.draw_texture_pro(self.texture, src, dest, self.zero, 0., rl.WHITE)
+        finally:
+          rl.end_blend_mode()
+          self.pulse_value[0] = 0.
+          rl.set_shader_value(self.shader, self.pulse_location, self.pulse_value, rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
     finally:
       rl.end_shader_mode()
 
@@ -409,6 +479,8 @@ class StatusEdge:
         rl.unload_shader(self.shader)
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
+    self.curve_kind = 0
+    self.curve_started = self.curve_left = None
     self.cruise_mode = self.pending_since = None
     self.established_role = None
     self.release_sweep = False
