@@ -4,6 +4,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from opendbc.car.toyota.values import CAR
+from openpilot.common.test import require_value
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.starpilot.longitudinal.corolla_turn_speed import (
   CorollaTurnSpeed, HOLD_SECONDS, MAX_LATERAL_ACCEL, MIN_SPEED, planned_curvature, supported,
@@ -31,11 +32,11 @@ def test_tight_planned_turn_sets_ceiling_from_steering_authority():
   from openpilot.starpilot.longitudinal.corolla_turn_speed import ENTRY_DECEL
   policy = CorollaTurnSpeed()
   goal = math.sqrt(MAX_LATERAL_ACCEL / 0.06)
-  first = policy.update(model(0.06, start=3.0), 9.0, 0.05, True)
+  first = require_value(policy.update(model(0.06, start=3.0), 9.0, 0.05, True))
   assert first == pytest.approx(9.0 - ENTRY_DECEL * 0.05) and policy.ceiling == pytest.approx(goal)
   previous = first
   for _ in range(200):
-    current = policy.update(model(0.06, start=3.0), 9.0, 0.05, True)
+    current = require_value(policy.update(model(0.06, start=3.0), 9.0, 0.05, True))
     assert 0.0 <= previous - current <= ENTRY_DECEL * 0.05 + 1e-9
     previous = current
   assert current == pytest.approx(goal)

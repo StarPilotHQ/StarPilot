@@ -1,6 +1,7 @@
 import math
 import unittest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.lateral import parked_clearance as pc
 from openpilot.starpilot.lateral.parked_clearance import ParkedClearance, RadarPoint
 
@@ -170,7 +171,7 @@ class TestParkedClearance(unittest.TestCase):
       self.assertEqual(run_limit(point, bad), 0.0)
 
   def test_path_lateral(self):
-    self.assertAlmostEqual(pc.path_lateral([0.0, 10.0, 20.0], [0.0, 0.5, 1.0], 15.0, -3.0), 2.25)
+    self.assertAlmostEqual(require_value(pc.path_lateral([0.0, 10.0, 20.0], [0.0, 0.5, 1.0], 15.0, -3.0)), 2.25)
     self.assertIsNone(pc.path_lateral([0.0, 10.0], [0.0, 0.5], 15.0, -3.0))
     self.assertIsNone(pc.path_lateral([0.0], [0.0], 0.0, -3.0))
 

@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from opendbc.car.honda.values import CAR as HONDA
+from openpilot.common.test import require_value
 from opendbc.car.toyota.values import CAR as TOYOTA
 from openpilot.selfdrive.controls import radard
 from openpilot.selfdrive.controls.radard import KalmanParams, RadarD, Track, get_lead, model_path
@@ -58,7 +59,7 @@ def radar_lead(**kwargs):
   source = turning_source()
   radar = RadarD(**kwargs)
   radar.update(source, source['radarTracks'])
-  return radar.radar_state.leadOne
+  return require_value(radar.radar_state).leadOne
 
 
 def test_path_aware_lead_is_off_by_default():

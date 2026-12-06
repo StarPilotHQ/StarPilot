@@ -100,13 +100,14 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
     self.assertFalse(policy.observe_go(0.0, 2.0, False, clear))
     self.assertLess(require_value(policy.target(0.1, 2.0, False, 0.5, leads=clear)), 1.5)
 
-    for abort in ({'should_stop': True}, {'interrupted': True}, {'speed': 4.2}, {'leads': (Lead(True, 9.0, 0.0, 0.0, 0.0),)}, {'leads': None}):
+    near = (Lead(True, 9.0, 0.0, 0.0, 0.0),)
+    for speed, should_stop, leads, interrupted in ((1.0, True, clear, False), (1.0, False, clear, True), (4.2, False, clear, False),
+                                                   (1.0, False, near, False), (1.0, False, None, False)):
       policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
       for _ in range(8):
         policy.observe_go(0.25, 0.0, False, clear)
       self.assertTrue(policy.launching)
-      self.assertFalse(policy.observe_go(0.5, abort.get('speed', 1.0), abort.get('should_stop', False), abort.get('leads', clear),
-                                         interrupted=abort.get('interrupted', False)))
+      self.assertFalse(policy.observe_go(0.5, speed, should_stop, leads, interrupted=interrupted))
 
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
     for _ in range(20):
@@ -122,11 +123,11 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
     self.assertTrue(all(-0.001 <= before - after <= 0.0051 for before, after in zip(outputs, outputs[1:], strict=False)))
     self.assertAlmostEqual(outputs[99], 0.5, delta=0.01)
     self.assertLess(outputs[-1], 0.35)
-    for kwargs in ({'a_target': -0.1}, {'should_stop': True}, {'leads': None}):
+    for a_target, should_stop, leads in ((-0.1, False, moving), (0.3, True, moving), (0.3, False, None)):
       policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
       policy.target(0.3, 0.0, False, 0.0, leads=moving)
       policy.target(0.3, 0.5, False, 1.0, leads=moving)
-      policy.target(kwargs.get('a_target', 0.3), 0.5, kwargs.get('should_stop', False), 1.0, leads=kwargs.get('leads', moving))
+      policy.target(a_target, 0.5, should_stop, 1.0, leads=leads)
       self.assertEqual(policy.kick, 0.0)
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
     policy.target(0.3, 0.0, False, 0.0, leads=moving)

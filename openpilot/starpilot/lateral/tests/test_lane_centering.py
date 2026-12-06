@@ -12,6 +12,7 @@ from unittest.mock import patch
 import numpy as np
 
 from openpilot.cereal import messaging
+from openpilot.common.test import require_value
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
 from openpilot.starpilot.lateral.lane_centering import (ControlMode, LaneCenteringController, LaneCenteringInput,
                                                        LaneCenteringSettings, MAX_CORRECTION, raw_correction)
@@ -1291,7 +1292,7 @@ class TestCurveAwareStrength(unittest.TestCase):
     self.assertAlmostEqual(curve_threshold(0.75), 0.6)
     self.assertAlmostEqual(curve_threshold(1.0), 0.3)
     self.assertEqual(curve_weight(curved(0.3), 20.0, 0.75), 0.0)
-    self.assertAlmostEqual(curve_weight(curved(0.6), 20.0, 0.75), 0.5)
+    self.assertAlmostEqual(require_value(curve_weight(curved(0.6), 20.0, 0.75)), 0.5)
     self.assertEqual(curve_weight(curved(0.9), 20.0, 0.75), 1.0)
     self.assertEqual(curve_weight(curved(0.9), 20.0, 0.0), 0.0)
     self.assertIsNone(curve_weight(model(), 20.0, 0.75))
