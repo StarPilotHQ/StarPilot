@@ -619,7 +619,7 @@ class OnroadView:
       rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
       self.status_edge.draw(border, 16, stroke, color, edge_state.alert.size != AlertSize.NONE or edge_state.alert.critical,
                             curvature=active_curve_curvature(edge_state), longitudinal_active=state.longitudinal_active,
-                            boost=boost_displayed(edge_state),
+                            boost=edge_state.extra_boost_active, boost_allowed=boost_display_allowed(edge_state),
                             roundness=compact_roundness(stroke),
                             halves=half_colors(state, state.observed_ns / 1e9 if state.observed_ns else rl.get_time()))
     finally:

@@ -165,3 +165,28 @@ def test_compact_boost_breathes_once_per_second_until_release(monkeypatch):
       expected = (0., -.24, -.48, -.24)[i % 24 // 6]
       assert abs(pulse - expected) < 1e-9
   assert edge.glow(CRUISE, False, None, True, False) == (CRUISE, 0.)
+
+
+def test_compact_finishes_only_the_displayed_breath(monkeypatch):
+  from openpilot.starpilot.ui.status_edge import CRUISE, StatusEdge, rl
+
+  monkeypatch.setattr(rl, 'get_time', lambda: now)
+  for release_frame in (3, 12, 19, 24, 39):
+    edge = StatusEdge(compact_boost=True)
+    reference = StatusEdge(compact_boost=True)
+    end = ((release_frame - 1 + 23) // 24) * 24
+    for frame in range(73):
+      now = 30 + frame / 24
+      expected = reference.glow(CRUISE, False, None, True, True)[1] if frame < end else 0.
+      actual = edge.glow(CRUISE, False, None, True, frame < release_frame)[1]
+      assert abs(actual - expected) < 1e-9
+
+  for cancel in ('warning', 'curve', 'disengage', 'override', 'resume'):
+    edge = StatusEdge(compact_boost=True)
+    for frame in range(17):
+      now = frame / 24
+      edge.glow(CRUISE, False, None, True, frame < 12)
+    now = .75
+    _, pulse = edge.glow(CRUISE, cancel == 'warning', .01 if cancel == 'curve' else None,
+                         cancel != 'disengage', cancel == 'resume', boost_allowed=cancel != 'override')
+    assert abs(pulse + .24) < 1e-9 if cancel == 'resume' else pulse == 0.

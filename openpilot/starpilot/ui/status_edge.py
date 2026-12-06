@@ -201,6 +201,7 @@ class StatusEdge:
     self.failed = False
     self.sweep = Sweep()
     self.boost_started = None
+    self.boost_breath_end = 0.
     self.curve_started = self.curve_left = None
 
   def prepare(self):
@@ -318,7 +319,7 @@ class StatusEdge:
     phase = elapsed % (2 / 3)
     return .48 * math.sin(2 * math.pi * phase)**2 if phase < .5 else 0.
 
-  def glow(self, role, warning, curvature, longitudinal_active, boost):
+  def glow(self, role, warning, curvature, longitudinal_active, boost, *, boost_allowed=True):
     if warning or role not in (CRUISE, EXPERIMENTAL, OFF, (255, 105, 180)):
       self.curve_started = self.curve_left = self.boost_started = None
       return role, 0.
@@ -337,17 +338,24 @@ class StatusEdge:
         self.curve_left = now
       elif now - self.curve_left >= CRUISE_DWELL:
         self.curve_started = self.curve_left = None
-    if boost and longitudinal_active:
+    if longitudinal_active and boost_allowed and (boost or self.compact_boost and self.boost_started is not None):
       now = rl.get_time()
       if self.boost_started is None:
         self.boost_started = now
       elapsed = now - self.boost_started
-      return role, -(.48 * math.sin(math.pi * elapsed)**2 if self.compact_boost else self.pulse_strength(elapsed))
+      if not self.compact_boost:
+        return role, -self.pulse_strength(elapsed)
+      if boost:
+        # Only finish a breath that has already been displayed.
+        self.boost_breath_end = self.boost_started + math.ceil(elapsed)
+      if boost or now < self.boost_breath_end:
+        return role, -(.48 * math.sin(math.pi * elapsed)**2)
     self.boost_started = None
     return role, 0.
 
-  def draw(self, rect, segments, stroke, color, warning, *, curvature=None, longitudinal_active=False, boost=False, roundness=0.12, halves=(None, None)):
-    role, pulse = self.glow((color.r, color.g, color.b), warning, curvature, longitudinal_active, boost)
+  def draw(self, rect, segments, stroke, color, warning, *, curvature=None, longitudinal_active=False, boost=False, boost_allowed=True,
+           roundness=0.12, halves=(None, None)):
+    role, pulse = self.glow((color.r, color.g, color.b), warning, curvature, longitudinal_active, boost, boost_allowed=boost_allowed)
     role, single_lap = self.cruise_handoff(role, longitudinal_active and not warning)
     if role != (color.r, color.g, color.b):
       color = rl.Color(*role, color.a)
@@ -426,6 +434,7 @@ class StatusEdge:
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
     self.boost_started = None
+    self.boost_breath_end = 0.
     self.curve_started = self.curve_left = None
     self.cruise_mode = self.pending_since = None
     self.established_role = None
