@@ -156,6 +156,7 @@ DETECTOR_CLASSIFIER_EXPANSIONS = (
   (0.10, 0.06, 0.10, 0.12, 1.00),
   (0.00, 0.00, 0.18, 0.18, 0.55),
 )
+COEXISTENCE_CLASSIFIER_EXPANSIONS = DETECTOR_CLASSIFIER_EXPANSIONS[:2]
 
 SCHOOL_ZONE_DIRECT_EXPANSIONS = (
   (0.00, 0.00, 0.18, 0.18),
@@ -329,6 +330,10 @@ class VisionModelCore:
     self.last_published_support_at = 0.0
     self.episode = 0
     self.published_support_count = 0
+
+  def set_coexistence(self, enabled: bool) -> None:
+    """Bound classifier crop retries while sharing little cores with V-ASM."""
+    self.detector_classifier_expansions = COEXISTENCE_CLASSIFIER_EXPANSIONS if enabled else DETECTOR_CLASSIFIER_EXPANSIONS
 
   def reset(self) -> None:
     """Discard evidence from a previous camera, stream or sign-unit setting."""
