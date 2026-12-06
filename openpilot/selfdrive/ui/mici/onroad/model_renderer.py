@@ -177,8 +177,9 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     if alpha <= 1 or len(path) < 4 or len(path) % 2 or not np.isfinite(path).all():
       return
     left, right = np.split(path, 2)
-    inner_left = .75 * left + .25 * right[::-1]
-    inner_right = .75 * right + .25 * left[::-1]
+    # Keep the monochrome standby ribbon near engaged width without moving its centerline.
+    inner_left = .95 * left + .05 * right[::-1]
+    inner_right = .95 * right + .05 * left[::-1]
     points = np.vstack((inner_left, inner_right)) + np.array(self._draw_offset(), dtype=np.float32)
     draw_polygon(self._rect, points, rl.Color(0, 0, 0, alpha))
 
