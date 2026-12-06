@@ -8,7 +8,8 @@ from openpilot.common.realtime import DT_CTRL
 from openpilot.common.params import UnknownKeyName
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.lateral.lane_centering import (
-  CURVE_SENSITIVITY_DEFAULT, ControlMode, LaneCenteringRequest, LaneCenteringSettings, STRAIGHT_STRENGTH_DEFAULT, STRENGTH_BASELINE, STRENGTH_MAX, CURVE_STRENGTH_MAX,
+  CURVE_SENSITIVITY_DEFAULT, ControlMode, LaneCenteringRequest, LaneCenteringSettings, STRAIGHT_STRENGTH_DEFAULT, STRENGTH_BASELINE, STRENGTH_MAX,
+  CURVE_STRENGTH_MAX,
 )
 from openpilot.starpilot.feature_capabilities import lateral_supported
 
