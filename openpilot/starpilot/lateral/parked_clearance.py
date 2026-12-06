@@ -61,7 +61,7 @@ class _Track:
 
 
 def path_lateral(path_x, path_y, distance: float, y_rel: float) -> float | None:
-  """Metres right of the planned path for a radar point with left-positive yRel."""
+  """Meters right of the planned path for a radar point with left-positive yRel."""
   if len(path_x) < 2 or len(path_x) != len(path_y) or not path_x[0] <= distance <= path_x[-1]:
     return None
   index = max(1, bisect_left(path_x, distance))
@@ -88,7 +88,7 @@ def oncoming_ahead(points) -> bool:
 
 
 def left_room(line_spacing: float, line_prob: float, line_std: float, edge_spacing: float, edge_std: float, *, oncoming: bool = False) -> float:
-  """Metres the path may move left before the left line, or the left edge when no line is seen.
+  """Meters the path may move left before the left line, or the left edge when no line is seen.
 
   With oncoming traffic only a confident line grants room, at a wider spacing.
   """

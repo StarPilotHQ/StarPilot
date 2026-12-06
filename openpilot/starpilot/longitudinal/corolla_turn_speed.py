@@ -23,7 +23,7 @@ def supported(cp) -> bool:
 
 
 def planned_curvatures(model) -> tuple[float, float] | None:
-  """Largest and present curvature, each held over two neighbouring model steps inside the horizon."""
+  """Largest and present curvature, each held over two neighboring model steps inside the horizon."""
   try:
     speeds, rates = list(model.velocity.x), list(model.orientationRate.z)
     if len(speeds) != ModelConstants.IDX_N or len(rates) != ModelConstants.IDX_N:
