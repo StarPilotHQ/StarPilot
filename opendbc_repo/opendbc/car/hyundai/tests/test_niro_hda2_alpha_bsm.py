@@ -120,9 +120,11 @@ def test_niro_only_replaces_parked_inactive_scc_with_observed_factory_body(gear,
   (True, False, True, True),
   (False, True, True, True),
 ))
-def test_niro_cruise_fault_firmware_keeps_factory_cruise(hda2, both_firmware_match, alpha, allowed):
+def test_niro_cruise_fault_firmware_keeps_factory_cruise(hda2, both_firmware_match, alpha, allowed, tmp_path):
   from opendbc.car.hyundai.canfd_stock_aol import qualified as stock_qualified
+  from types import SimpleNamespace
   from opendbc.car.hyundai.generic_hda2_startup import required
+  from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 
   fingerprint = gen_empty_fingerprint()
   fingerprint[int(hda2)].update({0x130: 16, 0x1CF: 8, 0x1BA: 24})
@@ -138,6 +140,25 @@ def test_niro_cruise_fault_firmware_keeps_factory_cruise(hda2, both_firmware_mat
   cp = CarInterface.get_params(CAR.KIA_NIRO_EV_2ND_GEN, fingerprint, firmware, alpha, False, False)
   assert cp.alphaLongitudinalAvailable == allowed
   assert cp.openpilotLongitudinalControl == (allowed and alpha)
+  cp.carFw = firmware
+  owner = SimpleNamespace(
+    _alpha_long_capability=lambda: None,
+    vehicle_params=lambda: cp,
+    _galaxy=lambda: True,
+    params=SimpleNamespace(get_param_path=lambda key: tmp_path / key),
+  )
+  saved = tmp_path / 'AlphaLongitudinalEnabled'
+  saved.write_bytes(b'1')
+  rows = FeatureSettingsOwner._alpha_long_rows(owner, parked=True)
+  assert saved.read_bytes() == b'1'
+  if hda2 and both_firmware_match:
+    row, = rows
+    assert row.value == 'Unavailable' and row.status and not row.available and not row.choices
+    assert 'cruise fault' in row.reason
+    (tmp_path / 'IsReleaseBranch').write_bytes(b'1')
+    assert FeatureSettingsOwner._alpha_long_rows(owner, parked=True) == ()
+  else:
+    assert rows == ()
   if hda2 and both_firmware_match:
     assert not required(cp)
     assert cp.pcmCruise and not cp.dashcamOnly and cp.deprecated.enableBsm

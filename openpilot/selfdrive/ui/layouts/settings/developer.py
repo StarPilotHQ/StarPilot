@@ -4,12 +4,13 @@ from openpilot.common.params import Params
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, LABEL as HOLD_LABEL, DESCRIPTION as HOLD_DESCRIPTION
 from openpilot.starpilot.car.hyundai.aol import ioniq6_alpha_long_available
 from openpilot.starpilot.car.ford.longitudinal_preferences import release_long_available as ford_release_long_available
+from opendbc.car.hyundai.generic_hda2_startup import niro_requires_factory_cruise
 from opendbc.car.volkswagen.meb_modes import MEB_CARS, settings_capable as meb_settings_capable
 from openpilot.starpilot.car.volkswagen.preferences import stock_long_requested
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
-from openpilot.system.ui.widgets.list_view import button_item, toggle_item
+from openpilot.system.ui.widgets.list_view import button_item, text_item, toggle_item
 from openpilot.system.ui.widgets.scroller_tici import Scroller
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
 from openpilot.system.ui.lib.application import gui_app
@@ -94,6 +95,11 @@ class DeveloperLayout(Widget):
       enabled=lambda: ui_state.is_offroad(),
     )
 
+    self._alpha_long_factory_status = text_item(
+      lambda: tr("openpilot Longitudinal Control (Alpha)"), lambda: tr("Unavailable"),
+      description=lambda: tr("Factory cruise remains active because Alpha Long causes a cruise fault on this firmware."),
+    )
+
     self._always_hold_toggle = toggle_item(
       lambda: tr(HOLD_LABEL), description=lambda: tr(HOLD_DESCRIPTION),
       initial_state=self._params.get_bool(HOLD_KEY), callback=self._on_always_hold, enabled=ui_state.is_offroad,
@@ -124,6 +130,7 @@ class DeveloperLayout(Widget):
       self._long_maneuver_toggle,
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
+      self._alpha_long_factory_status,
       self._always_hold_toggle,
       self._ui_debug_toggle,
       self._cellular_disabled_toggle,
@@ -149,7 +156,12 @@ class DeveloperLayout(Widget):
       item.set_visible(not self._is_release)
 
     # CP gating
-    if ui_state.CP is not None:
+    cp = ui_state.CP
+    self._alpha_long_factory_status.set_visible(
+      not self._is_release and cp is not None and cp.pcmCruise and not cp.passive and not cp.dashcamOnly and
+      not cp.alphaLongitudinalAvailable and niro_requires_factory_cruise(cp, cp.carFw)
+    )
+    if cp is not None:
       alpha_avail = (meb_settings_capable(ui_state.CP) if ui_state.CP.brand == 'volkswagen' and ui_state.CP.carFingerprint in MEB_CARS
                      else ui_state.CP.alphaLongitudinalAvailable or ioniq6_alpha_long_available(ui_state.CP))
       if not alpha_avail or (self._is_release and not (meb_settings_capable(ui_state.CP) or ford_release_long_available(ui_state.CP))):
