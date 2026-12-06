@@ -74,7 +74,8 @@ def test_path_aware_lead_is_off_by_default():
 ])
 def test_main_locks_path_aware_lead_to_corolla_tss2(fingerprint, expected):
   params = NS(get=lambda *args, **kwargs: b'cp')
-  cp = NS(brand='toyota', carFingerprint=fingerprint, radarDelay=0., radarUnavailable=False)
+  cp = NS(brand=str(fingerprint).split('_')[0].lower(), carFingerprint=fingerprint, radarDelay=0., radarUnavailable=False,
+          openpilotLongitudinalControl=True, passive=False, dashcamOnly=False, notCar=False)
   source = turning_source()
   source.update = Mock(side_effect=(None, StopIteration))
   instances = []

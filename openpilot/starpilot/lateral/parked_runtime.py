@@ -50,8 +50,16 @@ def read_settings(params) -> ParkedSettings:
     return ParkedSettings()
 
 
+def vehicle_supported(CP) -> bool:
+  from openpilot.starpilot.lateral.corolla_tss2_policy import supported_cp as corolla_supported
+  try:
+    return bool(corolla_supported(CP))
+  except (AttributeError, TypeError, ValueError):
+    return False
+
+
 def runtime_supported(CP) -> bool:
-  return bool(lateral_supported(CP) and getattr(CP, 'radarUnavailable', True) is False)
+  return bool(vehicle_supported(CP) and lateral_supported(CP) and getattr(CP, 'radarUnavailable', True) is False)
 
 
 def _at(xs, ys, distance: float) -> float:

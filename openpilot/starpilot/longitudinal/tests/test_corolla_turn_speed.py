@@ -17,10 +17,14 @@ def model(curvature=0.0, speed=6.0, start=0.0, spike=None):
   return NS(velocity=NS(x=[speed] * ModelConstants.IDX_N), orientationRate=NS(z=rates))
 
 
+def _cp(**kwargs):
+  return NS(brand='toyota', passive=False, dashcamOnly=False, notCar=False, **kwargs)
+
+
 def test_only_corolla_with_longitudinal_control():
-  assert supported(NS(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=True))
-  assert not supported(NS(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=False))
-  assert not supported(NS(carFingerprint=CAR.TOYOTA_CAMRY_TSS2, openpilotLongitudinalControl=True))
+  assert supported(_cp(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=True))
+  assert not supported(_cp(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=False))
+  assert not supported(_cp(carFingerprint=CAR.TOYOTA_CAMRY_TSS2, openpilotLongitudinalControl=True))
 
 
 def test_tight_planned_turn_sets_ceiling_from_steering_authority():

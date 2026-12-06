@@ -2,7 +2,7 @@
 
 import math
 
-from opendbc.car.toyota.values import CAR
+from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 MAX_LATERAL_ACCEL = 2.5
@@ -19,7 +19,7 @@ SUSTAINED_MAX_EGO_SPEED = 25.0
 
 
 def supported(cp) -> bool:
-  return bool(getattr(cp, 'carFingerprint', None) == CAR.TOYOTA_COROLLA_TSS2 and getattr(cp, 'openpilotLongitudinalControl', False))
+  return corolla_eligible(cp)
 
 
 def planned_curvatures(model) -> tuple[float, float] | None:

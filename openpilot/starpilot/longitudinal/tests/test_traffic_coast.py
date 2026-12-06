@@ -15,10 +15,14 @@ def step(policy, target, frames=40, **kw):
   return out
 
 
+def _cp(**kwargs):
+  return NS(brand='toyota', passive=False, dashcamOnly=False, notCar=False, **kwargs)
+
+
 def test_only_corolla_with_longitudinal_control():
-  assert supported(NS(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=True))
-  assert not supported(NS(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=False))
-  assert not supported(NS(carFingerprint=CAR.TOYOTA_CAMRY_TSS2, openpilotLongitudinalControl=True))
+  assert supported(_cp(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=True))
+  assert not supported(_cp(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=False))
+  assert not supported(_cp(carFingerprint=CAR.TOYOTA_CAMRY_TSS2, openpilotLongitudinalControl=True))
 
 
 def test_coasts_when_gap_absorbs_a_gentle_lead_slowdown():

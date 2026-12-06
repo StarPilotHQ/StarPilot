@@ -325,6 +325,10 @@ class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
     (root / "LaneCentering").write_bytes(b"1")
     toggle = self._row("lane", "LaneCenteringCurveAware")
     self.assertEqual((toggle.available, toggle.value, toggle.default_value), (True, "Off", "Off"))
+    keys = {row.key for row in self.owner.snapshot("lane", parked=True, system_long=True, lateral_context=True, metric=False).rows}
+    self.assertFalse({"ParkedClearance", "ParkedClearanceGap", "ParkedClearanceShift"} & keys)
+    strength = self._row("lane", "LaneCenteringStrength")
+    self.assertFalse(self.owner.apply(FeatureSettingsRequest("ParkedClearance", strength.source, "On", vehicle_fingerprint=strength.vehicle_fingerprint)))
     for key in ("LaneCenteringStraightStrength", "LaneCenteringCurveSensitivity"):
       self.assertFalse(self._row("lane", key).available)
       self.assertFalse(apply(key, "50"))

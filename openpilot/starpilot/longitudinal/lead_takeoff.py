@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import math
 
 from opendbc.car.toyota.values import CAR as TOYOTA, ToyotaFlags
+from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 
 BREAKAWAY_MIN_DISTANCE = 3.75
 BREAKAWAY_MIN_LEAD_SPEED = .6
@@ -202,6 +203,6 @@ def project(sm, cp, *, now_ns, drive_id, stop_plan, acceleration_max, mpc_accel,
                                                   stop_plan.forcing or stop_plan.should_stop or conflict),
                  maximum_breakaway=(getattr(cp, "carFingerprint", "") != TOYOTA.TOYOTA_HIGHLANDER_TSS2 or
                                     bool(getattr(cp, "flags", 0) & ToyotaFlags.HYBRID)),
-                 track_swap_tolerant=getattr(cp, "carFingerprint", "") == TOYOTA.TOYOTA_COROLLA_TSS2)
+                 track_swap_tolerant=corolla_eligible(cp))
   except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError, RuntimeError):
     return None

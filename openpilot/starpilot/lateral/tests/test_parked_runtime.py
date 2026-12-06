@@ -287,3 +287,25 @@ class TestParkedLaneCentering(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+class TestParkedVehicleGate(unittest.TestCase):
+  def test_only_corolla_tss2_with_radar_runs_parked_clearance(self):
+    from opendbc.car.honda.interface import CarInterface as HondaInterface
+    from opendbc.car.honda.values import CAR as HONDA
+    from opendbc.car.toyota.interface import CarInterface as ToyotaInterface
+    from opendbc.car.toyota.values import CAR as TOYOTA
+    fingerprint = {0: {}, 1: {}, 2: {}}
+    corolla = ToyotaInterface.get_params(TOYOTA.TOYOTA_COROLLA_TSS2, fingerprint, [], False, False, False)
+    self.assertTrue(runtime.vehicle_supported(corolla))
+    self.assertTrue(runtime.runtime_supported(corolla))
+    corolla.radarUnavailable = True
+    self.assertTrue(runtime.vehicle_supported(corolla))
+    self.assertFalse(runtime.runtime_supported(corolla))
+    for cp in (ToyotaInterface.get_params(TOYOTA.TOYOTA_RAV4_TSS2, fingerprint, [], False, False, False),
+               ToyotaInterface.get_params(TOYOTA.TOYOTA_CAMRY_TSS2, fingerprint, [], False, False, False),
+               HondaInterface.get_params(HONDA.HONDA_CIVIC_2022, fingerprint, [], False, False, False)):
+      with self.subTest(car=cp.carFingerprint):
+        cp.radarUnavailable = False
+        self.assertFalse(runtime.vehicle_supported(cp))
+        self.assertFalse(runtime.runtime_supported(cp))

@@ -2,7 +2,7 @@
 
 import math
 
-from opendbc.car.toyota.values import CAR
+from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 
 COAST_ACCEL = -0.25
 MAX_SPEED = 16.0
@@ -26,7 +26,7 @@ FADE_OUT_RATE = 4.0
 
 
 def supported(cp) -> bool:
-  return bool(getattr(cp, 'carFingerprint', None) == CAR.TOYOTA_COROLLA_TSS2 and getattr(cp, 'openpilotLongitudinalControl', False))
+  return corolla_eligible(cp)
 
 
 def _advance(v: float, a: float, t: float) -> tuple[float, float]:

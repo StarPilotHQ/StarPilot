@@ -16,6 +16,7 @@ from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFra
 from openpilot.starpilot.model_geometry import road_curvature, standstill_clear_horizon, standstill_release_speed
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.longitudinal.stop_resume import StopResume
+from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible, kona_eligible
 from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STOP_MAX_AGE_NS, StopConfirmation
 
@@ -23,7 +24,6 @@ from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STO
 KEY = 'ForceStops'
 OFFSET_KEY = 'ForceStopDistanceOffset'
 SOURCE_AGE_NS = 150_000_000
-COROLLA = 'TOYOTA_COROLLA_TSS2'
 DEPARTURE_MAX_DISTANCE = 12.0
 DEPARTURE_MAX_LATERAL = 1.0
 DEPARTURE_MIN_SPEED = 0.3
@@ -160,7 +160,7 @@ class EnhancedStopRuntime:
       curvature = road_curvature(model, car.vEgo)
       raw_curve = frozen_raw_curve(model, car.vEgo, sm['controlsState'].curvature, car.leftBlinker, car.rightBlinker)
       lead = sm['radarState'].leadOne
-      departing = takeoff_enabled and str(cp.carFingerprint) == COROLLA and lead_departing(lead, model, car)
+      departing = takeoff_enabled and corolla_eligible(cp) and lead_departing(lead, model, car)
       self.departure_since = (stamp if self.departure_since is None else self.departure_since) if departing else None
       departed = self.departure_since is not None and stamp - self.departure_since >= DEPARTURE_CONFIRM_NS
       perception_available = horizon is not None and curvature is not None and raw_curve is not None

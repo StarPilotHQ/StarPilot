@@ -152,6 +152,10 @@ def eligible(cp) -> bool:
     return False
 
 
+def corolla_eligible(cp) -> bool:
+  return eligible(cp) and str(cp.carFingerprint) == COROLLA
+
+
 def production_enabled(cp) -> bool:
   if not eligible(cp):
     return False

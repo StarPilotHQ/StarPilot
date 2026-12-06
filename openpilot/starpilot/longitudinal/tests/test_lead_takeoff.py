@@ -395,7 +395,8 @@ def test_only_corolla_projects_track_swap_tolerance(fingerprint, tolerant):
   from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame as NativeFrame
   sm = NativeFrame()
   sm.recv_time = dict.fromkeys(sm, (NOW-5_000_000)/1e9)
-  cp = NS(carFingerprint=fingerprint, flags=1048, openpilotLongitudinalControl=True, passive=False, dashcamOnly=False, notCar=False)
+  cp = NS(brand=fingerprint.split('_')[0].lower(), carFingerprint=fingerprint, flags=1048,
+          openpilotLongitudinalControl=True, passive=False, dashcamOnly=False, notCar=False)
   observed = project(sm, cp, stop_plan=StopPlan(model_ns=NOW-5_000_000, takeoff_light_observed=True),
                      now_ns=NOW, drive_id=DRIVE, acceleration_max=3.5, mpc_accel=0., follow_seconds=1.45)
   assert observed is not None and observed.track_swap_tolerant is tolerant

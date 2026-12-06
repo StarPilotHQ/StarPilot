@@ -1331,7 +1331,7 @@ class TestCurveAwareStrength(unittest.TestCase):
                      ticks=600).correction
     full = run(1.2, e2e_authority=0.0, pause_on_signal=True)
     yielding = run(1.2, e2e_authority=0.75, pause_on_signal=True)
-    aware = dict(e2e_authority=0.75, pause_on_signal=True, curve_aware=True, straight_strength=1.5, curve_sensitivity=1.0)
+    aware = {'e2e_authority': 0.75, 'pause_on_signal': True, 'curve_aware': True, 'straight_strength': 1.5, 'curve_sensitivity': 1.0}
     self.assertLess(abs(yielding), abs(full) * 0.5)
     self.assertAlmostEqual(run(1.2, **aware), full, delta=abs(full) * 0.01)
     self.assertAlmostEqual(run(0.1, **aware), run(0.1, e2e_authority=0.75, pause_on_signal=True), delta=1e-12)
@@ -1368,7 +1368,7 @@ class TestCurveAwareStrength(unittest.TestCase):
     settled(controller, observation(curved(1.2), settings=settings), ticks=600)
     self.assertGreater(controller._curve, 0.99)
     previous = controller._curve
-    for tick in range(300):
+    for _ in range(300):
       controller.update(observation(curved(0.1), settings=settings))
       self.assertLess(controller._curve, previous)
       self.assertLess(previous - controller._curve, 0.011)
@@ -1388,3 +1388,25 @@ class TestCurveAwareStrength(unittest.TestCase):
     for bad in ({'straight_strength': -0.1}, {'straight_strength': 3.01}, {'straight_strength': float('nan')},
                 {'curve_sensitivity': 1.1}, {'curve_sensitivity': -0.1}, {'curve_aware': 1}):
       self.assertEqual(LaneCenteringController().update(observation(settings=replace(settings, **bad))).reason, 'invalid_input')
+
+
+class TestCurveStrengthLimits(unittest.TestCase):
+  def test_maximum_curve_strength_never_exceeds_correction_or_jerk_limits(self):
+    from openpilot.starpilot.lateral.lane_centering import CURVE_STRENGTH_MAX, MAX_CORRECTION_JERK
+    settings = LaneCenteringSettings(True, 0.0, 0.0, True, CURVE_STRENGTH_MAX, True, 0.0, 1.0)
+    for speed in (6.0, 12.0, 20.0, 30.0):
+      for damp in (False, True):
+        for measured in (None, 0.003):
+          with self.subTest(speed=speed, damp=damp, measured=measured):
+            controller = LaneCenteringController(damp_centered_highway=damp)
+            source = observation(curved(1.5, speed=speed, left=-1.0, right=2.6), speed_mps=speed, settings=settings,
+                                 measured_curvature=measured, lateral_delay_s=0.2 if measured is not None else None)
+            previous = 0.0
+            peak = 0.0
+            for _ in range(600):
+              result = controller.update(source)
+              self.assertLessEqual(abs(result.correction), MAX_CORRECTION + 1e-12)
+              self.assertLessEqual(abs(result.correction - previous), MAX_CORRECTION_JERK * source.elapsed_seconds / speed / speed + 1e-12)
+              previous = result.correction
+              peak = max(peak, abs(result.correction))
+            self.assertGreater(peak, 0.0)

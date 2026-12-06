@@ -10,7 +10,6 @@ import time
 import capnp
 from openpilot.cereal import messaging, log
 from opendbc.car.structs import car
-from opendbc.car.toyota.values import CAR as TOYOTA
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL, Priority, config_realtime_process, set_core_affinity
@@ -21,6 +20,7 @@ from openpilot.starpilot.conditional_mode.adjacent import (
   AdjacentFrame, AdjacentObservation, AdjacentTrack, MonoSource, UNKNOWN, evaluate,
 )
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
+from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.starpilot.longitudinal.voacc import selected as voacc_selected
 
 
@@ -446,7 +446,7 @@ def main() -> None:
   honda_bosch_a = CP.brand == "honda" and CP.carFingerprint in VERIFIED_BOSCH_A_CARS and not CP.radarUnavailable
   RD = RadarD(CP.radarDelay, adjacent_enabled=adjacent_enabled, radar_available=not CP.radarUnavailable,
               honda_bosch_a_radar=honda_bosch_a, use_voacc=voacc_selected(params, CP),
-              path_aware_low_speed=CP.carFingerprint == TOYOTA.TOYOTA_COROLLA_TSS2)
+              path_aware_low_speed=corolla_eligible(CP))
   set_core_affinity([3, 5])
 
   while 1:
