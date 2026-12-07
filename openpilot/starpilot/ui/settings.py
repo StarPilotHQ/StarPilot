@@ -21,10 +21,16 @@ class SettingsView:
   def __init__(self, fonts: BitmapFonts, asset_directory: Path):
     self.fonts = fonts
     self.assets = SettingsAssets(asset_directory)
+    self._cached_tiles = False
 
   def prepare(self) -> None:
     """Prepare owned vector targets outside any active render-texture mode."""
     if self.fonts.profile == Profile.LARGE:
+      if getattr(getattr(rl, "cpu", None), "software", False):
+        for expanded in (False, True):
+          _, _, width, height = tile_rects(SettingsState(sidebar_expanded=expanded))[0]
+          self.assets.prepare_tile(width, height)
+        self._cached_tiles = True
       for _, _, icon in TILES:
         self.assets.prepare_icon(icon, ICON_SCALE, ICON_COLOR)
 
@@ -37,9 +43,13 @@ class SettingsView:
   def _large(self, state: SettingsState):
     draw_settings_header(self.fonts, state.sidebar_expanded, "StarPilot", back=True)
     icons = []
-    for (_, title, icon), bounds in zip(TILES, tile_rects(state), strict=True):
+    tiles = tile_rects(state)
+    if self._cached_tiles:
+      self.assets.tiles(tiles)
+    for (_, title, icon), bounds in zip(TILES, tiles, strict=True):
       rect = rl.Rectangle(*bounds)
-      draw_hud_background(rect, ACCENT)
+      if not self._cached_tiles:
+        draw_hud_background(rect, ACCENT)
       nodes, edges = constellation(title, rect)
       draw_constellation_nodes(nodes, edges, rect, ACCENT, 1)
       text_scale = max(0.82, min(1.12, min(rect.width / 360, rect.height / 205)))
