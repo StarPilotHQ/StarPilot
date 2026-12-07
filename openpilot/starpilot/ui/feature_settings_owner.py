@@ -973,7 +973,7 @@ class FeatureSettingsOwner:
         enabled = valid_choice and value != "0"
         rows.append(FeatureRow(
           "PacificaHybridEcoEnabled",
-          "Pacifica Hybrid ACC Eco",
+          "Hybrid Eco Mode",
           ("On" if enabled else "Off") if valid_choice else "Invalid saved value",
           raw,
           ("Off", "On") if valid_choice else (),
