@@ -17,6 +17,7 @@ from openpilot.common.realtime import config_realtime_process, Priority, Ratekee
 from openpilot.common.swaglog import cloudlog, ForwardingHandler
 
 from opendbc.car import DT_CTRL, structs
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.carlog import carlog
 from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.gm.distance_button import GMDistanceButtons
@@ -865,6 +866,11 @@ class Car:
     # TODO: mirror the carState.cruiseState struct?
     CS.vCruise = float(self.v_cruise_helper.v_cruise_kph)
     CS.vCruiseCluster = float(self.v_cruise_helper.v_cruise_cluster_kph)
+    pacifica_eco = getattr(self.CI.CC, 'pacifica_eco', None)
+    if pacifica_eco is not None and pacifica_eco.max_speed_mph is not None and CS.cruiseState.enabled:
+      eco_max_kph = float(pacifica_eco.max_speed_mph * CV.MPH_TO_KPH)
+      CS.vCruise = eco_max_kph
+      CS.vCruiseCluster = eco_max_kph
 
     return CS, RD
 
