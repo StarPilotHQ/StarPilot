@@ -56,30 +56,30 @@
   },
   {
     "name": "boot",
-    "url": "https://files.firestar.link/x/7rx8asod9ajs/boot-955d3761713807d981804059eda04bb7dd4a74ac25b58ba57aa77d61fe69c474.img.xz",
-    "hash": "955d3761713807d981804059eda04bb7dd4a74ac25b58ba57aa77d61fe69c474",
-    "hash_raw": "955d3761713807d981804059eda04bb7dd4a74ac25b58ba57aa77d61fe69c474",
-    "size": 49043456,
+    "url": "https://files.firestar.link/x/nnnb4y6kib82/boot-be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3.img.xz",
+    "hash": "be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3",
+    "hash_raw": "be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3",
+    "size": 45697024,
     "sparse": false,
     "full_check": true,
     "has_ab": true,
-    "ondevice_hash": "5df28a9535dc70460c823709b3ecff68759a31b76548488ea791957a5ad214a8",
+    "ondevice_hash": "171a92be8bdfbd9d5e70332fdbb9389379e497fc56d33bd8053b81a66999c2f3",
     "fallback_urls": [
-      "https://files-east.firestar.link/x/wx7cq6ycy0t8/boot-955d3761713807d981804059eda04bb7dd4a74ac25b58ba57aa77d61fe69c474.img.xz"
+      "https://files-east.firestar.link/x/27i5n99q9oxv/boot-be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3.img.xz"
     ]
   },
   {
     "name": "system",
-    "url": "https://files.firestar.link/x/7rx8asod9ajs/system-809ee1236eb8f134e8fce3e8488a9efe667e6ff81ecc8349afa84aa7db9fc7e9.img.xz",
-    "hash": "8610341cc2a7f996cec74b7773b26b7714591b8fb552ba33db2406af9b0d9128",
-    "hash_raw": "809ee1236eb8f134e8fce3e8488a9efe667e6ff81ecc8349afa84aa7db9fc7e9",
+    "url": "https://files.firestar.link/x/nnnb4y6kib82/system-5fd99d67435a0efb67d7e003a7e833408782d69f75d99759dd5ae6b7861834fb.img.xz",
+    "hash": "b895687e1172c8e427c24140c2b7de90d8bbedbd661c91cc11541f7123f80096",
+    "hash_raw": "5fd99d67435a0efb67d7e003a7e833408782d69f75d99759dd5ae6b7861834fb",
     "size": 4718592000,
     "sparse": true,
     "full_check": false,
     "has_ab": true,
-    "ondevice_hash": "c352324ff3d2d16e25864a19370cbaa564b11655e81e395e9787ec731f77d924",
+    "ondevice_hash": "44f45aefe34857e71d346e075c9bf0017ca37c3fb356f581baceb1ed6b2aacb1",
     "fallback_urls": [
-      "https://files-east.firestar.link/x/wx7cq6ycy0t8/system-809ee1236eb8f134e8fce3e8488a9efe667e6ff81ecc8349afa84aa7db9fc7e9.img.xz"
+      "https://files-east.firestar.link/x/27i5n99q9oxv/system-5fd99d67435a0efb67d7e003a7e833408782d69f75d99759dd5ae6b7861834fb.img.xz"
     ]
   }
 ]
