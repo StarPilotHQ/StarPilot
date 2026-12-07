@@ -13,7 +13,21 @@ jobs:
       contents: read
       pull-requests: write
       actions: read
+    env:
+      SHA: ${{ github.event.pull_request.head.sha }}
     steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.base.sha }}
+        persist-credentials: false
+        path: openpilot-base
+        sparse-checkout: openpilot/tools/lib/pr_comment.py
+        sparse-checkout-cone-mode: false
+    - name: Mark the checks as running on this commit
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: python3 openpilot-base/openpilot/tools/lib/pr_comment.py --pr ${{ github.event.number }}
     - name: Wait for process replay
       id: wait
       continue-on-error: true
@@ -48,18 +62,19 @@ jobs:
         run-id: ${{ steps.tests-run.outputs.run-id }}
         name: diff_report_${{ github.event.number }}
         path: replay-report
-    - uses: actions/checkout@v7
-      if: steps.wait.outcome == 'success' && hashFiles('replay-report/diff_report.json') != ''
-      with:
-        ref: ${{ github.event.pull_request.base.sha }}
-        persist-credentials: false
-        path: openpilot-base
-        sparse-checkout: openpilot/tools/lib/pr_comment.py
-        sparse-checkout-cone-mode: false
     - name: Comment on PR
-      if: steps.wait.outcome == 'success' && hashFiles('replay-report/diff_report.json') != ''
+      if: always()
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        jq --exit-status --arg sha "${{ github.event.pull_request.head.sha }}" '.sha = $sha' replay-report/diff_report.json > section.json
+        if [ -f replay-report/diff_report.json ]; then
+          jq --exit-status --arg sha "$SHA" '
+            {key: "process_replay", title: "Process replay",
+             status: (.status | select(. == "ok" or . == "diff" or . == "error")),
+             summary: (.summary | strings | .[:160] | gsub("[\n\r|<>]"; " ")),
+             body: (.body | strings | .[:50000] | gsub("<!--"; "&lt;!--")), $sha}
+          ' replay-report/diff_report.json > section.json
+        else
+          jq -n --arg sha "$SHA" '{key: "process_replay", title: "Process replay", status: "error", summary: "no report, see the process replay logs", $sha}' > section.json
+        fi
         python3 openpilot-base/openpilot/tools/lib/pr_comment.py --pr ${{ github.event.number }} section.json
