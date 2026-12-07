@@ -219,3 +219,51 @@ def fill_glow(unsigned char[:, :, ::1] pixels, const unsigned char[:, ::1] palet
         for channel in range(3):
           pixels[y, x, channel] = <unsigned char>nearbyint(
             palette[stop, channel] + (palette[stop + 1, channel] - palette[stop, channel]) * mix)
+
+
+cdef extern from *:
+  """
+  #if defined(__GNUC__) && !defined(__clang__)
+  __attribute__((optimize("fp-contract=off")))
+  #endif
+  static inline float sp_pip_lerp(float a, float b, float fraction) {
+  #ifdef __clang__
+  #pragma clang fp contract(off)
+  #endif
+    return a * (1.0f - fraction) + b * fraction;
+  }
+  """
+  float sp_pip_lerp(float a, float b, float fraction) noexcept nogil
+
+
+def sample_plane(const unsigned char[:, :] plane, const int[:, :] left, const int[:, :] top,
+                 const int[:, :] right, const int[:, :] bottom, const float[:, :] xf, const float[:, :] yf):
+  """Sample a PiP luma or chroma plane with cached bilinear taps."""
+  cdef Py_ssize_t h = max(xf.shape[0], yf.shape[0]), w = max(xf.shape[1], yf.shape[1])
+  cdef Py_ssize_t row, col, xr, yr, xc, yc
+  cdef int x0, x1, y0, y1
+  cdef float fx, fy, upper, lower
+  cdef float[:, ::1] out
+  if (left.shape[0] != xf.shape[0] or left.shape[1] != xf.shape[1] or
+      right.shape[0] != xf.shape[0] or right.shape[1] != xf.shape[1] or
+      top.shape[0] != yf.shape[0] or top.shape[1] != yf.shape[1] or
+      bottom.shape[0] != yf.shape[0] or bottom.shape[1] != yf.shape[1] or
+      xf.shape[0] not in (1, h) or yf.shape[0] not in (1, h) or
+      xf.shape[1] not in (1, w) or yf.shape[1] not in (1, w)):
+    raise ValueError("PiP sampling taps must broadcast to the output size")
+  pixels = np.empty((h, w), dtype=np.float32)
+  out = pixels
+  with nogil:
+    for row in range(h):
+      xr = 0 if xf.shape[0] == 1 else row
+      yr = 0 if yf.shape[0] == 1 else row
+      for col in range(w):
+        xc = 0 if xf.shape[1] == 1 else col
+        yc = 0 if yf.shape[1] == 1 else col
+        x0, x1 = left[xr, xc], right[xr, xc]
+        y0, y1 = top[yr, yc], bottom[yr, yc]
+        fx, fy = xf[xr, xc], yf[yr, yc]
+        upper = sp_pip_lerp(plane[y0, x0], plane[y0, x1], fx)
+        lower = sp_pip_lerp(plane[y1, x0], plane[y1, x1], fx)
+        out[row, col] = sp_pip_lerp(upper, lower, fy)
+  return pixels

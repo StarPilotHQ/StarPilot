@@ -9,6 +9,11 @@ from typing import TYPE_CHECKING
 
 from openpilot.starpilot.ui.raylib import rl
 
+try:
+  from openpilot.starpilot.ui.native._ribbon import sample_plane
+except ImportError:
+  sample_plane = None
+
 from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.starpilot.ui.camera_availability import CameraAvailability
 from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION, PIP_CURVED_FRAGMENT_SHADER, PIP_FRAGMENT_SHADER, PIP_VERTEX_SHADER
@@ -148,12 +153,28 @@ def _pip_grid(width, height, shape):
   return np.clip(u, .001, .999), np.clip(v, .001, .999), shade, np.float32(0), rim, 1-_smoothstep(-1,1,distance)
 
 
-def _sample_plane(plane, x, y):
-  x = np.clip(x - .5, 0, plane.shape[1] - 1)
-  y = np.clip(y - .5, 0, plane.shape[0] - 1)
+def _sampling_taps(x, y, width, height):
+  x = np.clip(x - .5, 0, width - 1)
+  y = np.clip(y - .5, 0, height - 1)
   left, top = x.astype(np.int32), y.astype(np.int32)
-  right, bottom = np.minimum(left + 1, plane.shape[1] - 1), np.minimum(top + 1, plane.shape[0] - 1)
+  right, bottom = np.minimum(left + 1, width - 1), np.minimum(top + 1, height - 1)
   xf, yf = (x - left).astype(np.float32), (y - top).astype(np.float32)
+  return left, top, right, bottom, xf, yf
+
+
+@lru_cache(maxsize=4)
+def _pip_sampling(width, height, shape, crop_x, crop_y, crop_size, invert, stride, frame_height):
+  u, v, _, _, _, _ = _pip_grid(width, height, shape)
+  x = crop_x + crop_size * (1-u if invert else u)
+  y = crop_y + crop_size * v
+  return (_sampling_taps(x, y, stride, frame_height),
+          _sampling_taps(x/2, y/2, stride//2, frame_height//2))
+
+
+def _sample_plane(plane, taps):
+  if sample_plane is not None:
+    return sample_plane(plane, *taps)
+  left, top, right, bottom, xf, yf = taps
   return (plane[top, left]*(1-xf) + plane[top, right]*xf)*(1-yf) + (plane[bottom, left]*(1-xf) + plane[bottom, right]*xf)*yf
 
 
@@ -166,12 +187,11 @@ def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert
     return None
   y_plane = data[:stride*frame_height].reshape(frame_height, stride)
   uv = data[uv_offset:uv_offset+stride*(frame_height//2)].reshape(frame_height//2, stride//2, 2)
-  u, v, shade, highlight, rim, opacity = _pip_grid(width, height, shape)
-  x = crop_x + crop_size * (1-u if invert else u)
-  y = crop_y + crop_size * v
-  y_channel = _sample_plane(y_plane, x, y) / 255
-  cb = _sample_plane(uv[:, :, 0], x/2, y/2) / 255 - .5
-  cr = _sample_plane(uv[:, :, 1], x/2, y/2) / 255 - .5
+  _, _, shade, highlight, rim, opacity = _pip_grid(width, height, shape)
+  luma_taps, chroma_taps = _pip_sampling(width, height, shape, crop_x, crop_y, crop_size, invert, stride, frame_height)
+  y_channel = _sample_plane(y_plane, luma_taps) / 255
+  cb = _sample_plane(uv[:, :, 0], chroma_taps) / 255 - .5
+  cr = _sample_plane(uv[:, :, 1], chroma_taps) / 255 - .5
   rgb = np.stack((y_channel + 1.402*cr, y_channel - .344*cb - .714*cr, y_channel + 1.772*cb), axis=-1)
   rgb = np.clip(rgb, 0, 1) ** (1 / 1.28)
   preserve = _smoothstep(.95, 1, rgb.max(axis=-1))[:, :, None]
