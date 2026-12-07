@@ -119,6 +119,18 @@ class NativePlannerCeilingTests(unittest.TestCase):
     self.assertEqual(resets, {"default": [], "opt_in": []})
     return differences, final
 
+  def test_cruise_converges_using_prediction_with_both_planners(self):
+    from openpilot.starpilot.longitudinal.upstream.planner import LongitudinalPlanner as UpstreamPlanner
+
+    for implementation in (LongitudinalPlanner, UpstreamPlanner):
+      with self.subTest(planner=implementation.__module__):
+        planner = implementation(self.cp, init_v=V_EGO + 1.)
+        sm, _ = messages()
+        sm['carState'].vCruise = (V_EGO + .25) * 3.6
+        planner.update(sm)
+        self.assertEqual(planner.mpc.solution_status, 0)
+        self.assertLess(planner.a_cruise, 0.)
+
   def test_default_and_explicit_absence_are_identical(self):
     differences, _ = self.compare(ceiling=None, expected_status="absent")
     self.assertEqual(differences, [])

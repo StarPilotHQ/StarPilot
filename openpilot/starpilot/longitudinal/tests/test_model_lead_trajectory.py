@@ -91,6 +91,47 @@ class TestModelLeadTrajectory(unittest.TestCase):
       lead.vLead = speed
       self.assertIsNotNone(m.build_model_lead_trajectory(model, lead, 0., 0.))
 
+  def test_low_speed_fallback_blends_only_pessimistic_radar(self):
+    sm = self.stopped_departure_inputs()
+    lead, model = sm['radarState'].leadOne, sm['modelV2'].leadsV3[0]
+    mpc = self.planner().mpc
+    mpc.set_cur_state(0., 0.)
+    lead.vLead = lead.vLeadK = lead.vRel = .5
+    model.v = [float(.5 + .3 * t) for t in m.LEAD_T_IDXS_MODEL]
+    model.a = [.3] * len(m.LEAD_T_IDXS_MODEL)
+    model.x = [float(6. + m.RADAR_TO_CAMERA + .5 * t + .15 * t**2) for t in m.LEAD_T_IDXS_MODEL]
+
+    for obstacle_delta, expected_radar_weight in ((-.1, 1.), (.25, .5), (.6, 0.)):
+      with self.subTest(radar_weight=expected_radar_weight):
+        lead.dRel = m.STOP_DISTANCE + obstacle_delta - m.get_stopped_equivalence_factor(.5, brake=-m.ACCEL_MIN)
+        radar = mpc.process_lead(lead)
+        actual = mpc.process_lead(lead, model, model_v_ego=0.)
+        fused = m.integrate_lead(lead.dRel, .5, .3 * (1.0 - m.RADAR_RESIDUAL_W))
+        expected = (1. - expected_radar_weight) * fused + expected_radar_weight * radar
+        np.testing.assert_allclose(actual, expected, atol=1e-5, rtol=1e-6)
+
+  def test_hard_braking_keeps_measured_lead_in_actual_planner(self):
+    sm, _ = inputs()
+    planner = self.planner()
+    sm['carState'].vEgo = 30.
+    planner.v_desired_filter.x = 30.
+    sm['modelV2'].velocity.x = [30.]
+    model = sm['modelV2'].leadsV3[0]
+    model.x = [float(80. + m.RADAR_TO_CAMERA + 30. * t) for t in m.LEAD_T_IDXS_MODEL]
+    model.v = [30.] * len(m.LEAD_T_IDXS_MODEL)
+    lead = sm['radarState'].leadOne
+    lead.dRel = 80.
+    lead.vLead = lead.vLeadK = 30.
+    lead.aLeadK = -5.
+    sm['radarState'].leadTwo.present = False
+    with patch.object(planner.mpc, 'process_lead', wraps=planner.mpc.process_lead) as process:
+      planner.update(sm, now_ns=NOW)
+    self.assertIsNotNone(process.call_args_list[0].args[1])
+    self.assertIsNone(m.build_model_lead_trajectory(model, lead, 30., 30.))
+    radar = planner.mpc.process_lead(lead)
+    np.testing.assert_allclose(planner.mpc.params[:, 2], radar[:, 0] + m.get_stopped_equivalence_factor(radar[:, 1]))
+    self.assertEqual(planner.mpc.solution_status, 0)
+
   def test_actual_planner_and_longcontrol_keep_hold_for_predicted_departure(self):
     from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
     cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)

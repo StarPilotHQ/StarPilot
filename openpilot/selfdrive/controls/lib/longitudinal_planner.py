@@ -86,7 +86,8 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
                      profile: AppliedProfile | None = None,
                      base_brake_floor: float = A_CRUISE_MIN, selected_acceleration_max: float | None = None, faster_takeoffs: bool = False,
                      *, a_target_prev: float | None = None, ease_slc_braking: bool = False,
-                     speed_step: bool = False, downhill_error: float | None = None, gentle_settle: bool = False):
+                     speed_step: bool = False, downhill_error: float | None = None, gentle_settle: bool = False,
+                     predicted_speed: float | None = None):
   ceiling = TAKEOFF_ACCEL_MAX if faster_takeoffs else ACCEL_MAX
   max_accel = ceiling if e2e else get_max_accel(v_ego, faster_takeoffs)
   if selected_acceleration_max is not None and not e2e:
@@ -108,7 +109,7 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
       max_accel = min(max_accel, coast_limit)
 
   cruise_min = max(ACCEL_MIN, -profile.cruise_brake_magnitude) if profile is not None else max(ACCEL_MIN, base_brake_floor)
-  speed_error = v_cruise - v_ego
+  speed_error = v_cruise - (v_ego if predicted_speed is None else predicted_speed)
   if downhill_error is not None:
     speed_error = downhill_error
     max_accel = min(max_accel, 0.)
@@ -119,7 +120,8 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
     speed_error /= np.interp(speed_error, [.5, 1.5], [CRUISE_ACCEL_RESPONSE_TIME, 1.0])
   elif ease_slc_braking and speed_error < 0.:
     speed_error /= CRUISE_ACCEL_RESPONSE_TIME  # correct an SLC overshoot as gradually as an approach
-  if e2e and speed_error > 0. and not (faster_takeoffs or speed_step or ease_slc_braking or gentle_settle or downhill_error is not None):
+  if (predicted_speed is None and e2e and speed_error > 0. and
+      not (faster_takeoffs or speed_step or ease_slc_braking or gentle_settle or downhill_error is not None)):
     speed_error = smooth_value(speed_error, a_cruise_prev, tau=1.0, dt=dt)
   target_accel = np.clip(speed_error, cruise_min, max_accel)
   j_cruise = np.interp(v_ego, A_CRUISE_MAX_BP, J_CRUISE_VALS)
@@ -546,13 +548,21 @@ class LongitudinalPlanner:
       (coast_plan is None or not (coast_plan.force_decel or coast_plan.pulse_coasting or coast_plan.brake_floor is not None)) and
       v_cruise == v_cruise_kph * CV.KPH_TO_MS
     )
+    predicted_speed = None
+    if (not reset_state and v_cruise == v_cruise_kph * CV.KPH_TO_MS and
+        not (ceiling.effective_mps is not None or curve.effective_mps is not None or navigation_target is not None or
+             speed_step or gentle_settle or downhill_error is not None or (faster_takeoffs and v_ego < 10.) or
+             cs.standstill or cs.gasPressed or cs.brakePressed or sm['controlsState'].forceDecel or
+             self.force_stop_plan.forcing or self.force_stop_plan.should_stop or
+             (coast_plan is not None and (coast_plan.force_decel or coast_plan.pulse_coasting)))):
+      predicted_speed = self.v_desired_filter.x
     self.a_cruise = get_cruise_accel(sm['selfdriveState'].experimentalMode, v_cruise, v_ego,
                                      cruise_seed, steer_angle_without_offset, self.CP, self.dt,
                                      accel_coast, self.allow_throttle, cruise_profile,
                                      base_brake_floor=global_floor, selected_acceleration_max=selected_acceleration, faster_takeoffs=faster_takeoffs,
                                      a_target_prev=self.output_a_target,
                                      ease_slc_braking=v_cruise == ceiling.effective_mps and not relevant_lead, speed_step=speed_step,
-                                     downhill_error=downhill_error, gentle_settle=gentle_settle)
+                                     downhill_error=downhill_error, gentle_settle=gentle_settle, predicted_speed=predicted_speed)
     if self.button_cruise is not None:
       button_target = self.button_cruise.sample(
         sm, now_ns=sample_now_ns, drive_id=drive_id, target_speed=v_cruise,
