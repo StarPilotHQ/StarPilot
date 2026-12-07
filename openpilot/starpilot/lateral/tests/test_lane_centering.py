@@ -1274,7 +1274,7 @@ class TestCamryHighwayCentering(unittest.TestCase):
     self.assertEqual(damped._position_trim, baseline._position_trim)
 
 
-class TestEv6CenteredDamping(unittest.TestCase):
+class TestCenteredDamping(unittest.TestCase):
   def test_reinforcement_is_reduced_but_needed_correction_is_preserved(self):
     for speed, base, offset, damped in ((11., .001, .13, True), (16., -.0005, -.13, True),
                                         (11., -.001, .13, False), (11., .001, .4, False),
@@ -1282,8 +1282,9 @@ class TestEv6CenteredDamping(unittest.TestCase):
       with self.subTest(speed=speed, base=base, offset=offset):
         source = TestCurvePositionFeedback.source(-offset, base, authority=0.)
         source = replace(source, speed_mps=speed, lateral_delay_s=.25)
-        baseline = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), source, 80, following=False)
-        candidate = TestCurvePositionFeedback.run_fresh(LaneCenteringController(damp_centered_ev6=True), source, 80, following=False)
+        with patch('openpilot.starpilot.lateral.lane_centering._damp_centering_reinforcement', side_effect=lambda correction, *_: correction):
+          baseline = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), source, 80, following=False)
+        candidate = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), source, 80, following=False)
         self.assertGreater(abs(baseline.correction), 0.)
         if damped:
           self.assertLess(abs(candidate.correction), .5 * abs(baseline.correction))
