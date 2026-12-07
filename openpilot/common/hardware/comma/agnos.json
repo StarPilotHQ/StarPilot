@@ -56,7 +56,7 @@
   },
   {
     "name": "boot",
-    "url": "https://files.firestar.link/x/nnnb4y6kib82/boot-be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3.img.xz",
+    "url": "https://files.firestar.link/x/8acrg28o13oi/boot-be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3.img.xz",
     "hash": "be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3",
     "hash_raw": "be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3",
     "size": 45697024,
@@ -65,21 +65,21 @@
     "has_ab": true,
     "ondevice_hash": "171a92be8bdfbd9d5e70332fdbb9389379e497fc56d33bd8053b81a66999c2f3",
     "fallback_urls": [
-      "https://files-east.firestar.link/x/27i5n99q9oxv/boot-be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3.img.xz"
+      "https://files-east.firestar.link/x/s3qwsh6bep5t/boot-be3e464e25b6a02c8178bb94c4bdc02c657dafd8c24f1ce4a20f6c4a539baca3.img.xz"
     ]
   },
   {
     "name": "system",
-    "url": "https://files.firestar.link/x/nnnb4y6kib82/system-5fd99d67435a0efb67d7e003a7e833408782d69f75d99759dd5ae6b7861834fb.img.xz",
-    "hash": "b895687e1172c8e427c24140c2b7de90d8bbedbd661c91cc11541f7123f80096",
-    "hash_raw": "5fd99d67435a0efb67d7e003a7e833408782d69f75d99759dd5ae6b7861834fb",
+    "url": "https://files.firestar.link/x/8acrg28o13oi/system-2a5b545f8a61c25edaf11a57852e4d692c2054bb4b5926579cfca0d9b6f6da06.img.xz",
+    "hash": "6ba8ce0d463fe9ce726323eabb77dc7ae99c1168a817e7aef8afef3987fa878b",
+    "hash_raw": "2a5b545f8a61c25edaf11a57852e4d692c2054bb4b5926579cfca0d9b6f6da06",
     "size": 4718592000,
     "sparse": true,
     "full_check": false,
     "has_ab": true,
-    "ondevice_hash": "44f45aefe34857e71d346e075c9bf0017ca37c3fb356f581baceb1ed6b2aacb1",
+    "ondevice_hash": "97fc6448830b74630bb8553e406b6aa9585d2a9c4baa02d5f1084291e3508e66",
     "fallback_urls": [
-      "https://files-east.firestar.link/x/27i5n99q9oxv/system-5fd99d67435a0efb67d7e003a7e833408782d69f75d99759dd5ae6b7861834fb.img.xz"
+      "https://files-east.firestar.link/x/s3qwsh6bep5t/system-2a5b545f8a61c25edaf11a57852e4d692c2054bb4b5926579cfca0d9b6f6da06.img.xz"
     ]
   }
 ]
