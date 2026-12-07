@@ -646,7 +646,7 @@ def test_phone_route_takes_over_when_comma_cannot_route_and_hands_back_off_route
   send_phone_route(owner)
   result = at(12)
   assert result['status'] == 'guiding' and len(executor.jobs) == 1
-  assert not result['controlValid'], 'iPhone routes guide but never slow or steer the car'
+  assert result['controlValid'], 'iPhone routes drive like comma routes'
   assert owner.route_options(owner.read()['revision'])[0]['distanceMeters'] == 1112.
   assert at(13, (.005, 0.))['status'] == 'guiding'
   at(14, (.005, .01))
