@@ -1,6 +1,6 @@
 """A native chestnut's loss soft-disables; a Jetlink hand-back keeps the small model driving."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from types import SimpleNamespace
 
 from openpilot.cereal import messaging
@@ -189,6 +189,21 @@ class TestChestnutStatusRefresh(unittest.TestCase):
     with patch.object(drive.params, "get", return_value=False):
       drive._refresh_chestnut_status()
     self.assertTrue(drive.update_big_model_status())
+
+
+def test_params_thread_keeps_button_personality_until_saved_value_changes():
+  drive = fixture(None)
+  drive.aol_replay = False
+  drive.refresh_saved_driving_mode = Mock()
+  drive._personality_param, drive.personality = 0, 1
+  for saved, expected in ((0, 1), (2, 2)):
+    with (
+      patch.object(drive.params, "get", side_effect=lambda key, value=saved, **_: value if key == "LongitudinalPersonality" else None),
+      patch("openpilot.selfdrive.selfdrived.selfdrived.nostalgia_saved_enabled", return_value=False),
+      patch("openpilot.selfdrive.selfdrived.selfdrived.time.sleep"),
+    ):
+      drive.params_thread(SimpleNamespace(is_set=Mock(side_effect=[False, True])))
+    assert drive.personality == expected
 
 
 DISARMED = SimpleNamespace(allowedLatch=False, lateralArmed=False)
