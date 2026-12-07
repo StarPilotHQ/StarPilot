@@ -53,6 +53,11 @@ try:
 except ImportError:
   blend_edge = None
 
+try:
+  from openpilot.starpilot.ui.native._ribbon import fill_glow
+except ImportError:
+  fill_glow = None
+
 START_WEIGHT = smooth(PHASE / .024)
 RETURN_WEIGHT = smooth((PHASE - .90) / .10)
 
@@ -546,29 +551,36 @@ class StatusEdge:
     return dest, solid, partial, phase[solid], phase[partial], coverage[partial, None], pixels
 
   def _glow_tile(self, source, dest, warm):
-    _, _, _, stroke = self.geometry
-    px, py, distance = self._tile_geometry(source, dest)
-    u = 3 * np.clip(1 - (.74 * (px + .5) + .26 * (py + .5)), 0, 1)
-    inner = -distance - stroke
-    bezel = np.clip(-distance, 0, 1)
-    spread = self.geometry[1] / 48
+    width, height, radius, stroke = self.geometry
+    compact = self._compact_boost and not warm
     if warm:
       stops = ((179, 45, 49), (245, 87, 38), (255, 164, 56), (255, 236, 153))
-      amount = np.exp(-.5 * (np.maximum(inner, 0) / spread)**2)
-    elif self._compact_boost:
+    elif compact:
       stops = ((0, 160, 115), (38, 236, 125), (167, 255, 120), (226, 255, 183))
-      rim = (.18 / .48) * np.clip(.5 + inner, 0, 1) * np.clip(2.5 - inner, 0, 1)
-      amount = 1.5 * np.exp(-.5 * (np.maximum(inner - 2, 0) / 7)**2) + rim
     else:
       stops = ((0, 117, 94), (30, 201, 105), (133, 246, 95), (224, 255, 166))
-      amount = np.exp(-.5 * (np.maximum(inner, 0) / spread)**2)
+    w, h = max(1, round(dest.width)), max(1, round(dest.height))
+    if fill_glow is not None and not self._compact_boost:
+      pixels = np.zeros((h, w, 4), dtype=np.uint8)
+      fill_glow(pixels, np.asarray(stops, dtype=np.uint8), source.x / SAMPLES, source.y,
+                source.width / SAMPLES / w, source.height / h, width, height, radius, stroke)
+    else:
+      px, py, distance = self._tile_geometry(source, dest)
+      u = 3 * np.clip(1 - (.74 * (px + .5) + .26 * (py + .5)), 0, 1)
+      inner = -distance - stroke
+      bezel = np.clip(-distance, 0, 1)
+      if compact:
+        rim = (.18 / .48) * np.clip(.5 + inner, 0, 1) * np.clip(2.5 - inner, 0, 1)
+        amount = 1.5 * np.exp(-.5 * (np.maximum(inner - 2, 0) / 7)**2) + rim
+      else:
+        spread = height / 48
+        amount = np.exp(-.5 * (np.maximum(inner, 0) / spread)**2)
 
-    # Software Raylib ignores custom screen blend factors. Fade the glow through alpha.
-    h, w = distance.shape
-    pixels = np.empty((h, w, 4), dtype=np.uint8)
-    for index, channel in enumerate(zip(*stops, strict=True)):
-      pixels[..., index] = np.rint(np.interp(u, np.arange(4), channel))
-    pixels[..., 3] = np.rint(255 * .48 * bezel * amount)
+      # Software Raylib ignores custom screen blend factors. Fade the glow through alpha.
+      pixels = np.empty((h, w, 4), dtype=np.uint8)
+      for index, channel in enumerate(zip(*stops, strict=True)):
+        pixels[..., index] = np.rint(np.interp(u, np.arange(4), channel))
+      pixels[..., 3] = np.rint(255 * .48 * bezel * amount)
     image = rl.Image(pixels, w, h, 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
     return dest, rl.Rectangle(0, 0, w, h), rl.load_texture_from_image(image)
 

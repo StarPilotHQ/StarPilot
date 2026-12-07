@@ -155,3 +155,67 @@ def blend_edge(unsigned char[:, :] pixels, const unsigned char[:, :] origin,
       moving = palette[k,j]
       color = moving + (target[i,j]-moving)*settle[i]
       pixels[i,j] = <unsigned char>nearbyint(origin[i,j] + (color-origin[i,j])*alpha[i])
+
+
+from cython cimport boundscheck, cdivision, wraparound
+from libc.math cimport expf, fmaxf, hypotf, nearbyintf
+
+
+cdef inline float clamp_unit(float value) noexcept nogil:
+  return 0 if value < 0 else 1 if value > 1 else value
+
+
+cdef inline unsigned char glow_alpha(float distance, float stroke, float spread) noexcept nogil:
+  cdef float bezel = clamp_unit(-distance)
+  if bezel == 0:
+    return 0
+  cdef float tail = fmaxf(-distance - stroke, 0) / spread
+  return <unsigned char>nearbyintf(<float>(255 * 0.48) * bezel * expf(<float>-0.5 * (tail * tail)))
+
+
+@boundscheck(False)
+@wraparound(False)
+@cdivision(True)
+def fill_glow(unsigned char[:, :, ::1] pixels, const unsigned char[:, ::1] palette,
+              float x0, float y0, float dx, float dy, float width, float height, float radius, float stroke):
+  """Fill one large software glow tile, from the same pixel centers as the NumPy renderer."""
+  cdef Py_ssize_t rows = pixels.shape[0], cols = pixels.shape[1], x, y, channel
+  cdef int stop
+  cdef float px, py, qy, y_color
+  cdef unsigned char opacity, y_alpha
+  cdef double u, mix
+  if (pixels.shape[2] != 4 or palette.shape[0] != 4 or palette.shape[1] != 3 or
+      not (0 <= x0 <= 1 and 0 <= y0 <= 1 and 0 < dx <= 1 and 0 < dy <= 1 and
+           isfinite(width) and isfinite(height) and 0 <= radius <= width and 0 <= stroke <= height and height > 0)):
+    raise ValueError("Invalid software glow tile")
+
+  cdef float[::1] offsets = np.empty(cols, dtype=np.float32)
+  cdef float[::1] x_colors = np.empty(cols, dtype=np.float32)
+  cdef unsigned char[::1] x_alpha = np.empty(cols, dtype=np.uint8)
+  cdef float spread = height / 48
+  radius += stroke
+  with nogil:
+    for x in range(cols):
+      px = x0 + (x + <float>0.5) * dx - <float>0.5
+      offsets[x] = fabsf(px) * width - width / 2 + radius
+      x_colors[x] = <float>0.74 * (px + <float>0.5)
+      x_alpha[x] = glow_alpha(offsets[x] - radius, stroke, spread)
+    for y in range(rows):
+      py = y0 + (y + <float>0.5) * dy - <float>0.5
+      qy = fabsf(py) * height - height / 2 + radius
+      y_color = <float>0.26 * (py + <float>0.5)
+      y_alpha = glow_alpha(qy - radius, stroke, spread)
+      for x in range(cols):
+        if offsets[x] > 0 and qy > 0:
+          opacity = glow_alpha(hypotf(offsets[x], qy) - radius, stroke, spread)
+        else:
+          opacity = y_alpha if qy > offsets[x] else x_alpha[x]
+        if opacity == 0:
+          continue
+        pixels[y, x, 3] = opacity
+        u = 3 * clamp_unit(1 - (x_colors[x] + y_color))
+        stop = 2 if u >= 3 else <int>u
+        mix = u - stop
+        for channel in range(3):
+          pixels[y, x, channel] = <unsigned char>nearbyint(
+            palette[stop, channel] + (palette[stop + 1, channel] - palette[stop, channel]) * mix)
