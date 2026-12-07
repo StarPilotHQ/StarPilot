@@ -140,3 +140,22 @@ def test_sportage_hda1_releases_torque_when_steering_past_curve_demand(alpha, di
     policy.sportage_demand = 1.4 * direction
     policy.sportage_driver_steering = True
     assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 10.) == value
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+@pytest.mark.parametrize('direction', (-1., 1.))
+def test_sportage_hda1_reduces_sustained_steady_curve_oversteer(alpha, direction):
+  with ExitStack() as stack:
+    cp = factory(CAR.KIA_SPORTAGE_5TH_GEN, alpha, stack)
+    control = LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STARPILOT)
+    policy = selected_policy(control)
+    policy.sportage_demand = .9 * direction
+    value, setpoint, actual, jerk = .4 * direction, .9 * direction, 1.12 * direction, .20 * direction
+    baseline = policy.output_context(value, setpoint, jerk, actual, 13.)
+    for _ in range(18):
+      assert policy.output_context(value, setpoint, jerk, actual, 13.) == baseline
+    for _ in range(22):
+      result = policy.output_context(value, setpoint, jerk, actual, 13.)
+    assert result == pytest.approx(.5 * value)
+    assert policy.output_context(value, setpoint, jerk, .85 * direction, 13.) == value
+    assert policy.output_context(value, setpoint, jerk, actual, 13.) == baseline
