@@ -8,6 +8,8 @@ from typing import Any
 
 AUTO = 101
 MAX_RAW_BYTES = 16
+AOL_ENGAGE_VOLUME = "AolEngageVolume"
+ACC_ENGAGE_VOLUME = "AccEngageVolume"
 
 # The first two warnings retain an audible floor. The immediate warning still
 # ramps to full volume in soundd, including the selfdrive timeout warning.
@@ -16,11 +18,13 @@ VOLUMES = (
   ("WarningSoftVolume", "Soft Warning", 25),
   ("RefuseVolume", "Engagement Refused", 0),
   ("PromptDistractedVolume", "Distracted Driver", 0),
-  ("EngageVolume", "Engagement Chime", 0),
+  (AOL_ENGAGE_VOLUME, "AOL Engagement Chime", 0),
+  (ACC_ENGAGE_VOLUME, "ACC Engagement Chime", 0),
   ("DisengageVolume", "Disengagement Alert", 0),
   ("PromptVolume", "General Prompt", 0),
 )
 SPECS = {key: (label, minimum) for key, label, minimum in VOLUMES}
+SPECS["EngageVolume"] = ("Engagement Chime", 0)
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,9 @@ def read_volume(params: Any, key: str) -> SavedVolume:
     return SavedVolume(None, None, False)
   if raw is not None and len(raw) > MAX_RAW_BYTES:
     return SavedVolume(raw, None, False)
+  if raw is None and key in (AOL_ENGAGE_VOLUME, ACC_ENGAGE_VOLUME):
+    previous = read_volume(params, "EngageVolume").value
+    return SavedVolume(None, AUTO if previous is None else previous)
   return SavedVolume(raw, parse_volume(key, raw))
 
 

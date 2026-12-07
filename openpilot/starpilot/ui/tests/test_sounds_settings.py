@@ -49,7 +49,7 @@ class SoundsSettingsTests(unittest.TestCase):
 
   def test_absence_auto_no_writes_and_native_registry(self):
     state = self.owner.snapshot()
-    self.assertEqual(len(state.rows), 13)
+    self.assertEqual(len(state.rows), 14)
     for key, _, _ in VOLUMES:
       self.assertEqual(self.row(key).value, "Auto")
       self.assertEqual((self.row(key).step, self.row(key).maximum, self.row(key).unit), (5.0, 100.0, "%"))
@@ -57,11 +57,11 @@ class SoundsSettingsTests(unittest.TestCase):
       self.assertEqual(self.params.get_type(key).name, "INT")
 
   def test_saved_choices_corruption_and_exact_source(self):
-    engage = self.row("EngageVolume")
+    engage = self.row("AccEngageVolume")
     engage_request = row_change(engage, 1)
     assert engage_request is not None
     self.assertTrue(self.owner.apply(engage_request))
-    self.assertEqual(self.params.get("EngageVolume"), 0)
+    self.assertEqual(self.params.get("AccEngageVolume"), 0)
     self.assertFalse(self.owner.apply(engage_request))
     path = Path(self.params.get_param_path("WarningSoftVolume"))
     path.write_bytes(b"\xff")
@@ -73,6 +73,18 @@ class SoundsSettingsTests(unittest.TestCase):
     self.assertTrue(self.owner.apply(repair))
     self.assertEqual(read_volume(self.params, "WarningSoftVolume").value, AUTO)
     self.assertFalse(self.owner.apply(repair))
+
+  def test_engagement_levels_inherit_the_old_setting_and_save_independently(self):
+    self.params.put("EngageVolume", 65, block=True)
+    aol = self.row("AolEngageVolume")
+    acc = self.row("AccEngageVolume")
+    self.assertEqual((aol.label, acc.label), ("AOL Engagement Chime", "ACC Engagement Chime"))
+    self.assertEqual((aol.value, acc.value), ("65", "65"))
+    self.assertEqual((aol.source, acc.source), (None, None))
+    self.assertTrue(self.owner.apply(FeatureSettingsRequest(acc.key, acc.source, "0")))
+    self.assertEqual(read_volume(self.params, "AccEngageVolume").value, 0)
+    self.assertEqual(read_volume(self.params, "AolEngageVolume").value, 65)
+    self.assertEqual(self.params.get("EngageVolume"), 65)
 
   def test_historical_zero_levels_for_refuse_and_disengage(self):
     for key in ("RefuseVolume", "DisengageVolume"):
@@ -187,15 +199,15 @@ class SoundsSettingsTests(unittest.TestCase):
 
   def test_large_session_routes_saved_edit_and_back(self):
     session = self.large_session()
-    session._sounds_ui(FeatureUiAction("open", next(row for row in session.sounds_snapshot().rows if row.key == "EngageVolume")))
+    session._sounds_ui(FeatureUiAction("open", next(row for row in session.sounds_snapshot().rows if row.key == "AccEngageVolume")))
     row = session.sounds_snapshot().rows[0]
     session._sounds_ui(FeatureUiAction("change", row, 1))
-    self.assertIsNone(read_volume(self.params, "EngageVolume").raw)
+    self.assertIsNone(read_volume(self.params, "AccEngageVolume").raw)
     session._sounds_ui(FeatureUiAction("action", row, 1))
-    self.assertEqual(read_volume(self.params, "EngageVolume").value, 0)
+    self.assertEqual(read_volume(self.params, "AccEngageVolume").value, 0)
     self.parked = False
-    session._sounds_ui(FeatureUiAction("change", self.row("EngageVolume"), 1))
-    self.assertEqual(read_volume(self.params, "EngageVolume").value, 0)
+    session._sounds_ui(FeatureUiAction("change", self.row("AccEngageVolume"), 1))
+    self.assertEqual(read_volume(self.params, "AccEngageVolume").value, 0)
     session._sounds_ui(FeatureUiAction("back"))
     self.assertEqual(session.selected, Destination.SOUNDS)
     self.assertIsNone(session.sounds_edit_key)
@@ -205,7 +217,7 @@ class SoundsSettingsTests(unittest.TestCase):
   def test_large_hybrid_presets_and_steps_save_on_release_with_source_guards(self):
     session = self.large_session()
     for expanded in (True, False):
-      for key, (_, minimum) in SPECS.items():
+      for key, _, minimum in VOLUMES:
         session.sounds_edit_key = key
         for value in ("-", *SOUND_PRESETS, "+"):
           if value not in ("-", "+", "Auto") and int(value) < minimum:
@@ -242,7 +254,7 @@ class SoundsSettingsTests(unittest.TestCase):
           buttons = value_buttons(session.sounds_snapshot(), session.sounds_snapshot().rows[0])
           self.assertEqual(buttons[0][2], value != minimum and value != AUTO)
           self.assertEqual(buttons[-1][2], value != 100 and value != AUTO)
-    row = self.row("EngageVolume")
+    row = self.row("AccEngageVolume")
     session.sounds_edit_key = row.key
     self.params.put(row.key, 60, block=True)
     session._sounds_ui(FeatureUiAction("action", row, 1))
@@ -260,16 +272,16 @@ class SoundsSettingsTests(unittest.TestCase):
 
   def test_summary_opens_one_editor_and_returns_to_same_page_without_writes(self):
     session = self.large_session()
-    self.params.put("EngageVolume", 40, block=True)
+    self.params.put("AccEngageVolume", 40, block=True)
     session.sounds_scroll = 5
     state = replace(session.sounds_snapshot(), scroll=5)
     self.assertEqual(state.page, "sounds:overview")
-    self.assertEqual(len(state.rows), 13)
+    self.assertEqual(len(state.rows), 14)
     self.assertTrue(all(value_buttons(state, row) == () for row in state.rows))
-    self.assertEqual(next(row for row in state.rows if row.key == "EngageVolume").value, "40")
+    self.assertEqual(next(row for row in state.rows if row.key == "AccEngageVolume").value, "40")
     received = []
     native = FeatureInput(received.append)
-    x, y = 800, feature_row_top(state) + 154 + 77
+    x, y = 800, feature_row_top(state) + 154 + 154 + 77
     native.press(x, y, state)
     self.assertEqual(received, [])
     native.release(x, y, state)
@@ -288,11 +300,11 @@ class SoundsSettingsTests(unittest.TestCase):
     self.assertIsNone(session.sounds_edit_key)
     self.assertEqual(session.sounds_scroll, 5)
     self.assertEqual(session.sounds_snapshot(), replace(state, scroll=0))
-    summary_row = next(row for row in state.rows if row.key == "EngageVolume")
+    summary_row = next(row for row in state.rows if row.key == "AccEngageVolume")
     session._sounds_ui(FeatureUiAction("change", summary_row, 1))
-    self.assertEqual(self.params.get("EngageVolume"), 40)
+    self.assertEqual(self.params.get("AccEngageVolume"), 40)
     self.parked = False
-    blocked = next(row for row in session.sounds_snapshot().rows if row.key == "EngageVolume")
+    blocked = next(row for row in session.sounds_snapshot().rows if row.key == "AccEngageVolume")
     session._sounds_ui(FeatureUiAction("open", blocked))
     self.assertIsNone(session.sounds_edit_key)
     self.parked = True
@@ -395,8 +407,8 @@ class SoundsSettingsTests(unittest.TestCase):
 
   def test_volume_commit_rejects_competing_native_write_before_lock(self):
     from openpilot.starpilot import saved_document
-    self.params.put("EngageVolume", 40, block=True)
-    row = self.row("EngageVolume")
+    self.params.put("AccEngageVolume", 40, block=True)
+    row = self.row("AccEngageVolume")
     acquire = saved_document.acquire_native_lock
     def competing_write(fd):
       self.params.put(row.key, 60, block=True)
@@ -431,10 +443,10 @@ class SoundsSettingsTests(unittest.TestCase):
       compact.entry_button().click()
       page = shown[0]
       self.assertEqual(page.items[0].label, "sounds & alerts")
-      plus = next(item for item in page.items if item.label == "engagement chime +")
+      plus = next(item for item in page.items if item.label == "acc engagement chime +")
       plus.click()
-      self.assertEqual(read_volume(self.params, "EngageVolume").value, 0)
-      self.assertIn("0%", next(item for item in page.items if item.label == "engagement chime +").value)
+      self.assertEqual(read_volume(self.params, "AccEngageVolume").value, 0)
+      self.assertIn("0%", next(item for item in page.items if item.label == "acc engagement chime +").value)
       for key, label, _ in VOLUMES:
         with self.subTest(key=key):
           self.params.put(key, 50, block=True)
@@ -466,11 +478,15 @@ class SoundsSettingsTests(unittest.TestCase):
     sound.current_volume = 0.17
     sound.loaded_sounds = {AudibleAlert.engage: np.array([0.5, -0.5], dtype=np.float32),
                            AudibleAlert.warningImmediate: np.array([0.5, -0.5], dtype=np.float32)}
-    sound.saved_volumes = {"EngageVolume": AUTO, "WarningImmediateVolume": AUTO}
+    sound.saved_volumes = {"AccEngageVolume": AUTO, "WarningImmediateVolume": AUTO}
     np.testing.assert_array_equal(sound.get_sound_data(2), np.array([0.085, -0.085], dtype=np.float32))
     sound.current_sound_frame = 0
-    sound.saved_volumes["EngageVolume"] = 0
+    sound.saved_volumes["AccEngageVolume"] = 0
     np.testing.assert_array_equal(sound.get_sound_data(2), np.zeros(2, dtype=np.float32))
+    sound.update_alert(AudibleAlert.none)
+    sound.update_alert(AudibleAlert.engage, engagement_volume="AolEngageVolume")
+    sound.saved_volumes["AolEngageVolume"] = 60
+    np.testing.assert_array_equal(sound.get_sound_data(2), np.array([0.3, -0.3], dtype=np.float32))
     sound.current_alert = AudibleAlert.warningImmediate
     sound.current_sound = AudibleAlert.warningImmediate
     sound.current_sound_frame = 0

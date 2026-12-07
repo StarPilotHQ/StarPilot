@@ -14,7 +14,7 @@ from openpilot.system import micd
 from openpilot.common.hardware import HARDWARE, PC
 from openpilot.common.params import Params
 from openpilot.starpilot.aol.wire import INTENT_SERVICE
-from openpilot.starpilot.audio.alert_volume import AUTO, VOLUMES, effective_volume, read_volume
+from openpilot.starpilot.audio.alert_volume import ACC_ENGAGE_VOLUME, AUTO, VOLUMES, effective_volume, read_volume
 from openpilot.starpilot.audio.axis_alerts import AxisAlerts
 from openpilot.starpilot.audio.sound_pack import PACK_ROOT, SoundPackLoader, migrate_removed_selection
 
@@ -59,7 +59,7 @@ sound_list: dict[int, tuple[str, int | None, float]] = {
 }
 
 ALERT_VOLUME_KEYS = {
-  AudibleAlert.engage: "EngageVolume",
+  AudibleAlert.engage: ACC_ENGAGE_VOLUME,
   AudibleAlert.disengage: "DisengageVolume",
   AudibleAlert.refuse: "RefuseVolume",
   AudibleAlert.prompt: "PromptVolume",
@@ -81,6 +81,8 @@ def check_selfdrive_timeout_alert(sm):
 
 
 class Soundd:
+  engagement_volume = ACC_ENGAGE_VOLUME
+
   comma_speaker_muted = False
 
   def __init__(self, params=None, pack_root=PACK_ROOT):
@@ -148,7 +150,7 @@ class Soundd:
           self.pending_stop = False
           break
 
-    key = ALERT_VOLUME_KEYS.get(producing_alert)
+    key = self.alert_volume_key(producing_alert)
     ambient = self.current_volume
     if sound_data is not None and self.pack_loader.is_builtin(sound_data):
       ambient = max(ambient, STARPILOT_AUTO_MIN)
@@ -158,6 +160,9 @@ class Soundd:
     if self.comma_speaker_muted:
       gain = 0.0
     return ret * gain
+
+  def alert_volume_key(self, alert):
+    return self.engagement_volume if alert == AudibleAlert.engage else ALERT_VOLUME_KEYS.get(alert)
 
   def _refresh_car_fingerprint(self) -> None:
     if getattr(self, "_cp_checked", False) or not hasattr(self, "axis_alerts"):
@@ -215,7 +220,7 @@ class Soundd:
       cloudlog.warning(message)
     self.reported_output_underflows = underflows
 
-  def update_alert(self, new_alert):
+  def update_alert(self, new_alert, *, engagement_volume=ACC_ENGAGE_VOLUME):
     current_alert_played_once = self.current_alert == AudibleAlert.none or self.current_sound_frame >= len(self.loaded_sounds[self.current_sound])
     # let looping sounds finish the current loop instead of cutting off mid tone
     if new_alert == AudibleAlert.none and self.current_alert != AudibleAlert.none and sound_list[self.current_alert][1] is None:
@@ -235,6 +240,8 @@ class Soundd:
       if new_alert in (AudibleAlert.warningSoft, AudibleAlert.warningImmediate):
         self.ramp_start_volume = self.current_volume
         self.ramp_start_time = time.monotonic()
+      if new_alert == AudibleAlert.engage:
+        self.engagement_volume = engagement_volume
       self.current_alert = new_alert
       self.current_sound = new_alert
       self.current_sound_frame = 0
@@ -244,7 +251,10 @@ class Soundd:
       new_alert = sm['selfdriveState'].alertSound.raw
       now_ns = time.monotonic_ns()
       new_alert = self.axis_alerts.update(sm, new_alert, now_ns)
-      self.update_alert(new_alert)
+      if new_alert == AudibleAlert.engage and self.axis_alerts.engagement_volume != ACC_ENGAGE_VOLUME:
+        self.update_alert(new_alert, engagement_volume=self.axis_alerts.engagement_volume)
+      else:
+        self.update_alert(new_alert)
     elif check_selfdrive_timeout_alert(sm):
       self.update_alert(AudibleAlert.warningImmediate)
       self.selfdrive_timeout_alert = True

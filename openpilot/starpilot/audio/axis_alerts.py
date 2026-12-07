@@ -1,6 +1,7 @@
 from openpilot.cereal import log
 from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, current_axis, current_intent
 from openpilot.starpilot.aol.wire import INTENT_SERVICE
+from openpilot.starpilot.audio.alert_volume import ACC_ENGAGE_VOLUME, AOL_ENGAGE_VOLUME
 
 AudibleAlert = log.SelfdriveState.AudibleAlert
 COALESCE_NS = 250_000_000
@@ -97,6 +98,7 @@ class AxisAlerts:
     self.steering_warned = False
     self.steering_recovered_since = 0
     self.suppress_lateral = False
+    self.engagement_volume = ACC_ENGAGE_VOLUME
 
   def temporary_steering_sound(self, sm, intent, native_sound, now_ns, state_fresh):
     if intent is None or not state_fresh:
@@ -124,6 +126,7 @@ class AxisAlerts:
     return native_sound
 
   def update(self, sm, native_sound: int, now_ns: int) -> int:
+    self.engagement_volume = ACC_ENGAGE_VOLUME
     intent = (current_intent(sm, car_state_ns=int(sm.logMonoTime[INTENT_SERVICE]), now_ns=now_ns)
               if INTENT_SERVICE in sm.logMonoTime else None)
     # AOL arming is not activation. Confirm its first active axis, then retain
@@ -147,6 +150,9 @@ class AxisAlerts:
     native_sound = self.temporary_steering_sound(sm, intent, native_sound, now_ns, state_fresh)
 
     if native_sound != AudibleAlert.none:
+      if native_sound == AudibleAlert.engage and (sm['selfdriveState'].alertType == 'legacy2025AolEngage/enable' or
+                                                  (lateral > 0 and intent is not None and intent.lateralArmed)):
+        self.engagement_volume = AOL_ENGAGE_VOLUME
       if native_sound != self.native_sound and native_sound in (AudibleAlert.engage, AudibleAlert.disengage):
         self.last_sound, self.last_sound_at = native_sound, now_ns
       self.native_sound = native_sound
@@ -157,4 +163,6 @@ class AxisAlerts:
       if extra_sound == self.last_sound and now_ns - self.last_sound_at < COALESCE_NS:
         return AudibleAlert.none
       self.last_sound, self.last_sound_at = extra_sound, now_ns
+      if extra_sound == AudibleAlert.engage and lateral > 0 and intent is not None and intent.lateralArmed:
+        self.engagement_volume = AOL_ENGAGE_VOLUME
     return extra_sound

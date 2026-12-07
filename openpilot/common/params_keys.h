@@ -18,6 +18,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"PromptDistractedVolume", {PERSISTENT, INT}},
     {"SoundPack", {PERSISTENT, STRING, "starpilot"}},
     {"EngageVolume", {PERSISTENT, INT}},
+    {"AolEngageVolume", {PERSISTENT, INT}},
+    {"AccEngageVolume", {PERSISTENT, INT}},
     {"DisengageVolume", {PERSISTENT, INT}},
     {"PromptVolume", {PERSISTENT, INT}},
     {"AlwaysOnLateral", {PERSISTENT, BOOL, "1"}},

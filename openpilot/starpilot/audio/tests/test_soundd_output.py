@@ -53,7 +53,7 @@ def test_default_repair_persists_and_flows_through_actual_stream(tmp_path, raw):
       def __init__(self, sound):
         self.sound = sound
       def __getitem__(self, service):
-        return NS(alertSound=NS(raw=self.sound))
+        return NS(alertSound=NS(raw=self.sound), alertType='')
     daemon.get_audible_alert(State(alert))
     daemon.current_volume = .5
     output = np.zeros((4096, 1), np.float32)
@@ -153,7 +153,6 @@ def test_comma_speaker_mute_silences_output_while_advancing_cursor_and_native_ga
   native.owner = daemon
   native.slots = {soundd.AudibleAlert.engage: 0}
   native.specs = soundd.sound_list
-  native.volume_keys = soundd.ALERT_VOLUME_KEYS
   native.critical_alerts = (soundd.AudibleAlert.warningSoft, soundd.AudibleAlert.warningImmediate)
   native.auto_min = soundd.STARPILOT_AUTO_MIN
   native.sounds = dict(daemon.loaded_sounds)
@@ -174,3 +173,11 @@ def test_comma_speaker_mute_silences_output_while_advancing_cursor_and_native_ga
   daemon.comma_speaker_muted = False
   native.publish_command()
   assert commands[-1][4] > 0.0
+  daemon.saved_volumes.update(AccEngageVolume=0, AolEngageVolume=65)
+  native.publish_command()
+  assert commands[-1][4] == 0.0
+  daemon.current_sound_frame = len(daemon.loaded_sounds[soundd.AudibleAlert.engage])
+  daemon.update_alert(soundd.AudibleAlert.none)
+  daemon.update_alert(soundd.AudibleAlert.engage, engagement_volume="AolEngageVolume")
+  native.publish_command()
+  assert commands[-1][4] == 0.65
