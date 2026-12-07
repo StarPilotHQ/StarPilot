@@ -13,7 +13,8 @@ from opendbc.car.toyota.interface import CarInterface as ToyotaInterface
 from opendbc.car.toyota.values import CAR as TOYOTA
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.starpilot.longitudinal.cruise_ceiling import CruiseCeiling, CurveCeiling
-from openpilot.starpilot.longitudinal.encouragement import BOOST_RATE, Encouragement, MAX_BOOST, SOURCES, NudgePreferences, SETTLE_SECONDS
+from openpilot.starpilot.longitudinal.encouragement import (BOOST_RATE, Encouragement, MAX_BOOST, SOURCES,
+                                                           NudgePreferences, SETTLE_SECONDS, lead_recovery_speed)
 from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame, NOW
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import ACTIVE
 
@@ -573,7 +574,7 @@ def test_extra_boost_respects_deceleration_and_recovers_after_a_brief_model_dip(
 
 @pytest.mark.parametrize('condition', ['steady', 'slowing', 'curve', 'lead', 'stop', 'strong_braking', 'speed_cap',
                                        'speed_cap_lead', 'speed_cap_near', 'speed_cap_coast', 'speed_cap_slowing',
-                                       'speed_cap_braking', 'speed_cap_off', 'off'])
+                                       'speed_cap_braking', 'speed_cap_gentle_curve', 'speed_cap_tight_curve', 'speed_cap_off', 'off'])
 def test_extra_boost_qualifies_model_coasting_against_the_road_forecast(condition):
   params = HyundaiInterface.get_non_essential_params(HYUNDAI.HYUNDAI_IONIQ_6)
   params.openpilotLongitudinalControl = True
@@ -584,7 +585,8 @@ def test_extra_boost_qualifies_model_coasting_against_the_road_forecast(conditio
     sm['carState'].aEgo = .08
     model = sm['modelV2']
     model.velocity.x = [20. - i * .08 for i in range(33)] if condition in ('slowing', 'speed_cap_slowing') else [20.] * 33
-    model.orientationRate.z = [.05 if condition == 'curve' else .001] * 33
+    yaw_rate = {'curve': .05, 'speed_cap_gentle_curve': .0525, 'speed_cap_tight_curve': .065}.get(condition, .001)
+    model.orientationRate.z = [yaw_rate] * 33
     if condition in ('strong_braking', 'speed_cap_braking'):
       model.action.desiredAcceleration = -.25
     elif condition in ('speed_cap_coast', 'speed_cap_slowing', 'speed_cap_off'):
@@ -598,7 +600,7 @@ def test_extra_boost_qualifies_model_coasting_against_the_road_forecast(conditio
     ceiling = CruiseCeiling(20.1 if condition == 'speed_cap_near' else 23., ACTIVE) if condition.startswith('speed_cap') else None
     planner.update(sm, now_ns=now, cruise_ceiling=ceiling, experimental_speed_nudge=condition not in ('off', 'speed_cap_off'))
     assert planner.output_a_target <= planner.a_cruise + 1e-6
-  if condition in ('steady', 'speed_cap', 'speed_cap_coast'):
+  if condition in ('steady', 'speed_cap', 'speed_cap_coast', 'speed_cap_gentle_curve'):
     assert planner.output_a_target >= .5
   else:
     assert planner.encouragement.boost == 0.
@@ -742,6 +744,35 @@ def test_extra_boost_can_partially_recover_behind_a_distant_lead(distance, lead_
                           follow_seconds=1.25, uncapped=True)
     assert output <= .4
   assert (output > .08) is expect_boost
+
+
+@pytest.mark.parametrize('restriction', [None, 'close_second', 'closing', 'braking', 'off'])
+def test_slc_coasting_recovers_toward_opening_lead_speed(restriction):
+  owner, params = Encouragement(), cp()
+  for tick in range(80):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = 16.9
+    sm['carState'].aEgo = .02
+    sm['modelV2'].velocity.x = [16.9] * 33
+    sm['modelV2'].orientationRate.z = [.01] * 33
+    radar = sm['radarState']
+    lead = radar.leadOne
+    lead.present, lead.dRel = True, 47.
+    lead.vLead, lead.vLeadK, lead.vRel, lead.aLeadK = 18.9, 18.6, 2., 0.
+    assert lead_recovery_speed(lead, 16.9, 19.2, 1.25) == pytest.approx(18.6)
+    if restriction == 'close_second':
+      radar.leadTwo.present, radar.leadTwo.dRel = True, 22.
+      radar.leadTwo.vLead = radar.leadTwo.vLeadK = 15.9
+      radar.leadTwo.vRel = -1.
+    if restriction == 'closing':
+      lead.vRel = -.15
+    if restriction == 'braking':
+      lead.aLeadK = -.5
+    target = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=19.2,
+                          model_accel=-.06, mpc_accel=.35, cruise_accel=.5, lateral_accel=.1,
+                          blocked=False, converge=restriction != 'off', follow_seconds=1.25, slc_limited=True)
+    assert target <= .35
+  assert target == pytest.approx(.35 if restriction is None else -.06)
 
 
 def test_uncapped_clear_road_keeps_the_timer_but_yields_braking_through_a_short_forecast_dip():
