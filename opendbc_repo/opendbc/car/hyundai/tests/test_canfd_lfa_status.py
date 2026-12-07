@@ -1125,3 +1125,47 @@ def test_sportage_legacy_lane_display_is_scoped_and_fault_aware(popup, case, clo
   assert output[0x12A][6] >> 6 == int(case == 'camera_failure')
   assert (int.from_bytes(output[0x12A], 'little') >> 41) & 0xFFF == 1024
   assert output[0x1E0][4] & 7 == (0 if case == 'recorded' and popup != 7 else popup)
+
+
+@pytest.mark.parametrize('release', ('camera', 'eps'))
+@pytest.mark.parametrize('fault', ('none', 'late', 'camera', 'eps', 'host', 'crc'))
+def test_sportage_stock_warning_requires_a_healthy_handoff(clock, release, fault):
+  from opendbc.car.hyundai.hyundaicanfd import create_steering_messages
+
+  cp = params(CAR.KIA_SPORTAGE_5TH_GEN, alternate=True)
+  cp.flags = 0x240a
+  cp.safetyConfigs[0].safetyParam = 0x82a
+  ci = CarInterface(cp)
+  source = ci.CS.stock_lfa_status
+  packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
+  bus = ci.CC.CAN
+
+  def observe(i, camera, eps, active, warning=0):
+    clock[0] += 10_000_000
+    cam = packer.make_can_msg('LFA', bus.CAM, {'COUNTER': i, 'ActToiSta': camera, 'StrTqReqVal': 0,
+                              'LKA_SysIndReq': 4 if warning else 1, 'LKA_SysWrn': warning,
+                              'ToiFltSta': 1 if warning and fault == 'camera' else 0})
+    mdps = packer.make_can_msg('MDPS', bus.ECAN, {'COUNTER': i, 'MDPS_LkaToiActvSta': eps,
+                               'MDPS_LkaFailSta': 1 if warning and fault == 'eps' else 0})
+    if warning and fault == 'crc':
+      cam = (cam[0], bytes([cam[1][0] ^ 1]) + cam[1][1:], cam[2])
+    source.update([(clock[0], [mdps, cam])])
+    return source.owns_display_status(active, clock[0], healthy=not (warning and fault == 'host'))
+
+  assert not observe(0, 1, 1, True)
+  assert not observe(1, 1, 1, True)
+  camera, eps = (0, 1) if release == 'camera' else (1, 0)
+  active = bool(eps)
+  end = 21 if fault == 'late' else 17
+  for i in range(2, end):
+    assert not observe(i, camera, eps, active)
+  owned = observe(end, camera, eps, active, warning=15)
+  assert owned == (fault == 'none')
+  if owned:
+    _, steering, _ = create_steering_messages(packer, cp, bus, active, active, 12 if active else 0,
+                                              stock_lfa=source.current(clock[0]), stock_lfa_owned_status=owned)[0]
+    assert steering[7] >> 4 == 0 and steering[6] >> 4 & 3 == active
+    assert source.owns_disengage_popup(active, clock[0], healthy=True, qualified_warning=owned)
+    assert observe(end + 1, 0, eps, active, warning=15)
+    clock[0] += 51_000_000
+    assert not source.owns_display_status(active, clock[0], healthy=True)
