@@ -464,15 +464,34 @@ class FeatureSettingsOwner:
       return None
 
   def _apply_pacifica_eco(self, request):
-    choices = {"Off": b"0", **{f"{v} mph": str(v).encode("ascii") for v in range(2, 8)}}
-    expected_raws = (None, b"0", *(str(v).encode("ascii") for v in range(2, 8)))
-    if not request.confirmation or request.value not in choices or request.dependencies:
+    from opendbc.car.chrysler.pacifica_eco import PACIFICA_HYBRID_ECO_MAX_MPH, PACIFICA_HYBRID_ECO_MIN_MPH
+    valid_raws = (None, b"0", *(str(v).encode("ascii") for v in range(PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH + 1)))
+    if not request.confirmation or request.dependencies or request.related_source is not None or request.direction or request.display_unit:
+      return False
+    if request.key == "PacificaHybridEcoEnabled":
+      if request.value not in ("Off", "On"):
+        return False
+      raw = b"4" if request.value == "On" else b"0"
+      allow_repair = request.value == "Off"
+    elif request.key == "PacificaHybridEcoMaxFutureSpeed":
+      try:
+        number = float(request.value)
+      except (TypeError, ValueError):
+        return False
+      if not math.isfinite(number) or not number.is_integer():
+        return False
+      mph = int(number)
+      if not PACIFICA_HYBRID_ECO_MIN_MPH <= mph <= PACIFICA_HYBRID_ECO_MAX_MPH:
+        return False
+      raw = str(mph).encode("ascii")
+      allow_repair = False
+    else:
       return False
     def authorized():
       return (bool(request.vehicle_fingerprint) and self.vehicle_fingerprint() == request.vehicle_fingerprint and
               request.capability is not None and request.capability == self._pacifica_eco_capability() and
-              self.authority("vehicle") and self.authority("parked_preferences") and request.expected in expected_raws)
-    return commit_exact(self.params, key="PacificaHybridEcoMaxFutureSpeed", max_bytes=16, raw=choices[request.value],
+              self.authority("parked_preferences") and (allow_repair or request.expected in valid_raws))
+    return commit_exact(self.params, key="PacificaHybridEcoMaxFutureSpeed", max_bytes=16, raw=raw,
                         expected=request.expected, authorized=authorized, temp_prefix=".pacifica-eco-").verified
 
   def _toyota_sng_capability(self):
@@ -877,6 +896,7 @@ class FeatureSettingsOwner:
           self._long_pitch_capability() is not None or self._bolt_disable_capability() is not None or
           self._auto_hold_capability() is not None or self._enhanced_bsm_capability() is not None or
           self._toyota_sng_capability() is not None or self._jeep_hold_capability() is not None or
+          self._pacifica_eco_capability() is not None or
           self._mqb_cluster_takeover_capability() is not None or self._pedal_setup_capability() is not None or
           self.subaru_smoothing.capability() is not None or
           self._subaru_avh_capability() is not None or self._subaru_startup_capability() is not None or self._subaru_sng_capability() is not None or
@@ -944,24 +964,46 @@ class FeatureSettingsOwner:
         rows.append(replace(row, available=row.available and self._readable("JeepBrakeHold"), capability=jeep_capability))
       pacifica_eco_capability = self._pacifica_eco_capability()
       if pacifica_eco_capability is not None:
+        from opendbc.car.chrysler.pacifica_eco import PACIFICA_HYBRID_ECO_MAX_MPH, PACIFICA_HYBRID_ECO_MIN_MPH
         value, raw, valid = self._value("PacificaHybridEcoMaxFutureSpeed")
-        valid_values = ("0", *(str(v) for v in range(2, 8)))
-        options = ("Off", *(f"{v} mph" for v in range(2, 8)))
-        display = "Off" if value == "0" else (f"{value} mph" if value in valid_values else value)
-        allowed = configurable and parked and self.authority("vehicle") and self.authority("parked_preferences")
+        readable = self._readable("PacificaHybridEcoMaxFutureSpeed")
+        valid_values = ("0", *(str(v) for v in range(PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH + 1)))
+        valid_choice = valid and readable and value in valid_values
+        allowed = configurable and parked and self.authority("parked_preferences")
+        enabled = valid_choice and value != "0"
         rows.append(FeatureRow(
-          "PacificaHybridEcoMaxFutureSpeed",
-          "Pacifica Hybrid ACC Eco Cap",
-          display,
+          "PacificaHybridEcoEnabled",
+          "Pacifica Hybrid ACC Eco",
+          ("On" if enabled else "Off") if valid_choice else "Invalid saved value",
           raw,
-          options if valid and value in valid_values else (),
-          available=allowed and valid and value in valid_values and self._readable("PacificaHybridEcoMaxFutureSpeed"),
+          ("Off", "On") if valid_choice else (),
+          available=allowed and readable,
           default_value="Off",
+          repair_value="" if valid_choice else "Off",
+          vehicle_fingerprint=self.vehicle_fingerprint(),
           capability=pacifica_eco_capability,
-          reason="Invalid saved value" if not valid or value not in valid_values else
-                 "Caps how far stock ACC set speed stays ahead of current speed to avoid engine kick-on. Applies after the next startup"
+          reason="Invalid saved value" if not valid_choice else
+                 "Gradually paces stock ACC set speed ahead of current speed to avoid engine kick-on. Applies after the next startup."
                  if allowed else "Unavailable with the current vehicle or feature settings",
         ))
+        if enabled:
+          rows.append(FeatureRow(
+            "PacificaHybridEcoMaxFutureSpeed",
+            "Eco ACC Speed Cap",
+            value,
+            raw,
+            step=1.0,
+            minimum=float(PACIFICA_HYBRID_ECO_MIN_MPH),
+            maximum=float(PACIFICA_HYBRID_ECO_MAX_MPH),
+            unit="mph",
+            available=allowed and readable,
+            default_value="4",
+            vehicle_fingerprint=self.vehicle_fingerprint(),
+            capability=pacifica_eco_capability,
+            presets=(("2", "2 mph"), ("4", "4 mph"), ("7", "7 mph")),
+            reason="Maximum mph stock ACC set speed stays ahead of current speed. Applies after the next startup."
+                   if allowed else "Unavailable with the current vehicle or feature settings",
+          ))
       rows.extend(self.tesla_screen.rows(parked))
       rows.extend(self.tesla_coop.rows(parked))
       rows.extend(self.gm_cancel_remap.rows(parked))
@@ -1587,7 +1629,7 @@ class FeatureSettingsOwner:
       return self._apply_mqb_cluster_takeover(request)
     if key == "JeepBrakeHold":
       return self._apply_jeep_hold(request)
-    if key == "PacificaHybridEcoMaxFutureSpeed":
+    if key in ("PacificaHybridEcoEnabled", "PacificaHybridEcoMaxFutureSpeed"):
       return self._apply_pacifica_eco(request)
     if key == "AlphaLongitudinalEnabled":
       return self._apply_alpha_long(request)
