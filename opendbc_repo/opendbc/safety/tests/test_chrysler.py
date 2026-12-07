@@ -24,8 +24,8 @@ class TestChryslerSafety(common.CarSafetyTest, common.MotorTorqueSteeringSafetyT
 
   DAS_BUS = 0
 
-  def _button_msg(self, cancel=False, resume=False):
-    values = {"ACC_Cancel": cancel, "ACC_Resume": resume}
+  def _button_msg(self, cancel=False, resume=False, decel=False):
+    values = {"ACC_Cancel": cancel, "ACC_Resume": resume, "ACC_Decel": decel}
     return self.packer.make_can_msg_safety("CRUISE_BUTTONS", self.DAS_BUS, values)
 
   def _pcm_status_msg(self, enable):
@@ -65,6 +65,27 @@ class TestChryslerSafety(common.CarSafetyTest, common.MotorTorqueSteeringSafetyT
       # only one button at a time
       self.assertFalse(self._tx(self._button_msg(cancel=True, resume=True)))
       self.assertFalse(self._tx(self._button_msg(cancel=False, resume=False)))
+
+      # decel blocked unless PACIFICA_HYBRID_ECO is enabled
+      self.assertFalse(self._tx(self._button_msg(decel=True)))
+
+
+class TestChryslerPacificaHybridEcoSafety(TestChryslerSafety):
+  SAFETY_PARAM = ChryslerSafetyFlags.PACIFICA_HYBRID_ECO
+
+  def test_buttons(self):
+    for controls_allowed in (True, False):
+      self.safety.set_controls_allowed(controls_allowed)
+
+      self.assertEqual(controls_allowed, self._tx(self._button_msg(resume=True)))
+      self.assertEqual(controls_allowed, self._tx(self._button_msg(decel=True)))
+      self.assertTrue(self._tx(self._button_msg(cancel=True)))
+
+      # single-button exclusivity
+      self.assertFalse(self._tx(self._button_msg(cancel=True, resume=True)))
+      self.assertFalse(self._tx(self._button_msg(cancel=True, decel=True)))
+      self.assertFalse(self._tx(self._button_msg(resume=True, decel=True)))
+      self.assertFalse(self._tx(self._button_msg(cancel=False, resume=False, decel=False)))
 
 
 class TestChryslerRamDTSafety(TestChryslerSafety):

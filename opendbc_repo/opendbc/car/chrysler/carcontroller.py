@@ -3,10 +3,12 @@ import time
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_meas_steer_torque_limits
 from opendbc.car.chrysler import chryslercan
 from opendbc.car.chrysler.aol_contract import qualified as aol_qualified
 from opendbc.car.chrysler.brake_hold import brake_hold_supported, create_das_3_command
+from opendbc.car.chrysler.pacifica_eco import pacifica_hybrid_eco_mph
 from opendbc.car.chrysler.values import CUSW_CARS, RAM_CARS, RAM_DT, CarControllerParams, ChryslerFlags
 from opendbc.car.structs import CarState
 from opendbc.car.interfaces import CarControllerBase
@@ -21,6 +23,8 @@ class CarController(CarControllerBase):
     self.last_lkas_falling_edge = 0
     self.lkas_control_bit_prev = False
     self.last_button_frame = 0
+    self.pacifica_eco_mph = pacifica_hybrid_eco_mph(CP)
+    self.last_eco_decel_frame = 0
     self.jeep_hold_replay = "REPLAY" in os.environ
     self.jeep_decel = -2.0
     self.last_das_3_counter = -1
@@ -56,6 +60,16 @@ class CarController(CarControllerBase):
             (not aol_qualified(self.CP, marked_only=True) or CS.out.cruiseState.enabled)):
         self.last_button_frame = self.frame
         can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, resume=True))
+
+      # Pacifica Hybrid ACC Eco: passively cap stock ACC setpoint ahead of vEgo via ACC_Decel
+      elif (self.pacifica_eco_mph > 0 and not pause_stock_acc and
+            CS.out.cruiseState.enabled and not CS.out.gasPressed and not CS.out.brakePressed and
+            CS.out.canValid and not CS.out.canTimeout and
+            (self.frame - self.last_eco_decel_frame) * DT_CTRL >= 0.5 and
+            CS.out.cruiseState.speed - CS.out.vEgo > self.pacifica_eco_mph * CV.MPH_TO_MS):
+        self.last_button_frame = self.frame
+        self.last_eco_decel_frame = self.frame
+        can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, decel=True))
 
     # HUD alerts
     if self.frame % 25 == 0:
