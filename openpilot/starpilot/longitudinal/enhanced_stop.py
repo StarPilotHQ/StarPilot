@@ -77,6 +77,7 @@ class StopFrame:
   sign: bool = False
   dashboard_sign: bool = False
   vision_distance_m: float | None = None
+  radar_track_id: int | None = None
   moving_preview: bool = False
   acceleration_mps2: float | None = None
   actuator_delay_s: float | None = None
@@ -135,6 +136,8 @@ class EnhancedStop:
     self.preview_tracking = False
     self.queue_sign_ns = 0
     self.queue_line = None
+    self.rolling_queue_track = None
+    self.rolling_queue_source_ns = 0
     self._clear_sign_estimate()
 
   def _clear_sign_estimate(self):
@@ -172,14 +175,49 @@ class EnhancedStop:
       self.queue_sign_ns = now
     queued_lead = frame.lead_present and frame.lead_speed_mps < 1.0 and frame.lead_distance_m < QUEUE_LEAD_MAX_M
     arm = frame.standstill and self.queue_sign_ns and now - self.queue_sign_ns <= QUEUE_SIGN_RECENT_NS
-    if queued_lead and (arm or self.queue_line is not None):
+    if queued_lead and (arm or self.queue_line is not None) and self.rolling_queue_track is None:
       self.queue_line = frame.lead_distance_m + QUEUE_LEAD_LENGTH_M
     elif self.queue_line is not None:
       self.queue_line -= travel
     if self.queue_line is not None and (frame.pedal_override or frame.resume_requested or self.queue_line <= 0 or
                                         frame.speed_mps > QUEUE_MAX_SPEED_MPS):
       self.queue_line = None
+
       self.queue_sign_ns = 0
+      self.rolling_queue_track = None
+      self.rolling_queue_source_ns = 0
+
+  def _rolling_queue_clear(self, frame, now, tune):
+    if (not tune.distance_control or not frame.perception_available or frame.driving_in_curve or frame.blinker or
+        frame.pedal_override or frame.resume_requested or now < self.override_until_ns or
+        not 0. <= frame.speed_mps <= QUEUE_MAX_SPEED_MPS):
+      return False
+    distance = frame.vision_distance_m
+    fresh = (frame.sign and distance is not None and math.isfinite(distance) and type(frame.vision_source_ns) is int and
+             0 < now - frame.vision_source_ns <= CONTROL_STOP_MAX_AGE_NS)
+    if (self.rolling_queue_track is None and self.queue_line is None and fresh and frame.radar_track_id is not None and
+        0 < distance <= 15. and 0 <= distance - frame.lead_distance_m <= QUEUE_LEAD_LENGTH_M and
+        0 <= frame.lead_speed_mps <= 1.25 and frame.speed_mps <= 4. and frame.horizon_m < SIGN_MODEL_AGREE_M and
+        frame.acceleration_mps2 is not None and frame.acceleration_mps2 < -.25):
+      self.queue_line = distance
+      self.rolling_queue_track = frame.radar_track_id
+      self.rolling_queue_source_ns = frame.vision_source_ns
+    if self.rolling_queue_track is None:
+      return False
+    if (self.rolling_queue_track != frame.radar_track_id or self.queue_line is None or
+        (not self.forcing and now - self.rolling_queue_source_ns > SIGN_ESTIMATE_HOLD_NS)):
+      self.queue_line = self.rolling_queue_track = None
+      self.rolling_queue_source_ns = 0
+      return False
+    if (not self.forcing and fresh and frame.vision_source_ns > self.rolling_queue_source_ns and
+        0 < distance <= 15. and abs(distance - self.queue_line) <= 3.):
+      self.queue_line = distance
+      self.rolling_queue_source_ns = frame.vision_source_ns
+    # Radar must show the same lead safely past the confirmed sign before transferring control.
+    return (frame.lead_distance_m >= self.queue_line + QUEUE_CLEAR_M and frame.lead_speed_mps > frame.speed_mps and
+            (self.forcing or (frame.acceleration_mps2 is not None and frame.actuator_delay_s is not None and
+                             distance_target(frame.speed_mps, frame.acceleration_mps2, self.queue_line * .93,
+                                             frame.actuator_delay_s + DT_MDL) >= -SIGN_LONG_PATH_MAX_DECEL)))
 
   def _clear_standstill(self):
     self.standstill_since_ns = 0
@@ -218,11 +256,16 @@ class EnhancedStop:
     sign_estimate = self._sign_estimate(frame, now, max(0.0, speed) * dt)
     lead = frame.tracking_lead or (frame.lead_present and 0.0 < frame.lead_distance_m < tune.lead_veto_m)
     self._queue_step(frame, now, max(0.0, speed) * dt, lead)
-    if lead and self.standstill_reason not in ('sign', 'manual'):
-      queue_sign_ns, queue_line, override_until_ns = self.queue_sign_ns, self.queue_line, self.override_until_ns
+    rolling_queue_clear = self._rolling_queue_clear(frame, now, tune)
+    if lead and not rolling_queue_clear and self.standstill_reason not in ('sign', 'manual'):
+      queue_sign_ns, queue_line = self.queue_sign_ns, self.queue_line
+      rolling_queue_track, rolling_queue_source_ns = self.rolling_queue_track, self.rolling_queue_source_ns
+      override_until_ns = self.override_until_ns
       self.reset()
       self.last_model_ns, self.previously_enabled = now, True
-      self.queue_sign_ns, self.queue_line, self.override_until_ns = queue_sign_ns, queue_line, override_until_ns
+      self.queue_sign_ns, self.queue_line = queue_sign_ns, queue_line
+      self.rolling_queue_track, self.rolling_queue_source_ns = rolling_queue_track, rolling_queue_source_ns
+      self.override_until_ns = override_until_ns
       return StopPlan(model_ns=now)
     if available and (frame.light or frame.raw_model_stopped) or frame.sign or self.queue_line is not None:
       if not frame.standstill:
@@ -258,7 +301,8 @@ class EnhancedStop:
                  (horizon < SIGN_MODEL_AGREE_M or self.forcing and plausible))
     line_blocked = (self.queue_line is not None and frame.lead_present and
                     frame.lead_distance_m < self.queue_line + QUEUE_CLEAR_M)
-    queue_path = (self.queue_line is not None and not line_blocked and not frame.standstill and available and
+    queue_path = rolling_queue_clear or (self.rolling_queue_track is None and self.queue_line is not None and
+                  not line_blocked and not frame.standstill and available and
                   now >= self.override_until_ns and not frame.driving_in_curve and not turn)
     if sign_path or queue_path:
       self.sign_confirmed = True

@@ -255,3 +255,27 @@ def test_clear_light_prediction_can_release_with_a_departing_lead():
     )
     observation = detector.step(frame)
   assert not detector.committed and not observation.standstill_hold
+
+
+@pytest.mark.parametrize(('track_id', 'lead_distance', 'pedal', 'expected'), [
+  (23, 14.5, False, True),
+  (23, 8.0, False, False),
+  (24, 13.5, False, False),
+  (23, 13.5, True, False),
+])
+def test_rolling_sign_queue_stops_only_after_same_radar_lead_clears_line(track_id, lead_distance, pedal, expected):
+  tune = vehicle_tune('HYUNDAI_IONIQ_6')
+  owner = EnhancedStop()
+  approaching = approach(speed_mps=3.5, lead_distance_m=8., lead_speed_mps=1., radar_track_id=23,
+                         vision_distance_m=11., acceleration_mps2=-1.)
+  assert not owner.step(approaching, tune).forcing
+  assert owner.queue_line == 11.
+  driving_away = replace(approaching, speed_mps=1.7, lead_speed_mps=4., lead_distance_m=lead_distance,
+                         radar_track_id=track_id, sign=False, vision_distance_m=None, pedal_override=pedal)
+  for tick in range(1, 36):
+    plan = owner.step(replace(driving_away, model_ns=approaching.model_ns + tick * 50_000_000), tune)
+    if tick < 18:
+      assert not plan.forcing
+  assert plan.forcing == expected
+  if expected:
+    assert plan.obstacle_m is not None and 0. < plan.obstacle_m < 9.
