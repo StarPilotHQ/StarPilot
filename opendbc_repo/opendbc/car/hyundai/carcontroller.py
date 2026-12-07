@@ -702,7 +702,8 @@ class CarController(CarControllerBase):
                                                    CS.out.steerFaultPermanent or CS.out.accFaulted)
         stock_owned_status = stock_source.owns_display_status(apply_steer_req, clock_boot_ns(), healthy=display_healthy)
         stock_popup_owned = stock_source.owns_disengage_popup(apply_steer_req, clock_boot_ns(), healthy=display_healthy,
-                                                            qualified_warning=stock_owned_status)
+                                                            qualified_warning=stock_owned_status,
+                                                            cluster_source=getattr(CS, 'stock_cluster_status', None))
         if self.CP.carFingerprint == CAR.KIA_SPORTAGE_5TH_GEN:
           sportage_legacy_display = stock_source.sportage_legacy_display(self.CP, clock_boot_ns(), healthy=display_healthy)
         if ccnc_non_lka and not kona_handoff:

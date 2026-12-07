@@ -61,6 +61,7 @@ class CANFDLfaStatus:
     self.sportage_transition_ns = 0
     self.sportage_host_active_ns = 0
     self.sportage_fault_ns = 0
+    self.sportage_popup_sample_ns = 0
     self.last_packet_ns = 0
     self.counter = None
     self.body = None
@@ -272,16 +273,23 @@ class CANFDLfaStatus:
     self.display_fault_since_ns = self.display_last_active_ns = 0
     return False
 
-  def owns_disengage_popup(self, active, now_ns, *, healthy=False, qualified_warning=False):
+  def owns_disengage_popup(self, active, now_ns, *, healthy=False, qualified_warning=False, cluster_source=None):
     body = self.current(now_ns)
     eps_fresh = 0 < self.eps_observed_ns <= now_ns and now_ns - self.eps_observed_ns <= MAX_AGE_NS
     indication = ((body[4] >> 6) | ((body[5] & 1) << 2)) if body is not None else 7
     normal = body is not None and indication < 4 and not (body[6] & 0xF0 or body[7] >> 4 == 15)
     if not healthy or not self.camera_integrity or not eps_fresh or not self.eps_healthy or not (normal or qualified_warning):
-      self.popup_last_applied_ns = 0
+      self.popup_last_applied_ns = self.sportage_popup_sample_ns = 0
       return False
-    if self.sportage_stock and qualified_warning and self.sportage_fault_ns:
-      return True
+    if self.sportage_stock:
+      sample = cluster_source.current(now_ns) if cluster_source is not None else None
+      popup_stamp = cluster_source.observed_ns if sample is not None and sample[4] & 7 == 3 else 0
+      if qualified_warning and self.sportage_fault_ns:
+        self.sportage_popup_sample_ns = popup_stamp
+        return True
+      if normal and 0 < popup_stamp == self.sportage_popup_sample_ns:
+        return True
+      self.sportage_popup_sample_ns = 0
     if active and self.eps_active and 0 < self.request_since_ns <= self.eps_active_since_ns:
       self.popup_last_applied_ns = now_ns
       return True

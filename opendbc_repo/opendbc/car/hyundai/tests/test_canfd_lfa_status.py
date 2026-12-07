@@ -1169,3 +1169,26 @@ def test_sportage_stock_warning_requires_a_healthy_handoff(clock, release, fault
     assert observe(end + 1, 0, eps, active, warning=15)
     clock[0] += 51_000_000
     assert not source.owns_display_status(active, clock[0], healthy=True)
+
+
+@pytest.mark.parametrize('new_sample', (False, True))
+def test_sportage_filters_only_the_same_popup_during_camera_recovery(clock, new_sample):
+  from types import SimpleNamespace
+
+  packer = CANPacker(DBC[CAR.KIA_SPORTAGE_5TH_GEN][Bus.pt])
+  source = CANFDLfaStatus(2, sportage_stock=True)
+  sample = SimpleNamespace(observed_ns=clock[0], current=lambda _: bytes([0, 0, 0, 0, 3]) + bytes(11))
+  source.eps_healthy = True
+  source.camera_integrity = True
+  source.eps_observed_ns = source.observed_ns = clock[0]
+  source.body = template(packer, 2, 1, warning=15)[1]
+  source.sportage_fault_ns = clock[0]
+  assert source.owns_disengage_popup(False, clock[0], healthy=True, qualified_warning=True, cluster_source=sample)
+
+  clock[0] += 10_000_000
+  source.body = template(packer, 2, 2)[1]
+  source.eps_observed_ns = source.observed_ns = clock[0]
+  source.sportage_fault_ns = 0
+  if new_sample:
+    sample.observed_ns = clock[0]
+  assert source.owns_disengage_popup(False, clock[0], healthy=True, cluster_source=sample) == (not new_sample)
