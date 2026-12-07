@@ -1,5 +1,7 @@
 """Shared StarPilot torque shaping using the vehicle's own calibration and conversion."""
 
+from math import copysign
+
 from numpy import interp
 
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
@@ -26,7 +28,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
 
   def update(self, active, cs, vm, params, safety_limited, curvature, curvature_limited, delay):
     if self.sportage_hda1:
-      self.sportage_demand = abs(curvature) * cs.vEgo ** 2
+      self.sportage_demand = curvature * cs.vEgo ** 2
       self.sportage_driver_steering = cs.steeringPressed or self.previous_pressed
     return super().update(active, cs, vm, params, safety_limited, curvature, curvature_limited, delay)
 
@@ -35,7 +37,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     if not self.sportage_hda1 or self.sportage_driver_steering:
       self.sportage_feedback_scale = 1.0
       return threshold, scale
-    demand = max(abs(setpoint), self.sportage_demand)
+    demand = max(abs(setpoint), abs(self.sportage_demand))
     jerk = abs(jerk)
     crawl = (interp(speed, (1., 3., 8., 12.), (0., 1., 1., 0.)) *
              interp(demand, (.15, .45), (1., 0.)) * interp(jerk, (.45, .80), (1., 0.)))
@@ -54,5 +56,16 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     threshold = get_hkg_canfd_base_friction_threshold if self.hkg_canfd else get_standard_friction_threshold
     return threshold(speed), 1.0
 
-  def output(self, value, setpoint, speed):
-    return clip_scalar(value, -self.parent.steer_max, self.parent.steer_max)
+  def output_context(self, value, setpoint, jerk, measurement, speed):
+    value = clip_scalar(value, -self.parent.steer_max, self.parent.steer_max)
+    if (self.sportage_hda1 and not self.sportage_driver_steering and 5.0 < speed < 17.0 and
+        value * setpoint > 0.0 and self.sportage_demand * setpoint > 0.0):
+      direction = copysign(1.0, setpoint)
+      excess = direction * measurement - max(abs(setpoint), abs(self.sportage_demand))
+      if excess > 0.06:
+        speed_weight = interp(speed, (5., 7., 14., 17.), (0., 1., 1., 0.))
+        curve_weight = interp(abs(setpoint), (.30, .65), (0., 1.))
+        release_weight = interp(-direction * jerk, (-.25, 0., .65), (0., .5, 1.))
+        excess_weight = interp(excess, (.06, .35), (0., 1.))
+        value *= 1.0 - .50 * speed_weight * curve_weight * release_weight * excess_weight
+    return float(value)

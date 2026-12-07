@@ -116,3 +116,27 @@ def test_sportage_hda1_reduces_shallow_steering_corrections(alpha):
     assert policy.pid_error_context(-.4, .1, 5.) == -.4
     standard = LatControlTorque(cp, ci, .01, controller_mode=ControllerMode.STANDARD)
     assert selected_policy(standard) is None
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+@pytest.mark.parametrize('direction', (-1., 1.))
+def test_sportage_hda1_releases_torque_when_steering_past_curve_demand(alpha, direction):
+  with ExitStack() as stack:
+    cp = factory(CAR.KIA_SPORTAGE_5TH_GEN, alpha, stack)
+    control = LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STARPILOT)
+    policy = selected_policy(control)
+    value, setpoint = .4 * direction, 1.5 * direction
+    policy.sportage_demand = 1.4 * direction
+    assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 10.) == pytest.approx(.5 * value)
+    assert policy.output_context(value, setpoint, 0., 2.0 * direction, 10.) == pytest.approx(.75 * value)
+    assert policy.output_context(value, setpoint, .5 * direction, 2.0 * direction, 10.) == value
+    assert policy.output_context(value, setpoint, -.8 * direction, 1.4 * direction, 10.) == value
+    assert policy.output_context(-value, setpoint, -.8 * direction, 2.0 * direction, 10.) == -value
+    assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 25.) == value
+    policy.sportage_demand = 2.1 * direction
+    assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 10.) == value
+    policy.sportage_demand = -1.4 * direction
+    assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 10.) == value
+    policy.sportage_demand = 1.4 * direction
+    policy.sportage_driver_steering = True
+    assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 10.) == value
