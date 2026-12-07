@@ -465,7 +465,8 @@ class FeatureSettingsOwner:
 
   def _apply_pacifica_eco(self, request):
     from opendbc.car.chrysler.pacifica_eco import PACIFICA_HYBRID_ECO_MAX_MPH, PACIFICA_HYBRID_ECO_MIN_MPH
-    valid_raws = (None, b"0", *(str(v).encode("ascii") for v in range(PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH + 1)))
+    active_raws = tuple(str(v).encode("ascii") for v in range(PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH + 1))
+    valid_raws = (None, b"0", *active_raws)
     if not request.confirmation or request.dependencies or request.related_source is not None or request.direction or request.display_unit:
       return False
     if request.key == "PacificaHybridEcoEnabled":
@@ -474,6 +475,8 @@ class FeatureSettingsOwner:
       raw = b"4" if request.value == "On" else b"0"
       allow_repair = request.value == "Off"
     elif request.key == "PacificaHybridEcoMaxFutureSpeed":
+      if request.expected not in active_raws:
+        return False
       try:
         number = float(request.value)
       except (TypeError, ValueError):

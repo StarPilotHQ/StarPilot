@@ -7,14 +7,15 @@ import unittest
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.chrysler.interface import CarInterface
 from opendbc.car.chrysler.values import CAR
-from openpilot.common.params import Params, _copy_string, params_get, params_put
+from openpilot.common.params import Params, params_put
+from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest, row_change, row_request
 from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
 
 
 def get_raw(params, key):
-  return _copy_string(params_get(params.p, params.check_key(key), False))
+  return read_saved(params, key, 16)[0]
 
 
 def put_raw(params, key, value: bytes):
@@ -55,11 +56,12 @@ class TestPacificaEcoPreference(unittest.TestCase):
         self.assertFalse(owner.apply(enable_req))
         self.assertIsNone(get_raw(saved, "PacificaHybridEcoMaxFutureSpeed"))
         auth["parked_preferences"] = True
+        self.assertFalse(owner.apply(replace(enable_req, key="PacificaHybridEcoMaxFutureSpeed", value="4")))
 
         # Enabling writes default 4 mph and reveals the numeric slider row (2..7 mph, step 1)
         self.assertTrue(owner.apply(enable_req))
         self.assertEqual(get_raw(saved, "PacificaHybridEcoMaxFutureSpeed"), b"4")
-        self.assertEqual(VehicleStartupPreferences.from_params(saved).pacifica_hybrid_eco_mph, 4)
+        self.assertEqual(VehicleStartupPreferences.read(saved, enabled=True).pacifica_hybrid_eco_mph, 4)
 
         rows = {r.key: r for r in owner.snapshot("vehicle", parked=True, system_long=False, lateral_context=True, metric=False).rows}
         self.assertEqual(rows["PacificaHybridEcoEnabled"].value, "On")
@@ -91,7 +93,7 @@ class TestPacificaEcoPreference(unittest.TestCase):
         toggle_row = next(r for r in toggle_on if r.key == "PacificaHybridEcoEnabled")
         self.assertTrue(owner.apply(replace(row_change(toggle_row), confirmation=True)))
         self.assertEqual(get_raw(saved, "PacificaHybridEcoMaxFutureSpeed"), b"0")
-        self.assertEqual(VehicleStartupPreferences.from_params(saved).pacifica_hybrid_eco_mph, 0)
+        self.assertEqual(VehicleStartupPreferences.read(saved, enabled=True).pacifica_hybrid_eco_mph, 0)
         after_rows = {r.key for r in owner.snapshot("vehicle", parked=True, system_long=False, lateral_context=True, metric=False).rows}
         self.assertNotIn("PacificaHybridEcoMaxFutureSpeed", after_rows)
 
@@ -99,6 +101,7 @@ class TestPacificaEcoPreference(unittest.TestCase):
     with tempfile.TemporaryDirectory() as directory:
       saved, owner, _ = self._owner(directory, CAR.CHRYSLER_PACIFICA_2019_HYBRID)
       put_raw(saved, "PacificaHybridEcoMaxFutureSpeed", b"1")
+      self.assertEqual(VehicleStartupPreferences.read(saved, enabled=True).pacifica_hybrid_eco_mph, 0)
       rows = {r.key: r for r in owner.snapshot("vehicle", parked=True, system_long=False, lateral_context=True, metric=False).rows}
       toggle = rows["PacificaHybridEcoEnabled"]
       self.assertEqual(toggle.repair_value, "Off")

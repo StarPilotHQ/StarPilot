@@ -166,7 +166,9 @@ static bool chrysler_tx_hook(const CANPacket_t *msg) {
     const bool hold_resume = chrysler_hold_armed && chrysler_hold_ready() && ((chrysler_hold_stock[2] & 0x20U) == 0U) &&
                              (chrysler_get_checksum(msg) == chrysler_compute_checksum(msg));
     const bool allowed = is_cancel || (is_resume && (controls_allowed || hold_resume)) ||
-                         ((is_accel || is_decel) && chrysler_pacifica_eco && controls_allowed);
+                         ((is_accel || is_decel) && chrysler_pacifica_eco && controls_allowed &&
+                          cruise_engaged_prev && !gas_pressed && !brake_pressed &&
+                          (chrysler_get_checksum(msg) == chrysler_compute_checksum(msg)));
     if (!allowed) {
       tx = false;
     }
@@ -271,7 +273,8 @@ static safety_config chrysler_init(uint16_t param) {
 #endif
   } else {
     chrysler_platform = CHRYSLER_PACIFICA;
-    chrysler_pacifica_eco = GET_FLAG(param, CHRYSLER_PARAM_PACIFICA_HYBRID_ECO) && !chrysler_jeep_hold;
+    chrysler_pacifica_eco = (param == CHRYSLER_PARAM_PACIFICA_HYBRID_ECO) ||
+                           (param == (CHRYSLER_PARAM_PACIFICA_HYBRID_ECO | 8U));
     ret = BUILD_SAFETY_CFG(chrysler_rx_checks, CHRYSLER_TX_MSGS);
     if (chrysler_jeep_hold) { SET_TX_MSGS(CHRYSLER_JEEP_HOLD_TX_MSGS, ret); }
   }

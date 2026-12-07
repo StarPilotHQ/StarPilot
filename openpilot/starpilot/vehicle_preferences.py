@@ -101,10 +101,10 @@ class VehicleStartupPreferences:
       toyota = bool(enabled and requested and readable and safe in (None, b"0"))
       jeep_hold = bool(enabled and read_saved(params, "JeepBrakeHold", 8) == (b"1", True) and
                        readable and safe in (None, b"0"))
-      from opendbc.car.chrysler.pacifica_eco import clip_pacifica_hybrid_eco_mph
+      from opendbc.car.chrysler.pacifica_eco import PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH
       eco_raw, eco_readable = read_saved(params, "PacificaHybridEcoMaxFutureSpeed", 8)
-      pacifica_eco = (clip_pacifica_hybrid_eco_mph(eco_raw.decode("ascii"))
-                      if enabled and eco_readable and eco_raw is not None and readable and safe in (None, b"0") else 0)
+      active_eco_values = {str(mph).encode(): mph for mph in range(PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH + 1)}
+      pacifica_eco = active_eco_values.get(eco_raw, 0) if enabled and eco_readable and readable and safe in (None, b"0") else 0
       volt_sng = bool(enabled and read_saved(params, "VoltSNG", 8) == (b"1", True) and
                       readable and safe in (None, b"0"))
       gm_auto_hold = bool(enabled and not disable_bolt and read_saved(params, "GMAutoHold", 8) == (b"1", True) and

@@ -70,11 +70,33 @@ class TestChryslerSafety(common.CarSafetyTest, common.MotorTorqueSteeringSafetyT
       self.assertFalse(self._tx(self._button_msg(accel=True)))
       self.assertFalse(self._tx(self._button_msg(decel=True)))
 
+  def test_eco_requires_stock_acc_and_released_pedals(self):
+    if type(self) is not TestChryslerSafety:
+      self.skipTest("Pacifica Eco uses the Pacifica safety mode")
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, ChryslerSafetyFlags.PACIFICA_HYBRID_ECO)
+    self.safety.init_tests()
+    for command in (self._button_msg(accel=True), self._button_msg(decel=True)):
+      self._rx(self._pcm_status_msg(False))
+      self.safety.set_controls_allowed(True)
+      self.assertFalse(self._tx(command))
+      self.assertTrue(self._rx(self._pcm_status_msg(True)))
+      self.safety.set_controls_allowed(True)
+      self.assertTrue(self._tx(command))
+      self.assertTrue(self._rx(self._user_gas_msg(True)))
+      self.safety.set_controls_allowed(True)
+      self.assertFalse(self._tx(command))
+      self.assertTrue(self._rx(self._user_gas_msg(False)))
+      self.assertTrue(self._rx(self._user_brake_msg(True)))
+      self.safety.set_controls_allowed(True)
+      self.assertFalse(self._tx(command))
+      self.assertTrue(self._rx(self._user_brake_msg(False)))
 
-class TestChryslerPacificaHybridEcoSafety(TestChryslerSafety):
-  SAFETY_PARAM = ChryslerSafetyFlags.PACIFICA_HYBRID_ECO
-
-  def test_buttons(self):
+  def test_eco_buttons(self):
+    if type(self) is not TestChryslerSafety:
+      self.skipTest("Pacifica Eco uses the Pacifica safety mode")
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, ChryslerSafetyFlags.PACIFICA_HYBRID_ECO)
+    self.safety.init_tests()
+    self.assertTrue(self._rx(self._pcm_status_msg(True)))
     for controls_allowed in (True, False):
       self.safety.set_controls_allowed(controls_allowed)
 

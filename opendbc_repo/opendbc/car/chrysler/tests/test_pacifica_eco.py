@@ -14,6 +14,21 @@ from opendbc.car.chrysler.values import CAR, ChryslerSafetyFlags
 
 
 class TestPacificaHybridEco(unittest.TestCase):
+  def test_cancel_during_eco_burst_preempts_the_next_frame(self):
+    cp = CarInterface.get_params(CAR.CHRYSLER_PACIFICA_2019_HYBRID, gen_empty_fingerprint(), [], False, False, False)
+    apply_pacifica_hybrid_eco(cp, 4)
+    ci = CarInterface(cp)
+    ci.CS.out = structs.CarState(canValid=True, vEgo=20.0, cruiseState={"enabled": True, "speed": 30.0})
+    control = structs.CarControl(enabled=True)
+    ci.CC.frame = 10
+    ci.CS.button_counter = 5
+    _, before = ci.CC.update(control.as_reader(), ci.CS, 100_000_000)
+    self.assertEqual([dat[0] for addr, dat, _ in before if addr == 0x23B], [8])
+    control.cruiseControl.cancel = True
+    ci.CS.button_counter = 6
+    _, after = ci.CC.update(control.as_reader(), ci.CS, 110_000_000)
+    self.assertEqual([dat[0] for addr, dat, _ in after if addr == 0x23B], [1])
+
   def test_clip_bounds(self):
     self.assertEqual(clip_pacifica_hybrid_eco_mph(0), 0)
     self.assertEqual(clip_pacifica_hybrid_eco_mph(-3), 0)

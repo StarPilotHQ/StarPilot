@@ -3,7 +3,6 @@ import time
 
 from opendbc.can import CANPacker
 from opendbc.car import Bus, DT_CTRL
-from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_meas_steer_torque_limits
 from opendbc.car.chrysler import chryslercan
 from opendbc.car.chrysler.aol_contract import qualified as aol_qualified
@@ -76,17 +75,15 @@ class CarController(CarControllerBase):
       gas_pressed=CS.out.gasPressed,
       brake_pressed=CS.out.brakePressed,
       pause_stock_acc=pause_stock_acc,
-      can_send_button=not sent_button,
+      can_send_button=not (sent_button or CC.cruiseControl.cancel or CC.cruiseControl.resume),
       driver_accel=CS.cruise_buttons["accel"],
       driver_decel=CS.cruise_buttons["decel"],
       driver_resume=CS.cruise_buttons["resume"],
       driver_cancel=CS.cruise_buttons["cancel"],
     )
     if eco_cmd == "decel":
-      self.last_button_frame = self.frame
       can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + eco_offset, das_bus, decel=True))
     elif eco_cmd == "accel":
-      self.last_button_frame = self.frame
       can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + eco_offset, das_bus, accel=True))
 
     # HUD alerts
