@@ -20,6 +20,7 @@ from openpilot.common.params import Params
 from openpilot.common.vendor_manifest import validate_revision
 from openpilot.starpilot.galaxy.software_status import SoftwareStatus, SoftwareUnavailable
 from openpilot.starpilot.saved_source import read_saved
+from openpilot.starpilot.software.fast_update import CONFLICT_WARNING
 from openpilot.starpilot.software import save_me
 from openpilot.starpilot.software.update_control import UpdaterControlError
 from openpilot.starpilot.software.preferences import AUTOMATIC_DOWNLOADS, automatic_downloads
@@ -32,7 +33,7 @@ BRANCH_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/+@-]{0,127}\Z")
 COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}\Z")
 MAX_BRANCH_LIST = 32768
 MAX_BRANCHES = 256
-SOURCE_ACTIONS = frozenset(("update", "fast", "rollback", "versions", "version", "download-version"))
+SOURCE_ACTIONS = frozenset(("update-anyway", "update", "fast", "rollback", "versions", "version", "download-version"))
 PROCESS_TITLE = b"openpilot.system.updated.updated"
 
 
@@ -107,7 +108,7 @@ class UpdaterProcess:
     return self.current_identity() is not None
 
   def send(self, action: str, *, branch=None, commit=None, selected_commit=None) -> tuple[int, int]:
-    if action not in ("check", "download", "update", "fast", "rollback", "versions", "version", "download-version"):
+    if action not in ("check", "download", "update-anyway", "update", "fast", "rollback", "versions", "version", "download-version"):
       raise SoftwareOperationError("Invalid updater command", 400)
     with self.lock:
       pid = self._manager_pid()
@@ -117,7 +118,7 @@ class UpdaterProcess:
       try:
         if action in ('version', 'download-version'):
           self.control.send(pid, start, action, branch=branch, commit=commit, selected_commit=selected_commit)
-        elif action in ("update", "fast", "rollback", "versions"):
+        elif action in ("update-anyway", "update", "fast", "rollback", "versions"):
           self.control.send(pid, start, action, branch=branch, commit=commit)
         else:
           self.control.send(pid, start, action)
@@ -401,6 +402,8 @@ class SoftwareOperations:
         "updaterAvailable": process, "progress": {"stage": stage, "detail": detail, "percent": fast.get('percent') if active else None,
                                                   **({'background': fast['background']} if active and 'background' in fast else {})},
         "parked": parked, "availableBranches": branches, "selectedTarget": target,
+        "canUpdateAnyway": bool(usable and self.request and self.request['state'] == 'failed' and
+                                self.request['action'] in ('fast', 'update', 'rollback', 'version', 'update-anyway') and self.request['error'] == CONFLICT_WARNING),
         "canCheck": can_check, "canFastUpdate": usable and self._valid_branch(status["installed"]["branch"]), "canSelect": usable and bool(branches),
         "canRollback": usable and self._rollback_available(),
         "canDownload": usable and selected, "canInstall": usable and selected and self._ready(status, target),
@@ -552,7 +555,7 @@ class SoftwareOperations:
 
   def action(self, action: str, payload: object, *, authorized: Callable[[], bool]) -> dict:
     if (type(payload) is not dict or type(action) is not str or
-        action not in ("check", "download", "select", "install", "preferences", "install-preferences", "update", "fast", "rollback",
+        action not in ("check", "download", "select", "install", "preferences", "install-preferences", "update-anyway", "update", "fast", "rollback",
                        "versions", "version", "download-version", "save-me", "restart")):
       raise SoftwareOperationError("Invalid software action", 400)
     assert isinstance(payload, dict)
@@ -598,8 +601,11 @@ class SoftwareOperations:
         raise SoftwareOperationError("Selected updater target changed", 409)
       if action in SOURCE_ACTIONS:
         identity = self.git_identity(self.installed)
+        if action == 'update-anyway' and (not view['canUpdateAnyway'] or self.request['target'] != branch or
+                                           identity is None or identity[1] != self._fast_commit):
+          raise SoftwareOperationError("The update warning expired. Check for updates again.", 409)
         if (identity is None or not self._valid_branch(identity[0]) or
-            (action in ("update", "fast", "versions", "version", "download-version") and
+            (action in ("update-anyway", "update", "fast", "versions", "version", "download-version") and
              branch != identity[0] and branch not in view["availableBranches"]) or
             (action == "rollback" and (branch != identity[0] or not view["canRollback"]))):
           raise SoftwareOperationError("Installed checkout or update target is unavailable", 409)
