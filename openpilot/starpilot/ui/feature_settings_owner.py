@@ -451,6 +451,30 @@ class FeatureSettingsOwner:
     return commit_exact(self.params, key="JeepBrakeHold", max_bytes=128, raw=b"1" if request.value == "On" else b"0",
                         expected=request.expected, authorized=authorized, temp_prefix=".jeep-hold-").verified
 
+  def _pacifica_eco_capability(self):
+    from opendbc.car.chrysler.pacifica_eco import pacifica_hybrid_eco_supported
+    cp = self.vehicle_params()
+    try:
+      if not pacifica_hybrid_eco_supported(cp):
+        return None
+      return (str(cp.carFingerprint), int(cp.flags),
+              tuple((str(config.safetyModel), int(config.safetyParam)) for config in cp.safetyConfigs),
+              str(cp.carVin) if cp.carVin else None)
+    except (AttributeError, TypeError, ValueError):
+      return None
+
+  def _apply_pacifica_eco(self, request):
+    choices = {"Off": b"0", **{f"{v} mph": str(v).encode("ascii") for v in range(2, 8)}}
+    expected_raws = (None, b"0", *(str(v).encode("ascii") for v in range(2, 8)))
+    if not request.confirmation or request.value not in choices or request.dependencies:
+      return False
+    def authorized():
+      return (bool(request.vehicle_fingerprint) and self.vehicle_fingerprint() == request.vehicle_fingerprint and
+              request.capability is not None and request.capability == self._pacifica_eco_capability() and
+              self.authority("vehicle") and self.authority("parked_preferences") and request.expected in expected_raws)
+    return commit_exact(self.params, key="PacificaHybridEcoMaxFutureSpeed", max_bytes=16, raw=choices[request.value],
+                        expected=request.expected, authorized=authorized, temp_prefix=".pacifica-eco-").verified
+
   def _toyota_sng_capability(self):
     from opendbc.car.toyota.sng import eligible
     cp = self.vehicle_params()
@@ -918,6 +942,26 @@ class FeatureSettingsOwner:
                              configurable and parked and self.authority("vehicle") and self.authority("parked_preferences"),
                              "Retains a cruise-controlled stop until you press a pedal or cancel cruise. Applies after the next startup")
         rows.append(replace(row, available=row.available and self._readable("JeepBrakeHold"), capability=jeep_capability))
+      pacifica_eco_capability = self._pacifica_eco_capability()
+      if pacifica_eco_capability is not None:
+        value, raw, valid = self._value("PacificaHybridEcoMaxFutureSpeed")
+        valid_values = ("0", *(str(v) for v in range(2, 8)))
+        options = ("Off", *(f"{v} mph" for v in range(2, 8)))
+        display = "Off" if value == "0" else (f"{value} mph" if value in valid_values else value)
+        allowed = configurable and parked and self.authority("vehicle") and self.authority("parked_preferences")
+        rows.append(FeatureRow(
+          "PacificaHybridEcoMaxFutureSpeed",
+          "Pacifica Hybrid ACC Eco Cap",
+          display,
+          raw,
+          options if valid and value in valid_values else (),
+          available=allowed and valid and value in valid_values and self._readable("PacificaHybridEcoMaxFutureSpeed"),
+          default_value="Off",
+          capability=pacifica_eco_capability,
+          reason="Invalid saved value" if not valid or value not in valid_values else
+                 "Caps how far stock ACC set speed stays ahead of current speed to avoid engine kick-on. Applies after the next startup"
+                 if allowed else "Unavailable with the current vehicle or feature settings",
+        ))
       rows.extend(self.tesla_screen.rows(parked))
       rows.extend(self.tesla_coop.rows(parked))
       rows.extend(self.gm_cancel_remap.rows(parked))
@@ -1543,6 +1587,8 @@ class FeatureSettingsOwner:
       return self._apply_mqb_cluster_takeover(request)
     if key == "JeepBrakeHold":
       return self._apply_jeep_hold(request)
+    if key == "PacificaHybridEcoMaxFutureSpeed":
+      return self._apply_pacifica_eco(request)
     if key == "AlphaLongitudinalEnabled":
       return self._apply_alpha_long(request)
     if key == "SNGHack":

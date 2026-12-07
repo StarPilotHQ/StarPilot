@@ -36,6 +36,7 @@ class VehicleStartupPreferences:
   toyota_enhanced_bsm: bool = field(default=False, kw_only=True)
   toyota_sng: bool = field(default=False, kw_only=True)
   jeep_brake_hold: bool = field(default=False, kw_only=True)
+  pacifica_hybrid_eco_mph: int = field(default=0, kw_only=True)
   turn_assist: bool = False
   gm_long_pitch: bool = True
   disable_bolt_long: bool = False
@@ -100,6 +101,10 @@ class VehicleStartupPreferences:
       toyota = bool(enabled and requested and readable and safe in (None, b"0"))
       jeep_hold = bool(enabled and read_saved(params, "JeepBrakeHold", 8) == (b"1", True) and
                        readable and safe in (None, b"0"))
+      from opendbc.car.chrysler.pacifica_eco import clip_pacifica_hybrid_eco_mph
+      eco_raw, eco_readable = read_saved(params, "PacificaHybridEcoMaxFutureSpeed", 8)
+      pacifica_eco = (clip_pacifica_hybrid_eco_mph(eco_raw.decode("ascii"))
+                      if enabled and eco_readable and eco_raw is not None and readable and safe in (None, b"0") else 0)
       volt_sng = bool(enabled and read_saved(params, "VoltSNG", 8) == (b"1", True) and
                       readable and safe in (None, b"0"))
       gm_auto_hold = bool(enabled and not disable_bolt and read_saved(params, "GMAutoHold", 8) == (b"1", True) and
@@ -148,6 +153,7 @@ class VehicleStartupPreferences:
                                         read_saved(params, "ToyotaEnhancedBsm", 8) == (b"1", True)),
                toyota_sng=bool(enabled and readable and safe in (None, b"0") and
                                read_saved(params, "SNGHack", 8) == (b"1", True)), jeep_brake_hold=jeep_hold,
+               pacifica_hybrid_eco_mph=pacifica_eco,
                gm_longitudinal_tune=selected_tune(params, enabled=enabled),
                toyota_lock_doors=bool(enabled and readable and safe in (None, b"0") and
                                      read_saved(params, "LockDoors", 8) == (b"1", True)),
@@ -233,6 +239,8 @@ class VehicleStartupPreferences:
     self._prepare_honda_radar(cp)
     from opendbc.car.chrysler.brake_hold import apply_brake_hold
     apply_brake_hold(cp, self.jeep_brake_hold)
+    from opendbc.car.chrysler.pacifica_eco import apply_pacifica_hybrid_eco
+    apply_pacifica_hybrid_eco(cp, self.pacifica_hybrid_eco_mph)
     if not self.toyota_filter:
       from opendbc.car.toyota.prius_longitudinal import prepare_stock as prepare_prius_stock
       prepare_prius_stock(cp)
@@ -284,6 +292,8 @@ class VehicleStartupPreferences:
     self._prepare_honda_radar(cp)
     from opendbc.car.chrysler.brake_hold import apply_brake_hold
     apply_brake_hold(cp, self.jeep_brake_hold)
+    from opendbc.car.chrysler.pacifica_eco import apply_pacifica_hybrid_eco
+    apply_pacifica_hybrid_eco(cp, self.pacifica_hybrid_eco_mph)
     if not self.toyota_filter:
       from opendbc.car.toyota.prius_longitudinal import prepare_stock as prepare_prius_stock
       prepare_prius_stock(cp)
