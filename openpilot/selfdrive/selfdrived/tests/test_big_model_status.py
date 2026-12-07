@@ -27,7 +27,8 @@ class Sources:
 
 def fixture(chestnut=None):
   drive = SelfdriveD.__new__(SelfdriveD)
-  vars(drive)['params'] = SimpleNamespace(get=lambda key: chestnut)
+  vars(drive)['params'] = SimpleNamespace(get=lambda key: chestnut, get_bool=lambda key: False)
+  drive._refresh_chestnut_status()
   vars(drive)['sm'] = Sources()
   drive.enabled = True
   drive.big_model_active = drive.big_model_chestnut = drive.big_model_failed = False
@@ -176,28 +177,18 @@ class TestBigModelStatus(unittest.TestCase):
     self.assertIn(EventName.bigModelFailed, drive.events.names)
 
 
-class TestStatusParamThrottle(unittest.TestCase):
-  def test_status_params_are_read_once_per_ten_frames(self):
-    from openpilot.selfdrive.selfdrived.helpers import STATUS_PARAM_FRAMES, throttled_param
-    reads = []
-    owner = SimpleNamespace(sm=SimpleNamespace(frame=0))
-    def read(key):
-      reads.append(key)
-      return len(reads)
-    for frame in range(3 * STATUS_PARAM_FRAMES):
-      owner.sm.frame = frame
-      throttled_param(owner, "ChestnutLoading", read)
-    self.assertEqual(len(reads), 3)
-    owner.sm.frame = 3 * STATUS_PARAM_FRAMES
-    self.assertEqual(throttled_param(owner, "ChestnutLoading", read), 4)   # a fresh read past the window
+class TestChestnutStatusRefresh(unittest.TestCase):
+  def test_main_loop_uses_preloaded_status(self):
+    drive = fixture(None)
+    with patch.object(drive.params, "get", side_effect=AssertionError("Params read in main loop")):
+      for _ in range(10):
+        self.assertFalse(drive.update_big_model_status())
 
-  def test_without_a_frame_counter_every_call_reads(self):
-    from openpilot.selfdrive.selfdrived.helpers import throttled_param
-    reads = []
-    owner = SimpleNamespace(sm=SimpleNamespace())
-    for _ in range(3):
-      throttled_param(owner, "ChestnutActive", lambda key: reads.append(key))
-    self.assertEqual(len(reads), 3)
+  def test_next_params_refresh_delivers_updated_status(self):
+    drive = fixture(None)
+    with patch.object(drive.params, "get", return_value=False):
+      drive._refresh_chestnut_status()
+    self.assertTrue(drive.update_big_model_status())
 
 
 DISARMED = SimpleNamespace(allowedLatch=False, lateralArmed=False)
