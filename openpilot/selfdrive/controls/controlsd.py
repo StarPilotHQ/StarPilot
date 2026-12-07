@@ -17,7 +17,7 @@ from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.honda.values import CAR as HONDA_CAR, accord_angle_steer_ratio
-from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR
+from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR, HyundaiFlags
 from opendbc.car.toyota import radar_filter
 from opendbc.car.toyota.values import CAR as TOYOTA_CAR, ToyotaFlags
 from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
@@ -181,10 +181,13 @@ class Controls:
     camry_highway_damping = (self.CP.carFingerprint == TOYOTA_CAR.TOYOTA_CAMRY and bool(self.CP.flags & ToyotaFlags.HYBRID) and
                              self.CP.openpilotLongitudinalControl and radar_filter.configured(self.CP) and
                              self.lateral_controller_selection.mode == ControllerMode.STARPILOT)
+    ev6_centered_damping = (self.CP.carFingerprint == HYUNDAI_CAR.KIA_EV6 and bool(self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG) and
+                             self.lateral_controller_selection.mode == ControllerMode.STARPILOT)
     self.lane_centering_controller = LaneCenteringController(
       body=interface_dimensions(self.CI, self.CP) if predict_lane_clearance else None,
       body_required=predict_lane_clearance,
       damp_centered_highway=camry_highway_damping,
+      damp_centered_ev6=ev6_centered_damping,
     )
     self.highway_correction_gain = HighwayCorrectionGain()
     self.highway_smoothing_supported = lateral_supported(self.CP)

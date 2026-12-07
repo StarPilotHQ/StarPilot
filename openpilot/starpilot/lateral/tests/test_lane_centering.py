@@ -1272,3 +1272,21 @@ class TestCamryHighwayCentering(unittest.TestCase):
       TestCurvePositionFeedback.run_fresh(controller, source, 300, following=False)
     self.assertGreater(baseline._position_trim, 0.)
     self.assertEqual(damped._position_trim, baseline._position_trim)
+
+
+class TestEv6CenteredDamping(unittest.TestCase):
+  def test_reinforcement_is_reduced_but_needed_correction_is_preserved(self):
+    for speed, base, offset, damped in ((11., .001, .13, True), (16., -.0005, -.13, True),
+                                        (11., -.001, .13, False), (11., .001, .4, False),
+                                        (11., .005, .13, False), (25., .0002, .13, False)):
+      with self.subTest(speed=speed, base=base, offset=offset):
+        source = TestCurvePositionFeedback.source(-offset, base, authority=0.)
+        source = replace(source, speed_mps=speed, lateral_delay_s=.25)
+        baseline = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), source, 80, following=False)
+        candidate = TestCurvePositionFeedback.run_fresh(LaneCenteringController(damp_centered_ev6=True), source, 80, following=False)
+        self.assertGreater(abs(baseline.correction), 0.)
+        if damped:
+          self.assertLess(abs(candidate.correction), .5 * abs(baseline.correction))
+          self.assertGreater(candidate.correction * baseline.correction, 0.)
+        else:
+          self.assertEqual(candidate, baseline)
