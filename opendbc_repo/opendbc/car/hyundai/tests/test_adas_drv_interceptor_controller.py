@@ -111,3 +111,46 @@ def test_angle_controller_when_detected(model, alpha):
   assert sends[1][1][3] >> 4 == 2
   assert sends[2][1][12] == 0
   assert sends[4][1][27] & 7 == 3
+
+
+@pytest.mark.parametrize('heartbeat', ('missing', 'corrupt', 'duplicate', 'advancing'))
+def test_niro_affected_firmware_uses_interceptor_only_after_physical_heartbeat(heartbeat):
+  fp = gen_empty_fingerprint()
+  fp[0].update({0x100: 24, 0x110: 32})
+  fp[1].update({0x130: 16, 0x1A0: 32, 0x1BA: 24, 0x1CF: 8})
+  fp[2].update({0x110: 32, 0x362: 32})
+  fw = [
+    structs.CarParams.CarFw(ecu='adas', address=0x730, bus=1, fwVersion=b'\xf1\x00SG2 ADRV 1.00 1.05 220609'),
+    structs.CarParams.CarFw(ecu='fwdCamera', address=0x7C4, bus=1,
+                           fwVersion=b'\xf1\x00SG2EMFC  AT USA LHD 1.01 1.08 99211-AT000 220531'),
+  ]
+  stock = CarInterface.get_params(CAR.KIA_NIRO_EV_2ND_GEN, fp, fw, True, False, False)
+  assert stock.alphaLongitudinalAvailable and stock.pcmCruise and not stock.openpilotLongitudinalControl
+  assert stock.safetyConfigs[0].safetyParam == 0x91
+  assert not CarInterface.startup_required(stock)
+
+  selected_beat = None
+  if heartbeat != 'missing':
+    fp[0][0x1258] = 64
+    probe = InterceptorProbe(0)
+    packer = CANPacker('hyundai_canfd_generated')
+    first = packer.make_can_msg('INTERCEPTOR_HEARTBEAT', 0, {})
+    second = first if heartbeat == 'duplicate' else packer.make_can_msg('INTERCEPTOR_HEARTBEAT', 0, {})
+    if heartbeat == 'corrupt':
+      address, data, bus = second
+      second = address, bytes([data[0] ^ 1]) + data[1:], bus
+    assert probe.observe([(10, [first])], 10) is None
+    selected_beat = probe.observe([(20, [second])], 20)
+
+  selected = candidate(stock, fp, selected_beat, alpha=True)
+  if heartbeat != 'advancing':
+    assert selected is None
+    CarInterface.init(stock, None, None)
+    return
+
+  assert selected is not None and qualified(selected)
+  assert selected.openpilotLongitudinalControl and not selected.pcmCruise
+  assert selected.safetyConfigs[0].safetyParam == 0xD095
+  assert not CarInterface.startup_required(selected)
+  assert CarInterface.startup_owner(selected, (None, None), requested=True) is None
+  CarInterface.init(selected, None, None)
