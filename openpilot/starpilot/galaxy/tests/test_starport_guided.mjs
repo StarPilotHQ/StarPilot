@@ -142,6 +142,10 @@ assert.equal(guidedState({ setup: null, runtime: running("rfcomm") }).show, fals
   const [path, options] = calls.find(([target]) => target.endsWith("/control"))
   assert.equal(path, "./api/starport/control")
   assert.deepEqual(JSON.parse(options.body), { action: "reset_handshake" })
+  calls.length = 0
+  assert.equal(await feed.control("reset_touch"), true)
+  assert.deepEqual(JSON.parse(calls.find(([target]) => target.endsWith("/control"))[1].body), { action: "reset_touch" })
+  assert.match(StarPortPage.template, /@click="resetTouch"[^>]*>[\s\S]*?Reset touch<\/button>/)
 }
 
 // Guided setup is the only setup path, including servers with a stale legacy flag.

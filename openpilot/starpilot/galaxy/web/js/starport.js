@@ -388,7 +388,7 @@ export class StarPortFeed {
 
   async control(action, extra = {}) {
     if (!this.active || this.busy || !this.setup?.enabled || this.pairing?.active ||
-      !["start", "stop", "select_receiver", "auto_connect", "connection", "car_type", "car_profile", "reset_handshake", "continue_ladder", "dismiss_fix_suggestion"].includes(action)) return false
+      !["start", "stop", "select_receiver", "auto_connect", "connection", "car_type", "car_profile", "reset_handshake", "reset_touch", "continue_ladder", "dismiss_fix_suggestion"].includes(action)) return false
     const result = await this.request("./api/starport/control", {
       method: "POST",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...extra })
@@ -763,6 +763,7 @@ export const StarPortPage = {
     chooseAdapter(key) { this.showSteps = true; return this.saveAdapter(0, ADAPTER_MODELS[key]) },
     chooseApp(key) { this.showSteps = true; return this.saveApp(0, HEAD_UNIT_APPS[key]) },
     resetHandshake() { return this.control("reset_handshake") },
+    resetTouch() { return this.control("reset_touch") },
     continueLadder() { return this.control("continue_ladder") },
     dismissSuggestion(rule) { return this.control("dismiss_fix_suggestion", { rule }) },
     saveCarType(index, value) {
@@ -990,6 +991,9 @@ export const StarPortPage = {
             <a class="gx-btn gx-btn--tonal" href="#/theme_maker/starport"><i class="bi bi-layout-text-window" aria-hidden="true"></i> Customize Layout</a>
             <button type="button" class="gx-btn gx-btn--tonal" :aria-expanded="showSteps" aria-controls="gx-starport-guided" @click="showSteps = !showSteps">
               <i :class="showSteps ? 'bi bi-chevron-up' : 'bi bi-gear'" aria-hidden="true"></i> {{ showSteps ? 'Hide Setup' : 'Change how your car connects' }}</button>
+            <button v-if="selected" type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="resetTouch"
+              title="Taps land in the wrong place? Tap the dot on your car's screen to set touch up again.">
+              <i class="bi bi-hand-index" aria-hidden="true"></i> Reset touch</button>
             <button v-if="canResetHandshake" type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="resetHandshake"
               title="Go back to the standard handshake. Your Bluetooth pairing is kept.">
               <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Reset handshake</button>

@@ -7,6 +7,8 @@ import pytest
 from openpilot.starpilot.system.starport import daemon, identity as identity_store, protocol
 from openpilot.starpilot.system.starport.tests.fake_head_unit import make_identity
 from openpilot.starpilot.system.starport.tests.test_starport import make_supervisor
+from openpilot.starpilot.system.starport.tests.test_touch import packet
+from openpilot.starpilot.system.starport.touch import InputConfig, TouchMapper
 
 ADAPTER = "AA:BB:CC:DD:EE:01"  # make_supervisor selects this one as the receiver
 CAR = "AA:BB:CC:DD:EE:02"
@@ -141,6 +143,20 @@ def test_forgetting_the_chosen_car_or_resetting_its_handshake_asks_for_the_touch
   assert saved()["touch_units_cache"] != {}  # a companion is not the car whose screen was set up
   daemon.handle(sup, {"command": "forget_receiver", "address": ADAPTER})
   assert sup.config["touch_units_cache"] == saved()["touch_units_cache"] == {}
+
+
+def test_reset_touch_clears_the_saved_units_and_asks_the_live_session_again(sup):
+  sup._remember_touch_units("1920x995@1280x720-0x57", "touchscreen")
+  assert sup.reset_touch() is True
+  assert sup.config["touch_units_cache"] == saved()["touch_units_cache"] == {}
+  assert "reset_touch" in daemon.AUTHENTICATED_COMMANDS
+  mapper = TouchMapper(InputConfig((), 1920, 995), 1280, 720, 0, 57)
+  sup._apply_touch_reset(mapper)
+  assert mapper.calibrating
+  mapper.decode(packet(0, round(.93 * 1280), round(.90 * 663)))
+  assert mapper.calibrated == "pixels" and not mapper.calibrating
+  sup._apply_touch_reset(mapper)
+  assert not mapper.calibrating
 
 
 def test_offline_forget_of_the_chosen_car_clears_touch_setup(tmp_path, monkeypatch):

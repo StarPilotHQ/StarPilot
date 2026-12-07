@@ -263,6 +263,7 @@ class LinkWatch:
 class Supervisor:
   _pairing_note = ""      # why a paired car was not chosen, kept after the pairing window closes
   _reset_note: dict | None = None   # a handshake reset waiting for a session log to be written to
+  _touch_reset = False   # Reset touch was tapped: ask the live session for the setup tap again
   _no_starport_since = 0.0
   _wired_car = ""         # the car's Bluetooth address while a wired session holds hands-free
   _refused_car: tuple[str, str, float] = ("", "", 0.0)  # adapter, car, when
@@ -610,6 +611,22 @@ class Supervisor:
     if reset and self._session_alive():
       self._flush_reset_note()
     return reset
+
+  def reset_touch(self) -> bool:
+    """Forget how the car reports touches so the next tap on the setup dot learns it again."""
+    with self._lock:
+      cleared = bool(self.config.get("touch_units_cache"))
+      if cleared:
+        self.config["touch_units_cache"] = {}
+        identity_store.save_config(self.config)
+      self._touch_reset = True
+    self.log("touch_reset", cleared=cleared)
+    return True
+
+  def _apply_touch_reset(self, touch) -> None:
+    if self._touch_reset:
+      self._touch_reset = False
+      touch.calibrating = touch.content_space
 
   def continue_ladder(self) -> bool:
     """Continue tapped: stop waiting for the dongle restart."""
@@ -2206,6 +2223,7 @@ class Supervisor:
     last_fresh = time.monotonic()
     last_unavailable = 0.0
     touch_setup_sent = 0.0
+    self._touch_reset = False
     next_check = 0.0
     ages: deque[float] = deque(maxlen=120)
     sent_times: deque[float] = deque(maxlen=200)
@@ -2257,6 +2275,8 @@ class Supervisor:
       else:
         source.release_demand()
       touch = getattr(session, "touch", None)
+      if touch is not None:
+        self._apply_touch_reset(touch)
       if touch is not None and touch.calibrating and session.focused and now - touch_setup_sent >= 1.0:
         session.touch_events.append(TouchEvent("setup", 1.0, 0.0))  # the car view shows the dot while these keep coming
         touch_setup_sent = now

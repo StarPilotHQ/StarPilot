@@ -1044,17 +1044,14 @@ class ProjectionSession(Session):
           self.request_projection()
         if self.touch is not None and self.focused:
           try:
-            switched, calibrating = self.touch.units_switched, self.touch.calibrating
+            calibrating = self.touch.calibrating
             mapped = self.touch.decode(data)
-            units = "touchscreen" if self.touch.units_switched and not switched else \
-              self.touch.calibrated if calibrating and not self.touch.calibrating else None
-            if units is not None:
-              self.event("touch_units_switched" if switched != self.touch.units_switched else "touch_setup_done",
-                         channel=channel, units=units, key=self.touch.key)
+            if calibrating and not self.touch.calibrating:
+              units = self.touch.calibrated
+              self.event("touch_setup_done", channel=channel, units=units, key=self.touch.key)
               if self.on_touch_units is not None:
                 self.on_touch_units(self.touch.key, units)
-              if calibrating:
-                mapped = [TouchEvent("setup", 0.0, 1.0)]  # setup done: show the confirmation
+              mapped = [TouchEvent("setup", 0.0, 1.0)]  # setup done: show the confirmation
             self.touch_events.extend(mapped)
             if mapped:
               disposition = "queued"

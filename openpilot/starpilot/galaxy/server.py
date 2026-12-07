@@ -2737,6 +2737,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           command, arguments = 'start', {}
         elif action == 'reset_handshake' and set(payload) == {'action'}:
           command, arguments = 'reset_handshake', {}
+        elif action == 'reset_touch' and set(payload) == {'action'}:
+          command, arguments = 'reset_touch', {}
         elif action == 'continue_ladder' and set(payload) == {'action'}:
           command, arguments = 'continue_ladder', {}
         elif action == 'dismiss_fix_suggestion' and set(payload) == {'action', 'rule'} and isinstance(payload['rule'], str):
