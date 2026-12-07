@@ -129,6 +129,21 @@ class TestPacificaHybridEco(unittest.TestCase):
     self._step(pacer, 110, 45.0)
     self.assertEqual(pacer.max_speed_mph, 45)
 
+  def test_engage_waits_for_valid_set_speed(self):
+    pacer = PacificaHybridEcoPacer(4)
+    for f in range(100, 104):
+      self.assertEqual(self._step(pacer, f, 0.0, v_mph=60.0), (None, 0))
+    self.assertIsNone(pacer.max_speed_mph)
+    self._step(pacer, 104, 69.0, v_mph=60.0)
+    self.assertEqual(pacer.max_speed_mph, 69)
+
+    # Cancel then RES restores the real max, not a 20 mph floor
+    pacer.update(200, DT_CTRL, enabled=False, can_valid=True, button_counter=100, v_ego_ms=0.0, acc_speed_ms=0.0,
+                 gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True)
+    self._step(pacer, 300, 0.0, v_mph=60.0)
+    self._step(pacer, 301, 64.0, v_mph=60.0)
+    self.assertEqual(pacer.max_speed_mph, 69)
+
   def test_controller_sends_decel_then_accel_for_eco_pacing(self):
     cp = CarInterface.get_params(CAR.CHRYSLER_PACIFICA_2019_HYBRID, gen_empty_fingerprint(), [], False, False, False)
     apply_pacifica_hybrid_eco(cp, 3)

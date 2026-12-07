@@ -138,6 +138,10 @@ class PacificaHybridEcoPacer:
     if driver_accel or driver_decel or driver_resume:
       self.last_driver_btn_frame = frame
 
+    # DAS_4 set speed lags DAS_3 ACC_ACTIVE and reads 0 for a few frames after engage
+    if acc_speed_mph < PACIFICA_HYBRID_ECO_MIN_SET_MPH:
+      return None, 0
+
     if not self.was_enabled or self.max_speed_mph is None:
       restore_prev = (
         self.last_max_speed_mph is not None and
@@ -147,7 +151,7 @@ class PacificaHybridEcoPacer:
       if restore_prev:
         self.max_speed_mph = max(self.last_max_speed_mph, acc_speed_mph)
       else:
-        self.max_speed_mph = max(PACIFICA_HYBRID_ECO_MIN_SET_MPH, acc_speed_mph)
+        self.max_speed_mph = acc_speed_mph
       self.prev_acc_speed_mph = acc_speed_mph
       self.was_enabled = True
       # The press that engaged ACC sets stock speed; it is not a max adjustment
