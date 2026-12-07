@@ -8,7 +8,7 @@ import numpy as np
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
-from opendbc.car.gm.values import NO_ACC_BOLT_CAR, is_bolt_pedal_profile
+from opendbc.car.gm.values import NO_ACC_BOLT_CAR, bolt_pedal_regen_gear, is_bolt_pedal_profile
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import MAX_ACCEL as TAKEOFF_ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -634,7 +634,8 @@ class LongitudinalPlanner:
     if (self.bolt_regen_preview and e2e_active and profile_eligible and not reset_state and
         not self.force_stop_plan.forcing and not self.force_stop_plan.approach_distance_m and
         not (self.fcw or sm['controlsState'].forceDecel or output_should_stop_e2e or output_should_stop_mpc or cruise_should_stop) and
-        cs.gearShifter == 'low' and cs.canValid and not (cs.canTimeout or cs.standstill or cs.gasPressed or cs.brakePressed or cs.regenBraking) and
+        bolt_pedal_regen_gear(self.CP, cs.gearShifter) and cs.canValid and
+        not (cs.canTimeout or cs.standstill or cs.gasPressed or cs.brakePressed or cs.regenBraking) and
         math.isfinite(v_ego) and v_ego >= 8. and -1.7 < personality_model <= -.45 and
         all(fresh_service(sm, service, drive_id, sample_now_ns) for service in ('carState', 'modelV2'))):
       speeds = sm['modelV2'].velocity.x

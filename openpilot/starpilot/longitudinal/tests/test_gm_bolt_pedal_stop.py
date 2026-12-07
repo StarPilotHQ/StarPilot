@@ -28,16 +28,25 @@ def stopping_step(previous, target, speed, brake=False):
   return output
 
 
-@pytest.mark.parametrize('case', ['preview', 'drive', 'paddle', 'stale', 'rolling', 'hard_brake', 'final_stop', 'acc_pedal'])
+@pytest.mark.parametrize('case', ['preview', '2017_low', '2017_drive', 'drive', 'gen2_drive', 'gen2_removed_drive',
+                                  'gen2_reverse', 'paddle', 'stale', 'rolling', 'hard_brake', 'final_stop', 'acc_pedal'])
 def test_bolt_regen_preview_brakes_earlier_without_changing_stop_flags(case):
-  identity = CAR.CHEVROLET_BOLT_ACC_2022_2023_PEDAL if case == 'acc_pedal' else CAR.CHEVROLET_BOLT_CC_2018_2021
-  cp = params(identity, pedal=True, camera=True, alpha_long=True)
+  if case.startswith('2017_'):
+    identity = CAR.CHEVROLET_BOLT_CC_2017
+  elif case.startswith('gen2_'):
+    identity = CAR.CHEVROLET_BOLT_CC_2022_2023
+  elif case == 'acc_pedal':
+    identity = CAR.CHEVROLET_BOLT_ACC_2022_2023_PEDAL
+  else:
+    identity = CAR.CHEVROLET_BOLT_CC_2018_2021
+  removed = case == 'gen2_removed_drive'
+  cp = params(identity, pedal=True, camera=not removed, alpha_long=True, removed=removed)
   baseline, current = (LongitudinalPlanner(cp, init_v=20., init_a=-.6) for _ in range(2))
   baseline.bolt_regen_preview = False
   for tick in range(30):
     sm, now = planner_frame(tick)
     sm.recv_time = dict.fromkeys(sm, (now - 1_000_000) / 1e9)
-    sm['carState'].gearShifter = 'drive' if case == 'drive' else 'low'
+    sm['carState'].gearShifter = 'drive' if case.endswith('drive') else 'reverse' if case.endswith('reverse') else 'low'
     sm['carState'].regenBraking = case == 'paddle'
     sm['carState'].aEgo = -.6
     sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False
@@ -52,7 +61,7 @@ def test_bolt_regen_preview_brakes_earlier_without_changing_stop_flags(case):
       assert planner.mpc.solution_status == 0
     assert current.output_should_stop == baseline.output_should_stop
     assert 0. <= baseline.output_a_target - current.output_a_target <= .400001
-  if case == 'preview':
+  if case in ('preview', '2017_low', 'gen2_drive'):
     assert current.output_a_target < baseline.output_a_target - .2
   else:
     assert current.output_a_target == baseline.output_a_target

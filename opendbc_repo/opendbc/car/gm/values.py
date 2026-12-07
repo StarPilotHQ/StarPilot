@@ -970,6 +970,11 @@ def bolt_pedal_in_drive_requires_low(cp, gear):
           is_bolt_pedal_profile(cp))
 
 
+def bolt_pedal_regen_gear(cp, gear):
+  return (gear == 'low' or (gear == 'drive' and cp.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023 and
+                          cp.safetyConfigs[0].safetyParam == BOLT_PEDAL_WORDS[CAR.CHEVROLET_BOLT_CC_2022_2023]))
+
+
 @cached_config
 def _bolt_pedal_profile(cp, *, stock_only=False):
   """Exact selected interceptor profile, including its startup authority reduction."""
