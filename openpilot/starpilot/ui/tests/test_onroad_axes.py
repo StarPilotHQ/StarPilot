@@ -384,6 +384,18 @@ class TestOnroadAxes(unittest.TestCase):
       self.assertTrue(traffic.traffic_mode)
     self.assertEqual(rgba(axis_status_color(replace(stopping, longitudinal_overridden=True))), (145, 155, 149, 255))
 
+  def test_display_lead_includes_selected_secondary_without_changing_primary_bit(self):
+    sm = self.ui.sm
+    plan = NS(aTarget=-.35, hasLead=False, shouldStop=False, longitudinalPlanSource='lead1')
+    sm.put('longitudinalPlan', plan)
+    self.assertTrue(self.state(True, True).lead_detected)
+    self.assertFalse(plan.hasLead)
+    sm.valid['longitudinalPlan'] = False
+    self.assertFalse(self.state(True, True).lead_detected)
+    sm.valid['longitudinalPlan'] = True
+    plan.longitudinalPlanSource = 'cruise'
+    self.assertFalse(self.state(True, True).lead_detected)
+
   def test_end_to_end_border_changes_when_slowing(self):
     # These manual ExperimentalMode projections use the explicitly selected stock family.
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)

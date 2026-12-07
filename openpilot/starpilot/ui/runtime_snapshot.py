@@ -530,6 +530,8 @@ class RuntimeSnapshotAdapter:
     display_model = display_message(sm, "modelV2", now_ns, after_frame=after) if started else None
     display_radar = display_message(sm, "radarState", now_ns, after_frame=after) if started else None
     display_plan = display_message(sm, 'longitudinalPlan', now_ns, after_frame=after) if started else None
+    display_lead = bool(display_plan is not None and
+                        (display_plan.hasLead or getattr(display_plan, 'longitudinalPlanSource', None) == 'lead1'))
     display_force_stop = display_message(sm, 'starpilotLongitudinalPlan', now_ns, after_frame=after) if started else None
     display_events = _message_at_age(sm, 'onroadEvents', now_ns, after, EVENTS_DISPLAY_MAX_AGE_NS) if started else None
     display_monitor = display_message(sm, 'driverMonitoringState', now_ns, after_frame=after) if started else None
@@ -866,7 +868,7 @@ class RuntimeSnapshotAdapter:
         plan_target = getattr(display_plan, 'aTarget', 0.0) if paired_plan else 0.0
         source = getattr(display_plan, 'longitudinalPlanSource', None) if paired_plan else None
         model_target = getattr(model_action, 'desiredAcceleration', 0.0)
-        if math.isfinite(plan_target) and plan_target < -0.15 and source in ('lead0', 'lead1') and getattr(display_plan, 'hasLead', False):
+        if math.isfinite(plan_target) and plan_target < -0.15 and source in ('lead0', 'lead1') and display_lead:
           e2e_preview_slowdown = "Lead vehicle"
         elif (math.isfinite(plan_target) and plan_target < -0.15 and source == 'cruise' and
               curve is not None and curve.applied and curve.controlling):
@@ -917,12 +919,13 @@ class RuntimeSnapshotAdapter:
                          appearance=self._appearance_value, customization=self._customization_value,
                          alert=alert, metric=bool(ui.is_metric), slc_offset_schedule=self._slc_offset_schedule,
                          experimental_available=bool(ui.has_longitudinal_control),
-                         experimental_enabled=observed_experimental, e2e_selected=self._saved_e2e, e2e_slowdown=e2e_slowdown, e2e_preview_slowdown=e2e_preview_slowdown,
+                         experimental_enabled=observed_experimental, e2e_selected=self._saved_e2e,
+                         e2e_slowdown=e2e_slowdown, e2e_preview_slowdown=e2e_preview_slowdown,
                          extra_boost_active=extra_boost_valid and extra_boost >= .08,
                          extra_boost_mps2=extra_boost if (extra_boost_valid and display_car_valid and
                                                              not display_car.brakePressed) else 0.,
                          personality=list(Personality).index(persona),
-                         lead_detected=bool(display_plan is not None and display_plan.hasLead),
+                         lead_detected=display_lead,
                          gas_pressed_override=bool(display_events is not None and any(
                            e.name == log.OnroadEvent.EventName.gasPressedOverride for e in display_events)),
                          right_hand_drive=getattr(self, '_display_rhd', False),
