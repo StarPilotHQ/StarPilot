@@ -1533,7 +1533,9 @@ class StarShellSession(TeslaSpeedActions):
     snapshot = self.snapshot(mode)
     self._mode = mode
     if mode == ShellMode.ONROAD:
-      snapshot = replace(snapshot, onroad=self.input.onroad.present(snapshot.onroad))
+      onroad = self.input.onroad.present(snapshot.onroad)
+      if onroad is not snapshot.onroad:
+        snapshot = replace(snapshot, onroad=onroad)
     rendered = getattr(self, "_rendered_settings", None)
     if mode == ShellMode.SETTINGS and self.profile == Profile.LARGE and (rendered is None or rendered[1].selected != snapshot.selected):
       if pane := _FEATURE_SETTINGS_PANES.get(snapshot.selected):
@@ -1557,7 +1559,9 @@ class StarShellSession(TeslaSpeedActions):
         renderer.deactivate()
     else:
       self._pip_signals_cache = self._pip_signals()
-      snapshot = replace(snapshot, onroad=visual_border_state(snapshot.onroad, self._pip_signals_cache))
+      onroad = visual_border_state(snapshot.onroad, self._pip_signals_cache)
+      if onroad is not snapshot.onroad:
+        snapshot = replace(snapshot, onroad=onroad)
     # Scroller and NavWidget place compact pages at changing screen positions.
     with placed_at(rect, parent_clip):
       external = (self.profile == Profile.LARGE and mode == ShellMode.SETTINGS and

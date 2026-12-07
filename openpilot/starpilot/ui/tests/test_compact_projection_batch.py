@@ -1,8 +1,10 @@
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 import numpy as np
 
+from openpilot.selfdrive.ui.mici.onroad import model_renderer
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 
 
@@ -25,8 +27,9 @@ class TestCompactProjectionBatch(unittest.TestCase):
         heights = (0., 0., 0., 0., 0., 0., float(rng.uniform(.4, 2.)))
         max_idx = case % 33
         actual = renderer._map_lines_to_polygons(lines, widths, max_idx, z_offsets=heights, invert_last=True)
-        expected = [renderer._map_line_to_polygon(line, width, height, max_idx, allow_invert=index != 6)
-                    for index, (line, width, height) in enumerate(zip(lines, widths, heights, strict=True))]
+        with patch.object(model_renderer, "project_ribbons", None):
+          expected = [renderer._map_line_to_polygon(line, width, height, max_idx, allow_invert=index != 6)
+                      for index, (line, width, height) in enumerate(zip(lines, widths, heights, strict=True))]
         for new, old in zip(actual, expected, strict=True):
           self.assertEqual(new.dtype, np.float32)
           np.testing.assert_allclose(new, old, rtol=1e-6, atol=.002)

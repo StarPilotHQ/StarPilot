@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 import math
 import time
 from typing import Any
+from capnp.lib.capnp import _DynamicStructReader
 from openpilot.starpilot.galaxy.access import AccessStatus, GalaxyAccessOwner
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice, OnroadAppearance, onroad_appearance
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION, home_description
@@ -239,9 +240,11 @@ def _alert(message: Any | None) -> OnroadAlert:
     return OnroadAlert()
   try:
     size = (AlertSize.NONE, AlertSize.SMALL, AlertSize.MID, AlertSize.FULL)[int(message.alertSize.raw)]
-    return OnroadAlert(size, str(message.alertText1), str(message.alertText2), int(message.alertStatus.raw) == 2,
-                       str(getattr(message, 'alertType', '')), int(message.alertStatus.raw) == 1,
-                       int(getattr(getattr(message, 'alertHudVisual', 0), 'raw', getattr(message, 'alertHudVisual', 0))))
+    status = int(message.alertStatus.raw)
+    visual = getattr(message, 'alertHudVisual', 0)
+    return OnroadAlert(size, str(message.alertText1), str(message.alertText2), status == 2,
+                       str(getattr(message, 'alertType', '')), status == 1,
+                       int(getattr(visual, 'raw', visual)))
   except (AttributeError, TypeError, ValueError, IndexError):
     return OnroadAlert()
 
@@ -355,6 +358,9 @@ class RuntimeSnapshotAdapter:
     self._conditional_choice: ModeChoice | None = None
     self._saved_e2e: bool | None = None
     self._conditional_read_ns: int | None = None
+    self._display_cp = None
+    self._lateral_display_supported = False
+    self._longitudinal_display_supported = False
     self._traffic = TrafficDisplayProjector()
     self._switchback = SwitchbackStatusOwner()
     self._curve_curvature = CurvatureDisplay()
@@ -404,6 +410,8 @@ class RuntimeSnapshotAdapter:
     try:
       if sm.updated["deviceState"] and int(sm.logMonoTime["deviceState"]) > self._device_after_mono_ns:
         self._device_offset_ns = offset
+      if ui.started:
+        return False
       pandas = sm["pandaStates"]
       evidence = ParkedEvidence(
         not ui.started, bool(sm.seen["deviceState"]), bool(sm.alive["deviceState"]), bool(sm.valid["deviceState"]),
@@ -515,10 +523,10 @@ class RuntimeSnapshotAdapter:
     control = current_message(sm, "carControl", now_ns, after_frame=after) if started else None
     controls = current_message(sm, "controlsState", now_ns, after_frame=after) if started else None
     selfdrive = current_message(sm, "selfdriveState", now_ns, after_frame=after) if started else None
-    display_car = display_message(sm, "carState", now_ns, after_frame=after) if started else None
-    display_control = display_message(sm, "carControl", now_ns, after_frame=after) if started else None
-    display_controls = display_message(sm, "controlsState", now_ns, after_frame=after) if started else None
-    display_selfdrive = display_message(sm, "selfdriveState", now_ns, after_frame=after) if started else None
+    display_car = car if car is not None else display_message(sm, "carState", now_ns, after_frame=after) if started else None
+    display_control = control if control is not None else display_message(sm, "carControl", now_ns, after_frame=after) if started else None
+    display_controls = controls if controls is not None else display_message(sm, "controlsState", now_ns, after_frame=after) if started else None
+    display_selfdrive = selfdrive if selfdrive is not None else display_message(sm, "selfdriveState", now_ns, after_frame=after) if started else None
     display_model = display_message(sm, "modelV2", now_ns, after_frame=after) if started else None
     display_radar = display_message(sm, "radarState", now_ns, after_frame=after) if started else None
     display_plan = display_message(sm, 'longitudinalPlan', now_ns, after_frame=after) if started else None
@@ -599,12 +607,21 @@ class RuntimeSnapshotAdapter:
                                     bool(getattr(display_car, 'rightBlindspot', False))) if display_car_valid else None)
     cp = ui.CP
     traffic = None
-    traffic_envelope = current_curve_message(sm, now_ns, after_frame=after) if started else None
+    traffic_envelope = curve_envelope
+    # The live UI replaces its read-only CarParams when configuration changes.
+    cache_cp = type(cp) is _DynamicStructReader and getattr(ui, "replay_clock", None) is None
+    if cache_cp and cp is not self._display_cp:
+      self._lateral_display_supported = lateral_supported(cp)
+      try:
+        self._longitudinal_display_supported = longitudinal_supported(cp)
+      except (AttributeError, TypeError, ValueError):
+        self._longitudinal_display_supported = False
+      self._display_cp = cp
     traffic_wire = getattr(traffic_envelope, 'trafficMode', None)
     traffic_eligible = False
     if getattr(traffic_wire, 'version', 0) == 1 and cp is not None:
       try:
-        traffic_eligible = longitudinal_supported(cp)
+        traffic_eligible = self._longitudinal_display_supported if cache_cp else longitudinal_supported(cp)
       except (AttributeError, TypeError, ValueError):
         pass  # A partial or unreadable CP never qualifies a display receipt.
     if traffic_eligible:
@@ -909,7 +926,8 @@ class RuntimeSnapshotAdapter:
                          gas_pressed_override=bool(display_events is not None and any(
                            e.name == log.OnroadEvent.EventName.gasPressedOverride for e in display_events)),
                          right_hand_drive=getattr(self, '_display_rhd', False),
-                         switchback_mode=bool(lateral_supported(cp) and display_control is not None and display_control.latActive and
+                         switchback_mode=bool(display_control is not None and display_control.latActive and
+                           (self._lateral_display_supported if cache_cp else lateral_supported(cp)) and
                            self._switchback.sample_state(slc, drive_id=drive_id, now_ns=now_ns,
                              event_ns=int(sm.logMonoTime['slcState']))),
                          traffic_mode=bool(traffic is not None and traffic.state == 'active'),

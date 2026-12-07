@@ -48,6 +48,15 @@ def smooth(value):
   return x * x * (3.0 - 2.0 * x)
 
 
+try:
+  from openpilot.starpilot.ui.native._ribbon import blend_edge
+except ImportError:
+  blend_edge = None
+
+START_WEIGHT = smooth(PHASE / .024)
+RETURN_WEIGHT = smooth((PHASE - .90) / .10)
+
+
 class Sweep:
   def __init__(self):
     self.single_lap = False
@@ -80,10 +89,7 @@ class Sweep:
         head = n - 0.16 * math.sin(math.pi * min(n, 1)) ** 2
         age = head - PHASE
         heat = smooth(age / .035) * (1 - smooth(age / width))
-        moving = ramp(self.role)[(511 * heat).astype(int)]
-        color = moving + (self.static.astype(float) - moving) * smooth(age / width)[:, None]
-        alpha = smooth(age / .025)[:, None]
-        self.pixels[:, :3] = np.rint(background + (color - background) * alpha)
+        self._paint(heat, smooth(age / width), smooth(age / .025), background)
         return
     if self.single_lap or n >= 3:
       self.pixels[:, :3] = self.static
@@ -96,17 +102,25 @@ class Sweep:
     age = head - PHASE
     last = age >= 2
     behind = np.where(last, age - 2, age % 1)
-    incoming = (age >= 1) * smooth((PHASE - 0.90) / 0.10)
+    incoming = (age >= 1) * RETURN_WEIGHT
     closing = np.where(last, 1.0, incoming)
     width = TAIL * (1 - 0.85 * closing * smooth(head - 2))
     body = 1 - smooth(behind / width)
     heat = smooth(behind / np.minimum(0.036, 0.18 * width)) * (body + (1 - body) * closing)
-    color = ramp(self.role)[(511 * heat).astype(int)]
     settle = closing * (1 - body)
     settle += last * (1 - settle) * np.maximum(incoming, 1 - (1 - smooth(dock))**2)
-    color = color + (self.static.astype(float) - color) * settle[:, None]
-    origin = smooth(PHASE / 0.024)
-    alpha = smooth(age / 0.018) * (origin + (1 - origin) * smooth((age - 1) / 0.018))
+    alpha = smooth(age / 0.018) * (START_WEIGHT + (1 - START_WEIGHT) * smooth((age - 1) / 0.018))
+    self._paint(heat, settle, alpha, background)
+
+  def _paint(self, heat, settle, alpha, background):
+    indices = 511 * heat
+    palette = ramp(self.role)
+    if blend_edge is not None:
+      blend_edge(self.pixels, background, self.static, palette, np.asarray(indices, dtype=np.float64),
+                 np.asarray(settle, dtype=np.float64), np.asarray(alpha, dtype=np.float64))
+      return
+    moving = palette[indices.astype(int)]
+    color = moving + (self.static.astype(float) - moving) * settle[:, None]
     self.pixels[:, :3] = np.rint(background + (color - background) * alpha[:, None])
 
 

@@ -164,7 +164,8 @@ def conditional_lead_from_message(radar) -> ConditionalLead | None:
   """The caller supplies only a current display radar observation."""
   try:
     lead = radar.leadOne
-    if lead.status is not True:
+    present = getattr(lead, 'present', None)
+    if (lead.status if present is None else present) is not True:
       return None
     return ConditionalLead(float(lead.dRel), float(lead.vLead))
   except (AttributeError, TypeError, ValueError, OverflowError):
@@ -441,9 +442,10 @@ class OnroadInput:
     return personality_bounds(self.profile, state)
 
   def present(self, state: OnroadState) -> OnroadState:
-    if self._prompt != self._pending_context(state):
+    if self._prompt is not None and self._prompt != self._pending_context(state):
       self._prompt = None
-    return replace(state, slc_prompt_open=self._prompt is not None)
+    opened = self._prompt is not None
+    return state if state.slc_prompt_open == opened else replace(state, slc_prompt_open=opened)
 
   @property
   def pressed_action(self):

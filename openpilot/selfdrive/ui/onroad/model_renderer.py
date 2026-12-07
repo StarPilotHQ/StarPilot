@@ -34,6 +34,13 @@ NO_THROTTLE_COLORS = [
 ]
 
 
+try:
+  from openpilot.starpilot.ui.native._ribbon import xyz_points
+except ImportError:
+  def xyz_points(line):
+    return np.array([line.x, line.y, line.z], dtype=np.float32).T
+
+
 @dataclass
 class ModelPoints:
   raw_points: np.ndarray = field(default_factory=lambda: np.empty((0, 3), dtype=np.float32))
@@ -78,14 +85,14 @@ class ModelGeometry:
 
   def _update_raw_points(self, model):
     """Update raw 3D points from model data"""
-    self._path.raw_points = np.array([model.position.x, model.position.y, model.position.z], dtype=np.float32).T
+    self._path.raw_points = xyz_points(model.position)
 
     # Older logs may append lane centers after the four boundaries.
     for points, lane_line in zip(self._lane_lines, model.laneLines, strict=False):
-      points.raw_points = np.array([lane_line.x, lane_line.y, lane_line.z], dtype=np.float32).T
+      points.raw_points = xyz_points(lane_line)
 
     for i, road_edge in enumerate(model.roadEdges):
-      self._road_edges[i].raw_points = np.array([road_edge.x, road_edge.y, road_edge.z], dtype=np.float32).T
+      self._road_edges[i].raw_points = xyz_points(road_edge)
 
     self._lane_line_probs = np.array(model.laneLineProbs, dtype=np.float32)
     self._road_edge_stds = np.array(model.roadEdgeStds, dtype=np.float32)
