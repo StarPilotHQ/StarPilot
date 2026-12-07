@@ -55,6 +55,7 @@ class Messages:
     services = [*GPS_SOURCES, 'starpilotNavigation', 'deviceState']
     self.valid = dict.fromkeys(services, False)
     self.seen = dict.fromkeys(services, False)
+    self.updated = dict(self.seen)
     self.alive = dict.fromkeys(services, False)
     self.logMonoTime = dict.fromkeys(services, 0)
     self.recv_time = dict.fromkeys(services, 0.)
