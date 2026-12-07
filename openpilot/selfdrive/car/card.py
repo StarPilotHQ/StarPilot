@@ -494,6 +494,16 @@ class Car:
                       self.params)
     except Exception:
       pass  # A diagnostic record cannot stop native startup.
+    try:
+      from openpilot.starpilot.car.tesla.pedal_presence import install as install_preap_pedal_presence
+      self.tesla_preap_pedal_presence = install_preap_pedal_presence(self.CP, self.params)
+    except Exception:
+      self.tesla_preap_pedal_presence = None  # Display only: never stops native startup.
+    try:
+      from openpilot.starpilot.car.tesla.pedal_capture import install as install_preap_pedal_capture
+      self.tesla_preap_pedal_capture = install_preap_pedal_capture(self.CP, self.params)
+    except Exception:
+      self.tesla_preap_pedal_capture = None  # Listen-only calibration: never stops native startup.
     from openpilot.starpilot.car.tesla.radar_context import install_startup_context
     self.tesla_preap_radar_context = install_startup_context(
       self.RI, self.CP, cp_bytes, startup_preferences.tesla_preap_radar)
@@ -583,9 +593,20 @@ class Car:
     if (interceptor := getattr(self.CI.CC, 'interceptor', None)) is not None:
       interceptor.observe(can_list)
     observe_controller_can(self.CI, can_list)
+    if getattr(self, 'tesla_preap_pedal_presence', None) is not None:
+      try:
+        self.tesla_preap_pedal_presence.observe(can_list)
+      except Exception:
+        self.tesla_preap_pedal_presence = None  # display only: never affects card
     CS = self.CI.update(can_list)
     if interceptor is not None:
       CS.stockAeb |= interceptor.emergency_active(can_received_ns, braking_only=True)
+    if getattr(self, 'tesla_preap_pedal_capture', None) is not None:
+      try:
+        from openpilot.starpilot.car.tesla.pedal_capture import parked as preap_parked
+        self.tesla_preap_pedal_capture.update(can_list, preap_parked(CS))
+      except Exception:
+        self.tesla_preap_pedal_capture = None  # listen only: never affects card
     self.RI.v_ego = CS.vEgo   # the Honda Bosch-A decoder bounds a reversing coast with it
     from openpilot.starpilot.car.gm.aol import f1_conventional_lateral_owner
     cancel_boot_ns = (time.clock_gettime_ns(time.CLOCK_BOOTTIME)

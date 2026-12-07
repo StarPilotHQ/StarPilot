@@ -3,6 +3,7 @@
 Logged with cloudlog at ERROR level, like car_helpers' "fingerprinted" record: logmessaged then publishes it on both
 logMessage (rlog) and errorLogMessage (rlog and qlog), so the first log of every drive shows it.
 """
+from opendbc.car import structs
 from opendbc.car.tesla.values import CAR
 from opendbc.car.tesla.preap.pedal_contract import D, M1, float32
 from openpilot.common.swaglog import cloudlog
@@ -27,6 +28,17 @@ def _coast_zero(saved):
     return None
 
 
+def dashcam_reason(cp, settings, radar):
+  """Why startup refused this car (diagnostics and the settings screen only; nothing decides on it)."""
+  if settings is not None and not settings.valid:
+    return settings.reason
+  if radar is not None and not radar.valid:
+    return 'radar_settings_invalid'
+  if cp.fingerprintSource == structs.CarParams.FingerprintSource.fixed:
+    return 'fixed_vehicle_selection'
+  return 'not_admitted'
+
+
 def record(cp, settings, radar, loaded, params):
   """The record for this car, or None for any other car. `loaded` is the calibration pedal_startup.install returned."""
   if cp.brand != 'tesla' or cp.carFingerprint != CAR.TESLA_MODEL_S_PREAP:
@@ -35,8 +47,7 @@ def record(cp, settings, radar, loaded, params):
   if loaded is not None:
     mode, reason = 'pedal_active', ''
   elif cp.dashcamOnly:
-    mode = 'dashcam_only'
-    reason = settings.reason if settings is not None and not settings.valid else 'not_admitted'
+    mode, reason = 'dashcam_only', dashcam_reason(cp, settings, radar)
   else:
     mode, reason = 'stock_cruise', ''
   coast = float(loaded.zero) if loaded is not None else _coast_zero(saved)

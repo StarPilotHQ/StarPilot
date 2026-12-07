@@ -880,6 +880,10 @@ class SettingsGateway:
       ))
     if page in ("torque", "torque/developer"):
       state = replace(state, rows=tuple(row for row in state.rows if row.key not in ("torque:factor:reset", "torque:friction:reset")))
+    if page == "vehicle":
+      from openpilot.starpilot.ui.preap_radar_feature import DEVICE_ONLY, DEVICE_ONLY_REASON
+      state = replace(state, rows=tuple(replace(row, available=False, reason=DEVICE_ONLY_REASON) if row.key in DEVICE_ONLY else row
+                                        for row in state.rows))
     if ctx.editing_saved_vehicle:
       from opendbc.car.values import PLATFORMS
       platform = PLATFORMS[ctx.cp.carFingerprint]
@@ -1143,5 +1147,8 @@ class SettingsGateway:
       return self._localization_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "starport_options":
       return self._device_settings_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
+    from openpilot.starpilot.ui.preap_radar_feature import DEVICE_ONLY
+    if intent.request.key in DEVICE_ONLY:
+      raise SettingsChanged("Change this on the device")
     owner = self._owner(ctx, live=True, session_valid=session_valid)
     return owner.apply(intent.request, reset_default=True) if intent.recovery_default else owner.apply(intent.request)

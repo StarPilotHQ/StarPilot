@@ -8,13 +8,16 @@ from openpilot.starpilot.saved_source import read_saved
 DOCUMENT_KEY = "TeslaPreAPRadarConfig"
 MAX_BYTES = 1024
 MODES = ("off", "front", "nosecone")
+# Largest accepted lateral mounting offset (m), as NAP's settings (nap_content.py: -2..2). A saved value outside it is
+# never clamped or guessed: the whole radar configuration is invalid (dashcam-only until repaired).
+OFFSET_LIMIT = 2.0
 
 
 def offset_float32(value):
   if isinstance(value, bool):
     raise ValueError("Invalid radar offset")
   value = struct.unpack("f", struct.pack("f", float(value)))[0]
-  if not math.isfinite(value):
+  if not math.isfinite(value) or not -OFFSET_LIMIT <= value <= OFFSET_LIMIT:
     raise ValueError("Invalid radar offset")
   return value
 

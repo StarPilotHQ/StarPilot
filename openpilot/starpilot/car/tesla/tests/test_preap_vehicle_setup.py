@@ -1,0 +1,1018 @@
+"""Pre-AP Model S setup on the device (2026-12-07): radar offset bound, the startup refusal reason, pedal presence, and
+the Vehicle Settings rows that write the startup params. Device state that motivated it: VehicleSelection fixed to
+TESLA_MODEL_S_PREAP (startup refused: fixed fingerprint source) and TeslaPreAPRadarConfig offset -5.671372443975481e+36."""
+import gc
+import json
+from unittest.mock import patch
+
+import pytest
+
+from opendbc.car import car_helpers, gen_empty_fingerprint, structs
+from opendbc.car.tesla.fingerprints import FINGERPRINTS
+from opendbc.car.tesla.preap.aol import qualified
+from opendbc.car.tesla.preap.pedal_contract import checksum
+from opendbc.car.tesla.tests.test_preap_stock import params as preap_params
+from opendbc.car.tesla.values import CAR
+from openpilot.cereal import messaging
+from openpilot.common.params import Params
+from openpilot.common.prefix import OpenpilotPrefix
+from openpilot.selfdrive.car import card as card_module
+from openpilot.starpilot.car.tesla import pedal_presence
+from openpilot.starpilot.car.tesla.pedal_calibration_log import dashcam_reason
+from openpilot.starpilot.car.tesla.pedal_preferences import check_calibration, read_pedal_settings
+from openpilot.starpilot.car.tesla.preap_preferences import prepare_stock
+from openpilot.starpilot.car.tesla.radar_settings import DOCUMENT_KEY, OFFSET_LIMIT, encode, read_radar_settings
+from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
+from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest
+from openpilot.starpilot.ui import preap_radar_feature as feature_module
+
+DEVICE_OFFSET = -5.671372443975481e+36  # read from the owner's device, 2026-12-07
+DEVICE_DOCUMENT = json.dumps({"mode": "nosecone", "offset": DEVICE_OFFSET, "version": 1}, separators=(",", ":")).encode()
+FIXED = {"platform": "TESLA_MODEL_S_PREAP", "version": 1}
+
+
+class Saved:
+  def __init__(self, path):
+    self.path = path
+
+  def get_param_path(self, name):
+    return str(self.path / name)
+
+
+# ---------------------------------------------------------------- radar offset bound
+@pytest.mark.parametrize("offset,valid", ((0.0, True), (2.0, True), (-2.0, True), (1.95, True), (2.0001, False),
+                                          (-2.05, False), (100.0, False), (DEVICE_OFFSET, False), (3.4e38, False)))
+def test_document_offset_outside_two_metres_makes_the_radar_configuration_invalid(tmp_path, offset, valid):
+  raw = json.dumps({"version": 1, "mode": "nosecone", "offset": offset}).encode()
+  (tmp_path / DOCUMENT_KEY).write_bytes(raw)
+  settings = read_radar_settings(Saved(tmp_path))
+  assert settings.valid == valid
+  if not valid:
+    assert not settings.enabled and settings.offset == 0.0, "never clamped or guessed"
+
+
+@pytest.mark.parametrize("raw,valid", ((b"2", True), (b"-2.0", True), (b"2.01", False), (b"-5.671372443975481e+36", False)))
+def test_legacy_offset_outside_two_metres_is_invalid(tmp_path, raw, valid):
+  (tmp_path / "NAPRadarEnabled").write_bytes(b"1")
+  (tmp_path / "NAPRadarOffset").write_bytes(raw)
+  assert read_radar_settings(Saved(tmp_path)).valid == valid
+
+
+def test_encoder_refuses_an_offset_outside_the_bound():
+  assert OFFSET_LIMIT == 2.0
+  encode("front", 2.0)
+  for offset in (2.0001, -2.0001, DEVICE_OFFSET):
+    with pytest.raises(ValueError):
+      encode("front", offset)
+
+
+def test_device_radar_document_refuses_the_car_whatever_the_fingerprint(tmp_path):
+  (tmp_path / DOCUMENT_KEY).write_bytes(DEVICE_DOCUMENT)
+  radar, pedal = read_radar_settings(Saved(tmp_path)), read_pedal_settings(Saved(tmp_path))
+  cp = preap_params()
+  prepare_stock(cp, pedal.valid and radar.valid, radar, pedal)
+  assert cp.dashcamOnly and cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.noOutput
+
+
+# ---------------------------------------------------------------- calibration check (pure, same as startup)
+@pytest.mark.parametrize("done,bus,factor,zero,reason", (
+  (b"1", b"2", b"1.0095", b"6.0956", ""), (b"1", None, b"0.973", b"6.062", ""), (b"1", b"0", b"0.973", b"6.062", ""),
+  (b"0", b"2", b"0.973", b"6.062", "calib_not_done"), (None, b"2", b"0.973", b"6.062", "calib_not_done"),
+  (b"1", b"1", b"0.973", b"6.062", "bad_can_bus"), (b"1", b"2", None, None, "default_calibration"),
+  (b"1", b"2", b"0.5", b"6.062", "factor_out_of_range"), (b"1", b"2", b"nan", b"6.062", "factor_out_of_range"),
+  (b"1", b"2", b"0.973", b"200", "zero_at_command_limit"), (b"1", b"2", b"1.0", b"0.0", "default_calibration"),
+  (b"1", b"2", b"3.01", b"6.062", "factor_out_of_range"), (b"1", b"2", b"0.82", b"6.062", "factor_out_of_range")))
+def test_check_calibration_matches_startup(tmp_path, done, bus, factor, zero, reason):
+  calibration, why = check_calibration(done, bus, factor, zero)
+  assert why == reason and (calibration is None) == bool(reason)
+  for key, raw in (("NAPPedalEnabled", b"1"), ("NAPPedalCalibDone", done), ("NAPPedalCanBus", bus),
+                   ("NAPPedalCalibFactor", factor), ("NAPPedalCalibZero", zero)):
+    if raw is not None:
+      (tmp_path / key).write_bytes(raw)
+  startup = read_pedal_settings(Saved(tmp_path))
+  assert startup.valid == (not reason) and startup.reason == reason and startup.calibration == calibration
+
+
+# ---------------------------------------------------------------- refusal reason
+def _dashcam(source=structs.CarParams.FingerprintSource.can):
+  cp = preap_params()
+  cp.fingerprintSource = source
+  return cp
+
+
+def test_dashcam_reason_names_fixed_selection_and_invalid_radar(tmp_path):
+  pedal, radar = read_pedal_settings(Saved(tmp_path)), read_radar_settings(Saved(tmp_path))
+  assert dashcam_reason(_dashcam(structs.CarParams.FingerprintSource.fixed), pedal, radar) == "fixed_vehicle_selection"
+  assert dashcam_reason(_dashcam(), pedal, radar) == "not_admitted"
+  (tmp_path / DOCUMENT_KEY).write_bytes(DEVICE_DOCUMENT)
+  radar = read_radar_settings(Saved(tmp_path))
+  assert dashcam_reason(_dashcam(structs.CarParams.FingerprintSource.fixed), pedal, radar) == "radar_settings_invalid"
+  (tmp_path / "NAPPedalEnabled").write_bytes(b"1")
+  pedal = read_pedal_settings(Saved(tmp_path))
+  assert dashcam_reason(_dashcam(), pedal, radar) == "calib_not_done"
+
+
+# ---------------------------------------------------------------- pedal presence
+class Recorder:
+  def __init__(self, fail=False):
+    self.puts, self.fail = [], fail
+
+  def put(self, key, value, block=False):
+    if self.fail:
+      raise OSError("disk")
+    self.puts.append((key, value, block))
+
+
+def frame(bus, payload=bytes((0x01, 0xc0, 0x00, 0xf0, 0x5c))):
+  return (0x552, payload + bytes((checksum(0x552, payload),)), bus)
+
+
+def test_logged_device_frame_has_a_valid_checksum():
+  assert frame(2)[1].hex() == "01c000f05c64"  # captured on the owner's car, bus 2, 2026-12-07
+
+
+@pytest.mark.parametrize("bus", (0, 2))
+def test_presence_writes_once_per_start_without_blocking(bus):
+  saved = Recorder()
+  presence = pedal_presence.PedalPresence(saved)
+  presence.observe([(0, [(0x118, b"\x00" * 8, 0)])])
+  assert saved.puts == []
+  presence.observe([(1, [(0x118, b"\x00" * 8, 0), frame(bus)])])
+  presence.observe([(2, [frame(bus), frame(2 - bus)])] * 50)
+  assert saved.puts == [(pedal_presence.SEEN_NOW, bus, False), (pedal_presence.SEEN_LAST, {"bus": bus, "version": 1}, False)]
+
+
+@pytest.mark.parametrize("bad", (
+  (0x552, bytes.fromhex("01c000f05c65"), 2),   # checksum
+  (0x552, bytes.fromhex("01c000f05c"), 2),     # length
+  (0x552, bytes.fromhex("01c000f05c64"), 1),   # radar bus
+  (0x551, bytes.fromhex("01c000f05c64"), 2)))  # command, not feedback
+def test_presence_ignores_anything_but_valid_feedback(bad):
+  saved = Recorder()
+  pedal_presence.PedalPresence(saved).observe([(0, [bad])])
+  assert saved.puts == []
+
+
+def test_presence_failure_never_raises_into_card():
+  pedal_presence.PedalPresence(Recorder(fail=True)).observe([(0, [frame(2)])])
+  pedal_presence.PedalPresence(Recorder()).observe(None)
+
+
+def test_presence_is_only_installed_for_this_car():
+  assert isinstance(pedal_presence.install(preap_params(), Recorder()), pedal_presence.PedalPresence)
+  other = preap_params()
+  other.carFingerprint = CAR.TESLA_MODEL_S_HW1
+  assert pedal_presence.install(other, Recorder()) is None
+  assert pedal_presence.install(None, Recorder()) is None
+
+
+@pytest.mark.parametrize("raw,bus", ((b'{"bus": 2, "version": 1}', 2), (b'{"bus":0,"version":1}', 0), (b'{"bus":1,"version":1}', None),
+                                     (b'{"bus":2}', None), (b"junk", None), (None, None)))
+def test_last_seen_decode(raw, bus):
+  assert pedal_presence.decode_last(raw) == bus
+
+
+# ---------------------------------------------------------------- real card startup with the device's saved state
+@pytest.fixture
+def env(monkeypatch):
+  for name, value in (("SIMULATION", "1"), ("REPLAY", "1"), ("AOL_REPLAY_RUNTIME", "1")):
+    monkeypatch.setenv(name, value)
+  monkeypatch.delenv("FINGERPRINT", raising=False)
+
+
+def start_card(saved):
+  fingerprint = gen_empty_fingerprint()
+  fingerprint[0] = dict(FINGERPRINTS[CAR.TESLA_MODEL_S_PREAP][0])
+  observed = (CAR.TESLA_MODEL_S_PREAP, fingerprint, "0" * 17, [], structs.CarParams.FingerprintSource.can, True)
+  params = Params()
+  params.put_bool("OpenpilotEnabledToggle", True, block=True)
+  for key, value in saved.items():
+    if key == DOCUMENT_KEY and isinstance(value, bytes):
+      with open(params.get_param_path(key), "wb") as f:
+        f.write(value)
+    else:
+      params.put(key, value, block=True)
+  with patch.object(car_helpers, "fingerprint", return_value=observed), \
+       patch.object(card_module, "can_comm_callbacks", return_value=(lambda *args: [], lambda frames: None)), \
+       patch.object(card_module.messaging, "recv_one_retry", return_value=messaging.new_message("can", 1)):
+    return card_module.Car()
+
+
+@pytest.mark.parametrize("saved,dashcam,source,param", (
+  ({"VehicleSelection": FIXED, DOCUMENT_KEY: DEVICE_DOCUMENT}, True, "fixed", None),            # the device today
+  ({"VehicleSelection": FIXED, DOCUMENT_KEY: {"version": 1, "mode": "nosecone", "offset": 0.0}}, True, "fixed", None),
+  ({DOCUMENT_KEY: DEVICE_DOCUMENT}, True, "can", None),                                         # Auto, offset not repaired
+  ({DOCUMENT_KEY: {"version": 1, "mode": "nosecone", "offset": 0.0}}, False, "can", 6),         # Auto + repaired offset
+  ({DOCUMENT_KEY: {"version": 1, "mode": "front", "offset": 0.0}}, False, "can", 2)),
+  ids=("device_today", "fixed_selection_only", "garbage_offset_only", "repaired_nosecone", "repaired_front"))
+def test_card_startup_from_the_device_state(env, saved, dashcam, source, param):
+  card = None
+  try:
+    with OpenpilotPrefix():
+      card = start_card(saved)
+      cp = card.CP
+      assert str(cp.fingerprintSource) == source
+      assert cp.dashcamOnly == dashcam
+      if dashcam:
+        assert cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.noOutput and not qualified(cp)
+      else:
+        assert (cp.safetyConfigs[0].safetyModel, cp.safetyConfigs[0].safetyParam) == \
+          (structs.CarParams.SafetyModel.teslaPreap, param) and qualified(cp)
+      assert isinstance(card.tesla_preap_pedal_presence, pedal_presence.PedalPresence), "observed in every mode"
+  finally:
+    del card
+    gc.collect()
+
+
+def test_card_feeds_can_to_the_presence_observer(env):
+  card = None
+  try:
+    with OpenpilotPrefix():
+      card = start_card({})
+      seen = []
+      card.tesla_preap_pedal_presence.observe = seen.append
+      with patch.object(card_module.messaging, "drain_sock_raw", return_value=[]):
+        try:
+          card.state_update()
+        except Exception:
+          pass
+      assert seen == [[]]
+  finally:
+    del card
+    gc.collect()
+
+
+# ---------------------------------------------------------------- Vehicle Settings rows
+def owner(saved, cp, parked=True):
+  return FeatureSettingsOwner(saved, lambda group: parked and group == "parked_preferences",
+                              vehicle_fingerprint=lambda: cp.carFingerprint, vehicle_params=lambda: cp)
+
+
+def rows(feature):
+  return {row.key: row for row in feature.preap_radar.rows()}
+
+
+def ask(feature, key, value):
+  row = rows(feature)[key]
+  return feature.apply(FeatureSettingsRequest(row.key, row.source, value, vehicle_fingerprint=row.vehicle_fingerprint,
+                                              capability=row.capability, dependencies=row.dependencies))
+
+
+def device_cp():
+  cp = preap_params()
+  prepare_stock(cp, False)
+  cp.fingerprintSource = structs.CarParams.FingerprintSource.fixed
+  cp.passive = True
+  return cp
+
+
+def pedal_cp():
+  cp = preap_params()
+  cp.safetyConfigs[0].safetyParam = 3
+  cp.openpilotLongitudinalControl, cp.pcmCruise = True, False
+  return cp
+
+
+@pytest.mark.parametrize("make", (device_cp, pedal_cp, preap_params), ids=("dashcam_fixed", "pedal_profile", "stock"))
+def test_section_is_shown_in_every_startup_mode(tmp_path, make):
+  shown = rows(owner(Params(str(tmp_path)), make()))
+  assert {"preap:status", "preap:pedal_seen", "preap_radar:mode", "preap_radar:offset", "NAPRadarUpsideDown",
+          "NAPPedalEnabled", "NAPPedalCanBus", "preap_pedal:calibration", "preap_pedal:measure", "NAPAdaptiveAccel"} == set(shown)
+  assert not shown["preap:status"].available and not shown["preap:pedal_seen"].available
+
+
+def test_hub_offers_vehicle_settings_for_the_dashcam_device(tmp_path):
+  feature = owner(Params(str(tmp_path)), device_cp())
+  hub = feature.snapshot("hub", parked=True, system_long=False, lateral_context=False, metric=True)
+  assert any(row.label == "Vehicle Settings" for row in hub.rows)
+
+
+def test_other_cars_have_no_section(tmp_path):
+  cp = preap_params()
+  cp.carFingerprint = CAR.TESLA_MODEL_S_HW1
+  assert owner(Params(str(tmp_path)), cp).preap_radar.rows() == []
+
+
+def test_status_row_explains_the_fixed_selection(tmp_path):
+  row = rows(owner(Params(str(tmp_path)), device_cp()))["preap:status"]
+  assert row.value == "Dashcam only" and "Auto" in row.reason
+  assert rows(owner(Params(str(tmp_path)), pedal_cp()))["preap:status"].value == "Pedal cruise"
+  assert rows(owner(Params(str(tmp_path)), preap_params()))["preap:status"].value == "Steering, stock cruise"
+
+
+def test_pedal_seen_row(tmp_path):
+  saved = Params(str(tmp_path))
+  feature = owner(saved, device_cp())
+  assert rows(feature)["preap:pedal_seen"].value == "Not seen"
+  saved.put(pedal_presence.SEEN_LAST, {"bus": 2, "version": 1}, block=True)
+  assert rows(feature)["preap:pedal_seen"].value == "Not seen yet this start (last seen on bus 2)"
+  saved.put(pedal_presence.SEEN_NOW, 2, block=True)
+  assert rows(feature)["preap:pedal_seen"].value == "Seen on bus 2"
+
+
+def test_device_document_is_shown_invalid_and_repairs_to_off_zero(tmp_path):
+  saved = Params(str(tmp_path))
+  with open(saved.get_param_path(DOCUMENT_KEY), "wb") as f:
+    f.write(DEVICE_DOCUMENT)
+  feature = owner(saved, device_cp())
+  row = rows(feature)["preap_radar:mode"]
+  assert row.value == "Invalid saved configuration" and row.repair_value == "Off" and not row.choices
+  assert not ask(feature, "preap_radar:mode", "Behind nosecone")
+  assert ask(feature, "preap_radar:mode", "Off")
+  settings = read_radar_settings(saved)
+  assert settings.valid and not settings.enabled and settings.offset == 0.0
+  assert ask(feature, "preap_radar:mode", "Behind nosecone")
+  settings = read_radar_settings(saved)
+  assert settings.valid and settings.enabled and settings.behind_nosecone and settings.offset == 0.0
+
+
+def test_offset_row_is_bounded(tmp_path):
+  saved = Params(str(tmp_path))
+  feature = owner(saved, device_cp())
+  assert ask(feature, "preap_radar:mode", "Front")
+  row = rows(feature)["preap_radar:offset"]
+  assert (row.minimum, row.maximum, row.step) == (-2.0, 2.0, 0.05)
+  for value in ("2.05", "-2.5", str(DEVICE_OFFSET), "3.4e38"):
+    assert not ask(feature, "preap_radar:offset", value)
+  assert ask(feature, "preap_radar:offset", "-0.5")
+  assert read_radar_settings(saved).offset == -0.5
+
+
+def test_pedal_cannot_be_turned_on_without_a_usable_calibration(tmp_path):
+  saved = Params(str(tmp_path))
+  feature = owner(saved, device_cp())
+  row = rows(feature)["NAPPedalEnabled"]
+  assert row.choices == ("Off",) and "calibration" in row.value
+  assert not ask(feature, "NAPPedalEnabled", "On")
+  assert not saved.get_bool("NAPPedalEnabled")
+
+
+def test_bus_upside_down_and_adaptive_rows_write_their_params(tmp_path):
+  saved = Params(str(tmp_path))
+  feature = owner(saved, device_cp())
+  assert rows(feature)["NAPPedalCanBus"].value == "Bus 2"
+  assert ask(feature, "NAPPedalCanBus", "Bus 0") and saved.get("NAPPedalCanBus") == 0
+  assert ask(feature, "NAPRadarUpsideDown", "On") and saved.get_bool("NAPRadarUpsideDown")
+  assert rows(feature)["NAPAdaptiveAccel"].value == "On"
+  assert ask(feature, "NAPAdaptiveAccel", "Off") and not saved.get_bool("NAPAdaptiveAccel")
+  assert not ask(feature, "NAPPedalCanBus", "Bus 1")
+
+
+def test_not_parked_or_stale_or_other_car_requests_write_nothing(tmp_path):
+  saved = Params(str(tmp_path))
+  feature = owner(saved, device_cp())
+  stale = rows(feature)["NAPRadarUpsideDown"]
+  saved.put_bool("NAPRadarUpsideDown", True, block=True)
+  assert not feature.apply(FeatureSettingsRequest(stale.key, stale.source, "Off", vehicle_fingerprint=stale.vehicle_fingerprint,
+                                                  capability=stale.capability, dependencies=stale.dependencies))
+  assert saved.get_bool("NAPRadarUpsideDown")
+  onroad = owner(saved, device_cp(), parked=False)
+  assert not any(row.available for row in onroad.preap_radar.rows())
+  assert not ask(onroad, "NAPRadarUpsideDown", "Off")
+  row = rows(feature)["NAPAdaptiveAccel"]
+  assert not feature.apply(FeatureSettingsRequest(row.key, row.source, "Off", vehicle_fingerprint="OTHER",
+                                                  capability=row.capability, dependencies=row.dependencies))
+  assert not feature.apply(FeatureSettingsRequest(row.key, row.source, "Off", vehicle_fingerprint=row.vehicle_fingerprint,
+                                                  capability=None, dependencies=row.dependencies))
+
+
+# ---------------------------------------------------------------- review round 12: no typed calibration values
+@pytest.mark.parametrize("key", ("NAPPedalCalibFactor", "NAPPedalCalibZero", "NAPPedalCalibDone"))
+def test_calibration_values_have_no_writable_row(tmp_path, key):
+  saved = Params(str(tmp_path))
+  feature = owner(saved, device_cp())
+  assert key not in rows(feature) and key not in feature_module.KEYS
+  for value in ("100.0", "6.0956", "1", "On"):
+    assert not feature.apply(FeatureSettingsRequest(key, None, value, vehicle_fingerprint=CAR.TESLA_MODEL_S_PREAP,
+                                                    capability=feature_module.capability(device_cp())))
+  assert saved.get(key) is None
+
+
+def test_presence_stops_scanning_after_about_thirty_seconds_without_a_pedal():
+  saved = Recorder()
+  presence = pedal_presence.PedalPresence(saved)
+  for _ in range(pedal_presence.SCAN_BATCHES):
+    presence.observe([(0, [(0x118, b"\x00" * 8, 0)])])
+  presence.observe([(0, [frame(2)])])
+  assert saved.puts == [] and pedal_presence.SCAN_BATCHES == 3000
+  late = pedal_presence.PedalPresence(saved)
+  for _ in range(pedal_presence.SCAN_BATCHES - 1):
+    late.observe([(0, [])])
+  late.observe([(0, [frame(2)])])
+  assert saved.puts[0] == (pedal_presence.SEEN_NOW, 2, False)
+
+
+@pytest.mark.parametrize("offset,valid", ((2.0, True), (-2.0, True), (2.5, False), (-1e30, False)))
+def test_radar_startup_context_carries_at_most_two_metres(offset, valid):
+  import hashlib
+  from opendbc.car.tesla.preap.radar_profile import RadarStartupContext, valid_context
+  from opendbc.car.tesla.tests.test_preap_radar import radar_params
+  cp = radar_params()
+  raw = cp.to_bytes()
+  context = RadarStartupContext(1, int(cp.safetyConfigs[0].safetyParam), hashlib.sha256(raw).digest(), offset)
+  assert valid_context(cp, context, raw) == valid
+
+
+def test_galaxy_shows_pedal_rows_read_only_and_refuses_them_on_confirm(tmp_path):
+  from openpilot.starpilot.galaxy.settings import AuthorityContext, SettingsChanged, SettingsGateway, _Intent, _session_key
+  saved = Params(str(tmp_path))
+  cp = device_cp()
+
+  class Context:
+    def sample(self):
+      return AuthorityContext(True, cp, b"preap-cp")
+
+  gateway = SettingsGateway(saved, Context(), clock=lambda: 10.0)
+  page = gateway.page("vehicle", "session", b"generation")
+  labels = {row["label"]: i for i, row in enumerate(page["rows"])}
+  for label in ("Pedal interceptor", "Pedal CAN bus", "Pedal calibration", "Measure pedal calibration", "Radar mounted upside down",
+                "Adaptive acceleration"):
+    with pytest.raises(SettingsChanged):
+      gateway.preview(page["view"], labels[label], 1, "session", b"generation")
+  for label in ("Hardware radar", "Radar lateral offset"):  # radar hardware is device-only too (NAP write_policy.py)
+    with pytest.raises(SettingsChanged):
+      gateway.preview(page["view"], labels[label], 1, "session", b"generation")
+  # A confirm that names a device-only key (however it was built) is refused before any owner is asked.
+  ctx = Context().sample()
+  row = next(r for r in gateway._state("vehicle", ctx).rows if r.key == "preap_pedal:measure")
+  request = FeatureSettingsRequest(row.key, row.source, "Start", confirmation=True,
+                                   vehicle_fingerprint=row.vehicle_fingerprint, capability=row.capability, dependencies=row.dependencies)
+  gateway.intents["forged"] = _Intent(_session_key("session"), b"generation", "vehicle", request, ctx.cp_raw, 99.0)
+  with pytest.raises(SettingsChanged):
+    gateway.confirm("forged", "session", b"generation")
+  assert saved.get("TeslaPreAPPedalCalibArmed") is None
+
+
+def test_radar_off_with_an_offset_outside_two_metres_is_invalid(tmp_path):
+  (tmp_path / DOCUMENT_KEY).write_bytes(b'{"version":1,"mode":"off","offset":2.5}')
+  assert not read_radar_settings(Saved(tmp_path)).valid
+  (tmp_path / DOCUMENT_KEY).write_bytes(b'{"version":1,"mode":"off","offset":1.5}')
+  assert read_radar_settings(Saved(tmp_path)).valid
+
+
+def test_unusable_saved_calibration_repairs_to_not_set(tmp_path):
+  saved = Params(str(tmp_path))
+  for key, value in (("NAPPedalEnabled", True), ("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", 5.0), ("NAPPedalCalibZero", 6.0)):
+    saved.put(key, value, block=True)
+  feature = owner(saved, device_cp())
+  row = rows(feature)["preap_pedal:calibration"]
+  assert row.value == "Saved calibration not usable" and row.repair_value == "Not set" and not row.choices
+  assert rows(feature)["NAPPedalEnabled"].repair_value == "Off"
+  assert ask(feature, "preap_pedal:calibration", "Not set")
+  assert not saved.get_bool("NAPPedalEnabled") and not saved.get_bool("NAPPedalCalibDone")
+
+
+def test_a_raising_observer_is_dropped_and_card_continues(env):
+  card = None
+  try:
+    with OpenpilotPrefix():
+      card = start_card({})
+
+      class Broken:
+        def observe(self, can_list):
+          raise RuntimeError("boom")
+
+      card.tesla_preap_pedal_presence = Broken()
+      with patch.object(card_module.messaging, "drain_sock_raw", return_value=[]):
+        try:
+          card.state_update()
+        except RuntimeError as e:
+          assert str(e) != "boom", "the observer's error reached card"
+        except Exception:
+          pass
+      assert card.tesla_preap_pedal_presence is None
+  finally:
+    del card
+    gc.collect()
+
+
+# ---------------------------------------------------------------- pedal calibration capture (BogPilot driver press)
+from openpilot.starpilot.car.tesla import pedal_capture as capture_module  # noqa: E402
+from opendbc.car.tesla.preap.pedal_contract import AGREE_OFFSET, AGREE_SLOPE, D, M1  # noqa: E402
+
+REST_DBC = 6.0
+
+
+def pedal_frame(dbc, bus=2, counter=0, state=0, good=True):
+  one = int(round((dbc - D) / M1))
+  two = int(round((one - (AGREE_SLOPE * one + AGREE_OFFSET)) / 2))
+  payload = struct_pack(one, two, (state << 4) | (counter & 15))
+  return (0x552, payload + bytes(((checksum(0x552, payload) + (0 if good else 1)) & 255,)), bus)
+
+
+def struct_pack(one, two, flags):
+  import struct
+  return struct.pack('>HHB', one, two, flags)
+
+
+def di_frame(percent, counter=0):
+  data = bytearray(8)
+  data[6] = 255 if percent is None else min(250, int(round(percent / 0.4)))
+  data[1] = (counter & 7) << 5
+  return (0x108, bytes(data), 0)
+
+
+class Car:
+  """Feeds a PedalCapture one CAN batch per card cycle, the way card does."""
+  def __init__(self, saved, bus=2):
+    self.saved, self.bus, self.n = saved, bus, 0
+    self.capture = capture_module.PedalCapture(saved)
+
+  def step(self, dbc, di_percent, parked=True, frames=None):
+    batch = frames if frames is not None else [pedal_frame(dbc, self.bus, self.n), di_frame(di_percent, self.n)]
+    self.n += 1
+    self.capture.update([(self.n, batch)], parked)
+
+  def arm(self):
+    self.saved.put_bool(capture_module.ARMED, True, block=True)
+    for _ in range(capture_module.ARM_POLL_BATCHES):
+      self.step(REST_DBC, 0.0)
+    assert self.capture.armed
+
+  def rest(self, n=capture_module.COAST_FRAMES + 5):
+    for i in range(n):
+      self.step(REST_DBC + (0.05 if i % 2 else 0.0), 0.0)
+
+  def press(self, top=1.0, steps=200, onset_at=6.9, release=True):
+    """Pedal reading rises to REST + 105 * top; the car's DI_pedalPos follows from onset_at (1 % per DBC unit)."""
+    for i in range(1, steps + 1):
+      dbc = REST_DBC + 105.0 * top * i / steps
+      self.step(dbc, max(0.0, min(100.0, dbc - onset_at)))
+    if release:
+      for _ in range(capture_module.PRESS_RELEASE_FRAMES + 2):
+        self.step(REST_DBC, 0.0)
+
+
+def status(saved):
+  return saved.get(capture_module.STATUS) or {}
+
+
+def test_a_full_driver_press_saves_a_calibration_startup_accepts(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  assert status(saved)["stage"] == "coast_ok"
+  car.press()
+  assert status(saved)["stage"] == "saved" and not saved.get_bool(capture_module.ARMED) and not car.capture.armed
+  factor, zero = saved.get("NAPPedalCalibFactor"), saved.get("NAPPedalCalibZero")
+  # Expected, as BogPilot computes it: zero = the reading at the first frame with DI >= 0.4 %, full = the first with DI >= 99.6 %.
+  readings = [(capture_module.pedal_reading(pedal_frame(REST_DBC + 105.0 * i / 200)[1]),
+               capture_module.di_gas(di_frame(max(0.0, min(100.0, REST_DBC + 105.0 * i / 200 - 6.9)))[1])) for i in range(1, 201)]
+  onset = next(r for r, g in readings if g >= capture_module.PRESS_DI_ONSET)
+  full = next(r for r, g in readings if g >= capture_module.PRESS_DI_FULL)
+  assert zero == pytest.approx(onset, abs=1e-5) and factor == pytest.approx(100.0 / (full - onset), rel=1e-6), (factor, zero)
+  calibration, reason = check_calibration(b"1", b"2", repr(factor).encode(), repr(zero).encode())
+  assert calibration is not None and reason == ""
+  saved.put_bool("NAPPedalEnabled", True, block=True)
+  settings = read_pedal_settings(saved)
+  assert settings.valid and settings.calibration.bus == 2
+
+
+def test_capture_never_enables_the_pedal(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  car.press()
+  assert status(saved)["stage"] == "saved" and saved.get("NAPPedalEnabled") is None
+
+
+def test_write_order_and_read_back(tmp_path):
+  saved = Params(str(tmp_path))
+  writes = []
+  real_put = saved.put
+
+  def put(key, value, block=False):
+    if key.startswith("NAPPedal"):
+      writes.append((key, value, block))
+    return real_put(key, value, block)
+
+  saved.put = put
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  car.press()
+  assert [(k, b) for k, _, b in writes] == [("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", True),
+                                            ("NAPPedalCalibZero", True), ("NAPPedalCalibDone", True)]
+  assert writes[0][1] is False and writes[-1][1] is True
+
+
+@pytest.mark.parametrize("fail_at", (1, 2, 3, 4))
+def test_an_interrupted_save_never_leaves_a_mixed_calibration_marked_done(tmp_path, fail_at):
+  saved = Params(str(tmp_path))
+  for key, value in (("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", 1.0095), ("NAPPedalCalibZero", 6.0956)):
+    saved.put(key, value, block=True)
+  real_put, count = saved.put, [0]
+
+  def put(key, value, block=False):
+    if key.startswith("NAPPedalCalib"):
+      count[0] += 1
+      if count[0] == fail_at:
+        raise OSError("power lost")
+    return real_put(key, value, block)
+
+  saved.put = put
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  car.press(release=False)
+  real_put("NAPPedalEnabled", True, True)
+  settings = read_pedal_settings(saved)
+  # Whichever write fails, Done is cleared (the retry after a failed first write succeeds here), the failure is shown,
+  # and the capture disarms: never a mixed calibration marked done.
+  assert not settings.valid and settings.reason == "calib_not_done"
+  assert status(saved)["message"] == capture_module.NOT_SAVED and not car.capture.armed
+
+
+def test_if_every_write_fails_the_previous_complete_calibration_stands(tmp_path):
+  saved = Params(str(tmp_path))
+  for key, value in (("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", 1.0095), ("NAPPedalCalibZero", 6.0956)):
+    saved.put(key, value, block=True)
+  real_put = saved.put
+
+  def put(key, value, block=False):
+    if key.startswith("NAPPedalCalib"):
+      raise OSError("read-only")
+    return real_put(key, value, block)
+
+  saved.put = put
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  with pytest.raises(OSError):   # card drops the capture on this
+    car.press(release=False)
+  real_put("NAPPedalEnabled", True, True)
+  settings = read_pedal_settings(saved)
+  assert settings.valid and (saved.get("NAPPedalCalibFactor"), saved.get("NAPPedalCalibZero")) == (1.0095, 6.0956)
+
+
+def test_leaving_park_fails_and_writes_nothing(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  car.step(REST_DBC, 0.0, parked=False)
+  assert status(saved) == {"version": 1, "stage": "failed", "message": capture_module.NOT_PARKED}
+  assert not car.capture.armed and not saved.get_bool(capture_module.ARMED)
+  car.press()
+  assert saved.get("NAPPedalCalibDone") is None and saved.get("NAPPedalCalibFactor") is None
+
+
+def test_nothing_happens_unless_armed(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.rest()
+  car.press()
+  assert saved.get("NAPPedalCalibDone") is None and saved.get(capture_module.STATUS) is None
+
+
+def test_card_start_clears_a_stale_arm(tmp_path):
+  saved = Params(str(tmp_path))
+  saved.put_bool(capture_module.ARMED, True, block=True)
+  capture_module.PedalCapture(saved)
+  assert not Params(str(tmp_path)).get_bool(capture_module.ARMED)
+
+
+def test_a_pedal_on_the_other_bus_or_with_bad_frames_is_lost(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  for i in range(capture_module.PEDAL_STALE_BATCHES + 2):
+    car.step(None, None, frames=[pedal_frame(REST_DBC, 0, i), pedal_frame(REST_DBC, 2, i, good=False), di_frame(0.0, car.n)])
+  assert status(saved)["message"] == capture_module.PEDAL_LOST and saved.get("NAPPedalCalibDone") is None
+
+
+def test_saved_bus_0_is_listened_to(tmp_path):
+  saved = Params(str(tmp_path))
+  saved.put("NAPPedalCanBus", 0, block=True)
+  car = Car(saved, bus=0)
+  car.arm()
+  car.rest()
+  car.press()
+  assert status(saved)["stage"] == "saved"
+
+
+def test_a_twitch_is_ignored_and_the_next_press_is_measured(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  car.press(top=0.03)  # DI peaks below 5 %
+  assert status(saved)["stage"] == "coast_ok"
+  car.press()
+  assert status(saved)["stage"] == "saved"
+
+
+def test_letting_go_before_full_throttle_fails(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  car.press(top=0.5)
+  assert status(saved)["message"] == capture_module.PRESS_NOT_FULL and saved.get("NAPPedalCalibDone") is None
+
+
+def test_a_pedal_whose_scale_is_out_of_range_is_refused(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  # The car reads full throttle after only 20 DBC units of pedal travel: factor 5, outside 0.82 to 3.0.
+  for i in range(1, 60):
+    dbc = REST_DBC + i * 0.5
+    car.step(dbc, max(0.0, min(100.0, (dbc - 6.9) * 5)))
+  assert status(saved)["stage"] == "failed" and "out of range" in status(saved)["message"]
+  assert saved.get("NAPPedalCalibDone") is None
+
+
+def test_a_moving_resting_pedal_never_reaches_step_two(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  for i in range(capture_module.COAST_FRAMES * 2):
+    car.step(REST_DBC + (12.0 if i % 2 else 0.0), 0.0)  # peak to peak above COAST_P2P_MAX
+  assert status(saved)["stage"] == "coast"
+
+
+def test_the_whole_capture_times_out(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  for _ in range(capture_module.TIMEOUT_BATCHES + 2):
+    car.step(REST_DBC, 0.0)
+  assert status(saved)["message"] == capture_module.TIMED_OUT and saved.get("NAPPedalCalibDone") is None
+
+
+def test_cancel_keeps_the_saved_calibration(tmp_path):
+  saved = Params(str(tmp_path))
+  for key, value in (("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", 1.0095), ("NAPPedalCalibZero", 6.0956)):
+    saved.put(key, value, block=True)
+  car = Car(saved)
+  car.arm()
+  car.rest(50)
+  saved.put_bool(capture_module.ARMED, False, block=True)
+  car.rest(capture_module.ARM_POLL_BATCHES)
+  assert status(saved)["message"] == capture_module.CANCELLED and not car.capture.armed
+  assert (saved.get("NAPPedalCalibFactor"), saved.get("NAPPedalCalibZero"), saved.get_bool("NAPPedalCalibDone")) == (1.0095, 6.0956, True)
+
+
+def test_onset_below_the_resting_reading_is_a_wiring_fault(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  car.step(REST_DBC - 1.0, 1.0)  # the car reports throttle while the pedal reads below rest
+  for i in range(1, 120):
+    car.step(REST_DBC + i, 100.0)
+  assert status(saved)["message"] == capture_module.ONSET_BELOW_REST and saved.get("NAPPedalCalibDone") is None
+
+
+def test_capture_is_only_installed_for_this_car():
+  assert isinstance(capture_module.install(preap_params(), Recorder()), capture_module.PedalCapture)
+  cp = preap_params()
+  cp.carFingerprint = CAR.TESLA_MODEL_S_HW1
+  assert capture_module.install(cp, Recorder()) is None
+  assert capture_module.install(None, Recorder()) is None
+
+
+def test_measure_row_arms_and_cancels_and_shows_progress(tmp_path):
+  saved = Params(str(tmp_path))
+  feature = owner(saved, device_cp())
+  row = rows(feature)["preap_pedal:measure"]
+  assert row.value == "Not running" and row.choices == ("Start",) and row.available
+  assert ask(feature, "preap_pedal:measure", "Start") and saved.get_bool(capture_module.ARMED)
+  saved.put(capture_module.STATUS, {"version": 1, "stage": "coast_ok", "message": ""}, block=True)
+  row = rows(feature)["preap_pedal:measure"]
+  assert row.choices == ("Cancel",) and row.value.startswith("Now press")
+  assert ask(feature, "preap_pedal:measure", "Cancel") and not saved.get_bool(capture_module.ARMED)
+  assert not ask(feature, "preap_pedal:measure", "1")
+  onroad = owner(saved, device_cp(), parked=False)
+  assert not ask(onroad, "preap_pedal:measure", "Start") and not saved.get_bool(capture_module.ARMED)
+
+
+def test_calibration_row_shows_a_measured_value_and_only_clears_it(tmp_path):
+  saved = Params(str(tmp_path))
+  feature = owner(saved, device_cp())
+  row = rows(feature)["preap_pedal:calibration"]
+  assert row.value == "Not set" and row.choices == ()
+  for value in ("1.0095 / 6.0956 (BogPilot drives)", "100.0", "Factor 1.0000 / zero 100.0000"):
+    assert not ask(feature, "preap_pedal:calibration", value)
+  for key, value in (("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", 1.0095), ("NAPPedalCalibZero", 6.0956)):
+    saved.put(key, value, block=True)
+  row = rows(feature)["preap_pedal:calibration"]
+  assert row.value == "Factor 1.0095 / zero 6.0956" and row.choices == (row.value, "Not set")
+  assert ask(feature, "preap_pedal:calibration", row.value) and saved.get_bool("NAPPedalCalibDone"), "re-select writes nothing"
+  assert ask(feature, "NAPPedalEnabled", "On")
+  assert ask(feature, "preap_pedal:calibration", "Not set")
+  assert not saved.get_bool("NAPPedalEnabled") and not saved.get_bool("NAPPedalCalibDone")
+  assert not hasattr(feature_module, "PRESETS")
+
+
+def test_card_installs_the_capture_and_drops_a_raising_one(env):
+  card = None
+  try:
+    with OpenpilotPrefix():
+      card = start_card({})
+      assert isinstance(card.tesla_preap_pedal_capture, capture_module.PedalCapture)
+
+      class Broken:
+        def update(self, can_list, parked):
+          raise RuntimeError("boom")
+
+      card.tesla_preap_pedal_capture = Broken()
+      with patch.object(card_module.messaging, "drain_sock_raw", return_value=[]):
+        try:
+          card.state_update()
+        except RuntimeError as e:
+          assert str(e) != "boom", "the capture's error reached card"
+        except Exception:
+          pass
+      assert card.tesla_preap_pedal_capture is None
+  finally:
+    del card
+    gc.collect()
+
+
+# ---------------------------------------------------------------- review round 12, pass 3
+def test_di_torque1_is_decoded_as_the_pre_ap_dbc_defines_it():
+  from opendbc.can import CANPacker
+  from opendbc.car.tesla.values import DBC
+  from opendbc.car import Bus
+  packer = CANPacker(DBC[CAR.TESLA_MODEL_S_PREAP][Bus.party])
+  for percent, counter in ((0.0, 0), (0.4, 3), (42.0, 5), (99.6, 7), (100.0, 1)):
+    address, data, bus = packer.make_can_msg("DI_torque1", 0, {"DI_pedalPos": percent, "DI_torque1Counter": counter})
+    assert (address, bus) == (capture_module.DI_TORQUE1, capture_module.DI_BUS) == (264, 0)
+    gas, got_counter = capture_module.di_frame(data)
+    assert gas == pytest.approx(percent / 100.0) and got_counter == counter
+  _, sna, _ = packer.make_can_msg("DI_torque1", 0, {"DI_pedalPos": 102.0})
+  assert capture_module.di_frame(sna) is None
+
+
+def test_a_frame_at_0x106_is_never_read_as_throttle(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  for i in range(capture_module.COAST_FRAMES * 2):
+    car.step(None, None, frames=[pedal_frame(REST_DBC, 2, car.n), (0x106, bytes(8), 0)])
+  assert status(saved)["stage"] == "coast", "no DI_torque1 (0x108): no step"
+
+
+@pytest.mark.parametrize("counters", ((0, 0, 0, 0), (0, 3, 6, 9), (0, 1, 1, 2)), ids=("stalled", "jumping", "repeat"))
+def test_a_pedal_counter_the_panda_would_fault_is_a_lost_pedal(tmp_path, counters):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  for i in range(capture_module.PEDAL_STALE_BATCHES * 3):
+    c = counters[i % len(counters)] + 12 * (i // len(counters)) if counters != (0, 0, 0, 0) else 0
+    car.step(None, None, frames=[pedal_frame(REST_DBC + 50, 2, c), di_frame(50.0, car.n)])
+  assert status(saved)["message"] == capture_module.PEDAL_LOST and saved.get("NAPPedalCalibDone") is None
+
+
+def test_a_pedal_counter_advancing_by_two_is_accepted(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  for i in range(capture_module.COAST_FRAMES + 5):
+    car.step(None, None, frames=[pedal_frame(REST_DBC, 2, 2 * i), di_frame(0.0, car.n)])
+  assert status(saved)["stage"] == "coast_ok"
+
+
+def test_a_stalled_or_sna_di_takes_no_step(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  for i in range(capture_module.COAST_FRAMES * 2):
+    car.step(None, None, frames=[pedal_frame(REST_DBC, 2, car.n), di_frame(0.0, 4)])
+  assert status(saved)["stage"] == "coast"
+  for i in range(capture_module.COAST_FRAMES * 2):
+    car.step(None, None, frames=[pedal_frame(REST_DBC, 2, car.n), di_frame(None, car.n)])
+  assert status(saved)["stage"] == "coast"
+
+
+@pytest.mark.parametrize("payload", (
+  bytes((0x01, 0xc0, 0x00, 0xf0, 0x1c)),   # STATE 1
+  bytes((0x01, 0xc0, 0x00, 0xf0, 0x4c)),   # STATE 4
+  bytes((0x01, 0xc0, 0x00, 0x60, 0x0c)),   # channels disagree
+  bytes((0x00, 0x10, 0x00, 0x08, 0x0c)),   # below the minimums
+  bytes((0xff, 0xff, 0x7f, 0xff, 0x0c)),   # 65535
+), ids=("state1", "state4", "disagree", "minimum", "max"))
+def test_pedal_frames_the_panda_refuses_are_not_readings(payload):
+  assert capture_module.pedal_reading(payload + bytes((checksum(0x552, payload),))) is None
+  good = bytes((0x01, 0xc0, 0x00, 0xf0, 0x5c))
+  assert capture_module.pedal_reading(good + bytes((checksum(0x552, good),))) is not None
+
+
+def test_a_read_back_mismatch_clears_done(tmp_path):
+  saved = Params(str(tmp_path))
+  real_get = saved.get
+  saved.get = lambda key, *a, **k: 0.5 if key == "NAPPedalCalibFactor" else real_get(key, *a, **k)
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  car.press()
+  assert status(saved)["message"] == capture_module.NOT_SAVED and not Params(str(tmp_path)).get_bool("NAPPedalCalibDone")
+  assert not car.capture.armed and not saved.get_bool(capture_module.ARMED)
+
+
+def test_a_failed_write_is_reported_and_disarms(tmp_path):
+  saved = Params(str(tmp_path))
+  real_put = saved.put
+
+  def put(key, value, block=False):
+    if key == "NAPPedalCalibZero":
+      raise OSError("disk")
+    return real_put(key, value, block)
+
+  saved.put = put
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  car.press()
+  assert status(saved)["message"] == capture_module.NOT_SAVED and not saved.get_bool("NAPPedalCalibDone")
+  assert not car.capture.armed and not saved.get_bool(capture_module.ARMED)
+
+
+def test_an_onset_inside_the_rest_noise_is_clamped_to_the_noise_floor():
+  rest = capture_module.rest_stats([6.0, 6.2] * 100)
+  zero, factor, _ = capture_module.compute(rest, 6.1, 106.0)
+  assert zero == pytest.approx(6.2 + capture_module.NOISE_FLOOR_MARGIN) and factor == pytest.approx(100.0 / (106.0 - zero))
+  assert capture_module.compute(rest, 5.9, 106.0)[0] is None
+
+
+def test_known_bad_small_span_is_rejected():
+  rest = capture_module.rest_stats([0.76] * 200)
+  zero, factor, reason = capture_module.compute(rest, 0.762, 6.451)  # BogPilot's known-bad Ready (span 5.69)
+  assert zero is None and "barely moved" in reason
+
+
+def test_a_press_that_never_reaches_full_throttle_fails_after_the_window(tmp_path):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  for _ in range(capture_module.PRESS_WINDOW_FRAMES + 2):
+    car.step(REST_DBC + 50, 50.0)
+  assert status(saved)["message"] == capture_module.PRESS_NOT_FULL and saved.get("NAPPedalCalibDone") is None
+
+
+def test_rest_drift_restart_and_a_short_dip_inside_a_press(tmp_path):
+  assert not capture_module.coast_steady([6.0] * 100 + [7.5] * 100)   # drifting halves
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest(150)
+  car.step(REST_DBC + 1, 1.0)   # throttle during step 1 restarts the rest window
+  car.rest(150)
+  assert status(saved)["stage"] == "coast"
+  car.rest(60)
+  assert status(saved)["stage"] == "coast_ok"
+  for i in range(1, 100):
+    car.step(REST_DBC + i * 0.525, max(0.0, REST_DBC + i * 0.525 - 6.9))
+  for _ in range(capture_module.PRESS_RELEASE_FRAMES - 2):
+    car.step(REST_DBC, 0.0)   # a dip shorter than the release window does not end the press
+  for i in range(100, 201):
+    car.step(REST_DBC + i * 0.525, max(0.0, min(100.0, REST_DBC + i * 0.525 - 6.9)))
+  assert status(saved)["stage"] == "saved"
+
+
+@pytest.mark.parametrize("how", ("cancel", "leave_park"))
+def test_stopping_in_the_middle_of_a_press_writes_nothing(tmp_path, how):
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  for i in range(1, 80):
+    car.step(REST_DBC + i * 0.525, max(0.0, REST_DBC + i * 0.525 - 6.9))
+  if how == "cancel":
+    saved.put_bool(capture_module.ARMED, False, block=True)
+    for i in range(80, 80 + capture_module.ARM_POLL_BATCHES):
+      car.step(REST_DBC + i * 0.525, max(0.0, REST_DBC + i * 0.525 - 6.9))
+  else:
+    car.step(REST_DBC + 42, 35.0, parked=False)
+  for i in range(80, 201):
+    car.step(REST_DBC + i * 0.525, max(0.0, min(100.0, REST_DBC + i * 0.525 - 6.9)))
+  assert status(saved)["stage"] in ("", "failed") and saved.get("NAPPedalCalibDone") is None
+
+
+def test_parked_means_park_and_stopped():
+  P = structs.CarState.GearShifter
+  for gear, v, expected in ((P.park, 0.0, True), (P.park, 0.09, True), (P.park, -0.09, True), (P.park, 0.1, False),
+                            (P.park, float("nan"), False), (P.neutral, 0.0, False), (P.drive, 0.0, False), (P.reverse, 0.0, False)):
+    cs = structs.CarState(gearShifter=gear, vEgo=v)
+    assert capture_module.parked(cs) is expected, (gear, v)
+
+
+@pytest.mark.parametrize("bus", (1, 3, -1))
+def test_an_invalid_saved_bus_fails_at_once(tmp_path, bus):
+  saved = Params(str(tmp_path))
+  saved.put("NAPPedalCanBus", bus, block=True)
+  car = Car(saved)
+  saved.put_bool(capture_module.ARMED, True, block=True)
+  for _ in range(capture_module.ARM_POLL_BATCHES):
+    car.step(REST_DBC, 0.0)
+  assert status(saved)["message"] == capture_module.BAD_BUS and not car.capture.armed
+  car.rest()
+  car.press()
+  assert saved.get("NAPPedalCalibDone") is None
