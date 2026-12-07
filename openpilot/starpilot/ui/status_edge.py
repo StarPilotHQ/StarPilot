@@ -474,13 +474,14 @@ class StatusEdge:
       self._software_draw_tiles = []
       groups = ((self._software_tiles, None),) if halves == (None, None) else zip(self._software_halves, halves, strict=True)
       for tiles, tint in groups:
-        for dest, phase, outer, inner, pixels in tiles:
+        for dest, solid_idx, partial_idx, solid_phase, partial_phase, coverage, pixels in tiles:
+          flat = pixels.reshape(-1, 4)
           if tint is None:
-            rgb = self.sweep.pixels[phase, :3]
+            flat[solid_idx, :3] = self.sweep.pixels[solid_phase, :3]
+            flat[partial_idx, :3] = np.rint(self.sweep.pixels[partial_phase, :3] * coverage)
           else:
-            rgb = np.array((tint.r, tint.g, tint.b))
-          pixels[:, :, :3] = np.rint(rgb * (outer * (inner / 255))[:, :, None])
-          pixels[:, :, 3] = inner
+            flat[solid_idx, :3] = tint.r, tint.g, tint.b
+            flat[partial_idx, :3] = np.rint(np.array((tint.r, tint.g, tint.b)) * coverage)
           self._software_draw_tiles.append((dest, pixels))
     rl.cpu.target_raylib()
     for dest, pixels in self._software_draw_tiles:
@@ -528,8 +529,13 @@ class StatusEdge:
     phase = np.rint((perimeter - w / 2) * SAMPLES / (2 * (w + h))).astype(np.int32) % SAMPLES
     outer = np.clip(.5 - distance, 0, 1)
     inner = np.rint(255 * np.clip(.5 + distance + stroke, 0, 1)).astype(np.uint8)
-    pixels = np.empty((*distance.shape, 4), dtype=np.uint8)
-    return dest, phase, outer, inner, pixels
+    coverage = (outer * (inner / 255)).ravel()
+    solid = np.flatnonzero(coverage == 1)
+    partial = np.flatnonzero((coverage > 0) & (coverage < 1))
+    pixels = np.zeros((*distance.shape, 4), dtype=np.uint8)
+    pixels[..., 3] = inner
+    phase = phase.ravel()
+    return dest, solid, partial, phase[solid], phase[partial], coverage[partial, None], pixels
 
   def _glow_tile(self, source, dest):
     _, _, _, stroke = self.geometry
