@@ -216,7 +216,7 @@ def test_large_wheel_art_is_drawn_inside_its_crop_with_or_without_sidebar(monkey
                  'image_format', 'image_flip_vertical', 'image_crop', 'unload_image', 'draw_circle', 'draw_ring', 'draw_texture_pro'):
     monkeypatch.setattr(rl, method, Mock())
   pixels = np.zeros(192 * 192 * 4, dtype=np.uint8)
-  monkeypatch.setattr(rl, 'load_image_from_texture', Mock(return_value=NS(data=pixels)))
+  monkeypatch.setattr(renderer, 'load_render_target', Mock(return_value=NS(data=pixels)))
   monkeypatch.setattr(renderer, '_png_rgba', Mock(return_value=b'png'))
   state = renderer.sample_state('braking', document)
   canvas.render_widget_art(replace(state, appearance=replace(state.appearance, show_developer_sidebar=sidebar)), positions)
@@ -254,7 +254,7 @@ def test_starport_widgets_get_sprites_and_empty_ones_keep_the_sketch(monkeypatch
                  'image_format', 'image_flip_vertical', 'image_crop', 'unload_image'):
     monkeypatch.setattr(rl, method, Mock())
   # Only the nav card draws anything; every other StarPort widget comes back transparent.
-  monkeypatch.setattr(rl, 'load_image_from_texture', lambda texture: NS(data=np.full(1920 * 1080 * 4, 255 if drawn[-1] == 'nav_card' else 0, np.uint8)))
+  monkeypatch.setattr(renderer, 'load_render_target', lambda texture: NS(data=np.full(1920 * 1080 * 4, 255 if drawn[-1] == 'nav_card' else 0, np.uint8)))
   png = Mock(return_value=b'png')
   monkeypatch.setattr(renderer, '_png_rgba', png)
   canvas.render_widget_art(renderer.sample_state('general', document), layout['widgets'], general=True)

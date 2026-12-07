@@ -5,7 +5,10 @@ import queue
 import time
 import signal
 import sys
+import numpy as np
+
 from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.render_target import load_render_target
 import threading
 import platform
 import subprocess
@@ -416,7 +419,7 @@ class GuiApplication:
       self._load_fonts()
       self._patch_text_functions()
       self._patch_scissor_mode()
-      if BURN_IN_MODE and self._burn_in_shader is None:
+      if BURN_IN_MODE and self._burn_in_shader is None and not getattr(getattr(rl, "cpu", None), "software", False):
         self._burn_in_shader = rl.load_shader_from_memory(BURN_IN_VERTEX_SHADER, BURN_IN_FRAGMENT_SHADER)
 
       if not PC:
@@ -789,6 +792,14 @@ class GuiApplication:
             else:
               rl.draw_texture_pro(texture, src_rect, dst_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
 
+        if BURN_IN_MODE and getattr(getattr(rl, 'cpu', None), 'software', False):
+          rl.cpu.target_raylib()
+          screen = rl.cpu.screen()
+          intensity = screen[:, :, 2].astype(np.int16)
+          screen[:, :, 0] = np.minimum(2 * intensity, 255)
+          screen[:, :, 1] = np.minimum(510 - 2 * intensity, 255)
+          screen[:, :, 2] = 0
+
         if self._dim_alpha:
           rl.draw_rectangle(0, 0, self._scaled_width, self._scaled_height, rl.Color(0, 0, 0, self._dim_alpha))
 
@@ -814,7 +825,7 @@ class GuiApplication:
           )
 
         if RECORD and self._render_texture is not None and self._ffmpeg_queue is not None:
-          image = rl.load_image_from_texture(self._render_texture.texture)
+          image = load_render_target(self._render_texture)
           data_size = image.width * image.height * 4
           data = image.to_bytes(data_size)
           self._ffmpeg_queue.put(data)  # Async write via background thread
