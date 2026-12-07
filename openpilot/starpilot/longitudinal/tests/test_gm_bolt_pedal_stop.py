@@ -4,6 +4,8 @@ from itertools import product
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
+import pytest
+
 from opendbc.can import CANPacker
 from opendbc.car import Bus, structs
 from opendbc.car.gm.interface import CarInterface
@@ -14,6 +16,8 @@ from opendbc.car.gm.values import CAR, DBC, NO_ACC_BOLT_CAR, PEDAL_BOLT_CAR
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.cereal import messaging
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
+from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+from openpilot.starpilot.longitudinal.tests.test_encouragement import frame as planner_frame
 from openpilot.starpilot.longitudinal.tests.test_gm_pedal_long_policy import state
 from openpilot.starpilot.longitudinal.tests.test_gm_volt_cc_policy import fixture, physical_frames
 
@@ -22,6 +26,36 @@ def stopping_step(previous, target, speed, brake=False):
   if not brake and speed > 1.5 and target < output - .25:
     output = max(target, output - linear(speed, [1.5, 3., 6., 10.], [.02, .03, .05, .07]))
   return output
+
+
+@pytest.mark.parametrize('case', ['preview', 'drive', 'paddle', 'stale', 'rolling', 'hard_brake', 'final_stop', 'acc_pedal'])
+def test_bolt_regen_preview_brakes_earlier_without_changing_stop_flags(case):
+  identity = CAR.CHEVROLET_BOLT_ACC_2022_2023_PEDAL if case == 'acc_pedal' else CAR.CHEVROLET_BOLT_CC_2018_2021
+  cp = params(identity, pedal=True, camera=True, alpha_long=True)
+  baseline, current = (LongitudinalPlanner(cp, init_v=20., init_a=-.6) for _ in range(2))
+  baseline.bolt_regen_preview = False
+  for tick in range(30):
+    sm, now = planner_frame(tick)
+    sm.recv_time = dict.fromkeys(sm, (now - 1_000_000) / 1e9)
+    sm['carState'].gearShifter = 'drive' if case == 'drive' else 'low'
+    sm['carState'].regenBraking = case == 'paddle'
+    sm['carState'].aEgo = -.6
+    sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False
+    model = sm['modelV2']
+    model.action.desiredAcceleration = -2.6 if case == 'hard_brake' else -.7
+    model.action.shouldStop = case == 'final_stop'
+    model.velocity.x = [20. - i * (.2 if case == 'rolling' else .5) for i in range(33)]
+    if case == 'stale':
+      sm.logMonoTime['modelV2'] = now - 300_000_000
+    for planner in (baseline, current):
+      planner.update(sm, now_ns=now, drive_id=1)
+      assert planner.mpc.solution_status == 0
+    assert current.output_should_stop == baseline.output_should_stop
+    assert 0. <= baseline.output_a_target - current.output_a_target <= .400001
+  if case == 'preview':
+    assert current.output_a_target < baseline.output_a_target - .2
+  else:
+    assert current.output_a_target == baseline.output_a_target
 
 
 class TestBoltPedalMovingStop(unittest.TestCase):

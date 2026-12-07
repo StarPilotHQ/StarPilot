@@ -8,6 +8,7 @@ import numpy as np
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
+from opendbc.car.gm.values import NO_ACC_BOLT_CAR, is_bolt_pedal_profile
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import MAX_ACCEL as TAKEOFF_ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -162,6 +163,7 @@ class LongitudinalPlanner:
     self.plan_drive_id = 0
     self.throttle_gate = ModelThrottleGate()
     self.ioniq6_throttle_gate_enabled = ioniq6_long_eligible(CP)
+    self.bolt_regen_preview = CP.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(CP)
     self.force_stop_distance_braking = distance_braking_eligible(CP)
     self.kona_distance_handoff = self.force_stop_distance_braking and kona_eligible(CP)
     self.lane_change_gap = LaneChangeGap()
@@ -627,6 +629,22 @@ class LongitudinalPlanner:
       encouraged_model = max(personality_model, encouraged_model)
     manual_model = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise)
     output_a_target_e2e = output_a_target_e2e + curve_offset if curve_offset < 0.0 else max(manual_model, encouraged_model)
+
+    # Start using regen while the model still has room in its slowing trajectory.
+    if (self.bolt_regen_preview and e2e_active and profile_eligible and not reset_state and
+        not self.force_stop_plan.forcing and not self.force_stop_plan.approach_distance_m and
+        not (self.fcw or sm['controlsState'].forceDecel or output_should_stop_e2e or output_should_stop_mpc or cruise_should_stop) and
+        cs.gearShifter == 'low' and cs.canValid and not (cs.canTimeout or cs.standstill or cs.gasPressed or cs.brakePressed or cs.regenBraking) and
+        math.isfinite(v_ego) and v_ego >= 8. and -1.7 < personality_model <= -.45 and
+        all(fresh_service(sm, service, drive_id, sample_now_ns) for service in ('carState', 'modelV2'))):
+      speeds = sm['modelV2'].velocity.x
+      if len(speeds) == ModelConstants.IDX_N:
+        preview_index = 18  # 3.2 seconds
+        initial_speed, preview_speed, terminal_speed = speeds[0], speeds[preview_index], speeds[-1]
+        if abs(initial_speed - v_ego) < 2. and 0. <= terminal_speed <= .35 * v_ego and terminal_speed < preview_speed < initial_speed:
+          preview_accel = (preview_speed - initial_speed) / ModelConstants.T_IDXS[preview_index]
+          regen_target = max(-1.7, personality_model - .4, a_prev - .7 * self.dt, preview_accel)
+          output_a_target_e2e = min(output_a_target_e2e, regen_target)
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]
