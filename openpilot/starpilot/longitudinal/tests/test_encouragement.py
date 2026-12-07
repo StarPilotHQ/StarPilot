@@ -775,6 +775,28 @@ def test_slc_coasting_recovers_toward_opening_lead_speed(restriction):
   assert target == pytest.approx(.35 if restriction is None else -.06)
 
 
+@pytest.mark.parametrize('restriction', [None, 'no_pedal', 'sharp_bend', 'model_stop', 'off'])
+def test_bolt_manual_set_speed_recovers_through_a_gentle_bend(restriction):
+  from opendbc.car.gm.tests.test_bolt_pedal import params as bolt_params
+  from opendbc.car.gm.values import CAR
+
+  owner = Encouragement()
+  params = bolt_params(CAR.CHEVROLET_BOLT_CC_2018_2021, pedal=restriction != 'no_pedal', camera=True)
+  for tick in range(90):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = 11.1
+    sm['carState'].aEgo = .02
+    model = sm['modelV2']
+    model.velocity.x = [11.1] * 33
+    model.orientationRate.z = [.12 if restriction == 'sharp_bend' else .09] * 33
+    model.action.shouldStop = restriction == 'model_stop'
+    target = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=15.6,
+                          model_accel=-.06, mpc_accel=.5, cruise_accel=.6, lateral_accel=1.02,
+                          blocked=False, converge=restriction != 'off', uncapped=True)
+    assert target <= .5
+  assert target == pytest.approx(.5 if restriction is None else -.06)
+
+
 def test_uncapped_clear_road_keeps_the_timer_but_yields_braking_through_a_short_forecast_dip():
   owner = Encouragement()
   for tick in range(88):

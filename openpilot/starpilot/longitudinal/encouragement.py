@@ -2,6 +2,7 @@
 
 import math
 
+from opendbc.car.gm.values import NO_ACC_BOLT_CAR, is_bolt_pedal_profile
 from openpilot.starpilot.curve_speed.preferences import GENTLE_KEY
 from openpilot.starpilot.saved_source import read_saved
 
@@ -30,7 +31,7 @@ MAX_GRADE_SPEED_DROP = .8
 RECOVERY_GRADE_RAD = .025
 MAX_STEADY_LATERAL_ACCEL = .8
 MAX_STEADY_STEERING_ACCEL = 1.0
-SLC_CLEAR_ROAD_LATERAL_ACCEL = 1.15
+GENTLE_BEND_LATERAL_ACCEL = 1.15
 MIN_STEADY_HESITATION_GAP = .75
 STEADY_TAPER_RANGE = 1.35
 LARGE_STEADY_SPEED_GAP = 1.8
@@ -151,14 +152,15 @@ class Encouragement:
       speed_gap = target_speed - car.vEgo
       deeper_slc_coast = (slc_limited and not leads and speed_gap >= LARGE_STEADY_SPEED_GAP and
                           abs(lateral_accel) < .5 and MIN_SLC_COAST_ACCEL < model_accel < MIN_STEADY_MODEL_ACCEL)
-      slc_clear_road = slc_limited and not leads
-      steering_limit = SLC_CLEAR_ROAD_LATERAL_ACCEL if slc_clear_road else MAX_STEADY_STEERING_ACCEL
+      gentle_bend = not leads and (slc_limited or
+                                  uncapped and cp.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(cp))
+      steering_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_STEERING_ACCEL
       # Once active on a clear road, let the existing taper carry boost toward set speed.
       if (eligible and converge and recovery_allowed and (model_accel >= MIN_STEADY_MODEL_ACCEL or deeper_slc_coast) and
           (speed_gap >= MIN_STEADY_HESITATION_GAP or (self.boost > 0. and not leads)) and
           abs(lateral_accel) < steering_limit and unimpeded):
         try:
-          lateral_limit = SLC_CLEAR_ROAD_LATERAL_ACCEL if slc_clear_road else MAX_STEADY_LATERAL_ACCEL
+          lateral_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_LATERAL_ACCEL
           steady_road = steady_road_forecast(model, car.vEgo, lateral_limit,
                                             speed_drop=MAX_STEADY_SPEED_DROP if deeper_slc_coast else forecast_speed_drop)
           recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and
