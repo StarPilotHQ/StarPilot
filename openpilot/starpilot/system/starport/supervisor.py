@@ -7,6 +7,7 @@ import ipaddress
 import math
 import os
 import socket
+import ssl
 import threading
 import time
 import traceback
@@ -34,7 +35,8 @@ from openpilot.starpilot.system.starport.radio_watch import (RADIO_CHANGE_WINDOW
                                                            SharedRadioWatch as SharedRadioWatch, watch_shared_radio)
 from openpilot.starpilot.system.starport.touch import DEFAULT_TOUCH_SOCKET, TouchEvent
 from openpilot.starpilot.system.starport.view import CAR_FRAME_PATH, ViewSource, renderer_available
-from openpilot.starpilot.system.starport.session import CODEC_H265, AuthenticationRejected, PeerRequestedStop, ProjectionSession, SharedRadioStall
+from openpilot.starpilot.system.starport.session import (CAR_CERT_ALERTS, CODEC_H265, TLS_STYLES, AuthenticationRejected, PeerRequestedStop,
+                                                         ProjectionSession, SharedRadioStall, next_tls_style)
 
 BACKOFF_SECONDS = (2.0, 4.0, 8.0, 15.0, 30.0)
 STABLE_SESSION_SECONDS = 30.0
@@ -306,6 +308,8 @@ class Supervisor:
     self._restart_how = ""
     self._receiver_seen_at = -RESTART_QUIET  # receiver only, so a companion car cannot fake a restart
     self._modern_reply: dict[str, bool] = {}  # car address -> answer its v4+ version request like a current phone
+    self._tls_styles: dict[str, str] = {}      # car key -> how to present the certificate on the next try
+    self._tls_epoch = 0                        # bumped by reset and forget so a late attempt cannot write its style back
     self._ladder = setup_ladder.SetupLadder(identity_store.CONFIG_PATH.with_name("setup_state.json"))  # handshake to try per car
     self._strategy: setup_ladder.Strategy | None = None   # the one this attempt runs
     self._quirks = quirk_state.QuirkState(identity_store.CONFIG_PATH.with_name("quirk_state.json"))  # how each car reacts to car-specific fixes
@@ -565,13 +569,17 @@ class Supervisor:
       cache, replies = dict(self.config["rfcomm_cache"]), dict(self.config.get("modern_reply_cache", {}))
       cached = cache.pop(address, None) is not None
       cached = replies.pop(address, None) is not None or cached
+      styles = dict(self.config.get("tls_style_cache", {}))
+      cached = styles.pop(address, None) is not None or cached
+      self._tls_styles.pop(address, None)
+      self._tls_epoch += 1
       learned = self._ladder.forget(address)
       if self._quirks.forget(quirk_state.QuirkState.key_for(address)):
         self._quirks.save()
         learned = True
       if not (chosen or companion or cached or learned):
         return False  # nothing of this device was kept
-      self.config.update(rfcomm_cache=cache, modern_reply_cache=replies)
+      self.config.update(rfcomm_cache=cache, modern_reply_cache=replies, tls_style_cache=styles)
       self._modern_reply.pop(address, None)
       if chosen:
         if self._bluez is not None:
@@ -591,6 +599,14 @@ class Supervisor:
       entry = dict(self._ladder.cars.get(address.upper(), {})) if address else {}
       replies = dict(self.config.get("modern_reply_cache", {}))
       reset = bool(address) and (self._ladder.reset(address) | (replies.pop(address.upper(), None) is not None))
+      styles = dict(self.config.get("tls_style_cache", {}))
+      keys = {address.upper(), self._tls_key()} if address else set()
+      saved_styles = [styles.pop(key, None) for key in keys]
+      current_styles = [self._tls_styles.pop(key, None) for key in keys]
+      self._tls_epoch += 1
+      if any(style is not None for style in saved_styles + current_styles):
+        self.config["tls_style_cache"] = styles
+        reset = True
       if address:
         key = quirk_state.QuirkState.key_for(address)
         had_fix_state = key in self._quirks.cars
@@ -1278,6 +1294,53 @@ class Supervisor:
     else:
       bluez.restore_class()
 
+  def _tls_key(self) -> str:
+    connection = self.config["connection"]
+    return (self.config["receiver_address"] if connection == "wireless" else connection).upper()
+
+  def _tls_styles_on(self) -> bool:
+    return self.config.get("head_unit_experiments") is True
+
+  def _tls_style_for(self, key: str) -> str:
+    with self._lock:
+      if not self._tls_styles_on():
+        return "leaf"
+      return self._tls_styles.get(key) or self.config.get("tls_style_cache", {}).get(key, "leaf")
+
+  def _tls_refused(self, key: str, style: str, reason: str, epoch: int) -> None:
+    """A car that refused the certificate (or, asked for its own, sent one the root rejects) gets the next style next time."""
+    refused = reason in CAR_CERT_ALERTS or (style == "request" and reason == "CERTIFICATE_VERIFY_FAILED")
+    if not self._tls_styles_on() or style not in TLS_STYLES or not refused:
+      return
+    following = next_tls_style(style)
+    with self._lock:
+      if epoch != self._tls_epoch:
+        return
+      self._tls_styles[key] = following
+      cache = dict(self.config.get("tls_style_cache", {}))
+      if cache.pop(key, None) is not None:
+        self.config["tls_style_cache"] = cache
+        identity_store.save_config(self.config)
+    self.log("tls_style_next", style=style, next=following, reason=reason)
+
+  def _remember_tls_style(self, key: str, style: str, epoch: int) -> None:
+    if not self._tls_styles_on() or style not in TLS_STYLES:
+      return
+    with self._lock:
+      if epoch != self._tls_epoch:
+        return
+      self._tls_styles[key] = style
+      cache = dict(self.config.get("tls_style_cache", {}))
+      if cache.get(key, "leaf") == style:
+        return
+      if style == "leaf":
+        cache.pop(key, None)
+      else:
+        cache[key] = style
+      self.config["tls_style_cache"] = cache
+      identity_store.save_config(self.config)
+    self.log("tls_style_remembered", style=style)
+
   def _remember_reply(self, address: str, modern: bool) -> None:
     """Keep the version reply a v4+ head unit started with, so the next session leads with it."""
     with self._lock:
@@ -1529,8 +1592,10 @@ class Supervisor:
     if isinstance(error, SharedRadioStall):
       return "The car's Wi-Fi stalled while the comma's own Wi-Fi was switching networks; reconnecting"
     text = str(error) or type(error).__name__
-    if stage == "authenticating" and "certificate" in text.lower():
-      text += " (set verify_head_unit false in config.json to test without verifying the car)"
+    if stage == "authenticating" and any(alert in text for alert in CAR_CERT_ALERTS):
+      text += " (the car refused the comma's certificate)"
+    elif stage == "authenticating" and "CERTIFICATE_VERIFY_FAILED" in text:
+      text += " (the comma could not verify the car's certificate)"
     return f"{STATE_LABELS.get(stage, stage)}: {text}"[:300]
 
   def _missing_adapter_car(self, bluez, receiver: str) -> str:
@@ -2037,7 +2102,9 @@ class Supervisor:
     sock = connect() if connect is not None else self._connect_tcp(result, lease)
     ca = ident.root if config.get("verify_head_unit", False) else None
     version_wait = VERSION_WAIT_SECONDS if self.car_type() == "adapter" else None
-    session = ProjectionSession(sock, ident.cert, ident.key, self.log, ca, version_wait=version_wait)
+    tls_key, tls_epoch = self._tls_key(), self._tls_epoch
+    session = ProjectionSession(sock, ident.cert, ident.key, self.log, ca, version_wait=version_wait, root=ident.root,
+                                tls_style=self._tls_style_for(tls_key))
     session.fragment_acks = fragment_acks
     tuning = car_profiles.tuning(config)
     session.max_window = tuning["max_window"]
@@ -2053,7 +2120,12 @@ class Supervisor:
       session.phone_services = True
       session.phone_address = self._adapter_address()
     self._stage("authenticating")
-    session.authenticate()
+    try:
+      session.authenticate()
+    except ssl.SSLError as error:
+      self._tls_refused(tls_key, session.tls_style, error.reason or "", tls_epoch)
+      raise
+    self._remember_tls_style(tls_key, session.tls_style, tls_epoch)
     self._stage("negotiating")
     self._fix_context = None
     session.on_discovered = self._choose_fixes

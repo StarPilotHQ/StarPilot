@@ -208,8 +208,12 @@ def summarize(events: list[dict]) -> dict:
       report["tls"]["protocol"] = f"{record.get('major')}.{record.get('minor')} (replied {record.get('reply')})"
     elif name == "tls_established":
       report["tls"].update(version=record.get("version", ""), cipher=record.get("cipher", ""))
+      if record.get("style"):
+        report["tls"]["certificate_style"] = record["style"]
     elif name == "tls_failed":
       report["tls"]["failed"] = record.get("reason") or record.get("error", "")
+      if record.get("style"):
+        report["tls"]["certificate_style"] = record["style"]
     elif name == "head_unit_verified":
       report["tls"]["head_unit"] = record.get("subject", "")
     elif name == "authentication_rejected":

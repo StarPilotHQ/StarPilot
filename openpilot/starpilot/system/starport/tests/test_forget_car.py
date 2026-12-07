@@ -166,3 +166,29 @@ def test_offline_forget_of_the_chosen_car_clears_touch_setup(tmp_path, monkeypat
   client = protocol.StarPortClient(socket_path=str(tmp_path / "missing.sock"))
   assert protocol.forget_car(ADAPTER, client) is True
   assert saved()["touch_units_cache"] == {}
+
+
+def test_forget_and_reset_clear_the_learned_certificate_style(sup):
+  sup.config["head_unit_experiments"] = True
+  key = sup._tls_key()
+  sup._remember_tls_style(key, "chain", sup._tls_epoch)
+  assert saved()["tls_style_cache"] == {ADAPTER: "chain"} and sup._tls_style_for(key) == "chain"
+  assert sup.reset_handshake() is True
+  assert saved()["tls_style_cache"] == {} and sup._tls_style_for(key) == "leaf"
+  stale = sup._tls_epoch - 1
+  sup._tls_refused(key, "leaf", "SSLV3_ALERT_CERTIFICATE_UNKNOWN", stale)
+  sup._remember_tls_style(key, "request", stale)
+  assert sup._tls_style_for(key) == "leaf" and saved()["tls_style_cache"] == {}, "an attempt from before the reset writes nothing"
+  sup._remember_tls_style(key, "chain", sup._tls_epoch)
+  sup.forget_receiver(ADAPTER)
+  assert saved()["tls_style_cache"] == {} and sup._tls_style_for(key) == "leaf"
+
+
+def test_offline_forget_clears_the_learned_certificate_style(tmp_path, monkeypatch):
+  monkeypatch.setattr(identity_store, "CONFIG_PATH", tmp_path / "config.json")
+  config = identity_store.load_config()
+  config.update(receiver_address=ADAPTER, tls_style_cache={ADAPTER: "request", OTHER: "chain"})
+  identity_store.save_config(config)
+  client = protocol.StarPortClient(socket_path=str(tmp_path / "missing.sock"))
+  assert protocol.forget_car(ADAPTER, client) is True
+  assert saved()["tls_style_cache"] == {OTHER: "chain"}

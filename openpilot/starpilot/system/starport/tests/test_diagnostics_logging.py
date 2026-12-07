@@ -96,6 +96,60 @@ def test_tls_failure_is_logged_with_its_reason(identity, tmp_path):
   hu.close()
 
 
+def server_flight(identity, **style) -> tuple[int, bool]:
+  """Certificates the comma sends after a car's hello, and whether it asks for the car's own."""
+  ours, theirs = socket.socketpair()
+  session = ProjectionSession(ours, str(identity["phone_cert"]), str(identity["phone_key"]), None, root=str(identity["root"]), **style)
+  client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+  client.check_hostname, client.verify_mode = False, ssl.CERT_NONE
+  incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+  car = client.wrap_bio(incoming, outgoing, server_side=False)
+  with pytest.raises(ssl.SSLWantReadError):
+    car.do_handshake()
+  session.incoming.write(outgoing.read())
+  with pytest.raises(ssl.SSLWantReadError):
+    session.tls.do_handshake()
+  records, handshake = session.outgoing.read(), bytearray()
+  while records:
+    kind, size = records[0], int.from_bytes(records[3:5], "big")
+    if kind == 22:
+      handshake += records[5:5 + size]
+    records = records[5 + size:]
+  certificates, request = 0, False
+  while handshake:
+    kind, size = handshake[0], int.from_bytes(handshake[1:4], "big")
+    body = handshake[4:4 + size]
+    if kind == 11:
+      chain = body[3:]
+      while chain:
+        certificates += 1
+        chain = chain[3 + int.from_bytes(chain[:3], "big"):]
+    request = request or kind == 13
+    handshake = handshake[4 + size:]
+  ours.close()
+  theirs.close()
+  return certificates, request
+
+
+def test_certificate_styles_change_what_the_car_receives(identity):
+  assert server_flight(identity) == (1, False)
+  assert server_flight(identity, tls_style="chain") == (2, False)
+  assert server_flight(identity, tls_style="request") == (2, True)
+
+
+def test_request_style_completes_with_a_car_the_root_signed(identity):
+  records = []
+  hu = FakeHeadUnit(identity)
+  sock = socket.create_connection(("127.0.0.1", hu.port), timeout=5)
+  session = ProjectionSession(sock, str(identity["phone_cert"]), str(identity["phone_key"]),
+                              lambda name, **values: records.append((name, values)), root=str(identity["root"]), tls_style="request")
+  session.authenticate()
+  assert next(values for name, values in records if name == "tls_established")["style"] == "request"
+  session.shutdown()
+  session.peer.close()
+  hu.close()
+
+
 def ack_session():
   session = ProjectionSession.__new__(ProjectionSession)
   session.retired_sessions = deque()

@@ -1623,3 +1623,31 @@ def test_heard_networks_come_from_the_latest_scan_only(monkeypatch):
   assert lease._heard("/dev/wlan0") == {b"phone": 40, b"cafe": 70}  # home was only heard long ago
   last_scan[0] = 300_000  # an old scan does not vouch for what it heard
   assert lease._heard("/dev/wlan0") == {b"cafe": 70}
+
+
+def test_a_refused_certificate_moves_to_the_next_style_and_the_working_one_is_kept(identity, tmp_path, monkeypatch):
+  from openpilot.starpilot.system.starport import identity as identity_store
+  from openpilot.starpilot.system.starport.supervisor import Supervisor
+  sup, _ = make_supervisor(identity, tmp_path, monkeypatch, lambda *a, **k: None)
+  key = sup._tls_key()
+  sup.config["head_unit_experiments"] = False
+  sup._tls_refused(key, "leaf", "SSLV3_ALERT_CERTIFICATE_UNKNOWN", 0)
+  assert sup._tls_style_for(key) == "leaf", "without experimental fixes the certificate is always sent alone"
+  sup.config["head_unit_experiments"] = True
+  assert sup._tls_style_for(key) == "leaf"
+  sup._tls_refused(key, "leaf", "SSLV3_ALERT_CERTIFICATE_UNKNOWN", 0)
+  assert sup._tls_style_for(key) == "chain"
+  sup._tls_refused(key, "chain", "NO_SHARED_CIPHER", 0)
+  assert sup._tls_style_for(key) == "chain", "only a refused certificate changes the style"
+  sup._remember_tls_style(key, "chain", 0)
+  assert json.loads(identity_store.CONFIG_PATH.read_text())["tls_style_cache"] == {key: "chain"}
+  sup._tls_refused(key, "chain", "SSLV3_ALERT_CERTIFICATE_UNKNOWN", 0)
+  assert sup._tls_style_for(key) == "request"
+  assert json.loads(identity_store.CONFIG_PATH.read_text())["tls_style_cache"] == {}
+  sup._tls_refused(key, "request", "CERTIFICATE_VERIFY_FAILED", 0)
+  assert sup._tls_style_for(key) == "leaf"
+  sup._remember_tls_style(key, "chain", 0)
+  sup.config["head_unit_experiments"] = False
+  assert sup._tls_style_for(key) == "leaf", "turning experimental fixes off goes back to the standard certificate"
+  text = Supervisor._describe_error("authenticating", ssl.SSLError("[SSL: SSLV3_ALERT_CERTIFICATE_UNKNOWN] sslv3 alert certificate unknown"))
+  assert "refused the comma's certificate" in text and "verify_head_unit" not in text
