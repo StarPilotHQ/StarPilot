@@ -38,7 +38,8 @@ class AlertRenderer:
     self._lane_renderer: NativeAlertRenderer | None = None
     self._lane_visible = False
     self._compact_layout_key = None
-    self._compact_rows = []
+    self._compact_pages = [[]]
+    self._page_started = 0.
     self._previous: OnroadAlert | None = None
     self.text_only_alert_names: frozenset[str] = frozenset()
 
@@ -87,6 +88,8 @@ class AlertRenderer:
         self._lane_visible = False
     compact_y = self._position.update(rect.y - 50 if alert.size == AlertSize.NONE else rect.y) \
       if self.fonts.profile == Profile.COMPACT else rect.y
+    if alert.size != AlertSize.NONE and self._previous is None:
+      self._compact_layout_key = None
     if alert.size == AlertSize.NONE:
       self._alpha.update(0)
       if self._alpha.x <= .01 or self._previous is None:
@@ -172,9 +175,13 @@ class AlertRenderer:
     width, height = rect.width - 48, rect.height - top - 12
     key = text, subtitle, width, height
     if key != self._compact_layout_key:
-      self._compact_rows = self._layout_rows(text, subtitle, width, height)
+      self._compact_pages = self._layout_rows(text, subtitle, width, height)
       self._compact_layout_key = key
-    for line, role, size, spacing, y in self._compact_rows:
+      self._page_started = rl.get_time() if len(self._compact_pages) > 1 else 0.
+    page = 0
+    if len(self._compact_pages) > 1:
+      page = int(max(0., rl.get_time() - self._page_started) / 4) % len(self._compact_pages)
+    for line, role, size, spacing, y in self._compact_pages[page]:
       color = title_color if role == FontRole.DISPLAY else subtitle_color
       self.fonts.draw(line, role, size, rect.x + 24, animated_y + top + y, color, spacing=spacing)
 
@@ -197,7 +204,19 @@ class AlertRenderer:
             rows.append((line, role, size, spacing, y))
             bottom = y + measure(line or ' ').height
             y = bottom
-      if bottom <= height or (title_size == 12 and subtitle_size == 12):
-        return rows
+      if bottom <= height:
+        return [rows]
+      if title_size == 12:
+        # A translation longer than the entire screen still gets every line at reading size.
+        pages, page, offset = [], [], 0.
+        title_rows = [row for row in rows if row[1] == FontRole.DISPLAY]
+        for line, role, size, spacing, y in rows:
+          row_height = self.fonts.measure(line or ' ', role, size, spacing=spacing).height
+          if page and y - offset + row_height > height:
+            pages.append(page)
+            pin = title_rows if role == FontRole.ROMAN and title_rows and rows[len(title_rows)][4] + row_height <= height else []
+            page = pin.copy()
+            offset = y - (rows[len(title_rows)][4] if pin else 0.)
+          page.append((line, role, size, spacing, y - offset))
+        return [*pages, page]
       title_size = max(12, title_size - 2)
-      subtitle_size = max(12, subtitle_size - 2)
