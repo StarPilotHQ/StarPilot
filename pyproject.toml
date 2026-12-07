@@ -140,6 +140,7 @@ lint.select = [
   "TRY203", "TRY400", "TRY401", # try/excepts
   "RUF006", "RUF008", "RUF009", "RUF061", "RUF064", "RUF100", "RUF102", "RUF103", "RUF104",
   "TID251",
+  "PGH", "PLW0602", "PLW1508", "RUF024", "RUF036", "RUF037",
   "PLE", "PLR1704", "T10", "S113",
 ]
 lint.ignore = [
@@ -155,7 +156,13 @@ extend-exclude = ["openpilot/starpilot/galaxy_bluetooth/vendor"]  # unmodified t
 [tool.ruff.lint.per-file-ignores]
 # dbus-next declares D-Bus signatures as string annotations ('s', 'ay', 'a{sv}').
 "openpilot/starpilot/galaxy_bluetooth/bridge/server.py" = ["F722", "F821"]
-"tinygrad_repo/**" = ["S113"]
+"jetlink_repo/**" = ["RUF036"]
+"opendbc_repo/**" = ["PGH003", "PLW1508"]
+"panda/**" = ["PGH003"]
+"sentry_sdk_repo/**" = ["PGH"]
+"teleoprtc_repo/**" = ["PGH", "RUF036"]
+"tinygrad_model_runtime/**" = ["PGH", "PLW0602", "PLW1508", "RUF036"]
+"tinygrad_repo/**" = ["S113", "PGH", "PLW0602", "PLW1508", "RUF036"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "openpilot.starpilot.ui.raylib.rl.measure_text_ex".msg = "Use openpilot.system.ui.lib.text_measure"

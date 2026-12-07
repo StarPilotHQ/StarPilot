@@ -656,7 +656,7 @@ class TestAllThirtyCoordinateProposals(unittest.TestCase):
     roles = trial()['before']
     selector = object.__new__(StableRouteSelector)
     selector.previous = values()
-    selector.rows = dict.fromkeys(roles['training']['windows'] + roles['heldout']['windows'], [])
+    selector.rows = {key: [] for key in roles['training']['windows'] + roles['heldout']['windows']}
     training = coordinate_candidates(self.observations('low_speed_unwillingness', 2), values())
     frozen = json.loads(json.dumps(training))
     for heldout in (training, [], coordinate_candidates(self.observations('early_turn_in', 2), values())):
@@ -1827,7 +1827,7 @@ class TestProvisionalRecommendations(unittest.TestCase):
     roles = trial()['before']
     selector = object.__new__(StableRouteSelector)
     selector.previous = values()
-    selector.rows = dict.fromkeys(roles['training']['windows'] + roles['heldout']['windows'], [])
+    selector.rows = {key: [] for key in roles['training']['windows'] + roles['heldout']['windows']}
     train = {'values': dict(values(), turn_in_boost_left=.005)}
 
     def profile(ids, cohort):

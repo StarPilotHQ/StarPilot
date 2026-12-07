@@ -1218,7 +1218,7 @@ class TestOffroadTrackingPolicy(unittest.TestCase):
       with self.subTest(unsupported_primary=unsupported):
         selector = object.__new__(StableRouteSelector)
         selector.previous = values()
-        selector.rows = dict.fromkeys(roles['training']['windows'] + roles['heldout']['windows'], [])
+        selector.rows = {key: [] for key in roles['training']['windows'] + roles['heldout']['windows']}
         events = []
         heldout_values = dict(independent)
         if unsupported is not None:
@@ -1260,7 +1260,7 @@ class TestOffroadTrackingPolicy(unittest.TestCase):
     profile = {'values': mapped, 'changed_parameters': ('unwind_taper_left',), 'maximum_coordinate_step': 0.005, 'bounded_profile_scale': 1.0}
     selector = object.__new__(StableRouteSelector)
     selector.previous = values()
-    selector.rows = dict.fromkeys(roles['training']['windows'] + roles['heldout']['windows'], [])
+    selector.rows = {key: [] for key in roles['training']['windows'] + roles['heldout']['windows']}
     with patch.object(selector, 'profile', return_value=(profile, {'declared_proposal_only': True})):
       proposed, proof = selector.propose({}, {'cohort': '2:left:unwind', **roles})
     self.assertIsNotNone(proposed)
