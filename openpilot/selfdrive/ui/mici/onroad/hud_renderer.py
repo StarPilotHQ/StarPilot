@@ -148,7 +148,12 @@ class HudRenderer(Widget):
   def _update_state(self) -> None:
     """Update HUD state based on car state and controls state."""
     sm = ui_state.sm
-    if sm.recv_frame["carState"] < ui_state.started_frame:
+    personality = str(sm['selfdriveState'].personality) if ui_state.received_since_started("selfdriveState") else ''
+    if personality and self._personality and personality != self._personality:
+      self._set_speed_changed_time = rl.get_time()
+      self._show_personality = True
+    self._personality = personality
+    if not ui_state.received_since_started("carState"):
       self.is_cruise_set = False
       self.set_speed = SET_SPEED_NA
       self.speed = 0.0
@@ -165,11 +170,8 @@ class HudRenderer(Widget):
     if (set_speed != self.set_speed and engaged) or (engaged and not self._engaged):
       self._set_speed_changed_time = rl.get_time()
       self._show_personality = False
-    personality = str(sm['selfdriveState'].personality)
-    if engaged and self._engaged and self._personality and personality != self._personality:
-      self._set_speed_changed_time = rl.get_time()
-      self._show_personality = True
-    self._personality = personality
+    if self._engaged and not engaged and not self._show_personality:
+      self._set_speed_changed_time = 0
     self._engaged = engaged
     self.set_speed = set_speed
     self.is_cruise_set = 0 < self.set_speed < SET_SPEED_NA
@@ -242,7 +244,7 @@ class HudRenderer(Widget):
     """Draw the MAX speed indicator box."""
     visible = 0 <= rl.get_time() - self._set_speed_changed_time < SET_SPEED_PERSISTENCE and self._can_draw_top_icons
     alpha = self._set_speed_alpha_filter.update(visible and not self._show_personality and self._engaged and self.is_cruise_set)
-    personality_alpha = self._personality_alpha_filter.update(visible and self._show_personality and self._engaged)
+    personality_alpha = self._personality_alpha_filter.update(visible and self._show_personality)
     if personality_alpha > 1e-2:
       color = rl.Color(255, 255, 255, int(230 * personality_alpha))
       rl.draw_text_ex(self._font_bold, tr(self._personality), rl.Vector2(rect.x + 17, rect.y + 6), FONT_SIZES.personality, 0, color)
