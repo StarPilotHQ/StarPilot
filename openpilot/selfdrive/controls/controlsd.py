@@ -656,6 +656,9 @@ class Controls:
                  kona_tau + getattr(self, "bolt_smoothing", 0.))
     if getattr(self, "volkswagen_smoothing", None) is not None:
       lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
+      if isinstance(self.LaC, LatControlTorque) and self.LaC.chronos_response is not None:
+        self.LaC.chronos_active = (self.volkswagen_smoothing.chronos_active and not model_v2.big and
+                                           self.sm.all_checks(['modelV2']))
 
     if self.highway_smoothing_supported:
       preferences = getattr(self, "live_steering_preferences", None)
