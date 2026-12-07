@@ -491,19 +491,13 @@ class StatusEdge:
       if not self._software_glow:
         self._software_glow = [self._glow_tile(src, dst) for src, dst in self.glow_tiles]
       intensity = round(min(abs(pulse) / .48, 1.0) * 255)
-      tint = rl.Color(intensity, intensity, intensity, 255)
-      # Screen blend RGB while preserving framebuffer alpha.
-      rl.rl_set_blend_factors_separate(0x0307, 1, 0, 1, 0x8006, 0x8006)
-      rl.begin_blend_mode(rl.BlendMode.BLEND_CUSTOM_SEPARATE)
-      try:
-        for dest, warm, cool in self._software_glow:
-          texture = warm if pulse > 0 else cool
-          source = rl.Rectangle(0, 0, texture.width, texture.height)
+      tint = rl.Color(255, 255, 255, intensity)
+      for dest, warm, cool in self._software_glow:
+        texture = warm if pulse > 0 else cool
+        source = rl.Rectangle(0, 0, texture.width, texture.height)
+        rl.draw_texture_pro(texture, source, dest, self.zero, 0., tint)
+        if self._compact_boost and pulse < 0:
           rl.draw_texture_pro(texture, source, dest, self.zero, 0., tint)
-          if self._compact_boost and pulse < 0:
-            rl.draw_texture_pro(texture, source, dest, self.zero, 0., tint)
-      finally:
-        rl.end_blend_mode()
 
   def _close_software_glow(self):
     if rl.is_window_ready():
@@ -555,9 +549,11 @@ class StatusEdge:
 
     def texture(stops, amount):
       h, w = distance.shape
-      pixels = np.full((h, w, 4), 255, dtype=np.uint8)
+      pixels = np.empty((h, w, 4), dtype=np.uint8)
       for index, channel in enumerate(zip(*stops, strict=True)):
-        pixels[..., index] = np.rint(np.interp(u, np.arange(4), channel) * (.48 * bezel * amount))
+        pixels[..., index] = np.rint(np.interp(u, np.arange(4), channel))
+      # Software Raylib ignores custom screen blend factors. Fade the glow through alpha.
+      pixels[..., 3] = np.rint(255 * .48 * bezel * amount)
       image = rl.Image(pixels, w, h, 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
       return rl.load_texture_from_image(image)
 
