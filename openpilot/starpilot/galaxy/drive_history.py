@@ -145,52 +145,62 @@ class DriveHistory:
         else:
           result['scanIncomplete'] = True
 
-      scanned = 0
+      listed = []
       with os.scandir(root_fd) as entries:
-        for entry in entries:
-          scanned += 1
+        for scanned, entry in enumerate(entries, 1):
           if scanned > MAX_ROOT_ENTRIES:
             result['scanIncomplete'] = True
             break
           matched = SEGMENT_NAME.fullmatch(entry.name)
           if matched is None or '/' in entry.name:
             continue
-          route_id = matched.group('route').replace('_', '|')
-          number_text = matched.group('number')
-          if len(number_text) > 6:
-            omit(route_id, 'Invalid segment number')
-            continue
-          if isolate_route_errors and route_id in route_errors:
-            continue
-          number = int(number_text)
-          if route_id not in routes and len(routes) >= self.max_routes:
-            result['scanIncomplete'] = True
-            continue
-          existing = routes.get(route_id)
-          if existing is not None and number in existing:
-            omit(route_id, 'Duplicate original segment number')
-            continue
-          if existing is not None and len(existing) >= self.max_segments_per_route:
-            omit(route_id, 'Route segment limit exceeded')
-            continue
-          if segment_count >= self.max_segments:
-            result['scanIncomplete'] = True
-            continue
           try:
-            files, incomplete, file_time, provider = _segment_files(root_fd, entry.name)
-          except (ValueError, RuntimeError) as error:
-            if not isolate_route_errors:
-              raise
-            omit(route_id, str(error)[:160])
-            continue
-          if incomplete:
-            omit(route_id, 'Recording directory is unreadable or changed during inventory')
-          if files is None:
-            if isolate_route_errors:
-              omit(route_id, 'Recording segment is open, empty or unavailable')
-            continue
-          routes.setdefault(route_id, {})[number] = {'number': number, 'segmentName': entry.name, 'files': files, 'fileTime': file_time, 'provider': provider}
-          segment_count += 1
+            modified = entry.stat(follow_symlinks=False).st_mtime
+          except OSError:
+            modified = 0.0
+          listed.append((entry, matched, modified))
+      newest: dict[str, float] = {}
+      for _, matched, modified in listed:
+        newest[matched.group('route')] = max(newest.get(matched.group('route'), 0.0), modified)
+      listed.sort(key=lambda item: (-newest[item[1].group('route')], item[1].group('route'), len(item[1].group('number')),
+                                    item[1].group('number')))
+      for entry, matched, _ in listed:
+        route_id = matched.group('route').replace('_', '|')
+        number_text = matched.group('number')
+        if len(number_text) > 6:
+          omit(route_id, 'Invalid segment number')
+          continue
+        if isolate_route_errors and route_id in route_errors:
+          continue
+        number = int(number_text)
+        if route_id not in routes and len(routes) >= self.max_routes:
+          result['scanIncomplete'] = True
+          continue
+        existing = routes.get(route_id)
+        if existing is not None and number in existing:
+          omit(route_id, 'Duplicate original segment number')
+          continue
+        if existing is not None and len(existing) >= self.max_segments_per_route:
+          omit(route_id, 'Route segment limit exceeded')
+          continue
+        if segment_count >= self.max_segments:
+          result['scanIncomplete'] = True
+          continue
+        try:
+          files, incomplete, file_time, provider = _segment_files(root_fd, entry.name)
+        except (ValueError, RuntimeError) as error:
+          if not isolate_route_errors:
+            raise
+          omit(route_id, str(error)[:160])
+          continue
+        if incomplete:
+          omit(route_id, 'Recording directory is unreadable or changed during inventory')
+        if files is None:
+          if isolate_route_errors:
+            omit(route_id, 'Recording segment is open, empty or unavailable')
+          continue
+        routes.setdefault(route_id, {})[number] = {'number': number, 'segmentName': entry.name, 'files': files, 'fileTime': file_time, 'provider': provider}
+        segment_count += 1
       if not _same_directory(root_fd, None, self.root):
         raise DriveHistoryUnavailable
       result['routes'] = [
