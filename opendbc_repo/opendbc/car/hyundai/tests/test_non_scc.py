@@ -180,3 +180,41 @@ class TestNonSccFamily(unittest.TestCase):
     self.assertIsNone(radar.update((1_100_000_000, [first])))
     out = radar.update((1_200_000_000, [trigger]))
     self.assertEqual(len(out.points), 0)  # old source cannot revive at a delayed trigger
+
+
+def test_early_kona_ev_label_cruise_requires_exact_firmware_and_non_scc_layout():
+  from opendbc.car.hyundai.discovery import kona_ev_non_scc_candidate
+
+  fingerprint = gen_empty_fingerprint()
+  fingerprint[0].update({0x251: 8, 0x371: 8, 0x386: 8, 0x394: 8, 0x4F1: 4, 0x50C: 8, 0x592: 8})
+  fingerprint[2].update({0x340: 8, 0x38D: 8})
+  fw = [
+    CarParams.CarFw(ecu='eps', address=0x7D4, brand='hyundai', fwVersion=b'\xf1\x00OS  MDPS C 1.00 1.04 56310K4000\x00 4OEDC104'),
+    CarParams.CarFw(ecu='fwdCamera', address=0x7C4, brand='hyundai',
+                    fwVersion=b'\xf1\x00OSE LKAS AT USA LHD 1.00 1.00 95740-K4300 W50'),
+  ]
+  candidate = CAR.HYUNDAI_KONA_EV_NON_SCC
+  assert kona_ev_non_scc_candidate(fingerprint, fw) == candidate
+  assert kona_ev_non_scc_candidate(fingerprint, fw[:1]) is None
+  assert kona_ev_non_scc_candidate(fingerprint, [*fw, CarParams.CarFw(ecu='fwdRadar', address=0x7D0)]) is None
+  for address in (0x329, 0x420, 0x421):
+    fingerprint[2][address] = 8
+    assert kona_ev_non_scc_candidate(fingerprint, fw) is None
+    del fingerprint[2][address]
+
+  cp = params(candidate, fingerprint, fw)
+  cp.carFw = fw
+  ci = CarInterface(cp)
+  parser = ci.can_parsers[Bus.pt]
+  assert 'EMS12' not in parser.vl
+  assert cp.pcmCruise and not cp.openpilotLongitudinalControl and not cp.dashcamOnly
+  assert cp.safetyConfigs[-1].safetyParam == params(candidate, fingerprint).safetyConfigs[-1].safetyParam
+  packer = CANPacker(DBC[candidate][Bus.pt])
+  for i, available, enabled in ((0, 0, 1), (1, 1, 1), (2, 1, 0)):
+    frames = [packer.make_can_msg('LABEL11', 0, {'CC_React': available, 'CC_Engaged': enabled}),
+              packer.make_can_msg('E_EMS11', 0, {'Cruise_Limit_Target': 72})]
+    parser.update((1_000_000_000 + i * 100_000_000, frames))
+    state = ci.CS.update(ci.can_parsers)
+    assert state.cruiseState.available == bool(available)
+    assert state.cruiseState.enabled == bool(available and enabled)
+    assert abs(state.cruiseState.speed - 20.) < .001
