@@ -701,7 +701,9 @@ jobs:
       continue-on-error: true
       with:
         name: diff_report_${{ github.event.number }}
-        path: openpilot/selfdrive/test/process_replay/diff_report.txt
+        path: |
+          openpilot/selfdrive/test/process_replay/diff_report.txt
+          openpilot/selfdrive/test/process_replay/diff_report.json
     - name: Checkout ci-artifacts
       if: github.repository == 'commaai/openpilot' && github.ref == 'refs/heads/master'
       uses: actions/checkout@v7
