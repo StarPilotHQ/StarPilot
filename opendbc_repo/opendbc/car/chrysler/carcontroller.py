@@ -65,17 +65,18 @@ class CarController(CarControllerBase):
         can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, resume=True))
 
     # Pacifica Hybrid ACC Eco: remember max cruise speed and pace stock ACC via ACC_Decel / ACC_Accel
-    eco_cmd = self.pacifica_eco.update(
+    eco_cmd, eco_offset = self.pacifica_eco.update(
       self.frame,
       DT_CTRL,
       enabled=CS.out.cruiseState.enabled,
       can_valid=CS.out.canValid and not CS.out.canTimeout,
+      button_counter=CS.button_counter,
       v_ego_ms=CS.out.vEgo,
       acc_speed_ms=CS.out.cruiseState.speed,
       gas_pressed=CS.out.gasPressed,
       brake_pressed=CS.out.brakePressed,
       pause_stock_acc=pause_stock_acc,
-      can_send_button=can_send_button and not sent_button,
+      can_send_button=not sent_button,
       driver_accel=CS.cruise_buttons["accel"],
       driver_decel=CS.cruise_buttons["decel"],
       driver_resume=CS.cruise_buttons["resume"],
@@ -83,10 +84,10 @@ class CarController(CarControllerBase):
     )
     if eco_cmd == "decel":
       self.last_button_frame = self.frame
-      can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, decel=True))
+      can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + eco_offset, das_bus, decel=True))
     elif eco_cmd == "accel":
       self.last_button_frame = self.frame
-      can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, accel=True))
+      can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + eco_offset, das_bus, accel=True))
 
     # HUD alerts
     if self.frame % 25 == 0:

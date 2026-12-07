@@ -8,7 +8,8 @@ PACIFICA_HYBRID_ECO_MIN_SET_MPH = 20
 PACIFICA_HYBRID_ECO_FLAG_SHIFT = 4
 PACIFICA_HYBRID_ECO_FLAG_MASK = 0x7 << PACIFICA_HYBRID_ECO_FLAG_SHIFT
 
-ECO_BUTTON_COOLDOWN_S = 0.2
+# Matches jvePilot wheel_button_control: 3-frame button burst followed by 1 neutral frame
+ECO_BUTTON_OFFSETS = (1, 1, 0, None)
 DRIVER_BUTTON_HOLD_OFF_S = 0.35
 
 
@@ -62,38 +63,56 @@ class PacificaHybridEcoPacer:
   def __init__(self, max_future_speed_mph: int):
     self.max_future_speed_mph = clip_pacifica_hybrid_eco_mph(max_future_speed_mph)
     self.max_speed_mph: int | None = None
+    self.last_max_speed_mph: int | None = None
+    self.last_paced_speed_mph: int | None = None
     self.prev_acc_speed_mph: int | None = None
     self.was_enabled = False
-    self.last_eco_cmd_frame = -1000
+    self.last_button_counter = -1
+    self.button_frame = -1
     self.last_driver_btn_frame = -1000
 
-  def reset(self) -> None:
+  def _disengage(self) -> None:
+    if self.was_enabled and self.max_speed_mph is not None:
+      self.last_max_speed_mph = self.max_speed_mph
+      self.last_paced_speed_mph = self.prev_acc_speed_mph
     self.max_speed_mph = None
     self.prev_acc_speed_mph = None
     self.was_enabled = False
+    self.button_frame = -1
 
-  def update(self, frame: int, dt: float, *, enabled: bool, can_valid: bool,
+  def update(self, frame: int, dt: float, *, enabled: bool, can_valid: bool, button_counter: int,
              v_ego_ms: float, acc_speed_ms: float, gas_pressed: bool, brake_pressed: bool,
              pause_stock_acc: bool, can_send_button: bool,
              driver_accel: bool = False, driver_decel: bool = False,
-             driver_resume: bool = False, driver_cancel: bool = False) -> str | None:
+             driver_resume: bool = False, driver_cancel: bool = False) -> tuple[str | None, int]:
     if self.max_future_speed_mph <= 0:
-      return None
+      return None, 0
 
-    if not enabled or not can_valid or pause_stock_acc or driver_cancel:
-      self.reset()
-      return None
+    if not can_valid:
+      return None, 0
+
+    if not enabled or pause_stock_acc or driver_cancel:
+      self._disengage()
+      return None, 0
 
     acc_speed_mph = round(acc_speed_ms * CV.MS_TO_MPH)
     v_ego_mph = v_ego_ms * CV.MS_TO_MPH
 
-    if not self.was_enabled or self.max_speed_mph is None:
-      self.max_speed_mph = max(PACIFICA_HYBRID_ECO_MIN_SET_MPH, acc_speed_mph)
-      self.prev_acc_speed_mph = acc_speed_mph
-      self.was_enabled = True
-
     if driver_accel or driver_decel or driver_resume:
       self.last_driver_btn_frame = frame
+
+    if not self.was_enabled or self.max_speed_mph is None:
+      restore_prev = (
+        self.last_max_speed_mph is not None and
+        not (driver_accel or driver_decel) and
+        (driver_resume or (self.last_paced_speed_mph is not None and acc_speed_mph <= self.last_paced_speed_mph + 1))
+      )
+      if restore_prev:
+        self.max_speed_mph = max(self.last_max_speed_mph, acc_speed_mph)
+      else:
+        self.max_speed_mph = max(PACIFICA_HYBRID_ECO_MIN_SET_MPH, acc_speed_mph)
+      self.prev_acc_speed_mph = acc_speed_mph
+      self.was_enabled = True
 
     in_driver_window = (frame - self.last_driver_btn_frame) * dt <= DRIVER_BUTTON_HOLD_OFF_S
 
@@ -106,18 +125,23 @@ class PacificaHybridEcoPacer:
       else:
         self.max_speed_mph = max(PACIFICA_HYBRID_ECO_MIN_SET_MPH, self.max_speed_mph + delta_mph)
 
+    if button_counter == self.last_button_counter:
+      return None, 0
+    self.last_button_counter = button_counter
+    self.button_frame += 1
+
     if not can_send_button or in_driver_window or gas_pressed or brake_pressed:
-      return None
-    if (frame - self.last_eco_cmd_frame) * dt < ECO_BUTTON_COOLDOWN_S:
-      return None
+      return None, 0
+
+    offset = ECO_BUTTON_OFFSETS[self.button_frame % len(ECO_BUTTON_OFFSETS)]
+    if offset is None:
+      return None, 0
 
     eco_cap_mph = max(PACIFICA_HYBRID_ECO_MIN_SET_MPH, v_ego_mph + self.max_future_speed_mph)
     target_mph = round(min(self.max_speed_mph, eco_cap_mph))
 
     if target_mph < acc_speed_mph and acc_speed_mph > PACIFICA_HYBRID_ECO_MIN_SET_MPH:
-      self.last_eco_cmd_frame = frame
-      return "decel"
+      return "decel", offset
     if target_mph > acc_speed_mph:
-      self.last_eco_cmd_frame = frame
-      return "accel"
-    return None
+      return "accel", offset
+    return None, 0

@@ -44,51 +44,65 @@ class TestPacificaHybridEco(unittest.TestCase):
         self.assertEqual(pacifica_hybrid_eco_mph(cp), 0)
         self.assertFalse(cp.safetyConfigs[0].safetyParam & ChryslerSafetyFlags.PACIFICA_HYBRID_ECO)
 
-  def test_pacer_remembers_max_speed_and_paces_down_and_up(self):
+  def test_pacer_burst_cadence_and_traffic_slowdown_recovery(self):
     pacer = PacificaHybridEcoPacer(4)
-    # Engage ACC at 65 mph while going 30 mph -> max_speed_mph=65, sends decel toward 34 mph
-    cmd = pacer.update(100, DT_CTRL, enabled=True, can_valid=True,
-                       v_ego_ms=30.0 * CV.MPH_TO_MS, acc_speed_ms=65.0 * CV.MPH_TO_MS,
-                       gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True)
-    self.assertEqual(cmd, "decel")
+    # Engage at 65 mph while slowing to 20 mph -> 3-on / 1-off burst [1, 1, 0, None]
+    results = []
+    for i in range(4):
+      results.append(pacer.update(
+        100 + i * 2, DT_CTRL, enabled=True, can_valid=True, button_counter=i + 1,
+        v_ego_ms=20.0 * CV.MPH_TO_MS, acc_speed_ms=65.0 * CV.MPH_TO_MS,
+        gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True,
+      ))
+    self.assertEqual(results, [("decel", 1), ("decel", 1), ("decel", 0), (None, 0)])
     self.assertEqual(pacer.max_speed_mph, 65)
 
-    # Stock ACC responds by stepping down to 34 mph (attributed to our decel) -> max stays 65
-    cmd = pacer.update(125, DT_CTRL, enabled=True, can_valid=True,
-                       v_ego_ms=30.0 * CV.MPH_TO_MS, acc_speed_ms=34.0 * CV.MPH_TO_MS,
-                       gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True)
+    # Transient can_valid glitch while at 24 mph must NOT wipe max_speed_mph
+    cmd, _ = pacer.update(
+      110, DT_CTRL, enabled=True, can_valid=False, button_counter=5,
+      v_ego_ms=20.0 * CV.MPH_TO_MS, acc_speed_ms=24.0 * CV.MPH_TO_MS,
+      gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True,
+    )
     self.assertIsNone(cmd)
     self.assertEqual(pacer.max_speed_mph, 65)
 
-    # Car accelerates to 32 mph -> target = 36 > 34 -> sends accel to pace back up
-    cmd = pacer.update(150, DT_CTRL, enabled=True, can_valid=True,
-                       v_ego_ms=32.0 * CV.MPH_TO_MS, acc_speed_ms=34.0 * CV.MPH_TO_MS,
-                       gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True)
-    self.assertEqual(cmd, "accel")
+    # Traffic clears: car accelerates to 21 mph -> target = 25 > 24 -> sends accel burst
+    cmd, offset = pacer.update(
+      112, DT_CTRL, enabled=True, can_valid=True, button_counter=6,
+      v_ego_ms=21.0 * CV.MPH_TO_MS, acc_speed_ms=24.0 * CV.MPH_TO_MS,
+      gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True,
+    )
+    self.assertEqual((cmd, offset), ("accel", 1))
     self.assertEqual(pacer.max_speed_mph, 65)
 
-    # Car reaches 63 mph with ACC at 65 mph -> target = min(65, 67) = 65 -> no button sent
-    cmd = pacer.update(200, DT_CTRL, enabled=True, can_valid=True,
-                       v_ego_ms=63.0 * CV.MPH_TO_MS, acc_speed_ms=65.0 * CV.MPH_TO_MS,
-                       gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True)
-    self.assertIsNone(cmd)
+    # Brief disengage at 24 mph followed by resume restores 65 mph max
+    pacer.update(
+      120, DT_CTRL, enabled=False, can_valid=True, button_counter=7,
+      v_ego_ms=21.0 * CV.MPH_TO_MS, acc_speed_ms=24.0 * CV.MPH_TO_MS,
+      gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True,
+    )
+    cmd, offset = pacer.update(
+      130, DT_CTRL, enabled=True, can_valid=True, button_counter=8,
+      v_ego_ms=22.0 * CV.MPH_TO_MS, acc_speed_ms=24.0 * CV.MPH_TO_MS,
+      gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True,
+    )
     self.assertEqual(pacer.max_speed_mph, 65)
+    self.assertEqual((cmd, offset), ("accel", 1))
 
   def test_pacer_respects_driver_button_adjustments(self):
     pacer = PacificaHybridEcoPacer(4)
-    pacer.update(100, DT_CTRL, enabled=True, can_valid=True,
+    pacer.update(100, DT_CTRL, enabled=True, can_valid=True, button_counter=1,
                  v_ego_ms=35.0 * CV.MPH_TO_MS, acc_speed_ms=65.0 * CV.MPH_TO_MS,
                  gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True)
-    pacer.update(120, DT_CTRL, enabled=True, can_valid=True,
+    pacer.update(102, DT_CTRL, enabled=True, can_valid=True, button_counter=2,
                  v_ego_ms=35.0 * CV.MPH_TO_MS, acc_speed_ms=39.0 * CV.MPH_TO_MS,
                  gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True)
     self.assertEqual(pacer.max_speed_mph, 65)
 
-    # Driver taps SET+ -> stock ACC bumps 39 -> 40, max_speed_mph becomes 66, no spoofed button sent
-    cmd = pacer.update(140, DT_CTRL, enabled=True, can_valid=True,
-                       v_ego_ms=35.0 * CV.MPH_TO_MS, acc_speed_ms=40.0 * CV.MPH_TO_MS,
-                       gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True,
-                       driver_accel=True)
+    cmd, _ = pacer.update(104, DT_CTRL, enabled=True, can_valid=True, button_counter=3,
+                          v_ego_ms=35.0 * CV.MPH_TO_MS, acc_speed_ms=40.0 * CV.MPH_TO_MS,
+                          gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True,
+                          driver_accel=True)
     self.assertIsNone(cmd)
     self.assertEqual(pacer.max_speed_mph, 66)
 
@@ -97,6 +111,7 @@ class TestPacificaHybridEco(unittest.TestCase):
     apply_pacifica_hybrid_eco(cp, 3)
     ci = CarInterface(cp)
     ci.CC.frame = 100
+    ci.CS.button_counter = 1
     ci.CS.out.canValid = True
     ci.CS.out.canTimeout = False
     ci.CS.out.cruiseState.enabled = True
@@ -110,19 +125,21 @@ class TestPacificaHybridEco(unittest.TestCase):
     self.assertEqual(button_msgs[0][1][0], 0x08)  # ACC_Decel
 
     # Stock ACC settled at 33 mph, car accelerates to 32 mph -> target 35 -> sends ACC_Accel
-    ci.CC.frame = 125
+    ci.CC.frame = 102
+    ci.CS.button_counter = 2
     ci.CS.out.cruiseState.speed = 33.0 * CV.MPH_TO_MS
     ci.CS.out.vEgo = 32.0 * CV.MPH_TO_MS
-    _, sends = ci.CC.update(cc.as_reader(), ci.CS, 1_250_000_000)
+    _, sends = ci.CC.update(cc.as_reader(), ci.CS, 1_020_000_000)
     button_msgs = [m for m in sends if m[0] == 0x23B]
     self.assertEqual(len(button_msgs), 1)
     self.assertEqual(button_msgs[0][1][0], 0x04)  # ACC_Accel
 
     # Gas pressed: no button press sent
-    ci.CC.frame = 200
+    ci.CC.frame = 104
+    ci.CS.button_counter = 3
     ci.CS.out.vEgo = 35.0 * CV.MPH_TO_MS
     ci.CS.out.gasPressed = True
-    _, sends = ci.CC.update(cc.as_reader(), ci.CS, 2_000_000_000)
+    _, sends = ci.CC.update(cc.as_reader(), ci.CS, 1_040_000_000)
     self.assertEqual([m for m in sends if m[0] == 0x23B], [])
 
 
