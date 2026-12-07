@@ -70,6 +70,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.FACTOR_MULT = PROFILES[self.profile][1]
     self.canfd = bool(cp.flags & HyundaiFlags.CANFD)
     self.ioniq_5_hda2 = self.profile == 'ioniq_5' and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
+    self.ev6_hda2 = self.profile == 'kia_ev6' and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     self.carnival_hev = cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN
     self.requested_curvature = 0.0
     self.future_lateral_accel = 0.0
@@ -222,8 +223,14 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     if self.profile == 'kia_stinger_2022':
       return value * shaping.get_kia_stinger_2022_center_taper_scale(setpoint, speed)
     if self.profile == 'kia_ev6':
-      return (value * shaping.get_kia_ev6_low_speed_center_taper_scale(setpoint, speed) *
-              shaping.get_kia_ev6_center_output_scale(setpoint, speed, self.future_lateral_accel))
+      scale = (shaping.get_kia_ev6_low_speed_center_taper_scale(setpoint, speed) *
+               shaping.get_kia_ev6_center_output_scale(setpoint, speed, self.future_lateral_accel))
+      if self.ev6_hda2 and 7.5 < speed < 23.0 and not (self.steering_pressed or self.previous_pressed):
+        speed_weight = np.interp(speed, (7.5, 10.5, 16.0, 23.0), (0.0, 1.0, 1.0, 0.0))
+        demand = max(abs(setpoint), abs(self.future_lateral_accel))
+        center_weight = np.interp(demand, (0.17, 0.45), (1.0, 0.0))
+        scale *= 1.0 - 0.20 * speed_weight * center_weight
+      return float(value * scale)
     if self.profile == 'kia_carnival':
       return (
         value
