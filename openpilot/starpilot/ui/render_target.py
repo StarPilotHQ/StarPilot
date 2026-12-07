@@ -4,9 +4,7 @@ import ctypes
 from functools import cache
 
 import numpy as np
-from raylib_nb._backend import native
-
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import native, rl
 
 
 @cache
