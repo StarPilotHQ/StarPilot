@@ -8,7 +8,7 @@ from opendbc.car.lateral import apply_meas_steer_torque_limits
 from opendbc.car.chrysler import chryslercan
 from opendbc.car.chrysler.aol_contract import qualified as aol_qualified
 from opendbc.car.chrysler.brake_hold import brake_hold_supported, create_das_3_command
-from opendbc.car.chrysler.pacifica_eco import pacifica_hybrid_eco_mph
+from opendbc.car.chrysler.pacifica_eco import PacificaHybridEcoPacer, pacifica_hybrid_eco_mph
 from opendbc.car.chrysler.values import CUSW_CARS, RAM_CARS, RAM_DT, CarControllerParams, ChryslerFlags
 from opendbc.car.structs import CarState
 from opendbc.car.interfaces import CarControllerBase
@@ -23,8 +23,7 @@ class CarController(CarControllerBase):
     self.last_lkas_falling_edge = 0
     self.lkas_control_bit_prev = False
     self.last_button_frame = 0
-    self.pacifica_eco_mph = pacifica_hybrid_eco_mph(CP)
-    self.last_eco_decel_frame = 0
+    self.pacifica_eco = PacificaHybridEcoPacer(pacifica_hybrid_eco_mph(CP))
     self.jeep_hold_replay = "REPLAY" in os.environ
     self.jeep_decel = -2.0
     self.last_das_3_counter = -1
@@ -43,33 +42,51 @@ class CarController(CarControllerBase):
     lkas_active = CC.latActive and self.lkas_control_bit_prev
 
     # cruise buttons
-    if (self.frame - self.last_button_frame) * DT_CTRL > 0.05:
-      das_bus = 2 if self.CP.carFingerprint in RAM_CARS else 0
+    das_bus = 2 if self.CP.carFingerprint in RAM_CARS else 0
+    pause_stock_acc = bool(aol_qualified(self.CP, marked_only=True) and
+      CS.aol_pause_longitudinal and 0 < CS.aol_pause_longitudinal_stamp_ns <= now_nanos and
+      now_nanos - CS.aol_pause_longitudinal_stamp_ns <= 30_000_000 and
+      CS.out.canValid and not CS.out.canTimeout)
+    can_send_button = (self.frame - self.last_button_frame) * DT_CTRL > 0.05
+    sent_button = False
 
+    if can_send_button:
       # ACC cancellation
-      pause_stock_acc = bool(aol_qualified(self.CP, marked_only=True) and
-        CS.aol_pause_longitudinal and 0 < CS.aol_pause_longitudinal_stamp_ns <= now_nanos and
-        now_nanos - CS.aol_pause_longitudinal_stamp_ns <= 30_000_000 and
-        CS.out.canValid and not CS.out.canTimeout)
       if CC.cruiseControl.cancel or (pause_stock_acc and CS.out.cruiseState.enabled):
         self.last_button_frame = self.frame
+        sent_button = True
         can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, cancel=True))
 
       # ACC resume from standstill
       elif (CC.cruiseControl.resume and not pause_stock_acc and
             (not aol_qualified(self.CP, marked_only=True) or CS.out.cruiseState.enabled)):
         self.last_button_frame = self.frame
+        sent_button = True
         can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, resume=True))
 
-      # Pacifica Hybrid ACC Eco: passively cap stock ACC setpoint ahead of vEgo via ACC_Decel
-      elif (self.pacifica_eco_mph > 0 and not pause_stock_acc and
-            CS.out.cruiseState.enabled and not CS.out.gasPressed and not CS.out.brakePressed and
-            CS.out.canValid and not CS.out.canTimeout and
-            (self.frame - self.last_eco_decel_frame) * DT_CTRL >= 0.5 and
-            CS.out.cruiseState.speed - CS.out.vEgo > self.pacifica_eco_mph * CV.MPH_TO_MS):
-        self.last_button_frame = self.frame
-        self.last_eco_decel_frame = self.frame
-        can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, decel=True))
+    # Pacifica Hybrid ACC Eco: remember max cruise speed and pace stock ACC via ACC_Decel / ACC_Accel
+    eco_cmd = self.pacifica_eco.update(
+      self.frame,
+      DT_CTRL,
+      enabled=CS.out.cruiseState.enabled,
+      can_valid=CS.out.canValid and not CS.out.canTimeout,
+      v_ego_ms=CS.out.vEgo,
+      acc_speed_ms=CS.out.cruiseState.speed,
+      gas_pressed=CS.out.gasPressed,
+      brake_pressed=CS.out.brakePressed,
+      pause_stock_acc=pause_stock_acc,
+      can_send_button=can_send_button and not sent_button,
+      driver_accel=CS.cruise_buttons["accel"],
+      driver_decel=CS.cruise_buttons["decel"],
+      driver_resume=CS.cruise_buttons["resume"],
+      driver_cancel=CS.cruise_buttons["cancel"],
+    )
+    if eco_cmd == "decel":
+      self.last_button_frame = self.frame
+      can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, decel=True))
+    elif eco_cmd == "accel":
+      self.last_button_frame = self.frame
+      can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, accel=True))
 
     # HUD alerts
     if self.frame % 25 == 0:

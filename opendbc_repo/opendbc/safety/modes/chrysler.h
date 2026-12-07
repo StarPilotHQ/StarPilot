@@ -153,9 +153,10 @@ static bool chrysler_tx_hook(const CANPacket_t *msg) {
     }
   }
 
-  // FORCE CANCEL: only the cancel button press is allowed (plus ACC_Decel when Pacifica Eco is active)
+  // FORCE CANCEL: only the cancel button press is allowed (plus ACC_Accel/ACC_Decel when Pacifica Eco is active)
   if (msg->addr == CHRYSLER_ADDR(CRUISE_BUTTONS)) {
     const bool is_cancel = msg->data[0] == 1U;
+    const bool is_accel = msg->data[0] == 0x04U;
     const bool is_decel = msg->data[0] == 0x08U;
     const bool is_resume = msg->data[0] == 0x10U;
     if (is_cancel && chrysler_jeep_hold) {
@@ -165,7 +166,7 @@ static bool chrysler_tx_hook(const CANPacket_t *msg) {
     const bool hold_resume = chrysler_hold_armed && chrysler_hold_ready() && ((chrysler_hold_stock[2] & 0x20U) == 0U) &&
                              (chrysler_get_checksum(msg) == chrysler_compute_checksum(msg));
     const bool allowed = is_cancel || (is_resume && (controls_allowed || hold_resume)) ||
-                         (is_decel && chrysler_pacifica_eco && controls_allowed);
+                         ((is_accel || is_decel) && chrysler_pacifica_eco && controls_allowed);
     if (!allowed) {
       tx = false;
     }
