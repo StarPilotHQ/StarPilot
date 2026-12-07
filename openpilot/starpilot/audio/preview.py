@@ -59,7 +59,7 @@ def play_saved_alert(key, *, params, context, sound, audio, alert, now=time.mono
   context.evidence_wait_ms = 0
   sound.refresh_saved_volumes(now())
   if key == AOL_ENGAGE_VOLUME:
-    sound.update_alert(alert, engagement_volume=key)
+    sound.update_alert(alert, chime_volume=key)
   else:
     sound.update_alert(alert)
   samples = sound.loaded_sounds[alert]

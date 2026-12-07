@@ -18,13 +18,13 @@ VOLUMES = (
   ("WarningSoftVolume", "Soft Warning", 25),
   ("RefuseVolume", "Engagement Refused", 0),
   ("PromptDistractedVolume", "Distracted Driver", 0),
-  (AOL_ENGAGE_VOLUME, "AOL Engagement Chime", 0),
-  (ACC_ENGAGE_VOLUME, "ACC Engagement Chime", 0),
-  ("DisengageVolume", "Disengagement Alert", 0),
+  (AOL_ENGAGE_VOLUME, "AOL Engage / Disengage", 0),
+  (ACC_ENGAGE_VOLUME, "Cruise Engage / Disengage", 0),
   ("PromptVolume", "General Prompt", 0),
 )
 SPECS = {key: (label, minimum) for key, label, minimum in VOLUMES}
 SPECS["EngageVolume"] = ("Engagement Chime", 0)
+SPECS["DisengageVolume"] = ("Disengagement Alert", 0)
 
 
 @dataclass(frozen=True)

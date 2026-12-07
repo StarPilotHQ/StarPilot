@@ -49,7 +49,7 @@ class SoundsSettingsTests(unittest.TestCase):
 
   def test_absence_auto_no_writes_and_native_registry(self):
     state = self.owner.snapshot()
-    self.assertEqual(len(state.rows), 14)
+    self.assertEqual(len(state.rows), 13)
     for key, _, _ in VOLUMES:
       self.assertEqual(self.row(key).value, "Auto")
       self.assertEqual((self.row(key).step, self.row(key).maximum, self.row(key).unit), (5.0, 100.0, "%"))
@@ -78,7 +78,8 @@ class SoundsSettingsTests(unittest.TestCase):
     self.params.put("EngageVolume", 65, block=True)
     aol = self.row("AolEngageVolume")
     acc = self.row("AccEngageVolume")
-    self.assertEqual((aol.label, acc.label), ("AOL Engagement Chime", "ACC Engagement Chime"))
+    self.assertEqual((aol.label, acc.label), ("AOL Engage / Disengage", "Cruise Engage / Disengage"))
+    self.assertNotIn("DisengageVolume", {row.key for row in self.owner.snapshot().rows})
     self.assertEqual((aol.value, acc.value), ("65", "65"))
     self.assertEqual((aol.source, acc.source), (None, None))
     self.assertTrue(self.owner.apply(FeatureSettingsRequest(acc.key, acc.source, "0")))
@@ -86,8 +87,8 @@ class SoundsSettingsTests(unittest.TestCase):
     self.assertEqual(read_volume(self.params, "AolEngageVolume").value, 65)
     self.assertEqual(self.params.get("EngageVolume"), 65)
 
-  def test_historical_zero_levels_for_refuse_and_disengage(self):
-    for key in ("RefuseVolume", "DisengageVolume"):
+  def test_zero_levels_for_refuse_and_axis_chimes(self):
+    for key in ("RefuseVolume", "AolEngageVolume", "AccEngageVolume"):
       request = row_change(self.row(key), 1)
       assert request is not None
       self.assertTrue(self.owner.apply(request))
@@ -155,11 +156,17 @@ class SoundsSettingsTests(unittest.TestCase):
     self.params.put("DisengageVolume", 45, block=True)
     sound.refresh_saved_volumes(1.0)
     self.assertEqual(sound.saved_volumes["DisengageVolume"], 45)
+    self.assertEqual(sound.alert_volume_key(AudibleAlert.disengage), "DisengageVolume")
+    self.params.put("AccEngageVolume", 0, block=True)
     self.params.put("DisengageVolume", 65, block=True)
     sound.refresh_saved_volumes(1.1)
     self.assertEqual(sound.saved_volumes["DisengageVolume"], 45)
     sound.refresh_saved_volumes(1.3)
     self.assertEqual(sound.saved_volumes["DisengageVolume"], 65)
+    self.assertEqual(sound.alert_volume_key(AudibleAlert.disengage), "AccEngageVolume")
+    self.assertEqual(sound.saved_volumes["AccEngageVolume"], 0)
+    sound.chime_volume = "AolEngageVolume"
+    self.assertEqual(sound.alert_volume_key(AudibleAlert.disengage), "DisengageVolume")
     Path(self.params.get_param_path("WarningImmediateVolume")).write_bytes(b"0")
     sound.refresh_saved_volumes(1.6)
     self.assertIsNone(sound.saved_volumes["WarningImmediateVolume"])
@@ -276,12 +283,12 @@ class SoundsSettingsTests(unittest.TestCase):
     session.sounds_scroll = 5
     state = replace(session.sounds_snapshot(), scroll=5)
     self.assertEqual(state.page, "sounds:overview")
-    self.assertEqual(len(state.rows), 14)
+    self.assertEqual(len(state.rows), 13)
     self.assertTrue(all(value_buttons(state, row) == () for row in state.rows))
     self.assertEqual(next(row for row in state.rows if row.key == "AccEngageVolume").value, "40")
     received = []
     native = FeatureInput(received.append)
-    x, y = 800, feature_row_top(state) + 154 + 154 + 77
+    x, y = 800, feature_row_top(state) + 154 + 77
     native.press(x, y, state)
     self.assertEqual(received, [])
     native.release(x, y, state)
@@ -322,7 +329,7 @@ class SoundsSettingsTests(unittest.TestCase):
     from openpilot.starpilot.ui import runtime_app
     for expanded in (True, False):
       for scroll in (0, 5):
-        for key in ("DisengageVolume", "PromptVolume", "SoundPack"):
+        for key in ("AolEngageVolume", "PromptVolume", "SoundPack"):
           for control in ("level", "done", *(("sidebar",) if expanded else ())):
             with self.subTest(expanded=expanded, scroll=scroll, key=key, control=control):
               self.params.put(key, "starpilot" if key == "SoundPack" else 42, block=True)
@@ -443,10 +450,10 @@ class SoundsSettingsTests(unittest.TestCase):
       compact.entry_button().click()
       page = shown[0]
       self.assertEqual(page.items[0].label, "sounds & alerts")
-      plus = next(item for item in page.items if item.label == "acc engagement chime +")
+      plus = next(item for item in page.items if item.label == "cruise engage / disengage +")
       plus.click()
       self.assertEqual(read_volume(self.params, "AccEngageVolume").value, 0)
-      self.assertIn("0%", next(item for item in page.items if item.label == "acc engagement chime +").value)
+      self.assertIn("0%", next(item for item in page.items if item.label == "cruise engage / disengage +").value)
       for key, label, _ in VOLUMES:
         with self.subTest(key=key):
           self.params.put(key, 50, block=True)
@@ -484,7 +491,7 @@ class SoundsSettingsTests(unittest.TestCase):
     sound.saved_volumes["AccEngageVolume"] = 0
     np.testing.assert_array_equal(sound.get_sound_data(2), np.zeros(2, dtype=np.float32))
     sound.update_alert(AudibleAlert.none)
-    sound.update_alert(AudibleAlert.engage, engagement_volume="AolEngageVolume")
+    sound.update_alert(AudibleAlert.engage, chime_volume="AolEngageVolume")
     sound.saved_volumes["AolEngageVolume"] = 60
     np.testing.assert_array_equal(sound.get_sound_data(2), np.array([0.3, -0.3], dtype=np.float32))
     sound.current_alert = AudibleAlert.warningImmediate

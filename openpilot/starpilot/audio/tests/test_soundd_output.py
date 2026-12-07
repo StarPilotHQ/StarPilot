@@ -178,6 +178,19 @@ def test_comma_speaker_mute_silences_output_while_advancing_cursor_and_native_ga
   assert commands[-1][4] == 0.0
   daemon.current_sound_frame = len(daemon.loaded_sounds[soundd.AudibleAlert.engage])
   daemon.update_alert(soundd.AudibleAlert.none)
-  daemon.update_alert(soundd.AudibleAlert.engage, engagement_volume="AolEngageVolume")
+  daemon.update_alert(soundd.AudibleAlert.engage, chime_volume="AolEngageVolume")
+  native.publish_command()
+  assert commands[-1][4] == 0.65
+  daemon.explicit_chime_volumes = frozenset(("AccEngageVolume", "AolEngageVolume"))
+  daemon.saved_volumes["DisengageVolume"] = 45
+  native.slots[soundd.AudibleAlert.disengage] = 1
+  daemon.update_alert(soundd.AudibleAlert.disengage)
+  native.publish_command()
+  assert commands[-1][4] == 0.0
+  daemon.update_alert(soundd.AudibleAlert.disengage, chime_volume=None)
+  native.publish_command()
+  assert commands[-1][4] == 0.45
+  daemon.update_alert(soundd.AudibleAlert.engage, chime_volume="AolEngageVolume")
+  daemon.update_alert(soundd.AudibleAlert.disengage, chime_volume="AolEngageVolume")
   native.publish_command()
   assert commands[-1][4] == 0.65

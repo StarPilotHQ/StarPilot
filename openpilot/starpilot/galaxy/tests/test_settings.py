@@ -553,7 +553,7 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     corrupt = Path(self.params.get_param_path("AccEngageVolume"))
     corrupt.write_bytes(b"bad")
     sounds = self.page("sounds")
-    engage = next(i for i, row in enumerate(sounds["rows"]) if row["label"] == "ACC Engagement Chime")
+    engage = next(i for i, row in enumerate(sounds["rows"]) if row["label"] == "Cruise Engage / Disengage")
     self.assertEqual(sounds["rows"][engage]["repairValue"], "Auto")
     preview = self.gateway.preview(sounds["view"], engage, 1, self.session, self.generation)
     self.assertEqual(preview["proposed"], "Auto")
