@@ -103,7 +103,7 @@ Homepage = "https://github.com/commaai/openpilot"
 standalone = [
   "openpilot[vendored]",
 ]
-typecheck = ["ty==0.0.112"]
+typecheck = ["ty==1.1.0"]
 
 [build-system]
 requires = ["hatchling"]
