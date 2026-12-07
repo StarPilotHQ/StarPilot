@@ -5,7 +5,11 @@ from math import copysign
 from numpy import interp
 
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
+from opendbc.car.toyota import legacy_advert_filter
+from opendbc.car.toyota.values import CAR as TOYOTA
 
+from openpilot.common.constants import CV
+from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.scalar_clip import clip_scalar
 from openpilot.starpilot.lateral.controller_selection import generic_torque_supported
 from openpilot.starpilot.lateral.hkg_torque_policy import HKGShapedTorquePolicy
@@ -26,6 +30,9 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     self.sportage_driver_steering = False
     self.sportage_feedback_scale = 1.0
     self.sportage_excess_time = 0.0
+    self.sienna_ramp = (FirstOrderFilter(0.0, .08, self.dt) if cp.carFingerprint == TOYOTA.TOYOTA_SIENNA
+                        and legacy_advert_filter.enabled(cp) else None)
+    self.sienna_demand = None
 
   def update(self, active, cs, vm, params, safety_limited, curvature, curvature_limited, delay):
     if self.sportage_hda1:
@@ -33,6 +40,12 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
       self.sportage_driver_steering = cs.steeringPressed or self.previous_pressed
       if not active or safety_limited or curvature_limited:
         self.sportage_excess_time = 0.0
+    if self.sienna_ramp is not None:
+      self.sienna_demand = None
+      if (active and not curvature_limited and not (cs.steeringPressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker)):
+        self.sienna_demand = abs(curvature) * cs.vEgo ** 2
+      else:
+        self.sienna_ramp.x = 0.0
     return super().update(active, cs, vm, params, safety_limited, curvature, curvature_limited, delay)
 
   def friction_context(self, setpoint, jerk, measurement, speed):
@@ -61,6 +74,8 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
 
   def output_context(self, value, setpoint, jerk, measurement, speed):
     value = clip_scalar(value, -self.parent.steer_max, self.parent.steer_max)
+    if self.sienna_ramp is not None:
+      return self._sienna_output(value, setpoint, speed)
     excess_time, self.sportage_excess_time = self.sportage_excess_time, 0.0
     if (self.sportage_hda1 and not self.sportage_driver_steering and 5.0 < speed < 17.0 and
         value * setpoint > 0.0 and self.sportage_demand * setpoint > 0.0):
@@ -78,3 +93,15 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
           strength = max(strength, duration_weight * steady_weight * interp(excess, (.10, .22), (0., 1.)))
         value *= 1.0 - .50 * speed_weight * curve_weight * strength
     return float(value)
+
+  def _sienna_output(self, value, setpoint, speed):
+    if self.sienna_demand is None:
+      return value
+    speed_weight = interp(speed * CV.MS_TO_MPH, (46., 52., 58., 64.), (0., 1., 1., 0.))
+    center_weight = interp(max(self.sienna_demand, abs(setpoint)), (.22, .58), (1., 0.))
+    ramp = self.sienna_ramp
+    # Smooth growth without adding torque on release or across a direction change.
+    if speed_weight == 0 or center_weight == 0 or ramp.x * value <= 0 or abs(value) <= abs(ramp.x):
+      ramp.x = value
+      return value
+    return float(value + clip_scalar(ramp.update(value) - value, -.06, .06) * speed_weight * center_weight)
