@@ -55,6 +55,7 @@ A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MIN = -0.5
+A_FORCE_DECEL_MIN = -1.2
 CRUISE_ACCEL_RESPONSE_TIME = 2.0
 MODEL_Y_HANDOFF_COAST_TOLERANCE = 0.2
 MODEL_Y_SPEED_STEP_JERK = 0.25
@@ -462,6 +463,8 @@ class LongitudinalPlanner:
     if coast_plan is not None and coast_plan.brake_floor is not None:
       global_floor = coast_plan.brake_floor
       cruise_profile = None
+    if sm['controlsState'].forceDecel:
+      global_floor = min(global_floor, A_FORCE_DECEL_MIN)
     if preap_acceleration_cap is not None:
       selected_acceleration = (preap_acceleration_cap if selected_acceleration is None else
                                min(selected_acceleration, preap_acceleration_cap))
