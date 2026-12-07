@@ -5,12 +5,16 @@ from opendbc.car.common.conversions import Conversions as CV
 PACIFICA_HYBRID_ECO_MIN_MPH = 2
 PACIFICA_HYBRID_ECO_MAX_MPH = 7
 PACIFICA_HYBRID_ECO_MIN_SET_MPH = 20
+PACIFICA_HYBRID_ECO_MAX_SET_MPH = 90
 PACIFICA_HYBRID_ECO_FLAG_SHIFT = 4
 PACIFICA_HYBRID_ECO_FLAG_MASK = 0x7 << PACIFICA_HYBRID_ECO_FLAG_SHIFT
 
 # Matches jvePilot wheel_button_control: 3-frame button burst followed by 1 neutral frame
 ECO_BUTTON_OFFSETS = (1, 1, 0, None)
 DRIVER_BUTTON_HOLD_OFF_S = 0.35
+# jvePilot update_v_cruise: tap = 1 mph on release; hold = 5 mph steps at 0.3 s, then every 0.5 s from 1.0 s
+LONG_PRESS_S = 0.3
+LONG_REPEAT_S = 0.5
 
 
 def clip_pacifica_hybrid_eco_mph(raw) -> int:
@@ -70,6 +74,10 @@ class PacificaHybridEcoPacer:
     self.last_button_counter = -1
     self.button_frame = -1
     self.last_driver_btn_frame = -1000
+    self.held_btn: str | None = None
+    self.held_start_frame = 0
+    self.held_steps = 0
+    self.held_ignore = False
 
   def _disengage(self) -> None:
     if self.was_enabled and self.max_speed_mph is not None:
@@ -79,6 +87,35 @@ class PacificaHybridEcoPacer:
     self.prev_acc_speed_mph = None
     self.was_enabled = False
     self.button_frame = -1
+    self.held_btn = None
+    self.held_ignore = False
+
+  def _adjust_max(self, direction: int, step: int) -> None:
+    if step == 1:
+      speed = self.max_speed_mph + direction
+    elif direction > 0:
+      speed = self.max_speed_mph + step - self.max_speed_mph % step
+    else:
+      speed = self.max_speed_mph - (step - (step - self.max_speed_mph) % step)
+    self.max_speed_mph = max(PACIFICA_HYBRID_ECO_MIN_SET_MPH, min(PACIFICA_HYBRID_ECO_MAX_SET_MPH, speed))
+
+  def _track_driver_buttons(self, frame: int, dt: float, button: str | None) -> None:
+    if self.held_btn is not None and button != self.held_btn:
+      if not self.held_ignore and self.held_steps == 0:
+        self._adjust_max(1 if self.held_btn == "accel" else -1, 1)
+      self.held_btn = None
+    if button is None:
+      self.held_ignore = False
+      return
+    if self.held_btn is None:
+      self.held_btn, self.held_start_frame, self.held_steps = button, frame, 0
+    if self.held_ignore:
+      return
+    held_s = (frame - self.held_start_frame + 1) * dt + 1e-6
+    steps = 0 if held_s < LONG_PRESS_S else max(1, int(held_s / LONG_REPEAT_S))
+    for _ in range(steps - self.held_steps):
+      self._adjust_max(1 if button == "accel" else -1, 5)
+    self.held_steps = max(self.held_steps, steps)
 
   def update(self, frame: int, dt: float, *, enabled: bool, can_valid: bool, button_counter: int,
              v_ego_ms: float, acc_speed_ms: float, gas_pressed: bool, brake_pressed: bool,
@@ -113,17 +150,17 @@ class PacificaHybridEcoPacer:
         self.max_speed_mph = max(PACIFICA_HYBRID_ECO_MIN_SET_MPH, acc_speed_mph)
       self.prev_acc_speed_mph = acc_speed_mph
       self.was_enabled = True
+      # The press that engaged ACC sets stock speed; it is not a max adjustment
+      self.held_btn = None
+      self.held_ignore = driver_accel or driver_decel
 
     in_driver_window = (frame - self.last_driver_btn_frame) * dt <= DRIVER_BUTTON_HOLD_OFF_S
-
-    delta_mph = acc_speed_mph - self.prev_acc_speed_mph if self.prev_acc_speed_mph is not None else 0
     self.prev_acc_speed_mph = acc_speed_mph
 
-    if delta_mph != 0 and in_driver_window:
-      if driver_resume and acc_speed_mph > self.max_speed_mph:
-        self.max_speed_mph = acc_speed_mph
-      else:
-        self.max_speed_mph = max(PACIFICA_HYBRID_ECO_MIN_SET_MPH, self.max_speed_mph + delta_mph)
+    # Wheel SET+/SET- edit the remembered max like jvePilot, independent of stock ACC's setpoint
+    self._track_driver_buttons(frame, dt, "accel" if driver_accel else "decel" if driver_decel else None)
+    if driver_resume and in_driver_window and acc_speed_mph > self.max_speed_mph:
+      self.max_speed_mph = acc_speed_mph
 
     if button_counter == self.last_button_counter:
       return None, 0

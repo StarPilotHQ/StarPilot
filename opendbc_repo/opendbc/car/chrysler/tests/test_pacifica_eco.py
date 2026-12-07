@@ -89,22 +89,45 @@ class TestPacificaHybridEco(unittest.TestCase):
     self.assertEqual(pacer.max_speed_mph, 65)
     self.assertEqual((cmd, offset), ("accel", 1))
 
-  def test_pacer_respects_driver_button_adjustments(self):
+  def _step(self, pacer, frame, acc_mph, v_mph=35.0, **buttons):
+    return pacer.update(frame, DT_CTRL, enabled=True, can_valid=True, button_counter=frame // 2,
+                        v_ego_ms=v_mph * CV.MPH_TO_MS, acc_speed_ms=acc_mph * CV.MPH_TO_MS,
+                        gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True, **buttons)
+
+  def _press(self, pacer, frame, frames, acc_mph, **button):
+    for f in range(frame, frame + frames):
+      self._step(pacer, f, acc_mph, **button)
+    self._step(pacer, frame + frames, acc_mph)
+    return frame + frames + 1
+
+  def test_driver_buttons_edit_max_like_jvepilot(self):
     pacer = PacificaHybridEcoPacer(4)
-    pacer.update(100, DT_CTRL, enabled=True, can_valid=True, button_counter=1,
-                 v_ego_ms=35.0 * CV.MPH_TO_MS, acc_speed_ms=65.0 * CV.MPH_TO_MS,
-                 gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True)
-    pacer.update(102, DT_CTRL, enabled=True, can_valid=True, button_counter=2,
-                 v_ego_ms=35.0 * CV.MPH_TO_MS, acc_speed_ms=39.0 * CV.MPH_TO_MS,
-                 gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True)
+    self._step(pacer, 100, 65.0)
+    self._step(pacer, 101, 39.0)  # Eco pacing lowers stock ACC; max is kept
     self.assertEqual(pacer.max_speed_mph, 65)
 
-    cmd, _ = pacer.update(104, DT_CTRL, enabled=True, can_valid=True, button_counter=3,
-                          v_ego_ms=35.0 * CV.MPH_TO_MS, acc_speed_ms=40.0 * CV.MPH_TO_MS,
-                          gas_pressed=False, brake_pressed=False, pause_stock_acc=False, can_send_button=True,
-                          driver_accel=True)
-    self.assertIsNone(cmd)
+    # Tap SET+ adds 1 mph to the max even though stock ACC's setpoint never moves
+    frame = self._press(pacer, 200, 10, 39.0, driver_accel=True)
     self.assertEqual(pacer.max_speed_mph, 66)
+
+    # Tap SET- at the 20 mph stock floor still lowers the max
+    frame = self._press(pacer, frame, 10, 20.0, driver_decel=True)
+    self.assertEqual(pacer.max_speed_mph, 65)
+
+    # Hold SET+ for 1.2 s: 5 mph steps at 0.3 s and 1.0 s (aligned to 5), no extra tap on release
+    frame = self._press(pacer, frame, 120, 39.0, driver_accel=True)
+    self.assertEqual(pacer.max_speed_mph, 75)
+
+    # Hold SET- for 0.4 s from 75 -> 70
+    self._press(pacer, frame, 40, 39.0, driver_decel=True)
+    self.assertEqual(pacer.max_speed_mph, 70)
+
+  def test_engaging_press_is_not_a_max_adjustment(self):
+    pacer = PacificaHybridEcoPacer(4)
+    for f in range(100, 110):
+      self._step(pacer, f, 45.0, driver_decel=True)
+    self._step(pacer, 110, 45.0)
+    self.assertEqual(pacer.max_speed_mph, 45)
 
   def test_controller_sends_decel_then_accel_for_eco_pacing(self):
     cp = CarInterface.get_params(CAR.CHRYSLER_PACIFICA_2019_HYBRID, gen_empty_fingerprint(), [], False, False, False)
