@@ -1,4 +1,5 @@
-from opendbc.car.hyundai.canfd_lfa_status import CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping, preserves_stock_lfa, preserves_stock_lkas_damping
+from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
+                                                  preserves_stock_lfa, preserves_stock_lkas_damping, sportage_stock_handoff_profile)
 from opendbc.car.hyundai.left_paddle import has_left_paddle
 from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as pe_long_qualified
 from opendbc.car.hyundai.ioniq5pe_ready import PEReadySource
@@ -68,7 +69,8 @@ class CarState(CarStateBase):
     preserve_status = preserves_stock_lfa(CP)
     sportage = CP.carFingerprint == CAR.KIA_SPORTAGE_5TH_GEN
     self.stock_lfa_status = (CANFDLfaStatus(CanBus(CP).CAM, eps_response_margin_ns=10_000_000 if sportage else 0,
-                                           track_camera_release=sportage and bool(CP.flags & HyundaiFlags.CANFD_CAMERA_SCC))
+                                           track_camera_release=sportage and bool(CP.flags & HyundaiFlags.CANFD_CAMERA_SCC),
+                                           sportage_stock=sportage and sportage_stock_handoff_profile(CP))
                              if preserve_status else None)
     self.stock_cluster_status = CANFDClusterStatus(CanBus(CP).CAM) if preserve_status else None
     self.stock_lkas_damping = (CANFDLkasDamping(CanBus(CP).CAM, bool(CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG_ALT))

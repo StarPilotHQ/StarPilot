@@ -132,6 +132,8 @@ enum class EventName_91f1992a1f77fb03: uint16_t {
   BIG_MODEL_FAILED,
   CAR_NOT_READY,
   USER_BOOKMARK_NOT_PAIRED,
+  STARTUP_CRUISE_CANCELED,
+  SLEEP_WARNING,
 };
 CAPNP_DECLARE_ENUM(EventName, 91f1992a1f77fb03);
 CAPNP_DECLARE_SCHEMA(d692e23d1a247d99);
@@ -623,6 +625,7 @@ enum class MonitoringPolicy_fc59c1779c0b5d25: uint16_t {
 };
 CAPNP_DECLARE_ENUM(MonitoringPolicy, fc59c1779c0b5d25);
 CAPNP_DECLARE_SCHEMA(e00d55cd16ef95ac);
+CAPNP_DECLARE_SCHEMA(82aa055a81ecaf04);
 CAPNP_DECLARE_SCHEMA(fea3f4cb7265dd75);
 CAPNP_DECLARE_SCHEMA(d33df88c8626ec40);
 CAPNP_DECLARE_SCHEMA(f35f5f0c8b6ed5fc);
@@ -2675,11 +2678,27 @@ struct DriverMonitoringState::VisionPolicyState {
   class Reader;
   class Builder;
   class Pipeline;
+  struct AlwaysOnSleep;
   struct DistractedTypes;
   struct Pose;
 
   struct _capnpPrivate {
-    CAPNP_DECLARE_STRUCT_HEADER(e00d55cd16ef95ac, 1, 2)
+    CAPNP_DECLARE_STRUCT_HEADER(e00d55cd16ef95ac, 1, 3)
+    #if !CAPNP_LITE
+    static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
+    #endif  // !CAPNP_LITE
+  };
+};
+
+struct DriverMonitoringState::VisionPolicyState::AlwaysOnSleep {
+  AlwaysOnSleep() = delete;
+
+  class Reader;
+  class Builder;
+  class Pipeline;
+
+  struct _capnpPrivate {
+    CAPNP_DECLARE_STRUCT_HEADER(82aa055a81ecaf04, 2, 0)
     #if !CAPNP_LITE
     static constexpr ::capnp::_::RawBrandedSchema const* brand() { return &schema->defaultBrand; }
     #endif  // !CAPNP_LITE
@@ -19204,6 +19223,10 @@ public:
 
   inline  ::int8_t getLockoutCount() const;
 
+  inline bool getLockoutUntilRestart() const;
+
+  inline  ::int8_t getSleepAlert1Count() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -19289,6 +19312,12 @@ public:
   inline  ::int8_t getLockoutCount();
   inline void setLockoutCount( ::int8_t value);
 
+  inline bool getLockoutUntilRestart();
+  inline void setLockoutUntilRestart(bool value);
+
+  inline  ::int8_t getSleepAlert1Count();
+  inline void setSleepAlert1Count( ::int8_t value);
+
 private:
   ::capnp::_::StructBuilder _builder;
   template <typename, ::capnp::Kind>
@@ -19354,6 +19383,9 @@ public:
 
   inline  ::int8_t getUncertainOffroadAlertPercent() const;
 
+  inline bool hasAlwaysOnSleep() const;
+  inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader getAlwaysOnSleep() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -19414,6 +19446,13 @@ public:
   inline  ::int8_t getUncertainOffroadAlertPercent();
   inline void setUncertainOffroadAlertPercent( ::int8_t value);
 
+  inline bool hasAlwaysOnSleep();
+  inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder getAlwaysOnSleep();
+  inline void setAlwaysOnSleep( ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader value);
+  inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder initAlwaysOnSleep();
+  inline void adoptAlwaysOnSleep(::capnp::Orphan< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>&& value);
+  inline ::capnp::Orphan< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep> disownAlwaysOnSleep();
+
 private:
   ::capnp::_::StructBuilder _builder;
   template <typename, ::capnp::Kind>
@@ -19434,6 +19473,93 @@ public:
 
   inline  ::cereal::DriverMonitoringState::VisionPolicyState::DistractedTypes::Pipeline getDistractedTypes();
   inline  ::cereal::DriverMonitoringState::VisionPolicyState::Pose::Pipeline getPose();
+  inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Pipeline getAlwaysOnSleep();
+private:
+  ::capnp::AnyPointer::Pipeline _typeless;
+  friend class ::capnp::PipelineHook;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+};
+#endif  // !CAPNP_LITE
+
+class DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader {
+public:
+  typedef AlwaysOnSleep Reads;
+
+  Reader() = default;
+  inline explicit Reader(::capnp::_::StructReader base): _reader(base) {}
+
+  inline ::capnp::MessageSize totalSize() const {
+    return _reader.totalSize().asPublic();
+  }
+
+#if !CAPNP_LITE
+  inline ::kj::StringTree toString() const {
+    return ::capnp::_::structString(_reader, *_capnpPrivate::brand());
+  }
+#endif  // !CAPNP_LITE
+
+  inline bool getWarning() const;
+
+  inline  ::uint32_t getValidCount() const;
+
+  inline  ::uint32_t getCooldownCount() const;
+
+private:
+  ::capnp::_::StructReader _reader;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::_::PointerHelpers;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::List;
+  friend class ::capnp::MessageBuilder;
+  friend class ::capnp::Orphanage;
+};
+
+class DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder {
+public:
+  typedef AlwaysOnSleep Builds;
+
+  Builder() = delete;  // Deleted to discourage incorrect usage.
+                       // You can explicitly initialize to nullptr instead.
+  inline Builder(decltype(nullptr)) {}
+  inline explicit Builder(::capnp::_::StructBuilder base): _builder(base) {}
+  inline operator Reader() const { return Reader(_builder.asReader()); }
+  inline Reader asReader() const { return *this; }
+
+  inline ::capnp::MessageSize totalSize() const { return asReader().totalSize(); }
+#if !CAPNP_LITE
+  inline ::kj::StringTree toString() const { return asReader().toString(); }
+#endif  // !CAPNP_LITE
+
+  inline bool getWarning();
+  inline void setWarning(bool value);
+
+  inline  ::uint32_t getValidCount();
+  inline void setValidCount( ::uint32_t value);
+
+  inline  ::uint32_t getCooldownCount();
+  inline void setCooldownCount( ::uint32_t value);
+
+private:
+  ::capnp::_::StructBuilder _builder;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::ToDynamic_;
+  friend class ::capnp::Orphanage;
+  template <typename, ::capnp::Kind>
+  friend struct ::capnp::_::PointerHelpers;
+};
+
+#if !CAPNP_LITE
+class DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Pipeline {
+public:
+  typedef AlwaysOnSleep Pipelines;
+
+  inline Pipeline(decltype(nullptr)): _typeless(nullptr) {}
+  inline explicit Pipeline(::capnp::AnyPointer::Pipeline&& typeless)
+      : _typeless(kj::mv(typeless)) {}
+
 private:
   ::capnp::AnyPointer::Pipeline _typeless;
   friend class ::capnp::PipelineHook;
@@ -48352,6 +48478,34 @@ inline void DriverMonitoringState::Builder::setLockoutCount( ::int8_t value) {
       ::capnp::bounded<10>() * ::capnp::ELEMENTS, value);
 }
 
+inline bool DriverMonitoringState::Reader::getLockoutUntilRestart() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+
+inline bool DriverMonitoringState::Builder::getLockoutUntilRestart() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS);
+}
+inline void DriverMonitoringState::Builder::setLockoutUntilRestart(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::int8_t DriverMonitoringState::Reader::getSleepAlert1Count() const {
+  return _reader.getDataField< ::int8_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+
+inline  ::int8_t DriverMonitoringState::Builder::getSleepAlert1Count() {
+  return _builder.getDataField< ::int8_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS);
+}
+inline void DriverMonitoringState::Builder::setSleepAlert1Count( ::int8_t value) {
+  _builder.setDataField< ::int8_t>(
+      ::capnp::bounded<11>() * ::capnp::ELEMENTS, value);
+}
+
 inline  ::int8_t DriverMonitoringState::VisionPolicyState::Reader::getAwarenessPercent() const {
   return _reader.getDataField< ::int8_t>(
       ::capnp::bounded<0>() * ::capnp::ELEMENTS);
@@ -48512,6 +48666,87 @@ inline  ::int8_t DriverMonitoringState::VisionPolicyState::Builder::getUncertain
 inline void DriverMonitoringState::VisionPolicyState::Builder::setUncertainOffroadAlertPercent( ::int8_t value) {
   _builder.setDataField< ::int8_t>(
       ::capnp::bounded<3>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool DriverMonitoringState::VisionPolicyState::Reader::hasAlwaysOnSleep() const {
+  return !_reader.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS).isNull();
+}
+inline bool DriverMonitoringState::VisionPolicyState::Builder::hasAlwaysOnSleep() {
+  return !_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS).isNull();
+}
+inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader DriverMonitoringState::VisionPolicyState::Reader::getAlwaysOnSleep() const {
+  return ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::get(_reader.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder DriverMonitoringState::VisionPolicyState::Builder::getAlwaysOnSleep() {
+  return ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::get(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+#if !CAPNP_LITE
+inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Pipeline DriverMonitoringState::VisionPolicyState::Pipeline::getAlwaysOnSleep() {
+  return  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Pipeline(_typeless.getPointerField(2));
+}
+#endif  // !CAPNP_LITE
+inline void DriverMonitoringState::VisionPolicyState::Builder::setAlwaysOnSleep( ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader value) {
+  ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::set(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS), value);
+}
+inline  ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder DriverMonitoringState::VisionPolicyState::Builder::initAlwaysOnSleep() {
+  return ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::init(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+inline void DriverMonitoringState::VisionPolicyState::Builder::adoptAlwaysOnSleep(
+    ::capnp::Orphan< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>&& value) {
+  ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::adopt(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS), kj::mv(value));
+}
+inline ::capnp::Orphan< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep> DriverMonitoringState::VisionPolicyState::Builder::disownAlwaysOnSleep() {
+  return ::capnp::_::PointerHelpers< ::cereal::DriverMonitoringState::VisionPolicyState::AlwaysOnSleep>::disown(_builder.getPointerField(
+      ::capnp::bounded<2>() * ::capnp::POINTERS));
+}
+
+inline bool DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader::getWarning() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+
+inline bool DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::getWarning() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS);
+}
+inline void DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::setWarning(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<0>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader::getValidCount() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::getValidCount() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::setValidCount( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint32_t DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Reader::getCooldownCount() const {
+  return _reader.getDataField< ::uint32_t>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint32_t DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::getCooldownCount() {
+  return _builder.getDataField< ::uint32_t>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS);
+}
+inline void DriverMonitoringState::VisionPolicyState::AlwaysOnSleep::Builder::setCooldownCount( ::uint32_t value) {
+  _builder.setDataField< ::uint32_t>(
+      ::capnp::bounded<2>() * ::capnp::ELEMENTS, value);
 }
 
 inline bool DriverMonitoringState::VisionPolicyState::DistractedTypes::Reader::getPose() const {

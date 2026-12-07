@@ -129,13 +129,13 @@ class TestSettingsDefaults(fixtures.SettingsGatewayFixture):
     self.assertFalse(self.params.get_bool('StockConfidenceBallWidget'))
 
   def test_sound_auto_default_retains_encoding_and_other_volumes(self):
-    self.params.put('EngageVolume', 65, block=True)
+    self.params.put('AccEngageVolume', 65, block=True)
     self.params.put('DisengageVolume', 80, block=True)
-    label = SPECS['EngageVolume'][0]
+    label = SPECS['AccEngageVolume'][0]
     row, intent = self.reset('sounds', label)
     self.assertEqual(row['defaultValue'], 'Auto')
     self.assertTrue(self.confirm(intent))
-    self.assertEqual(self.params.get('EngageVolume'), AUTO)
+    self.assertEqual(self.params.get('AccEngageVolume'), AUTO)
     self.assertEqual(self.params.get('DisengageVolume'), 80)
 
   def test_reset_cannot_supply_value_or_cross_session(self):

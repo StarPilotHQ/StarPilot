@@ -28,7 +28,7 @@ from opendbc.car.gm.values import (DBC, CanBus, CarControllerParams, CruiseButto
                                    is_ordinary_camera_profile, is_ordinary_camera_removed,
                                    is_ordinary_sdgm_profile,
                                    is_volt_camera_longitudinal, is_volt_camera_stock, is_volt_sdgm_profile, is_volt_camera_removed,
-                                   NO_ACC_BOLT_CAR, is_bolt_pedal_profile, is_bolt_pedal_removed_profile,
+                                   NO_ACC_BOLT_CAR, bolt_pedal_regen_gear, is_bolt_pedal_profile, is_bolt_pedal_removed_profile,
                                    is_bolt_present_no_acc_pedal_profile, is_bolt_euv_longitudinal,
                                    is_volt_cc_longitudinal, is_volt_cc_profile, is_silverado_cc_stock_profile, is_ordinary_cc_profile,
                                    is_ordinary_cc_stock_profile,
@@ -397,10 +397,7 @@ class CarController(CarControllerBase):
                    (CS.stock_acc_status_ts_nanos > 0 and 0 <= stock_age <= STOCK_ACC_STATUS_TIMEOUT_NS and
                     not CS.out.cruiseState.enabled and removed_stock_current and
                     (not self.bolt_pedal_removed or not CS.bolt_pedal_removed_acc_active)))
-    gen2_drive = (self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023 and
-                  int(self.CP.safetyConfigs[0].safetyParam) == 0x19D and
-                  CS.out.gearShifter == structs.CarState.GearShifter.drive)
-    in_regen_gear = CS.out.gearShifter == structs.CarState.GearShifter.low or gen2_drive
+    in_regen_gear = bolt_pedal_regen_gear(self.CP, CS.out.gearShifter)
     drive_ready = in_regen_gear or (stock_acc and CS.out.gearShifter == structs.CarState.GearShifter.drive)
     # Panda requires current physical gear for every Bolt pedal generation.
     gear_ns = getattr(CS, "bolt_pedal_gear_ts_nanos", 0)

@@ -11,7 +11,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.egl import init_egl, create_egl_image, destroy_egl_image, bind_egl_image_to_texture, EGLImage
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.starpilot.ui.camera_color import ROAD_COLOR_SHADER, road_color_strength
+from openpilot.starpilot.ui.camera_color import ROAD_COLOR_SHADER, camera_color_curve, road_color_strength
 
 CONNECTION_RETRY_INTERVAL = 0.2  # seconds between connection attempts
 ROAD_STREAMS = (VisionStreamType.VISION_STREAM_NARROW_ROAD, VisionStreamType.VISION_STREAM_WIDE_ROAD)
@@ -100,11 +100,14 @@ class CameraView(Widget):
 
     self._texture_needs_update = True
     self.last_connection_attempt: float = 0.0
-    self._use_egl = COMMA_HARDWARE and init_egl()
-    fragment = self.FRAGMENT_SHADER if self._use_egl else self.TEXTURE_FRAGMENT_SHADER
-    self.shader = rl.load_shader_from_memory(VERTEX_SHADER, fragment)
-    self._texture1_loc = -1 if self._use_egl else rl.get_shader_location(self.shader, "texture1")
-    self._init_color_uniforms(stream_type)
+    self._software_renderer = bool(getattr(getattr(rl, "cpu", None), "software", False))
+    self._use_egl = not self._software_renderer and COMMA_HARDWARE and init_egl()
+    self.shader = None
+    if not self._software_renderer:
+      fragment = self.FRAGMENT_SHADER if self._use_egl else self.TEXTURE_FRAGMENT_SHADER
+      self.shader = rl.load_shader_from_memory(VERTEX_SHADER, fragment)
+      self._texture1_loc = -1 if self._use_egl else rl.get_shader_location(self.shader, "texture1")
+      self._init_color_uniforms(stream_type)
 
     self.frame: VisionBuf | None = None
     self.texture_y: rl.Texture | None = None
@@ -250,11 +253,33 @@ class CameraView(Widget):
 
     dst_rect = rl.Rectangle(x_offset, y_offset, scale_x, scale_y)
 
-    # Render with appropriate method
-    if self._use_egl:
+    self._render_frame(src_rect, dst_rect)
+
+  def _render_frame(self, src_rect: rl.Rectangle, dst_rect: rl.Rectangle) -> None:
+    if self._software_renderer:
+      frame = self.frame
+      if frame is None:
+        return
+      stride, height = frame.stride, frame.height
+      if not 0 < frame.width <= stride or height <= 0 or stride % 2 or height % 2:
+        return
+      data = frame.data
+      if frame.uv_offset < stride * height or len(data) < frame.uv_offset + stride * (height // 2):
+        return
+      curve, saturation = self._frame_color()
+      rl.cpu.target_raylib()
+      rl.cpu.nv12(data, frame.uv_offset, stride, frame.width, height, dst_rect,
+                  src_rect.width < 0, curve, round(saturation * 256), self._texture_needs_update)
+      self._texture_needs_update = False
+    elif self._use_egl:
       self._render_egl(src_rect, dst_rect)
     else:
       self._render_textures(src_rect, dst_rect)
+
+  def _frame_color(self) -> tuple[np.ndarray, float]:
+    if self._stream_type in ROAD_STREAMS:
+      return camera_color_curve(road_color_strength(ui_state))
+    return camera_color_curve(None)
 
   def _draw_placeholder(self, rect: rl.Rectangle):
     if self._placeholder_color:
@@ -383,7 +408,7 @@ class CameraView(Widget):
   def _initialize_textures(self):
     self._clear_textures()
     client = self.client
-    if not self._use_egl and client is not None:
+    if not self._software_renderer and not self._use_egl and client is not None:
       width, stride, height = client.width, client.stride, client.height
       if width is None or stride is None or height is None or not 0 < width <= stride or height <= 0 or stride % 2 or height % 2:
         return

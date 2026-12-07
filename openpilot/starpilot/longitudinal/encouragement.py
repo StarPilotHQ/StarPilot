@@ -2,6 +2,7 @@
 
 import math
 
+from opendbc.car.gm.values import NO_ACC_BOLT_CAR, is_bolt_pedal_profile
 from openpilot.starpilot.curve_speed.preferences import GENTLE_KEY
 from openpilot.starpilot.saved_source import read_saved
 
@@ -30,6 +31,7 @@ MAX_GRADE_SPEED_DROP = .8
 RECOVERY_GRADE_RAD = .025
 MAX_STEADY_LATERAL_ACCEL = .8
 MAX_STEADY_STEERING_ACCEL = 1.0
+GENTLE_BEND_LATERAL_ACCEL = 1.15
 MIN_STEADY_HESITATION_GAP = .75
 STEADY_TAPER_RANGE = 1.35
 LARGE_STEADY_SPEED_GAP = 1.8
@@ -66,7 +68,11 @@ def distant_lead(lead, target_speed, follow_seconds):
   return lead_speed >= 4.5 and lead.aLeadK > -.25 and lead.dRel > max(DISTANT_LEAD_MIN_GAP, room_needed)
 
 
-def distant_recovery_speed(lead, speed, target_speed, follow_seconds):
+def lead_recovery_speed(lead, speed, target_speed, follow_seconds):
+  # A clearly opening lead can support recovery to its own speed without closing the gap.
+  opening_speed = min(target_speed, lead.vLead, lead.vLeadK)
+  if opening_lead(lead, opening_speed, follow_seconds):
+    return opening_speed
   if distant_lead(lead, target_speed, follow_seconds):
     return target_speed
   if (follow_seconds is None or not math.isfinite(follow_seconds) or follow_seconds <= 0.0 or
@@ -122,12 +128,12 @@ class Encouragement:
       grade_recovery = (converge and len(orientation) == 3 and math.isfinite(orientation[1]) and
                         abs(orientation[1]) >= RECOVERY_GRADE_RAD and target_speed - car.vEgo >= FAST_RECOVERY_MIN_GAP)
       forecast_speed_drop = MAX_GRADE_SPEED_DROP if grade_recovery else MAX_STEADY_SPEED_DROP
-      allow_distant = (converge and recovery_allowed and bool(leads) and abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
-                       steady_road_forecast(model, car.vEgo, speed_drop=forecast_speed_drop))
+      allow_lead_recovery = (converge and recovery_allowed and bool(leads) and abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
+                             steady_road_forecast(model, car.vEgo, speed_drop=forecast_speed_drop))
       recovery_speed = target_speed
-      if allow_distant:
-        recovery_speed = min(distant_recovery_speed(lead, car.vEgo, target_speed, follow_seconds) for lead in leads)
-      unimpeded = not leads or (allow_distant and recovery_speed > car.vEgo + .2)
+      if allow_lead_recovery:
+        recovery_speed = min(lead_recovery_speed(lead, car.vEgo, target_speed, follow_seconds) for lead in leads)
+      unimpeded = not leads or (allow_lead_recovery and recovery_speed > car.vEgo + .2)
       if unimpeded:
         target_speed = recovery_speed
       eligible = (not blocked and fresh and cp.openpilotLongitudinalControl and
@@ -136,7 +142,7 @@ class Encouragement:
                   sm['carControl'].longActive and car.canValid and not car.canTimeout and
                   not car.gasPressed and not car.brakePressed and not car.standstill and
                   not sm['controlsState'].forceDecel and not model.action.shouldStop and
-                  (unimpeded or (converge and all((allow_distant and distant_lead(lead, target_speed, follow_seconds)) or
+                  (unimpeded or (converge and all((allow_lead_recovery and distant_lead(lead, target_speed, follow_seconds)) or
                                                   opening_lead(lead, target_speed, follow_seconds) for lead in leads))) and
                   not any(radar.radarErrors.to_dict().values()) and
                   all(math.isfinite(x) for x in (dt, target_speed, model_accel, mpc_accel, cruise_accel, lateral_accel, car.vEgo, car.aEgo)) and
@@ -146,12 +152,17 @@ class Encouragement:
       speed_gap = target_speed - car.vEgo
       deeper_slc_coast = (slc_limited and not leads and speed_gap >= LARGE_STEADY_SPEED_GAP and
                           abs(lateral_accel) < .5 and MIN_SLC_COAST_ACCEL < model_accel < MIN_STEADY_MODEL_ACCEL)
+      gentle_bend = not leads and (slc_limited or
+                                  uncapped and cp.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(cp))
+      steering_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_STEERING_ACCEL
       # Once active on a clear road, let the existing taper carry boost toward set speed.
       if (eligible and converge and recovery_allowed and (model_accel >= MIN_STEADY_MODEL_ACCEL or deeper_slc_coast) and
           (speed_gap >= MIN_STEADY_HESITATION_GAP or (self.boost > 0. and not leads)) and
-          abs(lateral_accel) < MAX_STEADY_STEERING_ACCEL and unimpeded):
+          abs(lateral_accel) < steering_limit and unimpeded):
         try:
-          steady_road = steady_road_forecast(model, car.vEgo, speed_drop=MAX_STEADY_SPEED_DROP if deeper_slc_coast else forecast_speed_drop)
+          lateral_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_LATERAL_ACCEL
+          steady_road = steady_road_forecast(model, car.vEgo, lateral_limit,
+                                            speed_drop=MAX_STEADY_SPEED_DROP if deeper_slc_coast else forecast_speed_drop)
           recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and
                            (steady_road or (model_accel >= 0. and abs(lateral_accel) < FAST_RECOVERY_MAX_LATERAL_ACCEL and
                                             steady_road_forecast(model, car.vEgo, FAST_RECOVERY_MAX_LATERAL_ACCEL))))

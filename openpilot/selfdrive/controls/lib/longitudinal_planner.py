@@ -8,6 +8,7 @@ import numpy as np
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
+from opendbc.car.gm.values import NO_ACC_BOLT_CAR, bolt_pedal_regen_gear, is_bolt_pedal_profile
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import MAX_ACCEL as TAKEOFF_ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -57,6 +58,7 @@ A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
 J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MIN = -0.5
+A_FORCE_DECEL_MIN = -1.2
 CRUISE_ACCEL_RESPONSE_TIME = 2.0
 MODEL_Y_HANDOFF_COAST_TOLERANCE = 0.2
 MODEL_Y_SPEED_STEP_JERK = 0.25
@@ -87,7 +89,8 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
                      profile: AppliedProfile | None = None,
                      base_brake_floor: float = A_CRUISE_MIN, selected_acceleration_max: float | None = None, faster_takeoffs: bool = False,
                      *, a_target_prev: float | None = None, ease_slc_braking: bool = False,
-                     speed_step: bool = False, downhill_error: float | None = None, gentle_settle: bool = False):
+                     speed_step: bool = False, downhill_error: float | None = None, gentle_settle: bool = False,
+                     predicted_speed: float | None = None):
   ceiling = TAKEOFF_ACCEL_MAX if faster_takeoffs else ACCEL_MAX
   max_accel = ceiling if e2e else get_max_accel(v_ego, faster_takeoffs)
   if selected_acceleration_max is not None and not e2e:
@@ -109,7 +112,7 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
       max_accel = min(max_accel, coast_limit)
 
   cruise_min = max(ACCEL_MIN, -profile.cruise_brake_magnitude) if profile is not None else max(ACCEL_MIN, base_brake_floor)
-  speed_error = v_cruise - v_ego
+  speed_error = v_cruise - (v_ego if predicted_speed is None else predicted_speed)
   if downhill_error is not None:
     speed_error = downhill_error
     max_accel = min(max_accel, 0.)
@@ -120,7 +123,8 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
     speed_error /= np.interp(speed_error, [.5, 1.5], [CRUISE_ACCEL_RESPONSE_TIME, 1.0])
   elif ease_slc_braking and speed_error < 0.:
     speed_error /= CRUISE_ACCEL_RESPONSE_TIME  # correct an SLC overshoot as gradually as an approach
-  if e2e and speed_error > 0. and not (faster_takeoffs or speed_step or ease_slc_braking or gentle_settle or downhill_error is not None):
+  if (predicted_speed is None and e2e and speed_error > 0. and
+      not (faster_takeoffs or speed_step or ease_slc_braking or gentle_settle or downhill_error is not None)):
     speed_error = smooth_value(speed_error, a_cruise_prev, tau=1.0, dt=dt)
   target_accel = np.clip(speed_error, cruise_min, max_accel)
   j_cruise = np.interp(v_ego, A_CRUISE_MAX_BP, J_CRUISE_VALS)
@@ -161,6 +165,7 @@ class LongitudinalPlanner:
     self.plan_drive_id = 0
     self.throttle_gate = ModelThrottleGate()
     self.ioniq6_throttle_gate_enabled = ioniq6_long_eligible(CP)
+    self.bolt_regen_preview = CP.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(CP)
     self.force_stop_distance_braking = distance_braking_eligible(CP)
     self.kona_distance_handoff = self.force_stop_distance_braking and kona_eligible(CP)
     self.lane_change_gap = LaneChangeGap()
@@ -473,6 +478,8 @@ class LongitudinalPlanner:
     if coast_plan is not None and coast_plan.brake_floor is not None:
       global_floor = coast_plan.brake_floor
       cruise_profile = None
+    if sm['controlsState'].forceDecel:
+      global_floor = min(global_floor, A_FORCE_DECEL_MIN)
     if preap_acceleration_cap is not None:
       selected_acceleration = (preap_acceleration_cap if selected_acceleration is None else
                                min(selected_acceleration, preap_acceleration_cap))
@@ -554,13 +561,21 @@ class LongitudinalPlanner:
       (coast_plan is None or not (coast_plan.force_decel or coast_plan.pulse_coasting or coast_plan.brake_floor is not None)) and
       v_cruise == v_cruise_kph * CV.KPH_TO_MS
     )
+    predicted_speed = None
+    if (not reset_state and v_cruise == v_cruise_kph * CV.KPH_TO_MS and
+        not (ceiling.effective_mps is not None or curve.effective_mps is not None or navigation_target is not None or
+             speed_step or gentle_settle or downhill_error is not None or (faster_takeoffs and v_ego < 10.) or
+             cs.standstill or cs.gasPressed or cs.brakePressed or sm['controlsState'].forceDecel or
+             self.force_stop_plan.forcing or self.force_stop_plan.should_stop or
+             (coast_plan is not None and (coast_plan.force_decel or coast_plan.pulse_coasting)))):
+      predicted_speed = self.v_desired_filter.x
     self.a_cruise = get_cruise_accel(sm['selfdriveState'].experimentalMode, v_cruise, v_ego,
                                      cruise_seed, steer_angle_without_offset, self.CP, self.dt,
                                      accel_coast, self.allow_throttle, cruise_profile,
                                      base_brake_floor=global_floor, selected_acceleration_max=selected_acceleration, faster_takeoffs=faster_takeoffs,
                                      a_target_prev=self.output_a_target,
                                      ease_slc_braking=v_cruise == ceiling.effective_mps and not relevant_lead, speed_step=speed_step,
-                                     downhill_error=downhill_error, gentle_settle=gentle_settle)
+                                     downhill_error=downhill_error, gentle_settle=gentle_settle, predicted_speed=predicted_speed)
     if self.button_cruise is not None:
       button_target = self.button_cruise.sample(
         sm, now_ns=sample_now_ns, drive_id=drive_id, target_speed=v_cruise,
@@ -625,6 +640,23 @@ class LongitudinalPlanner:
       encouraged_model = max(personality_model, encouraged_model)
     manual_model = self.accel_boost.update(sm, output_a_target_e2e, output_a_target_mpc, self.a_cruise)
     output_a_target_e2e = output_a_target_e2e + curve_offset if curve_offset < 0.0 else max(manual_model, encouraged_model)
+
+    # Start using regen while the model still has room in its slowing trajectory.
+    if (self.bolt_regen_preview and e2e_active and profile_eligible and not reset_state and
+        not self.force_stop_plan.forcing and not self.force_stop_plan.approach_distance_m and
+        not (self.fcw or sm['controlsState'].forceDecel or output_should_stop_e2e or output_should_stop_mpc or cruise_should_stop) and
+        bolt_pedal_regen_gear(self.CP, cs.gearShifter) and cs.canValid and
+        not (cs.canTimeout or cs.standstill or cs.gasPressed or cs.brakePressed or cs.regenBraking) and
+        math.isfinite(v_ego) and v_ego >= 8. and -1.7 < personality_model <= -.45 and
+        all(fresh_service(sm, service, drive_id, sample_now_ns) for service in ('carState', 'modelV2'))):
+      speeds = sm['modelV2'].velocity.x
+      if len(speeds) == ModelConstants.IDX_N:
+        preview_index = 18  # 3.2 seconds
+        initial_speed, preview_speed, terminal_speed = speeds[0], speeds[preview_index], speeds[-1]
+        if abs(initial_speed - v_ego) < 2. and 0. <= terminal_speed <= .35 * v_ego and terminal_speed < preview_speed < initial_speed:
+          preview_accel = (preview_speed - initial_speed) / ModelConstants.T_IDXS[preview_index]
+          regen_target = max(-1.7, personality_model - .4, a_prev - .7 * self.dt, preview_accel)
+          output_a_target_e2e = min(output_a_target_e2e, regen_target)
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]

@@ -368,7 +368,16 @@ class TestFastUpdate(unittest.TestCase):
       patch.object(evidence, 'PhysicalSource', return_value=source),
       patch.object(production.time, 'sleep'),
     ):
-      result = updater.fast_update('Dom', self.previous)
+      (self.repo / 'conflict').write_text('local')
+      (self.remote / 'conflict').write_text('published')
+      self.git(self.remote, 'add', 'conflict')
+      self.receipt_commit()
+      self.target = self.git(self.remote, 'rev-parse', 'HEAD')
+      with self.assertRaises(production.UntrackedConflict):
+        updater.fast_update('Dom', self.previous)
+      self.assertTrue(marker.exists())
+      result = updater.fast_update('Dom', self.previous, retry_conflict=True)
+    self.assertEqual((self.repo / 'conflict').read_text(), 'published')
     self.assertEqual(result, 'reboot-requested')
     self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.target)
     self.assertFalse(marker.exists())
@@ -716,6 +725,51 @@ class TestFastUpdate(unittest.TestCase):
       self.update()
     self.assertEqual((self.repo / 'new-model').read_bytes(), b'model')
     self.assertFalse(self.invalidations)
+
+  def test_confirmed_collision_backs_up_only_the_conflict(self):
+    local = self.repo / 'new-model'
+    local.write_bytes(b'private')
+    (self.repo / 'other').write_bytes(b'keep')
+    (self.remote / 'new-model').write_bytes(b'upstream')
+    self.git(self.remote, 'add', 'new-model')
+    self.receipt_commit()
+    with self.assertRaises(owner.UntrackedConflict) as warning:
+      self.update()
+    self.assertEqual(self.update(approved_conflict=warning.exception), 'reboot-requested')
+    self.assertEqual(local.read_bytes(), b'upstream')
+    self.assertEqual((self.repo / 'other').read_bytes(), b'keep')
+    backup, = self.repo.parent.glob('starpilot-update-backup-*')
+    self.assertEqual((backup / 'new-model').read_bytes(), b'private')
+
+  def test_changed_conflict_set_requires_another_confirmation(self):
+    for name in ('a', 'b'):
+      (self.remote / name).write_text('upstream')
+    self.git(self.remote, 'add', 'a', 'b')
+    self.receipt_commit()
+    (self.repo / 'a').write_text('local')
+    with self.assertRaises(owner.UntrackedConflict) as warning:
+      self.update()
+    (self.repo / 'b').write_text('later')
+    with self.assertRaises(owner.UntrackedConflict) as changed:
+      self.update(approved_conflict=warning.exception)
+    self.assertEqual(changed.exception.paths, ('a', 'b'))
+    self.assertEqual((self.repo / 'b').read_text(), 'later')
+    self.assertFalse(self.invalidations)
+
+  def test_failed_confirmed_install_restores_colliding_file(self):
+    local = self.repo / 'new-file'
+    local.write_text('private')
+    (self.remote / 'new-file').write_text('upstream')
+    self.git(self.remote, 'add', 'new-file')
+    self.receipt_commit()
+    with self.assertRaises(owner.UntrackedConflict) as warning:
+      self.update()
+    def mock_restart_failure(_):
+      raise RuntimeError('restart refused')
+    with self.assertRaisesRegex(RuntimeError, 'restart refused'):
+      self.update(approved_conflict=warning.exception, sleep=mock_restart_failure)
+    self.assertEqual(local.read_text(), 'private')
+    self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.previous)
 
   def test_ignored_model_cache_is_not_scanned_or_removed(self):
     self.git(self.repo, 'config', 'core.excludesFile', str(self.repo / '.git/local-ignore'))

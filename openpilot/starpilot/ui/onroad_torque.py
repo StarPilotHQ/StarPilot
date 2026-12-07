@@ -41,6 +41,12 @@ class TorqueBarWidget:
     cap_radius = LARGE_CAP_RADIUS if screen_width == 2160 else CAP_RADIUS
     dx, dy = widget_offset(state.customization, profile, 'torque_bar')
     if state.horizon_layout and profile == 'large' and not (dx or dy):
+      if self._painter.software_renderer:
+        scale = .82
+        x = state.viewport_width / 2 - 7 - scale * (rect.x + rect.width / 2)
+        y = 900 + scale * (-rect.y - rect.height + 155)
+        self._painter.render(rect, torque, alpha, screen_width, cap_radius, transform=(scale, x, y))
+        return
       rl.rl_push_matrix()
       try:
         rl.rl_translatef(state.viewport_width / 2 - 7, 900, 0)

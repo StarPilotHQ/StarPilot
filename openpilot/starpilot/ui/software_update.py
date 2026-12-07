@@ -38,6 +38,8 @@ class NativeSoftwareUpdate:
             status = self.owner.status.snapshot()
             status["operations"] = self.owner.snapshot()
             branch = status["installed"]["branch"] if action == "rollback" else status["operations"]["selectedTarget"] or status["installed"]["branch"]
+            if action == "update-anyway":
+              branch = status["operations"]["request"]["target"]
             self.owner.action(action, {"action": action, "branch": branch}, authorized=self.permitted)
           status = self.owner.status.snapshot()
           status["operations"] = self.owner.snapshot()
@@ -54,7 +56,7 @@ class NativeSoftwareUpdate:
     threading.Thread(target=work, daemon=True).start()
 
   def available(self, action):
-    key = "canRollback" if action == "rollback" else "canFastUpdate"
+    key = {"rollback": "canRollback", "update-anyway": "canUpdateAnyway"}.get(action, "canFastUpdate")
     return self.permitted() and not self.busy and self.status is not None and self.status["operations"].get(key) is True
 
   def detail(self):

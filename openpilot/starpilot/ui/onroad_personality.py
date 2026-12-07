@@ -110,7 +110,7 @@ class PersonalityWidget:
   def _draw_centered(art, rect: rl.Rectangle, y: float, alpha: float,
                      color: tuple[int, int, int] = (255, 255, 255), *, fit: bool = True) -> None:
     texture, width, height = art
-    opacity = round(255 * alpha)
+    opacity = max(0, min(255, round(255 * alpha)))
     if opacity == 0:
       return
     padding = rect.width / 15

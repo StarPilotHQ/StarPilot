@@ -71,6 +71,7 @@ class CarController(CarControllerBase):
     self.accel = 0.0
     self.gas = 0.0
     self.brake_request = False
+    self.brake_release_inputs = None
     self.main_on_last = False
     self.lkas_enabled_last = False
     self.steer_alert_last = False
@@ -228,6 +229,14 @@ class CarController(CarControllerBase):
         self.brake_request = False
       elif accel_pitch_compensated < 0.0:
         self.brake_request = True
+      elif (self.brake_request and self.brake_release_inputs is not None and
+            actuators.longControlState == LongCtrlState.pid and accel >= 0.02 and gas >= 0.02 and
+            len(CC.orientationNED) == 3 and accel_pitch_compensated >= 0.08 and
+            CS.out.vEgo >= 5. and not (CS.out.standstill or CS.out.cruiseState.standstill) and
+            CS.out.canValid and not (CS.out.canTimeout or CS.out.accFaulted or CS.out.brakePressed or CS.out.gasPressed) and
+            not (fcw_alert or CS.out.stockFcw or CS.out.stockAeb or CC.driverMonitoringEscalation) and
+            self.brake_release_inputs.clear_road(now_nanos, CS.out.vEgo)):
+        self.brake_request = False
 
       # TODO: look into using the actuators packet to send the desired speed
       can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stopping, self.brake_request, v_ego_kph=V_CRUISE_MAX))

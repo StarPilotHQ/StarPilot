@@ -273,6 +273,16 @@ def _reader_geometry_key(model):
     return None
 
 
+def _damp_centering_reinforcement(correction: float, base: float, speed: float, position_error: float) -> float:
+  if correction * base <= 0.0:
+    return correction
+  road_speed = min(clip_scalar((speed - 8.0) / 2.5, 0.0, 1.0), clip_scalar((23.0 - speed) / 6.0, 0.0, 1.0))
+  centered = clip_scalar((0.35 - abs(position_error)) / 0.15, 0.0, 1.0)
+  accel = abs(base) * speed * speed
+  shallow = min(clip_scalar(accel / 0.07, 0.0, 1.0), clip_scalar((0.45 - accel) / 0.23, 0.0, 1.0))
+  return correction * (1.0 - 0.80 * road_speed * centered * shallow)
+
+
 class LaneCenteringController:
   def __init__(self, *, body: BodyDimensions | None = None, body_required: bool = False,
                damp_centered_highway: bool = False) -> None:
@@ -468,6 +478,8 @@ class LaneCenteringController:
             highway = clip_scalar((speed - 18.0) / 3.0, 0.0, 1.0)
             centered = clip_scalar((0.32 - abs(position_error)) / 0.14, 0.0, 1.0)
             target *= 1.0 - 0.75 * highway * centered
+          if self._tracker.side is None:
+            target = _damp_centering_reinforcement(target, base, speed, position_error)
           target = clip_scalar(target + self._position_trim / speed / speed, -MAX_CORRECTION, MAX_CORRECTION)
         else:
           self._position_trim = 0.

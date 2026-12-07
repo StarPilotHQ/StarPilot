@@ -119,6 +119,18 @@ class NativePlannerCeilingTests(unittest.TestCase):
     self.assertEqual(resets, {"default": [], "opt_in": []})
     return differences, final
 
+  def test_cruise_converges_using_prediction_with_both_planners(self):
+    from openpilot.starpilot.longitudinal.upstream.planner import LongitudinalPlanner as UpstreamPlanner
+
+    for implementation in (LongitudinalPlanner, UpstreamPlanner):
+      with self.subTest(planner=implementation.__module__):
+        planner = implementation(self.cp, init_v=V_EGO + 1.)
+        sm, _ = messages()
+        sm['carState'].vCruise = (V_EGO + .25) * 3.6
+        planner.update(sm)
+        self.assertEqual(planner.mpc.solution_status, 0)
+        self.assertLess(planner.a_cruise, 0.)
+
   def test_default_and_explicit_absence_are_identical(self):
     differences, _ = self.compare(ceiling=None, expected_status="absent")
     self.assertEqual(differences, [])
@@ -139,6 +151,23 @@ class NativePlannerCeilingTests(unittest.TestCase):
         self.assertEqual(final[0][0], final[1][0])
         self.assertEqual(final[0][2], source)
         self.assertEqual(final[1][2], source)
+
+  def test_force_decel_uses_full_braking_and_keeps_ordinary_cruise_response(self):
+    for end_to_end in (False, True):
+      with self.subTest(end_to_end=end_to_end):
+        def final_target(force):
+          planner = LongitudinalPlanner(self.cp, init_v=V_EGO)
+          sm, _ = messages(e2e=end_to_end, force=force)
+          sm["carState"].vCruise = 50.
+          sm["modelV2"].action.desiredAcceleration = .5
+          sm["modelV2"].action.shouldStop = False
+          for _ in range(FRAMES):
+            planner.update(sm, global_braking_response="mellow")
+          return planner.output_a_target, planner.a_cruise
+
+        for target in final_target(True):
+          self.assertAlmostEqual(target, -1.2)
+        self.assertTrue(all(target >= -.5 for target in final_target(False)))
 
   def test_force_decel_unset_and_off_do_not_apply_cap(self):
     for case, status in (("force", "force_decel"), ("unset", "driver_cruise_unavailable"),

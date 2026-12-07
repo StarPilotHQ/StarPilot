@@ -311,7 +311,8 @@ def test_galaxy_card_pixels_align_without_reading_font_textures():
   from openpilot.starpilot.system.starport.projection_layout import (
     default_layout_for_viewport, projection_customization, validate_layout_for_viewport)
 
-  original_readback = rl.load_image_from_texture
+  from openpilot.starpilot.ui import layout_preview_renderer
+  original_readback = layout_preview_renderer.load_render_target
 
   def mobile_readback(texture):
     image = original_readback(texture)
@@ -348,14 +349,14 @@ def test_galaxy_card_pixels_align_without_reading_font_textures():
              patch.object(canvas, '_settle', lambda state: None), \
              patch.dict('openpilot.starpilot.ui.layout_preview_renderer.RUNTIME_PREVIEW_WIDGETS', large=('cruise_limits',)), \
              patch('openpilot.starpilot.system.starport.projection_layout.SPRITE_WIDGETS', ()), \
-             patch.object(rl, 'load_image_from_texture', side_effect=mobile_readback) as readback:
+             patch.object(layout_preview_renderer, 'load_render_target', side_effect=mobile_readback) as readback:
           png = canvas.render_widget_art(state, document['layouts']['large'])
           # A saved 50% background must show on the first frame, without a slider
           # edit triggering another render after the font metrics are warm.
           assert png == canvas.render_widget_art(state, document['layouts']['large'])
           # Only the completed preview is read; measuring glyphs must never change its framebuffer.
           assert readback.call_count == 2
-          assert readback.call_args.args[0].id == target.texture.id
+          assert readback.call_args.args[0] is target
         with Image.open(io.BytesIO(png)) as image:
           pixels = np.asarray(image.convert('RGBA'))
         assert pixels[100, 10, 3] == 0  # Unboxed widget art keeps the camera visible.
@@ -449,7 +450,8 @@ def test_preview_sprite_keeps_the_full_confirmation_and_sign_scenes(profile):
         rebuilt = Image.new('RGBA', profile.size)
         rebuilt.paste(sprite, (round(document['layouts'][profile][owner]['x']+slot['offsetX']), round(y+slot['offsetY'])))
       assert canvas.target is not None
-      image = rl.load_image_from_texture(canvas.target.texture)
+      from openpilot.starpilot.ui.render_target import load_render_target
+      image = load_render_target(canvas.target)
       try:
         rl.image_flip_vertical(image)
         direct = np.frombuffer(_straight_rgba(bytes(image.data[:width*height*4])), np.uint8).reshape(height, width, 4)

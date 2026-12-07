@@ -399,8 +399,8 @@ class AugmentedRoadView(CameraView):
     # Use self._content_rect for positioning within camera bounds
     if show_navigation:
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
-    else:
-      self._confidence_ball.render(self.rect)
+    self._confidence_ball.set_visible(not show_navigation and (alert_to_render is None or not_animating_out))
+    self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
 

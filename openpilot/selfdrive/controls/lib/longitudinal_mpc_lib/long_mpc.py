@@ -132,9 +132,9 @@ def build_model_lead_trajectory(model_lead, radar_lead, v_ego, model_v_ego=None)
   fused_a = np.clip(model_a + (a - model_a[0]) * RADAR_RESIDUAL_W, -10.0, np.maximum(radar_a, CLIP_MODEL_LEAD_ACCEL))
   fused_xv = integrate_lead(x, v, fused_a)
 
-  radar_obstacle = radar_xv[:, 0] + get_stopped_equivalence_factor(radar_xv[:, 1], brake=-ACCEL_MIN)
-  required_brake = v_ego**2 / (2.0 * max(np.min(radar_obstacle) - STOP_DISTANCE, 0.5))
-  radar_weight = np.interp(required_brake, LEAD_FALLBACK_RANGE, [0.0, 1.0])
+  radar_obstacle = radar_xv[0, 0] + get_stopped_equivalence_factor(radar_xv[0, 1], brake=max(-ACCEL_MIN, -a))
+  d_hi, d_lo = (STOP_DISTANCE + get_stopped_equivalence_factor(v_ego, brake=brake) for brake in LEAD_FALLBACK_RANGE)
+  radar_weight = np.interp(radar_obstacle, [d_lo, d_hi + 0.5], [1.0, 0.0])
   if radar_weight > 0.0:
     radar_comfort = radar_xv[:, 0] + get_stopped_equivalence_factor(radar_xv[:, 1])
     fused_comfort = fused_xv[:, 0] + get_stopped_equivalence_factor(fused_xv[:, 1])

@@ -53,7 +53,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     with ExitStack() as stack:
       for name in ('begin_texture_mode', 'clear_background', 'end_texture_mode', 'image_format', 'image_flip_vertical', 'unload_image'):
         stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.rl.' + name))
-      stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.rl.load_image_from_texture', return_value=NS(data=pixels)))
+      stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.load_render_target', return_value=NS(data=pixels)))
       stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer._png_rgba', return_value=b'png'))
       sidebar = stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.render_sidebar'))
       canvas.render(state, 'engaged')

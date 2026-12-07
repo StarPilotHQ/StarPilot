@@ -25,7 +25,7 @@ from openpilot.common.vendor_manifest import validate_revision
 from openpilot.starpilot.software.update_control import UpdaterControlError, UpdaterControlServer
 from openpilot.starpilot.software.preferences import AUTOMATIC_DOWNLOADS, download_permitted
 from openpilot.starpilot.software.fast_update import (
-  FastUpdateError, FastUpdateIncompatible, fetch_files, legacy_os_compatible, required_os_version, run as run_git,
+  FastUpdateError, FastUpdateIncompatible, UntrackedConflict, fetch_files, legacy_os_compatible, required_os_version, run as run_git,
   validate_legacy_return,
 )
 from openpilot.starpilot.software.history import MAX_COMMITS, METADATA_ROOT, commit_history
@@ -60,6 +60,7 @@ class UserRequest:
   VERSIONS = 5
   DOWNLOAD_VERSION = 8
   VERSION = 6
+  RETRY_CONFLICT = 9
   UPDATE = 7
 
 class WaitTimeHelper:
@@ -85,7 +86,7 @@ class WaitTimeHelper:
   def _request(self, request: int, *, branch=None, commit=None, selected_commit=None) -> None:
     with self.request_lock:
       self.user_request = request
-      if request in (UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK, UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
+      if request in (UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK, UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
         if not isinstance(branch, str) or not isinstance(commit, str):
           raise ValueError("Update source identity is required")
         if request in (UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
@@ -103,7 +104,7 @@ class WaitTimeHelper:
     if self.metadata is not None and action in ('check', 'versions'):
       self.metadata(branch=branch, commit=commit, download_after=action == 'check')
       return
-    request = {'update': UserRequest.UPDATE, 'check': UserRequest.CHECK, 'download': UserRequest.FETCH,
+    request = {'update-anyway': UserRequest.RETRY_CONFLICT, 'update': UserRequest.UPDATE, 'check': UserRequest.CHECK, 'download': UserRequest.FETCH,
                'fast': UserRequest.FAST, 'rollback': UserRequest.ROLLBACK,
                'versions': UserRequest.VERSIONS, 'version': UserRequest.VERSION, 'download-version': UserRequest.DOWNLOAD_VERSION}.get(action)
     if request is not None:
@@ -689,10 +690,16 @@ class Updater:
     self.params.put_bool("UpdateAvailable", self.update_ready, block=True)
     write_time_to_param(self.params, 'UpdaterLastCheckTime')
 
-  def fast_update(self, branch: str, commit: str, selected_commit=None, *, rollback=False, versions_only=False, automatic=False, download_only=False) -> str:
+  def fast_update(self, branch: str, commit: str, selected_commit=None, *, rollback=False, versions_only=False, automatic=False, download_only=False, retry_conflict=False) -> str:
     from openpilot.starpilot.drive_state.evidence import PhysicalSource
     from openpilot.starpilot.software.fast_update import fast_update
 
+    pending = getattr(self, '_pending_conflict', None)
+    self._pending_conflict = None
+    if retry_conflict and (pending is None or pending[:2] != (branch, commit)):
+      raise FastUpdateError('The update warning expired. Check for updates again.')
+    if retry_conflict:
+      selected_commit, rollback, automatic = pending[3:]
     source = PhysicalSource()
 
     def parked():
@@ -751,11 +758,18 @@ class Updater:
         if stage == 'complete':
           self.params.put('UpdaterTargetBranch', self.get_branch(BASEDIR), block=True)
         progress(stage, detail)
-      return fast_update(Path(BASEDIR), branch, expected_commit=commit, params=self.params, parked=parked,
+      outcome = fast_update(Path(BASEDIR), branch, expected_commit=commit, params=self.params, parked=parked,
                          current_os=HARDWARE.get_os_version(), invalidate=invalidate, rollback=rollback, progress=installed_progress,
-                         selected_commit=selected_commit, versions_only=versions_only)
+                         selected_commit=selected_commit, versions_only=versions_only,
+                         **({'approved_conflict': pending[2]} if retry_conflict else {}))
+      if retry_conflict and rollback:
+        self.params.put_bool(AUTOMATIC_DOWNLOADS, False, block=True)
+      return outcome
+    except UntrackedConflict as conflict:
+      self._pending_conflict = (branch, commit, UntrackedConflict(conflict.target, conflict.paths), selected_commit, rollback, automatic)
+      raise
     except FastUpdateIncompatible:
-      if not automatic and (selected_commit is None or rollback):
+      if retry_conflict or (not automatic and (selected_commit is None or rollback)):
         raise
       return self.normal_update(branch, commit, parked, progress, selected_commit=selected_commit)
     finally:
@@ -922,7 +936,7 @@ def main() -> None:
       # Attempt an update
       exception = None
       fast_requested = requested in (
-        UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK, UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION,
+        UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK, UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION,
       )
       try:
         if fast_requested:
@@ -934,6 +948,8 @@ def main() -> None:
             updater.fast_update(*fast_target, download_only=True)
           elif requested == UserRequest.VERSIONS:
             updater.fast_update(*fast_target, versions_only=True)
+          elif requested == UserRequest.RETRY_CONFLICT:
+            updater.fast_update(*fast_target, retry_conflict=True)
           elif requested == UserRequest.UPDATE:
             updater.fast_update(*fast_target, automatic=True)
           else:

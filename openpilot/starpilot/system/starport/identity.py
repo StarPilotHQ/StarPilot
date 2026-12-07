@@ -193,6 +193,7 @@ DEFAULT_CONFIG = {
   "rfcomm_cache": {},          # car address -> Android Auto RFCOMM channel learned over SDP, to skip discovery next time
   "modern_reply_cache": {},    # car address -> True when its v4+ head unit only started after the phone-style version reply
   "touch_units_cache": {},     # touch geometry -> "pixels" or "touchscreen": the units the car's touches arrive in
+  "tls_style_cache": {},       # car address (or "WIRED") -> how it accepted the comma's certificate (experimental fixes only)
   "car_type": "",              # wireless setup shown in Galaxy: "builtin" or "adapter"; "" = work it out from the saved companion car
   "car_profile_override": "",  # "" = pick by fingerprint (a wireless adapter must choose); "default" = standard; otherwise a car_profiles id
   "car_fingerprint": {},       # what the chosen car's head unit reported last time, used to pick a profile before it connects
@@ -256,6 +257,8 @@ def load_config(path: Path | None = None) -> dict:
                                   if modern is True}
   config["touch_units_cache"] = {str(key)[:64]: units for key, units in config["touch_units_cache"].items()
                                  if units in ("pixels", "touchscreen")}
+  config["tls_style_cache"] = {str(key).upper()[:64]: style for key, style in config["tls_style_cache"].items()
+                               if style in ("chain", "request")}
   return config
 
 

@@ -71,6 +71,12 @@ class LatControlTorque(LatControl):
     self.torque_from_lateral_accel = CI.torque_from_lateral_accel()
     self.lateral_accel_from_torque = CI.lateral_accel_from_torque()
     self.pid = PIDController([INTERP_SPEEDS, KP_INTERP], KI, rate=1 / self.dt)
+    self.chronos_active = False
+    self.chronos_response = None
+    if CP.brand == 'volkswagen' and self.controller_mode == ControllerMode.STANDARD:
+      from openpilot.starpilot.car.volkswagen.torque_response import ChronosTorqueResponse, supported as chronos_torque_supported
+      if chronos_torque_supported(CP):
+        self.chronos_response = ChronosTorqueResponse(self.dt)
     self.update_limits()
     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
     self.lat_accel_request_buffer_len = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
@@ -188,6 +194,19 @@ class LatControlTorque(LatControl):
     ff += auto_stages.apply_selected_friction(
       self, CS, setpoint, float(selected_friction), active=active, limited=steer_limited_by_safety or curvature_limited, curvature_limited=curvature_limited
     )
+
+    if self.chronos_response is not None:
+      if (self.chronos_active and active and not steer_limited_by_safety and not curvature_limited and
+          not (CS.steeringPressed or CS.brakePressed or CS.leftBlinker or CS.rightBlinker) and
+          12. < CS.vEgo < 23. and threshold == FRICTION_THRESHOLD and lateral_accel_deadzone == 0. and
+          self.flm_surface is None and self.manual_flm_effects is None and self.native_learning_refinement is None and
+          self.pid._k_p == [INTERP_SPEEDS, KP_INTERP]):
+        gain = float(np.interp(CS.vEgo, INTERP_SPEEDS, KP_INTERP))
+        friction = self.torque_params.friction * self.torque_params.latAccelFactor
+        ff += self.chronos_response.correction(CS.vEgo, future_desired_lateral_accel, error, gain, friction,
+                                               JERK_GAIN * desired_lateral_jerk)
+      else:
+        self.chronos_response.reset()
 
     if not active:
       output_torque = 0.0

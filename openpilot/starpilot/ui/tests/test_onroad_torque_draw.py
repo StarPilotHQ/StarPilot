@@ -28,7 +28,8 @@ def record_gpu():
     vertices.clear()
     coordinates.clear()
 
-  with patch.object(rl, 'load_shader_from_memory', side_effect=lambda *_: data.loads.append(1) or NS(id=len(data.loads))), \
+  with patch.object(rl, 'cpu', NS(software=False), create=True), \
+       patch.object(rl, 'load_shader_from_memory', side_effect=lambda *_: data.loads.append(1) or NS(id=len(data.loads))), \
        patch.object(rl, 'get_shader_location', side_effect=lambda _, name: names.setdefault(name, len(names))), \
        patch.object(rl, 'set_shader_value', side_effect=upload), \
        patch.object(rl, 'begin_shader_mode'), patch.object(rl, 'end_shader_mode'), \

@@ -200,6 +200,9 @@ class VolkswagenStockCardIntent(AolCardIntent):
         self.startup_drive_identity = self.startup_observation_identity
       if deferred and not self.startup_granted:
         if not self.startup_arm_ns:
+          # Wait for an eligible OFF proof before starting the one-shot Reverse handoff.
+          if self.startup_observation_identity is None:
+            return
           self.startup_arm_ns = now_ns
         if not self.startup_deferred:
           self.startup_identity = self.startup_observation_identity
@@ -229,6 +232,7 @@ class VolkswagenStockCardIntent(AolCardIntent):
         self.stock_main_rearm_ns <= native.observedMonoTime <= self.stock_main_rearm_ns + SAFETY_MAX_AGE_NS):
       self.stock_main_rearm_ns = 0
     self.startup_ready = False
+    self.startup_observation_identity = None
     floor_pending = self.startup_floor_pending
     self.startup_floor_pending = False
     if (self.startup_granted or not self.settings.enabled or self.pause_lateral or

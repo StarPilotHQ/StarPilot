@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -39,7 +40,8 @@ def test_solid_ribbon_preserves_color_and_skips_shader():
   points = geometry_fixture(66, 'float64', 2)
   color = rl.Color(18, 140, 229, 91)
   draws = []
-  with patch.object(polygon.ShaderState, 'get_instance', side_effect=AssertionError('solid does not need shader')), \
+  with patch.object(rl, 'cpu', SimpleNamespace(software=False), create=True), \
+       patch.object(polygon.ShaderState, 'get_instance', side_effect=AssertionError('solid does not need shader')), \
        patch.object(rl, 'begin_shader_mode') as begin, patch.object(rl, 'end_shader_mode') as end, \
        patch.object(rl, 'draw_triangle_strip', side_effect=lambda vertices, count, tint:
                     draws.append((pointer_vertices(vertices, count), tint))):
@@ -75,7 +77,8 @@ def test_gradient_preserves_uniforms_and_shader_draw_order():
     np.testing.assert_array_equal(pointer_vertices(vertices, count), polygon.triangulate(points))
     assert tint == rl.WHITE
 
-  with patch.object(polygon.ShaderState, 'get_instance', return_value=state), \
+  with patch.object(rl, 'cpu', SimpleNamespace(software=False), create=True), \
+       patch.object(polygon.ShaderState, 'get_instance', return_value=state), \
        patch.object(rl, 'set_shader_value', side_effect=uniform), \
        patch.object(rl, 'set_shader_value_v', side_effect=uniform_array), \
        patch.object(rl, 'begin_shader_mode', side_effect=lambda shader: events.append('begin')), \

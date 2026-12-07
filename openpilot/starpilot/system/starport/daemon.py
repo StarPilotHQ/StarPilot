@@ -30,7 +30,7 @@ from openpilot.starpilot.system.starport.supervisor import Supervisor
 PAIRING_COMMANDS = {"prepare_pairing", "pairing_status", "pairing_response", "cancel_pairing", "pair_device"}
 AUTHENTICATED_COMMANDS = {"start", "set_auto_connect", "select_receiver", "set_view", "set_connection", "set_car_type", "set_car_profile",
                           "prepare_pairing", "pairing_status", "pairing_response", "cancel_pairing", "pair_device", "devices", "bluetooth_action",
-                          "phone_window", "bluetooth_power", "reset_handshake", "continue_ladder", "uniden"}
+                          "phone_window", "bluetooth_power", "reset_handshake", "reset_touch", "continue_ladder", "uniden"}
 
 
 def _offroad() -> bool:
@@ -156,6 +156,8 @@ def handle(supervisor: Supervisor, request: dict[str, Any], verifier: StarPortSo
     return {"cleared": supervisor.forget_receiver(str(request.get("address", "")))}
   elif command == "reset_handshake":
     return {"reset": supervisor.reset_handshake()}
+  elif command == "reset_touch":
+    return {"reset": supervisor.reset_touch()}
   elif command == "continue_ladder":
     return {"continued": supervisor.continue_ladder()}
   elif command == "set_view":

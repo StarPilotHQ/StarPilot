@@ -550,15 +550,15 @@ class SettingsGatewayTest(SettingsGatewayFixture):
       self.assertTrue(self.gateway.confirm(preview["intent"], self.session, self.generation))
       self.assertEqual(read_choice(self.params, "StarPilotDisplayPreferencesEnabled", large=False).value, 1)
 
-    corrupt = Path(self.params.get_param_path("EngageVolume"))
+    corrupt = Path(self.params.get_param_path("AccEngageVolume"))
     corrupt.write_bytes(b"bad")
     sounds = self.page("sounds")
-    engage = next(i for i, row in enumerate(sounds["rows"]) if row["label"] == "Engagement Chime")
+    engage = next(i for i, row in enumerate(sounds["rows"]) if row["label"] == "Cruise Engage / Disengage")
     self.assertEqual(sounds["rows"][engage]["repairValue"], "Auto")
     preview = self.gateway.preview(sounds["view"], engage, 1, self.session, self.generation)
     self.assertEqual(preview["proposed"], "Auto")
     self.assertTrue(self.gateway.confirm(preview["intent"], self.session, self.generation))
-    self.assertEqual(read_volume(self.params, "EngageVolume").value, AUTO)
+    self.assertEqual(read_volume(self.params, "AccEngageVolume").value, AUTO)
 
   def test_vision_source_choice_matches_native_diagnostic_gate(self):
     from opendbc.car import gen_empty_fingerprint

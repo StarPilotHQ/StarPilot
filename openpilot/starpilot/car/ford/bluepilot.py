@@ -16,7 +16,7 @@ from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralContro
 from opendbc.bluepilot_lateral.core.values_ext import BP_ANGLE_LIMITS
 from opendbc.bluepilot_lateral.core.lateral_angle_ext import LateralAngleExt
 from opendbc.bluepilot_lateral.core.lateral_inputs import lateral_inputs_complete
-from opendbc.bluepilot_lateral.can.fordcan_ext import lat_ctl2_checksum, create_lat_ctl2_msg
+from opendbc.bluepilot_lateral.can.fordcan_ext import BP_LKA_SHADOW_CURVATURE_SCALE, lat_ctl2_checksum, create_lat_ctl2_msg
 from opendbc.car.ford.values import CarControllerParams, FordFlags
 from opendbc.car.ford.aol import qualified as qualified_aol
 from opendbc.car import structs
@@ -27,6 +27,10 @@ from openpilot.starpilot.car.ford.controller_selection import FordController, re
 
 if TYPE_CHECKING:
   from openpilot.starpilot.car.ford.starpilot_controller import StarPilotFordController
+
+
+NATIVE_CURVATURE_STEP = .00002
+MAX_SHADOW_CURVATURE_CAN = int(((1 << 15) - 1) * BP_LKA_SHADOW_CURVATURE_SCALE / NATIVE_CURVATURE_STEP)
 
 
 STARTUP_KEYS = ("FordPrefSteerAngleCurvature",)
@@ -231,13 +235,24 @@ class FordBluePilotController(BluePilotLateral):
                                       frame_inputs.lateralInputs.valid and lateral_inputs_complete(frame_inputs.lateralInputs))
     return super().update(frame_inputs, frame)
 
+  def _shadow_outside_native_range(self):
+    if not self.measured_seen or self.measured_speed <= 10_000:
+      return False
+    error = 150 if self.native_pinion_model is not None else round(CarControllerParams.CURVATURE_ERROR / NATIVE_CURVATURE_STEP)
+    # Panda allows the six-sample curvature window plus the configured error and one CAN unit.
+    limit = MAX_SHADOW_CURVATURE_CAN + error + 1
+    return min(self.measured_history) > limit or max(self.measured_history) < -limit
+
   def step_lateral(self, CC, CS, actuators, apply_curvature_last):
     measured = self.inputs.get_current_curvature(CS)
     self.last_measured_curvature = measured if math.isfinite(measured) else 0.0
     self.lateral_active = bool(CC.latActive)
     if self.starpilot_selected:
       angle = cast("StarPilotFordController", self.angle)
-      if not self.starpilot_frame_valid or not angle.inputs_valid(CS, actuators):
+      shadow_unavailable = (self.CP.flags & FordFlags.CANFD and self.curv.primary_lateral_control == PrimaryLateralControl.angle and
+                            self._shadow_outside_native_range())
+      if shadow_unavailable or not self.starpilot_frame_valid or not angle.inputs_valid(CS, actuators):
+        # Send a neutral steering frame without changing the driver's AOL request.
         CC = structs.CarControl.new_message(latActive=False)
       angle.native_curvature_bounds = None
       if self.measured_seen and CS.out.vEgoRaw > 10.:

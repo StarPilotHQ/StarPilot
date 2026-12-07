@@ -63,10 +63,38 @@ def stop_active(state: OnroadState) -> bool:
                state.longitudinal_active and value is not None and value.choice is ModeChoice.CEM and value.effective_experimental))
 
 
-def boost_displayed(state: OnroadState) -> bool:
-  return (state.extra_boost_active and state.longitudinal_active and not state.longitudinal_overridden and
+def boost_display_allowed(state: OnroadState) -> bool:
+  return (state.longitudinal_active and not state.longitudinal_overridden and
           not state.driver_override_active and not state.traffic_mode and state.e2e_slowdown is None and
           state.alert.size == AlertSize.NONE and not state.alert.critical and not stop_active(state))
+
+
+def boost_displayed(state: OnroadState) -> bool:
+  return state.extra_boost_active and boost_display_allowed(state)
+
+
+class BoostDisplay:
+  """Stabilize the Boost indicator without retaining stale or suppressed Boost."""
+
+  def __init__(self) -> None:
+    self.active = False
+    self.edge_ns: int | None = None
+    self.last_ns: int | None = None
+
+  def update(self, now_ns: int, boost: float) -> bool:
+    if (self.last_ns is not None and not 0 <= now_ns - self.last_ns <= 250_000_000) or not 0. < boost < float('inf'):
+      self.active = False
+      self.edge_ns = None
+    self.last_ns = now_ns
+    eligible = 0. < boost < float('inf') and (boost < .06 if self.active else boost >= .12)
+    if not eligible:
+      self.edge_ns = None
+    elif self.edge_ns is None:
+      self.edge_ns = now_ns
+    elif now_ns - self.edge_ns >= (500_000_000 if self.active else 1_250_000_000):
+      self.active = not self.active
+      self.edge_ns = None
+    return self.active
 
 
 def draw_boost_arrow(rect: rl.Rectangle) -> None:
