@@ -214,7 +214,7 @@ class StatusEdge:
     self.solid_role = None
     self.failed = False
     self.sweep = Sweep()
-    self._software_glow = []
+    self._software_glow = {}
     self.boost_started = None
     self.boost_breath_end = 0.
     self.curve_started = self.curve_left = None
@@ -488,23 +488,24 @@ class StatusEdge:
       h, w = pixels.shape[:2]
       rl.cpu.blit(pixels, w, h, 4 * w, False, rl.Rectangle(0, 0, w, h), dest, self.zero, 0.0, rl.WHITE, False)
 
-    if pulse and halves == (None, None):
-      if not self._software_glow:
-        self._software_glow = [self._glow_tile(src, dst) for src, dst in self.glow_tiles]
-      intensity = round(min(abs(pulse) / .48, 1.0) * 255)
+    intensity = round(min(abs(pulse) / .48, 1.0) * 255)
+    if intensity and halves == (None, None):
+      warm = pulse > 0
+      tiles = self._software_glow.get(warm)
+      if tiles is None:
+        tiles = [self._glow_tile(src, dst, warm) for src, dst in self.glow_tiles]
+        self._software_glow[warm] = tiles
       tint = rl.Color(255, 255, 255, intensity)
-      for dest, warm, cool in self._software_glow:
-        texture = warm if pulse > 0 else cool
-        source = rl.Rectangle(0, 0, texture.width, texture.height)
+      for dest, source, texture in tiles:
         rl.draw_texture_pro(texture, source, dest, self.zero, 0., tint)
-        if self._compact_boost and pulse < 0:
+        if self._compact_boost and not warm:
           rl.draw_texture_pro(texture, source, dest, self.zero, 0., tint)
 
   def _close_software_glow(self):
     if rl.is_window_ready():
-      for _, warm, cool in self._software_glow:
-        rl.unload_texture(warm)
-        rl.unload_texture(cool)
+      for tiles in self._software_glow.values():
+        for _, _, texture in tiles:
+          rl.unload_texture(texture)
     self._software_glow.clear()
 
   def _tile_geometry(self, source, dest):
@@ -515,7 +516,14 @@ class StatusEdge:
     radius += stroke
     px, py = x[None, :] - .5, y[:, None] - .5
     qx, qy = abs(px) * w - w / 2 + radius, abs(py) * h - h / 2 + radius
-    distance = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) - radius
+    distance = np.maximum(qx, qy)
+    # Only rounded corners need both axes. A straight edge uses the maximum alone.
+    xs = np.flatnonzero(qx[0] > 0)
+    ys = np.flatnonzero(qy[:, 0] > 0)
+    if xs.size and ys.size:
+      corners = np.ix_(ys, xs)
+      distance[corners] = np.hypot(qx[0, xs][None, :], qy[ys, 0][:, None])
+    distance -= radius
     return px, py, distance
 
   def _edge_tile(self, source, dest):
@@ -537,33 +545,32 @@ class StatusEdge:
     phase = phase.ravel()
     return dest, solid, partial, phase[solid], phase[partial], coverage[partial, None], pixels
 
-  def _glow_tile(self, source, dest):
+  def _glow_tile(self, source, dest, warm):
     _, _, _, stroke = self.geometry
     px, py, distance = self._tile_geometry(source, dest)
     u = 3 * np.clip(1 - (.74 * (px + .5) + .26 * (py + .5)), 0, 1)
-    warm = ((179, 45, 49), (245, 87, 38), (255, 164, 56), (255, 236, 153))
-    cool = (((0, 160, 115), (38, 236, 125), (167, 255, 120), (226, 255, 183)) if self._compact_boost else
-            ((0, 117, 94), (30, 201, 105), (133, 246, 95), (224, 255, 166)))
     inner = -distance - stroke
     bezel = np.clip(-distance, 0, 1)
     spread = self.geometry[1] / 48
-    warm_amount = np.exp(-.5 * (np.maximum(inner, 0) / spread)**2)
-    cool_amount = warm_amount
-    if self._compact_boost:
+    if warm:
+      stops = ((179, 45, 49), (245, 87, 38), (255, 164, 56), (255, 236, 153))
+      amount = np.exp(-.5 * (np.maximum(inner, 0) / spread)**2)
+    elif self._compact_boost:
+      stops = ((0, 160, 115), (38, 236, 125), (167, 255, 120), (226, 255, 183))
       rim = (.18 / .48) * np.clip(.5 + inner, 0, 1) * np.clip(2.5 - inner, 0, 1)
-      cool_amount = 1.5 * np.exp(-.5 * (np.maximum(inner - 2, 0) / 7)**2) + rim
+      amount = 1.5 * np.exp(-.5 * (np.maximum(inner - 2, 0) / 7)**2) + rim
+    else:
+      stops = ((0, 117, 94), (30, 201, 105), (133, 246, 95), (224, 255, 166))
+      amount = np.exp(-.5 * (np.maximum(inner, 0) / spread)**2)
 
-    def texture(stops, amount):
-      h, w = distance.shape
-      pixels = np.empty((h, w, 4), dtype=np.uint8)
-      for index, channel in enumerate(zip(*stops, strict=True)):
-        pixels[..., index] = np.rint(np.interp(u, np.arange(4), channel))
-      # Software Raylib ignores custom screen blend factors. Fade the glow through alpha.
-      pixels[..., 3] = np.rint(255 * .48 * bezel * amount)
-      image = rl.Image(pixels, w, h, 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
-      return rl.load_texture_from_image(image)
-
-    return dest, texture(warm, warm_amount), texture(cool, cool_amount)
+    # Software Raylib ignores custom screen blend factors. Fade the glow through alpha.
+    h, w = distance.shape
+    pixels = np.empty((h, w, 4), dtype=np.uint8)
+    for index, channel in enumerate(zip(*stops, strict=True)):
+      pixels[..., index] = np.rint(np.interp(u, np.arange(4), channel))
+    pixels[..., 3] = np.rint(255 * .48 * bezel * amount)
+    image = rl.Image(pixels, w, h, 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+    return dest, rl.Rectangle(0, 0, w, h), rl.load_texture_from_image(image)
 
   def close(self):
     self._close_software_glow()
