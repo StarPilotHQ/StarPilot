@@ -123,7 +123,7 @@ class DriveHistory:
 
   def snapshot(self, *, isolate_route_errors: bool = False) -> dict:
     result: dict = {'schemaVersion': 1, 'source': 'local', 'partialHistory': True,
-                    'scanIncomplete': False, 'routes': []}
+                    'scanIncomplete': False, 'listLimited': False, 'routes': []}
     try:
       root_fd = os.open(self.root, DIR_FLAGS)
     except FileNotFoundError:
@@ -174,7 +174,7 @@ class DriveHistory:
           continue
         number = int(number_text)
         if route_id not in routes and len(routes) >= self.max_routes:
-          result['scanIncomplete'] = True
+          result['scanIncomplete'] = result['listLimited'] = True
           continue
         existing = routes.get(route_id)
         if existing is not None and number in existing:
@@ -184,7 +184,7 @@ class DriveHistory:
           omit(route_id, 'Route segment limit exceeded')
           continue
         if segment_count >= self.max_segments:
-          result['scanIncomplete'] = True
+          result['scanIncomplete'] = result['listLimited'] = True
           continue
         try:
           files, incomplete, file_time, provider = _segment_files(root_fd, entry.name)
