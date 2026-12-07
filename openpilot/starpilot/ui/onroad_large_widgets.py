@@ -1,7 +1,6 @@
 """Adapted large StarPilot onroad widgets with supplied observations.
 
-The speed group uses the reviewed device geometry; the current speed and wheel
-retain their native anchors. See the adjacent UI LICENSE for retained source.
+The speed group, current speed and wheel use the reviewed device geometry. See the adjacent UI LICENSE for retained source.
 """
 
 from pathlib import Path
@@ -117,18 +116,29 @@ class CurrentSpeedHud:
     speed = str(round(speed_mps * (3.6 if state.metric else 2.2369362921)))
     dx, dy = offset(state.customization, "large", "current_speed")
     centered = state.horizon_layout and state.customization.get("centerSpeedDisplay", False)
-    if state.horizon_layout and (centered or not (dx or dy)):
+    if state.horizon_layout:
       color = rl.Color(*rgba(state.customization, 'text', 'large', 'current_speed'))
       top, bottom = self.fonts.vertical_ink('0123456789', FontRole.BOLD, 100)
       size = (13400 if centered else 14500) / max(1, bottom - top)
       left, right = self.fonts.horizontal_ink(speed, FontRole.BOLD, size)
       top, _ = self.fonts.vertical_ink('0123456789', FontRole.BOLD, size)
-      x = round(state.viewport_width / 2) - 37 - right if centered else 88 - left
-      y = (113 if centered else 85) - top
+      if centered:
+        x, number_y = round(state.viewport_width / 2) - 37 - right, 113
+        unit_x, unit_y = x + (left + right) / 2 - 139 / 4, 266
+      else:
+        number_x = max(30, 88 + dx)
+        x, number_y = number_x - left, 85 + dy
+        unit_x, unit_y = number_x + 4, 252 + dy
+      unit = 'KM/H' if state.metric else 'MPH'
+      if manual_slc_confirmation(Profile.LARGE, state):
+        _, unit_width, unit_height = horizon.GLYPHS[unit]
+        bounds = (min(x + left, unit_x), number_y, max(x + right + 1, unit_x + unit_width * 22 / unit_height), unit_y + 22)
+        if slc_action_occludes(Profile.LARGE, state, bounds):
+          return
+      y = number_y - top
       self.fonts.draw(speed, FontRole.BOLD, size, x + 1, y + 2, rl.Color(0, 0, 0, 95))
       self.fonts.draw(speed, FontRole.BOLD, size, x, y, color)
-      unit_x = x + (left + right) / 2 - 139 / 4 if centered else 92
-      horizon.label('KM/H' if state.metric else 'MPH', unit_x, 266 if centered else 252, 22, color)
+      horizon.label(unit, unit_x, unit_y, 22, color)
       return
     rect = rl.Rectangle(content.x + 610 + dx, content.y + dy, 580, 300)
     number_top, _ = self.fonts.vertical_ink(speed, FontRole.SPEED, 176)
