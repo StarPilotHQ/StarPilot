@@ -43,8 +43,10 @@ def test_car_view_forces_the_gpu_on_any_panel():
        patch("openpilot.starpilot.ui.native.renderer.Path.is_file", return_value=True), \
        patch("openpilot.starpilot.ui.native.renderer.high_resolution_panel", return_value=False), \
        patch("openpilot.starpilot.ui.native.renderer._load_extension") as load, \
-       patch.dict(sys.modules):
+       patch.dict(os.environ), patch.dict(sys.modules):
     for name in ("raylib_nb", "raylib_nb._raylib_comma", "openpilot.starpilot.ui.native._raylib_extra"):
       sys.modules.pop(name, None)
+    os.environ.pop("DISABLE_COLOR_CORRECTION", None)
     select_accelerated_backend()
     assert load.call_count == 2
+    assert "DISABLE_COLOR_CORRECTION" not in os.environ
