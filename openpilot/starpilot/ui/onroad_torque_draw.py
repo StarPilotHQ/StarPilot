@@ -111,11 +111,10 @@ class TorqueBarPainter:
     cx = rect.x + rect.width / 2 + 8 + offset[0]
     cy = rect.y + rect.height + radius - torque_offset + offset[1]
     half_span = math.radians(alpha * TORQUE_ANGLE_SPAN / 2)
-    # Keep the existing outer width while rounding the ends as the bar grows.
-    half_thickness = thickness / 2
-    inset = min(cap_radius, half_thickness)
+    # Keep the ends round at minimum thickness, with the same corner radius as the bar grows.
+    inset = min(cap_radius, thickness / 2)
     extent = (radius + thickness - inset) * math.sin(half_span) + inset
-    cap = min(half_thickness, extent)
+    cap = min(MIN_HEIGHT * scale / 2, extent)
     half_span = math.asin((extent - cap) / (radius + thickness - cap))
     sine, cosine = math.sin(half_span), math.cos(half_span)
     end_sine, end_cosine = math.sin(half_span * torque), math.cos(half_span * torque)

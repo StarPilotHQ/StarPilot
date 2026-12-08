@@ -74,11 +74,12 @@ def test_native_arc_dimensions_and_opacities_match_the_original_renderer(rect, w
   frame, = gpu.frames
   assert frame.uniforms['geometry'] == pytest.approx(expected, abs=.001)
   _, _, middle_radius, half_thickness = expected
-  assert frame.uniforms['style'][0] == pytest.approx(half_thickness)
+  drawn_cap = frame.uniforms['style'][0]
+  assert drawn_cap == pytest.approx(half_thickness * (1 if torque == .3 else .25))
   original_cap = min(cap, half_thickness)
   expected_extent = (middle_radius + half_thickness - original_cap) * math.sin(math.radians(TORQUE_ANGLE_SPAN / 2)) + original_cap
   (_, _, end_sine, _) = frame.uniforms['backgroundNormals']
-  assert middle_radius * end_sine + half_thickness == pytest.approx(expected_extent, abs=.001)
+  assert (middle_radius + half_thickness - drawn_cap) * end_sine + drawn_cap == pytest.approx(expected_extent, abs=.001)
   assert tuple(round(value * 255) for value in frame.uniforms['style'][1:]) == ((63, 229, 229) if torque == .3 else (127, 229, 0))
 
 
@@ -88,12 +89,13 @@ def test_fill_rounded_root_ends_at_the_center_line(rect, width, cap, torque):
   with record_gpu() as gpu:
     TorqueBarPainter().render(rl.Rectangle(*rect), torque, 1, width, cap)
   frame, = gpu.frames
-  _, _, middle_radius, half_thickness = frame.uniforms['geometry']
+  _, _, middle_radius, _ = frame.uniforms['geometry']
+  drawn_cap = frame.uniforms['style'][0]
   normals = frame.uniforms['indicatorNormals']
   root_sine = normals[2] if torque < 0 else normals[0]
   assert root_sine * torque > 0
   end_sine = normals[0] if torque < 0 else normals[2]
-  assert abs(root_sine) * middle_radius == pytest.approx(min(half_thickness, abs(end_sine) * middle_radius), abs=.01)
+  assert abs(root_sine) * middle_radius == pytest.approx(min(drawn_cap, abs(end_sine) * middle_radius), abs=.01)
 
 
 @pytest.mark.parametrize('rect,width,cap', [((0, 0, 476, 240), 536, 7), ((30, 30, 2100, 1020), 2160, 21)])
