@@ -129,3 +129,12 @@ def test_only_the_modern_tesla_port_with_comma_speed_control():
   assert not ds.enabled(CP)
   CP.openpilotLongitudinalControl, CP.carFingerprint = True, 'TESLA_MODEL_S_HW1'
   assert not ds.enabled(CP)
+
+
+def test_planner_checks_compare_with_the_dash_corrected_speed():
+  """On a Tesla the dash correction moves v_cruise below v_cruise_kph * KPH_TO_MS, so a planner check for "the target
+  is the driver's own speed" must compare with selected_mps, or it never passes on a Tesla."""
+  import inspect
+  from openpilot.selfdrive.controls.lib import longitudinal_planner
+  source = inspect.getsource(longitudinal_planner)
+  assert 'v_cruise == v_cruise_kph * CV.KPH_TO_MS' not in source, 'compare with selected_mps instead'
