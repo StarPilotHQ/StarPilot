@@ -1,4 +1,4 @@
-"""Device-screen buttons of the Tesla pre-AP settings: Calibrate Pedal, Radar Donor VIN and Read Radar VIN.
+"""Device-screen buttons of the Tesla pre-AP settings: Calibrate Pedal, Radar Donor VIN, Read Radar VIN and Live Radar.
 
 Each opens a dialog on the device; the write itself goes through PreAPRadarFeature with the same parked authority and car
 checks as every settings row. The donor VIN is typed only with the car off and is never logged or shown back.
@@ -7,9 +7,9 @@ import time
 
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr, tr_noop
-from openpilot.starpilot.ui.preap_radar_feature import CALIBRATE, DONOR_VIN, READ_VIN, capability
+from openpilot.starpilot.ui.preap_radar_feature import CALIBRATE, DONOR_VIN, LIVE_RADAR, READ_VIN, capability
 
-ACTIONS = frozenset((CALIBRATE, DONOR_VIN, READ_VIN))
+ACTIONS = frozenset((CALIBRATE, DONOR_VIN, READ_VIN, LIVE_RADAR))
 VIN_TITLE = tr_noop("Radar Donor VIN")
 VIN_SUBTITLE = tr_noop("17 letters and digits. Leave empty for a radar from this car.")
 VIN_INVALID = tr_noop("That is not a VIN. Enter 17 letters and digits, or leave it empty.")
@@ -26,6 +26,9 @@ def handle(app, row) -> None:
     edit_donor_vin(app, row)
   elif row.key == READ_VIN:
     confirm_vin_read(app, row)
+  elif row.key == LIVE_RADAR:
+    from openpilot.starpilot.ui.preap_live_radar import create_live_radar_screen
+    gui_app.push_widget(create_live_radar_screen())
 
 
 def _alert(message) -> None:

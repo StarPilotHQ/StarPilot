@@ -14,10 +14,10 @@ from openpilot.starpilot.car.tesla.radar_settings import (DONOR_KEY, EPAS_KEY, I
                                                          read_radar_settings)
 from openpilot.starpilot.car.tesla.tests.test_preap_vehicle_setup import ask, device_cp, owner, rows
 from openpilot.starpilot.ui import preap_radar_feature as feature_module
-from openpilot.starpilot.ui.preap_radar_feature import DONOR_VIN, NOT_SET, READ_VIN, RADAR_PAGE, VIN_SET
+from openpilot.starpilot.ui.preap_radar_feature import DONOR_VIN, LIVE_RADAR, NOT_SET, READ_VIN, RADAR_PAGE, VIN_SET
 
 DONOR = "TESTQQQ4OIQ000001"
-SETUP = (DONOR_KEY, EPAS_KEY, DONOR_VIN, READ_VIN, IGNORE_HW_FAIL_KEY)
+SETUP = (LIVE_RADAR, DONOR_KEY, EPAS_KEY, DONOR_VIN, READ_VIN, IGNORE_HW_FAIL_KEY)
 
 
 @pytest.fixture

@@ -41123,3 +41123,91 @@ msgstr "レーダーに保存されたVINを読み取りますか？車の電源
 #: openpilot/starpilot/ui/translation_strings.py
 msgid "Read"
 msgstr "読み取る"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for gateway"
+msgstr "ゲートウェイ待ち"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Fault"
+msgstr "故障"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Frozen"
+msgstr "停止中"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "CAN error"
+msgstr "CANエラー"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejected"
+msgstr "拒否"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "SGU fault"
+msgstr "SGU故障"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks"
+msgstr "ターゲットなし"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Live Radar"
+msgstr "ライブレーダー"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read-only. openpilot keeps running."
+msgstr "読み取り専用。openpilotは動作を続けます。"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Align"
+msgstr "位置合わせ"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "All tracks"
+msgstr "全ターゲット"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Alignment area"
+msgstr "位置合わせ範囲"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No radar tracks"
+msgstr "レーダーのターゲットなし"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks in the alignment area"
+msgstr "位置合わせ範囲にターゲットなし"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejects"
+msgstr "拒否理由"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Car config"
+msgstr "車両設定"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Lamps"
+msgstr "警告灯"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Data"
+msgstr "データ"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "HW fault"
+msgstr "HW故障"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Sensor dirty"
+msgstr "センサー汚れ"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Tracks"
+msgstr "ターゲット"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Age"
+msgstr "経過"

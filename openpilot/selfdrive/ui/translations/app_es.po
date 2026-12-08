@@ -23607,3 +23607,91 @@ msgstr "¿Leer el VIN guardado en el radar? Mantén el coche encendido y aparcad
 #: openpilot/starpilot/ui/translation_strings.py
 msgid "Read"
 msgstr "Leer"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for gateway"
+msgstr "Esperando al gateway"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Fault"
+msgstr "Fallo"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Frozen"
+msgstr "Congelado"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "CAN error"
+msgstr "Error de CAN"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejected"
+msgstr "Rechazado"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "SGU fault"
+msgstr "Fallo de SGU"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks"
+msgstr "Sin objetivos"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Live Radar"
+msgstr "Radar en vivo"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read-only. openpilot keeps running."
+msgstr "Solo lectura. openpilot sigue funcionando."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Align"
+msgstr "Alinear"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "All tracks"
+msgstr "Todos los objetivos"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Alignment area"
+msgstr "Zona de alineación"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No radar tracks"
+msgstr "Sin objetivos del radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks in the alignment area"
+msgstr "Sin objetivos en la zona de alineación"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejects"
+msgstr "Rechazos"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Car config"
+msgstr "Configuración del coche"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Lamps"
+msgstr "Indicadores"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Data"
+msgstr "Datos"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "HW fault"
+msgstr "Fallo de HW"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Sensor dirty"
+msgstr "Sensor sucio"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Tracks"
+msgstr "Objetivos"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Age"
+msgstr "Antigüedad"

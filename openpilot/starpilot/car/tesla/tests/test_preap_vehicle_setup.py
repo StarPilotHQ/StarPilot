@@ -1334,7 +1334,8 @@ def test_sub_pages_list_their_rows_and_return_to_vehicle_settings(tmp_path):
     assert feature_parent_page(name) == "vehicle" and feature_parent_title(name) == "Vehicle Settings"
   assert ask(feature, "preap_radar:mode", "On")
   assert [row.label for row in page(feature, "vehicle/radar").rows] == [
-    "Bosch Radar", "Radar Donor Type", "Radar Donor EPAS Type", "Radar Donor VIN", "Read Radar VIN", "Radar lateral offset",
+    "Bosch Radar", "Live Radar", "Radar Donor Type", "Radar Donor EPAS Type", "Radar Donor VIN", "Read Radar VIN",
+    "Radar lateral offset",
     "Radar mounted upside down", "Ignore Radar Hardware Fault"]
 
 

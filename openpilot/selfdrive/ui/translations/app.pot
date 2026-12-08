@@ -23594,3 +23594,91 @@ msgstr ""
 #: openpilot/starpilot/ui/translation_strings.py
 msgid "Read"
 msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for gateway"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Fault"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Frozen"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "CAN error"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejected"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "SGU fault"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Live Radar"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read-only. openpilot keeps running."
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Align"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "All tracks"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Alignment area"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No radar tracks"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks in the alignment area"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejects"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Car config"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Lamps"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Data"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "HW fault"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Sensor dirty"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Tracks"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Age"
+msgstr ""

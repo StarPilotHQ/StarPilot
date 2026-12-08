@@ -20,10 +20,10 @@ ENABLED, DONE, BUS, FACTOR, ZERO, ADAPTIVE = ("NAPPedalEnabled", "NAPPedalCalibD
                                               "NAPPedalCalibFactor", "NAPPedalCalibZero", "NAPAdaptiveAccel")
 CALIBRATION, PEDAL_STATUS, CALIBRATE = "preap_pedal:calibration", "preap_pedal:status", "preap_pedal:calibrate"
 STATUS, RADAR_MODE = "preap:status", "preap_radar:mode"
-DONOR_VIN, READ_VIN = "preap_radar:donor_vin", "preap_radar:read_vin"
+DONOR_VIN, READ_VIN, LIVE_RADAR = "preap_radar:donor_vin", "preap_radar:read_vin", "preap_radar:live_radar"
 NOT_SET = "Not set"
 VIN_SET = "Set"
-EDIT_BUTTON, READ_BUTTON = "EDIT", "READ"
+EDIT_BUTTON, READ_BUTTON, OPEN_BUTTON = "EDIT", "READ", "OPEN"
 # Read Radar VIN status texts (radar_vin_read.STATUS_*): fixed words, never the VIN.
 READ_STATUS = {"reading": "Reading", "saved": "Saved: applies after restart", "engaged": "Disengage first",
                "stopped": "Stopped", "wait_park": "Shift to Park to read",
@@ -39,10 +39,11 @@ MAIN_KEYS = (STATUS, PEDAL_STATUS, ENABLED, CALIBRATE)
 PEDAL_KEYS = (BUS, ADAPTIVE, CALIBRATION)
 # The radar page lists its rows in this order; RADAR_SETUP_KEYS are shown only while the radar is on or a saved value
 # needs repair.
-RADAR_KEYS = (RADAR_MODE, DONOR_KEY, EPAS_KEY, DONOR_VIN, READ_VIN, "preap_radar:offset", UPSIDE_DOWN_KEY, IGNORE_HW_FAIL_KEY)
+RADAR_KEYS = (RADAR_MODE, LIVE_RADAR, DONOR_KEY, EPAS_KEY, DONOR_VIN, READ_VIN, "preap_radar:offset", UPSIDE_DOWN_KEY,
+              IGNORE_HW_FAIL_KEY)
 RADAR_SETUP_KEYS = frozenset(RADAR_KEYS[1:])
 # Rows whose button the device UI handles (preap_actions.py); they are never settings writes through apply().
-ACTION_KEYS = frozenset((CALIBRATE, DONOR_VIN, READ_VIN))
+ACTION_KEYS = frozenset((CALIBRATE, DONOR_VIN, READ_VIN, LIVE_RADAR))
 # The calibration values are never typed or chosen here: as in both references, they are written only from a
 # measurement of this pedal (pedal_capture.py, BogPilot's driver-press capture). The calibration row shows the saved
 # values and can only clear them ("Not set"). BogPilot's "Calibrate Pedal" row opens its guided calibration
@@ -52,7 +53,7 @@ KEYS = frozenset(("preap_radar:mode", "preap_radar:offset", UPSIDE_DOWN_KEY, DON
 # Written only from the device screen, never through the Galaxy network UI (NAP sunnylink write_policy.py: "Local UI
 # remains the only writer for hardware/calibration"). Galaxy shows them read-only and refuses them on confirm.
 DEVICE_ONLY = frozenset(("preap_radar:mode", "preap_radar:offset", UPSIDE_DOWN_KEY, DONOR_KEY, EPAS_KEY, DONOR_VIN, READ_VIN,
-                         IGNORE_HW_FAIL_KEY, ENABLED, BUS, CALIBRATION, CALIBRATE, ADAPTIVE))
+                         LIVE_RADAR, IGNORE_HW_FAIL_KEY, ENABLED, BUS, CALIBRATION, CALIBRATE, ADAPTIVE))
 DEVICE_ONLY_REASON = "Change this on the device screen. Pedal and radar hardware setup is device-only (as NAP)."
 REASONS = {
   "fixed_vehicle_selection": "Vehicle Selection is set to a fixed car. Set it to Auto: this car must be identified " +
@@ -201,6 +202,11 @@ class PreAPRadarFeature:
                        repair_value="" if saved.valid else "0.0", available=allowed,
                        dependencies=saved.sources, reason=APPLIES + " At most 2 m either way.", **common)]
     if saved.valid and saved.enabled:
+      # NAP's "Live Radar" [Open] (layouts/settings/nap.py): a read-only live view of the radar; nothing is written.
+      rows.append(FeatureRow(LIVE_RADAR, "Live Radar", "", actions=((OPEN_BUTTON, True),), available=True,
+                             reason="Shows the radar live: its tracks on a plot and in a table, its fault lamps, and whether " +
+                                    "it refuses this car. Use it to check the radar is working and aligned. Read only; " +
+                                    "openpilot keeps running.", **common))
       donor_raw, _ = self._saved(DONOR_KEY, 8)
       rows.append(FeatureRow(DONOR_KEY, "Radar Donor Type", DONOR_TYPES[saved.donor_type], donor_raw,
                              choices=tuple(DONOR_TYPES.values()), available=allowed,
