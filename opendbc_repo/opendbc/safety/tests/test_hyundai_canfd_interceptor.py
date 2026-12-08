@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from opendbc.can import CANPacker
+from opendbc.car.structs import CarParams
 from opendbc.car.hyundai.adas_drv_interceptor import options
 from opendbc.safety.tests.libsafety import libsafety_py as native
 
@@ -238,3 +239,30 @@ def test_interceptor_longitudinal_modes_are_closed_in_release():
     assert release.set_safety_hooks(28, word) == 0
     assert not release.safety_config_valid()
     assert not release.safety_tx_hook(message)
+
+
+def test_ev9_interceptor_checks_independent_angle_and_ordinary_cruise_outputs():
+  n = native.libsafety
+  try:
+    if n.set_safety_hooks(CarParams.SafetyModel.allOutput, 0) != 0:
+      pytest.skip('The EV9 interceptor longitudinal profile is debug-only')
+    n.set_alternative_experience(32)
+    assert n.set_safety_hooks(CarParams.SafetyModel.hyundaiCanfd, 0xDC95) == 0
+    n.init_tests()
+    n.set_alternative_experience(32)
+    n.set_timer(1_000_000)
+    packer = CANPacker('hyundai_canfd_generated')
+    address, data, bus = options(packer, SimpleNamespace(ACAN=0, ECAN=1), True)
+    assert n.safety_tx_hook(native.make_CANPacket(address, bus, data))
+    n.set_controls_allowed(False)
+    # Interceptor presence alone cannot authorize an angle command or a stock RESUME.
+    angle = bytearray(24)
+    angle[3] = 0x20
+    assert not n.safety_tx_hook(native.make_CANPacket(0xCB, 1, angle))
+    resume = bytearray(8)
+    resume[2] = 1
+    assert not n.safety_tx_hook(native.make_CANPacket(0x1CF, 1, resume))
+    assert n.aol_get_permission_mask() == 0
+  finally:
+    n.set_alternative_experience(0)
+    n.set_safety_hooks(0, 0)

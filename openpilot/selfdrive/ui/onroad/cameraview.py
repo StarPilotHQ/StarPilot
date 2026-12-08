@@ -134,6 +134,7 @@ class CameraView(Widget):
     self.client = self._clients[stream_type]
 
   def _init_color_uniforms(self, stream_type: VisionStreamType):
+    assert self.shader is not None
     self._color_strength_loc = rl.get_shader_location(self.shader, "color_strength")
     self._color_strength_val = np.zeros(1, dtype=np.float32)
     self._road_camera_loc = rl.get_shader_location(self.shader, "road_camera")
@@ -309,6 +310,7 @@ class CameraView(Widget):
     bind_egl_image_to_texture(self.egl_texture.id, egl_image)
 
     # Render with shader
+    assert self.shader is not None
     rl.begin_shader_mode(self.shader)
     self._update_texture_color_filtering()
     rl.draw_texture_pro(self.egl_texture, src_rect, dst_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
@@ -335,6 +337,7 @@ class CameraView(Widget):
       self._texture_needs_update = False
 
     # Render with shader
+    assert self.shader is not None
     rl.begin_shader_mode(self.shader)
     self._update_texture_color_filtering()
     rl.set_shader_value_texture(self.shader, self._texture1_loc, self.texture_uv)
@@ -342,6 +345,7 @@ class CameraView(Widget):
     rl.end_shader_mode()
 
   def _update_texture_color_filtering(self):
+    assert self.shader is not None
     self._color_strength_val[0] = road_color_strength(ui_state)
     self._road_camera_val[0] = int(self._stream_type in ROAD_STREAMS)
     rl.set_shader_value(self.shader, self._color_strength_loc, self._color_strength_val, rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
