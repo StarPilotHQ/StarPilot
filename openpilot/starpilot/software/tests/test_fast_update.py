@@ -218,6 +218,19 @@ class TestFastUpdate(unittest.TestCase):
       self.update()
     self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.previous)
 
+  def test_emergency_fast_update_keeps_official_origin_and_rejects_stale_head(self):
+    from openpilot.starpilot.software.update_sources import GITHUB
+
+    self.git(self.repo, 'remote', 'set-url', 'origin', GITHUB)
+    with patch.object(owner, 'update_source', return_value=(self.remote.as_uri(), '', True)):
+      self.assertEqual(self.update(), 'reboot-requested')
+      self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.target)
+      self.git(self.remote, 'reset', '--hard', self.previous)
+      with self.assertRaisesRegex(owner.FastUpdateError, 'no verified forward update'):
+        self.update()
+    self.assertEqual(self.git(self.repo, 'remote', 'get-url', 'origin'), GITHUB)
+    self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.target)
+
   def test_recent_listing_preserves_installed_state_and_rollback_receipt(self):
     self.git(self.repo, 'update-ref', 'refs/starpilot/previous', self.previous)
     (self.repo / 'private-data').write_text('preserved')

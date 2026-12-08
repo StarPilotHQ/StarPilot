@@ -828,8 +828,14 @@ class Updater:
     # Validate using the running updater before checking out or executing any update.
     # A branch containing gitlinks or an invalid dependency manifest is not installable.
     fetched_commit = selected_commit or self.branches[branch]
-    if self._update_source is not None and official_origin(self._update_source):
-      run(['git', 'config', 'remote.origin.url', self._update_source], OVERLAY_MERGED)
+    restore_origin = None
+    if self._update_source is not None:
+      if self._require_forward_update and not official_origin(self._update_source):
+        installed_origin = run(['git', 'remote', 'get-url', 'origin'], BASEDIR).strip()
+        if official_origin(installed_origin):
+          restore_origin = installed_origin
+      if restore_origin is not None or official_origin(self._update_source):
+        run(['git', 'config', 'remote.origin.url', self._update_source], OVERLAY_MERGED)
     check_forward = self._require_forward_update and selected_commit is None and branch == self.get_branch(BASEDIR)
     run(['git', 'fetch', '--progress', '--depth=1', '--filter=blob:none', '--no-tags', '--no-recurse-submodules',
          'origin', f'+{fetched_commit}:refs/remotes/origin/{branch}'], OVERLAY_MERGED, progress=git_progress)
@@ -864,6 +870,8 @@ class Updater:
     ]
     r = [run(cmd, OVERLAY_MERGED, download=cmd[1] in ('checkout', 'reset'), progress=apply_progress) for cmd in cmds]
     validate_update_revision(OVERLAY_MERGED, "HEAD", branch)
+    if restore_origin is not None:
+      run(['git', 'config', 'remote.origin.url', restore_origin], OVERLAY_MERGED)
     cloudlog.info("git reset success: %s", '\n'.join(r))
 
     if AGNOS and not legacy_return:
