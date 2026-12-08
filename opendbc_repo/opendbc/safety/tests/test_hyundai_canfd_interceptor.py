@@ -217,6 +217,7 @@ def test_direct_angle_feedback_and_display_keep_factory_faults(word):
   assert n.safety_tx_hook(pkt(feedback))
   assert not n.safety_tx_hook(pkt(feedback))
   assert n.safety_fwd_hook(2, 0x110) == -1
+  assert n.safety_fwd_hook(2, 0x362) == 0
   unsafe, _ = angle_frames(packer, can, True, 360., .5, camera)
   assert not n.safety_tx_hook(pkt(unsafe))
   for frame in display_frames(packer, can, interceptor, 5, 12_000_000, True, control, state, 80, alpha):
@@ -226,3 +227,14 @@ def test_direct_angle_feedback_and_display_keep_factory_faults(word):
   rx('LFA_ALT', 0, {'FCA_ESA_ActvSta': 1})
   assert not n.safety_tx_hook(pkt(direct))
   assert n.safety_fwd_hook(2, 0x110) == 0
+
+def test_interceptor_longitudinal_modes_are_closed_in_release():
+  release = native.ffi.dlopen(native._build_libsafety(release=True))
+  packer = CANPacker('hyundai_canfd_generated')
+  address, data, bus = options(packer, SimpleNamespace(ACAN=0, ECAN=1), True)
+  message = native.make_CANPacket(address, bus, data)
+  for word in (0xD015, 0xD095, 0xD495, 0xDC95):
+    release.init_tests()
+    assert release.set_safety_hooks(28, word) == 0
+    assert not release.safety_config_valid()
+    assert not release.safety_tx_hook(message)

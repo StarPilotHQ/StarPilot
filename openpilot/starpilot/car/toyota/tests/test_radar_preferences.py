@@ -20,6 +20,12 @@ class FilesystemParams:
   def get_param_path(self, key):
     return str(self.path / key)
 
+  def get_bool(self, key):
+    try:
+      return Path(self.get_param_path(key)).read_bytes() == b"1"
+    except FileNotFoundError:
+      return False
+
 
 ARS510_CARS = [CAR.TOYOTA_RAV4_TSS2_2022, CAR.TOYOTA_RAV4_TSS2_2023, CAR.TOYOTA_CHR_TSS2, CAR.TOYOTA_YARIS]
 
