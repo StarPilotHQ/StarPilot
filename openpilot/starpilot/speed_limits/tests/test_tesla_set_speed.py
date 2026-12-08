@@ -311,6 +311,13 @@ def test_a_source_gap_pauses_the_automatic_adoption_wait_instead_of_restarting_i
   assert off.state.pending is None
   other = step(paused.state, acc.Observation(acc.ObservationKind.VALID, replace(again, speed_mps=13.)), 12.1)
   assert other.basis == 'automatic_pending' and other.state.pending.active_elapsed_ns == 0
+  # A gap longer than 15 s ends the wait: the number returning starts it again.
+  paused = step(decision.state, gap, 2.5)
+  assert step(paused.state, gap, 17.5).state.pending is not None
+  ended = step(paused.state, gap, 17.6)
+  assert ended.state.pending is None
+  back = step(ended.state, acc.Observation(acc.ObservationKind.VALID, again), 18.)
+  assert back.basis == 'automatic_pending' and back.state.pending.active_elapsed_ns == 0
 
 
 def test_default_policy_adopts_at_once_and_never_tracks_a_source():

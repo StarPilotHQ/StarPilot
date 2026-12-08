@@ -1,5 +1,6 @@
 #pragma once
-// Speed sync: experimental wheel-only capability. No press/tilt/stalk authority.
+// Speed sync: experimental set-speed steps, as a right-wheel scroll frame (0x3C2) or a UI_cruiseControl step (0x213).
+// No press/tilt/stalk authority.
 // Disabled unless the separate debug-only flag AND longitudinal mode are set.
 static bool tesla_sync_enabled = false;
 static bool tesla_sync_seen = false;
@@ -224,10 +225,19 @@ static bool tesla_sync_cmd_tx(const CANPacket_t *msg, bool stock_aeb, bool autop
   bool valid = tesla_sync_enabled && msg_matches(msg, 0x213U, 1U, 3U) && tesla_sync_ui_seen && (msg->data[2] == checksum) &&
     ((msg->data[0] & 0xF8U) == (tesla_sync_ui[0] & 0xF8U)) && ((msg->data[1] & 0xF0U) == (tesla_sync_ui[1] & 0xF0U));
   if (tick == 0U) {
-    // Ends our own step, or the one the UI still holds for the driver's last scroll (our steps then end on that same one).
-    bool ui_step = (tesla_sync_ui[0] & 7U) != 0U;
-    valid = valid && (tesla_sync_cmd_asserted || (ui_step && tesla_sync_scroll_quiet(now) && tesla_sync_step_allowed(now, stock_aeb, autopark, stock_lkas)));
+    // Ends our own step (always allowed), or the one the UI still holds for the driver's last scroll: our steps then end
+    // on that same one. Ending the UI's step spends a token like a step, since the UI's next frame applies it again.
+    bool own_step = tesla_sync_cmd_asserted;
+    bool held_end = false;
+    if (!own_step && ((tesla_sync_ui[0] & 7U) != 0U)) {
+      bool allowed = tesla_sync_step_allowed(now, stock_aeb, autopark, stock_lkas);
+      held_end = allowed && tesla_sync_scroll_quiet(now);
+    }
+    valid = valid && (own_step || held_end);
     if (valid) {
+      if (held_end) {
+        tesla_sync_tokens--;
+      }
       tesla_sync_cmd_asserted = false;
     }
   } else {

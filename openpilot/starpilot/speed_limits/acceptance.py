@@ -12,6 +12,7 @@ CONFIRMATION_NS = 30_000_000_000
 # source must hold this long before it counts. Every other car keeps the Policy defaults of 0.
 AUTOMATIC_ADOPTION_NS = 3_000_000_000
 SOURCE_SWITCH_NS = 2_000_000_000
+SOURCE_GAP_PAUSE_NS = 15_000_000_000  # a source gap up to this long pauses an automatic adoption's wait; longer ends it
 
 
 class ObservationKind(Enum):
@@ -132,6 +133,7 @@ class PendingDecision:
   decision_id: int
   active_elapsed_ns: int = 0
   automatic: bool = False
+  gap_started_ns: int | None = None  # an automatic wait paused by a source gap since then
 
 
 @dataclass(frozen=True)
@@ -446,9 +448,12 @@ def step(state: State, observation: Observation, authority: Authority, policy: P
     if (pending is not None and pending.automatic and authority.can_control and
         observation.kind in (ObservationKind.UNKNOWN, ObservationKind.STALE)):
       # A source gap pauses an automatic adoption's wait instead of restarting it: the same number returning keeps
-      # the time already counted (a Maps road flickering in and out near a sign no longer delays the limit).
-      state = replace(state, timer_running=False)
-      return finish(basis, target=previous_target())
+      # the time already counted (a Maps road flickering in and out near a sign no longer delays the limit). A gap
+      # longer than SOURCE_GAP_PAUSE_NS ends the wait, as any gap did before.
+      started = now_ns if pending.gap_started_ns is None else pending.gap_started_ns
+      if now_ns - started <= SOURCE_GAP_PAUSE_NS:
+        state = replace(state, pending=replace(pending, gap_started_ns=started), timer_running=False)
+        return finish(basis, target=previous_target())
     if (pending is None or pending.automatic or not authority.can_control or
         not (policy.confirm_lower or policy.confirm_higher)):
       state = replace(state, pending=None, timer_running=False)
@@ -522,7 +527,7 @@ def step(state: State, observation: Observation, authority: Authority, policy: P
     return finish("inactive")
   if not new_limit and old.pending is not None and old.pending.automatic == (not confirmation):
     assert state.pending is not None
-    pending = replace(state.pending, candidate=candidate)
+    pending = replace(state.pending, candidate=candidate, gap_started_ns=None)
   else:
     pending = PendingDecision(candidate, state.next_decision_id, automatic=not confirmation)
     state = replace(state, next_decision_id=state.next_decision_id + 1)

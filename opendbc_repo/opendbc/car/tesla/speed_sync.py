@@ -1,7 +1,7 @@
 """Speed sync: one-way native selected-speed mirror for the Tesla Model 3/Y. Experimental.
 
 No speed-control state is written here. Normal control packets are owned by the
-existing controller. Only a bounded relative wheel request can be returned.
+existing controller. Only a bounded relative set-speed step can be returned: a UI_cruiseControl command or a wheel frame.
 
 Each request is one right-wheel frame: a single click (+-1 mph), or a fast flick
 (+-5 clicks) that moves the Tesla to the next multiple of 5. The Tesla only treats
@@ -552,7 +552,8 @@ class SpeedSynchronizer:
         now_ns > max(self.last_scroll_ns, self.own_wheel_ns) + CMD_SCROLL_QUIET_NS and now_ns > self.verdict_ns + CMD_CONFIRM_NS):
       steps = plan_ending(native, target, held, True, speed)
       # The UI's own frame must not come while the step is between: it would count.
-      if steps and len(steps) <= self.tokens and self._ui_frame_in(now_ns) > (len(steps) + 2) * period:
+      # the idle frame that ends the UI's step spends a token too
+      if steps and len(steps) + 1 <= self.tokens and self._ui_frame_in(now_ns) > (len(steps) + 2) * period:
         run = self.cmd_run = Run(native, target, steps, predicted=native, learn=False, hold=held)
         self.cmd_need_idle = True
     if run is None or not run.hold:
@@ -564,6 +565,7 @@ class SpeedSynchronizer:
     if self.cmd_need_idle:
       self.cmd_need_idle = False
       self.cmd_ns = now_ns - period + 8_000_000
+      self.tokens = max(self.tokens - 1, 0)
       return True, self._cmd_release(now_ns)
     if run.sent >= len(run.steps) or self.cmd_asserted or now_ns < self.cmd_ns + period or self.cmd_open >= CMD_OPEN_MAX or self.tokens <= 0:
       return True, None

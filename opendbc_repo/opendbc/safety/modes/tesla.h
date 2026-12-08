@@ -298,7 +298,8 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     tx = false;
   }
 
-  // Speed sync: the wheel frame is decided by its own gate alone (Autopark included); nothing above has a side effect for it
+  // Speed sync: the wheel frame and the set-speed command are each decided by their own gate alone (Autopark included);
+  // nothing above has a side effect for them
   if (msg->addr == 0x3C2U) {
     tx = tesla_sync_tx(msg, tesla_stock_aeb, tesla_autopark, tesla_stock_lkas);
   }

@@ -366,6 +366,7 @@ def test_without_the_ui_frames_scrolls_still_wait_for_receipts():
   r = Rig()
   r.settle(1)
   r.tick(wheel(right_scroll=1))
+  r.tick()  # the scroll is queued once the wheel is back to neutral
   assert not r.sync.direct and r.sync.manual_queue
 
 

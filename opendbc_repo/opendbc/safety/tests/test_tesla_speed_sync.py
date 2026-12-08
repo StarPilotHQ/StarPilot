@@ -1127,8 +1127,17 @@ class TestTeslaSpeedSyncCommand(SyncFixture, unittest.TestCase):
     self.assertFalse(self.cmd(1))
     for _ in range(15):
       self.step()
+    self.assertEqual(self.tokens(), TOKENS)
     self.assertTrue(self.cmd(0))
+    self.assertEqual(self.tokens(), TOKENS - 1, "ending the UI's step spends a token: its next frame applies it again")
     self.step_and_idle()
+
+  def test_ending_the_uis_step_needs_a_token(self):
+    self.ui(1)
+    for count in range(TOKENS):
+      self.assertTrue(self.cmd(0), count)
+    self.assertEqual(self.tokens(), 0)
+    self.assertFalse(self.cmd(0), 'no tokens left')
 
   # ***** limits *****
 
