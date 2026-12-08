@@ -214,11 +214,16 @@ def test_early_kona_ev_label_cruise_requires_exact_firmware_and_non_scc_layout()
   assert not cp.flags & HyundaiFlags.HAS_LDA_BUTTON
   assert params(candidate, fingerprint).safetyConfigs[-1].safetyParam == 0x1041
   packer = CANPacker(DBC[candidate][Bus.pt])
-  for i, available, enabled in ((0, 0, 1), (1, 1, 1), (2, 1, 0)):
+  for i, (available, enabled, throttle, button, block_enable) in enumerate(
+    ((0, 1, 0, 0, True), (1, 1, 40, 2, True), (1, 1, 0, 2, False),
+     (1, 0, 0, 4, True), (1, 1, 0, 1, False)),
+  ):
     frames = [packer.make_can_msg('LABEL11', 0, {'CC_React': available, 'CC_Engaged': enabled}),
-              packer.make_can_msg('E_EMS11', 0, {'Cruise_Limit_Target': 72})]
+              packer.make_can_msg('E_EMS11', 0, {'Cruise_Limit_Target': 72, 'Accel_Pedal_Pos': throttle}),
+              packer.make_can_msg('CLU11', 0, {'CF_Clu_CruiseSwState': button, 'CF_Clu_AliveCnt1': i})]
     parser.update((1_000_000_000 + i * 100_000_000, frames))
     state = ci.CS.update(ci.can_parsers)
     assert state.cruiseState.available == bool(available)
     assert state.cruiseState.enabled == bool(available and enabled)
+    assert state.blockPcmEnable == block_enable
     assert abs(state.cruiseState.speed - 20.) < .001

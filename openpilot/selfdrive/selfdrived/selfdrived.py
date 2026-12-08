@@ -13,6 +13,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.cereal import log
 from opendbc.car.structs import car
 from opendbc.car.hyundai.ev6_aol import qualified as ev6_aol_qualified
+from opendbc.car.hyundai.non_scc_aol import early_kona_ev_label_profile
 from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.car.honda.stock_aol import qualified as honda_aol_qualified, temporary_restriction as honda_temporary_restriction
 from openpilot.cereal.visionipc import VisionStreamType
@@ -249,6 +250,8 @@ class SelfdriveD:
     self.active = False
     self.mismatch_counter = 0
     self.cruise_mismatch_counter = 0
+    self.kona_label_pedal_guard = early_kona_ev_label_profile(self.CP)
+    self.kona_factory_pedal_override = False
     self.last_steering_pressed_frame = 0
     self.hkg_angle_steering = bool(self.CP.brand == 'hyundai' and not self.CP.notCar and
       self.CP.steerControlType == car.CarParams.SteerControlType.angle and
@@ -362,6 +365,12 @@ class SelfdriveD:
     if not self.CP.pcmCruise and CS.vCruise > 250 and resume_pressed:
       self.events.add(EventName.resumeBlocked)
 
+    kona_pedal_guard = getattr(self, 'kona_label_pedal_guard', False)
+    if kona_pedal_guard:
+      self.kona_factory_pedal_override = bool(CS.canValid and not CS.canTimeout and CS.cruiseState.enabled and (
+        self.kona_factory_pedal_override or
+        (self.enabled or not previous.cruiseState.enabled) and (CS.gasPressed or CS.brakePressed)))
+
     # Add car events, ignore if CAN isn't valid
     if CS.canValid:
       car_events = self.car_events.update(CS, previous, self.sm['carControl']).to_msg()
@@ -388,11 +397,19 @@ class SelfdriveD:
           self.events.add(EventName.pcmEnable)
 
       # Disable on rising edge of accelerator or brake. Also disable on brake when speed > 0
-      if (CS.gasPressed and not previous.gasPressed and self.disengage_on_accelerator) or \
+      disengage_on_gas = self.disengage_on_accelerator or (kona_pedal_guard and CS.cruiseState.enabled)
+      if (CS.gasPressed and not previous.gasPressed and disengage_on_gas) or \
         (CS.brakePressed and (not previous.brakePressed or not CS.standstill)) or \
         (CS.regenBraking and (not previous.regenBraking or not CS.standstill)):
         self.events.add(EventName.pedalPressed)
 
+  def _update_cruise_mismatch_event(self, CS):
+    # Check for mismatch between openpilot and car's PCM
+    cruise_mismatch = (CS.cruiseState.enabled and (not self.enabled or not self.CP.pcmCruise) and
+                       not getattr(self, 'kona_factory_pedal_override', False))
+    self.cruise_mismatch_counter = self.cruise_mismatch_counter + 1 if cruise_mismatch else 0
+    if self.cruise_mismatch_counter > int(6. / DT_CTRL):
+      self.events.add(EventName.cruiseMismatch)
 
   def _update_bookmarks(self):
     # Run before initialization/dashcam early returns and independently of UI rendering.
@@ -739,11 +756,7 @@ class SelfdriveD:
       self.events.add(EventName.sensorDataInvalid)
 
     if not REPLAY:
-      # Check for mismatch between openpilot and car's PCM
-      cruise_mismatch = CS.cruiseState.enabled and (not self.enabled or not self.CP.pcmCruise)
-      self.cruise_mismatch_counter = self.cruise_mismatch_counter + 1 if cruise_mismatch else 0
-      if self.cruise_mismatch_counter > int(6. / DT_CTRL):
-        self.events.add(EventName.cruiseMismatch)
+      self._update_cruise_mismatch_event(CS)
 
     # Send a "steering required alert" if saturation count has reached the limit
     if CS.steeringPressed:

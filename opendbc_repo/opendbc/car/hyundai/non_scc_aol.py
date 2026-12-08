@@ -18,6 +18,12 @@ AOL_EXPERIENCE = 32
 AOL_WORDS = frozenset((0x1400, 0x1c00, 0x1440, 0x1c40, 0x1441, 0x1c41, 0x1451, 0x1c51, 0x1402, 0x1c02))
 
 
+def early_kona_ev_label_profile(cp):
+  return (cp.carFingerprint == CAR.HYUNDAI_KONA_EV_NON_SCC and cp.pcmCruise and not cp.openpilotLongitudinalControl and
+          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hyundai and
+          (cp.safetyConfigs[0].safetyParam & ~SOFTWARE_CRUISE) in (0x1051, 0x1451))
+
+
 def stock_word(cp):
   word = int(HyundaiSafetyFlags.NON_SCC)
   for flag, safety in ((HyundaiFlags.EV, HyundaiSafetyFlags.EV_GAS),
@@ -27,9 +33,7 @@ def stock_word(cp):
       word |= int(safety)
   if cp.flags & HyundaiFlags.HAS_LDA_BUTTON:
     word |= int(HyundaiSafetyFlags.HAS_LDA_BUTTON)
-  if (cp.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC or
-      (cp.carFingerprint == CAR.HYUNDAI_KONA_EV_NON_SCC and len(cp.safetyConfigs) == 1 and
-       (cp.safetyConfigs[0].safetyParam & ~SOFTWARE_CRUISE) in (0x1051, 0x1451))):
+  if cp.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC or early_kona_ev_label_profile(cp):
     word |= int(HyundaiSafetyFlags.KONA_EV_LABEL_CRUISE)
   return word
 

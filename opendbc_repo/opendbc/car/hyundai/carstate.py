@@ -21,7 +21,7 @@ from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.non_scc_aol import NonSccLkasSources, qualified as qualified_non_scc
+from opendbc.car.hyundai.non_scc_aol import NonSccLkasSources, early_kona_ev_label_profile, qualified as qualified_non_scc
 from opendbc.car.hyundai.gv70_camera_lead import GV70CameraLead, eligible as gv70_lead_eligible
 from opendbc.car.hyundai.ioniq6_bsm import CORNER_MAX_AGE_NS, Ioniq6BlindspotSources
 from opendbc.car.hyundai.ray_pedal import ray_pedal_enabled
@@ -67,6 +67,7 @@ def get_non_scc_cruise_signals(flags: int, car=None, car_fw=()) -> tuple[str, st
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
+    self.kona_label_pedal_guard = CP.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC or early_kona_ev_label_profile(CP)
     self.non_scc_cruise_signals = (get_non_scc_cruise_signals(CP.flags, CP.carFingerprint, CP.carFw)
                                    if CP.flags & HyundaiFlags.NON_SCC else None)
     self.kona_lateral_armed = False
@@ -430,7 +431,7 @@ class CarState(CarStateBase):
     ret.buttonEvents = button_events
 
     ret.blockPcmEnable = not self.recent_button_interaction()
-    if self.CP.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC:
+    if self.kona_label_pedal_guard:
       set_or_resume = next((not main and button in (Buttons.SET_DECEL, Buttons.RES_ACCEL)
                             for button, main in zip(reversed(self.cruise_buttons), reversed(self.main_buttons), strict=True)
                             if main or button in ENABLE_BUTTONS), False)
