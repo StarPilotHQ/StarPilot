@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 import os
 from pathlib import Path
 import signal
@@ -18,7 +19,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.feature_runtime import requested as feature_requested
 from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
 from openpilot.starpilot.spot_monitor.inference import DEFAULT_MODEL_PATH, VASMInference
-from openpilot.starpilot.spot_monitor.policy import WarningPolicy, WarningState, crop_for_side
+from openpilot.starpilot.spot_monitor.policy import Annotation, WarningPolicy, WarningState, crop_for_side
 from openpilot.starpilot.spot_monitor.preferences import SavedPreferences, read_preferences
 from openpilot.starpilot.vision_cpu import LITTLE_CORES, VASM_WITH_VISION
 
@@ -132,15 +133,27 @@ def copy_cabin_nv12(client: Any) -> tuple[np.ndarray, int, int] | None:
   return np.concatenate((frame.y, frame.uv), axis=0), frame.eof_boot_ns, frame.frame_id
 
 
-def copy_cabin_regions(frame: CabinFrame, regions, out: np.ndarray | None) -> np.ndarray:
-  """Only the crops inference reads, at their own place in a reused NV12-shaped buffer (the rest is left stale)."""
-  width, height = frame.width, frame.height
-  if out is None or out.shape != (height * 3 // 2, width):
-    out = np.empty((height * 3 // 2, width), dtype=np.uint8)
-  for x, y, w, h in regions:
-    out[y:y + h, x:x + w] = frame.y[y:y + h, x:x + w]
-    out[height + y // 2:height + (y + h) // 2, x:x + w] = frame.uv[y // 2:(y + h) // 2, x:x + w]
-  return out
+@lru_cache(maxsize=8)
+def capture_regions(annotation: Annotation, width: int, height: int) -> tuple[tuple[str, int, int, int, int], ...]:
+  """(side, x, y, width, height) of each configured side's crop: only changes with the annotation or the camera."""
+  regions = []
+  for side in annotation.configured_sides:
+    if (crop := crop_for_side(annotation, side, width, height)) is not None:
+      regions.append((side, crop.x, crop.y, crop.width, crop.height))
+  return tuple(regions)
+
+
+def copy_cabin_crops(frame: CabinFrame, regions, buffers: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+  """Each crop straight into its own reused packed NV12 buffer (Y rows over UV rows), the layout inference reads."""
+  crops = {}
+  for side, x, y, w, h in regions:
+    out = buffers.get(side)
+    if out is None or out.shape != (h * 3 // 2, w):
+      out = buffers[side] = np.empty((h * 3 // 2, w), dtype=np.uint8)
+    out[:h] = frame.y[y:y + h, x:x + w]
+    out[h:] = frame.uv[y // 2:(y + h) // 2, x:x + w]
+    crops[side] = out
+  return crops
 
 
 def publish_observation(pm: Any, observation: Observation) -> None:
@@ -211,7 +224,7 @@ class VASMRuntime:
     self.last_inference_duration_ns = 0
     self.waiting_for_frame = False
     self.waiting_since_ns = 0
-    self._crops: np.ndarray | None = None
+    self._crops: dict[str, np.ndarray] = {}
     self.last_side_mono_ns = {"left": 0, "right": 0}
     self.side_frame_id = {"left": 0, "right": 0}
     self.side_eof_boot_ns = {"left": 0, "right": 0}
@@ -243,6 +256,7 @@ class VASMRuntime:
       self.sequence = 0
     self.last_pair_offset_ns = None
     self.last_frame_id = -1
+    self.waiting_for_frame = False
     self.waiting_since_ns = 0
     self.last_eof_boot_ns = 0
     self.last_processed_ns = 0
@@ -384,16 +398,15 @@ class VASMRuntime:
       self.last_eof_boot_ns, self.last_frame_id = eof_boot_ns, frame_id
       self.last_started_ns = now_ns
       annotation = self.saved.preferences.annotation
-      crops = [crop_for_side(annotation, camera_side, frame.width, frame.height) for camera_side in annotation.configured_sides]
+      width, height = frame.width, frame.height
       # Fresh and due: copy just the crops, then release the camera buffer before the DSP runs.
-      image = self._crops = copy_cabin_regions(frame, [(c.x, c.y, c.width, c.height) for c in crops if c is not None], self._crops)
+      crops = copy_cabin_crops(frame, capture_regions(annotation, width, height), self._crops)
       del frame
       sides = self.saved.preferences.annotation.configured_sides
       side = sides[0]  # Event discriminator; each side retains its own source fields.
       source_mono_ns = eof_boot_ns - offset_ns
       inference_started_ns = self.mono_clock()
-      scores = self.model.infer_nv12(image, width=image.shape[1], height=image.shape[0] * 2 // 3,
-                                     annotation=self.saved.preferences.annotation)
+      scores = self.model.infer_crops(crops, width=width, height=height, annotation=annotation)
       inference_duration_ns = self.mono_clock() - inference_started_ns
       if scores is None:
         self._diagnostic(self.mono_clock(), "stale", "inference", detail=self.model.last_error, side=side)

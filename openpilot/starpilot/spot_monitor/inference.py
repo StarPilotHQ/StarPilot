@@ -75,14 +75,30 @@ def _geometry(annotation: Annotation, side: str, width: int, height: int, cv2_mo
                    mask, (nw, nh), cv2_module.INTER_AREA if scale < 1 else cv2_module.INTER_LINEAR, ((192 - nw) // 2, (128 - nh) // 2))
 
 
+def nv12_crop(frame: np.ndarray, *, width: int, height: int, x: int, y: int, w: int, h: int) -> np.ndarray:
+  """The crop of a whole NV12 frame (Y rows over UV rows) as one packed NV12 image."""
+  if type(frame) is not np.ndarray or frame.dtype != np.uint8 or frame.ndim != 2 or \
+     frame.shape[0] != height * 3 // 2 or frame.shape[1] < width:
+    raise ValueError('Unsupported NV12 frame')
+  return np.vstack((frame[y:y + h, x:x + w], frame[height + y // 2:height + (y + h) // 2, x:x + w]))
+
+
 def prepare_nv12(frame: np.ndarray, *, width: int, height: int, annotation: Annotation, side: str, cv2_module,
                  out: np.ndarray | None = None) -> np.ndarray:
   geometry = _geometry(annotation, side, width, height, cv2_module)
-  if geometry is None or type(frame) is not np.ndarray or frame.dtype != np.uint8 or frame.ndim != 2 or \
-     frame.shape[0] != height * 3 // 2 or frame.shape[1] < width:
-    raise ValueError('Unsupported NV12 frame or unconfigured polygon')
-  x, y, w, h = geometry.x, geometry.y, geometry.width, geometry.height
-  nv12 = np.vstack((frame[y:y + h, x:x + w], frame[height + y // 2:height + (y + h) // 2, x:x + w]))
+  if geometry is None:
+    raise ValueError('Unconfigured polygon')
+  crop = nv12_crop(frame, width=width, height=height, x=geometry.x, y=geometry.y, w=geometry.width, h=geometry.height)
+  return prepare_crop(crop, width=width, height=height, annotation=annotation, side=side, cv2_module=cv2_module, out=out)
+
+
+def prepare_crop(nv12: np.ndarray, *, width: int, height: int, annotation: Annotation, side: str, cv2_module,
+                 out: np.ndarray | None = None) -> np.ndarray:
+  """One side's model input from its packed NV12 crop (crop_for_side's region, Y rows over UV rows)."""
+  geometry = _geometry(annotation, side, width, height, cv2_module)
+  if geometry is None or type(nv12) is not np.ndarray or nv12.dtype != np.uint8 or \
+     nv12.shape != (geometry.height * 3 // 2, geometry.width):
+    raise ValueError('Unsupported NV12 crop or unconfigured polygon')
   rgb = cv2_module.cvtColor(nv12, cv2_module.COLOR_YUV2RGB_NV12)[geometry.rows, geometry.columns]
   rgb = cv2_module.bitwise_and(rgb, rgb, mask=geometry.mask)
   if side == 'left':
@@ -126,13 +142,34 @@ class VASMInference:
       return False
 
   def infer_nv12(self, frame: np.ndarray, *, width: int, height: int, annotation: Annotation) -> dict[str, float] | None:
+    """Scores from a whole NV12 frame; the runtime hands infer_crops just the crops instead."""
+    try:
+      crops = {}
+      for side in annotation.configured_sides:
+        crop = crop_for_side(annotation, side, width, height)
+        if crop is None:
+          raise ValueError('Unconfigured polygon')
+        crops[side] = nv12_crop(frame, width=width, height=height, x=crop.x, y=crop.y, w=crop.width, h=crop.height)
+    except ValueError as error:
+      if self.net is not None:
+        self.close()
+        self.last_error = f'VASM DSP inference unavailable: {error}'
+      return None
+    return self.infer_crops(crops, width=width, height=height, annotation=annotation)
+
+  def infer_crops(self, crops: dict[str, np.ndarray], *, width: int, height: int,
+                  annotation: Annotation) -> dict[str, float] | None:
+    """Scores from each configured side's packed NV12 crop of a width x height frame (see capture_regions)."""
     if self.net is None:
       return None
     try:
       sides = annotation.configured_sides
       batch = self.batch
       for i, side in enumerate(sides):
-        prepare_nv12(frame, width=width, height=height, annotation=annotation, side=side, cv2_module=self.cv2, out=batch[i])
+        if side not in crops:
+          raise ValueError(f'No {side} crop')
+        prepare_crop(crops[side], width=width, height=height, annotation=annotation, side=side, cv2_module=self.cv2,
+                     out=batch[i])
       if len(sides) == 1:
         # A one-sided annotation duplicates its crop; only its real side is published.
         batch[1] = batch[0]

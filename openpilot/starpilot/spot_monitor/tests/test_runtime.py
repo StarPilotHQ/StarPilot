@@ -9,8 +9,8 @@ from openpilot.common.params import Params
 from openpilot.starpilot.spot_monitor.inference import VASMInference, MODEL_SHA256
 from openpilot.starpilot.spot_monitor.policy import decode_annotation
 from openpilot.starpilot.spot_monitor.preferences import Preferences, encode
-from openpilot.starpilot.spot_monitor.runtime import (VASMRuntime, cabin_client_factory, copy_cabin_nv12, copy_cabin_regions, publish_observation,
-                                                      receive_cabin)
+from openpilot.starpilot.spot_monitor.runtime import (VASMRuntime, cabin_client_factory, capture_regions, copy_cabin_crops, copy_cabin_nv12,
+                                                      publish_observation, receive_cabin)
 
 
 class State:
@@ -79,8 +79,10 @@ class Model(VASMInference):
   def load(self):
     return True
 
-  def infer_nv12(self, frame, **kwargs):
-    assert frame.shape == (48, 32) and frame[31, 0] == 31 and frame[32, 0] == 128
+  def infer_crops(self, crops, **kwargs):
+    assert kwargs["width"] == kwargs["height"] == 32
+    for side in kwargs["annotation"].configured_sides:
+      assert crops[side].shape == (48, 32) and crops[side][31, 0] == 31 and crops[side][32, 0] == 128
     return dict.fromkeys(kwargs["annotation"].configured_sides, 0.96)
 
 
@@ -258,11 +260,11 @@ def test_authority_or_saved_doc_change_during_inference_denies_output(tmp_path):
   events = []
 
   class ChangingModel(Model):
-    def infer_nv12(self, frame, **kwargs):
+    def infer_crops(self, crops, **kwargs):
       clock[0] += 501_000_000
       messages.refresh()
       messages.values["carState"].gearShifter = car.CarState.GearShifter.park
-      return super().infer_nv12(frame, **kwargs)
+      return super().infer_crops(crops, **kwargs)
 
   runtime = VASMRuntime(params, messages, lambda: client, events.append, model_path=Path("/external/model.onnx"),
                         mono_clock=lambda: clock[0], pair_clock=lambda: (clock[0], clock[0] + 1_000_000_000),
@@ -274,11 +276,11 @@ def test_authority_or_saved_doc_change_during_inference_denies_output(tmp_path):
   client.add(clock[0] + 1_000_000_000, 1)
 
   class SavingModel(Model):
-    def infer_nv12(self, frame, **kwargs):
+    def infer_crops(self, crops, **kwargs):
       clock[0] += 501_000_000
       messages.refresh()
       path.write_bytes(encode(Preferences(False, annotation)))
-      return super().infer_nv12(frame, **kwargs)
+      return super().infer_crops(crops, **kwargs)
 
   runtime.model = SavingModel()
   assert runtime.tick() is None
@@ -383,11 +385,11 @@ def test_late_inference_preserves_session_evidence_and_cooldown(tmp_path):
   delays = iter((0, 501_000_000, 501_000_000, 0))
 
   class TimedModel(Model):
-    def infer_nv12(self, frame, **kwargs):
+    def infer_crops(self, crops, **kwargs):
       sides.append(kwargs['annotation'].configured_sides)
       clock[0] += next(delays)
       messages.refresh()
-      return super().infer_nv12(frame, **kwargs)
+      return super().infer_crops(crops, **kwargs)
 
   factory = Mock(return_value=client)
   runtime = VASMRuntime(params, messages, factory, events.append, model_path=Path("/external/model.onnx"),
@@ -453,11 +455,11 @@ def test_clock_change_during_late_inference_still_resets(tmp_path):
   events = []
 
   class ClockChangingModel(Model):
-    def infer_nv12(self, frame, **kwargs):
+    def infer_crops(self, crops, **kwargs):
       clock[0] += 501_000_000
       offset[0] += 10_000_000
       messages.refresh()
-      return super().infer_nv12(frame, **kwargs)
+      return super().infer_crops(crops, **kwargs)
 
   runtime = VASMRuntime(params, messages, lambda: client, events.append, model_path=Path("/external/model.onnx"),
                         mono_clock=lambda: clock[0], pair_clock=lambda: (clock[0], clock[0] + offset[0]),
@@ -490,7 +492,7 @@ def test_duration_backoff_waits_after_completion_and_recovers_without_cpu_teleme
   delays = iter((380_000_000, 480_000_000, 380_000_000, 380_000_000))
 
   class TimedModel(Model):
-    def infer_nv12(self, frame, **kwargs):
+    def infer_crops(self, crops, **kwargs):
       calls.append(clock[0])
       clock[0] += next(delays)
       messages.refresh()
@@ -515,7 +517,9 @@ def test_duration_backoff_waits_after_completion_and_recovers_without_cpu_teleme
   assert len({event.session for event in events}) == 1
 
 
-def test_region_copy_matches_the_full_copy_inside_each_crop_and_reuses_its_buffer():
+def test_crop_copies_pack_each_side_as_inference_reads_it_and_reuse_their_buffers():
+  from openpilot.starpilot.spot_monitor.inference import nv12_crop
+
   client = Client()
   client.add(2_000_000_000, 0)
   client.add(2_000_000_100, 1)
@@ -523,12 +527,17 @@ def test_region_copy_matches_the_full_copy_inside_each_crop_and_reuses_its_buffe
   assert full is not None
   frame = receive_cabin(client)
   assert frame is not None and frame.frame_id == 1
-  regions = [(2, 4, 10, 8), (16, 0, 14, 32)]
-  out = copy_cabin_regions(frame, regions, None)
-  for x, y, w, h in regions:
-    assert np.array_equal(out[y:y + h, x:x + w], full[0][y:y + h, x:x + w])
-    assert np.array_equal(out[32 + y // 2:32 + (y + h) // 2, x:x + w], full[0][32 + y // 2:32 + (y + h) // 2, x:x + w])
-  assert copy_cabin_regions(frame, regions, out) is out
+  polygons = b'"poly_left":[[3,5],[12,5],[12,11],[3,11]],"poly_right":[[17,1],[30,1],[30,31],[17,31]]'
+  annotation = decode_annotation(b'{"version":1,"width":32,"height":32,' + polygons + b'}')
+  regions = capture_regions(annotation, 32, 32)
+  assert capture_regions(annotation, 32, 32) is regions
+  buffers = {}
+  crops = copy_cabin_crops(frame, regions, buffers)
+  assert set(crops) == {"left", "right"}
+  for side, x, y, w, h in regions:
+    assert np.array_equal(crops[side], nv12_crop(full[0], width=32, height=32, x=x, y=y, w=w, h=h))
+  again = copy_cabin_crops(frame, regions, buffers)
+  assert all(again[side] is crops[side] for side in crops)
 
 
 def test_quick_inference_runs_on_every_tick_start_to_start(tmp_path):
@@ -541,7 +550,7 @@ def test_quick_inference_runs_on_every_tick_start_to_start(tmp_path):
   calls = []
 
   class TimedModel(Model):
-    def infer_nv12(self, frame, **kwargs):
+    def infer_crops(self, crops, **kwargs):
       calls.append(clock[0])
       clock[0] += 30_000_000
       messages.refresh()
