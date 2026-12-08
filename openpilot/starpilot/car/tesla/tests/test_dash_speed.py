@@ -159,6 +159,26 @@ def test_only_the_modern_tesla_port_with_comma_speed_control():
   assert not ds.enabled(CP)
 
 
+def test_the_file_is_kept_per_vin_or_per_fingerprint_without_one(tmp_path):
+  class CP:
+    carVin = '5YJ3E1EA0KF000001'
+    carFingerprint = 'TESLA_MODEL_3'
+  assert ds.car_key(CP) == '5YJ3E1EA0KF000001'
+  for unread in ('0' * 17, '', None):  # openpilot reports 17 zeros when the car doesn't answer the VIN query
+    CP.carVin = unread
+    assert ds.car_key(CP) == 'fingerprint:TESLA_MODEL_3', unread
+  CP.carFingerprint = 'TESLA_MODEL_Y'
+  assert ds.car_key(CP) == 'fingerprint:TESLA_MODEL_Y', 'another model starts afresh'
+  CP.carFingerprint = ''
+  assert ds.car_key(CP) == ''
+  path = tmp_path / 'd.json'
+  learner = DashSpeed('fingerprint:TESLA_MODEL_3', path, now_s=0.)
+  drive(learner, 60, 0.012, 'round')
+  assert learner.maybe_save(200.)
+  assert DashSpeed('fingerprint:TESLA_MODEL_3', path).learned() == learner.learned()
+  assert DashSpeed('fingerprint:TESLA_MODEL_Y', path).learned() == []
+
+
 def test_planner_checks_compare_with_the_dash_corrected_speed():
   """On a Tesla the dash correction moves v_cruise below v_cruise_kph * KPH_TO_MS, so a planner check for "the target
   is the driver's own speed" must compare with selected_mps, or it never passes on a Tesla."""

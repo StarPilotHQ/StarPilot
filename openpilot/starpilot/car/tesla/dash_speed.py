@@ -9,7 +9,7 @@ and models get their own figure.
 How: at steady speed the dash number minus the true speed is averaged in 4 m/s bands. A band is used once it has
 MIN_SAMPLES; with none learned nothing changes. The held speed is set - over(held), only ever lower than the set
 speed and by at most MAX_RATIO of it plus one mph. Only the driver's or the speed-limit controller's selected speed is
-corrected, never curve, navigation or other ceilings. Saved per car (VIN) so a drive starts with what earlier ones
+corrected, never curve, navigation or other ceilings. Saved per car (its VIN, or its fingerprint when the VIN can't be read) so a drive starts with what earlier ones
 learned. Pure Python apart from the file, so it tests on the PC.
 """
 from __future__ import annotations
@@ -48,6 +48,16 @@ def enabled(CP) -> bool:
     return str(CP.carFingerprint) in TESLA_PLATFORMS and bool(CP.openpilotLongitudinalControl)
   except AttributeError:
     return False
+
+
+def car_key(CP) -> str:
+  """What the saved file is kept under: the VIN, or the fingerprint when the car didn't answer the VIN query (openpilot
+  then reports 17 zeros, as on a Model 3 checked on 8 Dec 2026), so a comma moved to another model starts afresh."""
+  vin = str(getattr(CP, 'carVin', '') or '')
+  if len(vin) == 17 and vin.strip('0'):
+    return vin
+  fingerprint = str(getattr(CP, 'carFingerprint', '') or '')
+  return f'fingerprint:{fingerprint}' if fingerprint else ''
 
 
 def _band(true_mps: float) -> int | None:
@@ -127,7 +137,7 @@ class DashSpeed:
 
   # ---- saving
   def _load(self) -> None:
-    if not self.vin:  # no VIN read: learn for this drive only, never share a file with another car
+    if not self.vin:  # no car key: learn for this drive only
       return
     try:
       data = json.loads(self.path.read_text())

@@ -140,7 +140,7 @@ class LongitudinalPlanner:
                developer_tuning=None, navigation_slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, downhill_surplus_mps: float = 0.):
     self.CP = CP
     # Tesla: hold the true speed at which the car's own dash shows the set speed, learned per car (dash_speed.py)
-    self.dash_speed = (tesla_dash_speed.DashSpeed(getattr(CP, 'carVin', ''), now_s=clock_ns() * 1e-9)
+    self.dash_speed = (tesla_dash_speed.DashSpeed(tesla_dash_speed.car_key(CP), now_s=clock_ns() * 1e-9)
                        if tesla_dash_speed.enabled(CP) else None)
     tuning = developer_tuning or {}
     self.navigation_slowdown_percent = navigation_slowdown_percent
