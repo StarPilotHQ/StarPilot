@@ -19,6 +19,7 @@ from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.personality_accel_boost import PersonalityAccelBoost
 from openpilot.starpilot.longitudinal.encouragement import Encouragement
 from openpilot.starpilot.longitudinal.corolla_turn_speed import CorollaTurnSpeed, supported as corolla_turn_supported
+from openpilot.starpilot.longitudinal.traffic_coast import TrafficCoast, supported as traffic_coast_supported
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (LongitudinalMpc, LongitudinalPlanSource, get_T_FOLLOW, get_jerk_factor,
                                                                                       qualified_model_leads, ModelLeadHistory, should_trigger_planner_fcw)
@@ -195,6 +196,7 @@ class LongitudinalPlanner:
     self.vehicle_cost_owner = planner_cost_owner(CP)
     self.lead_takeoff = LeadTakeoff()
     self.corolla_turn_speed = CorollaTurnSpeed() if corolla_turn_supported(CP) else None
+    self.traffic_coast = TrafficCoast(self.dt) if traffic_coast_supported(CP) else None
     self.button_cruise = highlander_cruise_owner(CP, dt)
     self.vehicle_far_follow = far_follow_owner(CP, dt)
     self.vision_stop_buffer = vision_stop_owner(CP)
@@ -733,6 +735,19 @@ class LongitudinalPlanner:
         active=profile_eligible and not reset_state and self.mpc.solution_status == 0)
     if preap_acceleration_cap is not None:
       output_a_target = min(output_a_target, preap_acceleration_cap)
+    if self.traffic_coast is not None:
+      output_a_target = self.traffic_coast.update(
+        float(output_a_target),
+        active=bool(traffic_mode is True and profile_eligible and not reset_state and not self.fcw and not self.output_should_stop and
+                    not self.force_stop_plan.forcing and not self.force_stop_plan.should_stop and
+                    self.force_stop_plan.approach_distance_m == 0. and not sm['controlsState'].forceDecel and
+                    not cs.gasPressed and not cs.brakePressed and not cs.standstill and self.mpc.solution_status == 0 and
+                    curve_offset == 0. and not sm['modelV2'].action.shouldStop),
+        leads=tuple((bool(lead.present), float(lead.dRel), float(lead.vLead), float(lead.aLeadK))
+                    for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo)),
+        v_ego=float(v_ego), mpc_target=float(output_a_target_mpc),
+        model_target=float(output_a_target_e2e) if sm['selfdriveState'].experimentalMode else None,
+        cruise_target=float(self.a_cruise))
     if self.ford_stop_approach is not None:
       output_a_target, self.output_should_stop = self.ford_stop_approach.sample(
         sm, now_ns=sample_now_ns, drive_id=drive_id, target=float(output_a_target),

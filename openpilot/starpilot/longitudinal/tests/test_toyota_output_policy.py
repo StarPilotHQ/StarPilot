@@ -233,3 +233,16 @@ def test_hybrid_corolla_matches_testing_policy_output():
   assert all(replay_corolla(hybrid=True))
   assert not all(replay_corolla(hybrid=False))
 
+
+def test_hybrid_corolla_gets_no_corolla_long_features():
+  from opendbc.car.toyota import corolla_launch
+  from opendbc.car.toyota.values import ToyotaFlags
+  from openpilot.starpilot.longitudinal.corolla_turn_speed import supported as turn_supported
+  from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible, corolla_gas
+  from openpilot.starpilot.longitudinal.traffic_coast import supported as coast_supported
+  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
+  assert corolla_gas(cp) and corolla_eligible(cp) and corolla_launch.enabled(cp)
+  cp.flags |= int(ToyotaFlags.HYBRID)
+  assert not any((corolla_gas(cp), corolla_eligible(cp), turn_supported(cp), coast_supported(cp), corolla_launch.enabled(cp)))
+  policy = ToyotaOutputPolicy(cp)
+  assert policy.corolla and not policy.corolla_gas
