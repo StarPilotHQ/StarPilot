@@ -20,8 +20,9 @@ from openpilot.starpilot.ui.render_target import load_render_target
 from openpilot.starpilot.ui.layout_preview_transport import SCENES, validate_preview_document
 from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION
 from openpilot.starpilot.ui.developer_preview import OnroadVisualPreview
-from openpilot.starpilot.ui.onroad_customization import (camera_widgets, PROFILES, ROAD_BASE_WIDTH, RUNTIME_PREVIEW_WIDGETS, fit_to_road, placement,
-                                                         validate_document, widget_anchor_shift, widget_size)
+from openpilot.starpilot.ui.onroad_customization import (camera_widgets, CLUSTER_BOXES, PROFILES, ROAD_BASE_WIDTH, RUNTIME_PREVIEW_WIDGETS,
+                                                         compact_cluster, compact_pip_width, fit_to_road, placement, validate_document,
+                                                         widget_anchor_shift, widget_size)
 from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
 from openpilot.starpilot.curve_speed.status import CurveObservation
 from openpilot.starpilot.ui.onroad_state import ConditionalLead, speed_limit_bounds
@@ -293,7 +294,8 @@ class _Canvas:
         continue
       widget = PROFILES[str(self.profile)]["widgets"][key]
       if self.profile == Profile.COMPACT:
-        target = rl.Rectangle(position["x"], position["y"], widget["width"], widget["height"])
+        target = rl.Rectangle(position["x"], position["y"],
+                              compact_pip_width(state.customization, position["x"], widget["width"]), widget["height"])
         rl.draw_rectangle_rounded(target, 2 * COMPACT_CORNER_FRACTION, 16, rl.Color(21, 44, 57, 90))
         continue
       radius = widget["width"] / 2
@@ -361,13 +363,16 @@ class _Canvas:
     self._settle(state)
     canvas_width, canvas_height = self.viewport or self.profile.size
     road_width = self.viewport[0] if self.viewport else state.viewport_width
+    cluster = self.profile == Profile.COMPACT and compact_cluster(state.customization)
     content = (rl.Rectangle(30, 30, road_width - 60, canvas_height - 60) if self.profile == Profile.LARGE
-               else rl.Rectangle(0, 0, 476, 240))
+               else rl.Rectangle(0, 0, 536 if cluster else 476, 240))
     sprites = {}
     # A bounded subset covers the edited widgets without adding an onroad render loop.
     x = y = row_height = 0
     captures = []
     keys, extra = RUNTIME_PREVIEW_WIDGETS[str(self.profile)], {}
+    if cluster:
+      keys = (*keys, 'torque_bar')
     if self.viewport is not None:
       from openpilot.starpilot.system.starport.projection_layout import SPRITE_WIDGETS, layout_metadata_for_viewport, placement_size
       metadata = layout_metadata_for_viewport(self.viewport)['widgets']
@@ -376,15 +381,16 @@ class _Canvas:
     base_state, base_width = state, content.width
     for key in keys:
       horizon_art = (self.profile == Profile.LARGE and key in ('current_speed', 'cruise_limits') or
-                     live_state.horizon_layout and key in ('driver_monitor', 'following_distance', 'steering_wheel', 'torque_bar'))
-      if horizon_art:
+                     live_state.horizon_layout and key in ('driver_monitor', 'following_distance', 'steering_wheel', 'torque_bar') or
+                     cluster and key in CLUSTER_BOXES)
+      if horizon_art and not cluster:
         state = live_state
         content.width = state.viewport_width - 60
       else:
         state = base_state
         content.width = base_width
       position = (state.customization['layouts']['large'][key]
-                  if horizon_art and self.viewport is None else positions[key])
+                  if horizon_art and self.viewport is None and not cluster else positions[key])
       if key in extra:
         widget = extra[key]
         logical_width, logical_height = placement_size(key, widget, position)
@@ -456,7 +462,8 @@ class _Canvas:
             width, height = int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1)
           else:
             width = height = 1
-          shift = widget_anchor_shift(state.customization, key) * (state.viewport_width - ROAD_BASE_WIDTH) if self.viewport is None else 0
+          shift = (widget_anchor_shift(state.customization, key) * (state.viewport_width - ROAD_BASE_WIDTH)
+                   if self.viewport is None and not cluster else 0)
           offset_x, offset_y = crop_x - position['x'] - shift, crop_y - position['y']
         # The render texture is bottom-up. Crop first so only the sprite is flipped.
         rl.image_crop(image, rl.Rectangle(crop_x, img_h - crop_y - height, width, height))
@@ -532,6 +539,8 @@ class _Canvas:
       hud._set_speed_alpha.x = 1.0 if state.cruise_active else 0.0
       hud._wheel_alpha.x = 255 * 0.9 if state.lateral_active else 0.0
       hud._wheel_y.x = 0.0 if state.lateral_active else 25.0
+      if cluster := getattr(self.view, 'compact_cluster', None):
+        cluster.settle(state)
     self.view.torque_bar._torque_filter.x = state.torque_utilization if state.lateral_active else 0.0
     self.view.torque_bar._alpha_filter.x = 1.0 if state.lateral_active else 0.0
     if gauge := getattr(self.view, 'cem_gauge', None):

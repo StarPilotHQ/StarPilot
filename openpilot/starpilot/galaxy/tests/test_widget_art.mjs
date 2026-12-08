@@ -35,6 +35,10 @@ for (const [id, offsetX, offsetY] of [['speed_limit', -182.5, -12.5], ['speed_li
 for (const rect of [{offsetX:-193}, {offsetY:-14}, {visible:'false'}]) {
   await assert.rejects(widgetArtMetadata(image({...meta,sprites:{speed_limit:{x:0,y:0,width:2,height:1,...rect}}})))
 }
+for (const id of ['max_speed', 'speed_limit', 'model_confidence', 'conditional_mode', 'weather']) {
+  const moved = {...meta, sprites: {[id]: {x:0,y:0,width:2,height:1,offsetX:156,offsetY:160,horizon:true,ink:[0,0,2,1]}}}
+  assert.deepEqual(await widgetArtMetadata(image(moved)), moved)
+}
 for (const offsetY of [-19, -19.5, -20]) {
   const native = {...meta, sprites: {cruise_limits: {x:0,y:0,width:2,height:1,offsetY}}}
   assert.deepEqual(await widgetArtMetadata(image(native)), native)

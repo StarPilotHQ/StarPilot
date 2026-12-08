@@ -146,6 +146,8 @@ for (const mutate of [
   const invalid = copy(data); mutate(invalid); assert.equal(validSnapshot(invalid), false)
 }
 assert.equal(validDocument({ ...data.document, arbitrary: 1 }, data.metadata), false)
+assert.equal(validDocument({ ...data.document, compactCluster: true }, data.metadata), true)
+assert.equal(validDocument({ ...data.document, compactCluster: "true" }, data.metadata), false)
 assert.deepEqual(clampPlacement(data.metadata.profiles.compact, "max_speed", 999, 999), { x: 314, y: 78 })
 const resizedWheel = copy(data.document)
 resizedWheel.layouts.compact.steering_wheel.size = 70

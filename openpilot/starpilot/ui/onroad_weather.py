@@ -4,7 +4,7 @@ import math
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.starpilot.ui.presentation import FontRole
-from openpilot.starpilot.ui.onroad_customization import placement, rgba, widget_size
+from openpilot.starpilot.ui.onroad_customization import cluster_box, compact_cluster, placement, rgba, widget_size
 from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
 from openpilot.starpilot.ui.presentation import Profile
 
@@ -58,6 +58,8 @@ def render_weather(fonts, state, client, center_shift=0):
   position = placement(state.customization, profile, 'weather')
   width, height = widget_size(state.customization, profile, 'weather')
   x, y = position['x'] + center_shift, position['y']
+  if profile == Profile.COMPACT and compact_cluster(state.customization):
+    x, y = cluster_box(state.customization, 'weather')[:2]
   reading = state.weather or client.observe(state.weather_location)
   draw_widget_frame(rl.Rectangle(x, y, width, height), state.customization, profile, 'weather')
   large = profile == Profile.LARGE

@@ -6,7 +6,7 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.ui_state import ui_state
-from openpilot.starpilot.ui.onroad_customization import PROFILES, placement, widget_size
+from openpilot.starpilot.ui.onroad_customization import PROFILES, compact_cluster, placement, widget_size
 from openpilot.starpilot.ui.onroad_state import AlertSize
 from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
 from openpilot.starpilot.ui.presentation import Profile
@@ -62,7 +62,7 @@ def monitor_visible(profile, state, *, fresh, onroad, top_icons, bounds=None):
     return False
   if profile == Profile.COMPACT:
     occluded = False
-    if profile == Profile.COMPACT and top_icons:
+    if profile == Profile.COMPACT and top_icons and not compact_cluster(state.customization):
       monitor = monitor_bounds(state.customization, profile, False)
       speed = placement(state.customization, profile, 'max_speed')
       widget = PROFILES['compact']['widgets']['max_speed']
@@ -72,7 +72,7 @@ def monitor_visible(profile, state, *, fresh, onroad, top_icons, bounds=None):
                 placement(state.customization, profile, 'driver_monitor')['enabled'])
 
   occluded = False
-  if profile == Profile.COMPACT and top_icons:
+  if profile == Profile.COMPACT and top_icons and not compact_cluster(state.customization):
     speed = placement(state.customization, profile, 'max_speed')
     widget = PROFILES['compact']['widgets']['max_speed']
     occluded = rl.check_collision_recs(monitor, rl.Rectangle(speed['x'], speed['y'], widget['width'], widget['height']))

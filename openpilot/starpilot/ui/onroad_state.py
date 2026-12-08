@@ -4,7 +4,7 @@ The producer owns freshness and units. A missing observation is never inferred
 from a zero-valued speed or a default-initialized message.
 """
 
-from openpilot.starpilot.ui.onroad_customization import PROFILES, default_document, offset, placement, widget_size
+from openpilot.starpilot.ui.onroad_customization import PROFILES, cluster_box, compact_cluster, default_document, offset, placement, widget_size
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -440,6 +440,9 @@ def personality_bounds(profile: Profile, state: OnroadState) -> tuple[float, flo
     return None
   width, height = widget_size(state.customization, profile, 'following_distance')
   x, y = position['x'], position['y']
+  if profile == Profile.COMPACT and compact_cluster(state.customization):
+    x, y, width, height = cluster_box(state.customization, 'following_distance')
+    return x, y, x + width, y + height
   if profile == Profile.LARGE and state.horizon_layout and offset(state.customization, profile, 'following_distance') == (0, 0):
     cx = state.viewport_width - 148 if state.right_hand_drive else 148
     return cx - width / 2, 920 - height / 2, cx + width / 2, 920 + height / 2

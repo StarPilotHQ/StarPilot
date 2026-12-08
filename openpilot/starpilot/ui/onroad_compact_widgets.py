@@ -157,7 +157,7 @@ class CompactHudRenderer:
       self.fonts.draw(cruise, FontRole.SET_SPEED, speed_size, 17 + mx, -4 + my, color)
       self.fonts.draw("MAX", FontRole.SEMI_BOLD, 36, 25 + mx, 109 + my, color)
 
-  def render_steering_wheel(self, state: OnroadState) -> None:
+  def render_steering_wheel(self, state: OnroadState, *, bounds=None) -> None:
     color = self._feedback.update(state.wheel_acceleration, state.appearance.wheel_pedal_feedback, state.observed_ns, state.drive_frame)
     steer_warning = compact_wheel_warning(state)
     if steer_warning:
@@ -174,8 +174,12 @@ class CompactHudRenderer:
         placement(state.customization, "compact", "steering_wheel")["enabled"]):
       self.prepare()
       size, _ = widget_size(state.customization, "compact", "steering_wheel")
+      left, top = pos["x"], pos["y"]
+      if bounds is not None:
+        left, top, size = bounds
+        wheel_y *= size / 50
       source = rl.Rectangle(0, 0, 50, 50)
-      dest = rl.Rectangle(pos["x"] + size / 2, pos["y"] + size / 2 + wheel_y, size, size)
+      dest = rl.Rectangle(left + size / 2, top + size / 2 + wheel_y, size, size)
       origin = rl.Vector2(size / 2, size / 2)
       rl.draw_texture_pro(self._wheel, source, dest, origin, 0, rl.Color(*color, int(wheel_alpha)))
       highlight = int(wheel_alpha) if steer_warning else 0
@@ -353,9 +357,7 @@ class MiciSidebarWidgets:
       rl.unload_texture(self._curve_texture)
     self._curve_texture = None
 
-  def _confidence_ball(self, rect: rl.Rectangle, state: OnroadState) -> None:
-    radius = 18
-    center_x, center_y = rect.x + rect.width / 2, rect.y + rect.height / 2
+  def confidence_colors(self, state: OnroadState) -> tuple[rl.Color, rl.Color]:
     stamp = state.stock_confidence_source_stamp_ns if state.stock_confidence_source_fresh else None
     value = state.model_confidence if stamp is not None else None
     if (value is None or state.stock_confidence_drive_frame != self._confidence_drive_frame or
@@ -384,6 +386,12 @@ class MiciSidebarWidgets:
         t = t*t*(3-2*t)
         bottom = rl.color_lerp(self._ball_origin, bottom, t)
     self._ball_bottom = bottom
+    return top, bottom
+
+  def _confidence_ball(self, rect: rl.Rectangle, state: OnroadState) -> None:
+    radius = 18
+    center_x, center_y = rect.x + rect.width / 2, rect.y + rect.height / 2
+    top, bottom = self.confidence_colors(state)
     rl.draw_rectangle_gradient_v(int(center_x - radius), int(center_y - radius), 2 * radius, 2 * radius, top, bottom)
     outer = math.ceil(radius * math.sqrt(2)) + 1
     rl.draw_ring(rl.Vector2(int(center_x), int(center_y)), radius, outer, 0, 360, 20, rl.BLACK)

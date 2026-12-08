@@ -20,14 +20,15 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.onroad_rear_fog import render_rear_fog
 from openpilot.starpilot.ui import clip
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDGET, RAIL_WIDGETS, STOPPED_TIMER_WIDGET, placement, rgba,
-                                                         widget_order, widget_size)
+from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDGET, RAIL_WIDGETS, STOPPED_TIMER_WIDGET, cluster_box, compact_cluster,
+                                                         placement, rgba, widget_order, widget_size)
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 
 from openpilot.starpilot.ui.status_edge import StatusEdge
 from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
 from openpilot.starpilot.ui.onroad_border import compact_border, compact_roundness, half_colors
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_warning
+from openpilot.starpilot.ui.onroad_compact_cluster import CompactCluster
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.onroad_curve import (GlowPhase, active_curve_curvature, controlling as curve_controlling,
                                                 glow_color, intensity, render_glow, status_label)
@@ -201,6 +202,7 @@ class OnroadView:
       self.compact_hud = CompactHudRenderer(fonts, asset_directory)
       self.compact_sidebar = MiciSidebarWidgets(fonts)
       self.personality = self.compact_sidebar.personality
+      self.compact_cluster = CompactCluster(fonts, self.compact_hud, self.compact_sidebar)
       self._fade_path = asset_directory / "icons_mici/onroad/onroad_fade.png"
       self._fade: rl.Texture | None = None
 
@@ -318,6 +320,8 @@ class OnroadView:
     position = placement(state.customization, self.fonts.profile, 'weather')
     width, height = widget_size(state.customization, self.fonts.profile, 'weather')
     x, y = position['x'] + center_shift, position['y']
+    if self.fonts.profile == Profile.COMPACT and compact_cluster(state.customization):
+      x, y = cluster_box(state.customization, 'weather')[:2]
     if slc_action_occludes(self.fonts.profile, state, (x, y, x + width, y + height)):
       return
     from openpilot.starpilot.ui.weather import WeatherClient
@@ -377,19 +381,31 @@ class OnroadView:
         if state.stopped_duration_s is not None:
           submit(STOPPED_TIMER_WIDGET, lambda: self._stopped_timer(state, state.stopped_duration_s))
     else:
+      cluster = self.compact_cluster if compact_cluster(state.customization) else None
       submit("nav_card", lambda: self.navigation.render(state))
       if state.alert.size == AlertSize.NONE and not driver_camera:
-        submit("speed_limit", lambda: self.compact_hud._speed_limit_sign(state))
-        submit("max_speed", lambda: self.compact_hud.render_max_speed(state))
-        submit("steering_wheel", lambda: self.compact_hud.render_steering_wheel(state))
-        if placement(state.customization, profile, "torque_bar")["enabled"]:
-          submit("torque_bar", lambda: self.torque_bar.render(content, state, 536))
+        if cluster is not None:
+          submit("speed_limit", lambda: cluster.limit(state))
+          submit("max_speed", lambda: cluster.speed(state))
+          submit("steering_wheel", lambda: cluster.wheel(state))
+          submit("torque_bar", lambda: cluster.torque(state))
+        else:
+          submit("speed_limit", lambda: self.compact_hud._speed_limit_sign(state))
+          submit("max_speed", lambda: self.compact_hud.render_max_speed(state))
+          submit("steering_wheel", lambda: self.compact_hud.render_steering_wheel(state))
+          if placement(state.customization, profile, "torque_bar")["enabled"]:
+            submit("torque_bar", lambda: self.torque_bar.render(content, state, 536))
         if state.stopped_duration_s is not None:
           submit(STOPPED_TIMER_WIDGET, lambda: self._stopped_timer(state, state.stopped_duration_s))
       if not driver_camera and compact_wheel_warning(state):
-        submit("steering_wheel", lambda: self.compact_hud.render_steering_wheel(state))
+        submit("steering_wheel", (lambda: cluster.wheel(state)) if cluster is not None else
+               (lambda: self.compact_hud.render_steering_wheel(state)))
       if not driver_camera:
-        if stock_layer is not None:
+        if cluster is not None:
+          submit("model_confidence", lambda: cluster.ring(state))
+          submit("conditional_mode", lambda: cluster.mode(state))
+          submit("following_distance", lambda: self.personality.render(state))
+        elif stock_layer is not None:
           submit("model_confidence", lambda: stock_layer(rl.Rectangle(0, 0, 536, 240), state))
           submit("following_distance", lambda: self.compact_sidebar.render_personality(rl.Rectangle(0, 0, 536, 240), state))
         else:
@@ -539,11 +555,14 @@ class OnroadView:
   def _compact(self, state: OnroadState) -> None:
     state = self._boost_state(state, compact_edge_state(state))
     edge_state = compact_edge_state(state) if self.boost_display is not None else state
-    frame = rl.Rectangle(0, 0, 476, 240)
+    cluster = self.compact_cluster if compact_cluster(state.customization) else None
+    road_width = 536 if cluster is not None else 476
+    frame = rl.Rectangle(0, 0, road_width, 240)
+    overlay = rl.Rectangle(0, 0, 162, 85) if cluster is not None else frame
     driver_camera = state.appearance.camera_view == CameraViewChoice.DRIVER or state.reverse_driver_camera
     stock_layer = getattr(self, "stock_confidence_layer", None)
     source_ns = state.stock_confidence_source_stamp_ns if state.stock_confidence_source_fresh else None
-    use_stock = (not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE and
+    use_stock = (cluster is None and not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE and
                  state.appearance.show_stock_confidence_ball and source_ns is not None and stock_layer is not None)
     if use_stock:
       last_source_ns = getattr(self, "_stock_confidence_last_source_ns", None)
@@ -559,27 +578,41 @@ class OnroadView:
       self._stock_confidence_last_source_ns = None
     color = displayed_edge_color(edge_state)
     rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
-    clip.begin_scissor_mode(0, 0, 476, 240)
+    clip.begin_scissor_mode(0, 0, road_width, 240)
     try:
       if self.camera_layer is not None and state.camera_available:
         self.camera_layer(frame, state)
       elif self.background_layer is not None:
         self.background_layer(frame, state)
       ordered = bool(state.customization.get("widgetOrder", {}).get("compact"))
-      if ordered:
+      if cluster is not None:
+        if not driver_camera:
+          cluster.backdrop(state)
+      else:
         self._prepare_compact_fade()
         rl.draw_texture_ex(self._fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
+      if ordered:
         clip.end_scissor_mode()
         clip.begin_scissor_mode(0, 0, 536, 240)
         self._ordered_widgets(frame, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None)
         clip.end_scissor_mode()
-        clip.begin_scissor_mode(0, 0, 476, 240)
+        clip.begin_scissor_mode(0, 0, road_width, 240)
         if self.extra_overlays is not None:
-          self.extra_overlays(frame, state)
+          self.extra_overlays(overlay, state)
       else:
-        self._prepare_compact_fade()
-        rl.draw_texture_ex(self._fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
-        if state.alert.size == AlertSize.NONE and not driver_camera:
+        if cluster is not None and not driver_camera:
+          if state.alert.size == AlertSize.NONE:
+            cluster.limit(state)
+            cluster.speed(state)
+            cluster.torque(state)
+            if state.stopped_duration_s is not None:
+              self._stopped_timer(state, state.stopped_duration_s)
+          cluster.ring(state)
+          if state.alert.size == AlertSize.NONE or compact_wheel_warning(state):
+            cluster.wheel(state)
+          cluster.mode(state)
+          self.personality.render(state)
+        elif state.alert.size == AlertSize.NONE and not driver_camera:
           self.compact_hud.render(state)
           if placement(state.customization, "compact", "torque_bar")["enabled"]:
             self.torque_bar.render(frame, state, 536)
@@ -588,7 +621,7 @@ class OnroadView:
         elif not driver_camera and compact_wheel_warning(state):
           self.compact_hud.render_steering_wheel(state)
         if self.extra_overlays is not None:
-          self.extra_overlays(frame, state)
+          self.extra_overlays(overlay, state)
         if monitor_layer := getattr(self, "driver_monitor_layer", None):
           monitor_layer(frame, state)
       if not ordered:
@@ -609,16 +642,16 @@ class OnroadView:
     finally:
       clip.end_scissor_mode()
     self._preview_badge(state)
-    if not driver_camera and not state.customization.get("widgetOrder", {}).get("compact"):
+    if cluster is None and not driver_camera and not state.customization.get("widgetOrder", {}).get("compact"):
       rail = rl.Rectangle(0, 0, 536, 240)
       if use_stock:
         stock_layer(rail, state)
         self.compact_sidebar.render_personality(rail, state)
       else:
         self.compact_sidebar.render(rail, state)
-    clip.begin_scissor_mode(0, 0, 476, 240)
+    clip.begin_scissor_mode(0, 0, road_width, 240)
     try:
-      border, stroke = compact_border(state.customization)
+      border, stroke = compact_border(state.customization, road_width)
       rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)
       self.status_edge.draw(border, 16, stroke, color, edge_state.alert.size != AlertSize.NONE or edge_state.alert.critical,
                             curvature=active_curve_curvature(edge_state), longitudinal_active=state.longitudinal_active,

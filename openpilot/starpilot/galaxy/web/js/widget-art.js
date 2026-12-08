@@ -36,7 +36,7 @@ export async function widgetArtMetadata(blob, header = null) {
   for (const [id, rect] of Object.entries(metadata.sprites)) {
     const minX = id === "speed_limit" ? -192 : -2
     const minY = id === "cruise_limits" ? -20 : id === "speed_limit" ? -13 : -1
-    const horizon = rect?.horizon === true && ["current_speed", "cruise_limits", "torque_bar", "steering_wheel", "driver_monitor", "following_distance"].includes(id)
+    const horizon = rect?.horizon === true && ["current_speed", "cruise_limits", "torque_bar", "steering_wheel", "driver_monitor", "following_distance", "max_speed", "speed_limit", "model_confidence", "conditional_mode", "weather"].includes(id)
     if (rect?.hitBands !== undefined && (!horizon || !Array.isArray(rect.hitBands) || rect.hitBands.length > 32 ||
         !rect.hitBands.every(b => Array.isArray(b) && b.length === 2 && b.every(Number.isInteger) && b[0] >= 0 && b[1] > 0 && b[0] + b[1] <= rect.width))) {
       throw new Error("Invalid widget hit area")

@@ -48,7 +48,7 @@ from openpilot.starpilot.ui.pip_owner import FORMAT_PREFIX as PIP_FORMAT_PREFIX,
 from openpilot.starpilot.ui.pip_preferences import read_pip
 from openpilot.starpilot.ui.pip_render import PiPRenderer
 from openpilot.starpilot.ui.pip_sidecam import Signals, Rect
-from openpilot.starpilot.ui.onroad_customization import CAMERA_WIDGETS, fit_road_snapshot, placement, widget_size
+from openpilot.starpilot.ui.onroad_customization import CAMERA_WIDGETS, compact_pip_width, fit_road_snapshot, placement, widget_size
 from openpilot.starpilot.ui.layout_preview_sidebar import SIDEBAR_WIDTH
 from openpilot.starpilot.ui.pip_warning import PiPWarningSource
 from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
@@ -919,6 +919,8 @@ class StarShellSession(TeslaSpeedActions):
       if position["enabled"]:
         width, height = widget_size(state.customization, self.profile, key)
         shift = (state.viewport_width - 1860) if self.profile == Profile.LARGE and key == "pip_right" else 0
+        if self.profile == Profile.COMPACT:
+          width = compact_pip_width(state.customization, position["x"], width)
         camera_positions[side] = Rect(position["x"] + shift, position["y"], width, height)
     draw_submit = submit
     if submit is not None and self.profile == Profile.COMPACT:

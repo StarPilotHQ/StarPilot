@@ -611,6 +611,10 @@ def validate_document(value):
     fields.add('reduceMotion')
     if type(value['reduceMotion']) is not bool:
       raise ValueError('Invalid motion preference')
+  if 'compactCluster' in value:
+    fields.add('compactCluster')
+    if type(value['compactCluster']) is not bool:
+      raise ValueError('Invalid compact cluster preference')
   if 'blindSpotLaneShading' in value:
     fields.add('blindSpotLaneShading')
     if type(value['blindSpotLaneShading']) is not bool:
@@ -864,6 +868,8 @@ def validate_document(value):
     result['clock24Hour'] = value['clock24Hour']
   if value.get('blindSpotLaneShading') is True:
     result['blindSpotLaneShading'] = True
+  if value.get('compactCluster') is True:
+    result['compactCluster'] = True
   if 'showMaxSpeed' in value:
     result['showMaxSpeed'] = value['showMaxSpeed']
   if 'speedDisplayOffset' in value:
@@ -1009,6 +1015,31 @@ def offset(document, profile, widget):
   position = placement(document, profile, widget)
   default = PROFILES[str(profile)]["widgets"][widget]["default"]
   return position["x"] - default["x"], position["y"] - default["y"]
+
+
+CLUSTER_BOXES = {"max_speed": (22, 170, 150, 56), "speed_limit": (470, 170, 46, 56), "steering_wheel": (243, 179, 50, 50),
+                 "torque_bar": (160, 194, 216, 20), "model_confidence": (238, 174, 60, 60), "conditional_mode": (470, 4, 60, 60),
+                 "following_distance": (416, 170, 42, 56), "weather": (16, 112, 112, 48)}
+
+
+def compact_cluster(document):
+  return document.get("compactCluster") is True
+
+
+def compact_pip_width(document, x, width):
+  return 536 - x if compact_cluster(document) and x + width == 476 else width
+
+
+def cluster_box(document, widget):
+  """Where the full-width Small UI draws a widget: its cluster home moved by the saved offset."""
+  x, y, width, height = CLUSTER_BOXES[widget]
+  if widget in ("steering_wheel", "model_confidence"):
+    size = widget_size(document, "compact", "steering_wheel")[0]
+    if widget == "model_confidence":
+      size = .88 * size + 10
+    x, y, width, height = x + (width - size) / 2, y + (height - size) / 2, size, size
+  dx, dy = offset(document, "compact", widget)
+  return max(0, min(x + dx, 536 - width)), max(0, min(y + dy, 240 - height)), width, height
 
 
 def widget_palette(document, profile, widget):
