@@ -30,6 +30,21 @@ static int tesla_sync_speed = 0;
 static unsigned int tesla_sync_units = 0U;
 static unsigned int tesla_sync_sent_units = 0U;
 
+// UI_cruiseControl (0x213): the step the car's own UI sends for each scroll. Bits 0-2 of byte 0: 0 idle, 1 +1, 2 up to
+// the next multiple of 5, 3 -1, 4 down to a multiple of 5. Each step is one command frame, then idle. Never 5-7.
+#define TESLA_SYNC_UI_FRESH_US 1200000U      // the UI sends it twice a second
+#define TESLA_SYNC_SCROLL_QUIET_US 300000U   // the UI turns a scroll into a step up to 0.2 s later
+#define TESLA_SYNC_CMD_SPACING_US 15000U
+#define TESLA_SYNC_CMD_OPEN_MAX 12U          // steps sent since the set speed last changed
+static bool tesla_sync_ui_seen = false;
+static uint8_t tesla_sync_ui[3];
+static uint32_t tesla_sync_ui_ts = 0U;
+static uint32_t tesla_sync_scroll_ts = 0U;
+static bool tesla_sync_scroll_seen = false;
+static bool tesla_sync_cmd_asserted = false;  // our step is on the bus and nothing has returned it to idle yet
+static uint32_t tesla_sync_cmd_ts = 0U;
+static unsigned int tesla_sync_cmd_open = 0U;
+
 static bool tesla_sync_wheel_neutral(const uint8_t *d) {
   return ((d[0] & 3U) == 1U) &&
     (((d[0] >> 3U) & 3U) == 1U) && (((d[0] >> 5U) & 3U) == 1U) &&
@@ -61,6 +76,13 @@ static void tesla_sync_configure(uint16_t param, bool longitudinal) {
   tesla_sync_steps = 0U;
   tesla_sync_tokens = TESLA_SYNC_TOKENS_MAX;
   tesla_sync_refill_ts = microsecond_timer_get();
+  tesla_sync_ui_seen = false;
+  tesla_sync_ui_ts = 0U;
+  tesla_sync_scroll_seen = false;
+  tesla_sync_scroll_ts = 0U;
+  tesla_sync_cmd_asserted = false;
+  tesla_sync_cmd_ts = 0U;
+  tesla_sync_cmd_open = 0U;
 }
 
 static void tesla_sync_refill(uint32_t now) {
@@ -88,6 +110,10 @@ static void tesla_sync_optional_rx(const CANPacket_t *msg) {
         tesla_sync_seen = true;
         tesla_sync_wheel_ts = microsecond_timer_get();
         tesla_sync_neutral = tesla_sync_wheel_neutral(msg->data);
+        if ((msg->data[3] & 63U) != 0U) {
+          tesla_sync_scroll_seen = true;
+          tesla_sync_scroll_ts = tesla_sync_wheel_ts;
+        }
         if (tesla_sync_neutral) {
           for (unsigned int i = 0U; i < 8U; i++) {
             tesla_sync_template[i] = msg->data[i];
@@ -98,6 +124,21 @@ static void tesla_sync_optional_rx(const CANPacket_t *msg) {
         // host recomputes from the observed speed.
       } else {
         // Index 0 carries no wheel input.
+      }
+    }
+  }
+  if (tesla_sync_enabled && msg_matches(msg, 0x213U, 1U)) {
+    // Our own frames never come back here: the panda does not receive what it sends.
+    uint8_t checksum = (uint8_t)(msg->data[0] + msg->data[1] + 0x15U);
+    tesla_sync_ui_seen = (GET_LEN(msg) == 3U) && (msg->data[2] == checksum);
+    if (tesla_sync_ui_seen) {
+      for (unsigned int i = 0U; i < 3U; i++) {
+        tesla_sync_ui[i] = msg->data[i];
+      }
+      tesla_sync_ui_ts = microsecond_timer_get();
+      // The UI's own step stands in place of ours. Its idle frame does not end ours: the host's does.
+      if ((msg->data[0] & 7U) != 0U) {
+        tesla_sync_cmd_asserted = false;
       }
     }
   }
@@ -131,6 +172,9 @@ static void tesla_sync_rx(const CANPacket_t *msg) {
           tesla_sync_blocked = false;
           tesla_sync_steps = 0U;
         }
+        if (speed != tesla_sync_speed) {
+          tesla_sync_cmd_open = 0U;
+        }
         if (tesla_sync_pending && (units != tesla_sync_sent_units)) {
           tesla_sync_blocked = true;
         }
@@ -146,21 +190,68 @@ static void tesla_sync_rx(const CANPacket_t *msg) {
   }
 }
 
-static bool tesla_sync_tx(const CANPacket_t *msg, bool stock_aeb, bool autopark, bool stock_lkas) {
-  static uint32_t tesla_sync_sent_ts = 0U;
-  uint32_t now = microsecond_timer_get();
+static uint32_t tesla_sync_sent_ts = 0U;
+
+// What every step needs, as a wheel frame or a command.
+static bool tesla_sync_step_allowed(uint32_t now, bool stock_aeb, bool autopark, bool stock_lkas) {
   if (tesla_sync_pending && (safety_get_ts_elapsed(now, tesla_sync_sent_ts) > TESLA_SYNC_PENDING_TIMEOUT_US)) {
     tesla_sync_pending = false;
   }
+  if (tesla_sync_cmd_asserted && (safety_get_ts_elapsed(now, tesla_sync_cmd_ts) > TESLA_SYNC_PENDING_TIMEOUT_US)) {
+    tesla_sync_cmd_asserted = false;
+  }
   tesla_sync_refill(now);
-  bool valid = tesla_sync_enabled && msg_matches(msg, 0x3C2U, 1U, 8U) &&
+  return tesla_sync_enabled &&
     controls_allowed && heartbeat_engaged && aol_rx_healthy() && !relay_malfunction &&
     vehicle_moving && !brake_pressed && !stock_aeb && !autopark && !stock_lkas &&
     tesla_sync_drive && tesla_sync_occupant && tesla_sync_native_active && tesla_sync_di_valid &&
-    tesla_sync_seen && tesla_sync_neutral && !tesla_sync_blocked && !tesla_sync_pending &&
+    tesla_sync_seen && tesla_sync_neutral && !tesla_sync_blocked && !tesla_sync_pending && !tesla_sync_cmd_asserted &&
     (tesla_sync_tokens > 0U) && (tesla_sync_speed > 2) && (tesla_sync_speed < 508) &&
     (safety_get_ts_elapsed(now, tesla_sync_wheel_ts) <= 250000U) &&
-    (safety_get_ts_elapsed(now, tesla_sync_di_ts) <= 250000U) &&
+    (safety_get_ts_elapsed(now, tesla_sync_di_ts) <= 250000U);
+}
+
+static bool tesla_sync_scroll_quiet(uint32_t now) {
+  return !tesla_sync_scroll_seen || (safety_get_ts_elapsed(now, tesla_sync_scroll_ts) > TESLA_SYNC_SCROLL_QUIET_US);
+}
+
+// One step on UI_cruiseControl, or the idle frame that ends it.
+static bool tesla_sync_cmd_tx(const CANPacket_t *msg, bool stock_aeb, bool autopark, bool stock_lkas) {
+  uint32_t now = microsecond_timer_get();
+  unsigned int tick = msg->data[0] & 7U;
+  uint8_t checksum = (uint8_t)(msg->data[0] + msg->data[1] + 0x15U);
+  // A copy of the UI's latest frame: only the step and the counter differ.
+  bool valid = tesla_sync_enabled && msg_matches(msg, 0x213U, 1U, 3U) && tesla_sync_ui_seen && (msg->data[2] == checksum) &&
+    ((msg->data[0] & 0xF8U) == (tesla_sync_ui[0] & 0xF8U)) && ((msg->data[1] & 0xF0U) == (tesla_sync_ui[1] & 0xF0U));
+  if (tick == 0U) {
+    // Ends our own step, or the one the UI still holds for the driver's last scroll (our steps then end on that same one).
+    bool ui_step = (tesla_sync_ui[0] & 7U) != 0U;
+    valid = valid && (tesla_sync_cmd_asserted || (ui_step && tesla_sync_scroll_quiet(now) && tesla_sync_step_allowed(now, stock_aeb, autopark, stock_lkas)));
+    if (valid) {
+      tesla_sync_cmd_asserted = false;
+    }
+  } else {
+    if (safety_get_ts_elapsed(now, tesla_sync_cmd_ts) > TESLA_SYNC_PENDING_TIMEOUT_US) {
+      tesla_sync_cmd_open = 0U;
+    }
+    bool allowed = tesla_sync_step_allowed(now, stock_aeb, autopark, stock_lkas);
+    valid = valid && allowed && (tick <= 4U) && tesla_sync_scroll_quiet(now) && (tesla_sync_cmd_open < TESLA_SYNC_CMD_OPEN_MAX) &&
+      (safety_get_ts_elapsed(now, tesla_sync_ui_ts) <= TESLA_SYNC_UI_FRESH_US) &&
+      (safety_get_ts_elapsed(now, tesla_sync_cmd_ts) >= TESLA_SYNC_CMD_SPACING_US);
+    if (valid) {
+      tesla_sync_cmd_asserted = true;
+      tesla_sync_cmd_ts = now;
+      tesla_sync_cmd_open++;
+      tesla_sync_tokens--;
+    }
+  }
+  return valid;
+}
+
+static bool tesla_sync_tx(const CANPacket_t *msg, bool stock_aeb, bool autopark, bool stock_lkas) {
+  uint32_t now = microsecond_timer_get();
+  bool allowed = tesla_sync_step_allowed(now, stock_aeb, autopark, stock_lkas);
+  bool valid = allowed && msg_matches(msg, 0x3C2U, 1U, 8U) &&
     ((tesla_sync_steps == 0U) || (tesla_sync_wheel_ts != tesla_sync_last_template));
   unsigned int ticks = msg->data[3] & 63U;
   // One click (+-1), or one fast flick (+-5) that moves the Tesla to the next

@@ -277,6 +277,42 @@ def test_a_limit_from_another_source_must_hold_two_seconds_before_the_adoption_w
   assert explicit.basis == 'driver_adopt' and explicit.state.accepted.candidate == mapped
 
 
+def test_a_source_gap_pauses_the_automatic_adoption_wait_instead_of_restarting_it():
+  # Seen on the road: a 20 mph Maps limit flickering in and out near its sign restarted the 3 s wait on
+  # every gap and was adopted 21 s after the sign.
+  mapped = acc.Candidate('map', acc.ObservationIdentity(acc.IdentityKind.GEOGRAPHIC, value='road'), 9.)
+  again = replace(mapped, observation_identity=acc.ObservationIdentity(acc.IdentityKind.GEOGRAPHIC, value='road-after-gap'))
+  prior = acc.AcceptedLimit(acc.Candidate('map', acc.ObservationIdentity(acc.IdentityKind.GEOGRAPHIC, value='old'), 18.), 'drive', 0)
+  authority = acc.Authority(acc.Mode.LONGITUDINAL_ONLY, acc.LongitudinalOwner.SYSTEM, False, True, False, False)
+  policy = acc.Policy(False, False, automatic_adoption_ns=acc.AUTOMATIC_ADOPTION_NS, source_switch_ns=acc.SOURCE_SWITCH_NS)
+  second = 1_000_000_000
+
+  def step(state, observation, seconds):
+    decision = acc.step(state, observation, authority, policy, now_ns=round(seconds * second))
+    assert not decision.errors, decision.errors
+    return decision
+
+  gap = acc.Observation(acc.ObservationKind.UNKNOWN)
+  decision = step(acc.new_session('drive', prior), acc.Observation(acc.ObservationKind.VALID, mapped), 0.)
+  decision = step(decision.state, acc.Observation(acc.ObservationKind.VALID, mapped), 2.)
+  assert decision.basis == 'automatic_pending'
+  paused = step(decision.state, gap, 2.5)
+  assert paused.state.pending is not None and not paused.state.timer_running and paused.control_target_mps == 18.
+  paused = step(paused.state, gap, 12.)
+  back = step(paused.state, acc.Observation(acc.ObservationKind.VALID, again), 12.1)
+  assert back.basis == 'automatic_pending', 'gap time does not count'
+  adopted = step(back.state, acc.Observation(acc.ObservationKind.VALID, again), 13.)
+  assert adopted.basis == 'accepted' and adopted.state.accepted.candidate == again
+  # A "no sign", losing control or a different number still ends the wait as before.
+  absent = step(decision.state, acc.Observation(acc.ObservationKind.ABSENT), 2.5)
+  assert absent.state.pending is None
+  off = acc.step(decision.state, gap, replace(authority, longitudinal_active=False, mode=acc.Mode.OFF,
+                                              owner=acc.LongitudinalOwner.NONE, fully_disengaged=True), policy, now_ns=round(2.5 * second))
+  assert off.state.pending is None
+  other = step(paused.state, acc.Observation(acc.ObservationKind.VALID, replace(again, speed_mps=13.)), 12.1)
+  assert other.basis == 'automatic_pending' and other.state.pending.active_elapsed_ns == 0
+
+
 def test_default_policy_adopts_at_once_and_never_tracks_a_source():
   candidate = acc.Candidate('dashboard', acc.ObservationIdentity(acc.IdentityKind.SESSION_VALUE, session_id='drive'), 20.)
   other = acc.Candidate('map', acc.ObservationIdentity(acc.IdentityKind.GEOGRAPHIC, value='road'), 15.)
@@ -878,6 +914,28 @@ def test_a_new_lower_limit_is_adopted_over_a_held_set_speed_in_either_direction(
   adopted = tick(runtime, sm, cp, 6.2)
   assert adopted.command.slcCruiseCommand.targetMps == pytest.approx(18.)
   assert not adopted.message.slcState.driverOverrideActive
+
+
+def test_a_new_engagement_gets_the_limit_once_a_reading_returns_even_after_a_held_set_speed(drive):
+  # Seen on the road: a held SET from before a disengagement, and an engagement while the source had no
+  # reading, left SET at the car's own 20 mph: the limit had been written once already and the hold was still kept.
+  sm, cp = drive
+  runtime = Runtime(parse(AUTOMATIC), is_metric=True)
+  adopt_automatically(runtime, sm, cp)
+  sm['carState'].vCruise = sm['carState'].vCruiseCluster = 110.
+  held = tick(runtime, sm, cp, 3.1, cruise_event=set_change(2, 3.1, 90., 110.))
+  assert held.message.slcState.driverOverrideActive
+  sm['carControl'].enabled = sm['selfdriveState'].enabled = False  # disengaged: the engagement ended
+  off = tick(runtime, sm, cp, 3.2)
+  assert off.command is None and not off.message.slcState.driverOverrideActive
+  sm['carControl'].enabled = sm['selfdriveState'].enabled = True  # engaged again at the car's own SET, no reading yet
+  sm['carState'].vCruise = sm['carState'].vCruiseCluster = 60.
+  sm['slcDashboardObservation'].status = 'unknown'
+  gap = tick(runtime, sm, cp, 3.3)
+  assert gap.command is None, 'nothing is written without a current reading'
+  sm['slcDashboardObservation'].status = 'valid'
+  back = tick(runtime, sm, cp, 3.4)
+  assert back.command is not None and back.command.slcCruiseCommand.targetMps == pytest.approx(25.)
 
 
 def test_a_higher_limit_still_below_the_held_set_speed_leaves_it_alone(drive):

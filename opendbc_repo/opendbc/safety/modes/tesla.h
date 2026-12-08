@@ -302,6 +302,9 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
   if (msg->addr == 0x3C2U) {
     tx = tesla_sync_tx(msg, tesla_stock_aeb, tesla_autopark, tesla_stock_lkas);
   }
+  if (msg->addr == 0x213U) {
+    tx = tesla_sync_cmd_tx(msg, tesla_stock_aeb, tesla_autopark, tesla_stock_lkas);
+  }
 
   return tx;
 }
@@ -340,6 +343,7 @@ static safety_config tesla_init(uint16_t param) {
 
   static const CanMsg TESLA_M3_Y_LONG_TX_MSGS[] = {
     {0x3C2, 1, 8, .check_relay = false}, // speed sync: gated single-wheel-step capability
+    {0x213, 1, 3, .check_relay = false}, // speed sync: gated single set-speed step
     {0x488, 0, 4, .check_relay = true, .disable_static_blocking = true},  // DAS_steeringControl
     {0x2b9, 0, 8, .check_relay = true, .disable_static_blocking = true},  // DAS_control
     {0x27D, 0, 3, .check_relay = true, .disable_static_blocking = true},  // APS_eacMonitor

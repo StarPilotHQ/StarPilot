@@ -339,3 +339,87 @@ def test_disengaging_forgets_receipts_and_acknowledgments():
   r.now += TICK
   r.sync.update(r.now, target_kph=77 * MPH, enabled=False, safe=True)
   assert not r.sync.manual_receipts and not r.sync.manual_receipt_acks and r.sync.take_manual_receipt_acks() == ()
+
+
+# With the UI's own UI_cruiseControl (0x213) frames on the vehicle bus, the comma counts the driver's scrolls itself
+# (card applies them from the comma's own number) and there is no receipt to wait for.
+
+def ui_frame(step=0, counter=0):
+  b0, b1 = 0x08 | step, counter & 15
+  return bytes((b0, b1, (b0 + b1 + 0x15) & 0xFF))
+
+
+def step_of(msg):
+  """The set-speed step a message asks for: a UI_cruiseControl command, or a wheel frame's clicks. 0 for an idle frame."""
+  if msg[0] == 0x213:
+    return {1: 1, 3: -1, 2: 5, 4: -5}.get(msg[1][0] & 7, 0)
+  return clicks(msg)
+
+
+def ui_seen(r):
+  r.settle(1)
+  r.sync.observe([(r.now, [(0x213, ui_frame(), 1)])])
+  assert r.sync.direct
+
+
+def test_without_the_ui_frames_scrolls_still_wait_for_receipts():
+  r = Rig()
+  r.settle(1)
+  r.tick(wheel(right_scroll=1))
+  assert not r.sync.direct and r.sync.manual_queue
+
+
+def test_a_scroll_is_counted_on_its_first_frame():
+  r = Rig()
+  ui_seen(r)
+  r.tick(wheel(right_scroll=1))
+  (scroll, step), = r.sync.take_driver_steps(r.now)
+  assert step == 1 and not r.sync.manual_queue
+  assert not r.sync.take_driver_steps(r.now), 'each step is handed over once'
+
+
+def test_more_clicks_make_it_one_fast_step_of_the_same_scroll():
+  r = Rig()
+  ui_seen(r)
+  r.tick(wheel(right_scroll=1))
+  r.tick(wheel(right_scroll=2))
+  steps = r.sync.take_driver_steps(r.now)
+  assert [s for _, s in steps] == [1, 5] and len({scroll for scroll, _ in steps}) == 1
+
+
+def test_a_scroll_down_is_counted_down():
+  r = Rig()
+  ui_seen(r)
+  r.tick(wheel(right_scroll=-1))
+  assert [s for _, s in r.sync.take_driver_steps(r.now)] == [-1]
+
+
+def test_the_left_wheel_is_not_a_set_speed_scroll():
+  r = Rig()
+  ui_seen(r)
+  left = bytearray(NEUTRAL)
+  left[2] = (left[2] & 0xC0) | 1
+  r.tick(bytes(left))
+  assert not r.sync.take_driver_steps(r.now) and not r.sync.driver_ns
+
+
+def test_a_nudge_springing_back_is_not_counted():
+  r = Rig()
+  ui_seen(r)
+  r.tick(wheel(right_left=2))
+  r.tick(wheel(right_scroll=1))
+  assert not r.sync.take_driver_steps(r.now)
+
+
+def test_once_the_tesla_shows_the_scroll_the_wait_is_shorter():
+  r = Rig()
+  ui_seen(r)
+  r.tick(wheel(right_scroll=1))
+  r.sync.take_driver_steps(r.now)
+  r.sync.observe([(r.now + 1, [(0x213, ui_frame(step=1, counter=1), 1)])])   # the UI's step for it
+  r.speed = 78                                                                # the Tesla took it; the comma stays at 77
+  r.tick()
+  assert not r.settle(0.25)
+  assert r.sync.status == 'waiting_for_driver_scroll'
+  steps = [step_of(m) for m in r.settle(0.3) if step_of(m)]
+  assert steps and steps[0] == -1, 'the Tesla is put back on the comma speed after 0.4 s, not 0.6 s'

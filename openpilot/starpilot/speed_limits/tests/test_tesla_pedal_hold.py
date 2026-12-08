@@ -93,6 +93,29 @@ def test_the_dashboard_speed_is_the_speed_reached():
   assert pedal_hold(card, car_state(100., cluster=102.), NOW) and card.v_cruise_helper.v_cruise_kph == 102.
 
 
+def test_a_lower_limit_accepted_during_the_press_is_not_overridden_on_lifting_off():
+  # Seen on the road: a 20 mph limit (25 with the offset) was taken early while the accelerator was down at
+  # 42 mph; lifting off made 43 mph the held SET and the slowdown never happened.
+  card = make_card(set_kph=40 * CV.MPH_TO_KPH, limit_kph=40 * CV.MPH_TO_KPH, metric=False)
+  for speed in (40., 41., 42.6):
+    assert not pedal_hold(card, car_state(speed * CV.MPH_TO_KPH, gas=True), NOW)
+  card.sm = planner_state(25 * CV.MPH_TO_KPH)  # SLC accepted the lower limit and wrote it to SET mid-press
+  card.v_cruise_helper.v_cruise_kph = card.v_cruise_helper.v_cruise_cluster_kph = 25 * CV.MPH_TO_KPH
+  assert not pedal_hold(card, car_state(42.6 * CV.MPH_TO_KPH), NOW)
+  assert card.v_cruise_helper.v_cruise_kph == pytest.approx(25 * CV.MPH_TO_KPH) and card.slc_receipts == []
+  # The next press over the new limit holds as usual.
+  assert press_and_release(card, [26 * CV.MPH_TO_KPH, 31 * CV.MPH_TO_KPH])
+  assert card.v_cruise_helper.v_cruise_kph == pytest.approx(31 * CV.MPH_TO_KPH, abs=.05)
+
+
+def test_a_higher_limit_accepted_during_the_press_still_holds():
+  card = make_card(set_kph=60., limit_kph=60.)
+  for speed in (70., 95.):
+    pedal_hold(card, car_state(speed, gas=True), NOW)
+  card.sm = planner_state(80.)
+  assert pedal_hold(card, car_state(95.), NOW) and card.v_cruise_helper.v_cruise_kph == 95.
+
+
 @pytest.mark.parametrize('speeds', [[60., 80., 89.], [90.4], [0.]])
 def test_a_press_that_stays_at_or_below_set_changes_nothing(speeds):
   card = make_card(set_kph=90.)

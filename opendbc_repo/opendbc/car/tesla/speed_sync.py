@@ -7,7 +7,12 @@ Each request is one right-wheel frame: a single click (+-1 mph), or a fast flick
 (+-5 clicks) that moves the Tesla to the next multiple of 5. The Tesla only treats
 a flick as fast when it starts a new gesture: a scroll soon after the previous one
 moves the speed by 1. So fast steps are spaced, and the spacing
-is learned. The panda decides what may be sent. A request the panda does not transmit (no bus-129 return, or a
+is learned.
+
+Steps normally go as UI_cruiseControl (0x213) commands instead: the message the car's UI sends once it has worked out
+what a scroll means (about 0.17 s after the wheel moved; the set speed follows about 0.04 s after the command). A whole
+change goes out as one run of commands. Wheel frames are the fallback, whenever the commands are refused, go
+unanswered or cannot be sent. The panda decides what may be sent. A request the panda does not transmit (no bus-129 return, or a
 bus-193 rejection) never reached the car, so it is cleared and retried later.
 """
 from dataclasses import dataclass
@@ -61,7 +66,8 @@ TEMPLATE_SEND_NS = 100_000_000    # one wheel-frame period (panda allows 250 ms)
 RETURN_NS = 100_000_000           # panda echoes a transmitted frame on bus 129 within ~5 ms
 BACKOFF_NS = 300_000_000          # wait after a request the panda refused,
 BACKOFF_MAX_NS = 2 * NS           # doubling on each refusal in a row
-MANUAL_SETTLE_NS = 600_000_000    # let the Tesla apply the driver's own scroll first
+MANUAL_SETTLE_NS = 600_000_000    # let the Tesla apply the driver's own scroll first,
+MANUAL_LANDED_NS = 400_000_000    # or this long once it has shown it
 FAST_TICKS = 5
 # Fast-step spacing. Measured: a flick 0.1-0.24 s after the previous scroll moved
 # the Tesla by 1; the driver's own flicks 0.4 s apart all jumped 5. Start short and
@@ -76,6 +82,37 @@ STREAM_STEP_NS = 100_000_000      # a click inside a gesture shows up at the nex
 ENGAGE_DELAY_NS = 150_000_000     # pandad tells the panda about engagement at 10 Hz
 MAX_RETRIES = 3                   # unanswered clicks retried at one speed before waiting
 
+# UI_cruiseControl (0x213): byte 0 bits 0-2 = the step, byte 1 bits 0-3 = counter, byte 2 = checksum.
+CMD_ADDR = 0x213
+# Commands: 1 +1, 2 up to the next multiple of 5, 3 -1, 4 down to a multiple of 5. 5 and 6 (snap to the speed limit, to the
+# speed driven) are not used: both cap the set speed for 0.4-0.7 s, and steps above the cap are ignored.
+CMD_STEPS = {1: 1, 3: -1, 2: FAST_TICKS, 4: -FAST_TICKS}  # command -> ticks
+SCROLL_TO_STEP_NS = 450_000_000   # a step this soon after a scroll is that scroll's (measured 0.05-0.2 s)
+SCROLL_MIN_STEP_NS = 120_000_000  # sooner than this after a scroll is the answer to the frame before it
+STEP_AGE_NS = 300_000_000
+CMD_UI_FRESH_NS = 1_150_000_000   # the UI sends it twice a second (the panda allows 1.2 s)
+CMD_UI_PERIOD_NS = 500_000_000
+CMD_UI_EARLY_NS, CMD_UI_LATE_NS = 15_000_000, 20_000_000  # its next frame is due: a step sent on top of it can be lost
+CMD_SCROLL_QUIET_NS = 320_000_000 # after any scroll frame the UI may still send that scroll's step (the panda wants 0.3 s)
+CMD_CONFIRM_NS = 170_000_000      # the set speed shows a step within 0.11 s; give up on it after this
+CMD_LEARN_RUNS = 3                # clean runs before trying a closer spacing
+# (how long a step stays asserted, time from one step to the next). The UI's own clicks come 70-100 ms apart; ours worked
+# at 75 ms on the road. Times are a little short of a multiple of the 10 ms loop.
+CMD_SPACING_NS = ((9_000_000, 18_000_000), (9_000_000, 28_000_000), (18_000_000, 38_000_000), (28_000_000, 48_000_000),
+                  (48_000_000, 68_000_000), (48_000_000, 98_000_000), (98_000_000, 198_000_000))
+CMD_SPACING_START = 0
+CMD_ENGAGE_NS = 20_000_000        # after engaging commands are tried at once: the panda refuses until it knows
+CMD_ENGAGE_RETRY_NS = 300_000_000
+# After a driver's scroll the UI holds its step for up to 1 s. Only a change of the step counts, so ours then end on that
+# same one and stay on it: the UI's next frame changes nothing.
+CMD_TRIES = 3                     # unanswered runs before wheel frames take over,
+CMD_TRIES_PROVEN = 6              # once the car has answered one (it ignores steps while it caps its own speed)
+CMD_OPEN_MAX = 12                 # panda: steps without any change of the set speed
+CMD_OPEN_NS = 800_000_000         # ...forgotten after this
+CMD_PAUSE_NS = 10 * NS            # how long wheel frames keep it, doubling each time in a row
+CMD_REFUSED_NS = 300_000_000      # the same after a refusal by the panda; the first two only wait
+CMD_PAUSE_MAX_NS = 120 * NS
+
 
 def neutral_wheel(data):
   if len(data) != 8 or data[0] & 3 != 1:
@@ -83,6 +120,11 @@ def neutral_wheel(data):
   bits = int.from_bytes(data, "little")
   return (all((bits >> shift) & 3 == 1 for shift in (3, 5, 8, 10, 12, 14)) and
           data[2] & 63 == 0 and data[3] & 63 == 0 and data[4] & 15 == 0)
+
+
+def right_wheel_input(data):
+  bits = int.from_bytes(data, "little")
+  return data[3] & 63 != 0 or any((bits >> shift) & 3 != 1 for shift in (8, 10, 12))
 
 
 def scroll_request(template, ticks):
@@ -107,6 +149,66 @@ def plan_step(native, target, allow_fast):
     if abs(nxt - native) >= 2 and (target - nxt) * sign >= 0:
       return sign * FAST_TICKS, nxt
   return sign, native + sign
+
+
+def command_frame(ui, counter, command):
+  """A copy of the UI's own frame with this step and counter."""
+  b0, b1 = (ui[0] & 0xF8) | command, (ui[1] & 0xF0) | (counter & 15)
+  return bytes((b0, b1, (b0 + b1 + 0x15) & 0xFF))
+
+
+def plan_commands(native, target, allow_fast, speed=None):
+  """The fewest steps from native to target, as [(command, speed after it)]. May pass the target by 1 and come back
+  when that saves at least two steps. A step up while driving faster than the set speed (speed) lands on about the
+  speed driven, so it is planned that way."""
+  jump = math.floor(speed) if speed is not None else 0
+
+  def search(past):
+    low = min(native, target) - past
+    high = max(native, target, jump if target > native else 0) + past
+    seen, edge = {native: []}, [native]
+    while edge:
+      following = []
+      for at in edge:
+        up = [(2, (at // 5 + 1) * 5)] if allow_fast else []
+        down = [(4, ((at - 1) // 5) * 5)] if allow_fast else []
+        for command, after in ([(c, max(a, jump)) for c, a in up + [(1, at + 1)]] + down + [(3, at - 1)]):
+          if low <= after <= high and after > 0 and after not in seen:
+            seen[after] = seen[at] + [(command, after)]
+            following.append(after)
+      if target in seen:
+        return seen[target]
+      edge = following
+    return []
+  straight, past = search(0), search(1)
+  return past if past and (not straight or len(straight) - len(past) >= 2) else straight
+
+
+def plan_ending(native, target, end, allow_fast, speed=None):
+  """The fewest steps from native to target whose last one is this command, or [] if there are none."""
+  if end in (1, 2) and speed is not None and math.floor(speed) > target:
+    return []
+  if end in (2, 4) and (target % 5 or not allow_fast):
+    return []
+  before = {1: (target - 1,), 3: (target + 1,), 2: range(target - 5, target), 4: range(target + 1, target + 6)}[end]
+  best = []
+  for at in before:
+    steps = plan_commands(native, at, allow_fast, speed) if at != native else []
+    if (steps or at == native) and at > 0 and (not best or len(steps) + 1 < len(best)):
+      best = steps + [(end, target)]
+  return best
+
+
+@dataclass
+class Run:
+  """One run of commands: what is planned, what has been sent and what the set speed should become."""
+  start: int
+  target: int
+  steps: list
+  sent: int = 0
+  predicted: int = 0
+  learn: bool = True
+  hold: int = 0                   # the step of the UI's it ends on and stays on
 
 
 @dataclass(frozen=True)
@@ -203,6 +305,287 @@ class SpeedSynchronizer:
     self.refusals = 0
     self.notices = []
     self.noticed = set()
+    # UI_cruiseControl commands
+    self.ui = None                # the UI's own last frame
+    self.ui_ns = 0
+    self.ui_key = (0, -1)
+    self.cmd_counter = 0
+    self.cmd_ns = 0               # when our last step was sent
+    self.cmd_asserted = False     # it has not been returned to idle yet
+    self.cmd_echoes = deque(maxlen=8)  # (sent_ns, data) of steps the panda has not reported on
+    self.cmd_run = None
+    self.cmd_level = CMD_SPACING_START
+    self.cmd_fastest = 0          # closest spacing still worth trying this drive
+    self.cmd_clean = 0
+    self.cmd_unanswered = 0
+    self.cmd_proven = False
+    self.cmd_pauses = 0
+    self.cmd_paused_until = 0
+    self.cmd_keep = 0             # the step we stay on until the UI's frame takes its place
+    self.cmd_need_idle = False    # the UI holds a step: end it first
+    self.ui_timer_ns = 0          # the UI's twice-a-second frame, which runs on its own clock
+    self.cmd_wait = False         # this pause only waits: no wheel frames meanwhile
+    self.cmd_open = 0
+    # The driver's steps, for card to apply to the comma's set speed
+    self.direct = False           # the UI's steps have been seen: they are what counts, not the wheel gestures
+    self.driver_steps = deque(maxlen=16)
+    self.scroll_ns = 0            # the driver's last right-wheel scroll frame,
+    self.scroll_ticks = 0         # the clicks of that scroll so far,
+    self.scroll_start_ns = 0      # when it started,
+    self.scroll_id = 0
+    self.scroll_step = 0          # what it was counted as,
+    self.scroll_open = False      # whether the UI's step for it is still to come,
+    self.scroll_ignored = False   # and whether it was a tilt or press springing back
+    self.verdict_ns = 0
+    self.native_changed_ns = 0
+    self.own_wheel_ns = 0         # our own last wheel frame on the bus, and whether its step has been seen
+    self.own_wheel_open = False
+    self.own_wheel_ticks = 0
+    self.cmd_hold_until = 0       # steps of a run that was cut short may still be landing
+
+  def _cmd_drop(self):
+    if self.cmd_run is not None:
+      if self.cmd_run.sent:
+        self.cmd_hold_until = self.cmd_ns + CMD_CONFIRM_NS
+      self.cmd_run = None
+
+  def _cmd_pause(self, reason, now_ns):
+    self._cmd_drop()
+    self.cmd_echoes.clear()
+    self.cmd_unanswered = 0
+    first = CMD_PAUSE_NS if reason == "no_response" else CMD_REFUSED_NS
+    self.cmd_paused_until = now_ns + min(first << min(self.cmd_pauses, 4), CMD_PAUSE_MAX_NS)
+    self.cmd_pauses += 1
+    self.cmd_wait = reason != "no_response" and self.cmd_pauses <= 2
+    self._notice("commands_paused", reason=reason)
+    self._record("commands_paused", now_ns, reason=reason)
+
+  def _observe_command(self, data, bus, stamp, frame_index):
+    if bus == 1:
+      key = (stamp, frame_index)
+      if key <= self.ui_key or len(data) != 3 or data[2] != (data[0] + data[1] + 0x15) & 0xFF:
+        return
+      self.ui_key = key
+      previous = self.ui[0] & 7 if self.ui is not None else data[0] & 7
+      self.ui, self.ui_ns = bytes(data), stamp
+      self.direct = True
+      step = data[0] & 7
+      if step == previous:
+        self.ui_timer_ns = stamp
+      if step != previous and step in CMD_STEPS:
+        self._verdict(stamp)
+      self.cmd_counter = data[1] & 15
+      self.cmd_keep = 0
+      if step:
+        self.cmd_asserted = False   # it stands in place of our step: an idle frame of ours would cut it short
+        self.cmd_need_idle = False
+        if self.cmd_run is not None and self.cmd_run.hold == step:
+          return
+      # An idle frame of the UI's does not end our step: the car ignores it when its counter repeats ours. Ours always does.
+      if step and self.cmd_run is not None:
+        # The driver's own scroll: the rest is planned again from where the Tesla ends up.
+        self._record("run_ended_by_ui", stamp)
+        self._cmd_drop()
+    elif any(stamp >= sent and bytes(data) == frame for sent, frame in self.cmd_echoes):
+      self.cmd_echoes = deque((entry for entry in self.cmd_echoes if entry[1] != bytes(data)), maxlen=8)
+      if bus == 129:
+        if self.cmd_asserted and not self.cmd_echoes:
+          self.cmd_counter = data[1] & 15  # the last frame on the bus, ours or the UI's, sets the next counter
+        self.steps += 1
+      else:
+        self.tokens = min(self.tokens + 1, TOKENS_MAX)
+        self.cmd_asserted, self.cmd_keep = False, 0
+        if stamp < self.engaged_ns + CMD_ENGAGE_RETRY_NS:
+          # The panda has not heard of the engagement yet: try again at once. The step never went out.
+          self.cmd_run = None
+          self.cmd_paused_until = stamp + CMD_ENGAGE_NS
+          self.cmd_wait = True
+        else:
+          self._cmd_pause("panda_rejected", stamp)
+
+  def _verdict(self, stamp):
+    """A new step from the UI: the answer to one of our own wheel frames, or what the Tesla made of the driver's scroll.
+    It never changes the comma's count; it ends that scroll and shows when the Tesla has acted on it."""
+    recent = self.scroll_ns and 0 <= stamp - self.scroll_ns < SCROLL_TO_STEP_NS
+    if self.own_wheel_open and stamp - self.own_wheel_ns < SCROLL_TO_STEP_NS:
+      self.own_wheel_open = False
+      if not recent or self.scroll_ns < self.own_wheel_ns or stamp - self.scroll_ns < SCROLL_MIN_STEP_NS:
+        return
+    if recent:
+      self.scroll_open = False
+      self.verdict_ns = stamp
+
+  def _count_step(self, ticks, stamp):
+    self.scroll_step = ticks
+    self.driver_steps.append((stamp, self.scroll_id, ticks))
+    self._record("driver_step", stamp, id=self.scroll_id, ticks=ticks)
+
+  def _observe_scroll(self, ticks, stamp, ignored):
+    """Count a scroll on its first frame. Frames until the UI's step for it are the same scroll: more clicks can make it
+    a fast one (three or more, the Tesla's own rule), never a second step."""
+    if not (self.scroll_open and stamp - self.scroll_ns <= CMD_SCROLL_QUIET_NS and ticks * self.scroll_ticks > 0):
+      self.scroll_id += 1
+      self.scroll_ticks, self.scroll_step, self.scroll_start_ns = 0, 0, stamp
+      self.scroll_open, self.scroll_ignored = not ignored, ignored
+    self.scroll_ticks += ticks
+    self.scroll_ns = stamp
+    step = (FAST_TICKS if abs(self.scroll_ticks) >= 3 else 1) * (1 if ticks > 0 else -1)
+    if not self.scroll_ignored and step != self.scroll_step:
+      self._count_step(step, stamp)
+
+  def take_driver_steps(self, now_ns):
+    """(scroll, step) pairs, each once. A later step for the same scroll replaces the one before."""
+    steps = tuple((scroll, ticks) for stamp, scroll, ticks in self.driver_steps if 0 <= now_ns - stamp <= STEP_AGE_NS)
+    self.driver_steps.clear()
+    return steps
+
+  def _cmd_release(self, now_ns):
+    """The idle frame that ends our step: it must go out whatever else happens."""
+    self.cmd_asserted, self.cmd_keep = False, 0
+    if self.ui is None or (self.ui[0] & 7 and (self.cmd_run is None or not self.cmd_run.hold)):
+      return None
+    self.cmd_counter = (self.cmd_counter + 1) & 15
+    return (CMD_ADDR, command_frame(self.ui, self.cmd_counter, 0), 1)
+
+  def _cmd_available(self, now_ns):
+    return (now_ns >= self.cmd_paused_until and self.ui is not None and 0 < self.ui_ns <= now_ns <= self.ui_ns + CMD_UI_FRESH_NS and
+            self.ui[0] & 7 == 0 and self.ui[0] & 8 and self.pending is None and
+            self.template is not None and 0 < self.template_ns <= now_ns <= self.template_ns + 2 * TEMPLATE_SEND_NS and
+            now_ns > self.last_scroll_ns + CMD_SCROLL_QUIET_NS)
+
+  def _cmd_resolve(self, native, now_ns):
+    """Judge a run whose steps are all sent. True while it must still be waited for."""
+    run = self.cmd_run
+    if run.sent < len(run.steps):
+      return False
+    if self.native_ns > self.cmd_ns and native == run.predicted:
+      self.cmd_proven, self.cmd_unanswered, self.cmd_pauses = True, 0, 0
+      self._record("run_answered", now_ns, start=run.start, sent=run.sent, spacing=self.cmd_level)
+      if run.learn and run.sent >= 2:
+        self.cmd_clean += 1
+        if self.cmd_clean >= CMD_LEARN_RUNS and self.cmd_level > self.cmd_fastest:
+          self.cmd_level -= 1
+          self.cmd_clean = 0
+      self.cmd_run = None
+      return False
+    if now_ns < self.cmd_ns + CMD_CONFIRM_NS:
+      self.status = "waiting_for_response"
+      return True
+    self._record("run_missed", now_ns, start=run.start, predicted=run.predicted, sent=run.sent, spacing=self.cmd_level)
+    if native == run.start:
+      self.cmd_unanswered += 1
+      if self.cmd_unanswered >= (CMD_TRIES_PROVEN if self.cmd_proven else CMD_TRIES):
+        self._cmd_pause("no_response", now_ns)
+    else:
+      self.cmd_proven, self.cmd_unanswered = True, 0
+      if run.learn and run.sent >= 2 and min(run.start, run.predicted) < native < max(run.start, run.predicted):
+        # Some steps were lost: space them further, and don't come this close again on this drive.
+        self.cmd_fastest = min(self.cmd_level + 1, len(CMD_SPACING_NS) - 1)
+        self.cmd_level, self.cmd_clean = self.cmd_fastest, 0
+        self._notice("commands_spaced_further", spacing=self.cmd_level)
+    self.cmd_run = None
+    return False
+
+  def _cmd_step(self, native, target, now_ns, speed):
+    """The next command toward target, or None to wait."""
+    run = self.cmd_run
+    base = native if run is None else run.predicted
+    if run is None or run.target != target:
+      steps = plan_commands(base, target, allow_fast=self.units == 0, speed=speed)
+      learn = True
+      if self.cmd_unanswered:
+        steps, learn = steps[:1], False  # the car ignored the last one: try a single step until it answers
+      if target > base and speed is not None and speed > base:
+        learn = False  # where a step up lands is only known roughly: says nothing about the spacing
+      if run is None:
+        run = self.cmd_run = Run(native, target, steps, predicted=native, learn=learn)
+      else:
+        run.target, run.steps, run.learn = target, run.steps[:run.sent] + steps, run.learn and learn
+    if run.sent >= len(run.steps):
+      self.status = "waiting_for_response"
+      return None
+    hold, period = CMD_SPACING_NS[self.cmd_level]
+    if self.cmd_echoes and now_ns - self.cmd_echoes[0][0] >= RETURN_NS:
+      self._cmd_pause("no_bus_return", now_ns)
+      return None
+    if now_ns > self.cmd_ns + CMD_OPEN_NS:
+      self.cmd_open = 0
+    if self.cmd_open >= CMD_OPEN_MAX:
+      self.status = "waiting_for_response"
+      return None
+    if self._ui_frame_due(now_ns) < CMD_UI_EARLY_NS + CMD_UI_LATE_NS:
+      self.status = "waiting_for_ui_frame"
+      return None
+    if self.cmd_asserted or now_ns < self.cmd_ns + period:
+      self.status = "request_pending"
+      return None
+    return self._send_step(run, now_ns)
+
+  def _ui_frame_due(self, now_ns):
+    """Time from now to the end of the UI's next twice-a-second frame's window, counted from when that window opens."""
+    if not self.ui_timer_ns:
+      return CMD_UI_PERIOD_NS
+    since = now_ns - self.ui_timer_ns + CMD_UI_EARLY_NS
+    if since < CMD_UI_PERIOD_NS:
+      return CMD_UI_PERIOD_NS
+    return since % CMD_UI_PERIOD_NS
+
+  def _ui_frame_in(self, now_ns):
+    """How long until the UI's next twice-a-second frame may come; 0 while it is due."""
+    if not self.ui_timer_ns or now_ns - self.ui_timer_ns > 2 * CMD_UI_PERIOD_NS:
+      return 0
+    return max(0, self.ui_timer_ns + CMD_UI_PERIOD_NS - CMD_UI_EARLY_NS - now_ns)
+
+  def _scroll_overlaps(self):
+    """The scroll started close to one of our own wheel frames: the UI makes one step of both."""
+    return bool(self.own_wheel_ns) and abs(self.scroll_start_ns - self.own_wheel_ns) < SCROLL_TO_STEP_NS
+
+  def _held_run(self, native, target, now_ns, speed):
+    """Steps while the UI still holds one for the driver's last scroll, ending on that same one. (handled, message)."""
+    run = self.cmd_run
+    held = self.ui[0] & 7 if self.ui is not None else 0
+    period = CMD_SPACING_NS[self.cmd_level][1]
+    if (run is None and held in CMD_STEPS and native != target and not self.scroll_open and self.cmd_proven and self.units == 0 and
+        self.ui[0] & 8 and self.ui_ns <= now_ns <= self.ui_ns + CMD_UI_FRESH_NS and now_ns >= self.cmd_paused_until and
+        now_ns >= self.cmd_hold_until and self.pending is None and self.tokens > 0 and now_ns > self.engaged_ns + ENGAGE_DELAY_NS and
+        self.template is not None and 0 < self.template_ns <= now_ns <= self.template_ns + 2 * TEMPLATE_SEND_NS and
+        now_ns > max(self.last_scroll_ns, self.own_wheel_ns) + CMD_SCROLL_QUIET_NS and now_ns > self.verdict_ns + CMD_CONFIRM_NS):
+      steps = plan_ending(native, target, held, True, speed)
+      # The UI's own frame must not come while the step is between: it would count.
+      if steps and len(steps) <= self.tokens and self._ui_frame_in(now_ns) > (len(steps) + 2) * period:
+        run = self.cmd_run = Run(native, target, steps, predicted=native, learn=False, hold=held)
+        self.cmd_need_idle = True
+    if run is None or not run.hold:
+      return bool(self.cmd_keep), None
+    if run.sent >= len(run.steps) and (now_ns > self.cmd_ns + CMD_CONFIRM_NS or self.native_ns > self.cmd_ns and native == run.predicted):
+      self.cmd_run = None
+      return bool(self.cmd_keep), None
+    self.status = "request_pending"
+    if self.cmd_need_idle:
+      self.cmd_need_idle = False
+      self.cmd_ns = now_ns - period + 8_000_000
+      return True, self._cmd_release(now_ns)
+    if run.sent >= len(run.steps) or self.cmd_asserted or now_ns < self.cmd_ns + period or self.cmd_open >= CMD_OPEN_MAX or self.tokens <= 0:
+      return True, None
+    message = self._send_step(run, now_ns)
+    if run.sent >= len(run.steps):
+      self.cmd_keep = run.hold
+    return True, message
+
+  def _send_step(self, run, now_ns):
+    command, after = run.steps[run.sent]
+    self.cmd_counter = (self.cmd_counter + 1) & 15
+    data = command_frame(self.ui, self.cmd_counter, command)
+    run.sent += 1
+    self.cmd_open += 1
+    run.predicted = after
+    self.cmd_ns, self.cmd_asserted = now_ns, True
+    self.cmd_echoes.append((now_ns, data))
+    self.tokens = max(self.tokens - 1, 0)
+    self.last_sent = now_ns
+    self.status = "request_pending"
+    self._record("command", now_ns, command=command, predicted=after, hold=run.hold)
+    return (CMD_ADDR, data, 1)
 
   def observe(self, packets):
     """Use original arrival timestamps; cached values never refresh freshness."""
@@ -210,10 +593,16 @@ class SpeedSynchronizer:
       if type(stamp) is not int or stamp <= 0:
         continue
       for frame_index, (address, data, bus) in enumerate(frames):
+        if address == CMD_ADDR and bus in (1, 129, 193):
+          self._observe_command(data, bus, stamp, frame_index)
+          continue
         if address == 0x3C2 and bus in (129, 193):
           # Panda echo of a frame we asked it to send: 129 = transmitted,
           # 193 = refused by safety. Exact bytes and clock must match.
           p = self.pending
+          if bus == 129:
+            self.own_wheel_ns, self.own_wheel_open = stamp, True
+            self.own_wheel_ticks = (data[3] & 63) - (64 if data[3] & 32 else 0)
           if p is not None and not p.returned and stamp >= p.sent_ns and bytes(data) == p.data:
             if bus == 129:
               p.returned = True
@@ -249,18 +638,26 @@ class SpeedSynchronizer:
               self._pause_manual("ambiguous_manual_input")
             self.manual_armed = False
             continue
+          held = self.wheel_held
           self._observe_manual(data, stamp, frame_index)
+          # A wheel tilted or pressed often clicks once as it springs back: not a scroll.
+          ignored = held and data[3] & 63 in (1, 63) or not neutral_wheel(data[:3] + bytes((data[3] & 0xC0,)) + data[4:])
           if neutral_wheel(data):
             self.template, self.template_ns = bytes(data), stamp
           else:
             self.template = None
+            if not right_wheel_input(data):
+              continue  # the left wheel (volume) has nothing to do with the set speed
             self.driver_ns = stamp
             self.last_scroll_ns = max(self.last_scroll_ns, stamp)
+            if data[3] & 63:
+              self._observe_scroll((data[3] & 63) - (64 if data[3] & 32 else 0), stamp, ignored)
             # Genuine controls take priority. The request stays outstanding
             # until the Tesla's speed changes; direction is then recomputed
             # from reality, so nothing is repeated blindly.
             if self.pending is not None:
               self._record("input_during_request", stamp)
+            self._cmd_drop()
         elif address == 0x286 and bus == 0:
           # Several DI frames can share one receive batch (same stamp), so
           # order by (stamp, index) like the wheel frames above.
@@ -283,7 +680,11 @@ class SpeedSynchronizer:
           if not advancing:
             continue
           bits = int.from_bytes(data, "little")
-          self.native = ((bits >> 15) & 511) * .5
+          native = ((bits >> 15) & 511) * .5
+          if native != self.native:
+            self.cmd_open = 0
+            self.native_changed_ns = stamp
+          self.native = native
           self.units = (bits >> 24) & 1  # 0 mph, 1 km/h
           self.cruise_state = (bits >> 12) & 7
           self.autopark = (bits >> 25) & 15
@@ -319,7 +720,8 @@ class SpeedSynchronizer:
           self._fail("manual_input_overflow")
         else:
           name, peak = self.manual_active
-          self.manual_queue.append((stamp, frame_index, name, peak >= 2))
+          if not self.direct:  # card counts the UI's steps itself: there is no receipt to wait for
+            self.manual_queue.append((stamp, frame_index, name, peak >= 2))
         self.manual_active = None
       self.manual_armed = True
       self.wheel_held = False
@@ -471,6 +873,17 @@ class SpeedSynchronizer:
                              template_ns=self.template_ns, last_sent=self.last_sent,
                              units=self.units, cruise_state=self.cruise_state, **extra))
 
+  def _display(self, speed_kph):
+    return None if speed_kph is None else (speed_kph if self.units else speed_kph / 1.609344)
+
+  def _cmd_continue(self, native, target, now_ns, speed_kph):
+    """Carry on a run under way; end it if a command cannot be sent now."""
+    if self.tokens <= 0 or not self._cmd_available(now_ns):
+      if self.cmd_run.sent < len(self.cmd_run.steps):
+        self.cmd_run.steps = self.cmd_run.steps[:self.cmd_run.sent]  # judge what was sent, then start again
+      return None
+    return self._cmd_step(native, target, now_ns, self._display(speed_kph))
+
   def _resolve_pending(self, now_ns):
     """Advance the outstanding request. Returns True while it still blocks sending."""
     p = self.pending
@@ -508,7 +921,15 @@ class SpeedSynchronizer:
     self.status = "waiting_for_response"
     return True
 
-  def update(self, now_ns, *, target_kph, enabled, safe, longitudinal_active=True, gas_pressed=False):
+  def update(self, now_ns, *, target_kph, enabled, safe, longitudinal_active=True, gas_pressed=False, speed_kph=None):
+    if (self.cmd_asserted and not self.cmd_keep and type(now_ns) is int and
+        now_ns >= self.cmd_ns + CMD_SPACING_NS[self.cmd_level][0]):
+      release = self._cmd_release(now_ns)
+      if release is not None:
+        return release
+    if not enabled or not safe or self.blocked:
+      self._cmd_drop()
+      self.cmd_keep, self.cmd_need_idle = 0, False
     if not enabled:
       self.pending = None
       self.unanswered = None
@@ -551,6 +972,7 @@ class SpeedSynchronizer:
     if self.blocked:
       return None
     if gap:
+      self._cmd_drop()
       # A late controller frame only pauses this frame; a request is never
       # sent on timing that has not been observed continuously.
       self._reset_handover()
@@ -603,6 +1025,10 @@ class SpeedSynchronizer:
       self._reset_handover()
       self.status = "inhibited"
       return None
+    if authorized:
+      handled, message = self._held_run(math.floor(self.native + .5), target, now_ns, self._display(speed_kph))
+      if handled:
+        return message
     if self.manual_active is not None or self.manual_queue:
       self.status = "waiting_for_manual_processing"
       return None
@@ -612,6 +1038,17 @@ class SpeedSynchronizer:
       self.status = "waiting_for_handover"
       return None
     native = math.floor(self.native + .5)
+    if self.cmd_run is not None:
+      # The last step may still be on its way: a set speed equal to the target in passing is not the end of the run.
+      if self._cmd_resolve(native, now_ns):
+        if self.cmd_run.target != target:
+          return self._cmd_continue(native, target, now_ns, speed_kph)
+        return None
+      if self.cmd_run is not None:
+        return self._cmd_continue(native, target, now_ns, speed_kph)
+    if now_ns < self.cmd_hold_until:
+      self.status = "waiting_for_response"
+      return None
     if native == target:
       self.unanswered = None
       self.unanswered_count = 0
@@ -620,7 +1057,8 @@ class SpeedSynchronizer:
     # The driver's own scroll takes 0.18-0.4 s to reach the Tesla's selected
     # speed (measured). A request in that window can cancel a fast flick, so
     # let the Tesla act on it first.
-    if self.driver_ns and now_ns < self.driver_ns + MANUAL_SETTLE_NS:
+    landed = bool(self.scroll_ns < self.verdict_ns < self.native_changed_ns) and not self.scroll_open
+    if self.driver_ns and now_ns < self.driver_ns + (MANUAL_LANDED_NS if landed else MANUAL_SETTLE_NS):
       self.status = "waiting_for_driver_scroll"
       return None
     retry = False
@@ -642,7 +1080,7 @@ class SpeedSynchronizer:
       self.status = "backoff"
       return None
     # The panda only learns that comma engaged from pandad's next heartbeat.
-    if now_ns < self.engaged_ns + ENGAGE_DELAY_NS:
+    if now_ns < self.engaged_ns + (CMD_ENGAGE_NS if self._cmd_available(now_ns) else ENGAGE_DELAY_NS):
       self.status = "waiting_for_panda_engage"
       return None
     # Mirror the panda's rate limit so it never has to refuse a request.
@@ -656,6 +1094,11 @@ class SpeedSynchronizer:
     if self.tokens <= 0:
       self.status = "rate_limited"
       return None
+    if self.cmd_wait and now_ns < self.cmd_paused_until:
+      self.status = "backoff"
+      return None
+    if self._cmd_available(now_ns) and not retry:
+      return self._cmd_step(native, target, now_ns, self._display(speed_kph))
     # Any physical neutral frame newer than the last one used, still current.
     if not (self.template is not None and 0 < self.template_ns <= now_ns <= self.template_ns + TEMPLATE_SEND_NS and
             self.template_ns > self.last_template_sent):
@@ -689,6 +1132,11 @@ class SpeedSynchronizer:
     return message
 
 
+def display_speed_kph(out):
+  """The speed the dash shows, or the car's own when that is unknown."""
+  return float(out.vEgoCluster if out.vEgoCluster > 0 else out.vEgo) * 3.6
+
+
 def sync_controller(controller, CC, CS, now_ns):
   """Read-only mirror. now_ns is BOOTTIME, matching the CAN producer clock."""
   from opendbc.car.structs import CarState
@@ -715,7 +1163,8 @@ def sync_controller(controller, CC, CS, now_ns):
                out.invalidLkasSetting or CS.autopark))
   message = synchronizer.update(now_ns, target_kph=float(out.vCruise),
                                 enabled=bool(CC.enabled and not CC.cruiseControl.cancel), safe=bool(safe),
-                                longitudinal_active=bool(CC.longActive), gas_pressed=bool(out.gasPressed))
+                                longitudinal_active=bool(CC.longActive), gas_pressed=bool(out.gasPressed),
+                                speed_kph=display_speed_kph(out))
   if not authority_valid and CC.enabled and not synchronizer.blocked:
     synchronizer.status = "owner_or_config_ineligible"
   if synchronizer.notices or (synchronizer.blocked and not synchronizer.failure_logged):

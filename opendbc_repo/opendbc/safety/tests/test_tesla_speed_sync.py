@@ -1,4 +1,5 @@
-"""Tesla scroll speed sync: one gated right-wheel scroll frame (0x3C2 on bus 1) for the Model 3/Y."""
+"""Tesla scroll speed sync for the Model 3/Y: one gated right-wheel scroll frame (0x3C2 on bus 1) or one gated set-speed
+step on UI_cruiseControl (0x213 on bus 1)."""
 import random
 import re
 import unittest
@@ -7,7 +8,7 @@ from pathlib import Path
 
 from opendbc.car.structs import CarParams
 from opendbc.car.tesla.screen_button import SYNC_WORDS
-from opendbc.car.tesla.speed_sync import neutral_wheel, scroll_request
+from opendbc.car.tesla.speed_sync import CMD_STEPS, command_frame, neutral_wheel, scroll_request
 from opendbc.car.tesla.values import TeslaSafetyFlags
 from opendbc.safety.tests import test_tesla
 from opendbc.safety.tests import test_tesla_ordinary_aol as ordinary
@@ -32,6 +33,9 @@ NEUTRAL = bytes.fromhex('2955000000000000')
 NEUTRAL_BUSY = bytes.fromhex('AD55C0C0F0FFFFFF')
 STEPS = (1, -1, 5, -5)
 TICKS = tuple(ticks & 0x3F for ticks in STEPS)
+CMD = 0x213
+# UI_cruiseControl as the car's UI sends it, with no step. The host copies it with its own step and counter.
+UI = bytes((0xA8, 0x50, 0))
 
 # safety_test_tesla_sync_state()
 ENABLED, SEEN, DI_SEEN, DI_VALID, NEUTRAL_SEEN, BLOCKED, PENDING, DRIVE, OCCUPANT, ACTIVE, SENT = (1 << bit for bit in range(11))
@@ -87,6 +91,7 @@ class SyncFixture:
     self.car = dict(CAR)
     self.packer.counters.clear()
     self.counter = 0
+    self.ui_counter = 0
     self.template = NEUTRAL
     if ready:
       self.ready()
@@ -164,6 +169,19 @@ class SyncFixture:
     """The Tesla TX hook alone, without the shared relay and allow-list checks around it."""
     return bool(self.lib.safety_test_selected_tx(make_msg(1, WHEEL, dat=self.frame(ticks))))
 
+  def ui(self, command=0, data=None, bus=1):
+    """UI_cruiseControl from the car's own UI on the vehicle bus: idle, or the step it made of the driver's scroll."""
+    if data is None:
+      self.ui_counter = (self.ui_counter + 1) % 16
+      data = command_frame(UI, self.ui_counter, command)
+    self.lib.safety_rx_hook(make_msg(bus, CMD, dat=bytes(data)))
+
+  def cmd(self, command=1, counter=None, data=None, bus=1):
+    """One set-speed command from the host, built as the sender builds it."""
+    if data is None:
+      data = command_frame(UI, (self.ui_counter + 1) % 16 if counter is None else counter, command)
+    return bool(self.lib.safety_tx_hook(make_msg(bus, CMD, dat=bytes(data))))
+
   def state(self, mask=0x7FF):
     return self.lib.safety_test_tesla_sync_state() & mask
 
@@ -225,6 +243,10 @@ class TestTeslaSpeedSyncDisabled(SyncFixture, unittest.TestCase):
       for bus in range(3):
         self.assertFalse(self.tx(ticks, bus=bus))
       self.assertFalse(self.hook(ticks))
+    self.ui()
+    for command in range(8):
+      for bus in range(3):
+        self.assertFalse(self.cmd(command, bus=bus), (command, bus))
 
   def test_without_the_bit_no_wheel_frame_is_admitted_or_tracked(self):
     words = STOCK_WORDS + (BASES if self.debug else ())
@@ -272,11 +294,17 @@ class TestTeslaSpeedSyncDisabled(SyncFixture, unittest.TestCase):
         self.start(SYNC | 1)
         self.assertTrue(self.tx())
         self.answer()
+        self.ui()
+        self.assertTrue(self.cmd(1))
+        self.assertTrue(self.cmd(0))
         self.assertEqual(self.lib.set_safety_hooks(mode, word), 0)
         self.force_controls()
         for ticks in STEPS:
           for bus in range(3):
             self.assertFalse(self.tx(ticks, bus=bus))
+        for command in range(8):
+          for bus in range(3):
+            self.assertFalse(self.cmd(command, bus=bus), (command, bus))
 
 
 class TestTeslaSpeedSyncChangesNothingElse(SyncFixture, unittest.TestCase):
@@ -414,7 +442,7 @@ class TestTeslaSpeedSyncChangesNothingElse(SyncFixture, unittest.TestCase):
     self.assertEqual(reached, {name: {False, True} for name in columns})
 
   def test_speed_sync_state_is_private_to_its_header(self):
-    """Outside its header the feature is five calls in tesla.h and one in safety.h; inside, it assigns only what it
+    """Outside its header the feature is six calls in tesla.h and one in safety.h; inside, it assigns only what it
     declares and calls only helpers that change nothing. So no other Tesla decision can depend on the bit."""
     safety = Path(__file__).parents[1]
     uses = {}
@@ -422,11 +450,13 @@ class TestTeslaSpeedSyncChangesNothingElse(SyncFixture, unittest.TestCase):
       found = re.findall(r'\b(?:tesla_sync_\w+|tesla_extended_param_valid)\b', path.read_text())
       if found and path.name != 'tesla_speed_sync.h':
         uses[path.relative_to(safety).as_posix()] = found
-    self.assertEqual(uses, {'modes/tesla.h': ['tesla_sync_rx', 'tesla_sync_optional_rx', 'tesla_sync_tx', 'tesla_sync_base_param',
-                                              'tesla_sync_configure'],
+    self.assertEqual(uses, {'modes/tesla.h': ['tesla_sync_rx', 'tesla_sync_optional_rx', 'tesla_sync_tx', 'tesla_sync_cmd_tx',
+                                              'tesla_sync_base_param', 'tesla_sync_configure'],
                             'safety.h': ['tesla_extended_param_valid']})
-    # The request decision reaches only the wheel frame, and it is the hook's last word on it.
-    last_word = '  if (msg->addr == 0x3C2U) {\n    tx = tesla_sync_tx(msg, tesla_stock_aeb, tesla_autopark, tesla_stock_lkas);\n  }\n\n  return tx;\n}\n'
+    # The request decisions reach only the wheel frame and the set-speed command, and are the hook's last word on them.
+    last_word = ('  if (msg->addr == 0x3C2U) {\n    tx = tesla_sync_tx(msg, tesla_stock_aeb, tesla_autopark, tesla_stock_lkas);\n  }\n'
+                 '  if (msg->addr == 0x213U) {\n    tx = tesla_sync_cmd_tx(msg, tesla_stock_aeb, tesla_autopark, tesla_stock_lkas);\n  }\n\n'
+                 '  return tx;\n}\n')
     self.assertIn(last_word, (safety / 'modes/tesla.h').read_text())
     code = re.sub(r'//[^\n]*', '', (safety / 'modes/tesla_speed_sync.h').read_text())
     declared = set(re.findall(r'\b(?:bool|int|uint8_t|uint16_t|uint32_t)\s+(\w+)(?:\[\w+\])?\s*[=;]', code))
@@ -966,6 +996,250 @@ class TestTeslaSpeedSyncScreenAol(TestTeslaSpeedSync):
 
 class TestTeslaSpeedSyncOrdinaryAol(TestTeslaSpeedSync):
   """The same request rules on an ordinary AOL word with its opt-in saved."""
+  WORD = SYNC | 3329
+  EXPERIENCE = 32
+
+class TestTeslaSpeedSyncCommand(SyncFixture, unittest.TestCase):
+  """UI_cruiseControl (0x213 on bus 1): one set-speed step at a time, copied from the UI's own frame, under every gate
+  and token of a wheel request."""
+
+  @classmethod
+  def setUpClass(cls):
+    if not is_debug(libsafety_py.libsafety):
+      raise unittest.SkipTest('RELEASE firmware refuses the sync words')
+
+  def setUp(self):
+    super().setUp()
+    self.ui()
+
+  def step_and_idle(self, command=1):
+    """One step, then the idle frame that ends it."""
+    self.assertTrue(self.cmd(command))
+    self.assertTrue(self.cmd(0))
+
+  # ***** admitted steps *****
+
+  def test_a_step_then_the_idle_frame_that_ends_it(self):
+    self.assertTrue(self.cmd(1))
+    self.assertEqual(self.tokens(), TOKENS - 1)
+    self.assertEqual(self.state(), READY, 'a command is not a wheel request')
+    self.assertFalse(self.cmd(1), 'one step at a time')
+    self.assertFalse(self.tx(), 'and no wheel request on top of it')
+    self.assertTrue(self.cmd(0))
+    self.assertEqual(self.tokens(), TOKENS - 1, 'the idle frame spends nothing')
+    self.assertFalse(self.cmd(0), 'nothing left to end')
+    self.step()
+    self.step_and_idle(3)
+    self.assertEqual(self.tokens(), TOKENS - 2)
+
+  def test_every_step_the_sender_builds_and_no_other(self):
+    for command in range(1, 8):
+      self.step()
+      self.assertEqual(self.cmd(command), command in CMD_STEPS, command)
+      if command in CMD_STEPS:
+        self.assertTrue(self.cmd(0))
+    self.assertEqual(self.tokens(), TOKENS - len(CMD_STEPS))
+
+  def test_frame_must_copy_the_ui_frame_with_its_checksum(self):
+    for bit in range(24):
+      if bit < 3 or 8 <= bit < 12:
+        continue  # the step and the counter are the host's own
+      data = bytearray(command_frame(UI, 1, 1))
+      data[bit // 8] ^= 1 << (bit % 8)
+      if bit < 16:
+        data[2] = (data[0] + data[1] + 0x15) & 0xFF
+      self.assertFalse(self.cmd(data=data), bit)
+    for bus in (0, 2, 3):
+      self.assertFalse(self.cmd(bus=bus), bus)
+    for length in (0, 1, 2):
+      self.assertFalse(self.cmd(data=command_frame(UI, 1, 1)[:length]), length)
+    self.assertFalse(self.cmd(data=command_frame(UI, 1, 1) + bytes(1)))
+    self.assertEqual(self.tokens(), TOKENS)
+    self.assertTrue(self.cmd(1))
+    idle = bytearray(command_frame(UI, 1, 0))
+    idle[0] ^= 0x80
+    idle[2] = (idle[0] + idle[1] + 0x15) & 0xFF
+    self.assertFalse(self.cmd(data=idle), 'the idle frame is a copy too')
+    self.assertTrue(self.cmd(0))
+    for counter in range(16):
+      self.answer()
+      self.assertTrue(self.cmd(1, counter=counter), counter)
+      self.assertTrue(self.cmd(0, counter=counter), counter)
+
+  # ***** the UI's frame and the driver's scrolls *****
+
+  def test_ui_frame_is_needed_and_current_for_1200ms(self):
+    self.start(self.WORD)
+    self.assertFalse(self.cmd(1), 'no UI frame seen yet')
+    bad = bytearray(command_frame(UI, 1, 0))
+    bad[2] ^= 1
+    self.ui(data=bad)
+    self.assertFalse(self.cmd(1), 'a UI frame with a wrong checksum is not taken')
+    self.ui(data=command_frame(UI, 1, 0)[:2])
+    self.assertFalse(self.cmd(1), 'nor a short one')
+    for bus in (0, 2):
+      self.ui(bus=bus)
+      self.assertFalse(self.cmd(1), bus)
+    self.assertEqual(self.tokens(), TOKENS)
+    self.ui()
+    self.step_and_idle()
+    for _ in range(60):
+      self.step()
+    self.step_and_idle()  # 1.2 s after the UI frame
+    self.step()
+    self.assertFalse(self.cmd(1), 'older than 1.2 s')
+    self.ui()
+    self.step_and_idle()
+    self.ui(data=bad)
+    self.step()
+    self.assertFalse(self.cmd(1), 'the latest UI frame was not valid')
+    self.ui()
+    self.step_and_idle()
+
+  def test_a_driver_scroll_holds_steps_for_300ms(self):
+    self.wheel(self.frame(1))  # the UI may turn it into a step up to 0.2 s later
+    for count in range(15):
+      self.step()
+      self.assertFalse(self.cmd(1), count)
+    self.step()
+    self.step_and_idle()
+
+  def test_the_uis_idle_frame_does_not_end_our_step(self):
+    self.assertTrue(self.cmd(1))
+    self.ui()
+    self.step()
+    self.assertFalse(self.cmd(1))
+    self.assertTrue(self.cmd(0))
+    self.step_and_idle()
+
+  def test_the_uis_own_step_stands_in_place_of_ours(self):
+    self.assertTrue(self.cmd(1))
+    self.ui(1)
+    self.step()
+    self.assertTrue(self.cmd(0), 'the host may end the step the UI holds')
+    self.step_and_idle()
+
+  def test_a_step_the_ui_holds_for_a_driver_scroll_is_left_alone_until_quiet(self):
+    self.wheel(self.frame(1))
+    self.ui(1)
+    self.step()
+    self.assertFalse(self.cmd(0))
+    self.assertFalse(self.cmd(1))
+    for _ in range(15):
+      self.step()
+    self.assertTrue(self.cmd(0))
+    self.step_and_idle()
+
+  # ***** limits *****
+
+  def test_an_unended_step_is_forgotten_after_800ms(self):
+    self.assertTrue(self.cmd(1))
+    for _ in range(40):
+      self.step()
+    self.assertFalse(self.cmd(1), 'still open at 0.8 s')
+    self.assertFalse(self.tx())
+    self.step()
+    self.step_and_idle()
+
+  def test_twelve_steps_until_the_set_speed_changes(self):
+    for _ in range(12):
+      self.step()
+      self.step_and_idle()
+    self.step()
+    self.assertFalse(self.cmd(1), 'the car is not taking them')
+    self.answer()
+    for _ in range(12):
+      self.step_and_idle()
+      self.step()
+    self.assertFalse(self.cmd(1))
+    for _ in range(40):
+      self.step()
+    self.ui()
+    self.step()
+    self.step_and_idle()  # 0.84 s after the last step the count starts again
+
+  def test_steps_spend_the_tokens_of_wheel_requests(self):
+    admitted = 0
+    for _ in range(40):
+      self.step(speed=self.car['speed'] + 2)  # the set speed moves with each step
+      if self.cmd(1):
+        admitted += 1
+        self.assertTrue(self.cmd(0))
+    self.assertEqual(admitted, TOKENS)
+    self.assertEqual(self.tokens(), 0)
+    self.assertFalse(self.tx(), 'the same tokens')
+
+  # ***** gates *****
+
+  def test_steps_share_every_gate_of_a_wheel_request(self):
+    def brake():
+      self.step(brake=True)
+      self.force_controls()
+
+    def release():
+      self.step(brake=False)
+      self.force_controls()
+    gates = {
+      'controls': (lambda: self.lib.set_controls_allowed(False), self.force_controls),
+      'heartbeat': (lambda: self.lib.set_aol_test_heartbeat(False), lambda: self.lib.set_aol_test_heartbeat(True)),
+      'relay': (lambda: self.lib.set_relay_malfunction(True), lambda: self.lib.set_relay_malfunction(False)),
+      'standstill': (lambda: self.step(standstill=True), lambda: self.step(standstill=False)),
+      'stock AEB': (lambda: self.step(aeb=1), lambda: self.step(aeb=0)),
+      'door': (lambda: self.step(door=True), lambda: self.step(door=False)),
+      'belt': (lambda: self.step(belt=False), lambda: self.step(belt=True)),
+      'gear': (lambda: self.step(gear=1), lambda: self.step(gear=4)),
+      'brake': (brake, release),
+    }
+    for name, (fault, clear) in gates.items():
+      with self.subTest(gate=name):
+        self.start(self.WORD)
+        self.ui()
+        self.step()
+        fault()
+        self.assertFalse(self.cmd(1))
+        self.assertEqual(self.tokens(), TOKENS)
+        clear()
+        self.assertTrue(self.cmd(1))
+
+  def test_a_step_waits_for_an_open_wheel_request(self):
+    self.assertTrue(self.tx())
+    self.step()
+    self.assertFalse(self.cmd(1), 'one request at a time, of either kind')
+    self.answer()
+    self.step_and_idle()
+
+  def test_our_step_can_always_be_ended(self):
+    self.assertTrue(self.cmd(1))
+    self.step(brake=True)
+    self.assertTrue(self.cmd(0))
+
+  def test_reselecting_the_mode_starts_cold(self):
+    self.assertTrue(self.cmd(1))
+    self.start(self.WORD)
+    self.assertFalse(self.cmd(0), 'nothing open in the new session')
+    self.assertFalse(self.cmd(1), 'and no UI frame seen yet')
+    self.ui()
+    self.step_and_idle()
+
+  def test_command_is_never_forwarded_or_a_relay_fault(self):
+    self.lib.init_tests()  # counts the mode as settled, so relay checks are live
+    self.lib.set_timer(self.now & 0xFFFFFFFF)
+    for _ in range(5):
+      self.step()
+    self.ui()
+    self.step_and_idle()
+    self.assertFalse(self.lib.get_relay_malfunction())
+    self.assertEqual([self.lib.safety_fwd_hook(bus, CMD) for bus in range(3)], [2, -1, 0])
+
+
+class TestTeslaSpeedSyncCommandScreenAol(TestTeslaSpeedSyncCommand):
+  """The same step rules on a screen AOL word with its opt-in saved."""
+  WORD = SYNC | 1793
+  EXPERIENCE = 32
+
+
+class TestTeslaSpeedSyncCommandOrdinaryAol(TestTeslaSpeedSyncCommand):
+  """The same step rules on an ordinary AOL word with its opt-in saved."""
   WORD = SYNC | 3329
   EXPERIENCE = 32
 

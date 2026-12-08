@@ -303,7 +303,9 @@ def _state_errors(state: State) -> list[str]:
         not integer(pending.decision_id, 1) or not integer(pending.active_elapsed_ns) or type(pending.automatic) is not bool or
         not integer(state.next_decision_id, 1) or pending.decision_id >= state.next_decision_id or
         pending.candidate.speed_mps != state.received_speed_mps or
-        pending.automatic and state.observation != Observation(ObservationKind.VALID, pending.candidate)):
+        pending.automatic and state.observation != Observation(ObservationKind.VALID, pending.candidate) and not (
+          isinstance(state.observation, Observation) and not state.timer_running and
+          state.observation.kind in (ObservationKind.UNKNOWN, ObservationKind.STALE))):
       errors.append("invalid pending decision")
     elif rejection_valid and state.rejected is not None and pending.candidate.speed_mps == state.rejected.speed_mps:
       errors.append("pending candidate is already rejected")
@@ -441,6 +443,12 @@ def step(state: State, observation: Observation, authority: Authority, policy: P
   def unavailable(basis: str) -> Decision:
     nonlocal state, receipt, candidate
     pending = state.pending
+    if (pending is not None and pending.automatic and authority.can_control and
+        observation.kind in (ObservationKind.UNKNOWN, ObservationKind.STALE)):
+      # A source gap pauses an automatic adoption's wait instead of restarting it: the same number returning keeps
+      # the time already counted (a Maps road flickering in and out near a sign no longer delays the limit).
+      state = replace(state, timer_running=False)
+      return finish(basis, target=previous_target())
     if (pending is None or pending.automatic or not authority.can_control or
         not (policy.confirm_lower or policy.confirm_higher)):
       state = replace(state, pending=None, timer_running=False)

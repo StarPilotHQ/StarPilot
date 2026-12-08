@@ -20,20 +20,25 @@ owns a software SET that is mirrored to the car, and SLC writes that SET instead
   The runtime issues one `slcCruiseCommand`; card applies it only while the planner state, the source
   and SET are still what the planner saw (`physical_actions.command_applicable`), and answers with a
   `commandApplied` or `commandRejected` cruise event. An unanswered or refused command is issued
-  again while SET has not moved.
+  again while SET has not moved. Disengaging ends the engagement: a new one gets the accepted limit
+  plus offset as soon as there is a current reading, even when the source had none at the moment of
+  engaging and the limit was written before (`runtime._end_engagement`).
 - No planner cap is published (`hasCeiling` stays false). The sign's green outline means SET equals
   the accepted limit plus offset.
-- A SET change by the driver holds until the accepted limit changes (`overrides.py`) and shows as
-  OVERRIDE. A higher limit that is still below the driver's SET leaves it alone. A source gap leaves
-  SET where it is.
+- A SET change by the driver holds until the accepted limit changes or openpilot disengages
+  (`overrides.py`) and shows as OVERRIDE. A higher limit that is still below the driver's SET leaves it
+  alone. A source gap leaves SET where it is.
 - **After an accelerator override** is applied by card, which owns SET here
   (`tesla_set_speed_card.pedal_hold`). With **Hold the speed you reached**, lifting off above both SET
   and the accepted limit plus offset makes the highest speed reached the new SET, as the driver's own
-  change, so it holds until the limit changes like a scroll. The other two choices return to SET.
+  change, so it holds until the limit changes like a scroll. A lower limit accepted during the press
+  (an early one before its sign, or the sign itself) is not overridden: SET stays at the new limit.
+  The other two choices return to SET.
 - The adopt action puts SET back to the current limit plus offset. Accepting a pending limit writes it.
 - A written SET is felt at once, so automatic adoption waits 3 seconds and a different limit from
   another source must hold for 2 seconds first (`acceptance.AUTOMATIC_ADOPTION_NS`, `SOURCE_SWITCH_NS`).
-  An explicit adopt skips both waits.
+  An explicit adopt skips both waits. A source gap (no reading, or a stale one) pauses the 3 second wait
+  instead of restarting it, so the same number returning keeps the time already counted.
 - **Adopt limits early** writes SET early. An early Maps preview is offered the chosen number of
   seconds ahead, so it is adopted when offered, without the 3 second wait, and written like any
   accepted limit. Card binds that command to Maps and the upcoming boundary instead of the road's
