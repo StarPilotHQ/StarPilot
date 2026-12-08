@@ -77,7 +77,9 @@ def test_both_sides_binary_softmax_and_verified_bytes_pinned(model, monkeypatch)
   assert worker.batch.shape == (2, 128, 192, 3) and worker.batch.dtype == np.float32
   assert model.loaded_sha256 == inference.MODEL_SHA256
   model.model_path.write_bytes(b'tampered')
-  monkeypatch.setattr(inference, '_verified_model_bytes', lambda _: pytest.fail('reopened model during inference'))
+  def reopened(_):
+    raise AssertionError('reopened model during inference')
+  monkeypatch.setattr(inference, '_verified_model_bytes', reopened)
   assert model.infer_nv12(frame, width=640, height=480, annotation=annotation()) == scores
 
 

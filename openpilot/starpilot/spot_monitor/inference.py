@@ -1,5 +1,7 @@
 """VASM binary ShuffleNet: exact training geometry and DSP-only batch-2 logits."""
 
+from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import os
 from pathlib import Path
@@ -16,6 +18,9 @@ MODEL_SHA256 = 'fcbf99ef60017ca6bfff0632638daf815343d0a3148dcc4688f9f91078d848f5
 DEFAULT_MODEL_PATH = ASSETS / 'vasm.dlc'
 MEAN = np.asarray((0.485, 0.456, 0.406), dtype=np.float32)
 STD = np.asarray((0.229, 0.224, 0.225), dtype=np.float32)
+# Per-channel uint8 -> normalized float32, built with the same float32 steps as
+# (image.astype(float32) / 255 - MEAN) / STD, so a cv2.LUT gives identical bits.
+NORMALIZE = ((np.arange(256, dtype=np.float32)[:, None] / 255 - MEAN) / STD).reshape(1, 256, 3)
 
 
 def _verified_model_bytes(path: Path) -> bytes:
@@ -30,37 +35,64 @@ def _verified_model_bytes(path: Path) -> bytes:
     return raw
 
 
-def prepare_nv12(frame: np.ndarray, *, width: int, height: int, annotation: Annotation, side: str, cv2_module) -> np.ndarray:
+@dataclass(frozen=True)
+class _Geometry:
+  x: int
+  y: int
+  width: int
+  height: int
+  rows: slice
+  columns: slice
+  mask: np.ndarray
+  size: tuple[int, int]
+  interpolation: int
+  offset: tuple[int, int]
+
+
+@lru_cache(maxsize=8)
+def _geometry(annotation: Annotation, side: str, width: int, height: int, cv2_module) -> _Geometry | None:
+  # The polygons only change when the annotation does, so the crop, trim, mask
+  # and letterbox are worked out once instead of on every 20 Hz frame.
   crop = crop_for_side(annotation, side, width, height)
-  if crop is None or type(frame) is not np.ndarray or frame.dtype != np.uint8 or frame.ndim != 2 or \
-     frame.shape[0] != height * 3 // 2 or frame.shape[1] < width:
-    raise ValueError('Unsupported NV12 frame or unconfigured polygon')
-  x, y, w, h = crop.x, crop.y, crop.width, crop.height
-  nv12 = np.vstack((frame[y:y + h, x:x + w], frame[height + y // 2:height + (y + h) // 2, x:x + w]))
-  rgb = cv2_module.cvtColor(nv12, cv2_module.COLOR_YUV2RGB_NV12)
+  if crop is None:
+    return None
   # NV12 requires even-aligned extraction. Trim back to the exact training
   # boundingRect before masking/letterboxing, including odd polygon origins.
   points = np.asarray(polygon_pixels(annotation, side, width, height), dtype=np.int32)
   points[:, 0] = np.clip(points[:, 0], 0, width - 1)
   points[:, 1] = np.clip(points[:, 1], 0, height - 1)
-  left, top = points.min(axis=0)
-  right, bottom = points.max(axis=0) + 1
-  rgb = rgb[top - y:bottom - y, left - x:right - x]
-  if rgb.shape != (bottom - top, right - left, 3) or rgb.dtype != np.uint8:
+  left, top = (int(v) for v in points.min(axis=0))
+  right, bottom = (int(v) + 1 for v in points.max(axis=0))
+  w, h = right - left, bottom - top
+  if left < crop.x or top < crop.y or right > crop.x + crop.width or bottom > crop.y + crop.height:
     raise ValueError('Invalid VASM RGB crop')
-  mask = np.zeros(rgb.shape[:2], dtype=np.uint8)
+  mask = np.zeros((h, w), dtype=np.uint8)
   cv2_module.fillPoly(mask, [points - (left, top)], 255)
-  rgb = cv2_module.bitwise_and(rgb, rgb, mask=mask)
-  if side == 'left':
-    rgb = cv2_module.flip(rgb, 1)
-  h, w = rgb.shape[:2]
+  mask.flags.writeable = False
   scale = min(192 / w, 128 / h)
   nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
-  resized = cv2_module.resize(rgb, (nw, nh), interpolation=cv2_module.INTER_AREA if scale < 1 else cv2_module.INTER_LINEAR)
+  return _Geometry(crop.x, crop.y, crop.width, crop.height, slice(top - crop.y, bottom - crop.y), slice(left - crop.x, right - crop.x),
+                   mask, (nw, nh), cv2_module.INTER_AREA if scale < 1 else cv2_module.INTER_LINEAR, ((192 - nw) // 2, (128 - nh) // 2))
+
+
+def prepare_nv12(frame: np.ndarray, *, width: int, height: int, annotation: Annotation, side: str, cv2_module,
+                 out: np.ndarray | None = None) -> np.ndarray:
+  geometry = _geometry(annotation, side, width, height, cv2_module)
+  if geometry is None or type(frame) is not np.ndarray or frame.dtype != np.uint8 or frame.ndim != 2 or \
+     frame.shape[0] != height * 3 // 2 or frame.shape[1] < width:
+    raise ValueError('Unsupported NV12 frame or unconfigured polygon')
+  x, y, w, h = geometry.x, geometry.y, geometry.width, geometry.height
+  nv12 = np.vstack((frame[y:y + h, x:x + w], frame[height + y // 2:height + (y + h) // 2, x:x + w]))
+  rgb = cv2_module.cvtColor(nv12, cv2_module.COLOR_YUV2RGB_NV12)[geometry.rows, geometry.columns]
+  rgb = cv2_module.bitwise_and(rgb, rgb, mask=geometry.mask)
+  if side == 'left':
+    rgb = cv2_module.flip(rgb, 1)
+  (nw, nh), (ox, oy) = geometry.size, geometry.offset
   image = np.zeros((128, 192, 3), dtype=np.uint8)
-  ox, oy = (192 - nw) // 2, (128 - nh) // 2
-  image[oy:oy + nh, ox:ox + nw] = resized
-  return np.ascontiguousarray((image.astype(np.float32) / 255 - MEAN) / STD)
+  cv2_module.resize(rgb, (nw, nh), dst=image[oy:oy + nh, ox:ox + nw], interpolation=geometry.interpolation)
+  if out is None:
+    out = np.empty((128, 192, 3), dtype=np.float32)
+  return cv2_module.LUT(image, NORMALIZE, dst=out)
 
 
 class VASMInference:
@@ -69,6 +101,7 @@ class VASMInference:
     self.net = None
     self.loaded_sha256: str | None = None
     self.last_error = ''
+    self.batch = np.empty((2, 128, 192, 3), dtype=np.float32)
 
   def close(self) -> None:
     if self.net is not None:
@@ -97,9 +130,12 @@ class VASMInference:
       return None
     try:
       sides = annotation.configured_sides
-      crops = [prepare_nv12(frame, width=width, height=height, annotation=annotation, side=side, cv2_module=self.cv2) for side in sides]
-      # A one-sided annotation duplicates its crop; only its real side is published.
-      batch = np.stack(crops if len(crops) == 2 else crops * 2)
+      batch = self.batch
+      for i, side in enumerate(sides):
+        prepare_nv12(frame, width=width, height=height, annotation=annotation, side=side, cv2_module=self.cv2, out=batch[i])
+      if len(sides) == 1:
+        # A one-sided annotation duplicates its crop; only its real side is published.
+        batch[1] = batch[0]
       logits = np.asarray(self.net.infer(batch), dtype=np.float32)
       if logits.shape != (2, 2) or not np.isfinite(logits).all():
         raise ValueError('Unexpected binary VASM logits')

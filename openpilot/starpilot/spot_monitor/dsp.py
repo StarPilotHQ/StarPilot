@@ -28,7 +28,8 @@ def verify_runtime(directory: Path = ASSETS) -> None:
 
 class DSPWorker:
   def __init__(self, raw_model: bytes, *, directory: Path = ASSETS):
-    self.process = self.listener = None
+    self.process: subprocess.Popen[bytes] | None = None
+    self.listener: subprocess.Popen[bytes] | None = None
     self.errors = tempfile.TemporaryFile()
     try:
       verify_runtime(directory)
@@ -44,8 +45,8 @@ class DSPWorker:
         fcntl.fcntl(fd, getattr(fcntl, 'F_ADD_SEALS', 1033), 0x0f)
         self.process = subprocess.Popen([runner, f'/proc/self/fd/{fd}'], env=env, pass_fds=(fd,),
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors, bufsize=0)
-        os.set_blocking(self.process.stdin.fileno(), False)
-        os.set_blocking(self.process.stdout.fileno(), False)
+        for fd_ in self._pipes():
+          os.set_blocking(fd_, False)
         deadline = time.monotonic() + 8.0
         header = bytearray()
         while len(header) < 64 and not header.endswith(b'\n'):
@@ -58,11 +59,18 @@ class DSPWorker:
       self.close()
       raise
 
+  def _pipes(self) -> tuple[int, int]:
+    process = self.process
+    if process is None or process.stdin is None or process.stdout is None:
+      raise RuntimeError('V-ASM DSP worker closed')
+    return process.stdin.fileno(), process.stdout.fileno()
+
   def _wait(self, *, writing: bool, deadline: float) -> int:
-    if self.process.poll() is not None or self.listener.poll() is not None:
+    stdin, stdout = self._pipes()
+    if self.process is None or self.listener is None or self.process.poll() is not None or self.listener.poll() is not None:
       self.errors.seek(0)
       raise RuntimeError(f'V-ASM DSP worker exited: {self.errors.read(2048).decode(errors="replace")}')
-    fd = (self.process.stdin if writing else self.process.stdout).fileno()
+    fd = stdin if writing else stdout
     remaining = deadline - time.monotonic()
     if remaining <= 0:
       raise TimeoutError('V-ASM DSP inference timed out')

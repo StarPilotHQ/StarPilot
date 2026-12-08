@@ -36,7 +36,9 @@ else:
 
 def test_persistent_protocol_and_cleanup(runner):
   worker = dsp.DSPWorker(b'model', directory=runner)
-  children = (worker.process, worker.listener)
+  process, listener = worker.process, worker.listener
+  assert process is not None and listener is not None
+  children = (process, listener)
   try:
     for _ in range(2):
       np.testing.assert_array_equal(worker.infer(np.zeros((2, 128, 192, 3), np.float32)), [[0, 3], [3, 0]])
@@ -48,7 +50,9 @@ def test_persistent_protocol_and_cleanup(runner):
 
 def test_inference_timeout_and_cleanup(runner):
   worker = dsp.DSPWorker(b'model', directory=runner)
-  children = (worker.process, worker.listener)
+  process, listener = worker.process, worker.listener
+  assert process is not None and listener is not None
+  children = (process, listener)
   try:
     with pytest.raises(TimeoutError):
       worker.infer(np.ones((2, 128, 192, 3), np.float32))
@@ -60,8 +64,10 @@ def test_inference_timeout_and_cleanup(runner):
 def test_worker_exit_is_not_retried_as_cpu_inference(runner):
   worker = dsp.DSPWorker(b'model', directory=runner)
   try:
-    worker.process.kill()
-    worker.process.wait()
+    process = worker.process
+    assert process is not None
+    process.kill()
+    process.wait()
     with pytest.raises(RuntimeError, match='worker exited'):
       worker.infer(np.zeros((2, 128, 192, 3), np.float32))
   finally:
