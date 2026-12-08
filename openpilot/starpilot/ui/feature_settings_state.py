@@ -50,6 +50,8 @@ def is_long_confirm_action(key: str) -> bool:
 class FeaturePage(StrEnum):
   HUB = "hub"
   VEHICLE = "vehicle"
+  VEHICLE_PEDAL = "vehicle/pedal"
+  VEHICLE_RADAR = "vehicle/radar"
   SLC = "slc"
   LANE = "lane"
   LANE_CHANGE = "lane_change"
@@ -349,6 +351,7 @@ def feature_parent_page(page: str) -> str | None:
 def feature_parent_title(page: str) -> str:
   parent = feature_parent_page(page)
   return {None: "StarPilot", FeaturePage.HUB: "Driving Controls", FeaturePage.PROFILES: "Long Planner",
+          FeaturePage.VEHICLE: "Vehicle Settings",
           FeaturePage.CONDITIONAL: "Conditional Driving Modes", FeaturePage.TORQUE: "Steering & Torque"}.get(parent, (parent or "").replace("_", " ").title())
 
 

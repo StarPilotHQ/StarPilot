@@ -22,7 +22,7 @@ def test_shared_owner_changes_nosecone_to_off_atomically_and_preserves_legacy(tm
   saved.put_bool("NAPRadarEnabled", True, block=True)
   saved.put_bool("NAPRadarBehindNosecone", True, block=True)
   feature = owner(saved, cp)
-  row = next(r for r in feature.snapshot("vehicle", parked=True, system_long=False, lateral_context=False, metric=True).rows
+  row = next(r for r in feature.snapshot("vehicle/radar", parked=True, system_long=False, lateral_context=False, metric=True).rows
              if r.key == "preap_radar:mode")
   assert row.value == "On" and row.available
   assert feature.apply(request(row, "Off"))
@@ -51,7 +51,7 @@ def test_galaxy_vehicle_page_uses_same_radar_setup_owner(tmp_path):
       return AuthorityContext(True, cp, b"preap-cp")
 
   gateway = SettingsGateway(saved, Context(), clock=lambda: 10.0)
-  page = gateway.page("vehicle", "session", b"generation")
+  page = gateway.page("vehicle/radar", "session", b"generation")
   index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Bosch Radar")
   # Radar hardware selects the panda safety param at the next start: device-only, as NAP (sunnylink write_policy.py).
   # Galaxy shows the same owner's row, read-only, and changes nothing.

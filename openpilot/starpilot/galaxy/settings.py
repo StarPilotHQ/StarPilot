@@ -45,7 +45,7 @@ from openpilot.starpilot.ui.sentry_owner import RESET as SENTRY_RESET, SentryOwn
 from openpilot.starpilot.ui.vasm_owner import ANNOTATION as VASM_ANNOTATION, RESET as VASM_RESET, VASMOwner, validated_annotation
 
 
-PAGES = frozenset(("hub", "developer", "localization", "starport_options", "vehicle",
+PAGES = frozenset(("hub", "developer", "localization", "starport_options", "vehicle", "vehicle/pedal", "vehicle/radar",
                    "slc", "lane", "lane_change", "profiles", "profiles/developer", "personalities",
                    "traffic", "aggressive", "standard", "relaxed",
                    "curve", "torque", "torque/developer", "tuning", "torque/bluepilot", "aol", "wheel", "appearance", "display",
@@ -880,7 +880,7 @@ class SettingsGateway:
       ))
     if page in ("torque", "torque/developer"):
       state = replace(state, rows=tuple(row for row in state.rows if row.key not in ("torque:factor:reset", "torque:friction:reset")))
-    if page == "vehicle":
+    if page in ("vehicle", "vehicle/pedal", "vehicle/radar"):
       from openpilot.starpilot.ui.preap_radar_feature import DEVICE_ONLY, DEVICE_ONLY_REASON
       state = replace(state, rows=tuple(replace(row, available=False, reason=DEVICE_ONLY_REASON) if row.key in DEVICE_ONLY else row
                                         for row in state.rows))

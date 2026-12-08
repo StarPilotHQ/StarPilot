@@ -278,9 +278,9 @@ def pedal_cp():
 @pytest.mark.parametrize("make", (device_cp, pedal_cp, preap_params), ids=("dashcam_fixed", "pedal_profile", "stock"))
 def test_section_is_shown_in_every_startup_mode(tmp_path, make):
   shown = rows(owner(Params(str(tmp_path)), make()))
-  assert {"preap:status", "preap:pedal_seen", "preap_radar:mode", "preap_radar:offset", "NAPRadarUpsideDown",
+  assert {"preap:status", "preap_radar:mode", "preap_radar:offset", "NAPRadarUpsideDown",
           "NAPPedalEnabled", "NAPPedalCanBus", "preap_pedal:calibration", "preap_pedal:status", "preap_pedal:calibrate", "NAPAdaptiveAccel"} == set(shown)
-  assert not shown["preap:status"].available and not shown["preap:pedal_seen"].available
+  assert not shown["preap:status"].available and not shown["preap_pedal:status"].available
 
 
 def test_hub_offers_vehicle_settings_for_the_dashcam_device(tmp_path):
@@ -302,14 +302,18 @@ def test_status_row_explains_the_fixed_selection(tmp_path):
   assert rows(owner(Params(str(tmp_path)), preap_params()))["preap:status"].value == "Steering, stock cruise"
 
 
-def test_pedal_seen_row(tmp_path):
+def test_pedal_detection_is_part_of_the_one_status_row(tmp_path):
   saved = Params(str(tmp_path))
   feature = owner(saved, device_cp())
-  assert rows(feature)["preap:pedal_seen"].value == "Not seen"
+  feature.preap_radar.started = lambda: True
+  status = lambda: rows(feature)["preap_pedal:status"]  # noqa: E731
+  assert status().value == "Not detected · Not calibrated"
   saved.put(pedal_presence.SEEN_LAST, {"bus": 2, "version": 1}, block=True)
-  assert rows(feature)["preap:pedal_seen"].value == "Not seen yet this start (last seen on bus 2)"
+  assert status().value == "Not detected · Not calibrated" and status().reason == "Last seen on bus 2"
   saved.put(pedal_presence.SEEN_NOW, 2, block=True)
-  assert rows(feature)["preap:pedal_seen"].value == "Seen on bus 2"
+  assert status().value == "Detected on bus 2 · Needs calibration"
+  feature.preap_radar.started = lambda: False   # heard earlier, but the car is off now: one rule, not detected
+  assert status().value == "Not detected · Not calibrated"
 
 
 def test_device_document_is_shown_invalid_and_repairs_to_off_zero(tmp_path):
@@ -427,15 +431,17 @@ def test_galaxy_shows_pedal_rows_read_only_and_refuses_them_on_confirm(tmp_path)
       return AuthorityContext(True, cp, b"preap-cp")
 
   gateway = SettingsGateway(saved, Context(), clock=lambda: 10.0)
-  page = gateway.page("vehicle", "session", b"generation")
-  labels = {row["label"]: i for i, row in enumerate(page["rows"])}
-  for label in ("Pedal interceptor", "Pedal CAN bus", "Pedal calibration", "Calibrate Pedal", "Radar mounted upside down",
-                "Adaptive acceleration"):
-    with pytest.raises(SettingsChanged):
-      gateway.preview(page["view"], labels[label], 1, "session", b"generation")
-  for label in ("Bosch Radar", "Radar lateral offset"):  # radar hardware is device-only too (NAP write_policy.py)
-    with pytest.raises(SettingsChanged):
-      gateway.preview(page["view"], labels[label], 1, "session", b"generation")
+  for name, page_labels in (("vehicle", ("Pedal Interceptor", "Calibrate Pedal")),
+                            ("vehicle/pedal", ("Pedal CAN bus", "Saved calibration", "Adaptive acceleration")),
+                            # radar hardware is device-only too (NAP write_policy.py); with the radar off and valid,
+                            # its setup rows are hidden, so only the toggle is on its page
+                            ("vehicle/radar", ("Bosch Radar",))):
+    page = gateway.page(name, "session", b"generation")
+    labels = {row["label"]: i for i, row in enumerate(page["rows"])}
+    for label in page_labels:
+      assert not page["rows"][labels[label]]["available"], (name, label)
+      with pytest.raises(SettingsChanged):
+        gateway.preview(page["view"], labels[label], 1, "session", b"generation")
   # A confirm that names a device-only key (however it was built) is refused before any owner is asked.
   ctx = Context().sample()
   row = next(r for r in gateway._state("vehicle", ctx).rows if r.key == "preap_pedal:calibrate")
@@ -809,7 +815,7 @@ def test_pedal_rows_are_bogpilots_status_and_calibrate_button(tmp_path):
   feature = owner(saved, device_cp())
   shown = rows(feature)
   status_row, button = shown["preap_pedal:status"], shown["preap_pedal:calibrate"]
-  assert status_row.label == "Comma Pedal" and status_row.value == "Not detected" and not status_row.choices
+  assert status_row.label == "Comma Pedal" and status_row.value == "Not detected · Not calibrated" and not status_row.choices
   assert button.label == "Calibrate Pedal" and button.actions == (("CALIBRATE", True),) and button.available
   # The button is never a settings write: the owner refuses any request for it.
   request = FeatureSettingsRequest(button.key, button.source, "CALIBRATE", vehicle_fingerprint=button.vehicle_fingerprint,
@@ -818,7 +824,7 @@ def test_pedal_rows_are_bogpilots_status_and_calibrate_button(tmp_path):
   # Status follows the car: on and heard -> needs calibration; armed -> calibrating.
   feature.preap_radar.started = lambda: True
   saved.put("TeslaPreAPPedalSeenNow", 2, block=True)
-  assert rows(feature)["preap_pedal:status"].value == "Needs calibration"
+  assert rows(feature)["preap_pedal:status"].value == "Detected on bus 2 · Needs calibration"
   saved.put_bool(capture_module.ARMED, True, block=True)
   assert rows(feature)["preap_pedal:status"].value == "Calibrating"
 
@@ -1292,3 +1298,106 @@ def test_a_bad_pedal_frame_drops_the_earlier_reading_and_falls_back_to_bogpilots
   for i in range(1, 110):
     car.step(REST_DBC + 1.5 + i, min(100.0, 0.4 + i))
   assert status(saved)["stage"] == "saved"
+
+
+
+# ---------------------------------------------------------------- 2026-12-08: one pedal status, NAP-style sub-pages
+def page(feature, name):
+  return feature.snapshot(name, parked=True, system_long=False, lateral_context=False, metric=True)
+
+
+def test_main_page_has_one_pedal_status_and_one_pedal_interceptor_row(tmp_path):
+  feature = owner(Params(str(tmp_path)), device_cp())
+  main = [row for row in page(feature, "vehicle").rows if row.key in feature_module.KEYS | {
+    "preap:status", "preap_pedal:status", "preap_pedal:calibrate"} or row.page in feature_module.PAGES]
+  assert [(row.key, row.label) for row in main] == [
+    ("preap:status", "Pre-AP status"), ("preap_pedal:status", "Comma Pedal"), ("NAPPedalEnabled", "Pedal Interceptor"),
+    ("preap_pedal:calibrate", "Calibrate Pedal"), ("", "Pedal setup"), ("", "Bosch Radar")]
+  every = [row for name in feature_module.PAGES for row in page(feature, name).rows]
+  assert sum(row.label == "Pedal Interceptor" for row in every) == 1
+  assert sum(row.key == "preap_pedal:status" for row in every) == 1
+  assert not any(row.label in ("Pedal interceptor", "Last startup", "Pedal calibration") for row in every)
+  links = {row.label: row for row in main if row.page}
+  assert links["Pedal setup"].page == "vehicle/pedal" and links["Pedal setup"].value == "Bus 2"
+  assert links["Bosch Radar"].page == "vehicle/radar" and links["Bosch Radar"].value == "Off"
+
+
+def test_sub_pages_list_their_rows_and_return_to_vehicle_settings(tmp_path):
+  from openpilot.starpilot.ui.feature_settings_state import feature_parent_page, feature_parent_title
+  feature = owner(Params(str(tmp_path)), device_cp())
+  pedal = page(feature, "vehicle/pedal")
+  assert pedal.title == "Pedal setup"
+  assert [row.label for row in pedal.rows] == ["Pedal CAN bus", "Adaptive acceleration", "Saved calibration"]
+  radar = page(feature, "vehicle/radar")
+  assert radar.title == "Bosch Radar" and [row.label for row in radar.rows] == ["Bosch Radar"]   # radar off: setup hidden
+  for name in ("vehicle/pedal", "vehicle/radar"):
+    assert feature_parent_page(name) == "vehicle" and feature_parent_title(name) == "Vehicle Settings"
+  assert ask(feature, "preap_radar:mode", "On")
+  assert [row.label for row in page(feature, "vehicle/radar").rows] == [
+    "Bosch Radar", "Radar Donor Type", "Radar lateral offset", "Radar mounted upside down"]
+
+
+def test_an_invalid_radar_setup_value_stays_visible_for_repair_while_the_radar_is_off(tmp_path):
+  saved = Params(str(tmp_path))
+  with open(saved.get_param_path("NAPRadarUpsideDown"), "wb") as f:
+    f.write(b"7")
+  feature = owner(saved, device_cp())
+  labels = [row.label for row in page(feature, "vehicle/radar").rows]
+  assert "Radar mounted upside down" in labels and "Radar Donor Type" not in labels
+  assert ask(feature, "NAPRadarUpsideDown", "Off")
+
+
+def test_every_former_write_still_works_from_its_new_page(tmp_path):
+  saved = Params(str(tmp_path))
+  for key, value in (("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", 1.0095), ("NAPPedalCalibZero", 6.0956)):
+    saved.put(key, value, block=True)
+  feature = owner(saved, device_cp())
+
+  def tap(name, key, value):
+    row = next(row for row in page(feature, name).rows if row.key == key)
+    return feature.apply(FeatureSettingsRequest(row.key, row.source, value, confirmation=True, vehicle_fingerprint=row.vehicle_fingerprint,
+                                                capability=row.capability, dependencies=row.dependencies))
+
+  assert tap("vehicle", "NAPPedalEnabled", "On") and saved.get_bool("NAPPedalEnabled")
+  assert tap("vehicle/pedal", "NAPPedalCanBus", "Bus 0") and saved.get("NAPPedalCanBus") == 0
+  assert tap("vehicle/pedal", "NAPAdaptiveAccel", "Off") and not saved.get_bool("NAPAdaptiveAccel")
+  assert tap("vehicle/radar", "preap_radar:mode", "On") and read_radar_settings(saved).enabled
+  assert tap("vehicle/radar", "TeslaPreAPRadarDonorType", "Model S facelift") and read_radar_settings(saved).donor_type == 1
+  assert tap("vehicle/radar", "preap_radar:offset", "0.25") and read_radar_settings(saved).offset == 0.25
+  assert tap("vehicle/radar", "NAPRadarUpsideDown", "On") and saved.get_bool("NAPRadarUpsideDown")
+  assert tap("vehicle/pedal", "preap_pedal:calibration", "Not set")
+  assert not saved.get_bool("NAPPedalCalibDone") and not saved.get_bool("NAPPedalEnabled")
+
+
+@pytest.mark.parametrize("state, value, reason", (
+  ("armed", "Calibrating", "The guided calibration is running."),
+  ("detected_calibrated", "Detected on bus 2 · Calibrated", "Factor 1.0095 / zero 6.0956"),
+  ("detected_out_of_range", "Detected on bus 2 · Recalibrate: scale out of range", None),
+  ("detected_failed", "Detected on bus 2 · Needs calibration (last try failed)", None),
+  ("detected", "Detected on bus 2 · Needs calibration", None),
+  ("off_calibrated", "Not detected · Calibrated", "Factor 1.0095 / zero 6.0956 · Last seen on bus 2"),
+  ("off_out_of_range", "Not detected · Recalibrate: scale out of range", "Last seen on bus 2"),
+  ("off", "Not detected · Not calibrated", "Last seen on bus 2"),
+))
+def test_merged_pedal_status_strings(tmp_path, state, value, reason):
+  saved = Params(str(tmp_path))
+  saved.put(pedal_presence.SEEN_LAST, {"bus": 2, "version": 1}, block=True)
+  if "calibrated" in state:
+    for key, v in (("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", 1.0095), ("NAPPedalCalibZero", 6.0956)):
+      saved.put(key, v, block=True)
+  if "out_of_range" in state:
+    for key, v in (("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", 5.0), ("NAPPedalCalibZero", 6.0)):
+      saved.put(key, v, block=True)
+  if state == "detected_failed":
+    saved.put(capture_module.STATUS, {"version": 1, "stage": "failed", "message": "x"}, block=True)
+  if state == "armed":
+    saved.put_bool(capture_module.ARMED, True, block=True)
+  feature = owner(saved, device_cp())
+  detected = state.startswith("detected")
+  feature.preap_radar.started = lambda: detected
+  if detected:
+    saved.put(pedal_presence.SEEN_NOW, 2, block=True)
+  row = rows(feature)["preap_pedal:status"]
+  assert row.value == value
+  if reason is not None:
+    assert row.reason == reason

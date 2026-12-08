@@ -17,8 +17,19 @@ from openpilot.starpilot.ui.feature_settings_state import FeatureRow
 ENABLED, DONE, BUS, FACTOR, ZERO, ADAPTIVE = ("NAPPedalEnabled", "NAPPedalCalibDone", "NAPPedalCanBus",
                                               "NAPPedalCalibFactor", "NAPPedalCalibZero", "NAPAdaptiveAccel")
 CALIBRATION, PEDAL_STATUS, CALIBRATE = "preap_pedal:calibration", "preap_pedal:status", "preap_pedal:calibrate"
-STATUS, PEDAL_SEEN = "preap:status", "preap:pedal_seen"
+STATUS, RADAR_MODE = "preap:status", "preap_radar:mode"
 NOT_SET = "Not set"
+# Pages (NAP's grouping: the main Vehicle Settings page keeps the status and the everyday pedal controls; the pedal
+# hardware setup and the radar each get a sub-page, as NAP's "Pedal Hardware" and "Radar Settings").
+MAIN_PAGE, PEDAL_PAGE, RADAR_PAGE = "vehicle", "vehicle/pedal", "vehicle/radar"
+PAGES = (MAIN_PAGE, PEDAL_PAGE, RADAR_PAGE)
+PAGE_TITLES = {PEDAL_PAGE: "Pedal setup", RADAR_PAGE: "Bosch Radar"}
+MAIN_KEYS = (STATUS, PEDAL_STATUS, ENABLED, CALIBRATE)
+PEDAL_KEYS = (BUS, ADAPTIVE, CALIBRATION)
+# The radar page lists its rows in this order. Rows appended later (NAP's Donor VIN, Read radar VIN, Ignore radar
+# hardware fault) go here too; RADAR_SETUP_KEYS are shown only while the radar is on or a saved value needs repair.
+RADAR_KEYS = (RADAR_MODE, DONOR_KEY, "preap_radar:offset", UPSIDE_DOWN_KEY)
+RADAR_SETUP_KEYS = frozenset(RADAR_KEYS[1:])
 # The calibration values are never typed or chosen here: as in both references, they are written only from a
 # measurement of this pedal (pedal_capture.py, BogPilot's driver-press capture). The calibration row shows the saved
 # values and can only clear them ("Not set"). BogPilot's "Calibrate Pedal" row opens its guided calibration
@@ -32,10 +43,10 @@ DEVICE_ONLY_REASON = "Change this on the device screen. Pedal and radar hardware
 REASONS = {
   "fixed_vehicle_selection": "Vehicle Selection is set to a fixed car. Set it to Auto: this car must be identified "
                              "from its CAN traffic.",
-  "radar_settings_invalid": "The saved radar settings are invalid. Repair them below.",
+  "radar_settings_invalid": "The saved radar settings are invalid. Repair them in Bosch Radar below.",
   "not_admitted": "This setup was not accepted. The startup log record tesla_preap_pedal_calibration has details.",
 }
-PEDAL_REASON = "The pedal is on but its saved calibration is not usable. Calibrate the pedal below or turn the pedal off."
+PEDAL_REASON = "The pedal is on but its saved calibration is not usable (see Comma Pedal). Calibrate it or turn the Pedal Interceptor off."
 APPLIES = "Parked hardware setup. Applies after restart."
 
 
@@ -54,6 +65,25 @@ def _number(raw, default):
     return float(raw) if raw is not None else default
   except (TypeError, ValueError):
     return None
+
+
+def pedal_status(snapshot, bus_now, bus_last, calibration_label):
+  """(value, reason) of the one Comma Pedal status row. Detected = heard on its bus now, while the car is on."""
+  if snapshot.armed:
+    return "Calibrating", "The guided calibration is running."
+  calibrated = snapshot.calibrated and calibration_label is not None
+  state = ("Calibrated" if calibrated else "Recalibrate: scale out of range" if snapshot.out_of_range else None)
+  if snapshot.live and bus_now is not None:
+    head = f"Detected on bus {bus_now}"
+    state = state or ("Needs calibration (last try failed)" if snapshot.failed else "Needs calibration")
+  else:
+    head = "Not detected"
+    state = state or "Not calibrated"
+  details = [calibration_label] if calibrated else []
+  if head == "Not detected" and bus_last is not None:
+    details.append(f"Last seen on bus {bus_last}")
+  reason = " · ".join(details) if details else "The pedal is detected when the car is on and its 0x552 feedback is heard."
+  return f"{head} · {state}", reason
 
 
 def _label(factor_raw, zero_raw):
@@ -83,9 +113,36 @@ class PreAPRadarFeature:
     common = dict(capability=capable, vehicle_fingerprint=owner.vehicle_fingerprint())
     radar = read_radar_settings(owner.params)
     pedal = read_pedal_settings(owner.params)
-    rows = [self._status_row(cp, pedal, radar, common), self._seen_row(common)]
+    rows = [self._status_row(cp, pedal, radar, common)]
     rows += self._radar_rows(radar, allowed, common)
     rows += self._pedal_rows(allowed, common)
+    return rows
+
+  def page_rows(self, page):
+    """The rows shown on one page (rows() keeps every row, so writes are found whichever page shows them)."""
+    every = self.rows()
+    if not every:
+      return []
+    by_key = {row.key: row for row in every}
+    common = {"capability": every[0].capability, "vehicle_fingerprint": every[0].vehicle_fingerprint}
+    if page == PEDAL_PAGE:
+      return [by_key[key] for key in PEDAL_KEYS if key in by_key]
+    if page == RADAR_PAGE:
+      mode = by_key.get(RADAR_MODE)
+      radar_on = mode is not None and mode.value == "On"
+      return [by_key[key] for key in RADAR_KEYS if key in by_key and
+              (key not in RADAR_SETUP_KEYS or radar_on or by_key[key].repair_value)]
+    if page != MAIN_PAGE:
+      return []
+    rows = [by_key[key] for key in MAIN_KEYS if key in by_key]
+    if any(key in by_key for key in PEDAL_KEYS):
+      bus = by_key.get(BUS)
+      rows.append(FeatureRow("", PAGE_TITLES[PEDAL_PAGE], bus.value if bus is not None else "", page=PEDAL_PAGE,
+                             available=True, reason="Pedal CAN bus, adaptive acceleration and the saved calibration.", **common))
+    mode = by_key.get(RADAR_MODE)
+    rows.append(FeatureRow("", PAGE_TITLES[RADAR_PAGE], mode.value if mode is not None else "", page=RADAR_PAGE,
+                           available=True, reason="Retrofit radar: on/off, donor type, mounting offset and orientation.",
+                           **common))
     return rows
 
   def _status_row(self, cp, pedal, radar, common):
@@ -98,25 +155,19 @@ class PreAPRadarFeature:
       value, reason = "Pedal cruise", "openpilot steers and drives the pedal interceptor."
     else:
       value, reason = "Steering, stock cruise", "openpilot steers; speed stays with the car's own cruise."
-    return FeatureRow(STATUS, "Last startup", value, reason=reason, **common)
+    return FeatureRow(STATUS, "Pre-AP status", value, reason=reason, **common)
 
-  def _seen_row(self, common):
+  def _seen(self):
+    """(bus heard this start, last bus ever heard), each None when unknown."""
     now, now_ok = self._saved(SEEN_NOW, 8)
     last, last_ok = self._saved(SEEN_LAST, 64)
-    if now_ok and now in (b"0", b"2"):
-      value = f"Seen on bus {now.decode()}"
-    elif last_ok and decode_last(last) is not None:
-      value = f"Not seen yet this start (last seen on bus {decode_last(last)})"
-    else:
-      value = "Not seen"
-    return FeatureRow(PEDAL_SEEN, "Pedal interceptor", value,
-                      reason="0x552 feedback seen on the CAN bus while the car is on. Display only.", **common)
+    return (int(now) if now_ok and now in (b"0", b"2") else None), (decode_last(last) if last_ok else None)
 
   def _radar_rows(self, saved, allowed, common):
     source = dict(saved.sources).get(DOCUMENT_KEY)
     # BogPilot's "Pre-AP: Bosch Radar" toggle. Its "Behind Nosecone" row is hidden there: the mounting does not change
     # what is sent to the radar; the Donor Type below does (0x2A9 GTW_radarPosition).
-    rows = [FeatureRow("preap_radar:mode", "Bosch Radar", ("On" if saved.enabled else "Off") if saved.valid else
+    rows = [FeatureRow(RADAR_MODE, "Bosch Radar", ("On" if saved.enabled else "Off") if saved.valid else
                        "Invalid saved configuration", source, choices=("Off", "On") if saved.valid else (),
                        repair_value="" if saved.valid else "Off", available=allowed, dependencies=saved.sources,
                        reason="Turn on only if a Tesla Bosch radar is fitted on the radar bus. Radar leads then feed openpilot. "
@@ -145,7 +196,7 @@ class PreAPRadarFeature:
   def _pedal_rows(self, allowed, common):
     raw = {key: self._saved(key) for key in (ENABLED, DONE, BUS, FACTOR, ZERO, ADAPTIVE)}
     if not all(ok for _, ok in raw.values()):
-      return [FeatureRow(ENABLED, "Pedal interceptor", "Unreadable saved settings", reason=APPLIES, **common)]
+      return [FeatureRow(ENABLED, "Pedal Interceptor", "Unreadable saved settings", reason=APPLIES, **common)]
     value = {key: v for key, (v, _) in raw.items()}
     deps = tuple((key, value[key]) for key in (ENABLED, DONE, BUS, FACTOR, ZERO))
     try:
@@ -158,14 +209,14 @@ class PreAPRadarFeature:
       on = enabled == b"1"
       choices = ("Off", "On") if calibration is not None else ("Off",)
       label = "On" if on else "Off"
-      rows.append(FeatureRow(ENABLED, "Pedal interceptor", label if on or calibration is not None else "Off (calibrate the pedal first)",
+      rows.append(FeatureRow(ENABLED, "Pedal Interceptor", label if on or calibration is not None else "Off (calibrate the pedal first)",
                              enabled, choices=choices if label in choices else (),
                              repair_value="Off" if on and calibration is None else "",
                              available=allowed, dependencies=deps,
                              reason=APPLIES + (" Openpilot drives the pedal; needs a usable calibration." if calibration is not None
                                                else " Turn on after calibrating the pedal."), **common))
     else:
-      rows.append(FeatureRow(ENABLED, "Pedal interceptor", "Invalid saved choice", enabled, repair_value="Off",
+      rows.append(FeatureRow(ENABLED, "Pedal Interceptor", "Invalid saved choice", enabled, repair_value="Off",
                              available=allowed, dependencies=deps, reason=APPLIES, **common))
     bus_label = {None: "Bus 2", b"2": "Bus 2", b"0": "Bus 0"}.get(value[BUS])
     rows.append(FeatureRow(BUS, "Pedal CAN bus", bus_label or "Invalid saved choice", value[BUS],
@@ -175,10 +226,10 @@ class PreAPRadarFeature:
     current = _label(value[FACTOR], value[ZERO]) if value[DONE] == b"1" and calibration is not None else None
     shown = current or (NOT_SET if value[DONE] != b"1" else "Saved calibration not usable")
     usable = shown not in (NOT_SET, "Saved calibration not usable")
-    rows.append(FeatureRow(CALIBRATION, "Pedal calibration", shown, value[DONE],
+    rows.append(FeatureRow(CALIBRATION, "Saved calibration", shown, value[DONE],
                            choices=(shown, NOT_SET) if usable else (), repair_value="" if shown == NOT_SET or usable else NOT_SET,
                            available=allowed, dependencies=deps,
-                           reason=APPLIES + " Measured from this pedal (Calibrate Pedal, below). \"Not set\" clears it and turns the pedal off.", **common))
+                           reason=APPLIES + " Measured from this pedal (Calibrate Pedal). \"Not set\" clears it and turns the pedal off.", **common))
     # BogPilot's two pedal rows (phase2_vehicle.py): the live status, and the button that opens the guided calibration.
     # The button is always tappable for this car: when calibration cannot start, the tap says why (BogPilot's alerts).
     from openpilot.starpilot.ui import preap_pedal_cal as cal
@@ -186,8 +237,9 @@ class PreAPRadarFeature:
       started = bool(self.started())
     except Exception:
       started = False
-    rows.append(FeatureRow(PEDAL_STATUS, cal.STATUS_TITLE, cal.status_text(cal.read_snapshot(self.owner.params, started)),
-                           reason=cal.STATUS_DESCRIPTION, **common))
+    bus_now, bus_last = self._seen()
+    status, status_reason = pedal_status(cal.read_snapshot(self.owner.params, started), bus_now, bus_last, current)
+    rows.append(FeatureRow(PEDAL_STATUS, cal.STATUS_TITLE, status, reason=status_reason, **common))
     rows.append(FeatureRow(CALIBRATE, cal.CALIBRATE_TITLE, "", actions=((cal.CALIBRATE_BUTTON, True),), available=True,
                            reason=cal.CALIBRATE_DESCRIPTION, **common))
     adaptive = value[ADAPTIVE]

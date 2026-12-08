@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise, stock_slc_settings
 from openpilot.starpilot.car.subaru import software_cruise_settings as subaru_software_cruise
-from openpilot.starpilot.ui.feature_settings_state import FeatureRow, SettingLevel
+from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureRow, SettingLevel
 from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER
 from openpilot.starpilot.ui.ford_rear_fog_feature import FordRearFogFeature
 
@@ -104,7 +104,7 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
   rows.extend(self.tesla_coop.rows(parked))
   rows.extend(self.gm_cancel_remap.rows(parked))
 
-  rows.extend(self.preap_radar.rows())
+  rows.extend(self.preap_radar.page_rows(FeaturePage.VEHICLE))
   rows.extend(self.subaru_smoothing.rows(parked))
   rows.extend(self.gm_tune.rows(parked))
   rows.extend(self.gm_truck.rows(parked))
