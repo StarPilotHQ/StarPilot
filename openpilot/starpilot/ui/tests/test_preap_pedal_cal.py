@@ -44,7 +44,7 @@ def session(params, clock, moving=False, started=True):
 def test_intro_has_bogpilots_text_with_the_slow_press_rule():
   html = cal.intro_html()
   assert html.startswith("<h2>Calibrate Comma Pedal</h2>") and "BogPilot" not in html
-  assert "very slowly until the car registers throttle" in html and "A fast press is refused" in html
+  assert "Press the accelerator pedal fully once, slowly, all the way down, then let go" in html
   assert "90 seconds" in html and cal.INTRO_BUTTONS == ("Start", "Cancel")
 
 
@@ -96,7 +96,7 @@ def test_a_full_attempt_maps_each_stage_to_bogpilots_screen(saved):
   clock.t += 10
   screen = s.tick()
   assert (screen.phase, screen.title) == (cal.PRESS, "Step 2 of 2") and "80 s left" in screen.detail
-  assert "very slowly" in screen.instruction and screen.steps[0][1] == cal.DONE_STEP and screen.steps[1][1] == cal.ACTIVE
+  assert screen.instruction == "Press the accelerator pedal fully once, then let go" and screen.steps[0][1] == cal.DONE_STEP and screen.steps[1][1] == cal.ACTIVE
   # The capture saves and disarms.
   save_calibration(saved, factor=1.043)
   capture_status(saved, "saved", "Saved. Used from the next start.")

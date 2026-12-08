@@ -555,7 +555,7 @@ class Car:
     return dbc
 
 
-SLOW = 0.02   # DBC units per card cycle: 2 units/s (the onset speed check allows 6)
+SLOW = 0.02   # DBC units per card cycle: 2 units/s
 
 
 def press_path(top=1.0, onset_at=6.9):
@@ -581,11 +581,11 @@ def test_a_full_driver_press_saves_a_calibration_startup_accepts(tmp_path):
   car.press()
   assert status(saved)["stage"] == "saved" and not saved.get_bool(capture_module.ARMED) and not car.capture.armed
   factor, zero = saved.get("NAPPedalCalibFactor"), saved.get("NAPPedalCalibZero")
-  # Expected, as BogPilot computes it (full = the reading at the first frame with DI >= 99.6 %), except the zero: the port
-  # averages the ONSET_AVG_BATCHES readings up to the first frame with DI >= 0.4 % instead of taking that one reading.
+  # Expected, as BogPilot computes it (full = the reading at the first frame with DI >= PRESS_DI_FULL), except the zero: the port
+  # lowers BogPilot's reading at the first frame with DI >= 0.4 % to the reading one pedal frame earlier.
   readings = [(capture_module.pedal_reading(pedal_frame(d)[1]), capture_module.di_gas(di_frame(g)[1])) for d, g in press_path()]
   at = next(i for i, (r, g) in enumerate(readings) if g >= capture_module.PRESS_DI_ONSET)
-  onset = sum(r for r, _ in readings[at - capture_module.ONSET_AVG_BATCHES + 1:at + 1]) / capture_module.ONSET_AVG_BATCHES
+  onset = min(readings[at][0], readings[at - 1][0])
   full = next(r for r, g in readings if g >= capture_module.PRESS_DI_FULL)
   assert zero == pytest.approx(onset, abs=1e-5) and factor == pytest.approx(100.0 / (full - onset), rel=1e-6), (factor, zero)
   calibration, reason = check_calibration(b"1", b"2", repr(factor).encode(), repr(zero).encode())
@@ -789,7 +789,7 @@ def test_onset_below_the_resting_reading_is_a_wiring_fault(tmp_path):
   car = Car(saved)
   car.arm()
   car.rest()
-  for _ in range(capture_module.ONSET_AVG_BATCHES + capture_module.ONSET_AFTER_BATCHES):
+  for _ in range(30):
     car.step(REST_DBC - 1.0, 1.0)  # the car reports throttle while the pedal reads below rest
   for i in range(1, 120):
     car.step(REST_DBC + i, 100.0)
@@ -1088,78 +1088,6 @@ def logged_stomp():
   return pedal, di
 
 
-def test_the_logged_fast_press_is_refused_and_writes_nothing(tmp_path):
-  saved = Params(str(tmp_path))
-  car = Car(saved)
-  car.arm()
-  for i in range(capture_module.COAST_FRAMES + 5):
-    car.step(0.5 + (0.6 if i % 3 else 0.0), 0.0)   # the logged rest band (about -0.3 to 1.6)
-  assert status(saved)["stage"] == "coast_ok"
-  pedal, di = logged_stomp()
-  for i, d in enumerate(di):
-    car.step(pedal[min(i // 2, len(pedal) - 1)], d)   # 100 Hz DI, 50 Hz pedal
-  for _ in range(400):
-    car.step(100.0, 100.0)
-  assert status(saved)["message"] == capture_module.TOO_FAST
-  assert saved.get("NAPPedalCalibDone") is None and saved.get("NAPPedalCalibZero") is None
-
-
-@pytest.mark.parametrize("seconds_to_floor", (0.2, 0.5, 1.0))
-def test_any_quick_press_from_rest_is_refused(tmp_path, seconds_to_floor):
-  saved = Params(str(tmp_path))
-  car = Car(saved)
-  car.arm()
-  car.rest()
-  steps = int(seconds_to_floor * 100)
-  for i in range(1, steps + 1):
-    dbc = REST_DBC + 105.0 * i / steps
-    car.step(dbc, max(0.0, min(100.0, dbc - 6.9)))
-  assert status(saved)["message"] == capture_module.TOO_FAST and saved.get("NAPPedalCalibDone") is None
-
-
-def test_a_slow_approach_measures_the_onset_within_half_a_unit(tmp_path):
-  saved = Params(str(tmp_path))
-  car = Car(saved)
-  car.arm()
-  car.rest()
-  car.press(onset_at=6.9)
-  assert status(saved)["stage"] == "saved"
-  # The car registers 0.4 % at a reading of 7.1 here (1 % per unit from 6.9, DI rounded to 0.4 %): the zero is the 0.1 s
-  # mean of the readings up to there.
-  assert 7.1 - 0.2 <= saved.get("NAPPedalCalibZero") <= 7.1 + 0.03
-
-
-@pytest.mark.parametrize("speed, ok", ((1.0, True), (5.0, True), (7.0, False), (30.0, False)))
-def test_onset_speed_boundary(tmp_path, speed, ok):
-  """A steady push (units/s) through an onset at 20: 6 units/s is the limit (3 units over the 0.5 s check span)."""
-  saved = Params(str(tmp_path))
-  car = Car(saved)
-  car.arm()
-  car.rest()
-  dbc = REST_DBC
-  while dbc < 24.0:   # steadily through the onset and the 0.2 s after it
-    dbc += speed / 100
-    car.step(dbc, max(0.0, dbc - 20.0))
-  for i in range(1, 121):
-    car.step(24.0 + i, min(100.0, 4.0 + i))
-  assert (status(saved)["stage"] == "saved") == ok, status(saved)
-  if ok:   # the zero is the average of the last 0.1 s up to the onset (DI frames round to 0.4 % at 20.2): never above it
-    assert 20.2 - speed * 0.1 <= saved.get("NAPPedalCalibZero") <= 20.2 + 0.03
-  else:
-    assert status(saved)["message"] == capture_module.TOO_FAST and saved.get("NAPPedalCalibDone") is None
-
-
-def test_a_stomp_the_car_registers_before_the_readings_rise_is_refused(tmp_path):
-  saved = Params(str(tmp_path))
-  car = Car(saved)
-  car.arm()
-  car.rest()
-  car.step(REST_DBC + 0.5, 0.4)   # DI onset first, while the pedal still reads rest
-  for i in range(1, 60):
-    car.step(min(110.0, REST_DBC + 30 * i), min(100.0, 8.0 * i))
-  assert status(saved)["message"] == capture_module.TOO_FAST and saved.get("NAPPedalCalibDone") is None
-
-
 def test_a_silently_failed_first_clear_writes_no_values(tmp_path):
   saved = Params(str(tmp_path))
   for key, value in (("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", 1.0095), ("NAPPedalCalibZero", 6.0956)):
@@ -1203,33 +1131,16 @@ def test_donor_type_row_like_bogpilot(tmp_path):
 
 
 # ---------------------------------------------------------------- review pass 5 follow-ups
-def test_a_jab_that_settles_near_the_onset_is_refused(tmp_path):
-  """Review N2: a quick jab to 15 that settles back near the onset passes the two averages but not the peak bound."""
-  saved = Params(str(tmp_path))
-  car = Car(saved)
-  car.arm()
-  car.rest()
-  for dbc in (REST_DBC + 15, REST_DBC + 15, REST_DBC + 2, REST_DBC + 1.5):
-    car.step(dbc, 0.0)
-  dbc = REST_DBC + 1.5
-  while dbc < REST_DBC + 6:
-    dbc += SLOW
-    car.step(dbc, max(0.0, dbc - (REST_DBC + 1.6)))
-  for i in range(1, 120):
-    car.step(dbc + i, min(100.0, 4.0 + i))
-  assert status(saved)["message"] == capture_module.TOO_FAST and saved.get("NAPPedalCalibDone") is None
-
-
 def test_a_single_reading_below_rest_at_the_onset_is_still_a_wiring_fault(tmp_path):
   """Review N3: the zero is capped at the onset reading, so BogPilot's below-rest check still sees one sample."""
   saved = Params(str(tmp_path))
   car = Car(saved)
   car.arm()
   car.rest()
-  for _ in range(capture_module.ONSET_AVG_BATCHES):
-    car.step(REST_DBC + 0.5, 0.0)   # just above rest: the 0.1 s mean stays above the rest mean
-  car.step(REST_DBC - 0.3, 1.0)     # the onset reading alone is below it: only the cap at that reading trips the check
-  for _ in range(capture_module.ONSET_AFTER_BATCHES + 2):
+  for _ in range(10):
+    car.step(REST_DBC + 0.5, 0.0)   # the reading before the onset frame is above rest
+  car.step(REST_DBC - 0.3, 1.0)     # BogPilot's check is on the onset frame's own reading: below rest is a wiring fault
+  for _ in range(22):
     car.step(REST_DBC, 1.0)
   for i in range(1, 120):
     car.step(REST_DBC + i, 100.0)
@@ -1285,43 +1196,99 @@ def test_an_unreadable_donor_type_is_repaired_by_turning_the_radar_off(tmp_path)
   assert settings.valid and settings.enabled and settings.donor_type == 0
 
 
-def test_a_spike_just_after_the_onset_is_refused(tmp_path):
-  """Review pass 5b U1: a spike after the onset that settles before the after-average trips the peak bound."""
+
+
+
+# ---------------------------------------------------------------- 2026-12-08: any press speed, lag-allowed zero
+def test_the_logged_quick_press_saves_a_zero_below_bogpilots(tmp_path):
+  """The owner's quick press (route 00000003, t = 48.0 s): BogPilot's reading at the onset frame was 8.43, while gentle
+  presses on this car register at 2.3-3.4. The port saves the reading one pedal frame earlier (2.69, floored at rest)."""
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  for i in range(capture_module.COAST_FRAMES + 5):
+    car.step(0.5 + (0.6 if i % 3 else 0.0), 0.0)   # the logged rest band
+  assert status(saved)["stage"] == "coast_ok"
+  pedal = [-0.1, 0.7, 1.1, -0.2, 0.8, 0.5, 1.5, 1.6, 1.5, 2.7, 8.4, 14.9, 21.6, 30.6, 39.3, 49.4, 61.2, 71.0, 81.7, 92.1,
+           97.0, 98.0, 98.9, 99.5, 98.5, 100.1, 99.8, 99.2, 100.1]
+  di = [0.0] * 21 + [0.4, 0.8, 1.2, 2.0, 2.8, 4.0, 5.2, 6.8, 8.4, 10.0, 12.0, 14.0, 16.4, 19.2, 21.6, 24.8, 27.6, 30.8, 34.0,
+                     37.2, 40.4, 43.6, 46.4, 49.6, 52.4, 55.2, 57.6, 60.0, 62.0, 64.4, 66.0, 68.0, 69.6, 71.6, 72.8, 74.4]
+  pedal_n = 0
+  for i, d in enumerate(di + [100.0] * 80):
+    frames = [di_frame(d, car.n)]
+    if i % 2 == 0:   # 100 Hz DI, 50 Hz pedal, as logged
+      pedal_n += 1
+      frames.append(pedal_frame(pedal[min(i // 2, len(pedal) - 1)] if i < len(di) else 103.0, 2, pedal_n))
+    car.step(None, None, frames=frames)
+  assert status(saved)["stage"] == "saved", status(saved)
+  zero = saved.get("NAPPedalCalibZero")
+  assert zero <= 2.7 + 1e-3 and zero < 8.43   # never above BogPilot's 8.43; the earlier frame's reading here
+
+
+@pytest.mark.parametrize("seconds_to_floor", (0.2, 0.5, 1.0, 3.0))
+def test_any_press_speed_is_accepted_and_the_zero_is_never_above_bogpilots(tmp_path, seconds_to_floor):
   saved = Params(str(tmp_path))
   car = Car(saved)
   car.arm()
   car.rest()
-  dbc = REST_DBC
-  while dbc - 6.9 < 0.4:   # slowly up to the onset only
-    dbc += SLOW
-    car.step(dbc, max(0.0, dbc - 6.9))
-  assert car.capture.onset is not None and car.capture.onset_before is not None   # the check is pending
-  for value in (dbc + 8, dbc + 8):   # 0.02 s spike inside the 0.2 s after the onset
-    car.step(value, 2.0)
-  for _ in range(capture_module.ONSET_AFTER_BATCHES + 5):
-    dbc += SLOW
-    car.step(dbc, max(0.0, dbc - 6.9))
-  for i in range(1, 120):
-    car.step(dbc + i, min(100.0, 2.0 + i))
-  assert status(saved)["message"] == capture_module.TOO_FAST and saved.get("NAPPedalCalibDone") is None
+  steps = int(seconds_to_floor * 100)
+  readings = []
+  for i in range(1, steps + 1):
+    dbc = REST_DBC + 105.0 * i / steps
+    car.step(dbc, max(0.0, min(100.0, dbc - 6.9)))
+    readings.append((dbc, max(0.0, min(100.0, dbc - 6.9))))
+  for _ in range(30):
+    car.step(REST_DBC + 105.0, 100.0)
+  assert status(saved)["stage"] == "saved", status(saved)
+  bogpilot = next(capture_module.pedal_reading(pedal_frame(d)[1]) for d, g in readings
+                  if capture_module.di_gas(di_frame(g)[1]) >= capture_module.PRESS_DI_ONSET)
+  assert saved.get("NAPPedalCalibZero") <= bogpilot + 1e-6
 
 
-@pytest.mark.parametrize("spike, ok", ((4.3, True), (4.7, False)))
-def test_onset_peak_boundary(tmp_path, spike, ok):
-  """Review pass 5b U2: one reading ONSET_PEAK_MAX (4.5) above the before-average is the limit."""
+def test_the_zero_is_never_lowered_below_the_rest_floor():
+  rest = capture_module.rest_stats([1.0, 1.2] * 100)
+  floor = rest["p99"] + capture_module.NOISE_FLOOR_MARGIN
+  zero, factor, reason = capture_module.compute(rest, 4.0, 104.0, before=0.3)
+  assert reason == "" and zero == floor and factor == pytest.approx(100.0 / (104.0 - floor))
+  assert capture_module.compute(rest, 4.0, 104.0, before=3.0)[0] == 3.0
+  assert capture_module.compute(rest, 4.0, 104.0, before=6.0)[0] == 4.0   # never raised
+  assert capture_module.compute(rest, 4.0, 104.0)[0] == 4.0               # BogPilot's zero without a reading before
+
+
+def test_a_floor_press_that_peaks_below_99_6_percent_saves(tmp_path):
+  """Route 00000006: held at the floor (pedal ~103), DI peaked at 96.0 %: saved."""
   saved = Params(str(tmp_path))
   car = Car(saved)
   car.arm()
-  for _ in range(capture_module.COAST_FRAMES + 5):
-    car.step(REST_DBC, 0.0)   # a noise-free rest, so the before-average is exactly REST_DBC
-  for _ in range(20):
-    car.step(REST_DBC, 0.0)
-  car.step(REST_DBC + spike, 0.0)
-  for _ in range(20):
-    car.step(REST_DBC, 0.0)
-  car.step(REST_DBC + 0.2, 0.4)   # onset ~0.2 s after the spike: the spike is inside the checked window
-  for _ in range(capture_module.ONSET_AFTER_BATCHES + 5):
-    car.step(REST_DBC + 0.2, 0.4)
-  for i in range(1, 120):
-    car.step(REST_DBC + 0.2 + i, min(100.0, 0.4 + i))
-  assert (status(saved)["stage"] == "saved") == ok, status(saved)
+  car.rest()
+  for i in range(1, 101):
+    dbc = REST_DBC + 97.0 * i / 100
+    car.step(dbc, min(96.0, max(0.0, dbc - 6.9)))
+  for _ in range(60):
+    car.step(REST_DBC + 97.0, 96.0)
+  assert status(saved)["stage"] == "saved", status(saved)
+  zero, factor = saved.get("NAPPedalCalibZero"), saved.get("NAPPedalCalibFactor")
+  # full = the reading at the first DI >= 95 % frame (101.9 here, 1 % per unit from 6.9), as BogPilot reads it at 99.6 %
+  full = next(capture_module.pedal_reading(pedal_frame(REST_DBC + 97.0 * i / 100)[1]) for i in range(1, 101)
+              if capture_module.di_gas(di_frame(min(96.0, REST_DBC + 97.0 * i / 100 - 6.9))[1]) >= capture_module.PRESS_DI_FULL)
+  assert factor == pytest.approx(100.0 / (full - zero), rel=1e-5)
+
+
+def test_a_lower_full_reading_gives_a_larger_factor():
+  rest = capture_module.rest_stats([1.0, 1.2] * 100)
+  assert capture_module.compute(rest, 3.0, 100.0)[1] > capture_module.compute(rest, 3.0, 104.0)[1]
+
+
+def test_a_bad_pedal_frame_drops_the_earlier_reading_and_falls_back_to_bogpilots_zero(tmp_path):
+  """Review 6 U1: after a bad 0x552 frame there is no earlier reading; the onset frame's own reading is used."""
+  saved = Params(str(tmp_path))
+  car = Car(saved)
+  car.arm()
+  car.rest()
+  car.step(None, None, frames=[pedal_frame(REST_DBC, good=False), di_frame(0.0, car.n)])   # clears the earlier reading
+  car.step(REST_DBC + 1.0, 0.0)                                                           # re-seeds the counter only
+  car.step(REST_DBC + 1.5, 0.4)                                                           # onset: no earlier reading
+  assert car.capture.onset == car.capture.onset_before
+  for i in range(1, 110):
+    car.step(REST_DBC + 1.5 + i, min(100.0, 0.4 + i))
+  assert status(saved)["stage"] == "saved"
