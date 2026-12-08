@@ -66,6 +66,7 @@ def test_native_prompt_art_parses_in_galaxy_and_reports_obscured_widgets(profile
     x, y, obscured = 200, 0, 'driver_monitor'
   else:
     layout['cruise_limits']['x'] = 600
+    layout['current_speed'].update(x=700, y=85)
     x, y, obscured = 700, 80, 'current_speed'
   for key in ('clock', 'driving_mode_descriptions'):
     layout[key].update(enabled=True, x=x, y=y)
@@ -76,7 +77,9 @@ def test_native_prompt_art_parses_in_galaxy_and_reports_obscured_widgets(profile
   canvas = _Canvas(Profile(profile))
   try:
     for scene, visible in [('slc_pending', False), ('engaged', True)]:
-      png = canvas.render_widget_art(sample_state(scene, document), document['layouts'][profile])
+      from dataclasses import replace
+      state = replace(sample_state(scene, document), horizon_layout=profile == 'large')
+      png = canvas.render_widget_art(state, document['layouts'][profile])
       with Image.open(io.BytesIO(png)) as image:
         native = json.loads(image.info['starpilot-widget-art'])
         for key in ('speed_limit' if profile == 'compact' else 'cruise_limits', 'current_speed'):
@@ -278,12 +281,15 @@ def test_large_editor_divider_uses_the_same_saved_toggle_as_the_hud(sidebar):
     for enabled in (False, True):
       if enabled:
         document['centerSpeedDisplay'] = True
+        document['layouts']['large']['current_speed']['x'] = 640
       image = render({'document': {**document, 'developerSidebar': sidebar}, 'profile': 'large', 'scene': 'engaged', 'art': True})
       with Image.open(io.BytesIO(image)) as sheet:
         sprites = json.loads(sheet.info['starpilot-widget-art'])['sprites']
-      cluster = sprites['cruise_limits']
-      left = document['layouts']['large']['cruise_limits']['x'] + cluster['offsetX'] + cluster['hitBands'][0][0]
-      assert left == ((1860 if sidebar else 2160) // 2 - 3 if enabled else 356)
+      cluster, sign = sprites['current_speed'], sprites['cruise_limits']
+      assert cluster['visible'] and sign['visible']
+      cluster_left = document['layouts']['large']['current_speed']['x'] + (150 if enabled and not sidebar else 0) + cluster['offsetX']
+      sign_left = min(document['layouts']['large']['cruise_limits']['x'], 1590 if sidebar else 1890) + sign['offsetX']
+      assert cluster_left + cluster['width'] < sign_left
       assert all(sprites[key]['horizon'] for key in ('current_speed', 'driver_monitor', 'torque_bar', 'steering_wheel', 'following_distance'))
   finally:
     render.close()
@@ -294,8 +300,8 @@ def test_large_editor_divider_uses_the_same_saved_toggle_as_the_hud(sidebar):
 @pytest.mark.parametrize(('dx', 'dy', 'centered', 'number_left', 'unit_y'), [
   (0, 0, False, 88, 252),
   (60, 15, False, 148, 267),
-  (-180, 0, False, 30, 252),
-  (60, 15, True, 944, 266),
+  (-58, 0, False, 30, 252),
+  (60, 15, True, 1004, 281),
 ])
 def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, centered, number_left, unit_y):
   from dataclasses import replace
@@ -310,7 +316,7 @@ def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, cen
 
   document = default_document()
   position = document['layouts']['large']['current_speed']
-  position['x'] += dx
+  position['x'] = (640 if centered else position['x']) + dx
   position['y'] += dy
   document['centerSpeedDisplay'] = centered
   restored = decode_document(json.dumps(document).encode())
@@ -320,7 +326,11 @@ def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, cen
                           measure=Mock(return_value=SimpleNamespace(width=99)), draw=Mock())
   label = Mock()
   monkeypatch.setattr(horizon, 'label', label)
+  divider = Mock()
+  monkeypatch.setattr(rl, 'draw_rectangle', divider)
   CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 2100, 1020), state)
   assert [call.args[1] for call in fonts.draw.call_args_list] == [FontRole.BOLD, FontRole.BOLD]
   assert fonts.draw.call_args.args[3] == number_left
+  assert [call.args[0] for call in label.call_args_list] == ['MAX', '55', 'MPH']
   assert label.call_args.args[2] == unit_y
+  assert divider.call_args.args[0] == (1137 if centered else 356 + dx)

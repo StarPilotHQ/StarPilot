@@ -68,9 +68,9 @@ def test_closed_and_open_card_share_anchor_and_physically_scaled_targets(profile
     assert after[0] > 146
   else:
     assert before == after
-    assert after == (88., 91., 328., 311.)
-    assert first.bounds == (102., 125., 314., 211.)
-    assert last.bounds == (102., 221., 314., 307.)
+    assert after == (1868., 76., 2108., 296.)
+    assert first.bounds == (1882., 110., 2094., 196.)
+    assert last.bounds == (1882., 206., 2094., 292.)
 
 
 @pytest.mark.parametrize(('profile', 'horizon'), [(Profile.COMPACT, False), (Profile.LARGE, False), (Profile.LARGE, True)])
@@ -158,12 +158,14 @@ def test_new_layouts_reject_torque_overlap_and_legacy_migration_is_targeted(prof
   with pytest.raises(ValueError, match='confirmation'):
     validate_document(doc)
   doc['version'] = 11
+  if profile == Profile.COMPACT:
+    doc['layouts']['large']['cruise_limits'].update(x=88, y=75)
   doc['layouts']['large']['current_speed']['x'] = 800
   doc['palette']['text'] = '#ABCDEFEE'
   original = deepcopy(doc)
   migrated = validate_document(doc)
   assert doc == original
-  assert migrated['version'] == 19
+  assert migrated['version'] == 20
   assert migrated['palette'] == doc['palette']
   assert migrated['layouts']['large']['current_speed'] == doc['layouts']['large']['current_speed']
   assert migrated['layouts'][str(profile)][owner] == default_document()['layouts'][str(profile)][owner]

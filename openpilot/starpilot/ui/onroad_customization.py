@@ -11,7 +11,8 @@ from typing import Any, NotRequired, TypedDict, cast
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.onroad_torque_geometry import maximum_footprint
 from openpilot.starpilot.ui.large_speed_geometry import (
-  CARD_HEIGHT, CRUISE_OPACITY_RANGE, CRUISE_SCALE_RANGE, LEGACY_WIDTH, LIMIT_RECTS, WIDTH, confirmation_footprint,
+  CARD_HEIGHT, CRUISE_OPACITY_RANGE, CRUISE_SCALE_RANGE, HORIZON_CARD_PAD_Y, HORIZON_CENTER_SPEED_X, HORIZON_SIGN_X, HORIZON_SIGN_Y,
+  HORIZON_SPEED_X, HORIZON_SPEED_Y, LEGACY_WIDTH, LIMIT_RECTS, WIDTH, confirmation_footprint,
   cruise_scale, cruise_size, migrate_legacy_cruise, scaled_dim, sources_extent, valid_cruise_scale,
 )
 from openpilot.starpilot.ui.onroad_stopped_timer import timer_size
@@ -77,7 +78,6 @@ class Widget(TypedDict):
   rotateToggle: NotRequired[bool]
   wifiNameHeight: NotRequired[int]
   anchorShift: NotRequired[float]
-  horizonHome: NotRequired[bool]
   expandable: NotRequired[bool]
   hidden: NotRequired[bool]
 
@@ -106,8 +106,8 @@ PROFILES: dict[str, LayoutProfile] = {
             "bounds": {"x": 30, "y": 30, "width": 1800, "height": 1020},
             "reservedZones": [],
             "widgets": {
-              "current_speed": _widget("Current speed", "current_speed", 580, 300, 640, 30),
-              "cruise_limits": _widget("Cruise and speed limit", "cruise_limits", WIDTH, CARD_HEIGHT, 88, 75),
+              "current_speed": _widget("Speed and MAX", "current_speed", 580, 220, HORIZON_SPEED_X, HORIZON_SPEED_Y),
+              "cruise_limits": _widget("Speed limit", "cruise_limits", WIDTH, CARD_HEIGHT, HORIZON_SIGN_X, HORIZON_SIGN_Y),
               "steering_wheel": _widget("Steering wheel", "steering_wheel", 192, 192, 1588, 75),
               "driver_monitor": _widget("Driver monitoring", "driver_monitor", 128, 128, 270, 840),
               "following_distance": _widget("Following distance", "following_distance", 150, 200, 88, 804)}},
@@ -128,8 +128,6 @@ for _profile in PROFILES:
 
 _cruise = PROFILES['large']['widgets']['cruise_limits']
 _cruise['default'] = {**_cruise['default'], 'scale': CRUISE_SCALE_RANGE[2], 'opacity': CRUISE_OPACITY_RANGE[2]}
-# At its default spot the Horizon HUD draws the card at the top right, clear of the torque bar at every size.
-_cruise['horizonHome'] = True
 _cruise['scale'] = dict(zip(('min', 'max', 'default'), CRUISE_SCALE_RANGE, strict=True))
 _cruise['opacity'] = dict(zip(('min', 'max', 'default'), CRUISE_OPACITY_RANGE, strict=True))
 
@@ -443,7 +441,7 @@ def customization_metadata():
 
 
 def default_document():
-  return {"version": 19, "clock24Hour": False, "reduceMotion": False, "palette": dict(PALETTE), "roadColors": {profile: {} for profile in PROFILES},
+  return {"version": 20, "clock24Hour": False, "reduceMotion": False, "palette": dict(PALETTE), "roadColors": {profile: {} for profile in PROFILES},
           "widgetColors": {profile: {} for profile in PROFILES}, "layouts": {
     profile: {key: {**widget["default"], **({"size": WIDGET_SIZES[key][profile][1]} if key in WIDGET_SIZES else {})}
               for key, widget in data["widgets"].items()}
@@ -484,9 +482,6 @@ def confirmation_layout_valid(layout, profile, widgets, bounds, *, extra_height=
   if str(profile) == 'large':
     at = layout['cruise_limits']
     if not at['enabled']:
-      return True
-    home = widgets['cruise_limits']['default']
-    if widgets['cruise_limits'].get('horizonHome') and (at['x'], at['y']) == (home['x'], home['y']):
       return True
     bounds = widgets['cruise_limits'].get('bounds', bounds)
     scale = cruise_scale(at)
@@ -553,7 +548,7 @@ def migrate_confirmation_layout(layout, profile, widgets, bounds, *, extra_heigh
 
 
 def validate_document(value):
-  if type(value) is not dict or type(value.get("version")) is not int or value["version"] not in range(1, 20):
+  if type(value) is not dict or type(value.get("version")) is not int or value["version"] not in range(1, 21):
     raise ValueError("Invalid customization version")
   if value["version"] < 16:
     # Version 16 folded the separate speed limit actions widget into the speed limit sign.
@@ -741,6 +736,8 @@ def validate_document(value):
       if key == UNIDEN_WIDGET and type(placement) is dict:
         placement = layout[key] = uniden_display(placement)
       bounds = widget_bounds(profile, key)
+      if profile == 'large' and key == 'current_speed' and value['version'] >= 20 and not value.get('centerSpeedDisplay'):
+        bounds = {**bounds, 'x': data['bounds']['x']}
       if value['version'] < 8 and key in SPEED_LAYOUT_V7[profile]:
         bounds = data['bounds']
       if legacy_signal:
@@ -889,6 +886,19 @@ def validate_document(value):
     # The older geometry is normalized. Apply the compact border inset on revalidation.
     result["version"] = 17
     return validate_document(result)
+  if value['version'] < 20:
+    large = result['layouts']['large']
+    speed = large['current_speed']
+    if result.get('centerSpeedDisplay'):
+      speed.update(x=HORIZON_CENTER_SPEED_X, y=HORIZON_SPEED_Y)
+    elif (speed['x'], speed['y']) == (640, 30):
+      speed.update(x=HORIZON_SPEED_X, y=HORIZON_SPEED_Y)
+    speed['x'] = max(30, speed['x'])
+    sign = large['cruise_limits']
+    if (sign['x'], sign['y']) in ((88, 75), (HORIZON_SIGN_X, HORIZON_SIGN_Y)):
+      scale = cruise_scale(sign)
+      sign.update(x=min(HORIZON_SIGN_X, 2130 - cruise_size(sign)[0]), y=max(30, HORIZON_SIGN_Y + HORIZON_CARD_PAD_Y * (1 - scale)))
+
   for profile, data in PROFILES.items():
     if value['version'] < 13:
       if profile == 'compact':
@@ -952,6 +962,12 @@ def placement(document, profile, widget):
   return document['layouts'][str(profile)][widget]
 
 
+def widget_anchor_shift(document, key):
+  if key == "current_speed" and not document.get("centerSpeedDisplay"):
+    return 0
+  return ANCHOR_SHIFT.get(key, 0)
+
+
 def fit_to_road(document, viewport_width):
   """The document with expandable Big-screen widgets kept inside the road that is showing."""
   layout = document["layouts"].get("large")
@@ -962,7 +978,7 @@ def fit_to_road(document, viewport_width):
     placed = layout.get(key)
     if placed is None or not widget.get("expandable"):
       continue
-    shift = widget.get("anchorShift", 0) * extra
+    shift = widget_anchor_shift(document, key) * extra
     width = widget_size(document, "large", key)[0]
     area = confirmation_footprint("large", placed) if key == "cruise_limits" else widget.get("confirmation")
     if area and placed["enabled"]:

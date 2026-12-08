@@ -663,12 +663,23 @@ export const OnroadLayoutPage = {
     quickSelectBlocked() { return this.quickSelectShelves.length === 2 && this.quickSelectShelves.every(zone => zone.conflicts.length) },
     // Widgets reach the whole screen only while the developer sidebar is hidden; otherwise the road beside it.
     limitProfile() {
-      if (this.expandedRoad || this.projection || !this.profile) return this.profile
-      return { ...this.profile, widgets: Object.fromEntries(Object.entries(this.profile.widgets).map(([id, widget]) => {
+      if (this.projection || !this.profile) return this.profile
+      const widgets = Object.fromEntries(Object.entries(this.profile.widgets).map(([id, widget]) => {
         if (!widget.expandable) return [id, widget]
+        if (this.expandedRoad) {
+          if (id === 'current_speed' && !this.state.draft?.centerSpeedDisplay)
+            return [id, { ...widget, bounds: { ...widget.bounds, x: this.profile.bounds.x } }]
+          return [id, widget]
+        }
         const { bounds, ...narrow } = widget
         return [id, narrow]
-      })) }
+      }))
+      const speedPair = this.state.profile === 'large' && this.profile.widgets.cruise_limits?.scale ? {
+        right: this.roadBounds.x + this.roadBounds.width,
+        current_speed: this.previewShift('current_speed'),
+        cruise_limits: this.previewShift('cruise_limits')
+      } : null
+      return { ...this.profile, widgets, speedPair }
     },
     artLoading() {
       return this.mode === 'local' && !!this.state.data?.editable && !this.layers.art.url &&
@@ -757,7 +768,8 @@ export const OnroadLayoutPage = {
         const [width, height] = widgetSize(widget, this.layout[widget.id])
         const sprite = this.layers?.art?.sprites?.sprites?.[item.id]
         const ink = sprite?.ink
-        const outline = Array.isArray(ink) && ink.length === 4 && ink.every(Number.isInteger) &&
+        const speedFootprint = this.limitProfile?.speedPair && item.id === "current_speed"
+        const outline = !speedFootprint && Array.isArray(ink) && ink.length === 4 && ink.every(Number.isInteger) &&
           ink[0] >= 0 && ink[1] >= 0 && ink[2] > 0 && ink[3] > 0 && ink[0] + ink[2] <= sprite.width && ink[1] + ink[3] <= sprite.height
           ? { x: (sprite.offsetX || 0) + ink[0] - 2, y: (sprite.offsetY || 0) + ink[1] - 2, width: ink[2] + 4, height: ink[3] + 4 }
           : { x: 0, y: -widget.visualInsetTop, width, height: height + widget.visualInsetTop + widget.visualInsetBottom }
@@ -864,6 +876,7 @@ export const OnroadLayoutPage = {
   },
   methods: {
     previewShift(id) {
+      if (id === 'current_speed' && !this.state.draft?.centerSpeedDisplay) return 0
       return this.expandedRoad ? (this.profile.widgets[id]?.anchorShift || 0) * 300 : 0
     },
     // A position saved for the wider screen is shown pulled inside the road that is showing, as the device does.
@@ -1249,7 +1262,11 @@ export const OnroadLayoutPage = {
         Object.assign(this.layout[id], position)
         if (before) this.recordChange(before)
         this.state.placementError = ""
-      } else this.state.placementError = "Speed-limit confirmation overlaps set speed, torque, or screen bounds"
+      } else {
+        const speedWidget = this.limitProfile.speedPair && ["current_speed", "cruise_limits"].includes(id)
+        this.state.placementError = speedWidget ? "Keep the speed widgets separate and clear of the torque bar." :
+          "Speed-limit confirmation overlaps set speed, torque, or screen bounds"
+      }
       this.state.notice = ""
     },
     add(id) {
@@ -1311,6 +1328,12 @@ export const OnroadLayoutPage = {
       if (this.state.profile !== 'large' || !this.editable || this.projection || this.state.drag || this.state.layerDrag || typeof value !== 'boolean') return
       const before = clone(this.state.draft)
       this.state.draft[key] = value
+      if (key === 'centerSpeedDisplay') {
+        const widget = this.profile.widgets.current_speed
+        const centered = this.profile.bounds.x + (this.profile.bounds.width - widget.width) / 2
+        const speed = this.layout.current_speed
+        speed.x = value ? centered : widget.default.x
+      }
       this.recordChange(before)
       this.state.notice = ''
       showDraftChange()
@@ -1335,7 +1358,7 @@ export const OnroadLayoutPage = {
       this.state.notice = ""
     },
     setShowMaxSpeed(event) {
-      if (!this.editable || this.state.drag || this.state.layerDrag || this.selectedWidget?.kind !== "cruise_limits") return
+      if (!this.editable || this.state.drag || this.state.layerDrag || this.selectedWidget?.kind !== (this.projection ? "cruise_limits" : "current_speed")) return
       const before = clone(this.state.draft)
       this.state.draft.showMaxSpeed = event.target.checked
       this.recordChange(before)
@@ -1453,7 +1476,7 @@ export const OnroadLayoutPage = {
       this.state.drag = {
         id, pointerId: event.pointerId, touch: event.pointerType === "touch", fromTray, before: { ...position }, historyBefore: clone(this.state.draft), inside: !fromTray,
         startX: event.clientX, startY: event.clientY, moved: false,
-        offsetX: fromTray ? width / 2 + this.previewShift(id) : point.x - position.x,
+        offsetX: fromTray ? width / 2 + this.previewShift(id) : point.x - (this.previewX(id) - this.previewShift(id)),
         offsetY: fromTray ? height / 2 : point.y - position.y
       }
       this._dragTarget = this.$refs.preview
@@ -1691,6 +1714,7 @@ export const OnroadLayoutPage = {
       if (!this.editable || this.state.drag) return
       const before = clone(this.state.draft)
       this.state.draft.layouts[this.state.profile] = clone(this.state.data.defaults.layouts[this.state.profile])
+      if (!this.projection && this.state.profile === 'large') delete this.state.draft.centerSpeedDisplay
       if (this.state.draft.widgetOrder) {
         delete this.state.draft.widgetOrder[this.state.profile]
         if (!Object.keys(this.state.draft.widgetOrder).length) delete this.state.draft.widgetOrder

@@ -21,7 +21,7 @@ from openpilot.starpilot.ui.layout_preview_transport import SCENES, validate_pre
 from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION
 from openpilot.starpilot.ui.developer_preview import OnroadVisualPreview
 from openpilot.starpilot.ui.onroad_customization import (camera_widgets, PROFILES, ROAD_BASE_WIDTH, RUNTIME_PREVIEW_WIDGETS, fit_to_road, placement,
-                                                         validate_document, widget_size)
+                                                         validate_document, widget_anchor_shift, widget_size)
 from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
 from openpilot.starpilot.curve_speed.status import CurveObservation
 from openpilot.starpilot.ui.onroad_state import ConditionalLead, speed_limit_bounds
@@ -356,7 +356,7 @@ class _Canvas:
     live_state = state
     # Sprite crops use the saved 1860px road layout; the editor applies runtime anchor offsets.
     if self.profile == Profile.LARGE and self.viewport is None:
-      state = replace(state, viewport_width=1860)
+      state = replace(state, viewport_width=1860, customization=fit_to_road(state.customization, ROAD_BASE_WIDTH))
     self._settle(state)
     canvas_width, canvas_height = self.viewport or self.profile.size
     road_width = self.viewport[0] if self.viewport else state.viewport_width
@@ -382,7 +382,8 @@ class _Canvas:
       else:
         state = base_state
         content.width = base_width
-      position = positions[key]
+      position = (state.customization['layouts']['large'][key]
+                  if horizon_art and self.viewport is None else positions[key])
       if key in extra:
         widget = extra[key]
         logical_width, logical_height = placement_size(key, widget, position)
@@ -454,7 +455,7 @@ class _Canvas:
             width, height = int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1)
           else:
             width = height = 1
-          shift = widget.get('anchorShift', 0) * (state.viewport_width - ROAD_BASE_WIDTH)
+          shift = widget_anchor_shift(state.customization, key) * (state.viewport_width - ROAD_BASE_WIDTH) if self.viewport is None else 0
           offset_x, offset_y = crop_x - position['x'] - shift, crop_y - position['y']
         # The render texture is bottom-up. Crop first so only the sprite is flipped.
         rl.image_crop(image, rl.Rectangle(crop_x, img_h - crop_y - height, width, height))
@@ -597,7 +598,7 @@ class LayoutPreviewRenderer:
     if profile == Profile.LARGE and viewport is None:
       width = profile.size[0] - (SIDEBAR_WIDTH if sidebar else 0)
       # Widget art is cropped from the saved 1860px road, as the editor places each sprite itself.
-      document = fit_to_road(document, ROAD_BASE_WIDTH if payload.get('art') is True else width)
+      document = fit_to_road(document, width)
     state = sample_state(scene, document)
     if profile == Profile.LARGE and viewport is None:
       state = replace(state, viewport_width=width, horizon_layout=True, appearance=replace(state.appearance, show_developer_sidebar=sidebar))

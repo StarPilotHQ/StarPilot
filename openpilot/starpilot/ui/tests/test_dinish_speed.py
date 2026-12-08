@@ -175,7 +175,8 @@ def test_set_and_slc_keep_their_profile_specific_typography(pending):
 
 def test_pending_confirmation_keeps_three_digit_set_speed_clear():
   from unittest.mock import patch
-  from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+  from openpilot.starpilot.ui.horizon import label_width
+  from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
   from openpilot.starpilot.ui.tests.test_unified_speed_native import state
   owns_context = not rl.is_window_ready()
   if owns_context:
@@ -184,16 +185,16 @@ def test_pending_confirmation_keeps_three_digit_set_speed_clear():
     with BitmapFonts(Profile.LARGE, default_font_directory()) as fonts:
       for metric in (False, True):
         factor = 3.6 if metric else 2.2369362921
-        current = state(metric=metric, cruise_kph=100 / factor * 3.6)
+        current = state(metric=metric, cruise_kph=100 / factor * 3.6, horizon_layout=True)
         bounds = speed_limit_bounds(Profile.LARGE, current)
         assert bounds is not None
         calls, hlabels = [], []
         with patch.object(fonts, 'draw', lambda *args, sink=calls: sink.append(args)), \
              patch('openpilot.starpilot.ui.horizon.label', lambda *args, sink=hlabels: sink.append(args)), \
              patch.object(rl, 'draw_rectangle'):
-          UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), current)
-        assert [row[0] for row in hlabels] == ['MAX', '100']
-        assert all(row[1] > bounds[2] for row in hlabels)
+          CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 1800, 1020), current)
+        assert [row[0] for row in hlabels] == ['MAX', '100', 'KM/H' if metric else 'MPH']
+        assert all(x + label_width(label, size) < bounds[0] for label, x, _, size, _ in hlabels)
   finally:
     if owns_context:
       rl.close_window()
@@ -212,6 +213,7 @@ def test_status_below_set_has_real_ink_clearance_and_fits_its_widget():
     for profile, set_speed in product(Profile, (70, 100, 199)):
       with BitmapFonts(profile, default_font_directory()) as fonts:
         current = state(cruise_kph=set_speed, slc_prompt_open=True)
+        current.customization['layouts']['large']['current_speed'].update(x=640, y=30)
         current = replace(current, speed_limit=replace(current.speed_limit, pending_speed_limit_mps=50/3.6,
           driver_override_active=True, override_basis='persistent', effective_cluster_target_mps=100/3.6))
         widget = UnifiedSpeedWidget(fonts) if profile == Profile.LARGE else CompactHudRenderer(fonts, Path('/unused'))
@@ -535,8 +537,9 @@ def test_source_card_action_sprite_contains_both_actual_button_rows():
         y1, y2 = [round(value - origin['y'] - slot['offsetY'] + slot['y']) for value in (top, bottom)]
         assert np.count_nonzero(alpha[y1:y2, x1:x2] > 200) > 50, control.label
         assert np.mean(alpha[y1:y2, x1:x2] == 0) > .60, 'Button border and label leave the camera visible'
-      gap_y = round(216 - origin['y'] - slot['offsetY'] + slot['y'])
-      gap_x = round(208 - origin['x'] - slot['offsetX'] + slot['x'])
+      accept, reject = slc_controls(Profile.LARGE, state)
+      gap_y = round((accept.bounds[3] + reject.bounds[1]) / 2 - origin['y'] - slot['offsetY'] + slot['y'])
+      gap_x = round((accept.bounds[0] + accept.bounds[2]) / 2 - origin['x'] - slot['offsetX'] + slot['x'])
       assert alpha[gap_y, gap_x] == 0, 'The space between choices keeps the camera visible'
   finally:
     rl.unload_render_texture(target)
@@ -725,6 +728,7 @@ def test_sign_profiles_share_layout_and_keep_aligned_numbers():
         large_bounds = speed_limit_bounds(Profile.LARGE, current)
         assert large_bounds is not None
         large_center = (large_bounds[1] + large_bounds[3]) / 2
+        large_center_x = (large_bounds[0] + large_bounds[2]) / 2
         assert [call[0] for call in small_calls] == [call[0] for call in large_calls]
         if not vienna:
           assert small_calls[1][1] == large_calls[1][1] == FontRole.SET_SPEED
@@ -737,7 +741,7 @@ def test_sign_profiles_share_layout_and_keep_aligned_numbers():
           if vienna or a[1] == FontRole.SET_SPEED:
             assert abs(small_size - large_size) < .25
             small_x, large_x = (fonts_x + sum(f.horizontal_ink(*call[:3])) / 2 for f, fonts_x, call in ((small, a[3], a), (large, b[3], b)))
-            assert abs((small_x - 314 - 64) - (large_x - 88 - 120) / LARGE_SIGN_SCALE / large_norm) <= 1
+            assert abs((small_x - 314 - 64) - (large_x - large_center_x) / LARGE_SIGN_SCALE / large_norm) <= 1
             if vienna:
               assert abs((a[4] + sum(small.vertical_ink(*a[:3])) / 2 - small_center) -
                          (b[4] + sum(large.vertical_ink(*b[:3])) / 2 - large_center) / LARGE_SIGN_SCALE / large_norm) <= 1
@@ -762,7 +766,7 @@ def test_v5_geometry_migrates_the_card():
   doc['layouts']['large']['cruise_limits'].update(x=1550, y=638)
   doc['layouts']['large']['speed_limit_actions'] = {'x': 1550, 'y': 954, 'enabled': True}
   migrated = validate_document(doc)
-  assert migrated['version'] == 19
+  assert migrated['version'] == 20
   assert migrated['layouts']['large']['cruise_limits'] == default_document()['layouts']['large']['cruise_limits']
   assert 'speed_limit_actions' not in migrated['layouts']['large']
   assert migrated['speedSources'] is True

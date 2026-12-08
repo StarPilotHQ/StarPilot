@@ -15,7 +15,7 @@ from typing import Protocol
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.weather import WeatherReading
 from openpilot.starpilot.ui.large_speed_geometry import (GAP, HORIZON_ACTIVE_HEIGHT, HORIZON_CARD_HEIGHT, HORIZON_CARD_PAD_Y,
-                                                         HORIZON_CARD_WIDTH, HORIZON_SIGN_SCALE, HORIZON_US_OUTLINE, LIMIT_RECTS,
+                                                         HORIZON_CARD_WIDTH, HORIZON_SIGN_SCALE, LIMIT_RECTS,
                                                          SOURCE_ROW_HEIGHT, confirmation_bounds, confirmation_buttons,
                                                          cruise_scale, horizon_confirmation_buttons)
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice, OnroadAppearance
@@ -398,13 +398,8 @@ def horizon_card(state) -> HorizonCard:
   base_h = HORIZON_CARD_HEIGHT * s if sign or not sources else 0.
   card_h = base_h + (src_h if sources and not separate else 0.)
   total_h = card_h + (GAP * s + src_h if separate else 0.)
-  if state.horizon_layout and offset(state.customization, Profile.LARGE, 'cruise_limits') == (0, 0):
-    right_margin = (HORIZON_CARD_WIDTH - HORIZON_US_OUTLINE[0]) / 2 * s
-    x = min(state.viewport_width - 30 - card_w, state.viewport_width - 80 + right_margin - card_w)
-    y = max(30., 76. - HORIZON_CARD_PAD_Y * s)
-  else:
-    x = max(30., min(float(saved['x']), state.viewport_width - 30 - card_w))
-    y = max(30., min(float(saved['y']), 1080. - 30 - total_h)) if state.horizon_layout else max(30., float(saved['y']))
+  x = max(30., min(float(saved['x']), state.viewport_width - 30 - card_w))
+  y = max(30., min(float(saved['y']), 1080. - 30 - total_h)) if state.horizon_layout else max(30., float(saved['y']))
   slot = (x, y + HORIZON_CARD_PAD_Y * s, x + card_w, y + (HORIZON_CARD_PAD_Y + HORIZON_ACTIVE_HEIGHT) * s) if sign else None
   row = ((x, y + card_h + GAP * s, card_w, src_h) if separate else (x + 12 * s, y + base_h, card_w - 24 * s, src_h)) if sources else None
   return HorizonCard((x, y, card_w, card_h), visible, slot, HORIZON_SIGN_SCALE * s, row, separate, s, cruise_opacity(saved))
