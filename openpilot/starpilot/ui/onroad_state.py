@@ -164,7 +164,7 @@ def conditional_lead_from_message(radar) -> ConditionalLead | None:
   """The caller supplies only a current display radar observation."""
   try:
     lead = radar.leadOne
-    if lead.status is not True:
+    if lead.present is not True:
       return None
     return ConditionalLead(float(lead.dRel), float(lead.vLead))
   except (AttributeError, TypeError, ValueError, OverflowError):
@@ -211,6 +211,9 @@ class OnroadState:
   conditional_perception: ConditionalDisplay | None = None
   conditional_effective: ConditionalDisplay | None = None
   conditional_lead: ConditionalLead | None = None
+  # Live and target follow time in profile seconds, for the Actual/Target Lead Time widget.
+  follow_time_s: float | None = None
+  follow_target_s: float | None = None
   visual_preview: OnroadVisualPreview | None = None
   border_signals: BorderSignals | None = None
   stopped_duration_s: int | None = None

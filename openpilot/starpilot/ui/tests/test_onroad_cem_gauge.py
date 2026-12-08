@@ -70,16 +70,16 @@ def test_current_lead_stopped_slow_hysteresis_and_absence_are_distinct():
   assert visible_gauge(replace(sample, conditional_lead=None)).text == 'LEAD'
 
 
-@pytest.mark.parametrize('bad', [None, NS(leadOne=NS(status=False, dRel=12., vLead=0.)),
-                              NS(leadOne=NS(status=True, dRel=0., vLead=0.)),
-                              NS(leadOne=NS(status=True, dRel=float('nan'), vLead=0.)),
-                              NS(leadOne=NS(status=True, dRel=12., vLead=float('inf')))])
+@pytest.mark.parametrize('bad', [None, NS(leadOne=NS(present=False, dRel=12., vLead=0.)),
+                              NS(leadOne=NS(present=True, dRel=0., vLead=0.)),
+                              NS(leadOne=NS(present=True, dRel=float('nan'), vLead=0.)),
+                              NS(leadOne=NS(present=True, dRel=12., vLead=float('inf')))])
 def test_missing_or_invalid_radar_metrics_are_not_defaulted_to_stopped(bad):
   assert conditional_lead_from_message(bad) is None
 
 
 def test_current_radar_metrics_use_native_units():
-  assert conditional_lead_from_message(NS(leadOne=NS(status=True, dRel=12., vLead=2.))) == ConditionalLead(12., 2.)
+  assert conditional_lead_from_message(NS(leadOne=NS(present=True, dRel=12., vLead=2.))) == ConditionalLead(12., 2.)
 
 
 def test_curve_selected_source_retains_speed_units_and_csc_reduction():

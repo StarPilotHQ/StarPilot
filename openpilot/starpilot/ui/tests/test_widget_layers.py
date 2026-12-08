@@ -6,7 +6,8 @@ from typing import Any
 import pytest
 
 from openpilot.starpilot.ui.onroad_customization import (
-  CLOCK_WIDGET, DEFAULT_WIDGET_ORDER, MODE_WIDGET, PROFILES, customization_metadata, decode_document, default_document, validate_document,
+  CLOCK_WIDGET, DEFAULT_WIDGET_ORDER, LEAD_GAP_WIDGET, MODE_WIDGET, PROFILES, customization_metadata, decode_document, default_document,
+  validate_document,
 )
 from openpilot.starpilot.system.starport.projection_layout import (
   CAR_EXIT, default_layout_for_viewport, decode_layout_for_viewport, layout_metadata_for_viewport, projection_customization,
@@ -110,7 +111,8 @@ def test_renderer_dispatches_each_widget_in_saved_order(profile, viewport):
   source = Path(__file__).parents[1] / 'onroad.py'
   tree = ast.parse(source.read_text())
   method = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == '_ordered_widgets')
-  namespace: dict[str, Any] = {'CLOCK_WIDGET': CLOCK_WIDGET, 'MODE_WIDGET': MODE_WIDGET, 'placement': placement, 'widget_order': widget_order,
+  namespace: dict[str, Any] = {'CLOCK_WIDGET': CLOCK_WIDGET, 'LEAD_GAP_WIDGET': LEAD_GAP_WIDGET, 'MODE_WIDGET': MODE_WIDGET,
+                             'placement': placement, 'widget_order': widget_order,
                              'RAIL_WIDGETS': RAIL_WIDGETS, 'STOPPED_TIMER_WIDGET': STOPPED_TIMER_WIDGET,
                              'render_rear_fog': lambda *args: seen.append('rear_fog'), 'compact_wheel_warning': lambda state: False,
                'manual_slc_confirmation': lambda profile, state: False, 'AlertSize': NS(NONE='none', FULL='full'), 'CameraViewChoice': NS(NONE='none'),
@@ -124,6 +126,7 @@ def test_renderer_dispatches_each_widget_in_saved_order(profile, viewport):
   view.driver_monitor_layer = lambda *args: seen.append('driver_monitor')
   view._driving_mode = lambda *args: seen.append(MODE_WIDGET)
   view._clock = lambda *args: seen.append(CLOCK_WIDGET)
+  view._lead_gap = lambda *args: seen.append(LEAD_GAP_WIDGET)
   view._weather = lambda *args: seen.append('weather')
   view._stopped_timer = lambda *args: seen.append(STOPPED_TIMER_WIDGET)
   for attr, key in [('unified_speed', 'cruise_limits'), ('current_speed', 'current_speed'), ('cem_gauge', 'cem_gauge'),
