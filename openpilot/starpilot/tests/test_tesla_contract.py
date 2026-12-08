@@ -115,18 +115,35 @@ class TestTeslaContract(unittest.TestCase):
 
   def test_unknown_firmware_guard_latches_and_settings_branches_are_preserved(self):
     # Candidate is explicitly supplied to reach the downstream guard, not fingerprinted from unknown firmware.
-    for profile, settings_present, autosteer, expected in (
-      ("unknown", True, 0, False), ("marker489", True, 0, False), ("marker054", True, 0, False),
-      ("marker054", True, 1, True), ("unknown", False, 0, False),
+    # Stock Autosteer/FSD counts while it is engaged (DAS_status.DAS_autopilotState), not while it is only switched on.
+    for profile, settings_present, autosteer, autopilot_state, expected in (
+      ("unknown", True, 0, 0, False), ("marker489", True, 0, 1, False), ("marker054", True, 0, 2, False),
+      ("marker054", True, 1, 2, False), ("marker054", True, 1, 3, True), ("marker489", True, 0, 6, True),
+      ("unknown", False, 0, 2, False), ("unknown", False, 0, 3, True),
     ):
-      with self.subTest(profile=profile, settings_present=settings_present, autosteer=autosteer):
+      with self.subTest(profile=profile, settings_present=settings_present, autosteer=autosteer, autopilot_state=autopilot_state):
         fixture = self.fixture(profile=profile, settings_present=settings_present)
         records = fixture.run(overrides={"DAS_settings": {"DAS_autosteerEnabled": autosteer},
+                                        "DAS_status": {"DAS_autopilotState": autopilot_state},
                                         "DAS_steeringControl": {"DAS_steeringControlType": 1}})
         self.assert_healthy(records)
         self.assertEqual(records[-1]["invalid_lkas_setting"], expected)
         cleared = fixture.run()
-        self.assertEqual(cleared[-1]["invalid_lkas_setting"], expected and not autosteer)
+        self.assertFalse(cleared[-1]["invalid_lkas_setting"])
+
+  def test_stock_steering_already_active_refuses_engagement(self):
+    # The car's own steering came up before cruise (the panda latches its pass-through): no openpilot engagement, until
+    # the steering is released. Steering that comes up with cruise on is not latched and is not a reason to refuse.
+    stock = {"DAS_steeringControl": {"DAS_steeringControlType": 1}}
+    fixture = self.fixture()
+    self.assertFalse(fixture.run(overrides=stock)[-1]["invalid_lkas_setting"])
+    off = {"DI_state": {"DI_cruiseState": 1}}
+    fixture.run(overrides=off)
+    self.assertFalse(fixture.run(overrides=off | stock)[-1]["invalid_lkas_setting"], "only once cruise is on")
+    engaged = fixture.run(overrides=stock)
+    self.assertTrue(engaged[-1]["invalid_lkas_setting"])
+    self.assertFalse(any(m["safety_tx_accepted"] for m in messages(engaged[-10:], 0x488)), "the panda passes the car's own")
+    self.assertFalse(fixture.run()[-1]["invalid_lkas_setting"])
 
   def test_stock_lkas_parser_uses_firmware_specific_control_type(self):
     for profile, stock_type in (("marker489", 2), ("marker054", 2)):

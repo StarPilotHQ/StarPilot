@@ -15,7 +15,8 @@ lib = libsafety_py.libsafety
 def check_deprecated_and_unknown_namespace_words_reject_even_forced_controls():
   modern = TeslaCAN(None, CANPacker(DBC[CAR.TESLA_MODEL_3][Bus.party]))
   hw1 = ModelSHW1CAN(CANPacker(DBC[CAR.TESLA_MODEL_S_HW1][Bus.party]))
-  for word in (2, 3, 4, 8, 18, 19, 32, 0x8000, 0xFFFF):
+  # 4 is the 2026 Model Y (HW4 gen2) bit: on its own or with LONG_CONTROL it is valid, beside anything else it is not
+  for word in (2, 3, 4 | 256, 4 | 16, 4 | 2048, 4 | 4096 | 1, 6, 8, 18, 19, 32, 0x8000, 0xFFFF):
     assert lib.set_safety_hooks(10, word) == -1
     assert not lib.get_controls_allowed()
     lib.set_controls_allowed(True)

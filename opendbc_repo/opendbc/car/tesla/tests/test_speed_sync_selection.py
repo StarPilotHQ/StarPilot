@@ -51,6 +51,7 @@ MISSING = {
   'dashcam': lambda cp: setattr(cp, 'dashcamOnly', True),
   'not a car': lambda cp: setattr(cp, 'notCar', True),
   'no cable': lambda cp: setattr(cp, 'flags', int(cp.flags) & ~int(TeslaFlags.HAS_VEHICLE_BUS)),
+  'hw4 gen2 (the panda takes no speed sync word there)': lambda cp: setattr(cp, 'flags', int(cp.flags) | int(TeslaFlags.HW4_GEN2)),
   'no safety config': no_configs,
   'two safety configs': two_configs,
   'safety word without longitudinal': lambda cp: setattr(cp.safetyConfigs[0], 'safetyParam', word(cp) & ~1),

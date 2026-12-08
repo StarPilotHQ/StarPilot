@@ -36,7 +36,7 @@ Ecu = CarParams.Ecu
 FW_RE = re.compile(
   rb'^(?P<unknown_prefix>.+),' +
   rb'(?P<platform>[EYX])' +
-  rb'(?P<variant_code>\d?[A-Z]*\d{3})' +
+  rb'(?P<variant_code>\d?[A-Z]*(?:\.[A-Z]\d+\.)?\d{3})' +
   rb'\.(?P<software_major>\d+)' +
   rb'(?:\.(?P<software_minor>\d+))?$'
 )

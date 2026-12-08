@@ -9,6 +9,10 @@ from opendbc.car.tesla.preap.stock import PreAPStockCarState, get_stock_parsers
 from opendbc.car.tesla.hw1 import HW1CarState, get_hw1_can_parsers
 from opendbc.car.tesla.values import CAR, DBC, CANBUS, GEAR_MAP, STEER_THRESHOLD, STEER_DISENGAGE_THRESHOLD, TeslaFlags, TeslaSafetyFlags
 
+# DAS_autopilotState values with stock Autosteer/FSD not engaged: DISABLED, UNAVAILABLE, AVAILABLE
+AUTOPILOT_NOT_ENGAGED = (0, 1, 2)
+
+
 class TeslaScreenCANParser(CANParser):
   def __init__(self):
     # Screen gestures are optional; their silence is not a control-bus fault.
@@ -47,6 +51,11 @@ class CarState(CarStateBase):
 
     self.hands_on_level = 0
     self.das_control = None
+    self.das_acc_state = None
+    self.stalkless_cancel = False
+    self.stock_steering = False
+    self.stock_steering_prev = False
+    self.seatbelt_unlatched = True
 
   def update_screen_button(self, parser):
     events = []
@@ -65,6 +74,14 @@ class CarState(CarStateBase):
       self.autopark = False
     self.autopark_prev = autopark_now
     self.cruise_enabled_prev = cruise_enabled
+
+  def update_stock_steering_state(self, steering_now: bool, cruise_enabled_prev: bool):
+    # The car's own steering coming up with cruise off, as the panda latches its pass-through (tesla_stock_lkas)
+    if steering_now and not self.stock_steering_prev and not cruise_enabled_prev:
+      self.stock_steering = True
+    if not steering_now:
+      self.stock_steering = False
+    self.stock_steering_prev = steering_now
 
   def update(self, can_parsers) -> structs.CarState:
     if self.CP.carFingerprint == CAR.TESLA_MODEL_S_PREAP:
@@ -117,6 +134,7 @@ class CarState(CarStateBase):
 
     autopark_state = self.can_define.dv["DI_state"]["DI_autoparkState"].get(int(cp_party.vl["DI_state"]["DI_autoparkState"]), None)
     cruise_enabled = cruise_state in ("ENABLED", "STANDSTILL", "OVERRIDE", "PRE_FAULT", "PRE_CANCEL")
+    self.update_stock_steering_state(cp_ap_party.vl["DAS_steeringControl"]["DAS_steeringControlType"] != 0, self.cruise_enabled_prev)
     self.update_autopark_state(autopark_state, cruise_enabled)
 
     # Match panda safety cruise engaged logic
@@ -133,19 +151,36 @@ class CarState(CarStateBase):
     # Gear
     ret.gearShifter = GEAR_MAP[self.can_define.dv["DI_systemStatus"]["DI_gear"].get(int(cp_party.vl["DI_systemStatus"]["DI_gear"]), "DI_GEAR_INVALID")]
 
-    # Doors
-    ret.doorOpen = cp_party.vl["UI_warning"]["anyDoorOpen"] == 1
+    hw4_gen2 = bool(self.CP.flags & TeslaFlags.HW4_GEN2)
+    if hw4_gen2:
+      # 2026+ Model Y (lukasloetkolben). Never read UI_warning or DAS_status here: a message read is a message the
+      # parser then requires, and this car sends neither.
+      ret.doorOpen = cp_party.vl["VehicleState"]["anyDoorOpen"] == 1
+      ret.leftBlindspot = cp_ap_party.vl["DAS_statusGen2"]["DAS_blindSpotRearLeft"] != 0
+      ret.rightBlindspot = cp_ap_party.vl["DAS_statusGen2"]["DAS_blindSpotRearRight"] != 0
+      # Blinkers and seatbelt, only available with the vehicle bus tapped
+      if self.CP.flags & TeslaFlags.HW4_GEN2_VEHICLE_BUS:
+        cp_vehicle = can_parsers[Bus.adas]
+        ret.leftBlinker = cp_vehicle.vl["ID3F5VCFRONT_lighting"]["VCFRONT_indicatorLeftRequest"] != 0
+        ret.rightBlinker = cp_vehicle.vl["ID3F5VCFRONT_lighting"]["VCFRONT_indicatorRightRequest"] != 0
+        # VCFRONT_vehicleStatus is multiplexed, the restraint signals are on page 0
+        if cp_vehicle.vl["VCFRONT_vehicleStatus"]["VCFRONT_vehicleStatusIndex"] == 0:
+          self.seatbelt_unlatched = cp_vehicle.vl["VCFRONT_vehicleStatus"]["VCFRONT_driverBuckleStatus"] != 1
+        ret.seatbeltUnlatched = self.seatbelt_unlatched
+    else:
+      # Doors
+      ret.doorOpen = cp_party.vl["UI_warning"]["anyDoorOpen"] == 1
 
-    # Blinkers
-    ret.leftBlinker = cp_party.vl["UI_warning"]["leftBlinkerBlinking"] in (1, 2)
-    ret.rightBlinker = cp_party.vl["UI_warning"]["rightBlinkerBlinking"] in (1, 2)
+      # Blinkers
+      ret.leftBlinker = cp_party.vl["UI_warning"]["leftBlinkerBlinking"] in (1, 2)
+      ret.rightBlinker = cp_party.vl["UI_warning"]["rightBlinkerBlinking"] in (1, 2)
 
-    # Seatbelt
-    ret.seatbeltUnlatched = cp_party.vl["UI_warning"]["buckleStatus"] != 1
+      # Seatbelt
+      ret.seatbeltUnlatched = cp_party.vl["UI_warning"]["buckleStatus"] != 1
 
-    # Blindspot
-    ret.leftBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearLeft"] != 0
-    ret.rightBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearRight"] != 0
+      # Blindspot
+      ret.leftBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearLeft"] != 0
+      ret.rightBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearRight"] != 0
 
     # AEB
     ret.stockAeb = cp_ap_party.vl["DAS_control"]["DAS_aebEvent"] == 1
@@ -153,17 +188,38 @@ class CarState(CarStateBase):
     # LKAS
     ret.stockLkas = cp_ap_party.vl["DAS_steeringControl"]["DAS_steeringControlType"] == 2  # LANE_KEEP_ASSIST
 
-    # Stock Autosteer should be off (includes FSD)
-    # TODO: find for TESLA_MODEL_X and HW2.5 vehicles
-    if not (self.CP.flags & TeslaFlags.MISSING_DAS_SETTINGS):
-      ret.invalidLkasSetting = cp_ap_party.vl["DAS_settings"]["DAS_autosteerEnabled"] != 0
+    # Stock Autosteer must not be engaged (includes FSD). Leaving it switched on in the Tesla's settings is fine
+    # (AmyJeanes, via bfayers): only an engaged state counts. DAS_status is also sent by the Model X and HW2.5 cars
+    # that lack DAS_settings.
+    if hw4_gen2:
+      # DAS_status (0x39b) isn't sent; the gen2 replacement is not decoded for the autopilot state, so here Autosteer
+      # must still be switched off in the Tesla's settings (DAS_settings, on the party bus on this car)
+      ret.invalidLkasSetting = cp_party.vl["DAS_settings"]["DAS_autosteerEnabled"] != 0
+    else:
+      ret.invalidLkasSetting = cp_ap_party.vl["DAS_status"]["DAS_autopilotState"] not in AUTOPILOT_NOT_ENGAGED
+    # DAS_status is only sent at about 2.4 Hz. If the car's own steering was up before cruise, the panda passes it through
+    # and blocks openpilot, so don't engage on that cruise; it is cancelled once the panda takes openpilot's messages again.
+    ret.invalidLkasSetting = ret.invalidLkasSetting or (cruise_enabled and self.stock_steering)
 
+    button_events = []
     if self.CP.flags & TeslaFlags.AOL_SCREEN_BUTTON:
-      ret.buttonEvents = self.update_screen_button(can_parsers[Bus.adas])
+      button_events += self.update_screen_button(can_parsers[Bus.adas])
+
+    # Stalkless Model 3: the car sees the driver's cancel and its own DAS_control goes to ACC_CANCEL_GENERIC_SILENT (13),
+    # which is blocked while the comma sends DAS_control, so raise it as a cancel press (Curtis Jenkins, via dzid26).
+    # Only with cruise on: the DAS also sends 13 with cruise off, and a cancel press switches Always On Lateral off.
+    acc_state = int(cp_ap_party.vl["DAS_control"]["DAS_accState"])
+    if self.CP.flags & TeslaFlags.STALKLESS and self.das_acc_state is not None:
+      cancel = acc_state == 13 and (self.stalkless_cancel or (self.das_acc_state != 13 and cruise_enabled))
+      button_events += create_button_events(cancel, self.stalkless_cancel, {1: structs.CarState.ButtonEvent.Type.cancel})
+      self.stalkless_cancel = cancel
+    self.das_acc_state = acc_state
+    if button_events:
+      ret.buttonEvents = button_events
 
     # Buttons # ToDo: add Gap adjust button
 
-    if self.CP.carFingerprint in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y):
+    if self.CP.carFingerprint in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y) and not hw4_gen2:
       update_dashboard_limit(self.dashboard_limit, cp_party, cp_ap_party, speed_units)
 
     # Messages needed by carcontroller
@@ -188,5 +244,8 @@ class CarState(CarStateBase):
     return {
       Bus.party: CANParser(DBC[CP.carFingerprint][Bus.party], [], CANBUS.party),
       Bus.ap_party: CANParser(DBC[CP.carFingerprint][Bus.party], [], CANBUS.autopilot_party),
-      **({Bus.adas: TeslaScreenCANParser()} if CP.flags & TeslaFlags.AOL_SCREEN_BUTTON else {})
+      **({Bus.adas: TeslaScreenCANParser()} if CP.flags & TeslaFlags.AOL_SCREEN_BUTTON else {}),
+      # the screen button is never offered on HW4 gen2, so the two never meet
+      **({Bus.adas: CANParser('tesla_model3_vehicle', [], CANBUS.vehicle)}
+         if CP.flags & TeslaFlags.HW4_GEN2_VEHICLE_BUS and not CP.flags & TeslaFlags.AOL_SCREEN_BUTTON else {}),
     }

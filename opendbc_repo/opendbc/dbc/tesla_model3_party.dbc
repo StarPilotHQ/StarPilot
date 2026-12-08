@@ -292,6 +292,18 @@ BO_ 785 UI_warning: 7 XXX
  SG_ UI_warningCounter : 8|4@1+ (1,0) [0|15] "" XXX
  SG_ UI_warningChecksum : 0|8@1+ (1,0) [0|255] "" XXX
 
+BO_ 609 VehicleState: 3 XXX
+ SG_ VehicleStateChecksum : 0|8@1+ (1,0) [0|255] ""  X
+ SG_ VehicleStateCounter : 8|4@1+ (1,0) [0|15] ""  X
+ SG_ anyDoorOpen : 12|1@1+ (1,0) [0|1] ""  X
+
+BO_ 921 DAS_statusGen2: 8 PARTY
+ SG_ DAS_statusChecksum : 56|8@1+ (1,0) [0|255] ""  aps
+ SG_ DAS_statusCounter : 52|4@1+ (1,0) [0|15] ""  aps
+ SG_ DAS_autoLaneChangeState : 46|5@1+ (1,0) [0|31] ""  aps
+ SG_ DAS_blindSpotRearRight : 6|2@1+ (1,0) [0|3] ""  aps
+ SG_ DAS_blindSpotRearLeft : 4|2@1+ (1,0) [0|3] ""  aps
+
 BO_ 923 DAS_status: 8 PARTY
  SG_ DAS_statusChecksum : 56|8@1+ (1,0) [0|255] ""  aps
  SG_ DAS_statusCounter : 52|4@1+ (1,0) [0|15] ""  aps
@@ -347,6 +359,8 @@ BO_ 325 ESP_status: 8 PARTY
  SG_ ESP_yawRateQF : 26|1@1+ (1,0) [0|0] ""  X
 
 CM_ BO_ 605 "Bytes change when toggling between FSD and AP, as well as Traffic Light and Stop Sign Control in TACC";
+CM_ BO_ 609 "2026+ Model Y (Juniper) only";
+CM_ BO_ 921 "2026+ Model Y (Juniper) only, replaces DAS_status (0x39b)";
 
 CM_ BO_ 84 "Appears with the 3-bit DAS_steeringControlType firmware on all Autopilot hardware, including HW2.5";
 CM_ SG_ 659 DAS_autosteerEnabled "1 if Autosteer or FSD is enabled, 0 otherwise";
@@ -496,6 +510,8 @@ VAL_ 923 DAS_suppressSpeedWarning 1 "Suppress_Speed_Warning" 0 "Do_Not_Suppress"
 VAL_ 923 DAS_fusedSpeedLimit 31 "NONE" 0 "UNKNOWN_SNA" ;
 VAL_ 923 DAS_blindSpotRearRight 3 "SNA" 0 "NO_WARNING" 1 "WARNING_LEVEL_1" 2 "WARNING_LEVEL_2" ;
 VAL_ 923 DAS_blindSpotRearLeft 3 "SNA" 0 "NO_WARNING" 1 "WARNING_LEVEL_1" 2 "WARNING_LEVEL_2" ;
+VAL_ 921 DAS_blindSpotRearRight 3 "SNA" 0 "NO_WARNING" 1 "WARNING_LEVEL_1" 2 "WARNING_LEVEL_2" ;
+VAL_ 921 DAS_blindSpotRearLeft 3 "SNA" 0 "NO_WARNING" 1 "WARNING_LEVEL_1" 2 "WARNING_LEVEL_2" ;
 VAL_ 923 DAS_autopilotState 15 "SNA" 8 "ABORTING" 3 "ACTIVE_NOMINAL" 0 "DISABLED" 4 "ACTIVE_RESTRICTED" 5 "ACTIVE_NAV" 6 "ACTIVE_FSD" 14 "FAULT" 1 "UNAVAILABLE" 9 "ABORTED" 2 "AVAILABLE" ;
 VAL_ 325 ESP_absBrakeEvent2 0 "NOT_ACTIVE" 1 "ACTIVE_FRONT_REAR" 2 "ACTIVE_FRONT" 3 "ACTIVE_REAR";
 VAL_ 325 ESP_absFaultLamp 0 "OFF" 1 "ON";
