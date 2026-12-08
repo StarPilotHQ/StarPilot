@@ -9,7 +9,8 @@ from opendbc.safety.tests.libsafety import libsafety_py as native
 
 @pytest.mark.parametrize('alpha', (False, True))
 @pytest.mark.parametrize('alternate', (False, True))
-def test_interceptor_mode_controls_gated_without_changing_existing_modes(alpha, alternate):
+@pytest.mark.parametrize('repeated_heartbeat', (False, True))
+def test_interceptor_mode_controls_gated_without_changing_existing_modes(alpha, alternate, repeated_heartbeat):
   n = native.libsafety
   pack = CANPacker('hyundai_canfd_generated')
   can = SimpleNamespace(ACAN=0, ECAN=1)
@@ -59,10 +60,11 @@ def test_interceptor_mode_controls_gated_without_changing_existing_modes(alpha, 
 
   for tick in (3000, 13000):
     n.set_timer(tick)
-    rx('INTERCEPTOR_HEARTBEAT', 0, {'CURRENT_SAFETY_MODE': 5, 'CURRENT_SAFETY_PARAM': 1,
-                                    'CURRENT_FEATURE_1': 1, 'CURRENT_FEATURE_2': 1,
-                                    'CURRENT_FEATURE_NAV_SEGMENT': alpha, 'CURRENT_FEATURE_NAV_SEGMENT_UPDATE': alpha,
-                                    'CURRENT_FEATURE_NAV_PROFILE': alpha})
+    heartbeat = pkt(pack.make_can_msg('INTERCEPTOR_HEARTBEAT', 0, {
+      'CURRENT_SAFETY_MODE': 5, 'CURRENT_SAFETY_PARAM': 1, 'CURRENT_FEATURE_1': 1, 'CURRENT_FEATURE_2': 1,
+      'CURRENT_FEATURE_NAV_SEGMENT': alpha, 'CURRENT_FEATURE_NAV_SEGMENT_UPDATE': alpha, 'CURRENT_FEATURE_NAV_PROFILE': alpha,
+    }))
+    assert n.safety_rx_hook(heartbeat)
     assert bool(n.safety_tx_hook(steering())) == (tick == 13000)
   assert not n.safety_tx_hook(scc(1.0))
   assert not n.safety_tx_hook(scc(4.0))
@@ -86,7 +88,11 @@ def test_interceptor_mode_controls_gated_without_changing_existing_modes(alpha, 
   assert not n.safety_tx_hook(scc(1.0))
   rx('LFA', 0, {})
   assert n.safety_tx_hook(steering())
-  n.set_timer(115000)
+  if repeated_heartbeat:
+    n.set_timer(14000)
+    assert n.safety_rx_hook(heartbeat)
+  else:
+    n.set_timer(115000)
   assert n.safety_fwd_hook(2, camera_addr) == 0
   assert not n.safety_tx_hook(steering())
   assert not n.safety_tx_hook(scc(0))
