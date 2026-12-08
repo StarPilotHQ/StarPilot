@@ -554,7 +554,7 @@ class LongitudinalPlanner:
            output_should_stop_mpc or output_should_stop_e2e) and self.mpc.solution_status == 0 and
       ceiling.effective_mps is None and curve.effective_mps is None and navigation_target is None and downhill_error is None and
       (coast_plan is None or not (coast_plan.force_decel or coast_plan.pulse_coasting or coast_plan.brake_floor is not None)) and
-      v_cruise == v_cruise_kph * CV.KPH_TO_MS
+      v_cruise == selected_mps
     )
     self.a_cruise = get_cruise_accel(sm['selfdriveState'].experimentalMode, v_cruise, v_ego,
                                      cruise_seed, steer_angle_without_offset, self.CP, self.dt,
