@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from openpilot.starpilot.models.catalog import ARTIFACT_ABI, CATALOG_PATH, COMPILER_REVISION
+from openpilot.starpilot.models.catalog import ARTIFACT_ABI, CATALOG_PATH, COMPILER_REVISION, MANIFEST_VERSION
 from openpilot.starpilot.models.laboratory import ModelLaboratory, configuration
 from openpilot.starpilot.models.manager import ModelError, ModelManager, artifact_path, atomic_json, validate_manifest
 
@@ -22,6 +22,7 @@ class LaboratoryTest(unittest.TestCase):
     self.parked = True
     self.gpu = False
     self.manifest = json.loads(CATALOG_PATH.read_text())
+    self.manifest["manifest_version"] = MANIFEST_VERSION
     self.payloads = {}
     for mid in ('gwm8223', 'sc23'):
       row = next(row for row in self.manifest['models'] if row['id'] == mid)
