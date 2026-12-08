@@ -1,11 +1,13 @@
 """Tesla dash speed match: learned per car, so the dash shows the set speed on any Tesla."""
+import copy
+import json
 import math
 import random
 
 import pytest
 
 from openpilot.starpilot.car.tesla import dash_speed as ds
-from openpilot.starpilot.car.tesla.dash_speed import MPH_TO_MS, DashSpeed
+from openpilot.starpilot.car.tesla.dash_speed import MIN_SAMPLES, MPH_TO_MS, DashSpeed
 
 
 def dash_mph(true_mph, ratio, rounding):
@@ -118,6 +120,32 @@ def test_a_damaged_file_is_ignored(tmp_path):
   assert DashSpeed('VIN1', path).learned() == []
   path.write_text('not json')
   assert DashSpeed('VIN1', path).learned() == []
+
+
+def test_a_saved_band_outside_its_speeds_is_ignored(tmp_path):
+  path = tmp_path / 'd.json'
+  good = [[MIN_SAMPLES, ds.BAND_MIN_MPS + (i + .5) * ds.BAND_MPS, 0.1] for i in range(ds.BANDS)]
+  path.write_text(json.dumps({'version': ds.VERSION, 'vin': 'VIN1', 'bands': good}))
+  assert len(DashSpeed('VIN1', path).learned()) == ds.BANDS
+  # a mean speed of 0, or two bands at one speed (12 m/s, the edge between bands 1 and 2): a division by zero when used
+  for band, mean in ((1, 0.0), (1, 12.0)):
+    bad = copy.deepcopy(good)
+    bad[band][1] = mean
+    path.write_text(json.dumps({'version': ds.VERSION, 'vin': 'VIN1', 'bands': bad}))
+    learner = DashSpeed('VIN1', path)
+    assert learner.learned() == []
+    assert learner.planner_target(30.) == 30.
+
+
+def test_without_a_vin_nothing_is_read_or_saved(tmp_path):
+  path = tmp_path / 'd.json'
+  learner = DashSpeed('VIN1', path, now_s=0.)
+  drive(learner, 60, 0.012, 'round')
+  assert learner.maybe_save(200.)
+  blank = DashSpeed('', path, now_s=0.)
+  assert blank.learned() == [], "another car's file is never read"
+  drive(blank, 60, 0.012, 'round')
+  assert blank.learned() and not blank.maybe_save(1000.)
 
 
 def test_only_the_modern_tesla_port_with_comma_speed_control():

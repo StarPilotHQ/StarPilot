@@ -2,22 +2,16 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.tesla.values import CANBUS, CarControllerParams
 
 
-# Gentle slowing. The car holds its speed while it is less than about 0.45 m/s (1.6 km/h) over
-# DAS_setSpeed, so with the set speed at v_ego + accel a request between -0.08 and -0.35 m/s^2 came out as about
-# -0.05: measured on a Model 3 over five drives. While slowing is asked, the set speed is now kept at
-# least 0.75 m/s (2.7 km/h) under the current speed, so DAS_accelMin is what sets how hard the car slows. The gap
-# builds over the first 0.05 m/s^2 of a request, so the set speed never steps when a request crosses zero.
-# The hold band grows with speed: below about 17 mph the car already slows as asked (six drives, 3-8 mph: asked -0.16,
-# delivered -0.17), so the gap is zero below 15 mph and builds to its full size by 30 mph. Stop-start traffic gets
-# the set speed at v_ego + accel as before.
-#
-# A gap that grows with speed. The hold band is about 1.9 % of the speed: 0.10 m/s at 13-15 mph,
-# 0.25 at 30 mph, 0.43 at 50 mph, 0.58 at 67 mph (the same drives). So a fixed 0.75 m/s left only 0.16 m/s
-# spare at 70 mph and would have run out at about 88 mph, and at 13-17 mph, with no gap at all, requests of -0.05 to
-# -0.10 came out as -0.03. The gap is now also at least 2.5 % of the speed: 1.3 times the band, the margin that worked
-# at 60-74 mph with the gap (-0.15 asked, -0.17 delivered). That part builds from nothing at 9 mph to the whole 2.5 %
-# at 13 mph, so the set speed never steps as the speed changes; below about 13 mph weak requests were already followed
-# (-0.19 asked, -0.19 delivered). The 0.75 m/s ramp below wins from 19 to 67 mph, where it is the larger.
+# Gentle slowing. The car holds its speed while it is less than about 1.9 % over DAS_setSpeed (0.10 m/s at 13-15 mph,
+# 0.25 at 30 mph, 0.43 at 50 mph, 0.58 at 67 mph; a Model 3 over five drives), so with the set speed at v_ego + accel a
+# request between -0.08 and -0.35 m/s^2 came out as about -0.05. While slowing is asked the set speed is kept under the
+# current speed by the larger of two gaps, so DAS_accelMin is what sets how hard the car slows:
+# - 0.75 m/s, built up from nothing at 15 mph to the whole 0.75 m/s at 30 mph;
+# - 2.5 % of the speed (1.3 times the band, the margin that worked at 60-74 mph: -0.15 asked, -0.17 delivered), built up
+#   from nothing at 9 mph to the whole 2.5 % at 13 mph. A fixed 0.75 m/s alone would run out at about 88 mph.
+# The 0.75 m/s gap is the larger from 19 to 67 mph. At or below 9 mph there is no gap: weak requests were already
+# followed there (-0.19 asked, -0.19 delivered), and stop-start traffic gets v_ego + accel as before. The gap builds over
+# the first 0.05 m/s^2 of a request and with speed, so the set speed never steps.
 SLOWING_SET_SPEED_GAP = 0.75  # m/s
 SLOWING_FULL_GAP_ACCEL = -0.05  # m/s^2
 SLOWING_GAP_START_SPEED = 15 * CV.MPH_TO_MS  # the 0.75 m/s gap starts building here

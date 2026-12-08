@@ -1,6 +1,6 @@
 """The Tesla longitudinal command and the dashboard speed limit: the real formatter, CAN parser and car state; no
 vehicle output. The command is the stock one for every Tesla, pedal or not, except two things with their own tests:
-Gentle slowing's set speed (test_gentle_slowing.py) and the jerk limits under the accelerator (test_jerk_ramp.py).
+Gentle slowing's set speed (test_gentle_slowing.py) and the jerk limits under the accelerator (test_jerk_limits.py).
 Nothing in it follows the set-speed work."""
 import inspect
 from types import SimpleNamespace
@@ -37,7 +37,7 @@ def stock_command(acc_state, accel, counter, v_ego, active=False, jerk=4.9):
 
 
 def test_the_formatter_takes_the_stock_arguments_and_only_the_pedal_flags():
-  # The only additions are the keyword-only pedal/override flags and their jerk limits (test_jerk_ramp.py).
+  # The only additions are the keyword-only pedal/override flags and their jerk limits (test_jerk_limits.py).
   parameters = list(inspect.signature(TeslaCAN.create_longitudinal_command).parameters.values())
   assert [(p.name, p.kind, p.default) for p in parameters] == [
     (name, inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.empty)
@@ -82,7 +82,7 @@ def commands(sends):
 @pytest.mark.parametrize('selected', [False, True])
 def test_the_real_controller_sends_the_stock_command_through_a_pedal_press_and_release(candidate, selected):
   # Apart from the jerk limits, which are 0 while the pedal is down and full again as soon as it is up
-  # (test_jerk_ramp.py), the command is the stock one.
+  # (test_jerk_limits.py), the command is the stock one.
   unit, cs = controller(candidate, selected=selected)
   seen, jerks = [], []
   for frame in range(400):

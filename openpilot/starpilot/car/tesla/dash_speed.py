@@ -55,6 +55,16 @@ def _band(true_mps: float) -> int | None:
   return i if 0 <= i < BANDS else None
 
 
+def _valid_band(i: int, b: list[float]) -> bool:
+  """A saved band as observe() leaves it: its mean speed inside the band and a believable over-read."""
+  if len(b) != 3 or not all(math.isfinite(x) for x in b) or not 0 <= b[0] <= MAX_SAMPLES:
+    return False
+  if b[0] == 0:
+    return True
+  low = BAND_MIN_MPS + i * BAND_MPS
+  return low <= b[1] < low + BAND_MPS and abs(b[2]) <= MAX_RATIO * b[1] + 2 * MAX_EXTRA_MPS
+
+
 class DashSpeed:
   def __init__(self, vin: str = '', path: Path | None = None, now_s: float = 0.0):
     self.vin = str(vin or '')
@@ -101,7 +111,7 @@ class DashSpeed:
     else:
       over = points[-1][1]
       for (x0, y0), (x1, y1) in zip(points, points[1:], strict=False):
-        if true_mps <= x1:
+        if true_mps <= x1 and x1 > x0:
           over = y0 + (y1 - y0) * (true_mps - x0) / (x1 - x0)
           break
     return min(max(over, 0.0), MAX_RATIO * true_mps + MAX_EXTRA_MPS)
@@ -117,17 +127,21 @@ class DashSpeed:
 
   # ---- saving
   def _load(self) -> None:
+    if not self.vin:  # no VIN read: learn for this drive only, never share a file with another car
+      return
     try:
       data = json.loads(self.path.read_text())
       if data.get('version') != VERSION or data.get('vin') != self.vin or len(data.get('bands', ())) != BANDS:
         return
       bands = [[float(x) for x in b] for b in data['bands']]
-      if all(len(b) == 3 and all(math.isfinite(x) for x in b) and 0 <= b[0] <= MAX_SAMPLES for b in bands):
+      if all(_valid_band(i, b) for i, b in enumerate(bands)):
         self.bands = bands
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
       pass
 
   def maybe_save(self, now_s: float, *, force: bool = False) -> bool:
+    if not self.vin:
+      return False
     if not self.dirty or (not force and now_s - self.last_save_s < SAVE_EVERY_S):
       return False
     self.last_save_s = now_s

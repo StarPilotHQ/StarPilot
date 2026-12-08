@@ -1,4 +1,4 @@
-"""Jerk limits around the accelerator (Pedal only).
+"""Jerk limits around the accelerator.
 
 Both jerk limits are 0 while the pedal is down or the Tesla reports OVERRIDE and full at all other times: no ramp.
 """
