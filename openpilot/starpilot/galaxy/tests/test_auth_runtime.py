@@ -228,7 +228,7 @@ class AuthRuntimeTest(unittest.TestCase):
         Path(params.get_param_path('SignalMetrics')).unlink(missing_ok=True)
         context.value = AuthorityContext(True, None, None)
         page = json.loads(self.request('/api/settings/pages/appearance', local=True, headers=headers)[1])
-        index = next(i for i, row in enumerate(page['rows']) if row['label'] == 'C4 amber signal border')
+        index = next(i for i, row in enumerate(page['rows']) if row['label'] == 'C4 turn signal animation')
         payload = {'view': page['view'], 'row': index, 'value': 'On'}
         self.assertEqual(self.post('/api/settings/preview', payload, local=True,
                                    headers=headers | {'Origin': 'http://other.example'})[0], 403)

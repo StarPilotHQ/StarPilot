@@ -248,7 +248,7 @@ class TestOnroadLayoutDisplay(unittest.TestCase):
     from unittest import mock
     with mock.patch('openpilot.starpilot.galaxy.onroad_layout.AppearanceOwner.apply', return_value=False):
       saved = self.save(snapshot, SignalMetrics='On')
-    self.assertEqual(saved['failed'], ['C4 amber signal border'])
+    self.assertEqual(saved['failed'], ['C4 turn signal animation'])
     self.assertEqual(Path(self.params.get_param_path('BlindSpotMetrics')).read_bytes(), b'bad')
     self.assertIsNotNone(self.params.get(PARAM_KEY), 'the layout itself still saved')
 
