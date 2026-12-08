@@ -542,7 +542,8 @@ def test_first_enabled_frame_survives_the_largest_logged_channel1_jump_with_the_
     car.run(8)
     car.gas_di = car.rest_di
   car.run(80)
-  assert car.sent.count('en') > 300 and not car.rejected, car.rejected[:3]
+  # Each press holds for 350 ms after release (about 18 frames), then a disabled frame re-arms: 170 enabled frames.
+  assert car.sent.count('en') >= 165 and not car.rejected, car.rejected[:3]
   assert not car.cs.pedal_command_failed and car.rig.safety.get_controls_allowed()
 
 
@@ -740,7 +741,10 @@ def test_first_enabled_frames_over_logged_rest_frames_with_the_panda_one_frame_a
     car.cs.cruiseEnabled = car.cs.enableLongControl = False
     car.run(40)                              # released long enough for the interceptor to time out again
   assert engagements >= 30
-  assert car.sent.count('en') > 25 * engagements and not car.rejected, car.rejected[:3]
+  # 932 enabled frames over 34 engagements at every saved calibration. Factor 1.25 scales the logged rest noise over
+  # 2 DI, which is a gas press held for 350 ms: 664 there.
+  per_engagement = 19 if factor == 1.25 else 27
+  assert car.sent.count('en') >= per_engagement * engagements and not car.rejected, car.rejected[:3]
 
 
 @pytest.mark.parametrize('calibration', SAVED)
@@ -749,7 +753,8 @@ def test_owner_calibration_pedal_reading_under_minus_6_5_di_starts_at_the_panda_
   # Not logged (lowest -6.08 DI), but possible: the seed (measured + 1.5) is under -5 DI and is clamped to the panda's
   # -5 DI floor, i.e. up to 4 DI above the pedal, inside the panda's +5 DI first-step limit.
   car = CarOnPanda(zero_torque=30., **dict(SAVED[calibration], rest_di=rest_di)).run(200)
-  assert car.sent.count('en') > 80 and not car.rejected, car.rejected[:3]
+  # 80: the car, as the panda, treats the pedal as pressed until 350 ms of ready feedback at rest after start (81 before).
+  assert car.sent.count('en') >= 80 and not car.rejected, car.rejected[:3]
   assert not car.cs.pedal_command_failed and car.rig.safety.get_controls_allowed()
 
 
@@ -818,7 +823,8 @@ def test_owner_calibration_minus_5_di_clamp_with_jitter_and_the_panda_one_frame_
     car.run(8)
     car.gas_di = car.rest_di
   car.run(80)
-  assert car.sent.count('en') > 250 and not car.rejected, car.rejected[:3]
+  # Each press holds for 350 ms after release (about 18 frames), then a disabled frame re-arms: 132 enabled frames.
+  assert car.sent.count('en') >= 128 and not car.rejected, car.rejected[:3]
   assert not car.cs.pedal_command_failed and car.rig.safety.get_controls_allowed()
 
 

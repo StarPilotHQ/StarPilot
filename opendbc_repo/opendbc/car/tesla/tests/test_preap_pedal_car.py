@@ -61,6 +61,10 @@ def test_counter_advance_one_or_two(advance, ok):
 
 def test_gas_is_channel_one_only():
   fb, n, now = healthy_feedback()
+  assert fb.gas_pressed(), 'as the panda: pressed until 350 ms of ready feedback at rest'
+  for _ in range(18):                                          # 360 ms at rest
+    fb.observe(frame(n), 2, now)
+    n, now = n + 1, now + 20_000_000
   fb.observe(frame(n, two=two_for(REST, -3.5)), 2, now)       # channel 2 reads 3.5 units high: not a press
   assert not fb.gas_pressed()
   pressed = REST + int(3.0 / M1)

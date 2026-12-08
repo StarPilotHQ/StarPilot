@@ -37,6 +37,15 @@ static unsigned int tesla_preap_pedal_feedback_state = 15U;
 static bool tesla_preap_pedal_tx_ts_seen = false;
 static uint32_t tesla_preap_pedal_tx_last_ts = 0U;
 static uint32_t tesla_preap_pedal_tx_stream_ts = 0U;
+// Driver gas: pressed above 2.0 DI, and held until the pedal has stayed at or below 2.0 DI for
+// TESLA_PREAP_PEDAL_GAS_RELEASE_US. A foot resting on the pedal makes the interceptor reading dither around the
+// threshold; without the hold each dither released and re-acquired the pedal (a disabled frame, then an enabled one).
+// The hold only lengthens a press, so it never grants the pedal where an unheld threshold would not.
+#define TESLA_PREAP_PEDAL_GAS_PRESS_DI 2.0F
+#define TESLA_PREAP_PEDAL_GAS_RELEASE_US 300000U
+static bool tesla_preap_pedal_gas_latched = false;
+static bool tesla_preap_pedal_gas_low_seen = false;
+static uint32_t tesla_preap_pedal_gas_low_ts = 0U;
 
 // 0x552 channel agreement. The two position sensors of an interceptor are not an exact 2:1 pair; on the
 // retrofit this port was validated on (1,703,610 frames, 600 segments, pedal from rest to floor) the
@@ -97,6 +106,9 @@ static void tesla_preap_pedal_mode_reset(uint16_t mode) {
   tesla_preap_pedal_last_raw_two = 0U;
   tesla_preap_pedal_feedback_state = 15U;
   tesla_preap_pedal_tx_ts_seen = false;
+  tesla_preap_pedal_gas_latched = false;
+  tesla_preap_pedal_gas_low_seen = false;
+  tesla_preap_pedal_gas_low_ts = 0U;
   if (mode != 39U) {
     tesla_preap_pedal_startup.staged_ready = false;
     tesla_preap_pedal_startup.next_word = 0U;
@@ -169,6 +181,22 @@ static bool tesla_preap_pedal_feedback(const uint8_t *data, unsigned int bus, ui
     tesla_preap_pedal_feedback_di = tesla_preap_pedal_di(one, 0.050796813F);
   }
   return next;
+}
+
+// Driver gas from one interceptor feedback frame. Feedback that is not ready counts as pressed.
+static bool tesla_preap_pedal_gas(bool ready, uint32_t now) {
+  if (!ready || (tesla_preap_pedal_feedback_di > TESLA_PREAP_PEDAL_GAS_PRESS_DI)) {
+    tesla_preap_pedal_gas_latched = true;
+    tesla_preap_pedal_gas_low_seen = false;
+  } else if (!tesla_preap_pedal_gas_low_seen) {
+    tesla_preap_pedal_gas_low_seen = true;
+    tesla_preap_pedal_gas_low_ts = now;
+  } else if ((uint32_t)(now - tesla_preap_pedal_gas_low_ts) >= TESLA_PREAP_PEDAL_GAS_RELEASE_US) {
+    tesla_preap_pedal_gas_latched = false;
+  } else {
+    // Below the threshold, still inside the hold: the press holds.
+  }
+  return tesla_preap_pedal_gas_latched;
 }
 
 static bool tesla_preap_pedal_feedback_ready(uint32_t now) {

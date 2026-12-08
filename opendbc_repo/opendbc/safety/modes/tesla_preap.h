@@ -142,7 +142,7 @@ static void tesla_preap_optional_rx(const CANPacket_t *msg) {
       tesla_preap_pedal_feedback_healthy = false;
       tesla_preap_pedal_feedback_seen = false;
     }
-    gas_pressed = !ready || (tesla_preap_pedal_feedback_di > 2.0F);
+    gas_pressed = tesla_preap_pedal_gas(ready, microsecond_timer_get());
     if (!ready) {
       controls_allowed = false;
       tesla_preap_clear();

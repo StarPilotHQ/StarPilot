@@ -6,6 +6,9 @@ import struct
 M1 = 0.050796813
 M2 = 0.101593626
 D = -22.85856576
+# Driver gas (see PedalFeedback._update_gas). The panda releases after 300 ms.
+GAS_PRESS_DI = 2.
+GAS_RELEASE_NS = 350_000_000
 FEEDBACK_TIMEOUT_NS = 500_000_000
 # 0x552 rules, the same as the panda's (safety/modes/tesla_preap_pedal.h): channel agreement around the
 # measured relationship, checksum, counter advance of 1 or 2, interceptor STATE 0 or 5 (idle timeout).
@@ -109,6 +112,8 @@ class PedalFeedback:
     self.state = None
     self.value = self.value2 = 0.
     self.torque_level = 0.
+    self.gas_latched = True  # no feedback yet: pressed, as the panda
+    self.gas_low_ns = None
     # What this side last sent, to judge STATE 5 exactly as the panda does, and the panda's echo of it.
     self.tx_enabled = False
     self.tx_last_ns = self.tx_stream_ns = None
@@ -137,6 +142,8 @@ class PedalFeedback:
     self.state = None
     self.source_ns = 0
     self.last_counter = None
+    # As the panda: feedback that is not ready counts as pressed and restarts the hold.
+    self.gas_latched, self.gas_low_ns = True, None
 
   def observe(self, payload, bus, source_ns):
     if (type(payload) is not bytes or len(payload) != 6 or bus != self.calibration.bus or
@@ -160,7 +167,19 @@ class PedalFeedback:
     self.source_ns = source_ns if self.healthy else 0
     self.value = self.calibration.di(physical_one)
     self.value2 = self.calibration.di(physical_two)
+    self._update_gas(source_ns)
     return self.healthy
+
+  def _update_gas(self, source_ns):
+    # As the panda (tesla_preap_pedal_gas): pressed above GAS_PRESS_DI or on a frame that is not ready (here: a counter
+    # step the panda refuses too), released after GAS_RELEASE_NS at or below it. The host holds a little longer than the
+    # panda, so on the same frames it never asks for the pedal back first.
+    if not self.healthy or self.value > GAS_PRESS_DI:
+      self.gas_latched, self.gas_low_ns = True, None
+    elif self.gas_low_ns is None:
+      self.gas_low_ns = source_ns
+    elif source_ns - self.gas_low_ns >= GAS_RELEASE_NS:
+      self.gas_latched = False
 
   def ready(self, now_ns):
     return bool(self.healthy and self.source_ns > 0 and self.source_ns <= now_ns and
@@ -172,4 +191,4 @@ class PedalFeedback:
 
   def gas_pressed(self):
     # Channel 1, as both references and the panda. Channel 2 is checked against it in observe().
-    return self.value > 2.
+    return self.gas_latched

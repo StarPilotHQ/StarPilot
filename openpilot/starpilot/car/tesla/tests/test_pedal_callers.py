@@ -267,7 +267,9 @@ def test_real_selected_pedal_fault_withdrawal_and_physical_reengagement(bus, rad
       if not gas and fault != 'eps_temporary':
         assert not any(observed[t][0] or observed[t][1] for t in range(200, 219)), 'fault/gear/brake recovery must not auto-resume long'
       else:
-        assert any(observed[t][0] and observed[t][1] for t in range(160, 175)), (
+        # A gas press holds for 350 ms on the car after the pedal is back under 2 DI (300 ms on the panda), then the
+        # disabled frame re-arms the interceptor: long resumes at tick 170 (gas_wire), 178 (gas) and 190 (gas_state5).
+        assert any(observed[t][0] and observed[t][1] for t in range(160, 195)), (
           'healthy override/temporary-pause recovery did not preserve existing active long')
       assert any(observed[t][0] and observed[t][1] for t in range(250, 270)), 'fresh physical reengagement missing'
       assert not any(observed[t][0] or observed[t][1] for t in range(278, 310)), 'physical cancel must withdraw pedal long'
