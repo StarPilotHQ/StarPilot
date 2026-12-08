@@ -386,6 +386,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NAPNoPedalACCEnabled", {PERSISTENT, BOOL, "0"}},
     {"NAPPedalEnabled", {PERSISTENT, BOOL, "0"}},
     {"TeslaPreAPRadarConfig", {PERSISTENT, JSON}},
+    {"TeslaPreAPRadarDonorType", {PERSISTENT, INT}},
     {"NAPRadarOffset", {PERSISTENT, FLOAT, "0.0"}},
     {"NAPPedalCalibDone", {PERSISTENT, BOOL, "0"}},
     {"NAPPedalCanBus", {PERSISTENT, INT, "2"}},

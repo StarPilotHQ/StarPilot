@@ -24,7 +24,7 @@ def test_shared_owner_changes_nosecone_to_off_atomically_and_preserves_legacy(tm
   feature = owner(saved, cp)
   row = next(r for r in feature.snapshot("vehicle", parked=True, system_long=False, lateral_context=False, metric=True).rows
              if r.key == "preap_radar:mode")
-  assert row.value == "Behind nosecone" and row.available
+  assert row.value == "On" and row.available
   assert feature.apply(request(row, "Off"))
   assert read_radar_settings(saved).valid and not read_radar_settings(saved).enabled
   assert saved.get_bool("NAPRadarEnabled") and saved.get_bool("NAPRadarBehindNosecone")
@@ -36,7 +36,7 @@ def test_onroad_and_changed_source_cannot_commit_hardware_choice(tmp_path):
   feature = owner(saved, cp)
   row = next(r for r in feature.preap_radar.rows() if r.key == "preap_radar:mode")
   assert row.available and row.choices
-  change = request(row, "Front")
+  change = request(row, "On")
   saved.put_bool("NAPRadarEnabled", True, block=True)
   assert not feature.apply(change)
   row = next(r for r in owner(saved, cp, parked=False).preap_radar.rows() if r.key == "preap_radar:mode")
@@ -52,7 +52,7 @@ def test_galaxy_vehicle_page_uses_same_radar_setup_owner(tmp_path):
 
   gateway = SettingsGateway(saved, Context(), clock=lambda: 10.0)
   page = gateway.page("vehicle", "session", b"generation")
-  index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Hardware radar")
+  index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Bosch Radar")
   # Radar hardware selects the panda safety param at the next start: device-only, as NAP (sunnylink write_policy.py).
   # Galaxy shows the same owner's row, read-only, and changes nothing.
   assert page["rows"][index]["value"] == "Off" and not page["rows"][index]["available"]

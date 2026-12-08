@@ -8,25 +8,25 @@ stock or pedal profile), so a refused setup can be repaired on the device.
 from opendbc.car.tesla.values import CAR
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.car.tesla.radar_settings import (DOCUMENT_KEY, MAX_BYTES, OFFSET_LIMIT, UPSIDE_DOWN_KEY, encode,
-                                                         read_radar_settings)
+from openpilot.starpilot.car.tesla.radar_settings import (DOCUMENT_KEY, DONOR_KEY, DONOR_TYPES, MAX_BYTES, OFFSET_LIMIT,
+                                                         UPSIDE_DOWN_KEY, encode, read_radar_settings)
 from openpilot.starpilot.car.tesla.pedal_preferences import check_calibration, read_pedal_settings
 from openpilot.starpilot.car.tesla.pedal_presence import SEEN_LAST, SEEN_NOW, decode_last
-from openpilot.starpilot.car.tesla.pedal_capture import ARMED, STATUS as CAPTURE_STATUS
-from openpilot.starpilot.ui.feature_settings_state import SettingLevel, FeatureRow
+from openpilot.starpilot.ui.feature_settings_state import FeatureRow
 
 ENABLED, DONE, BUS, FACTOR, ZERO, ADAPTIVE = ("NAPPedalEnabled", "NAPPedalCalibDone", "NAPPedalCanBus",
                                               "NAPPedalCalibFactor", "NAPPedalCalibZero", "NAPAdaptiveAccel")
-CALIBRATION, MEASURE = "preap_pedal:calibration", "preap_pedal:measure"
+CALIBRATION, PEDAL_STATUS, CALIBRATE = "preap_pedal:calibration", "preap_pedal:status", "preap_pedal:calibrate"
 STATUS, PEDAL_SEEN = "preap:status", "preap:pedal_seen"
 NOT_SET = "Not set"
 # The calibration values are never typed or chosen here: as in both references, they are written only from a
 # measurement of this pedal (pedal_capture.py, BogPilot's driver-press capture). The calibration row shows the saved
-# values and can only clear them ("Not set"); the measure row arms or cancels the capture.
-KEYS = frozenset(("preap_radar:mode", "preap_radar:offset", UPSIDE_DOWN_KEY, ENABLED, BUS, CALIBRATION, MEASURE, ADAPTIVE))
+# values and can only clear them ("Not set"). BogPilot's "Calibrate Pedal" row opens its guided calibration
+# (preap_pedal_cal.py, on the device screen only); it is a button, never a settings write.
+KEYS = frozenset(("preap_radar:mode", "preap_radar:offset", UPSIDE_DOWN_KEY, DONOR_KEY, ENABLED, BUS, CALIBRATION, ADAPTIVE))
 # Written only from the device screen, never through the Galaxy network UI (NAP sunnylink write_policy.py: "Local UI
 # remains the only writer for hardware/calibration"). Galaxy shows them read-only and refuses them on confirm.
-DEVICE_ONLY = frozenset(("preap_radar:mode", "preap_radar:offset", UPSIDE_DOWN_KEY, ENABLED, BUS, CALIBRATION, MEASURE,
+DEVICE_ONLY = frozenset(("preap_radar:mode", "preap_radar:offset", UPSIDE_DOWN_KEY, DONOR_KEY, ENABLED, BUS, CALIBRATION, CALIBRATE,
                          ADAPTIVE))
 DEVICE_ONLY_REASON = "Change this on the device screen. Pedal and radar hardware setup is device-only (as NAP)."
 REASONS = {
@@ -35,7 +35,7 @@ REASONS = {
   "radar_settings_invalid": "The saved radar settings are invalid. Repair them below.",
   "not_admitted": "This setup was not accepted. The startup log record tesla_preap_pedal_calibration has details.",
 }
-PEDAL_REASON = "The pedal is on but its saved calibration is not usable. Measure the pedal below or turn the pedal off."
+PEDAL_REASON = "The pedal is on but its saved calibration is not usable. Calibrate the pedal below or turn the pedal off."
 APPLIES = "Parked hardware setup. Applies after restart."
 
 
@@ -63,27 +63,11 @@ def _label(factor_raw, zero_raw):
   return f"Factor {factor:.4f} / zero {zero:.4f}"
 
 
-MEASURE_HELP = ("Car on, in Park, stopped, feet off the pedals. Start, wait about 2 s, then press the accelerator slowly to the "
-                "floor and let go. Listen only: nothing is sent to the car. Saved values are used from the next start.")
-STAGE_TEXT = {"coast": "Measuring: keep your feet off the pedals", "coast_ok": "Now press the accelerator slowly to the floor",
-              "saved": "Saved", "failed": "Failed", "": "Not running"}
-
-
-def _capture_status(raw):
-  import json
-  try:
-    value = json.loads(raw) if raw is not None else None
-    if isinstance(value, dict) and value.get("version") == 1 and value.get("stage") in STAGE_TEXT:
-      return value["stage"], str(value.get("message", ""))[:300]
-  except (TypeError, ValueError, UnicodeDecodeError):
-    pass
-  return "", ""
-
-
 class PreAPRadarFeature:
   """The whole pre-AP section (name kept: the radar rows were its first rows)."""
   def __init__(self, owner):
     self.owner = owner
+    self.started = lambda: False   # the device UI sets this to "the car is on" (the pedal can only be heard then)
 
   def _saved(self, key, limit=64):
     return read_saved(self.owner.params, key, limit)
@@ -130,15 +114,26 @@ class PreAPRadarFeature:
 
   def _radar_rows(self, saved, allowed, common):
     source = dict(saved.sources).get(DOCUMENT_KEY)
-    mode = "Behind nosecone" if saved.behind_nosecone else "Front" if saved.enabled else "Off"
-    rows = [FeatureRow("preap_radar:mode", "Hardware radar", mode if saved.valid else "Invalid saved configuration", source,
-                       choices=("Off", "Front", "Behind nosecone") if saved.valid else (),
-                       repair_value="" if saved.valid else "Off", available=allowed,
-                       dependencies=saved.sources, reason=APPLIES, level=SettingLevel.ADVANCED, **common),
+    # BogPilot's "Pre-AP: Bosch Radar" toggle. Its "Behind Nosecone" row is hidden there: the mounting does not change
+    # what is sent to the radar; the Donor Type below does (0x2A9 GTW_radarPosition).
+    rows = [FeatureRow("preap_radar:mode", "Bosch Radar", ("On" if saved.enabled else "Off") if saved.valid else
+                       "Invalid saved configuration", source, choices=("Off", "On") if saved.valid else (),
+                       repair_value="" if saved.valid else "Off", available=allowed, dependencies=saved.sources,
+                       reason="Turn on only if a Tesla Bosch radar is fitted on the radar bus. Radar leads then feed openpilot. "
+                              "If the radar reports a fault or stops answering, openpilot will not engage and shows an "
+                              "alert. " + APPLIES, **common),
             FeatureRow("preap_radar:offset", "Radar lateral offset", str(saved.offset) if saved.valid else "Invalid saved configuration",
                        source, step=0.05 if saved.valid else 0.0, minimum=-OFFSET_LIMIT, maximum=OFFSET_LIMIT, unit="m",
                        repair_value="" if saved.valid else "0.0", available=allowed,
-                       dependencies=saved.sources, reason=APPLIES + " At most 2 m either way.", level=SettingLevel.ADVANCED, **common)]
+                       dependencies=saved.sources, reason=APPLIES + " At most 2 m either way.", **common)]
+    if saved.valid and saved.enabled:
+      donor_raw, _ = self._saved(DONOR_KEY, 8)
+      rows.append(FeatureRow(DONOR_KEY, "Radar Donor Type", DONOR_TYPES[saved.donor_type], donor_raw,
+                             choices=tuple(DONOR_TYPES.values()), available=allowed,
+                             reason="The car the radar came from (BogPilot's Radar Donor Type, default pre-facelift). It is "
+                                    "sent to the radar as its mounting position; if it does not match, the radar can refuse "
+                                    "the car and openpilot then follows camera leads only. " + APPLIES,
+                             **common))
     raw, readable = self._saved(UPSIDE_DOWN_KEY, 8)
     valid = readable and raw in (None, b"0", b"1")
     rows.append(FeatureRow(UPSIDE_DOWN_KEY, "Radar mounted upside down",
@@ -163,12 +158,12 @@ class PreAPRadarFeature:
       on = enabled == b"1"
       choices = ("Off", "On") if calibration is not None else ("Off",)
       label = "On" if on else "Off"
-      rows.append(FeatureRow(ENABLED, "Pedal interceptor", label if on or calibration is not None else "Off (set a calibration first)",
+      rows.append(FeatureRow(ENABLED, "Pedal interceptor", label if on or calibration is not None else "Off (calibrate the pedal first)",
                              enabled, choices=choices if label in choices else (),
                              repair_value="Off" if on and calibration is None else "",
                              available=allowed, dependencies=deps,
                              reason=APPLIES + (" Openpilot drives the pedal; needs a usable calibration." if calibration is not None
-                                               else " Turn on after setting a calibration."), **common))
+                                               else " Turn on after calibrating the pedal."), **common))
     else:
       rows.append(FeatureRow(ENABLED, "Pedal interceptor", "Invalid saved choice", enabled, repair_value="Off",
                              available=allowed, dependencies=deps, reason=APPLIES, **common))
@@ -183,15 +178,18 @@ class PreAPRadarFeature:
     rows.append(FeatureRow(CALIBRATION, "Pedal calibration", shown, value[DONE],
                            choices=(shown, NOT_SET) if usable else (), repair_value="" if shown == NOT_SET or usable else NOT_SET,
                            available=allowed, dependencies=deps,
-                           reason=APPLIES + " Measured from this pedal (below). \"Not set\" clears it and turns the pedal off.", **common))
-    armed_raw, armed_ok = self._saved(ARMED, 8)
-    status_raw, status_ok = self._saved(CAPTURE_STATUS, 512)
-    stage, message = _capture_status(status_raw if status_ok else None)
-    armed = armed_ok and armed_raw == b"1"
-    measure = (STAGE_TEXT[stage] if armed or stage else "Not running") + (f": {message}" if message else "")
-    rows.append(FeatureRow(MEASURE, "Measure pedal calibration", measure, armed_raw if armed_ok else None,
-                           choices=("Cancel",) if armed else ("Start",), available=allowed and armed_ok,
-                           reason=MEASURE_HELP, **common))
+                           reason=APPLIES + " Measured from this pedal (Calibrate Pedal, below). \"Not set\" clears it and turns the pedal off.", **common))
+    # BogPilot's two pedal rows (phase2_vehicle.py): the live status, and the button that opens the guided calibration.
+    # The button is always tappable for this car: when calibration cannot start, the tap says why (BogPilot's alerts).
+    from openpilot.starpilot.ui import preap_pedal_cal as cal
+    try:
+      started = bool(self.started())
+    except Exception:
+      started = False
+    rows.append(FeatureRow(PEDAL_STATUS, cal.STATUS_TITLE, cal.status_text(cal.read_snapshot(self.owner.params, started)),
+                           reason=cal.STATUS_DESCRIPTION, **common))
+    rows.append(FeatureRow(CALIBRATE, cal.CALIBRATE_TITLE, "", actions=((cal.CALIBRATE_BUTTON, True),), available=True,
+                           reason=cal.CALIBRATE_DESCRIPTION, **common))
     adaptive = value[ADAPTIVE]
     valid = adaptive in (None, b"0", b"1")
     rows.append(FeatureRow(ADAPTIVE, "Adaptive acceleration", ("Off" if adaptive == b"0" else "On") if valid else "Invalid saved choice",
@@ -237,6 +235,9 @@ class PreAPRadarFeature:
     try:
       if request.key in ("preap_radar:mode", "preap_radar:offset"):
         return self._apply_radar(request, authorized)
+      if request.key == DONOR_KEY:
+        donor = next((k for k, label in DONOR_TYPES.items() if label == request.value), None)
+        return donor is not None and self._write(DONOR_KEY, str(donor).encode(), 8, authorized)
       if request.key in (UPSIDE_DOWN_KEY, ENABLED, ADAPTIVE):
         if request.value not in ("Off", "On"):
           return False
@@ -249,10 +250,6 @@ class PreAPRadarFeature:
         if request.value != NOT_SET:
           return request.value == row.value   # re-selecting the saved calibration writes nothing
         return self._write(ENABLED, b"0", 8, authorized) and self._write(DONE, b"0", 8, authorized)
-      if request.key == MEASURE:
-        if request.value not in ("Start", "Cancel"):
-          return False
-        return self._write(ARMED, b"1" if request.value == "Start" else b"0", 8, authorized)
       return False
     except (ValueError, TypeError, OverflowError):
       return False
@@ -260,9 +257,14 @@ class PreAPRadarFeature:
   def _apply_radar(self, request, authorized):
     saved = read_radar_settings(self.owner.params)
     if request.key == "preap_radar:mode":
-      if request.value not in ("Off", "Front", "Behind nosecone") or (not saved.valid and request.value != "Off"):
+      if request.value not in ("Off", "On") or (not saved.valid and request.value != "Off"):
         return False
-      mode = {"Off": "off", "Front": "front", "Behind nosecone": "nosecone"}[request.value]
+      # On keeps a saved mounting (front/nosecone, display-free now); from Off it saves "front".
+      mode = "off" if request.value == "Off" else ("nosecone" if saved.behind_nosecone else "front")
+      donor_raw, donor_readable = self._saved(DONOR_KEY, 8)
+      if request.value == "Off" and not saved.valid and donor_readable and donor_raw not in (None, b"0", b"1"):
+        if not self._write(DONOR_KEY, b"0", 8, authorized):
+          return False
       raw = encode(mode, saved.offset if saved.valid else 0.0)
     else:
       if not saved.valid and request.value != "0.0":

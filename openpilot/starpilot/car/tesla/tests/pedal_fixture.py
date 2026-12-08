@@ -74,6 +74,8 @@ def actual_pedal_startup(bus, radar_mode, release, monkeypatch, always_on_latera
     params.put('NAPPedalCalibFactor', CALIBRATIONS[calibration][0], block=True)
     params.put('NAPPedalCalibZero', CALIBRATIONS[calibration][1], block=True)
     params.put('TeslaPreAPRadarConfig', {'version': 1, 'mode': radar_mode, 'offset': .25}, block=True)
+    if radar_mode == 'nosecone':   # these cases also cover a donor type 1 radar (param 7: 0x2A9 position 1)
+      params.put('TeslaPreAPRadarDonorType', 1, block=True)
     observed = (CAR.TESLA_MODEL_S_PREAP, fingerprint, '0' * 17, [], structs.CarParams.FingerprintSource.can, True)
     with patch.object(car_helpers, 'fingerprint', return_value=observed), \
          patch.object(card_module, 'can_comm_callbacks', return_value=(lambda *args: [], lambda frames: None)), \

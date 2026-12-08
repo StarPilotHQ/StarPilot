@@ -27,6 +27,7 @@ from opendbc.car.tesla.values import CAR
 from opendbc.car.tesla.preap.pedal_contract import (AGREE_OFFSET, AGREE_SLOPE, AGREE_TOLERANCE, D, M1, MIN_RAW_ONE,
                                                      MIN_RAW_TWO, STATE_IDLE, STATE_OK, checksum, float32)
 from openpilot.starpilot.car.tesla.pedal_preferences import check_calibration
+from openpilot.starpilot.saved_source import read_saved
 
 ARMED = "TeslaPreAPPedalCalibArmed"
 STATUS = "TeslaPreAPPedalCalibStatus"
@@ -55,6 +56,22 @@ TIMEOUT_BATCHES = 9000      # ~90 s, BogPilot's UI limit (preap_pedal_cal.py TIM
 PEDAL_STALE_BATCHES = 50    # ~0.5 s without a valid advancing pedal frame: the pedal is lost (BogPilot pedal_feedback 500 ms)
 DI_STALE_BATCHES = 10       # ~0.1 s without a valid advancing DI_torque1 (100 Hz): no step is taken
 ARM_POLL_BATCHES = 10       # the armed flag is read every ~0.1 s
+# Port addition (stricter than both references): the onset must be approached slowly. The car's DI_pedalPos trails the
+# interceptor reading and the interceptor reports every 20 ms, so the reading at the first DI frame >= 0.4 % overshoots the
+# real onset by (pedal speed x lag). Owner's car 2026-12-08: two fast presses (0.2-0.35 s to the floor) gave zeros 4.37 and
+# 8.43 for an onset between 2.7 and 4.4. A zero too high puts "coast" above the onset, i.e. throttle. A press is measured only
+# only if the pedal moved slowly through the onset: the mean reading over ONSET_AVG_BATCHES ending ONSET_AFTER_BATCHES after
+# the onset, minus the mean over ONSET_AVG_BATCHES ending ONSET_BEFORE_BATCHES before it (0.5 s apart), is at most
+# ONSET_RISE_MAX (6 units/s). Looking past the onset catches a stomp, which the car registers before the readings show it;
+# the averages hide the interceptor's +-1.5 unit noise. The zero is the mean of the ONSET_AVG_BATCHES readings up to the
+# onset rather than one noisy reading, capped at that reading: it can only read low, i.e. coast further from throttle.
+ONSET_AVG_BATCHES = 10      # ~0.1 s
+ONSET_BEFORE_BATCHES = 30   # the "before" average ends ~0.3 s before the onset
+ONSET_AFTER_BATCHES = 20    # the "after" average ends ~0.2 s after it
+ONSET_RISE_MAX = 3.0        # DBC units over the 0.5 s between the two averages
+# No single reading from the "before" average to the end of the check may exceed it by more than this (a jab that settles
+# back near the onset passes the two averages but not this). 3.0 plus the interceptor's rest noise (about +-1.5).
+ONSET_PEAK_MAX = 4.5        # DBC units
 MESSAGE_MAX = 300
 
 STAGE_IDLE, STAGE_COAST, STAGE_COAST_OK, STAGE_SAVED, STAGE_FAILED = "", "coast", "coast_ok", "saved", "failed"
@@ -64,7 +81,11 @@ NOT_PARKED = "Calibration runs only in Park with the car stopped. Put the car in
 PEDAL_LOST = "The pedal interceptor is not being heard on its CAN bus. Check the bus setting and the wiring, then try again."
 BAD_BUS = "The saved pedal CAN bus setting is invalid. Set it to Bus 2 (or Bus 0) and try again."
 NOT_SAVED = "The calibration could not be saved. Try again."
+NOT_CLEARED = ("The calibration could not be saved and the old one could not be cleared. Set Pedal calibration to Not set "
+               "and keep the pedal off.")
 TIMED_OUT = "Calibration took longer than 90 seconds. Try again."
+TOO_FAST = ("The accelerator was pressed too quickly. Press it very slowly until the car registers throttle, then press it "
+            "to the floor and hold it there for a second. Try again.")
 CANCELLED = "Cancelled. The saved calibration was not changed."
 
 
@@ -106,6 +127,10 @@ def compute(rest, onset, full):
   if not FACTOR_MIN <= factor <= FACTOR_MAX:
     return None, None, f"Pedal scale {factor:.3f} is out of range ({FACTOR_MIN:.2f} to {FACTOR_MAX:.2f}). Check the wiring and try again."
   return zero, factor, ""
+
+
+def mean(values) -> float:
+  return sum(values) / len(values)
 
 
 def pedal_frame(data):
@@ -171,6 +196,9 @@ class PedalCapture:
     self.onset = None
     self.press_frames = self.press_low = 0
     self.press_peak = 0.0
+    self.recent = []   # the latest pedal readings (one per step), for the onset average and speed check
+    self.onset_before = None   # the "before" average, while the speed check is pending
+    self.onset_wait = 0
 
   def _status(self, stage, message="", **extra):
     if (stage, message) == self.stage:
@@ -191,15 +219,14 @@ class PedalCapture:
       want = self.params.get_bool(ARMED)
       if want and not self.armed:
         self._reset()
-        bus = self.params.get(BUS)
+        self.stage = None   # a new attempt: always publish its status (the screen clears the old one before arming)
         self.start = self.last_pedal = self.last_di = self.batches
         self.armed = True
-        if bus is None:
-          self.bus, self.bus_raw = 2, None   # unset: startup uses bus 2 (check_calibration accepts None)
-        elif type(bus) is int and bus in (0, 2):
-          self.bus, self.bus_raw = bus, str(bus).encode()
-        else:
+        # The saved bytes, read exactly as startup reads them (pedal_preferences: None, b"0" or b"2").
+        bus_raw, readable = read_saved(self.params, BUS, 64)
+        if not readable or bus_raw not in (None, b"0", b"2"):
           return self._disarm(STAGE_FAILED, BAD_BUS)
+        self.bus, self.bus_raw = (0 if bus_raw == b"0" else 2), bus_raw
         self._status(STAGE_COAST)
       elif not want and self.armed:
         self._disarm(STAGE_IDLE, CANCELLED)
@@ -237,6 +264,7 @@ class PedalCapture:
     # One step per card cycle on the latest readings, as BogPilot's 100 Hz controller frame uses CarState's last values.
 
     raw, gas = self.pedal, self.di
+    self.recent = (self.recent + [raw])[-(ONSET_BEFORE_BATCHES + ONSET_AVG_BATCHES):]
     if self.rest is None:
       if gas < PRESS_DI_ONSET:
         self.coast = (self.coast + [raw])[-COAST_FRAMES:]
@@ -247,15 +275,33 @@ class PedalCapture:
         self.coast = []
     elif self.onset is None:
       if gas >= PRESS_DI_ONSET:
-        self.onset, self.press_frames, self.press_low, self.press_peak = raw, 1, 0, gas
+        if len(self.recent) < ONSET_BEFORE_BATCHES + ONSET_AVG_BATCHES:
+          return self._disarm(STAGE_FAILED, TOO_FAST)
+        self.onset_before = mean(self.recent[:ONSET_AVG_BATCHES])
+        if max(self.recent) - self.onset_before > ONSET_PEAK_MAX:
+          return self._disarm(STAGE_FAILED, TOO_FAST)
+        self.onset_wait = ONSET_AFTER_BATCHES
+        # The 0.1 s mean, but never above the reading at the onset itself (also keeps BogPilot's below-rest wiring check
+        # on that single reading).
+        zero = min(mean(self.recent[-ONSET_AVG_BATCHES:]), raw)
+        self.onset, self.press_frames, self.press_low, self.press_peak = zero, 1, 0, gas
     else:
+      if self.onset_before is not None:
+        self.onset_wait -= 1
+        if gas >= PRESS_DI_FULL:
+          return self._disarm(STAGE_FAILED, TOO_FAST)   # full throttle within 0.2 s of the onset
+        if self.onset_wait <= 0:
+          if (mean(self.recent[-ONSET_AVG_BATCHES:]) - self.onset_before > ONSET_RISE_MAX or
+              max(self.recent[-(ONSET_AFTER_BATCHES + 1):]) - self.onset_before > ONSET_PEAK_MAX):
+            return self._disarm(STAGE_FAILED, TOO_FAST)
+          self.onset_before = None
       self.press_frames += 1
       self.press_peak = max(self.press_peak, gas)
       self.press_low = self.press_low + 1 if gas < PRESS_DI_ONSET else 0
       if gas >= PRESS_DI_FULL:
         self._finish(raw)
       elif self.press_low >= PRESS_RELEASE_FRAMES and self.press_peak < PRESS_DI_MIN:
-        self.onset = None   # a twitch, not a press: wait for the real one
+        self.onset = self.onset_before = None   # a twitch, not a press: wait for the real one
       elif self.press_low >= PRESS_RELEASE_FRAMES or self.press_frames >= PRESS_WINDOW_FRAMES:
         self._disarm(STAGE_FAILED, PRESS_NOT_FULL)
 
@@ -271,17 +317,24 @@ class PedalCapture:
     # Blocking writes inside card's loop: only once, in Park, at the end of a capture.
     try:
       self.params.put(DONE, False, block=True)
+      if self.params.get_bool(DONE):   # Params.put can fail without raising: never write values over a "done" flag
+        return self._disarm(STAGE_FAILED, NOT_SAVED)
       self.params.put(FACTOR, factor, block=True)
       self.params.put(ZERO, zero, block=True)
-      self.params.put(DONE, True, block=True)
-      saved = self.params.get(FACTOR) == factor and self.params.get(ZERO) == zero and self.params.get_bool(DONE)
+      # Done is set only over values read back as written: a silently failed value write leaves Done=0.
+      saved = self.params.get(FACTOR) == factor and self.params.get(ZERO) == zero
+      if saved:
+        self.params.put(DONE, True, block=True)
+        saved = self.params.get_bool(DONE)
     except Exception:
       saved = False
     if not saved:
+      cleared = False
       try:
         self.params.put(DONE, False, block=True)
+        cleared = not self.params.get_bool(DONE)
       finally:
-        self._disarm(STAGE_FAILED, NOT_SAVED)
+        self._disarm(STAGE_FAILED, NOT_SAVED if cleared else NOT_CLEARED)
       return
     self._disarm(STAGE_SAVED, "Saved. Used from the next start.", factor=factor, zero=zero)
 

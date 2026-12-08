@@ -6,7 +6,7 @@ import capnp
 
 from openpilot.cereal import custom
 from opendbc.car.tesla.preap.radar_profile import RadarStartupContext, qualified, valid_context
-from openpilot.starpilot.car.tesla.radar_settings import RadarSettings, offset_float32
+from openpilot.starpilot.car.tesla.radar_settings import RadarSettings, offset_float32, radar_word
 
 VERSION = 1
 KIND = 4
@@ -49,8 +49,8 @@ def install_startup_context(ri, cp, cp_bytes, settings):
   word = int(cp.safetyConfigs[0].safetyParam)
   if (type(settings) is not RadarSettings or type(settings.valid) is not bool or not settings.valid or
       type(settings.enabled) is not bool or not settings.enabled or type(settings.behind_nosecone) is not bool or
-      type(settings.upside_down) is not bool or
-      word != ((6 if settings.behind_nosecone else 2) | int(cp.openpilotLongitudinalControl))):
+      type(settings.upside_down) is not bool or type(settings.donor_type) is not int or settings.donor_type not in (0, 1) or
+      word != (radar_word(settings) | int(cp.openpilotLongitudinalControl))):
     raise ValueError("Tesla radar capability does not match its frozen startup settings")
   context = RadarStartupContext(VERSION, word, hashlib.sha256(cp_bytes).digest(), offset_float32(settings.offset),
                                settings.upside_down)

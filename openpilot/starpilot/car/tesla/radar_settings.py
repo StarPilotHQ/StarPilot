@@ -31,6 +31,14 @@ class RadarSettings:
   sources: tuple = ()
   # NAP's NAPRadarUpsideDown: the radar is mounted upside down, so it reports left/right mirrored.
   upside_down: bool = False
+  # BogPilot's TeslaRadarDonorType: which car the radar came from, sent to the radar as GTW_radarPosition in 0x2A9.
+  donor_type: int = 0
+
+
+def radar_word(settings) -> int:
+  """The safety param for a radar startup without the pedal: 2, plus 4 for donor type 1 (panda: 0x2A9 position 1).
+  The physical mounting (behind_nosecone) no longer selects the position, as in BogPilot, which hid that row."""
+  return 6 if settings.donor_type == 1 else 2
 
 
 def encode(mode, offset):
@@ -41,6 +49,17 @@ def encode(mode, offset):
 
 
 UPSIDE_DOWN_KEY = "NAPRadarUpsideDown"
+DONOR_KEY = "TeslaPreAPRadarDonorType"
+# BogPilot's TESLA_RADAR_DONOR_TYPES. Model X (2) needs a panda that accepts a position-2 param: not offered yet.
+DONOR_TYPES = {0: "Model S pre-facelift", 1: "Model S facelift"}
+
+
+def _read_donor(params):
+  """TeslaPreAPRadarDonorType as (sources entry, value). Unset is 0 (BogPilot's default); anything else raises."""
+  raw, readable = read_saved(params, DONOR_KEY, 8)
+  if not readable or raw not in (None, b"0", b"1"):
+    raise ValueError("Invalid radar donor type")
+  return (DONOR_KEY, raw), 1 if raw == b"1" else 0
 
 
 def _read_upside_down(params):
@@ -78,8 +97,9 @@ def read_radar_settings(params):
         return RadarSettings(False, False, offset, True, sources)
       # The document has no orientation field; the NAP flag applies to it too (read only when the radar is used).
       source, upside_down = _read_upside_down(params)
-      sources += (source,)
-      return RadarSettings(True, value["mode"] == "nosecone", offset, True, sources, upside_down)
+      donor_source, donor = _read_donor(params)
+      sources += (source, donor_source)
+      return RadarSettings(True, value["mode"] == "nosecone", offset, True, sources, upside_down, donor)
     enabled, enabled_ok = read_saved(params, "NAPRadarEnabled", 8)
     mount, mount_ok = read_saved(params, "NAPRadarBehindNosecone", 8)
     sources += (("NAPRadarEnabled", enabled), ("NAPRadarBehindNosecone", mount))
@@ -94,7 +114,8 @@ def read_radar_settings(params):
     if not offset_ok:
       return RadarSettings(True, mount == b"1", offset, False, sources)
     source, upside_down = _read_upside_down(params)
-    sources += (source,)
-    return RadarSettings(True, mount == b"1", offset, True, sources, upside_down)
+    donor_source, donor = _read_donor(params)
+    sources += (source, donor_source)
+    return RadarSettings(True, mount == b"1", offset, True, sources, upside_down, donor)
   except (OSError, TypeError, ValueError, OverflowError):
     return RadarSettings(False, False, 0.0, False, sources)
