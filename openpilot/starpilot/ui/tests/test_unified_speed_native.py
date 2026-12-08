@@ -274,6 +274,28 @@ def test_large_vision_heading_leaves_room_inside_the_us_sign():
   assert font.horizontal_ink('VISION', FontRole.BOLD, label.args[2])[1] <= HORIZON_US_OUTLINE[0] - 36 + 1e-6
 
 
+@pytest.mark.parametrize('native_horizon,show_offset,configured,expected_height,expected_text', [
+  (True, False, True, 164, None),
+  (True, True, False, 164, None),
+  (True, True, True, 220, '+5'),
+  (False, False, True, 220, None),
+  (False, True, True, 220, '+5'),
+])
+def test_big_vision_outline_reserves_offset_row_only_when_shown(native_horizon, show_offset, configured,
+                                                                expected_height, expected_text, drawing):
+  current = state(show_slc_offset=show_offset, longitudinal_active=False, horizon_layout=native_horizon)
+  observation = SpeedLimitObservation(ObservationKind.VALID, 'vision', 50 / 3.6, presentation_adjusted_limit_mps=55 / 3.6)
+  current = replace(current, speed_limit=observation, slc_offset_schedule=current.slc_offset_schedule if configured else None,
+                    appearance=replace(current.appearance, use_vienna_sign=False))
+  font = fonts()
+  render_sign(SpeedLimitWidget(font, Profile.LARGE), current)
+
+  (rect, *_) = drawing['draw_rectangle_rounded_lines_ex'].call_args.args
+  assert rect.height == pytest.approx(expected_height)
+  texts = [call.args[0] for call in foreground_calls(font.draw)]
+  assert texts == ['VISION', '50'] + ([expected_text] if expected_text else [])
+
+
 @pytest.mark.parametrize('metric', [False, True])
 @pytest.mark.parametrize('vienna', [False, True])
 @pytest.mark.parametrize('offset', [None, 0., .01, -.01])

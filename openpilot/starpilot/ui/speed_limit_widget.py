@@ -712,6 +712,8 @@ class SpeedLimitWidget:
       return
 
     out_w, out_h = (d * s for d in HORIZON_US_OUTLINE)
+    if state.horizon_layout and not offset_text:
+      out_h = 164 * s
     rect = rl.Rectangle(cx - out_w / 2, by, out_w, out_h)
     rl.draw_rectangle_rounded_lines_ex(rect, .17, 16, (4.8 if shown.limit_in_use else 3.0) * s,
                                        IN_USE if shown.limit_in_use else white)
