@@ -71,10 +71,14 @@ def test_nv12_roi_matches_full_frame_training_preprocessing(side, width, height)
 
 def test_both_sides_binary_softmax_and_verified_bytes_pinned(model, monkeypatch):
   worker = model.net
-  frame = np.full((720, 640), 128, dtype=np.uint8)
+  frame = np.random.default_rng(2).integers(0, 256, size=(720, 640), dtype=np.uint8)
   scores = model.infer_nv12(frame, width=640, height=480, annotation=annotation())
   assert scores == pytest.approx({'left': 0.95257413, 'right': 0.04742587})
   assert worker.batch.shape == (2, 128, 192, 3) and worker.batch.dtype == np.float32
+  # The reused batch holds exactly what a standalone prepare returns for each side.
+  for i, side in enumerate(('left', 'right')):
+    expected = inference.prepare_nv12(frame, width=640, height=480, annotation=annotation(), side=side, cv2_module=cv2)
+    np.testing.assert_array_equal(worker.batch[i], expected)
   assert model.loaded_sha256 == inference.MODEL_SHA256
   model.model_path.write_bytes(b'tampered')
   def reopened(_):
