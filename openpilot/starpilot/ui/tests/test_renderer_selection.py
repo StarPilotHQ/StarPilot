@@ -1,4 +1,5 @@
 import os
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -35,3 +36,15 @@ def test_explicit_headless_backend_never_attempts_gpu_import():
        patch("openpilot.starpilot.ui.native.renderer._load_extension") as load:
     select_accelerated_backend()
     load.assert_not_called()
+
+
+def test_car_view_forces_the_gpu_on_any_panel():
+  with patch.dict(os.environ, {"STARPILOT_ACCELERATED_RAYLIB": "1"}), \
+       patch("openpilot.starpilot.ui.native.renderer.Path.is_file", return_value=True), \
+       patch("openpilot.starpilot.ui.native.renderer.high_resolution_panel", return_value=False), \
+       patch("openpilot.starpilot.ui.native.renderer._load_extension") as load, \
+       patch.dict(sys.modules):
+    for name in ("raylib_nb", "raylib_nb._raylib_comma", "openpilot.starpilot.ui.native._raylib_extra"):
+      sys.modules.pop(name, None)
+    select_accelerated_backend()
+    assert load.call_count == 2
