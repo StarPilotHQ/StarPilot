@@ -9,7 +9,7 @@ and models get their own figure.
 How: at steady speed the dash number minus the true speed is averaged in 4 m/s bands. A band is used once it has
 MIN_SAMPLES; with none learned nothing changes. The held speed is set - over(held), only ever lower than the set
 speed and by at most MAX_RATIO of it plus one mph. Only the driver's or the speed-limit controller's selected speed is
-corrected, never curve, navigation or other ceilings. Saved per car (its VIN, or its fingerprint when the VIN can't be read) so a drive starts with what earlier ones
+corrected, never curve, navigation or other ceilings. Saved per car model (its fingerprint) so a drive starts with what earlier ones
 learned. Pure Python apart from the file, so it tests on the PC.
 """
 from __future__ import annotations
@@ -51,13 +51,9 @@ def enabled(CP) -> bool:
 
 
 def car_key(CP) -> str:
-  """What the saved file is kept under: the VIN, or the fingerprint when the car didn't answer the VIN query (openpilot
-  then reports 17 zeros, as on a Model 3 checked on 8 Dec 2026), so a comma moved to another model starts afresh."""
-  vin = str(getattr(CP, 'carVin', '') or '')
-  if len(vin) == 17 and vin.strip('0'):
-    return vin
-  fingerprint = str(getattr(CP, 'carFingerprint', '') or '')
-  return f'fingerprint:{fingerprint}' if fingerprint else ''
+  """What the saved file is kept under: the car's fingerprint (Model 3, Model Y or Model X). Not the VIN: a Tesla
+  may not answer the VIN query (openpilot then reports 17 zeros)."""
+  return str(getattr(CP, 'carFingerprint', '') or '')
 
 
 def _band(true_mps: float) -> int | None:
@@ -76,8 +72,8 @@ def _valid_band(i: int, b: list[float]) -> bool:
 
 
 class DashSpeed:
-  def __init__(self, vin: str = '', path: Path | None = None, now_s: float = 0.0):
-    self.vin = str(vin or '')
+  def __init__(self, car: str = '', path: Path | None = None, now_s: float = 0.0):
+    self.car = str(car or '')
     self.path = path if path is not None else default_path()
     # per band: [samples, mean true speed, mean dash - true], m/s
     self.bands = [[0.0, 0.0, 0.0] for _ in range(BANDS)]
@@ -137,11 +133,11 @@ class DashSpeed:
 
   # ---- saving
   def _load(self) -> None:
-    if not self.vin:  # no car key: learn for this drive only
+    if not self.car:  # no car key: learn for this drive only
       return
     try:
       data = json.loads(self.path.read_text())
-      if data.get('version') != VERSION or data.get('vin') != self.vin or len(data.get('bands', ())) != BANDS:
+      if data.get('version') != VERSION or data.get('car') != self.car or len(data.get('bands', ())) != BANDS:
         return
       bands = [[float(x) for x in b] for b in data['bands']]
       if all(_valid_band(i, b) for i, b in enumerate(bands)):
@@ -150,7 +146,7 @@ class DashSpeed:
       pass
 
   def maybe_save(self, now_s: float, *, force: bool = False) -> bool:
-    if not self.vin:
+    if not self.car:
       return False
     if not self.dirty or (not force and now_s - self.last_save_s < SAVE_EVERY_S):
       return False
@@ -158,7 +154,7 @@ class DashSpeed:
     try:
       self.path.parent.mkdir(parents=True, exist_ok=True)
       tmp = self.path.with_suffix('.tmp')
-      tmp.write_text(json.dumps({'version': VERSION, 'vin': self.vin, 'bands': self.bands}))
+      tmp.write_text(json.dumps({'version': VERSION, 'car': self.car, 'bands': self.bands}))
       os.replace(tmp, self.path)
       self.dirty = False
       return True
