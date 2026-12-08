@@ -284,6 +284,7 @@ class CarInterface(CarInterfaceBase):
       ret.pcmCruise = True
       ret.minEnableSpeed = -1.
       ret.openpilotLongitudinalControl = ret.alphaLongitudinalAvailable = False
+      ret.longitudinalTuning.kiBP = [0.]
 
     elif candidate in CC_GATEWAY_STOCK_CAR:
       # Start with stock PCM ownership; qualified button-control owners override below.

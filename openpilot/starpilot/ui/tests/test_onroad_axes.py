@@ -207,6 +207,7 @@ class TestOnroadAxes(unittest.TestCase):
         self.assertEqual(rgba(label_color), (255, 255, 255, 255))
         fonts.profile = Profile.COMPACT
         compact = CompactHudRenderer(fonts, Path("/unused"))
+        compact._wheel = rl.Texture()
         with patch.object(compact, "prepare"), patch("openpilot.starpilot.ui.onroad_compact_widgets.rl.draw_texture_pro"), \
              patch("openpilot.starpilot.ui.onroad_compact_widgets.rl.draw_circle_gradient"):
           compact.render(state)
@@ -760,6 +761,7 @@ class TestOnroadAxes(unittest.TestCase):
     fonts.vertical_ink.return_value = (0, 10)
     compact = CompactHudRenderer(fonts, Path("/unused"))
     fonts.horizontal_ink.return_value = (0, 20)
+    compact._wheel = rl.Texture()
     with patch.object(compact, "prepare"), patch("openpilot.starpilot.ui.onroad_compact_widgets.rl.draw_texture_pro"), \
          patch("openpilot.starpilot.ui.onroad_compact_widgets.rl.draw_circle_gradient"):
       compact.render(active)

@@ -448,7 +448,7 @@ class RuntimeSnapshotAdapter:
     if target is None or target > -.30:
       self._slowdown_since = self._slowdown_last = None
       return False
-    if self._slowdown_last is None or not 0 <= now_ns - self._slowdown_last <= 250_000_000:
+    if self._slowdown_since is None or self._slowdown_last is None or not 0 <= now_ns - self._slowdown_last <= 250_000_000:
       self._slowdown_since = now_ns
     self._slowdown_last = now_ns
     return target <= -.45 or now_ns - self._slowdown_since >= 750_000_000

@@ -110,15 +110,15 @@ class ShaderState:
     self.shader = None
 
     # Shader uniform locations
-    self.locations = {
-      'fillColor': None,
-      'useGradient': None,
-      'gradientStart': None,
-      'gradientEnd': None,
-      'gradientColors': None,
-      'gradientStops': None,
-      'gradientColorCount': None,
-      'mvp': None,
+    self.locations: dict[str, int] = {
+      'fillColor': -1,
+      'useGradient': -1,
+      'gradientStart': -1,
+      'gradientEnd': -1,
+      'gradientColors': -1,
+      'gradientStops': -1,
+      'gradientColorCount': -1,
+      'mvp': -1,
     }
 
     # Pre-allocated uniform buffers
@@ -161,6 +161,7 @@ class ShaderState:
     """Upload only a changed value. ``values`` is compared, not the pointer, so in-place color edits still upload."""
     if self.uniform_values.get(name) == values:
       return
+    assert self.shader is not None
     if count is None:
       rl.set_shader_value(self.shader, self.locations[name], pointer, kind)
     else:
@@ -271,6 +272,7 @@ def draw_polygon(origin_rect: rl.Rectangle, points: np.ndarray,
     if gradient is not None:
       rl.cpu.polygon(points, *_gradient_ramp(gradient, origin_rect))
     else:
+      assert color is not None
       rl.cpu.polygon(points, np.array([_pack(color)], dtype=np.uint32))
     return
 
@@ -279,6 +281,7 @@ def draw_polygon(origin_rect: rl.Rectangle, points: np.ndarray,
   vertices = tri_strip
 
   if gradient is None:
+    assert color is not None
     draw_triangle_strip(vertices, len(tri_strip), color)
     return
 

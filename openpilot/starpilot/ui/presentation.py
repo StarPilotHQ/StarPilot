@@ -293,7 +293,7 @@ class BitmapFonts:
           left = x + glyph.offsetX + ink[0] if left is None else min(left, x + glyph.offsetX + ink[0])
           right = x + glyph.offsetX + ink[1] + 1 if right is None else max(right, x + glyph.offsetX + ink[1] + 1)
         x += glyph.advanceX or rec.width
-      if left is None:
+      if left is None or right is None:
         left = right = 0.
       if len(self._horizontal_ink) >= 1024:
         self._horizontal_ink.clear()

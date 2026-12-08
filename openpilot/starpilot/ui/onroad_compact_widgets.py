@@ -173,6 +173,7 @@ class CompactHudRenderer:
     if ((state.alert.size == AlertSize.NONE or steer_warning) and wheel_alpha > 1 and
         placement(state.customization, "compact", "steering_wheel")["enabled"]):
       self.prepare()
+      assert self._wheel is not None
       size, _ = widget_size(state.customization, "compact", "steering_wheel")
       source = rl.Rectangle(0, 0, 50, 50)
       dest = rl.Rectangle(pos["x"] + size / 2, pos["y"] + size / 2 + wheel_y, size, size)

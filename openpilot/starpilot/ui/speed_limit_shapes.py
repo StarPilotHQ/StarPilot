@@ -52,6 +52,7 @@ class SpeedLimitShapes:
 
   def _draw(self, name, x, y, color, rotation=0, *, scale=None, width_scale=1):
     self._load()
+    assert self.texture is not None
     source = self.sources[name]
     origin = self.origins[name] if scale is None else rl.Vector2(source.width * scale / SPRITE_DENSITIES.get(name, 1) / 2,
                                                                source.height * scale / SPRITE_DENSITIES.get(name, 1) / 2)
