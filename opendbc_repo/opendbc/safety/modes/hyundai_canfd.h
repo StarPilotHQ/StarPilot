@@ -11,7 +11,6 @@
 static HyundaiInterceptorHandoff hyundai_interceptor;
 static bool hyundai_interceptor_enabled = false;
 static bool hyundai_interceptor_angle = false;
-static uint16_t hyundai_interceptor_last_angle = 0U;
 static uint32_t hyundai_interceptor_stock_angle_ts = 0U;
 static bool hyundai_interceptor_stock_angle_seen = false;
 static bool hyundai_interceptor_stock_esa = false;
@@ -27,7 +26,6 @@ static unsigned int hyundai_canfd_get_lka_addr(void);
 static bool hyundai_interceptor_scc_owned = false;
 static uint32_t hyundai_interceptor_scc_ecan_ts = 0U;
 static uint32_t hyundai_interceptor_scc_acan_ts = 0U;
-static uint8_t hyundai_interceptor_scc_counter = 0U;
 static uint8_t hyundai_interceptor_scc_samples = 0U;
 static bool hyundai_interceptor_scc_inactive = false;
 static bool hyundai_interceptor_scc_primed = false;
@@ -38,8 +36,6 @@ static bool hyundai_interceptor_camera_seen = false;
 static uint32_t hyundai_interceptor_camera_ts = 0U;
 static uint32_t hyundai_interceptor_feedback_ts = 0U;
 static bool hyundai_interceptor_feedback_sent = false;
-static uint32_t hyundai_interceptor_steering_ts = 0U;
-static uint16_t hyundai_interceptor_accepted_torque = 0U;
 static bool hyundai_interceptor_feedback_pending = false;
 
 typedef struct {
@@ -51,7 +47,7 @@ typedef struct {
 static HyundaiInterceptorDisplay hyundai_interceptor_display[3];
 
 static int hyundai_interceptor_display_index(unsigned int addr) {
-  return addr == 0x161U ? 0 : (addr == 0x162U ? 1 : (addr == 0x1E0U ? 2 : -1));
+  return (addr == 0x161U) ? 0 : ((addr == 0x162U) ? 1 : ((addr == 0x1E0U) ? 2 : -1));
 }
 
 static bool hyundai_interceptor_emergency(void) {
@@ -232,24 +228,23 @@ static bool hyundai_canfd_fwd_hook(int bus, int addr) {
               (safety_get_ts_elapsed(now, hyundai_interceptor_feedback_ts) <= 30000U) &&
               hyundai_interceptor_permitted(&hyundai_interceptor, now, 100000U, !relay_malfunction, fresh,
                                            hyundai_interceptor_emergency());
-    return blocked;
-  }
-  if (hyundai_interceptor_angle && (bus == 2) && (addr == 0x362)) {
-    return false;
-  }
-  if ((bus == 2) && (((hyundai_ordinary_angle_stock || hyundai_santa_fe_stock_angle) &&
-      ((addr == 0x110) || (addr == 0x362))) ||
-      (!hyundai_ev9_long_aol && hyundai_angle_aol_enabled && ((addr == 0x50) || (addr == 0x110) || (addr == 0x12A) || (addr == 0xCB) || (addr == 0x2A4) || (addr == 0x362))))) {
-    blocked = hyundai_ordinary_angle_owner_current();
-  }
-  if (hyundai_canfd_ccnc_ev_long) {
-    if ((bus == 2) && ((addr == 0x110) || (addr == 0x362))) {
-      blocked = hyundai_ev9_long_aol ? (((hyundai_ev9_long_aol_permission_mask() & 1U) != 0U) && hyundai_ordinary_angle_owner_current()) :
-                (controls_allowed && aol_rx_healthy() && vehicle_moving && hyundai_ordinary_angle_drive &&
-                 !hyundai_ordinary_angle_eps_fault && !brake_pressed && !gas_pressed);
+  } else if (hyundai_interceptor_angle && (bus == 2) && (addr == 0x362)) {
+    blocked = false;
+  } else {
+    if ((bus == 2) && (((hyundai_ordinary_angle_stock || hyundai_santa_fe_stock_angle) &&
+        ((addr == 0x110) || (addr == 0x362))) ||
+        (!hyundai_ev9_long_aol && hyundai_angle_aol_enabled && ((addr == 0x50) || (addr == 0x110) || (addr == 0x12A) || (addr == 0xCB) || (addr == 0x2A4) || (addr == 0x362))))) {
+      blocked = hyundai_ordinary_angle_owner_current();
     }
-    // Original EV9 LONG replaces ADAS radar-track forwarding onto ECAN.
-    blocked |= (bus == 0) && (addr >= 0x3A5) && (addr <= 0x3C4);
+    if (hyundai_canfd_ccnc_ev_long) {
+      if ((bus == 2) && ((addr == 0x110) || (addr == 0x362))) {
+        blocked = hyundai_ev9_long_aol ? (((hyundai_ev9_long_aol_permission_mask() & 1U) != 0U) && hyundai_ordinary_angle_owner_current()) :
+                  (controls_allowed && aol_rx_healthy() && vehicle_moving && hyundai_ordinary_angle_drive &&
+                   !hyundai_ordinary_angle_eps_fault && !brake_pressed && !gas_pressed);
+      }
+      // Original EV9 LONG replaces ADAS radar-track forwarding onto ECAN.
+      blocked |= (bus == 0) && (addr >= 0x3A5) && (addr <= 0x3C4);
+    }
   }
   return blocked;
 }
@@ -686,20 +681,19 @@ typedef struct {
 static NiroMirror niro_mirror;
 
 static void hyundai_niro_mirror_rx(const CANPacket_t *msg) {
-  if (!niro_mirror.active || (msg->addr != 0x36AU) || (msg->bus != 1U) || (GET_LEN(msg) != 16U)) {
-    return;
-  }
-  const uint32_t now = microsecond_timer_get();
-  const uint8_t delta = (uint8_t)(msg->data[2] - niro_mirror.source_count);
-  const bool checksum_valid = hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ 0x041DU);
-  const bool ordered = !niro_mirror.source_seen || (delta > 0U && delta <= 127U);
-  niro_mirror.source_valid = checksum_valid && ordered;
-  if (niro_mirror.source_valid) {
-    niro_mirror.source_seen = true;
-    niro_mirror.source_count = msg->data[2];
-    niro_mirror.source_time = now;
-    niro_mirror.lamp_bits = ((msg->data[3] & 16U) != 0U ? 1U : 0U) |
-                            ((msg->data[3] & 8U) != 0U ? 4U : 0U);
+  if (niro_mirror.active && (msg->addr == 0x36AU) && (msg->bus == 1U) && (GET_LEN(msg) == 16U)) {
+    const uint32_t now = microsecond_timer_get();
+    const uint8_t delta = (uint8_t)(msg->data[2] - niro_mirror.source_count);
+    const bool checksum_valid = hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ 0x041DU);
+    const bool ordered = !niro_mirror.source_seen || ((delta > 0U) && (delta <= 127U));
+    niro_mirror.source_valid = checksum_valid && ordered;
+    if (niro_mirror.source_valid) {
+      niro_mirror.source_seen = true;
+      niro_mirror.source_count = msg->data[2];
+      niro_mirror.source_time = now;
+      niro_mirror.lamp_bits = (((msg->data[3] & 16U) != 0U) ? 1U : 0U) |
+                              (((msg->data[3] & 8U) != 0U) ? 4U : 0U);
+    }
   }
 }
 #endif
@@ -726,7 +720,7 @@ static void hyundai_canfd_optional_rx_hook(const CANPacket_t *msg) {
     }
     const int panel = hyundai_interceptor_display_index(msg->addr);
     if ((panel >= 0) && (msg->bus <= 1U)) {
-      const unsigned int len = panel == 2 ? 16U : 32U;
+      const unsigned int len = (panel == 2) ? 16U : 32U;
       const uint16_t length_xor = (len == 16U) ? 0x041DU : 0U;
       HyundaiInterceptorDisplay *source = &hyundai_interceptor_display[panel];
       source->valid = (GET_LEN(msg) == len) &&
@@ -747,6 +741,7 @@ static void hyundai_canfd_optional_rx_hook(const CANPacket_t *msg) {
                                           ((msg->data[23] & 1U) == 0U);
       } else if ((msg->bus == 0U) && hyundai_interceptor.confirmed && hyundai_interceptor_scc_primed &&
                  hyundai_interceptor_scc_checksum(msg)) {
+        static uint8_t hyundai_interceptor_scc_counter = 0U;
         const uint8_t counter = msg->data[2];
         const uint8_t delta = (uint8_t)(counter - hyundai_interceptor_scc_counter);
         const uint32_t age = safety_get_ts_elapsed(now, hyundai_interceptor_scc_acan_ts);
@@ -754,6 +749,8 @@ static void hyundai_canfd_optional_rx_hook(const CANPacket_t *msg) {
                                            (delta == 1U) && (age > 0U) && (age <= 100000U)) ? 2U : 1U;
         hyundai_interceptor_scc_counter = counter;
         hyundai_interceptor_scc_acan_ts = now;
+      } else {
+        // Leave the retained SCC state untouched when neither bus qualifies.
       }
     }
     if (hyundai_interceptor_angle && (msg->bus <= 1U) && (msg->addr == 0xCBU)) {
@@ -1615,50 +1612,57 @@ static bool hyundai_canfd_tx_hook_checked(const CANPacket_t *msg) {
 #ifdef ALLOW_DEBUG
 static bool hyundai_niro_mirror_tx(const CANPacket_t *msg) {
   const uint32_t now = microsecond_timer_get();
-  if ((msg->bus != 1U) || (GET_LEN(msg) != 24U) || !niro_mirror.source_valid || relay_malfunction ||
+  bool valid = !(((msg->bus != 1U) || (GET_LEN(msg) != 24U) || !niro_mirror.source_valid || relay_malfunction ||
       safety_rx_checks_invalid || !hyundai_canfd_ioniq6_rx_healthy() ||
       (safety_get_ts_elapsed(now, niro_mirror.source_time) > 100000U) ||
-      (hyundai_canfd_get_checksum(msg) != hyundai_common_canfd_compute_checksum(msg))) {
-    return false;
-  }
-  const uint8_t delta = (uint8_t)(msg->data[2] - niro_mirror.tx_count);
-  if (niro_mirror.tx_seen && (delta == 0U || delta > 127U || safety_get_ts_elapsed(now, niro_mirror.tx_time) < 40000U)) {
-    return false;
-  }
-  uint8_t body[24] = {0};
-  body[3] = 2U;
-  body[7] = 0x88U;
-  body[8] = 2U;
-  body[16] = niro_mirror.lamp_bits;
-  for (int i = 3; i < 24; ++i) {
-    if (msg->data[i] != body[i]) {
-      return false;
+      (hyundai_canfd_get_checksum(msg) != hyundai_common_canfd_compute_checksum(msg))));
+  if (valid) {
+    const uint8_t delta = (uint8_t)(msg->data[2] - niro_mirror.tx_count);
+    valid = !niro_mirror.tx_seen || ((delta > 0U) && (delta <= 127U) && (safety_get_ts_elapsed(now, niro_mirror.tx_time) >= 40000U));
+    if (valid) {
+      uint8_t body[24] = {0};
+      body[3] = 2U;
+      body[7] = 0x88U;
+      body[8] = 2U;
+      body[16] = niro_mirror.lamp_bits;
+      for (int i = 3; valid && (i < 24); ++i) {
+        valid = msg->data[i] == body[i];
+      }
+    }
+    if (valid) {
+      niro_mirror.tx_seen = true;
+      niro_mirror.tx_count = msg->data[2];
+      niro_mirror.tx_time = now;
     }
   }
-  niro_mirror.tx_seen = true;
-  niro_mirror.tx_count = msg->data[2];
-  niro_mirror.tx_time = now;
-  return true;
+  return valid;
 }
 #endif
 
-static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
-  if (hyundai_interceptor_enabled) {
-    const uint32_t now = microsecond_timer_get();
-    if (msg->addr == 0x1256U) {
-      (void)hyundai_interceptor_permitted(&hyundai_interceptor, now, 100000U, false, false, false);
-      const uint8_t features = hyundai_longitudinal ? 0x4FU : 3U;
-      const bool valid = (msg->bus == 0U) && (GET_LEN(msg) == 8U) && !relay_malfunction &&
-                         (hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ 0x5F29U)) &&
-                         (msg->data[3] == 0U) && (msg->data[4] == 5U) &&
-                         (msg->data[5] == 0U) && (msg->data[6] == 1U) && (msg->data[7] == features);
-      if (valid && !hyundai_interceptor.requested && !controls_allowed && !vehicle_moving) {
-        hyundai_interceptor_begin(&hyundai_interceptor, hyundai_longitudinal, now);
-        hyundai_interceptor_scc_samples = 0U;
-        hyundai_interceptor_scc_primed = false;
-      }
-      return valid && hyundai_interceptor.requested;
+static bool hyundai_canfd_tx_hook_standard(const CANPacket_t *msg);
+
+static bool hyundai_canfd_tx_hook_interceptor(const CANPacket_t *msg) {
+  bool result = false;
+  const uint32_t now = microsecond_timer_get();
+  if (msg->addr == 0x1256U) {
+    (void)hyundai_interceptor_permitted(&hyundai_interceptor, now, 100000U, false, false, false);
+    const uint8_t features = hyundai_longitudinal ? 0x4FU : 3U;
+    const bool valid = (msg->bus == 0U) && (GET_LEN(msg) == 8U) && !relay_malfunction &&
+                       (hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ 0x5F29U)) &&
+                       (msg->data[3] == 0U) && (msg->data[4] == 5U) &&
+                       (msg->data[5] == 0U) && (msg->data[6] == 1U) && (msg->data[7] == features);
+    if (valid && !hyundai_interceptor.requested && !controls_allowed && !vehicle_moving) {
+      hyundai_interceptor_begin(&hyundai_interceptor, hyundai_longitudinal, now);
+      hyundai_interceptor_scc_samples = 0U;
+      hyundai_interceptor_scc_primed = false;
     }
+    result = valid && hyundai_interceptor.requested;
+  } else {
+    static struct {
+      uint16_t last_angle;
+      uint16_t accepted_torque;
+      uint32_t steering_ts;
+    } feedback_state;
     const bool fresh = hyundai_interceptor_lfa_seen && hyundai_interceptor_fca_seen &&
                        (safety_get_ts_elapsed(now, hyundai_interceptor_lfa_ts) <= 100000U) &&
                        (safety_get_ts_elapsed(now, hyundai_interceptor_fca_ts) <= 100000U);
@@ -1670,14 +1674,14 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
       static const uint8_t lateral_owned[3][32] = {
         {0x00U, 0x00U, 0x00U, 0xC0U, 0x01U, 0x00U, 0x00U, 0x00U, 0x03U, 0x00U, 0x0FU, 0x3CU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xFFU, 0x0FU, 0x00U, 0x00U},
         {0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U},
-        {0x00U, 0x00U, 0x00U, 0x80U, 0x00U, 0x80U, 0x01U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U},
+        {0x00U, 0x00U, 0x00U, 0x80U, 0x00U, 0x80U, 0x01U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U},
       };
       static const uint8_t long_owned[3][32] = {
         {0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xFCU, 0xFFU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xE0U, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U},
         {0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xFFU, 0xFFU, 0x7FU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U},
-        {0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U},
+        {0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U},
       };
-      const unsigned int len = panel == 2 ? 16U : 32U;
+      const unsigned int len = (panel == 2) ? 16U : 32U;
       const uint16_t length_xor = (len == 16U) ? 0x041DU : 0U;
       const HyundaiInterceptorDisplay *source = &hyundai_interceptor_display[panel];
       bool safe = allowed && source->valid && (GET_LEN(msg) == len) &&
@@ -1686,9 +1690,8 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
         const uint8_t owned = lateral_owned[panel][i] | (hyundai_longitudinal ? long_owned[panel][i] : 0U);
         safe &= ((msg->data[i] ^ source->raw[i]) & (uint8_t)~owned) == 0U;
       }
-      return safe && (hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ length_xor));
-    }
-    if (msg->addr == hyundai_canfd_get_lka_addr()) {
+      result = safe && (hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ length_xor));
+    } else if (msg->addr == hyundai_canfd_get_lka_addr()) {
       const unsigned int len = hyundai_canfd_lka_steer_msg_alt ? 32U : 16U;
       const uint16_t length_xor = (len == 16U) ? 0x041DU : 0U;
       bool fits_camera = hyundai_interceptor_camera_seen && (GET_LEN(msg) == len) &&
@@ -1712,13 +1715,16 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
       }
       const uint16_t torque_and_request = (uint16_t)(GET_BYTES_LE(msg, 5, 2) & 0x3FFEU);
       const uint16_t angle_bits = (uint16_t)(GET_BYTES_LE(msg, 10, 2) >> 2U);
-      const bool matched = hyundai_interceptor_angle ?
-        (torque_and_request == 0x0800U) && ((msg->data[9] & 0x30U) == 0x10U) &&
-        (angle_bits == hyundai_interceptor_last_angle) && (msg->data[12] == 0U) &&
-        ((msg->data[13] & 0x08U) == 0U) && (msg->data[8] == 100U) :
-        torque_and_request == hyundai_interceptor_accepted_torque;
+      bool matched;
+      if (hyundai_interceptor_angle) {
+        matched = (torque_and_request == 0x0800U) && ((msg->data[9] & 0x30U) == 0x10U) &&
+                  (angle_bits == feedback_state.last_angle) && (msg->data[12] == 0U) &&
+                  ((msg->data[13] & 0x08U) == 0U) && (msg->data[8] == 100U);
+      } else {
+        matched = torque_and_request == feedback_state.accepted_torque;
+      }
       const bool answer = hyundai_interceptor_feedback_pending && matched &&
-                          (safety_get_ts_elapsed(now, hyundai_interceptor_steering_ts) <= 15000U);
+                          (safety_get_ts_elapsed(now, feedback_state.steering_ts) <= 15000U);
       hyundai_interceptor_feedback_pending = false;
       const bool feedback = allowed && fits_camera && answer &&
         (hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ length_xor));
@@ -1726,69 +1732,80 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
         hyundai_interceptor_feedback_sent = true;
         hyundai_interceptor_feedback_ts = now;
       }
-      return feedback;
-    }
-    if (msg->addr == 0x1A0U) {
+      result = feedback;
+    } else if (msg->addr == 0x1A0U) {
       const bool redirected = (hyundai_interceptor_scc_samples == 2U) &&
                               (safety_get_ts_elapsed(now, hyundai_interceptor_scc_acan_ts) <= 100000U) &&
                               (safety_get_ts_elapsed(now, hyundai_interceptor_scc_ecan_ts) > 100000U);
-      if (!allowed || !hyundai_interceptor_scc_checksum(msg) || !hyundai_canfd_tx_hook_checked(msg)) {
-        return false;
+      if (allowed && hyundai_interceptor_scc_checksum(msg) && hyundai_canfd_tx_hook_checked(msg)) {
+        if (redirected) {
+          hyundai_interceptor_scc_owned = true;
+          result = true;
+        } else {
+          // SunnyPilot's interceptor first needs to see the replacement on E-CAN.
+          // Before ownership is observed, allow only an inactive parked SCC frame.
+          bool neutral = true;
+          for (unsigned int i = 3U; i < 32U; i++) {
+            const uint8_t value = (i == 16U) ? 0xFFU : ((i == 17U) ? 0xF3U : ((i == 18U) ? 0x3FU : 0U));
+            neutral &= msg->data[i] == value;
+          }
+          const bool parked = !controls_allowed && !vehicle_moving && hyundai_interceptor_park &&
+                              (safety_get_ts_elapsed(now, hyundai_interceptor_gear_ts) <= 30000U);
+          const bool recent_inactive = hyundai_interceptor_scc_inactive &&
+                                       (safety_get_ts_elapsed(now, hyundai_interceptor_scc_ecan_ts) <= 100000U);
+          const bool priming = !hyundai_interceptor_scc_owned && neutral && parked && recent_inactive;
+          hyundai_interceptor_scc_primed |= priming;
+          result = priming;
+        }
       }
-      if (redirected) {
-        hyundai_interceptor_scc_owned = true;
-        return true;
-      }
-      // SunnyPilot's interceptor first needs to see the replacement on E-CAN.
-      // Before ownership is observed, allow only an inactive parked SCC frame.
-      bool neutral = true;
-      for (unsigned int i = 3U; i < 32U; i++) {
-        const uint8_t value = (i == 16U) ? 0xFFU : ((i == 17U) ? 0xF3U : ((i == 18U) ? 0x3FU : 0U));
-        neutral &= msg->data[i] == value;
-      }
-      const bool parked = !controls_allowed && !vehicle_moving && hyundai_interceptor_park &&
-                          (safety_get_ts_elapsed(now, hyundai_interceptor_gear_ts) <= 30000U);
-      const bool recent_inactive = hyundai_interceptor_scc_inactive &&
-                                   (safety_get_ts_elapsed(now, hyundai_interceptor_scc_ecan_ts) <= 100000U);
-      const bool priming = !hyundai_interceptor_scc_owned && neutral && parked && recent_inactive;
-      hyundai_interceptor_scc_primed |= priming;
-      return priming;
-    }
-    if (hyundai_interceptor_angle && (msg->addr == 0xCBU)) {
+    } else if (hyundai_interceptor_angle && (msg->addr == 0xCBU)) {
       const bool stock_current = hyundai_interceptor_stock_angle_seen &&
                                   (safety_get_ts_elapsed(now, hyundai_interceptor_stock_angle_ts) <= 100000U);
       const bool active = (msg->data[3] >> 4U) == 2U;
-      const bool long_authority = hyundai_ev9_long_aol ? (hyundai_ev9_long_aol_permission_mask() & 1U) != 0U :
-        controls_allowed && vehicle_moving && hyundai_ordinary_angle_drive && !hyundai_ordinary_angle_eps_fault &&
-        !brake_pressed && !gas_pressed;
-      const bool authority = !active || (hyundai_longitudinal ? long_authority : hyundai_ordinary_angle_permission_mask() != 0U);
-      const int angle = to_signed((int)(GET_BYTES_LE(msg, 4, 2) & 0x3FFFU), 14);
-      const int bound = hyundai_canfd_angle_model == 10U ? 1750 : 1400;
+      bool long_authority;
+      if (hyundai_ev9_long_aol) {
+        long_authority = (hyundai_ev9_long_aol_permission_mask() & 1U) != 0U;
+      } else {
+        long_authority = controls_allowed && vehicle_moving && hyundai_ordinary_angle_drive &&
+                         !hyundai_ordinary_angle_eps_fault && !brake_pressed && !gas_pressed;
+      }
+      const bool authority = !active || (hyundai_longitudinal && long_authority) ||
+                             (!hyundai_longitudinal && (hyundai_ordinary_angle_permission_mask() != 0U));
+      const uint32_t angle_word = GET_BYTES_LE(msg, 4, 2) & 0x3FFFU;
+      const int angle = to_signed((int)angle_word, 14);
+      const int bound = (hyundai_canfd_angle_model == 10U) ? 1750 : 1400;
       hyundai_interceptor_feedback_pending = allowed && stock_current && authority &&
-        (!active || (angle <= bound && angle >= -bound)) &&
+        (!active || ((angle <= bound) && (angle >= -bound))) &&
         (hyundai_canfd_get_checksum(msg) == hyundai_common_canfd_compute_checksum(msg)) &&
         hyundai_canfd_tx_hook_checked(msg);
       if (hyundai_interceptor_feedback_pending) {
-        hyundai_interceptor_last_angle = (uint16_t)(GET_BYTES_LE(msg, 4, 2) & 0x3FFFU);
-        hyundai_interceptor_steering_ts = now;
+        feedback_state.last_angle = (uint16_t)(GET_BYTES_LE(msg, 4, 2) & 0x3FFFU);
+        feedback_state.steering_ts = now;
       }
-      return hyundai_interceptor_feedback_pending;
-    }
-    if (!hyundai_interceptor_angle && (msg->addr == 0x12AU)) {
+      result = hyundai_interceptor_feedback_pending;
+    } else if (!hyundai_interceptor_angle && (msg->addr == 0x12AU)) {
       hyundai_interceptor_feedback_pending = allowed && hyundai_canfd_tx_hook_checked(msg);
       if (hyundai_interceptor_feedback_pending) {
-        hyundai_interceptor_accepted_torque = (uint16_t)(GET_BYTES_LE(msg, 5, 2) & 0x3FFEU);
-        hyundai_interceptor_steering_ts = now;
+        feedback_state.accepted_torque = (uint16_t)(GET_BYTES_LE(msg, 5, 2) & 0x3FFEU);
+        feedback_state.steering_ts = now;
       }
-      return hyundai_interceptor_feedback_pending;
+      result = hyundai_interceptor_feedback_pending;
+    } else {
+      result = hyundai_canfd_tx_hook_standard(msg);
     }
   }
+  return result;
+}
+
+static bool hyundai_canfd_tx_hook_standard(const CANPacket_t *msg) {
+
+  bool allowed;
 #ifdef ALLOW_DEBUG
   if (niro_mirror.active && (msg->addr == 0x1BAU)) {
-    return hyundai_niro_mirror_tx(msg);
-  }
+    allowed = hyundai_niro_mirror_tx(msg);
+  } else
 #endif
-  bool allowed;
+  {
 #if defined(ALLOW_DEBUG) && !defined(STM32F4)
   if (hyundai_kona_ccnc_feedback && (msg->addr == 0x12AU)) {
     const uint32_t now = microsecond_timer_get();
@@ -1813,7 +1830,12 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
   {
     allowed = hyundai_canfd_tx_hook_checked(msg);
   }
+  }
   return allowed;
+}
+
+static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
+  return hyundai_interceptor_enabled ? hyundai_canfd_tx_hook_interceptor(msg) : hyundai_canfd_tx_hook_standard(msg);
 }
 
 static void hyundai_canfd_reset_ioniq6_state(void) {
@@ -2760,8 +2782,8 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
       HYUNDAI_CANFD_LKA_STEER_MSG_ALT_LONG_TX_MSGS_BODY
       {0x1BA, 1, 24, .check_relay = true, .check_relay_immediately = true},
     };
-    const int expected_len = (int)(sizeof(HYUNDAI_CANFD_LKA_STEER_MSG_ALT_LONG_TX_MSGS) / sizeof(CanMsg));
-    const int mirror_len = (int)(sizeof(niro_mirror_tx_msgs) / sizeof(CanMsg));
+    const int expected_len = (int)sizeof(HYUNDAI_CANFD_LKA_STEER_MSG_ALT_LONG_TX_MSGS) / (int)sizeof(CanMsg);
+    const int mirror_len = (int)sizeof(niro_mirror_tx_msgs) / (int)sizeof(CanMsg);
     if ((ret.tx_msgs == HYUNDAI_CANFD_LKA_STEER_MSG_ALT_LONG_TX_MSGS) &&
         (ret.tx_msgs_len == expected_len)) {
       ret.tx_msgs = niro_mirror_tx_msgs;
@@ -2791,7 +2813,8 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
   return ret;
 }
 
-static safety_config hyundai_canfd_init(uint16_t raw_param) {
+static safety_config hyundai_canfd_init(uint16_t supplied_param) {
+  uint16_t raw_param = supplied_param;
   hyundai_interceptor_enabled = false;
   hyundai_interceptor_angle = false;
   hyundai_interceptor_stock_angle_seen = false;
@@ -2818,14 +2841,17 @@ static safety_config hyundai_canfd_init(uint16_t raw_param) {
   const bool interceptor_alt = (raw_param == 0xD091U) || (raw_param == 0xD095U);
   const bool interceptor_long_requested = (raw_param == 0xD015U) || (raw_param == 0xD095U) ||
                                           (intercepted_angle && ((raw_param & 4U) != 0U));
-#ifndef ALLOW_DEBUG
-  if (interceptor_long_requested) {
-    const safety_config disabled = {0};
-    return disabled;
-  }
+#ifdef ALLOW_DEBUG
+  const bool profile_allowed = true;
+  const bool interceptor_requested = (raw_param == 0xD011U) || (raw_param == 0xD091U) ||
+                                     intercepted_angle || interceptor_long_requested;
+#else
+  const bool profile_allowed = !interceptor_long_requested;
+  const bool interceptor_requested = (raw_param == 0xD011U) || (raw_param == 0xD091U) || intercepted_angle;
 #endif
-  if (((alternative_experience == 0) || (intercepted_angle && (alternative_experience == 32))) &&
-      ((raw_param == 0xD011U) || (raw_param == 0xD091U) || interceptor_long_requested || intercepted_angle)) {
+  safety_config result = {0};
+  if (profile_allowed && interceptor_requested &&
+      ((alternative_experience == 0) || (intercepted_angle && (alternative_experience == 32)))) {
     static const CanMsg interceptor_stock[] = {
       {0x161, 1, 32, .check_relay = false},
       {0x162, 1, 32, .check_relay = false},
@@ -2908,53 +2934,57 @@ static safety_config hyundai_canfd_init(uint16_t raw_param) {
     }
     hyundai_interceptor_enabled = true;
     hyundai_interceptor_angle = intercepted_angle;
-    return config;
-  }
-  hyundai_stock_slc.enabled = hyundai_canfd_stock_slc_param(raw_param) && (alternative_experience == 0);
-  hyundai_stock_slc.idle = false;
-  hyundai_stock_slc.cruise_ready = false;
-  hyundai_stock_slc.sent = false;
-  if (hyundai_stock_slc.enabled) {
-    raw_param ^= 0x1000U;
-  }
-  hyundai_daw_init(true, false);
-  hyundai_canfd_reset_ioniq6_state();
-  hyundai_ordinary_angle_reset();
+    result = config;
+  } else if (profile_allowed) {
+    hyundai_stock_slc.enabled = hyundai_canfd_stock_slc_param(raw_param) && (alternative_experience == 0);
+    hyundai_stock_slc.idle = false;
+    hyundai_stock_slc.cruise_ready = false;
+    hyundai_stock_slc.sent = false;
+    if (hyundai_stock_slc.enabled) {
+      raw_param ^= 0x1000U;
+    }
+    hyundai_daw_init(true, false);
+    hyundai_canfd_reset_ioniq6_state();
+    hyundai_ordinary_angle_reset();
 #ifdef ALLOW_DEBUG
-  niro_mirror = (NiroMirror){0};
-  niro_mirror.active = (raw_param == 0x1895U) && (alternative_experience == 32);
-  if (niro_mirror.active) {
-    raw_param = 0x0895U;
-  }
+    niro_mirror = (NiroMirror){0};
+    niro_mirror.active = (raw_param == 0x1895U) && (alternative_experience == 32);
+    if (niro_mirror.active) {
+      raw_param = 0x0895U;
+    }
 #endif
 #if defined(ALLOW_DEBUG) && !defined(STM32F4) && !defined(PANDA_BODY)
-  hyundai_kona_ccnc_feedback = (raw_param == 0x1C0CU) && (alternative_experience == 32);
-  hyundai_kona_camera.seen = false;
-  hyundai_kona_host.seen = false;
-  const bool kona_profile_valid = (raw_param != 0x1C0CU) || hyundai_kona_ccnc_feedback;
-  const uint16_t param = hyundai_kona_ccnc_feedback ? 0x0C0CU : raw_param;
-  const bool valid = !GET_FLAG(param, 32768U) || (param == 0x8015U) || (param == 0x8095U) ||
-                     (param == 0x8815U) || (param == 0x8895U) ||
-                     hyundai_canfd_gv60_long_param(param);
+    hyundai_kona_ccnc_feedback = (raw_param == 0x1C0CU) && (alternative_experience == 32);
+    hyundai_kona_camera.seen = false;
+    hyundai_kona_host.seen = false;
+    const bool kona_profile_valid = (raw_param != 0x1C0CU) || hyundai_kona_ccnc_feedback;
+    const uint16_t param = hyundai_kona_ccnc_feedback ? 0x0C0CU : raw_param;
+    const bool valid = !GET_FLAG(param, 32768U) || (param == 0x8015U) || (param == 0x8095U) ||
+                       (param == 0x8815U) || (param == 0x8895U) ||
+                       hyundai_canfd_gv60_long_param(param);
 #else
-  const bool kona_profile_valid = raw_param != 0x1C0CU;
-  const uint16_t param = raw_param;
-  const bool valid = !GET_FLAG(param, 32768U);
+    const bool kona_profile_valid = raw_param != 0x1C0CU;
+    const uint16_t param = raw_param;
+    const bool valid = !GET_FLAG(param, 32768U);
 #endif
-  safety_config ret = {.disable_forwarding = !kona_profile_valid};
-  const bool marker_valid = GET_FLAG(param, 16384U) || !GET_FLAG(param, 2048U) ||
-                            hyundai_canfd_stock_torque_aol_param(param) ||
+    safety_config ret = {.disable_forwarding = !kona_profile_valid};
+    const bool marker_valid = GET_FLAG(param, 16384U) || !GET_FLAG(param, 2048U) ||
+                              hyundai_canfd_stock_torque_aol_param(param) ||
 #ifdef ALLOW_DEBUG
-                            (hyundai_canfd_torque_long_aol_param(param) && ((unsigned int)alternative_experience == 32U)) ||
+                              (hyundai_canfd_torque_long_aol_param(param) && ((unsigned int)alternative_experience == 32U)) ||
 #endif
-                            (param == 0x8815U) || (param == 0x8895U);
-  if (kona_profile_valid && valid && marker_valid) {
-    ret = hyundai_canfd_init_validated(param);
-    const bool daw_profile = (param == 0x0011U) || (param == 0x0091U) || (param == 0x0811U) || (param == 0x0891U) ||
-                             (param == 0x8015U) || (param == 0x8095U) || (param == 0x8815U) || (param == 0x8895U);
-    ret = hyundai_daw_configure(ret, true, daw_profile);
+                              (param == 0x8815U) || (param == 0x8895U);
+    if (kona_profile_valid && valid && marker_valid) {
+      ret = hyundai_canfd_init_validated(param);
+      const bool daw_profile = (param == 0x0011U) || (param == 0x0091U) || (param == 0x0811U) || (param == 0x0891U) ||
+                               (param == 0x8015U) || (param == 0x8095U) || (param == 0x8815U) || (param == 0x8895U);
+      ret = hyundai_daw_configure(ret, true, daw_profile);
+    }
+    result = ret;
+  } else {
+    // Keep the empty configuration for a RELEASE-ineligible interceptor profile.
   }
-  return ret;
+  return result;
 }
 
 const safety_hooks hyundai_canfd_hooks = {
