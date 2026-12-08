@@ -189,7 +189,7 @@ GATES = {
   ],
   'openpilot/starpilot/speed_limits/runtime.py': [
     'self.set_speed_rule = bool(self.settings.set_speed_rule and tesla_set_speed_selected(CP))',
-    'command = self._command(result, frame, sm, now_ns, old_pending, action, adopt) if self.set_speed_rule and not disengaged else None',
+    'command = self._command(result, frame, sm, now_ns, old_pending, action, adopt) if self.set_speed_rule else None',
   ],
   'openpilot/starpilot/controllers/cruise_action.py': [
     'return bool(cp is not None and (not cp.pcmCruise or tesla_set_speed(cp)) and cp.openpilotLongitudinalControl and',

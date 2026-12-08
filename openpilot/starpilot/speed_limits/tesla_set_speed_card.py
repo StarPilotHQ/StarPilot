@@ -27,7 +27,6 @@ class Receiver:
     self.session = ''
     self.last_id = 0
     self.pedal_peak_mps = 0.  # the highest speed reached during this accelerator press
-    self.pedal_limit_mps: float | None = None  # the accepted limit plus offset in force when this press began
 
 
 def refresh(card) -> None:
@@ -89,21 +88,17 @@ def apply_driver_steps(card, CS, *, enabled: bool) -> None:
 def pedal_hold(card, CS, now_ns: int) -> bool:
   """After an accelerator override, Hold the speed you reached: on lifting off, the highest speed reached above SET
   becomes SET as the driver's own change, so SLC holds it until the limit changes, as it does a scroll. The other two
-  choices return to SET, which is the limit plus offset or the speed the driver scrolled to. A lower limit accepted
-  during the press is not overridden by it: SLC has already written the new limit to SET, so SET stays there."""
+  choices return to SET, which is the limit plus offset or the speed the driver scrolled to."""
   receiver, helper = card.slc_set_speed, card.v_cruise_helper
   speed = float(CS.vEgoCluster) if CS.vEgoCluster > 0 else float(CS.vEgo)
   if not (helper.tesla_pedal_hold and helper.slc_pcm and helper.v_cruise_initialized and CS.cruiseState.enabled and
           CS.canValid and not CS.canTimeout and not CS.standstill and math.isfinite(speed)):
-    receiver.pedal_peak_mps, receiver.pedal_limit_mps = 0., None
+    receiver.pedal_peak_mps = 0.
     return False
   if CS.gasPressed:
-    if receiver.pedal_peak_mps <= 0.:
-      receiver.pedal_limit_mps = physical_actions.accepted_target(card.sm, now_ns)
     receiver.pedal_peak_mps = max(receiver.pedal_peak_mps, speed)
     return False
   peak, receiver.pedal_peak_mps = receiver.pedal_peak_mps, 0.
-  start_limit, receiver.pedal_limit_mps = receiver.pedal_limit_mps, None
   previous_kph = float(helper.v_cruise_kph)
   unit = 1. if card.is_metric else CV.MPH_TO_KPH
   # An override of the limit: SLC has an accepted limit in force and the speed reached is above it.
@@ -112,8 +107,6 @@ def pedal_hold(card, CS, now_ns: int) -> bool:
   if (peak <= 0. or limit is None or peak <= limit or
       round(slc_target_kph(peak, card.is_metric) / unit) <= round(previous_kph / unit)):
     return False
-  if start_limit is not None and limit < start_limit - 0.1:
-    return False  # a lower limit arrived during the press (an early one before its sign, or the sign itself)
   helper.apply_slc_target(peak, card.is_metric)
   card.slc_receipts.append(('driverChange', (previous_kph / 3.6, float(helper.v_cruise_kph / 3.6), 'accel', False),
                             previous_kph / 3.6, float(helper.v_cruise_kph / 3.6), now_ns))

@@ -308,18 +308,6 @@ class Runtime:
     if self.commanded_acceptance == self.state.acceptance.accepted and self.state.override is not None:
       self.state = replace(self.state, override=replace(self.state.override, applied_selected_mps=event.selected_mps))
 
-  def _end_engagement(self) -> None:
-    """Tesla set-speed rule: openpilot is disengaged, so the car's SET starts again at the next engagement. The driver's held SET
-    and the record of what SLC last wrote belong to the engagement that ended: the next one gets the accepted limit
-    plus offset as soon as there is a current reading, even when Maps had no road at the moment of engaging."""
-    if self.commanded_acceptance is not None or self.command_status:
-      self.commanded_acceptance = None
-      self.command_status = ''
-      self.command_interrupted = False
-    override = self.state.override
-    if override is not None and (override.persistent_selected_mps is not None or override.applied_selected_mps is not None):
-      self.state = replace(self.state, override=replace(override, persistent_selected_mps=None, applied_selected_mps=None))
-
   def _set_speed_ready(self, sm) -> bool:
     # Trust SET only once carState is newer than card's answer to the last command (or that command's expiry).
     return int(sm.logMonoTime.get('carState', 0)) > self.set_speed_after_ns
@@ -557,10 +545,6 @@ class Runtime:
     # Tesla set-speed rule: on a Model 3/Y whose software SET is mirrored to the car, SLC writes SET (limit plus
     # offset) through card instead of capping beneath it. The planner host follows the saved switch.
     self.set_speed_rule = bool(self.settings.set_speed_rule and tesla_set_speed_selected(CP))
-    # A current selfdriveState saying openpilot is disengaged (not a stale or missing one) ends the engagement.
-    disengaged = self.set_speed_rule and _fresh(sm, 'selfdriveState', now_ns) and not sm['selfdriveState'].enabled
-    if disengaged:
-      self._end_engagement()
     old_pending = self.state.acceptance.pending
     if self.command_status == 'issued' and now_ns > self.command_expiry_ns:
       self.command_status = 'expired'
@@ -623,8 +607,7 @@ class Runtime:
         self.ledger = action_result.state
       completed = arb.step(self.ledger, arb.CompleteAction(self.session_id, action_id), now_ns=now_ns)
       self.ledger = completed.state
-    # No SET write while disengaged: card could not apply it, and the next engagement starts afresh (_end_engagement).
-    command = self._command(result, frame, sm, now_ns, old_pending, action, adopt) if self.set_speed_rule and not disengaged else None
+    command = self._command(result, frame, sm, now_ns, old_pending, action, adopt) if self.set_speed_rule else None
     result = replace(result, state=self.state)
     message = self._message(now_ns, result, sm, frame)
     if action_result is not None and action_result.status == 'resolved':
