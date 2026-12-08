@@ -361,13 +361,16 @@ class LaneCenteringController:
       return candidate
     checked_delay = _finite_number(delay)
     delta = candidate - base
-    allowed = 0. if checked_delay is None else delta
-    if checked_delay is not None:
-      allowed = self._tracking_correction(base, allowed, measured, speed, checked_delay)
-      if self._body is not None:
-        allowed = limit_correction(model, base, allowed, measured, speed, checked_delay, self._body)
+    tracked = 0. if checked_delay is None else self._tracking_correction(base, delta, measured, speed, checked_delay)
+    allowed = tracked
+    if checked_delay is not None and self._body is not None:
+      allowed = limit_correction(model, base, tracked, measured, speed, checked_delay, self._body)
     if allowed != delta:
-      self._correction *= abs(allowed / delta)
+      if checked_delay is None or not 0. <= checked_delay <= 1. or allowed != tracked:
+        self._correction *= abs(allowed / delta)
+      else:
+        retained = max(0., abs(self._correction) - abs(delta - allowed))
+        self._correction = math.copysign(retained, self._correction)
       self._position_trim = clip_scalar(self._position_trim, -abs(allowed) * speed * speed, abs(allowed) * speed * speed)
     final = base + allowed
     self._remember_command(final)
