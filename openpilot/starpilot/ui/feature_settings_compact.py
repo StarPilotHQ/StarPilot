@@ -19,7 +19,8 @@ from openpilot.starpilot.ui.conditional_feature import confirmation_question as 
 from openpilot.starpilot.ui.controller_feature import SETUP_ACTION, SETUP_QUESTION
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigStepper, BigToggle, GreyBigButton
+from openpilot.starpilot.ui import board
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigConfirmationCircleButton, SettingDescriptionDialog
 
 class FeatureSession(Protocol):
@@ -71,17 +72,16 @@ class FeatureSettingsCompact:
   def _editable(self, row: FeatureRow, refresh: Callable[[], None], page: NavScroller) -> list[BigButton]:
     result: list[BigButton] = []
     directions = (1,) if row.repair_value else (-1, 1) if row.step else (1,)
-    for direction in directions:
-      label = row.label.lower() + (" set " + row.repair_value.lower() if row.repair_value else
+    stepper = board.enabled() and len(directions) == 2
+    for direction in (0,) if stepper else directions:
+      label = row.label.lower() + (" set " + row.repair_value.lower() if row.repair_value else "" if stepper else
                                    " −" if direction < 0 else " +" if row.step else "")
       detail = value_text(row) if row.key == "LaneCenteringStrength" else (row.value + " " + row.unit).strip()
       if row.learned_value:
         detail += " · " + row.learned_value
       elif value_reason(row):
         detail += " · " + value_reason(row)
-      button = BigButton(label, detail)
-
-      def clicked(source=row, direction=direction) -> None:
+      def clicked(direction=direction, source=row) -> None:
         request = row_change(source, direction)
         if request is None:
           return
@@ -92,7 +92,19 @@ class FeatureSettingsCompact:
         elif self.session.feature_request(request):
           refresh()
 
-      button.set_click_callback(clicked)
+      switch = (board.enabled() and not row.step and not row.repair_value and tuple(row.choices) == ("Off", "On") and
+                row.value in row.choices)
+      if stepper:
+        button = BigStepper(label, detail, clicked)
+      elif switch:
+        button = BigToggle(label, (row.learned_value or value_reason(row)).lower(), row.value == "On")
+        def toggled(_checked, button=button, saved=row.value == "On", clicked=clicked) -> None:
+          button.set_checked(saved)
+          clicked()
+        button._toggle_callback = toggled
+      else:
+        button = BigButton(label, detail)
+        button.set_click_callback(clicked)
       result.append(button)
     if row.key == 'steering_delay':
       button = BigButton('actuator delay — automatic', 'restore automatic delay learning')

@@ -8,6 +8,7 @@ from openpilot.starpilot.ui.device_state import DeviceAction, DeviceState
 from openpilot.starpilot.ui.feature_settings_state import FEATURE_BACK_WIDTH, FEATURE_HEADER_HEIGHT
 from openpilot.starpilot.ui.home_state import HomeAction, HomeActionKind
 from openpilot.starpilot.ui.presentation import Profile
+from openpilot.starpilot.ui import board
 from openpilot.starpilot.ui.software_state import SoftwareAction, SoftwareState
 from openpilot.starpilot.ui.toggles_state import ToggleRequest, TogglesState
 
@@ -76,6 +77,7 @@ class SettingsState:
   nav_bar_y: float = 6.0
   nav_bar_alpha: float = 1.0
   force_drive_label: str = "force drive state"
+  board: bool = False
   availability: tuple[DestinationAvailability, ...] = field(default_factory=lambda: tuple(DestinationAvailability(d) for d in Destination))
 
   def destination(self, destination: Destination) -> DestinationAvailability:
@@ -127,7 +129,8 @@ class SettingsInput:
       return None
     if self.profile == Profile.COMPACT:
       for index, (destination, _, _, _, _) in enumerate(compact_menu(state)):
-        if inside((20 + 422 * index + state.compact_scroll_x, state.compact_y + 30, 402, 180)):
+        if inside(board.hub_rect(index, state.compact_scroll_x, state.compact_y) if state.board else
+                  (20 + 422 * index + state.compact_scroll_x, state.compact_y + 30, 402, 180)):
           return destination
       return None
     if inside((0, 511, 40, 140)):

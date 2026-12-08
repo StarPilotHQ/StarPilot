@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 
 from openpilot.starpilot.ui.raylib import rl
 
+from openpilot.starpilot.ui import board
+
 from openpilot.starpilot.ui.settings_state import SettingsState, compact_menu
 from openpilot.starpilot.ui.shell import ShellMode
 from openpilot.system.ui.lib.application import MouseEvent, MousePos, gui_app
@@ -40,10 +42,12 @@ class StarCompactSettings(NavWidget):
 
   def _update_state(self) -> None:
     NavWidget._update_state(self)
-    target = -422 * round(-self._panel.get_offset() / 422)
+    pitch = board.HUB_PITCH if board.enabled() else 422
+    target = -pitch * round(-self._panel.get_offset() / pitch)
     # Project the pairing snapshot after rendering updates the panel offset.
     paired = bool(self.session.adapter.ui_state.prime_state.is_paired())
-    self.session.compact_scroll_x = self._panel.update(self.rect, 20 + len(compact_menu(SettingsState(paired=paired))) * 422,
+    count = len(compact_menu(SettingsState(paired=paired)))
+    self.session.compact_scroll_x = self._panel.update(self.rect, board.hub_content(count) if board.enabled() else 20 + count * 422,
                                                         snap_target=target)
 
   def _render(self, rect) -> None:

@@ -1323,6 +1323,15 @@ export const OnroadLayoutPage = {
       this.state.notice = ''
       showDraftChange()
     },
+    setCompactBoard(enabled) {
+      if (this.state.profile !== 'compact' || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) this.state.draft.compactBoard = true
+      else delete this.state.draft.compactBoard
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
     setBlindSpotLaneShading(enabled) {
       if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
       const before = clone(this.state.draft)

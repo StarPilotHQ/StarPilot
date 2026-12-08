@@ -81,6 +81,7 @@ class WifiIcon(Widget):
 
 
 class WifiButton(BigButton):
+  BOARD = False
   LABEL_PADDING = 98
   LABEL_WIDTH = 402 - 98 - 28  # button width - left padding - right padding
   SUB_LABEL_WIDTH = 402 - BigButton.LABEL_HORIZONTAL_PADDING * 2
@@ -260,6 +261,8 @@ class ForgetButton(Widget):
 
 
 class ScanningButton(BigButton):
+  BOARD = False
+
   def __init__(self):
     super().__init__("", "searching for networks")
     self.set_enabled(False)

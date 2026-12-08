@@ -8,6 +8,7 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.scroll_panel2 import GuiScrollPanel2, ScrollState
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.nav_widget import NavWidget
+from openpilot.starpilot.ui import board
 
 ITEM_SPACING = 20
 LINE_COLOR = rl.GRAY
@@ -80,6 +81,8 @@ class _Scroller(Widget):
     self._pad = pad
 
     self._reset_scroll_at_show = True
+    self._grid = True
+    self._grid_active = False
 
     self._scrolling_to: tuple[float | None, bool, bool] = (None, False, False)  # target offset, block_interrupt, block_widget_interaction
     self._scrolling_to_filter = FirstOrderFilter(0.0, SCROLL_RC, 1 / gui_app.target_fps)
@@ -114,6 +117,18 @@ class _Scroller(Widget):
 
   def set_reset_scroll_at_show(self, scroll: bool):
     self._reset_scroll_at_show = scroll
+
+  def set_grid(self, grid: bool) -> None:
+    self._grid = grid
+
+  def _layout_grid(self) -> None:
+    positions, self._content_size = board.columns([(item.rect.width, item.rect.height) for item in self._visible_items])
+    self._scroll_offset = self._get_scroll(self._visible_items, self._content_size)
+    self._item_pos_filter.update(self._scroll_offset)
+    for item, (x, y) in zip(self._visible_items, positions, strict=True):
+      x, y = self._do_move_animation(item, self._rect.x + x + self._scroll_offset, self._rect.y + y)
+      item.set_position(x, y)
+      item.set_parent_rect(self._rect)
 
   def scroll_to(self, pos: float, smooth: bool = False, block_interrupt: bool = False, block_widget_interaction: bool = False):
     assert smooth or (not block_interrupt and not block_widget_interaction), "Instant scroll cannot block interaction"
@@ -270,6 +285,14 @@ class _Scroller(Widget):
 
   def _layout(self):
     self._visible_items = [item for item in self._items if item.is_visible]
+    self._grid_active = self._grid and self._horizontal and not self._snap_items and board.enabled()
+    for item in self._visible_items:
+      sync = getattr(item, "sync_board", None)
+      if sync is not None:
+        sync(self._grid_active)
+    if self._grid_active:
+      self._layout_grid()
+      return
 
     self._content_size = sum(item.rect.width if self._horizontal else item.rect.height for item in self._visible_items)
     self._content_size += self._spacing * (len(self._visible_items) - 1)
@@ -366,6 +389,15 @@ class _Scroller(Widget):
       rl.draw_rectangle_gradient_h(right_x, int(self._rect.y),
                                    EDGE_SHADOW_WIDTH, int(self._rect.height),
                                    rl.BLANK, rl.Color(0, 0, 0, 204))
+
+    if self._grid_active:
+      overflow = self._content_size - self._rect.width
+      if self._show_scroll_indicator and overflow > 1:
+        width = max(40.0, self._rect.width * self._rect.width / self._content_size)
+        ratio = min(1.0, max(0.0, -self._scroll_offset / overflow))
+        board.rounded(self._rect.x + ratio * (self._rect.width - width), max(self._rect.y, 0) + self._rect.height - 5, width, 3, 1.5,
+                      rl.Color(255, 255, 255, 110))
+      return
 
     # Draw scroll indicator on top of edge shadows
     if self._show_scroll_indicator and len(self._visible_items) > 0:

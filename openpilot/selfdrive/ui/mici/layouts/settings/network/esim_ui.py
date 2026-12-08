@@ -158,6 +158,8 @@ class InstallingProfileDialog(BigDialog):
 
 
 class EsimProfileButton(BigButton):
+  BOARD = False
+
   SUB_LABEL_DISABLED = rl.Color(255, 255, 255, int(255 * 0.585))
   CHECK_ICON_COLOR = rl.Color(255, 255, 255, int(255 * 0.9 * 0.65))
   LABEL_PADDING = 98

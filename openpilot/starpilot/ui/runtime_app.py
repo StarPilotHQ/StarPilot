@@ -51,6 +51,7 @@ from openpilot.starpilot.ui.pip_sidecam import Signals, Rect
 from openpilot.starpilot.ui.onroad_customization import CAMERA_WIDGETS, compact_pip_width, fit_road_snapshot, placement, widget_size
 from openpilot.starpilot.ui.layout_preview_sidebar import SIDEBAR_WIDTH
 from openpilot.starpilot.ui.pip_warning import PiPWarningSource
+from openpilot.starpilot.ui import board
 from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
 from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
 from openpilot.starpilot.ui.sounds_owner import AUTO_PREFIX as SOUND_AUTO_PREFIX, SoundsOwner
@@ -1450,6 +1451,10 @@ class StarShellSession(TeslaSpeedActions):
                                   compact_scroll_x=self.compact_scroll_x, sidebar_expanded=self.sidebar_expanded,
                                   menu_only=self.profile == Profile.COMPACT and mode == ShellMode.SETTINGS,
                                   onroad_view_only=mode == ShellMode.ONROAD, stopped_timer_profile=str(self.profile))
+    document = getattr(self.adapter, "_customization_value", None)
+    board.set_enabled(self.profile == Profile.COMPACT and isinstance(document, dict) and document.get("compactBoard") is True)
+    if board.enabled():
+      snapshot = replace(snapshot, home=replace(snapshot.home, board=True), settings=replace(snapshot.settings, board=True))
     from openpilot.starpilot.ui.onroad_rear_fog import update_rear_fog
     snapshot = update_rear_fog(self, snapshot, onroad=mode == ShellMode.ONROAD)
     if mode == ShellMode.ONROAD and self.profile == Profile.LARGE:

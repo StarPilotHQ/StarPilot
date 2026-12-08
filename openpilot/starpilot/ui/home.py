@@ -12,7 +12,7 @@ from pathlib import Path
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.temperature import format_temperature
 
-from openpilot.starpilot.ui import clip
+from openpilot.starpilot.ui import board, clip
 
 from openpilot.starpilot.ui.home_colors import draw_mode_banner_gradient, mode_atom_color
 from openpilot.starpilot.ui.home_geometry import outside_rounded_border
@@ -109,6 +109,8 @@ class HomeView:
   def render(self, state: HomeState) -> None:
     if self.fonts.profile == Profile.LARGE:
       self._large(state)
+    elif state.board:
+      self._compact_board(state)
     else:
       self._compact(state)
 
@@ -197,7 +199,7 @@ class HomeView:
     else:
       draw_moon(rl.Rectangle(rect.x + rect.width - 97, rect.y + (rect.height - 64) / 2, 64, 64))
 
-  def _mode_atom(self, mode: HomeMode, x: float, y: float):
+  def _mode_atom(self, mode: HomeMode, x: float, y: float, size: float = 48):
     if mode not in self._mode_textures:
       path = validate_home_asset(self.assets, "icons_mici/experimental_mode.png")
       image = rl.load_image(str(path))
@@ -225,7 +227,82 @@ class HomeView:
         if image.data is not None:
           rl.unload_image(image)
     texture = self._mode_textures[mode]
-    rl.draw_texture_pro(texture, rl.Rectangle(0, 0, texture.width, texture.height), rl.Rectangle(x, y, 48, 48), rl.Vector2(0, 0), 0, rl.WHITE)
+    rl.draw_texture_pro(texture, rl.Rectangle(0, 0, texture.width, texture.height), rl.Rectangle(x, y, size, size), rl.Vector2(0, 0), 0, rl.WHITE)
+
+  def _fit(self, text, role, size, width, minimum=13):
+    while size > minimum and self._measure(text, role, size).width > width:
+      size -= 1
+    while text and self._measure(text, role, size).width > width:
+      text = text[:-2].rstrip('…') + '…'
+    return text, size
+
+  def _board_statuses(self, state: HomeState):
+    blue, green, amber = rl.Color(64, 148, 255, 255), rl.Color(70, 214, 120, 255), rl.Color(255, 180, 60, 255)
+    levels = ("No signal", "Weak", "Weak", "Good", "Strong", "Strong")
+    strength = levels[max(0, min(state.network_strength, 5))]
+    if state.network == "wifi":
+      suffix = "none" if state.network_strength == 0 else "medium" if state.network_strength == 3 else "full" if state.network_strength >= 4 else "low"
+      yield "Wi-Fi", strength, blue, lambda x, y: self._icon(f"icons_mici/settings/network/wifi_strength_{suffix}.png", 34, 25, x, y + 4)
+    elif state.network.startswith("cell"):
+      suffix = {0: "none", 2: "low", 3: "medium", 4: "high", 5: "full"}.get(state.network_strength, "none")
+      yield "Cellular", strength, blue, lambda x, y: self._icon(f"icons_mici/settings/network/cell_strength_{suffix}.png", 36, 24, x, y + 4)
+    else:
+      yield "Network", "Offline", board.MUTED, lambda x, y: self._icon("icons_mici/settings/network/wifi_strength_slash.png", 34, 30, x, y + 1, 0.6)
+    mode = {HomeMode.CHILL: ("Chill", "Standard"), HomeMode.EXPERIMENTAL: ("Experimental", "Always on"),
+            HomeMode.CONDITIONAL_EXPERIMENTAL: ("Conditional", "Experimental"), HomeMode.CONDITIONAL_CHILL: ("Conditional", "Chill")}[state.mode]
+    if state.mode == HomeMode.CHILL:
+      yield *mode, board.ACCENT, lambda x, y: draw_moon(rl.Rectangle(x + 2, y + 2, 28, 28))
+    else:
+      yield *mode, board.ACCENT, lambda x, y: self._mode_atom(state.mode, x, y, 32)
+    if state.bluetooth:
+      label = {"connected": "Connected", "on": "On"}.get(state.bluetooth, "Off")
+      yield "Bluetooth", label, blue, lambda x, y: self._board_bluetooth(state.bluetooth, x, y)
+    if state.gpu_present or state.gpu_state in ("loading", "active", "failed", "uncompiled"):
+      failed, loading = state.gpu_state in ("failed", "uncompiled"), state.gpu_state == "loading"
+      icon = "chestnut_orange.png" if failed else "chestnut.png" if loading else "chestnut_green.png"
+      opacity = 0.35 + 0.65 * (0.5 - 0.5 * math.cos(rl.get_time() * 6)) if loading else 1.0
+      label = "Needs attention" if failed else "Loading" if loading else "Ready" if state.gpu_state == "active" else "Connected"
+      yield "Chestnut", label, amber if failed else green, lambda x, y: self._icon("icons_mici/" + icon, 46 if failed else 38, 28, x, y + 2, opacity)
+    if state.jetlink in JETLINK_COLORS:
+      yield "Jetlink", state.jetlink.title(), green, lambda x, y: draw_jetlink(rl.Rectangle(x, y, 28, 30), state.jetlink)
+    if state.recording_audio:
+      yield "Microphone", "Recording", amber, lambda x, y: self._icon("icons_mici/microphone.png", 21, 30, x + 4, y)
+    while True:
+      yield "Settings", "Tap to open", board.MUTED, lambda x, y: self._icon("icons_mici/settings.png", 28, 28, x + 1, y + 2, 0.9)
+
+  def _board_bluetooth(self, state, x, y):
+    texture = self._texture("icons_mici/settings/bluetooth.png", 30, 30)
+    color = BLUETOOTH_COLORS.get(state, BLUETOOTH_COLORS["off"])
+    rl.draw_texture_ex(texture, rl.Vector2(x + 2, y + 1), 0.0, 1.0, color)
+    if state == "off":
+      rl.draw_line_ex(rl.Vector2(x + 4, y + 3), rl.Vector2(x + 30, y + 29), 3.0, color)
+
+  def _compact_board(self, state: HomeState):
+    rl.draw_rectangle_rec(rl.Rectangle(0, 0, 536, 240), board.BACKGROUND)
+    left = rl.Rectangle(10, 12, 300, 216)
+    board.tile(left)
+    rl.draw_rectangle_gradient_h(26, 12, 268, 3, board.ACCENT, rl.Color(64, 148, 255, 255))
+    self._text("StarPilot", FontRole.BRAND, 44, 26, 28, board.TEXT)
+    branch = "Stable" if state.branch in ("StarPilot", "stable") else state.branch
+    detail, size = self._fit(" · ".join(part for part in (state.version, branch, state.commit_date) if part), FontRole.ROMAN, 16, 268)
+    self._text(detail, FontRole.ROMAN, size, 28, 88, board.MUTED)
+    self._text("MODEL", FontRole.SEMI_BOLD, 12, 28, 124, rl.Color(110, 114, 128, 255))
+    models = [part.strip() for part in state.model_label.split("/", 1)] if state.model_label else ["Unavailable"]
+    name, size = self._fit(models[0], FontRole.SEMI_BOLD, 22, 268, 16)
+    self._text(name, FontRole.SEMI_BOLD, size, 28, 140, board.TEXT)
+    if len(models) > 1:
+      name, size = self._fit(models[1], FontRole.ROMAN, 17, 268)
+      self._text(name, FontRole.ROMAN, size, 28, 168, board.MUTED)
+    statuses = self._board_statuses(state)
+    for index in range(4):
+      title, value, accent, draw = next(statuses)
+      x, y = 318 + index % 2 * 108, 12 + index // 2 * 112
+      board.tile(rl.Rectangle(x, y, 100, 104))
+      draw(x + 10, y + 12)
+      text, size = self._fit(title, FontRole.SEMI_BOLD, 16, 84)
+      self._text(text, FontRole.SEMI_BOLD, size, x + 10, y + 56, board.TEXT)
+      text, size = self._fit(value, FontRole.ROMAN, 13, 84, 11)
+      self._text(text, FontRole.ROMAN, size, x + 10, y + 78, accent)
 
   def _compact(self, state: HomeState):
     white = rl.Color(255, 255, 255, 229)

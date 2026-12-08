@@ -53,6 +53,8 @@ export const ONROAD_LAYOUT_TEMPLATE = `
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setBigDisplayPreference('centerSpeedDisplay', value === 'On')" />
           <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'compact'" :row="switchRow('Full-screen camera', state.draft.compactCluster === true, 'Fill the whole screen with the camera and move speed, speed limit, steering and model confidence into the picture.')" :index="0"
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setCompactCluster(value === 'On')" />
+          <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'compact'" :row="switchRow('Board menus', state.draft.compactBoard === true, 'Show home, settings and every settings page as two rows of tiles, with switches and value steppers on the tiles. Swipes stay the same.')" :index="0"
+            :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setCompactBoard(value === 'On')" />
           <p v-if="quickSelectBlocked" class="gx-note" role="status">Quick Select needs space. Move a speed widget clear of either shelf area. Show tap areas to see them.</p>
           <div class="gx-layout__workspace" :inert="busy">
             <section ref="pinned" class="gx-card gx-layout__preview-card" :class="{'is-stuck': state.stuck.pinned}" aria-label="Driving screen preview" :style="{'--layout-ratio': profile.width / profile.height}">

@@ -13,6 +13,7 @@ from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos
 from openpilot.system.ui.widgets.slider import RedBigSlider, BigSlider
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.mici.widgets.button import BigCircleButton, GreyBigButton
+from openpilot.starpilot.ui import board
 
 DEBUG = False
 
@@ -47,6 +48,9 @@ class SettingDescriptionDialog(NavScroller):
     paragraphs = description.splitlines() if "\n" in description else re.split(r"(?<=[.!?])\s+", description.strip())
     # Measure each card so longer text still fits with the actual font and padding.
     for sentence in paragraphs:
+      if board.enabled():
+        cards.append(GreyBigButton("", sentence))
+        continue
       card = GreyBigButton("", "")
       words: list[str] = []
       for word in sentence.split():

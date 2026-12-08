@@ -7,7 +7,8 @@ from typing import Protocol
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest, FeatureSettingsState, row_change
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigStepper, GreyBigButton
+from openpilot.starpilot.ui import board
 
 class SoundsSession(Protocol):
   def sounds_snapshot(self) -> FeatureSettingsState: ...
@@ -36,14 +37,19 @@ class SoundsCompact:
       if not row.available:
         cards.append(GreyBigButton(row.label.lower(), f"{value}. {row.reason}".lower()))
         continue
-      for direction in ((1,) if row.repair_value else (-1, 1)):
-        label = row.label.lower() + (f" set {row.repair_value.lower()}" if row.repair_value else " −" if direction < 0 else " +")
-        button = BigButton(label, value.lower())
-        def clicked(source=row, step=direction) -> None:
+      stepper = board.enabled() and not row.repair_value
+      for direction in ((1,) if row.repair_value else (0,) if stepper else (-1, 1)):
+        label = row.label.lower() + (f" set {row.repair_value.lower()}" if row.repair_value else "" if stepper else
+                                     " −" if direction < 0 else " +")
+        def clicked(step=direction, source=row) -> None:
           request = row_change(source, step)
           if request is not None and self.session.sounds_request(request):
             self._populate(page)
-        button.set_click_callback(clicked)
+        if stepper:
+          button = BigStepper(label, value.lower(), clicked)
+        else:
+          button = BigButton(label, value.lower())
+          button.set_click_callback(clicked)
         cards.append(button)
     page._scroller.items.clear()
     page._scroller.add_widgets(cards)

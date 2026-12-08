@@ -615,6 +615,10 @@ def validate_document(value):
     fields.add('compactCluster')
     if type(value['compactCluster']) is not bool:
       raise ValueError('Invalid compact cluster preference')
+  if 'compactBoard' in value:
+    fields.add('compactBoard')
+    if type(value['compactBoard']) is not bool:
+      raise ValueError('Invalid compact board preference')
   if 'blindSpotLaneShading' in value:
     fields.add('blindSpotLaneShading')
     if type(value['blindSpotLaneShading']) is not bool:
@@ -870,6 +874,8 @@ def validate_document(value):
     result['blindSpotLaneShading'] = True
   if value.get('compactCluster') is True:
     result['compactCluster'] = True
+  if value.get('compactBoard') is True:
+    result['compactBoard'] = True
   if 'showMaxSpeed' in value:
     result['showMaxSpeed'] = value['showMaxSpeed']
   if 'speedDisplayOffset' in value:
