@@ -15,7 +15,7 @@ from openpilot.system.ui.widgets import Widget, device
 from openpilot.system.ui.widgets.keyboard import KEYBOARD_LAYOUTS, BACKSPACE_KEY, ENTER_KEY, SHIFT_ACTIVE_KEY, SHIFT_INACTIVE_KEY
 from openpilot.system.ui.widgets.label import gui_label
 
-_KEYS = {rl.KEY_ENTER: 0xff0d, rl.KEY_KP_ENTER: 0xff0d, rl.KEY_BACKSPACE: 0xff08, rl.KEY_TAB: 0xff09,
+_KEYS: dict[int, int] = {rl.KEY_ENTER: 0xff0d, rl.KEY_KP_ENTER: 0xff0d, rl.KEY_BACKSPACE: 0xff08, rl.KEY_TAB: 0xff09,
          rl.KEY_ESCAPE: 0xff1b, rl.KEY_DELETE: 0xffff, rl.KEY_LEFT: 0xff51, rl.KEY_UP: 0xff52,
          rl.KEY_RIGHT: 0xff53, rl.KEY_DOWN: 0xff54, rl.KEY_HOME: 0xff50, rl.KEY_END: 0xff57,
          rl.KEY_PAGE_UP: 0xff55, rl.KEY_PAGE_DOWN: 0xff56}
@@ -285,7 +285,7 @@ class Browser(Widget):
     super()._process_mouse_events()
 
   def _handle_mouse_press(self, pos: MousePos):
-    self._pressed = next((key for bounds, _, key in self._actions + self._buttons if rl.check_collision_point_rec(pos, bounds)), None)
+    self._pressed = next((key for bounds, _, key in self._actions + self._buttons if rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), bounds)), None)
     if self._pressed is not None or not self._session or not self._session.interactive:
       return
     if point := self._point(pos):
@@ -325,7 +325,8 @@ class Browser(Widget):
 
   def _handle_mouse_release(self, pos: MousePos):
     key, self._pressed = self._pressed, None
-    if key is None or not any(value == key and rl.check_collision_point_rec(pos, bounds) for bounds, _, value in self._actions + self._buttons):
+    if key is None or not any(value == key and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), bounds)
+           for bounds, _, value in self._actions + self._buttons):
       return
     self._reset_input()
     if key in ('update', 'later'):
@@ -386,7 +387,7 @@ class Browser(Widget):
       finally:
         if self._shader is not None:
           rl.end_shader_mode()
-      if self._pointer and self._cursor and rl.check_collision_point_rec(self._cursor, self._image):
+      if self._pointer and self._cursor and rl.check_collision_point_rec(rl.Vector2(self._cursor.x, self._cursor.y), self._image):
         rl.draw_circle_lines(int(self._cursor.x), int(self._cursor.y), 12 * s, theme.text)
     else:
       choices = []

@@ -104,7 +104,7 @@ class BookmarkIcon(Widget):
         continue
       if event.left_pressed:
         self.cancel_gesture()
-        if not can_start or not rl.check_collision_point_rec(event.pos, self._hit_rect):
+        if not can_start or not rl.check_collision_point_rec(rl.Vector2(event.pos.x, event.pos.y), self._hit_rect):
           continue
       elif not self._is_swiping:
         continue

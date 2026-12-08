@@ -3,13 +3,15 @@ from types import SimpleNamespace
 import pytest
 
 from opendbc.can import CANPacker
+from opendbc.car.structs import CarParams
 from opendbc.car.hyundai.adas_drv_interceptor import options
 from opendbc.safety.tests.libsafety import libsafety_py as native
 
 
 @pytest.mark.parametrize('alpha', (False, True))
 @pytest.mark.parametrize('alternate', (False, True))
-def test_interceptor_mode_controls_gated_without_changing_existing_modes(alpha, alternate):
+@pytest.mark.parametrize('repeated_heartbeat', (False, True))
+def test_interceptor_mode_controls_gated_without_changing_existing_modes(alpha, alternate, repeated_heartbeat):
   n = native.libsafety
   pack = CANPacker('hyundai_canfd_generated')
   can = SimpleNamespace(ACAN=0, ECAN=1)
@@ -59,10 +61,11 @@ def test_interceptor_mode_controls_gated_without_changing_existing_modes(alpha, 
 
   for tick in (3000, 13000):
     n.set_timer(tick)
-    rx('INTERCEPTOR_HEARTBEAT', 0, {'CURRENT_SAFETY_MODE': 5, 'CURRENT_SAFETY_PARAM': 1,
-                                    'CURRENT_FEATURE_1': 1, 'CURRENT_FEATURE_2': 1,
-                                    'CURRENT_FEATURE_NAV_SEGMENT': alpha, 'CURRENT_FEATURE_NAV_SEGMENT_UPDATE': alpha,
-                                    'CURRENT_FEATURE_NAV_PROFILE': alpha})
+    heartbeat = pkt(pack.make_can_msg('INTERCEPTOR_HEARTBEAT', 0, {
+      'CURRENT_SAFETY_MODE': 5, 'CURRENT_SAFETY_PARAM': 1, 'CURRENT_FEATURE_1': 1, 'CURRENT_FEATURE_2': 1,
+      'CURRENT_FEATURE_NAV_SEGMENT': alpha, 'CURRENT_FEATURE_NAV_SEGMENT_UPDATE': alpha, 'CURRENT_FEATURE_NAV_PROFILE': alpha,
+    }))
+    assert n.safety_rx_hook(heartbeat)
     assert bool(n.safety_tx_hook(steering())) == (tick == 13000)
   assert not n.safety_tx_hook(scc(1.0))
   assert not n.safety_tx_hook(scc(4.0))
@@ -86,7 +89,11 @@ def test_interceptor_mode_controls_gated_without_changing_existing_modes(alpha, 
   assert not n.safety_tx_hook(scc(1.0))
   rx('LFA', 0, {})
   assert n.safety_tx_hook(steering())
-  n.set_timer(115000)
+  if repeated_heartbeat:
+    n.set_timer(14000)
+    assert n.safety_rx_hook(heartbeat)
+  else:
+    n.set_timer(115000)
   assert n.safety_fwd_hook(2, camera_addr) == 0
   assert not n.safety_tx_hook(steering())
   assert not n.safety_tx_hook(scc(0))
@@ -211,6 +218,7 @@ def test_direct_angle_feedback_and_display_keep_factory_faults(word):
   assert n.safety_tx_hook(pkt(feedback))
   assert not n.safety_tx_hook(pkt(feedback))
   assert n.safety_fwd_hook(2, 0x110) == -1
+  assert n.safety_fwd_hook(2, 0x362) == 0
   unsafe, _ = angle_frames(packer, can, True, 360., .5, camera)
   assert not n.safety_tx_hook(pkt(unsafe))
   for frame in display_frames(packer, can, interceptor, 5, 12_000_000, True, control, state, 80, alpha):
@@ -220,3 +228,41 @@ def test_direct_angle_feedback_and_display_keep_factory_faults(word):
   rx('LFA_ALT', 0, {'FCA_ESA_ActvSta': 1})
   assert not n.safety_tx_hook(pkt(direct))
   assert n.safety_fwd_hook(2, 0x110) == 0
+
+def test_interceptor_longitudinal_modes_are_closed_in_release():
+  release = native.ffi.dlopen(native._build_libsafety(release=True))
+  packer = CANPacker('hyundai_canfd_generated')
+  address, data, bus = options(packer, SimpleNamespace(ACAN=0, ECAN=1), True)
+  message = native.make_CANPacket(address, bus, data)
+  for word in (0xD015, 0xD095, 0xD495, 0xDC95):
+    release.init_tests()
+    assert release.set_safety_hooks(28, word) == 0
+    assert not release.safety_config_valid()
+    assert not release.safety_tx_hook(message)
+
+
+def test_ev9_interceptor_checks_independent_angle_and_ordinary_cruise_outputs():
+  n = native.libsafety
+  try:
+    if n.set_safety_hooks(CarParams.SafetyModel.allOutput, 0) != 0:
+      pytest.skip('The EV9 interceptor longitudinal profile is debug-only')
+    n.set_alternative_experience(32)
+    assert n.set_safety_hooks(CarParams.SafetyModel.hyundaiCanfd, 0xDC95) == 0
+    n.init_tests()
+    n.set_alternative_experience(32)
+    n.set_timer(1_000_000)
+    packer = CANPacker('hyundai_canfd_generated')
+    address, data, bus = options(packer, SimpleNamespace(ACAN=0, ECAN=1), True)
+    assert n.safety_tx_hook(native.make_CANPacket(address, bus, data))
+    n.set_controls_allowed(False)
+    # Interceptor presence alone cannot authorize an angle command or a stock RESUME.
+    angle = bytearray(24)
+    angle[3] = 0x20
+    assert not n.safety_tx_hook(native.make_CANPacket(0xCB, 1, angle))
+    resume = bytearray(8)
+    resume[2] = 1
+    assert not n.safety_tx_hook(native.make_CANPacket(0x1CF, 1, resume))
+    assert n.aol_get_permission_mask() == 0
+  finally:
+    n.set_alternative_experience(0)
+    n.set_safety_hooks(0, 0)

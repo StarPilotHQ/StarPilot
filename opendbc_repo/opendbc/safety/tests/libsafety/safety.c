@@ -467,6 +467,23 @@ unsigned int safety_test_tesla_sync_state(void) {
     (tesla_sync_native_active ? 512U : 0U) | ((tesla_sync_steps != 0U) ? 1024U : 0U) | (tesla_sync_tokens << 16U);
 }
 
+bool safety_test_hyundai_stock_torque_aol_param(uint16_t param) {
+  return hyundai_canfd_stock_torque_aol_param(param);
+}
+
+// A test-only mismatched catalog must leave the Niro mirror without any TX or RX authority.
+bool safety_test_hyundai_niro_foreign_catalog(void) {
+  bool denied = false;
+#ifdef ALLOW_DEBUG
+  set_safety_hooks(SAFETY_HYUNDAI_CANFD, 1U);
+  niro_mirror.active = true;
+  const safety_config config = hyundai_canfd_init_validated(1U);
+  denied = !niro_mirror.active && (config.rx_checks_len == 0) && (config.tx_msgs_len == 0);
+  set_safety_hooks(SAFETY_SILENT, 0U);
+#endif
+  return denied;
+}
+
 // A real foreign catalog must fail closed instead of acquiring the GV60 heartbeat.
 bool safety_test_hyundai_gv60_catalog_rejection(bool alternate) {
   bool rejected = false;

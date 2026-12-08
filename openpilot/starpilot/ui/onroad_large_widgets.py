@@ -248,6 +248,7 @@ class SteeringWheelWidget:
     if rotation:
       destination.x, destination.y = x + radius, y + radius
       origin = rl.Vector2(size * .375, size * .375)
+    assert self._texture is not None
     rl.draw_texture_pro(self._texture, rl.Rectangle(0, 0, 144, 144), destination, origin, rotation, color)
 
   def close(self) -> None:

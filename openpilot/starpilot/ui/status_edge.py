@@ -314,6 +314,7 @@ class StatusEdge:
       self.corner_key = key
     left, top = int(rect.x - stroke), int(rect.y - stroke)
     w, h = int(rect.width + 2 * stroke), int(rect.height + 2 * stroke)
+    assert self.corner_mask is not None
     side = self.corner_mask.width
     for y in (top, top + h - stroke):
       rl.draw_rectangle(left + side, y, w - 2 * side, stroke, color)
@@ -422,6 +423,7 @@ class StatusEdge:
       self.established_role = role
       self.sweep.advance(now)
       rl.update_texture(self.texture, self.sweep.pixels)
+    assert self.shader is not None
     rl.begin_shader_mode(self.shader)
     try:
       if resized or getattr(self, '_uploaded_geometry', None) is not self.geometry:

@@ -102,6 +102,24 @@
           "ordinal": {
             "explicit": 40
           }
+        },
+        {
+          "slot": {
+            "offset": 9,
+            "type": {
+              "uint8": null
+            },
+            "defaultValue": {
+              "uint8": 0
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "toyotaDashGap",
+          "codeOrder": 41,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 41
+          }
         }
       ]
     },
@@ -1051,6 +1069,24 @@
           "discriminantValue": 65535,
           "ordinal": {
             "explicit": 8
+          }
+        },
+        {
+          "slot": {
+            "offset": 1,
+            "type": {
+              "float32": null
+            },
+            "defaultValue": {
+              "float32": 0.0
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "extraBoostMps2",
+          "codeOrder": 9,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 9
           }
         }
       ]

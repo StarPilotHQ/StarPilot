@@ -56,6 +56,11 @@ function reportTypeCard(base,channel){
   return privateCard('**Change report type**',[row({type:3,custom_id:base+'reportType:'+channel,placeholder:'Choose the new report type',options})]);
 }
 
+function drivingTypeCard(channel){
+  const options=Object.entries(reportTypes).filter(([value])=>value!=='driving').map(([value,[label]])=>({label,value}));
+  return privateCard('**Move to Companion support**\nChoose the report type. This copies the report into a new Companion ticket and closes this driving thread.',[row({type:3,custom_id:'refer:type:'+channel,placeholder:'Choose the new report type',options})]);
+}
+
 function staffMenu(base,channel){
   const options=staffActions.map(([value,icon,description])=>({
     label:titles[value], value, description, emoji:{name:icon}
@@ -91,7 +96,7 @@ async function ticketStaffMenu(i,env){
     if(i.data?.name!=='test-app')return staffMenu(base,channel);
     return privateCard('**Request app beta testing**',[row({type:2,style:1,label:'Prepare testing request',custom_id:base+'appTesting:'+channel})]);
   }
-  if(i.channel?.parent_id&&i.channel.parent_id!==supportForum)return;
+  if(i.channel?.parent_id&&i.channel.parent_id!==supportForum)return i.data?.name==='change-report-type'?drivingTypeCard(i.channel_id):undefined;
   const referrals=env.REPORTS.get(env.REPORTS.idFromName('driving-referral-review'));
   const response=await referrals.fetch('https://reports/referrals/ticket',{method:'POST',body:JSON.stringify({channel:i.channel_id})});
   const linked=response.ok?await response.json():null;

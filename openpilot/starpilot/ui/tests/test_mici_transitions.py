@@ -171,11 +171,16 @@ def camera(monkeypatch):
   view._switching = True
   view.frame = NS(owner=view.client)
   view.available_streams = [view._stream_type, view._target_stream_type]
-  view.texture_y = NS(id=1)
-  view.texture_uv = NS(id=2)
+  view.texture_y = base_cameraview.rl.Texture()
+  view.texture_y.id = 1
+  view.texture_uv = base_cameraview.rl.Texture()
+  view.texture_uv.id = 2
   monkeypatch.setattr(view, 'egl_images', {0: 'old-image'}, raising=False)
-  view.shader = NS(id=3)
-  view.egl_texture = NS(id=4)
+  view.shader = base_cameraview.rl.Shader()
+  view.shader.id = 3
+  view._software_renderer = False
+  view.egl_texture = base_cameraview.rl.Texture()
+  view.egl_texture.id = 4
   view._texture_needs_update = False
   view.last_connection_attempt = 99.0
   view._draw_placeholder = Mock()

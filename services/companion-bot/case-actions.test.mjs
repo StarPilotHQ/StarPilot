@@ -423,3 +423,27 @@ test('a rate limited rename still posts the testing request and applies the stat
   assert.ok(thread.applied_tags.includes('1565237023265263657'));
   assert.equal(thread.name,'🟠 Sentry preview');
 });
+
+test('change report type in a driving thread offers a private move to Companion support',async t=>{
+  const {privateStaffCommand}=await import('./case-actions.mjs');
+  const channel='1574085782967292087';
+  const runtime={REPORTS:{idFromName:k=>k,get:()=>({fetch:async()=>Response.json({id:'sage'})})}};
+  const cards=[];
+  t.mock.method(globalThis,'fetch',async(url,o)=>{
+    assert.equal(o.method,'PATCH');
+    cards.push(JSON.parse(o.body));
+    return Response.json({});
+  });
+  for(const name of ['change-report-type','companion-staff-action']){
+    const i={guild_id:'1387432184121393333',channel_id:channel,channel:{parent_id:'1574085782967292000'},application_id:'9',token:'fixture',member:{roles:['sage']},data:{name}};
+    let done;
+    await privateStaffCommand(i,runtime,{waitUntil:p=>{done=p;}});
+    await done;
+  }
+  const picker=JSON.stringify(cards[0]);
+  assert.ok(cards[0].flags & 64);
+  assert.ok(picker.includes('refer:type:'+channel));
+  assert.ok(picker.includes('"value":"starport"'));
+  assert.ok(!picker.includes('"value":"driving"'));
+  assert.match(JSON.stringify(cards[1]),/Could not find a saved Companion report/);
+});

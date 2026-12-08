@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_circle_gradient_legacy, rl
 
 from opendbc.car.structs import car
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
@@ -148,7 +148,7 @@ class CompactHudRenderer:
       try:
         rl.draw_circle_gradient(rl.Vector2(81 + mx, 81 + my), 81, shadow, rl.BLANK)
       except (RuntimeError, TypeError):
-        rl.draw_circle_gradient(int(81 + mx), int(81 + my), 81, shadow, rl.BLANK)
+        draw_circle_gradient_legacy(int(81 + mx), int(81 + my), 81, shadow, rl.BLANK)
       red, green, blue, alpha = rgba(state.customization, "text", "compact", "max_speed")
       color = rl.Color(red, green, blue, int(alpha * 0.9 * set_speed_alpha))
       speed_size = 112
@@ -173,6 +173,7 @@ class CompactHudRenderer:
     if ((state.alert.size == AlertSize.NONE or steer_warning) and wheel_alpha > 1 and
         placement(state.customization, "compact", "steering_wheel")["enabled"]):
       self.prepare()
+      assert self._wheel is not None
       size, _ = widget_size(state.customization, "compact", "steering_wheel")
       left, top = pos["x"], pos["y"]
       if bounds is not None:

@@ -57,7 +57,7 @@ class StarCompactSettings(NavWidget):
     NavWidget._handle_mouse_event(self, mouse_event)
     if mouse_event.left_down and not mouse_event.left_pressed:
       self.session.move(self.mode, mouse_event.pos.x - self.rect.x, mouse_event.pos.y - self.rect.y)
-    elif mouse_event.left_released and not rl.check_collision_point_rec(mouse_event.pos, self.rect):
+    elif mouse_event.left_released and not rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), self.rect):
       self.session.cancel()
 
   def _handle_mouse_press(self, mouse_pos: MousePos) -> None:

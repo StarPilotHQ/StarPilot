@@ -73,7 +73,7 @@ _params = None
 
 
 def parked() -> bool:
-  """Ignition off as openpilot sees it. Any failure reads as "car on", which keeps the old always-on behaviour."""
+  """Ignition off as openpilot sees it. Any failure reads as "car on", which keeps the old always-on behavior."""
   global _params
   try:
     if _params is None:

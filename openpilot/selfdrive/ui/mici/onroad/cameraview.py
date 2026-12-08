@@ -97,6 +97,7 @@ class CameraView(BaseCameraView):
     self.client = VisionIpcClient(name, stream_type, conflate=True)
 
   def _init_color_uniforms(self, stream_type: VisionStreamType):
+    assert self.shader is not None
     self._engaged_loc = rl.get_shader_location(self.shader, "engaged")
     self._engaged_val = np.array([1], dtype=np.int32)
     self._color_strength_loc = rl.get_shader_location(self.shader, "color_strength")
@@ -196,6 +197,7 @@ class CameraView(BaseCameraView):
 
 
   def _update_texture_color_filtering(self):
+    assert self.shader is not None
     self._color_strength_val[0] = road_color_strength(ui_state)
     self._engaged_val[0] = 1 if ui_state.status != UIStatus.DISENGAGED else 0
     self._enhance_driver_val[0] = int(self._stream_type == VisionStreamType.VISION_STREAM_CABIN)

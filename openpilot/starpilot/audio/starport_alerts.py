@@ -34,7 +34,7 @@ class AlertTap:
     self.sound, self.cursor = sound, end
     if end <= start or sound not in owner.loaded_sounds:
       return
-    if not self.connected():
+    if not self.connected() or (sock := self.sock) is None:
       return
     try:
       samples = owner.loaded_sounds[sound]
@@ -45,7 +45,7 @@ class AlertTap:
         part = samples[offset:offset + count]
       else:
         part = samples.take(np.arange(offset, offset + count), mode='wrap')
-      self.sock.send((part * 32768).clip(-32768, 32767).astype('<i2').tobytes())
+      sock.send((part * 32768).clip(-32768, 32767).astype('<i2').tobytes())
     except OSError:
       if self.sock is not None:
         self.sock.close()

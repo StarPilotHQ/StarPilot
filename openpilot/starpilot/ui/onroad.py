@@ -206,9 +206,10 @@ class OnroadView:
       self._fade_path = asset_directory / "icons_mici/onroad/onroad_fade.png"
       self._fade: rl.Texture | None = None
 
-  def _prepare_compact_fade(self) -> None:
+  def _prepare_compact_fade(self) -> rl.Texture:
     if self._fade is None:
       self._fade = _load_fade(self._fade_path)
+    return self._fade
 
 
   def render(self, state: OnroadState) -> None:
@@ -589,8 +590,8 @@ class OnroadView:
         if not driver_camera:
           cluster.backdrop(state)
       else:
-        self._prepare_compact_fade()
-        rl.draw_texture_ex(self._fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
+        fade = self._prepare_compact_fade()
+        rl.draw_texture_ex(fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
       if ordered:
         clip.end_scissor_mode()
         clip.begin_scissor_mode(0, 0, 536, 240)
