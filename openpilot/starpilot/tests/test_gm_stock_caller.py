@@ -27,7 +27,17 @@ def pedal_event_expression():
                      for call in (statement.value,))]
   if len(matches) != 1:
     raise AssertionError("SelfdriveD pedal predicate changed; review its caller")
-  return compile(ast.Expression(matches[0]), "SelfdriveD.pedalPressed", "eval")
+  predicate = matches[0]
+  assignments = {}
+  for node in ast.walk(tree):
+    if isinstance(node, ast.Assign) and node.lineno < predicate.lineno:
+      for name in node.targets:
+        if isinstance(name, ast.Name) and name.id in {"kona_pedal_guard", "disengage_on_gas"}:
+          assert name.id not in assignments
+          assignments[name.id] = node
+  result = ast.Assign(targets=[ast.Name(id="pedal_pressed", ctx=ast.Store())], value=predicate)
+  program = ast.Module(body=[assignments["kona_pedal_guard"], assignments["disengage_on_gas"], result], type_ignores=[])
+  return compile(ast.fix_missing_locations(program), "SelfdriveD.pedalPressed", "exec")
 
 
 class TestGMStockCaller(unittest.TestCase):
@@ -50,7 +60,9 @@ class TestGMStockCaller(unittest.TestCase):
           previous = car.CarState.new_message()
           events = Events()
           producer = NS(CS_prev=previous, disengage_on_accelerator=accelerator_disengage)
-          if eval(predicate, {"CS": cs, "self": producer, "previous": previous}):
+          namespace = {"CS": cs, "self": producer, "previous": previous}
+          exec(predicate, namespace)
+          if namespace["pedal_pressed"]:
             events.add(log.OnroadEvent.EventName.pedalPressed)
           machine = StateMachine()
           machine.state = log.SelfdriveState.OpenpilotState.enabled

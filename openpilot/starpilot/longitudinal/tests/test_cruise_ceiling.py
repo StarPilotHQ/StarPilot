@@ -155,7 +155,7 @@ class NativePlannerCeilingTests(unittest.TestCase):
   def test_force_decel_uses_full_braking_and_keeps_ordinary_cruise_response(self):
     for end_to_end in (False, True):
       with self.subTest(end_to_end=end_to_end):
-        def final_target(force):
+        def final_target(force, end_to_end=end_to_end):
           planner = LongitudinalPlanner(self.cp, init_v=V_EGO)
           sm, _ = messages(e2e=end_to_end, force=force)
           sm["carState"].vCruise = 50.

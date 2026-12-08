@@ -107,7 +107,8 @@ def _parse(command: bytes):
     action, branch, commit = parts
   except (UnicodeError, ValueError):
     raise UpdaterControlError('Invalid updater control message') from None
-  if not command.endswith(b'\n') or action not in ('update-anyway', 'update', 'fast', 'rollback', 'versions') or _command(action, branch, commit) + b'\n' != command:
+  if (not command.endswith(b'\n') or action not in ('update-anyway', 'update', 'fast', 'rollback', 'versions') or
+      _command(action, branch, commit) + b'\n' != command):
     raise UpdaterControlError('Invalid updater control message')
   return action, branch, commit
 
