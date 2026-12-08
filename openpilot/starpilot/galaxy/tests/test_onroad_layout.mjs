@@ -1361,8 +1361,8 @@ console.log('Display options, target switching and reload during polling passed'
   assert.equal(documentHelpers.overlapsReserved(profile, 'cruise_limits', 88, 535, sample.document.layouts.large), true)
   delete profile.widgets.torque_bar.confirmationObstacle
   assert.equal(documentHelpers.overlapsReserved(profile, 'cruise_limits', 88, 535, sample.document.layouts.large), false)
-  profile.widgets.cruise_limits.height = 276
-  assert.equal(documentHelpers.overlapsReserved(profile, 'cruise_limits', 88, 500, sample.document.layouts.large), true)
+  profile.widgets.cruise_limits.height = 252
+  assert.equal(documentHelpers.overlapsReserved(profile, 'cruise_limits', 88, 520, sample.document.layouts.large), true)
 }
 
 

@@ -49,7 +49,7 @@ def test_v4_migration_preserves_settings_and_clamps_only_enlarged_widgets():
   old_speed = dict(doc['layouts']['large']['current_speed'])
   migrated = validate_document(doc)
   assert migrated['version'] == 19
-  assert migrated['layouts']['large']['cruise_limits']['x'] == 1391
+  assert migrated['layouts']['large']['cruise_limits']['x'] == 1654
   assert migrated['layouts']['large']['current_speed'] == old_speed
   assert migrated['speedSources'] is True
   assert rgba(migrated, 'cardFill', 'large', 'cruise_limits') == (18, 52, 86, 120)

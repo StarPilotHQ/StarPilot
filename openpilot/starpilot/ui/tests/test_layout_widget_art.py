@@ -66,7 +66,7 @@ def test_native_prompt_art_parses_in_galaxy_and_reports_obscured_widgets(profile
     x, y, obscured = 200, 0, 'driver_monitor'
   else:
     layout['cruise_limits']['x'] = 600
-    x, y, obscured = 900, 80, 'current_speed'
+    x, y, obscured = 700, 80, 'current_speed'
   for key in ('clock', 'driving_mode_descriptions'):
     layout[key].update(enabled=True, x=x, y=y)
   document = validate_document(document)
@@ -87,7 +87,7 @@ def test_native_prompt_art_parses_in_galaxy_and_reports_obscured_widgets(profile
           bounds = image.crop((x, y, x + sign['width'], y + sign['height'])).getchannel('A').getbbox()
           if bounds:
             left, top, right, bottom = bounds
-            if key == 'current_speed':
+            if key == 'current_speed' and not sign.get('horizon'):
               ink_left, ink_top, ink_width, ink_height = sign['ink']
               assert [ink_top, ink_height] == [top, bottom - top] and ink_left <= left and ink_left + ink_width >= right
               assert ink_width > (right - left) * 1.3, "room for a three-digit speed"

@@ -89,7 +89,7 @@ class ProjectionLayoutOwner:
             'available': available, 'editable': bool(available and self.parked()), 'valid': valid,
             'reason': reason, 'retainedLayout': raw is not None,
             'colors': {'palette': base['palette'], 'widgetColors': base['widgetColors']['large'],
-                       'roadColors': base['roadColors']['large']}}
+                       'roadColors': base['roadColors']['large'], 'borderWidth': base.get('borderWidth', 100)}}
 
   def save(self, payload, *, session_valid):
     if type(payload) is not dict or set(payload) != {'revision', 'document'} or type(payload['revision']) is not str:

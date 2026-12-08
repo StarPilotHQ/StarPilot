@@ -200,10 +200,10 @@ class TestOnroadAxes(unittest.TestCase):
         fonts.measure.return_value = NS(width=20, height=10)
         fonts.vertical_ink.return_value = (0, 10)
         fonts.horizontal_ink.return_value = (0, 20)
-        with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card"), patch.object(rl, "draw_line_ex"):
+        with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card"), patch.object(rl, "draw_line_ex"), \
+             patch.object(rl, "draw_rectangle"), patch("openpilot.starpilot.ui.horizon.label") as hlabel:
           UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), state)
-        from openpilot.starpilot.ui.tests.test_unified_speed_native import foreground_calls
-        label_color = foreground_calls(fonts.draw)[0].args[-1]
+        label_color = hlabel.call_args_list[0].args[-1]
         self.assertEqual(rgba(label_color), (255, 255, 255, 255))
         fonts.profile = Profile.COMPACT
         compact = CompactHudRenderer(fonts, Path("/unused"))
@@ -724,10 +724,10 @@ class TestOnroadAxes(unittest.TestCase):
     fonts.measure.return_value = NS(width=20, height=10)
     fonts.vertical_ink.return_value = (0, 10)
     fonts.horizontal_ink.return_value = (0, 20)
-    with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card"), patch.object(rl, "draw_line_ex"):
+    with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card"), patch.object(rl, "draw_line_ex"), \
+         patch.object(rl, "draw_rectangle"), patch("openpilot.starpilot.ui.horizon.label") as hlabel:
       UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), state)
-    from openpilot.starpilot.ui.tests.test_unified_speed_native import foreground_calls
-    self.assertEqual(rgba(foreground_calls(fonts.draw)[0].args[-1]), (255, 255, 255, 255))
+    self.assertEqual(rgba(hlabel.call_args_list[0].args[-1]), (255, 255, 255, 255))
     fonts.profile = Profile.COMPACT
     compact = CompactHudRenderer(fonts, Path("/unused"))
     with patch("openpilot.starpilot.ui.onroad_compact_widgets.rl.draw_circle_gradient"):

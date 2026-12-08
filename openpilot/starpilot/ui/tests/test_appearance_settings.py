@@ -625,13 +625,12 @@ class AppearanceSettingsTests(unittest.TestCase):
     fonts.measure.return_value = NS(width=10, height=20)
     fonts.vertical_ink.side_effect = lambda text, role, size: (0., size * .7)
     fonts.horizontal_ink.return_value = (0., 10.)
-    with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card") as card, patch.object(rl, "draw_line_ex"):
+    with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card") as card, \
+         patch.object(rl, "draw_line_ex"), patch.object(rl, "draw_rectangle"), \
+         patch("openpilot.starpilot.ui.horizon.label") as hlabel:
       UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), base)
       card.assert_not_called()
-      from openpilot.starpilot.ui.tests.test_unified_speed_native import foreground_calls
-      x, y = foreground_calls(fonts.draw)[0].args[3:5]
-      self.assertAlmostEqual(x, 175)
-      self.assertAlmostEqual(y, 125.55, places=2)  # SET centers on the sign beside it
+      self.assertEqual([c.args[0] for c in hlabel.call_args_list[:2]], ['MAX', '37'])
     for profile in (Profile.LARGE, Profile.COMPACT):
       view = onroad.OnroadView.__new__(onroad.OnroadView)
       view._fade = Mock()

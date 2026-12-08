@@ -83,20 +83,27 @@ class TestSlcTouch(unittest.TestCase):
         left, top, right, bottom = control.bounds
         x, y = (left + right) / 2, (top + bottom) / 2
         for drift in (0, 6, 12):
-          tap_sign(touch, current)
+          if not touch.present(current).slc_prompt_open:
+            tap_sign(touch, current)
           touch.press(x, y, current)
           self.assertEqual(touch.pressed_action, control.request)
           touch.release(x + drift, y + drift, current)
           self.assertEqual(emitted.pop(), control.request)
-        tap_sign(touch, current)
+        if not touch.present(current).slc_prompt_open:
+          tap_sign(touch, current)
         touch.press(x, y, current)
         touch.move(right + 1, y, current)
         touch.release(x, y, current)
         self.assertFalse(emitted)
         self.assertIsNone(touch.pressed_action)
-      tap_sign(touch, current)
-      x = (controls[0].bounds[2] + controls[1].bounds[0]) / 2
-      y = (controls[0].bounds[1] + controls[0].bounds[3]) / 2
+      if not touch.present(current).slc_prompt_open:
+        tap_sign(touch, current)
+      if profile == Profile.LARGE:
+        x = (controls[0].bounds[0] + controls[0].bounds[2]) / 2
+        y = (controls[0].bounds[3] + controls[1].bounds[1]) / 2
+      else:
+        x = (controls[0].bounds[2] + controls[1].bounds[0]) / 2
+        y = (controls[0].bounds[1] + controls[0].bounds[3]) / 2
       touch.press(x, y, current)
       touch.release(x, y, current)
       self.assertFalse(emitted)

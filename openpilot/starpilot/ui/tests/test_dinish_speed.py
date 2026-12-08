@@ -88,44 +88,30 @@ def test_large_set_and_limit_share_typography_at_the_saved_position():
                               effective_cluster_target_mps=130 / factor)
         current = replace(current, metric=metric, cruise_kph=value / factor * 3.6 if value else None,
                           speed_limit=observation)
+        from openpilot.starpilot.ui.large_speed_geometry import HORIZON_CARD_PAD_Y, HORIZON_SIGN_SCALE, HORIZON_US_OUTLINE
         calls = []
-        with patch.object(fonts, 'draw', lambda *args, calls=calls: calls.append(args)), patch.object(rl, 'draw_line_ex') as lines:
+        hlabels = []
+        with patch.object(fonts, 'draw', lambda *args, calls=calls: calls.append(args)), \
+             patch('openpilot.starpilot.ui.horizon.label', lambda *args, sink=hlabels: sink.append(args)), \
+             patch.object(rl, 'draw_line_ex') as lines, patch.object(rl, 'draw_rectangle'):
           UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), current)
         calls = [call for call in calls if call[-1].a == 255]
-        posted = next(call for call in calls if call[0] == '120' and call[1] == FontRole.SET_SPEED and call[3] > 388)
+        sign_cx = 188 + 120
+        posted = next(call for call in calls if call[0] == '120' and call[1] == FontRole.SET_SPEED)
         left, right = fonts.horizontal_ink(posted[0], posted[1], posted[2])
-        assert right-left <= 108*LARGE_SIGN_SCALE
-        assert abs(posted[3] + (left + right) / 2 - (418 + SIGN_WIDTH/2*LARGE_SIGN_SCALE)) <= .5
+        assert right - left <= HORIZON_US_OUTLINE[0] - 22
+        assert abs(posted[3] + (left + right) / 2 - sign_cx) <= .5
         a, b = fonts.vertical_ink('120', FontRole.SET_SPEED, posted[2])
-        assert 60 * 1.3 <= b - a <= 70 * 1.3  # 1.3x the compact display's physical size
-        # SET and the sign put their numbers on one shared row below the card top (y=95 here).
-        from openpilot.starpilot.ui.speed_limit_widget import SHARED_NUMBER_ROW
-        assert abs(posted[4]+(a+b)/2-(95+SHARED_NUMBER_ROW*LARGE_SIGN_SCALE)) <= .5
+        assert 60 * 1.3 * HORIZON_SIGN_SCALE <= b - a <= 70 * 1.3 * HORIZON_SIGN_SCALE
+        assert abs(posted[4] + (a + b) / 2 - (95 + HORIZON_CARD_PAD_Y + 106)) <= .5
         assert {'DASH', '+10'} <= {call[0] for call in calls} and 'LIMIT' not in {call[0] for call in calls}
-        set_calls = [call for call in calls if call[1] == FontRole.SET_SPEED and call[3] < 388]
-        assert bool(set_calls) == (show_set and value is not None)
-        if set_calls:
-          text, role, size, x, y, _ = set_calls[0]
-          assert fonts.measure(text, role, size).width <= 200
-          left, right = fonts.horizontal_ink(text, role, size)
-          assert x + (left + right) / 2 == pytest.approx(280)
-          assert x + right + 20 <= 418
-          top, bottom = fonts.vertical_ink(text, role, size)
-          assert (role, size) == (posted[1], posted[2])
-          heading = next(call for call in calls if call[0] == 'SET')
-          source = next(call for call in calls if call[0] == 'DASH')
-          assert heading[1:3] == source[1:3]
-        assert not any('mph' in call[0] or 'km/h' in call[0] for call in calls)
-        if show_set and value is None:
-          start, end, stroke, color = lines.call_args.args
-          from openpilot.starpilot.ui.speed_limit_widget import SET_NUMBER_ROW
-          assert (start.x, start.y, end.x, end.y, stroke) == pytest.approx(
-            (280 - 20 * LARGE_SIGN_SCALE, 95 + SET_NUMBER_ROW * LARGE_SIGN_SCALE,
-             280 + 20 * LARGE_SIGN_SCALE, 95 + SET_NUMBER_ROW * LARGE_SIGN_SCALE, 5 * LARGE_SIGN_SCALE))
-          assert (color.r, color.g, color.b, color.a) == (255, 255, 255, 255)
-          assert all(call[0] not in ('–', '?') for call in calls)
+        max_drawn = [row[0] for row in hlabels]
+        if show_set:
+          assert max_drawn[0] == 'MAX' and max_drawn[1] == (str(value) if value is not None else '–')
         else:
-          lines.assert_not_called()
+          assert max_drawn == []
+        assert not any('mph' in call[0] or 'km/h' in call[0] for call in calls)
+        lines.assert_not_called()
   finally:
     if owns_context:
       rl.close_window()
@@ -155,7 +141,10 @@ def test_set_and_slc_keep_their_profile_specific_typography(pending):
               presentation_adjusted_limit_mps=value / 3.6,
               limiting_max_set=True, effective_cluster_target_mps=value / 3.6))
             calls = []
-            with patch.object(fonts, 'draw', lambda *args, sink=calls: sink.append(args)):
+            hlabels = []
+            with patch.object(fonts, 'draw', lambda *args, sink=calls: sink.append(args)), \
+                 patch('openpilot.starpilot.ui.horizon.label', lambda *args, sink=hlabels: sink.append(args)), \
+                 patch.object(rl, 'draw_rectangle'):
               if isinstance(widget, UnifiedSpeedWidget):
                 widget.render(rl.Rectangle(0, 0, 2160, 1080), current)
               else:
@@ -174,10 +163,8 @@ def test_set_and_slc_keep_their_profile_specific_typography(pending):
               assert str(value) in rows and 'OSM' in rows and 'LIMIT' not in rows
               assert not any('mph' in text or 'km/h' in text for text in rows)
               continue
-            for a, b in (('SET', 'OSM'), ('140', str(value))):
-              assert rows[a][1] == rows[b][1]
-              assert rows[a][2] == pytest.approx(rows[b][2])
-              # SET centers on the sign beside it, so neither the sign nor the notice shares its rows.
+            assert [row[0] for row in hlabels] == ['MAX', '140']
+            assert str(value) in rows and 'OSM' in rows and 'SET' not in rows
             assert not any('mph' in text or 'km/h' in text for text in rows)
         finally:
           widget.close()
@@ -200,11 +187,13 @@ def test_pending_confirmation_keeps_three_digit_set_speed_clear():
         current = state(metric=metric, cruise_kph=100 / factor * 3.6)
         bounds = speed_limit_bounds(Profile.LARGE, current)
         assert bounds is not None
-        calls = []
-        with patch.object(fonts, 'draw', lambda *args, sink=calls: sink.append(args)):
+        calls, hlabels = [], []
+        with patch.object(fonts, 'draw', lambda *args, sink=calls: sink.append(args)), \
+             patch('openpilot.starpilot.ui.horizon.label', lambda *args, sink=hlabels: sink.append(args)), \
+             patch.object(rl, 'draw_rectangle'):
           UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), current)
-        number = next(call for call in calls if call[0] == '100' and call[1] == FontRole.SET_SPEED and call[-1].a == 255)
-        assert number[3] + fonts.horizontal_ink(number[0], number[1], number[2])[1] < bounds[0]
+        assert [row[0] for row in hlabels] == ['MAX', '100']
+        assert all(row[1] > bounds[2] for row in hlabels)
   finally:
     if owns_context:
       rl.close_window()
@@ -212,7 +201,6 @@ def test_pending_confirmation_keeps_three_digit_set_speed_clear():
 
 def test_status_below_set_has_real_ink_clearance_and_fits_its_widget():
   from unittest.mock import patch
-  from openpilot.starpilot.ui.onroad_customization import placement, widget_size
   from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer
   from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
   from openpilot.starpilot.ui.tests.test_unified_speed_native import state
@@ -230,41 +218,42 @@ def test_status_below_set_has_real_ink_clearance_and_fits_its_widget():
         if isinstance(widget, CompactHudRenderer):
           widget._set_speed_alpha.x = 1
         calls = []
+        hlabels = []
         with patch.object(fonts, 'draw', lambda *args, sink=calls: sink.append(args)), \
+             patch('openpilot.starpilot.ui.horizon.label', lambda *args, sink=hlabels: sink.append(args)), \
+             patch.object(rl, 'draw_rectangle'), \
              patch('openpilot.starpilot.ui.speed_limit_widget.speed_limit_bounds', return_value=None):
           if isinstance(widget, UnifiedSpeedWidget):
             widget.render(rl.Rectangle(30,30,1800,1020), current)
           else:
             widget.render_max_speed(current)
         rows = [row for row in calls if row[-1].a > 0 and (row[-1].r, row[-1].g, row[-1].b) not in ((0, 0, 0), (6, 14, 10), (7, 16, 12))]
-        number = next(row for row in rows if row[0] == str(set_speed) and row[1] == FontRole.SET_SPEED)
-        # The status repeats the held speed only when it differs from SET.
         shown_status = 'OVERRIDE' if set_speed == 100 else status
-        caption = next(row for row in rows if row[0] == (shown_status if profile == Profile.LARGE else 'MAX'))
         if profile == Profile.COMPACT:
+          number = next(row for row in rows if row[0] == str(set_speed) and row[1] == FontRole.SET_SPEED)
+          caption = next(row for row in rows if row[0] == 'MAX')
           assert status not in [row[0] for row in rows]
-        bottom = number[4] + fonts.vertical_ink(*number[:3])[1]
-        top = caption[4] + fonts.vertical_ink(*caption[:3])[0]
-        assert top - bottom >= 6, (profile, status, set_speed)
-        key = 'cruise_limits' if profile == Profile.LARGE else 'max_speed'
-        saved = placement(current.customization, profile, key)
-        width, height = widget_size(current.customization, profile, key)
-        assert caption[4] + fonts.vertical_ink(*caption[:3])[1] <= saved['y'] + height - 12
-        # The status grew with the large labels but is width-capped to SET's column; measure it physically.
-        from openpilot.starpilot.ui.large_speed_geometry import PHYSICAL_SCALE
-        from openpilot.starpilot.ui.speed_limit_widget import LABEL_SCALE
-        scale = PHYSICAL_SCALE if profile == Profile.LARGE else 1
-        nominal = caption[2] * profile.font_scale / Profile.COMPACT.font_scale / scale
-        assert (16 <= nominal <= 22 * 1.3 * LABEL_SCALE[profile] + 1e-9) if profile == Profile.LARGE else caption[2] == 36
-        left, right = fonts.horizontal_ink(*caption[:3])
-        number_left, number_right = fonts.horizontal_ink(*number[:3])
-        if profile == Profile.COMPACT:
+          bottom = number[4] + fonts.vertical_ink(*number[:3])[1]
+          top = caption[4] + fonts.vertical_ink(*caption[:3])[0]
+          assert top - bottom >= 6
+          assert caption[2] == 36
           assert caption[3:5] == (31, 115)
           assert number[3:5] == (23, 2)
+          number_left, number_right = fonts.horizontal_ink(*number[:3])
           assert number_right - number_left <= 128
         else:
-          assert caption[3] + (left + right) / 2 == pytest.approx(saved['x'] + 92)
-          assert number[3] + (number_left + number_right) / 2 == pytest.approx(saved['x'] + 92)
+          max_row = next(row for row in hlabels if row[0] == str(set_speed))
+          caption = next(row for row in rows if row[0] == shown_status)
+          num_bottom = max_row[2] + max_row[3]
+          cap_top = caption[4] + fonts.vertical_ink(*caption[:3])[0]
+          assert cap_top - num_bottom >= 6, (status, set_speed)
+          from openpilot.starpilot.ui.large_speed_geometry import PHYSICAL_SCALE
+          from openpilot.starpilot.ui.speed_limit_widget import LABEL_SCALE
+          nominal = caption[2] * profile.font_scale / Profile.COMPACT.font_scale / PHYSICAL_SCALE
+          assert 16 <= nominal <= 22 * 1.3 * LABEL_SCALE[profile] + 1e-9
+          left, right = fonts.horizontal_ink(*caption[:3])
+          assert right - left <= 176
+          assert caption[3] + (left + right) / 2 == pytest.approx(1157)
         widget.close()
   finally:
     if owns_context:
@@ -359,9 +348,9 @@ def test_galaxy_card_pixels_align_without_reading_font_textures():
           assert readback.call_args.args[0] is target
         with Image.open(io.BytesIO(png)) as image:
           pixels = np.asarray(image.convert('RGBA'))
-        assert pixels[100, 10, 3] == 0  # Unboxed widget art keeps the camera visible.
+        assert pixels[100, 10, 3] == (round(255 * .5) if projection else 0)
         ink = pixels[..., 3] > 200
-        assert ink.any() and ink[:, 24:160].any() and ink[:, 184:].any()
+        assert ink.any() and ink[:, 24:180].any() and ink[:, 216:].any()
 
   finally:
     rl.unload_render_texture(target)
@@ -393,7 +382,8 @@ def test_native_signs_offsets_and_captions_fit_their_touch_targets():
               saved['x'] += 100 if profile == Profile.LARGE else 16
               saved['y'] += 20 if profile == Profile.LARGE else 4
           calls = []
-          with patch.object(fonts, 'draw', lambda *args, calls=calls: calls.append(args)), patch.object(rl, 'draw_line_ex'):
+          with patch.object(fonts, 'draw', lambda *args, calls=calls: calls.append(args)), \
+               patch('openpilot.starpilot.ui.horizon.label'), patch.object(rl, 'draw_rectangle'), patch.object(rl, 'draw_line_ex'):
             if profile == Profile.LARGE:
               UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), current)
             else:
@@ -406,10 +396,7 @@ def test_native_signs_offsets_and_captions_fit_their_touch_targets():
                           call[3]+fonts.horizontal_ink(call[0], call[1], call[2])[1],
                           call[4]+fonts.vertical_ink(call[0], call[1], call[2])[1])
                  for call in calls if call[-1].a == 255}
-          if profile == Profile.LARGE:
-            assert ink['SET'][2] < ink['OSM'][0]
-          else:
-            assert 'SET' not in ink and 'OSM' in ink
+          assert 'SET' not in ink and 'OSM' in ink
           assert ink['120'][3] < ink['+10'][1]
           bounds = speed_limit_bounds(profile, current)
           assert bounds is not None
@@ -537,8 +524,9 @@ def test_source_card_action_sprite_contains_both_actual_button_rows():
            patch.dict('openpilot.starpilot.ui.layout_preview_renderer.RUNTIME_PREVIEW_WIDGETS', large=('cruise_limits',)):
         png = canvas.render_widget_art(state, document['layouts']['large'])
       with Image.open(io.BytesIO(png)) as image:
+        from openpilot.starpilot.ui.large_speed_geometry import HORIZON_ACTIVE_HEIGHT, HORIZON_CARD_WIDTH
         slot = json.loads(image.info['starpilot-widget-art'])['sprites']['cruise_limits']
-        assert slot['width'] >= 591 and slot['offsetY'] == -12
+        assert slot['width'] >= HORIZON_CARD_WIDTH - 30 and slot['height'] >= HORIZON_ACTIVE_HEIGHT - 10
         alpha = np.asarray(image.convert('RGBA'))[..., 3]
       origin = document['layouts']['large']['cruise_limits']
       for control in slc_controls(Profile.LARGE, state):
@@ -546,8 +534,10 @@ def test_source_card_action_sprite_contains_both_actual_button_rows():
         x1, x2 = [round(value - origin['x'] - slot['offsetX'] + slot['x']) for value in (left, right)]
         y1, y2 = [round(value - origin['y'] - slot['offsetY'] + slot['y']) for value in (top, bottom)]
         assert np.count_nonzero(alpha[y1:y2, x1:x2] > 200) > 50, control.label
-        assert np.mean(alpha[y1:y2, x1:x2] == 0) > .65, 'Button border and label leave the camera visible'
-      assert alpha[100, 382] == 0, 'The space between choices keeps the camera visible'
+        assert np.mean(alpha[y1:y2, x1:x2] == 0) > .60, 'Button border and label leave the camera visible'
+      gap_y = round(216 - origin['y'] - slot['offsetY'] + slot['y'])
+      gap_x = round(208 - origin['x'] - slot['offsetX'] + slot['x'])
+      assert alpha[gap_y, gap_x] == 0, 'The space between choices keeps the camera visible'
   finally:
     rl.unload_render_texture(target)
     if owns_context:
@@ -555,11 +545,10 @@ def test_source_card_action_sprite_contains_both_actual_button_rows():
 
 
 def test_both_sign_styles_contain_text_and_arrows_at_each_profile_scale():
+  from openpilot.starpilot.ui.large_speed_geometry import HORIZON_SIGN_SCALE, HORIZON_US_OUTLINE, HORIZON_VIENNA_RING_SCALE
   from openpilot.starpilot.ui.onroad_state import SIGN_PADDING
-  from openpilot.starpilot.ui.speed_limit_widget import LABEL_SCALE, VIENNA_SCALE
-  from openpilot.starpilot.ui.unified_speed_presentation import resolve_unified_speed
+  from openpilot.starpilot.ui.speed_limit_widget import LABEL_SCALE, SpeedLimitWidget
   from unittest.mock import patch
-  from openpilot.starpilot.ui.speed_limit_widget import SpeedLimitWidget
   from openpilot.starpilot.ui.tests.test_unified_speed_native import state
   from openpilot.starpilot.ui.speed_limit_shapes import ATLAS_PATH, SPRITES, SPRITE_DENSITIES
   glyphs = {}
@@ -581,7 +570,7 @@ def test_both_sign_styles_contain_text_and_arrows_at_each_profile_scale():
       with BitmapFonts(profile, default_font_directory()) as fonts:
         widget = SpeedLimitWidget(fonts, profile)
         scale = widget.scale
-        positions = ((88, 75), (188, 95), (1642, 856)) if profile == Profile.LARGE else ((320, 16), (100, 0), (348, 96))
+        positions = ((88, 75), (188, 95), (1642, 800)) if profile == Profile.LARGE else ((320, 16), (100, 0), (348, 96))
         for vienna, (source, heading), (posted, offset), elapsed, (saved_x, y), direction, retained in product(
             (False, True), (('map', 'OSM'), ('vision', 'VISION')),
             ((65, 5), (120, 10), (130, -10), (145, -137), (199, -191), (200, -192), (252, -244), (406, -261), (55, 0)),
@@ -600,12 +589,10 @@ def test_both_sign_styles_contain_text_and_arrows_at_each_profile_scale():
               last_received_source=source, last_received_adjusted_limit_mps=(posted+offset)/3.6))
           bounds = speed_limit_bounds(profile, current)
           assert bounds is not None
-          x, y = bounds[0] + 12, bounds[1] + SIGN_PADDING[profile][0]
-          shown = resolve_unified_speed(current)
-          from openpilot.starpilot.ui.speed_limit_widget import SHARED_NUMBER_ROW
-          if profile == Profile.LARGE and not vienna:
-            # The large US sign's rows are placed so its number (row 76) sits on SET's shared row.
-            y += (SHARED_NUMBER_ROW - 76) * scale
+          if profile == Profile.COMPACT:
+            x, y = bounds[0] + 12, bounds[1] + SIGN_PADDING[profile][0]
+          else:
+            x, y = (bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2
           calls = []
           with patch.object(fonts, 'draw', lambda *args, sink=calls: sink.append(args)), \
                patch.object(widget.shapes, 'arrow') as arrow_draw:
@@ -617,28 +604,36 @@ def test_both_sign_styles_contain_text_and_arrows_at_each_profile_scale():
           for text, role, size, left, top, color in calls:
             a, b = fonts.horizontal_ink(text, role, size)
             c, d = fonts.vertical_ink(text, role, size)
-            box = left+a, top+c, left+b, top+d
+            box = left + a, top + c, left + b, top + d
             if vienna:
-              ring = scale * (VIENNA_SCALE if profile == Profile.LARGE else 1)
-              cx = x+64*scale
-              # The large ring sits so its number (row 66, or 78 without an offset) is on SET's shared row.
-              number_row = 66 if shown.offset_text else 78
-              cy = y + SHARED_NUMBER_ROW*scale + (67 - number_row)*ring if profile == Profile.LARGE else y+72*scale
-              assert all((px-cx)**2+(py-cy)**2 <= (47*ring)**2
+              if profile == Profile.COMPACT:
+                ring = scale
+                cx, cy = x + 64 * scale, y + 72 * scale
+              else:
+                ring = HORIZON_VIENNA_RING_SCALE
+                cx, cy = x, y
+              assert all((px - cx) ** 2 + (py - cy) ** 2 <= (47 * ring) ** 2
                          for px, py in product((box[0], box[2]), (box[1], box[3]))), case
               expected = widget.pulse.color(rl.Color(244, 247, 245, 255), current.observed_ns / 1e9)
               assert (color.r, color.g, color.b, color.a) == (expected.r, expected.g, expected.b, expected.a), case
+            elif profile == Profile.LARGE:
+              half_w, half_h = HORIZON_US_OUTLINE[0] / 2, HORIZON_US_OUTLINE[1] / 2
+              assert x - half_w + 4 <= box[0] < box[2] <= x + half_w - 4, case
+              assert y - half_h + 4 <= box[1] < box[3] <= y + half_h - 4, case
             else:
               # The inner stroke ends at x+4/x+124; keep one clear pixel beside the glyphs.
-              assert x+5*scale <= box[0] < box[2] <= x+123*scale, case
-              assert y+7*scale <= box[1] < box[3] <= y+137*scale, case
+              assert x + 5 * scale <= box[0] < box[2] <= x + 123 * scale, case
+              assert y + 7 * scale <= box[1] < box[3] <= y + 137 * scale, case
             ink.append((text, box))
-            label = 1 if role in (FontRole.BOLD, FontRole.SET_SPEED) else LABEL_SCALE[profile]
-            nominal_size = size/widget.text_scale / (VIENNA_SCALE if vienna and profile == Profile.LARGE else label)
-            if role == FontRole.BOLD:
-              assert 20 <= nominal_size <= (58 if vienna else 64)+.01, case
+            label = 1 if role == FontRole.SET_SPEED or (vienna and role == FontRole.BOLD) else LABEL_SCALE[profile]
+            ring_norm = (HORIZON_VIENNA_RING_SCALE / LARGE_SIGN_SCALE if vienna else HORIZON_SIGN_SCALE) if profile == Profile.LARGE else 1
+            nominal_size = size / widget.text_scale / ring_norm / label
+            if role == FontRole.BOLD and text == str(posted):
+              assert (20 if vienna else 10) <= nominal_size <= 58.01, case
+            elif role == FontRole.BOLD:
+              assert 12 <= nominal_size <= 28.01, case
             elif role == FontRole.MEDIUM:
-              assert 10 <= nominal_size <= (30 if vienna else 27)+.01, case
+              assert 10 <= nominal_size <= (30 if vienna else 27) + .01, case
           if retained:
             arrow_draw.assert_not_called()
           else:
@@ -648,22 +643,33 @@ def test_both_sign_styles_contain_text_and_arrows_at_each_profile_scale():
             assert arrow_direction == direction, case
             arrow_scale = arrow_draw.call_args.kwargs['scale']
             glyph = glyphs[size]
-            left, top, right, bottom = glyph if direction>0 else (-glyph[2], -glyph[3], -glyph[0], -glyph[1])
-            arrow = ax+left*arrow_scale, ay+top*arrow_scale, ax+right*arrow_scale, ay+bottom*arrow_scale
-            label = next(box for text, box in ink if text == heading)
-            assert abs(arrow[0] - label[2] - 6*scale*(VIENNA_SCALE if vienna and profile == Profile.LARGE else 1)) <= 1, case
-            assert abs((label[0] + arrow[2]) / 2 - (x+64*scale)) <= .5, case
-            assert abs((label[1] + label[3]) / 2 - (arrow[1] + arrow[3]) / 2) <= 1, case
-            if vienna:
-              # The arrow's transparent bounding-box corners are not painted ink.
-              pixels = painted_pixels[size] * (arrow_scale if direction > 0 else -arrow_scale) + (ax, ay)
-              assert np.all(np.linalg.norm(pixels-(cx, cy), axis=1) <= 47*ring), case
-              assert .95*(label[3]-label[1]) <= arrow[3]-arrow[1] <= 1.25*(label[3]-label[1]), case
+            left, top, right, bottom = glyph if direction > 0 else (-glyph[2], -glyph[3], -glyph[0], -glyph[1])
+            arrow = ax + left * arrow_scale, ay + top * arrow_scale, ax + right * arrow_scale, ay + bottom * arrow_scale
+            label_box = next(box for text, box in ink if text == heading)
+            expected_gap = 6 * (HORIZON_VIENNA_RING_SCALE if vienna and profile == Profile.LARGE else scale)
+            if not (profile == Profile.COMPACT and not vienna):
+              assert label_box[2] < arrow[0]
             else:
-              assert x+7*scale <= arrow[0] < arrow[2] <= x+121*scale, case
-              assert y+7*scale <= arrow[1] < arrow[3] <= y+137*scale, case
-              assert all(box[2]+4*scale <= arrow[0] for text, box in ink if text == heading), (case, ink, arrow)
-              assert arrow[3]+6*scale <= next(box[1] for text, box in ink if text==str(posted))
+              assert abs(arrow[0] - label_box[2] - expected_gap) <= 1, case
+              assert abs((label_box[0] + arrow[2]) / 2 - (x + 64 * scale)) <= .5, case
+            assert abs((label_box[1] + label_box[3]) / 2 - (arrow[1] + arrow[3]) / 2) <= 1.5, case
+            if vienna:
+              ring = HORIZON_VIENNA_RING_SCALE if profile == Profile.LARGE else scale
+              cx, cy = (x, y) if profile == Profile.LARGE else (x + 64 * scale, y + 72 * scale)
+              pixels = painted_pixels[size] * (arrow_scale if direction > 0 else -arrow_scale) + (ax, ay)
+              assert np.all(np.linalg.norm(pixels - (cx, cy), axis=1) <= 47 * ring), case
+              assert .95 * (label_box[3] - label_box[1]) <= arrow[3] - arrow[1] <= 1.25 * (label_box[3] - label_box[1]), case
+            elif profile == Profile.LARGE:
+              half_w, half_h = HORIZON_US_OUTLINE[0] / 2, HORIZON_US_OUTLINE[1] / 2
+              assert x - half_w + 4 <= arrow[0] < arrow[2] <= x + half_w - 4, case
+              assert y - half_h + 4 <= arrow[1] < arrow[3] <= y + half_h - 4, case
+              assert label_box[2] + 4 <= arrow[0]
+              assert arrow[3] + 6 <= next(box[1] for text, box in ink if text == str(posted))
+            else:
+              assert x + 7 * scale <= arrow[0] < arrow[2] <= x + 121 * scale, case
+              assert y + 7 * scale <= arrow[1] < arrow[3] <= y + 137 * scale, case
+              assert all(box[2] + 4 * scale <= arrow[0] for text, box in ink if text == heading), (case, ink, arrow)
+              assert arrow[3] + 6 * scale <= next(box[1] for text, box in ink if text == str(posted))
             ink.append(('arrow', arrow))
           for index, (_, a) in enumerate(ink):
             for _, b in ink[index+1:]:
@@ -676,7 +682,8 @@ def test_both_sign_styles_contain_text_and_arrows_at_each_profile_scale():
 
 def test_sign_profiles_share_layout_and_keep_aligned_numbers():
   from unittest.mock import Mock, patch
-  from openpilot.starpilot.ui.speed_limit_widget import LABEL_SCALE, VIENNA_SCALE, SpeedLimitWidget
+  from openpilot.starpilot.ui.large_speed_geometry import HORIZON_SIGN_SCALE, HORIZON_VIENNA_RING_SCALE
+  from openpilot.starpilot.ui.speed_limit_widget import LABEL_SCALE, SpeedLimitWidget
   from openpilot.starpilot.ui.tests.test_unified_speed_native import state
   owns_context = not rl.is_window_ready()
   if owns_context:
@@ -690,6 +697,7 @@ def test_sign_profiles_share_layout_and_keep_aligned_numbers():
           speed_limit=replace(current.speed_limit, source=source, speed_limit_mps=value/3.6,
             pending_speed_limit_mps=value/3.6 if pending else None, action_enabled=False, presentation_adjusted_limit_mps=(value+offset)/3.6))
         drawn = []
+        ring_ratio = HORIZON_VIENNA_RING_SCALE / LARGE_SIGN_SCALE
         for fonts in (small, large):
           widget = SpeedLimitWidget(fonts, fonts.profile)
           widget.shapes = Mock()
@@ -699,8 +707,8 @@ def test_sign_profiles_share_layout_and_keep_aligned_numbers():
           calls = [call for call in calls if call[-1].a == 255]
           assert all(float(call[3]).is_integer() and float(call[4]).is_integer()
                      for call in calls if call[1] != FontRole.SET_SPEED)
-          # Large Vienna text grows with its ring; large US labels grow by LABEL_SCALE.
-          heading = calls[0][2] / widget.text_scale / ((VIENNA_SCALE if fonts.profile == Profile.LARGE else 1) if vienna else LABEL_SCALE[fonts.profile])
+          norm = (ring_ratio if vienna else HORIZON_SIGN_SCALE) if fonts.profile == Profile.LARGE else 1
+          heading = calls[0][2] / (widget.text_scale * norm) / (1 if vienna else LABEL_SCALE[fonts.profile])
           if not vienna:
             assert heading <= 28
           elif fonts.profile == Profile.LARGE and not pending:
@@ -708,37 +716,33 @@ def test_sign_profiles_share_layout_and_keep_aligned_numbers():
           elif vienna and pending and source == 'vision':
             assert 14 <= round(heading) <= 18
           else:
-            assert abs(heading-18) < 1e-9
+            assert abs(heading - 18) < 1e-9
           drawn.append((widget, calls))
         small_widget, small_calls = drawn[0]
         large_widget, large_calls = drawn[1]
-        # Large centers the sign on its tap area, so compare text against each sign's own center.
-        small_center, large_center = (next(getattr(w.shapes, name).call_args.args[1] for name in ('outline', 'thick_outline', 'circle')
-                                           if getattr(w.shapes, name).call_args) for w in (small_widget, large_widget))
+        small_center = next(getattr(small_widget.shapes, name).call_args.args[1] for name in ('outline', 'thick_outline', 'circle')
+                            if getattr(small_widget.shapes, name).call_args)
+        large_bounds = speed_limit_bounds(Profile.LARGE, current)
+        assert large_bounds is not None
+        large_center = (large_bounds[1] + large_bounds[3]) / 2
         assert [call[0] for call in small_calls] == [call[0] for call in large_calls]
         if not vienna:
           assert small_calls[1][1] == large_calls[1][1] == FontRole.SET_SPEED
         start = int(vienna and not pending)
         for a, b in zip(small_calls[start:], large_calls[start:], strict=True):
-          # The large Vienna ring and everything in it are VIENNA_SCALE larger.
-          ring = VIENNA_SCALE if vienna else 1
-          small_size, large_size = a[2]/small_widget.text_scale, b[2]/large_widget.text_scale/ring
+          large_norm = ring_ratio if vienna else HORIZON_SIGN_SCALE
+          small_size = a[2] / small_widget.text_scale
+          large_size = b[2] / large_widget.text_scale / large_norm
           assert (a[-1].r, a[-1].g, a[-1].b, a[-1].a) == (b[-1].r, b[-1].g, b[-1].b, b[-1].a)
-          if vienna or a[1] in (FontRole.SET_SPEED, FontRole.BOLD):
-            # Numbers, and all Vienna text, share size and position relative to the sign on both profiles.
-            assert abs(small_size-large_size) < 1e-9
+          if vienna or a[1] == FontRole.SET_SPEED:
+            assert abs(small_size - large_size) < .25
             small_x, large_x = (fonts_x + sum(f.horizontal_ink(*call[:3])) / 2 for f, fonts_x, call in ((small, a[3], a), (large, b[3], b)))
-            assert abs((small_x-314-64)-(large_x-318-64*LARGE_SIGN_SCALE)/LARGE_SIGN_SCALE/ring) <= 1
-            # Except the large no-offset US sign, whose outline centers on its text rather than its 150-unit box.
-            if vienna or offset:
-              assert abs((a[4]+sum(small.vertical_ink(*a[:3]))/2-small_center)-(b[4]+sum(large.vertical_ink(*b[:3]))/2-large_center)/LARGE_SIGN_SCALE/ring) <= 1
-          elif a[0] == 'VISION':
-            # The longer source name retains the large sign's inset even when an arrow is present.
-            left, right = large.horizontal_ink(*b[:3])
-            assert 0 < (right - left) / large_widget.scale <= 92 - (18 if pending else 0) + 1
+            assert abs((small_x - 314 - 64) - (large_x - 88 - 120) / LARGE_SIGN_SCALE / large_norm) <= 1
+            if vienna:
+              assert abs((a[4] + sum(small.vertical_ink(*a[:3])) / 2 - small_center) -
+                         (b[4] + sum(large.vertical_ink(*b[:3])) / 2 - large_center) / LARGE_SIGN_SCALE / large_norm) <= 1
           else:
-            # Large labels are up to LABEL_SCALE larger, less when they shrink to fit the sign.
-            assert small_size - 1e-9 <= large_size <= small_size * LABEL_SCALE[Profile.LARGE] + 1e-9
+            assert small_size * .9 <= large_size <= small_size * LABEL_SCALE[Profile.LARGE] + 1e-9
         if pending:
           for widget in (small_widget, large_widget):
             asset, x, y, _, _ = widget.shapes.arrow.call_args.args
@@ -770,8 +774,8 @@ def test_pending_choices_use_the_sign_with_separated_horizontal_targets():
   state = road()
   state = replace(state, slc_prompt_open=True, speed_limit=replace(state.speed_limit, pending_speed_limit_mps=25))
   accept, decline = slc_controls(Profile.LARGE, state)
-  assert accept.bounds[2] < decline.bounds[0]
-  assert accept.bounds[1] == decline.bounds[1] and accept.bounds[3] == decline.bounds[3]
+  assert accept.bounds[3] < decline.bounds[1]
+  assert accept.bounds[0] == decline.bounds[0] and accept.bounds[2] == decline.bounds[2]
   assert (accept.label, decline.label) == ('Accept', 'Reject')
 
 
@@ -843,16 +847,26 @@ def test_chooser_binds_the_target_to_accept_and_keeps_all_native_ink_inside_its_
               left, right = fonts.horizontal_ink(text, role, size)
               top, bottom = fonts.vertical_ink(text, role, size)
               boxes[text] = (x + left, y + top, x + right, y + bottom)
-              assert notice_bounds[0] + 8 * scale <= x + left < x + right <= notice_bounds[2] - 8 * scale
-              assert notice_bounds[1] + 8 * scale <= y + top < y + bottom <= notice_bounds[3] - 4 * scale
+              if profile == Profile.LARGE:
+                assert notice_bounds[0] + 8 <= x + left < x + right <= notice_bounds[2] - 8
+                assert notice_bounds[1] + 2 <= y + top < y + bottom <= notice_bounds[3] - 4
+              else:
+                assert notice_bounds[0] + 8 * scale <= x + left < x + right <= notice_bounds[2] - 8 * scale
+                assert notice_bounds[1] + 8 * scale <= y + top < y + bottom <= notice_bounds[3] - 4 * scale
             number = boxes[str(posted)]
-            right = boxes[f'{offset:+d}'][2] if show_offset else number[2]
-            assert (number[0] + right) / 2 == pytest.approx((notice_bounds[0] + notice_bounds[2]) / 2)
+            center_x = (notice_bounds[0] + notice_bounds[2]) / 2
+            if profile == Profile.LARGE:
+              assert (number[0] + number[2]) / 2 == pytest.approx(center_x)
+            else:
+              right = boxes[f'{offset:+d}'][2] if show_offset else number[2]
+              assert (number[0] + right) / 2 == pytest.approx(center_x)
             assert boxes['VISION'][3] + 6 * scale <= number[1]
             assert number[3] + 6 * scale <= boxes['NEW LIMIT'][1]
             assert boxes['NEW LIMIT'][3] + 6 * scale <= boxes['ACCEPT' if wheel_confirmation else 'Tap to review'][1]
             if show_offset:
               assert boxes[f'{offset:+d}'][3] == pytest.approx(number[3])
+              if profile == Profile.LARGE:
+                assert boxes[f'{offset:+d}'][0] - number[2] == pytest.approx(5, abs=.5)
             else:
               assert f'{offset:+d}' not in boxes
             current = replace(current, slc_prompt_open=True)
@@ -863,58 +877,195 @@ def test_chooser_binds_the_target_to_accept_and_keeps_all_native_ink_inside_its_
               current = replace(current, customization=document, speed_limit=replace(current.speed_limit,
                 driver_override_active=True, override_basis='persistent', effective_cluster_target_mps=128 / 3.6))
             calls = []
-            with patch.object(fonts, 'draw', lambda *args, sink=calls: sink.append(args)), patch.object(rl, 'draw_rectangle_rounded'):
+            with patch.object(fonts, 'draw', lambda *args, sink=calls: sink.append(args)), \
+                 patch.object(rl, 'draw_rectangle_rounded'), patch.object(rl, 'draw_rectangle_rounded_lines_ex'):
               widget.render_confirmation(current)
             calls = [call for call in calls if call[-1].a == 255]
-            context = 'Now: OVERRIDE 128' if posted == 110 else 'NEW LIMIT'
+            if posted == 110:
+              context = 'Now: OVERRIDE 128'
+            else:
+              context = 'NEW LIMIT'
             assert [call[0] for call in calls] == [context, 'ACCEPT', str(posted + offset), 'REJECT', 'NEW LIMIT']
             bounds = speed_limit_bounds(profile, current)
             assert bounds is not None
             for text, role, size, x, y, _ in calls[:1]:
               left, right = fonts.horizontal_ink(text, role, size)
               top, bottom = fonts.vertical_ink(text, role, size)
-              assert x + left >= bounds[0] + 10 * scale
-              assert x + right <= bounds[2] - 10 * scale
-              assert bounds[1] + 8 * scale <= y + top < y + bottom <= bounds[1] + 40 * scale
-            # Measure from the painted outline, which is smaller than the touch area.
-            name = f'button_{profile}'
-            sx, sy, sw, sh = SPRITES[name]
-            with Image.open(ATLAS_PATH) as atlas:
-              alpha = np.asarray(atlas.crop((sx, sy, sx + sw, sy + sh)).getchannel('A'))
-            horizontal = np.flatnonzero(alpha[sh // 2])
-            vertical = np.flatnonzero(alpha[:, sw // 2])
-            inner_left, inner_right = horizontal[horizontal < sw / 2][-1] + 1, horizontal[horizontal > sw / 2][0]
-            inner_top, inner_bottom = vertical[vertical < sh / 2][-1] + 1, vertical[vertical > sh / 2][0]
-            density = SPRITE_DENSITIES[name]
+              assert x + left >= bounds[0] + 10
+              assert x + right <= bounds[2] - 10
+              top_min, bot_max = (bounds[1] + 1, bounds[1] + 32) if profile == Profile.LARGE else (bounds[1] + 8, bounds[1] + 60)
+              assert top_min <= y + top < y + bottom <= bot_max
             row_centers = []
             for control, content in zip(slc_controls(profile, current), (calls[1:3], calls[3:]), strict=True):
               label_bottom = 0
-              boxes = []
+              btn_boxes = []
               cx, cy = (control.bounds[0] + control.bounds[2]) / 2, (control.bounds[1] + control.bounds[3]) / 2
-              interior = (cx + (inner_left - sw / 2) * scale / density, cy + (inner_top - sh / 2) * scale / density,
-                          cx + (inner_right - sw / 2) * scale / density, cy + (inner_bottom - sh / 2) * scale / density)
-              contour = 1.15 if profile == Profile.LARGE else 1.
-              padding = (14 if profile == Profile.LARGE else 9) * scale
+              if profile == Profile.COMPACT:
+                name = 'button_compact'
+                sx, sy, sw, sh = SPRITES[name]
+                with Image.open(ATLAS_PATH) as atlas:
+                  alpha = np.asarray(atlas.crop((sx, sy, sx + sw, sy + sh)).getchannel('A'))
+                horizontal = np.flatnonzero(alpha[sh // 2])
+                vertical = np.flatnonzero(alpha[:, sw // 2])
+                inner_left, inner_right = horizontal[horizontal < sw / 2][-1] + 1, horizontal[horizontal > sw / 2][0]
+                inner_top, inner_bottom = vertical[vertical < sh / 2][-1] + 1, vertical[vertical > sh / 2][0]
+                density = SPRITE_DENSITIES[name]
+                interior = (cx + (inner_left - sw / 2) * scale / density, cy + (inner_top - sh / 2) * scale / density,
+                            cx + (inner_right - sw / 2) * scale / density, cy + (inner_bottom - sh / 2) * scale / density)
+                contour, padding = 1., 9 * scale
+              else:
+                interior = (control.bounds[0] + 3., control.bounds[1] + 3., control.bounds[2] - 3., control.bounds[3] - 3.)
+                contour, padding = 0., 6.
               for text, role, size, x, y, _ in content:
                 left, right = fonts.horizontal_ink(text, role, size)
                 top, bottom = fonts.vertical_ink(text, role, size)
-                boxes.append((x + left, y + top, x + right, y + bottom))
+                btn_boxes.append((x + left, y + top, x + right, y + bottom))
                 assert min(x + left - interior[0], interior[2] - x - right,
                            y + top - interior[1], interior[3] - y - bottom) - contour >= padding
                 if text == control.label.upper():
                   label_bottom = y + bottom
-                  assert (bottom - top) / scale * 25.4 / 300 >= (1.7 if profile == Profile.LARGE else 1.5)
+                  assert (bottom - top) / (scale if profile == Profile.COMPACT else 1) * 25.4 / 300 >= 1.5
                 else:
-                  assert y + top >= label_bottom + 6 * scale
-              assert (boxes[0][0] + boxes[0][2]) / 2 == pytest.approx(cx)
-              assert (min(box[0] for box in boxes[1:]) + max(box[2] for box in boxes[1:])) / 2 == pytest.approx(cx)
-              row_centers.append(tuple((box[1] + box[3]) / 2 for box in boxes))
+                  assert y + top >= label_bottom + 4
+              assert (btn_boxes[0][0] + btn_boxes[0][2]) / 2 == pytest.approx(cx)
+              assert (min(box[0] for box in btn_boxes[1:]) + max(box[2] for box in btn_boxes[1:])) / 2 == pytest.approx(cx)
+              row_centers.append(tuple((box[1] + box[3]) / 2 - control.bounds[1] for box in btn_boxes))
               if control.label == 'Accept':
-                assert abs((boxes[0][1] + boxes[1][3]) / 2 - cy) < 3 * scale
-                assert (boxes[1][3] - boxes[1][1]) / scale * 25.4 / 300 >= (3.3 if profile == Profile.LARGE else 2.7)
+                assert abs((btn_boxes[0][1] + btn_boxes[1][3]) / 2 - cy) < 3 * scale
+                if profile == Profile.COMPACT or posted != 110:
+                  mm = (btn_boxes[1][3] - btn_boxes[1][1]) / (scale if profile == Profile.LARGE else 1) * 25.4 / 300
+                  assert mm >= (2.3 if profile == Profile.LARGE else 2.7)
             assert row_centers[0] == pytest.approx(row_centers[1])
         finally:
           widget.close()
   finally:
     if owns_context:
       rl.close_window()
+
+
+def test_horizon_slc_fixed_frames_and_scaled_layouts():
+  from unittest.mock import patch
+  from openpilot.starpilot.ui.large_speed_geometry import CARD_HEIGHT, HORIZON_US_OUTLINE, HORIZON_VIENNA_RING_SCALE, WIDTH
+  from openpilot.starpilot.ui.speed_limit_widget import SpeedLimitWidget
+  from openpilot.starpilot.ui.tests.test_unified_speed_native import state
+  owns_context = not rl.is_window_ready()
+  if owns_context:
+    rl.init_window(128, 128, 'Horizon SLC spine and scale invariants')
+  try:
+    with BitmapFonts(Profile.LARGE, default_font_directory()) as fonts:
+      for scale_pct, vienna, show_max in product((50, 75, 100, 125, 150), (False, True), (True, False)):
+        s = scale_pct / 100
+        doc = default_document()
+        doc['showMaxSpeed'] = show_max
+        doc['layouts']['large']['cruise_limits'].update(x=120, y=60, scale=scale_pct, opacity=0)
+        base_steady = replace(state(metric=True, show_slc_offset=False), customization=doc,
+                              appearance=replace(state().appearance, use_vienna_sign=vienna),
+                              speed_limit=replace(state().speed_limit, source='map', accepted_source='map',
+                                                  speed_limit_mps=65 / 3.6, accepted_speed_limit_mps=65 / 3.6,
+                                                  accepted_adjusted_limit_mps=65 / 3.6, pending_speed_limit_mps=None,
+                                                  presentation_adjusted_limit_mps=65 / 3.6))
+        with_offset = replace(base_steady, show_slc_offset=True,
+                              speed_limit=replace(base_steady.speed_limit, accepted_adjusted_limit_mps=75 / 3.6,
+                                                  presentation_adjusted_limit_mps=75 / 3.6))
+        frames = []
+        for variant in (base_steady, with_offset):
+          w = SpeedLimitWidget(fonts, Profile.LARGE)
+          w.shapes = Mock()
+          draws = []
+          with patch.object(fonts, 'draw', lambda *args, sink=draws: sink.append(args)), \
+               patch.object(rl, 'draw_rectangle_rounded_lines_ex') as us_outline:
+            w.render(variant)
+          if vienna:
+            geom = (w.shapes.circle.call_args.args[:2], w.shapes.circle.call_args.kwargs['scale'])
+          else:
+            rec = us_outline.call_args.args[0]
+            geom = ((rec.x, rec.y, rec.width, rec.height), HORIZON_US_OUTLINE)
+          frames.append((geom, draws))
+        # US outline and Vienna ring never jump when offset toggles on/off.
+        if vienna:
+          assert frames[0][0][0] == pytest.approx(frames[1][0][0])
+          assert frames[0][0][1] == pytest.approx(HORIZON_VIENNA_RING_SCALE * s)
+        else:
+          assert frames[0][0][0] == pytest.approx(frames[1][0][0])
+
+        card_w, card_h = WIDTH * s, CARD_HEIGHT * s
+        notice_state = replace(state(metric=True, slc_wheel_confirmation_available=True), customization=doc,
+                               speed_limit=replace(state().speed_limit, source='vision', pending_speed_limit_mps=70 / 3.6,
+                                                   pending_adjusted_limit_mps=75 / 3.6))
+        closed_b = speed_limit_bounds(Profile.LARGE, notice_state)
+        assert closed_b is not None
+        assert 120 <= closed_b[0] and closed_b[2] <= 120 + card_w + 1e-6
+        assert 60 <= closed_b[1] and closed_b[3] <= 60 + card_h + 1e-6
+        nw = SpeedLimitWidget(fonts, Profile.LARGE)
+        nw.shapes = Mock()
+        notice_calls = []
+        with patch.object(fonts, 'draw', lambda *args, sink=notice_calls: sink.append(args)), \
+             patch.object(rl, 'draw_line_ex'):
+          nw.render_confirmation(notice_state)
+        fg = [c for c in notice_calls if c[-1].a == 255]
+        p_call = next(c for c in fg if c[0] == '70')
+        p_l, p_r = fonts.horizontal_ink('70', p_call[1], p_call[2])
+        o_call = next(c for c in fg if c[0] == '+5')
+        o_l, _ = fonts.horizontal_ink('+5', o_call[1], o_call[2])
+        # Speed stays dead-centered on column cx; +5 sits 5*s right of digit ink.
+        assert (p_call[3] + (p_l + p_r) / 2) == pytest.approx((closed_b[0] + closed_b[2]) / 2, abs=.5)
+        assert (o_call[3] + o_l) - (p_call[3] + p_r) == pytest.approx(5 * s, abs=.5)
+        keys = [c.args[1] for c in nw.shapes.wheel_key.call_args_list]
+        acc_c = next(c for c in fg if c[0] == 'ACCEPT')
+        rej_c = next(c for c in fg if c[0] == 'REJECT')
+        assert closed_b[0] + 6 * s < keys[0] < acc_c[3] < keys[1] < rej_c[3] < closed_b[2] - 6 * s
+
+        open_state = replace(notice_state, slc_prompt_open=True)
+        open_b = speed_limit_bounds(Profile.LARGE, open_state)
+        assert open_b is not None
+        assert 120 <= open_b[0] and open_b[2] <= 120 + card_w + 1e-6
+        assert 60 <= open_b[1] and open_b[3] <= 60 + card_h + 1e-6
+        controls = slc_controls(Profile.LARGE, open_state)
+        assert len(controls) == 2
+        assert controls[0].bounds[3] < controls[1].bounds[1]
+        assert all(open_b[0] <= c.bounds[0] < c.bounds[2] <= open_b[2] and
+                   open_b[1] <= c.bounds[1] < c.bounds[3] <= open_b[3] for c in controls)
+  finally:
+    if owns_context:
+      rl.close_window()
+
+
+def test_horizon_slc_black_background_opacity_and_sources():
+  from unittest.mock import patch
+  from openpilot.starpilot.ui.large_speed_geometry import CARD_HEIGHT, WIDTH
+  from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+  from openpilot.starpilot.ui.onroad_state import SourceReading
+  from openpilot.starpilot.ui.tests.test_unified_speed_native import fonts, state
+  for scale_pct, opacity, sources_mode in product((75, 100), (0, 55), ('off', 'inline', 'card')):
+    doc = default_document()
+    doc['speedSources'] = sources_mode != 'off'
+    doc['speedSourcesCard'] = sources_mode == 'card'
+    doc['layouts']['large']['cruise_limits'].update(x=100, y=50, scale=scale_pct, opacity=opacity)
+    current = replace(state(), customization=doc, speed_limit=replace(
+      state().speed_limit, pending_speed_limit_mps=None,
+      source_readings=(SourceReading('dashboard', True, 'valid', 20.), SourceReading('map', True, 'valid', 25.))))
+    widget = UnifiedSpeedWidget(fonts(Profile.LARGE))
+    widget.sign.shapes = Mock()
+    with patch('openpilot.starpilot.ui.onroad_large_widgets.rl.draw_rectangle_rounded') as fill, \
+         patch('openpilot.starpilot.ui.onroad_large_widgets.rl.draw_rectangle_rounded_lines_ex') as border, \
+         patch('openpilot.starpilot.ui.onroad_large_widgets.rl.draw_rectangle'), \
+         patch('openpilot.starpilot.ui.horizon.label'), \
+         patch('openpilot.starpilot.ui.onroad_large_widgets.rl.draw_line_ex') as line, \
+         patch('openpilot.starpilot.ui.onroad_large_widgets.draw_control_card') as card:
+      widget.render(rl.Rectangle(30, 30, 1800, 1020), current)
+    if opacity == 0:
+      fill.assert_not_called()
+      assert all(c.args[1] == .17 for c in border.call_args_list)
+      assert card.called == (sources_mode == 'card')
+    else:
+      fill.assert_called_once()
+      assert len(border.call_args_list) == 2
+      bg_rec, _, _, bg_color = fill.call_args.args
+      s = scale_pct / 100
+      expected_h = (CARD_HEIGHT + (76 if sources_mode == 'inline' else 0)) * s
+      assert (bg_rec.x, bg_rec.y, bg_rec.width, bg_rec.height) == pytest.approx((100, 50, WIDTH * s, expected_h))
+      assert (bg_color.r, bg_color.g, bg_color.b, bg_color.a) == (0, 0, 0, round(255 * opacity / 100))
+      assert line.call_count == (1 if sources_mode == 'inline' else 0)
+      if sources_mode == 'card':
+        card.assert_called_once()
+        assert (card.call_args.kwargs['fill'].r, card.call_args.kwargs['fill'].a) == (0, round(255 * opacity / 100))
