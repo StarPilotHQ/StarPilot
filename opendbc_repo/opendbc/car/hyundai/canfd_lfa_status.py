@@ -11,11 +11,12 @@ DISPLAY_FAULT_HOLD_NS = 2_100_000_000
 DISPLAY_RELEASE_NS = 150_000_000
 
 
-def sportage_stock_handoff_profile(cp):
-  return (cp.carFingerprint == CAR.KIA_SPORTAGE_5TH_GEN and cp.pcmCruise and not cp.openpilotLongitudinalControl and
+def sportage_hybrid_handoff_profile(cp):
+  return (cp.carFingerprint == CAR.KIA_SPORTAGE_5TH_GEN and
           cp.flags == (HyundaiFlags.CANFD | HyundaiFlags.HYBRID | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ALT_BUTTONS) and
-          cp.alternativeExperience == 0 and len(cp.safetyConfigs) == 1 and
-          cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hyundaiCanfd and cp.safetyConfigs[0].safetyParam == 0x82a)
+          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hyundaiCanfd and
+          (cp.pcmCruise, cp.openpilotLongitudinalControl, cp.alternativeExperience, cp.safetyConfigs[0].safetyParam) in
+          ((True, False, 0, 0x82A), (False, True, 32, 0x82E)))
 
 
 def preserves_stock_lfa(cp):
@@ -53,11 +54,11 @@ class CANFDLfaStatus:
   LENGTH = 16
   MAX_AGE_NS = MAX_AGE_NS
 
-  def __init__(self, bus, *, eps_response_margin_ns=0, track_camera_release=False, sportage_stock=False):
+  def __init__(self, bus, *, eps_response_margin_ns=0, track_camera_release=False, sportage_hybrid_handoff=False):
     self.bus = bus
     self.eps_response_margin_ns = eps_response_margin_ns
     self.track_camera_release = track_camera_release
-    self.sportage_stock = sportage_stock
+    self.sportage_hybrid_handoff = sportage_hybrid_handoff
     self.sportage_transition_ns = 0
     self.sportage_host_active_ns = 0
     self.sportage_fault_ns = 0
@@ -113,7 +114,7 @@ class CANFDLfaStatus:
           active = data[6] & 3
           if active == 1 and not self.eps_active:
             self.eps_active_since_ns = stamp
-          if (self.sportage_stock and active == 0 and self.eps_active and self.eps_healthy and
+          if (self.sportage_hybrid_handoff and active == 0 and self.eps_active and self.eps_healthy and
               0 < self.sportage_host_active_ns <= stamp <= self.sportage_host_active_ns + MAX_AGE_NS and
               self.camera_integrity and self.current(stamp) is not None and self.body[6] & 0xf0 == 0x10 and
               self._healthy_display(self.body)):
@@ -150,7 +151,7 @@ class CANFDLfaStatus:
         body = bytes(data)
         camera_request = (body[6] >> 4) & 3
         camera_warning = self._system_fail(body)
-        if (self.sportage_stock and not camera_warning and camera_request == 0 and self.eps_active and self.eps_healthy and
+        if (self.sportage_hybrid_handoff and not camera_warning and camera_request == 0 and self.eps_active and self.eps_healthy and
             self.request_active and 0 < self.sportage_host_active_ns <= stamp <= self.sportage_host_active_ns + MAX_AGE_NS and
             self.current(stamp) is not None and self.body[6] & 0xf0 == 0x10 and self._healthy_display(self.body) and
             not body[5] & 0xfe and body[6] == 8 and self._healthy_display(body)):
@@ -223,9 +224,9 @@ class CANFDLfaStatus:
       self.request_since_ns = self.display_fault_since_ns = self.display_last_active_ns = 0
       self.sportage_transition_ns = self.sportage_host_active_ns = self.sportage_fault_ns = 0
       return False
-    if self.sportage_stock:
+    if self.sportage_hybrid_handoff:
       if active and self.eps_active:
-        self.sportage_host_active_ns = now_ns
+        self.sportage_host_active_ns = self.eps_observed_ns
       neutral_camera = not body[5] & 0xfe and body[6] == 8
       mismatch = (active and self.eps_active and neutral_camera or
                   not active and not self.eps_active and body[6] & 0xf0 == 0x10)
@@ -281,7 +282,7 @@ class CANFDLfaStatus:
     if not healthy or not self.camera_integrity or not eps_fresh or not self.eps_healthy or not (normal or qualified_warning):
       self.popup_last_applied_ns = self.sportage_popup_sample_ns = 0
       return False
-    if self.sportage_stock:
+    if self.sportage_hybrid_handoff:
       sample = cluster_source.current(now_ns) if cluster_source is not None else None
       popup_stamp = cluster_source.observed_ns if sample is not None and sample[4] & 7 == 3 else 0
       if qualified_warning and self.sportage_fault_ns:
