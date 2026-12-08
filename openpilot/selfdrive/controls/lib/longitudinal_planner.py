@@ -18,6 +18,7 @@ from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.personality_accel_boost import PersonalityAccelBoost
 from openpilot.starpilot.longitudinal.encouragement import Encouragement
+from openpilot.starpilot.longitudinal.corolla_turn_speed import CorollaTurnSpeed, supported as corolla_turn_supported
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (LongitudinalMpc, LongitudinalPlanSource, get_T_FOLLOW, get_jerk_factor,
                                                                                       qualified_model_leads, ModelLeadHistory, should_trigger_planner_fcw)
@@ -193,6 +194,7 @@ class LongitudinalPlanner:
     self.follow_jerk = FollowJerk(CP)
     self.vehicle_cost_owner = planner_cost_owner(CP)
     self.lead_takeoff = LeadTakeoff()
+    self.corolla_turn_speed = CorollaTurnSpeed() if corolla_turn_supported(CP) else None
     self.button_cruise = highlander_cruise_owner(CP, dt)
     self.vehicle_far_follow = far_follow_owner(CP, dt)
     self.vision_stop_buffer = vision_stop_owner(CP)
@@ -305,6 +307,13 @@ class LongitudinalPlanner:
       self.force_stop_plan = StopPlan()
     if self.force_stop_plan.speed_ceiling_mps is not None:
       v_cruise = min(v_cruise, self.force_stop_plan.speed_ceiling_mps)
+    if self.corolla_turn_speed is not None:
+      turn_ceiling = self.corolla_turn_speed.update(
+        sm['modelV2'], float(sm['carState'].vEgo), self.dt,
+        bool(not reset_state and sm['carControl'].longActive and sm['carControl'].latActive and sm['selfdriveState'].enabled and
+             not sm['carState'].gasPressed and not sm['controlsState'].forceDecel))
+      if turn_ceiling is not None:
+        v_cruise = min(v_cruise, turn_ceiling)
     follow_scale = self.follow_jerk.sample(sm, self.CP, sample_now_ns, selected_follow, self.force_stop_plan,
                                            active=profile_eligible and not reset_state, drive_id=drive_id)
     accelerating = sm['carState'].aEgo >= 0
