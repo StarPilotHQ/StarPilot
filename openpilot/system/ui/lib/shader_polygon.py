@@ -1,4 +1,4 @@
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_triangle_strip, rl
 from functools import lru_cache
 
 import numpy as np
@@ -279,7 +279,7 @@ def draw_polygon(origin_rect: rl.Rectangle, points: np.ndarray,
   vertices = tri_strip
 
   if gradient is None:
-    rl.draw_triangle_strip(vertices, len(tri_strip), color)
+    draw_triangle_strip(vertices, len(tri_strip), color)
     return
 
   state = ShaderState.get_instance()
@@ -288,7 +288,7 @@ def draw_polygon(origin_rect: rl.Rectangle, points: np.ndarray,
 
   # Draw strip, color here doesn't matter
   rl.begin_shader_mode(state.shader)
-  rl.draw_triangle_strip(vertices, len(tri_strip), rl.WHITE)
+  draw_triangle_strip(vertices, len(tri_strip), rl.WHITE)
   rl.end_shader_mode()
 
 

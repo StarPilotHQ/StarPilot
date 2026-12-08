@@ -204,9 +204,10 @@ class OnroadView:
       self._fade_path = asset_directory / "icons_mici/onroad/onroad_fade.png"
       self._fade: rl.Texture | None = None
 
-  def _prepare_compact_fade(self) -> None:
+  def _prepare_compact_fade(self) -> rl.Texture:
     if self._fade is None:
       self._fade = _load_fade(self._fade_path)
+    return self._fade
 
 
   def render(self, state: OnroadState) -> None:
@@ -567,8 +568,8 @@ class OnroadView:
         self.background_layer(frame, state)
       ordered = bool(state.customization.get("widgetOrder", {}).get("compact"))
       if ordered:
-        self._prepare_compact_fade()
-        rl.draw_texture_ex(self._fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
+        fade = self._prepare_compact_fade()
+        rl.draw_texture_ex(fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
         clip.end_scissor_mode()
         clip.begin_scissor_mode(0, 0, 536, 240)
         self._ordered_widgets(frame, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None)
@@ -577,8 +578,8 @@ class OnroadView:
         if self.extra_overlays is not None:
           self.extra_overlays(frame, state)
       else:
-        self._prepare_compact_fade()
-        rl.draw_texture_ex(self._fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
+        fade = self._prepare_compact_fade()
+        rl.draw_texture_ex(fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
         if state.alert.size == AlertSize.NONE and not driver_camera:
           self.compact_hud.render(state)
           if placement(state.customization, "compact", "torque_bar")["enabled"]:

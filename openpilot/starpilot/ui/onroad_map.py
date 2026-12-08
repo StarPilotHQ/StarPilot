@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_triangle_strip, rl
 from openpilot.starpilot.ui.render_target import load_render_target
 
 from openpilot.starpilot.gps.acquisition import GpsAcquisition, acquisition_progress
@@ -779,7 +779,7 @@ class MapOverlay:
       rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
       for color, strip in geometry.layers:
         strip = np.ascontiguousarray(strip, np.float32)
-        rl.draw_triangle_strip(strip, len(strip), color)
+        draw_triangle_strip(strip, len(strip), color)
       rl.end_blend_mode()
       self._raster_drawn = self._draw_raster(geometry.request)
     finally:
@@ -830,7 +830,9 @@ class MapOverlay:
     rl.draw_triangle(point(10, math.pi), point(5, math.pi + 2.3), point(5, math.pi - 2.3), premultiplied((210, 214, 224, 200)))
 
   def _compose_layer(self, width: int, height: int, guidance: bool) -> None:
-    rl.begin_texture_mode(self._guidance if guidance else self._widget)
+    target = self._guidance if guidance else self._widget
+    assert target is not None
+    rl.begin_texture_mode(target)
     try:
       rl.clear_background(rl.BLANK)
       rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
@@ -870,7 +872,7 @@ class MapOverlay:
             rl.rl_translatef(-car_x, -car_y, 0)
             for color, strip in self._route_layers:
               strip = np.ascontiguousarray(strip, np.float32)
-              rl.draw_triangle_strip(strip, len(strip), color)
+              draw_triangle_strip(strip, len(strip), color)
           finally:
             rl.rl_pop_matrix()
           if self.status == "live":
@@ -966,7 +968,8 @@ class MapOverlay:
     self._draw_map_status(rect, opacity)
 
   def _draw_gpu(self, rect, opacity):
-    assert self._widget_size is not None
+    shader, widget = self._shader, self._widget
+    assert self._widget_size is not None and shader is not None and widget is not None
     width, height = self._widget_size
     size, radius, feather, alpha = self._uniform_values
     size.x, size.y = width, height
@@ -974,15 +977,15 @@ class MapOverlay:
     feather[0] = max(10.0, min(width, height) * 0.07)
     alpha[0] = max(0.0, min(1.0, opacity))
     rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
-    rl.begin_shader_mode(self._shader)
+    rl.begin_shader_mode(shader)
     try:
       # Typed pointers: pyray drops float arrays and by-value structs passed as uniform data.
       vec2, scalar = rl.ShaderUniformDataType.SHADER_UNIFORM_VEC2, rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT
       for name, value, kind in (("size", size, vec2), ("radius", radius, scalar), ("feather", feather, scalar), ("opacity", alpha, scalar)):
-        rl.set_shader_value(self._shader, self._uniforms[name], value, kind)
+        rl.set_shader_value(shader, self._uniforms[name], value, kind)
       if self._guidance is not None:
-        rl.set_shader_value_texture(self._shader, self._uniforms["guidance"], self._guidance.texture)
-      rl.draw_texture_pro(self._widget.texture, rl.Rectangle(0, 0, width, height), rect, rl.Vector2(0, 0), 0, rl.WHITE)
+        rl.set_shader_value_texture(shader, self._uniforms["guidance"], self._guidance.texture)
+      rl.draw_texture_pro(widget.texture, rl.Rectangle(0, 0, width, height), rect, rl.Vector2(0, 0), 0, rl.WHITE)
     finally:
       rl.end_shader_mode()
       rl.end_blend_mode()

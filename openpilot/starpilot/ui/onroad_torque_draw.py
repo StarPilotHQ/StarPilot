@@ -143,13 +143,15 @@ class TorqueBarPainter:
     top = rect.y + rect.height - torque_offset - thickness + offset[1] - 4
     bottom = cy - (radius + cap) * cosine + cap + 4
     # Use the native bindings without per-vertex Python wrappers.
-    native_rl.begin_shader_mode(self._shader)
+    shader = self._shader
+    assert shader is not None
+    native_rl.begin_shader_mode(shader)
     try:
       for name, value in values.items():
         if self._previous.get(name) != value:
           location, pointer = self._uniforms[name]
           pointer[0:4] = value
-          native_rl.set_shader_value(self._shader, location, pointer, rl.ShaderUniformDataType.SHADER_UNIFORM_VEC4)
+          native_rl.set_shader_value(shader, location, pointer, rl.ShaderUniformDataType.SHADER_UNIFORM_VEC4)
           self._previous[name] = value
       # rlgl may transform positions on the CPU; UVs keep distance calculations in logical pixels.
       left, right = cx - extent, cx + extent

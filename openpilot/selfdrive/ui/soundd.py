@@ -81,7 +81,7 @@ def check_selfdrive_timeout_alert(sm):
 
 
 class Soundd:
-  chime_volume = ACC_ENGAGE_VOLUME
+  chime_volume: str | None = ACC_ENGAGE_VOLUME
   explicit_chime_volumes = frozenset()
 
   comma_speaker_muted = False

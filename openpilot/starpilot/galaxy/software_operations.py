@@ -602,7 +602,8 @@ class SoftwareOperations:
         raise SoftwareOperationError("Selected updater target changed", 409)
       if action in SOURCE_ACTIONS:
         identity = self.git_identity(self.installed)
-        if action == 'update-anyway' and (not view['canUpdateAnyway'] or self.request['target'] != branch or
+        request = self.request
+        if action == 'update-anyway' and (not view['canUpdateAnyway'] or request is None or request['target'] != branch or
                                            identity is None or identity[1] != self._fast_commit):
           raise SoftwareOperationError("The update warning expired. Check for updates again.", 409)
         if (identity is None or not self._valid_branch(identity[0]) or
