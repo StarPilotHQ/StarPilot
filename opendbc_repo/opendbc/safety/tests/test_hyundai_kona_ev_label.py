@@ -19,6 +19,7 @@ class TestHyundaiKonaEvLabel(unittest.TestCase):
     self.safety.set_aol_test_heartbeat(True)
     self.safety.set_timer(1000)
     self.counter = 0
+    self.has_lda = bool(word & 0x800)
 
   def rx(self, name, values, bus=0, fix_checksum=None):
     return self.safety.safety_rx_hook(self.packer.make_can_msg_safety(name, bus, values, fix_checksum=fix_checksum))
@@ -39,7 +40,8 @@ class TestHyundaiKonaEvLabel(unittest.TestCase):
     self.assertTrue(self.rx("MDPS12", {"CR_Mdps_StrColTq": 0}))
     self.assertTrue(self.rx("WHL_SPD11", {"WHL_SPD_FL": 40, "WHL_SPD_RR": 40}, fix_checksum=checksum))
     self.assertTrue(self.brake(False, 0))
-    self.assertTrue(self.rx("BCM_PO_11", {"LDA_BTN": 0}))
+    if self.has_lda:
+      self.assertTrue(self.rx("BCM_PO_11", {"LDA_BTN": 0}))
     self.button(0)
     if with_label:
       self.label(True, False)
@@ -60,7 +62,7 @@ class TestHyundaiKonaEvLabel(unittest.TestCase):
     return self.tx("CLU11", {"CF_Clu_CruiseSwState": 2})
 
   def test_exact_variants_and_physical_button_and_brake_release(self):
-    for word in (0x1851, 0x1871, 0x1c51, 0x1c71):
+    for word in (0x1051, 0x1071, 0x1451, 0x1471, 0x1851, 0x1871, 0x1c51, 0x1c71):
       with self.subTest(word=hex(word)):
         self.reset(word)
         self.feed()

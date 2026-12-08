@@ -4,8 +4,10 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from opendbc.car.honda.interface import CarInterface as HondaInterface
 from opendbc.car.honda.values import CAR as HONDA
 from openpilot.common.test import require_value
+from opendbc.car.toyota.interface import CarInterface as ToyotaInterface
 from opendbc.car.toyota.values import CAR as TOYOTA
 from openpilot.selfdrive.controls import radard
 from openpilot.selfdrive.controls.radard import KalmanParams, RadarD, Track, get_lead, model_path
@@ -72,11 +74,16 @@ def test_path_aware_lead_is_off_by_default():
   (TOYOTA.TOYOTA_RAV4_TSS2, False),
   (TOYOTA.TOYOTA_COROLLA, False),
   (HONDA.HONDA_CIVIC_2022, False),
+  ('wrong_safety_param', False),
 ])
 def test_main_locks_path_aware_lead_to_corolla_tss2(fingerprint, expected):
   params = NS(get=lambda *args, **kwargs: b'cp')
-  cp = NS(brand=str(fingerprint).split('_')[0].lower(), carFingerprint=fingerprint, radarDelay=0., radarUnavailable=False,
-          openpilotLongitudinalControl=True, passive=False, dashcamOnly=False, notCar=False)
+  if fingerprint == 'wrong_safety_param':
+    cp = ToyotaInterface.get_non_essential_params(TOYOTA.TOYOTA_COROLLA_TSS2)
+    cp.safetyConfigs[0].safetyParam = 585
+  else:
+    cp = (HondaInterface if fingerprint in HONDA else ToyotaInterface).get_non_essential_params(fingerprint)
+  cp.radarDelay, cp.radarUnavailable, cp.openpilotLongitudinalControl = 0., False, True
   source = turning_source()
   source.update = Mock(side_effect=(None, StopIteration))
   instances = []

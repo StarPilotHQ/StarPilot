@@ -1814,8 +1814,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/sounds/preview', '/api/sounds/download', '/api/sounds/cancel', '/api/sounds/delete', '/api/software/action', '/api/drives/ignore',
                       '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
                       '/api/crash-reports/delete',
-                      '/api/navigation/search', '/api/navigation/action', '/api/navigation/phone-trip', '/api/navigation/offline',
-                      '/api/drive-state/action',
+                      '/api/navigation/search', '/api/navigation/action', '/api/navigation/offline', '/api/drive-state/action',
                       '/api/toyota-tools/action', '/api/vehicle-selection/preview', '/api/vehicle-selection/confirm'):
         self.json(405, {'error': 'Method unavailable'})
         return
@@ -1834,8 +1833,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         size = int(self.headers.get('Content-Length', ''))
       except ValueError:
         size = -1
-      max_size = (256 * 1024 if path == '/api/settings/restore' else 320 * 1024 if path == '/api/navigation/phone-trip' else
-                  66 * 1024 if path == '/api/settings/flm-backup/preview' else 17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else 4096)
+      max_size = (256 * 1024 if path == '/api/settings/restore' else 66 * 1024 if path == '/api/settings/flm-backup/preview' else
+                  17408 if path in ('/api/ui/layout', '/api/ui/layout/preview') else 4096)
       if not 0 < size <= max_size:
         self.json(413, {'error': 'Invalid request size'})
         return
@@ -2160,7 +2159,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
         return
-      if path in ('/api/navigation/search', '/api/navigation/action', '/api/navigation/phone-trip'):
+      if path in ('/api/navigation/search', '/api/navigation/action'):
         from openpilot.starpilot.navigation.owner import ConflictError, ValidationError
         identity = self.settings_session()
         if identity is None:
@@ -2178,15 +2177,6 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                                                         autocomplete='autocomplete' in payload)
                        if 'searchId' in payload else navigation_owner().search(payload['query']))
             result = {'results': results, 'provider': getattr(results, 'provider', 'mapbox')}
-          elif path == '/api/navigation/phone-trip':
-            if set(payload) != {'revision', 'phoneRoute', 'destination'}:
-              raise ValidationError('Invalid navigation request')
-            def trip_authorized():
-              return self.settings_session() == identity
-            with effect_lock:
-              if not trip_authorized():
-                raise PermissionError('Sign in to Galaxy')
-              result = navigation_owner().phone_trip(payload['phoneRoute'], payload['destination'], payload['revision'], trip_authorized)
           else:
             fields = {'configure': {'patch'}, 'select': {'destination'}, 'selectPlace': {'id', 'searchId'},
                       'cancelSearch': {'searchId'}, 'clear': set(), 'favorite': {'destination'},

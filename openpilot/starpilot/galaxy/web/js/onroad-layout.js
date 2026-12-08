@@ -39,6 +39,24 @@ function loadPreviewVisibility(projection) {
   return hidden
 }
 const clone = (value) => JSON.parse(JSON.stringify(value))
+
+function fitChangedPlacement(vm, id, before) {
+  const layout = vm.layout, pos = layout[id], limits = placementLimits(vm.limitProfile, id, layout)
+  let clamped = clampPlacement(vm.limitProfile, id, pos.x, pos.y, layout)
+  if (!clamped && limits.minY <= limits.maxY) {
+    for (let y = Math.min(Math.round(pos.y), Math.floor(limits.maxY)); y >= Math.ceil(limits.minY); y -= 2) {
+      clamped = clampPlacement(vm.limitProfile, id, pos.x, y, layout)
+      if (clamped) break
+    }
+  }
+  if (!clamped) {
+    vm.state.draft = before
+    vm.state.placementError = "Not enough room here for that size — move the widget clear of obstacles first."
+    return false
+  }
+  Object.assign(pos, clamped)
+  return true
+}
 const snapPreferenceKey = "gx-layout-snap-v1"
 function loadSnapPreference() {
   try { return localStorage.getItem(snapPreferenceKey) !== "0" } catch { return true }
@@ -598,7 +616,11 @@ export const OnroadLayoutPage = {
       // Speed-limit sources draw inside the cruise card or as a small card under it, so its box grows to match.
       if (!cruise?.sourcesExtent || this.state.draft?.speedSources !== true) return profile
       const grow = this.state.draft.speedSourcesCard === true ? cruise.sourcesExtent.card : cruise.sourcesExtent.inline
-      return { ...profile, widgets: { ...profile.widgets, cruise_limits: { ...cruise, height: cruise.height + grow } } }
+      const sizes = cruise.sizes && Object.fromEntries(Object.entries(cruise.sizes).map(([key, [w, h]]) => [key, [w, h + grow]]))
+      return {
+        ...profile,
+        widgets: { ...profile.widgets, cruise_limits: { ...cruise, height: cruise.height + grow, ...(sizes ? { sizes } : {}) } }
+      }
     },
     // Only the scenes that look different on this screen.
     availableScenes() {
@@ -615,7 +637,7 @@ export const OnroadLayoutPage = {
       return { '#167f40': ['#D7FF60', '#65D527', '#07863C', '#0A3F25'], '#0abab5': ['#77FFF0', '#00CFD7', '#007FA4', '#07364D'],
         '#da6f25': ['#FFDA65', '#FF9718', '#F34B0D', '#B92B0C'], '#ff69b4': ['#FFACDA', '#F16BB3', '#B84088', '#832667'] }[this.sceneBorder]
     },
-    borderWidth() { return this.projection ? 100 : this.state.draft?.borderWidth ?? (this.state.profile === "compact" ? 80 : 100) },
+    borderWidth() { return this.projection ? this.state.data?.colors?.borderWidth ?? 100 : this.state.draft?.borderWidth ?? (this.state.profile === "compact" ? 80 : 100) },
     borderStroke() { return Math.round((this.state.profile === "compact" ? 7 : 30) * this.borderWidth / 100) },
     borderInset() { return this.state.profile === "compact" ? this.borderStroke / 2 : this.borderStroke },
     expandedRoad() { return !this.projection && this.state.profile === "large" && this.displayValue("DeveloperSidebar") !== "On" },
@@ -633,8 +655,9 @@ export const OnroadLayoutPage = {
           const widget = this.widgets.find(widget => widget.id === id)
           const at = this.layout?.[id]
           if (!widget || !at?.enabled) return false
+          const [width, height] = widgetSize(widget, at)
           const x = this.previewX(id)
-          return x < zone.x + zone.width && zone.x < x + widget.width && at.y < zone.y + zone.height && zone.y < at.y + widget.height
+          return x < zone.x + zone.width && zone.x < x + width && at.y < zone.y + zone.height && zone.y < at.y + height
         }) }))
     },
     quickSelectBlocked() { return this.quickSelectShelves.length === 2 && this.quickSelectShelves.every(zone => zone.conflicts.length) },
@@ -762,8 +785,9 @@ export const OnroadLayoutPage = {
         this.projection || this.state.data?.metadata?.projection === true)
     },
     sizeChoice() {
-      const signal = this.selectedWidget?.kind === 'network_signal'
-      return { label: signal ? 'Style' : 'Size', options: signal ? Object.keys(this.selectedWidget.sizes) : ['big', 'small'] }
+      const kind = this.selectedWidget?.kind
+      if (kind === 'network_signal') return { label: 'Style', options: Object.keys(this.selectedWidget.sizes) }
+      return { label: 'Size', options: ['big', 'small'] }
     },
     selectedPosition() { return this.layout?.[this.state.selected] },
     selectedSize() { return this.selectedWidget ? widgetSize(this.selectedWidget, this.selectedPosition) : [0, 0] },
@@ -1323,9 +1347,8 @@ export const OnroadLayoutPage = {
         !["speedSources", "speedSourcesCard"].includes(key)) return
       const before = clone(this.state.draft)
       this.state.draft[key] = value === true
-      // The card grows with its sources; keep it on screen.
-      const card = this.layout.cruise_limits, limits = placementLimits(this.limitProfile, "cruise_limits", this.layout)
-      card.y = Math.max(limits.minY, Math.min(card.y, limits.maxY))
+      // The card grows with its sources; keep it on screen and clear of the torque bar.
+      if (!fitChangedPlacement(this, "cruise_limits", before)) return
       this.recordChange(before)
       this.state.notice = ""
     },
@@ -1499,9 +1522,8 @@ export const OnroadLayoutPage = {
       if (!this.editable || this.state.drag || this.state.layerDrag || !range || !Number.isInteger(value) || value < range.min || value > range.max) return
       const before = clone(this.state.draft)
       this.selectedPosition.scale = value
-      // Growing back toward full size may overhang the screen edge; pull it back in.
-      Object.assign(this.selectedPosition, clampPlacement(this.limitProfile, this.state.selected,
-        this.selectedPosition.x, this.selectedPosition.y, this.layout))
+      // Growing back toward full size may overhang the screen edge or hit an obstacle; pull it back in.
+      if (!fitChangedPlacement(this, this.state.selected, before)) return
       this.recordChange(before, this.state.profile + ":" + this.state.selected + ":scale")
       this.state.notice = ""
     },
@@ -1548,8 +1570,16 @@ export const OnroadLayoutPage = {
       this.finishColorEdit()
       const before = clone(this.state.draft)
       this.selectedPosition.size = size
-      Object.assign(this.selectedPosition, clampPlacement(this.limitProfile, this.state.selected,
-        this.selectedPosition.x, this.selectedPosition.y, this.layout))
+      const scaleRange = this.selectedWidget.scale
+      if (scaleRange) {
+        const bounds = this.selectedWidget.bounds || this.limitProfile.bounds
+        while (this.selectedPosition.scale > scaleRange.min) {
+          const [w, h] = widgetSize(this.selectedWidget, this.selectedPosition)
+          if (w <= bounds.width && h <= bounds.height) break
+          this.selectedPosition.scale = Math.max(scaleRange.min, this.selectedPosition.scale - 5)
+        }
+      }
+      if (!fitChangedPlacement(this, this.state.selected, before)) return
       this.recordChange(before)
       this.state.notice = ""
     },

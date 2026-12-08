@@ -10,10 +10,12 @@ from typing import Any, NotRequired, TypedDict, cast
 
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.onroad_torque_geometry import maximum_footprint
-from openpilot.starpilot.ui.large_speed_geometry import LIMIT_RECTS, confirmation_footprint
+from openpilot.starpilot.ui.large_speed_geometry import (
+  CARD_HEIGHT, CRUISE_OPACITY_RANGE, CRUISE_SCALE_RANGE, LEGACY_WIDTH, LIMIT_RECTS, WIDTH, confirmation_footprint,
+  cruise_scale, cruise_size, migrate_legacy_cruise, scaled_dim, sources_extent, valid_cruise_scale,
+)
 from openpilot.starpilot.ui.onroad_stopped_timer import timer_size
 from openpilot.starpilot.ui.onroad_favorites_geometry import shelf_metadata
-from openpilot.starpilot.ui.large_speed_geometry import WIDTH, CARD_HEIGHT, sources_extent
 
 PARAM_KEY = "OnroadCustomizations"
 MAX_BYTES = 16384
@@ -75,6 +77,7 @@ class Widget(TypedDict):
   rotateToggle: NotRequired[bool]
   wifiNameHeight: NotRequired[int]
   anchorShift: NotRequired[float]
+  horizonHome: NotRequired[bool]
   expandable: NotRequired[bool]
   hidden: NotRequired[bool]
 
@@ -122,6 +125,13 @@ PROFILES['large']['widgets']['steering_wheel']['rotateToggle'] = True
 for _profile in PROFILES:
   _owner = 'cruise_limits' if _profile == 'large' else 'speed_limit'
   PROFILES[_profile]['widgets'][_owner]['confirmation'] = confirmation_footprint(_profile)
+
+_cruise = PROFILES['large']['widgets']['cruise_limits']
+_cruise['default'] = {**_cruise['default'], 'scale': CRUISE_SCALE_RANGE[2], 'opacity': CRUISE_OPACITY_RANGE[2]}
+# At its default spot the Horizon HUD draws the card at the top right, clear of the torque bar at every size.
+_cruise['horizonHome'] = True
+_cruise['scale'] = dict(zip(('min', 'max', 'default'), CRUISE_SCALE_RANGE, strict=True))
+_cruise['opacity'] = dict(zip(('min', 'max', 'default'), CRUISE_OPACITY_RANGE, strict=True))
 
 SPEED_LAYOUT_V7 = {
   'large': {'cruise_limits': (320, 210, 88, 75)},
@@ -464,14 +474,31 @@ def migrate_speed_layout(layout, profile, bounds, *, previous=None, widgets=None
       saved[axis] = max(area[axis], min(saved[axis], area[axis] + area[extent] - widget[extent]))
 
 
-def migrate_large_sign_layout(layout, bounds, *, widgets=None, extra_height=0):
-  widgets = PROFILES['large']['widgets'] if widgets is None else widgets
+def migrate_large_sign_layout(layout, bounds, *, extra_height=0):
   card = layout['cruise_limits']
-  card['y'] = min(card['y'], bounds['y'] + bounds['height'] - widgets['cruise_limits']['height'] - extra_height)
+  total_h = scaled_dim(CARD_HEIGHT + extra_height, cruise_scale(card))
+  card['y'] = min(card['y'], bounds['y'] + bounds['height'] - total_h)
 
 
 def confirmation_layout_valid(layout, profile, widgets, bounds, *, extra_height=0):
-  owner = 'cruise_limits' if profile == 'large' else 'speed_limit'
+  if str(profile) == 'large':
+    at = layout['cruise_limits']
+    if not at['enabled']:
+      return True
+    home = widgets['cruise_limits']['default']
+    if widgets['cruise_limits'].get('horizonHome') and (at['x'], at['y']) == (home['x'], home['y']):
+      return True
+    bounds = widgets['cruise_limits'].get('bounds', bounds)
+    scale = cruise_scale(at)
+    left, top = at['x'], at['y']
+    right, bottom = left + scaled_dim(WIDTH, scale), top + scaled_dim(CARD_HEIGHT + extra_height, scale)
+    if left < bounds['x'] or top < bounds['y'] or right > bounds['x'] + bounds['width'] or bottom > bounds['y'] + bounds['height']:
+      return False
+    other, area = layout['torque_bar'], widgets['torque_bar']
+    area = area.get('confirmationObstacle', {'x': 0, 'y': 0, 'width': area['width'], 'height': area['height']})
+    ox, oy = other['x'] + area['x'], other['y'] + area['y']
+    return not (other['enabled'] and left < ox + area['width'] and ox < right and top < oy + area['height'] and oy < bottom)
+  owner = 'speed_limit'
   bounds = widgets[owner].get('bounds', bounds)
   at = layout[owner]
   if not at['enabled']:
@@ -479,12 +506,9 @@ def confirmation_layout_valid(layout, profile, widgets, bounds, *, extra_height=
   area = confirmation_footprint(profile)
   left, top = at['x'] + area['x'], at['y'] + area['y']
   right, bottom = left + area['width'], top + area['height']
-  if extra_height:
-    left, right = min(left, at['x']), max(right, at['x'] + widgets[owner]['width'])
-    bottom = max(bottom, at['y'] + widgets[owner]['height'] + extra_height)
   if left < bounds['x'] or top < bounds['y'] or right > bounds['x'] + bounds['width'] or bottom > bounds['y'] + bounds['height']:
     return False
-  for key in (('torque_bar',) if profile == 'large' else ('max_speed', 'torque_bar')):
+  for key in ('max_speed', 'torque_bar'):
     other, area = layout[key], widgets[key]
     area = area.get('confirmationObstacle', {'x': 0, 'y': 0, 'width': area['width'], 'height': area['height']})
     ox, oy = other['x'] + area['x'], other['y'] + area['y']
@@ -494,7 +518,21 @@ def confirmation_layout_valid(layout, profile, widgets, bounds, *, extra_height=
 
 
 def migrate_confirmation_layout(layout, profile, widgets, bounds, *, extra_height=0):
-  owner = 'cruise_limits' if profile == 'large' else 'speed_limit'
+  if str(profile) == 'large':
+    bounds = widgets['cruise_limits'].get('bounds', bounds)
+    at = layout['cruise_limits']
+    cw = cruise_size(at)[0]
+    total_h = scaled_dim(CARD_HEIGHT + extra_height, cruise_scale(at))
+    at['x'] = max(math.ceil(bounds['x']), min(at['x'], math.floor(bounds['x'] + bounds['width'] - cw)))
+    at['y'] = max(math.ceil(bounds['y']), min(at['y'], math.floor(bounds['y'] + bounds['height'] - total_h)))
+    if not confirmation_layout_valid(layout, profile, widgets, bounds, extra_height=extra_height):
+      at.update(x=widgets['cruise_limits']['default']['x'], y=widgets['cruise_limits']['default']['y'])
+      if not confirmation_layout_valid(layout, profile, widgets, bounds, extra_height=extra_height):
+        at.update(scale=widgets['cruise_limits']['default']['scale'])
+      if not confirmation_layout_valid(layout, profile, widgets, bounds, extra_height=extra_height):
+        layout['torque_bar'].update(x=widgets['torque_bar']['default']['x'], y=widgets['torque_bar']['default']['y'])
+    return
+  owner = 'speed_limit'
   bounds = widgets[owner].get('bounds', bounds)
   area, at = confirmation_footprint(profile), layout[owner]
   for axis, extent in (('x', 'width'), ('y', 'height')):
@@ -510,7 +548,7 @@ def migrate_confirmation_layout(layout, profile, widgets, bounds, *, extra_heigh
     # Preserve independently placed guidance; only the speed cluster needs room for the chooser.
     at.update(x=widgets[owner]['default']['x'], y=widgets[owner]['default']['y'])
     if not confirmation_layout_valid(layout, profile, widgets, bounds, extra_height=extra_height):
-      for key in (('torque_bar',) if profile == 'large' else ('max_speed', 'torque_bar')):
+      for key in ('max_speed', 'torque_bar'):
         layout[key].update(x=widgets[key]['default']['x'], y=widgets[key]['default']['y'])
 
 
@@ -715,6 +753,10 @@ def validate_document(value):
                                                     0 <= placement["y"] <= bounds["height"] - 80):
           raise ValueError("Invalid legacy camera position")
         placement = layout[key] = {**placement, "x": 0, "y": 0}
+      if profile == 'large' and key == 'cruise_limits' and type(placement) is dict:
+        if placement.get('size') in ('horizontal', 'vertical') or any(field not in placement for field in ('scale', 'opacity')):
+          placement = layout[key] = dict(placement)
+          migrate_legacy_cruise(placement)
       if (key == JETLINK_WIDGET and type(placement) is dict and type(placement.get('y')) in (int, float) and
           math.isfinite(placement['y']) and
           bounds['y'] + bounds['height'] - JETLINK_SIZE[1] < placement['y'] <= bounds['y'] + bounds['height'] - 84):
@@ -730,8 +772,10 @@ def validate_document(value):
         expected.add("opacity")
       if widget.get("sizes"):
         expected.add("size")
+      if widget.get("scale"):
+        expected.add("scale")
       if key == SIGNAL_WIDGET:
-        expected |= {"scale", "bluetooth", "wifiName"}
+        expected |= {"bluetooth", "wifiName"}
       if key == UNIDEN_WIDGET:
         expected |= UNIDEN_DISPLAY_FIELDS
         if type(placement) is not dict or not valid_uniden_display(placement):
@@ -749,6 +793,8 @@ def validate_document(value):
       if widget.get("sizes") and (type(placement["size"]) is not str or placement["size"] not in widget["sizes"]):
         raise ValueError("Invalid widget style")
       if key == SIGNAL_WIDGET and not valid_signal_scale(placement):
+        raise ValueError("Invalid widget scale")
+      if key == "cruise_limits" and not valid_cruise_scale(placement):
         raise ValueError("Invalid widget scale")
       if key == SIGNAL_WIDGET and type(placement["bluetooth"]) is not bool:
         raise ValueError("Invalid widget bluetooth setting")
@@ -772,15 +818,16 @@ def validate_document(value):
         if value['version'] == 8 and profile == 'compact':
           dimensions = COMPACT_SPEED_LAYOUT_V8.get(key)
         if dimensions is None and value['version'] < 10 and profile == 'large' and key == 'cruise_limits':
-          dimensions = (WIDTH, 132)
+          dimensions = (LEGACY_WIDTH, 132)
         if dimensions is None and value['version'] < 13:
           if profile == 'large' and key == 'cruise_limits':
-            dimensions = (WIDTH, 168)
+            dimensions = (LEGACY_WIDTH, 168)
           elif profile == 'compact' and key == 'speed_limit':
             dimensions = (118, 132)
         dimension = (dimensions[0 if axis == 'x' else 1] if dimensions else
                      size if key in WIDGET_SIZES else placement[extent] if widget.get("box") else
                      signal_size(placement)[0 if axis == 'x' else 1] if key == SIGNAL_WIDGET else
+                     cruise_size(placement)[0 if axis == 'x' else 1] if key == "cruise_limits" else
                      widget["sizes"][str(placement["size"])][0 if axis == 'x' else 1] if widget.get("sizes") else widget[extent])
         if old_gauge:
           dimension = CEM_GAUGE_FRAME[0 if axis == 'x' else 1]
@@ -917,8 +964,9 @@ def fit_to_road(document, viewport_width):
       continue
     shift = widget.get("anchorShift", 0) * extra
     width = widget_size(document, "large", key)[0]
-    if (area := widget.get('confirmation')) and placed['enabled']:
-      width = max(width, area['x'] + area['width'])
+    area = confirmation_footprint("large", placed) if key == "cruise_limits" else widget.get("confirmation")
+    if area and placed["enabled"]:
+      width = max(width, area["x"] + area["width"])
     x = max(30 - shift, min(placed["x"], viewport_width - 30 - width - shift))
     if x != placed["x"]:
       moved[key] = {**placed, "x": x}
@@ -931,7 +979,7 @@ def widget_size(document, profile, widget):
   default = PROFILES[str(profile)]["widgets"][widget]
   position = placement(document, profile, widget)
   if widget == "cruise_limits":
-    return default["width"], default["height"] + sources_extent(document)
+    return cruise_size(position, document)
   if widget == UNIDEN_WIDGET and type(position.get("scale")) is int:
     return scaled_size(default["width"], default["height"], position["scale"])
   if default.get("box"):

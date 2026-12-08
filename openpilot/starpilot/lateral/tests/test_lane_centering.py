@@ -794,6 +794,26 @@ class TestSingleLineTracking(unittest.TestCase):
       applied = controller.guard_applied(m, base, first.candidate_curvature, base, speed, .1) - base
       self.assertAlmostEqual(applied, first.correction, delta=1e-12)
 
+  def test_guard_rejection_of_clipped_step_preserves_the_rest_of_the_correction(self):
+    speed = 22.
+    for sign in (-1., 1.):
+      controller = LaneCenteringController()
+      source = observation(model(left=-1.8, right=1.8, path=0.), base_curvature=0., speed_mps=speed,
+                           measured_curvature=0., lateral_delay_s=.3)
+      controller.update(source)
+      controller._correction = sign * .3 / speed ** 2
+      rejected_step = sign * .05 / speed ** 2
+
+      applied = controller.guard_applied(source.model, 0., rejected_step, 0., speed, .3)
+
+      self.assertEqual(applied, 0.)
+      self.assertAlmostEqual(controller._correction * speed ** 2, sign * .25)
+      following = controller.update(source)
+      self.assertLessEqual(abs(following.correction - sign * .25 / speed ** 2) * speed ** 2, .01 + 1e-12)
+
+      self.assertEqual(controller.guard_applied(source.model, 0., rejected_step, 0., speed, None), 0.)
+      self.assertEqual(controller._correction, 0.)
+
   def test_nudge_build_and_reversal_respect_lateral_acceleration_rate(self):
     for speed in (5., 20., 35.):
       controller = LaneCenteringController()

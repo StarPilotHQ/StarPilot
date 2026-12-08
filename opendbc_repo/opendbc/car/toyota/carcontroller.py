@@ -12,7 +12,9 @@ from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.toyota import toyotacan
 from opendbc.car.toyota import (dom_defaults, prius_longitudinal, rav4h_filter, pedal, eps8_sdsu, legacy_sdsu,
                                 advert_filter, legacy_stop_timer, legacy_advert_filter)
-from opendbc.car.toyota import pedal_composite, camera_2aa_filter, prius_sdsu, prius_advert_filter, radar_filter
+from opendbc.car.toyota import pedal_composite, camera_2aa_filter, prius_sdsu, prius_advert_filter, radar_filter, corolla_launch
+from opendbc.car.toyota.corolla_launch import (COROLLA_FLAT_HOLD_ACCEL, COROLLA_FLAT_HOLD_PITCH, COROLLA_FLAT_HOLD_SETTLE_FRAMES,
+                                                COROLLA_LAUNCH_STEP_ACCEL)
 from opendbc.car.toyota.door_locks import DoorLocks
 from opendbc.car.toyota.values import CAR, CarControllerParams, ToyotaFlags, TOYOTA_AUTO_HOLD_CARS, uses_toyota_auto_hold_aeb
 from opendbc.can import CANPacker
@@ -42,10 +44,6 @@ MAX_USER_TORQUE = 500
 
 
 TOYOTA_AUTO_HOLD_ACCEL = -1.0
-COROLLA_FLAT_HOLD_ACCEL = -0.8
-COROLLA_FLAT_HOLD_PITCH = 0.025
-COROLLA_FLAT_HOLD_SETTLE_FRAMES = 100
-COROLLA_LAUNCH_STEP_ACCEL = 2.0
 TOYOTA_AUTO_HOLD_ACTIVATION_FRAMES = 100
 
 
@@ -114,7 +112,7 @@ class CarController(CarControllerBase):
 
     self.accel = 0
     self.prev_accel = 0
-    self.corolla_launch = CP.carFingerprint == CAR.TOYOTA_COROLLA_TSS2 and not CP.flags & (ToyotaFlags.HYBRID | ToyotaFlags.GAS_INTERCEPTOR)
+    self.corolla_launch = corolla_launch.enabled(CP)
     self.flat_hold_frames = 0
     self.flat_hold_blocked = False
     # *** end long control state ***

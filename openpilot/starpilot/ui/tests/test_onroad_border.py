@@ -3,6 +3,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 from openpilot.starpilot.ui import onroad_border
 from openpilot.starpilot.ui.appearance_preferences import OnroadAppearance
 from openpilot.starpilot.ui.onroad_border import half_colors
@@ -91,3 +93,49 @@ class TestOnroadBorder(unittest.TestCase):
     ui.sm.logMonoTime['carState'] = NOW
     car.canValid = False
     self.assertIsNone(adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.border_signals)
+
+
+@pytest.mark.parametrize('viewport', [None, (2880, 1080)])
+@pytest.mark.parametrize('width', [50, 75, 100])
+def test_starport_border_follows_the_comma_border_width(viewport, width):
+  from contextlib import ExitStack
+  from pathlib import Path
+  from unittest.mock import Mock
+  from openpilot.starpilot.ui import onroad
+  from openpilot.starpilot.ui.onroad_customization import default_document
+  from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
+  document = default_document()
+  document['borderWidth'] = width
+  view = onroad.OnroadView(Mock(spec=BitmapFonts, profile=Profile.LARGE), Path('/unused'), projection_viewport=viewport)
+  view.personality = view.unified_speed = view.current_speed = view.steering_wheel = view.torque_bar = view.cem_gauge = Mock()
+  view.navigation = view.navigation_favorites = Mock()
+  for name in ('_slc_actions', '_clock', '_driving_mode', '_weather', '_stopped_timer', '_traffic_badge', '_preview_badge'):
+    setattr(view, name, Mock())
+  scene = replace(reference_onroad('onroad_engaged_no_camera'), customization=document,
+                  alert=OnroadAlert(size=AlertSize.FULL))
+  with ExitStack() as stack:
+    for name in ('draw_rectangle_rec', 'draw_rectangle_gradient_v', 'draw_rectangle_lines_ex', 'draw_rectangle_rounded_lines_ex',
+                 'rl_push_matrix', 'rl_translatef', 'rl_pop_matrix'):
+      stack.enter_context(patch.object(onroad.rl, name))
+    for name in ('render_glow', 'render_corner_hint'):
+      stack.enter_context(patch.object(onroad, name))
+    stack.enter_context(patch.object(onroad.clip, 'begin_scissor_mode'))
+    stack.enter_context(patch.object(onroad.clip, 'end_scissor_mode'))
+    stack.enter_context(patch.object(view.alert, 'render', create=True))
+    edge = stack.enter_context(patch.object(view.status_edge, 'draw'))
+    view._large(scene)
+  assert edge.call_args.args[2] == (30 * width + 50) // 100
+
+
+@pytest.mark.parametrize('viewport', [None, (2880, 1080)])
+def test_starport_shows_the_boost_border(viewport):
+  from pathlib import Path
+  from unittest.mock import Mock
+  from openpilot.starpilot.ui import onroad
+  from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
+  view = onroad.OnroadView(Mock(spec=BitmapFonts, profile=Profile.LARGE), Path('/unused'), projection_viewport=viewport)
+  scene = replace(reference_onroad('onroad_engaged_no_camera'), extra_boost_mps2=.5, longitudinal_active=True)
+  with patch.object(onroad, 'boost_display_allowed', return_value=True), patch.object(onroad, 'active_curve_curvature', return_value=None):
+    for step in range(15):
+      shown = view._boost_state(replace(scene, observed_ns=10**9 + step * 100_000_000), scene)
+  assert shown.extra_boost_active

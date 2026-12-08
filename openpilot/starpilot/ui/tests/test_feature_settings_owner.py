@@ -298,18 +298,6 @@ class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
     self.assertEqual(preset.default_value, "Use global preset")
     self.assertEqual(self._row("profiles", "profile:global_braking").default_value, "Comfort")
 
-  def test_parked_clearance_rows_are_absent_off_corolla(self):
-    from openpilot.starpilot.lateral.tests.test_lane_runtime import ioniq_candidate
-    _, tagged = ioniq_candidate()
-    self.owner.vehicle_params = lambda: tagged
-    self.fingerprint = tagged.carFingerprint
-    Path(self.params.get_param_path("LaneCentering")).write_bytes(b"1")
-    keys = {row.key for row in self.owner.snapshot("lane", parked=True, system_long=True, lateral_context=True, metric=False).rows}
-    self.assertIn("LaneCenteringStrength", keys)
-    self.assertFalse({"ParkedClearance", "ParkedClearanceGap", "ParkedClearanceShift"} & keys)
-    strength = self._row("lane", "LaneCenteringStrength")
-    self.assertFalse(self.owner.apply(FeatureSettingsRequest("ParkedClearance", strength.source, "On", vehicle_fingerprint=strength.vehicle_fingerprint)))
-
   def test_strength_has_actual_runtime_admission_percent_range_and_source_guard(self):
     from openpilot.starpilot.lateral.tests.test_lane_runtime import ioniq_candidate
     _, tagged = ioniq_candidate()

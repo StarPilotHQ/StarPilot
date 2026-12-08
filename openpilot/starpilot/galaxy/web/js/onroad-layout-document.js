@@ -45,11 +45,12 @@ export const withAlpha = (color, factor) => color.slice(0, 7) + Math.floor(parse
 export function widgetSize(widget, position) {
   if (widget.iconSize && position?.display === "icons") return [widget.iconSize, widget.iconSize]
   if (widget.sizes && Array.isArray(widget.sizes[position?.size])) {
-    // A widget with a size percentage (the signal widget) shrinks its chosen style.
+    // A widget with a size percentage (signal) scales its chosen style.
     const scale = widget.scale && Number.isInteger(position?.scale) ? position.scale / 100 : 1
     const [width, height] = widget.sizes[position.size]
     return [width, height + (widget.wifiNameHeight && position.wifiName === true ? widget.wifiNameHeight : 0)].map(side => Math.round(side * scale))
   }
+  if (widget.scale && Number.isInteger(position?.scale)) return [Math.round(widget.width * position.scale / 100), Math.round(widget.height * position.scale / 100)]
   if (widget.kind === "uniden_alerts" && Number.isInteger(position?.scale)) return [Math.round(widget.width * position.scale / 100), Math.round(widget.height * position.scale / 100)]
   if (widget.box) return [position?.width ?? widget.width, position?.height ?? widget.height]
   if (widget.resizable) return [position?.size ?? widget.width, position?.size ?? widget.height]
@@ -64,7 +65,7 @@ export function placementLimits(profile, id, layout = null) {
     minY: bounds.y, maxY: bounds.y + bounds.height - height
   }
   const confirmation = widget.confirmation
-  if (confirmation && (layout?.[id]?.enabled ?? widget.default.enabled)) {
+  if (confirmation && !(widget.kind === "cruise_limits" && widget.scale) && (layout?.[id]?.enabled ?? widget.default.enabled)) {
     limits.minX = Math.max(limits.minX, bounds.x - confirmation.x)
     limits.maxX = Math.min(limits.maxX, bounds.x + bounds.width - confirmation.x - confirmation.width)
     limits.minY = Math.max(limits.minY, bounds.y - confirmation.y)
@@ -102,17 +103,24 @@ export function overlapsReserved(profile, id, x, y, layout = null) {
   const owner = Object.keys(profile.widgets).find(key => profile.widgets[key].confirmation)
   const positions = layout || Object.fromEntries(Object.entries(profile.widgets).map(([key, item]) => [key, item.default]))
   if (owner && positions[owner]?.enabled) {
-    const area = profile.widgets[owner].confirmation, at = positions[owner]
+    const at = positions[owner], ownerWidget = profile.widgets[owner]
+    const [ownerWidth, ownerHeight] = widgetSize(ownerWidget, at)
+    const area = owner === "cruise_limits" && ownerWidget.scale
+      ? { x: 0, y: 0, width: ownerWidth, height: ownerHeight }
+      : ownerWidget.confirmation
     const critical = owner === "speed_limit" ? ["max_speed", "torque_bar"] : ["torque_bar"]
+    const ownerX = id === owner ? x : at.x, ownerY = id === owner ? y : at.y
+    // At its default spot the Horizon HUD draws the cruise card at the top right, clear of the torque bar.
+    const horizonHome = owner === "cruise_limits" && ownerWidget.horizonHome === true &&
+      ownerX === ownerWidget.default.x && ownerY === ownerWidget.default.y
     const overlaps = (a, b) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
     const panel = { x: (id === owner ? x : at.x) + area.x, y: (id === owner ? y : at.y) + area.y, width: area.width, height: area.height }
-    const ownerHeight = profile.widgets[owner].height
     if (ownerHeight > area.y + area.height) {
       panel.x = id === owner ? x : at.x
-      panel.width = Math.max(area.x + area.width, profile.widgets[owner].width)
+      panel.width = Math.max(area.x + area.width, ownerWidth)
       panel.height = ownerHeight - area.y
     }
-    if (critical.some(key => {
+    if (!horizonHome && critical.some(key => {
       if ((id !== owner && id !== key) || !positions[key]?.enabled) return false
       const [width, height] = widgetSize(profile.widgets[key], positions[key])
       const obstacle = profile.widgets[key].confirmationObstacle || { x: 0, y: 0, width, height }
@@ -273,7 +281,7 @@ export function validSnapshot(data) {
         widget.box.minHeight > widget.box.maxHeight || widget.box.maxWidth > area.width || widget.box.maxHeight > area.height)) return false
       if (widget.aspectRatio != null && (!projection || !widget.box || !["nav_card", "pip_camera"].includes(widget.kind) ||
         !positive(widget.aspectRatio) || widget.aspectRatio !== widget.width / widget.height)) return false
-      if (widget.opacity && (!(["nav_map", "jetlink_status", "network_signal"].includes(widget.kind) || projection && ["nav_home", "nav_work", "bookmark", "car_exit", "cruise_limits", "now_playing"].includes(widget.kind)) ||
+      if (widget.opacity && (!(["nav_map", "jetlink_status", "network_signal", "cruise_limits"].includes(widget.kind) || projection && ["nav_home", "nav_work", "bookmark", "car_exit", "now_playing"].includes(widget.kind)) ||
         !object(widget.opacity) || ![widget.opacity.min, widget.opacity.max, widget.opacity.default].every(Number.isInteger) ||
         widget.opacity.min < 0 || widget.opacity.max > 100 || widget.opacity.min > widget.opacity.default ||
         widget.opacity.default > widget.opacity.max)) return false
@@ -284,9 +292,9 @@ export function validSnapshot(data) {
       if (widget.sizes != null && (!(projection && widget.kind === "now_playing" || widget.kind === "network_signal") || !object(widget.sizes) ||
         !Object.values(widget.sizes).every(size => Array.isArray(size) && size.length === 2 && size.every(positive) &&
           size[0] <= area.width && size[1] <= area.height))) return false
-      if (widget.scale != null && (widget.kind !== "network_signal" || !widget.sizes || !object(widget.scale) ||
+      if (widget.scale != null && (!["network_signal", "cruise_limits"].includes(widget.kind) || (widget.kind === "network_signal" && !widget.sizes) || !object(widget.scale) ||
         ![widget.scale.min, widget.scale.max, widget.scale.default].every(Number.isInteger) || widget.scale.min < 10 ||
-        widget.scale.max > 100 || widget.scale.min > widget.scale.default || widget.scale.default > widget.scale.max)) return false
+        widget.scale.max > (widget.kind === "cruise_limits" ? 150 : 100) || widget.scale.min > widget.scale.default || widget.scale.default > widget.scale.max)) return false
       if (widget.backgroundToggle != null && (!projection || !["nav_home", "nav_work", "bookmark", "car_exit"].includes(widget.kind) ||
         widget.backgroundToggle !== true || !widget.opacity)) return false
       if (widget.resizable && (!["steering_wheel", "driver_monitor"].includes(widget.kind) || !Number.isInteger(widget.resizable.min) ||

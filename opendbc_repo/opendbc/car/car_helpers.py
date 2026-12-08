@@ -17,13 +17,14 @@ from opendbc.car.ford.discovery import (LIGHTNING_EPS_ADDRESS, lightning_eps_ret
                                        normal_bus0_selection as ford_normal_bus0_selection,
                                        normal_bus0_queries as ford_normal_bus0_queries, normal_bus_query_brand)
 from opendbc.car.volvo.discovery import normal_bus_topology as volvo_normal_bus_topology, v60_bus_topology as volvo_v60_bus_topology
-from opendbc.car.hyundai.discovery import kona_electric_se_candidate, normal_bus_topology
+from opendbc.car.hyundai.discovery import kona_electric_se_candidate, kona_ev_non_scc_candidate, normal_bus_topology
 from opendbc.car.hyundai.values import CAR as HYUNDAI
 from opendbc.car.honda.discovery import (eps_needs_obd as honda_eps_needs_obd, nidec_bus0_topology,
                                          normal_bus_topology as honda_normal_bus_topology, radarless_bus0_topology)
 from opendbc.car.honda.values import CAR as HONDA, HondaFlags
 from opendbc.car.mazda.discovery import normal_bus0_topology as mazda_normal_bus0_topology
 from opendbc.car.chrysler.discovery import normal_bus_topology as chrysler_normal_bus_topology
+from opendbc.car.subaru.discovery import normal_bus_topology as subaru_normal_bus_topology
 from opendbc.car.tesla.discovery import normal_bus0_topology as tesla_normal_bus0_topology
 from opendbc.car.volkswagen.discovery import golf_normal_bus_topology
 from opendbc.car.volkswagen.values import CAR as VOLKSWAGEN
@@ -132,8 +133,8 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
   if known_tesla_bus0 and (known_gm_bus0 or known_ford_bus0 or not _tesla_fw_uses_normal_bus0()):
     raise ValueError('Tesla discovery topology no longer uses normal bus 0')
   fixed_fingerprint = os.environ.get('FINGERPRINT', "")
-  skip_fw_query = os.environ.get('SKIP_FW_QUERY', False)
-  disable_fw_cache = os.environ.get('DISABLE_FW_CACHE', False)
+  skip_fw_query = os.environ.get('SKIP_FW_QUERY')
+  disable_fw_cache = os.environ.get('DISABLE_FW_CACHE')
   ecu_rx_addrs = set()
 
   normal_bus_packets = []
@@ -203,6 +204,7 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
           ('honda_bus0' if nidec_bus0_topology(normal_bus_packets) or radarless_bus0_topology(normal_bus_packets) else None) or
           ('chrysler' if chrysler_normal_bus_topology(normal_bus_packets) else None) or
           ('mazda' if mazda_normal_bus0_topology(normal_bus_packets) else None) or
+          ('subaru' if subaru_normal_bus_topology(normal_bus_packets) else None) or
           ('volkswagen' if known_vw_golf and golf_normal_bus_topology(normal_bus_packets) else None)) is not None:
 
         set_obd_multiplexing(False)
@@ -287,7 +289,7 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
   if not fixed_fingerprint:
     car_fingerprint = automatic_bolt_candidate(car_fingerprint, finger, camera_cruise_messages, vin)
     if car_fingerprint is None:
-      car_fingerprint = kona_electric_se_candidate(vin, finger, car_fw)
+      car_fingerprint = kona_electric_se_candidate(vin, finger, car_fw) or kona_ev_non_scc_candidate(finger, car_fw)
     if car_fingerprint == 'SUBARU_IMPREZA' and source == CarParams.FingerprintSource.fw and exact_match:
       # Subaru's early GT Crosstrek and Impreza share a firmware bucket.
       # NHTSA vPIC identifies JF2GT with model-year codes J and K as Crosstrek.

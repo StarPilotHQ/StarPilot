@@ -149,26 +149,6 @@ class NavigationHttpTest(NavigationHttpFixture):
     self.assertEqual(self.request('/api/navigation/action', payload={'action':'selectRoute','revision':revision,'index':0},
                                   remote=True,cookie=self.remote_cookie)[0],409)
 
-  def test_iphone_route_is_accepted_while_driving_with_a_large_body(self):
-    self.action('configure', patch={'enabled': True, 'token': 'pk.test'})
-    self.action('select', destination=PLACE)
-    self.parked = False
-    points = [[-88.2 - 0.05 + index * 0.00001, 41.1] for index in range(5001)]
-    route = {'distance': 4200., 'duration': 300., 'geometry': {'coordinates': points}, 'legs': [{'steps': [
-      {'distance': 4200., 'duration': 300., 'maneuver': {'type': 'depart', 'instruction': 'Head east', 'modifier': 'none'}},
-      {'distance': 0., 'duration': 0., 'maneuver': {'type': 'arrive', 'instruction': 'You have arrived', 'modifier': 'none'}}]}]}
-    payload = {'revision': self.navigation.snapshot()['revision'], 'phoneRoute': {'version': 1, 'route': route}, 'destination': PLACE}
-    self.assertGreater(len(json.dumps(payload)), 4096)
-    status, body, _ = self.request('/api/navigation/phone-trip', payload=payload, cookie=self.local_cookie)
-    self.assertEqual(status, 200)
-    self.assertEqual((body['activeRouteSource'], body['destination']['name']), ('iphone', 'Library'))
-    self.assertNotIn('pk.test', json.dumps(body))
-    status, body, _ = self.request('/api/navigation/phone-trip', payload=payload, cookie=self.local_cookie)
-    self.assertEqual(status, 409)
-    self.assertTrue(body['error'].startswith('Navigation changed'))
-    self.assertEqual(self.request('/api/navigation/phone-trip', payload={**payload, 'extra': 1}, cookie=self.local_cookie)[0], 400)
-    self.assertEqual(self.request('/api/navigation/phone-trip', payload=payload, remote=True)[0], 401)
-
   def test_gateway_auth_and_origin_are_required(self):
     self.assertEqual(self.request('/api/navigation/status', remote=True)[0], 401)
     self.assertEqual(self.request('/api/navigation/status', remote=True, cookie=self.local_cookie)[0], 401)

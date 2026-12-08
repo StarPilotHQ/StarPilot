@@ -1,5 +1,6 @@
+from opendbc.car.hyundai.discovery import kona_ev_non_scc_firmware
 from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
-                                                  preserves_stock_lfa, preserves_stock_lkas_damping, sportage_stock_handoff_profile)
+                                                  preserves_stock_lfa, preserves_stock_lkas_damping, sportage_hybrid_handoff_profile)
 from opendbc.car.hyundai.left_paddle import has_left_paddle
 from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as pe_long_qualified
 from opendbc.car.hyundai.ioniq5pe_ready import PEReadySource
@@ -20,7 +21,7 @@ from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.non_scc_aol import NonSccLkasSources, qualified as qualified_non_scc
+from opendbc.car.hyundai.non_scc_aol import NonSccLkasSources, early_kona_ev_label_profile, qualified as qualified_non_scc
 from opendbc.car.hyundai.gv70_camera_lead import GV70CameraLead, eligible as gv70_lead_eligible
 from opendbc.car.hyundai.ioniq6_bsm import CORNER_MAX_AGE_NS, Ioniq6BlindspotSources
 from opendbc.car.hyundai.ray_pedal import ray_pedal_enabled
@@ -52,8 +53,9 @@ BUTTONS_DICT = {Buttons.RES_ACCEL: ButtonType.accelCruise, Buttons.SET_DECEL: Bu
                 Buttons.GAP_DIST: ButtonType.gapAdjustCruise, Buttons.CANCEL: ButtonType.cancel}
 
 
-def get_non_scc_cruise_signals(flags: int, car=None) -> tuple[str, str, str, str, str, str]:
-  if car in (CAR.KIA_RAY_EV, CAR.HYUNDAI_KONA_EV_2023_NON_SCC):
+def get_non_scc_cruise_signals(flags: int, car=None, car_fw=()) -> tuple[str, str, str, str, str, str]:
+  if (car in (CAR.KIA_RAY_EV, CAR.HYUNDAI_KONA_EV_2023_NON_SCC) or
+      car == CAR.HYUNDAI_KONA_EV_NON_SCC and kona_ev_non_scc_firmware(car_fw)):
     return "LABEL11", "CC_React", "LABEL11", "CC_Engaged", "E_EMS11", "Cruise_Limit_Target"
   if flags & HyundaiFlags.EV:
     return "LABEL11", "CC_React", "EMS12", "ACC_ACT", "E_EMS11", "Cruise_Limit_Target"
@@ -65,12 +67,15 @@ def get_non_scc_cruise_signals(flags: int, car=None) -> tuple[str, str, str, str
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
+    self.kona_label_pedal_guard = CP.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC or early_kona_ev_label_profile(CP)
+    self.non_scc_cruise_signals = (get_non_scc_cruise_signals(CP.flags, CP.carFingerprint, CP.carFw)
+                                   if CP.flags & HyundaiFlags.NON_SCC else None)
     self.kona_lateral_armed = False
     preserve_status = preserves_stock_lfa(CP)
     sportage = CP.carFingerprint == CAR.KIA_SPORTAGE_5TH_GEN
     self.stock_lfa_status = (CANFDLfaStatus(CanBus(CP).CAM, eps_response_margin_ns=10_000_000 if sportage else 0,
                                            track_camera_release=sportage and bool(CP.flags & HyundaiFlags.CANFD_CAMERA_SCC),
-                                           sportage_stock=sportage and sportage_stock_handoff_profile(CP))
+                                           sportage_hybrid_handoff=sportage and sportage_hybrid_handoff_profile(CP))
                              if preserve_status else None)
     self.stock_cluster_status = CANFDClusterStatus(CanBus(CP).CAM) if preserve_status else None
     self.stock_lkas_damping = (CANFDLkasDamping(CanBus(CP).CAM, bool(CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG_ALT))
@@ -266,10 +271,10 @@ class CarState(CarStateBase):
     # cruise state
     non_scc = bool(self.CP.flags & HyundaiFlags.NON_SCC)
     if non_scc:
-      available_msg, available_sig, enabled_msg, enabled_sig, speed_msg, speed_sig = get_non_scc_cruise_signals(self.CP.flags, self.CP.carFingerprint)
+      available_msg, available_sig, enabled_msg, enabled_sig, speed_msg, speed_sig = self.non_scc_cruise_signals
       ret.cruiseState.available = cp.vl[available_msg][available_sig] != 0
       ret.cruiseState.enabled = cp.vl[enabled_msg][enabled_sig] != 0
-      if self.CP.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC:
+      if enabled_msg == "LABEL11" and self.CP.carFingerprint != CAR.KIA_RAY_EV:
         ret.cruiseState.enabled &= ret.cruiseState.available
       ret.cruiseState.standstill = False
       ret.cruiseState.nonAdaptive = False
@@ -426,7 +431,7 @@ class CarState(CarStateBase):
     ret.buttonEvents = button_events
 
     ret.blockPcmEnable = not self.recent_button_interaction()
-    if self.CP.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC:
+    if self.kona_label_pedal_guard:
       set_or_resume = next((not main and button in (Buttons.SET_DECEL, Buttons.RES_ACCEL)
                             for button, main in zip(reversed(self.cruise_buttons), reversed(self.main_buttons), strict=True)
                             if main or button in ENABLE_BUTTONS), False)
@@ -786,7 +791,7 @@ class CarState(CarStateBase):
     msgs = [("CLU13", math.nan), ("BCM_PO_11", math.nan)] if CP.carFingerprint == CAR.HYUNDAI_ELANTRA_HEV_2024 else []
     cam_msgs = []
     if CP.flags & HyundaiFlags.NON_SCC:
-      available_msg, _, enabled_msg, _, speed_msg, _ = get_non_scc_cruise_signals(CP.flags, CP.carFingerprint)
+      available_msg, _, enabled_msg, _, speed_msg, _ = self.non_scc_cruise_signals
       msgs.extend((name, 0) for name in {available_msg, enabled_msg, speed_msg})
       if not CP.flags & HyundaiFlags.NON_SCC_NO_FCA:
         (msgs if CP.flags & HyundaiFlags.NON_SCC_RADAR_FCA else cam_msgs).append(("FCA11", math.nan))

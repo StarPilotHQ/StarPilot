@@ -1127,14 +1127,16 @@ def test_sportage_legacy_lane_display_is_scoped_and_fault_aware(popup, case, clo
   assert output[0x1E0][4] & 7 == (0 if case == 'recorded' and popup != 7 else popup)
 
 
+@pytest.mark.parametrize('alpha', (False, True))
 @pytest.mark.parametrize('release', ('camera', 'eps'))
 @pytest.mark.parametrize('fault', ('none', 'late', 'camera', 'eps', 'host', 'crc'))
-def test_sportage_stock_warning_requires_a_healthy_handoff(clock, release, fault):
+def test_sportage_hybrid_warning_requires_a_healthy_handoff(clock, release, fault, alpha):
   from opendbc.car.hyundai.hyundaicanfd import create_steering_messages
 
-  cp = params(CAR.KIA_SPORTAGE_5TH_GEN, alternate=True)
+  cp = params(CAR.KIA_SPORTAGE_5TH_GEN, alpha=alpha, alternate=True)
   cp.flags = 0x240a
-  cp.safetyConfigs[0].safetyParam = 0x82a
+  cp.alternativeExperience = 32 if alpha else 0
+  cp.safetyConfigs[0].safetyParam = 0x82E if alpha else 0x82A
   ci = CarInterface(cp)
   source = ci.CS.stock_lfa_status
   packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
@@ -1150,7 +1152,7 @@ def test_sportage_stock_warning_requires_a_healthy_handoff(clock, release, fault
     if warning and fault == 'crc':
       cam = (cam[0], bytes([cam[1][0] ^ 1]) + cam[1][1:], cam[2])
     source.update([(clock[0], [mdps, cam])])
-    return source.owns_display_status(active, clock[0], healthy=not (warning and fault == 'host'))
+    return source.owns_display_status(active, clock[0] + 12_000_000, healthy=not (warning and fault == 'host'))
 
   assert not observe(0, 1, 1, True)
   assert not observe(1, 1, 1, True)
@@ -1176,7 +1178,7 @@ def test_sportage_filters_only_the_same_popup_during_camera_recovery(clock, new_
   from types import SimpleNamespace
 
   packer = CANPacker(DBC[CAR.KIA_SPORTAGE_5TH_GEN][Bus.pt])
-  source = CANFDLfaStatus(2, sportage_stock=True)
+  source = CANFDLfaStatus(2, sportage_hybrid_handoff=True)
   sample = SimpleNamespace(observed_ns=clock[0], current=lambda _: bytes([0, 0, 0, 0, 3]) + bytes(11))
   source.eps_healthy = True
   source.camera_integrity = True

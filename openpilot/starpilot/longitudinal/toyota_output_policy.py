@@ -152,10 +152,6 @@ def eligible(cp) -> bool:
     return False
 
 
-def corolla_eligible(cp) -> bool:
-  return eligible(cp) and str(cp.carFingerprint) == COROLLA
-
-
 def production_enabled(cp) -> bool:
   if not eligible(cp):
     return False
@@ -178,6 +174,14 @@ def development_enabled(cp) -> bool:
   return os.getenv('TOYOTA_LONG_OUTPUT_REPLAY_RUNTIME') == '1' and eligible(cp)
 
 
+def corolla_gas(cp) -> bool:
+  return str(cp.carFingerprint) == COROLLA and not cp.flags & ToyotaFlags.HYBRID
+
+
+def corolla_eligible(cp) -> bool:
+  return (production_enabled(cp) or development_enabled(cp)) and corolla_gas(cp)
+
+
 def _finite(value: object, low: float, high: float) -> bool:
   if isinstance(value, bool) or not isinstance(value, (int, float)):
     return False
@@ -197,6 +201,7 @@ class ToyotaOutputPolicy:
     if not eligible(cp):
       raise ValueError('unsupported Toyota longitudinal controller')
     self.corolla = str(cp.carFingerprint) == COROLLA
+    self.corolla_gas = corolla_gas(cp)
     self.creep_frames = 0
     self.go_frames = 0
     self.launching = False
@@ -224,7 +229,7 @@ class ToyotaOutputPolicy:
 
   def lead_creeping(self, speed_mps, leads) -> bool:
     """The stopped Corolla's nearest in-path lead has just begun to pull away."""
-    if not (self.corolla and math.isfinite(speed_mps) and speed_mps <= COROLLA_STANDSTILL_SPEED and self._leads_valid(leads)):
+    if not (self.corolla_gas and math.isfinite(speed_mps) and speed_mps <= COROLLA_STANDSTILL_SPEED and self._leads_valid(leads)):
       self.creep_frames = 0
       return False
     nearest = min((lead for lead in leads if lead.present and lead.distance_m > 0 and abs(lead.lateral_m) <= 1.75),
@@ -240,7 +245,7 @@ class ToyotaOutputPolicy:
 
   def observe_go(self, a_target, speed_mps, should_stop, leads, *, interrupted: bool = False) -> bool:
     """Confirm a lead-less departure of the stopped Corolla; True once it is launching."""
-    if not self.corolla:
+    if not self.corolla_gas:
       return False
     valid = math.isfinite(a_target) and math.isfinite(speed_mps)
     if not valid or interrupted:
@@ -272,6 +277,8 @@ class ToyotaOutputPolicy:
       return None
     if self.corolla:
       shaped = self._corolla(float(a_target), float(v_ego), should_stop, float(last_output_accel), release_brake)
+      if not self.corolla_gas:
+        return shaped
       if (self.launching and not should_stop and a_target > COROLLA_LAUNCH_ABORT_TARGET and v_ego < COROLLA_LAUNCH_SPEED and
           self.launch_clear(leads)):
         self.kick = COROLLA_LAUNCH_ACCEL
@@ -308,7 +315,7 @@ class ToyotaOutputPolicy:
     tau = 0.18 if target < self.filtered_target else 0.30
     self.filtered_target += DT_CTRL / (tau + DT_CTRL) * (target - self.filtered_target)
     if self.releasing_brake:
-      self.filtered_target = max(self.filtered_target, 0.0 if speed <= COROLLA_STANDSTILL_SPEED else
+      self.filtered_target = max(self.filtered_target, 0.0 if self.corolla_gas and speed <= COROLLA_STANDSTILL_SPEED else
                                  min(0.0, previous_output + COROLLA_BRAKE_RELEASE_RATE * DT_CTRL))
     return self.filtered_target
 

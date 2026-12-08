@@ -2,70 +2,117 @@
 
 import math
 
-WIDTH = 488
-MAX_ROW_HEIGHT = 132
+LEGACY_WIDTH = 488
+HORIZON_CARD_WIDTH = 240
+HORIZON_ACTIVE_HEIGHT = 220
+HORIZON_CARD_PAD_Y = 16
+HORIZON_CARD_HEIGHT = HORIZON_ACTIVE_HEIGHT + 2 * HORIZON_CARD_PAD_Y
+US_SIGN_ASPECT = 4 / 5
+US_VISION_LABEL_FRACTION = .8
+HORIZON_US_OUTLINE = (184, HORIZON_ACTIVE_HEIGHT)
+HORIZON_SIGN_SCALE = .88
+HORIZON_VIENNA_RING_SCALE = 1.58
+WIDTH = HORIZON_CARD_WIDTH
+CARD_HEIGHT = HORIZON_CARD_HEIGHT
+CRUISE_SCALE_RANGE = (50, 150, 100)
+CRUISE_OPACITY_RANGE = (0, 100, 0)
 # The compact display's physical size at 402.5 PPI, enlarged 1.3x: the windshield-mounted screen is
 # read at arm's length, and this puts the numbers near 27 arcmin at 70 cm (ISO 15008 recommends 20).
 PHYSICAL_SCALE = math.hypot(2160, 1080) / 6 / 300
 LARGE_SIGN_SCALE = PHYSICAL_SCALE * 1.3
 SIGN_WIDTH, SIGN_HEIGHT = 128, 144
-LIMIT_ROW_HEIGHT = math.ceil(SIGN_HEIGHT * LARGE_SIGN_SCALE)
-CARD_HEIGHT = LIMIT_ROW_HEIGHT
 GAP = 8
 SOURCE_ROW_HEIGHT = 76
 PADDING = 24
 
-LIMIT_RECTS = {'large': (318, 75, math.ceil(SIGN_WIDTH * LARGE_SIGN_SCALE), LIMIT_ROW_HEIGHT),
-               'compact': (314, 10, SIGN_WIDTH, SIGN_HEIGHT)}
+LIMIT_RECTS = {'large': (88, 75, WIDTH, CARD_HEIGHT), 'compact': (314, 10, SIGN_WIDTH, SIGN_HEIGHT)}
 
 CONFIRMATION_SCALE = {'large': LARGE_SIGN_SCALE, 'compact': 1.0}
-# The open prompt's Accept/Reject buttons are sized for fingers, which do not change with viewing distance.
+# Open-prompt buttons are sized for fingers, which do not change with viewing distance.
 PROMPT_SCALE = {'large': PHYSICAL_SCALE, 'compact': 1.0}
 CONFIRMATION_HEIGHT = {'large': 168, 'compact': 152}
 CONFIRMATION_HEADER = 40
 CONFIRMATION_BUTTON = {'large': 180, 'compact': 150}
 CONFIRMATION_GAP = 12
 CONFIRMATION_PADDING = 8
+COMPACT_PADDING = 3
 
 
-def confirmation_bounds(profile, x, y, *, opened=False):
-  # Opening keeps the notice's top; the buttons' width stays at finger size.
-  scale = CONFIRMATION_SCALE[profile]
-  padding = 3 if profile == 'compact' else CONFIRMATION_PADDING
-  width = 2 * padding + 2 * CONFIRMATION_BUTTON[profile] + CONFIRMATION_GAP if opened else 240
-  # Large starts where the sign's tap area does, clear of a three-digit SET.
-  left = x + 218 if profile == 'large' else x - 162 if opened else x - 100
-  top = y - (12 if profile == 'large' else 8)
-  # The large notice keeps its original spacing below a number on SET's row; its box is transparent.
-  height = CONFIRMATION_HEIGHT[profile] if opened else (184 if profile == 'large' else 159)
-  return left, top, left + width * (PROMPT_SCALE if opened else CONFIRMATION_SCALE)[profile], top + height * scale
+def scaled_dim(value: float, scale: float) -> int:
+  """Round half up so Python bounds match Galaxy's Math.round."""
+  return math.floor(value * scale + .5)
 
 
-def confirmation_buttons(profile, bounds):
-  left, top, _, bottom = bounds
-  scale = PROMPT_SCALE[profile]
-  padding = 3 if profile == 'compact' else CONFIRMATION_PADDING
-  return tuple((left + (padding + x) * scale, top + CONFIRMATION_HEADER * CONFIRMATION_SCALE[profile],
-                left + (padding + x + CONFIRMATION_BUTTON[profile]) * scale, bottom)
-               for x in (0, CONFIRMATION_BUTTON[profile] + CONFIRMATION_GAP))
+def valid_cruise_scale(placement: dict) -> bool:
+  return type(placement.get('scale')) is int and CRUISE_SCALE_RANGE[0] <= placement['scale'] <= CRUISE_SCALE_RANGE[1]
 
 
-def confirmation_footprint(profile):
-  left, top, right, bottom = confirmation_bounds(profile, 0, 0, opened=True)
-  # The notice is taller than the open buttons on Compact.
-  bottom = max(bottom, confirmation_bounds(profile, 0, 0)[3])
-  return {'x': left, 'y': top, 'width': right - left, 'height': bottom - top}
+def horizon_confirmation_buttons(bounds, *, scale=1.0):
+  """Stacked Accept/Reject button hitboxes inside the Horizon active slot."""
+  left, top, right, _ = bounds
+  return ((left + 14 * scale, top + 34 * scale, right - 14 * scale, top + 120 * scale),
+          (left + 14 * scale, top + 130 * scale, right - 14 * scale, top + 216 * scale))
 
 
-SOURCE_TOP = math.ceil(confirmation_bounds('large', 0, 0, opened=True)[3]) + GAP
+def cruise_scale(placement: dict | None) -> float:
+  return placement['scale'] / 100 if placement and valid_cruise_scale(placement) else 1.
 
 
-def card_height(mode):
-  return CARD_HEIGHT if mode == 'split' else LIMIT_ROW_HEIGHT if mode == 'limit_only' else MAX_ROW_HEIGHT
+def cruise_opacity(placement: dict | None) -> int:
+  opacity = (placement or {}).get('opacity')
+  return opacity if type(opacity) is int and 0 <= opacity <= 100 else CRUISE_OPACITY_RANGE[2]
 
 
-def sources_extent(document):
-  """Extra height the cruise widget takes for speed-limit sources: a row in the card, or a small card of its own below."""
+def sources_extent(document: dict) -> int:
+  """Unscaled extra height the cruise widget takes for speed-limit sources."""
   if document.get('speedSources') is not True:
     return 0
-  return SOURCE_TOP - CARD_HEIGHT + SOURCE_ROW_HEIGHT + (GAP if document.get('speedSourcesCard') is True else 0)
+  return SOURCE_ROW_HEIGHT + (GAP if document.get('speedSourcesCard') is True else 0)
+
+
+def migrate_legacy_cruise(placement: dict) -> None:
+  """Strip legacy horizontal/vertical style and fill scale and opacity defaults."""
+  if placement.get('size') in ('horizontal', 'vertical'):
+    placement.pop('size')
+  placement.setdefault('scale', CRUISE_SCALE_RANGE[2])
+  placement.setdefault('opacity', CRUISE_OPACITY_RANGE[2])
+
+
+def cruise_size(placement: dict | None = None, document: dict | None = None) -> tuple[int, int]:
+  """Scaled (width, height) of the standalone SLC widget, including sources if shown."""
+  extra = sources_extent(document) if document is not None else 0
+  s = cruise_scale(placement)
+  return scaled_dim(WIDTH, s), scaled_dim(CARD_HEIGHT + extra, s)
+
+
+def confirmation_bounds(profile, x, y, *, opened=False, placement=None):
+  if str(profile) == 'compact':
+    # Compact anchors the notice and open prompt to its sign.
+    scale = CONFIRMATION_SCALE[profile]
+    width = 2 * COMPACT_PADDING + 2 * CONFIRMATION_BUTTON[profile] + CONFIRMATION_GAP if opened else 240
+    left = x - 162 if opened else x - 100
+    top = y - 8
+    height = CONFIRMATION_HEIGHT[profile] if opened else 159
+    return left, top, left + width * (PROMPT_SCALE if opened else CONFIRMATION_SCALE)[profile], top + height * scale
+  s = cruise_scale(placement)
+  return x, y + HORIZON_CARD_PAD_Y * s, x + WIDTH * s, y + (HORIZON_CARD_PAD_Y + HORIZON_ACTIVE_HEIGHT) * s
+
+
+def confirmation_buttons(profile, bounds, *, placement=None):
+  left, top, _, bottom = bounds
+  if str(profile) == 'compact':
+    scale = PROMPT_SCALE[profile]
+    return tuple((left + (COMPACT_PADDING + x) * scale, top + CONFIRMATION_HEADER * CONFIRMATION_SCALE[profile],
+                  left + (COMPACT_PADDING + x + CONFIRMATION_BUTTON[profile]) * scale, bottom)
+                 for x in (0, CONFIRMATION_BUTTON[profile] + CONFIRMATION_GAP))
+  return horizon_confirmation_buttons(bounds, scale=cruise_scale(placement))
+
+
+def confirmation_footprint(profile, placement=None):
+  if str(profile) == 'compact':
+    left, top, right, bottom = confirmation_bounds(profile, 0, 0, opened=True)
+    # The notice is taller than the open buttons on Compact.
+    bottom = max(bottom, confirmation_bounds(profile, 0, 0)[3])
+    return {'x': left, 'y': top, 'width': right - left, 'height': bottom - top}
+  width, height = cruise_size(placement)
+  return {'x': 0, 'y': 0, 'width': width, 'height': height}

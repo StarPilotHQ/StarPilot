@@ -3,6 +3,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.values import CAR
 from openpilot.common.test import require_value
 from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -18,14 +19,16 @@ def model(curvature=0.0, speed=6.0, start=0.0, spike=None):
   return NS(velocity=NS(x=[speed] * ModelConstants.IDX_N), orientationRate=NS(z=rates))
 
 
-def _cp(**kwargs):
-  return NS(brand='toyota', passive=False, dashcamOnly=False, notCar=False, **kwargs)
+def _cp(car, long=True):
+  cp = CarInterface.get_non_essential_params(car)
+  cp.openpilotLongitudinalControl = long
+  return cp
 
 
 def test_only_corolla_with_longitudinal_control():
-  assert supported(_cp(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=True))
-  assert not supported(_cp(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=False))
-  assert not supported(_cp(carFingerprint=CAR.TOYOTA_CAMRY_TSS2, openpilotLongitudinalControl=True))
+  assert supported(_cp(CAR.TOYOTA_COROLLA_TSS2))
+  assert not supported(_cp(CAR.TOYOTA_COROLLA_TSS2, long=False))
+  assert not supported(_cp(CAR.TOYOTA_CAMRY_TSS2))
 
 
 def test_tight_planned_turn_sets_ceiling_from_steering_authority():

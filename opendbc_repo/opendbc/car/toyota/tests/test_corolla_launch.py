@@ -1,6 +1,7 @@
 import pytest
 
 from opendbc.car import structs
+from opendbc.car.toyota import corolla_launch
 from opendbc.car.toyota.carcontroller import CarController
 from opendbc.car.toyota.tests.test_auto_hold import setup_hold, tick_acc
 from opendbc.car.toyota.values import CAR, DBC, ToyotaFlags
@@ -43,6 +44,29 @@ def test_hybrid_corolla_keeps_unwind():
   cp, _, _, _ = launch()
   cp.flags |= int(ToyotaFlags.HYBRID)
   assert not CarController(DBC[cp.carFingerprint], cp).corolla_launch
+
+
+def test_gas_corolla_with_openpilot_long_gets_launch():
+  cp = launch()[0]
+  assert corolla_launch.enabled(cp)
+  assert CarController(DBC[cp.carFingerprint], cp).corolla_launch
+
+
+@pytest.mark.parametrize('case', ('hybrid', 'interceptor', 'dashcam', 'passive', 'stock_long', 'camry'))
+def test_launch_gate_is_exact(case):
+  cp = launch(CAR.TOYOTA_CAMRY_TSS2 if case == 'camry' else CAR.TOYOTA_COROLLA_TSS2)[0]
+  if case == 'hybrid':
+    cp.flags |= int(ToyotaFlags.HYBRID)
+  elif case == 'interceptor':
+    cp.flags |= int(ToyotaFlags.GAS_INTERCEPTOR)
+  elif case == 'dashcam':
+    cp.dashcamOnly = True
+  elif case == 'passive':
+    cp.passive = True
+  elif case == 'stock_long':
+    cp.openpilotLongitudinalControl = False
+  assert not corolla_launch.enabled(cp)
+  assert not corolla_launch.enabled(None)
 
 
 def hold(pitch=0., ticks=40, **kwargs):

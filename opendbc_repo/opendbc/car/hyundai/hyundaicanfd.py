@@ -75,7 +75,7 @@ def create_steering_messages(packer, CP, CAN, enabled, lat_active, apply_torque,
     ret.append(packer.make_can_msg(lkas_msg, CAN.ACAN, lkas_values))
   else:
     message = packer.make_can_msg("LFA", CAN.ECAN, values)
-    from opendbc.car.hyundai.canfd_lfa_status import sportage_stock_handoff_profile
+    from opendbc.car.hyundai.canfd_lfa_status import sportage_hybrid_handoff_profile
     source = stock_lfa if stock_lfa is not None else stock_lfa_faults
     if source is not None:
       # Stale samples retain only faults; a fresh healthy camera sample clears them.
@@ -84,7 +84,7 @@ def create_steering_messages(packer, CP, CAN, enabled, lat_active, apply_torque,
       owned_status = (stock_lfa is not None and stock_indication == 4 and source[7] >> 4 == 15 and
                       not source[6] & 0xC0 and
                       (legacy_lane_display or (stock_lfa_owned_status and
-                       (not source[6] & 0x30 or sportage_stock_handoff_profile(CP)))))
+                       (not source[6] & 0x30 or sportage_hybrid_handoff_profile(CP)))))
       if owned_status:
         mask = bytearray(mask)
         mask[7] |= 0xF0

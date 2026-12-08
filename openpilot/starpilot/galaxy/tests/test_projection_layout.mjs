@@ -25,7 +25,7 @@ metadata.widgets.jetlink_status = { label: "Jetlink status", kind: "jetlink_stat
 metadata.widgetOrder = [...(metadata.widgetOrder || Object.keys(native.metadata.profiles.large.widgets)), "jetlink_status", "car_exit"]
 const widgets = Object.fromEntries(Object.entries(metadata.widgets).map(([id, widget]) => [id,
   { ...widget.default, ...(widget.resizable ? { size: widget.resizable.default } : {}) }]))
-const doc = { version: 7, clock24Hour: false, largeUiGammaTrial: false, blindSpotBorder: false, signalBorder: false, blindSpotCamera: false, hidePersonalityAlerts: false, wheelPedalFeedback: false, leadIndicator: false, leadInfo: "Off", speedSources: false, speedSourcesCard: false, speedAlign: "center", canvas: { width: 2880, height: 1080 }, widgets }
+const doc = { version: 7, clock24Hour: false, largeUiGammaTrial: false, blindSpotBorder: false, signalBorder: false, blindSpotCamera: false, hidePersonalityAlerts: false, wheelPedalFeedback: false, leadIndicator: false, leadInfo: "Off", speedSources: false, speedSourcesCard: false, speedAlign: "center", showMaxSpeed: true, canvas: { width: 2880, height: 1080 }, widgets }
 const raw = { version: 1, document: doc, defaults: copy(doc), metadata,
   screen: { width: 1280, height: 720, margin_width: 0, margin_height: 240 },
   revision: "aa-screen-and-layout", editable: true, valid: true,
@@ -265,7 +265,7 @@ draft.layouts.large.current_speed.x += 20
 assert.equal(await feed.save(draft), true)
 assert.equal(requests[0].url, "./api/starport/layout")
 assert.equal(requests[1].body.document.version, 7)
-assert.deepEqual(Object.keys(requests[1].body.document).sort(), ["blindSpotBorder", "blindSpotCamera", "canvas", "clock24Hour", "hidePersonalityAlerts", "largeUiGammaTrial", "leadIndicator", "leadInfo", "signalBorder", "speedAlign", "speedSources", "speedSourcesCard", "version", "wheelPedalFeedback", "widgets"])
+assert.deepEqual(Object.keys(requests[1].body.document).sort(), ["blindSpotBorder", "blindSpotCamera", "canvas", "clock24Hour", "hidePersonalityAlerts", "largeUiGammaTrial", "leadIndicator", "leadInfo", "showMaxSpeed", "signalBorder", "speedAlign", "speedSources", "speedSourcesCard", "version", "wheelPedalFeedback", "widgets"])
 assert.equal(requests[1].body.document.widgets.current_speed.x, 1170)
 assert.equal(requests[1].body.document.speedAlign, "center")
 assert.equal(updates.at(-1).notice, "StarPort layout saved.")
@@ -348,6 +348,37 @@ for (const id of ['pip_left', 'pip_right', 'nav_card']) {
   assert.equal(validDocument(scaled.document, scaled.metadata), true)
   assert.deepEqual(projectionPayload({document: scaled.document, revision: 'resize'}, scaled.metadata).document.widgets[id], at)
 }
+// StarPort's border preview follows the comma's border width.
+const borderWidth = OnroadLayoutPage.computed.borderWidth
+assert.equal(borderWidth.call({ projection: true, state: { data: { colors: { borderWidth: 60 } } } }), 60)
+assert.equal(borderWidth.call({ projection: true, state: { data: { colors: {} } } }), 100)
+// StarPort exposes cruise scale, opacity, and Show set speed alongside native controls.
+assert.match(OnroadLayoutPage.template, /Show set speed/)
+assert.doesNotMatch(OnroadLayoutPage.template, /v-if="!projection && selectedWidget\.kind === 'cruise_limits'"/)
+const starRaw = copy(raw)
+starRaw.metadata.widgets.cruise_limits = {
+  ...starRaw.metadata.widgets.cruise_limits,
+  width: 240, height: 252,
+  scale: { min: 50, max: 150, default: 100 },
+  opacity: { min: 0, max: 100, default: 0 },
+  default: { x: 88, y: 75, enabled: true, scale: 100, opacity: 0 }
+}
+starRaw.defaults.widgets.cruise_limits = { ...starRaw.metadata.widgets.cruise_limits.default }
+starRaw.document.widgets.cruise_limits = { ...starRaw.metadata.widgets.cruise_limits.default }
+const starSnap = editorSnapshot(starRaw)
+assert.equal(validSnapshot(starSnap), true)
+const starCruise = copy(starSnap.document)
+starCruise.showMaxSpeed = false
+Object.assign(starCruise.layouts.large.cruise_limits, { y: 30, scale: 110, opacity: 60 })
+assert.equal(validDocument(starCruise, starSnap.metadata), true)
+assert.deepEqual(widgetSize(starSnap.metadata.profiles.large.widgets.cruise_limits, starCruise.layouts.large.cruise_limits),
+  [Math.round(240 * 1.10), Math.round(252 * 1.10)])
+const cruisePayload = projectionPayload({ revision: raw.revision, document: starCruise }, starSnap.metadata)
+assert.equal(cruisePayload.document.showMaxSpeed, false)
+assert.deepEqual(cruisePayload.document.widgets.cruise_limits, starCruise.layouts.large.cruise_limits)
+const legacyShowMax = copy(raw)
+delete legacyShowMax.document.showMaxSpeed
+assert.equal(editorSnapshot(legacyShowMax).document.showMaxSpeed, true)
 const distorted = copy(scaled.document)
 distorted.layouts.large.pip_left.height += 40
 assert.equal(validDocument(distorted, scaled.metadata), false)

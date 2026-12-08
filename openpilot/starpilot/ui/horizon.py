@@ -20,6 +20,11 @@ def draw_art(name, rect, *, rotation=0., color=rl.WHITE):
                       rl.Vector2(rect.width / 2, rect.height / 2), rotation, color)
 
 
+def label_width(text, height):
+  tokens = (text,) if text in GLYPHS else text
+  return sum(GLYPHS[token][1] * height / GLYPHS[token][2] + 1 for token in tokens) - 1
+
+
 def label(text, x, y, height, color):
   tex = gui_app.texture(str(ASSETS / 'labels.png'))
   tokens = (text,) if text in GLYPHS else text

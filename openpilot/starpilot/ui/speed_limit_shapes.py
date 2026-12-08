@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.onroad_widget_style import roundness_for
 
 
 ATLAS_PATH = Path(__file__).with_name('assets') / 'speed_limit_shapes.png'
@@ -90,7 +91,23 @@ class SpeedLimitShapes:
     rl.draw_ring(center, 61 * s, 67.5 * s, 0, 360, 96, rl.Color(6, 14, 10, 230))
     rl.draw_ring(center, 62 * s, 66.5 * s, 0, 360, 96, color)
 
-  def button(self, x, y, color, *, profile, scale, pressed=False):
+  def button(self, x, y, color, *, profile, scale, pressed=False, width=None, height=None, filled=False, contour=True):
+    if width is not None and height is not None:
+      stroke = ((4.2 if not contour else 4.5) if pressed else (3.0 if not contour else 3.5)) * scale
+      contour_w = 1.4 * scale if contour else 0.
+      inset = stroke / 2 + contour_w + 1.5 * scale
+      rec = rl.Rectangle(x - width / 2 + inset, y - height / 2 + inset,
+                         max(1, width - 2 * inset), max(1, height - 2 * inset))
+      radius = (16 if not contour else 22 if min(width, height) >= 130 * scale else 18) * scale
+      roundness = roundness_for(rec, radius)
+      if pressed or filled:
+        fill_alpha = round(color.a * (0.26 if pressed else 0.11))
+        rl.draw_rectangle_rounded(rec, roundness, 16, rl.Color(color.r, color.g, color.b, fill_alpha))
+      if contour:
+        outer = rl.Rectangle(rec.x - contour_w, rec.y - contour_w, rec.width + 2 * contour_w, rec.height + 2 * contour_w)
+        rl.draw_rectangle_rounded_lines_ex(outer, roundness, 16, stroke + 2 * contour_w, rl.Color(6, 14, 10, round(color.a * 0.9)))
+      rl.draw_rectangle_rounded_lines_ex(rec, roundness, 16, stroke, color)
+      return
     self._draw(f'button_{profile}' + ('_pressed' if pressed else ''), x, y, color, scale=scale)
 
   def arrow(self, size, x, y, direction, color, *, scale=None):

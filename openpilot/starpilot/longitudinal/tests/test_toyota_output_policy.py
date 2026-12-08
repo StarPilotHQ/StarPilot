@@ -1,5 +1,7 @@
 """Current CP eligibility and bounded Toyota target-shaping traces."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -203,3 +205,44 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+HYBRID_FIXTURE = Path(__file__).with_name('fixtures') / 'corolla_hybrid_4be7cbf3.json'
+
+
+def replay_corolla(hybrid):
+  from opendbc.car.toyota.values import ToyotaFlags
+  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
+  if hybrid:
+    cp.flags |= int(ToyotaFlags.HYBRID)
+  policy = ToyotaOutputPolicy(cp)
+  frames = json.loads(HYBRID_FIXTURE.read_text())['frames']
+  matched = []
+  for frame in frames:
+    a, v, stop, last, release, leads = frame['input']
+    leads = tuple(Lead(*lead) for lead in leads)
+    policy.observe_go(a, v, stop, leads)
+    creeping = policy.lead_creeping(v, leads)
+    out = policy.target(a, v, stop, last, leads=leads, release_brake=release)
+    matched.append(out == frame['output'] and policy.hold_stopped_lead(v, leads) == frame['hold'] and
+                   policy.moving_lead_for_resume(leads) == frame['moving'] and not (hybrid and creeping))
+  return matched
+
+
+def test_hybrid_corolla_matches_testing_policy_output():
+  assert all(replay_corolla(hybrid=True))
+  assert not all(replay_corolla(hybrid=False))
+
+
+def test_hybrid_corolla_gets_no_corolla_long_features():
+  from opendbc.car.toyota import corolla_launch
+  from opendbc.car.toyota.values import ToyotaFlags
+  from openpilot.starpilot.longitudinal.corolla_turn_speed import supported as turn_supported
+  from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible, corolla_gas
+  from openpilot.starpilot.longitudinal.traffic_coast import supported as coast_supported
+  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
+  assert corolla_gas(cp) and corolla_eligible(cp) and corolla_launch.enabled(cp)
+  cp.flags |= int(ToyotaFlags.HYBRID)
+  assert not any((corolla_gas(cp), corolla_eligible(cp), turn_supported(cp), coast_supported(cp), corolla_launch.enabled(cp)))
+  policy = ToyotaOutputPolicy(cp)
+  assert policy.corolla and not policy.corolla_gas

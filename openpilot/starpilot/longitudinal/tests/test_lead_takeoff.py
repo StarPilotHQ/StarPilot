@@ -390,13 +390,20 @@ def test_track_swap_still_resets_without_the_flag_or_for_a_different_object():
     assert policy.hold_floor is None or policy.confident_since in (None, frame(8).now_ns)
 
 
-@pytest.mark.parametrize('fingerprint,tolerant', [('TOYOTA_COROLLA_TSS2', True), ('TOYOTA_CAMRY_TSS2', False), ('HYUNDAI_IONIQ_6', False)])
+@pytest.mark.parametrize('fingerprint,tolerant', [('TOYOTA_COROLLA_TSS2', True), ('TOYOTA_CAMRY_TSS2', False), ('HYUNDAI_IONIQ_6', False),
+                                                  ('wrong_safety_param', False)])
 def test_only_corolla_projects_track_swap_tolerance(fingerprint, tolerant):
+  from opendbc.car.hyundai.interface import CarInterface as Hyundai
+  from opendbc.car.toyota.interface import CarInterface as Toyota
   from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame as NativeFrame
   sm = NativeFrame()
   sm.recv_time = dict.fromkeys(sm, (NOW-5_000_000)/1e9)
-  cp = NS(brand=fingerprint.split('_')[0].lower(), carFingerprint=fingerprint, flags=1048,
-          openpilotLongitudinalControl=True, passive=False, dashcamOnly=False, notCar=False)
+  if fingerprint == 'wrong_safety_param':
+    cp = Toyota.get_non_essential_params('TOYOTA_COROLLA_TSS2')
+    cp.safetyConfigs[0].safetyParam = 585
+  else:
+    cp = (Toyota if fingerprint.startswith('TOYOTA') else Hyundai).get_non_essential_params(fingerprint)
+  cp.openpilotLongitudinalControl = True
   observed = project(sm, cp, stop_plan=StopPlan(model_ns=NOW-5_000_000, takeoff_light_observed=True),
                      now_ns=NOW, drive_id=DRIVE, acceleration_max=3.5, mpc_accel=0., follow_seconds=1.45)
   assert observed is not None and observed.track_swap_tolerant is tolerant

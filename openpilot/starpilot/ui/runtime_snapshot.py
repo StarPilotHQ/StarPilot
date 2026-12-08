@@ -110,16 +110,6 @@ def _message_at_age(sm: Any, service: str, now_ns: int, after_frame: int, max_ag
     return None
 
 
-LANE_INDICATORS = {'parked_clearance': 'parked'}
-
-
-def lane_indicator(message: Any | None) -> str:
-  state = getattr(message, 'laneCentering', None)
-  if state is None or state.version != 1 or not state.lateralActive:
-    return ''
-  return LANE_INDICATORS.get(state.reason, '')
-
-
 def current_message(sm: Any, service: str, now_ns: int, *, after_frame: int = 0,
                     boot_now_ns: int | None = None) -> Any | None:
   """Require native transport validity, age and a post-transition receive."""
@@ -954,8 +944,6 @@ class RuntimeSnapshotAdapter:
                          wheel_rotation=observe_wheel_rotation(display_car),
                          aol_latched=aol_latched, aol_armed_at_stop=armed_at_stop,
                          lateral_active=display_lat_active, longitudinal_active=display_long_active,
-                         lane_indicator=lane_indicator(current_message(sm, 'starpilotLateralState', now_ns, after_frame=after))
-                         if started and display_lat_active else '',
                          longitudinal_overridden=longitudinal_overridden,
                          initial_aol_handoff=self._initial_steering,
                          initial_gas_handoff=self._initial_gas and not getattr(display_car, 'steeringPressed', False),

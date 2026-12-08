@@ -66,7 +66,7 @@ def test_native_prompt_art_parses_in_galaxy_and_reports_obscured_widgets(profile
     x, y, obscured = 200, 0, 'driver_monitor'
   else:
     layout['cruise_limits']['x'] = 600
-    x, y, obscured = 900, 80, 'current_speed'
+    x, y, obscured = 700, 80, 'current_speed'
   for key in ('clock', 'driving_mode_descriptions'):
     layout[key].update(enabled=True, x=x, y=y)
   document = validate_document(document)
@@ -87,7 +87,7 @@ def test_native_prompt_art_parses_in_galaxy_and_reports_obscured_widgets(profile
           bounds = image.crop((x, y, x + sign['width'], y + sign['height'])).getchannel('A').getbbox()
           if bounds:
             left, top, right, bottom = bounds
-            if key == 'current_speed':
+            if key == 'current_speed' and not sign.get('horizon'):
               ink_left, ink_top, ink_width, ink_height = sign['ink']
               assert [ink_top, ink_height] == [top, bottom - top] and ink_left <= left and ink_left + ink_width >= right
               assert ink_width > (right - left) * 1.3, "room for a three-digit speed"
@@ -289,3 +289,38 @@ def test_large_editor_divider_uses_the_same_saved_toggle_as_the_hud(sidebar):
     render.close()
     if owns_window:
       rl.close_window()
+
+
+@pytest.mark.parametrize(('dx', 'dy', 'centered', 'number_left', 'unit_y'), [
+  (0, 0, False, 88, 252),
+  (60, 15, False, 148, 267),
+  (-180, 0, False, 30, 252),
+  (60, 15, True, 944, 266),
+])
+def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, centered, number_left, unit_y):
+  from dataclasses import replace
+  from types import SimpleNamespace
+  from unittest.mock import Mock
+  from openpilot.starpilot.ui import horizon
+  from openpilot.starpilot.ui.layout_preview_renderer import sample_state
+  from openpilot.starpilot.ui.onroad_customization import decode_document
+  from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
+  from openpilot.starpilot.ui.presentation import FontRole, Profile
+  from openpilot.starpilot.ui.raylib import rl
+
+  document = default_document()
+  position = document['layouts']['large']['current_speed']
+  position['x'] += dx
+  position['y'] += dy
+  document['centerSpeedDisplay'] = centered
+  restored = decode_document(json.dumps(document).encode())
+  state = replace(sample_state('engaged', restored), horizon_layout=True, viewport_width=2160)
+  fonts = SimpleNamespace(profile=Profile.LARGE, vertical_ink=Mock(return_value=(0, 100)),
+                          horizontal_ink=Mock(return_value=(0, 99)),
+                          measure=Mock(return_value=SimpleNamespace(width=99)), draw=Mock())
+  label = Mock()
+  monkeypatch.setattr(horizon, 'label', label)
+  CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 2100, 1020), state)
+  assert [call.args[1] for call in fonts.draw.call_args_list] == [FontRole.BOLD, FontRole.BOLD]
+  assert fonts.draw.call_args.args[3] == number_left
+  assert label.call_args.args[2] == unit_y

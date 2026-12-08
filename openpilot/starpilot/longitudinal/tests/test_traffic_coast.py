@@ -1,5 +1,4 @@
-from types import SimpleNamespace as NS
-
+from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.values import CAR
 from openpilot.starpilot.longitudinal.traffic_coast import (
   COAST_ACCEL, LIFT_LIMIT, TrafficCoast, hard_stop_clear, required_decel, supported,
@@ -15,14 +14,16 @@ def step(policy, target, frames=40, **kw):
   return out
 
 
-def _cp(**kwargs):
-  return NS(brand='toyota', passive=False, dashcamOnly=False, notCar=False, **kwargs)
+def _cp(car, long=True):
+  cp = CarInterface.get_non_essential_params(car)
+  cp.openpilotLongitudinalControl = long
+  return cp
 
 
 def test_only_corolla_with_longitudinal_control():
-  assert supported(_cp(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=True))
-  assert not supported(_cp(carFingerprint=CAR.TOYOTA_COROLLA_TSS2, openpilotLongitudinalControl=False))
-  assert not supported(_cp(carFingerprint=CAR.TOYOTA_CAMRY_TSS2, openpilotLongitudinalControl=True))
+  assert supported(_cp(CAR.TOYOTA_COROLLA_TSS2))
+  assert not supported(_cp(CAR.TOYOTA_COROLLA_TSS2, long=False))
+  assert not supported(_cp(CAR.TOYOTA_CAMRY_TSS2))
 
 
 def test_coasts_when_gap_absorbs_a_gentle_lead_slowdown():

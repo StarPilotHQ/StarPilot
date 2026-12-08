@@ -16,6 +16,7 @@ from openpilot.common.params import Params, ParamKeyFlag, UnknownKeyName
 from openpilot.common.text_window import TextWindow
 from openpilot.common.hardware import HARDWARE, PC
 from openpilot.system.manager.helpers import unblock_stdout, save_bootlog
+from openpilot.system.manager.nvme_fallback import NvmeFallback
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes
 from openpilot.system.athena.registration import register_at_startup, UNREGISTERED_DONGLE_ID
@@ -151,7 +152,7 @@ def manager_cleanup() -> None:
   cloudlog.info("everything is dead")
 
 
-def manager_thread() -> bool:
+def manager_thread(nvme_fallback: NvmeFallback | None = None) -> bool:
   cloudlog.bind(daemon="manager")
   cloudlog.info("manager start")
   cloudlog.info({"environ": os.environ})
@@ -200,6 +201,8 @@ def manager_thread() -> bool:
     ignition_prev = ignition
 
     managed_processes['modeld'].observe(sm, started)
+    if nvme_fallback is not None:
+      nvme_fallback.update(managed_processes, cloudlog)
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore)
     if not started:
       # Stops can be nonblocking. Repeat the cheap unlink offroad to retire late writes.
@@ -257,9 +260,10 @@ def main() -> None:
   # SystemExit on sigterm
   signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(1))
 
+  nvme_fallback = NvmeFallback() if HARDWARE.get_device_type() == "tici" else None
   save_me_requested = False
   try:
-    save_me_requested = manager_thread()
+    save_me_requested = manager_thread(nvme_fallback)
   except Exception:
     traceback.print_exc()
     cloudlog.exception("crash")
@@ -271,6 +275,8 @@ def main() -> None:
       shutdown_jetlink(Params())
     except Exception:
       cloudlog.exception("Jetlink shutdown handoff failed")
+    if nvme_fallback is not None:
+      nvme_fallback.close(cloudlog)
     manager_cleanup()
 
   if save_me_requested:
