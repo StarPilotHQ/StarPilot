@@ -26,6 +26,7 @@ from openpilot.starpilot.galaxy.http_server import (_LocalHTTPHandler, _LocalHTT
 from openpilot.starpilot.galaxy.camera_snapshot import CameraSnapshot, SnapshotDenied, SnapshotUnavailable
 from openpilot.starpilot.galaxy.remote import default_remote_pairing, gateway_cookie_valid
 from openpilot.starpilot.galaxy.crash_reports import CrashChanged, CrashMissing, CrashReports, CrashUnavailable
+from openpilot.starpilot.galaxy.device_identity import DeviceIdentity
 from openpilot.starpilot.galaxy.device_name import DeviceName
 from openpilot.starpilot.galaxy.device_state import DeviceStateSource
 from openpilot.starpilot.galaxy.recording_library import RecordingLibrary
@@ -221,6 +222,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   pairing = remote_pairing if remote_pairing is not None else default_remote_pairing()
   pairing_authority = None
   device_name = DeviceName(pairing.root)
+  device_identity = DeviceIdentity(pairing.root)
 
   def remote_generation(generation, record):
     return hashlib.sha256((generation or b'') + bytes.fromhex(record['session'])).digest()
@@ -981,7 +983,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                f'<rect width="100%" height="100%" fill="white"/><g fill="black">{cells}</g></svg>')
         self.respond(200, svg.encode(), 'image/svg+xml')
       elif path in ('/data/runtime.json', '/api/companion/runtime'):
-        self.json(200, {'schemaVersion': 1, 'monitor': 'local', 'instance': INSTANCE})
+        device = device_identity.value()
+        self.json(200, {'schemaVersion': 1, 'monitor': 'local', 'instance': INSTANCE, **({'device': device} if device is not None else {})})
       elif path == '/api/companion/web-manifest':
         self.json(200, web_manifest(WEB))
       elif path == '/api/companion/bluetooth-ready':
