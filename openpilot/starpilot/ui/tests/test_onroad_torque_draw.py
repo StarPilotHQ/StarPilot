@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 from contextlib import contextmanager
 from types import SimpleNamespace as NS
@@ -9,6 +11,7 @@ import pytest
 
 from openpilot.starpilot.ui import onroad_torque_draw
 from openpilot.starpilot.ui.onroad_torque_draw import TorqueBarPainter
+from openpilot.starpilot.ui.onroad_torque_geometry import TORQUE_ANGLE_SPAN
 from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
 from openpilot.starpilot.ui.onroad_state import OnroadState, SpeedLimitObservation
 
@@ -70,6 +73,12 @@ def test_native_arc_dimensions_and_opacities_match_the_original_renderer(rect, w
     TorqueBarPainter().render(rl.Rectangle(*rect), torque, 1, width, cap)
   frame, = gpu.frames
   assert frame.uniforms['geometry'] == pytest.approx(expected, abs=.001)
+  _, _, middle_radius, half_thickness = expected
+  assert frame.uniforms['style'][0] == pytest.approx(half_thickness)
+  original_cap = min(cap, half_thickness)
+  expected_extent = (middle_radius + half_thickness - original_cap) * math.sin(math.radians(TORQUE_ANGLE_SPAN / 2)) + original_cap
+  (_, _, end_sine, _) = frame.uniforms['backgroundNormals']
+  assert middle_radius * end_sine + half_thickness == pytest.approx(expected_extent, abs=.001)
   assert tuple(round(value * 255) for value in frame.uniforms['style'][1:]) == ((63, 229, 229) if torque == .3 else (127, 229, 0))
 
 
@@ -83,7 +92,8 @@ def test_fill_rounded_root_ends_at_the_center_line(rect, width, cap, torque):
   normals = frame.uniforms['indicatorNormals']
   root_sine = normals[2] if torque < 0 else normals[0]
   assert root_sine * torque > 0
-  assert abs(root_sine) * middle_radius == pytest.approx(min(cap, half_thickness), abs=.01)
+  end_sine = normals[0] if torque < 0 else normals[2]
+  assert abs(root_sine) * middle_radius == pytest.approx(min(half_thickness, abs(end_sine) * middle_radius), abs=.01)
 
 
 @pytest.mark.parametrize('rect,width,cap', [((0, 0, 476, 240), 536, 7), ((30, 30, 2100, 1020), 2160, 21)])

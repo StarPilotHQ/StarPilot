@@ -108,10 +108,15 @@ class TorqueBarPainter:
     thickness = MIN_HEIGHT * scale + (MAX_HEIGHT * scale - MIN_HEIGHT * scale) * strength
     radius = RADIUS * scale
     middle_radius = radius + thickness / 2
-    cap = min(cap_radius, thickness / 2)
     cx = rect.x + rect.width / 2 + 8 + offset[0]
     cy = rect.y + rect.height + radius - torque_offset + offset[1]
     half_span = math.radians(alpha * TORQUE_ANGLE_SPAN / 2)
+    # Keep the existing outer width while rounding the ends as the bar grows.
+    half_thickness = thickness / 2
+    inset = min(cap_radius, half_thickness)
+    extent = (radius + thickness - inset) * math.sin(half_span) + inset
+    cap = min(half_thickness, extent)
+    half_span = math.asin((extent - cap) / (radius + thickness - cap))
     sine, cosine = math.sin(half_span), math.cos(half_span)
     end_sine, end_cosine = math.sin(half_span * torque), math.cos(half_span * torque)
     root_sine = math.copysign(min(cap / middle_radius, abs(end_sine)), torque)
@@ -120,7 +125,6 @@ class TorqueBarPainter:
     dot_y = rect.y + rect.height - torque_offset - thickness / 2 + offset[1]
     indicator_alpha = int(255 * 0.9 * alpha) / 255
     warmth = max(0.0, min(1.0, (abs(torque) - 0.75) * 4))
-    extent = (middle_radius + thickness / 2 - cap) * sine + cap
     reach = max(0.65 * extent, 0.0001)
     values = {
       'geometry': (cx, cy, middle_radius, thickness / 2),
