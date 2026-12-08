@@ -79,6 +79,7 @@ from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.vehicle_selection import startup_candidate
 from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
 from openpilot.starpilot.controller_extensions import configure_controller, observe_controller_can, order_controller_can
+from openpilot.starpilot.car.tesla import preap_card
 from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
 from openpilot.starpilot.controllers.wheel_actions import LIFETIME_NS as WHEEL_ACTION_MAX_AGE_NS, WheelPublisher, key_for
 from openpilot.starpilot.controllers.cruise_action import CruiseActionConsumer, eligible as cruise_action_eligible
@@ -486,27 +487,7 @@ class Car:
 
     self.vehicle_startup.seal_publication()
     cp_bytes = self.CP.to_bytes()
-    from openpilot.starpilot.car.tesla.pedal_startup import install as install_preap_pedal
-    preap_pedal = install_preap_pedal(self.CI, self.CP, cp_bytes, startup_preferences.tesla_preap_pedal, self.params)
-    try:
-      from openpilot.starpilot.car.tesla.pedal_calibration_log import log_startup as log_preap_pedal
-      log_preap_pedal(self.CP, startup_preferences.tesla_preap_pedal, startup_preferences.tesla_preap_radar, preap_pedal,
-                      self.params)
-    except Exception:
-      pass  # A diagnostic record cannot stop native startup.
-    try:
-      from openpilot.starpilot.car.tesla.pedal_presence import install as install_preap_pedal_presence
-      self.tesla_preap_pedal_presence = install_preap_pedal_presence(self.CP, self.params)
-    except Exception:
-      self.tesla_preap_pedal_presence = None  # Display only: never stops native startup.
-    try:
-      from openpilot.starpilot.car.tesla.pedal_capture import install as install_preap_pedal_capture
-      self.tesla_preap_pedal_capture = install_preap_pedal_capture(self.CP, self.params)
-    except Exception:
-      self.tesla_preap_pedal_capture = None  # Listen-only calibration: never stops native startup.
-    from openpilot.starpilot.car.tesla.radar_context import install_startup_context
-    self.tesla_preap_radar_context = install_startup_context(
-      self.RI, self.CP, cp_bytes, startup_preferences.tesla_preap_radar)
+    preap_card.install(self, cp_bytes, startup_preferences)
     from openpilot.starpilot.car.subaru.smoothing import install as install_subaru_smoothing
     install_subaru_smoothing(self.CP, cp_bytes, startup_preferences.subaru_smoothing, self.params)
     self.params.put("CarParams", cp_bytes, block=True)
@@ -593,20 +574,11 @@ class Car:
     if (interceptor := getattr(self.CI.CC, 'interceptor', None)) is not None:
       interceptor.observe(can_list)
     observe_controller_can(self.CI, can_list)
-    if getattr(self, 'tesla_preap_pedal_presence', None) is not None:
-      try:
-        self.tesla_preap_pedal_presence.observe(can_list)
-      except Exception:
-        self.tesla_preap_pedal_presence = None  # display only: never affects card
+    preap_card.observe_can(self, can_list)
     CS = self.CI.update(can_list)
     if interceptor is not None:
       CS.stockAeb |= interceptor.emergency_active(can_received_ns, braking_only=True)
-    if getattr(self, 'tesla_preap_pedal_capture', None) is not None:
-      try:
-        from openpilot.starpilot.car.tesla.pedal_capture import parked as preap_parked
-        self.tesla_preap_pedal_capture.update(can_list, preap_parked(CS))
-      except Exception:
-        self.tesla_preap_pedal_capture = None  # listen only: never affects card
+    preap_card.observe_state(self, can_list, CS)
     self.RI.v_ego = CS.vEgo   # the Honda Bosch-A decoder bounds a reversing coast with it
     from openpilot.starpilot.car.gm.aol import f1_conventional_lateral_owner
     cancel_boot_ns = (time.clock_gettime_ns(time.CLOCK_BOOTTIME)
@@ -1249,13 +1221,8 @@ class Car:
       companion.starpilotCarState.sourceCarStateMonoTime = stamp
       companion.starpilotCarState.toyotaDashGap = gap
     if self.CP.brand == 'tesla' and self.CP.openpilotLongitudinalControl and qualified_tesla_preap(self.CP):
-      internal = self.CI.CS.preap
-      companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=int(cs_send.logMonoTime))
-      companion.starpilotCarState.sourceCarStateMonoTime = int(cs_send.logMonoTime)
-      companion.starpilotCarState.pedalLongActive = bool(internal.enableLongControl)
-      companion.starpilotCarState.pedalMaxRegen = internal.pccEvent == 'pedalMaxRegen'
-      radar = getattr(getattr(self, 'RI', None), 'preap', None)
-      companion.starpilotCarState.preapRadarStatus = int(radar.status()) if radar is not None else 0
+      from openpilot.starpilot.car.tesla.pedal_events import pedal_companion
+      companion = pedal_companion(self.CI.CS.preap, getattr(self, 'RI', None), cs_send)
     elif self.CP.brand == 'tesla':
       from openpilot.starpilot.car.tesla.pedal_events import stock_radar_companion
       companion = stock_radar_companion(self.CP, getattr(self, 'RI', None), cs_send)

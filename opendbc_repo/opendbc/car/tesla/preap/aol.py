@@ -2,6 +2,7 @@ import math
 
 from opendbc.car import structs
 from opendbc.car.tesla.values import CAR
+from opendbc.car.tesla.preap.constants import RADAR_STOCK_WORDS, STOCK_WORDS
 
 
 NO_PEDAL_ACC = 8
@@ -17,14 +18,15 @@ def _stock_qualified(cp, *, marked_only=False, no_pedal=False):
     profile = flags ^ NO_PEDAL_ACC if no_pedal and flags & NO_PEDAL_ACC else flags
     return bool(cp.brand == "tesla" and cp.carFingerprint == CAR.TESLA_MODEL_S_PREAP and cp.flags == 0 and
       not cp.passive and not cp.notCar and not cp.dashcamOnly and ((profile == 0 and cp.radarUnavailable) or
-       (profile in (2, 6) and not cp.radarUnavailable)) and
+       (profile in RADAR_STOCK_WORDS and not cp.radarUnavailable)) and
       cp.transmissionType != structs.CarParams.TransmissionType.manual and
       cp.fingerprintSource != structs.CarParams.FingerprintSource.fixed and
       bool(cp.pcmCruise) != no_pedal and bool(cp.openpilotLongitudinalControl) == no_pedal and not cp.alphaLongitudinalAvailable and
       cp.steerControlType == structs.CarParams.SteerControlType.angle and cp.steerAtStandstill and
       math.isfinite(cp.wheelbase) and math.isclose(cp.wheelbase, 2.96, rel_tol=0.0, abs_tol=1e-6) and cp.steerRatio == 15.0 and len(cp.safetyConfigs) == 1 and
       cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.teslaPreap and
-      profile in (0, 2, 6) and bool(flags & NO_PEDAL_ACC) == no_pedal and cp.alternativeExperience in ((32,) if marked_only else (0, 32)))
+      profile in ((0, 2, 6) if no_pedal else STOCK_WORDS) and bool(flags & NO_PEDAL_ACC) == no_pedal and
+      cp.alternativeExperience in ((32,) if marked_only else (0, 32)))
   except (AttributeError, TypeError, ValueError, OverflowError, IndexError):
     return False
 

@@ -1,6 +1,7 @@
 from opendbc.car import structs
 from opendbc.car.tesla.values import TeslaSafetyFlags
 from opendbc.car.tesla.preap.aol import qualified, temporary_restriction as preap_temporary_restriction
+from opendbc.car.tesla.preap.constants import NO_PEDAL_ACC_WORDS, PEDAL_WORDS, STOCK_WORDS
 from openpilot.starpilot.aol.policy import AolVehiclePolicy
 from openpilot.starpilot.car.tesla.stock_intent import TeslaPreapCardIntent
 from opendbc.car.tesla.screen_button import modern_aol_supported, modern_aol_qualified, AOL_WORDS, SPEED_SYNC, SYNC_WORDS
@@ -25,10 +26,13 @@ def policy_for(cp):
                           alternative_experience_addition=32 if admitted else 0)
 
 
+PREAP_WORDS = STOCK_WORDS + PEDAL_WORDS + NO_PEDAL_ACC_WORDS  # every word the pre-AP panda mode admits
+
+
 def native_profile_supported(model, param):
   # Scroll speed sync rides on top of an Always On Lateral word; the panda reports the whole word.
   screen = param & ~SPEED_SYNC if param in SYNC_WORDS else param
-  return (model == 39 and param in (0, 1, 2, 3, 6, 7, 8, 10, 14)) or (model == 10 and screen in AOL_WORDS)
+  return (model == 39 and param in PREAP_WORDS) or (model == 10 and screen in AOL_WORDS)
 
 
 def native_accepts_cp(cp, model, param):

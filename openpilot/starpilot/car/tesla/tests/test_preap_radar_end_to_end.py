@@ -186,7 +186,9 @@ def test_radar_tracks_stopping_altogether_makes_radar_state_invalid():
 
 def test_card_publishes_the_receiver_status_in_the_pedal_companion():
   import inspect
-  source = inspect.getsource(Car.state_publish)
+  from openpilot.starpilot.car.tesla.pedal_events import pedal_companion
+  assert 'pedal_companion(self.CI.CS.preap, getattr(self, \'RI\', None), cs_send)' in inspect.getsource(Car.state_publish)
+  source = inspect.getsource(pedal_companion)
   line = next(l.strip() for l in source.splitlines() if 'preapRadarStatus' in l)
   assert line == 'companion.starpilotCarState.preapRadarStatus = int(radar.status()) if radar is not None else 0'
   chain = Chain()

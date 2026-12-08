@@ -62,6 +62,10 @@ def record(cp, settings, radar, loaded, params):
     'pedal_valid': None if settings is None else bool(settings.valid),
     'radar_valid': None if radar is None else bool(radar.valid),
     'radar_upside_down': None if radar is None else bool(getattr(radar, 'upside_down', False)),
+    'radar_donor_type': None if radar is None else int(getattr(radar, 'donor_type', 0)),
+    'radar_epas_type': None if radar is None else int(getattr(radar, 'epas_type', 0)),
+    'radar_donor_vin_set': None if radar is None else bool(getattr(radar, 'donor_vin', '')),
+    'radar_ignore_hw_fail': None if radar is None else bool(getattr(radar, 'ignore_hw_fail', False)),
     'safety_model': str(cp.safetyConfigs[0].safetyModel) if len(cp.safetyConfigs) else None,
     'safety_param': int(cp.safetyConfigs[0].safetyParam) if len(cp.safetyConfigs) else None,
   }

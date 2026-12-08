@@ -102,8 +102,8 @@ def test_unknown_or_ambiguous_document_does_not_admit_radar(tmp_path, raw):
 import pytest as _pytest  # noqa: E402
 
 
-@_pytest.mark.parametrize("raw, donor, valid", ((None, 0, True), (b"0", 0, True), (b"1", 1, True), (b"2", 0, False),
-                                                (b"01", 0, False), (b"x", 0, False)))
+@_pytest.mark.parametrize("raw, donor, valid", ((None, 0, True), (b"0", 0, True), (b"1", 1, True), (b"2", 2, True),
+                                                (b"3", 0, False), (b"01", 0, False), (b"x", 0, False)))
 def test_donor_type_is_read_strictly(tmp_path, raw, donor, valid):
   from openpilot.common.params import Params
   from openpilot.starpilot.car.tesla.radar_settings import DOCUMENT_KEY, DONOR_KEY, encode, radar_word, read_radar_settings
@@ -116,5 +116,5 @@ def test_donor_type_is_read_strictly(tmp_path, raw, donor, valid):
   settings = read_radar_settings(params)
   assert settings.valid == valid
   if valid:
-    assert settings.enabled and settings.donor_type == donor and radar_word(settings) == (6 if donor else 2)
+    assert settings.enabled and settings.donor_type == donor and radar_word(settings) == {0: 2, 1: 6, 2: 10}[donor]
     assert (DONOR_KEY, raw) in settings.sources

@@ -103,3 +103,21 @@ def test_source_expiry_and_hardware_fault_are_published():
   for step in range(5):
     result = ri.update([(2_000_000_000 + step * 125_000_000, [trigger])])
   assert result.errors.canError
+
+
+@pytest.mark.parametrize("ignore", (False, True))
+def test_ignore_hardware_fault_is_advisory_and_still_withholds_points(ignore):
+  import hashlib
+  from opendbc.car.tesla.preap.radar_profile import RadarStartupContext
+  cp = radar_params()
+  raw = cp.to_bytes()
+  ri = RadarInterface(cp)
+  ri.configure_preap_radar(RadarStartupContext(1, 2, hashlib.sha256(raw).digest(), 0.0, False, ignore), raw)
+  open_gate(ri)
+  packer = CANPacker("tesla_radar_bosch_generated")
+  ri.update([])
+  for tick in range(1, 5):
+    result = ri.update([(tick * 125_000_000, frames(packer, fault=True))])
+  assert result.errors.radarFault != ignore
+  assert not result.points, "the gate withholds points on HWFail either way"
+  assert ri.preap.status() == 1, "points withheld: the radar-not-ready warning"

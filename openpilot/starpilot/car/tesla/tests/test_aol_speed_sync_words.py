@@ -38,7 +38,9 @@ def test_every_always_on_lateral_word_is_accepted_with_and_without_the_speed_syn
 def test_no_other_word_is_accepted():
   accepted = {word for word in range(65536) if aol.native_profile_supported(TESLA, word)}
   assert accepted == set(EVERY_AOL_WORD) | set(WITH_SPEED_SYNC)
-  assert {word for word in range(65536) if aol.native_profile_supported(PREAP, word)} == {0, 1, 2, 3, 6, 7, 8, 10, 14}
+  preap = {word for word in range(65536) if aol.native_profile_supported(PREAP, word)}
+  # Pre-AP admits its stock words, the pedal interceptor's and no-pedal ACC's, never a speed-sync word.
+  assert preap == set(aol.PREAP_WORDS) == {0, 1, 2, 3, 6, 7, 8, 10, 14, 18, 19} and not preap & SYNC_WORDS
 
 
 @pytest.mark.parametrize('word', [4096, 4097, 4353, 4096 | 256, 4096 | 512, 4096 | 768, 4096 | 1536, 4096 | 2048, 4096 | 2304,

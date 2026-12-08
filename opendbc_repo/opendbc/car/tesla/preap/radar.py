@@ -133,6 +133,7 @@ class PreAPRadarInterface(RadarInterfaceBase):
     self.updated_messages: set[int] = set()
     self.radar_offset = context.offset if not self.radar_off_can else 0.0
     self.radar_upside_down = context.upside_down if not self.radar_off_can else False
+    self.ignore_hw_fail = context.ignore_hw_fail if not self.radar_off_can else False
     self.tracks = BoschTrackLifecycle()
     self.table_freeze = BoschTableFreezeWatch()
     try:
@@ -243,7 +244,9 @@ class PreAPRadarInterface(RadarInterfaceBase):
     hw_fail = bool(radar_status["RADC_HWFail"])
     sgu_fail = bool(radar_status["RADC_SGUFail"])
     dirty = bool(radar_status["RADC_SensorDirty"])
-    ret.errors.radarFault = hw_fail or self._repeated_silence(now)
+    # Ignore Radar Hardware Fault (frozen at startup): HWFail is then advisory only. The gate below still sees it (F4), so the
+    # points stay out of radard and the driver sees the radar-not-ready warning.
+    ret.errors.radarFault = (hw_fail and not self.ignore_hw_fail) or self._repeated_silence(now)
     ret.errors.radarUnavailableTemporary = dirty
     if hw_fail:
       self.table_freeze.reset()

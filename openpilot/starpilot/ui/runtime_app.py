@@ -73,7 +73,7 @@ from openpilot.starpilot.ui.startup import slc_action_transport_enabled, validat
 from openpilot.starpilot.speed_limits.vision_gate import diagnostic_choice_enabled
 from openpilot.starpilot.ui.bluetooth_status import BluetoothStatusSource
 from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter, current_message, display_message, input_message
-from openpilot.starpilot.ui.preap_radar_feature import CALIBRATE as PREAP_PEDAL_CALIBRATE
+from openpilot.starpilot.ui import preap_actions
 from openpilot.starpilot.ui.runtime_software import deliver_software
 from openpilot.starpilot.ui.network_panel import NetworkPanelBridge
 from openpilot.starpilot.ui.slc_action_dispatch import SlcActionDispatcher
@@ -1384,8 +1384,8 @@ class StarShellSession(TeslaSpeedActions):
         self.feature_scroll = 0
       self.input.cancel()
     elif action.kind == "action" and action.row is not None and action.row in state.rows and \
-         action.row.key == PREAP_PEDAL_CALIBRATE:
-      self._start_preap_pedal_calibration()
+         action.row.key in preap_actions.ACTIONS:
+      preap_actions.handle(self, action.row)
     elif action.kind in ("change", "action") and action.row is not None and action.row in state.rows:
       request = value_request(state, action)
       if request is not None:
@@ -1433,35 +1433,6 @@ class StarShellSession(TeslaSpeedActions):
     else:
       button = "Restore" if action_key.startswith("long_repair:") else "Reset"
     gui_app.push_widget(ConfirmDialog(question, button, callback=confirmed))
-
-  def _preap_car_moving(self) -> bool:
-    from openpilot.starpilot.ui import preap_pedal_cal as cal
-    car = display_message(ui_state.sm, "carState", time.monotonic_ns(), after_frame=ui_state.started_frame) \
-      if ui_state.started else None
-    return cal.car_moving(bool(ui_state.started), car)
-
-  def _start_preap_pedal_calibration(self) -> None:
-    """BogPilot's Calibrate Pedal (phase2_vehicle.start_calibration): a blocked start shows why; otherwise the intro
-    dialog, then the guided screen. Only the screen arms the capture, and leaving it always disarms."""
-    from openpilot.system.ui.widgets import DialogResult
-    from openpilot.system.ui.widgets.confirm_dialog import alert_dialog
-    from openpilot.starpilot.ui import preap_pedal_cal as cal
-    from openpilot.starpilot.ui.preap_radar_feature import capability as preap_capability
-    params = self.feature_owner.params
-    started = lambda: bool(ui_state.started)
-    snap = cal.read_snapshot(params, started())
-    reason = cal.blocked_reason(snap.live, self._preap_car_moving())
-    if reason or preap_capability(ui_state.CP) is None:
-      gui_app.push_widget(alert_dialog(reason or cal.NOT_AVAILABLE))
-      return
-    page = self.feature_page
-
-    def confirmed(result) -> None:
-      if result == DialogResult.CONFIRM and self._mode == ShellMode.SETTINGS and \
-         self.selected == Destination.DRIVING_CONTROLS and self.feature_page == page:
-        session = cal.PedalCalSession(params, started=started, moving=self._preap_car_moving)
-        gui_app.push_widget(cal.create_calibration_screen(session))
-    gui_app.push_widget(cal.create_intro_dialog(confirmed))
 
   def _confirm_lane_change(self, request: FeatureSettingsRequest) -> None:
     from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog

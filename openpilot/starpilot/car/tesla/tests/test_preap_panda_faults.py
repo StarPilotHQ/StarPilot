@@ -5,6 +5,7 @@ import pytest
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.tesla.interface import CarInterface
 from opendbc.car.tesla.preap.aol import qualified
+from opendbc.car.tesla.preap.constants import RADAR_STOCK_WORDS
 from opendbc.car.tesla.preap.pedal_profile import qualified as pedal_qualified
 from opendbc.car.tesla.values import CAR
 from openpilot.cereal import log
@@ -17,7 +18,7 @@ CAN2 = log.PandaState.FaultType.interruptRateCan2
 def stock(word=0, alternative=32):
   cp = CarInterface.get_params(CAR.TESLA_MODEL_S_PREAP, gen_empty_fingerprint(), [], False, False, False)
   cp.fingerprintSource = structs.CarParams.FingerprintSource.can
-  if word in (2, 6):
+  if word in RADAR_STOCK_WORDS:
     cp.radarUnavailable = False
   cp.safetyConfigs[0].safetyParam = word
   cp.alternativeExperience = alternative
@@ -33,7 +34,8 @@ def pedal(word=3, alternative=32):
   return cp
 
 
-PROFILES = [('stock', 0, 32), ('stock', 2, 32), ('stock', 6, 0), ('pedal', 1, 32), ('pedal', 3, 32), ('pedal', 7, 0)]
+PROFILES = [('stock', 0, 32), ('stock', 2, 32), ('stock', 6, 0), ('stock', 18, 32), ('pedal', 1, 32), ('pedal', 3, 32), ('pedal', 7, 0),
+            ('pedal', 19, 32)]
 
 
 def build(kind, word, alternative):

@@ -70,7 +70,7 @@ static bool tesla_preap_pedal_config_valid(const uint16_t *words) {
   const float factor = tesla_preap_pedal_word_float(&words[4]);
   const float zero = tesla_preap_pedal_word_float(&words[6]);
   bool valid = (words[0] == 1U) && ((words[1] == 0U) || (words[1] == 2U)) &&
-    ((words[2] == 1U) || (words[2] == 3U) || (words[2] == 7U)) && (words[3] == 0xD051U) &&
+    ((words[2] == 1U) || (words[2] == 3U) || (words[2] == 7U) || (words[2] == 19U)) && (words[3] == 0xD051U) &&
     tesla_preap_pedal_finite(factor) && (tesla_preap_pedal_abs(factor) > 0.000001F) && tesla_preap_pedal_finite(zero) && hash_present;
   if (valid) {
     const float demands[2] = {-5.0F, 90.0F};

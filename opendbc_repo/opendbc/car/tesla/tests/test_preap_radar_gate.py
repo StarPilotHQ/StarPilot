@@ -252,8 +252,15 @@ def test_echo_addresses_are_exactly_what_the_panda_feeds_the_radar():
   from opendbc.car.tesla.preap.radar_valid import GTW_ECHO_ADDRS
   from opendbc.safety import __file__ as safety_init
   header = open(os.path.join(os.path.dirname(safety_init), "modes", "tesla_preap.h")).read()
-  listed = {int(a, 16) for a in re.findall(r"\{(0x[0-9a-fA-F]+), 1, \d", header)}
+  # The gateway list (radar_tx); host_radar_tx adds only the host's own 0x560 and 0x641, which the panda never feeds the radar.
+  gateway = re.search(r"static const CanMsg radar_tx\[\] = \{(.*?)\};", header, re.S).group(1)
+  listed = {int(a, 16) for a in re.findall(r"\{(0x[0-9a-fA-F]+), 1, \d", gateway)}
   assert listed == set(GTW_ECHO_ADDRS)
+  host = re.search(r"static const CanMsg host_radar_tx\[\] = \{(.*?)\};", header, re.S).group(1)
+
+  def entries(block):
+    return [(int(a, 16), int(b), int(n)) for a, b, n in re.findall(r"\{(0x[0-9a-fA-F]+), (\d), (\d)", block)]
+  assert entries(host) == entries(gateway) + [(0x560, 0, 8), (0x641, 1, 8)]
 
 
 def frozen_cycle(packer, t, sgu_fail=True):

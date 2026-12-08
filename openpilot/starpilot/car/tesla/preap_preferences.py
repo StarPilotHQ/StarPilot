@@ -49,7 +49,8 @@ def prepare_stock(cp, admitted, radar=None, pedal=None, *, no_pedal_acc=False):
     cp.dashcamOnly = True
     cp.alternativeExperience = 0
     cp.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.noOutput)]
-  if no_pedal_acc and not cp.dashcamOnly and qualified(cp):
+  # No-pedal ACC rides only on the plain words 0, 2 and 6; the panda has no word for it with the host radar config.
+  if no_pedal_acc and not cp.dashcamOnly and qualified(cp) and cp.safetyConfigs[0].safetyParam in (0, 2, 6):
     cp.safetyConfigs[0].safetyParam |= NO_PEDAL_ACC
     cp.openpilotLongitudinalControl = True
     cp.pcmCruise = False

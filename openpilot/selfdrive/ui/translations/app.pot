@@ -23506,3 +23506,91 @@ msgstr ""
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 msgid "Storage & Account"
 msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor Type"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S pre-facelift"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S facelift"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model X"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor EPAS Type"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor VIN"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read Radar VIN"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "READ"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Ignore Radar Hardware Fault"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Reading"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Saved: applies after restart"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Disengage first"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Shift to Park to read"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No answer from the radar"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read failed"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for the next car start"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Requested"
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "17 letters and digits. Leave empty for a radar from this car."
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "That is not a VIN. Enter 17 letters and digits, or leave it empty."
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Turn the car off to change the donor VIN."
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read the VIN stored in the radar? Keep the car on and parked; engaging stops the read."
+msgstr ""
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read"
+msgstr ""

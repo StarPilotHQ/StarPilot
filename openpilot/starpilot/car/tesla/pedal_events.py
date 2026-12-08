@@ -25,6 +25,18 @@ def stock_radar_companion(cp, radar_interface, cs_send):
   return companion
 
 
+def pedal_companion(internal, radar_interface, cs_send):
+  """card: in pedal mode, publish the pedal state and the radar receiver's status for selfdrived."""
+  from openpilot.cereal import messaging
+  radar = getattr(radar_interface, 'preap', None)
+  companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=int(cs_send.logMonoTime))
+  companion.starpilotCarState.sourceCarStateMonoTime = int(cs_send.logMonoTime)
+  companion.starpilotCarState.pedalLongActive = bool(internal.enableLongControl)
+  companion.starpilotCarState.pedalMaxRegen = internal.pccEvent == 'pedalMaxRegen'
+  companion.starpilotCarState.preapRadarStatus = int(radar.status()) if radar is not None else 0
+  return companion
+
+
 class PedalStatusConsumer:
   def __init__(self, cp, *, radar_only=False):
     # radar_only: the stock-cruise radar warning alone; the pedal chimes and regen prompt stay pedal-only.

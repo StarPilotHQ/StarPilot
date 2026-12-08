@@ -19,7 +19,8 @@ def encode_context(cp, cp_bytes, context):
   if not valid_context(cp, context, cp_bytes):
     raise ValueError("Invalid Tesla radar startup context")
   message = SCHEMA.new_message(version=VERSION, kind=KIND, carParamsSha256=context.car_params_sha256,
-                               safetyModel=39, safetyParam=context.safety_param, lateralOffset=context.offset, upsideDown=context.upside_down)
+                               safetyModel=39, safetyParam=context.safety_param, lateralOffset=context.offset, upsideDown=context.upside_down,
+                               ignoreHwFail=context.ignore_hw_fail)
   raw = message.to_bytes()
   if len(raw) > MAX_BYTES:
     raise ValueError("Oversized Tesla radar startup context")
@@ -37,7 +38,7 @@ def decode_context(cp, cp_bytes, raw):
       if int(value.version) != VERSION or int(value.kind) != KIND or int(value.safetyModel) != 39:
         return None
       context = RadarStartupContext(int(value.version), int(value.safetyParam), bytes(value.carParamsSha256), float(value.lateralOffset),
-                                    bool(value.upsideDown))
+                                    bool(value.upsideDown), bool(value.ignoreHwFail))
     return context if valid_context(cp, context, cp_bytes) else None
   except (ValueError, TypeError, OverflowError, RuntimeError, capnp.KjException):
     return None
@@ -49,11 +50,12 @@ def install_startup_context(ri, cp, cp_bytes, settings):
   word = int(cp.safetyConfigs[0].safetyParam)
   if (type(settings) is not RadarSettings or type(settings.valid) is not bool or not settings.valid or
       type(settings.enabled) is not bool or not settings.enabled or type(settings.behind_nosecone) is not bool or
-      type(settings.upside_down) is not bool or type(settings.donor_type) is not int or settings.donor_type not in (0, 1) or
+      type(settings.upside_down) is not bool or type(settings.donor_type) is not int or settings.donor_type not in (0, 1, 2) or
+      type(settings.epas_type) is not int or settings.epas_type not in range(5) or type(settings.ignore_hw_fail) is not bool or
       word != (radar_word(settings) | int(cp.openpilotLongitudinalControl))):
     raise ValueError("Tesla radar capability does not match its frozen startup settings")
   context = RadarStartupContext(VERSION, word, hashlib.sha256(cp_bytes).digest(), offset_float32(settings.offset),
-                               settings.upside_down)
+                               settings.upside_down, settings.ignore_hw_fail)
   decoded = decode_context(cp, cp_bytes, encode_context(cp, cp_bytes, context))
   if decoded is None:
     raise ValueError("Tesla radar startup context did not survive serialization")

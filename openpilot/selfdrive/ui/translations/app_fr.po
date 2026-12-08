@@ -23519,3 +23519,91 @@ msgstr "Stockage et compte"
 
 msgid "End to End"
 msgstr "De bout en bout"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor Type"
+msgstr "Type de donneur du radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S pre-facelift"
+msgstr "Model S avant restylage"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S facelift"
+msgstr "Model S restylée"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model X"
+msgstr "Model X"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor EPAS Type"
+msgstr "Type d'EPAS du donneur du radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor VIN"
+msgstr "VIN du donneur du radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read Radar VIN"
+msgstr "Lire le VIN du radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "READ"
+msgstr "LIRE"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Ignore Radar Hardware Fault"
+msgstr "Ignorer le défaut matériel du radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Reading"
+msgstr "Lecture en cours"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Saved: applies after restart"
+msgstr "Enregistré : appliqué après redémarrage"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Disengage first"
+msgstr "Désactivez d'abord"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Shift to Park to read"
+msgstr "Passez en P pour lire"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No answer from the radar"
+msgstr "Pas de réponse du radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read failed"
+msgstr "Échec de la lecture"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for the next car start"
+msgstr "En attente du prochain démarrage"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Requested"
+msgstr "Demandé"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "17 letters and digits. Leave empty for a radar from this car."
+msgstr "17 lettres et chiffres. Laissez vide pour un radar provenant de ce véhicule."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "That is not a VIN. Enter 17 letters and digits, or leave it empty."
+msgstr "Ce n'est pas un VIN. Saisissez 17 lettres et chiffres, ou laissez vide."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Turn the car off to change the donor VIN."
+msgstr "Éteignez le véhicule pour modifier le VIN du donneur."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read the VIN stored in the radar? Keep the car on and parked; engaging stops the read."
+msgstr "Lire le VIN enregistré dans le radar ? Laissez le véhicule allumé et garé ; l'activation arrête la lecture."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read"
+msgstr "Lire"

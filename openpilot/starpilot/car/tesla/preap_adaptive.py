@@ -3,7 +3,7 @@ import math
 
 from opendbc.car import structs
 from opendbc.car.tesla.values import CAR
-from opendbc.car.tesla.preap.constants import ACCEL_PREAP_BP, ACCEL_PREAP_FOLLOW
+from opendbc.car.tesla.preap.constants import ACCEL_PREAP_BP, ACCEL_PREAP_FOLLOW, PEDAL_WORDS
 
 SOURCE_MAX_AGE_NS = 250_000_000
 SOURCES = ('carState', 'carControl', 'controlsState', 'selfdriveState', 'radarState', 'modelV2')
@@ -24,7 +24,7 @@ def profile_key(cp):
         cp.steerRatio != 15.):
       return None
     cfg = cp.safetyConfigs[0]
-    if cfg.safetyModel != structs.CarParams.SafetyModel.teslaPreap or cfg.safetyParam not in (1, 3, 7):
+    if cfg.safetyModel != structs.CarParams.SafetyModel.teslaPreap or cfg.safetyParam not in PEDAL_WORDS:
       return None
     return (cp.brand, str(cp.carFingerprint), int(cfg.safetyParam), float(cp.wheelbase), float(cp.steerRatio))
   except (AttributeError, IndexError, ValueError, TypeError, OverflowError):

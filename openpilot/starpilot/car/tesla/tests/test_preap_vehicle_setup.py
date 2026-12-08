@@ -278,7 +278,7 @@ def pedal_cp():
 @pytest.mark.parametrize("make", (device_cp, pedal_cp, preap_params), ids=("dashcam_fixed", "pedal_profile", "stock"))
 def test_section_is_shown_in_every_startup_mode(tmp_path, make):
   shown = rows(owner(Params(str(tmp_path)), make()))
-  assert {"preap:status", "preap_radar:mode", "preap_radar:offset", "NAPRadarUpsideDown",
+  assert {"preap:status", "preap_radar:mode", "preap_radar:offset", "NAPRadarUpsideDown", "TeslaPreAPRadarIgnoreHwFail",
           "NAPPedalEnabled", "NAPPedalCanBus", "preap_pedal:calibration", "preap_pedal:status", "preap_pedal:calibrate", "NAPAdaptiveAccel"} == set(shown)
   assert not shown["preap:status"].available and not shown["preap_pedal:status"].available
 
@@ -1128,8 +1128,8 @@ def test_donor_type_row_like_bogpilot(tmp_path):
   assert DONOR_KEY not in rows(feature)          # shown only while the radar is on
   assert ask(feature, "preap_radar:mode", "On")
   row = rows(feature)[DONOR_KEY]
-  assert row.value == "Model S pre-facelift" and row.choices == ("Model S pre-facelift", "Model S facelift") and row.available
-  assert not ask(feature, DONOR_KEY, "Model X")   # needs a panda that accepts position 2: not offered yet
+  assert row.value == "Model S pre-facelift" and row.choices == ("Model S pre-facelift", "Model S facelift", "Model X")
+  assert row.available and not ask(feature, DONOR_KEY, "Model 3")
   assert ask(feature, DONOR_KEY, "Model S facelift")
   assert read_radar_settings(saved).donor_type == 1 and saved.get(DONOR_KEY) == 1
   assert ask(feature, DONOR_KEY, "Model S pre-facelift")
@@ -1193,7 +1193,7 @@ def test_an_unreadable_donor_type_is_repaired_by_turning_the_radar_off(tmp_path)
   feature = owner(saved, device_cp())
   assert ask(feature, "preap_radar:mode", "On")
   with open(saved.get_param_path(DONOR_KEY), "wb") as f:
-    f.write(b"2")
+    f.write(b"3")
   assert not read_radar_settings(saved).valid
   assert rows(feature)["preap_radar:mode"].repair_value == "Off"
   assert ask(feature, "preap_radar:mode", "Off")
@@ -1334,7 +1334,8 @@ def test_sub_pages_list_their_rows_and_return_to_vehicle_settings(tmp_path):
     assert feature_parent_page(name) == "vehicle" and feature_parent_title(name) == "Vehicle Settings"
   assert ask(feature, "preap_radar:mode", "On")
   assert [row.label for row in page(feature, "vehicle/radar").rows] == [
-    "Bosch Radar", "Radar Donor Type", "Radar lateral offset", "Radar mounted upside down"]
+    "Bosch Radar", "Radar Donor Type", "Radar Donor EPAS Type", "Radar Donor VIN", "Read Radar VIN", "Radar lateral offset",
+    "Radar mounted upside down", "Ignore Radar Hardware Fault"]
 
 
 def test_an_invalid_radar_setup_value_stays_visible_for_repair_while_the_radar_is_off(tmp_path):

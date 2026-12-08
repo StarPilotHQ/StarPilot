@@ -310,14 +310,21 @@ static bool tesla_preap_tx_hook(const CANPacket_t *msg) {
   const AngleSteeringLimits limits = {.max_angle = 3600, .angle_deg_to_can = 10, .frequency = 50U};
   const AngleSteeringParams vm = {.slip_factor = -0.0005666F, .steer_ratio = 15.0F, .wheelbase = 2.96F};
   bool accepted = false;
-  if (msg->addr == 0x551U) {
+  // Locked while controls are allowed or an engage latch is armed: no radar config change and no radar UDS then.
+  // Lateral permission requires the engage latch (tesla_preap_permission), so it is covered here too.
+  const bool radar_locked = controls_allowed || tesla_preap_engage_seen || tesla_preap_pending_physical ||
+    tesla_preap_pedal_long_armed;
+  if (msg->addr == 0x560U) {
+    // Host radar config: consumed here, never sent.
+    tesla_preap_radar_config(msg, radar_locked);
+  } else if (msg->addr == 0x551U) {
     const bool allowed = tesla_preap_admitted && tesla_preap_pedal_long_armed && tesla_preap_sources_ready(true) &&
       (tesla_preap_gear == 4) && !tesla_preap_doors_open && !brake_pressed && !steering_disengage &&
       !tesla_preap_eps_fault && get_longitudinal_allowed();
     accepted = tesla_preap_pedal_tx(msg->data, msg->bus, microsecond_timer_get(),
       (float)vehicle_speed.values[0] / VEHICLE_SPEED_FACTOR, allowed);
   } else if (msg->bus == 1U) {
-    accepted = tesla_preap_radar_tx(msg);
+    accepted = (msg->addr == 0x641U) ? tesla_preap_radar_uds_tx(msg, radar_locked) : tesla_preap_radar_tx(msg);
   } else if (msg->addr == 0x214U) {
     const unsigned int sum = 0x14U + 2U + msg->data[0] + msg->data[1];
     accepted = tesla_preap_admitted && ((msg->data[0] & 7U) <= 1U) &&
@@ -396,19 +403,21 @@ static bool tesla_preap_no_pedal_param(uint16_t param) {
 }
 
 static safety_config tesla_preap_init(uint16_t param) {
-  const bool pedal = ((param == 1U) || (param == 3U) || (param == 7U)) && tesla_preap_pedal_profile_init(param);
-  if ((param != 1U) && (param != 3U) && (param != 7U)) { tesla_preap_pedal_startup.staged_ready = false; }
+  // Words: bit 1 pedal, bit 2 radar, bit 4 radar position 1, bit 8 no-pedal ACC, bit 16 host radar config (position
+  // from 0x560, not bit 4). Host radar config is not combined with no-pedal ACC.
+  const bool pedal_word = (param == 1U) || (param == 3U) || (param == 7U) || (param == 19U);
+  const bool pedal = pedal_word && tesla_preap_pedal_profile_init(param);
+  if (!pedal_word) { tesla_preap_pedal_startup.staged_ready = false; }
   tesla_preap_no_pedal_acc = tesla_preap_no_pedal_param(param);
   tesla_preap_stock_cruise = false;
   tesla_preap_speed_tx_seen = false;
   tesla_preap_speed_tx_ts = 0U;
-  tesla_preap_admitted = (((param == 0U) || (param == 2U) || (param == 6U)) || pedal || tesla_preap_no_pedal_acc) &&
+  tesla_preap_admitted = (((param == 0U) || (param == 2U) || (param == 6U) || (param == 18U)) || pedal || tesla_preap_no_pedal_acc) &&
     ((alternative_experience == 0) || (alternative_experience == 32));
   tesla_preap_axis = alternative_experience == 32;
   tesla_preap_reset();
   tesla_preap_radar_enabled = tesla_preap_admitted && ((param & 2U) != 0U);
-  tesla_preap_radar_nosecone = (param & 4U) != 0U;
-  tesla_preap_radar_ticket = NULL;
+  tesla_preap_radar_configure(tesla_preap_radar_enabled && ((param & 16U) != 0U), (param & 4U) != 0U);
   tesla_preap_doors_open = true;
   tesla_preap_brake_valid = false;
   tesla_preap_brake_msg = true;
@@ -453,6 +462,28 @@ static safety_config tesla_preap_init(uint16_t param) {
     {0x119, 1, 6, .check_relay = false, .disable_static_blocking = true},
     {0x169, 1, 8, .check_relay = false, .disable_static_blocking = true},
   };
+  static const CanMsg host_radar_tx[] = {
+    {0x488, 0, 4, .check_relay = false, .disable_static_blocking = true},
+    {0x214, 0, 3, .check_relay = false, .disable_static_blocking = true},
+    {0x45, 0, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x551, 0, 6, .check_relay = false, .disable_static_blocking = true},
+    {0x551, 2, 6, .check_relay = false, .disable_static_blocking = true},
+    {0x219, 1, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x109, 1, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x149, 1, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x159, 1, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x209, 1, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x2d9, 1, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x2b9, 1, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x2a9, 1, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x199, 1, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x129, 1, 6, .check_relay = false, .disable_static_blocking = true},
+    {0x1a9, 1, 5, .check_relay = false, .disable_static_blocking = true},
+    {0x119, 1, 6, .check_relay = false, .disable_static_blocking = true},
+    {0x169, 1, 8, .check_relay = false, .disable_static_blocking = true},
+    {0x560, 0, 8, .check_relay = false, .disable_static_blocking = true},  // host radar config: consumed, never sent
+    {0x641, 1, 8, .check_relay = false, .disable_static_blocking = true},  // radar UDS: read-only F190 allow-list
+  };
   static RxCheck rx[] = {
     {.msg = {{0x370, 0, 8, 25U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true}, {0}, {0}}},
     {.msg = {{0x108, 0, 8, 100U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true}, {0}, {0}}},
@@ -471,7 +502,12 @@ static safety_config tesla_preap_init(uint16_t param) {
   } else {
     config.rx_checks_len--;
   }
-  if (tesla_preap_radar_enabled) { SET_TX_MSGS(radar_tx, config); }
+  if (tesla_preap_radar_host_config) {
+    SET_TX_MSGS(host_radar_tx, config);
+  } else if (tesla_preap_radar_enabled) {
+    SET_TX_MSGS(radar_tx, config);
+  } else {
+  }
   if (!tesla_preap_admitted) { config.tx_msgs_len = 0; }
   return config;
 }
