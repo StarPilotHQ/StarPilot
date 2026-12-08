@@ -65,6 +65,7 @@ class CarState(CarStateBase):
     self.distance_button = 0
 
     self.pcm_follow_distance = 0
+    self.sync_dashboard_gap = False
 
     self.acc_type = 1
     self.pcm_acc_status = 0
@@ -293,7 +294,7 @@ class CarState(CarStateBase):
                                 else cp_acc.vl["ACC_CONTROL"]["DISTANCE"])
       buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
 
-    if self.CP.carFingerprint == CAR.TOYOTA_SIENNA_4TH_GEN:
+    if self.CP.carFingerprint == CAR.TOYOTA_SIENNA_4TH_GEN and not self.sync_dashboard_gap:
       prev_distance_button = self.distance_button
       self.distance_button = cp.vl["PCM_CRUISE_4"]["DISTANCE"]
       buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})

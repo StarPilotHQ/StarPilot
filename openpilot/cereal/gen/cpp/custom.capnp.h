@@ -3650,6 +3650,8 @@ public:
 
   inline bool getGmRegenGear() const;
 
+  inline  ::uint8_t getToyotaDashGap() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -3828,6 +3830,9 @@ public:
 
   inline bool getGmRegenGear();
   inline void setGmRegenGear(bool value);
+
+  inline  ::uint8_t getToyotaDashGap();
+  inline void setToyotaDashGap( ::uint8_t value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -18523,6 +18528,20 @@ inline bool StarPilotCarState::Builder::getGmRegenGear() {
 inline void StarPilotCarState::Builder::setGmRegenGear(bool value) {
   _builder.setDataField<bool>(
       ::capnp::bounded<70>() * ::capnp::ELEMENTS, value);
+}
+
+inline  ::uint8_t StarPilotCarState::Reader::getToyotaDashGap() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t StarPilotCarState::Builder::getToyotaDashGap() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+inline void StarPilotCarState::Builder::setToyotaDashGap( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS, value);
 }
 
 inline  ::uint16_t StarPilotCarState::ToyotaCruise::Reader::getVersion() const {

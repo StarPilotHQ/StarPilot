@@ -71,6 +71,7 @@ from openpilot.starpilot.lateral.low_speed_advisory import LowSpeedAdvisory, adv
 from openpilot.starpilot.lateral.lane_change_status_wire import alert_wording, decode as decode_lane_status, fresh_for_model
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager, set_offroad_alert
 
+from openpilot.starpilot.car.toyota.gap_personality import admitted_personality, enabled as dashboard_gap_enabled
 from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware import HARDWARE
 
@@ -94,7 +95,6 @@ MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
 IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 HKG_ANGLE_LIMIT_WARNING_DEG = 176.0
 HKG_ANGLE_LIMIT_WARNING_NS = 200_000_000
-
 
 class SelfdriveD:
   def __init__(self, CP=None):
@@ -265,6 +265,8 @@ class SelfdriveD:
     self.experimental_mode = False
     self.requested_experimental_mode = False
     self.personality = self._personality_param = self.params.get("LongitudinalPersonality", return_default=True)
+    self.toyota_dashboard_gap = dashboard_gap_enabled(self.CP, self.params)
+    self.toyota_dashboard_personality = None
     self.recalibrating_seen = False
     self.dm_lockout_set = False
     self.dm_uncertain_alerted = False
@@ -797,14 +799,24 @@ class SelfdriveD:
       if self.sm['modelV2'].frameDropPerc > 1 and not big_model_settling:
         self.events.add(EventName.modeldLagging)
 
-    # Decrement personality on distance button press
-    if self.CP.openpilotLongitudinalControl:
+    if getattr(self, 'toyota_dashboard_gap', False):
+      self.update_toyota_dash_personality()
+    elif self.CP.openpilotLongitudinalControl:
       for sample, _ in samples:
         if any(not be.pressed and be.type == ButtonType.gapAdjustCruise for be in sample.buttonEvents):
           self.personality = (self.personality - 1) % 3
           self.params.put('LongitudinalPersonality', self.personality)
           self.events.add(EventName.personalityChanged)
 
+
+  def update_toyota_dash_personality(self):
+    now_ns = self.aol_car_state_log_ns if REPLAY else time.monotonic_ns()
+    personality = admitted_personality(self.sm, self.aol_car_state_log_ns, now_ns)
+    if personality is not None and personality != self.toyota_dashboard_personality:
+      if self.toyota_dashboard_personality is not None:
+        self.events.add(EventName.personalityChanged)
+      self.personality = self.toyota_dashboard_personality = personality
+      self.params.put('LongitudinalPersonality', personality)
 
   def data_sample(self):
     self.car_state_retained_source_ns = self.aol_car_state_log_ns
@@ -2674,7 +2686,7 @@ class SelfdriveD:
       self.nostalgia_enabled = nostalgia_saved_enabled(self.params)
       self.refresh_saved_driving_mode(time.monotonic_ns())
       personality = self.params.get("LongitudinalPersonality", return_default=True)
-      if personality != self._personality_param:
+      if not self.toyota_dashboard_gap and personality != self._personality_param:
         self.personality = self._personality_param = personality
       time.sleep(0.1)
 

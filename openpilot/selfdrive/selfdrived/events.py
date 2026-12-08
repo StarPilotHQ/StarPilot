@@ -392,6 +392,9 @@ def longitudinal_maneuver_alert(CP: car.CarParams, CS: car.CarState, sm: messagi
 
 def personality_changed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   personality = str(personality).title()
+  if CP.brand == 'toyota' and 'starpilotCarState' in sm.services and sm.valid['starpilotCarState'] and sm['starpilotCarState'].toyotaDashGap:
+    return Alert(f"Driving Personality: {personality}", "", AlertStatus.normal, AlertSize.small,
+                 Priority.LOWER, VisualAlert.none, AudibleAlert.prompt, 1.5)
   return NormalPermanentAlert(f"Driving Personality: {personality}", duration=1.5)
 
 
