@@ -1,13 +1,16 @@
 """Synthetic serialized cabin planes and fail-closed observation lifecycle."""
 
 from pathlib import Path
+
+import numpy as np
 from unittest.mock import Mock, patch
 
 from openpilot.common.params import Params
 from openpilot.starpilot.spot_monitor.inference import VASMInference, MODEL_SHA256
 from openpilot.starpilot.spot_monitor.policy import decode_annotation
 from openpilot.starpilot.spot_monitor.preferences import Preferences, encode
-from openpilot.starpilot.spot_monitor.runtime import VASMRuntime, cabin_client_factory, copy_cabin_nv12, publish_observation
+from openpilot.starpilot.spot_monitor.runtime import (VASMRuntime, cabin_client_factory, copy_cabin_nv12, copy_cabin_regions, publish_observation,
+                                                      receive_cabin)
 
 
 class State:
@@ -510,3 +513,50 @@ def test_duration_backoff_waits_after_completion_and_recovers_without_cpu_teleme
     assert len(calls) == expected_calls
   assert all(event.status == 'valid' for event in events)
   assert len({event.session for event in events}) == 1
+
+
+def test_region_copy_matches_the_full_copy_inside_each_crop_and_reuses_its_buffer():
+  client = Client()
+  client.add(2_000_000_000, 0)
+  client.add(2_000_000_100, 1)
+  full = copy_cabin_nv12(client)
+  assert full is not None
+  frame = receive_cabin(client)
+  assert frame is not None and frame.frame_id == 1
+  regions = [(2, 4, 10, 8), (16, 0, 14, 32)]
+  out = copy_cabin_regions(frame, regions, None)
+  for x, y, w, h in regions:
+    assert np.array_equal(out[y:y + h, x:x + w], full[0][y:y + h, x:x + w])
+    assert np.array_equal(out[32 + y // 2:32 + (y + h) // 2, x:x + w], full[0][32 + y // 2:32 + (y + h) // 2, x:x + w])
+  assert copy_cabin_regions(frame, regions, out) is out
+
+
+def test_quick_inference_runs_on_every_tick_start_to_start(tmp_path):
+  annotation = decode_annotation(b'{"version":1,"width":32,"height":32,"poly_left":[[0,0],[32,0],[32,32],[0,32]],"poly_right":[]}')
+  params = Params(str(tmp_path / "params"))
+  Path(params.get_param_path("VASMPreferences")).write_bytes(encode(Preferences(True, annotation)))
+  clock = [1_000_000_000]
+  messages = Messages(clock)
+  client = Client()
+  calls = []
+
+  class TimedModel(Model):
+    def infer_nv12(self, frame, **kwargs):
+      calls.append(clock[0])
+      clock[0] += 30_000_000
+      messages.refresh()
+      return dict.fromkeys(kwargs['annotation'].configured_sides, 0.1)
+
+  runtime = VASMRuntime(params, messages, lambda: client, lambda _event: None, model_path=Path('/external/model.onnx'),
+                        mono_clock=lambda: clock[0], pair_clock=lambda: (clock[0], clock[0] + 1_000_000_000),
+                        model_factory=lambda _: TimedModel())
+  for frame_id in range(4):
+    client.add(clock[0] + 1_000_000_000, frame_id)
+    runtime.tick()
+    assert not runtime.waiting_for_frame
+    clock[0] = calls[-1] + 50_000_000  # the next 50 ms tick: 20 ms after a 30 ms inference ended
+    messages.refresh()
+  assert len(calls) == 4 and np.diff(calls).tolist() == [50_000_000] * 3
+  # Due with no new frame yet: the loop looks again soon instead of a whole tick later.
+  runtime.tick()
+  assert len(calls) == 4 and runtime.waiting_for_frame

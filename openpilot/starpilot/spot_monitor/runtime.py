@@ -18,7 +18,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.feature_runtime import requested as feature_requested
 from openpilot.starpilot.speed_limits.vision.observation import clock_pair_ns
 from openpilot.starpilot.spot_monitor.inference import DEFAULT_MODEL_PATH, VASMInference
-from openpilot.starpilot.spot_monitor.policy import WarningPolicy, WarningState
+from openpilot.starpilot.spot_monitor.policy import WarningPolicy, WarningState, crop_for_side
 from openpilot.starpilot.spot_monitor.preferences import SavedPreferences, read_preferences
 from openpilot.starpilot.vision_cpu import LITTLE_CORES, VASM_WITH_VISION
 
@@ -29,6 +29,8 @@ SOURCE_TTL_NS = 500_000_000
 DEVICE_TTL_NS = 1_500_000_000  # hardwared publishes at 2 Hz; allow one missed sample.
 RESUME_SKEW_NS = 5_000_000
 BASE_INTERVAL_NS = 50_000_000
+START_SLACK_NS = 10_000_000  # the loop's 50 ms tick lands a little early or late; still one inference per camera frame
+FRAME_RETRY_SECONDS = 0.005  # due for a frame the camera has not delivered yet: look again soon, not a whole tick later
 BACKOFF_START_NS = SOURCE_TTL_NS * 4 // 5
 MAX_BACKOFF_FACTOR = 4
 MODEL_RETRY_NS = 5_000_000_000
@@ -68,8 +70,25 @@ class Observation:
   right_source_mono_ns: int
 
 
-def copy_cabin_nv12(client: Any) -> tuple[np.ndarray, int, int] | None:
-  """Copy the complete visible NV12 planes before releasing the VisionBuf."""
+@dataclass(frozen=True)
+class CabinFrame:
+  """A received cabin VisionBuf's validated layout; its pixels stay in the buffer until copied."""
+  y: np.ndarray
+  uv: np.ndarray
+  eof_boot_ns: int
+  frame_id: int
+
+  @property
+  def width(self) -> int:
+    return self.y.shape[1]
+
+  @property
+  def height(self) -> int:
+    return self.y.shape[0]
+
+
+def receive_cabin(client: Any) -> CabinFrame | None:
+  """The next cabin frame's metadata and plane views, or None; nothing is copied yet."""
   buffer = client.recv(0)
   if buffer is None:
     return None
@@ -87,11 +106,30 @@ def copy_cabin_nv12(client: Any) -> tuple[np.ndarray, int, int] | None:
       return None
     y = raw[:stride * height].reshape((height, stride))[:, :width]
     uv = raw[uv_offset:required].reshape((height // 2, stride))[:, :width]
-    return np.concatenate((y, uv), axis=0), eof_boot_ns, frame_id
+    return CabinFrame(y, uv, eof_boot_ns, frame_id)
   except (AttributeError, TypeError, ValueError, OverflowError):
     return None
   finally:
     del buffer
+
+
+def copy_cabin_nv12(client: Any) -> tuple[np.ndarray, int, int] | None:
+  """Copy the complete visible NV12 planes before releasing the VisionBuf."""
+  frame = receive_cabin(client)
+  if frame is None:
+    return None
+  return np.concatenate((frame.y, frame.uv), axis=0), frame.eof_boot_ns, frame.frame_id
+
+
+def copy_cabin_regions(frame: CabinFrame, regions, out: np.ndarray | None) -> np.ndarray:
+  """Only the crops inference reads, at their own place in a reused NV12-shaped buffer (the rest is left stale)."""
+  width, height = frame.width, frame.height
+  if out is None or out.shape != (height * 3 // 2, width):
+    out = np.empty((height * 3 // 2, width), dtype=np.uint8)
+  for x, y, w, h in regions:
+    out[y:y + h, x:x + w] = frame.y[y:y + h, x:x + w]
+    out[height + y // 2:height + (y + h) // 2, x:x + w] = frame.uv[y // 2:(y + h) // 2, x:x + w]
+  return out
 
 
 def publish_observation(pm: Any, observation: Observation) -> None:
@@ -158,7 +196,10 @@ class VASMRuntime:
     self.last_eof_boot_ns = 0
     self.camera_after_boot_ns = 0
     self.last_processed_ns = 0
+    self.last_started_ns = 0
     self.last_inference_duration_ns = 0
+    self.waiting_for_frame = False
+    self._crops: np.ndarray | None = None
     self.last_side_mono_ns = {"left": 0, "right": 0}
     self.side_frame_id = {"left": 0, "right": 0}
     self.side_eof_boot_ns = {"left": 0, "right": 0}
@@ -290,14 +331,18 @@ class VASMRuntime:
         self.client = self.client_factory()
         self.client.connect(False)
         return None
+      # One inference per camera frame, start to start; a slow one (past BACKOFF_START_NS) also waits after it ends.
       interval_ns = _post_completion_interval_ns(BASE_INTERVAL_NS, self.last_inference_duration_ns)
-      if self.last_processed_ns and now_ns - self.last_processed_ns < interval_ns:
+      if self.last_started_ns and now_ns - self.last_started_ns < BASE_INTERVAL_NS - START_SLACK_NS:
         return None
-      frame = copy_cabin_nv12(self.client)
+      if interval_ns > BASE_INTERVAL_NS and self.last_processed_ns and now_ns - self.last_processed_ns < interval_ns:
+        return None
+      frame = receive_cabin(self.client)
+      self.waiting_for_frame = frame is None
       if frame is None:
         self._diagnostic(now_ns, "unavailable", "camera_frame_missing_or_invalid")
         return None
-      image, eof_boot_ns, frame_id = frame
+      eof_boot_ns, frame_id = frame.eof_boot_ns, frame.frame_id
       pair = self.pair_clock()
       if pair is None:
         self._reset("stale", now_ns, reason="clock_pair")
@@ -314,6 +359,12 @@ class VASMRuntime:
         return None
       self.last_pair_offset_ns = offset_ns
       self.last_eof_boot_ns, self.last_frame_id = eof_boot_ns, frame_id
+      self.last_started_ns = now_ns
+      annotation = self.saved.preferences.annotation
+      crops = [crop_for_side(annotation, camera_side, frame.width, frame.height) for camera_side in annotation.configured_sides]
+      # Fresh and due: copy just the crops, then release the camera buffer before the DSP runs.
+      image = self._crops = copy_cabin_regions(frame, [(c.x, c.y, c.width, c.height) for c in crops if c is not None], self._crops)
+      del frame
       sides = self.saved.preferences.annotation.configured_sides
       side = sides[0]  # Event discriminator; each side retains its own source fields.
       source_mono_ns = eof_boot_ns - offset_ns
@@ -408,7 +459,8 @@ def main() -> None:
     while not stop.is_set():
       started = time.monotonic()
       runtime.tick()
-      stop.wait(max(0.0, TICK_SECONDS - (time.monotonic() - started)))
+      wait = FRAME_RETRY_SECONDS if runtime.waiting_for_frame else TICK_SECONDS - (time.monotonic() - started)
+      stop.wait(max(0.0, wait))
   finally:
     runtime.close()
     for number, handler in previous.items():
