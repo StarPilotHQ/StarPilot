@@ -51,7 +51,7 @@ from openpilot.starpilot.lateral.auto_lane_change import (
   ClockEpochGuard, auto_evidence, auto_trigger_engaged, paired_clocks_ns, session_policy, steering_capable,
 )
 from openpilot.starpilot.lateral.lane_change_status_wire import (
-  Direction as StatusDirection, LaneChangeStatus, Phase as StatusPhase, encode_optional as encode_lane_status,
+  Direction as StatusDirection, LaneChangeStatus, Phase as StatusPhase, UnavailableGrace, encode_optional as encode_lane_status,
 )
 from openpilot.starpilot.lateral.model_turn_assist import _plan_circle_curvature
 from openpilot.starpilot.models.receipt import ModelReceiptOwner
@@ -573,6 +573,7 @@ def main(demo=False):
   navigation_turn = TurnIntent(params, CP)
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
+  unavailable_grace = UnavailableGrace()
   loop_timing = ModelLoopTiming(cloudlog.event)
 
   while True:
@@ -775,6 +776,7 @@ def main(demo=False):
 
       phase = {"manualRequired": StatusPhase.MANUAL_REQUIRED, "waitingForDelay": StatusPhase.WAITING_FOR_DELAY,
                "laneUnavailable": StatusPhase.LANE_UNAVAILABLE, "blindspotBlocked": StatusPhase.BLINDSPOT_BLOCKED}[DH.auto_status]
+      phase = unavailable_grace.update(phase, mono_now_ns)
       status_direction = (StatusDirection.LEFT if DH.lane_change_direction == log.LaneChangeDirection.left else
                           StatusDirection.RIGHT if DH.lane_change_direction == log.LaneChangeDirection.right else StatusDirection.NONE)
       lane_status = LaneChangeStatus(lane_status_session, lane_status_sequence,

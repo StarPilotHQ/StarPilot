@@ -17,6 +17,7 @@ KIND = 3
 VERSION = 1
 MAX_BYTES = 512
 MAX_WORDS = (MAX_BYTES - 8) // 8
+UNAVAILABLE_GRACE_NS = 2_500_000_000
 
 
 class Phase(IntEnum):
@@ -30,6 +31,21 @@ class Direction(IntEnum):
   NONE = 0
   LEFT = 1
   RIGHT = 2
+
+
+class UnavailableGrace:
+  """Keep showing pending while the model settles on the adjacent lane after the signal."""
+
+  def __init__(self):
+    self.since_ns = 0
+
+  def update(self, phase: Phase, now_ns: int) -> Phase:
+    if phase != Phase.LANE_UNAVAILABLE:
+      self.since_ns = 0
+      return phase
+    if not self.since_ns or now_ns < self.since_ns:
+      self.since_ns = now_ns
+    return phase if now_ns - self.since_ns >= UNAVAILABLE_GRACE_NS else Phase.WAITING_FOR_DELAY
 
 
 @dataclass(frozen=True)
