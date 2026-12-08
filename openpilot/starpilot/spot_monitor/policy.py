@@ -8,7 +8,6 @@ import math
 import numpy as np
 
 
-MODEL_INPUT_SIZE = 352
 STATE_TIMEOUT_SECONDS = 3.0
 MAX_ANNOTATION_BYTES = 8192
 MAX_POINTS = 32
@@ -140,10 +139,6 @@ class Crop:
   y: int
   width: int
   height: int
-  model_width: int
-  model_height: int
-  pad_left: int
-  pad_top: int
 
 
 def polygon_pixels(annotation: Annotation, side: str, width: int, height: int) -> tuple[tuple[int, int], ...]:
@@ -170,17 +165,10 @@ def crop_for_side(annotation: Annotation, side: str, frame_width: int, frame_hei
   pixels = polygon_pixels(annotation, side, frame_width, frame_height)
   min_x, min_y = min(x for x, _ in pixels), min(y for _, y in pixels)
   max_x, max_y = max(x for x, _ in pixels), max(y for _, y in pixels)
-  raw_width, raw_height = max_x - min_x + 1, max_y - min_y + 1
-  x = max(0, min((min_x // 2) * 2, frame_width - 2))
-  y = max(0, min((min_y // 2) * 2, frame_height - 2))
-  width = (max(2, min(((raw_width + 1) // 2) * 2, frame_width - x)) // 2) * 2
-  height = (max(2, min(((raw_height + 1) // 2) * 2, frame_height - y)) // 2) * 2
-  scale = MODEL_INPUT_SIZE / max(width, height)
-  model_width, model_height = round(width * scale), round(height * scale)
-  if model_width < 1 or model_height < 1:
-    return None
-  return Crop(x, y, width, height, model_width, model_height,
-              (MODEL_INPUT_SIZE - model_width) // 2, (MODEL_INPUT_SIZE - model_height) // 2)
+  x, y = (min_x // 2) * 2, (min_y // 2) * 2
+  right = min(frame_width, ((max_x + 2) // 2) * 2)
+  bottom = min(frame_height, ((max_y + 2) // 2) * 2)
+  return Crop(x, y, right - x, bottom - y)
 
 
 def _valid_scores(scores: object) -> bool:
@@ -205,7 +193,7 @@ class WarningState:
 
 
 class WarningPolicy:
-  def __init__(self, *, threshold: float = 0.94, smooth_seconds: float = 0.2):
+  def __init__(self, *, threshold: float = 0.85, smooth_seconds: float = 0.3):
     if type(threshold) not in (int, float) or not math.isfinite(threshold) or not 0.8 <= threshold <= 1.0 or \
        type(smooth_seconds) not in (int, float) or not math.isfinite(smooth_seconds) or not 0.01 <= smooth_seconds <= 0.5:
       raise ValueError("Invalid V-ASM warning settings")
@@ -217,6 +205,7 @@ class WarningPolicy:
     self.score = {"left": 0.0, "right": 0.0}
     self.active = {"left": False, "right": False}
     self.confidence = {"left": 0.0, "right": 0.0}
+    self.on_seconds = {"left": 0.0, "right": 0.0}
     self.last_update: dict[str, float | None] = {"left": None, "right": None}
     self.last_now: float | None = None
 
@@ -233,14 +222,19 @@ class WarningPolicy:
     if previous is not None and now - previous > STATE_TIMEOUT_SECONDS:
       self.score[side] = 0.0
       self.active[side] = False
+      self.on_seconds[side] = 0.0
+      dt = 0.05
     raw = class_one_confidence(scores)
-    alpha = min(1.0, dt / max(self.smooth_seconds, 0.001))
+    # VASM tune-selected F0.5: asymmetric EMA at 20 Hz, 0.30 s confirmation.
+    alpha = 1.0 - (1.0 - (0.5 if raw >= self.score[side] else 0.15)) ** (dt * 20.0)
     self.score[side] = (1.0 - alpha) * self.score[side] + alpha * raw
     self.confidence[side] = raw
     if not self.active[side]:
-      self.active[side] = self.score[side] >= self.threshold
-    elif self.score[side] < max(0.0, self.threshold - 0.15):
+      self.on_seconds[side] = self.on_seconds[side] + dt if self.score[side] >= self.threshold else 0.0
+      self.active[side] = self.on_seconds[side] + 1e-9 >= self.smooth_seconds
+    elif self.score[side] < self.threshold / 2:
       self.active[side] = False
+      self.on_seconds[side] = 0.0
     self.last_update[side] = now
     return self.state(now)
 

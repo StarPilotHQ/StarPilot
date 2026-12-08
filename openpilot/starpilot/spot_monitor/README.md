@@ -1,68 +1,62 @@
 # Visual adjacent-spot warnings
 
-This package reconstructs V-ASM's image preparation, warning policy and optional
-onroad producer. Its observations can select the existing native side-camera
-PiP view. They never change OEM blindspot signals, lane-change eligibility or
-vehicle controls, and do not qualify an adjacent lane as clear.
+V-ASM uses the bundled **VASM QAT-trained ShuffleNetV2, 128×192, batch 2** on
+Hexagon v65 through SNPE 1.61. All network layers execute on DSP with CPU
+fallback explicitly disabled. There is no ONNX/OpenCV CPU network or CPU
+confirmation pass. CPU work consists of frame copying, crop preparation, FP32
+Softmax, temporal policy and publication. OpenCV uses one thread.
 
-Version-1 polygon annotations use bounded source-frame pixel coordinates. The
-decoder rejects malformed, empty, degenerate and self-intersecting contours.
-There is no automatic adoption of an older annotation. Source pixels are
-retained for a single float32 projection shared by the crop and mask; a lossy
-normalized-coordinate round trip can otherwise shift an NV12 crop by two pixels.
-The crop remains even-aligned and letterboxed to RGB NCHW `1×3×352×352`.
+The model and required ARM64 runtime are in
+`starpilot/assets/vision_models/vasm/`. `runtime.json` pins the worker and
+libraries; the Python backend pins DLC size and SHA-256. Verified model bytes
+are passed through a sealed Linux memfd and opened through SNPE's buffer API.
+A persistent worker owns the network and a private FastRPC listener. Startup
+and inference have bounded deadlines; failure closes both subprocesses and
+publishes no evidence. Unsupported hardware or a missing/changed asset leaves
+V-ASM unavailable. ARM binaries are shipped; a host build is unnecessary.
 
-The CPU inference wrapper uses the bundled model by default, accepts an
-explicit absolute override, and verifies its exact size and SHA-256 before constructing OpenCV's network from those
-bytes. The loaded network keeps that identity until explicit reload; inference
-does not reread the model file. Missing or changed assets, unavailable OpenCV,
-invalid frames, and nonfinite or incorrectly shaped outputs return unavailable.
+Input preparation matches training: project the saved polygon in float32,
+extract an even NV12 region, convert to RGB, trim to the exact clipped polygon
+bounding rectangle, mask black outside the polygon, mirror camera-left,
+letterbox to 192×128 (AREA downsample, LINEAR upsample), divide by 255, then
+normalize by `(0.485,0.456,0.406)` / `(0.229,0.224,0.225)`. Padding is black
+before normalization. The runner consumes NHWC float32. Both configured sides
+share a batch and source timestamp; a one-sided annotation duplicates its crop
+but publishes only that side. Output is two binary logits per crop, with class
+1 meaning car. Stable FP32 Softmax runs on CPU. No YOLO decoder is involved.
 
-The reference artifact is 6,166,229 bytes with SHA-256
-`5d20cdbb457ba18db51a537ee2e305bbe442264b1613956068d473e35d15900d`.
-Its embedded metadata identifies Ultralytics and AGPL-3.0, with classes
-`0_nocar`, `1_car`, and `2_distant_or_rear`. Class 1 drives the visual-warning
-score. Default smoothing is 0.2 seconds, with 0.94/0.79
-activation/release thresholds. Camera left maps to displayed right, preserving
-the reference's orientation. Invalid or reversed timestamps reset warning
-history, and each side expires after three seconds.
+New/reset settings use VASM's tune-selected F0.5 policy: trigger 0.85, release
+0.425, rising/falling EMA alpha 0.5/0.15 at 20 Hz, and 0.30 seconds above the
+trigger to confirm. EMA uses source-time deltas. Sampling waits 50 ms after
+completion and slows down after unusually long inference. Camera left still
+maps to display right. Existing saved confidence values remain overrides;
+release is half the configured trigger. The legacy JSON key `smoothSeconds`
+now stores the warning-confirmation duration, shown as “Warning confirmation”
+in settings. Existing saved bytes are not rewritten automatically.
 
-The manager requires device hardware, onroad state, a model file, and a valid
-enabled `VASMPreferences` document. `STARPILOT_VASM_MODEL_PATH` can override
-the bundled model with an absolute path. That strict version-1 document contains an explicitly configured annotation,
-`enabled`, `confidence` (0.8–1.0) and `smoothSeconds` (0.01–0.5). Absent or
-invalid settings leave the producer disabled without replacing saved bytes.
+The existing default-off feature settings and polygon editor control enablement.
+The manager requires onroad state, an enabled valid `VASMPreferences` document,
+and the model asset. An absolute `STARPILOT_VASM_MODEL_PATH` override must still
+match the bundled model's exact identity. Valid CAN, Drive gear, fresh device
+state and the existing cabin VisionIPC stream are required. The producer never
+starts a camera or changes OEM blindspot signals, lane-change eligibility or
+vehicle controls.
 
-The producer consumes the existing cabin VisionIPC stream without starting a
-camera. Fresh device state, valid CAN state and Drive gear are required. NV12
-planes are copied with their actual stride and UV offset. A frame is admitted
-only within 500 ms of its BOOTTIME end-of-frame timestamp; paired clocks detect
-resume. Each side retains its original source and three-second warning expiry.
-Settings and vehicle state are checked again after inference. Reconnect,
-disablement, stale authority and resume clear the policy. Model-load failures
-use a bounded retry interval. OpenCV runs one inference thread; the normal
-one-second interval and 0.3-second follow-up slow down under CPU load.
-On device, V-ASM uses little cores 0–2 alone or core 2 when vision speed signs
-are selected; speed-sign vision then uses cores 0–1. Android Auto renders on
-core 6 under idle scheduling.
+Frames must remain within **500 ms** of BOOTTIME end-of-frame before and after
+inference. Paired clocks detect resume. Each side retains its original source
+identity and three-second display expiry. Reconnect, stale authority, settings
+changes and clock discontinuities clear policy state. Consumers validate the
+model/settings identities, sessions, source times and expiry. Historical
+curvature-only events cannot produce warnings.
 
-The custom `spotMonitorState` event uses an upstream reserved type ID and Event
-ordinal. Its historical `desiredCurvature @0` field keeps its original meaning
-and is never written by this producer. The appended, versioned observation
-contains model/settings identity, source times and per-side expiry. Old
-curvature-only logs have observation version zero and cannot become warnings.
-The service is sparse: consumers must check payload freshness, not rely on a
-nominal publication frequency.
+## Building the worker
 
-The native PiP camera requires its existing saved enablement. Its visual-warning
-consumer uses the full event and validates source identity, sessions, paired
-clocks and the current saved-settings fingerprint. Missing,
-invalid or expired evidence clears the optional visual warning. Leaving onroad
-or losing camera/vehicle state closes the subscription. Neither layout nor OEM
-blindspot behavior changes.
+On AGNOS ARM64:
 
-Host checks cover geometry, input preparation, output handling, serialized
-observation lifecycle and PiP selection. Synthetic classifier execution does
-not establish real-scene accuracy, simultaneous device performance, calibration
-or full feature parity. Device activation and real-scene accuracy still require
-on-device verification.
+```
+python -m openpilot.starpilot.spot_monitor.build_dsp_runner \
+  --assets starpilot/assets/vision_models/vasm
+```
+
+The helper uses pinned SNPE 1.61 headers from Git, or an explicit `--headers`
+include directory, and updates the runtime integrity manifest after building.

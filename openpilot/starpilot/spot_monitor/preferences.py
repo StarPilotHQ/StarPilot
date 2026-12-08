@@ -18,8 +18,8 @@ MAX_BYTES = 8192
 class Preferences:
   enabled: bool = False
   annotation: Annotation | None = None
-  confidence: float = 0.94
-  smooth_seconds: float = 0.2
+  confidence: float = 0.85
+  smooth_seconds: float = 0.3
 
 
 @dataclass(frozen=True)
