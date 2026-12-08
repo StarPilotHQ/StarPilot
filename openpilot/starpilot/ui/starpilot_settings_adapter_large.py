@@ -170,7 +170,7 @@ class StarPilotSettingsAdapterLarge(Widget):
     x, y = self._position(mouse_event.pos)
     state = self.snapshot()
     self.input.move(x, y, state, mouse_event.t if mouse_event.left_down else None)
-    if mouse_event.left_released and not (self.is_pressed and rl.check_collision_point_rec(mouse_event.pos, self._hit_rect)):
+    if mouse_event.left_released and not (self.is_pressed and rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), self._hit_rect)):
       # Finish releases skipped by Widget without restoring canceled taps.
       self.input.cancel_tap()
       self.input.release(x, y, state, mouse_event.t)

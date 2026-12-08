@@ -474,11 +474,11 @@ class Terminal(Widget):
     self._send(name)
 
   def _handle_mouse_press(self, pos: MousePos):
-    self._pressed = next((key for rect, _, key in self._buttons if rl.check_collision_point_rec(pos, rect)), None)
+    self._pressed = next((key for rect, _, key in self._buttons if rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect)), None)
 
   def _handle_mouse_release(self, pos: MousePos):
     key, self._pressed = self._pressed, None
-    if key is None or not any(value == key and rl.check_collision_point_rec(pos, rect) for rect, _, value in self._buttons):
+    if key is None or not any(value == key and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect) for rect, _, value in self._buttons):
       return
     if key == 'keyboard':
       self._keyboard = not self._keyboard

@@ -285,7 +285,7 @@ class Browser(Widget):
     super()._process_mouse_events()
 
   def _handle_mouse_press(self, pos: MousePos):
-    self._pressed = next((key for bounds, _, key in self._actions + self._buttons if rl.check_collision_point_rec(pos, bounds)), None)
+    self._pressed = next((key for bounds, _, key in self._actions + self._buttons if rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), bounds)), None)
     if self._pressed is not None or not self._session or not self._session.interactive:
       return
     if point := self._point(pos):
@@ -325,7 +325,8 @@ class Browser(Widget):
 
   def _handle_mouse_release(self, pos: MousePos):
     key, self._pressed = self._pressed, None
-    if key is None or not any(value == key and rl.check_collision_point_rec(pos, bounds) for bounds, _, value in self._actions + self._buttons):
+    if key is None or not any(value == key and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), bounds)
+           for bounds, _, value in self._actions + self._buttons):
       return
     self._reset_input()
     if key in ('update', 'later'):
@@ -386,7 +387,7 @@ class Browser(Widget):
       finally:
         if self._shader is not None:
           rl.end_shader_mode()
-      if self._pointer and self._cursor and rl.check_collision_point_rec(self._cursor, self._image):
+      if self._pointer and self._cursor and rl.check_collision_point_rec(rl.Vector2(self._cursor.x, self._cursor.y), self._image):
         rl.draw_circle_lines(int(self._cursor.x), int(self._cursor.y), 12 * s, theme.text)
     else:
       choices = []
