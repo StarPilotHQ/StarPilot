@@ -20,6 +20,7 @@ from openpilot.starpilot.conditional_mode.adjacent import (
   AdjacentFrame, AdjacentObservation, AdjacentTrack, MonoSource, UNKNOWN, evaluate,
 )
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
+from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.starpilot.longitudinal.voacc import selected as voacc_selected
 
 
@@ -118,10 +119,13 @@ class Track:
       "radarTrackId": self.identifier,
     }
 
-  def potential_low_speed_lead(self, v_ego: float):
+  def potential_low_speed_lead(self, v_ego: float, path: tuple[np.ndarray, np.ndarray] | None = None):
     # stop for stuff in front of you and low speed, even without model confirmation
     # Radar points closer than 0.75, are almost always glitches on toyota radars
-    return abs(self.yRel) < 1.0 and (v_ego < V_EGO_STATIONARY) and (0.75 < self.dRel < 25)
+    y_rel = self.yRel
+    if path is not None and len(path[0]) and path[0][-1] >= self.dRel + RADAR_TO_CAMERA:
+      y_rel += float(np.interp(self.dRel + RADAR_TO_CAMERA, path[0], path[1]))
+    return abs(y_rel) < 1.0 and (v_ego < V_EGO_STATIONARY) and (0.75 < self.dRel < 25)
 
   def __str__(self):
     ret = f"x: {self.dRel:4.1f}  y: {self.yRel:4.1f}  v: {self.vRel:4.1f}  a: {self.aLeadK:4.1f}"
@@ -174,7 +178,8 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
 
 
 def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capnp._DynamicStructReader,
-             model_v_ego: float, lead_prob: float, low_speed_override: bool = True) -> dict[str, Any]:
+             model_v_ego: float, lead_prob: float, low_speed_override: bool = True,
+             path: tuple[np.ndarray, np.ndarray] | None = None) -> dict[str, Any]:
   # Determine leads, this is where the essential logic happens
   if len(tracks) > 0 and ready and lead_prob > .5:
     track = match_vision_to_track(v_ego, lead_msg, tracks)
@@ -188,7 +193,7 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
     lead_dict = get_RadarState_from_vision(lead_msg, v_ego, model_v_ego, lead_prob)
 
   if low_speed_override:
-    low_speed_tracks = [c for c in tracks.values() if c.potential_low_speed_lead(v_ego)]
+    low_speed_tracks = [c for c in tracks.values() if c.potential_low_speed_lead(v_ego, path)]
     if len(low_speed_tracks) > 0:
       closest_track = min(low_speed_tracks, key=lambda c: c.dRel)
 
@@ -199,10 +204,29 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
   return lead_dict
 
 
+def _has(message, field: str) -> bool:
+  has = getattr(message, '_has', None)
+  return has is None or bool(has(field))
+
+
+def model_path(model) -> tuple[np.ndarray, np.ndarray] | None:
+  if not _has(model, 'position'):
+    return None
+  position = model.position
+  if not _has(position, 'x') or not _has(position, 'y'):
+    return None
+  x, y = np.asarray(position.x, dtype=float), np.asarray(position.y, dtype=float)
+  if len(x) < 2 or len(x) != len(y) or not np.all(np.isfinite(x)) or not np.all(np.isfinite(y)) or np.any(np.diff(x) < 0):
+    return None
+  return x, y
+
+
 class RadarD:
   def __init__(self, delay: float = 0.0, *, adjacent_enabled: bool = False, radar_available: bool = False,
-               clock_pair_fn=None, honda_bosch_a_radar: bool = False, use_voacc: bool = False):
+               clock_pair_fn=None, honda_bosch_a_radar: bool = False, use_voacc: bool = False,
+               path_aware_low_speed: bool = False):
     self.use_voacc = use_voacc
+    self.path_aware_low_speed = path_aware_low_speed
     self.tracks: dict[int, Track] = {}
     self.honda_bosch_a = None
     if honda_bosch_a_radar:
@@ -359,7 +383,9 @@ class RadarD:
       elif self.honda_bosch_a is not None:
         self.radar_state.leadOne, self.radar_state.leadTwo = self.honda_bosch_a.leads(sm, self, model_v_ego)
       else:
-        self.radar_state.leadOne = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x, low_speed_override=True)
+        self.radar_state.leadOne = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x,
+                                            low_speed_override=True,
+                                            path=model_path(sm['modelV2']) if self.path_aware_low_speed else None)
         self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego,
                                           self.lead_prob_filters[1].x, low_speed_override=False)
     if self.adjacent_enabled:
@@ -419,7 +445,8 @@ def main() -> None:
   from opendbc.car.honda.bosch_a_radar import VERIFIED_BOSCH_A_CARS
   honda_bosch_a = CP.brand == "honda" and CP.carFingerprint in VERIFIED_BOSCH_A_CARS and not CP.radarUnavailable
   RD = RadarD(CP.radarDelay, adjacent_enabled=adjacent_enabled, radar_available=not CP.radarUnavailable,
-              honda_bosch_a_radar=honda_bosch_a, use_voacc=voacc_selected(params, CP))
+              honda_bosch_a_radar=honda_bosch_a, use_voacc=voacc_selected(params, CP),
+              path_aware_low_speed=corolla_eligible(CP))
   set_core_affinity([3, 5])
 
   while 1:
