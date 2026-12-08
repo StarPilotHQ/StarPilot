@@ -1,5 +1,7 @@
 """Current CP eligibility and bounded Toyota target-shaping traces."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -7,6 +9,7 @@ from unittest.mock import patch
 from opendbc.car.toyota.interface import CarInterface
 from opendbc.car.toyota.values import CAR
 from openpilot.cereal import messaging
+from openpilot.common.test import require_value
 from openpilot.starpilot.longitudinal.toyota_output_policy import Lead, ToyotaOutputPolicy, clock_pair_ns, eligible, leads_from_radar
 
 
@@ -50,6 +53,106 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
     self.assert_target(policy.target(1.0, 1.0, False, -0.5), -0.45161290322580644)
     policy.reset()
     self.assert_target(policy.target(1.0, 1.0, False, 0.0), 0.03225806451612903)
+
+  def test_corolla_standstill_release_skips_unwind(self):
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    self.assertGreaterEqual(require_value(policy.target(0.1, 0.0, False, -2.0, release_brake=True)), 0.0)
+    policy.reset()
+    self.assert_target(policy.target(0.1, 0.5, False, -2.0, release_brake=True), -2.0 + 0.01 / 0.31 * 2.1)
+    policy.reset()
+    self.assertLess(require_value(policy.target(0.1, 0.0, False, -2.0)), -1.5)
+
+  def test_corolla_breakaway_floor_only_at_standstill_with_known_clear_leads(self):
+    clear = (Lead(False, 0.0, 0.0, 0.0, 0.0), Lead(False, 0.0, 0.0, 0.0, 0.0))
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    self.assertLess(require_value(policy.target(0.2, 0.0, False, -2.0, leads=clear, release_brake=True)), 1.0)
+    policy.reset()
+    policy.go_frames = 8
+    self.assertEqual(policy.target(0.2, 0.0, False, -2.0, leads=clear, release_brake=True), 1.0)
+    self.assertLess(require_value(policy.target(0.2, 0.5, False, 1.0, leads=clear)), 1.0)
+    policy.go_frames = 0
+    policy.reset()
+    self.assertLess(require_value(policy.target(0.1, 0.0, False, 0.0, leads=clear)), 1.0)
+    policy.reset()
+    self.assertLess(require_value(policy.target(0.2, 0.0, False, 0.0)), 1.0)
+    policy.reset()
+    self.assertEqual(policy.target(0.2, 0.0, True, -2.0, leads=clear), 0.2)
+    stopped = (Lead(True, 5.0, 0.0, 0.0, 0.0),)
+    policy.reset()
+    self.assertLess(require_value(policy.target(0.2, 0.0, False, 0.0, leads=stopped)), 1.0)
+    moving = (Lead(True, 6.0, 0.0, 1.0, 0.5),)
+    policy.reset()
+    self.assertEqual(policy.target(0.2, 0.0, False, 0.0, leads=moving), 1.0)
+
+  def test_corolla_ignores_a_weak_go_and_launches_firmly_once_confirmed(self):
+    clear = (Lead(False, 0.0, 0.0, 0.0, 0.0), Lead(False, 0.0, 0.0, 0.0, 0.0))
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    for a_target in (0.14, 0.16, 0.14, 0.25, 0.14):
+      self.assertFalse(policy.observe_go(a_target, 0.0, False, clear))
+      self.assertLess(require_value(policy.target(a_target, 0.0, False, 0.0, leads=clear)), 1.0)
+    for _ in range(7):
+      self.assertFalse(policy.observe_go(0.25, 0.0, False, clear))
+    policy.observe_go(0.25, 0.0, True, clear)
+    for frame in range(8):
+      self.assertEqual(policy.observe_go(0.25, 0.0, False, clear), frame == 7)
+    self.assertEqual(policy.target(0.3, 0.0, False, -0.8, leads=clear), 1.5)
+    self.assertTrue(policy.observe_go(0.1, 2.0, False, clear))
+    self.assertEqual(policy.target(0.1, 2.0, False, 1.5, leads=clear), 1.5)
+    self.assertLess(require_value(policy.target(0.1, 2.0, False, 0.5, leads=(Lead(True, 9.0, 0.0, 0.0, 0.0),))), 1.5)
+    self.assertFalse(policy.observe_go(0.0, 2.0, False, clear))
+    self.assertLess(require_value(policy.target(0.1, 2.0, False, 0.5, leads=clear)), 1.5)
+
+    near = (Lead(True, 9.0, 0.0, 0.0, 0.0),)
+    for speed, should_stop, leads, interrupted in ((1.0, True, clear, False), (1.0, False, clear, True), (4.2, False, clear, False),
+                                                   (1.0, False, near, False), (1.0, False, None, False)):
+      policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+      for _ in range(8):
+        policy.observe_go(0.25, 0.0, False, clear)
+      self.assertTrue(policy.launching)
+      self.assertFalse(policy.observe_go(0.5, speed, should_stop, leads, interrupted=interrupted))
+
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    for _ in range(20):
+      self.assertFalse(policy.observe_go(0.5, 0.0, False, (Lead(True, 6.0, 0.0, 1.0, 0.5),)))
+    self.assertFalse(ToyotaOutputPolicy(self.cp(CAR.TOYOTA_SIENNA_4TH_GEN)).observe_go(0.5, 0.0, False, clear))
+
+  def test_corolla_kick_fades_instead_of_dropping_once_rolling(self):
+    moving = (Lead(True, 6.0, 0.0, 1.0, 0.5), Lead(False, 0.0, 0.0, 0.0, 0.0))
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    self.assertEqual(policy.target(0.3, 0.0, False, 0.0, leads=moving), 1.0)
+    outputs = [require_value(policy.target(0.3, 0.5, False, 1.0, leads=moving)) for _ in range(250)]
+    self.assertAlmostEqual(outputs[0], 1.0, delta=0.01)
+    self.assertTrue(all(-0.001 <= before - after <= 0.0051 for before, after in zip(outputs, outputs[1:], strict=False)))
+    self.assertAlmostEqual(outputs[99], 0.5, delta=0.01)
+    self.assertLess(outputs[-1], 0.35)
+    for a_target, should_stop, leads in ((-0.1, False, moving), (0.3, True, moving), (0.3, False, None)):
+      policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+      policy.target(0.3, 0.0, False, 0.0, leads=moving)
+      policy.target(0.3, 0.5, False, 1.0, leads=moving)
+      policy.target(a_target, 0.5, should_stop, 1.0, leads=leads)
+      self.assertEqual(policy.kick, 0.0)
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    policy.target(0.3, 0.0, False, 0.0, leads=moving)
+    policy.observe_go(0.3, 0.5, False, moving, interrupted=True)
+    self.assertEqual(policy.kick, 0.0)
+
+  def test_corolla_lead_creep_needs_a_confirmed_close_accelerating_lead(self):
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    creeping = (Lead(True, 5.0, 0.0, 0.3, 0.2),)
+    self.assertFalse(policy.lead_creeping(0.0, creeping))
+    for _ in range(11):
+      confirmed = policy.lead_creeping(0.0, creeping)
+    self.assertTrue(confirmed)
+    policy.reset()
+    self.assertTrue(policy.lead_creeping(0.0, creeping))
+    for other in ((Lead(True, 5.0, 0.0, 0.2, 0.2),), (Lead(True, 5.0, 0.0, 0.3, 0.1),), (Lead(True, 13.0, 0.0, 0.3, 0.2),),
+                  (Lead(True, 2.0, 0.0, 0.3, 0.2),), (Lead(True, 5.0, 2.0, 0.3, 0.2),), (Lead(False, 5.0, 0.0, 0.3, 0.2),), None,
+                  (Lead(True, 4.0, 0.0, 0.0, 0.0), Lead(True, 9.0, 0.0, 1.0, 0.5))):
+      self.assertFalse(policy.lead_creeping(0.0, other))
+      for _ in range(14):
+        policy.lead_creeping(0.0, creeping)
+    self.assertFalse(policy.lead_creeping(0.5, creeping))
+    self.assertFalse(ToyotaOutputPolicy(self.cp(CAR.TOYOTA_SIENNA_4TH_GEN)).lead_creeping(0.0, creeping))
 
   def test_sienna_low_speed_comfort_bypass_departure_cap_and_reset(self):
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_SIENNA_4TH_GEN))
@@ -102,3 +205,31 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+HYBRID_FIXTURE = Path(__file__).with_name('fixtures') / 'corolla_hybrid_4be7cbf3.json'
+
+
+def replay_corolla(hybrid):
+  from opendbc.car.toyota.values import ToyotaFlags
+  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
+  if hybrid:
+    cp.flags |= int(ToyotaFlags.HYBRID)
+  policy = ToyotaOutputPolicy(cp)
+  frames = json.loads(HYBRID_FIXTURE.read_text())['frames']
+  matched = []
+  for frame in frames:
+    a, v, stop, last, release, leads = frame['input']
+    leads = tuple(Lead(*lead) for lead in leads)
+    policy.observe_go(a, v, stop, leads)
+    creeping = policy.lead_creeping(v, leads)
+    out = policy.target(a, v, stop, last, leads=leads, release_brake=release)
+    matched.append(out == frame['output'] and policy.hold_stopped_lead(v, leads) == frame['hold'] and
+                   policy.moving_lead_for_resume(leads) == frame['moving'] and not (hybrid and creeping))
+  return matched
+
+
+def test_hybrid_corolla_matches_testing_policy_output():
+  assert all(replay_corolla(hybrid=True))
+  assert not all(replay_corolla(hybrid=False))
+
