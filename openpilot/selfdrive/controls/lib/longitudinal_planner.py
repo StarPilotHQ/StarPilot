@@ -50,6 +50,7 @@ from openpilot.starpilot.car.volkswagen.stopped_lead import owner_for as vw_stop
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
 from openpilot.starpilot.longitudinal.lead_approach import LeadApproach, LeadApproachKey, project as project_approach
 from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
+from openpilot.starpilot.car.tesla import dash_speed as tesla_dash_speed
 
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -138,6 +139,9 @@ class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL, clock_ns: Callable[[], int] = time.monotonic_ns, *,
                developer_tuning=None, navigation_slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, downhill_surplus_mps: float = 0.):
     self.CP = CP
+    # Tesla: hold the true speed at which the car's own dash shows the set speed, learned per car (dash_speed.py)
+    self.dash_speed = (tesla_dash_speed.DashSpeed(getattr(CP, 'carVin', ''), now_s=clock_ns() * 1e-9)
+                       if tesla_dash_speed.enabled(CP) else None)
     tuning = developer_tuning or {}
     self.navigation_slowdown_percent = navigation_slowdown_percent
     self.downhill_surplus_mps = downhill_surplus_mps
@@ -228,6 +232,16 @@ class LongitudinalPlanner:
     v_ego = sm['carState'].vEgo
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
     v_cruise = v_cruise_kph * CV.KPH_TO_MS
+    if self.dash_speed is not None:
+      car_state = sm['carState']
+      self.dash_speed.observe(car_state.vEgo, car_state.vEgoCluster, car_state.aEgo, standstill=car_state.standstill)
+      self.dash_speed.maybe_save(sample_now_ns * 1e-9)
+      if car_state.vCruise != V_CRUISE_UNSET:
+        # Only the selected speed; curve, navigation and the other ceilings below stay in true speed
+        v_cruise = self.dash_speed.planner_target(v_cruise)
+    # The selected speed before any ceiling (on a Tesla, the dash-corrected one): the checks below that ask "is the
+    # target the driver's own speed?" compare against this, so the dash correction doesn't switch them off
+    selected_mps = v_cruise
     ceiling = select_cruise_ceiling(
       cruise_ceiling, driver_v_cruise_kph=sm['carState'].vCruise, driver_cruise_mps=v_cruise,
       system_long_available=self.CP.openpilotLongitudinalControl,
@@ -466,7 +480,7 @@ class LongitudinalPlanner:
                                min(selected_acceleration, preap_acceleration_cap))
     downhill_error = None
     if (self.downhill_surplus_mps > 0. and profile_eligible and not reset_state and self.allow_throttle and
-        v_cruise == v_cruise_kph * CV.KPH_TO_MS and v_ego >= v_cruise >= 5. and traffic_mode is False and
+        v_cruise == selected_mps and v_ego >= v_cruise >= 5. and traffic_mode is False and
         cruise_ceiling is None and curve_ceiling is None and navigation_target is None and
         (coast_plan is None or not (coast_plan.force_decel or coast_plan.pulse_coasting)) and
         (wheel_coast is None or not wheel_coast[0].conditional_stop) and
@@ -518,7 +532,7 @@ class LongitudinalPlanner:
         (coast_plan is None or not (coast_plan.force_decel or coast_plan.pulse_coasting or
                                     coast_plan.brake_floor is not None)) and self.mpc.solution_status == 0 and
         math.isfinite(v_cruise_kph) and 0 < v_cruise_kph < V_CRUISE_UNSET and
-        v_cruise == v_cruise_kph * CV.KPH_TO_MS
+        v_cruise == selected_mps
       )
       if manual_cruise:
         previous = self.previous_manual_cruise_kph

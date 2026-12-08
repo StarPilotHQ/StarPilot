@@ -320,7 +320,7 @@ def test_the_car_interface_does_not_select_it():
 
 @pytest.mark.parametrize('name', ['match_speed_owner', 'software_cruise_requested', 'tesla_controls_requested', 'tesla_controls_active',
                                   'slc_sets_set_speed', 'TeslaIndependentSetSpeed', 'TeslaOverrideSetSpeed', 'TeslaGentleSlowing',
-                                  'WHEEL_GESTURES', 'WheelPress', '_wheel_deferred', 'dash_speed', 'tesla_speed_sync_warning',
+                                  'WHEEL_GESTURES', 'WheelPress', '_wheel_deferred', 'tesla_speed_sync_warning',
                                   'pedal_handover', 'PedalHandover', 'HandoverSample', 'gas_release_frame', 'tesla_vehicle_feature',
                                   'indicator_left_half', 'beam_pull', 'wiper_half'])
 def test_removed_parts_are_gone_from_the_code(name):

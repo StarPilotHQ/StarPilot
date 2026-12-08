@@ -1,5 +1,7 @@
 """The Tesla longitudinal command and the dashboard speed limit: the real formatter, CAN parser and car state; no
-vehicle output. The command is the stock one for every Tesla, pedal or not: nothing in it follows the set-speed work."""
+vehicle output. The command is the stock one for every Tesla, pedal or not, except two things with their own tests:
+Gentle slowing's set speed (test_gentle_slowing.py) and the jerk limits under the accelerator (test_jerk_ramp.py).
+Nothing in it follows the set-speed work."""
 import inspect
 from types import SimpleNamespace
 
@@ -11,7 +13,7 @@ from opendbc.car.tesla.interface import CarInterface
 from opendbc.car.tesla.carcontroller import CarController
 from opendbc.car.tesla.carstate import CarState
 from opendbc.car.tesla.speed_sync import prepare
-from opendbc.car.tesla.teslacan import TeslaCAN
+from opendbc.car.tesla.teslacan import TeslaCAN, slowing_set_speed_offset
 from opendbc.car.tesla.values import CAR, CANBUS, DBC, CarControllerParams
 from opendbc.car.dashboard_speed_limit import Status
 from openpilot.starpilot.speed_limits.runtime import dashboard_observation
@@ -26,18 +28,21 @@ class Capture:
     return name, bus, dict(values)
 
 
-def stock_command(acc_state, accel, counter, v_ego):
-  """The longitudinal command as the stock formatter builds it."""
-  return {'DAS_setSpeed': min(max(v_ego + accel, 0) * 3.6, 400), 'DAS_accState': acc_state, 'DAS_aebEvent': 0,
-          'DAS_jerkMin': -4.9, 'DAS_jerkMax': 4.9, 'DAS_accelMin': accel, 'DAS_accelMax': max(accel, 0),
+def stock_command(acc_state, accel, counter, v_ego, active=False, jerk=4.9):
+  """The longitudinal command as the stock formatter builds it, with Gentle slowing's set speed while active."""
+  offset = slowing_set_speed_offset(accel, v_ego) if active else accel
+  return {'DAS_setSpeed': min(max(v_ego + offset, 0) * 3.6, 400), 'DAS_accState': acc_state, 'DAS_aebEvent': 0,
+          'DAS_jerkMin': -jerk, 'DAS_jerkMax': jerk, 'DAS_accelMin': accel, 'DAS_accelMax': max(accel, 0),
           'DAS_controlCounter': counter}
 
 
-def test_the_formatter_takes_the_stock_arguments_and_keeps_no_state():
+def test_the_formatter_takes_the_stock_arguments_and_only_the_pedal_flags():
+  # The only additions are the keyword-only pedal/override flags and their jerk limits (test_jerk_ramp.py).
   parameters = list(inspect.signature(TeslaCAN.create_longitudinal_command).parameters.values())
   assert [(p.name, p.kind, p.default) for p in parameters] == [
     (name, inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.empty)
-    for name in ('self', 'acc_state', 'accel', 'counter', 'v_ego', 'active')]
+    for name in ('self', 'acc_state', 'accel', 'counter', 'v_ego', 'active')] + [
+    ('gas_pressed', inspect.Parameter.KEYWORD_ONLY, False), ('cruise_override', inspect.Parameter.KEYWORD_ONLY, False)]
   assert sorted(vars(TeslaCAN(None, Capture()))) == ['CP', 'packer']
   assert (CarControllerParams.JERK_LIMIT_MIN, CarControllerParams.JERK_LIMIT_MAX) == (-4.9, 4.9)
 
@@ -51,7 +56,7 @@ def test_the_command_is_the_stock_one(acc_state, accel, v_ego, active):
   for counter in range(16):
     name, bus, values = codec.create_longitudinal_command(acc_state, accel, counter % 8, v_ego, active)
     assert (name, bus) == ('DAS_control', CANBUS.party)
-    assert values == pytest.approx(stock_command(acc_state, accel, counter % 8, v_ego)), 'the same on every call'
+    assert values == pytest.approx(stock_command(acc_state, accel, counter % 8, v_ego, active)), 'the same on every call'
   assert set(values) == set(stock_command(acc_state, accel, 0, v_ego))
 
 
@@ -76,16 +81,26 @@ def commands(sends):
 @pytest.mark.parametrize('candidate', MODERN)
 @pytest.mark.parametrize('selected', [False, True])
 def test_the_real_controller_sends_the_stock_command_through_a_pedal_press_and_release(candidate, selected):
+  # Apart from the jerk limits, which are 0 while the pedal is down and full again as soon as it is up
+  # (test_jerk_ramp.py), the command is the stock one.
   unit, cs = controller(candidate, selected=selected)
-  seen = []
+  seen, jerks = [], []
   for frame in range(400):
     cs.out.gasPressed = 100 <= frame < 180
     cc = car.CarControl.new_message(enabled=True, longActive=not cs.out.gasPressed, actuators={'accel': .8})
     _, sends = unit.update(cc.as_reader(), cs, 1_000_000_000 + frame * 10_000_000)
     for values in commands(sends):
-      assert values == pytest.approx(stock_command(4, .8, (frame // 4) % 8, 20.)), frame
+      jerk = values['DAS_jerkMax']
+      assert values['DAS_jerkMin'] == -jerk, frame
+      assert values == pytest.approx(stock_command(4, .8, (frame // 4) % 8, 20., jerk=jerk)), frame
+      if cs.out.gasPressed:
+        assert jerk == 0., frame
       seen.append(frame)
+      jerks.append((frame, jerk))
   assert seen == list(range(0, 400, 4)), 'every fourth frame, pedal or not'
+  assert all(jerk == pytest.approx(CarControllerParams.JERK_LIMIT_MAX) for frame, jerk in jerks if frame < 100), 'full before the press'
+  after = [jerk for frame, jerk in jerks if frame >= 180]
+  assert all(jerk == pytest.approx(CarControllerParams.JERK_LIMIT_MAX) for jerk in after), 'full again at the release'
 
 
 @pytest.mark.parametrize('candidate', MODERN)
