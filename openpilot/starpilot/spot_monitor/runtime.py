@@ -87,8 +87,14 @@ class CabinFrame:
     return self.y.shape[0]
 
 
+class InvalidCabinFrame(ValueError):
+  """A received cabin buffer whose layout or timestamps cannot be used."""
+
+
 def receive_cabin(client: Any) -> CabinFrame | None:
-  """The next cabin frame's metadata and plane views, or None; nothing is copied yet."""
+  """The next cabin frame's metadata and plane views, or None when there is no new one; nothing is copied yet.
+
+  InvalidCabinFrame: a buffer arrived but cannot be used."""
   buffer = client.recv(0)
   if buffer is None:
     return None
@@ -99,23 +105,28 @@ def receive_cabin(client: Any) -> CabinFrame | None:
     if (width < 32 or height < 32 or width > 8192 or height > 8192 or width % 2 or height % 2 or
         stride < width or stride > 16384 or stride % 2 or uv_offset < stride * height or uv_offset % stride or
         uv_offset + stride * (height // 2) > MAX_BUFFER_BYTES or eof_boot_ns <= 0 or frame_id < 0):
-      return None
+      raise InvalidCabinFrame("cabin frame layout")
     raw = np.frombuffer(buffer.data, dtype=np.uint8)
     required = uv_offset + stride * (height // 2)
     if raw.size < required or raw.size > MAX_BUFFER_BYTES:
-      return None
+      raise InvalidCabinFrame("cabin frame size")
     y = raw[:stride * height].reshape((height, stride))[:, :width]
     uv = raw[uv_offset:required].reshape((height // 2, stride))[:, :width]
     return CabinFrame(y, uv, eof_boot_ns, frame_id)
-  except (AttributeError, TypeError, ValueError, OverflowError):
-    return None
+  except InvalidCabinFrame:
+    raise
+  except (AttributeError, TypeError, ValueError, OverflowError) as error:
+    raise InvalidCabinFrame(str(error)) from error
   finally:
     del buffer
 
 
 def copy_cabin_nv12(client: Any) -> tuple[np.ndarray, int, int] | None:
   """Copy the complete visible NV12 planes before releasing the VisionBuf."""
-  frame = receive_cabin(client)
+  try:
+    frame = receive_cabin(client)
+  except InvalidCabinFrame:
+    return None
   if frame is None:
     return None
   return np.concatenate((frame.y, frame.uv), axis=0), frame.eof_boot_ns, frame.frame_id
@@ -199,6 +210,7 @@ class VASMRuntime:
     self.last_started_ns = 0
     self.last_inference_duration_ns = 0
     self.waiting_for_frame = False
+    self.waiting_since_ns = 0
     self._crops: np.ndarray | None = None
     self.last_side_mono_ns = {"left": 0, "right": 0}
     self.side_frame_id = {"left": 0, "right": 0}
@@ -231,6 +243,7 @@ class VASMRuntime:
       self.sequence = 0
     self.last_pair_offset_ns = None
     self.last_frame_id = -1
+    self.waiting_since_ns = 0
     self.last_eof_boot_ns = 0
     self.last_processed_ns = 0
     self.last_inference_duration_ns = 0
@@ -292,6 +305,7 @@ class VASMRuntime:
       self._reset("disabled", now_ns)
 
   def tick(self) -> Observation | None:
+    self.waiting_for_frame = False  # set again only when a due tick finds no new camera frame
     self.messages.update(0)
     now_ns = self.mono_clock()
     self._refresh_settings(now_ns)
@@ -337,11 +351,20 @@ class VASMRuntime:
         return None
       if interval_ns > BASE_INTERVAL_NS and self.last_processed_ns and now_ns - self.last_processed_ns < interval_ns:
         return None
-      frame = receive_cabin(self.client)
-      self.waiting_for_frame = frame is None
-      if frame is None:
+      try:
+        frame = receive_cabin(self.client)
+      except InvalidCabinFrame:
         self._diagnostic(now_ns, "unavailable", "camera_frame_missing_or_invalid")
         return None
+      if frame is None:
+        # Due before the camera's next frame: look again soon. Only a camera silent past the TTL is reported, so
+        # these routine waits do not use up the shared diagnostic budget.
+        self.waiting_for_frame = True
+        self.waiting_since_ns = self.waiting_since_ns or now_ns
+        if now_ns - self.waiting_since_ns > SOURCE_TTL_NS:
+          self._diagnostic(now_ns, "unavailable", "camera_frame_missing_or_invalid")
+        return None
+      self.waiting_since_ns = 0
       eof_boot_ns, frame_id = frame.eof_boot_ns, frame.frame_id
       pair = self.pair_clock()
       if pair is None:

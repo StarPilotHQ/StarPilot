@@ -560,3 +560,32 @@ def test_quick_inference_runs_on_every_tick_start_to_start(tmp_path):
   # Due with no new frame yet: the loop looks again soon instead of a whole tick later.
   runtime.tick()
   assert len(calls) == 4 and runtime.waiting_for_frame
+
+
+def test_waiting_for_a_frame_clears_on_the_next_tick_and_only_a_silent_camera_is_reported(tmp_path):
+  annotation = decode_annotation(b'{"version":1,"width":32,"height":32,"poly_left":[[0,0],[32,0],[32,32],[0,32]],"poly_right":[]}')
+  params = Params(str(tmp_path / "params"))
+  Path(params.get_param_path("VASMPreferences")).write_bytes(encode(Preferences(True, annotation)))
+  clock = [1_000_000_000]
+  messages = Messages(clock)
+  client = Client()
+  runtime = VASMRuntime(params, messages, lambda: client, lambda _event: None, model_path=Path('/external/model.onnx'),
+                        mono_clock=lambda: clock[0], pair_clock=lambda: (clock[0], clock[0] + 1_000_000_000),
+                        model_factory=lambda _: Model())
+  with patch.object(runtime, "_diagnostic") as diagnostic:
+    runtime.tick()  # loads the model; no frame yet
+    assert runtime.waiting_for_frame
+    clock[0] += 5_000_000
+    messages.refresh()
+    runtime.tick()
+    assert runtime.waiting_for_frame
+    assert not [c for c in diagnostic.call_args_list if c.args[2] == "camera_frame_missing_or_invalid"]
+    clock[0] += 600_000_000
+    messages.refresh()
+    runtime.tick()  # silent past the TTL
+    assert [c for c in diagnostic.call_args_list if c.args[2] == "camera_frame_missing_or_invalid"]
+  Path(params.get_param_path("VASMPreferences")).write_bytes(encode(Preferences(False, annotation)))
+  clock[0] += 3_000_000_000
+  messages.refresh()
+  runtime.tick()  # disabled: an early return still clears the wait, so the loop goes back to its 50 ms tick
+  assert not runtime.waiting_for_frame
