@@ -9,8 +9,9 @@ from opendbc.car.tesla.preap.stock import PreAPStockCarState, get_stock_parsers
 from opendbc.car.tesla.hw1 import HW1CarState, get_hw1_can_parsers
 from opendbc.car.tesla.values import CAR, DBC, CANBUS, GEAR_MAP, STEER_THRESHOLD, STEER_DISENGAGE_THRESHOLD, TeslaFlags, TeslaSafetyFlags
 
-# DAS_autopilotState values with stock Autosteer/FSD not engaged: DISABLED, UNAVAILABLE, AVAILABLE
-AUTOPILOT_NOT_ENGAGED = (0, 1, 2)
+# DAS_autopilotState values with stock Autosteer/FSD steering: ACTIVE_NOMINAL, ACTIVE_RESTRICTED, ACTIVE_NAV, ACTIVE_FSD and
+# ABORTING (still handing back). DISABLED, UNAVAILABLE, AVAILABLE, ABORTED, FAULT and SNA don't block engaging.
+AUTOPILOT_ENGAGED = (3, 4, 5, 6, 8)
 
 
 class TeslaScreenCANParser(CANParser):
@@ -196,7 +197,7 @@ class CarState(CarStateBase):
       # must still be switched off in the Tesla's settings (DAS_settings, on the party bus on this car)
       ret.invalidLkasSetting = cp_party.vl["DAS_settings"]["DAS_autosteerEnabled"] != 0
     else:
-      ret.invalidLkasSetting = cp_ap_party.vl["DAS_status"]["DAS_autopilotState"] not in AUTOPILOT_NOT_ENGAGED
+      ret.invalidLkasSetting = cp_ap_party.vl["DAS_status"]["DAS_autopilotState"] in AUTOPILOT_ENGAGED
     # DAS_status is only sent at about 2.4 Hz. If the car's own steering was up before cruise, the panda passes it through
     # and blocks openpilot, so don't engage on that cruise; it is cancelled once the panda takes openpilot's messages again.
     ret.invalidLkasSetting = ret.invalidLkasSetting or (cruise_enabled and self.stock_steering)

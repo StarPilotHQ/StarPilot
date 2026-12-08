@@ -120,6 +120,9 @@ class TestTeslaContract(unittest.TestCase):
       ("unknown", True, 0, 0, False), ("marker489", True, 0, 1, False), ("marker054", True, 0, 2, False),
       ("marker054", True, 1, 2, False), ("marker054", True, 1, 3, True), ("marker489", True, 0, 6, True),
       ("unknown", False, 0, 2, False), ("unknown", False, 0, 3, True),
+      # ABORTING still steers; ABORTED, FAULT and SNA don't block engaging
+      ("marker054", True, 0, 8, True), ("marker054", True, 0, 9, False), ("marker054", True, 0, 14, False),
+      ("marker054", True, 0, 15, False),
     ):
       with self.subTest(profile=profile, settings_present=settings_present, autosteer=autosteer, autopilot_state=autopilot_state):
         fixture = self.fixture(profile=profile, settings_present=settings_present)

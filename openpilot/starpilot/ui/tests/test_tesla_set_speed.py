@@ -10,7 +10,7 @@ import pytest
 
 from opendbc.car.structs import car
 from opendbc.car.tesla.speed_sync import selected
-from opendbc.car.tesla.values import CAR
+from opendbc.car.tesla.values import CAR, TeslaFlags
 from openpilot.common.params import Params, UnknownKeyName
 from openpilot.starpilot.car.tesla import set_speed
 from openpilot.starpilot.galaxy.settings import AuthorityContext, SettingsChanged, SettingsGateway, _projection
@@ -44,10 +44,16 @@ def test_the_cable_is_a_startup_fact_of_model_3_and_y(candidate):
   assert addon_cable(tesla(candidate, long=False)) is True, 'the cable does not depend on longitudinal control'
 
 
+def gen2_model_y():
+  """2026+ Model Y (HW4 gen2) with the cable: speed sync is not offered on it."""
+  return car.CarParams.new_message(brand='tesla', carFingerprint=CAR.TESLA_MODEL_Y, pcmCruise=True, openpilotLongitudinalControl=True,
+                                   flags=int(TeslaFlags.HAS_VEHICLE_BUS | TeslaFlags.HW4_GEN2))
+
+
 @pytest.mark.parametrize('make', [lambda: None, lambda: other_car('hyundai', 'HYUNDAI_IONIQ_5'),
                                   lambda: other_car('toyota', 'TOYOTA_RAV4_TSS2'), lambda: other_car('mock', 'TESLA_MODEL_3'),
                                   lambda: tesla(CAR.TESLA_MODEL_X), lambda: tesla(CAR.TESLA_MODEL_S_HW1),
-                                  lambda: tesla(CAR.TESLA_MODEL_S_PREAP)])
+                                  lambda: tesla(CAR.TESLA_MODEL_S_PREAP), gen2_model_y])
 def test_other_cars_have_no_cable_status_and_no_rows(tmp_path, make):
   cp = make()
   assert addon_cable(cp) is None

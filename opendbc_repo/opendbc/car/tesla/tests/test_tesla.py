@@ -56,6 +56,10 @@ class TestTeslaFingerprint(unittest.TestCase):
         if car_model == CAR.TESLA_MODEL_S_HW1:
           self.assertIn(fw, (b'1016704-00-HAA' + b'\x00' * 10, b'\x10\x00A'))
           continue
+        if fw.startswith(b'\x01\x01') and len(fw) == 19:
+          # 2026+ Model Y (HW4 gen2): its EPS answers only DID 0xF181, a binary application software id
+          self.assertEqual(car_model, CAR.TESLA_MODEL_Y)
+          continue
         m = FW_RE.match(fw)
 
         assert m is not None, f"Unparsable FW: {fw}"
@@ -68,6 +72,14 @@ class TestTeslaFingerprint(unittest.TestCase):
       self.assertIsNotNone(re.fullmatch(FW_QUERY_CONFIG.fw_version_regex, fw))
     for fw in (b'1016704-00-HAA', b'1016704-00-HAA' + b'\x00' * 9, b'\x10\x00B'):
       self.assertIsNone(re.fullmatch(FW_QUERY_CONFIG.fw_version_regex, fw))
+
+  def test_gen2_eps_id_format_is_exact(self):
+    from opendbc.car.tesla.values import FW_QUERY_CONFIG
+
+    fw = b'\x01\x0113\x04\x00\x01\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\xff\xff'
+    self.assertIsNotNone(re.fullmatch(FW_QUERY_CONFIG.fw_version_regex, fw))
+    for bad in (fw[:-1], fw + b'\x00', b'\x01\x02' + fw[2:]):
+      self.assertIsNone(re.fullmatch(FW_QUERY_CONFIG.fw_version_regex, bad))
 
   def test_radar_detection(self):
     # Test radar availability detection for cars with radar DBC defined
