@@ -403,7 +403,8 @@ class SoftwareOperations:
                                                   **({'background': fast['background']} if active and 'background' in fast else {})},
         "parked": parked, "availableBranches": branches, "selectedTarget": target,
         "canUpdateAnyway": bool(usable and self.request and self.request['state'] == 'failed' and
-                                self.request['action'] in ('fast', 'update', 'rollback', 'version', 'update-anyway') and self.request['error'] == CONFLICT_WARNING),
+                                self.request['action'] in ('fast', 'update', 'rollback', 'version', 'update-anyway') and
+                                self.request['error'] == CONFLICT_WARNING),
         "canCheck": can_check, "canFastUpdate": usable and self._valid_branch(status["installed"]["branch"]), "canSelect": usable and bool(branches),
         "canRollback": usable and self._rollback_available(),
         "canDownload": usable and selected, "canInstall": usable and selected and self._ready(status, target),

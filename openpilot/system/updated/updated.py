@@ -86,7 +86,8 @@ class WaitTimeHelper:
   def _request(self, request: int, *, branch=None, commit=None, selected_commit=None) -> None:
     with self.request_lock:
       self.user_request = request
-      if request in (UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK, UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
+      if request in (UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK,
+                     UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
         if not isinstance(branch, str) or not isinstance(commit, str):
           raise ValueError("Update source identity is required")
         if request in (UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION):
@@ -690,7 +691,8 @@ class Updater:
     self.params.put_bool("UpdateAvailable", self.update_ready, block=True)
     write_time_to_param(self.params, 'UpdaterLastCheckTime')
 
-  def fast_update(self, branch: str, commit: str, selected_commit=None, *, rollback=False, versions_only=False, automatic=False, download_only=False, retry_conflict=False) -> str:
+  def fast_update(self, branch: str, commit: str, selected_commit=None, *, rollback=False, versions_only=False,
+                  automatic=False, download_only=False, retry_conflict=False) -> str:
     from openpilot.starpilot.drive_state.evidence import PhysicalSource
     from openpilot.starpilot.software.fast_update import fast_update
 
@@ -936,7 +938,8 @@ def main() -> None:
       # Attempt an update
       exception = None
       fast_requested = requested in (
-        UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK, UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION,
+        UserRequest.RETRY_CONFLICT, UserRequest.UPDATE, UserRequest.FAST, UserRequest.ROLLBACK,
+        UserRequest.VERSIONS, UserRequest.VERSION, UserRequest.DOWNLOAD_VERSION,
       )
       try:
         if fast_requested:

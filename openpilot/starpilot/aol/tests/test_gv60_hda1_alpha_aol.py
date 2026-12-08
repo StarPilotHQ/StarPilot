@@ -29,7 +29,7 @@ def test_factory_buttons_and_saved_aol_off_are_preserved(alpha):
   assert cp.safetyConfigs[-1].safetyParam == (0xD if alpha else 9)
   policy = policy_for(cp)
   assert policy.settings_supported and policy.runtime_supported
-  owner = SimpleNamespace(vehicle_params=lambda: cp, configuration_vehicle=lambda: False,
+  owner = SimpleNamespace(params=None, vehicle_params=lambda: cp, configuration_vehicle=lambda: False,
                           configuration_longitudinal=lambda: False, longitudinal_available=lambda: alpha)
   for key in ('LKASButtonControl', 'MainCruiseButtonControl'):
     assert 'Toggle AOL' in WheelFeature(owner).choices(key)

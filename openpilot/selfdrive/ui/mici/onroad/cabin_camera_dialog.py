@@ -1,4 +1,3 @@
-import math
 import numpy as np
 from openpilot.starpilot.ui.raylib import rl
 from opendbc.car.structs import car

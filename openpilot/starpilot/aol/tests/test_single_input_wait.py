@@ -23,6 +23,7 @@ def test_actual_refresh_preserves_first_late_attempt_but_never_repeats_it(valida
     car_state_envelopes=(), car_state_queue_invalid=False, car_state_last_received_ns=BASE,
     car_state_retained_source_ns=BASE, car_state_sock=object(), aol_car_state_log_ns=BASE,
     conditional_car_state_valid=True, aol_expired_healthy_source=False)
+  owner.held_bolt_paddle = mock.Mock(return_value=False)
   owner.event_input_wait_ns = mock.Mock(return_value=validation_wait_ns)
   owner.car_state_poller = mock.Mock()
   owner.car_state_poller.poll.return_value = []
@@ -38,7 +39,7 @@ def test_actual_refresh_preserves_first_late_attempt_but_never_repeats_it(valida
     assert owner.aol_event_input_wait_attempted
     SelfdriveD.refresh_event_car_state(owner, state)
     SelfdriveD.refresh_event_car_state(owner, state)
-  owner.event_input_wait_ns.assert_called_once_with(state, BASE + 30_100_000)
+  owner.event_input_wait_ns.assert_called_once_with(state, BASE + 30_100_000, final_held_override=False)
   assert owner.car_state_poller.poll.call_count == (1 if validation_wait_ns else 0)
   assert owner.aol_car_state_log_ns == BASE
 

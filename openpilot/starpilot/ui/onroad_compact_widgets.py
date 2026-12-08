@@ -343,7 +343,7 @@ class MiciSidebarWidgets:
   def _gibbous_icon(self, rect: rl.Rectangle) -> None:
     if self._moon is None:
       self._moon = rl.load_texture(str(Path(__file__).with_name('assets') / 'waxing_gibbous.png'))
-    rl.draw_texture(self._moon, int(rect.x + rect.width/2 - 20), int(rect.y + rect.height/2 - 20), rl.WHITE)
+    rl.draw_texture_ex(self._moon, rl.Vector2(int(rect.x + rect.width/2 - 20), int(rect.y + rect.height/2 - 20)), 0., 1., rl.WHITE)
 
   def close(self):
     if self._moon is not None and rl.is_window_ready():
@@ -394,8 +394,9 @@ class MiciSidebarWidgets:
   def _curve_icon(self, rect: rl.Rectangle) -> None:
     if self._curve_texture is None:
       self._curve_texture = rl.load_texture(str(Path(__file__).with_name('assets') / 'curve_road.png'))
-    rl.draw_texture(self._curve_texture, int(rect.x + (rect.width - self._curve_texture.width) / 2),
-                    int(rect.y + (rect.height - self._curve_texture.height) / 2), rl.WHITE)
+    origin = rl.Vector2(int(rect.x + (rect.width - self._curve_texture.width) / 2),
+                        int(rect.y + (rect.height - self._curve_texture.height) / 2))
+    rl.draw_texture_ex(self._curve_texture, origin, 0., 1., rl.WHITE)
 
   def _lead_icon(self, rect: rl.Rectangle) -> None:
     draw_lead_icon(rect)

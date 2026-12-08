@@ -67,7 +67,8 @@ class SoftwareLayout(Widget):
     from openpilot.starpilot.ui.software_update import NativeSoftwareUpdate
     self._direct_update = NativeSoftwareUpdate(ui_state.is_offroad)
     self._fast_btn = button_item(lambda: tr("Fast Update"), lambda: tr("UPDATE"), callback=lambda: self._confirm_direct_update("fast"))
-    self._conflict_btn = button_item(lambda: tr("Back up conflicting files"), lambda: tr("UPDATE ANYWAY"), callback=lambda: self._confirm_direct_update("update-anyway"))
+    self._conflict_btn = button_item(lambda: tr("Back up conflicting files"), lambda: tr("UPDATE ANYWAY"),
+                                     callback=lambda: self._confirm_direct_update("update-anyway"))
     self._rollback_btn = button_item(lambda: tr("Previous Version"), lambda: tr("RESTORE"), callback=lambda: self._confirm_direct_update("rollback"))
     self._download_btn = button_item(lambda: tr("Download"), lambda: tr("CHECK"), callback=self._on_download_update)
 
@@ -248,8 +249,6 @@ class SoftwareLayout(Widget):
         text = Path("/data/error_logs/error.txt").read_text(encoding="utf-8", errors="replace")
       except OSError:
         text = tr("No error log found.")
-    if action == "update-anyway":
-      text = tr("Back up conflicting local files, install the update and restart?")
     gui_app.push_widget(ConfirmDialog(text, tr("OK"), cancel_text="", rich=not bool(error)))
 
   def _on_install_update(self):
