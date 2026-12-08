@@ -565,7 +565,7 @@ class LongitudinalPlanner:
       v_cruise == selected_mps
     )
     predicted_speed = None
-    if (not reset_state and v_cruise == v_cruise_kph * CV.KPH_TO_MS and
+    if (not reset_state and v_cruise == selected_mps and
         not (ceiling.effective_mps is not None or curve.effective_mps is not None or navigation_target is not None or
              speed_step or gentle_settle or downhill_error is not None or (faster_takeoffs and v_ego < 10.) or
              cs.standstill or cs.gasPressed or cs.brakePressed or sm['controlsState'].forceDecel or
