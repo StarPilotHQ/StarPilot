@@ -193,3 +193,11 @@ def test_finishes_only_the_displayed_breath(monkeypatch, compact):
     _, pulse = edge.glow(CRUISE, cancel == 'warning', .01 if cancel == 'curve' else None,
                          cancel != 'disengage', cancel == 'resume', boost_allowed=cancel != 'override')
     assert abs(pulse + .24) < 1e-9 if cancel == 'resume' else pulse == 0.
+
+
+def test_headless_context_draws_without_a_window():
+  from unittest.mock import patch
+  from openpilot.starpilot.ui.status_edge import StatusEdge
+  with patch('openpilot.starpilot.ui.status_edge.rl.is_window_ready', return_value=False):
+    assert StatusEdge(headless_context=True)._gl_ready()
+    assert not StatusEdge()._gl_ready()

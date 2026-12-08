@@ -209,8 +209,9 @@ void main() { fragColor=vertexColor; fragTexCoord=vertexTexCoord; gl_Position=mv
 
 
 class StatusEdge:
-  def __init__(self, *, compact_boost=False):
+  def __init__(self, *, compact_boost=False, headless_context=False):
     self._compact_boost = compact_boost
+    self._headless_context = headless_context
     self.fragment = COMPACT_BOOST_FRAGMENT if compact_boost else FRAGMENT
     self.shader = self.texture = self.bounds = None
     self.corner_mask = self.corner_key = None
@@ -224,8 +225,11 @@ class StatusEdge:
     self.boost_breath_end = 0.
     self.curve_started = self.curve_left = None
 
+  def _gl_ready(self):
+    return rl.is_window_ready() or self._headless_context
+
   def prepare(self):
-    if getattr(getattr(rl, "cpu", None), "software", False) or self.shader is not None or self.failed or not rl.is_window_ready():
+    if getattr(getattr(rl, "cpu", None), "software", False) or self.shader is not None or self.failed or not self._gl_ready():
       return
     self.shader = rl.load_shader_from_memory(VERTEX, self.fragment)
     self.location = rl.get_shader_location(self.shader, 'geometry')
@@ -382,7 +386,7 @@ class StatusEdge:
       return
     self.prepare()
     if self.texture is None:
-      if not rl.is_window_ready():
+      if not self._gl_ready():
         return
       if halves == (None, None):
         self.draw_solid(rect, roundness, segments, stroke, color)
@@ -507,7 +511,7 @@ class StatusEdge:
           rl.draw_texture_pro(texture, source, dest, self.zero, 0., tint)
 
   def _close_software_glow(self):
-    if rl.is_window_ready():
+    if self._gl_ready():
       for tiles in self._software_glow.values():
         for _, _, texture in tiles:
           rl.unload_texture(texture)
@@ -586,7 +590,7 @@ class StatusEdge:
 
   def close(self):
     self._close_software_glow()
-    if rl.is_window_ready():
+    if self._gl_ready():
       if self.corner_mask is not None:
         rl.unload_texture(self.corner_mask)
       if self.texture is not None:
