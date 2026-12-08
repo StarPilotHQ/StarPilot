@@ -42,7 +42,7 @@ class PreapRadarRuntime:
     panda = sm['pandaStates'][0]
     stamp = int(sm.logMonoTime['pandaStates'])
     new_sample, self.panda_stamp = stamp != self.panda_stamp, stamp
-    key = (int(panda.safetyModel), int(panda.safetyParam))
+    key = (int(panda.safetyModel.raw), int(panda.safetyParam))  # a capnp enum: int() of it raises
     return LinkInput(safety_ok=key == self.expected, safety_key=key, uptime=int(panda.uptime),
                      heartbeat_lost=bool(panda.heartbeatLost), controls_allowed=bool(panda.controlsAllowed),
                      new_sample=new_sample, gtw_echo=self.echo)

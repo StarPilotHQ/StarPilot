@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from openpilot.cereal import messaging
+
 from opendbc.car import structs
 from opendbc.car.can_definitions import CanData as CanFrame
 from opendbc.car.tesla.preap.radar_donor import Link
@@ -153,12 +155,19 @@ class FakeSM(dict):
     self.valid = {"pandaStates": True}
     self.alive = {"pandaStates": True}
     self.logMonoTime = {"pandaStates": 1}
+    self._engaged = False
     self.panda(18)
-    self["carControl"] = SimpleNamespace(enabled=False, latActive=False, longActive=False)
 
   def panda(self, param, uptime=10, controls_allowed=False, stamp=None):
-    self["pandaStates"] = [SimpleNamespace(safetyModel=int(structs.CarParams.SafetyModel.teslaPreap), safetyParam=param, uptime=uptime,
-                                           heartbeatLost=False, controlsAllowed=controls_allowed)]
+    # Real capnp readers, as card's SubMaster returns them (enum fields are not ints).
+    msg = messaging.new_message('pandaStates', 1)
+    state = msg.pandaStates[0]
+    state.safetyModel, state.safetyParam, state.uptime = 'teslaPreap', param, uptime
+    state.heartbeatLost, state.controlsAllowed = False, controls_allowed
+    self["pandaStates"] = msg.as_reader().pandaStates
+    cc = messaging.new_message('carControl')
+    cc.carControl.enabled, cc.carControl.latActive, cc.carControl.longActive = self._engaged, self._engaged, False
+    self["carControl"] = cc.as_reader().carControl
     self.logMonoTime["pandaStates"] = stamp if stamp is not None else self.logMonoTime["pandaStates"] + 1
 
 
@@ -223,9 +232,10 @@ class TestRuntime:
     settings = settings_with(epas_type=1)
     card, sm = card_for(params, 18)
     runtime.install(card, settings)
-    sm["carControl"] = SimpleNamespace(enabled=True, latActive=False, longActive=False)
+    sm._engaged = True
+    sm.panda(10)
     assert all(runtime.extend(card.CI, []) == [] for _ in range(50))
-    sm["carControl"] = SimpleNamespace(enabled=False, latActive=False, longActive=False)
+    sm._engaged = False
     sm.panda(18, controls_allowed=True)
     assert all(runtime.extend(card.CI, []) == [] for _ in range(50))
 
@@ -395,12 +405,12 @@ def test_no_log_line_carries_the_vin(params, vin_path):
   try:
     store.write_donor_vin(DONOR)
     settings = read_radar_settings(params)
-    card, sm = card_for(params, 10)
+    card, sm = card_for(params, 18)
     runtime.install(card, settings)
     params.put_bool(READ_VIN_KEY, True)
     incoming = []
     for _ in range(300):
-      sm.panda(10)
+      sm.panda(18)
       runtime.observe(card.CI, [(0, incoming)])
       out = runtime.extend(card.CI, [])
       incoming = [frame for f in out if f[0] == RADAR_UDS_TX for frame in reply(CanFrame(*f), DONOR)]
