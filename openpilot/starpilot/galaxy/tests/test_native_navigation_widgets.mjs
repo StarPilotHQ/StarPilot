@@ -27,8 +27,8 @@ print(json.dumps(documents))
 `], { encoding: "utf8" }))
 for (const document of signalEdges) assert.equal(validDocument(document, data.metadata), true)
 assert.equal(validSnapshot(data), true)
-assert.equal(data.document.version, 19)
-for (const version of [9, 10, 15, 16, 17, 18, 20]) {
+assert.equal(data.document.version, 20)
+for (const version of [9, 10, 15, 16, 17, 18, 19]) {
   assert.equal(validSnapshot({ ...data, document: { ...data.document, version } }), false)
   assert.equal(validSnapshot({ ...data, defaults: { ...data.defaults, version } }), false)
 }
@@ -72,6 +72,7 @@ vm.setBigDisplayPreference('centerSpeedDisplay', false)
 assert.equal(vm.state.draft.centerSpeedDisplay, true)
 assert.equal(vm.state.draft.reduceMotion, true)
 vm.state.profile = 'large'
+savedLayouts.large.current_speed.x = 640
 assert.deepEqual(vm.state.draft.layouts, savedLayouts)
 assert.equal(validDocument(vm.state.draft, data.metadata), true)
 assert.equal(validDocument({...vm.state.draft, centerSpeedDisplay: 'true'}, data.metadata), false)
@@ -133,7 +134,7 @@ vm.scaleInput({ target: { value: "100" } })
 vm.opacityInput({ target: { value: "0" } })
 vm.setSpeedSources("speedSources", true)
 vm.setSpeedSources("speedSourcesCard", true)
-assert.equal(vm.layout.cruise_limits.y, 75)
+assert.equal(vm.layout.cruise_limits.y, data.defaults.layouts.large.cruise_limits.y)
 vm.scaleInput({ target: { value: "75" } })
 assert.deepEqual(widgetSize(vm.profile.widgets.cruise_limits, vm.layout.cruise_limits),
   [Math.round(240 * 0.75), Math.round((252 + 84) * 0.75)])

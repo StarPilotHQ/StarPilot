@@ -82,7 +82,10 @@ def layout_metadata_for_viewport(viewport):
   for widget in widgets.values():
     for field in ('bounds', 'anchorShift', 'expandable', 'rotateToggle', 'horizonHome'):
       widget.pop(field, None)
-  widgets['current_speed']['default']['x'] += (width - 1860) / 2
+  widgets['current_speed'].update(label='Current speed', width=580, height=300)
+  widgets['current_speed']['default'].update(x=640 + (width - 1860) / 2, y=30)
+  widgets['cruise_limits'].update(label='Cruise and speed limit')
+  widgets['cruise_limits']['default'].update(x=88, y=75)
   widgets[MODE_WIDGET]['default']['x'] += (width - 1860) / 2
   widgets[CLOCK_WIDGET]['default']['x'] += (width - 1860) / 2
   widgets['steering_wheel']['default']['x'] += width - 1860

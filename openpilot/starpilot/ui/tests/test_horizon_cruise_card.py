@@ -18,7 +18,11 @@ VIEWPORT = 2160.
 
 def horizon_state(*, pending=False, prompt=False, sources=False, separate=False, horizon_layout=True, **card):
   document = default_document()
+  if not horizon_layout:
+    document['layouts']['large']['cruise_limits'].update(x=88, y=75)
   document['layouts']['large']['cruise_limits'].update(card)
+  if horizon_layout and card.get('scale') == 150 and 'x' not in card:
+    document['layouts']['large']['cruise_limits']['x'] = 1770
   if sources:
     document['speedSources'] = True
     document['speedSourcesCard'] = separate
@@ -122,7 +126,7 @@ def test_stop_sign_sits_beside_the_card_on_the_road_side(card, horizon_layout):
 
 def test_scale_and_opacity_work_across_range():
   document = default_document()
-  document['layouts']['large']['cruise_limits'].update(scale=150, opacity=45)
+  document['layouts']['large']['cruise_limits'].update(x=1770, scale=150, opacity=45)
   validated = validate_document(document)['layouts']['large']['cruise_limits']
   assert (validated['scale'], validated['opacity']) == (150, 45)
   assert 'size' not in validated
