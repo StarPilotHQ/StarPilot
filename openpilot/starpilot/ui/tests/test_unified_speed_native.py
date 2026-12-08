@@ -259,10 +259,10 @@ def test_sign_heading_identifies_the_displayed_source(profile, pending, vienna, 
     assert rgba_tuple(foreground_calls(font.draw)[0].args[-1]) == (244, 247, 245, 255)
 
 
-def test_large_vision_heading_leaves_room_inside_the_us_sign():
-  from openpilot.starpilot.ui.large_speed_geometry import HORIZON_US_OUTLINE
+def test_large_vision_heading_leaves_room_inside_the_us_sign(drawing):
+  from openpilot.starpilot.ui.large_speed_geometry import US_VISION_LABEL_FRACTION
   current = state(metric=False, longitudinal_active=False)
-  # The Horizon speed group draws the tight 184-wide 4:5 US sign.
+  # Vision keeps a proportional inset even when the no-offset sign is shorter.
   current = replace(current, appearance=replace(current.appearance, use_vienna_sign=False), horizon_layout=True,
                     speed_limit=SpeedLimitObservation(ObservationKind.VALID, 'vision', 30 * CV.MPH_TO_MS))
   font = fonts()
@@ -271,17 +271,18 @@ def test_large_vision_heading_leaves_room_inside_the_us_sign():
   render_sign(widget, current)
   label, number = foreground_calls(font.draw)
   assert (label.args[0], number.args[0]) == ('VISION', '30')
-  assert font.horizontal_ink('VISION', FontRole.BOLD, label.args[2])[1] <= HORIZON_US_OUTLINE[0] - 36 + 1e-6
+  rect = drawing['draw_rectangle_rounded_lines_ex'].call_args.args[0]
+  assert font.horizontal_ink('VISION', FontRole.BOLD, label.args[2])[1] <= rect.width * US_VISION_LABEL_FRACTION + 1e-6
 
 
 @pytest.mark.parametrize('native_horizon,show_offset,configured,expected_height,expected_text', [
-  (True, False, True, 164, None),
-  (True, True, False, 164, None),
+  (True, False, True, 176, None),
+  (True, True, False, 176, None),
   (True, True, True, 220, '+5'),
-  (False, False, True, 220, None),
+  (False, False, True, 176, None),
   (False, True, True, 220, '+5'),
 ])
-def test_big_vision_outline_reserves_offset_row_only_when_shown(native_horizon, show_offset, configured,
+def test_large_and_starport_vision_outline_matches_compact_proportions(native_horizon, show_offset, configured,
                                                                 expected_height, expected_text, drawing):
   current = state(show_slc_offset=show_offset, longitudinal_active=False, horizon_layout=native_horizon)
   observation = SpeedLimitObservation(ObservationKind.VALID, 'vision', 50 / 3.6, presentation_adjusted_limit_mps=55 / 3.6)
@@ -292,8 +293,27 @@ def test_big_vision_outline_reserves_offset_row_only_when_shown(native_horizon, 
 
   (rect, *_) = drawing['draw_rectangle_rounded_lines_ex'].call_args.args
   assert rect.height == pytest.approx(expected_height)
+  assert rect.width / rect.height == pytest.approx(4 / 5)
   texts = [call.args[0] for call in foreground_calls(font.draw)]
   assert texts == ['VISION', '50'] + ([expected_text] if expected_text else [])
+
+
+@pytest.mark.parametrize('show_offset,height', [(False, 150), (True, 160)])
+def test_compact_vision_outline_uses_the_same_aspect_and_padding(show_offset, height, drawing):
+  from openpilot.starpilot.ui.large_speed_geometry import SIGN_HEIGHT, SIGN_WIDTH, US_VISION_LABEL_FRACTION
+  current = state(show_slc_offset=show_offset, longitudinal_active=False)
+  observation = SpeedLimitObservation(ObservationKind.VALID, 'vision', 50 / 3.6, presentation_adjusted_limit_mps=55 / 3.6)
+  current = replace(current, speed_limit=observation, appearance=replace(current.appearance, use_vienna_sign=False))
+  font = fonts(Profile.COMPACT)
+  render_sign(SpeedLimitWidget(font, Profile.COMPACT), current)
+
+  outline = drawing['outline'].call_args.kwargs
+  assert SIGN_HEIGHT * outline['scale'] == pytest.approx(height)
+  width = SIGN_WIDTH * outline['scale'] * outline['width_scale']
+  assert width / height == pytest.approx(4 / 5)
+  texts = foreground_calls(font.draw)
+  assert [call.args[0] for call in texts] == ['VISION', '50'] + (['+5'] if show_offset else [])
+  assert font.horizontal_ink('VISION', FontRole.SEMI_BOLD, texts[0].args[2])[1] <= width * US_VISION_LABEL_FRACTION + 1e-6
 
 
 @pytest.mark.parametrize('metric', [False, True])

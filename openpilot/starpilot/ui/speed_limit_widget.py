@@ -8,7 +8,7 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.starpilot.ui.large_speed_geometry import (CONFIRMATION_SCALE, HORIZON_SIGN_SCALE, HORIZON_US_OUTLINE,
                                                          HORIZON_VIENNA_RING_SCALE, LARGE_SIGN_SCALE, PHYSICAL_SCALE, PROMPT_SCALE,
-                                                         SIGN_HEIGHT, SIGN_WIDTH)
+                                                         SIGN_HEIGHT, SIGN_WIDTH, US_SIGN_ASPECT, US_VISION_LABEL_FRACTION)
 from openpilot.starpilot.ui.onroad_customization import placement
 from openpilot.starpilot.ui.onroad_state import (SIGN_PADDING, OnroadState, large_set_speed_shown, manual_slc_confirmation,
                                                  speed_limit_bounds, slc_controls, slc_accept_available)
@@ -556,6 +556,7 @@ class SpeedLimitWidget:
     lift = (7 if offset_text else 2) if vienna else 0
     header_y = 47 - lift if vienna else 21 if offset_text else 26
     number_center = (73 if offset_text else 80) - lift if vienna else 76 if offset_text else 90
+    outline_height = 160 if offset_text else 150
     # The outline alone marks the limit being followed; it is drawn thicker so it reads at a glance.
     if vienna:
       x, top = x + 5 * scale, top + 5 * scale
@@ -565,16 +566,17 @@ class SpeedLimitWidget:
       self.shapes.circle(x + 59 * scale, top + vienna_center_y * scale, self.pulse.color(rl.Color(201, 34, 49, 255), now), scale=scale)
     else:
       # Keep 4:5 proportions and the original text sizes inside the existing tap area.
-      sign_scale = (160 if offset_text else 150) / SIGN_HEIGHT
+      sign_scale = outline_height / SIGN_HEIGHT
       outline_row = SIGN_HEIGHT * sign_scale / 2 - 9
       draw = self.shapes.thick_outline if shown.limit_in_use else self.shapes.outline
       draw(x + center_x * scale, top + outline_row * scale, IN_USE if shown.limit_in_use else white,
-           scale=scale * sign_scale, width_scale=SIGN_HEIGHT * 4 / 5 / SIGN_WIDTH)
+           scale=scale * sign_scale, width_scale=SIGN_HEIGHT * US_SIGN_ASPECT / SIGN_WIDTH)
 
     heading_size = HEADING_SIZE * LABEL_SCALE[self.profile] if not vienna else 18.
     left, right, a, b = ink(heading, FontRole.SEMI_BOLD, heading_size)
     # Leave room for a pending limit's arrow (12 wide plus a 6 gap) beside the heading.
-    fit = 108 - (18 if arrow_direction else 0)
+    fit = outline_height * US_SIGN_ASPECT * US_VISION_LABEL_FRACTION if not vienna and heading == "VISION" else 108
+    fit -= 18 if arrow_direction else 0
     if not vienna and right - left > fit:
       heading_size *= fit / (right - left)
       left, right, a, b = ink(heading, FontRole.SEMI_BOLD, heading_size)
@@ -711,16 +713,15 @@ class SpeedLimitWidget:
                              offset_text, white, now, heading_role=FontRole.BOLD, halo=False)
       return
 
-    out_w, out_h = (d * s for d in HORIZON_US_OUTLINE)
-    if state.horizon_layout and not offset_text:
-      out_h = 164 * s
+    out_h = (HORIZON_US_OUTLINE[1] if offset_text else 176) * s
+    out_w = out_h * US_SIGN_ASPECT
     rect = rl.Rectangle(cx - out_w / 2, by, out_w, out_h)
     rl.draw_rectangle_rounded_lines_ex(rect, .17, 16, (4.8 if shown.limit_in_use else 3.0) * s,
                                        IN_USE if shown.limit_in_use else white)
     sign_s = HORIZON_SIGN_SCALE * s
     text_s = sign_text_scale(Profile.LARGE, LARGE_SIGN_SCALE * sign_s)
     y_head, y_num, y_sub = by + 33 * s, by + 106 * s, by + 178 * s
-    max_head_w = out_w - (36 if heading == 'VISION' else 26) * s
+    max_head_w = out_w * US_VISION_LABEL_FRACTION if heading == 'VISION' else out_w - 26 * s
     h_size = HEADING_SIZE * LABEL_SCALE[Profile.LARGE] * text_s
     self._draw_heading_arrow(heading, FontRole.BOLD, h_size, cx, y_head, LARGE_SIGN_SCALE * sign_s,
                              arrow_direction, max_head_w, white, y_head, snap=True, halo=False)
