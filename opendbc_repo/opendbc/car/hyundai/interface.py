@@ -3,7 +3,7 @@ from opendbc.car.hyundai.ioniq5pe_long_profile import required as pe_long_requir
 from opendbc.car.pedal import supported_pedal_detected
 from opendbc.car.hyundai.classic_scc_aol import CLASSIC_SCC_IDS
 from opendbc.car import Bus, get_safety_config, structs, uds
-from opendbc.car.hyundai.discovery import kona_electric_se_candidate
+from opendbc.car.hyundai.discovery import kona_electric_se_candidate, kona_ev_non_scc_candidate
 from opendbc.car.hyundai.fingerprints import FW_VERSIONS
 from opendbc.car.hyundai.ccnc_ev_stock import EV6_HDA2_STOCK_PARAM
 from opendbc.car.hyundai.hyundaicanfd import CanBus
@@ -143,6 +143,10 @@ class CarInterface(CarInterfaceBase):
         cp.dashcamOnly = True
         cp.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.noOutput)]
       cp.autoResumeSng = False
+    elif (candidate == CAR.HYUNDAI_KONA_EV_NON_SCC and kona_ev_non_scc_candidate(fingerprint, car_fw) == candidate and
+          cp.safetyConfigs[-1].safetyParam == 0x1041):
+      cp.flags &= ~HyundaiFlags.HAS_LDA_BUTTON.value
+      cp.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.KONA_EV_LABEL_CRUISE.value
     return cp
 
   @staticmethod

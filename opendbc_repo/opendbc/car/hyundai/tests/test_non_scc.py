@@ -208,7 +208,11 @@ def test_early_kona_ev_label_cruise_requires_exact_firmware_and_non_scc_layout()
   parser = ci.can_parsers[Bus.pt]
   assert 'EMS12' not in parser.vl
   assert cp.pcmCruise and not cp.openpilotLongitudinalControl and not cp.dashcamOnly
-  assert cp.safetyConfigs[-1].safetyParam == params(candidate, fingerprint).safetyConfigs[-1].safetyParam
+  assert cp.safetyConfigs[-1].safetyParam == 0x1051
+  from opendbc.car.hyundai.non_scc_aol import aol_word, qualified
+  assert qualified(cp) and aol_word(cp) == 0x1451
+  assert not cp.flags & HyundaiFlags.HAS_LDA_BUTTON
+  assert params(candidate, fingerprint).safetyConfigs[-1].safetyParam == 0x1041
   packer = CANPacker(DBC[candidate][Bus.pt])
   for i, available, enabled in ((0, 0, 1), (1, 1, 1), (2, 1, 0)):
     frames = [packer.make_can_msg('LABEL11', 0, {'CC_React': available, 'CC_Engaged': enabled}),
