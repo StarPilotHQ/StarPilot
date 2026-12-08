@@ -150,6 +150,8 @@ assert.equal(validDocument({ ...data.document, compactCluster: true }, data.meta
 assert.equal(validDocument({ ...data.document, compactCluster: "true" }, data.metadata), false)
 assert.equal(validDocument({ ...data.document, compactBoard: true }, data.metadata), true)
 assert.equal(validDocument({ ...data.document, compactBoard: 1 }, data.metadata), false)
+assert.equal(validDocument({ ...data.document, deskMode: true }, data.metadata), true)
+assert.equal(validDocument({ ...data.document, deskMode: 1 }, data.metadata), false)
 assert.deepEqual(clampPlacement(data.metadata.profiles.compact, "max_speed", 999, 999), { x: 314, y: 78 })
 const resizedWheel = copy(data.document)
 resizedWheel.layouts.compact.steering_wheel.size = 70

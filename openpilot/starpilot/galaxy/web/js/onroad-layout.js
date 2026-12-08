@@ -1332,6 +1332,15 @@ export const OnroadLayoutPage = {
       this.state.notice = ''
       showDraftChange()
     },
+    setDeskMode(enabled) {
+      if (this.state.profile !== 'compact' || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) this.state.draft.deskMode = true
+      else delete this.state.draft.deskMode
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
     setBlindSpotLaneShading(enabled) {
       if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
       const before = clone(this.state.draft)

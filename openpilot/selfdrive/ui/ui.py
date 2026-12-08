@@ -18,8 +18,10 @@ from openpilot.starpilot.ui.wheel_input import poll_screen_off_wheel
 BIG_UI = gui_app.big_ui()
 
 
-def update_frame(preview=None, controllers=None, star=None, game_mode=None, arabesque=None):
+def update_frame(preview=None, controllers=None, star=None, game_mode=None, arabesque=None, desk=None):
   gui_app.measure_frame_phase("ui_state", ui_state.update)
+  if desk is not None:
+    desk()
   refresh_local_timezone()
   if arabesque is not None:
     arabesque()
@@ -88,12 +90,20 @@ def main():
   # Desktop replay profiles can share a single message namespace.
   pm = messaging.PubMaster(['uiDebug']) if ui_state.replay_clock is None else None
   star = layout.star if star_ui else None
+  poll_desk = None
+  if star is not None and not BIG_UI:
+    from openpilot.starpilot.ui.desk_mode import DeskMode
+    desk_mode = DeskMode()
+    def poll_desk():
+      document = getattr(getattr(star, "adapter", None), "_customization_value", None)
+      enabled = isinstance(document, dict) and document.get("deskMode") is True
+      gui_app.set_flipped(desk_mode.update(enabled, ui_state.started))
   device.defer_ignition_wake = star_ui and not BIG_UI
   close_layout = getattr(layout, "close", None)
   try:
     poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None
     for should_render, frame_time, cpu_time in gui_app.render(
-      before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque),
+      before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque, poll_desk),
       after_present=device.finish_display_wake if device.defer_ignition_wake else None,
     ):
       if should_render:

@@ -619,6 +619,10 @@ def validate_document(value):
     fields.add('compactBoard')
     if type(value['compactBoard']) is not bool:
       raise ValueError('Invalid compact board preference')
+  if 'deskMode' in value:
+    fields.add('deskMode')
+    if type(value['deskMode']) is not bool:
+      raise ValueError('Invalid desk mode preference')
   if 'blindSpotLaneShading' in value:
     fields.add('blindSpotLaneShading')
     if type(value['blindSpotLaneShading']) is not bool:
@@ -876,6 +880,8 @@ def validate_document(value):
     result['compactCluster'] = True
   if value.get('compactBoard') is True:
     result['compactBoard'] = True
+  if value.get('deskMode') is True:
+    result['deskMode'] = True
   if 'showMaxSpeed' in value:
     result['showMaxSpeed'] = value['showMaxSpeed']
   if 'speedDisplayOffset' in value:
