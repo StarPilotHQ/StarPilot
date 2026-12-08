@@ -47,7 +47,7 @@ def choices() -> tuple[VehicleChoice, ...]:
     elif platform == "HYUNDAI_ELANTRA_HEV_2024":
       label = "Hyundai Elantra Hybrid 2024-2026"
     elif platform == "HYUNDAI_TUCSON_4TH_GEN":
-      label = "Hyundai Tucson 2022-24 (includes Hybrid and 2024 Plug-in Hybrid)"
+      label = "Hyundai Tucson 2022-24"
     result.append(VehicleChoice(platform, make, label))
   return tuple(sorted(result, key=lambda item: (item.make, item.label, item.platform)))
 
