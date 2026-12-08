@@ -82,6 +82,12 @@ def test_native_prompt_art_parses_in_galaxy_and_reports_obscured_widgets(profile
       png = canvas.render_widget_art(state, document['layouts'][profile])
       with Image.open(io.BytesIO(png)) as image:
         native = json.loads(image.info['starpilot-widget-art'])
+        alpha = image.getchannel('A')
+        for tile in native['sprites'].values():
+          x, y, width, height = (tile[field] for field in ('x', 'y', 'width', 'height'))
+          right, bottom = x + width, y + height
+          assert not alpha.crop((right, y, right + 1, bottom)).getbbox()
+          assert not alpha.crop((x, bottom, right, bottom + 1)).getbbox()
         for key in ('speed_limit' if profile == 'compact' else 'cruise_limits', 'current_speed'):
           sign = native['sprites'].get(key)
           if sign is None:

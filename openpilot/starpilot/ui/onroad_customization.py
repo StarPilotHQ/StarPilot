@@ -241,7 +241,7 @@ def scaled_size(width: float, height: float, scale: int) -> tuple[int, int]:
   """Rounds half up, like the editor's Math.round."""
   return math.floor(width * scale / 100 + .5), math.floor(height * scale / 100 + .5)
 _uniden = _widget("Uniden alerts", UNIDEN_WIDGET, 460, 260, 700, 780)
-_uniden["default"].update(cast(WidgetPlacement, UNIDEN_DISPLAY_DEFAULTS))
+_uniden["default"].update(enabled=False, **cast(WidgetPlacement, UNIDEN_DISPLAY_DEFAULTS))
 _uniden["note"] = "R4/R8 detector alerts. Pair and select the detector in Galaxy Bluetooth. Tap an alert to mute."
 PROFILES["large"]["widgets"][UNIDEN_WIDGET] = _uniden
 

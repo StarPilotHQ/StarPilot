@@ -1178,3 +1178,16 @@ def test_v19_custom_speed_layout_keeps_its_saved_positions():
   large["cruise_limits"].update(x=710, y=90, scale=85, opacity=25)
   migrated = validate_document(document)
   assert migrated["layouts"] == document["layouts"]
+
+
+def test_uniden_widget_is_opt_in_and_keeps_saved_settings():
+  document = default_document()
+  widgets = document["layouts"]["large"]
+  assert widgets["uniden_alerts"]["enabled"] is False
+
+  del widgets["uniden_alerts"]
+  assert validate_document(document)["layouts"]["large"]["uniden_alerts"]["enabled"] is False
+
+  saved = {**default_document()["layouts"]["large"]["uniden_alerts"], "enabled": True, "x": 440, "scale": 80, "transparency": 35}
+  widgets["uniden_alerts"] = saved
+  assert validate_document(document)["layouts"]["large"]["uniden_alerts"] == saved

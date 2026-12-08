@@ -42,6 +42,7 @@ CEM_SCENE_REASONS = {"cem_stop_light": "STOP LIGHT", "cem_lead": "LEAD", "cem_cu
 E2E_PREVIEW_REASONS = {"cem_stop_light": "Stopping", "cem_lead": "Lead vehicle", "cem_curve": "Curve"}
 IDLE_SECONDS = 30.0
 MAX_SHEET_WIDTH = 2048
+SPRITE_GUTTER = 2  # Keep browser filtering from picking up pixels from the next widget.
 ASSET_DIRECTORY = Path(__file__).parents[2] / "selfdrive/assets"
 
 
@@ -468,7 +469,7 @@ class _Canvas:
       if key in extra and not any(data[3::4]):
         continue
       if x + width > MAX_SHEET_WIDTH:
-        x, y, row_height = 0, y + row_height, 0
+        x, y, row_height = 0, y + row_height + SPRITE_GUTTER, 0
       sprites[key] = {'x': x, 'y': y, 'width': width, 'height': height, 'offsetX': offset_x, 'offsetY': offset_y,
                       'visible': any(data[3::4])}
       if horizon_art:
@@ -489,7 +490,7 @@ class _Canvas:
             ink_left, ink_right = self.fonts.horizontal_ink(text, role, size)
             left, right = min(left, max(0, math.floor(start + ink_left))), max(right, min(width, math.ceil(start + ink_right)))
         sprites[key]['ink'] = [left, int(rows[0]), right - left, int(rows[-1] - rows[0] + 1)]
-      x += width
+      x += width + SPRITE_GUTTER
       row_height = max(row_height, height)
       captures.append((key, data))
     sheet_width = max(slot['x'] + slot['width'] for slot in sprites.values())

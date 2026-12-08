@@ -219,7 +219,7 @@ export class LayoutPreviewFeed {
     const stale = () => !this.active || item.version !== this.version || request.signal.aborted
     const work = (async () => {
       const cacheKey = item.profile + "\n" + item.scene
-      const slot = this.store && (typeof location !== "undefined" ? location.pathname : "") + (item.profile === "large" ? "\nhorizon-v2" : "") + "\n" + cacheKey
+      const slot = this.store && (typeof location !== "undefined" ? location.pathname : "") + (item.profile === "large" ? "\nhorizon-v2" : "") + (this.art ? "\nwidget-art-v2" : "") + "\n" + cacheKey
       let saved = null
       if (slot) {
         try {
