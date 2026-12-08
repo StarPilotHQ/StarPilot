@@ -38,7 +38,11 @@ def test_unavailable_primary_uses_the_official_mirror(failure):
 
 
 def test_primary_can_authoritatively_report_no_branch():
-  assert update_source(GITLAB, lambda url: '' if url == GITHUB else pytest.fail('queried mirror')) == (GITHUB, '', True)
+  def probe(url):
+    assert url == GITHUB
+    return ''
+
+  assert update_source(GITLAB, probe) == (GITHUB, '', True)
 
 
 @pytest.mark.parametrize('fork', ['https://gitlab.com/someone/starpilot.git', 'https://github.com/starpilothq/starpilot-copy',

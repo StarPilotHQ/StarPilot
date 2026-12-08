@@ -81,7 +81,7 @@ def lead_recovery_speed(lead, speed, target_speed, follow_seconds):
   lead_speed = min(lead.vLead, lead.vLeadK)
   if lead.dRel <= DISTANT_LEAD_MIN_GAP or lead.aLeadK <= -.25 or lead_speed < max(4.5, speed - .9):
     return speed
-  # Keep one metre of extra room when recovering toward a lower speed than set speed.
+  # Keep one meter of extra room when recovering toward a lower speed than set speed.
   room = lead.dRel - 12.
   return min(target_speed, room / follow_seconds,
              (room + lead_speed * DISTANT_LEAD_LOOKAHEAD) / (follow_seconds + DISTANT_LEAD_LOOKAHEAD))

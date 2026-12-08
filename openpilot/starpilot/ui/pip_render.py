@@ -381,6 +381,7 @@ class PiPRenderer:
         if software:
           self._draw_software(frame, rect, crop, invert, warning, gain, saturation, side)
         else:
+          assert shader is not None and texture is not None
           self._draw(shader, texture, frame, rect, crop.x, crop.y, crop.size, invert, warning=warning, gain=gain,
                      saturation=saturation)
       if submit is None:

@@ -698,10 +698,11 @@ class Updater:
 
     pending = getattr(self, '_pending_conflict', None)
     self._pending_conflict = None
-    if retry_conflict and (pending is None or pending[:2] != (branch, commit)):
-      raise FastUpdateError('The update warning expired. Check for updates again.')
+    approved_conflict = None
     if retry_conflict:
-      selected_commit, rollback, automatic = pending[3:]
+      if pending is None or pending[:2] != (branch, commit):
+        raise FastUpdateError('The update warning expired. Check for updates again.')
+      approved_conflict, selected_commit, rollback, automatic = pending[2:]
     source = PhysicalSource()
 
     def parked():
@@ -763,7 +764,7 @@ class Updater:
       outcome = fast_update(Path(BASEDIR), branch, expected_commit=commit, params=self.params, parked=parked,
                          current_os=HARDWARE.get_os_version(), invalidate=invalidate, rollback=rollback, progress=installed_progress,
                          selected_commit=selected_commit, versions_only=versions_only,
-                         **({'approved_conflict': pending[2]} if retry_conflict else {}))
+                         **({'approved_conflict': approved_conflict} if approved_conflict is not None else {}))
       if retry_conflict and rollback:
         self.params.put_bool(AUTOMATIC_DOWNLOADS, False, block=True)
       return outcome
