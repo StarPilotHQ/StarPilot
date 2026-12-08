@@ -76,7 +76,7 @@ class FeatureSettingsCompact:
     for direction in (0,) if stepper else directions:
       label = row.label.lower() + (" set " + row.repair_value.lower() if row.repair_value else "" if stepper else
                                    " −" if direction < 0 else " +" if row.step else "")
-      detail = value_text(row) if row.key == "LaneCenteringStrength" else (row.value + " " + row.unit).strip()
+      detail = short = value_text(row) if row.key == "LaneCenteringStrength" else (row.value + " " + row.unit).strip()
       if row.learned_value:
         detail += " · " + row.learned_value
       elif value_reason(row):
@@ -95,7 +95,7 @@ class FeatureSettingsCompact:
       switch = (board.enabled() and not row.step and not row.repair_value and tuple(row.choices) == ("Off", "On") and
                 row.value in row.choices)
       if stepper:
-        button = BigStepper(label, detail, clicked)
+        button = BigStepper(label, short, clicked)
       elif switch:
         button = BigToggle(label, (row.learned_value or value_reason(row)).lower(), row.value == "On")
         def toggled(_checked, button=button, saved=row.value == "On", clicked=clicked) -> None:

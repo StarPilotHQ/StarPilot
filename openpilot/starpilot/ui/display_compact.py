@@ -46,7 +46,7 @@ class DisplayCompact:
           if request is not None and self.session.display_request(request):
             self._populate(page)
         if stepper:
-          button = BigStepper(label, description.lower(), clicked)
+          button = BigStepper(label, (row.value + (" " + row.unit if row.unit else "")).lower(), clicked)
         else:
           button = BigButton(label, description.lower())
           button.set_enabled(row_change(row, direction) is not None)

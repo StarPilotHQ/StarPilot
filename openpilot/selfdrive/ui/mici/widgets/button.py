@@ -23,9 +23,10 @@ COMPLICATION_SIZE    = 36
 LABEL_COLOR          = rl.Color(255, 255, 255, int(255 * 0.9))
 COMPLICATION_GREY    = rl.Color(0xAA, 0xAA, 0xAA, 255)
 PRESSED_SCALE = 1.15 if DO_ZOOM else 1.07
-BOARD_LABEL_SIZE = 24
-BOARD_VALUE_SIZE = 19
-BOARD_ICON_SIZE = 30
+BOARD_LABEL_SIZE = 36
+BOARD_LABEL_MIN = 24
+BOARD_VALUE_SIZE = 24
+BOARD_ICON_SIZE = 36
 
 
 class ScrollState(Enum):
@@ -130,7 +131,7 @@ class BigCircleButton(BaseButton):
 
   def _draw_board_content(self) -> None:
     color = board.TEXT if self.enabled else board.TEXT_DIM
-    self._draw_board_icon(self._txt_icon, self._rect.x + self._rect.width / 2, self._rect.y + self._rect.height / 2, 52, color)
+    self._draw_board_icon(self._txt_icon, self._rect.x + self._rect.width / 2, self._rect.y + self._rect.height / 2, 62, color)
 
   def _render(self, _):
     if self._board:
@@ -182,7 +183,7 @@ class BigCircleToggle(BigCircleButton):
 
   def _draw_board_content(self) -> None:
     super()._draw_board_content()
-    rl.draw_circle_v(rl.Vector2(self._rect.x + self._rect.width / 2, self._rect.y + 12), 6,
+    rl.draw_circle_v(rl.Vector2(self._rect.x + self._rect.width / 2, self._rect.y + 12), 8,
                      board.ACCENT if self._checked else board.TRACK)
 
   def _draw_content(self, btn_y: float):
@@ -363,15 +364,21 @@ class BigButton(BaseButton):
       self._draw_board_icon(self._txt_icon, rect.x + rect.width - pad - (icon_width - 8) / 2, rect.y + 12 + BOARD_ICON_SIZE / 2,
                             BOARD_ICON_SIZE, board.TEXT if self.enabled else board.TEXT_DIM, rotation)
     self._label.set_color(board.TEXT if self.enabled else board.TEXT_DIM)
-    value_height = self._sub_label.font_size * FONT_SCALE if self.value or self._board_accessory_width() else 0
-    label_rect = rl.Rectangle(rect.x + pad, rect.y + 10, rect.width - pad * 2 - icon_width, rect.height - 20 - value_height)
-    while self._label.font_size > 18 and self._label.get_content_height(int(label_rect.width)) > label_rect.height:
+    accessory = self._board_accessory_width()
+    value_height = self._sub_label.font_size * FONT_SCALE if self.value else 0
+    self._label.set_alignment_vertical(TextAlignmentVertical.TOP if self.value else TextAlignmentVertical.MIDDLE)
+    label_rect = rl.Rectangle(rect.x + pad, rect.y + 6, rect.width - pad * 2 - max(icon_width, 0 if self.value else accessory),
+                              rect.height - 12 - value_height)
+    font = gui_app.font(FontWeight.BOLD)
+    words = self._label.text.split()
+    while self._label.font_size > BOARD_LABEL_MIN and (
+      self._label.get_content_height(int(label_rect.width)) > label_rect.height or
+      max((measure_text_cached(font, word, self._label.font_size).x for word in words), default=0) > label_rect.width):
       self._label.set_font_size(self._label.font_size - 2)
     self._label.render(label_rect)
     if self.value:
-      top = label_rect.y + min(label_rect.height, self._label.get_content_height(int(label_rect.width))) + 2
-      self._draw_subtitle(rl.Rectangle(rect.x + pad, top, rect.width - pad * 2 - self._board_accessory_width(),
-                                       rect.y + rect.height - 10 - top))
+      top = label_rect.y + min(label_rect.height, self._label.get_content_height(int(label_rect.width)))
+      self._draw_subtitle(rl.Rectangle(rect.x + pad, top, rect.width - pad * 2 - accessory, rect.y + rect.height - 8 - top))
     self._draw_board_accessory()
 
   def _board_info(self) -> bool:
@@ -439,11 +446,11 @@ class BigToggle(BigButton):
     self._draw_pill(x, y, self._checked)
 
   def _board_accessory_width(self) -> float:
-    return 66
+    return 78
 
   def _draw_board_accessory(self) -> None:
-    board.switch(self._rect.x + self._rect.width - self.BOARD_PADDING - 58, self._rect.y + self._rect.height - 42,
-                 self._checked, available=self.enabled)
+    y = self._rect.y + (self._rect.height - 46 if self.value else (self._rect.height - 36) / 2)
+    board.switch(self._rect.x + self._rect.width - self.BOARD_PADDING - 68, y, self._checked, available=self.enabled)
 
 
 class BigMultiToggle(BigToggle):
@@ -478,10 +485,10 @@ class BigMultiToggle(BigToggle):
       y += 35
 
   def _board_accessory_width(self) -> float:
-    return len(self._options) * 16 + 4
+    return len(self._options) * 20 + 4
 
   def _draw_board_accessory(self) -> None:
-    board.dots(self._rect.x + self._rect.width - self.BOARD_PADDING - 5, self._rect.y + self._rect.height - 20,
+    board.dots(self._rect.x + self._rect.width - self.BOARD_PADDING - 7, self._rect.y + self._rect.height - 24,
                len(self._options), self._options.index(self.value))
 
 
@@ -522,8 +529,8 @@ class GreyBigButton(BigButton):
     return super()._subtitle_width_hint()
 
   def _board_changed(self) -> None:
-    self._label.set_font_size(22 if self._board else 36)
-    self._sub_label.set_font_size(18 if self._board else 36)
+    self._label.set_font_size(28 if self._board else 36)
+    self._sub_label.set_font_size(24 if self._board else 36)
     self._label.set_alignment_vertical(TextAlignmentVertical.TOP if self._board or self.value else TextAlignmentVertical.BOTTOM)
     self._sub_label.set_alignment_vertical(TextAlignmentVertical.TOP if self._board else
                                            TextAlignmentVertical.MIDDLE if not self._label.text else TextAlignmentVertical.BOTTOM)
@@ -542,8 +549,8 @@ class GreyBigButton(BigButton):
     key = (self._label.text, self.value, self._txt_icon is not None)
     if getattr(self, "_board_fit", None) is None or self._board_fit[0] != key:
       size = (float(board.TILE_WIDTH), float(board.ROW))
-      for size in ((board.TILE_WIDTH, board.ROW), (board.TILE_WIDTH, board.TALL), (300, board.TALL), (400, board.TALL), (500, board.TALL)):
-        if sum(self._board_heights(size[0])) + 26 + (BOARD_ICON_SIZE if self._txt_icon else 0) <= size[1]:
+      for size in ((board.TILE_WIDTH, board.ROW), (board.TILE_WIDTH, board.TALL), (340, board.TALL), (430, board.TALL), (516, board.TALL)):
+        if sum(self._board_heights(size[0])) + 22 + (BOARD_ICON_SIZE if self._txt_icon else 0) <= size[1]:
           break
       self._board_fit = (key, (float(size[0]), float(size[1])))
     return self._board_fit[1]
@@ -553,7 +560,7 @@ class GreyBigButton(BigButton):
 
   def _draw_board_content(self) -> None:
     rect, pad = self._rect, self.BOARD_PADDING
-    top = rect.y + 10
+    top = rect.y + 8
     if self._txt_icon:
       self._draw_board_icon(self._txt_icon, rect.x + pad + BOARD_ICON_SIZE / 2, top + BOARD_ICON_SIZE / 2, BOARD_ICON_SIZE, board.TEXT)
       top += BOARD_ICON_SIZE + 4
@@ -561,7 +568,7 @@ class GreyBigButton(BigButton):
     self._label.set_color(board.MUTED if self.value else board.TEXT)
     if title:
       self._label.render(rl.Rectangle(rect.x + pad, top, rect.width - pad * 2, title + 4))
-      top += title + 4
+      top += title + 2
     if self.value:
       self._draw_subtitle(rl.Rectangle(rect.x + pad, top, rect.width - pad * 2, rect.y + rect.height - 8 - top))
 
@@ -581,29 +588,51 @@ class BigStepper(BigButton):
     self._step_callback = step_callback
     self._label._wrap_text = False
 
+  def _board_changed(self) -> None:
+    super()._board_changed()
+    self._sub_label.set_font_size(32 if self._board else COMPLICATION_SIZE)
+    self._sub_label.set_alignment(TextAlignment.CENTER if self._board else TextAlignment.LEFT)
+    self._sub_label.set_text_color(board.VALUE if self._board else COMPLICATION_GREY)
+
   def _handle_mouse_release(self, mouse_pos: MousePos):
     super()._handle_mouse_release(mouse_pos)
     self._step_callback(-1 if mouse_pos.x < self._rect.x + self._rect.width / 2 else 1)
 
   def _board_size(self) -> tuple[float, float]:
-    width = measure_text_cached(gui_app.font(FontWeight.BOLD), self._label.text, BOARD_LABEL_SIZE).x + self.BOARD_PADDING * 2 + 2
-    return min(max(float(board.TILE_WIDTH), width), 340.0), board.ROW
+    width = measure_text_cached(gui_app.font(FontWeight.BOLD), self._label.text, 26).x
+    return board.TILE_WIDTH, board.ROW if width <= board.TILE_WIDTH - self.BOARD_PADDING * 2 else board.TALL
 
   def _draw_board_content(self) -> None:
     rect, pad = self._rect, self.BOARD_PADDING
-    self._label.set_color(board.TEXT if self.enabled else board.TEXT_DIM)
-    self._label.render(rl.Rectangle(rect.x + pad, rect.y + 8, rect.width - pad * 2, 28))
-    self._sub_label.set_alignment_vertical(TextAlignmentVertical.TOP)
-    self._sub_label.render(rl.Rectangle(rect.x + pad, rect.y + 36, rect.width - pad * 2, 24))
-    self._sub_label.set_alignment_vertical(TextAlignmentVertical.BOTTOM)
-    width = (rect.width - 20 - board.GAP) / 2
     color = board.TEXT if self.enabled else board.TEXT_DIM
+    self._label.set_color(color)
+    width = int(rect.width - pad * 2)
+    tall = rect.height > board.ROW
+    title = rect.height - (88 if tall else 62)
+    font = gui_app.font(FontWeight.BOLD)
+    self._label._wrap_text = tall
+    self._label.set_font_size(34)
+    while self._label.font_size > 24 and (
+      self._label.get_content_height(width) > title if tall else
+      measure_text_cached(font, self._label.text, self._label.font_size).x > width):
+      self._label.set_font_size(self._label.font_size - 2)
+    self._label.set_alignment_vertical(TextAlignmentVertical.MIDDLE)
+    self._label.render(rl.Rectangle(rect.x + pad, rect.y + 6, width, title))
+    height = 72 if tall else 48
+    top = rect.y + rect.height - height - 8
+    self._sub_label.set_font_size(44 if tall else 32)
+    while (self._sub_label.font_size > 22 and
+           measure_text_cached(gui_app.font(FontWeight.ROMAN), self.value, self._sub_label.font_size).x > rect.width - 160):
+      self._sub_label.set_font_size(self._sub_label.font_size - 2)
+    self._sub_label.set_alignment_vertical(TextAlignmentVertical.MIDDLE)
+    self._sub_label.render(rl.Rectangle(rect.x + 78, top, rect.width - 156, height))
+    self._sub_label.set_alignment_vertical(TextAlignmentVertical.BOTTOM)
     for index in range(2):
-      x, y = rect.x + 10 + index * (width + board.GAP), rect.y + rect.height - 40
-      board.rounded(x, y, width, 30, 10, board.TRACK)
-      rl.draw_rectangle_rec(rl.Rectangle(x + width / 2 - 8, y + 13.5, 16, 3), color)
+      x, middle = rect.x + 8 + index * (rect.width - 16 - 66), top + height / 2
+      board.rounded(x, top, 66, height, 14, board.TRACK)
+      rl.draw_rectangle_rec(rl.Rectangle(x + 33 - 12, middle - 2, 24, 4), color)
       if index:
-        rl.draw_rectangle_rec(rl.Rectangle(x + width / 2 - 1.5, y + 7, 3, 16), color)
+        rl.draw_rectangle_rec(rl.Rectangle(x + 33 - 2, middle - 12, 4, 24), color)
 
 
 class BigPillButton(BigButton):

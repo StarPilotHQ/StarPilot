@@ -20,6 +20,7 @@ class HomeActionKind(StrEnum):
   OPEN_TOGGLES = "open_toggles"
   OPEN_PAIRING = "open_pairing"
   SET_EXPERIMENTAL = "set_experimental"
+  OPEN_DESTINATION = "open_destination"
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,36 @@ class HomeState:
 class HomeAction:
   kind: HomeActionKind
   value: bool | None = None
+  destination: str = ""
+
+
+BOARD_DESTINATIONS = {"network": "network", "mode": "toggles", "bluetooth": "bluetooth", "chestnut": "driving_model",
+                      "jetlink": "driving_model", "microphone": "toggles"}
+
+
+def board_tiles(state: HomeState) -> tuple[str, ...]:
+  kinds = ["network", "mode"]
+  if state.bluetooth:
+    kinds.append("bluetooth")
+  if state.gpu_present or state.gpu_state in ("loading", "active", "failed", "uncompiled"):
+    kinds.append("chestnut")
+  if state.jetlink in ("plugged", "connected"):
+    kinds.append("jetlink")
+  if state.recording_audio:
+    kinds.append("microphone")
+  return tuple((kinds + ["settings"] * 4)[:4])
+
+
+def board_tile(index: int) -> tuple[float, float, float, float]:
+  return 318 + index % 2 * 108, 12 + index // 2 * 112, 100, 104
+
+
+def board_tile_at(state: HomeState, x: float, y: float) -> str | None:
+  for index, kind in enumerate(board_tiles(state)):
+    left, top, width, height = board_tile(index)
+    if left <= x < left + width and top <= y < top + height:
+      return kind
+  return None
 
 
 class HomeInput:
@@ -136,7 +167,15 @@ class HomeInput:
     if self._long_press_handled:
       return
     if self.profile == Profile.COMPACT:
-      if 0 <= x < 536 and 0 <= y < 240:
+      if state.board and 0 <= x < 536 and 0 <= y < 240:
+        destination = BOARD_DESTINATIONS.get(board_tile_at(state, x, y) or "", "")
+        if x >= 412 and y >= 180:
+          self.emit(HomeAction(HomeActionKind.OPEN_ALERTS, destination=destination))
+        elif destination:
+          self.emit(HomeAction(HomeActionKind.OPEN_DESTINATION, destination=destination))
+        else:
+          self.emit(HomeAction(HomeActionKind.OPEN_SETTINGS))
+      elif 0 <= x < 536 and 0 <= y < 240:
         # Right edge is upstream's alerts pill zone (mici ALERTS_ZONE_WIDTH); without alerts it opens settings
         self.emit(HomeAction(HomeActionKind.OPEN_ALERTS if x >= 536 - 180 else HomeActionKind.OPEN_SETTINGS))
     elif px < 300 and 50 <= x <= 250 and 35 <= y <= 152:

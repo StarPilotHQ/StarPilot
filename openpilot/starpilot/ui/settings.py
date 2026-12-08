@@ -126,21 +126,30 @@ class SettingsView:
         available = state.destination(destination).available
         board.tile(rl.Rectangle(x, top, tile_width, tile_height), available=available)
         rl.draw_rectangle_rec(rl.Rectangle(x + 16, top, tile_width - 32, 3), rl.Color(accent.r, accent.g, accent.b, 220 if available else 70))
-        rl.draw_circle_v(rl.Vector2(x + 30, top + 34), 20, rl.Color(accent.r, accent.g, accent.b, 50))
+        center = rl.Vector2(x + 46, top + tile_height / 2)
+        rl.draw_circle_v(center, 32, rl.Color(accent.r, accent.g, accent.b, 50))
         if filename is not None:
           icon = self.assets.image(filename, width, height)
-          scale = 24 / max(icon.width, icon.height)
+          scale = 40 / max(icon.width, icon.height)
           tint = rl.Color((accent.r + 255) // 2, (accent.g + 255) // 2, (accent.b + 255) // 2, 255 if available else 90)
           rl.draw_texture_pro(icon, rl.Rectangle(0, 0, icon.width, icon.height),
-                              rl.Rectangle(x + 30, top + 34, icon.width * scale, icon.height * scale),
+                              rl.Rectangle(center.x, center.y, icon.width * scale, icon.height * scale),
                               rl.Vector2(icon.width * scale / 2, icon.height * scale / 2), 0, tint)
         else:
-          rl.draw_ring(rl.Vector2(x + 30, top + 34), 7, 10, 0, 360, 24, rl.Color(accent.r, accent.g, accent.b, 255 if available else 90))
-        size = 21
-        while size > 15 and self.fonts.measure(text, FontRole.SEMI_BOLD, size).width > tile_width - 24:
+          rl.draw_ring(center, 11, 16, 0, 360, 32, rl.Color(accent.r, accent.g, accent.b, 255 if available else 90))
+        room = tile_width - 92 - 12
+        lines, size = [text], 32
+        if self.fonts.measure(text, FontRole.SEMI_BOLD, size).width > room and " " in text:
+          words = text.split(" ")
+          lines = min(([" ".join(words[:cut]), " ".join(words[cut:])] for cut in range(1, len(words))),
+                      key=lambda pair: max(self.fonts.measure(part, FontRole.SEMI_BOLD, size).width for part in pair))
+        while size > 20 and max(self.fonts.measure(line, FontRole.SEMI_BOLD, size).width for line in lines) > room:
           size -= 1
-        self.fonts.draw(text, FontRole.SEMI_BOLD, size, round(x + 12), round(top + 66 + (21 - size) / 2),
-                        board.TEXT if available else board.TEXT_DIM)
+        pitch = size + 2
+        start = top + (tile_height - pitch * len(lines)) / 2
+        for row, line in enumerate(lines):
+          self.fonts.draw(line, FontRole.SEMI_BOLD, size, round(x + 92), round(start + row * pitch),
+                          board.TEXT if available else board.TEXT_DIM)
     finally:
       clip.end_scissor_mode()
     overflow = board.hub_content(len(menu)) - 536

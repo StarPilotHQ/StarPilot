@@ -7,8 +7,8 @@ GAP = 8
 TOP = 16
 ROW = 104
 TALL = ROW * 2 + GAP
-TILE_WIDTH = 224
-HUB_WIDTH = 160
+TILE_WIDTH = 258
+HUB_WIDTH = 258
 HUB_PITCH = HUB_WIDTH + GAP
 RADIUS = 16
 
@@ -55,7 +55,7 @@ def tile(rect: rl.Rectangle, *, pressed: bool = False, available: bool = True, i
   rounded(rect.x, rect.y, rect.width, rect.height, RADIUS, color)
 
 
-def switch(x: float, y: float, on: bool, *, available: bool = True, width: float = 58, height: float = 30) -> None:
+def switch(x: float, y: float, on: bool, *, available: bool = True, width: float = 68, height: float = 36) -> None:
   alpha = 255 if available else 110
   track = ACCENT if on else TRACK
   rounded(x, y, width, height, height / 2, rl.Color(track.r, track.g, track.b, alpha))
@@ -66,7 +66,7 @@ def switch(x: float, y: float, on: bool, *, available: bool = True, width: float
 
 def dots(x: float, y: float, count: int, selected: int) -> None:
   for index in range(count):
-    rl.draw_circle_v(rl.Vector2(x - (count - 1 - index) * 16, y), 5, ACCENT if index == selected else TRACK)
+    rl.draw_circle_v(rl.Vector2(x - (count - 1 - index) * 20, y), 7, ACCENT if index == selected else TRACK)
 
 
 def columns(sizes: list[tuple[float, float]]) -> tuple[list[tuple[float, float]], float]:

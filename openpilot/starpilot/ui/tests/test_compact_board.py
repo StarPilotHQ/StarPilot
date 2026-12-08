@@ -6,6 +6,7 @@ import pytest
 
 from openpilot.selfdrive.ui.mici.widgets import button
 from openpilot.starpilot.ui import board
+from openpilot.starpilot.ui.home_state import HomeAction, HomeActionKind, HomeInput, HomeMode, HomeState, board_tile_at, board_tiles
 from openpilot.starpilot.ui.onroad_customization import default_document, validate_document
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.raylib import rl
@@ -74,7 +75,7 @@ def test_every_tile_stays_on_screen_rows():
 
 def test_hub_tiles_match_hit_targets():
   availability = tuple(DestinationAvailability(d, True) for d in Destination)
-  state = SettingsState(board=True, compact_scroll_x=-168.0, availability=availability)
+  state = SettingsState(board=True, compact_scroll_x=-266.0, availability=availability)
   menu = compact_menu(state)
   hits = SettingsInput(Profile.COMPACT, lambda _action: None)
   for index, item in enumerate(menu):
@@ -84,7 +85,7 @@ def test_hub_tiles_match_hit_targets():
   assert hits._target(5, 120, state) is None
   legacy = replace(state, board=False, compact_scroll_x=0.0)
   assert hits._target(200, 120, legacy) == menu[0][0]
-  assert board.hub_content(len(menu)) == 20 + (len(menu) + 1) // 2 * 168 - 8
+  assert board.hub_content(len(menu)) == 20 + (len(menu) + 1) // 2 * 266 - 8
 
 
 def test_buttons_resize_for_the_board_and_restore(drawn):
@@ -94,7 +95,7 @@ def test_buttons_resize_for_the_board_and_restore(drawn):
   legacy = [(card.rect.width, card.rect.height) for card in cards]
   for card in cards:
     card.sync_board(True)
-  assert [(card.rect.width, card.rect.height) for card in cards[:5]] == [(224, 104)] * 4 + [(104, 104)]
+  assert [(card.rect.width, card.rect.height) for card in cards[:5]] == [(258, 104)] * 4 + [(104, 104)]
   assert (cards[5].rect.width, cards[5].rect.height) == legacy[5]
   for card in cards[:4]:
     card.set_position(10, 16)
@@ -124,6 +125,59 @@ def test_stepper_steps_down_on_the_left_and_up_on_the_right(drawn):
   card._handle_mouse_release(MousePos(20, 60))
   card._handle_mouse_release(MousePos(10 + card.rect.width - 10, 60))
   assert steps == [-1, 1]
+  assert card.rect.height == board.ROW
+  long = button.BigStepper("minimum lane change speed", "20 mph", steps.append)
+  long.sync_board(True)
+  assert long.rect.height == board.TALL
+  long.set_position(10, 16)
+  long._render(long.rect)
+  for _text, top, bottom in drawn[long._label] + drawn[long._sub_label]:
+    assert long.rect.y <= top and bottom <= long.rect.y + long.rect.height + 1
+
+
+def test_long_words_shrink_instead_of_breaking(drawn):
+  card = button.BigToggle("experimental mode")
+  card.sync_board(True)
+  card.set_position(10, 16)
+  card._render(card.rect)
+  assert [text for text, _top, _bottom in drawn[card._label]] == ["experimental", "mode"]
+
+
+def home(**changes):
+  return HomeState(version="7.0.3", commit="abc", commit_date="", model_label="Lightspeed 2", description="", mode=HomeMode.CHILL,
+                   experimental_enabled=False, experimental_available=True, stats=None, board=True, **changes)
+
+
+def test_home_tiles_follow_the_shown_statuses():
+  assert board_tiles(home()) == ("network", "mode", "settings", "settings")
+  assert board_tiles(home(bluetooth="on", gpu_present=True, jetlink="connected", recording_audio=True)) == (
+    "network", "mode", "bluetooth", "chestnut")
+  assert board_tile_at(home(), 320, 14) == "network" and board_tile_at(home(), 520, 220) == "settings"
+  assert board_tile_at(home(), 100, 100) is None and board_tile_at(home(), 421, 60) is None
+
+
+def test_home_tile_taps_open_their_destination():
+  actions = []
+  hits = HomeInput(Profile.COMPACT, actions.append)
+  state = home(bluetooth="on", gpu_present=True)
+
+  def tap(x, y, tapped=state):
+    actions.clear()
+    hits.press(x, y, 0.0)
+    hits.release(x, y, 0.1, tapped)
+    return actions[0]
+
+  assert tap(368, 64) == HomeAction(HomeActionKind.OPEN_DESTINATION, destination="network")
+  assert tap(476, 64) == HomeAction(HomeActionKind.OPEN_DESTINATION, destination="toggles")
+  assert tap(368, 150) == HomeAction(HomeActionKind.OPEN_DESTINATION, destination="bluetooth")
+  assert tap(450, 150) == HomeAction(HomeActionKind.OPEN_DESTINATION, destination="driving_model")
+  assert tap(476, 200) == HomeAction(HomeActionKind.OPEN_ALERTS, destination="driving_model")
+  assert tap(100, 100) == HomeAction(HomeActionKind.OPEN_SETTINGS)
+  assert tap(476, 64, home()) == HomeAction(HomeActionKind.OPEN_DESTINATION, destination="toggles")
+  assert tap(368, 150, home()) == HomeAction(HomeActionKind.OPEN_SETTINGS)
+  legacy = replace(state, board=False)
+  assert tap(476, 64, legacy) == HomeAction(HomeActionKind.OPEN_ALERTS)
+  assert tap(100, 100, legacy) == HomeAction(HomeActionKind.OPEN_SETTINGS)
 
 
 def test_scroller_uses_the_grid_only_when_enabled(drawn, monkeypatch):
@@ -136,8 +190,8 @@ def test_scroller_uses_the_grid_only_when_enabled(drawn, monkeypatch):
   assert len({item.rect.y for item in items}) == 1
   board.set_enabled(True)
   view._layout()
-  assert [(item.rect.x, item.rect.y) for item in items] == [(10, 16), (10, 128), (242, 16), (242, 128), (474, 16)]
-  assert view.content_size == 474 + 224 + 10
+  assert [(item.rect.x, item.rect.y) for item in items] == [(10, 16), (10, 128), (276, 16), (276, 128), (542, 16)]
+  assert view.content_size == 542 + 258 + 10
   view.set_grid(False)
   view._layout()
   assert [item.rect.width for item in items] == [402] * 5
