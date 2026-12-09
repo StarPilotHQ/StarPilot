@@ -28,7 +28,7 @@ def parser():
 
 def feed_lkas(ci, packer, levels, index, cruise=1):
   now = 1_000_000_000 + index * 10_000_000
-  _, frames = tick(SimpleNamespace(update=lambda _: None), packer, now, index)
+  _, frames = tick(SimpleNamespace(CP=ci.CP, update=lambda _: None), packer, now, index)
   frames = [m for m in frames if m[0] != 0x1E1]
   for level in levels:
     frames.append(packer.make_can_msg('ASCMSteeringButton', 0, {'ACCButtons': cruise, 'ACCAlwaysOne': 1,

@@ -36,10 +36,11 @@ def _load_extension(name: str, path: Path):
 
 
 def select_accelerated_backend() -> None:
+  forced = os.getenv(FORCE_ENV) == "1"
   if ("raylib_nb" in sys.modules or _BACKEND in sys.modules or _ADAPTER in sys.modules
       or os.getenv("RAYLIB_BACKEND", "").strip().lower() not in ("", "comma")
       or not Path("/AGNOS").is_file()
-      or not (os.getenv(FORCE_ENV) == "1" or high_resolution_panel(Path("/sys/class/drm")))):
+      or not (forced or high_resolution_panel(Path("/sys/class/drm")))):
     return
   try:
     adapter = _load_extension(_ADAPTER, _GPU_PATH / "_raylib_extra.so")
@@ -49,3 +50,7 @@ def select_accelerated_backend() -> None:
     return
   sys.modules[_ADAPTER] = adapter
   sys.modules[_BACKEND] = backend
+  if not forced:
+    # AGNOS's Raylib writes the panel's color calibration into the display hardware, where it persists.
+    # This GPU backend would apply it a second time in its shader, which tints the screen yellow.
+    os.environ["DISABLE_COLOR_CORRECTION"] = "1"

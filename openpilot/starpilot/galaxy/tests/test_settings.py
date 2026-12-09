@@ -384,13 +384,13 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     page = self.page("appearance")
     rows = {row["label"]: (index, row) for index, row in enumerate(page["rows"])}
     self.assertEqual([rows[label][1]["value"] for label in
-                      ("Hide Personality Alerts", "Wheel brake and acceleration colors", "C4 amber signal border", "C4 red blind-spot border")],
+                      ("Hide Personality Alerts", "Wheel brake and acceleration colors", "C4 turn signal animation", "C4 red blind-spot border")],
                      ["Off", "Off", "Off", "On"])
     # Layout owns widgets/timer/Rainbow Road.
     self.assertFalse({"Stopped Timer", "Show Torque Bar", "Rainbow Road", "Hide Driver Monitoring Icon"} & rows.keys())
-    self.assertFalse(rows["C4 amber signal border"][1]["confirm"])
-    intent = self.gateway.preview(page["view"], rows["C4 amber signal border"][0], 1, self.session, self.generation)
-    self.assertEqual(intent["question"], "Save C4 amber signal border as On? This changes only the display.")
+    self.assertFalse(rows["C4 turn signal animation"][1]["confirm"])
+    intent = self.gateway.preview(page["view"], rows["C4 turn signal animation"][0], 1, self.session, self.generation)
+    self.assertEqual(intent["question"], "Save C4 turn signal animation as On? This changes only the display.")
     alerts = self.gateway.preview(page["view"], rows["Hide Personality Alerts"][0], 1, self.session, self.generation)
     self.assertEqual(alerts["question"], "Save Hide Personality Alerts as On? This changes only the display.")
     self.assertIsNone(read_visibility(self.params, "SignalMetrics").raw)
@@ -399,7 +399,7 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertEqual(read_visibility(self.params, "SignalMetrics").raw, b"1")
     self.context.value = AuthorityContext(True, None, None)
     page = self.page("appearance")
-    signal = next(i for i, row in enumerate(page["rows"]) if row["label"] == "C4 amber signal border")
+    signal = next(i for i, row in enumerate(page["rows"]) if row["label"] == "C4 turn signal animation")
     intent = self.gateway.preview(page["view"], signal, -1, self.session, self.generation)
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
     self.assertEqual(read_visibility(self.params, "SignalMetrics").raw, b"0")
@@ -439,7 +439,7 @@ class SettingsGatewayTest(SettingsGatewayFixture):
   def test_onroad_visual_choice_rechecks_session_and_vehicle_source(self):
     self.context.value = AuthorityContext(False, None, b"car-a")
     page = self.page("appearance")
-    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "C4 amber signal border")
+    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "C4 turn signal animation")
     intent = self.gateway.preview(page["view"], index, 1, self.session, self.generation)
     with self.assertRaises(SettingsChanged):
       self.gateway.confirm(intent["intent"], self.session, self.generation, session_valid=lambda: False)
@@ -1631,7 +1631,7 @@ class SettingsHttpTest(SettingsHttpFixture):
     cookie = self.login()
     status, page, _ = self.request("/api/settings/pages/appearance", cookie=cookie)
     self.assertEqual(status, 200)
-    signal = next(i for i, row in enumerate(page["rows"]) if row["label"] == "C4 amber signal border")
+    signal = next(i for i, row in enumerate(page["rows"]) if row["label"] == "C4 turn signal animation")
     blindspot = next(i for i, row in enumerate(page["rows"]) if row["label"] == "C4 red blind-spot border")
     self.assertEqual([page["rows"][index]["value"] for index in (signal, blindspot)], ["Off", "On"])
     status, preview, _ = self.request("/api/settings/preview", cookie=cookie,

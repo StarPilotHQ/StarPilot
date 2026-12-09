@@ -23,7 +23,7 @@ LABELS = {
   "StockConfidenceBallWidget": "Use StarPilot Widgets",
   "HideLeadMarker": "Lead Indicator",
   "LeadInfo": "Lead Info",
-  "SignalMetrics": "C4 amber signal border",
+  "SignalMetrics": "C4 turn signal animation",
   "BlindSpotMetrics": "C4 red blind-spot border",
 }
 
