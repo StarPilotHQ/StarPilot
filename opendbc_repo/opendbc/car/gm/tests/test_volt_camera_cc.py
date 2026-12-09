@@ -82,9 +82,10 @@ def test_stock_cruise_parser_and_native_steering(fingerprint, driver):
   assert cs.brakePressed == (driver in ("brake", "f1"))
   assert cs.regenBraking == (driver == "paddle")
   assert safety.safety_config_valid()
-  ci.CC.frame = 12
+  ci.CC.frame = 20
   control = structs.CarControl(enabled=True, latActive=True, actuators={"torque": .03})
   _, frames = ci.apply(control.as_reader(), now + 2)
+  assert all(frame[0] != 0x184 for frame in frames)
   steering = next(frame for frame in frames if frame[0] == 0x180)
   addr, data, bus = steering
   assert bus == 0 and bool(data[0] & 8) == (driver == "none")

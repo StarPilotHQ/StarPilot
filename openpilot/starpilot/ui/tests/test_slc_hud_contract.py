@@ -89,7 +89,7 @@ def test_hidden_set_keeps_control_context_inside_moved_confirmation(profile, mod
   document = default_document()
   document['showMaxSpeed'] = False
   document['layouts']['compact']['max_speed']['enabled'] = False
-  document['layouts']['compact']['speed_limit'].update(x=200, y=16)
+  document['layouts']['compact']['speed_limit'].update(x=200, y=10)
   document = validate_document(document)
   current = state(customization=document, slc_prompt_open=True)
   current = replace(current, longitudinal_overridden=mode == 'pedal', speed_limit=replace(current.speed_limit,
@@ -150,7 +150,7 @@ def test_displayed_proposal_matches_the_decision_during_a_held_override(profile,
 
 def test_moved_transparent_prompt_suppresses_intersecting_current_speed_only(drawing):
   document = default_document()
-  document['layouts']['large']['cruise_limits']['x'] = 800
+  document['layouts']['large']['cruise_limits']['x'] = 400
   current = state(customization=validate_document(document), slc_prompt_open=True, viewport_width=2160)
   font = fonts(Profile.LARGE)
   hud = CurrentSpeedHud(font)
@@ -169,7 +169,7 @@ def test_hidden_set_prompt_suppresses_only_overlapping_optional_text(widget, met
   monkeypatch.setattr('openpilot.starpilot.ui.onroad_weather.draw_weather_icon', Mock())
   document = default_document()
   document['layouts']['compact']['max_speed']['enabled'] = False
-  document['layouts']['compact']['speed_limit'].update(x=200, y=16)
+  document['layouts']['compact']['speed_limit'].update(x=200, y=10)
   document['layouts']['compact'][widget].update(enabled=True, x=330 if widget == 'weather' else 200, y=0)
   current = state(customization=validate_document(document), slc_prompt_open=True)
   view = OnroadView.__new__(OnroadView)
