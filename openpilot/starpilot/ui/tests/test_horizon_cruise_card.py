@@ -58,7 +58,9 @@ def test_every_large_card_uses_the_horizon_design(card, horizon_layout):
 
 def test_3x_default_and_starport_anchors():
   card = horizon_card(horizon_state(horizon_layout=True))
-  left, upper, right, lower = speed_limit_bounds(Profile.LARGE, horizon_state(horizon_layout=True))
+  bounds = speed_limit_bounds(Profile.LARGE, horizon_state(horizon_layout=True))
+  assert bounds is not None
+  left, upper, right, lower = bounds
   right_margin = (HORIZON_CARD_WIDTH - HORIZON_US_OUTLINE[0]) / 2
   assert (card.rect[0] + card.rect[2], card.rect[1]) == (VIEWPORT - 80 + right_margin, 76 - HORIZON_CARD_PAD_Y)
   assert (card.rect[2], card.rect[3]) == pytest.approx((HORIZON_CARD_WIDTH, HORIZON_CARD_HEIGHT))

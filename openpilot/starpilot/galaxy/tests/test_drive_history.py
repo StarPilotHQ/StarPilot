@@ -140,7 +140,8 @@ class DriveHistoryTest(unittest.TestCase):
     for counter in range(4):
       for number in range(3):
         path = self.segment(f'{counter:08x}--aaaaaaaaaa--{number}', 'rlog.zst')
-        os.utime(path, (1_700_000_000 + counter * 100 + number,) * 2)
+        modified = 1_700_000_000 + counter * 100 + number
+        os.utime(path, (modified, modified))
     result = drive_history.DriveHistory(self.root, max_segments_per_route=6, max_segments=6).snapshot()
     self.assertTrue(result['scanIncomplete'])
     self.assertTrue(result['listLimited'])

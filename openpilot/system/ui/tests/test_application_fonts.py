@@ -103,7 +103,7 @@ class TestApplicationFonts(unittest.TestCase):
       self.assertIs(application.font_fallback(bold), bold)
 
       # Unloading assets frees textures, Inter/Unifont fonts, and active fallback font.
-      texture = SimpleNamespace(id=77)
+      texture = application.rl.Texture(id=77)
       app._textures["sample"] = texture
       with patch.object(application.rl, "unload_texture") as unload_texture:
         app.unload_assets()

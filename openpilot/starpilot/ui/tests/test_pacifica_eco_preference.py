@@ -8,6 +8,7 @@ from opendbc.car import gen_empty_fingerprint
 from opendbc.car.chrysler.interface import CarInterface
 from opendbc.car.chrysler.values import CAR
 from openpilot.common.params import Params, params_put
+from openpilot.common.test import require_value
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest, row_change, row_request
@@ -51,7 +52,7 @@ class TestPacificaEcoPreference(unittest.TestCase):
         self.assertTrue(toggle.available)
 
         # Requires parked_preferences authority
-        enable_req = replace(row_change(toggle), confirmation=True)
+        enable_req = replace(require_value(row_change(toggle)), confirmation=True)
         auth["parked_preferences"] = False
         self.assertFalse(owner.apply(enable_req))
         self.assertIsNone(get_raw(saved, "PacificaHybridEcoMaxFutureSpeed"))
@@ -72,7 +73,7 @@ class TestPacificaEcoPreference(unittest.TestCase):
         self.assertTrue(slider.available)
 
         # Step up (+1 -> 5.0) and explicit integer commit (6)
-        step_up = replace(row_change(slider, 1), confirmation=True)
+        step_up = replace(require_value(row_change(slider, 1)), confirmation=True)
         self.assertTrue(owner.apply(step_up))
         self.assertEqual(get_raw(saved, "PacificaHybridEcoMaxFutureSpeed"), b"5")
 
@@ -91,7 +92,7 @@ class TestPacificaEcoPreference(unittest.TestCase):
         # Toggling off writes 0 and hides the slider row
         toggle_on = owner.snapshot("vehicle", parked=True, system_long=False, lateral_context=True, metric=False).rows
         toggle_row = next(r for r in toggle_on if r.key == "PacificaHybridEcoEnabled")
-        self.assertTrue(owner.apply(replace(row_change(toggle_row), confirmation=True)))
+        self.assertTrue(owner.apply(replace(require_value(row_change(toggle_row)), confirmation=True)))
         self.assertEqual(get_raw(saved, "PacificaHybridEcoMaxFutureSpeed"), b"0")
         self.assertEqual(VehicleStartupPreferences.read(saved, enabled=True).pacifica_hybrid_eco_mph, 0)
         after_rows = {r.key for r in owner.snapshot("vehicle", parked=True, system_long=False, lateral_context=True, metric=False).rows}
@@ -106,7 +107,7 @@ class TestPacificaEcoPreference(unittest.TestCase):
       toggle = rows["PacificaHybridEcoEnabled"]
       self.assertEqual(toggle.repair_value, "Off")
       self.assertNotIn("PacificaHybridEcoMaxFutureSpeed", rows)
-      self.assertTrue(owner.apply(replace(row_change(toggle), confirmation=True)))
+      self.assertTrue(owner.apply(replace(require_value(row_change(toggle)), confirmation=True)))
       self.assertEqual(get_raw(saved, "PacificaHybridEcoMaxFutureSpeed"), b"0")
 
   def test_hidden_for_non_hybrid_vehicles(self):

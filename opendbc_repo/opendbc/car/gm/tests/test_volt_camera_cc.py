@@ -16,10 +16,14 @@ from opendbc.car.gm.values import CAR, DBC, VOLT_CAMERA_CC_WORD
 from opendbc.safety.tests.libsafety import libsafety_py
 
 
-@pytest.fixture
-def fingerprint():
+def recorded_camera_cc_fingerprint():
   path = Path(__file__).parent / "testdata" / "volt_2018_camera_cc_fingerprint.json"
   return {int(bus): {int(addr): size for addr, size in messages.items()} for bus, messages in json.loads(path.read_text()).items()}
+
+
+@pytest.fixture
+def fingerprint():
+  return recorded_camera_cc_fingerprint()
 
 
 @pytest.mark.parametrize("release", [False, True])

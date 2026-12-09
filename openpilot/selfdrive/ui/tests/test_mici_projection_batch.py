@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
+
+from openpilot.starpilot.ui.raylib import rl
 import pytest
 
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
@@ -39,7 +41,7 @@ def test_legacy_adjacent_centers_preserve_the_four_lane_boundaries(renderer_clas
 def renderer():
   view = object.__new__(ModelRenderer)
   view._car_space_transform = np.array([[580, -480, 0], [400, 0, -480], [1, 0, 0]], dtype=np.float32)
-  view._clip_region = SimpleNamespace(x=-500, y=-500, width=2160, height=1800)
+  view._clip_region = rl.Rectangle(-500, -500, 2160, 1800)
   return view
 
 
@@ -62,7 +64,7 @@ def test_batch_matches_individual_lane_and_edge_geometry(renderer, lengths, max_
 
 def test_batch_clips_each_line_independently_and_path_hill_filter_is_unchanged(renderer):
   renderer._car_space_transform = np.eye(3, dtype=np.float32)
-  renderer._clip_region = SimpleNamespace(x=0, y=0, width=100, height=100)
+  renderer._clip_region = rl.Rectangle(0, 0, 100, 100)
   lines = [np.array([[0, 0, 0], [20, 50, 1], [30, 99, 1]], dtype=np.float32),
            np.empty((0, 3), dtype=np.float32),
            np.array([[-1, 10, 1], [40, 80, 1], [50, 10, 1]], dtype=np.float32)]

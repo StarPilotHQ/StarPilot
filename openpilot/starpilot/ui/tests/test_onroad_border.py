@@ -35,6 +35,7 @@ class TestOnroadBorder(unittest.TestCase):
   def test_steady_red_blindspot_wins_over_blinker(self):
     current = state(BorderSignals(True, True, True, False))
     left, right = half_colors(current, 0.3)
+    assert left is not None
     self.assertEqual((left.r, left.g, left.b, left.a), (201, 34, 49, 255))
     self.assertIsNone(right)  # 250 ms flicker is off; blindspot remains steady.
     self.assertEqual(half_colors(current, 0.1), (onroad_border.BLINDSPOT_RED, onroad_border.SIGNAL_YELLOW))
