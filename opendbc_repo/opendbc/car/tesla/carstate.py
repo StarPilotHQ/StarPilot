@@ -102,7 +102,7 @@ class CarState(CarStateBase):
       ret.vEgoCluster = ret.vEgo
 
     # Gas pedal
-    ret.gasPressed = cp_party.vl["DI_systemStatus"]["DI_accelPedalPos"] > 0
+    ret.gasPressed = cp_party.vl["DI_speed"]["DI_accelPedalPressed"] == 1
 
     # Brake pedal
     ret.brakePressed = cp_party.vl["ESP_status"]["ESP_driverBrakeApply"] == 2

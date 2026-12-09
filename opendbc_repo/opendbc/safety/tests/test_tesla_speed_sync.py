@@ -119,7 +119,7 @@ class SyncFixture:
     frames = (
       ('DAS_control', 2, {'DAS_aebEvent': car['aeb']}),
       ('DAS_steeringControl', 2, {'DAS_steeringControlType': car['stock_type']}),
-      ('DI_speed', 0, {'DI_vehicleSpeed': car['kph']}),
+      ('DI_speed', 0, {'DI_vehicleSpeed': car['kph'], 'DI_accelPedalPressed': int(car['pedal'] > 0)}),
       ('ESP_B', 0, {'ESP_vehicleSpeed': car['kph'] + car['esp_delta'], 'ESP_wheelSpeedsQF': car['speed_valid'],
                     'ESP_vehicleStandstillSts': int(car['standstill'])}),
       ('EPAS3S_sysStatus', 0, {'EPAS3S_internalSAS': car['angle'], 'EPAS3S_eacStatus': car['eps'], 'EPAS3S_eacErrorCode': car['eps_error'],
