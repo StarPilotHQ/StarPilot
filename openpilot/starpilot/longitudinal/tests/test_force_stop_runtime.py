@@ -9,8 +9,8 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.controls.plannerd import update_curve_frame, wheel_override_blocked
 from openpilot.starpilot.curve_speed.host import CurveHost
-from openpilot.starpilot.longitudinal.force_stop import StopPlan, vehicle_tune
-from openpilot.starpilot.longitudinal.force_stop_runtime import ForceStopRuntime, dashboard_stop_sign
+from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime, dashboard_stop_sign
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import messages, snapshot
 from openpilot.starpilot.longitudinal.tests.test_force_stop import frame as stop_frame
 from openpilot.starpilot.longitudinal.tests.test_stop_resume import event as button_event
@@ -40,7 +40,7 @@ class Frame(dict):
     model.velocity.x = [10.] * 33
 
 
-class ForceStopRuntimeTests(unittest.TestCase):
+class ForceStopRuntimeFixture(unittest.TestCase):
   def setUp(self):
     temp = tempfile.TemporaryDirectory()
     self.addCleanup(temp.cleanup)
@@ -48,7 +48,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
     self.params.put_bool('QOLLongitudinal', True, block=True)
     self.params.put_bool('ForceStops', True, block=True)
     self.cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
-    self.owner = ForceStopRuntime(self.params)
+    self.owner = EnhancedStopRuntime(self.params)
 
   def sample(self, sm, **changes):
     args: dict = {'now_ns': sm.stamp + 1_000_000, 'now_boot_ns': sm.stamp + 2_001_000_000,
@@ -61,6 +61,63 @@ class ForceStopRuntimeTests(unittest.TestCase):
       output = self.sample(Frame(tick))
     self.assertTrue(output.forcing)
     return output
+
+
+class ForceStopRuntimeTests(ForceStopRuntimeFixture):
+  def test_bolt_pedal_default_offset_requires_a_clear_qualified_approach(self):
+    from unittest.mock import patch
+    from opendbc.car.gm.tests.test_bolt_cc import params as bolt_params
+    from opendbc.car.gm.values import CAR as GM, is_bolt_pedal_profile
+
+    self.cp = bolt_params(GM.CHEVROLET_BOLT_CC_2018_2021, present=True)
+    self.assertTrue(is_bolt_pedal_profile(self.cp))
+    with patch.object(self.owner.policy, 'step', wraps=self.owner.policy.step) as step:
+      self.prime()
+      self.assertEqual(step.call_args.args[2], 4)
+      for tick in range(40, 46):
+        sm = Frame(tick, horizon=24.)
+        self.owner.vision_stop.distance_m = 18.
+        with patch.object(self.owner.vision_stop, 'observe_message', return_value=sm.stamp):
+          self.sample(sm)
+      self.assertTrue(self.owner.policy.sign_confirmed)
+      self.assertEqual(step.call_args.args[2], 8)
+      for tick, guard in enumerate(('stale_range', 'secondary_lead', 'model_stop', 'user_offset'), start=46):
+        with self.subTest(guard=guard):
+          sm = Frame(tick, horizon=24.)
+          sm['radarState'].leadTwo.present = guard == 'secondary_lead'
+          sm['modelV2'].action.shouldStop = guard == 'model_stop'
+          if guard == 'user_offset':
+            self.params.put('ForceStopDistanceOffset', -3, block=True)
+            self.owner.next_refresh_ns = 0
+          stamp = sm.stamp - 1_000_000_000 if guard == 'stale_range' else sm.stamp
+          with patch.object(self.owner.vision_stop, 'observe_message', return_value=stamp):
+            self.sample(sm)
+          self.assertEqual(step.call_args.args[2], -3 if guard == 'user_offset' else 0)
+
+  def test_bolt_acc_default_offset_only_applies_to_no_lead_model_stops(self):
+    from unittest.mock import patch
+    from opendbc.car import gen_empty_fingerprint
+    from opendbc.car.gm.interface import CarInterface as GMInterface
+    from opendbc.car.gm.values import CAR as GM, is_bolt_euv_longitudinal
+
+    self.cp = GMInterface.get_params(GM.CHEVROLET_BOLT_ACC_2022_2023, gen_empty_fingerprint(), [], True, False, False)
+    self.assertTrue(is_bolt_euv_longitudinal(self.cp))
+    with patch.object(self.owner.policy, 'step', wraps=self.owner.policy.step) as step:
+      self.prime()
+      self.assertEqual(step.call_args.args[2], 4)
+      model_dropout = Frame(40)
+      model_dropout['modelV2'].position.x = []
+      self.sample(model_dropout)
+      self.assertFalse(step.call_args.args[0].perception_available)
+      self.assertEqual(step.call_args.args[2], 4)
+      with_lead = Frame(41)
+      lead = with_lead['radarState'].leadOne
+      lead.present, lead.dRel, lead.radar = True, 12., True
+      self.sample(with_lead)
+      self.assertEqual(step.call_args.args[2], 0)
+      self.params.put('ForceStopDistanceOffset', 4, block=True)
+      self.sample(Frame(70))
+      self.assertEqual(step.call_args.args[2], 4)
 
   def test_always_hold_selection_is_next_drive_and_preserves_hold(self):
     from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY
@@ -93,7 +150,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
     from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY
     for guard in ('brake', 'authority', 'stale'):
       with self.subTest(guard=guard):
-        self.owner = ForceStopRuntime(self.params)
+        self.owner = EnhancedStopRuntime(self.params)
         self.params.put_bool(KEY, True, block=True)
         self.prime()
         self.assertTrue(self.sample(Frame(40, stopped=True)).manual_hold)
@@ -112,7 +169,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
     _, self.cp = candidate()
     for tail in (0., .1, .3):
       with self.subTest(tail=tail):
-        self.owner = ForceStopRuntime(self.params)
+        self.owner = EnhancedStopRuntime(self.params)
         self.sample(Frame(0))
         sm = Frame(1)
         sm['modelV2'].velocity.x = [10.] * 32 + [tail]
@@ -169,6 +226,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
       self.assertFalse(step.call_args.args[0].sign)
       self.sample(vision_frame(33, first, published=BASE + 1_200_000_000))
       self.assertFalse(step.call_args.args[0].sign)
+      assert self.owner.vision_stop.previous is not None
       self.assertEqual(self.owner.vision_stop.previous.observed_ns, first.observed_ns)
       self.assertIsNone(self.owner.vision_stop.distance_m)
       self.sample(vision_frame(34, second))
@@ -200,7 +258,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
     self.owner.reset()
     self.owner.plan = self.owner.policy.step(stop_frame(0), tune)
     self.assertFalse(self.owner.policy.can_commit_next_frame)
-    self.assertIsNotNone(self.owner.plan.speed_ceiling_mps)
+    assert self.owner.plan.speed_ceiling_mps is not None
     self.assertTrue(wheel_override_blocked(self.owner, None))
   def test_distance_braking_requires_exact_ioniq_control_profile(self):
     from unittest.mock import patch
@@ -215,7 +273,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
     stock.openpilotLongitudinalControl = True  # An incomplete profile must still refuse the new tune.
     for cp, expected in [(self.cp, False), (stock, False), (admitted, True), (pe_stock, False), (pe_admitted, True)]:
       self.cp = cp
-      self.owner = ForceStopRuntime(self.params)
+      self.owner = EnhancedStopRuntime(self.params)
       with patch.object(self.owner.policy, 'step', wraps=self.owner.policy.step) as step:
         for tick in range(12):
           self.sample(Frame(tick))
@@ -232,7 +290,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
       plan = self.sample(Frame(tick), traffic_mode=True)
       self.assertTrue(plan.forcing)
       assert plan.obstacle_m is not None
-    self.owner = ForceStopRuntime(self.params)
+    self.owner = EnhancedStopRuntime(self.params)
     for tick in range(80, 120):
       self.assertFalse(self.sample(Frame(tick), traffic_mode=True).forcing)
 
@@ -243,7 +301,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
         path.unlink(missing_ok=True)
       else:
         path.write_bytes(raw)
-      self.owner = ForceStopRuntime(self.params)
+      self.owner = EnhancedStopRuntime(self.params)
       for tick in range(40):
         output = self.sample(Frame(tick))
       self.assertEqual(output.forcing, expected)
@@ -264,7 +322,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
   def test_resume_during_manual_brake_or_aol_does_not_carry_into_long_engagement(self):
     for manual in ('brake', 'aol'):
       with self.subTest(manual=manual):
-        self.owner = ForceStopRuntime(self.params)
+        self.owner = EnhancedStopRuntime(self.params)
         self.prime()
         self.owner.resume.observe(button_event(197), now_ns=BASE + 2_000_000_001, drive_id=DRIVE)
         self.owner.resume.observe(button_event(198, [('accelCruise', True)]), now_ns=BASE + 2_000_000_001, drive_id=DRIVE)
@@ -330,7 +388,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
   def test_bad_sources_and_driver_brake_never_hold_a_stop(self):
     for defect in ('gas', 'brake', 'can', 'off', 'stock', 'old_drive', 'stale', 'dead', 'eof', 'suspend'):
       with self.subTest(defect=defect):
-        self.owner = ForceStopRuntime(self.params)
+        self.owner = EnhancedStopRuntime(self.params)
         self.prime()
         sm = Frame(40)
         args: dict = {}
@@ -453,7 +511,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
                      ('ConditionalModeConfig', b'{}')):
       with self.subTest(key=key, raw=raw):
         Path(self.params.get_param_path(key)).write_bytes(raw)
-        self.owner = ForceStopRuntime(self.params)
+        self.owner = EnhancedStopRuntime(self.params)
         for tick in range(40):
           self.assertFalse(self.sample(Frame(tick)).forcing)
         Path(self.params.get_param_path(key)).unlink()
@@ -461,7 +519,7 @@ class ForceStopRuntimeTests(unittest.TestCase):
   def test_native_solver_gets_same_cycle_stop_and_defaults_remain_identical(self):
     for use_curve in (False, True):
       with self.subTest(use_curve=use_curve):
-        self.owner = ForceStopRuntime(self.params)
+        self.owner = EnhancedStopRuntime(self.params)
         self.prime()
         selected = LongitudinalPlanner(self.cp, init_v=10)
         original = LongitudinalPlanner(self.cp, init_v=10)
@@ -544,7 +602,7 @@ if __name__ == '__main__':
   def test_resume_from_aol_engages_but_does_not_override_red_light_model(self):
     for same_tick in (False, True):
       with self.subTest(same_tick=same_tick):
-        self.owner = ForceStopRuntime(self.params)
+        self.owner = EnhancedStopRuntime(self.params)
         planner = LongitudinalPlanner(self.cp)
         for tick in range(45):
           sm = Frame(tick, stopped=True, horizon=30.)

@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.hyundai.values import CAR as HYUNDAI
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.starpilot.lateral.lane_change_preferences import KEY, LaneChangePolicy, decode, effective, read_saved, to_value
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
@@ -104,7 +105,7 @@ class LaneChangeFeatureTests(unittest.TestCase):
 
   def request(self, row, direction=1):
     request = row_change(row, direction)
-    self.assertIsNotNone(request)
+    assert request is not None
     return FeatureSettingsRequest(request.key, request.expected, request.value, confirmation=True,
                                   vehicle_fingerprint=request.vehicle_fingerprint, capability=request.capability,
                                   dependencies=request.dependencies, display_unit=request.display_unit)
@@ -138,7 +139,7 @@ class LaneChangeFeatureTests(unittest.TestCase):
     self.assertEqual(speed.unit, "mph")
     self.assertEqual(speed.value, "5.0")
     unconfirmed = row_change(speed)
-    self.assertIsNotNone(unconfirmed)
+    assert unconfirmed is not None
     assert unconfirmed is not None
     self.assertFalse(self.owner.apply(unconfirmed))
     self.assertTrue(self.owner.apply(self.request(speed)))
@@ -329,7 +330,7 @@ class LaneChangeFeatureTests(unittest.TestCase):
         if len(raw) > 512:
           self.assertFalse(self.row(RESET).available)
     self.assertEqual(to_value(LaneChangePolicy())["version"], 7)
-    self.assertFalse(decode(b'{"version":1,"enabled":true,"minimumSpeedMps":8.9408,"onePerSignal":false}').auto_lane_change)
+    self.assertFalse(require_value(decode(b'{"version":1,"enabled":true,"minimumSpeedMps":8.9408,"onePerSignal":false}')).auto_lane_change)
     with self.assertRaises(ValueError):
       to_value(LaneChangePolicy(minimum_speed_mps=int("9" * 350)))
 

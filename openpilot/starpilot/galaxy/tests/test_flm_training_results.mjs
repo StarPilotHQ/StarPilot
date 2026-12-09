@@ -185,8 +185,14 @@ Object.assign(partial.current.details, {
 assert(validTrainingResults(partial))
 assert.equal(offroadView(partial).partial, true)
 assert.deepEqual(offroadView(partial).partialSegments, [9, 10])
+for (const sections of [[32, 205], [26, 26]]) {
+  const recovered = structuredClone(partial)
+  recovered.current.details['Partial drive segments'] = sections
+  assert.deepEqual(offroadView(recovered).partialSegments, sections)
+}
+
 assert.equal(tunerStatus(partial, true, true).key, 'partial')
-for (const coverage of [[0, 10], [10, 10], [11, 10], [9, 181], [9.5, 10], [true, 10]]) {
+for (const coverage of [[0, 10], [11, 10], [9, 2049], [33, 205], [9.5, 10], [true, 10]]) {
   const bad = structuredClone(partial); bad.current.details['Partial drive segments'] = coverage
   assert.equal(offroadView(bad), null, 'Partial coverage cannot imply a complete drive or invent section counts')
 }

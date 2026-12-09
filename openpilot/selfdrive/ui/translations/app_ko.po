@@ -2673,12 +2673,12 @@ msgid "Button test shows input without running its action."
 msgstr "버튼 테스트는 동작을 실행하지 않고 입력을 표시합니다."
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
-msgstr "C4 황색 방향지시등 테두리"
-
-#: openpilot/starpilot/ui/appearance_owner.py
 msgid "C4 red blind-spot border"
 msgstr "C4 빨간색 사각지대 테두리"
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 turn signal animation"
+msgstr "C4 방향지시등 애니메이션"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js
@@ -19596,8 +19596,8 @@ msgid "show speed limits"
 msgstr "제한 속도 표시"
 
 #: openpilot/starpilot/ui/appearance_compact.py
-msgid "shown above the lead marker"
-msgstr "선행 차량 표시 위에 표시됨"
+msgid "shown below the lead line"
+msgstr "선행 차량 선 아래에 표시됨"
 
 #: openpilot/starpilot/ui/onroad_customization.py
 msgid "side camera"
@@ -23513,3 +23513,5 @@ msgstr "조향 및 버튼"
 msgid "Storage & Account"
 msgstr "저장 공간 및 계정"
 
+msgid "End to End"
+msgstr "엔드투엔드"

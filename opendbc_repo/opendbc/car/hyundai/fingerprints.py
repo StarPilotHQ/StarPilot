@@ -1,6 +1,6 @@
 """ AUTO-FORMATTED USING opendbc/car/debug/format_fingerprints.py, EDIT STRUCTURE THERE."""
 from opendbc.car.structs import CarParams
-from opendbc.car.hyundai.values import CAR
+from opendbc.car.hyundai.values import CAR, CARNIVAL_2027_CAMERA_FW, EV6_2026_HDA2_CAMERA_FW, EV6_2026_HDA2_RADAR_FW
 
 Ecu = CarParams.Ecu
 
@@ -153,10 +153,12 @@ FW_VERSIONS = {
   },
   CAR.KIA_CARNIVAL_2025: {
     (Ecu.fwdCamera, 0x7c4, None): [
+      CARNIVAL_2027_CAMERA_FW,
       b'\xf1\x00KA4 MFC  AT CAN LHD 1.00 1.00 99210-R0700 250324',
       b'\xf1\x00KA4 MFC  AT USA LHD 1.00 1.05 99210-R0500 240305',
     ],
     (Ecu.fwdRadar, 0x7d0, None): [
+      b'\xf1\x00KA4_ RDR -----      1.00 1.02 99110-R0510         ',
       b'\xf1\x00KA4_ SCC FHCUP      1.00 1.01 99110-R0510         ',
       b'\xf1\x00KA4_ RDR -----      1.00 1.01 99110-R0510         ',
     ],
@@ -1178,6 +1180,17 @@ FW_VERSIONS = {
       b'\xf1\x00PD__ SCC FNCUP      1.01 1.00 96400-G3000         ',
     ],
   },
+  CAR.HYUNDAI_I30_2026: {
+    (Ecu.fwdCamera, 0x7c4, None): [
+      b'\xf1\x00PD  MFC  AT EUR LHD 1.00 1.01 99211-G4600 251223',
+    ],
+    (Ecu.eps, 0x7d4, None): [
+      b'\xf1\x00PDe MDPS C 1.00 1.00 56300G4BB0  4P3EC100',
+    ],
+    (Ecu.fwdRadar, 0x7d0, None): [
+      b'\xf1\x00PDe_ RDR -----      1.00 1.01 99110-G4500         ',
+    ],
+  },
   CAR.HYUNDAI_ELANTRA_2021: {
     (Ecu.fwdRadar, 0x7d0, None): [
       b'\xf1\x00CN7_ SCC F-CUP      1.00 1.01 99110-AA000         ',
@@ -1401,6 +1414,7 @@ FW_VERSIONS = {
       b'\xf1\x00NX4 FR_CMR AT EUR LHD 1.00 1.00 99211-N9220 14K',
       b'\xf1\x00NX4 FR_CMR AT EUR LHD 1.00 1.00 99211-N9240 14Q',
       b'\xf1\x00NX4 FR_CMR AT EUR LHD 1.00 2.02 99211-N9000 14E',
+      b'\xf1\x00NX4 FR_CMR AT USA LHD 1.00 1.00 99211-CW010 14X',
       b'\xf1\x00NX4 FR_CMR AT USA LHD 1.00 1.00 99211-N9210 14G',
       b'\xf1\x00NX4 FR_CMR AT USA LHD 1.00 1.00 99211-N9220 14K',
       b'\xf1\x00NX4 FR_CMR AT USA LHD 1.00 1.00 99211-N9240 14Q',
@@ -1538,10 +1552,12 @@ FW_VERSIONS = {
     (Ecu.fwdRadar, 0x7d0, None): [
       b'\xf1\x00CV__ RDR -----      1.00 1.00 99110-XG500         ',
       b'\xf1\x00CV__ RDR -----      1.00 1.01 99110-CV500         ',
+      EV6_2026_HDA2_RADAR_FW,
     ],
     (Ecu.fwdCamera, 0x7c4, None): [
       b'\xf1\x00CV  MFC  AT KOR LHD 1.00 1.01 99210-CV500 240405',
       b'\xf1\x00CV  MFC  AT USA LHD 1.00 1.02 99210-XG500 241223',
+      EV6_2026_HDA2_CAMERA_FW,
     ],
   },
   CAR.KIA_EV9: {

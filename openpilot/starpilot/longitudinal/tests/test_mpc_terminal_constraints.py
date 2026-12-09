@@ -51,8 +51,11 @@ def test_native_reverse_terminal_plan_recovers_for_both_planners(mode, personali
     for _ in range(20):
       mpc.set_weights(personality=personality)
       mpc.set_cur_state(20.65, 1.05)
-      mpc.update(radar, personality=personality, **({'stop_line_m': 70., 'acceleration_max': 1.05}
-                                                 if mode == 'stop_line' else {}))
+      if mode == 'stop_line':
+        assert isinstance(mpc, long_mpc.LongitudinalMpc)
+        mpc.update(radar, personality=personality, stop_line_m=70., acceleration_max=1.05)
+      else:
+        mpc.update(radar, personality=personality)
       assert mpc.solution_status == 0
   assert_bounded_terminal(mpc)
   assert np.interp(.2, long_mpc.T_IDXS, mpc.a_solution) < 0.

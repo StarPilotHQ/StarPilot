@@ -71,13 +71,13 @@ export const DriveStatePanel = {
     <GxNotice tone="danger" v-if="state && !state.available">The drive-state manager is unavailable. Reconnect to check again.</GxNotice>
     <GxNotice v-if="pending" tone="info">Waiting for the device to switch {{ state.mode }}…</GxNotice>
     <p v-if="!offroadOnly">Device: {{ state?.effective === "onroad" ? "Onroad" : state?.effective === "offroad" ? "Offroad" : "Checking…" }}</p>
-    <p v-if="!offroadOnly">Auto follows the car. Force Onroad starts driving services at any time. Return to Auto restores normal operation.</p>
+    <p v-if="!offroadOnly">Park the vehicle and disengage controls before forcing Offroad. Onroad starts driving services. Return to Auto restores normal operation.</p>
     <label v-if="offroadOnly" class="gx-row gx-row--borderless"><span class="gx-row__info"><span class="gx-row__label">Force device offroad</span><small class="gx-row__desc">Park the vehicle and disengage controls to enable. Turn off to restore automatic drive state.</small></span><span class="gx-switch"><input type="checkbox" role="switch"
       :checked="state?.mode === 'offroad'" :disabled="!state?.available"
       @change="toggleOffroad" /><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></span></label>
-    <div v-if="!offroadOnly" class="gx-force-drive__actions gx-actions"><button v-for="mode in ['onroad', 'auto']" :key="mode" type="button"
+    <div v-if="!offroadOnly" class="gx-force-drive__actions gx-actions"><button v-for="(label, mode) in { offroad: 'Offroad', onroad: 'Onroad', auto: 'Return to Auto' }" :key="mode" type="button"
       class="gx-btn" :class="state?.mode === mode ? '' : 'gx-btn--tonal'"
       :disabled="!state?.available"
-      :aria-pressed="state?.mode === mode" @click="change(mode)">{{ mode === 'auto' ? 'Return to Auto' : 'Onroad' }}</button></div>
+      :aria-pressed="state?.mode === mode" @click="change(mode)">{{ label }}</button></div>
     </div></section>`,
 }

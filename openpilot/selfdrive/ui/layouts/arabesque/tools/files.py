@@ -241,7 +241,8 @@ class Files(Widget):
       self._scroll.set_offset(0)
     elif action in ('rename', 'mkdir'):
       self._panel, self._keyboard, self._error = action, 'lowercase', ''
-      self._input.text = self._selected.path.name if action == 'rename' else ''
+      entry = self._selected
+      self._input.text = entry.path.name if action == 'rename' and entry is not None else ''
     elif action in ('copy', 'move'):
       self._transfer, self._panel = action, ''
     elif action == 'cancel-transfer':
@@ -256,7 +257,7 @@ class Files(Widget):
     gui_app.mouse_events.clear()
 
   def _handle_mouse_press(self, pos: MousePos):
-    self._pressed = next((action for rect, action in reversed(self._buttons) if rl.check_collision_point_rec(pos, rect)), None)
+    self._pressed = next((action for rect, action in reversed(self._buttons) if rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect)), None)
     self._press_pos, self._dragged = pos, False
 
   def _handle_mouse_event(self, mouse_event):
@@ -265,7 +266,7 @@ class Files(Widget):
 
   def _handle_mouse_release(self, pos: MousePos):
     action, self._pressed = self._pressed, None
-    if not self._dragged and action is not None and any(value == action and rl.check_collision_point_rec(pos, rect)
+    if not self._dragged and action is not None and any(value == action and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect)
                                                        for rect, value in self._buttons):
       self._activate(action)
 
@@ -366,13 +367,14 @@ class Files(Widget):
       text = tr('No folders here.') if self._transfer else tr('No visible items.') if self._entries else tr('This folder is empty.')
       self._label(viewport.x, viewport.y, viewport.width, viewport.height, text, color=theme.secondary_text, center=True)
     rl.end_scissor_mode()
-    if self._transfer:
+    entry = self._selected
+    if self._transfer and entry is not None:
       y = rect.y + rect.height - 196 * s
-      self._label(rect.x + 40 * s, y, rect.width - 720 * s, 80 * s, self._selected.path.name, 32)
+      self._label(rect.x + 40 * s, y, rect.width - 720 * s, 80 * s, entry.path.name, 32)
       self._button(rl.Rectangle(rect.x + rect.width - 664 * s, y, 280 * s, 80 * s), 'Cancel', 'cancel-transfer')
       self._button(rl.Rectangle(rect.x + rect.width - 360 * s, y, 328 * s, 80 * s),
                    'Copy here' if self._transfer == 'copy' else 'Move here', 'paste', primary=True,
-                   enabled=self._fs.writable(self._path / self._selected.path.name))
+                   enabled=self._fs.writable(self._path / entry.path.name))
 
   def _render_places(self, rect):
     s = self._scale
@@ -388,6 +390,8 @@ class Files(Widget):
     self._buttons = []
     rl.draw_rectangle_rec(rect, rl.Color(theme.background.r, theme.background.g, theme.background.b, 180))
     entry = self._selected
+    if entry is None:
+      return
     deleting = self._panel == 'delete'
     name_lines = wrap_text(gui_app.font(theme.font_weight), _display(entry.path.name), round(30 * s), int(rect.width - 80 * s)) if deleting else []
     height = max(352, 312 + len(name_lines) * 40) * s
@@ -414,6 +418,7 @@ class Files(Widget):
 
   def _render_name(self, rect):
     s, theme = self._scale, self._theme
+    entry = self._selected
     title = tr('Rename') if self._panel == 'rename' else tr('New folder')
     self._label(rect.x + 40 * s, rect.y + 24 * s, rect.width - 680 * s, 80 * s, title, 40)
     self._button(rl.Rectangle(rect.x + rect.width - 584 * s, rect.y + 24 * s, 240 * s, 80 * s), 'Cancel', 'close')
@@ -423,7 +428,7 @@ class Files(Widget):
     field = rl.Rectangle(rect.x + 40 * s, rect.y + 152 * s, rect.width - 80 * s, 104 * s)
     self._input.render(field)
     self._label(field.x, field.y + field.height + 24 * s, field.width, 56 * s,
-                self._selected.path.parent if self._panel == 'rename' else self._path, 28, theme.secondary_text)
+                entry.path.parent if self._panel == 'rename' and entry is not None else self._path, 28, theme.secondary_text)
     labels = {SHIFT_ACTIVE_KEY: tr('Shift'), SHIFT_INACTIVE_KEY: tr('Shift'), BACKSPACE_KEY: tr('Backspace'), ENTER_KEY: tr('Save'), ' ': tr('Space')}
     for row, keys in enumerate(KEYBOARD_LAYOUTS[self._keyboard]):
       unit = (rect.width - 80 * s) / sum(3 if key == ' ' else 1 for key in keys)
@@ -435,16 +440,19 @@ class Files(Widget):
         x += width
 
   def _render_preview(self, rect):
+    entry = self._selected
+    if entry is None:
+      return
     s, theme = self._scale, self._theme
     self._button(rl.Rectangle(rect.x + 32 * s, rect.y + 24 * s, 180 * s, 80 * s), 'Back', 'close')
-    self._label(rect.x + 244 * s, rect.y + 24 * s, rect.width - 500 * s, 80 * s, self._selected.path.name, 40)
-    self._button(rl.Rectangle(rect.x + rect.width - 224 * s, rect.y + 24 * s, 192 * s, 80 * s), 'Actions', ('actions', self._selected))
+    self._label(rect.x + 244 * s, rect.y + 24 * s, rect.width - 500 * s, 80 * s, entry.path.name, 40)
+    self._button(rl.Rectangle(rect.x + rect.width - 224 * s, rect.y + 24 * s, 192 * s, 80 * s), 'Actions', ('actions', entry))
     try:
-      modified = datetime.fromtimestamp(self._selected.info.st_mtime).strftime('%Y-%m-%d %H:%M')
+      modified = datetime.fromtimestamp(entry.info.st_mtime).strftime('%Y-%m-%d %H:%M')
     except (ValueError, OSError, OverflowError):
       modified = tr('Unknown date')
     self._label(rect.x + 40 * s, rect.y + 120 * s, rect.width - 80 * s, 48 * s,
-                _size(self._selected.info.st_size) + ' · ' + modified + ' · ' + str(self._selected.path), 28, theme.secondary_text)
+                _size(entry.info.st_size) + ' · ' + modified + ' · ' + str(entry.path), 28, theme.secondary_text)
     viewport = rl.Rectangle(rect.x + 40 * s, rect.y + 200 * s, rect.width - 80 * s, rect.height - 304 * s)
     if self._preview_lines is None:
       text = '\n'.join(_display(line.expandtabs(4)) for line in self._preview.splitlines())

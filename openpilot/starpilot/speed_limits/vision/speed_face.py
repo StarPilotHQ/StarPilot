@@ -58,6 +58,8 @@ def crop(np, cv2, rgb256, box):
 
 
 def warning_context_box(rgb256, box):
+  if cv2 is None:
+    raise RuntimeError('OpenCV is required for vision inference')
   from openpilot.starpilot.speed_limits.vision import model
 
   image = np.rint(rgb256.transpose(1, 2, 0) * np.float32(255)).astype(np.uint8)
@@ -69,6 +71,9 @@ def warning_context_box(rgb256, box):
   center = (float((box[0] + box[2]) / 2), float((box[1] + box[3]) / 2))
   matches = []
   for contour in contours:
+    x, y, width, height = cv2.boundingRect(contour)
+    if not (x < box[0] and y < box[1] and x + width > box[2] and y + height > box[3]):
+      continue
     hull = cv2.convexHull(contour)
     if (hull <= 0).any() or (hull >= 255).any():
       continue
@@ -82,9 +87,7 @@ def warning_context_box(rgb256, box):
         not (top[1] < min(left[1], right[1]) and bottom[1] > max(left[1], right[1]) and
              left[0] < min(top[0], bottom[0]) and right[0] > max(top[0], bottom[0]))):
       continue
-    x, y, width, height = cv2.boundingRect(hull)
-    if (cv2.pointPolygonTest(quad, center, False) >= 0 and
-        x < box[0] and y < box[1] and x + width > box[2] and y + height > box[3]):
+    if cv2.pointPolygonTest(quad, center, False) >= 0:
       outline = cv2.approxPolyDP(contour, .02 * cv2.arcLength(contour, True), True)
       matches.append(np.asarray([x, y, x + width, y + height], np.float32)
                      if len(outline) == 4 and cv2.isContourConvex(outline) else None)
@@ -92,6 +95,8 @@ def warning_context_box(rgb256, box):
 
 
 def inset_context_box(rgb256, box):
+  if cv2 is None:
+    raise RuntimeError('OpenCV is required for vision inference')
   image = np.rint(rgb256.transpose(1, 2, 0) * np.float32(255)).astype(np.uint8)
   edges = cv2.Canny(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), 30, 90)
   edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
@@ -201,6 +206,8 @@ class SpeedFaceVerifier:
     started = time.monotonic()
     self.last_forward_count += 1
     try:
+      if self.net is None:
+        raise RuntimeError('The speed-face verifier is closed')
       self.net.setInput(patch[None])
       output = self.net.forward(['speed_face_logit'])[0]
       if output.shape != (1, 1) or output.dtype != np.float32 or not np.isfinite(output).all():

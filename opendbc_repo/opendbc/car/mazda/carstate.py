@@ -13,7 +13,8 @@ DASHBOARD_CARS = frozenset(CAR)
 class DashboardCameraParser(CANParser):
   def __init__(self, dbc_name):
     super().__init__(dbc_name, [], 2)
-    self.dashboard_parser = CANParser(dbc_name, [("CAM_TRAFFIC_SIGNS", float('nan'))], 2)
+    signs = "CAM_TRAFFIC_SIGNS"
+    self.dashboard_parser = CANParser(dbc_name, [(signs, float('nan'))], 2, signals={signs: ("STOP_SIGN",)})
 
   def update(self, strings, sendcan=False):
     packets = strings

@@ -1,5 +1,5 @@
 from enum import IntEnum
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_circle_gradient_legacy, rl
 import numpy as np
 from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, MouseEvent
 from openpilot.system.ui.lib.text_measure import measure_text_cached
@@ -369,7 +369,7 @@ class MiciKeyboard(Widget):
             rl.draw_circle_gradient(rl.Vector2(key_x + key.rect.width / 2, key_y + key.rect.height / 2),
                                     SELECTED_CHAR_FONT_SIZE, rl.Color(0, 0, 0, circle_alpha), rl.BLANK)
           except (TypeError, RuntimeError):
-            rl.draw_circle_gradient(int(key_x + key.rect.width / 2), int(key_y + key.rect.height / 2),
+            draw_circle_gradient_legacy(int(key_x + key.rect.width / 2), int(key_y + key.rect.height / 2),
                                     SELECTED_CHAR_FONT_SIZE, rl.Color(0, 0, 0, circle_alpha), rl.BLANK)
         else:
           # move other keys away from selected key a bit

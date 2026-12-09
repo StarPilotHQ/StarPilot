@@ -1,7 +1,7 @@
 // Translate the independent AA placement document into the existing editor model.
 const clone = (value) => JSON.parse(JSON.stringify(value))
-// Text above the Android Auto lead marker, matching projection_layout.LEAD_INFO_CHOICES.
-export const LEAD_INFO = ["Off", "Distance", "Speed"]
+// Text below the Android Auto lead line, matching projection_layout.LEAD_INFO_CHOICES.
+export const LEAD_INFO = ["Off", "Distance", "Speed", "Relative speed"]
 
 // projection_onroad draws the fixed brand at (width - 210, height - 90),
 // using Sora-800.fnt at 30 * Profile.LARGE.font_scale. Reuse that atlas and
@@ -27,7 +27,7 @@ export function editorSnapshot(raw) {
   const document = (value) => {
     if (![4, 5, 6, 7].includes(value.version) || value.canvas?.width !== raw.metadata.width || value.canvas?.height !== raw.metadata.height)
       throw new Error("The saved StarPort layout does not match its screen. Reload before editing.")
-    return { version: 8, clock24Hour: value.clock24Hour === true, largeUiGammaTrial: value.largeUiGammaTrial === true, blindSpotBorder: value.blindSpotBorder === true, signalBorder: value.signalBorder === true, blindSpotCamera: value.blindSpotCamera === true, hidePersonalityAlerts: value.hidePersonalityAlerts === true, wheelPedalFeedback: value.wheelPedalFeedback === true, leadIndicator: value.leadIndicator === true, leadInfo: LEAD_INFO.includes(value.leadInfo) ? value.leadInfo : "Off", speedSources: value.speedSources === true, speedSourcesCard: value.speedSourcesCard === true, speedAlign: ["center", "right"].includes(value.speedAlign) ? value.speedAlign : "left", ...(value.widgetOrder ? { widgetOrder: { large: clone(value.widgetOrder) } } : {}), palette: clone(colors.palette), layouts: { large: clone(value.widgets) },
+    return { version: 8, clock24Hour: value.clock24Hour === true, largeUiGammaTrial: value.largeUiGammaTrial === true, blindSpotBorder: value.blindSpotBorder === true, signalBorder: value.signalBorder === true, blindSpotCamera: value.blindSpotCamera === true, hidePersonalityAlerts: value.hidePersonalityAlerts === true, wheelPedalFeedback: value.wheelPedalFeedback === true, leadIndicator: value.leadIndicator === true, leadInfo: LEAD_INFO.includes(value.leadInfo) ? value.leadInfo : "Off", speedSources: value.speedSources === true, speedSourcesCard: value.speedSourcesCard === true, speedAlign: ["center", "right"].includes(value.speedAlign) ? value.speedAlign : "left", showMaxSpeed: value.showMaxSpeed !== false, ...(value.widgetOrder ? { widgetOrder: { large: clone(value.widgetOrder) } } : {}), palette: clone(colors.palette), layouts: { large: clone(value.widgets) },
       widgetColors: { large: clone(colors.widgetColors) }, roadColors: { large: clone(colors.roadColors) } }
   }
   return { ...raw, projection: true, activeProfile: "large", document: document(raw.document), defaults: document(raw.defaults),
@@ -52,6 +52,7 @@ export function projectionPayload(body, metadata) {
     speedSources: body.document.speedSources === true,
     speedSourcesCard: body.document.speedSourcesCard === true,
     speedAlign: ["center", "right"].includes(body.document.speedAlign) ? body.document.speedAlign : "left",
+    showMaxSpeed: body.document.showMaxSpeed !== false,
     ...(body.document.widgetOrder?.large ? { widgetOrder: clone(body.document.widgetOrder.large) } : {}),
     widgets: clone(body.document.layouts.large) } }
 }

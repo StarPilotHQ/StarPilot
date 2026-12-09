@@ -12,6 +12,7 @@ from opendbc.can import CANPacker
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.radar_interface import RadarInterface
 from opendbc.car.hyundai.values import CAR
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
@@ -255,6 +256,8 @@ def _exercise_forte_join(gesture, withdrawal, monkeypatch):
             assert steering
             for frame in received['sendcan'].sendcan:
               assert native.safety_tx_hook(libsafety_py.make_CANPacket(frame.address, frame.src - offset, frame.dat))
+          assert card.aol_card_intent is not None
+          assert card.aol_transport_feedback is not None
           trace.append(
             {
               'tick': tick,
@@ -292,7 +295,9 @@ def _exercise_forte_join(gesture, withdrawal, monkeypatch):
         for _ in range(26):
           step(main=False, main_button=_ < 2)
         assert native.safety_config_valid() and not native.safety_test_toyota_rx_summary_invalid()
-        assert card.aol_card_intent.main_off_seen and not card.aol_transport_feedback.failed, ('FORTE_STARTUP_NOT_READY', trace[-30:])
+        assert (require_value(card.aol_card_intent).main_off_seen and
+                not require_value(card.aol_transport_feedback).failed), ('FORTE_STARTUP_NOT_READY', trace[-30:])
+        assert card.aol_card_intent is not None
         assert not card.aol_card_intent.allowed_latch
         for _ in range(2):
           step(main=gesture == 'main', lkas=gesture == 'lkas', main_button=gesture == 'main', withdraw_request=withdrawal == 'no-request')
@@ -302,6 +307,7 @@ def _exercise_forte_join(gesture, withdrawal, monkeypatch):
           if withdrawal == 'no-request':
             assert not command.latActive and (not axis.lateralActive)
         if withdrawal == 'no-request':
+          assert card.aol_card_intent is not None
           assert card.aol_card_intent.allowed_latch, ('FORTE_ARMED_INTENT_PRESERVED_WITHOUT_OUTPUT_ACK', trace[-26:])
           assert not native.aol_get_permission_mask()
           return

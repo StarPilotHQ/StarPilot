@@ -282,6 +282,13 @@ class TestVolkswagenMebSafety(TestVolkswagenMebSafetyBase):
   def test_cruise_engaged_prev(self):
     pass
 
+  def test_set_release_with_main_off_denies_controls(self):
+    self._rx(self._tsk_status_msg(False, main_switch=False))
+    self._rx(self._button_msg(_set=True, bus=0))
+    self.safety.set_controls_allowed(True)
+    self._rx(self._button_msg(bus=0))
+    self.assertFalse(self.safety.get_controls_allowed())
+
   def test_set_and_resume_buttons(self):
     for button in ["set", "resume"]:
       # ACC main switch must be on, engage on falling edge
@@ -294,6 +301,15 @@ class TestVolkswagenMebSafety(TestVolkswagenMebSafetyBase):
       self.assertFalse(self.safety.get_controls_allowed(), f"controls allowed on {button} rising edge")
       self._rx(self._button_msg(bus=0))
       self.assertTrue(self.safety.get_controls_allowed(), f"controls not allowed on {button} falling edge")
+
+  def test_reengage_resets_heartbeat_mismatches(self):
+    self._rx(self._tsk_status_msg(False, main_switch=True))
+    for button in ("resume", "set"):
+      self._rx(self._button_msg(_set=(button == "set"), resume=(button == "resume"), bus=0))
+      self._rx(self._button_msg(bus=0))
+      self.assertTrue(self.safety.get_controls_allowed())
+      self.assertEqual(self.safety.get_heartbeat_engaged_mismatches(), 0)
+      self.safety.set_heartbeat_engaged_mismatches(2)
 
   def test_cancel_button(self):
     # Disable on rising edge of cancel button

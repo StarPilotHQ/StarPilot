@@ -104,6 +104,8 @@ class TorqueStageOwner:
 
   def _tick(self, active):
     a = self.admission
+    if a is None:
+      raise ValueError("Missing torque learning admission")
     v = a.replay_validation
     exact = isinstance(v, ReplayValidation) and v.baseline_revision == self.baseline_revision and v.physical_model_revision == self.physical_model_revision
     return self.owner.tick(

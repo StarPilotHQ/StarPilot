@@ -6,6 +6,7 @@ from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.values import CAR
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib import long_mpc as m
+from openpilot.starpilot.longitudinal.cruise_ceiling import CurveCeiling
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import messages
 
 NOW = 100_000_000_000
@@ -16,6 +17,7 @@ class Inputs(dict):
     super().__init__(data)
     self.valid = dict.fromkeys(data, True)
     self.alive = dict(self.valid)
+    self.seen = dict(self.valid)
     self.freq_ok = dict(self.valid)
     self.logMonoTime = dict.fromkeys(data, NOW)
     self.recv_time = dict.fromkeys(data, NOW / 1e9)
@@ -36,6 +38,7 @@ def inputs(radar=True):
     lead.t = m.LEAD_T_IDXS_MODEL.tolist()
     lead.x = [float(36. + 8. * i + m.RADAR_TO_CAMERA + 20. * t + .15 * t * t) for t in m.LEAD_T_IDXS_MODEL]
     lead.y = [0.] * len(m.LEAD_T_IDXS_MODEL)
+    lead.a = [0.3] * len(m.LEAD_T_IDXS_MODEL)
     lead.v = [float(20. + .3 * t) for t in m.LEAD_T_IDXS_MODEL]
     sm['radarState'].leadOne.radar = radar
     sm['radarState'].leadTwo.radar = radar
@@ -88,6 +91,47 @@ class TestModelLeadTrajectory(unittest.TestCase):
       lead.vLead = speed
       self.assertIsNotNone(m.build_model_lead_trajectory(model, lead, 0., 0.))
 
+  def test_low_speed_fallback_blends_only_pessimistic_radar(self):
+    sm = self.stopped_departure_inputs()
+    lead, model = sm['radarState'].leadOne, sm['modelV2'].leadsV3[0]
+    mpc = self.planner().mpc
+    mpc.set_cur_state(0., 0.)
+    lead.vLead = lead.vLeadK = lead.vRel = .5
+    model.v = [float(.5 + .3 * t) for t in m.LEAD_T_IDXS_MODEL]
+    model.a = [.3] * len(m.LEAD_T_IDXS_MODEL)
+    model.x = [float(6. + m.RADAR_TO_CAMERA + .5 * t + .15 * t**2) for t in m.LEAD_T_IDXS_MODEL]
+
+    for obstacle_delta, expected_radar_weight in ((-.1, 1.), (.25, .5), (.6, 0.)):
+      with self.subTest(radar_weight=expected_radar_weight):
+        lead.dRel = m.STOP_DISTANCE + obstacle_delta - m.get_stopped_equivalence_factor(.5, brake=-m.ACCEL_MIN)
+        radar = mpc.process_lead(lead)
+        actual = mpc.process_lead(lead, model, model_v_ego=0.)
+        fused = m.integrate_lead(lead.dRel, .5, .3 * (1.0 - m.RADAR_RESIDUAL_W))
+        expected = (1. - expected_radar_weight) * fused + expected_radar_weight * radar
+        np.testing.assert_allclose(actual, expected, atol=1e-5, rtol=1e-6)
+
+  def test_hard_braking_keeps_measured_lead_in_actual_planner(self):
+    sm, _ = inputs()
+    planner = self.planner()
+    sm['carState'].vEgo = 30.
+    planner.v_desired_filter.x = 30.
+    sm['modelV2'].velocity.x = [30.]
+    model = sm['modelV2'].leadsV3[0]
+    model.x = [float(80. + m.RADAR_TO_CAMERA + 30. * t) for t in m.LEAD_T_IDXS_MODEL]
+    model.v = [30.] * len(m.LEAD_T_IDXS_MODEL)
+    lead = sm['radarState'].leadOne
+    lead.dRel = 80.
+    lead.vLead = lead.vLeadK = 30.
+    lead.aLeadK = -5.
+    sm['radarState'].leadTwo.present = False
+    with patch.object(planner.mpc, 'process_lead', wraps=planner.mpc.process_lead) as process:
+      planner.update(sm, now_ns=NOW)
+    self.assertIsNotNone(process.call_args_list[0].args[1])
+    self.assertIsNone(m.build_model_lead_trajectory(model, lead, 30., 30.))
+    radar = planner.mpc.process_lead(lead)
+    np.testing.assert_allclose(planner.mpc.params[:, 2], radar[:, 0] + m.get_stopped_equivalence_factor(radar[:, 1]))
+    self.assertEqual(planner.mpc.solution_status, 0)
+
   def test_actual_planner_and_longcontrol_keep_hold_for_predicted_departure(self):
     from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
     cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
@@ -130,6 +174,92 @@ class TestModelLeadTrajectory(unittest.TestCase):
         self.assertFalse(np.array_equal(actual.mpc.params[:, 2], legacy.mpc.params[:, 2]))
         np.testing.assert_array_equal(actual.mpc.params[:, [0, 1, 3, 4, 5]], legacy.mpc.params[:, [0, 1, 3, 4, 5]])
 
+  def test_cruise_smoothing_runs_only_on_ordinary_end_to_end(self):
+    from openpilot.selfdrive.controls.lib.longitudinal_planner import get_cruise_accel
+    cp = self.planner().CP
+    ordinary = get_cruise_accel(True, 20.4, 20., .1, 0., cp, .05, 0., True)
+    bypass = get_cruise_accel(True, 20.4, 20., .1, 0., cp, .05, 0., True, faster_takeoffs=True)
+    self.assertGreater(ordinary, .1)
+    self.assertLess(ordinary, bypass)
+
+  def test_actual_planner_applies_automatic_boost_only_for_standard_and_aggressive(self):
+    for personality, automatic in (('relaxed', False), ('standard', True), ('aggressive', True)):
+      with self.subTest(personality=personality):
+        planner = self.planner()
+        sm, _ = inputs()
+        sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False
+        sm['selfdriveState'].experimentalMode = True
+        sm['selfdriveState'].personality = personality
+        sm['modelV2'].action.desiredAcceleration = 0.25
+        sm['modelV2'].position.x = [0.0, 250.0]
+        sm['modelV2'].position.t = [0.0, 10.0]
+        original = planner.personality_accel_boost.update
+        with patch.object(planner.personality_accel_boost, 'update', wraps=original) as boost:
+          planner.update(sm, now_ns=NOW, experimental_speed_nudge=False)
+          self.assertEqual(boost.called, automatic)
+          if automatic:
+            self.assertGreater(planner.personality_accel_boost.bias_filter.x, 0.0)
+          sm['modelV2'].action.shouldStop = True
+          boost.reset_mock()
+          planner.update(sm, now_ns=NOW, experimental_speed_nudge=False)
+          self.assertFalse(boost.called)
+          self.assertEqual(planner.personality_accel_boost.bias_filter.x, 0.0)
+
+  def test_gentle_curve_slowdown_without_star_pilot_target(self):
+    sm, _ = inputs()
+    sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False
+    sm['selfdriveState'].experimentalMode = True
+    sm['modelV2'].action.desiredAcceleration = .1
+    sm['modelV2'].position.t = [0., 10.]
+    sm['modelV2'].position.x = [0., 250.]
+    sm['modelV2'].orientationRate.z = [.2]
+    planner = self.planner()
+    planner.personality_boost_scale = 2.0
+    for frame in range(21):
+      now = NOW + frame * 50_000_000
+      sm.logMonoTime.update(dict.fromkeys(sm, now))
+      sm.recv_time.update(dict.fromkeys(sm, now / 1e9))
+      planner.update(sm, now_ns=now, drive_id=NOW - 1_000_000_000)
+      if frame == 0:
+        self.assertAlmostEqual(planner.curve_speed.accel_offset, -.025)
+    self.assertAlmostEqual(planner.curve_speed.accel_offset, -.5)
+    self.assertAlmostEqual(planner.output_a_target, -.4)
+    planner.update(sm, now_ns=now, drive_id=NOW - 1_000_000_000, curve_ceiling=CurveCeiling(19., now))
+    self.assertEqual(planner.last_curve_ceiling_status, "selected")
+    self.assertEqual(planner.curve_speed.accel_offset, 0.)
+    sm.seen['vehicleParameters'] = False
+    planner.update(sm, now_ns=now, drive_id=NOW - 1_000_000_000)
+    self.assertEqual(planner.curve_speed.accel_offset, 0.)
+    sm.seen['vehicleParameters'] = True
+    planner.gentle_curve_slowdown = False
+    planner.update(sm, now_ns=now, drive_id=NOW - 1_000_000_000)
+    self.assertEqual(planner.curve_speed.accel_offset, 0.)
+    self.assertGreater(planner.output_a_target, -.4)
+
+  def test_actual_planner_scales_only_the_automatic_extra_acceleration(self):
+    for personality in ('standard', 'aggressive'):
+      outputs = []
+      for scale in (0., .5, 1., 2.):
+        planner = self.planner()
+        planner.personality_boost_scale = scale
+        planner.a_cruise = .8
+        planner.output_a_target = .8
+        planner.mpc.a_prev[:] = .8
+        sm, _ = inputs()
+        sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False
+        sm['selfdriveState'].experimentalMode = True
+        sm['selfdriveState'].personality = personality
+        sm['modelV2'].action.desiredAcceleration = .10
+        sm['modelV2'].position.x = [0., 250.]
+        sm['modelV2'].position.t = [0., 10.]
+        for _ in range(50):
+          planner.update(sm, now_ns=NOW, experimental_speed_nudge=False)
+        outputs.append(planner.output_a_target)
+      self.assertAlmostEqual(outputs[0], .10)
+      self.assertGreater(outputs[2], outputs[0])
+      self.assertAlmostEqual(outputs[1], (outputs[0] + outputs[2]) / 2)
+      self.assertAlmostEqual(outputs[3], outputs[0] + 2 * (outputs[2] - outputs[0]))
+
   def test_planner_fault_stale_future_and_missing_health_fall_back_exactly(self):
     variants = [lambda s: s.logMonoTime.update(modelV2=NOW-150_000_001),
                 lambda s: s.logMonoTime.update(radarState=NOW+1),
@@ -159,7 +289,7 @@ class TestModelLeadTrajectory(unittest.TestCase):
     def model(**changes):
       return NS(**{**good.to_dict(), **changes})
     variants = [model(prob=.5), model(x=[1.]), model(x=[float('nan')]*len(good.x)),
-                model(v=[float('inf')]*len(good.v)), None]
+                model(v=[float('inf')]*len(good.v)), model(a=[]), model(a=[float('nan')]*len(good.a)), None]
     for model_variant in variants:
       np.testing.assert_array_equal(mpc.process_lead(lead, model_variant, model_v_ego=20.), mpc.process_lead(lead))
     lead.aLeadK = -.51
@@ -269,6 +399,7 @@ class TestModelLeadTrajectory(unittest.TestCase):
         sm['modelV2'].timestampEof = later + BOOT_OFFSET - 20_000_000
         for lead in sm['modelV2'].leadsV3:
           lead.x = [float(value + 100.) for value in lead.x]
+          lead.a = [-5.] * len(lead.a)
         selected = []
         real_process = planner.mpc.process_lead
         def record(lead, model_lead=None, *, model_v_ego=None, selected=selected, real_process=real_process):

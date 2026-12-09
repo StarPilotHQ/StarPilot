@@ -164,6 +164,7 @@ class LiveControls:
     assert type(runtime.outcome) is LiveTrialApplication
     assert runtime.outcome.status == 'applied'
     assert runtime.outcome.control_ns == BASE + self.tick * DT
+    assert self.latest is not None
     assert runtime.outcome.sequence == self.latest.sequence
     assert runtime.profile is None and runtime.validation is None
     assert owner.confirmed_full == self.latest.baseline or owner.offer.phase == 'confirmed'

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef BOARD_EARLY_INIT_H
+#define BOARD_EARLY_INIT_H
 
 // Early bringup
 #define ENTER_BOOTLOADER_MAGIC 0xdeadbeefU
@@ -117,3 +118,5 @@ void HardFault_Handler(void) {
 }
 
 #endif
+
+#endif  // BOARD_EARLY_INIT_H

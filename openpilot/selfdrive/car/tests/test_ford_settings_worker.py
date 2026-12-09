@@ -20,6 +20,9 @@ class ModelInputs:
   def update(self, _):
     pass
 
+  def all_checks(self, _):
+    return all(self.seen.values())
+
 
 @pytest.fixture
 def inputs(tmp_path, monkeypatch):
@@ -66,6 +69,32 @@ def test_unreadable_controller_choice_still_disables_bluepilot(inputs, monkeypat
   frame = owner.update()
   assert owner.controller_choice is None
   assert {p.key: p.value for p in frame.params}["disable_BP_lat_UI"] == b"1"
+
+
+def test_model_arrays_reused_with_fresh_vehicle_data_and_independent_lists(inputs):
+  _, owner = inputs
+  model = NS(
+    orientationRate=NS(z=[0.1]), position=NS(x=[1.], y=[2.]),
+    laneLines=[NS(x=[3.], y=[4.])] * 3, laneLineProbs=[1., 1., 1.], laneLineStds=[0., 0., 0.],
+    meta=NS(laneChangeState=NS(raw=0), laneChangeDirection=NS(raw=0)),
+  )
+  params = NS(steerRatio=15., stiffnessFactor=1., roll=0., angleOffsetDeg=0.)
+  owner.sm.data.update(modelV2=model, vehicleParameters=params, lateralDelay=NS(lateralDelay=0.2))
+  owner.sm.seen.update(modelV2=True, vehicleParameters=True)
+
+  first = owner.update().lateralInputs
+  assert first.valid and owner.current_inputs_valid
+  first.pathX[0] = 99.
+  params.steerRatio = 16.
+  owner.sm.data["lateralDelay"].lateralDelay = 0.3
+  second = owner.update().lateralInputs
+  assert second.pathX == [1.] and second.steerRatio == 16. and second.lateralDelay == 0.3
+
+  owner.sm.data["modelV2"] = NS(**(vars(model) | {"position": NS(x=[5.], y=[6.])}))
+  assert owner.update().lateralInputs.pathX == [5.]
+  owner.sm.seen["modelV2"] = False
+  stale = owner.update().lateralInputs
+  assert not stale.valid and not owner.current_inputs_valid and not stale.pathX
 
 
 def test_cluster_refresh_frame_never_reads_params(tmp_path, monkeypatch):

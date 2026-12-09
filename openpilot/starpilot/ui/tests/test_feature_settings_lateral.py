@@ -1,5 +1,6 @@
 """Saved Torque/AOL UI actions against real Params, CarParams and runtime parsers."""
 from unittest.mock import Mock
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.presentation import BitmapFonts
 
 
@@ -121,7 +122,7 @@ class LateralFeatureSettingsTests(unittest.TestCase):
                            tune.latAccelOffset, tune.friction)
     saved = read_torque_settings(self.params, vehicle)
     self.assertTrue(saved.valid)
-    self.assertIsNotNone(saved.user_factor)
+    assert saved.user_factor is not None
     self.assertIsNone(saved.user_friction)
     self.assertIsNone(self.params.get("AdvancedLateralTune"))
     self.assertIsNone(self.params.get("ForceAutoTuneOff"))
@@ -309,7 +310,7 @@ class LateralFeatureSettingsTests(unittest.TestCase):
     self.assertTrue(read_aol_settings(self.params).enabled)
     self.assertFalse(self.cp.openpilotLongitudinalControl)
     tagged = build_ioniq6_hda2_long_candidate(self.cp, fp)
-    self.assertIsNotNone(tagged)
+    assert tagged is not None
     self.cp = tagged
     self.assertTrue(self.row("vehicle", "NostalgiaMode").available)
     tagged.safetyConfigs[0].safetyParam |= 0x800
@@ -336,7 +337,7 @@ class LateralFeatureSettingsTests(unittest.TestCase):
     self.cp = stock
     self.assertTrue(self.row("vehicle", "NostalgiaMode").available)
     tagged = build_ioniq6_hda2_long_candidate(stock, fp)
-    self.assertIsNotNone(tagged)
+    assert tagged is not None
     self.cp = tagged
     self.assertTrue(self.row("vehicle", "NostalgiaMode").available)
     tagged.safetyConfigs[0].safetyParam |= 0x800
@@ -541,7 +542,7 @@ class LateralFeatureSettingsTests(unittest.TestCase):
     self.assertEqual(parse_document(source)[str(self.cp.carFingerprint)].factor.mode, "custom")
     row = self.row("torque/developer", "torque:factor:reset")
     action = FeatureInput.target(1900, FEATURE_ROW_TOP + 77, FeatureSettingsState(page="torque", rows=(row,)))
-    self.assertIsNotNone(action)
+    assert action is not None
     assert action is not None
     self.assertEqual(action.kind, "change")
     self.assertEqual(action.row, row)
@@ -600,7 +601,7 @@ class LateralFeatureSettingsTests(unittest.TestCase):
     self.assertEqual(state.rows[state.scroll].reason,
                      "StarPilot’s FLM tuning will attempt to automatically correct torque profiles as you drive.")
     self.assertTrue(state.rows[state.scroll].available)
-    self.assertEqual(FeatureInput.target(650, 300, state).row, state.rows[state.scroll])
+    self.assertEqual(require_value(FeatureInput.target(650, 300, state)).row, state.rows[state.scroll])
     self.assertTrue(self.owner.apply(required_change(self.row("torque", "LateralControllerSelection"))))
     standard = self.owner.snapshot("torque", parked=True, system_long=True, lateral_context=True, metric=False)
     self.assertTrue(any(row.label == "Use StarPilot Auto Learn" for row in standard.rows))

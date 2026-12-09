@@ -188,7 +188,7 @@ def main():
           raw, buffer = buffer.split(b'\n', 1)
           message = json.loads(raw)
           last_input = time.monotonic()
-        if not fresh(message, time.monotonic()):
+        if message is None or not fresh(message, time.monotonic()):
           break
         lease = message.get('lease')
         raw_routes = command(['ip', '-j', '-4', 'route', 'show', 'table', 'main']).stdout

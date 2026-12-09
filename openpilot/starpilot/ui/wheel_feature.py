@@ -1,10 +1,11 @@
 import hashlib
 
 from openpilot.starpilot.aol.vehicle import policy_for
+from openpilot.starpilot.car.hyundai.stock_slc_settings import slc_configurable
 from openpilot.starpilot.conditional_mode.manual import ioniq6_media_eligible
 from openpilot.starpilot.feature_capabilities import lateral_supported
 from openpilot.starpilot.controllers.wheel_actions import (
-  ACTIONS, ACTION_VALUES, DEFAULTS, KEYS, PADDLE_KEY, SCREEN_OFF_ACTION, button_reported, eligible, paddle_bookmark_available,
+  ACTIONS, ACTION_VALUES, DEFAULTS, FACTORY_CRUISE_KEYS, KEYS, PADDLE_KEY, SCREEN_OFF_ACTION, button_reported, eligible, paddle_bookmark_available,
 )
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
@@ -92,9 +93,15 @@ class WheelFeature:
         codes.update((3, 4, 9))
     elif policy.distance_pause_only and key in KEYS[2:5]:
       codes.update((3, 4))
+    stock_acc_adjustment = slc_configurable(cp, self.owner.params)
     if key == "MainCruiseButtonControl":
       codes &= {0, 9}
-      if self.owner.longitudinal_available():
+      if self.owner.longitudinal_available() and not stock_acc_adjustment:
+        codes.add(10)
+    elif stock_acc_adjustment:
+      if key in FACTORY_CRUISE_KEYS:
+        codes.discard(10)
+      else:
         codes.add(10)
     return tuple(label for label, code in ACTIONS.items() if code in codes)
 
@@ -119,6 +126,9 @@ class WheelFeature:
       raw, readable = read_saved(self.owner.params, key, 8)
       number = DEFAULTS.get(key, 0) if raw is None else int(raw) if raw in ACTION_VALUES else -1
       selected = next((name for name, code in ACTIONS.items() if code == number), None)
+      factory_cruise_button = key in FACTORY_CRUISE_KEYS and number == 10 and slc_configurable(cp, self.owner.params)
+      if factory_cruise_button:
+        selected = "Factory cruise" if key == KEYS[1] else "Factory cancel"
       implicit_toggle = False
       if cp.brand == 'hyundai' and policy.explicit_latch and key in KEYS[:2]:
         from openpilot.starpilot.car.hyundai.aol import independent_cruise_buttons_supported
@@ -126,16 +136,21 @@ class WheelFeature:
         ordinary_actions = (None, *(str(code).encode() for code in ACTIONS.values() if code != 9))
         implicit_toggle = independent_cruise_buttons_supported(cp) and all(ok and value in ordinary_actions
                                                                           for value, ok in sources)
-      ford_role = cp.brand == 'ford' and policy.explicit_latch and policy.runtime_supported and key == KEYS[0]
-      if (ford_role or (implicit_toggle and raw is None)) and selected == "Off":
+      lkas_default = key == KEYS[0] and policy.explicit_latch and policy.runtime_supported and cp.brand in ('ford', 'tesla')
+      if raw is None and key == KEYS[0] and cp.brand == 'hyundai' and policy.explicit_latch:
+        from opendbc.car.hyundai.blended_stock_aol import qualified, qualified_alpha
+        lkas_default |= qualified(cp) or qualified_alpha(cp)
+      if raw is None and (lkas_default or implicit_toggle) and selected == "Off":
         selected = "Toggle AOL"
       rows.append(FeatureRow(PREFIX + key, label, selected or "Invalid saved action", raw, choices,
                              available=readable and self.owner.authority("preferences"),
-                             reason=("LKAS also toggles AOL independently of its saved extra action." if ford_role else
+                             reason=("This button still controls factory cruise. Choose another button to adopt a speed limit."
+                                     if factory_cruise_button else
                                      ("When AOL is enabled, this button can still toggle it by default. Using only the other button " +
-                                      "requires assigning Toggle AOL to it and restarting.") if implicit_toggle and raw == b"0" else
+                                      "requires assigning Toggle AOL to it and restarting.") if key == KEYS[1] and implicit_toggle and raw == b"0" else
                                      "Bookmark on release. Available while Left Paddle Longitudinal Pause is Off." if key == PADDLE_KEY else
-                                     "Off adds no action to the vehicle's existing button behavior. " +
+                                     ("Off clears the LKAS assignment. " if key == KEYS[0] else
+                                      "Off adds no action to the vehicle's existing button behavior. ") +
                                      "Axis pause and AOL assignments apply after restarting. Other actions can apply this drive. " +
                                      "Long actions fire while held."),
                              capability=capability, repair_value="Off" if selected is None else ""))

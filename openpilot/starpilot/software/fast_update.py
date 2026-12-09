@@ -9,6 +9,7 @@ import tempfile
 
 from openpilot.starpilot.galaxy.companion import phone_uplink_active
 from openpilot.starpilot.software.history import MAX_COMMITS
+from openpilot.starpilot.software.update_sources import official_origin, update_is_forward, update_source
 
 from openpilot.common.vendor_manifest import validate_revision
 from openpilot.common.prebuilt_manifest import revision_digest, valid_receipt
@@ -19,6 +20,16 @@ RECENT_VERSION_LIMIT = 20
 
 class FastUpdateError(RuntimeError):
   pass
+
+
+CONFLICT_WARNING = 'Update would overwrite untracked data. Choose Update anyway to back up the conflicting files and continue.'
+
+
+class UntrackedConflict(FastUpdateError):
+  def __init__(self, target, paths):
+    super().__init__(CONFLICT_WARNING)
+    self.target = target
+    self.paths = paths
 
 
 class FastUpdateIncompatible(FastUpdateError):
@@ -89,7 +100,7 @@ def run(command, cwd, progress=None, *, timeout=None, download=False, cancelled=
     raise FastUpdateError('Software downloads are disabled on the phone uplink')
   environment = dict(os.environ, GIT_LFS_SKIP_SMUDGE='1', GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='/bin/false', SSH_ASKPASS='/bin/false')
   if timeout is None:
-    timeout = 120 if "fetch" in command or "reset" in command or "checkout" in command else 30
+    timeout = 12 if "ls-remote" in command else 120 if "fetch" in command or "reset" in command or "checkout" in command else 30
   output = bytearray()
   with subprocess.Popen(command, cwd=cwd, env=environment, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True) as process:
     assert process.stdout is not None
@@ -112,7 +123,7 @@ def run(command, cwd, progress=None, *, timeout=None, download=False, cancelled=
             pending_progress = None
             progress_at = time.monotonic()
           for key, _ in selector.select(min(0.1, max(0.0, deadline - time.monotonic()))):
-            chunk = os.read(key.fileobj.fileno(), 4096)
+            chunk = os.read(key.fd, 4096)
             if not chunk:
               selector.unregister(key.fileobj)
               continue
@@ -159,8 +170,28 @@ def fetch_files(git, revision):
           '--no-recurse-submodules', '--filter=blob:none', 'origin', '--stdin', stdin=requested)
 
 
+def conflicting_paths(repo, git, target):
+  tracked = set(git('ls-tree', '-rz', '--name-only', target).split('\0')) - {''}
+  indexed = set(git('ls-files', '-z').split('\0')) - {''}
+  candidates = tracked - indexed
+  for name in tuple(candidates):
+    for parent in Path(name).parents:
+      if str(parent) != '.' and str(parent) not in indexed:
+        local = repo / parent
+        if local.is_symlink() or local.exists() and not local.is_dir():
+          candidates.add(str(parent))
+  paths = sorted(candidates)
+  untracked = set()
+  for offset in range(0, len(paths), 256):
+    untracked.update(git('--literal-pathspecs', 'ls-files', '--others', '-z', '--', *paths[offset:offset + 256]).split('\0'))
+  untracked.discard('')
+  directories = {str(parent) for name in tracked for parent in Path(name).parents if str(parent) != '.'} if untracked else set()
+  return tuple(sorted(name for name in untracked
+                            if name.rstrip('/') in tracked or name.rstrip('/') in directories or any(str(parent) in tracked for parent in Path(name).parents)))
+
+
 def fast_update(repo, branch, *, params, parked, expected_commit, current_os=None, invalidate=None, run=run, rollback=False,
-                progress=None, sleep=None, selected_commit=None, versions_only=False):
+                progress=None, sleep=None, selected_commit=None, versions_only=False, approved_conflict=None):
   repo = Path(repo)
 
   def notify(stage, detail):
@@ -172,6 +203,8 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
     raise FastUpdateError('Invalid recent version request')
 
   notify('preparing', 'Resolving active branch...')
+
+  route_config = []
 
   def git(*arguments, stdin=None):
     command = [
@@ -190,6 +223,7 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
       'filter.lfs.smudge=',
       '-c',
       'filter.lfs.process=',
+      *route_config,
       *arguments,
     ]
     if run is _DEFAULT_RUN:
@@ -221,9 +255,19 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
     recent = versions_only or selected_commit is not None
     history_limit = MAX_COMMITS if selected_commit is not None else RECENT_VERSION_LIMIT
     notify('fetching', f'Fetching {"recent versions" if recent else "latest shallow commit"} on {branch}...')
-    git('fetch', '--progress', f'--depth={history_limit if recent else 1}', '--filter=blob:none',
+    origin = git('remote', 'get-url', 'origin').strip()
+    check_forward = False
+    if official_origin(origin):
+      source, _, check_forward = update_source(origin, lambda url: git('ls-remote', '--heads', url, f'refs/heads/{branch}'))
+      if source != origin:
+        route_config = ['-c', f'url.{source}.insteadOf={origin}']
+    check_forward = check_forward and branch == initial_branch and selected_commit is None
+    depth = history_limit if recent else 1
+    git('fetch', '--progress', f'--depth={depth}', '--filter=blob:none',
         '--no-tags', '--no-recurse-submodules', 'origin', f'refs/heads/{branch}')
     target = git('rev-parse', 'FETCH_HEAD^{commit}').strip()
+    if check_forward and not update_is_forward(git, previous, target):
+      raise FastUpdateError('This update host has no verified forward update for the installed branch')
     if recent:
       members = git('log', '--first-parent', f'-{history_limit}', '--format=%H', target, '--').splitlines()
       if selected_commit is not None:
@@ -262,24 +306,11 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
       raise FastUpdateIncompatible('Fast Update requires prebuilt releases; use a full validated update')
   if not legacy_return and not valid_receipt(git, target) and revision_digest(git, previous) != revision_digest(git, target):
     raise FastUpdateIncompatible('Native build inputs or artifacts changed without a matching build receipt; use a full validated update')
-  tracked = set(git('ls-tree', '-rz', '--name-only', target).split('\0')) - {''}
-  indexed = set(git('ls-files', '-z').split('\0')) - {''}
-  candidates = tracked - indexed
-  for name in tuple(candidates):
-    for parent in Path(name).parents:
-      if str(parent) != '.' and str(parent) not in indexed:
-        local = repo / parent
-        if local.is_symlink() or local.exists() and not local.is_dir():
-          candidates.add(str(parent))
-  paths = sorted(candidates)
-  untracked = set()
-  for offset in range(0, len(paths), 256):
-    untracked.update(git('--literal-pathspecs', 'ls-files', '--others', '-z', '--', *paths[offset:offset + 256]).split('\0'))
-  untracked.discard('')
-  directories = {str(parent) for name in tracked for parent in Path(name).parents if str(parent) != '.'} if untracked else set()
-  for name in untracked:
-    if name in tracked or name in directories or any(str(parent) in tracked for parent in Path(name).parents):
-      raise FastUpdateError('Update would overwrite untracked data')
+  collisions = conflicting_paths(repo, git, target)
+  if approved_conflict is not None and approved_conflict.target != target:
+    raise FastUpdateError('Update target changed. Review the new update before continuing.')
+  if collisions and (approved_conflict is None or approved_conflict.paths != collisions):
+    raise UntrackedConflict(target, collisions)
   fetch_files(git, target)
   admitted()
   if git('rev-parse', 'HEAD^{commit}').strip() != previous:
@@ -304,6 +335,29 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
     backup_ref = f'refs/starpilot/local-changes/{time.time_ns()}'
     git('update-ref', backup_ref, local_backup)
     notify('preparing', f'Local changes saved as {backup_ref}.')
+  # Rename on the same filesystem. Preserve ignored files, symlinks and directories as-is.
+  latest = conflicting_paths(repo, git, target) if approved_conflict is not None else collisions
+  if latest and latest != collisions:
+    raise UntrackedConflict(target, latest)
+  moved = []
+  if latest:
+    admitted()
+    backup = Path(tempfile.mkdtemp(prefix='starpilot-update-backup-', dir=repo.parent))
+    try:
+      for name in collisions:
+        local = repo / name
+        if local.parent.resolve() != repo.resolve() / Path(name).parent:
+          raise FastUpdateError('Conflicting path changed before backup')
+        dest = backup / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        local.rename(dest)
+        moved.append(name)
+    except Exception:
+      for name in reversed(moved):
+        if not os.path.lexists(repo / name):
+          (backup / name).rename(repo / name)
+      raise
+    notify('preparing', f'Conflicting files saved in {backup}.')
   git('update-ref', 'refs/starpilot/previous', previous)
   git('config', '--local', 'starpilot.previousVersion', f'{previous} {initial_branch}')
   try:
@@ -341,6 +395,11 @@ def fast_update(repo, branch, *, params, parked, expected_commit, current_os=Non
       raise FastUpdateError('Source rollback failed') from None
     if local_backup is not None:
       git('stash', 'apply', '--index', local_backup)
+    for name in reversed(moved):
+      local = repo / name
+      if local.parent.resolve() == repo.resolve() / Path(name).parent and not os.path.lexists(local):
+        local.parent.mkdir(parents=True, exist_ok=True)
+        (backup / name).rename(local)
     if retained is None:
       git('update-ref', '-d', 'refs/starpilot/previous')
     else:

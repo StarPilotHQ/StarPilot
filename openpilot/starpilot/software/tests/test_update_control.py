@@ -64,6 +64,7 @@ class UpdaterControlTests(unittest.TestCase):
   def test_server_delivers_fast_identity_and_legacy_callback_shape(self):
     for raw, expected in ((b'update Dom ' + b'a' * 40 + b'\n', mock.call('update', branch='Dom', commit='a' * 40)),
                           (b'fast Dom ' + b'a' * 40 + b'\n', mock.call('fast', branch='Dom', commit='a' * 40)),
+                          (b'update-anyway Dom ' + b'a' * 40 + b'\n', mock.call('update-anyway', branch='Dom', commit='a' * 40)),
                           (b'version Dom ' + b'a' * 40 + b' ' + b'b' * 40 + b'\n',
                            mock.call('version', branch='Dom', commit='a' * 40, selected_commit='b' * 40)),
                           (b'download-version Dom ' + b'a' * 40 + b' ' + b'b' * 40 + b'\n',

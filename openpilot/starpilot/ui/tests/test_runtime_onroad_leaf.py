@@ -38,6 +38,7 @@ class TestOnroadLeafScope(unittest.TestCase):
       self.assertEqual(actual.settings, expected.settings)
       self.assertEqual(actual.device.offroad, expected.device.offroad)
       self.assertEqual(actual.selected, expected.selected)
+    assert view.galaxy_access is not None
     view.galaxy_access.status.assert_not_called()
 
   def test_narrow_cache_cannot_replace_default_full_snapshot(self):
@@ -56,8 +57,8 @@ class TestOnroadLeafScope(unittest.TestCase):
     self.assertEqual(narrow.onroad.observed_ns, NOW)
     self.assertIsNot(live.onroad, narrow.onroad)
     self.assertFalse(narrow.device.available_actions)
-    self.assertIsNotNone(adapter._onroad_ancillary)
-    self.assertIsNotNone(adapter._onroad_view_ancillary)
+    assert adapter._onroad_ancillary is not None
+    assert adapter._onroad_view_ancillary is not None
 
   def test_settings_and_home_rebuild_immediately_after_onroad(self):
     ui = ui_fake()
@@ -71,7 +72,7 @@ class TestOnroadLeafScope(unittest.TestCase):
     home = adapter.build(ShellMode.HOME, now_ns=NOW + 2, onroad_view_only=True)
     self.assertEqual(home.home.commit, "new-commit")
     adapter.build(ShellMode.ONROAD, now_ns=NOW + 3, onroad_view_only=True)
-    self.assertIsNotNone(adapter._onroad_view_ancillary)
+    assert adapter._onroad_view_ancillary is not None
 
   def test_onroad_key_change_recomputes_fresh_parked_evidence(self):
     ui = ui_fake()

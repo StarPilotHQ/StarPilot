@@ -161,7 +161,7 @@ class LaneRuntimeTests(unittest.TestCase):
         for tick in range(100):
           feed(controls, 1_000_000_000 + tick * 10_000_000, tick)
           controls.state_control()
-      self.assertIsNotNone(controls.last_lane_centering_result)
+      assert controls.last_lane_centering_result is not None
       assert controls.last_lane_centering_result is not None
       self.assertEqual(controls.last_lane_centering_result.correction, 0.)
       self.assertEqual(controls.lane_centering_applied, 0.)
@@ -197,7 +197,7 @@ class LaneRuntimeTests(unittest.TestCase):
             command, _ = controls.state_control()
           refresh.assert_called_once_with(0)
           if queued == 'fresh':
-            self.assertIsNotNone(controls.last_lane_centering_result)
+            assert controls.last_lane_centering_result is not None
             self.assertGreater(controls.lane_centering_applied, 0.)
           else:
             self.assertEqual(controls.lane_centering_applied, 0.)
@@ -285,7 +285,7 @@ class LaneRuntimeTests(unittest.TestCase):
       baseline, candidate = Controls(), Controls(predict_lane_clearance=True)
       baseline.lane_centering_host = None
       body = candidate.lane_centering_controller._body
-      self.assertIsNotNone(body)
+      assert body is not None
       self.assertEqual((body.width, body.length, body.height), (1.88, 4.855, 1.495))
       self.assertEqual(candidate.CP.to_dict(), before)
       original_model = model
@@ -323,6 +323,7 @@ class LaneRuntimeTests(unittest.TestCase):
             recovered += abs(candidate.lane_centering_applied) > 1e-6
       self.assertGreater(added, 0)
       self.assertGreater(recovered, 0)
+      assert candidate.last_lane_centering_result is not None
       self.assertEqual(candidate.last_lane_centering_result.reason, 'driver_override')
 
   def test_unqualified_body_through_actual_controls_preserves_nominal_native_output(self):
@@ -360,7 +361,9 @@ class LaneRuntimeTests(unittest.TestCase):
         self.assertNotEqual(candidate.desired_curvature, 0.)
         self.assertTrue(candidate.lane_centering_controller._body_required)
         self.assertIsNone(candidate.lane_centering_controller._body)
+        assert candidate.last_lane_centering_result is not None
         self.assertEqual(candidate.last_lane_centering_result.reason, 'unqualified_body')
+        assert candidate.last_lane_centering_result is not None
         self.assertEqual(candidate.last_lane_centering_result.correction, 0.)
         self.assertIsNone(candidate.lane_centering_controller._tracker.path)
 
@@ -428,12 +431,14 @@ class LaneRuntimeTests(unittest.TestCase):
         feed(controls, 2_000_000_000 + tick * 10_000_000, tick)
         command, _ = controls.state_control()
       self.assertTrue(command.latActive)
+      assert controls.last_lane_centering_result is not None
       self.assertGreater(controls.last_lane_centering_result.correction, 0.)
       for tick in range(35, 45):
         feed(controls, 2_000_000_000 + tick * 10_000_000, tick, delay_fast=True)
         command, _ = controls.state_control()
       self.assertTrue(command.latActive)
       self.assertFalse(controls.sm.all_checks(['lateralDelay']))
+      assert controls.last_lane_centering_result is not None
       self.assertEqual(controls.last_lane_centering_result.correction, 0.)
       self.assertEqual(controls.lane_centering_applied, 0.)
 
@@ -612,14 +617,18 @@ class LaneRuntimeTests(unittest.TestCase):
       host = LaneCenteringHost(params)
       now = 10_000_000_000
       first = host.sample(Frame(now), now_ns=now, lateral_active=True, longitudinal_active=False)
+      assert first is not None
       self.assertEqual(first.settings.strength, 1.5)
       (root / 'LaneCenteringStrength').write_bytes(b'3.0')
       now += host.REFRESH_NS
       updated = host.sample(Frame(now), now_ns=now, lateral_active=True, longitudinal_active=False)
+      assert updated is not None
       self.assertEqual(updated.settings.strength, 3.0)
       restarted = LaneCenteringHost(params).sample(Frame(now), now_ns=now, lateral_active=True, longitudinal_active=False)
+      assert restarted is not None
       self.assertEqual(restarted.settings.strength, 3.0)
       self.assertEqual((root / 'LaneCenteringStrength').read_bytes(), b'3.0')
+      assert updated is not None
       self.assertTrue(updated.time_discontinuity)
       for invalid in (b'nan', b'0.49', b'3.001', b'true'):
         (root / 'LaneCenteringStrength').write_bytes(invalid)
@@ -660,21 +669,23 @@ class LaneRuntimeTests(unittest.TestCase):
       params.put('LaneCenteringE2EAuthority', 0.0, block=True)
       params.put('CarParams', tagged.to_bytes(), block=True)
       disabled = Controls(predict_lane_clearance=True)
-      self.assertIsNotNone(disabled.lane_centering_host)
+      assert disabled.lane_centering_host is not None
       frame = Frame(1_000_000_000)
       self.assertIsNone(disabled.lane_centering_host.sample(frame, now_ns=1_000_000_000,
                                                          lateral_active=True, longitudinal_active=False))
       params.put_bool('LaneCentering', True, block=True)
       controls = disabled
+      assert controls.lane_centering_controller._body is not None
       self.assertEqual(controls.lane_centering_controller._body.width, 1.88)
+      assert controls.lane_centering_controller._body is not None
       self.assertEqual(controls.lane_centering_controller._body.length, 4.855)
-      self.assertIsNotNone(controls.lane_centering_host)
+      assert controls.lane_centering_host is not None
       for tick in range(35):
         now = 2_000_000_000 + tick * 10_000_000
         feed(controls, now, tick)
         command, _ = controls.state_control()
         self.assertTrue(command.latActive)
-      self.assertIsNotNone(controls.last_lane_centering_result)
+      assert controls.last_lane_centering_result is not None
       self.assertGreater(controls.last_lane_centering_result.correction, 0.0)
       feed(controls, now + 10_000_000, 35, model_age=200_000_000)
       controls.state_control()
@@ -701,7 +712,7 @@ class LaneRuntimeTests(unittest.TestCase):
       initial = messaging.new_message('lateralDelay', valid=True, logMonoTime=750_000_000)
       initial.lateralDelay.lateralDelay = .1
       controls.sm.update_msgs(.75, [initial.as_reader()])
-      self.assertIsNotNone(controls.lane_centering_host)
+      assert controls.lane_centering_host is not None
       # Inject already-qualified independent-axis results at the consumer seam;
       # AOL's native/session checks are covered by its own wire tests.
       controls.aol_replay = True
@@ -719,7 +730,7 @@ class LaneRuntimeTests(unittest.TestCase):
             command, _ = controls.state_control()
             tick += 1
           self.assertEqual((command.latActive, command.longActive), (lat, lon))
-          self.assertIsNotNone(controls.last_lane_centering_result)
+          assert controls.last_lane_centering_result is not None
           self.assertEqual(controls.last_lane_centering_result.correction > 0.0, lat)
       with mock.patch('openpilot.selfdrive.controls.controlsd.current_axis', return_value=SimpleNamespace(
              sessionId='test-session', nativeAcknowledged=True, lateralActive=True, desiredLateral=True,
@@ -836,7 +847,7 @@ class LaneRuntimeTests(unittest.TestCase):
           tick += 1
           feed(controls, 1_000_000_000 + tick * 10_000_000, tick)
           command, lateral_log = controls.state_control()
-          self.assertIsNotNone(controls.last_lane_centering_result)
+          assert controls.last_lane_centering_result is not None
           self.assertEqual(controls.lane_centering_inactive_reason, 'inactive')
           controls.pm.send.reset_mock()
           controls.publish(command, lateral_log)
@@ -863,6 +874,7 @@ class LaneRuntimeTests(unittest.TestCase):
               for controls in (reference, candidate):
                 feed(controls, now, tick)
                 controls.state_control()
+            assert candidate.last_lane_centering_result is not None
             self.assertGreater(candidate.last_lane_centering_result.correction, 0.)
             self.assertEqual(candidate.desired_curvature, reference.desired_curvature)
             # Both native controllers have the same complete centering history.
@@ -878,7 +890,9 @@ class LaneRuntimeTests(unittest.TestCase):
                 command, _ = candidate.state_control()
                 self.assertEqual(command.to_dict(), nominal.to_dict())
                 self.assertEqual(candidate.desired_curvature, reference.desired_curvature)
+                assert candidate.last_lane_centering_result is not None
                 self.assertEqual(candidate.last_lane_centering_result.reason, 'lane_change')
+                assert candidate.last_lane_centering_result is not None
                 self.assertEqual(candidate.last_lane_centering_result.correction, 0.)
                 self.assertEqual(candidate.lane_centering_applied, 0.)
                 self.assertEqual(candidate.lane_centering_controller._correction, 0.)
@@ -903,7 +917,7 @@ class LaneRuntimeTests(unittest.TestCase):
         command, _ = candidate.state_control()
         self.assertEqual(command.to_dict(), nominal.to_dict())
         if tick >= 30:
-          self.assertIsNotNone(candidate.last_lane_centering_result)
+          assert candidate.last_lane_centering_result is not None
           self.assertGreater(candidate.lane_centering_applied, 0.)
       for age in (25_000_001, -1):
         tick += 1
@@ -942,6 +956,7 @@ class LaneRuntimeTests(unittest.TestCase):
           for tick in range(100):
             feed(candidate, 1_000_000_000 + tick * 10_000_000, tick)
             candidate.state_control()
+          assert candidate.last_lane_centering_result is not None
           self.assertGreater(sign * candidate.last_lane_centering_result.correction, 0.)
           self.assertGreater(sign * candidate.lane_centering_applied, 0.)
           self.assertIsNone(candidate.lane_centering_controller._tracker.width)
@@ -950,6 +965,7 @@ class LaneRuntimeTests(unittest.TestCase):
           m.meta.laneChangeState = 'laneChangeStarting'
           feed(candidate, 2_000_000_000, 100)
           candidate.state_control()
+          assert candidate.last_lane_centering_result is not None
           self.assertEqual(candidate.last_lane_centering_result.reason, 'lane_change')
           self.assertEqual(candidate.lane_centering_applied, 0.)
           self.assertEqual(candidate.lane_centering_controller._correction, 0.)
@@ -981,11 +997,12 @@ class LaneRuntimeTests(unittest.TestCase):
       self.assertGreater(ordinary.lane_centering_applied, 0.)
       self.assertIsNone(ordinary.lane_centering_controller._body)
       predicted = Controls(predict_lane_clearance=True)
-      self.assertIsNotNone(predicted.lane_centering_controller._body)
+      assert predicted.lane_centering_controller._body is not None
       with mock.patch(f'{__name__}.model', return_value=m):
         for tick in range(80):
           feed(predicted, 1_000_000_000 + tick * 10_000_000, tick)
           predicted.state_control()
+      assert predicted.last_lane_centering_result is not None
       self.assertEqual(predicted.last_lane_centering_result.reason, 'clearance_limited')
       self.assertEqual(predicted.lane_centering_applied, 0.)
       self.assertEqual(predicted.CP.to_dict(), ordinary.CP.to_dict())
@@ -1046,7 +1063,7 @@ class LaneRuntimeTests(unittest.TestCase):
                                              (True, False, ControlMode.LATERAL_ONLY), (True, True, ControlMode.COMBINED))):
         now = 1_000_000_000 + tick * 10_000_000
         request = host.sample(Frame(now), now_ns=now, lateral_active=lat, longitudinal_active=lon)
-        self.assertIsNotNone(request)
+        assert request is not None
         self.assertEqual(request.mode, mode)
 
   def test_stale_future_invalid_input_and_clock_gap(self):
@@ -1105,7 +1122,7 @@ class LaneRuntimeTests(unittest.TestCase):
             baseline = Controls()
           with mock.patch.dict(os.environ, {'LANE_CENTERING_REPLAY_RUNTIME': '1'}):
             candidate = Controls()
-          self.assertIsNotNone(baseline.lane_centering_host)
+          assert baseline.lane_centering_host is not None
           baseline.lane_centering_host = None  # Explicit no-feature reference; Toyota now uses the normal host.
           previous = 0.0
           for tick in range(120):
@@ -1126,13 +1143,16 @@ class LaneRuntimeTests(unittest.TestCase):
             if scenario == 'disabled_setting':
               self.assertEqual(command.to_dict(), reference.to_dict())
             elif phase in ('off', 'long_only', 'fault', 'override'):
+              assert result is not None
               self.assertEqual(result.correction, 0.0)
             elif phase in ('stale', 'invalid_can', 'can_timeout'):
               self.assertIsNone(result)
             elif phase == 'signal':
+              assert result is not None
               self.assertLess(result.correction, previous)
             elif tick >= 30:
               # Wait for two delay packets; guarded correction may then settle.
+              assert result is not None
               self.assertGreater(result.correction, 0.)
               self.assertGreater(command.actuators.curvature, reference.actuators.curvature)
             previous = result.correction if result is not None else 0.0
@@ -1148,7 +1168,7 @@ class LaneRuntimeTests(unittest.TestCase):
       params.put('CarParams', cp.to_bytes(), block=True)
       controls = Controls()
       self.assertTrue(controls.aol_replay)
-      self.assertIsNotNone(controls.lane_centering_host)
+      assert controls.lane_centering_host is not None
       for tick in range(40):
         now = 1_000_000_000 + tick * 10_000_000
         feed(controls, now, tick, active=False, enabled=False, aol_lat_only=True)

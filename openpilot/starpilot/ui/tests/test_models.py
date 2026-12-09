@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest import mock
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, BY_ID
 from openpilot.starpilot.models.status import ModelHealth, ModelStatus, ModelVariant
 from openpilot.starpilot.ui.feature_settings_state import (feature_action_rects, feature_page_rows, feature_row_top, feature_scroll, toolbar_rects,
@@ -59,7 +60,7 @@ class TestModelPage(unittest.TestCase):
     self.assertTrue(all(not row.available and not row.page for row in page.rows))
     self.assertIsNone(FeatureInput.target(1980, 300, page))
     self.assertIsNone(FeatureInput.target(600, 60, page))
-    self.assertEqual(FeatureInput.target(100, 60, replace(page, sidebar_expanded=False)).kind, "back")
+    self.assertEqual(require_value(FeatureInput.target(100, 60, replace(page, sidebar_expanded=False))).kind, "back")
 
   def test_missing_receipt_does_not_look_active(self):
     status = ModelStatus(BUNDLED_CURRENT, None, None, ModelHealth.IDENTITY_UNAVAILABLE,
@@ -126,7 +127,7 @@ class TestModelManager(unittest.TestCase):
     self.data = {"schemaVersion": 1, "models": [self.small, self.big, self.pending, self.missing], "isOnroad": False,
                  "activeSmallModel": "small", "activeBigModel": "big", "currentModel": "small", "downloading": False,
                  "capabilities": {"select": True, "download": True, "downloadAll": True, "favorites": True, "delete": True, "cancel": True,
-                                  "randomizer": True, "exclusions": True}}
+                                  "randomizer": True, "exclusions": True, "refresh": True}}
 
   def test_verified_profiles_and_pending_catalog_are_distinct(self):
     def picks(data, profile):
@@ -158,7 +159,8 @@ class TestModelManager(unittest.TestCase):
     self.assertFalse(model_action_allowed(self.data, "delete", self.big))
     self.assertTrue(model_action_allowed({**self.data, "activeBigModel": ""}, "delete", self.big))
     self.assertFalse(model_action_allowed({**self.data, "capabilities": {}}, "active", self.small, "small"))
-    moving = {**self.data, "isOnroad": True, "downloading": False}
+    moving = {**self.data, "isOnroad": True, "downloading": False,
+              "capabilities": cast(dict, self.data["capabilities"]) | {"download": False, "downloadAll": False, "refresh": False}}
     self.assertTrue(model_action_allowed(moving, "active", self.small, "small"))
     self.assertTrue(model_action_allowed(moving, "active", self.big, "big"))
     self.assertFalse(model_action_allowed(moving | {"jetlinkBig": True}, "active", self.big, "big"))
@@ -175,6 +177,8 @@ class TestModelManager(unittest.TestCase):
     self.assertEqual(state.rows[0].actions, (("Small", True), ("Big", True)))
     x, y, width, height = feature_action_rects(state.rows[0], feature_row_top(state))[1]
     action = FeatureInput.target(x + width / 2, y + height / 2, state)
+    assert action is not None
+    assert action.row is not None
     self.assertEqual((action.kind, action.row.key, action.direction), ("action", "models:active", 1))
     self.assertEqual([row.label for row in state.rows[:3]], ["Active Models", "Model Randomizer", "Model Catalog"])
     self.assertTrue(all(not row.available for row in state.rows[3:]))
@@ -197,7 +201,7 @@ class TestModelManager(unittest.TestCase):
                      ("Delete", "delete", "big", ""))
     self.assertEqual(model_row_intent(self.data, "models:pick:big", "model:", 0), ("Use", "active", "", "big"))
     self.assertEqual(catalog.rows[0].key, "models:downloads")
-    self.assertEqual(catalog.rows[0].actions, (("Refresh", False), ("Get All", True)))  # the fixture grants no refresh capability
+    self.assertEqual(catalog.rows[0].actions, (("Refresh", True), ("Get All", True)))
     self.assertEqual(model_row_intent(self.data, "models:catalog", "models:downloads", 1), ("Get All", "download_all", "", ""))
     self.assertEqual(model_row_intent(self.data | {"downloading": True}, "models:catalog", "models:downloads", 0),
                      ("Cancel", "cancel", "", ""))
@@ -219,6 +223,7 @@ class TestModelManager(unittest.TestCase):
     self.assertEqual(feature_page_rows(catalog), 4)
     self.assertEqual(feature_scroll(0, 1, 9, feature_page_rows(catalog)), 4)
     first = FeatureInput.target(1000, feature_row_top(catalog) + 77, catalog)
+    assert first is not None
     self.assertEqual((first.kind, first.row), ("details", catalog.rows[0]))
     self.assertEqual(model_request(self.data, "download", "missing", allow_gpu=True),
                      ("download", {"model": "missing", "allowGpuWithoutGpu": True}))
@@ -324,9 +329,17 @@ class TestModelManager(unittest.TestCase):
       owner._action(page, "download", "missing")
       session.model_manager_action.assert_not_called()
       callback = confirm.call_args.args[2]
-      session.model_manager_snapshot.return_value = {**self.data, "isOnroad": True}
+      session.model_manager_snapshot.return_value = {**self.data, "isOnroad": True,
+                                                     "capabilities": cast(dict, self.data["capabilities"]) | {"download": False}}
       callback()
       session.model_manager_action.assert_not_called()
+
+  def test_bench_download_capability_does_not_unlock_parked_model_changes(self):
+    bench = self.data | {"isOnroad": True}
+    self.assertTrue(model_action_allowed(bench, "download", self.missing))
+    self.assertTrue(model_action_allowed(bench, "download_all"))
+    self.assertTrue(model_action_allowed(bench, "refresh_manifest"))
+    self.assertFalse(model_action_allowed(bench, "delete", self.small))
 
   def test_randomizer_disables_manual_selection_but_keeps_favorites_independent(self):
     randomized = {**self.data, "randomizer": True}

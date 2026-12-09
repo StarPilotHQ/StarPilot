@@ -31,9 +31,12 @@ def toyota_disable_long_supported(cp) -> bool:
 @dataclass(frozen=True)
 class VehicleStartupPreferences:
   controller_selection: bytes | None = field(default=None, kw_only=True)
+  controller_enabled: bool = field(default=True, kw_only=True)
   toyota_auto_hold: bool = False
+  toyota_enhanced_bsm: bool = field(default=False, kw_only=True)
   toyota_sng: bool = field(default=False, kw_only=True)
   jeep_brake_hold: bool = field(default=False, kw_only=True)
+  pacifica_hybrid_eco_mph: int = field(default=0, kw_only=True)
   turn_assist: bool = False
   gm_long_pitch: bool = True
   disable_bolt_long: bool = False
@@ -73,7 +76,8 @@ class VehicleStartupPreferences:
     from openpilot.starpilot.car.ford.bluepilot import startup_params as ford_bluepilot
     from openpilot.starpilot.lateral.controller_selection import DOCUMENT_KEY, MAX_DOCUMENT_BYTES
     controller_selection, readable_selection = read_saved(params, DOCUMENT_KEY, MAX_DOCUMENT_BYTES)
-    if not enabled or not readable_selection:
+    controller_enabled = enabled and readable_selection
+    if not controller_enabled:
       controller_selection = None
     smoothing = read_snapshot(params, enabled=enabled)
     radar = read_radar_settings(params)
@@ -97,6 +101,10 @@ class VehicleStartupPreferences:
       toyota = bool(enabled and requested and readable and safe in (None, b"0"))
       jeep_hold = bool(enabled and read_saved(params, "JeepBrakeHold", 8) == (b"1", True) and
                        readable and safe in (None, b"0"))
+      from opendbc.car.chrysler.pacifica_eco import PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH
+      eco_raw, eco_readable = read_saved(params, "PacificaHybridEcoMaxFutureSpeed", 8)
+      active_eco_values = {str(mph).encode(): mph for mph in range(PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH + 1)}
+      pacifica_eco = active_eco_values.get(eco_raw, 0) if enabled and eco_readable and readable and safe in (None, b"0") else 0
       volt_sng = bool(enabled and read_saved(params, "VoltSNG", 8) == (b"1", True) and
                       readable and safe in (None, b"0"))
       gm_auto_hold = bool(enabled and not disable_bolt and read_saved(params, "GMAutoHold", 8) == (b"1", True) and
@@ -104,7 +112,7 @@ class VehicleStartupPreferences:
       volt_one_pedal = bool(enabled and not disable_bolt and read_saved(params, "VoltOnePedalMode", 8) == (b"1", True) and
                             readable and safe in (None, b"0"))
     except (OSError, TypeError, ValueError):
-      return cls(controller_selection=controller_selection, vw_stock_long=vw_stock_long,
+      return cls(controller_selection=controller_selection, controller_enabled=controller_enabled, vw_stock_long=vw_stock_long,
                  subaru_smoothing=smoothing, disable_bolt_long=disable_bolt, honda_bosch_a_radar=honda_radar, tesla_preap_stock=preap_stock,
                  tesla_preap_radar=radar, tesla_preap_pedal=pedal,
                  gm_camera_pedal=False, toyota_filter=False)
@@ -128,7 +136,7 @@ class VehicleStartupPreferences:
     # (experimental, so not on release branches).
     speed_sync = bool(enabled and readable and safe in (None, b"0") and
                       read_saved(params, "IsReleaseBranch", 8) in ((None, True), (b"0", True)))
-    return cls(controller_selection=controller_selection, vw_stock_long=vw_stock_long,
+    return cls(controller_selection=controller_selection, controller_enabled=controller_enabled, vw_stock_long=vw_stock_long,
                subaru_smoothing=smoothing, subaru_avh_startup=bool(enabled and readable and safe in (None, b"0") and
                     read_saved(params, "IsReleaseBranch", 8) in ((None, True), (b"0", True)) and
                     read_saved(params, "SubaruAvhStartup", 8) == (b"1", True)),
@@ -141,8 +149,11 @@ class VehicleStartupPreferences:
                    read_saved(params, "SubaruRedneckCruise", 8) == (b"1", True)),
                ford_bluepilot=tuple(ford_bluepilot(params, enabled=enabled).items()), tesla_aol=tesla_aol, tesla_screen=screen,
                tesla_screen_brake=screen_brake, tesla_cooperative=cooperative, tesla_speed_sync=speed_sync, toyota_auto_hold=toyota,
+               toyota_enhanced_bsm=bool(enabled and readable and safe in (None, b"0") and
+                                        read_saved(params, "ToyotaEnhancedBsm", 8) == (b"1", True)),
                toyota_sng=bool(enabled and readable and safe in (None, b"0") and
                                read_saved(params, "SNGHack", 8) == (b"1", True)), jeep_brake_hold=jeep_hold,
+               pacifica_hybrid_eco_mph=pacifica_eco,
                gm_longitudinal_tune=selected_tune(params, enabled=enabled),
                toyota_lock_doors=bool(enabled and readable and safe in (None, b"0") and
                                      read_saved(params, "LockDoors", 8) == (b"1", True)),
@@ -228,6 +239,8 @@ class VehicleStartupPreferences:
     self._prepare_honda_radar(cp)
     from opendbc.car.chrysler.brake_hold import apply_brake_hold
     apply_brake_hold(cp, self.jeep_brake_hold)
+    from opendbc.car.chrysler.pacifica_eco import apply_pacifica_hybrid_eco
+    apply_pacifica_hybrid_eco(cp, self.pacifica_hybrid_eco_mph)
     if not self.toyota_filter:
       from opendbc.car.toyota.prius_longitudinal import prepare_stock as prepare_prius_stock
       prepare_prius_stock(cp)
@@ -255,10 +268,12 @@ class VehicleStartupPreferences:
       apply_toyota_auto_hold(cp, self.toyota_auto_hold)
       from opendbc.car.toyota.ars510_preferences import configure_radar
       configure_radar(cp)
+      from opendbc.car.toyota import enhanced_bsm
+      enhanced_bsm.prepare(cp, self.toyota_enhanced_bsm)
     from opendbc.bluepilot_lateral.hosts.starpilot.safety_param import init_ford_safety_param_starpilot
     init_ford_safety_param_starpilot(cp, dict(self.ford_bluepilot))
     from openpilot.starpilot.lateral.controller_selection import prepare_controller
-    return prepare_controller(cp, self.controller_selection)
+    return prepare_controller(cp, self.controller_selection) if self.controller_enabled else cp
 
   def finalize(self, cp) -> None:
     from opendbc.car.volkswagen.meb_modes import prepare_stock as prepare_meb_stock
@@ -277,6 +292,8 @@ class VehicleStartupPreferences:
     self._prepare_honda_radar(cp)
     from opendbc.car.chrysler.brake_hold import apply_brake_hold
     apply_brake_hold(cp, self.jeep_brake_hold)
+    from opendbc.car.chrysler.pacifica_eco import apply_pacifica_hybrid_eco
+    apply_pacifica_hybrid_eco(cp, self.pacifica_hybrid_eco_mph)
     if not self.toyota_filter:
       from opendbc.car.toyota.prius_longitudinal import prepare_stock as prepare_prius_stock
       prepare_prius_stock(cp)
@@ -305,6 +322,8 @@ class VehicleStartupPreferences:
       apply_toyota_auto_hold(cp, self.toyota_auto_hold and admitted)
       from opendbc.car.toyota.ars510_preferences import configure_radar
       configure_radar(cp)
+      from opendbc.car.toyota import enhanced_bsm
+      enhanced_bsm.prepare(cp, self.toyota_enhanced_bsm)
 
     prepare_smoothing(cp, self.subaru_smoothing)
 

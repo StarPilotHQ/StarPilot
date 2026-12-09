@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from opendbc.can import CANPacker
 from opendbc.car import structs
 from opendbc.car.hyundai.hyundaicanfd import create_steering_messages
+from opendbc.car.hyundai.niro_mirror import frame as niro_mirror_frame
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.hyundai.canfd_stock_aol import STOCK_EV_CARS
 from openpilot.starpilot.aol.tests.test_canfd_stock_profiles import params
@@ -66,6 +67,32 @@ class TestHyundaiHda2LongAol(unittest.TestCase):
 
   def accel(self, raw=0., value=0., bus=1):
     return self.packet('SCC_CONTROL', bus, {'ACCMode': 1, 'aReqRaw': raw, 'aReqValue': value})
+
+  def test_niro_mirror_requires_current_source_and_preserves_factory_lamp_bits(self):
+    self.mode(0x1895)
+    address, payload, bus = niro_mirror_frame(1, 0x10)
+    mirror = libsafety_py.make_CANPacket(address, bus, payload)
+    if self.release:
+      self.assertFalse(self.safety.safety_tx_hook(mirror))
+      return
+
+    self.healthy()
+    self.assertTrue(self.safety.aol_rx_healthy())
+    self.assertFalse(self.safety.safety_tx_hook(mirror))
+    self.assertTrue(self.rx('BLINDSPOTS_FRONT_CORNER_2', {'SIDE_DETECT_STATE': 0x10}))
+    address, payload, bus = niro_mirror_frame(1, 0x08)
+    self.assertFalse(self.safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, payload)))
+    self.assertTrue(self.safety.safety_tx_hook(mirror))
+    self.assertFalse(self.safety.safety_tx_hook(mirror))
+    address, payload, bus = niro_mirror_frame(2, 0x10)
+    next_mirror = libsafety_py.make_CANPacket(address, bus, payload)
+    self.safety.set_timer(1_039_999)
+    self.assertFalse(self.safety.safety_tx_hook(next_mirror))
+    self.safety.set_timer(1_040_000)
+    self.assertTrue(self.safety.safety_tx_hook(next_mirror))
+    self.safety.set_timer(1_100_001)
+    address, payload, bus = niro_mirror_frame(3, 0x10)
+    self.assertFalse(self.safety.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, payload)))
 
   def test_physical_lateral_grant_is_not_longitudinal_grant(self):
     for word in (0x0815, 0x0895):

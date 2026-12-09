@@ -56,7 +56,7 @@ class MessageState:
           self.rate_limited_log(nanos, f"checksum failed: received {hex(tmp)}, calculated {hex(expected_checksum)}")
 
       if not self.ignore_counter and sig.type == 1:  # COUNTER
-        if not self.update_counter(tmp, sig.size):
+        if not self.update_counter(tmp, sig.max_counter):
           counter_failed = True
 
       tmp_vals[i] = tmp * sig.factor + sig.offset
@@ -78,19 +78,19 @@ class MessageState:
     if self.frequency < 1e-5 and len(self.timestamps) >= 3:
       dt = (self.timestamps[-1] - self.timestamps[0]) * 1e-9
       if (dt > 1.0 or (self.timestamps.maxlen is not None and len(self.timestamps) >= self.timestamps.maxlen)) and dt != 0:
-        self.frequency = min(len(self.timestamps) / dt, 100.0)
+        self.frequency = min((len(self.timestamps) - 1) / dt, 100.0)
         self.timeout_threshold = (1_000_000_000 / self.frequency) * 10
     return True
 
-  def update_counter(self, cur_count: int, cnt_size: int) -> bool:
-    if ((self.counter + 1) & ((1 << cnt_size) - 1)) != cur_count:
+  def update_counter(self, cur_count: int, max_counter: int) -> bool:
+    if (self.counter + 1) % (max_counter + 1) != cur_count:
       self.counter_fail = min(self.counter_fail + 1, MAX_BAD_COUNTER)
     elif self.counter_fail > 0:
       self.counter_fail -= 1
     self.counter = cur_count
     return self.counter_fail < MAX_BAD_COUNTER
 
-  def valid(self, current_nanos: int, bus_timeout: bool) -> bool:
+  def valid(self, current_nanos: int) -> bool:
     if self.ignore_alive:
       return True
     if not self.timestamps:
@@ -201,13 +201,12 @@ class CANParser:
   def can_valid(self) -> bool:
     valid = True
     counters_valid = True
-    bus_timeout = self.bus_timeout
     invalid_messages = set()
     for state in self.message_states.values():
       if state.counter_fail >= MAX_BAD_COUNTER:
         counters_valid = False
         state.rate_limited_log(self._last_update_nanos, f"counter invalid, {state.counter_fail=} {MAX_BAD_COUNTER=}")
-      if not state.valid(self._last_update_nanos, bus_timeout):
+      if not state.valid(self._last_update_nanos):
         valid = False
         invalid_messages.add(state.address)
 

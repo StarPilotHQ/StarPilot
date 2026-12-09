@@ -231,6 +231,7 @@ class AcceptPairOwnerTest(unittest.TestCase):
         self.owner.request(operation, session=self.identity)
       self.assertEqual(raised.exception.code, 'busy')
     FakeWindowBlueZ.bonded.set()
+    assert self.owner.pairing is not None
     self.assertTrue(self.owner.pairing.done.wait(2))
     self.assertEqual(self.paired, [('11:22:33:44:55:66', 'Pixel', (A2DP_SOURCE,))])
     self.assertEqual(self.owner.snapshot(session=self.identity)['pairing']['state'], 'paired')
@@ -277,6 +278,7 @@ class AcceptPairOwnerTest(unittest.TestCase):
     self.owner.request('accept_pair', session=self.identity)
     self.wait_for_claim()
     self.owner.request('cancel_pair', session=self.identity)
+    assert self.owner.pairing is not None
     self.assertTrue(self.owner.pairing.done.wait(2))
     self.assertEqual(self.paired, [])
 
@@ -288,6 +290,7 @@ class AcceptPairOwnerTest(unittest.TestCase):
     self.assertEqual(FakeWindowBlueZ.instances[0].visibility, [('/org/bluez/hci0', True, False)])
     self.assertTrue(isinstance(self.owner.pairing, OpenPairingSession))
     self.owner.request('cancel_pair', session=self.identity)
+    assert self.owner.pairing is not None
     self.assertTrue(self.owner.pairing.done.wait(2))
     self.assertFalse(journal.exists())
 
@@ -298,6 +301,7 @@ class AcceptPairOwnerTest(unittest.TestCase):
     self.wait_for_claim()
     self.assertEqual(FakeWindowBlueZ.instances[0].visibility, [])
     self.owner.request('cancel_pair', session=self.identity)
+    assert self.owner.pairing is not None
     self.assertTrue(self.owner.pairing.done.wait(2))
     self.assertFalse(journal.exists())
 

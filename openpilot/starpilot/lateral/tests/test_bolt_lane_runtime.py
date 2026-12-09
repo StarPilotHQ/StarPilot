@@ -28,7 +28,7 @@ class TestBoltLaneRuntime(unittest.TestCase):
         settings = Params()
         settings.put('CarParams', cp.to_bytes(), block=True)
         selected, reference = Controls(), Controls()
-        self.assertIsNotNone(selected.lane_centering_host)
+        assert selected.lane_centering_host is not None
         reference.lane_centering_host = None
         for tick in range(20):
           now = 1_000_000_000 + tick * 10_000_000
@@ -64,6 +64,7 @@ class TestBoltLaneRuntime(unittest.TestCase):
             command, _ = controls.state_control()
           if gate.get('signal'):
             self.assertLess(abs(controls.lane_centering_applied), warm_correction)
+            assert controls.last_lane_centering_result is not None
             self.assertEqual(controls.last_lane_centering_result.reason, 'signal_release')
           else:
             self.assertEqual(controls.lane_centering_applied, 0.)
@@ -77,4 +78,4 @@ class TestBoltLaneRuntime(unittest.TestCase):
       owner = FeatureSettingsOwner(Params(), lambda _: True, vehicle_fingerprint=lambda: None,
                                    vehicle_params=lambda: None)
       state = owner.snapshot('lane', parked=True, system_long=False, lateral_context=False, metric=False)
-      self.assertIsNotNone(state)
+      assert state is not None

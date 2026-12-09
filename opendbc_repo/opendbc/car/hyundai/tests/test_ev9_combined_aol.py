@@ -13,6 +13,7 @@ from opendbc.car.hyundai.radar_interface import RadarInterface
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.selfdrive.car.card import Car
+from openpilot.starpilot.aol.card_native import aol_configuration
 from openpilot.starpilot.aol.intent import AOL_TOGGLE
 from openpilot.starpilot.car.hyundai.aol import policy_for, native_accepts_cp
 
@@ -102,7 +103,8 @@ class TestEV9CombinedPending(EV9StartupFixture):
         self.assertEqual(self.sent, [])
         with structs.CarParams.from_bytes(saved.get('CarParams')) as published:
           self.assertEqual(published.to_dict(), card.CP.to_dict())
-        self.assertEqual(card.aol_permission_owners()[0], aol)
+        _, owners, _ = aol_configuration(card)
+        self.assertEqual(owners[0], aol)
         owner.close()
 
   def test_marker_finalization_cannot_relabel_other_cp_fields_or_follow_publication(self):

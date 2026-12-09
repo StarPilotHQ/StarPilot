@@ -42,9 +42,11 @@ def test_only_supported_identity_and_exact_saved_boolean_startup(tmp_path):
     choice = VehicleStartupPreferences.read(params, enabled=True)
     assert choice.subaru_stop_start_off == expected
     assert not VehicleStartupPreferences.read(params, enabled=False).subaru_stop_start_off
+    baseline = replace(choice, subaru_stop_start_off=False)
     for car in CAR:
       cp = CarInterface.get_params(car, gen_empty_fingerprint(), [], True, False, False)
-      before = cp.to_dict()
+      baseline_cp = CarInterface.get_params(car, gen_empty_fingerprint(), [], True, False, False)
+      before = baseline.prepare(baseline_cp).to_dict()
       choice.prepare(cp)
       assert selected(cp) == (expected and car in (CAR.SUBARU_LEGACY_2025, CAR.SUBARU_OUTBACK_2023))
       assert not cp.openpilotLongitudinalControl and not cp.alphaLongitudinalAvailable

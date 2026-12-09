@@ -103,8 +103,12 @@ def test_extracts_from_apk_and_xapk(tmp_path, ident):
   for path in (make_apk(tmp_path, ident), make_xapk(tmp_path, ident)):
     files, meta = apk_identity.extract_identity(path, root_sha256=ident["root_sha"], progress=stages.append)
     assert files["phone-cert.pem"] == ident["cert"] and files["root-cert.pem"] == ident["root"]
+    from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.hazmat.primitives.serialization import load_pem_private_key
-    assert load_pem_private_key(files["phone-key.pem"], None).private_numbers() == load_pem_private_key(ident["key"], None).private_numbers()
+    actual = load_pem_private_key(files["phone-key.pem"], None)
+    expected = load_pem_private_key(ident["key"], None)
+    assert isinstance(actual, rsa.RSAPrivateKey) and isinstance(expected, rsa.RSAPrivateKey)
+    assert actual.private_numbers() == expected.private_numbers()
     assert meta["key_matches"] and meta["root_sha256"] == ident["root_sha"]
   assert stages[:4] == ["reading", "searching", "decrypting", "verifying"]
 
@@ -183,6 +187,7 @@ def test_rejections_carry_codes_for_galaxy(tmp_path, ident):
 
   job = apk_identity.ImportJob(work_dir=tmp_path / "work", identity_dir=tmp_path / "identity")
   job.start(path=junk)
+  assert job.thread is not None
   job.thread.join(30)
   assert job.status()["state"] == "failed" and job.status()["code"] == "NOT_PACKAGE"
 
@@ -231,6 +236,7 @@ def test_import_stops_when_master_switch_is_disabled(monkeypatch, tmp_path):
   monkeypatch.setattr(apk_identity, "install_identity", unexpected_install)
   job = apk_identity.ImportJob(work_dir=tmp_path)
   job.start(path=source, enabled=lambda: enabled["value"])
+  assert job.thread is not None
   job.thread.join(timeout=5)
   assert not job.busy()
   assert "disabled" in job.status()["error"]
@@ -244,6 +250,7 @@ def test_import_job_labels_metadata_free_package_with_offered_version(tmp_path, 
     installed.clear()
     job = apk_identity.ImportJob(work_dir=tmp_path, root_sha256=ident["root_sha"])
     job.start(path=path, app_version=hint)
+    assert job.thread is not None
     job.thread.join(timeout=5)
     assert job.status()["state"] == "done" and installed.get("app_version") == expected
 

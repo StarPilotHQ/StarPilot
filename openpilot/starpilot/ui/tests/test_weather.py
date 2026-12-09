@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.onroad_customization import default_document, validate_document, customization_metadata
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadState, SpeedLimitObservation
 from openpilot.starpilot.ui.weather import WeatherClient, WeatherReading, fetch_weather, valid_location, nearby
@@ -84,7 +85,7 @@ def test_failed_request_backs_off_and_keeps_a_still_current_reading():
   client._reading, client._position, client._received = WeatherReading(20, 0, True), (0, 0), 900
   with patch('openpilot.starpilot.ui.weather.threading.Thread') as thread:
     thread.return_value.start.side_effect = lambda: client._refresh((0, 0))
-    assert client.observe((0, 0)).temperature_c == 20
+    assert require_value(client.observe((0, 0))).temperature_c == 20
     for _ in range(10):
       client.observe((0, 0))
     assert fetch.call_count == 1

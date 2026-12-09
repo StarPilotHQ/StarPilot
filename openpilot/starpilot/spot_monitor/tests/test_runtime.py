@@ -1,13 +1,13 @@
 """Synthetic serialized cabin planes and fail-closed observation lifecycle."""
 
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from openpilot.common.params import Params
 from openpilot.starpilot.spot_monitor.inference import VASMInference
 from openpilot.starpilot.spot_monitor.policy import decode_annotation
 from openpilot.starpilot.spot_monitor.preferences import Preferences, encode
-from openpilot.starpilot.spot_monitor.runtime import CpuBudget, VASMRuntime, cabin_client_factory, copy_cabin_nv12, publish_observation
+from openpilot.starpilot.spot_monitor.runtime import VASMRuntime, cabin_client_factory, copy_cabin_nv12, publish_observation
 
 
 class State:
@@ -81,6 +81,23 @@ class Model(VASMInference):
     return 0.96
 
 
+def test_diagnostics_share_a_budget_and_summarize_healthy_operation():
+  runtime = VASMRuntime(Mock(spec=Params), None, Client, lambda _event: None)
+  with patch("openpilot.starpilot.spot_monitor.runtime.cloudlog.event") as log:
+    runtime._diagnostic(1_000_000_000, "unavailable", "model_load", detail="unsupported model")
+    for second in range(2, 31):
+      runtime._diagnostic(second * 1_000_000_000, "unavailable", "camera_disconnected")
+    assert log.call_count == 1
+    assert log.call_args.kwargs["detail"] == "unsupported model"
+    runtime._diagnostic(31_000_000_000, "stale", "camera_expired_after_inference", frame_age_ms=650)
+    assert log.call_count == 2
+    runtime._diagnostic(32_000_000_000, "valid", "inference_ok")
+    assert log.call_count == 2
+    runtime._diagnostic(91_000_000_000, "valid", "inference_ok")
+    runtime._diagnostic(92_000_000_000, "valid", "inference_ok")
+    assert log.call_count == 3
+
+
 def test_stride_uv_offset_copy_and_short_buffer_refused():
   client = Client()
   client.add(2_000_000_000, 0)
@@ -102,18 +119,6 @@ def test_real_vision_stream_enum_selects_only_existing_camerad_cabin():
     return object()
   cabin_client_factory(constructor, VisionStreamType)
   assert calls == [("camerad", VisionStreamType.VISION_STREAM_CABIN, True)]
-
-
-def test_cpu_budget_frozen_target_smoothing_and_invalid_conservative():
-  budget = CpuBudget()
-  assert budget.update([10.0] * 8, now_mono_ns=1_000_000_000) == 1.0
-  busy = budget.update([90.0] * 8, now_mono_ns=6_000_000_000)
-  assert 3.3 < busy < 3.6  # frozen hot-core target 3.5, smoothed
-  recovered = budget.update([0.0] * 8, now_mono_ns=11_000_000_000)
-  assert 1.0 < recovered < 1.1
-  assert budget.update([], now_mono_ns=12_000_000_000) == 4.0
-  assert budget.update([float("nan")], now_mono_ns=13_000_000_000) == 4.0
-  assert budget.update([True], now_mono_ns=14_000_000_000) == 4.0
 
 
 def test_vasm_uses_its_own_core_with_vision_and_restores_solo_cores(tmp_path):
@@ -242,6 +247,8 @@ def test_authority_or_saved_doc_change_during_inference_denies_output(tmp_path):
 
   class ChangingModel(Model):
     def infer_nv12(self, frame, **kwargs):
+      clock[0] += 501_000_000
+      messages.refresh()
       messages.values["carState"].gearShifter = car.CarState.GearShifter.park
       return super().infer_nv12(frame, **kwargs)
 
@@ -252,10 +259,12 @@ def test_authority_or_saved_doc_change_during_inference_denies_output(tmp_path):
   assert all(event.status != "valid" for event in events)
 
   messages.values["carState"].gearShifter = car.CarState.GearShifter.drive
-  client.add(2_000_000_100, 1)
+  client.add(clock[0] + 1_000_000_000, 1)
 
   class SavingModel(Model):
     def infer_nv12(self, frame, **kwargs):
+      clock[0] += 501_000_000
+      messages.refresh()
       path.write_bytes(encode(Preferences(False, annotation)))
       return super().infer_nv12(frame, **kwargs)
 
@@ -301,12 +310,16 @@ def test_model_load_failure_retries_only_after_bounded_backoff(tmp_path):
   class BadModel(Model):
     def load(self):
       attempts.append(clock[0])
+      self.last_error = "unsupported model fixture"
       return False
 
   runtime = VASMRuntime(params, messages, Client, lambda event: None,
                         model_path=Path("/external/model.onnx"), mono_clock=lambda: clock[0],
                         pair_clock=lambda: (clock[0], clock[0] + 1_000_000_000), model_factory=lambda _: BadModel())
-  assert runtime.tick() is None
+  with patch("openpilot.starpilot.spot_monitor.runtime.cloudlog.event") as log:
+    assert runtime.tick() is None
+    assert log.call_args.kwargs["reason"] == "model_load"
+    assert log.call_args.kwargs["detail"] == "unsupported model fixture"
   clock[0] += 4_000_000_000
   messages.refresh()
   assert runtime.tick() is None
@@ -343,3 +356,147 @@ def test_source_timestamp_advancing_during_post_inference_update_is_checked_with
   event = runtime.tick()
   assert event is not None and event.status == "valid"
   assert event.observed_mono_ns == 1_100_000_000 and event.observed_boot_ns == 2_100_000_000
+
+
+def test_late_inference_preserves_session_evidence_and_cooldown(tmp_path):
+  from openpilot.starpilot.spot_monitor.observation import ObservationReader
+
+  annotation = decode_annotation(b'{"version":1,"width":32,"height":32,"poly_left":[[0,0],[32,0],[32,32],[0,32]],"poly_right":[[0,0],[32,0],[32,32],[0,32]]}')
+  params = Params(str(tmp_path / "params"))
+  Path(params.get_param_path("VASMPreferences")).write_bytes(encode(Preferences(True, annotation)))
+  clock = [1_000_000_000]
+  messages = Messages(clock)
+  client = Client()
+  events, sides = [], []
+  delays = iter((0, 501_000_000, 501_000_000, 0))
+
+  class TimedModel(Model):
+    def infer_nv12(self, frame, **kwargs):
+      sides.append(kwargs['side'])
+      clock[0] += next(delays)
+      messages.refresh()
+      return super().infer_nv12(frame, **kwargs)
+
+  factory = Mock(return_value=client)
+  runtime = VASMRuntime(params, messages, factory, events.append, model_path=Path("/external/model.onnx"),
+                        mono_clock=lambda: clock[0], pair_clock=lambda: (clock[0], clock[0] + 1_000_000_000),
+                        model_factory=lambda _: TimedModel())
+  client.add(clock[0] + 1_000_000_000, 0)
+  first = runtime.tick()
+  assert first is not None and first.display_right
+  reader = ObservationReader()
+  sent = []
+  publish_observation(State(send=lambda _service, message: sent.append(message)), first)
+  assert reader.read(sent[0], now_mono_ns=clock[0], now_boot_ns=clock[0] + 1_000_000_000,
+                     settings_fingerprint=first.settings_fingerprint).display_right.warning
+  policy_state = {key: value.copy() if isinstance(value, dict) else value
+                  for key, value in runtime.policy.__dict__.items()}
+
+  for frame_id in (1, 2):
+    clock[0] += 4_100_000_000
+    messages.refresh()
+    client.add(clock[0] + 1_000_000_000, frame_id)
+    assert runtime.tick() is None
+    stale = events[-1]
+    assert stale.status == 'stale' and not stale.display_left and not stale.display_right
+    assert stale.session == first.session and stale.sequence == first.sequence + frame_id
+    assert runtime.client is client and runtime.policy.__dict__ == policy_state
+    assert runtime.last_side_mono_ns == {'left': first.left_source_mono_ns, 'right': 0}
+    assert runtime.last_processed_ns == clock[0]
+    sent = []
+    publish_observation(State(send=lambda _service, message, sent=sent: sent.append(message)), stale)
+    wire = sent[0].spotMonitorState.observation
+    assert not sent[0].valid and wire.validUntilBootTime == 0
+    assert not wire.left.warning and not wire.right.warning
+    assert wire.right.validUntilBootTime == first.left_eof_boot_ns + 3_000_000_000
+    current = reader.read(sent[0], now_mono_ns=clock[0], now_boot_ns=clock[0] + 1_000_000_000,
+                          settings_fingerprint=first.settings_fingerprint)
+    assert not current.display_left.warning and not current.display_right.warning
+    clock[0] += 100_000_000
+    messages.refresh()
+    assert runtime.tick() is None
+    assert len(sides) == frame_id + 1  # rejected results still enforce cooldown
+
+  clock[0] += 4_000_000_000
+  messages.refresh()
+  client.add(clock[0] + 1_000_000_000, 3)
+  recovered = runtime.tick()
+  assert recovered is not None and recovered.status == 'valid'
+  assert recovered.session == first.session and recovered.sequence == first.sequence + 3
+  assert recovered.right_frame_id == 3 and recovered.left_frame_id == first.left_frame_id
+  assert not recovered.display_right  # the old side's evidence expired without renewal
+  assert sides == ['left', 'right', 'left', 'right']
+  factory.assert_called_once()
+
+
+def test_clock_change_during_late_inference_still_resets(tmp_path):
+  annotation = decode_annotation(b'{"version":1,"width":32,"height":32,"poly_left":[[0,0],[32,0],[32,32],[0,32]],"poly_right":[]}')
+  params = Params(str(tmp_path / "params"))
+  Path(params.get_param_path("VASMPreferences")).write_bytes(encode(Preferences(True, annotation)))
+  clock, offset = [1_000_000_000], [1_000_000_000]
+  messages = Messages(clock)
+  client = Client()
+  client.add(clock[0] + offset[0], 0)
+  events = []
+
+  class ClockChangingModel(Model):
+    def infer_nv12(self, frame, **kwargs):
+      clock[0] += 501_000_000
+      offset[0] += 10_000_000
+      messages.refresh()
+      return super().infer_nv12(frame, **kwargs)
+
+  runtime = VASMRuntime(params, messages, lambda: client, events.append, model_path=Path("/external/model.onnx"),
+                        mono_clock=lambda: clock[0], pair_clock=lambda: (clock[0], clock[0] + offset[0]),
+                        model_factory=lambda _: ClockChangingModel())
+  session = runtime.session
+  assert runtime.tick() is None
+  assert runtime.session != session and runtime.client is None
+  assert runtime.last_processed_ns == 0 and runtime.policy.last_update == {'left': None, 'right': None}
+  assert events[-1].status == 'stale'
+
+
+def test_duration_backoff_preserves_healthy_waits_and_caps_at_four_times():
+  from openpilot.starpilot.spot_monitor.runtime import _post_completion_interval_ns
+
+  for duration_ns, factor in ((0, 1), (380_000_000, 1), (400_000_000, 1),
+                              (450_000_000, 2.5), (500_000_000, 4), (2_000_000_000, 4)):
+    for base_ns in (1_000_000_000, 300_000_000):
+      assert _post_completion_interval_ns(base_ns, duration_ns) == int(base_ns * factor)
+
+
+def test_duration_backoff_waits_after_completion_and_recovers_without_cpu_telemetry(tmp_path):
+  annotation = decode_annotation(b'{"version":1,"width":32,"height":32,"poly_left":[[0,0],[32,0],[32,32],[0,32]],"poly_right":[]}')
+  params = Params(str(tmp_path / "params"))
+  Path(params.get_param_path("VASMPreferences")).write_bytes(encode(Preferences(True, annotation)))
+  clock = [1_000_000_000]
+  messages = Messages(clock)
+  del messages.values['deviceState'].cpuUsagePercent
+  client = Client()
+  events, calls = [], []
+  delays = iter((380_000_000, 480_000_000, 380_000_000, 380_000_000))
+
+  class TimedModel(Model):
+    def infer_nv12(self, frame, **kwargs):
+      calls.append(clock[0])
+      clock[0] += next(delays)
+      messages.refresh()
+      return .1  # No warning: exercise normal post-completion cadence.
+
+  runtime = VASMRuntime(params, messages, lambda: client, events.append, model_path=Path('/external/model.onnx'),
+                        mono_clock=lambda: clock[0], pair_clock=lambda: (clock[0], clock[0] + 1_000_000_000),
+                        model_factory=lambda _: TimedModel())
+  client.add(clock[0] + 1_000_000_000, 0)
+  assert runtime.tick() is not None
+  assert runtime.last_processed_ns == 1_380_000_000
+  for wait_ns, expected_calls in ((999_000_000, 1), (1_000_000_000, 2),
+                                   (3_399_000_000, 2), (3_400_000_000, 3),
+                                   (999_000_000, 3), (1_000_000_000, 4)):
+    clock[0] = runtime.last_processed_ns + wait_ns
+    messages.refresh()
+    if expected_calls > len(calls):
+      client.add(clock[0] + 1_000_000_000, expected_calls)
+    runtime.tick()
+    assert len(calls) == expected_calls
+  assert all(event.status == 'valid' for event in events)
+  assert len({event.session for event in events}) == 1

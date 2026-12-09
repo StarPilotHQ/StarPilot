@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.honda.values import CAR as HONDA_CAR
 from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR, HyundaiFlags
+from openpilot.common.test import require_value
 from openpilot.cereal import log, messaging
 from openpilot.common.params import Params
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
@@ -213,7 +214,7 @@ class TrafficOwnerTests(unittest.TestCase):
                 'settings_fingerprint': verdict.settings_fingerprint, 'map_fingerprint': verdict.map_fingerprint,
                 'map_assigned': True, 'profile_valid': True, 'long_active': True, 'selfdrive_enabled': True,
                 'car_valid': True, 'system_long': True}
-    self.assertEqual(reader.project(state, **args).state, 'active')
+    self.assertEqual(require_value(reader.project(state, **args)).state, 'active')
     args['now_mono_ns'] += 101_000_000
     self.assertIsNone(reader.project(state, **args))
 
@@ -267,7 +268,7 @@ class TrafficOwnerTests(unittest.TestCase):
     self.assertEqual(status.reason, 'active')
     on = solve(accepted.effective, NOW + 50_000_000)
     self.assertLess(on, ordinary)
-    self.assertIsNotNone(planner.last_profile)
+    assert planner.last_profile is not None
 
     # The real long axis going inactive (Nostalgia paddle/AOL lateral-only)
     # keeps the same-drive intent but immediately removes Traffic MPC tuning.
@@ -304,7 +305,7 @@ class TrafficOwnerTests(unittest.TestCase):
     self.assertFalse(absent.profile_mode)  # An unused assignment cannot suppress ordinary tuning.
     ordinary = host.sample(NOW, log.LongitudinalPersonality.standard, 20.0, self.cp,
                            traffic_mode=absent.profile_mode)
-    self.assertIsNotNone(ordinary)
+    assert ordinary is not None
     self.assertAlmostEqual(ordinary.follow_seconds, 2.1)
     sm, _ = messages(lead=True)
     sm['carControl'].longActive = True
@@ -317,18 +318,18 @@ class TrafficOwnerTests(unittest.TestCase):
     self.assertTrue(on.profile_mode)
     traffic = host.sample(NOW + 100_000_000, log.LongitudinalPersonality.standard, 20.0, self.cp,
                           traffic_mode=on.profile_mode)
-    self.assertIsNotNone(traffic)
+    assert traffic is not None
     update_curve_frame(planner, sm, self.cp, NOW + 100_000_000,
                        profile_tuning=traffic, traffic_mode=on.profile_mode)
     held = self.sample(NOW + 450_000_000)
     self.assertTrue(held.profile_mode and held.requested)
     retained = host.sample(NOW + 450_000_000, log.LongitudinalPersonality.standard,
                            20.0, self.cp, traffic_mode=held.profile_mode)
-    self.assertIsNotNone(retained)
+    assert retained is not None
     self.assertEqual(retained.follow_seconds, traffic.follow_seconds)
     update_curve_frame(planner, sm, self.cp, NOW + 450_000_000,
                        profile_tuning=retained, traffic_mode=held.profile_mode)
-    self.assertIsNotNone(planner.last_profile)
+    assert planner.last_profile is not None
     self.sm.payloads['carState'].canValid = False
     lost = self.sample(NOW + 500_000_000)
     self.assertIsNone(lost.profile_mode)

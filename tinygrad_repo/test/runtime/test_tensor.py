@@ -7,7 +7,7 @@ from extra.gradcheck import numerical_jacobian, jacobian, gradcheck
 from hypothesis import given, settings, strategies as strat
 from tinygrad.uop.ops import UOp
 
-settings.register_profile("my_profile", max_examples=200, deadline=None, derandomize=getenv("DERANDOMIZE_CI", False))
+settings.register_profile("my_profile", max_examples=getenv("TEST_MAX_EXAMPLES", 200), deadline=None, derandomize=getenv("DERANDOMIZE_CI", False))
 settings.load_profile("my_profile")
 
 x_init = np.random.randn(1,3).astype(np.float32)
@@ -44,30 +44,6 @@ class TestTinygrad(unittest.TestCase):
     a += b
     val2 = a.numpy()
     np.testing.assert_allclose(val1, val2)
-
-  def test_backward_pass(self):
-    def test_tinygrad():
-      x = Tensor(x_init)
-      W = Tensor(W_init)
-      m = Tensor(m_init)
-      out = x.dot(W).relu()
-      out = out.log_softmax()
-      out = out.mul(m).add(m).sum()
-      out.backward()
-      return out.numpy(), x.grad.numpy(), W.grad.numpy()
-
-    def test_pytorch():
-      x = torch.tensor(x_init, requires_grad=True)
-      W = torch.tensor(W_init, requires_grad=True)
-      m = torch.tensor(m_init)
-      out = x.matmul(W).relu()
-      out = torch.nn.functional.log_softmax(out, dim=1)
-      out = out.mul(m).add(m).sum()
-      out.backward()
-      return out.detach().numpy(), x.grad, W.grad
-
-    for x,y in zip(test_tinygrad(), test_pytorch()):
-      np.testing.assert_allclose(x, y, atol=1e-5)
 
   # A simple test is to check that we can accumulate gradients (run backward twice or more times)
   def test_accumulate_gradients(self):
@@ -159,26 +135,6 @@ class TestTinygrad(unittest.TestCase):
     for x,y in zip(test_tinygrad(), test_pytorch()):
       np.testing.assert_allclose(x, y, atol=1e-5, rtol=1e-6)
 
-  def test_const_backward_pass(self):
-    init = 3.5
-
-    def test_pytorch():
-      w1 = torch.tensor(init, requires_grad=True)
-      w2 = torch.tensor(init, requires_grad=True)
-      out = w1.add(w2)
-      out.backward()
-      return w1.grad, w2.grad
-
-    def test_tinygrad():
-      w1 = Tensor(init).clone()
-      w2 = Tensor(init).clone()
-      out = w1.add(w2)
-      out.backward()
-      return w1.grad.numpy(), w2.grad.numpy()
-
-    for x, y in zip(test_tinygrad(), test_pytorch()):
-      np.testing.assert_allclose(x, y, atol=1e-5)
-
   def test_const_backward_pass_optimizer(self):
     init = 3.5
 
@@ -254,8 +210,6 @@ class TestTinygrad(unittest.TestCase):
     Tensor.manual_seed(0)
     a = Tensor.randperm(10).realize()
     np.testing.assert_equal(a.numpy(), [8, 9, 4, 3, 6, 1, 7, 5, 2, 0])
-    b = Tensor.randperm(1000).realize()
-    np.testing.assert_equal(set(b.numpy()), set(range(1000)))
 
   def test_randn_isnt_inf_on_zero(self):
     # simulate failure case of rand handing a zero to randn
@@ -393,6 +347,10 @@ class TestTinygrad(unittest.TestCase):
     np.testing.assert_equal(t.tolist(), data)
     np.testing.assert_equal((t+1).tolist(), data+1)
 
+  def test_from_numpy_big_endian(self):
+    self.assertEqual(Tensor(np.array([1, 2, 3], dtype=">i4")).tolist(), [1, 2, 3])
+    self.assertEqual(Tensor(np.array([1.5, 2.5], dtype=">f8")).tolist(), [1.5, 2.5])
+
   # Regression test for https://github.com/tinygrad/tinygrad/issues/1751
   def test_copy_from_numpy_unaligned(self):
     # 2**15 is the minimum for repro
@@ -438,6 +396,12 @@ class TestTinygrad(unittest.TestCase):
     self.assertListEqual(t.shrink_to(None, 2).tolist(), t.shrink_to(4, 2).tolist())
     with self.assertRaises(ValueError): t.shrink_to(2)
     with self.assertRaises(ValueError): t.shrink_to(2, 2, 2)
+
+  def test_identity_movement_is_self(self):
+    t = Tensor.empty(2, 3)
+    for x in (t.reshape(2, 3), t.pad(((0,0),(0,0))), t.shrink(((0,2),(0,3))), t.permute(0, 1), t.pad_to(2, 3), t.expand(2, 3)): assert x is t
+    t = Tensor.empty(v:=UOp.variable("v", 1, 10).bind(4), 3)
+    assert t.shrink(((0, v), None)) is t and t.reshape(v, 3) is t
 
 @unittest.skip("this test is just flaky, sync issue")
 class TestMoveTensor(unittest.TestCase):
@@ -597,17 +561,6 @@ class TestZeroShapeTensor(unittest.TestCase):
     assert a.shape == (3, 2, 1)
     np.testing.assert_equal(a.numpy(), np.sum(np.zeros((3, 2, 0)), axis=2, keepdims=True))
 
-  def test_clone(self):
-    a = Tensor.rand(16, 16).realize()
-    b = a.clone()
-    np.testing.assert_allclose(a.numpy(), b.numpy())
-    self.assertIsNot(a.uop.base.buffer, b.uop.base.buffer)
-
-    a = Tensor.rand(16, 16).mul(5.0).add(5.0).realize()
-    b = a.clone()
-    np.testing.assert_allclose(a.numpy(), b.numpy())
-    self.assertIsNot(a.uop.base.buffer, b.uop.base.buffer)
-
   def test_clone_deviceless_const(self):
     t = Tensor(UOp.const(2.0).cast(dtypes.float)).clone()
     np.testing.assert_equal(t.numpy(), 2.0)
@@ -615,12 +568,6 @@ class TestZeroShapeTensor(unittest.TestCase):
 
   def test_numpy_deviceless_const(self):
     np.testing.assert_equal(Tensor(UOp.const(2.0).cast(dtypes.float)).numpy(), 2.0)
-
-  def test_clone_with_shrink(self):
-    a = Tensor.rand(16, 16)
-    b = a.shrink(((2, 10), None)).clone()
-    b.realize()
-    self.assertIsNot(a.uop.base.buffer, b.uop.base.buffer)
 
   def test_clone_with_shrink_realized(self):
     a = Tensor.rand(16, 16).realize()

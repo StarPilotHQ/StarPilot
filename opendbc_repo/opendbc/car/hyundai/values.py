@@ -53,6 +53,11 @@ class CarControllerParams:
       self.STEER_DELTA_UP = 2
       self.STEER_DELTA_DOWN = 3
 
+    elif CP.carFingerprint == CAR.HYUNDAI_I30_2026:
+      self.STEER_MAX = 150
+      self.STEER_DELTA_UP = 2
+      self.STEER_DELTA_DOWN = 3
+
     elif CP.flags & HyundaiFlags.ALT_LIMITS_2:
       self.STEER_MAX = 170
       self.STEER_DELTA_UP = 2
@@ -78,6 +83,7 @@ class HyundaiSafetyFlags(IntFlag):
   LONG = 4
   CAMERA_SCC = 8
   CANFD_LKA_STEER_MSG = 16
+  KONA_EV_LABEL_CRUISE = 16
   CANFD_ALT_BUTTONS = 32
   ALT_LIMITS = 64
   CANFD_LKA_STEER_MSG_ALT = 128
@@ -262,6 +268,11 @@ class HyundaiCanFDPlatformConfig(PlatformConfig):
       self.dbc_dict = {Bus.pt: "hyundai_canfd_generated", Bus.radar: self.radar_dbc}
 
 
+EV6_2026_HDA2_CAMERA_FW = b'\xf1\x00CV  MFC  AT USA LHD 1.00 1.04 99210-XG600 250922'
+EV6_2026_HDA2_RADAR_FW = b'\xf1\x00CV__ RDR -----      1.00 1.02 99110-XG600         '
+CARNIVAL_2027_CAMERA_FW = b'\xf1\x00KA4 MFC  AT USA LHD 1.00 1.02 99210-R0800 251031'
+
+
 class CAR(Platforms):
   # Hyundai
   HYUNDAI_AZERA_6TH_GEN = HyundaiPlatformConfig(
@@ -300,6 +311,7 @@ class CAR(Platforms):
     HYUNDAI_ELANTRA.specs,
     flags=HyundaiFlags.LEGACY | HyundaiFlags.CLUSTER_GEARS | HyundaiFlags.MIN_STEER_32_MPH,
   )
+  HYUNDAI_I30_2026 = HyundaiPlatformConfig([], HYUNDAI_ELANTRA_GT_I30.specs)
   HYUNDAI_ELANTRA_2021 = HyundaiPlatformConfig(
     [HyundaiCarDocs("Hyundai Elantra 2021-23", video="https://youtu.be/_EdYQtV52-c", car_parts=CarParts.common([CarHarness.hyundai_k]))],
     CarSpecs(mass=2800 * CV.LB_TO_KG, wheelbase=2.72, steerRatio=12.9, tireStiffnessFactor=0.65),
@@ -823,6 +835,7 @@ class CAR(Platforms):
     [
       HyundaiCarDocs("Kia Carnival 2025", car_parts=CarParts.common([CarHarness.hyundai_k])),
       HyundaiCarDocs("Kia Carnival (with HDA II) 2025", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_q])),
+      HyundaiCarDocs("Kia Carnival (with HDA II) 2027", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_q])),
     ],
     KIA_CARNIVAL_4TH_GEN.specs,
     flags=HyundaiFlags.CCNC,
@@ -948,6 +961,11 @@ class CAR(Platforms):
   HYUNDAI_KONA_EV_NON_SCC = HyundaiNonSccPlatformConfig(
     [HyundaiNonSccCarDocs("Hyundai Kona Electric Non-SCC 2019", car_parts=CarParts.common([CarHarness.hyundai_g]))],
     HYUNDAI_KONA_EV.specs,
+    flags=HyundaiFlags.EV | HyundaiFlags.ALT_LIMITS,
+  )
+  HYUNDAI_KONA_EV_2023_NON_SCC = HyundaiNonSccPlatformConfig(
+    [HyundaiNonSccCarDocs("Hyundai Kona Electric SE 2023", package="Non-SCC", car_parts=CarParts.common([CarHarness.hyundai_o]))],
+    HYUNDAI_KONA_EV_2022.specs,
     flags=HyundaiFlags.EV | HyundaiFlags.ALT_LIMITS,
   )
   KIA_RAY_EV = HyundaiNonSccPlatformConfig(
@@ -1184,3 +1202,8 @@ def is_blended_alpha(CP) -> bool:
     return False
   safety = CP.safetyConfigs[0]
   return safety.safetyModel == CarParams.SafetyModel.hyundai and safety.safetyParam == (0x2014 if hdaii else 0x2004)
+
+
+def niro_hda2_alpha_disables_bsm(cp):
+  return (cp.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and cp.openpilotLongitudinalControl and
+          bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG) and not cp.flags & HyundaiFlags.CANFD_CAMERA_SCC)

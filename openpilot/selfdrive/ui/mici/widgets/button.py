@@ -6,7 +6,7 @@ from collections.abc import Callable
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.widgets.scroller import DO_ZOOM
-from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignmentVertical, FONT_SCALE
+from openpilot.system.ui.lib.application import gui_app, FontWeight, MousePos, TextAlignment, TextAlignmentVertical, FONT_SCALE
 from openpilot.common.filter_simple import BounceFilter
 
 if TYPE_CHECKING:
@@ -298,7 +298,7 @@ class BigToggle(BigButton):
   def __init__(self, text: str, value: str = "", initial_state: bool = False, toggle_callback: Callable | None = None,
                *, description: str = "",
                description_icon: Union[rl.Texture, None] = None):
-    super().__init__(text, value, "", description=description, description_icon=description_icon)
+    super().__init__(text, value, None, description=description, description_icon=description_icon)
     self._checked = initial_state
     self._toggle_callback = toggle_callback
 
@@ -368,9 +368,10 @@ class GreyBigButton(BigButton):
 
   LABEL_HORIZONTAL_PADDING = 30
 
-  def __init__(self, *args, **kwargs):
+  def __init__(self, *args, underline: str | None = None, **kwargs):
     super().__init__(*args, **kwargs)
     self.set_touch_valid_callback(lambda: False)
+    self._sub_label.set_underline(underline)
 
     self._rect.width = 476
 
@@ -392,9 +393,51 @@ class GreyBigButton(BigButton):
   def _get_label_font_size(self):
     return 36
 
+  def _subtitle_width_hint(self) -> int:
+    # without a title, keep the text clear of the corner icon
+    if self._txt_icon and not self._label.text:
+      return int(super()._subtitle_width_hint() - self._txt_icon.width - 10)
+    return super()._subtitle_width_hint()
+
   def _render(self, _):
     rl.draw_rectangle_rounded(self._rect, 0.4, 10, rl.Color(255, 255, 255, int(255 * 0.15)))
     self._draw_content(self._rect.y)
+
+
+class BigPillButton(BigButton):
+  def __init__(self, *args, green: bool = False, disabled_background: bool = False, **kwargs):
+    self._green = green
+    self._disabled_background = disabled_background
+    super().__init__(*args, **kwargs)
+
+    self._label.set_font_size(48)
+    self._label.set_alignment(TextAlignment.CENTER)
+    self._label.set_alignment_vertical(TextAlignmentVertical.MIDDLE)
+
+  def _load_images(self):
+    if self._green:
+      self._txt_default_bg = gui_app.texture("icons_mici/setup/start_button.png", 402, 180)
+      self._txt_pressed_bg = gui_app.texture("icons_mici/setup/start_button_pressed.png", 402, 180)
+    else:
+      self._txt_default_bg = gui_app.texture("icons_mici/setup/continue.png", 402, 180)
+      self._txt_pressed_bg = gui_app.texture("icons_mici/setup/continue_pressed.png", 402, 180)
+    self._txt_disabled_bg = gui_app.texture("icons_mici/setup/continue_disabled.png", 402, 180)
+
+  def set_green(self, green: bool):
+    if self._green != green:
+      self._green = green
+      self._load_images()
+
+  def _update_label_layout(self):
+    # Don't change label text size
+    pass
+
+  def _handle_background(self) -> tuple[rl.Texture, float, float, float]:
+    txt_bg, btn_x, btn_y, scale = super()._handle_background()
+
+    if self._disabled_background:
+      txt_bg = self._txt_disabled_bg
+    return txt_bg, btn_x, btn_y, scale
 
 
 class BigMultiParamToggle(BigMultiToggle):

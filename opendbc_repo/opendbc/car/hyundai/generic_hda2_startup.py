@@ -2,6 +2,7 @@ from copy import deepcopy
 from typing import Any
 import time
 
+from opendbc.car.structs import CarParams
 from opendbc.car.hyundai.canfd_stock_aol import GENERIC_HDA2_CARS as CARS, qualified as stock_qualified, qualified_long
 from opendbc.car.hyundai.ecu_continuity import ContinuousECUStartup, StartupKeeper
 from opendbc.car.hyundai.ecu_startup import Outcome, stock_copy
@@ -24,9 +25,23 @@ EXISTING_OWNERS_OR_DISTINCT_RECEIVERS = frozenset((
   CAR.GENESIS_GV80,
 ))
 
+def niro_requires_factory_cruise(cp, car_fw):
+  return (cp.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and
+          cp.flags == (HyundaiFlags.CANFD | HyundaiFlags.EV | HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.CANFD_LKA_STEER_MSG_ALT) and
+          any(fw.ecu == CarParams.Ecu.adas and fw.address == 0x730 and fw.bus == 1 and
+              fw.fwVersion == b'\xf1\x00SG2 ADRV 1.00 1.05 220609' for fw in car_fw) and
+          any(fw.ecu == CarParams.Ecu.fwdCamera and fw.address == 0x7C4 and fw.bus == 1 and
+              fw.fwVersion == b'\xf1\x00SG2EMFC  AT USA LHD 1.01 1.08 99211-AT000 220531' for fw in car_fw))
+
+
 def carnival_long(cp):
   return (cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and qualified_long(cp) and
           cp.safetyConfigs[0].safetyParam in (0x20B4, 0x28B4))
+
+
+def deferred_long(cp):
+  from opendbc.car.hyundai.niro_mirror import supported
+  return carnival_long(cp) or (supported(cp) and qualified_long(cp))
 
 
 STOCK_WORDS = (0x10, 0x11, 0x12, 0x90, 0x91, 0x92)
@@ -88,13 +103,18 @@ class GenericHDA2Startup(RadarHDA2Startup):
       expected['alternativeExperience'] = 32
     if ci.CP.to_dict() != expected:
       raise RuntimeError('Ordinary HDA-II finalization changed unrelated CarParams')
+    if long_aol and ci.CP.safetyConfigs[0].safetyParam == 0x895:
+      from opendbc.car.hyundai.niro_mirror import supported
+      if supported(ci.CP):
+        ci.CP.safetyConfigs[0].safetyParam = 0x1895
+        configs[0]['safetyParam'] = 0x1895
     self.prepared_cp = expected
 
   def prepare_when_controls_ready(self, *, admission):
-    if not carnival_long(self.cp):
+    if not deferred_long(self.cp):
       return self.prepare(admission=admission)
     if self.outcome is not None or self.closed:
-      raise RuntimeError('Carnival startup preparation is single-use')
+      raise RuntimeError('Ordinary HDA-II startup preparation is single-use')
     if admission() is not True:
       return self.prepare(admission=lambda: False)
     self.admission = admission
@@ -104,15 +124,15 @@ class GenericHDA2Startup(RadarHDA2Startup):
     return self.cp
 
   def commit_pending(self, ci, *, sources_current, control_current):
-    if (not carnival_long(ci.CP) or self.outcome is not Outcome.PENDING or self.closed or not self.published or
+    if (not deferred_long(ci.CP) or self.outcome is not Outcome.PENDING or self.closed or not self.published or
         ci is not self.ci or not self.prepared_for(ci.CP) or not sources_current or not control_current or
         self.admission is None or self.admission() is not True):
-      raise RuntimeError('Carnival takeover requires current diagnostic, source and inactive control admission')
+      raise RuntimeError('Ordinary HDA-II takeover requires current diagnostic, source and inactive control admission')
     try:
       success = self._disable(self.callbacks[0], self._send, bus=self.bus, addr=self.address,
                               com_cont_req=self.communication_control_request())
       if not success or not self.disable_attempted:
-        raise RuntimeError('Carnival pending ECU disable was not sent successfully')
+        raise RuntimeError('Ordinary HDA-II pending ECU disable was not sent successfully')
       self.outcome = Outcome.SENT_UNCONFIRMED
       self.floor_ns = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
       from opendbc.car import make_tester_present_msg
@@ -128,7 +148,7 @@ class GenericHDA2Startup(RadarHDA2Startup):
         restored = False
       self.outcome = Outcome.ABORT_UNCERTAIN
       if not restored:
-        raise RuntimeError('Carnival pending takeover failed; stock restoration unverified') from None
+        raise RuntimeError('Ordinary HDA-II pending takeover failed; stock restoration unverified') from None
       raise
 
   def before_control(self, **context):

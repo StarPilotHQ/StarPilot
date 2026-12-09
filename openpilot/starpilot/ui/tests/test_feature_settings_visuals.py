@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.starpilot.ui import clip, feature_settings as view, settings_geometry as geometry
@@ -122,6 +123,7 @@ class FeatureVisualTests(unittest.TestCase):
           self.assertLessEqual(x + width, 2094.01)
           target = FeatureInput.target(x + width / 2, y + height / 2, state)
           if enabled:
+            assert target is not None
             self.assertEqual(target.direction, (-1 if value == "-" else 1) if value in ("-", "+") else index)
           else:
             self.assertIsNone(target)
@@ -143,7 +145,9 @@ class FeatureVisualTests(unittest.TestCase):
       self.assertNotIn("-", text)
       for i, row in enumerate(rows):
         target = FeatureInput.target(800, feature_row_top(state) + i * FEATURE_ROW_HEIGHT + 77, state)
+        assert target is not None
         self.assertEqual(target.kind, "open")
+        assert target is not None
         self.assertEqual(target.row, row)
 
   def test_disabled_display_summaries_mute_labels_values_and_explain_the_master(self):
@@ -169,6 +173,7 @@ class FeatureVisualTests(unittest.TestCase):
           self.assertIs(label.args[-1], geometry.TEXT_PRIMARY if available else geometry.TEXT_MUTED)
           self.assertIs(saved.args[-1], geometry.TEXT_SECONDARY if available else geometry.TEXT_MUTED)
           target = FeatureInput.target(800, feature_row_top(state) + (index + .5) * FEATURE_ROW_HEIGHT, state)
+          assert target is not None
           self.assertEqual(target.kind, "open" if available else "details")
           if not available:
             self.assertLess(label.args[4] + 33, explanations[index].args[4] + 6)
@@ -221,9 +226,9 @@ class FeatureVisualTests(unittest.TestCase):
           self.assertGreater(by, last[1] + last[3])
           self.assertEqual((bx, bw, bh), (cx, editor_width, 140))
           self.assertEqual(bx + bw, cx + editor_width)
-          self.assertEqual(FeatureInput.target(bx + bw / 2, by + bh / 2, state).kind, "back")
-          self.assertEqual(FeatureInput.target(bx + 20, by + bh - 5, state).kind, "back")
-          self.assertEqual(FeatureInput.target(bx + bw - 20, by + bh - 5, state).kind, "back")
+          self.assertEqual(require_value(FeatureInput.target(bx + bw / 2, by + bh / 2, state)).kind, "back")
+          self.assertEqual(require_value(FeatureInput.target(bx + 20, by + bh - 5, state)).kind, "back")
+          self.assertEqual(require_value(FeatureInput.target(bx + bw - 20, by + bh - 5, state)).kind, "back")
           self.assertIsNone(FeatureInput.target(1900, by + bh + 10, state))
           for index, (button, (x, y, width, height), enabled) in enumerate(value_buttons(state, row, feature_row_top(state))):
             label = "Mute" if button == "0" else button if button in ("-", "+", "Auto") else button + "%"
@@ -233,12 +238,14 @@ class FeatureVisualTests(unittest.TestCase):
             self.assertAlmostEqual(drawn.args[3] + fonts.measure(*drawn.args[:3]).width / 2, x + width / 2, delta=.01)
             target = FeatureInput.target(x + width / 2, y + height / 2, state)
             if enabled:
+              assert target is not None
               self.assertEqual(target.kind, "change" if button in ("-", "+") else "action")
+              assert target is not None
               self.assertEqual(target.direction, (-1 if button == "-" else 1) if button in ("-", "+") else index)
             else:
               self.assertIsNone(target)
           self.assertEqual(value_buttons(replace(state, editor=False), row), ())
-          self.assertEqual(FeatureInput.target(1300, feature_row_top(state) + 157, state).kind, "details")
+          self.assertEqual(require_value(FeatureInput.target(1300, feature_row_top(state) + 157, state)).kind, "details")
           self.assertIsNone(FeatureInput.target(1300, feature_row_top(state) + 330, state))
           disabled = replace(state, rows=(replace(row, available=False),))
           fonts.draw.reset_mock()
@@ -459,12 +466,13 @@ class FeatureVisualTests(unittest.TestCase):
           for index, row in enumerate(rows):
             y = expected_top + (index + .5) * FEATURE_ROW_HEIGHT
             action = FeatureInput.target(1930, y, state)
+            assert action is not None
             self.assertEqual((action.kind, action.row), ("action", row))
             self.assertEqual(separators[index].args[1], expected_top + (index + 1) * FEATURE_ROW_HEIGHT - 3)
-          self.assertEqual(FeatureInput.target(1930, expected_top + 5 * FEATURE_ROW_HEIGHT, state).kind, "scroll")
+          self.assertEqual(require_value(FeatureInput.target(1930, expected_top + 5 * FEATURE_ROW_HEIGHT, state)).kind, "scroll")
           gap = FeatureInput.target(1930, 108, state)
           self.assertEqual(gap.kind if gap else None, "details" if subtitle else None)
-          self.assertEqual(FeatureInput.target(1930, 1015, state).kind, "scroll")
+          self.assertEqual(require_value(FeatureInput.target(1930, 1015, state)).kind, "scroll")
           descriptions = [call for call in fonts.draw.call_args_list if call.args[0] == subtitle]
           self.assertEqual(len(descriptions), int(bool(subtitle)))
           if descriptions:
@@ -509,7 +517,7 @@ class FeatureVisualTests(unittest.TestCase):
         self.assertEqual(FeatureInput.target(2000, y, state), FeatureUiAction("change", row) if available else None)
         self.assertIsNone(FeatureInput.target(1730, y, state))
         invalid = replace(state, rows=(replace(row, value="Invalid saved choice", repair_value="Off"),))
-        self.assertEqual(FeatureInput.target(2000, y, invalid).kind, "open")
+        self.assertEqual(require_value(FeatureInput.target(2000, y, invalid)).kind, "open")
 
   def test_toggle_stars_only_for_editable_on_and_thumb_keeps_saved_position(self):
     self.drawing()
@@ -614,7 +622,9 @@ class FeatureVisualTests(unittest.TestCase):
           state = FeatureSettingsState(rows=rows, scroll=scroll)
           for index in range(min(FEATURE_VISIBLE_ROWS, count - scroll)):
             action = FeatureInput.target(600, FEATURE_ROW_TOP + (index + .5) * FEATURE_ROW_HEIGHT, state)
+            assert action is not None
             self.assertEqual(action.kind, "open")
+            assert action is not None
             reached.append(action.row)
           next_scroll = feature_scroll(scroll, 1, count)
           if next_scroll == scroll:
@@ -675,10 +685,10 @@ class FeatureVisualTests(unittest.TestCase):
   def test_numeric_value_is_read_only_and_buttons_keep_source_binding(self):
     row = FeatureRow("number", "Number", "75", b"75", step=5, available=True)
     state = FeatureSettingsState(rows=(row,))
-    self.assertEqual(FeatureInput.target(1930, FEATURE_ROW_TOP + 50, state).kind, "details")
-    self.assertEqual(FeatureInput.target(1820, FEATURE_ROW_TOP + 140, state).direction, -1)
-    self.assertEqual(FeatureInput.target(2000, FEATURE_ROW_TOP + 140, state).direction, 1)
-    self.assertEqual(FeatureInput.target(1925, FEATURE_ROW_TOP + 140, state).kind, "details")
+    self.assertEqual(require_value(FeatureInput.target(1930, FEATURE_ROW_TOP + 50, state)).kind, "details")
+    self.assertEqual(require_value(FeatureInput.target(1820, FEATURE_ROW_TOP + 140, state)).direction, -1)
+    self.assertEqual(require_value(FeatureInput.target(2000, FEATURE_ROW_TOP + 140, state)).direction, 1)
+    self.assertEqual(require_value(FeatureInput.target(1925, FEATURE_ROW_TOP + 140, state)).kind, "details")
     self.assertIsNone(FeatureInput.target(2000, FEATURE_ROW_TOP + 140, replace(state, rows=(replace(row, available=False),))))
     actions = []
     owner = FeatureInput(actions.append)
@@ -723,7 +733,7 @@ class FeatureVisualTests(unittest.TestCase):
       self.assertEqual(header[0].args[3], left + 34 if expanded else left + 28)
       self.assertTrue(all(call.args[1:3] == (FontRole.MEDIUM, 44) for call in header))
       self.assertEqual(len({call.args[4] for call in header}), 1)
-      self.assertNotEqual(FeatureInput.target(left + 60, 120, state).kind, "back")
+      self.assertNotEqual(require_value(FeatureInput.target(left + 60, 120, state)).kind, "back")
       for x in (left + 60, left + 207):
         self.assertEqual(FeatureInput.target(x, 76, state), None if expanded else FeatureUiAction("back"))
       self.assertIsNone(FeatureInput.target(left + 208, 76, state))

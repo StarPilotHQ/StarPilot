@@ -57,8 +57,8 @@ class SyntheticAdapter:
   def required_cohorts(self):
     return ('left', 'right')
 
-  def physical_observable(self, row):
-    return row.speed_mps > 15
+  def physical_observable(self, value):
+    return value.speed_mps > 15
 
   def cohort(self, control, physical):
     return 'left' if control.requested > 0 else 'right'
@@ -69,7 +69,7 @@ class SyntheticAdapter:
   def response_target(self, control, physical, applied, context):
     return self.model.inverse(physical['lateral_accel'])
 
-  def current_admission(self, profile, control, output, context):
+  def current_admission(self, profile, control, output, physical_context):
     return CurrentAdmission(
       control.identity, 'synthetic-baseline', 'synthetic-physical', min(control.control_ns, output.apply_ns), True, control.enabled, control.manual, True
     )

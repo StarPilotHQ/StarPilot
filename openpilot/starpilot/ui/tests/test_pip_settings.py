@@ -34,7 +34,7 @@ class PiPSettingsTests(unittest.TestCase):
   def test_absence_is_default_off_and_reader_does_not_write(self):
     saved = read_pip(self.params)
     self.assertFalse(saved.enabled)
-    self.assertIsNotNone(saved.mask)
+    assert saved.mask is not None
     self.assertIsNone(saved.source(MASK)[0])
     self.assertEqual(self.row(ENABLED).value, "Off")
     self.assertEqual(self.params.get_type(MASK).name, "JSON")
@@ -133,7 +133,9 @@ class PiPSettingsTests(unittest.TestCase):
                                      dependencies=row.dependencies)
     self.assertTrue(self.owner.apply(request))
     saved = read_pip(self.params)
+    assert saved.mask is not None
     self.assertEqual(saved.mask.center_left, (320.0, 550.0))
+    assert saved.mask is not None
     self.assertIsNone(saved.mask.center_right)
     self.assertFalse(self.owner.apply(request))
     self.assertIsNone(saved.source(ENABLED)[0])

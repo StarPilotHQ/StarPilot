@@ -1,9 +1,10 @@
 """The on-road lane batch keeps line clipping and path projection separate."""
 
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
+
+from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelPoints, ModelRenderer
 
@@ -20,7 +21,7 @@ class CountedTransform:
 def renderer():
   view = object.__new__(ModelRenderer)
   vars(view)['_car_space_transform'] = CountedTransform()
-  view._clip_region = SimpleNamespace(x=0, y=0, width=30, height=30)
+  view._clip_region = rl.Rectangle(0, 0, 30, 30)
   return view
 
 

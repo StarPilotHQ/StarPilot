@@ -85,6 +85,8 @@ type DistanceResult struct {
 	LineEnd      m.Position
 	LinePosition m.LinePosition
 	Distance     float32
+	AtWayEnd     bool
+	EndOvershoot float32
 }
 
 type NextWayResult struct {
@@ -366,7 +368,7 @@ func (w *Way) OnWay(location log.GpsLocationData, distanceMultiplier float32) (O
 		return res, errors.Wrap(err, "could not get distance to way")
 	}
 
-	if d.Distance < max_dist {
+	if d.Distance < max_dist && (!d.AtWayEnd || d.EndOvershoot <= max(location.HorizontalAccuracy(), 5)) {
 		res.OnWay = true
 		res.IsForward = IsForward(d.LineStart, d.LineEnd, float64(location.BearingDeg()))
 		if !res.IsForward && w.OneWay() {
@@ -378,11 +380,11 @@ func (w *Way) OnWay(location log.GpsLocationData, distanceMultiplier float32) (O
 	return res, nil
 }
 
-// MatchDistance is the distance from a way, in metres, within which OnWay
-// accepts a fix: the fix's accuracy (at least 5 m) plus the road width,
-// scaled by the caller's multiplier.
+// MatchDistance is the lateral distance from a way centerline, in metres,
+// within which OnWay accepts a fix: half the road width plus the fix's
+// accuracy (at least 5 m) scaled by the caller's multiplier.
 func MatchDistance(location log.GpsLocationData, width float32, distanceMultiplier float32) float32 {
-	return (max(location.HorizontalAccuracy(), 5) + width) * distanceMultiplier
+	return width/2 + max(location.HorizontalAccuracy(), 5)*distanceMultiplier
 }
 
 // MayBeWithin is false only when every point of box is at least maxDist
@@ -459,7 +461,34 @@ func (w *Way) DistanceFrom(pos m.Position) (DistanceResult, error) {
 	res.LineStart = minNodeStart
 	res.LineEnd = minNodeEnd
 	res.LinePosition = minLinePosition
+	firstNode := w.Nodes.At(0)
+	lastNode := w.Nodes.At(w.Nodes.Len() - 1)
+	if !firstNode.Equals(lastNode) {
+		if minIdx == 0 && minLinePosition.T == 0 {
+			res.AtWayEnd = true
+			res.EndOvershoot = endOvershoot(minNodeEnd, minNodeStart, pos)
+		} else if minIdx == w.Nodes.Len()-2 && minLinePosition.T == 1 {
+			res.AtWayEnd = true
+			res.EndOvershoot = endOvershoot(minNodeStart, minNodeEnd, pos)
+		}
+	}
 	return res, nil
+}
+
+func endOvershoot(prev, end, pos m.Position) float32 {
+	d := end.DistanceTo(pos)
+	if d == 0 {
+		return 0
+	}
+	if prev.Equals(end) {
+		return d
+	}
+	vPrev := prev.VectorTo(end)
+	vPos := end.VectorTo(pos)
+	if cos := math.Cos(vPrev.Bearing() - vPos.Bearing()); cos > 0 {
+		return float32(float64(d) * cos)
+	}
+	return 0
 }
 
 func (w *Way) GetStartEnd(isForward bool) (m.Position, m.Position) {
@@ -771,14 +800,10 @@ func (w *Way) Priority() int {
 }
 
 func (w *Way) _distanceMultiplier() float32 {
-	switch w.Context() {
-	case CONTEXT_CITY:
-		return 0.75
-	case CONTEXT_FREEWAY:
+	if w.Context() == CONTEXT_FREEWAY {
 		return 1.5
-	default:
-		return 1
 	}
+	return 1
 }
 
 func (w *Way) DistanceMultiplier() float32 {

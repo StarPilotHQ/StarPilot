@@ -5,11 +5,10 @@ from __future__ import annotations
 import errno
 import ipaddress
 import math
-import os
 import socket
+import ssl
 import threading
 import time
-import traceback
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -25,15 +24,23 @@ from openpilot.starpilot.system.starport.auto_connect import AutoConnectPolicy
 from openpilot.starpilot.system.starport.bootstrap import MODERN_MAJOR, NAMES, BootstrapError, BootstrapTimeout, WirelessBootstrap
 from openpilot.starpilot.system.starport.bugsink_report import PairingAttempt
 from openpilot.starpilot.system.starport.event_log import EventLog
+from openpilot.starpilot.system.starport.supervisor_link import (
+  LINK_CHECK_INTERVAL as LINK_CHECK_INTERVAL, LINK_CHECK_SLOW as LINK_CHECK_SLOW, LinkWatch,
+  NoLease, UsbLease, _where, LOCAL_SOCKET_ERRORS as LOCAL_SOCKET_ERRORS,
+  car_never_answered as car_never_answered, drops_cached_channel,
+  StrayLinkError, _stray_link,
+)
 from openpilot.starpilot.system.starport.frame_source import (DEFAULT_PATH as DEFAULT_FRAME_PATH, FLAG_ASYNC_READBACK, FLAG_NV12,
                                                                   FORMAT_NV12, FrameRequest, frame_brightness)
 from openpilot.starpilot.system.starport.projection_control import DEFAULT_CONTROL_SOCKET, NATIVE_FOCUS
 from openpilot.starpilot.system.starport.reachability import _open_projection, _tcp_failure_kind
 from openpilot.starpilot.system.starport.radio_watch import (RADIO_CHANGE_WINDOW as RADIO_CHANGE_WINDOW,
-                                                           RADIO_CHECK_INTERVAL as RADIO_CHECK_INTERVAL, SharedRadioWatch)
+                                                           RADIO_CHECK_INTERVAL as RADIO_CHECK_INTERVAL,
+                                                           SharedRadioWatch as SharedRadioWatch, watch_shared_radio)
 from openpilot.starpilot.system.starport.touch import DEFAULT_TOUCH_SOCKET, TouchEvent
 from openpilot.starpilot.system.starport.view import CAR_FRAME_PATH, ViewSource, renderer_available
-from openpilot.starpilot.system.starport.session import CODEC_H265, AuthenticationRejected, PeerRequestedStop, ProjectionSession, SharedRadioStall
+from openpilot.starpilot.system.starport.session import (CAR_CERT_ALERTS, CODEC_H265, TLS_STYLES, AuthenticationRejected, PeerRequestedStop,
+                                                         ProjectionSession, SharedRadioStall, next_tls_style)
 
 BACKOFF_SECONDS = (2.0, 4.0, 8.0, 15.0, 30.0)
 STABLE_SESSION_SECONDS = 30.0
@@ -63,13 +70,12 @@ WIRED_HFP_SETTLE = 1.0       # the car finishes its hands-free setup before it i
 NO_STARPORT_WAIT = 8.0    # a paired device must offer wireless projection within this long
 USB_HANDSHAKE_WAIT = 10.0    # the car connected but sent no AOA START this long -> present as an accessory directly
 USB_CONFIGURE_WAIT = 15.0    # slower receivers need time to enumerate after the AOA switch
-LINK_CHECK_INTERVAL = 1.0    # how often the link watcher asks whether the car's Wi-Fi is still up
-LINK_CHECK_SLOW = 1.0        # a link check slower than this is logged (NetworkManager answers over D-Bus)
 STREAM_STALL_LOG = 1.0       # a streaming loop pass slower than this is logged
 REPORTED_SETTINGS = ("connection", "usb_mode", "view", "encoder", "fps", "bitrate_kbps", "rate_control", "gpu_nv12",
                      "async_readback", "wifi_interface", "dedicated_wifi_interface", "verify_head_unit", "version_status",
                      "rfcomm_channel", "phone_class", "auto_connect", "allow_hevc", "keyframe_test", "tall_hevc",
-                     "unacked_video", "patient_tcp", "wired_handsfree", "head_unit_experiments", "head_unit_experiment_rules")
+                     "unacked_video", "patient_tcp", "wired_handsfree", "usb_phone", "head_unit_experiments",
+                     "head_unit_experiment_rules")
 
 
 HANDSFREE_UUID = "0000111e-0000-1000-8000-00805f9b34fb"
@@ -139,55 +145,6 @@ class Cancelled(Exception):
   pass
 
 
-class StrayLinkError(RuntimeError):
-  """The controller holds a link to the car that the kernel lost; every new channel to the car fails with EALREADY."""
-
-
-def _stray_link(error: BaseException) -> bool:
-  return isinstance(error, OSError) and error.errno == errno.EALREADY
-
-
-class NoLease:
-  """Wired sessions use no car Wi-Fi network."""
-  local_ip = None
-
-  def release(self, restore: bool = False) -> None:
-    pass
-
-
-class UsbLease:
-  """The link of a wired session: the USB cable, via the accessory bridge."""
-  local_ip = None
-  lost = "The car's USB connection ended"
-
-  def __init__(self, bridge):
-    self.bridge = bridge
-
-  def still_connected(self) -> bool:
-    return not self.bridge.closed.is_set()
-
-
-def _wifi_dbm(interface: str = "wlan0") -> int | None:
-  """Signal level of the joined network from /proc/net/wireless (a plain file read, never D-Bus)."""
-  try:
-    with open("/proc/net/wireless") as handle:
-      for line in handle:
-        name, _, rest = line.partition(":")
-        if name.strip() == interface:
-          return int(float(rest.split()[2].rstrip(".")))
-  except (OSError, ValueError, IndexError):
-    pass
-  return None
-
-
-LOCAL_SOCKET_ERRORS = (errno.ENOSYS, errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT)
-
-
-def car_never_answered(error: BaseException) -> bool:
-  """False when this device's own Bluetooth stack failed, so the car's cached channel says nothing about the car."""
-  return not (isinstance(error, OSError) and error.errno in LOCAL_SOCKET_ERRORS)
-
-
 ADOPT_INTERVAL = 20.0         # how often housekeeping looks for a paired car that was never chosen
 
 
@@ -199,71 +156,10 @@ def choose_only_car(devices: list[dict]) -> tuple[dict | None, list[dict]]:
   return (candidates[0] if len(candidates) == 1 else None), candidates
 
 
-def drops_cached_channel(stage: str, error: BaseException) -> bool:
-  """Forget the cached RFCOMM channel only when the car answered nothing there for a reason about the channel.
-
-  A sleeping car (page timeout, host down) or this comma's own busy Bluetooth says nothing about which channel is right."""
-  if stage not in ("rfcomm", "wifi_start") or not car_never_answered(error):
-    return False
-  return not reachability.keeps_cached_channel(reachability.classify(stage, type(error).__name__, str(error)))
-
-
-def _where(error: BaseException, depth: int = 4) -> list[str]:
-  """The innermost frames of a failure, so a bare exception still says which call raised it."""
-  frames = traceback.extract_tb(error.__traceback__)[-depth:]
-  return [f"{os.path.basename(frame.filename)}:{frame.lineno} {frame.name}" for frame in frames]
-
-
-class LinkWatch:
-  """Checks the lease off the streaming thread.
-
-  NetworkManager can take seconds to answer over D-Bus (a 5 s timeout ended three Toyota sessions on
-  2026-10-08 before the car granted focus). A slow or failed check must neither stall video nor end the
-  session; only a definite "not connected" does. The socket itself still fails fast on a real loss.
-  """
-
-  def __init__(self, lease, log: Callable[..., None], interval: float = LINK_CHECK_INTERVAL):
-    self.lease, self.log, self.interval = lease, log, interval
-    self.lost = ""
-    self.wifi_dbm: int | None = None
-    self._stop = threading.Event()
-    self._thread = threading.Thread(target=self._run, name="aa_link_watch", daemon=True)
-
-  def start(self) -> LinkWatch:
-    self._thread.start()
-    return self
-
-  def stop(self) -> None:
-    self._stop.set()  # a check stuck in D-Bus finishes on its own timeout; nothing waits for it
-
-  def _run(self) -> None:
-    check = getattr(self.lease, "still_connected", None)
-    wireless = not isinstance(self.lease, (NoLease, UsbLease))
-    while not self._stop.is_set():
-      if wireless:
-        self.wifi_dbm = _wifi_dbm(getattr(self.lease, "interface", "wlan0"))
-      if check is not None:
-        started = time.monotonic()
-        try:
-          connected = check()
-        except Exception as error:
-          connected = True  # unknown is not lost
-          self.log("link_check_failed", error=str(error) or type(error).__name__, kind=type(error).__name__,
-                   ms=round((time.monotonic() - started) * 1000), where=_where(error))
-        else:
-          spent = time.monotonic() - started
-          if spent > LINK_CHECK_SLOW:
-            self.log("link_check_slow", ms=round(spent * 1000), connected=connected)
-        if not connected and not self._stop.is_set():
-          self.lost = getattr(self.lease, "lost", "Lost the car's Wi-Fi network")
-          self.log("link_lost", reason=self.lost, wifi_dbm=self.wifi_dbm)
-          return
-      self._stop.wait(self.interval)
-
-
 class Supervisor:
   _pairing_note = ""      # why a paired car was not chosen, kept after the pairing window closes
   _reset_note: dict | None = None   # a handshake reset waiting for a session log to be written to
+  _touch_reset = False   # Reset touch was tapped: ask the live session for the setup tap again
   _no_starport_since = 0.0
   _wired_car = ""         # the car's Bluetooth address while a wired session holds hands-free
   _refused_car: tuple[str, str, float] = ("", "", 0.0)  # adapter, car, when
@@ -306,6 +202,8 @@ class Supervisor:
     self._restart_how = ""
     self._receiver_seen_at = -RESTART_QUIET  # receiver only, so a companion car cannot fake a restart
     self._modern_reply: dict[str, bool] = {}  # car address -> answer its v4+ version request like a current phone
+    self._tls_styles: dict[str, str] = {}      # car key -> how to present the certificate on the next try
+    self._tls_epoch = 0                        # bumped by reset and forget so a late attempt cannot write its style back
     self._ladder = setup_ladder.SetupLadder(identity_store.CONFIG_PATH.with_name("setup_state.json"))  # handshake to try per car
     self._strategy: setup_ladder.Strategy | None = None   # the one this attempt runs
     self._quirks = quirk_state.QuirkState(identity_store.CONFIG_PATH.with_name("quirk_state.json"))  # how each car reacts to car-specific fixes
@@ -365,6 +263,7 @@ class Supervisor:
     status["unacked_video"] = bool(self.config["unacked_video"])
     status["patient_tcp"] = bool(self.config["patient_tcp"])
     status["wired_handsfree"] = bool(self.config["wired_handsfree"])
+    status["usb_phone"] = bool(self.config["usb_phone"])
     status["head_unit_experiments"] = bool(self.config["head_unit_experiments"])
     status["head_unit_experiment_rules"] = list(self.config["head_unit_experiment_rules"])
     status["experimental_fixes"] = head_unit_fixes.experimental_entries()
@@ -441,8 +340,15 @@ class Supervisor:
       identity_store.save_config(self.config)
     self.log("wired_handsfree_selected", enabled=bool(enabled))
 
+  def set_usb_phone(self, enabled: bool) -> None:
+    """Wired sessions present as an Android phone (MTP) until the car's accessory handshake; from the next session."""
+    with self._lock:
+      self.config["usb_phone"] = bool(enabled)
+      identity_store.save_config(self.config)
+    self.log("usb_phone_selected", enabled=bool(enabled))
+
   def set_head_unit_experiments(self, enabled: bool) -> None:
-    """The master switch for car and dongle fixes; off gives the standard connection to every car from the next session."""
+    """Enable or disable opt-in car and dongle fixes for future sessions."""
     with self._lock:
       self.config["head_unit_experiments"] = bool(enabled)
       identity_store.save_config(self.config)
@@ -557,13 +463,17 @@ class Supervisor:
       cache, replies = dict(self.config["rfcomm_cache"]), dict(self.config.get("modern_reply_cache", {}))
       cached = cache.pop(address, None) is not None
       cached = replies.pop(address, None) is not None or cached
+      styles = dict(self.config.get("tls_style_cache", {}))
+      cached = styles.pop(address, None) is not None or cached
+      self._tls_styles.pop(address, None)
+      self._tls_epoch += 1
       learned = self._ladder.forget(address)
       if self._quirks.forget(quirk_state.QuirkState.key_for(address)):
         self._quirks.save()
         learned = True
       if not (chosen or companion or cached or learned):
         return False  # nothing of this device was kept
-      self.config.update(rfcomm_cache=cache, modern_reply_cache=replies)
+      self.config.update(rfcomm_cache=cache, modern_reply_cache=replies, tls_style_cache=styles)
       self._modern_reply.pop(address, None)
       if chosen:
         if self._bluez is not None:
@@ -583,6 +493,14 @@ class Supervisor:
       entry = dict(self._ladder.cars.get(address.upper(), {})) if address else {}
       replies = dict(self.config.get("modern_reply_cache", {}))
       reset = bool(address) and (self._ladder.reset(address) | (replies.pop(address.upper(), None) is not None))
+      styles = dict(self.config.get("tls_style_cache", {}))
+      keys = {address.upper(), self._tls_key()} if address else set()
+      saved_styles = [styles.pop(key, None) for key in keys]
+      current_styles = [self._tls_styles.pop(key, None) for key in keys]
+      self._tls_epoch += 1
+      if any(style is not None for style in saved_styles + current_styles):
+        self.config["tls_style_cache"] = styles
+        reset = True
       if address:
         key = quirk_state.QuirkState.key_for(address)
         had_fix_state = key in self._quirks.cars
@@ -603,6 +521,22 @@ class Supervisor:
     if reset and self._session_alive():
       self._flush_reset_note()
     return reset
+
+  def reset_touch(self) -> bool:
+    """Forget how the car reports touches so the next tap on the setup dot learns it again."""
+    with self._lock:
+      cleared = bool(self.config.get("touch_units_cache"))
+      if cleared:
+        self.config["touch_units_cache"] = {}
+        identity_store.save_config(self.config)
+      self._touch_reset = True
+    self.log("touch_reset", cleared=cleared)
+    return True
+
+  def _apply_touch_reset(self, touch) -> None:
+    if self._touch_reset:
+      self._touch_reset = False
+      touch.calibrating = touch.content_space
 
   def continue_ladder(self) -> bool:
     """Continue tapped: stop waiting for the dongle restart."""
@@ -1254,6 +1188,53 @@ class Supervisor:
     else:
       bluez.restore_class()
 
+  def _tls_key(self) -> str:
+    connection = self.config["connection"]
+    return (self.config["receiver_address"] if connection == "wireless" else connection).upper()
+
+  def _tls_styles_on(self) -> bool:
+    return self.config.get("head_unit_experiments") is True
+
+  def _tls_style_for(self, key: str) -> str:
+    with self._lock:
+      if not self._tls_styles_on():
+        return "leaf"
+      return self._tls_styles.get(key) or self.config.get("tls_style_cache", {}).get(key, "leaf")
+
+  def _tls_refused(self, key: str, style: str, reason: str, epoch: int) -> None:
+    """A car that refused the certificate (or, asked for its own, sent one the root rejects) gets the next style next time."""
+    refused = reason in CAR_CERT_ALERTS or (style == "request" and reason == "CERTIFICATE_VERIFY_FAILED")
+    if not self._tls_styles_on() or style not in TLS_STYLES or not refused:
+      return
+    following = next_tls_style(style)
+    with self._lock:
+      if epoch != self._tls_epoch:
+        return
+      self._tls_styles[key] = following
+      cache = dict(self.config.get("tls_style_cache", {}))
+      if cache.pop(key, None) is not None:
+        self.config["tls_style_cache"] = cache
+        identity_store.save_config(self.config)
+    self.log("tls_style_next", style=style, next=following, reason=reason)
+
+  def _remember_tls_style(self, key: str, style: str, epoch: int) -> None:
+    if not self._tls_styles_on() or style not in TLS_STYLES:
+      return
+    with self._lock:
+      if epoch != self._tls_epoch:
+        return
+      self._tls_styles[key] = style
+      cache = dict(self.config.get("tls_style_cache", {}))
+      if cache.get(key, "leaf") == style:
+        return
+      if style == "leaf":
+        cache.pop(key, None)
+      else:
+        cache[key] = style
+      self.config["tls_style_cache"] = cache
+      identity_store.save_config(self.config)
+    self.log("tls_style_remembered", style=style)
+
   def _remember_reply(self, address: str, modern: bool) -> None:
     """Keep the version reply a v4+ head unit started with, so the next session leads with it."""
     with self._lock:
@@ -1410,7 +1391,8 @@ class Supervisor:
              settings={key: self.config.get(key) for key in REPORTED_SETTINGS},
              # What the owner chose, so a report can tell a built-in unit from a dongle and say which profile applied.
              setup={"type": {"wired": "usb", "headunitpad": "app", "openheadunit": "app"}.get(connection) or self.car_type(),
-                    "profile": profile, "profile_source": profile_source})
+                    "profile": profile, "profile_source": profile_source},
+             identity=identity_store.identity_summary())
     self._flush_reset_note()   # a handshake reset made while nothing was running
     lease = self._lease() if wireless else NoLease()
     attempt = 0
@@ -1504,8 +1486,10 @@ class Supervisor:
     if isinstance(error, SharedRadioStall):
       return "The car's Wi-Fi stalled while the comma's own Wi-Fi was switching networks; reconnecting"
     text = str(error) or type(error).__name__
-    if stage == "authenticating" and "certificate" in text.lower():
-      text += " (set verify_head_unit false in config.json to test without verifying the car)"
+    if stage == "authenticating" and any(alert in text for alert in CAR_CERT_ALERTS):
+      text += " (the car refused the comma's certificate)"
+    elif stage == "authenticating" and "CERTIFICATE_VERIFY_FAILED" in text:
+      text += " (the comma could not verify the car's certificate)"
     return f"{STATE_LABELS.get(stage, stage)}: {text}"[:300]
 
   def _missing_adapter_car(self, bluez, receiver: str) -> str:
@@ -1622,7 +1606,7 @@ class Supervisor:
                                       adapter=adapter, unofficial=unofficial)
         if outcome:
           self.log("ladder_failed", outcome=outcome, rung=strategy.rung, next=self._ladder.strategy(address, base_modern, unofficial).rung,
-                   version_major=boot.version_major, reason="rejected_reply" if rejected else "timeout", why=reason)
+                   version_major=boot.version_major if boot is not None else 0, reason="rejected_reply" if rejected else "timeout", why=reason)
         elif boot is not None and isinstance(error, BootstrapTimeout) and error.stage == "wifi_start" and boot.only_not_ready():
           self.log("ladder_not_ready", rung=strategy.rung, refusals=len(boot.refusals))
       if source == "cache" and not self._stop.is_set() and drops_cached_channel(self._status["last_stage"], error):
@@ -1685,7 +1669,8 @@ class Supervisor:
         if _stray_link(error):
           raise StrayLinkError(f"Bluetooth link to the car is stuck: {error}") from error  # retrying cannot clear it
         last_error = error
-        self.log("sdp_retry", error=str(error), settle=settle, **({"record_hex": error.raw.hex()[:400]} if getattr(error, "raw", b"") else {}))
+        raw = error.raw if isinstance(error, sdp.SdpError) else b""
+        self.log("sdp_retry", error=str(error), settle=settle, **({"record_hex": raw.hex()[:400]} if raw else {}))
         self._wait(0.35)
     raise RuntimeError(f"Could not find the car's Android Auto service: {last_error}")
 
@@ -1702,7 +1687,7 @@ class Supervisor:
     failed = False
     try:
       direct = mode == "direct"
-      gadget.prepare(direct=direct)
+      gadget.prepare(direct=direct, phone=bool(self.config.get("usb_phone")))
       self._stage("waiting_for_usb")
       if direct:
         self._await_usb_configured(listener, None, gadget.connection_state)
@@ -2011,23 +1996,34 @@ class Supervisor:
     sock = connect() if connect is not None else self._connect_tcp(result, lease)
     ca = ident.root if config.get("verify_head_unit", False) else None
     version_wait = VERSION_WAIT_SECONDS if self.car_type() == "adapter" else None
-    session = ProjectionSession(sock, ident.cert, ident.key, self.log, ca, version_wait=version_wait)
+    tls_key, tls_epoch = self._tls_key(), self._tls_epoch
+    session = ProjectionSession(sock, ident.cert, ident.key, self.log, ca, version_wait=version_wait, root=ident.root,
+                                tls_style=self._tls_style_for(tls_key))
     session.fragment_acks = fragment_acks
     tuning = car_profiles.tuning(config)
     session.max_window = tuning["max_window"]
     session.phone_frames = tuning["phone_frames"]
+    session.phone_focus = tuning["phone_focus"]
     session.allow_hevc = bool(config["allow_hevc"])
     session.keyframe_test = bool(config["keyframe_test"])
     session.tall_hevc = bool(config["tall_hevc"])
     session.unacked_video = bool(config["unacked_video"])
+    if tuning["ack_timeout_s"] and self._unofficial_dongle():
+      session.ack_timeout = tuning["ack_timeout_s"]
     if tuning["phone_services"]:
       session.phone_services = True
       session.phone_address = self._adapter_address()
     self._stage("authenticating")
-    session.authenticate()
+    try:
+      session.authenticate()
+    except ssl.SSLError as error:
+      self._tls_refused(tls_key, session.tls_style, error.reason or "", tls_epoch)
+      raise
+    self._remember_tls_style(tls_key, session.tls_style, tls_epoch)
     self._stage("negotiating")
     self._fix_context = None
     session.on_discovered = self._choose_fixes
+    session.own_address = self._adapter_address
     if config["connection"] == "wired" and config["wired_handsfree"]:
       session.connect_handsfree = self._wired_handsfree
     session.touch_units = dict(config.get("touch_units_cache", {}))
@@ -2072,14 +2068,7 @@ class Supervisor:
                         renderer_log=identity_store.LOG_DIR / "car_ui.log")
     self._set(view=source.label, encoder=getattr(encoder, "backend", "libx264"), target_fps=fps)
     watch = LinkWatch(lease, self.log).start()
-    radio = None
-    if getattr(lease, "dedicated", False) and getattr(lease, "interface", "wlan0") != "wlan0":
-      radio = SharedRadioWatch(self.log, on_down=getattr(lease, "hold_home_wifi", None),
-                               on_stall=getattr(lease, "stop_home_join", None)).start()
-      session.radio_change = radio.recent
-      session.radio_stalled = radio.stalled
-      if not radio._carrier() and getattr(lease, "hold_home_wifi", None) is not None:
-        lease.hold_home_wifi()  # wlan0 is not on a network: it joins one under StarPort's control, not by itself
+    radio = watch_shared_radio(session, lease, self.log)
     try:
       from openpilot.starpilot.system.starport.media_audio import MediaAudio, music_control
       from openpilot.starpilot.system.starport.media_status import MediaStatus
@@ -2108,8 +2097,9 @@ class Supervisor:
       self._record_fix_outcome(session, car_ended)
       if session.audio is not None:
         session.audio.close()
-      if getattr(session, "nav", None) is not None:
-        session.nav.close()
+      nav = getattr(session, "nav", None)
+      if nav is not None:
+        nav.close()
       watch.stop()
       if radio is not None:
         radio.stop()
@@ -2199,6 +2189,7 @@ class Supervisor:
     last_fresh = time.monotonic()
     last_unavailable = 0.0
     touch_setup_sent = 0.0
+    self._touch_reset = False
     next_check = 0.0
     ages: deque[float] = deque(maxlen=120)
     sent_times: deque[float] = deque(maxlen=200)
@@ -2250,6 +2241,8 @@ class Supervisor:
       else:
         source.release_demand()
       touch = getattr(session, "touch", None)
+      if touch is not None:
+        self._apply_touch_reset(touch)
       if touch is not None and touch.calibrating and session.focused and now - touch_setup_sent >= 1.0:
         session.touch_events.append(TouchEvent("setup", 1.0, 0.0))  # the car view shows the dot while these keep coming
         touch_setup_sent = now
@@ -2279,8 +2272,9 @@ class Supervisor:
             if keyframe:
               sizes["keyframe"] = len(data)
             last_frame = frame
-            if source.view == "car":
-              source.source.mark_sent(frame.captured_ns)
+            mark_sent = getattr(source.source, "mark_sent", None)
+            if source.view == "car" and mark_sent is not None:
+              mark_sent(frame.captured_ns)
             sent_at = time.monotonic()
             ages.append(sent_at - frame.captured_ns / 1e9)
             sent_times.append(sent_at)
@@ -2311,7 +2305,8 @@ class Supervisor:
         stats = {**session.stats(), **audio_stats, "fps": round(len(window) / 5.0, 1), "encode_ms": round(encoder.last_encode_ms, 1),
                  "encode_peak_ms": round(encode_peak, 1), "encoder_recoveries": len(recoveries),
                  "frame_age_p95_ms": round(ordered[int(len(ordered) * 0.95) - 1] * 1000) if ordered else None,
-                 "uptime_s": round(now - started), "frames_from_view": source.frames, "wifi_dbm": watch.wifi_dbm}
+                 "uptime_s": round(now - started), "frames_from_view": source.frames, "wifi_dbm": watch.wifi_dbm,
+                 "wifi_signal": watch.wifi_signal}
         self._set(stats=stats)
         if int(now - started) % 30 == 0:
           picture = {"frame_bytes_avg": sizes["bytes"] // sizes["frames"] if sizes["frames"] else None,

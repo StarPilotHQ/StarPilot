@@ -26,6 +26,7 @@ from opendbc.car.psa.psacan import psa_checksum
 from opendbc.car.rivian.riviancan import rivian_checksum
 from opendbc.car.ford.fordcan import FORD_CHECKSUM_FIELDS, ford_checksum
 from opendbc.car.mg.mgcan import mg_checksum
+from opendbc.car.leapmotor.leapmotorcan import leapmotor_checksum
 
 
 class SignalType:
@@ -64,6 +65,14 @@ class Signal:
   type: int = SignalType.DEFAULT
   calc_checksum: 'Callable[[int, Signal, bytearray], int] | None' = None
   checksum_fields: tuple['Signal', ...] = ()
+
+  counter_max_override: int | None = None
+
+  @property
+  def max_counter(self) -> int:
+    if self.counter_max_override is not None:
+      return self.counter_max_override
+    return (1 << self.size) - 1
 
   def get_raw_value(self, dat: bytes | bytearray) -> int:
     if _native_raw_value is not None:
@@ -231,6 +240,12 @@ def ford_setup_signal(sig: Signal, dbc_name: str, line_num: int) -> None:
     sig.type = SignalType.COUNTER
 
 
+def rivian_setup_signal(sig: Signal, dbc_name: str, line_num: int) -> None:
+  if sig.name.endswith("Counter"):
+    sig.type = SignalType.COUNTER
+    sig.counter_max_override = 14  # 0 to 14, despite the 4-bit field
+
+
 @dataclass
 class ChecksumState:
   checksum_type: int
@@ -281,6 +296,8 @@ def get_checksum_state(dbc_name: str) -> ChecksumState | None:
     return ChecksumState(SignalType.BODY_CHECKSUM, body_checksum)
   elif dbc_name.startswith("tesla_model3_party"):
     return ChecksumState(SignalType.TESLA_CHECKSUM, tesla_checksum, tesla_setup_signal)
+  elif dbc_name.startswith("leapmotor_"):
+    return ChecksumState(SignalType.VOLKSWAGEN_MQB_MEB_CHECKSUM, leapmotor_checksum)
   elif dbc_name.startswith("psa_"):
     return ChecksumState(SignalType.PSA_CHECKSUM, psa_checksum)
   elif dbc_name.startswith("byd_"):
@@ -292,7 +309,7 @@ def get_checksum_state(dbc_name: str) -> ChecksumState | None:
   elif dbc_name == "mg":
     return ChecksumState(SignalType.MG_CHECKSUM, mg_checksum, checksum_pattern=r"Chksm|^ChLKARespToqPVHSC2$")
   elif dbc_name == "rivian_primary_actuator":
-    return ChecksumState(SignalType.RIVIAN_CHECKSUM, rivian_checksum, checksum_pattern=r"_Checksum$")
+    return ChecksumState(SignalType.RIVIAN_CHECKSUM, rivian_checksum, rivian_setup_signal, checksum_pattern=r"_Checksum$")
   return None
 
 

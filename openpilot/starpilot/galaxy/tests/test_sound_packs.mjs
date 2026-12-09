@@ -25,6 +25,25 @@ function fixture() {
   return { feed, requests, states, installed, timers, respond, fire, get unauthorized() { return unauthorized } }
 }
 
+const removing = fixture()
+removing.feed.start()
+await removing.respond(0, snapshot(null, false, [{ ...packs[0], installed: true }, packs[1]]))
+removing.feed.remove("one")
+assert.equal(removing.requests.length, 1)
+removing.feed.refresh()
+await removing.respond(1, snapshot(null, true, [{ ...packs[0], installed: true }, packs[1]]))
+removing.feed.remove("missing")
+assert.equal(removing.requests.length, 2)
+const deleted = []
+removing.feed.removed = (pack) => deleted.push(pack)
+removing.feed.remove("one")
+assert.equal(removing.requests[2].url, "./api/sounds/delete")
+assert.deepEqual(JSON.parse(removing.requests[2].options.body), { pack: "one" })
+await removing.respond(2, snapshot())
+assert.deepEqual(deleted, ["one"])
+assert.equal(removing.feed.snapshot.packs[0].installed, false)
+removing.feed.stop()
+
 const normal = fixture()
 normal.feed.start()
 assert.equal(normal.requests[0].url, "./api/sounds")
@@ -165,7 +184,7 @@ await revoked.respond(0, { code: "access_unavailable" }, 503)
 assert.equal(revoked.unauthorized, 1)
 assert.equal(revoked.states.at(-1).status, "idle")
 
-assert.match(SettingsPage.template, /SoundPacks v-if="state\.data\.page === 'sounds'"/)
+assert.match(SettingsPage.template, /<div v-if="state\.data\.page === 'sounds'"[^>]*><SoundPacks\b/)
 const settingsRefresh = { state: { data: { page: "sounds" }, pending: { intent: "open" }, soundChoicesDirty: false },
   feed: { saving: false, loadCalls: [], load(page, options) { this.loadCalls.push([page, options]) } },
   flushSoundChoices: SettingsPage.methods.flushSoundChoices }

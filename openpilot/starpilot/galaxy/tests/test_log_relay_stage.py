@@ -1,5 +1,8 @@
 """Tests for one-way log relay staging and Galaxy /api/logs/stage endpoints."""
 
+from io import BytesIO
+from zipfile import ZipFile
+
 import http.client
 import json
 from pathlib import Path
@@ -21,7 +24,6 @@ from openpilot.starpilot.galaxy.log_relay_stage import (
   StageRejected,
   clean_stage_request,
 )
-from openpilot.starpilot.galaxy.server import make_server
 from openpilot.starpilot.galaxy.starport_send import DISCORD_FILE_LIMIT
 
 VALID_CLAIM = "https://starpilot-log-relay.nathan-g-hubbard.workers.dev/report/galaxy/claim/" + ("a1b2" * 16)
@@ -83,8 +85,10 @@ class CleanStageRequestTest(unittest.TestCase):
 class LogRelayStagerTest(unittest.TestCase):
   def test_stages_starport_connection_and_controller_bundles(self):
     calls = []
+    allow_response = threading.Event()
 
     def fake_post(url, data, headers, allow_redirects, timeout):
+      assert allow_response.wait(5)
       calls.append({"url": url, "data": data, "headers": headers, "allow_redirects": allow_redirects, "timeout": timeout})
       response = Mock(status_code=200)
       response.json.return_value = {"claimUrl": VALID_CLAIM}
@@ -96,11 +100,13 @@ class LogRelayStagerTest(unittest.TestCase):
       lambda: b"controller-zip",
       post=fake_post,
       official=lambda: False,
+      repo=lambda: "dirwin31/openpilot",
     )
     initial = stager.status()
     self.assertEqual(initial["state"], "idle")
     self.assertTrue(initial["available"])
     self.assertTrue(initial["fork"])
+    self.assertEqual(initial["repo"], "dirwin31/openpilot")
     self.assertEqual(initial["noteLimit"], NOTE_LIMIT)
     self.assertEqual(initial["modelLimit"], MODEL_LIMIT)
 
@@ -111,8 +117,12 @@ class LogRelayStagerTest(unittest.TestCase):
     ]
     for payload, expected_zip, expected_kind, expected_platform, expected_note in cases:
       with self.subTest(kind=expected_kind):
-        started = stager.start(payload)
-        self.assertEqual(started["state"], "staging")
+        allow_response.clear()
+        try:
+          started = stager.start(payload)
+          self.assertEqual(started["state"], "staging")
+        finally:
+          allow_response.set()
         ready = wait_until(lambda: stager.status() if stager.status()["state"] == "ready" else None)
         self.assertEqual(ready["claimUrl"], VALID_CLAIM)
         self.assertEqual(ready["kind"], expected_kind)
@@ -120,11 +130,33 @@ class LogRelayStagerTest(unittest.TestCase):
         call = calls[-1]
         self.assertEqual(call["url"], STAGE_URL)
         self.assertEqual(call["data"], expected_zip)
+        self.assertNotIn("X-Galaxy-Summary", call["headers"])
         self.assertFalse(call["allow_redirects"])
         self.assertEqual(call["headers"]["Content-Type"], "application/zip")
         self.assertEqual(call["headers"]["X-Galaxy-Kind"], expected_kind)
         self.assertEqual(call["headers"]["X-Galaxy-Platform"], expected_platform)
         self.assertEqual(unquote(call["headers"]["X-Galaxy-Note"]), expected_note)
+
+  def test_summary_header_matches_staged_archive(self):
+    cases = (
+      ("starport", "SUMMARY.txt", "Device abc12345\nCar: Test car\nHead unit: Unité", "Device abc12345\nCar: Test car\nHead unit: Unité"),
+      ("connection", "connection-logs.txt", "Bonjour advertiser: active\nen0: private\nBluetooth bridge: inactive",
+       "Bonjour advertiser: active\nBluetooth bridge: inactive"),
+      ("controller", "bluetooth-log.json", json.dumps({"externalInputInterfaces": [{"discovery": "eligible"}, {"discovery": "filtered"}]}),
+       "External input interfaces: 2\nEligible: 1 | Filtered: 1 | Duplicate identity: 0"),
+    )
+    for kind, member, contents, expected in cases:
+      with self.subTest(kind=kind):
+        stream = BytesIO()
+        with ZipFile(stream, "w") as archive:
+          archive.writestr(member, contents)
+        data = stream.getvalue()
+        post = Mock(return_value=Mock(status_code=200))
+        post.return_value.json.return_value = {"claimUrl": VALID_CLAIM}
+        stager = LogRelayStager(lambda data=data: ("logs.zip", data), lambda data=data: data, lambda data=data: data, post=post)
+        stager._run(kind, "ios", "Test")
+        self.assertEqual(post.call_args.kwargs["data"], data)
+        self.assertEqual(unquote(post.call_args.kwargs["headers"]["X-Galaxy-Summary"]), expected)
 
   def test_retries_starport_without_system_snapshot_when_oversize(self):
     seen_args = []
@@ -208,6 +240,8 @@ class LogRelayStagerTest(unittest.TestCase):
 
 class LogStageHTTPTest(unittest.TestCase):
   def setUp(self):
+    from openpilot.starpilot.galaxy.server import make_server
+
     self.temp = tempfile.TemporaryDirectory()
     self.addCleanup(self.temp.cleanup)
     self.access = GalaxyAccessOwner(Path(self.temp.name))

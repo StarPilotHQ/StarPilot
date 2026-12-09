@@ -66,14 +66,20 @@ class ManualSettingsTests(unittest.TestCase):
       params.put('LongDistanceButtonControl', 5, block=True)
       buttons = read_button_map(params, include_ioniq_media=True)
       self.assertEqual(buttons, ButtonMap(lkas=5, distance_long=5))
+      assert buttons is not None
       self.assertTrue(buttons.assigned(Gesture(Button.LKAS, Press.SHORT)))
+      assert buttons is not None
       self.assertTrue(buttons.assigned(Gesture(Button.DISTANCE, Press.LONG)))
+      assert buttons is not None
       self.assertFalse(buttons.assigned(Gesture(Button.DISTANCE, Press.SHORT)))
       params.put('ModeButtonControl', 5, block=True)
       params.put('LongStarButtonControl', 5, block=True)
       buttons = read_button_map(params, include_ioniq_media=True)
+      assert buttons is not None
       self.assertTrue(buttons.assigned(Gesture(Button.MODE, Press.SHORT)))
+      assert buttons is not None
       self.assertTrue(buttons.assigned(Gesture(Button.CUSTOM, Press.LONG)))
+      assert buttons is not None
       self.assertFalse(buttons.assigned(Gesture(Button.CUSTOM, Press.SHORT)))
       Path(params.get_param_path('ModeButtonControl')).write_bytes(b'05')
       self.assertIsNone(read_button_map(params, include_ioniq_media=True))
@@ -196,10 +202,12 @@ class ManualSessionTests(unittest.TestCase):
     owner = ManualSession()
     self.assertIsNone(owner.start(ModeChoice.CEM, 100, 101, persist_manual=True))
     restored = owner.start(ModeChoice.CEM, 100, 101, persist_manual=True, persisted_code=2)
+    assert restored is not None
     self.assertEqual((restored.intent, owner.code), (ManualIntent.FORCE_EXPERIMENTAL, 2))
     self.assertIsNone(owner.start(ModeChoice.CCM, 100, 101, persist_manual=True, persisted_code=True))
     self.assertIsNone(owner.start(ModeChoice.STOCK, 100, 101, persist_manual=False))
     initial = owner.start(ModeChoice.CEM, 100, 101, persist_manual=False)
+    assert initial is not None
     self.assertEqual((initial.intent, initial.drive_id, initial.observed_mono_ns), (ManualIntent.NONE, 100, 101))
 
   def test_frozen_ce_and_cc_cycle_with_replay_rejection(self):
@@ -209,6 +217,7 @@ class ManualSessionTests(unittest.TestCase):
         owner.start(choice, 100, 101, persist_manual=False)
         first_state = owner.apply(sequence=1, drive_id=100, observed_ns=102,
                                   effective_experimental=True, assigned=True)
+        assert first_state is not None
         self.assertEqual(first_state.intent, ManualIntent.FORCE_CHILL)
         self.assertEqual(owner.code, first_code)
         self.assertIsNone(owner.apply(sequence=1, drive_id=100, observed_ns=103,
@@ -217,9 +226,11 @@ class ManualSessionTests(unittest.TestCase):
                                       effective_experimental=False, assigned=True))
         automatic = owner.apply(sequence=2, drive_id=100, observed_ns=104,
                                 effective_experimental=False, assigned=True)
+        assert automatic is not None
         self.assertEqual(automatic.intent, ManualIntent.NONE)
         second_state = owner.apply(sequence=3, drive_id=100, observed_ns=105,
                                    effective_experimental=False, assigned=True)
+        assert second_state is not None
         self.assertEqual(second_state.intent, ManualIntent.FORCE_EXPERIMENTAL)
         self.assertEqual(owner.code, second_code)
         self.assertIsNone(owner.apply(sequence=4, drive_id=100, observed_ns=106,

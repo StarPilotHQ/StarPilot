@@ -2673,12 +2673,12 @@ msgid "Button test shows input without running its action."
 msgstr "Kiểm tra nút hiển thị đầu vào mà không thực hiện thao tác."
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
-msgstr "Viền tín hiệu màu hổ phách C4"
-
-#: openpilot/starpilot/ui/appearance_owner.py
 msgid "C4 red blind-spot border"
 msgstr "Viền điểm mù màu đỏ C4"
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 turn signal animation"
+msgstr "Hiệu ứng đèn xi nhan C4"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js
@@ -19596,8 +19596,8 @@ msgid "show speed limits"
 msgstr "hiện giới hạn tốc độ"
 
 #: openpilot/starpilot/ui/appearance_compact.py
-msgid "shown above the lead marker"
-msgstr "hiện trên dấu xe trước"
+msgid "shown below the lead line"
+msgstr "hiện dưới vạch xe trước"
 
 #: openpilot/starpilot/ui/onroad_customization.py
 msgid "side camera"
@@ -23513,3 +23513,5 @@ msgstr "Đánh lái và nút bấm"
 msgid "Storage & Account"
 msgstr "Bộ nhớ và tài khoản"
 
+msgid "End to End"
+msgstr "Đầu cuối toàn trình"

@@ -38,7 +38,7 @@ class TrafficAccelerationPlannerTests(unittest.TestCase):
       self.params.put('LongitudinalPersonalityProfiles', profile_document(profiles, enabled=True, global_braking_response='standard'), block=True)
     target = resolve(read_traffic_settings(self.params), log.LongitudinalPersonality.standard,
                      V_EGO, self.cp, traffic_mode=True)
-    self.assertIsNotNone(target)
+    assert target is not None
     return target
 
   def test_default_traffic_reaches_native_solver_without_mutating_messages(self):
@@ -55,6 +55,7 @@ class TrafficAccelerationPlannerTests(unittest.TestCase):
       traffic.update(sm, profile_tuning=target, traffic_mode=True)
       self.assertEqual(message_bytes(envelopes), before)
       self.assertEqual(traffic.mpc.solution_status, 0)
+    assert traffic.last_profile is not None
     self.assertAlmostEqual(traffic.last_profile.acceleration_max, 0.44)
     self.assertLessEqual(traffic.mpc.params[0, 1], 0.44 + 1e-8)
     self.assertLessEqual(traffic.output_a_target, 0.44 + 1e-8)
@@ -79,7 +80,7 @@ class TrafficAccelerationPlannerTests(unittest.TestCase):
           if force:  # cap inactive, so cruise matches SET exactly; an applied cap eases its braking in
             self.assertLessEqual(traffic.a_cruise, baseline.a_cruise + 1e-8)
         self.assertEqual(traffic.last_cruise_ceiling_status, 'force_decel' if force else 'applied')
-        self.assertIsNotNone(traffic.last_profile)
+        assert traffic.last_profile is not None
         self.assertAlmostEqual(traffic.last_profile.cruise_brake_magnitude, 0.35)
         self.assertLessEqual(traffic.a_cruise, (-0.5 if force else -0.35) + 1e-8)
 
@@ -108,6 +109,7 @@ class TrafficAccelerationPlannerTests(unittest.TestCase):
           sm, _ = messages()
           sm['carControl'].longActive = True
           traffic.update(sm, profile_tuning=target, traffic_mode=True)
+        assert traffic.last_profile is not None
         self.assertAlmostEqual(traffic.last_profile.acceleration_max, 0.44)
         sm, _ = messages()
         sm['carControl'].longActive = long_active
@@ -126,6 +128,7 @@ class TrafficAccelerationPlannerTests(unittest.TestCase):
         sm['carControl'].longActive = True
         sm['carState'].vCruise = 50.0
         no_lead.update(sm, profile_tuning=target, traffic_mode=True)
+      assert no_lead.last_profile is not None
       self.assertAlmostEqual(no_lead.last_profile.cruise_brake_magnitude, magnitude)
       self.assertAlmostEqual(no_lead.a_cruise, -magnitude)
       for hazard in ('leadOne', 'leadTwo', 'standstill'):
@@ -146,6 +149,7 @@ class TrafficAccelerationPlannerTests(unittest.TestCase):
             planner.update(sm, profile_tuning=target, traffic_mode=True)
             baseline.update(sm, profile_tuning=baseline_target, traffic_mode=True)
             self.assertEqual(planner.mpc.solution_status, 0)
+          assert planner.last_profile is not None
           self.assertAlmostEqual(planner.last_profile.cruise_brake_magnitude, 0.42)
           self.assertAlmostEqual(planner.a_cruise, baseline.a_cruise, places=5)
           self.assertAlmostEqual(planner.output_a_target, baseline.output_a_target, places=5)
@@ -160,11 +164,13 @@ class TrafficAccelerationPlannerTests(unittest.TestCase):
       sm['carControl'].longActive = True
       sm['carState'].vCruise = 50.0
       planner.update(sm, profile_tuning=target, traffic_mode=True)
+    assert planner.last_profile is not None
     self.assertAlmostEqual(planner.last_profile.cruise_brake_magnitude, 2.0)
     sm, _ = messages(lead=True)
     sm['carControl'].longActive = True
     sm['carState'].vCruise = 50.0
     planner.update(sm, profile_tuning=target, traffic_mode=True)
+    assert planner.last_profile is not None
     self.assertAlmostEqual(planner.last_profile.cruise_brake_magnitude, 0.42)
     recovered = []
     for _ in range(16):
@@ -172,6 +178,7 @@ class TrafficAccelerationPlannerTests(unittest.TestCase):
       sm['carControl'].longActive = True
       sm['carState'].vCruise = 50.0
       planner.update(sm, profile_tuning=target, traffic_mode=True)
+      assert planner.last_profile is not None
       recovered.append(planner.last_profile.cruise_brake_magnitude)
     self.assertAlmostEqual(recovered[0], 0.42 + 2.0 * planner.dt)
     self.assertTrue(all(a <= b for a, b in zip(recovered, recovered[1:], strict=False)))
@@ -179,15 +186,19 @@ class TrafficAccelerationPlannerTests(unittest.TestCase):
     sm, _ = messages(lead=True)
     sm['carControl'].longActive = True
     planner.update(sm, profile_tuning=target, traffic_mode=True)
+    assert planner.last_profile is not None
     self.assertAlmostEqual(planner.last_profile.cruise_brake_magnitude, 0.42)
     sm, _ = messages(lead=True)
     sm['carControl'].longActive = True
     planner.update(sm, traffic_mode=False)
+    assert planner.last_profile is not None
     self.assertGreater(planner.last_profile.cruise_brake_magnitude, 0.42)
+    assert planner.last_profile is not None
     self.assertAlmostEqual(planner.last_profile.cruise_brake_magnitude, 0.42 + 2.0 * planner.dt)
     sm, _ = messages(lead=True)
     sm['carControl'].longActive = True
     planner.update(sm, profile_tuning=target, traffic_mode=True)
+    assert planner.last_profile is not None
     self.assertAlmostEqual(planner.last_profile.cruise_brake_magnitude, 0.42)
     sm, _ = messages()
     sm['carControl'].longActive = True

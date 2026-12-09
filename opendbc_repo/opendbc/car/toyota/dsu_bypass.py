@@ -89,8 +89,12 @@ def apply(cp):
     cp.dashcamOnly = False
 
 
-@cached_config
 def configured(cp):
+  return bool(cp is not None and cp.flags & int(ToyotaFlags.DSU_BYPASS) and _configured(cp))
+
+
+@cached_config
+def _configured(cp):
   from opendbc.car.toyota.pedal_composite import parent_cp
   cp = parent_cp(cp)
   if (

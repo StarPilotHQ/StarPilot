@@ -57,7 +57,7 @@ def mapped_actions(feature_snapshot, feature_apply, appearance_snapshot, appeara
       if row.key in APPEARANCE_KEYS and (requested_keys is None or row.key in requested_keys):
         actions[row.key] = _row_action(row, appearance_apply, "Visual")
   actions[BOOKMARK] = FavoriteAction(BOOKMARK, "Bookmark", reason="Use this control on the device")
-  actions[EXPERIMENTAL] = FavoriteAction(EXPERIMENTAL, "Experimental Mode", kind="toggle", state_label="On device",
+  actions[EXPERIMENTAL] = FavoriteAction(EXPERIMENTAL, "End to End", kind="toggle", state_label="On device",
                                         reason="Use this control on the device")
   actions[CYCLE_PERSONALITY] = FavoriteAction(CYCLE_PERSONALITY, "Cycle Driving Personality", kind="enum", state_label="On device",
                                             reason="Use this control on the device")

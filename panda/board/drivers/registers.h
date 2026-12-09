@@ -1,8 +1,9 @@
-#pragma once
+#ifndef BOARD_DRIVERS_REGISTERS_H
+#define BOARD_DRIVERS_REGISTERS_H
 
 #include "board/drivers/drivers.h"
 
-typedef struct reg {
+typedef struct {
   volatile uint32_t *address;
   uint32_t value;
   uint32_t check_mask;
@@ -84,3 +85,5 @@ void init_registers(void) {
     register_map[i].check_mask = 0U;
   }
 }
+
+#endif  // BOARD_DRIVERS_REGISTERS_H

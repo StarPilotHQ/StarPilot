@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignModelCore as VisionModelCore
 from openpilot.starpilot.speed_limits.vision.speed_face import StopFaceVerifier
 from openpilot.starpilot.speed_limits.vision.stop_signs import StopDetection, SignDetectorOutputs, decode_stop_signs
@@ -119,7 +120,7 @@ class TestStopSigns(unittest.TestCase):
       frame = np.zeros((760, 1344, 3), np.uint8)
       with (
         patch.object(core, '_classify_speed_limit_from_model', side_effect=AssertionError('Unused speed classifier')),
-        patch.object(core._stop_face_filter.net, 'forward', side_effect=AssertionError('Unexpected identity work')),
+        patch.object(require_value(core._stop_face_filter).net, 'forward', side_effect=AssertionError('Unexpected identity work')),
       ):
         self.assertIsNone(core.observe(frame, now=1.0))
     self.assertIsNone(core.classifier_net)
@@ -139,7 +140,7 @@ class TestStopSigns(unittest.TestCase):
     self.assertEqual(core.last_published_support_at, 0)
     self.assertIsNone(core.observe(np.zeros((760, 1344, 3), np.uint8), now=2.0))
     core.set_speed_enabled(True)
-    self.assertIsNotNone(core.classifier_net)
+    assert core.classifier_net is not None
     self.assertEqual(core.published_speed_limit_mph, 0)
     self.assertEqual(core.history, deque())
 

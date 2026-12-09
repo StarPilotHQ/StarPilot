@@ -79,7 +79,7 @@ def api(tmp_path):
       self.stop_error = False
       self.stop_completes = True
     def call(self, command, **kwargs):
-      assert command in ('status', 'stop') or self.verifier.valid(kwargs['source'])
+      assert command in ('status', 'stop') or (self.verifier is not None and self.verifier.valid(kwargs['source']))
       self.calls.append((command, dict(kwargs)))
       if command == 'status':
         return {'status': {'receiver_address': self.receiver, 'receiver_name': 'My car', 'state': 'streaming' if self.running else 'idle',

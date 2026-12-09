@@ -1,6 +1,7 @@
 import math
 import numpy as np
 from opendbc.car import ACCEL_MAX_TAKEOFF
+from opendbc.car.toyota import enhanced_bsm
 from opendbc.car import Bus, make_tester_present_msg, rate_limit, structs, ACCELERATION_DUE_TO_GRAVITY, DT_CTRL
 from opendbc.car.lateral import apply_meas_steer_torque_limits, apply_std_steer_angle_limits, common_fault_avoidance
 from opendbc.car.carlog import carlog
@@ -78,6 +79,7 @@ class CarController(CarControllerBase):
     super().__init__(dbc_names, CP)
     self.door_locks = DoorLocks()
     self.reverse_cruise_input = None
+    self.sync_dashboard_gap = False
     self.prius_filter_input = None
     self.original_prius_sdsu = prius_sdsu.configured(CP) or prius_longitudinal.eps73_status_configured(CP)
     self.original_prius_filter = self.original_prius_sdsu or prius_advert_filter.configured(CP)
@@ -117,6 +119,7 @@ class CarController(CarControllerBase):
     self.secoc_lta_message_counter = 0
     self.secoc_acc_message_counter = 0
     self.secoc_prev_reset_counter = 0
+    self.bsm_poller = enhanced_bsm.BsmPoller() if enhanced_bsm.configured(CP) else None
     self.brake_hold_active = False
     self._brake_hold_counter = 0
 
@@ -150,7 +153,8 @@ class CarController(CarControllerBase):
 
   def update(self, CC, CS, now_nanos):
     from opendbc.car.toyota import dsu_bypass
-    bypass_long = dsu_bypass.enabled(self.CP)
+    bypass_owner = dsu_bypass.configured(self.CP)
+    bypass_long = bypass_owner and self.CP.openpilotLongitudinalControl
     _projection = self.learning_projection_observer
     if _projection is not None:
       _projection.begin(CC.actuators.torque, self.frame)
@@ -188,10 +192,6 @@ class CarController(CarControllerBase):
       CS.out.canValid and not CS.out.canTimeout and CS.out.cruiseState.available and not CS.out.accFaulted and
       not CS.out.stockAeb and not CS.out.steerFaultTemporary and not CS.out.steerFaultPermanent and not CS.out.doorOpen and
       not CS.out.seatbeltUnlatched and CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.sport))
-    if pedal_owner:
-      hold_source_ready = hold_source_ready and bool(self.pedal_input is not None and self.pedal_input.update(now_nanos) and CS.pedal_ready)
-    if bypass_long:
-      hold_source_ready = hold_source_ready and bool(self.bypass_input is not None and self.bypass_input.update(now_nanos))
     composite_pedal = pedal_composite.configured(self.CP)
     if composite_pedal:
       filter_allowed = filter_allowed and bool(
@@ -200,11 +200,16 @@ class CarController(CarControllerBase):
         (not CS.out.brakePressed or CS.out.standstill) and
         CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.sport))
     if pedal_owner:
-      filter_allowed = filter_allowed and bool(self.pedal_input is not None and self.pedal_input.update(now_nanos) and CS.pedal_ready)
+      pedal_ready = bool((hold_source_ready or filter_allowed) and self.pedal_input is not None and
+                         self.pedal_input.update(now_nanos) and CS.pedal_ready)
+      hold_source_ready = hold_source_ready and pedal_ready
+      filter_allowed = filter_allowed and pedal_ready
     if bypass_long:
       preference = getattr(self, 'bypass_input', None)
-      filter_allowed = filter_allowed and bool(
-        preference is not None and preference.update(now_nanos) and CS.out.canValid and not CS.out.canTimeout and
+      bypass_ready = bool((hold_source_ready or filter_allowed) and preference is not None and preference.update(now_nanos))
+      hold_source_ready = hold_source_ready and bypass_ready
+      filter_allowed = filter_allowed and bypass_ready and bool(
+        CS.out.canValid and not CS.out.canTimeout and
         CS.out.cruiseState.available and not CS.out.accFaulted and not CS.out.stockAeb and
         not CS.out.steerFaultTemporary and not CS.out.steerFaultPermanent and not CS.out.doorOpen and
         not CS.out.seatbeltUnlatched and (not CS.out.brakePressed or CS.out.standstill) and
@@ -221,7 +226,7 @@ class CarController(CarControllerBase):
     if (bypass_long or rav4h_long or pedal_owner or advert_long or original_prius_long) and not filter_allowed and CS.out.cruiseState.enabled:
       pcm_cancel_cmd = True
     lat_active = CC.latActive and abs(CS.out.steeringTorque) < MAX_USER_TORQUE
-    if dsu_bypass.configured(self.CP):
+    if bypass_owner:
       lat_active = lat_active and CS.out.canValid and not CS.out.canTimeout and CS.out.cruiseState.available and not (
         CS.out.steerFaultTemporary or CS.out.steerFaultPermanent or CS.out.doorOpen)
     if self.original_prius_filter:
@@ -336,6 +341,8 @@ class CarController(CarControllerBase):
     else:
       self.reset_auto_hold_state()
     if self.CP.openpilotLongitudinalControl:
+      legacy_advert_long = legacy_advert_filter.configured(self.CP)
+      legacy_rav4h_long = legacy_advert_long and self.CP.carFingerprint == CAR.TOYOTA_RAV4H
       # if user engages at a stop with foot on brake, PCM starts in a special cruise standstill mode. on resume press,
       # brakes can take a while to ramp up causing a lurch forward. prevent resume press until planner wants to move.
       # don't use CC.cruiseControl.resume since it is gated on CS.cruiseState.standstill which goes false for 3s after resume press
@@ -354,12 +361,12 @@ class CarController(CarControllerBase):
           CS.pcm_acc_status, CC.cruiseControl.resume, long_active)
         self.last_standstill = CS.out.standstill
       elif self.sdsu_hybrid or (advert_long and bool(self.CP.flags & ToyotaFlags.HYBRID) and
-                              not (legacy_advert_filter.enabled(self.CP) and self.CP.carFingerprint == CAR.TOYOTA_RAV4H)):
+                              not legacy_rav4h_long):
         # Retain the existing hybrid resume behavior while active. The shared
         # owner guard below still holds neutral when LONG or its source is lost.
         self.standstill_req = not long_active and CS.out.standstill
-      elif rav4h_long or (legacy_advert_filter.enabled(self.CP) and self.CP.carFingerprint == CAR.TOYOTA_RAV4H) or not self.CP.flags & ToyotaFlags.HYBRID.value:
-        should_resume = long_active and actuators.accel > 0 if rav4h_long or legacy_advert_filter.enabled(self.CP) else actuators.accel > 0
+      elif rav4h_long or legacy_rav4h_long or not self.CP.flags & ToyotaFlags.HYBRID.value:
+        should_resume = long_active and actuators.accel > 0 if rav4h_long or legacy_advert_long else actuators.accel > 0
         if should_resume:
           self.standstill_req = False
 
@@ -372,7 +379,7 @@ class CarController(CarControllerBase):
       if (bypass_long or rav4h_long or pedal_owner or advert_long or original_prius_long) and (not filter_allowed or not long_active and CS.out.standstill):
         self.standstill_req = True
 
-      if pedal_owner and (self.CP.carFingerprint in pedal.RADAR_PEDAL_CARS or pedal_composite.configured(self.CP)) and not long_active:
+      if pedal_owner and (self.CP.carFingerprint in pedal.RADAR_PEDAL_CARS or composite_pedal) and not long_active:
         # A radar-disable safety handoff starts with fresh native RX checks.
         # Neutral output must not request release before LONG is admitted.
         self.standstill_req = True
@@ -381,7 +388,7 @@ class CarController(CarControllerBase):
         # Press distance button until we are at the correct bar length. Only change while enabled to avoid skipping startup popup
         if self.frame % 6 == 0 and self.CP.openpilotLongitudinalControl:
           desired_distance = 4 - hud_control.leadDistanceBars
-          if CS.out.cruiseState.enabled and CS.pcm_follow_distance != desired_distance:
+          if not self.sync_dashboard_gap and CS.out.cruiseState.enabled and CS.pcm_follow_distance != desired_distance:
             self.distance_button = not self.distance_button
           else:
             self.distance_button = 0
@@ -467,6 +474,10 @@ class CarController(CarControllerBase):
         if ((bypass_long or rav4h_long or pedal_owner or advert_long or original_prius_long) and not long_active and
             not (self.brake_hold_active and not uses_toyota_auto_hold_aeb(self.CP))):
           pcm_accel_cmd = 0.
+        if original_prius_long and long_active and not pcm_cancel_cmd and getattr(self, 'prius_radar_stop_active', False):
+          pcm_accel_cmd = TOYOTA_AUTO_HOLD_ACCEL
+          self.permit_braking = True
+          self.standstill_req = CS.out.standstill or CS.out.cruiseState.standstill
         main_accel_cmd = 0. if self.CP.flags & ToyotaFlags.SECOC.value else pcm_accel_cmd
         if (self.camry_se_idle_contract and CS.out.canValid and not CS.out.canTimeout and
             not CS.out.accFaulted and not CS.out.stockAeb and CS.pcm_acc_status == 0 and not CS.out.cruiseState.enabled and
@@ -528,6 +539,9 @@ class CarController(CarControllerBase):
     # keep radar disabled
     if self.frame % 20 == 0 and self.CP.flags & ToyotaFlags.DISABLE_RADAR.value:
       can_sends.append(make_tester_present_msg(0x750, 0, 0xF))
+
+    if self.bsm_poller is not None:
+      can_sends.extend(self.bsm_poller.update(CS.out, self.frame))
 
     door_command = self.door_locks.update(CS.out)
     if door_command is not None:

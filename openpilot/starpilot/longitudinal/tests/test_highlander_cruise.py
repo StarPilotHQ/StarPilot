@@ -9,7 +9,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPl
 from openpilot.starpilot.longitudinal.highlander_cruise import owner_for
 from openpilot.starpilot.longitudinal.profile_runtime import SelectedProfileTuning
 from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame, NOW, DRIVE
-from openpilot.starpilot.longitudinal.force_stop import StopPlan
+from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
 
 
 def frame(tick, *, speed=25., setting=90.):
@@ -180,7 +180,7 @@ def test_optional_solver_failure_withdraws_to_existing_cruise_path(monkeypatch):
   assert owner.output_a_target == pytest.approx(owner.a_cruise)
 
 
-def test_native_run_exposes_failure_while_preserving_existing_reset():
+def test_native_run_exposes_failure_while_preserving_existing_reset(monkeypatch):
   from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc
   native = LongitudinalMpc()
   original = native.solver
@@ -190,7 +190,7 @@ def test_native_run_exposes_failure_while_preserving_existing_reset():
     def solve(self):
       original.solve()
       return 1
-  native.solver = FailedSolve()
+  monkeypatch.setattr(native, "solver", FailedSolve())
   assert native.run() == 1
   assert native.solution_status == 0
   assert np.all(native.a_solution == 0.)

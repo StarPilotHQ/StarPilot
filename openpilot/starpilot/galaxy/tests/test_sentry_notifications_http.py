@@ -156,6 +156,7 @@ class NotificationHTTPTests(unittest.TestCase):
         worker.join(2)
         server.server_close()
       self.assertIsNone(owner.lock_fd)
+      assert owner.thread is not None
       self.assertFalse(owner.thread.is_alive())
 
   def test_remote_listener_shares_sender_and_bind_failure_closes_owner(self):

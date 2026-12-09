@@ -15,6 +15,7 @@ from opendbc.car import DT_CTRL, gen_empty_fingerprint, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.car_helpers import FRAME_FINGERPRINT, interfaces
 from opendbc.car.fingerprints import MIGRATION
+from opendbc.car.gm.values import CAR as GM
 from opendbc.car.honda.values import HondaFlags
 from opendbc.car.logreader import LogReader
 from opendbc.car.structs import car
@@ -78,7 +79,9 @@ def get_cached_segment(route: str, segment: int) -> Path:
 
 
 def get_cached_url(url: str) -> Path:
-  cache_path = DOWNLOAD_CACHE_ROOT / f"{hashlib.sha256(url.encode()).hexdigest()}{Path(url).suffix}"
+  # the API signs its URLs again on each request
+  base = url.split('?', 1)[0]
+  cache_path = DOWNLOAD_CACHE_ROOT / f"{hashlib.sha256(base.encode()).hexdigest()}{Path(base).suffix}"
   if not cache_path.exists():
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = cache_path.with_suffix(f".{os.getpid()}.tmp")
@@ -427,7 +430,14 @@ class TestCarModelBase(unittest.TestCase):
         else:
           checks["controlsAllowed"] += not CS.cruiseState.enabled and self.safety.get_controls_allowed()
         if not self.CP.notCar:
-          checks["cruiseState"] += CS.cruiseState.enabled != self.safety.get_cruise_engaged_prev()
+          native_cruise = self.safety.get_cruise_engaged_prev()
+          if self.platform == GM.CHEVROLET_VOLT_CAMERA_CC:
+            native_main = self.safety.get_acc_main_on()
+            checks["cruiseMain"] += CS.cruiseState.available != native_main
+            checks["controlsWithoutCruiseMain"] += not native_main and self.safety.get_controls_allowed()
+            # The native cruise sample updates separately from MAIN, which revokes authority immediately.
+            native_cruise = native_cruise and native_main
+          checks["cruiseState"] += CS.cruiseState.enabled != native_cruise
       else:
         button_enable = CS.buttonEnable and (not CS.brakePressed or CS.standstill)
         mismatch = button_enable != (self.safety.get_controls_allowed() and not controls_allowed_prev)

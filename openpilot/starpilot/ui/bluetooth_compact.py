@@ -101,7 +101,8 @@ class BluetoothCompact(NavScroller):
     pairing_action = operation in ("pairing_response", "cancel_pair")
     if not (self._pairing_ready() if pairing_action else self._ready()):
       return
-    if operation == "power" and not self.status.get("parked"):
+    status = self.status
+    if operation == "power" and (status is None or not status.get("parked")):
       return
     if pairing_action and operation == "pairing_response":
       prompt = ((self.status or {}).get("pairing") or {}).get("prompt")
@@ -338,8 +339,9 @@ class BluetoothCompact(NavScroller):
         "Remove phones paired for the StarPilot app only?", self.icon,
         lambda: self._forget_app_only(), red=True)))
       cards.append(cleanup)
-    self.pairing_page._scroller.items.clear()
-    self.pairing_page._scroller.add_widgets(cards)
+    if self.pairing_page is not None:
+      self.pairing_page._scroller.items.clear()
+      self.pairing_page._scroller.add_widgets(cards)
 
   def _forget_app_phone(self, phone_id: str):
     from openpilot.starpilot.galaxy_bluetooth.phone_ui import forget_app_phone

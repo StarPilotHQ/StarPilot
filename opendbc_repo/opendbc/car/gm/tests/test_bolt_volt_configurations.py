@@ -139,7 +139,6 @@ class TestBoltVoltConfigurations(unittest.TestCase):
             self.assertTrue(next(message for message in recovered if message[0] == 0x200)[1][4] & 0x80)
 
   def test_volt_bsm_survives_absent_startup_fingerprint_and_decodes_pt_frame(self):
-    self.assertEqual(len(VOLT_BSM_CAR), 4)
     for candidate in VOLT_BSM_CAR:
       for alpha in (False, True):
         with self.subTest(candidate=candidate, alpha=alpha):

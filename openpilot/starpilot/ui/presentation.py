@@ -1,11 +1,13 @@
 """Bitmap typography for the two device layouts, independent of application state."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 import hashlib
 import json
+import os
 
 import numpy as np
 from PIL import Image
@@ -68,6 +70,11 @@ def default_font_directory() -> Path:
   return Path(__file__).parent / "assets/fonts"
 
 
+def configured_font_directory(env: Mapping[str, str] | None = None) -> Path:
+  configured = (os.environ if env is None else env).get("STARPILOT_UI_FONT_DIR")
+  return Path(configured) if configured else default_font_directory()
+
+
 def font_path(directory: Path, filename: str) -> Path:
   # Keep the supplied Sora wordmark pinned to its bundled asset. The other
   # fonts use the bundled directory by default or a validated caller override.
@@ -97,6 +104,26 @@ def validate_bitmap_font(path: Path) -> None:
     raise ValueError(f"Invalid bitmap font {path.name}: {error}") from error
 
 
+def _is_valid_font(font: rl.Font, default_texture_id: int) -> bool:
+  return font.texture.id not in (0, default_texture_id) and font.glyphCount > 0
+
+
+def shared_gui_fonts(directory: Path | None = None) -> dict[str, rl.Font]:
+  """Borrow Inter and Unifont handles already loaded by GuiApplication, if any."""
+  if directory is not None and directory.resolve() != default_font_directory().resolve():
+    return {}
+  from openpilot.system.ui.lib.application import gui_app
+  loaded = gui_app.loaded_fonts
+  if not loaded:
+    return {}
+  default_texture_id = rl.get_font_default().texture.id
+  return {
+    f"{Path(weight.value).stem}.fnt": font
+    for weight, font in loaded.items()
+    if _is_valid_font(font, default_texture_id)
+  }
+
+
 class BitmapFonts:
   """Own font textures without changing global text APIs or loading device services.
 
@@ -106,14 +133,18 @@ class BitmapFonts:
   text wrapper. Text containing emoji is outside this component's contract.
   """
 
-  def __init__(self, profile: Profile, directory: Path, *, headless_context: bool = False):
+  def __init__(self, profile: Profile, directory: Path, *, headless_context: bool = False,
+               shared_fonts: Mapping[str, rl.Font] | None = None):
     if not (rl.is_window_ready() or headless_context):
       raise RuntimeError("Bitmap fonts require an initialized graphics context")
     self._headless_context = headless_context
     self.profile = Profile(profile)
     self._directory = directory
     self._fonts: dict[str, rl.Font] = {}
+    self._borrowed_fonts: set[str] = set()
     self._language_fonts: dict[str, rl.Font] = {}
+    self._language_chars: set[str] = set()
+    self._resolved: dict[tuple, tuple[str, rl.Font, float, float]] = {}
     self._measurements: dict[tuple, TextSize] = {}
     self._vertical_ink: dict[tuple, tuple[float, float]] = {}
     self._horizontal_ink: dict[tuple, tuple[float, float]] = {}
@@ -122,6 +153,13 @@ class BitmapFonts:
     default_texture_id = rl.get_font_default().texture.id
     try:
       for filename in dict.fromkeys(font_filename(self.profile, role) for role in FontRole):
+        if shared_fonts and filename in shared_fonts:
+          font = shared_fonts[filename]
+          if not _is_valid_font(font, default_texture_id):
+            raise RuntimeError(f"Unable to use shared font {filename}")
+          self._borrowed_fonts.add(filename)
+          self._fonts[filename] = font
+          continue
         path = font_path(directory, filename)
         if not path.is_file():
           raise FileNotFoundError(path)
@@ -129,12 +167,13 @@ class BitmapFonts:
         font = rl.load_font(str(path))
         # Failed font/atlas loads may return Raylib's shared default resource.
         # Never accept it as a requested bitmap or take ownership of its texture.
-        if font.texture.id in (0, default_texture_id) or font.glyphCount == 0:
+        if not _is_valid_font(font, default_texture_id):
           raise RuntimeError(f"Unable to load bitmap font {filename}")
         self._fonts[filename] = font
         if filename != "unifont.fnt":
           rl.gen_texture_mipmaps(font.texture)
           rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+        rl.release_font_glyph_images(font)
     except Exception:
       self.close()
       raise
@@ -149,30 +188,50 @@ class BitmapFonts:
   def _text_font(self, text: str, role: FontRole, fallback: bool = False) -> rl.Font:
     if text.isascii() or role == FontRole.BRAND:
       return self.font(role, fallback=fallback)
+    if not fallback and self._fonts and self.covers(text, role):
+      return self.font(role)
     language = multilang.language
     fonts = self._language_fonts
-    if language not in fonts:
+    # Rebuild when text has characters outside the atlas, else Raylib draws them as "?".
+    if language not in fonts or not self._language_chars.issuperset(text):
       filename = {"ja": "NotoSansCJKjp-Regular.otf", "ko": "NotoSansCJKkr-Regular.otf",
                   "zh-CHS": "NotoSansCJKsc-Regular.otf", "zh-CHT": "NotoSansCJKtc-Regular.otf",
                   "th": "NotoSansThai-Regular.ttf"}.get(language, "Inter-Regular.ttf")
       directory = Path(__file__).parents[2] / "selfdrive/assets/fonts"
-      chars = set(map(chr, range(32, 127))) | set(text)
+      chars = set(map(chr, range(32, 127))) | set(text) | (self._language_chars if language in fonts else set())
       chars.update(TRANSLATIONS_DIR.joinpath(f"app_{language}.po").read_text(encoding="utf-8"))
       points = sorted(map(ord, chars))
       glyphs = np.array(points, dtype=np.int32)
       font = rl.load_font_ex(str(directory / filename), 64, glyphs, len(points))
-      if font.texture.id in (0, rl.get_font_default().texture.id) or font.glyphCount == 0:
+      if not _is_valid_font(font, rl.get_font_default().texture.id):
         raise RuntimeError(f"Unable to load language font {filename}")
+      if fonts and (rl.is_window_ready() or self._headless_context):
+        rl.rl_draw_render_batch_active()  # draws already queued with the old atlas
       for previous in fonts.values():
         rl.unload_font(previous)
       fonts.clear()
+      self._language_chars = chars
+      self._resolved.clear()
       self._measurements.clear()
       self._vertical_ink.clear()
       self._horizontal_ink.clear()
       fonts[language] = font
       rl.gen_texture_mipmaps(font.texture)
       rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+      rl.release_font_glyph_images(font)
     return fonts[language]
+
+  def _resolve(self, text: str, role: FontRole, fallback: bool = False) -> tuple[str, rl.Font, float, float]:
+    """The drawn text, its font and optical style, cached per language until the atlas is rebuilt."""
+    key = multilang.language, type(text), text, role, fallback  # final DisplayText equals its source string
+    resolved = self._resolved.get(key)
+    if resolved is None:
+      shown = text if role == FontRole.BRAND else native_text(tr(text))
+      font = self._text_font(shown, role, fallback)
+      if len(self._resolved) >= 1024:
+        self._resolved.clear()
+      resolved = self._resolved[key] = (shown, font, *self._optical_style(role, fallback))
+    return resolved
 
   def _optical_style(self, role: FontRole, fallback: bool = False) -> tuple[float, float]:
     if fallback:
@@ -184,10 +243,8 @@ class BitmapFonts:
     return 1., 0.
 
   def measure(self, text: str, role: FontRole, size: float, *, spacing: float = 0, fallback: bool = False) -> TextSize:
-    text = native_text(tr(text)) if role != FontRole.BRAND else text
-    font = self._text_font(text, role, fallback)
+    text, font, width_scale, weight = self._resolve(text, role, fallback)
     spacing = round(spacing, 4)
-    width_scale, weight = self._optical_style(role, fallback)
     key = font.texture.id, text, size, spacing, width_scale, weight
     if key not in self._measurements:
       measured = rl.measure_text_ex(font, text, size * self.profile.font_scale, spacing)  # noqa: TID251
@@ -206,10 +263,9 @@ class BitmapFonts:
 
   def vertical_ink(self, text: str, role: FontRole, size: float) -> tuple[float, float]:
     """Visible glyph top/bottom, independent of the font's padded line box."""
-    text = native_text(tr(text)) if role != FontRole.BRAND else text
+    text, font, _, _ = self._resolve(text, role)
     key = (text, role, size)
     if key not in self._vertical_ink:
-      font = self._text_font(text, role)
       glyphs = [rl.get_glyph_index(font, ord(char)) for char in text if not char.isspace()]
       scale = size * self.profile.font_scale / font.baseSize
       top = min((font.glyphs[index].offsetY for index in glyphs), default=0)
@@ -221,11 +277,9 @@ class BitmapFonts:
 
   def horizontal_ink(self, text: str, role: FontRole, size: float) -> tuple[float, float]:
     """Visible glyph left/right from the draw x, without the font's side bearings."""
-    text = native_text(tr(text)) if role != FontRole.BRAND else text
+    text, font, width_scale, weight = self._resolve(text, role)
     key = (text, role, size)
     if key not in self._horizontal_ink:
-      font = self._text_font(text, role)
-      width_scale, weight = self._optical_style(role)
       scale = size * self.profile.font_scale / font.baseSize
       left = right = None
       x = 0.
@@ -239,7 +293,7 @@ class BitmapFonts:
           left = x + glyph.offsetX + ink[0] if left is None else min(left, x + glyph.offsetX + ink[0])
           right = x + glyph.offsetX + ink[1] + 1 if right is None else max(right, x + glyph.offsetX + ink[1] + 1)
         x += glyph.advanceX or rec.width
-      if left is None:
+      if left is None or right is None:
         left = right = 0.
       if len(self._horizontal_ink) >= 1024:
         self._horizontal_ink.clear()
@@ -255,10 +309,13 @@ class BitmapFonts:
     pixels and works independently of the current render target.
     """
     filename = font_filename(self.profile, role)
+    if filename in self._borrowed_fonts:
+      return {}
     if filename not in self._glyph_ink:
       font = self.font(role)
       with Image.open(font_path(self._directory, filename).with_suffix('.png')) as atlas:
-        alpha = np.asarray(atlas.convert('RGBA').getchannel('A'))
+        alpha_channel = atlas.getchannel('A') if 'A' in atlas.getbands() else atlas.convert('RGBA').getchannel('A')
+        alpha = np.asarray(alpha_channel)
       columns = {}
       for index in range(font.glyphCount):
         rec = font.recs[index]
@@ -270,10 +327,8 @@ class BitmapFonts:
 
   def draw(self, text: str, role: FontRole, size: float, x: float, y: float, color: rl.Color = rl.WHITE,
            *, spacing: float = 0, fallback: bool = False) -> None:
-    text = native_text(tr(text)) if role != FontRole.BRAND else text
-    font = self._text_font(text, role, fallback)
+    text, font, width_scale, weight = self._resolve(text, role, fallback)
     draw = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
-    width_scale, weight = self._optical_style(role, fallback)
     if width_scale == 1. and weight == 0.:
       draw(font, text, rl.Vector2(x, y), size * self.profile.font_scale, spacing, color)
       return
@@ -290,15 +345,20 @@ class BitmapFonts:
 
   def close(self) -> None:
     if rl.is_window_ready() or self._headless_context:
-      for font in (*self._fonts.values(), *self._language_fonts.values()):
+      for filename, font in self._fonts.items():
+        if filename not in self._borrowed_fonts:
+          rl.unload_font(font)
+      for font in self._language_fonts.values():
         rl.unload_font(font)
     self._fonts.clear()
+    self._borrowed_fonts.clear()
     self._language_fonts.clear()
     self._vertical_ink.clear()
     self._horizontal_ink.clear()
     self._glyph_ink.clear()
     self._codepoints.clear()
     self._measurements.clear()
+    self._resolved.clear()
 
   def __enter__(self):
     return self

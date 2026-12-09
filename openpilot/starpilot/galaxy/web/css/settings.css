@@ -1,7 +1,5 @@
 /* Settings controls adapted from the current StarPilot Vue Galaxy. */
 .gx-settings__header .gx-note { margin: var(--sp-2) 0 0; }
-.gx-settings__search { padding: var(--sp-3) var(--sp-4) 0; }
-.gx-settings__search .gx-field { width: 100%; }
 .gx-settings__section .gx-section__header .gx-icon-btn { flex: none; height: 40px; min-height: 40px; width: 40px; min-width: 40px; }
 .gx-settings__section .gx-section__header .gx-icon-btn:hover { background: var(--glass-bg-hover); }
 .gx-settings__body, .gx-settings-tabs { animation: gx-fade-in var(--motion-base) ease-out; }
@@ -920,7 +918,7 @@ html.gx-maker-open, html.gx-maker-open body { touch-action: manipulation; }
   border-color: var(--outline);
   background-image: none;
 }
-.gx-model-card--polaris .gx-model-card__title {
+:is(.gx-model-card--polaris, .gx-model-card--chronos) .gx-model-card__title {
   color: #bca0ff;
   background: linear-gradient(110deg, #b77aff 0%, #a494ff 25%, #38cfff 45%, #f0eaff 50%, #38cfff 55%, #a494ff 75%, #b77aff 100%);
   background-size: 200% 100%;
@@ -929,6 +927,16 @@ html.gx-maker-open, html.gx-maker-open body { touch-action: manipulation; }
   -webkit-text-fill-color: transparent;
   animation: gx-polaris-flow 1.8s linear infinite;
 }
+.gx-model-card--chronos .gx-model-card__title {
+  color: #ffd28e;
+  background-image: linear-gradient(110deg, #ffc977 0%, #ff9e52 25%, #ffce71 45%, #fff4bc 50%, #ffce71 55%, #ff9e52 75%, #ffc977 100%);
+}
+.gx-chronos-badge { color: #ffd28e; border-color: #ffae5b77; background: #f782181c; gap: 6px; }
+[data-theme="light"] .gx-model-card--chronos .gx-model-card__title {
+  color: #9a450d;
+  background-image: linear-gradient(110deg, #98450c 0%, #b45112 32%, #8b3e0b 47%, #ae660a 50%, #8b3e0b 53%, #b45112 68%, #98450c 100%);
+}
+[data-theme="light"] .gx-chronos-badge { color: #88420d; }
 .gx-polaris-badge { color: #c4b5fd; border-color: #a78bfa70; background: #8b5cf618; gap: 6px; }
 .gx-polaris-badge__star { display: inline-block; animation: gx-polaris-star 1.8s ease-in-out infinite; }
 [data-theme="light"] .gx-model-card--polaris .gx-model-card__title {
@@ -941,10 +949,10 @@ html.gx-maker-open, html.gx-maker-open body { touch-action: manipulation; }
   50% { transform: rotate(75deg) scale(1.3); opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gx-model-card--polaris .gx-model-card__title, .gx-polaris-badge__star { animation: none; }
+  :is(.gx-model-card--polaris, .gx-model-card--chronos) .gx-model-card__title, .gx-polaris-badge__star { animation: none; }
 }
 @media (forced-colors: active) {
-  .gx-model-card--polaris .gx-model-card__title { background: none; -webkit-text-fill-color: currentColor; color: CanvasText; }
+  :is(.gx-model-card--polaris, .gx-model-card--chronos) .gx-model-card__title { background: none; -webkit-text-fill-color: currentColor; color: CanvasText; }
 }
 
 .gx-sentry-status { flex: 1 1 100%; order: 1; display: grid; gap: var(--sp-1); color: var(--on-surface-variant); font-size: var(--fs-sm); }
@@ -1092,3 +1100,13 @@ button.gx-chip.gx-uniden__choice[aria-pressed="true"] { background: var(--primar
   .gx-uniden__field:last-child { grid-column: 1 / -1; }
   .gx-uniden__heading, .gx-uniden__rule-footer { flex-wrap: wrap; }
 }
+
+.gx-settings__mode { flex: none; min-height: 36px; min-width: 112px; margin-inline-start: auto; padding: 6px 12px; }
+.gx-settings__mode > i { color: inherit; font-size: .9em; }
+.gx-settings__mode[aria-pressed="true"] > i { color: var(--warning); }
+.gx-settings__header.gx-page-header { align-items: center; }
+.gx-settings__header > h2 { flex: 1; min-width: 0; margin: 0; }
+.gx-settings .gx-wiki-help { align-self: center; }
+.gx-settings .gx-wiki-help > i { display: block; line-height: 1; }
+.gx-settings .gx-wiki-help > i::before { display: block; vertical-align: 0; }
+.gx-setting-level { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); margin-inline: 4px; vertical-align: middle; }

@@ -49,5 +49,9 @@ vm.data = { ...inventory, legacyRecordingsPresent: true, scanIncomplete: true }
 await nextTick()
 assert.ok(text(host).includes(notice))
 assert.ok(text(host).includes('This scan was incomplete.'), 'existing incomplete-scan notice remains independent')
+vm.data = { ...inventory, scanIncomplete: true, listLimited: true }
+await nextTick()
+assert.ok(text(host).includes('Showing your newest drives.'), 'a capped list explains the limit')
+assert.ok(!text(host).includes('This scan was incomplete.'), 'a capped list is not reported as a failed scan')
 app.unmount()
 console.log('Legacy storage notice: actual Vue render/update with empty inventory, absent/false/invalid field and incomplete-scan coexistence passed')

@@ -5,7 +5,7 @@ export const PREVIEW_SCENES = [
   { id: "engaged", label: "Engaged" },
   { id: "aol", label: "Lateral only" },
   { id: "long_only", label: "Longitudinal only" },
-  { id: "experimental", label: "Manual experimental" },
+  { id: "experimental", label: "End to End" },
   { id: "braking", label: "Braking" },
   { id: "stopped", label: "Stopped timer" },
   { id: "cem_stop_light", label: "CEM · Traffic light" },
@@ -22,16 +22,18 @@ export const PREVIEW_SCENES = [
   { id: "slc_display", label: "Display-only speed limit" },
 ]
 const SCENES = PREVIEW_SCENES.map(({ id }) => id)
+const E2E_PREVIEW_REASONS = { cem_stop_light: "Stopping", cem_lead: "Lead vehicle", cem_curve: "Curve" }
 
 // Keep the sketch and its eye controls aligned with sample_state and the native onroad view.
 export function previewScene(scene) {
   const off = scene === "slc_disengaged"
   const lateral = !off && scene !== "long_only"
   const longitudinal = !off && scene !== "aol"
-  const experimental = scene === "experimental" || scene.startsWith("cem_")
+  const slowdown = E2E_PREVIEW_REASONS[scene]
+  const experimental = scene === "experimental" || Boolean(slowdown)
   return { lateral, longitudinal, experimental,
-    border: off ? "#122839" : scene === "slc_pedal" ? "#919b95" : experimental ? "#da6f25" : !longitudinal ? "#0abab5" : !lateral ? "#ff69b4" : "#167f40",
-    mode: off ? "Disengaged" : scene === "slc_pedal" ? "ACC - Override" : !longitudinal ? "Always On Lateral" : experimental ? "ACC - Experimental" : "ACC - Chill" }
+    border: off ? "#122839" : scene === "slc_pedal" ? "#919b95" : slowdown ? "#da6f25" : !longitudinal ? "#0abab5" : !lateral ? "#ff69b4" : "#167f40",
+    mode: off ? "Disengaged" : scene === "slc_pedal" ? "ACC - Override" : !longitudinal ? "Always On Lateral" : slowdown ? `E2E · ${slowdown}` : experimental ? "ACC - End to End" : "ACC - Chill" }
 }
 
 export function sceneHidesWidget(scene, profile, id, layout = {}, widgets = {}, sprites = {}) {
@@ -213,11 +215,11 @@ export class LayoutPreviewFeed {
     const aborted = new Promise((_, reject) => { rejectAborted = () => reject(new Error("Preview request cancelled")) })
     request.signal.addEventListener("abort", rejectAborted, { once: true })
     let failure = "Preview is unavailable. Reconnecting automatically…"
-    let denied = false, busy = false
+    let forbidden = false, denied = false, busy = false
     const stale = () => !this.active || item.version !== this.version || request.signal.aborted
     const work = (async () => {
       const cacheKey = item.profile + "\n" + item.scene
-      const slot = this.store && (typeof location !== "undefined" ? location.pathname : "") + "\n" + cacheKey
+      const slot = this.store && (typeof location !== "undefined" ? location.pathname : "") + (item.profile === "large" ? "\nhorizon-v2" : "") + (this.art ? "\nwidget-art-v2" : "") + "\n" + cacheKey
       let saved = null
       if (slot) {
         try {
@@ -250,10 +252,15 @@ export class LayoutPreviewFeed {
           body: JSON.stringify({ document: item.document, profile: item.profile, scene: item.scene, ...(this.art ? {art: true} : this.backdrop ? {art: "backdrop"} : {}) }), signal: request.signal })
         if (stale()) return
         if (response.status === 401) { this.stop(); this.unauthorized(); return }
-        if (response.status === 403) { denied = true; failure = "Turn off the vehicle to preview this layout."; throw new Error() }
         if (response.status === 429) { busy = true; failure = "Preview is busy. Retrying automatically…"; throw new Error() }
         const reuse = response.status === 204 && !!saved
-        if (!reuse && !response.ok) { const detail = await response.json().catch(() => null); failure = detail?.error || failure; throw new Error() }
+        if (!reuse && !response.ok) {
+          forbidden = response.status === 403
+          const detail = await response.json().catch(() => null)
+          denied = forbidden && detail?.code === "park_required"
+          if (typeof detail?.error === "string" && detail.error) failure = detail.error
+          throw new Error()
+        }
         if (!reuse && !response.headers.get("Content-Type")?.toLowerCase().startsWith("image/png")) throw new Error("Preview is unavailable. Reconnecting automatically…")
         const blob = reuse ? saved.blob : await response.blob()
         if (stale()) return
@@ -273,7 +280,7 @@ export class LayoutPreviewFeed {
           this.latestArt.set(item.profile, cacheKey)
         }
         this.failures = 0
-        this.publish({ status: "ready", error: "", url: this.currentUrl, scene: item.scene, profile: item.profile, ...(this.art ? {sprites} : {}) })
+        this.publish({ status: "ready", error: "", denied: false, url: this.currentUrl, scene: item.scene, profile: item.profile, ...(this.art ? {sprites} : {}) })
         if (previousUrl) this.urls.revokeObjectURL(previousUrl)
       } finally {
         // Hold the queue until the device answers, so the other feed is not turned away as busy.
@@ -286,11 +293,11 @@ export class LayoutPreviewFeed {
     } catch {
       if (this.active && item.version === this.version) {
         this.inputKey = null
-        this.failures = denied ? 2 : this.failures + 1
-        if (this.art && denied) this.clearImage()
+        this.failures = forbidden ? 2 : this.failures + 1
+        if (forbidden && (this.art || this.backdrop)) this.clearImage()
         // Art and backdrop retry promptly, as does any feed turned away by a busy renderer; real outages back off.
         const recovering = (this.art || this.backdrop || busy) && this.failures < 2
-        this.publish({ status: recovering ? "updating" : "unavailable", error: recovering ? "" : failure })
+        this.publish({ status: recovering ? "updating" : "unavailable", error: recovering ? "" : failure, denied })
         this.timer = this.later(() => { this.timer = null; this.retry() }, recovering ? 600 : 5000)
       }
     } finally {

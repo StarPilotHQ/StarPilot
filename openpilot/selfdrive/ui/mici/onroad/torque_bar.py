@@ -6,7 +6,7 @@ from collections import OrderedDict
 import numpy as np
 from openpilot.starpilot.ui.raylib import rl
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY
-from openpilot.selfdrive.ui.mici.onroad import blend_colors
+from openpilot.selfdrive.ui.mici.onroad import SIDE_PANEL_WIDTH, blend_colors
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.shader_polygon import draw_polygon, Gradient
@@ -15,7 +15,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.starpilot.ui.torque_feedback import accord_angle_error_bar, accord_angle_error_fraction
 
 # TODO: arc_bar_pts doesn't consider rounded end caps part of the angle span
-TORQUE_ANGLE_SPAN = 12.7  # degrees on the default 476 px camera view; narrower views beside the navigation panel scale down
+TORQUE_ANGLE_SPAN = 12.7
 
 DEBUG = False
 
@@ -193,12 +193,10 @@ class TorqueBar(Widget):
       lateral_acceleration = actual_lateral_accel - roll_compensation
       max_lateral_acceleration = ui_state.CP.maxLateralAccel if ui_state.CP else DEFAULT_MAX_LAT_ACCEL
 
-      if not car_control.latActive:
-        self._torque_filter.update(0.0)
-      else:
-        self._torque_filter.update(np.clip((lateral_acceleration + accel_diff) / max_lateral_acceleration, -1, 1))
+      torque = (lateral_acceleration + accel_diff) / max_lateral_acceleration if car_control.latActive else 0.0
     else:
-      self._torque_filter.update(-ui_state.sm['carOutput'].actuatorsOutput.torque)
+      torque = -ui_state.sm['carOutput'].actuatorsOutput.torque
+    self._torque_filter.update(float(np.clip(np.nan_to_num(torque), -1, 1)))
 
   def _render(self, rect: rl.Rectangle) -> None:
     # adjust y pos with torque
@@ -219,7 +217,7 @@ class TorqueBar(Widget):
     # draw curved line polygon torque bar
     torque_line_radius = 1200
     top_angle = -90
-    torque_bg_angle_span = self._torque_line_alpha_filter.x * TORQUE_ANGLE_SPAN * rect.width / 476
+    torque_bg_angle_span = self._torque_line_alpha_filter.x * TORQUE_ANGLE_SPAN * rect.width / (gui_app.width - SIDE_PANEL_WIDTH)
     torque_start_angle = top_angle - torque_bg_angle_span / 2
     torque_end_angle = top_angle + torque_bg_angle_span / 2
     # centerline radius & center (you already have these values)
@@ -248,12 +246,12 @@ class TorqueBar(Widget):
     # fade to orange as we approach max torque
     start_color = blend_colors(
       rl.Color(255, 255, 255, int(255 * 0.9 * self._torque_line_alpha_filter.x)),
-      rl.Color(255, 200, 0, int(255 * self._torque_line_alpha_filter.x)),  # yellow
+      rl.Color(255, 115, 0, int(255 * self._torque_line_alpha_filter.x)),  # orange
       max(0, abs(self._torque_filter.x) - 0.75) * 4,
     )
     end_color = blend_colors(
       rl.Color(255, 255, 255, int(255 * 0.9 * self._torque_line_alpha_filter.x)),
-      rl.Color(255, 115, 0, int(255 * self._torque_line_alpha_filter.x)),  # orange
+      rl.Color(255, 200, 0, int(255 * self._torque_line_alpha_filter.x)),  # yellow
       max(0, abs(self._torque_filter.x) - 0.75) * 4,
     )
 

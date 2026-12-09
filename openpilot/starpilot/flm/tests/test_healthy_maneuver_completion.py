@@ -8,6 +8,7 @@ from opendbc.car import structs
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.steering_projection import install_observer, inspect_projection, normalized_applied_command
 from opendbc.car.toyota.values import CAR
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.cereal.services import SERVICE_LIST
 from openpilot.starpilot.flm.controller_replay import SelectedControllerFactory, capture_snapshot, frame_input, final_command
@@ -131,8 +132,9 @@ def actual_completion_trace(cp, runtime, params_store, failure):
         identity=runtime.identity, generation=runtime.generation, control_ns=stamp, state_ns=stamp,
         domain='normalized_torque', stage_revision=runtime.descriptor.stage_revision,
         response_revision='raw-known-plant-v1', requested=final_command(raw),
-        features=tuple(observer.stage.baseline_ff * value for value in
-                       gates(Objective('feedforward', 'high', 'steady'), observer.stage.speed, observer.stage.setpoint, observer.stage.jerk)),
+        features=tuple(require_value(observer.stage).baseline_ff * value for value in
+                       gates(Objective('feedforward', 'high', 'steady'), require_value(observer.stage).speed,
+                             require_value(observer.stage).setpoint, require_value(observer.stage).jerk)),
         baseline_prediction=final_command(raw),
         enabled=True, manual=False, active=True, valid=True, override=False, fault=False,
         saturated=False, limited=False, model_wobble=False, controller_chatter=False,

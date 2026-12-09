@@ -8,6 +8,7 @@ import pytest
 
 from openpilot.selfdrive.ui.mici.onroad import long_indicator as native
 from openpilot.starpilot.ui import onroad_personality as indicator
+from openpilot.starpilot.ui.appearance_preferences import OnroadAppearance
 from openpilot.starpilot.ui.onroad_customization import default_document
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadState, SpeedLimitObservation
 from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
@@ -16,7 +17,8 @@ from openpilot.starpilot.ui.traffic_status import TrafficDisplay
 
 def road(**changes):
   return replace(OnroadState(True, False, 15, 80, SpeedLimitObservation(),
-                             longitudinal_active=True, lead_detected=True), **changes)
+                             longitudinal_active=True, lead_detected=True,
+                             appearance=OnroadAppearance(wheel_pedal_feedback=True)), **changes)
 
 
 @pytest.fixture
@@ -42,10 +44,23 @@ def test_same_selected_bars_and_lead_on_both_profiles(display, profile, personal
   draws = settle(display, road(personality=personality))
   assert draws[1].args[3] > .999
   assert all(draws[2 + 2*i].args[3] == pytest.approx(.9 if i <= personality else .35, abs=.001) for i in range(3))
-  for has_lead, active, white, green in ((False, True, .35, 0), (True, False, 1, 0), (True, True, 0, 1)):
-    draws = settle(display, road(lead_detected=has_lead, longitudinal_active=active))
-    assert draws[0].args[3] == pytest.approx(white, abs=.001)
-    assert draws[1].args[3] == pytest.approx(green, abs=.001)
+
+
+@pytest.mark.parametrize('profile', list(Profile))
+@pytest.mark.parametrize(('lateral', 'longitudinal', 'has_lead', 'white', 'green'), (
+  pytest.param(False, False, False, .35, 0., id='disengaged-no-lead'),
+  pytest.param(False, False, True, 1., 0., id='disengaged-lead'),
+  pytest.param(True, False, False, .35, 0., id='aol-no-lead'),
+  pytest.param(True, False, True, 1., 0., id='aol-lead'),
+  pytest.param(True, True, False, .35, 0., id='longitudinal-no-lead'),
+  pytest.param(True, True, True, 0., 1., id='longitudinal-lead'),
+))
+def test_lead_feedback_tracks_detection_and_longitudinal_engagement(display, profile, lateral, longitudinal, has_lead, white, green):
+  display.fonts.profile = profile
+  draws = settle(display, road(engaged=lateral or longitudinal, lateral_active=lateral,
+                               longitudinal_active=longitudinal, lead_detected=has_lead))
+  assert draws[0].args[3] == pytest.approx(white, abs=.001)
+  assert draws[1].args[3] == pytest.approx(green, abs=.001)
 
 
 @pytest.mark.parametrize('traffic', (False, True))
@@ -85,7 +100,11 @@ def test_selection_highlight_waits_for_alert_and_then_expires(display, monkeypat
 
 def test_gas_override_blinks_only_selected_bars_and_clears_on_disengagement(display, monkeypatch):
   monkeypatch.setattr(rl, 'get_time', lambda: 1.1)
-  state = road(personality=1, gas_pressed_override=True)
+  state = road(personality=1, gas_pressed_override=True, appearance=OnroadAppearance())
+  draws = settle(display, state)
+  assert draws[2].args[3] == pytest.approx(.9, abs=.001)
+  assert draws[4].args[3] == pytest.approx(.9, abs=.001)
+  state = replace(state, appearance=OnroadAppearance(wheel_pedal_feedback=True))
   draws = settle(display, state)
   assert draws[2].args[3] == pytest.approx(.35, abs=.001)
   assert draws[4].args[3] == pytest.approx(.35, abs=.001)
@@ -99,7 +118,10 @@ def test_gas_override_blinks_only_selected_bars_and_clears_on_disengagement(disp
 
 
 @pytest.mark.parametrize('profile', list(Profile))
-def test_traffic_accent_is_stable_without_labels_and_restores_personality(display, profile):
+def test_traffic_accent_is_stable_without_labels_and_restores_personality(display, profile, monkeypatch):
+  from itertools import count
+  frames = count()
+  monkeypatch.setattr(rl, 'get_time', lambda: next(frames) / 60)
   display.fonts.profile = profile
   state = road(personality=2, traffic_mode=True, traffic_display=TrafficDisplay('active', 'TRAFFIC'))
   draws = settle(display, state)
@@ -207,3 +229,57 @@ def test_invisible_art_avoids_gpu_submission_without_losing_faint_visible_art(di
   else:
     draw.assert_called_once()
     assert draw.call_args.args[-1].a == visible_alpha
+
+def test_rapid_personality_changes_keep_rendering_during_the_notice(display, monkeypatch):
+  display._draw_centered = indicator.PersonalityWidget._draw_centered
+  draw = Mock()
+  monkeypatch.setattr(rl, 'draw_texture_pro', draw)
+  now = 0.
+  monkeypatch.setattr(rl, 'get_time', lambda: now)
+  display.render(road(personality=0))
+  for frame in range(1, 61):
+    now = frame / 60
+    display.render(road(personality=2))
+  for press in range(15):
+    for _ in range(6):
+      now += 1 / 60
+      display.render(road(personality=press % 3, alert=OnroadAlert(AlertSize.MID)))
+  draw.reset_mock()
+  for _ in range(60):
+    now += 1 / 60
+    display.render(road(personality=2))
+  assert any(call.args[-1].a >= 229 for call in draw.call_args_list)
+
+
+def test_compact_active_stock_cruise_draws_dial_instead_of_personality(display):
+  state = road(longitudinal_active=False, stock_cruise_active=True)
+  display.render(state)
+  display._draw_centered.assert_called_once()
+  assert display._draw_centered.call_args.args[0][0].path.endswith('/speed_dial.png')
+  display._draw_centered.reset_mock()
+  display.render(road())
+  assert display._draw_centered.call_count == 8
+
+
+def test_compact_configured_stock_cruise_keeps_the_dim_dial_before_engagement(display):
+  display.render(road(longitudinal_active=False, stock_cruise_configured=True))
+  display._draw_centered.assert_called_once()
+  args = display._draw_centered.call_args.args
+  assert args[0][0].path.endswith('/speed_dial.png') and args[3] == .32
+
+def test_default_compact_lead_and_distance_feedback(display, monkeypatch):
+  state = road(personality=1, lead_detected=False, appearance=OnroadAppearance())
+  settle(display, state)
+  assert display._draw_centered.call_args_list[-8].args[3] == pytest.approx(.35)
+  settle(display, replace(state, longitudinal_active=False))
+  assert display._draw_centered.call_args_list[-8].args[3] == pytest.approx(.35)
+  settle(display, replace(state, lead_detected=True))
+  assert display._draw_centered.call_args_list[-7].args[3] == pytest.approx(1., abs=.001)
+
+  monkeypatch.setattr(rl, 'get_time', lambda: 10.)
+  settle(display, replace(state, personality=2))
+  assert display._draw_centered.call_args_list[-1].args[3] > .99
+  monkeypatch.setattr(rl, 'get_time', lambda: 13.)
+  settle(display, replace(state, personality=2))
+  assert display._draw_centered.call_args_list[-1].args[3] < .001
+  assert display._draw_centered.call_args_list[-2].args[3] == pytest.approx(.9, abs=.001)

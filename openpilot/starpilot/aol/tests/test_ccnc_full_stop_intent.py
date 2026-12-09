@@ -129,7 +129,6 @@ def test_actual_card_disarming_preserves_intent_then_brake_fallback(identity):
   with OpenpilotPrefix():
     saved = Params()
     saved.put_bool('AlwaysOnLateral', True, block=True)
-    saved.put('LKASButtonControl', 0, block=True)
     saved.put('MainCruiseButtonControl', 0, block=True)
     saved.put('AolBrakePauseSpeedMps', 0.0, block=True)
     settings = read_settings(saved)
@@ -137,7 +136,9 @@ def test_actual_card_disarming_preserves_intent_then_brake_fallback(identity):
     card = Car.__new__(Car)
     card.CP = cp
     def intent_at(now):
+      assert card.aol_card_intent is not None
       allowed, pause_lat, pause_long = card.aol_card_intent.output(cs)
+      assert card.aol_card_intent is not None
       return decode_intent(encode_intent(IntentState(PRODUCER, 1, now, now, now + 200_000_000,
         allowed, pause_lat, pause_long, True, card.aol_card_intent.allowed_latch)))
     card.aol_transport_feedback = TransportPauseFeedback(cp)

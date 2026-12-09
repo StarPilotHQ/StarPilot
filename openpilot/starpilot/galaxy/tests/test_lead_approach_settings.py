@@ -17,7 +17,7 @@ from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 @pytest.fixture(params=[
   ("LeadApproachBuffer", "Approaching lead buffer", "Off"),
   ("FasterLeadTakeoff", "Faster Takeoffs", "Off"),
-  ("ExperimentalSpeedNudge", "Experimental Speed Nudge", "On"),
+  ("ConvergeToSetSpeed", "Add Extra Boost", "On"),
   ("LowSpeedCruiseOnSet", "Low-Speed Cruise Start", "Off"),
   ("DisengageOnAccelerator", "Disengage on Accelerator Pedal", "Off"),
 ])
@@ -31,8 +31,9 @@ def setup(tmp_path, request):
   return params, current, SettingsGateway(params, Mock(wraps=context), clock=lambda: 10.0)
 
 
-def page_row(gateway, label):
-  page = gateway.page("profiles", "session", b"generation")
+def page_row(gateway, label, section=None):
+  section = section or "profiles"
+  page = gateway.page(section, "session", b"generation")
   index = next(index for index, row in enumerate(page["rows"]) if row["label"] == label)
   return page, index, page["rows"][index]
 
@@ -142,3 +143,40 @@ def test_accelerator_row_is_only_added_to_galaxy(tmp_path, galaxy):
   owner = FeatureSettingsOwner(params, lambda _: True, vehicle_fingerprint=lambda: None, galaxy=lambda: galaxy)
   rows = owner.snapshot("profiles", parked=True, system_long=False, lateral_context=False, metric=False).rows
   assert any(row.key == "DisengageOnAccelerator" for row in rows) == galaxy
+
+
+def test_galaxy_boost_slider_round_trip_and_planner_preference(tmp_path):
+  from openpilot.starpilot.longitudinal.encouragement import BOOST_KEYS, BOOST_STRENGTH_KEYS, NudgePreferences
+
+  params = Params(str(tmp_path))
+  cp = CarInterface.get_non_essential_params(CAR.HONDA_CIVIC)
+  context = SimpleNamespace(sample=lambda: AuthorityContext(True, cp, b"current-honda-cp"))
+  gateway = SettingsGateway(params, Mock(wraps=context), clock=lambda: 10.0)
+  viewer = NudgePreferences(params)
+  assert not viewer.sample(1_000_000_000)
+  assert viewer.boost_scales == {"relaxed": 1., "standard": 1., "aggressive": 1., "traffic": 2.}
+  assert viewer.boost_strengths == {"relaxed": None, "standard": None, "aggressive": None}
+  params.put(BOOST_KEYS["standard"], 150., block=True)
+  _, _, legacy = page_row(gateway, "End to End Boost Strength", "standard")
+  assert float(legacy["value"]) == 75.0
+  params.remove(BOOST_KEYS["standard"])
+  for name, default, chosen in (("relaxed", 0, 100), ("standard", 50, 100), ("aggressive", 100, 100), ("traffic", 200, 100)):
+    page, index, row = page_row(gateway, "End to End Boost Strength", name)
+    assert (float(row["value"]), float(row["defaultValue"]), row["minimum"], row["maximum"], row["step"], row["unit"]) == (default, default, 0, 200, 5, "%")
+    assert row["available"] and row["level"] == "advanced"
+    intent = gateway.preview(page["view"], index, 0, "session", b"generation", value=str(chosen))
+    assert gateway.confirm(intent["intent"], "session", b"generation")
+    assert params.get(BOOST_STRENGTH_KEYS.get(name, BOOST_KEYS[name])) == chosen
+  _, _, nudge = page_row(gateway, "Add Extra Boost")
+  assert nudge["level"] == "simple" and nudge["value"] == nudge["defaultValue"] == "On"
+  assert not viewer.sample(2_000_000_000)
+  assert viewer.boost_strengths == {"relaxed": 1., "standard": 1., "aggressive": 1.}
+  assert viewer.boost_scales == {"relaxed": 2., "standard": 1.5, "aggressive": 1., "traffic": 1.}
+  for name, default in (("relaxed", 0), ("standard", 50), ("aggressive", 100)):
+    params.put(BOOST_STRENGTH_KEYS[name], float(default), block=True)
+  assert not viewer.sample(3_000_000_000)
+  assert viewer.boost_strengths == {"relaxed": 0., "standard": .5, "aggressive": 1.}
+  assert viewer.boost_scales == {"relaxed": 1., "standard": 1., "aggressive": 1., "traffic": 1.}
+  Path(params.get_param_path(BOOST_STRENGTH_KEYS["relaxed"])).write_bytes(b"201")
+  assert not viewer.sample(4_000_000_000)
+  assert viewer.boost_strengths["relaxed"] == viewer.boost_scales["relaxed"] == 0.

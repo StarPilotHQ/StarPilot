@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.common.params import Params
+from openpilot.starpilot.ui.path_markers import PathMarkerInput
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.settings_state import COMPACT_MENU, Destination, SettingsInput, SettingsState
 
@@ -93,7 +94,7 @@ class TestExistingToggleOwner(unittest.TestCase):
 
   def test_personality_no_op_uses_typed_integer_value(self):
     owner = TogglesLayout.__new__(TogglesLayout)
-    owner._long_personality_setting = NS(action_item=NS(enabled=True))
+    self.enterContext(patch.object(owner, "_long_personality_setting", NS(action_item=NS(enabled=True)), create=True))
     with patch.object(owner, "_params", NS(get=lambda *_args, **_kwargs: 1), create=True), \
          patch.object(owner, "_update_toggles"), patch.object(owner, "_set_longitudinal_personality") as write:
       self.assertTrue(owner.request_personality(1))
@@ -104,7 +105,7 @@ class TestExistingToggleOwner(unittest.TestCase):
   def test_locked_control_rejects_request_without_write(self):
     owner = TogglesLayout.__new__(TogglesLayout)
     owner._toggle_defs = {"IsMetric": (lambda: "title", "description", "icon", False)}
-    owner._toggles = {"IsMetric": NS(action_item=NS(enabled=False))}
+    self.enterContext(patch.object(owner, "_toggles", {"IsMetric": NS(action_item=NS(enabled=False))}, create=True))
     with patch.object(owner, "_params", NS(get_bool=lambda _: False), create=True), \
          patch.object(owner, "_update_toggles"), patch.object(owner, "_toggle_callback") as write:
       self.assertFalse(owner.request_toggle("IsMetric", True))
@@ -113,7 +114,7 @@ class TestExistingToggleOwner(unittest.TestCase):
   def test_acknowledged_control_calls_existing_guarded_owner_once(self):
     owner = TogglesLayout.__new__(TogglesLayout)
     owner._toggle_defs = {"IsMetric": (lambda: "title", "description", "icon", False)}
-    owner._toggles = {"IsMetric": NS(action_item=NS(enabled=True))}
+    self.enterContext(patch.object(owner, "_toggles", {"IsMetric": NS(action_item=NS(enabled=True))}, create=True))
     with patch.object(owner, "_params", NS(get_bool=lambda _: False), create=True), \
          patch.object(owner, "_update_toggles"), patch.object(owner, "_toggle_callback") as write:
       self.assertTrue(owner.request_toggle("IsMetric", True))
@@ -137,16 +138,14 @@ class TestNativeCameraComposition(unittest.TestCase):
         view._switch_stream_if_needed.assert_called_once()
         view._update_calibration.assert_called_once_with()
         camera.assert_called_once_with(view, rect, poll_camera=True, **({"paint": True} if module is compact else {}))
-        if model_field == "_model_renderer":
-          model.render_with_lead.assert_called_once_with(rect, False, 0, None, lateral_active=False, paint=True)
-          model.render_with_lead.reset_mock()
-          with patch.object(module, "ui_state", NS(started=True, sm=object())), \
-               patch.object(module.CameraView, "_render"):
-            compact.AugmentedRoadView.render_camera_model_layer(view, rect, lead_indicator=True,
-                                                                lead_info_mode=1, lead_info_metric=True)
-          model.render_with_lead.assert_called_once_with(rect, True, 1, True, lateral_active=False, paint=True)
-        else:
-          model.render.assert_called_once_with(rect)
+        extra = {"paint": True} if module is compact else {}
+        model.render_with_markers.assert_called_once_with(rect, None, **extra)
+        model.render_with_markers.reset_mock()
+        markers = PathMarkerInput(indicator=True, info_mode=1, metric=True)
+        with patch.object(module, "ui_state", NS(started=True, sm=object())), \
+             patch.object(module.CameraView, "_render"):
+          module.AugmentedRoadView.render_camera_model_layer(view, rect, markers=markers)
+        model.render_with_markers.assert_called_once_with(rect, markers, **extra)
 
 
 if __name__ == "__main__":

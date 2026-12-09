@@ -4,6 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 import math
 import pytest
+from openpilot.common.test import require_value
 from openpilot.starpilot.flm.live_trial_owner import TrackingTrialOwner
 from openpilot.starpilot.flm.tests.test_live_trial_owner import offer
 
@@ -51,13 +52,15 @@ def test_actual_controller_hooks_and_native_packet_are_preserved(domain, curvatu
     controller.automatic_flm_effects = owner
     result, _, _ = controller.update(True, ci.CS.out, vm, SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), False, curvature, False, 0.2)
     assert math.isfinite(float(result)) and abs(float(result)) <= 1.0
-    assert owner.used and owner.source.stage_calls == 1
+    assert owner.used and require_value(owner.source).stage_calls == 1
     assert owner.frame_complete(owner.domain)
     ack = owner.acknowledge_frame(True)
     assert ack is not None and ack.status == 'applied'
     if domain == 'pid':
+      assert owner.source is not None
       assert owner.source.pid_error_calls == 1
     else:
+      assert owner.source is not None
       assert owner.source.friction_calls == 1
     _, packets, witness = apply(ci, control(float(result)))
     if witness is not None:

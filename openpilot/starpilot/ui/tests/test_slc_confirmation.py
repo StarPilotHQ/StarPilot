@@ -51,28 +51,32 @@ def test_closed_and_open_card_share_anchor_and_physically_scaled_targets(profile
   after = speed_limit_bounds(profile, opened)
   assert before is not None and after is not None
   assert before[1] == after[1]
-  # The notices are taller than their open buttons; their boxes are transparent.
-  assert before[3] - after[3] == pytest.approx(7 if profile == Profile.COMPACT else 16 * CONFIRMATION_SCALE[profile])
-  assert after[0] <= before[0] < before[2] <= after[2]
   first, last = slc_controls(profile, opened)
-  # Button widths stay at finger size; their height follows the notice they open from.
-  scale, height_scale = PROMPT_SCALE[profile], CONFIRMATION_SCALE[profile]
-  assert (first.bounds[2] - first.bounds[0]) / scale == pytest.approx(180 if profile == Profile.LARGE else 150)
-  assert (first.bounds[3] - first.bounds[1]) / height_scale == pytest.approx(128 if profile == Profile.LARGE else 112)
-  assert (last.bounds[0] - first.bounds[2]) / scale == pytest.approx(12)
-  assert (first.bounds[0] - after[0]) / scale == pytest.approx(8)
-  assert (after[2] - last.bounds[2]) / scale == pytest.approx(8)
   torque = current.customization['layouts'][str(profile)]['torque_bar']
   assert max(before[3], after[3]) <= torque['y']
   if profile == Profile.COMPACT:
-    assert after == (148., 8, 476., 160.)
+    # The notices are taller than their open buttons; their boxes are transparent.
+    assert before[3] - after[3] == pytest.approx(7)
+    assert after[0] <= before[0] < before[2] <= after[2]
+    scale, height_scale = PROMPT_SCALE[profile], CONFIRMATION_SCALE[profile]
+    assert (first.bounds[2] - first.bounds[0]) / scale == pytest.approx(150)
+    assert (first.bounds[3] - first.bounds[1]) / height_scale == pytest.approx(112)
+    assert (last.bounds[0] - first.bounds[2]) / scale == pytest.approx(12)
+    assert (first.bounds[0] - after[0]) / scale == pytest.approx(3)
+    assert (after[2] - last.bounds[2]) / scale == pytest.approx(3)
+    assert after == (152., 2, 470., 154.)
     assert after[0] > 146
+  else:
+    assert before == after
+    assert after == (1868., 76., 2108., 296.)
+    assert first.bounds == (1882., 110., 2094., 196.)
+    assert last.bounds == (1882., 206., 2094., 292.)
 
 
-@pytest.mark.parametrize('profile', list(Profile))
+@pytest.mark.parametrize(('profile', 'horizon'), [(Profile.COMPACT, False), (Profile.LARGE, False), (Profile.LARGE, True)])
 @pytest.mark.parametrize('wheel_confirmation', [False, True])
-def test_notice_footer_opens_choices_without_accepting_or_rejecting(profile, wheel_confirmation):
-  current = replace(state(), slc_wheel_confirmation_available=wheel_confirmation)
+def test_notice_footer_opens_choices_without_accepting_or_rejecting(profile, horizon, wheel_confirmation):
+  current = replace(state(), horizon_layout=horizon, slc_wheel_confirmation_available=wheel_confirmation)
   emitted = []
   touch = OnroadInput(emitted.append, profile)
   bounds = speed_limit_bounds(profile, current)
@@ -107,10 +111,10 @@ def test_accelerator_override_keeps_confirmation_visible(profile):
   assert manual_slc_confirmation(profile, current)
 
 
-@pytest.mark.parametrize('profile', list(Profile))
+@pytest.mark.parametrize(('profile', 'horizon'), [(Profile.COMPACT, False), (Profile.LARGE, False), (Profile.LARGE, True)])
 @pytest.mark.parametrize('action', [SlcActionKind.ACCEPT, SlcActionKind.REJECT])
-def test_touch_choice_remains_available_without_wheel_confirmation(profile, action):
-  current = replace(state(), slc_wheel_confirmation_available=False)
+def test_touch_choice_remains_available_without_wheel_confirmation(profile, horizon, action):
+  current = replace(state(), horizon_layout=horizon, slc_wheel_confirmation_available=False)
   emitted = []
   touch = OnroadInput(emitted.append, profile)
   tap_sign(touch, current)
@@ -147,25 +151,30 @@ def test_unavailable_confirmation_has_no_empty_chooser_or_action(profile, change
 def test_new_layouts_reject_torque_overlap_and_legacy_migration_is_targeted(profile):
   doc = default_document()
   owner = 'cruise_limits' if profile == Profile.LARGE else 'speed_limit'
-  doc['layouts'][str(profile)][owner]['y'] = 700 if profile == Profile.LARGE else 50
+  if profile == Profile.LARGE:
+    doc['layouts']['large'][owner].update(x=500, y=700)
+  else:
+    doc['layouts']['compact'][owner]['y'] = 50
   with pytest.raises(ValueError, match='confirmation'):
     validate_document(doc)
   doc['version'] = 11
+  if profile == Profile.COMPACT:
+    doc['layouts']['large']['cruise_limits'].update(x=88, y=75)
   doc['layouts']['large']['current_speed']['x'] = 800
   doc['palette']['text'] = '#ABCDEFEE'
   original = deepcopy(doc)
   migrated = validate_document(doc)
   assert doc == original
-  assert migrated['version'] == 17
+  assert migrated['version'] == 20
   assert migrated['palette'] == doc['palette']
   assert migrated['layouts']['large']['current_speed'] == doc['layouts']['large']['current_speed']
-  assert migrated['layouts'][str(profile)][owner]['y'] == default_document()['layouts'][str(profile)][owner]['y']
+  assert migrated['layouts'][str(profile)][owner] == default_document()['layouts'][str(profile)][owner]
   assert validate_document(migrated) == migrated
 
 
 def test_large_confirmation_clears_the_taller_torque_arc_when_sidebar_is_hidden():
   doc = default_document()
-  doc['layouts']['large']['cruise_limits']['y'] = 550
+  doc['layouts']['large']['cruise_limits'].update(x=500, y=500)
   with pytest.raises(ValueError, match='confirmation'):
     validate_document(doc)
   doc['layouts']['large']['cruise_limits']['enabled'] = False
@@ -175,7 +184,7 @@ def test_large_confirmation_clears_the_taller_torque_arc_when_sidebar_is_hidden(
 def test_large_sources_cannot_be_clipped_below_a_custom_confirmation():
   doc = default_document()
   doc['speedSources'] = True
-  doc['layouts']['large']['cruise_limits'].update(x=1520, y=790)
+  doc['layouts']['large']['cruise_limits'].update(x=1520, y=750)
   with pytest.raises(ValueError, match='confirmation'):
     validate_document(doc)
   doc['version'] = 11

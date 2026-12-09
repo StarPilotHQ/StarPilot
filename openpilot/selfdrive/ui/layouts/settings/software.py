@@ -4,7 +4,7 @@ import datetime
 from pathlib import Path
 from collections.abc import Callable
 from openpilot.common.time_helpers import system_time_valid
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.starpilot.software.preferences import AUTOMATIC_DOWNLOADS, automatic_downloads
 from openpilot.starpilot.ui.brand import home_description
 from openpilot.system.ui.lib.application import gui_app
@@ -56,7 +56,7 @@ class SoftwareLayout(Widget):
   def __init__(self):
     super().__init__()
 
-    self._onroad_label = ListItem(lambda: tr("Updates are only downloaded while the car is off."))
+    self._onroad_label = ListItem(lambda: tr("Updates are only downloaded while the car is off."), action_item=None)
     self._version_item = text_item(lambda: tr("Current Version"), home_description(ui_state.params.get("UpdaterCurrentDescription") or ""))
     self._auto_updates_toggle = toggle_item(
       lambda: tr("Automatically Download Updates"),
@@ -67,6 +67,8 @@ class SoftwareLayout(Widget):
     from openpilot.starpilot.ui.software_update import NativeSoftwareUpdate
     self._direct_update = NativeSoftwareUpdate(ui_state.is_offroad)
     self._fast_btn = button_item(lambda: tr("Fast Update"), lambda: tr("UPDATE"), callback=lambda: self._confirm_direct_update("fast"))
+    self._conflict_btn = button_item(lambda: tr("Back up conflicting files"), lambda: tr("UPDATE ANYWAY"),
+                                     callback=lambda: self._confirm_direct_update("update-anyway"))
     self._rollback_btn = button_item(lambda: tr("Previous Version"), lambda: tr("RESTORE"), callback=lambda: self._confirm_direct_update("rollback"))
     self._download_btn = button_item(lambda: tr("Download"), lambda: tr("CHECK"), callback=self._on_download_update)
 
@@ -93,6 +95,7 @@ class SoftwareLayout(Widget):
       self._install_btn,
       self._download_btn,
       self._fast_btn,
+      self._conflict_btn,
       self._rollback_btn,
       self._branch_btn,
       self._uninstall_btn,
@@ -107,6 +110,8 @@ class SoftwareLayout(Widget):
       return
     text = (tr("Restore the previous installed version and restart? Automatic downloads will be disabled.")
             if action == "rollback" else tr("Download and install the selected branch, then restart?"))
+    if action == "update-anyway":
+      text = tr("Back up conflicting local files, install the update and restart?")
     gui_app.push_widget(ConfirmDialog(text, tr("RESTORE") if action == "rollback" else tr("UPDATE"),
                                      callback=lambda result: self._direct_update.submit(action) if result == DialogResult.CONFIRM else None))
 
@@ -115,6 +120,7 @@ class SoftwareLayout(Widget):
     for action, button in (("fast", self._fast_btn), ("rollback", self._rollback_btn)):
       button.set_visible(ui_state.is_offroad())
       button.action_item.set_enabled(self._direct_update.available(action))
+    self._conflict_btn.set_visible(self._direct_update.available("update-anyway"))
     detail = self._direct_update.detail()
     self._fast_btn.set_description(detail)
     self._fast_btn.action_item.set_value(tr("Use Download for full update") if "use a full validated update" in detail else detail)
@@ -223,14 +229,14 @@ class SoftwareLayout(Widget):
       return
     def handle_uninstall_confirmation(result: DialogResult):
       if result == DialogResult.CONFIRM and ui_state.is_offroad() and (action_guard is None or action_guard()):
-        ui_state.params.put_bool("DoUninstall", True, block=True)
+        live_params(ui_state.params).put_bool("DoUninstall", True, block=True)
 
     dialog = ConfirmDialog(tr("Are you sure you want to uninstall?"), tr("Uninstall"), callback=handle_uninstall_confirmation)
     gui_app.push_widget(dialog)
 
   def _on_auto_updates_toggle(self, enabled: bool):
     if ui_state.is_offroad():
-      ui_state.params.put_bool(AUTOMATIC_DOWNLOADS, enabled, block=True)
+      live_params(ui_state.params).put_bool(AUTOMATIC_DOWNLOADS, enabled, block=True)
 
   def _on_error_log(self):
     error = ui_state.params.get("LastUpdateException") or ""
@@ -250,7 +256,7 @@ class SoftwareLayout(Widget):
       return
     # Trigger reboot to install update
     self._install_btn.action_item.set_enabled(False)
-    ui_state.params.put_bool("DoReboot", True, block=True)
+    live_params(ui_state.params).put_bool("DoReboot", True, block=True)
 
   def _on_select_branch(self, action_guard: Callable[[], bool] | None = None):
     if not ui_state.is_offroad() or ui_state.params.get_bool("IsTestedBranch"):
@@ -276,7 +282,7 @@ class SoftwareLayout(Widget):
           self._branch_dialog is not None and self._branch_dialog.selection in branches and
           (action_guard is None or action_guard())):
         selection = self._branch_dialog.selection
-        ui_state.params.put("UpdaterTargetBranch", selection, block=True)
+        live_params(ui_state.params).put("UpdaterTargetBranch", selection, block=True)
         self._branch_btn.action_item.set_value(selection)
         self._download_btn.action_item.set_enabled(False)
         self._waiting_for_updater = True

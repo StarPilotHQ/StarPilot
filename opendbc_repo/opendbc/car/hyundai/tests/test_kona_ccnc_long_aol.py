@@ -203,7 +203,7 @@ def test_wheel_choices_keep_aol_with_either_longitudinal_owner(car, alternate, a
   assert 'Toggle AOL' in feature.choices('MainCruiseButtonControl')
 
 
-def test_idle_handoff_omits_only_kona_steering_packet():
+def test_kona_steering_has_its_own_continuous_counter():
   reference_cp = kona_params(CARS[0])
   handoff_cp = kona_params(CARS[0])
   for cp, word in ((reference_cp, 0x0C0C), (handoff_cp, 0x1C0C)):
@@ -212,11 +212,11 @@ def test_idle_handoff_omits_only_kona_steering_packet():
   reference, candidate = CarInterface(reference_cp), CarInterface(handoff_cp)
   source = Mock()
   source.owns_display_status.return_value = False
+  source.last_fault.return_value = None
   candidate.CS.stock_lfa_status = source
   states = ((False, False, 10), (True, True, 11), (False, True, 11), (True, False, 12),
             (True, True, None), (False, False, 13), (True, True, 14))
-  expected_counters = (None, 11, None, 12, None, None, 14)
-  for (enabled, lateral, camera_counter), expected in zip(states, expected_counters, strict=True):
+  for expected, (enabled, lateral, camera_counter) in enumerate(states):
     if camera_counter is None:
       source.current.return_value = None
     else:
@@ -226,7 +226,7 @@ def test_idle_handoff_omits_only_kona_steering_packet():
     _, after = candidate.apply(ctrl, 1_000_000_000)
     assert [frame for frame in after if frame[0] != 0x12A] == [frame for frame in before if frame[0] != 0x12A]
     assert any(frame[0] == 0x12A for frame in before)
-    assert [data[2] for addr, data, _ in after if addr == 0x12A] == ([] if expected is None else [expected])
+    assert [data[2] for addr, data, _ in after if addr == 0x12A] == [expected]
 
 @pytest.mark.parametrize('panda_type,faults,expected', [('cuatro', [], 0x1C0C), ('redPanda', [], 0x0C0C), ('cuatro', ['fault'], 0x0C0C)])
 def test_kona_factory_handoff_is_limited_to_healthy_internal_c4(panda_type, faults, expected):
@@ -236,3 +236,120 @@ def test_kona_factory_handoff_is_limited_to_healthy_internal_c4(panda_type, faul
   panda = SimpleNamespace(pandaType=panda_type, faults=faults, ignitionLine=True, ignitionCan=False, controlsAllowed=False)
   configure_kona_factory_handoff(cp, [panda])
   assert cp.safetyConfigs[0].safetyParam == expected
+
+
+@pytest.mark.parametrize('handoff,enabled,set_speed,hud_mode', (
+  (True, False, 255., 0), (True, False, 40., 1), (True, True, 40., 2), (False, False, 40., 1),
+))
+def test_kona_handoff_cruise_main_display_follows_star_long_engagement(handoff, enabled, set_speed, hud_mode):
+  from opendbc.can import CANParser
+  cp = kona_params(CARS[0])
+  cp.safetyConfigs[0].safetyParam = 0x1C0C if handoff else 0x0C0C
+  cp.alternativeExperience = 32
+  ci = CarInterface(cp)
+  ci.CS.out = structs.CarState(cruiseState={'available': True}, vCruiseCluster=set_speed).as_reader()
+  for frame in range(5):
+    ci.apply(structs.CarControl().as_reader(), 950_000_000 + frame * 10_000_000)
+  ci.CS.ccnc_161_ts_ns = ci.CS.ccnc_162_ts_ns = 1_000_000_000
+  ci.CS.ccnc_161 = {'SETSPEED_HUD': 3, 'SETSPEED_SPEED': 20, 'DISTANCE_SPACING': 1, 'HDA_ICON': 3, 'TARGET': 1}
+  ci.CS.ccnc_162 = {'FAULT_LSS': 2, 'FAULT_FCA': 1}
+  command = structs.CarControl(enabled=enabled, latActive=True, longActive=enabled)
+  _, packets = ci.apply(command.as_reader(), 1_000_000_000)
+  parser = CANParser('hyundai_canfd_generated', [('CCNC_0x161', 0), ('CCNC_0x162', 0), ('SCC_CONTROL', 0)], 0)
+  # The display runs at 20 Hz and SCC at 50 Hz.
+  _, scc_packets = ci.apply(command.as_reader(), 1_010_000_000)
+  assert {0x161, 0x162} <= parser.update((1_000_000_000, packets))
+  assert 0x1A0 in parser.update((1_010_000_000, scc_packets))
+  assert parser.vl['SCC_CONTROL']['MainMode_ACC'] == int(hud_mode != 0)
+  assert parser.vl['SCC_CONTROL']['ACCMode'] == int(enabled)
+  display = parser.vl['CCNC_0x161']
+  assert display['SETSPEED_HUD'] == hud_mode
+  assert display['LFA_ICON'] == (0 if handoff else 2)
+  if handoff:
+    assert display['SETSPEED'] == display['HDA_ICON'] == hud_mode
+    assert display['TARGET'] == int(hud_mode == 2)
+  if hud_mode == 0:
+    assert display['DISTANCE'] == 0
+    assert display['SETSPEED_SPEED'] == 255
+    assert display['DISTANCE_SPACING'] == 0
+  elif handoff and not enabled:
+    assert display['SETSPEED_SPEED'] == round(set_speed * (1. if ci.CS.is_metric else 0.621371))
+    assert display['DISTANCE_SPACING'] == 3
+  assert parser.vl['CCNC_0x162']['FAULT_LSS'] == 2
+  assert parser.vl['CCNC_0x162']['FAULT_FCA'] == 1
+
+
+@pytest.mark.parametrize('speed,accel,previous,standstill,lead,word,cap', [
+  (0.29, -0.27, -0.26, False, False, 0x1C0C, 1.2),
+  (0.3, -0.27, -0.26, False, False, 0x1C0C, 1.2),
+  (2.2, -0.67, -0.66, False, False, 0x1C0C, 1.2),
+  (2.4, -1.13, -1.12, False, False, 0x1C0C, 1.2),
+  (1.2, -1.80, -1.78, False, False, 0x1C0C, 1.2),
+  (3.0, -0.60, -0.59, False, False, 0x1C0C, 5.0),
+  (0.3, -2.00, -1.99, False, False, 0x1C0C, 1.2),
+  (1.75, -2.01, -2.006, False, False, 0x1C0C, 1.2),
+  (1.75, -2.01, -1.80, False, False, 0x1C0C, 5.0),
+  (1.75, -2.10, -2.10, False, False, 0x1C0C, 5.0),
+  (0.3, -0.45, -0.20, False, False, 0x1C0C, 5.0),
+  (0.1, -0.27, -0.26, True, False, 0x1C0C, 5.0),
+  (0.3, -0.27, -0.26, False, True, 0x1C0C, 5.0),
+  (0.3, -0.27, -0.26, False, False, 0x0C0C, 5.0),
+])
+def test_kona_final_braking_jerk(speed, accel, previous, standstill, lead, word, cap):
+  from opendbc.can import CANParser
+
+  cp = kona_params(CARS[0])
+  cp.safetyConfigs[0].safetyParam = word
+  cp.alternativeExperience = 32
+  ci = CarInterface(cp)
+  ci.CS.out = structs.CarState(vEgo=speed, standstill=standstill, cruiseState={'available': True}).as_reader()
+  ci.CC.accel_last = previous
+  command = structs.CarControl(enabled=True, longActive=True,
+                               actuators={'accel': accel, 'longControlState': 'stopping'},
+                               hudControl={'leadVisible': lead})
+  _, frames = ci.apply(command.as_reader(), 1_000_000_000)
+  parser = CANParser('hyundai_canfd_generated', [('SCC_CONTROL', 0)], 0)
+  assert 0x1A0 in parser.update((1_000_000_000, frames))
+  values = parser.vl['SCC_CONTROL']
+  assert values['aReqValue'] == pytest.approx(accel)
+  assert values['aReqRaw'] == pytest.approx(accel)
+  assert values['ACCMode'] == 1
+  assert values['StopReq'] == int(word != 0x1C0C or standstill or lead or speed < .3)
+  assert values['JerkLowerLimit'] == pytest.approx(cap)
+
+
+@pytest.mark.parametrize('eps,age_ms,active,stopped,armed,fault,expected', [
+  (0, 10, True, False, True, False, 0), (1, 10, True, False, True, False, 2),
+  (1, 51, True, False, True, False, 0), (2, 10, True, False, True, False, 0),
+  (0, 10, False, True, True, False, 1), (0, 10, False, True, False, False, 0),
+  (0, 51, False, True, True, False, 0), (0, 10, False, False, True, False, 0),
+  (0, 10, False, True, True, True, 0),
+])
+def test_kona_handoff_steering_icon_needs_current_eps_feedback(eps, age_ms, active, stopped, armed, fault, expected, monkeypatch):
+  import time
+
+  from opendbc.can import CANParser
+  from opendbc.car.hyundai import carcontroller
+
+  cp = kona_params(CARS[0])
+  cp.safetyConfigs[0].safetyParam = 0x1C0C
+  cp.alternativeExperience = 32
+  ci = CarInterface(cp)
+  ci.CS.out = structs.CarState(canValid=True, standstill=stopped, steerFaultTemporary=fault, cruiseState={'available': True}).as_reader()
+  ci.CS.kona_lateral_armed = armed
+  now = 2_000_000_000
+  monkeypatch.setattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC, raising=False)
+  monkeypatch.setattr(time, 'clock_gettime_ns', lambda _: now)
+  monkeypatch.setattr(carcontroller, 'clock_boot_ns', lambda: now)
+  for tick in range(5):
+    ci.apply(structs.CarControl().as_reader(), now-(5-tick)*10_000_000)
+  ci.CS.ccnc_161_ts_ns = ci.CS.ccnc_162_ts_ns = now
+  ci.CS.ccnc_161 = {}
+  ci.CS.ccnc_162 = {'FAULT_LSS': 2}
+  mdps = ci.CC.packer.make_can_msg('MDPS', 0, {'MDPS_LkaToiActvSta': eps})
+  ci.CS.stock_lfa_status.update([(now - age_ms * 1_000_000, [mdps])])
+  _, packets = ci.apply(structs.CarControl(latActive=active).as_reader(), now)
+  parser = CANParser('hyundai_canfd_generated', [('CCNC_0x161', 0), ('CCNC_0x162', 0)], 0)
+  assert {0x161, 0x162} <= parser.update((now, packets))
+  assert parser.vl['CCNC_0x161']['LFA_ICON'] == expected
+  assert parser.vl['CCNC_0x162']['FAULT_LSS'] == 2

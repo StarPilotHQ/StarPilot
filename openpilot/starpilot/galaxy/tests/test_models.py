@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
 from openpilot.starpilot.galaxy.server import make_server
 from openpilot.starpilot.models.manager import ModelManager, preferences
@@ -126,7 +127,7 @@ class LocalModelManagerHttpTest(unittest.TestCase):
                              body=None if payload is None else json.dumps(payload), headers=headers)
           response = connection.getresponse()
           if response.getheader('Set-Cookie'):
-            cookie[0] = response.getheader('Set-Cookie').split(';', 1)[0]
+            cookie[0] = require_value(response.getheader('Set-Cookie')).split(';', 1)[0]
           return response.status, json.loads(response.read())
         finally:
           connection.close()
@@ -147,12 +148,16 @@ class LocalModelManagerHttpTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(laboratory['runtimeSupported'])
         self.assertFalse(laboratory['runtime']['active'])
-        self.assertEqual(laboratory['summary']['published'], 92)
+        published = {row['value'] for row in laboratory['models'] if row['modelLabArtifactAvailable']}
+        self.assertLessEqual({'gwm8223', 'sc23'}, published)
+        self.assertEqual(laboratory['summary']['published'], len(published))
         pair = {'enabled': False, 'lateralModel': 'gwm8223', 'longitudinalModel': 'sc23'}
         self.assertEqual(request('/api/models/laboratory', pair)[0], 200)
         self.assertEqual(request('/api/models/laboratory', {**pair, 'enabled': True})[0], 409)
         self.assertEqual(request('/api/models/laboratory/download', {'model': 'gwm8223'})[0], 200)
+        assert manager.worker is not None
         manager.worker.join(3)
+        assert manager.worker is not None
         self.assertFalse(manager.worker.is_alive())
         self.assertEqual(manager.snapshot()['progress'], 'HTTP fixture disables network')
         self.assertEqual(request('/api/models/laboratory/delete', {'model': 'gwm8223'})[0], 200)

@@ -10,7 +10,7 @@ from openpilot.starpilot.audio.sound_pack import BUILTIN_FILES, SoundPackLoader,
 def production_filenames():
   source = Path(__file__).resolve().parents[3] / 'selfdrive/ui/soundd.py'
   tree = ast.parse(source.read_text())
-  sounds = next(node for node in tree.body if isinstance(node, ast.AnnAssign) and node.target.id == 'sound_list')
+  sounds = next(node for node in tree.body if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == 'sound_list')
   return tuple(dict.fromkeys(value.elts[0].value for value in sounds.value.values))
 
 

@@ -17,7 +17,7 @@ class TestSceneCadence(unittest.TestCase):
         sm.recv_time['carControl'] = (now - 2_000_000) / 1e9
         result = projector.project(sm, CP, now_mono_ns=now, now_boot_ns=BOOT + 200_000_000,
                                    sample_skew_ns=1000, safe_mode=False)
-        self.assertIsNotNone(result.authority)
+        assert result.authority is not None
         self.assertTrue(result.authority.long_active)
         self.assertTrue(result.authority.driving_enabled)
 

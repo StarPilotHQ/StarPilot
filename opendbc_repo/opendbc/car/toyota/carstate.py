@@ -6,6 +6,7 @@ from opendbc.car.toyota import (
   stock_aol, prius_longitudinal, dsu_bypass, pedal_composite, pedal, legacy_sdsu, advert_filter, legacy_advert_filter, prius_sdsu, prius_advert_filter
 )
 from opendbc.car.toyota.lexus_is import LexusIsCANParser
+from opendbc.car.toyota import enhanced_bsm
 from opendbc.car import Bus, DT_CTRL, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.common.filter_simple import FirstOrderFilter
@@ -58,11 +59,13 @@ class CarState(CarStateBase):
     self.angle_offset = FirstOrderFilter(None, 60.0, DT_CTRL, initialized=False)
     self.dashboard_limit = LimitTracker()
 
+    self.rav4_pedal_driver_input = pedal.supports_standstill_resume(CP)
     self.pedal_ready = False
     self.lkas_button = 0
     self.distance_button = 0
 
     self.pcm_follow_distance = 0
+    self.sync_dashboard_gap = False
 
     self.acc_type = 1
     self.pcm_acc_status = 0
@@ -86,6 +89,9 @@ class CarState(CarStateBase):
 
     ret = structs.CarState()
     bypass = dsu_bypass.configured(self.CP)
+    advert_owner = advert_filter.configured(self.CP)
+    pedal_owner = pedal.configured(self.CP)
+    composite_pedal = pedal_owner and pedal_composite.configured(self.CP)
     cp_acc = cp_cam if bypass or (self.CP.flags & ToyotaFlags.TSS2) and not (self.CP.flags & ToyotaFlags.RADAR_ACC) else cp
 
     if not self.CP.flags & ToyotaFlags.SECOC.value:
@@ -152,7 +158,7 @@ class CarState(CarStateBase):
     ret.steerFaultTemporary = cp.vl["EPS_STATUS"]["LKA_STATE"] in TEMP_STEER_FAULTS
     ret.steerFaultPermanent = cp.vl["EPS_STATUS"]["LKA_STATE"] in PERM_STEER_FAULTS
 
-    if advert_filter.configured(self.CP):
+    if advert_owner:
       stamp, expiry = parser_expiry(cp, 'EPS_STATUS', 'LKA_STATE')
       expiry = min(expiry, stamp + 400_000_000)
       ret.steerFaultTemporary |= not (cp.eps_valid and stamp > 0 and stamp <= cp._last_update_nanos <= expiry)
@@ -179,7 +185,7 @@ class CarState(CarStateBase):
       ret.accFaulted = cp.vl["PCM_CRUISE_2"]["ACC_FAULTED"] != 0
       ret.carFaultedNonCritical = cp.vl["PCM_CRUISE_SM"]["TEMP_ACC_FAULTED"] != 0
       ret.cruiseState.available = cp.vl["PCM_CRUISE_2"]["MAIN_ON"] != 0
-      if (pedal.configured(self.CP) and not pedal_composite.configured(self.CP)) or advert_filter.configured(self.CP):
+      if (pedal_owner and not composite_pedal) or advert_owner:
         stamp = cp.ts_nanos["PCM_CRUISE_2"]["MAIN_ON"]
         ret.cruiseState.available &= bool(cp.main_valid and stamp > 0 and 0 <= cp._last_update_nanos - stamp <= 303_031_000)
       ret.cruiseState.speed = cp.vl["PCM_CRUISE_2"]["SET_SPEED"] * CV.KPH_TO_MS
@@ -210,6 +216,11 @@ class CarState(CarStateBase):
         self.acc_type = cp_acc.vl["ACC_CONTROL"]["ACC_TYPE"]
       ret.stockFcw = bool(cp_acc.vl["PCS_HUD"]["FCW"])
 
+    # ARS510 radar-ACC cars: the radar also reports its PCS alarm on its own bus, which keeps running when openpilot disables the radar
+    if Bus.radar in can_parsers and self.CP.flags & ToyotaFlags.ARS510_RADAR:
+      pcs = can_parsers[Bus.radar].vl["PCS_STATE"]
+      ret.stockFcw = ret.stockFcw or bool(pcs["PCS_ALARM"] and pcs["POWER_UP"] == 0)
+
     # some TSS2 cars have low speed lockout permanently set, so ignore on those cars
     # these cars are identified by an ACC_TYPE value of 2.
     # TODO: it is possible to avoid the lockout and gain stop and go if you
@@ -229,9 +240,12 @@ class CarState(CarStateBase):
     ret.genericToggle = bool(cp.vl["LIGHT_STALK"]["AUTO_HIGH_BEAM"])
     ret.espDisabled = cp.vl["ESP_CONTROL"]["TC_DISABLED"] != 0
 
-    if self.CP.flags & ToyotaFlags.HAS_BSM:
+    if self.CP.flags & ToyotaFlags.HAS_BSM or isinstance(cp, enhanced_bsm.BsmCANParser) and cp.factory_bsm:
       ret.leftBlindspot = (cp.vl["BSM"]["L_ADJACENT"] == 1) or (cp.vl["BSM"]["L_APPROACHING"] == 1)
       ret.rightBlindspot = (cp.vl["BSM"]["R_ADJACENT"] == 1) or (cp.vl["BSM"]["R_APPROACHING"] == 1)
+    if isinstance(cp, enhanced_bsm.BsmCANParser) and ret.vEgo > 6.0:
+      ret.leftBlindspot |= cp.occupied(enhanced_bsm.SIDES[0])
+      ret.rightBlindspot |= cp.occupied(enhanced_bsm.SIDES[1])
 
     if self.CP.carFingerprint != CAR.TOYOTA_PRIUS_V:
       self.lkas_hud = copy.copy(cp_cam.vl["LKAS_HUD"])
@@ -257,7 +271,7 @@ class CarState(CarStateBase):
         buttonEvents.extend(create_button_events(1, 0, {1: ButtonType.lkas}) +
                             create_button_events(0, 1, {1: ButtonType.lkas}))
 
-      if (self.CP.flags & ToyotaFlags.TSS2 and not advert_filter.configured(self.CP) and
+      if (self.CP.flags & ToyotaFlags.TSS2 and not advert_owner and
           not (self.CP.flags & (ToyotaFlags.RADAR_ACC | ToyotaFlags.SECOC | ToyotaFlags.LONG_FILTER))):
         # distance button is wired to the ACC module (camera or radar)
         prev_distance_button = self.distance_button
@@ -266,9 +280,9 @@ class CarState(CarStateBase):
         buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
 
     if (self.CP.carFingerprint in (CAR.TOYOTA_PRIUS, CAR.TOYOTA_PRIUS_RETROFIT) or
-        self.CP.flags & (ToyotaFlags.LONG_FILTER | ToyotaFlags.FILTER_BUTTONS) or advert_filter.configured(self.CP)):
+        self.CP.flags & (ToyotaFlags.LONG_FILTER | ToyotaFlags.FILTER_BUTTONS) or advert_owner):
       prev_distance_button = self.distance_button
-      if self.CP.flags & ToyotaFlags.FILTER_BUTTONS or advert_filter.configured(self.CP) or prius_advert_filter.configured(self.CP):
+      if self.CP.flags & ToyotaFlags.FILTER_BUTTONS or advert_owner or prius_advert_filter.configured(self.CP):
         fresh = cp.advert_button_ns > 0 and 0 <= cp._last_update_nanos - cp.advert_button_ns <= 200_000_000
         self.distance_button = cp.advert_distance_button if fresh else 0
       elif not bypass and has_optional_prius_gap_button(self.CP):
@@ -280,7 +294,7 @@ class CarState(CarStateBase):
                                 else cp_acc.vl["ACC_CONTROL"]["DISTANCE"])
       buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
 
-    if self.CP.carFingerprint == CAR.TOYOTA_SIENNA_4TH_GEN:
+    if self.CP.carFingerprint == CAR.TOYOTA_SIENNA_4TH_GEN and not self.sync_dashboard_gap:
       prev_distance_button = self.distance_button
       self.distance_button = cp.vl["PCM_CRUISE_4"]["DISTANCE"]
       buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
@@ -329,12 +343,16 @@ class CarState(CarStateBase):
       ret.steerFaultTemporary |= not (cp.eps_valid and eps_stamp > 0 and
                                      0 <= cp._last_update_nanos - eps_stamp <= 400_000_000)
 
-    if pedal.configured(self.CP):
-      cp_pedal = can_parsers[Bus.alt] if pedal_composite.configured(self.CP) else cp
+    if pedal_owner:
+      cp_pedal = can_parsers[Bus.alt] if composite_pedal else cp
       stamp = cp_pedal.ts_nanos.get("GAS_SENSOR", {}).get("STATE", 0)
       self.pedal_ready = bool(cp_pedal.pedal_valid and stamp > 0 and 0 <= cp_pedal._last_update_nanos - stamp <= 200_000_000)
       pedal_gas = (cp_pedal.vl['GAS_SENSOR']['INTERCEPTOR_GAS'] + cp_pedal.vl['GAS_SENSOR']['INTERCEPTOR_GAS2']) / 2 > 805
-      ret.gasPressed = (ret.gasPressed or pedal_gas) if pedal_composite.configured(self.CP) else pedal_gas
+      # On this RAV4, the PCM gas bit includes throttle requested by the interceptor.
+      if not composite_pedal or (self.rav4_pedal_driver_input and self.pedal_ready):
+        ret.gasPressed = pedal_gas
+      else:
+        ret.gasPressed |= pedal_gas
       ret.accFaulted = ret.accFaulted or not self.pedal_ready
     ret.buttonEvents = buttonEvents
     timestamp, expiry = parser_expiry(cp_cam, "RSA1", "TSGN1")
@@ -404,8 +422,15 @@ class CarState(CarStateBase):
                  LexusIsCANParser if CP.carFingerprint == CAR.LEXUS_IS else pedal.PedalCANParser if pedal.configured(CP) else
                  advert_filter.AdvertFilterCANParser if CP.flags & ToyotaFlags.FILTER_BUTTONS or advert_filter.configured(CP) else
                  Rav4hCANParser if rav4h_filter_configured(CP) else CANParser)
-    return {
+    if enhanced_bsm.configured(CP):
+      pt_parser = enhanced_bsm.BsmCANParser
+      pt_messages.append(("BSM", 0 if CP.flags & ToyotaFlags.HAS_BSM else math.nan))
+    parsers = {
       Bus.pt: pt_parser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0, **({"stock_word": CP.safetyConfigs[0].safetyParam} if stock else
         {"alternate_main": alternate_sdsu_main} if legacy_advert else {})),
       Bus.cam: CANParser(dbc_name, cam_messages, 2),
     }
+    if CP.flags & ToyotaFlags.ARS510_RADAR:
+      # not required (nan), so a quiet radar bus never makes CAN invalid
+      parsers[Bus.radar] = CANParser("toyota_tss2_ars510", [("PCS_STATE", math.nan)], 1)
+    return parsers

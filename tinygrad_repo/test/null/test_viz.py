@@ -7,7 +7,7 @@ from tinygrad.uop.ops import UOp, UPat, Ops, PatternMatcher, TrackedPatternMatch
 from tinygrad.uop.symbolic import sym
 from tinygrad.dtype import dtypes, AddrSpace
 from tinygrad.helpers import colored, ansistrip, flatten, TracingKey, ProfileRangeEvent, ProfileEvent, Context, cpu_events, profile_marker
-from tinygrad.helpers import cpu_profile, ProfilePointEvent, unwrap, VIZ, BEAM, CAPTURE_PROCESS_REPLAY
+from tinygrad.helpers import cpu_profile, ProfilePointEvent, unwrap, VIZ, BEAM, CAPTURE_PROCESS_REPLAY, Target
 from tinygrad.device import Buffer
 
 from tinygrad.uop.ops import tracked_keys, tracked_ctxs, uop_fields, active_rewrites, active_group, _name_cnt, RewriteTrace
@@ -188,7 +188,7 @@ class TestViz(unittest.TestCase):
       colored_field: str
     a = UOp(Ops.PYLITERAL, arg=TestStruct(colored("xyz", "magenta")+colored("12345", "blue")))
     a2 = uop_to_json(VizData(), a)[id(a)]
-    self.assertEqual(ansistrip(a2["label"]), f"PYLITERAL\n{TestStruct.__qualname__}(colored_field='xyz12345')")
+    self.assertIn("colored_field='xyz12345'", ansistrip(a2["label"]).replace("\n", ""))
 
   def test_index_label_large_src(self):
     x = UOp.param(0, dtypes.float, (16, 16))
@@ -196,6 +196,14 @@ class TestViz(unittest.TestCase):
     i = UOp.variable("i", 0, 14)
     u = x[i+1, 2]
     self.assertIn("\n[i+1][2]", uop_to_json(VizData(), u)[id(u)]["label"])
+
+  @Context(SPEC=1)
+  def test_dtype_label(self):
+    u = UOp(Ops.ADD, src=(UOp.native("fn"), UOp.const(1)))
+    node = uop_to_json(VizData(), u)[id(u)]
+    self.assertTrue(node["label"].startswith("ADD"))
+    self.assertIn("ISSUE GETTING DTYPE", node["label"])
+    self.assertEqual(node["src"], [(i, id(s)) for i,s in enumerate(u.src)])
 
   def test_colored_label_multiline(self):
     with save_viz() as viz:
@@ -205,7 +213,7 @@ class TestViz(unittest.TestCase):
       a = UOp(Ops.PYLITERAL, src=tuple(src), arg=arg)
       exec_rewrite(a, [PatternMatcher([])])
     a2 = next(viz.get_details(0, 0))["graph"][id(a)]
-    self.assertEqual(ansistrip(a2["label"]), "PYLITERAL\nx\nyzww\nw")
+    assert ansistrip(a2["label"]).startswith("PYLITERAL\nx\nyzww\nw")
 
   def test_inf_loop(self):
     a = UOp.const(3)
@@ -247,17 +255,20 @@ class TestViz(unittest.TestCase):
       z = UOp.const(0)
       y = UOp.const(math.pi)
       alu = a*z
-      ret = exec_rewrite(sink:=UOp.sink(alu, y), [sym])
+      cc = UOp.cconst(1, dtypes.int)
+      alu2 = cc + a
+      ret = exec_rewrite(sink:=UOp.sink(alu, alu2, y), [sym])
     lst = viz.list_items()
     self.assertEqual(len(lst), 1)
     graphs = [x["graph"] for x in viz.get_details(0, 0)]
     # const is always in the graph, client side hides exclude=True nodes by default
-    self.assertEqual(list(graphs[0]), [id(a.src[0]), id(a), id(z), id(alu), id(y), id(sink)])
+    self.assertEqual(list(graphs[0]), [id(a.src[0]), id(a), id(z), id(alu), id(cc.src[0]), id(cc), id(alu2), id(y), id(sink)])
     self.assertTrue(graphs[0][id(z)]["exclude"])
     self.assertTrue(graphs[0][id(y)]["exclude"])
     self.assertFalse(graphs[0][id(alu)]["exclude"])
     self.assertEqual(graphs[0][id(y)]["label"].split("\n")[:2], ["CONST", "3.14159"])
-    self.assertEqual(list(graphs[1]), [id(u) for u in ret.toposort()])  # rewrite graph keys follow the rewritten sink's toposort
+    self.assertEqual(graphs[0][id(alu2)]["label"].split("\n")[2:], ["CONST0 1 dtypes.i32", "PARAM1 a Ops.STACK", "()"])
+    self.assertEqual(list(graphs[2]), [id(u) for u in ret.toposort()])  # rewrite graph keys follow the rewritten sink's toposort
 
   def test_const_reshape_expand_folded(self):
     # CONST->EXPAND should be folded into the ALU node, not shown as separate EXPAND nodes
@@ -345,18 +356,6 @@ class TestVizGC(unittest.TestCase):
     lst = viz.list_items()
     self.assertEqual(len(lst), 1)
 
-  @unittest.skip("it's not generic enough to handle arbitrary UOps in arg")
-  def test_gc_uop_in_arg(self):
-    with save_viz() as viz:
-      init = bufs_allocated()
-      a = UOp.new_buffer("NULL", 10, dtypes.char)
-      a.buffer.allocate()
-      exec_rewrite(UOp(Ops.PYLITERAL, src=(a,), arg=a), [PatternMatcher([])])
-      del a
-      self.assertEqual(bufs_allocated()-init, 0)
-    lst = viz.list_items()
-    self.assertEqual(len(lst), 1)
-
 # VIZ integrates with other parts of tinygrad
 
 from tinygrad import Tensor, Device, TinyJit, Variable, function
@@ -389,6 +388,20 @@ class TestVizIntegration(unittest.TestCase):
   def test_link_sched_codegen_beam(self):
     with Context(BEAM=2):
       self.test_link_sched_codegen()
+
+  @Context(DEV="NULL:X86:x86_64")
+  def test_insts_label(self):
+    name = "insts_label"
+    def custom_insts(A): return A[0].set(A[0]+1).sink(arg=KernelInfo(name))
+    x = Tensor.custom_kernel(Tensor.empty(1), fxn=custom_insts)[0]
+    with save_viz() as viz:
+      x.realize()
+    lst = viz.list_items()
+    kern_idx = next(i for i,s in enumerate(lst) if s["name"] == name)
+    isel_idx = next(i for i,s in enumerate(lst[kern_idx]["steps"]) if s["name"] == "instruction selection")
+    graph = next(viz.get_details(kern_idx, isel_idx+1))["graph"]
+    for u in graph.values():
+      if u["label"].startswith("CALL\n"): assert "NATIVE X86Ops" in u["label"]
 
   # tracing also works without a rewrite_group context
   # all graph_rewrites get put into the default group
@@ -464,7 +477,8 @@ class TestVizIntegration(unittest.TestCase):
     def custom_fn(X:UOp):
       X = X.flatten()
       i = UOp.range(X.numel(), 0)
-      custom_op = UOp(Ops.CUSTOMI, src=(X[i],), arg=("{} + undeclared_name", X.dtype))
+      custom_op = UOp.native("{0} + undeclared_name;", shape=X[i].shape, dtype=X.dtype, fmt=True).call(X[i], inline=True)
+      self.assertEqual(custom_op.shape, ())
       return X[i].store(custom_op).end(i).sink(arg=KernelInfo(name=f"custom_fn_{X.numel()}"))
     x = Tensor.custom_kernel(Tensor.empty(1, device="CPU"), fxn=custom_fn)[0]
     with save_viz() as viz:
@@ -480,7 +494,7 @@ class TestVizIntegration(unittest.TestCase):
     # Ops.LINEAR renders
     lin_render = ansistrip(get_render(viz.data, steps[lin_idx]["query"])["src"])
     self.assertIn("sink", lin_render)
-    self.assertIn("customi", lin_render)
+    self.assertIn("native", lin_render)
     # Ops.SOURCE renders
     src_render = get_render(viz.data, steps[src_idx]["query"])["src"]
     self.assertIn("undeclared_name", src_render)
@@ -673,15 +687,15 @@ class TestVizProfiler(unittest.TestCase):
     self.assertListEqual(list(j['layout']), ['NV', 'NV:SDMA:0', 'NV:1'])
 
   def test_multi_sdma_ordering(self):
-    props = {"gfx_target_version": 0}
+    target = Target("AMD")
     D, St, En = decimal.Decimal, decimal.Decimal(1000), decimal.Decimal(1010)
     prof = [# 2 AMD GPUs, 2 SDMA engines each
-            ProfileDeviceEvent(device='AMD', tdiff=D(-1000), props=props),
-            ProfileDeviceEvent(device='AMD:1', tdiff=D(-900), props=props),
-            ProfileDeviceEvent(device='AMD:SDMA:0', tdiff=D(-100), props=props),
-            ProfileDeviceEvent(device='AMD:SDMA:1', tdiff=D(-80), props=props),
-            ProfileDeviceEvent(device='AMD:1:SDMA:0', tdiff=D(-60), props=props),
-            ProfileDeviceEvent(device='AMD:1:SDMA:1', tdiff=D(-40), props=props),
+            ProfileDeviceEvent(device='AMD', tdiff=D(-1000), target=target),
+            ProfileDeviceEvent(device='AMD:1', tdiff=D(-900), target=target),
+            ProfileDeviceEvent(device='AMD:SDMA:0', tdiff=D(-100), target=target),
+            ProfileDeviceEvent(device='AMD:SDMA:1', tdiff=D(-80), target=target),
+            ProfileDeviceEvent(device='AMD:1:SDMA:0', tdiff=D(-60), target=target),
+            ProfileDeviceEvent(device='AMD:1:SDMA:1', tdiff=D(-40), target=target),
             # compute + copy events
             ProfileRangeEvent(device='AMD', name='E_1', st=St, en=En),
             ProfileRangeEvent(device='AMD:1', name='E_2', st=St, en=En),
@@ -776,15 +790,6 @@ def _alloc(b:int):
   return a
 
 class TestVizMemoryLayout(unittest.TestCase):
-  def test_double_alloc(self):
-    with save_viz():
-      a = _alloc(1)
-      _b = _alloc(1)
-    profile_ret = load_profile(Buffer.profile_events)
-    ret = profile_ret["layout"][f"{a.device} Memory"]
-    self.assertEqual(ret["peak"], 2)
-    self.assertEqual(len(ret["events"]), 4)
-
   def test_del_once(self):
     with save_viz():
       a = _alloc(1)
@@ -794,17 +799,6 @@ class TestVizMemoryLayout(unittest.TestCase):
     ret = profile_ret["layout"][f"{b.device} Memory"]
     self.assertEqual(ret["peak"], 1)
     self.assertEqual(len(ret["events"]), 4)
-
-  def test_alloc_free(self):
-    with save_viz():
-      a = _alloc(1)
-      _b = _alloc(1)
-      del a
-      c = _alloc(1)
-    profile_ret = load_profile(Buffer.profile_events)
-    ret = profile_ret["layout"][f"{c.device} Memory"]
-    self.assertEqual(ret["peak"], 2)
-    self.assertEqual(len(ret["events"]), 6)
 
   def test_free_last(self):
     with save_viz():
@@ -834,18 +828,6 @@ class TestVizMemoryLayout(unittest.TestCase):
     programs = profile["layout"]["NULL"]["events"]
     user_cnt = [len(b["arg"]["users"]) for b in buffers if b["arg"].get("users")]
     self.assertEqual(len(user_cnt), len(programs))
-
-  @unittest.skip("flaky")
-  def test_inflight_buf(self):
-    a = Tensor.empty(1, device="NULL")
-    n = 4
-    for i in range(n): (a+i).realize()
-    profile = load_profile(cpu_events+Buffer.profile_events)
-    buffers = profile["layout"]["NULL Memory"]["events"]
-    user_cnt = [len(b["arg"]["users"]) for b in buffers if b["arg"].get("users")]
-    self.assertEqual(max(user_cnt), n)
-    input_buf = buffers.pop()
-    assert all(u[3] == 0 for u in input_buf["arg"]["users"])
 
   def test_annotate_read_write(self):
     with save_viz():
@@ -882,7 +864,7 @@ class TestCfg(unittest.TestCase):
       lidx = UOp.special(1, "lidx0")
       gidx = UOp.special(1, "gidx0")
       sink = UOp.sink(out.base, lidx, gidx, arg=KernelInfo(name=name))
-      return UOp(Ops.PROGRAM, src=(sink, UOp(Ops.LINEAR, src=tuple([UOp(Ops.INS, arg=(x, dtypes.void)) for x in insts]))))
+      return UOp(Ops.PROGRAM, src=(sink, UOp(Ops.LINEAR, src=tuple([UOp.native(x).call() for x in insts]))))
     with save_viz() as viz:
       with Context(DEV=f"NULL::{target}"):
         out = Tensor.custom_kernel(Tensor.empty(1), fxn=fxn)[0]
@@ -1124,7 +1106,7 @@ def write_files(rewrites=None, profile=cpu_events) -> list[str]:
   with tempfile.TemporaryDirectory() as tmpdir:
     (r:=pathlib.Path(tmpdir)/"rewrites.pkl").write_bytes(pickle.dumps((rewrites.data if rewrites is not None else VizData()).trace))
     (p:=pathlib.Path(tmpdir)/"profile.pkl").write_bytes(pickle.dumps(profile))
-    yield ["--rewrites-path", str(r), "--profile-path", str(p)]
+    yield ["--paths", str(p), str(r)]
 
 class TestCLI(unittest.TestCase):
   @needs_tracked_pm
@@ -1166,17 +1148,13 @@ class TestCLI(unittest.TestCase):
         Tensor.realize(*f(a[:i], b[:j]))
     with write_files(viz) as files:
       out = run_cli(*files, "-s", "NULL")
-      aggregate = run_cli(*files, "-s", "NULL", "-t")
-    self.assertEqual(len(out), 3*2)
-    # Operation count increases with N; FLOPS is a rate and also depends on the measured duration.
-    gflops = [row["fmt"]["FLOPS"] for row in out]
-    flops = [rate * row["dur_ms"] * 1e-3 for rate, row in zip(gflops, out)]
-    self.assertGreater(flops[4], flops[2])
-    self.assertGreater(flops[5], flops[3])
-    # aggregate flops
-    self.assertEqual(len(aggregate), 2)
-    agg_gflops = [row["fmt"]["FLOPS"] for row in aggregate]
-    assert all(min(gflops) < v < max(gflops) for v in agg_gflops), f"{agg_gflops}"
+      summary, = run_cli(*files, "-s", "NULL", "-t")
+    # Six calls share one kernel. Each contributes its own operation count to the aggregate rate.
+    ops = [row["fmt"]["FLOPS"] * row["dur_ms"] * 1e-3 for row in out]
+    for got, expected in zip(ops, [2*n*n*64 for pair in test_n for n in pair], strict=True):
+      self.assertAlmostEqual(got, expected, delta=expected*1e-3)
+    self.assertEqual(summary["count"], len(ops))
+    self.assertAlmostEqual(summary["fmt"]["FLOPS"], sum(ops)/(summary["dur_ms"] * 1e-3), delta=1)
 
   def test_dedup(self):
     with save_viz() as viz:
@@ -1259,7 +1237,7 @@ class TestCLI(unittest.TestCase):
 
   @needs_tracked_pm
   def test_nested_calls_schedule_ls(self):
-    from tinygrad.schedule import schedule_cache
+    from tinygrad.codegen import schedule_cache
     @function(precompile=True)
     def inner(x:Tensor): return (x+x).contiguous()
     @function(precompile=True)

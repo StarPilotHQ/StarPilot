@@ -42,6 +42,14 @@ assert.ok(validSoftwareSnapshot(snapshot({ operations: { ...operations,
 assert.equal(validSoftwareSnapshot(snapshot({ operations: { ...operations,
   availableBranches: Array.from({ length: 257 }, (_, index) => `published-${index}`) } })), false)
 
+const retry = fixture()
+retry.feed.start()
+await retry.reply(0, snapshot({ operations: { ...operations, canUpdateAnyway: true,
+  request: request("update", "failed", "Dom", "Update would overwrite untracked data") } }))
+retry.feed.action("update-anyway", "Dom")
+assert.deepEqual(JSON.parse(retry.requests[1].options.body), {action: "update-anyway", branch: "Dom"})
+retry.feed.stop()
+
 const statusOnly = fixture()
 statusOnly.feed.start()
 await statusOnly.reply(0, { schemaVersion: 1, installed, updater })

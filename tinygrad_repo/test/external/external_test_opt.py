@@ -6,16 +6,17 @@ import torch
 from tinygrad import GlobalCounters, Tensor, Device
 from tinygrad.helpers import getenv, Context
 from tinygrad.nn.state import get_parameters
-from tinygrad.engine.realize import capturing, run_linear
+from tinygrad.engine.realize import capturing
 from tinygrad.tensor import _to_np_dtype
+from tinygrad.codegen import create_linear
 
 class CLCache:
   def __init__(self, allowed=None, strict=False, preclear=True, var_vals=None):
     self.allowed, self.strict, self.preclear, self.var_vals = allowed, strict, preclear, var_vals if var_vals is not None else {}
     self.count = 0
-  def add_linear(self, linear):
-    self.count += len(linear.src)
-    run_linear(linear, {})
+  def add_export(self, fn, externs):
+    self.count += len((linear:=create_linear(fn)).src)
+    run_schedule(linear, externs)
   def __enter__(self):
     if self.preclear:
       gc.collect()
@@ -35,6 +36,7 @@ from extra.models.convnext import ConvNeXt
 from extra.models.efficientnet import EfficientNet
 from extra.models.resnet import ResNet18
 from extra.models.vit import ViT
+from test.helpers import run_schedule
 
 @unittest.skipUnless(Device.DEFAULT == "CL", "Not Implemented")
 class TestInferenceMinKernels(unittest.TestCase):

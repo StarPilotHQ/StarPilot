@@ -103,7 +103,7 @@ class ExportVideo:
     self.frames += 1
 
   def flush(self, end_us):
-    if self.pending is None:
+    if self.pending is None or self.mux is None:
       raise ValueError('Replay export is missing its final frame')
     packet, pts, keyframe = self.pending
     duration = end_us - pts

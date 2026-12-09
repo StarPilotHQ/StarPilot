@@ -382,3 +382,34 @@ class WheelPreferenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+def test_compact_engaged_wheel_stays_white_without_pedal_feedback():
+  state = OnroadState(True, True, 10, None, SpeedLimitObservation(), lateral_active=True, longitudinal_active=True)
+  hud = CompactHudRenderer(Mock(), Path('/unused'))
+  hud._wheel = Mock()
+  with patch.object(rl, 'draw_texture_pro') as draw:
+    hud.render_steering_wheel(state)
+    assert tuple(getattr(draw.call_args.args[-1], key) for key in 'rgb') == (255, 255, 255)
+    hud.render_steering_wheel(replace(state, driver_override_active=True))
+    assert tuple(getattr(draw.call_args.args[-1], key) for key in 'rgb') == (255, 255, 255)
+    draw.reset_mock()
+    hud.render_steering_wheel(replace(state, lateral_active=False))
+    draw.assert_not_called()
+
+
+def test_compact_steer_warning_tints_the_engaged_wheel_without_covering_full_alerts():
+  from opendbc.car.structs import car
+  from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert
+
+  alert = OnroadAlert(AlertSize.SMALL, visual_alert=int(car.CarControl.HUDControl.VisualAlert.steerRequired))
+  state = OnroadState(True, True, 10, None, SpeedLimitObservation(), lateral_active=True, alert=alert)
+  hud = CompactHudRenderer(Mock(), Path('/unused'))
+  hud._wheel = Mock()
+  with patch.object(rl, 'draw_texture_pro') as draw:
+    hud.render_steering_wheel(state)
+    assert tuple(getattr(draw.call_args.args[-1], key) for key in 'rgb') == (255, 115, 0)
+    draw.reset_mock()
+    hud.render_steering_wheel(replace(state, alert=replace(alert, size=AlertSize.FULL)))
+    hud.render_steering_wheel(replace(state, lateral_active=False))
+    draw.assert_not_called()

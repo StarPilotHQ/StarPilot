@@ -18,6 +18,7 @@ DOCUMENT_KEY = 'CurveComfortData'
 LEGACY_KEY = 'CurvatureData'
 MASTER_KEY = 'CurveSpeedController'
 NO_LEAD_KEY = 'CurveSpeedControllerNoLead'
+GENTLE_KEY = 'GentleCurveSlowdown'
 DOCUMENT_LIMIT = 32768
 REFRESH_NS = 1_000_000_000
 

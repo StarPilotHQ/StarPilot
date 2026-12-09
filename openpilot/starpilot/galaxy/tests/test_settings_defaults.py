@@ -1,4 +1,5 @@
 from dataclasses import replace
+from typing import TypedDict
 
 import pytest
 from openpilot.selfdrive.controls.lib.highway_correction_gain import KEY, read_gain
@@ -11,6 +12,7 @@ from unittest import TestCase
 
 from openpilot.starpilot.galaxy.settings import AuthorityContext, SettingsChanged
 from openpilot.starpilot.galaxy.tests import test_settings as fixtures
+from openpilot.starpilot.galaxy.tests.settings_http_fixture import SettingsHttpFixture
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, row_default
 
 
@@ -21,17 +23,18 @@ class TestDefaultRequest(TestCase):
                      dependencies=(('dependency', b'old'),), display_unit='mph',
                      default_value='Vehicle/learned', default_key='torque:friction:mode')
     request = row_default(row)
+    assert request is not None
     self.assertEqual((request.key, request.value, request.expected), ('torque:friction:mode', 'Vehicle/learned', b'saved'))
+    assert request is not None
     self.assertEqual((request.related_source, request.vehicle_fingerprint, request.capability, request.dependencies, request.display_unit),
                      (row.related_source, row.vehicle_fingerprint, row.capability, row.dependencies, row.display_unit))
+    assert request is not None
     self.assertTrue(request.confirmation)
     for changed in (replace(row, available=False), replace(row, page='child'), replace(row, key=''), replace(row, default_value=None)):
       self.assertIsNone(row_default(changed))
 
 
-class TestSettingsDefaults(TestCase):
-  setUp = fixtures.SettingsGatewayTest.setUp
-  page = fixtures.SettingsGatewayTest.page
+class TestSettingsDefaults(fixtures.SettingsGatewayFixture):
 
   def reset(self, page_name, label):
     page = self.page(page_name)
@@ -126,19 +129,24 @@ class TestSettingsDefaults(TestCase):
     self.assertFalse(self.params.get_bool('StockConfidenceBallWidget'))
 
   def test_sound_auto_default_retains_encoding_and_other_volumes(self):
-    self.params.put('EngageVolume', 65, block=True)
+    self.params.put('AccEngageVolume', 65, block=True)
     self.params.put('DisengageVolume', 80, block=True)
-    label = SPECS['EngageVolume'][0]
+    label = SPECS['AccEngageVolume'][0]
     row, intent = self.reset('sounds', label)
     self.assertEqual(row['defaultValue'], 'Auto')
     self.assertTrue(self.confirm(intent))
-    self.assertEqual(self.params.get('EngageVolume'), AUTO)
+    self.assertEqual(self.params.get('AccEngageVolume'), AUTO)
     self.assertEqual(self.params.get('DisengageVolume'), 80)
 
   def test_reset_cannot_supply_value_or_cross_session(self):
     page = self.page('appearance')
     index = next(i for i, row in enumerate(page['rows']) if row['label'] == 'Use StarPilot Widgets')
-    for kwargs in ({'value': 'Off'}, {'draft': {}}, {'value': True}):
+    class ConflictingFields(TypedDict, total=False):
+      value: str | bool
+      draft: dict
+
+    conflicts: tuple[ConflictingFields, ...] = ({'value': 'Off'}, {'draft': {}}, {'value': True})
+    for kwargs in conflicts:
       with self.assertRaises(SettingsChanged):
         self.gateway.preview(page['view'], index, 0, self.session, self.generation, reset_default=True, **kwargs)
     with self.assertRaises(SettingsChanged):
@@ -174,11 +182,7 @@ class TestSettingsDefaults(TestCase):
       self.gateway.preview(page['view'], index, 0, self.session, self.generation, reset_default=True)
 
 
-class TestSettingsDefaultHttp(TestCase):
-  setUp = fixtures.SettingsHttpTest.setUp
-  stop = fixtures.SettingsHttpTest.stop
-  request = fixtures.SettingsHttpTest.request
-  login = fixtures.SettingsHttpTest.login
+class TestSettingsDefaultHttp(SettingsHttpFixture):
 
   def test_authenticated_reset_intent_requires_confirmation(self):
     self.params.put_bool('ShowBrakeStatus', True, block=True)
@@ -223,12 +227,12 @@ def slider(fixture):
   return page, index, page['rows'][index]
 
 
-def test_default_is_zero_percent_with_off_still_at_left(gateway):
+def test_qualified_ioniq_default_is_65_percent_with_off_still_at_left(gateway):
   _, _, row = slider(gateway)
-  assert (row['value'], row['defaultValue'], row['minimum'], row['maximum'], row['unit']) == ('0', '0', 0, 100, '%')
+  assert (row['value'], row['defaultValue'], row['minimum'], row['maximum'], row['unit']) == ('65', '65', 0, 100, '%')
   assert row['step'] == 1 and row['resetAvailable']
   assert '0% is off' in row['reason'] and 'higher values add more smoothing' in row['reason']
-  assert read_gain(gateway.params) == 1
+  assert read_gain(gateway.params, gateway.context.value.cp) == pytest.approx(.415)
   assert read_saved(gateway.params, KEY, 16)[0] is None
 
 
@@ -242,7 +246,7 @@ def test_saved_effect_is_preserved_without_migration(gateway, saved, shown):
 
 
 @pytest.mark.parametrize(('strength', 'gain'), [(0, 1.), (50, .55), (100, .1)])
-def test_higher_strength_saves_more_smoothing_and_default_restores_zero(gateway, strength, gain):
+def test_higher_strength_saves_more_smoothing_and_reset_restores_vehicle_default(gateway, strength, gain):
   page, index, _ = slider(gateway)
   intent = gateway.gateway.preview(page['view'], index, 0, gateway.session, gateway.generation, value=strength)
   assert gateway.gateway.confirm(intent['intent'], gateway.session, gateway.generation)
@@ -251,8 +255,8 @@ def test_higher_strength_saves_more_smoothing_and_default_restores_zero(gateway,
   page, index, _ = slider(gateway)
   intent = gateway.gateway.preview(page['view'], index, 0, gateway.session, gateway.generation, reset_default=True)
   assert gateway.gateway.confirm(intent['intent'], gateway.session, gateway.generation)
-  assert read_gain(gateway.params) == pytest.approx(1.)
-  assert slider(gateway)[2]['value'] == '0'
+  assert read_gain(gateway.params, gateway.context.value.cp) == pytest.approx(.415)
+  assert slider(gateway)[2]['value'] == '65'
 
 
 @pytest.mark.parametrize('value', [-1, 101, float('nan'), float('inf')])
@@ -278,8 +282,8 @@ def test_enrollment_then_galaxy_custom_strength_persists_across_startups(gateway
   from openpilot.starpilot.settings_retirement import retire_settings
   assert gateway.params.get_default_value(KEY) == pytest.approx(10.)
   retire_settings(gateway.params)
-  assert slider(gateway)[2]['value'] == '0'
-  assert read_gain(gateway.params) == pytest.approx(1.)
+  assert slider(gateway)[2]['value'] == '65'
+  assert read_gain(gateway.params, gateway.context.value.cp) == pytest.approx(.415)
   page, index, _ = slider(gateway)
   intent = gateway.gateway.preview(page['view'], index, 0, gateway.session, gateway.generation, value=70)
   assert gateway.gateway.confirm(intent['intent'], gateway.session, gateway.generation)

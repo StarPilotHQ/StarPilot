@@ -30,7 +30,56 @@ def required_document(raw: object) -> dict:
   return document
 
 
-class FeatureSettingsOwnerTests(unittest.TestCase):
+class FeatureSettingsOwnerFixture(unittest.TestCase):
+  def setUp(self):
+    self.temp = tempfile.TemporaryDirectory()
+    self.addCleanup(self.temp.cleanup)
+    self.params = Params(self.temp.name)
+    self.allowed = True
+    self.groups = []
+    self.fingerprint = "TOYOTA COROLLA TSS2"
+    self.owner = FeatureSettingsOwner(self.params, self._authority, vehicle_fingerprint=lambda: self.fingerprint)
+
+  def _authority(self, group):
+    self.groups.append(group)
+    return self.allowed
+
+  def _row(self, page, key):
+    state = self.owner.snapshot(page, parked=True, system_long=True, lateral_context=True, metric=False)
+    return next(row for row in state.rows if row.key == key)
+
+
+class FeatureSettingsOwnerTests(FeatureSettingsOwnerFixture):
+  def test_setting_levels_follow_tuning_and_convenience_policy(self):
+    from openpilot.starpilot.ui.feature_settings_state import SettingLevel
+
+    def snapshot(page):
+      return self.owner.snapshot(page, parked=True, system_long=True, lateral_context=True, metric=False)
+
+    for page in ("torque/developer", "profiles/developer", "tuning", "personalities",
+                 "standard", "traffic", "traffic/braking"):
+      state = snapshot(page)
+      self.assertEqual(state.level, SettingLevel.ADVANCED)
+      self.assertTrue(all(state.row_level(row) == SettingLevel.ADVANCED for row in state.rows))
+    for page, advanced, simple in (
+      ("lane", "LaneCenteringStrength", "LaneCentering"),
+      ("profiles", "profile:stopped_gap", "profile:global_acceleration"),
+      ("lane_change", "lane_change:width", "lane_change:delay"),
+      ("lane_change", "conditional:cem:signal_lane_width_m", "lane_change:auto"),
+      ("conditional/cem", "conditional:cem:speed_mps", "conditional:cem:lead"),
+    ):
+      state = snapshot(page)
+      rows = {row.key: row for row in state.rows}
+      self.assertEqual(state.row_level(rows[advanced]), SettingLevel.ADVANCED)
+      self.assertEqual(state.row_level(rows[simple]), SettingLevel.SIMPLE)
+    state = snapshot("aol")
+    rows = {row.key: row for row in state.rows}
+    for key in ("PauseLateralSpeed", "AolBrakePauseSpeedMps", "LateralResumeDelay"):
+      self.assertEqual(state.row_level(rows[key]), SettingLevel.SIMPLE)
+    for page in ("slc", "curve", "wheel", "data", "power"):
+      state = snapshot(page)
+      self.assertTrue(all(state.row_level(row) == SettingLevel.SIMPLE for row in state.rows))
+
   def test_bolt_wheel_menu_exposes_only_received_buttons(self):
     from opendbc.car.gm.tests.test_bolt_pedal import params
     from opendbc.car.gm.values import CAR
@@ -193,23 +242,6 @@ class FeatureSettingsOwnerTests(unittest.TestCase):
     self.assertTrue(self.owner.apply(reset))
     self.assertEqual(path.read_bytes(), b"0")
 
-  def setUp(self):
-    self.temp = tempfile.TemporaryDirectory()
-    self.addCleanup(self.temp.cleanup)
-    self.params = Params(self.temp.name)
-    self.allowed = True
-    self.groups = []
-    self.fingerprint = "TOYOTA COROLLA TSS2"
-    self.owner = FeatureSettingsOwner(self.params, self._authority, vehicle_fingerprint=lambda: self.fingerprint)
-
-  def _authority(self, group):
-    self.groups.append(group)
-    return self.allowed
-
-  def _row(self, page, key):
-    state = self.owner.snapshot(page, parked=True, system_long=True, lateral_context=True, metric=False)
-    return next(row for row in state.rows if row.key == key)
-
   def test_camera_interceptor_setup_reports_actual_owner_and_preserves_preferences(self):
     from opendbc.car.gm.tests.test_camera_acc_pedal import params
     from opendbc.car.gm.startup_preferences import prepare_disable_longitudinal
@@ -368,17 +400,17 @@ class FeatureSettingsOwnerTests(unittest.TestCase):
     self.assertTrue(self.owner.apply(required_change(self._row("torque", "TurnAssist"))))
     self.assertTrue(VehicleStartupPreferences.read(self.params, enabled=True).turn_assist)
 
-  def test_lane_centering_default_and_saved_off_are_distinct(self):
+  def test_lane_centering_default_and_saved_on_are_distinct(self):
     self.assertIsNone(self.params.get("LaneCentering"))
-    row = self._row("lane", "LaneCentering")
-    self.assertEqual(row.value, "On")
-    self.assertEqual(row.default_value, "On")
-    self.assertIsNone(self.params.get("LaneCentering"))
-    self.params.put_bool("LaneCentering", False, block=True)
     row = self._row("lane", "LaneCentering")
     self.assertEqual(row.value, "Off")
-    self.assertEqual(row.default_value, "On")
-    self.assertFalse(self.params.get_bool("LaneCentering"))
+    self.assertEqual(row.default_value, "Off")
+    self.assertIsNone(self.params.get("LaneCentering"))
+    self.params.put_bool("LaneCentering", True, block=True)
+    row = self._row("lane", "LaneCentering")
+    self.assertEqual(row.value, "On")
+    self.assertEqual(row.default_value, "Off")
+    self.assertTrue(self.params.get_bool("LaneCentering"))
 
   def test_live_lane_owner_maps_only_explicit_keys(self):
     self.params.put_bool("LaneCentering", False, block=True)
@@ -859,10 +891,7 @@ if __name__ == "__main__":
   unittest.main()
 
 
-class TruckTuningFeatureTests(unittest.TestCase):
-  setUp = FeatureSettingsOwnerTests.setUp
-  _authority = FeatureSettingsOwnerTests._authority
-  _row = FeatureSettingsOwnerTests._row
+class TruckTuningFeatureTests(FeatureSettingsOwnerFixture):
 
   def test_truck_saved_choice_exact_owner_and_stale_request(self):
     from opendbc.car.gm.tests.test_ordinary_camera import params
@@ -902,10 +931,7 @@ class TruckTuningFeatureTests(unittest.TestCase):
     self.assertEqual(path.read_bytes(), b'0')
 
 
-class EvPresetFeatureTests(unittest.TestCase):
-  setUp = FeatureSettingsOwnerTests.setUp
-  _authority = FeatureSettingsOwnerTests._authority
-  _row = FeatureSettingsOwnerTests._row
+class EvPresetFeatureTests(FeatureSettingsOwnerFixture):
 
   def test_saved_ev_choice_is_atomic_and_stock_owner_cannot_change_it(self):
     from opendbc.car.gm.tests.test_ordinary_camera import params

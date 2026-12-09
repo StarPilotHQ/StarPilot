@@ -182,7 +182,7 @@ class ReplayController:
     return {'op': 'stop', 'sessionId': session, 'clientId': self.client_id, 'requestId': uuid.uuid4().hex}
 
   def _read_frame(self, key):
-    if key != self.reader_key:
+    if key != self.reader_key or self.reader is None:
       self._close_reader()
       self.reader = self.reader_factory(*key[:3])
       self.reader_key = key
@@ -293,7 +293,7 @@ class ReplayController:
       return
     self.closed = True
     self.autoplay_at = None
-    if self.pending_op == 'start' or self.pending_op == 'status' and not self.own_session:
+    if self.pending is not None and (self.pending_op == 'start' or self.pending_op == 'status' and not self.own_session):
       def stop_late_start(future):
         try:
           response = future.result()
@@ -372,8 +372,9 @@ class ReplayPage(Widget):
     self.texture = self.frame_key = None
 
   def _clear_rail(self):
-    if getattr(self, 'rail_texture', None) is not None:
-      rl.unload_render_texture(self.rail_texture)
+    rail_texture = getattr(self, 'rail_texture', None)
+    if rail_texture is not None:
+      rl.unload_render_texture(rail_texture)
     self.rail_texture = self.rail_key = None
 
   def _rail_size(self):
@@ -648,7 +649,7 @@ class ReplayPage(Widget):
     if not reason and route.get('segments') is not None and len(self._segments()) != count:
       reason = f'{len(self._segments())} of {count} available to play'
     reason = reason or ''
-    self.detail_message = reason.rstrip() + '\n\nReplay timeline: green Chill; cyan AOL; orange Experimental; red alerts; yellow bookmarks.'
+    self.detail_message = reason.rstrip() + '\n\nReplay timeline: green Chill; cyan AOL; orange End to End; red alerts; yellow bookmarks.'
     lines, _ = self._detail_lines(reason, 392)
     for index, line in enumerate(lines[:2]):
       if index == 1:
@@ -739,11 +740,12 @@ class ReplayPage(Widget):
       cards.append(button)
     if self.controller.error:
       cards.append(GreyBigButton('replay unavailable', self.controller.error))
-    self.cards._scroller.items.clear()
-    self.cards._scroller.add_widgets(cards)
+    if self.cards is not None:
+      self.cards._scroller.items.clear()
+      self.cards._scroller.add_widgets(cards)
 
   def _render(self, rect):
-    if self.profile == Profile.COMPACT and self.page == 'routes':
+    if self.profile == Profile.COMPACT and self.page == 'routes' and self.cards is not None:
       self._compact_cards()
       self.cards.render(rect)
       return
@@ -753,7 +755,7 @@ class ReplayPage(Widget):
         self._render_viewer()
       elif self.page == 'detail':
         self._render_detail()
-      elif self.profile == Profile.LARGE:
+      elif self.profile == Profile.LARGE and self.view is not None:
         self.view.render(self._state(), self.input.drag_x, draw_row=self._render_route_row)
 
   def _button(self, label, bounds, enabled=True):
@@ -807,6 +809,7 @@ class ReplayPage(Widget):
           rl.set_texture_filter(self.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
         rl.update_texture(self.texture, frame.data)
         self.frame_key = key
+      assert self.texture is not None
       rl.draw_texture_pro(self.texture, rl.Rectangle(0, 0, frame.width, frame.height), bounds, rl.Vector2(0, 0), 0, rl.WHITE)
     self.controls = ((large or frame is not None) and
                      (owner.status.get('state') != 'playing' or time.monotonic() - self.last_touch < 3))

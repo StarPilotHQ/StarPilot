@@ -70,7 +70,7 @@ class GmLiveSource:
         return None
       profiles = parse_document(raw)
       profile = profiles.get(self.capability['fingerprint'])
-      if binding_matches(profile, self.capability):
+      if profile is not None and profile.flm is not None and binding_matches(profile, self.capability):
         self.surface = profile.flm.selected()
     except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError):
       pass

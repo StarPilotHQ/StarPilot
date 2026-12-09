@@ -7,7 +7,7 @@ from opendbc.car.subaru.interface import CarInterface
 from opendbc.car.subaru.sng import StopAndGo, SUPPORTED, prepare, selected
 from opendbc.car.subaru.sng_sender import replacement
 from opendbc.car.subaru.software_cruise import prepare as prepare_software, selected as software_selected
-from opendbc.car.subaru.values import CAR
+from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS
 
 
 @pytest.mark.parametrize('candidate', list(CAR))
@@ -46,11 +46,11 @@ def test_one_bounded_departure_burst_and_no_old_request_after_disable():
   assert owner.update(cc, cs, 101) == (False, False)
 
 
-def test_dom_global_hold_timing_and_clear_on_lead_loss():
+def test_hold_readiness_after_settling_and_clear_on_lead_loss():
   owner = StopAndGo()
   cc, cs = state()
   pulses = [frame for frame in range(111) if owner.update(cc, cs, frame)[1]]
-  assert pulses == [51, 52, 53, 54, 55, 106, 107, 108, 109, 110]
+  assert pulses == list(range(51, 111))
   cs.close_distance += 0.02
   assert owner.update(cc, cs, 111)[0]
   cc.hudControl.leadVisible = False
@@ -145,13 +145,15 @@ def test_sng_standstill_request_withdrawal_is_exact_and_does_not_grant_axis():
   # Non-Legacy Subarus keep upstream standstill-only inhibit even with initial_wait=True.
   stopped.brakePressed = True
   assert not sng_standstill_lateral_inhibit(cp, stopped, initial_wait=True)
-  # Legacy 2025 rolling with foot lightly on brake waits before Panda's initial !brake_pressed grant, then releases once brake lifts.
-  legacy_cp = CarInterface.get_params(CAR.SUBARU_LEGACY_2025, gen_empty_fingerprint(), [], False, False, False)
-  legacy_cp.alternativeExperience = 32
-  assert sng_standstill_lateral_inhibit(legacy_cp, stopped, initial_wait=True)
-  assert not sng_standstill_lateral_inhibit(legacy_cp, stopped, initial_wait=False)
-  stopped.brakePressed = False
-  assert not sng_standstill_lateral_inhibit(legacy_cp, stopped, initial_wait=True)
+  # Legacy 2025 + siblings rolling with foot lightly on brake wait before Panda's initial !brake_pressed grant, then release once brake lifts.
+  for car_id in sorted(FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}):
+    stopped.brakePressed = True
+    legacy_cp = CarInterface.get_params(car_id, gen_empty_fingerprint(), [], False, False, False)
+    legacy_cp.alternativeExperience = 32
+    assert sng_standstill_lateral_inhibit(legacy_cp, stopped, initial_wait=True)
+    assert not sng_standstill_lateral_inhibit(legacy_cp, stopped, initial_wait=False)
+    stopped.brakePressed = False
+    assert not sng_standstill_lateral_inhibit(legacy_cp, stopped, initial_wait=True)
   cp.openpilotLongitudinalControl = True
   stopped.standstill = True
   assert not sng_standstill_lateral_inhibit(cp, stopped)

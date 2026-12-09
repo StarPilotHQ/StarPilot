@@ -163,7 +163,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     body = json.dumps([{ "repeated_setting": n, "label": "Galaxy ✨" } for n in range(1000)]).encode()
     def response(request):
       return {"id": request["id"], "status": 200, "headers": {}, "body": base64.b64encode(body).decode()}
-    self.proxy.handle = response  # ty: ignore[invalid-assignment]
+    self.proxy.handle = response
     await self.submit()
     self.assertTrue(all(len(p) <= 180 for p in self.state.response))
     legacy_count = len(self.state.response)
@@ -181,7 +181,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     body = json.dumps([{ "repeated_setting": n } for n in range(1000)]).encode()
     def response(request):
       return {"id": request["id"], "status": 200, "headers": {}, "body": base64.b64encode(body).decode()}
-    self.proxy.handle = response  # ty: ignore[invalid-assignment]
+    self.proxy.handle = response
     await self.submit(response_codec=2, response_flow="read-stream")
     count = len(self.state.response)
     self.assertGreater(count, 1)
@@ -223,7 +223,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     def response(request):
       self.proxy.calls += 1
       return {"id": request["id"], "status": 200, "headers": {}, "body": base64.b64encode(body).decode()}
-    self.proxy.handle = response  # ty: ignore[invalid-assignment]
+    self.proxy.handle = response
     return body
 
   async def test_notifications_are_bounded_and_verified_before_final_ack(self):

@@ -74,19 +74,26 @@ class TestProjectionMap(unittest.TestCase):
     layout = self.layout(enabled=True, x=100, y=200, width=640, height=480, opacity=45)
     view = projection.ProjectionOnroad(dependencies=native, viewport=(2880, 1080), customization=layout)
     self.assertIsInstance(view.map, FakeMap)
+    assert view.map is not None
     self.assertIs(view.map.fonts, view.fonts)
     self.assertEqual(view.onroad.map_layer, view._map_layer)
     view.prepare()
+    assert view.map is not None
     self.assertEqual(view.map.prepared, [], "nothing to prepare while offroad")
     native.ui_state.started = True
     view.prepare()
+    assert view.map is not None
     self.assertEqual(view.map.prepared, [("map input", 640, 480)])
+    assert view.map_feed is not None
     self.assertEqual(view.map_feed.reads, [native.ui_state.sm])
+    assert view.map_feed is not None
     self.assertEqual(view.map_feed.destinations, [None], "no favorites: the feed keeps navigation's own name")
     view._map_layer(None, None)
+    assert view.map is not None
     self.assertEqual(view.map.drawn, [((100, 200, 640, 480), 0.45)])
     overlay = view.map
     view.close()
+    assert overlay is not None
     self.assertTrue(overlay.closed)
 
   def test_older_dependencies_without_a_map_still_work(self):
@@ -121,6 +128,7 @@ class TestProjectionMap(unittest.TestCase):
     off["widgets"]["nav_map"]["enabled"] = False
     view.apply_layout(off)
     view.prepare()
+    assert overlay is not None
     self.assertTrue(overlay.closed)
     self.assertIsNone(view.map)
     self.assertIsNone(view.onroad.map_layer)

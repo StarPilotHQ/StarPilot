@@ -47,12 +47,14 @@ def apply(cp):
 
 
 def configured(cp):
+  if cp is None or not cp.flags & int(ToyotaFlags.RADAR_CAN_FILTER):
+    return False
   from opendbc.car.toyota.pedal_composite import parent_cp
   cp = parent_cp(cp)
-  if cp is not None and cp.carFingerprint == CAR.TOYOTA_MATRIX_RETROFIT:
+  if cp.carFingerprint == CAR.TOYOTA_MATRIX_RETROFIT:
     from opendbc.car.toyota import matrix_filter
     return matrix_filter.configured(cp, length=4)
-  if (cp is None or cp.brand != 'toyota' or cp.carFingerprint not in PROFILES or cp.notCar or cp.passive or cp.dashcamOnly or
+  if (cp.brand != 'toyota' or cp.carFingerprint not in PROFILES or cp.notCar or cp.passive or cp.dashcamOnly or
       cp.secOcRequired or not cp.pcmCruise or len(cp.safetyConfigs) != 1 or
       cp.steerControlType != structs.CarParams.SteerControlType.torque):
     return False

@@ -163,8 +163,14 @@ class TestCoastIdle(unittest.TestCase):
               del sm.data[name]
             else:
               sm.data[name] = replacement
-            expected = KeyError if replacement is None and name == 'deviceState' else \
-                       (AttributeError, KjException) if name == 'deviceState' and replacement.schema == structs.CarParams.schema else FallbackReached
+            if name != 'deviceState':
+              expected = FallbackReached
+            elif replacement is None:
+              expected = KeyError
+            elif replacement.schema == structs.CarParams.schema:
+              expected = (AttributeError, KjException)
+            else:
+              expected = FallbackReached
             with self.subTest(name=name, replacement=type(replacement)), \
                  patch('openpilot.starpilot.saved_source.read_saved', side_effect=FallbackReached):
               with self.assertRaises(expected):

@@ -794,6 +794,26 @@ class TestSingleLineTracking(unittest.TestCase):
       applied = controller.guard_applied(m, base, first.candidate_curvature, base, speed, .1) - base
       self.assertAlmostEqual(applied, first.correction, delta=1e-12)
 
+  def test_guard_rejection_of_clipped_step_preserves_the_rest_of_the_correction(self):
+    speed = 22.
+    for sign in (-1., 1.):
+      controller = LaneCenteringController()
+      source = observation(model(left=-1.8, right=1.8, path=0.), base_curvature=0., speed_mps=speed,
+                           measured_curvature=0., lateral_delay_s=.3)
+      controller.update(source)
+      controller._correction = sign * .3 / speed ** 2
+      rejected_step = sign * .05 / speed ** 2
+
+      applied = controller.guard_applied(source.model, 0., rejected_step, 0., speed, .3)
+
+      self.assertEqual(applied, 0.)
+      self.assertAlmostEqual(controller._correction * speed ** 2, sign * .25)
+      following = controller.update(source)
+      self.assertLessEqual(abs(following.correction - sign * .25 / speed ** 2) * speed ** 2, .01 + 1e-12)
+
+      self.assertEqual(controller.guard_applied(source.model, 0., rejected_step, 0., speed, None), 0.)
+      self.assertEqual(controller._correction, 0.)
+
   def test_nudge_build_and_reversal_respect_lateral_acceleration_rate(self):
     for speed in (5., 20., 35.):
       controller = LaneCenteringController()
@@ -1242,3 +1262,52 @@ class TestVehicleClearance(unittest.TestCase):
     for height in (True, 0., math.nan, math.inf, 4.):
       self.assertFalse(BodyDimensions(1.88, 4.855, height).valid)
 
+
+
+class TestCamryHighwayCentering(unittest.TestCase):
+  def test_small_centering_correction_is_damped_at_speed(self):
+    source = observation(model(left=-1.67, right=1.93), base_curvature=0., measured_curvature=0.,
+                         speed_mps=26., lateral_delay_s=.32)
+    baseline = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), source, 300, following=False)
+    damped = TestCurvePositionFeedback.run_fresh(LaneCenteringController(damp_centered_highway=True), source, 300, following=False)
+    self.assertGreater(baseline.correction, 0.)
+    self.assertAlmostEqual(damped.correction / baseline.correction, .25, places=4)
+
+  def test_full_correction_remains_at_lower_speed_or_with_more_displacement(self):
+    for speed, left, right in ((17., -1.67, 1.93), (26., -1.40, 2.20)):
+      with self.subTest(speed=speed):
+        source = observation(model(left=left, right=right), base_curvature=0., measured_curvature=0.,
+                             speed_mps=speed, lateral_delay_s=.32)
+        baseline = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), source, 300, following=False)
+        damped = TestCurvePositionFeedback.run_fresh(LaneCenteringController(damp_centered_highway=True), source, 300, following=False)
+        self.assertGreater(baseline.correction, 0.)
+        self.assertEqual(damped, baseline)
+
+  def test_sustained_position_feedback_stays_active(self):
+    source = observation(model(left=-1.58, right=2.02), base_curvature=0., measured_curvature=0.,
+                         speed_mps=26., lateral_delay_s=.32)
+    baseline = LaneCenteringController()
+    damped = LaneCenteringController(damp_centered_highway=True)
+    for controller in (baseline, damped):
+      TestCurvePositionFeedback.run_fresh(controller, source, 300, following=False)
+    self.assertGreater(baseline._position_trim, 0.)
+    self.assertEqual(damped._position_trim, baseline._position_trim)
+
+
+class TestCenteredDamping(unittest.TestCase):
+  def test_reinforcement_is_reduced_but_needed_correction_is_preserved(self):
+    for speed, base, offset, damped in ((11., .001, .13, True), (16., -.0005, -.13, True),
+                                        (11., -.001, .13, False), (11., .001, .4, False),
+                                        (11., .005, .13, False), (25., .0002, .13, False)):
+      with self.subTest(speed=speed, base=base, offset=offset):
+        source = TestCurvePositionFeedback.source(-offset, base, authority=0.)
+        source = replace(source, speed_mps=speed, lateral_delay_s=.25)
+        with patch('openpilot.starpilot.lateral.lane_centering._damp_centering_reinforcement', side_effect=lambda correction, *_: correction):
+          baseline = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), source, 80, following=False)
+        candidate = TestCurvePositionFeedback.run_fresh(LaneCenteringController(), source, 80, following=False)
+        self.assertGreater(abs(baseline.correction), 0.)
+        if damped:
+          self.assertLess(abs(candidate.correction), .5 * abs(baseline.correction))
+          self.assertGreater(candidate.correction * baseline.correction, 0.)
+        else:
+          self.assertEqual(candidate, baseline)

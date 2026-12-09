@@ -4,7 +4,9 @@ from opendbc.car.hyundai import radar_interface
 from opendbc.car.hyundai.tests.test_dom_radar_complete_paths import CASES, bank, factory
 
 
-@pytest.mark.parametrize('name,dbc,bus,start,count,length,lka', [case for case in CASES if 'mrr35' in case[1]])
+@pytest.mark.parametrize('name,dbc,bus,start,count,length,lka', [
+  case for case in CASES if any(layout in case[1] for layout in ('mrr35', 'mando_front', 'mrr30', '210_21f'))
+])
 def test_projected_radar_matches_complete_decoder(monkeypatch, name, dbc, bus, start, count, length, lka):
   cp = factory(name, bus, start, count, length, lka)
   projected = radar_interface.RadarInterface(cp)

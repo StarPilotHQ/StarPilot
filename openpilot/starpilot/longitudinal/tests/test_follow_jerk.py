@@ -8,7 +8,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPl
 from openpilot.selfdrive.controls.plannerd import update_curve_frame
 from openpilot.starpilot.curve_speed.host import CurveHost
 from openpilot.starpilot.longitudinal.follow_jerk import FollowJerk
-from openpilot.starpilot.longitudinal.force_stop import StopPlan
+from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
 from openpilot.starpilot.longitudinal.profile_runtime import ProfileTuning
 from openpilot.starpilot.longitudinal.tests.test_lead_approach_planner import Frame, DRIVE_NS
 
@@ -97,6 +97,7 @@ class FollowJerkTests(unittest.TestCase):
                      force_stop_provider=lambda headway: (headways.append(headway) or StopPlan(model_ns=1, forcing=True)))
     self.assertFalse(planner.force_stop_plan.forcing)
     self.assertEqual(recorded[-1], 1.75)
+    assert planner.last_profile is not None
     self.assertEqual(headways, [planner.last_profile.follow_seconds])
     self.assertEqual(detected.call_args.kwargs['t_follow_s'], headways[0])
     self.assertEqual(planner.mpc.solution_status, 0)

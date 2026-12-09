@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -39,7 +40,8 @@ def test_solid_ribbon_preserves_color_and_skips_shader():
   points = geometry_fixture(66, 'float64', 2)
   color = rl.Color(18, 140, 229, 91)
   draws = []
-  with patch.object(polygon.ShaderState, 'get_instance', side_effect=AssertionError('solid does not need shader')), \
+  with patch.object(rl, 'cpu', SimpleNamespace(software=False), create=True), \
+       patch.object(polygon.ShaderState, 'get_instance', side_effect=AssertionError('solid does not need shader')), \
        patch.object(rl, 'begin_shader_mode') as begin, patch.object(rl, 'end_shader_mode') as end, \
        patch.object(rl, 'draw_triangle_strip', side_effect=lambda vertices, count, tint:
                     draws.append((pointer_vertices(vertices, count), tint))):
@@ -54,19 +56,22 @@ def test_solid_ribbon_preserves_color_and_skips_shader():
 def test_gradient_preserves_uniforms_and_shader_draw_order():
   with patch.object(polygon.ShaderState, '_instance', None):
     state = polygon.ShaderState()
-  state.shader = object()
-  state.locations = {name: name for name in state.locations}
+  state.shader = rl.Shader()
+  names = dict(enumerate(state.locations))
+  state.locations = {name: location for location, name in names.items()}
   events = []
   state.initialize = Mock(side_effect=lambda: events.append('initialize'))
   uniforms = {}
   gradient = polygon.Gradient((.25, .75), (1, 0), [rl.Color(255, 0, 128, 64), rl.Color(0, 255, 32, 192)], [-.5, 1.5])
   points = geometry_fixture(5, 'float32', 1)
 
-  def uniform(shader, name, value, kind):
+  def uniform(shader, location, value, kind):
+    name = names[location]
     events.append(name)
     uniforms[name] = (value.x, value.y) if name in ('gradientStart', 'gradientEnd') else value[0]
 
-  def uniform_array(shader, name, value, kind, count):
+  def uniform_array(shader, location, value, kind, count):
+    name = names[location]
     events.append(name)
     uniforms[name] = list(value[0:count * (4 if name == 'gradientColors' else 1)])
 
@@ -75,7 +80,8 @@ def test_gradient_preserves_uniforms_and_shader_draw_order():
     np.testing.assert_array_equal(pointer_vertices(vertices, count), polygon.triangulate(points))
     assert tint == rl.WHITE
 
-  with patch.object(polygon.ShaderState, 'get_instance', return_value=state), \
+  with patch.object(rl, 'cpu', SimpleNamespace(software=False), create=True), \
+       patch.object(polygon.ShaderState, 'get_instance', return_value=state), \
        patch.object(rl, 'set_shader_value', side_effect=uniform), \
        patch.object(rl, 'set_shader_value_v', side_effect=uniform_array), \
        patch.object(rl, 'begin_shader_mode', side_effect=lambda shader: events.append('begin')), \

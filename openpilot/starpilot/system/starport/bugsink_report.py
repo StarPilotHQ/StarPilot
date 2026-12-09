@@ -210,7 +210,8 @@ def session_sdp(events: list[dict]) -> dict:
 def session_setup(events: list[dict]) -> dict:
   """The setup type and profile the owner chose, as recorded when the session started."""
   start = next((event for event in events if event["event"] == "session_start"), {})
-  setup = start.get("setup") if isinstance(start.get("setup"), dict) else {}
+  setup = start.get("setup")
+  setup = setup if isinstance(setup, dict) else {}
   kind = setup.get("type")
   return {key: value for key, value in (
     ("type", kind if kind in SETUP_TYPES else None),
@@ -282,7 +283,8 @@ def session_strategy(events: list[dict], setup: dict) -> dict:
     return {}
   ready = next((event for event in reversed(events) if event["event"] == "video_setup"), {})
   reply = next((event for event in events if event["event"] == "bootstrap_version_reply"), {})
-  mode = ready.get("mode") if isinstance(ready.get("mode"), dict) else {}
+  mode = ready.get("mode")
+  mode = mode if isinstance(mode, dict) else {}
   # Only a wireless bootstrap has a version reply; the modern one is logged, the standard one is its absence.
   style = reply.get("style") or ("standard" if any(event["event"] == "bootstrap_start_response" for event in events) else None)
   strategy = {"profile": setup.get("profile"), "window_offered": ready.get("window"), "window_used": ready.get("used_window"),
@@ -355,6 +357,7 @@ def session_record(path: Path) -> dict:
     "stalls": report["health"],
     "wifi_security": report["wifi"].get("security") or None,
     "tls": report["tls"].get("version") or None,
+    "certificate": report.get("certificate") or None,
     "head_unit": {key: car[key] for key in ("head_unit_make", "head_unit_model", "head_unit_software_version",
                                             "car_make", "car_model", "car_year") if car.get(key)},
     "series": stats_series(events),
@@ -568,6 +571,7 @@ def drive_event(sessions: list[dict]) -> dict:
             for session in watched[-3:] if session.get("_system")}
   extra = extra_logs(watched[-1]) if watched else {}
   reasons = sorted({reason for session in watched for reason in session["attention"]})
+  certificate = next((s["certificate"] for s in reversed(sessions) if s.get("certificate")), {})
   event = {
     "message": message,
     "level": {"streamed": "info", "recovered": "info", "failed": "error"}.get(summary["outcome"], "warning"),
@@ -580,6 +584,8 @@ def drive_event(sessions: list[dict]) -> dict:
              "aa.failures": str(len(failures)),
              # Low-cardinality choices only; long values (offered modes, strategy) live in the contexts below.
              **({"aa.setup_type": setup["type"]} if setup.get("type") else {}),
+             **({"aa.cert": certificate["sha256"]} if certificate.get("sha256") else {}),
+             **({"aa.cert_app_version": certificate["app_version"][:40]} if certificate.get("app_version") else {}),
              **({"aa.adapter_model": setup["profile"]} if setup.get("profile") else {}),
              **({"aa.profile_source": setup["profile_source"]} if setup.get("profile_source") else {}),
              **({"aa.phone_address_sent": "yes" if sent else "no"} if sent is not None else {}),

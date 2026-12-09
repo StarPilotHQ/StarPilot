@@ -17,9 +17,13 @@ from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.honda.values import CAR as HONDA_CAR, accord_angle_steer_ratio
+from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR
+from opendbc.car.toyota import radar_filter
+from opendbc.car.toyota.values import CAR as TOYOTA_CAR, ToyotaFlags
+from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
-from openpilot.selfdrive.controls.lib.highway_correction_gain import HighwayCorrectionGain, predicted_lateral_accels, read_gain
+from openpilot.selfdrive.controls.lib.highway_correction_gain import HighwayCorrectionGain, read_gain
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.lateral_controller_factory import create_lateral_controller
@@ -62,7 +66,7 @@ from openpilot.starpilot.lateral.lane_runtime import LaneCenteringHost, runtime_
 from openpilot.starpilot.lateral.live_preferences import LiveSteeringPreferences
 from openpilot.starpilot.lateral.torque_runtime import TorqueHost, runtime_enabled as torque_runtime_enabled
 from openpilot.starpilot.feature_capabilities import lateral_supported
-from openpilot.starpilot.lateral.controller_selection import learning_allowed, read_selection
+from openpilot.starpilot.lateral.controller_selection import ControllerMode, learning_allowed, read_selection
 from openpilot.starpilot.lateral.gain_runtime import create_gain_owner
 from openpilot.starpilot.flm.global_runtime import GlobalRuntime
 from openpilot.starpilot.flm.evidence_hooks import control_message
@@ -111,7 +115,9 @@ class Controls:
     from openpilot.starpilot.car.volkswagen.model_smoothing import ControlSmoothing
     self.volkswagen_smoothing = ControlSmoothing(self.CP)
     from openpilot.starpilot.car.hyundai.model_smoothing import seconds as kona_smoothing
+    from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
     self.kona_smoothing = kona_smoothing(self.CP)
+    self.bolt_smoothing = bolt_smoothing(self.CP)
 
     self.CI = interfaces[self.CP.carFingerprint](self.CP)
     self.hyundai_lateral_fault = LateralFaultLatch(self.CP.carFingerprint)
@@ -170,17 +176,24 @@ class Controls:
     self._prev_cruise_available = False
     self._prev_aol_enabled: bool | None = None
     self._prev_lkas_button_pressed = False
-    if self.CP.carFingerprint == "SUBARU_LEGACY_2025":
+    if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
       self._refresh_subaru_aol_setting(0, force=True)
-    self.lane_centering_controller = (
-      LaneCenteringController(body=interface_dimensions(self.CI, self.CP), body_required=True) if predict_lane_clearance else LaneCenteringController()
+    camry_highway_damping = (self.CP.carFingerprint == TOYOTA_CAR.TOYOTA_CAMRY and bool(self.CP.flags & ToyotaFlags.HYBRID) and
+                             self.CP.openpilotLongitudinalControl and radar_filter.configured(self.CP) and
+                             self.lateral_controller_selection.mode == ControllerMode.STARPILOT)
+    self.lane_centering_controller = LaneCenteringController(
+      body=interface_dimensions(self.CI, self.CP) if predict_lane_clearance else None,
+      body_required=predict_lane_clearance,
+      damp_centered_highway=camry_highway_damping,
     )
     self.highway_correction_gain = HighwayCorrectionGain()
     self.highway_smoothing_supported = lateral_supported(self.CP)
     self.live_steering_preferences = (
-      LiveSteeringPreferences(self.params) if self.highway_smoothing_supported and os.getenv("REPLAY") != "1" else None)
+      LiveSteeringPreferences(self.params, self.CP) if self.highway_smoothing_supported and os.getenv("REPLAY") != "1" else None)
     preferences = self.live_steering_preferences
-    self.highway_gain = (preferences.current.highway_gain if preferences is not None else read_gain(self.params)) if self.highway_smoothing_supported else 1.0
+    self.highway_gain = 1.0
+    if self.highway_smoothing_supported:
+      self.highway_gain = preferences.current.highway_gain if preferences is not None else read_gain(self.params, self.CP)
     self.lateral_pause = LateralPause(read_lateral_pause(self.params), self.params)
     self.lane_change_preferences = LiveLaneChangePolicy(
       self.params, now_ns=0 if os.getenv('REPLAY') == '1' else time.monotonic_ns(),
@@ -432,7 +445,7 @@ class Controls:
         and not any(e.overrideLongitudinal for e in self.sm['onroadEvents'])
       )
 
-      if diagnostic_entry is not None:
+      if diagnostic_entry is not None and diagnostic_observer is not None:
         diagnostic_gate = diagnostic_observer.capture(self.sm, now_ns)
         diagnostic_native = native
         diagnostic_initial_lateral = bool(CC.latActive)
@@ -494,29 +507,30 @@ class Controls:
 
     CC.latActive = bool(CC.latActive and pause_allowed)
 
-    if self.torque_host is not None:
+    torque_host = self.torque_host
+    if torque_host is not None:
       # The optional source must not keep an active torque request through lost car state.
       CC.latActive = bool(CC.latActive and CS.canValid and not CS.canTimeout)
       now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
-      tune = self.torque_host.sample(self.sm, now_ns=now_ns, lat_active=bool(CC.latActive))
+      tune = torque_host.sample(self.sm, now_ns=now_ns, lat_active=bool(CC.latActive))
       from openpilot.starpilot.flm.native_baseline import apply_native_refinement
       from openpilot.starpilot.lateral.torque_tuning import TorqueSource
 
       native_applied = bool(
         self.torque_learning_allowed
         and tune.source == TorqueSource.LEARNED
-        and self.torque_host.settings.user_factor is None
-        and self.torque_host.settings.user_friction is None
-        and apply_native_refinement(self.LaC, self.CP, self.sm, now_ns=now_ns, host=True, apply=lambda: self.torque_host.apply(self.LaC, tune))
+        and torque_host.settings.user_factor is None
+        and torque_host.settings.user_friction is None
+        and apply_native_refinement(self.LaC, self.CP, self.sm, now_ns=now_ns, host=True, apply=lambda: torque_host.apply(self.LaC, tune))
       )
       if not native_applied:
-        self.torque_host.apply(self.LaC, tune)
+        torque_host.apply(self.LaC, tune)
       if not CC.latActive:
         self.LaC.pid.reset()
 
     if cycle_timing is not None:
       cycle_timing.mark()
-    legacy_2025 = self.CP.carFingerprint == "SUBARU_LEGACY_2025"
+    legacy_2025 = self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}
     if legacy_2025:
       mode_now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
       self._refresh_subaru_aol_setting(mode_now_ns)
@@ -629,7 +643,7 @@ class Controls:
     elif getattr(self, 'model_turn_assist', None) is not None:
       self.model_turn_assist.reset()
       self.model_turn_assist.twitch_guard_armed = update_twitch_guard(False, CS.vEgo, CS.standstill)
-    if not assist_ready and self.CP.carFingerprint == "SUBARU_LEGACY_2025":
+    if not assist_ready and self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
       subaru_gear_ok = CS.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low, car.CarState.GearShifter.manumatic)
       if self.sm.all_checks(['modelV2']) and not CS.steerFaultTemporary and not CS.steerFaultPermanent and subaru_gear_ok:
         self.subaru_twitch_guard_armed = update_twitch_guard(self.subaru_twitch_guard_armed, CS.vEgo, CS.standstill)
@@ -640,19 +654,23 @@ class Controls:
     kona_tau = getattr(self, "kona_smoothing", 0.)
     from openpilot.starpilot.car.subaru.smoothing import seconds as subaru_smooth_seconds, control_maximum
 
-    lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + subaru_smooth_seconds(CS.vEgo, control_maximum(self)) + kona_tau
+    lat_delay = (self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS + subaru_smooth_seconds(CS.vEgo, control_maximum(self)) +
+                 kona_tau + getattr(self, "bolt_smoothing", 0.))
     if getattr(self, "volkswagen_smoothing", None) is not None:
       lat_delay += self.volkswagen_smoothing.seconds(int(self.sm.logMonoTime["modelV2"]), time.monotonic_ns())
+      if isinstance(self.LaC, LatControlTorque) and self.LaC.chronos_response is not None:
+        self.LaC.chronos_active = (self.volkswagen_smoothing.chronos_active and not model_v2.big and
+                                           self.sm.all_checks(['modelV2']))
 
     if self.highway_smoothing_supported:
       preferences = getattr(self, "live_steering_preferences", None)
       if preferences is not None:
         self.highway_gain = preferences.current.highway_gain
       elif self.sm.frame % 100 == 0:
-        self.highway_gain = read_gain(self.params)
+        self.highway_gain = read_gain(self.params, self.CP)
       predicted = None
       if self.sm.all_checks(['modelV2']):
-        predicted = predicted_lateral_accels(model_v2.position.t, model_v2.velocity.x, model_v2.orientationRate.z)
+        predicted = self.highway_correction_gain.predict(model_v2)
       # before lane centering so its guard measures only its own correction against the smoothed base
       new_desired_curvature = self.highway_correction_gain.update(
         new_desired_curvature,
@@ -727,9 +745,12 @@ class Controls:
       turn_assist=assist, intersection_turn=intersection_turn,
     )
     new_desired_curvature = limit_rate(CS.vEgo, previous_curvature, new_desired_curvature, factor)
-    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, previous_curvature, new_desired_curvature, lp.roll)
+    accel_limit = 4.0 if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_I30_2026 else None
+    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, previous_curvature, new_desired_curvature, lp.roll,
+                                                               absolute_lat_accel_limit=accel_limit)
     if self.last_lane_centering_result is not None and self.last_lane_centering_result.correction != 0.0:
-      baseline_curvature, _ = clip_curvature(CS.vEgo, previous_curvature, limit_rate(CS.vEgo, previous_curvature, lane_base_curvature, factor), lp.roll)
+      baseline_curvature, _ = clip_curvature(CS.vEgo, previous_curvature, limit_rate(CS.vEgo, previous_curvature, lane_base_curvature, factor),
+                                            lp.roll, absolute_lat_accel_limit=accel_limit)
       guarded = self.lane_centering_controller.guard_applied(model_v2, baseline_curvature, self.desired_curvature, self.curvature, CS.vEgo, lane_delay)
       if guarded != self.desired_curvature:
         self.desired_curvature = guarded
@@ -891,7 +912,7 @@ class Controls:
     hudControl.leadDistanceBars = self.sm['selfdriveState'].personality.raw + 1
     hudControl.visualAlert = self.sm['selfdriveState'].alertHudVisual
 
-    if self.CP.carFingerprint == "SUBARU_LEGACY_2025":
+    if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025}:
       lines_allowed = bool(
         CS.cruiseState.available and (
           (self.aol_enabled_setting and not self.lateral_off) or

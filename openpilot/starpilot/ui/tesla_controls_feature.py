@@ -33,7 +33,7 @@ SET_SPEED_NEEDS = 'Set Speed To needs Comma can set speed on Tesla dashboard tur
 # Every settings key these rows use (each control, and its speed when it is on Set Speed To).
 KEYS = frozenset(PREFIX + name + suffix for name in TESLA_INPUTS for suffix in ('', ':speed'))
 OPTIONS = {'Unassigned': '', 'Set Speed To': SPEED_SET, 'Resume Speed Limit + Offset': SPEED_RESUME, 'Cycle Driving Personality': CYCLE_PERSONALITY,
- 'Bookmark': BOOKMARK, 'Experimental Mode': EXPERIMENTAL, 'Force Coasting': FORCE_COAST, 'Pulse and Glide': PULSE_GLIDE,
+ 'Bookmark': BOOKMARK, 'End to End': EXPERIMENTAL, 'Force Coasting': FORCE_COAST, 'Pulse and Glide': PULSE_GLIDE,
  'Disengage Openpilot': DISENGAGE, 'Take Comma Selfie': SELFIE, 'Toggle Screen Off': SCREEN_OFF, 'Traffic Mode': TRAFFIC, 'Switchback Mode': SWITCHBACK}
 for key in (*[k for keys in FEATURE_KEYS.values() for k in keys], *APPEARANCE_KEYS):
   if key not in OPTIONS.values():

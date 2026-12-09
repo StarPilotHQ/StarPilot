@@ -40,18 +40,21 @@ def test_jetlink_gets_the_frames_delay_before_every_run():
              any(isinstance(child, ast.Call) and ast.unparse(child.func) == "model.run" for child in ast.walk(node)))
   assert (line("subaru_tau = subaru_smooth_seconds(v_ego, subaru_smoothing)") <
           line("volkswagen_tau = volkswagen_smoothing(CP, receipt_owner.load)") <
-          line("lat_delay = sm['lateralDelay'].lateralDelay + LAT_SMOOTH_SECONDS + subaru_tau + volkswagen_tau + kona_tau") <
+          line("steering_smoothing = subaru_tau + volkswagen_tau + kona_tau + bolt_tau") <
+          line("lat_delay = sm['lateralDelay'].lateralDelay + LAT_SMOOTH_SECONDS + steering_smoothing") <
           line("model.lat_delay = lat_delay") < run)
   assignments = {ast.unparse(node.targets[0]): node for node in statements if isinstance(node, ast.Assign)}
   # Reuse the same joined runner across frames: each write must include the current delay and smoothing.
   model = SimpleNamespace(lat_delay=-1.)
-  for delay, subaru_tau, volkswagen_tau, kona_tau in ((.1, 0., 0., 0.), (.25, .4, 0., 0.), (.05, 2., 0., 0.),
-                                                     (.2, 0., .3, 0.), (.15, .4, .3, 0.), (.3, 0., 0., .1), (.1, 0., 0., 0.)):
+  for delay, subaru_tau, volkswagen_tau, kona_tau, bolt_tau in (
+    (.1, 0., 0., 0., 0.), (.25, .4, 0., 0., 0.), (.05, 2., 0., 0., 0.),
+    (.2, 0., .3, 0., 0.), (.15, .4, .3, 0., 0.), (.3, 0., 0., .1, 0.), (.2, 0., 0., 0., .1), (.1, 0., 0., 0., 0.),
+  ):
     env = {"sm": {"lateralDelay": SimpleNamespace(lateralDelay=delay)}, "LAT_SMOOTH_SECONDS": .03,
-           "subaru_tau": subaru_tau, "volkswagen_tau": volkswagen_tau, "kona_tau": kona_tau, "model": model}
-    code = ast.Module(body=[assignments["lat_delay"], assignments["model.lat_delay"]], type_ignores=[])
+           "subaru_tau": subaru_tau, "volkswagen_tau": volkswagen_tau, "kona_tau": kona_tau, "bolt_tau": bolt_tau, "model": model}
+    code = ast.Module(body=[assignments[name] for name in ("steering_smoothing", "lat_delay", "model.lat_delay")], type_ignores=[])
     exec(compile(ast.fix_missing_locations(code), str(MODEL_SOURCE), "exec"), env)
-    assert model.lat_delay == pytest.approx(delay + .03 + subaru_tau + volkswagen_tau + kona_tau)
+    assert model.lat_delay == pytest.approx(delay + .03 + subaru_tau + volkswagen_tau + kona_tau + bolt_tau)
 
 
 @pytest.mark.parametrize("runner_chestnut,stored_active", [(True, False), (True, True), (False, True), (False, False)])
@@ -68,6 +71,7 @@ def test_inference_failure_uses_runner_identity(runner_chestnut, stored_active):
   receipt = Mock()
   chestnut_state = SimpleNamespace(big=True)
   env: dict = {"model": failed_model, "small_model": small_model, "params": params, "receipt_owner": receipt,
+             "CatalogModelState": type("CatalogModelState", (), {}),
              "chestnut_state": chestnut_state, "run_count": 1, "ModelConstants": SimpleNamespace(MODEL_RUN_FREQ=20),
              "SERVICE_LIST": {"chestnutGpuState": SimpleNamespace(frequency=1)}, "bufs": {}, "transforms": {}, "inputs": {},
              "small_prepared": object(), "ModelVariant": ModelVariant, "jetlink_model": None, "drop_chestnut": Mock(), "cloudlog": Mock()}
@@ -101,6 +105,7 @@ def test_remote_inference_failure_does_not_change_chestnut_status():
   small_model = SimpleNamespace(chestnut=False, model_id="fallback-small")
   params, receipt = Mock(), Mock()
   env = {"model": failed_model, "small_model": small_model, "params": params, "receipt_owner": receipt,
+         "CatalogModelState": type("CatalogModelState", (), {}),
          "chestnut_state": None, "run_count": 1, "bufs": {}, "transforms": {}, "inputs": {},
          "small_prepared": object(), "ModelVariant": ModelVariant, "jetlink_model": failed_model, "drop_chestnut": Mock(), "cloudlog": Mock()}
   execute([fallback], env)

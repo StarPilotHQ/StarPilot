@@ -2675,11 +2675,11 @@ msgid "Button test shows input without running its action."
 msgstr ""
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
+msgid "C4 red blind-spot border"
 msgstr ""
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 red blind-spot border"
+msgid "C4 turn signal animation"
 msgstr ""
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
@@ -19598,7 +19598,7 @@ msgid "show speed limits"
 msgstr ""
 
 #: openpilot/starpilot/ui/appearance_compact.py
-msgid "shown above the lead marker"
+msgid "shown below the lead line"
 msgstr ""
 
 #: openpilot/starpilot/ui/onroad_customization.py

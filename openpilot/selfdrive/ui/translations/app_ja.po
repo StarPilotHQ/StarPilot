@@ -2673,12 +2673,12 @@ msgid "Button test shows input without running its action."
 msgstr "ボタンテストでは、動作を実行せずに入力を表示します。"
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
-msgstr "C4 の黄色い方向指示器の枠"
-
-#: openpilot/starpilot/ui/appearance_owner.py
 msgid "C4 red blind-spot border"
 msgstr "C4 の赤い死角警告の枠"
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 turn signal animation"
+msgstr "C4の方向指示器アニメーション"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js
@@ -19596,8 +19596,8 @@ msgid "show speed limits"
 msgstr "速度制限を表示"
 
 #: openpilot/starpilot/ui/appearance_compact.py
-msgid "shown above the lead marker"
-msgstr "先行車マーカーの上に表示"
+msgid "shown below the lead line"
+msgstr "先行車ラインの下に表示"
 
 #: openpilot/starpilot/ui/onroad_customization.py
 msgid "side camera"
@@ -23513,3 +23513,5 @@ msgstr "ステアリングとボタン"
 msgid "Storage & Account"
 msgstr "ストレージとアカウント"
 
+msgid "End to End"
+msgstr "エンドツーエンド"

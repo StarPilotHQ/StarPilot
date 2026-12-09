@@ -111,8 +111,8 @@ class TestProcessRecovery(unittest.TestCase):
   def test_a_crashed_jetlink_owner_restarts(self):
     from openpilot.system.manager.process_config import managed_processes
     configured = managed_processes["jetlinkd"]
-    self.assertTrue(configured.restart_on_exit)
     assert isinstance(configured, process.PythonProcess)
+    self.assertTrue(configured.restart_on_exit)
     p = process.PythonProcess("jetlinkd", "unused", lambda started, params, cp: True, restart_on_exit=configured.restart_on_exit)
     self.step(p)
     old = p.proc
@@ -128,12 +128,13 @@ class TestProcessRecovery(unittest.TestCase):
   def test_learner_recovers_with_backoff_onroad_and_parked(self):
     from openpilot.system.manager.process_config import managed_processes
     configured = managed_processes["steerlearnerd"]
+    assert isinstance(configured, process.PythonProcess)
     self.assertTrue(configured.restart_on_exit)
     p = process.PythonProcess(configured.name, configured.module, configured.should_run,
                               restart_on_exit=configured.restart_on_exit)
     self.step(p)
     old = p.proc
-    self.assertIsNotNone(old)
+    assert old is not None
     assert isinstance(old, Child)
     old.exitcode = 1
     self.step(p)
@@ -148,7 +149,7 @@ class TestProcessRecovery(unittest.TestCase):
     self.step(p, started=False)
     self.now += 60
     self.step(p, started=False)
-    self.assertIsNotNone(p.proc)
+    assert p.proc is not None
     self.step(p, started=False, ignored=[configured.name])
     self.assertTrue(p.shutting_down)
     assert isinstance(p.proc, Child)
@@ -166,6 +167,7 @@ class TestProcessRecovery(unittest.TestCase):
   def test_sensor_three_recovery_cycles_obey_backoff_and_stop_eligibility(self):
     from openpilot.system.manager import process_config
     configured = process_config.managed_processes['sensord']
+    assert isinstance(configured, process.PythonProcess)
     p = process.PythonProcess('sensord', configured.module, configured.should_run,
                              restart_on_exit=configured.restart_on_exit)
     with patch.object(process_config, 'sentry_enabled', return_value=False):

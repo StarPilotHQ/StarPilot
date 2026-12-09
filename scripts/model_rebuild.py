@@ -16,7 +16,7 @@ from urllib.error import HTTPError
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from openpilot.starpilot.models.catalog import ARTIFACT_ABI, CATALOG_PATH, COMPILER_REVISION, GENERATION
+from openpilot.starpilot.models.catalog import ARTIFACT_ABI, CATALOG_PATH, COMPILER_REVISION, GENERATION, MANIFEST_VERSION
 from openpilot.starpilot.models.manager import atomic_json, validate_manifest
 
 BUCKET = "StarPilot-Driving/StarPilot-Resources"
@@ -150,13 +150,15 @@ def compile_one(model: dict, args, source_map: dict, objects: list[dict]) -> dic
 
 def publish_manifest(workspace: Path, hf: str) -> None:
   manifest = json.loads(CATALOG_PATH.read_text())
+  manifest["manifest_version"] = MANIFEST_VERSION
   try:
-    with urlopen(f"https://huggingface.co/buckets/{BUCKET}/resolve/manifests/model_names_{GENERATION}.json", timeout=30) as response:
+    with urlopen(f"https://huggingface.co/buckets/{BUCKET}/resolve/manifests/model_names_v{MANIFEST_VERSION}.json", timeout=30) as response:
       live = json.load(response)
-    existing = validate_manifest(live)
-    for row in manifest["models"]:
-      if row["id"] in existing:
-        row.update(existing[row["id"]])
+    existing = validate_manifest(live, online=True)
+    known = {row["id"]: row for row in manifest["models"]}
+    for model_id, row in existing.items():
+      known.setdefault(model_id, {}).update(row)
+    manifest["models"] = list(known.values())
   except HTTPError as error:
     if error.code != 404:
       raise
@@ -166,7 +168,8 @@ def publish_manifest(workspace: Path, hf: str) -> None:
       result = json.loads(path.read_text())
       if result.get("status") == "passed" and result.get("published") and result.get("compiler_revision") == COMPILER_REVISION:
         model.update(result["release"])
-  path = workspace / "manifests" / f"model_names_{GENERATION}.json"
+  validate_manifest(manifest, online=True)
+  path = workspace / "manifests" / f"model_names_v{MANIFEST_VERSION}.json"
   atomic_json(path, manifest)
   run([hf, "buckets", "cp", str(path), f"hf://buckets/{BUCKET}/manifests/{path.name}", "--format", "quiet"])
 

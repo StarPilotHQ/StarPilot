@@ -77,8 +77,8 @@ def migrate_removed_selection(params, root: Path = PACK_ROOT) -> bool:
                       authorized=lambda: True, temp_prefix=".sound-pack-migration-").verified
 
 
-def cleanup_removed_packs(root: Path = PACK_ROOT, *, parked) -> tuple[str, ...]:
-  """Bounded parked migration over captured directory descriptors.
+def cleanup_removed_packs(root: Path = PACK_ROOT, *, parked, downloaded: str | None = None) -> tuple[str, ...]:
+  """Bounded parked sound-pack cleanup over captured directory descriptors.
 
   Enumerate at most 256 root entries and 64 pack entries, depth 4 / 96 MiB.
   Keep captured descriptors, never follow links, and check entry identities
@@ -112,7 +112,9 @@ def cleanup_removed_packs(root: Path = PACK_ROOT, *, parked) -> tuple[str, ...]:
           return ()
         names.append(entry.name)
     for name in names:
-      if name.casefold() not in REMOVED_PACKS or not safe():
+      if (name != downloaded if downloaded is not None else name.casefold() not in REMOVED_PACKS) or not safe():
+        continue
+      if downloaded is not None and pack_directory(name, root) is None:
         continue
       expected = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
 
@@ -121,7 +123,7 @@ def cleanup_removed_packs(root: Path = PACK_ROOT, *, parked) -> tuple[str, ...]:
                 inode(os.stat(name, dir_fd=root_fd, follow_symlinks=False)) == inode(expected))
 
       if stat.S_ISLNK(expected.st_mode):
-        if guard():
+        if downloaded is None and guard():
           os.unlink(name, dir_fd=root_fd)
           removed.append(name)
         continue
@@ -163,6 +165,12 @@ def cleanup_removed_packs(root: Path = PACK_ROOT, *, parked) -> tuple[str, ...]:
           return node
 
         tree = plan(pack_fd, 1)
+        if downloaded is not None:
+          children = tree[2]
+          if (len(children) != 1 or children[0][0] != 'sounds' or children[0][2] is None or
+              not children[0][2][2] or any(not filename.endswith('.wav') or not stat.S_ISREG(saved.st_mode)
+                                          for filename, saved, _ in children[0][2][2])):
+            continue
 
         def same_entries(directory_fd, expected_names):
           observed = set()

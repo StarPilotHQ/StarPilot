@@ -5,25 +5,37 @@ import {issueDriveLink, sendDriveInvite} from './drive-logs.mjs';
 
 const titles = {
   note:'Additional Report', tags:'Apply tags', working:'Mark in progress', assign:'Assign someone', unassign:'Clear assignment', priority:'Set Priority', status:'Change Status',
-  awaiting:'Awaiting deploy', investigate:'Further investigation', overview:'Report overview', question:'Ask the reporter', testing:'Request User Testing', commaTesting:'Request Comma Testing', rename:'Rename Thread', duplicate:'Link Duplicate',
+  awaiting:'Awaiting deploy', investigate:'Further investigation', overview:'Report overview', question:'Ask the reporter', testing:'Request User Testing', commaTesting:'Request Comma Testing', appTesting:'Test latest app beta', rename:'Rename Thread', reportType:'Change report type', duplicate:'Link Duplicate',
   appLogs:'Request Phone App Logs', connection:'Request Comma Connection Logs', controller:'Request Controller Logs', starport:'Request StarPort Logs', removeTags:'Remove topic tags'
 };
-const descriptions={
-  investigate:'Send this report back for investigation.',
-  commaTesting:'Ask the reporter to update the comma and test the fix. Include a phone build if needed.',
-  awaiting:'Record a fix that is waiting for deployment without pinging the reporter.',
-  overview:'See status, priority, assignment and the latest available diagnostic link privately.',
-  question:'Mention the reporter and give them a feedback button.',
-  tags:'Add topics such as Galaxy, Navigation or CarPlay.', removeTags:'Remove selected topics while keeping the platform and status.',
-  working:'Show that you are actively working on the report.', assign:'Pick and notify the person handling the report.',
-  unassign:'Remove the current assignee.', priority:'Set urgency from 0 (highest) to 5, or clear it.',
-  status:'Open, mark in progress, or close and archive the thread.', testing:'Mention the reporter with the build and steps to test.',
-  rename:'Update the title people see in the forum.', duplicate:'Link to the original report by thread link or ID.',
-  appLogs:'Ask the reporter for fresh diagnostics from the phone app in this ticket.',
-  connection:'Phone app pairing, Bluetooth bridge, Wi-Fi and discovery on the comma.',
-  starport:'Request the original StarPort session ZIP for Android Auto troubleshooting.',
-  controller:'USB and Bluetooth input inventory for a physical controller.'
+const staffActions = [
+  ["tags", "🏷️", "Add topic tags to this report."],
+  ["working", "🛠️", "Show that you’re working on this report."],
+  ["assign", "👤", "Choose and notify a staff member."],
+  ["priority", "🚦", "Set priority from 0 (highest) to 5, or clear it."],
+  ["status", "📋", "Open, mark in progress, or close and archive this report."],
+  ["question", "💬", "Ask the reporter for more information."],
+  ["testing", "🧪", "Send the reporter your test steps and build details."],
+  ["appTesting", "📱", "Ask the reporter to try the latest phone app beta."],
+  ["commaTesting", "🚗", "Ask the reporter to update their comma and test again."],
+  ["appLogs", "📲", "Request fresh logs from the reporter’s phone app."],
+  ["connection", "📶", "Request comma logs for pairing, Wi-Fi, or device discovery."],
+  ["controller", "🎮", "Request Bluetooth or USB logs for a physical controller."],
+  ["starport", "🖥️", "Request StarPort session logs for Android Auto projection."],
+  ["awaiting", "📦", "Record a fix that’s waiting for release."],
+  ["investigate", "🔎", "Mark the report for further investigation."],
+  ["overview", "🗂️", "Privately view status, priority, assignment, and diagnostics."],
+  ["rename", "✏️", "Change the title displayed in the forum."],
+  ["reportType", "🔀", "Move this report to another report type."],
+  ["duplicate", "🔗", "Link this duplicate to the original report."],
+  ["unassign", "👥", "Clear the current staff assignment."],
+  ["removeTags", "➖", "Remove selected topic tags."],
+];
+const reportTypes={
+  ios:['iPhone app','iOS'], android:['Android app','Android'], galaxy:['Galaxy connection','Galaxy'],
+  starport:['StarPort','StarPort'], controller:['Bluetooth controller','Bluetooth controller'], driving:['Driving report'],
 };
+const typePrefix=/^(?:iOS|Android|Galaxy|StarPort|Bluetooth controller|Phone app|Staff referral) — /;
 const statusNames=['Open','In Progress','Closed'];
 const row = component => ({type:1,components:[component]});
 const ephemeral = (content,controls) => Response.json({type:4,data:privateCard(content,controls)});
@@ -39,9 +51,21 @@ export function caseButtons(user, platform) {
   return [{type:1,components:[button('note',titles.note,2),button('menu','Staff Actions',1)]}];
 }
 
+function reportTypeCard(base,channel){
+  const options=Object.entries(reportTypes).map(([value,[label]])=>({label,value}));
+  return privateCard('**Change report type**',[row({type:3,custom_id:base+'reportType:'+channel,placeholder:'Choose the new report type',options})]);
+}
+
+function drivingTypeCard(channel){
+  const options=Object.entries(reportTypes).filter(([value])=>value!=='driving').map(([value,[label]])=>({label,value}));
+  return privateCard('**Move to Companion support**\nChoose the report type. This copies the report into a new Companion ticket and closes this driving thread.',[row({type:3,custom_id:'refer:type:'+channel,placeholder:'Choose the new report type',options})]);
+}
+
 function staffMenu(base,channel){
-  const options=Object.entries(titles).filter(([key])=>key!=='note').map(([value,label])=>({label,value,description:descriptions[value]}));
-  return privateCard('**Staff Actions**',[row({type:3,custom_id:base+'pick:'+channel,placeholder:'Choose a staff action',options})]);
+  const options=staffActions.map(([value,icon,description])=>({
+    label:titles[value], value, description, emoji:{name:icon}
+  }));
+  return privateCard('**Staff Actions**',[row({type:3,custom_id:base+'pick:'+channel,placeholder:'Choose an action…',options})]);
 }
 
 export function privateStaffCommand(i,env,ctx){
@@ -67,12 +91,17 @@ export function privateStaffCommand(i,env,ctx){
 }
 
 async function ticketStaffMenu(i,env){
-  if(i.channel?.parent_id&&i.channel.parent_id!==supportForum)return;
+  function commandCard(base,channel){
+    if(i.data?.name==='change-report-type')return reportTypeCard(base,channel);
+    if(i.data?.name!=='test-app')return staffMenu(base,channel);
+    return privateCard('**Request app beta testing**',[row({type:2,style:1,label:'Prepare testing request',custom_id:base+'appTesting:'+channel})]);
+  }
+  if(i.channel?.parent_id&&i.channel.parent_id!==supportForum)return i.data?.name==='change-report-type'?drivingTypeCard(i.channel_id):undefined;
   const referrals=env.REPORTS.get(env.REPORTS.idFromName('driving-referral-review'));
   const response=await referrals.fetch('https://reports/referrals/ticket',{method:'POST',body:JSON.stringify({channel:i.channel_id})});
   const linked=response.ok?await response.json():null;
   if(linked&&idPattern.test(linked.reporter)&&['ios','android'].includes(linked.platform))
-    return staffMenu('case:'+linked.reporter+':'+linked.platform+':',i.channel_id);
+    return commandCard('case:'+linked.reporter+':'+linked.platform+':',i.channel_id);
   const thread=await getReportThread(env,i.channel_id);
   const path='/channels/'+thread.id+'/messages';
   const opener=await discordTags(env,path+'/'+thread.id).catch(()=>null);
@@ -81,7 +110,7 @@ async function ticketStaffMenu(i,env){
     const items=(message.components||[]).flatMap(row=>row.components||[]);
     for(const item of items){
       const match=/^case:(\d{1,20}):(ios|android):menu(?::(\d{1,20}))?$/.exec(item.custom_id||'');
-      if(match&&(!match[3]||match[3]===thread.id))return staffMenu('case:'+match[1]+':'+match[2]+':',thread.id);
+      if(match&&(!match[3]||match[3]===thread.id))return commandCard('case:'+match[1]+':'+match[2]+':',thread.id);
     }
   }
   const menu=controls(opener);
@@ -95,7 +124,7 @@ async function ticketStaffMenu(i,env){
     const owner=env.REPORTS.get(env.REPORTS.idFromName(reporter));
     for(const platform of platforms){
       const result=await owner.fetch('https://reports/dashboard-record',{method:'POST',body:JSON.stringify({platform,userID:reporter,reference})});
-      if(result.ok&&sameThread((await result.json()).threadURL))return staffMenu('case:'+reporter+':'+platform+':',thread.id);
+      if(result.ok&&sameThread((await result.json()).threadURL))return commandCard('case:'+reporter+':'+platform+':',thread.id);
     }
   }
   const recent=await discordTags(env,path+'?limit=100').catch(()=>[]);
@@ -110,7 +139,7 @@ async function ticketStaffMenu(i,env){
       if(!result.ok)throw Error('Report index unavailable');
       const page=await result.json();
       const record=page.reports.find(r=>r.platform===platform&&idPattern.test(r.userID)&&sameThread(r.threadURL));
-      if(record)return staffMenu('case:'+record.userID+':'+platform+':',thread.id);
+      if(record)return commandCard('case:'+record.userID+':'+platform+':',thread.id);
       cursor=page.cursor;
     }while(cursor);
   }
@@ -131,7 +160,8 @@ export async function caseInteraction(i,env,origin,ctx) {
   const base=['case',user,platform].join(':')+':';
   const selected=command==='pick'?i.data.values?.[0]:command;
   const commaTesting=selected==='commaTesting';
-  const action=commaTesting?'testing':selected;
+  const appTesting=selected==='appTesting';
+  const action=commaTesting||appTesting?'testing':selected;
   const reporterAction=['feedback','fulfilled'].includes(action);
   if(reporterAction && (actor!==user || bound!==channel))return ephemeral('Only the original reporter can respond to this request.');
   if(!reporterAction && (action==='note' ? actor!==user&&!sage : !sage)) return ephemeral(action==='note'?'Only the reporter or StarPilot Sage can add details.':'Staff Actions requires the StarPilot Sage role.');
@@ -149,21 +179,22 @@ export async function caseInteraction(i,env,origin,ctx) {
     if(!options.length)return ephemeral('There are no topics available for that action.');
     return ephemeral(titles[action], [row({type:3,custom_id:base+action+':'+channel,placeholder:titles[action],max_values:Math.min(5,options.length),options})]);
   }
-  const choices={priority:['0','1','2','3','4','5','Clear'],status:['Open','In Progress','Closed']};
+  if(i.type===3 && command==='pick' && action==='reportType')return Response.json({type:4,data:reportTypeCard(base,channel)});
+  const choices={priority:['0','1','2','3','4','5','Clear'],status:['Open','In Progress','Closed'],reportType:Object.keys(reportTypes)};
   if(i.type===3 && command==='pick' && choices[action]){
     return ephemeral(titles[action], [row({type:3,custom_id:base+action+':'+channel,placeholder:titles[action],options:choices[action].map(value=>({label:value,value}))})]);
   }
   const prompts={question:'What do you need from the reporter?',feedback:'What did you find or what do you need?',note:'What happened?',testing:'Steps to test',awaiting:'Update for the reporter (optional)',rename:'New thread title',duplicate:'Original Discord thread link or ID'};
   if(i.type===3 && prompts[action]){
-    const fields=[row({type:4,custom_id:'value',label:prompts[action],style:['note','testing','awaiting','feedback','question'].includes(action)?2:1,required:action!=='awaiting',max_length:action==='rename'?100:action==='duplicate'?200:1500})];
-    if(['awaiting','testing'].includes(action)){
+    const fields=[row({type:4,custom_id:'value',label:prompts[action],style:['note','testing','awaiting','feedback','question'].includes(action)?2:1,required:action!=='awaiting'&&!appTesting,max_length:action==='rename'?100:action==='duplicate'?200:1500})];
+    if(!appTesting&&['awaiting','testing'].includes(action)){
       fields.push(row({type:4,custom_id:'build',label:'App build (optional)',placeholder:'e.g. iOS 2.0 (332)',style:1,required:false,max_length:120}),
         row({type:4,custom_id:'commit',label:'GitHub commit URL (optional)',placeholder:'https://github.com/owner/repo/commit/...',style:1,required:false,max_length:300}));
     }
     return Response.json({type:9,data:{title:titles[selected]||'Give feedback',custom_id:base+selected+':'+channel,components:fields}});
   }
   const value=['tags','removeTags'].includes(action)?i.data.values:i.type===5?i.data.components?.[0]?.components?.[0]?.value?.trim():i.data.values?.[0];
-  if(prompts[action] && ((!value&&action!=='awaiting')||i.type!==5) || choices[action]&&!choices[action].includes(value))return ephemeral('Choose a valid value.');
+  if(prompts[action] && ((!value&&action!=='awaiting'&&!appTesting)||i.type!==5) || choices[action]&&!choices[action].includes(value))return ephemeral('Choose a valid value.');
   if(action==='assign'&&(!idPattern.test(value)||!i.data.resolved?.members?.[value]))return ephemeral('Choose a server member.');
   const fields=(i.data.components||[]).flatMap(r=>r.components||[]);
   const build=fields.find(field=>field.custom_id==='build')?.value?.trim();
@@ -174,8 +205,11 @@ export async function caseInteraction(i,env,origin,ctx) {
   ctx.waitUntil((async()=>{
     let content='Could not confirm the action. Check the thread before retrying.';
     try{
-      const response=await owner.fetch('https://reports/case-action',{method:'POST',body:JSON.stringify({user,platform,channel,action,actor,value,build,commit,commaTesting,interaction:i.id,origin})});
+      const response=await owner.fetch('https://reports/case-action',{method:'POST',body:JSON.stringify({user,platform,channel,action,actor,value,build,commit,commaTesting,appTesting,interaction:i.id,origin})});
       content=(await response.json()).message||content;
+    }catch(error){
+      console.warn('Case action failed',channel,action,error.message);
+      content='Could not finish the action: '+error.message;
     }finally{
       await fetch('https://discord.com/api/v10/webhooks/'+i.application_id+'/'+i.token+'/messages/@original',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({...privateCard(content),content:null,embeds:[]}),redirect:'manual'});
     }
@@ -212,6 +246,7 @@ export async function caseAction(storage,env,b){
   if(thread.thread_metadata?.locked)return result('A moderator locked this thread. Unlock it in Discord first.');
   if((thread.applied_tags.includes(supportTags.Closed)||thread.thread_metadata?.archived)&&!reopening&&!(action==='status'&&value==='Closed'))
     return result('This report is closed or archived. Staff can use Change Status → Open to resume it.');
+  if(b.appTesting && ['controller','starport'].includes(record.reportKind))return result('Use this action in a phone app report.');
   const fresh=await storage.transaction(async tx=>{
     const recent=await tx.get('case-interactions')||[];
     if(recent.includes(b.interaction))return false;
@@ -238,6 +273,7 @@ export async function caseAction(storage,env,b){
     const sent=await sendDriveInvite(env,channel,new URL(data.url).pathname.split('/').pop());
     return result(sent.ok?'Log instructions sent to this thread.':'Could not confirm delivery of the instructions.');
   }
+  if(action==='reportType')return result(await changeReportType(storage,env,b,record,thread));
   let message, nextStatus;
   const patch={};
   const state=action==='fulfilled'?ticketStates.fulfilled
@@ -276,10 +312,16 @@ export async function caseAction(storage,env,b){
     const statuses=['Open','In Progress','Closed'].map(name=>supportTags[name]);
     const tags=[...thread.applied_tags.filter(id=>!statuses.includes(id)),supportTags[status]];
     if(tags.length>5)return result('Remove a forum tag to make room for the status.');
-    await discordTags(env,'/channels/'+channel,{applied_tags:tags,...rename,...(reopening&&thread.thread_metadata?.archived?{archived:false}:{})});
+    const update={applied_tags:tags,...(reopening&&thread.thread_metadata?.archived?{archived:false}:{})};
+    await discordTags(env,'/channels/'+channel,{...update,...rename}).catch(error=>{
+      if(!rename.name)throw error;
+      console.warn('Report rename failed',channel,error.message);
+      return discordTags(env,'/channels/'+channel,update);
+    });
     message=action==='investigate'?'Staff are investigating this report again.':action==='fulfilled'?'The reporter marked this request fulfilled.':action==='working'?'<@'+actor+'> is working on this report.':'Status changed to '+status+'.';
   }else if(action==='testing'||action==='awaiting'){
-    if(rename.name && rename.name!==thread.name)await discordTags(env,'/channels/'+channel,rename);
+    if(rename.name && rename.name!==thread.name)
+      await discordTags(env,'/channels/'+channel,rename).catch(error=>console.warn('Report rename failed',channel,error.message));
     patch.releaseStage=action==='testing'?'Ready for testing':'Awaiting deploy';
     if(b.build)patch.build=b.build;
     if(b.commit)patch.commit=b.commit;
@@ -293,19 +335,35 @@ export async function caseAction(storage,env,b){
     allowed_mentions:{parse:[],users:['testing','question'].includes(action)?[user]:action==='assign'?[value]:[]}};
   if(action==='awaiting'||action==='testing'||action==='question'){
     const fix=[];
-    if(action!=='question'){
+    if(action!=='question'&&!b.appTesting){
       const build=patch.build||record.build, commit=patch.commit||record.commit;
       if(build)fix.push('**App build:** '+build);
       if(commit)fix.push('[View commit]('+commit+')');
     }
+    const heading=action==='awaiting'?'Awaiting deploy':action==='question'?'Staff need more information':
+      b.appTesting?'Test the latest app beta':'Waiting for user testing';
+    const sections=[];
+    const section=text=>sections.push({type:14,divider:true,spacing:1},{type:10,content:text});
+    if(value?.trim())section('**Message from <@'+actor+'>**\n'+value);
     if(action==='awaiting'){
-      delete payload.content;
-      Object.assign(payload,supportCard('',['**Awaiting deploy**','A fix is waiting for release. Staff will ask you to test when it is available.',value,...fix].filter(Boolean).join('\n'),caseButtons(user,platform),[],state.color));
+      section(['A fix is waiting for release. Staff will ask you to test when it is available.',...fix].join('\n'));
+    }else if(b.appTesting){
+      const appSteps=platform==='android' ? [
+        '1. Join the [Galaxy Android beta group](https://groups.google.com/g/galaxy-starpilot-android-beta) with the Google account you use for Google Play.',
+        '2. Open [Google Play testing](https://play.google.com/apps/testing/com.starpilot.galaxy) and choose **Become a tester**. Install or update Galaxy in Google Play.'
+      ] : [
+        '1. Open the [public StarPilot TestFlight link](https://testflight.apple.com/join/nfUDuEm4) on your iPhone. Install TestFlight if prompted, then join the beta.',
+        '2. In TestFlight, open StarPilot and tap **Update** or **Install**. If it says **Open**, launch the offered build.'
+      ];
+      const logs=platform==='android'?'Connections → Debugging options → Report a problem':'Settings → Logs & support → Report a problem on Discord';
+      section([...appSteps,'3. Try the issue again.'].join('\n'));
+      section('If it still happens, immediately open **'+logs+'** in the phone app and send fresh app logs to **this existing ticket**.\nIf it works, choose **My request is fulfilled** below.');
     }else{
-      const text=[action==='testing'?'**Waiting for user testing**':'**Staff need more information**',...(action==='testing'&&b.commaTesting?[updateComma]:[]),value,...fix,'','Choose **Give feedback** to share your results, or **My request is fulfilled** to close the report.'].join('\n');
-      delete payload.content;
-      Object.assign(payload,supportCard(message,text,[reporterButtons(user,platform,channel)],[],state?.color));
+      section([...(b.commaTesting?[updateComma]:[]),...fix,'Choose **Give feedback** to share your results, or **My request is fulfilled** to close the report.'].join('\n'));
     }
+    delete payload.content;
+    const controls=action==='awaiting'?caseButtons(user,platform):[reporterButtons(user,platform,channel)];
+    Object.assign(payload,supportCard(message,'**'+heading+'**',controls,sections,state?.color));
   }else if(action==='feedback'||action==='note'){
     delete payload.content;
     Object.assign(payload,supportCard('',message,caseButtons(user,platform)));
@@ -317,13 +375,78 @@ export async function caseAction(storage,env,b){
   }
   const post=await botPost(env,channel,payload);
   if(nextStatus==='Closed'){
+    let followNotice='';
+    if(action==='status' && /^\d{1,20}$/.test(actor)){
+      try{
+        const membership=await fetch('https://discord.com/api/v10/channels/'+channel+'/thread-members/'+actor,{
+          method:'DELETE',headers:{Authorization:'Bot '+env.DISCORD_BOT_TOKEN},redirect:'manual',signal:AbortSignal.timeout(5000)
+        });
+        if(!membership.ok && membership.status!==404)followNotice=' Discord could not unfollow you.';
+      }catch{followNotice=' Discord could not confirm that you unfollowed.';}
+    }
     try{await discordTags(env,'/channels/'+channel,{archived:true});}
     catch{return result('Tagged Closed, but archiving failed. Check Manage Threads, then choose Closed again.');}
-    return result(post.ok?'Closed and archived. The original thread link still works.':'Closed and archived. Discord did not confirm the status card.');
+    return result((post.ok?'Closed and archived. The original thread link still works.':'Closed and archived. Discord did not confirm the status card.')+followNotice);
   }
   return result(post.ok?'Updated this report.':'Could not confirm the update message. Refresh the thread.');
 }
 
+async function changeReportType(storage,env,b,record,thread){
+  const {channel,user,actor,value}=b;
+  if(value==='driving')return 'StarBot handles driving reports. Run `/review-for-driving` in this ticket to send it for review.';
+  const from=record.platform===undefined?'ios':record.platform;
+  const platform=['ios','android'].includes(value)?value:value==='starport'?'android':from;
+  const reportKind={starport:'starport',controller:'controller'}[value]||'connection';
+  const label=reportTypes[value][0];
+  const tagID=v=>/^\d{17,20}$/.test(v||'')?v:null;
+  const starport=tagID(env.STARPORT_FORUM_TAG_ID), controller=tagID(env.CONTROLLER_FORUM_TAG_ID);
+  const plain=(thread.name||record.title||'').replace(/^(?:🟠|⚪|🟣|🔴|🟢|🔵)\ufe0f?\s+/u,'');
+  const os=supportTags[platform==='ios'?'iOS':'Android'];
+  const owned=[supportTags.iOS,supportTags.Android,starport,controller,...(/^Galaxy — /.test(plain)?[supportTags.Galaxy]:[])].filter(Boolean);
+  const added={ios:[os],android:[os],galaxy:[os,supportTags.Galaxy],starport:[starport],controller:[controller]}[value].filter(Boolean);
+  const tags=[...new Set([...thread.applied_tags.filter(t=>!owned.includes(t)),...added])];
+  if(tags.length>5)return 'Discord allows five tags. Remove a topic first.';
+  const title=(reportTypes[value][1]+' — '+plain.replace(typePrefix,'')).slice(0,98);
+  const state=Object.values(ticketStates).find(item=>thread.name?.startsWith(item.circle));
+  const name=state?ticketTitle(title,state):title;
+  const sameTags=tags.length===thread.applied_tags.length&&tags.every(t=>thread.applied_tags.includes(t));
+  if(name===thread.name&&sameTags&&platform===from&&reportKind===(record.reportKind||'connection'))return 'This report is already '+label+'.';
+  await discordTags(env,'/channels/'+channel,{name,applied_tags:tags});
+  await storage.transaction(async tx=>tx.put('thread:'+channel,{...await tx.get('thread:'+channel),platform,reportKind,title}));
+  const link=new RegExp('^https://discord\\.com/channels/\\d+/'+channel+'/\\d+$');
+  for(const [key,mapping] of await storage.list({prefix:'reference:'})){
+    if(!link.test(mapping?.threadURL||''))continue;
+    const reference=key.replace(/^reference:(?:android:)?/,'');
+    if(platform!==from){
+      await storage.put('reference:'+(platform==='android'?'android:':'')+reference,mapping);
+      await storage.delete(key);
+    }
+    const entry={platform,userID:user,reference,title,assignee:record.assignee,priority:record.priority,duplicate:record.duplicate,reporter:record.reporter||'Discord user '+user,created:record.created,threadURL:mapping.threadURL,
+      ...(mapping.botPublic&&{botPublic:true}),...(mapping.botPrivateURL&&{botPrivateURL:mapping.botPrivateURL})};
+    try{await env.REPORTS.get(env.REPORTS.idFromName('dashboard:'+platform)).fetch('https://reports/dashboard-put',{method:'POST',body:JSON.stringify({platform,record:entry})});}
+    catch{console.warn('Dashboard retype pending',channel);}
+  }
+  let warning='';
+  if(platform!==from){
+    try{
+      const referrals=env.REPORTS.get(env.REPORTS.idFromName('driving-referral-review'));
+      const saved=await referrals.fetch('https://reports/referrals/retype',{method:'POST',body:JSON.stringify({channel,reporter:user,platform})});
+      if(!saved.ok)throw Error('HTTP '+saved.status);
+    }catch{warning=' Use Staff Actions on the new card until the slash commands catch up.';}
+    try{
+      const path='/channels/'+channel+'/messages/'+channel;
+      const opener=await discordTags(env,path);
+      const before=JSON.stringify(opener.components||[]);
+      const after=before.split('"case:'+user+':'+from+':').join('"case:'+user+':'+platform+':');
+      if(opener.author?.bot&&!opener.webhook_id&&after!==before)await discordTags(env,path,{components:JSON.parse(after)});
+    }catch{console.warn('Opener controls unchanged',channel);}
+  }
+  const maintainer=reportKind==='controller'?env.CONTROLLER_REPORT_MAINTAINER_ID:platform==='android'?env.ANDROID_REPORT_MAINTAINER_ID??env.REPORT_MAINTAINER_ID:env.REPORT_MAINTAINER_ID;
+  const notify=/^\d{1,20}$/.test(maintainer||'')&&maintainer!==actor?maintainer:null;
+  const card=supportCard(notify?'<@'+notify+'>':'','**Report type changed**\n<@'+actor+'> moved this report to **'+label+'**.',caseButtons(user,platform));
+  const post=await botPost(env,channel,{...card,nonce:b.interaction,enforce_nonce:true,allowed_mentions:{parse:[],users:notify?[notify]:[]}});
+  return (post.ok?'Moved this report to '+label+'.':'Moved to '+label+'. Discord did not confirm the notice card.')+warning;
+}
 
 export async function enableCaseControls(env) {
   const endpoint='https://starpilot-log-relay.nathan-g-hubbard.workers.dev/drive-interactions';

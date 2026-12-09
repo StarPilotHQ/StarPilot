@@ -13,17 +13,24 @@ from openpilot.starpilot.ui.settings_geometry import ACCENT, constellation, draw
 from openpilot.starpilot.ui.settings_state import compact_menu, Destination, RAIL, TILES, SettingsState, tile_rects
 
 ICON_COLOR = rl.Color(246, 242, 254, 255)
-ICON_SCALE = 0.8 * (100 / 60) * 1.6
+ICON_SIZE = 128
+ICON_SCALE = ICON_SIZE / 60  # the tile icons are 60-unit vector art
 
 
 class SettingsView:
   def __init__(self, fonts: BitmapFonts, asset_directory: Path):
     self.fonts = fonts
     self.assets = SettingsAssets(asset_directory)
+    self._cached_tiles = False
 
   def prepare(self) -> None:
     """Prepare owned vector targets outside any active render-texture mode."""
     if self.fonts.profile == Profile.LARGE:
+      if getattr(getattr(rl, "cpu", None), "software", False):
+        for expanded in (False, True):
+          _, _, width, height = tile_rects(SettingsState(sidebar_expanded=expanded))[0]
+          self.assets.prepare_tile(width, height)
+        self._cached_tiles = True
       for _, _, icon in TILES:
         self.assets.prepare_icon(icon, ICON_SCALE, ICON_COLOR)
 
@@ -35,17 +42,23 @@ class SettingsView:
 
   def _large(self, state: SettingsState):
     draw_settings_header(self.fonts, state.sidebar_expanded, "StarPilot", back=True)
-    for (_, title, icon), bounds in zip(TILES, tile_rects(state), strict=True):
+    icons = []
+    tiles = tile_rects(state)
+    if self._cached_tiles:
+      self.assets.tiles(tiles)
+    for (_, title, icon), bounds in zip(TILES, tiles, strict=True):
       rect = rl.Rectangle(*bounds)
-      draw_hud_background(rect, ACCENT)
+      if not self._cached_tiles:
+        draw_hud_background(rect, ACCENT)
       nodes, edges = constellation(title, rect)
       draw_constellation_nodes(nodes, edges, rect, ACCENT, 1)
       text_scale = max(0.82, min(1.12, min(rect.width / 360, rect.height / 205)))
       size = max(44, round(50 * text_scale))
-      icon_height = 128.0
-      top = rect.y + max(0, (rect.height - icon_height - 8 - size) / 2)
-      self.assets.icon(icon, rect.x + (rect.width - icon_height) / 2, top, ICON_SCALE, ICON_COLOR)
-      self._fit_title(title, rect.x + 16, top + icon_height + 8, rect.width - 32, size)
+      top = rect.y + max(0, (rect.height - ICON_SIZE - 8 - size) / 2)
+      icons.append((icon, rect.x + (rect.width - ICON_SIZE) / 2, top))
+      self._fit_title(title, rect.x + 16, top + ICON_SIZE + 8, rect.width - 32, size)
+    # Drawing icons after the titles is safe because the title sits below the icon's box.
+    self.assets.icons(icons, ICON_SCALE, ICON_COLOR)
     self.render_rail(state)
 
   def _fit_title(self, text, x, y, width, size):

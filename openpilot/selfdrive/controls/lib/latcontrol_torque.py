@@ -5,6 +5,7 @@ from collections import deque
 
 from openpilot.cereal import log
 from opendbc.car import structs
+from opendbc.car.honda.values import CAR as HONDA_CAR, HondaFlags
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.lateral import FRICTION_THRESHOLD, get_friction
 from opendbc.car.toyota import legacy_advert_filter
@@ -53,7 +54,14 @@ class LatControlTorque(LatControl):
       and not CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING
       and not (CP.notCar or CP.passive or CP.dashcamOnly)
     )
+    self.kona_se_highway_friction = bool(
+      CP.brand == 'hyundai' and CP.carFingerprint == CAR.HYUNDAI_KONA_EV_2023_NON_SCC and
+      CP.steerControlType == structs.CarParams.SteerControlType.torque and
+      not (CP.notCar or CP.passive or CP.dashcamOnly))
     self.controller_mode = default_selection(CP).mode if controller_mode is None else ControllerMode(controller_mode)
+    self.accord_center_friction = (self.controller_mode == ControllerMode.STARPILOT and
+                                   CP.carFingerprint == HONDA_CAR.HONDA_ACCORD_9G and CP.openpilotLongitudinalControl and
+                                   bool(CP.flags & HondaFlags.GAS_INTERCEPTOR) and not CP.flags & HondaFlags.EPS_MODIFIED)
     self.sienna_center_friction = (self.controller_mode == ControllerMode.STANDARD and
                                   CP.carFingerprint == TOYOTA_CAR.TOYOTA_SIENNA and legacy_advert_filter.enabled(CP))
     self.controller_policy = policy_for(CP)
@@ -63,6 +71,12 @@ class LatControlTorque(LatControl):
     self.torque_from_lateral_accel = CI.torque_from_lateral_accel()
     self.lateral_accel_from_torque = CI.lateral_accel_from_torque()
     self.pid = PIDController([INTERP_SPEEDS, KP_INTERP], KI, rate=1 / self.dt)
+    self.chronos_active = False
+    self.chronos_response = None
+    if CP.brand == 'volkswagen' and self.controller_mode == ControllerMode.STANDARD:
+      from openpilot.starpilot.car.volkswagen.torque_response import ChronosTorqueResponse, supported as chronos_torque_supported
+      if chronos_torque_supported(CP):
+        self.chronos_response = ChronosTorqueResponse(self.dt)
     self.update_limits()
     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
     self.lat_accel_request_buffer_len = int(LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt)
@@ -97,7 +111,7 @@ class LatControlTorque(LatControl):
     self.pid.set_limits(self.lateral_accel_from_torque(self.steer_max, self.torque_params), self.lateral_accel_from_torque(-self.steer_max, self.torque_params))
 
   def friction(self, error, deadzone, threshold, CS, setpoint):
-    if self.hkg_canfd_torque and not CS.steeringPressed:
+    if (self.hkg_canfd_torque or self.kona_se_highway_friction) and not CS.steeringPressed:
       weight = np.interp(CS.vEgo, [50 * CV.MPH_TO_MS, 65 * CV.MPH_TO_MS], [0.0, 1.0])
       weight *= np.interp(abs(setpoint), [0.25, 0.65], [1.0, 0.0])
       threshold += max(np.interp(CS.vEgo, [65 * CV.MPH_TO_MS, 75 * CV.MPH_TO_MS], [0.65, 0.78]) - threshold, 0.0) * weight
@@ -107,6 +121,10 @@ class LatControlTorque(LatControl):
       speed_weight = np.interp(CS.vEgo * CV.MS_TO_MPH, [34., 39., 50., 56.], [0., 1., 1., 0.])
       center_weight = np.interp(abs(setpoint), [0.22, 0.58], [1., 0.])
       friction *= 1.0 - 0.5 * speed_weight * center_weight
+    if self.accord_center_friction and not CS.steeringPressed:
+      speed_weight = np.interp(CS.vEgo * CV.MS_TO_MPH, [50., 58.], [0., 1.])
+      center_weight = np.interp(abs(setpoint), [0.30, 0.60], [1., 0.])
+      friction *= 1.0 - 0.80 * speed_weight * center_weight
     return friction
 
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay):
@@ -176,6 +194,19 @@ class LatControlTorque(LatControl):
     ff += auto_stages.apply_selected_friction(
       self, CS, setpoint, float(selected_friction), active=active, limited=steer_limited_by_safety or curvature_limited, curvature_limited=curvature_limited
     )
+
+    if self.chronos_response is not None:
+      if (self.chronos_active and active and not steer_limited_by_safety and not curvature_limited and
+          not (CS.steeringPressed or CS.brakePressed or CS.leftBlinker or CS.rightBlinker) and
+          12. < CS.vEgo < 23. and threshold == FRICTION_THRESHOLD and lateral_accel_deadzone == 0. and
+          self.flm_surface is None and self.manual_flm_effects is None and self.native_learning_refinement is None and
+          self.pid._k_p == [INTERP_SPEEDS, KP_INTERP]):
+        gain = float(np.interp(CS.vEgo, INTERP_SPEEDS, KP_INTERP))
+        friction = self.torque_params.friction * self.torque_params.latAccelFactor
+        ff += self.chronos_response.correction(CS.vEgo, future_desired_lateral_accel, error, gain, friction,
+                                               JERK_GAIN * desired_lateral_jerk)
+      else:
+        self.chronos_response.reset()
 
     if not active:
       output_torque = 0.0

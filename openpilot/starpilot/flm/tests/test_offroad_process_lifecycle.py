@@ -249,14 +249,21 @@ assert 'opendbc.car.car_helpers' not in sys.modules
     self.assertIn('child-reaped', events)
 
   def test_reexec_uses_the_existing_manager_launcher(self):
+    previous = signal.getsignal(signal.SIGUSR2)
+
+    def check_signal_during_exec(*_):
+      self.assertEqual(signal.getsignal(signal.SIGUSR2), signal.SIG_IGN)
+
     with patch.object(sys, 'argv', ['-c', daemon._CLEAN_IMAGE]), \
-         patch.object(daemon, '_run', return_value=True), patch.object(daemon.os, 'execv') as execute:
+         patch.object(daemon, '_run', return_value=True), \
+         patch.object(daemon.os, 'execv', side_effect=check_signal_during_exec) as execute:
       daemon.main()
       executable, argv = execute.call_args.args
       self.assertEqual(executable, sys.executable)
       self.assertEqual(argv[:2], [sys.executable, '-c'])
       self.assertEqual(argv[-1], daemon._CLEAN_IMAGE)
       self.assertIn("launcher('openpilot.starpilot.flm.offroad_daemon', 'steerlearnerd')", argv[2])
+    self.assertEqual(signal.getsignal(signal.SIGUSR2), previous)
     with patch.object(sys, 'argv', ['-c', daemon._CLEAN_IMAGE]), \
          patch.object(daemon, '_run', return_value=None), patch.object(daemon.os, 'execv') as execute:
       daemon.main()
@@ -290,7 +297,7 @@ assert 'opendbc.car.car_helpers' not in sys.modules
         process = PythonProcess('steerlearnerd', 'openpilot.starpilot.flm.offroad_daemon', lambda *args: True, restart_on_exit=True)
         process.start()
         child = process.proc
-        self.assertIsNotNone(child)
+        assert child is not None
         assert child is not None
         pid = child.pid
         try:
@@ -308,6 +315,7 @@ assert 'opendbc.car.car_helpers' not in sys.modules
             self.fail('Manager-launched driving image did not become ready')
           self.assertTrue(process.recover())
           self.assertIs(process.proc, child)
+          assert process.proc is not None
           self.assertEqual(process.proc.pid, pid)
           self.assertIsNone(child.exitcode)
           self.assertEqual(params.get(KEY), b'declared-preserved-manager-store')
@@ -356,6 +364,7 @@ with patch.object(daemon.messaging,'SubMaster',return_value=sm), patch.object(da
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
           if child.poll() is not None:
+            assert child.stderr is not None
             self.fail('Lifecycle child exited early: ' + child.stderr.read()[-2000:])
           try:
             state = json.loads(report.read_text())

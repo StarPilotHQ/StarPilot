@@ -94,7 +94,7 @@ class TestProjectionLayout(unittest.TestCase):
     migrated = validate_layout(document, SCREEN)
     self.assertEqual(document, before)
     self.assertEqual(migrated['version'], 7)
-    self.assertEqual(migrated['widgets']['cruise_limits']['y'], bottom - 309)
+    self.assertEqual(migrated['widgets']['cruise_limits']['y'], bottom - 252)
     self.assertNotIn('speed_limit_actions', migrated['widgets'])
     self.assertEqual(migrated['widgetOrder'], layout_metadata(SCREEN)['widgetOrder'])
     self.assertEqual(validate_layout(migrated, SCREEN), migrated)
@@ -110,7 +110,7 @@ class TestProjectionLayout(unittest.TestCase):
     expected = copy.deepcopy(document)
     del expected['widgets']['speed_limit_actions']
     expected['version'] = 7
-    expected['widgets']['cruise_limits']['y'] = bottom - 309
+    expected['widgets']['cruise_limits']['y'] = bottom - 252
     self.assertEqual(document, before)
     self.assertEqual(migrated, expected)
     self.assertEqual(validate_layout(migrated, SCREEN), migrated)
@@ -273,7 +273,7 @@ class TestProjectionLayout(unittest.TestCase):
     self.assertEqual((document['leadIndicator'], document['leadInfo']), (False, 'Off'))
     older = {k: v for k, v in document.items() if k not in ('leadIndicator', 'leadInfo')}
     self.assertEqual(validate_layout(older, SCREEN), document, 'older layouts get the lead defaults')
-    for choice in ('Off', 'Distance', 'Speed'):
+    for choice in ('Off', 'Distance', 'Speed', 'Relative speed'):
       self.assertEqual(validate_layout({**document, 'leadInfo': choice}, SCREEN)['leadInfo'], choice)
     for value in ('speed', 'Both', 1, True, None, [], {}):
       with self.subTest(value=value), self.assertRaises(ValueError):
@@ -334,39 +334,64 @@ class TestProjectionLayout(unittest.TestCase):
       default_layout_for_viewport, projection_customization, validate_layout_for_viewport)
     from openpilot.starpilot.ui.onroad_customization import rgba
     layout = default_layout_for_viewport((1920, 1080))
-    self.assertEqual(layout['widgets']['cruise_limits']['opacity'], 100)
+    self.assertEqual(layout['widgets']['cruise_limits']['opacity'], 0)
+    self.assertNotIn('size', layout['widgets']['cruise_limits'])
+    self.assertEqual(layout['widgets']['cruise_limits']['scale'], 100)
     self.assertIs(layout['speedSources'], False)
+    self.assertIs(layout['showMaxSpeed'], True)
     self.assertEqual(layout['speedAlign'], 'left')
     base = default_document()
     solid = rgba(base, 'cardFill', 'large', 'cruise_limits')
     native = projection_customization(layout, base)
     self.assertEqual(rgba(native, 'cardFill', 'large', 'cruise_limits'), solid)
-    self.assertNotIn('opacity', native['layouts']['large']['cruise_limits'])
-    layout['widgets']['cruise_limits']['opacity'] = 40
+    self.assertIs(native['showMaxSpeed'], True)
+    self.assertEqual(native['layouts']['large']['cruise_limits']['opacity'], 0)
+    layout['widgets']['cruise_limits'].update(opacity=40, scale=110)
     layout['speedSources'] = True
+    layout['showMaxSpeed'] = False
     native = projection_customization(validate_layout_for_viewport(layout, (1920, 1080)), base)
-    self.assertEqual(rgba(native, 'cardFill', 'large', 'cruise_limits'), (*solid[:3], round(solid[3] * .4)))
+    self.assertEqual(rgba(native, 'cardFill', 'large', 'cruise_limits'), solid)
     self.assertEqual(rgba(native, 'text', 'large', 'cruise_limits'), rgba(base, 'text', 'large', 'cruise_limits'))
     self.assertIs(native['speedSources'], True)
+    self.assertIs(native['showMaxSpeed'], False)
+    self.assertEqual((native['layouts']['large']['cruise_limits']['opacity'],
+                      native['layouts']['large']['cruise_limits']['scale']), (40, 110))
     saved = copy.deepcopy(layout)
-    del saved['widgets']['cruise_limits']['opacity']
+    for field in ('opacity', 'scale'):
+      del saved['widgets']['cruise_limits'][field]
+    saved['widgets']['cruise_limits']['size'] = 'vertical'
     del saved['speedSources']
+    del saved['showMaxSpeed']
     restored = validate_layout_for_viewport(saved, (1920, 1080))
-    self.assertEqual((restored['widgets']['cruise_limits']['opacity'], restored['speedSources']), (100, False))
+    self.assertEqual((restored['widgets']['cruise_limits']['opacity'],
+                      restored['widgets']['cruise_limits']['scale'],
+                      restored['speedSources'], restored['showMaxSpeed']), (0, 100, False, True))
+    self.assertNotIn('size', restored['widgets']['cruise_limits'])
+    legacy = default_layout_for_viewport((1920, 1080))
+    del legacy['widgets']['cruise_limits']['scale']
+    legacy['widgets']['cruise_limits']['opacity'] = 100
+    self.assertEqual(validate_layout_for_viewport(legacy, (1920, 1080))['widgets']['cruise_limits']['opacity'], 0)
     self.assertEqual(projection_customization(validate_layout_for_viewport({**layout, 'speedAlign': 'right'}, (1920, 1080)), base)['speedAlign'], 'right')
     with self.assertRaises(ValueError):
       validate_layout_for_viewport({**layout, 'speedAlign': 'justify'}, (1920, 1080))
-    for bad in (-1, 101, 50.5, True):
-      layout['widgets']['cruise_limits']['opacity'] = bad
+    for field, bad_values in (('opacity', (-1, 101, 50.5, True)), ('size', ('diagonal', 123, None)), ('scale', (49, 151, True, 100.5))):
+      for bad in bad_values:
+        broken = copy.deepcopy(layout)
+        broken['widgets']['cruise_limits'][field] = bad
+        with self.assertRaises(ValueError):
+          validate_layout_for_viewport(broken, (1920, 1080))
+    for bad in (0, 1, 'false', None):
       with self.assertRaises(ValueError):
-        validate_layout_for_viewport(layout, (1920, 1080))
+        validate_layout_for_viewport({**layout, 'showMaxSpeed': bad}, (1920, 1080))
 
   def test_projection_offsets_are_applied_once_and_separate(self):
     base = default_document()
     before = copy.deepcopy(base)
     document = default_layout(SCREEN)
     converted = projection_customization(document, base)
-    own = (*PROJECTION_WIDGETS, 'jetlink_status', 'pip_left', 'pip_right')
+    own = (*PROJECTION_WIDGETS, 'jetlink_status', 'pip_left', 'pip_right', 'current_speed', 'cruise_limits')
+    self.assertEqual(converted['layouts']['large']['current_speed'], {'x': 640, 'y': 30, 'enabled': True})
+    self.assertEqual(converted['layouts']['large']['cruise_limits'], {'x': 88, 'y': 75, 'enabled': True, 'scale': 100, 'opacity': 0})
     native = {key: value for key, value in converted['layouts']['large'].items() if key not in own}
     self.assertEqual(native, {key: value for key, value in base['layouts']['large'].items() if key not in own})
     shift = document['canvas']['width'] - 1860

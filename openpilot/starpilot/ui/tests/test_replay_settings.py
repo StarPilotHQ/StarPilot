@@ -7,6 +7,7 @@ import time
 from typing import Any, NoReturn, cast
 from unittest.mock import Mock
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.raylib import rl
 import pytest
 
@@ -481,13 +482,13 @@ def test_scrub_preview_stays_above_touch_area_and_inside_screen(monkeypatch, pro
   monkeypatch.setattr(module, 'draw_rounded_stroke', Mock())
   monkeypatch.setattr(rl, 'draw_line', Mock())
   monkeypatch.setattr(rl, 'draw_rectangle', paint)
-  page._scrub_preview(head_x, 90, 'Experimental', LEGEND['experimental'])
+  page._scrub_preview(head_x, 90, 'End to End', LEGEND['experimental'])
   bounds = fill.call_args.args[0]
   assert 0 <= bounds.x < bounds.x + bounds.width <= profile.size[0]
   assert bounds.y + bounds.height < page._transport()[0][1] - (48 if profile == Profile.LARGE else 8)
   color = paint.call_args.args[-1]
   assert [color.r, color.g, color.b] == LEGEND['experimental']['rgb']
-  assert page.fonts.draw.call_args.args[0] == '1:30 - Experimental'
+  assert page.fonts.draw.call_args.args[0] == '1:30 - End to End'
   if profile == Profile.COMPACT:
     assert (bounds.x, bounds.y, bounds.width, bounds.height) == (8, 8, 520, 42)
   page._scrub_preview(head_x, 90, 'Unavailable gap', None)
@@ -1084,7 +1085,7 @@ def test_compact_underlying_buttons_are_disabled_during_overlays_and_back_gestur
   from openpilot.starpilot.ui import replay_settings as module
   monkeypatch.setattr(module.gui_app, 'texture', Mock(return_value=NS(width=96, height=48)))
   page = ReplayCompactPage(NS(fonts=Mock(profile=Profile.COMPACT), profile=Profile.COMPACT), NS(close=Mock()))
-  assert page.content.enabled and page.content.cards.enabled
+  assert page.content.enabled and require_value(page.content.cards).enabled
   page.set_enabled(False)
   assert not page.content.enabled and not page.content.cards.enabled
   page.set_enabled(True)

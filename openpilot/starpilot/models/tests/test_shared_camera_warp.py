@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 from tinygrad import Context, dtypes
 
+from openpilot.selfdrive.modeld.loop_timing import CatalogInferenceTiming, ModelLoopTiming
 from openpilot.starpilot.models.runner import CatalogModelState
 from openpilot.starpilot.models.tests.test_runner import artifact_fixture
 
@@ -32,6 +33,21 @@ def frame_inputs(runner):
 
 
 class TestSharedCameraWarp(unittest.TestCase):
+  def test_inference_timing_preserves_outputs_and_submission_count(self):
+    timed, baseline = make_runner(), make_runner()
+    args = frame_inputs(timed)
+    timing = CatalogInferenceTiming()
+    if timing.schedstat is not None:
+      self.addCleanup(timing.schedstat.close)
+    timing.start()
+    actual, expected = timed.run(*args, timing=timing), baseline.run(*args)
+    phases = ModelLoopTiming.catalog_phases(timing.snapshot())['phases_ms']
+    self.assertEqual(tuple(phases), CatalogInferenceTiming.phases)
+    for key in expected:
+      np.testing.assert_array_equal(actual[key], expected[key])
+    timed.warp_enqueue.assert_called_once()
+    timed.run_policy.assert_called_once()
+
   def test_shared_frame_runs_one_warp_and_two_independent_policies(self):
     lateral, longitudinal, ordinary = (make_runner() for _ in range(3))
     frames, transforms, inputs = frame_inputs(lateral)

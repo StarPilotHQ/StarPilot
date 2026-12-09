@@ -9,7 +9,7 @@ from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView as BaseCameraView, VERSION, VERTEX_SHADER as VERTEX_SHADER, CONNECTION_RETRY_INTERVAL
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.starpilot.ui.camera_color import ROAD_COLOR_SHADER, road_color_strength
+from openpilot.starpilot.ui.camera_color import ROAD_COLOR_SHADER, camera_color_curve, road_color_strength
 
 
 
@@ -91,12 +91,13 @@ class CameraView(BaseCameraView):
 
   def __init__(self, name: str, stream_type: VisionStreamType):
     super().__init__(name, stream_type)
-    self.available_streams: list[VisionStreamType] = []
+    self.available_streams = []
 
   def _init_clients(self, name: str, stream_type: VisionStreamType):
     self.client = VisionIpcClient(name, stream_type, conflate=True)
 
   def _init_color_uniforms(self, stream_type: VisionStreamType):
+    assert self.shader is not None
     self._engaged_loc = rl.get_shader_location(self.shader, "engaged")
     self._engaged_val = np.array([1], dtype=np.int32)
     self._color_strength_loc = rl.get_shader_location(self.shader, "color_strength")
@@ -185,16 +186,18 @@ class CameraView(BaseCameraView):
 
     dst_rect = rl.Rectangle(x_offset, y_offset, scale_x, scale_y)
 
-    # Render with appropriate method
-    if COMMA_HARDWARE:
-      self._render_egl(src_rect, dst_rect)
-    else:
-      self._render_textures(src_rect, dst_rect)
+    self._render_frame(src_rect, dst_rect)
+
+  def _frame_color(self) -> tuple[np.ndarray, float]:
+    if self._stream_type == VisionStreamType.VISION_STREAM_CABIN:
+      return camera_color_curve(None, cabin_engaged=ui_state.status != UIStatus.DISENGAGED)
+    return camera_color_curve(road_color_strength(ui_state))
 
 
 
 
   def _update_texture_color_filtering(self):
+    assert self.shader is not None
     self._color_strength_val[0] = road_color_strength(ui_state)
     self._engaged_val[0] = 1 if ui_state.status != UIStatus.DISENGAGED else 0
     self._enhance_driver_val[0] = int(self._stream_type == VisionStreamType.VISION_STREAM_CABIN)
@@ -203,7 +206,10 @@ class CameraView(BaseCameraView):
     rl.set_shader_value(self.shader, self._enhance_driver_loc, self._enhance_driver_val, rl.ShaderUniformDataType.SHADER_UNIFORM_INT)
 
   def _ensure_connection(self) -> bool:
-    if not self.client.is_connected():
+    client = self.client
+    if client is None:
+      return False
+    if not client.is_connected():
       self.frame = None
       self.available_streams.clear()
 
@@ -213,12 +219,12 @@ class CameraView(BaseCameraView):
         return False
       self.last_connection_attempt = current_time
 
-      if not self.client.connect(False) or not self.client.num_buffers:
+      if not client.connect(False) or not client.num_buffers:
         return False
 
-      cloudlog.debug(f"Connected to {self._name} stream: {self._stream_type}, buffers: {self.client.num_buffers}")
+      cloudlog.debug(f"Connected to {self._name} stream: {self._stream_type}, buffers: {client.num_buffers}")
       self._initialize_textures()
-      self.available_streams = self.client.available_streams(self._name, block=False)
+      self.available_streams = client.available_streams(self._name, block=False)
 
     return True
 

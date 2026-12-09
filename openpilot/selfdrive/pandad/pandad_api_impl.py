@@ -32,6 +32,7 @@ def can_list_to_can_capnp(can_msgs, msgtype='can', valid=True, *, source_observe
   Args:
     can_msgs: List of tuples [(address, data_bytes, src), ...]
     msgtype: 'can' or 'sendcan'
+    include_tx_receipts: retain Panda TX receipts (sources 128 and above)
     valid: Whether the event is valid
 
   Returns:
@@ -64,12 +65,13 @@ def can_list_to_can_capnp(can_msgs, msgtype='can', valid=True, *, source_observe
   return dat.to_bytes()
 
 
-def can_capnp_to_list(strings, msgtype='can'):
+def can_capnp_to_list(strings, msgtype='can', *, include_tx_receipts=True):
   """Convert Cap'n Proto serialized bytes to list of CAN messages.
 
   Args:
     strings: Tuple/list of serialized Cap'n Proto bytes
     msgtype: 'can' or 'sendcan'
+    include_tx_receipts: retain Panda TX receipts (sources 128 and above)
 
   Returns:
     List of tuples [(nanos, [(address, data, src), ...]), ...]
@@ -87,7 +89,14 @@ def can_capnp_to_list(strings, msgtype='can'):
 
       if _cached_reader_fields is not None:
         addr_f, dat_f, src_f = _cached_reader_fields
-        frame_list = [(f._get_by_field(addr_f), f._get_by_field(dat_f), f._get_by_field(src_f)) for f in frames]
+        if include_tx_receipts:
+          frame_list = [(f._get_by_field(addr_f), f._get_by_field(dat_f), f._get_by_field(src_f)) for f in frames]
+        else:
+          frame_list = []
+          for f in frames:
+            src = f._get_by_field(src_f)
+            if src < 128:
+              frame_list.append((f._get_by_field(addr_f), f._get_by_field(dat_f), src))
       else:
         frame_list = []
 

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_H
+#define SAFETY_H
 
 #include "opendbc/safety/helpers.h"
 #include "opendbc/safety/lateral.h"
@@ -33,6 +34,7 @@
 #include "opendbc/safety/modes/body.h"
 #include "opendbc/safety/modes/psa.h"
 #include "opendbc/safety/modes/byd.h"
+#include "opendbc/safety/modes/leapmotor.h"
 #include "opendbc/safety/modes/hyundai_canfd.h"
 
 uint32_t GET_BYTES_LE(const CANPacket_t *msg, int start, int len) {
@@ -173,7 +175,6 @@ safety_config current_safety_config;
 RxStatus rx_status[MAX_RX_CHECKS];  // dynamic state of current_safety_config.rx_checks
 
 static void generic_rx_checks(void);
-static void stock_ecu_check(bool stock_ecu_detected, bool immediate);
 
 static bool is_msg_valid(int index) {
   bool valid = true;
@@ -367,49 +368,20 @@ int safety_fwd_packet_hook(const CANPacket_t *msg) {
 }
 
 #if !defined(STM32F4) && (defined(ALLOW_DEBUG) || !defined(STM32H7))
-bool safety_uses_camera_slot(const CANPacket_t *msg) {
+bool safety_uses_forward_transform(const CANPacket_t *msg) {
 #ifdef ALLOW_DEBUG
-  return (current_safety_mode == SAFETY_HYUNDAI_CANFD) && hyundai_kona_idle_handoff && (msg->addr == 0x12AU);
+  return (current_safety_mode == SAFETY_HYUNDAI_CANFD) && hyundai_kona_ccnc_feedback &&
+         ((msg->addr == 0xEAU) || (msg->addr == 0x1CFU)) && (msg->bus == 0U);
 #else
   (void)msg;
   return false;
 #endif
-}
-
-bool safety_camera_release_current(const CANPacket_t *msg, uint32_t now) {
-#ifdef ALLOW_DEBUG
-  return safety_uses_camera_slot(msg) && hyundai_kona_camera_release_current(msg, now);
-#else
-  (void)msg;
-  (void)now;
-  return false;
-#endif
-}
-
-uint32_t safety_camera_release_delay(const CANPacket_t *msg, uint32_t now) {
-#ifdef ALLOW_DEBUG
-  const uint32_t age = safety_get_ts_elapsed(now, hyundai_kona_output_ts);
-  return ((age >= 9000U) && (age < 10000U) && safety_camera_release_current(msg, now)) ? (10000U - age) : 0U;
-#else
-  (void)msg;
-  (void)now;
-  return 0U;
-#endif
-}
-
-bool safety_stage_tx_hook(const CANPacket_t *msg) {
-  return !relay_malfunction && (current_hooks->stage_tx != NULL) && current_hooks->stage_tx(msg);
 }
 
 int safety_fwd_output_hook(const CANPacket_t *msg, CANPacket_t *output, bool *replaced) {
-  int destination;
-  if (current_hooks->fwd_output != NULL) {
-    destination = safety_fwd_hook(msg->bus, msg->addr);
-    if ((destination >= 0) && current_hooks->fwd_output(msg, output, replaced)) {
-      destination = -1;
-    }
-  } else {
-    destination = safety_fwd_packet_hook(msg);
+  const int destination = safety_fwd_packet_hook(msg);
+  if ((destination >= 0) && (current_hooks->fwd_output != NULL)) {
+    current_hooks->fwd_output(msg, output, replaced);
   }
   return destination;
 }
@@ -519,6 +491,7 @@ int set_safety_hooks(uint16_t mode, uint16_t param) {
     {SAFETY_CHRYSLER_CUSW, &chrysler_cusw_hooks},
     {SAFETY_PSA, &psa_hooks},
     {SAFETY_BYD, &byd_hooks},
+    {SAFETY_LEAPMOTOR, &leapmotor_hooks},
     {SAFETY_VOLKSWAGEN_MLB, &volkswagen_mlb_hooks},
     {SAFETY_VOLKSWAGEN_PQ, &volkswagen_pq_hooks},
     {SAFETY_ALLOUTPUT, &alloutput_hooks},
@@ -655,13 +628,18 @@ int ROUND(float val) {
   return val + ((val > 0.0) ? 0.5 : -0.5);
 }
 
+void enter_controls(void) {
+  controls_allowed = true;
+  heartbeat_engaged_mismatches = 0U;
+}
+
 void pcm_cruise_check(bool cruise_engaged) {
   // Enter controls on rising edge of stock ACC, exit controls if stock ACC disengages
   if (!cruise_engaged) {
     controls_allowed = false;
   }
   if (cruise_engaged && !cruise_engaged_prev) {
-    controls_allowed = true;
+    enter_controls();
   }
   cruise_engaged_prev = cruise_engaged;
 }
@@ -676,3 +654,5 @@ void speed_mismatch_check(const float speed_2) {
     controls_allowed = false;
   }
 }
+
+#endif  // SAFETY_H

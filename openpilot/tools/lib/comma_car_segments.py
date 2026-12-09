@@ -9,7 +9,7 @@ COMMA_CAR_SEGMENTS_BRANCH = os.environ.get("COMMA_CAR_SEGMENTS_BRANCH", "main")
 def get_comma_car_segments_database():
   from opendbc.car.fingerprints import MIGRATION
 
-  database = requests.get(get_repo_raw_url("database.json")).json()
+  database = requests.get(get_repo_raw_url("database.json"), timeout=30).json()
 
   ret = {}
   for platform in database:

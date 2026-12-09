@@ -92,9 +92,10 @@ The Ford CAN FD camera-radar filtering includes work adapted from BluePilot's `b
 
 ## Continental ARS510 radar
 
-The optional RAV4 radar decoders and `toyota_tss2_ars510.dbc` are adapted from
+The RAV4 ACC-target radar receiver is adapted from
 <https://github.com/ds-sebastian/ars510-radar> at
-`fb5b29c2b5999f34afeb6f7ac494a73949d66c67`.
+`fb5b29c2b5999f34afeb6f7ac494a73949d66c67`. `toyota_tss2_ars510.dbc` is the DBC
+of commaai/opendbc#3860 (ds-sebastian/opendbc `ddcc0b07d1759c96a1d208ae1db13ad91ce23435`).
 
 MIT License
 
@@ -158,3 +159,7 @@ The angle-primary adaptation in `openpilot/starpilot/car/ford/starpilot_controll
 ## Uniden detector protocol
 
 The detector alert parser and command framing in `openpilot/starpilot/uniden/` are based on [AegisX86/UnidenR8wlink](https://github.com/AegisX86/UnidenR8wlink)'s MIT-licensed protocol documentation, copyright (c) 2026 Aegis "P.R Aigis". The complete notice is retained in [UPSTREAM-LICENSE](openpilot/starpilot/uniden/UPSTREAM-LICENSE).
+
+## Hyundai ADAS Driving ECU Interceptor protocol
+
+The wire definitions come from [sunnypilot/opendbc](https://github.com/sunnypilot/opendbc/tree/eb59c0e0e9ccb15867de1de044329d709e5e515c/opendbc/sunnypilot/car/hyundai/interceptors), including contributions by Haibin Wen and DevTekVE. The upstream MIT and custom license notices reproduced above apply. Both notices and the acknowledgment are retained.

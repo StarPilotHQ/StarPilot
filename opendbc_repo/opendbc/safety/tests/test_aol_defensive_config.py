@@ -30,6 +30,18 @@ class TestAolDefensiveRxConfiguration(unittest.TestCase):
         self.assertEqual(safety.aol_get_request_mask(), 0)
         self.assertEqual(safety.aol_get_permission_mask(), 0)
 
+  def test_hyundai_stock_torque_aol_only_decodes_valid_stock_slc_words(self):
+    safety = libsafety_py.libsafety
+    for word, expected in ((0x0809, True), (0x1809, True), (0x1009, False), (0x1829, False), (0x180B, False)):
+      with self.subTest(word=hex(word)):
+        self.assertIs(safety.safety_test_hyundai_stock_torque_aol_param(word), expected)
+
+  def test_niro_mirror_denies_a_foreign_native_catalog(self):
+    safety = libsafety_py.libsafety
+    if safety.set_safety_hooks(CarParams.SafetyModel.allOutput, 0) != 0:
+      self.skipTest("Niro mirror catalog is compiled only in DEBUG")
+    self.assertTrue(safety.safety_test_hyundai_niro_foreign_catalog())
+
   def test_empty_null_low_frequency_and_stale_configs_deny_health(self):
     # These malformed configurations cannot arise from a production safety
     # hook. The native fixture restores the active configuration after each

@@ -199,7 +199,10 @@ class TestDistancePersonalityClaim(unittest.TestCase):
     drive.personality = 1
     drive.initialized = True
     drive.startup_event = None
+    drive.chestnut_loading = False
+    drive.chestnut_active = None
     drive.big_model_loading = False
+    drive.big_model_chestnut = False
     drive.big_model_active = False
     drive.big_model_failed = False
     drive.big_model_ready_t = 0.0
@@ -213,6 +216,7 @@ class TestDistancePersonalityClaim(unittest.TestCase):
     drive.dm_uncertain_alerted = False
     drive.distance_traveled = 0.0
     drive.last_functional_fan_frame = 0
+    drive.disengage_on_accelerator = False
     drive.recalibrating_seen = False
     drive.is_ldw_enabled = False
     drive.calibrated_pose = None

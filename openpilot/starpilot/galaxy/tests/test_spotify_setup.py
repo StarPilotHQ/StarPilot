@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
 from openpilot.starpilot.galaxy.http_server import install_origin_allowed
 from openpilot.starpilot.galaxy.server import make_server
@@ -136,7 +137,7 @@ def api(tmp_path, owner):
                headers={'Content-Type': 'application/json', 'Origin': f'http://127.0.0.1:{server.server_port}'})
   response = conn.getresponse()
   response.read()
-  cookie = response.getheader('Set-Cookie').split(';', 1)[0]
+  cookie = require_value(response.getheader('Set-Cookie')).split(';', 1)[0]
   conn.close()
   yield request, cookie, setup, layout
   server.shutdown()
@@ -277,3 +278,45 @@ def test_old_config_without_mute_windows_loads_with_defaults(owner):
   layout.config.write_text(json.dumps(raw))
   loaded = preferences.load(layout)
   assert (loaded.pause_mute, loaded.skip_mute) == (0.5, 0.25)
+
+
+def test_alert_duck_level_saves_while_driving_and_defaults_on_old_config(owner):
+  setup, state, layout, _ = owner
+  before = preferences.load(layout)
+  assert before.duck_level == 25
+  assert setup.status(SESSION)['preferences']['duckLevel'] == 25
+  state['parked'] = False
+  for level in (0, 50, 100):
+    status = setup.save_preferences(SESSION, {'duckLevel': level})
+    assert status['preferences']['duckLevel'] == level
+    assert preferences.load(layout) == before
+    assert json.loads(layout.config.read_text())['duck_level'] == level
+  for bad in (-1, 101, True, 25.5, '25', None):
+    with pytest.raises(SetupRejected):
+      setup.save_preferences(SESSION, {'duckLevel': bad})
+  assert preferences.load(layout).duck_level == 100
+  raw = json.loads(layout.config.read_text())
+  del raw['duck_level']
+  layout.config.write_text(json.dumps(raw))
+  assert preferences.load(layout).duck_level == 25
+
+
+def test_mute_comma_alerts_saves_while_driving_and_defaults_on_old_config(owner):
+  setup, state, layout, _ = owner
+  before = preferences.load(layout)
+  assert before.mute_comma_alerts is False
+  assert setup.status(SESSION)['preferences']['muteCommaAlerts'] is False
+  state['parked'] = False
+  for value in (True, False):
+    status = setup.save_preferences(SESSION, {'muteCommaAlerts': value})
+    assert status['preferences']['muteCommaAlerts'] is value
+    assert preferences.load(layout) == before
+    assert json.loads(layout.config.read_text())['mute_comma_alerts'] is value
+  for bad in (1, 'true', None):
+    with pytest.raises(SetupRejected):
+      setup.save_preferences(SESSION, {'muteCommaAlerts': bad})
+  assert preferences.load(layout).mute_comma_alerts is False
+  raw = json.loads(layout.config.read_text())
+  del raw['mute_comma_alerts']
+  layout.config.write_text(json.dumps(raw))
+  assert preferences.load(layout).mute_comma_alerts is False

@@ -3,6 +3,7 @@
 import gzip
 import json
 from pathlib import Path
+from openpilot.starpilot.conditional_mode.tests.test_stop_commit_transport import CLEAR_97_V, CLEAR_97_X
 from openpilot.starpilot.longitudinal.tests.test_cem_green_release import CemGreenCallerTests
 
 
@@ -22,6 +23,7 @@ class RecordedLaunchTests(CemGreenCallerTests):
       event.modelV2 = payloads['modelV2']
       event.modelV2.position.t = list(ModelConstants.T_IDXS)
       event.modelV2.velocity.t = list(ModelConstants.T_IDXS)
+      event.modelV2.position.y = [0.] * ModelConstants.IDX_N
       payloads['modelV2'] = messaging.log_from_bytes(event.to_bytes()).modelV2
       if getattr(self, 'second_lead', False):
         radar = messaging.new_message('radarState')
@@ -86,3 +88,17 @@ class RecordedLaunchTests(CemGreenCallerTests):
     self.assertFalse(held or plan.shouldStop)
     _, _, _, plan = self.cycle(stopped=True, position=frame['x'], velocity=frame['v'], should_stop=True, desired_accel=frame['accel'])
     self.assertTrue(plan.shouldStop)
+
+  def test_gradual_launch_releases_on_current_clear_and_reapplies_current_stop(self):
+    self.prime()
+    forward = {'stopped': True, 'position': CLEAR_97_X, 'velocity': CLEAR_97_V, 'desired_accel': .03}
+    _, _, held, plan = self.cycle(**forward, should_stop=True)
+    self.assertTrue(held and plan.shouldStop)
+    _, _, held, plan = self.cycle(**forward, should_stop=False)
+    self.assertFalse(held or plan.shouldStop)
+    self.assertAlmostEqual(plan.aTarget, .03)
+    _, _, held, plan = self.cycle(**forward, should_stop=True)
+    self.assertTrue(held and plan.shouldStop)
+    self.assertLessEqual(plan.aTarget, 0.)
+    _, _, held, plan = self.cycle(**forward, should_stop=False)
+    self.assertFalse(held or plan.shouldStop)

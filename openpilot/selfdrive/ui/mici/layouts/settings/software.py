@@ -10,7 +10,7 @@ from openpilot.selfdrive.ui.mici.layouts.settings.device.device_layout import En
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION
 from openpilot.system.ui.lib.application import gui_app, MousePos
 from openpilot.system.ui.lib.multilang import tr
@@ -205,7 +205,7 @@ class InstallUpdateButton(BigButton):
     self.set_enabled(False)
 
     def run():
-      ui_state.params.put_bool("DoReboot", True, block=True)
+      live_params(ui_state.params).put_bool("DoReboot", True, block=True)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -258,7 +258,7 @@ class TargetBranchButton(BigButton):
     gui_app.push_widget(BranchSelectPage(self._on_select))
 
   def _on_select(self, branch: str):
-    ui_state.params.put("UpdaterTargetBranch", branch, block=True)
+    live_params(ui_state.params).put("UpdaterTargetBranch", branch, block=True)
     self.set_value(branch)
     self._check_update_btn.check_for_update()
 
@@ -266,7 +266,7 @@ class TargetBranchButton(BigButton):
 class DirectUpdateButton(EngagedConfirmationButton):
   def __init__(self, owner, action):
     self.owner, self.action = owner, action
-    title = "restore previous version" if action == "rollback" else "fast update selected branch"
+    title = "restore previous version" if action == "rollback" else "update anyway" if action == "update-anyway" else "fast update selected branch"
     super().__init__(title, title, gui_app.texture("icons_mici/settings/device/update.png", 64, 75),
                      lambda: owner.submit(action), exit_on_confirm=False)
 
@@ -274,7 +274,7 @@ class DirectUpdateButton(EngagedConfirmationButton):
     super()._update_state()
     self.owner.refresh()
     self.set_enabled(self.owner.available(self.action))
-    self.set_visible(ui_state.is_offroad())
+    self.set_visible(ui_state.is_offroad() and (self.action != "update-anyway" or self.owner.available(self.action)))
     self.set_value(self.owner.detail())
 
 
@@ -283,7 +283,7 @@ class SoftwareLayoutMici(NavScroller):
     super().__init__()
 
     def uninstall_openpilot_callback():
-      ui_state.params.put_bool("DoUninstall", True, block=True)
+      live_params(ui_state.params).put_bool("DoUninstall", True, block=True)
 
     uninstall_openpilot_btn = EngagedConfirmationButton("uninstall openpilot", "uninstall",
                                                         gui_app.texture("icons_mici/settings/device/uninstall.png", 64, 64),
@@ -298,6 +298,7 @@ class SoftwareLayoutMici(NavScroller):
       SoftwareInfoLayoutMici(),
       check_update_btn,
       DirectUpdateButton(direct_update, "fast"),
+      DirectUpdateButton(direct_update, "update-anyway"),
       DirectUpdateButton(direct_update, "rollback"),
       InstallUpdateButton(),
       TargetBranchButton(check_update_btn),

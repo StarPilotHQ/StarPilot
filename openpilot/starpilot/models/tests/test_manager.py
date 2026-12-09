@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from openpilot.starpilot.models.catalog import ARTIFACT_ABI, BUNDLED_CURRENT, CATALOG_PATH, DEFAULT_SMALL
+from openpilot.common.test import require_value
+from openpilot.starpilot.models.catalog import ARTIFACT_ABI, BUNDLED_CURRENT, CATALOG_PATH, DEFAULT_SMALL, MANIFEST_VERSION
 from openpilot.starpilot.models.manager import (
   ModelError, ModelManager, atomic_json, catalog, preferences, randomize_next_start, resolve_runtime, validate_manifest,
 )
@@ -35,6 +36,7 @@ def run_download_owner(root, manifest, data, entered, release, result):
   with patch('openpilot.starpilot.models.manager.shutil.disk_usage', return_value=SimpleNamespace(free=1024**3)):
     try:
       manager.action('download', {'model': 'gwm8223'})
+      assert manager.worker is not None
       manager.worker.join(6)
       result.put(manager.snapshot())
     finally:
@@ -57,13 +59,14 @@ class ModelManagerTest(unittest.TestCase):
     from openpilot.common.file_chunker import package_file
     source = self.root / 'shipped-source.pkl'
     source.write_bytes(self.data)
-    package_file(source, self.root / 'shipped/cheddar_driving_tinygrad.pkl')
+    package_file(source, self.root / 'shipped/ch3_driving_tinygrad.pkl')
     source.unlink()
     for attribute, value in (('DEFAULT_SMALL_SHA256', hashlib.sha256(self.data).hexdigest()), ('DEFAULT_SMALL_SIZE', len(self.data))):
       identity = patch('openpilot.starpilot.models.manager.' + attribute, value)
       identity.start()
       self.addCleanup(identity.stop)
     self.manifest = json.loads(CATALOG_PATH.read_text())
+    self.manifest["manifest_version"] = MANIFEST_VERSION
     self.row = next(x for x in self.manifest['models'] if x['id'] == 'gwm8223')
     self.row.update(artifact_format=ARTIFACT_ABI, artifact_sha256=hashlib.sha256(self.data).hexdigest(),
                     artifact_size=len(self.data), artifact_chunk_count=2)
@@ -86,11 +89,39 @@ class ModelManagerTest(unittest.TestCase):
 
   def download(self):
     self.manager.action('download', {'model': 'gwm8223'})
+    assert self.manager.worker is not None
     self.manager.worker.join(3)
+    assert self.manager.worker is not None
     self.assertFalse(self.manager.worker.is_alive())
 
   def model_status(self):
     return next(x for x in self.manager.snapshot()['models'] if x['value'] == 'gwm8223')
+
+  def test_bench_can_download_without_unlocking_parked_changes(self):
+    self.parked = False
+    self.manager.download_allowed = lambda: True
+    caps = self.manager.snapshot()['capabilities']
+    self.assertTrue(caps['download'] and caps['downloadAll'] and caps['refresh'])
+    self.assertFalse(caps['delete'] or caps['jetlink'])
+    with self.assertRaisesRegex(ModelError, "before changing driving models"):
+      self.manager.action('delete', {'model': 'gwm8223'})
+    self.download()
+    self.assertTrue(self.wait_for_check()['installed'])
+
+  def test_bench_authority_is_rechecked_before_publishing_the_artifact(self):
+    self.parked = False
+    offroad = True
+    self.manager.download_allowed = lambda: offroad
+    open_fixture = self.manager.opener
+    def opener(url, timeout):
+      nonlocal offroad
+      if url.endswith('chunk02of02'):
+        offroad = False
+      return open_fixture(url, timeout)
+    self.manager.opener = opener
+    self.download()
+    self.assertIn("confirmed offroad", self.manager.snapshot()['progress'])
+    self.assertFalse(self.wait_for_check()['installed'])
 
   def wait_for_check(self):
     deadline = time.monotonic() + 3
@@ -143,8 +174,9 @@ class ModelManagerTest(unittest.TestCase):
     self.manager.action('active', {'profile': 'small', 'model': 'gwm8223'})
     selected = resolve_runtime(True, root=self.root)
     self.assertEqual(selected.small_id, 'gwm8223')
+    assert selected.small_path is not None
     self.assertEqual(selected.small_path.read_bytes(), self.data)
-    self.assertTrue(all('/v26/' in u or 'model_names_v26.json' in u for u in self.urls))
+    self.assertTrue(all('/v26/' in u or f'model_names_v{MANIFEST_VERSION}.json' in u for u in self.urls))
 
   def test_corruption_never_publishes_or_selects(self):
     self.bad = True
@@ -259,13 +291,15 @@ class ModelManagerTest(unittest.TestCase):
     self.urls.clear()
     self.disk_usage.return_value = SimpleNamespace(free=256 * 1024 * 1024 + len(self.data) - 1)
     self.manager.action('download', {'model': 'pop223'})
+    assert self.manager.worker is not None
     self.manager.worker.join(3)
+    assert self.manager.worker is not None
     self.assertFalse(self.manager.worker.is_alive())
     self.assertEqual(self.manager.progress, 'Not enough storage for this model')
     self.assertTrue(self.urls)
     self.assertTrue(all('/manifests/' in url for url in self.urls))
     self.assertEqual(preferences(self.root)['small'], 'gwm8223')
-    self.assertEqual(resolve_runtime(True, root=self.root).small_path.read_bytes(), self.data)
+    self.assertEqual(require_value(resolve_runtime(True, root=self.root).small_path).read_bytes(), self.data)
     self.assertFalse(list((self.root / 'pop223').glob('.download-*')))
 
   def test_changed_installed_bytes_fall_back_and_ui_rechecks(self):
@@ -515,7 +549,9 @@ class ModelManagerTest(unittest.TestCase):
       self.assertTrue(observer.snapshot()['cancelRequested'])
     finally:
       release.set()
+      assert self.manager.worker is not None
       self.manager.worker.join(3)
+    assert self.manager.worker is not None
     self.assertFalse(self.manager.worker.is_alive())
     self.assertEqual(observer.snapshot()['progress'], 'Download cancelled')
     self.assertFalse(observer.snapshot()['downloading'])
@@ -625,6 +661,7 @@ class ModelManagerTest(unittest.TestCase):
       self.assertFalse(self.manager.cancelled.is_set())
     finally:
       release.set()
+      assert self.manager.worker is not None
       self.manager.worker.join(3)
     self.assertEqual(self.manager.progress, 'Downloaded!')
     self.assertTrue(self.wait_for_check()['installed'])
@@ -670,18 +707,18 @@ class ModelManagerTest(unittest.TestCase):
 
   def test_randomizer_avoids_repeat_ignores_favorites_and_respects_exclusions(self):
     self.install_fixture('gwm8223')
-    self.install_fixture('cheddar')
+    self.install_fixture(DEFAULT_SMALL)
     self.manager.action('preferences', {'randomizer': True, 'userFavorites': ['gwm8223'],
                                        'blacklistedModels': ['gwm8223', BUNDLED_CURRENT]})
-    self.assertEqual(randomize_next_start(False, root=self.root)['small'], 'cheddar')
-    self.assertEqual(randomize_next_start(False, root=self.root)['small'], 'cheddar')
+    self.assertEqual(randomize_next_start(False, root=self.root)['small'], DEFAULT_SMALL)
+    self.assertEqual(randomize_next_start(False, root=self.root)['small'], DEFAULT_SMALL)
     self.manager.action('preferences', {'blacklistedModels': []})
     seen = []
     def choose(options):
       seen.extend(options)
       return options[0]
     randomize_next_start(False, root=self.root, chooser=choose)
-    self.assertNotIn('cheddar', seen)
+    self.assertNotIn(DEFAULT_SMALL, seen)
     self.assertIn('gwm8223', seen)
     self.assertEqual(seen, ['gwm8223'])
 
@@ -696,6 +733,7 @@ class ModelManagerTest(unittest.TestCase):
     self.assertEqual(preferences(self.root)['big'], 'cinquev3')
     selected = resolve_runtime(True, root=self.root, randomize=True)
     self.assertEqual(selected.big_id, 'cinquev3')
+    assert selected.big_path is not None
     self.assertEqual(selected.big_path.read_bytes(), self.data)
     self.assertTrue(selected.allow_big)
 
@@ -746,14 +784,20 @@ class ModelManagerTest(unittest.TestCase):
     small_row = dict(row, id="new_remote_small", name="Remote Small", uses_external_gpu=False)
     self.manifest["models"].extend((row, small_row))
     self.manager.action("refresh_manifest", {})
+    assert self.manager.worker is not None
     self.manager.worker.join(3)
+    assert self.manager.worker is not None
     self.assertFalse(self.manager.worker.is_alive())
     self.assertNotIn(row["id"], BY_ID)
     self.manager.action("download", {"model": row["id"]})
+    assert self.manager.worker is not None
     self.manager.worker.join(3)
+    assert self.manager.worker is not None
     self.assertFalse(self.manager.worker.is_alive())
     self.manager.action("download", {"model": small_row["id"]})
+    assert self.manager.worker is not None
     self.manager.worker.join(3)
+    assert self.manager.worker is not None
     self.assertFalse(self.manager.worker.is_alive())
     self.manager.action("active", {"profile": "small", "model": small_row["id"]})
     with self.assertRaises(ModelError):
@@ -768,6 +812,7 @@ class ModelManagerTest(unittest.TestCase):
     self.assertEqual((selection.small_id, selection.small_version), (small_row["id"], "v16"))
     self.assertEqual((selection.big_id, selection.big_version, selection.big_sha256),
                      (row["id"], "v16", row["artifact_sha256"]))
+    assert selection.big_path is not None
     self.assertTrue(selection.big_path.is_file())
     with patch("openpilot.starpilot.models.manager.ROOT", self.root):
       self.assertEqual(resolve_selection(row["id"]).name, row["name"])
@@ -859,9 +904,11 @@ class ModelManagerTest(unittest.TestCase):
       self.parked = True
       self.manager.snapshot()
       self.assertTrue(entered.wait(1))
+      assert self.manager.worker is not None
       self.assertTrue(self.manager.worker.is_alive())
       self.assertFalse(any("/models/" in url for url in self.urls))
       release.set()
+      assert self.manager.worker is not None
       self.manager.worker.join(3)
       self.assertIn(row["id"], catalog(self.root))
       previous = self.manager.worker
@@ -916,6 +963,7 @@ class ModelManagerTest(unittest.TestCase):
       for profile, mid in (('small', 'gwm8223'), ('big', 'cinquev3')):
         observer.action('active', {'profile': profile, 'model': mid})
         self.assertEqual(preferences(self.root)[profile], mid)
+      assert self.manager.worker is not None
       self.assertTrue(self.manager.worker.is_alive())
       self.assertTrue(observer.snapshot()['refreshing'])
       self.assertFalse(observer.snapshot()['gpuAvailable'])
@@ -928,9 +976,11 @@ class ModelManagerTest(unittest.TestCase):
       (self.root / 'cinquev3/cinquev3_driving_tinygrad.pkl').write_bytes(b'corrupt')
       with self.assertRaisesRegex(ModelError, 'verify'):
         observer.action('active', {'profile': 'big', 'model': 'cinquev3'})
+      assert self.manager.worker is not None
       self.assertTrue(self.manager.worker.is_alive())
     finally:
       release.set()
+      assert self.manager.worker is not None
       self.manager.worker.join(3)
     observer.action('active', {'profile': 'small', 'model': 'gwm8223'})
 
@@ -957,6 +1007,7 @@ class ModelManagerTest(unittest.TestCase):
           self.manager.action('active', {'profile': 'big', 'model': 'cinquev3'})
     finally:
       release.set()
+      assert self.manager.worker is not None
       self.manager.worker.join(3)
 
 
@@ -1005,7 +1056,7 @@ class ModelManagerTest(unittest.TestCase):
         for mid in ('gwm8223', 'pop223'):
           self.manager._snapshot_installed(mid, catalog(self.root)[mid])
         worker = self.manager.verify_worker
-      self.assertIsNotNone(worker)
+      assert worker is not None
       worker.join(3)
       self.assertFalse(worker.is_alive())
       self.assertEqual(self.manager._snapshot_installed('gwm8223', catalog(self.root)['gwm8223']), (False, False))

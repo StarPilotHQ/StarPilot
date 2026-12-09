@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
 from openpilot.starpilot.galaxy.server import make_server
 
@@ -45,7 +46,7 @@ class DriveStatsHTTPTest(unittest.TestCase):
           conn.request('GET' if payload is None else 'POST', path, None if payload is None else json.dumps(payload), headers)
           response = conn.getresponse()
           if response.getheader('Set-Cookie'):
-            cookie[0] = response.getheader('Set-Cookie').split(';', 1)[0]
+            cookie[0] = require_value(response.getheader('Set-Cookie')).split(';', 1)[0]
           return response.status, json.loads(response.read())
         finally:
           conn.close()

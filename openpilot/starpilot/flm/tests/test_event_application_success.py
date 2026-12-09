@@ -64,8 +64,8 @@ def exercise(*, no_new_pose=False):
       self.installed = True
       self.fit_profile = profile
       return True
-    def current_admission(self, profile, control, output, context):
-      result = super().current_admission(profile, control, output, context)
+    def current_admission(self, profile, control, output, physical_context):
+      result = super().current_admission(profile, control, output, physical_context)
       admitted.append((phase[0], result.healthy, self.last_physical_ns))
       return result
 

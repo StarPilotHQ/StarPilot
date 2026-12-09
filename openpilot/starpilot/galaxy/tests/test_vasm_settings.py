@@ -10,6 +10,7 @@ import threading
 import unittest
 from unittest import mock
 
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
 from openpilot.starpilot.galaxy.server import make_server
@@ -62,6 +63,7 @@ class VasmSavedSettingsTest(unittest.TestCase):
     saved = read_preferences(self.params)
     self.assertTrue(saved.valid)
     self.assertFalse(saved.preferences.enabled)
+    assert saved.preferences.annotation is not None
     self.assertEqual(saved.preferences.annotation.configured_sides, ("right",))
     page = self.gateway.page("vasm", "session", b"generation")
     self.assertEqual(page["editor"]["cameraRight"], DRAFT["poly_right"])
@@ -202,7 +204,7 @@ class VasmHttpTest(unittest.TestCase):
                            payload={**payload, "view": page["view"]})[1]
     self.assertEqual(self.request("/api/settings/confirm", cookie=cookie,
                                   payload={"intent": preview["intent"], "confirmed": True})[0], 200)
-    self.assertEqual(read_preferences(self.params).preferences.annotation.configured_sides, ("right",))
+    self.assertEqual(require_value(read_preferences(self.params).preferences.annotation).configured_sides, ("right",))
     page = self.request("/api/settings/pages/vasm", cookie=cookie)[1]
     preview = self.request("/api/settings/preview", cookie=cookie,
                            payload={"view": page["view"], "row": 0, "direction": 1})[1]

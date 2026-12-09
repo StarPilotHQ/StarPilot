@@ -11,6 +11,7 @@ from opendbc.car.hyundai.tests.test_ioniq6_longitudinal import controller_fixtur
 from opendbc.car.hyundai.values import DBC
 from opendbc.car.interfaces import RadarInterfaceBase
 from opendbc.car.structs import car
+from openpilot.common.test import require_value
 from openpilot.cereal import log, messaging
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
@@ -47,7 +48,7 @@ def test_full_lkas_long_only_actual_owners_output_and_presentation(alt, prearmed
 
     card = Car(Interface(), Radar(cp))
     sd, controls = SelfdriveD(), Controls()
-    assert card.aol_card_intent.explicit_latch and sd.aol_replay and controls.aol_replay
+    assert require_value(card.aol_card_intent).explicit_latch and sd.aol_replay and controls.aol_replay
     sd.initialized = True
     sd.state_machine.state = log.SelfdriveState.OpenpilotState.enabled
     audio = AxisAlerts()

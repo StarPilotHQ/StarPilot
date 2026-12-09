@@ -30,6 +30,7 @@ class TestActionArbitration(unittest.TestCase):
   def test_confirmation_consumption_survives_release_and_long_delay(self):
     pending = accept.step(accept.new_session(SESSION), OBSERVATION, AUTHORITY, accept.Policy(), now_ns=0)
     ledger = begin()
+    assert pending.state.pending is not None
     decision = accept.step(pending.state, OBSERVATION, AUTHORITY, accept.Policy(), now_ns=2,
                            action=accept.DriverAction(SESSION, 1, pending.state.pending.decision_id, accept.ActionKind.ACCEPT))
     bound = arb.resolve_acceptance(ledger, 1, decision, now_ns=2)
@@ -43,17 +44,20 @@ class TestActionArbitration(unittest.TestCase):
 
   def test_adoption_receipt_and_effect_keep_originating_action(self):
     shown = accept.step(accept.new_session(SESSION), OBSERVATION, AUTHORITY, accept.Policy(), now_ns=0)
+    assert shown.state.presentation is not None
     request = accept.AdoptRequest(SESSION, 1, shown.state.presentation.presentation_id, CANDIDATE)
     adopted = accept.step(shown.state, OBSERVATION, AUTHORITY, accept.Policy(), now_ns=2, adopt=request)
     ledger = arb.resolve_acceptance(begin(), 1, adopted, now_ns=2).state
     result = change(ledger, previous=25.0, selected=adopted.control_target_mps, now=10_000_000_000)
     self.assertEqual(result.change.disposition, arb.Disposition.SLC_CONSUMED)
+    assert adopted.adoption_receipt is not None
     self.assertEqual(result.change.action_id, adopted.adoption_receipt.sequence_id)
 
   def test_final_unconsumed_receipt_does_not_swallow_cruise_input(self):
     shown = accept.step(accept.new_session(SESSION), OBSERVATION, AUTHORITY, accept.Policy(), now_ns=0)
     decision = accept.step(shown.state, OBSERVATION, AUTHORITY, accept.Policy(), now_ns=2,
                            action=accept.DriverAction(SESSION, 1, 999, accept.ActionKind.ACCEPT))
+    assert decision.action_receipt is not None
     self.assertFalse(decision.action_receipt.consumed)
     ledger = arb.resolve_acceptance(begin(), 1, decision, now_ns=2).state
     result = change(ledger)
@@ -199,6 +203,7 @@ class TestActionArbitration(unittest.TestCase):
 
   def test_receipt_replay_errors_and_wrong_action_do_not_resolve(self):
     pending = accept.step(accept.new_session(SESSION), OBSERVATION, AUTHORITY, accept.Policy(), now_ns=0)
+    assert pending.state.pending is not None
     accepted = accept.step(pending.state, OBSERVATION, AUTHORITY, accept.Policy(), now_ns=2,
                            action=accept.DriverAction(SESSION, 1, pending.state.pending.decision_id, accept.ActionKind.ACCEPT))
     assert accepted.action_receipt is not None
@@ -222,6 +227,7 @@ class TestActionArbitration(unittest.TestCase):
 
   def test_acceptance_clock_must_belong_to_transaction_lifecycle(self):
     pending = accept.step(accept.new_session(SESSION), OBSERVATION, AUTHORITY, accept.Policy(), now_ns=0)
+    assert pending.state.pending is not None
     accepted = accept.step(pending.state, OBSERVATION, AUTHORITY, accept.Policy(), now_ns=2,
                            action=accept.DriverAction(SESSION, 1, pending.state.pending.decision_id, accept.ActionKind.ACCEPT))
     for timestamp in (0, 100):

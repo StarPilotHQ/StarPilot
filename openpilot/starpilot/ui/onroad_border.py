@@ -6,13 +6,13 @@ import math
 
 from openpilot.starpilot.ui.raylib import rl
 
-from openpilot.starpilot.ui import clip
+from openpilot.starpilot.ui.pip_shaders import COMPACT_CORNER_FRACTION
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState
 
 
 BLINDSPOT_RED = rl.Color(201, 34, 49, 255)
-BLINKER_AMBER = rl.Color(255, 214, 0, 255)
+SIGNAL_YELLOW = rl.Color(255, 214, 0, 255)
 
 
 def half_colors(state: OnroadState, time_s: float) -> tuple[rl.Color | None, rl.Color | None]:
@@ -29,37 +29,21 @@ def half_colors(state: OnroadState, time_s: float) -> tuple[rl.Color | None, rl.
     if appearance.show_blindspot_border and blindspot:
       return BLINDSPOT_RED
     if appearance.show_signal_border and blinker and blinker_on:
-      return BLINKER_AMBER
+      return SIGNAL_YELLOW
     return None
 
   return color(signals.left_blindspot, signals.left_blinker), color(signals.right_blindspot, signals.right_blinker)
 
 
-def render_compact_half_borders(state: OnroadState, time_s: float) -> None:
-  left, right = half_colors(state, time_s)
-  border = rl.Rectangle(4, 4, 468, 232)
-  for x, width, color in ((0, 238, left), (238, 238, right)):
-    if color is None:
-      continue
-    clip.begin_scissor_mode(x, 0, width, 240)
-    try:
-      rl.draw_rectangle_rounded_lines_ex(border, 0.12, 16, 8, color)
-    finally:
-      clip.end_scissor_mode()
+def compact_border(document) -> tuple[rl.Rectangle, int]:
+  width = round(7 * document.get("borderWidth", 80) / 100)
+  # Raylib extends the outline outward from this rectangle. Keep the entire arc inside the road viewport.
+  return rl.Rectangle(width, width, 476 - 2 * width, 240 - 2 * width), width
 
 
-def render_large_half_borders(state: OnroadState, time_s: float, content: rl.Rectangle, frame_height: int) -> None:
-  """Android Auto: tint each half of the large status edge, matching the C4 half borders."""
-  left, right = half_colors(state, time_s)
-  middle = int(content.x + content.width / 2)
-  for x, width, color in ((0, middle, left), (middle, int(content.x * 2 + content.width) - middle, right)):
-    if color is None:
-      continue
-    clip.begin_scissor_mode(x, 0, width, frame_height)
-    try:
-      rl.draw_rectangle_rounded_lines_ex(content, 0.12, 10, 30, color)
-    finally:
-      clip.end_scissor_mode()
+def compact_roundness(stroke: int) -> float:
+  # The outline grows outward. Subtract the stroke to keep the outside corner fixed.
+  return 2 * (240 * COMPACT_CORNER_FRACTION - stroke) / (240 - 2 * stroke)
 
 
 def draw_turn_signal(x: float, y: float, direction: int, alpha: int = 255, *, blocked: bool = False) -> None:

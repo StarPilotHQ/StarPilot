@@ -1,3 +1,4 @@
+import queue
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -25,11 +26,11 @@ def test_athena_allow_cellular_is_still_deferred():
   stop = threading.Event()
   item = athenad.UploadItem(path='/unused', url='https://upload.test', headers={}, created_at=int(athenad.datetime.now().timestamp() * 1000),
                            id='phone-test', allow_cellular=True)
-  queue = Mock()
-  queue.get.return_value = item
+  pending = queue.PriorityQueue()
+  pending.put(item)
   sm = Mock()
   sm.__getitem__ = Mock(return_value=SimpleNamespace(networkMetered=False, networkType=SimpleNamespace(raw=1)))
-  with patch.object(athenad, 'upload_queue', queue), patch.object(athenad.messaging, 'SubMaster', return_value=sm), \
+  with patch.object(athenad, 'upload_queue', pending), patch.object(athenad.messaging, 'SubMaster', return_value=sm), \
        patch.object(athenad, 'phone_uplink_active', return_value=True), \
        patch.object(athenad, 'retry_upload', side_effect=lambda *_: stop.set()) as retry, \
        patch.object(athenad, '_do_upload') as upload:

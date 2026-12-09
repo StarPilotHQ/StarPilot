@@ -67,7 +67,7 @@ class SpacePilotDeveloperAdapter(StarPilotSettingsAdapterLarge):
     if not self._touch_valid():
       self._reset_gesture()
     for event in gui_app.mouse_events:
-      if event.slot == 0 and event.left_pressed and not rl.check_collision_point_rec(event.pos, self._version_bounds()):
+      if event.slot == 0 and event.left_pressed and not rl.check_collision_point_rec(rl.Vector2(event.pos.x, event.pos.y), self._version_bounds()):
         self._reset_gesture()
     super()._process_mouse_events()
 

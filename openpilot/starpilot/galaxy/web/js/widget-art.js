@@ -36,11 +36,16 @@ export async function widgetArtMetadata(blob, header = null) {
   for (const [id, rect] of Object.entries(metadata.sprites)) {
     const minX = id === "speed_limit" ? -192 : -2
     const minY = id === "cruise_limits" ? -20 : id === "speed_limit" ? -13 : -1
+    const horizon = rect?.horizon === true && ["current_speed", "cruise_limits", "torque_bar", "steering_wheel", "driver_monitor", "following_distance"].includes(id)
+    if (rect?.hitBands !== undefined && (!horizon || !Array.isArray(rect.hitBands) || rect.hitBands.length > 32 ||
+        !rect.hitBands.every(b => Array.isArray(b) && b.length === 2 && b.every(Number.isInteger) && b[0] >= 0 && b[1] > 0 && b[0] + b[1] <= rect.width))) {
+      throw new Error("Invalid widget hit area")
+    }
     if (!/^[a-z_]+$/.test(id) || !rect || ![rect.x,rect.y,rect.width,rect.height].every(Number.isInteger) ||
         rect.x < 0 || rect.y < 0 || rect.width < 1 || rect.height < 1 ||
         rect.x + rect.width > metadata.width || rect.y + rect.height > metadata.height ||
-        !Number.isFinite(rect.offsetX ?? 0) || (rect.offsetX ?? 0) < minX || (rect.offsetX ?? 0) > 0 ||
-        !Number.isFinite(rect.offsetY ?? 0) || (rect.offsetY ?? 0) < minY || (rect.offsetY ?? 0) > 0 ||
+        !Number.isFinite(rect.offsetX ?? 0) || (rect.offsetX ?? 0) < (horizon ? -2160 : minX) || (rect.offsetX ?? 0) > (horizon ? 2160 : 0) ||
+        !Number.isFinite(rect.offsetY ?? 0) || (rect.offsetY ?? 0) < (horizon ? -1080 : minY) || (rect.offsetY ?? 0) > (horizon ? 1080 : 0) ||
         (rect.visible !== undefined && typeof rect.visible !== "boolean")) throw new Error("Invalid widget art rectangle")
   }
   return metadata

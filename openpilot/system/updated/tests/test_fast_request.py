@@ -133,8 +133,10 @@ class TestFastRequest(unittest.TestCase):
   def test_long_failure_remains_readable_by_galaxy(self):
     self.updater.fast_update.side_effect = RuntimeError('download failed: ' + 'é' * 5000)
     self.run_cycle()
-    self.assertLessEqual(len(self.values['LastUpdateException'].encode('utf-8')), 4096)
-    self.assertTrue(self.values['LastUpdateException'].startswith('download failed: '))
+    message = self.values['LastUpdateException']
+    assert isinstance(message, str)
+    self.assertLessEqual(len(message.encode('utf-8')), 4096)
+    self.assertTrue(message.startswith('download failed: '))
     self.assertEqual(self.values['UpdaterState'], 'idle')
 
   def test_success_waits_for_manager_restart(self):

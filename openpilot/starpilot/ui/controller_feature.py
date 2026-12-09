@@ -17,7 +17,7 @@ from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.lateral.lane_change_preferences import (
   KEY as LANE_CHANGE_KEY, MAX_BYTES as LANE_CHANGE_LIMIT, LaneChangePolicy, decode as decode_lane_change, to_value,
 )
-from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest
+from openpilot.starpilot.ui.feature_settings_state import SettingLevel, FeatureRow, FeatureSettingsRequest
 
 
 CHOICES = ('Stock Controller', 'StarPilot Controller')
@@ -123,7 +123,8 @@ class ControllerFeature:
     return {**SETUP_DEFAULTS, **learning, LANE_CHANGE_KEY: json.dumps(to_value(lane), sort_keys=True, separators=(',', ':')).encode(),
             DOCUMENT_KEY: replace_mode(sources[DOCUMENT_KEY], CP, ControllerMode.STARPILOT,
                                        force_torque=steering_controller(CP) == 'pid' or
-                                         selection_from_bytes(CP, sources[DOCUMENT_KEY]).force_torque)}
+                                         selection_from_bytes(CP, sources[DOCUMENT_KEY]).force_torque or
+                                         selection_from_bytes(CP, None).force_torque)}
 
   def setup_row(self) -> FeatureRow | None:
     CP = self.vehicle_params()
@@ -152,7 +153,7 @@ class ControllerFeature:
                               'Turn off to restore your previous tune.' if not conflict and (not active or complete) else
                               'Preparation was interrupted. Turn off to restore your previous tune.' if not conflict else
                               'Turn off to restore previous settings while keeping changes made after preparation.'),
-                      capability=capability, dependencies=tuple((key, raw) for key, raw in (sources or {}).items()))
+                      capability=capability, dependencies=tuple((key, raw) for key, raw in (sources or {}).items()), level=SettingLevel.ADVANCED)
 
   def apply_setup(self, request: FeatureSettingsRequest) -> bool:
     from openpilot.starpilot.ui.tuning_preparation import transition
@@ -184,7 +185,9 @@ class ControllerFeature:
     valid = readable and selected is not None and selected.source != 'invalid'
     value = (TORQUE_CHOICE if selected.force_torque and selected.mode == ControllerMode.STANDARD else
              CHOICES[0] if selected.mode == ControllerMode.STANDARD else CHOICES[1]) if valid else 'Invalid saved controller choice'
-    choices = (CHOICES[0], TORQUE_CHOICE, CHOICES[1]) if steering_controller(CP) == 'pid' or valid and selected.force_torque else CHOICES
+    default = selection_from_bytes(CP, None)
+    has_pid_choice = steering_controller(CP) == 'pid' or default.force_torque or valid and selected.force_torque
+    choices = (CHOICES[0], TORQUE_CHOICE, CHOICES[1]) if has_pid_choice else CHOICES
     learning, learning_readable = read_saved(self.params, LEARNING_OFF_KEY, 1)
     preference = read_preference(self.params, CP, legacy_snapshot=(learning, learning_readable))
     learning_valid = learning_readable and preference.valid
@@ -194,7 +197,8 @@ class ControllerFeature:
     return FeatureRow(DOCUMENT_KEY, 'Steering Controller', value, raw, choices if valid else (),
                       available=allowed, reason=reason, capability=capability,
                       dependencies=((LEARNING_OFF_KEY, learning), (LEARNING_PREFERENCES_KEY, preference.raw)),
-                      default_value=CHOICES[0] if selection_from_bytes(CP, None).mode == ControllerMode.STANDARD else CHOICES[1])
+                      default_value=TORQUE_CHOICE if default.force_torque else CHOICES[0] if default.mode == ControllerMode.STANDARD else CHOICES[1],
+                      level=SettingLevel.ADVANCED)
 
   def learning_row(self, CP=None) -> FeatureRow | None:
     CP = self.vehicle_params() if CP is None else CP
@@ -212,7 +216,7 @@ class ControllerFeature:
                       available=valid and self.authority('preferences'),
                       reason=reason if valid else 'Saved controller or learning preference is unreadable or invalid.',
                       capability=capability, dependencies=((DOCUMENT_KEY, controller), (LEARNING_OFF_KEY, legacy)),
-                      default_value="On")
+                      default_value="On", level=SettingLevel.ADVANCED)
 
   def apply_learning(self, request: FeatureSettingsRequest) -> bool:
     CP = self.vehicle_params()
@@ -260,7 +264,7 @@ class ControllerFeature:
       if selected.source == 'invalid':
         return False
       force_torque = request.value == TORQUE_CHOICE or request.value == CHOICES[1] and (
-        steering_controller(CP) == 'pid' or selected.force_torque)
+        steering_controller(CP) == 'pid' or selected.force_torque or selection_from_bytes(CP, None).force_torque)
       encoded = replace_mode(raw, CP, MODES[request.value], force_torque=force_torque)
     except (UnicodeError, ValueError, TypeError, OverflowError):
       return False

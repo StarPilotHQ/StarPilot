@@ -181,6 +181,7 @@ def test_first_use_prepares_without_frames_and_waits_before_launching(tmp_path, 
   try:
     assert not session.error and session._preparing and not session.buffers
     launch.assert_called_once()
+    assert session._listener is not None
     client.connect(session._listener.getsockname())
     session.poll()
     assert runtime.receive(client)[0] == {'type': 'prepare', 'operation': 'install', 'target': ''}
@@ -682,7 +683,11 @@ def test_browser_poll_follows_fresh_state_before_any_render():
   tree = ast.parse(path.read_text())
   tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'update_frame']
   events = []
-  namespace: dict = {'gui_app': NS(measure_frame_phase=lambda _, callback: callback()), 'ui_state': NS(update=lambda: events.append('state'))}
+  namespace: dict = {
+    'gui_app': NS(measure_frame_phase=lambda _, callback: callback()),
+    'ui_state': NS(update=lambda: events.append('state')),
+    'refresh_local_timezone': Mock(),
+  }
   exec(compile(ast.fix_missing_locations(tree), str(path), 'exec'), namespace)
   namespace['update_frame'](arabesque=lambda: events.append('browser'))
   assert events == ['state', 'browser']
@@ -843,6 +848,7 @@ def test_failed_gpu_upload_cannot_acknowledge_the_candidate(tool, monkeypatch):
   session = tool.sessions[0]
   session.interactive = False
   session.take_frame.return_value = (0, bytearray(session.width * session.height * 4))
+  monkeypatch.setattr(rl, 'cpu', NS(software=False), raising=False)
   monkeypatch.setattr(rl, 'load_shader_from_memory', Mock())
   monkeypatch.setattr(rl, 'is_shader_valid', lambda _: False)
   tool.view._prepare()
@@ -875,6 +881,7 @@ def test_completed_peer_can_close_before_the_next_owner_heartbeat(controller_own
   peer = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
   peer.settimeout(1)
   try:
+    assert session._listener is not None
     peer.connect(session._listener.getsockname())
     session.poll()
     _, descriptors = runtime.receive(peer, 1 if maintenance else 0)
@@ -900,6 +907,7 @@ def test_peer_closing_without_completion_still_fails(controller_owner, monkeypat
   peer = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
   peer.settimeout(1)
   try:
+    assert session._listener is not None
     peer.connect(session._listener.getsockname())
     session.poll()
     runtime.receive(peer)
@@ -922,12 +930,15 @@ def test_controller_survives_qualification_and_commits_only_after_upload_and_job
   job.settimeout(1)
   with (tmp_path / 'lock').open('w+') as lock:
     try:
+      assert session._listener is not None
       control.connect(session._listener.getsockname())
       session.poll()
       assert runtime.receive(control)[0]['operation'] == 'update'
       control_unit = session._unit
       runtime.packet(control, {'type': 'job', 'job': 'qualify', 'transaction': 'a' * 32, 'garbage': []}, [lock.fileno()])
       session.poll()
+      assert session._job is not None
+      assert session._job._listener is not None
       job.connect(session._job._listener.getsockname())
       session.poll()
       init, fds = runtime.receive(job, 3)
@@ -967,6 +978,7 @@ def test_maintenance_can_exceed_45_seconds_but_qualification_needs_gpu_ack(contr
   peer = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
   peer.settimeout(1)
   try:
+    assert session._listener is not None
     peer.connect(session._listener.getsockname())
     session.poll()
     _, fds = runtime.receive(peer, 1 if purpose == 'copy' else 3)
@@ -1080,6 +1092,7 @@ def test_real_texture_swizzle_alpha_and_reuse():
       texture_id = view._texture.id
       rl.begin_drawing()
       rl.clear_background(rl.BLACK)
+      assert view._shader is not None
       rl.begin_shader_mode(view._shader)
       bounds = rl.Rectangle(0, 0, 320, 240)
       rl.draw_texture_pro(view._texture, bounds, bounds, rl.Vector2(0, 0), 0, rl.WHITE)

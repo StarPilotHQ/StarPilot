@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.mici.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.mici.onroad.long_indicator import LongIndicator
 from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
+from openpilot.starpilot.ui.path_markers import PathMarkerInput
 from openpilot.selfdrive.ui.mici.onroad.navigation import NavigationPanel, PANEL_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
@@ -103,7 +104,7 @@ class BookmarkIcon(Widget):
         continue
       if event.left_pressed:
         self.cancel_gesture()
-        if not can_start or not rl.check_collision_point_rec(event.pos, self._hit_rect):
+        if not can_start or not rl.check_collision_point_rec(rl.Vector2(event.pos.x, event.pos.y), self._hit_rect):
           continue
       elif not self._is_swiping:
         continue
@@ -244,18 +245,18 @@ class AugmentedRoadView(CameraView):
     self._alert_renderer = AlertRenderer()
     self._driver_state_renderer = DriverStateRenderer()
     self._confidence_ball = ConfidenceBall()
-    self._offroad_label = UnifiedLabel("start the car to\nuse openpilot", 54, FontWeight.DISPLAY,
-                                       text_color=rl.Color(255, 255, 255, int(255 * 0.9)),
-                                       alignment=TextAlignment.CENTER,
-                                       alignment_vertical=TextAlignmentVertical.MIDDLE)
+    self._offroad_label = UnifiedLabel("start the car", 46, FontWeight.DISPLAY,
+                                       alignment=TextAlignment.LEFT,
+                                       alignment_vertical=TextAlignmentVertical.TOP)
+    self._offroad_sublabel = UnifiedLabel("to use StarPilot", 40, FontWeight.ROMAN,
+                                          text_color=rl.Color(255, 255, 255, 166),
+                                          alignment=TextAlignment.LEFT)
 
     self._fade_texture = gui_app.texture("icons_mici/onroad/onroad_fade.png")
 
   def render_camera_model_layer(self, rect: rl.Rectangle, *, camera_view: int = CAMERA_VIEW_AUTO,
-                                reverse_driver: bool = False, lead_indicator: bool = False,
-                                lead_info_mode: int = 0, lead_info_metric: bool | None = None,
-                                lateral_active: bool = False, road_style: dict | None = None, paint: bool = True,
-                                poll_camera: bool = True) -> None:
+                                reverse_driver: bool = False, markers: PathMarkerInput | None = None,
+                                road_style: dict | None = None, paint: bool = True, poll_camera: bool = True) -> None:
     """Draw the existing calibrated camera/model without stock HUD or alert."""
     if not ui_state.started and ui_state.replay_clock is None:
       return
@@ -282,8 +283,7 @@ class AugmentedRoadView(CameraView):
     self._model_renderer.road_style = road_style or {}
     gui_app.measure_frame_phase("camera", CameraView._render, self, rect, paint=paint, poll_camera=poll_camera)
     if target != DRIVER_CAM and self.frame is not None:
-      gui_app.measure_frame_phase("model", self._model_renderer.render_with_lead, rect, lead_indicator,
-                                  lead_info_mode, lead_info_metric, lateral_active=lateral_active, paint=paint)
+      gui_app.measure_frame_phase("model", self._model_renderer.render_with_markers, rect, markers, paint=paint)
 
   def render_model_source_layer(self, rect: rl.Rectangle, *, show_long_indicator: bool | None = False) -> None:
     self._hud_renderer._draw_model_source(rect)
@@ -304,13 +304,28 @@ class AugmentedRoadView(CameraView):
   def _update_state(self):
     super()._update_state()
 
-    # update offroad label
+  def render_offroad(self, rect: rl.Rectangle) -> None:
     if ui_state.panda_type == log.PandaState.PandaType.unknown:
-      self._offroad_label.set_text("system booting")
+      title, detail = "StarPilot starting", "system booting"
     elif ui_state.ignition and not ui_state.started:
-      self._offroad_label.set_text("openpilot can't start\ncheck alerts")
+      title, detail = "StarPilot can't start", "check alerts"
     else:
-      self._offroad_label.set_text("start the car to\nuse openpilot")
+      title, detail = "start the car", "to use StarPilot"
+    self._offroad_label.set_text(title)
+    self._offroad_sublabel.set_text(detail)
+    rl.draw_rectangle_rec(rect, rl.BLACK)
+    text = rl.Rectangle(rect.x + 8, rect.y + 8, rect.width - 76, rect.height - 16)
+    height = self._offroad_label.get_content_height(int(text.width))
+    self._offroad_label.render(rl.Rectangle(text.x, text.y, text.width, height))
+    self._offroad_sublabel.render(rl.Rectangle(text.x, text.y + height + 8, text.width, text.height - height - 8))
+    for asset, width, height, y in (
+      ("onroad/driver_monitoring/dm_person.png", 42, 42, 48),
+      ("longitudinal/speed_dial.png", 48, 41, 120),
+      ("wheel.png", 43, 43, 192),
+    ):
+      texture = gui_app.texture(f"icons_mici/{asset}", width, height)
+      pos = rl.Vector2(rect.x + rect.width - 30 - width / 2, rect.y + y - height / 2)
+      rl.draw_texture_ex(texture, pos, 0.0, 1.0, rl.Color(255, 255, 255, 82))
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     # Don't trigger click callback if bookmark was triggered
@@ -321,10 +336,8 @@ class AugmentedRoadView(CameraView):
     if not paint:
       super()._render(rect, paint=False, poll_camera=poll_camera)
       return
-    # Draw text if not onroad
     if not ui_state.started:
-      rl.draw_rectangle_rec(self.rect, rl.BLACK)
-      self._offroad_label.render(self._rect)
+      self.render_offroad(rect)
       return
 
     self._switch_stream_if_needed(ui_state.sm)
@@ -386,8 +399,8 @@ class AugmentedRoadView(CameraView):
     # Use self._content_rect for positioning within camera bounds
     if show_navigation:
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
-    else:
-      self._confidence_ball.render(self.rect)
+    self._confidence_ball.set_visible(not show_navigation and (alert_to_render is None or not_animating_out))
+    self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
 

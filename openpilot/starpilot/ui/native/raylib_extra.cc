@@ -134,6 +134,17 @@ NB_MODULE(_raylib_extra, module) {
     });
     target.def("_font_glyphs", [](nb::handle font) { return GlyphView{nb::borrow<nb::object>(font), &nb::cast<Font &>(font)}; });
     target.def("_font_recs", [](nb::handle font) { return RectangleView{nb::borrow<nb::object>(font), &nb::cast<Font &>(font)}; });
+    auto unload_image = symbol<decltype(&UnloadImage)>("UnloadImage");
+    auto get_font_default = symbol<decltype(&GetFontDefault)>("GetFontDefault");
+    target.def("release_font_glyph_images", [unload_image, get_font_default](Font &font) {
+      if (!font.glyphs || font.glyphs == get_font_default().glyphs) return;
+      for (int i = 0; i < font.glyphCount; ++i) {
+        if (font.glyphs[i].image.data) {
+          unload_image(font.glyphs[i].image);
+          font.glyphs[i].image = {};
+        }
+      }
+    });
     auto property = nb::module_::import_("builtins").attr("property");
     nb::type<Image>().attr("data") = property(target.attr("_image_data"));
     nb::type<Font>().attr("glyphs") = property(target.attr("_font_glyphs"));

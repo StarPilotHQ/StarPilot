@@ -24,7 +24,7 @@ class FlmTrainingResults:
     return result
 
   def preference(self):
-    from capnp import KjException
+    from capnp.lib.capnp import KjException
     from opendbc.car.structs import car
     from openpilot.starpilot.lateral.learning_preferences import KEY, MAX_BYTES, LEGACY_KEY, read_preference
     from openpilot.starpilot.saved_source import read_saved

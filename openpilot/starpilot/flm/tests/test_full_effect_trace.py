@@ -55,6 +55,7 @@ def test_exact_prior_centered_transition_matches_real_owner_with_jitter_and_with
     assert ordered(source.source.values)==owner.trace.applied
   owner.prepare(Admission(p,NOW+40_000_000,True,False,False,v),active=True,current_context=context)
   replay.source_for_frame(NOW+40_000_000,None)
+  assert replay.applied is not None
   assert not any(replay.applied.values())
   owner.prepare(Admission(p,NOW+50_000_000,True,False,True,v),active=True,current_context=context)
   source=replay.source_for_frame(NOW+50_000_000,owner.trace)

@@ -225,6 +225,7 @@ def test_actual_optional_child_cancellation_reaps_without_blocking_publication(r
   now = time.monotonic_ns()
   try:
     assert process.submit({'stall': True}, token=('original',), now_ns=now)
+    assert process.child is not None
     pid = process.child.pid
     deadline = time.monotonic()+5.
     while process.child is not None and time.monotonic() < deadline:

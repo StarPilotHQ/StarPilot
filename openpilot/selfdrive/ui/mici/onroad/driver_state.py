@@ -21,6 +21,7 @@ CONE_COLOR_ORANGE = (255, 115, 0)
 
 
 class DriverStateRenderer(Widget):
+  attention_warning = False
   BASE_SIZE = 60
   LINES_ANGLE_INCREMENT = 5
   AWARENESS_UNFULL_PERCENT = 95  # ~0.5s
@@ -76,7 +77,7 @@ class DriverStateRenderer(Widget):
   @property
   def should_draw(self):
     return (self._should_draw and ui_state.sm["selfdriveState"].alertSize == AlertSize.none and
-            ui_state.sm.recv_frame["driverStateV2"] > ui_state.started_frame)
+            ui_state.received_since_started("driverStateV2"))
 
   def set_force_active(self, force_active: bool):
     """Force the dmoji to always appear active (green) regardless of actual state"""
@@ -102,9 +103,9 @@ class DriverStateRenderer(Widget):
     rl.draw_texture_ex(self._dm_person,
                        rl.Vector2(self._rect.x + (self._rect.width - self._dm_person.width) / 2,
                                   self._rect.y + (self._rect.height - self._dm_person.height) / 2), 0.0, 1.0,
-                       rl.Color(255, 255, 255, int(255 * 0.9 * self._fade_filter.x)))
+                       rl.Color(*((255, 115, 0) if self.attention_warning else (255, 255, 255)), int(255 * 0.9 * self._fade_filter.x)))
 
-    green_amount = self._color_fade_filter.update(0.0 if self._awareness_unfull else 1.0)
+    green_amount = self._color_fade_filter.update(0.0 if self._awareness_unfull or self.attention_warning else 1.0)
     if self.effective_active:
       source_rect = rl.Rectangle(0, 0, self._dm_cone.width, self._dm_cone.height)
       dest_rect = rl.Rectangle(
@@ -164,7 +165,7 @@ class DriverStateRenderer(Widget):
     sm = ui_state.sm
 
     dm_state = sm["driverMonitoringState"]
-    self._is_active = dm_state.activePolicy == log.DriverMonitoringState.MonitoringPolicy.vision
+    self._is_active = sm.valid["driverMonitoringState"] and dm_state.activePolicy == log.DriverMonitoringState.MonitoringPolicy.vision
     self._is_rhd = dm_state.isRHD
     self._face_detected = dm_state.visionPolicyState.faceDetected
     self._awareness_unfull = self.effective_active and dm_state.visionPolicyState.awarenessPercent < self.AWARENESS_UNFULL_PERCENT

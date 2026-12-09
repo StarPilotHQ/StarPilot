@@ -1,5 +1,9 @@
 """Rich camera color: faint when disengaged, muted for AOL, vivid with clear tones engaged."""
 
+from functools import cache
+
+import numpy as np
+
 from openpilot.starpilot.ui.runtime_snapshot import display_message
 
 ROAD_COLOR_SHADER = """
@@ -24,6 +28,28 @@ highp vec3 road_color(highp vec3 rgb, highp float strength) {
   return mix(vec3(dot(rgb, weights)), rgb, strength);
 }
 """
+
+
+@cache
+def camera_color_curve(strength: float | None, *, cabin_engaged: bool | None = None) -> tuple[np.ndarray, float]:
+  # rl.cpu.nv12 samples a channel ramp covering -512 through 767 before clamping.
+  rgb = np.clip((np.arange(1280) - 512) / 255, 0.0, 1.0)
+  saturation = 1.0 if strength is None else strength
+  if cabin_engaged is not None:
+    if cabin_engaged:
+      saturation = 0.2
+      rgb = np.clip((rgb - 0.5) * 1.2 + 0.5, 0.0, 1.0) ** (1.0 / 1.28)
+    else:
+      rgb *= 0.85
+    rgb = np.clip((rgb + 0.15 - 0.5) * 0.88 + 0.5, 0.0, 1.0)
+    rgb = (rgb * rgb * (3.0 - 2.0 * rgb)) ** 0.8
+  elif strength is None:
+    rgb = rgb ** (1.0 / 1.28)
+  elif strength <= 0.2:
+    rgb = np.clip((rgb ** (1.0 / 1.28) - 0.5) * 1.25 + 0.5, 0.0, 1.0)
+  else:
+    rgb *= 1.0 + 0.12 * (rgb * rgb * (3.0 - 2.0 * rgb) - 1.0)
+  return np.rint(rgb * 255).astype(np.uint8), saturation
 
 
 def road_color_strength(ui) -> float:

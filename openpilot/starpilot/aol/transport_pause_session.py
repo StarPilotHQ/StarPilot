@@ -18,10 +18,12 @@ class TransportPause:
     self.epoch = None
 
   def observe(self, *, cp, session, sm, cs, native, now_ns, companion, previous_intent,
-              intent, expired_healthy_source, previously_active, hard_fault, model_ready, user_disable):
+              intent, expired_healthy_source, previously_active, hard_fault, model_ready, user_disable,
+              current_cp_identity=None):
     from openpilot.starpilot.aol import transport_pause as transport
     self.observed_native = None
-    context_current = bool(transport.cp_identity(cp) == self.cp and session == self.session and model_ready and companion is not None)
+    identity = transport.cp_identity(cp) if current_cp_identity is None else current_cp_identity
+    context_current = bool(identity == self.cp and session == self.session and model_ready and companion is not None)
     if context_current:
       self.observed_native = transport._healthy_transport_native(sm, cp, cs, session, now_ns, native)
       if self.observed_native is None and cp.brand == 'ford':
@@ -49,7 +51,7 @@ class TransportPause:
         return False, False
       return True, False
     if (eligible and expired_healthy_source and previously_active and previous is not None and
-        previous.allowedLatch and previous.lateralArmed and raw.allowedLatch and raw.lateralArmed and
+        previous.allowedLatch and previous.lateralArmed and raw is not None and raw.allowedLatch and raw.lateralArmed and
         not user_disable):
       self.active = True
       self.producer = producer
@@ -73,11 +75,13 @@ class AvailabilityPause:
     self.active = False
 
   def observe(self, *, cp, session, sm, cs, native, now_ns, companion, intent,
-              events, model_ready, source_current, prior_lateral_active, hard_fault, healthy_native, source_expired=False):
+              events, model_ready, source_current, prior_lateral_active, hard_fault, healthy_native, source_expired=False,
+              current_cp_identity=None):
     from openpilot.starpilot.aol import transport_pause as transport
     try:
       healthy = healthy_native
-      eligible = bool(transport.cp_identity(cp) == self.cp and
+      identity = transport.cp_identity(cp) if current_cp_identity is None else current_cp_identity
+      eligible = bool(identity == self.cp and
         session == self.session and not hard_fault and model_ready and (source_current or source_expired) and companion is not None and
         companion.last_drain_ok and intent is not None and intent.allowedLatch and intent.lateralArmed and
         healthy is not None and healthy.requestedLateral and healthy.lateralAllowed and healthy.pandaInventory)
@@ -89,8 +93,19 @@ class AvailabilityPause:
         latest = companion.latest
         raw = latest[2] if latest is not None and latest[1] else None
         verified = companion.verified_sm_projection
+        sm_stamp = int(sm.logMonoTime['aolIntentWire'])
         sm_intent = transport.decode_intent(sm['aolIntentWire'])
-        projection = bool(verified is not None and int(sm.logMonoTime['aolIntentWire']) == verified[0] and
+        if self.active and latest is not None and 0 < sm_stamp < latest[0] and cp.brand == 'volkswagen':
+          from opendbc.car import structs
+          from opendbc.car.volkswagen.long_aol import qualified as mqb_long_qualified
+          if cp.transmissionType == structs.CarParams.TransmissionType.manual and mqb_long_qualified(cp, marked_only=True):
+            # Card can publish the next raw intent before its matching carState wakes Selfdrive.
+            # The exact older projection can only continue an existing off-output pause.
+            prior = companion.raw_projections.get(sm_stamp)
+            if (prior is not None and prior[0] == sm_intent and sm_intent is not None and
+                0 < sm_intent.observedMonoTime <= now_ns <= sm_intent.validUntilMonoTime):
+              verified = (sm_stamp, *prior)
+        projection = bool(verified is not None and sm_stamp == verified[0] and
           verified[2] == companion.integrity_epoch and verified[3] == companion.session and
           sm_intent == verified[1] and 0 < verified[0] <= now_ns <= verified[0] + transport.SAFETY_MAX_AGE_NS and
           sm_intent.settingsQualified and sm_intent.allowedLatch and sm_intent.lateralArmed and

@@ -66,8 +66,11 @@ class FitProcess:
       self.last_start_ns = now_ns
       return False
     try:
-      os.set_blocking(self.child.stdin.fileno(), False)
-      os.set_blocking(self.child.stdout.fileno(), False)
+      stdin, stdout = self.child.stdin, self.child.stdout
+      if stdin is None or stdout is None:
+        raise OSError("Fit subprocess pipes unavailable")
+      os.set_blocking(stdin.fileno(), False)
+      os.set_blocking(stdout.fileno(), False)
     except OSError:
       self.close('fit_pipe_setup_failed')
       self.last_start_ns = now_ns
@@ -110,9 +113,16 @@ class FitProcess:
       if child.poll() is not None:
         self._close()
       return None
+    stdin, stdout = child.stdin, child.stdout
+    if stdout is None:
+      self.cancel('fit_output_closed')
+      return None
     if self.position < len(self.pending):
+      if stdin is None:
+        self.cancel('fit_input_closed')
+        return None
       try:
-        self.position += os.write(child.stdin.fileno(), self.pending[self.position : self.position + CHUNK])
+        self.position += os.write(stdin.fileno(), self.pending[self.position : self.position + CHUNK])
       except BlockingIOError:
         pass
       except BrokenPipeError:
@@ -123,7 +133,7 @@ class FitProcess:
       child.stdin = None
       self.pending = b''
     try:
-      part = os.read(child.stdout.fileno(), CHUNK)
+      part = os.read(stdout.fileno(), CHUNK)
     except BlockingIOError:
       part = None
     if part:
@@ -137,7 +147,7 @@ class FitProcess:
     # Drain one final bounded chunk after exit; producer cannot consume a
     # partially read report merely because the child exited successfully.
     try:
-      tail = os.read(child.stdout.fileno(), CHUNK)
+      tail = os.read(stdout.fileno(), CHUNK)
     except BlockingIOError:
       tail = b''
     self.output.extend(tail)

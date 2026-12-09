@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_DECLARATIONS_H
+#define SAFETY_DECLARATIONS_H
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -38,6 +39,7 @@
 #define SAFETY_VOLVO 36U
 #define SAFETY_MG 38U
 #define SAFETY_TESLA_PREAP 39U
+#define SAFETY_LEAPMOTOR 40U
 
 #define GET_BIT(msg, b) ((bool)!!(((msg)->data[((b) / 8U)] >> ((b) % 8U)) & 0x1U))
 #define GET_FLAG(value, mask) (((value) & (mask)) == (mask))
@@ -232,8 +234,7 @@ typedef bool (*tx_hook)(const CANPacket_t *msg);  // returns true if the message
 typedef bool (*fwd_hook)(int bus_num, int addr);      // returns true if the message should be blocked from forwarding
 
 typedef bool (*fwd_packet_hook)(const CANPacket_t *msg);
-typedef bool (*stage_tx_hook)(const CANPacket_t *msg);
-typedef bool (*fwd_output_hook)(const CANPacket_t *msg, CANPacket_t *output, bool *replaced);
+typedef void (*fwd_output_hook)(const CANPacket_t *msg, CANPacket_t *output, bool *replaced);
 
 typedef struct {
   safety_hook_init init;
@@ -242,7 +243,6 @@ typedef struct {
   tx_hook tx;
   fwd_hook fwd;
   fwd_packet_hook fwd_packet;
-  stage_tx_hook stage_tx;
   fwd_output_hook fwd_output;
   get_checksum_t get_checksum;
   compute_checksum_t compute_checksum;
@@ -265,6 +265,7 @@ bool longitudinal_accel_checks(int desired_accel, const LongitudinalLimits limit
 bool longitudinal_speed_checks(int desired_speed, const LongitudinalLimits limits);
 bool longitudinal_gas_checks(int desired_gas, const LongitudinalLimits limits);
 bool longitudinal_brake_checks(int desired_brake, const LongitudinalLimits limits);
+void enter_controls(void);
 void pcm_cruise_check(bool cruise_engaged);
 void speed_mismatch_check(const float speed_2);
 
@@ -358,6 +359,7 @@ extern CurvatureSteeringState curvature_state;
 #define ALT_EXP_ALLOW_AEB 16
 #define ALT_EXP_TOYOTA_AUTO_HOLD 128
 #define ALT_EXP_TOYOTA_AEB_HOLD 256
+#define ALT_EXP_TOYOTA_ENHANCED_BSM 512
 
 extern int alternative_experience;
 
@@ -375,10 +377,7 @@ extern safety_config current_safety_config;
 
 int safety_fwd_hook(int bus_num, int addr);
 int safety_fwd_packet_hook(const CANPacket_t *msg);
-bool safety_uses_camera_slot(const CANPacket_t *msg);
-uint32_t safety_camera_release_delay(const CANPacket_t *msg, uint32_t now);
-bool safety_camera_release_current(const CANPacket_t *msg, uint32_t now);
-bool safety_stage_tx_hook(const CANPacket_t *msg);
+bool safety_uses_forward_transform(const CANPacket_t *msg);
 int safety_fwd_output_hook(const CANPacket_t *msg, CANPacket_t *output, bool *replaced);
 int set_safety_hooks(uint16_t mode, uint16_t param);
 
@@ -411,7 +410,10 @@ extern const safety_hooks rivian_hooks;
 extern const safety_hooks psa_hooks;
 extern const safety_hooks byd_hooks;
 extern const safety_hooks mg_hooks;
+extern const safety_hooks leapmotor_hooks;
 
 extern const safety_hooks volvo_cma_hooks;
 extern const safety_hooks volvo_c1_hooks;
 extern const safety_hooks volvo_dispatch_hooks;
+
+#endif  // SAFETY_DECLARATIONS_H

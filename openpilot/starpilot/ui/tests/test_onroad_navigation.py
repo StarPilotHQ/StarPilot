@@ -3,6 +3,7 @@ from datetime import datetime
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.raylib import rl
 import pytest
 
@@ -73,7 +74,7 @@ def test_bad_distance_and_empty_instruction_do_not_render():
   nav.instruction.text = ' '
   assert navigation_display(nav, now_ns=NOW, drive_id=DRIVE) is None
   nav.status = 'arrived'
-  assert navigation_display(nav, now_ns=NOW, drive_id=DRIVE).text == 'You have arrived'
+  assert require_value(navigation_display(nav, now_ns=NOW, drive_id=DRIVE)).text == 'You have arrived'
 
 
 def test_reaching_the_arrive_maneuver_reads_arrived_before_the_car_stops():
@@ -291,7 +292,7 @@ def test_then_maneuver_comes_from_the_next_instruction_and_card_shows_it_when_cl
   nav = navigation_display(result, now_ns=NOW, drive_id=DRIVE)
   assert nav is not None
   assert (nav.then_type, nav.then_modifier, nav.then_distance_m) == ('turn', 'right', 300.)
-  assert navigation_display(message(), now_ns=NOW, drive_id=DRIVE).then_type == ''
+  assert require_value(navigation_display(message(), now_ns=NOW, drive_id=DRIVE)).then_type == ''
   fonts = Mock(profile=Profile.LARGE)
   fonts.measure.side_effect = lambda text, role, size: NS(width=len(text) * size * .48)
   card = NavigationCard(fonts, clock=lambda: datetime(2026, 10, 7, 15, 42))
@@ -332,9 +333,9 @@ def test_lanes_are_read_from_the_instruction():
   result = message()
   result.instruction = {**result.instruction.to_dict(), 'lanes': [
     {'active': False, 'directions': ['straight']}, {'active': True, 'directions': ['straight', 'right'], 'activeDirection': 'right'}]}
-  assert navigation_display(result, now_ns=NOW, drive_id=DRIVE).lanes == (
+  assert require_value(navigation_display(result, now_ns=NOW, drive_id=DRIVE)).lanes == (
     (False, ('straight',), ''), (True, ('straight', 'right'), 'right'))
-  assert navigation_display(message(), now_ns=NOW, drive_id=DRIVE).lanes == ()
+  assert require_value(navigation_display(message(), now_ns=NOW, drive_id=DRIVE)).lanes == ()
 
 
 def test_lane_strip_shows_near_the_turn_and_replaces_the_then_chip():
@@ -387,3 +388,136 @@ def test_projection_navigation_resize_scales_draw_and_touch_together(scale):
   drawn = draw.call_args.args[1]
   assert drawn.width == NAV_CARD_SIZE[0]
   assert drawn.height == pytest.approx(placed['height'] / scale)
+
+
+def auto_hide_state(distance_m=2000., speed_mps=25., **changes):
+  observed = state()
+  observed.customization['navAutoHide'] = True
+  nav = replace(observed.navigation, distance_m=distance_m, **changes)
+  return replace(observed, speed_mps=speed_mps, navigation=nav)
+
+
+def test_maneuver_needed_follows_speed_lanes_and_arrival():
+  from openpilot.starpilot.ui.onroad_navigation import maneuver_needed
+  nav = state().navigation
+  assert maneuver_needed(replace(nav, distance_m=290.), 0.)
+  assert not maneuver_needed(replace(nav, distance_m=310.), 0.)
+  assert maneuver_needed(replace(nav, distance_m=590.), 30.)
+  assert not maneuver_needed(replace(nav, distance_m=1100.), 60.)
+  assert maneuver_needed(replace(nav, distance_m=1000.), 60.)
+  assert maneuver_needed(replace(nav, distance_m=700., lanes=((True, ('right',), 'right'),)), 10.)
+  assert maneuver_needed(replace(nav, distance_m=5000., arrived=True), None)
+  assert not maneuver_needed(replace(nav, distance_m=400.), float('nan'))
+
+
+def test_auto_hide_collapses_until_the_maneuver_is_near_and_stays_open_through_it():
+  clock = [100.]
+  card = NavigationCard(Mock(profile=Profile.COMPACT), monotonic=lambda: clock[0])
+  far = auto_hide_state()
+  chip = card.bounds(far)
+  assert card.collapsed and (chip.x, chip.y, chip.width, chip.height) == (244, 18, 72, 72)
+  card.bounds(auto_hide_state(distance_m=500.))
+  assert not card.collapsed
+  card.bounds(auto_hide_state(distance_m=200., speed_mps=4.))
+  assert not card.collapsed
+  card.bounds(auto_hide_state(distance_m=550., speed_mps=4.))
+  assert not card.collapsed, 'slowing for the turn never re-collapses the same maneuver'
+  card.bounds(auto_hide_state(distance_m=3000., text='Continue on Oak Avenue', modifier='straight'))
+  assert card.collapsed
+
+
+def test_auto_hide_tap_overrides_only_the_current_maneuver():
+  clock = [100.]
+  card = NavigationCard(Mock(profile=Profile.COMPACT), monotonic=lambda: clock[0])
+  far = auto_hide_state()
+  card.bounds(far)
+  clock[0] += 10.
+  chip = card.bounds(far)
+  assert card.collapsed
+  assert card.press(chip.x + 10, chip.y + 10, far)
+  card.release(chip.x + 10, chip.y + 10, far)
+  assert not card.collapsed
+  assert card.bounds(far).width == 368 and not card.collapsed
+  near = auto_hide_state(distance_m=200.)
+  open_card = card.bounds(near)
+  assert card.press(open_card.x + 20, open_card.y + 20, near)
+  card.release(open_card.x + 20, open_card.y + 20, near)
+  assert card.collapsed
+  card.bounds(near)
+  assert card.collapsed, 'a collapse tap holds for this maneuver'
+  card.bounds(auto_hide_state(text='Turn right onto Pine Road', modifier='right'))
+  assert card.collapsed
+  card.bounds(auto_hide_state(distance_m=150., text='Turn right onto Pine Road', modifier='right'))
+  assert not card.collapsed
+
+
+@pytest.mark.parametrize('profile,enabled', [(Profile.COMPACT, False), (Profile.LARGE, True)])
+def test_auto_hide_is_compact_and_opt_in(profile, enabled):
+  clock = [100.]
+  card = NavigationCard(Mock(profile=profile), monotonic=lambda: clock[0])
+  observed = auto_hide_state()
+  if not enabled:
+    del observed.customization['navAutoHide']
+  card.bounds(observed)
+  clock[0] += 60.
+  card.bounds(observed)
+  assert not card.collapsed
+
+
+def test_auto_hide_fades_between_chip_and_card_and_respects_reduce_motion():
+  from openpilot.starpilot.ui.onroad_navigation import CLOSE_S, OPEN_S
+  clock = [100.]
+  card = NavigationCard(Mock(profile=Profile.COMPACT), monotonic=lambda: clock[0])
+  far = auto_hide_state()
+  card.bounds(far)
+  clock[0] += 10.
+  card.bounds(far)
+  card._animate(far)
+  clock[0] += CLOSE_S / 2
+  assert 0 < card._animate(far) < 1
+  for _ in range(10):
+    clock[0] += .05
+    eased = card._animate(far)
+  assert eased == 0
+  near = auto_hide_state(distance_m=200.)
+  card.bounds(near)
+  clock[0] += OPEN_S / 2
+  assert 0 < card._animate(near) < 1
+  near.customization['reduceMotion'] = True
+  clock[0] += .05
+  assert card._animate(near) == 1
+
+
+def test_nav_indicator_is_its_own_widget_and_pop_out_style_is_selectable():
+  card = NavigationCard(Mock(profile=Profile.COMPACT), monotonic=lambda: 100.)
+  far = auto_hide_state()
+  far.customization['layouts']['compact']['nav_chip'].update(x=440, y=150)
+  chip = card.bounds(far)
+  assert (chip.x, chip.y) == (440, 150)
+  near = replace(far, navigation=replace(far.navigation, distance_m=200.))
+  opened = card.bounds(near)
+  assert (opened.width, opened.height) == (368, 142)
+  near.customization['navPopout'] = 'pill'
+  pill = card.bounds(near)
+  assert (pill.width, pill.height, pill.y) == (236, 72, 150) and pill.x + pill.width == 512, 'grows left near the right edge'
+  far.customization['layouts']['compact']['nav_chip']['enabled'] = False
+  hidden = card.bounds(replace(far, navigation=replace(far.navigation, text='Continue on Oak Avenue')))
+  assert hidden.x < 0 and hidden.width == 0 and not card.press(0, 0, far), 'no indicator between turns when it is turned off'
+
+
+def test_nav_indicator_joins_older_layouts_and_pop_out_validates():
+  from openpilot.starpilot.ui.onroad_customization import DEFAULT_WIDGET_ORDER, default_document, validate_document
+  document = default_document()
+  assert document['layouts']['compact']['nav_chip'] == {'x': 244, 'y': 18, 'enabled': True}
+  assert 'nav_chip' in DEFAULT_WIDGET_ORDER['compact']
+  del document['layouts']['compact']['nav_chip']
+  document['widgetOrder'] = {'compact': [key for key in DEFAULT_WIDGET_ORDER['compact'] if key != 'nav_chip']}
+  restored = validate_document(document)
+  assert restored['layouts']['compact']['nav_chip']['enabled'] and 'nav_chip' in restored['widgetOrder']['compact']
+  document['navPopout'] = 'pill'
+  assert validate_document(document)['navPopout'] == 'pill'
+  document['navPopout'] = 'card'
+  assert 'navPopout' not in validate_document(document)
+  document['navPopout'] = 'tiny'
+  with pytest.raises(ValueError, match='pop-out'):
+    validate_document(document)

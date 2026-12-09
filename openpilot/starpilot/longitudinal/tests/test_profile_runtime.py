@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.audio.departure_alert import DepartureNotifications
 from openpilot.cereal import log
 from openpilot.common.params import Params
@@ -65,23 +66,24 @@ class ProfileRuntimeTests(unittest.TestCase):
     settings = read_traffic_settings(self.params)
     self.assertTrue(settings.valid)
     self.assertFalse(settings.profile_enabled)
-    for speed, expected in ((0.0, 0.75), (12.5, 1.175), (25.0, 1.6), (30.0, 1.6)):
+    for speed, expected in ((0.0, 0.75), (12.5, 1.0), (25.0, 1.25), (30.0, 1.25)):
       with self.subTest(speed=speed):
         tuning = resolve(settings, log.LongitudinalPersonality.aggressive, speed, self.cp, traffic_mode=True)
         assert tuning is not None
         self.assertEqual(tuning.personality_id, 'traffic')
         self.assertAlmostEqual(tuning.follow_seconds, expected)
         self.assertEqual((tuning.acceleration_jerk, tuning.deceleration_jerk, tuning.speed_jerk,
-                          tuning.speed_decrease_jerk, tuning.danger_jerk), (1.0,) * 5)
+                          tuning.speed_decrease_jerk, tuning.danger_jerk), (0.5, 0.5, 0.5, 0.5, 1.0))
         self.assertAlmostEqual(required_float(tuning.cruise_brake_magnitude), 0.42)
     for speed, expected in ((0.0, 1.10), (5.0, 0.87), (10.0, 0.67), (12.5, 0.60),
                             (15.0, 0.53), (20.0, 0.44), (25.0, 0.34), (40.0, 0.23)):
       with self.subTest(acceleration_speed=speed):
         tuning = resolve(settings, log.LongitudinalPersonality.aggressive, speed, self.cp, traffic_mode=True)
+        assert tuning is not None
         self.assertAlmostEqual(required_float(tuning.acceleration_max), expected)
     host = ProfileHost(self.params)
-    self.assertAlmostEqual(host.sample(1_000_000_000, log.LongitudinalPersonality.aggressive,
-                                       12.5, self.cp, traffic_mode=True).follow_seconds, 1.175)
+    self.assertAlmostEqual(require_value(host.sample(1_000_000_000, log.LongitudinalPersonality.aggressive,
+                                       12.5, self.cp, traffic_mode=True)).follow_seconds, 1.0)
     self.assertIsNone(host.sample(1_010_000_000, log.LongitudinalPersonality.aggressive,
                                   12.5, self.cp, traffic_mode=None))
     self.assertIsNone(ProfileSmoother().sample(None, log.LongitudinalPersonality.standard, 0.05, traffic_mode=None))
@@ -125,10 +127,13 @@ class ProfileRuntimeTests(unittest.TestCase):
   def test_traffic_saved_jerk_and_follow_interpolate_on_0_to_25_mps(self):
     self.params.put_bool('CustomPersonalities', True, block=True)
     self.params.put('TrafficFollow', 0.9, block=True)
-    self.params.put('RelaxedFollow', 1.7, block=True)
+    self.params.put('RelaxedFollow', 2.1, block=True)
+    self.params.put('AggressiveFollow', 1.7, block=True)
+    self.params.put('AggressiveFollowHigh', 1.7, block=True)
     for suffix in ('JerkAcceleration', 'JerkDeceleration', 'JerkSpeed', 'JerkSpeedDecrease', 'JerkDanger'):
       self.params.put('Traffic' + suffix, 150.0, block=True)
-      self.params.put('Relaxed' + suffix, 50.0, block=True)
+      self.params.put('Relaxed' + suffix, 175.0, block=True)
+      self.params.put('Aggressive' + suffix, 50.0, block=True)
     settings = read_traffic_settings(self.params)
     self.assertTrue(settings.valid)
     for speed, follow, jerk in ((0.0, 0.9, 1.5), (12.5, 1.3, 1.0),
@@ -140,6 +145,11 @@ class ProfileRuntimeTests(unittest.TestCase):
         for component in (tuning.acceleration_jerk, tuning.deceleration_jerk, tuning.speed_jerk,
                           tuning.speed_decrease_jerk, tuning.danger_jerk):
           self.assertAlmostEqual(component, jerk)
+    self.params.put('AggressiveFollowHigh', 1.0, block=True)
+    settings = read_traffic_settings(self.params)
+    fast = resolve(settings, log.LongitudinalPersonality.relaxed, 40.0, self.cp, traffic_mode=True)
+    assert fast is not None
+    self.assertAlmostEqual(fast.follow_seconds, 1.0)
     profiles = default_personality_profiles(False)
     profiles['traffic']['following'] = {'preset': 'custom', 'curve': [2.25] * 10}
     self.params.put('LongitudinalPersonalityProfiles', legacy_document(profiles, enabled=True), block=True)
@@ -169,22 +179,31 @@ class ProfileRuntimeTests(unittest.TestCase):
     self.params.put('LongitudinalPersonalityProfiles', legacy_document(profiles, enabled=False), block=True)
     disabled_document = resolve(read_traffic_settings(self.params), log.LongitudinalPersonality.standard,
                                 12.5, self.cp, traffic_mode=True)
+    assert disabled_document is not None
     self.assertAlmostEqual(required_float(disabled_document.acceleration_max), 0.60)
+    assert disabled_document is not None
     self.assertAlmostEqual(required_float(disabled_document.cruise_brake_magnitude), 0.42)
+    assert disabled_document is not None
     self.assertFalse(disabled_document.traffic_braking_custom)
     self.params.put('LongitudinalPersonalityProfiles', legacy_document(profiles, enabled=True), block=True)
 
     self.params.put_bool('TrafficPersonalityProfile', False, block=True)
     retained_profile = resolve(read_traffic_settings(self.params), log.LongitudinalPersonality.standard,
                                12.5, self.cp, traffic_mode=True)
+    assert retained_profile is not None
     self.assertAlmostEqual(required_float(retained_profile.cruise_brake_magnitude), 0.35)
+    assert retained_profile is not None
     self.assertTrue(retained_profile.traffic_braking_custom)
+    assert retained_profile is not None
     self.assertAlmostEqual(required_float(retained_profile.acceleration_max), 1.4)
     self.params.put_bool('CustomPersonalities', False, block=True)
     disabled_master = resolve(read_traffic_settings(self.params), log.LongitudinalPersonality.standard,
                               12.5, self.cp, traffic_mode=True)
+    assert disabled_master is not None
     self.assertAlmostEqual(required_float(disabled_master.cruise_brake_magnitude), 0.42)
+    assert disabled_master is not None
     self.assertFalse(disabled_master.traffic_braking_custom)
+    assert disabled_master is not None
     self.assertNotAlmostEqual(required_float(disabled_master.acceleration_max), 1.4)
     self.assertIsNone(read_settings(self.params))
 
@@ -241,7 +260,7 @@ class ProfileRuntimeTests(unittest.TestCase):
     self.params.put('TrafficFollow', 0.5, block=True)
     half_second = host.sample(1_030_000_000, log.LongitudinalPersonality.standard, 12.5, self.cp, traffic_mode=True)
     assert half_second is not None
-    self.assertAlmostEqual(half_second.follow_seconds, 1.05)
+    self.assertAlmostEqual(half_second.follow_seconds, 0.875)
 
   def test_traffic_smoother_rejects_invalid_target_and_starts_from_native_personality(self):
     smoother = ProfileSmoother()
@@ -250,7 +269,7 @@ class ProfileRuntimeTests(unittest.TestCase):
     assert target is not None
     first = smoother.sample(target, log.LongitudinalPersonality.standard, 0.05, traffic_mode=True)
     assert first is not None
-    self.assertAlmostEqual(first.follow_seconds, 1.50)  # Ordinary standard starts at 1.45 s.
+    self.assertAlmostEqual(first.follow_seconds, 1.40)  # Ordinary standard starts at 1.45 s.
     self.assertGreaterEqual(first.follow_seconds, min(1.45, target.follow_seconds))
     invalid = ProfileTuning('traffic', 0.49, 1.0, 1.0, 1.0, 1.0, 1.0)
     self.assertIsNone(smoother.sample(invalid, log.LongitudinalPersonality.standard, 0.05,
@@ -551,7 +570,8 @@ class ProfileRuntimeTests(unittest.TestCase):
       'ordinary': (0.9333333333333333, 0.9333333333333333, '0', 20.74389339004308),
       'lead': (-2.7921389094943962, 0.9333333333333333, '1', 17.200449813861578),
       'e2e': (-2.0, 1.4933333333333327, '4', 17.883714999983308),
-      'force': (-0.5, -0.5, '0', 19.53261473430761),
+      # Upstream #39574 preserves full braking during a force-decel request.
+      'force': (-1.2, -1.2, '0', 19.159553191798594),
     }
     for case, (target, cruise, source, speed0) in golden.items():
       with self.subTest(case=case):

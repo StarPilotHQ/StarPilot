@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from collections.abc import Iterator
+from collections.abc import Generator
 
 from openpilot.starpilot.ui.raylib import rl
 
@@ -20,7 +20,7 @@ def _intersection(a: rl.Rectangle, b: rl.Rectangle) -> rl.Rectangle:
 
 
 @contextmanager
-def placed_at(rect: rl.Rectangle, parent_clip: rl.Rectangle | None = None) -> Iterator[None]:
+def placed_at(rect: rl.Rectangle, parent_clip: rl.Rectangle | None = None) -> Generator[None]:
   """Translate view geometry and its explicit scissors together.
 
   The compact scroller already has a screen-space scissor. Child scissors replace
@@ -42,7 +42,7 @@ def placed_at(rect: rl.Rectangle, parent_clip: rl.Rectangle | None = None) -> It
 
 
 @contextmanager
-def clipped(rect: rl.Rectangle, parent: rl.Rectangle) -> Iterator[None]:
+def clipped(rect: rl.Rectangle, parent: rl.Rectangle) -> Generator[None]:
   bounds = _intersection(rect, parent)
   rl.rl_draw_render_batch_active()
   begin_scissor_mode(bounds.x, bounds.y, bounds.width, bounds.height)

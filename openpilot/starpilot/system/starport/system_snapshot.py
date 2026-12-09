@@ -139,7 +139,8 @@ def collect(since: float, deadline: float = DEADLINE_SECONDS, *, run: Callable |
         except ProcessLookupError:
           pass
         process.wait(timeout=1.0)
-      process.stdout.close()
+      if process.stdout is not None:
+        process.stdout.close()
       entry["exit"] = process.returncode
       entry["seconds"] = round(time.monotonic() - started, 2)
       if received[name] > OUTPUT_LIMIT:

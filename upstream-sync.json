@@ -43,8 +43,8 @@
     {
       "path": "tinygrad_repo",
       "url": "https://github.com/tinygrad/tinygrad.git",
-      "commit": "ec91b74b5b6b0fc924b72d3f27689679ca2438b9",
-      "tree": "1cb22a40b0aa242b2e432fc7b88f8b85fc391f81",
+      "commit": "9ae5c0bd3d41b172e156ad3298b7be17d9321afe",
+      "tree": "cd4b1e8ffa7b4979fdb058a817d8c2f337cbddf7",
       "exclude": [
         "AGENTS.md"
       ]

@@ -4,6 +4,7 @@ import random
 import unittest
 from unittest.mock import patch
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.starpilot.curve_speed.status import CurvatureDisplay, CurveObservation
@@ -46,19 +47,20 @@ def worst_step(colors) -> int:
 class CurveGlowFlickerTests(unittest.TestCase):
   def test_smoothed_curvature_holds_dropouts_and_resets_after_gap(self):
     display = CurvatureDisplay()
-    self.assertEqual(display.update(curve(.01), START_NS).road_curvature, .01)
+    self.assertEqual(require_value(display.update(curve(.01), START_NS)).road_curvature, .01)
     held = display.update(curve(None), START_NS + FRAME_NS)
+    assert held is not None
     self.assertEqual(held.road_curvature, .01)
-    stepped = display.update(curve(.02), START_NS + 2 * FRAME_NS).road_curvature
-    self.assertIsNotNone(stepped)
+    stepped = require_value(display.update(curve(.02), START_NS + 2 * FRAME_NS)).road_curvature
+    assert stepped is not None
     self.assertGreater(stepped or 0., .01)
     self.assertLess(stepped or 0., .013)
     self.assertIsNone(display.update(None, START_NS + 3 * FRAME_NS))
-    self.assertEqual(display.update(curve(.003), START_NS + 3 * FRAME_NS + 2_000_000_000).road_curvature, .003)
+    self.assertEqual(require_value(display.update(curve(.003), START_NS + 3 * FRAME_NS + 2_000_000_000)).road_curvature, .003)
 
   def test_glow_changes_gradually_under_jittery_curvature(self):
     display = CurvatureDisplay()
-    smoothed = [display.update(curve(value), START_NS + frame * FRAME_NS).road_curvature
+    smoothed = [require_value(display.update(curve(value), START_NS + frame * FRAME_NS)).road_curvature
                 for frame, value in enumerate(jitter(200))]
     self.assertLessEqual(worst_step(edges(smoothed, GlowPhase())), 40)
 

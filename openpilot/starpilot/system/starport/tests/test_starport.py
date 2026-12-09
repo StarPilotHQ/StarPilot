@@ -1050,7 +1050,7 @@ class FakeNetworkManager:
   def get(self, path, interface, name):
     values = {"WirelessEnabled": True, "DeviceType": 2, "Interface": "wlan0", "ActiveConnection": self.active_device_connection,
               "Connection": "/settings/home", "Ip4Config": "/ip4/1", "Autoconnect": self.autoconnect,
-              "ActiveAccessPoint": "/ap/1", "Frequency": 5745}
+              "ActiveAccessPoint": "/ap/1", "Frequency": 5745, "Strength": 62}
     if name == "State" and interface.endswith("Device"):
       return 70
     if name == "State":
@@ -1096,6 +1096,21 @@ def test_network_lease_settings_keep_internet_route():
   assert settings["ipv4"]["never-default"] == ("b", True) and settings["ipv4"]["ignore-auto-dns"] == ("b", True)
   assert settings["connection"]["autoconnect"] == ("b", False) and settings["802-11-wireless-security"]["psk"] == ("s", "secret-key")
   assert settings["802-11-wireless"]["bssid"] == ("ay", bytes.fromhex("AABBCCDDEEFF"))
+
+
+def test_network_lease_settings_keep_wifi_awake_while_the_car_shows_its_own_screen():
+  from openpilot.starpilot.system.starport.network import NM_POWERSAVE_DISABLE, connection_settings
+  assert connection_settings(credentials(), "wlan0")["802-11-wireless"]["powersave"] == ("u", NM_POWERSAVE_DISABLE)
+
+
+def test_network_lease_reports_signal_at_join_and_on_request():
+  nm = FakeNetworkManager()
+  lease = make_lease(nm)
+  events = []
+  lease.log = lambda name, **values: events.append((name, values))
+  lease.acquire(credentials(), timeout=2.0)
+  assert [values for name, values in events if name == "wifi_joined"][0]["signal"] == 62
+  assert lease.signal() == 62
 
 
 def test_network_lease_retries_without_bssid_and_restores_previous():
@@ -1362,14 +1377,14 @@ def test_supervisor_retries_wifi_recovery_while_idle(monkeypatch):
   monkeypatch.setattr(network, "rejoin_interrupted", lambda log: True)
   sup = supervisor.Supervisor.__new__(supervisor.Supervisor)
   sup.log, sup._wifi_recover_at = (lambda *a, **k: None), 0.0  # ty: ignore[invalid-assignment]  # test double
-  sup._session_alive = lambda: False  # ty: ignore[invalid-assignment]  # test double
+  sup._session_alive = lambda: False
   sup.recover_wifi(100)
   sup.recover_wifi(110)  # waits before retrying
   sup.recover_wifi(100 + supervisor.WIFI_RECOVER_RETRY_S)
   sup.recover_wifi(1000)  # done
   assert len(calls) == 2
   sup._wifi_recover_at = 0.0
-  sup._session_alive = lambda: True  # ty: ignore[invalid-assignment]  # test double
+  sup._session_alive = lambda: True
   sup.recover_wifi(2000)  # never while a session owns wlan0
   assert len(calls) == 2
 
@@ -1608,3 +1623,31 @@ def test_heard_networks_come_from_the_latest_scan_only(monkeypatch):
   assert lease._heard("/dev/wlan0") == {b"phone": 40, b"cafe": 70}  # home was only heard long ago
   last_scan[0] = 300_000  # an old scan does not vouch for what it heard
   assert lease._heard("/dev/wlan0") == {b"cafe": 70}
+
+
+def test_a_refused_certificate_moves_to_the_next_style_and_the_working_one_is_kept(identity, tmp_path, monkeypatch):
+  from openpilot.starpilot.system.starport import identity as identity_store
+  from openpilot.starpilot.system.starport.supervisor import Supervisor
+  sup, _ = make_supervisor(identity, tmp_path, monkeypatch, lambda *a, **k: None)
+  key = sup._tls_key()
+  sup.config["head_unit_experiments"] = False
+  sup._tls_refused(key, "leaf", "SSLV3_ALERT_CERTIFICATE_UNKNOWN", 0)
+  assert sup._tls_style_for(key) == "leaf", "without experimental fixes the certificate is always sent alone"
+  sup.config["head_unit_experiments"] = True
+  assert sup._tls_style_for(key) == "leaf"
+  sup._tls_refused(key, "leaf", "SSLV3_ALERT_CERTIFICATE_UNKNOWN", 0)
+  assert sup._tls_style_for(key) == "chain"
+  sup._tls_refused(key, "chain", "NO_SHARED_CIPHER", 0)
+  assert sup._tls_style_for(key) == "chain", "only a refused certificate changes the style"
+  sup._remember_tls_style(key, "chain", 0)
+  assert json.loads(identity_store.CONFIG_PATH.read_text())["tls_style_cache"] == {key: "chain"}
+  sup._tls_refused(key, "chain", "SSLV3_ALERT_CERTIFICATE_UNKNOWN", 0)
+  assert sup._tls_style_for(key) == "request"
+  assert json.loads(identity_store.CONFIG_PATH.read_text())["tls_style_cache"] == {}
+  sup._tls_refused(key, "request", "CERTIFICATE_VERIFY_FAILED", 0)
+  assert sup._tls_style_for(key) == "leaf"
+  sup._remember_tls_style(key, "chain", 0)
+  sup.config["head_unit_experiments"] = False
+  assert sup._tls_style_for(key) == "leaf", "turning experimental fixes off goes back to the standard certificate"
+  text = Supervisor._describe_error("authenticating", ssl.SSLError("[SSL: SSLV3_ALERT_CERTIFICATE_UNKNOWN] sslv3 alert certificate unknown"))
+  assert "refused the comma's certificate" in text and "verify_head_unit" not in text

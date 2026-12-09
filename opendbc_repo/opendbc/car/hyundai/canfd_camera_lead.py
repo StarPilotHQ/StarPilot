@@ -23,7 +23,10 @@ class CameraLeadObservation:
 class CANFDCameraLead:
   def __init__(self, cp, bus):
     self.bus = bus
-    self.parser = CANParser(DBC[cp.carFingerprint][Bus.pt], [('FR_CMR_03_50ms', math.nan)], self.bus)
+    camera = 'FR_CMR_03_50ms'
+    self.parser = CANParser(DBC[cp.carFingerprint][Bus.pt], [(camera, math.nan)], self.bus, signals={
+      camera: ('FR_CMR_Crc3Val', 'FR_CMR_AlvCnt3Val', 'Longitudinal_Distance', 'Relative_Velocity'),
+    })
     self.observation = None
     self.last_packet_ns = 0
     self.last_counter = None

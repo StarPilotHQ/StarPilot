@@ -66,7 +66,7 @@ def camera_current(parser):
   source = parser.message_states.get(0x2A4)
   now = parser._last_update_nanos
   bus_timeout = parser.bus_timeout
-  healthy = all(state.valid(now, bus_timeout) and state.counter_fail < MAX_BAD_COUNTER for state in parser.message_states.values())
+  healthy = all(state.valid(now) and state.counter_fail < MAX_BAD_COUNTER for state in parser.message_states.values())
   return bool(healthy and not bus_timeout and source is not None and source.timestamps
               and source.counter_fail < MAX_BAD_COUNTER and 0 < int(source.timestamps[-1]) <= now
               and now - int(source.timestamps[-1]) <= source.timeout_threshold)

@@ -8,7 +8,7 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.info import InfoLayoutMici
 from openpilot.selfdrive.ui.mici.widgets.qr import QR
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import ProjectionPrimeState, ui_state
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets.scroller import NavScroller
 
@@ -22,17 +22,23 @@ class PairingInfoLayout(InfoLayoutMici):
 
   def _update_state(self):
     super()._update_state()
-    self.subtext1.set_text(ui_state.prime_state.get_pairing_account())
+    prime_state = ui_state.prime_state
+    if isinstance(prime_state, ProjectionPrimeState):
+      self._provider_icon = None
+      self._show_commacare = False
+      return
+    self.subtext1.set_text(prime_state.get_pairing_account())
     self.subtext2.set_text(self._get_prime_status())
-    self._provider_icon = self._provider_icons.get(ui_state.prime_state.get_pairing_provider())
-    self._show_commacare = active_provider().name == 'comma' and ui_state.prime_state.has_commacare()
+    self._provider_icon = self._provider_icons.get(prime_state.get_pairing_provider())
+    self._show_commacare = active_provider().name == 'comma' and prime_state.has_commacare()
 
   @staticmethod
   def _get_prime_status() -> str:
     if active_provider().name != 'comma':
       return active_provider().label
-    if ui_state.prime_state.is_prime():
-      return "prime" if ui_state.prime_state.is_full_prime() else "prime lite"
+    prime_state = ui_state.prime_state
+    if not isinstance(prime_state, ProjectionPrimeState) and prime_state.is_prime():
+      return "prime" if prime_state.is_full_prime() else "prime lite"
     return "not subscribed"
 
   def _layout(self):
@@ -66,7 +72,10 @@ class PrimeManagementScroller(NavScroller):
     if provider.name != 'comma':
       self._scroller.add_widgets([GreyBigButton(provider.label, 'Cloud account and recordings'), QR(provider.web)])
       return
-    can_claim_trial = ui_state.prime_state.can_claim_prime_trial()
+    prime_state = ui_state.prime_state
+    if isinstance(prime_state, ProjectionPrimeState):
+      return
+    can_claim_trial = prime_state.can_claim_prime_trial()
 
     self._prime_icon = gui_app.texture("icons_mici/settings/device/green_cell.png", 64, 64)
     self._phone_icon = gui_app.texture("icons_mici/settings/device/phone.png", 85, 64)
@@ -89,7 +98,7 @@ class PrimeManagementScroller(NavScroller):
         self._phone_icon
       ),
     ]
-    self._scroller.add_widgets(self._prime_management if ui_state.prime_state.is_prime() else self._prime_adverts)
+    self._scroller.add_widgets(self._prime_management if prime_state.is_prime() else self._prime_adverts)
 
   def _get_prime_url(self) -> str:
     provider = active_provider()
@@ -113,14 +122,17 @@ class PrimeScroller(NavScroller):
   def __init__(self):
     super().__init__()
     self._params = Params()
-    self.initial_is_paired = ui_state.prime_state.is_paired()
+    prime_state = ui_state.prime_state
+    if isinstance(prime_state, ProjectionPrimeState):
+      raise RuntimeError('Pairing requires the live device')
+    self.initial_is_paired = prime_state.is_paired()
     self._last_pairing_qr_generation = float("-inf")
 
     self._manage_icon = gui_app.texture("icons_mici/settings/comma_icon.png", 33, 60)
     if active_provider().name != 'comma':
       self._manage_prime = BigButton(f'Open {active_provider().label}', 'Cloud account and recordings', icon=self._manage_icon)
-    elif not ui_state.prime_state.is_prime():
-      title = "claim\nprime trial" if ui_state.prime_state.can_claim_prime_trial() else "upgrade\nto prime"
+    elif not prime_state.is_prime():
+      title = "claim\nprime trial" if prime_state.can_claim_prime_trial() else "upgrade\nto prime"
       self._manage_prime = BigButton(title, icon=self._manage_icon)
     else:
       self._manage_prime = BigButton("manage prime", icon=self._manage_icon)

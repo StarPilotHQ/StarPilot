@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import unittest
 
 from opendbc.can import CANParser
@@ -66,6 +67,34 @@ class TestCreepCompensation(unittest.TestCase):
         self.assertEqual(decoded['Cmbb_B_Enbl'], int(active))
         self.assertEqual(decoded['AccStopStat_B_Rq'], int(stopping))
         self.assertEqual(decoded['AccBrkDecel_B_Rq'], int(brake_request))
+
+  def test_mach_e_releases_light_braking_only_with_clear_road_evidence(self):
+    candidate = CAR.FORD_MUSTANG_MACH_E_MK1
+    fingerprint = gen_empty_fingerprint()
+    fingerprint[0][0x5A] = 8
+    fingerprint[2].update({0x3D6: 8, 0x186: 8})
+    cp = CarInterface.get_params(candidate, fingerprint, [], True, False, False)
+    state = CarState(cp)
+    state.update(state.get_can_parsers(cp))
+    controller = CarController(DBC[candidate], cp)
+    parser = CANParser(DBC[candidate][Bus.pt], [('ACCDATA', 50)], controller.CAN.main)
+
+    for case in ('clear', 'closing', 'braking', 'stop', 'standstill', 'stock_fcw', 'stock_aeb', 'force_decel', 'driver_brake', 'invalid_can'):
+      with self.subTest(case=case):
+        controller.frame = 0
+        controller.brake_request = True
+        controller.brake_release_inputs = SimpleNamespace(clear_road=lambda *_, case=case: case != 'closing')
+        command = structs.CarControl(longActive=True, orientationNED=[0., 0., 0.], driverMonitoringEscalation=case == 'force_decel')
+        command.actuators.accel = -.1 if case == 'braking' else .12
+        command.actuators.longControlState = 'stopping' if case == 'stop' else 'pid'
+        state.out = structs.CarState(canValid=case != 'invalid_can', vEgo=12., vEgoRaw=12.,
+                                    standstill=case == 'standstill', brakePressed=case == 'driver_brake',
+                                    stockFcw=case == 'stock_fcw', stockAeb=case == 'stock_aeb').as_reader()
+        _, messages = controller.update(command.as_reader(), state, 20_000_000)
+        parser.update([(20_000_000, [msg for msg in messages if msg[0] == 0x186])])
+        decoded = parser.vl['ACCDATA']
+        self.assertEqual(decoded['AccBrkPrchg_B_Rq'], int(case != 'clear'))
+        self.assertEqual(decoded['AccBrkDecel_B_Rq'], int(case != 'clear'))
 
 
 if __name__ == '__main__':

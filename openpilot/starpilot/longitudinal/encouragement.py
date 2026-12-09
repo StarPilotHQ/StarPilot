@@ -2,9 +2,15 @@
 
 import math
 
+from opendbc.car.gm.values import NO_ACC_BOLT_CAR, is_bolt_pedal_profile
+from openpilot.starpilot.curve_speed.preferences import GENTLE_KEY
 from openpilot.starpilot.saved_source import read_saved
 
-KEY = "ExperimentalSpeedNudge"
+KEY = "ConvergeToSetSpeed"
+BOOST_KEYS = {name: name.title() + "PersonalityBoost" for name in ("relaxed", "standard", "aggressive", "traffic")}
+MAX_BOOST_PERCENT = 200.0
+BOOST_DEFAULT_PERCENT = {"relaxed": 0.0, "standard": 50.0, "aggressive": 100.0}
+BOOST_STRENGTH_KEYS = {name: BOOST_KEYS[name] + "Strength" for name in BOOST_DEFAULT_PERCENT}
 
 SOURCES = ('carState', 'carControl', 'controlsState', 'selfdriveState', 'radarState', 'modelV2')
 MAX_SOURCE_AGE_NS = 250_000_000
@@ -15,6 +21,80 @@ MIN_HESITATION_GAP = 1.
 HESITATION_ACCEL = .3
 RECOVERY_ACCEL = .6
 HESITATION_FILTER_SECONDS = .5
+MIN_BRIEF_COAST_ACCEL = -.02
+MAX_BRIEF_COAST_SECONDS = .5
+MIN_STEADY_MODEL_ACCEL = -.15
+MIN_SLC_COAST_ACCEL = -.25
+STEADY_FORECAST_SAMPLES = 21
+MAX_STEADY_SPEED_DROP = .4
+MAX_GRADE_SPEED_DROP = .8
+RECOVERY_GRADE_RAD = .025
+MAX_STEADY_LATERAL_ACCEL = .8
+MAX_STEADY_STEERING_ACCEL = 1.0
+GENTLE_BEND_LATERAL_ACCEL = 1.15
+MIN_STEADY_HESITATION_GAP = .75
+STEADY_TAPER_RANGE = 1.35
+LARGE_STEADY_SPEED_GAP = 1.8
+LARGE_STEADY_SETTLE_SECONDS = .75
+FAST_RECOVERY_MIN_GAP = 2.25
+FAST_RECOVERY_FULL_GAP = 4.0
+FAST_RECOVERY_EXTRA_ACCEL = .4
+FAST_RECOVERY_EXTRA_RATE = .35
+FAST_RECOVERY_MAX_LATERAL_ACCEL = .8
+CONVERGENCE_MAX_LATERAL_ACCEL = 2.0
+DISTANT_LEAD_MIN_GAP = 60.0
+DISTANT_LEAD_LOOKAHEAD = 10.0
+
+
+def opening_lead(lead, target_speed, follow_seconds):
+  if not lead.present:
+    return True
+  if follow_seconds is None or not math.isfinite(follow_seconds) or follow_seconds <= 0.0:
+    return False
+  return (all(math.isfinite(x) for x in (lead.dRel, lead.vRel, lead.vLead, lead.vLeadK, lead.aLeadK)) and
+          lead.dRel > max(20., 11. + target_speed * follow_seconds) and lead.vRel > .5 and
+          min(lead.vLead, lead.vLeadK) >= target_speed - .25 and lead.aLeadK > -.25)
+
+
+def distant_lead(lead, target_speed, follow_seconds):
+  if follow_seconds is None or not math.isfinite(follow_seconds) or follow_seconds <= 0.0:
+    return False
+  if not all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vLeadK, lead.aLeadK)):
+    return False
+  lead_speed = min(lead.vLead, lead.vLeadK)
+  closing_speed = max(0., target_speed - lead_speed)
+  # Project from set speed, even while ego is still below it.
+  room_needed = 11. + target_speed * follow_seconds + closing_speed * DISTANT_LEAD_LOOKAHEAD
+  return lead_speed >= 4.5 and lead.aLeadK > -.25 and lead.dRel > max(DISTANT_LEAD_MIN_GAP, room_needed)
+
+
+def lead_recovery_speed(lead, speed, target_speed, follow_seconds):
+  # A clearly opening lead can support recovery to its own speed without closing the gap.
+  opening_speed = min(target_speed, lead.vLead, lead.vLeadK)
+  if opening_lead(lead, opening_speed, follow_seconds):
+    return opening_speed
+  if distant_lead(lead, target_speed, follow_seconds):
+    return target_speed
+  if (follow_seconds is None or not math.isfinite(follow_seconds) or follow_seconds <= 0.0 or
+      not all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vLeadK, lead.aLeadK))):
+    return speed
+  lead_speed = min(lead.vLead, lead.vLeadK)
+  if lead.dRel <= DISTANT_LEAD_MIN_GAP or lead.aLeadK <= -.25 or lead_speed < max(4.5, speed - .9):
+    return speed
+  # Keep one meter of extra room when recovering toward a lower speed than set speed.
+  room = lead.dRel - 12.
+  return min(target_speed, room / follow_seconds,
+             (room + lead_speed * DISTANT_LEAD_LOOKAHEAD) / (follow_seconds + DISTANT_LEAD_LOOKAHEAD))
+
+
+def steady_road_forecast(model, speed, lateral_limit=MAX_STEADY_LATERAL_ACCEL, *, speed_drop=MAX_STEADY_SPEED_DROP):
+  velocities, yaw_rates = model.velocity.x, model.orientationRate.z
+  if len(velocities) < STEADY_FORECAST_SAMPLES or len(yaw_rates) < STEADY_FORECAST_SAMPLES:
+    return False
+  earliest_speed = velocities[0]
+  return (math.isfinite(earliest_speed) and
+          all(math.isfinite(velocities[i]) and velocities[i] >= earliest_speed - speed_drop and
+              abs(yaw_rates[i]) * speed < lateral_limit for i in range(STEADY_FORECAST_SAMPLES)))
 
 
 class Encouragement:
@@ -23,62 +103,132 @@ class Encouragement:
     self.boost = 0.
     self.drive_id = None
     self.last_model_ns = 0
+    self.converging = False
     self.hesitation_accel: float | None = None
+    self.coast_seconds = 0.
 
   def update(self, sm, cp, *, now_ns, drive_id, dt, target_speed, model_accel, mpc_accel, cruise_accel,
-             lateral_accel, blocked):
+             lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None, uncapped=False, slc_limited=False):
     eligible = False
     model_ns = 0
+    steady_road = False
+    recovery_road = False
     try:
       car = sm['carState']
+      model = sm['modelV2']
       model_ns = sm.logMonoTime['modelV2']
       fresh = all(sm.valid[name] and sm.alive[name] and
                   getattr(sm, 'freq_ok', {}).get(name, True) and
                   0 < sm.logMonoTime[name] <= now_ns and now_ns - sm.logMonoTime[name] <= MAX_SOURCE_AGE_NS
                   for name in SOURCES)
+      radar = sm['radarState']
+      leads = tuple(lead for lead in (radar.leadOne, radar.leadTwo) if lead.present)
+      recovery_allowed = uncapped or slc_limited
+      orientation = sm['carControl'].orientationNED
+      grade_recovery = (converge and len(orientation) == 3 and math.isfinite(orientation[1]) and
+                        abs(orientation[1]) >= RECOVERY_GRADE_RAD and target_speed - car.vEgo >= FAST_RECOVERY_MIN_GAP)
+      forecast_speed_drop = MAX_GRADE_SPEED_DROP if grade_recovery else MAX_STEADY_SPEED_DROP
+      allow_lead_recovery = (converge and recovery_allowed and bool(leads) and abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
+                             steady_road_forecast(model, car.vEgo, speed_drop=forecast_speed_drop))
+      recovery_speed = target_speed
+      if allow_lead_recovery:
+        recovery_speed = min(lead_recovery_speed(lead, car.vEgo, target_speed, follow_seconds) for lead in leads)
+      unimpeded = not leads or (allow_lead_recovery and recovery_speed > car.vEgo + .2)
+      if unimpeded:
+        target_speed = recovery_speed
       eligible = (not blocked and fresh and cp.openpilotLongitudinalControl and
                   not cp.passive and not cp.dashcamOnly and not cp.notCar and
                   sm['selfdriveState'].experimentalMode and sm['selfdriveState'].enabled and
                   sm['carControl'].longActive and car.canValid and not car.canTimeout and
                   not car.gasPressed and not car.brakePressed and not car.standstill and
-                  not sm['controlsState'].forceDecel and not sm['modelV2'].action.shouldStop and
-                  not sm['radarState'].leadOne.present and not sm['radarState'].leadTwo.present and
-                  not any(sm['radarState'].radarErrors.to_dict().values()) and
+                  not sm['controlsState'].forceDecel and not model.action.shouldStop and
+                  (unimpeded or (converge and all((allow_lead_recovery and distant_lead(lead, target_speed, follow_seconds)) or
+                                                  opening_lead(lead, target_speed, follow_seconds) for lead in leads))) and
+                  not any(radar.radarErrors.to_dict().values()) and
                   all(math.isfinite(x) for x in (dt, target_speed, model_accel, mpc_accel, cruise_accel, lateral_accel, car.vEgo, car.aEgo)) and
                   0 < dt <= .1 and car.vEgo >= 4.5 and target_speed - car.vEgo > .2 and
-                  model_accel >= 0 and abs(lateral_accel) < .5 and min(mpc_accel, cruise_accel) > model_accel)
+                  abs(lateral_accel) < (CONVERGENCE_MAX_LATERAL_ACCEL if converge else .5) and
+                  min(mpc_accel, cruise_accel) > max(0., model_accel))
+      speed_gap = target_speed - car.vEgo
+      deeper_slc_coast = (slc_limited and not leads and speed_gap >= LARGE_STEADY_SPEED_GAP and
+                          abs(lateral_accel) < .5 and MIN_SLC_COAST_ACCEL < model_accel < MIN_STEADY_MODEL_ACCEL)
+      gentle_bend = not leads and (slc_limited or
+                                  uncapped and cp.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(cp))
+      steering_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_STEERING_ACCEL
+      # Once active on a clear road, let the existing taper carry boost toward set speed.
+      if (eligible and converge and recovery_allowed and (model_accel >= MIN_STEADY_MODEL_ACCEL or deeper_slc_coast) and
+          (speed_gap >= MIN_STEADY_HESITATION_GAP or (self.boost > 0. and not leads)) and
+          abs(lateral_accel) < steering_limit and unimpeded):
+        try:
+          lateral_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_LATERAL_ACCEL
+          steady_road = steady_road_forecast(model, car.vEgo, lateral_limit,
+                                            speed_drop=MAX_STEADY_SPEED_DROP if deeper_slc_coast else forecast_speed_drop)
+          recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and
+                           (steady_road or (model_accel >= 0. and abs(lateral_accel) < FAST_RECOVERY_MAX_LATERAL_ACCEL and
+                                            steady_road_forecast(model, car.vEgo, FAST_RECOVERY_MAX_LATERAL_ACCEL))))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+          pass
+      if eligible and model_accel < 0.:
+        brief_clear_road_coast = (recovery_allowed and not leads and abs(lateral_accel) < .5 and model_accel >= MIN_STEADY_MODEL_ACCEL)
+        eligible = converge and (model_accel >= MIN_BRIEF_COAST_ACCEL or steady_road or brief_clear_road_coast)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       eligible = False
     if type(model_ns) is not int or model_ns <= 0:
       model_ns = 0
       eligible = False
-    if drive_id != self.drive_id or model_ns <= self.last_model_ns:
+    if drive_id != self.drive_id or model_ns <= self.last_model_ns or converge != self.converging:
       eligible = False
+    self.converging = converge
     self.drive_id = drive_id
     self.last_model_ns = model_ns
     if not eligible:
       self.clear_seconds = self.boost = 0.
       self.hesitation_accel = None
+      self.coast_seconds = 0.
       return model_accel
+    if model_accel < 0. and not steady_road:
+      # Keep the clear-road timer briefly, while yielding the full model deceleration.
+      self.boost = 0.
+      self.coast_seconds += dt
+      if self.coast_seconds > MAX_BRIEF_COAST_SECONDS + 1e-9:
+        self.clear_seconds = 0.
+        self.hesitation_accel = None
+      return model_accel
+    self.coast_seconds = 0.
     if self.hesitation_accel is None:
       self.hesitation_accel = car.aEgo
     else:
       self.hesitation_accel += dt / (HESITATION_FILTER_SECONDS + dt) * (car.aEgo - self.hesitation_accel)
-    if self.boost == 0. and (target_speed - car.vEgo < MIN_HESITATION_GAP or
-                            car.aEgo >= RECOVERY_ACCEL or self.hesitation_accel > HESITATION_ACCEL):
+    hesitation_gap = MIN_STEADY_HESITATION_GAP if steady_road else MIN_HESITATION_GAP
+    recovery_scale = (min(1., max(0., (speed_gap - FAST_RECOVERY_MIN_GAP) /
+                                  (FAST_RECOVERY_FULL_GAP - FAST_RECOVERY_MIN_GAP))) if recovery_road else 0.)
+    extra_accel = FAST_RECOVERY_EXTRA_ACCEL * recovery_scale
+    boost_limit = MAX_BOOST + extra_accel
+    hesitation_limit = RECOVERY_ACCEL + extra_accel if recovery_road else HESITATION_ACCEL
+    if self.boost == 0. and (speed_gap < hesitation_gap or
+                            car.aEgo >= RECOVERY_ACCEL + extra_accel or self.hesitation_accel > hesitation_limit):
       self.clear_seconds = 0.
       return model_accel
     self.clear_seconds += dt
-    if self.clear_seconds > SETTLE_SECONDS and car.aEgo < RECOVERY_ACCEL:
-      self.boost = min(MAX_BOOST, self.boost + BOOST_RATE * dt)
-    gap_scale = min(1., max(0., (target_speed - car.vEgo - .2) / 1.8))
-    return min(max(model_accel, self.boost * gap_scale), mpc_accel, cruise_accel)
+    settle = LARGE_STEADY_SETTLE_SECONDS if (steady_road or recovery_road) and speed_gap >= LARGE_STEADY_SPEED_GAP else SETTLE_SECONDS
+    if (self.clear_seconds > settle and car.aEgo < RECOVERY_ACCEL + extra_accel and
+        (not steady_road or speed_gap >= MIN_STEADY_HESITATION_GAP)):
+      self.boost += (BOOST_RATE + FAST_RECOVERY_EXTRA_RATE * recovery_scale) * dt
+    self.boost = min(self.boost, boost_limit)
+    taper_range = STEADY_TAPER_RANGE if steady_road else 1.8
+    gap_scale = min(1., max(0., (speed_gap - .2) / taper_range))
+    turn_scale = min(1., (CONVERGENCE_MAX_LATERAL_ACCEL - abs(lateral_accel)) / .25) if converge else 1.
+    bonus = max(0.0, self.boost * gap_scale * turn_scale - max(0., model_accel))
+    return min(model_accel + scale * bonus, mpc_accel, cruise_accel)
 
 
 class NudgePreferences:
   def __init__(self, params):
     self.params = params
     self.enabled = False
+    self.gentle_curve_slowdown = True
+    self.boost_scales = dict.fromkeys(BOOST_KEYS, 1.0)
+    self.boost_strengths: dict[str, float | None] = {}
     self.next_ns = 0
     self.last_ns = 0
 
@@ -90,7 +240,34 @@ class NudgePreferences:
       self.next_ns = now_ns + 1_000_000_000
       try:
         raw, readable = read_saved(self.params, KEY, 16)
-        self.enabled = readable and raw in (None, b'1')
+        self.enabled = readable and raw == b'1'
       except (OSError, RuntimeError, TypeError, ValueError):
         self.enabled = False
+      try:
+        raw, readable = read_saved(self.params, GENTLE_KEY, 8)
+        self.gentle_curve_slowdown = readable and raw in (None, b'1')
+      except (OSError, RuntimeError, TypeError, ValueError):
+        self.gentle_curve_slowdown = False
+      for name, key in BOOST_KEYS.items():
+        try:
+          raw, readable = read_saved(self.params, key, 16)
+          percent = float(self.params.get_default_value(key) if raw is None else raw)
+          self.boost_scales[name] = percent / 100.0 if readable and 0.0 <= percent <= MAX_BOOST_PERCENT else 0.0
+        except (OSError, RuntimeError, TypeError, ValueError):
+          self.boost_scales[name] = 0.0
+      for name, key in BOOST_STRENGTH_KEYS.items():
+        try:
+          raw, readable = read_saved(self.params, key, 16)
+          if readable and raw is None:
+            self.boost_strengths[name] = None
+            continue
+          percent = float(raw) if readable and raw is not None else -1.0
+          if not 0.0 <= percent <= MAX_BOOST_PERCENT:
+            raise ValueError("Invalid saved Boost Strength")
+          self.boost_strengths[name] = percent / 100.0
+          baseline = BOOST_DEFAULT_PERCENT[name]
+          extra_scale = 1.0 + (percent - baseline) / 100.0
+          self.boost_scales[name] = min(MAX_BOOST_PERCENT / 100.0, extra_scale)
+        except (OSError, RuntimeError, TypeError, ValueError):
+          self.boost_strengths[name] = self.boost_scales[name] = 0.0
     return self.enabled

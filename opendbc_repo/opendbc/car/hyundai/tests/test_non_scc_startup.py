@@ -116,16 +116,16 @@ class TestNonSccStartup(unittest.TestCase):
           message = parser.message_states[parser.dbc.name_to_msg[name].address]
           self.assertFalse(message.ignore_alive, (identity, name))
           self.assertFalse(message.timestamps, (identity, name))
-          self.assertFalse(message.valid(1_000_000_000, False), (identity, name, 'never received'))
+          self.assertFalse(message.valid(1_000_000_000), (identity, name, 'never received'))
           packer = CANPacker(DBC[identity][Bus.pt])
           packet = packer.make_can_msg(name, 0, {})
           if name == 'EMS16':
             packet = checksum(packet)
           ci.update([(1_000_000_000, [packet])])
           self.assertTrue(message.timestamps, (identity, name, 'packed arrival'))
-          self.assertTrue(message.valid(1_000_000_000, False), (identity, name, 'arrived'))
+          self.assertTrue(message.valid(1_000_000_000), (identity, name, 'arrived'))
           expired = 1_000_000_000 + int(message.timeout_threshold) + 1
-          self.assertFalse(message.valid(expired, False), (identity, name, 'expired'))
+          self.assertFalse(message.valid(expired), (identity, name, 'expired'))
           self.assertFalse(ci.update([(expired, [])]).canValid, (identity, name, 'incomplete stream'))
 
   def test_required_sources_loss_wrong_bus_and_recovery(self):

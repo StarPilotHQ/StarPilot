@@ -1,12 +1,8 @@
-import unittest
-
-from openpilot.starpilot.longitudinal.tests.test_force_stop_runtime import ForceStopRuntimeTests, Frame, BASE
+from openpilot.starpilot.longitudinal.tests.test_force_stop_runtime import ForceStopRuntimeFixture, Frame, BASE
 from openpilot.starpilot.speed_limits.vision.tests.test_stop_observation import evidence, message, BOX
 
 
-class TestVisionForceStop(unittest.TestCase):
-  setUp = ForceStopRuntimeTests.setUp
-  sample = ForceStopRuntimeTests.sample
+class TestVisionForceStop(ForceStopRuntimeFixture):
 
   def frame(self, tick, *, positive=True, **changes):
     sm = Frame(tick, horizon=45.)

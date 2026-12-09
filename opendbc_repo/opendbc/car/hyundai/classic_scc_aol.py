@@ -12,9 +12,21 @@ from opendbc.car.hyundai.values import CAR, HyundaiFlags, HyundaiSafetyFlags, is
 AOL_MARKER = 0x0400
 AOL_EXPERIENCE = 32
 _EXCLUDED = int(HyundaiFlags.CANFD | HyundaiFlags.NON_SCC | HyundaiFlags.FCEV)
+_DYNAMIC_FLAGS = int(HyundaiFlags.HAS_LDA_BUTTON | HyundaiFlags.USE_FCA | HyundaiFlags.SEND_LFA)
+_IDENTITY_MASK = _EXCLUDED | int(
+  HyundaiFlags.EV | HyundaiFlags.HYBRID | HyundaiFlags.ALT_LIMITS | HyundaiFlags.ALT_LIMITS_2 | HyundaiFlags.CAMERA_SCC | HyundaiFlags.LEGACY
+)
 CLASSIC_SCC_IDS = frozenset(identity for identity in CAR if not int(identity.config.flags) & _EXCLUDED and identity != CAR.HYUNDAI_PALISADE_2023) | frozenset(
   (CAR.HYUNDAI_NEXO_1ST_GEN,)
 )
+_STOCK_FLAGS = tuple((int(flag), int(safety)) for flag, safety in (
+  (HyundaiFlags.FCEV, HyundaiSafetyFlags.FCEV_GAS),
+  (HyundaiFlags.EV, HyundaiSafetyFlags.EV_GAS),
+  (HyundaiFlags.HYBRID, HyundaiSafetyFlags.HYBRID_GAS),
+  (HyundaiFlags.ALT_LIMITS, HyundaiSafetyFlags.ALT_LIMITS),
+  (HyundaiFlags.ALT_LIMITS_2, HyundaiSafetyFlags.ALT_LIMITS_2),
+  (HyundaiFlags.CAMERA_SCC, HyundaiSafetyFlags.CAMERA_SCC),
+))
 _MODELS = (structs.CarParams.SafetyModel.hyundai, structs.CarParams.SafetyModel.hyundaiLegacy)
 FCEV_AOL_WORDS = frozenset((0x0500, 0x0D00))
 NORMAL_AOL_WORDS = (
@@ -31,16 +43,10 @@ def native_profile_supported(model, param):
 
 def stock_word(cp):
   word = int(HyundaiSafetyFlags.CAN_REFRESH_MSGS) if cp.carFingerprint in (CAR.HYUNDAI_ELANTRA_2024, CAR.HYUNDAI_ELANTRA_HEV_2024) else 0
-  for flag, safety in (
-    (HyundaiFlags.FCEV, HyundaiSafetyFlags.FCEV_GAS),
-    (HyundaiFlags.EV, HyundaiSafetyFlags.EV_GAS),
-    (HyundaiFlags.HYBRID, HyundaiSafetyFlags.HYBRID_GAS),
-    (HyundaiFlags.ALT_LIMITS, HyundaiSafetyFlags.ALT_LIMITS),
-    (HyundaiFlags.ALT_LIMITS_2, HyundaiSafetyFlags.ALT_LIMITS_2),
-    (HyundaiFlags.CAMERA_SCC, HyundaiSafetyFlags.CAMERA_SCC),
-  ):
-    if int(cp.flags) & int(flag):
-      word |= int(safety)
+  flags = int(cp.flags)
+  for flag, safety in _STOCK_FLAGS:
+    if flags & flag:
+      word |= safety
   return word
 
 
@@ -52,12 +58,9 @@ def qualified(cp, *, marked_only=False):
   if cp.brand != "hyundai" or cp.carFingerprint not in CLASSIC_SCC_IDS:
     return False
   declared = int(CAR[cp.carFingerprint].config.flags)
-  allowed = declared | int(HyundaiFlags.HAS_LDA_BUTTON | HyundaiFlags.USE_FCA | HyundaiFlags.SEND_LFA)
-  identity_mask = _EXCLUDED | int(
-    HyundaiFlags.EV | HyundaiFlags.HYBRID | HyundaiFlags.ALT_LIMITS | HyundaiFlags.ALT_LIMITS_2 | HyundaiFlags.CAMERA_SCC | HyundaiFlags.LEGACY
-  )
+  allowed = declared | _DYNAMIC_FLAGS
   if (
-    int(cp.flags) & identity_mask != declared & identity_mask
+    int(cp.flags) & _IDENTITY_MASK != declared & _IDENTITY_MASK
     or int(cp.flags) & ~allowed
     or is_blended(cp)
     or cp.passive

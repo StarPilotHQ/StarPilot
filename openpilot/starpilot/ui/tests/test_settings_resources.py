@@ -106,9 +106,21 @@ class TestSettingsResources(unittest.TestCase):
       calls["end_texture_mode"].assert_called_once()
       self.assertEqual(assets._icons, {})
 
+  def test_icons_share_one_blend_pass(self):
+    assets = SettingsAssets(Path("unused"))
+    color = rl.Color(255, 255, 255, 255)
+    for name in ("sound", "system"):
+      assets._icons[(name, 2, 255, 255, 255, 255)] = rl.RenderTexture(texture=rl.Texture(width=140, height=140))
+    with patch(f"{MODULE}.rl.begin_blend_mode") as begin, patch(f"{MODULE}.rl.end_blend_mode") as end, \
+         patch(f"{MODULE}.rl.draw_texture_pro") as draw:
+      assets.icons([("sound", 10, 20), ("system", 300, 20)], 2, color)
+    begin.assert_called_once_with(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
+    end.assert_called_once()
+    self.assertEqual([(call.args[2].x, call.args[2].y) for call in draw.call_args_list], [(4, 14), (294, 14)])
+
   def test_repeated_close_releases_each_owned_image_and_vector_target_once(self):
     assets = SettingsAssets(Path("unused"))
-    image, target = SimpleNamespace(id=17), SimpleNamespace(id=20)
+    image, target = rl.Texture(id=17), rl.RenderTexture(id=20)
     assets._images[("fixture", 1, 1)], assets._icons[("vector",)] = image, target
     with patch(f"{MODULE}.rl.is_window_ready", return_value=True), \
          patch(f"{MODULE}.rl.unload_texture") as free_image, patch(f"{MODULE}.rl.unload_render_texture") as free_target:

@@ -13,6 +13,7 @@ from opendbc.car import structs
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.radar_interface import RadarInterface
 from opendbc.car.hyundai.values import CAR
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
@@ -91,7 +92,8 @@ def _exercise_join(identity, alternate, incidental, withdrawal, monkeypatch, *, 
     saved = Params()
     saved.put_bool('OpenpilotEnabledToggle', True, block=True)
     saved.put_bool('AlwaysOnLateral', True, block=True)
-    saved.put('LKASButtonControl', 0 if unmapped else AOL_TOGGLE, block=True)
+    if not unmapped:
+      saved.put('LKASButtonControl', AOL_TOGGLE, block=True)
     saved.put('MainCruiseButtonControl', main_binding, block=True)
     now = [10_000_000_000]
     holder = None
@@ -329,6 +331,7 @@ def _exercise_join(identity, alternate, incidental, withdrawal, monkeypatch, *, 
             wire = held_cancel_wire
             cancel_hold_ticks -= 1
           prior_wire = actual_wire
+          assert wire is not None
           messages = [device.as_reader(), pandas.as_reader(), wire.as_reader()]
           messages += [previous_sd[name] for name in ('selfdriveState', 'aolAxisState', 'onroadEvents') if name in previous_sd]
           if 'onroadEvents' not in previous_sd:
@@ -368,6 +371,7 @@ def _exercise_join(identity, alternate, incidental, withdrawal, monkeypatch, *, 
           validated = current_native(sd.sm, sd.CP, now_ns=source_ns, axis_session_id=sd.aol_session_id)
           bootstrap_mismatch = False
           if two_panda or cancel_health_order:
+            assert wire is not None
             source_report = decode_safety(wire.aolSafetyWire)
             assert source_report is not None
             bootstrap_mismatch = source_report.axisSessionId != sd.aol_session_id
@@ -393,7 +397,7 @@ def _exercise_join(identity, alternate, incidental, withdrawal, monkeypatch, *, 
           if state.canValid:
             assert 'sendcan' in received and received['sendcan'].valid
             steering = [frame for frame in received['sendcan'].sendcan
-                        if frame.address == (0x110 if alternate else 0x50) and frame.src == card.CI.CC.CAN.ACAN]
+                        if frame.address == (0x110 if alternate else 0x50) and frame.src == require_value(card).CI.CC.CAN.ACAN]
             assert steering
             for frame in received['sendcan'].sendcan:
               assert native.safety_tx_hook(libsafety_py.make_CANPacket(frame.address, frame.src - offset, frame.dat))
@@ -403,6 +407,7 @@ def _exercise_join(identity, alternate, incidental, withdrawal, monkeypatch, *, 
           step()
         if two_panda:
           assert bootstrap_refusals, 'Actual startup session mismatch was not exercised'
+        assert card.aol_card_intent is not None
         assert not card.aol_card_intent.allowed_latch
         assert native.safety_config_valid()  # All selected physical RX sources are actually primed.
         for _ in range(2):
@@ -432,10 +437,12 @@ def _exercise_join(identity, alternate, incidental, withdrawal, monkeypatch, *, 
           assert axis.longitudinalActive and command.longActive
         # Full engagement is a legitimate driver-owned intent epoch. Anchor
         # after its real publication, immediately before incidental buttons.
+        assert card.aol_card_intent is not None
         edge = card.aol_card_intent._last_latch_edge_ns
         for _ in range(2):
           gesture = 'cancel' if two_panda else incidental
           state, axis, host, command, _ = step(main=int(gesture == 'main'), button=4 if gesture == 'cancel' else 0)
+          assert card.aol_card_intent is not None
           assert card.aol_card_intent.allowed_latch, (
             ('HKG_INDEPENDENT_LATCH_DROPPED', cancel_diagnostics[-1:]) if two_panda else 'HKG_INDEPENDENT_LATCH_DROPPED')
           assert native.aol_get_permission_mask() & 1, 'HKG_NATIVE_LATERAL_DROPPED'
@@ -451,8 +458,10 @@ def _exercise_join(identity, alternate, incidental, withdrawal, monkeypatch, *, 
         nonzero = False
         for _ in range(20):
           state, axis, host, command, steering = step()
+          assert card.aol_card_intent is not None
           assert card.aol_card_intent.allowed_latch, (
             ('HKG_INDEPENDENT_LATCH_DROPPED', cancel_diagnostics[-1:]) if two_panda else 'HKG_INDEPENDENT_LATCH_DROPPED')
+          assert card.aol_card_intent is not None
           assert card.aol_card_intent._last_latch_edge_ns == edge, 'HKG_INCIDENTAL_EDGE_RENEWED'
           assert native.aol_get_permission_mask() & 1, 'HKG_NATIVE_LATERAL_DROPPED'
           assert axis.lateralActive and command.latActive, 'HKG_JOINED_LATERAL_DROPPED'
@@ -472,6 +481,7 @@ def _exercise_join(identity, alternate, incidental, withdrawal, monkeypatch, *, 
           for _ in range(20):
             state, axis, host, command, _ = step()
             assert card.aol_card_intent.allowed_latch and axis.lateralActive and command.latActive
+            assert card.aol_card_intent is not None
             assert card.aol_card_intent._last_latch_edge_ns == edge
             assert not host.enabled and not axis.longitudinalActive and not command.longActive
             assert not native.get_controls_allowed()

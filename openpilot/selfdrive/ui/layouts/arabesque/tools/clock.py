@@ -195,11 +195,11 @@ class ClockEditor(Widget):
       return
     self._moving = None
     self._offset = self._velocity = 0.0
-    self._pressed = next((index for index, rect in enumerate(self._wheels) if rl.check_collision_point_rec(pos, rect)), None)
+    self._pressed = next((index for index, rect in enumerate(self._wheels) if rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect)), None)
     if self._pressed is None:
       self._pressed = next((action for rect, action in ((self._cancel_button, 'cancel'), (self._save_button, 'save'))
-                            if rl.check_collision_point_rec(pos, rect)), None)
-    if self._pressed is None and self._ambiguous() and rl.check_collision_point_rec(pos, self._fold_button):
+                            if rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect)), None)
+    if self._pressed is None and self._ambiguous() and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), self._fold_button):
       self._pressed = 'fold'
     self._start_y = self._last_y = pos.y
     self._last_t = self._last_motion = 0.0
@@ -223,7 +223,7 @@ class ClockEditor(Widget):
     self._last_y, self._last_t = mouse_event.pos.y, mouse_event.t
     if mouse_event.left_released and mouse_event.t - self._last_motion > 0.12:
       self._velocity = 0.0
-    if mouse_event.left_released and not rl.check_collision_point_rec(mouse_event.pos, self._rect):
+    if mouse_event.left_released and not rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), self._rect):
       self._pressed = None
       self._offset = self._velocity = 0.0
 
@@ -237,11 +237,11 @@ class ClockEditor(Widget):
         self._change(pressed, round((pos.y - wheel.y - wheel.height / 2) / self._row_height))
         self._offset = 0.0
       self._focus = pressed
-    elif pressed == 'cancel' and rl.check_collision_point_rec(pos, self._cancel_button):
+    elif pressed == 'cancel' and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), self._cancel_button):
       self._cancel()
-    elif pressed == 'save' and rl.check_collision_point_rec(pos, self._save_button):
+    elif pressed == 'save' and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), self._save_button):
       self._save()
-    elif pressed == 'fold' and self._ambiguous() and rl.check_collision_point_rec(pos, self._fold_button):
+    elif pressed == 'fold' and self._ambiguous() and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), self._fold_button):
       self._toggle_fold()
 
   def _render(self, rect):

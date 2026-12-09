@@ -92,7 +92,7 @@ def decode(raw: bytes) -> OffsetDocument | NeedsReview:
 
 def to_value(document: OffsetDocument | NeedsReview) -> dict[str, object]:
   checked = validate(document)
-  return ({'version': 1, 'state': 'needs_review'} if checked is NEEDS_REVIEW else
+  return ({'version': 1, 'state': 'needs_review'} if isinstance(checked, NeedsReview) else
           {'version': 1, 'bounds_mps': list(checked.bounds_mps), 'offsets_mps': list(checked.offsets_mps)})
 
 

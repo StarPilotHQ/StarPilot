@@ -343,6 +343,8 @@ class EventControllerReplay:
           # protocol's <=4 marker coordinates or infer neutral from zero markers.
           source = trial
         elif prepare_ns > 0:
+          if transition is None:
+            raise ValueError("Missing original replay transition")
           source = transition.source_for_frame(prepare_ns, trace, new_owner=activation_tick)
         elif self.activation_plan is not None:
           raise ValueError('event activation post-treatment owner clock missing')
@@ -850,6 +852,8 @@ class EventControllerReplay:
         if frame.control_ns == windows[index][0]:
           transition.reset()
           previous_prepare = 0
+        if self.activation_plan is None:
+          return None
         activation = self.activation_plan.activation_for(*windows[index])
         if activation is None:
           return None
@@ -1049,7 +1053,7 @@ class EventControllerReplay:
     maximum_base = maximum_trial = 0.0
     for stamp in sorted(baseline):
       event = self.emissions.events[stamp] if encoded else None
-      control_ns = event.control_ns if encoded else stamp
+      control_ns = event.control_ns if event is not None else stamp
       window = next((index for index, (a, b) in enumerate(self.replay_windows) if a <= control_ns <= b), None)
       if window is None:
         return False

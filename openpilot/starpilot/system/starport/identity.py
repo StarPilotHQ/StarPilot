@@ -2,12 +2,13 @@
 
 The identity (phone certificate, its key, and the Google Automotive Link root used
 to verify the head unit) is extracted from the user's own Android Auto app by
-``apk_identity`` into ``IDENTITY_DIR``. It is never
-committed, never logged, and the key must be readable only by its owner.
+``apk_identity`` into ``IDENTITY_DIR``. It is never committed; logs carry only the
+certificate's fingerprint and dates, never the key, which must be readable only by its owner.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -106,6 +107,35 @@ def load_identity(directory: Path | None = None, now: datetime | None = None) ->
                   expires.isoformat() if expires is not None else "unknown", days_left)
 
 
+
+def identity_summary(directory: Path | None = None, now: datetime | None = None) -> dict:
+  directory = directory or IDENTITY_DIR
+  cert = directory / CERT_NAME
+  try:
+    with open(cert, "rb") as handle:
+      pem = handle.read(64 * 1024).decode("ascii", "replace")
+  except OSError:
+    return {"installed": False}
+  summary: dict[str, Any] = {"installed": True}
+  block = re.search(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", pem, re.S)
+  try:
+    summary["sha256"] = hashlib.sha256(ssl.PEM_cert_to_DER_cert(block.group(0))).hexdigest()[:16] if block else "unreadable"
+  except ValueError:
+    summary["sha256"] = "unreadable"
+  if (expires := _not_after(cert)) is not None:
+    summary["expires"] = expires.date().isoformat()
+    summary["days_left"] = (expires - (now or datetime.now(UTC))).days
+  try:
+    provenance = json.loads((directory / "provenance.json").read_text())
+  except (OSError, ValueError):
+    provenance = {}
+  if isinstance(provenance, dict):
+    for key in ("app_version", "imported"):
+      if isinstance(provenance.get(key), str) and provenance[key]:
+        summary[key] = provenance[key][:40]
+  return summary
+
+
 CONFIG_VERSION = 7
 # Before config versions, every save wrote these defaults, which pinned projection
 # at 12 fps / 4000 kbps. Unversioned files holding exactly them get today's defaults.
@@ -154,6 +184,7 @@ DEFAULT_CONFIG = {
   "unacked_video": False,      # any codec: send video without waiting for the car's acknowledgments (Galaxy Developer > StarPort)
   "patient_tcp": False,        # wireless: keep retrying a refused projection connection for a minute (Galaxy Developer > StarPort)
   "wired_handsfree": False,    # wired: connect hands-free and send the pairing request before asking for the screen (Galaxy Developer > StarPort)
+  "usb_phone": False,          # wired: present as an Android phone (MTP) until the car's accessory handshake (Galaxy Device & System > StarPort)
   "keyframe_test": False,      # H.265 sessions only: every frame a keyframe, plus ack and frame logging (Galaxy Developer > StarPort)
   "device_name": "StarPilot",
   "version_status": 0,         # WifiVersionResponse status (0 = success) for receivers that negotiate a version
@@ -162,6 +193,7 @@ DEFAULT_CONFIG = {
   "rfcomm_cache": {},          # car address -> Android Auto RFCOMM channel learned over SDP, to skip discovery next time
   "modern_reply_cache": {},    # car address -> True when its v4+ head unit only started after the phone-style version reply
   "touch_units_cache": {},     # touch geometry -> "pixels" or "touchscreen": the units the car's touches arrive in
+  "tls_style_cache": {},       # car address (or "WIRED") -> how it accepted the comma's certificate (experimental fixes only)
   "car_type": "",              # wireless setup shown in Galaxy: "builtin" or "adapter"; "" = work it out from the saved companion car
   "car_profile_override": "",  # "" = pick by fingerprint (a wireless adapter must choose); "default" = standard; otherwise a car_profiles id
   "car_fingerprint": {},       # what the chosen car's head unit reported last time, used to pick a profile before it connects
@@ -212,6 +244,7 @@ def load_config(path: Path | None = None) -> dict:
   config["unacked_video"] = config["unacked_video"] is True
   config["patient_tcp"] = config["patient_tcp"] is True
   config["wired_handsfree"] = config["wired_handsfree"] is True
+  config["usb_phone"] = config["usb_phone"] is True
   config["head_unit_experiments"] = config["head_unit_experiments"] is True
   config["head_unit_experiment_rules"] = sorted({str(rule)[:64] for rule in config["head_unit_experiment_rules"]
                                                  if isinstance(rule, str)})[:16]
@@ -224,6 +257,8 @@ def load_config(path: Path | None = None) -> dict:
                                   if modern is True}
   config["touch_units_cache"] = {str(key)[:64]: units for key, units in config["touch_units_cache"].items()
                                  if units in ("pixels", "touchscreen")}
+  config["tls_style_cache"] = {str(key).upper()[:64]: style for key, style in config["tls_style_cache"].items()
+                               if style in ("chain", "request")}
   return config
 
 

@@ -67,3 +67,35 @@ def test_marked_manual_policy_survives_cards_alternative_experience_reset():
   cp.safetyConfigs[-1].safetyParam |= recovered.safety_param_addition
   cp.alternativeExperience |= recovered.alternative_experience_addition
   assert native_matches_cp(cp, 6, 256)
+
+
+@pytest.mark.parametrize('experience', [0, 32])
+def test_card_cycle_reuses_only_the_current_ford_configuration(monkeypatch, experience):
+  from openpilot.starpilot.car.ford import aol as policy
+
+  fp = gen_empty_fingerprint()
+  fp[0][0x5A] = 8
+  cp = CarInterface.get_params(FORD_FACTORIES[0][0], fp, [], True, False, False)
+  cp.alternativeExperience = experience
+  different_cp = cp.as_reader().as_builder()
+  different_cp.safetyConfigs[-1].safetyParam |= 0x8000
+
+  calls = []
+
+  def count_check(config, *, marked_only=False):
+    calls.append((config, marked_only))
+    return qualified(config, marked_only=marked_only)
+
+  monkeypatch.setattr(policy, 'qualify_config', count_check)
+  with pytest.raises(RuntimeError, match='step failed'), policy.qualification_cycle(cp):
+    for _ in range(5):
+      assert policy.qualified(cp, marked_only=True) == (experience == 32)
+    assert calls == [(cp, True)]
+    assert policy.qualified(cp)
+    assert not policy.qualified(different_cp, marked_only=True)
+    raise RuntimeError('step failed')
+
+  cp.safetyConfigs[-1].safetyParam |= 0x8000
+  assert not policy.qualified(cp, marked_only=True)
+  with policy.qualification_cycle(cp):
+    assert not policy.qualified(cp, marked_only=True)

@@ -39,7 +39,7 @@ class AA:
   def call(self, command, **kwargs):
     assert command == 'phone_window'
     self.calls.append(kwargs)
-    code, data, _ = self.http('/api/starport/source/' + kwargs['source'])  # ty: ignore[call-non-callable]  # set by the test
+    code, data, _ = self.http('/api/starport/source/' + kwargs['source'])  # ty: ignore[not-callable]  # set by the test
     assert code == 200 and data == {'valid': True}, 'Source proof was not live'
     if not self.window:
       return {'handled': False}

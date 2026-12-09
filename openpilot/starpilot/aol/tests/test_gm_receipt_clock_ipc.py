@@ -60,12 +60,14 @@ def test_real_card_socket_clock_crossing_preserves_sdgm_axes(c9, full_op):
     def receive_first(sock):
       publish(source)
       first = actual_recv(sock)
+      assert first is not None
       assert first.logMonoTime == source
       publish(later)
       return first
 
     def receive_latest(_timeout):
       message = actual_recv(latest)
+      assert message is not None
       assert message.logMonoTime == later
       sd.sm.update_msgs(clock[0] / 1e9, [message])
 

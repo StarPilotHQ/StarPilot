@@ -113,10 +113,11 @@ class GMPedalLongitudinalPolicy:
 
   def prepare_pid(self, pid, target: float, error: float, speed: float,
                   last_output: float, accel_limits: tuple[float, float], *,
-                  should_stop: bool = False, has_lead: bool | None = None) -> bool:
+                  should_stop: bool = False, has_lead: bool | None = None, gentle_cruise_settle: bool = False) -> bool:
     if pid.i > 0.0 and target < -0.05 and error < -0.25 and not (speed <= 0.35 and target > -0.40):
       bleed = _interp(abs(error), (0.25, 0.75, 1.5), (0.55, 0.25, 0.0))
-      pid.i *= bleed
+      # Retain the steady uphill demand through a minor no-lead cruise correction.
+      pid.i *= .985 if gentle_cruise_settle and not should_stop and -.10 < target else bleed
 
     handoff_threshold = _interp(speed, (0.0, 4.0, 12.0, 25.0), (0.35, 0.45, 0.55, 0.70))
     hold_frames = int(round(_interp(speed, (0.0, 4.0, 12.0, 25.0), (25.0, 20.0, 14.0, 10.0))))

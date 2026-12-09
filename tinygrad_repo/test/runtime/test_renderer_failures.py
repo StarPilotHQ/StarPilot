@@ -2,20 +2,20 @@ import unittest
 import numpy as np
 from tinygrad.device import Device, Buffer
 from tinygrad.dtype import dtypes, ConstType
-from tinygrad.engine.realize import run_linear
 from tinygrad.helpers import prod
 from tinygrad.renderer.cstyle import CStyleLanguage
 from tinygrad.renderer.ptx import PTXRenderer
 from tinygrad.runtime.ops_python import PythonRenderer
 from tinygrad.uop.ops import UOp, Ops, KernelInfo
 from tinygrad.tensor import Tensor
+from test.helpers import run_schedule
 
 def _test_uop_result(inputs:list[Tensor], sink:UOp, local_size=None):
   for x in inputs: x.realize()
   sz = 1 if local_size is None else prod(local_size)
   outs = [UOp.new_buffer(Device.DEFAULT, sz, u.src[1].dtype) for u in sink.src if u.op is Ops.STORE]
   for u in outs: u.buffer.allocate().copy_from(Buffer("PYTHON", u.buffer.nbytes, initial_value=bytes(u.buffer.nbytes)))
-  run_linear(UOp(Ops.LINEAR, src=(sink.call(*outs, *(x.uop.base for x in inputs)),)))
+  run_schedule(UOp(Ops.LINEAR, src=(sink.call(*outs, *(x.uop.base for x in inputs)),)))
   return [Tensor(u).numpy() for u in outs]
 
 def _setup_and_test_alu(alu_op:Ops, input_val:ConstType, *alu_src_uops:UOp):
@@ -54,6 +54,13 @@ class TestCStyleFailures(unittest.TestCase):
     # CPU doesn't use the max function
     ret = _setup_and_test_alu(Ops.MAX, 1, UOp.const(dtypes.int.min+1).cast(dtypes.int))
     self.assertEqual(ret[0], 1)
+
+  def test_neg_is_parenthesized(self):
+    # "--x" is a decrement and "x--x" does not parse
+    for f, expected in [(lambda x: x.alu(Ops.NEG).alu(Ops.NEG), 5), (lambda x: x.alu(Ops.SUB, x.alu(Ops.NEG)), 10)]:
+      a, b = UOp.param(0, dtypes.int, 1), UOp.param(1, dtypes.int, 1)
+      sink = UOp(Ops.SINK, src=(UOp.store(a.index(UOp.const(0)), f(b.index(UOp.const(0)).load())),), arg=KernelInfo())
+      self.assertEqual(_test_uop_result([Tensor([5], dtype=dtypes.int)], sink)[0][0], expected)
 
 if __name__ == '__main__':
   unittest.main()

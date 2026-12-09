@@ -277,18 +277,23 @@ class TestTorqueLearning(unittest.TestCase):
       controls = Controls()
       self.assertFalse(controls.torque_learning_allowed)
       params.remove('SteerFriction')
+      assert controls.torque_host is not None
       host, base = controls.torque_host, controls.torque_host.vehicle
       now = 1_000_000_000
       learned = LearnedFrame(now, factor=base.lat_accel_factor * 1.2, offset=0.03, friction=base.friction * 1.1)
+      assert host is not None
       host.sample(learned, now_ns=now, lat_active=True)
+      assert host is not None
       self.assertEqual(host.selected.source, TorqueSource.VEHICLE)
       select(params, cp, ControllerMode.STARPILOT)
       params.put_bool(LEARNING_OFF_KEY, True, block=True)
       for tick in range(1, 102):
         stamp = now + tick * 10_000_000
         learned.logMonoTime['lateralTorqueParameters'] = stamp
+        assert host is not None
         host.sample(learned, now_ns=stamp, lat_active=True)
       self.assertEqual(controls.LaC.controller_mode, ControllerMode.STANDARD)
+      assert host is not None
       self.assertEqual(host.selected.source, TorqueSource.VEHICLE)
       params.put('SteerLatAccel', base.lat_accel_factor * 1.1, block=True)
       assert host is not None
@@ -300,12 +305,16 @@ class TestTorqueLearning(unittest.TestCase):
 
       next_drive = Controls()
       disabled = next_drive.torque_host
+      assert disabled is not None
       self.assertFalse(disabled.allow_learning)
       select(params, cp, ControllerMode.STANDARD)
       params.put_bool(LEARNING_OFF_KEY, False, block=True)
+      assert disabled is not None
       disabled.sample(learned, now_ns=stamp + 20_000_000, lat_active=True)
       self.assertEqual(next_drive.LaC.controller_mode, ControllerMode.STARPILOT)
+      assert disabled is not None
       self.assertEqual(disabled.selected.source, TorqueSource.USER)
+      assert disabled is not None
       self.assertEqual(disabled.selected.friction, base.friction)
 
   def test_unrelated_manual_host_preserves_master_off_behavior(self):

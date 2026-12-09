@@ -136,7 +136,8 @@ class ConditionalModeHost:
     )
     manual_valid = manual_valid or (selection.choice is ModeChoice.STOCK and self.projector.stop_detector.committed)
     if (
-      safe_value is None
+      safe_mode is None
+      or safe_value is None
       or safe_value is True
       or not self.projector.barrier_mono_ns < safe_mode.observed_mono_ns
       or not manual_valid

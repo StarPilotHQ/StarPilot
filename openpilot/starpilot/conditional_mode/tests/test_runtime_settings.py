@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.conditional_mode.preferences import CEMOptions, SavedPreferences, encode_preferences
@@ -64,7 +65,7 @@ class ConditionalRuntimeSettingsTest(unittest.TestCase):
   def test_legacy_params_without_path_api_fail_closed(self):
     self.assertEqual(read_mode_sources(SimpleNamespace()), ((b"", False), (b"", False), (b"", False)))
 
-  def test_absent_is_known_factory_cem_and_safe_mode_false(self):
+  def test_absent_selects_stock_owner_and_safe_mode_false(self):
     snapshot = self.owner.refresh(1_000_000_000)
     self.assertIs(snapshot.document_state, DocumentState.ABSENT)
     self.assertIs(snapshot.safe_mode_state, SafeModeState.ABSENT_FALSE)
@@ -73,7 +74,8 @@ class ConditionalRuntimeSettingsTest(unittest.TestCase):
     self.assertEqual(snapshot.revision, 1)
     verdict = self.owner.verdict(snapshot, now_mono_ns=1_100_000_000, drive_id=7)
     self.assertEqual(verdict.status, 'ready')
-    self.assertIs(verdict.selection.choice, ModeChoice.CEM)
+    assert verdict.selection is not None
+    self.assertIs(verdict.selection.choice, ModeChoice.STOCK)
     self.assertFalse(verdict.safe_mode)
     self.assertIsNone(self.params.get(DOCUMENT_KEY))
     self.assertIsNone(self.params.get(SAFE_MODE_KEY))
@@ -85,7 +87,7 @@ class ConditionalRuntimeSettingsTest(unittest.TestCase):
     first = owner.refresh(1_000_000_000)
     self.assertIs(first.document_state, DocumentState.VALID)
     self.assertEqual(first.preferences, document)
-    self.assertEqual(owner.verdict(first, now_mono_ns=1_050_000_000, drive_id=9).selection.settings.cem_speed_mps, 10.0)
+    self.assertEqual(require_value(owner.verdict(first, now_mono_ns=1_050_000_000, drive_id=9).selection).settings.cem_speed_mps, 10.0)
     with patch('openpilot.starpilot.conditional_mode.runtime_settings.read_saved') as saved_read:
       for i in range(20):
         self.assertTrue(owner.affirm(first, now_mono_ns=1_050_000_000 + i * 10_000_000))
@@ -106,7 +108,9 @@ class ConditionalRuntimeSettingsTest(unittest.TestCase):
       if elapsed % 110_000_000 == 0:
         self.owner.refresh(start + elapsed)
       self.assertTrue(self.owner.affirm(snapshot, now_mono_ns=start + elapsed), elapsed)
+    assert self.owner.current is not None
     self.assertEqual(self.owner.current.revision, snapshot.revision)
+    assert self.owner.current is not None
     self.assertFalse(self.owner.affirm(snapshot, now_mono_ns=self.owner.current.verified_mono_ns + REFRESH_NS + 1))
 
   def test_external_revision_and_safe_mode_are_independent(self):
@@ -126,7 +130,7 @@ class ConditionalRuntimeSettingsTest(unittest.TestCase):
     recovered = self.owner.refresh(3_000_000_000)
     self.assertEqual(recovered.revision, 3)
     self.assertIs(recovered.safe_mode_state, SafeModeState.FALSE)
-    self.assertIs(self.owner.verdict(recovered, now_mono_ns=3_050_000_000, drive_id=9).selection.choice, ModeChoice.CEM)
+    self.assertIs(require_value(self.owner.verdict(recovered, now_mono_ns=3_050_000_000, drive_id=9).selection).choice, ModeChoice.CEM)
 
   def test_corrupt_document_preserves_source_then_recovers(self):
     raw = b'{"version":1,"version":1}'
@@ -140,7 +144,7 @@ class ConditionalRuntimeSettingsTest(unittest.TestCase):
     self.path(DOCUMENT_KEY).write_bytes(encode_preferences(self.saved(ModeChoice.CCM)))
     recovered = self.owner.refresh(2_000_000_000)
     self.assertEqual(recovered.revision, 2)
-    self.assertEqual(self.owner.verdict(recovered, now_mono_ns=2_050_000_000, drive_id=1).selection.choice,
+    self.assertEqual(require_value(self.owner.verdict(recovered, now_mono_ns=2_050_000_000, drive_id=1).selection).choice,
                      ModeChoice.CEM)
     self.assertEqual(self.path(DOCUMENT_KEY).read_bytes(), encode_preferences(self.saved(ModeChoice.CCM)))
 
@@ -192,8 +196,8 @@ class ConditionalRuntimeSettingsTest(unittest.TestCase):
     self.path(DOCUMENT_KEY).write_bytes(encode_preferences(self.saved()))
     not_due = self.owner.refresh(1_250_000_000)
     self.assertIs(not_due, first)
-    self.assertIs(self.owner.verdict(first, now_mono_ns=1_250_000_000, drive_id=1).selection.choice,
-                  ModeChoice.CEM)
+    self.assertIs(require_value(self.owner.verdict(first, now_mono_ns=1_250_000_000, drive_id=1).selection).choice,
+                  ModeChoice.STOCK)
     changed = self.owner.refresh(2_000_000_000)
     self.assertIs(changed.document_state, DocumentState.VALID)
     self.assertFalse(self.owner.affirm(first, now_mono_ns=2_000_000_000))

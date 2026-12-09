@@ -19,6 +19,7 @@ from opendbc.car.fw_versions import match_fw_to_car
 from opendbc.car.honda.values import CAR, HondaFlags, DBC
 from opendbc.can.dbc import DBC as CANDBC
 from opendbc.safety.tests.libsafety import libsafety_py
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.common.prefix import OpenpilotPrefix
@@ -48,6 +49,9 @@ class TestHondaCurrentCaller(unittest.TestCase):
 
   def test_radarless_civic_temporary_eps_reverse_return(self):
     self.run_current_caller(candidate=CAR.HONDA_CIVIC_2022, word=8)
+
+  def test_prelude_stock_temporary_eps_reverse_return(self):
+    self.run_current_caller(candidate=CAR.HONDA_PRELUDE_6G, word=8, hybrid=True)
 
   def test_nidec_civic_temporary_eps_reverse_return(self):
     self.run_current_caller(candidate=CAR.HONDA_CIVIC, word=0)
@@ -320,7 +324,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
           self.assertTrue(cs.cruiseState.available)
           self.assertEqual(cs.cruiseState.enabled, 21 <= tick < (51 if native_brake_first else 50) and not cancelled or reengage)
           intent = decode_intent(published['aolIntentWire'].aolIntentWire)
-          self.assertIsNotNone(intent)
+          assert intent is not None
           # Initial receipt is unavailable until actual negotiator completes its zero acknowledgment.
           absent = messaging.new_message('aolSafetyWire', 0, valid=False, logMonoTime=now)
           current_receipt = receipt if receipt is not None else absent
@@ -401,6 +405,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
             self.assertEqual(card.sm.logMonoTime['carControl'], previous_event.logMonoTime)
             self.assertFalse(outgoing)
             self.assertNotIn('sendcan', published)
+          assert card.aol_transport_feedback is not None
           row = {
             'tick': tick,
             'heartbeat': pandad.heartbeat,
@@ -412,7 +417,7 @@ class TestHondaCurrentCaller(unittest.TestCase):
             'stored_latch': card.aol_card_intent.allowed_latch,
             'latch_clear_reason': card.aol_card_intent.latch_clear_reason,
             'transport_failed': card.aol_transport_feedback.failed,
-            'axis': published.get('aolAxisState').to_dict() if 'aolAxisState' in published else None,
+            'axis': require_value(published.get('aolAxisState')).to_dict() if 'aolAxisState' in published else None,
             'previous_events': [(str(e.name), e.immediateDisable, e.softDisable, e.userDisable) for e in card.sm['onroadEvents']],
             'armed': intent.lateralArmed,
             'standard_enabled': sd.enabled,

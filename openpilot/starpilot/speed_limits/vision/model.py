@@ -156,6 +156,7 @@ DETECTOR_CLASSIFIER_EXPANSIONS = (
   (0.10, 0.06, 0.10, 0.12, 1.00),
   (0.00, 0.00, 0.18, 0.18, 0.55),
 )
+COEXISTENCE_CLASSIFIER_EXPANSIONS = DETECTOR_CLASSIFIER_EXPANSIONS[:2]
 
 SCHOOL_ZONE_DIRECT_EXPANSIONS = (
   (0.00, 0.00, 0.18, 0.18),
@@ -269,6 +270,8 @@ class HistoryEntry:
   strong_consensus: bool = False
 
 def _primary_regulatory_panel(image):
+  if cv2 is None:
+    raise RuntimeError('OpenCV is required for vision inference')
   height, width = image.shape[:2]
   if image.dtype != np.uint8 or width < 24 or height < 1.8 * width:
     return image
@@ -292,7 +295,7 @@ class VisionModelCore:
 
   ASSET_DIR = Path(__file__).resolve().parent / "assets"
   DETECTOR_SHA256 = "82408b68c79c269296f0af942130c5383cace4ee06c78e2a4690e8488720116a"
-  CLASSIFIER_SHA256 = "f70477aa34a5557b69103ed65066b5a7a678f5bc35dfb4ee19914aec3c108918"
+  CLASSIFIER_SHA256 = "6e3c599951a62a4dd843953f06052c37c1f11705e32773ef7f2aa5ff4c3ce0ab"
   DETECTOR_SIZE = 256
   CLASSIFIER_SIZE = 128
 
@@ -328,6 +331,10 @@ class VisionModelCore:
     self.episode = 0
     self.published_support_count = 0
 
+  def set_coexistence(self, enabled: bool) -> None:
+    """Bound classifier crop retries while sharing little cores with V-ASM."""
+    self.detector_classifier_expansions = COEXISTENCE_CLASSIFIER_EXPANSIONS if enabled else DETECTOR_CLASSIFIER_EXPANSIONS
+
   def reset(self) -> None:
     """Discard evidence from a previous camera, stream or sign-unit setting."""
     self.history.clear()
@@ -357,6 +364,8 @@ class VisionModelCore:
 
   @classmethod
   def _load_net(cls, name: str, expected_sha256: str):
+    if cv2 is None:
+      raise RuntimeError('OpenCV is required for vision inference')
     path = cls._verified_model_path(name, expected_sha256)
     net = cv2.dnn.readNetFromONNX(str(path))
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
@@ -421,6 +430,8 @@ class VisionModelCore:
 
   @staticmethod
   def _letterbox(image, shape=(640, 640), color=(114, 114, 114)):
+    if cv2 is None:
+      raise RuntimeError('OpenCV is required for vision inference')
     image_height, image_width = image.shape[:2]
     ratio = min(shape[0] / image_height, shape[1] / image_width)
     resized_width = int(round(image_width * ratio))
@@ -461,6 +472,8 @@ class VisionModelCore:
 
   @staticmethod
   def _is_yellow_advisory(sign_crop):
+    if cv2 is None:
+      raise RuntimeError('OpenCV is required for vision inference')
     if sign_crop.size == 0:
       return False
     sign_crop = _primary_regulatory_panel(sign_crop)
@@ -475,6 +488,8 @@ class VisionModelCore:
 
 
   def _is_regulatory_speed_sign(self, sign_crop):
+    if cv2 is None:
+      raise RuntimeError('OpenCV is required for vision inference')
     if sign_crop.size == 0:
       return False
 
@@ -596,6 +611,8 @@ class VisionModelCore:
 
   @staticmethod
   def _square_resize(image, size=128, color=(114, 114, 114)):
+    if cv2 is None:
+      raise RuntimeError('OpenCV is required for vision inference')
     image_height, image_width = image.shape[:2]
     ratio = min(size / max(image_height, 1), size / max(image_width, 1))
     resized_width = max(int(round(image_width * ratio)), 1)
@@ -636,6 +653,8 @@ class VisionModelCore:
 
 
   def _forward_detector_region(self, frame_bgr):
+    if cv2 is None:
+      raise RuntimeError('OpenCV is required for vision inference')
     detector_shape = (self.detector_input_size, self.detector_input_size)
     letterboxed, ratio, pad_width, pad_height = self._letterbox(frame_bgr, shape=detector_shape)
     blob = cv2.dnn.blobFromImage(letterboxed, scalefactor=1 / 255.0, size=detector_shape, swapRB=True, crop=False)
@@ -747,6 +766,8 @@ class VisionModelCore:
 
 
   def _classify_speed_limit_from_model(self, sign_crop):
+    if cv2 is None:
+      raise RuntimeError('OpenCV is required for vision inference')
     self.last_classifier_advisory_rejected = False
     self.last_classifier_reject_dominant = False
     if self.classifier_net is None or sign_crop.size == 0:
@@ -1013,7 +1034,7 @@ class VisionModelCore:
                  proposal_area_ratio <= DETECTOR_CLASSIFIER_TRUSTED_MODEL_MAX_AREA_RATIO and
                  proposal_confidence >= DETECTOR_CLASSIFIER_TRUSTED_MODEL_MIN_PROPOSAL_CONFIDENCE)):
           from openpilot.starpilot.speed_limits.vision.speed_face import SpeedFaceVerifier, SharedSpeedFaceVerifier
-          if (type(face_filter) in (SpeedFaceVerifier, SharedSpeedFaceVerifier) and
+          if (face_filter is not None and type(face_filter) in (SpeedFaceVerifier, SharedSpeedFaceVerifier) and
               getattr(face_filter.reject_once, '__func__', None) is SpeedFaceVerifier.reject_once and
               face_filter._checked is True and
               getattr(self._is_regulatory_speed_sign, '__func__', None) is

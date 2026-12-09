@@ -89,6 +89,21 @@ bool safety_test_rx_health_fixture(unsigned int variant, bool canfd) {
   return healthy;
 }
 
+int get_rx_checks_len(void) {
+  return current_safety_config.rx_checks_len;
+}
+
+// all RX checks valid, check stale last received age us ago
+void set_rx_checks_received(int stale, uint32_t age) {
+  for (int i = 0; i < current_safety_config.rx_checks_len; i++) {
+    rx_status[i].msg_seen = true;
+    rx_status[i].valid_checksum = true;
+    rx_status[i].valid_quality_flag = true;
+    rx_status[i].wrong_counters = 0;
+    rx_status[i].last_timestamp = (i == stale) ? (timer_cnt - age) : timer_cnt;
+  }
+}
+
 void set_controls_allowed(bool c){
   controls_allowed = c;
 }
@@ -399,6 +414,23 @@ unsigned int safety_test_tesla_sync_state(void) {
     (tesla_sync_di_valid ? 8U : 0U) | (tesla_sync_neutral ? 16U : 0U) | (tesla_sync_blocked ? 32U : 0U) |
     (tesla_sync_pending ? 64U : 0U) | (tesla_sync_drive ? 128U : 0U) | (tesla_sync_occupant ? 256U : 0U) |
     (tesla_sync_native_active ? 512U : 0U) | ((tesla_sync_steps != 0U) ? 1024U : 0U) | (tesla_sync_tokens << 16U);
+}
+
+bool safety_test_hyundai_stock_torque_aol_param(uint16_t param) {
+  return hyundai_canfd_stock_torque_aol_param(param);
+}
+
+// A test-only mismatched catalog must leave the Niro mirror without any TX or RX authority.
+bool safety_test_hyundai_niro_foreign_catalog(void) {
+  bool denied = false;
+#ifdef ALLOW_DEBUG
+  set_safety_hooks(SAFETY_HYUNDAI_CANFD, 1U);
+  niro_mirror.active = true;
+  const safety_config config = hyundai_canfd_init_validated(1U);
+  denied = !niro_mirror.active && (config.rx_checks_len == 0) && (config.tx_msgs_len == 0);
+  set_safety_hooks(SAFETY_SILENT, 0U);
+#endif
+  return denied;
 }
 
 // A real foreign catalog must fail closed instead of acquiring the GV60 heartbeat.

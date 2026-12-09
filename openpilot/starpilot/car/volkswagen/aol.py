@@ -20,9 +20,10 @@ def lateral_output_inhibited(cp, state):
 
 
 def temporary_restriction(cp, state):
+  from openpilot.starpilot.aol.runtime import ordinary_lateral_requested
   gears = structs.CarState.GearShifter
-  return bool(state is not None and qualified(cp, marked_only=True) and state.canValid and not state.canTimeout and
-              not state.steerFaultPermanent and (state.steerFaultTemporary or lateral_output_inhibited(cp, state) or
+  return bool(state is not None and state.canValid and not state.canTimeout and not state.steerFaultPermanent and
+              qualified(cp, marked_only=True) and (state.steerFaultTemporary or not ordinary_lateral_requested(True, state, cp) or
               state.gearShifter not in (gears.drive, gears.sport, gears.eco, gears.manumatic)))
 
 
@@ -124,7 +125,7 @@ class VolkswagenStockCardIntent(AolCardIntent):
     if (kwargs.get('fault_active') is False and 0 < rejection_ns <= self.eps_recovery_ns <= now_ns and
         now_ns - self.eps_recovery_ns <= SAFETY_MAX_AGE_NS):
       kwargs['native_rejection_ns'] = 0
-    state = structs.CarState(**CS.to_dict())
+    state = CS
     events = []
     for event in CS.buttonEvents:
       if event.type == ButtonType.mainCruise and self.settings.main_action != AOL_TOGGLE:
@@ -172,8 +173,11 @@ class VolkswagenStockCardIntent(AolCardIntent):
     else:
       self.main_neutral = False
       self.main_pulse = False
-    state.buttonEvents = events
-    super().update(state.as_reader(), **kwargs)
+    if CS.buttonEvents or events:
+      state = structs.CarState(**CS.to_dict())
+      state.buttonEvents = events
+      state = state.as_reader()
+    super().update(state, **kwargs)
     if (self.startup_deferred and not self.startup_granted and
         (now_ns > self.startup_arm_ns + SAFETY_MAX_AGE_NS or kwargs.get('fault_active') or
          kwargs.get('native_rejection_ns') or not state.canValid or state.canTimeout or not available or
@@ -196,6 +200,9 @@ class VolkswagenStockCardIntent(AolCardIntent):
         self.startup_drive_identity = self.startup_observation_identity
       if deferred and not self.startup_granted:
         if not self.startup_arm_ns:
+          # Wait for an eligible OFF proof before starting the one-shot Reverse handoff.
+          if self.startup_observation_identity is None:
+            return
           self.startup_arm_ns = now_ns
         if not self.startup_deferred:
           self.startup_identity = self.startup_observation_identity
@@ -225,6 +232,7 @@ class VolkswagenStockCardIntent(AolCardIntent):
         self.stock_main_rearm_ns <= native.observedMonoTime <= self.stock_main_rearm_ns + SAFETY_MAX_AGE_NS):
       self.stock_main_rearm_ns = 0
     self.startup_ready = False
+    self.startup_observation_identity = None
     floor_pending = self.startup_floor_pending
     self.startup_floor_pending = False
     if (self.startup_granted or not self.settings.enabled or self.pause_lateral or
@@ -404,8 +412,12 @@ def retain_eps_recovery(feedback, sm, cp, state, axis, now_ns, *, latched, produ
     return False
 
 
+def manual_mqb_cancel_join(cp):
+  return long_qualified(cp, marked_only=True) and cp.transmissionType == structs.CarParams.TransmissionType.manual
+
+
 def physical_cancel_lateral_allowed(cp, cs, intent, native, *, settings, previous,
-                                    source_ns, now_ns, axis_session_id) -> bool:
+                                    source_ns, now_ns, axis_session_id, cancel_samples=()) -> bool:
   """Let the mapped intent owner apply Cancel while retaining a granted LAT axis."""
   from openpilot.starpilot.aol.intent import ButtonType
   from openpilot.starpilot.aol.runtime import (AXIS_MAX_AGE_NS, INTENT_MAX_AGE_NS, SAFETY_MAX_AGE_NS,
@@ -421,7 +433,11 @@ def physical_cancel_lateral_allowed(cp, cs, intent, native, *, settings, previou
       intent.validUntilMonoTime - intent.observedMonoTime <= SAFETY_MAX_AGE_NS and
       cs.canValid and not cs.canTimeout and cs.cruiseState.available and not cs.steerFaultTemporary and
       not cs.steerFaultPermanent and not cs.accFaulted and not cs.doorOpen and
-      any(event.type == ButtonType.cancel for event in cs.buttonEvents) and
+      (any(event.type == ButtonType.cancel for event in cs.buttonEvents) or
+       cancel_samples and manual_mqb_cancel_join(cp) and
+       any(sample.valid and 0 < sample.logMonoTime <= source_ns and source_ns - sample.logMonoTime <= AXIS_MAX_AGE_NS and
+           sample.carState.canValid and not sample.carState.canTimeout and
+           any(event.type == ButtonType.cancel and event.pressed for event in sample.carState.buttonEvents) for sample in cancel_samples)) and
       native is not None and native.compatible and int(native.protocolVersion) == 1 and
       axis_session_id and native.axisSessionId == axis_session_id and native.requestedLateral and native.lateralAllowed and
       native_accepts_cp(cp, native.safetyModel, native.safetyParam) and native.pandaInventory and

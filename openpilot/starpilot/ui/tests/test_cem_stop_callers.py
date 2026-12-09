@@ -61,7 +61,7 @@ def test_cross_traffic_stop_publication_keeps_mode_border_and_camera_then_releas
         state = replace(base, conditional_effective=display, experimental_enabled=result.experimental)
         visual_status = status(state)
         assert stop_active(state) and visual_status is not None and visual_status[:2] == ('CEM', 'STOP')
-        assert driving_mode_description(state) == 'ACC - Experimental'
+        assert driving_mode_description(state) == 'ACC - End to End'
         color = axis_status_color(state)
         assert (color.r, color.g, color.b) == (218, 111, 37)
         view._switch_stream_if_needed({'selfdriveState': SimpleNamespace(experimentalMode=result.experimental),

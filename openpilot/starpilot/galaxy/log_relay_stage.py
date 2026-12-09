@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from collections.abc import Callable
+from io import BytesIO
 from urllib.parse import quote
+from zipfile import BadZipFile, ZipFile
 
-from openpilot.starpilot.galaxy.starport_send import DISCORD_FILE_LIMIT, official_install
+from openpilot.starpilot.galaxy.starport_send import DISCORD_FILE_LIMIT, install_repo, official_install
 
 STAGE_URL = "https://starpilot-log-relay.nathan-g-hubbard.workers.dev/report/galaxy/stage"
 CLAIM_RE = re.compile(r"^https://starpilot-log-relay\.nathan-g-hubbard\.workers\.dev/report/galaxy/claim/[a-f0-9]{64}$")
@@ -72,6 +75,32 @@ def clean_stage_request(payload: object) -> tuple[str, str, str]:
   return kind, "android", note
 
 
+def _capture_summary(kind: str, data: bytes) -> str:
+  """Summarize the staged capture without collecting a second snapshot."""
+  member = {"starport": "SUMMARY.txt", "connection": "connection-logs.txt", "controller": "bluetooth-log.json"}[kind]
+  try:
+    with ZipFile(BytesIO(data)) as archive, archive.open(member) as stream:
+      raw = stream.read(256 * 1024 + 1)
+    if len(raw) > 256 * 1024:
+      return ""
+    if kind == "controller":
+      capture = json.loads(raw)
+      rows = capture["externalInputInterfaces"]
+      counts = [sum(row["discovery"] == state for row in rows) for state in ("eligible", "filtered", "duplicate identity")]
+      suffix = " (inventory truncated)" if capture.get("truncated") else ""
+      header = f"External input interfaces: {len(rows)}{suffix}\n"
+      return header + f"Eligible: {counts[0]} | Filtered: {counts[1]} | Duplicate identity: {counts[2]}"
+    text = raw.decode("utf-8", errors="replace").strip()
+    if kind == "starport":
+      return text[:600]
+    labels = ("Comma uptime: ", "Parked configuration allowed: ", "Bonjour advertiser: ", "Bluetooth bridge: ")
+    lines = text.splitlines()
+    return "\n".join(line[:220] for line in lines if line.startswith(labels))[:600]
+  except (BadZipFile, KeyError, ValueError, TypeError, AttributeError, OSError, EOFError):
+    # Missing or older summary formats should still deliver the original ZIP.
+    return ""
+
+
 def _response_error(response) -> str:
   try:
     body = response.json()
@@ -94,18 +123,20 @@ class LogRelayStager:
     post=None,
     stage_url: Callable[[], str] | str = STAGE_URL,
     official: Callable[[], bool] = official_install,
+    repo: Callable[[], str] = install_repo,
   ):
     self._starport_bundle = starport_bundle
     self._connection_zip = connection_zip
     self._controller_zip = controller_zip
     self._post = post
     self._stage_url: Callable[[], str] | str = stage_url
-    self._official = official
+    self._official, self._repo_source = official, repo
     self._lock = threading.Lock()
     self._thread: threading.Thread | None = None
     self._state = {"state": "idle", "message": "", "claimUrl": "", "kind": ""}
     self._session = None
     self._fork: bool | None = None
+    self._repo = ""
 
   def _url(self) -> str:
     stage_url = self._stage_url
@@ -115,10 +146,12 @@ class LogRelayStager:
     with self._lock:
       if self._fork is None:
         self._fork = not self._official()
+        self._repo = self._repo_source() if self._fork else ""
       return {
         **(self._state if session == self._session else {"state": "idle", "message": "", "claimUrl": "", "kind": ""}),
         "available": bool(self._url()),
         "fork": self._fork,
+        "repo": self._repo,
         "noteLimit": NOTE_LIMIT,
         "modelLimit": MODEL_LIMIT,
       }
@@ -166,12 +199,14 @@ class LogRelayStager:
         post = requests.post
       else:
         post = self._post
+      summary = _capture_summary(kind, data)
       response = post(
         self._url(),
         data=data,
         headers={
           "Content-Type": "application/zip",
           "X-Galaxy-Kind": kind,
+          **({"X-Galaxy-Summary": quote(summary, safe="")} if summary else {}),
           "X-Galaxy-Platform": platform,
           "X-Galaxy-Note": quote(formatted_note, safe=""),
         },

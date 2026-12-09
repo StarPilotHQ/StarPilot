@@ -4,6 +4,7 @@ from typing import Any, cast
 import unittest
 from dataclasses import replace
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.speed_limits.acceptance import Candidate, IdentityKind, Observation, ObservationIdentity, ObservationKind
 from openpilot.starpilot.speed_limits.acceptance import (AcceptedLimit, ActionKind, AdoptRequest, Authority, DriverAction,
                                                         LongitudinalOwner, Mode, Policy, new_session, step)
@@ -168,15 +169,17 @@ class TestSourceSelection(unittest.TestCase):
         # Values and sequence reproduce the observed accepted65 / reject45 / lost-source case.
         for index, (speed, reject) in enumerate(((29.0576, False), (20.1168, False), (20.1168, True), (None, False))):
           chosen = select_limit(observations(dashboard=speed) if speed is not None else observations(), source_policy)
-          action = DriverAction(state.session_id, 1, state.pending.decision_id, ActionKind.REJECT) if reject else None
+          action = DriverAction(state.session_id, 1, require_value(state.pending).decision_id, ActionKind.REJECT) if reject else None
           decision = step(state, chosen.observation, authority, acceptance_policy, now_ns=index * 50_000_000, action=action)
           self.assertFalse(decision.errors)
           self.assertEqual(decision.control_target_mps, 29.0576)
+          assert decision.state.accepted is not None
           self.assertEqual(decision.state.accepted.candidate.speed_mps, 29.0576)
           self.assertEqual(decision.state.pending is not None, index == 1)
           if index > 0:
             self.assertIsNone(decision.history_write)
           if reject:
+            assert decision.action_receipt is not None
             self.assertTrue(decision.action_receipt.consumed)
           state = decision.state
         returned = select_limit(observations(dashboard=20.1168), source_policy)
@@ -198,6 +201,7 @@ class TestSourceSelection(unittest.TestCase):
       selected = select_limit(supplied, source_policy)
       decision = step(accepted.state, selected.observation, system, acceptance_policy, now_ns=1)
       self.assertEqual(decision.state.accepted, accepted.state.accepted)
+      assert accepted.state.accepted is not None
       self.assertEqual(decision.control_target_mps, accepted.state.accepted.candidate.speed_mps)
       self.assertEqual(decision.state.observation.kind, kind)
     for authority in (Authority(Mode.LATERAL_ONLY, LongitudinalOwner.NONE, True, False, False, False),
@@ -216,6 +220,7 @@ class TestSourceSelection(unittest.TestCase):
       supplied[Source.DASHBOARD] = Observation(ObservationKind.VALID, candidate)
       selected = select_limit(supplied, policy(slots=(Source.DASHBOARD, None)))
       self.assertIs(selected.observation.candidate, candidate)
+      assert selected.observation.candidate is not None
       self.assertIs(selected.observation.candidate.observation_identity, identity)
       self.assertEqual(selected.errors, ())
 
@@ -243,19 +248,24 @@ class TestSourceSelection(unittest.TestCase):
         supplied[Source.DASHBOARD] = Observation(
           ObservationKind.VALID, Candidate("dashboard", ObservationIdentity(IdentityKind.SESSION_VALUE, session_id="drive"), speed))
       selected = select_limit(supplied, selection_policy)
-      action = DriverAction("drive", 0, state.pending.decision_id, ActionKind.REJECT) if index == 2 else None
+      action = DriverAction("drive", 0, require_value(state.pending).decision_id, ActionKind.REJECT) if index == 2 else None
       decision = step(state, selected.observation, authority, acceptance_policy, now_ns=index, action=action)
       self.assertEqual(decision.errors, ())
       self.assertEqual(decision.control_target_mps, 29.0576)
       state = decision.state
     self.assertEqual(decision.basis, "rejected")
     shown = state.presentation
+    assert shown is not None
     request = AdoptRequest("drive", 1, shown.presentation_id, shown.candidate)
     adopted = step(state, selected.observation, authority, acceptance_policy, now_ns=5, adopt=request)
+    assert adopted.adoption_receipt is not None
     self.assertTrue(adopted.adoption_receipt.consumed)
     self.assertEqual(adopted.control_target_mps, 20.1168)
     self.assertIsNone(adopted.state.rejected)
+    assert adopted.adoption_receipt is not None
     self.assertEqual(adopted.adoption_receipt.sequence_id, request.sequence_id)
+    assert shown is not None
+    assert adopted.history_write is not None
     self.assertEqual(adopted.history_write.candidate, shown.candidate)
 
 

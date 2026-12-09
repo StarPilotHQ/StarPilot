@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from openpilot.common.test import require_value
 from openpilot.common.params import Params
 from openpilot.starpilot.longitudinal.profile_preferences import SCALARS, read_profile_health
 from openpilot.starpilot.longitudinal.profile_runtime import read_settings
@@ -87,7 +88,7 @@ class LongProfileFeatureTests(unittest.TestCase):
     master = self.row("profiles", "CustomPersonalities")
     self.assertTrue(master.available)
     request = row_change(master)
-    self.assertIsNotNone(request)
+    assert request is not None
     assert request is not None
     self.assertTrue(self.owner.apply(request))
     self.assertIsNotNone(read_settings(self.params))
@@ -144,7 +145,7 @@ class LongProfileFeatureTests(unittest.TestCase):
     master = self.row("profiles", "CustomPersonalities")
     self.assertTrue(master.available)
     request = row_change(master)
-    self.assertIsNotNone(request)
+    assert request is not None
     assert request is not None
     self.assertTrue(self.owner.apply(request))
     self.assertFalse(self.params.get_bool("CustomPersonalities"))
@@ -160,7 +161,7 @@ class LongProfileFeatureTests(unittest.TestCase):
     master = self.row("profiles", "CustomPersonalities")
     self.assertTrue(master.available)
     request = row_change(master)
-    self.assertIsNotNone(request)
+    assert request is not None
     assert request is not None
     self.assertTrue(self.owner.apply(request))
     self.assertFalse(self.params.get_bool("CustomPersonalities"))
@@ -212,7 +213,7 @@ class LongProfileFeatureTests(unittest.TestCase):
     state = self.owner.snapshot("aggressive", parked=True, system_long=True, lateral_context=True, metric=False)
     index = next(i for i, row in enumerate(state.rows) if row.key == "long_repair:AggressiveFollow")
     state = replace(state, scroll=index)
-    self.assertEqual(FeatureInput.target(1900, feature_row_top(state) + 77, state).kind, "reset")
+    self.assertEqual(require_value(FeatureInput.target(1900, feature_row_top(state) + 77, state)).kind, "reset")
 
   def test_compact_native_confirmation_routes_captured_request(self):
     self.path("AggressiveFollow").write_bytes(b"broken")

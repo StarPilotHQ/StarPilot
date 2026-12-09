@@ -12,6 +12,7 @@ import (
 	"pfeifer.dev/mapd/cereal/offline"
 	"pfeifer.dev/mapd/maps"
 	m "pfeifer.dev/mapd/math"
+	ms "pfeifer.dev/mapd/settings"
 )
 
 type syntheticWay struct {
@@ -165,6 +166,69 @@ func TestPackedStickyRoadAmbiguityAndEmptyNewTileClearState(t *testing.T) {
 	}
 }
 
+func TestPackedStickyRoadAtCrossings(t *testing.T) {
+	local := syntheticWay{1, 8, 35.1, -97.9, 35.2, -97.9, false, 2}
+	updated := local
+	updated.speed = 12
+	crossing := syntheticWay{2, 30, 35.15, -97.95, 35.15, -97.85, false, 6}
+	parallel := syntheticWay{3, 27, 35.1, -97.8999, 35.2, -97.8999, false, 2}
+	shallow := syntheticWay{2, 30, 35.14, -97.9085, 35.16, -97.8915, false, 6}
+	secondCrossing := syntheticWay{3, 27, 35.15005, -97.95, 35.15005, -97.85, false, 2}
+	endpoint := updated
+	endpoint.lat1 = 35.15
+	broadOnly := updated
+	broadOnly.lon1, broadOnly.lon2 = -97.89985, -97.89985
+	for _, tc := range []struct {
+		name    string
+		ways    []syntheticWay
+		bearing float32
+		sticky  bool
+	}{
+		{"crossing after current", []syntheticWay{updated, crossing}, 0, true},
+		{"crossing before current", []syntheticWay{crossing, updated}, 0, true},
+		{"multiple crossing rivals", []syntheticWay{crossing, updated, secondCrossing}, 0, true},
+		{"crossing and parallel rival", []syntheticWay{crossing, updated, parallel}, 0, false},
+		{"crossing rival too aligned", []syntheticWay{updated, shallow}, 0, false},
+		{"current heading mismatch", []syntheticWay{updated, crossing}, 35, false},
+		{"current at endpoint", []syntheticWay{endpoint, crossing}, 0, false},
+		{"current only fits broad envelope", []syntheticWay{broadOnly, crossing}, 0, false},
+		{"current absent from loaded tile", []syntheticWay{crossing, secondCrossing}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := State{}
+			s.Init()
+			boot := uint64(10_100_000_000)
+			s.bootNow = func() uint64 { return boot }
+			now := time.Unix(0, 0)
+			first := packedRoadTile(t, []syntheticWay{local})
+			s.ProcessGps(ambiguitySample(t, 10_000_000_000, true), true, func(m.Position) (maps.Offline, error) { return first, nil }, now)
+			if !s.RoadMatched() {
+				t.Fatal("initial road did not match")
+			}
+			previous := s.CurrentWay
+			s.Data = packedRoadTile(t, tc.ways)
+			boot += 100_000_000
+			sample := ambiguitySample(t, 10_100_000_000, false)
+			sample.Location.SetBearingDeg(tc.bearing)
+			sample.Location.SetHorizontalAccuracy(9)
+			if candidates := plausibleLoadedWays(&s.Data, sample.Location); len(candidates) != len(tc.ways) {
+				t.Fatalf("expected %d broad-envelope candidates, got %d", len(tc.ways), len(candidates))
+			}
+			s.ProcessGps(sample, true, nil, now.Add(100*time.Millisecond))
+			event, out := decodedOutput(t, &s)
+			if tc.sticky {
+				if !event.Valid() || out.RoadStatus() != custom.MapdOut_SampleStatus_matchedLimit || out.WayId() != updated.id || out.SpeedLimit() != float32(updated.speed) ||
+					s.CurrentWay.SelectionType != custom.WaySelectionType_current || s.CurrentWay.ConfidenceCounter != previous.ConfidenceCounter+1 ||
+					s.CurrentWay.LastChangeTime != previous.LastChangeTime {
+					t.Fatalf("crossing lost current road: status=%v way=%d limit=%f selection=%v", out.RoadStatus(), out.WayId(), out.SpeedLimit(), s.CurrentWay.SelectionType)
+				}
+			} else if event.Valid() || out.RoadStatus() != custom.MapdOut_SampleStatus_unknown || out.WayId() != 0 || out.SpeedLimit() != 0 {
+				t.Fatalf("competing roads leaked match: status=%v way=%d limit=%f", out.RoadStatus(), out.WayId(), out.SpeedLimit())
+			}
+		})
+	}
+}
+
 func TestPackedPredictedWayCannotBypassCompetingRoad(t *testing.T) {
 	local := syntheticWay{1, 8, 35.1, -97.9, 35.2, -97.9, false, 2}
 	rival := syntheticWay{2, 30, 35.1, -97.8999, 35.2, -97.8999, false, 6}
@@ -212,18 +276,134 @@ func TestPackedUniqueDirectionalAndDuplicateWayID(t *testing.T) {
 }
 
 func TestPackedSoleBroadEnvelopeWayDoesNotWidenMatch(t *testing.T) {
-	// About 18 m east of the fix: plausible under the conservative 2x
-	// ambiguity envelope, but outside this new road's normal match threshold.
-	road := syntheticWay{1, 8, 35.1, -97.8998, 35.2, -97.8998, false, 2}
+	prevSettings := ms.Settings
+	t.Cleanup(func() { ms.Settings = prevSettings })
+	if err := initShadowDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	// About 11 m east of the fix: plausible under the broad ambiguity envelope
+	// (3.7 + 10 = 13.7 m), but outside this new road's normal match threshold (8.7 m).
+	road := syntheticWay{1, 8, 35.1, -97.89988, 35.2, -97.89988, false, 2}
 	tile := packedRoadTile(t, []syntheticWay{road})
 	s := State{}
 	s.Init()
 	s.bootNow = func() uint64 { return 10_100_000_000 }
-	s.ProcessGps(ambiguitySample(t, 10_000_000_000, true), true,
+	sample := ambiguitySample(t, 10_000_000_000, true)
+	if got := plausibleLoadedWays(&tile, sample.Location); len(got) != 1 {
+		t.Fatalf("expected 1 broad-only candidate, got %d", len(got))
+	}
+	s.ProcessGps(sample, true,
 		func(m.Position) (maps.Offline, error) { return tile, nil }, time.Unix(0, 0))
 	event, out := decodedOutput(t, &s)
 	if event.Valid() || out.RoadStatus() != custom.MapdOut_SampleStatus_noMatch || out.WayId() != 0 || out.SpeedLimit() != 0 {
 		t.Fatalf("broad-only candidate widened match: status=%v way=%d limit=%f", out.RoadStatus(), out.WayId(), out.SpeedLimit())
+	}
+}
+
+func TestPackedSequentialCollinearWaysAndConnectedContinuity(t *testing.T) {
+	prevSettings := ms.Settings
+	t.Cleanup(func() { ms.Settings = prevSettings })
+	if err := initShadowDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	// Two consecutive north-south ways meeting at lat=35.15 with different limits.
+	first := syntheticWay{1, 18, 35.10, -97.9, 35.15, -97.9, false, 2}
+	second := syntheticWay{2, 20, 35.15, -97.9, 35.20, -97.9, false, 2}
+	tile := packedRoadTile(t, []syntheticWay{first, second})
+	s := State{ShadowOnly: true}
+	s.Init()
+	boot := uint64(10_100_000_000)
+	s.bootNow = func() uint64 { return boot }
+	now := time.Unix(0, 0)
+	load := func(m.Position) (maps.Offline, error) { return tile, nil }
+
+	step := func(lat, lon float64, speed float32, changed bool) (log.Event, custom.MapdOut) {
+		boot += 100_000_000
+		now = now.Add(100 * time.Millisecond)
+		sample := ambiguitySample(t, boot-50_000_000, changed)
+		sample.Location.SetLatitude(lat)
+		sample.Location.SetLongitude(lon)
+		sample.Location.SetSpeed(speed)
+		sample.Location.SetHorizontalAccuracy(5)
+		s.ProcessGps(sample, true, load, now)
+		return decodedOutput(t, &s)
+	}
+
+	// Well before split (~22 m south): matches way 1 cleanly (Fix 1 possible -> Fix 2 current).
+	step(35.1498, -97.9, 15, true)
+	ev, out := step(35.14985, -97.9, 15, false)
+	if !ev.Valid() || out.WayId() != 1 || out.WaySelectionType() != custom.WaySelectionType_current {
+		t.Fatalf("expected current match on way 1 before split, got valid=%v way=%d sel=%v", ev.Valid(), out.WayId(), out.WaySelectionType())
+	}
+
+	// Within 3 m of the split (< 5 m end overshoot): the way covering the fix wins, so
+	// way 2 continues way 1 as current with no ambiguous gap.
+	for _, want := range []struct {
+		lat   float64
+		way   int64
+		limit float32
+	}{{35.149973, 1, 18}, {35.150027, 2, 20}} {
+		ev, out = step(want.lat, -97.9, 15, false)
+		if !ev.Valid() || out.WayId() != want.way || out.SpeedLimit() != want.limit || out.WaySelectionType() != custom.WaySelectionType_current {
+			t.Fatalf("expected current way %d within 3 m of split, got valid=%v way=%d lim=%f sel=%v", want.way, ev.Valid(), out.WayId(), out.SpeedLimit(), out.WaySelectionType())
+		}
+	}
+
+	// Direct step from way 1 (~15 m south) across split to ~15 m north: promotes directly to current on way 2.
+	step(35.14985, -97.9, 15, false)
+	step(35.14986, -97.9, 15, false)
+	ev, out = step(35.15014, -97.9, 15, false)
+	if !ev.Valid() || out.WayId() != 2 || out.SpeedLimit() != 20 || out.WaySelectionType() != custom.WaySelectionType_current {
+		t.Fatalf("expected connected continuation current on way 2, got valid=%v way=%d lim=%f sel=%v", ev.Valid(), out.WayId(), out.SpeedLimit(), out.WaySelectionType())
+	}
+
+	// An extended (broad-only) prior hold does not promote the next way directly to current.
+	step(35.14985, -97.9, 15, false)
+	step(35.14986, -97.9, 15, false)
+	ev, out = step(35.14987, -97.89988, 15, false) // ~11 m east -> extended on way 1
+	if !ev.Valid() || out.WayId() != 1 || out.WaySelectionType() != custom.WaySelectionType_extended {
+		t.Fatalf("expected extended on way 1, got valid=%v way=%d sel=%v", ev.Valid(), out.WayId(), out.WaySelectionType())
+	}
+	ev, out = step(35.15014, -97.9, 15, false)
+	if !ev.Valid() || out.WayId() != 2 || out.WaySelectionType() != custom.WaySelectionType_possible {
+		t.Fatalf("extended prior should require possible on way 2, got valid=%v way=%d sel=%v", ev.Valid(), out.WayId(), out.WaySelectionType())
+	}
+}
+
+func TestPackedMovingAcquisitionAcrossPerpendicularCrossing(t *testing.T) {
+	road := syntheticWay{1, 20, 35.1, -97.9, 35.2, -97.9, false, 2}
+	crossing := syntheticWay{2, 11, 35.15, -97.95, 35.15, -97.85, false, 2}
+	tile := packedRoadTile(t, []syntheticWay{road, crossing})
+
+	for _, tc := range []struct {
+		name  string
+		speed float32
+		bAcc  float32
+		match bool
+	}{
+		{"stationary rejected", 0, 1, false},
+		{"slow rejected", 1.0, 1, false},
+		{"moving with unknown heading rejected", 15, 180, false},
+		{"moving with degraded heading rejected", 15, 45, false},
+		{"moving with good heading acquires", 15, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := State{}
+			s.Init()
+			s.bootNow = func() uint64 { return 10_100_000_000 }
+			sample := ambiguitySample(t, 10_000_000_000, true)
+			sample.Location.SetSpeed(tc.speed)
+			sample.Location.SetBearingAccuracyDeg(tc.bAcc)
+			s.ProcessGps(sample, true, func(m.Position) (maps.Offline, error) { return tile, nil }, time.Unix(0, 0))
+			ev, out := decodedOutput(t, &s)
+			if tc.match {
+				if !ev.Valid() || out.WayId() != 1 || out.WaySelectionType() != custom.WaySelectionType_possible {
+					t.Fatalf("expected possible match across crossing, got valid=%v status=%v way=%d sel=%v", ev.Valid(), out.RoadStatus(), out.WayId(), out.WaySelectionType())
+				}
+			} else if ev.Valid() || out.RoadStatus() != custom.MapdOut_SampleStatus_unknown {
+				t.Fatalf("expected unknown, got valid=%v status=%v way=%d", ev.Valid(), out.RoadStatus(), out.WayId())
+			}
+		})
 	}
 }
 

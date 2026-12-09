@@ -1,3 +1,4 @@
+import gzip
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,7 +15,7 @@ def endpoint():
 
   class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
-      event = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+      event = json.loads(gzip.decompress(self.rfile.read(int(self.headers['Content-Length']))))
       received.append((self.path, dict(self.headers), event))
       self.send_response(status[0])
       self.end_headers()
@@ -45,6 +46,7 @@ def test_server_acknowledgement_and_stable_retry_id(endpoint):
   assert len(received) == 2
   assert received[0][2]['event_id'] == received[1][2]['event_id']
   assert received[1][0] == '/api/1/store/'
+  assert received[1][1]['Content-Encoding'] == 'gzip'
   assert received[1][2]['user']['id'] == 'test-device'
   assert 'never-send' not in json.dumps(received)
 
@@ -94,7 +96,7 @@ def test_sender_logger_and_tags_can_be_overridden_for_other_reporters():
     def read(self, _): return json.dumps({"id": seen[0]["id"]}).encode()
   class Opener:
     def open(self, request, timeout):
-      seen.append({"body": json.loads(request.data), "ua": request.headers["User-agent"]})
+      seen.append({"body": json.loads(gzip.decompress(request.data)), "ua": request.headers["User-agent"]})
       seen[0]["id"] = seen[0]["body"]["event_id"]
       return Response()
   assert Sender(DEFAULT_DSN, opener=Opener(), logger="phone_audio", client="starpilot-pa/1", schema_tags={"pa.schema": "1"})(message="x")

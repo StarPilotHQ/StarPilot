@@ -33,7 +33,7 @@ LEAD_INFO_LABELS = ("Off", "Distance", "Speed", "Relative speed")
 
 
 def format_lead_info(lead, mode: int, metric: bool | None) -> str:
-  """The lead's distance or speed for the text above the lead marker; empty when there is nothing to show."""
+  """The lead's distance or speed for the text below the lead line; empty when there is nothing to show."""
   field = {LeadInfoMode.DISTANCE: "dRel", LeadInfoMode.SPEED: "vLead", LeadInfoMode.RELATIVE_SPEED: "vRel"}.get(mode)
   if lead is None or not lead.present or field is None or metric is None:
     return ""
@@ -101,6 +101,8 @@ MAX_RAW_BYTES = 16
 # Superseded by the onroad customization document; read only to retire them.
 RETIRED_DISPLAY_KEYS = ("HideSpeed", "HideMaxSpeed", "HideSteeringWheel", "HideDMIcon", "EnableTorqueBarWidget",
                         "StoppedTimer", "RainbowPath")
+
+ONROAD_VISIBILITY_KEYS = tuple(key for key in DEFAULTS if key not in RETIRED_DISPLAY_KEYS and key != "LeadInfo")
 
 
 @dataclass(frozen=True)
@@ -179,8 +181,9 @@ class OnroadAppearance:
 
 def onroad_appearance(params: Any) -> OnroadAppearance:
   """Bad saved bytes keep the visible baseline; no view writes during refresh."""
-  values = {key: read_visibility(params, key).value for key in DEFAULTS}
-  saved_lead_info = read_lead_info(params)
+  values = {key: read_visibility(params, key).value for key in ONROAD_VISIBILITY_KEYS}
+  show_lead = values["HideLeadMarker"] is False
+  lead_mode = read_lead_info(params).mode if show_lead else None
   camera_view = read_camera_view(params).value
   try:
     metric_raw, metric_readable = read_saved(params, "IsMetric", 8)
@@ -196,8 +199,8 @@ def onroad_appearance(params: Any) -> OnroadAppearance:
     show_speed_limit_sign=values["ShowSpeedLimits"] is True,
     use_vienna_sign=values["UseVienna"] is True,
     show_stock_confidence_ball=values["StockConfidenceBallWidget"] is True,
-    show_lead_indicator=values["HideLeadMarker"] is False,
-    lead_info_mode=saved_lead_info.mode if values["HideLeadMarker"] is False and saved_lead_info.mode is not None else LeadInfoMode.OFF,
+    show_lead_indicator=show_lead,
+    lead_info_mode=lead_mode if lead_mode is not None else LeadInfoMode.OFF,
     lead_info_metric=metric,
     camera_view=camera_view if camera_view is not None else CameraViewChoice.STANDARD,
     driver_camera_on_reverse=values["DriverCamera"] is True,

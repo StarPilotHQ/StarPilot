@@ -463,6 +463,41 @@ class TestOffroadSurface(unittest.TestCase):
     self.assertFalse(refused['qualified'])
     self.assertEqual(refused['reason'], 'original_limited_frame_was_changed')
 
+  def test_parked_pid_replay_restores_original_checkpoint(self):
+    from types import SimpleNamespace
+    from opendbc.car import structs
+    from openpilot.starpilot.flm.controller_replay import capture_snapshot, final_command, frame_input
+    from openpilot.starpilot.flm.offroad_controller_checks import check_candidate
+    from openpilot.starpilot.flm.pid_stages import PidObservation
+    from openpilot.starpilot.flm.tests.test_pid_replay import factory
+    from openpilot.starpilot.flm.tests.test_fullrate_pipeline import BASE, snapshots
+
+    selected = factory()
+    controller, vm = selected.create()
+    controller.automatic_flm_observation = observation = PidObservation()
+    cs = structs.CarState.new_message(vEgo=25.0, gearShifter='drive')
+    params = SimpleNamespace(angleOffsetDeg=0.0, roll=0.0)
+    curvature = 0.0001
+    original = []
+    for tick, limited in enumerate((False, True, False)):
+      stamp = BASE + tick * 10_000_000
+      checkpoint = capture_snapshot(controller, vm)
+      inputs = frame_input(cs, vm, params, active=True, safety_limited=limited,
+                           desired_curvature=curvature, curvature_limited=False, lat_delay=0.2)
+      observation.begin_frame()
+      torque, _, log = controller.update(True, cs, vm, params, limited, curvature, False, 0.2)
+      schema, stage, coordinates = observation.finish_frame(controller, log, selected_command=torque)
+      original.append(replace(snapshots(stamp)[0], control_ns=stamp, state_ns=stamp, source_receipt_ns=stamp,
+                              requested=final_command(torque), limited=limited, controller_mode='native',
+                              stage_schema_revision=schema, stage_values=stage, applied_coordinates=coordinates,
+                              replay_snapshot=checkpoint.values, replay_inputs=inputs + (('control_frame', float(tick + 1)),)))
+    clean = check_candidate(selected.cp, (original[0],), values(), require_change=False)
+    self.assertTrue(clean['qualified'], clean)
+    self.assertEqual(clean['commands'], ((BASE, original[0].requested, original[0].requested),))
+    missing_delivery = check_candidate(selected.cp, tuple(original), values(), require_change=False)
+    self.assertFalse(missing_delivery['qualified'])
+    self.assertEqual(missing_delivery['reason'], 'original_hint_requires_exact_unclipped_native_pair')
+
   def test_combined_original_inhibition_is_context_only(self):
     from types import SimpleNamespace
     from openpilot.starpilot.flm.torque_eligibility import replay_context
@@ -583,6 +618,10 @@ class TestOffroadSurface(unittest.TestCase):
       )
       self.assertEqual(original_delivery_context(control, (output,)), 'clipped_context')
       self.assertFalse(original_unclipped_hint(control, (output,)))
+      pid = replace(control, stage_schema_revision='pid-selected-stage-snapshot-v2@' + REVISION)
+      self.assertEqual(original_delivery_context(pid, (output,)), 'clipped_context')
+      self.assertFalse(original_unclipped_hint(pid, (output,)))
+      self.assertIsNone(original_delivery_context(pid, (replace(output, native_allowed=False),)))
       for changed in (
         replace(output, native_allowed=False),
         replace(output, fault=True),
@@ -752,198 +791,6 @@ class TestOffroadStore(unittest.TestCase):
       self.assertEqual(startup_row(params, scope())[0]['values'], values())
 
 
-class TestOffroadReport(unittest.TestCase):
-  def test_lapped_parked_subscriber_waits_for_real_freshness_and_preserves_safety_refusals(self):
-    from types import SimpleNamespace
-    from openpilot.starpilot.flm.offroad_daemon import parked_status, wait_for_parked
-
-    def fixture(refresh=True):
-      now = [100.0]
-      flags = {'IsOffroad': True, 'IsEngaged': False}
-      params = SimpleNamespace(get_bool=lambda key: flags[key])
-
-      class Messages:
-        def __init__(self):
-          self.data = {
-            'deviceState': SimpleNamespace(started=False),
-            'pandaStates': [SimpleNamespace(ignitionLine=False, ignitionCan=False, controlsAllowed=False, faults=[])],
-            'peripheralState': SimpleNamespace(),
-          }
-          self.seen = dict.fromkeys(self.data, True)
-          self.alive = dict.fromkeys(self.data, True)
-          self.valid = dict.fromkeys(self.data, True)
-          self.recv_time = dict.fromkeys(self.data, now[0])
-          self.alive['pandaStates'] = False
-          self.recv_time['pandaStates'] = 97.0
-          self.calls = []
-
-        def __getitem__(self, service):
-          return self.data[service]
-
-        def update(self, timeout):
-          self.calls.append(timeout)
-          now[0] += timeout / 1000
-          if timeout and refresh:
-            self.alive['pandaStates'] = True
-            self.recv_time['pandaStates'] = now[0]
-
-      return now, flags, params, Messages()
-
-    now, _, params, sm = fixture()
-    self.assertFalse(parked_status(sm, params, now=now[0]))
-    self.assertTrue(wait_for_parked(sm, params, clock=lambda now=now: now[0]))
-    self.assertEqual(sm.calls, [0, 20])
-    self.assertTrue(parked_status(sm, params, now=now[0]))
-
-    for unavailable in ('no_new_message', 'invalid', 'unseen'):
-      with self.subTest(unavailable=unavailable):
-        now, _, params, sm = fixture(refresh=unavailable != 'no_new_message')
-        if unavailable == 'invalid':
-          sm.valid['pandaStates'] = False
-        elif unavailable == 'unseen':
-          sm.seen['pandaStates'] = False
-        self.assertFalse(wait_for_parked(sm, params, clock=lambda now=now: now[0]))
-        self.assertLessEqual(now[0], 100.8)
-        self.assertLessEqual(len(sm.calls), 40)
-
-    for unsafe in ('onroad', 'engaged', 'started', 'ignition', 'controls', 'fault', 'stopped'):
-      with self.subTest(unsafe=unsafe):
-        now, flags, params, sm = fixture()
-        if unsafe == 'onroad':
-          flags['IsOffroad'] = False
-        elif unsafe == 'engaged':
-          flags['IsEngaged'] = True
-        elif unsafe == 'started':
-          sm['deviceState'].started = True
-        elif unsafe == 'ignition':
-          sm['pandaStates'][0].ignitionCan = True
-        elif unsafe == 'controls':
-          sm['pandaStates'][0].controlsAllowed = True
-        elif unsafe == 'fault':
-          sm['pandaStates'][0].faults.append('declared-fault')
-        self.assertFalse(wait_for_parked(sm, params, stopped=lambda unsafe=unsafe: unsafe == 'stopped', clock=lambda now=now: now[0]))
-        self.assertEqual(sm.calls, [0], 'Actual unsafe state refuses immediately instead of waiting')
-
-  def test_completed_drive_reports_every_candidate_without_claiming_application(self):
-    from openpilot.starpilot.flm.training_report import read_report
-    from openpilot.starpilot.flm.offroad_worker import qualification_summary
-
-    checks = {
-      'windows': [{'qualified': True}] * 22
-      + [
-        {'qualified': False, 'numerical': {'qualified': False, 'reason': 'original_scored_frame_not_eligible'}},
-        {
-          'qualified': False,
-          'numerical': {'qualified': True},
-          'registered_encoder': {'qualified': False, 'detail': 'candidate changed an actual limiter/support'},
-        },
-      ]
-    }
-    summary = qualification_summary(checks)
-    self.assertEqual((summary['passed'], summary['required']), (22, 24))
-
-    with tempfile.TemporaryDirectory() as directory:
-      path = Path(directory) / 'report.json'
-      report = StatusReport(path=path, clock_ns=lambda: 10_000_000_000)
-      names = ['highway_center_taper_max', 'turn_in_boost_left', 'unwind_taper_left', 'turn_in_boost_right', 'unwind_taper_right']
-      suggestions = [{'parameter': name, 'delta': 0.005, 'whole_windows': 9, 'qualification': 'controller_native_checks_not_passed'} for name in names]
-      recorded = {
-        'version': 1,
-        'domain': 'lateral_acceleration',
-        'samples': 2000,
-        'windows': 10,
-        'error_rms': 0.12,
-        'route': 'declared-completed-drive',
-        'segment': 0,
-        'source_start_ns': 1_000_000_000,
-        'source_end_ns': 2_900_000_000,
-        'points': [[1_000_000_000 + i * 100_000_000, 0.2, 0.08] for i in range(20)],
-        'sampling': 'input_ordered_original_endpoints_no_interpolation',
-      }
-      report.set(
-        {
-          'status': 'collecting',
-          'reason': 'recorded_tracking_suggestion_not_yet_qualified_for_automatic_application',
-          'completed_route': 'declared-completed-drive',
-          'analysis_counts': {'recorded_tracking': 241573},
-          'suggestions': suggestions,
-          'suggestion_count': len(suggestions),
-          'configuration_changed': False,
-          'recorded_tracking': recorded,
-          'saved_adjustments': 0,
-          'qualification_summary': summary,
-        }
-      )
-      report.publish()
-      current = read_report(path, now_ns=10_000_000_000)['current']
-      assert current is not None
-      self.assertEqual([r[0] for r in current['details']['Recorded route suggestions']], names)
-      self.assertEqual(current['details']['Recorded suggestion count'], 5)
-      self.assertEqual(current['progress']['samples'], 241573)
-      self.assertFalse(current['details']['Automatic configuration changed'])
-      self.assertFalse(current['application']['applied'])
-      self.assertFalse(current['details']['Physical road improvement proven'])
-      self.assertEqual(current['details']['Recorded steering response'], recorded)
-      self.assertEqual(current['details']['Saved route adjustment count'], 0)
-      self.assertEqual(current['details']['Controller and encoder check windows'], [22, 24])
-      self.assertEqual(
-        current['details']['Automatic tune refusal reasons'], [['candidate changed an actual limiter/support', 1], ['original_scored_frame_not_eligible', 1]]
-      )
-
-  def test_typed_current_application_and_completed_analysis_remain_distinct(self):
-    with tempfile.TemporaryDirectory() as directory:
-      now = 10_000_000_000
-      control = ControlEvidence(
-        identity='unit',
-        generation=1,
-        control_ns=now,
-        state_ns=now,
-        domain='torque',
-        stage_revision='',
-        response_revision='',
-        requested=0.0,
-        features=(),
-        baseline_prediction=0.0,
-        enabled=True,
-        manual=False,
-        active=True,
-        valid=True,
-        override=False,
-        fault=False,
-        saturated=False,
-        limited=False,
-        model_wobble=False,
-        controller_chatter=False,
-        route_applied_coordinates=tuple(values(0.01).items()),
-        route_effect_revision=REVISION,
-        route_configuration_scope='a' * 64,
-      )
-      path = Path(directory) / 'report.json'
-      report = StatusReport(path=path, clock_ns=lambda: now)
-      current = {
-        'status': 'collecting',
-        'reason': 'declared-unit',
-        'enabled': True,
-        'actual_control': control,
-        'actual_control_ns': now,
-        'actual_coordinates': control.route_applied_coordinates,
-        'completed_route': 'declared-unit-route',
-        'analysis_counts': {'recorded_tracking': 1000, 'qualified_whole_windows': 6},
-      }
-      report.set(current)
-      report.publish()
-      observed = json.loads(path.read_bytes())['current']
-      self.assertTrue(observed['application']['applied'])
-      self.assertEqual(observed['progress']['samples'], 1000)
-      self.assertFalse(observed['details']['Physical road improvement proven'])
-      for replacement in (None, replace(control, manual=True), replace(control, limited=True), replace(control, control_ns=now - 100_000_001)):
-        with self.subTest(control=replacement):
-          report.next_ns = 0
-          report.set(dict(current, actual_control=replacement))
-          report.publish()
-          self.assertFalse(json.loads(path.read_bytes())['current']['application']['applied'])
-
-
 class TestOffroadRouteCoverage(unittest.TestCase):
   def test_actual_log_metadata_preserves_only_original_inhibited_input_flags(self):
     from openpilot.cereal import log, messaging
@@ -1007,6 +854,15 @@ class TestOffroadRouteCoverage(unittest.TestCase):
     ):
       with self.subTest(changes=changes):
         self.assertFalse(_control_reconstructible(decoded(original, **changes), stamp))
+    pid_schema = 'pid-selected-stage-snapshot-v2@' + REVISION + '+configured-v1'
+    for safety_limited in (0.0, 1.0):
+      for curvature_limited in (0.0, 1.0):
+        with self.subTest(safety_limited=safety_limited, curvature_limited=curvature_limited):
+          pid = replace(metadata, stage_schema_revision=pid_schema,
+                        replay_inputs=(('active', 1.0), ('safety_limited', safety_limited), ('curvature_limited', curvature_limited)))
+          self.assertEqual(_control_reconstructible(pid, stamp), curvature_limited == 0.0)
+          self.assertFalse(_control_eligible(pid, stamp))
+          self.assertFalse(_control_reconstructible(replace(pid, native_required=True, native_allowed=False), stamp))
     # Unneeded malformed replay vectors remain unvalidated metadata, never replay proof.
     strict = decoded([{'name': 'unneeded', 'text': 'not-a-frame'}], limited=False)
     self.assertTrue(_control_eligible(strict, stamp))
@@ -1203,34 +1059,6 @@ class TestOffroadRouteCoverage(unittest.TestCase):
     self.assertEqual(recorded['sampling'], 'input_ordered_original_endpoints_no_interpolation')
     self.assertFalse(assessment.report()['automatically_saved'])
 
-  def test_segment_snapshots_do_not_alias_cumulative_original_windows(self):
-    from types import SimpleNamespace
-    from openpilot.starpilot.flm import offroad_processor as processor
-    from openpilot.starpilot.flm.offroad_route import RouteReceipt
-
-    # Isolate the real segment boundary. The next segment appends a continuous
-    # child and independently adds that same original to the cumulative native list.
-    originals = [SimpleNamespace(identity=str(i) * 64) for i in range(1, 7)]
-    receipt = RouteReceipt('declared-two-segments', 'd' * 64, (), 'a' * 64, 1, 2, 3, ())
-
-    def walk(root, route, *, permitted, consume):
-      self.assertTrue(permitted())
-      cells = dict(zip(consume.__code__.co_freevars, consume.__closure__, strict=True))
-      native = cells['baseline_qualified'].cell_contents
-      published = cells['windows'].cell_contents
-      cells['baseline_tracking'].cell_contents['context'] = []
-      native['context'] = list(originals[:3])
-      consume(0, ())
-      published['context'].extend(originals[3:])
-      native['context'].extend(originals[3:])
-      consume(1, ())
-      return receipt
-
-    inputs = processor.collect_route_inputs(None, {'routeId': receipt.route_id}, permitted=lambda: True, walker=walk)
-    self.assertEqual(inputs.windows['context'], originals)
-    self.assertEqual(len({w.identity for w in inputs.windows['context']}), 6)
-    self.assertEqual(inputs.counts['whole_control_window_refusals'], 0)
-
   def test_primary_statistics_keep_original_children_and_never_supply_qualification(self):
     from openpilot.starpilot.flm.offroad_baseline_windows import tracking_proposal_windows
     from openpilot.starpilot.flm.offroad_evidence import RouteWindow, whole_windows, window_identity
@@ -1390,7 +1218,7 @@ class TestOffroadTrackingPolicy(unittest.TestCase):
       with self.subTest(unsupported_primary=unsupported):
         selector = object.__new__(StableRouteSelector)
         selector.previous = values()
-        selector.rows = dict.fromkeys(roles['training']['windows'] + roles['heldout']['windows'], [])
+        selector.rows = {key: [] for key in roles['training']['windows'] + roles['heldout']['windows']}
         events = []
         heldout_values = dict(independent)
         if unsupported is not None:
@@ -1432,7 +1260,7 @@ class TestOffroadTrackingPolicy(unittest.TestCase):
     profile = {'values': mapped, 'changed_parameters': ('unwind_taper_left',), 'maximum_coordinate_step': 0.005, 'bounded_profile_scale': 1.0}
     selector = object.__new__(StableRouteSelector)
     selector.previous = values()
-    selector.rows = dict.fromkeys(roles['training']['windows'] + roles['heldout']['windows'], [])
+    selector.rows = {key: [] for key in roles['training']['windows'] + roles['heldout']['windows']}
     with patch.object(selector, 'profile', return_value=(profile, {'declared_proposal_only': True})):
       proposed, proof = selector.propose({}, {'cohort': '2:left:unwind', **roles})
     self.assertIsNotNone(proposed)

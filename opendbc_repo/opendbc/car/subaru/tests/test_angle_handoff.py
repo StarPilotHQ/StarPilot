@@ -1,7 +1,7 @@
 import unittest
 
 from opendbc.car.subaru.tests.test_ascent_angle import setup_controller, step
-from opendbc.car.subaru.values import CAR
+from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS
 from opendbc.car import structs
 
 
@@ -244,3 +244,20 @@ class TestJacobwAngleContinuation(unittest.TestCase):
           for _ in range(2):
             _, decoded = step(controller, command, state)
           self.assertFalse(decoded['LKAS_Request'])
+
+  def test_frogger_gen2_siblings_keep_native_limits_while_allowing_manumatic(self):
+    for car in sorted(FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_LEGACY_2025}):
+      with self.subTest(car=car):
+        cp, controller, command, state = setup_controller(car)
+        cp.alternativeExperience = 32
+        command.enabled = False
+        command.latActive = True
+        command.actuators.steeringAngleDeg = 8.0
+        state.out.cruiseState.available = True
+        state.out.cruiseState.enabled = False
+        state.out.gearShifter = structs.CarState.GearShifter.manumatic
+        state.out.vEgoRaw = state.out.vEgo = 5.0
+        state.out.standstill = False
+        state.out.steeringTorque = state.out.steeringRateDeg = 0.0
+        _, decoded = step(controller, command, state)
+        self.assertEqual(decoded['LKAS_Request'], 1)

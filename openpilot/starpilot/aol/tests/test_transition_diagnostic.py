@@ -219,8 +219,10 @@ def test_declared_proofs_with_controlled_schedule(schedule):
     assert updates == [guard] * expected_updates
     assert axis_checks[0]['accepted'] == (schedule not in ('cross_no_pending', 'expired_empty'))
     diagnostic = controls.aol_transition_diagnostic
+    assert diagnostic is not None
     assert (diagnostic.pending is None) == expected
     if not expected:
+      assert diagnostic is not None
       assert isinstance(diagnostic.pending, tuple)
     order = []
     headers = []
@@ -281,7 +283,9 @@ def test_declared_proofs_with_controlled_schedule(schedule):
         with patch.object(controlsd.time, 'monotonic_ns', return_value=now[0]):
           repeated, _ = controls.state_control()
         assert not repeated.latActive and diagnostic.pending is None
+      assert diagnostic is not None
       assert diagnostic.emitted == 1
+    assert diagnostic is not None
     assert diagnostic.pending is None
 
 

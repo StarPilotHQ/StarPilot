@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SAFETY_MODES_VOLKSWAGEN_PQ_H
+#define SAFETY_MODES_VOLKSWAGEN_PQ_H
 
 #include "opendbc/safety/declarations.h"
 #include "opendbc/safety/modes/volkswagen_common.h"
@@ -145,7 +146,11 @@ static void volkswagen_pq_rx_hook(const CANPacket_t *msg) {
       bool set_button = GET_BIT(msg, 16U);
       bool resume_button = GET_BIT(msg, 17U);
       if ((volkswagen_set_button_prev && !set_button) || (volkswagen_resume_button_prev && !resume_button)) {
-        controls_allowed = acc_main_on;
+        if (acc_main_on) {
+          enter_controls();
+        } else {
+          controls_allowed = false;
+        }
       }
       volkswagen_set_button_prev = set_button;
       volkswagen_resume_button_prev = resume_button;
@@ -253,3 +258,5 @@ const safety_hooks volkswagen_pq_hooks = {
   .get_checksum = volkswagen_pq_get_checksum,
   .compute_checksum = volkswagen_pq_compute_checksum,
 };
+
+#endif  // SAFETY_MODES_VOLKSWAGEN_PQ_H

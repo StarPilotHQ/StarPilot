@@ -13,7 +13,8 @@ from opendbc.car.toyota.interface import CarInterface as ToyotaInterface
 from opendbc.car.toyota.values import CAR as TOYOTA
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.starpilot.longitudinal.cruise_ceiling import CruiseCeiling, CurveCeiling
-from openpilot.starpilot.longitudinal.encouragement import BOOST_RATE, Encouragement, MAX_BOOST, SOURCES, NudgePreferences, SETTLE_SECONDS
+from openpilot.starpilot.longitudinal.encouragement import (BOOST_RATE, Encouragement, MAX_BOOST, SOURCES,
+                                                           NudgePreferences, SETTLE_SECONDS, lead_recovery_speed)
 from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame, NOW
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import ACTIVE
 
@@ -21,7 +22,7 @@ from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import ACTIVE
 class PlannerOptions(TypedDict, total=False):
   curve_ceiling: CurveCeiling
   cruise_ceiling: CruiseCeiling
-  traffic_mode: bool
+  traffic_mode: bool | None
 
 
 def frame(tick):
@@ -29,6 +30,8 @@ def frame(tick):
   now = NOW + tick * 50_000_000
   sm.logMonoTime = dict.fromkeys(sm, now - 5_000_000)
   sm['selfdriveState'].experimentalMode = True
+  sm['selfdriveState'].personality = "relaxed"
+  sm.freq_ok = dict.fromkeys(sm, True)
   sm['modelV2'].action.desiredAcceleration = 0.
   sm['modelV2'].action.shouldStop = False
   sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = False
@@ -90,7 +93,7 @@ def test_native_planner_helps_weak_clear_road_recovery_toward_set_speed(factory,
     sm['carState'].aEgo = .2
     sm['carState'].vCruise = 22.24 * 3.6
     sm['modelV2'].action.desiredAcceleration = .2
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.mpc.solution_status == 0
     assert planner.output_a_target <= planner.a_cruise + 1e-6
     assert not planner.output_should_stop
@@ -101,8 +104,38 @@ def test_native_planner_helps_weak_clear_road_recovery_toward_set_speed(factory,
     sm['carState'].aEgo = .2
     sm['carState'].vCruise = 22.24 * 3.6
     sm['modelV2'].action.desiredAcceleration = .2
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
   assert planner.encouragement.boost == pytest.approx(MAX_BOOST)
+
+
+def test_extra_boost_telemetry_counts_only_the_acceleration_left_after_arbitration():
+  params = cp()
+  params.openpilotLongitudinalControl = True
+  planner = LongitudinalPlanner(params, init_v=20.)
+  for tick in range(80):
+    sm, now = frame(tick)
+    sm['carState'].vCruise = 27. * 3.6
+    sm['modelV2'].action.desiredAcceleration = .2
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
+  assert planner.extra_boost_mps2 == pytest.approx(planner.output_a_target - .2)
+  assert planner.extra_boost_mps2 > .1
+  planner.max_accel_override = .2
+  sm, now = frame(81)
+  sm['carState'].vCruise = 27. * 3.6
+  sm['modelV2'].action.desiredAcceleration = .2
+  planner.update(sm, now_ns=now, experimental_speed_nudge=True)
+  assert planner.encouragement.boost > 0.
+  assert planner.extra_boost_mps2 == 0.
+  assert planner.output_a_target == pytest.approx(.2)
+
+
+def test_relaxed_scale_respects_planner_ceilings():
+  owner = Encouragement()
+  for tick in range(120):
+    step(owner, tick)
+  assert step(owner, 120, scale=2.0, mpc_accel=.8, cruise_accel=1.) == pytest.approx(.8)
+  assert step(owner, 121, scale=2.0, mpc_accel=2., cruise_accel=1.5) == pytest.approx(2 * MAX_BOOST)
+  assert step(owner, 122, scale=0.0, model_accel=.2) == pytest.approx(.2)
 
 
 def test_started_recovery_keeps_building_assistance_past_weak_acceleration():
@@ -138,8 +171,8 @@ def test_native_planner_normal_acceleration_is_unchanged(factory, car):
     sm['carState'].aEgo = .4
     sm['modelV2'].action.desiredAcceleration = .4
     with patch.object(original.encouragement, 'update', side_effect=lambda *a, **kw: kw['model_accel']):
-      original.update(sm, now_ns=now)
-    current.update(sm, now_ns=now)
+      original.update(sm, now_ns=now, experimental_speed_nudge=True)
+    current.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert current.output_a_target == original.output_a_target
     assert current.output_should_stop == original.output_should_stop
     assert current.encouragement.boost == 0.
@@ -238,8 +271,8 @@ def test_real_native_planner_clear_road_across_families(factory, car):
   for tick in range(120):
     sm, now = frame(tick)
     with patch.object(original.encouragement, 'update', side_effect=lambda *a, **kw: kw['model_accel']):
-      original.update(sm, now_ns=now)
-    current.update(sm, now_ns=now)
+      original.update(sm, now_ns=now, experimental_speed_nudge=True)
+    current.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert current.mpc.solution_status == original.mpc.solution_status == 0
     assert current.output_a_target >= original.output_a_target
     assert current.output_a_target <= current.a_cruise + 1e-6
@@ -270,7 +303,7 @@ def test_native_planner_limits_and_immediate_withdrawal(case):
       if case == 'slc':
         options['cruise_ceiling'] = CruiseCeiling(19., ACTIVE)
       if case == 'turn':
-        sm['carState'].steeringAngleDeg = 5.
+        sm['carState'].steeringAngleDeg = 20.
       if case == 'force':
         sm['controlsState'].forceDecel = True
       if case == 'throttle':
@@ -284,10 +317,10 @@ def test_native_planner_limits_and_immediate_withdrawal(case):
       if case == 'stale':
         sm.logMonoTime['modelV2'] = now - 250_000_001
       if case == 'traffic':
-        options['traffic_mode'] = True
+        options['traffic_mode'] = None
     with patch.object(original.encouragement, 'update', side_effect=lambda *a, **kw: kw['model_accel']):
-      original.update(sm, now_ns=now, **options)
-    current.update(sm, now_ns=now, **options)
+      original.update(sm, now_ns=now, experimental_speed_nudge=True, **options)
+    current.update(sm, now_ns=now, experimental_speed_nudge=True, **options)
     assert current.mpc.solution_status == original.mpc.solution_status == 0
     if tick >= 90:
       assert current.output_a_target <= original.output_a_target + 1e-6
@@ -304,17 +337,17 @@ def test_native_planner_override_release_uses_higher_request_without_stacking(fa
   planner = LongitudinalPlanner(params, init_v=20.)
   for tick in range(220):
     sm, now = frame(tick)
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
   assert planner.encouragement.boost == pytest.approx(MAX_BOOST)
   for tick in range(220, 260):
     sm, now = frame(tick)
     sm['carState'].gasPressed = True
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.encouragement.boost == 0.
   assert planner.accel_boost.total_boost == pytest.approx(.05)
   for tick in range(260, 480):
     sm, now = frame(tick)
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.mpc.solution_status == 0
     assert planner.accel_boost.total_boost == pytest.approx(.05)
     assert planner.output_a_target <= max(.05, planner.encouragement.boost) + 1e-6
@@ -323,8 +356,24 @@ def test_native_planner_override_release_uses_higher_request_without_stacking(fa
   assert planner.output_a_target == pytest.approx(MAX_BOOST, abs=.01)
   sm, now = frame(480)
   sm['selfdriveState'].enabled = False
-  planner.update(sm, now_ns=now)
+  planner.update(sm, now_ns=now, experimental_speed_nudge=True)
   assert planner.accel_boost.total_boost == planner.encouragement.boost == 0.
+
+
+def test_traffic_boost_uses_clear_road_gates_with_relaxed_nudge_off():
+  planner = LongitudinalPlanner(cp(), init_v=20.)
+  planner.personality_boost_scale = 2.
+  for tick in range(200):
+    sm, now = frame(tick)
+    planner.update(sm, now_ns=now, traffic_mode=True, experimental_speed_nudge=False)
+    assert planner.output_a_target <= planner.a_cruise + 1e-6
+  assert planner.mpc.solution_status == 0
+  assert .6 < planner.output_a_target <= 2 * MAX_BOOST + 1e-6
+  sm, now = frame(200)
+  lead = sm['radarState'].leadOne
+  lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 35., 15., 15., -5.
+  planner.update(sm, now_ns=now, traffic_mode=True, experimental_speed_nudge=False)
+  assert planner.encouragement.boost == 0.
 
 
 def test_native_planner_preserves_manual_override_input_and_boost():
@@ -332,14 +381,14 @@ def test_native_planner_preserves_manual_override_input_and_boost():
   for tick in range(120):
     sm, now = frame(tick)
     with patch.object(planner.accel_boost, 'update', wraps=planner.accel_boost.update) as manual:
-      planner.update(sm, now_ns=now)
+      planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert manual.call_args.args[1] == 0.
   assert planner.encouragement.boost > 0.
   assert planner.accel_boost.boost_eligible
   for tick in range(120, 160):
     sm, now = frame(tick)
     sm['carState'].gasPressed = True
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.encouragement.boost == 0.
   assert planner.accel_boost.total_boost == pytest.approx(.05)
 
@@ -353,7 +402,7 @@ def test_native_planner_reaches_clear_road_boost_plateau(factory, car):
   planner = LongitudinalPlanner(params, init_v=20.)
   for tick in range(220):
     sm, now = frame(tick)
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.mpc.solution_status == 0
     assert planner.output_a_target <= planner.a_cruise + 1e-6
   assert planner.encouragement.boost == pytest.approx(MAX_BOOST)
@@ -381,7 +430,7 @@ def test_native_planner_recovers_despite_recorded_acceleration_noise(factory, ca
     sm['carState'].vEgo, sm['carState'].aEgo, sm['carState'].vCruise = speed, accel, set_kph
     sm['selfdriveState'].experimentalMode = experimental
     sm['modelV2'].action.desiredAcceleration = model_accel
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
     assert planner.mpc.solution_status == 0
     assert planner.output_a_target <= planner.a_cruise + 1e-6
     assert not planner.output_should_stop
@@ -391,20 +440,23 @@ def test_native_planner_recovers_despite_recorded_acceleration_noise(factory, ca
   assert maximum_extra > .05
 
 
-@pytest.mark.parametrize('raw,readable,enabled', [(None, True, True), (b'1', True, True), (b'0', True, False),
+@pytest.mark.parametrize('raw,readable,enabled', [(None, True, False), (b'1', True, True), (b'0', True, False),
                                                (b'true', True, False), (None, False, False)])
-def test_speed_nudge_preference_defaults_on_and_rejects_invalid_sources(raw, readable, enabled):
+def test_speed_nudge_preference_defaults_off_and_rejects_invalid_sources(raw, readable, enabled):
   with patch('openpilot.starpilot.longitudinal.encouragement.read_saved', return_value=(raw, readable)) as read:
-    preferences = NudgePreferences(object())
+    preferences = NudgePreferences(Mock(get_default_value=lambda _: 100.))
     assert preferences.sample(1_000_000_000) is enabled
     assert preferences.sample(1_500_000_000) is enabled
-    assert read.call_count == 1
+    assert read.call_count == 9
+    assert preferences.gentle_curve_slowdown is (readable and raw in (None, b"1"))
     read.return_value = (b'0', True)
     assert not preferences.sample(2_000_000_000)
-    assert read.call_count == 2
+    assert read.call_count == 18
+    assert not preferences.gentle_curve_slowdown
     read.return_value = (b'1', True)
     assert preferences.sample(500_000_000)
-    assert read.call_count == 3
+    assert read.call_count == 27
+    assert preferences.gentle_curve_slowdown
 
 
 @pytest.mark.parametrize('factory,car', [(HondaInterface, HONDA.HONDA_CIVIC),
@@ -416,7 +468,7 @@ def test_native_planner_speed_nudge_off_removes_entire_automatic_floor(factory, 
   planner = LongitudinalPlanner(params, init_v=20.)
   for tick in range(220):
     sm, now = frame(tick)
-    planner.update(sm, now_ns=now)
+    planner.update(sm, now_ns=now, experimental_speed_nudge=True)
   assert planner.encouragement.boost > 0.
   for tick in range(220, 300):
     sm, now = frame(tick)
@@ -437,3 +489,326 @@ def test_plannerd_forwards_speed_nudge_choice_through_both_curve_paths(host):
   with patch('openpilot.selfdrive.controls.plannerd.confirm_curve_frame'):
     update_curve_frame(planner, sm, cp(), now, host=host, experimental_speed_nudge=False)
   assert planner.update.call_args.kwargs['experimental_speed_nudge'] is False
+
+
+@pytest.mark.parametrize('personality,traffic', [('relaxed', False), ('standard', False), ('aggressive', False), ('relaxed', True)])
+@pytest.mark.parametrize('scale', [0.0, .5, 1.0])
+def test_opt_in_convergence_uses_each_profile_strength(personality, traffic, scale):
+  current, off = (LongitudinalPlanner(cp(), init_v=20.) for _ in range(2))
+  current.personality_boost_scale = off.personality_boost_scale = scale
+  for tick in range(120):
+    sm, now = frame(tick)
+    sm['selfdriveState'].personality = personality
+    sm['carState'].steeringAngleDeg = 6.0
+    lead = sm['radarState'].leadOne
+    lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 85., 28., 28., 8.
+    current.update(sm, now_ns=now, traffic_mode=traffic, experimental_speed_nudge=True)
+    off.update(sm, now_ns=now, traffic_mode=traffic, experimental_speed_nudge=False)
+  assert current.mpc.solution_status == off.mpc.solution_status == 0
+  assert current.output_a_target <= current.a_cruise + 1e-6
+  if scale:
+    assert current.output_a_target > off.output_a_target + .05
+    assert current.output_a_target <= MAX_BOOST * scale + 1e-6
+  else:
+    assert current.output_a_target == off.output_a_target
+    assert current.encouragement.boost == 0.
+
+
+@pytest.mark.parametrize('personality,default_strength', [('relaxed', 0.0), ('standard', 0.5), ('aggressive', 1.0)])
+def test_normalized_boost_preserves_default_and_shares_aggressive_reference(personality, default_strength):
+  from openpilot.selfdrive.controls.lib.personality_accel_boost import PersonalityAccelBoost
+
+  legacy, normalized, shared, aggressive = (PersonalityAccelBoost() for _ in range(4))
+  for tick in range(100):
+    sm, _ = frame(tick)
+    sm['selfdriveState'].personality = personality
+    sm['carState'].vEgo = 20.0
+    sm['modelV2'].position.x = [0.0, 220.0]
+    sm['modelV2'].position.t = [0.0, 10.0]
+    assert normalized.update(sm, .2, 0.0, strength=default_strength) == pytest.approx(legacy.update(sm, .2, 0.0))
+    result = shared.update(sm, .2, 0.0, strength=1.0)
+    sm['selfdriveState'].personality = 'aggressive'
+    assert result == pytest.approx(aggressive.update(sm, .2, 0.0))
+    assert result > .2
+
+
+@pytest.mark.parametrize('field,value', [('vRel', -.01), ('vLead', 26.0), ('aLeadK', -.4), ('dRel', 20.)])
+def test_convergence_withdraws_immediately_when_either_lead_binds(field, value):
+  owner = Encouragement()
+  for tick in range(100):
+    step(owner, tick, converge=True, follow_seconds=1.5, lateral_accel=1.6)
+  assert owner.boost > 0.
+  sm, now = frame(100)
+  lead = sm['radarState'].leadTwo
+  lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 80., 29., 29., 9.
+  setattr(lead, field, value)
+  assert owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=27., model_accel=0.,
+                      mpc_accel=.8, cruise_accel=.8, lateral_accel=1.6, blocked=False,
+                      converge=True, follow_seconds=1.5) == 0.
+  assert owner.boost == 0.
+
+
+@pytest.mark.parametrize('model_accel,pause_ticks,converge,retain', [
+  (-.01, 4, True, True),
+  (-.01, 10, True, True),
+  (-.01, 11, True, False),
+  (-.03, 1, True, False),
+  (-.01, 4, False, False),
+])
+def test_extra_boost_respects_deceleration_and_recovers_after_a_brief_model_dip(model_accel, pause_ticks, converge, retain):
+  owner = Encouragement()
+  for tick in range(85):
+    step(owner, tick, converge=converge, model_accel=.03)
+  assert owner.boost > 0.
+
+  for tick in range(85, 85 + pause_ticks):
+    assert step(owner, tick, converge=converge, model_accel=model_accel) == model_accel
+    assert owner.boost == 0.
+
+  first = 85 + pause_ticks
+  values = [step(owner, tick, converge=converge, model_accel=.03) for tick in range(first, first + 8)]
+  assert values[0] == .03
+  assert (values[-1] > .03) is retain
+  assert all(b - a <= BOOST_RATE * .05 + 1e-9 for a, b in zip(values, values[1:], strict=False))
+
+
+@pytest.mark.parametrize('condition', ['steady', 'slowing', 'curve', 'lead', 'stop', 'strong_braking', 'speed_cap',
+                                       'speed_cap_lead', 'speed_cap_near', 'speed_cap_coast', 'speed_cap_slowing',
+                                       'speed_cap_braking', 'speed_cap_gentle_curve', 'speed_cap_tight_curve', 'speed_cap_off', 'off'])
+def test_extra_boost_qualifies_model_coasting_against_the_road_forecast(condition):
+  params = HyundaiInterface.get_non_essential_params(HYUNDAI.HYUNDAI_IONIQ_6)
+  params.openpilotLongitudinalControl = True
+  planner = LongitudinalPlanner(params, init_v=20.)
+  for tick in range(100):
+    sm, now = frame(tick)
+    sm['carState'].vCruise = 27. * 3.6
+    sm['carState'].aEgo = .08
+    model = sm['modelV2']
+    model.velocity.x = [20. - i * .08 for i in range(33)] if condition in ('slowing', 'speed_cap_slowing') else [20.] * 33
+    yaw_rate = {'curve': .05, 'speed_cap_gentle_curve': .0525, 'speed_cap_tight_curve': .065}.get(condition, .001)
+    model.orientationRate.z = [yaw_rate] * 33
+    if condition in ('strong_braking', 'speed_cap_braking'):
+      model.action.desiredAcceleration = -.25
+    elif condition in ('speed_cap_coast', 'speed_cap_slowing', 'speed_cap_off'):
+      model.action.desiredAcceleration = -.21
+    else:
+      model.action.desiredAcceleration = -.04
+    model.action.shouldStop = condition == 'stop'
+    if condition in ('lead', 'speed_cap_lead'):
+      lead = sm['radarState'].leadOne
+      lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 20., 17., 17., -3.
+    ceiling = CruiseCeiling(20.1 if condition == 'speed_cap_near' else 23., ACTIVE) if condition.startswith('speed_cap') else None
+    planner.update(sm, now_ns=now, cruise_ceiling=ceiling, experimental_speed_nudge=condition not in ('off', 'speed_cap_off'))
+    assert planner.output_a_target <= planner.a_cruise + 1e-6
+  if condition in ('steady', 'speed_cap', 'speed_cap_coast', 'speed_cap_gentle_curve'):
+    assert planner.output_a_target >= .5
+  else:
+    assert planner.encouragement.boost == 0.
+    assert planner.output_a_target <= 0.
+  if condition == 'stop':
+    assert planner.output_should_stop
+
+
+@pytest.mark.parametrize('gap,recovers_early', [(1.7, False), (1.9, True), (2.5, True)])
+def test_extra_boost_shortens_steady_road_coast_at_moderate_speed_gap(gap, recovers_early):
+  owner = Encouragement()
+  params = cp()
+  for tick in range(25):
+    sm, now = frame(tick)
+    sm['carState'].aEgo = 0.
+    model = sm['modelV2']
+    model.velocity.x = [20.] * 33
+    model.orientationRate.z = [.001] * 33
+    output = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=20. + gap,
+                          model_accel=-.08, mpc_accel=.8, cruise_accel=.8, lateral_accel=0.,
+                          blocked=False, converge=True, uncapped=True)
+    assert output <= .8
+  assert (output > 0.) is recovers_early
+
+
+def test_extra_boost_recovers_large_clear_road_gaps_faster():
+  owner = Encouragement()
+  for tick in range(125):
+    sm, now = frame(tick)
+    sm['carState'].aEgo = .5 if tick > 65 else .08
+    model = sm['modelV2']
+    model.velocity.x = [20.] * 33
+    model.orientationRate.z = [.001] * 33
+    output = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=24.,
+                          model_accel=.05, mpc_accel=1.2, cruise_accel=1.2, lateral_accel=0.,
+                          blocked=False, converge=True, uncapped=True)
+  assert .9 <= output <= 1.0
+
+  lead = sm['radarState'].leadOne
+  lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 90., 17., 17., -3.
+  for service in sm.logMonoTime:
+    sm.logMonoTime[service] += 50_000_000
+  output = owner.update(sm, cp(), now_ns=now + 50_000_000, drive_id=1, dt=.05, target_speed=24.,
+                        model_accel=.05, mpc_accel=1.2, cruise_accel=1.2, lateral_accel=0.,
+                        blocked=False, converge=True, uncapped=True)
+  assert output == .05
+
+
+@pytest.mark.parametrize('distance, lead_speed, lead_accel, secondary_close, eligible', [
+  (125., 16., 0., False, True),
+  (55., 16., 0., False, False),
+  (75., 12., 0., False, False),
+  (125., 0., 0., False, False),
+  (125., 16., -.4, False, False),
+  (125., 16., 0., True, False),
+])
+@pytest.mark.parametrize('slc_limited', [False, True])
+def test_distant_lead_does_not_cancel_speed_recovery(distance, lead_speed, lead_accel, secondary_close, eligible, slc_limited):
+  owner = Encouragement()
+  for tick in range(100):
+    sm, now = frame(tick)
+    sm['carState'].aEgo = .08
+    model = sm['modelV2']
+    model.velocity.x = [20.] * 33
+    model.orientationRate.z = [.001] * 33
+    lead = sm['radarState'].leadOne
+    lead.present, lead.dRel = True, distance
+    lead.vLead, lead.vLeadK, lead.vRel, lead.aLeadK = lead_speed, lead_speed, lead_speed - 20., lead_accel
+    if secondary_close:
+      other = sm['radarState'].leadTwo
+      other.present, other.dRel, other.vLead, other.vLeadK, other.vRel = True, 18., 18., 18., -2.
+    output = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=22.3,
+                          model_accel=-.06, mpc_accel=.45, cruise_accel=.5, lateral_accel=0.,
+                          blocked=False, converge=True, follow_seconds=1.5, uncapped=not slc_limited, slc_limited=slc_limited)
+  assert output == pytest.approx(.45 if eligible else -.06)
+
+@pytest.mark.parametrize('gap, pitch, forecast_drop, clear_road, expect_boost', [
+  (.84, 0., 0., True, True),
+  (.6, 0., 0., True, False),
+  (4., .055, .7, True, True),
+  (4., 0., .7, True, False),
+  (4., .055, .7, False, False),
+])
+def test_extra_boost_recovers_small_speed_gaps_and_gentle_grade_coasting(gap, pitch, forecast_drop, clear_road, expect_boost):
+  owner = Encouragement()
+  for tick in range(100):
+    sm, now = frame(tick)
+    sm['carControl'].orientationNED = [0., pitch, 0.]
+    model = sm['modelV2']
+    model.velocity.x = [20. - min(i / 20, 1.) * forecast_drop for i in range(33)]
+    model.orientationRate.z = [.002 if clear_road else .05] * 33
+    target = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=20. + gap, model_accel=-.07,
+                          mpc_accel=.5, cruise_accel=.9, lateral_accel=.2, blocked=False, converge=True, uncapped=True)
+    assert target <= .5
+  assert (target > .08) is expect_boost
+
+
+@pytest.mark.parametrize('interrupt', ['set_speed', 'lead', 'curve', 'braking', 'pedal', 'capped'])
+def test_active_extra_boost_tapers_below_its_start_gap(interrupt):
+  owner = Encouragement()
+  params = cp()
+  def at_gap(tick, gap, block=None):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = 20.
+    sm['modelV2'].velocity.x = [20.] * 33
+    sm['modelV2'].orientationRate.z = [.05 if block == 'curve' else .001] * 33
+    sm['carState'].gasPressed = block == 'pedal'
+    lead = sm['radarState'].leadOne
+    if block == 'lead':
+      lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 20., 17., 17., -3.
+    decel = -.25 if block == 'braking' else -.04
+    return owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=20. + gap,
+                        model_accel=decel, mpc_accel=.8, cruise_accel=.8, lateral_accel=0.,
+                        blocked=False, converge=True, uncapped=block != 'capped')
+
+  for tick in range(90):
+    far = at_gap(tick, .9)
+  stored = owner.boost
+  near = at_gap(90, .65)
+  closer = at_gap(91, .35)
+  assert far > near > closer > 0.
+  assert owner.boost == stored
+  assert at_gap(92, .1 if interrupt == 'set_speed' else .35, interrupt) <= 0.
+  assert owner.boost == 0.
+
+
+@pytest.mark.parametrize('distance, lead_speed, expect_boost', [(70., 32.9, True), (59., 32.9, False), (70., 29., False)])
+def test_extra_boost_can_partially_recover_behind_a_distant_lead(distance, lead_speed, expect_boost):
+  owner = Encouragement()
+  for tick in range(100):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = 33.
+    model = sm['modelV2']
+    model.velocity.x = [33.] * 33
+    model.orientationRate.z = [.002] * 33
+    lead = sm['radarState'].leadOne
+    lead.present, lead.dRel, lead.vLead, lead.vLeadK = True, distance, lead_speed, lead_speed
+    lead.vRel, lead.aLeadK = lead_speed - 33., 0.
+    output = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=35.5, model_accel=.02,
+                          mpc_accel=.4, cruise_accel=.9, lateral_accel=.2, blocked=False, converge=True,
+                          follow_seconds=1.25, uncapped=True)
+    assert output <= .4
+  assert (output > .08) is expect_boost
+
+
+@pytest.mark.parametrize('restriction', [None, 'close_second', 'closing', 'braking', 'off'])
+def test_slc_coasting_recovers_toward_opening_lead_speed(restriction):
+  owner, params = Encouragement(), cp()
+  for tick in range(80):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = 16.9
+    sm['carState'].aEgo = .02
+    sm['modelV2'].velocity.x = [16.9] * 33
+    sm['modelV2'].orientationRate.z = [.01] * 33
+    radar = sm['radarState']
+    lead = radar.leadOne
+    lead.present, lead.dRel = True, 47.
+    lead.vLead, lead.vLeadK, lead.vRel, lead.aLeadK = 18.9, 18.6, 2., 0.
+    assert lead_recovery_speed(lead, 16.9, 19.2, 1.25) == pytest.approx(18.6)
+    if restriction == 'close_second':
+      radar.leadTwo.present, radar.leadTwo.dRel = True, 22.
+      radar.leadTwo.vLead = radar.leadTwo.vLeadK = 15.9
+      radar.leadTwo.vRel = -1.
+    if restriction == 'closing':
+      lead.vRel = -.15
+    if restriction == 'braking':
+      lead.aLeadK = -.5
+    target = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=19.2,
+                          model_accel=-.06, mpc_accel=.35, cruise_accel=.5, lateral_accel=.1,
+                          blocked=False, converge=restriction != 'off', follow_seconds=1.25, slc_limited=True)
+    assert target <= .35
+  assert target == pytest.approx(.35 if restriction is None else -.06)
+
+
+@pytest.mark.parametrize('restriction', [None, 'no_pedal', 'sharp_bend', 'model_stop', 'off'])
+def test_bolt_manual_set_speed_recovers_through_a_gentle_bend(restriction):
+  from opendbc.car.gm.tests.test_bolt_pedal import params as bolt_params
+  from opendbc.car.gm.values import CAR
+
+  owner = Encouragement()
+  params = bolt_params(CAR.CHEVROLET_BOLT_CC_2018_2021, pedal=restriction != 'no_pedal', camera=True)
+  for tick in range(90):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = 11.1
+    sm['carState'].aEgo = .02
+    model = sm['modelV2']
+    model.velocity.x = [11.1] * 33
+    model.orientationRate.z = [.12 if restriction == 'sharp_bend' else .09] * 33
+    model.action.shouldStop = restriction == 'model_stop'
+    target = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=15.6,
+                          model_accel=-.06, mpc_accel=.5, cruise_accel=.6, lateral_accel=1.02,
+                          blocked=False, converge=restriction != 'off', uncapped=True)
+    assert target <= .5
+  assert target == pytest.approx(.5 if restriction is None else -.06)
+
+
+def test_uncapped_clear_road_keeps_the_timer_but_yields_braking_through_a_short_forecast_dip():
+  owner = Encouragement()
+  for tick in range(88):
+    sm, now = frame(tick)
+    dipping = 80 <= tick < 85
+    model = sm['modelV2']
+    model.velocity.x = [20. - (i * .08 if dipping else 0.) for i in range(33)]
+    model.orientationRate.z = [.002] * 33
+    target = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=22.,
+                          model_accel=-.08, mpc_accel=.7, cruise_accel=.8, lateral_accel=.2,
+                          blocked=False, converge=True, uncapped=True)
+    if dipping:
+      assert target == -.08
+      assert owner.boost == 0.
+  assert owner.clear_seconds > 3.

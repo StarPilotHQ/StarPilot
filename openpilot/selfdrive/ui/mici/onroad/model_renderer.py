@@ -1,32 +1,30 @@
-import math
 import numpy as np
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.cereal import log, messaging
 from opendbc.car.structs import car
-from types import SimpleNamespace
 from openpilot.common.params import Params
-from openpilot.starpilot.ui.appearance_preferences import format_lead_info
+from openpilot.starpilot.ui.path_markers import PathMarkers, valid_lead_numbers
 from openpilot.starpilot.ui.rainbow_path import RainbowPath
-from openpilot.starpilot.ui.road_colors import lane_color, lead_marker_color, path_mode, solid_gradient
+from openpilot.starpilot.ui.road_colors import lane_color, path_mode, solid_gradient
 from openpilot.starpilot.ui.onroad_customization import ROAD_COLORS
 from openpilot.starpilot.lateral.lane_feedback import BLUE, direction as lane_centering_direction
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.locationd.calibrationd import HEIGHT_INIT
-from openpilot.selfdrive.controls.radard import RADAR_TO_CAMERA
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.lib.application import FontWeight
-from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.shader_polygon import draw_polygon, Gradient
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelGeometry, ModelPoints
 
+try:
+  from openpilot.starpilot.ui.native._ribbon import project as project_ribbons, shade as shade_ribbon
+except ImportError:
+  project_ribbons = shade_ribbon = None
+
 CLIP_MARGIN = 500
 MIN_DRAW_DISTANCE = 10.0
 MAX_DRAW_DISTANCE = 100.0
-LEAD_BAR_LENGTH = 12.0
-LEAD_BAR_WIDTH = 1.8
 
 THROTTLE_COLORS = [
   rl.Color(13, 248, 122, 102),   # HSLF(148/360, 0.94, 0.51, 0.4)
@@ -47,20 +45,10 @@ LANE_LINE_COLORS = {
 }
 
 
+class ModelRenderer(PathMarkers, ModelGeometry, Widget):
+  LINE_PX = (2, 4)
+  LEAD_INFO_FONT = 32
 
-
-class LeadVehicle:
-  def __init__(self):
-    self.info = None
-    self.bar = np.empty((0, 2), dtype=np.float32)
-    self.d_filter = FirstOrderFilter(0.0, 0.2, 1 / gui_app.target_fps, initialized=False)
-    self.y_filter = FirstOrderFilter(0.0, 0.2, 1 / gui_app.target_fps, initialized=False)
-    self.fade_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
-
-
-
-
-class ModelRenderer(ModelGeometry, Widget):
   def __init__(self):
     super().__init__()
     self._longitudinal_control = False
@@ -72,12 +60,7 @@ class ModelRenderer(ModelGeometry, Widget):
     self._lane_line_probs = np.zeros(4, dtype=np.float32)
     self._lane_centering_direction = 0
     self._road_edge_stds = np.zeros(2, dtype=np.float32)
-    self._lead_vehicles = [LeadVehicle(), LeadVehicle()]
-    self._leads_need_reset = False
-    self._lead_indicator_enabled = False
-    self._lead_info_mode = 0
-    self._lead_info_metric = None
-    self._render_lateral_active = False
+    self._init_markers()
     self._path_offset_z = HEIGHT_INIT[0]
 
     # Initialize ModelPoints objects
@@ -86,8 +69,6 @@ class ModelRenderer(ModelGeometry, Widget):
     self._road_edges = [ModelPoints() for _ in range(2)]
     self._acceleration_x = np.empty((0,), dtype=np.float32)
 
-    self._acceleration_x_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
-    self._acceleration_x_filter2 = FirstOrderFilter(0.0, 1, 1 / gui_app.target_fps)
 
     self._torque_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._ll_color_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
@@ -104,6 +85,7 @@ class ModelRenderer(ModelGeometry, Widget):
       colors=[],
       stops=[],
     )
+    self._disengaged_path_alpha = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._rainbow_path = RainbowPath()
     self.road_style = {}
 
@@ -113,24 +95,9 @@ class ModelRenderer(ModelGeometry, Widget):
       self._longitudinal_control = cp.openpilotLongitudinalControl
 
 
-  def render_with_lead(self, rect: rl.Rectangle, enabled: bool, info_mode: int = 0, metric: bool | None = None,
-                       lateral_active: bool = False, paint: bool = True):
-    self._lead_indicator_enabled = enabled
-    self._lead_info_mode = info_mode
-    self._lead_info_metric = metric
-    self._render_lateral_active = lateral_active
-    self._paint = paint
-    try:
-      return self.render(rect)
-    finally:
-      self._lead_indicator_enabled = False
-      self._lead_info_mode = 0
-      self._lead_info_metric = None
-      self._render_lateral_active = False
-      self._paint = True
-
-  def _visual_status(self) -> UIStatus:
-    return UIStatus.ENGAGED if ui_state.status == UIStatus.DISENGAGED and getattr(self, '_render_lateral_active', False) else ui_state.status
+  def _draw_offset(self) -> tuple[float, float]:
+    # the car space transform maps to rect-origin space
+    return self._rect.x, self._rect.y
 
   def _render(self, rect: rl.Rectangle):
     sm = ui_state.sm
@@ -163,9 +130,8 @@ class ModelRenderer(ModelGeometry, Widget):
     model = sm['modelV2']
     radar_state = sm['radarState'] if sm.valid['radarState'] else None
     lead_one = radar_state.leadOne if radar_state else None
-    if lead_one and lead_one.present and not self._valid_lead_numbers(lead_one):
+    if lead_one and lead_one.present and not valid_lead_numbers(lead_one):
       lead_one = None
-    render_lead_indicator = self._lead_indicator_enabled
 
     # Update model data when needed
     model_updated = sm.updated['modelV2']
@@ -180,136 +146,60 @@ class ModelRenderer(ModelGeometry, Widget):
       self._update_model(lead_one, path_x_array, update_lane_geometry=model_updated or self._transform_dirty)
       self._transform_dirty = False
 
-    lead_ready = render_lead_indicator and bool(self._path.raw_points.size)
-    if lead_ready:
-      self._update_leads(sm)
-      self._leads_need_reset = True
-    elif getattr(self, "_leads_need_reset", True):
-      self._lead_vehicles = [LeadVehicle(), LeadVehicle()]
-      self._leads_need_reset = False
+    active = self._visual_status() != UIStatus.DISENGAGED
+    available = active or self._can_show_disengaged_path(sm)
+    self._update_markers(sm, scene_available=available)
 
-    # Draw elements (hide when disengaged)
-    if self._visual_status() != UIStatus.DISENGAGED:
+    if getattr(self, '_paint', True):
+      self._draw_blind_spot_lanes(offset=self._draw_offset())
+    if active:
+      self._disengaged_path_alpha.x = 0.0
       self._draw_lane_lines()
       self._draw_path(sm)
-
-    if lead_ready and getattr(self, '_paint', True):
-      self._draw_lead_indicator()
-      if self._lead_vehicles[0].bar.size and self._lead_vehicles[0].info is not None:
-        text = self._format_lead_info(self._lead_vehicles[0].info, self._lead_info_mode, self._lead_info_metric)
-        if text:
-          self._draw_lead_info(rect, text)
+    else:
+      self._draw_disengaged_path(available)
+    self._draw_markers()
 
   @staticmethod
-  def _draw_lead_info(rect: rl.Rectangle, text: str) -> None:
-    font = gui_app.font(FontWeight.SEMI_BOLD)
-    size = measure_text_cached(font, text, 40)
-    x, y = rect.x + (rect.width - size.x) / 2, rect.y + 22
-    for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
-      rl.draw_text_ex(font, text, rl.Vector2(x + dx, y + dy), 40, 0, rl.BLACK)
-    rl.draw_text_ex(font, text, rl.Vector2(x, y), 40, 0, rl.WHITE)
-
-  @staticmethod
-  def _format_lead_info(lead, mode: int, metric: bool | None) -> str:
-    return format_lead_info(lead, mode, metric)
-
-  @staticmethod
-  def _valid_lead_numbers(lead) -> bool:
-    try:
-      distance, lateral = float(lead.dRel), float(lead.yRel)
-      relative_speed = float(lead.vRel) if lead.vRel is not None else 0.0
-      return distance > 0 and all(math.isfinite(value) for value in (distance, lateral, relative_speed))
-    except (AttributeError, TypeError, ValueError, OverflowError):
+  def _can_show_disengaged_path(sm) -> bool:
+    cp = ui_state.CP
+    if not ui_state.started or cp is None or cp.passive or not sm.all_checks(['carState', 'modelV2', 'extrinsicsCalibration']):
       return False
+    cs = sm['carState']
+    return (sm['extrinsicsCalibration'].calStatus == log.ExtrinsicsCalibration.Status.calibrated and
+            cs.canValid and not cs.canTimeout and
+            cs.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low) and
+            not (cs.parkingBrake or cs.accFaulted or cs.steerFaultPermanent or cs.espDisabled or cs.invalidLkasSetting))
 
-
-  def _update_leads(self, sm):
-    plan = sm['longitudinalPlan']
-    model = sm['modelV2']
-    e2e = (sm.valid['longitudinalPlan'] and sm.valid['modelV2'] and
-           plan.longitudinalPlanSource == log.LongitudinalPlan.LongitudinalPlanSource.e2e and len(model.leadsV3) > 1)
-    ego_speed = sm['carState'].vEgo if e2e and sm.all_checks(['carState']) else None
-    if ego_speed is not None and not math.isfinite(ego_speed):
-      ego_speed = None
-    leads = []
-    for index in range(2):
-      info = None
-      if e2e:
-        candidate = model.leadsV3[index]
-        if candidate.x and candidate.y and candidate.v:
-          info = SimpleNamespace(present=candidate.prob > 0.5, dRel=candidate.x[0] - RADAR_TO_CAMERA,
-                                 yRel=-candidate.y[0], vRel=candidate.v[0] - ego_speed if ego_speed is not None else None,
-                                 vLead=candidate.v[0])
-      elif sm.valid['radarState']:
-        info = (sm['radarState'].leadOne, sm['radarState'].leadTwo)[index]
-      valid = info is not None and info.present and self._valid_lead_numbers(info)
-      distance = float(info.dRel) + RADAR_TO_CAMERA if valid else 0.0
-      leads.append((valid, distance, float(info.yRel) if valid else 0.0, info if valid else None))
-    if leads[0][0] and leads[1][0] and abs(leads[1][1] - leads[0][1]) < 3.0:
-      leads[1] = (False, 0.0, 0.0, None)
-
-    ss, cs = sm['selfdriveState'], sm['carState']
-    available = ss.enabled or ss.engageable or cs.brakePressed or getattr(self, '_render_lateral_active', False)
-    lane = self._path.raw_points
-    geometry_valid = len(lane) > 0 and len(self._path.raw_points) > 0 and np.isfinite(lane).all() and np.isfinite(self._path.raw_points).all()
-    opacity = 0.4 if self._visual_status() == UIStatus.DISENGAGED else 0.8
-    for lead, (present, d_rel, y_rel, info) in zip(self._lead_vehicles, leads, strict=True):
-      visible = available and present and d_rel < MAX_DRAW_DISTANCE and geometry_valid
-      if not visible or abs(y_rel - lead.y_filter.x) > 3.0:
-        lead.d_filter.initialized = lead.y_filter.initialized = False
-      lead.fade_filter.update(opacity if visible else 0.0)
-      lead.info = info if visible else None
-      if visible:
-        lead.bar = self._get_lead_bar(lane, lead.d_filter.update(d_rel), lead.y_filter.update(y_rel))
-        if not lead.bar.size:
-          lead.info = None
-          lead.fade_filter.update(0.0)
-      elif not present or not geometry_valid:
-        lead.bar = np.empty((0, 2), dtype=np.float32)
-
-
-  def _get_lead_bar(self, lane, d_rel, y_rel):
-    # bar on the road behind the lead, following the lane
-    x = np.array([d_rel, d_rel - min(6.0, 0.25 * d_rel)])
-    y = np.interp(x, lane[:, 0], lane[:, 1]) - np.interp(d_rel, lane[:, 0], lane[:, 1]) - y_rel
-    z = np.interp(x, self._path.raw_points[:, 0], self._path.raw_points[:, 2]) + self._path_offset_z
-    corners = np.vstack((np.column_stack((x, y + LEAD_BAR_WIDTH / 2, z)), np.column_stack((x, y - LEAD_BAR_WIDTH / 2, z))[::-1]))
-    pts = self._car_space_transform @ corners.T
-    if not np.isfinite(pts).all() or np.any(np.abs(pts[2]) < 1e-6):
-      return np.empty((0, 2), dtype=np.float32)
-    bar = (pts[:2] / pts[2]).T
-
-    far, near = bar[[0, 3]], bar[[1, 2]]
-    length = np.linalg.norm(near.mean(axis=0) - far.mean(axis=0))
-    if not math.isfinite(length) or length < 1e-6:
-      return np.empty((0, 2), dtype=np.float32)
-    bar[[1, 2]] = far + (near - far) * np.clip(length, 3.0, LEAD_BAR_LENGTH) / length
-    return bar.astype(np.float32)
-
-
+  def _draw_disengaged_path(self, available: bool) -> None:
+    if not available:
+      self._disengaged_path_alpha.x = 0.0
+      return
+    alpha = round(128 * self._disengaged_path_alpha.update(True))
+    path = self._path.projected_points
+    if alpha <= 1 or len(path) < 4 or len(path) % 2 or not np.isfinite(path).all():
+      return
+    left, right = np.split(path, 2)
+    # Keep the monochrome standby ribbon near engaged width without moving its centerline.
+    inner_left = .95 * left + .05 * right[::-1]
+    inner_right = .95 * right + .05 * left[::-1]
+    points = np.vstack((inner_left, inner_right)) + np.array(self._draw_offset(), dtype=np.float32)
+    draw_polygon(self._rect, points, rl.Color(0, 0, 0, alpha))
 
   def _update_model(self, lead, path_x_array, *, update_lane_geometry: bool = True):
     """Update model visualization data based on model message"""
     max_distance = np.clip(path_x_array[-1], MIN_DRAW_DISTANCE, MAX_DRAW_DISTANCE)
     lane_distance = max_distance
     clip = self._clip_region
+    if clip is None:
+      return
     clip_key = (clip.x, clip.y, clip.width, clip.height)
     # Update path using raw points
     if lead and lead.present:
       lead_d = lead.dRel * 2.0
       max_distance = np.clip(lead_d - min(lead_d * 0.35, 10.0), 0.0, max_distance)
 
-    soon_acceleration = self._acceleration_x[len(self._acceleration_x) // 4] if len(self._acceleration_x) > 0 else 0
-    self._acceleration_x_filter.update(soon_acceleration)
-    self._acceleration_x_filter2.update(soon_acceleration)
-
-    # make path width wider/thinner when initially braking/accelerating
-    if self._experimental_mode and False:
-      high_pass_acceleration = self._acceleration_x_filter.x - self._acceleration_x_filter2.x
-      y_off = np.interp(high_pass_acceleration, [-1, 0, 1], [0.9 * 2, 0.9, 0.9 / 2])
-    else:
-      y_off = 0.9
-
+    y_off = 0.9
     max_idx = self._get_path_length_idx(path_x_array, max_distance)
     if update_lane_geometry or clip_key != getattr(self, "_lane_projection_clip", None):
       lane_max_idx = self._get_path_length_idx(self._lane_lines[0].raw_points[:, 0],
@@ -338,7 +228,15 @@ class ModelRenderer(ModelGeometry, Widget):
     if not self._experimental_mode:
       return
 
-    path_pts = self._path.projected_points + np.array([self._rect.x, self._rect.y], dtype=np.float32)
+    if (shade_ribbon is not None and self._path.projected_points.dtype == np.float32 and
+        self._acceleration_x.dtype == np.float32 and self._rect.height > 0):
+      self._exp_gradient.colors, self._exp_gradient.stops = shade_ribbon(
+        self._path.projected_points, self._acceleration_x, self._rect.y, self._rect.height, rl.Color)
+      return
+
+    path_pts = self._path.projected_points
+    if self._rect.x or self._rect.y:
+      path_pts = path_pts + np.array([self._rect.x, self._rect.y], dtype=np.float32)
     max_len = min(len(path_pts) // 2, len(self._acceleration_x))
 
     hues = []
@@ -406,7 +304,7 @@ class ModelRenderer(ModelGeometry, Widget):
 
   def _draw_lane_lines(self):
     """Draw lane lines and road edges. Two closest lines should be green (lane line or road edges)."""
-    offset = np.array([self._rect.x, self._rect.y], dtype=np.float32)
+    offset = np.array([self._rect.x, self._rect.y], dtype=np.float32) if self._rect.x or self._rect.y else None
     self._lane_centering_direction = lane_centering_direction(ui_state.sm, ui_state.display_time_ns(), ui_state.started_frame)
     if not getattr(self, '_paint', True):
       return
@@ -418,7 +316,8 @@ class ModelRenderer(ModelGeometry, Widget):
       color = self._get_ll_color(float(self._lane_line_probs[i]), i in (1, 2), i in (0, 1))
       if (i == 1 and self._lane_centering_direction < 0) or (i == 2 and self._lane_centering_direction > 0):
         color = rl.Color(*BLUE, int(np.clip(self._lane_line_probs[i], 0.0, 0.7) * 255))
-      draw_polygon(self._rect, lane_line.projected_points + offset, color)
+      points = lane_line.projected_points
+      draw_polygon(self._rect, points if offset is None else points + offset, color)
 
     for i, road_edge in enumerate(self._road_edges):
       if road_edge.projected_points.size == 0:
@@ -426,7 +325,8 @@ class ModelRenderer(ModelGeometry, Widget):
 
       # if closest lane lines are not confident, make road edges green
       color = self._get_ll_color(float(1.0 - self._road_edge_stds[i]), float(self._lane_line_probs[i + 1]) < 0.25, i == 0)
-      draw_polygon(self._rect, road_edge.projected_points + offset, color)
+      points = road_edge.projected_points
+      draw_polygon(self._rect, points if offset is None else points + offset, color)
 
   def _draw_path(self, sm):
     """Draw path with dynamic coloring based on mode and throttle state."""
@@ -450,7 +350,9 @@ class ModelRenderer(ModelGeometry, Widget):
     if not getattr(self, '_paint', True):
       return
 
-    path_pts = self._path.projected_points + np.array([self._rect.x, self._rect.y], dtype=np.float32)
+    path_pts = self._path.projected_points
+    if self._rect.x or self._rect.y:
+      path_pts = path_pts + np.array([self._rect.x, self._rect.y], dtype=np.float32)
     if mode == "rainbow":
       draw_polygon(self._rect, path_pts, gradient=self._rainbow_path.gradient())
       return
@@ -488,16 +390,6 @@ class ModelRenderer(ModelGeometry, Widget):
       else:
         draw_polygon(self._rect, path_pts, gradient=gradient)
 
-  def _draw_lead_indicator(self):
-    offset = np.array([self._rect.x, self._rect.y], dtype=np.float32)
-    for lead in self._lead_vehicles:
-      if not lead.bar.size or lead.fade_filter.x <= 0:
-        continue
-      color = lead_marker_color(self.road_style, lead.fade_filter.x)
-      draw_polygon(self._rect, lead.bar + offset, color if color is not None else rl.Color(255, 255, 255, int(255 * lead.fade_filter.x)))
-
-
-
   @staticmethod
   def _get_path_length_idx(pos_x_array: np.ndarray, path_height: float) -> int:
     """Get the index corresponding to the given path height"""
@@ -512,6 +404,9 @@ class ModelRenderer(ModelGeometry, Widget):
     """Convert 3D line to 2D polygon for rendering."""
     if line.shape[0] == 0:
       return np.empty((0, 2), dtype=np.float32)
+
+    if project_ribbons is not None and max_idx >= 0 and self._car_space_transform.dtype == line.dtype == np.float32:
+      return project_ribbons((line,), (y_off,), max_idx, (z_off,), not allow_invert, self._car_space_transform, self._clip_region)[0]
 
     # Slice points and filter non-negative x-coordinates
     points = line[:max_idx + 1]
@@ -542,6 +437,8 @@ class ModelRenderer(ModelGeometry, Widget):
 
     # Define clip region bounds
     clip = self._clip_region
+    if clip is None:
+      return np.empty((0, 2), dtype=np.float32)
     x_min, x_max = clip.x, clip.x + clip.width
     y_min, y_max = clip.y, clip.y + clip.height
 
@@ -577,18 +474,29 @@ class ModelRenderer(ModelGeometry, Widget):
   def _map_lines_to_polygons(self, lines: list[np.ndarray], widths: list[float], max_idx: int,
                              *, z_offsets: tuple[float, ...] | None = None, invert_last: bool = False) -> list[np.ndarray]:
     """Project clipped lane/edge pairs together while preserving per-line masks."""
-    points = [line[:max_idx + 1][line[:max_idx + 1, 0] >= 0] for line in lines]
+    if project_ribbons is not None and max_idx >= 0 and self._car_space_transform.dtype == np.float32 and all(line.dtype == np.float32 for line in lines):
+      return project_ribbons(lines, widths, max_idx, z_offsets, invert_last, self._car_space_transform, self._clip_region)
+    points = [line[:max_idx + 1] for line in lines]
     counts = [len(line) for line in points]
-    total = sum(counts)
+    if not sum(counts):
+      return [np.empty((0, 2), dtype=np.float32) for _ in lines]
+    joined = np.concatenate(points)
+    forward = joined[:, 0] >= 0
+    if not forward.all():
+      starts = np.cumsum([0, *counts])
+      counts = [np.count_nonzero(forward[a:b]) for a, b in zip(starts[:-1], starts[1:], strict=True)]
+      joined = joined[forward]
+    total = len(joined)
     if total == 0:
       return [np.empty((0, 2), dtype=np.float32) for _ in lines]
-    offsets = np.zeros((2, total, 3), dtype=np.float32)
-    offsets[1, :, 1] = np.repeat(widths, counts)
-    offsets[0, :, 1] = -offsets[1, :, 1]
+    dtype = np.float32 if joined.dtype == np.float32 else np.result_type(joined.dtype, np.float32)
+    expanded = np.empty((2, total, 3), dtype=dtype)
+    expanded[:] = joined
+    widths_at_points = np.repeat(np.asarray(widths, dtype=np.float32), counts)
+    expanded[0, :, 1] -= widths_at_points
+    expanded[1, :, 1] += widths_at_points
     if z_offsets is not None:
-      offsets[:, :, 2] = np.repeat(z_offsets, counts)
-    joined = np.concatenate(points)
-    expanded = joined[None, :, :] + offsets
+      expanded[:, :, 2] += np.repeat(np.asarray(z_offsets, dtype=np.float32), counts)
     # Keep matrix grouping stable when radar changes only the path endpoint.
     if invert_last and z_offsets is not None:
       lane_count = total - counts[-1]
@@ -604,20 +512,24 @@ class ModelRenderer(ModelGeometry, Widget):
     np.divide(proj[:2, 0], proj[2, 0][None, :], out=left, where=valid[None, :])
     np.divide(proj[:2, 1], proj[2, 1][None, :], out=right, where=valid[None, :])
     clip = self._clip_region
+    if clip is None:
+      return [np.empty((0, 2), dtype=np.float32) for _ in lines]
     keep = valid & ((left[0] >= clip.x) & (left[0] <= clip.x + clip.width) &
             (left[1] >= clip.y) & (left[1] <= clip.y + clip.height) &
             (right[0] >= clip.x) & (right[0] <= clip.x + clip.width) &
             (right[1] >= clip.y) & (right[1] <= clip.y + clip.height))
+    # Compact once for all ribbons, preserving the left and right chains.
+    left, right = left[:, keep].T, right[:, keep].T
+    ends = np.cumsum(counts)
+    retained = np.searchsorted(np.flatnonzero(keep), ends)
     polygons = []
     start = 0
-    for index, count in enumerate(counts):
-      end = start + count
-      l = left[:, start:end][:, keep[start:end]]
-      r = right[:, start:end][:, keep[start:end]]
-      if invert_last and index == len(counts) - 1 and l.shape[1] > 1:
-        ascending = l[1] == np.minimum.accumulate(l[1])
-        l, r = l[:, ascending], r[:, ascending]
-      polygons.append(np.vstack((l.T, r[:, ::-1].T)).astype(np.float32, copy=False) if l.shape[1] else np.empty((0, 2), dtype=np.float32))
+    for index, end in enumerate(retained):
+      l, r = left[start:end], right[start:end]
+      if invert_last and index == len(counts) - 1 and len(l) > 1:
+        ascending = l[:, 1] == np.minimum.accumulate(l[:, 1])
+        l, r = l[ascending], r[ascending]
+      polygons.append(np.concatenate((l, r[::-1])).astype(np.float32, copy=False))
       start = end
     return polygons
 

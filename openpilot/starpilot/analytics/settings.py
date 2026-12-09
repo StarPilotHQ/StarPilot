@@ -81,14 +81,22 @@ def _fields(rows: Iterable[tuple[str, object]]) -> dict[str, Scalar]:
   result: dict[str, Scalar] = {}
   truncated = False
   count = 0
+  encoded_size = 0
   for suffix in sorted(records):
     fields = {f"valid_{suffix}": False, f"default_known_{suffix}": False} if suffix in collisions else records[suffix]
-    candidate = {**result, **fields}
-    if (count >= MAX_SETTINGS or len(candidate) > MAX_FIELDS or
-        len(json.dumps(candidate, allow_nan=False).encode()) > MAX_BYTES - 128):
+    if count >= MAX_SETTINGS:
       truncated = True
       break
-    result = candidate
+    # With default JSON separators, merging two nonempty objects replaces "}{" with ", ".
+    added_size = len(json.dumps(fields, allow_nan=False))
+    overlap = result.keys() & fields
+    if overlap:
+      added_size -= len(json.dumps({key: result[key] for key in overlap}, allow_nan=False))
+    if len(result) + len(fields) - len(overlap) > MAX_FIELDS or encoded_size + added_size > MAX_BYTES - 128:
+      truncated = True
+      break
+    encoded_size += added_size
+    result.update(fields)
     count += 1
   return {**result, "settings_schema_version": 1.0, "settings_count": float(count), "settings_truncated": truncated}
 

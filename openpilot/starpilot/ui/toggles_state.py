@@ -65,8 +65,8 @@ class TogglesInput:
             ToggleKey.DISENGAGE_ACCELERATOR, None, ToggleKey.LANE_DEPARTURE,
             ToggleKey.ALWAYS_ON_DM, ToggleKey.RIGHT_HAND_DRIVING, ToggleKey.RECORD_FRONT,
             ToggleKey.RECORD_AUDIO, ToggleKey.METRIC)
-    if 0 <= row < len(rows) and rows[row] is not None and x >= 1790:
-      key = rows[row]
+    key = rows[row] if 0 <= row < len(rows) else None
+    if key is not None and x >= 1790:
       if key in state.unavailable:
         return None
       return ToggleRequest(key=key, value=not getattr(state, key.value))

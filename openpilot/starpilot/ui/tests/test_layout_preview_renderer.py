@@ -11,7 +11,7 @@ import zlib
 
 from openpilot.starpilot.ui.layout_preview_renderer import LayoutPreviewRenderer, _Canvas, _DriverMonitorArt, _png_rgba, sample_state
 from openpilot.starpilot.ui.layout_preview_sidebar import SAMPLE_METRICS, metric_rects, render_sidebar
-from openpilot.starpilot.ui.onroad_customization import default_document
+from openpilot.starpilot.ui.onroad_customization import default_document, fit_to_road
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.raylib import rl
@@ -31,7 +31,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
         state = canvas.render.call_args.args[0]
         self.assertEqual(state.viewport_width, width)
         self.assertIs(state.appearance.show_developer_sidebar, sidebar)
-        self.assertEqual(state.customization, document)
+        self.assertEqual(state.customization, fit_to_road(document, width))
         renderer({**payload, 'art': 'backdrop'})
         self.assertEqual(canvas.render.call_args.args[0].viewport_width, width)
         renderer({**payload, 'art': True})
@@ -53,7 +53,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     with ExitStack() as stack:
       for name in ('begin_texture_mode', 'clear_background', 'end_texture_mode', 'image_format', 'image_flip_vertical', 'unload_image'):
         stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.rl.' + name))
-      stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.rl.load_image_from_texture', return_value=NS(data=pixels)))
+      stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.load_render_target', return_value=NS(data=pixels)))
       stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer._png_rgba', return_value=b'png'))
       sidebar = stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.render_sidebar'))
       canvas.render(state, 'engaged')
@@ -125,7 +125,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     with patch('openpilot.starpilot.ui.layout_preview_renderer.rl.is_window_ready', return_value=True), \
          patch('openpilot.starpilot.ui.layout_preview_renderer._Canvas') as canvas_type:
       renderer = LayoutPreviewRenderer()
-      for sidebar, art, width, viewport in ((False, None, 2160, 2160), (True, None, 1860, 1860), (False, True, 1860, 2160)):
+      for sidebar, art, viewport in ((False, None, 2160), (True, None, 1860), (False, True, 2160)):
         payload = {'profile': 'large', 'scene': 'engaged', 'document': {**document, 'developerSidebar': sidebar}}
         if art:
           payload['art'] = True
@@ -135,8 +135,8 @@ class LayoutPreviewRendererTests(unittest.TestCase):
         state = call.call_args.args[0]
         large = state.customization['layouts']['large']
         self.assertEqual(state.viewport_width, viewport)
-        self.assertEqual(large['cruise_limits']['x'], 2130 - card if width == 2160 else 1830 - card)
-        self.assertEqual(large['steering_wheel']['x'], -270 if width == 2160 else 30)
+        self.assertEqual(large['cruise_limits']['x'], 2130 - card if viewport == 2160 else 1830 - card)
+        self.assertEqual(large['steering_wheel']['x'], -270 if viewport == 2160 else 30)
       renderer.close()
 
   def test_fixed_scenes_have_no_camera_or_live_input(self):
@@ -169,20 +169,22 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     self.assertTrue(manual.experimental_enabled)
     self.assertIsNone(manual.visual_preview)
     self.assertIsNone(manual.conditional_effective)
-    for scene, reason in (("cem_stop_light", "STOP LIGHT"), ("cem_lead", "LEAD"), ("cem_curve", "CURVE")):
+    for scene, reason, caption in (("cem_stop_light", "STOP LIGHT", "Stopping"),
+                                   ("cem_lead", "LEAD", "Lead vehicle"), ("cem_curve", "CURVE", "Curve")):
       with self.subTest(scene=scene):
         sample = sample_state(scene, document)
         self.assertTrue(sample.experimental_enabled)
+        assert sample.visual_preview is not None
         self.assertEqual(sample.visual_preview.cem_reason, reason)
         self.assertIsNone(sample.conditional_effective)
+        assert sample.visual_preview is not None
         self.assertTrue(sample.visual_preview.layout_sample)  # Drawn as the car would, without replay labels.
         from openpilot.starpilot.ui.onroad_conditional import status
         # The gauge still reads the real reason, but the mode caption itself is not drawn in the editor.
         observed = status(sample)
         assert observed is not None
         family, detail, _ = observed
-        self.assertEqual(family, "CEM")
-        self.assertFalse(detail.startswith("PREVIEW"))
+        self.assertEqual((family, detail), ("E2E", caption))
     self.assertEqual(sample_state("cem_lead", document).speed_mps, 0.0)
     with self.assertRaises(ValueError):
       sample_state("live", document)
@@ -254,11 +256,17 @@ class LayoutPreviewRendererTests(unittest.TestCase):
                      torque_bar=NS(_torque_filter=NS(x=0.0), _alpha_filter=NS(x=0.0))), create=True))
     braking = sample_state("braking", default_document())
     canvas._settle(braking)
+    assert canvas.view is not None
     self.assertTrue(canvas.view.compact_hud._was_cruise_active)
+    assert canvas.view is not None
     self.assertEqual(canvas.view.compact_hud._set_speed_alpha.x, 1.0)
+    assert canvas.view is not None
     self.assertGreater(canvas.view.compact_hud._wheel_alpha.x, 200)
+    assert canvas.view is not None
     self.assertEqual(canvas.view.compact_hud._wheel_y.x, 0.0)
+    assert canvas.view is not None
     self.assertEqual(canvas.view.torque_bar._torque_filter.x, braking.torque_utilization)
+    assert canvas.view is not None
     self.assertEqual(canvas.view.torque_bar._alpha_filter.x, 1.0)
 
   def test_preview_uses_runtime_monitor_occlusion_for_default_and_moved_widgets(self):
@@ -286,6 +294,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
       matrix.reset_mock()
       canvas.monitor.renderer._render.reset_mock()
       state.customization["layouts"]["compact"]["driver_monitor"].update(x=16, y=10)
+      assert canvas.view is not None
       canvas.view.compact_hud._set_speed_alpha.x = 0.0
       canvas._render_driver_monitor(rl.Rectangle(), state)
       canvas.monitor.renderer._render.assert_called_once()

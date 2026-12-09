@@ -8,6 +8,7 @@ from opendbc.car.honda.interface import CarInterface
 from opendbc.car.honda.radar_interface import RadarInterface
 from opendbc.car.honda.tests.test_bosch_a_radar import sweep, make_f0, make_aux
 from opendbc.car.honda.values import CAR
+from openpilot.common.test import require_value
 from openpilot.cereal import messaging
 from openpilot.selfdrive.controls.radard import RadarD
 from openpilot.starpilot.car.honda.tests.test_radar_pipeline import source_tick
@@ -50,6 +51,7 @@ def test_decoder_coast_and_floor_keep_geometry_without_kalman_measurements(ident
     source_tick(sm, i, rr, speed=20, probability=0.99, distance=50)
     radar.update(sm, sm['radarTracks'])
     assert track.cnt == count and track.kf.x == state and not track.measured
+    assert radar.radar_state is not None
     assert radar.radar_state.leadOne.radar
   rr = decoder.update([(3_000_000_000, [])])
   source_tick(sm, 20, rr, speed=20)
@@ -73,7 +75,9 @@ def test_floor_born_stopped_object_uses_closing_range_fit_in_planner_lead(identi
   track = radar.tracks[1]
   assert point.vRel < -19.5 and not point.deprecated.measured
   assert track.cnt == 0 and not track.measured
+  assert radar.radar_state is not None
   assert radar.radar_state.leadOne.radar
+  assert radar.radar_state is not None
   assert radar.radar_state.leadOne.vLeadK < 0.5
   assert track.kf.x[0][0] == 8.0
   from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc
@@ -130,9 +134,10 @@ def test_sustained_rejections_bound_history_without_changing_points(identity, re
   decoder = RadarInterface(cp)
   for batch, original in zip(batches, expected, strict=True):
     assert decoder.update(batch).to_bytes() == original
+  assert decoder.bosch_a is not None
   track = decoder.bosch_a._tracks[1]
   run = track.rejected_run if rejected_range else track.inconsistent_run
-  original_run = reference.bosch_a._tracks[1].rejected_run if rejected_range else reference.bosch_a._tracks[1].inconsistent_run
+  original_run = require_value(reference.bosch_a)._tracks[1].rejected_run if rejected_range else require_value(reference.bosch_a)._tracks[1].inconsistent_run
   assert len(original_run) > 250
   assert len(run) <= 2 + max(decoder_module.BOSCH_A_REANCHOR_WINDOW, math.ceil(BOSCH_A_FREQ_HZ * decoder_module.BOSCH_A_COAST_FIT_WINDOW_S))
   assert run[0] == original_run[0]

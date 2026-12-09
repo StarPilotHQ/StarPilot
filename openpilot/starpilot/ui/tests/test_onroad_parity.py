@@ -9,6 +9,8 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.selfdrive.ui.mici.onroad import model_renderer as native_model
 from openpilot.selfdrive.ui.ui_state import UIStatus
+from openpilot.starpilot.ui import path_markers
+from openpilot.starpilot.ui.path_markers import PathMarkerInput
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets
 from openpilot.starpilot.ui.onroad_border import render_compact_turn_signals
@@ -50,12 +52,58 @@ def test_confidence_uses_model_probabilities_and_marks_unknown_as_unknown():
     assert gradient.call_args.args[4].r == 50
 
 
+def test_stationary_confidence_ball_tracks_native_color_with_no_movement():
+  from openpilot.selfdrive.ui.mici.onroad import confidence_ball
+  from openpilot.system.ui.lib.application import gui_app
+
+  with patch.object(gui_app, '_target_fps', 20):
+    native = confidence_ball.ConfidenceBall()
+    widget = MiciSidebarWidgets()
+  rect = rl.Rectangle(476, 0, 60, 80)
+  native._rect = rect
+  model = NS(meta=NS(disengagePredictions=NS(brakeDisengageProbs=[0.05], steerOverrideProbs=[0.05])))
+  native_ui = NS(status=UIStatus.ENGAGED, sm={'modelV2': model})
+  colors = set()
+  stamp = 1_000_000_000
+  with patch.object(confidence_ball, 'ui_state', native_ui), patch.object(confidence_ball, 'draw_circle_gradient') as moving, \
+       patch.object(rl, 'draw_rectangle_gradient_v') as stationary, patch.object(rl, 'draw_ring'):
+    for status, lateral, brake, steer, count in (
+        (UIStatus.ENGAGED, True, 0.05, 0.05, 30),
+        (UIStatus.OVERRIDE, True, 0.05, 0.05, 10),
+        (UIStatus.DISENGAGED, False, 0.05, 0.05, 30),
+        (UIStatus.DISENGAGED, True, 0.6, 0.2, 35),
+        (UIStatus.ENGAGED, True, 0.8, 0.8, 35),
+        (UIStatus.ENGAGED, True, 0.05, 0.05, 30)):
+      native_ui.status = status
+      native._render_lateral_active = lateral
+      model.meta.disengagePredictions.brakeDisengageProbs = [brake]
+      model.meta.disengagePredictions.steerOverrideProbs = [steer]
+      for _ in range(count):
+        native._update_state()
+        native._render(None)
+        widget._confidence_ball(rect, road(lateral_active=lateral, model_confidence=_model_confidence(model),
+                                          stock_confidence_source_fresh=True, stock_confidence_source_stamp_ns=stamp,
+                                          stock_confidence_drive_frame=1, model_confidence_engaged=status == UIStatus.ENGAGED,
+                                          model_confidence_overriding=status == UIStatus.OVERRIDE))
+        assert widget._confidence_filter.x == native._confidence_filter.x
+        assert stationary.call_args.args[:4] == (488, 22, 36, 36)
+        color = stationary.call_args.args[4]
+        rgb = (color.r, color.g, color.b)
+        stock_color = moving.call_args.args[-2]
+        assert rgb == (stock_color.r, stock_color.g, stock_color.b)
+        colors.add(rgb)
+        stamp += 50_000_000
+  assert colors == {(0, 255, 204), (255, 200, 0), (255, 0, 21), (255, 255, 255), (50, 50, 50)}
+
+
 def test_aol_model_geometry_uses_fresh_lateral_display_context(monkeypatch):
   renderer = native_model.ModelRenderer.__new__(native_model.ModelRenderer)
-  renderer._render_lateral_active = False
+  renderer.road_style = {}
+  renderer._init_markers()
+  renderer._markers = PathMarkerInput()
   renderer._torque_filter = Mock()
+  renderer._disengaged_path_alpha = native_model.FirstOrderFilter(0.0, 0.1, 1 / 60)
   renderer._transform_dirty = False
-  renderer._lead_indicator_enabled = False
   monkeypatch.setattr(renderer, '_path', NS(raw_points=np.array([[1.0, 0.0, 0.0]], dtype=np.float32)), raising=False)
   renderer._draw_lane_lines = Mock()
   renderer._draw_path = Mock()
@@ -71,22 +119,22 @@ def test_aol_model_geometry_uses_fresh_lateral_display_context(monkeypatch):
       return values[key]
   source = SubMaster()
   source.recv_frame, source.updated, source.valid = sm.recv_frame, sm.updated, sm.valid
-  ui = NS(sm=source, started_frame=1, status=UIStatus.DISENGAGED, display_time_ns=lambda: 1_000_000_000)
-  with patch.object(native_model, 'ui_state', ui):
+  ui = NS(sm=source, CP=None, started=True, started_frame=1, status=UIStatus.DISENGAGED, display_time_ns=lambda: 1_000_000_000)
+  with patch.object(native_model, 'ui_state', ui), patch.object(path_markers, 'ui_state', ui):
     renderer._render(rl.Rectangle(0, 0, 476, 240))
     renderer._draw_lane_lines.assert_not_called()
-    renderer._render_lateral_active = True
+    renderer._markers = PathMarkerInput(lateral_active=True)
     renderer._render(rl.Rectangle(0, 0, 476, 240))
     renderer._draw_lane_lines.assert_called_once()
     renderer._draw_path.assert_called_once_with(source)
     assert renderer._visual_status() == UIStatus.ENGAGED
-    renderer._render_lateral_active = False
+    renderer._markers = PathMarkerInput()
     assert renderer._visual_status() == UIStatus.DISENGAGED
 
 
 def test_aol_lane_and_path_colors_do_not_use_disengaged_black(monkeypatch):
   renderer = native_model.ModelRenderer.__new__(native_model.ModelRenderer)
-  renderer._render_lateral_active = False
+  renderer._markers = PathMarkerInput()
   monkeypatch.setattr(renderer, '_torque_filter', NS(x=0.0), raising=False)
   renderer._rect = rl.Rectangle(0, 0, 476, 240)
   monkeypatch.setattr(renderer, '_path', NS(projected_points=np.array([[10.0, 10.0], [20.0, 20.0]], dtype=np.float32)), raising=False)
@@ -97,11 +145,12 @@ def test_aol_lane_and_path_colors_do_not_use_disengaged_black(monkeypatch):
   renderer._experimental_mode = True
   monkeypatch.setattr(renderer, '_exp_gradient', NS(colors=[]), raising=False)
   ui = NS(status=UIStatus.DISENGAGED, params=Mock(), display_time_ns=lambda: 1_000_000_000)
-  with patch.object(native_model, 'ui_state', ui), patch.object(native_model, 'draw_polygon') as polygon:
+  with patch.object(native_model, 'ui_state', ui), patch.object(path_markers, 'ui_state', ui), \
+       patch.object(native_model, 'draw_polygon') as polygon:
     assert renderer._get_ll_color(0.7, True, True).r == 0
     renderer._draw_path({'longitudinalPlan': NS(allowThrottle=True)})
     assert polygon.call_args.args[2].a == 90
-    renderer._render_lateral_active = True
+    renderer._markers = PathMarkerInput(lateral_active=True)
     assert renderer._get_ll_color(0.7, True, True).g == 255
     renderer._draw_path({'longitudinalPlan': NS(allowThrottle=True)})
     assert polygon.call_args.args[2].r == 255
@@ -149,8 +198,10 @@ def test_configured_cem_idle_and_unknown_reason_use_original_couch():
     base = road(longitudinal_active=True, conditional_configured=ModeChoice.CEM, experimental_enabled=True)
     for value in (None, unknown, inactive):
       widget._conditional(rl.Rectangle(476, 80, 60, 80), replace(base, conditional_effective=value))
-    widget._conditional(rl.Rectangle(476, 80, 60, 80), replace(base, conditional_effective=inactive, conditional_configured=None))
-    assert couch.call_count == 4
+    assert couch.call_count == 3
+    with patch.object(widget, '_gibbous_icon') as moon:
+      widget._conditional(rl.Rectangle(476, 80, 60, 80), replace(base, conditional_effective=inactive, conditional_configured=None))
+      moon.assert_called_once()
     manual_e.assert_not_called()
 
 
@@ -189,7 +240,7 @@ def test_valid_vision_limit_has_persistent_sign_without_action_receipt():
     renderer._speed_limit_sign(shown)
     fill.assert_not_called()
     outline.assert_called_once()
-    assert outline.call_args.args[:2] == (384, 90)
+    assert outline.call_args.args[:2] == (378, 90)
     assert [call.args[0] for call in foreground_calls(fonts.draw)] == ['VISION', '55']
     outline.reset_mock()
     renderer._speed_limit_sign(replace(shown, speed_limit=SpeedLimitObservation(kind=ObservationKind.STALE)))
@@ -243,7 +294,7 @@ def test_compact_pending_label_and_buttons_follow_the_sign():
     view._slc_actions(state)
   assert [call.args[0] for call in foreground_calls(view.fonts.draw) if call.args[0] in ('ACCEPT', 'REJECT')] == ['ACCEPT', 'REJECT']
   button.assert_not_called()
-  assert slc_controls(Profile.COMPACT, state)[0].bounds == (156., 48., 306., 160.)
+  assert slc_controls(Profile.COMPACT, state)[0].bounds == (155., 42., 305., 154.)
 
 
 def test_fresh_physical_blinker_uses_upstream_art_without_optional_border():

@@ -238,8 +238,12 @@ def _control_reconstructible(control, stamp):
   from openpilot.starpilot.flm.route_recording import schema_base
 
   schema = getattr(control, 'stage_schema_revision', '')
-  return bool((schema_base(schema) or schema) == 'torque-selected-stage-snapshot-v1'
-              and inputs.get('active') == 1.0 and inputs.get('safety_limited') in (0.0, 1.0))
+  schema_kind = schema_base(schema) or schema
+  if inputs.get('active') != 1.0 or inputs.get('safety_limited') not in (0.0, 1.0):
+    return False
+  return schema_kind == 'torque-selected-stage-snapshot-v1' or (
+    schema_kind == 'pid-selected-stage-snapshot-v2' and inputs.get('curvature_limited') == 0.0
+  )
 
 
 def continuous_control_window(window, timeline, metadata_for, expected):
@@ -284,7 +288,6 @@ def collect_route_inputs(root, route, *, permitted, walker=None, isolate_segment
   windows = {}
   stable_windows = {}
   baseline_tracking = {}
-  baseline_qualified = {}
   bookends = {}
   raw_windows = {}
   context_metadata = {}
@@ -326,6 +329,8 @@ def collect_route_inputs(root, route, *, permitted, walker=None, isolate_segment
   def consume(segment, events):
     if isolate_segments:
       state['context'] = None  # Partial sections cannot inherit metadata across a missing section.
+    baseline_qualified = {}
+    segment_windows = {}
     companions = {}
     rows = {}
     controls = []
@@ -452,19 +457,23 @@ def collect_route_inputs(root, route, *, permitted, walker=None, isolate_segment
           run_context = context
         for context, runs in selected.items():
           for qualified in runs:
-            for duration, destination in ((2_000_000_000, windows), (6_000_000_000, stable_windows)):
+            for duration, destination in ((2_000_000_000, segment_windows), (6_000_000_000, stable_windows)):
               for window in whole_windows(tuple(qualified), duration_ns=duration):
                 if continuous_control_window(window, timeline, metadata_for, context_metadata[context]):
                   destination.setdefault(context, []).append(window)
                 else:
                   counts['whole_control_window_refusals'] += 1
 
-    # Known-zero proposals and their controller checks use the same original
-    # endpoints. Every intervening envelope still has to pass independently.
-    for context in baseline_tracking:
-      # Keep the published collection separate from the next segment's
-      # continuous-window appends; aliasing duplicates original identities.
-      windows[context] = list(baseline_qualified[context])
+    # Prefer checks on the observed baseline grid where the two grids overlap.
+    # Keep disjoint continuous windows, including in segments without a six-second baseline.
+    for context in baseline_qualified.keys() | segment_windows.keys():
+      baseline = baseline_qualified.get(context, ())
+      standalone = [
+        window for window in segment_windows.get(context, ())
+        if all(window.points[-1].mono_ns < child.points[0].mono_ns or child.points[-1].mono_ns < window.points[0].mono_ns
+               for child in baseline)
+      ]
+      windows.setdefault(context, []).extend(sorted([*baseline, *standalone], key=lambda w: w.points[0].mono_ns))
     if sum(map(len, windows.values())) + sum(map(len, stable_windows.values())) + sum(map(len, baseline_tracking.values())) > MAX_WINDOWS:
       raise ValueError('Whole-drive tracking window bound exceeded')
 
@@ -527,13 +536,25 @@ def collect_latest_steering_inputs(params, root, *, permitted, selected_route=No
   return route, collected
 
 
-def analyze_latest(params, root, previous, *, permitted, selected_route=None, evidence_bank=None, history_identity=None, on_progress=None):
+def analyze_latest(params, root, previous, *, permitted, selected_route=None, evidence_bank=None, history_identity=None, on_progress=None,
+                   on_inputs=None, refresh_inputs=None):
   permitted = route_permission(permitted)
   progress = {'on_progress': on_progress} if on_progress is not None else {}
-  if selected_route is None:
+  if refresh_inputs is not None:
+    from openpilot.starpilot.flm.offroad_route import verify_completed_source, _reading_progress
+
+    if selected_route is None:
+      raise ValueError('Selected original route required for evidence refresh')
+    route, collected = selected_route, refresh_inputs
+    sections = len(collected.receipt.segments)
+    _reading_progress(on_progress, 'verifying', sections, sections)
+    verify_completed_source(root, route, receipt=collected.receipt, permitted=permitted)
+  elif selected_route is None:
     route, collected = collect_latest_steering_inputs(params, root, permitted=permitted, **progress)
   else:
     route, collected = collect_latest_steering_inputs(params, root, permitted=permitted, selected_route=selected_route, **progress)
+  if on_inputs is not None:
+    on_inputs(collected)
   if on_progress is not None:
     from openpilot.starpilot.flm.offroad_route import _reading_progress
     _reading_progress(on_progress, 'checking', len(collected.receipt.segments), len(collected.receipt.segments))

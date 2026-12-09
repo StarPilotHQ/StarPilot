@@ -241,8 +241,8 @@ def test_native_guidance_pulse_matches_original_sixty_hz_waveform():
   renderer._alpha_filter = FirstOrderFilter(1, .05, 1 / 60)
   renderer._turn_signal_alpha_filter = FirstOrderFilter(0, .3, 1 / 60)
   renderer._turn_signal_timer = 0.
-  renderer._txt_turn_signal_left = NS(width=104)
-  renderer._txt_turn_signal_right = NS(width=104, flipped=True)
+  renderer._txt_turn_signal_left = rl.Texture(width=104)
+  renderer._txt_turn_signal_right = rl.Texture(width=104)
   layout = native.AlertLayout(rl.Rectangle(0, 0, 476, 240),
                               native.IconLayout(renderer._txt_turn_signal_left, native.IconSide.left, 2, 5))
   original = FirstOrderFilter(0, .3, 1 / 60)
@@ -266,3 +266,45 @@ def test_translated_cjk_and_long_words_wrap_within_alert_width():
     lines = onroad_alerts._wrap_display(DisplayText(text), len, 8)
     assert all(len(line) <= 8 and isinstance(line, DisplayText) for line in lines)
     assert ''.join(lines).replace(' ', '') == text.replace(' ', '')
+
+
+@pytest.mark.parametrize('size', [AlertSize.SMALL, AlertSize.MID, AlertSize.FULL])
+@pytest.mark.parametrize('title,detail', [
+  ('Enhanced Stop', 'Press RES or accelerator to proceed'),
+  ('Calibration Invalid', 'Remount Device (Pitch: 3.7°, Yaw: -12.4°)'),
+  ('Calibration Invalid: Remount Device & Recalibrate', 'First instruction\nSecond instruction'),
+  ('Calibration', '再調整してください' * 6),
+])
+def test_compact_alert_wraps_all_text_inside_the_border(size, title, detail):
+  fonts = Mock(profile=Profile.COMPACT)
+  fonts.measure.side_effect = lambda line, role, size, **kw: NS(width=len(line) * size * .5, height=size)
+  renderer = onroad_alerts.AlertRenderer(fonts)
+  bounds = rl.Rectangle(0, 0, 476, 240)
+  with patch.object(rl, 'draw_rectangle'), patch.object(rl, 'draw_rectangle_gradient_v'):
+    renderer.render(bounds, OnroadAlert(size, title, detail))
+  rows = [call.args for call in fonts.draw.call_args_list]
+  for role, original in ((FontRole.DISPLAY, title), (FontRole.ROMAN, detail)):
+    lines = [line for line, r, *_ in rows if r == role]
+    assert ''.join(''.join(lines).split()) == ''.join(original.lower().split())
+  for line, role, font_size, x, y, _ in rows:
+    if role == FontRole.ROMAN:
+      assert font_size == 36
+    measured = fonts.measure(line, role, font_size)
+    assert 24 <= x <= x + measured.width <= 452
+    assert 0 <= y <= y + measured.height <= 228
+
+
+def test_subtitle_longer_than_a_screen_retains_every_line_at_reading_size():
+  fonts = Mock(profile=Profile.COMPACT)
+  fonts.measure.side_effect = lambda line, role, size, **kw: NS(width=len(line)*size*.5, height=size)
+  renderer = onroad_alerts.AlertRenderer(fonts)
+  text = ' '.join(f'instruction{i}' for i in range(28))
+  pages = renderer._layout_rows('Enhanced Stop', text, 428, 210)
+  assert len(pages) > 1
+  assert [word for page in pages for line, role, *_ in page if role == FontRole.ROMAN for word in line.split()] == text.split()
+  for page in pages:
+    assert page[0][0] == 'Enhanced Stop'
+    for _, role, size, _, y in page:
+      assert 0 <= y <= 210 - size
+      if role == FontRole.ROMAN:
+        assert size == 36

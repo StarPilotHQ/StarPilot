@@ -1,14 +1,8 @@
 """Grouped physical main/gas/LDA owners, retaining native common health."""
-import unittest
 from opendbc.safety.tests import test_hyundai_kona_lda_aol as kona
 
 
-class TestHyundaiGroupedNonSccAol(unittest.TestCase):
-  setUp = kona.TestHyundaiKonaLdaAol.setUp
-  tearDown = kona.TestHyundaiKonaLdaAol.tearDown
-  reset = kona.TestHyundaiKonaLdaAol.reset
-  rx = kona.TestHyundaiKonaLdaAol.rx
-  request = kona.TestHyundaiKonaLdaAol.request
+class TestHyundaiGroupedNonSccAol(kona.KonaAolFixture):
   def grouped_feed(self, word, main=False, source=None, pressed=False, engagement_source=True):
     self.safety.set_timer(self.now)
     count = self.counter

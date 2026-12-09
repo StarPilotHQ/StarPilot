@@ -26,6 +26,7 @@ def case(tmp_path):
   from openpilot.starpilot.lateral.turn_initiation_preferences import KEY
   params.put_bool(KEY, True, block=True)
   owner = TurnIntent(params, cp)
+  assert owner.guidance is not None
   owner.guidance.sample(NOW - 1)
   return owner, sm
 

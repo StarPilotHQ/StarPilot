@@ -9,6 +9,7 @@ import unittest
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.structs import car
 from openpilot.starpilot.lateral.learning_preferences import KEY as LEARNING_KEY, LEGACY_KEY as LEARNING_LEGACY_KEY, replace_preference
+from openpilot.system.manager.process import PythonProcess
 from openpilot.system.manager.process_config import managed_processes
 from opendbc.car.gm.values import CAR as GM
 from opendbc.car.hyundai.values import CAR as HKG
@@ -97,7 +98,7 @@ class TestAutomaticLearningSource(unittest.TestCase):
         for frame in range(20):
           now = NOW + frame * 10_000_000
           tune = source.sample(sm, now_ns=now, lat_active=True)
-          self.assertIsNotNone(tune)
+          assert tune is not None
           host.apply(controller, host.sample(sm, now_ns=now, lat_active=True, automatic=tune))
         self.assertGreater(controller.torque_params.latAccelFactor, cp.lateralTuning.torque.latAccelFactor)
         self.assertLess(controller.torque_from_lateral_accel(1., controller.torque_params), previous)
@@ -248,7 +249,9 @@ class TestDisabledLearnerProcess(unittest.TestCase):
     self.addCleanup(self.prefix.__exit__, None, None, None)
     self.params = Params()
     self.cp = car.CarParams.new_message(brand='hyundai', carFingerprint='HYUNDAI_IONIQ_6')
-    self.process = managed_processes['steerlearnerd']
+    process = managed_processes['steerlearnerd']
+    assert isinstance(process, PythonProcess)
+    self.process = process
 
   def test_default_still_runs_onroad_and_parked_analysis(self):
     assert self.process.should_run(True, self.params, self.cp)

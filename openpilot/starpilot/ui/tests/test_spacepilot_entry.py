@@ -158,6 +158,7 @@ def test_actual_c4_startup_redirect_only_yields_to_fresh_open_parked_game(monkey
   owner._prev_onroad, owner._prev_standstill = True, True
   owner._onroad_time_delay = 5.
   owner._onboarding_window = Mock()
+  owner._home_layout = Mock()
   page = object.__new__(native.SpacePilotPage)
   page.closed = condition == 'closed'
   page.session = Mock(stage=native.Stage.CLOSED if page.closed else native.Stage.VERIFYING)

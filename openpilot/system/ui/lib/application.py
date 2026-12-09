@@ -5,7 +5,10 @@ import queue
 import time
 import signal
 import sys
+import numpy as np
+
 from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.render_target import load_render_target
 import threading
 import platform
 import subprocess
@@ -95,7 +98,8 @@ FONT_SCALE = 1.242 if BIG_UI else 1.16
 
 ASSETS_DIR = files("openpilot.selfdrive").joinpath("assets")
 FONT_DIR = ASSETS_DIR.joinpath("fonts")
-EXTRA_FONT_CHARS = "–‑✓×°§•X⚙✕◀▶✔⌫⇧␣○●↳çêüñ–‑✓×°§•€£¥"
+EXTRA_FONT_CHARS = "–‑✓×°§•X⚙✕◀▶✔⌫⇧␣○●↳çêüñ€£¥²·—’“”…→−"
+_BASE_FONT_CHARS = frozenset(map(chr, range(32, 127))) | frozenset(EXTRA_FONT_CHARS)
 NOTO_FONTS = {
   "ja": "NotoSansCJKjp-Regular.otf",
   "ko": "NotoSansCJKkr-Regular.otf",
@@ -131,10 +135,18 @@ class TextAlignmentVertical(IntEnum):
 
 
 def font_fallback(font: rl.Font) -> rl.Font:
-  """Use a Noto fallback for languages not covered by Inter."""
-  if multilang.requires_font_fallback():
+  """Use a fallback atlas for CJK/Thai or languages switched past startup."""
+  if multilang.requires_font_fallback() or gui_app.needs_language_fallback():
     return gui_app.fallback_font()
   return font
+
+
+def _po_chars(language: str) -> set[str]:
+  chars = set(_BASE_FONT_CHARS)
+  po_path = TRANSLATIONS_DIR.joinpath(f"app_{language}.po")
+  if po_path.is_file():
+    chars.update(po_path.read_text(encoding="utf-8"))
+  return chars
 
 
 class MousePos(NamedTuple):
@@ -240,7 +252,10 @@ class GuiApplication:
     self._set_log_callback()
 
     self._fonts: dict[FontWeight, rl.Font] = {}
+    self._font_language: str = multilang.language
+    self._language_needs_fallback: bool = False
     self._fallback_fonts: dict[str, rl.Font] = {}
+    self._font_chars: set[str] = set()
     self._width = width if width is not None else GuiApplication._default_width()
     self._height = height if height is not None else GuiApplication._default_height()
 
@@ -281,6 +296,7 @@ class GuiApplication:
     self._mouse_history: deque[MousePosWithTime] = deque(maxlen=MOUSE_THREAD_RATE)
     self._show_touches = SHOW_TOUCHES
     self._show_fps = SHOW_FPS
+    self._dim_alpha = 0
     self._grid_size = GRID_SIZE
     self._frame_timing_enabled = UI_FRAME_TIMING
     self._collect_frame_timing: bool | None = None
@@ -303,6 +319,9 @@ class GuiApplication:
   def set_show_fps(self, show: bool):
     self._show_fps = show
     self._frame_timing_enabled = UI_FRAME_TIMING or show
+
+  def set_dim(self, dim: float) -> None:
+    self._dim_alpha = round(255 * max(0.0, min(1.0, dim)))
 
   def measure_frame_phase(self, name: str, callback: Callable, *args, **kwargs):
     enabled = self._frame_timing_enabled if self._collect_frame_timing is None else self._collect_frame_timing
@@ -350,6 +369,7 @@ class GuiApplication:
       rl.set_config_flags(flags)
 
       rl.init_window(self._scaled_width, self._scaled_height, title)
+      rl.set_trace_log_level(rl.TraceLogLevel.LOG_WARNING)
       if PC and not rl.is_window_ready():
         raise RuntimeError("Desktop UI window could not open; check the active monitor/display session")
 
@@ -399,7 +419,7 @@ class GuiApplication:
       self._load_fonts()
       self._patch_text_functions()
       self._patch_scissor_mode()
-      if BURN_IN_MODE and self._burn_in_shader is None:
+      if BURN_IN_MODE and self._burn_in_shader is None and not getattr(getattr(rl, "cpu", None), "software", False):
         self._burn_in_shader = rl.load_shader_from_memory(BURN_IN_VERTEX_SHADER, BURN_IN_FRAGMENT_SHADER)
 
       if not PC:
@@ -437,14 +457,18 @@ class GuiApplication:
 
   def _ffmpeg_writer_thread(self):
     """Background thread that writes frames to ffmpeg."""
+    frames, stop, process = self._ffmpeg_queue, self._ffmpeg_stop_event, self._ffmpeg_proc
+    stdin = process.stdin if process is not None else None
+    if frames is None or stop is None or stdin is None:
+      return
     while True:
       try:
-        data = self._ffmpeg_queue.get(timeout=1.0)
+        data = frames.get(timeout=1.0)
         if data is None:  # Sentinel to stop
           break
-        self._ffmpeg_proc.stdin.write(data)
+        stdin.write(data)
       except queue.Empty:
-        if self._ffmpeg_stop_event.is_set():
+        if stop.is_set():
           break
         continue
       except Exception:
@@ -525,7 +549,7 @@ class GuiApplication:
   def set_should_render(self, should_render: bool):
     self._should_render = should_render
 
-  def texture(self, asset_path: str, width: int | None = None, height: int | None = None,
+  def texture(self, asset_path: str, width: float | None = None, height: float | None = None,
               alpha_premultiply=False, keep_aspect_ratio=True, flip_x: bool = False) -> rl.Texture:
     if width is not None:
       width = round(width)
@@ -603,27 +627,24 @@ class GuiApplication:
   def close_ffmpeg(self):
     if self._ffmpeg_thread is not None:
       # Signal thread to stop, send sentinel, then wait for it to drain
-      self._ffmpeg_stop_event.set()
-      self._ffmpeg_queue.put(None)
+      if self._ffmpeg_stop_event is not None:
+        self._ffmpeg_stop_event.set()
+      if self._ffmpeg_queue is not None:
+        self._ffmpeg_queue.put(None)
       self._ffmpeg_thread.join(timeout=30)
 
     if self._ffmpeg_proc is not None:
-      self._ffmpeg_proc.stdin.flush()
-      self._ffmpeg_proc.stdin.close()
+      stdin = self._ffmpeg_proc.stdin
+      if stdin is not None:
+        stdin.flush()
+        stdin.close()
       try:
         self._ffmpeg_proc.wait(timeout=30)
       except subprocess.TimeoutExpired:
         self._ffmpeg_proc.terminate()
         self._ffmpeg_proc.wait()
 
-  def close(self):
-    if not rl.is_window_ready():
-      return
-
-    for cleanup in tuple(self._render_prepare.values()):
-      cleanup()
-    self._render_prepare.clear()
-
+  def unload_assets(self) -> None:
     for texture in self._textures.values():
       rl.unload_texture(texture)
     self._textures = {}
@@ -634,6 +655,18 @@ class GuiApplication:
     for font in self._fallback_fonts.values():
       rl.unload_font(font)
     self._fallback_fonts = {}
+    self._font_chars = set()
+    self._language_needs_fallback = False
+
+  def close(self):
+    if not rl.is_window_ready():
+      return
+
+    for cleanup in tuple(self._render_prepare.values()):
+      cleanup()
+    self._render_prepare.clear()
+
+    self.unload_assets()
 
     if self._render_texture is not None:
       rl.unload_render_texture(self._render_texture)
@@ -658,7 +691,7 @@ class GuiApplication:
   def last_mouse_event(self) -> MouseEvent:
     return self._last_mouse_event
 
-  def render(self, before_frame: Callable[[], None] | None = None):
+  def render(self, before_frame: Callable[[], None] | None = None, *, after_present: Callable[[], None] | None = None):
     try:
       if self._profile_render_frames > 0:
         import cProfile
@@ -723,8 +756,11 @@ class GuiApplication:
         for tick in self._nav_stack_ticks:
           tick()
 
-        # Only render top widgets
-        for widget in self._nav_stack[-self._nav_stack_widgets_to_render:]:
+        # Only render top widgets, and none under one covering the screen
+        widgets = self._nav_stack[-self._nav_stack_widgets_to_render:]
+        if widgets and widgets[-1].covers_screen:
+          widgets = widgets[-1:]
+        for widget in widgets:
           widget.render(rl.Rectangle(0, 0, self.width, self.height))
 
         frame_time = rl.get_frame_time()
@@ -756,6 +792,17 @@ class GuiApplication:
             else:
               rl.draw_texture_pro(texture, src_rect, dst_rect, rl.Vector2(0, 0), 0.0, rl.WHITE)
 
+        if BURN_IN_MODE and getattr(getattr(rl, 'cpu', None), 'software', False):
+          rl.cpu.target_raylib()
+          screen = rl.cpu.screen()
+          intensity = screen[:, :, 2].astype(np.int16)
+          screen[:, :, 0] = np.minimum(2 * intensity, 255)
+          screen[:, :, 1] = np.minimum(510 - 2 * intensity, 255)
+          screen[:, :, 2] = 0
+
+        if self._dim_alpha:
+          rl.draw_rectangle(0, 0, self._scaled_width, self._scaled_height, rl.Color(0, 0, 0, self._dim_alpha))
+
         if self._show_fps:
           rl.draw_fps(10, 10)
 
@@ -766,6 +813,8 @@ class GuiApplication:
           self._draw_grid()
 
         rl.end_drawing()
+        if after_present is not None:
+          after_present()
         if collect_timing:
           present_end = time.monotonic()
           present_cpu_end = time.thread_time()
@@ -775,8 +824,8 @@ class GuiApplication:
             (present_end - update_end) * 1000, (present_cpu_end - update_cpu_end) * 1000,
           )
 
-        if RECORD:
-          image = rl.load_image_from_texture(self._render_texture.texture)
+        if RECORD and self._render_texture is not None and self._ffmpeg_queue is not None:
+          image = load_render_target(self._render_texture)
           data_size = image.width * image.height * 4
           data = image.to_bytes(data_size)
           self._ffmpeg_queue.put(data)  # Async write via background thread
@@ -796,17 +845,33 @@ class GuiApplication:
   def font(self, font_weight: FontWeight = FontWeight.NORMAL) -> rl.Font:
     return self._fonts[font_weight]
 
+  @property
+  def loaded_fonts(self) -> dict[FontWeight, rl.Font]:
+    return dict(self._fonts)
+
+  def needs_language_fallback(self) -> bool:
+    if not self._fonts:
+      return False
+    language = multilang.language
+    if language != self._font_language:
+      self._font_language = language
+      self._language_needs_fallback = (
+        language not in FONT_FALLBACK_LANGUAGES and not (_po_chars(language) <= self._font_chars)
+      )
+    return self._language_needs_fallback
+
+  @property
+  def font_chars(self) -> set[str]:
+    return self._font_chars
+
   def fallback_font(self) -> rl.Font:
     language = multilang.language
     if language not in self._fallback_fonts:
-      chars = set(map(chr, range(32, 127))) | set(EXTRA_FONT_CHARS)
-      chars.update(TRANSLATIONS_DIR.joinpath(f"app_{language}.po").read_text(encoding="utf-8"))
-      codepoints = sorted(map(ord, chars))
-      with as_file(FONT_DIR) as fspath:
-        font = rl.load_font_ex((fspath / NOTO_FONTS[language]).as_posix(), 48,
-                               codepoints, len(codepoints))
-      rl.gen_texture_mipmaps(font.texture)
-      rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+      codepoints = sorted(map(ord, _po_chars(language)))
+      font_file = NOTO_FONTS.get(language, FontWeight.NORMAL)
+      font = self._load_font(font_file, 48, codepoints)
+      if self._fallback_fonts:
+        rl.rl_draw_render_batch_active()
       for previous in self._fallback_fonts.values():
         rl.unload_font(previous)
       self._fallback_fonts.clear()
@@ -821,24 +886,30 @@ class GuiApplication:
   def height(self):
     return self._height
 
-  def _load_fonts(self):
-    base_chars = set(map(chr, range(32, 127))) | set(EXTRA_FONT_CHARS)
-    unifont_chars = set(base_chars)
-    for language, code in multilang.languages.items():
-      unifont_chars.update(language)
-      if code not in FONT_FALLBACK_LANGUAGES:
-        base_chars.update(TRANSLATIONS_DIR.joinpath(f"app_{code}.po").read_text(encoding="utf-8"))
+  def _load_font(self, filename: str, size: int, codepoints: list[int], *, trilinear: bool = True) -> rl.Font:
+    with as_file(FONT_DIR) as fspath:
+      font = rl.load_font_ex((fspath / filename).as_posix(), size, codepoints, len(codepoints))
+    if trilinear:
+      rl.gen_texture_mipmaps(font.texture)
+      rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+    rl.release_font_glyph_images(font)
+    return font
 
+  def _load_fonts(self):
+    self._font_language = multilang.language
+    self._language_needs_fallback = False
+    base_chars = set(_BASE_FONT_CHARS) if self._font_language in FONT_FALLBACK_LANGUAGES else _po_chars(self._font_language)
+    unifont_chars = set(_BASE_FONT_CHARS)
+    for language in multilang.languages:
+      unifont_chars.update(language)
+
+    self._font_chars = base_chars
+    base_codepoints = sorted(map(ord, base_chars))
+    unifont_codepoints = sorted(map(ord, unifont_chars))
     for font_weight_file in FontWeight:
-      with as_file(FONT_DIR) as fspath:
-        unifont = font_weight_file == FontWeight.UNIFONT
-        codepoints = sorted(map(ord, unifont_chars if unifont else base_chars))
-        font = rl.load_font_ex((fspath / font_weight_file).as_posix(), 16 if unifont else 200,
-                               codepoints, len(codepoints))
-        if font_weight_file != FontWeight.UNIFONT:
-          rl.gen_texture_mipmaps(font.texture)
-          rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
-        self._fonts[font_weight_file] = font
+      unifont = font_weight_file == FontWeight.UNIFONT
+      codepoints = unifont_codepoints if unifont else base_codepoints
+      self._fonts[font_weight_file] = self._load_font(font_weight_file, 16 if unifont else 200, codepoints, trilinear=not unifont)
     if multilang.requires_font_fallback():
       self.fallback_font()
 
@@ -851,7 +922,7 @@ class GuiApplication:
       font = font_fallback(font)
       return rl._orig_draw_text_ex(font, text, position, font_size * FONT_SCALE, spacing, tint)
 
-    rl.draw_text_ex = _draw_text_ex_scaled
+    vars(rl).update(draw_text_ex=_draw_text_ex_scaled)
 
   def _patch_scissor_mode(self):
     if self._scale == 1.0:
@@ -865,7 +936,7 @@ class GuiApplication:
         int(x * self._scale), int(y * self._scale),
         int(math.ceil(width * self._scale)), int(math.ceil(height * self._scale)))
 
-    rl.begin_scissor_mode = _begin_scissor_mode_scaled
+    vars(rl).update(begin_scissor_mode=_begin_scissor_mode_scaled)
 
   def _set_log_callback(self):
     def trace_log_callback(log_level, text_str):
@@ -979,13 +1050,16 @@ class GuiApplication:
     import io
     import pstats
 
-    self._render_profiler.disable()
+    profiler = self._render_profiler
+    if profiler is None:
+      return
+    profiler.disable()
     assert self._render_profile_start_time is not None
     elapsed_ms = (time.monotonic() - self._render_profile_start_time) * 1e3
     avg_frame_time = elapsed_ms / self._frame if self._frame > 0 else 0
 
     stats_stream = io.StringIO()
-    pstats.Stats(self._render_profiler, stream=stats_stream).sort_stats("cumtime").print_stats(PROFILE_STATS)
+    pstats.Stats(profiler, stream=stats_stream).sort_stats("cumtime").print_stats(PROFILE_STATS)
     print("\n=== Render loop profile ===")
     print(stats_stream.getvalue().rstrip())
 

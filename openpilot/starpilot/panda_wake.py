@@ -73,6 +73,8 @@ def startup_choice(params):
   sources = snapshot(params)
   if any(not readable or raw not in (None, b'0', b'1') for _, raw, readable in sources):
     return FirmwareChoice()
+  if not any(raw == b'1' for _, raw, _ in sources):
+    return FirmwareChoice()
   raw, readable = read_saved(params, 'CarParamsPersistent', 1_048_576)
   if not selection.readable or not selection.valid or not readable or raw is None:
     return FirmwareChoice()

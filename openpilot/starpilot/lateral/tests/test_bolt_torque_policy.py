@@ -34,8 +34,9 @@ class TestBoltTorquePolicy(unittest.TestCase):
       self.assertEqual(standard.pid._k_i[1], [0.15])
       self.assertAlmostEqual(standard.torque_from_lateral_accel(1.0, standard.torque_params), 1.0 / cp.lateralTuning.torque.latAccelFactor)
     cp, controller = self.controller(CAR.CHEVROLET_BOLT_EUV)
-    self.assertEqual(default_selection(cp).mode, ControllerMode.STANDARD)
-    self.assertIsNone(selected_policy(controller))
+    self.assertEqual(default_selection(cp).mode, ControllerMode.STARPILOT)
+    self.assertEqual(controller.controller_policy, "generic")
+    self.assertIsNotNone(selected_policy(controller))
     valid, _ = self.controller(CAR.CHEVROLET_BOLT_CC_2017)
     for field, value in (('brand', 'toyota'), ('notCar', True), ('dashcamOnly', True), ('passive', True)):
       bad = valid.as_builder()
@@ -100,6 +101,26 @@ class TestBoltTorquePolicy(unittest.TestCase):
       self.assertTrue(logged.saturated)
       _, _, logged = controller.update(True, cs, vm, live, True, 1.0, False, 0.2)
       self.assertFalse(logged.saturated)
+
+  def test_gen1_right_curve_corrections_are_reduced_above_transition_speed(self):
+    def error(identity, speed, accel):
+      cp, controller = self.controller(identity)
+      vm, cs = VehicleModel(cp), self.state()
+      cs.vEgo = speed
+      live = SimpleNamespace(angleOffsetDeg=0.0, roll=0.0)
+      curvature = accel / speed**2
+      policy = selected_policy(controller)
+      for _ in range(policy.buffer_len):
+        controller.update(False, cs, vm, live, False, curvature, False, 0.2)
+      _, _, logged = controller.update(True, cs, vm, live, False, curvature, False, 0.2)
+      return logged.error
+
+    gen1 = CAR.CHEVROLET_BOLT_CC_2018_2021
+    self.assertAlmostEqual(error(gen1, 17.5, 1.0) / -error(gen1, 17.5, -1.0), 0.85, places=6)
+    self.assertAlmostEqual(error(gen1, 13.0, 1.0) / -error(gen1, 13.0, -1.0), 1.0, places=6)
+    self.assertAlmostEqual(error(gen1, 17.5, 0.2) / -error(gen1, 17.5, -0.2), 1.0, places=6)
+    for identity in BOLT_GENERATIONS.keys() - {gen1}:
+      self.assertAlmostEqual(error(identity, 17.5, 1.0) / -error(identity, 17.5, -1.0), 1.0, places=6)
 
   def test_default_kp_survives_parameter_updates_reset_and_inactive_dispatch(self):
     for identity in BOLT_GENERATIONS:

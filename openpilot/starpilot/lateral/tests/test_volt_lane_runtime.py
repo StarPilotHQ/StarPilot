@@ -88,6 +88,7 @@ class TestVoltLaneRuntime(unittest.TestCase):
             command, _ = controls.state_control()
           if gate.get('signal'):
             self.assertLess(abs(controls.lane_centering_applied), warm_correction)
+            assert controls.last_lane_centering_result is not None
             self.assertEqual(controls.last_lane_centering_result.reason, 'signal_release')
           else:
             self.assertEqual(controls.lane_centering_applied, 0.)

@@ -83,6 +83,7 @@ def test_meb_full_engagement_brake_reverse_drive_actual_callers(identity, stock,
         for envelope in messages:
           if envelope.which() == 'pandaStates':
             envelope = envelope.as_builder()
+            assert quiet is not None
             envelope.pandaStates[0].controlsAllowed = bool(quiet.get_controls_allowed())
           actual.append(envelope)
         return original_update(timestamp, actual)
@@ -252,6 +253,7 @@ def test_meb_full_engagement_brake_reverse_drive_actual_callers(identity, stock,
           assert not quiet.safety_tx_hook(make_msg(bus - offset, addr, dat=data))
       emitted.extend(sent)
       if fault_phase and tick in (119, 120, 124, 125, 129, 130, 132, 139, 140, 145, 150, 159, 160, 169, 170, 175, 180):
+        assert card.aol_card_intent is not None
         fault_trace.append((tick, permission, card.aol_card_intent.allowed_latch, state.steerFaultTemporary,
                             state.steerFaultPermanent, axis.desiredLateral, axis.lateralActive,
                             axis.nativeAcknowledged, command.latActive, str(axis.faultReason),

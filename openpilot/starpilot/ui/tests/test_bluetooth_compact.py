@@ -11,6 +11,7 @@ from unittest.mock import Mock
 
 from openpilot.starpilot.ui.bluetooth_compact import BluetoothCompact, device_label
 from openpilot.starpilot.ui.presentation import Profile
+from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.settings_state import Destination, SettingsInput, SettingsState
 
 
@@ -25,7 +26,7 @@ class TestBluetoothCompact(unittest.TestCase):
 
   def test_connected_unpaired_phone_app_is_forgotten_not_paired(self):
     page = BluetoothCompact.__new__(BluetoothCompact)
-    page.icon = object()
+    page.icon = rl.Texture()
     page.status = {"devices": [{"address": "AA:BB:CC:DD:EE:FF", "name": "iPhone", "paired": False, "connected": True}]}
     with patch.object(page, "_request") as request, \
          patch("openpilot.starpilot.ui.bluetooth_compact.gui_app.push_widget") as push, \
@@ -54,7 +55,7 @@ class TestBluetoothCompact(unittest.TestCase):
     page.pending = None
     page.queued = None
     page.return_to_root = False
-    page.icon = object()
+    page.icon = rl.Texture()
     page.pair_dialog = None
     page.pair_dialog_id = None
     self.enterContext(patch.object(page, 'executor', NS(submit=Mock(return_value=Future())), create=True))
@@ -165,6 +166,7 @@ class TestBluetoothCompact(unittest.TestCase):
     page.return_to_root = False
     with patch.object(BluetoothCompact, "_rebuild") as rebuild:
       page._request("power", enabled=True)
+      assert page.executor is not None
       page.executor.submit.assert_called_once_with(page._power_request, True)
       owner.request.assert_not_called()
       self.assertIs(page.pending, future)
@@ -186,11 +188,14 @@ class TestBluetoothCompact(unittest.TestCase):
     page.queued = None
     with patch.object(page, "_rebuild"):
       page._request("power", enabled=True)
+    assert executor is not None
     executor.submit.assert_not_called()
     with patch("openpilot.starpilot.ui.bluetooth_compact.gui_app.remove_nav_stack_tick"), \
          patch("openpilot.starpilot.ui.bluetooth_compact.NavScroller.hide_event"):
       page.hide_event()
+    assert executor is not None
     executor.submit.assert_called_once_with(owner.close)
+    assert executor is not None
     executor.shutdown.assert_called_once_with(wait=False, cancel_futures=False)
     self.assertIsNone(page.executor)
 
@@ -236,9 +241,11 @@ class TestBluetoothCompact(unittest.TestCase):
     page.next_refresh = float("inf")
     with patch.object(BluetoothCompact, "_rebuild"):
       page._request("scan")
+      assert page.executor is not None
       page.executor.submit.assert_not_called()
       refreshing.set_result(page.status)
       page._tick()
+    assert page.executor is not None
     page.executor.submit.assert_called_once_with(owner.request, "scan", address=None, enabled=None)
     self.assertIs(page.pending, action)
     self.assertIsNone(page.queued)

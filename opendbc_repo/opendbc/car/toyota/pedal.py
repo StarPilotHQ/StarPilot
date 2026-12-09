@@ -3,7 +3,7 @@ import numpy as np
 from opendbc.can import CANParser
 from opendbc.car.toyota.toyotacan import toyota_checksum
 from opendbc.car import structs, CanData
-from opendbc.car.toyota.values import CAR, ToyotaFlags, MIN_ACC_SPEED, PEDAL_TRANSITION
+from opendbc.car.toyota.values import ARS510_RADAR_CAR, CAR, ToyotaFlags, MIN_ACC_SPEED, PEDAL_TRANSITION
 
 LONG_WORD = 0x2049
 STOCK_WORD = 0x2249
@@ -64,6 +64,8 @@ def hardware_supported(candidate, fingerprint, car_fw):
 
 
 def configured(cp):
+  if cp is None or not cp.flags & int(ToyotaFlags.GAS_INTERCEPTOR):
+    return False
   from opendbc.car.toyota.pedal_composite import hold_base_cp
   cp = hold_base_cp(cp)
   from opendbc.car.toyota import pedal_composite
@@ -84,10 +86,8 @@ def configured(cp):
   if angle:
     required |= ToyotaFlags.ANGLE_CONTROL
     allowed |= ToyotaFlags.ANGLE_CONTROL
-  if cp.carFingerprint in (CAR.TOYOTA_RAV4_TSS2_2022, CAR.TOYOTA_RAV4_TSS2_2023):
-    allowed |= ToyotaFlags.ARS510_RADAR | ToyotaFlags.ARS510_FUSED
-  if cp.flags & ToyotaFlags.ARS510_FUSED and not cp.flags & ToyotaFlags.ARS510_RADAR:
-    return False
+  if cp.carFingerprint in ARS510_RADAR_CAR:
+    allowed |= ToyotaFlags.ARS510_RADAR
   expected_steer = structs.CarParams.SteerControlType.angle if angle else structs.CarParams.SteerControlType.torque
   if cp.steerControlType != expected_steer:
     return False
@@ -123,6 +123,11 @@ def command(packer, value, counter):
     data[:4] = bytes(4)
   data[-1] = checksum(data)
   return CanData(address, bytes(data), bus)
+
+
+def supports_standstill_resume(cp):
+  return (cp is not None and cp.brand == 'toyota' and cp.carFingerprint == CAR.TOYOTA_RAV4 and cp.openpilotLongitudinalControl and
+          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyParam == 0xB549 and configured(cp))
 
 
 def amount(cp, cc, cs, accel):

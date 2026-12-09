@@ -84,12 +84,19 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
   honda_brake_release = bool(honda_eps and not cs.brakePressed and
     0 < event_ns == self.temporary_eps_event_ns == getattr(self, 'honda_eps_brake_event_ns', 0) and
     0 < getattr(self, 'honda_eps_source_ns', 0) <= now_ns <= self.honda_eps_source_ns + SAFETY_MAX_AGE_NS)
+  from opendbc.car.mazda.stock_aol import qualified as mazda_qualified
+  mazda_eps = bool(mazda_qualified(cp, marked_only=True) and self.lateral_only_baseline and
+    cs.cruiseState.available and cs.gearShifter == structs.CarState.GearShifter.drive and
+    not cs.regenBraking and not cs.doorOpen and not cs.accFaulted and not cs.vehicleSensorsInvalid and
+    not cs.steeringDisengage and not cs.buttonEvents and
+    not axis.desiredLongitudinal and not axis.longitudinalActive)
   # Seatbelt blocks normal LONG, not admitted LAT intent. Keep warnings/native/output checks.
   events = tuple(event for event in sm['onroadEvents'] if not (
     honda_eps and _fit_cruise_minimum_event(cp, cs, event)) and not (
     stock_eps_user and event.name == stock_user and event.userDisable and
     not event.softDisable and not event.immediateDisable) and not (
-    (subaru_brake or honda_eps and (cs.brakePressed or honda_brake_release)) and
+    (subaru_brake or honda_eps and (cs.brakePressed or honda_brake_release) or
+     mazda_eps and cs.brakePressed and not cs.gasPressed) and
     event.name == log.OnroadEvent.EventName.pedalPressed and event.userDisable and
     not event.softDisable and not event.immediateDisable) and not (
     self.lateral_only_baseline and cs.seatbeltUnlatched and not axis.desiredLongitudinal and
@@ -142,15 +149,7 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
   stock_ford_eps = bool(ford_temporary_eps_restriction(cp, cs) and
     all(not event.userDisable or event.name in (log.OnroadEvent.EventName.pcmDisable,
         log.OnroadEvent.EventName.pedalPressed) and not event.softDisable and not event.immediateDisable for event in events))
-  from opendbc.car.mazda.stock_aol import qualified as mazda_qualified
-  stock_mazda_eps = bool(mazda_qualified(cp, marked_only=True) and
-    cs.cruiseState.available and not cs.cruiseState.enabled and
-    cs.gearShifter == structs.CarState.GearShifter.drive and
-    not cs.brakePressed and not cs.regenBraking and not cs.gasPressed and
-    not cs.doorOpen and not cs.accFaulted and
-    not cs.vehicleSensorsInvalid and not cs.steeringDisengage and not cs.buttonEvents and
-    all(not event.userDisable or event.name == log.OnroadEvent.EventName.pcmDisable and
-        not event.softDisable and not event.immediateDisable for event in events))
+  stock_mazda_eps = bool(mazda_eps and all(not event.userDisable for event in events))
   from opendbc.car.rivian.stock_aol import temporary_eps_restriction as rivian_temporary_eps_restriction
   stock_rivian_eps = bool(rivian_temporary_eps_restriction(cp, cs) and
     all(not event.userDisable or event.name == log.OnroadEvent.EventName.pcmDisable and
@@ -160,6 +159,7 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
     all(not event.userDisable or event.name == log.OnroadEvent.EventName.pcmDisable and
         not event.softDisable and not event.immediateDisable for event in events))
   from opendbc.car.subaru.stock_aol import temporary_restriction as subaru_temporary_restriction
+  from opendbc.car.subaru.values import CAR as SUBARU_CAR, FROGGER_ANGLE_SIBLINGS
   subaru_predecessor = bool(previous is not None and
     0 < previous[8] <= previous[2] <= now_ns <= previous[4] and
     now_ns - previous[8] <= AXIS_MAX_AGE_NS and
@@ -167,7 +167,8 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
      self.temporary_eps_event_ns and previous[6] == self.temporary_eps_event_ns))
   stock_subaru_eps = bool(subaru_temporary_restriction(cp, cs) and subaru_predecessor and
     (cs.gearShifter == structs.CarState.GearShifter.drive or
-     cp.carFingerprint == 'SUBARU_LEGACY_2025' and cs.gearShifter == structs.CarState.GearShifter.manumatic) and not cs.doorOpen and
+     cp.carFingerprint in FROGGER_ANGLE_SIBLINGS | {SUBARU_CAR.SUBARU_LEGACY_2025} and
+     cs.gearShifter == structs.CarState.GearShifter.manumatic) and not cs.doorOpen and
     not cs.vehicleSensorsInvalid and not cs.steeringDisengage and not cs.buttonEvents and
     all(not event.userDisable or event.name == log.OnroadEvent.EventName.pcmDisable and
         not event.softDisable and not event.immediateDisable for event in events))
@@ -300,6 +301,10 @@ def honda_eps_recovery_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
   fit_eps_join = bool(cp.carFingerprint == CAR.HONDA_FIT and cp.pcmCruise and
     not cs.cruiseState.enabled and known_eps and 0 < source <= now_ns <= source + SAFETY_MAX_AGE_NS)
   active_recovery = bool(known_eps and (cs.steerFaultTemporary or fit_eps_join) and axis.desiredLateral and axis.lateralActive)
+  first_recovered_withdrawal = bool(known_eps and cp.carFingerprint == CAR.HONDA_CIVIC_2022 and cp.pcmCruise and not cp.openpilotLongitudinalControl and
+    not cs.cruiseState.enabled and not cs.steerFaultTemporary and previous is not None and
+    previous[8] == source and now_ns - source <= AXIS_MAX_AGE_NS and previous[9] and previous[11] and previous[13] and
+    not axis.desiredLateral and not axis.lateralActive and axis.sequence > previous[1])
   brake_continuation = bool(known_eps and cs.brakePressed and
     event_ns == self.temporary_eps_event_ns == getattr(self, 'honda_eps_brake_event_ns', 0))
   event_successor = bool(known_eps and previous is not None and
@@ -310,7 +315,8 @@ def honda_eps_recovery_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
       not self.lateral_only_baseline or not self.lateral_inventory or not self.lateral_baseline_ns or
       not 0 < source <= now_ns or now_ns - source > SAFETY_MAX_AGE_NS or
       not (known_eps or first_native_eps) or previous is None or
-      previous[5] != 'none' or (previous[9] and not (first_native_eps or active_recovery or fit_eps_join)) or previous[10] or previous[12] or
+      previous[5] != 'none' or previous[10] or previous[12] or
+      (previous[9] and not (first_native_eps or active_recovery or fit_eps_join or first_recovered_withdrawal)) or
       (previous[6] != self.temporary_eps_event_ns and not (first_native_eps or event_successor)) or
       not self.session or str(axis.sessionId) != self.session or
       not producer or producer != self.availability_producer or
@@ -349,6 +355,7 @@ def honda_eps_recovery_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
   native = _configured_transport_native(sm, cp, self.session, now_ns, allow_restricted_lateral=True)
   retained = bool(native is not None and native.pandaInventory and (native.requestedLateral or known_eps) and
     (not native.lateralAllowed or native.requestedLateral and (known_eps or first_native_eps and axis.lateralActive)) and
+    (not first_recovered_withdrawal or native.requestedLateral and not native.lateralAllowed) and
     not native.requestedLongitudinal and not native.longitudinalAllowed and
     native.observedMonoTime >= self.lateral_native_ns and
     self.lateral_inventory == (native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory)))

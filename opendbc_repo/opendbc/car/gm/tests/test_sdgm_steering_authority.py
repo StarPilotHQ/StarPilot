@@ -42,3 +42,19 @@ def test_sdgm_refusal_requires_physical_disable_neutral_and_fresh_rearm(monkeypa
   # Reuse the full original parser/controller physical sequence for this exact factory CP.
   monkeypatch.setattr(ascm_fixture, "params", lambda *args, **kwargs: sdgm_params(brake_c9=c9, radar=True))
   ascm_fixture.TestAscmIntercept(methodName="runTest").test_volt_steering_loss_requires_driver_rearm()
+
+
+@pytest.mark.parametrize('bad_first', [True, False])
+def test_sdgm_mixed_valid_and_malformed_batch_withdraws_source_credit(bad_first):
+  authority = CarInterface(sdgm_params(alpha=True)).CS.steering_authority
+  first_ns, second_ns = 1_000_000_000, 1_010_000_000
+  valid = [(0x184, bytes((8,)) + bytes(7), 0), (0xC9, bytes(8), 0), (0xBE, bytes(6), 0)]
+  malformed = [(0x184, b'', 0), (0xC9, bytes(7), 0), (0xBE, b'', 128)]
+  first, second = (malformed, valid) if bad_first else (valid, malformed)
+  authority.observe([(first_ns, first), (second_ns, second)])
+  assert authority.status_ns == second_ns
+  assert authority.status == -1
+  assert authority.source_ns == {0xBE: second_ns if bad_first else first_ns}
+  authority.observe([(second_ns + 1, valid)])
+  assert authority.status == 1
+  assert authority.source_ns == {0xC9: second_ns + 1, 0xBE: second_ns + 1}

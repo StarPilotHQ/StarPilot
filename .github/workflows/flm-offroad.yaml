@@ -66,7 +66,7 @@ jobs:
         timeout-minutes: 1
         run: |
           ruff check openpilot/starpilot/flm openpilot/selfdrive/controls/controlsd.py openpilot/selfdrive/controls/lib/latcontrol_pid.py openpilot/selfdrive/controls/lib/latcontrol_torque.py openpilot/system/manager/process_config.py
-          ty check openpilot/starpilot/flm openpilot/selfdrive/controls/controlsd.py openpilot/selfdrive/controls/lib/latcontrol_pid.py openpilot/selfdrive/controls/lib/latcontrol_torque.py openpilot/system/manager/process_config.py
+          uv run --isolated --frozen --only-group typecheck ty check --python "$(command -v python3)" openpilot/starpilot/flm openpilot/selfdrive/controls/controlsd.py openpilot/selfdrive/controls/lib/latcontrol_pid.py openpilot/selfdrive/controls/lib/latcontrol_torque.py openpilot/system/manager/process_config.py
       - name: Build native dependencies
         timeout-minutes: 10
         run: scons
@@ -75,6 +75,7 @@ jobs:
         run: |
           tools/op.sh test \
             openpilot/starpilot/flm/tests/test_offroad_backend.py \
+            openpilot/starpilot/flm/tests/test_offroad_report.py \
             openpilot/starpilot/flm/tests/test_offroad_coordinate_policy.py \
             openpilot/starpilot/flm/tests/test_offroad_retained_trials.py \
             openpilot/starpilot/flm/tests/test_offroad_process_lifecycle.py \

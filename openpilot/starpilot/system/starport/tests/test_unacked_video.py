@@ -200,6 +200,7 @@ def test_the_owner_toggle_works_on_h264_without_any_fix(identity):
   session.authenticate()
   session.start("StarPilot", "comma.ai")
   pump_until(session, lambda: session.focused)
+  assert session.mode is not None
   assert session.mode.codec != CODEC_H265
   count = session.window * 3
   assert send_frames(hu, session, count) == count

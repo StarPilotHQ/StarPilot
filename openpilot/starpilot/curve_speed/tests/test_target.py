@@ -60,6 +60,7 @@ class TestTarget(unittest.TestCase):
                             velocity=SimpleNamespace(x=[10.0, 10.0, 10.0]),
                             position=SimpleNamespace(x=[-6.64888977208733e-11, 10.0, 20.0]))
     profile = CurveProfile.from_model(model, 100)
+    assert profile is not None
     self.assertEqual(profile.distances, (0.0, 10.0, 20.0))
     self.assertLess(model.position.x[0], 0.0)
     for distances in ([-1.0001e-6, 10.0, 20.0], [0.0, -1e-11, 20.0], [-1e-11, 10.0, 9.0]):

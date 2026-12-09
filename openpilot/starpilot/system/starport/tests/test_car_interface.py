@@ -326,6 +326,8 @@ class FakeNM:
       return [{"address": ("s", "192.168.180.183"), "prefix": ("u", 24)}]
     if name == "Frequency":
       return 5745 if path == "/ap/aa0" else 2437
+    if name == "Strength":
+      return 55
     return {"WirelessEnabled": True, "DeviceType": 2, "ActiveConnection": "/active/home", "State": self.state if path.startswith("/dev") else 2,
             "Autoconnect": self.autoconnect, "Connection": "/settings/home", "ActiveAccessPoint": "/ap/" + path.rsplit("/", 1)[-1]}[name]
 
@@ -432,6 +434,7 @@ def test_interface_lease_ready_heartbeat_and_close(monkeypatch):
   child = iface.child
   time.sleep(0.3)
   iface.close()
+  assert child is not None
   assert child.returncode == 0
 
 

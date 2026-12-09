@@ -90,7 +90,7 @@ no profile effect. The acados model and cereal schemas are unchanged.
 
 The profile runtime accepts an explicit current Traffic-mode verdict. With
 Traffic known active, base follow and all five jerk values interpolate over
-0–25 m/s from the Traffic value to the Relaxed low-speed value; the frozen
+0–25 m/s from the Traffic value to the Aggressive base value at the same speed; the frozen
 Traffic defaults apply even when Custom Personalities is off. Traffic also
 uses the frozen seven-point acceleration ceiling and 0.42 m/s² cruise-braking
 magnitude as its base defaults. Selected acceleration and braking profiles

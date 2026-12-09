@@ -45,14 +45,37 @@ class Rule:
   setting_path: str = "Settings → Developer → StarPort → Try experimental fixes"
 
 
+GM_W28E = {"car_make": "Chevrolet", "car_model": "myChevrolet", "car_year": "2021", "head_unit_make": "Chevrolet",
+           "head_unit_model": "myChevrolet", "head_unit_software_version": "W28E-V155.3.8-MIHS21A-107"}
+
+GM_MAKES = {"gm", "general motors", "chevrolet", "gmc", "buick", "cadillac"}
+GM_PAIRING_ACTIONS = (OPEN_SENSORS, OPEN_BLUETOOTH, REQUEST_BT_PAIRING)
+
+
+@dataclass(frozen=True)
+class ManualFix:
+  id: str
+  label: str
+  description: str
+  ladder: tuple[str, ...]
+
+
+GM_PAIRING = ManualFix("gm_wireless_pairing", "GM wireless Bluetooth pairing",
+                       "Try this if your GM head unit disconnects shortly after wireless projection starts.", GM_PAIRING_ACTIONS)
+
+
 RULES: tuple[Rule, ...] = (
   Rule(id="gm_mychevrolet_w28e", label="2021 Chevrolet myChevrolet (W28E build)",
-       match={"car_make": "Chevrolet", "car_model": "myChevrolet", "car_year": "2021", "head_unit_make": "Chevrolet",
-              "head_unit_model": "myChevrolet", "head_unit_software_version": "W28E-V155.3.8-MIHS21A-107"},
-       transports=(WIRELESS, WIRED), status=EXPERIMENTAL,
+       match=GM_W28E, transports=(WIRED,), status=EXPERIMENTAL,
        evidence=Evidence("The car ends every session 10-25 s after video starts (shutdown reason 1), wired and wireless.",
                          ("2026-10-12 sessions 5-8", "2026-11-08 sessions 1, 2, 4")),
        ladder=(OPEN_BLUETOOTH, OPEN_PHONE_STATUS, OPEN_SENSORS, OPEN_VENDOR, REQUEST_BT_PAIRING),
+       summary="This car's screen keeps ending after about 25 seconds."),
+  Rule(id="gm_mychevrolet_w28e_pairing", label="2021 Chevrolet myChevrolet (W28E build), wireless",
+       match=GM_W28E, transports=(WIRELESS,), status=VALIDATED,
+       evidence=Evidence("The AAWireless profile sent the comma’s Bluetooth address and streamed for five minutes.",
+                         ("2026-12-01 session 9",)),
+       ladder=GM_PAIRING_ACTIONS, validated_level=3,
        summary="This car's screen keeps ending after about 25 seconds."),
   Rule(id="polestar_ps2_aar_301433653", label="2022 Polestar 2 (AAR.301433653 build)",
        match={"car_make": "Polestar", "car_model": "PS2", "car_year": "2022", "head_unit_make": "VolvoCars",
@@ -88,12 +111,13 @@ def rule_ids() -> tuple[str, ...]:
 
 
 def experiment_ids() -> tuple[str, ...]:
-  return rule_ids() + tuple(fix.id for fix in BOOTSTRAP_FIXES)
+  return rule_ids() + (GM_PAIRING.id,) + tuple(fix.id for fix in BOOTSTRAP_FIXES)
 
 
 def experimental_entries() -> list[dict]:
   """Every experimental fix the settings page lists: the car rules, then the device tweaks."""
   return ([{"id": rule.id, "label": rule.label, "evidence": rule.evidence.failure} for rule in RULES if rule.status == EXPERIMENTAL] +
+          [{"id": GM_PAIRING.id, "label": GM_PAIRING.label, "evidence": GM_PAIRING.description}] +
           [{"id": fix.id, "label": fix.label, "evidence": fix.evidence.failure} for fix in BOOTSTRAP_FIXES if fix.status == EXPERIMENTAL])
 
 
@@ -154,17 +178,19 @@ def near_miss(rule: Rule, labels: dict[str, str]) -> bool:
 
 @dataclass(frozen=True)
 class Selection:
-  rule: Rule
+  rule: Rule | ManualFix
   level: int
   actions: tuple[str, ...]
   generation: int
 
 
+def _opted_in(config: dict, rule_id: str) -> bool:
+  return bool(config.get("head_unit_experiments")) and rule_id in (config.get("head_unit_experiment_rules") or [])
+
+
 def _enabled(config: dict, rule: Rule) -> bool:
-  """Try experimental fixes is the master switch: off, no rule of either status runs, whatever has been learned."""
-  if not config.get("head_unit_experiments"):
-    return False
-  return rule.status == VALIDATED or rule.id in (config.get("head_unit_experiment_rules") or [])
+  """A validated rule always runs. An experimental one needs Try experimental fixes and its own toggle."""
+  return rule.status == VALIDATED or _opted_in(config, rule.id)
 
 
 def eligible(car_type: str, profile: str) -> bool:
@@ -180,15 +206,20 @@ def select(config: dict, labels: dict[str, str], transport: str, quirks: QuirkSt
   for rule in RULES:
     if not matches(rule, labels) or transport not in rule.transports or not _enabled(config, rule):
       continue
+    if rule.status == VALIDATED:
+      return Selection(rule, rule.validated_level, rule.ladder[:rule.validated_level], quirks.generation)
     if not key:
       return None
     trial = quirks.trial(key, rule.id) or quirks.begin(key, labels, rule.id)
     if trial is None or trial["state"] == "off":
       return None
-    level = min(trial["level"], rule.validated_level) if rule.status == VALIDATED else trial["level"]
+    level = trial["level"]
     if not 1 <= level <= len(rule.ladder):
       return None
     return Selection(rule, level, rule.ladder[:level], trial["generation"])
+  if (transport == WIRELESS and labels.get("car_make", "").strip().casefold() in GM_MAKES and
+      _opted_in(config, GM_PAIRING.id)):
+    return Selection(GM_PAIRING, len(GM_PAIRING.ladder), GM_PAIRING.ladder, quirks.generation)
   return None
 
 

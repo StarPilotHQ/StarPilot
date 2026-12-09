@@ -266,14 +266,16 @@ class Runtime:
         event.button != ('accel' if event.kind == 'confirmationAccept' else 'decel')):
       return None, None, None
     if engagement:
+      context = f'presentation:{shown.presentation_id}'
       if (event.command_id != 0 or not acc.number(event.selected_mps, positive=True) or
           not acc.number(float(sm['carState'].vCruise), positive=True) or
           abs(float(sm['carState'].vCruise) / 3.6 - event.selected_mps) > 0.1):
         return None, None, None
     elif pending is None or event.decision_id != pending.decision_id or pending.candidate != shown.candidate:
       return None, None, None
+    else:
+      context = f'pending:{pending.decision_id}'
     action_id = self.ledger.last_action_id + 1
-    context = f'presentation:{shown.presentation_id}' if engagement else f'pending:{pending.decision_id}'
     begun = arb.step(self.ledger, arb.BeginAction(self.session_id, action_id, arb.Origin.DRIVER_CRUISE, context), now_ns=now_ns)
     self.ledger = begun.state
     if begun.errors or begun.status != 'begun':
@@ -383,10 +385,11 @@ class Runtime:
     fresh = dict.fromkeys(sel.Source, acc.Observation(acc.ObservationKind.ABSENT))
     for source in considered:
       observation = observations[source]
+      candidate = observation.candidate
       if observation.kind is acc.ObservationKind.ABSENT:
         self._seen.pop(source, None)  # only the dashboard reports "no sign"; its next number is new
-      elif observation.kind is acc.ObservationKind.VALID and observation.candidate.speed_mps != self._seen.get(source):
-        self._seen[source] = observation.candidate.speed_mps
+      elif observation.kind is acc.ObservationKind.VALID and candidate is not None and candidate.speed_mps != self._seen.get(source):
+        self._seen[source] = candidate.speed_mps
         fresh[source] = observation
     # Saved source order only breaks ties between numbers that arrive together.
     newest = sel.select_limit(fresh, policy).selected_source
@@ -429,9 +432,12 @@ class Runtime:
       long_enabled = long_enabled and bool(axis is not None and axis.nativeAcknowledged and axis.desiredLongitudinal)
     lateral = bool(car_control_fresh and sm['carControl'].latActive and selfdrive_fresh)
     authority = _authority(CP, sm, host_long, lateral, long_enabled=long_enabled)
+    stock_slc = False
     if authority.owner is acc.LongitudinalOwner.STOCK and CP.brand == 'hyundai':
       from opendbc.car.hyundai.software_cruise import selected as button_cruise_selected
-      if (button_cruise_selected(CP) and car_fresh and controls_fresh and selfdrive_fresh and
+      from opendbc.car.hyundai.canfd_stock_aol import stock_slc_selected
+      stock_slc = stock_slc_selected(CP)
+      if ((button_cruise_selected(CP) or stock_slc) and car_fresh and controls_fresh and selfdrive_fresh and
           car_control_fresh and selfdrive.active and sm['carControl'].enabled and car_state.canValid and
           car_state.cruiseState.available and str(car_state.gearShifter) == 'drive' and
           not (car_state.standstill or car_state.brakePressed or car_state.gasPressed or car_state.accFaulted)):
@@ -477,7 +483,7 @@ class Runtime:
       identity = self.state.acceptance.next_presentation_id
       self.state = replace(self.state, acceptance=replace(self.state.acceptance,
         presentation=acc.Presentation(identity, shown.candidate), next_presentation_id=identity+1))
-    if not maps_selected:
+    if not maps_selected and encounter is not None:
       self.advance = Advance()
       self.map_source.reset()
       self.current_presentation = None
@@ -499,7 +505,7 @@ class Runtime:
         lower_seconds=self.settings.advance_lower_seconds,
         speed_mps=float(car_state.vEgo) if ego_valid else None,
         standstill=bool(car_state.standstill) or str(car_state.gearShifter) == 'reverse',
-        can_offer=self.settings.enabled and authority.can_control and not host.force_decel,
+        can_offer=self.settings.enabled and authority.can_control and not host.force_decel and not stock_slc,
         confirmation_active=authority.can_control, now_ns=now_ns, pending=self.state.acceptance.pending, live=current,
         current_unresolved=current_unresolved)
     pending = self.state.acceptance.pending
@@ -657,7 +663,9 @@ class Runtime:
         (self.command_interrupted or self.command_status in ('issued', 'applied') or
          abs(selected_kph / 3.6 - self.command_expected_mps) > 0.1)):
       return None
-    source = result.selection.selected_source
+    source = result.selection.selected_source if result.selection is not None else None
+    if source is None:
+      return None
     evidence = sm['slcDashboardObservation']
     expiry = now_ns + int(2e9 / SERVICE_LIST['slcState'].frequency)
     if source is sel.Source.VISION:

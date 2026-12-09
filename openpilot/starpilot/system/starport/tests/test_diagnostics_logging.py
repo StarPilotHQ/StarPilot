@@ -1,8 +1,10 @@
 """On-device Android Auto diagnostics: richer session logs, readable reports and the renderer profile."""
 
 from collections import deque
+import errno
 import io
 import json
+import os
 import socket
 import ssl
 import sys
@@ -90,6 +92,60 @@ def test_tls_failure_is_logged_with_its_reason(identity, tmp_path):
     session.authenticate()
   failed = next(values for name, values in records if name == "tls_failed")
   assert failed["reason"] and failed["error"]
+  session.peer.close()
+  hu.close()
+
+
+def server_flight(identity, **style) -> tuple[int, bool]:
+  """Certificates the comma sends after a car's hello, and whether it asks for the car's own."""
+  ours, theirs = socket.socketpair()
+  session = ProjectionSession(ours, str(identity["phone_cert"]), str(identity["phone_key"]), None, root=str(identity["root"]), **style)
+  client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+  client.check_hostname, client.verify_mode = False, ssl.CERT_NONE
+  incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+  car = client.wrap_bio(incoming, outgoing, server_side=False)
+  with pytest.raises(ssl.SSLWantReadError):
+    car.do_handshake()
+  session.incoming.write(outgoing.read())
+  with pytest.raises(ssl.SSLWantReadError):
+    session.tls.do_handshake()
+  records, handshake = session.outgoing.read(), bytearray()
+  while records:
+    kind, size = records[0], int.from_bytes(records[3:5], "big")
+    if kind == 22:
+      handshake += records[5:5 + size]
+    records = records[5 + size:]
+  certificates, request = 0, False
+  while handshake:
+    kind, size = handshake[0], int.from_bytes(handshake[1:4], "big")
+    body = handshake[4:4 + size]
+    if kind == 11:
+      chain = body[3:]
+      while chain:
+        certificates += 1
+        chain = chain[3 + int.from_bytes(chain[:3], "big"):]
+    request = request or kind == 13
+    handshake = handshake[4 + size:]
+  ours.close()
+  theirs.close()
+  return certificates, request
+
+
+def test_certificate_styles_change_what_the_car_receives(identity):
+  assert server_flight(identity) == (1, False)
+  assert server_flight(identity, tls_style="chain") == (2, False)
+  assert server_flight(identity, tls_style="request") == (2, True)
+
+
+def test_request_style_completes_with_a_car_the_root_signed(identity):
+  records = []
+  hu = FakeHeadUnit(identity)
+  sock = socket.create_connection(("127.0.0.1", hu.port), timeout=5)
+  session = ProjectionSession(sock, str(identity["phone_cert"]), str(identity["phone_key"]),
+                              lambda name, **values: records.append((name, values)), root=str(identity["root"]), tls_style="request")
+  session.authenticate()
+  assert next(values for name, values in records if name == "tls_established")["style"] == "request"
+  session.shutdown()
   session.peer.close()
   hu.close()
 
@@ -406,8 +462,42 @@ def test_log_reads_reject_replaced_symlinks_and_directories(tmp_path, monkeypatc
     compat_report.bundle(logs)
   session.unlink()
   session.mkdir()
+  opened = []
+  original_open = os.open
+
+  def track_open(*args, **kwargs):
+    fd = original_open(*args, **kwargs)
+    opened.append(fd)
+    return fd
+
+  monkeypatch.setattr(compat_report.os, "open", track_open)
   with pytest.raises(OSError):
     compat_report.read_log(session, compat_report.MAX_LOG_BYTES)
+  assert opened
+  for fd in opened:
+    with pytest.raises(OSError) as error:
+      os.fstat(fd)
+    assert error.value.errno == errno.EBADF
+
+
+@pytest.mark.parametrize("extra", [b"line", b"long line"])
+def test_log_growth_after_stat_obeys_read_limit(tmp_path, monkeypatch, extra):
+  session = tmp_path / "session-000001-test.jsonl"
+  session.write_bytes(b"old")
+  fstat = compat_report.os.fstat
+
+  def append_after_stat(fd):
+    info = fstat(fd)
+    with session.open("ab") as handle:
+      handle.write(extra)
+    return info
+
+  monkeypatch.setattr(compat_report.os, "fstat", append_after_stat)
+  if len(extra) == 4:
+    assert compat_report.read_log(session, 8) == b"oldline"
+  else:
+    with pytest.raises(OSError, match="exceeds the size limit"):
+      compat_report.read_log(session, 8)
 
 
 def test_log_and_bundle_reads_enforce_size_budgets(tmp_path, monkeypatch):
@@ -456,8 +546,10 @@ def test_session_log_full_queue_close_then_reopen_retires_old_writer(tmp_path, m
     log.close()
   finally:
     release.set()
+    assert old_writer is not None
     old_writer.join(timeout=2)
     log.close()
+  assert old_writer is not None
   assert not old_writer.is_alive()
   assert all(handle.closed for handle in handles)
   files = sorted(tmp_path.glob("session-*.jsonl"))
@@ -554,3 +646,13 @@ def test_focus_change_logs_progress_and_time_since_last_change():
   first, second = events[0][1], events[1][1]
   assert first["frames_sent"] == 12 and first["frames_acked"] == 10 and first["was_focused"] is False
   assert "since_last_s" not in first and second["since_last_s"] >= 0
+
+
+def test_report_shows_certificate_line():
+  events = [{"t": "2026-12-04T13:47:20+00:00", "event": "session_start", "receiver": "usb", "trigger": "manual",
+             "identity": {"installed": True, "sha256": "abcd1234abcd1234", "expires": "2026-12-23", "days_left": 18,
+                          "app_version": "15.8.1"}}]
+  report = compat_report.summarize(events)
+  assert report["certificate"]["sha256"] == "abcd1234abcd1234"
+  assert "Certificate: installed: True; sha256: abcd1234abcd1234; expires: 2026-12-23; days left: 18; app version: 15.8.1" in \
+    compat_report.render_text(report)

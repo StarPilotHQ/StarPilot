@@ -329,7 +329,7 @@ class TestBlendedLifecycle(unittest.TestCase):
     car._deferred_radar_can = None
     vars(car)['RI'] = SimpleNamespace(update=lambda can_list: None)
     vars(car)['state_publish'] = lambda *args: calls.append('state')
-    car.CP = SimpleNamespace(passive=False)
+    car.CP = SimpleNamespace(brand='hyundai', passive=False)
     car.ci_initialized = False
 
     class SM(dict):

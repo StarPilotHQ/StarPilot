@@ -17,6 +17,38 @@ from openpilot.starpilot.car.volkswagen.aol import temporary_restriction as volk
 from openpilot.starpilot.car.volvo.aol import (native_observation as volvo_native_observation,
                                                temporary_restriction as volvo_temporary_restriction)
 
+from openpilot.starpilot.car.volkswagen.aol import qualified as qualified_volkswagen_aol
+from opendbc.car.rivian.stock_aol import qualified as qualified_rivian_aol
+from opendbc.car.mazda.stock_aol import qualified as qualified_mazda_aol
+from opendbc.car.hyundai.canfd_angle_aol import qualified as qualified_angle_aol
+from openpilot.starpilot.car.nissan.aol import qualified as qualified_nissan_aol
+from openpilot.starpilot.car.volvo.aol import qualified as qualified_volvo_aol
+from opendbc.car.honda.stock_aol import qualified as qualified_honda_stock_aol
+from opendbc.car.tesla.preap.aol import qualified as qualified_tesla_preap
+from openpilot.starpilot.car.ford.aol import qualified as qualified_ford_aol
+from openpilot.starpilot.aol.vehicle import policy_for
+
+
+def aol_configuration(card):
+  cp = card.CP
+  cached = getattr(card, '_aol_configuration', None)
+  if cached is None or cached[0] is not cp:
+    angle = qualified_angle_aol(cp, marked_only=True)
+    ford = qualified_ford_aol(cp, marked_only=True)
+    honda = qualified_honda_stock_aol(cp, marked_only=True)
+    mazda = qualified_mazda_aol(cp, marked_only=True)
+    preap = qualified_tesla_preap(cp, marked_only=True)
+    volkswagen = qualified_volkswagen_aol(cp, marked_only=True)
+    nissan = qualified_nissan_aol(cp, marked_only=True)
+    rivian = qualified_rivian_aol(cp, marked_only=True)
+    volvo = qualified_volvo_aol(cp, marked_only=True)
+    owners = (angle, ford, honda, mazda, preap, volkswagen, rivian)
+    handlers = native_handlers(card, volvo_aol=volvo, rivian_aol=rivian, volkswagen_aol=volkswagen,
+                               nissan_aol=nissan, preap_aol=preap, mazda_aol=mazda, honda_aol=honda,
+                               ford_aol=ford) if any(owners) or nissan or volvo else None
+    cached = card._aol_configuration = (cp, (policy_for(cp), owners, handlers))
+  return cached[1]
+
 
 def native_handlers(card, *, volvo_aol: bool, rivian_aol: bool, volkswagen_aol: bool, nissan_aol: bool, preap_aol: bool,
                     mazda_aol: bool, honda_aol: bool, ford_aol: bool):

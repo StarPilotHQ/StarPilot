@@ -10,6 +10,7 @@ from typing import Any
 
 from openpilot.starpilot.gps.source import GPS_SERVICES, select_location
 from openpilot.starpilot.analytics.report import ReportClient, build_payload, fetch_branch_commit
+from openpilot.starpilot.software.update_sources import GITHUB_ORIGINS, GITLAB_ORIGIN, official_origin
 
 SERVICES = ('deviceState', 'carParams', 'carState', 'carControl', 'selfdriveState',
             'modelV2', 'drivingModelData', 'managerState', *GPS_SERVICES)
@@ -281,10 +282,14 @@ def build_worker():
   from openpilot.common.version import get_build_metadata
   from openpilot.starpilot.ui.brand import DISPLAY_VERSION
   metadata = get_build_metadata()
+  origin = official_origin(metadata.openpilot.git_origin)
+  metrics = {'commit': metadata.openpilot.git_commit, 'software_major': int(DISPLAY_VERSION.split('.')[0])}
+  if origin in GITHUB_ORIGINS:
+    metrics['update_host'] = 1
+  elif origin == GITLAB_ORIGIN:
+    metrics['update_host'] = 2
   return AnalyticsWorker(Params(), messaging.SubMaster(list(SERVICES)),
-                         metadata={'branch': metadata.channel, 'device': HARDWARE.get_device_type(),
-                                   'metrics': {'commit': metadata.openpilot.git_commit,
-                                               'software_major': int(DISPLAY_VERSION.split('.')[0])}})
+                         metadata={'branch': metadata.channel, 'device': HARDWARE.get_device_type(), 'metrics': metrics})
 
 
 def main():

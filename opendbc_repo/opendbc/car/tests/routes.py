@@ -19,11 +19,15 @@ from opendbc.car.body.values import CAR as COMMA
 from opendbc.car.byd.values import CAR as BYD
 from opendbc.car.psa.values import CAR as PSA
 from opendbc.car.mg.values import CAR as MG
+from opendbc.car.leapmotor.values import CAR as LEAPMOTOR
 
-# Configurations with source tests but no matching recorded route.
+# Configurations with source tests but no matching CI recording.
 unrecorded_route_gaps = {
+  HYUNDAI.HYUNDAI_I30_2026: "hyundai/tests/test_hyundai.py",
   SUBARU.SUBARU_CROSSTREK_2018: "subaru/tests/test_supported_firmware.py",
   GM.CHEVROLET_VOLT_CC: "gm/tests/test_volt_cc_gas.py",
+  GM.CHEVROLET_VOLT_CAMERA_CC: "gm/tests/test_volt_camera_cc.py",
+  GM.CHEVROLET_VOLT_FLASHED: "gm/tests/test_volt_flashed_obd.py",
   GM.CHEVROLET_MALIBU_HYBRID_CC: "gm/tests/test_ordinary_cc.py",
   TOYOTA.TOYOTA_PRIUS_RETROFIT: "toyota/tests/test_retrofit.py",
   TESLA.TESLA_MODEL_S_HW1: "tesla/tests/test_hw1.py",
@@ -99,6 +103,7 @@ non_tested_cars = [
   HYUNDAI.HYUNDAI_ELANTRA_2022_NON_SCC,
   HYUNDAI.HYUNDAI_ELANTRA_HEV_2022_NON_SCC,
   HYUNDAI.HYUNDAI_KONA_EV_NON_SCC,
+  HYUNDAI.HYUNDAI_KONA_EV_2023_NON_SCC,
   HYUNDAI.HYUNDAI_KONA_NON_SCC,
   HYUNDAI.HYUNDAI_IONIQ_5_N,
   # Frozen exemptions only: these three angle hybrids have no validated route.
@@ -484,6 +489,8 @@ routes = [
   CarTestRoute("aebd8f1d4ea16066/000002d8--5850d3ea5c", TESLA.TESLA_MODEL_Y), # openpilot longitudinal
 
   CarTestRoute("5d61e2f6e1f247f3/00000054--d3dfb01b34", MG.MG_5_EV),
+
+  CarTestRoute("8ae32b57e2f9d13c/0000025f--a58bd2c2f5", LEAPMOTOR.LEAPMOTOR_B10),
 
   # Segments that test specific issues
   # Controls mismatch due to standstill threshold

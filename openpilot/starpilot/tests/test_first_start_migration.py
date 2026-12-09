@@ -10,7 +10,10 @@ SOURCE = Path(__file__).resolve().parents[1] / 'state_migration.py'
 spec = importlib.util.spec_from_file_location('isolated_state_migration', SOURCE)
 assert spec is not None
 migration = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
 spec.loader.exec_module(migration)
+
+VEHICLE_PREFERENCE_TYPES = dict.fromkeys(migration.VEHICLE_PREFERENCE_KEYS, 'BOOL') | {'PacificaHybridEcoMaxFutureSpeed': 'INT'}
 
 
 class TestFirstStartMigration(unittest.TestCase):
@@ -229,8 +232,9 @@ class TestFirstStartMigration(unittest.TestCase):
     self.assertEqual({str(path): path.read_bytes() for path in self.storage.rglob('*') if path.is_file()}, before)
 
   def test_vehicle_preferences_keep_canonical_choices_and_new_settings_survive_restart(self):
-    self.types.update(dict.fromkeys(migration.VEHICLE_PREFERENCE_KEYS, 'BOOL'))
+    self.types.update(VEHICLE_PREFERENCE_TYPES)
     original = {key: b'1' if index % 2 else b'0' for index, key in enumerate(sorted(migration.VEHICLE_PREFERENCE_KEYS))}
+    original['PacificaHybridEcoMaxFutureSpeed'] = b'55'
     original.update({'AlphaLongitudinalEnabled': b'1', 'CarParamsCache': b'old fingerprint',
                      'CarParamsPersistent': b'old safety configuration', 'CarParamsPrevRoute': b'old route', 'SteerFriction': b'0.337'})
     self.write(original)
@@ -239,24 +243,25 @@ class TestFirstStartMigration(unittest.TestCase):
     self.assertEqual(self.values(), expected)
     self.assertEqual(migration.load_snapshot(next((self.storage / 'snapshots').iterdir())), original)
     for key in migration.VEHICLE_PREFERENCE_KEYS:
-      (self.namespace / key).write_bytes(b'0' if expected[key] == b'1' else b'1')
+      new_value = b'60' if key == 'PacificaHybridEcoMaxFutureSpeed' else (b'0' if expected[key] == b'1' else b'1')
+      (self.namespace / key).write_bytes(new_value)
     changed = self.values()
     self.start()
     self.assertEqual(self.values(), changed)
 
-  def test_invalid_vehicle_preferences_are_archived_without_enabling_them(self):
-    self.types.update(dict.fromkeys(migration.VEHICLE_PREFERENCE_KEYS, 'BOOL'))
-    original = dict.fromkeys(migration.VEHICLE_PREFERENCE_KEYS, b'true')
+  def test_invalid_boolean_vehicle_preferences_are_archived_without_enabling_them(self):
+    self.types.update(VEHICLE_PREFERENCE_TYPES)
+    original = {key: b'true' for key, kind in VEHICLE_PREFERENCE_TYPES.items() if kind == 'BOOL'}
     self.write(original)
     self.start()
     self.assertEqual(self.values(), {})
     self.assertEqual(migration.load_snapshot(next((self.storage / 'snapshots').iterdir())), original)
 
-  def test_vehicle_preference_keys_are_registered_booleans(self):
+  def test_vehicle_preference_keys_match_registered_types(self):
     from openpilot.common.params import Params
     params = Params(str(self.root / 'native-params'))
-    for key in migration.VEHICLE_PREFERENCE_KEYS:
-      self.assertEqual(params.get_type(key).name, 'BOOL', key)
+    for key, expected_type in VEHICLE_PREFERENCE_TYPES.items():
+      self.assertEqual(params.get_type(key).name, expected_type, key)
 
   def test_regional_choices_survive_migration_and_later_changes(self):
     original = {'IsMetric': b'1', 'IsRhdDetected': b'1', 'LanguageSetting': b'main_ko',

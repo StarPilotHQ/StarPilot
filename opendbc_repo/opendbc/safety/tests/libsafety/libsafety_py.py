@@ -26,6 +26,8 @@ def _build_libsafety(release: bool = False, output_dir: str | Path | None = None
     ldflags = ['-fprofile-arcs', '-ftest-coverage']
   else:
     ldflags = ['-fsanitize=undefined', '-fno-sanitize-recover=undefined']
+    if os.environ.get("SAFETY_UBSAN_TRAP") == "1":
+      ldflags.append('-fsanitize-undefined-trap-on-error')
   cflags += ldflags
   if not release:
     cflags += ['-DALLOW_DEBUG']
@@ -98,7 +100,9 @@ class CANPacket:
 ffi.cdef("void mutation_set_active_mutant(int id); int mutation_get_active_mutant(void);")
 
 class LibSafety:
-  pass
+  def safety_rx_hook(self, packet: CANPacket, /) -> bool: ...
+  def aol_get_request_mask(self, /) -> int: ...
+  def aol_get_permission_mask(self, /) -> int: ...
 libsafety: LibSafety
 libpath: str
 

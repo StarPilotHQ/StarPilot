@@ -1753,13 +1753,13 @@
       ]
     },
     {
-      "source": "C4 amber signal border",
+      "source": "C4 red blind-spot border",
       "refs": [
         "openpilot/starpilot/ui/appearance_owner.py"
       ]
     },
     {
-      "source": "C4 red blind-spot border",
+      "source": "C4 turn signal animation",
       "refs": [
         "openpilot/starpilot/ui/appearance_owner.py"
       ]
@@ -26443,7 +26443,7 @@
       ]
     },
     {
-      "source": "shown above the lead marker",
+      "source": "shown below the lead line",
       "refs": [
         "openpilot/starpilot/ui/appearance_compact.py"
       ]

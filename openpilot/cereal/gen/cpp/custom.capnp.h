@@ -3650,6 +3650,10 @@ public:
 
   inline bool getGmRegenGear() const;
 
+  inline  ::uint8_t getToyotaDashGap() const;
+
+  inline bool getToyotaRadarBrakeHold() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -3828,6 +3832,12 @@ public:
 
   inline bool getGmRegenGear();
   inline void setGmRegenGear(bool value);
+
+  inline  ::uint8_t getToyotaDashGap();
+  inline void setToyotaDashGap( ::uint8_t value);
+
+  inline bool getToyotaRadarBrakeHold();
+  inline void setToyotaRadarBrakeHold(bool value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -4346,6 +4356,8 @@ public:
 
   inline  ::uint64_t getDepartureAlertMonoTime() const;
 
+  inline float getExtraBoostMps2() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -4400,6 +4412,9 @@ public:
 
   inline  ::uint64_t getDepartureAlertMonoTime();
   inline void setDepartureAlertMonoTime( ::uint64_t value);
+
+  inline float getExtraBoostMps2();
+  inline void setExtraBoostMps2(float value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -18520,6 +18535,34 @@ inline void StarPilotCarState::Builder::setGmRegenGear(bool value) {
       ::capnp::bounded<70>() * ::capnp::ELEMENTS, value);
 }
 
+inline  ::uint8_t StarPilotCarState::Reader::getToyotaDashGap() const {
+  return _reader.getDataField< ::uint8_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+
+inline  ::uint8_t StarPilotCarState::Builder::getToyotaDashGap() {
+  return _builder.getDataField< ::uint8_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS);
+}
+inline void StarPilotCarState::Builder::setToyotaDashGap( ::uint8_t value) {
+  _builder.setDataField< ::uint8_t>(
+      ::capnp::bounded<9>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool StarPilotCarState::Reader::getToyotaRadarBrakeHold() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<71>() * ::capnp::ELEMENTS);
+}
+
+inline bool StarPilotCarState::Builder::getToyotaRadarBrakeHold() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<71>() * ::capnp::ELEMENTS);
+}
+inline void StarPilotCarState::Builder::setToyotaRadarBrakeHold(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<71>() * ::capnp::ELEMENTS, value);
+}
+
 inline  ::uint16_t StarPilotCarState::ToyotaCruise::Reader::getVersion() const {
   return _reader.getDataField< ::uint16_t>(
       ::capnp::bounded<0>() * ::capnp::ELEMENTS);
@@ -19360,6 +19403,20 @@ inline  ::uint64_t StarPilotLongitudinalPlan::Builder::getDepartureAlertMonoTime
 inline void StarPilotLongitudinalPlan::Builder::setDepartureAlertMonoTime( ::uint64_t value) {
   _builder.setDataField< ::uint64_t>(
       ::capnp::bounded<5>() * ::capnp::ELEMENTS, value);
+}
+
+inline float StarPilotLongitudinalPlan::Reader::getExtraBoostMps2() const {
+  return _reader.getDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+
+inline float StarPilotLongitudinalPlan::Builder::getExtraBoostMps2() {
+  return _builder.getDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS);
+}
+inline void StarPilotLongitudinalPlan::Builder::setExtraBoostMps2(float value) {
+  _builder.setDataField<float>(
+      ::capnp::bounded<1>() * ::capnp::ELEMENTS, value);
 }
 
 inline bool SlcState::Reader::hasSlotId() const {

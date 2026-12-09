@@ -1,5 +1,7 @@
 """Exact startup selection and Dom button-owner behavior."""
 
+from dataclasses import replace
+
 import pytest
 from opendbc.car import structs, gen_empty_fingerprint
 from opendbc.car.subaru.interface import CarInterface
@@ -16,9 +18,11 @@ def test_exact_optional_factory_configuration_keeps_alpha_long_disabled(candidat
   params.put_bool("SubaruRedneckCruise", True, block=True)
   params.put_bool("SafeMode", False, block=True)
   prefs = VehicleStartupPreferences.read(params, enabled=True)
+  baseline = replace(prefs, subaru_software_cruise=False)
   for alpha in (False, True):
     cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], alpha, False, False)
-    original = cp.to_dict()
+    baseline_cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], alpha, False, False)
+    original = baseline.prepare(baseline_cp).to_dict()
     cp = prefs.prepare(cp)
     assert not cp.openpilotLongitudinalControl and not cp.alphaLongitudinalAvailable
     assert selected(cp) == (candidate == CAR.SUBARU_IMPREZA_2020)

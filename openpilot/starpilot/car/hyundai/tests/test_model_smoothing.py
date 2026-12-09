@@ -13,6 +13,7 @@ from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.drive_helpers import get_curvature_from_plan, smooth_value
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.starpilot.car.hyundai.model_smoothing import seconds
+from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
 from openpilot.starpilot.car.subaru.smoothing import filter_action
 
 
@@ -101,12 +102,12 @@ def test_common_model_join_keeps_filter_and_lookahead_matched(alpha):
   cp = setup(alpha)
   action = log.ModelDataV2.Action(desiredCurvature=.001, desiredAcceleration=-.25, shouldStop=True)
   previous = log.ModelDataV2.Action(desiredCurvature=0.)
-  env = {'CP': cp, 'receipt_owner': SimpleNamespace(load=object()), 'v_ego': 18., 'subaru_smoothing': 0.,
+  env = {'CP': cp, 'bolt_smoothing': bolt_smoothing, 'receipt_owner': SimpleNamespace(load=object()), 'v_ego': 18., 'subaru_smoothing': 0.,
          'subaru_smooth_seconds': lambda *args: 0., 'volkswagen_smoothing': lambda *args: 0.,
          'kona_smoothing': seconds, 'kona_tau': seconds(cp), 'LAT_SMOOTH_SECONDS': 0.,
          'sm': {'lateralDelay': SimpleNamespace(lateralDelay=.3)}, 'action': action, 'prev_action': previous,
          'filter_action': filter_action, 'frame_delay': .05, 'action_delay': .025, 'inputs': {}, 'np': np}
-  wanted = {'kona_tau', 'subaru_tau', 'volkswagen_tau', 'lat_delay', 'lat_action_t'}
+  wanted = {'kona_tau', 'subaru_tau', 'volkswagen_tau', 'bolt_tau', 'steering_smoothing', 'lat_delay', 'lat_action_t'}
   nodes = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and
            (any(isinstance(t, ast.Name) and t.id in wanted for t in n.targets) or
             any(isinstance(t, ast.Subscript) and ast.unparse(t) == "inputs['lateral_control_params']" for t in n.targets))]

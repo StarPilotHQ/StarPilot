@@ -64,10 +64,10 @@ class ConditionalFeatureTests(unittest.TestCase):
     drive.conditional_settings = ConditionalSettingsOwner(self.params)
     drive.conditional_replay = False
     now = 1_000_000_000
-    for value, choice, baseline in (("Experimental", ModeChoice.STOCK, True), ("Chill", ModeChoice.STOCK, False),
+    for value, choice, baseline in (("End to End", ModeChoice.STOCK, True), ("Chill", ModeChoice.STOCK, False),
                                     ("Automatic", ModeChoice.CEM, False)):
       row = self.row("conditional:mode")
-      self.assertEqual(row.choices, ("Automatic", "Chill", "Experimental"))
+      self.assertEqual(row.choices, ("Automatic", "Chill", "End to End"))
       self.assertTrue(self.owner.apply(replace(required_change(row), value=value)))
       self.assertEqual(self.row("conditional:mode").value, value)
       saved = decode_preferences(Path(self.params.get_param_path("ConditionalModeConfig")).read_bytes())
@@ -79,7 +79,7 @@ class ConditionalFeatureTests(unittest.TestCase):
       drive.update_conditional_mode(None)
       self.assertEqual(drive.experimental_mode, baseline)
       now += 100_000_000
-    self.assertTrue(self.owner.apply(replace(required_change(self.row("conditional:mode")), value="Experimental")))
+    self.assertTrue(self.owner.apply(replace(required_change(self.row("conditional:mode")), value="End to End")))
     self.params.put_bool("SafeMode", True, block=True)
     drive.refresh_saved_driving_mode(now)
     drive.update_conditional_mode(None)
@@ -89,24 +89,27 @@ class ConditionalFeatureTests(unittest.TestCase):
     from opendbc.car.honda.fingerprints import FW_VERSIONS
     from opendbc.car.honda.values import CAR as HONDA
     (ecu, address, subaddress), versions = next(iter(FW_VERSIONS[HONDA.HONDA_CIVIC_BOSCH].items()))
+    assert self.cp is not None
     firmware = self.cp.init("carFw", 1)[0]
     firmware.ecu, firmware.address, firmware.subAddress = ecu, address, subaddress or 0
     firmware.fwVersion, firmware.brand = versions[0], "honda"
+    assert self.cp is not None
     self.assertIsInstance(self.cp.to_dict()["carFw"][0]["fwVersion"], bytes)
     row = self.row("conditional:mode")
-    self.assertIsNotNone(row.capability)
+    assert row.capability is not None
     for malformed in ((), (self.cp.carFingerprint,), (self.cp.carFingerprint, "invalid")):
-      self.assertFalse(self.owner.apply(replace(required_change(row), value="Experimental", capability=malformed)))
-    self.assertTrue(self.owner.apply(replace(required_change(row), value="Experimental")))
-    self.assertEqual(self.row("conditional:mode").value, "Experimental")
+      self.assertFalse(self.owner.apply(replace(required_change(row), value="End to End", capability=malformed)))
+    self.assertTrue(self.owner.apply(replace(required_change(row), value="End to End")))
+    self.assertEqual(self.row("conditional:mode").value, "End to End")
     self.assertTrue(self.owner.apply(replace(required_change(self.row("conditional:mode")), value="Chill")))
-    request = replace(required_change(self.row("conditional:mode")), value="Experimental")
+    request = replace(required_change(self.row("conditional:mode")), value="End to End")
     firmware.fwVersion = versions[0] + b"changed"
     self.assertFalse(self.owner.apply(request))
     self.assertFalse(self.params.get_bool("ExperimentalMode"))
     # Hashing copies the full CP instead of marking the live builder serialized.
     with warnings.catch_warnings():
       warnings.simplefilter("error", UserWarning)
+      assert self.cp is not None
       self.cp.to_bytes()
 
   def test_mode_request_rejects_changed_baseline_safe_mode_and_final_cp(self):
@@ -116,7 +119,7 @@ class ConditionalFeatureTests(unittest.TestCase):
       self.params.put_bool("ExperimentalMode", False, block=True)
       self.params.put_bool("SafeMode", False, block=True)
       cp.carVin = "VIN1"
-      request = replace(required_change(self.row("conditional:mode")), value="Experimental")
+      request = replace(required_change(self.row("conditional:mode")), value="End to End")
       if change == "baseline":
         self.params.put_bool("ExperimentalMode", True, block=True)
       elif change == "safe":
@@ -129,8 +132,8 @@ class ConditionalFeatureTests(unittest.TestCase):
     self.params.put_bool("SafeMode", False, block=True)
     cp.openpilotLongitudinalControl = False
     row = self.row("conditional:mode")
-    self.assertNotIn("Experimental", row.choices)
-    self.assertFalse(self.owner.apply(replace(required_change(row), value="Experimental")))
+    self.assertNotIn("End to End", row.choices)
+    self.assertFalse(self.owner.apply(replace(required_change(row), value="End to End")))
     Path(self.params.get_param_path("ExperimentalMode")).write_bytes(b"01")
     self.assertFalse(self.row("conditional:mode").available)
     self.assertEqual(Path(self.params.get_param_path("ExperimentalMode")).read_bytes(), b"01")
@@ -226,13 +229,15 @@ class ConditionalFeatureTests(unittest.TestCase):
   def row(self, key, page=FeaturePage.CONDITIONAL):
     return next(row for row in self.rows(FeaturePage.WHEEL if key.startswith(BUTTON_PREFIX) else page) if row.key == key)
 
-  def test_factory_cem_and_honda_pcm_cruise_does_not_veto(self):
+  def test_default_e2e_and_honda_pcm_cruise_does_not_veto(self):
+    self.params.put_bool("ExperimentalMode", True, block=True)
     self.assertIsNone(self.params.get("ConditionalModeConfig"))
     self.assertIn(FeaturePage.CONDITIONAL, [row.page for row in self.rows(FeaturePage.HUB)])
     mode = self.row("conditional:mode")
-    self.assertEqual(mode.value, "Automatic")
+    self.assertEqual(mode.value, "End to End")
+    self.assertEqual(mode.default_value, "End to End")
     self.assertTrue(mode.available)
-    self.assertTrue(self.owner.apply(required_change(mode)))
+    self.assertTrue(self.owner.apply(replace(required_change(mode), value="Chill")))
     saved = decode_preferences(Path(self.params.get_param_path("ConditionalModeConfig")).read_bytes())
     self.assertEqual(saved.mode.value, "stock")
     self.assertFalse(saved.cem.persist_manual)
@@ -266,7 +271,7 @@ class ConditionalFeatureTests(unittest.TestCase):
     self.assertFalse(any(row.key.endswith((":signal_lane_detection", ":signal_lane_width_m"))
                          for row in self.rows(FeaturePage.CONDITIONAL_CEM)))
     row = self.row("conditional:cem:signal_lane_detection", FeaturePage.LANE_CHANGE)
-    self.assertIn("requests Experimental", row.reason)
+    self.assertIn("requests End to End", row.reason)
     self.assertTrue(self.owner.apply(required_change(row)))
     saved = decode_preferences(path.read_bytes())
     self.assertEqual(saved.mode, ModeChoice.STOCK)
@@ -495,6 +500,7 @@ class ConditionalFeatureTests(unittest.TestCase):
     child = subprocess.Popen([sys.executable, "-c", script, str(manual_lock_path(self.params))],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
+      assert child.stdout is not None
       self.assertEqual(child.stdout.readline().strip(), "ready")
       self.assertFalse(self.owner.apply(request))
       self.assertEqual(decode_manual(path.read_bytes()), SavedCodes(cem=2, ccm=1))
@@ -556,18 +562,19 @@ class ConditionalFeatureTests(unittest.TestCase):
     self.assertEqual(decode_preferences(path.read_bytes()).mode.value, "stock")
 
   def test_core_configuration_survives_car_change_and_params_lock_contention(self):
-    request = required_change(self.row("conditional:mode"))
+    request = replace(required_change(self.row("conditional:mode")), value="Automatic")
     assert self.cp is not None
     self.cp.carVin = "VIN2"
     self.assertTrue(self.owner.apply(request))
     self.cp.carVin = "VIN1"
     Path(self.params.get_param_path("ConditionalModeConfig")).unlink()
-    request = required_change(self.row("conditional:mode"))
+    request = replace(required_change(self.row("conditional:mode")), value="Automatic")
     root = Path(self.params.get_param_path("ConditionalModeConfig")).parent.parent
     script = "import fcntl,sys; f=open(sys.argv[1],'a'); fcntl.flock(f,fcntl.LOCK_EX); print('ready',flush=True); sys.stdin.read(1)"
     child = subprocess.Popen([sys.executable, "-c", script, str(root / ".lock")],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
+      assert child.stdout is not None
       self.assertEqual(child.stdout.readline().strip(), "ready")
       self.assertFalse(self.owner.apply(request))
       self.assertIsNone(self.params.get("ConditionalModeConfig"))

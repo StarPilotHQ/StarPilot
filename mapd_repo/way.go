@@ -57,8 +57,8 @@ func (w *CurrentWay) EffectiveMaxSpeed() float64 {
 	return w.MaxSpeed()
 }
 
-// ErrAmbiguousWay means more than one distinct loaded-tile road fits the same
-// GPS uncertainty envelope. The rank scorer must not turn that into a limit.
+// ErrAmbiguousWay means the loaded-tile candidates do not support keeping
+// the current road or choosing a unique match.
 var ErrAmbiguousWay = errors.New("multiple plausible road IDs")
 
 // plausibleLoadedWays considers every way in the current tile before sticky or
@@ -102,17 +102,75 @@ func plausibleLoadedWays(offlineMaps *maps.Offline, location log.GpsLocationData
 	return ways
 }
 
+const (
+	// Moving acquisition across a perpendicular crossing requires reliable GPS heading.
+	minCrossingAcquireSpeedMps      = 1.5
+	maxCrossingAcquireBearingAccDeg = 30
+)
+
+// resolveCandidate picks the unique aligned way when every other plausible way
+// is a perpendicular crossing (|sin(delta)| >= 0.7). A way matched only past its
+// open end yields to an aligned way that covers the fix, so a split hands over at
+// the shared node. Keeping the current way works at any speed; acquiring a new
+// way across crossings requires motion and a reliable GPS heading.
+func resolveCandidate(currentWay CurrentWay, candidates []maps.Way, location log.GpsLocationData) (maps.Way, error) {
+	if len(candidates) == 1 {
+		return candidates[0], nil
+	}
+	pos := m.NewPosition(location.Latitude(), location.Longitude())
+	covering := make([]maps.Way, 0, len(candidates))
+	coveredAligned := false
+	for _, candidate := range candidates {
+		if d, err := candidate.DistanceFrom(pos); err == nil && !(d.AtWayEnd && d.EndOvershoot > 0) {
+			covering = append(covering, candidate)
+			if alignment, err := candidate.BearingAlignment(location); err == nil && alignment <= 0.5 {
+				coveredAligned = true
+			}
+		}
+	}
+	if coveredAligned {
+		candidates = covering
+	}
+	var chosen maps.Way
+	found := false
+	for _, candidate := range candidates {
+		alignment, err := candidate.BearingAlignment(location)
+		if err != nil {
+			return maps.Way{}, ErrAmbiguousWay
+		}
+		if alignment >= 0.7 {
+			continue
+		}
+		if found || !(alignment <= 0.5) {
+			return maps.Way{}, ErrAmbiguousWay
+		}
+		chosen = candidate
+		found = true
+	}
+	if !found {
+		return maps.Way{}, ErrAmbiguousWay
+	}
+	isCurrent := currentWay.Way.Nodes.Len() > 1 && currentWay.Way.Id() == chosen.Id()
+	if !isCurrent {
+		bAcc := location.BearingAccuracyDeg()
+		if !(location.Speed() >= minCrossingAcquireSpeedMps) || !(bAcc >= 0 && bAcc <= maxCrossingAcquireBearingAccDeg) {
+			return maps.Way{}, ErrAmbiguousWay
+		}
+	}
+	return chosen, nil
+}
+
 func GetCurrentWay(currentWay CurrentWay, nextWays []maps.NextWayResult, offlineMaps *maps.Offline, location log.GpsLocationData) (CurrentWay, error) {
 	candidates := plausibleLoadedWays(offlineMaps, location)
 	if len(candidates) == 0 {
 		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, errors.New("no plausible loaded-tile way")
 	}
-	if len(candidates) > 1 {
-		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, ErrAmbiguousWay
-	}
 	// Use the loaded tile's representation, even when a prior sticky way has the
 	// same ID. This prevents an old tile's geometry/limit from being republished.
-	way := candidates[0]
+	way, err := resolveCandidate(currentWay, candidates, location)
+	if err != nil {
+		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, err
+	}
 	onWay, err := way.OnWay(location, 2)
 	if err != nil || !onWay.OnWay {
 		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, errors.New("sole way lost geographic match")
@@ -122,13 +180,29 @@ func GetCurrentWay(currentWay CurrentWay, nextWays []maps.NextWayResult, offline
 	lastChange := time.Now()
 	stableDistance := onWay.Distance.Distance
 	narrow, narrowErr := way.OnWay(location, way.DistanceMultiplier())
+	narrowInterior := narrowErr == nil && narrow.OnWay && !narrow.Distance.AtWayEnd
 	sameCurrent := currentWay.Way.Nodes.Len() > 1 && currentWay.Way.Id() == way.Id()
 	if sameCurrent {
 		lastChange = currentWay.LastChangeTime
-		if narrowErr == nil && narrow.OnWay && narrow.Distance.LinePosition.T != 0 && narrow.Distance.LinePosition.T != 1 {
+		if narrowInterior {
 			selection = custom.WaySelectionType_current
 			confidence = currentWay.ConfidenceCounter + 1
 			onWay = narrow
+		}
+	}
+	if len(candidates) > 1 && !narrowInterior {
+		return CurrentWay{SelectionType: custom.WaySelectionType_fail}, ErrAmbiguousWay
+	}
+	// A narrow interior match continuing from the prior matched way's forward
+	// endpoint confirms the same road across an OSM way split.
+	if selection == custom.WaySelectionType_fail && narrowInterior &&
+		currentWay.Way.Nodes.Len() > 1 && currentWay.SelectionType != custom.WaySelectionType_extended {
+		wayStart, _ := way.GetStartEnd(narrow.IsForward)
+		if wayStart.Equals(currentWay.EndPosition) {
+			if alignment, err := way.BearingAlignment(location); err == nil && alignment <= 0.5 {
+				selection = custom.WaySelectionType_current
+				onWay = narrow
+			}
 		}
 	}
 	if selection == custom.WaySelectionType_fail && narrowErr == nil && narrow.OnWay {

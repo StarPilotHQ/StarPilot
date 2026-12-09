@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from openpilot.common.test import require_value
 from openpilot.starpilot.galaxy.drive_history import DriveHistory
 from openpilot.starpilot.galaxy.recording_library import RecordingLibrary, attribute
 from openpilot.starpilot.galaxy.recording_media import RecordingMediaChanged, VerifiedRoute
@@ -184,7 +185,7 @@ class RecordingLibraryTest(unittest.TestCase):
     try:
       with tarfile.open(fileobj=io.BytesIO(os.pread(lease.video_fd, lease.size, 0))) as archive:
         self.assertEqual(archive.getnames(), [ROUTE + '--0/rlog.zst'])
-        self.assertEqual(archive.extractfile(archive.getnames()[0]).read(), b'log')
+        self.assertEqual(require_value(archive.extractfile(archive.getnames()[0])).read(), b'log')
       self.assertTrue(lease.source.current())
       (self.segment / 'rlog.lock').touch()
       self.assertFalse(lease.source.current())
@@ -239,7 +240,7 @@ class RecordingLibraryTest(unittest.TestCase):
       status, body, _ = request(f'/api/recordings/logs/{ROUTE}', cookie=cookie)
       self.assertEqual(status, 200)
       with tarfile.open(fileobj=io.BytesIO(body)) as archive:
-        self.assertEqual(archive.extractfile(ROUTE + '--0/rlog.zst').read(), b'log')
+        self.assertEqual(require_value(archive.extractfile(ROUTE + '--0/rlog.zst')).read(), b'log')
       parked = False
       self.assertEqual(request('/api/recordings/action', {'action': 'delete', 'routeId': ROUTE, 'confirmed': True}, cookie)[0], 409)
       self.assertTrue(self.segment.exists())

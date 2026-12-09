@@ -167,12 +167,14 @@ class OverrideTests(unittest.TestCase):
     pending_policy = acc.Policy(confirm_lower=True, confirm_higher=True)
     state = replace(acc.new_session(SESSION, acc.AcceptedLimit(HIGH, SESSION, 0)), received_speed_mps=HIGH.speed_mps)
     pending = acc.step(state, observation(LOW), ACTIVE, pending_policy, now_ns=0)
+    assert pending.state.pending is not None
     action = acc.DriverAction(SESSION, 1, pending.state.pending.decision_id, acc.ActionKind.ACCEPT)
     ledger = arb.step(arb.new_ledger(SESSION), arb.BeginAction(SESSION, 1, arb.Origin.DRIVER_CRUISE,
                                                                self.first.context.context_id), now_ns=1).state
     accepted = acc.step(pending.state, observation(LOW), ACTIVE, pending_policy, now_ns=2, action=action)
     ledger = arb.resolve_acceptance(ledger, 1, accepted, now_ns=2).state
     delayed = arb.step(ledger, arb.CruiseChange(SESSION, 1, 1, 20.0, 25.0), now_ns=60_000_000_000).change
+    assert delayed is not None
     self.assertEqual(delayed.disposition, arb.Disposition.SLC_CONSUMED)
     self.decision(60_000_000_000)
     result = self.reduce(60_000_000_000, selected=ov.SelectedEvidence(ov.EvidenceKind.VALID, 25.0), change=delayed)
@@ -318,6 +320,7 @@ class OverrideTests(unittest.TestCase):
     replay = ov.step(next_state.state, next_acceptance, ACTIVE, POLICY, ov.SelectedEvidence(ov.EvidenceKind.VALID, 26.0),
                      PEDAL_OFF, now_ns=1, change=fresh)
     self.assertIsNone(replay.contribution_mps)
+    assert replay.event_receipt is not None
     self.assertEqual(replay.event_receipt.status, "foreign_session")
 
   def test_malformed_state_is_inert(self):
@@ -384,6 +387,7 @@ class OverrideTests(unittest.TestCase):
     again = self.reduce(4, acceptance=adopted, selected=ov.SelectedEvidence(ov.EvidenceKind.VALID, 25.0))
     self.assertEqual(again.context, result.context)
     delayed = arb.step(ledger, arb.CruiseChange(SESSION, 3, 2, 25.0, 20.0), now_ns=10_000_000_000).change
+    assert delayed is not None
     self.assertEqual(delayed.disposition, arb.Disposition.SLC_CONSUMED)
     self.decision(10_000_000_000)
     no_rearm = self.reduce(10_000_000_000, selected=ov.SelectedEvidence(ov.EvidenceKind.VALID, 20.0), change=delayed)

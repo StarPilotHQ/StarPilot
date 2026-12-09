@@ -32,18 +32,18 @@ def upload_route(path: str, exclude_patterns: Iterable[str] | None = None) -> No
 
 
 def sync_to_ci_public(route: str) -> bool:
-  dest_container, dest_key = DEST.get_client_and_key()
   key_prefix = route.replace('|', '/')
   dongle_id = key_prefix.split('/')[0]
 
-  if next(dest_container.list_blob_names(name_starts_with=key_prefix), None) is not None:
+  if DEST.has_prefix(key_prefix):
     return True
 
+  dest_key = DEST.sas()
   print(f"Uploading {route}")
   for source_container in SOURCES:
     # assumes az login has been run
     print(f"Trying {source_container.ACCOUNT}/{source_container.CONTAINER}")
-    _, source_key = source_container.get_client_and_key()
+    source_key = source_container.sas()
     cmd = [
       "azcopy",
       "copy",

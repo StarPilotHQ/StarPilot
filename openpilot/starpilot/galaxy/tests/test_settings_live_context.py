@@ -221,7 +221,9 @@ class LiveContextTest(unittest.TestCase):
     self.assertTrue(snapshot.parked)
     self.assertEqual(snapshot.cp.carFingerprint, "TOYOTA COROLLA TSS2")
     path = Path(self.params.get_param_path("CarParamsPersistent"))
+    assert snapshot.cp_raw is not None
     self.assertTrue(snapshot.cp_raw.endswith(path.read_bytes()))
+    assert snapshot.cp_raw is not None
     self.assertTrue(snapshot.cp_raw.startswith(b"settings-configuration:"))
     path.write_bytes(b"not a versioned cache")
     self.assertIsNone(self.source.sample().cp)

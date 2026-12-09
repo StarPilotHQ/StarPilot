@@ -3,6 +3,7 @@
 from typing import Any
 import unittest
 from types import SimpleNamespace as NS
+from openpilot.common.test import require_value
 from openpilot.starpilot.conditional_mode.traffic_status import TrafficDisplayProjector
 
 
@@ -24,7 +25,7 @@ class TestControllerModeStatus(unittest.TestCase):
     args: dict[str, Any] = {'now_mono_ns': now, 'now_boot_ns': now+2_000_000_000, 'drive_id': now-1_000_000_000,
                 'settings_fingerprint': 'b'*64, 'map_fingerprint': None, 'map_assigned': False,
                 'profile_valid': True, 'long_active': True, 'selfdrive_enabled': True, 'car_valid': True, 'system_long': True}
-    self.assertEqual(reader.project(NS(trafficMode=wire), **args).state, 'active')
+    self.assertEqual(require_value(reader.project(NS(trafficMode=wire), **args)).state, 'active')
     self.assertIsNone(reader.project(NS(trafficMode=wire), **changed_arguments(args, {'now_mono_ns': now+100_000_001})))
     self.assertIsNone(reader.project(NS(trafficMode=wire), **changed_arguments(args, {'settings_fingerprint': 'c'*64})))
     wire.controllerSource = False

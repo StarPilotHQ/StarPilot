@@ -26,7 +26,9 @@ from openpilot.starpilot.models.manager import ModelManager
 from openpilot.starpilot.models.jetlink_status import JetlinkStatusFeed
 from openpilot.tools.replay.display_clock import BOOT_TIME_SERVICES, DisplayClockReader
 
-BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
+MICI_NIGHT_MODE = HARDWARE.get_device_type() == "mici"
+BACKLIGHT_OFFROAD = 65 if MICI_NIGHT_MODE else 50
+BACKLIGHT_MIN = 30
 PARAM_UPDATE_TIME = 1 / 5.0
 
 
@@ -65,6 +67,12 @@ class ProjectionParams:
 
   def get_param_path(self, *args, **kwargs):
     return self._source.get_param_path(*args, **kwargs)
+
+
+def live_params(params: Params | ProjectionParams) -> Params:
+  if isinstance(params, ProjectionParams):
+    raise AttributeError("Projection parameters are read-only")
+  return params
 
 
 class ProjectionPrimeState:
@@ -126,6 +134,7 @@ class UIState:
         "starpilotLateralState",
         "starpilotNavigation",
         "longitudinalPlan",
+        "starpilotLongitudinalPlan",
         "gpsLocationExternal",
         "gpsLocation",
         "navInstruction",
@@ -142,9 +151,12 @@ class UIState:
         *(["customReserved6", "cabinCameraState", "narrowRoadEncodeIdx", "wideRoadEncodeIdx", "cabinEncodeIdx"]
           if self.replay_clock is not None else []),
       ],
-      ignore_alive=["slcVisionObservation", "starpilotSelfdriveState", "starpilotLateralState", "aolAxisState", "starpilotCarState"],
-      ignore_valid=["slcVisionObservation", "starpilotSelfdriveState", "starpilotLateralState", "aolAxisState", "starpilotCarState"],
-      ignore_avg_freq=["slcVisionObservation", "starpilotSelfdriveState", "starpilotLateralState", "aolAxisState", "starpilotCarState"],
+      ignore_alive=["slcVisionObservation", "starpilotSelfdriveState", "starpilotLateralState", "aolAxisState", "starpilotCarState",
+                    "starpilotLongitudinalPlan"],
+      ignore_valid=["slcVisionObservation", "starpilotSelfdriveState", "starpilotLateralState", "aolAxisState", "starpilotCarState",
+                    "starpilotLongitudinalPlan"],
+      ignore_avg_freq=["slcVisionObservation", "starpilotSelfdriveState", "starpilotLateralState", "aolAxisState", "starpilotCarState",
+                       "starpilotLongitudinalPlan"],
     )
 
     self.prime_state = ProjectionPrimeState(self.params) if self.replay_clock is not None or isinstance(self.params, ProjectionParams) else PrimeState()
@@ -220,9 +232,13 @@ class UIState:
   def is_offroad(self) -> bool:
     return not self.started
 
+  def received_since_started(self, service: str) -> bool:
+    return self.sm.recv_frame[service] > self.started_frame
+
   def update(self) -> None:
-    if getattr(self, "replay_clock", None) is not None:
-      before = self.replay_clock.sample()
+    replay_clock = getattr(self, "replay_clock", None)
+    if replay_clock is not None:
+      before = replay_clock.sample()
       cache_epoch = getattr(self, "_replay_state_epoch", self.replay_sample.epoch if self.replay_sample is not None else None)
       if before.epoch is not None and before.epoch != cache_epoch:
         self._reset_replay_state()
@@ -230,7 +246,7 @@ class UIState:
         self.replay_needs_reprime = False
         self._replay_reprime_services = set()
       self.sm.update(0)
-      sample = self.replay_clock.sample()
+      sample = replay_clock.sample()
       if sample.epoch is not None and sample.epoch != before.epoch:
         # A seek straddled this receive. Keep only its eligible new primer, and
         # withhold this mixed frame until the next coherent clock sample.
@@ -494,8 +510,9 @@ class UIState:
       self.chestnut_compiled = self.chestnut_active is True or self.chestnut_output_seen
       return
     now = time.monotonic()
-    if not self.started and (self._gpu_artifacts_at is None or now < self._gpu_artifacts_at or now - self._gpu_artifacts_at >= 1.):
-      self.chestnut_compiled, self.chestnut_checking = self._gpu_artifacts.selected_gpu_status()
+    artifacts = self._gpu_artifacts
+    if artifacts is not None and not self.started and (self._gpu_artifacts_at is None or now < self._gpu_artifacts_at or now - self._gpu_artifacts_at >= 1.):
+      self.chestnut_compiled, self.chestnut_checking = artifacts.selected_gpu_status()
       self._gpu_artifacts_at = now
     if cable_connected():
       self.usb_disconnected_ts = None
@@ -523,6 +540,8 @@ class Device:
     self._interactive_timeout_callbacks: list[Callable] = []
     self._prev_timed_out = False
     self._awake: bool = True
+    self.defer_ignition_wake = False
+    self._display_wake_pending = False
 
     self._offroad_brightness: int = BACKLIGHT_OFFROAD
     self._last_brightness: int = 0
@@ -624,6 +643,7 @@ class Device:
 
   def _update_brightness(self):
     clipped_brightness = self._offroad_brightness
+    night_auto = MICI_NIGHT_MODE and ui_state.started and ui_state.light_sensor >= 0
 
     if ui_state.started and ui_state.light_sensor >= 0:
       clipped_brightness = ui_state.light_sensor
@@ -634,14 +654,24 @@ class Device:
       else:
         clipped_brightness = ((clipped_brightness + 16.0) / 116.0) ** 3.0
 
-      clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [30, 100]))
+      clipped_brightness = float(np.interp(clipped_brightness, [0, 1], [BACKLIGHT_MIN * 0.6 if night_auto else BACKLIGHT_MIN, 100]))
 
+    saved = AUTO
     if self._display_preferences.enabled:
       saved = (self._display_preferences.driving_brightness if ui_state.started else
                self._display_preferences.parked_brightness)
       if saved != AUTO:
         clipped_brightness = saved
-    brightness = round(self._brightness_filter.update(clipped_brightness))
+        night_auto = False
+    brightness = self._brightness_filter.update(clipped_brightness)
+    if night_auto:
+      critical = ui_state.sm['selfdriveState'].alertStatus == log.SelfdriveState.AlertStatus.critical
+      gui_app.set_dim(1.0 - brightness / BACKLIGHT_MIN if self._awake and not critical else 0.0)
+    else:
+      gui_app.set_dim(0.0)
+    if MICI_NIGHT_MODE and saved == AUTO:
+      brightness = max(brightness, BACKLIGHT_MIN)
+    brightness = round(brightness)
     if not self._awake:
       brightness = 0
 
@@ -681,7 +711,8 @@ class Device:
     self._prev_timed_out = interaction_timeout
 
     auto_screen_off = ui_state.started and self._display_preferences.turn_off_screen and interaction_timeout and not critical and not gpu_loading
-    self._set_awake(not self._screen_off and not auto_screen_off and (ui_state.started or not interaction_timeout or PC))
+    self._set_awake(not self._screen_off and not auto_screen_off and (ui_state.started or not interaction_timeout or PC),
+                    after_frame=self.defer_ignition_wake and self._ignition and not critical)
     # The entire wake gesture belongs to the display, including its release.
     # Widgets were not rendered while asleep, so their touch state can be stale.
     if self._wake_touch_active:
@@ -689,12 +720,21 @@ class Device:
         self._wake_touch_active = False
       gui_app.mouse_events.clear()
 
-  def _set_awake(self, on: bool):
+  def finish_display_wake(self) -> None:
+    if self._display_wake_pending:
+      self._display_wake_pending = False
+      HARDWARE.set_display_power(True)
+
+  def _set_awake(self, on: bool, *, after_frame: bool = False):
     if on != self._awake:
       self._awake = on
+      self._display_wake_pending = on and after_frame
       cloudlog.debug(f"setting display power {int(on)}")
-      HARDWARE.set_display_power(on)
+      if not self._display_wake_pending:
+        HARDWARE.set_display_power(on)
       gui_app.set_should_render(on)
+    elif on and not after_frame:
+      self.finish_display_wake()
 
 
 # Global instance

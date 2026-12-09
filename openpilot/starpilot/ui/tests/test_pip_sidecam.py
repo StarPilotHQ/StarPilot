@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from contextlib import nullcontext
 from types import SimpleNamespace
+from openpilot.common.test import require_value
 from openpilot.starpilot.ui.onroad_customization import default_document
 from unittest.mock import patch
 from unittest.mock import Mock
@@ -156,7 +157,7 @@ def test_native_pip_passes_only_qualified_visual_sides_without_replacing_oem_bsm
        patch.object(runtime_app, "clock_pair_ns", return_value=(100, 100)), \
        patch.object(runtime_app.time, "monotonic_ns", return_value=100), \
        patch.dict("os.environ", {"STARPILOT_PIP_DEV": "1", "STARPILOT_VASM_DEVELOPMENT": "1"}):
-    shell._render_pip(SimpleNamespace(x=0), state)
+    shell._render_pip(pip_render.rl.Rectangle(0, 0, 0, 0), state)
     placements = shell.pip_renderer.render.call_args.kwargs["placements"]
     assert placements["right"].x == state.customization["layouts"]["large"]["pip_right"]["x"] + 300
     assert placements["left"].x == state.customization["layouts"]["large"]["pip_left"]["x"]
@@ -170,14 +171,14 @@ def test_native_pip_passes_only_qualified_visual_sides_without_replacing_oem_bsm
        patch.object(runtime_app, "clock_pair_ns", return_value=(101, 101)), \
        patch.object(runtime_app.time, "monotonic_ns", return_value=101), \
        patch.dict("os.environ", {"STARPILOT_PIP_DEV": "1", "STARPILOT_VASM_DEVELOPMENT": "0"}):
-    shell._render_pip(SimpleNamespace(x=0), state)
+    shell._render_pip(pip_render.rl.Rectangle(0, 0, 0, 0), state)
     assert shell.pip_warning.sample.call_args.kwargs["enabled"] is True
     assert shell.pip_renderer.render.call_args.args[2].right_blindspot
   with patch.object(runtime_app, "ui_state", SimpleNamespace(params=object(), sm=object(), started_frame=0)), \
        patch.object(runtime_app, "display_message", return_value=None), \
        patch.object(runtime_app.time, "monotonic_ns", return_value=102), \
        patch.dict("os.environ", {"STARPILOT_PIP_DEV": "1", "STARPILOT_VASM_DEVELOPMENT": "1"}):
-    shell._render_pip(SimpleNamespace(x=0), state)
+    shell._render_pip(pip_render.rl.Rectangle(0, 0, 0, 0), state)
     assert shell.pip_warning.sample.call_args.kwargs["enabled"] is False
   rendered_before = shell.pip_renderer.render.call_count
   with patch.object(runtime_app, "ui_state", SimpleNamespace(params=object(), sm=object(), started_frame=0)), \
@@ -185,7 +186,7 @@ def test_native_pip_passes_only_qualified_visual_sides_without_replacing_oem_bsm
        patch.object(runtime_app, "clock_pair_ns", return_value=(102, 102)), \
        patch.dict("os.environ", {"STARPILOT_PIP_DEV": "0", "STARPILOT_VASM_DEVELOPMENT": "1"}), \
        patch.object(runtime_app.time, "monotonic_ns", return_value=102):
-    shell._render_pip(SimpleNamespace(x=0), state)
+    shell._render_pip(pip_render.rl.Rectangle(0, 0, 0, 0), state)
     assert shell.pip_renderer.render.call_count == rendered_before + 1
     assert shell.pip_renderer.render.call_args.args[2].right_blindspot
     shell.pip_warning.close.assert_not_called()
@@ -198,14 +199,14 @@ def test_native_pip_passes_only_qualified_visual_sides_without_replacing_oem_bsm
          patch.object(runtime_app, "clock_pair_ns", return_value=(103, 103)), \
          patch.object(runtime_app.time, "monotonic_ns", return_value=103), \
          patch.dict("os.environ", {"STARPILOT_PIP_DEV": "1", "STARPILOT_VASM_DEVELOPMENT": "1"}):
-      shell._render_pip(SimpleNamespace(x=0), state)
+      shell._render_pip(pip_render.rl.Rectangle(0, 0, 0, 0), state)
       assert shell.pip_warning.sample.call_args.kwargs["enabled"] is False
       assert shell.pip_renderer.render.call_args.args[2].right_blindspot
 
   saved.enabled = False
   with patch.object(runtime_app.time, "monotonic_ns", return_value=104):
     rendered_before = shell.pip_renderer.render.call_count
-    shell._render_pip(SimpleNamespace(x=0), state)
+    shell._render_pip(pip_render.rl.Rectangle(0, 0, 0, 0), state)
     shell.pip_warning.close.assert_not_called()
     shell.pip_renderer.deactivate.assert_called_once()
     assert shell.pip_renderer.render.call_count == rendered_before
@@ -230,7 +231,7 @@ def test_native_pip_onroad_exit_closes_warning_and_invalidates_saved_snapshot():
   shell.snapshot = Mock(return_value=SimpleNamespace(
     onroad=SimpleNamespace(camera_available=False), selected=Destination.STAR))
   with patch.object(runtime_app, "placed_at", return_value=nullcontext()):
-    shell.render(ShellMode.SETTINGS, SimpleNamespace())
+    shell.render(ShellMode.SETTINGS, pip_render.rl.Rectangle(0, 0, 0, 0))
   shell.pip_warning.close.assert_called_once()
   shell.pip_renderer.deactivate.assert_called_once()
   assert shell._pip_read_ns is None and shell._pip_saved is None and shell._vasm_saved is None
@@ -309,6 +310,7 @@ def test_white_balance_is_throttled_smoothed_and_reset():
   assert balance.update("right", missing, Crop(0, 0, 64), 3.0) == pip_render.NEUTRAL_GAIN
 
 
+@patch.object(pip_render.rl, "cpu", None, create=True)
 def test_renderer_uses_saved_widget_position_and_removal_deactivates_camera():
   mask = Mask.parse({"width": 100, "height": 100, "center_left": [25, 50],
                      "center_right": [75, 50], "crop_size": 20})
@@ -320,22 +322,22 @@ def test_renderer_uses_saved_widget_position_and_removal_deactivates_camera():
   renderer = PiPRenderer("bubble", stream, frame_availability=Mock())
   with patch.object(renderer, "_shader", return_value=object()), patch.object(renderer, "_texture", return_value=object()), \
        patch.object(renderer, "_draw") as draw:
-    assert renderer.render(Rect(0, 0, 1800, 1020), mask, signals, enabled=True, on_blinker=True, on_bsm=True,
+    assert renderer.render(pip_render.rl.Rectangle(0, 0, 1800, 1020), mask, signals, enabled=True, on_blinker=True, on_bsm=True,
                            invert=False, now=1, placements=targets) == "rendered"
     assert [call.args[3] for call in draw.call_args_list] == [targets["right"], targets["left"]]
     draw.reset_mock()
     warning = Signals(True, True, True, False, False, True, False)
-    renderer.render(Rect(0, 0, 1800, 1020), mask, warning, enabled=True, on_blinker=True, on_bsm=True,
+    renderer.render(pip_render.rl.Rectangle(0, 0, 1800, 1020), mask, warning, enabled=True, on_blinker=True, on_bsm=True,
                     invert=False, now=2, placements={"left": targets["left"]})
     assert draw.call_count == 1
     assert draw.call_args.args[3] == targets["left"]
     assert draw.call_args.kwargs["warning"] is True
     draw.reset_mock()
-    renderer.render(Rect(0, 0, 1800, 1020), mask, signals, enabled=True, on_blinker=True, on_bsm=True,
+    renderer.render(pip_render.rl.Rectangle(0, 0, 1800, 1020), mask, signals, enabled=True, on_blinker=True, on_bsm=True,
                     invert=False, now=3, placements={"left": targets["left"]})
     assert draw.call_args.kwargs["warning"] is False
     count = stream.poll.call_count
-    assert renderer.render(Rect(0, 0, 1800, 1020), mask, signals, enabled=True, on_blinker=True, on_bsm=True,
+    assert renderer.render(pip_render.rl.Rectangle(0, 0, 1800, 1020), mask, signals, enabled=True, on_blinker=True, on_bsm=True,
                            invert=False, now=4, placements={}) == "inactive"
     assert stream.poll.call_count == count
     stream.set_active.assert_called_with(False)
@@ -348,12 +350,13 @@ def test_curved_pip_draws_red_rim_only_for_warning():
   with patch.object(pip_render, "rl") as graphics, patch.object(pip_render, "COMMA_HARDWARE", False):
     renderer._draw(Mock(), Mock(), frame, Rect(10, 20, 200, 100), 0, 0, 50, False, warning=True)
     graphics.draw_rectangle_rounded_lines_ex.assert_called_once()
-    assert graphics.draw_rectangle_rounded_lines_ex.call_args.args[1:4] == (0.44, 16, 4)
+    assert graphics.draw_rectangle_rounded_lines_ex.call_args.args[1:4] == (2 * pip_render.COMPACT_CORNER_FRACTION, 16, 4)
     graphics.draw_rectangle_rounded_lines_ex.reset_mock()
     renderer._draw(Mock(), Mock(), frame, Rect(10, 20, 200, 100), 0, 0, 50, False)
     graphics.draw_rectangle_rounded_lines_ex.assert_not_called()
 
 
+@patch.object(pip_render.rl, "cpu", None, create=True)
 def test_renderer_c4_uses_recent_side_and_keeps_camera_warm_while_hidden():
   class Stream(PiPStream):
     def __init__(self):
@@ -371,7 +374,7 @@ def test_renderer_c4_uses_recent_side_and_keeps_camera_warm_while_hidden():
   assert mask is not None
   stream = Stream()
   renderer = PiPRenderer("curved", stream, frame_availability=Mock())
-  content = type("Content", (), {"x": 0, "y": 0, "width": 476, "height": 240})()
+  content = pip_render.rl.Rectangle(0, 0, 476, 240)
   signals = Signals(True, False, False, False, False)
   assert renderer.render(content, mask, signals, enabled=True,
                          on_blinker=True, on_bsm=True, invert=False, now=1) == "inactive"
@@ -400,6 +403,7 @@ def test_renderer_c4_uses_recent_side_and_keeps_camera_warm_while_hidden():
     assert draw.call_args.args[4:6] == (65, 40)
 
 
+@patch.object(pip_render.rl, "cpu", None, create=True)
 def test_renderer_shows_first_blinker_frame_without_reconnecting():
   frames = [SimpleNamespace(frame_id=i, width=100, height=100, stride=100) for i in range(1, 4)]
   client = _Client(frames)
@@ -411,9 +415,9 @@ def test_renderer_shows_first_blinker_frame_without_reconnecting():
   with patch.object(renderer, "_shader", return_value=object()), patch.object(renderer, "_texture", return_value=object()), \
        patch.object(renderer, "_draw") as draw:
     for now in (1.0, 1.05):
-      assert renderer.render(Rect(0, 0, 1800, 1020), mask, idle, enabled=True, on_blinker=True, on_bsm=True,
+      assert renderer.render(pip_render.rl.Rectangle(0, 0, 1800, 1020), mask, idle, enabled=True, on_blinker=True, on_bsm=True,
                              invert=False, now=now) == "inactive"
-    assert renderer.render(Rect(0, 0, 1800, 1020), mask, blinker, enabled=True, on_blinker=True, on_bsm=True,
+    assert renderer.render(pip_render.rl.Rectangle(0, 0, 1800, 1020), mask, blinker, enabled=True, on_blinker=True, on_bsm=True,
                            invert=False, now=1.1) == "rendered"
   assert draw.call_count == 1
   assert factory.call_count == 1 and client.connect_calls == 1 and client.recv_calls == 3
@@ -443,10 +447,13 @@ def test_padded_nv12_uses_actual_uv_offset_and_texture_stride():
 
 def test_renderer_close_releases_every_gpu_and_ipc_resource_once():
   renderer = PiPRenderer("bubble", frame_availability=Mock())
-  renderer.shader = SimpleNamespace(id=9)
-  renderer.texture_y = SimpleNamespace(id=1)
-  renderer.texture_uv = SimpleNamespace(id=2)
-  renderer.egl_texture = SimpleNamespace(id=3)
+  shader = pip_render.rl.Shader()
+  shader.id = 9
+  renderer.shader = shader
+  for name, identifier in (("texture_y", 1), ("texture_uv", 2), ("egl_texture", 3)):
+    texture = pip_render.rl.Texture()
+    texture.id = identifier
+    setattr(renderer, name, texture)
   first, second = EGLImage("image-0", 0), EGLImage("image-1", 1)
   renderer.egl_images = {0: first, 1: second}
   textures, shaders, images = [], [], []
@@ -458,6 +465,7 @@ def test_renderer_close_releases_every_gpu_and_ipc_resource_once():
   assert textures == [1, 2, 3]
   assert shaders == [9]
   assert images == [first, second]
+  assert isinstance(renderer.stream, PiPStream)
   assert not renderer.stream.connected
 
 
@@ -549,6 +557,7 @@ def test_stream_disconnect_reconnect_and_nonincreasing_frame_id():
   assert stream.poll(0.22) is None  # loss never displays last frame
 
 
+@patch.object(pip_render.rl, "cpu", None, create=True)
 def test_renderer_same_poll_reconnect_rebinds_new_fd_before_releasing_old_client():
   first = _Client([SimpleNamespace(width=100, height=100, stride=100, uv_offset=10000,
                                    frame_id=10, idx=0, fd=11)])
@@ -560,7 +569,7 @@ def test_renderer_same_poll_reconnect_rebinds_new_fd_before_releasing_old_client
   mask = Mask.parse({"width": 100, "height": 100, "center_left": [25, 50],
                      "center_right": [75, 50], "crop_size": 20})
   assert mask is not None
-  content = SimpleNamespace(x=0, y=0, width=200, height=200)
+  content = pip_render.rl.Rectangle(0, 0, 200, 200)
   signal = Signals(True, True, False, False, False)
   events = []
   def destroy(image):
@@ -593,12 +602,13 @@ def test_renderer_same_poll_reconnect_rebinds_new_fd_before_releasing_old_client
     renderer.close()
 
 
+@patch.object(pip_render.rl, "cpu", None, create=True)
 def test_smaller_cabin_format_automatically_scales_saved_mask():
   frame = SimpleNamespace(width=1344, height=760, stride=1344, frame_id=1)
   client = _Client([frame])
   stream = PiPStream(lambda: client, require_boot_eof=False)
   renderer = PiPRenderer("bubble", stream, frame_availability=Mock())
-  content = SimpleNamespace(x=0, y=0, width=200, height=200)
+  content = pip_render.rl.Rectangle(0, 0, 200, 200)
   signal = Signals(True, True, False, False, False)
   with patch.object(renderer, "_shader", return_value=object()), \
        patch.object(renderer, "_texture", return_value=object()), patch.object(renderer, "_draw"):
@@ -788,7 +798,7 @@ def test_camera_resolution_adaptation_preserves_saved_crop_and_side_identity():
   assert changed is not None and changed.width == 1344 and changed.height == 760
   assert changed.center_left == (315 * 1344 / 1928, 548 * 760 / 1208)
   assert changed.center_right == (1571 * 1344 / 1928, 539 * 760 / 1208)
-  assert changed.crop('right').x == changed.center_left[0] - changed.crop_size / 2
+  assert require_value(changed.crop('right')).x == changed.center_left[0] - changed.crop_size / 2
   assert mask.width == 1928 and mask.center_left == (315, 548)
   assert mask.for_frame(1928, 1208) is mask
   assert mask.for_frame(640, 480) is None
@@ -828,14 +838,14 @@ def test_c4_shell_passes_full_panel_placements_and_saved_triggers():
   shell.pip_renderer.render.return_value = "rendered"
   document = default_document()
   state = SimpleNamespace(customization=document)
-  shell._render_pip(Rect(0, 0, 476, 240), state)
+  shell._render_pip(pip_render.rl.Rectangle(0, 0, 476, 240), state)
   options = shell.pip_renderer.render.call_args.kwargs
   assert options["placements"] == {"left": Rect(0, 0, 476, 240), "right": Rect(0, 0, 476, 240)}
   assert options["on_blinker"] is False and options["on_bsm"] is True and options["invert"] is True
   submit, draw = Mock(), Mock()
-  shell._render_pip(Rect(0, 0, 476, 240), state, submit=submit)
+  shell._render_pip(pip_render.rl.Rectangle(0, 0, 476, 240), state, submit=submit)
   shell.pip_renderer.render.call_args.kwargs["submit"]("pip_right", draw)
   submit.assert_called_once_with("pip_left", draw)
   document["layouts"]["compact"]["pip_left"]["enabled"] = False
-  shell._render_pip(Rect(0, 0, 476, 240), state)
+  shell._render_pip(pip_render.rl.Rectangle(0, 0, 476, 240), state)
   assert shell.pip_renderer.render.call_args.kwargs["placements"] == {}

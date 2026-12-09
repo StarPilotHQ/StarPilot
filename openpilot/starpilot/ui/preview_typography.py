@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.render_target import load_render_target
 
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 
@@ -15,7 +16,7 @@ def samples(profile: Profile) -> list[dict]:
     return [
       {"text": "StarPilot", "role": "brand", "size": 96, "x": 40, "y": 25},
       {"text": "StarPilot - Baseline model", "role": "normal", "size": 48, "x": 40, "y": 180},
-      {"text": "CONDITIONAL EXPERIMENTAL", "role": "normal", "size": 45, "x": 40, "y": 290},
+      {"text": "AUTOMATIC END TO END", "role": "normal", "size": 45, "x": 40, "y": 290},
       {"text": "ALL TIME     PAST WEEK     PERSONAL RECORDS", "role": "semi_bold", "size": 40, "x": 40, "y": 390},
       {"text": "TAKE CONTROL IMMEDIATELY", "role": "bold", "size": 76, "x": 40, "y": 500},
       {"text": "45 mph   120 kilometers   0.0 miles", "role": "medium", "size": 58, "x": 40, "y": 650},
@@ -57,7 +58,7 @@ def main() -> None:
         measured.append({**sample, "width": size.width, "height": size.height})
         fonts.draw(sample["text"], FontRole(sample["role"]), sample["size"], sample["x"], sample["y"])
       rl.end_texture_mode()
-      pixels = rl.load_image_from_texture(texture.texture)
+      pixels = load_render_target(texture)
       try:
         rl.image_format(pixels, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
         rl.image_flip_vertical(pixels)

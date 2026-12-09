@@ -47,11 +47,18 @@ class AzureContainer:
   def BASE_URL(self) -> str:
     return f"{self.ACCOUNT_URL}/{self.CONTAINER}/"
 
-  def get_client_and_key(self):
+  def _client(self):
     from azure.storage.blob import ContainerClient
-    client = ContainerClient(self.ACCOUNT_URL, self.CONTAINER, credential=get_azure_credential())
-    key = get_container_sas(self.ACCOUNT, self.CONTAINER)
-    return client, key
+    return ContainerClient(self.ACCOUNT_URL, self.CONTAINER, credential=get_azure_credential())
+
+  def sas(self) -> str:
+    return get_container_sas(self.ACCOUNT, self.CONTAINER)
+
+  def has_prefix(self, prefix: str) -> bool:
+    return next(self._client().list_blob_names(name_starts_with=prefix), None) is not None
+
+  def get_client_and_key(self):
+    return self._client(), self.sas()
 
   def get_url(self, route_name: str, segment_num: str, filename: str) -> str:
     return self.BASE_URL + f"{route_name.replace('|', '/')}/{segment_num}/{filename}"

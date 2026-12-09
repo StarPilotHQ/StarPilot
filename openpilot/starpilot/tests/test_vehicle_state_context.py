@@ -108,10 +108,15 @@ class TestVehicleStateContext(unittest.TestCase):
     enable_edge = next(node for node in helper.body[0].body if isinstance(node, ast.If) and initialize in ast.walk(node))
     self.assertEqual(ast.unparse(enable_edge.test), "self.sm['carControl'].enabled and (not self.CC_prev.enabled)")
     self.assertIn(initialize, list(ast.walk(enable_edge)))
-    step = inspect.getsource(card.Car.step)
+    step = inspect.getsource(card.Car._step)
     step_tree = ast.parse(textwrap.dedent(step))
     state_update = next(node for node in ast.walk(step_tree)
                         if isinstance(node, ast.Call) and ast.unparse(node.func) == 'self.state_update')
-    self.assertEqual([(kw.arg, ast.unparse(kw.value)) for kw in state_update.keywords], [('defer_radar', 'True')])
+    self.assertEqual([(kw.arg, ast.unparse(kw.value)) for kw in state_update.keywords], [('defer_radar', 'radar_hold is None')])
+    deferred_radar = next(node for node in ast.walk(step_tree) if isinstance(node, ast.If) and
+                          any(isinstance(call, ast.Call) and ast.unparse(call.func) == 'self.radar_publish'
+                              for call in ast.walk(node)))
+    self.assertEqual(ast.unparse(deferred_radar.test), 'radar_hold is None')
+    self.assertLess(step.index('radar_hold.observe('), step.index('self.state_publish('))
     self.assertLess(step.index('self.state_update('), step.index('self.state_publish('))
     self.assertLess(step.index('self.state_publish('), step.index('self.CS_prev = CS'))

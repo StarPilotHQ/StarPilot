@@ -6,6 +6,7 @@ import { GxState } from "./state.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
 import { GalaxyHotspot } from "./hotspot.js"
 import { GxDialog } from "./dialog.js"
+import { BluetoothTabs } from "./bluetooth-tabs.js"
 
 const METERED = ['Auto', 'Metered', 'Unmetered']
 const SECURITY = ['open', 'wpa', 'unsupported']
@@ -29,12 +30,17 @@ export const choiceRow = (label, value, choices, reason = '') => ({ label, value
 
 export const NetworksPage = {
   name: "NetworksPage",
-  components: { WikiHelp, GxNotice, GxState, GalaxySettingRow, GalaxyHotspot, GxDialog, ConnectionLogs },
+  components: { WikiHelp, GxNotice, GxState, GalaxySettingRow, GalaxyHotspot, GxDialog, ConnectionLogs, BluetoothTabs },
   props: { go: { type: Function, required: true }, mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
   data: () => ({ snapshot: null, busy: false, error: '', openUuid: null, adding: false, joiningSsid: '', joinPassword: '',
-    hiddenOpen: false, hiddenSsid: '', showJoinPassword: false, forgetUuid: null, timer: null, controller: null, generation: 0, active: false }),
+    hiddenOpen: false, hiddenSsid: '', showJoinPassword: false, forgetUuid: null, timer: null, controller: null, generation: 0, active: false, phone: null }),
   computed: {
     linkName() { return LINKS[this.snapshot?.link.link] || 'Unknown' },
+    phoneDetail() {
+      if (!this.phone?.connected) return ''
+      return this.phone.active ? `Active · ${(this.phone.bytes / 1048576).toFixed(1)} MB of the phone's mobile data today`
+        : 'Ready. The comma uses it only when it has no Wi-Fi or cellular internet of its own.'
+    },
     availableNetworks() { return this.snapshot?.available || [] },
     joining() { return this.snapshot?.lastJoin?.state === 'joining' },
     joinOpen() { return this.hiddenOpen || !!this.joiningSsid },
@@ -63,7 +69,7 @@ export const NetworksPage = {
     start() { if (this.mode === 'local') { this.active = true; this.refresh() } },
     stop() {
       this.active = false; this.generation++; clearTimeout(this.timer); this.controller?.abort()
-      this.snapshot = null; this.openUuid = null; this.forgetUuid = null; this.adding = false; this.cancelJoin(); this.busy = false
+      this.snapshot = null; this.phone = null; this.openUuid = null; this.forgetUuid = null; this.adding = false; this.cancelJoin(); this.busy = false
     },
     adopt(value) {
       if (!validNetworks(value)) throw new Error('Invalid network status')
@@ -132,9 +138,12 @@ export const NetworksPage = {
       const generation = ++this.generation
       this.controller = new AbortController()
       try {
-        const value = await requestJson('./api/galaxy/networks', { request: { signal: this.controller.signal } })
+        const signal = this.controller.signal
+        const [value, phone] = await Promise.all([requestJson('./api/galaxy/networks', { request: { signal } }),
+          requestJson('./api/companion/status', { request: { signal } }).catch(() => null)])
         if (!this.active || generation !== this.generation) return
         this.adopt(value); this.error = ''
+        this.phone = phone?.protocol === 1 && Number.isSafeInteger(phone.bytes) ? phone : null
       } catch (error) {
         if (!this.active || generation !== this.generation) return
         if (error.status === 401) { this.stop(); this.unauthorized(); return }
@@ -177,6 +186,7 @@ export const NetworksPage = {
   },
   template: `<section class="gx-driving gx-networks" aria-label="Networks">
     <header class="gx-settings__header gx-page-header"><div><h2>Networks</h2><p>Wi-Fi priority, cellular data, and local hotspot access.</p></div><WikiHelp /></header>
+    <BluetoothTabs active="networks" :go="go" />
     <GxState v-if="mode !== 'local'">Connect to your comma to manage its networks.</GxState>
     <GxState v-else-if="!snapshot && !error" loading>Loading network settings…</GxState>
     <template v-if="snapshot">
@@ -184,12 +194,17 @@ export const NetworksPage = {
       <GxNotice v-if="snapshot.lastJoin?.state === 'joining'" tone="info" busy>Joining {{ snapshot.lastJoin.ssid }}. The Galaxy hotspot pauses for up to 30 seconds; your phone should reconnect on its own and this page will update.</GxNotice>
       <GxNotice v-else-if="snapshot.lastJoin?.state === 'joined'" tone="success">Joined {{ snapshot.lastJoin.ssid }}.</GxNotice>
       <GxNotice v-else-if="snapshot.lastJoin?.state === 'failed'" tone="danger">Couldn't join {{ snapshot.lastJoin.ssid }}. {{ snapshot.lastJoin.error }}</GxNotice>
-      <section class="gx-card gx-settings__section"><div class="gx-section__header"><i class="bi bi-arrow-left-right" aria-hidden="true"></i><span class="gx-section__title">Connection</span><span class="gx-chip">{{ linkName }}<template v-if="changed"> · {{ changed }}</template></span></div>
+      <section class="gx-card gx-settings__section"><div class="gx-section__header"><i class="bi bi-arrow-left-right" aria-hidden="true"></i><span class="gx-section__title">Connection</span><span v-if="phone?.active" class="gx-starport-pill gx-starport-pill--ready" role="status"><i class="bi bi-phone" aria-hidden="true"></i> Internet from Android app</span><span v-else class="gx-chip">{{ linkName }}<template v-if="changed"> · {{ changed }}</template></span></div>
+        <div v-if="phoneDetail" class="gx-row gx-networks__phone"><div class="gx-row__info"><span class="gx-row__label">Android phone internet</span><span class="gx-row__desc">{{ phoneDetail }}</span></div></div>
         <GalaxySettingRow :row="choiceRow('Prefer', snapshot.prefer === 'cellular' ? 'Cellular' : 'Wi-Fi', ['Wi-Fi', 'Cellular'], 'Used when both are available; apps reconnect automatically.')" :index="0"
           :busy="busy" :disabled="!snapshot.editable" :save-value="(index, value) => send({ action: 'prefer', value: value === 'Cellular' ? 'cellular' : 'wifi' })" />
         <GalaxySettingRow :row="switchRow('Cellular data', snapshot.cellular.enabled, cellularDetail)" :index="1"
           :busy="busy" :disabled="!snapshot.editable" :save-value="(index, value) => send({ action: 'cellular', value: value === 'On' })" />
       </section>
+    </template>
+    <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
+    <GalaxyHotspot v-if="mode === 'local'" :mode="mode" :unauthorized="unauthorized" />
+    <template v-if="snapshot">
       <section class="gx-card gx-settings__section"><div class="gx-section__header"><i class="bi bi-wifi" aria-hidden="true"></i><span class="gx-section__title">Saved Wi-Fi networks</span><span v-if="snapshot.networks.length" class="gx-section__count">{{ snapshot.networks.length }}</span></div>
         <p v-if="!snapshot.networks.length" class="gx-empty">No saved Wi-Fi networks yet. Scan for nearby networks below to join one.</p>
         <p v-else class="gx-note gx-networks__caption">Joined in priority order when in range.</p>
@@ -260,8 +275,6 @@ export const NetworksPage = {
         </form>
       </GxDialog>
     </template>
-    <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
-    <GalaxyHotspot v-if="mode === 'local'" :mode="mode" :unauthorized="unauthorized" />
     <ConnectionLogs v-if="mode === 'local'" panel :on-unauthorized="unauthorized" @help="go('/logs/help/connection')" />
   </section>`,
 }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import time
 from typing import Any, TYPE_CHECKING
 
 from openpilot.selfdrive.ui.mici.layouts.home import HOME_PADDING
@@ -14,6 +15,9 @@ if TYPE_CHECKING:
   from openpilot.starpilot.ui.runtime_app import StarShellSession
 
 
+GREET_IGNITION_OFF_TIME = 2 * 60
+
+
 class StarShellPage(Widget):
   def __init__(self, session: StarShellSession, mode: ShellMode, *, on_background_tap: Any = None,
                alerts_pill: Widget | None = None):
@@ -24,9 +28,44 @@ class StarShellPage(Widget):
     self._press_pos: tuple[float, float] | None = None
     self._dragged = False
     self._touch_time: float | None = None
+    self._wake_pending = mode == ShellMode.HOME and session.profile == Profile.COMPACT
+    self._wake_start: float | None = None
+    self._ignition_off_time: float | None = time.monotonic()
+
+  def update_home_ignition(self, ignition: bool) -> None:
+    if ignition and self._ignition_off_time is not None:
+      if time.monotonic() - self._ignition_off_time >= GREET_IGNITION_OFF_TIME:
+        self._wake_pending = True
+      self._ignition_off_time = None
+    elif not ignition and self._ignition_off_time is None:
+      self._ignition_off_time = time.monotonic()
+
+  def _render_home_wake(self, rect: rl.Rectangle) -> None:
+    now = rl.get_time()
+    if self._wake_pending:
+      if abs(rect.x) >= 1:
+        rl.draw_rectangle_rec(rect, rl.BLACK)
+        return
+      self._wake_pending = False
+      self._wake_start = now
+    if self._wake_start is None:
+      return
+    elapsed = now - self._wake_start
+    footer = 48
+    for region, start, duration in (
+      (rl.Rectangle(rect.x, rect.y, rect.width, rect.height - footer), 0.0, 0.8),
+      (rl.Rectangle(rect.x, rect.y + rect.height - footer, rect.width, footer), 0.7, 0.5),
+    ):
+      alpha = round(255 * min(1., max(0., 1. - (elapsed - start) / duration)))
+      if alpha:
+        rl.draw_rectangle_rec(region, rl.Color(0, 0, 0, alpha))
+    if elapsed >= 1.2:
+      self._wake_start = None
 
   def _render(self, rect: rl.Rectangle) -> None:
     self.session.render(self.mode, rect, self._parent_rect)
+    if self.mode == ShellMode.HOME and self.session.profile == Profile.COMPACT:
+      self._render_home_wake(rect)
     if self.alerts_pill is not None:  # bottom right, where upstream's compact home draws it
       self.alerts_pill.set_position(rect.x + rect.width - self.alerts_pill.rect.width - HOME_PADDING,
                                     rect.y + rect.height - self.alerts_pill.rect.height)
@@ -48,7 +87,7 @@ class StarShellPage(Widget):
     if mouse_event.left_down and (not mouse_event.left_pressed or self.mode == ShellMode.SETTINGS):
       self._track_background_drag(mouse_event.pos)
       self.session.move(self.mode, mouse_event.pos.x - self.rect.x, mouse_event.pos.y - self.rect.y, timestamp=mouse_event.t)
-    elif mouse_event.left_released and not rl.check_collision_point_rec(mouse_event.pos, self.rect):
+    elif mouse_event.left_released and not rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), self.rect):
       self.session.cancel()
 
   def _handle_mouse_release(self, mouse_pos: MousePos) -> None:

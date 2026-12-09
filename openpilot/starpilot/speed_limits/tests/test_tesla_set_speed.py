@@ -20,6 +20,7 @@ from opendbc.car.structs import car
 from opendbc.car.tesla.interface import CarInterface as TeslaInterface
 from opendbc.car.tesla.speed_sync import prepare, selected
 from opendbc.car.tesla.values import CAR as TESLA, TeslaFlags, TeslaSafetyFlags
+from openpilot.common.test import require_value
 from openpilot.common.constants import CV
 from openpilot.selfdrive.car import card
 from openpilot.selfdrive.car.cruise import VCruiseHelper, slc_target_kph
@@ -205,6 +206,8 @@ def test_composition_without_the_rule_ignores_the_rule_fields_and_keeps_the_cap(
   assert capped.override is None and capped.state.override is None and capped.status == 'accepted'
   ruled = comp.step(state, replace(plain, set_speed_rule=True))
   assert ruled.ceiling is None and ruled.state.override is not None and ruled.status == 'accepted'
+  assert capped.coordinate is not None
+  assert ruled.coordinate is not None
   assert ruled.coordinate.cluster_target_mps == capped.coordinate.cluster_target_mps
 
 
@@ -282,7 +285,7 @@ def test_default_policy_adopts_at_once_and_never_tracks_a_source():
   assert (policy.automatic_adoption_ns, policy.source_switch_ns) == (0, 0)
   first = acc.step(acc.new_session('drive'), acc.Observation(acc.ObservationKind.VALID, candidate), authority, policy, now_ns=0)
   second = acc.step(first.state, acc.Observation(acc.ObservationKind.VALID, other), authority, policy, now_ns=1)
-  assert first.basis == second.basis == 'accepted' and second.state.accepted.candidate == other
+  assert first.basis == second.basis == 'accepted' and require_value(second.state.accepted).candidate == other
   assert second.state.received_source is None and second.state.switch_candidate is None
   for invalid in (replace(policy, automatic_adoption_ns=-1), replace(policy, source_switch_ns=True),
                   replace(policy, source_switch_ns=acc.CONFIRMATION_NS + 1)):
@@ -296,8 +299,10 @@ def test_automatic_countdown_never_consumes_plus_or_minus_and_late_accept_is_dec
   for automatic in (False, True):
     policy = acc.Policy(not automatic, not automatic, automatic_adoption_ns=acc.AUTOMATIC_ADOPTION_NS)
     pending = acc.step(acc.new_session('drive'), observation, authority, policy, now_ns=0)
+    assert pending.state.pending is not None
     action = acc.DriverAction('drive', 1, pending.state.pending.decision_id, acc.ActionKind.ACCEPT)
     output = acc.step(pending.state, observation, authority, policy, now_ns=1 if automatic else acc.CONFIRMATION_NS + 1, action=action)
+    assert output.action_receipt is not None
     assert not output.action_receipt.consumed
     assert output.state.accepted is None
 
@@ -551,6 +556,7 @@ def test_alignment_waits_for_the_previous_command_and_newer_set_evidence(drive, 
     limit(65)
     waiting = tick(runtime, sm, cp, .06)
     assert waiting.command is None and waiting.message.slcState.commandStatus == 'issued'
+    assert runtime.commanded_acceptance is not None
     assert runtime.commanded_acceptance.candidate.speed_mps == pytest.approx(55 * CV.MPH_TO_MS)
     if resolution != 'expired':
       set_kph = slc_target_kph(command.targetMps, False) if resolution == 'applied' else previous
@@ -1023,6 +1029,7 @@ def test_card_writes_the_command_once_and_its_receipt_completes_the_runtime(driv
   done = tick(runtime, sm, cp, 3.05, cruise_event=receipt_event(owner, receipts[0]))
   assert done.message.slcState.commandStatus == 'applied' and done.command is None
   assert done.message.slcState.isLimitingMaxSet and not done.message.slcState.driverOverrideActive
+  assert runtime.state.override is not None
   assert runtime.state.override.applied_selected_mps == pytest.approx(25.)
 
 
