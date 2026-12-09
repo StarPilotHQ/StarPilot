@@ -254,8 +254,6 @@ class TransportPauseFeedback:
     vw_brake_lateral_only = bool((volkswagen_brake and volkswagen_withdrawal or released_volkswagen_brake) and
       not axis.desiredLongitudinal and not axis.longitudinalActive and native is not None and not native.longitudinalAllowed)
     if (native is None or not native.pandaInventory or not (native.requestedLongitudinal or vw_brake_lateral_only) or
-        native.longitudinalAllowed and not (brake_health or raw_longitudinal_withdrawal(
-          cp, cs, sm, native, session=self.session, now_ns=now_ns)) or
         native.observedMonoTime < self.lateral_native_ns or
         (native.pandaSerial, tuple(slot.hardwareSerial for slot in native.pandaInventory)) != self.lateral_inventory):
       return None
@@ -263,6 +261,20 @@ class TransportPauseFeedback:
     if not (len(owners) == 1 and (early_long or not native.pandaInventory[owners[0]].controlsAllowed and
       not sm['pandaStates'][owners[0]].controlsAllowed)):
       return None
+    if native.longitudinalAllowed and not (brake_health or raw_longitudinal_withdrawal(
+        cp, cs, sm, native, session=self.session, now_ns=now_ns)):
+      # Panda health and the native axis grant arrive on separate subscriptions.
+      # Keep only the accepted steering latch while the matching grant arrives.
+      from opendbc.car.gm.values import is_bolt_present_no_acc_pedal_profile
+      health_ns = int(sm.logMonoTime['pandaStates'])
+      owner = owners[0]
+      if not (gm and is_bolt_present_no_acc_pedal_profile(cp) and cs.cruiseState.available and not cs.doorOpen and
+              not (cs.brakePressed or cs.regenBraking or cs.gasPressed or cs.seatbeltUnlatched) and
+              forward_gear_allowed(cp, cs.gearShifter) and native.observedMonoTime == self.lateral_native_ns and
+              0 < native.sourcePandaStatesMonoTime < health_ns <= now_ns and native.observedMonoTime < health_ns and
+              now_ns - health_ns <= AXIS_MAX_AGE_NS and 0 <= now_ns - self.healthy_feedback_ns <= AXIS_MAX_AGE_NS and
+              native.pandaInventory[owner].controlsAllowed and not sm['pandaStates'][owner].controlsAllowed):
+        return None
     if volkswagen_brake and volkswagen_withdrawal and not axis.desiredLongitudinal and not axis.longitudinalActive and any(
         event.name == log.OnroadEvent.EventName.pedalPressed and event.userDisable for event in sm['onroadEvents']):
       self.volkswagen_brake_event = (now_ns, event_ns, self.session, producer, self.availability_epoch)
