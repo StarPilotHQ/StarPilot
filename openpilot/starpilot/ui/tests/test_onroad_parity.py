@@ -98,6 +98,7 @@ def test_stationary_confidence_ball_tracks_native_color_with_no_movement():
 
 def test_aol_model_geometry_uses_fresh_lateral_display_context(monkeypatch):
   renderer = native_model.ModelRenderer.__new__(native_model.ModelRenderer)
+  renderer.road_style = {}
   renderer._init_markers()
   renderer._markers = PathMarkerInput()
   renderer._torque_filter = Mock()

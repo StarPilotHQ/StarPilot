@@ -9,44 +9,17 @@ from openpilot.starpilot.aol.transport_pause_session import (
   AvailabilityPause as AvailabilityPause, TransportPause as TransportPause, cp_identity as cp_identity,
 )
 from openpilot.starpilot.aol.transport_lag import temporary_lag_intent_current
-from openpilot.starpilot.aol.panda_faults import blocking_fault_mask, blocking_fault_list
+from openpilot.starpilot.aol.transport_pause_native import configured_transport_native, newer_combined_intent_native
+from openpilot.starpilot.aol.panda_faults import blocking_fault_list
 from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, SAFETY_MAX_AGE_NS, current_native, native_inventory_matches_cp
 from openpilot.starpilot.aol.wire import SafetyState, decode_intent as decode_intent
 
 
 def _configured_transport_native(sm, cp, session, now_ns, native=None, *, require_longitudinal=True, allow_restricted_lateral=False):
-  try:
-    validated_here = native is None
-    native = native or current_native(sm, cp, now_ns=now_ns, axis_session_id=session)
-    if (not session or native is None or str(native.axisSessionId) != session or
-        native.requestedLateral and not native.lateralAllowed and not allow_restricted_lateral or
-        require_longitudinal and native.requestedLongitudinal and not native.longitudinalAllowed):
-      return None
-    coherent = bool(native.pandaInventory)
-    if coherent and (int(sm.logMonoTime['aolSafetyWire']) != native.observedMonoTime or
-      not 0 < native.observedMonoTime <= now_ns <= native.validUntilMonoTime or
-      now_ns - native.observedMonoTime > SAFETY_MAX_AGE_NS or
-      native.validUntilMonoTime - native.observedMonoTime > SAFETY_MAX_AGE_NS):
-      return None
-    if coherent and (not validated_here and not native_inventory_matches_cp(native, cp) or
-      any(p.safetyRxChecksInvalid or p.heartbeatLost or blocking_fault_mask(p.faults, cp) or
-          (require_longitudinal and native.requestedLongitudinal and str(config.safetyModel) not in ('silent', 'noOutput') and not p.controlsAllowed)
-          for p, config in zip(native.pandaInventory, cp.safetyConfigs, strict=True))):
-      return None
-    stamp = int(sm.logMonoTime['pandaStates'])
-    if not (sm.seen['pandaStates'] and sm.valid['pandaStates'] and sm.alive['pandaStates'] and
-            stamp > 0 and (coherent or stamp <= now_ns and now_ns - stamp <= SAFETY_MAX_AGE_NS)):
-      return None
-    pandas = sm['pandaStates']
-    if not cp.safetyConfigs or len(pandas) != len(cp.safetyConfigs):
-      return None
-    return native if all(int(p.safetyModel.raw) == int(c.safetyModel.raw) and p.safetyParam == c.safetyParam and
-      p.alternativeExperience == cp.alternativeExperience and not p.safetyRxChecksInvalid and
-      not p.heartbeatLost and not blocking_fault_list(p.faults, cp) and
-      (not require_longitudinal or not native.requestedLongitudinal or str(c.safetyModel) in ('silent', 'noOutput') or p.controlsAllowed)
-      for p, c in zip(pandas, cp.safetyConfigs, strict=True)) else None
-  except (AttributeError, KeyError, IndexError, TypeError, ValueError):
-    return None
+  return configured_transport_native(sm, cp, session, now_ns, native, require_longitudinal=require_longitudinal,
+                                     allow_restricted_lateral=allow_restricted_lateral, native_provider=current_native,
+                                     inventory_matches_cp=native_inventory_matches_cp)
+
 
 
 def _healthy_transport_native(sm, cp, cs, session, now_ns, native=None, *, require_longitudinal=True):
@@ -60,22 +33,7 @@ def _healthy_transport_native(sm, cp, cs, session, now_ns, native=None, *, requi
 
 
 def _newer_combined_intent_native(sm, cp, cs, axis, now_ns):
-  from opendbc.car.volkswagen.long_aol import qualified as volkswagen_long_qualified
-  from openpilot.starpilot.car.hyundai.aol import early_native_long_withdrawal_supported
-  if (not axis.nativeAcknowledged or not axis.desiredLateral or not axis.lateralActive or
-      not axis.desiredLongitudinal or not (cs.cruiseState.enabled or volkswagen_long_qualified(cp, marked_only=True) or
-        cp.brand == 'hyundai' and early_native_long_withdrawal_supported(cp)) or
-      cs.brakePressed or cs.gasPressed or cs.accFaulted):
-    return None
-  native = _healthy_transport_native(sm, cp, cs, str(axis.sessionId), now_ns, require_longitudinal=False)
-  if (native is None or not native.pandaInventory or not native.requestedLateral or not native.lateralAllowed or
-      not native.requestedLongitudinal or not native.longitudinalAllowed or
-      not 0 < int(sm.logMonoTime['pandaStates']) < native.sourcePandaStatesMonoTime or
-      any(not slot.controlsAllowed for slot, config in zip(native.pandaInventory, cp.safetyConfigs, strict=True)
-          if str(config.safetyModel) not in ('silent', 'noOutput'))):
-    return None
-  return native
-
+  return newer_combined_intent_native(sm, cp, cs, axis, now_ns, healthy_native=_healthy_transport_native)
 
 def independent_lateral_health(sm, cp, cs, session, now_ns):
   native = _healthy_transport_native(sm, cp, cs, session, now_ns, require_longitudinal=False)
