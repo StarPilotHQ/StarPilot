@@ -331,7 +331,9 @@ class MiciSidebarWidgets:
       if name in ('turn', 'speed'):
         draw(center, state)
       elif name == 'active':
-        draw(center, conditional_status(state)[2])
+        conditional = conditional_status(state)
+        if conditional is not None:
+          draw(center, conditional[2])
       else:
         draw(center)
     finally:

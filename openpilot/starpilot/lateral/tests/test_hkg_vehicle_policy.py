@@ -351,7 +351,7 @@ def test_ev6_hda2_damps_small_neighborhood_speed_corrections(alpha, direction):
                 shaping.get_kia_ev6_center_output_scale(setpoint, speed, policy.future_lateral_accel))
     assert policy.output_context(value, setpoint, 0., 0., speed) == pytest.approx(expected * baseline)
 
-  check(11.2, .10, .13, .80)
+  check(11.2, .10, .13, .66)
   for speed, setpoint, future in ((7.5, .1, .1), (23., .1, .1), (11.2, .45, .1), (11.2, .1, .45)):
     check(speed, setpoint, future, 1.)
   for state in ('steering_pressed', 'previous_pressed'):
@@ -363,3 +363,30 @@ def test_ev6_hda2_damps_small_neighborhood_speed_corrections(alpha, direction):
   controller = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01, controller_mode=ControllerMode.STARPILOT)
   policy = controller.starpilot_extension.policy
   check(11.2, .10, .13, 1.)
+
+
+@pytest.mark.parametrize('speed', (30., 32.))
+def test_ev6_hda2_feedforward_damps_oscillation_without_changing_steady_or_sharp_request(speed):
+  import math
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.hyundai.hyundaicanfd import CanBus
+
+  fingerprints = gen_empty_fingerprint()
+  fingerprints[CanBus(None, fingerprints).CAM][0x50] = 16
+  interface = interfaces[CAR.KIA_EV6]
+  cp = interface.get_params(CAR.KIA_EV6, fingerprints, [], False, False, False)
+  controller = LatControlTorque(cp.as_reader(), interface(cp), .01)
+  policy = controller.starpilot_extension.policy
+  assert policy.ev6_hda2
+  reference = [policy.feedforward_context(.3 + .1 * math.sin(t * .075), .18, 0., .18, speed) for t in range(300)]
+  policy.ev6_ff_active = True
+  smoothed = [policy.feedforward_context(.3 + .1 * math.sin(t * .075), .18, 0., .18, speed) for t in range(300)]
+  assert max(smoothed[100:]) - min(smoothed[100:]) < .8 * (max(reference[100:]) - min(reference[100:]))
+  for _ in range(150):
+    steady = policy.feedforward_context(.3, .18, 0., .18, speed)
+  policy.ev6_ff_active = False
+  assert steady == pytest.approx(policy.feedforward_context(.3, .18, 0., .18, speed), abs=1e-5)
+  sharp = policy.feedforward_context(1.5, 1.5, .8, .8, speed)
+  policy.ev6_ff_active = True
+  assert policy.feedforward_context(1.5, 1.5, .8, .8, speed) == sharp
+  assert not policy.ev6_ff.initialized

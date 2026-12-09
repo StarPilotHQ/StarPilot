@@ -270,6 +270,7 @@ class TestSlcDispatcher(unittest.TestCase):
 def test_v10_default_migration_preserves_unrelated_customization_and_optional_widgets():
   old = default_document()
   old['version'] = 10
+  old['layouts']['large']['cruise_limits'].update(x=88, y=75)
   old['layouts']['compact']['speed_limit_actions'] = {'x': 128, 'y': 186, 'enabled': True}
   old['layouts']['compact']['clock'].update(x=168, y=92, enabled=True)
   old['layouts']['compact']['driving_mode_descriptions'].update(x=162, y=22, enabled=True)

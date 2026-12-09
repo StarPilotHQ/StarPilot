@@ -16,10 +16,14 @@ from opendbc.car.gm.values import CAR, DBC, VOLT_CAMERA_CC_WORD
 from opendbc.safety.tests.libsafety import libsafety_py
 
 
-@pytest.fixture
-def fingerprint():
+def recorded_camera_cc_fingerprint():
   path = Path(__file__).parent / "testdata" / "volt_2018_camera_cc_fingerprint.json"
   return {int(bus): {int(addr): size for addr, size in messages.items()} for bus, messages in json.loads(path.read_text()).items()}
+
+
+@pytest.fixture
+def fingerprint():
+  return recorded_camera_cc_fingerprint()
 
 
 @pytest.mark.parametrize("release", [False, True])
@@ -78,9 +82,10 @@ def test_stock_cruise_parser_and_native_steering(fingerprint, driver):
   assert cs.brakePressed == (driver in ("brake", "f1"))
   assert cs.regenBraking == (driver == "paddle")
   assert safety.safety_config_valid()
-  ci.CC.frame = 12
+  ci.CC.frame = 20
   control = structs.CarControl(enabled=True, latActive=True, actuators={"torque": .03})
   _, frames = ci.apply(control.as_reader(), now + 2)
+  assert all(frame[0] != 0x184 for frame in frames)
   steering = next(frame for frame in frames if frame[0] == 0x180)
   addr, data, bus = steering
   assert bus == 0 and bool(data[0] & 8) == (driver == "none")

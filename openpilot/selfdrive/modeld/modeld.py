@@ -72,7 +72,7 @@ import uuid
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
-from openpilot.selfdrive.modeld.loop_timing import ModelLoopTiming
+from openpilot.selfdrive.modeld.loop_timing import CatalogInferenceTiming, ModelLoopTiming
 from openpilot.selfdrive.modeld.constants import LAT_SMOOTH_SECONDS, ModelConstants, Plan
 from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, modeld_pkl_path, load_oob, wait_for_chestnut
 
@@ -581,6 +581,7 @@ def main(demo=False):
   lane_status_sequence = 0
   unavailable_grace = UnavailableGrace()
   loop_timing = ModelLoopTiming(cloudlog.event)
+  catalog_timing = CatalogInferenceTiming()
 
   while True:
     loop_started = time.perf_counter()
@@ -685,10 +686,17 @@ def main(demo=False):
     model.frame_drop_ratio = frame_drop_ratio
     inference_cpu_start = time.thread_time()
     mt1 = time.perf_counter()
+    catalog_sample = None
     try:
       send_chestnut = (chestnut_state is not None and
                        run_count % round(ModelConstants.MODEL_RUN_FREQ / SERVICE_LIST['chestnutGpuState'].frequency) == 0)
-      model_output = model.run(bufs, transforms, inputs, chestnut_state.send if send_chestnut else None)
+      after_enqueue = chestnut_state.send if send_chestnut and chestnut_state is not None else None
+      if isinstance(model, CatalogModelState) and not isinstance(model, ChronosModelState):
+        catalog_timing.start()
+        model_output = model.run(bufs, transforms, inputs, after_enqueue, timing=catalog_timing)
+        catalog_sample = catalog_timing.snapshot()
+      else:
+        model_output = model.run(bufs, transforms, inputs, after_enqueue)
       laboratory_action = (model.get_action_from_model(model_output, prev_action, lat_action_t, long_action_t, v_ego)
                            if isinstance(model, LaboratoryPair) else None)
     except Exception:
@@ -816,7 +824,7 @@ def main(demo=False):
       creep_turn_state = 0.
     loop_timing.observe(meta_main.frame_id, meta_extra.frame_id, meta_main.timestamp_eof, vipc_dropped_frames,
                         published, loop_started, received, mt1, mt2, time.perf_counter(), inference_cpu,
-                        warmed_up=run_count > 10)
+                        warmed_up=run_count > 10, catalog=catalog_sample)
     last_vipc_frame_id = meta_main.frame_id
 
 if __name__ == "__main__":

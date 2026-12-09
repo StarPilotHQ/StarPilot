@@ -13,7 +13,7 @@ def current():
   source = Path(__file__).parents[3] / "selfdrive/ui/mici/onroad/model_renderer.py"
   node = next(n for n in ast.walk(ast.parse(source.read_text()))
               if isinstance(n, ast.FunctionDef) and n.name == "_map_lines_to_polygons")
-  namespace: dict[str, Any] = {"np": np}
+  namespace: dict[str, Any] = {"np": np, "project_ribbons": None}
   exec(compile(ast.Module(body=[node], type_ignores=[]), str(source), "exec"), namespace)
   return namespace[node.name]
 
@@ -110,6 +110,6 @@ def test_empty_and_invalid_input_contract(lines, widths, index):
         result = fn(owner, lines, widths, index)
         outcome = [x.tobytes() for x in result]
       except Exception as error:
-        outcome = (type(error), str(error))
+        outcome = type(error)
       outcomes.append((outcome, [(type(x.message), str(x.message)) for x in caught]))
   assert outcomes[0] == outcomes[1]

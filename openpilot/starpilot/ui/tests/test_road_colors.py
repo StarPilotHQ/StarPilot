@@ -24,12 +24,15 @@ def rgba(color):
 def test_old_documents_preserve_widgets_and_have_no_new_road_override():
   old = default_document()
   old['version'] = 2
+  old['layouts']['large']['cruise_limits'].update(x=88, y=75)
   del old['layouts']['large']['cem_gauge']  # Version 2 predates the CEM gauge.
   del old['roadColors']
   old['widgetColors']['compact']['conditional_mode'] = {'cardFill': '#12345680'}
   old['layouts']['large']['current_speed']['enabled'] = False
   expected_layouts = copy.deepcopy(old['layouts'])
-  expected_layouts['large']['cem_gauge'] = default_document()['layouts']['large']['cem_gauge']
+  defaults = default_document()['layouts']['large']
+  for key in ('cem_gauge', 'cruise_limits'):
+    expected_layouts['large'][key] = defaults[key]
   for layout in old['layouts'].values():
     del layout['steering_wheel']['size']
   before = copy.deepcopy(old)
@@ -235,7 +238,7 @@ def test_compact_disengaged_path_narrows_around_original_center():
     draw.assert_not_called()
     renderer._draw_disengaged_path(True)
   _, points, color = draw.call_args.args
-  np.testing.assert_array_equal(points, [[15, 40], [15, 30], [25, 30], [25, 40]])
+  np.testing.assert_array_equal(points, [[11, 40], [11, 30], [29, 30], [29, 40]])
   assert rgba(color)[:3] == (0, 0, 0) and color.a > 0
 
 

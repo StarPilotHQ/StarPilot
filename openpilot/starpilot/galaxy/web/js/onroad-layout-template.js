@@ -57,6 +57,8 @@ export const ONROAD_LAYOUT_TEMPLATE = `
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setCompactBoard(value === 'On')" />
           <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'compact'" :row="switchRow('Desk mode', state.draft.deskMode === true, 'Turn the screen upside down when the comma is tilted more than 10° from upright, like sitting on a desk. Only while parked. Driving always uses the normal screen.')" :index="0"
             :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setDeskMode(value === 'On')" />
+          <GalaxySettingRow feedback="draft" v-if="!projection && state.profile === 'large'" :row="switchRow('Hide Current speed', state.draft.hideCurrentSpeed === true)" :index="0"
+            :disabled="!editAvailable || !!state.drag || !!state.layerDrag" :save-value="(index, value) => setBigDisplayPreference('hideCurrentSpeed', value === 'On')" />
           <p v-if="quickSelectBlocked" class="gx-note" role="status">Quick Select needs space. Move a speed widget clear of either shelf area. Show tap areas to see them.</p>
           <div class="gx-layout__workspace" :inert="busy">
             <section ref="pinned" class="gx-card gx-layout__preview-card" :class="{'is-stuck': state.stuck.pinned}" aria-label="Driving screen preview" :style="{'--layout-ratio': profile.width / profile.height}">

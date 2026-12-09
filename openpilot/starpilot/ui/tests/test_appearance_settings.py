@@ -634,6 +634,7 @@ class AppearanceSettingsTests(unittest.TestCase):
     for profile in (Profile.LARGE, Profile.COMPACT):
       view = onroad.OnroadView.__new__(onroad.OnroadView)
       view._fade = Mock()
+      view.status_edge = Mock()
       view.personality = Mock()
       view.navigation = Mock()
       view.background_layer = None

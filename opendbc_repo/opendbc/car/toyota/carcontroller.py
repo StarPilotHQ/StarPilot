@@ -501,6 +501,10 @@ class CarController(CarControllerBase):
         if ((bypass_long or rav4h_long or pedal_owner or advert_long or original_prius_long) and not long_active and
             not (self.brake_hold_active and not uses_toyota_auto_hold_aeb(self.CP))):
           pcm_accel_cmd = 0.
+        if original_prius_long and long_active and not pcm_cancel_cmd and getattr(self, 'prius_radar_stop_active', False):
+          pcm_accel_cmd = TOYOTA_AUTO_HOLD_ACCEL
+          self.permit_braking = True
+          self.standstill_req = CS.out.standstill or CS.out.cruiseState.standstill
         main_accel_cmd = 0. if self.CP.flags & ToyotaFlags.SECOC.value else pcm_accel_cmd
         if (self.camry_se_idle_contract and CS.out.canValid and not CS.out.canTimeout and
             not CS.out.accFaulted and not CS.out.stockAeb and CS.pcm_acc_status == 0 and not CS.out.cruiseState.enabled and

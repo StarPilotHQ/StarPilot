@@ -209,13 +209,13 @@ def test_large_wheel_art_is_drawn_inside_its_crop_with_or_without_sidebar(monkey
   canvas = renderer._Canvas.__new__(renderer._Canvas)
   canvas.profile, canvas.viewport = Profile.LARGE, viewport
   monkeypatch.setattr(canvas, 'fonts', NS(profile=Profile.LARGE), raising=False)
-  canvas.target = NS(texture=object())
+  canvas.target = rl.RenderTexture()
   view = OnroadView.__new__(OnroadView)
   view.personality = Mock()
   monkeypatch.setattr(view, 'fonts', canvas.fonts, raising=False)
   view.projection_viewport = viewport
   view.steering_wheel = SteeringWheelWidget(Path('/unused'))
-  view.steering_wheel._texture = object()  # Real widget geometry, without loading a GL texture.
+  view.steering_wheel._texture = rl.Texture()  # Real widget geometry, without loading a GL texture.
   canvas.view = view
   monkeypatch.setattr(canvas, '_settle', lambda state: None)
   monkeypatch.setitem(renderer.RUNTIME_PREVIEW_WIDGETS, 'large', ('steering_wheel',))
@@ -253,7 +253,7 @@ def test_starport_widgets_get_sprites_and_empty_ones_keep_the_sketch(monkeypatch
   canvas = renderer._Canvas.__new__(renderer._Canvas)
   canvas.profile, canvas.viewport = Profile.LARGE, viewport
   monkeypatch.setattr(canvas, 'fonts', NS(profile=Profile.LARGE), raising=False)
-  canvas.target = NS(texture=object())
+  canvas.target = rl.RenderTexture()
   drawn = []
   monkeypatch.setattr(canvas, 'view', NS(_ordered_widgets=lambda content, state, only_widget=None: drawn.append(only_widget)), raising=False)
   monkeypatch.setattr(canvas, '_settle', lambda state: None)
@@ -317,7 +317,8 @@ def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, cen
   from openpilot.starpilot.ui.layout_preview_renderer import sample_state
   from openpilot.starpilot.ui.onroad_customization import decode_document
   from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
-  from openpilot.starpilot.ui.presentation import FontRole, Profile
+  from typing import cast
+  from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
   from openpilot.starpilot.ui.raylib import rl
 
   document = default_document()
@@ -334,9 +335,18 @@ def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, cen
   monkeypatch.setattr(horizon, 'label', label)
   divider = Mock()
   monkeypatch.setattr(rl, 'draw_rectangle', divider)
-  CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 2100, 1020), state)
+  CurrentSpeedHud(cast("BitmapFonts", fonts)).render(rl.Rectangle(30, 30, 2100, 1020), state)
   assert [call.args[1] for call in fonts.draw.call_args_list] == [FontRole.BOLD, FontRole.BOLD]
   assert fonts.draw.call_args.args[3] == number_left
   assert [call.args[0] for call in label.call_args_list] == ['MAX', '55', 'MPH']
   assert label.call_args.args[2] == unit_y
   assert divider.call_args.args[0] == (1137 if centered else 356 + dx)
+  max_labels = [call.args[:4] for call in label.call_args_list[:2]]
+  restored['hideCurrentSpeed'] = True
+  divider.reset_mock()
+  fonts.draw.reset_mock()
+  label.reset_mock()
+  CurrentSpeedHud(cast("BitmapFonts", fonts)).render(rl.Rectangle(30, 30, 2100, 1020), state)
+  assert [call.args[:4] for call in label.call_args_list] == max_labels
+  fonts.draw.assert_not_called()
+  divider.assert_not_called()

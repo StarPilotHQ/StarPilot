@@ -35,6 +35,7 @@ class TestOnroadBorder(unittest.TestCase):
   def test_steady_red_blindspot_wins_over_blinker(self):
     current = state(BorderSignals(True, True, True, False))
     left, right = half_colors(current, 0.3)
+    assert left is not None
     self.assertEqual((left.r, left.g, left.b, left.a), (201, 34, 49, 255))
     self.assertIsNone(right)  # 250 ms flicker is off; blindspot remains steady.
     self.assertEqual(half_colors(current, 0.1), (onroad_border.BLINDSPOT_RED, onroad_border.SIGNAL_YELLOW))
@@ -56,7 +57,8 @@ class TestOnroadBorder(unittest.TestCase):
     rect, stroke = onroad_border.compact_border({})
     base = onroad_border.rl.Color(22, 127, 64, 255)
     halves = (onroad_border.BLINDSPOT_RED, None)
-    with patch.object(clip, 'begin_scissor_mode') as begin, \
+    with patch.object(onroad_border.rl, 'cpu', None, create=True), \
+         patch.object(clip, 'begin_scissor_mode') as begin, \
          patch.object(clip, 'end_scissor_mode') as end, \
          patch.object(onroad_border.rl, 'is_window_ready', return_value=True), patch.object(edge, 'draw_solid') as draw:
       edge.draw(rect, 16, stroke, base, False, halves=halves)

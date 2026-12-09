@@ -143,8 +143,8 @@ def test_comma_speaker_mute_silences_output_while_advancing_cursor_and_native_ga
   sent = []
   tap = AlertTap()
   tap.connected = lambda: True
-  tap.sock = NS(send=sent.append)
-  tap.capture(daemon)
+  with patch.object(tap, 'sock', NS(send=sent.append)):
+    tap.capture(daemon)
   assert len(sent) == 1 and len(sent[0]) == 2048 * 2
   assert np.any(np.frombuffer(sent[0], dtype='<i2'))
 
@@ -166,7 +166,7 @@ def test_comma_speaker_mute_silences_output_while_advancing_cursor_and_native_ga
   native.selection_sequence = 0
   native.command_sequence = 0
   native.handle = 1
-  native.lib = NS(audio_command=lambda _h, *cmd: (commands.append(cmd) or len(commands)))
+  vars(native)['lib'] = NS(audio_command=lambda _h, *cmd: (commands.append(cmd) or len(commands)))
 
   native.publish_command()
   assert commands[-1][4] == 0.0

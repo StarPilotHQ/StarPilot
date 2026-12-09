@@ -1,7 +1,6 @@
-from types import SimpleNamespace
-
 from openpilot.starpilot.system.starport.session import (AV_STOP_INDICATION, INPUT_EVENT, VIDEO_FOCUS_REQUEST,
-                                                         ProjectionSession)
+                                                         ProjectionSession, VideoMode)
+from openpilot.starpilot.system.starport.touch import KeyTracker
 
 
 def make_session(phone_focus: bool):
@@ -10,14 +9,19 @@ def make_session(phone_focus: bool):
   session.focus_requested_at = session.focus_granted_at = session.focus_changed_at = session.grace_frame = session.touch = None
   session.frames_sent = session.acked = session.input_events = 0
   session.session_id = 1
-  session.mode = SimpleNamespace(channel=3, config_index=0)
+  session.mode = VideoMode(3, 0, 1280, 720, 30, 0, 0)
   session.input_channel = 4
   session.phone_focus = phone_focus
-  session.keys = SimpleNamespace(decode=lambda data: [])
+  session.keys = KeyTracker()
   session.media_control = None
   session.audio = session.nav = None
   session.sent, session.events = [], []
-  session.send = lambda channel, kind, body=b"", **kwargs: session.sent.append((channel, kind))
+  def send(channel: int, kind: int, body: bytes = b"", encrypted: bool = True, control: bool = False,
+           *, deadline: float | None = None) -> int:
+    session.sent.append((channel, kind))
+    return 0
+
+  session.send = send
   session._log = lambda name, **values: session.events.append(name)
   return session
 

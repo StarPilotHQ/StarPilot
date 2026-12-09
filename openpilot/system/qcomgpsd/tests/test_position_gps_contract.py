@@ -43,7 +43,9 @@ def publish_position(data):
       assert service == 'gpsLocation'
       sent.append(event.to_bytes())
   namespace = {'math': math, 'datetime': datetime, 'unpack_position': unpacker, 'log_payload': data,
-               'messaging': messaging, 'log': log, 'pm': Publisher()}
+               'messaging': messaging, 'log': log, 'pm': Publisher(),
+               'car_external': SimpleNamespace(select=lambda _sm, _now, native: native), 'car_gps': None,
+               'time': SimpleNamespace(monotonic_ns=lambda: 1)}
   loop = ast.For(target=ast.Name(id='_once', ctx=ast.Store()),
                  iter=ast.Tuple(elts=[ast.Constant(0)], ctx=ast.Load()), body=branch.body, orelse=[])
   exec(compile(ast.fix_missing_locations(ast.Module(body=[loop], type_ignores=[])), str(path), 'exec'), namespace)

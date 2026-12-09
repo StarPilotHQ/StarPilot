@@ -6,6 +6,7 @@ from openpilot.starpilot.lateral import palisade_shaping as shaping
 from openpilot.starpilot.lateral.hkg_torque_policy import HKGShapedTorquePolicy, supported_torque_cp
 
 
+PALISADE_HDA2_HIGHWAY_FRICTION_DAMPING = .80
 PALISADE_CARS = frozenset((CAR.HYUNDAI_PALISADE, CAR.HYUNDAI_PALISADE_2023,))
 
 
@@ -22,11 +23,13 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
     self.hda2 = cp.carFingerprint == CAR.HYUNDAI_PALISADE_2023 and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     self.center_output_taper = 0.27 if self.hda2 else shaping.PALISADE_CENTER_OUTPUT_TAPER_MAX
     self.driver_steering = False
+    self.signaling = False
     self.feedforward_demand = 0.0
     self.feedforward_filter = FirstOrderFilter(0.0, 0.27, self.dt, initialized=False) if self.hda2 else None
 
   def update(self, active, cs, vm, params, safety_limited, curvature, curvature_limited, delay):
     self.driver_steering = cs.steeringPressed
+    self.signaling = cs.leftBlinker or cs.rightBlinker
     if self.feedforward_filter is not None:
       if not active or cs.steeringPressed or self.previous_pressed or cs.vEgo <= 10.5:
         self.feedforward_filter.initialized = False
@@ -53,7 +56,8 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
     if self.hda2 and speed > 24. and abs(setpoint) < 1.0 and not self.previous_pressed:
       highway = float(np.interp(speed, (24., 29.), (0., 1.)))
       shallow = float(np.interp(abs(setpoint), (.25, 1.0), (1., 0.)))
-      threshold += .20 * highway * shallow
+      damping = .20 if self.driver_steering or self.signaling else PALISADE_HDA2_HIGHWAY_FRICTION_DAMPING
+      threshold += damping * highway * shallow
     return threshold, 1.0 + (shaping.get_palisade_friction_scale(speed, setpoint, jerk) - 1.0) * taper
 
   def friction_context(self, setpoint, jerk, measurement, speed):

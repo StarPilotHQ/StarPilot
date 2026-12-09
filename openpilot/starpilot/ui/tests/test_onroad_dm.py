@@ -229,6 +229,7 @@ class TestDriverMonitor(unittest.TestCase):
 
     view = onroad.OnroadView(Mock(spec=BitmapFonts, **vars(NS(profile=Profile.LARGE))), Path('/unused'))
     view.personality = Mock()
+    view.status_edge = Mock()
     order = []
     view.driver_monitor_layer = lambda rect, state: order.append('dm')
     self.enterContext(patch.object(view.alert, 'render', lambda rect, alert: order.append('alert'), create=True))

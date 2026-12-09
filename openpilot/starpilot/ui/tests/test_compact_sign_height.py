@@ -4,7 +4,8 @@ from unittest.mock import Mock, patch
 from openpilot.starpilot.ui.raylib import rl
 import pytest
 
-from openpilot.starpilot.ui.large_speed_geometry import HORIZON_SIGN_SCALE, HORIZON_US_OUTLINE, LARGE_SIGN_SCALE, SIGN_WIDTH, SIGN_HEIGHT
+from openpilot.starpilot.ui.large_speed_geometry import (HORIZON_SIGN_SCALE, HORIZON_US_OUTLINE, LARGE_SIGN_SCALE, SIGN_WIDTH, SIGN_HEIGHT,
+                                                         US_SIGN_ASPECT, US_VISION_LABEL_FRACTION)
 from openpilot.starpilot.ui.onroad_state import speed_limit_bounds, slc_controls, SpeedLimitObservation, ObservationKind
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.speed_limit_widget import LABEL_SCALE, SpeedLimitWidget
@@ -48,7 +49,8 @@ def test_sign_layout_and_tap_area_stay_fixed_with_or_without_offset(profile, off
     widget.shapes.outline.assert_not_called()
     historical_outline.assert_called_once()
     rect, _, _, stroke, _ = historical_outline.call_args.args
-    out_w, out_h = HORIZON_US_OUTLINE
+    out_h = HORIZON_US_OUTLINE[1] if offset else 176
+    out_w = out_h * US_SIGN_ASPECT
     assert (rect.x, rect.y, rect.width, rect.height) == pytest.approx(((bounds[0] + bounds[2]) / 2 - out_w / 2, bounds[1], out_w, out_h))
     assert stroke == (4.8 if resolve_unified_speed(current).limit_in_use else 3.0)
   else:
@@ -142,7 +144,8 @@ def test_only_the_displayed_ranges_configured_offset_expands_the_sign(profile, m
   visible_offset = configured_offset != 0 and shown.offset_text is not None
   if profile == Profile.LARGE:
     rect = historical_outline.call_args.args[0]
-    assert (rect.width, rect.height) == pytest.approx(HORIZON_US_OUTLINE)
+    height = HORIZON_US_OUTLINE[1] if visible_offset else 176
+    assert (rect.width, rect.height) == pytest.approx((height * US_SIGN_ASPECT, height))
   else:
     expected_scale = widget.scale * (160 if visible_offset else 150) / SIGN_HEIGHT
     assert widget.shapes.outline.call_args.kwargs['scale'] == pytest.approx(expected_scale)
@@ -193,8 +196,14 @@ def test_mutcd_preserves_text_sizes_and_fits_both_sizes_with_real_fonts(profile,
           nominal = {FontRole.SEMI_BOLD: 26, FontRole.BOLD: 26, FontRole.SET_SPEED: 70,
                      FontRole.MEDIUM: 26 if profile == Profile.LARGE else 27}[role] * widget.text_scale * sign_scale
           if role == FontRole.SET_SPEED:
+            if profile == Profile.LARGE:
+              nominal_left, nominal_right = font.horizontal_ink(text, role, nominal)
+              nominal *= min(1., (2 * outer_width - 22) / (nominal_right - nominal_left))
             assert size == pytest.approx(nominal)
-          else:  # Large labels are larger, shrinking only to fit the sign (the narrower Horizon sign by up to 3%).
+          elif text == 'VISION':
+            assert 0 < right - left <= 2 * outer_width * US_VISION_LABEL_FRACTION + 1e-6
+            assert 0 < size <= nominal * LABEL_SCALE[profile] + 1e-6
+          else:
             floor = nominal * (.97 if profile == Profile.LARGE else 1)
             assert floor - 1e-6 <= size <= nominal * LABEL_SCALE[profile] + 1e-6
           boxes.append((x + left, y + top, x + right, y + bottom))

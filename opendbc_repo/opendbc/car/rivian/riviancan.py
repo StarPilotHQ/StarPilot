@@ -83,7 +83,7 @@ def create_adas_status(packer, vdm_adas_status, interface_status, cancel=False):
   return packer.make_can_msg("VDM_AdasSts", 2, values)
 
 
-def rivian_checksum(address: int, sig, d: bytearray) -> int:
+def rivian_checksum(address: int, sig, d: bytes | bytearray) -> int:
   # CRC-8 with the little-endian CAN address prepended to the payload.
   crc = 0
   for byte in address.to_bytes(2, "little") + d[1:]:

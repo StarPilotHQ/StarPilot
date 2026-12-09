@@ -243,7 +243,21 @@ class SelfdriveD:
     self.AM = AlertManager()
     from openpilot.starpilot.car.events import event_rules
     self.bookmarks = BookmarkCounter(BookmarkCheckpoint())
+    from opendbc.car.toyota.prius_radar_stop import supported as prius_radar_stop_supported
+    self.prius_radar_stop_supported = prius_radar_stop_supported(self.CP)
     self.events = Events(event_rules(self.CP) | self.bookmarks.event_rules())
+    if self.prius_radar_stop_supported:
+      from openpilot.starpilot.car.toyota.radar_stop_companion import RadarStopCompanion
+      self.radar_stop_companion = RadarStopCompanion(messaging.sub_sock('starpilotCarState', conflate=False))
+      self.events.event_rules = self.events.event_rules.copy()
+      self.radar_fault_rules = self.events.event_rules[EventName.radarTempUnavailable]
+      self.radar_brake_hold_rules = {
+        ET.NO_ENTRY: self.radar_fault_rules[ET.NO_ENTRY],
+        ET.WARNING: Alert('Radar Temporarily Unavailable', 'Brake hold active. Take over with the brake.',
+                          log.SelfdriveState.AlertStatus.userPrompt, log.SelfdriveState.AlertSize.mid,
+                          AlertPriority.MID, car.CarControl.HUDControl.VisualAlert.none,
+                          log.SelfdriveState.AudibleAlert.none, .2),
+      }
 
     self.initialized = False
     self.enabled = False
@@ -596,11 +610,23 @@ class SelfdriveD:
     if not REPLAY and self.rk.lagging:
       self.events.add(EventName.selfdrivedLagging)
     if self.CP.openpilotLongitudinalControl:
-      if self.sm['radarState'].radarErrors.canError:
+      errors = self.sm['radarState'].radarErrors
+      if getattr(self, 'prius_radar_stop_supported', False):
+        source_ns = self.aol_car_state_log_ns
+        now_ns = source_ns if REPLAY else time.monotonic_ns()
+        radar_hold = (self.enabled and self.active and self.conditional_car_state_valid and
+                      CS.canValid and not CS.canTimeout and self.radar_stop_companion.current(source_ns, now_ns))
+        rules = self.radar_brake_hold_rules if radar_hold else self.radar_fault_rules
+        if self.events.event_rules[EventName.radarTempUnavailable] is not rules:
+          self.events.event_rules[EventName.radarTempUnavailable] = rules
+          self.events_prev = []
+      else:
+        radar_hold = False
+      if errors.canError or radar_hold and (errors.radarFault or errors.wrongConfig):
         self.events.add(EventName.radarFault)
-      elif self.sm['radarState'].radarErrors.radarUnavailableTemporary:
+      elif errors.radarUnavailableTemporary or radar_hold:
         self.events.add(EventName.radarTempUnavailable)
-      elif any(self.sm['radarState'].radarErrors.to_dict().values()):
+      elif errors.radarFault or errors.wrongConfig:
         self.events.add(EventName.radarFault)
     hardware_events_added = len(self.events) - num_events
 

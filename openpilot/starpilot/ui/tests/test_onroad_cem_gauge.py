@@ -303,6 +303,7 @@ def test_gauge_box_shrinks_to_its_content_and_saved_positions_keep_the_drawing_i
   # The legacy default clears the larger controls; custom positions only gain the inset.
   old = default_document()
   old['version'] = 6
+  old['layouts']['large']['cruise_limits'].update(x=88, y=75)
   old['layouts']['large'][CEM_GAUGE_WIDGET].update(x=436, y=75, enabled=True)
   migrated = validate_document(old)
   assert migrated['layouts']['large'][CEM_GAUGE_WIDGET] == {'x': 56, 'y': 536, 'enabled': True}

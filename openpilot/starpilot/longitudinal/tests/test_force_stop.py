@@ -731,6 +731,7 @@ class VisionStopHandoffTests(unittest.TestCase):
     after = owner.step(sign, tune)
     self.assertTrue(after.forcing and owner.sign_confirmed)
     self.assertAlmostEqual(after.tracked_distance_m, before.tracked_distance_m - .5)
+    assert after.obstacle_m is not None
     self.assertGreater(after.obstacle_m, 39.)
     closer_model = owner.step(replace(sign, model_ns=BASE + 16 * TICK, horizon_m=12., model_should_stop=True), tune)
     self.assertLessEqual(closer_model.tracked_distance_m, 12.)

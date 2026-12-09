@@ -598,6 +598,10 @@ def validate_document(value):
     fields.add('centerSpeedDisplay')
     if type(value['centerSpeedDisplay']) is not bool:
       raise ValueError('Invalid center speed display preference')
+  if 'hideCurrentSpeed' in value:
+    fields.add('hideCurrentSpeed')
+    if type(value['hideCurrentSpeed']) is not bool:
+      raise ValueError('Invalid hide current speed preference')
   if 'clock24Hour' in value:
     fields.add('clock24Hour')
     if type(value['clock24Hour']) is not bool:
@@ -869,6 +873,8 @@ def validate_document(value):
     result['speedAlign'] = value['speedAlign']
   if value.get('centerSpeedDisplay') is True:
     result['centerSpeedDisplay'] = True
+  if value.get('hideCurrentSpeed') is True:
+    result['hideCurrentSpeed'] = True
   result['reduceMotion'] = value.get('reduceMotion', False)
   if 'borderWidth' in value:
     result['borderWidth'] = value['borderWidth']

@@ -257,7 +257,7 @@ class CameraDisplayTests(unittest.TestCase):
     camera._enhance_driver_val = np.array([0], dtype=np.int32)
     camera._engaged_loc = 1
     camera._enhance_driver_loc = 2
-    camera.shader = object()
+    camera.shader = rl.Shader()
     camera._initialize_textures = Mock()
     with patch.object(rl, "set_shader_value"):
       for target, previous, applied in ((native_camera.DRIVER_CAM, 0, 1),

@@ -6,12 +6,14 @@ from pathlib import Path
 import sys
 import tempfile
 from types import SimpleNamespace
+from typing import cast
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 
+from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.presentation import (
   BitmapFonts,
   FontRole,
@@ -101,7 +103,7 @@ class TestBitmapFonts(unittest.TestCase):
   def test_drawing_does_not_double_apply_an_application_text_scale(self):
     fonts = object.__new__(BitmapFonts)
     fonts.profile = Profile.COMPACT
-    fonts._fonts = {"Inter-Regular.fnt": SimpleNamespace(texture=SimpleNamespace(id=1))}
+    fonts._fonts = {"Inter-Regular.fnt": cast("rl.Font", SimpleNamespace(texture=SimpleNamespace(id=1)))}
     fonts._resolved = {}
     with patch("openpilot.starpilot.ui.presentation.rl._orig_draw_text_ex", create=True) as raw_draw, \
          patch("openpilot.starpilot.ui.presentation.rl.draw_text_ex") as scaled_draw:
@@ -111,7 +113,7 @@ class TestBitmapFonts(unittest.TestCase):
 
   def test_shared_fonts_are_borrowed_never_reloaded_sliced_or_unloaded(self):
     shared = {
-      name: SimpleNamespace(texture=SimpleNamespace(id=idx), glyphCount=100)
+      name: cast("rl.Font", SimpleNamespace(texture=SimpleNamespace(id=idx), glyphCount=100))
       for idx, name in enumerate(("Inter-Regular.fnt", "Inter-Medium.fnt", "Inter-Bold.fnt", "Inter-SemiBold.fnt", "unifont.fnt"), start=1)
     }
     owned = {
@@ -136,7 +138,7 @@ class TestBitmapFonts(unittest.TestCase):
     owned = SimpleNamespace(texture=SimpleNamespace(id=2), glyphCount=10)
     with _patched_bitmap_load([owned, RuntimeError("boom")]) as mocks:
       with self.assertRaisesRegex(RuntimeError, "boom"):
-        BitmapFonts(Profile.LARGE, Path("unused"), shared_fonts={"Inter-Regular.fnt": borrowed})
+        BitmapFonts(Profile.LARGE, Path("unused"), shared_fonts={"Inter-Regular.fnt": cast("rl.Font", borrowed)})
       mocks.unload.assert_called_once_with(owned)
 
   def test_invalid_shared_font_is_rejected_without_unloading_borrowed_handles(self):
@@ -146,7 +148,8 @@ class TestBitmapFonts(unittest.TestCase):
          patch("openpilot.starpilot.ui.presentation.rl.get_font_default", return_value=SimpleNamespace(texture=SimpleNamespace(id=99))), \
          patch("openpilot.starpilot.ui.presentation.rl.unload_font") as unload:
       with self.assertRaisesRegex(RuntimeError, "Unable to use shared font"):
-        BitmapFonts(Profile.LARGE, Path("unused"), shared_fonts={"Inter-Regular.fnt": valid, "Inter-Medium.fnt": invalid})
+        BitmapFonts(Profile.LARGE, Path("unused"),
+                    shared_fonts={"Inter-Regular.fnt": cast("rl.Font", valid), "Inter-Medium.fnt": cast("rl.Font", invalid)})
       unload.assert_not_called()
 
   def test_configured_and_shared_gui_fonts_map_valid_weights_and_respect_overrides(self):
@@ -183,7 +186,7 @@ class TestBitmapFonts(unittest.TestCase):
     fallback_atlas = SimpleNamespace(texture=SimpleNamespace(id=6), glyphCount=100)
     fonts = object.__new__(BitmapFonts)
     fonts.profile = Profile.LARGE
-    fonts._fonts = {"Inter-SemiBold.fnt": borrowed}
+    fonts._fonts = {"Inter-SemiBold.fnt": cast("rl.Font", borrowed)}
     fonts._borrowed_fonts = {"Inter-SemiBold.fnt"}
     fonts._headless_context = False
     fonts._codepoints = {}
@@ -266,7 +269,7 @@ class TestLocalizedPresentation(unittest.TestCase):
     fonts.profile = Profile.LARGE
     fonts._fonts = {}
     fonts._borrowed_fonts = set()
-    fonts._language_fonts = {'vi': old}
+    fonts._language_fonts = {'vi': cast('rl.Font', old)}
     fonts._language_chars = set()
     fonts._headless_context = False
     fonts._measurements = {}

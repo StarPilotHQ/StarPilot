@@ -73,6 +73,7 @@ class DeveloperPreviewRenderTests(unittest.TestCase):
       with self.subTest(profile=profile):
         view = OnroadView.__new__(OnroadView)
         view._fade = Mock()
+        view.status_edge = Mock()
         view.personality = Mock()
         fonts = Mock()
         fonts.profile = profile
@@ -113,6 +114,7 @@ class DeveloperPreviewRenderTests(unittest.TestCase):
   def test_large_nonalert_draws_canonical_gauge_and_preview_labels_without_real_curve(self):
     view = OnroadView.__new__(OnroadView)
     view._fade = Mock()
+    view.status_edge = Mock()
     view.personality = Mock()
     fonts = Mock()
     fonts.profile = Profile.LARGE

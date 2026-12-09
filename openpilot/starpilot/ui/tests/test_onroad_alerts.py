@@ -241,8 +241,8 @@ def test_native_guidance_pulse_matches_original_sixty_hz_waveform():
   renderer._alpha_filter = FirstOrderFilter(1, .05, 1 / 60)
   renderer._turn_signal_alpha_filter = FirstOrderFilter(0, .3, 1 / 60)
   renderer._turn_signal_timer = 0.
-  renderer._txt_turn_signal_left = NS(width=104)
-  renderer._txt_turn_signal_right = NS(width=104, flipped=True)
+  renderer._txt_turn_signal_left = rl.Texture(width=104)
+  renderer._txt_turn_signal_right = rl.Texture(width=104)
   layout = native.AlertLayout(rl.Rectangle(0, 0, 476, 240),
                               native.IconLayout(renderer._txt_turn_signal_left, native.IconSide.left, 2, 5))
   original = FirstOrderFilter(0, .3, 1 / 60)

@@ -481,6 +481,11 @@ class CarInterface(CarInterfaceBase):
 
     return ret
 
+  def finalize_aol_configuration(self):
+    if self.CP.carFingerprint == CAR.KIA_SPORTAGE_5TH_GEN and self.CS.stock_lfa_status is not None:
+      from opendbc.car.hyundai.canfd_lfa_status import sportage_hybrid_handoff_profile
+      self.CS.stock_lfa_status.sportage_hybrid_handoff = sportage_hybrid_handoff_profile(self.CP)
+
   def update(self, can_packets):
     if self.CS.daw.enabled:
       can_packets = list(can_packets)

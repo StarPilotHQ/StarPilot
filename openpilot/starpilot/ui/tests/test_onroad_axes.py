@@ -513,7 +513,9 @@ class TestOnroadAxes(unittest.TestCase):
     self.assertTrue(state.extra_boost_active)
     self.assertEqual(rgba(axis_status_color(state)), rgba(axis_status_color(replace(state, extra_boost_active=False))))
     self.assertEqual(driving_mode_description(state), "E2E · Boost")
-    self.assertEqual(gauge_data(state).text, 'BOOST')
+    gauge = gauge_data(state)
+    assert gauge is not None
+    self.assertEqual(gauge.text, 'BOOST')
     sidebar = MiciSidebarWidgets(Mock())
     self.assertEqual(sidebar._cue_name(state), 'boost')
     self.assertNotEqual(sidebar._cue_name(replace(state, alert=OnroadAlert(size=AlertSize.FULL))), 'boost')

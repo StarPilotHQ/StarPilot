@@ -17,7 +17,7 @@ class TestTransparentPolygons(unittest.TestCase):
   def test_even_lowest_visible_alpha_keeps_geometry_and_color(self):
     points = np.array([[0, 0], [0, 10], [10, 10], [10, 0]], dtype=np.float32)
     color = polygon.rl.Color(100, 200, 250, 1)
-    with patch.object(polygon.rl, 'draw_triangle_strip') as draw:
+    with patch.object(polygon.rl, 'cpu', None, create=True), patch.object(polygon.rl, 'draw_triangle_strip') as draw:
       polygon.draw_polygon(polygon.rl.Rectangle(0, 0, 100, 100), points, color)
       actual, count, painted = draw.call_args.args
       np.testing.assert_array_equal(actual, polygon.triangulate(points))

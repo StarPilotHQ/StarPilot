@@ -3,7 +3,7 @@ from opendbc.car import gen_empty_fingerprint
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.structs import car
-from openpilot.starpilot.aol.intent import AolSettings
+from openpilot.starpilot.aol.intent import AOL_TOGGLE, AolSettings
 from openpilot.starpilot.car.hyundai.aol import create_intent
 from opendbc.car.hyundai.classic_scc_aol import CLASSIC_SCC_IDS, qualified
 
@@ -35,13 +35,13 @@ def edge(owner, button, stamp):
 
 
 @pytest.mark.parametrize('button', ['lkas', 'mainCruise'])
-def test_recorded_ceed_defaults_arm_and_toggle_without_cruise(button):
+def test_recorded_ceed_lkas_and_assigned_main_toggle_without_cruise(button):
   cp = params()
   assert cp.carFingerprint == CAR.KIA_CEED and cp.flags == 0x1040180
   assert str(cp.safetyConfigs[0].safetyModel) == 'hyundaiLegacy'
   assert qualified(cp)
   original = cp.to_dict()
-  saved = settings()
+  saved = settings(main=AOL_TOGGLE if button == 'mainCruise' else 0)
   owner = create_intent(cp, saved)
   owner.update(state(), now_ns=1_000_000_000)
   assert not owner.allowed_latch
@@ -139,14 +139,14 @@ def test_actual_card_preserves_recorded_missing_lkas_preference():
 
 
 @pytest.mark.parametrize('button', ['lkas', 'mainCruise'])
-def test_default_ceed_host_intent_joins_unchanged_native_legacy_lateral_only(button):
+def test_ceed_physical_toggles_join_unchanged_native_legacy_lateral_only(button):
   from opendbc.safety.tests import test_hyundai_classic_scc_aol as native_fixture
   from opendbc.safety.tests.libsafety.libsafety_py import make_CANPacket
   case = native_fixture.TestHyundaiClassicSccAol(methodName='runTest')
   case.setUp()
   try:
     cp = params()
-    owner = create_intent(cp, settings())
+    owner = create_intent(cp, settings(main=AOL_TOGGLE if button == 'mainCruise' else 0))
     owner.update(state(), now_ns=1_000_000_000)
     case.reset(0xC00, mode=car.CarParams.SafetyModel.hyundaiLegacy)
     for _ in range(6):

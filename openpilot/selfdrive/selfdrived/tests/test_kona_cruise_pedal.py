@@ -23,13 +23,14 @@ def test_kona_factory_pedal_interaction_is_not_a_cruise_mismatch(monkeypatch, ga
   drive.cruise_mismatch_counter = 600
   drive.active = drive.enabled = not gas_before_set
   drive.aol_replay = drive.disengage_on_accelerator = drive.nostalgia_enabled = drive.nostalgia_paddle_cancel = False
-  drive.low_speed_advisory = SimpleNamespace(update=lambda *args, **kwargs: False)
+  monkeypatch.setattr(drive, 'low_speed_advisory', SimpleNamespace(update=lambda *args, **kwargs: False), raising=False)
 
   class Inputs(SimpleNamespace):
     def __getitem__(self, name):
       return self.messages[name]
 
-  drive.sm = Inputs(seen={'deviceState': False}, messages={'carControl': structs.CarControl(), 'deviceState': None})
+  inputs = Inputs(seen={'deviceState': False}, messages={'carControl': structs.CarControl(), 'deviceState': None})
+  monkeypatch.setattr(drive, 'sm', inputs, raising=False)
   monkeypatch.setattr(selfdrived, 'advisory_eligible', lambda *args, **kwargs: False)
 
   before = structs.CarState(canValid=True, gearShifter='drive', gasPressed=gas_before_set,

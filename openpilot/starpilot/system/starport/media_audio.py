@@ -248,11 +248,12 @@ class AlertPipeSource(PipeSource):
     elapsed, self.read_at = now - self.read_at, now
     if data:
       self.music_at = now
-    if self.mixer is None:
+    prefs = self.prefs
+    if self.mixer is None or prefs is None:
       return data
     # Paused music: play pending alerts over real-time silence.
     fill = int(min(elapsed, 0.25) * BYTES_PER_SECOND) if now - self.music_at > MUSIC_GAP else 0
-    return self.mixer.mix(data, self.prefs.alert_volume, self.prefs.duck_alerts, self.prefs.duck_level, fill)
+    return self.mixer.mix(data, prefs.alert_volume, prefs.duck_alerts, prefs.duck_level, fill)
 
   def close_mixer(self):
     if self.mixer is not None:

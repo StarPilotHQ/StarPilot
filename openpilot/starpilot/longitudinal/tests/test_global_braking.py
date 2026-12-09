@@ -68,7 +68,8 @@ class GlobalBrakingTests(unittest.TestCase):
       with self.subTest(kwargs=kwargs):
         protected, cruise = self.run_planner('eco', ceiling=ceiling, **kwargs)
         native, _ = self.run_planner(ceiling=ceiling, **kwargs)
-        self.assertEqual(cruise['base_brake_floor'], planner_module.A_CRUISE_MIN)
+        expected_floor = planner_module.A_FORCE_DECEL_MIN if kwargs.get('force') else planner_module.A_CRUISE_MIN
+        self.assertEqual(cruise['base_brake_floor'], expected_floor)
         self.assertEqual(snapshot(protected), snapshot(native))
     selected = ProfileTuning('standard', 1.45, 1.0, 1.0, 1.0, 1.0, 1.0,
                              cruise_brake_magnitude=1.0)

@@ -295,7 +295,7 @@ class Compositor:
       self.rl, self.gui, self.ui = rl, gui_app, ui_state
       self.wide, self.cabin = wide, cabin
       self.wall_minus_mono_ns = None
-      rl.get_time = lambda: ui_state.display_time_ns() / 1e9
+      vars(rl)['get_time'] = lambda: ui_state.display_time_ns() / 1e9
       self.profile = Profile(profile)
       self.width, self.height = width, height
       logical_w, logical_h = self.profile.size
