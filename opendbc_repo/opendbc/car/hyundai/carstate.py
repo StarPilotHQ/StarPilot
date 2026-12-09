@@ -762,8 +762,24 @@ class CarState(CarStateBase):
         not any(name == "CRUISE_BUTTONS_ALT" for name, _ in msgs)):
       msgs.append(("CRUISE_BUTTONS_ALT", math.nan))
     cam_msgs.append(("ADAS_0x380", math.nan))
+    pt_signals = None
+    if ev6_eligible(CP) and CP.openpilotLongitudinalControl and not CP.pcmCruise and CP.safetyConfigs[-1].safetyParam in (0x15, 0x815):
+      pt_signals = {
+        "ACCELERATOR": ("ACCELERATOR_PEDAL", "GEAR"),
+        "ADAS_CMD_50_50ms": ("BCW_LtIndSta", "BCW_RtIndSta"),
+        "BLINKERS": ("LEFT_LAMP", "RIGHT_LAMP", "USE_ALT_LAMP", "LEFT_LAMP_ALT", "RIGHT_LAMP_ALT"),
+        "CRUISE_BUTTONS": ("CRUISE_BUTTONS", "ADAPTIVE_CRUISE_MAIN_BTN", "NORMAL_CRUISE_MAIN_BTN", "LDA_BTN", "LEFT_PADDLE"),
+        "CRUISE_BUTTONS_ALT": ("DISTANCE_UNIT",),
+        "DOORS_SEATBELTS": ("DRIVER_DOOR", "DRIVER_SEATBELT"),
+        "FR_CMR_02_100ms": ("ISLW_SpdCluMainDis", "ISLW_SysSta"),
+        "MANUAL_SPEED_LIMIT_ASSIST": ("MSLA_ENABLED",),
+        "MDPS": ("MDPS_StrTqSnsrVal", "MDPS_OutTqVal", "MDPS_LkaFailSta"),
+        "STEERING_SENSORS": ("STEERING_RATE", "STEERING_ANGLE"),
+        "TCS": ("DriverBraking", "ACCEnable", "ACC_REQ"),
+        "WHEEL_SPEEDS": ("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"),
+      }
     return {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN),
+      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN, signals=pt_signals),
       # Native CANParser accepts NaN to subscribe without a CAN-valid frequency gate.
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, CanBus(CP).CAM),
     }
