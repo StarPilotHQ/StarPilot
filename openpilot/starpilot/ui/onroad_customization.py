@@ -1030,7 +1030,7 @@ def offset(document, profile, widget):
 
 
 CLUSTER_BOXES = {"max_speed": (22, 170, 150, 56), "speed_limit": (470, 170, 46, 56), "steering_wheel": (243, 179, 50, 50),
-                 "torque_bar": (160, 194, 216, 20), "model_confidence": (238, 174, 60, 60), "conditional_mode": (470, 4, 60, 60),
+                 "torque_bar": (160, 194, 216, 20), "model_confidence": (238, 174, 60, 60), "conditional_mode": (458, 14, 60, 60),
                  "following_distance": (416, 170, 42, 56), "weather": (16, 112, 112, 48)}
 
 

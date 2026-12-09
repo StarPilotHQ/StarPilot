@@ -66,11 +66,8 @@ class CompactCluster:
     self._confidence_fresh = True
     rl.draw_rectangle_gradient_v(0, 0, 536, 90, rl.Color(0, 0, 0, 110), rl.BLANK)
     rl.draw_rectangle_gradient_v(0, 150, 536, 90, rl.BLANK, rl.Color(0, 0, 0, 170))
-    if placement(state.customization, "compact", "model_confidence")["enabled"] and routine(state):
-      tint = self._confidence[1]
-      rl.draw_rectangle_gradient_v(0, 150, 536, 90, rl.Color(tint.r, tint.g, tint.b, 0), rl.Color(tint.r, tint.g, tint.b, 55))
-      if state.alert.size == AlertSize.NONE:
-        rl.draw_circle_v(rl.Vector2(*self._center(state, "model_confidence")), cluster_radius(state.customization) + 5, rl.Color(0, 0, 0, 150))
+    if placement(state.customization, "compact", "model_confidence")["enabled"] and state.alert.size == AlertSize.NONE:
+      rl.draw_circle_v(rl.Vector2(*self._center(state, "model_confidence")), cluster_radius(state.customization) + 5, rl.Color(0, 0, 0, 150))
 
   def speed(self, state: OnroadState) -> None:
     if not placement(state.customization, "compact", "max_speed")["enabled"]:
@@ -171,10 +168,10 @@ class CompactCluster:
     if not placement(state.customization, "compact", "torque_bar")["enabled"]:
       return
     cx, cy = self._center(state, "torque_bar")
-    gap = cluster_radius(state.customization) + 10
+    gap = cluster_radius(state.customization) + 7
     for side in (-1, 1):
       edge = cx + side * gap
-      rl.draw_rectangle_rounded(rl.Rectangle(min(edge, edge + side * WING), cy - 2, WING, 4), 1, 6, rl.Color(255, 255, 255, round(50 * alpha)))
+      rl.draw_rectangle_rounded(rl.Rectangle(min(edge, edge + side * WING), cy - 2, WING, 4), 1, 6, rl.Color(255, 255, 255, round(85 * alpha)))
       if torque * side > 0.02:
         reach = abs(torque) * WING
         rl.draw_rectangle_rounded(rl.Rectangle(min(edge, edge + side * reach), cy - 2, reach, 4), 1, 6, torque_color(abs(torque), alpha))

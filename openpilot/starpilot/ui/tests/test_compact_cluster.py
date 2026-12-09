@@ -1,4 +1,5 @@
 import ast
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -74,7 +75,12 @@ def test_following_distance_tap_area_follows_the_layout():
   assert personality_bounds(Profile.COMPACT, legacy) == (476, 160, 536, 240)
   state = onroad_state(cluster_document())
   x, y, width, height = cluster_box(state.customization, 'following_distance')
-  assert personality_bounds(Profile.COMPACT, state) == (x, y, x + width, y + height)
+  assert personality_bounds(Profile.COMPACT, state) == (472, y, 472 + width, y + height)
+  limit = SpeedLimitObservation(kind=ObservationKind.VALID, source='dashboard', speed_limit_mps=20.0)
+  shown = replace(state, speed_limit=limit, appearance=replace(state.appearance, show_speed_limit_sign=True))
+  assert personality_bounds(Profile.COMPACT, shown) == (x, y, x + width, y + height)
+  state.customization['layouts']['compact']['following_distance']['x'] -= 10
+  assert personality_bounds(Profile.COMPACT, state)[0] == x - 10
   assert personality_bounds(Profile.LARGE, state) == personality_bounds(Profile.LARGE, legacy)
 
 

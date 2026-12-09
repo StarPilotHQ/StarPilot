@@ -442,6 +442,8 @@ def personality_bounds(profile: Profile, state: OnroadState) -> tuple[float, flo
   x, y = position['x'], position['y']
   if profile == Profile.COMPACT and compact_cluster(state.customization):
     x, y, width, height = cluster_box(state.customization, 'following_distance')
+    if offset(state.customization, profile, 'following_distance') == (0, 0) and speed_limit_bounds(profile, state) is None:
+      x = 472
     return x, y, x + width, y + height
   if profile == Profile.LARGE and state.horizon_layout and offset(state.customization, profile, 'following_distance') == (0, 0):
     cx = state.viewport_width - 148 if state.right_hand_drive else 148
