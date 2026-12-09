@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from openpilot.starpilot.navigation.owner import NavigationOwner
+from openpilot.starpilot.navigation.owner import ConflictError, NavigationOwner, ValidationError
 from openpilot.starpilot.navigation.route_engine import NavigationRoute, project, distance
 from openpilot.starpilot.navigation.runtime import RouteRuntime, location, publish_status
 
@@ -592,3 +592,78 @@ def test_no_reroute_in_the_destination_garage(tmp_path, monkeypatch):
   drive(runtime, 2, 2, (.03, 0.), 15., 90.)
   assert drive(runtime, 10_000_000_000, 20, (.049, .0015), 3., 180.)['status'] in ('guiding', 'arrived')
   assert len(executor.jobs) == 1
+
+
+PHONE_ROUTE = {'distance': 1112., 'duration': 100., 'geometry': {'coordinates': [[0., 0.], [.01, 0.]]}, 'legs': [{'steps': [
+  {'distance': 1112., 'duration': 100., 'maneuver': {'type': 'depart', 'instruction': 'Head east', 'modifier': 'none'}},
+  {'distance': 0., 'duration': 0., 'maneuver': {'type': 'arrive', 'instruction': 'You have arrived', 'modifier': 'none'}}]}]}
+PHONE_DESTINATION = {'name': 'Destination', 'longitude': .01, 'latitude': 0.}
+
+
+def send_phone_route(owner, place=PHONE_DESTINATION, route=PHONE_ROUTE):
+  return owner.phone_trip({'version': 1, 'route': route}, place, owner.read()['revision'], True)
+
+
+def test_phone_trip_keeps_the_destination_and_follows_routing_changes(tmp_path):
+  owner = configured(tmp_path)
+  before = owner.snapshot()
+  assert before['phoneRouteTripVersion'] == 1 and before['phoneRouteTripOnroad'] and before['activeRouteSource'] == 'comma'
+  result = send_phone_route(owner)
+  assert result['revision'] != before['revision'] and result['activeRouteSource'] == 'iphone'
+  assert result['destination']['id'] == before['destination']['id'] and len(result['recents']) == len(before['recents'])
+  with pytest.raises(ConflictError):
+    owner.phone_trip({'version': 1, 'route': PHONE_ROUTE}, PHONE_DESTINATION, before['revision'], True)
+  owner.configure({'avoidTolls': True}, owner.read()['revision'], True)
+  assert owner.snapshot()['activeRouteSource'] == 'comma', 'a route made for other preferences is not used'
+  send_phone_route(owner)
+  owner.clear(owner.read()['revision'], True)
+  assert owner.snapshot()['activeRouteSource'] is None
+
+
+def test_phone_trip_can_choose_a_new_destination_and_rejects_bad_routes(tmp_path):
+  owner = configured(tmp_path)
+  elsewhere = {'name': 'Elsewhere', 'longitude': .02, 'latitude': 0.}
+  with pytest.raises(ValidationError):
+    send_phone_route(owner, elsewhere)
+  with pytest.raises(ValidationError):
+    owner.phone_trip({'version': 2, 'route': PHONE_ROUTE}, PHONE_DESTINATION, owner.read()['revision'], True)
+  with pytest.raises(ValidationError):
+    send_phone_route(owner, route={**PHONE_ROUTE, 'legs': [{'steps': []}]})
+  route = {**PHONE_ROUTE, 'geometry': {'coordinates': [[0., 0.], [.02, 0.]]}}
+  result = send_phone_route(owner, elsewhere, route)
+  assert result['destination']['name'] == 'Elsewhere' and result['activeRouteSource'] == 'iphone'
+  assert result['recents'][0]['name'] == 'Elsewhere'
+
+
+def test_phone_route_takes_over_when_comma_cannot_route_and_hands_back_off_route(tmp_path, route):
+  owner, executor = configured(tmp_path), Executor()
+  runtime = RouteRuntime(owner, engine=SimpleNamespace(fetch=None), executor=executor)
+  def at(t, coordinates=(.001, 0.)):
+    return runtime.update(t * 1_000_000_000, (t * 1_000_000_000 - 1_000_000, coordinates, 15., 90.), 1_000_000_000)
+  assert at(10)['status'] == 'routing'
+  executor.jobs[0].set_exception(OSError('offline'))
+  assert at(11)['status'] == 'routeUnavailable'
+  send_phone_route(owner)
+  result = at(12)
+  assert result['status'] == 'guiding' and len(executor.jobs) == 1
+  assert result['controlValid'], 'iPhone routes drive like comma routes'
+  assert owner.route_options(owner.read()['revision'])[0]['distanceMeters'] == 1112.
+  assert at(13, (.005, 0.))['status'] == 'guiding'
+  at(14, (.005, .01))
+  result = at(17, (.005, .01))
+  assert result['status'] == 'routeUnavailable' and not result['controlValid']
+  assert owner.snapshot()['activeRouteSource'] == 'comma'
+  assert at(18, (.005, .01))['status'] == 'routeUnavailable' and len(executor.jobs) == 2, 'comma still tries its own route'
+  send_phone_route(owner, route={**PHONE_ROUTE, 'geometry': {'coordinates': [[.005, .01], [.01, 0.]]}})
+  assert at(19, (.005, .01))['status'] == 'guiding'
+  executor.jobs[1].set_result(route)
+  assert at(20, (.006, .008))['status'] == 'guiding' and runtime.route is runtime.phone_route
+
+
+def test_phone_route_survives_a_new_drive(tmp_path):
+  owner, executor = configured(tmp_path), Executor()
+  runtime = RouteRuntime(owner, engine=SimpleNamespace(fetch=None), executor=executor)
+  send_phone_route(owner)
+  assert runtime.update(10_000_000_000, (9_999_000_000, (.001, 0.), 15., 90.), 1_000_000_000)['status'] == 'guiding'
+  assert runtime.update(20_000_000_000, (19_999_000_000, (.002, 0.), 15., 90.), 19_000_000_000)['status'] == 'guiding'
+  assert not executor.jobs
