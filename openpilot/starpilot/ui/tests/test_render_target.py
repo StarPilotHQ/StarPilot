@@ -1,14 +1,29 @@
+import os
+import subprocess
+import sys
 from unittest import SkipTest
 
 import numpy as np
 
+from openpilot.common.basedir import BASEDIR
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.render_target import load_render_target
 
 
 def test_software_readback_keeps_colors_orientation_and_current_target():
-  if not getattr(getattr(rl, "cpu", None), "software", False):
+  if getattr(getattr(rl, "cpu", None), "software", False):
+    check_software_readback()
+  elif os.getenv("STARPILOT_TEST_SOFTWARE_EGL") == "1":
+    # Mesa tests overlay the older GLES wheel. Use the installed CPU wheel for this test.
+    environment = {**os.environ, "PYTHONPATH": BASEDIR}
+    subprocess.run([sys.executable, "-m", "openpilot.starpilot.ui.tests.test_render_target"],
+                   cwd=BASEDIR, env=environment, check=True, timeout=30)
+  else:
     raise SkipTest("software renderer unavailable")
+
+
+def check_software_readback():
+  assert getattr(getattr(rl, "cpu", None), "software", False)
   owns_window = not rl.is_window_ready()
   if owns_window:
     rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_HIDDEN)
@@ -45,3 +60,7 @@ def test_software_readback_keeps_colors_orientation_and_current_target():
     rl.unload_render_texture(second)
     if owns_window:
       rl.close_window()
+
+
+if __name__ == "__main__":
+  check_software_readback()
