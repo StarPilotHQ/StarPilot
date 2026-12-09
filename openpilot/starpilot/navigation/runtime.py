@@ -8,6 +8,7 @@ import uuid
 
 from openpilot.starpilot.navigation.owner import ConflictError, NavigationOwner, ValidationError, ROUTE_AVOIDANCES
 from openpilot.starpilot.navigation.route_engine import SLOW_MPS, MapboxRouteEngine, NavigationRoute, distance
+from openpilot.starpilot.navigation.phone_check import PhoneRouteCheck
 from openpilot.starpilot.navigation.google_routes import (
   GoogleRouteEngine, GoogleRoutesFailed, essentials_budget, route_budget, write_route_status,
 )
@@ -76,6 +77,7 @@ class RouteRuntime:
     self.phone_trip = None
     self.phone_route = None
     self.phone_dropped = False
+    self.phone_check = PhoneRouteCheck(owner.root / 'phone-trips')
 
   def update(self, now_ns: int, position, drive_id: int) -> dict:
     if position is not None:
@@ -105,6 +107,8 @@ class RouteRuntime:
       self.fetch_key = None
       self.preview_only = False
       self.retry_after = self.off_route_since = self.arrived_since = 0
+      if self.phone_route is not None:
+        self.phone_check.stop('cleared')
       self.phone_trip = self.phone_route = None
       self.phone_dropped = False
     # A saved origin can draw a preview, but a fresh fix must calculate its own route.
@@ -181,6 +185,7 @@ class RouteRuntime:
     if self.off_route_since and now_ns - self.off_route_since >= hold:
       if self.route is self.phone_route:
         self.owner.drop_phone_trip(self.phone_trip)
+        self.phone_check.stop('off route')
         self.phone_route = None
         self.phone_dropped = True
       self.route = None
@@ -193,7 +198,10 @@ class RouteRuntime:
       self._end_route(settings['revision'])
     result.update(status='arrived' if arrived else 'guiding', instruction=progress.instruction,
                   nextManeuver=progress.next_maneuver, route=self.route.preview(),
-                  controlValid=bool(speed is not None and fresh and drive_id > 0 and not progress.off_route and not arriving and stamp >= drive_id))
+                  controlValid=bool(speed is not None and fresh and drive_id > 0 and not progress.off_route and not arriving and stamp >= drive_id and
+                                    (self.route is not self.phone_route or
+                                     self.phone_check.allows(progress.step, progress.instruction['distanceMeters'],
+                                                             progress.next_maneuver['distanceMeters']))))
     return result
 
   def _adopt_phone_trip(self, settings) -> None:
@@ -206,6 +214,7 @@ class RouteRuntime:
     except ValidationError:
       return
     self.phone_route = self.route = route
+    self.phone_check.start(trip[0], route, trip[1])
     self.routes = [route]
     self.fetch_key = None
     self.preview_only = False

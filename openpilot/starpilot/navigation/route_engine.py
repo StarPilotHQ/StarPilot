@@ -126,6 +126,7 @@ class Progress:
   off_route: bool
   arrived: bool
   separation: float = 0.
+  step: int = 0
 
 
 class NavigationRoute:
@@ -204,7 +205,7 @@ class NavigationRoute:
                               math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(delta)))
       misaligned = abs((direction - bearing + 180) % 360 - 180) > 75
     arrived = known_speed and speed < 2 and distance(position, self.points[-1]) < 40 and instruction['remainingDistanceMeters'] < 40
-    return Progress(instruction, next_maneuver, separation > threshold or misaligned, arrived, separation)
+    return Progress(instruction, next_maneuver, separation > threshold or misaligned, arrived, separation, index)
 
 
 class MapboxRouteEngine:
