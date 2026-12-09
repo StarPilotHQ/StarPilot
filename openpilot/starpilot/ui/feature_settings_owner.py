@@ -644,6 +644,9 @@ class FeatureSettingsOwner:
     return self._read_saved(key)[1]
 
   def _default(self, key: str) -> str:
+    if key == "HighwaySmoothingLevel":
+      from openpilot.selfdrive.controls.lib.highway_correction_gain import default_strength, setting_for_strength
+      return str(setting_for_strength(default_strength(self.vehicle_params())))
     if key in ("KonaRadarTesting", "SLCCruiseAdjustments"):
       return "0"
     if key == "AlwaysOnLateral":
@@ -828,10 +831,11 @@ class FeatureSettingsOwner:
     if cp is None or not lateral_supported(cp):
       return None
     return (cp.carFingerprint, cp.lateralTuning.which(), str(cp.steerControlType), cp.passive, cp.dashcamOnly, cp.notCar,
-            tuple((str(config.safetyModel), int(config.safetyParam)) for config in cp.safetyConfigs))
+            int(cp.flags), tuple((str(config.safetyModel), int(config.safetyParam)) for config in cp.safetyConfigs))
 
   def _highway_smoothing_row(self, configurable: bool) -> FeatureRow:
-    from openpilot.selfdrive.controls.lib.highway_correction_gain import KEY, MAX_SETTING, MIN_SETTING
+    from openpilot.selfdrive.controls.lib.highway_correction_gain import KEY, MAX_SETTING, MIN_SETTING, default_strength
+    default = str(default_strength(self.vehicle_params()))
     capability = self._highway_smoothing_capability()
     value, raw, valid = self._value(KEY)
     try:
@@ -844,13 +848,13 @@ class FeatureSettingsOwner:
     return FeatureRow(KEY, "Highway Smoothing", f"{strength:.0f}" if valid else "Invalid saved value", raw,
                       step=1.0 if valid else 0., minimum=0., maximum=100., unit="%",
                       available=allowed and (valid or self.authority("parked_preferences") and self._readable(KEY)),
-                      repair_value="0" if not valid else "", default_value="0",
+                      repair_value=default if not valid else "", default_value=default,
                       vehicle_fingerprint=self.vehicle_fingerprint(), capability=capability,
                       reason="Reduces small steering corrections on highways above about 40 mph. 0% is off; higher values add more smoothing.",
                       level=SettingLevel.ADVANCED)
 
   def _apply_highway_smoothing(self, request: FeatureSettingsRequest) -> bool:
-    from openpilot.selfdrive.controls.lib.highway_correction_gain import KEY, MAX_SETTING, MIN_SETTING
+    from openpilot.selfdrive.controls.lib.highway_correction_gain import KEY, setting_for_strength
     def authorized():
       row = self._highway_smoothing_row(self.authority("preferences"))
       return (row.available and (not row.repair_value or request.value == row.repair_value) and
@@ -864,7 +868,7 @@ class FeatureSettingsOwner:
       return False
     if not math.isfinite(number) or not 0.0 <= number <= 100.0:
       return False
-    gain_setting = MAX_SETTING - number * (MAX_SETTING - MIN_SETTING) / 100
+    gain_setting = setting_for_strength(number)
     result = commit_exact(self.params, key=KEY, max_bytes=128, raw=f"{gain_setting:.8g}".encode(), expected=request.expected,
                           authorized=authorized, temp_prefix=".highway-smoothing-")
     return result.committed and result.verified

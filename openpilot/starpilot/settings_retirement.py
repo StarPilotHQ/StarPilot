@@ -30,7 +30,8 @@ def retire_settings(params):
   issues = []
   smoothing_migrated, readable = read_saved(params, "HighwaySmoothingZeroDefaultApplied", 8)
   if readable and smoothing_migrated is None:
-    params.put("HighwaySmoothingLevel", 10.0, block=True)
+    if os.path.lexists(params.get_param_path("HighwaySmoothingLevel")):
+      params.put("HighwaySmoothingLevel", 10.0, block=True)
     params.put_bool("HighwaySmoothingDefaultApplied", True, block=True)
     params.put_bool("HighwaySmoothingZeroDefaultApplied", True, block=True)
   elif not readable or smoothing_migrated != b"1":
