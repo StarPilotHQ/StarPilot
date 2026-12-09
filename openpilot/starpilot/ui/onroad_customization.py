@@ -212,6 +212,11 @@ PROFILES["large"]["widgets"][NAV_CARD_WIDGET] = _nav_card
 PROFILES["compact"]["widgets"][NAV_CARD_WIDGET] = {
   **_widget("Turn-by-turn", NAV_CARD_WIDGET, 368, 142, 96, 16),
   "note": "The next maneuver on the comma screen. StarPort has its own layout."}
+NAV_CHIP_WIDGET = "nav_chip"
+PROFILES["compact"]["widgets"][NAV_CHIP_WIDGET] = {
+  **_widget("Nav indicator", NAV_CHIP_WIDGET, 72, 72, 244, 18),
+  "note": "Shows that navigation is active while Turn-by-turn is set to Only when needed. Turn it off to show nothing between turns."}
+NAV_POPOUTS = ("card", "pill")
 _nav_map = _widget("Map overlay", NAV_MAP_WIDGET, 560, 420, 1230, 625)
 _nav_map["default"].update(enabled=False, width=560, height=420, opacity=MAP_OPACITY[2])
 _nav_map["box"] = {"minWidth": MAP_MIN_SIZE[0], "maxWidth": 1800, "minHeight": MAP_MIN_SIZE[1], "maxHeight": 1020}
@@ -318,7 +323,7 @@ for _key, _widget_data in PROFILES["large"]["widgets"].items():
   _widget_data["expandable"] = True
 # Older documents retain every saved placement and gain this independent widget.
 OPTIONAL_WIDGETS = frozenset({WEATHER_WIDGET, MODE_WIDGET, CLOCK_WIDGET, STOPPED_TIMER_WIDGET, CEM_GAUGE_WIDGET,
-                              NAV_CARD_WIDGET, NAV_MAP_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog"})
+                              NAV_CARD_WIDGET, NAV_CHIP_WIDGET, NAV_MAP_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog"})
 
 # The torque arc grows when the developer sidebar closes; protect both road widths.
 _torque = PROFILES['large']['widgets']['torque_bar']
@@ -386,7 +391,7 @@ DEFAULT_WIDGET_ORDER = {
             STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog", "pip_left", "pip_right"),
   "compact": ("speed_limit", "max_speed", "steering_wheel", "torque_bar",
               "driver_monitor", *RAIL_WIDGETS, MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET,
-              STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, "rear_fog", "pip_left"),
+              STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, NAV_CHIP_WIDGET, "rear_fog", "pip_left"),
 }
 
 
@@ -615,6 +620,14 @@ def validate_document(value):
     fields.add('reduceMotion')
     if type(value['reduceMotion']) is not bool:
       raise ValueError('Invalid motion preference')
+  if 'navAutoHide' in value:
+    fields.add('navAutoHide')
+    if type(value['navAutoHide']) is not bool:
+      raise ValueError('Invalid turn-by-turn auto-hide preference')
+  if 'navPopout' in value:
+    fields.add('navPopout')
+    if value['navPopout'] not in NAV_POPOUTS:
+      raise ValueError('Invalid turn-by-turn pop-out preference')
   if 'blindSpotLaneShading' in value:
     fields.add('blindSpotLaneShading')
     if type(value['blindSpotLaneShading']) is not bool:
@@ -870,6 +883,10 @@ def validate_document(value):
     result['clock24Hour'] = value['clock24Hour']
   if value.get('blindSpotLaneShading') is True:
     result['blindSpotLaneShading'] = True
+  if value.get('navAutoHide') is True:
+    result['navAutoHide'] = True
+  if value.get('navPopout') == 'pill':
+    result['navPopout'] = 'pill'
   if 'showMaxSpeed' in value:
     result['showMaxSpeed'] = value['showMaxSpeed']
   if 'speedDisplayOffset' in value:

@@ -56,7 +56,8 @@ class AppearanceSettingsTests(unittest.TestCase):
                       "BlindSpotMetrics", "SignalMetrics", "TurnByTurn:large", "ReduceMotion"))
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.COMPACT).rows),
                      ("CameraView", "DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
-                      "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "TurnByTurn:compact"))
+                      "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "TurnByTurn:compact",
+                      "TurnByTurnAutoHide", "TurnByTurnPopout"))
     # Widget visibility, the stopped timer and Rainbow Road moved into the onroad layout.
     for profile in Profile:
       self.assertFalse(set(RETIRED_DISPLAY_KEYS) & {row.key for row in self.owner.snapshot(profile).rows})
@@ -728,4 +729,55 @@ def test_native_navigation_hidden_does_not_hide_starport():
 
 def test_galaxy_uses_widget_editor_instead_of_duplicate_native_switch(tmp_path):
   owner = AppearanceOwner(Params(str(tmp_path)), lambda: True)
-  assert not any(row.key.startswith('TurnByTurn:') for row in owner.snapshot(Profile.COMPACT, include_large=True).rows)
+  assert not any(row.key.startswith('TurnByTurn') for row in owner.snapshot(Profile.COMPACT, include_large=True).rows)
+
+
+def _change(row):
+  request = row_change(row)
+  assert request is not None
+  return request
+
+
+def test_native_turn_card_auto_hide_is_compact_only_and_needs_the_card(tmp_path):
+  from openpilot.starpilot.ui.onroad_customization import PARAM_KEY
+  params = Params(str(tmp_path))
+  parked = [True]
+  owner = AppearanceOwner(params, lambda: parked[0])
+  assert not any(row.key == 'TurnByTurnAutoHide' for row in owner.snapshot(Profile.LARGE).rows)
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  assert (row.value, row.default_value, row.available) == ('Off', 'Off', True)
+  request = _change(row)
+  parked[0] = False
+  assert not owner.apply(request)
+  parked[0] = True
+  assert owner.apply(request)
+  assert not owner.apply(request), 'stale native edits must not overwrite Galaxy edits'
+  assert params.get(PARAM_KEY)['navAutoHide'] is True
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  assert row.value == 'On'
+  assert owner.apply(_change(row))
+  assert 'navAutoHide' not in params.get(PARAM_KEY)
+  card = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurn:compact')
+  assert owner.apply(_change(card))
+  row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  assert not row.available and row.reason == 'Turn on Turn-by-turn first'
+  assert not owner.apply(replace(_change(replace(row, available=True)), expected=row.source))
+
+
+def test_native_turn_card_pop_out_needs_auto_hide(tmp_path):
+  from openpilot.starpilot.ui.onroad_customization import PARAM_KEY
+  params = Params(str(tmp_path))
+  owner = AppearanceOwner(params, lambda: True)
+
+  def popout():
+    return next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnPopout')
+  assert (popout().value, popout().available, popout().choices) == ('Full card', False, ('Full card', 'Compact'))
+  auto = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  assert owner.apply(_change(auto))
+  row = popout()
+  assert row.available
+  assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'Compact'))
+  assert params.get(PARAM_KEY)['navPopout'] == 'pill' and popout().value == 'Compact'
+  row = popout()
+  assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'Full card'))
+  assert 'navPopout' not in params.get(PARAM_KEY)
