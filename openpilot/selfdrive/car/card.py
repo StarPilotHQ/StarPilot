@@ -343,6 +343,9 @@ class Car:
     if self.toyota_dashboard_gap:
       self.CI.CS.sync_dashboard_gap = self.CI.CC.sync_dashboard_gap = True
     configure_controller(self.CI, self.params)
+    from opendbc.car.toyota.prius_radar_stop import RadarStopHold, supported as prius_radar_stop_supported
+    self.prius_radar_stop = RadarStopHold() if prius_radar_stop_supported(self.CP) else None
+    self.prius_radar_stop_active = False
     self.vehicle_startup.configure(self.CI)
     if self.CP.brand == 'hyundai' and self.CI.CC is not None:
       from opendbc.car.hyundai.adas_drv_interceptor import InterceptorDrive, qualified as interceptor_qualified
@@ -1187,6 +1190,12 @@ class Car:
       companion.starpilotCarState.sourceCarStateMonoTime = int(cs_send.logMonoTime)
       companion.starpilotCarState.pedalLongActive = bool(internal.enableLongControl)
       companion.starpilotCarState.pedalMaxRegen = internal.pccEvent == 'pedalMaxRegen'
+    if getattr(self, 'prius_radar_stop', None) is not None:
+      stamp = int(cs_send.logMonoTime)
+      if companion is None:
+        companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=stamp)
+      companion.starpilotCarState.sourceCarStateMonoTime = stamp
+      companion.starpilotCarState.toyotaRadarBrakeHold = self.prius_radar_stop_active
     steering_authority = getattr(self.CI.CS, 'steering_authority', None)
     if self.CP.brand == 'gm' and steering_authority is not None and steering_authority.enabled:
       companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=int(cs_send.logMonoTime))
@@ -1908,6 +1917,15 @@ class Car:
         suppressed = CC.as_builder()
         suppressed.latActive = False
         CC = suppressed.as_reader()
+      if (radar_hold := getattr(self, 'prius_radar_stop', None)) is not None:
+        self.CI.CC.prius_radar_stop_active = self.prius_radar_stop_active
+        if radar_hold.latched:
+          limited = CC.as_builder()
+          limited.cruiseControl.resume = False
+          if not self.prius_radar_stop_active:
+            limited.longActive = False
+            limited.cruiseControl.cancel = CS.cruiseState.enabled
+          CC = limited.as_reader()
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       stock_slc = getattr(self, 'stock_slc', None)
       if stock_slc is not None:
@@ -1937,7 +1955,15 @@ class Car:
     return self._step()
 
   def _step(self):
-    CS, RD = self.state_update(defer_radar=True)
+    radar_hold = getattr(self, 'prius_radar_stop', None)
+    CS, RD = self.state_update(defer_radar=radar_hold is None)
+    if radar_hold is not None:
+      now_ns = int(getattr(self, 'can_log_mono_time', 0)) if REPLAY else time.monotonic_ns()
+      control_ns = self.sm.logMonoTime['carControl']
+      self.prius_radar_stop_active = radar_hold.observe(
+        cs=CS, cc=self.sm['carControl'], radar=self.RI.rcp, tracks=RD, now_ns=now_ns,
+        control_current=self.sm.valid['carControl'] and 0 < control_ns <= now_ns and now_ns - control_ns <= 50_000_000)
+
 
     if self.vehicle_startup.owner is not None:
       self.vehicle_startup.maintain(configured=self.startup_panda_configured())
@@ -1966,7 +1992,8 @@ class Car:
 
     radar_can = self._deferred_radar_can
     self._deferred_radar_can = None
-    self.radar_publish(self.radar_update(radar_can))
+    if radar_hold is None:
+      self.radar_publish(self.radar_update(radar_can))
     self.initialized_prev = initialized
     self.CS_prev = CS
 
