@@ -18,7 +18,8 @@ THEN_MAX_GAP_M = 400.
 LANES_SHOW_M = 800.
 NEEDED_SECONDS = 20.
 NEEDED_RANGE_M = (300., 1000.)
-ROUTE_START_SHOW_S = 6.
+PILL_SIZE = (236, 72)
+CHIP_SIZE = 72
 OPEN_S, CLOSE_S = .32, .45
 GLASS = rl.Color(12, 10, 22, 236)
 CHIP = rl.Color(12, 10, 22, 200)
@@ -52,12 +53,12 @@ class NavigationCard:
     self.clock = clock or (lambda: datetime.now().astimezone())
     self.monotonic = monotonic or time.monotonic
     self.collapsed = False
-    self._started = None
     self._shown = None
     self._override = None
     self._progress = 1.
     self._tick = None
     self._alpha = 1.
+    self._eased = 1.
     self._glass = False
     self._key = None
     self._press = None
@@ -71,7 +72,7 @@ class NavigationCard:
       return None
     if state.navigation.key != self._key:
       self._key, self.collapsed, self._total = state.navigation.key, False, 0.
-      self._started = self._shown = self._override = self._tick = None
+      self._shown = self._override = self._tick = None
       self._progress = 1.
     if self._auto_hide(state):
       self.collapsed = self._auto_collapsed(state)
@@ -87,6 +88,11 @@ class NavigationCard:
       if placed is not None and not placed["enabled"]:
         return None
       x, y = (placed["x"], placed["y"]) if placed is not None else (96, 16)
+      if self._auto_hide(state):
+        card = rl.Rectangle(x, y, 368, 142)
+        if self.collapsed:
+          return self._chip_rect(state) or rl.Rectangle(-1000, -1000, 0, 0)
+        return self._pill_rect(state, card) if self._pill(state) else card
       return rl.Rectangle(x + 148, y + 2, 72, 72) if self.collapsed else rl.Rectangle(x, y, 368, 142)
     # The card follows the right edge; legacy callers without a placement keep its fixed spot.
     placed = state.customization["layouts"]["large"].get("nav_card")
@@ -128,17 +134,32 @@ class NavigationCard:
     return nav.key, nav.maneuver_type, nav.modifier, nav.text
 
   def _auto_collapsed(self, state):
-    nav, now = state.navigation, self.monotonic()
+    nav = state.navigation
     maneuver = self._maneuver(nav)
-    if self._started is None:
-      self._started = now
     if self._override is not None:
       if self._override[0] == maneuver:
         return self._override[1]
       self._override = None
     if maneuver_needed(nav, state.speed_mps):
       self._shown = maneuver
-    return self._shown != maneuver and now - self._started >= ROUTE_START_SHOW_S
+    return self._shown != maneuver
+
+  @staticmethod
+  def _pill(state):
+    return state.customization.get('navPopout') == 'pill'
+
+  @staticmethod
+  def _chip_rect(state):
+    placed = state.customization["layouts"]["compact"].get("nav_chip")
+    if placed is None or not placed["enabled"]:
+      return None
+    return rl.Rectangle(placed["x"], placed["y"], CHIP_SIZE, CHIP_SIZE)
+
+  def _pill_rect(self, state, card):
+    anchor = self._chip_rect(state) or rl.Rectangle(card.x, card.y, CHIP_SIZE, CHIP_SIZE)
+    width, height = PILL_SIZE
+    x = anchor.x if anchor.x + width <= 536 else max(0., anchor.x + CHIP_SIZE - width)
+    return rl.Rectangle(x, anchor.y, width, height)
 
   def cancel(self):
     self._press = None
@@ -187,6 +208,8 @@ class NavigationCard:
 
   def _animate(self, state):
     now = self.monotonic()
+    if self._tick is not None and 0 <= now - self._tick < .005:
+      return self._eased
     dt = 0. if self._tick is None else min(max(now - self._tick, 0.), .1)
     self._tick = now
     if state.customization.get('reduceMotion') is True:
@@ -196,31 +219,74 @@ class NavigationCard:
     else:
       self._progress = min(1., self._progress + dt / OPEN_S)
     p = self._progress
-    return p * p * (3 - 2 * p)
+    self._eased = p * p * (3 - 2 * p)
+    return self._eased
 
-  def _render_glass(self, state, rect):
-    """Auto-hide look: a frosted chip that blooms into a translucent card and fades back."""
-    x, y = rect.x - (148 if self.collapsed else 0), rect.y - (2 if self.collapsed else 0)
-    full = rl.Rectangle(x, y, 368, 142)
+  def _glass_layer(self, state, chip_layer):
+    """Auto-hide look: a frosted chip at its own spot that blooms into a pill or a translucent card."""
+    if self.bounds(state) is None:
+      self.cancel()
+      return
+    placed = state.customization["layouts"]["compact"].get("nav_card")
+    card = rl.Rectangle(*((placed["x"], placed["y"]) if placed is not None else (96, 16)), 368, 142)
+    chip = self._chip_rect(state)
     eased = self._animate(state)
     self._glass = True
     try:
-      if eased < 1:
-        self._alpha = 1 - eased
-        self._render_chip(state, rl.Rectangle(x + 148, y + 2 - 10 * eased, 72, 72))
-      if eased > 0:
+      if chip_layer and self._pill(state):
+        self._render_pill(state, self._pill_rect(state, card), chip, eased)
+      elif chip_layer:
+        if chip is not None and eased < 1:
+          self._alpha = 1 - eased
+          self._render_chip(state, rl.Rectangle(chip.x, chip.y - 10 * eased, CHIP_SIZE, CHIP_SIZE))
+      elif not self._pill(state) and eased > 0:
         self._alpha = eased
         scale = .82 + .18 * eased
         rl.rl_push_matrix()
         try:
-          rl.rl_translatef(full.x + full.width / 2, full.y + 38, 0)
+          rl.rl_translatef(card.x + card.width / 2, card.y + 38, 0)
           rl.rl_scalef(scale, scale, 1)
-          rl.rl_translatef(-full.width / 2, -38 + 8 * (1 - eased), 0)
-          self._render_card(state, rl.Rectangle(0, 0, full.width, full.height))
+          rl.rl_translatef(-card.width / 2, -38 + 8 * (1 - eased), 0)
+          self._render_card(state, rl.Rectangle(0, 0, card.width, card.height))
         finally:
           rl.rl_pop_matrix()
     finally:
       self._alpha, self._glass = 1., False
+
+  def render_chip(self, state):
+    if self._auto_hide(state) and state.navigation is not None:
+      self._glass_layer(state, True)
+
+  def _render_pill(self, state, rect, chip, eased):
+    if chip is None and eased <= 0:
+      return
+    nav = state.navigation
+    self._alpha = 1. if chip is not None else eased
+    width = CHIP_SIZE + (rect.width - CHIP_SIZE) * eased
+    left = rect.x if chip is None or rect.x == chip.x else rect.x + rect.width - width
+    pill = rl.Rectangle(left, rect.y, width, rect.height)
+    if eased <= 0:
+      self._render_chip(state, pill)
+      return
+    roundness = 1.
+    rl.draw_rectangle_rounded(rl.Rectangle(pill.x - 1, pill.y + 3, pill.width + 2, pill.height), roundness, 16, self._fade(SHADOW))
+    rl.draw_rectangle_rounded(pill, roundness, 16, self._fade(GLASS))
+    rl.draw_rectangle_gradient_v(int(pill.x + 24), int(pill.y + 2), max(1, int(pill.width - 48)), int(pill.height * .45),
+                                 self._fade(GLASS_SHINE), self._fade(rl.Color(0, 0, 0, 0)))
+    rl.draw_rectangle_rounded_lines_ex(pill, roundness, 16, 1.5, self._fade(GLASS_EDGE))
+    icon = self._icon(icon_name('arrive' if nav.arrived else nav.maneuver_type, nav.modifier))
+    size = 42
+    rl.draw_texture_pro(icon, rl.Rectangle(0, 0, icon.width, icon.height),
+                        rl.Rectangle(pill.x + 15, pill.y + (pill.height - size) / 2, size, size), rl.Vector2(0, 0), 0, self._fade(rl.WHITE))
+    if eased < .7:
+      return
+    alpha, self._alpha = self._alpha, self._alpha * (eased - .7) / .3
+    x, room = pill.x + 68, pill.x + pill.width - 22 - (pill.x + 68)
+    distance = 'Arrived' if nav.arrived else distance_text(nav.distance_m, state.metric)
+    self.fonts.draw(distance, FontRole.BOLD, 28, x, pill.y + 9, self._fade(rl.WHITE))
+    line = self._lines(nav.text, room, 16, max_lines=1)[0]
+    self.fonts.draw(line, FontRole.SEMI_BOLD, 16, x, pill.y + 42, self._fade(rl.Color(222, 214, 244, 255)))
+    self._alpha = alpha
 
   def _render_chip(self, state, rect):
     nav = state.navigation
@@ -244,7 +310,7 @@ class NavigationCard:
       self.cancel()
       return
     if self._auto_hide(state):
-      self._render_glass(state, rect)
+      self._glass_layer(state, False)
       return
     scale = rect.width / (112 if self.collapsed else NAV_CARD_SIZE[0]) if self.fonts.profile != Profile.COMPACT else 1
     if scale != 1:

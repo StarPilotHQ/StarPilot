@@ -57,7 +57,7 @@ class AppearanceSettingsTests(unittest.TestCase):
     self.assertEqual(tuple(row.key for row in self.owner.snapshot(Profile.COMPACT).rows),
                      ("CameraView", "DriverCamera", "StockConfidenceBallWidget", "HidePersonalityAlerts", "ShowBrakeStatus",
                       "HideLeadMarker", "LeadInfo", "SignalMetrics", "BlindSpotMetrics", "TurnByTurn:compact",
-                      "TurnByTurnAutoHide"))
+                      "TurnByTurnAutoHide", "TurnByTurnPopout"))
     # Widget visibility, the stopped timer and Rainbow Road moved into the onroad layout.
     for profile in Profile:
       self.assertFalse(set(RETIRED_DISPLAY_KEYS) & {row.key for row in self.owner.snapshot(profile).rows})
@@ -756,3 +756,22 @@ def test_native_turn_card_auto_hide_is_compact_only_and_needs_the_card(tmp_path)
   row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
   assert not row.available and row.reason == 'Turn on Turn-by-turn first'
   assert not owner.apply(replace(row_change(replace(row, available=True)), expected=row.source))
+
+
+def test_native_turn_card_pop_out_needs_auto_hide(tmp_path):
+  from openpilot.starpilot.ui.onroad_customization import PARAM_KEY
+  params = Params(str(tmp_path))
+  owner = AppearanceOwner(params, lambda: True)
+
+  def popout():
+    return next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnPopout')
+  assert (popout().value, popout().available, popout().choices) == ('Full card', False, ('Full card', 'Compact'))
+  auto = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
+  assert owner.apply(row_change(auto))
+  row = popout()
+  assert row.available
+  assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'Compact'))
+  assert params.get(PARAM_KEY)['navPopout'] == 'pill' and popout().value == 'Compact'
+  row = popout()
+  assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'Full card'))
+  assert 'navPopout' not in params.get(PARAM_KEY)

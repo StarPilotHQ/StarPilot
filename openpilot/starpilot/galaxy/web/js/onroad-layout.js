@@ -418,6 +418,10 @@ export const LayoutWidgetPreview = {
           <path d="M38 48 H78 M67 37 L78 48 L67 59" />
         </g>
       </g>
+      <g v-else-if="widget.kind === 'nav_chip'">
+        <circle :cx="widget.width / 2" :cy="widget.height / 2" :r="widget.width / 2 - 1" fill="#0c0a16c8" stroke="#c4aaff6e" stroke-width="1.5" />
+        <path d="M36 52 V22 M24 33 L36 21 L48 33" fill="none" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
       <g v-else-if="widget.kind === 'nav_card' && profile === 'compact'">
         <rect x="1" y="1" :width="widget.width - 2" :height="widget.height - 2" rx="20" fill="#0f0d17" stroke="#a07edcbe" stroke-width="2" />
         <path d="M42 78 V42 Q42 32 52 32 H78 M64 18 L78 32 L64 46" fill="none" stroke="white" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
@@ -1346,6 +1350,15 @@ export const OnroadLayoutPage = {
       const before = clone(this.state.draft)
       if (enabled) this.state.draft.navAutoHide = true
       else delete this.state.draft.navAutoHide
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
+    setNavPopout(value) {
+      if (this.state.profile !== 'compact' || !this.editable || this.projection || this.state.drag || this.state.layerDrag || !['card', 'pill'].includes(value)) return
+      const before = clone(this.state.draft)
+      if (value === 'pill') this.state.draft.navPopout = 'pill'
+      else delete this.state.draft.navPopout
       this.recordChange(before)
       this.state.notice = ''
       showDraftChange()

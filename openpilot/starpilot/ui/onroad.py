@@ -20,8 +20,8 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.onroad_rear_fog import render_rear_fog
 from openpilot.starpilot.ui import clip
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDGET, RAIL_WIDGETS, STOPPED_TIMER_WIDGET, cluster_box, compact_cluster,
-                                                         placement, rgba, widget_order, widget_size)
+from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDGET, NAV_CHIP_WIDGET, RAIL_WIDGETS, STOPPED_TIMER_WIDGET, cluster_box,
+                                                         compact_cluster, placement, rgba, widget_order, widget_size)
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 
 from openpilot.starpilot.ui.status_edge import StatusEdge
@@ -384,6 +384,7 @@ class OnroadView:
     else:
       cluster = self.compact_cluster if compact_cluster(state.customization) else None
       submit("nav_card", lambda: self.navigation.render(state))
+      submit(NAV_CHIP_WIDGET, lambda: self.navigation.render_chip(state))
       if state.alert.size == AlertSize.NONE and not driver_camera:
         if cluster is not None:
           submit("speed_limit", lambda: cluster.limit(state))
@@ -627,6 +628,7 @@ class OnroadView:
           monitor_layer(frame, state)
       if not ordered:
         self.navigation.render(state)
+        self.navigation.render_chip(state)
         self._driving_mode(state)
         self._clock(state)
         self._weather(state)

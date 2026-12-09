@@ -414,11 +414,8 @@ def test_auto_hide_collapses_until_the_maneuver_is_near_and_stays_open_through_i
   clock = [100.]
   card = NavigationCard(Mock(profile=Profile.COMPACT), monotonic=lambda: clock[0])
   far = auto_hide_state()
-  card.bounds(far)
-  assert not card.collapsed, 'a new route shows the card briefly'
-  clock[0] += 6.
   chip = card.bounds(far)
-  assert card.collapsed and (chip.width, chip.height) == (72, 72)
+  assert card.collapsed and (chip.x, chip.y, chip.width, chip.height) == (244, 18, 72, 72)
   card.bounds(auto_hide_state(distance_m=500.))
   assert not card.collapsed
   card.bounds(auto_hide_state(distance_m=200., speed_mps=4.))
@@ -487,4 +484,40 @@ def test_auto_hide_fades_between_chip_and_card_and_respects_reduce_motion():
   clock[0] += OPEN_S / 2
   assert 0 < card._animate(near) < 1
   near.customization['reduceMotion'] = True
+  clock[0] += .05
   assert card._animate(near) == 1
+
+
+def test_nav_indicator_is_its_own_widget_and_pop_out_style_is_selectable():
+  card = NavigationCard(Mock(profile=Profile.COMPACT), monotonic=lambda: 100.)
+  far = auto_hide_state()
+  far.customization['layouts']['compact']['nav_chip'].update(x=440, y=150)
+  chip = card.bounds(far)
+  assert (chip.x, chip.y) == (440, 150)
+  near = replace(far, navigation=replace(far.navigation, distance_m=200.))
+  opened = card.bounds(near)
+  assert (opened.width, opened.height) == (368, 142)
+  near.customization['navPopout'] = 'pill'
+  pill = card.bounds(near)
+  assert (pill.width, pill.height, pill.y) == (236, 72, 150) and pill.x + pill.width == 512, 'grows left near the right edge'
+  far.customization['layouts']['compact']['nav_chip']['enabled'] = False
+  hidden = card.bounds(replace(far, navigation=replace(far.navigation, text='Continue on Oak Avenue')))
+  assert hidden.x < 0 and hidden.width == 0 and not card.press(0, 0, far), 'no indicator between turns when it is turned off'
+
+
+def test_nav_indicator_joins_older_layouts_and_pop_out_validates():
+  from openpilot.starpilot.ui.onroad_customization import DEFAULT_WIDGET_ORDER, default_document, validate_document
+  document = default_document()
+  assert document['layouts']['compact']['nav_chip'] == {'x': 244, 'y': 18, 'enabled': True}
+  assert 'nav_chip' in DEFAULT_WIDGET_ORDER['compact']
+  del document['layouts']['compact']['nav_chip']
+  document['widgetOrder'] = {'compact': [key for key in DEFAULT_WIDGET_ORDER['compact'] if key != 'nav_chip']}
+  restored = validate_document(document)
+  assert restored['layouts']['compact']['nav_chip']['enabled'] and 'nav_chip' in restored['widgetOrder']['compact']
+  document['navPopout'] = 'pill'
+  assert validate_document(document)['navPopout'] == 'pill'
+  document['navPopout'] = 'card'
+  assert 'navPopout' not in validate_document(document)
+  document['navPopout'] = 'tiny'
+  with pytest.raises(ValueError, match='pop-out'):
+    validate_document(document)

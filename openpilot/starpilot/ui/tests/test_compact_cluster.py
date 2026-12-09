@@ -107,14 +107,15 @@ def test_ordered_layers_draw_cluster_widgets(alert, driver_camera):
   method = next(node for node in ast.walk(ast.parse(source.read_text()))
                 if isinstance(node, ast.FunctionDef) and node.name == '_ordered_widgets')
   seen = []
-  namespace = {'CLOCK_WIDGET': 'clock', 'MODE_WIDGET': 'driving_mode_descriptions', 'placement': placement, 'widget_order': widget_order,
+  namespace = {'CLOCK_WIDGET': 'clock', 'MODE_WIDGET': 'driving_mode_descriptions', 'NAV_CHIP_WIDGET': 'nav_chip',
+               'placement': placement, 'widget_order': widget_order,
                'RAIL_WIDGETS': RAIL_WIDGETS, 'STOPPED_TIMER_WIDGET': STOPPED_TIMER_WIDGET, 'compact_cluster': compact_cluster,
                'render_rear_fog': lambda *args: None, 'compact_wheel_warning': lambda state: False,
                'manual_slc_confirmation': lambda profile, state: False, 'AlertSize': NS(NONE='none', FULL='full'),
                'CameraViewChoice': NS(NONE='none'), 'rl': NS(Rectangle=lambda *args: args)}
   exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), 'exec'), namespace)
   view = NS(fonts=NS(profile='compact'), projection_viewport=None, pip_layer=None,
-            navigation=NS(render=lambda state: None), personality=NS(render=lambda state: seen.append('following_distance')),
+            navigation=NS(render=lambda state: None, render_chip=lambda state: None), personality=NS(render=lambda state: seen.append('following_distance')),
             compact_hud=NS(), compact_sidebar=NS(), _driving_mode=lambda *args: None, _clock=lambda *args: None,
             _weather=lambda *args: None, _stopped_timer=lambda *args: None)
   view.compact_cluster = NS(**{name: (lambda state, key=key: seen.append(key)) for name, key in (

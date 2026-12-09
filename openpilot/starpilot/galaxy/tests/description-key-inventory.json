@@ -147,6 +147,7 @@
   "TurnByTurn:compact",
   "TurnByTurn:large",
   "TurnByTurnAutoHide",
+  "TurnByTurnPopout",
   "TurnOffCommaScreen",
   "UseStarPilotLongitudinalPlanner",
   "UseVOACC",

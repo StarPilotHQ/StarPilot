@@ -14,6 +14,8 @@ from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSet
 from openpilot.starpilot.ui.presentation import Profile
 
 
+POPOUT_LABELS = {"card": "Full card", "pill": "Compact"}
+
 # Widget visibility, the stopped timer and Rainbow Road live in the onroad customization document.
 LABELS = {
   "DeveloperSidebar": "Developer Sidebar",
@@ -101,8 +103,15 @@ class AppearanceOwner:
         rows += (FeatureRow("TurnByTurnAutoHide", "Turn-by-turn only when needed",
                             ("On" if document.get("navAutoHide") else "Off") if document is not None else "Unavailable",
                             source=raw, choices=("Off", "On"), available=parked and shown, default_value="Off",
-                            reason="Shrinks to an arrow until a turn, maneuver or lane change is coming up" if shown else
+                            reason="Shrinks to a small nav icon until a turn, maneuver or lane change is coming up" if shown else
                                    "Turn on Turn-by-turn first" if document is not None else
+                                   "Repair the saved layout in Colors & Layout"),)
+        auto = shown and document.get("navAutoHide") is True
+        rows += (FeatureRow("TurnByTurnPopout", "Turn-by-turn pop-out",
+                            POPOUT_LABELS[document.get("navPopout", "card")] if document is not None else "Unavailable",
+                            source=raw, choices=tuple(POPOUT_LABELS.values()), available=parked and auto, default_value="Full card",
+                            reason="What opens from the nav icon when a turn is coming up" if auto else
+                                   "Turn on Turn-by-turn only when needed first" if document is not None else
                                    "Repair the saved layout in Colors & Layout"),)
     if profile == Profile.LARGE:
       rows += (FeatureRow('ReduceMotion', 'Reduce Quick Select motion',
@@ -165,6 +174,20 @@ class AppearanceOwner:
         document['navAutoHide'] = True
       else:
         document.pop('navAutoHide', None)
+      result = commit_exact(self.params, key=PARAM_KEY, max_bytes=MAX_BYTES,
+                            raw=json.dumps(document, separators=(',', ':')).encode(), expected=raw,
+                            authorized=self.parked, temp_prefix='.appearance-')
+      return result.committed and result.verified
+    if request.key == 'TurnByTurnPopout':
+      raw, document = self._motion_source()
+      choice = next((key for key, label in POPOUT_LABELS.items() if label == request.value), None)
+      if (document is None or request.expected != raw or choice is None or document.get('navAutoHide') is not True or
+          not document['layouts']['compact']['nav_card']['enabled']):
+        return False
+      if choice == 'pill':
+        document['navPopout'] = 'pill'
+      else:
+        document.pop('navPopout', None)
       result = commit_exact(self.params, key=PARAM_KEY, max_bytes=MAX_BYTES,
                             raw=json.dumps(document, separators=(',', ':')).encode(), expected=raw,
                             authorized=self.parked, temp_prefix='.appearance-')
