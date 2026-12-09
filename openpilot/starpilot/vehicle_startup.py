@@ -37,6 +37,9 @@ class VehicleStartupOwner:
     finalize = getattr(self.owner, 'finalize_aol_configuration', None)
     if finalize is not None:
       finalize(ci)
+    finalize_interface = getattr(ci, 'finalize_aol_configuration', None)
+    if finalize_interface is not None:
+      finalize_interface()
 
   def seal_publication(self):
     if self.owner is not None:
