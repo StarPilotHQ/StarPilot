@@ -341,3 +341,12 @@ def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, cen
   assert [call.args[0] for call in label.call_args_list] == ['MAX', '55', 'MPH']
   assert label.call_args.args[2] == unit_y
   assert divider.call_args.args[0] == (1137 if centered else 356 + dx)
+  max_labels = [call.args[:4] for call in label.call_args_list[:2]]
+  restored['hideCurrentSpeed'] = True
+  divider.reset_mock()
+  fonts.draw.reset_mock()
+  label.reset_mock()
+  CurrentSpeedHud(cast("BitmapFonts", fonts)).render(rl.Rectangle(30, 30, 2100, 1020), state)
+  assert [call.args[:4] for call in label.call_args_list] == max_labels
+  fonts.draw.assert_not_called()
+  divider.assert_not_called()

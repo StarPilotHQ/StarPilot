@@ -40,12 +40,13 @@ def _horizon_speed_geometry(state: OnroadState) -> tuple[bool, float, float]:
 
 
 
-def _draw_horizon_max(fonts, state, shown, text):
+def _draw_horizon_max(fonts, state, shown, text, *, show_divider=True):
   centered, box_cx, base_y = _horizon_speed_geometry(state)
   digits = len(str(round((state.display_speed_mps or 0) * (3.6 if state.metric else 2.2369362921))))
   divider = round(box_cx) - 3 if centered else round(box_cx) + 356 + max(0, digits - 2) * 104
   dy = base_y + (23 if centered else 0)
-  rl.draw_rectangle(divider, round(102 + dy), 6, 119, rl.Color(255, 255, 255, 167))
+  if show_divider:
+    rl.draw_rectangle(divider, round(102 + dy), 6, 119, rl.Color(255, 255, 255, 167))
   horizon.label('MAX', divider + 34, 112 + dy, 23, text)
   horizon.label(shown.max_text, divider + 32, dy + (150 if shown.max_text != '–' else 177), 64 if shown.max_text != '–' else 10, text)
   if label := set_speed_status(state, Profile.LARGE, shown):
@@ -140,6 +141,7 @@ class CurrentSpeedHud:
     shown = resolve_unified_speed(state, confirmation=pending)
     color = rl.Color(*rgba(state.customization, 'text', 'large', 'current_speed'))
     show_max = state.customization.get('showMaxSpeed', True) and state.alert.size != AlertSize.FULL
+    hide_speed = state.horizon_layout and state.customization.get('hideCurrentSpeed') is True
     if state.horizon_layout and pending:
       speed_position = placement(state.customization, 'large', 'current_speed')
       left = speed_position['x'] + widget_anchor_shift(state.customization, 'current_speed') * (state.viewport_width - 1860)
@@ -148,9 +150,9 @@ class CurrentSpeedHud:
       if slc_action_occludes(Profile.LARGE, state, (left, top, left + width, top + height)):
         return
     if state.horizon_layout and show_max:
-      _draw_horizon_max(self.fonts, state, shown, color)
+      _draw_horizon_max(self.fonts, state, shown, color, show_divider=not hide_speed)
     speed_mps = state.display_speed_mps
-    if speed_mps is None:
+    if hide_speed or speed_mps is None:
       return
     speed = str(round(speed_mps * (3.6 if state.metric else 2.2369362921)))
     centered, box_cx, base_y = _horizon_speed_geometry(state)

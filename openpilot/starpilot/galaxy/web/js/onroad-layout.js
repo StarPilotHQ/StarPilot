@@ -1324,7 +1324,7 @@ export const OnroadLayoutPage = {
       showDraftChange()
     },
     setBigDisplayPreference(key, value) {
-      if (!['reduceMotion', 'centerSpeedDisplay'].includes(key)) return
+      if (!['reduceMotion', 'centerSpeedDisplay', 'hideCurrentSpeed'].includes(key)) return
       if (this.state.profile !== 'large' || !this.editable || this.projection || this.state.drag || this.state.layerDrag || typeof value !== 'boolean') return
       const before = clone(this.state.draft)
       this.state.draft[key] = value
