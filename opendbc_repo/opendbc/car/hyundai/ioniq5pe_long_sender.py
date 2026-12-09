@@ -159,7 +159,7 @@ def _create_ccnc_adrv_message_with_signals(packer, CP, CAN, address: int, counte
 def create_ccnc_acc_control(packer, CAN, enabled: bool, accel: float,
                             stop_request: bool, cruise_standstill: bool, gas_override: bool, set_speed: float,
                             main_mode_acc: int, lead_distance: float, lead_rel_speed: float, lead_visible: bool,
-                            v_ego: float, jerk_lower: float = 0.7, jerk_upper: float = 0.7):
+                            v_ego: float, jerk_lower: float = 0.7, jerk_upper: float = 0.7, scc_status: int = 0):
   accel = float(np.clip(accel, -3.5, 2.0))
   if not enabled or gas_override or stop_request:
     accel = 0.0
@@ -186,6 +186,9 @@ def create_ccnc_acc_control(packer, CAN, enabled: bool, accel: float,
     "SET_ME_TMP_64": 0x64,
 
     "DISTANCE_SETTING": 7 if enabled else 0,
+    # Byte 7 (DBC ZEROS_7). The stock EV6 HDA II ADAS ECU never sends 0 here (1, sometimes 3), and with 0 the
+    # EV6 ESC reports TCS.ACCEnable=3 (ACC unavailable). PE keeps 0.
+    "ZEROS_7": scc_status,
   }
 
   address, payload, bus = packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values)
