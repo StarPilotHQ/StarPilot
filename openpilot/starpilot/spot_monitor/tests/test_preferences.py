@@ -84,3 +84,14 @@ def test_manager_predicate_requires_saved_doc_and_model(tmp_path, monkeypatch):
   assert not vasm_monitor(False, params, None)
   path.write_bytes(b"bad")
   assert not vasm_monitor(True, params, None)
+
+
+def test_a_rewritten_setting_is_decoded_again(tmp_path):
+  path = tmp_path / "VASMPreferences"
+  params = FakeParams(path)
+  annotation = decode_annotation(json.dumps(ANNOTATION))
+  path.write_bytes(encode(Preferences(True, annotation, 0.9, 0.3)))
+  first = read_preferences(params)
+  assert read_preferences(params).preferences is first.preferences  # same bytes: decoded once
+  path.write_bytes(encode(Preferences(False, annotation, 0.9, 0.3)))
+  assert not read_preferences(params).preferences.enabled

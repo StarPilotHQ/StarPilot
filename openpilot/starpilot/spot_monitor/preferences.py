@@ -1,6 +1,7 @@
 """Strict default-off saved V-ASM observation settings; no legacy adoption."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -90,8 +91,15 @@ def read_preferences(params: Any) -> SavedPreferences:
     return SavedPreferences(raw, False, False)
   if raw is None:
     return SavedPreferences(None, True, True)
-  preferences = decode(raw)
+  preferences = _decoded(raw)
   return SavedPreferences(raw, True, preferences is not None, preferences or Preferences())
+
+
+@lru_cache(maxsize=4)
+def _decoded(raw: bytes) -> Preferences | None:
+  """decode, once per distinct saved value: the runtime re-reads the setting after every inference to confirm it did
+  not change, and the bytes are almost always the same. Shared: Preferences is frozen."""
+  return decode(raw)
 
 
 def enabled(params: Any, *, development: bool) -> bool:
