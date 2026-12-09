@@ -48,7 +48,6 @@ from openpilot.starpilot.longitudinal.lead_behavior import adjust as adjust_lead
 from openpilot.starpilot.longitudinal.hkg_vision_stop import owner_for as vision_stop_owner
 from openpilot.starpilot.car.ford.stopped_lead import owner_for as ford_stop_owner
 from openpilot.starpilot.car.volkswagen.stopped_lead import owner_for as vw_stop_owner
-from openpilot.starpilot.car.chrysler.stationary_object import owner_for as jeep_stationary_owner
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
 from openpilot.starpilot.longitudinal.lead_approach import LeadApproach, LeadApproachKey, project as project_approach
 from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
@@ -199,6 +198,7 @@ class LongitudinalPlanner:
     self.vision_stop_buffer = vision_stop_owner(CP)
     self.ford_stop_approach = ford_stop_owner(CP, STOP_DISTANCE - .5) or vw_stop_owner(CP, STOP_DISTANCE - .5)
     self.preap_adaptive = preap_adaptive_owner(CP)
+    from openpilot.starpilot.car.chrysler.stationary_object import owner_for as jeep_stationary_owner
     self.jeep_stationary_cap = jeep_stationary_owner(CP, STOP_DISTANCE)
 
   def update(self, sm, *, cruise_ceiling: CruiseCeiling | None = None,
