@@ -465,3 +465,26 @@ def test_auto_hide_is_compact_and_opt_in(profile, enabled):
   clock[0] += 60.
   card.bounds(observed)
   assert not card.collapsed
+
+
+def test_auto_hide_fades_between_chip_and_card_and_respects_reduce_motion():
+  from openpilot.starpilot.ui.onroad_navigation import CLOSE_S, OPEN_S
+  clock = [100.]
+  card = NavigationCard(Mock(profile=Profile.COMPACT), monotonic=lambda: clock[0])
+  far = auto_hide_state()
+  card.bounds(far)
+  clock[0] += 10.
+  card.bounds(far)
+  card._animate(far)
+  clock[0] += CLOSE_S / 2
+  assert 0 < card._animate(far) < 1
+  for _ in range(10):
+    clock[0] += .05
+    eased = card._animate(far)
+  assert eased == 0
+  near = auto_hide_state(distance_m=200.)
+  card.bounds(near)
+  clock[0] += OPEN_S / 2
+  assert 0 < card._animate(near) < 1
+  near.customization['reduceMotion'] = True
+  assert card._animate(near) == 1

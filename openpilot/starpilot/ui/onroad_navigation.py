@@ -4,7 +4,7 @@ import hashlib
 import math
 import time
 
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_circle_gradient_legacy, rl
 
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 from openpilot.starpilot.ui.navigation_icons import ASSETS, MANIFEST, icon_name
@@ -19,6 +19,12 @@ LANES_SHOW_M = 800.
 NEEDED_SECONDS = 20.
 NEEDED_RANGE_M = (300., 1000.)
 ROUTE_START_SHOW_S = 6.
+OPEN_S, CLOSE_S = .32, .45
+GLASS = rl.Color(12, 10, 22, 236)
+CHIP = rl.Color(12, 10, 22, 200)
+SHADOW = rl.Color(0, 0, 0, 80)
+GLASS_EDGE = rl.Color(196, 170, 255, 110)
+GLASS_SHINE = rl.Color(170, 140, 240, 46)
 
 
 def _overlaps_slc_actions(rect, profile, state) -> bool:
@@ -49,6 +55,10 @@ class NavigationCard:
     self._started = None
     self._shown = None
     self._override = None
+    self._progress = 1.
+    self._tick = None
+    self._alpha = 1.
+    self._glass = False
     self._key = None
     self._press = None
     self._textures = OrderedDict()
@@ -61,7 +71,8 @@ class NavigationCard:
       return None
     if state.navigation.key != self._key:
       self._key, self.collapsed, self._total = state.navigation.key, False, 0.
-      self._started = self._shown = self._override = None
+      self._started = self._shown = self._override = self._tick = None
+      self._progress = 1.
     if self._auto_hide(state):
       self.collapsed = self._auto_collapsed(state)
     rect = self._placed(state)
@@ -171,10 +182,69 @@ class NavigationCard:
     self._text_layout = key, tuple(lines)
     return self._text_layout[1]
 
+  def _fade(self, color):
+    return color if self._alpha >= 1 else rl.Color(color.r, color.g, color.b, int(color.a * self._alpha))
+
+  def _animate(self, state):
+    now = self.monotonic()
+    dt = 0. if self._tick is None else min(max(now - self._tick, 0.), .1)
+    self._tick = now
+    if state.customization.get('reduceMotion') is True:
+      self._progress = 0. if self.collapsed else 1.
+    elif self.collapsed:
+      self._progress = max(0., self._progress - dt / CLOSE_S)
+    else:
+      self._progress = min(1., self._progress + dt / OPEN_S)
+    p = self._progress
+    return p * p * (3 - 2 * p)
+
+  def _render_glass(self, state, rect):
+    """Auto-hide look: a frosted chip that blooms into a translucent card and fades back."""
+    x, y = rect.x - (148 if self.collapsed else 0), rect.y - (2 if self.collapsed else 0)
+    full = rl.Rectangle(x, y, 368, 142)
+    eased = self._animate(state)
+    self._glass = True
+    try:
+      if eased < 1:
+        self._alpha = 1 - eased
+        self._render_chip(state, rl.Rectangle(x + 148, y + 2 - 10 * eased, 72, 72))
+      if eased > 0:
+        self._alpha = eased
+        scale = .82 + .18 * eased
+        rl.rl_push_matrix()
+        try:
+          rl.rl_translatef(full.x + full.width / 2, full.y + 38, 0)
+          rl.rl_scalef(scale, scale, 1)
+          rl.rl_translatef(-full.width / 2, -38 + 8 * (1 - eased), 0)
+          self._render_card(state, rl.Rectangle(0, 0, full.width, full.height))
+        finally:
+          rl.rl_pop_matrix()
+    finally:
+      self._alpha, self._glass = 1., False
+
+  def _render_chip(self, state, rect):
+    nav = state.navigation
+    center = rl.Vector2(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    rl.draw_circle_v(rl.Vector2(center.x, center.y + 3), rect.width / 2 + 1, self._fade(SHADOW))
+    rl.draw_circle_v(center, rect.width / 2, self._fade(CHIP))
+    shine, clear = self._fade(GLASS_SHINE), self._fade(rl.Color(0, 0, 0, 0))
+    try:
+      rl.draw_circle_gradient(rl.Vector2(center.x, center.y - 8), rect.width / 2 - 4, shine, clear)
+    except (RuntimeError, TypeError):
+      draw_circle_gradient_legacy(int(center.x), int(center.y - 8), rect.width / 2 - 4, shine, clear)
+    rl.draw_ring(center, rect.width / 2 - 1.5, rect.width / 2, 0, 360, 48, self._fade(GLASS_EDGE))
+    icon = self._icon(icon_name('arrive' if nav.arrived else nav.maneuver_type, nav.modifier))
+    size = 42
+    rl.draw_texture_pro(icon, rl.Rectangle(0, 0, icon.width, icon.height),
+                        rl.Rectangle(center.x - size / 2, center.y - size / 2, size, size), rl.Vector2(0, 0), 0, self._fade(rl.WHITE))
+
   def render(self, state):
     rect = self.bounds(state)
     if rect is None:
       self.cancel()
+      return
+    if self._auto_hide(state):
+      self._render_glass(state, rect)
       return
     scale = rect.width / (112 if self.collapsed else NAV_CARD_SIZE[0]) if self.fonts.profile != Profile.COMPACT else 1
     if scale != 1:
@@ -191,14 +261,22 @@ class NavigationCard:
   def _render_card(self, state, rect):
     nav = state.navigation
     compact = self.fonts.profile == Profile.COMPACT
-    rl.draw_rectangle_rounded(rect, .2, 8, rl.Color(15, 13, 23, 255 if compact else 245))
-    rl.draw_rectangle_rounded_lines_ex(rect, .2, 8, 2, rl.Color(160, 126, 220, 190))
+    if self._glass:
+      rl.draw_rectangle_rounded(rl.Rectangle(rect.x - 1, rect.y + 3, rect.width + 2, rect.height + 2), .2, 8, self._fade(SHADOW))
+      rl.draw_rectangle_rounded(rect, .2, 8, self._fade(GLASS))
+      shine = rl.Rectangle(rect.x + 2, rect.y + 2, rect.width - 4, rect.height * .45)
+      rl.draw_rectangle_gradient_v(int(shine.x + 14), int(shine.y), int(shine.width - 28), int(shine.height),
+                                   self._fade(GLASS_SHINE), self._fade(rl.Color(0, 0, 0, 0)))
+      rl.draw_rectangle_rounded_lines_ex(rect, .2, 8, 1.5, self._fade(GLASS_EDGE))
+    else:
+      rl.draw_rectangle_rounded(rect, .2, 8, self._fade(rl.Color(15, 13, 23, 255 if compact else 245)))
+      rl.draw_rectangle_rounded_lines_ex(rect, .2, 8, 2, self._fade(rl.Color(160, 126, 220, 190)))
     icon = self._icon(icon_name('arrive' if nav.arrived else nav.maneuver_type, nav.modifier))
     if self.collapsed:
       size = 64 if compact else 100
       rl.draw_texture_pro(icon, rl.Rectangle(0, 0, icon.width, icon.height),
                           rl.Rectangle(rect.x + (rect.width - size) / 2, rect.y + (rect.height - size) / 2, size, size),
-                          rl.Vector2(0, 0), 0, rl.WHITE)
+                          rl.Vector2(0, 0), 0, self._fade(rl.WHITE))
       return
     self._total = max(self._total, nav.remaining_distance_m)
     padding = 18 if compact else 24
@@ -207,18 +285,18 @@ class NavigationCard:
     size = min(84 if compact else 122, header - 6)
     if not lanes:
       rl.draw_texture_pro(icon, rl.Rectangle(0, 0, icon.width, icon.height),
-                          rl.Rectangle(rect.x + padding, rect.y + (header - size) / 2, size, size), rl.Vector2(0, 0), 0, rl.WHITE)
+                          rl.Rectangle(rect.x + padding, rect.y + (header - size) / 2, size, size), rl.Vector2(0, 0), 0, self._fade(rl.WHITE))
     x = rect.x + padding * (1 if lanes else 2) + (0 if lanes else size)
     width = rect.x + rect.width - padding - x
     distance_size, text_size = (32, 20) if compact else (66, 38)
     distance = 'Arrived' if nav.arrived else distance_text(nav.distance_m, state.metric)
     far = not nav.arrived and nav.distance_m > FAR_TURN_M
     y = rect.y + (8 if compact else 12)
-    self.fonts.draw(distance, FontRole.BOLD, distance_size, x, y, rl.WHITE)
+    self.fonts.draw(distance, FontRole.BOLD, distance_size, x, y, self._fade(rl.WHITE))
     y += distance_size + (2 if compact else 4)
     lines = self._lines(nav.text, width, text_size, max_lines=1 if far or lanes else 2)
     for i, text in enumerate(lines):
-      self.fonts.draw(text, FontRole.SEMI_BOLD, text_size, x, y + i * (text_size + 2), rl.Color(222, 214, 244, 255))
+      self.fonts.draw(text, FontRole.SEMI_BOLD, text_size, x, y + i * (text_size + 2), self._fade(rl.Color(222, 214, 244, 255)))
     if nav.arrived:
       return
     top = rect.y + header
@@ -230,7 +308,8 @@ class NavigationCard:
     bar_right = right
     if eta:
       eta_width = self.fonts.measure(eta, FontRole.SEMI_BOLD, eta_size).width
-      self.fonts.draw(eta, FontRole.SEMI_BOLD, eta_size, right - eta_width, bar_center - eta_size * (.55 if compact else .6), rl.Color(235, 225, 255, 255))
+      self.fonts.draw(eta, FontRole.SEMI_BOLD, eta_size, right - eta_width, bar_center - eta_size * (.55 if compact else .6),
+                      self._fade(rl.Color(235, 225, 255, 255)))
       bar_right -= eta_width + (12 if compact else 18)
     if lanes:
       lane_top = top + (6 if compact else 9)
@@ -242,14 +321,14 @@ class NavigationCard:
         trip = f'{distance_text(nav.remaining_distance_m, state.metric)} | {max(1, round(nav.remaining_seconds / 60))} min'
         trip_size = 32
         trip_width = self.fonts.measure(trip, FontRole.MEDIUM, trip_size).width
-        self.fonts.draw(trip, FontRole.MEDIUM, trip_size, right - trip_width, top, rl.Color(214, 210, 226, 255))
+        self.fonts.draw(trip, FontRole.MEDIUM, trip_size, right - trip_width, top, self._fade(rl.Color(214, 210, 226, 255)))
     if self._total > 0:
       thick = 5 if compact else 6
       bar = rl.Rectangle(rect.x + padding, bar_center - thick / 2, bar_right - (rect.x + padding), thick)
-      rl.draw_rectangle_rounded(bar, 1., 4, rl.Color(160, 126, 220, 60))
+      rl.draw_rectangle_rounded(bar, 1., 4, self._fade(rl.Color(160, 126, 220, 60)))
       done = min(1., max(0., 1 - nav.remaining_distance_m / self._total))
       if done > 0:
-        rl.draw_rectangle_rounded(rl.Rectangle(bar.x, bar.y, max(thick, bar.width * done), thick), 1., 4, rl.Color(178, 150, 255, 255))
+        rl.draw_rectangle_rounded(rl.Rectangle(bar.x, bar.y, max(thick, bar.width * done), thick), 1., 4, self._fade(rl.Color(178, 150, 255, 255)))
 
   def _lane_strip(self, lanes, x, y, right, height):
     """One cell per lane with the maneuver artwork for its arrow: usable lanes lit, the rest dim."""
@@ -259,12 +338,12 @@ class NavigationCard:
     size = height * .8
     for i, (active, directions, chosen) in enumerate(lanes):
       box = rl.Rectangle(x + i * (cell + gap), y, cell, height)
-      rl.draw_rectangle_rounded(box, .3, 6, rl.Color(78, 62, 128, 255) if active else rl.Color(34, 30, 46, 255))
+      rl.draw_rectangle_rounded(box, .3, 6, self._fade(rl.Color(78, 62, 128, 255)) if active else self._fade(rl.Color(34, 30, 46, 255)))
       direction = chosen if active and chosen else (directions[0] if directions else 'straight')
       icon = self._icon(icon_name('turn', direction))
       rl.draw_texture_pro(icon, rl.Rectangle(0, 0, icon.width, icon.height),
                           rl.Rectangle(box.x + (box.width - size) / 2, box.y + (box.height - size) / 2, size, size),
-                          rl.Vector2(0, 0), 0, rl.WHITE if active else rl.Color(112, 104, 134, 255))
+                          rl.Vector2(0, 0), 0, self._fade(rl.WHITE) if active else self._fade(rl.Color(112, 104, 134, 255)))
 
   def _then(self, nav, x, y, size):
     """A "Then <arrow>" chip when the turn after this one comes soon after it."""
@@ -276,11 +355,11 @@ class NavigationCard:
     label = 'Then'
     label_width = self.fonts.measure(label, FontRole.SEMI_BOLD, size - 4).width
     chip = rl.Rectangle(x, y - 4, label_width + size + 28, size + 8)
-    rl.draw_rectangle_rounded(chip, .5, 8, rl.Color(44, 37, 70, 255))
-    self.fonts.draw(label, FontRole.SEMI_BOLD, size - 4, x + 12, y + 1, rl.Color(199, 174, 247, 255))
+    rl.draw_rectangle_rounded(chip, .5, 8, self._fade(rl.Color(44, 37, 70, 255)))
+    self.fonts.draw(label, FontRole.SEMI_BOLD, size - 4, x + 12, y + 1, self._fade(rl.Color(199, 174, 247, 255)))
     icon = self._icon(icon_name(nav.then_type, nav.then_modifier))
     rl.draw_texture_pro(icon, rl.Rectangle(0, 0, icon.width, icon.height),
-                        rl.Rectangle(x + label_width + 18, y - 1, size, size), rl.Vector2(0, 0), 0, rl.WHITE)
+                        rl.Rectangle(x + label_width + 18, y - 1, size, size), rl.Vector2(0, 0), 0, self._fade(rl.WHITE))
 
   def close(self):
     for texture in self._textures.values():
