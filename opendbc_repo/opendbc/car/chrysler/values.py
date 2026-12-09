@@ -27,7 +27,8 @@ class ChryslerFlags(IntFlag):
   STEERING_SPEED_BYPASS = 4
   JEEP_BRAKE_HOLD_AVAILABLE = 8
   # WK2 2019-21 fingerprints: admits alpha longitudinal (DAS_3 OP long).
-  ALPHA_LONG_AVAILABLE = 16
+  # Bit 128: bits 4–6 (16/32/64) are Pacifica Hybrid Eco mph in cp.flags.
+  ALPHA_LONG_AVAILABLE = 128
 
 
 @dataclass
