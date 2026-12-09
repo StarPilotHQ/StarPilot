@@ -23,3 +23,17 @@ def test_request_discards_old_kernel_and_python_bytes_before_sending():
     select.assert_called_once_with([5], [], [])
   diag.serial.reset_input_buffer.assert_called_once()
   assert not diag.pend
+
+
+def test_receive_timeout_preserves_partial_modem_frame():
+  diag = ModemDiag.__new__(ModemDiag)
+  diag.pend = b''
+  raw = diag.hdlc_encapsulate(bytes([DIAG_LOG_F]) + b'position report')
+  diag.serial = Mock(fd=5)
+  diag.serial.read.side_effect = (raw[:5], raw[5:])
+  with patch("openpilot.system.qcomgpsd.modemdiag.select.select",
+             side_effect=[([5], [], []), ([], [], []), ([5], [], [])]):
+    assert diag.recv(timeout=.1) is None
+    assert diag.pend == raw[:5]
+    assert diag.recv(timeout=.1) == (DIAG_LOG_F, b'position report')
+    assert not diag.pend
