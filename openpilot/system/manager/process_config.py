@@ -117,6 +117,10 @@ def jetlink_enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
   return enabled(params)
 
 
+def carplay_guidance(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return COMMA_HARDWARE and platform.system() == "Linux" and params.get_bool("CarPlayGuidance")
+
+
 def navigation(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("NavigationEnabled")
 
@@ -211,6 +215,8 @@ procs = [
     "starportd", "openpilot.starpilot.system.starport.daemon", starport_enabled, enabled=COMMA_HARDWARE, restart_on_exit=True
   ),  # boot can race bluetoothd (NoSuchUnit)
   PythonProcess("spotifyd", "openpilot.starpilot.soloist.supervisor", spotify_enabled, enabled=COMMA_HARDWARE, restart_on_exit=True),
+  PythonProcess("carplay_guidanced", "openpilot.starpilot.system.phone_projection.carplay_guidance", carplay_guidance,
+                enabled=COMMA_HARDWARE, restart_on_exit=True),
   # Boot can race the audio device; selfdrived blocks engagement while soundd is down.
   PythonProcess("soundd", "openpilot.selfdrive.ui.soundd", driverview, restart_on_exit=True),
   PythonProcess("locationd", "openpilot.selfdrive.locationd.locationd", only_onroad),

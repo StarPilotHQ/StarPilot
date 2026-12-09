@@ -303,3 +303,10 @@ console.log("Local HTTP search UUID fallback passed")
   console.log("Shared places: comma lookup, 400 query search, navigation turned on, Google source and key test summary passed")
 }
 await import("./test_navigation_map.mjs")
+
+for (const phoneNavigation of [true, false]) assert(validNavigation({ ...snapshot(), phoneNavigation }))
+for (const phoneNavigation of ["true", 1, null]) assert(!validNavigation({ ...snapshot(), phoneNavigation }))
+assert.match(NavigationPage.template, /Follow Waze \/ CarPlay navigation/)
+assert.match(NavigationPage.template, /patch: \{phoneNavigation: !data.phoneNavigation\}/)
+assert.ok(NavigationPage.components.CarPlayKey)
+console.log("Follow Waze / CarPlay toggle and key setup passed")

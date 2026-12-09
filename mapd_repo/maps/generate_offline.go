@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -27,11 +28,15 @@ import (
 	"pfeifer.dev/mapd/utils"
 )
 
+var exitNumberPattern = regexp.MustCompile(`^[0-9]{1,4}([A-Z]|-[A-Z])?$`)
+
 type TmpNode struct {
 	Latitude  float64
 	Longitude float64
 }
 type TmpWay struct {
+	ExitNumber       string
+	EntryNode        osm.NodeID
 	Name             string
 	Ref              string
 	Hazard           string
@@ -137,6 +142,7 @@ func GenerateOffline(s OfflineSettings) error {
 	defer scanner.Close()
 
 	scannedWays := []TmpWay{}
+	junctionRefs := make(map[osm.NodeID]string)
 
 	slog.Info("Scanning Ways")
 	for scanner.Scan() {
@@ -145,6 +151,12 @@ func GenerateOffline(s OfflineSettings) error {
 		}
 		var way *osm.Way
 		switch o := scanner.Object(); o.(type) {
+		case *osm.Node:
+			node := o.(*osm.Node)
+			if node.Tags.Find("highway") == "motorway_junction" {
+				junctionRefs[node.ID] = strings.ToUpper(strings.TrimSpace(node.Tags.Find("ref")))
+			}
+			continue
 		case *osm.Way:
 			way = o.(*osm.Way)
 		default:
@@ -201,6 +213,16 @@ func GenerateOffline(s OfflineSettings) error {
 				tmpWay.MaxSpeedForwardConditional, tmpWay.MaxSpeedBackwardConditional = tmpWay.MaxSpeedBackwardConditional, tmpWay.MaxSpeedForwardConditional
 			case "":
 				tmpWay.OneWay = tags["junction"] == "roundabout" || tags["highway"] == "motorway"
+			}
+			if tags["highway"] == "motorway_link" || tags["highway"] == "trunk_link" {
+				tmpWay.ExitNumber = strings.ToUpper(strings.TrimSpace(tags["junction:ref"]))
+				if tmpWay.OneWay {
+					entry := 0
+					if tags["oneway"] == "-1" {
+						entry = len(way.Nodes) - 1
+					}
+					tmpWay.EntryNode = way.Nodes[entry].ID
+				}
 			}
 			tmpWay.Box.MinPos = m.NewPosition(minLat, minLon)
 			tmpWay.Box.MaxPos = m.NewPosition(maxLat, maxLon)
@@ -268,6 +290,17 @@ func GenerateOffline(s OfflineSettings) error {
 				err := w.SetName(way.Name)
 				if err != nil {
 					return err
+				}
+				number := way.ExitNumber
+				if signed := junctionRefs[way.EntryNode]; number == "" {
+					number = signed
+				} else if signed != "" && signed != number {
+					number = ""
+				}
+				if exitNumberPattern.MatchString(number) {
+					if err := w.SetExitNumber(number); err != nil {
+						return err
+					}
 				}
 				err = w.SetRef(way.Ref)
 				if err != nil {

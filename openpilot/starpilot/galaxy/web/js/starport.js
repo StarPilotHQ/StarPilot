@@ -11,6 +11,11 @@ import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
 import { StarPortGuidedSetup, guidedState, handshakeResettable } from "./starport-guided.js"
 
+export function onPhoneBrowser() {
+  return typeof navigator !== "undefined" && (navigator.userAgentData?.mobile === true ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+}
+
 export function uploadTimeout(bytes) {
   return Math.max(180000, Math.ceil(bytes / (64 * 1024)) * 1000)
 }

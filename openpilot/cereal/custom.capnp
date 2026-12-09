@@ -95,6 +95,11 @@ struct StarPilotCarControl @0x81c2f05a394cf4af {
       activeDirection @2 :Text;
     }
     version @12 :UInt16;
+    source @13 :Text;
+    observationMonoTime @14 :UInt64;
+    distanceKnown @15 :Bool;
+    totalsKnown @16 :Bool;
+    phoneCardState @17 :Text;  # Display only. Empty for the normal maneuver card.
   }
 
   phoneGps @3 :StarPilotCarState.Gps;  # sourceMonoTime is comma receive time minus the phone's fix age
@@ -1238,6 +1243,21 @@ struct MapdOut @0xa4f1eb3323f5f582 {
   previewBoundaryId @36 :Text;
   previewWayId @37 :Int64;
 
+  # Optional local junction geometry from the matched road and the same GPS fix.
+  # Corroboration only: not a route, turn legality, or control authority.
+  navigationBranches @38 :List(NavigationBranch);
+
+  struct NavigationBranch {
+    wayId @0 :Int64;
+    junctionLatitude @1 :Float64;
+    junctionLongitude @2 :Float64;
+    distanceMeters @3 :Float32;
+    angleDegrees @4 :Float32;  # Negative left, positive right, zero straight.
+    roadName @5 :Text;
+    highwayClass @6 :HighwayClass;
+    exitNumber @7 :Text;  # Signed exit at the ramp entry, when known.
+  }
+
   enum SampleStatus {
     unknown @0;
     noGps @1;
@@ -1252,6 +1272,7 @@ struct MapdOut @0xa4f1eb3323f5f582 {
     internal @1;
     external @2;
     car @3;
+    phone @4;  # Galaxy companion app fix, sparse and late
   }
 
   enum RoadContext @0xabefa88b9563dbae {

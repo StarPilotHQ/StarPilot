@@ -43,9 +43,11 @@ def test_navigation_forwards_new_phone_fixes_without_waiting_for_heartbeat(monke
         raise Finished
 
   owner, runtime = Mock(), Mock()
+  runtime.update.return_value = {'status': 'noDestination'}
   # Only device-state validity is relevant to this loop; source selection is tested separately.
   class Master:
-    valid, logMonoTime = {'deviceState': False}, {'deviceState': 0}
+    valid, logMonoTime = {'deviceState': False, 'mapdOut': False}, {'deviceState': 0, 'mapdOut': 0}
+    updated, alive = {'mapdOut': False}, {'mapdOut': False}
     def update(self, _timeout):
       pass
     def __getitem__(self, _service):
@@ -329,6 +331,22 @@ def test_location_requires_fix_accuracy_and_freshness():
   assert location(sm, 13_000_000_000) is None
   gps.horizontalAccuracy = 30.
   assert location(sm, 11_000_000_000) is None
+
+
+def test_held_phone_fix_gives_way_to_a_fresh_comma_fix(monkeypatch):
+  # c2: the phone stopped sending at a junction and its last fix was held 10 s while ublox was fresh.
+  from openpilot.starpilot.gps import source
+  monkeypatch.setattr(source, 'gps_mode', lambda now=None: 'phone')
+  ublox = SimpleNamespace(source='ublox', latitude=0., longitude=0., speed=7., bearingDeg=0., horizontalAccuracy=1., hasFix=True)
+  class SM(dict):
+    valid = {'gpsLocation': False, 'gpsLocationExternal': True, 'starpilotCarState': False, 'starpilotNavigation': False}
+    logMonoTime = {'gpsLocation': 0, 'gpsLocationExternal': 19_900_000_000, 'starpilotCarState': 0, 'starpilotNavigation': 0}
+  sm = SM(gpsLocationExternal=ublox)
+  held = (12_000_000_000, SimpleNamespace(latitude=1., longitude=1., speed=7., bearingDeg=0., bearingAccuracyDeg=1.))
+  assert location(sm, 20_000_000_000, held)[0] == 19_900_000_000
+  assert location(sm, 13_000_000_000, held)[0] == 12_000_000_000
+  sm.valid['gpsLocationExternal'] = False
+  assert location(sm, 20_000_000_000, held)[0] == 12_000_000_000
 
 
 def test_steps_without_banner_describe_next_maneuver_not_previous_turn():
@@ -667,3 +685,12 @@ def test_phone_route_survives_a_new_drive(tmp_path):
   assert runtime.update(10_000_000_000, (9_999_000_000, (.001, 0.), 15., 90.), 1_000_000_000)['status'] == 'guiding'
   assert runtime.update(20_000_000_000, (19_999_000_000, (.002, 0.), 15., 90.), 19_000_000_000)['status'] == 'guiding'
   assert not executor.jobs
+
+
+def test_phone_gps_log_key_changes_with_the_reason_not_the_counts():
+  from openpilot.starpilot.navigation.runtime import phone_gps_line
+  status = {'reason': 'delayed', 'usable': False, 'receivedAgeMs': 300., 'acceptedCount': 4, 'rejectedCount': 9}
+  assert phone_gps_line(None) is None
+  assert phone_gps_line(status) == phone_gps_line({**status, 'rejectedCount': 10}) == ('delayed', False)
+  assert phone_gps_line({**status, 'reason': 'accepted', 'usable': True}) == ('accepted', True)
+  assert phone_gps_line({**status, 'receivedAgeMs': 10_001.}) == ('silent', False)
