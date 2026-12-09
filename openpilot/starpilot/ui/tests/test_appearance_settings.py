@@ -732,6 +732,12 @@ def test_galaxy_uses_widget_editor_instead_of_duplicate_native_switch(tmp_path):
   assert not any(row.key.startswith('TurnByTurn') for row in owner.snapshot(Profile.COMPACT, include_large=True).rows)
 
 
+def _change(row):
+  request = row_change(row)
+  assert request is not None
+  return request
+
+
 def test_native_turn_card_auto_hide_is_compact_only_and_needs_the_card(tmp_path):
   from openpilot.starpilot.ui.onroad_customization import PARAM_KEY
   params = Params(str(tmp_path))
@@ -740,7 +746,7 @@ def test_native_turn_card_auto_hide_is_compact_only_and_needs_the_card(tmp_path)
   assert not any(row.key == 'TurnByTurnAutoHide' for row in owner.snapshot(Profile.LARGE).rows)
   row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
   assert (row.value, row.default_value, row.available) == ('Off', 'Off', True)
-  request = row_change(row)
+  request = _change(row)
   parked[0] = False
   assert not owner.apply(request)
   parked[0] = True
@@ -749,13 +755,13 @@ def test_native_turn_card_auto_hide_is_compact_only_and_needs_the_card(tmp_path)
   assert params.get(PARAM_KEY)['navAutoHide'] is True
   row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
   assert row.value == 'On'
-  assert owner.apply(row_change(row))
+  assert owner.apply(_change(row))
   assert 'navAutoHide' not in params.get(PARAM_KEY)
   card = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurn:compact')
-  assert owner.apply(row_change(card))
+  assert owner.apply(_change(card))
   row = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
   assert not row.available and row.reason == 'Turn on Turn-by-turn first'
-  assert not owner.apply(replace(row_change(replace(row, available=True)), expected=row.source))
+  assert not owner.apply(replace(_change(replace(row, available=True)), expected=row.source))
 
 
 def test_native_turn_card_pop_out_needs_auto_hide(tmp_path):
@@ -767,7 +773,7 @@ def test_native_turn_card_pop_out_needs_auto_hide(tmp_path):
     return next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnPopout')
   assert (popout().value, popout().available, popout().choices) == ('Full card', False, ('Full card', 'Compact'))
   auto = next(row for row in owner.snapshot(Profile.COMPACT).rows if row.key == 'TurnByTurnAutoHide')
-  assert owner.apply(row_change(auto))
+  assert owner.apply(_change(auto))
   row = popout()
   assert row.available
   assert owner.apply(FeatureSettingsRequest(row.key, row.source, 'Compact'))
