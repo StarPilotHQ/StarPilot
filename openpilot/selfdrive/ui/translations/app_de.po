@@ -3023,8 +3023,8 @@ msgid "Changes require confirmation"
 msgstr "Änderungen erfordern Bestätigung"
 
 #: openpilot/starpilot/galaxy/web/js/vehicle-controls.js
-msgid "Changes require fresh parked vehicle evidence."
-msgstr "Änderungen erfordern aktuelle Nachweise eines geparkten Fahrzeugs."
+msgid "Locked while the car is on. Turn the ignition off and wait for the device to go offroad to change the vehicle."
+msgstr "Gesperrt, solange das Auto eingeschaltet ist. Schalten Sie die Zündung aus und warten Sie, bis das Gerät offroad ist, um das Fahrzeug zu ändern."
 
 #: openpilot/starpilot/ui/feature_settings_state.py
 msgid "Changes save automatically"

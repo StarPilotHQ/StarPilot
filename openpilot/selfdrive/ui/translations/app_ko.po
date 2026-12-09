@@ -3019,8 +3019,8 @@ msgid "Changes require confirmation"
 msgstr "변경 사항에는 확인이 필요합니다"
 
 #: openpilot/starpilot/galaxy/web/js/vehicle-controls.js
-msgid "Changes require fresh parked vehicle evidence."
-msgstr "변경 사항에는 새로운 주차 상태 차량 증거가 필요합니다."
+msgid "Locked while the car is on. Turn the ignition off and wait for the device to go offroad to change the vehicle."
+msgstr "차량 전원이 켜져 있는 동안에는 잠겨 있습니다. 차량을 변경하려면 시동을 끄고 기기가 오프로드 상태가 될 때까지 기다리세요."
 
 #: openpilot/starpilot/ui/feature_settings_state.py
 msgid "Changes save automatically"

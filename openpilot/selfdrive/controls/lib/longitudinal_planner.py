@@ -50,6 +50,7 @@ from openpilot.starpilot.longitudinal.lead_takeoff import LeadTakeoff, project a
 from openpilot.starpilot.longitudinal.hkg_vision_stop import owner_for as vision_stop_owner
 from openpilot.starpilot.car.ford.stopped_lead import owner_for as ford_stop_owner
 from openpilot.starpilot.car.volkswagen.stopped_lead import owner_for as vw_stop_owner
+from openpilot.starpilot.car.chrysler.stationary_object import owner_for as jeep_stationary_owner
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import STOP_DISTANCE
 from openpilot.starpilot.longitudinal.lead_approach import LeadApproach, LeadApproachKey, project as project_approach
 from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
@@ -205,6 +206,7 @@ class LongitudinalPlanner:
     self.vision_stop_buffer = vision_stop_owner(CP)
     self.ford_stop_approach = ford_stop_owner(CP, STOP_DISTANCE - .5) or vw_stop_owner(CP, STOP_DISTANCE - .5)
     self.preap_adaptive = preap_adaptive_owner(CP)
+    self.jeep_stationary_cap = jeep_stationary_owner(CP, STOP_DISTANCE)
 
   def update(self, sm, *, cruise_ceiling: CruiseCeiling | None = None,
              profile_tuning: ProfileTuning | None = None, curve_ceiling: CurveCeiling | None = None,
@@ -380,6 +382,12 @@ class LongitudinalPlanner:
                      "ev6_default": ev6_default, "compensation_m": compensation, "mpc_input_m": stopped_gap + compensation})
       self.last_gap_setting = gap_setting
       self.next_gap_log_ns = sample_now_ns + 5_000_000_000
+    stationary_acceleration_cap = None
+    if self.jeep_stationary_cap is not None:
+      stationary_acceleration_cap = self.jeep_stationary_cap.sample(
+        sm, now_ns=sample_now_ns, drive_id=drive_id, active=profile_eligible and not reset_state)
+      if stationary_acceleration_cap is not None:
+        acceleration_cap = stationary_acceleration_cap if acceleration_cap is None else min(acceleration_cap, stationary_acceleration_cap)
     self.mpc.update(sm['radarState'], personality=personality,
                     follow_seconds=follow if follow is not None else profile_follow,
                     acceleration_max=acceleration_cap, faster_takeoffs=faster_takeoffs,
@@ -738,6 +746,8 @@ class LongitudinalPlanner:
         v_ego=float(v_ego), mpc_target=float(output_a_target_mpc),
         model_target=float(output_a_target_e2e) if e2e_active else None,
         cruise_target=float(self.a_cruise))
+    if stationary_acceleration_cap is not None:
+      output_a_target = min(output_a_target, stationary_acceleration_cap)
     if self.ford_stop_approach is not None:
       output_a_target, self.output_should_stop = self.ford_stop_approach.sample(
         sm, now_ns=sample_now_ns, drive_id=drive_id, target=float(output_a_target),

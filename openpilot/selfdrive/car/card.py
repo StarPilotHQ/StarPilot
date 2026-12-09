@@ -519,6 +519,8 @@ class Car(VehicleKeepalive):
     self.params.put("CarParams", cp_bytes, block=True)
     put_cache(self.params, "CarParamsCache", self.CP)
     put_cache(self.params, "CarParamsPersistent", self.CP)
+    from openpilot.starpilot.car.chrysler.wk2_defaults import apply_saved_defaults
+    apply_saved_defaults(self.params, self.CP)
 
     self.controller_cruise_consumer = CruiseActionConsumer()
     self.controller_aol_owner = ModeActionOwner() if self.aol_card_intent is not None else None
