@@ -40,6 +40,12 @@ def create_inactive_angle_steering_messages(packer, CAN, steering_angle: float):
   return [neutral, create_angle_adas_cmd(packer, CAN, steering_angle, False, 0.0)]
 
 
+def create_ev6_lfa_status(packer, CAN, lat_active: bool):
+  # EV6 HDA II ADAS ECU sends 0x12A at 100 Hz in every gear as status only (no torque request):
+  # LKA_SysIndReq 1 standby / 2 active, ELK_SymbDisp 1.
+  return packer.make_can_msg("LFA", CAN.ECAN, {"LKA_SysIndReq": 2 if lat_active else 1, "ELK_SymbDisp": 1})
+
+
 def create_ccnc_blindspot_status_messages(packer, CP, CAN, counter, left_blindspot=False, right_blindspot=False,
                                            left_escalated=False, right_escalated=False, drive_gear=False,
                                            left_warning_lamp=False, right_warning_lamp=False,
@@ -103,9 +109,24 @@ _CCNC_ADRV_TEMPLATES = {CAR.HYUNDAI_IONIQ_5_PE: {
   485: bytes.fromhex('00000000000000000000220200000080'),
   480: bytes.fromhex('00000002000000000000000000000000'),
   908: bytes.fromhex('000000f79f000000000000000000000000000000000000000000000000000000'),
+}, CAR.KIA_EV6_2025: {
+  # EV6 HDA II ADAS ECU (CV1 FBL6 1.00 1.03 250923), most common stock payloads from 2026 EV6 drives.
+  # Same as PE except 0x1DA byte 5, 0x200 bytes 3/5 and 0x1BA bytes 8/23; 0x162 keeps SPEEDLIMIT 0.
+  352: bytes.fromhex('0000000000000000fffc0100a8001000'),
+  474: bytes.fromhex('0000002200310000000000000000000000000000000000000000000000000000'),
+  490: bytes.fromhex('000000080000000000000000000000ff000000000000000000000000000f0f00'),
+  512: bytes.fromhex('0000000c401a0000'),
+  837: bytes.fromhex('0000001500560000'),
+  353: bytes.fromhex('0000000000000000c0fff0c003000040000000000000000000ff000000000000'),
+  354: bytes.fromhex('0000002700000000c0ff00000000000000000000000000000000000000000000'),
+  442: bytes.fromhex('0000000000000088020000000000000000010000000000ff'),
+  485: bytes.fromhex('00000000000000000000220200000080'),
+  480: bytes.fromhex('00000002000000000000000000000000'),
+  908: bytes.fromhex('000000f79f000000000000000000000000000000000000000000000000000000'),
 }}
 
-_CCNC_ADRV_PERIODS = {CAR.HYUNDAI_IONIQ_5_PE: {352: 2, 474: 100, 490: 5, 512: 5, 837: 20, 480: 5, 908: 20}}
+_PE_PERIODS = {352: 2, 474: 100, 490: 5, 512: 5, 837: 20, 480: 5, 908: 20}
+_CCNC_ADRV_PERIODS = {CAR.HYUNDAI_IONIQ_5_PE: _PE_PERIODS, CAR.KIA_EV6_2025: _PE_PERIODS}
 
 def _create_ccnc_adrv_message(car_fingerprint, address: int, bus: int, counter: int) -> CanData:
   d = bytearray(_CCNC_ADRV_TEMPLATES[car_fingerprint][address])
@@ -223,3 +244,35 @@ def create_radar_heartbeat(counter, brake_pressed, accelerator_pressed):
   crc = hkg_can_fd_checksum(0x100, None, d)
   d[0], d[1] = crc & 0xff, crc >> 8
   return CanData(0x100, bytes(d), 0)
+
+
+def create_ev6_acan_messages(frame: int, yaw_rate_dps: float, steering_angle_deg: float, speed_ms: float,
+                             cruise_engaged: bool) -> list[CanData]:
+  """EV6 HDA II ACAN frames the silenced ADAS ECU sends to the front radar.
+
+  0x100 (100 Hz) carries filtered vehicle motion, unlike the PE's static heartbeat:
+  bytes 4-5 yaw rate 0.01 deg/s, 6-7 steering angle 0.1 deg, 8-9 speed 0.01 m/s (all signed LE),
+  12-13 0x1FFF (invalid), 14-15 a yaw-proportional term (~2.94 per deg/s), 16-18 55 ff ff,
+  20 0xA0 while cruise is engaged without gas override. 0x500 (5 Hz) byte 3 is speed in m/s.
+  """
+  def s16(value: float) -> bytes:
+    return int(np.clip(round(value), -32768, 32767)).to_bytes(2, "little", signed=True)
+
+  d = bytearray(24)
+  d[2] = frame & 0xFF
+  d[4:6] = s16(yaw_rate_dps * 100)
+  d[6:8] = s16(steering_angle_deg * 10)
+  d[8:10] = s16(speed_ms * 100)
+  d[12:14] = (0x1FFF).to_bytes(2, "little")
+  d[14:16] = s16(yaw_rate_dps * 2.94)
+  d[16:19] = b"\x55\xff\xff"
+  d[20] = 0xA0 if cruise_engaged else 0x00
+  d[0:2] = hkg_can_fd_checksum(0x100, None, d).to_bytes(2, "little")
+  ret = [CanData(0x100, bytes(d), 0)]
+  if frame % 20 == 0:
+    e = bytearray(16)
+    e[2] = (frame // 20) & 0xFF
+    e[3] = int(np.clip(speed_ms, 0, 255))
+    e[0:2] = hkg_can_fd_checksum(0x500, None, e).to_bytes(2, "little")
+    ret.append(CanData(0x500, bytes(e), 0))
+  return ret

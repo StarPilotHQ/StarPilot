@@ -49,9 +49,12 @@ def test_angle_ev6_alpha_request_preserves_factory_acc(safety_param):
   cp = CarInterface.get_params(CAR.KIA_EV6_2025, fp, fw, True, False, False)
   assert cp.safetyConfigs[-1].safetyParam == safety_param
   assert not cp.dashcamOnly and cp.pcmCruise
-  assert not cp.alphaLongitudinalAvailable and not cp.openpilotLongitudinalControl
+  # The 2026 HDA II (0x7891) advertises the developer PE-shaped long profile (0x7895), but fingerprinting
+  # never selects it: factory ACC stays until startup promotes the saved choice before READY.
+  hda2 = safety_param == 0x7891
+  assert cp.alphaLongitudinalAvailable == hda2 and not cp.openpilotLongitudinalControl
   assert not ev6_startup.eligible(cp)
-  assert ioniq5pe_long_profile.candidate(cp, enabled=True, is_release=False) is None
+  assert (ioniq5pe_long_profile.candidate(cp, enabled=True, is_release=False) is not None) == hda2
   assert ev9_longitudinal.candidate(cp, enabled=True, is_release=False) is cp
   heartbeat = adas_drv_interceptor.InterceptorHeartbeat(1, adas_drv_interceptor.INTERCEPTOR_MODE,
                                                        adas_drv_interceptor.INTERCEPTOR_VERSION, 0)
