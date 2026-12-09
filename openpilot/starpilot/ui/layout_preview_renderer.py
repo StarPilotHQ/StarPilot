@@ -317,6 +317,7 @@ class _Canvas:
       raise RuntimeError("Layout preview resources are closed")
     if self.profile == Profile.LARGE and self.viewport is None:
       state = replace(state, horizon_layout=True)
+    self._art = False
     self._settle(state)
     width, height = self.viewport or self.profile.size
     placed = self._map_placement(state) if self.map is not None else None
@@ -360,6 +361,7 @@ class _Canvas:
     # Sprite crops use the saved 1860px road layout; the editor applies runtime anchor offsets.
     if self.profile == Profile.LARGE and self.viewport is None:
       state = replace(state, viewport_width=1860, customization=fit_to_road(state.customization, ROAD_BASE_WIDTH))
+    self._art = True
     self._settle(state)
     canvas_width, canvas_height = self.viewport or self.profile.size
     road_width = self.viewport[0] if self.viewport else state.viewport_width
@@ -540,7 +542,7 @@ class _Canvas:
       hud._wheel_alpha.x = 255 * 0.9 if state.lateral_active else 0.0
       hud._wheel_y.x = 0.0 if state.lateral_active else 25.0
       if cluster := getattr(self.view, 'compact_cluster', None):
-        cluster.settle(state)
+        cluster.settle(state, pinned=getattr(self, '_art', False))
     self.view.torque_bar._torque_filter.x = state.torque_utilization if state.lateral_active else 0.0
     self.view.torque_bar._alpha_filter.x = 1.0 if state.lateral_active else 0.0
     if gauge := getattr(self.view, 'cem_gauge', None):
