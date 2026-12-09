@@ -208,10 +208,15 @@ class TestChryslerAol(unittest.TestCase):
       intent.update(cs, now_ns=1_000_000_000, fault_active=False)
       self.assertEqual(intent.allowed_latch, candidate != CAR.CHRYSLER_PACIFICA_2019_HYBRID)
       if candidate != CAR.CHRYSLER_PACIFICA_2019_HYBRID:
+        # Unassigned CANCEL preserves armed lateral (matches brake disengagement).
         cs.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
         intent.update(cs, now_ns=1_010_000_000, fault_active=False)
         cs.buttonEvents = []
         intent.update(cs, now_ns=1_020_000_000, fault_active=False)
+        self.assertTrue(intent.allowed_latch)
+        # Cruise MAIN off still disarms lateral immediately.
+        cs.cruiseState.available = False
+        intent.update(cs, now_ns=1_030_000_000, fault_active=False)
         self.assertFalse(intent.allowed_latch)
 
   def test_ram_switch_fingerprints_do_not_enable_unproven_lkas_subscriptions(self):

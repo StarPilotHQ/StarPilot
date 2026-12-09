@@ -153,6 +153,27 @@ def test_before_frame_runs_outside_drawing_even_asleep(frame, monkeypatch, awake
     next(loop)
 
 
+def test_ignition_wake_reveals_new_frame_only_after_present(frame, monkeypatch):
+  from openpilot.selfdrive.ui import ui_state as display
+
+  app, _, _, _ = frame
+  device = display.Device()
+  events = []
+  monkeypatch.setattr(display, "gui_app", app)
+  monkeypatch.setattr(display.HARDWARE, "set_display_power", lambda on: events.append(("power", on)))
+  monkeypatch.setattr(application.rl, "end_drawing", lambda: events.append("present"))
+  app._nav_stack[0].render.side_effect = lambda _: events.append("draw")
+  device._set_awake(False)
+  assert events == [("power", False)]
+  events.clear()
+  loop = app.render(before_frame=lambda: device._set_awake(True, after_frame=True), after_present=device.finish_display_wake)
+  assert next(loop)[0]
+  assert events == ["draw"]
+  with pytest.raises(StopIteration):
+    next(loop)
+  assert events == ["draw", "present", ("power", True)]
+
+
 @pytest.mark.parametrize("awake", [True, False])
 def test_ui_poll_precedes_every_frame_including_wake(frame, monkeypatch, awake):
   from openpilot.selfdrive.ui import ui

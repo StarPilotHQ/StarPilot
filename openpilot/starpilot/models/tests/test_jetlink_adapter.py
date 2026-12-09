@@ -216,6 +216,34 @@ def test_the_small_models_history_clears_in_place(layout):
       assert not small.prev_desire.any()
 
 
+
+def test_chronos_resets_its_fused_history_in_place():
+  from tinygrad import Tensor
+  from openpilot.starpilot.models.chronos import ChronosModelState
+
+  small = ChronosModelState.__new__(ChronosModelState)
+  history = Tensor(np.full(4, 7, dtype=np.float32), device="CPU").realize()
+  small.state = {"state_desire_q": history}
+  small.npy = {"desire": np.ones(8, np.float32)}
+  small.prev_desire = np.ones(8, np.float32)
+  small.turn_frames = 5
+  small.light_transform = np.eye(3, dtype=np.float32)
+  buffer = history._buffer()
+  alias = np.frombuffer(buffer.as_memoryview(allow_zero_copy=True), dtype=np.float32)
+
+  with patch.object(Tensor, "assign", side_effect=AssertionError("reset must not submit a GPU assignment")):
+    reset = adapter.adapter().small_reset(small)
+    assert np.all(alias == 7)
+    reset()
+
+  assert history._buffer() is buffer
+  assert not alias.any()
+  assert not small.npy["desire"].any()
+  assert not small.prev_desire.any()
+  assert small.turn_frames == 0
+  np.testing.assert_array_equal(small.light_transform, np.eye(3))
+
+
 def test_the_reset_reads_what_the_catalog_runner_keeps():
   # small_reset reads these, and jetlink_warp the warp's; a rename would leave every fallback on a stale history
   tree = ast.parse((ROOT / "openpilot/starpilot/models/runner.py").read_text())

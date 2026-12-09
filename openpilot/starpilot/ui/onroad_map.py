@@ -26,7 +26,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_triangle_strip, rl
+from openpilot.starpilot.ui.render_target import load_render_target
 
 from openpilot.starpilot.gps.acquisition import GpsAcquisition, acquisition_progress
 from openpilot.starpilot.gps.source import GPS_MAX_AGE_NS, PHONE_MAX_AGE_NS
@@ -148,10 +149,13 @@ def line_strip(points: np.ndarray, offsets: np.ndarray, half_width: float, bound
     return np.empty((0, 2), np.float32)
   lengths = (ends - starts)[keep]
   line_offsets = np.concatenate(([0], np.cumsum(lengths)[:-1]))
-  index = np.arange(int(lengths.sum())) - np.repeat(line_offsets, lengths) + np.repeat(starts[keep], lengths)
-  p = points[index].astype(np.float32)
+  if keep.all():
+    p = points[starts[0]:ends[-1]].astype(np.float32, copy=False)
+  else:
+    index = np.arange(int(lengths.sum())) - np.repeat(line_offsets, lengths) + np.repeat(starts[keep], lengths)
+    p = points[index].astype(np.float32, copy=False)
   first = np.zeros(len(p), bool)
-  first[np.concatenate(([0], np.cumsum(lengths)[:-1]))] = True
+  first[line_offsets] = True
   last = np.roll(first, -1)
   last[-1] = True
 
@@ -179,8 +183,10 @@ def line_strip(points: np.ndarray, offsets: np.ndarray, half_width: float, bound
   strip[1::2] = p + offset
   # Repeat the last vertex of each line and the first of the next: two zero-area
   # triangles bridge the gap and keep every real triangle's winding.
+  if len(line_offsets) == 1:
+    return strip
   repeat = np.ones(len(strip), np.int64)
-  line_starts = np.flatnonzero(first) * 2
+  line_starts = line_offsets * 2
   repeat[line_starts[1:]] += 1
   repeat[line_starts[1:] - 1] += 1
   return np.repeat(strip, repeat, axis=0)
@@ -520,6 +526,8 @@ class MapOverlay:
     self._guidance_key = None
     self._guidance_at: tuple[float, float] | None = None
     self._widget_size: tuple[int, int] | None = None
+    self._software = bool(getattr(getattr(rl, 'cpu', None), 'software', False))
+    self._software_mask = None
     self._shader: rl.Shader | None = None
     self._uniforms: dict[str, int] = {}
     self._uniform_values = (rl.Vector2(), np.zeros(1, dtype=np.float32), np.zeros(1, dtype=np.float32), np.zeros(1, dtype=np.float32))
@@ -745,9 +753,10 @@ class MapOverlay:
         self._widget = self._guidance = None
         return False
       self._widget_size = (width, height)
+      self._software_mask = None
       for target in (self._widget, self._guidance):
         rl.set_texture_filter(target.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-    if self._shader is None:
+    if not self._software and self._shader is None:
       self._shader = rl.load_shader_from_memory(MASK_VERTEX, MASK_FRAGMENT)
       if not self._shader.id:
         raise RuntimeError("Map overlay shader unavailable")
@@ -770,7 +779,7 @@ class MapOverlay:
       rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
       for color, strip in geometry.layers:
         strip = np.ascontiguousarray(strip, np.float32)
-        rl.draw_triangle_strip(strip, len(strip), color)
+        draw_triangle_strip(strip, len(strip), color)
       rl.end_blend_mode()
       self._raster_drawn = self._draw_raster(geometry.request)
     finally:
@@ -821,7 +830,9 @@ class MapOverlay:
     rl.draw_triangle(point(10, math.pi), point(5, math.pi + 2.3), point(5, math.pi - 2.3), premultiplied((210, 214, 224, 200)))
 
   def _compose_layer(self, width: int, height: int, guidance: bool) -> None:
-    rl.begin_texture_mode(self._guidance if guidance else self._widget)
+    target = self._guidance if guidance else self._widget
+    assert target is not None
+    rl.begin_texture_mode(target)
     try:
       rl.clear_background(rl.BLANK)
       rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
@@ -861,7 +872,7 @@ class MapOverlay:
             rl.rl_translatef(-car_x, -car_y, 0)
             for color, strip in self._route_layers:
               strip = np.ascontiguousarray(strip, np.float32)
-              rl.draw_triangle_strip(strip, len(strip), color)
+              draw_triangle_strip(strip, len(strip), color)
           finally:
             rl.rl_pop_matrix()
           if self.status == "live":
@@ -908,11 +919,57 @@ class MapOverlay:
         self._schedule(self._request(side))
     self._compose(width, height)
 
+  def _draw_software(self, rect, opacity):
+    assert self._widget_size is not None
+    width, height = self._widget_size
+    if self._software_mask is None:
+      y, x = np.ogrid[:height, :width]
+      radius = min(width, height) * .09
+      feather = max(10., min(width, height) * .07)
+      dx = abs(x + .5 - width / 2) - width / 2 + radius
+      dy = abs(y + .5 - height / 2) - height / 2 + radius
+      distance = np.hypot(np.maximum(dx, 0), np.maximum(dy, 0)) + np.minimum(np.maximum(dx, dy), 0) - radius
+      t = np.clip(-distance / feather, 0, 1)
+      edge = (t*t*(3-2*t)).astype(np.float32)[:, :, None]
+      t = np.clip((y + .5) / height / .22, 0, 1)
+      top = (.65 + .35*t*t*(3-2*t)).astype(np.float32)[:, :, None]
+      t = np.clip(abs(distance + feather) / 1.6, 0, 1)
+      rim = (.14 * (1 - t*t*(3-2*t))).astype(np.float32)[:, :, None]
+      self._software_mask = edge, top, rim
+    edge, top, rim = self._software_mask
+
+    def read(target):
+      image = load_render_target(target)
+      try:
+        assert image.width > 0 and image.height > 0
+        return np.frombuffer(image.to_bytes(image.width * image.height * 4), dtype=np.uint8).reshape(image.height, image.width, 4)[::-1]
+      finally:
+        rl.unload_image(image)
+
+    base, route = read(self._widget), read(self._guidance)
+    assert base.shape[:2] == (height, width)
+    factor = GUIDANCE_SUPERSAMPLE
+    route = route.reshape(height, factor, width, factor, 4).mean(axis=(1, 3), dtype=np.float32)
+    transmitted = 1 - route[:, :, 3:4] / 255
+    base_amount = max(0., min(1., opacity)) * top
+    composite = (route + base * base_amount * transmitted) * edge + 255 * rim * base_amount * transmitted
+    pixels = np.rint(np.clip(composite, 0, 255)).astype(np.uint8)
+    rl.cpu.target_raylib()
+    rl.cpu.blit(pixels, width, height, 4*width, False, rl.Rectangle(0, 0, width, height), rect, rl.Vector2(0, 0), 0., rl.WHITE, True)
+
   def draw(self, rect: rl.Rectangle, opacity: float) -> None:
     """Inside the frame: the composed widget, rounded, feathered and faded."""
-    if self._widget is None or self._shader is None:
+    if self._widget is None or (self._shader is None and not self._software):
       return
-    assert self._widget_size is not None
+    if self._software:
+      self._draw_software(rect, opacity)
+    else:
+      self._draw_gpu(rect, opacity)
+    self._draw_map_status(rect, opacity)
+
+  def _draw_gpu(self, rect, opacity):
+    shader, widget = self._shader, self._widget
+    assert self._widget_size is not None and shader is not None and widget is not None
     width, height = self._widget_size
     size, radius, feather, alpha = self._uniform_values
     size.x, size.y = width, height
@@ -920,18 +977,20 @@ class MapOverlay:
     feather[0] = max(10.0, min(width, height) * 0.07)
     alpha[0] = max(0.0, min(1.0, opacity))
     rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
-    rl.begin_shader_mode(self._shader)
+    rl.begin_shader_mode(shader)
     try:
       # Typed pointers: pyray drops float arrays and by-value structs passed as uniform data.
       vec2, scalar = rl.ShaderUniformDataType.SHADER_UNIFORM_VEC2, rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT
       for name, value, kind in (("size", size, vec2), ("radius", radius, scalar), ("feather", feather, scalar), ("opacity", alpha, scalar)):
-        rl.set_shader_value(self._shader, self._uniforms[name], value, kind)
+        rl.set_shader_value(shader, self._uniforms[name], value, kind)
       if self._guidance is not None:
-        rl.set_shader_value_texture(self._shader, self._uniforms["guidance"], self._guidance.texture)
-      rl.draw_texture_pro(self._widget.texture, rl.Rectangle(0, 0, width, height), rect, rl.Vector2(0, 0), 0, rl.WHITE)
+        rl.set_shader_value_texture(shader, self._uniforms["guidance"], self._guidance.texture)
+      rl.draw_texture_pro(widget.texture, rl.Rectangle(0, 0, width, height), rect, rl.Vector2(0, 0), 0, rl.WHITE)
     finally:
       rl.end_shader_mode()
       rl.end_blend_mode()
+
+  def _draw_map_status(self, rect, opacity):
     if self._raster_drawn:
       self._draw_attribution(rect)
     if self.status == "waiting":

@@ -56,6 +56,22 @@ func TestRussianDistrictCoverage(t *testing.T) {
 	}
 }
 
+func TestManagedRegionDoesNotAllocateTileNames(t *testing.T) {
+	menu, err := settings.BundledDownloadMenu()
+	if err != nil {
+		t.Fatal(err)
+	}
+	canada := menu["nation"]["CA"]
+	allocs := testing.AllocsPerRun(10, func() {
+		if region := managedRegion("nation", "CA", canada); !region.Available || region.Groups != 765 {
+			t.Fatalf("Canada: %+v", region)
+		}
+	})
+	if allocs > 10 {
+		t.Fatalf("listing one region allocated %.0f objects", allocs)
+	}
+}
+
 // Province coverage comes from the pinned Geofabrik extract envelopes. Every
 // envelope must survive outward grid alignment without losing any edge.
 func TestCanadianProvinceCoverage(t *testing.T) {

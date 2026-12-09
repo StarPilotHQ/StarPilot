@@ -375,7 +375,7 @@ def get_car_params_callback(rc, pm, msgs, fingerprint):
     can_msgs = ([CanData(can.address, can.dat, can.src) for can in m.can] for m in msgs if m.which() == "can")
     cached_params_raw = get_cache(params, "CarParamsCache")
     assert next(can_msgs, None), "CAN messages are required for fingerprinting"
-    assert os.environ.get("SKIP_FW_QUERY", False) or cached_params_raw is not None, \
+    assert os.environ.get("SKIP_FW_QUERY") or cached_params_raw is not None, \
             "Fingerprinting requires a verified CarParamsCache; convert source schemas or provide an explicit current vehicle fingerprint."
 
     def can_recv(wait_for_one: bool = False) -> list[list[CanData]]:

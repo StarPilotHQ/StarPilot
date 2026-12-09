@@ -473,7 +473,7 @@ class ArtifactCheckTest(unittest.TestCase):
                       b"644".ljust(8) + b"200".ljust(10) + b"`\n")
     archive = b"!<arch>\n" + archive_header + bytes(obj)
 
-    for name in ("openpilot/starpilot/ui/native/_raylib_extra.so", "openpilot/starpilot/flm/_primitive_walk.so",
+    for name in ("openpilot/starpilot/ui/native/_raylib_extra.so", "openpilot/starpilot/ui/native/_ribbon.so", "openpilot/starpilot/flm/_primitive_walk.so",
                  "openpilot/common/libparams_c.so", "openpilot/selfdrive/pandad/pandad",
                  "openpilot/system/loggerd/loggerd", "openpilot/system/loggerd/encoderd",
                  "msgq_repo/msgq/_ipc.so", "msgq_repo/msgq/visionipc/_visionipc.so",
@@ -558,20 +558,21 @@ class ArtifactCheckTest(unittest.TestCase):
         self.write(name, self.elf)
 
   def test_raylib_native_binding_required_and_valid(self):
-    name = "openpilot/starpilot/ui/native/_raylib_extra.so"
-    wrong = bytearray(self.elf)
-    struct.pack_into("<H", wrong, 18, 62)
-    for defect, data in (("missing", None), ("foreign", wrong), ("header_only", self.elf[:20])):
-      with self.subTest(defect=defect):
-        self.assertEqual(self.verify().returncode, 0)
-        if data is None:
-          (self.root / name).unlink()
-        else:
-          self.write(name, data)
-        result = self.verify()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(name, result.stderr)
-        self.write(name, self.elf)
+    for module in ("_raylib_extra", "_ribbon"):
+      name = f"openpilot/starpilot/ui/native/{module}.so"
+      wrong = bytearray(self.elf)
+      struct.pack_into("<H", wrong, 18, 62)
+      for defect, data in (("missing", None), ("foreign", wrong), ("header_only", self.elf[:20])):
+        with self.subTest(defect=defect):
+          self.assertEqual(self.verify().returncode, 0)
+          if data is None:
+            (self.root / name).unlink()
+          else:
+            self.write(name, data)
+          result = self.verify()
+          self.assertNotEqual(result.returncode, 0)
+          self.assertIn(name, result.stderr)
+          self.write(name, self.elf)
 
   def test_flm_native_binding_required_and_valid(self):
     names = ("_primitive_walk.binding.json", "_primitive_walk.so", "_primitive_walk.pyx", "native_primitives.py", "SConscript")

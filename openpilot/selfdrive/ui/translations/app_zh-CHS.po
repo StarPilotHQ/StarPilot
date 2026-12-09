@@ -1613,12 +1613,12 @@ msgid "Button {} · {}"
 msgstr "按键 {} · {}"
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
-msgstr "C4 琥珀色转向灯边框"
-
-#: openpilot/starpilot/ui/appearance_owner.py
 msgid "C4 red blind-spot border"
 msgstr "C4 红色盲区边框"
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 turn signal animation"
+msgstr "C4 转向灯动画"
 
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "CAN Bus Disconnected"

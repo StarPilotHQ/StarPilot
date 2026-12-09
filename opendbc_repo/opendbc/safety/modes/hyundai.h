@@ -89,7 +89,7 @@ static bool hyundai_non_scc_software_cruise_param(uint16_t param) {
     case 0x1020U: case 0x1820U: case 0x1420U: case 0x1C20U:
     case 0x1060U: case 0x1860U: case 0x1460U: case 0x1C60U:
     case 0x1061U: case 0x1861U: case 0x1461U: case 0x1C61U:
-    case 0x1871U: case 0x1C71U:
+    case 0x1071U: case 0x1471U: case 0x1871U: case 0x1C71U:
     case 0x1022U: case 0x1822U: case 0x1422U: case 0x1C22U:
       selected = true;
       break;
@@ -432,7 +432,7 @@ static bool hyundai_i30_fwd_packet(const CANPacket_t *msg) {
 static bool hyundai_i30_steer_tx(const CANPacket_t *msg, int desired_torque, bool steer_req) {
   bool tx = false;
   const uint32_t now = microsecond_timer_get();
-  const TorqueSteeringLimits i30_limits = HYUNDAI_LIMITS(90, 2, 3);
+  const TorqueSteeringLimits i30_limits = HYUNDAI_LIMITS(150, 2, 3);
   if (!hyundai_i30_can_steer(now) || !hyundai_i30_lkas_checksum_valid(msg)) {
     desired_torque_last = 0;
     rt_torque_last = 0;
@@ -784,7 +784,8 @@ static safety_config hyundai_init(uint16_t safety_param) {
     hyundai_long_main_policy = HYUNDAI_MAIN_TRACK;
   }
   classic_non_scc_aol_configure(param, false);
-  hyundai_kona_ev_label_cruise = (param == 0x1851U) || (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL);
+  const bool kona_ev_label_main = (param == 0x1051U) || (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL_MAIN);
+  hyundai_kona_ev_label_cruise = kona_ev_label_main || (param == 0x1851U) || (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL);
   blended_aol_configure(param);
   hyundai_blended_alpha = false;
 #ifdef ALLOW_DEBUG
@@ -969,6 +970,10 @@ static safety_config hyundai_init(uint16_t safety_param) {
       HYUNDAI_NON_SCC_HEV_ADDR_CHECK
       HYUNDAI_CLASSIC_AOL_LDA_RX_CHECKS
     };
+    static RxCheck hyundai_kona_ev_label_main_rx_checks[] = {
+      HYUNDAI_COMMON_RX_CHECKS(false)
+      HYUNDAI_CLASSIC_AOL_EV_MAIN_RX_CHECK
+    };
     static RxCheck hyundai_kona_ev_label_rx_checks[] = {
       HYUNDAI_COMMON_RX_CHECKS(false)
       HYUNDAI_CLASSIC_AOL_EV_MAIN_RX_CHECK
@@ -1010,7 +1015,9 @@ static safety_config hyundai_init(uint16_t safety_param) {
       SET_TX_MSGS(HYUNDAI_TX_MSGS, ret);
     }
     if (hyundai_non_scc) {
-      if (hyundai_kona_ev_label_cruise) {
+      if (kona_ev_label_main) {
+        SET_RX_CHECKS(hyundai_kona_ev_label_main_rx_checks, ret);
+      } else if (hyundai_kona_ev_label_cruise) {
         SET_RX_CHECKS(hyundai_kona_ev_label_rx_checks, ret);
       } else if (classic_non_scc_aol_ev) {
         if (classic_non_scc_aol_lda) {
@@ -1047,7 +1054,7 @@ static safety_config hyundai_init(uint16_t safety_param) {
   }
   hyundai_classic_scc_aol_rx_config(&ret, false);
   if ((classic_long_aol_param(param) && !classic_long_aol_enabled) ||
-      (!hyundai_non_scc_software_cruise && ((param == 0x1871U) || (param == 0x1C71U)))) {
+      (!hyundai_non_scc_software_cruise && ((param == 0x1071U) || (param == 0x1471U) || (param == 0x1871U) || (param == 0x1C71U)))) {
     const safety_config denied = {0};
     ret = denied;
   }

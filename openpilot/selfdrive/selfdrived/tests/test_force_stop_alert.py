@@ -1,4 +1,4 @@
-"""Force Stop hold uses fresh dedicated transport and clears on physical release."""
+"""Enhanced Stop hold uses fresh dedicated transport and clears on physical release."""
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
@@ -11,7 +11,7 @@ from openpilot.selfdrive.selfdrived.events import Events, ET, Alert, Priority
 from openpilot.starpilot.aol.runtime import AxisDecision
 from openpilot.starpilot.controllers.mode_actions import SwitchbackCooldown
 from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
-from openpilot.starpilot.longitudinal.force_stop_alert import HoldAlertState
+from openpilot.starpilot.longitudinal.enhanced_stop_alert import HoldAlertState
 
 NOW = 10_000_000_000
 

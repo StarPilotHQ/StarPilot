@@ -23,6 +23,8 @@ def automatic_trax_candidate(candidate, fingerprint, candidates, vin):
 
 
 def automatic_volt_candidate(candidate, fingerprint, candidates):
+  if candidate == CAR.CHEVROLET_VOLT_CC and volt_camera_cc_layout(fingerprint):
+    return CAR.CHEVROLET_VOLT_CAMERA_CC
   # Never replace an identified vehicle, firmware result, or explicit choice.
   # Only the known gateway/CC CAN collision can enter this refinement.
   if candidate is not None or set(candidates.get(CanBus.POWERTRAIN, ())) != {
@@ -44,6 +46,17 @@ def automatic_volt_candidate(candidate, fingerprint, candidates):
   # conventional; a flashed direct-long installation selects plain Volt OBD
   # explicitly and opts into alpha long. Never override that manual selection.
   return CAR.CHEVROLET_VOLT_CC
+
+
+def volt_camera_cc_layout(fingerprint):
+  pt = fingerprint.get(CanBus.POWERTRAIN, {})
+  cam = fingerprint.get(CanBus.CAMERA, {})
+  required = {0xBD: 7, 0xC9: 8, 0xD3: 2, 0xF1: 6, 0x130: 1, 0x17D: 6, 0x184: 8, 0x1C4: 8,
+              0x1E1: 7, 0x1F5: 8, 0x210: 4, 0x232: 8, 0x236: 5, 0x348: 5, 0x34A: 5, 0x3D1: 8}
+  return (all(pt.get(address) == length for address, length in required.items()) and
+          cam.get(0x180) == 4 and cam.get(0x320) == 6 and
+          not any(address in bus for bus in (pt, cam) for address in (0xBE, 0x201, 0x2FF, 0x370)) and
+          not any(messages for bus, messages in fingerprint.items() if bus not in (CanBus.POWERTRAIN, CanBus.CAMERA)))
 
 
 def automatic_volt_ascm_candidate(candidate, fingerprint, candidates, vin):

@@ -54,7 +54,8 @@ def test_failed_egl_camera_startup_uses_padded_nv12_texture_uploads(camera_type)
     def close(self):
       pass
 
-  with patch.object(camera, 'COMMA_HARDWARE', True), \
+  with patch.object(camera.rl, 'cpu', SimpleNamespace(software=False), create=True), \
+       patch.object(camera, 'COMMA_HARDWARE', True), \
        patch.object(camera, 'init_egl', return_value=False), \
        patch.object(camera, 'VisionIpcClient', side_effect=lambda *a, **k: Mock(width=4, stride=8, height=2)), \
        patch.object(compact, 'VisionIpcClient', side_effect=lambda *a, **k: Mock(width=4, stride=8, height=2)), \
@@ -96,7 +97,8 @@ def test_successful_egl_keeps_external_texture_shader(camera_type):
       pass
 
   placeholder = Mock(id=2)
-  with patch.object(camera, 'COMMA_HARDWARE', True), \
+  with patch.object(camera.rl, 'cpu', SimpleNamespace(software=False), create=True), \
+       patch.object(camera, 'COMMA_HARDWARE', True), \
        patch.object(camera, 'init_egl', return_value=True), \
        patch.object(camera, 'VisionIpcClient', return_value=Mock()), \
        patch.object(compact, 'VisionIpcClient', return_value=Mock()), \

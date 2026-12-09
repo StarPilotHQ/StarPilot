@@ -223,6 +223,8 @@ struct StarPilotCarState @0xf35cc4560bbf6ec2 {
   steeringLimitInfo @39 :StarPilotCarControl.SteeringLimitInfo;
   toyotaCruise @38 :ToyotaCruise;
   gmRegenGear @40 :Bool;
+  toyotaDashGap @41 :UInt8;  # 0 unavailable, 1 far, 2 medium, 3 close
+  toyotaRadarBrakeHold @42 :Bool;  # paired carState is in the brake-only Prius radar hold
 
   struct ToyotaCruise {
     version @0 :UInt16;
@@ -282,6 +284,7 @@ struct StarPilotLongitudinalPlan @0xda96579883444c35 {
   forceStopEpisodeMonoTime @6 :UInt64;
   departureAlertKind @7 :UInt8; # 0: none, 1: green-light advisory, 2: lead departing
   departureAlertMonoTime @8 :UInt64; # Original advisory model-source timestamp, ns
+  extraBoostMps2 @9 :Float32;
 }
 
 struct SlcState @0xa1680744031fdb2d {

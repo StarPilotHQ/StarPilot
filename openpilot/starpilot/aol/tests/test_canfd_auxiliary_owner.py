@@ -44,7 +44,7 @@ def test_recorded_sportage_layout_arms_from_lkas_without_changing_saved_action()
   assert cp.flags == 8206 and cp.safetyConfigs[-1].safetyParam == 0x2c
   assert cp.safetyConfigs[0].safetyModel == 'noOutput' and len(cp.safetyConfigs) == 2
   assert qualified_long(cp)
-  owner = SimpleNamespace(vehicle_params=lambda: cp, configuration_vehicle=lambda: False,
+  owner = SimpleNamespace(params=None, vehicle_params=lambda: cp, configuration_vehicle=lambda: False,
                           configuration_longitudinal=lambda: False, longitudinal_available=lambda: True)
   assert 'Toggle AOL' in WheelFeature(owner).choices('LKASButtonControl')
   mark(cp)

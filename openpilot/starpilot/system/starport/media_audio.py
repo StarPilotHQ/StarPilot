@@ -58,6 +58,7 @@ PIPE_SIZE = 1048576                         # ~5.5 s, so a late read does not ma
 PIPE_PAGE = 4096
 MAX_WINDOW = 16
 SILENCE_LEVEL = 16                          # peak sample magnitude treated as silence
+MUSIC_GAP = 0.25                            # seconds without music before alerts play over silence
 RELEASE_AFTER = 8.0                         # seconds of silence before giving the speakers back
 STEP_TIMEOUT = 3.0
 ACK_STALL = 3.0
@@ -212,6 +213,58 @@ def pause_music() -> None:
   music_control('pause')
 
 
+class AlertPipeSource(PipeSource):
+  def __init__(self, path, routed, log: Callable[..., None], clock: Callable[[], float] = time.monotonic):
+    super().__init__(path, routed)
+    self.log, self.clock = log, clock
+    self.mixer = None
+    self.prefs = None
+    self.deliverable = False
+    self.open_failed = False
+    self.music_at = self.read_at = 0.0
+
+  def active(self, now):
+    refresh = now - self.checked >= 1.0
+    active = super().active(now)
+    if active and refresh:
+      from openpilot.starpilot.soloist import preferences
+      self.prefs = preferences.load()
+    if not (active and self.deliverable and self.prefs is not None and self.prefs.car_alerts):
+      self.close_mixer()
+    elif self.mixer is None and refresh:
+      from openpilot.starpilot.audio.starport_alerts import AlertMixer
+      try:
+        self.mixer = AlertMixer.open()
+        self.open_failed = False
+      except (OSError, ValueError) as error:
+        if not self.open_failed:
+          self.log('media_audio_alert_mixer_failed', error=repr(error))
+        self.open_failed = True
+    return active
+
+  def read(self, limit):
+    data = super().read(limit)
+    now = self.clock()
+    elapsed, self.read_at = now - self.read_at, now
+    if data:
+      self.music_at = now
+    prefs = self.prefs
+    if self.mixer is None or prefs is None:
+      return data
+    # Paused music: play pending alerts over real-time silence.
+    fill = int(min(elapsed, 0.25) * BYTES_PER_SECOND) if now - self.music_at > MUSIC_GAP else 0
+    return self.mixer.mix(data, prefs.alert_volume, prefs.duck_alerts, prefs.duck_level, fill)
+
+  def close_mixer(self):
+    if self.mixer is not None:
+      self.mixer.sock.close()
+      self.mixer = None
+
+  def close(self):
+    self.close_mixer()
+    super().close()
+
+
 class MediaAudio:
   def __init__(self, session, channel: int, config_index: int, source, log: Callable[..., None],
                pause: Callable[[], None] = pause_music, clock: Callable[[], float] = time.monotonic,
@@ -248,7 +301,7 @@ class MediaAudio:
       return None
     if source is None:
       from openpilot.starpilot.soloist.backend import starport_pipe
-      source = PipeSource(starport_pipe(), routed)
+      source = AlertPipeSource(starport_pipe(), routed, log)
     channel, index, codec = found
     return cls(session, channel, index, source, log, codec=codec, **kwargs)
 
@@ -260,15 +313,21 @@ class MediaAudio:
       self._event('state', state=state, previous=self.state)
     self.state = state
     self.deadline = self.clock() + timeout if timeout else 0.0
+    if state == 'unavailable':
+      self.source.close()
 
   # ------------------------------------------------------------------ loop
   def service(self) -> None:
     if self.track_info is not None:
       self.track_info.service()
+    if self.state == 'unavailable':
+      return
     now = self.clock()
     if self.state == 'playing' and self.last_service is not None:
       self.max_gap = max(self.max_gap, now - self.last_service)
     self.last_service = now
+    self.source.deliverable = (self.state in ('ready', 'focus_wait', 'playing') and not self.car_paused
+                               and (self.state != 'ready' or now >= self.retry_at))
     active = self.source.active(now)
     if not active:
       self.buffer.clear()

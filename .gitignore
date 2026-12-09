@@ -144,3 +144,4 @@ openpilot/selfdrive/modeld/models/*.unchunked
 # Local Google Play resolver build output (source and lockfile are versioned).
 
 openpilot/starpilot/flm/_primitive_walk.cpp
+openpilot/starpilot/ui/native/_ribbon.cpp

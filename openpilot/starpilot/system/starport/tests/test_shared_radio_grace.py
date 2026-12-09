@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from openpilot.starpilot.system.starport import reconnect_notice
+from openpilot.starpilot.system.starport import car_profiles, reconnect_notice
 from openpilot.starpilot.system.starport.bugsink_diagnosis import stream_loss_kind
 from openpilot.starpilot.system.starport import supervisor as supervisor_module
 from openpilot.starpilot.system.starport.session import ProjectionSession, SharedRadioStall
@@ -31,6 +31,21 @@ def test_no_radio_change_keeps_the_standard_limit(identity):
     session.check_progress(now=sent + ProjectionSession.ACK_TIMEOUT + 0.05)
   assert not isinstance(raised.value, SharedRadioStall)
   end_session(session, hu)
+
+
+def test_unofficial_dongle_ack_limit_replaces_the_standard_one(identity):
+  hu, session, sent = stalled(identity, False)
+  session.ack_timeout = 6.0
+  session.check_progress(now=sent + ProjectionSession.ACK_TIMEOUT + 0.05)
+  session.check_progress(now=sent + 5.9)
+  with pytest.raises(TimeoutError, match="6.0 s") as raised:
+    session.check_progress(now=sent + 6.05)
+  assert not isinstance(raised.value, SharedRadioStall)
+  end_session(session, hu)
+
+
+def test_unofficial_dongle_ack_limit_stays_under_the_shared_radio_grace():
+  assert car_profiles.tuning({"car_profile_override": "unofficial"})["ack_timeout_s"] < ProjectionSession.ACK_GRACE_TIMEOUT
 
 
 def test_radio_change_waits_up_to_the_grace_limit(identity):

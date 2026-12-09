@@ -59,11 +59,13 @@ class CarState(CarStateBase):
     self.angle_offset = FirstOrderFilter(None, 60.0, DT_CTRL, initialized=False)
     self.dashboard_limit = LimitTracker()
 
+    self.rav4_pedal_driver_input = pedal.supports_standstill_resume(CP)
     self.pedal_ready = False
     self.lkas_button = 0
     self.distance_button = 0
 
     self.pcm_follow_distance = 0
+    self.sync_dashboard_gap = False
 
     self.acc_type = 1
     self.pcm_acc_status = 0
@@ -292,7 +294,7 @@ class CarState(CarStateBase):
                                 else cp_acc.vl["ACC_CONTROL"]["DISTANCE"])
       buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
 
-    if self.CP.carFingerprint == CAR.TOYOTA_SIENNA_4TH_GEN:
+    if self.CP.carFingerprint == CAR.TOYOTA_SIENNA_4TH_GEN and not self.sync_dashboard_gap:
       prev_distance_button = self.distance_button
       self.distance_button = cp.vl["PCM_CRUISE_4"]["DISTANCE"]
       buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
@@ -346,7 +348,11 @@ class CarState(CarStateBase):
       stamp = cp_pedal.ts_nanos.get("GAS_SENSOR", {}).get("STATE", 0)
       self.pedal_ready = bool(cp_pedal.pedal_valid and stamp > 0 and 0 <= cp_pedal._last_update_nanos - stamp <= 200_000_000)
       pedal_gas = (cp_pedal.vl['GAS_SENSOR']['INTERCEPTOR_GAS'] + cp_pedal.vl['GAS_SENSOR']['INTERCEPTOR_GAS2']) / 2 > 805
-      ret.gasPressed = (ret.gasPressed or pedal_gas) if composite_pedal else pedal_gas
+      # On this RAV4, the PCM gas bit includes throttle requested by the interceptor.
+      if not composite_pedal or (self.rav4_pedal_driver_input and self.pedal_ready):
+        ret.gasPressed = pedal_gas
+      else:
+        ret.gasPressed |= pedal_gas
       ret.accFaulted = ret.accFaulted or not self.pedal_ready
     ret.buttonEvents = buttonEvents
     timestamp, expiry = parser_expiry(cp_cam, "RSA1", "TSGN1")

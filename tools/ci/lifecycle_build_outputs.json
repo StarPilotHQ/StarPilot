@@ -183,6 +183,10 @@
     "recipe": "openpilot/starpilot/ui/native/SConscript",
     "required_tracked": true
   },
+  "openpilot/starpilot/ui/native/_ribbon.so": {
+    "recipe": "openpilot/starpilot/ui/native/SConscript",
+    "required_tracked": true
+  },
   "openpilot/system/loggerd/bootlog": {
     "recipe": "openpilot/system/loggerd/SConscript",
     "required_tracked": true

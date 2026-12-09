@@ -592,6 +592,17 @@ class SoftwareOperationsTest(unittest.TestCase):
       self.owner.snapshot()
       self.assertEqual(recent.call_count, 12)
 
+  def test_update_anyway_requires_a_failed_conflict_for_this_target(self):
+    from openpilot.starpilot.software.fast_update import CONFLICT_WARNING
+    self.denied("update-anyway", 409, "release")
+    self.act("update", "release")
+    self.params.put("UpdateFailedCount", 1, block=True)
+    self.params.put("LastUpdateException", CONFLICT_WARNING, block=True)
+    self.assertTrue(self.owner.snapshot()["canUpdateAnyway"])
+    self.denied("update-anyway", 409, "main")
+    self.act("update-anyway", "release")
+    self.assertEqual(self.process.sent, ["update", "update-anyway"])
+
   def test_unified_update_pins_source_and_tracks_completion(self):
     result = self.act("update", "release")
     self.assertEqual(result["request"]["action"], "update")

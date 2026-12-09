@@ -268,3 +268,51 @@ def test_smoothing_capability_independent_of_controller_type():
     # curvature command before any controller consumes it.
     np.testing.assert_array_equal(_run(HighwayCorrectionGain(), raw, gain=1.), raw)
     assert np.max(np.abs(_run(HighwayCorrectionGain(), raw, gain=.37)[-1000:])) < np.max(np.abs(raw[-1000:]))
+
+
+def test_hkg_gen5w_hda2_torque_default_and_saved_value(tmp_path):
+  from opendbc.car import structs
+  from opendbc.car.hyundai.values import CAR, HyundaiFlags
+  from openpilot.selfdrive.controls.lib.highway_correction_gain import default_strength
+  from openpilot.starpilot.lateral.live_preferences import LiveSteeringPreferences
+  from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
+
+  params = type("P", (), {"get_param_path": lambda self, key: str(tmp_path / key)})()
+  cp = structs.CarParams.new_message()
+  cp.steerControlType = 'torque'
+  cp.carFingerprint = CAR.KIA_EV6
+  cp.init('safetyConfigs', 1)[0].safetyModel = 'hyundaiCanfd'
+  cp.flags = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_LKA_STEER_MSG)
+  assert default_strength(cp) == 65
+  assert math.isclose(read_gain(params, cp), .415)
+  reader = LiveSteeringPreferences(params, cp)
+  assert math.isclose(reader.current.highway_gain, .415)
+  owner = FeatureSettingsOwner(params, lambda _: True, vehicle_fingerprint=lambda: cp.carFingerprint,
+                               vehicle_params=lambda: cp, maps_available=lambda: False)
+  row = owner._highway_smoothing_row(True)
+  assert row.available
+  assert (row.value, row.default_value) == ('65', '65')
+  path = tmp_path / KEY
+  for raw, expected in ((b'10.0', 1.), (b'7', .7), (b'nan', 1.)):
+    path.write_bytes(raw)
+    assert read_gain(params, cp) == expected
+    assert reader._read().highway_gain == expected
+    assert path.read_bytes() == raw
+  path.write_bytes(b'10.0')
+  row = owner._highway_smoothing_row(True)
+  assert (row.value, row.default_value) == ('0', '65')
+  path.unlink()
+
+  cp.flags = int(HyundaiFlags.CANFD)
+  assert default_strength(cp) == 0
+  cp.flags |= int(HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.CCNC)
+  assert default_strength(cp) == 0
+  cp.flags &= ~int(HyundaiFlags.CCNC)
+  cp.steerControlType = 'angle'
+  assert default_strength(cp) == 0
+  cp.steerControlType = 'torque'
+  cp.carFingerprint = 'OTHER'
+  assert default_strength(cp) == 0
+  cp.carFingerprint = CAR.HYUNDAI_PALISADE_2023
+  cp.flags = int(HyundaiFlags.CANFD_LKA_STEER_MSG)
+  assert default_strength(cp) == 65

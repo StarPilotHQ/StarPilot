@@ -31,7 +31,7 @@ def test_actual_display_owner_gpu_default_save_stale_and_corrupt(tmp_path, profi
   'started,loading,manual_off,expected', [(True, True, False, True), (True, True, True, False), (True, False, False, False), (False, True, False, False)]
 )
 def test_actual_native_wake_gpu_is_onroad_only_and_manual_off_wins(started, loading, manual_off, expected):
-  device = native.Device.__new__(native.Device)
+  device = native.Device()
   device._ignition = False
   device._awake = True
   device._screen_off = manual_off
@@ -51,7 +51,7 @@ def test_actual_native_wake_gpu_is_onroad_only_and_manual_off_wins(started, load
     patch.object(native.time, 'monotonic', return_value=10),
   ):
     device._update_wakefulness()
-  device._set_awake.assert_called_once_with(expected)
+  device._set_awake.assert_called_once_with(expected, after_frame=False)
 
 
 def test_gpu_row_absent_on_unsupported_device(tmp_path):

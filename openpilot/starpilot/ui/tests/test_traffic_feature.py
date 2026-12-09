@@ -49,9 +49,9 @@ class TrafficFeatureTests(unittest.TestCase):
     self.assertTrue(self.owner.apply(required_change(self.row(FOLLOW))))
     self.assertEqual(self.params.get(FOLLOW), 0.8)
     jerk = self.row("TrafficJerkAcceleration")
-    self.assertEqual((jerk.value, jerk.minimum, jerk.maximum, jerk.step, jerk.unit), ("100.0", 25.0, 200.0, 5.0, "%"))
+    self.assertEqual((jerk.value, jerk.minimum, jerk.maximum, jerk.step, jerk.unit), ("50.0", 25.0, 200.0, 5.0, "%"))
     self.assertTrue(self.owner.apply(required_change(jerk)))
-    self.assertEqual(self.params.get("TrafficJerkAcceleration"), 105.0)
+    self.assertEqual(self.params.get("TrafficJerkAcceleration"), 55.0)
     self.assertEqual(read_traffic_settings(self.params).follow[0], 0.75)
     category = self.owner.snapshot("traffic/braking", parked=True, system_long=True, lateral_context=False, metric=False)
     preset = category.rows[0]

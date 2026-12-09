@@ -1057,7 +1057,7 @@ export const ModelsPage = {
 
           <div v-if="!sorted.length" class="gx-empty">No models match these filters. <button type="button" class="gx-btn gx-btn--tonal" @click="clearFilters">Show all models</button></div>
           <ul v-else class="gx-model-list" aria-label="Models">
-            <li class="gx-model-item" :class="{'gx-model-item--pair': driveMode === 'pair', 'gx-model-card--polaris': isPolaris(m), 'gx-model-card--selected': rowState(m) === 'active'}" v-for="m in visibleModels" :key="m.value">
+            <li class="gx-model-item" :class="{'gx-model-item--pair': driveMode === 'pair', 'gx-model-card--polaris': isPolaris(m), 'gx-model-card--chronos': m.value === 'chronos', 'gx-model-card--selected': rowState(m) === 'active'}" v-for="m in visibleModels" :key="m.value">
               <template v-if="driveMode === 'pair'">
                 <div class="gx-model-item__row gx-model-item__row--pair">
                   <div class="gx-model-item__ver">
@@ -1066,7 +1066,7 @@ export const ModelsPage = {
                   <div class="gx-model-item__main">
                     <div class="gx-model-item__title">
                       <strong v-if="isPolaris(m)" :title="m.value"><span class="gx-model-card__title">{{ polarisTitleParts(m)[0] }}</span><span>{{ polarisTitleParts(m)[1] }}</span></strong>
-                      <strong v-else :title="m.value">{{ m.label || m.value }}</strong>
+                      <strong v-else :title="m.value" :class="{'gx-model-card__title': m.value === 'chronos'}">{{ m.label || m.value }}</strong>
                       <button v-if="isPolaris(m)" type="button" class="gx-icon-btn gx-model-about" aria-label="About Polaris models" title="About Polaris models" @click="polarisAbout = true"><i class="bi bi-question-circle" aria-hidden="true"></i></button>
                     </div>
                     <div class="gx-model-item__meta">
@@ -1078,6 +1078,7 @@ export const ModelsPage = {
                       <span v-if="isPairable(m)" class="gx-model-tag gx-model-tag--pair" title="An eGPU variant is published, so this model can be part of a model pair"><i aria-hidden="true" class="bi bi-bezier2"></i> Pairable</span>
                       <span v-else class="gx-chip">Single-model only</span>
                       <span v-if="isPolaris(m)" class="gx-chip gx-polaris-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> StarPilot Custom</span>
+                      <span v-if="m.value === 'chronos'" class="gx-chip gx-chronos-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> Chubbs Custom</span>
                       <span v-if="m.communityFavorite" class="gx-chip">Community Favorite</span>
                     </div>
                   </div>
@@ -1155,10 +1156,11 @@ export const ModelsPage = {
                 <div class="gx-model-item__main">
                   <div class="gx-model-item__title">
                     <strong v-if="isPolaris(m)" :title="m.value"><span class="gx-model-card__title">{{ polarisTitleParts(m)[0] }}</span><span>{{ polarisTitleParts(m)[1] }}</span></strong>
-                    <strong v-else :title="m.value">{{ m.label || m.value }}</strong>
+                    <strong v-else :title="m.value" :class="{'gx-model-card__title': m.value === 'chronos'}">{{ m.label || m.value }}</strong>
                     <span v-if="isPolaris(m)" class="gx-chip gx-polaris-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> StarPilot Custom</span>
                     <button v-if="isPolaris(m)" type="button" class="gx-icon-btn gx-model-about" aria-label="About Polaris models" title="About Polaris models" @click="polarisAbout = true"><i class="bi bi-question-circle" aria-hidden="true"></i></button>
-                    <span v-if="m.communityFavorite" class="gx-chip">Community Favorite</span>
+                    <span v-if="m.value === 'chronos'" class="gx-chip gx-chronos-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> Chubbs Custom</span>
+                      <span v-if="m.communityFavorite" class="gx-chip">Community Favorite</span>
                     <span v-if="pairableFilter && isPairable(m)" class="gx-model-tag gx-model-tag--pair" title="An eGPU variant is published, so this model can be part of a model pair"><i aria-hidden="true" class="bi bi-bezier2"></i> Pairable</span>
                   </div>
                   <div class="gx-model-item__meta">

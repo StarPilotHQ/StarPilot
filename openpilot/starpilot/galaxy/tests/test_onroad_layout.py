@@ -100,6 +100,7 @@ class TestOnroadLayoutOwner(unittest.TestCase):
   def test_v1_read_is_non_mutating_and_widget_colors_save_with_source_revision(self):
     old = default_document()
     old['version'] = 1
+    old['layouts']['large']['cruise_limits'].update(x=88, y=75)
     del old['layouts']['large']['cem_gauge']  # Version 1 predates the CEM gauge.
     del old['widgetColors']
     del old['roadColors']
@@ -114,7 +115,8 @@ class TestOnroadLayoutOwner(unittest.TestCase):
     self.assertTrue(snapshot['valid'])
     self.assertEqual(path.read_bytes(), raw)
     expected_layouts = copy.deepcopy(old['layouts'])
-    expected_layouts['large']['cem_gauge'] = default_document()['layouts']['large']['cem_gauge']
+    for key in ('cem_gauge', 'cruise_limits'):
+      expected_layouts['large'][key] = default_document()['layouts']['large'][key]
     for profile, placements in expected_layouts.items():
       placements['steering_wheel']['size'] = default_document()['layouts'][profile]['steering_wheel']['size']
     self.assertEqual(snapshot['document']['layouts'], expected_layouts)
@@ -248,7 +250,7 @@ class TestOnroadLayoutDisplay(unittest.TestCase):
     from unittest import mock
     with mock.patch('openpilot.starpilot.galaxy.onroad_layout.AppearanceOwner.apply', return_value=False):
       saved = self.save(snapshot, SignalMetrics='On')
-    self.assertEqual(saved['failed'], ['C4 amber signal border'])
+    self.assertEqual(saved['failed'], ['C4 turn signal animation'])
     self.assertEqual(Path(self.params.get_param_path('BlindSpotMetrics')).read_bytes(), b'bad')
     self.assertIsNotNone(self.params.get(PARAM_KEY), 'the layout itself still saved')
 
@@ -324,7 +326,7 @@ class TestOnroadLayoutHttp(unittest.TestCase):
     reset = {'revision': reread['revision'], 'document': {**reread['document'], 'borderWidth': 100}}
     reset_code, reset_saved, _ = self.request('/api/ui/layout', reset, cookie)
     self.assertEqual(reset_code, 200)
-    self.assertEqual(reset_saved['document'], initial)
+    self.assertEqual(reset_saved['document'], {**initial, 'borderWidth': 100})
 
   def test_mutation_requires_origin_session_and_unique_fields(self):
     cookie = self.login()

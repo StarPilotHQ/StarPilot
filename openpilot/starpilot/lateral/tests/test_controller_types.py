@@ -227,3 +227,30 @@ def test_gateway_golf_upgrades_once_and_can_keep_stock_pid(tmp_path, automatic, 
   fingerprints[0].pop(0xAD, None)
   fingerprints[0][0x187] = 8
   assert prepare_controller(golf(), None).lateralTuning.which() == 'pid'
+
+
+@pytest.mark.parametrize('identity', ('SUBARU_CROSSTREK_2018', 'SUBARU_IMPREZA'))
+def test_early_subaru_defaults_to_torque_and_can_keep_stock_pid(identity):
+  cp = factory(identity)
+  baseline = cp.to_dict()
+  legacy = json.dumps({'version': 1, 'vehicles': {identity: {'brand': 'subaru', 'mode': 'standard'}}}).encode()
+  for raw in (None, legacy):
+    torque = VehicleStartupPreferences(controller_selection=raw).prepare(factory(identity))
+    choice = selection_from_bytes(torque.as_reader(), raw)
+    assert choice.mode == ControllerMode.STANDARD and choice.force_torque
+    assert torque.lateralTuning.which() == 'torque'
+    actual = torque.to_dict()
+    actual['lateralTuning'] = baseline['lateralTuning']
+    assert actual == baseline
+
+  saved_pid = replace_mode(legacy, torque.as_reader(), ControllerMode.STANDARD)
+  assert parse_document(saved_pid)['vehicles'][identity]['forceTorque'] is False
+  assert prepare_controller(factory(identity), saved_pid).to_dict() == baseline
+  assert prepare_controller(factory(identity), b'{}').to_dict() == baseline
+
+
+def test_subaru_torque_default_excludes_other_profiles_and_unqualified_early_cars():
+  assert prepare_controller(factory('SUBARU_IMPREZA_2020'), None).lateralTuning.which() == 'pid'
+  cp = factory('SUBARU_CROSSTREK_2018')
+  cp.safetyConfigs[0].safetyParam = 0
+  assert prepare_controller(cp, None).lateralTuning.which() == 'pid'

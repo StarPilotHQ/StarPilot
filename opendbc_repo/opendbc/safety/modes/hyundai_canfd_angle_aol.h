@@ -83,6 +83,7 @@ static inline bool hyundai_canfd_angle_aol_param(uint16_t param) {
     case 0x722AU:
     case 0x7809U:
     case 0x7829U:
+    case 0x7891U:
       result = true;
       break;
     default:

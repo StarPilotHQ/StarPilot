@@ -71,6 +71,7 @@ def test_inference_failure_uses_runner_identity(runner_chestnut, stored_active):
   receipt = Mock()
   chestnut_state = SimpleNamespace(big=True)
   env: dict = {"model": failed_model, "small_model": small_model, "params": params, "receipt_owner": receipt,
+             "CatalogModelState": type("CatalogModelState", (), {}),
              "chestnut_state": chestnut_state, "run_count": 1, "ModelConstants": SimpleNamespace(MODEL_RUN_FREQ=20),
              "SERVICE_LIST": {"chestnutGpuState": SimpleNamespace(frequency=1)}, "bufs": {}, "transforms": {}, "inputs": {},
              "small_prepared": object(), "ModelVariant": ModelVariant, "jetlink_model": None, "drop_chestnut": Mock(), "cloudlog": Mock()}
@@ -104,6 +105,7 @@ def test_remote_inference_failure_does_not_change_chestnut_status():
   small_model = SimpleNamespace(chestnut=False, model_id="fallback-small")
   params, receipt = Mock(), Mock()
   env = {"model": failed_model, "small_model": small_model, "params": params, "receipt_owner": receipt,
+         "CatalogModelState": type("CatalogModelState", (), {}),
          "chestnut_state": None, "run_count": 1, "bufs": {}, "transforms": {}, "inputs": {},
          "small_prepared": object(), "ModelVariant": ModelVariant, "jetlink_model": failed_model, "drop_chestnut": Mock(), "cloudlog": Mock()}
   execute([fallback], env)

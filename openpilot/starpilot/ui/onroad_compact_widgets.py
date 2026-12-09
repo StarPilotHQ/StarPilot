@@ -9,12 +9,13 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_circle_gradient_legacy, rl
 
 from opendbc.car.structs import car
+from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.mici.onroad import confidence_colors
-from openpilot.starpilot.ui.onroad_customization import offset as widget_offset, placement, rgba, widget_size
+from openpilot.starpilot.ui.onroad_customization import placement, rgba, widget_size
 from openpilot.starpilot.ui.onroad_state import AlertSize, ObservationKind, OnroadState, is_lane_change_notice, manual_slc_confirmation
 from openpilot.starpilot.ui.onroad_curve import controlling as curve_controlling
 from openpilot.starpilot.ui.onroad_conditional import reason as conditional_reason, status as conditional_status, stop_active, stop_observed
@@ -23,6 +24,7 @@ from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
 from openpilot.starpilot.ui.wheel_feedback import WheelFeedbackFade
 from openpilot.starpilot.ui.speed_limit_widget import SpeedLimitWidget
 from openpilot.starpilot.ui.moon import draw_moon
+from openpilot.starpilot.ui.onroad_conditional import BOOST_COLOR, boost_displayed, draw_boost_arrow
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 
 
@@ -35,30 +37,6 @@ def _line(x1: float, y1: float, x2: float, y2: float, color: rl.Color, width: fl
   # The native primitive uses the same active GL transform as the Python API.
   # Keep geometry in logical coordinates and pass the current color every draw.
   rl.draw_line_ex(*_line_points(x1, y1, x2, y2), width, color)
-
-
-def _curve_center(t: float) -> tuple[float, float]:
-  points = ((-2, 24), (-3, 9), (-1, -9), (4, -24))
-  u = 1 - t
-  x = u**3 * points[0][0] + 3 * u**2 * t * points[1][0] + 3 * u * t**2 * points[2][0] + t**3 * points[3][0]
-  y = u**3 * points[0][1] + 3 * u**2 * t * points[1][1] + 3 * u * t**2 * points[2][1] + t**3 * points[3][1]
-  return x, y
-
-
-_CURVE_DASHES = tuple((_curve_center(start), _curve_center(end))
-                      for start, end in ((0.18, 0.28), (0.39, 0.50), (0.61, 0.72)))
-
-
-def draw_curve_road_icon(rect: rl.Rectangle) -> None:
-  cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
-  blue = rl.Color(112, 192, 216, 255)
-  def point(x: float, y: float) -> rl.Vector2:
-    return rl.Vector2(cx + x, cy + y)
-  for x in (-18, 14):
-    rl.draw_spline_segment_bezier_cubic(point(x, 24), point(x - 1, 9),
-                                        point(x + 1, -9), point(x + 6, -24), 3, rl.WHITE)
-  for start, end in _CURVE_DASHES:
-    _line(cx + start[0], cy + start[1], cx + end[0], cy + end[1], blue, 4)
 
 
 def draw_stop_light_icon(rect: rl.Rectangle) -> None:
@@ -163,13 +141,14 @@ class CompactHudRenderer:
   def render_max_speed(self, state: OnroadState) -> None:
     set_speed_alpha = self._set_speed_opacity(state, (state.observed_ns or time.monotonic_ns()))
     cruise = "–" if state.cruise_kph is None else str(round(state.cruise_kph if state.metric else state.cruise_kph * 0.621371))
-    mx, my = widget_offset(state.customization, "compact", "max_speed")
+    pos = placement(state.customization, "compact", "max_speed")
+    mx, my = pos["x"], pos["y"]
     if set_speed_alpha > 0.01 and placement(state.customization, "compact", "max_speed")["enabled"]:
       shadow = rl.Color(0, 0, 0, int(255 / 2 * set_speed_alpha))
       try:
         rl.draw_circle_gradient(rl.Vector2(81 + mx, 81 + my), 81, shadow, rl.BLANK)
       except (RuntimeError, TypeError):
-        rl.draw_circle_gradient(int(81 + mx), int(81 + my), 81, shadow, rl.BLANK)
+        draw_circle_gradient_legacy(int(81 + mx), int(81 + my), 81, shadow, rl.BLANK)
       red, green, blue, alpha = rgba(state.customization, "text", "compact", "max_speed")
       color = rl.Color(red, green, blue, int(alpha * 0.9 * set_speed_alpha))
       speed_size = 112
@@ -190,13 +169,14 @@ class CompactHudRenderer:
       self._wheel_alpha.x = 0.0
       self._wheel_y.x = 25.0
       wheel_alpha, wheel_y = 0.0, 25.0
-    wx, wy = widget_offset(state.customization, "compact", "steering_wheel")
+    pos = placement(state.customization, "compact", "steering_wheel")
     if ((state.alert.size == AlertSize.NONE or steer_warning) and wheel_alpha > 1 and
         placement(state.customization, "compact", "steering_wheel")["enabled"]):
       self.prepare()
+      assert self._wheel is not None
       size, _ = widget_size(state.customization, "compact", "steering_wheel")
       source = rl.Rectangle(0, 0, 50, 50)
-      dest = rl.Rectangle(21 + wx + size / 2, 176 + wy + size / 2 + wheel_y, size, size)
+      dest = rl.Rectangle(pos["x"] + size / 2, pos["y"] + size / 2 + wheel_y, size, size)
       origin = rl.Vector2(size / 2, size / 2)
       rl.draw_texture_pro(self._wheel, source, dest, origin, 0, rl.Color(*color, int(wheel_alpha)))
       highlight = int(wheel_alpha) if steer_warning else 0
@@ -251,6 +231,8 @@ class MiciSidebarWidgets:
     self.personality = PersonalityWidget(fonts)
     from openpilot.system.ui.lib.application import gui_app
     self._confidence_filter = FirstOrderFilter(-0.5, 0.5, 1 / gui_app.target_fps)
+    self._cue = self._cue_start = self._moon = self._curve_texture = None
+    self._ball_key = self._ball_start = self._ball_bottom = None
     self._confidence_drive_frame: int | None = None
     self._confidence_stamp_ns: int | None = None
 
@@ -277,49 +259,102 @@ class MiciSidebarWidgets:
     bounds = rl.Rectangle(position["x"], position["y"], 60, 80)
     self._personality(bounds, state)
 
-  def _conditional(self, center: rl.Rectangle, state: OnroadState) -> None:
+  def _cue_name(self, state: OnroadState) -> str:
     conditional = conditional_status(state)
+    experimental = state.experimental_enabled if state.e2e_selected is None else state.e2e_selected
+    full_e2e = experimental and state.conditional_configured in (None, ModeChoice.STOCK)
+    resting = 'gibbous' if full_e2e else 'chill'
     preview = state.visual_preview
     if state.e2e_slowdown == 'Stopping' or stop_active(state) or stop_observed(state):
-      self._stop_icon(center)
+      return 'stop'
     elif (preview is not None and preview.curve_curvature is not None and state.alert.size != AlertSize.FULL) or curve_controlling(state):
-      self._curve_icon(center)
+      return 'curve'
     elif state.e2e_preview_slowdown is not None and state.alert.size != AlertSize.FULL:
       match state.e2e_preview_slowdown:
         case 'Stopping':
-          self._stop_icon(center)
+          return 'stop'
         case 'Lead vehicle':
-          self._lead_icon(center)
+          return 'lead'
         case 'Curve':
-          self._curve_icon(center)
+          return 'curve'
         case _:
-          self._slowdown_icon(center)
+          return 'slowdown'
+    elif boost_displayed(state):
+      return 'boost'
     elif conditional is not None and self.fonts is not None:
-      family, _, color = conditional
+      family, _, _ = conditional
       reason = conditional_reason(state)
       icon = {'cem_stop': 'stop', 'cem_lead': 'lead', 'ccm_lead': 'lead',
               'cem_curve': 'curve', 'cem_signal': 'turn',
               'cem_speed': 'speed', 'cem_open_road': 'speed', 'cem_speed_limit': 'speed', 'ccm_speed': 'speed'}.get(reason)
       if family == 'E2E':
         icon = {'Lead vehicle': 'lead', 'Curve': 'curve', 'Slowing': 'slowdown'}.get(state.e2e_slowdown)
-      if icon == 'stop':
-        self._stop_icon(center)
-      elif icon == 'lead':
-        self._lead_icon(center)
-      elif icon == 'curve':
-        self._curve_icon(center)
-      elif icon == 'slowdown':
-        self._slowdown_icon(center)
-      elif icon == 'turn':
-        self._turn_icon(center, state)
-      elif icon == 'speed':
-        self._speed_icon(center, state)
+      if icon:
+        return icon
       elif family in ('CEM', 'E2E'):
-        self._chill_icon(center)
+        return resting
       else:
-        self._active_icon(center, color)
-    else:
-      self._chill_icon(center)
+        return 'active'
+    return resting
+
+  def _conditional(self, center: rl.Rectangle, state: OnroadState) -> None:
+    name = self._cue_name(state)
+    key = name
+    if name == 'turn':
+      signals = state.border_signals
+      key = (name, bool(signals and signals.left_blinker and not signals.right_blinker))
+    elif name == 'speed':
+      key = (name, state.speed_limit.speed_limit_mps, state.metric)
+    if state.alert.size != AlertSize.NONE:
+      self._cue_start = None
+    elif key != self._cue and self._cue is not None:
+      self._cue_start = rl.get_time()
+    self._cue = key
+    moving = False
+    if self._cue_start is not None:
+      t = min(1., (rl.get_time() - self._cue_start) / .36)
+      if t >= 1:
+        self._cue_start = None
+      elif rl.is_window_ready():
+        scale = .92 + .08*t*t*(3-2*t)
+        x, y = center.x + center.width/2, center.y + center.height/2
+        rl.rl_push_matrix()
+        rl.rl_translatef(x*(1-scale), y*(1-scale), 0)
+        rl.rl_scalef(scale, scale, 1)
+        moving = True
+    try:
+      draw = getattr(self, f'_{name}_icon')
+      if name in ('turn', 'speed'):
+        draw(center, state)
+      elif name == 'active':
+        conditional = conditional_status(state)
+        if conditional is not None:
+          draw(center, conditional[2])
+      else:
+        draw(center)
+    finally:
+      if moving:
+        rl.rl_pop_matrix()
+
+  def _boost_icon(self, rect: rl.Rectangle) -> None:
+    cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
+    draw_boost_arrow(rl.Rectangle(cx - 13, cy - 21, 26, 26))
+    if self.fonts is not None:
+      text = self.fonts.measure("BOOST", FontRole.BOLD, 11)
+      self.fonts.draw("BOOST", FontRole.BOLD, 11, cx - text.width / 2, cy + 10, BOOST_COLOR)
+
+  def _gibbous_icon(self, rect: rl.Rectangle) -> None:
+    if self._moon is None:
+      self._moon = rl.load_texture(str(Path(__file__).with_name('assets') / 'waxing_gibbous.png'))
+    rl.draw_texture_ex(self._moon, rl.Vector2(int(rect.x + rect.width/2 - 20), int(rect.y + rect.height/2 - 20)), 0., 1., rl.WHITE)
+
+  def close(self):
+    if self._moon is not None and rl.is_window_ready():
+      rl.unload_texture(self._moon)
+    self._moon = None
+    if self._curve_texture is not None and rl.is_window_ready():
+      rl.unload_texture(self._curve_texture)
+    self._curve_texture = None
 
   def _confidence_ball(self, rect: rl.Rectangle, state: OnroadState) -> None:
     radius = 18
@@ -337,6 +372,21 @@ class MiciSidebarWidgets:
     target = value if value is not None and (engaged or overriding) else -0.5
     confidence = self._confidence_filter.update(target)
     top, bottom = confidence_colors(confidence, engaged=value is not None and engaged, overriding=value is not None and overriding)
+    key = top.r, top.g, top.b
+    if value is None or overriding or not engaged or state.alert.size != AlertSize.NONE:
+      self._ball_start = None
+    elif self._ball_key is not None and key != self._ball_key:
+      self._ball_origin = self._ball_bottom
+      self._ball_start = rl.get_time()
+    self._ball_key = key
+    if self._ball_start is not None:
+      t = min(1., (rl.get_time() - self._ball_start) / .36)
+      if t == 1:
+        self._ball_start = None
+      else:
+        t = t*t*(3-2*t)
+        bottom = rl.color_lerp(self._ball_origin, bottom, t)
+    self._ball_bottom = bottom
     rl.draw_rectangle_gradient_v(int(center_x - radius), int(center_y - radius), 2 * radius, 2 * radius, top, bottom)
     outer = math.ceil(radius * math.sqrt(2)) + 1
     rl.draw_ring(rl.Vector2(int(center_x), int(center_y)), radius, outer, 0, 360, 20, rl.BLACK)
@@ -345,7 +395,11 @@ class MiciSidebarWidgets:
     draw_moon(rl.Rectangle(rect.x + rect.width / 2 - 21, rect.y + rect.height / 2 - 21, 42, 42))
 
   def _curve_icon(self, rect: rl.Rectangle) -> None:
-    draw_curve_road_icon(rect)
+    if self._curve_texture is None:
+      self._curve_texture = rl.load_texture(str(Path(__file__).with_name('assets') / 'curve_road.png'))
+    origin = rl.Vector2(int(rect.x + (rect.width - self._curve_texture.width) / 2),
+                        int(rect.y + (rect.height - self._curve_texture.height) / 2))
+    rl.draw_texture_ex(self._curve_texture, origin, 0., 1., rl.WHITE)
 
   def _lead_icon(self, rect: rl.Rectangle) -> None:
     draw_lead_icon(rect)

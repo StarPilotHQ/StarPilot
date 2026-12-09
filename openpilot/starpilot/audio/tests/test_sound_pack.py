@@ -156,7 +156,7 @@ class SoundPackTests(unittest.TestCase):
     sound.load_sounds()
     sound.update_alert(AudibleAlert.engage)
     sound.current_volume = 0.25
-    sound.saved_volumes["EngageVolume"] = 50
+    sound.saved_volumes["AccEngageVolume"] = 50
     np.testing.assert_array_equal(sound.get_sound_data(2), np.array((1000, -1000), dtype=np.float32) / 65536)
     previous = sound.loaded_sounds
     self.params.put("SoundPack", "stock", block=True)

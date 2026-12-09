@@ -15,6 +15,7 @@ _CCM_HOLD_REASONS = {4: "ccm_lead", 6: "ccm_speed"}
 _REASONS = {reason.value: (reason.name[4:] if reason.name.startswith(('CEM_', 'CCM_')) else reason.name).replace('_', ' ')
             for reason in Reason}
 CURVE_SLOWING_DELTA_MPS = 1.0
+BOOST_COLOR = rl.Color(215, 255, 96, 255)
 _HIDDEN_REASONS = frozenset((Reason.SCENE_UNAVAILABLE.value, Reason.UNAVAILABLE.value))
 
 
@@ -60,6 +61,49 @@ def stop_active(state: OnroadState) -> bool:
   return bool(reason(state) == 'cem_stop' and
               (preview is not None and preview.cem_reason == 'STOP LIGHT' or
                state.longitudinal_active and value is not None and value.choice is ModeChoice.CEM and value.effective_experimental))
+
+
+def boost_display_allowed(state: OnroadState) -> bool:
+  return (state.longitudinal_active and not state.longitudinal_overridden and
+          not state.driver_override_active and not state.traffic_mode and state.e2e_slowdown is None and
+          state.alert.size == AlertSize.NONE and not state.alert.critical and not stop_active(state))
+
+
+def boost_displayed(state: OnroadState) -> bool:
+  return state.extra_boost_active and boost_display_allowed(state)
+
+
+class BoostDisplay:
+  """Stabilize the Boost indicator without retaining stale or suppressed Boost."""
+
+  def __init__(self) -> None:
+    self.active = False
+    self.edge_ns: int | None = None
+    self.last_ns: int | None = None
+
+  def update(self, now_ns: int, boost: float) -> bool:
+    if (self.last_ns is not None and not 0 <= now_ns - self.last_ns <= 250_000_000) or not 0. < boost < float('inf'):
+      self.active = False
+      self.edge_ns = None
+    self.last_ns = now_ns
+    eligible = 0. < boost < float('inf') and (boost < .06 if self.active else boost >= .12)
+    if not eligible:
+      self.edge_ns = None
+    elif self.edge_ns is None:
+      self.edge_ns = now_ns
+    elif now_ns - self.edge_ns >= (500_000_000 if self.active else 1_250_000_000):
+      self.active = not self.active
+      self.edge_ns = None
+    return self.active
+
+
+def draw_boost_arrow(rect: rl.Rectangle) -> None:
+  cx, cy = rect.x + rect.width / 2, rect.y + rect.height / 2
+  step = min(rect.width, rect.height) / 2
+  tip = rl.Vector2(cx, cy - step)
+  rl.draw_line_ex(tip, rl.Vector2(cx, cy + step), 4., BOOST_COLOR)
+  rl.draw_line_ex(tip, rl.Vector2(cx - .85 * step, cy - .15 * step), 4., BOOST_COLOR)
+  rl.draw_line_ex(tip, rl.Vector2(cx + .85 * step, cy - .15 * step), 4., BOOST_COLOR)
 
 
 def status(state: OnroadState) -> tuple[str, str, rl.Color] | None:

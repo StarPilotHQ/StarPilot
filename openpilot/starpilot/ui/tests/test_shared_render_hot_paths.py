@@ -1,23 +1,23 @@
 """Hot-path shortcuts in shared UI renderers must draw exactly what the long way did."""
 
-from types import SimpleNamespace
-
 import numpy as np
 import pytest
+
+from openpilot.starpilot.ui.raylib import rl
 
 
 class TestShaderUniformCache:
   @pytest.fixture
   def state(self, monkeypatch):
     from openpilot.system.ui.lib import shader_polygon
+    names = ("fillColor", "useGradient", "gradientStart", "gradientEnd", "gradientColors", "gradientStops", "gradientColorCount")
     uploads = []
-    monkeypatch.setattr(shader_polygon.rl, "set_shader_value", lambda shader, location, value, kind: uploads.append(location))
+    monkeypatch.setattr(shader_polygon.rl, "set_shader_value", lambda shader, location, value, kind: uploads.append(names[location]))
     monkeypatch.setattr(shader_polygon.rl, "set_shader_value_v",
-                        lambda shader, location, value, kind, count: uploads.append(location))
+                        lambda shader, location, value, kind, count: uploads.append(names[location]))
     state = object.__new__(shader_polygon.ShaderState)  # the singleton's state without its GL shader
-    state.shader = object()
-    state.locations = {name: name for name in ("fillColor", "useGradient", "gradientStart", "gradientEnd",
-                                               "gradientColors", "gradientStops", "gradientColorCount")}
+    state.shader = shader_polygon.rl.Shader()
+    state.locations = {name: i for i, name in enumerate(names)}
     for name, ctype, size in (("fill_color_ptr", "float[]", 4), ("use_gradient_ptr", "int[]", 1), ("color_count_ptr", "int[]", 1),
                               ("gradient_colors_ptr", "float[]", shader_polygon.MAX_GRADIENT_COLORS * 4),
                               ("gradient_stops_ptr", "float[]", shader_polygon.MAX_GRADIENT_COLORS)):
@@ -67,7 +67,7 @@ class TestModelLineEndpoint:
     from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
     renderer = object.__new__(ModelRenderer)
     renderer._car_space_transform = np.eye(3, dtype=np.float32)
-    renderer._clip_region = SimpleNamespace(x=-500, y=-500, width=2000, height=2000)
+    renderer._clip_region = rl.Rectangle(-500, -500, 2000, 2000)
     return renderer
 
   @pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -130,6 +130,8 @@ class TestExperimentalGradient:
     assert renderer._exp_gradient.stops == expected_stops
 
   def test_interpolation_is_batched_without_dropping_gradient_points(self, monkeypatch):
+    from openpilot.selfdrive.ui.mici.onroad import model_renderer
+    monkeypatch.setattr(model_renderer, "shade_ribbon", None)
     renderer = self.renderer(np.float32, 66, 0)
     renderer._path.projected_points[:, 1] = np.linspace(0, 240, 66, dtype=np.float32)
     expected_colors, expected_stops = self.reference(renderer)

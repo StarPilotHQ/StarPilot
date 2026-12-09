@@ -19,6 +19,18 @@ const ACTION_ERRORS = {
 }
 // 503 codes that mean "not ready yet" rather than a hard failure.
 const SERVICE_PENDING = new Set(["owner_unavailable", "unavailable"])
+const PACKAGE_DETAILS = {
+  ready: "Map software passed its checks.",
+  missing_binary: "The device is missing the software that prepares offline maps.",
+  missing_manifest: "The device is missing the verification file for its map software.",
+  invalid_package: "The installed map software did not pass verification.",
+}
+const CATALOG_ERRORS = {
+  catalog_timeout: "The map software took too long to return the region list. Reload this page to try again.",
+  catalog_launch_failed: "The device couldn't start the software that lists map regions.",
+  catalog_process_failed: "The map software stopped with an error before it could list regions.",
+  catalog_invalid: "The map software returned a region list that Galaxy couldn't verify.",
+}
 const integer = (value) => Number.isSafeInteger(value) && value >= 0
 const nullableText = (value) => value === null || typeof value === "string" && value.length <= 128
 const bounds = (value) => value === null || Array.isArray(value) && value.length === 4 &&
@@ -92,7 +104,17 @@ export class MapOperationsClient {
 
   emit(update = {}) {
     this.publish({ setup: this.setup, catalog: this.catalog, operation: this.operation, busy: this.busy,
-      error: this.actionError || this.error, ...update })
+      error: this.actionError || this.error, catalogError: this.readErrors.catalog || "", ...update })
+  }
+
+  async supportSoftware() {
+    const data = await this.request("./api/software/status?history=0")
+    const installed = data?.installed
+    if (!installed) return null
+    return {
+      branch: typeof installed.branch === "string" ? installed.branch.slice(0, 128) : "",
+      commit: typeof installed.commit === "string" && /^[0-9a-f]{7,64}$/i.test(installed.commit) ? installed.commit.slice(0, 12) : "",
+    }
   }
 
   stop() {
@@ -141,6 +163,8 @@ export class MapOperationsClient {
         }
         if (body?.code === "package_unavailable")
           throw new Error("Offline map package is unavailable on this device.")
+        if (Object.hasOwn(CATALOG_ERRORS, body?.code))
+          throw new Error(CATALOG_ERRORS[body.code])
         if (SERVICE_PENDING.has(body?.code))
           throw new Error("Offline maps are starting up. Reconnecting automatically…")
         throw new Error(typeof body?.error === "string" && body.error ? body.error : "Offline maps are unavailable. Try again shortly.")
@@ -274,7 +298,8 @@ export const MapOperationsPanel = {
   components: { GxDialog, GxNotice },
   name: "MapOperationsPanel",
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
-  data: () => ({ setup: null, catalog: null, operation: null, busy: false, error: "", search: "", review: null }),
+  data: () => ({ setup: null, catalog: null, operation: null, busy: false, error: "", catalogError: "",
+    supportSoftware: null, search: "", review: null }),
   created() { this.client = new MapOperationsClient({ publish: (update) => {
     Object.assign(this.$data, update)
     if (update.operation === null || update.error) this.review = null
@@ -296,6 +321,24 @@ export const MapOperationsPanel = {
     russianRegions() { return this.regions.filter((item) => item.token.startsWith("ru_district.")) },
     otherRegions() { return this.regions.filter((item) => !item.token.startsWith("ca_province.") && !item.token.startsWith("ru_district.")) },
     running() { return ["transferring", "validating", "selecting"].includes(this.operation?.state) },
+    needsSupport() {
+      return this.mode === "local" && Boolean(this.error || this.operation?.errorCode || this.setup?.packageReady === false)
+    },
+    packageDetail() {
+      if (this.setup?.packageReady && this.catalogError)
+        return "Map software passed its checks, but Galaxy couldn't load the list of regions."
+      return PACKAGE_DETAILS[this.setup?.packageState] || "Galaxy couldn't confirm whether the map software is ready."
+    },
+  },
+  watch: {
+    async needsSupport(show) {
+      if (!show || this.supportSoftware) return
+      const generation = this.client.generation
+      this.supportSoftware = { pending: true }
+      let installed = null
+      try { installed = await this.client.supportSoftware() } catch { /* Map diagnostics work without software status. */ }
+      this.supportSoftware = generation === this.client.generation ? installed || {} : null
+    },
   },
   methods: {
     formatBytes, formatBounds,
@@ -317,10 +360,19 @@ export const MapOperationsPanel = {
         <p class="gx-note">Offline speed-limit and curve data. Download another region to add coverage. Previously downloaded regions stay available.</p>
         <p v-if="mode !== 'local'">Parked map management is unavailable in the offline preview.</p>
         <template v-else>
-          <template v-if="setup"><p role="status">{{ setup.packageReady ? 'Map service ready.' : 'Map service setup required.' }} {{ setup.snapshotReady ? 'An offline map database is saved and selected for the next Maps service start.' : setup.packageReady ? 'Choose a region to download its maps.' : 'Update device software to set up offline maps.' }}</p>
-            <p v-if="!setup.packageReady" class="gx-note">The offline map service is unavailable. Update device software, then retry maps. Your saved map selection is retained.</p>
+          <template v-if="setup"><p role="status">{{ setup.packageReady ? 'Map service ready.' : 'Map service setup required.' }} {{ setup.snapshotReady ? 'An offline map database is saved and selected for the next Maps service start.' : setup.packageReady && !catalogError ? 'Choose a region to download its maps.' : '' }}</p>
             <p class="gx-note">{{ formatBytes(setup.freeDiskBytes) }} available storage. {{ setup.parked ? 'Parked downloads available.' : 'Park to download maps.' }}</p></template>
-          <GxNotice tone="danger" v-if="error">{{ error }}</GxNotice>
+          <GxNotice tone="danger" title="Speed Limit Maps error" v-if="needsSupport">
+            <p v-if="error && !(setup?.packageReady && error === 'Offline map package is unavailable on this device.')">{{ error }}</p>
+            <p v-if="operation?.errorCode">{{ errorLabel(operation.errorCode) }} ({{ operation.errorCode }}).</p>
+            <p>{{ packageDetail }}</p>
+            <p v-if="setup?.packageReady === false">Check for a device software update, then try again. Your saved map selection is retained.</p>
+            <dl class="gx-details">
+              <dt>Software branch</dt><dd>{{ supportSoftware?.branch || (supportSoftware?.pending ? 'Checking…' : 'Unavailable') }}</dd>
+              <dt>Software commit</dt><dd>{{ supportSoftware?.commit || (supportSoftware?.pending ? 'Checking…' : 'Unavailable') }}</dd>
+            </dl>
+            <p>If this keeps happening, send a screenshot of this message to support.</p>
+          </GxNotice>
 
           <p v-if="!operation && !error" role="status">Loading map operation…</p>
           <template v-if="operation">
@@ -334,7 +386,6 @@ export const MapOperationsPanel = {
               <dt>Map extent</dt><dd>{{ formatBounds(operation.selectedSnapshot.bounds) }}</dd></dl>
             <p v-if="operation.selectedForNextShadowStart" class="gx-note">Download complete and saved on this comma. The map database is selected for the next Maps service start.</p>
             <p v-if="operation.selectedGeneration && !operation.selectedForNextShadowStart" class="gx-note">An offline map database is saved and selected for the next Maps service start.</p>
-            <GxNotice v-if="operation.errorCode" tone="danger">{{ errorLabel(operation.errorCode) }}.</GxNotice>
             <button v-if="running" type="button" class="gx-btn gx-btn--tonal" @click="client.cancel()">Cancel operation</button>
           </template>
           <div class="gx-map-manager__picker"><label for="map-region-search">Search regions</label>

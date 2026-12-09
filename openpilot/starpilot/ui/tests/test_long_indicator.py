@@ -118,7 +118,10 @@ def test_gas_override_blinks_only_selected_bars_and_clears_on_disengagement(disp
 
 
 @pytest.mark.parametrize('profile', list(Profile))
-def test_traffic_accent_is_stable_without_labels_and_restores_personality(display, profile):
+def test_traffic_accent_is_stable_without_labels_and_restores_personality(display, profile, monkeypatch):
+  from itertools import count
+  frames = count()
+  monkeypatch.setattr(rl, 'get_time', lambda: next(frames) / 60)
   display.fonts.profile = profile
   state = road(personality=2, traffic_mode=True, traffic_display=TrafficDisplay('active', 'TRAFFIC'))
   draws = settle(display, state)
@@ -226,6 +229,27 @@ def test_invisible_art_avoids_gpu_submission_without_losing_faint_visible_art(di
   else:
     draw.assert_called_once()
     assert draw.call_args.args[-1].a == visible_alpha
+
+def test_rapid_personality_changes_keep_rendering_during_the_notice(display, monkeypatch):
+  display._draw_centered = indicator.PersonalityWidget._draw_centered
+  draw = Mock()
+  monkeypatch.setattr(rl, 'draw_texture_pro', draw)
+  now = 0.
+  monkeypatch.setattr(rl, 'get_time', lambda: now)
+  display.render(road(personality=0))
+  for frame in range(1, 61):
+    now = frame / 60
+    display.render(road(personality=2))
+  for press in range(15):
+    for _ in range(6):
+      now += 1 / 60
+      display.render(road(personality=press % 3, alert=OnroadAlert(AlertSize.MID)))
+  draw.reset_mock()
+  for _ in range(60):
+    now += 1 / 60
+    display.render(road(personality=2))
+  assert any(call.args[-1].a >= 229 for call in draw.call_args_list)
+
 
 def test_compact_active_stock_cruise_draws_dial_instead_of_personality(display):
   state = road(longitudinal_active=False, stock_cruise_active=True)

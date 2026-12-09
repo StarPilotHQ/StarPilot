@@ -1,4 +1,5 @@
 import select
+import time
 from struct import pack, unpack_from, calcsize
 
 from openpilot.common.serial import Serial
@@ -57,11 +58,16 @@ class ModemDiag:
     assert payload[-2:] == pack('<H', crc16_x25(payload[:-2]))
     return payload[:-2]
 
-  def recv(self):
+  def recv(self, timeout=None):
     # self.serial.read_until makes tons of syscalls!
     raw_payload = [self.pend]
+    deadline = time.monotonic() + timeout if timeout is not None else None
     while self.TRAILER_CHAR not in raw_payload[-1]:
-      select.select([self.serial.fd], [], [])
+      if deadline is None:
+        select.select([self.serial.fd], [], [])
+      elif not select.select([self.serial.fd], [], [], max(0., deadline - time.monotonic()))[0]:
+        self.pend = b''.join(raw_payload)
+        return None
       raw = self.serial.read(0x10000)
       raw_payload.append(raw)
     raw_payload = b''.join(raw_payload)
@@ -82,6 +88,8 @@ LOG_CONFIG_SET_MASK_OP = 3
 LOG_CONFIG_SUCCESS_S = 0
 
 def send_recv(diag, packet_type, packet_payload):
+  diag.serial.reset_input_buffer()
+  diag.pend = b''
   diag.send(packet_type, packet_payload)
   while 1:
     opcode, payload = diag.recv()

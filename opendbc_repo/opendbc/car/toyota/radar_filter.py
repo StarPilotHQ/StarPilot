@@ -27,8 +27,12 @@ def hardware_supported(candidate, fingerprint):
   # Radar filters can use a four-byte 2FF advertisement, as observed on
   # the 2025 RAV4. This is distinct from legacy eight-byte SDSU status.
   # Panda discovery may also expose its forwarded camera-bus copy.
+  # The newer RAV4 can have a separate bus-1 radar with an eight-byte 201
+  # heartbeat. Toyota pedal feedback uses a six-byte 201.
   if (candidate in PROFILES and fingerprint.get(0, {}).get(0x2FF) == 4 and
-      not any(address in messages for messages in fingerprint.values() for address in (0x201, 0x2AA)) and
+      not any(0x2AA in messages or
+              (0x201 in messages and not (candidate == CAR.TOYOTA_RAV4_TSS2_2023 and bus == 1 and messages[0x201] == 8))
+              for bus, messages in fingerprint.items()) and
       all((bus in (0, 2) and messages[0x2FF] == 4) or _cluster_radar_bus(candidate, bus, messages)
           for bus, messages in fingerprint.items() if 0x2FF in messages)):
     return True

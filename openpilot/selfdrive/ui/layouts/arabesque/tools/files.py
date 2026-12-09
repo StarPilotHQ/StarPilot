@@ -257,7 +257,7 @@ class Files(Widget):
     gui_app.mouse_events.clear()
 
   def _handle_mouse_press(self, pos: MousePos):
-    self._pressed = next((action for rect, action in reversed(self._buttons) if rl.check_collision_point_rec(pos, rect)), None)
+    self._pressed = next((action for rect, action in reversed(self._buttons) if rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect)), None)
     self._press_pos, self._dragged = pos, False
 
   def _handle_mouse_event(self, mouse_event):
@@ -266,7 +266,7 @@ class Files(Widget):
 
   def _handle_mouse_release(self, pos: MousePos):
     action, self._pressed = self._pressed, None
-    if not self._dragged and action is not None and any(value == action and rl.check_collision_point_rec(pos, rect)
+    if not self._dragged and action is not None and any(value == action and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), rect)
                                                        for rect, value in self._buttons):
       self._activate(action)
 

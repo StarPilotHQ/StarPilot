@@ -65,6 +65,7 @@ class TestVehicleSelection(unittest.TestCase):
 
     expected = {
       GM.CHEVROLET_VOLT: 'Chevrolet Volt (OBD-II Harness) 2017-18',
+      GM.CHEVROLET_VOLT_FLASHED: 'Chevrolet Volt (Flashed, OBD-II Harness) 2017-18',
       GM.CHEVROLET_VOLT_ASCM: 'Chevrolet Volt (ASCM Harness) 2017-18',
       GM.CHEVROLET_VOLT_2019: 'Chevrolet Volt (SDGM Harness) 2019',
       GM.CHEVROLET_VOLT_CAMERA: 'Chevrolet Volt (Camera Harness)',

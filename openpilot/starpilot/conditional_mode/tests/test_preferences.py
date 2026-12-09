@@ -22,9 +22,9 @@ from openpilot.starpilot.conditional_mode.preferences import (
 
 
 class ConditionalModePreferencesTest(unittest.TestCase):
-  def test_factory_default_is_cem_and_explicit_stock_round_trip_is_canonical(self):
+  def test_factory_default_is_stock_and_explicit_stock_round_trip_is_canonical(self):
     default = SavedPreferences()
-    self.assertIs(default.mode, ModeChoice.CEM)
+    self.assertIs(default.mode, ModeChoice.STOCK)
     self.assertEqual(default.cem, CEMOptions())
     self.assertEqual(default.ccm, CCMOptions())
     raw = encode_preferences(default)

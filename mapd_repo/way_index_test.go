@@ -196,7 +196,7 @@ func referenceOnWay(way *maps.Way, location log.GpsLocationData, multiplier floa
 		return false
 	}
 	d, err := way.DistanceFrom(pos)
-	if err != nil || !(d.Distance < maps.MatchDistance(location, way.Width(), multiplier)) {
+	if err != nil || !(d.Distance < maps.MatchDistance(location, way.Width(), multiplier)) || (d.AtWayEnd && !(d.EndOvershoot <= max(location.HorizontalAccuracy(), 5))) {
 		return false
 	}
 	return maps.IsForward(d.LineStart, d.LineEnd, float64(location.BearingDeg())) || !way.OneWay()

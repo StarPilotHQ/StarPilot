@@ -65,7 +65,7 @@ class ConditionalRuntimeSettingsTest(unittest.TestCase):
   def test_legacy_params_without_path_api_fail_closed(self):
     self.assertEqual(read_mode_sources(SimpleNamespace()), ((b"", False), (b"", False), (b"", False)))
 
-  def test_absent_is_known_factory_cem_and_safe_mode_false(self):
+  def test_absent_selects_stock_owner_and_safe_mode_false(self):
     snapshot = self.owner.refresh(1_000_000_000)
     self.assertIs(snapshot.document_state, DocumentState.ABSENT)
     self.assertIs(snapshot.safe_mode_state, SafeModeState.ABSENT_FALSE)
@@ -75,7 +75,7 @@ class ConditionalRuntimeSettingsTest(unittest.TestCase):
     verdict = self.owner.verdict(snapshot, now_mono_ns=1_100_000_000, drive_id=7)
     self.assertEqual(verdict.status, 'ready')
     assert verdict.selection is not None
-    self.assertIs(verdict.selection.choice, ModeChoice.CEM)
+    self.assertIs(verdict.selection.choice, ModeChoice.STOCK)
     self.assertFalse(verdict.safe_mode)
     self.assertIsNone(self.params.get(DOCUMENT_KEY))
     self.assertIsNone(self.params.get(SAFE_MODE_KEY))
@@ -197,7 +197,7 @@ class ConditionalRuntimeSettingsTest(unittest.TestCase):
     not_due = self.owner.refresh(1_250_000_000)
     self.assertIs(not_due, first)
     self.assertIs(require_value(self.owner.verdict(first, now_mono_ns=1_250_000_000, drive_id=1).selection).choice,
-                  ModeChoice.CEM)
+                  ModeChoice.STOCK)
     changed = self.owner.refresh(2_000_000_000)
     self.assertIs(changed.document_state, DocumentState.VALID)
     self.assertFalse(self.owner.affirm(first, now_mono_ns=2_000_000_000))

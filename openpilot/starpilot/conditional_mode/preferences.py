@@ -58,7 +58,7 @@ class CCMOptions:
 @dataclass(frozen=True)
 class SavedPreferences:
   version: int = SCHEMA_VERSION
-  mode: ModeChoice = ModeChoice.CEM
+  mode: ModeChoice = ModeChoice.STOCK
   cem: CEMOptions = field(default_factory=CEMOptions)
   ccm: CCMOptions = field(default_factory=CCMOptions)
 

@@ -3,6 +3,8 @@ from collections import deque
 
 import numpy as np
 
+from opendbc.car.hyundai.values import CAR, HyundaiFlags, is_blended
+
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_CTRL
 from openpilot.starpilot.saved_source import read_saved
@@ -36,10 +38,24 @@ def _smoothstep(x: float, lo: float, hi: float) -> float:
   return t * t * (3.0 - 2.0 * t)
 
 
-def read_gain(params) -> float:
+def default_strength(cp) -> int:
+  if (cp is not None and cp.carFingerprint in CAR.__members__ and cp.steerControlType == "torque" and
+      cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG and not cp.flags & HyundaiFlags.CCNC and
+      (cp.flags & HyundaiFlags.CANFD or is_blended(cp))):
+    return 65
+  return 0
+
+
+def setting_for_strength(strength: float) -> float:
+  return MAX_SETTING - strength * (MAX_SETTING - MIN_SETTING) / 100
+
+
+def read_gain(params, cp=None) -> float:
   raw, readable = read_saved(params, KEY, 16)
-  if raw is None or not readable:
+  if not readable:
     return 1.0
+  if raw is None:
+    return setting_for_strength(default_strength(cp)) / MAX_SETTING
   try:
     setting = float(raw)
   except ValueError:

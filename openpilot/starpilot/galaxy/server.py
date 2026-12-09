@@ -26,6 +26,7 @@ from openpilot.starpilot.galaxy.http_server import (_LocalHTTPHandler, _LocalHTT
 from openpilot.starpilot.galaxy.camera_snapshot import CameraSnapshot, SnapshotDenied, SnapshotUnavailable
 from openpilot.starpilot.galaxy.remote import default_remote_pairing, gateway_cookie_valid
 from openpilot.starpilot.galaxy.crash_reports import CrashChanged, CrashMissing, CrashReports, CrashUnavailable
+from openpilot.starpilot.galaxy.device_identity import DeviceIdentity
 from openpilot.starpilot.galaxy.device_name import DeviceName
 from openpilot.starpilot.galaxy.device_state import DeviceStateSource
 from openpilot.starpilot.galaxy.recording_library import RecordingLibrary
@@ -221,6 +222,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   pairing = remote_pairing if remote_pairing is not None else default_remote_pairing()
   pairing_authority = None
   device_name = DeviceName(pairing.root)
+  device_identity = DeviceIdentity(pairing.root)
 
   def remote_generation(generation, record):
     return hashlib.sha256((generation or b'') + bytes.fromhex(record['session'])).digest()
@@ -396,7 +398,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         params = Params()
         authority = context_source(params)
         server.layout_authority = authority
-        layout_source = OnroadLayoutOwner(params, authority.parked, lambda: authority.sample().cp)
+        layout_source = OnroadLayoutOwner(params, authority.configuration_allowed, lambda: authority.sample().cp)
       return layout_source
 
   def projection_layout_owner():
@@ -981,7 +983,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                f'<rect width="100%" height="100%" fill="white"/><g fill="black">{cells}</g></svg>')
         self.respond(200, svg.encode(), 'image/svg+xml')
       elif path in ('/data/runtime.json', '/api/companion/runtime'):
-        self.json(200, {'schemaVersion': 1, 'monitor': 'local', 'instance': INSTANCE})
+        device = device_identity.value()
+        self.json(200, {'schemaVersion': 1, 'monitor': 'local', 'instance': INSTANCE, **({'device': device} if device is not None else {})})
       elif path == '/api/companion/web-manifest':
         self.json(200, web_manifest(WEB))
       elif path == '/api/companion/bluetooth-ready':
@@ -1803,7 +1806,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/starport/layout', '/api/starport/enable', '/api/starport/control', '/api/starport/pairing',
                       '/api/starport/logs/send', '/api/logs/stage',
                       '/api/starport/pairing/response', '/api/starport/pairing/cancel', '/api/starport/pairing/select',
-                      '/api/spotify/enable', '/api/spotify/key', '/api/spotify/preferences', '/api/spotify/control', '/api/spotify/maintenance',
+                      '/api/spotify/enable', '/api/spotify/key', '/api/spotify/preferences', '/api/spotify/test-alert',
+                      '/api/spotify/control', '/api/spotify/maintenance',
                       '/api/ui/layout', '/api/ui/layout/preview', '/api/favorites/slots',
                       '/api/maps/start', '/api/maps/cancel',
                         '/api/bluetooth/action', '/api/bluetooth/uniden', '/api/controllers/action',
@@ -2638,6 +2642,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             result = owner.enable(identity, payload['enabled'])
           elif path == '/api/spotify/key' and type(payload) is dict and set(payload) == {'key'}:
             result = owner.set_key(identity, payload['key'])
+          elif path == '/api/spotify/test-alert' and payload == {}:
+            result = owner.test_alert(identity)
           elif path == '/api/spotify/preferences' and type(payload) is dict:
             result = owner.save_preferences(identity, payload)
           elif path == '/api/spotify/control' and type(payload) is dict and set(payload) in ({'action'}, {'action', 'args'}):
@@ -2734,6 +2740,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           command, arguments = 'start', {}
         elif action == 'reset_handshake' and set(payload) == {'action'}:
           command, arguments = 'reset_handshake', {}
+        elif action == 'reset_touch' and set(payload) == {'action'}:
+          command, arguments = 'reset_touch', {}
         elif action == 'continue_ladder' and set(payload) == {'action'}:
           command, arguments = 'continue_ladder', {}
         elif action == 'dismiss_fix_suggestion' and set(payload) == {'action', 'rule'} and isinstance(payload['rule'], str):

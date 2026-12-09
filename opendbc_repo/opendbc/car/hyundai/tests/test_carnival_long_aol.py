@@ -8,6 +8,7 @@ from opendbc.car import Bus, structs
 from opendbc.car.hyundai.ecu_startup import Outcome
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.radar_interface import RadarInterface
+from opendbc.car.hyundai.tests.test_niro_hda2_alpha_bsm import niro_interface
 from opendbc.car.hyundai.tests.test_torque_ev_startup import Keeper
 from opendbc.car.hyundai.tests.test_generic_hda2_startup_lifecycle import physical_frames as source_frames
 from opendbc.car.hyundai.tests.test_ccnc_six import params
@@ -22,12 +23,20 @@ from openpilot.selfdrive.car.card import Car
 from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
 
 
+@pytest.mark.parametrize("platform,unmarked,marked", [(CAR.KIA_CARNIVAL_2025, 0x20B4, 0x28B4),
+                                                      (CAR.KIA_NIRO_EV_2ND_GEN, 0x95, 0x1895)])
 @pytest.mark.parametrize("scenario", (
   "healthy_suppressed", "healthy_positive", "stale_control", "active_control", "missing_source",
   "native_mode", "cruise_fault", "stock_engaged", "disable_negative", "disable_malformed", "restore_failure", "publisher_failure"))
-def test_actual_card_defers_carnival_until_initialized_and_then_native_rx(scenario):
-  stock = params(CAR.KIA_CARNIVAL_2025, hda2=True, alt_buttons=True, alpha=True, adas=True, alt_lka=True)
-  assert stock.safetyConfigs[0].safetyParam == 0x20B4 and qualified_long(stock) and not ev_scc_eligible(stock)
+def test_actual_card_defers_adas_until_initialized_and_then_native_rx(platform, unmarked, marked, scenario):
+  if platform == CAR.KIA_NIRO_EV_2ND_GEN:
+    stock = niro_interface(True, b"\xf1\x00SG2 ADRV 1.00 1.05 220609").CP
+  else:
+    stock = params(platform, hda2=True, alt_buttons=True, alpha=True, adas=True, alt_lka=True)
+  assert stock.safetyConfigs[0].safetyParam == unmarked and qualified_long(stock)
+  niro = platform == CAR.KIA_NIRO_EV_2ND_GEN
+  assert ev_scc_eligible(stock) == niro
+  excluded = (0x1A0, 0x160) if niro else (0x1A0, 0x1CF, 0x160)
   native = libsafety_py.libsafety
   assert native.set_safety_hooks(int(structs.CarParams.SafetyModel.elm327), 1) == 0
   native.init_tests()
@@ -100,12 +109,12 @@ def test_actual_card_defers_carnival_until_initialized_and_then_native_rx(scenar
       startup.admission = card.startup_diagnostic_admission
       card.params.put_bool("IsOffroad", False, block=True)
       original_cp = card.CP.to_dict()
-      assert card.CP.safetyConfigs[0].safetyParam == 0x28B4 and card.CP.alternativeExperience == 32
-      assert not ev_scc_eligible(card.CP)
+      assert card.CP.safetyConfigs[0].safetyParam == marked and card.CP.alternativeExperience == 32
+      assert ev_scc_eligible(card.CP) == niro
       # Explicit synthetic delayed producer: stock has not been told to stop.
       for tick in range(1, 701):
         now[0] += 10_000_000
-        state = card.CI.update([(now[0], [f for f in source_frames(card.CI, tick) if f[0] not in (0x1A0, 0x1CF, 0x160)])])
+        state = card.CI.update([(now[0], [f for f in source_frames(card.CI, tick) if f[0] not in excluded])])
       assert state.canValid and not state.canTimeout and not state.accFaulted
       assert not requests and not muted[0] and startup.keeper is None
       command = structs.CarControl(enabled=scenario == "active_control", latActive=scenario == "active_control").as_reader()
@@ -151,7 +160,7 @@ def test_actual_card_defers_carnival_until_initialized_and_then_native_rx(scenar
       assert not emitted and not startup.handed_off
       for tick in range(701, 811):
         now[0] += 10_000_000
-        frames = [f for f in source_frames(card.CI, tick) if f[0] not in (0x1A0, 0x1CF, 0x160)]
+        frames = [f for f in source_frames(card.CI, tick) if f[0] not in excluded]
         state = card.CI.update([(now[0], frames)])
         native.set_timer(tick * 10_000)
         for address, data, bus in frames:

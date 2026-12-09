@@ -357,6 +357,7 @@ def session_record(path: Path) -> dict:
     "stalls": report["health"],
     "wifi_security": report["wifi"].get("security") or None,
     "tls": report["tls"].get("version") or None,
+    "certificate": report.get("certificate") or None,
     "head_unit": {key: car[key] for key in ("head_unit_make", "head_unit_model", "head_unit_software_version",
                                             "car_make", "car_model", "car_year") if car.get(key)},
     "series": stats_series(events),
@@ -570,6 +571,7 @@ def drive_event(sessions: list[dict]) -> dict:
             for session in watched[-3:] if session.get("_system")}
   extra = extra_logs(watched[-1]) if watched else {}
   reasons = sorted({reason for session in watched for reason in session["attention"]})
+  certificate = next((s["certificate"] for s in reversed(sessions) if s.get("certificate")), {})
   event = {
     "message": message,
     "level": {"streamed": "info", "recovered": "info", "failed": "error"}.get(summary["outcome"], "warning"),
@@ -582,6 +584,8 @@ def drive_event(sessions: list[dict]) -> dict:
              "aa.failures": str(len(failures)),
              # Low-cardinality choices only; long values (offered modes, strategy) live in the contexts below.
              **({"aa.setup_type": setup["type"]} if setup.get("type") else {}),
+             **({"aa.cert": certificate["sha256"]} if certificate.get("sha256") else {}),
+             **({"aa.cert_app_version": certificate["app_version"][:40]} if certificate.get("app_version") else {}),
              **({"aa.adapter_model": setup["profile"]} if setup.get("profile") else {}),
              **({"aa.profile_source": setup["profile_source"]} if setup.get("profile_source") else {}),
              **({"aa.phone_address_sent": "yes" if sent else "no"} if sent is not None else {}),

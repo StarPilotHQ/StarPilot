@@ -128,7 +128,7 @@ class MiciHomeLayout(Widget):
     self._on_alerts_click: Callable | None = None
     self._alert_count_callback: Callable[[], int] | None = None
 
-    self._mouse_down_t: None | float = None
+    self._mouse_down_t: float | None = None
     self._did_long_press = False
     self._is_pressed_prev = False
 

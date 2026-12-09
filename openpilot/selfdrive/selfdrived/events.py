@@ -49,6 +49,17 @@ class ET:
 EVENT_NAME = {v: k for k, v in EventName.schema.enumerants.items()}
 
 
+def parked_cruise_shutdown(CS, sm, now: float, *, enabled: bool, active: bool) -> bool:
+  if enabled or active or CS.gearShifter != 'park' or not CS.standstill or CS.cruiseState.enabled:
+    return False
+  if not all(sm.seen[s] and sm.valid[s] and sm.alive[s] and 0 <= now - sm.recv_time[s] <= .25
+             for s in ('deviceState', 'pandaStates')):
+    return False
+  pandas = sm['pandaStates']
+  return (not sm['deviceState'].started and len(pandas) > 0 and
+          all(not p.ignitionLine and not p.ignitionCan and not p.controlsAllowed and not len(p.faults) for p in pandas))
+
+
 class Events:
   def __init__(self, event_rules: dict | None = None):
     self.event_rules = EVENTS | event_rules if event_rules else EVENTS
@@ -275,6 +286,8 @@ def calibration_incomplete_alert(CP: car.CarParams, CS: car.CarState, sm: messag
 
 def too_distracted_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   if sm['driverMonitoringState'].lockout:
+    if sm['driverMonitoringState'].lockoutUntilRestart:
+      return NoEntryAlert("Too Distracted", "Unavailable Until Restart", priority=Priority.HIGH)
     mins_left = sm['driverMonitoringState'].lockoutMinutesRemaining
     return NoEntryAlert("Too Distracted", f"{mins_left} minute{'s' if mins_left != 1 else ''} Left", priority=Priority.HIGH)
   return NoEntryAlert("Pay Attention to Engage", priority=Priority.HIGH)
@@ -379,6 +392,9 @@ def longitudinal_maneuver_alert(CP: car.CarParams, CS: car.CarState, sm: messagi
 
 def personality_changed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   personality = str(personality).title()
+  if CP.brand == 'toyota' and 'starpilotCarState' in sm.services and sm.valid['starpilotCarState'] and sm['starpilotCarState'].toyotaDashGap:
+    return Alert(f"Driving Personality: {personality}", "", AlertStatus.normal, AlertSize.small,
+                 Priority.LOWER, VisualAlert.none, AudibleAlert.prompt, 1.5)
   return NormalPermanentAlert(f"Driving Personality: {personality}", duration=1.5)
 
 
@@ -507,6 +523,14 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Risk of Collision",
       AlertStatus.critical, AlertSize.full,
       Priority.HIGHEST, VisualAlert.fcw, AudibleAlert.warningSoft, 2.),
+  },
+
+  EventName.sleepWarning: {
+    ET.PERMANENT: Alert(
+      "PAY ATTENTION",
+      "Sleep Detected",
+      AlertStatus.userPrompt, AlertSize.full,
+      Priority.HIGH, VisualAlert.steerRequired, AudibleAlert.prompt, 3.),
   },
 
   EventName.ldw: {
@@ -693,6 +717,14 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
 
   EventName.pcmDisable: {
     ET.USER_DISABLE: EngagementAlert(AudibleAlert.disengage),
+  },
+
+  EventName.startupCruiseCanceled: {
+    ET.PERMANENT: Alert(
+      "Cruise Canceled",
+      "Cruise was on at startup",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.disengage, 3.),
   },
 
   EventName.buttonCancel: {

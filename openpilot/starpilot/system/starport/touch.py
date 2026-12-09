@@ -98,18 +98,12 @@ class TouchMapper:
       and not self._same_shape(video_width, video_height)
     # Some head units report visible-video pixels, not their advertised touch size.
     self.content_pixels = self.content_space
-    self.units_switched = False
     self.calibrating = False
     self.calibrated: str | None = None
     self.key = f"{self.touch_width}x{self.touch_height}@{video_width}x{video_height}-{margin_width}x{margin_height}"
 
   def _same_shape(self, width: int, height: int) -> bool:
     return abs(self.touch_width * height / (self.touch_height * width) - 1) < 0.02
-
-  def _check_units(self, locations) -> None:
-    if self.content_pixels and any(x > self.content_width or y > self.content_height for _, x, y in locations):
-      self.content_pixels = False
-      self.units_switched = True
 
   def _calibrate(self, x: int, y: int) -> None:
     """Read the setup tap both ways; the reading nearer the dot names the units."""
@@ -167,7 +161,6 @@ class TouchMapper:
       if action == ACTION_PRESS:
         self._calibrate(locations[0][1], locations[0][2])
       return []
-    self._check_units(locations)
     events: list[TouchEvent] = []
     if action == ACTION_PRESS and self.pointer is None:
       pointer, x, y = locations[0]

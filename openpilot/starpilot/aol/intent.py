@@ -167,6 +167,8 @@ def disarming_fault(events, CS, *, temporary_ui_process_failure: bool = False,
 
 
 class AolCardIntent:
+  default_main_toggle = True
+
   def __init__(self, settings: AolSettings, *, explicit_latch: bool = False, lkas_button_supported: bool = True,
                independent_cruise_buttons: bool = False, preserve_unassigned_cancel: bool = False,
                confirm_main_available: bool = False):
@@ -356,7 +358,7 @@ class AolCardIntent:
       independent_buttons = self.independent_cruise_buttons and (main_managed or lkas_managed)
       # The opt-in is bound to existing HKG torque owners. Other physical
       # owners keep their current event and native contracts.
-      main_toggle = (not independent_buttons or main_managed) and not (
+      main_toggle = (main_managed or self.default_main_toggle and not independent_buttons) and not (
         self.independent_cruise_buttons and self.settings.main_wheel_action)
       lkas_toggle = (lkas_managed or not independent_buttons and self.settings.default_lkas_toggle) and not getattr(
         self, 'allow_manumatic', False)

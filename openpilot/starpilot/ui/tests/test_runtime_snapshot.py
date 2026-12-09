@@ -983,10 +983,12 @@ class TestRuntimeSnapshot(unittest.TestCase):
           fonts.profile = Profile.LARGE
           fonts.measure.return_value = NS(width=10, height=20)
           fonts.vertical_ink.return_value = (0., 20.)
-          CurrentSpeedHud(fonts).render(rl.Rectangle(0, 0, 1800, 1020), state)
+          fonts.horizontal_ink.return_value = (0., 10.)
+          with patch('openpilot.starpilot.ui.horizon.label') as hlabel:
+            CurrentSpeedHud(fonts).render(rl.Rectangle(0, 0, 1800, 1020), state)
           self.assertEqual(foreground_calls(fonts.draw)[0].args[0], "1" if speed == 0.44704 and not metric else
                            str(round(max(0., speed) * (3.6 if metric else 2.2369362921))))
-          self.assertEqual(foreground_calls(fonts.draw)[1].args[0], "km/h" if metric else "mph")
+          self.assertEqual(hlabel.call_args_list[0].args[0], "KM/H" if metric else "MPH")
       ui.sm.logMonoTime["carState"] = NOW - 2_000_000_000
       self.assertIsNone(adapter.build(ShellMode.ONROAD, now_ns=NOW).onroad.speed_mps)
 

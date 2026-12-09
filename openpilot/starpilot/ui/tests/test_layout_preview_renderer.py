@@ -11,7 +11,7 @@ import zlib
 
 from openpilot.starpilot.ui.layout_preview_renderer import LayoutPreviewRenderer, _Canvas, _DriverMonitorArt, _png_rgba, sample_state
 from openpilot.starpilot.ui.layout_preview_sidebar import SAMPLE_METRICS, metric_rects, render_sidebar
-from openpilot.starpilot.ui.onroad_customization import default_document
+from openpilot.starpilot.ui.onroad_customization import default_document, fit_to_road
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.raylib import rl
@@ -31,7 +31,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
         state = canvas.render.call_args.args[0]
         self.assertEqual(state.viewport_width, width)
         self.assertIs(state.appearance.show_developer_sidebar, sidebar)
-        self.assertEqual(state.customization, document)
+        self.assertEqual(state.customization, fit_to_road(document, width))
         renderer({**payload, 'art': 'backdrop'})
         self.assertEqual(canvas.render.call_args.args[0].viewport_width, width)
         renderer({**payload, 'art': True})
@@ -53,7 +53,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     with ExitStack() as stack:
       for name in ('begin_texture_mode', 'clear_background', 'end_texture_mode', 'image_format', 'image_flip_vertical', 'unload_image'):
         stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.rl.' + name))
-      stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.rl.load_image_from_texture', return_value=NS(data=pixels)))
+      stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.load_render_target', return_value=NS(data=pixels)))
       stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer._png_rgba', return_value=b'png'))
       sidebar = stack.enter_context(patch('openpilot.starpilot.ui.layout_preview_renderer.render_sidebar'))
       canvas.render(state, 'engaged')
@@ -125,7 +125,7 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     with patch('openpilot.starpilot.ui.layout_preview_renderer.rl.is_window_ready', return_value=True), \
          patch('openpilot.starpilot.ui.layout_preview_renderer._Canvas') as canvas_type:
       renderer = LayoutPreviewRenderer()
-      for sidebar, art, width, viewport in ((False, None, 2160, 2160), (True, None, 1860, 1860), (False, True, 1860, 2160)):
+      for sidebar, art, viewport in ((False, None, 2160), (True, None, 1860), (False, True, 2160)):
         payload = {'profile': 'large', 'scene': 'engaged', 'document': {**document, 'developerSidebar': sidebar}}
         if art:
           payload['art'] = True
@@ -135,8 +135,8 @@ class LayoutPreviewRendererTests(unittest.TestCase):
         state = call.call_args.args[0]
         large = state.customization['layouts']['large']
         self.assertEqual(state.viewport_width, viewport)
-        self.assertEqual(large['cruise_limits']['x'], 2130 - card if width == 2160 else 1830 - card)
-        self.assertEqual(large['steering_wheel']['x'], -270 if width == 2160 else 30)
+        self.assertEqual(large['cruise_limits']['x'], 2130 - card if viewport == 2160 else 1830 - card)
+        self.assertEqual(large['steering_wheel']['x'], -270 if viewport == 2160 else 30)
       renderer.close()
 
   def test_fixed_scenes_have_no_camera_or_live_input(self):

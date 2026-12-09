@@ -66,8 +66,8 @@ def test_hardware_encoders_accept_portrait_and_reject_oversized(encoder, tmp_pat
 def test_touch_reported_over_the_visible_area_maps_to_the_whole_picture():
   mapper = TouchMapper(InputConfig((), 1152, 1182), 720, 1280, 0, 541)
   assert mapper.content_space and mapper.content_pixels
+  mapper.content_pixels = False
   assert [(e.kind, e.x, e.y) for e in mapper.decode(packet(0, 1000, 1000))] == [('down', pytest.approx(1000 / 1152), pytest.approx(1000 / 1182))]
-  assert mapper.units_switched and not mapper.content_pixels
   assert mapper._normalize(0, 0) == (0, 0)
   assert mapper._normalize(1152, 1182) == (1, 1)
   assert mapper._normalize(576, 591) == pytest.approx((0.5, 0.5))
@@ -81,7 +81,7 @@ def test_ford_touch_in_visible_video_pixels():
     down = mapper.decode(packet(0, x, y))
     assert [(e.kind, e.x, e.y) for e in down] == [('down', pytest.approx(x / 695), pytest.approx(y / 720))]
     mapper.decode(packet(1, x, y))
-  assert mapper.content_pixels and not mapper.units_switched
+  assert mapper.content_pixels
 
 
 def test_touch_reported_over_the_whole_frame_is_unchanged():

@@ -181,28 +181,30 @@ class ArabesqueLayout(Widget):
       self._active_tool.poll_runtime(awake)
 
   def _handle_mouse_press(self, pos: MousePos):
+    point = rl.Vector2(pos.x, pos.y)
     self._pressed_rect = None
-    if rl.check_collision_point_rec(pos, self._menu_button):
+    if rl.check_collision_point_rec(point, self._menu_button):
       self._pressed_rect = self._menu_button
-    elif rl.check_collision_point_rec(pos, self._clock_button):
+    elif rl.check_collision_point_rec(point, self._clock_button):
       self._pressed_rect = self._clock_button
     elif self._clock_open:
-      self._pressed_rect = next((target for target, _ in self._clock_buttons if rl.check_collision_point_rec(pos, target)), None)
+      self._pressed_rect = next((target for target, _ in self._clock_buttons if rl.check_collision_point_rec(point, target)), None)
     elif self._menu_open:
-      if rl.check_collision_point_rec(pos, self._exit_button):
+      if rl.check_collision_point_rec(point, self._exit_button):
         self._pressed_rect = self._exit_button
-    elif self._active_tool is not None and rl.check_collision_point_rec(pos, self._back_button):
+    elif self._active_tool is not None and rl.check_collision_point_rec(point, self._back_button):
       self._pressed_rect = self._back_button
     elif self._active_tool is None:
-      self._pressed_rect = next((target for target, _, _ in self._launchers if rl.check_collision_point_rec(pos, target)), None)
+      self._pressed_rect = next((target for target, _, _ in self._launchers if rl.check_collision_point_rec(point, target)), None)
 
   def _handle_mouse_release(self, pos: MousePos):
+    point = rl.Vector2(pos.x, pos.y)
     pressed = self._pressed_rect
     self._pressed_rect = None
-    if pressed is self._menu_button and rl.check_collision_point_rec(pos, self._menu_button):
+    if pressed is self._menu_button and rl.check_collision_point_rec(point, self._menu_button):
       self._menu_open = not self._menu_open
       self._clock_open = False
-    elif pressed is self._clock_button and rl.check_collision_point_rec(pos, self._clock_button):
+    elif pressed is self._clock_button and rl.check_collision_point_rec(point, self._clock_button):
       self._clock_open = not self._clock_open
       self._clock_prompted = True
       self._menu_open = False
@@ -212,7 +214,7 @@ class ArabesqueLayout(Widget):
       self._clock_prompted = True
       gui_app.mouse_events.clear()
       for target, action in self._clock_buttons:
-        if pressed is target and rl.check_collision_point_rec(pos, target):
+        if pressed is target and rl.check_collision_point_rec(point, target):
           if action == 'retry':
             self.show_event()
           elif action == 'manual':
@@ -221,18 +223,18 @@ class ArabesqueLayout(Widget):
     elif self._menu_open:
       self._menu_open = False
       self._clock_open = False
-      if pressed is self._exit_button and rl.check_collision_point_rec(pos, self._exit_button):
+      if pressed is self._exit_button and rl.check_collision_point_rec(point, self._exit_button):
         self._on_exit()
-    elif pressed is self._back_button and rl.check_collision_point_rec(pos, self._back_button):
+    elif pressed is self._back_button and rl.check_collision_point_rec(point, self._back_button):
       self._close_tool()
     elif self._active_tool is None:
       for target, name, create in self._launchers:
-        if pressed is target and rl.check_collision_point_rec(pos, target):
+        if pressed is target and rl.check_collision_point_rec(point, target):
           self._open_tool(tr(name), create())
           break
 
   def _handle_mouse_event(self, mouse_event: MouseEvent):
-    if mouse_event.left_released and not rl.check_collision_point_rec(mouse_event.pos, self._rect):
+    if mouse_event.left_released and not rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), self._rect):
       self._pressed_rect = None
       self._menu_open = False
       self._clock_open = False
@@ -243,7 +245,7 @@ class ArabesqueLayout(Widget):
     if self._active_tool is not None:
       # Widget handles input after drawing: gate the whole frame before the tool sees chrome gestures.
       tool_enabled = self.enabled and not self._menu_open and not self._clock_open and self._pressed_rect is None and not any(
-        event.slot == 0 and not rl.check_collision_point_rec(event.pos, self._tool_rect) for event in gui_app.mouse_events)
+        event.slot == 0 and not rl.check_collision_point_rec(rl.Vector2(event.pos.x, event.pos.y), self._tool_rect) for event in gui_app.mouse_events)
       self._active_tool.set_enabled(tool_enabled)
       rl.begin_scissor_mode(int(self._tool_rect.x), int(self._tool_rect.y), int(self._tool_rect.width), int(self._tool_rect.height))
       self._active_tool.render(self._tool_rect)

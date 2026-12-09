@@ -30,7 +30,7 @@ B10_REPLAY_SEGMENT = '8ae32b57e2f9d13c|00000027--618a6de392--8'
 B10_SOURCE_COMMIT = '1a1a4934ce2b1449de365642cdf9dfb169729667'
 B10_INPUT_SHA256 = 'c66e1cec7ea83f88084163baefd65132e326c4dbfcf4e53286bebca392b7a793'
 B10_INPUT_BYTES = 10646860
-B10_LOG_SCHEMA_SHA256 = '71f205890d964efc56acf0eb9851424ca0fc9dfb459fc0e6fedf67536e578b1e'
+B10_LOG_SCHEMA_SHA256 = 'e0d8548e57487c3cf939a0270dd2dc5b644e763072245f379aea6770f52c6773'
 
 SOURCE_FILES = {
   'car.capnp': ('opendbc', OPENDBC_COMMIT, 'opendbc/car/car.capnp',
@@ -107,8 +107,8 @@ def verified_fixture_params(segment: str, raw: bytes) -> dict[str, bytes]:
 def verified_b10_params(raw: bytes) -> dict[str, bytes]:
   if len(raw) != B10_INPUT_BYTES or _digest(raw) != B10_INPUT_SHA256:
     raise ValueError('Leapmotor replay input changed')
-  # The committed recording uses the exact current CarParams and Event layouts.
-  # Its additive custom schemas do not change CarParams.
+  # The retained recording decodes with the reviewed schema. The upstream
+  # driver-monitoring additions preserve its Event tags and CarParams.
   root = Path(__file__).resolve().parents[2]
   for path, expected in (('opendbc_repo/opendbc/car/car.capnp', TARGET_CAR_SHA256),
                          ('openpilot/cereal/log.capnp', B10_LOG_SCHEMA_SHA256)):

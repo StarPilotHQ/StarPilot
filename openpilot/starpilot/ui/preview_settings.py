@@ -13,6 +13,7 @@ from pathlib import Path
 import time
 
 from openpilot.starpilot.ui.raylib import native_library_path, rl
+from openpilot.starpilot.ui.render_target import load_render_target
 
 from openpilot.starpilot.ui.device import DeviceView
 from openpilot.starpilot.ui.device_state import DeviceInput
@@ -73,7 +74,7 @@ def main():
           rl.clear_background(rl.BLACK)
           settings.render(state)
           rl.end_texture_mode()
-          pixels = rl.load_image_from_texture(target.texture)
+          pixels = load_render_target(target)
           try:
             if pixels.data is None:
               raise RuntimeError("Unable to read Settings framebuffer")

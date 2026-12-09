@@ -39,10 +39,11 @@ def wireless_link(interface: str = "wlan0") -> dict:
       continue
     fields = rest.split()
     try:
-      return {"wifi_link": int(float(fields[1].rstrip("."))), "wifi_dbm": int(float(fields[2].rstrip("."))),
-              "wifi_noise": int(float(fields[3].rstrip(".")))}
+      values = {"wifi_link": int(float(fields[1].rstrip("."))), "wifi_dbm": int(float(fields[2].rstrip("."))),
+                "wifi_noise": int(float(fields[3].rstrip(".")))}
     except (ValueError, IndexError):
       return {}
+    return values if any(values.values()) else {}  # some drivers leave the row at zero
   return {}
 
 

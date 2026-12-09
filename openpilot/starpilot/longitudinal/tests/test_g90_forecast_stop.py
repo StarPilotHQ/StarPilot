@@ -9,7 +9,7 @@ from opendbc.car import gen_empty_fingerprint
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.values import CAR
 from openpilot.selfdrive.controls.lib import longitudinal_planner as planner_module
-from openpilot.starpilot.longitudinal.force_stop import StopPlan
+from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
 from openpilot.starpilot.longitudinal.vehicle_policy import forecast_should_stop
 from openpilot.starpilot.longitudinal.tests.test_cruise_ceiling import messages
 

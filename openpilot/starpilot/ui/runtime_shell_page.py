@@ -15,7 +15,7 @@ if TYPE_CHECKING:
   from openpilot.starpilot.ui.runtime_app import StarShellSession
 
 
-GREET_IGNITION_OFF_TIME = 60 * 60
+GREET_IGNITION_OFF_TIME = 2 * 60
 
 
 class StarShellPage(Widget):
@@ -34,21 +34,23 @@ class StarShellPage(Widget):
 
   def update_home_ignition(self, ignition: bool) -> None:
     if ignition and self._ignition_off_time is not None:
-      if time.monotonic() - self._ignition_off_time > GREET_IGNITION_OFF_TIME:
+      if time.monotonic() - self._ignition_off_time >= GREET_IGNITION_OFF_TIME:
         self._wake_pending = True
       self._ignition_off_time = None
     elif not ignition and self._ignition_off_time is None:
       self._ignition_off_time = time.monotonic()
 
   def _render_home_wake(self, rect: rl.Rectangle) -> None:
-    if abs(rect.x) >= 1:
-      return
+    now = rl.get_time()
     if self._wake_pending:
+      if abs(rect.x) >= 1:
+        rl.draw_rectangle_rec(rect, rl.BLACK)
+        return
       self._wake_pending = False
-      self._wake_start = rl.get_time()
+      self._wake_start = now
     if self._wake_start is None:
       return
-    elapsed = rl.get_time() - self._wake_start
+    elapsed = now - self._wake_start
     footer = 48
     for region, start, duration in (
       (rl.Rectangle(rect.x, rect.y, rect.width, rect.height - footer), 0.0, 0.8),
@@ -85,7 +87,7 @@ class StarShellPage(Widget):
     if mouse_event.left_down and (not mouse_event.left_pressed or self.mode == ShellMode.SETTINGS):
       self._track_background_drag(mouse_event.pos)
       self.session.move(self.mode, mouse_event.pos.x - self.rect.x, mouse_event.pos.y - self.rect.y, timestamp=mouse_event.t)
-    elif mouse_event.left_released and not rl.check_collision_point_rec(mouse_event.pos, self.rect):
+    elif mouse_event.left_released and not rl.check_collision_point_rec(rl.Vector2(mouse_event.pos.x, mouse_event.pos.y), self.rect):
       self.session.cancel()
 
   def _handle_mouse_release(self, mouse_pos: MousePos) -> None:

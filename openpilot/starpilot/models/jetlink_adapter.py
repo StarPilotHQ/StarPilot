@@ -99,16 +99,19 @@ def _adapter_class():
       return warp
 
     def small_reset(self, small):
-      # CatalogModelState's history zeroed in place: GPU queues, numpy inputs (prev_feat, packed inputs) and
-      # the desire edge. Never _reset_state(), which makes tensors the run JIT was not captured with
+      # Clear history in place so the captured model keeps the same GPU buffers.
+      from openpilot.starpilot.models.chronos import ChronosModelState
       from openpilot.starpilot.models.runner import CatalogModelState
       if not isinstance(small, CatalogModelState):
         return None
       from tinygrad import Device
       import numpy as np
 
-      queues = [q for name, q in small.input_queues.items() if q.device != "NPY" and name not in FRAME_INPUTS]
-      buffers = [q.uop.base.buffer for q in queues]
+      chronos = isinstance(small, ChronosModelState)
+      if chronos:
+        buffers = [tensor._buffer() for tensor in small.state.values()]
+      else:
+        buffers = [q.uop.base.buffer for name, q in small.input_queues.items() if q.device != "NPY" and name not in FRAME_INPUTS]
       views = []
       for buffer in buffers:
         if not buffer.is_allocated() or not hasattr(buffer.get_storage().host, "mv"):
@@ -117,7 +120,7 @@ def _adapter_class():
         if view.readonly or view.nbytes != buffer.nbytes:
           raise ValueError("Small model history mapping is not writable or complete")
         views.append(np.frombuffer(view, dtype=np.uint8))
-      devices = tuple(Device[name] for name in dict.fromkeys(q.device for q in queues))
+      devices = tuple(Device[name] for name in dict.fromkeys(buffer.device for buffer in buffers))
       arrays = tuple(small.npy.values())
 
       def reset():
@@ -128,6 +131,8 @@ def _adapter_class():
         for view in views:
           view.fill(0)
         small.prev_desire.fill(0)
+        if chronos:
+          small.turn_frames = 0
         for array in arrays:
           array.fill(0)
 

@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 import pytest
 from opendbc.car import gen_empty_fingerprint, structs
-from opendbc.car.hyundai.canfd_stock_aol import qualified, STOCK_AOL_WORDS
+from opendbc.car.hyundai.canfd_stock_aol import qualified, stock_slc_eligible, stock_slc_selected, STOCK_AOL_WORDS
+from opendbc.car.hyundai.canfd_owner import STOCK_SLC_MARKER
 from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from openpilot.starpilot.car.hyundai.aol import policy_for, native_accepts_cp
@@ -60,12 +61,20 @@ def test_stock_hda1_factory_fuel_and_button_source(identity, fuel, alternate):
     fp[0][0xFA] = 8
   cp = CarInterface.get_params(identity, fp, [], False, False, False)
   assert qualified(cp)
+  slc_supported = not alternate and identity != CAR.HYUNDAI_SONATA_2024
+  assert stock_slc_eligible(cp) == slc_supported
+  assert not stock_slc_selected(cp)
   raw = int(cp.safetyConfigs[0].safetyParam)
   assert raw & 3 == fuel
   assert bool(cp.flags & HyundaiFlags.CANFD_ALT_BUTTONS) == alternate
   cp.safetyConfigs[0].safetyParam = raw | 0x800
   assert qualified(cp, marked_only=True)
   assert native_accepts_cp(cp, cp.safetyConfigs[0].safetyModel.raw, raw | 0x800)
+  cp.safetyConfigs[0].safetyParam |= STOCK_SLC_MARKER
+  assert stock_slc_selected(cp) == slc_supported
+  if slc_supported:
+    assert qualified(cp, marked_only=True)
+    assert native_accepts_cp(cp, cp.safetyConfigs[0].safetyModel.raw, int(cp.safetyConfigs[0].safetyParam))
 
 
 def test_static_angle_identity_cannot_alias_torque_admission():

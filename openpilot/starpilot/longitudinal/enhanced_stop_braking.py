@@ -9,6 +9,9 @@ from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as ioniq5pe_qual
 MAX_AGE_NS = 150_000_000
 STOP_RESERVE_M = .5
 MIN_ACCEL = -3.5
+MODEL_HANDOFF_S = .6
+MODEL_HANDOFF_JERK = 1.5
+MODEL_HANDOFF_RESERVE_BRAKING = -2.0
 
 
 def kona_eligible(cp):
@@ -26,17 +29,29 @@ def eligible(cp):
     return False
 
 
-def distance_target(speed, acceleration, distance, delay, *, existing_brake=False):
+def distance_target(speed, acceleration, distance, delay, *, existing_brake=False, approach_decel=None):
   if (not all(math.isfinite(x) for x in (speed, acceleration, distance, delay)) or
       speed < 0 or distance < 0 or not 0 <= delay <= 2):
     return MIN_ACCEL
   realized_accel = max(acceleration, 0.)
-  if existing_brake and acceleration < 0. and delay > 0.:
+  if (existing_brake or approach_decel is not None) and acceleration < 0. and delay > 0.:
     realized_accel = max(acceleration, -speed / delay)
   remaining = distance - speed * delay - .5 * realized_accel * delay**2 - STOP_RESERVE_M
   future_speed = speed + realized_accel * delay
-  return max(MIN_ACCEL, -future_speed**2 / (2 * max(remaining, .01)))
+  target = max(MIN_ACCEL, -future_speed**2 / (2 * max(remaining, .01)))
+  if approach_decel is not None:
+    # Keep the braking that made the handoff reachable and ease it out at walking pace.
+    target = min(target, max(MIN_ACCEL, approach_decel, -speed / .25))
+  return target
 
+
+def model_approach_target(target, previous_target, speed, acceleration, distance, delay, age, dt):
+  if (age is None or not 0. <= age < MODEL_HANDOFF_S or not math.isfinite(previous_target) or
+      not math.isfinite(dt) or dt <= 0. or
+      distance_target(speed, acceleration, distance, delay + MODEL_HANDOFF_S - age) < MODEL_HANDOFF_RESERVE_BRAKING):
+    return target
+  # Ease into a model-only stop while enough distance remains even if braking is delayed.
+  return max(target, min(0., previous_target) - MODEL_HANDOFF_JERK * dt)
 
 def current_braking(sm, now_ns):
   try:
