@@ -410,6 +410,9 @@ class MiciSidebarWidgets:
     _line(cx, cy - 13, cx, cy + 13, amber, 4)
     _line(cx - 11, cy + 2, cx, cy + 13, amber, 4)
     _line(cx, cy + 13, cx + 11, cy + 2, amber, 4)
+    # Join the square stroke caps at the outer point.
+    rl.draw_triangle(rl.Vector2(cx - 3.53, cy + 12.3), rl.Vector2(cx, cy + 15.83),
+                     rl.Vector2(cx + 3.53, cy + 12.3), amber)
 
   def _stop_icon(self, rect: rl.Rectangle) -> None:
     draw_stop_light_icon(rect)

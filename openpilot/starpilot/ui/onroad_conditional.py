@@ -104,6 +104,9 @@ def draw_boost_arrow(rect: rl.Rectangle) -> None:
   rl.draw_line_ex(tip, rl.Vector2(cx, cy + step), 4., BOOST_COLOR)
   rl.draw_line_ex(tip, rl.Vector2(cx - .85 * step, cy - .15 * step), 4., BOOST_COLOR)
   rl.draw_line_ex(tip, rl.Vector2(cx + .85 * step, cy - .15 * step), 4., BOOST_COLOR)
+  # Join the square stroke caps at the outer point.
+  rl.draw_triangle(rl.Vector2(cx - 3.53, tip.y + .7), rl.Vector2(cx + 3.53, tip.y + .7),
+                   rl.Vector2(cx, tip.y - 2.83), BOOST_COLOR)
 
 
 def status(state: OnroadState) -> tuple[str, str, rl.Color] | None:
