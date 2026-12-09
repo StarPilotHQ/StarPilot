@@ -2,12 +2,14 @@
 
 import math
 
+import numpy as np
+
 from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 MAX_LATERAL_ACCEL = 2.5
 MIN_CURVATURE = 0.03
-MIN_SPEED = 4.5
+MIN_SPEED = 3.5
 ENTRY_DECEL = 1.5
 MAX_EGO_SPEED = 14.0
 HORIZON_SECONDS = 4.0
@@ -16,10 +18,19 @@ APEX_FRACTION = 0.95
 SUSTAINED_LATERAL_ACCEL = 2.0
 SUSTAINED_MIN_CURVATURE = 0.008
 SUSTAINED_MAX_EGO_SPEED = 25.0
+HOLD_SPEEDS = (5.5, 8.3, 12.5, 15.0)
+HOLD_LATERAL_ACCEL = (1.2, 1.6, 1.9, 2.0)
 
 
 def supported(cp) -> bool:
   return corolla_eligible(cp)
+
+
+def holdable_speed(curvature: float, limit: float) -> float:
+  speed = math.sqrt(limit / curvature)
+  for _ in range(6):
+    speed = math.sqrt(min(limit, float(np.interp(speed, HOLD_SPEEDS, HOLD_LATERAL_ACCEL))) / curvature)
+  return speed
 
 
 def planned_curvatures(model) -> tuple[float, float] | None:
@@ -69,7 +80,7 @@ class CorollaTurnSpeed:
       self.sustained = None
       return None
     curvature = planned[0]
-    self.sustained = math.sqrt(SUSTAINED_LATERAL_ACCEL / curvature) if SUSTAINED_MIN_CURVATURE <= curvature < MIN_CURVATURE else None
+    self.sustained = holdable_speed(curvature, SUSTAINED_LATERAL_ACCEL) if SUSTAINED_MIN_CURVATURE <= curvature < MIN_CURVATURE else None
     return self.sustained
 
   def _tight(self, model, v_ego: float, dt: float, active: bool) -> float | None:
@@ -80,7 +91,7 @@ class CorollaTurnSpeed:
       if self.released or present >= APEX_FRACTION * curvature:
         self.ceiling, self.released = None, True
       else:
-        target = max(math.sqrt(MAX_LATERAL_ACCEL / curvature), MIN_SPEED)
+        target = max(holdable_speed(curvature, MAX_LATERAL_ACCEL), MIN_SPEED)
         self.ceiling = target if self.ceiling is None else min(self.ceiling, target)
         self.applied = max(self.ceiling, (max(v_ego, self.ceiling) if self.applied is None else self.applied) - ENTRY_DECEL * dt)
     elif self.hold > 0.0 and active:
