@@ -146,6 +146,8 @@ for (const mutate of [
   const invalid = copy(data); mutate(invalid); assert.equal(validSnapshot(invalid), false)
 }
 assert.equal(validDocument({ ...data.document, arbitrary: 1 }, data.metadata), false)
+assert.equal(validDocument({ ...data.document, navAutoHide: true }, data.metadata), true)
+assert.equal(validDocument({ ...data.document, navAutoHide: "true" }, data.metadata), false)
 assert.equal(validDocument({ ...data.document, compactCluster: true }, data.metadata), true)
 assert.equal(validDocument({ ...data.document, compactCluster: "true" }, data.metadata), false)
 assert.equal(validDocument({ ...data.document, compactBoard: true }, data.metadata), true)

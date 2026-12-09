@@ -1,6 +1,8 @@
 from collections import OrderedDict
 from datetime import datetime, timedelta
 import hashlib
+import math
+import time
 
 from openpilot.starpilot.ui.raylib import rl
 
@@ -14,6 +16,9 @@ from openpilot.starpilot.ui.presentation import FontRole, Profile
 FAR_TURN_M = 1500.
 THEN_MAX_GAP_M = 400.
 LANES_SHOW_M = 800.
+NEEDED_SECONDS = 20.
+NEEDED_RANGE_M = (300., 1000.)
+ROUTE_START_SHOW_S = 6.
 
 
 def _overlaps_slc_actions(rect, profile, state) -> bool:
@@ -26,11 +31,24 @@ def arrival_time(remaining_seconds: float, now: datetime) -> str:
   return arrival.strftime('%I:%M %p').lstrip('0')
 
 
+def maneuver_needed(nav, speed_mps) -> bool:
+  """The next maneuver is close enough for turn slowdown, turn intents or lane guidance to matter."""
+  if nav.arrived:
+    return True
+  speed = speed_mps if speed_mps is not None and math.isfinite(speed_mps) and speed_mps > 0 else 0.
+  window = min(NEEDED_RANGE_M[1], max(NEEDED_RANGE_M[0], speed * NEEDED_SECONDS))
+  return nav.distance_m <= window or (bool(nav.lanes) and nav.distance_m <= LANES_SHOW_M)
+
+
 class NavigationCard:
-  def __init__(self, fonts, *, clock=None):
+  def __init__(self, fonts, *, clock=None, monotonic=None):
     self.fonts = fonts
     self.clock = clock or (lambda: datetime.now().astimezone())
+    self.monotonic = monotonic or time.monotonic
     self.collapsed = False
+    self._started = None
+    self._shown = None
+    self._override = None
     self._key = None
     self._press = None
     self._textures = OrderedDict()
@@ -43,6 +61,9 @@ class NavigationCard:
       return None
     if state.navigation.key != self._key:
       self._key, self.collapsed, self._total = state.navigation.key, False, 0.
+      self._started = self._shown = self._override = None
+    if self._auto_hide(state):
+      self.collapsed = self._auto_collapsed(state)
     rect = self._placed(state)
     # A live SLC decision keeps its touch priority only where its buttons actually sit on the card.
     if rect is not None and _overlaps_slc_actions(rect, self.fonts.profile, state):
@@ -83,8 +104,30 @@ class NavigationCard:
   def release(self, x, y, state):
     self.move(x, y, state)
     if self._press is not None:
+      if self._auto_hide(state) and state.navigation is not None:
+        self._override = (self._maneuver(state.navigation), not self.collapsed)
       self.collapsed = not self.collapsed
     self.cancel()
+
+  def _auto_hide(self, state):
+    return self.fonts.profile == Profile.COMPACT and state.customization.get('navAutoHide') is True
+
+  @staticmethod
+  def _maneuver(nav):
+    return nav.key, nav.maneuver_type, nav.modifier, nav.text
+
+  def _auto_collapsed(self, state):
+    nav, now = state.navigation, self.monotonic()
+    maneuver = self._maneuver(nav)
+    if self._started is None:
+      self._started = now
+    if self._override is not None:
+      if self._override[0] == maneuver:
+        return self._override[1]
+      self._override = None
+    if maneuver_needed(nav, state.speed_mps):
+      self._shown = maneuver
+    return self._shown != maneuver and now - self._started >= ROUTE_START_SHOW_S
 
   def cancel(self):
     self._press = None

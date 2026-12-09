@@ -627,6 +627,10 @@ def validate_document(value):
     fields.add('deskMode')
     if type(value['deskMode']) is not bool:
       raise ValueError('Invalid desk mode preference')
+  if 'navAutoHide' in value:
+    fields.add('navAutoHide')
+    if type(value['navAutoHide']) is not bool:
+      raise ValueError('Invalid turn-by-turn auto-hide preference')
   if 'blindSpotLaneShading' in value:
     fields.add('blindSpotLaneShading')
     if type(value['blindSpotLaneShading']) is not bool:
@@ -882,6 +886,8 @@ def validate_document(value):
     result['clock24Hour'] = value['clock24Hour']
   if value.get('blindSpotLaneShading') is True:
     result['blindSpotLaneShading'] = True
+  if value.get('navAutoHide') is True:
+    result['navAutoHide'] = True
   if value.get('compactCluster') is True:
     result['compactCluster'] = True
   if value.get('compactBoard') is True:

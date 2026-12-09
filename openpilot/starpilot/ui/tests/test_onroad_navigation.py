@@ -388,3 +388,80 @@ def test_projection_navigation_resize_scales_draw_and_touch_together(scale):
   drawn = draw.call_args.args[1]
   assert drawn.width == NAV_CARD_SIZE[0]
   assert drawn.height == pytest.approx(placed['height'] / scale)
+
+
+def auto_hide_state(distance_m=2000., speed_mps=25., **changes):
+  observed = state()
+  observed.customization['navAutoHide'] = True
+  nav = replace(observed.navigation, distance_m=distance_m, **changes)
+  return replace(observed, speed_mps=speed_mps, navigation=nav)
+
+
+def test_maneuver_needed_follows_speed_lanes_and_arrival():
+  from openpilot.starpilot.ui.onroad_navigation import maneuver_needed
+  nav = state().navigation
+  assert maneuver_needed(replace(nav, distance_m=290.), 0.)
+  assert not maneuver_needed(replace(nav, distance_m=310.), 0.)
+  assert maneuver_needed(replace(nav, distance_m=590.), 30.)
+  assert not maneuver_needed(replace(nav, distance_m=1100.), 60.)
+  assert maneuver_needed(replace(nav, distance_m=1000.), 60.)
+  assert maneuver_needed(replace(nav, distance_m=700., lanes=((True, ('right',), 'right'),)), 10.)
+  assert maneuver_needed(replace(nav, distance_m=5000., arrived=True), None)
+  assert not maneuver_needed(replace(nav, distance_m=400.), float('nan'))
+
+
+def test_auto_hide_collapses_until_the_maneuver_is_near_and_stays_open_through_it():
+  clock = [100.]
+  card = NavigationCard(Mock(profile=Profile.COMPACT), monotonic=lambda: clock[0])
+  far = auto_hide_state()
+  card.bounds(far)
+  assert not card.collapsed, 'a new route shows the card briefly'
+  clock[0] += 6.
+  chip = card.bounds(far)
+  assert card.collapsed and (chip.width, chip.height) == (72, 72)
+  card.bounds(auto_hide_state(distance_m=500.))
+  assert not card.collapsed
+  card.bounds(auto_hide_state(distance_m=200., speed_mps=4.))
+  assert not card.collapsed
+  card.bounds(auto_hide_state(distance_m=550., speed_mps=4.))
+  assert not card.collapsed, 'slowing for the turn never re-collapses the same maneuver'
+  card.bounds(auto_hide_state(distance_m=3000., text='Continue on Oak Avenue', modifier='straight'))
+  assert card.collapsed
+
+
+def test_auto_hide_tap_overrides_only_the_current_maneuver():
+  clock = [100.]
+  card = NavigationCard(Mock(profile=Profile.COMPACT), monotonic=lambda: clock[0])
+  far = auto_hide_state()
+  card.bounds(far)
+  clock[0] += 10.
+  chip = card.bounds(far)
+  assert card.collapsed
+  assert card.press(chip.x + 10, chip.y + 10, far)
+  card.release(chip.x + 10, chip.y + 10, far)
+  assert not card.collapsed
+  assert card.bounds(far).width == 368 and not card.collapsed
+  near = auto_hide_state(distance_m=200.)
+  open_card = card.bounds(near)
+  assert card.press(open_card.x + 20, open_card.y + 20, near)
+  card.release(open_card.x + 20, open_card.y + 20, near)
+  assert card.collapsed
+  card.bounds(near)
+  assert card.collapsed, 'a collapse tap holds for this maneuver'
+  card.bounds(auto_hide_state(text='Turn right onto Pine Road', modifier='right'))
+  assert card.collapsed
+  card.bounds(auto_hide_state(distance_m=150., text='Turn right onto Pine Road', modifier='right'))
+  assert not card.collapsed
+
+
+@pytest.mark.parametrize('profile,enabled', [(Profile.COMPACT, False), (Profile.LARGE, True)])
+def test_auto_hide_is_compact_and_opt_in(profile, enabled):
+  clock = [100.]
+  card = NavigationCard(Mock(profile=profile), monotonic=lambda: clock[0])
+  observed = auto_hide_state()
+  if not enabled:
+    del observed.customization['navAutoHide']
+  card.bounds(observed)
+  clock[0] += 60.
+  card.bounds(observed)
+  assert not card.collapsed

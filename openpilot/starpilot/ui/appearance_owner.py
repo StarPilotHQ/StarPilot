@@ -96,6 +96,14 @@ class AppearanceOwner:
                           source=raw, choices=("Off", "On"), available=parked and document is not None, default_value="On",
                           reason="On the comma screen only; StarPort has its own layout" if document is not None else
                                  "Repair the saved layout in Colors & Layout"),)
+      if profile == Profile.COMPACT:
+        shown = document is not None and document["layouts"]["compact"]["nav_card"]["enabled"]
+        rows += (FeatureRow("TurnByTurnAutoHide", "Turn-by-turn only when needed",
+                            ("On" if document.get("navAutoHide") else "Off") if document is not None else "Unavailable",
+                            source=raw, choices=("Off", "On"), available=parked and shown, default_value="Off",
+                            reason="Shrinks to an arrow until a turn, maneuver or lane change is coming up" if shown else
+                                   "Turn on Turn-by-turn first" if document is not None else
+                                   "Repair the saved layout in Colors & Layout"),)
     if profile == Profile.LARGE:
       rows += (FeatureRow('ReduceMotion', 'Reduce Quick Select motion',
                           ('On' if document.get('reduceMotion') else 'Off') if document is not None else 'Unavailable', source=raw,
@@ -144,6 +152,19 @@ class AppearanceOwner:
       if document is None or request.expected != raw or request.value not in ('Off', 'On'):
         return False
       document['layouts'][request.key.split(':')[1]]['nav_card']['enabled'] = request.value == 'On'
+      result = commit_exact(self.params, key=PARAM_KEY, max_bytes=MAX_BYTES,
+                            raw=json.dumps(document, separators=(',', ':')).encode(), expected=raw,
+                            authorized=self.parked, temp_prefix='.appearance-')
+      return result.committed and result.verified
+    if request.key == 'TurnByTurnAutoHide':
+      raw, document = self._motion_source()
+      if (document is None or request.expected != raw or request.value not in ('Off', 'On') or
+          not document['layouts']['compact']['nav_card']['enabled']):
+        return False
+      if request.value == 'On':
+        document['navAutoHide'] = True
+      else:
+        document.pop('navAutoHide', None)
       result = commit_exact(self.params, key=PARAM_KEY, max_bytes=MAX_BYTES,
                             raw=json.dumps(document, separators=(',', ':')).encode(), expected=raw,
                             authorized=self.parked, temp_prefix='.appearance-')

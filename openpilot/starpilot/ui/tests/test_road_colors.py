@@ -318,3 +318,15 @@ def test_blind_spot_shading_tracks_each_side_and_requires_current_geometry(modul
     renderer._lane_line_probs[:] = 0
     renderer._draw_blind_spot_lanes()
     draw.assert_not_called()
+
+
+def test_turn_by_turn_auto_hide_is_saved_only_when_on():
+  document = default_document()
+  assert 'navAutoHide' not in validate_document(document)
+  document['navAutoHide'] = True
+  assert validate_document(document)['navAutoHide'] is True
+  document['navAutoHide'] = False
+  assert 'navAutoHide' not in validate_document(document)
+  document['navAutoHide'] = 'true'
+  with pytest.raises(ValueError):
+    validate_document(document)
