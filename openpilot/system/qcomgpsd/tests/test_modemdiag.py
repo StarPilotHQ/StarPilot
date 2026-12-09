@@ -36,4 +36,4 @@ def test_receive_timeout_preserves_partial_modem_frame():
     assert diag.recv(timeout=.1) is None
     assert diag.pend == raw[:5]
     assert diag.recv(timeout=.1) == (DIAG_LOG_F, b'position report')
-    assert not diag.pend
+    assert len(diag.pend) == 0
