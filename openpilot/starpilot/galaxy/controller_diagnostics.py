@@ -8,6 +8,7 @@ import json
 import re
 import secrets
 import subprocess
+from typing import cast
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from openpilot.starpilot.controllers import input as controller_input
@@ -82,7 +83,7 @@ def controller_input_report(salt: bytes | None = None):
     events = next((events for events in groups.values() if row['event'] in events and len(events) > 1), None)
     if events is not None:
       row['matchingEvents'] = events
-      if controller_input.DEV_ROOT / row['event'] not in allowed:
+      if controller_input.DEV_ROOT / cast(str, row['event']) not in allowed:
         row['discovery'] = 'duplicate identity'
   return {'externalInputInterfaces': devices, 'truncated': truncated}
 
