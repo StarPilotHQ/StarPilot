@@ -1,9 +1,9 @@
 {
   "snpe_version": "1.61.0.3358",
   "headers_revision": "8b4ddc987ffe67e1a45b118996ad0c2d1c2999d7",
-  "source_sha256": "da4f80a33cca9b55ec3cd189e2f25fd37d1698b53a5199a387232f2aaeda453b",
+  "source_sha256": "b1d68be89e5f787f036887ae518adde0aa27771df133f510f7d8dd9662705121",
   "files": {
-    "dsp_runner": "28926f87abecef179924e232561baee621d3db7276ecb3fe72688be4cb06a092",
+    "dsp_runner": "6f4daf52877b2e46a109dd4a43581a9f6055d9367a81aa579a638a952ab3047f",
     "libSNPE.so": "161a5d0bf7347465b53ae49690a38fbacf03d606ef204147b3b148a5f59188da",
     "libcdsp_default_listener.so": "9388de84cd804e3c74de51b911e52f5533c313c8b40502caf99a82759f7a5be2",
     "libcdsprpc.so": "0b8494d6dc3423c0af53377b902c927e52a924f23e64e8ff21baee63c4a335a9",

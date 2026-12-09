@@ -14,6 +14,13 @@ import numpy as np
 
 
 ASSETS = Path(__file__).resolve().parents[3] / 'starpilot/assets/vision_models/vasm'
+MEAN = np.asarray((0.485, 0.456, 0.406), dtype=np.float32)
+STD = np.asarray((0.229, 0.224, 0.225), dtype=np.float32)
+# Per-channel uint8 -> normalized float32, built with the same float32 steps as
+# (image.astype(float32) / 255 - MEAN) / STD, so a lookup gives identical bits. The runner receives this exact table
+# once at start and expands each uint8 batch with it: a quarter of the bytes through the pipe, no float pass in Python.
+NORMALIZE = ((np.arange(256, dtype=np.float32)[:, None] / 255 - MEAN) / STD).reshape(1, 256, 3)
+HANDSHAKE = b'147456 4 u8\n'
 
 
 def verify_runtime(directory: Path = ASSETS) -> None:
@@ -48,10 +55,11 @@ class DSPWorker:
         for fd_ in self._pipes():
           os.set_blocking(fd_, False)
         deadline = time.monotonic() + 8.0
+        self._write(memoryview(np.ascontiguousarray(NORMALIZE, dtype='<f4')).cast('B'), deadline)
         header = bytearray()
         while len(header) < 64 and not header.endswith(b'\n'):
           header.extend(self._read(1, deadline))
-        if header != b'147456 4\n' or self.listener.poll() is not None:
+        if header != HANDSHAKE or self.listener.poll() is not None:
           raise RuntimeError(f'Invalid VASM DSP handshake: {header!r}')
       finally:
         os.close(fd)
@@ -90,16 +98,19 @@ class DSPWorker:
       result.extend(chunk)
     return bytes(result)
 
-  def infer(self, batch: np.ndarray) -> np.ndarray:
-    if batch.shape != (2, 128, 192, 3) or batch.dtype != np.float32 or not np.isfinite(batch).all():
-      raise ValueError('Invalid VASM NHWC input')
-    deadline = time.monotonic() + 0.25
-    pending = memoryview(np.ascontiguousarray(batch, dtype='<f4')).cast('B')
+  def _write(self, pending: memoryview, deadline: float) -> None:
     while pending:
       written = os.write(self._wait(writing=True, deadline=deadline), pending)
       if not written:
         raise RuntimeError('V-ASM DSP input closed')
       pending = pending[written:]
+
+  def infer(self, batch: np.ndarray) -> np.ndarray:
+    """Logits (2, 2) for a batch of two letterboxed uint8 RGB images (NHWC); the runner normalizes them."""
+    if batch.shape != (2, 128, 192, 3) or batch.dtype != np.uint8:
+      raise ValueError('Invalid VASM NHWC input')
+    deadline = time.monotonic() + 0.25
+    self._write(memoryview(np.ascontiguousarray(batch)).cast('B'), deadline)
     result = np.frombuffer(self._read(16, deadline), dtype='<f4').reshape(2, 2).copy()
     if not np.isfinite(result).all():
       raise ValueError('Nonfinite VASM logits')

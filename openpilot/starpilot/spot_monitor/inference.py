@@ -9,18 +9,14 @@ import stat
 
 import numpy as np
 
-from openpilot.starpilot.spot_monitor.dsp import ASSETS, DSPWorker
+from openpilot.starpilot.spot_monitor.dsp import ASSETS, NORMALIZE, DSPWorker
+from openpilot.starpilot.spot_monitor.dsp import MEAN as MEAN, STD as STD  # re-exported: the training normalization
 from openpilot.starpilot.spot_monitor.policy import Annotation, crop_for_side, polygon_pixels
 
 
 MODEL_SIZE_BYTES = 3_113_721
 MODEL_SHA256 = 'fcbf99ef60017ca6bfff0632638daf815343d0a3148dcc4688f9f91078d848f5'
 DEFAULT_MODEL_PATH = ASSETS / 'vasm.dlc'
-MEAN = np.asarray((0.485, 0.456, 0.406), dtype=np.float32)
-STD = np.asarray((0.229, 0.224, 0.225), dtype=np.float32)
-# Per-channel uint8 -> normalized float32, built with the same float32 steps as
-# (image.astype(float32) / 255 - MEAN) / STD, so a cv2.LUT gives identical bits.
-NORMALIZE = ((np.arange(256, dtype=np.float32)[:, None] / 255 - MEAN) / STD).reshape(1, 256, 3)
 
 
 def _verified_model_bytes(path: Path) -> bytes:
@@ -94,7 +90,16 @@ def prepare_nv12(frame: np.ndarray, *, width: int, height: int, annotation: Anno
 
 def prepare_crop(nv12: np.ndarray, *, width: int, height: int, annotation: Annotation, side: str, cv2_module,
                  out: np.ndarray | None = None) -> np.ndarray:
-  """One side's model input from its packed NV12 crop (crop_for_side's region, Y rows over UV rows)."""
+  """One side's normalized float32 model input from its packed NV12 crop (crop_for_side's region, Y rows over UV rows)."""
+  image = prepare_image(nv12, width=width, height=height, annotation=annotation, side=side, cv2_module=cv2_module)
+  if out is None:
+    out = np.empty((128, 192, 3), dtype=np.float32)
+  return cv2_module.LUT(image, NORMALIZE, dst=out)
+
+
+def prepare_image(nv12: np.ndarray, *, width: int, height: int, annotation: Annotation, side: str, cv2_module,
+                  out: np.ndarray | None = None) -> np.ndarray:
+  """One side's letterboxed uint8 RGB image before normalization, which the DSP runner applies (see DSPWorker)."""
   geometry = _geometry(annotation, side, width, height, cv2_module)
   if geometry is None or type(nv12) is not np.ndarray or nv12.dtype != np.uint8 or \
      nv12.shape != (geometry.height * 3 // 2, geometry.width):
@@ -104,11 +109,13 @@ def prepare_crop(nv12: np.ndarray, *, width: int, height: int, annotation: Annot
   if side == 'left':
     rgb = cv2_module.flip(rgb, 1)
   (nw, nh), (ox, oy) = geometry.size, geometry.offset
-  image = np.zeros((128, 192, 3), dtype=np.uint8)
-  cv2_module.resize(rgb, (nw, nh), dst=image[oy:oy + nh, ox:ox + nw], interpolation=geometry.interpolation)
   if out is None:
-    out = np.empty((128, 192, 3), dtype=np.float32)
-  return cv2_module.LUT(image, NORMALIZE, dst=out)
+    image = np.zeros((128, 192, 3), dtype=np.uint8)
+  else:
+    image = out
+    image.fill(0)
+  cv2_module.resize(rgb, (nw, nh), dst=image[oy:oy + nh, ox:ox + nw], interpolation=geometry.interpolation)
+  return image
 
 
 class VASMInference:
@@ -117,7 +124,7 @@ class VASMInference:
     self.net = None
     self.loaded_sha256: str | None = None
     self.last_error = ''
-    self.batch = np.empty((2, 128, 192, 3), dtype=np.float32)
+    self.batch = np.empty((2, 128, 192, 3), dtype=np.uint8)  # images; the worker normalizes them
 
   def close(self) -> None:
     if self.net is not None:
@@ -168,8 +175,8 @@ class VASMInference:
       for i, side in enumerate(sides):
         if side not in crops:
           raise ValueError(f'No {side} crop')
-        prepare_crop(crops[side], width=width, height=height, annotation=annotation, side=side, cv2_module=self.cv2,
-                     out=batch[i])
+        prepare_image(crops[side], width=width, height=height, annotation=annotation, side=side, cv2_module=self.cv2,
+                      out=batch[i])
       if len(sides) == 1:
         # A one-sided annotation duplicates its crop; only its real side is published.
         batch[1] = batch[0]

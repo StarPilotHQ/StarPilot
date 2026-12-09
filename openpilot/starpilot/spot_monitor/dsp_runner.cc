@@ -1,6 +1,8 @@
-// Persistent, DSP-only replay runner. stdin contains consecutive NHWC float32
-// inputs. stdout starts with one line of element counts (input, then outputs
-// in argument order), followed by the corresponding float32 output frames.
+// Persistent, DSP-only replay runner. stdin starts with the 256 x 3 float32
+// normalization table (uint8 value, then RGB channel), then holds consecutive
+// NHWC uint8 RGB inputs, each expanded through that table into the model's
+// float32 input. stdout starts with one line of element counts (input, then
+// outputs in argument order) and "u8", followed by float32 output frames.
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -60,6 +62,10 @@ int main(int argc, char **argv) try {
   }
   if (argc != 2) throw std::runtime_error("usage: dsp_runner model.dlc");
   std::ios::sync_with_stdio(false);
+  std::vector<float> table(256 * 3);
+  if (!std::cin.read(reinterpret_cast<char *>(table.data()), table.size() * sizeof(float)) ||
+      !std::all_of(table.begin(), table.end(), [](float x) { return std::isfinite(x); }))
+    throw std::runtime_error("invalid normalization table");
   auto runtime = ds::Runtime_t::DSP;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
   while (!zdl::SNPE::SNPEFactory::isRuntimeAvailable(runtime)) {
@@ -90,8 +96,15 @@ int main(int argc, char **argv) try {
     throw std::runtime_error("unexpected VASM batch-2 tensor dimensions");
   std::cout << input.data.size();
   for (const auto &r : result) std::cout << ' ' << r.data.size();
-  std::cout << std::endl;
-  while (std::cin.read(reinterpret_cast<char *>(input.data.data()), input.data.size() * sizeof(float))) {
+  std::cout << " u8" << std::endl;
+  std::vector<uint8_t> pixels(input.data.size());
+  while (std::cin.read(reinterpret_cast<char *>(pixels.data()), pixels.size())) {
+    float *data = input.data.data();
+    for (size_t i = 0; i < pixels.size(); i += 3) {
+      data[i] = table[pixels[i] * 3];
+      data[i + 1] = table[pixels[i + 1] * 3 + 1];
+      data[i + 2] = table[pixels[i + 2] * 3 + 2];
+    }
     if (!net->execute(inputs, outputs)) throw std::runtime_error(ds::getLastErrorString());
     for (const auto &r : result) {
       if (r.handle->getOutputSize() != r.data.size() * sizeof(float) ||
