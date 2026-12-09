@@ -37,7 +37,8 @@ def case(tmp_path):
 def select(owner, sm, desire=log.Desire.none, **kwargs):
   if owner.guidance.last_read_ns is None:
     owner.guidance.sample(NOW - 1)  # Observe a neutral sample before the test maneuver.
-  return owner.select(sm, NOW, desire, supported=kwargs.get('supported', True), model_stop=kwargs.get('model_stop', False))
+  return owner.select(sm, NOW, desire, supported=kwargs.get('supported', True), model_stop=kwargs.get('model_stop', False),
+                      side_turn=kwargs.get('side_turn', False))
 
 
 @pytest.mark.parametrize('brand', ['toyota', 'hyundai', 'honda', 'gm', 'ford'])
@@ -149,6 +150,8 @@ def test_actual_helper_turning_and_lane_change_regimes(case, speed, expected):
   assert helper.lane_change_state == expected
   result = select(TurnIntent(params, cp), sm, helper.desire)
   assert result == (log.Desire.turnLeft if speed < 20 else log.Desire.none)
+  sm['carState'].steeringPressed = False
+  assert select(TurnIntent(params, cp), sm, helper.desire, side_turn=True) == log.Desire.turnLeft
 
 
 def test_explicit_off_preserves_existing_low_speed_lane_change(case):

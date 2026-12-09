@@ -124,7 +124,7 @@ class TurnIntent:
     self.stop_hold = False
 
   def select(self, sm, now_ns: int, current_desire, *, supported: bool, model_stop: bool, waiting_for_lane: bool = False,
-             stop_ahead: bool = False):
+             stop_ahead: bool = False, side_turn: bool = False):
     try:
       cs = sm['carState']
       signaling = bool(cs.leftBlinker or cs.rightBlinker)
@@ -142,7 +142,8 @@ class TurnIntent:
     if key != self.key:
       self.key, self.stop_hold = key, False
     if nav is None:
-      return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, stop_ahead=stop_ahead)
+      return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, stop_ahead=stop_ahead,
+                                side_turn=side_turn)
     cs = sm['carState']
     try:
       stamp, plan = sm.logMonoTime['longitudinalPlan'], sm['longitudinalPlan']
@@ -162,9 +163,10 @@ class TurnIntent:
     selected = turn_desire(sm, now_ns, current_desire, supported=supported)
     if selected != log.Desire.none:
       return selected
-    return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, stop_ahead=stop_ahead)
+    return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, stop_ahead=stop_ahead,
+                              side_turn=side_turn)
 
-  def signal_desire(self, sm, now_ns, current_desire, *, supported, model_stop, stop_ahead=False):
+  def signal_desire(self, sm, now_ns, current_desire, *, supported, model_stop, stop_ahead=False, side_turn=False):
     if self.guidance is None:
       return current_desire
     try:
@@ -174,7 +176,7 @@ class TurnIntent:
           current_desire != log.Desire.none or not cc.latActive or
           not cs.canValid or cs.canTimeout or str(cs.gearShifter) != 'drive' or
           not math.isfinite(cs.vEgo) or (cs.vEgo >= 20 * CV.MPH_TO_MS and
-            (cs.steeringPressed or not self.signal_model.current(sm, now_ns))) or
+            (cs.steeringPressed or not (side_turn or self.signal_model.current(sm, now_ns)))) or
           not device.started):
         return current_desire
       for service, age in (('carState', 100_000_000), ('carControl', 100_000_000),

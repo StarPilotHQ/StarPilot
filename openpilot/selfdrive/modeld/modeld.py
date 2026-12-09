@@ -63,6 +63,7 @@ from openpilot.starpilot.models.startup import report_load_timeout, wait_for_che
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
 from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal
 from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead, supported as signal_stop_supported
+from openpilot.starpilot.navigation.signal_turn_side import SideTurn, supported as side_turn_supported
 from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, BY_ID, DEFAULT_SMALL, DEFAULT_SMALL_SHA256
 from openpilot.starpilot.models.runner import CatalogModelState, load_verified_model
 from openpilot.starpilot.models.chronos import ChronosModelState, light_warp_matrix
@@ -574,6 +575,8 @@ def main(demo=False):
   navigation_turn = TurnIntent(params, CP)
   signal_stop = StopAhead() if signal_stop_supported(CP) else None
   stop_ahead = False
+  signal_side = SideTurn() if side_turn_supported(CP) else None
+  side_turn = False
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
   unavailable_grace = UnavailableGrace()
@@ -619,7 +622,8 @@ def main(demo=False):
     turn_supported = all(state.npy.get('desire') is not None and state.npy['desire'].shape[-1] == 8 for state in turn_models)
     desire = navigation_turn.select(sm, time.monotonic_ns(), DH.desire,
                                      supported=turn_supported, model_stop=bool(prev_action.shouldStop),
-                                     waiting_for_lane=DH.waiting_for_lane(sm["carState"]), stop_ahead=stop_ahead)
+                                     waiting_for_lane=DH.waiting_for_lane(sm["carState"]), stop_ahead=stop_ahead,
+                                     side_turn=side_turn)
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
     v_ego = max(sm["carState"].vEgo, 0.)
@@ -734,6 +738,9 @@ def main(demo=False):
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
                      frame_drop_ratio, meta_main.timestamp_eof, model_execution_time, extrinsics_calibration_seen)
       modelv2_send.modelV2.big = model.chestnut
+      if signal_side is not None:
+        cs = sm['carState']
+        side_turn = signal_side.update(modelv2_send.modelV2, v_ego, float(cs.aEgo), cs.leftBlinker, cs.rightBlinker, cs.standstill)
       if signal_stop is not None and len(modelv2_send.modelV2.velocity.x):
         stop_ahead = signal_stop.update(float(modelv2_send.modelV2.velocity.x[-1]), v_ego,
                                         float(sm['carState'].steeringAngleDeg))
