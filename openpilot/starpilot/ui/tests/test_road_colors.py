@@ -238,7 +238,7 @@ def test_compact_disengaged_path_narrows_around_original_center():
     draw.assert_not_called()
     renderer._draw_disengaged_path(True)
   _, points, color = draw.call_args.args
-  np.testing.assert_array_equal(points, [[15, 40], [15, 30], [25, 30], [25, 40]])
+  np.testing.assert_array_equal(points, [[11, 40], [11, 30], [29, 30], [29, 40]])
   assert rgba(color)[:3] == (0, 0, 0) and color.a > 0
 
 

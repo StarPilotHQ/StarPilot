@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import os
+import json
 from collections import deque
+from dataclasses import replace
 
 from opendbc.car.structs import car
 from openpilot.common.params import Params
@@ -10,17 +12,14 @@ from openpilot.selfdrive.controls.lib.ldw import LaneDepartureWarning
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner, NATIVE_PLAN_INPUTS
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal.services import SERVICE_LIST
-from openpilot.starpilot.speed_limits.planner_host import (
-  SLC_ACTIONS, SavedSlcLifecycle, action_from_message, cruise_event_from_message, current_cruise_event, receive_slc_events,
-)
+from openpilot.starpilot.speed_limits import history as slc_history
+from openpilot.starpilot.speed_limits.runtime import Action as SlcAction, CruiseEvent as SlcCruiseEvent, Runtime as SlcRuntime
 from openpilot.starpilot.longitudinal.profile_runtime import ProfileHost
-from openpilot.starpilot.longitudinal.drive_mode import capable as drive_mode_capable, observe as observe_drive_mode
 from openpilot.starpilot.longitudinal.lane_change_gap import LaneGapPreferences
 from openpilot.starpilot.longitudinal.experimental_release import ConditionalHandoff
 from openpilot.starpilot.longitudinal.lead_approach import LeadApproachKey
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import TakeoffPreferences
-from openpilot.starpilot.longitudinal.encouragement import NudgePreferences
-from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
+from openpilot.starpilot.longitudinal.force_stop_runtime import ForceStopRuntime
 from openpilot.starpilot.longitudinal.stop_resume import collect_resume
 from openpilot.starpilot.longitudinal.lead_approach_runtime import LeadApproachPreferences
 from openpilot.starpilot.curve_speed.host import CurveHost
@@ -40,8 +39,53 @@ from openpilot.starpilot.feature_capabilities import longitudinal_supported
 from openpilot.starpilot.conditional_mode.projection import paired_clocks_ns
 from openpilot.starpilot.conditional_mode.ui_action import observation as ui_manual_observation
 from openpilot.starpilot.longitudinal.cruise_ceiling import CurveCeiling
-from openpilot.starpilot.feature_runtime import enabled as feature_enabled, requested as feature_requested, slc_transport_capable
+from openpilot.starpilot.feature_runtime import (enabled as feature_enabled, requested as feature_requested,
+                                               slc_runtime_settings, slc_transport_capable, vision_control_enabled)
 import time
+from openpilot.starpilot.speed_limits.runtime_settings import read_params as read_slc_settings
+
+
+class SavedSlcLifecycle:
+  """Refresh saved admission; offset-only edits preserve the accepted drive limit."""
+
+  def __init__(self, params, cp, environment):
+    self.params, self.cp, self.environment = params, cp, dict(environment)
+    self.runtime = None
+    self.configuration = None
+    self.last_refresh_ns = None
+
+  def refresh(self, now_ns: int, *, pending_actions=None, pending_cruise=None):
+    if self.last_refresh_ns is not None and 0 <= now_ns - self.last_refresh_ns < 1_000_000_000:
+      return self.runtime, False
+    self.last_refresh_ns = now_ns
+    # One immutable parsed snapshot owns this refresh. Repeated qualification
+    # used to reopen the same saved keys five times in a due model iteration.
+    saved_slc = read_slc_settings(self.params)
+    admitted = feature_enabled(self.params, self.cp, 'slc', self.environment, saved_slc=saved_slc)
+    settings = slc_runtime_settings(self.params, self.cp, self.environment, saved_slc=saved_slc)
+    vision = admitted and feature_enabled(self.params, self.cp, 'vision', self.environment, saved_slc=saved_slc)
+    configuration = (admitted and not settings.errors, settings, vision,
+                     vision_control_enabled(self.params, self.cp, saved_slc=saved_slc),
+                     feature_enabled(self.params, self.cp, 'vision', {}, saved_slc=saved_slc))
+    if configuration == self.configuration:
+      return self.runtime, False
+    if (self.runtime is not None and self.configuration is not None and
+        configuration == (self.configuration[0], replace(self.runtime.settings, offsets=settings.offsets),
+                          *self.configuration[2:])):
+      self.runtime.update_offsets(settings.offsets)
+    else:
+      if self.runtime is not None:
+        self.runtime.reset()
+      self.runtime = (SlcRuntime(settings, vision_enabled=vision,
+                                 vision_control_qualified=configuration[3],
+                                 vision_display_qualified=configuration[4])
+                      if configuration[0] else None)
+    self.configuration = configuration
+    if pending_actions is not None:
+      pending_actions.clear()
+    if pending_cruise is not None:
+      pending_cruise.clear()
+    return self.runtime, True
 
 
 def profile_for_frame(host: ProfileHost | None, sm, CP, now_ns: int, *, traffic_mode: bool | None = False):
@@ -105,13 +149,11 @@ def traffic_profile_status(mode: bool | None, target, applied, settings) -> tupl
 
 
 def curve_for_frame(host: CurveHost | None, sm, CP, now_ns: int, *, drive_id: int = 0,
-                    event: CurveDriverEvent | None = None, follow_time_s: float | None = None,
-                    cruise_ceiling_mps: float | None = None):
+                    event: CurveDriverEvent | None = None, follow_time_s: float | None = None):
   """A diagnostic runtime result is not planner authority by itself."""
   if host is None:
     return None, None
-  result = host.sample(sm, CP, now_ns, drive_id=drive_id, event=event, follow_time_s=follow_time_s,
-                       cruise_ceiling_mps=cruise_ceiling_mps)
+  result = host.sample(sm, CP, now_ns, drive_id=drive_id, event=event, follow_time_s=follow_time_s)
   if result.ceiling_mps is None:
     return None, result
   model_ns = sm.logMonoTime.get('modelV2', 0)
@@ -123,12 +165,6 @@ def curve_for_frame(host: CurveHost | None, sm, CP, now_ns: int, *, drive_id: in
 def confirm_curve_frame(host: CurveHost | None, planner: LongitudinalPlanner, now_ns: int) -> None:
   if host is not None:
     host.runtime.confirm_applied(now_ns, applied=bool(planner.last_curve_ceiling_applied))
-
-
-def wheel_override_blocked(force_stop: EnhancedStopRuntime | None, curve_host: CurveHost | None, *, curve_backlog: bool = False) -> bool:
-  # Enhanced Stop can consume RES on the tick it commits, before a forcing plan is published.
-  return ((force_stop is not None and (force_stop.policy.can_commit_next_frame or force_stop.plan.speed_ceiling_mps is not None)) or
-          (curve_host is not None and (curve_backlog or curve_host.runtime.was_controlling)))
 
 
 def conditional_handoff_for_frame(host: ConditionalPlannerHost | None, sm, CP, now_ns: int,
@@ -154,58 +190,34 @@ def conditional_handoff_for_frame(host: ConditionalPlannerHost | None, sm, CP, n
 
 
 def apply_conditional_stop_hold(host, planner, sm, CP, now_ns: int, drive_id: int, *, now_boot_ns: int | None = None, sample_skew_ns: int = 0) -> bool:
-  def unavailable():
-    owner = getattr(host, 'stopped_lead_release', None)
-    if owner is not None:
-      owner.reset()
-    return False
-
   if (host is None or not CP.openpilotLongitudinalControl or CP.passive or CP.dashcamOnly or
       not 0 < drive_id <= now_ns or host.mode.drive_id != drive_id or
       not host.mode.projector.stop_detector.standstill_committed):
-    return unavailable()
+    return False
   settings = host.settings.verdict(host.settings.current, now_mono_ns=now_ns, drive_id=drive_id)
   if settings.safe_mode is True:
     host.mode.projector.stop_detector.reset()
   if settings.status != 'ready' or settings.safe_mode is not False:
-    return unavailable()
+    return False
   if not all(host._fresh_service(sm, name, drive_id, now_ns)
              for name in ('carState', 'carControl', 'selfdriveState')):
-    return unavailable()
+    return False
   state, control, vehicle = sm['selfdriveState'], sm['carControl'], sm['carState']
   if not vehicle.canValid or vehicle.canTimeout:
-    return unavailable()
+    return False
   if not state.enabled or not control.enabled or not control.longActive or vehicle.brakePressed or vehicle.gasPressed:
     host.mode.projector.stop_detector.reset()
-    return unavailable()
+    return False
   if not host._fresh_service(sm, 'modelV2', drive_id, now_ns):
-    return unavailable()
+    return False
   if (type(now_boot_ns) is not int or type(sample_skew_ns) is not int or
       now_boot_ns <= 0 or not 0 <= sample_skew_ns <= 1_000_000 or
       now_boot_ns < now_ns - sample_skew_ns // 2 or not sm.all_checks(NATIVE_PLAN_INPUTS) or
       not 0 < sm['modelV2'].timestampEof <= now_boot_ns or
       now_boot_ns - sm['modelV2'].timestampEof > 150_000_000):
-    return unavailable()
+    return False
   if (now_ns - sm.logMonoTime['modelV2'] > 150_000_000 or
       now_ns - int(sm.recv_time['modelV2'] * 1e9) > 150_000_000):
-    return unavailable()
-  stop_plan = getattr(planner, 'force_stop_plan', None)
-  if (stop_plan is not None and stop_plan.resume_override and stop_plan.model_ns == sm.logMonoTime['modelV2'] and
-      not stop_plan.forcing and not stop_plan.should_stop and abs(vehicle.vEgo) < 2.0 and planner.allow_throttle and
-      not any(lead.present for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo))):
-    host.mode.projector.stop_detector.reset()
-    return False
-  from openpilot.starpilot.conditional_mode.stop_release import owner_for
-  owner = getattr(host, 'stopped_lead_release', None)
-  if owner is None:
-    owner = owner_for(CP)
-    if owner is not None:
-      host.stopped_lead_release = owner
-  if owner is not None and owner.sample(sm, CP, planner, host.mode.projector.stop_detector, now_ns=now_ns, drive_id=drive_id):
-    detector = host.mode.projector.stop_detector
-    detector.committed = detector.standstill_committed = False
-    detector.commit_clear_since_s = None
-    detector._reset_light()
     return False
   planner.output_should_stop = True
   planner.output_a_target = min(planner.output_a_target, 0.)
@@ -232,27 +244,26 @@ def update_curve_frame(planner: LongitudinalPlanner, sm, CP, now_ns: int, *, hos
                        event: CurveDriverEvent | None = None, lane_change_policy=None,
                        global_braking_response: str | None = None, selected_profiles=None, conditional_handoff: ConditionalHandoff | None = None,
                        lead_approach_key: LeadApproachKey | None = None, force_stop_provider=None,
-                       faster_lead_takeoff: bool = False, wheel_coast=None, experimental_speed_nudge: bool = False):
+                       faster_lead_takeoff: bool = False, wheel_coast=None):
   """One model cycle: MPC chooses follow time, then Curve samples and receives winner feedback."""
   if host is None:
     planner.update(sm, cruise_ceiling=cruise_ceiling, profile_tuning=profile_tuning, traffic_mode=traffic_mode,
                    lane_change_policy=lane_change_policy, global_braking_response=global_braking_response, selected_profiles=selected_profiles,
                    conditional_handoff=conditional_handoff, lead_approach_key=lead_approach_key,
                    force_stop_provider=force_stop_provider, faster_lead_takeoff=faster_lead_takeoff, wheel_coast=wheel_coast,
-                   takeoff_drive_id=drive_id, now_ns=now_ns, drive_id=drive_id, experimental_speed_nudge=experimental_speed_nudge)
+                   takeoff_drive_id=drive_id, now_ns=now_ns, drive_id=drive_id)
     return None
   results = []
   def provider(follow_time_s: float | None):
     ceiling, result = curve_for_frame(host, sm, CP, now_ns, drive_id=drive_id,
-                                      event=event, follow_time_s=follow_time_s,
-                                      cruise_ceiling_mps=cruise_ceiling.speed_mps if cruise_ceiling is not None else None)
+                                      event=event, follow_time_s=follow_time_s)
     results.append(result)
     return ceiling
   planner.update(sm, cruise_ceiling=cruise_ceiling, profile_tuning=profile_tuning,
                  curve_provider=provider, traffic_mode=traffic_mode, lane_change_policy=lane_change_policy,
                  global_braking_response=global_braking_response, selected_profiles=selected_profiles, conditional_handoff=conditional_handoff,
                  lead_approach_key=lead_approach_key, force_stop_provider=force_stop_provider, faster_lead_takeoff=faster_lead_takeoff, wheel_coast=wheel_coast,
-                   takeoff_drive_id=drive_id, now_ns=now_ns, drive_id=drive_id, experimental_speed_nudge=experimental_speed_nudge)
+                   takeoff_drive_id=drive_id, now_ns=now_ns, drive_id=drive_id)
   confirm_curve_frame(host, planner, now_ns)
   return results[0] if results else None
 
@@ -275,7 +286,18 @@ def queue_cruise_event(event, slc_events, curve_events, conditional_events=None,
       curve_events.append(CurveDriverEvent(str(cruise.producerSessionId), int(cruise.eventId),
                                           int(cruise.observedMonoTime), kind, str(cruise.button), int(event.logMonoTime)))
   else:
-    slc_events.append(cruise_event_from_message(event))
+    slc_events.append(SlcCruiseEvent(int(cruise.eventId), int(cruise.observedMonoTime),
+                                   float(cruise.previousMps), float(cruise.selectedMps), str(cruise.button),
+                                   str(cruise.producerSessionId), int(event.logMonoTime), kind,
+                                   str(cruise.sessionId), int(cruise.decisionId),
+                                   int(cruise.presentationId), int(cruise.commandId)))
+
+
+def current_cruise_event(events, now_ns: int):
+  max_event_age_ns = int(2e9 / SERVICE_LIST['modelV2'].frequency)
+  while events and now_ns - events[0].observed_ns > max_event_age_ns:
+    events.popleft()
+  return events.popleft() if events and events[0].observed_ns <= now_ns else None
 
 
 def queue_ui_action(event, slc_actions, conditional_actions, mode_actions=None) -> None:
@@ -287,8 +309,9 @@ def queue_ui_action(event, slc_actions, conditional_actions, mode_actions=None) 
     mode_actions.append(event)
   elif kind == 'conditionalModeCycle':
     conditional_actions.append(event)
-  elif kind in SLC_ACTIONS:
-    slc_actions.append(action_from_message(event))
+  elif kind in ('accept', 'reject', 'adopt'):
+    slc_actions.append((int(event.logMonoTime), SlcAction(str(request.sessionId), int(request.sequenceId),
+                                                       int(request.decisionId), int(request.presentationId), kind)))
 
 
 def current_ui_manual_event(events, now_ns: int):
@@ -324,25 +347,10 @@ def starpilot_main():
   cloudlog.info("plannerd got CarParams: %s", CP.brand)
 
   ldw = LaneDepartureWarning()
-  from openpilot.starpilot.longitudinal.developer_tuning import read_tuning
-  from openpilot.starpilot.longitudinal.downhill_coast import read_surplus
-  from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT
-  navigation_slowdown_percent = DEFAULT_SLOWDOWN_PERCENT
-  if CP.openpilotLongitudinalControl and not CP.passive and not CP.dashcamOnly:
-    from openpilot.starpilot.navigation.owner import NavigationOwner
-    try:
-      navigation_slowdown_percent = NavigationOwner().read()['turnSlowdownPercent']
-    except (OSError, ValueError):
-      pass
-  downhill_available = CP.openpilotLongitudinalControl and not (CP.passive or CP.dashcamOnly or CP.notCar)
-  longitudinal_planner = LongitudinalPlanner(CP, developer_tuning=read_tuning(params, CP),
-                                             navigation_slowdown_percent=navigation_slowdown_percent)
-  downhill_request_ns = -1_000_000_000
-  if downhill_available and 'REPLAY' in os.environ:
-    longitudinal_planner.downhill_surplus_mps = read_surplus(params)
-  nudge_preferences = NudgePreferences(params)
+  longitudinal_planner = LongitudinalPlanner(CP)
   # Saved-on features start only for a finalized, supported driving owner. Their
   # current-source and longitudinal authority checks still run every frame.
+  slc_replay = feature_enabled(params, CP, 'slc', os.environ)
   slc_available = slc_transport_capable(CP, os.environ)
   profile_replay = feature_enabled(params, CP, 'profile', os.environ)
   curve_replay = feature_enabled(params, CP, 'curve', os.environ)
@@ -360,12 +368,12 @@ def starpilot_main():
   curve_preferences = CurvePreferenceHost(params) if curve_replay else None
   curve_host = curve_preferences.make_host(replay='REPLAY' in os.environ) if curve_preferences is not None else None
   curve_status = CurveStatusPublisher() if curve_host is not None else None
-  force_stop_owner = EnhancedStopRuntime(params) if CP.openpilotLongitudinalControl else None
+  force_stop_owner = ForceStopRuntime(params) if CP.openpilotLongitudinalControl else None
   takeoff_preferences = TakeoffPreferences(params) if CP.openpilotLongitudinalControl else None
   stop_resume_sock = messaging.sub_sock("carState", conflate=False) if force_stop_owner is not None else None
   conditional_host = (ConditionalPlannerHost(params, enabled_scene_owners=(frozenset({'traffic_mode'}) if traffic_capable else frozenset()) |
-                                                                        frozenset({'forcing_stop', 'plan_forcing_stop'}))
-                      if conditional_replay else None)
+                                                                        frozenset({'forcing_stop', 'plan_forcing_stop'}),
+                                             slc_runtime_enabled=slc_replay) if conditional_replay else None)
   traffic_owner = TrafficOwner() if traffic_capable else None
   mode_owner = ModeActionOwner() if not CP.passive and not CP.dashcamOnly and not CP.notCar else None
   mode_session, mode_sequence = secrets.token_hex(16), 0
@@ -375,7 +383,7 @@ def starpilot_main():
   pending_switchback = deque(maxlen=8)
   mode_settings = ConditionalSettingsOwner(params) if mode_owner is not None else None
   slc_lifecycle = SavedSlcLifecycle(params, CP, os.environ)
-  slc_lifecycle.refresh(0)
+  slc_runtime, _ = slc_lifecycle.refresh(0)
   slc_action_sock = (messaging.sub_sock("slcAction", conflate=False)
                      if slc_available or conditional_host is not None or mode_owner is not None else None)
   slc_cruise_sock = messaging.sub_sock("slcCruiseEvent", conflate=False)
@@ -389,23 +397,18 @@ def starpilot_main():
   publish_services = ['longitudinalPlan', 'starpilotLongitudinalPlan', 'driverAssistance']
   if slc_available or curve_host is not None or conditional_host is not None or traffic_owner is not None or mode_owner is not None:
     publish_services.append('slcState')
+  if slc_available:
+    publish_services.append('slcCruiseCommand')
   pm = messaging.PubMaster(publish_services)
   native_plan_checks = list(NATIVE_PLAN_INPUTS)
   subscribed_services = list(NATIVE_PLAN_INPUTS)
   subscribed_services.append('deviceState')
   if conditional_host is not None:
     subscribed_services.append('starpilotRadarState')
-  optional_slc = slc_lifecycle.source_services() if slc_available else []
-  if force_stop_owner is not None or drive_mode_capable(CP):
-    optional_slc.append('starpilotCarState')
-  if force_stop_owner is not None and 'slcVisionObservation' not in optional_slc:
-    optional_slc.append('slcVisionObservation')
+  optional_slc = ['slcDashboardObservation', 'slcVisionObservation', 'mapdOut'] if slc_available else []
   subscribed_services.extend(optional_slc)
   subscribed_services.append('starpilotNavigation')
   optional_conditional = ['starpilotNavigation'] + (['starpilotRadarState'] if conditional_host is not None else []) + optional_slc
-  if downhill_available:
-    subscribed_services.append('deviceMotion')
-    optional_conditional.append('deviceMotion')
   sm = messaging.SubMaster(subscribed_services, poll='modelV2',
                            ignore_alive=optional_conditional, ignore_valid=optional_conditional,
                            ignore_avg_freq=optional_conditional)
@@ -418,29 +421,33 @@ def starpilot_main():
         # Due saved-setting verification can block on Params. Complete it
         # before acquiring the model and fast-source batch, not after that
         # batch has already begun aging toward the CEM freshness deadline.
-        settings_now_ns = time.monotonic_ns()
-        slc_lifecycle.refresh(settings_now_ns, pending_actions=pending_slc_actions, pending_cruise=pending_slc_cruise)
-        if downhill_available and not 0 <= settings_now_ns - downhill_request_ns < 1_000_000_000:
-          downhill_request_ns = settings_now_ns
-          longitudinal_planner.downhill_surplus_mps = read_surplus(params)
+        slc_runtime, _ = slc_lifecycle.refresh(time.monotonic_ns(), pending_actions=pending_slc_actions,
+                                             pending_cruise=pending_slc_cruise)
       sm.update()
       if sm.updated['modelV2']:
         # Only explicit replay uses the recorded model timeline. In a live host,
         # modelV2 may lag newer inputs in the same SubMaster update.
         now_ns = int(sm.logMonoTime['modelV2']) if 'REPLAY' in os.environ else time.monotonic_ns()
         if 'REPLAY' in os.environ:
-          slc_lifecycle.refresh(now_ns, pending_actions=pending_slc_actions, pending_cruise=pending_slc_cruise)
+          slc_runtime, _ = slc_lifecycle.refresh(now_ns, pending_actions=pending_slc_actions,
+                                                 pending_cruise=pending_slc_cruise)
+        if conditional_host is not None:
+          conditional_host.slc_runtime_enabled = slc_runtime is not None
         current_start_ns = (int(sm['deviceState'].startedMonoTime)
                             if 'deviceState' in subscribed_services and sm.valid['deviceState'] and
                             sm.alive['deviceState'] and 0 < sm.logMonoTime['deviceState'] <= now_ns else 0)
-        if stop_resume_sock is not None and force_stop_owner is not None:
+        if stop_resume_sock is not None:
           collect_resume(force_stop_owner.resume, stop_resume_sock, messaging.recv_one_or_none,
                          now_ns=now_ns, drive_id=current_start_ns,
                          receive_clock=time.monotonic_ns if 'REPLAY' not in os.environ else None)
         planner_status = None
+        slc_output = None
         drive_changed = current_start_ns > 0 and drive_start_ns > 0 and current_start_ns != drive_start_ns
         if slc_cruise_sock is not None:
-          for event in receive_slc_events(slc_cruise_sock):
+          for _ in range(8):
+            event = messaging.recv_one_or_none(slc_cruise_sock)
+            if event is None:
+              break
             if str(event.slcCruiseEvent.kind) == 'wheelAction' and event.valid:
               pending_wheel.append(event)
               continue
@@ -463,7 +470,10 @@ def starpilot_main():
           if traffic_owner is not None:
             traffic_owner.reset()
         if slc_action_sock is not None:
-          for event in receive_slc_events(slc_action_sock):
+          for _ in range(8):
+            event = messaging.recv_one_or_none(slc_action_sock)
+            if event is None:
+              break
             queue_ui_action(event, pending_slc_actions, pending_conditional_ui, pending_modes)
         waiting_wheel = deque(maxlen=32)
         while pending_wheel:
@@ -475,13 +485,26 @@ def starpilot_main():
           else:
             wheel_coast.receive(event, params, CP, sm, now_ns=now_ns)
         pending_wheel = waiting_wheel
-        # Curve observes the press before SLC sees the release. A queued Curve press can still own the tap.
-        curve_event = current_cruise_event(pending_curve_events, now_ns)
-        slc_output = slc_lifecycle.step(sm, now_ns, pending_slc_actions, pending_slc_cruise, drive_changed=drive_changed,
-          wheel_override_blocked=wheel_override_blocked(force_stop_owner, curve_host, curve_backlog=bool(pending_curve_events)))
-        cruise_ceiling = slc_output.result.ceiling if slc_output is not None else None
-        if slc_output is not None:
-          planner_status = slc_output.message
+        if slc_runtime is not None:
+          if drive_changed or slc_runtime.state.reset_required or slc_runtime.ledger.reset_required:
+            slc_runtime.reset()
+            pending_slc_actions.clear()
+            pending_slc_cruise.clear()
+          max_event_age_ns = int(2e9 / SERVICE_LIST['modelV2'].frequency)
+          while pending_slc_actions and now_ns - pending_slc_actions[0][0] > max_event_age_ns:
+            pending_slc_actions.popleft()
+          cruise_event = current_cruise_event(pending_slc_cruise, now_ns)
+          request = (pending_slc_actions.popleft()[1] if cruise_event is None and pending_slc_actions and
+                     pending_slc_actions[0][0] <= now_ns else None)
+          output = slc_runtime.step(sm, CP, now_ns=now_ns, request=request, cruise_event=cruise_event)
+          slc_output = output
+          planner_status = output.message
+          if output.command is not None:
+            pm.send('slcCruiseCommand', output.command)
+          history_write = output.result.acceptance.history_write if output.result.acceptance is not None else None
+          # A camera episode has no road-location identity for a later drive.
+          if history_write is not None and history_write.candidate.source != 'vision':
+            params.put("SLCQualifiedHistory", json.loads(slc_history.encode(history_write, time.time_ns())))
         needs_clock = conditional_host is not None or traffic_owner is not None or force_stop_owner is not None or mode_owner is not None
         clock_pair = paired_clocks_ns() if needs_clock and 'REPLAY' not in os.environ else None
         controller_traffic_toggle = bool(wheel_coast.traffic_toggles % 2)
@@ -534,14 +557,14 @@ def starpilot_main():
         # selected response supersedes the old global-only channel.
         global_braking_response = None
         selected_profiles = (profile_host.sample_selected(now_ns, sm['selfdriveState'].personality,
-                              sm['carState'].vEgo, CP, traffic_mode=traffic_mode, legacy=profile_tuning,
-                              drive_mode=observe_drive_mode(sm, now_ns=now_ns))
+                              sm['carState'].vEgo, CP, traffic_mode=traffic_mode, legacy=profile_tuning)
                              if profile_replay and profile_host is not None and
                              _profile_frame_valid(sm, now_ns) else None)
         lane_change_policy = lane_gap_preferences.sample(now_ns) if lane_gap_preferences is not None else None
         lead_approach_key = lead_approach_for_frame(approach_preferences, sm, CP, now_ns)
         if curve_preferences is not None and curve_host is not None:
           curve_preferences.refresh(curve_host, now_ns)
+        curve_event = current_cruise_event(pending_curve_events, now_ns)
         conditional_handoff = (conditional_handoff_for_frame(conditional_host, sm, CP, clock_pair[0], current_start_ns)
                                if clock_pair is not None else None)
         wheel_coast.conditional_stop = bool(conditional_handoff is not None and conditional_host is not None and
@@ -557,20 +580,14 @@ def starpilot_main():
               return force_stop_owner.sample(sm, CP, now_ns=clock_pair[0], now_boot_ns=clock_pair[1],
                                               drive_id=current_start_ns, follow_seconds=follow_seconds,
                                               traffic_mode=traffic_mode, takeoff_enabled=faster_lead_takeoff)
-        speed_nudge = nudge_preferences.sample(now_ns)
-        longitudinal_planner.gentle_curve_slowdown = nudge_preferences.gentle_curve_slowdown
-        personality = "traffic" if traffic_mode is True else str(sm["selfdriveState"].personality)
-        longitudinal_planner.personality_boost_scale = nudge_preferences.boost_scales.get(personality, 1.0)
         curve_result = update_curve_frame(longitudinal_planner, sm, CP, now_ns, host=curve_host,
-                                          cruise_ceiling=cruise_ceiling,
                                           profile_tuning=profile_tuning,
                                           traffic_mode=traffic_mode, lane_change_policy=lane_change_policy,
                                           global_braking_response=global_braking_response, selected_profiles=selected_profiles,
                                           conditional_handoff=conditional_handoff,
                                           lead_approach_key=lead_approach_key, force_stop_provider=force_stop_provider,
                                           drive_id=current_start_ns, event=curve_event,
-                                          faster_lead_takeoff=faster_lead_takeoff, wheel_coast=(wheel_coast, params),
-                                          experimental_speed_nudge=speed_nudge)
+                                          faster_lead_takeoff=faster_lead_takeoff, wheel_coast=(wheel_coast, params))
         if curve_preferences is not None and curve_host is not None and curve_result is not None:
           curve_preferences.persist(curve_host, curve_result, now_ns)
           assert curve_status is not None
@@ -589,12 +606,12 @@ def starpilot_main():
             proposal, snapshot = conditional_host.sample(
               sm, CP, longitudinal_planner, now_mono_ns=conditional_now_ns, now_boot_ns=conditional_boot_ns,
               sample_skew_ns=conditional_skew_ns, drive_id=current_start_ns,
-              cruise_ceiling_mps=cruise_ceiling.speed_mps if cruise_ceiling is not None else None,
               owner_context=ConditionalOwnerContext(
                 traffic_mode=traffic_observation(traffic_verdict, model_ns=int(sm.logMonoTime['modelV2']),
                                                  owner_present=traffic_owner is not None),
                 forcing_stop=ObservedBool(longitudinal_planner.force_stop_plan.forcing, int(sm.logMonoTime['modelV2'])),
                 plan_forcing_stop=ObservedBool(longitudinal_planner.force_stop_plan.forcing, int(sm.logMonoTime['modelV2']))),
+              slc_runtime=slc_runtime, slc_output=slc_output,
               native_plan_valid=bool(sm.all_checks(native_plan_checks)),
               manual_event=current_manual_event(pending_conditional_events, conditional_now_ns,
                                                 int(sm.logMonoTime['carState'])),
@@ -624,8 +641,6 @@ def starpilot_main():
             mode_owner.sample('switchback', sm, CP, now_ns=now_ns), session=mode_session,
             sequence=mode_sequence, now_ns=now_ns, source_car_control_ns=int(sm.logMonoTime['carControl']))
         if planner_status is not None:
-          if planner_status.slcState.wheelOverrideSince and wheel_override_blocked(force_stop_owner, curve_host):
-            planner_status.slcState.wheelOverrideSince = 0
           pm.send('slcState', planner_status)
         if current_start_ns > 0:
           drive_start_ns = current_start_ns

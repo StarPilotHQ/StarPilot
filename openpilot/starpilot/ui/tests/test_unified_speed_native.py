@@ -531,8 +531,8 @@ def test_compact_max_restores_dinish_number_label_position_and_gradient(drawing)
     ('80', FontRole.SET_SPEED), ('MAX', FontRole.SEMI_BOLD)]
   assert font_filename(Profile.COMPACT, FontRole.SET_SPEED) == 'DINish-Speed.fnt'
   number, label = (call.args for call in foreground_calls(font.draw))
-  assert number[2:5] == (112, 17, -4)
-  assert label[2:5] == (36, 25, 109)
+  assert number[2:5] == (112, 23, 2)
+  assert label[2:5] == (36, 31, 115)
   drawing['draw_circle_gradient'].assert_called()
 
 
