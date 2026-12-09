@@ -111,9 +111,9 @@ def _convert_camera_buffer(info) -> tuple[np.ndarray, int, int] | None:
   if cv2 is None:
     return None
   buffer, eof_boot_ns, frame_id, stride, width, height, uv_offset = info
-  # VisionBuf borrows client-owned shared memory. Copy before another receive
-  # or reconnect; only the owned array is used for conversion and inference.
-  raw = np.frombuffer(buffer.data, dtype=np.uint8).copy()
+  # VisionBuf borrows client-owned shared memory, valid until the next receive or reconnect. The conversion reads
+  # it straight from there into an owned frame, the only array inference sees, so no copy of the buffer is made.
+  raw = np.frombuffer(buffer.data, dtype=np.uint8)
   required = uv_offset + stride * (height // 2)
   if raw.size < required:
     return None
