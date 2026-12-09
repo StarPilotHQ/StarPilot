@@ -153,11 +153,17 @@ COROLLA_TURN_LEAD_FULL_SPEED = 1.8
 
 class ModelTurnAssist:
 
-  def __init__(self, *, lead_min_speed=TURN_LEAD_MIN_SPEED, lead_full_speed=TURN_LEAD_FULL_SPEED, path_confirms_opposite=False):
+  def __init__(self, *, lead_min_speed=TURN_LEAD_MIN_SPEED, lead_full_speed=TURN_LEAD_FULL_SPEED, path_confirms_opposite=False,
+               helping_hands=False):
     self.lead_min_speed = lead_min_speed
     self.lead_full_speed = lead_full_speed
     self.path_confirms_opposite = path_confirms_opposite
+    self.helping_hands = helping_hands
     self.reset()
+
+  def hands_help(self, CS) -> bool:
+    direction = float(CS.rightBlinker) - float(CS.leftBlinker)
+    return bool(self.helping_hands and direction != 0.0 and CS.steeringPressed and CS.steeringTorque * direction < 0.0)
 
   def _opposes(self, model_v2, curvature, direction, threshold):
     if curvature * direction >= -threshold:

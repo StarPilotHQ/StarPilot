@@ -275,7 +275,7 @@ class Controls:
     assist_enabled = self.vehicle_startup_preferences.turn_assist and model_turn_assist_supported(self.CP)
     if corolla_turn_assist_supported(self.CP):
       self.model_turn_assist = ModelTurnAssist(lead_min_speed=COROLLA_TURN_LEAD_MIN_SPEED, lead_full_speed=COROLLA_TURN_LEAD_FULL_SPEED,
-                                               path_confirms_opposite=True)
+                                               path_confirms_opposite=True, helping_hands=True)
     self.turn_assist_enabled = lambda: assist_enabled
 
   def _refresh_subaru_aol_setting(self, now_ns: int, *, force: bool = False) -> None:
@@ -624,7 +624,8 @@ class Controls:
     automatic_turn = self.turn_initiation_preferences.sample(lane_policy_now_ns,
       signaling=bool(CS.leftBlinker or CS.rightBlinker), maneuver_active=model_v2.meta.laneChangeState != LaneChangeState.off)
     turn_admitted = self.turn_unlock.permits(unlocked=unlocked, automatic=automatic_turn,
-      lateral_ready=CC.latActive and not CS.steeringPressed and self.sm.all_checks(['modelV2', 'longitudinalPlan']),
+      lateral_ready=CC.latActive and (not CS.steeringPressed or self.model_turn_assist.hands_help(CS)) and
+                    self.sm.all_checks(['modelV2', 'longitudinalPlan']),
       stopping=model_v2.action.shouldStop or long_plan.shouldStop, driver_braking=CS.brakePressed,
       blindspot=CS.leftBlindspot if direction < 0 else CS.rightBlindspot)
     rolling = math.isfinite(CS.vEgo) and CS.vEgo > max(0.1 * CV.MPH_TO_MS, self.CP.minSteerSpeed)
