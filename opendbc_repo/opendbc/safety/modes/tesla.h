@@ -203,6 +203,16 @@ static void tesla_optional_rx(const CANPacket_t *msg) {
   tesla_sync_optional_rx(msg);
 }
 
+// The accelerator does not block DAS_control acceleration limits on Tesla, so openpilot's request carries on under the
+// pedal and is already in place when the pedal comes up. While the pedal is pressed the car shows OVERRIDE and follows
+// the pedal. Same as longitudinal_accel_checks() without the !gas_pressed_prev term: controls must still be allowed and
+// the limits stay inside TESLA_LONG_LIMITS. Other brands are unchanged. After dzid26/opendbc "allow accel with gas".
+static bool tesla_accel_checks(int desired_accel, const LongitudinalLimits limits) {
+  bool accel_valid = longitudinal_controls_allowed() && !safety_max_limit_check(desired_accel, limits.max_accel, limits.min_accel);
+  bool accel_inactive = desired_accel == limits.inactive_accel;
+  return !(accel_valid || accel_inactive);
+}
+
 static bool tesla_tx_hook(const CANPacket_t *msg) {
   const AngleSteeringLimits TESLA_STEERING_LIMITS = {
     .max_angle = 3600,  // 360 deg, EPAS faults above this
@@ -279,8 +289,8 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
       }
 
       // Don't allow any acceleration limits above the safety limits
-      violation |= longitudinal_accel_checks(raw_accel_max, TESLA_LONG_LIMITS);
-      violation |= longitudinal_accel_checks(raw_accel_min, TESLA_LONG_LIMITS);
+      violation |= tesla_accel_checks(raw_accel_max, TESLA_LONG_LIMITS);
+      violation |= tesla_accel_checks(raw_accel_min, TESLA_LONG_LIMITS);
     } else {
       // Can only send cancel longitudinal messages when not controlling longitudinal
       if (acc_state != 13) {  // ACC_CANCEL_GENERIC_SILENT
