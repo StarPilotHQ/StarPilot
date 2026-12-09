@@ -43,7 +43,7 @@ def test_default_boxes_fit_the_full_screen_and_share_the_wheel_center():
   centers = {key: (box[0] + box[2] / 2, box[1] + box[3] / 2)
              for key in ('steering_wheel', 'model_confidence', 'torque_bar') for box in [cluster_box(document, key)]}
   assert len(set(centers.values())) == 1
-  assert centers['steering_wheel'] == (292, 198)
+  assert centers['steering_wheel'] == (268, 198)
 
 
 @pytest.mark.parametrize('size', [40, 50, 70])
@@ -52,7 +52,7 @@ def test_wheel_size_keeps_the_cluster_centered_and_on_screen(size):
   document['layouts']['compact']['steering_wheel']['size'] = size
   wheel, ring = cluster_box(document, 'steering_wheel'), cluster_box(document, 'model_confidence')
   assert wheel[2:] == (1.36 * size, 1.36 * size)
-  assert wheel[0] + wheel[2] / 2 == pytest.approx(ring[0] + ring[2] / 2) == 292
+  assert wheel[0] + wheel[2] / 2 == pytest.approx(ring[0] + ring[2] / 2) == 268
   assert wheel[1] + wheel[3] / 2 == pytest.approx(ring[1] + ring[3] / 2)
   assert ring[1] + ring[3] <= 240
 
@@ -63,7 +63,7 @@ def test_saved_offsets_move_widgets_and_stay_on_screen():
   document['layouts']['compact']['max_speed']['x'] += 30
   document['layouts']['compact']['max_speed']['y'] += 10
   assert cluster_box(document, 'max_speed')[:2] == (home[0] + 30, home[1] + 10)
-  document['layouts']['compact']['max_speed']['y'] += 60
+  document['layouts']['compact']['max_speed']['y'] += 300
   x, y, width, height = cluster_box(document, 'max_speed')
   assert y + height == 240
   document['layouts']['compact']['conditional_mode']['y'] = 0
@@ -75,7 +75,7 @@ def test_following_distance_tap_area_follows_the_layout():
   assert personality_bounds(Profile.COMPACT, legacy) == (476, 160, 536, 240)
   state = onroad_state(cluster_document())
   x, y, width, height = cluster_box(state.customization, 'following_distance')
-  assert personality_bounds(Profile.COMPACT, state) == (472, y, 472 + width, y + height)
+  assert personality_bounds(Profile.COMPACT, state) == (x, y, x + width, y + height)
   limit = SpeedLimitObservation(kind=ObservationKind.VALID, source='dashboard', speed_limit_mps=20.0)
   shown = replace(state, speed_limit=limit, appearance=replace(state.appearance, show_speed_limit_sign=True))
   assert personality_bounds(Profile.COMPACT, shown) == (x, y, x + width, y + height)
@@ -147,26 +147,37 @@ def test_adjacent_camera_reaches_the_screen_edge_only_from_the_old_road_edge():
   assert compact_pip_width(cluster_document(), 0, 300) == 300
 
 
-def test_wheel_and_torque_line_fill_the_open_strip():
+def test_torque_line_is_full_length_at_home_and_shrinks_beside_a_neighbour():
   from openpilot.starpilot.ui.onroad_compact_cluster import WING, CompactCluster, cluster_radius
   cluster = CompactCluster(None, None, None)
   state = onroad_state(cluster_document())
   gap = cluster_radius(state.customization) + 8
   limit = SpeedLimitObservation(kind=ObservationKind.VALID, source='dashboard', speed_limit_mps=20.0)
   shown = replace(state, speed_limit=limit, appearance=replace(state.appearance, show_speed_limit_sign=True))
-  fast = replace(shown, metric=True, speed_mps=33.4, cruise_kph=120.0)
-  wings = []
-  for case in (state, shown, fast):
-    shift, wing = cluster._place(case)
-    center = 292 + shift
-    speed_right = cluster._speed_box(case)[2]
-    right = personality_bounds(Profile.COMPACT, case)[0]
-    assert 24 <= wing <= WING
-    assert center - gap - wing >= speed_right + 8 - 1e-6
-    assert center + gap + wing <= right - 8 + 1e-6
-    wings.append(wing)
-  assert wings[0] > wings[1] > wings[2] > 40
-  state.customization['layouts']['compact']['steering_wheel']['x'] += 4
-  assert cluster._place(state)[0] == 0
+  assert cluster._wing(state) == cluster._wing(shown) == WING
+  crowded = onroad_state(cluster_document())
+  crowded.customization['layouts']['compact']['speed_limit']['x'] -= 120
+  crowded = replace(crowded, speed_limit=limit, appearance=replace(crowded.appearance, show_speed_limit_sign=True))
+  sign = cluster_box(crowded.customization, 'speed_limit')[0]
+  assert cluster._wing(crowded) == sign - 8 - 268 - gap < WING
   cluster.settle(state, pinned=True)
-  assert cluster._place(state) == (0, min(WING, 108 - gap))
+  assert cluster._wing(state) == WING
+
+
+def test_speed_steps_aside_for_a_card_or_notice_over_it():
+  from openpilot.starpilot.ui.onroad_compact_cluster import CompactCluster
+  cluster = CompactCluster(None, None, None)
+  state = onroad_state(cluster_document())
+  assert not cluster._covered(state)
+  cluster.overlay = lambda state: NS(x=96, y=16, width=368, height=142)
+  assert cluster._covered(state)
+  cluster.overlay = lambda state: NS(x=400, y=16, width=72, height=72)
+  assert not cluster._covered(state)
+
+
+def test_stop_sign_sits_beside_the_mode_icon():
+  from openpilot.starpilot.ui.stop_sign_widget import stop_sign_bounds
+  state = onroad_state(cluster_document())
+  left, top, size, scale = stop_sign_bounds(Profile.COMPACT, state)
+  assert (left, top, size, scale) == (392, 12, 50, .5)
+  assert left + size <= cluster_box(state.customization, 'conditional_mode')[0]

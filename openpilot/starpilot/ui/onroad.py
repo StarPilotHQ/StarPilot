@@ -203,6 +203,7 @@ class OnroadView:
       self.compact_sidebar = MiciSidebarWidgets(fonts)
       self.personality = self.compact_sidebar.personality
       self.compact_cluster = CompactCluster(fonts, self.compact_hud, self.compact_sidebar)
+      self.compact_cluster.overlay = self.navigation.bounds
       self._fade_path = asset_directory / "icons_mici/onroad/onroad_fade.png"
       self._fade: rl.Texture | None = None
 

@@ -6,8 +6,8 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.starpilot.ui import horizon
-from openpilot.starpilot.ui.onroad_customization import cluster_box, offset, placement, rgba, widget_size
-from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState, is_lane_change_notice, personality_bounds, speed_limit_bounds
+from openpilot.starpilot.ui.onroad_customization import cluster_box, placement, rgba, widget_size
+from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState, is_lane_change_notice, manual_slc_confirmation, personality_bounds, speed_limit_bounds
 from openpilot.starpilot.ui.onroad_widget_style import draw_widget_frame
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 from openpilot.starpilot.ui.speed_limit_widget import SOURCE_LABELS
@@ -20,6 +20,8 @@ INK = rl.Color(16, 20, 24, 255)
 VIENNA_RED = rl.Color(201, 34, 49, 255)
 TORQUE_CALM, TORQUE_WARM, TORQUE_LIMIT = (255, 255, 255), (255, 176, 64), (255, 84, 72)
 WING = 110
+SIDE = (22, 118)
+NOTICE = (150, 0, 480, 165)
 
 
 def torque_color(level: float, alpha: float) -> rl.Color:
@@ -52,6 +54,7 @@ class CompactCluster:
     self._confidence = (rl.BLANK, rl.BLANK)
     self._confidence_fresh = False
     self.pinned = False
+    self.overlay = lambda state: None
 
   def _shadowed(self, text: str, x: float, y: float, height: float, color: rl.Color) -> None:
     horizon.label(text, x + 1, y + 2, height, rl.Color(0, 0, 0, min(150, color.a)))
@@ -78,12 +81,29 @@ class CompactCluster:
     value = state.display_speed_mps
     text = "–" if value is None else str(max(0, round(value * (3.6 if state.metric else 2.2369362921))))
     color = rl.Color(*rgba(state.customization, "text", "compact", "max_speed"))
+    cruise = str(round(state.cruise_kph if state.metric else state.cruise_kph * 0.621371)) if state.cruise_active and state.cruise_kph is not None else None
+    if self._covered(state):
+      x, y = SIDE
+      height = 28 if text != "–" else 6
+      self._shadowed(text, x, y + (28 - height) / 2, height, color)
+      if cruise is not None:
+        self._shadowed(cruise, x, y + 33, 14, SET)
+      return
     height = 46 if text != "–" else 8
     self._shadowed(text, x + 2, y + 2 + (46 - height) / 2, height, color)
     right = x + 2 + horizon.label_width(text, height) + 10
     self._shadowed("KM/H" if state.metric else "MPH", right, y + 2, 9, rl.Color(color.r, color.g, color.b, round(color.a * 180 / 255)))
-    if state.cruise_active and state.cruise_kph is not None:
-      self._shadowed(str(round(state.cruise_kph if state.metric else state.cruise_kph * 0.621371)), right, y + 28, 20, SET)
+    if cruise is not None:
+      self._shadowed(cruise, right, y + 28, 20, SET)
+
+  def _covered(self, state: OnroadState) -> bool:
+    left, top, right, bottom = self._speed_box(state)
+    areas = []
+    if (card := self.overlay(state)) is not None:
+      areas.append((card.x, card.y, card.x + card.width, card.y + card.height))
+    if manual_slc_confirmation(Profile.COMPACT, state):
+      areas.append(NOTICE)
+    return any(a < right and left < c and b < bottom and top < d for a, b, c, d in areas)
 
   def limit(self, state: OnroadState) -> None:
     from openpilot.starpilot.ui.stop_sign_widget import render_stop_sign
@@ -137,7 +157,7 @@ class CompactCluster:
 
   def _center(self, state: OnroadState, widget: str) -> tuple[float, float]:
     x, y, width, height = cluster_box(state.customization, widget)
-    return x + width / 2 + self._place(state)[0], y + height / 2
+    return x + width / 2, y + height / 2
 
   def ring(self, state: OnroadState) -> None:
     if not self._confidence_fresh:
@@ -155,7 +175,7 @@ class CompactCluster:
   def wheel(self, state: OnroadState) -> None:
     x, y, size, _ = cluster_box(state.customization, "steering_wheel")
     inset = size * 0.16
-    self.hud.render_steering_wheel(state, bounds=(x + self._place(state)[0] + inset, y + inset, size - 2 * inset))
+    self.hud.render_steering_wheel(state, bounds=(x + inset, y + inset, size - 2 * inset))
 
   def torque(self, state: OnroadState) -> None:
     frame = getattr(state, "torque_drive_frame", None)
@@ -171,7 +191,7 @@ class CompactCluster:
       return
     cx, cy = self._center(state, "torque_bar")
     gap = cluster_radius(state.customization) + 8
-    wing = self._place(state)[1]
+    wing = self._wing(state)
     for side in (-1, 1):
       edge = cx + side * gap
       rl.draw_rectangle_rounded(rl.Rectangle(min(edge, edge + side * wing), cy - 3, wing, 6), 1, 6, rl.Color(255, 255, 255, round(85 * alpha)))
@@ -179,12 +199,12 @@ class CompactCluster:
         reach = abs(torque) * wing
         rl.draw_rectangle_rounded(rl.Rectangle(min(edge, edge + side * reach), cy - 3, reach, 6), 1, 6, torque_color(abs(torque), alpha))
 
-  def _place(self, state: OnroadState) -> tuple[float, float]:
+  def _wing(self, state: OnroadState) -> float:
     document = state.customization
     x, y, width, height = cluster_box(document, "torque_bar")
     cx, cy, gap = x + width / 2, y + height / 2, cluster_radius(document) + 8
     if self.pinned:
-      return 0., min(WING, width / 2 - gap)
+      return min(WING, width / 2 - gap)
     boxes = []
     if placement(document, "compact", "max_speed")["enabled"]:
       boxes.append(self._speed_box(state))
@@ -200,9 +220,7 @@ class CompactCluster:
           high = min(high, left - 8)
         elif right < cx:
           low = max(low, right + 8)
-    homed = all(offset(document, "compact", key) == (0, 0) for key in ("steering_wheel", "model_confidence", "torque_bar"))
-    middle = (low + high) / 2 if homed else cx
-    return middle - cx, max(24., min(WING, middle - low - gap, high - middle - gap))
+    return max(24., min(WING, cx - low - gap, high - cx - gap))
 
   def _speed_box(self, state: OnroadState) -> tuple[float, float, float, float]:
     x, y, _, _ = cluster_box(state.customization, "max_speed")

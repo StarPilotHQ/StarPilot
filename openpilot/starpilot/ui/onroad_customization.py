@@ -1052,9 +1052,9 @@ def offset(document, profile, widget):
   return position["x"] - default["x"], position["y"] - default["y"]
 
 
-CLUSTER_BOXES = {"max_speed": (22, 170, 150, 56), "speed_limit": (470, 170, 46, 56), "steering_wheel": (267, 173, 50, 50),
-                 "torque_bar": (184, 188, 216, 20), "model_confidence": (262, 168, 60, 60), "conditional_mode": (458, 14, 60, 60),
-                 "following_distance": (416, 170, 42, 56), "weather": (16, 112, 112, 48)}
+CLUSTER_BOXES = {"max_speed": (196, 10, 150, 56), "speed_limit": (470, 170, 46, 56), "steering_wheel": (243, 173, 50, 50),
+                 "torque_bar": (120, 188, 296, 20), "model_confidence": (238, 168, 60, 60), "conditional_mode": (458, 14, 60, 60),
+                 "following_distance": (22, 170, 42, 56), "weather": (16, 112, 112, 48)}
 
 
 def compact_cluster(document):

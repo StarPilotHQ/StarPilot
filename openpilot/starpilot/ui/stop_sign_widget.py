@@ -4,7 +4,7 @@ import time
 
 from openpilot.starpilot.speed_limits.vision.stop_observation import STOP_MAX_AGE_NS
 from openpilot.starpilot.ui.large_speed_geometry import LARGE_SIGN_SCALE, LIMIT_RECTS
-from openpilot.starpilot.ui.onroad_customization import offset, placement
+from openpilot.starpilot.ui.onroad_customization import compact_cluster, offset, placement
 from openpilot.starpilot.ui.onroad_state import AlertSize, horizon_card, slc_action_occludes
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 from openpilot.starpilot.ui.presentation import FontRole, Profile
@@ -31,6 +31,8 @@ def stop_sign_bounds(profile: Profile, state):
     scale = .7
     left = x + dx - 94
     top = y + dy + 8
+    if compact_cluster(state.customization):
+      left, top, scale = 392 + dx, 12 + dy, .5
   if slc_action_occludes(profile, state, (left, top, left + 100 * scale, top + 100 * scale)):
     return None
   return left, top, 100 * scale, scale
