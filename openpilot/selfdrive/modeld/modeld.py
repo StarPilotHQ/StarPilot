@@ -683,7 +683,7 @@ def main(demo=False):
       send_chestnut = (chestnut_state is not None and
                        run_count % round(ModelConstants.MODEL_RUN_FREQ / SERVICE_LIST['chestnutGpuState'].frequency) == 0)
       after_enqueue = chestnut_state.send if send_chestnut and chestnut_state is not None else None
-      if isinstance(model, CatalogModelState):
+      if isinstance(model, CatalogModelState) and not isinstance(model, ChronosModelState):
         catalog_timing.start()
         model_output = model.run(bufs, transforms, inputs, after_enqueue, timing=catalog_timing)
         catalog_sample = catalog_timing.snapshot()

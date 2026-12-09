@@ -117,7 +117,7 @@ class ChronosModelState(CatalogModelState):
       zeros = cast("LegacyBufferFactory", Buffer)("NPY", buffer.nbytes // tensor.dtype.itemsize, tensor.dtype, initial_value=bytes(buffer.nbytes))
       buffer.copy_from(zeros)
 
-  def run(self, bufs, transforms, inputs, after_enqueue=None, *, shared_warp=None):
+  def run(self, bufs, transforms, inputs, after_enqueue=None, *, shared_warp=None, timing=None):
     if shared_warp is not None:
       raise ValueError("Chronos uses its own fused road, wide and light warps")
     desire = inputs["desire_pulse"].copy()

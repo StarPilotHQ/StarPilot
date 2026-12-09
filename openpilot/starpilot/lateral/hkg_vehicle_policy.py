@@ -135,15 +135,16 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         steady_scale = shaping.get_kia_ev6_ff_scale(setpoint, 0.0, speed)
         ff_scale += .60 * road_speed * curve_weight * (steady_scale - ff_scale)
       value *= ff_scale * shaping.get_kia_ev6_center_taper_scale(setpoint, speed)
-      if self.ev6_ff_active:
+      ev6_ff = self.ev6_ff
+      if ev6_ff is not None and self.ev6_ff_active:
         speed_weight = min(1., max(0., (speed - 27.) / 3.))
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
         curve_weight = min(1., max(0., (.45 - demand) / .25))
         if speed_weight > 0. and curve_weight > 0. and np.isfinite(value):
-          adjustment = (self.ev6_ff.update(value) - value) * .8 * speed_weight * curve_weight
+          adjustment = (ev6_ff.update(value) - value) * .8 * speed_weight * curve_weight
           shaped = value + min(.12, max(-.12, adjustment))
           return shaped if shaped * value > 0. else 0.
-        self.ev6_ff.initialized = False
+        ev6_ff.initialized = False
       return value
     if self.profile == 'kia_carnival':
       return value * shaping.get_kia_carnival_unwind_ff_scale(setpoint, measurement, jerk, speed)
