@@ -157,7 +157,7 @@ def test_shared_assist_actual_torque_factories(brand, candidate):
     cp = interfaces[car].get_non_essential_params(car)
   assert cp.lateralTuning.which() == 'torque'
   assert turn_assist_supported(cp)
-  assert not model_turn_assist_supported(cp)
+  assert model_turn_assist_supported(cp) == (candidate == 'TOYOTA_COROLLA_TSS2')
   cs = structs.CarState.new_message()
   cs.gearShifter = structs.CarState.GearShifter.drive
   cs.vEgo = max(1., cp.minSteerSpeed)

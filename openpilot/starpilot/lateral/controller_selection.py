@@ -200,8 +200,13 @@ def turn_assist_supported(CP) -> bool:
                   for config in CP.safetyConfigs))
 
 
+def corolla_turn_assist_supported(CP) -> bool:
+  from openpilot.starpilot.lateral.corolla_tss2_policy import gas_cp
+  return turn_assist_supported(CP) and gas_cp(CP)
+
+
 def model_turn_assist_supported(CP) -> bool:
-  return turn_assist_supported(CP) and policy_for(CP) == 'ioniq6'
+  return turn_assist_supported(CP) and (policy_for(CP) == 'ioniq6' or corolla_turn_assist_supported(CP))
 
 
 def _golf_torque_default(cp) -> bool:

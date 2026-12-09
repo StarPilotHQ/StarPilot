@@ -35,6 +35,8 @@ from openpilot.starpilot.feature_runtime import enabled as feature_enabled
 from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
 from openpilot.starpilot.lateral.pause import LateralPause, read_settings as read_lateral_pause
 from openpilot.starpilot.lateral.model_turn_assist import (
+  COROLLA_TURN_LEAD_FULL_SPEED,
+  COROLLA_TURN_LEAD_MIN_SPEED,
   CURVATURE_HOLD_CONFIRM_MIN,
   ModelTurnAssist,
   limit_curvature_to_plan,
@@ -266,9 +268,12 @@ class Controls:
       except Exception:
         self._discard_global_learning()
 
-    from openpilot.starpilot.lateral.controller_selection import model_turn_assist_supported
+    from openpilot.starpilot.lateral.controller_selection import corolla_turn_assist_supported, model_turn_assist_supported
 
     assist_enabled = self.vehicle_startup_preferences.turn_assist and model_turn_assist_supported(self.CP)
+    if corolla_turn_assist_supported(self.CP):
+      self.model_turn_assist = ModelTurnAssist(lead_min_speed=COROLLA_TURN_LEAD_MIN_SPEED, lead_full_speed=COROLLA_TURN_LEAD_FULL_SPEED,
+                                               path_confirms_opposite=True)
     self.turn_assist_enabled = lambda: assist_enabled
 
   def _refresh_subaru_aol_setting(self, now_ns: int, *, force: bool = False) -> None:

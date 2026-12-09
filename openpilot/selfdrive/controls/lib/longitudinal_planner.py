@@ -313,7 +313,8 @@ class LongitudinalPlanner:
       turn_ceiling = self.corolla_turn_speed.update(
         sm['modelV2'], float(sm['carState'].vEgo), self.dt,
         bool(not reset_state and sm['carControl'].longActive and sm['carControl'].latActive and sm['selfdriveState'].enabled and
-             not sm['carState'].gasPressed and not sm['controlsState'].forceDecel))
+             not sm['carState'].gasPressed and not sm['controlsState'].forceDecel),
+        signaling=bool(sm['carState'].leftBlinker or sm['carState'].rightBlinker))
       if turn_ceiling is not None:
         v_cruise = min(v_cruise, turn_ceiling)
     follow_scale = self.follow_jerk.sample(sm, self.CP, sample_now_ns, selected_follow, self.force_stop_plan,
