@@ -37,6 +37,7 @@ from openpilot.selfdrive.selfdrived.helpers import (ExcessiveActuationCheck, jet
 from openpilot.starpilot.models import jetlink_adapter
 from openpilot.system.manager.process_health import driving_process_failures
 from openpilot.selfdrive.selfdrived.state import StateMachine
+from opendbc.car.chrysler.wk2 import initial_cruise_set_allowed
 from opendbc.car.gm.aol import qualified_gm
 from openpilot.starpilot.aol.panda_faults import blocking_fault_list
 from openpilot.starpilot.aol.vehicle import native_bootstrap_supported
@@ -378,7 +379,9 @@ class SelfdriveD:
   def _update_car_event_sample(self, CS, previous):
     # Block resume if cruise never previously enabled
     resume_pressed = any(be.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for be in CS.buttonEvents)
-    if not self.CP.pcmCruise and CS.vCruise > 250 and resume_pressed:
+    # This Jeep treats SET+, SET−, and RES as the first engage. The allowance is
+    # fixed when the fingerprint is stored; it is not a powertrain check.
+    if not self.CP.pcmCruise and CS.vCruise > 250 and resume_pressed and not initial_cruise_set_allowed(self.CP):
       self.events.add(EventName.resumeBlocked)
 
     kona_pedal_guard = getattr(self, 'kona_label_pedal_guard', False)

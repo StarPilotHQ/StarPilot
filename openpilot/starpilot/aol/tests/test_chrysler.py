@@ -5,7 +5,7 @@ import unittest
 from opendbc.can import CANPacker
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.chrysler.interface import CarInterface
-from opendbc.car.chrysler.values import CAR, DBC
+from opendbc.car.chrysler.values import CAR, DBC, WK2_2019
 from opendbc.car.chrysler.aol_contract import CHRYSLER_AOL_CARS, qualified
 from openpilot.starpilot.aol.intent import AolSettings
 from openpilot.starpilot.aol.vehicle import policy_for, create_intent, native_matches_cp, native_bootstrap_supported
@@ -49,14 +49,23 @@ class TestChryslerAol(unittest.TestCase):
           for eps in (b'68310000', b'68410000'):
             for bypass, bsm in ((False, False), (True, False), (False, True), (True, True)):
               cp = cp_for(candidate, alpha=alpha, release=release, bypass=bypass, bsm=bsm, eps=eps)
-              expected = candidate in CHRYSLER_AOL_CARS
+              # WK2 advertises alpha long while stock ACC AOL stays qualified until alpha is engaged.
+              expected = candidate in CHRYSLER_AOL_CARS and not cp.openpilotLongitudinalControl
               with self.subTest(candidate=candidate, alpha=alpha, release=release, eps=eps, bypass=bypass, bsm=bsm):
                 self.assertEqual(qualified(cp, marked_only=True), expected)
                 self.assertEqual(native_bootstrap_supported(cp), expected)
                 self.assertEqual(policy_for(cp).runtime_supported, expected)
                 self.assertEqual(native_matches_cp(cp, int(cp.safetyConfigs[0].safetyModel.raw), cp.safetyConfigs[0].safetyParam), expected)
-                self.assertTrue(cp.pcmCruise)
-                self.assertFalse(cp.openpilotLongitudinalControl or cp.alphaLongitudinalAvailable)
+                if candidate in WK2_2019 and alpha and not release:
+                  self.assertFalse(cp.pcmCruise)
+                  self.assertTrue(cp.openpilotLongitudinalControl and cp.alphaLongitudinalAvailable)
+                else:
+                  self.assertTrue(cp.pcmCruise)
+                  self.assertFalse(cp.openpilotLongitudinalControl)
+                  if candidate in WK2_2019:
+                    self.assertEqual(cp.alphaLongitudinalAvailable, not release)
+                  else:
+                    self.assertFalse(cp.alphaLongitudinalAvailable)
                 self.assertGreater(cp.mass, candidate.config.specs.mass)
                 if expected:
                   self.assertIsInstance(create_intent(cp, SETTINGS, policy_for(cp)), ChryslerCardIntent)
@@ -69,7 +78,11 @@ class TestChryslerAol(unittest.TestCase):
       for field in ('passive', 'notCar', 'dashcamOnly', 'openpilotLongitudinalControl', 'alphaLongitudinalAvailable'):
         cp = cp_for(candidate)
         setattr(cp, field, True)
-        self.assertFalse(native_bootstrap_supported(cp))
+        # WK2 keeps stock-ACC AOL while alpha long is only available, not engaged.
+        if field == 'alphaLongitudinalAvailable' and candidate in WK2_2019:
+          self.assertTrue(native_bootstrap_supported(cp))
+        else:
+          self.assertFalse(native_bootstrap_supported(cp))
       cp = cp_for(candidate)
       cp.safetyConfigs[0].safetyParam = 65535
       self.assertFalse(native_bootstrap_supported(cp))

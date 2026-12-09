@@ -2269,7 +2269,7 @@
       ]
     },
     {
-      "source": "Changes require fresh parked vehicle evidence.",
+      "source": "Locked while the car is on. Turn the ignition off and wait for the device to go offroad to change the vehicle.",
       "refs": [
         "openpilot/starpilot/galaxy/web/js/vehicle-controls.js"
       ]

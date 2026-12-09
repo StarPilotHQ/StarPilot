@@ -38,6 +38,8 @@ from openpilot.starpilot.controllers.mode_actions import ModeActionOwner, KINDS 
 import secrets
 from openpilot.starpilot.feature_capabilities import longitudinal_supported
 from openpilot.starpilot.conditional_mode.projection import paired_clocks_ns
+from openpilot.starpilot.car.chrysler.radar import enabled_for as jeep_wk2_radar_enabled
+from openpilot.starpilot.longitudinal.voacc import selected as voacc_selected
 from openpilot.starpilot.conditional_mode.ui_action import observation as ui_manual_observation
 from openpilot.starpilot.longitudinal.cruise_ceiling import CurveCeiling
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled, requested as feature_requested, slc_transport_capable
@@ -406,6 +408,12 @@ def starpilot_main():
   if downhill_available:
     subscribed_services.append('deviceMotion')
     optional_conditional.append('deviceMotion')
+  if jeep_wk2_radar_enabled(CP) and not voacc_selected(params, CP):
+    # Jeep WK2 stationary-object creep cap; it checks radarTracks freshness itself.
+    subscribed_services.append('radarTracks')
+    optional_conditional.append('radarTracks')
+  else:
+    longitudinal_planner.jeep_stationary_cap = None
   sm = messaging.SubMaster(subscribed_services, poll='modelV2',
                            ignore_alive=optional_conditional, ignore_valid=optional_conditional,
                            ignore_avg_freq=optional_conditional)
