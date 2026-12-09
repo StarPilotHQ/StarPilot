@@ -513,6 +513,8 @@ def test_source_card_action_sprite_contains_both_actual_button_rows():
       document = default_document()
       document.update(speedSources=True, speedSourcesCard=True)
       document = validate_document(document)
+      from openpilot.starpilot.ui.onroad_customization import fit_to_road
+      document = fit_to_road(document, 1860)
       state = sample_state('slc_pending', document)
       view = OnroadView.__new__(OnroadView)
       view.personality = Mock()
@@ -685,7 +687,7 @@ def test_both_sign_styles_contain_text_and_arrows_at_each_profile_scale():
 
 def test_sign_profiles_share_layout_and_keep_aligned_numbers():
   from unittest.mock import Mock, patch
-  from openpilot.starpilot.ui.large_speed_geometry import HORIZON_SIGN_SCALE, HORIZON_VIENNA_RING_SCALE
+  from openpilot.starpilot.ui.large_speed_geometry import HORIZON_SIGN_SCALE, HORIZON_VIENNA_RING_SCALE, US_SIGN_ASPECT, US_VISION_LABEL_FRACTION
   from openpilot.starpilot.ui.speed_limit_widget import LABEL_SCALE, SpeedLimitWidget
   from openpilot.starpilot.ui.tests.test_unified_speed_native import state
   owns_context = not rl.is_window_ready()
@@ -745,6 +747,11 @@ def test_sign_profiles_share_layout_and_keep_aligned_numbers():
             if vienna:
               assert abs((a[4] + sum(small.vertical_ink(*a[:3])) / 2 - small_center) -
                          (b[4] + sum(large.vertical_ink(*b[:3])) / 2 - large_center) / LARGE_SIGN_SCALE / large_norm) <= 1
+          elif source == 'vision':
+            left, right = large.horizontal_ink(*b[:3])
+            max_heading_width = (220 if offset else 176) * US_SIGN_ASPECT * US_VISION_LABEL_FRACTION
+            assert 0 < right - left <= max_heading_width + 1e-9
+            assert large_size <= small_size * LABEL_SCALE[Profile.LARGE] + 1e-9
           else:
             assert small_size * .9 <= large_size <= small_size * LABEL_SCALE[Profile.LARGE] + 1e-9
         if pending:
@@ -985,12 +992,15 @@ def test_horizon_slc_fixed_frames_and_scaled_layouts():
             rec = us_outline.call_args.args[0]
             geom = ((rec.x, rec.y, rec.width, rec.height), HORIZON_US_OUTLINE)
           frames.append((geom, draws))
-        # US outline and Vienna ring never jump when offset toggles on/off.
+        # The Vienna ring stays fixed. The US sign grows vertically for the offset while keeping its center.
         if vienna:
           assert frames[0][0][0] == pytest.approx(frames[1][0][0])
           assert frames[0][0][1] == pytest.approx(HORIZON_VIENNA_RING_SCALE * s)
         else:
-          assert frames[0][0][0] == pytest.approx(frames[1][0][0])
+          (x0, y0, w0, h0), (x1, y1, w1, h1) = (frame[0][0] for frame in frames)
+          assert (h0, h1) == pytest.approx((176 * s, HORIZON_US_OUTLINE[1] * s))
+          assert (w0 / h0, w1 / h1) == pytest.approx((.8, .8))
+          assert (x0 + w0 / 2, y0) == pytest.approx((x1 + w1 / 2, y1))
 
         card_w, card_h = WIDTH * s, CARD_HEIGHT * s
         notice_state = replace(state(metric=True, slc_wheel_confirmation_available=True), customization=doc,
