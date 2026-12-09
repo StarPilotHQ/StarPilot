@@ -22,7 +22,8 @@ class TestRoutes(unittest.TestCase):
   def test_explicit_unrecorded_configuration_gaps(self):
     self.assertEqual(set(unrecorded_route_gaps), {
       HYUNDAI.HYUNDAI_I30_2026,
-      GM.CHEVROLET_VOLT_CC, GM.CHEVROLET_MALIBU_HYBRID_CC, TOYOTA.TOYOTA_PRIUS_RETROFIT, TESLA.TESLA_MODEL_S_HW1,
+      GM.CHEVROLET_VOLT_CC, GM.CHEVROLET_VOLT_CAMERA_CC, GM.CHEVROLET_VOLT_FLASHED, GM.CHEVROLET_MALIBU_HYBRID_CC,
+      TOYOTA.TOYOTA_PRIUS_RETROFIT, TESLA.TESLA_MODEL_S_HW1,
       SUBARU.SUBARU_CROSSTREK_2018, VOLVO.VOLVO_XC40_RECHARGE, VOLVO.VOLVO_S60_RECHARGE, VOLVO.POLESTAR_2, VOLVO.VOLVO_V60,
     })
     self.assertFalse(set(unrecorded_route_gaps) & {route.car_model for route in routes})
