@@ -46,6 +46,7 @@ def test_car_view_forces_the_gpu_on_any_panel():
        patch.dict(os.environ), patch.dict(sys.modules):
     for name in ("raylib_nb", "raylib_nb._raylib_comma", "openpilot.starpilot.ui.native._raylib_extra"):
       sys.modules.pop(name, None)
+    os.environ.pop("RAYLIB_BACKEND", None)
     os.environ.pop("DISABLE_COLOR_CORRECTION", None)
     select_accelerated_backend()
     assert load.call_count == 2
