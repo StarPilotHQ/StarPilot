@@ -123,6 +123,20 @@ class TestEV6HDA2LongSender(unittest.TestCase):
     self.assertEqual(int.from_bytes(reverse[0].dat[8:10], "little", signed=True), -300)
     self.assertEqual(reverse[1].dat[3], 0)
 
+  def test_scc_control_byte7_matches_stock_ev6(self):
+    from opendbc.can import CANPacker
+    from opendbc.car.hyundai.hyundaicanfd import CanBus
+    packer, can = CANPacker("hyundai_canfd_generated"), CanBus(None, fingerprint={1: {}})
+
+    def scc(status=None):
+      kw = {} if status is None else {"scc_status": status}
+      return sender.create_ccnc_acc_control(packer, can, False, 0.0, False, False, False, 0.0, 0, 0.0, 0.0, False, 0.0, **kw)
+    # Stock EV6 HDA II never sends 0 in byte 7; the ESC reports ACCEnable=3 when it sees 0.
+    ev6_frame = scc(1)
+    self.assertEqual(ev6_frame.dat[7], 1)
+    self.assertEqual(scc().dat[7], 0)  # PE unchanged
+    self.assertEqual(int.from_bytes(ev6_frame.dat[:2], "little"), hkg_can_fd_checksum(0x1A0, None, bytearray(ev6_frame.dat)))
+
 
 if __name__ == "__main__":
   unittest.main()

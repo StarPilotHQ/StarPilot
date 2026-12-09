@@ -870,7 +870,9 @@ class CarController(CarControllerBase):
             self.packer, self.CAN, CC.enabled, accel, ccnc_longitudinal.stop.stop_request,
             ccnc_longitudinal.stop.cruise_standstill, CC.cruiseControl.override, set_speed_in_units,
             int(CS.out.cruiseState.available), lead_distance, lead_rel_speed, lead_visible, CS.out.vEgo,
-            jerk_lower=jerk_lower, jerk_upper=jerk_upper))
+            jerk_lower=jerk_lower, jerk_upper=jerk_upper,
+            # EV6 HDA II only (PE sender); the EV9 sender has no byte-7 argument.
+            **({"scc_status": 1} if is_ev6_hda2(self.CP) else {})))
         elif (self.CP.carFingerprint == CAR.KIA_NIRO_EV_2ND_GEN and self.CP.safetyConfigs[-1].safetyParam == 0x1895 and
               not acc_enabled and not CC.longActive and CS.out.standstill and CS.out.canValid and not CS.out.canTimeout and
               CS.out.gearShifter == structs.CarState.GearShifter.park):
