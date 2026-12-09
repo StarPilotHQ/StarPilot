@@ -216,6 +216,7 @@ class TestDistancePersonalityClaim(unittest.TestCase):
     drive.dm_uncertain_alerted = False
     drive.distance_traveled = 0.0
     drive.last_functional_fan_frame = 0
+    drive.disengage_on_accelerator = False
     drive.recalibrating_seen = False
     drive.is_ldw_enabled = False
     drive.calibrated_pose = None

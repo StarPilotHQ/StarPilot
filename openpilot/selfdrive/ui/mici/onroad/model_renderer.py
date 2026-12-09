@@ -489,7 +489,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     total = len(joined)
     if total == 0:
       return [np.empty((0, 2), dtype=np.float32) for _ in lines]
-    expanded = np.empty((2, total, 3), dtype=np.float32)
+    dtype = np.float32 if joined.dtype == np.float32 else np.result_type(joined.dtype, np.float32)
+    expanded = np.empty((2, total, 3), dtype=dtype)
     expanded[:] = joined
     widths_at_points = np.repeat(np.asarray(widths, dtype=np.float32), counts)
     expanded[0, :, 1] -= widths_at_points
