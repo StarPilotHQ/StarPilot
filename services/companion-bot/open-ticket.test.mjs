@@ -47,7 +47,13 @@ test('opens a forum ticket for the member and links staff actions',async t=>{
   assert.deepEqual(post.body.applied_tags,[supportTags.Open,supportTags.iOS]);
   assert.deepEqual(post.body.message.allowed_mentions,{parse:[],users:[member,maintainer]});
   assert.ok(JSON.stringify(post.body.message).includes('case:'+member+':ios:menu'));
-  assert.ok(JSON.stringify(post.body.message).includes('<@'+actor+'> opened this ticket for you'));
+  const embed=post.body.message.embeds[0];
+  assert.equal(post.body.message.content,'<@'+member+'> <@'+maintainer+'>');
+  assert.equal(embed.title,'iPhone app support');
+  assert.equal(embed.description,'CarPlay map stays blank after connecting');
+  assert.deepEqual(embed.fields,[{name:'By',value:'<@'+member+'>'},{name:'Assigned to',value:'<@'+maintainer+'>'},{name:'Opened by',value:'<@'+actor+'>'}]);
+  assert.ok(embed.timestamp&&embed.color);
+  assert.ok(!JSON.stringify(embed).match(/wiki|donat/i));
   const record=stored.find(s=>s.url.endsWith('/register-referral'));
   assert.equal(record.name,member);
   assert.deepEqual({...record.body,created:0},{id:'777777777777777777',title:record.body.title,platform:'ios',reportKind:'connection',created:0,reporter:'driver'});

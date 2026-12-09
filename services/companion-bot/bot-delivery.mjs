@@ -30,7 +30,16 @@ export function messageText(message) {
     if(component.type===10)return [component.content];
     return (component.components || []).flatMap(textOf);
   }
-  return [message.content,...(message.components || []).flatMap(textOf)].filter(Boolean).join('\n');
+  const embeds=(message.embeds || []).flatMap(e=>[e.title,e.description,...(e.fields || []).map(f=>f.value)]);
+  return [message.content,...(message.components || []).flatMap(textOf),...embeds].filter(Boolean).join('\n');
+}
+
+const cut=(text,max)=>{const s=String(text||'').trim();return s.length>max?s.slice(0,max-1)+'…':s;};
+export function ticketEmbed({title,text,by,assignee,fields=[]}){
+  const people=[['By',by],['Assigned to',assignee]].filter(([,id])=>/^\d{1,20}$/.test(id||'')).map(([name,id])=>({name,value:'<@'+id+'>'}));
+  return {title:cut(title,256),description:cut(text,4000)||'No description provided.',color:ticketStates.new.color,
+    fields:[...people,...fields.filter(f=>f?.value)].slice(0,25).map(f=>({name:cut(f.name,256),value:cut(f.value,1024)})),
+    footer:{text:'Reply in this thread with updates.'},timestamp:new Date().toISOString()};
 }
 
 // Normalize Discord's forum-thread response to the same message receipt used for replies.
@@ -40,7 +49,7 @@ export async function botPost(env, channel, payload) {
   const fields = multipart ? JSON.parse(payload.get('payload_json')) : payload;
   const {thread_name:name, applied_tags:tags, ...message} = fields;
   const preview=name && channel===supportForum && !multipart && message.content?.length<=2000;
-  if(message.content && !(message.flags & (1<<15)) && !preview){
+  if(message.content && !message.embeds?.length && !(message.flags & (1<<15)) && !preview){
     const files=[];
     if(multipart){
       for(const [key,file] of payload){

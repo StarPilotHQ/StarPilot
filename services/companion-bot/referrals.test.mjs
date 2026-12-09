@@ -169,8 +169,8 @@ test('new linked ticket mentions the original reporter and both maintainers once
     assert.equal(posts[index].flags,undefined);
     for(const id of ids)assert.equal(text.split('<@'+id+'>').length,2);
     assert.ok(!text.includes(firestar));
-    assert.ok(text.includes('Audio should continue.'));
-    assert.match(text,/reply in this thread/);
+    assert.ok(posts[index].embeds[0].description.includes('Audio should continue.'));
+    assert.match(posts[index].embeds[0].footer.text,/Reply in this thread/);
   }
 });
 
@@ -336,7 +336,7 @@ test('change report type in a driving thread creates the chosen Companion ticket
   assert.equal(reviewPosts.length,0);
   assert.equal(created[0].name,'🟠 StarPort — Projection drops after a minute');
   assert.deepEqual(created[0].applied_tags,[supportTags.Open,starportTag]);
-  assert.match(created[0].message.content,/The screen goes black after a minute\./);
+  assert.match(created[0].message.embeds[0].description,/The screen goes black after a minute\./);
   assert.equal(registered[0].reportKind,'starport');
   assert.equal(registered[0].platform,'android');
   assert.equal(rows.get('report:'+source).sourceClosed,true);

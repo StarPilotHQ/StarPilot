@@ -1,5 +1,5 @@
 import {issueSummary} from './issue-summary.mjs';
-import {botPost,privateCard} from './bot-delivery.mjs';
+import {botPost,privateCard,ticketEmbed} from './bot-delivery.mjs';
 import {caseButtons} from './case-actions.mjs';
 import {discordTags,galaxyReportTags,supportForum,supportTags} from './thread-tags.mjs';
 
@@ -44,9 +44,8 @@ export async function openTicket(env,{member,type,phone,issue,actor}){
   if(found.user.bot)return 'Choose a person, not a bot.';
   const title=(plan.prefix+' — '+(await issueSummary(env.AI,text)).slice(0,68)).slice(0,98);
   const notify=[...new Set([member,plan.maintainer].filter(user=>user&&user!==actor))];
-  const mentions=[member,...notify.filter(user=>user!==member)].map(user=>'<@'+user+'>').join(' ');
-  const content=mentions+'\n\n**'+plan.label+' support**\n<@'+actor+'> opened this ticket for you so the Companion support team can help. You can reply in this thread with updates.\n\n'+text;
-  const sent=await botPost(env,supportForum,{content,components:caseButtons(member,plan.platform),thread_name:title,applied_tags:plan.tags,allowed_mentions:{parse:[],users:notify}});
+  const embed=ticketEmbed({title:plan.label+' support',text,by:member,assignee:plan.maintainer,fields:[{name:'Opened by',value:'<@'+actor+'>'}]});
+  const sent=await botPost(env,supportForum,{content:[member,...notify.filter(user=>user!==member)].map(user=>'<@'+user+'>').join(' '),embeds:[embed],components:caseButtons(member,plan.platform),thread_name:title,applied_tags:plan.tags,allowed_mentions:{parse:[],users:notify}});
   if(!sent.ok)return 'Discord did not confirm the ticket. Check the forum before retrying.';
   const channel=(await sent.json()).channel_id;
   const link='[Open the ticket](https://discord.com/channels/'+guild+'/'+channel+')';
