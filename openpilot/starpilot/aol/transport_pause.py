@@ -263,8 +263,8 @@ class TransportPauseFeedback:
       return None
     if native.longitudinalAllowed and not (brake_health or raw_longitudinal_withdrawal(
         cp, cs, sm, native, session=self.session, now_ns=now_ns)):
-      if not bolt_brake_health_precedes_grant(sm, cp, cs, native, owners[0], now_ns,
-                                               self.lateral_native_ns, self.healthy_feedback_ns, gm=gm):
+      if not (gm and bolt_brake_health_precedes_grant(sm, cp, cs, native, owners[0], now_ns,
+                                                     self.lateral_native_ns, self.healthy_feedback_ns)):
         return None
     if volkswagen_brake and volkswagen_withdrawal and not axis.desiredLongitudinal and not axis.longitudinalActive and any(
         event.name == log.OnroadEvent.EventName.pedalPressed and event.userDisable for event in sm['onroadEvents']):
