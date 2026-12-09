@@ -24,7 +24,6 @@ from opendbc.car.hyundai.ioniq6_handoff import build_ioniq6_hda2_long_candidate
 from opendbc.car.hyundai.values import CAR as HyundaiCAR
 from opendbc.car.structs import car
 from opendbc.car.toyota.values import CAR
-from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
 
 def ioniq_candidate(*, alternate=False):
@@ -78,7 +77,7 @@ def publish_corolla_params(params):
        mock.patch('openpilot.selfdrive.car.card.get_car', side_effect=discover):
     selected = Car()
   final = selected.CP.as_reader().as_builder()
-  assert final.alternativeExperience == 32 | ALTERNATIVE_EXPERIENCE.TOYOTA_COROLLA_TORQUE
+  assert final.alternativeExperience == 32
   return final
 
 

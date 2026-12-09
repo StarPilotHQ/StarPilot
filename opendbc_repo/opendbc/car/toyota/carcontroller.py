@@ -12,7 +12,7 @@ from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.toyota import toyotacan
 from opendbc.car.toyota import (dom_defaults, prius_longitudinal, rav4h_filter, pedal, eps8_sdsu, legacy_sdsu,
                                 advert_filter, legacy_stop_timer, legacy_advert_filter)
-from opendbc.car.toyota import pedal_composite, camera_2aa_filter, prius_sdsu, prius_advert_filter, radar_filter, corolla_launch, corolla_torque
+from opendbc.car.toyota import pedal_composite, camera_2aa_filter, prius_sdsu, prius_advert_filter, radar_filter, corolla_launch
 from opendbc.car.toyota.corolla_launch import (COROLLA_FLAT_HOLD_ACCEL, COROLLA_FLAT_HOLD_PITCH, COROLLA_FLAT_HOLD_SETTLE_FRAMES,
                                                 COROLLA_LAUNCH_STEP_ACCEL)
 from opendbc.car.toyota.door_locks import DoorLocks
@@ -89,8 +89,6 @@ class CarController(CarControllerBase):
     self.rav4h_filter_input = None
     self.advert_filter_input = None
     self.params = CarControllerParams(self.CP)
-    self.torque_scale = self.params.STEER_MAX
-    self.params.STEER_MAX = corolla_torque.steer_max(CP)
     self.last_torque = 0
     self.last_angle = 0
     self.alert_active = False
@@ -276,7 +274,7 @@ class CarController(CarControllerBase):
           carlog.error("SecOC synchronization MAC mismatch, wrong key?")
 
     # *** steer torque ***
-    new_torque = int(round(actuators.torque * self.torque_scale))
+    new_torque = int(round(actuators.torque * self.params.STEER_MAX))
     if _projection is not None:
       _projection.input(new_torque, self.params.STEER_MAX, self.last_torque, CS.out.steeringTorqueEps, self.params, limiter='measured')
     apply_torque = apply_meas_steer_torque_limits(new_torque, self.last_torque, CS.out.steeringTorqueEps, self.params)
@@ -574,7 +572,7 @@ class CarController(CarControllerBase):
       can_sends.append(CanData(0x750, door_command, 0))
 
     new_actuators = actuators.as_builder()
-    new_actuators.torque = apply_torque / self.torque_scale
+    new_actuators.torque = apply_torque / self.params.STEER_MAX
     new_actuators.torqueOutputCan = apply_torque
     new_actuators.steeringAngleDeg = self.last_angle
     new_actuators.accel = self.accel

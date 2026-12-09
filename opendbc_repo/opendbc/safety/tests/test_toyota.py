@@ -241,42 +241,6 @@ class TestToyotaSafetyTorque(TestToyotaSafetyBase, common.MotorTorqueSteeringSaf
     return self.EPS_SCALE
 
 
-class TestToyotaCorollaTorque(TestToyotaSafetyTorque):
-
-  MAX_TORQUE_LOOKUP = [0], [2000]
-
-  def setUp(self):
-    super().setUp()
-    self.safety.set_alternative_experience(ALTERNATIVE_EXPERIENCE.TOYOTA_COROLLA_TORQUE)
-    self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM)
-    self.safety.init_tests()
-
-  def tearDown(self):
-    self.safety.set_alternative_experience(0)
-
-  def _ramp_to(self, param, target):
-    self.safety.set_alternative_experience(ALTERNATIVE_EXPERIENCE.TOYOTA_COROLLA_TORQUE)
-    self.safety.set_safety_hooks(self.SAFETY_MODEL, param)
-    self.safety.init_tests()
-    self.safety.set_controls_allowed(True)
-    torque, ok, ts = 0, True, 0
-    while ok and torque < target:
-      torque = min(torque + self.MAX_RATE_UP, target)
-      ts += 250000
-      self.safety.set_timer(ts)
-      self._rx(self._torque_meas_msg(torque))
-      self._rx(self._torque_meas_msg(torque))
-      self._rx(self._torque_meas_msg(torque))
-      ok = self._tx(self._torque_cmd_msg(torque, steer_req=1))
-    return ok, torque
-
-  def test_raised_cap_needs_exact_param(self):
-    self.assertTrue(self._ramp_to(self.EPS_SCALE, 2000)[0])
-    ok, torque = self._ramp_to(self.EPS_SCALE | ToyotaSafetyFlags.ALT_BRAKE, 2000)
-    self.assertFalse(ok)
-    self.assertEqual(torque, 1500 + self.MAX_RATE_UP)
-
-
 class TestToyotaSafetyAngle(TestToyotaSafetyBase, common.AngleSteeringSafetyTest):
 
   # Angle control limits
@@ -679,14 +643,6 @@ class TestToyotaHighlanderAol(unittest.TestCase):
       self.physical(belt=False)
       self.assertEqual(self.safety.aol_get_permission_mask(), 1)
       self.physical(cruise=True, belt=False)
-      self.assertEqual(self.safety.aol_get_permission_mask(), 1)
-      self.physical(cruise=True, belt=True)
-      self.assertEqual(self.safety.aol_get_permission_mask(), 3)
-
-  def test_corolla_torque_permission_keeps_aol(self):
-    for ae in (32, 160, 288):
-      self.init(ae=ae | ALTERNATIVE_EXPERIENCE.TOYOTA_COROLLA_TORQUE)
-      self.physical(belt=False)
       self.assertEqual(self.safety.aol_get_permission_mask(), 1)
       self.physical(cruise=True, belt=True)
       self.assertEqual(self.safety.aol_get_permission_mask(), 3)

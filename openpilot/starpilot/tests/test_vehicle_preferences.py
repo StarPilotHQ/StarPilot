@@ -634,7 +634,7 @@ class TestVehicleStartupPreferences(unittest.TestCase):
             self.assertTrue(self.params.get_bool("GMAutoHold"))
 
   def test_real_card_admits_before_construction_and_publishes_final_permission(self):
-    for candidate, permission in ((CAR.TOYOTA_COROLLA_TSS2, ALTERNATIVE_EXPERIENCE.TOYOTA_AUTO_HOLD | ALTERNATIVE_EXPERIENCE.TOYOTA_COROLLA_TORQUE),
+    for candidate, permission in ((CAR.TOYOTA_COROLLA_TSS2, ALTERNATIVE_EXPERIENCE.TOYOTA_AUTO_HOLD),
                                   (CAR.TOYOTA_CAMRY_TSS2, ALTERNATIVE_EXPERIENCE.TOYOTA_AEB_HOLD)):
       with self.subTest(candidate=candidate):
         host, constructed, published = self.start(candidate, change_saved=True)

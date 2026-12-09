@@ -268,9 +268,8 @@ class VehicleStartupPreferences:
       apply_toyota_auto_hold(cp, self.toyota_auto_hold)
       from opendbc.car.toyota.ars510_preferences import configure_radar
       configure_radar(cp)
-      from opendbc.car.toyota import corolla_torque, enhanced_bsm
+      from opendbc.car.toyota import enhanced_bsm
       enhanced_bsm.prepare(cp, self.toyota_enhanced_bsm)
-      corolla_torque.prepare(cp)
     from opendbc.bluepilot_lateral.hosts.starpilot.safety_param import init_ford_safety_param_starpilot
     init_ford_safety_param_starpilot(cp, dict(self.ford_bluepilot))
     from openpilot.starpilot.lateral.controller_selection import prepare_controller
@@ -323,9 +322,8 @@ class VehicleStartupPreferences:
       apply_toyota_auto_hold(cp, self.toyota_auto_hold and admitted)
       from opendbc.car.toyota.ars510_preferences import configure_radar
       configure_radar(cp)
-      from opendbc.car.toyota import corolla_torque, enhanced_bsm
+      from opendbc.car.toyota import enhanced_bsm
       enhanced_bsm.prepare(cp, self.toyota_enhanced_bsm)
-      corolla_torque.prepare(cp)
 
     prepare_smoothing(cp, self.subaru_smoothing)
 

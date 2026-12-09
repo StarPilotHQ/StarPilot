@@ -69,7 +69,6 @@ static bool toyota_stock_longitudinal = false;
 static bool toyota_lta = false;
 static bool toyota_radar_diagnostics_allowed = false;
 static bool toyota_enhanced_bsm = false;
-static bool toyota_corolla_torque = false;
 static uint32_t toyota_bsm_tx_ts[2] = {0U, 0U};
 static bool toyota_bsm_session[2] = {false, false};
 static int toyota_dbc_eps_torque_factor = 100;   // conversion factor for STEER_TORQUE_EPS in %: see dbc file
@@ -411,19 +410,6 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
     .has_steer_req_tolerance = true,
   };
 
-  const TorqueSteeringLimits TOYOTA_COROLLA_TORQUE_STEERING_LIMITS = {
-    .max_torque = 2000,
-    .max_rate_up = 15,
-    .max_rate_down = 25,
-    .max_torque_error = 350,
-    .max_rt_delta = 450,
-    .type = TorqueMotorLimited,
-    .min_valid_request_frames = 17,
-    .max_invalid_request_frames = 1,
-    .min_valid_request_rt_interval = 162000,
-    .has_steer_req_tolerance = true,
-  };
-
   static const AngleSteeringLimits TOYOTA_ANGLE_STEERING_LIMITS = {
     // LTA angle limits
     // factor for STEER_TORQUE_SENSOR->STEER_ANGLE and STEERING_LTA->STEER_ANGLE_CMD (1 / 0.0573)
@@ -588,7 +574,7 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
       }
       // When using LTA (angle control), assert no actuation on LKA message
       if (!toyota_lta) {
-        if (steer_torque_cmd_checks(desired_torque, steer_req, toyota_corolla_torque ? TOYOTA_COROLLA_TORQUE_STEERING_LIMITS : TOYOTA_TORQUE_STEERING_LIMITS)) {
+        if (steer_torque_cmd_checks(desired_torque, steer_req, TOYOTA_TORQUE_STEERING_LIMITS)) {
           tx = false;
         }
       } else {
@@ -659,7 +645,6 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
 
 static safety_config toyota_init(uint16_t param) {
   toyota_enhanced_bsm = (param == 73U) && ((alternative_experience & ALT_EXP_TOYOTA_ENHANCED_BSM) != 0);
-  toyota_corolla_torque = (param == 73U) && ((alternative_experience & ALT_EXP_TOYOTA_COROLLA_TORQUE) != 0);
   for (unsigned int i = 0U; i < 2U; i++) {
     toyota_bsm_tx_ts[i] = 0U;
     toyota_bsm_session[i] = false;
