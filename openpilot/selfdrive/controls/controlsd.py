@@ -417,7 +417,7 @@ class Controls:
     # pedal. CC.longActive stays False, so every other feature still sees the driver overriding. After dzid26's
     # "Long control active on gas override" (sunnypilot 49b5ceb73), which sets CC.longActive instead.
     tesla_pedal_long = bool(
-      self.tesla_pedal_commands and CC.enabled and not CC.longActive and CS.gasPressed and not CS.brakePressed and
+      getattr(self, 'tesla_pedal_commands', False) and CC.enabled and not CC.longActive and CS.gasPressed and not CS.brakePressed and
       self.sm['selfdriveState'].enabled and
       all(e.name == 'gasPressedOverride' for e in self.sm['onroadEvents'] if e.overrideLongitudinal))
     if self.aol_replay:
