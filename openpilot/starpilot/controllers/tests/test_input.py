@@ -141,9 +141,9 @@ def test_external_identity_capability_and_duplicates(kernel):
   assert devices == [{"id": expected, "name": "Road Pad", "bus": 5},
                      {"id": devices[1]["id"], "name": "Media keys", "bus": 3}]
   assert len(kernel.clocks) == 2
-  duplicate = kernel.device(5, bus=5, name="Road Pad", uniq="ABC")
+  duplicate = kernel.device(5, keys=(115,), name="Media keys")
   reader.poll(NOW + source.RESCAN_NS)
-  assert [item["name"] for item in reader.devices()] == ["Media keys"]
+  assert [item["name"] for item in reader.devices()] == ["Road Pad"]
   assert kernel.closed
   duplicate.unlink()
   reader.poll(NOW + source.RESCAN_NS * 2)
@@ -151,6 +151,49 @@ def test_external_identity_capability_and_duplicates(kernel):
   reader.close()
   assert len(kernel.closed) == len(kernel.clocks)
   assert reader.poll(NOW + source.RESCAN_NS * 3) == []
+
+
+def test_bluetooth_interfaces_sharing_an_address_act_as_one_device(kernel):
+  first = kernel.device(3, bus=5, name="Remote", uniq="AA:BB", keys=(115, 164))
+  second = kernel.device(4, bus=5, name="Remote", uniq="AA:BB", keys=(115, 164))
+  kernel.device(5, bus=5, name="Nameless", uniq="", keys=(115,))
+  kernel.device(6, bus=5, name="Nameless", uniq="", keys=(115,))
+  reader = source.InputReader()
+  reader.poll(NOW)
+  identity = hashlib.sha256(b"0005:1234:5678:remote:aa:bb").hexdigest()[:20]
+  assert reader.devices() == [{"id": identity, "name": "Remote", "bus": 5}]
+  kernel.push(second, event(1, 164, 1), event(1, 164, 0))
+  assert reader.poll(NOW) == [source.Press(identity, 164, NOW)]
+  kernel.push(first, event(1, 115, 1), event(1, 115, 0))
+  kernel.push(second, event(1, 115, 1), event(1, 115, 0))
+  assert reader.poll(NOW) == [source.Press(identity, 115, NOW)]
+  kernel.push(first, event(1, 115, 1, NOW + 100_000_000))
+  assert reader.poll(NOW + 100_000_000) == [source.Press(identity, 115, NOW + 100_000_000)]
+  first.unlink()
+  reader.poll(NOW + source.RESCAN_NS)
+  assert all(last[0] != first for last in reader._last_press.values())
+  reader.close()
+  assert reader._last_press == {}
+
+
+def test_diagnostics_explain_why_presses_were_ignored(kernel):
+  pad = kernel.device(0, keys=(115, 30))
+  kernel.device(1, name="Twin", uniq="", keys=(115,))
+  kernel.device(2, name="Twin", uniq="", keys=(115,))
+  kernel.held_keys[pad].add(115)
+  reader = source.InputReader()
+  reader.poll(NOW)
+  kernel.push(pad, event(1, 115, 1), event(1, 30, 1), event(1, 115, 1, NOW - 300_000_000))
+  reader.poll(NOW)
+  state = reader.diagnostics()
+  assert state["opened"] == ["event0"]
+  assert state["refused"] == {"event1": "duplicate identity", "event2": "duplicate identity"}
+  assert [(row["code"], row["outcome"]) for row in state["events"][1:]] == [
+    (115, "ignored: held since open"), (None, "press"), (115, "stale")]
+  kernel.push(pad, event(0, 3, 0))
+  reader.poll(NOW)
+  assert reader.diagnostics()["events"][-1]["outcome"] == "kernel dropped events"
+  reader.close()
 
 
 def test_release_required_repeats_and_fresh_timestamps(kernel):
