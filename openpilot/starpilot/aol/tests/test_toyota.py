@@ -3,7 +3,9 @@ import unittest
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.can import CANPacker
 from opendbc.car.toyota.interface import CarInterface, prepare_camera_stock_acc
+from opendbc.car.toyota import corolla_torque
 from opendbc.car.toyota.values import CAR, DBC, ToyotaFlags
+from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from openpilot.starpilot.aol.intent import AolSettings
 from openpilot.starpilot.aol.vehicle import policy_for
 from openpilot.starpilot.car.toyota.aol import qualified, ToyotaCardIntent
@@ -32,7 +34,7 @@ class TestHighlanderAol(unittest.TestCase):
       params = Params()
       cp = publish_corolla_params(params)
       self.assertEqual(cp.carFingerprint, CAR.TOYOTA_COROLLA_TSS2)
-      self.assertEqual((cp.safetyConfigs[0].safetyParam, cp.alternativeExperience), (73, 32))
+      self.assertEqual((cp.safetyConfigs[0].safetyParam, cp.alternativeExperience), (73, 32 | ALTERNATIVE_EXPERIENCE.TOYOTA_COROLLA_TORQUE))
       controls = Controls()
       self.assertTrue(controls.aol_replay)
       self.assertTrue(controls.CP.openpilotLongitudinalControl)
@@ -91,6 +93,7 @@ class TestHighlanderAol(unittest.TestCase):
       self.assertFalse(qualified(stock))
     else:
       prepare_camera_stock_acc(stock, requested=True)
+      corolla_torque.prepare(stock)
       self.assertEqual(stock.safetyConfigs[0].safetyParam, 585)
       self.assertFalse(stock.openpilotLongitudinalControl)
       self.assertTrue(qualified(stock, marked_only=True))
@@ -201,7 +204,8 @@ class TestHighlanderAol(unittest.TestCase):
             preferences.finalize(cp)
             aeb_hold = car == CAR.TOYOTA_CAMRY_TSS2 or (hybrid and car in (CAR.TOYOTA_RAV4_TSS2, CAR.TOYOTA_COROLLA_TSS2))
             expected = 288 if hold and aeb_hold else 160 if hold else 32
-            self.assertEqual(cp.alternativeExperience, expected)
+            torque = ALTERNATIVE_EXPERIENCE.TOYOTA_COROLLA_TORQUE if corolla_torque.supported(cp) else 0
+            self.assertEqual(cp.alternativeExperience, expected | torque)
             self.assertTrue(qualified(cp, marked_only=True))
             for experience in (33, 416, 288 if expected != 288 else 160):
               bad = cp.as_reader().as_builder()
@@ -316,7 +320,8 @@ class TestHighlanderAol(unittest.TestCase):
                patch('openpilot.selfdrive.car.card.get_car', side_effect=discover):
             selected = Car()
           aeb_hold = car == CAR.TOYOTA_CAMRY_TSS2 or (hybrid and car in (CAR.TOYOTA_RAV4_TSS2, CAR.TOYOTA_COROLLA_TSS2))
-          self.assertEqual(selected.CP.alternativeExperience, 288 if hold and aeb_hold else 160 if hold else 32)
+          torque = ALTERNATIVE_EXPERIENCE.TOYOTA_COROLLA_TORQUE if corolla_torque.supported(selected.CP) else 0
+          self.assertEqual(selected.CP.alternativeExperience, (288 if hold and aeb_hold else 160 if hold else 32) | torque)
           self.assertEqual(bool(selected.CP.flags & ToyotaFlags.AUTO_BRAKE_HOLD), hold)
           self.assertTrue(qualified(selected.CP, marked_only=True))
           if prepared_cp is not None:

@@ -1,6 +1,8 @@
 import numpy as np
 from abc import abstractmethod, ABC
 
+from opendbc.car.toyota import corolla_torque
+
 
 class LatControl(ABC):
   def __init__(self, CP, CI, dt):
@@ -10,7 +12,7 @@ class LatControl(ABC):
     self.sat_check_min_speed = 10.
 
     # we define the steer torque scale as [-1.0...1.0]
-    self.steer_max = 1.0
+    self.steer_max = corolla_torque.steer_scale(CP)
 
   @abstractmethod
   def update(self, active: bool, CS, VM, params, steer_limited_by_safety: bool, desired_curvature: float, curvature_limited: bool, lat_delay: float):
