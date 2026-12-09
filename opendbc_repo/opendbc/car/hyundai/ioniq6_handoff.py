@@ -135,7 +135,8 @@ def query_ioniq6_adas(can_recv: CanRecvCallable, can_send: CanSendCallable, requ
     payload = query.get_data(0.15, total_timeout=0.25).get((IONIQ6_ADAS_ADDR, None))
     if request in (b"\x10\x03", b"\x10\x01") and response == bytes((0x50, request[1])):
       return payload is not None and len(payload) in (0, 4)
-    if request in (b"\x28\x01\x01", b"\x28\x00\x01") and response == bytes((0x68, request[1])):
+    # 28 03 01 (disable RX+TX) is the EV6 HDA II takeover request; see ioniq5pe_startup.EV6_COMM_CONTROL.
+    if request in (b"\x28\x01\x01", b"\x28\x03\x01", b"\x28\x00\x01") and response == bytes((0x68, request[1])):
       return payload == b""
     return False
   except Exception:

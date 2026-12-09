@@ -462,6 +462,10 @@ class CarInterface(CarInterfaceBase):
     if candidate in (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE):
       from opendbc.car.hyundai.ccnc_ev_stock import qualified as ev9_stock_qualified
       ret.alphaLongitudinalAvailable = not is_release and ev9_stock_qualified(ret)
+    if candidate == CAR.KIA_EV6_2025 and ret.flags & HyundaiFlags.CANFD_LKA_STEER_MSG_ALT:
+      # HDA II EV6 shares the PE ADAS-ECU takeover; startup promotes the saved developer choice.
+      from opendbc.car.hyundai.ioniq5pe_long_profile import ev6_stock_qualified
+      ret.alphaLongitudinalAvailable = not is_release and ev6_stock_qualified(ret)
 
     from opendbc.car.hyundai.legacy_long_aol import CARS as legacy_long_cars, topology_owned
     if candidate in legacy_long_cars:

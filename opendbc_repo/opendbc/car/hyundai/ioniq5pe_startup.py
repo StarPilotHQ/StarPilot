@@ -8,7 +8,7 @@ from opendbc.car import Bus, make_tester_present_msg
 from opendbc.car.can_definitions import CanRecvCallable, CanSendCallable
 from opendbc.can.parser import MAX_BAD_COUNTER
 from opendbc.car.hyundai.ioniq5pe_long_profile import qualified
-from opendbc.car.hyundai.ccnc_ev_stock import qualified as stock_qualified
+from opendbc.car.hyundai.ioniq5pe_long_profile import stock_qualified, is_ev6
 from opendbc.car.hyundai.ev9_longitudinal import copy_cp
 from opendbc.car.hyundai.ioniq5pe_ready import PEReadySource
 from opendbc.car.hyundai.ioniq6_handoff import query_ioniq6_adas
@@ -27,6 +27,12 @@ class Phase(Enum):
 
 PE_REPLACED_ECAN = frozenset((0xCB, 0x12A, 0x1A0, 0x1E0, 0x1BA, 0x1E5, 0x160, 0x161,
                              0x162, 0x1EA, 0x200, 0x345, 0x38C, 0x1DA))
+# EV6 HDA II: the ADAS ECU also owns ACAN 0x500 and refuses 28 01 01 when READY; 28 03 01 was the
+# request verified before READY (2026-12-08 parked test), so the EV6 identity uses it.
+EV6_REPLACED_ACAN = frozenset((0x100, 0x500))
+PE_REPLACED_ACAN = frozenset((0x100,))
+PE_COMM_CONTROL = (b'\x28\x01\x01', b'\x68\x01')
+EV6_COMM_CONTROL = (b'\x28\x03\x01', b'\x68\x03')
 STOCK_SCC_HZ = 50.0
 PARSER_TIMEOUT_PERIODS = 10.0
 
@@ -80,6 +86,8 @@ class PEPendingStartup:
     if not self.profile_qualified(cp) or not stock_qualified(stock_cp) or stock_cp.carFingerprint != cp.carFingerprint:
       raise ValueError('PE startup requires exact separately prepared PE LONG and stock CP')
     self.owner = Lease(copy_cp(cp))
+    self.replaced_acan = EV6_REPLACED_ACAN if is_ev6(cp) else PE_REPLACED_ACAN
+    self.comm_control = EV6_COMM_CONTROL if is_ev6(cp) else PE_COMM_CONTROL
     self.stock_cp = copy_cp(stock_cp)
     self.callbacks = callbacks
     self.clock, self.boot_clock, self.exchange = clock, boot_clock, exchange
@@ -215,7 +223,7 @@ class PEPendingStartup:
         frames = list(packet)
 
         for address, data, bus in frames:
-          if (bus == 1 and address in PE_REPLACED_ECAN) or (bus == 0 and address == 0x100):
+          if (bus == 1 and address in PE_REPLACED_ECAN) or (bus == 0 and address in self.replaced_acan):
             self.quiet_failure = {'reason': 'claimed_source_still_transmitting', 'address': hex(address),
                                   'bus': bus, 'length': len(data), 'producer_ns': stamp}
             return False
@@ -282,7 +290,7 @@ class PEPendingStartup:
 
       self.started_at = self.clock()
       self.takeover_attempted = True
-      if not self._query(b'\x28\x01\x01', b'\x68\x01'):
+      if not self._query(*self.comm_control):
         raise RuntimeError('PE communication control negative/malformed/silent; no ownership')
       ack_floor_ns = self.boot_clock()
       if not self._confirm_quiet(ci, ack_floor_ns):

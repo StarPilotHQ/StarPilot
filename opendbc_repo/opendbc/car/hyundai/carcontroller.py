@@ -38,7 +38,7 @@ from opendbc.car.hyundai.g90_lead import G90LeadState, eligible as g90_lead_elig
 from opendbc.car.hyundai.gv70_camera_lead import eligible as gv70_lead_eligible
 from opendbc.car.hyundai.canfd_lead import select_lead, ABSENT
 from opendbc.car.hyundai.torque_ev_scc import eligible as torque_ev_scc_eligible, options as torque_ev_scc_options, clock_boot_ns, fallback_lead
-from opendbc.car.hyundai.ccnc_ev_stock import replacement_requested, qualified as qualified_ccnc_ev_stock, ev6_hda2_profile
+from opendbc.car.hyundai.ccnc_ev_stock import replacement_requested, qualified as qualified_ccnc_ev_stock, ev6_hda2_profile, is_ev6_hda2
 from opendbc.car.hyundai.angle_tx_recovery import AngleTxRecovery
 from opendbc.car.hyundai.values import is_blended, HyundaiFlags, HyundaiSafetyFlags, Buttons, CarControllerParams, CAR
 from opendbc.car.interfaces import CarControllerBase, V_CRUISE_MAX
@@ -632,7 +632,12 @@ class CarController(CarControllerBase):
         self.ev9_angle_filter.x = self.apply_angle_last
       # Native checks health even for an inactive CB; do not emit stale measurements.
       if CS.out.canValid and not CS.out.canTimeout:
-        if drive:
+        if pe_long and is_ev6_hda2(self.CP):
+          # EV6 HDA II: 0xCB every cycle (inactive off drive) plus the stock 0x12A status frame.
+          can_sends.append(long_sender.create_angle_adas_cmd(self.packer, self.CAN, self.apply_angle_last,
+                                                                active and drive, self.angle_gain_last))
+          can_sends.append(long_sender.create_ev6_lfa_status(self.packer, self.CAN, active and drive))
+        elif drive:
           can_sends.append(long_sender.create_angle_adas_cmd(self.packer, self.CAN, self.apply_angle_last,
                                                                 active, self.angle_gain_last))
         else:
@@ -783,7 +788,14 @@ class CarController(CarControllerBase):
           left_escalated=left_escalated, right_escalated=right_escalated,
           left_warning_lamp=left_warning.mirror_lamp_active, right_warning_lamp=right_warning.mirror_lamp_active,
           left_sound_active=left_warning.sound_active, right_sound_active=right_warning.sound_active))
-        can_sends.append(long_sender.create_radar_heartbeat(self.frame, CS.out.brakePressed, CS.out.gasPressed))
+        if pe_long and is_ev6_hda2(self.CP):
+          # EV6 HDA II radar expects live motion from the ADAS ECU on ACAN, not PE's static heartbeat.
+          reverse = CS.out.gearShifter == structs.CarState.GearShifter.reverse
+          can_sends.extend(long_sender.create_ev6_acan_messages(
+            self.frame, CS.imu_yaw_rate, CS.angle_steering_angle, -CS.out.vEgoRaw if reverse else CS.out.vEgoRaw,
+            CC.enabled and not CC.cruiseControl.override))
+        else:
+          can_sends.append(long_sender.create_radar_heartbeat(self.frame, CS.out.brakePressed, CS.out.gasPressed))
       elif lka_steering:
         can_sends.extend(hyundaicanfd.create_adrv_messages(
           self.packer, self.CAN, self.frame, template=self.adrv_template,
