@@ -85,3 +85,30 @@ def startup_panda_configured(self, *, inactive_keepalive=False):
                   ps.alternativeExperience == self.CP.alternativeExperience and
                   (not ps.safetyRxChecksInvalid or inactive_keepalive and self.gm_startup_keepalive())
                   for ps, cfg in zip(pandas, self.CP.safetyConfigs, strict=True)))
+
+
+def update_startup_state_context(self, state, clock_pair_ns):
+  holder = getattr(self, 'vehicle_startup', None)
+  if holder is None or holder.owner is None:
+    return
+  # MONOTONIC controls time can diverge from Panda BOOTTIME after suspend.
+  clocks = clock_pair_ns()
+  mono_ns, boot_ns = clocks if clocks is not None else (0, 0)
+  sm = self.sm
+  control_stamp = int(sm.logMonoTime['carControl'])
+  control_receipt = int(sm.recv_time['carControl'] * 1e9)
+  panda_stamp = int(sm.logMonoTime['pandaStates'])
+  panda_receipt = int(sm.recv_time['pandaStates'] * 1e9)
+  control_current = bool(clocks is not None and
+                         sm.seen['carControl'] and sm.valid['carControl'] and sm.alive['carControl'] and
+                         0 < control_stamp <= mono_ns and mono_ns - control_stamp <= 150_000_000 and
+                         0 < control_receipt <= mono_ns and mono_ns - control_receipt <= 150_000_000)
+  panda_current = bool(clocks is not None and
+                       sm.seen['pandaStates'] and sm.valid['pandaStates'] and sm.alive['pandaStates'] and
+                       0 < panda_stamp <= boot_ns and boot_ns - panda_stamp <= 300_000_000 and
+                       0 < panda_receipt <= mono_ns and mono_ns - panda_receipt <= 300_000_000)
+  holder.after_state(ci=self.CI, state=state, now_ns=boot_ns,
+                     control_enabled=bool(sm['carControl'].enabled), control_current=control_current,
+                     pandas=sm['pandaStates'], panda_log_ns=panda_stamp,
+                     panda_recv_ns=panda_receipt + boot_ns - mono_ns if panda_current else 0,
+                     panda_current=panda_current)

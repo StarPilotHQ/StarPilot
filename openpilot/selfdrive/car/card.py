@@ -36,7 +36,8 @@ from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.can_callbacks import can_comm_callbacks, obd_callback
 from openpilot.selfdrive.car.startup_panda import (ioniq6_panda_diagnostic_ready, stage_ioniq6_startup_readiness,
-                                                  startup_diagnostic_admission, startup_panda_configured)
+                                                  startup_diagnostic_admission, startup_panda_configured,
+                                                  update_startup_state_context)
 from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET, SlcWheelContext, VCruiseHelper, slc_target_kph
 from openpilot.starpilot.speed_limits import physical_actions as slc_physical, tesla_set_speed_card
 from openpilot.starpilot.aol.intent import AolProcessFaultContext, claim_remapped_lkas, independent_axis_requested, read_settings
@@ -1427,30 +1428,7 @@ class Car:
   ioniq6_panda_diagnostic_ready = ioniq6_panda_diagnostic_ready
 
   def update_vehicle_state_context(self, state):
-    holder = getattr(self, 'vehicle_startup', None)
-    if holder is None or holder.owner is None:
-      return
-    # MONOTONIC controls time can diverge from Panda BOOTTIME after suspend.
-    clocks = clock_pair_ns()
-    mono_ns, boot_ns = clocks if clocks is not None else (0, 0)
-    sm = self.sm
-    control_stamp = int(sm.logMonoTime['carControl'])
-    control_receipt = int(sm.recv_time['carControl'] * 1e9)
-    panda_stamp = int(sm.logMonoTime['pandaStates'])
-    panda_receipt = int(sm.recv_time['pandaStates'] * 1e9)
-    control_current = bool(clocks is not None and
-                           sm.seen['carControl'] and sm.valid['carControl'] and sm.alive['carControl'] and
-                           0 < control_stamp <= mono_ns and mono_ns - control_stamp <= 150_000_000 and
-                           0 < control_receipt <= mono_ns and mono_ns - control_receipt <= 150_000_000)
-    panda_current = bool(clocks is not None and
-                         sm.seen['pandaStates'] and sm.valid['pandaStates'] and sm.alive['pandaStates'] and
-                         0 < panda_stamp <= boot_ns and boot_ns - panda_stamp <= 300_000_000 and
-                         0 < panda_receipt <= mono_ns and mono_ns - panda_receipt <= 300_000_000)
-    holder.after_state(ci=self.CI, state=state, now_ns=boot_ns,
-                       control_enabled=bool(sm['carControl'].enabled), control_current=control_current,
-                       pandas=sm['pandaStates'], panda_log_ns=panda_stamp,
-                       panda_recv_ns=panda_receipt + boot_ns - mono_ns if panda_current else 0,
-                       panda_current=panda_current)
+    update_startup_state_context(self, state, clock_pair_ns)
 
   def save_previous_car_params(self):
     prev_cp = get_cache(self.params, "CarParamsPersistent")
