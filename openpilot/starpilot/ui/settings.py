@@ -15,17 +15,6 @@ from openpilot.starpilot.ui.settings_state import compact_menu, Destination, RAI
 ICON_COLOR = rl.Color(246, 242, 254, 255)
 ICON_SIZE = 128
 ICON_SCALE = ICON_SIZE / 60  # the tile icons are 60-unit vector art
-BOARD_ACCENTS = {
-  Destination.TOGGLES: rl.Color(150, 104, 255, 255), Destination.NETWORK: rl.Color(64, 148, 255, 255),
-  Destination.BLUETOOTH: rl.Color(64, 148, 255, 255), Destination.FORCE_DRIVE: rl.Color(255, 180, 60, 255),
-  Destination.VEHICLE: rl.Color(40, 208, 200, 255), Destination.DEVICE: rl.Color(40, 208, 200, 255),
-  Destination.SOFTWARE: rl.Color(70, 214, 120, 255), Destination.DRIVING_MODEL: rl.Color(255, 96, 150, 255),
-  Destination.DRIVING_CONTROLS: rl.Color(255, 96, 150, 255), Destination.APPEARANCE: rl.Color(255, 180, 60, 255),
-  Destination.GALAXY: rl.Color(150, 104, 255, 255), Destination.PAIR: rl.Color(64, 148, 255, 255),
-  Destination.DEVELOPER: rl.Color(255, 86, 86, 255),
-}
-
-
 class SettingsView:
   def __init__(self, fonts: BitmapFonts, asset_directory: Path):
     self.fonts = fonts
@@ -122,21 +111,18 @@ class SettingsView:
         x, top, tile_width, tile_height = board.hub_rect(index, state.compact_scroll_x, y)
         if x >= 536 or x + tile_width <= 0:
           continue
-        accent = BOARD_ACCENTS.get(destination, board.ACCENT)
         available = state.destination(destination).available
         board.tile(rl.Rectangle(x, top, tile_width, tile_height), available=available)
-        rl.draw_rectangle_rec(rl.Rectangle(x + 16, top, tile_width - 32, 3), rl.Color(accent.r, accent.g, accent.b, 220 if available else 70))
-        center = rl.Vector2(x + 46, top + tile_height / 2)
-        rl.draw_circle_v(center, 32, rl.Color(accent.r, accent.g, accent.b, 50))
+        center = rl.Vector2(x + 50, top + tile_height / 2)
+        tint = rl.Color(255, 255, 255, 235 if available else 90)
         if filename is not None:
           icon = self.assets.image(filename, width, height)
-          scale = 40 / max(icon.width, icon.height)
-          tint = rl.Color((accent.r + 255) // 2, (accent.g + 255) // 2, (accent.b + 255) // 2, 255 if available else 90)
+          scale = 48 / max(icon.width, icon.height)
           rl.draw_texture_pro(icon, rl.Rectangle(0, 0, icon.width, icon.height),
                               rl.Rectangle(center.x, center.y, icon.width * scale, icon.height * scale),
                               rl.Vector2(icon.width * scale / 2, icon.height * scale / 2), 0, tint)
         else:
-          rl.draw_ring(center, 11, 16, 0, 360, 32, rl.Color(accent.r, accent.g, accent.b, 255 if available else 90))
+          rl.draw_ring(center, 14, 20, 0, 360, 32, tint)
         room = tile_width - 92 - 12
         lines, size = [text], 32
         if self.fonts.measure(text, FontRole.SEMI_BOLD, size).width > room and " " in text:

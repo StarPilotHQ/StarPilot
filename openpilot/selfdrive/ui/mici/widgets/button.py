@@ -136,10 +136,12 @@ class BigCircleButton(BaseButton):
   def _render(self, _):
     if self._board:
       pressed = self.is_pressed and self.enabled
-      color = ((board.RED_PRESSED if pressed else board.RED) if self._red else
-               board.TILE_PRESSED if pressed else board.TILE) if self.enabled else board.TILE_DISABLED
-      rl.draw_circle_v(rl.Vector2(self._rect.x + self._rect.width / 2, self._rect.y + self._rect.height / 2),
-                       self._rect.width / 2, color)
+      center = rl.Vector2(self._rect.x + self._rect.width / 2, self._rect.y + self._rect.height / 2)
+      if self._red:
+        rl.draw_circle_v(center, self._rect.width / 2, board.RED_PRESSED if pressed else board.RED)
+      else:
+        board.glow(self._rect.x, self._rect.y, self._rect.width, self._rect.height, self._rect.width / 2,
+                   board.EDGE_DISABLED if not self.enabled else board.EDGE_PRESSED if pressed else board.EDGE)
       self._draw_board_content()
       return
 
@@ -184,7 +186,7 @@ class BigCircleToggle(BigCircleButton):
   def _draw_board_content(self) -> None:
     super()._draw_board_content()
     rl.draw_circle_v(rl.Vector2(self._rect.x + self._rect.width / 2, self._rect.y + 12), 8,
-                     board.ACCENT if self._checked else board.TRACK)
+                     board.ON if self._checked else board.TRACK)
 
   def _draw_content(self, btn_y: float):
     super()._draw_content(btn_y)
@@ -592,7 +594,7 @@ class BigStepper(BigButton):
     super()._board_changed()
     self._sub_label.set_font_size(32 if self._board else COMPLICATION_SIZE)
     self._sub_label.set_alignment(TextAlignment.CENTER if self._board else TextAlignment.LEFT)
-    self._sub_label.set_text_color(board.VALUE if self._board else COMPLICATION_GREY)
+    self._sub_label.set_text_color(board.TEXT if self._board else COMPLICATION_GREY)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     super()._handle_mouse_release(mouse_pos)

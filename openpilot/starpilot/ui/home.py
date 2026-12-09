@@ -273,7 +273,6 @@ class HomeView:
   def _compact_board(self, state: HomeState):
     rl.draw_rectangle_rec(rl.Rectangle(0, 0, 536, 240), board.BACKGROUND)
     board.tile(rl.Rectangle(10, 12, 300, 216))
-    rl.draw_rectangle_gradient_h(26, 12, 268, 3, board.ACCENT, rl.Color(64, 148, 255, 255))
     self._text("StarPilot", FontRole.BRAND, 50, 24, 28, board.TEXT)
     branch = "Stable" if state.branch in ("StarPilot", "stable") else state.branch
     detail, size = self._fit(" · ".join(part for part in (state.version, branch) if part), FontRole.ROMAN, 26, 272, 20)
