@@ -1029,8 +1029,8 @@ def offset(document, profile, widget):
   return position["x"] - default["x"], position["y"] - default["y"]
 
 
-CLUSTER_BOXES = {"max_speed": (22, 170, 150, 56), "speed_limit": (470, 170, 46, 56), "steering_wheel": (243, 179, 50, 50),
-                 "torque_bar": (160, 194, 216, 20), "model_confidence": (238, 174, 60, 60), "conditional_mode": (458, 14, 60, 60),
+CLUSTER_BOXES = {"max_speed": (22, 170, 150, 56), "speed_limit": (470, 170, 46, 56), "steering_wheel": (267, 173, 50, 50),
+                 "torque_bar": (184, 188, 216, 20), "model_confidence": (262, 168, 60, 60), "conditional_mode": (458, 14, 60, 60),
                  "following_distance": (416, 170, 42, 56), "weather": (16, 112, 112, 48)}
 
 
@@ -1045,11 +1045,13 @@ def compact_pip_width(document, x, width):
 def cluster_box(document, widget):
   """Where the full-width Small UI draws a widget: its cluster home moved by the saved offset."""
   x, y, width, height = CLUSTER_BOXES[widget]
-  if widget in ("steering_wheel", "model_confidence"):
-    size = widget_size(document, "compact", "steering_wheel")[0]
-    if widget == "model_confidence":
-      size = .88 * size + 10
-    x, y, width, height = x + (width - size) / 2, y + (height - size) / 2, size, size
+  if widget in ("steering_wheel", "model_confidence", "torque_bar"):
+    wheel = widget_size(document, "compact", "steering_wheel")[0]
+    ring = 1.2 * wheel + 10
+    y = min(y + height / 2, 238 - ring / 2) - height / 2
+    if widget != "torque_bar":
+      size = ring if widget == "model_confidence" else 1.36 * wheel
+      x, y, width, height = x + (width - size) / 2, y + (height - size) / 2, size, size
   dx, dy = offset(document, "compact", widget)
   return max(0, min(x + dx, 536 - width)), max(0, min(y + dy, 240 - height)), width, height
 
