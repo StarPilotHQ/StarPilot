@@ -469,24 +469,6 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.assertEqual(0, self.safety.safety_fwd_hook(2, aeb_msg_cam.addr))
     self.assertFalse(self._tx(no_aeb_msg))
 
-  def test_accel_with_gas_pressed(self):
-    # The accelerator does not block acceleration limits: the request carries on under the pedal (the car shows
-    # OVERRIDE and follows the pedal), so it is already in place when the pedal comes up. Limits still apply.
-    self.safety.set_controls_allowed(True)
-    self._rx(self._user_gas_msg(50))
-    self._rx(self._user_gas_msg(50))
-    self.assertTrue(self.safety.get_gas_pressed_prev())
-    self.assertTrue(self.safety.get_controls_allowed())
-    for accel in (-1.5, 0.0, 1.2, self.MAX_ACCEL):
-      self.assertTrue(self._tx(self._accel_msg(accel)), accel)
-    self.assertFalse(self._tx(self._accel_msg(self.MAX_ACCEL + 0.5)))
-    self.assertFalse(self._tx(self._accel_msg(self.MIN_ACCEL - 0.5)))
-
-    # Controls not allowed: only the inactive value, as without the pedal
-    self.safety.set_controls_allowed(False)
-    self.assertFalse(self._tx(self._accel_msg(1.2)))
-    self.assertTrue(self._tx(self._accel_msg(self.INACTIVE_ACCEL)))
-
   def test_prevent_reverse(self):
     # Note: Tesla can reverse while at a standstill if both accel_min and accel_max are negative.
     self.safety.set_controls_allowed(True)
@@ -508,6 +490,24 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.assertFalse(self._tx(self._long_control_msg(set_speed=10, accel_limits=(-1.1, -0.6))))
     self.assertFalse(self._tx(self._long_control_msg(set_speed=0, accel_limits=(-0.6, -1.1))))
     self.assertFalse(self._tx(self._long_control_msg(set_speed=0, accel_limits=(-0.1, -0.1))))
+
+  def test_accel_with_gas_pressed(self):
+    # The accelerator does not block acceleration limits: the request carries on under the pedal (the car shows
+    # OVERRIDE and follows the pedal), so it is already in place when the pedal comes up. Limits still apply.
+    self.safety.set_controls_allowed(True)
+    self._rx(self._user_gas_msg(50))
+    self._rx(self._user_gas_msg(50))
+    self.assertTrue(self.safety.get_gas_pressed_prev())
+    self.assertTrue(self.safety.get_controls_allowed())
+    for accel in (-1.5, 0.0, 1.2, self.MAX_ACCEL):
+      self.assertTrue(self._tx(self._accel_msg(accel)), accel)
+    self.assertFalse(self._tx(self._accel_msg(self.MAX_ACCEL + 0.5)))
+    self.assertFalse(self._tx(self._accel_msg(self.MIN_ACCEL - 0.5)))
+
+    # Controls not allowed: only the inactive value, as without the pedal
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self._accel_msg(1.2)))
+    self.assertTrue(self._tx(self._accel_msg(self.INACTIVE_ACCEL)))
 
 
 class TestTeslaIgnition(common.SafetyTestBase):
