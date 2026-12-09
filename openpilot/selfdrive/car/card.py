@@ -573,7 +573,7 @@ class Car:
                                              now_ns=now_ns, is_metric=self.is_metric,
                                              enabled=bool((host_control_enabled or cruise_helper.tesla_set_speed and host_enabled) and
                                                           can_rcv_valid and not self.params.get_bool("SafeMode")))
-    if cruise_helper.tesla_set_speed:
+    if getattr(cruise_helper, 'tesla_set_speed', False):
       tesla_set_speed_card.apply_driver_steps(self, CS, enabled=bool(host_enabled and can_rcv_valid))
     if self.slc_replay:
       self.apply_slc_adopt(now_ns, host_control_enabled=host_control_enabled, after_ns=floor_ns)

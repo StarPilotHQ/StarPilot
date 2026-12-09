@@ -59,7 +59,7 @@ def apply_driver_steps(card, CS, *, enabled: bool) -> None:
   controller, helper = card.CI.CC, card.v_cruise_helper
   sync = getattr(controller, 'speed_sync', None)
   helper.tesla_direct_steps = bool(sync is not None and sync.direct)
-  if not helper.tesla_direct_steps:
+  if sync is None or not helper.tesla_direct_steps:
     return
   from openpilot.starpilot.controllers.cruise_action import step_target
   steps = sync.take_driver_steps(time.clock_gettime_ns(time.CLOCK_BOOTTIME))

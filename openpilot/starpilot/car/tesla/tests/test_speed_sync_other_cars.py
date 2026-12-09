@@ -251,7 +251,7 @@ SHARED = {
   'openpilot/selfdrive/car/card.py': (r'tesla_set_speed|speed_sync', [
     'self.slc_set_speed = tesla_set_speed_card.attach(self)',
     'enabled=bool((host_control_enabled or cruise_helper.tesla_set_speed and host_enabled) and',
-    'if cruise_helper.tesla_set_speed:',
+    "if getattr(cruise_helper, 'tesla_set_speed', False):",
     'tesla_set_speed_card.apply_driver_steps(self, CS, enabled=bool(host_enabled and can_rcv_valid))',
     'tesla_set_speed_card.apply_commands(self, CS, observation, now_ns, long_active=slc_long_active, after_ns=floor_ns)',
     'rule = tesla_set_speed_card.rule(self)',
