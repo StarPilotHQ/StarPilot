@@ -123,7 +123,8 @@ class TurnIntent:
     self.key = None
     self.stop_hold = False
 
-  def select(self, sm, now_ns: int, current_desire, *, supported: bool, model_stop: bool, waiting_for_lane: bool = False):
+  def select(self, sm, now_ns: int, current_desire, *, supported: bool, model_stop: bool, waiting_for_lane: bool = False,
+             stop_ahead: bool = False):
     try:
       cs = sm['carState']
       signaling = bool(cs.leftBlinker or cs.rightBlinker)
@@ -141,7 +142,7 @@ class TurnIntent:
     if key != self.key:
       self.key, self.stop_hold = key, False
     if nav is None:
-      return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop)
+      return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, stop_ahead=stop_ahead)
     cs = sm['carState']
     try:
       stamp, plan = sm.logMonoTime['longitudinalPlan'], sm['longitudinalPlan']
@@ -154,16 +155,16 @@ class TurnIntent:
       self.stop_hold = False
     elif model_stop or (plan_valid and plan.shouldStop):
       self.stop_hold = True
-    if self.stop_hold or not plan_valid:
+    if self.stop_hold or stop_ahead or not plan_valid:
       return current_desire
     if waiting_for_lane and matching_turn_signal(sm, now_ns, supported=supported):
       return current_desire
     selected = turn_desire(sm, now_ns, current_desire, supported=supported)
     if selected != log.Desire.none:
       return selected
-    return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop)
+    return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, stop_ahead=stop_ahead)
 
-  def signal_desire(self, sm, now_ns, current_desire, *, supported, model_stop):
+  def signal_desire(self, sm, now_ns, current_desire, *, supported, model_stop, stop_ahead=False):
     if self.guidance is None:
       return current_desire
     try:
@@ -194,7 +195,7 @@ class TurnIntent:
       elif self.signal_stop_completed:
         # A completed stop may release after its final planner sample clears.
         self.signal_stop_hold = self.signal_stop_completed = False
-      if self.signal_stop_hold or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
+      if self.signal_stop_hold or stop_ahead or cs.standstill or cs.vEgo <= 0.1 or cs.leftBlinker == cs.rightBlinker:
         return current_desire
       if cs.leftBlinker and not cs.leftBlindspot:
         return log.Desire.turnLeft

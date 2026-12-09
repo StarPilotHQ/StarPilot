@@ -129,3 +129,13 @@ def test_completed_stop_never_bypasses_remaining_admission(case, guard):
   elif guard == 'passive':
     owner.steering_capable = False
   assert sample(owner, sm, supported=guard != 'unsupported') == log.Desire.none
+
+
+@pytest.mark.parametrize('right', [False, True])
+def test_stop_ahead_holds_signal_turn_until_it_clears(case, right):
+  owner, sm = case
+  cs = sm['carState']
+  cs.leftBlinker, cs.rightBlinker, cs.vEgo = not right, right, 8.
+  expected = log.Desire.turnRight if right else log.Desire.turnLeft
+  assert owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False, stop_ahead=True) == log.Desire.none
+  assert owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False, stop_ahead=False) == expected
