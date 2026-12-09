@@ -310,6 +310,7 @@ def test_white_balance_is_throttled_smoothed_and_reset():
   assert balance.update("right", missing, Crop(0, 0, 64), 3.0) == pip_render.NEUTRAL_GAIN
 
 
+@patch.object(pip_render.rl, "cpu", None, create=True)
 def test_renderer_uses_saved_widget_position_and_removal_deactivates_camera():
   mask = Mask.parse({"width": 100, "height": 100, "center_left": [25, 50],
                      "center_right": [75, 50], "crop_size": 20})
@@ -355,6 +356,7 @@ def test_curved_pip_draws_red_rim_only_for_warning():
     graphics.draw_rectangle_rounded_lines_ex.assert_not_called()
 
 
+@patch.object(pip_render.rl, "cpu", None, create=True)
 def test_renderer_c4_uses_recent_side_and_keeps_camera_warm_while_hidden():
   class Stream(PiPStream):
     def __init__(self):
@@ -401,6 +403,7 @@ def test_renderer_c4_uses_recent_side_and_keeps_camera_warm_while_hidden():
     assert draw.call_args.args[4:6] == (65, 40)
 
 
+@patch.object(pip_render.rl, "cpu", None, create=True)
 def test_renderer_shows_first_blinker_frame_without_reconnecting():
   frames = [SimpleNamespace(frame_id=i, width=100, height=100, stride=100) for i in range(1, 4)]
   client = _Client(frames)
@@ -554,6 +557,7 @@ def test_stream_disconnect_reconnect_and_nonincreasing_frame_id():
   assert stream.poll(0.22) is None  # loss never displays last frame
 
 
+@patch.object(pip_render.rl, "cpu", None, create=True)
 def test_renderer_same_poll_reconnect_rebinds_new_fd_before_releasing_old_client():
   first = _Client([SimpleNamespace(width=100, height=100, stride=100, uv_offset=10000,
                                    frame_id=10, idx=0, fd=11)])
@@ -598,6 +602,7 @@ def test_renderer_same_poll_reconnect_rebinds_new_fd_before_releasing_old_client
     renderer.close()
 
 
+@patch.object(pip_render.rl, "cpu", None, create=True)
 def test_smaller_cabin_format_automatically_scales_saved_mask():
   frame = SimpleNamespace(width=1344, height=760, stride=1344, frame_id=1)
   client = _Client([frame])

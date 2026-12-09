@@ -56,7 +56,8 @@ class TestOnroadBorder(unittest.TestCase):
     rect, stroke = onroad_border.compact_border({})
     base = onroad_border.rl.Color(22, 127, 64, 255)
     halves = (onroad_border.BLINDSPOT_RED, None)
-    with patch.object(clip, 'begin_scissor_mode') as begin, \
+    with patch.object(onroad_border.rl, 'cpu', None, create=True), \
+         patch.object(clip, 'begin_scissor_mode') as begin, \
          patch.object(clip, 'end_scissor_mode') as end, \
          patch.object(onroad_border.rl, 'is_window_ready', return_value=True), patch.object(edge, 'draw_solid') as draw:
       edge.draw(rect, 16, stroke, base, False, halves=halves)
