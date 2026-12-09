@@ -23,6 +23,7 @@ class TestStopSignWidget(unittest.TestCase):
     card = horizon_card(state)
     self.assertGreater(card.rect[0], state.viewport_width / 2)
     self.assertAlmostEqual(left + size + 24, card.rect[0])
+    assert card.slot is not None
     self.assertAlmostEqual(top + size / 2, (card.slot[1] + card.slot[3]) / 2)
     self.assertAlmostEqual(size, 100 * LARGE_SIGN_SCALE)
     scaled = default_document()
@@ -32,6 +33,7 @@ class TestStopSignWidget(unittest.TestCase):
     v_left, v_top, v_size, _ = stop_sign_bounds(Profile.LARGE, scaled_state)
     self.assertLess(scaled_card.rect[0], state.viewport_width / 2)
     self.assertAlmostEqual(v_left, scaled_card.rect[0] + scaled_card.rect[2] + 24 * 1.25)
+    assert scaled_card.slot is not None
     self.assertAlmostEqual(v_top + v_size / 2, (scaled_card.slot[1] + scaled_card.slot[3]) / 2)
     self.assertAlmostEqual(v_size, 100 * LARGE_SIGN_SCALE * 1.25)
 
