@@ -13,8 +13,9 @@ from openpilot.starpilot.spot_monitor import dsp
 def runner(tmp_path, monkeypatch):
   path = tmp_path / 'dsp_runner'
   path.write_text('''#!/usr/bin/env python3
-import sys, time, struct, fcntl
+import os, sys, time, struct, fcntl
 if sys.argv[1] == '--listener':
+  if os.environ.get('LISTENER_EXIT'): sys.exit(13)
   time.sleep(60)
 else:
   fd = int(sys.argv[1].rsplit('/', 1)[1])
@@ -61,6 +62,18 @@ def test_inference_timeout_and_cleanup(runner):
   finally:
     worker.close()
   assert all(child.poll() is not None for child in children)
+
+
+def test_another_processs_listener_serves_the_dsp(runner, monkeypatch):
+  # With the sign reader on the DSP the process manager runs the FastRPC listener, and V-ASM's own exits at once.
+  monkeypatch.setenv('LISTENER_EXIT', '1')
+  worker = dsp.DSPWorker(b'model', directory=runner)
+  try:
+    assert worker.listener is not None
+    worker.listener.wait(timeout=5)
+    np.testing.assert_array_equal(worker.infer(np.zeros((2, 128, 192, 3), np.uint8)), [[0, 3], [3, 0]])
+  finally:
+    worker.close()
 
 
 def test_worker_exit_is_not_retried_as_cpu_inference(runner):

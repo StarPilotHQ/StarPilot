@@ -42,6 +42,9 @@ class DSPWorker:
       verify_runtime(directory)
       env = dict(os.environ, LD_LIBRARY_PATH=str(directory), ADSP_LIBRARY_PATH=f'{directory};/;/dsp/cdsp')
       runner = str(directory / 'dsp_runner')
+      # Our own FastRPC listener, unless one already serves the DSP: with the sign reader on the DSP the process
+      # manager runs one (vision_dsp_listener), and a second exits at once. The runner works with either, so only the
+      # runner's handshake and replies decide whether the worker is up.
       self.listener = subprocess.Popen([runner, '--listener'], env=env, stdout=subprocess.DEVNULL, stderr=self.errors)
       # The C++ worker waits for DSP availability; no fixed initialization sleep.
       fd = os.memfd_create('vasm', os.MFD_ALLOW_SEALING)
@@ -59,7 +62,7 @@ class DSPWorker:
         header = bytearray()
         while len(header) < 64 and not header.endswith(b'\n'):
           header.extend(self._read(1, deadline))
-        if header != HANDSHAKE or self.listener.poll() is not None:
+        if header != HANDSHAKE:
           raise RuntimeError(f'Invalid VASM DSP handshake: {header!r}')
       finally:
         os.close(fd)
@@ -75,7 +78,7 @@ class DSPWorker:
 
   def _wait(self, *, writing: bool, deadline: float) -> int:
     stdin, stdout = self._pipes()
-    if self.process is None or self.listener is None or self.process.poll() is not None or self.listener.poll() is not None:
+    if self.process is None or self.process.poll() is not None:
       self.errors.seek(0)
       raise RuntimeError(f'V-ASM DSP worker exited: {self.errors.read(2048).decode(errors="replace")}')
     fd = stdin if writing else stdout
