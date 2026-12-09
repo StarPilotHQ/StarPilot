@@ -228,7 +228,7 @@ class EnhancedStopRuntime:
                                         self.policy.queue_line is not None or self.policy.stop_requested or
                                         frame.model_should_stop or frame.standstill or frame.pedal_override or frame.resume_requested)):
         if (self.policy.sign_confirmed and not frame.dashboard_sign and vision_distance is not None and
-            0. < vision_distance <= 30. and horizon < 50.):
+            0. < vision_distance <= 30. and horizon is not None and horizon < 50.):
           offset_ft = 8
         elif model_stop and not (frame.sign or self.policy.sign_confirmed):
           offset_ft = 4

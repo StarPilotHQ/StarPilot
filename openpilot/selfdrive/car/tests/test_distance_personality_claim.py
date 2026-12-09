@@ -199,7 +199,10 @@ class TestDistancePersonalityClaim(unittest.TestCase):
     drive.personality = 1
     drive.initialized = True
     drive.startup_event = None
+    drive.chestnut_loading = False
+    drive.chestnut_active = None
     drive.big_model_loading = False
+    drive.big_model_chestnut = False
     drive.big_model_active = False
     drive.big_model_failed = False
     drive.big_model_ready_t = 0.0

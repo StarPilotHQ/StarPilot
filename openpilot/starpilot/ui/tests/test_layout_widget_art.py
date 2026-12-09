@@ -209,13 +209,13 @@ def test_large_wheel_art_is_drawn_inside_its_crop_with_or_without_sidebar(monkey
   canvas = renderer._Canvas.__new__(renderer._Canvas)
   canvas.profile, canvas.viewport = Profile.LARGE, viewport
   monkeypatch.setattr(canvas, 'fonts', NS(profile=Profile.LARGE), raising=False)
-  canvas.target = NS(texture=object())
+  canvas.target = rl.RenderTexture()
   view = OnroadView.__new__(OnroadView)
   view.personality = Mock()
   monkeypatch.setattr(view, 'fonts', canvas.fonts, raising=False)
   view.projection_viewport = viewport
   view.steering_wheel = SteeringWheelWidget(Path('/unused'))
-  view.steering_wheel._texture = object()  # Real widget geometry, without loading a GL texture.
+  view.steering_wheel._texture = rl.Texture()  # Real widget geometry, without loading a GL texture.
   canvas.view = view
   monkeypatch.setattr(canvas, '_settle', lambda state: None)
   monkeypatch.setitem(renderer.RUNTIME_PREVIEW_WIDGETS, 'large', ('steering_wheel',))
@@ -253,7 +253,7 @@ def test_starport_widgets_get_sprites_and_empty_ones_keep_the_sketch(monkeypatch
   canvas = renderer._Canvas.__new__(renderer._Canvas)
   canvas.profile, canvas.viewport = Profile.LARGE, viewport
   monkeypatch.setattr(canvas, 'fonts', NS(profile=Profile.LARGE), raising=False)
-  canvas.target = NS(texture=object())
+  canvas.target = rl.RenderTexture()
   drawn = []
   monkeypatch.setattr(canvas, 'view', NS(_ordered_widgets=lambda content, state, only_widget=None: drawn.append(only_widget)), raising=False)
   monkeypatch.setattr(canvas, '_settle', lambda state: None)

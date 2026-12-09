@@ -63,7 +63,7 @@ class TestTerminalMaterialFalse(unittest.TestCase):
     face.net = Head(8)
     core._speed_face_filter = face
     if control:
-      core.detector_classifier_expansions = list(model.DETECTOR_CLASSIFIER_EXPANSIONS)
+      core.detector_classifier_expansions = model.DETECTOR_CLASSIFIER_EXPANSIONS
     proposals = proposals if proposals is not None else [(.4, 0, (1400, 100, 1490, 237))]
     frame = np.zeros((1100, 2000, 3), np.uint8)
     return core, face, proposals, frame

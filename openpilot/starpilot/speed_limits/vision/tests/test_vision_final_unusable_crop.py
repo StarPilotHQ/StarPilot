@@ -19,7 +19,7 @@ class TestFinalUnusableCrop(unittest.TestCase):
       core.classifier_net = object()
     proposals = proposals if proposals is not None else [(.4, 0, (1400, 100, 1490, 237))]
     if control or custom:
-      core.detector_classifier_expansions = list(model.DETECTOR_CLASSIFIER_EXPANSIONS)
+      core.detector_classifier_expansions = model.DETECTOR_CLASSIFIER_EXPANSIONS
     regions = iter(regulatory)
     region_count = [0]
 

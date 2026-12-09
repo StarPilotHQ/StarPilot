@@ -48,13 +48,16 @@ class TestCanfdStockProfiles(unittest.TestCase):
       bad = cp.as_reader().as_builder()
       setattr(bad, field, value)
       self.assertFalse(qualified(bad))
-    for word in (0x15, 0x895, 0x1811, 0x811 | 0x4000):
+    for word in (0x15, 0x895, 0x1891, 0x811 | 0x4000):
       bad = cp.as_reader().as_builder()
       bad.safetyConfigs[0].safetyParam = word
       self.assertFalse(qualified(bad))
     bad = cp.as_reader().as_builder()
     bad.carFingerprint = CAR.HYUNDAI_IONIQ_6
     self.assertFalse(qualified(bad))
+    with_slc = cp.as_reader().as_builder()
+    with_slc.safetyConfigs[0].safetyParam = 0x1811
+    self.assertTrue(qualified(with_slc, marked_only=True))
     owner = cp.safetyConfigs[0]
     auxiliary = structs.CarParams.SafetyConfig(safetyModel='noOutput')
     for configs in ([owner, owner], [owner, auxiliary], [auxiliary, owner, owner],

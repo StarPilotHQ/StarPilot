@@ -95,11 +95,11 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     return float(value)
 
   def _sienna_output(self, value, setpoint, speed):
-    if self.sienna_demand is None:
+    ramp = self.sienna_ramp
+    if self.sienna_demand is None or ramp is None:
       return value
     speed_weight = interp(speed * CV.MS_TO_MPH, (46., 52., 58., 64.), (0., 1., 1., 0.))
     center_weight = interp(max(self.sienna_demand, abs(setpoint)), (.22, .58), (1., 0.))
-    ramp = self.sienna_ramp
     # Smooth growth without adding torque on release or across a direction change.
     if speed_weight == 0 or center_weight == 0 or ramp.x * value <= 0 or abs(value) <= abs(ramp.x):
       ramp.x = value

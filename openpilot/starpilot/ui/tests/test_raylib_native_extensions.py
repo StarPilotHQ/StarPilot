@@ -3,7 +3,7 @@ import gc
 import numpy as np
 import pytest
 
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_triangle_strip, rl
 
 
 def test_native_values_keep_tuple_callers_compatible():
@@ -55,7 +55,7 @@ def test_zero_copy_strip_checks_bounds_before_drawing():
   points = np.zeros((4, 2), dtype=np.float32)
   for count in (-1, 5):
     with pytest.raises(ValueError, match='bounds'):
-      rl.draw_triangle_strip(points, count, rl.WHITE)
+      draw_triangle_strip(points, count, rl.WHITE)
 
 
 def test_release_font_glyph_images_frees_owned_buffers_and_guards_default_font():

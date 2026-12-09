@@ -22,8 +22,11 @@ def test_galaxy_vehicle_toggle_defaults_off_and_applies_to_secoc_long(tmp_path, 
   cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], True, False, False)
   assert cp.openpilotLongitudinalControl
   parked = True
-  context = SimpleNamespace(sample=lambda: AuthorityContext(parked, cp, b'vehicle'))
-  gateway = SettingsGateway(params, context, clock=lambda: 10)
+  class Context:
+    def sample(self) -> AuthorityContext:
+      return AuthorityContext(parked, cp, b'vehicle')
+
+  gateway = SettingsGateway(params, Context(), clock=lambda: 10)
 
   def rows():
     page = gateway.page('vehicle', 'session', b'generation')

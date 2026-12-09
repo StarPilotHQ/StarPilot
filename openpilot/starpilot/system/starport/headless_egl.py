@@ -254,9 +254,9 @@ class HeadlessContext:
     self.frame_time = 1 / 30
     self._fps_frame_time = self.frame_time
     self._last_frame: float | None = None
-    rl.get_time = lambda: time.monotonic() - started
-    rl.get_frame_time = lambda: self.frame_time
-    rl.get_fps = lambda: max(1, round(1 / self._fps_frame_time))
+    vars(rl).update(get_time=lambda: time.monotonic() - started,
+                    get_frame_time=lambda: self.frame_time,
+                    get_fps=lambda: max(1, round(1 / self._fps_frame_time)))
 
   def begin_frame(self, now: float) -> None:
     """Start a frame at ``now`` (time.monotonic()): what raylib's EndDrawing/BeginDrawing would time."""

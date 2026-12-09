@@ -670,7 +670,7 @@ def guidance_overlay(tmp_path, monkeypatch, clock):
                "draw_rectangle", "draw_texture_pro", "rl_push_matrix", "rl_pop_matrix", "rl_translatef", "rl_rotatef",
                "rl_scalef", "draw_triangle_strip", "draw_circle_v", "draw_triangle"):
     monkeypatch.setattr(onroad_map.rl, name, lambda *args: None)
-  overlay._canvas = object()
+  overlay._canvas = onroad_map.rl.RenderTexture()
   return overlay, route, builds
 
 
