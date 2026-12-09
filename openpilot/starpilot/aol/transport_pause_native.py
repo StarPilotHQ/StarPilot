@@ -1,6 +1,7 @@
 """Same-session Panda evidence used for transport-pause qualification."""
 from openpilot.starpilot.aol.panda_faults import blocking_fault_mask, blocking_fault_list
-from openpilot.starpilot.aol.runtime import SAFETY_MAX_AGE_NS
+from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, SAFETY_MAX_AGE_NS
+from openpilot.starpilot.aol.transport_pause_conditions import forward_gear_allowed
 
 
 def configured_transport_native(sm, cp, session, now_ns, native, *, require_longitudinal, allow_restricted_lateral, native_provider,
@@ -55,3 +56,14 @@ def newer_combined_intent_native(sm, cp, cs, axis, now_ns, *, healthy_native):
           if str(config.safetyModel) not in ('silent', 'noOutput'))):
     return None
   return native
+
+def bolt_brake_health_precedes_grant(sm, cp, cs, native, owner, now_ns, lateral_native_ns, healthy_feedback_ns, *, gm):
+  # Panda health can arrive before the native axis grant. Retain only the accepted steering latch.
+  from opendbc.car.gm.values import is_bolt_present_no_acc_pedal_profile
+  health_ns = int(sm.logMonoTime['pandaStates'])
+  return (gm and is_bolt_present_no_acc_pedal_profile(cp) and cs.cruiseState.available and not cs.doorOpen and
+          not (cs.brakePressed or cs.regenBraking or cs.gasPressed or cs.seatbeltUnlatched) and
+          forward_gear_allowed(cp, cs.gearShifter) and native.observedMonoTime == lateral_native_ns and
+          0 < native.sourcePandaStatesMonoTime < health_ns <= now_ns and native.observedMonoTime < health_ns and
+          now_ns - health_ns <= AXIS_MAX_AGE_NS and 0 <= now_ns - healthy_feedback_ns <= AXIS_MAX_AGE_NS and
+          native.pandaInventory[owner].controlsAllowed and not sm['pandaStates'][owner].controlsAllowed)

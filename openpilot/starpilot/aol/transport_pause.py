@@ -9,7 +9,7 @@ from openpilot.starpilot.aol.transport_pause_session import (
   AvailabilityPause as AvailabilityPause, TransportPause as TransportPause, cp_identity as cp_identity,
 )
 from openpilot.starpilot.aol.transport_lag import temporary_lag_intent_current
-from openpilot.starpilot.aol.transport_pause_native import configured_transport_native, newer_combined_intent_native
+from openpilot.starpilot.aol.transport_pause_native import bolt_brake_health_precedes_grant, configured_transport_native, newer_combined_intent_native
 from openpilot.starpilot.aol.panda_faults import blocking_fault_list
 from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, SAFETY_MAX_AGE_NS, current_native, native_inventory_matches_cp
 from openpilot.starpilot.aol.wire import SafetyState, decode_intent as decode_intent
@@ -263,17 +263,8 @@ class TransportPauseFeedback:
       return None
     if native.longitudinalAllowed and not (brake_health or raw_longitudinal_withdrawal(
         cp, cs, sm, native, session=self.session, now_ns=now_ns)):
-      # Panda health and the native axis grant arrive on separate subscriptions.
-      # Keep only the accepted steering latch while the matching grant arrives.
-      from opendbc.car.gm.values import is_bolt_present_no_acc_pedal_profile
-      health_ns = int(sm.logMonoTime['pandaStates'])
-      owner = owners[0]
-      if not (gm and is_bolt_present_no_acc_pedal_profile(cp) and cs.cruiseState.available and not cs.doorOpen and
-              not (cs.brakePressed or cs.regenBraking or cs.gasPressed or cs.seatbeltUnlatched) and
-              forward_gear_allowed(cp, cs.gearShifter) and native.observedMonoTime == self.lateral_native_ns and
-              0 < native.sourcePandaStatesMonoTime < health_ns <= now_ns and native.observedMonoTime < health_ns and
-              now_ns - health_ns <= AXIS_MAX_AGE_NS and 0 <= now_ns - self.healthy_feedback_ns <= AXIS_MAX_AGE_NS and
-              native.pandaInventory[owner].controlsAllowed and not sm['pandaStates'][owner].controlsAllowed):
+      if not bolt_brake_health_precedes_grant(sm, cp, cs, native, owners[0], now_ns,
+                                               self.lateral_native_ns, self.healthy_feedback_ns, gm=gm):
         return None
     if volkswagen_brake and volkswagen_withdrawal and not axis.desiredLongitudinal and not axis.longitudinalActive and any(
         event.name == log.OnroadEvent.EventName.pedalPressed and event.userDisable for event in sm['onroadEvents']):
