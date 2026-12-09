@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from openpilot.starpilot.controllers.transport import (
-  ControllerDenied, ControllerInvalid, ControllerService, ControllerUnavailable, request_action, request_status,
+  ControllerDenied, ControllerInvalid, ControllerService, ControllerUnavailable, request_action, request_diagnostics,
+  request_status,
 )
 
 
@@ -48,6 +49,11 @@ class TestControllerTransport(unittest.TestCase):
     self.assertEqual(self.threads, [threading.get_ident()] * 2)
     self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
     self.owner.feed.assert_not_called()
+
+  def test_diagnostics_need_a_source(self):
+    self.assertIsInstance(self.pump(lambda: request_diagnostics(self.path))['error'], ControllerUnavailable)
+    self.service.diagnostics = lambda: {'opened': ['event3']}
+    self.assertEqual(self.pump(lambda: request_diagnostics(self.path))['value'], {'opened': ['event3']})
 
   def test_owner_permission_and_validation_return_typed_errors(self):
     self.owner.action.side_effect = PermissionError('Park to configure buttons')

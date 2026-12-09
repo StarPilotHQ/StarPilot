@@ -45,7 +45,7 @@ export const LOG_TOPICS = [
     placeholder: "What went wrong with the controller?",
     whatWeNeed: "1. Turn on and wake your USB or Bluetooth controller right now so the comma detects it. 2. Enter the controller model below (hardware names are masked in the log).",
     extraHint: "",
-    attaches: "USB & Bluetooth input interface report (bluetooth-log.json, device names masked).",
+    attaches: "USB & Bluetooth input interface report (bluetooth-log.json, with input history and Bluetooth logs; device names and addresses masked).",
   },
 ]
 

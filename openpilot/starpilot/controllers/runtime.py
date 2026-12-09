@@ -19,7 +19,7 @@ class ControllerRuntime:
     from openpilot.starpilot.controllers.tesla_receiver import TeslaReceiver
     self.tesla = TeslaReceiver(params, actions, vehicle, messages=messages, speed_actions=speed_actions,
                                keyed_actions=keyed_actions)
-    self.service = ControllerService(self.owner, socket_path)
+    self.service = ControllerService(self.owner, socket_path, diagnostics=self.reader.diagnostics)
     self.input_capture = input_capture
     self._closed = False
     self._next_warm = 0.0
