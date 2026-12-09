@@ -1,3 +1,5 @@
+from typing import cast
+
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.system.ui.lib.application import gui_app, FontWeight, FONT_SCALE
@@ -34,7 +36,8 @@ class FirehoseLayout(FirehoseLayoutBase):
     content_rect = rl.Rectangle(rect.x, rect.y, rect.width, self._content_height)
 
     # Handle scrolling and render with clipping
-    scroll_offset = self._scroll_panel.update(rect, content_rect)
+    panel = cast("GuiScrollPanel", self._scroll_panel)
+    scroll_offset = panel.update(rect, content_rect)
     rl.begin_scissor_mode(int(rect.x), int(rect.y), int(rect.width), int(rect.height))
     self._content_height = self._render_content(rect, scroll_offset)
     rl.end_scissor_mode()

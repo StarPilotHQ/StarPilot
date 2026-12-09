@@ -79,7 +79,7 @@ def test_card_capture_skips_actuation_but_publishes_radar():
   tree = ast.parse(path.read_text())
   card = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Car')
   step = next(n for n in card.body if isinstance(n, ast.FunctionDef) and n.name == '_step')
-  namespace = {'EventName': SimpleNamespace(selfdriveInitializing=1)}
+  namespace: dict = {'EventName': SimpleNamespace(selfdriveInitializing=1)}
   exec(compile(ast.Module(body=[step], type_ignores=[]), str(path), 'exec'), namespace)
   called = []
   state = object()
@@ -89,12 +89,16 @@ def test_card_capture_skips_actuation_but_publishes_radar():
     seen = {'onroadEvents': True}
 
   real_step = namespace['_step']
+
+  def forbidden_actuation(*args, **kwargs):
+    raise AssertionError('capture entered actuation')
+
   card_fixture = SimpleNamespace(
     kona_radar_capture=True, CP=radar.prepare_capture(kona_cp()), sm=Messages(sm),
     vehicle_startup=SimpleNamespace(owner=None), ioniq6_startup_keepalive=lambda: False,
     _deferred_radar_can=raw_can, state_update=lambda **kwargs: (state, None),
     state_publish=lambda cs, rd: called.append(('state', cs)),
-    controls_update=lambda *args, **kwargs: pytest.fail('capture entered actuation'),
+    controls_update=forbidden_actuation,
     radar_update=lambda can: can, radar_publish=lambda data: called.append(('radar', data)),
   )
   real_step(card_fixture)

@@ -82,7 +82,7 @@ class ChronosModelState(CatalogModelState):
     self.frame_buf_size = stride * (y_height + uv_height)
     if any(spec["numel"] != self.frame_buf_size for spec in road[0]["inputs"] if spec["name"] in ("frame", "big_frame")):
       raise ValueError("Chronos camera buffer does not match its compiled warp")
-    self._blob_cache: dict[int, Tensor] = {}
+    self._camera_blob_cache: dict[int, Tensor] = {}
     self.prev_desire = np.zeros_like(self.npy["desire"])
     self.turn_frames = 0
     self.turn_repulse = self.state["state_desire_q"].shape[0] - 2
@@ -93,9 +93,9 @@ class ChronosModelState(CatalogModelState):
 
   def _camera(self, frame):
     ptr = np.frombuffer(frame.data, dtype=np.uint8).ctypes.data
-    if ptr not in self._blob_cache:
-      self._blob_cache[ptr] = Tensor.from_blob(ptr, (self.frame_buf_size,), dtype="uint8", device="QCOM")
-    return self._blob_cache[ptr]
+    if ptr not in self._camera_blob_cache:
+      self._camera_blob_cache[ptr] = Tensor.from_blob(ptr, (self.frame_buf_size,), dtype="uint8", device="QCOM")
+    return self._camera_blob_cache[ptr]
 
   def _infer(self, road, wide):
     self.plan.run({"host": self.host, "frame": road, "big_frame": wide, **self.state}, self.outputs)

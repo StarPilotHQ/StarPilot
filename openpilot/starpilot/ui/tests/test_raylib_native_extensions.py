@@ -1,4 +1,6 @@
+from collections.abc import Callable
 import gc
+from typing import cast
 
 import numpy as np
 import pytest
@@ -7,9 +9,11 @@ from openpilot.starpilot.ui.raylib import draw_triangle_strip, rl
 
 
 def test_native_values_keep_tuple_callers_compatible():
-  point = rl.Vector2((2., 3.))
+  vector_with_tuple = cast("Callable[[tuple[float, float]], rl.Vector2]", rl.Vector2)
+  collision_with_tuple = cast("Callable[[tuple[float, float], rl.Rectangle], bool]", rl.check_collision_point_rec)
+  point = vector_with_tuple((2., 3.))
   assert (point.x, point.y) == (2., 3.)
-  assert rl.check_collision_point_rec((2., 3.), rl.Rectangle(0, 0, 10, 10))
+  assert collision_with_tuple((2., 3.), rl.Rectangle(0, 0, 10, 10))
   color = rl.color_lerp((0, 0, 0, 255), (100, 200, 50, 255), .5)
   assert (color.r, color.g, color.b, color.a) == (50, 100, 25, 255)
 

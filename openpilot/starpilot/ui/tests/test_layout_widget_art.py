@@ -317,7 +317,8 @@ def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, cen
   from openpilot.starpilot.ui.layout_preview_renderer import sample_state
   from openpilot.starpilot.ui.onroad_customization import decode_document
   from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
-  from openpilot.starpilot.ui.presentation import FontRole, Profile
+  from typing import cast
+  from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
   from openpilot.starpilot.ui.raylib import rl
 
   document = default_document()
@@ -334,7 +335,7 @@ def test_saved_large_speed_position_keeps_horizon_style(monkeypatch, dx, dy, cen
   monkeypatch.setattr(horizon, 'label', label)
   divider = Mock()
   monkeypatch.setattr(rl, 'draw_rectangle', divider)
-  CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 2100, 1020), state)
+  CurrentSpeedHud(cast("BitmapFonts", fonts)).render(rl.Rectangle(30, 30, 2100, 1020), state)
   assert [call.args[1] for call in fonts.draw.call_args_list] == [FontRole.BOLD, FontRole.BOLD]
   assert fonts.draw.call_args.args[3] == number_left
   assert [call.args[0] for call in label.call_args_list] == ['MAX', '55', 'MPH']

@@ -36,5 +36,11 @@ class LegacyHCQModule(Protocol):
   lower_and_compile: Callable[[UOp], UOp]
 
 
+class LegacyJitModule(Protocol):
+  def compile_linear(self, linear: UOp, *, beam: int, cache: bool, input_uops: list[UOp]) -> UOp: ...
+
+  CapturedJit: Callable[[None, UOp, list[str | int], list], Callable[[list[UOp], dict[str, int]], None]]
+
+
 class LegacyPersistentUnpickler(Protocol):
   persistent_load: Callable[[tuple[int, DType, int]], LegacyBuffer]

@@ -18,7 +18,7 @@ import struct
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-  from openpilot.starpilot.models.runtime_bridge.legacy_types import LegacyBufferFactory, LegacyUOpFactory
+  from openpilot.starpilot.models.runtime_bridge.legacy_types import LegacyBufferFactory, LegacyJitModule, LegacyUOpFactory
 
 MAGIC = b"SPTGPLN1"
 METADATA_TYPES = ("slice", "tuple", "list", "dict", "set", "frozenset", "complex")
@@ -124,9 +124,10 @@ class ChronosPlan:
     stand_ins = {slot: factory.from_buffer(allocate(spec["device"], spec["numel"], _dtype(spec["dtype"])).ensure_allocated())
                  for slot, spec in inputs.items()}
     input_uops = [stand_ins[slot] for slot in range(len(stand_ins))]
-    linear = jit.compile_linear(UOp(Ops.LINEAR, src=tuple(calls)), beam=0, cache=False, input_uops=input_uops)
+    legacy_jit = cast("LegacyJitModule", jit)
+    linear = legacy_jit.compile_linear(UOp(Ops.LINEAR, src=tuple(calls)), beam=0, cache=False, input_uops=input_uops)
 
-    captured = jit.CapturedJit(None, linear, header["input_names"], [])
+    captured = legacy_jit.CapturedJit(None, linear, header["input_names"], [])
     self.captured = captured
     self.buffers = buffers
     from openpilot.starpilot.models.runtime_bridge import runtime
