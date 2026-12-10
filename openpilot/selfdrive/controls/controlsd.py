@@ -101,6 +101,15 @@ def _update_subaru_line_visibility(prev_vis: bool | None, timer: float, prob: fl
   return False, 0.0
 
 
+def tesla_pedal_long_active(pedal_commands: bool, enabled: bool, long_active: bool, gas_pressed: bool, brake_pressed: bool,
+                            selfdrive_enabled: bool, events) -> bool:
+  """Tesla: the longitudinal controller keeps running under the accelerator only while the gas override itself is
+  active. A gasPressedOverride event must be present, and it must be the only event overriding longitudinal."""
+  overrides = [e.name for e in events if e.overrideLongitudinal]
+  return bool(pedal_commands and enabled and not long_active and gas_pressed and not brake_pressed and selfdrive_enabled and
+              overrides and all(name == 'gasPressedOverride' for name in overrides))
+
+
 class Controls:
   def __init__(self, *, predict_lane_clearance: bool = False) -> None:
     if type(predict_lane_clearance) is not bool:
@@ -416,10 +425,9 @@ class Controls:
     # dip at the hand-back. The driver's pedal still wins while pressed: the Tesla shows OVERRIDE and follows the
     # pedal. CC.longActive stays False, so every other feature still sees the driver overriding. After dzid26's
     # "Long control active on gas override" (sunnypilot 49b5ceb73), which sets CC.longActive instead.
-    tesla_pedal_long = bool(
-      getattr(self, 'tesla_pedal_commands', False) and CC.enabled and not CC.longActive and CS.gasPressed and not CS.brakePressed and
-      self.sm['selfdriveState'].enabled and
-      all(e.name == 'gasPressedOverride' for e in self.sm['onroadEvents'] if e.overrideLongitudinal))
+    tesla_pedal_long = tesla_pedal_long_active(
+      getattr(self, 'tesla_pedal_commands', False), CC.enabled, CC.longActive, CS.gasPressed, CS.brakePressed,
+      self.sm['selfdriveState'].enabled, self.sm['onroadEvents'])
     if self.aol_replay:
       now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
       if late_gm_refresh:
