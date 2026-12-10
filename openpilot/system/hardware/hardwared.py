@@ -32,6 +32,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.system.hardware.power_monitoring import PowerMonitoring
 from openpilot.system.hardware.power_telemetry import PowerTelemetry
 from openpilot.system.hardware.hardware_timing import HardwareLoopTiming
+from openpilot.system.hardware.clock_report import ClockReport
 from openpilot.system.hardware.fan_controller import FanController
 from openpilot.system.hardware.chestnut.monitoring import chestnut_state_thread
 from openpilot.system.hardware.chestnut.status import ChestnutStatus
@@ -232,6 +233,7 @@ def hw_state_thread(end_event, hw_queue):
 def hardware_thread(end_event, hw_queue, power_telemetry: PowerTelemetry) -> None:
   system_stats = LinuxSystemStats() if sys.platform == "linux" else None
   timing = HardwareLoopTiming()
+  clock_report = ClockReport() if COMMA_HARDWARE else None
   pm = messaging.PubMaster(['deviceState'])
   sm = messaging.SubMaster(["peripheralState", "gpsLocationExternal", "selfdriveState", "pandaStates", "chestnutState"], poll="pandaStates")
 
@@ -494,6 +496,9 @@ def hardware_thread(end_event, hw_queue, power_telemetry: PowerTelemetry) -> Non
       started_ts = None
       if off_ts is None:
         off_ts = time.monotonic()
+
+    if clock_report is not None:
+      clock_report.update(started_ts is not None, time.monotonic())
 
     # Offroad power monitoring
     voltage = None if peripheralState.pandaType == log.PandaState.PandaType.unknown else peripheralState.voltage
