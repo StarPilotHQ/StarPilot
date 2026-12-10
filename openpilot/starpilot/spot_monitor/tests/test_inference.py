@@ -69,6 +69,37 @@ def test_nv12_roi_matches_full_frame_training_preprocessing(side, width, height)
   np.testing.assert_array_equal(actual, expected)
 
 
+@pytest.mark.skipif(inference._native_prepare() is None, reason='vasm_prep is built on the device')
+def test_one_pass_preparation_gives_the_opencv_bytes(monkeypatch):
+  # Drawn regions with odd corners, shrinks of both table shapes, and a narrow region; images with and without detail.
+  rng = np.random.default_rng(11)
+  width, height = 1928, 1208
+  regions = decode_annotation(json.dumps({'version': 1, 'width': width, 'height': height,
+    'poly_left': [[524, 546], [141, 728], [114, 667], [215, 499], [377, 366], [543, 316], [611, 318]],
+    'poly_right': [[1825, 729], [1626, 643], [1472, 584], [1404, 385], [1486, 372], [1605, 407], [1705, 520], [1805, 643]]}))
+  narrow = decode_annotation(json.dumps({'version': 1, 'width': width, 'height': height,
+    'poly_left': [[301, 101], [358, 140], [330, 803]], 'poly_right': [[1601, 200], [1830, 211], [1790, 377], [1615, 330]]}))
+  frames = [rng.integers(0, 256, (height * 3 // 2, width), np.uint8),
+            cv2.GaussianBlur(rng.integers(0, 256, (height * 3 // 2, width), np.uint8), (0, 0), 3),
+            np.full((height * 3 // 2, width), 77, np.uint8)]
+  native = inference._native_prepare()
+  for regions_ in (regions, narrow):
+    for side in ('left', 'right'):
+      assert inference._geometry(regions_, side, width, height, cv2).native is not None
+      for frame in frames:
+        monkeypatch.setattr(inference, '_native_prepare', lambda: native)
+        fast = inference.prepare_nv12(frame, width=width, height=height, annotation=regions_, side=side, cv2_module=cv2)
+        monkeypatch.setattr(inference, '_native_prepare', lambda: None)
+        slow = inference.prepare_nv12(frame, width=width, height=height, annotation=regions_, side=side, cv2_module=cv2)
+        np.testing.assert_array_equal(fast, slow)
+
+
+def test_whole_block_shrinks_stay_with_opencv():
+  # cv::resize averages whole blocks with its own arithmetic when both ratios are integers.
+  assert inference._native_tables(256, 384, 128, 192, False) is None
+  assert inference._native_tables(257, 384, 128, 192, False) is not None
+
+
 def test_both_sides_binary_softmax_and_verified_bytes_pinned(model, monkeypatch):
   worker = model.net
   frame = np.random.default_rng(2).integers(0, 256, size=(720, 640), dtype=np.uint8)

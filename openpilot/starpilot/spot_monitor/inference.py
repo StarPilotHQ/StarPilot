@@ -1,11 +1,14 @@
 """VASM binary ShuffleNet: exact training geometry and DSP-only batch-2 logits."""
 
+import ctypes
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
+import math
 import os
 from pathlib import Path
 import stat
+import sys
 
 import numpy as np
 
@@ -17,6 +20,7 @@ from openpilot.starpilot.spot_monitor.policy import Annotation, crop_for_side, p
 MODEL_SIZE_BYTES = 3_113_721
 MODEL_SHA256 = 'fcbf99ef60017ca6bfff0632638daf815343d0a3148dcc4688f9f91078d848f5'
 DEFAULT_MODEL_PATH = ASSETS / 'vasm.dlc'
+NATIVE_PATH = Path(__file__).with_name('libvasm_prep.so')  # vasm_prep.cc, built on the device
 
 
 def _verified_model_bytes(path: Path) -> bytes:
@@ -43,6 +47,7 @@ class _Geometry:
   size: tuple[int, int]
   interpolation: int
   offset: tuple[int, int]
+  native: tuple | None  # _native_tables, or None where only OpenCV gives the training bytes
 
 
 @lru_cache(maxsize=8)
@@ -67,8 +72,66 @@ def _geometry(annotation: Annotation, side: str, width: int, height: int, cv2_mo
   mask.flags.writeable = False
   scale = min(192 / w, 128 / h)
   nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+  native = _native_tables(h, w, nh, nw, side == 'left') if scale < 1 else None
   return _Geometry(crop.x, crop.y, crop.width, crop.height, slice(top - crop.y, bottom - crop.y), slice(left - crop.x, right - crop.x),
-                   mask, (nw, nh), cv2_module.INTER_AREA if scale < 1 else cv2_module.INTER_LINEAR, ((192 - nw) // 2, (128 - nh) // 2))
+                   mask, (nw, nh), cv2_module.INTER_AREA if scale < 1 else cv2_module.INTER_LINEAR, ((192 - nw) // 2, (128 - nh) // 2),
+                   native)
+
+
+def _area_table(source: int, destination: int) -> list[list[tuple[int, float]]]:
+  """OpenCV's INTER_AREA weights (computeResizeAreaTab): each destination index's sources and weights, in its order."""
+  scale = 1.0 / (destination / source)
+  table = []
+  for d in range(destination):
+    start = d * scale
+    end = start + scale
+    cell = min(scale, source - start)
+    last = min(math.floor(end), source - 1)
+    first = min(math.ceil(start), last)
+    entries = []
+    if first - start > 1e-3:
+      entries.append((first - 1, (first - start) / cell))
+    entries.extend((s, 1.0 / cell) for s in range(first, last))
+    if end - last > 1e-3:
+      entries.append((last, min(min(end - last, 1.0), cell) / cell))
+    table.append(entries)
+  return table
+
+
+def _native_tables(h: int, w: int, nh: int, nw: int, mirror: bool) -> tuple | None:
+  """vasm_prepare's shrink tables for an h x w box shrunk to nh x nw, or None where OpenCV averages whole blocks instead."""
+  scale_x, scale_y = 1.0 / (nw / w), 1.0 / (nh / h)  # as cv::resize computes them
+  if abs(scale_x - round(scale_x)) < sys.float_info.epsilon and abs(scale_y - round(scale_y)) < sys.float_info.epsilon:
+    return None
+  columns = _area_table(w, nw)
+  terms = max(len(entries) for entries in columns)
+  # Term by term per destination column; weight 0 pads the shorter columns, and adding 0 changes no sum.
+  xsrc, xw = np.zeros((terms, nw), np.int32), np.zeros((terms, nw), np.float32)
+  for d, entries in enumerate(columns):
+    for t, (s, weight) in enumerate(entries):
+      xsrc[t, d], xw[t, d] = (w - 1 - s) if mirror else s, weight
+  rows = [(s, d, weight) for d, entries in enumerate(_area_table(h, nh)) for s, weight in entries]
+  ysrc, ydst = np.array([r[0] for r in rows], np.int32), np.array([r[1] for r in rows], np.int32)
+  yw = np.array([r[2] for r in rows], np.float32)
+  for array in (xsrc, xw, ysrc, ydst, yw):
+    array.flags.writeable = False
+  return xsrc, xw, terms, ysrc, ydst, yw
+
+
+@lru_cache(maxsize=1)
+def _native_prepare():
+  """The one-pass NV12 to letterboxed RGB preparation, or None where it is not built."""
+  try:
+    lib = ctypes.CDLL(str(NATIVE_PATH))
+  except OSError:
+    return None
+  if lib.vasm_prep_abi() != 1:
+    return None
+  prepare = lib.vasm_prepare
+  prepare.restype = ctypes.c_int
+  p, i = ctypes.c_void_p, ctypes.c_int
+  prepare.argtypes = [p, i, i, i, i, i, i, p, p, p, i, i, p, p, p, i, i, p, i, i, i]
+  return prepare
 
 
 def nv12_crop(frame: np.ndarray, *, width: int, height: int, x: int, y: int, w: int, h: int) -> np.ndarray:
@@ -104,16 +167,27 @@ def prepare_image(nv12: np.ndarray, *, width: int, height: int, annotation: Anno
   if geometry is None or type(nv12) is not np.ndarray or nv12.dtype != np.uint8 or \
      nv12.shape != (geometry.height * 3 // 2, geometry.width):
     raise ValueError('Unsupported NV12 crop or unconfigured polygon')
-  rgb = cv2_module.cvtColor(nv12, cv2_module.COLOR_YUV2RGB_NV12)[geometry.rows, geometry.columns]
-  rgb = cv2_module.bitwise_and(rgb, rgb, mask=geometry.mask)
-  if side == 'left':
-    rgb = cv2_module.flip(rgb, 1)
   (nw, nh), (ox, oy) = geometry.size, geometry.offset
   if out is None:
     image = np.zeros((128, 192, 3), dtype=np.uint8)
   else:
     image = out
     image.fill(0)
+  native = _native_prepare() if geometry.native is not None else None
+  if native is not None and nv12.flags.c_contiguous and image.flags.c_contiguous and image.shape == (128, 192, 3) and \
+     image.dtype == np.uint8:
+    # The same bytes as the OpenCV steps below in one pass, converting only the polygon's pixels.
+    xsrc, xw, terms, ysrc, ydst, yw = geometry.native
+    rows, columns = geometry.rows, geometry.columns
+    if native(nv12.ctypes.data, geometry.width, geometry.height, rows.start, columns.start, rows.stop - rows.start,
+              columns.stop - columns.start, geometry.mask.ctypes.data, xsrc.ctypes.data, xw.ctypes.data, terms, nw,
+              ysrc.ctypes.data, ydst.ctypes.data, yw.ctypes.data, len(ysrc), nh, image.ctypes.data, image.strides[0], ox, oy):
+      raise ValueError('VASM image preparation failed')
+    return image
+  rgb = cv2_module.cvtColor(nv12, cv2_module.COLOR_YUV2RGB_NV12)[geometry.rows, geometry.columns]
+  rgb = cv2_module.bitwise_and(rgb, rgb, mask=geometry.mask)
+  if side == 'left':
+    rgb = cv2_module.flip(rgb, 1)
   cv2_module.resize(rgb, (nw, nh), dst=image[oy:oy + nh, ox:ox + nw], interpolation=geometry.interpolation)
   return image
 
