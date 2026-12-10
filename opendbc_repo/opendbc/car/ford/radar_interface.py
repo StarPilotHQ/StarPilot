@@ -7,7 +7,7 @@ from opendbc.can import CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.ford.fordcan import CanBus
-from opendbc.car.ford.values import DBC, FORD_CANFD_CARS, FordFlags, RADAR
+from opendbc.car.ford.values import CAR, DBC, FORD_CANFD_CARS, FordFlags, RADAR
 from opendbc.car.interfaces import RadarInterfaceBase
 
 DELPHI_ESR_RADAR_MSGS = list(range(0x500, 0x540))
@@ -20,6 +20,19 @@ DELPHI_MRR_RADAR_RANGE_COVERAGE = {0: 42, 1: 164, 2: 45, 3: 175}  # scan index t
 DELPHI_MRR_MIN_LONG_RANGE_DIST = 30  # meters
 DELPHI_MRR_CLUSTER_THRESHOLD = 5  # meters, lateral distance and relative velocity are weighted
 STEER_ASSIST_DATA_ADDR = 0x3D7
+
+RAW_RADAR_MSG_COUNT = 22
+RAW_RADAR_LAST_ADDR = DELPHI_MRR_RADAR_START_ADDR + RAW_RADAR_MSG_COUNT - 1
+RAW_RADAR_MAX_LATERAL = 12.  # m
+RAW_RADAR_HOLD_NS = 500_000_000
+# radarState.lead*.radarTrackId is Int32
+RAW_RADAR_TRACK_ID_BASE = 1 << 30
+RAW_RADAR_TRACK_ID_SPAN = 1 << 30
+
+
+def raw_radar_enabled(CP) -> bool:
+  return (CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 and bool(CP.flags & FordFlags.CANFD) and
+          not CP.radarUnavailable and DBC[CP.carFingerprint].get(Bus.radar) == RADAR.STEER_ASSIST_DATA)
 
 
 @dataclass
@@ -94,6 +107,86 @@ def _create_steer_assist_radar_can_parser(CP) -> CANParser:
   return CANParser(RADAR.STEER_ASSIST_DATA, [("Steer_Assist_Data", 20)], CanBus(CP).camera)
 
 
+class RawRadar:
+  """Ported from BluePilot 4's DELPHI_MRR_64 parser. Scans 2 and 3 are the +-60 m/s Doppler modes."""
+
+  def __init__(self, CP):
+    messages = [(f"MRR_Detection_{i:03d}", 20) for i in range(1, RAW_RADAR_MSG_COUNT + 1)]
+    self.rcp = CANParser(RADAR.DELPHI_MRR_64, messages, CanBus(CP).radar)
+    self.updated_messages: set[int] = set()
+    self.points: list[list[float]] = []
+    self.clusters: list[Cluster] = []
+    self.track_id = 0
+    self.last_good_nanos = 0
+    self.pts: list[structs.RadarData.RadarPoint] = []
+
+  def update(self, can_strings) -> None:
+    self.updated_messages.update(self.rcp.update(can_strings))
+    now = can_strings[-1][0] if len(can_strings) else self.last_good_nanos
+    if RAW_RADAR_LAST_ADDR in self.updated_messages:
+      self.updated_messages.clear()
+      if self.rcp.can_valid:
+        self.last_good_nanos = now
+        self._scan()
+        return
+      self.points = []
+    if now - self.last_good_nanos > RAW_RADAR_HOLD_NS:
+      self.points = []
+      self.clusters = []
+      self.pts = []
+
+  def _scan(self) -> None:
+    header = int(self.rcp.vl["MRR_Detection_001"]["CAN_SCAN_INDEX_2LSB_01_01"])
+    if header not in (2, 3):
+      return
+
+    for ii in range(1, RAW_RADAR_MSG_COUNT + 1):
+      msg = self.rcp.vl[f"MRR_Detection_{ii:03d}"]
+      for iii in range(1, (6 if ii < RAW_RADAR_MSG_COUNT else 3) + 1):
+        if msg[f"CAN_SCAN_INDEX_2LSB_{ii:02d}_{iii:02d}"] != header or not msg[f"CAN_DET_VALID_LEVEL_{ii:02d}_{iii:02d}"]:
+          continue
+        dist = msg[f"CAN_DET_RANGE_{ii:02d}_{iii:02d}"]
+        # Long range measurement mode is more sensitive and can detect the road surface
+        if header == 3 and dist < DELPHI_MRR_MIN_LONG_RANGE_DIST:
+          continue
+        azimuth = msg[f"CAN_DET_AZIMUTH_{ii:02d}_{iii:02d}"]
+        y_rel = sin(azimuth) * dist  # left is positive in this format
+        if abs(y_rel) > RAW_RADAR_MAX_LATERAL:
+          continue
+        self.points.append([cos(azimuth) * dist, y_rel * 2, msg[f"CAN_DET_RANGE_RATE_{ii:02d}_{iii:02d}"] * 2])
+
+    if header == 3:
+      self._cluster()
+
+  def _cluster(self) -> None:
+    prev_keys = [[c.dRel, c.yRel * 2, c.vRel * 2] for c in self.clusters]
+    labels = cluster_points(prev_keys, self.points, DELPHI_MRR_CLUSTER_THRESHOLD)
+
+    points_by_track_id = defaultdict(list)
+    for idx, label in enumerate(labels):
+      if label != -1:
+        points_by_track_id[self.clusters[label].trackId].append(self.points[idx])
+      else:
+        points_by_track_id[self.track_id].append(self.points[idx])
+        self.track_id += 1
+
+    self.clusters = []
+    self.pts = []
+    for track_id, pts in points_by_track_id.items():
+      d_rel = [p[0] for p in pts]
+      y_rel = sum(p[1] for p in pts) / len(pts) / 2
+      v_rel = sum(p[2] for p in pts) / len(pts) / 2
+      self.clusters.append(Cluster(dRel=sum(d_rel) / len(d_rel), yRel=y_rel, vRel=v_rel, trackId=track_id))
+
+      pt = structs.RadarData.RadarPoint()
+      pt.trackId = RAW_RADAR_TRACK_ID_BASE + track_id % RAW_RADAR_TRACK_ID_SPAN
+      pt.dRel = min(d_rel)
+      pt.yRel = y_rel
+      pt.vRel = v_rel
+      self.pts.append(pt)
+    self.points = []
+
+
 class RadarInterface(RadarInterfaceBase):
   def __init__(self, CP):
     super().__init__(CP)
@@ -123,6 +216,7 @@ class RadarInterface(RadarInterfaceBase):
       self.trigger_msg = STEER_ASSIST_DATA_ADDR
     else:
       raise ValueError(f"Unsupported radar: {self.radar}")
+    self.raw = RawRadar(CP) if raw_radar_enabled(CP) else None
 
   def update(self, can_strings):
     if self.rcp is None:
@@ -130,6 +224,8 @@ class RadarInterface(RadarInterfaceBase):
 
     vls = self.rcp.update(can_strings)
     self.updated_messages.update(vls)
+    if self.raw is not None:
+      self.raw.update(can_strings)
 
     if self.trigger_msg not in self.updated_messages:
       return None
@@ -148,7 +244,7 @@ class RadarInterface(RadarInterfaceBase):
     elif self.radar == RADAR.STEER_ASSIST_DATA:
       self._update_steer_assist()
 
-    ret.points = list(self.pts.values())
+    ret.points = list(self.pts.values()) + (self.raw.pts if self.raw is not None else [])
     return ret
 
   def _update_steer_assist(self):
