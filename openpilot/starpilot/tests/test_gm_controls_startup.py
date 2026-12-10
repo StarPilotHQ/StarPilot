@@ -76,7 +76,7 @@ class TestGMControlsStartup(unittest.TestCase):
 
   def test_restored_gateway_discovery_card_publication_and_controls(self):
     from opendbc.car.gm.fingerprints import FINGERPRINTS
-    from opendbc.car.gm.values import ORDINARY_CC_WORD, is_ordinary_cc_profile, is_ordinary_cc_stock_profile
+    from opendbc.car.gm.values import ORDINARY_CC_WORD, XT5_CC_WORD, is_ordinary_cc_profile, is_ordinary_cc_stock_profile
     identities = (CAR.CADILLAC_CT6_CC, CAR.CADILLAC_XT5_CC, CAR.CHEVROLET_EQUINOX_CC,
                   CAR.CHEVROLET_SUBURBAN_CC, CAR.CHEVROLET_TRAILBLAZER_CC, CAR.CHEVROLET_MALIBU_CC)
     for identity, disable in itertools.product(identities, (False, True)):
@@ -97,7 +97,8 @@ class TestGMControlsStartup(unittest.TestCase):
         self.assertEqual(is_ordinary_cc_profile(card.CP), not disable)
         self.assertEqual(is_ordinary_cc_stock_profile(card.CP), disable)
         self.assertEqual(card.CP.openpilotLongitudinalControl, not disable)
-        self.assertEqual(card.CP.safetyConfigs[0].safetyParam, 16 if disable else ORDINARY_CC_WORD)
+        word = XT5_CC_WORD if identity == CAR.CADILLAC_XT5_CC else ORDINARY_CC_WORD
+        self.assertEqual(card.CP.safetyConfigs[0].safetyParam, 16 if disable else word)
         self.assertEqual(card.CP.pcmCruise, disable)
         controls = Controls()
         self.assertEqual(controls.CP.to_dict(), card.CP.to_dict())

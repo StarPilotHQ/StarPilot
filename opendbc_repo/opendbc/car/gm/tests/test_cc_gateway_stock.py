@@ -5,7 +5,7 @@ from opendbc.car import Bus, gen_empty_fingerprint
 from opendbc.car.gm.carstate import CarState
 from opendbc.car.gm.fingerprints import FINGERPRINTS, FW_VERSIONS
 from opendbc.car.gm.interface import CarInterface
-from opendbc.car.gm.values import CAR, CC_GATEWAY_STOCK_CAR, ORDINARY_CC_CAR, DBC, GMSafetyFlags, is_silverado_cc_stock_profile
+from opendbc.car.gm.values import CAR, CC_GATEWAY_STOCK_CAR, ORDINARY_CC_CAR, XT5_CC_WORD, DBC, GMSafetyFlags, is_silverado_cc_stock_profile
 from opendbc.car.fw_versions import match_fw_to_car
 from opendbc.car.structs import CarParams
 
@@ -142,7 +142,8 @@ class TestCcGatewayStock(unittest.TestCase):
           self.assertEqual(cp.pcmCruise, car not in ORDINARY_CC_CAR)
           self.assertEqual(cp.openpilotLongitudinalControl, car in ORDINARY_CC_CAR)
           self.assertFalse(cp.alphaLongitudinalAvailable)
-          self.assertEqual(cp.safetyConfigs[0].safetyParam, 0xC160 if car in ORDINARY_CC_CAR else GMSafetyFlags.NO_ACC)
+          expected = XT5_CC_WORD if car == CAR.CADILLAC_XT5_CC else 0xC160 if car in ORDINARY_CC_CAR else GMSafetyFlags.NO_ACC
+          self.assertEqual(cp.safetyConfigs[0].safetyParam, expected)
           self.assertEqual(cp.dashcamOnly, car not in ORDINARY_CC_CAR)
 
   def test_real_pt_parser_state_and_required_messages(self):

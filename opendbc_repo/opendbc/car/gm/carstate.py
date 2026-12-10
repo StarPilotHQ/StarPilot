@@ -295,10 +295,12 @@ class CarState(CarStateBase):
          pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"])
       if is_volt_cc_profile(self.CP):
         source_ns += (pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"],)
+      wheels = pt_cp.vl["EBCMWheelSpdRear"]
+      forward = wheels["RLWheelDir"] == 1 and wheels["RRWheelDir"] == 1
+      if self.CP.carFingerprint == CAR.CADILLAC_XT5_CC and wheels["RLWheelDir"] == 3 and wheels["RRWheelDir"] == 3:
+        forward = pt_cp.vl["ECMPRDNL2"]["TransmissionState"] == 9  # Forward, with fresh PRNDL required by the sender.
       self.volt_cc_physical = physical_type(
-        pt_cp.ts_nanos["EBCMWheelSpdRear"]["RLWheelSpd"], source_ns, neutral,
-        bool(pt_cp.vl["EBCMWheelSpdRear"]["RLWheelDir"] == 1 and pt_cp.vl["EBCMWheelSpdRear"]["RRWheelDir"] == 1),
-        self.volt_cc_button_credit_ns)
+        pt_cp.ts_nanos["EBCMWheelSpdRear"]["RLWheelSpd"], source_ns, neutral, forward, self.volt_cc_button_credit_ns)
     if is_volt_gateway_profile(self.CP) and not self.CP.openpilotLongitudinalControl:
       brake_name, brake_signal = (("EBCMBrakePedalPosition", "BrakePedalPosition")
                                   if is_volt_gateway_alternate_brake(self.CP) else ("ECMAcceleratorPos", "BrakePedalPos"))

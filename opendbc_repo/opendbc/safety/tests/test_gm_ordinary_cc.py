@@ -5,7 +5,7 @@ from opendbc.can import CANPacker
 from opendbc.car import Bus, structs
 from opendbc.car.gm import gmcan
 from opendbc.car.gm.tests.test_cc_gateway_stock import pt_frames
-from opendbc.car.gm.values import CAR, DBC
+from opendbc.car.gm.values import CAR, DBC, XT5_CC_WORD
 from opendbc.safety.tests.libsafety import libsafety_py
 
 
@@ -27,13 +27,15 @@ class TestGmOrdinaryCc(unittest.TestCase):
     self.assertEqual(self.safety.set_safety_hooks(structs.CarParams.SafetyModel.gm, word), 0)
     self.safety.set_timer(1_000_000)
 
-  def feed(self, counter=0, *, speed=20., stock_kph=54., active=True, main=True, gas=False, brake=False, gear=4, manual=False, missing=None):
+  def feed(self, counter=0, *, speed=20., stock_kph=54., active=True, main=True, gas=False, brake=False,
+           gear=4, manual=False, missing=None, wheel_dirs=(1, 1), transmission=0):
     frames = pt_frames(self.packer, counter=counter, gas=gas, brake=brake)
     replacements = [gmcan.create_buttons(self.packer, 0, counter, 1),
-                    self.packer.make_can_msg('EBCMWheelSpdRear', 0, {'RLWheelSpd': speed * 3.6, 'RRWheelSpd': speed * 3.6, 'RLWheelDir': 1, 'RRWheelDir': 1}),
+                    self.packer.make_can_msg('EBCMWheelSpdRear', 0, {'RLWheelSpd': speed * 3.6, 'RRWheelSpd': speed * 3.6,
+                                                                   'RLWheelDir': wheel_dirs[0], 'RRWheelDir': wheel_dirs[1]}),
                     self.packer.make_can_msg('ECMCruiseControl', 0, {'CruiseActive': active, 'CruiseSetSpeed': stock_kph}),
                     self.packer.make_can_msg('ECMEngineStatus', 0, {'CruiseMainOn': main}),
-                    self.packer.make_can_msg('ECMPRDNL2', 0, {'PRNDL2': gear, 'ManualMode': manual})]
+                    self.packer.make_can_msg('ECMPRDNL2', 0, {'PRNDL2': gear, 'ManualMode': manual, 'TransmissionState': transmission})]
     addresses = {frame[0] for frame in replacements}
     frames = [frame for frame in frames if frame[0] not in addresses and frame[0] != 0xBD] + replacements
     for frame in sorted(frames, key=lambda frame: 2 if frame[0] == 0x1E1 else 1 if frame[0] == 0x3D1 else 0):
@@ -66,6 +68,34 @@ class TestGmOrdinaryCc(unittest.TestCase):
     self.assertFalse(self.tx(counter=2))
     self.safety.set_timer(1_021_000)
     self.assertTrue(self.tx(counter=2))
+
+  def test_xt5_requires_forward_transmission_when_both_wheel_directions_are_unsupported(self):
+    cases = ({}, {'transmission': 10}, {'transmission': 11}, {'transmission': 8}, {'gear': 2}, {'gear': 3},
+             {'active': False}, {'main': False}, {'manual': True}, {'brake': True}, {'speed': 10.},
+             {'wheel_dirs': (1, 3)}, {'wheel_dirs': (2, 3)}, {'wheel_dirs': (4, 4)}, {'missing': 0x1F5}, {'missing': 0x34A})
+    for gas in (False, True):
+      for overrides in cases:
+        with self.subTest(gas=gas, overrides=overrides):
+          self.reset(word=XT5_CC_WORD)
+          self.feed(**({'wheel_dirs': (3, 3), 'transmission': 9, 'gas': gas} | overrides))
+          self.assertEqual(self.tx(button=3 if gas else 2), not overrides)
+    self.reset(word=XT5_CC_WORD)
+    self.feed()
+    self.assertTrue(self.tx())  # Explicit Forward wheels retain the original path.
+    self.reset()
+    self.feed(wheel_dirs=(3, 3), transmission=9)
+    self.assertFalse(self.tx())  # Conventional cruise on other platforms is unchanged.
+    self.reset(word=XT5_CC_WORD)
+    self.feed(wheel_dirs=(3, 3), transmission=9)
+    self.safety.set_timer(1_300_001)
+    self.feed(counter=1, wheel_dirs=(3, 3), missing=0x1F5)
+    self.assertFalse(self.tx(counter=2))
+
+    self.reset(word=XT5_CC_WORD)
+    self.feed(wheel_dirs=(3, 3), transmission=9)
+    shifting = self.packer.make_can_msg('ECMPRDNL2', 0, {'PRNDL2': 4, 'TransmissionState': 11})
+    self.assertTrue(self.safety.safety_rx_hook(self.packet(shifting)))
+    self.assertFalse(self.tx())  # A newer transmission frame vetoes the held wheel sample immediately.
 
   def test_gas_set_and_longitudinal_axis(self):
     for alternative, axes, allowed in ((0, 0, True), (32, 1, False), (32, 3, True)):

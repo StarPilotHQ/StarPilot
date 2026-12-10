@@ -14,7 +14,7 @@ from opendbc.car.gm.values import (volt_cc_pedal_profile, CAR, CarControllerPara
                                    CanBus, GMSafetyFlags, GMFlags, PEDAL_BOLT_CAR, NO_ACC_BOLT_CAR, ASCM_INTERCEPT_CAR,
                                    SDGM_STOCK_CAR, SDGM_CANCEL_PT_CAR, ORDINARY_SDGM_CAR, CC_GATEWAY_STOCK_CAR,
                                    SILVERADO_CC_STOCK_SOURCES, MALIBU_CC_F1_SOURCES, MALIBU_CC_F1_WORD,
-                                   ORDINARY_CC_CAR, ORDINARY_CC_WORD, SILVERADO_CC_PEDAL_WORDS,
+                                   ORDINARY_CC_CAR, ORDINARY_CC_WORD, SILVERADO_CC_PEDAL_WORDS, XT5_CC_WORD,
                                    is_silverado_cc_pedal_profile, is_conventional_cc_pedal_profile,
                                    CAMERA_STOCK_CAR, ORDINARY_CAMERA_CAR, ORDINARY_CAMERA_ALPHA_CAR, camera_acc_pedal_profile,
                                        VOLT_BSM_CAR, VOLT_CC_F1_WORD, BOLT_CC_WORDS, is_bolt_cc_profile, BOLT_PEDAL_REMOVED_WORDS,
@@ -301,7 +301,7 @@ class CarInterface(CarInterfaceBase):
         ret.openpilotLongitudinalControl = True
         ret.pcmCruise = False
         ret.flags = int(GMFlags.CC_LONG)
-        ret.safetyConfigs[0].safetyParam = ORDINARY_CC_WORD
+        ret.safetyConfigs[0].safetyParam = XT5_CC_WORD if candidate == CAR.CADILLAC_XT5_CC else ORDINARY_CC_WORD
         ret.minEnableSpeed = 24 * CV.MPH_TO_MS
         ret.longitudinalActuatorDelay = 1.0
         ret.longitudinalTuning.kiBP = [0.0]
