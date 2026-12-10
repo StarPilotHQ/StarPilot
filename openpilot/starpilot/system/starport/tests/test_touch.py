@@ -28,6 +28,28 @@ def test_default_and_explicit_press_both_start_a_complete_gesture(press):
   assert mapper.decode(packet(press)) == [TouchEvent('down', .5, .5)]
 
 
+def test_single_finger_pointer_down_starts_a_gesture():
+  mapper = TouchMapper(InputConfig(touch_width=1280, touch_height=720), 1280, 720, 0, 0)
+  assert mapper.decode(packet(5)) == [TouchEvent('down', .5, .5)]
+  assert mapper.decode(packet(2, 960)) == [TouchEvent('move', .75, .5)]
+  assert mapper.decode(packet(1, 960)) == [TouchEvent('up', .75, .5)]
+  assert mapper.pointer is None
+
+
+def test_second_finger_pointer_down_does_not_start_a_gesture():
+  mapper = TouchMapper(InputConfig(touch_width=1280, touch_height=720), 1280, 720, 0, 0)
+  first, second = field(1, 640) + field(2, 360), field(1, 960) + field(2, 360) + field(3, 1)
+  assert mapper.decode(field(3, field(1, first) + field(1, second) + field(2, 1) + field(3, 5))) == []
+  assert mapper.pointer is None
+
+
+def test_setup_tap_counts_a_single_finger_pointer_down():
+  mapper = TouchMapper(InputConfig((), 800, 480), 1280, 720, 480, 240)
+  mapper.calibrating = True
+  assert mapper.decode(packet(5, 717, 427)) == []
+  assert mapper.calibrated == 'pixels' and not mapper.calibrating
+
+
 def test_move_without_a_press_does_not_start_a_gesture():
   mapper = TouchMapper(InputConfig(), 1280, 720, 0, 0)
   assert mapper.decode(packet(2)) == []

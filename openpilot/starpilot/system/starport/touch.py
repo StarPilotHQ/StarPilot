@@ -157,12 +157,14 @@ class TouchMapper:
     index = int(one(fields, 2, 0) or 0)
     if not locations:
       return []
+    # Some head units start a single touch with pointer down.
+    pressed = action == ACTION_PRESS or (action == ACTION_POINTER_DOWN and len(locations) == 1)
     if self.calibrating:
-      if action == ACTION_PRESS:
+      if pressed:
         self._calibrate(locations[0][1], locations[0][2])
       return []
     events: list[TouchEvent] = []
-    if action == ACTION_PRESS and self.pointer is None:
+    if pressed and self.pointer is None:
       pointer, x, y = locations[0]
       if self._inside(x, y):
         self.pointer = pointer
