@@ -102,25 +102,16 @@ def _update_subaru_line_visibility(prev_vis: bool | None, timer: float, prob: fl
   return False, 0.0
 
 
-# Frames (100 Hz) the accelerator still counts as pressed after carState reads it released. selfdrived clears
-# gasPressedOverride a frame or so behind carState, so on the release frame the event is still listed while the pedal
-# reads up: neither the pedal path nor longActive held, the controller went off for that frame, and the planner
-# restarted from the car's acceleration. The event is still required, so this only bridges until it clears.
-TESLA_GAS_RELEASE_FRAMES = 10
-
-
-def tesla_gas_recent(gas_pressed: bool, frames_left: int) -> tuple[bool, int]:
-  """Returns whether the accelerator is pressed or was released within TESLA_GAS_RELEASE_FRAMES, and the frames left."""
-  if gas_pressed:
-    return True, TESLA_GAS_RELEASE_FRAMES
-  return frames_left > 0, max(frames_left - 1, 0)
-
-
 def tesla_pedal_long_active(pedal_commands: bool, enabled: bool, long_active: bool, gas_pressed: bool, brake_pressed: bool,
-                            selfdrive_enabled: bool, events) -> bool:
+                            selfdrive_enabled: bool, events, was_active: bool = False) -> bool:
   """Tesla: the longitudinal controller keeps running under the accelerator only while the gas override itself is
-  active. A gasPressedOverride event must be present, and it must be the only event overriding longitudinal."""
-  if not (pedal_commands and enabled and not long_active and gas_pressed and not brake_pressed and selfdrive_enabled):
+  active. A gasPressedOverride event must be present, and it must be the only event overriding longitudinal.
+  The pedal starts it; once running (was_active) the event alone holds it. carState and the event arrive in
+  separate messages, so on the frame the pedal comes up carState can read released while the event is still
+  listed. Requiring the pedal on that frame left neither this path nor longActive, the controller went off and
+  the planner restarted from the car's acceleration. The frame after the event clears, longActive takes over."""
+  if not (pedal_commands and enabled and not long_active and (gas_pressed or was_active) and not brake_pressed and
+          selfdrive_enabled):
     return False  # every other car, and every other moment: the events are not read
   overrides = [e.name for e in events if e.overrideLongitudinal]
   return bool(overrides) and all(name == 'gasPressedOverride' for name in overrides)
@@ -157,7 +148,7 @@ class Controls:
     self.tesla_pedal_commands = bool(self.CP.brand == 'tesla' and self.CP.openpilotLongitudinalControl and
                                      any(c.safetyModel == car.CarParams.SafetyModel.tesla and
                                          not c.safetyParam & TeslaSafetyFlags.HW1 for c in self.CP.safetyConfigs))
-    self.tesla_gas_release_left = 0
+    self.tesla_pedal_long_prev = False
     self.longitudinal_inputs = LongitudinalInputs(self.CP, self.params, lambda: self.sm)
     from opendbc.car.hyundai.software_cruise import selected as software_cruise_selected
     self.hyundai_software_cruise = software_cruise_selected(self.CP)
@@ -444,10 +435,10 @@ class Controls:
     # dip at the hand-back. The driver's pedal still wins while pressed: the Tesla shows OVERRIDE and follows the
     # pedal. CC.longActive stays False, so every other feature still sees the driver overriding. After dzid26's
     # "Long control active on gas override" (sunnypilot 49b5ceb73), which sets CC.longActive instead.
-    gas_recent, self.tesla_gas_release_left = tesla_gas_recent(CS.gasPressed, getattr(self, 'tesla_gas_release_left', 0))
     tesla_pedal_long = tesla_pedal_long_active(
-      getattr(self, 'tesla_pedal_commands', False), CC.enabled, CC.longActive, gas_recent, CS.brakePressed,
-      self.sm['selfdriveState'].enabled, self.sm['onroadEvents'])
+      getattr(self, 'tesla_pedal_commands', False), CC.enabled, CC.longActive, CS.gasPressed, CS.brakePressed,
+      self.sm['selfdriveState'].enabled, self.sm['onroadEvents'], was_active=getattr(self, 'tesla_pedal_long_prev', False))
+    self.tesla_pedal_long_prev = tesla_pedal_long
     if self.aol_replay:
       now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
       if late_gm_refresh:

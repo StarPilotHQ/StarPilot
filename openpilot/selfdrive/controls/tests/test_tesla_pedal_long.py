@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from openpilot.common.test import OpenpilotTestCase
-from openpilot.selfdrive.controls.controlsd import TESLA_GAS_RELEASE_FRAMES, tesla_gas_recent, tesla_pedal_long_active
+from openpilot.selfdrive.controls.controlsd import tesla_pedal_long_active
 
 
 def event(name, override=True):
@@ -38,22 +38,33 @@ class TestTeslaPedalLong(OpenpilotTestCase):
       with self.subTest(name=name):
         self.assertFalse(active([GAS], **{name: value}))
 
-  def test_release_frame_bridged_while_the_event_is_listed(self):
-    # carState reads the pedal up a frame before selfdrived clears the event: that frame stays on the pedal path
-    # instead of switching the controller off (which restarts the planner from the car's acceleration)
-    _, left = tesla_gas_recent(True, 0)
-    gas, left = tesla_gas_recent(False, left)
-    self.assertTrue(gas)
-    self.assertTrue(active([GAS], gas_pressed=gas))
-    # Once the event clears, the bridge alone does nothing
-    self.assertFalse(active([], gas_pressed=gas))
+  def run_frames(self, frames):
+    # Feeds frames through the function the way controlsd does, carrying the previous result as was_active
+    was_active, results = False, []
+    for events, overrides in frames:
+      was_active = active(events, was_active=was_active, **overrides)
+      results.append(was_active)
+    return results
 
-  def test_release_bridge_is_short(self):
-    _, left = tesla_gas_recent(True, 0)
-    states = []
-    for _ in range(TESLA_GAS_RELEASE_FRAMES + 2):
-      gas, left = tesla_gas_recent(False, left)
-      states.append(gas)
-    self.assertEqual(states, [True] * TESLA_GAS_RELEASE_FRAMES + [False, False])
-    # Never pressed: never recent
-    self.assertEqual(tesla_gas_recent(False, 0), (False, 0))
+  def test_held_after_the_pedal_comes_up_while_the_event_is_listed(self):
+    # carState reads the pedal up a frame before the event clears: that frame stays on the pedal path instead of
+    # switching the controller off (which restarts the planner from the car's acceleration)
+    self.assertEqual(self.run_frames([
+      ([GAS], {}),                                       # pedal down, event listed
+      ([GAS], {'gas_pressed': False}),                   # pedal up, event not cleared yet
+      ([], {'gas_pressed': False}),                      # event cleared: off (longActive takes over)
+      ([GAS], {'gas_pressed': False}),                   # a stale event alone does not restart it
+    ]), [True, True, False, False])
+
+  def test_never_entered_without_the_pedal(self):
+    self.assertEqual(self.run_frames([([GAS], {'gas_pressed': False})] * 3), [False] * 3)
+
+  def test_brake_or_another_override_drops_the_hold(self):
+    for events, overrides in (([GAS], {'brake_pressed': True}), ([GAS, event('brakeHold')], {}),
+                              ([GAS], {'long_active': True}), ([GAS], {'enabled': False})):
+      with self.subTest(events=[e.name for e in events], **overrides):
+        self.assertEqual(self.run_frames([
+          ([GAS], {}),
+          (events, {'gas_pressed': False, **overrides}),
+          ([GAS], {'gas_pressed': False}),
+        ]), [True, False, False])
