@@ -20,7 +20,6 @@ def main():
   parser.add_argument("output", type=Path)
   parser.add_argument("frames", type=Path, nargs="+", help="images from one segment in sampling order")
   parser.add_argument("--interval", type=float, default=1.0, help="seconds between samples")
-  parser.add_argument("--cpu-identity", action="store_true", help="isolate the DSP detector and numeric classifier")
   args = parser.parse_args()
   if args.interval <= 0:
     parser.error("Sample interval must be positive")
@@ -41,10 +40,8 @@ def main():
       stack.callback(net.close)
       return net
 
+    # The detector alone, without CPU confirmation, to measure where the 8-bit detector differs from OpenCV.
     dsp.net.net = worker("detector", cv2.dnn.readNetFromONNX(str(decoder)))
-    dsp.classifier_net = worker("classifier")
-    if not args.cpu_identity:
-      dsp._speed_face_filter.net = dsp._stop_face_filter.net = worker("identity")
     rows = []
     for index, path in enumerate(args.frames):
       if Path("/data/params/d/IsOffroad").read_bytes() != b"1":

@@ -16,7 +16,7 @@ BUNDLED_DIRECTORY = Path(__file__).resolve().parents[2] / "starpilot/assets/visi
 KEYS = {"SIGNS": "SignReaderOnDSP"}
 LABELS = {"SIGNS": "Run Sign Reader on DSP"}
 DESCRIPTIONS = {
-  "SIGNS": "Experimental. Runs the speed limit and stop sign reader on the comma's DSP. It may miss some stop signs. Applies next drive.",
+  "SIGNS": "Runs the sign detector on the comma's DSP to save CPU. Signs it finds are still read on the CPU. Applies next drive.",
 }
 
 

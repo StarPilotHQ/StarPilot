@@ -1,7 +1,7 @@
 {
   "detector": {
-    "dlc": "traffic_signs_us_detector-heads-ranges.dlc",
-    "digest": "8beb900fd5dbc0ea787497e62694c7ae2e2d3258c73eeb428501273cc954e0da",
+    "dlc": "traffic_signs_us_detector-feat.dlc",
+    "digest": "763df941807419507fe68c93de2037016bd86243373e457736ac7705110686b1",
     "image": [
       1,
       3,
@@ -9,113 +9,69 @@
       256
     ],
     "outputs": {
-      "/model.23/cv2.0/cv2.0.2/Conv_output_0": [
+      "/model.23/cv2.0/cv2.0.1/act/Mul_output_0": [
         1,
-        4,
+        16,
         32,
         32
       ],
-      "/model.23/cv2.1/cv2.1.2/Conv_output_0": [
+      "/model.23/cv2.1/cv2.1.1/act/Mul_output_0": [
         1,
-        4,
+        16,
         16,
         16
       ],
-      "/model.23/cv2.2/cv2.2.2/Conv_output_0": [
+      "/model.23/cv2.2/cv2.2.1/act/Mul_output_0": [
         1,
-        4,
+        16,
         8,
         8
       ],
-      "/model.23/cv3.0/cv3.0.2/Conv_output_0": [
+      "/model.23/cv3.0/cv3.0.1/cv3.0.1.1/act/Mul_output_0": [
         1,
-        1,
+        64,
         32,
         32
       ],
-      "/model.23/cv3.1/cv3.1.2/Conv_output_0": [
+      "/model.23/cv3.1/cv3.1.1/cv3.1.1.1/act/Mul_output_0": [
         1,
-        1,
+        64,
         16,
         16
       ],
-      "/model.23/cv3.2/cv3.2.2/Conv_output_0": [
+      "/model.23/cv3.2/cv3.2.1/cv3.2.1.1/act/Mul_output_0": [
         1,
-        1,
+        64,
         8,
         8
       ],
-      "stop//head/detect/cv2.0/cv2.0.3/Conv_output_0": [
+      "stop//head/detect/cv2.0/cv2.0.2/act/Mul_output_0": [
         1,
-        4,
+        8,
         64,
         64
       ],
-      "stop//head/detect/cv3.0/cv3.0.4/Conv_output_0": [
+      "stop//head/detect/cv3.0/cv3.0.3/act/Mul_output_0": [
         1,
-        1,
+        16,
         64,
         64
       ],
-      "tiny/probability": [
+      "tiny/activated": [
         1,
-        1,
+        64,
         32,
         32
-      ]
-    }
-  },
-  "classifier": {
-    "dlc": "speed_limit_us_value_classifier_q.dlc",
-    "digest": "7cd9cba41ada96bf9772930036e2faae28810fa41e943c18894998c7d87a7175",
-    "image": [
-      1,
-      3,
-      128,
-      128
-    ],
-    "outputs": {
-      "output0": [
-        1,
-        19
-      ],
-      "/model.10/linear/Gemm_output_0": [
-        1,
-        19
-      ]
-    }
-  },
-  "identity": {
-    "dlc": "identity-repo.dlc",
-    "digest": "816deb7fa3b7e3ca92704cb47c881df7e58fcd8055ecd37af94c63bc4bd81875",
-    "image": [
-      1,
-      3,
-      64,
-      64
-    ],
-    "outputs": {
-      "object_features": [
-        1,
-        812
-      ],
-      "speed_face_logit": [
-        1,
-        1
-      ],
-      "stop_face_logit": [
-        1,
-        1
       ]
     }
   },
   "decoder": {
-    "file": "traffic_signs_us_detector-decoder.onnx",
-    "digest": "899820ae3586b0a39881a7cce6d8bcc1d73a0d17a216a34d2c1407bf80031c1b"
+    "file": "traffic_signs_us_detector-featdecoder.onnx",
+    "digest": "5d1f9a3e5283c136a67aa268afbc5c2bdbe0ff3c16e70054a667ef72c1459212"
   },
   "stop_detector": {
-    "dlc": "traffic_signs_us_stop_detector-heads-ranges.dlc",
-    "digest": "3e197af7ed6601a9a8388ceb5955df4df9a17eb92200ae0175171e1a850a3622",
+    "dlc": "traffic_signs_us_stop_detector-feat.dlc",
+    "digest": "73aa3627769b30da72c4565aa0bd2de960d588dd838966ee1863ae9d21ec7006",
     "image": [
       1,
       3,
@@ -123,22 +79,22 @@
       256
     ],
     "outputs": {
-      "stop//head/detect/cv2.0/cv2.0.3/Conv_output_0": [
+      "stop//head/detect/cv2.0/cv2.0.2/act/Mul_output_0": [
         1,
-        4,
+        8,
         64,
         64
       ],
-      "stop//head/detect/cv3.0/cv3.0.4/Conv_output_0": [
+      "stop//head/detect/cv3.0/cv3.0.3/act/Mul_output_0": [
         1,
-        1,
+        16,
         64,
         64
       ]
     }
   },
   "stop_decoder": {
-    "file": "traffic_signs_us_stop_detector-decoder.onnx",
-    "digest": "cdc87d9dc4daf0eb193da8b57e83f78c989186104be538f1b77f9caf4aafc0a0"
+    "file": "traffic_signs_us_stop_detector-featdecoder.onnx",
+    "digest": "3a12da426cbe25b12265e952c6e305edc3d176c02ea5785ed39a5426acca768f"
   }
 }
