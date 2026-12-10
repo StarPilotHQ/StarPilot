@@ -47,11 +47,13 @@ class ClockReport:
     self.read = read
     self.next_report: float | None = None
     self.first = True
+    self.reported_slow: list | None = None
 
   def update(self, started: bool, now: float) -> None:
     if not started:
       self.next_report = None
       self.first = True
+      self.reported_slow = None
       return
     if self.next_report is None:
       self.next_report = now + FIRST_DELAY
@@ -60,7 +62,10 @@ class ClockReport:
     self.next_report = now + INTERVAL
     try:
       state = self.read()
-      self.report('hardwared.clocks', first=self.first, error=bool(state['slow']), **state)
+      slow = state['slow']
+      flags = {'error': True} if slow and slow != self.reported_slow else {}
+      self.reported_slow = slow
+      self.report('hardwared.clocks', first=self.first, **state, **flags)
     except Exception:
       pass
     self.first = False

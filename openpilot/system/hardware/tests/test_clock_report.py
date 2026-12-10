@@ -62,11 +62,39 @@ class TestClockReport(TestCase):
     report.update(True, 20.)
     report.update(True, 36.)
     self.assertEqual([kw['first'] for _, kw in sent], [True, False])
-    self.assertTrue(all(name == 'hardwared.clocks' and kw['error'] for name, kw in sent))
+    self.assertTrue(all(name == 'hardwared.clocks' for name, _ in sent))
+    self.assertEqual(['error' in kw for _, kw in sent], [True, False])
     report.update(False, 40.)
     report.update(True, 41.)
     report.update(True, 46.)
     self.assertEqual([kw['first'] for _, kw in sent], [True, False, True])
+    self.assertIn('error', sent[-1][1])
+
+  def test_normal_clocks_never_log_as_errors(self):
+    sent = []
+    report = clocks.ClockReport(lambda name, **kw: sent.append(kw), read=lambda: {'slow': []})
+    for now in (0., 5., 35., 65.):
+      report.update(True, now)
+    self.assertEqual(len(sent), 3)
+    self.assertFalse(any('error' in kw for kw in sent))
+
+  def test_real_logger_levels(self):
+    from openpilot.common.logging_extra import SwagLogger
+    levels = []
+
+    class Logger(SwagLogger):
+      def error(self, msg, *args, **kwargs):
+        levels.append('error')
+
+      def info(self, msg, *args, **kwargs):
+        levels.append('info')
+
+    logger = Logger()
+    states = iter([{'slow': []}, {'slow': ['policy4']}, {'slow': ['policy4']}, {'slow': []}])
+    report = clocks.ClockReport(logger.event, read=lambda: next(states))
+    for now in (0., 5., 35., 65., 95.):
+      report.update(True, now)
+    self.assertEqual(levels, ['info', 'error', 'info', 'info'])
 
   def test_read_failure_is_ignored(self):
     def fail():
