@@ -18,6 +18,8 @@ from capnp.lib.capnp import _DynamicStructReader
 from openpilot.starpilot.galaxy.access import AccessStatus, GalaxyAccessOwner
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice, OnroadAppearance, onroad_appearance
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION, home_description
+from openpilot.starpilot.conditional_mode.curve import CRUISING_SPEED_MPS
+from openpilot.starpilot.model_geometry import road_curvature
 from openpilot.starpilot.curve_speed.status import CurvatureDisplay, observation as curve_observation
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.conditional_mode.manual import TRAFFIC_MODE_ACTION, read_button_map
@@ -365,6 +367,8 @@ class RuntimeSnapshotAdapter:
     self._traffic = TrafficDisplayProjector()
     self._switchback = SwitchbackStatusOwner()
     self._curve_curvature = CurvatureDisplay()
+    self._manual_curve_stamp: tuple[int, int] | None = None
+    self._manual_curve_ahead = False
     self._traffic_settings = ConditionalSettingsOwner(ui_state.params)
     self._traffic_context_ns: int | None = None
     self._traffic_map_fingerprint: str | None = None
@@ -879,6 +883,19 @@ class RuntimeSnapshotAdapter:
           e2e_preview_slowdown = "Curve"
         elif math.isfinite(model_target) and model_target < -0.15:
           e2e_preview_slowdown = "Slowing"
+    # SET speed and controller selection can both be absent before first engagement.
+    if (known_axes and not display_lat_active and not display_long_active and not display_selfdrive.enabled
+        and not timer_reverse and display_model is not None and raw_speed is not None and raw_speed > CRUISING_SPEED_MPS
+        and not getattr(display_car, 'leftBlinker', False) and not getattr(display_car, 'rightBlinker', False)
+        and not getattr(getattr(display_model, 'action', None), 'shouldStop', False)
+        and e2e_preview_slowdown in (None, 'Slowing')):
+      stamp = (after, int(sm.logMonoTime['modelV2']))
+      if stamp != self._manual_curve_stamp:
+        geometry = road_curvature(display_model, raw_speed)
+        self._manual_curve_ahead = geometry is not None and abs(geometry[0]) * raw_speed**2 > 1.0
+        self._manual_curve_stamp = stamp
+      if self._manual_curve_ahead:
+        e2e_preview_slowdown = 'Curve'
     e2e_slowdown = None
     if (e2e_mode and
         display_long_active and not longitudinal_overridden and display_plan is not None):
