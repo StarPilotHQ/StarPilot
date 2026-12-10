@@ -8,7 +8,7 @@ from typing import Any, TYPE_CHECKING
 import weakref
 
 import numpy as np
-from tinygrad import Tensor, dtypes
+from tinygrad import Device, Tensor, dtypes
 
 from openpilot.cereal import log
 from openpilot.selfdrive.controls.lib.drive_helpers import MIN_SPEED, smooth_value
@@ -187,6 +187,7 @@ class CatalogModelState:
     self.onnx_history = self.model_type == "supercombo" and bool(self.metadata["model"].get("state_pairs"))
     self.queue_device = artifact["execution_device"]
     self.warp_device = artifact["warp_device"]
+    self._mapped_camera_transforms = self.onnx_history and self.metadata["model"].get("mapped_camera_transforms", False)
     if (not isinstance(self.queue_device, str) or not isinstance(self.warp_device, str) or
         chestnut != (self.queue_device.rsplit("+", 1)[-1].split(":", 1)[0] == "AMD")):
       raise ValueError("catalog model execution hardware mismatch")
@@ -305,6 +306,9 @@ class CatalogModelState:
   def warp_frames(self, pointers: tuple[int, int], tfm: np.ndarray, big_tfm: np.ndarray) -> Tensor:
     """Enqueue the camera warp of the frames at these addresses, on the inputs its JIT was captured with.
     run() calls it, and so does Jetlink's link (jetlink_warp) on the frames the large model drives."""
+    if self._mapped_camera_transforms:
+      # The host writes these buffers directly, including when Jetlink owns the preceding warp.
+      Device[self.warp_device].synchronize()
     self.npy["tfm"][:] = tfm
     self.npy["big_tfm"][:] = big_tfm
     frames = {}
