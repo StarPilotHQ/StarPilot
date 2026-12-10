@@ -337,6 +337,15 @@ FW_QUERY_CONFIG = FwQueryConfig(
       bus=0,
       logging=True,
     ) for block_id, ecus in ASBUILT_BLOCKS],
+    # Steering module data file (F10A) and calibration (F124), logged only: with F188 they key BluePilot's
+    # steering database (bluepilot-lateral core/strategy.py)
+    *[Request(
+      [StdQueries.TESTER_PRESENT_REQUEST, bytes([uds.SERVICE_TYPE.READ_DATA_BY_IDENTIFIER]) + p16(did)],
+      [StdQueries.TESTER_PRESENT_RESPONSE, bytes([uds.SERVICE_TYPE.READ_DATA_BY_IDENTIFIER + 0x40]) + p16(did)],
+      whitelist_ecus=[Ecu.eps],
+      bus=0,
+      logging=True,
+    ) for did in (0xF10A, 0xF124)],
   ],
   extra_ecus=[
     (Ecu.engine, 0x7e0, None),        # Powertrain Control Module
