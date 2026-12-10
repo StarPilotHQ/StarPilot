@@ -480,6 +480,41 @@ class TestOnroadAxes(unittest.TestCase):
     sm['selfdriveState'].experimentalMode = False
     self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
 
+  def test_end_to_end_sidebar_previews_curve_candidate_in_aol(self):
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
+    sm = self.ui.sm
+    sm['selfdriveState'].experimentalMode = True
+    sm['selfdriveState'].enabled = False
+    sm['carState'].vEgoCluster = 28.0
+    sm['carState'].vCruiseCluster = 90.0
+    action = NS(shouldStop=False, desiredAcceleration=0.0)
+    sm.put('modelV2', NS(action=action))
+    curve = NS(version=1, sessionId="preview", sequence=1, observedMonoTime=NOW,
+               validUntilMonoTime=NOW + 100_000_000, modelMonoTime=NOW, configured=True,
+               documentValid=True, hasCandidate=True, candidateMps=18.0, hasCeiling=False,
+               applied=False, controlling=False, training=False, calibrationProgress=0.0,
+               comfortAccel=2.0, bindingDistance=30.0, reason="not_eligible",
+               plannerStatus="not_selected", persistenceStatus="saved", glow=False, curveOnly=True,
+               hasRoadCurvature=True, roadCurvature=0.01)
+    sm['slcState'].curve = curve
+    sidebar = MiciSidebarWidgets(Mock())
+    state = self.state(True, False)
+    self.assertEqual(state.e2e_preview_slowdown, 'Curve')
+    self.assertEqual(sidebar._cue_name(state), 'curve')
+    self.assertIsNone(state.e2e_slowdown)
+    self.assertFalse(state.longitudinal_active)
+    self.assertEqual(rgba(axis_status_color(state)), (10, 186, 181, 255))
+    self.assertIsNone(onroad.active_curve_curvature(state))
+
+    action.shouldStop = True
+    self.assertEqual(self.state(True, False).e2e_preview_slowdown, 'Stopping')
+    action.shouldStop = False
+    curve.candidateMps = 25.0
+    self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
+    curve.candidateMps = 18.0
+    curve.validUntilMonoTime = NOW - 1
+    self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
+
   def test_generic_slowdown_requires_continuous_deceleration(self):
     show = self.adapter._show_generic_slowdown
     for ms in range(0, 1000, 50):
