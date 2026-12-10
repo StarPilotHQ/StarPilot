@@ -20,6 +20,15 @@ DESCRIPTIONS = {
 }
 
 
+def registered_features(params=None):
+  """Only expose controls understood by the installed native Params library."""
+  if params is None:
+    from openpilot.common.params import Params
+    params = Params()
+  keys = set(params.all_keys())
+  return tuple(feature for feature, key in KEYS.items() if key.encode() in keys)
+
+
 def selected(feature, params=None) -> bool:
   if os.getenv(f"STARPILOT_{feature}_DSP") == "1":
     return True

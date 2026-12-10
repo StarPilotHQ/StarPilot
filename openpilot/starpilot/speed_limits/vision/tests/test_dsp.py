@@ -8,7 +8,15 @@ import numpy as np
 import pytest
 
 from openpilot.starpilot.speed_limits.vision.dsp import CONFIRM_SCORE, CPU_HOLD_FRAMES, DrivingSignNetworks, FallbackNet
-from openpilot.starpilot.vision_dsp import BUNDLED_DIRECTORY, driving_directory
+from openpilot.starpilot.vision_dsp import BUNDLED_DIRECTORY, driving_directory, registered_features
+
+
+@pytest.mark.parametrize("keys, expected", [([], ()), ([b"OtherKey"], ()), ([b"SignReaderOnDSP"], ("SIGNS",))])
+def test_controls_require_installed_native_registry(keys, expected, monkeypatch):
+  # An environment override must not expose a control whose reads/writes would fail.
+  monkeypatch.setenv("STARPILOT_SIGNS_DSP", "1")
+  params = SimpleNamespace(all_keys=lambda: keys)
+  assert registered_features(params) == expected
 
 
 def test_opt_in_and_staged_directory(monkeypatch, tmp_path):

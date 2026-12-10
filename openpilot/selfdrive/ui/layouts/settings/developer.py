@@ -105,7 +105,7 @@ class DeveloperLayout(Widget):
         vision_dsp.LABELS[feature], description=vision_dsp.DESCRIPTIONS[feature],
         initial_state=self._params.get_bool(vision_dsp.KEYS[feature]),
         callback=lambda state, feature=feature: self._on_dsp(feature, state), enabled=ui_state.is_offroad,
-      ) for feature in vision_dsp.KEYS
+      ) for feature in vision_dsp.registered_features(self._params)
     }
 
     self._ui_debug_toggle = toggle_item(

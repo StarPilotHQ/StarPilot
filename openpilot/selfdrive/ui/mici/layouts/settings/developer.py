@@ -120,7 +120,7 @@ class DeveloperLayoutMici(NavScroller):
       feature: BigToggle(vision_dsp.LABELS[feature], initial_state=ui_state.params.get_bool(vision_dsp.KEYS[feature]),
                          toggle_callback=lambda state, feature=feature: self._on_dsp(feature, state),
                          description=vision_dsp.DESCRIPTIONS[feature])
-      for feature in vision_dsp.KEYS
+      for feature in vision_dsp.registered_features()
     }
     self._navigation_toggle = BigParamControl("navigation (alpha)", "NavigationEnabled",
                                               description="Turn-by-turn navigation with a route map. Set a destination from comma connect.")
