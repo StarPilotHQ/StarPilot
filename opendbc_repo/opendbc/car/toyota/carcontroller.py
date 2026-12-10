@@ -3,7 +3,7 @@ import numpy as np
 from opendbc.car import ACCEL_MAX_TAKEOFF
 from opendbc.car.toyota import enhanced_bsm
 from opendbc.car import Bus, make_tester_present_msg, rate_limit, structs, ACCELERATION_DUE_TO_GRAVITY, DT_CTRL
-from opendbc.car.lateral import apply_meas_steer_torque_limits, apply_std_steer_angle_limits, common_fault_avoidance
+from opendbc.car.lateral import apply_meas_steer_torque_limits, apply_steer_angle_limits_vm, common_fault_avoidance, get_max_angle_vm
 from opendbc.car.carlog import carlog
 from opendbc.car.common.filter_simple import FirstOrderFilter, HighPassFilter
 from opendbc.car.common.pid import PIDController
@@ -15,6 +15,7 @@ from opendbc.car.toyota import (dom_defaults, prius_longitudinal, rav4h_filter, 
 from opendbc.car.toyota import pedal_composite, camera_2aa_filter, prius_sdsu, prius_advert_filter, radar_filter
 from opendbc.car.toyota.door_locks import DoorLocks
 from opendbc.car.toyota.values import CAR, CarControllerParams, ToyotaFlags, TOYOTA_AUTO_HOLD_CARS, uses_toyota_auto_hold_aeb
+from opendbc.car.vehicle_model import VehicleModel
 from opendbc.can import CANPacker
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
@@ -87,8 +88,11 @@ class CarController(CarControllerBase):
     self.rav4h_filter_input = None
     self.advert_filter_input = None
     self.params = CarControllerParams(self.CP)
+    self.VM = VehicleModel(self.CP)
     self.last_torque = 0
     self.last_angle = 0
+    self.lta_active = False
+    self.lta_release_frames = 0
     self.alert_active = False
     self.standstill_req = False
     self.sng_hack = False
@@ -279,12 +283,31 @@ class CarController(CarControllerBase):
       apply_steer_req = False
       if self.frame % 2 == 0:
         # EPS uses the torque sensor angle to control with, offset to compensate
+        steering_angle = CS.out.steeringAngleDeg + CS.out.steeringAngleOffsetDeg
         apply_angle = actuators.steeringAngleDeg + CS.out.steeringAngleOffsetDeg
 
-        # Angular rate limit based on speed
-        self.last_angle = apply_std_steer_angle_limits(apply_angle, self.last_angle, CS.out.vEgoRaw,
-                                                       CS.out.steeringAngleDeg + CS.out.steeringAngleOffsetDeg,
-                                                       CC.latActive, self.params.ANGLE_LIMITS)
+        # Yield to the driver like the stock camera's PERCENTAGE ramp, in angle space: blend the command toward the
+        # wheel as driver torque rises, following it fully where torque is wound down below
+        driver_blend = np.interp(abs(CS.out.steeringTorque), [self.params.LTA_DRIVER_BLEND_START,
+                                                               self.params.MAX_LTA_DRIVER_TORQUE_ALLOWANCE], [0., 1.])
+        apply_angle += driver_blend * (steering_angle - apply_angle)
+
+        # Release LTA while the driver turns the wheel fast or past what LTA can command, and briefly after: the EPS
+        # faults LTA when the wheel turns fast with LTA requested, not when it is released
+        if abs(CS.out.steeringTorque) >= self.params.LTA_RELEASE_DRIVER_TORQUE and \
+           (abs(CS.out.steeringRateDeg) >= self.params.LTA_RELEASE_RATE or abs(steering_angle) >= self.params.LTA_RELEASE_ANGLE):
+          self.lta_release_frames = self.params.LTA_RELEASE_FRAMES
+        elif self.lta_release_frames > 0:
+          self.lta_release_frames -= 1
+
+        # Don't start steering while the last angle sent, which safety checks the next one against, is beyond the
+        # lateral accel limit: safety would block every frame until the driver brings the wheel back
+        max_angle = get_max_angle_vm(max(CS.out.vEgoRaw, 1), self.VM, self.params)
+        self.lta_active = lat_active and self.lta_release_frames == 0 and (self.lta_active or abs(self.last_angle) < max_angle)
+
+        # Lateral accel and jerk limits from the vehicle model
+        self.last_angle = apply_steer_angle_limits_vm(apply_angle, self.last_angle, CS.out.vEgoRaw, steering_angle,
+                                                      self.lta_active, self.params, self.VM)
 
     self.last_torque = apply_torque
 
@@ -306,16 +329,15 @@ class CarController(CarControllerBase):
 
     # STEERING_LTA does not seem to allow more rate by sending faster, and may wind up easier
     if self.frame % 2 == 0 and self.CP.flags & ToyotaFlags.TSS2:
-      lta_active = lat_active and self.CP.steerControlType == SteerControlType.angle
       # cut steering torque with TORQUE_WIND_DOWN when either EPS torque or driver torque is above
       # the threshold, to limit max lateral acceleration and for driver torque blending respectively.
       full_torque_condition = (abs(CS.out.steeringTorqueEps) < self.params.STEER_MAX and
                                abs(CS.out.steeringTorque) < self.params.MAX_LTA_DRIVER_TORQUE_ALLOWANCE)
 
       # TORQUE_WIND_DOWN at 0 ramps down torque at roughly the max down rate of 1500 units/sec
-      torque_wind_down = 100 if lta_active and full_torque_condition else 0
+      torque_wind_down = 100 if self.lta_active and full_torque_condition else 0
       can_sends.append(toyotacan.create_lta_steer_command(self.packer, self.CP.steerControlType, self.last_angle,
-                                                          lta_active, self.frame // 2, torque_wind_down))
+                                                          self.lta_active, self.frame // 2, torque_wind_down))
 
       if self.CP.flags & ToyotaFlags.SECOC.value:
         lta_steer_2 = toyotacan.create_lta_steer_command_2(self.packer, self.frame // 2)
