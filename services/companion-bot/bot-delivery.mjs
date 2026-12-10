@@ -37,9 +37,9 @@ export function messageText(message) {
 const cut=(text,max)=>{const s=String(text||'').trim();return s.length>max?s.slice(0,max-1)+'…':s;};
 export function ticketEmbed({title,text,by,assignee,fields=[]}){
   const people=[['By',by],['Assigned to',assignee]].filter(([,id])=>/^\d{1,20}$/.test(id||'')).map(([name,id])=>({name,value:'<@'+id+'>'}));
-  return {title:cut(title,256),description:cut(text,4000)||'No description provided.',color:ticketStates.new.color,
-    fields:[...people,...fields.filter(f=>f?.value)].slice(0,25).map(f=>({name:cut(f.name,256),value:cut(f.value,1024)})),
-    footer:{text:'Reply in this thread with updates.'},timestamp:new Date().toISOString()};
+  return {title:cut(title,256),description:cut(text,4000).replace(/\n{3,}/g,'\n\n')||'No description provided.',color:ticketStates.new.color,
+    fields:[...people,...fields.filter(f=>f?.value)].slice(0,25).map(f=>{const value=cut(f.value,1024);return {name:cut(f.name,256),value,inline:value.length<=120&&!value.includes('\n')};}),
+    timestamp:new Date().toISOString()};
 }
 
 // Normalize Discord's forum-thread response to the same message receipt used for replies.

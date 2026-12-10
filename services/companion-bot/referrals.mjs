@@ -65,7 +65,10 @@ export function reportDetails(message,bot){
   const reporter=/^<@!?(\d{17,20})>/.exec(by||message.content||'')?.[1];
   if(!reporter)return null;
   const metadata=/wiki|related article|assigned|route (?:link|tracker|id)|donation|reported by|^by$|^reporter$|^submitted by$|^requested by$/i;
-  const body=text=>clean(String(text||'').split(/(?:potentially related wiki articles|mods route tracker|starpilot is free)/i)[0]);
+  const body=text=>{
+    const kept=String(text||'').split(/(?:potentially related wiki articles|mods route tracker|starpilot is free)/i)[0].replace(/[\s\[(\p{Extended_Pictographic}\uFE0F\u200D*_-]+$/u,'');
+    return /[\p{L}\p{N}]/u.test(kept)?clean(kept):'';
+  };
   const parts=[...embeds.flatMap(embed=>[body(embed.title),body(embed.description)]),
     ...fields.filter(f=>!metadata.test(f.name)).map(f=>body(f.value))].filter(Boolean);
   const observed=body(fields.find(f=>/^observed behavio[u]?r$/i.test(f.name.trim()))?.value)||parts[0];

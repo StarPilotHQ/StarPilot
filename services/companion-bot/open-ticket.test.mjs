@@ -51,7 +51,8 @@ test('opens a forum ticket for the member and links staff actions',async t=>{
   assert.equal(post.body.message.content,'<@'+member+'> <@'+maintainer+'>');
   assert.equal(embed.title,'iPhone app support');
   assert.equal(embed.description,'CarPlay map stays blank after connecting');
-  assert.deepEqual(embed.fields,[{name:'By',value:'<@'+member+'>'},{name:'Assigned to',value:'<@'+maintainer+'>'},{name:'Opened by',value:'<@'+actor+'>'}]);
+  assert.deepEqual(embed.fields,[{name:'By',value:'<@'+member+'>',inline:true},{name:'Assigned to',value:'<@'+maintainer+'>',inline:true},{name:'Opened by',value:'<@'+actor+'>',inline:true}]);
+  assert.equal(embed.footer,undefined);
   assert.ok(embed.timestamp&&embed.color);
   assert.ok(!JSON.stringify(embed).match(/wiki|donat/i));
   const record=stored.find(s=>s.url.endsWith('/register-referral'));

@@ -170,7 +170,7 @@ test('new linked ticket mentions the original reporter and both maintainers once
     for(const id of ids)assert.equal(text.split('<@'+id+'>').length,2);
     assert.ok(!text.includes(firestar));
     assert.ok(posts[index].embeds[0].description.includes('Audio should continue.'));
-    assert.match(posts[index].embeds[0].footer.text,/Reply in this thread/);
+    assert.equal(posts[index].embeds[0].footer,undefined);
   }
 });
 
@@ -364,4 +364,17 @@ test('driving thread report type picker only works inside that driving thread an
     assert.equal(denied.type,4);
   }
   assert.equal(bodies.length,1);
+});
+
+test('starbot wiki, tracker and donation leftovers never reach the companion ticket',()=>{
+  const bot='111111111111111111', user='222222222222222222';
+  const message={author:{id:bot,bot:true},content:'<@'+user+'>',embeds:[{title:'Bug Report 123',description:'',fields:[
+    {name:'Observed Behavior',value:'Comma 3 Bluetooth won’t connect to iOS'},
+    {name:'By',value:'<@'+user+'>'},
+    {name:'\u200b',value:'[Mods Route Tracker](https://example.com/route)'},
+    {name:'\u200b',value:'💜 StarPilot is free - if it has helped you, consider supporting it in <#1>'},
+  ]}]};
+  const details=reportDetails(message,bot);
+  assert.match(details.reportText,/Bluetooth won’t connect/);
+  assert.ok(!/\[|💜|tracker|free/i.test(details.reportText));
 });
