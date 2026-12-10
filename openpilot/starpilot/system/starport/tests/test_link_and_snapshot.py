@@ -47,6 +47,14 @@ class DroppedLease:
   def still_connected(self):
     return False
 
+  def signal(self):
+    return 41
+
+
+class SilentSignalLease(DroppedLease):
+  def signal(self):
+    raise NetworkError("NetworkManager unavailable")
+
 
 def test_link_check_timeout_is_logged_with_its_location_but_does_not_end_the_session():
   log = Recorder()
@@ -68,7 +76,33 @@ def test_a_definite_disconnect_is_still_reported():
   assert wait_until(lambda: watch.lost)
   watch.stop()
   assert watch.lost == "Lost the car's Wi-Fi network"
-  assert log.named("link_lost")
+  assert log.named("link_lost")[0]["wifi_signal"] == 41
+
+
+def test_an_unreadable_signal_is_blank_and_does_not_stop_the_watch():
+  log = Recorder()
+  watch = LinkWatch(SilentSignalLease(), log, interval=0.01).start()
+  assert wait_until(lambda: watch.lost)
+  watch.stop()
+  assert log.named("link_lost")[0]["wifi_signal"] is None
+
+
+def test_report_shows_signal_and_a_drop_while_the_car_showed_its_own_screen():
+  events = [{"event": "session_start", "receiver": "car"}, {"event": "attempt_start", "mono_s": 1.0},
+            {"event": "wifi_joined", "interface": "wlan0", "freq": 5180, "signal": 30, "mono_s": 2.0},
+            {"event": "stats", "wifi_signal": 24, "mono_s": 30.0},
+            {"event": "video_focus", "focused": False, "mono_s": 40.0},
+            {"event": "attempt_failed", "stage": "streaming", "error": "Projecting: reset", "mono_s": 58.5}]
+  wifi = compat_report.summarize(events)["wifi"]
+  assert wifi["signal_at_join"] == 30 and wifi["signal_min"] == 24
+  assert wifi["dropped_on_car_screen_after_s"] == 18.5
+
+
+def test_report_does_not_blame_the_car_screen_when_projection_was_showing():
+  events = [{"event": "attempt_start", "mono_s": 1.0}, {"event": "video_focus", "focused": False, "mono_s": 5.0},
+            {"event": "video_focus", "focused": True, "mono_s": 9.0},
+            {"event": "attempt_failed", "stage": "streaming", "error": "Projecting: reset", "mono_s": 20.0}]
+  assert "dropped_on_car_screen_after_s" not in compat_report.summarize(events)["wifi"]
 
 
 def test_real_lease_preserves_unknown_dbus_state_and_serializes_release(monkeypatch):

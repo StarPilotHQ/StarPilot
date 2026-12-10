@@ -243,7 +243,7 @@ def test_actual_selfdrived_alert_path_works_disengaged_and_resets_offroad(monkey
   from openpilot.selfdrive.selfdrived.events import Events
   from openpilot.selfdrive.selfdrived.state import StateMachine
   from openpilot.starpilot.controllers.mode_actions import SwitchbackCooldown
-  from openpilot.starpilot.longitudinal.force_stop_alert import HoldAlertState
+  from openpilot.starpilot.longitudinal.enhanced_stop_alert import HoldAlertState
   from openpilot.starpilot.aol.runtime import AxisDecision
   daemon = SelfdriveD.__new__(SelfdriveD)
   daemon.aol_axis_decision = AxisDecision()

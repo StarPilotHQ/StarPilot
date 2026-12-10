@@ -17,6 +17,11 @@ from openpilot.system.ui.lib.shader_polygon import draw_polygon, Gradient
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelGeometry, ModelPoints
 
+try:
+  from openpilot.starpilot.ui.native._ribbon import project as project_ribbons, shade as shade_ribbon
+except ImportError:
+  project_ribbons = shade_ribbon = None
+
 CLIP_MARGIN = 500
 MIN_DRAW_DISTANCE = 10.0
 MAX_DRAW_DISTANCE = 100.0
@@ -64,8 +69,6 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     self._road_edges = [ModelPoints() for _ in range(2)]
     self._acceleration_x = np.empty((0,), dtype=np.float32)
 
-    self._acceleration_x_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
-    self._acceleration_x_filter2 = FirstOrderFilter(0.0, 1, 1 / gui_app.target_fps)
 
     self._torque_filter = FirstOrderFilter(0, 0.1, 1 / gui_app.target_fps)
     self._ll_color_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
@@ -147,6 +150,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     available = active or self._can_show_disengaged_path(sm)
     self._update_markers(sm, scene_available=available)
 
+    if getattr(self, '_paint', True):
+      self._draw_blind_spot_lanes(offset=self._draw_offset())
     if active:
       self._disengaged_path_alpha.x = 0.0
       self._draw_lane_lines()
@@ -175,8 +180,9 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     if alpha <= 1 or len(path) < 4 or len(path) % 2 or not np.isfinite(path).all():
       return
     left, right = np.split(path, 2)
-    inner_left = .75 * left + .25 * right[::-1]
-    inner_right = .75 * right + .25 * left[::-1]
+    # Keep the monochrome standby ribbon near engaged width without moving its centerline.
+    inner_left = .95 * left + .05 * right[::-1]
+    inner_right = .95 * right + .05 * left[::-1]
     points = np.vstack((inner_left, inner_right)) + np.array(self._draw_offset(), dtype=np.float32)
     draw_polygon(self._rect, points, rl.Color(0, 0, 0, alpha))
 
@@ -193,17 +199,7 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
       lead_d = lead.dRel * 2.0
       max_distance = np.clip(lead_d - min(lead_d * 0.35, 10.0), 0.0, max_distance)
 
-    soon_acceleration = self._acceleration_x[len(self._acceleration_x) // 4] if len(self._acceleration_x) > 0 else 0
-    self._acceleration_x_filter.update(soon_acceleration)
-    self._acceleration_x_filter2.update(soon_acceleration)
-
-    # make path width wider/thinner when initially braking/accelerating
-    if self._experimental_mode and False:
-      high_pass_acceleration = self._acceleration_x_filter.x - self._acceleration_x_filter2.x
-      y_off = np.interp(high_pass_acceleration, [-1, 0, 1], [0.9 * 2, 0.9, 0.9 / 2])
-    else:
-      y_off = 0.9
-
+    y_off = 0.9
     max_idx = self._get_path_length_idx(path_x_array, max_distance)
     if update_lane_geometry or clip_key != getattr(self, "_lane_projection_clip", None):
       lane_max_idx = self._get_path_length_idx(self._lane_lines[0].raw_points[:, 0],
@@ -232,7 +228,15 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     if not self._experimental_mode:
       return
 
-    path_pts = self._path.projected_points + np.array([self._rect.x, self._rect.y], dtype=np.float32)
+    if (shade_ribbon is not None and self._path.projected_points.dtype == np.float32 and
+        self._acceleration_x.dtype == np.float32 and self._rect.height > 0):
+      self._exp_gradient.colors, self._exp_gradient.stops = shade_ribbon(
+        self._path.projected_points, self._acceleration_x, self._rect.y, self._rect.height, rl.Color)
+      return
+
+    path_pts = self._path.projected_points
+    if self._rect.x or self._rect.y:
+      path_pts = path_pts + np.array([self._rect.x, self._rect.y], dtype=np.float32)
     max_len = min(len(path_pts) // 2, len(self._acceleration_x))
 
     hues = []
@@ -300,7 +304,7 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
 
   def _draw_lane_lines(self):
     """Draw lane lines and road edges. Two closest lines should be green (lane line or road edges)."""
-    offset = np.array([self._rect.x, self._rect.y], dtype=np.float32)
+    offset = np.array([self._rect.x, self._rect.y], dtype=np.float32) if self._rect.x or self._rect.y else None
     self._lane_centering_direction = lane_centering_direction(ui_state.sm, ui_state.display_time_ns(), ui_state.started_frame)
     if not getattr(self, '_paint', True):
       return
@@ -312,7 +316,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
       color = self._get_ll_color(float(self._lane_line_probs[i]), i in (1, 2), i in (0, 1))
       if (i == 1 and self._lane_centering_direction < 0) or (i == 2 and self._lane_centering_direction > 0):
         color = rl.Color(*BLUE, int(np.clip(self._lane_line_probs[i], 0.0, 0.7) * 255))
-      draw_polygon(self._rect, lane_line.projected_points + offset, color)
+      points = lane_line.projected_points
+      draw_polygon(self._rect, points if offset is None else points + offset, color)
 
     for i, road_edge in enumerate(self._road_edges):
       if road_edge.projected_points.size == 0:
@@ -320,7 +325,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
 
       # if closest lane lines are not confident, make road edges green
       color = self._get_ll_color(float(1.0 - self._road_edge_stds[i]), float(self._lane_line_probs[i + 1]) < 0.25, i == 0)
-      draw_polygon(self._rect, road_edge.projected_points + offset, color)
+      points = road_edge.projected_points
+      draw_polygon(self._rect, points if offset is None else points + offset, color)
 
   def _draw_path(self, sm):
     """Draw path with dynamic coloring based on mode and throttle state."""
@@ -344,7 +350,9 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     if not getattr(self, '_paint', True):
       return
 
-    path_pts = self._path.projected_points + np.array([self._rect.x, self._rect.y], dtype=np.float32)
+    path_pts = self._path.projected_points
+    if self._rect.x or self._rect.y:
+      path_pts = path_pts + np.array([self._rect.x, self._rect.y], dtype=np.float32)
     if mode == "rainbow":
       draw_polygon(self._rect, path_pts, gradient=self._rainbow_path.gradient())
       return
@@ -396,6 +404,9 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     """Convert 3D line to 2D polygon for rendering."""
     if line.shape[0] == 0:
       return np.empty((0, 2), dtype=np.float32)
+
+    if project_ribbons is not None and max_idx >= 0 and self._car_space_transform.dtype == line.dtype == np.float32:
+      return project_ribbons((line,), (y_off,), max_idx, (z_off,), not allow_invert, self._car_space_transform, self._clip_region)[0]
 
     # Slice points and filter non-negative x-coordinates
     points = line[:max_idx + 1]
@@ -463,18 +474,29 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
   def _map_lines_to_polygons(self, lines: list[np.ndarray], widths: list[float], max_idx: int,
                              *, z_offsets: tuple[float, ...] | None = None, invert_last: bool = False) -> list[np.ndarray]:
     """Project clipped lane/edge pairs together while preserving per-line masks."""
-    points = [line[:max_idx + 1][line[:max_idx + 1, 0] >= 0] for line in lines]
+    if project_ribbons is not None and max_idx >= 0 and self._car_space_transform.dtype == np.float32 and all(line.dtype == np.float32 for line in lines):
+      return project_ribbons(lines, widths, max_idx, z_offsets, invert_last, self._car_space_transform, self._clip_region)
+    points = [line[:max_idx + 1] for line in lines]
     counts = [len(line) for line in points]
-    total = sum(counts)
+    if not sum(counts):
+      return [np.empty((0, 2), dtype=np.float32) for _ in lines]
+    joined = np.concatenate(points)
+    forward = joined[:, 0] >= 0
+    if not forward.all():
+      starts = np.cumsum([0, *counts])
+      counts = [np.count_nonzero(forward[a:b]) for a, b in zip(starts[:-1], starts[1:], strict=True)]
+      joined = joined[forward]
+    total = len(joined)
     if total == 0:
       return [np.empty((0, 2), dtype=np.float32) for _ in lines]
-    offsets = np.zeros((2, total, 3), dtype=np.float32)
-    offsets[1, :, 1] = np.repeat(widths, counts)
-    offsets[0, :, 1] = -offsets[1, :, 1]
+    dtype = np.float32 if joined.dtype == np.float32 else np.result_type(joined.dtype, np.float32)
+    expanded = np.empty((2, total, 3), dtype=dtype)
+    expanded[:] = joined
+    widths_at_points = np.repeat(np.asarray(widths, dtype=np.float32), counts)
+    expanded[0, :, 1] -= widths_at_points
+    expanded[1, :, 1] += widths_at_points
     if z_offsets is not None:
-      offsets[:, :, 2] = np.repeat(z_offsets, counts)
-    joined = np.concatenate(points)
-    expanded = joined[None, :, :] + offsets
+      expanded[:, :, 2] += np.repeat(np.asarray(z_offsets, dtype=np.float32), counts)
     # Keep matrix grouping stable when radar changes only the path endpoint.
     if invert_last and z_offsets is not None:
       lane_count = total - counts[-1]
@@ -496,16 +518,18 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
             (left[1] >= clip.y) & (left[1] <= clip.y + clip.height) &
             (right[0] >= clip.x) & (right[0] <= clip.x + clip.width) &
             (right[1] >= clip.y) & (right[1] <= clip.y + clip.height))
+    # Compact once for all ribbons, preserving the left and right chains.
+    left, right = left[:, keep].T, right[:, keep].T
+    ends = np.cumsum(counts)
+    retained = np.searchsorted(np.flatnonzero(keep), ends)
     polygons = []
     start = 0
-    for index, count in enumerate(counts):
-      end = start + count
-      l = left[:, start:end][:, keep[start:end]]
-      r = right[:, start:end][:, keep[start:end]]
-      if invert_last and index == len(counts) - 1 and l.shape[1] > 1:
-        ascending = l[1] == np.minimum.accumulate(l[1])
-        l, r = l[:, ascending], r[:, ascending]
-      polygons.append(np.vstack((l.T, r[:, ::-1].T)).astype(np.float32, copy=False) if l.shape[1] else np.empty((0, 2), dtype=np.float32))
+    for index, end in enumerate(retained):
+      l, r = left[start:end], right[start:end]
+      if invert_last and index == len(counts) - 1 and len(l) > 1:
+        ascending = l[:, 1] == np.minimum.accumulate(l[:, 1])
+        l, r = l[ascending], r[ascending]
+      polygons.append(np.concatenate((l, r[::-1])).astype(np.float32, copy=False))
       start = end
     return polygons
 

@@ -282,6 +282,36 @@ def test_new_invalid_frame_cannot_reuse_cached_turn_intent(invalid):
   assert all((data[0] >> 4) & 7 == 0 for address, data, _ in packets if address == 0x3D6)
 
 
+@pytest.mark.parametrize('sign', [-1, 1])
+@pytest.mark.parametrize('pinion', [False, True])
+def test_unencodable_native_shadow_pauses_command_without_disarming_aol(sign, pinion):
+  from opendbc.can import CANPacker
+  from opendbc.car.ford.fordcan import CanBus
+  from openpilot.starpilot.car.ford.bluepilot import FordBluePilotController
+  from openpilot.starpilot.car.ford.controller_selection import FordController
+
+  angle, cc, cs = controller(speed=10.05, pinion=pinion)
+  source = SimpleNamespace(controller_choice=FordController.STARPILOT, current_inputs_valid=True)
+  host = FordBluePilotController(angle.CP, CANPacker('ford_lincoln_base_pt'), CanBus(angle.CP), source)
+  road = StraightRoadInputs(settings(STARTUP['on+pinion' if pinion else 'on'], True))
+  host.measured_seen = True
+  boundary = sign * (1789 if pinion else 1739)
+  outside = boundary + sign
+  for frame, (speed, samples, expected_mode) in enumerate((
+    (10_000, [outside] * 6, 1),
+    (10_050, [boundary, *([outside] * 5)], 1),
+    (10_050, [outside] * 6, 0),
+    (10_050, [outside] * 6, 0),
+    (10_050, [0] * 6, 1),
+  )):
+    host.measured_speed = speed
+    host.measured_history.extend(samples)
+    host.update(road.update(), frame * 5)
+    packets, _ = host.step_lateral(cc, cs, cc.actuators, 0.)
+    assert [(data[0] >> 4) & 7 for address, data, _ in packets if address == 0x3D6] == [expected_mode]
+    assert cc.latActive and host.lateral_active
+
+
 def test_unselected_bluepilot_angle_packets_are_unchanged():
   from opendbc.can import CANPacker
   from opendbc.car.ford.fordcan import CanBus

@@ -1,4 +1,4 @@
-"""Fresh Force Stop hold presentation; physical release suppresses stale hold copy."""
+"""Fresh Enhanced Stop hold presentation; physical release suppresses stale hold copy."""
 from types import SimpleNamespace
 
 from openpilot.cereal.services import SERVICE_LIST

@@ -3,6 +3,7 @@ import { LayoutPreviewFeed, PREVIEW_SCENES, sceneHidesWidget } from "../web/js/l
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 const document = { version: 1, palette: { text: "#FFFFFFFF" }, layouts: { large: {}, compact: {} } }
+const parkRequired = { code: "park_required", error: "Shift into Park to preview this layout" }
 
 const signLayout = { speed_limit: { x: 160, y: 80, enabled: true } }
 const signWidgets = { speed_limit: { width: 264, height: 82, visualInsetTop: 12 } }
@@ -27,9 +28,9 @@ function fixture() {
     later: (fn) => { timers.set(++next, fn); return next }, cancelTimer: (id) => timers.delete(id),
     urls: { createObjectURL: () => `blob:${++created}`, revokeObjectURL: (url) => revoked.push(url) } })
   const tick = () => { const [id, fn] = [...timers.entries()].at(-1); timers.delete(id); fn() }
-  const reply = async (index, status = 200, type = "image/png") => {
+  const reply = async (index, status = 200, type = "image/png", detail = null) => {
     requests[index].resolve({ ok: status === 200, status, headers: { get: () => type },
-      blob: async () => ({ size: 1024 }) }); await flush()
+      blob: async () => ({ size: 1024 }), json: async () => detail }); await flush()
   }
   return { feed, requests, updates, timers, revoked, tick, reply, get unauthorized() { return unauthorized } }
 }
@@ -96,10 +97,15 @@ assert.equal(failure.updates.at(-1).status, "ready")
 failure.feed.update(document, "large", "braking"); failure.tick(); await failure.reply(2, 200, "text/html")
 assert.equal(failure.updates.at(-1).status, "unavailable")
 assert.deepEqual(failure.revoked, [])
-for (const [status, message] of [[403, /Turn off the vehicle to preview/], [429, /busy/]]) {
+for (const [status, detail, message, denied] of [
+  [403, parkRequired, /Shift into Park to preview/, true],
+  [403, { error: "Invalid origin" }, /Invalid origin/, false],
+  [429, null, /busy/, false],
+]) {
   failure.feed.update(document, "large", "engaged"); failure.tick()
-  await failure.reply(failure.requests.length - 1, status)
+  await failure.reply(failure.requests.length - 1, status, "application/json", detail)
   assert.match(failure.updates.at(-1).error, message)
+  assert.equal(failure.updates.at(-1).denied, denied)
 }
 
 const auth = fixture()
@@ -139,6 +145,17 @@ assert.equal(backdrop.updates.findLast(update => update.url !== undefined).url, 
 assert.equal(backdrop.updates.at(-1).status, "ready")
 backdrop.feed.start()
 assert.ok(backdrop.feed.artCache.has("large\nbraking"), "restarting keeps the screens")
+backdrop.feed.update(moved, "large", "engaged")
+backdrop.tick()
+await backdrop.reply(2, 403, "application/json", parkRequired)
+assert.equal(backdrop.updates.at(-1).denied, true)
+assert.equal(backdrop.feed.currentUrl, null)
+assert.equal(backdrop.feed.artCache.size, 0)
+backdrop.tick()
+backdrop.tick()
+await backdrop.reply(3)
+assert.equal(backdrop.updates.at(-1).denied, false)
+assert.equal(backdrop.updates.at(-1).status, "ready")
 backdrop.feed.stop()
 assert.equal(backdrop.feed.artCache.size, 0)
 

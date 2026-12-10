@@ -513,6 +513,7 @@ class TrainingGuide(Widget):
       SectionStep("limited", tr_noop("Limited Features"), (
         tr_noop("Keep in mind that StarPilot will not recognize certain scenarios including construction zones, close cut-ins, or pedestrians."),
         tr_noop("You must stay alert and be ready to retake control of the vehicle at all times."),
+        tr_noop("Read more at docs.comma.ai/limitations."),
       ), BLUE, nxt, BODY_GAP),
       PhotoStep("disengage", tr_noop("Disengage StarPilot"), (
         (

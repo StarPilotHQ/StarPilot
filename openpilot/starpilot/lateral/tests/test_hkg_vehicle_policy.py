@@ -297,3 +297,96 @@ def test_sonata_softens_low_speed_center_without_affecting_turns_or_override(mon
   assert tuned[0][1] == baseline[0][1]
   assert tuned[0][0][40:] == pytest.approx([.78 * torque for torque in baseline[0][0][40:]])
   assert tuned[1:] == baseline[1:]
+
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+@pytest.mark.parametrize('direction', (-1., 1.))
+def test_ev6_mid_speed_curve_feedforward_reduces_phase_swing(alpha, direction):
+  from openpilot.starpilot.lateral import hkg_vehicle_shaping as shaping
+
+  cp = interfaces[CAR.KIA_EV6].get_non_essential_params(CAR.KIA_EV6)
+  cp.openpilotLongitudinalControl, cp.pcmCruise = alpha, not alpha
+  controller = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01, controller_mode=ControllerMode.STARPILOT)
+  policy = controller.starpilot_extension.policy
+  speed, accel = 19.5, direction * 1.5
+
+  def baseline(setpoint, jerk, velocity):
+    return (shaping.get_kia_ev6_ff_scale(setpoint, jerk, velocity) *
+            shaping.get_kia_ev6_center_taper_scale(setpoint, velocity))
+
+  steady = baseline(accel, 0., speed)
+  assert policy.feedforward_context(1., accel, 0., 0., speed) == steady
+  for jerk in (-direction, direction):
+    original = baseline(accel, jerk, speed)
+    result = policy.feedforward_context(1., accel, jerk, 0., speed)
+    assert result == pytest.approx(steady + .4 * (original - steady))
+
+  for setpoint, velocity in ((accel, 16.), (accel, 24.), (direction * .3, speed), (direction * 3.2, speed)):
+    assert policy.feedforward_context(1., setpoint, direction, 0., velocity) == baseline(setpoint, direction, velocity)
+
+  for state in ('steering_pressed', 'previous_pressed'):
+    setattr(policy, state, True)
+    assert policy.feedforward_context(1., accel, direction, 0., speed) == baseline(accel, direction, speed)
+    setattr(policy, state, False)
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+@pytest.mark.parametrize('direction', (-1., 1.))
+def test_ev6_hda2_damps_small_neighborhood_speed_corrections(alpha, direction):
+  from opendbc.car.hyundai.values import HyundaiFlags
+  from openpilot.starpilot.lateral import hkg_vehicle_shaping as shaping
+
+  cp = interfaces[CAR.KIA_EV6].get_non_essential_params(CAR.KIA_EV6)
+  cp.openpilotLongitudinalControl, cp.pcmCruise = alpha, not alpha
+  cp.flags |= int(HyundaiFlags.CANFD_LKA_STEER_MSG)
+  controller = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01, controller_mode=ControllerMode.STARPILOT)
+  policy = controller.starpilot_extension.policy
+  value = direction * .15
+
+  def check(speed, setpoint, future, expected):
+    policy.future_lateral_accel = direction * future
+    setpoint *= direction
+    baseline = (value * shaping.get_kia_ev6_low_speed_center_taper_scale(setpoint, speed) *
+                shaping.get_kia_ev6_center_output_scale(setpoint, speed, policy.future_lateral_accel))
+    assert policy.output_context(value, setpoint, 0., 0., speed) == pytest.approx(expected * baseline)
+
+  check(11.2, .10, .13, .66)
+  for speed, setpoint, future in ((7.5, .1, .1), (23., .1, .1), (11.2, .45, .1), (11.2, .1, .45)):
+    check(speed, setpoint, future, 1.)
+  for state in ('steering_pressed', 'previous_pressed'):
+    setattr(policy, state, True)
+    check(11.2, .10, .13, 1.)
+    setattr(policy, state, False)
+
+  cp.flags &= ~int(HyundaiFlags.CANFD_LKA_STEER_MSG)
+  controller = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01, controller_mode=ControllerMode.STARPILOT)
+  policy = controller.starpilot_extension.policy
+  check(11.2, .10, .13, 1.)
+
+
+@pytest.mark.parametrize('speed', (30., 32.))
+def test_ev6_hda2_feedforward_damps_oscillation_without_changing_steady_or_sharp_request(speed):
+  import math
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.hyundai.hyundaicanfd import CanBus
+
+  fingerprints = gen_empty_fingerprint()
+  fingerprints[CanBus(None, fingerprints).CAM][0x50] = 16
+  interface = interfaces[CAR.KIA_EV6]
+  cp = interface.get_params(CAR.KIA_EV6, fingerprints, [], False, False, False)
+  controller = LatControlTorque(cp.as_reader(), interface(cp), .01)
+  policy = controller.starpilot_extension.policy
+  assert policy.ev6_hda2
+  reference = [policy.feedforward_context(.3 + .1 * math.sin(t * .075), .18, 0., .18, speed) for t in range(300)]
+  policy.ev6_ff_active = True
+  smoothed = [policy.feedforward_context(.3 + .1 * math.sin(t * .075), .18, 0., .18, speed) for t in range(300)]
+  assert max(smoothed[100:]) - min(smoothed[100:]) < .8 * (max(reference[100:]) - min(reference[100:]))
+  for _ in range(150):
+    steady = policy.feedforward_context(.3, .18, 0., .18, speed)
+  policy.ev6_ff_active = False
+  assert steady == pytest.approx(policy.feedforward_context(.3, .18, 0., .18, speed), abs=1e-5)
+  sharp = policy.feedforward_context(1.5, 1.5, .8, .8, speed)
+  policy.ev6_ff_active = True
+  assert policy.feedforward_context(1.5, 1.5, .8, .8, speed) == sharp
+  assert not policy.ev6_ff.initialized

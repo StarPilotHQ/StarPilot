@@ -163,6 +163,26 @@ class TestVendoredUpdate(unittest.TestCase):
     self.updated.handle_agnos_update.assert_not_called()
     self.assertFalse(self.updater.params.values["UpdateAvailable"])
 
+  def test_emergency_fetch_restores_official_origin_in_finalized_tree(self):
+    from openpilot.starpilot.software.update_sources import GITHUB
+
+    installed = self.root / "installed"
+    self.git(self.root, "clone", "--no-local", str(self.merged), str(installed))
+    self.git(installed, "remote", "set-url", "origin", GITHUB)
+    self.updated.BASEDIR = str(installed)
+    (self.source / "version.txt").write_text("standby update")
+    target = self.commit_source("Update from standby")
+    self.updater._branches_checked = True
+    self.updater._checked_branch = BRANCH
+    self.updater.branches = {BRANCH: target}
+    self.updater._update_source = self.source.as_uri()
+    self.updater._require_forward_update = True
+
+    self.assertTrue(self.updater.fetch_update())
+    self.assertEqual(self.git(self.finalized, "rev-parse", "HEAD"), target)
+    self.assertEqual(self.git(self.finalized, "remote", "get-url", "origin"), GITHUB)
+    self.assertEqual(self.git(installed, "rev-parse", "HEAD"), self.initial_commit)
+
   def test_update_descriptions_use_each_checkouts_starpilot_version(self):
     installed = self.root / "installed"
     self.git(self.root, "clone", "--no-local", str(self.merged), str(installed))

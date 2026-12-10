@@ -99,7 +99,8 @@ export const LocalRecordingsPage = {
         </section>
         <GxState v-if="status === 'loading'" loading>Finding local drives…</GxState><GxNotice tone="danger" v-if="status === 'unavailable'">{{ error }}</GxNotice>
         <template v-if="status === 'ready' && data">
-          <GxNotice v-if="data.scanIncomplete" tone="warn">This scan was incomplete. More local segments may exist.</GxNotice>
+          <GxNotice v-if="data.listLimited === true" tone="warn">Showing your newest drives. This list holds up to 100 drives or 512 minutes of driving, so older drives on the device aren't shown.</GxNotice>
+          <GxNotice v-else-if="data.scanIncomplete" tone="warn">This scan was incomplete. More local segments may exist.</GxNotice>
           <GxNotice v-if="data.legacyRecordingsPresent === true" tone="info">Older StarPilot recordings also use device storage. Eligible recordings from the previous installation are included in automatic cleanup when space is low.</GxNotice>
           <section class="gx-card gx-recordings__list">
             <p v-if="!routeCards.length" class="gx-recordings__empty">{{ data.routes.length ? 'No drives match your filters.' : 'No saved drives found on this device.' }}</p>

@@ -40,7 +40,7 @@ def drawn(monkeypatch):
   lambda: button.BigButton("driving interaction timeout +", "55 s"),
   lambda: button.BigButton("brightness", "50 %"),
   lambda: button.BigButton("long branch name that needs to scroll", "installed", scroll=True),
-  lambda: button.BigButton("network", "connected", SimpleNamespace(width=76, height=56)),
+  lambda: button.BigButton("network", "connected", rl.Texture(width=76, height=56)),
   lambda: button.BigToggle("enable controls", "Off"),
   lambda: button.BigToggle("disengage on accelerator"),
   lambda: button.BigMultiToggle("controller", ["Default", "Custom"]),

@@ -11,6 +11,7 @@ import numpy as np
 
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.gm.interface import CarInterface
+from opendbc.car.gm.tests.test_volt_flashed_obd import flashed_be_fingerprint
 from opendbc.car.gm.values import CAR
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.common.params import Params
@@ -25,6 +26,8 @@ from openpilot.starpilot.ui.feature_settings_state import row_change
 
 
 def params(identity, alpha=True, release=False):
+  if identity == CAR.CHEVROLET_VOLT_FLASHED:
+    return CarInterface.get_params(identity, flashed_be_fingerprint(), [], alpha, release, False)
   fp = gen_empty_fingerprint()
   fp[2][0x320] = 6
   fp[1][0x460] = 8

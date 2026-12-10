@@ -50,7 +50,7 @@ func managedRegion(group, key string, data settings.LocationData) ManagedRegion 
 		r.Unavailable = "too_large"
 		return r
 	}
-	if _, err := expectedSnapshotTiles(r.Bounds); err != nil {
+	if _, err := snapshotTileCount(r.Bounds); err != nil {
 		r.Unavailable = "invalid_bounds"
 		return r
 	}

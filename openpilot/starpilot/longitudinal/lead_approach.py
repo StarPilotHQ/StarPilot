@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import math
 
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
+from openpilot.starpilot.longitudinal.follow_distance import COMFORT_BRAKE, STOP_DISTANCE
 
 
 SOURCES = ('modelV2', 'carState', 'radarState', 'carControl', 'controlsState', 'selfdriveState')
@@ -25,8 +26,6 @@ VISION_SLOW_LEAD_SPEED = 20.0
 VISION_GAP_BUFFER_MIN = 8.0
 VISION_GAP_BUFFER_GAIN = 0.35
 VISION_MIN_MODEL_PROB = 0.85
-COMFORT_BRAKE = 2.5
-STOP_DISTANCE = 6.0
 
 
 @dataclass(frozen=True)

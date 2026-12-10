@@ -1,4 +1,4 @@
-"""Vehicle-owned default torque controller for the five Volt identities."""
+"""Vehicle-owned default torque controller for supported Volt identities."""
 
 import math
 
@@ -10,6 +10,7 @@ from openpilot.starpilot.lateral.gm_ordinary_policy import GMOrdinaryTorquePolic
 
 VOLT_IDENTITIES = {
   CAR.CHEVROLET_VOLT,
+  CAR.CHEVROLET_VOLT_FLASHED,
   CAR.CHEVROLET_VOLT_ASCM,
   CAR.CHEVROLET_VOLT_CAMERA,
   CAR.CHEVROLET_VOLT_CC,

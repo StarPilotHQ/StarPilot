@@ -123,6 +123,24 @@ def test_each_direction_can_be_off_without_disabling_current_limit_adoption(targ
   assert crossed.acceptedSpeedLimit == target
 
 
+@pytest.mark.parametrize('target', [15., 25.])
+def test_factory_acc_adjustments_accept_the_current_road_even_with_advance_configured(target):
+  from openpilot.starpilot.car.hyundai.tests.test_stock_slc_actions import car_params
+
+  drive = Drive()
+  drive.cp = car_params(True)
+  drive.sm['carState'].gearShifter = 'drive'
+  drive.sm['carState'].cruiseState.available = True
+  drive.sm['carState'].cruiseState.enabled = True
+  drive.sm['selfdriveState'].active = True
+  before = drive.tick(target=target, distance=1.).message.slcState
+  assert not before.upcomingBoundaryId and before.acceptedSpeedLimit == 20.
+  crossed = drive.tick(current=target, target=0., way=2).message.slcState
+  assert not crossed.acceptedIsPreview and crossed.hasCeiling
+  assert crossed.acceptedMonoTime == crossed.frameMonoTime
+  assert crossed.acceptedSpeedLimit == target
+
+
 @pytest.mark.parametrize('speed,stopped', [(0., True), (0., False), (20., True)])
 def test_no_first_offer_at_standstill(speed, stopped):
   drive = Drive()

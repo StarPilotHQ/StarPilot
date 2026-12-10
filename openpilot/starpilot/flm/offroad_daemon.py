@@ -594,7 +594,12 @@ def _clean_image():
   # Release both the manager's inherited heap and every parked allocation.
   # Reuse its launcher to retain crash/logging setup and the tracked PID.
   code = "from openpilot.system.manager.process import launcher; launcher('openpilot.starpilot.flm.offroad_daemon', 'steerlearnerd')"
-  os.execv(sys.executable, [sys.executable, '-c', code, _CLEAN_IMAGE])
+  # Queued msgq wakeups can target the same PID until the new image opens its first socket.
+  previous = signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+  try:
+    os.execv(sys.executable, [sys.executable, '-c', code, _CLEAN_IMAGE])
+  finally:
+    signal.signal(signal.SIGUSR2, previous)
 
 
 def main():

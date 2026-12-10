@@ -299,9 +299,9 @@ class CemGreenCallerTests(unittest.TestCase):
 
 
   def test_res_releases_existing_force_and_cem_holds_together(self):
-    from openpilot.starpilot.longitudinal.force_stop_runtime import ForceStopRuntime
+    from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
     self.params.put_bool('ForceStops', True, block=True)
-    force = ForceStopRuntime(self.params)
+    force = EnhancedStopRuntime(self.params)
     for _ in range(45):
       self.cycle(force_stop_owner=force)
     for _ in range(12):
@@ -316,9 +316,9 @@ class CemGreenCallerTests(unittest.TestCase):
     self.assertGreaterEqual(plan.aTarget, .1)
 
   def test_res_engagement_from_aol_preserves_red_light_hold(self):
-    from openpilot.starpilot.longitudinal.force_stop_runtime import ForceStopRuntime
+    from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
     self.params.put_bool('ForceStops', True, block=True)
-    force = ForceStopRuntime(self.params)
+    force = EnhancedStopRuntime(self.params)
     for _ in range(45):
       self.cycle(stopped=True, position=RED_97_X, velocity=RED_97_V, force_stop_owner=force, aol=True)
     self.cycle(stopped=True, position=RED_97_X, velocity=RED_97_V, force_stop_owner=force, resume=True)

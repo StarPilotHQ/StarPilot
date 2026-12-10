@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import math
 
 from openpilot.common.realtime import DT_CTRL
-from openpilot.starpilot.longitudinal.force_stop_braking import eligible as distance_braking_eligible
+from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible
 from opendbc.car.structs import car
 from opendbc.car.toyota.pedal import supports_standstill_resume
 from openpilot.starpilot.longitudinal.toyota_output_policy import COROLLA, ToyotaOutputPolicy, development_enabled, production_enabled

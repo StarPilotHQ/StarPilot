@@ -6,7 +6,7 @@ EVENT_TYPE = "blindSpotAdvisory"
 
 
 def blindspot_alert(cs, sm, *, loud: bool, without_lateral: bool, lane_change_blocked: bool, now_ns: int,
-                    car_ns: int, car_valid: bool, mute_at_standstill: bool = False):
+                    car_ns: int, car_valid: bool, mute_at_standstill: bool = False, side_detector_only: bool = False):
   if not loud and not without_lateral:
     return None
   try:
@@ -22,7 +22,7 @@ def blindspot_alert(cs, sm, *, loud: bool, without_lateral: bool, lane_change_bl
     matching_signal = (bool(cs.leftBlinker) != bool(cs.rightBlinker) and
                        (cs.leftBlinker and cs.leftBlindspot or cs.rightBlinker and cs.rightBlindspot))
     standstill = bool(getattr(cs, 'standstill', False) or float(getattr(cs, 'vEgo', 1.0)) < 0.5)
-    if not (loud and lane_change_blocked or
+    if not (loud and (lane_change_blocked or side_detector_only and matching_signal and not (mute_at_standstill and standstill)) or
             without_lateral and not sm['carControl'].latActive and matching_signal and
             not (mute_at_standstill and standstill)):
       return None

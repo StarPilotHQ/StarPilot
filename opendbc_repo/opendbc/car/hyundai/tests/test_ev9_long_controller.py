@@ -233,7 +233,9 @@ class TestEV9FreshMetadataQualification(unittest.TestCase):
       cp.alternativeExperience = experience
       for word in range(65536):
         cp.safetyConfigs[0].safetyParam = word
-        self.assertEqual(qualified(cp), self.original(cp), (experience, word))
+        # The angle interceptor keeps the EV9 long host controller on this exact interceptor profile.
+        expected = True if word == 0xDC95 else self.original(cp)
+        self.assertEqual(qualified(cp), expected, (experience, word))
 
   def test_each_live_metadata_field_and_neighbor_profile(self):
     cp = self.base()

@@ -11,7 +11,8 @@ class ChryslerCardIntent(AolCardIntent):
   requires_fault_observation = True
 
   def __init__(self, cp, settings):
-    super().__init__(settings, explicit_latch=True, lkas_button_supported=lkas_button_supported(cp))
+    super().__init__(settings, explicit_latch=True, preserve_unassigned_cancel=True,
+                     lkas_button_supported=lkas_button_supported(cp))
     self._requires_set = cp.carFingerprint == CAR.CHRYSLER_PACIFICA_2019_HYBRID
     self._set_seen = False
     self._main_cycle_required = False
@@ -65,7 +66,7 @@ class ChryslerCardIntent(AolCardIntent):
       self.startup_calibration_pending = False
     if healthy:
       self._healthy_seen = True
-    if any(event.type == ButtonType.cancel and event.pressed for event in CS.buttonEvents):
+    if any(self.settings.cancel_actions) and any(event.type == ButtonType.cancel and event.pressed for event in CS.buttonEvents):
       self._main_cycle_required = True
     events = []
     for event in CS.buttonEvents:

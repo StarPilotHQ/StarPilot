@@ -66,9 +66,9 @@ def start_native_stream(stream, sd) -> bool:
 
 class NativePlayback:
   def __init__(self, owner, sd, library=LIBRARY):
-    from openpilot.selfdrive.ui.soundd import ALERT_VOLUME_KEYS, AudibleAlert, SAMPLE_BUFFER, SAMPLE_RATE, STARPILOT_AUTO_MIN, sound_list
+    from openpilot.selfdrive.ui.soundd import AudibleAlert, SAMPLE_BUFFER, SAMPLE_RATE, STARPILOT_AUTO_MIN, sound_list
     self.owner, self.sd = owner, sd
-    self.volume_keys, self.specs = ALERT_VOLUME_KEYS, sound_list
+    self.specs = sound_list
     self.critical_alerts = (AudibleAlert.warningSoft, AudibleAlert.warningImmediate)
     self.buffer, self.rate, self.auto_min = SAMPLE_BUFFER, SAMPLE_RATE, STARPILOT_AUTO_MIN
     self.keys = tuple(sound_list)
@@ -162,10 +162,12 @@ class NativePlayback:
     samples = self.sounds.get(sound)
     if samples is not None and self.builtin.get(sound, False):
       gain = max(gain, self.auto_min)
-    key = self.volume_keys.get(alert)
+    key = owner.alert_volume_key(alert)
     if key is not None:
       gain = effective_volume(key, owner.saved_volumes.get(key), gain,
                               immediate_ramp=owner.current_volume if alert in self.critical_alerts else None)
+    if owner.comma_speaker_muted:
+      gain = 0.0
     length = len(samples) if samples is not None else 1
     if owner.pending_stop:
       if not self.stop_frame or (self.last_command is not None and self.last_command[6] != self.bank_sequence):

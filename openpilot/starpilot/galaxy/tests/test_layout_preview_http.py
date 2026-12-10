@@ -2,16 +2,17 @@ import base64
 import hashlib
 import http.client
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
 import time
 import unittest
 from typing import NotRequired, TypedDict
+from unittest.mock import Mock, patch
 
 from openpilot.common.params import Params
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
-from openpilot.starpilot.galaxy.onroad_layout import OnroadLayoutOwner
 from openpilot.starpilot.galaxy.remote import RemotePairing
 from openpilot.starpilot.galaxy.server import make_remote_server, make_server
 from openpilot.starpilot.ui.layout_preview_transport import PreviewService
@@ -34,14 +35,17 @@ class TestLayoutPreviewHttp(unittest.TestCase):
     self.socket_path = root / 'ui.sock'
     self.params = Params(str(root / 'params'))
     self.parked = True
-    self.owner = OnroadLayoutOwner(self.params, lambda: self.parked)
+    authority = Mock(parked=lambda: False, configuration_allowed=lambda: self.parked)
+    authority.sample.return_value.cp = None
+    self.enterContext(patch.dict(os.environ, {'PARAMS_ROOT': str(root / 'params')}))
+    self.enterContext(patch('openpilot.starpilot.galaxy.settings.LiveContextSource', return_value=authority))
     self.pairing = RemotePairing(root / 'pairing')
     self.rendered = []
     self.preview = PreviewService(lambda payload: self.rendered.append(payload) or png(),
                                   lambda: self.parked, self.socket_path, active_profile='large')
     self.preview.start()
     self.addCleanup(self.preview.close)
-    self.server = make_server(port=0, owner=GalaxyAccessOwner(root / 'access'), layouts=self.owner, remote_pairing=self.pairing,
+    self.server = make_server(port=0, owner=GalaxyAccessOwner(root / 'access'), parked=authority.parked, remote_pairing=self.pairing,
                               layout_preview_socket=self.socket_path)
     self.worker = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
     self.worker.start()
@@ -116,7 +120,9 @@ class TestLayoutPreviewHttp(unittest.TestCase):
     cookie = self.login()
     status, body, _ = self.request('/api/ui/layout', cookie=cookie)
     self.assertEqual(status, 200)
-    self.assertEqual(json.loads(body)['activeProfile'], 'large')
+    layout = json.loads(body)
+    self.assertTrue(layout['editable'])
+    self.assertEqual(layout['activeProfile'], 'large')
     status, body, headers = self.preview_with_pump(cookie)
     self.assertEqual(status, 200)
     self.assertEqual(headers['Content-Type'], 'image/png')
@@ -141,7 +147,9 @@ class TestLayoutPreviewHttp(unittest.TestCase):
     self.assertEqual(self.request('/api/ui/layout/preview', cookie=cookie,
                                   raw='{"scene":"aol","scene":"engaged"}')[0], 400)
     self.parked = False
-    self.assertEqual(self.request('/api/ui/layout/preview', self.payload, cookie)[0], 403)
+    status, body, _ = self.request('/api/ui/layout/preview', self.payload, cookie)
+    self.assertEqual(status, 403)
+    self.assertEqual(json.loads(body), {'code': 'park_required', 'error': 'Shift into Park to preview this layout'})
     self.assertEqual(self.rendered, [])
     self.parked = True
     self.preview.renderer = lambda payload: (setattr(self, 'parked', False), png())[1]

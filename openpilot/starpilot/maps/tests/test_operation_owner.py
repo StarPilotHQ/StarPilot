@@ -240,6 +240,18 @@ class TestMapSnapshotOperationOwner(unittest.TestCase):
     with patch.object(ops.subprocess, 'run', return_value=completed):
       self.assertEqual(ops._catalog()[0]['unavailable'], 'too_large')
 
+  def test_catalog_reports_distinct_failures(self):
+    for error, code in ((subprocess.TimeoutExpired('mapd', 5), 'catalog_timeout'),
+                        (PermissionError(), 'catalog_launch_failed'),
+                        (subprocess.CalledProcessError(2, 'mapd'), 'catalog_process_failed')):
+      with self.subTest(code=code), patch.object(ops.subprocess, 'run', side_effect=error):
+        with self.assertRaisesRegex(ops.OperationError, code):
+          ops._catalog()
+    invalid = subprocess.CompletedProcess([], 0, b'[]', b'')
+    with patch.object(ops.subprocess, 'run', return_value=invalid):
+      with self.assertRaisesRegex(ops.OperationError, 'catalog_invalid'):
+        ops._catalog()
+
   def test_catalog_accepts_canada_and_japan_within_snapshot_budget(self):
     rows = [{**REGION, 'token': f'nation.region{i}'} for i in range(229)]
     for i, (token, groups) in enumerate((('nation.CA', 765), ('nation.JP', 72))):

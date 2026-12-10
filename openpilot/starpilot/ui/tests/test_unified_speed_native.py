@@ -22,13 +22,16 @@ from openpilot.starpilot.ui.unified_speed_presentation import displayed_limit_mp
 @pytest.fixture(autouse=True)
 def drawing(monkeypatch):
   calls = {}
-  for name in ('draw_rectangle_rounded_lines_ex', 'draw_rectangle_rounded', 'draw_line_ex', 'draw_circle',
-               'draw_ring', 'draw_circle_gradient', 'draw_rectangle_rec', 'draw_circle_v', 'draw_rectangle_gradient_ex'):
+  for name in ('draw_rectangle', 'draw_rectangle_rounded_lines_ex', 'draw_rectangle_rounded', 'draw_line_ex',
+               'draw_circle', 'draw_ring', 'draw_circle_gradient', 'draw_rectangle_rec', 'draw_circle_v',
+               'draw_rectangle_gradient_ex'):
     calls[name] = Mock()
     monkeypatch.setattr(rl, name, calls[name])
   for name in ('circle', 'arrow', 'outline', 'thick_outline', 'wheel_key', 'button'):
     calls[name] = Mock()
     monkeypatch.setattr(SpeedLimitShapes, name, calls[name])
+  calls['horizon_label'] = Mock()
+  monkeypatch.setattr('openpilot.starpilot.ui.horizon.label', calls['horizon_label'])
   monkeypatch.setattr('openpilot.starpilot.ui.onroad_large_widgets.draw_control_card', Mock())
   return calls
 
@@ -67,7 +70,7 @@ def render_sign(sign, current):
 
 
 def foreground_calls(draw):
-  return [call for call in draw.call_args_list if (call.args[-1].r, call.args[-1].g, call.args[-1].b) not in ((6, 14, 10), (7, 16, 12))]
+  return [call for call in draw.call_args_list if (call.args[-1].r, call.args[-1].g, call.args[-1].b) not in ((0, 0, 0), (6, 14, 10), (7, 16, 12))]
 
 
 def rgba_tuple(color):
@@ -94,13 +97,18 @@ def test_sign_shows_the_followed_limit_when_set_widget_is_hidden(profile, vienna
   render_sign(SpeedLimitWidget(font, profile), current)
   # The live OSM 50 was not adopted; SLC follows its accepted DASH 40 +5, highlighted as in use.
   assert [call.args[0] for call in foreground_calls(font.draw)] == ['DASH', '40', '+5']
-  drawing['circle' if vienna else 'thick_outline'].assert_called_once()
+  if profile == Profile.LARGE and not vienna:
+    drawing['draw_rectangle_rounded_lines_ex'].assert_called_once()
+    assert drawing['draw_rectangle_rounded_lines_ex'].call_args.args[3] == pytest.approx(4.8)
+    assert rgba_tuple(drawing['draw_rectangle_rounded_lines_ex'].call_args.args[4]) == rgba_tuple(IN_USE)
+  else:
+    drawing['circle' if vienna else 'thick_outline'].assert_called_once()
   drawing['outline'].assert_not_called()
 
 
 @pytest.mark.parametrize('profile', list(Profile))
 @pytest.mark.parametrize('stage', ['live', 'retained', 'prompt', 'expanded'])
-def test_set_and_binding_slc_stay_visible_beside_sign_or_prompt(profile, stage):
+def test_set_and_binding_slc_stay_visible_beside_sign_or_prompt(profile, stage, drawing):
   current = state(metric=False, cruise_kph=35 * CV.MPH_TO_KPH, drive_frame=1, slc_prompt_open=stage == 'expanded')
   pending = stage in ('prompt', 'expanded')
   gap = stage != 'live'
@@ -125,8 +133,11 @@ def test_set_and_binding_slc_stay_visible_beside_sign_or_prompt(profile, stage):
     view.compact_hud._speed_limit_sign(current)
   view._slc_actions(current)
   texts = [call.args[0] for call in foreground_calls(font.draw)]
-  assert ('SET' if profile == Profile.LARGE else 'MAX') in texts and '35' in texts and not any(text.startswith('SLC ') for text in texts)
-  # SET never reports a LIMIT status; the prompt's own context is NEW LIMIT.
+  max_texts = [call.args[0] for call in drawing['horizon_label'].call_args_list]
+  assert 'MAX' in (max_texts if profile == Profile.LARGE else texts)
+  assert '35' in (max_texts if profile == Profile.LARGE else texts)
+  assert not any(text.startswith('SLC ') for text in texts)
+  # SET/MAX never reports a LIMIT status; the prompt's own context comes from the status or NEW LIMIT.
   assert not any(text in ('LIMIT', 'LIMIT 30', 'Now: LIMIT 30') for text in texts)
   if stage == 'prompt':
     assert 'NEW LIMIT' in texts
@@ -203,16 +214,16 @@ def test_confirmation_arrow_uses_upcoming_target_while_current_reading_stays_cur
 
 
 @pytest.mark.parametrize('profile', list(Profile))
-def test_both_renderers_show_small_latest_sign_and_offset(profile):
+def test_both_renderers_show_small_latest_sign_and_offset(profile, drawing):
   font = fonts(profile)
   current = state()
   if profile == Profile.LARGE:
     widget = UnifiedSpeedWidget(font)
     widget.render(rl.Rectangle(30, 30, 1800, 1020), current)
     widget.sign.render_confirmation(current)
+    max_texts = [call.args[0] for call in drawing['horizon_label'].call_args_list]
+    assert max_texts.count('100') == 1 and 'MAX' in max_texts
     texts = [call.args[0] for call in foreground_calls(font.draw)]
-    assert texts.count('100') == 1
-    assert 'SET' in texts
     assert 'SLC LIMIT' not in texts
   else:
     widget = CompactHudRenderer(font, Mock())
@@ -246,6 +257,63 @@ def test_sign_heading_identifies_the_displayed_source(profile, pending, vienna, 
     assert rgba_tuple(label.args[-1]) == rgba_tuple(speed.args[-1])
   if vienna and not pending:
     assert rgba_tuple(foreground_calls(font.draw)[0].args[-1]) == (244, 247, 245, 255)
+
+
+def test_large_vision_heading_leaves_room_inside_the_us_sign(drawing):
+  from openpilot.starpilot.ui.large_speed_geometry import US_VISION_LABEL_FRACTION
+  current = state(metric=False, longitudinal_active=False)
+  # Vision keeps a proportional inset even when the no-offset sign is shorter.
+  current = replace(current, appearance=replace(current.appearance, use_vienna_sign=False), horizon_layout=True,
+                    speed_limit=SpeedLimitObservation(ObservationKind.VALID, 'vision', 30 * CV.MPH_TO_MS))
+  font = fonts()
+  font.horizontal_ink = lambda text, role, size: (0, len(text) * size * .6)
+  widget = SpeedLimitWidget(font, Profile.LARGE)
+  render_sign(widget, current)
+  label, number = foreground_calls(font.draw)
+  assert (label.args[0], number.args[0]) == ('VISION', '30')
+  rect = drawing['draw_rectangle_rounded_lines_ex'].call_args.args[0]
+  assert font.horizontal_ink('VISION', FontRole.BOLD, label.args[2])[1] <= rect.width * US_VISION_LABEL_FRACTION + 1e-6
+
+
+@pytest.mark.parametrize('native_horizon,show_offset,configured,expected_height,expected_text', [
+  (True, False, True, 176, None),
+  (True, True, False, 176, None),
+  (True, True, True, 220, '+5'),
+  (False, False, True, 176, None),
+  (False, True, True, 220, '+5'),
+])
+def test_large_and_starport_vision_outline_matches_compact_proportions(native_horizon, show_offset, configured,
+                                                                expected_height, expected_text, drawing):
+  current = state(show_slc_offset=show_offset, longitudinal_active=False, horizon_layout=native_horizon)
+  observation = SpeedLimitObservation(ObservationKind.VALID, 'vision', 50 / 3.6, presentation_adjusted_limit_mps=55 / 3.6)
+  current = replace(current, speed_limit=observation, slc_offset_schedule=current.slc_offset_schedule if configured else None,
+                    appearance=replace(current.appearance, use_vienna_sign=False))
+  font = fonts()
+  render_sign(SpeedLimitWidget(font, Profile.LARGE), current)
+
+  (rect, *_) = drawing['draw_rectangle_rounded_lines_ex'].call_args.args
+  assert rect.height == pytest.approx(expected_height)
+  assert rect.width / rect.height == pytest.approx(4 / 5)
+  texts = [call.args[0] for call in foreground_calls(font.draw)]
+  assert texts == ['VISION', '50'] + ([expected_text] if expected_text else [])
+
+
+@pytest.mark.parametrize('show_offset,height', [(False, 150), (True, 160)])
+def test_compact_vision_outline_uses_the_same_aspect_and_padding(show_offset, height, drawing):
+  from openpilot.starpilot.ui.large_speed_geometry import SIGN_HEIGHT, SIGN_WIDTH, US_VISION_LABEL_FRACTION
+  current = state(show_slc_offset=show_offset, longitudinal_active=False)
+  observation = SpeedLimitObservation(ObservationKind.VALID, 'vision', 50 / 3.6, presentation_adjusted_limit_mps=55 / 3.6)
+  current = replace(current, speed_limit=observation, appearance=replace(current.appearance, use_vienna_sign=False))
+  font = fonts(Profile.COMPACT)
+  render_sign(SpeedLimitWidget(font, Profile.COMPACT), current)
+
+  outline = drawing['outline'].call_args.kwargs
+  assert SIGN_HEIGHT * outline['scale'] == pytest.approx(height)
+  width = SIGN_WIDTH * outline['scale'] * outline['width_scale']
+  assert width / height == pytest.approx(4 / 5)
+  texts = foreground_calls(font.draw)
+  assert [call.args[0] for call in texts] == ['VISION', '50'] + (['+5'] if show_offset else [])
+  assert font.horizontal_ink('VISION', FontRole.SEMI_BOLD, texts[0].args[2])[1] <= width * US_VISION_LABEL_FRACTION + 1e-6
 
 
 @pytest.mark.parametrize('metric', [False, True])
@@ -315,7 +383,7 @@ def test_wheel_cues_follow_confirmation_availability(profile, available, drawing
   if available:
     bounds = speed_limit_bounds(profile, current)
     assert bounds is not None
-    hint_y = bounds[1] + (12 if profile == Profile.LARGE else 8) + (161 if profile == Profile.LARGE else 136.75) * CONFIRMATION_SCALE[profile]
+    hint_y = bounds[1] + (201 if profile == Profile.LARGE else 8 + 136.75 * CONFIRMATION_SCALE[profile])
     assert all(call.args[2] == pytest.approx(hint_y) for call in calls)
     assert bounds[0] < calls[0].args[1] < calls[1].args[1] < bounds[2]
 
@@ -335,13 +403,15 @@ def test_sign_text_stays_centered_without_an_arrow(profile, vienna, reason, draw
   font = fonts(profile)
   render_sign(SpeedLimitWidget(font, profile), current)
   drawing['arrow'].assert_not_called()
+  bounds = speed_limit_bounds(profile, current)
+  assert bounds is not None
   for call in foreground_calls(font.draw):
     text, role, size, x, _, _ = call.args
     if reason in ('equal_speed', 'unknown_speed'):
       continue
     left, right = font.horizontal_ink(text, role, size)
-    from openpilot.starpilot.ui.large_speed_geometry import LIMIT_RECTS, LARGE_SIGN_SCALE
-    center = LIMIT_RECTS[profile][0] + 64 * (1 if profile == Profile.COMPACT else LARGE_SIGN_SCALE)
+    from openpilot.starpilot.ui.large_speed_geometry import LIMIT_RECTS
+    center = (bounds[0] + bounds[2]) / 2 if profile == Profile.LARGE else LIMIT_RECTS[profile][0] + 64
     assert abs(x + (left + right) / 2 - center) <= .5
 
 
@@ -367,7 +437,10 @@ def test_override_sign_uses_cluster_target_and_restores_normal_sign(profile, vie
     sign.render(driver)
     assert [call.args[0] for call in foreground_calls(font.draw)] == ['OSM', '100']
     assert set_speed_status(driver, profile, resolve_unified_speed(driver)) == status
-  drawing['circle' if vienna else 'outline'].assert_called()
+  if profile == Profile.LARGE and not vienna:
+    drawing['draw_rectangle_rounded_lines_ex'].assert_called()
+  else:
+    drawing['circle' if vienna else 'outline'].assert_called()
 
 
 @pytest.mark.parametrize('profile', list(Profile))
@@ -458,8 +531,8 @@ def test_compact_max_restores_dinish_number_label_position_and_gradient(drawing)
     ('80', FontRole.SET_SPEED), ('MAX', FontRole.SEMI_BOLD)]
   assert font_filename(Profile.COMPACT, FontRole.SET_SPEED) == 'DINish-Speed.fnt'
   number, label = (call.args for call in foreground_calls(font.draw))
-  assert number[2:5] == (112, 17, -4)
-  assert label[2:5] == (36, 25, 109)
+  assert number[2:5] == (112, 23, 2)
+  assert label[2:5] == (36, 31, 115)
   drawing['draw_circle_gradient'].assert_called()
 
 
@@ -629,8 +702,37 @@ def test_followed_limit_keeps_the_source_sign_and_only_turns_its_outline_green(p
     assert [rgba_tuple(call.args[-1]) for call in drawing['draw_ring'].call_args_list][-1:] == (
       [rgba_tuple(IN_USE)] if limiting else [])
     drawing['thick_outline'].assert_not_called()
+  elif profile == Profile.LARGE:
+    drawing['draw_rectangle_rounded_lines_ex'].assert_called_once()
+    color = drawing['draw_rectangle_rounded_lines_ex'].call_args.args[-1]
+    expected = IN_USE if limiting else rl.Color(244, 247, 245, 255)
+    assert rgba_tuple(color) == rgba_tuple(expected)
   else:
     (drawing['thick_outline'] if limiting else drawing['outline']).assert_called_once()
     (drawing['outline'] if limiting else drawing['thick_outline']).assert_not_called()
     if limiting:
       assert rgba_tuple(drawing['thick_outline'].call_args.args[2]) == rgba_tuple(IN_USE)
+
+
+def test_first_limit_confirmation_sizes_card_and_keeps_max_separate(drawing):
+  custom = default_document()
+  custom['layouts']['large']['cruise_limits'].update(opacity=70)
+  obs = SpeedLimitObservation(
+    ObservationKind.ABSENT, 'none', None,
+    pending_speed_limit_mps=60 / 3.6, pending_adjusted_limit_mps=65 / 3.6, pending_source='map',
+    action_enabled=True, session_id='drive', presentation_id=2, decision_id=1, pending_since_ns=10_000_000_000,
+  )
+  font = fonts(Profile.LARGE)
+  widget = UnifiedSpeedWidget(font)
+  content = rl.Rectangle(0, 0, 1860, 1080)
+
+  for prompt_open, show_max in ((False, True), (True, True), (False, False), (True, False)):
+    font.draw.reset_mock()
+    drawing['horizon_label'].reset_mock()
+    drawing['draw_rectangle_rounded'].reset_mock()
+    current = state(speed_limit=obs, slc_prompt_open=prompt_open, customization={**custom, 'showMaxSpeed': show_max})
+    widget.render(content, current)
+    card = drawing['draw_rectangle_rounded'].call_args.args[0]
+    assert (card.width, card.height) == pytest.approx((240, 252))
+    assert ('MAX' in [call.args[0] for call in drawing['horizon_label'].call_args_list]) is show_max
+    assert 'SET' not in [call.args[0] for call in foreground_calls(font.draw)]

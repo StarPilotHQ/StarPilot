@@ -66,8 +66,10 @@ class DeveloperPreviewTests(unittest.TestCase):
     session._visual_preview_flags = frozenset()
     session._visual_preview_start_ns = 1_000_000_000
     with patch.object(runtime_app.time, "monotonic_ns", return_value=4_000_000_000):
-      self.assertIs(session.snapshot(ShellMode.ONROAD), baseline)
-      self.assertIs(session.snapshot(ShellMode.ONROAD), baseline)
+      clean = session.snapshot(ShellMode.ONROAD)
+      self.assertTrue(clean.onroad.horizon_layout)
+      self.assertIsNone(clean.onroad.visual_preview)
+      self.assertIs(session.snapshot(ShellMode.ONROAD), clean)
       adapter.build.assert_called_once()
       session._visual_preview_flags = frozenset(("cem", "csc"))
       session._snapshot_cache = None
@@ -76,14 +78,16 @@ class DeveloperPreviewTests(unittest.TestCase):
       self.assertEqual(observed.onroad.visual_preview.cem_reason, "LEAD")
       assert observed.onroad.visual_preview is not None
       self.assertEqual(observed.onroad.visual_preview.curve_curvature, .008)
-      self.assertEqual(replace(observed, onroad=baseline.onroad), baseline)
+      self.assertEqual(replace(observed, onroad=replace(observed.onroad, visual_preview=None)), clean)
       self.assertIsNone(baseline.onroad.visual_preview)
       self.assertIs(session.snapshot(ShellMode.ONROAD), observed)
       session._onroad_page_width = 1860.0
       session._snapshot_cache = None
       resized = session.snapshot(ShellMode.ONROAD)
       self.assertEqual(resized.onroad.viewport_width, 1860.0)
-      self.assertEqual(replace(resized.onroad, viewport_width=baseline.onroad.viewport_width), observed.onroad)
+      from openpilot.starpilot.ui.onroad_customization import fit_to_road
+      self.assertEqual(resized.onroad, replace(observed.onroad, viewport_width=1860.0,
+                                                  customization=fit_to_road(observed.onroad.customization, 1860.0)))
       self.assertEqual(baseline.onroad.viewport_width, 2160.0)
 
 

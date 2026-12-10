@@ -32,7 +32,7 @@ def test_sportage_factory_wheel_choices_and_physical_latch(hybrid, layout, alpha
   assert cp.openpilotLongitudinalControl == alpha
   policy = policy_for(cp)
   assert policy.settings_supported and policy.runtime_supported
-  owner = SimpleNamespace(vehicle_params=lambda: cp, configuration_vehicle=lambda: False,
+  owner = SimpleNamespace(params=None, vehicle_params=lambda: cp, configuration_vehicle=lambda: False,
                           configuration_longitudinal=lambda: False, longitudinal_available=lambda: alpha)
   for key in ('LKASButtonControl', 'MainCruiseButtonControl'):
     assert 'Toggle AOL' in WheelFeature(owner).choices(key)

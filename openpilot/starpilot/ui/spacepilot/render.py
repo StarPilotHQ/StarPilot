@@ -3,7 +3,7 @@
 import math
 import random
 
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_circle_gradient_legacy, rl
 
 from openpilot.starpilot.ui.spacepilot.state import Flight, Phase
 from openpilot.system.ui.lib.application import FontWeight, gui_app
@@ -36,7 +36,7 @@ class SpaceRenderer:
     if self.vector_gradient:
       rl.draw_circle_gradient(rl.Vector2(x, y), radius, inner, outer)
     else:
-      rl.draw_circle_gradient(x, y, radius, inner, outer)
+      draw_circle_gradient_legacy(x, y, radius, inner, outer)
 
   @staticmethod
   def text(text: str, x: float, y: float, size: int, color=WHITE, *, centered: bool = False, bold: bool = False) -> None:
@@ -44,7 +44,7 @@ class SpaceRenderer:
     font = gui_app.font(FontWeight.BOLD if bold else FontWeight.NORMAL)
     if centered:
       x -= measure_text_cached(font, text, size).x / 2
-    rl.draw_text_ex(font, text, (x, y), size, 0, color)
+    rl.draw_text_ex(font, text, rl.Vector2(x, y), size, 0, color)
 
   @staticmethod
   def panel(x: float, y: float, w: float, h: float, color) -> None:
@@ -56,13 +56,13 @@ class SpaceRenderer:
     self.gradient(805, 230, 280, rl.Color(60, 46, 112, 42), rl.Color(20, 19, 52, 0))
     for x, y, size, speed in self.stars:
       px = (x - game.age * speed) % 1072
-      rl.draw_circle_v((px, y), size, rl.Color(130, 179, 216, 145 if size < 1.5 else 225))
+      rl.draw_circle_v(rl.Vector2(px, y), size, rl.Color(130, 179, 216, 145 if size < 1.5 else 225))
     rl.draw_ellipse_lines(827, 207, 210, 88, rl.Color(92, 75, 135, 100))
     self.gradient(836, 187, 104, rl.Color(94, 77, 146, 255), rl.Color(31, 34, 66, 255))
     self.gradient(869, 168, 92, rl.Color(15, 24, 46, 255), rl.Color(19, 27, 51, 100))
     rl.draw_circle_lines(836, 187, 104, rl.Color(128, 109, 190, 160))
-    rl.draw_line_ex((623, 224), (1012, 168), 2, rl.Color(121, 113, 170, 180))
-    rl.draw_line_ex((633, 230), (1006, 176), 1, rl.Color(166, 146, 210, 110))
+    rl.draw_line_ex(rl.Vector2(623, 224), rl.Vector2(1012, 168), 2, rl.Color(121, 113, 170, 180))
+    rl.draw_line_ex(rl.Vector2(633, 230), rl.Vector2(1006, 176), 1, rl.Color(166, 146, 210, 110))
     rl.draw_rectangle_gradient_v(0, 375, 1072, 105, rl.Color(7, 15, 30, 0), INK)
 
   @staticmethod
@@ -80,7 +80,7 @@ class SpaceRenderer:
     rl.draw_triangle((-23, -13), (-23, 13), (32, 0), WHITE)
     rl.draw_triangle((-21, 10), (25, 1), (-9, 2), rl.Color(126, 160, 185, 255))
     rl.draw_triangle((-3, -7), (-7, 3), (17, -1), rl.Color(32, 111, 145, 255))
-    rl.draw_line_ex((-4, -7), (17, -1), 2, CYAN)
+    rl.draw_line_ex(rl.Vector2(-4, -7), rl.Vector2(17, -1), 2, CYAN)
     rl.rl_pop_matrix()
 
   def preparing(self, rect: rl.Rectangle, *, stopping: bool) -> None:
@@ -114,18 +114,18 @@ class SpaceRenderer:
           high, low = gate.center - game.GAP / 2, gate.center + game.GAP / 2
           for top, bottom, edge in ((game.TOP, high, high - 6), (low, game.BOTTOM, low)):
             rl.draw_rectangle_gradient_h(int(gate.x), int(top), 72, int(bottom - top), rl.Color(32, 51, 74, 255), rl.Color(17, 30, 49, 255))
-            rl.draw_line_ex((gate.x + 5, top), (gate.x + 5, bottom), 2, rl.Color(66, 116, 140, 255))
+            rl.draw_line_ex(rl.Vector2(gate.x + 5, top), rl.Vector2(gate.x + 5, bottom), 2, rl.Color(66, 116, 140, 255))
             rl.draw_rectangle_rec(rl.Rectangle(gate.x - 6, edge, 84, 6), CYAN)
             rl.draw_rectangle_rec(rl.Rectangle(gate.x - 6, edge - 4, 84, 14), rl.Color(89, 229, 246, 28))
             for y in range(int(top + 24), int(bottom - 16), 36):
-              rl.draw_line_ex((gate.x + 24, y), (gate.x + 51, y), 2, rl.Color(59, 82, 108, 255))
+              rl.draw_line_ex(rl.Vector2(gate.x + 24, y), rl.Vector2(gate.x + 51, y), 2, rl.Color(59, 82, 108, 255))
         if game.phase == Phase.FLIGHT:
           self.ship(game.SHIP_X, game.y, max(-24., min(42., game.vy * .1)), game.age)
         else:
           for i in range(16):
             angle, distance = i * math.tau / 16, min(70., game.over_age * 130)
             alpha = int(255 * max(0., 1 - game.over_age / .7))
-            rl.draw_circle_v((game.SHIP_X + math.cos(angle) * distance, game.y + math.sin(angle) * distance),
+            rl.draw_circle_v(rl.Vector2(game.SHIP_X + math.cos(angle) * distance, game.y + math.sin(angle) * distance),
                              3, rl.Color(89, 229, 246, alpha))
       rl.draw_rectangle(0, 0, 1072, 64, INK)
       rl.draw_line(0, 63, 1072, 63, rl.Color(46, 66, 88, 255))

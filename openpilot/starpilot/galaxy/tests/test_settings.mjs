@@ -482,3 +482,26 @@ assert.equal(brakeRows[0].row.label, "Disengage AOL on Brake")
   assert.deepEqual(rows.map(({row})=>row.page), ['power','data','starport_options','browser_preferences','localization','developer'])
   feed.stop()
 }
+
+
+for (const page of ["aggressive", "standard", "relaxed"]) {
+  const name = page[0].toUpperCase() + page.slice(1)
+  for (const preset of ["StarPilot Default", "Close", "Custom"]) {
+    const rows = [{ id: name + "Boost", label: "End to End Boost Strength" },
+      { id: name + "Follow" }, { id: name + "FollowHigh" }, { id: name + "JerkSpeed" },
+      { label: "Following", heading: true }, { id: "profile:" + page + ":following", value: preset }]
+    if (preset === "Custom") rows.push({ id: "profile:" + page + ":following:0" })
+    const view = { state: { data: { page, rows } }, initialPage: page, activeSection: {} }
+    view.visibleRows = SettingsPage.computed.visibleRows.call(view)
+    const cards = SettingsPage.computed.rowCards.call(view)
+    assert.deepEqual(cards.map(card => card.entries.map(entry => entry.index)),
+      [[0], preset === "StarPilot Default" ? [5, 1, 2] : preset === "Custom" ? [5, 6] : [5]])
+    assert.equal(cards[0].jerkLink, true)
+    view.state.jerkOpen = true
+    const [jerk] = SettingsPage.computed.rowCards.call(view)
+    assert.equal(jerk.title, "Jerk settings")
+    assert.deepEqual(jerk.entries.map(entry => entry.index), [3])
+    assert.equal(SettingsPage.methods.navigateBack.call(view), true)
+    assert.equal(view.state.jerkOpen, false)
+  }
+}

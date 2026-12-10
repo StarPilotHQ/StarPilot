@@ -7,6 +7,7 @@ import shutil
 import sys
 import time
 from types import SimpleNamespace as NS
+from typing import cast
 from unittest.mock import Mock, call
 
 from openpilot.starpilot.ui.raylib import rl
@@ -123,7 +124,7 @@ def test_prepare_caches_rows_and_hide_releases_only_owned_resources(tool):
   owned = widget._font
   lifecycle = Mock()
   lifecycle.attach_mock(rl.rl_draw_render_batch_active, 'flush')
-  lifecycle.attach_mock(rl.unload_font, 'unload')
+  lifecycle.attach_mock(cast('Mock', rl.unload_font), 'unload')
   session.rows = terminal._styled_rows(['\x1b[7minverse'])
   widget._prepare()
   spans = widget._draw_rows

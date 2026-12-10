@@ -3,9 +3,9 @@ import math
 import time
 
 from openpilot.starpilot.speed_limits.vision.stop_observation import STOP_MAX_AGE_NS
-from openpilot.starpilot.ui.large_speed_geometry import LARGE_SIGN_SCALE, SIGN_HEIGHT, LIMIT_RECTS
+from openpilot.starpilot.ui.large_speed_geometry import LARGE_SIGN_SCALE, LIMIT_RECTS
 from openpilot.starpilot.ui.onroad_customization import offset, placement
-from openpilot.starpilot.ui.onroad_state import AlertSize, slc_action_occludes
+from openpilot.starpilot.ui.onroad_state import AlertSize, horizon_card, slc_action_occludes
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 from openpilot.starpilot.ui.presentation import FontRole, Profile
 from openpilot.starpilot.ui.raylib import rl
@@ -14,13 +14,23 @@ from openpilot.starpilot.ui.speed_limit_widget import draw_line, draw_text, sign
 
 def stop_sign_bounds(profile: Profile, state):
   widget = 'speed_limit' if profile == Profile.COMPACT else 'cruise_limits'
-  if not placement(state.customization, profile, widget)['enabled']:
+  saved = placement(state.customization, profile, widget)
+  if not saved['enabled']:
     return None
-  x, y, width, _ = LIMIT_RECTS[profile]
-  dx, dy = offset(state.customization, profile, widget)
-  scale = LARGE_SIGN_SCALE if profile == Profile.LARGE else .7
-  left = x + dx + width + 24 if profile == Profile.LARGE else x + dx - 94
-  top = y + dy + (SIGN_HEIGHT / 2 * LARGE_SIGN_SCALE - 50 * scale if profile == Profile.LARGE else 8)
+  if profile == Profile.LARGE:
+    # Beside the card's sign, on the side facing the middle of the road.
+    card = horizon_card(state)
+    x, y, width, height = card.rect
+    scale = LARGE_SIGN_SCALE * card.scale
+    middle = (card.slot[1] + card.slot[3]) / 2 if card.slot else y + height / 2
+    left = x - 24 * card.scale - 100 * scale if x + width / 2 > state.viewport_width / 2 else x + width + 24 * card.scale
+    top = middle - 50 * scale
+  else:
+    x, y, _, _ = LIMIT_RECTS[profile]
+    dx, dy = offset(state.customization, profile, widget)
+    scale = .7
+    left = x + dx - 94
+    top = y + dy + 8
   if slc_action_occludes(profile, state, (left, top, left + 100 * scale, top + 100 * scale)):
     return None
   return left, top, 100 * scale, scale

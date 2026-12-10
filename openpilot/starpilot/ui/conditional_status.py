@@ -4,8 +4,8 @@ from dataclasses import dataclass
 
 from openpilot.starpilot.conditional_mode.effective_status import EffectiveModeAck, LIFETIME_NS, observation
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
-from openpilot.starpilot.conditional_mode.preferences import MAX_DOCUMENT_BYTES, PreferenceError, decode_preferences
-from openpilot.starpilot.saved_source import read_saved
+from openpilot.starpilot.conditional_mode.preferences import PreferenceError, decode_preferences
+from openpilot.starpilot.conditional_mode.runtime_settings import read_mode_sources
 
 
 @dataclass(frozen=True)
@@ -19,15 +19,23 @@ class ConditionalDisplay:
   perceived_stop: bool = False
 
 
-def configured_choice(params) -> ModeChoice | None:
-  """Read saved configuration only; it says nothing about active control."""
+def configured_mode(params, *, default: ModeChoice | None = ModeChoice.STOCK) -> tuple[ModeChoice | None, bool | None]:
+  """Read the mode family and its experimental preference from the same settings snapshot."""
+  (raw, readable), (baseline, baseline_readable), _ = read_mode_sources(params, defer_busy=True)
+  if not readable:
+    return None, None
   try:
-    raw, readable = read_saved(params, 'ConditionalModeConfig', MAX_DOCUMENT_BYTES)
-    if not readable:
-      return None
-    choice = ModeChoice.CEM if raw is None else decode_preferences(raw).mode
-    return ModeChoice.CEM if choice is ModeChoice.CCM else choice
-  except (AttributeError, PreferenceError, OSError, TypeError, ValueError):
+    choice = default if raw is None else decode_preferences(raw).mode
+  except (PreferenceError, TypeError, ValueError):
+    return None, None
+  selected = baseline == b"1" if baseline_readable and baseline in (b"0", b"1") else None
+  return ModeChoice.CEM if choice is ModeChoice.CCM else choice, selected
+
+
+def configured_choice(params, *, default: ModeChoice | None = ModeChoice.STOCK) -> ModeChoice | None:
+  try:
+    return configured_mode(params, default=default)[0]
+  except BlockingIOError:
     return None
 
 

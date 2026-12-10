@@ -215,9 +215,12 @@ class TestProjectionLayoutOwner(unittest.TestCase):
     colors = default_document()
     colors['palette']['text'] = '#123456FF'
     path = self.root / 'OnroadCustomizations'
+    self.assertEqual(self.owner.snapshot()['colors']['borderWidth'], 100)
+    colors['borderWidth'] = 60
     raw = json.dumps(colors).encode()
     path.write_bytes(raw)
     self.assertEqual(self.owner.snapshot()['colors']['palette']['text'], '#123456FF')
+    self.assertEqual(self.owner.snapshot()['colors']['borderWidth'], 60)
     self.owner.save(self.payload(), session_valid=lambda: True)
     self.assertEqual(path.read_bytes(), raw)
     self.assertNotIn('colors', json.loads(self.source.path.read_bytes()))

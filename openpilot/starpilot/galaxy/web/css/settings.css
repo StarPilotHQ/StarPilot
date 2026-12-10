@@ -918,7 +918,7 @@ html.gx-maker-open, html.gx-maker-open body { touch-action: manipulation; }
   border-color: var(--outline);
   background-image: none;
 }
-.gx-model-card--polaris .gx-model-card__title {
+:is(.gx-model-card--polaris, .gx-model-card--chronos) .gx-model-card__title {
   color: #bca0ff;
   background: linear-gradient(110deg, #b77aff 0%, #a494ff 25%, #38cfff 45%, #f0eaff 50%, #38cfff 55%, #a494ff 75%, #b77aff 100%);
   background-size: 200% 100%;
@@ -927,6 +927,16 @@ html.gx-maker-open, html.gx-maker-open body { touch-action: manipulation; }
   -webkit-text-fill-color: transparent;
   animation: gx-polaris-flow 1.8s linear infinite;
 }
+.gx-model-card--chronos .gx-model-card__title {
+  color: #ffd28e;
+  background-image: linear-gradient(110deg, #ffc977 0%, #ff9e52 25%, #ffce71 45%, #fff4bc 50%, #ffce71 55%, #ff9e52 75%, #ffc977 100%);
+}
+.gx-chronos-badge { color: #ffd28e; border-color: #ffae5b77; background: #f782181c; gap: 6px; }
+[data-theme="light"] .gx-model-card--chronos .gx-model-card__title {
+  color: #9a450d;
+  background-image: linear-gradient(110deg, #98450c 0%, #b45112 32%, #8b3e0b 47%, #ae660a 50%, #8b3e0b 53%, #b45112 68%, #98450c 100%);
+}
+[data-theme="light"] .gx-chronos-badge { color: #88420d; }
 .gx-polaris-badge { color: #c4b5fd; border-color: #a78bfa70; background: #8b5cf618; gap: 6px; }
 .gx-polaris-badge__star { display: inline-block; animation: gx-polaris-star 1.8s ease-in-out infinite; }
 [data-theme="light"] .gx-model-card--polaris .gx-model-card__title {
@@ -939,10 +949,10 @@ html.gx-maker-open, html.gx-maker-open body { touch-action: manipulation; }
   50% { transform: rotate(75deg) scale(1.3); opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .gx-model-card--polaris .gx-model-card__title, .gx-polaris-badge__star { animation: none; }
+  :is(.gx-model-card--polaris, .gx-model-card--chronos) .gx-model-card__title, .gx-polaris-badge__star { animation: none; }
 }
 @media (forced-colors: active) {
-  .gx-model-card--polaris .gx-model-card__title { background: none; -webkit-text-fill-color: currentColor; color: CanvasText; }
+  :is(.gx-model-card--polaris, .gx-model-card--chronos) .gx-model-card__title { background: none; -webkit-text-fill-color: currentColor; color: CanvasText; }
 }
 
 .gx-sentry-status { flex: 1 1 100%; order: 1; display: grid; gap: var(--sp-1); color: var(--on-surface-variant); font-size: var(--fs-sm); }

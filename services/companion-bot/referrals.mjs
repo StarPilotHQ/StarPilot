@@ -1,6 +1,7 @@
 import {issueSummary} from './issue-summary.mjs';
 import {botPost,ticketTitle,ticketStates,messageText,privateCard,supportCard} from './bot-delivery.mjs';
 import {caseButtons} from './case-actions.mjs';
+import {openTicketDefinition} from './open-ticket.mjs';
 import {discordTags,galaxyReportTags,supportForum,supportTags} from './thread-tags.mjs';
 
 const guild='1387432184121393333';
@@ -81,14 +82,9 @@ async function offer(store,env,thread,manual=false){
   if(existing)return existing.state==='ignored' && manual?offerIgnored():false;
   return offerIgnored();
   async function offerIgnored(){
-    const msg=await discordTags(env,'/channels/'+thread.id+'/messages/'+thread.id);
-    const details=reportDetails(msg,env.DRIVING_REPORT_BOT_ID);
-    if(!details)return false;
-    const title=clean(thread.name||'');
-    const match=discover([title,details.summary].join('\n'));
-    details.observed ||= title;
-    if(!manual&&!match){await store.put(key,{state:'ignored'});return false;}
-    const record={...details,source:thread.id,sourceTitle:title,state:'offering',attempted:Date.now(),category:match?.category||'Staff referral',evidence:match?.evidence||details.summary.slice(0,450)};
+    const record=await drivingRecord(env,thread);
+    if(!record)return false;
+    if(!manual&&!record.matched){await store.put(key,{state:'ignored'});return false;}
     const reserved=await store.transaction(async tx=>{
       const old=await tx.get(key);
       if(old && !(manual&&old.state==='ignored'))return false;
@@ -97,6 +93,29 @@ async function offer(store,env,thread,manual=false){
     if(!reserved)return false;
     return deliverReview(store,env,key,record);
   }
+}
+
+async function drivingRecord(env,thread){
+  const msg=await discordTags(env,'/channels/'+thread.id+'/messages/'+thread.id);
+  const details=reportDetails(msg,env.DRIVING_REPORT_BOT_ID);
+  if(!details)return null;
+  const title=clean(thread.name||'');
+  const match=discover([title,details.summary].join('\n'));
+  details.observed ||= title;
+  return {...details,source:thread.id,sourceTitle:title,state:'offering',attempted:Date.now(),matched:Boolean(match),category:match?.category||'Staff referral',evidence:match?.evidence||details.summary.slice(0,450)};
+}
+const drivingTypes={ios:['iOS','ios'],android:['Android','android'],galaxy:['Galaxy'],starport:['StarPort','android'],controller:['Bluetooth controller']};
+async function chooseType(store,env,source,value){
+  if(!Object.hasOwn(drivingTypes,value))return 'Choose a valid report type.';
+  const thread=await discordTags(env,'/channels/'+source);
+  if(thread.guild_id!==guild||thread.parent_id!==env.DRIVING_FORUM_ID)return 'Use this command in a driving report thread.';
+  const key='report:'+source;
+  const current=await store.get(key);
+  if(current?.destination||['creating','created','moved'].includes(current?.state))return;
+  const fresh=['offering','pending'].includes(current?.state)?current:await drivingRecord(env,thread);
+  if(!fresh)return 'The original StarBot summary is unavailable.';
+  const [category,platform]=drivingTypes[value];
+  await store.put(key,{...fresh,state:'pending',category,platform:platform||fresh.platform});
 }
 
 async function deliverReview(store,env,key,record){
@@ -188,6 +207,12 @@ export async function referralStore(path,request,store,env){
     }while(startAfter);
     return Response.json(null,{status:404});
   }
+  if(path==='/referrals/retype'){
+    const {channel,reporter,platform}=await request.json();
+    if(!id(channel)||!id(reporter)||!['ios','android'].includes(platform))return Response.json(null,{status:400});
+    await store.put('destination:'+channel,{reporter,platform});
+    return Response.json({ok:true});
+  }
   if(path==='/referrals/legacy-starport')return Response.json(await moveLegacy(store,env,await request.json()));
   if(!configured(env))return Response.json({message:'Referral review is awaiting setup.'},{status:503});
   env=await resolveSource(store,env);
@@ -195,7 +220,9 @@ export async function referralStore(path,request,store,env){
   if(path.endsWith('/scan')){
     await ensureGuildCommand(store,env,'refer-command-v1',{name:command,type:3});
     await ensureGuildCommand(store,env,'test-app-command-v1',{name:'test-app',type:1,description:'Ask the reporter to test the latest available iPhone or Android app beta'});
+    await ensureGuildCommand(store,env,'report-type-command-v1',{name:'change-report-type',type:1,description:'Move this Companion ticket to another report type'});
     await ensureGuildCommand(store,env,'staff-action-command-v1',{name:'companion-staff-action',type:1,description:'Open Staff Actions privately for this Companion ticket'});
+    await ensureGuildCommand(store,env,'open-ticket-command-v1',openTicketDefinition);
     const start=await store.get('start');
     if(!start){await store.put('start',Date.now());return Response.json({ready:true});}
     const {threads}=await discordTags(env,'/guilds/'+guild+'/threads/active');
@@ -212,7 +239,12 @@ export async function referralStore(path,request,store,env){
     }
     return Response.json({ok:true});
   }
-  const {action:choice,source,actor}=await request.json();
+  const {action:requested,source,actor,value}=await request.json();
+  const choice=requested==='type'?'move':requested;
+  if(requested==='type'&&id(source)){
+    const message=await chooseType(store,env,source,value);
+    if(message)return Response.json({message});
+  }
   const selected=['ios','android'].includes(choice)?choice:null;
   const action=(selected||choice==='retry')?'move':choice;
   if(!id(source)||!id(actor))return Response.json({message:'Invalid referral.'});
@@ -253,7 +285,7 @@ export async function referralStore(path,request,store,env){
   if(!record)return Response.json({message:'Another staff action is already in progress.'});
   if(action==='leave')return Response.json({message:'Left in driving feedback.'});
   const tags=reportKind==='connection'
-    ? [supportTags.Open,supportTags[platform==='ios'?'iOS':'Android']]
+    ? [supportTags.Open,supportTags[platform==='ios'?'iOS':'Android'],...(record.category==='Galaxy'?[supportTags.Galaxy]:[])]
     : galaxyReportTags(env,reportKind,platform);
   const recipients=[...new Set([record.reporter,env.REPORT_MAINTAINER_ID,env.ANDROID_REPORT_MAINTAINER_ID].filter(id))];
   const mentions=recipients.map(user=>'<@'+user+'>').join(' ');
@@ -421,7 +453,7 @@ async function moveLegacy(store,env,{channel,message,reporter}){
 }
 
 export function isReferral(i){
-  return (i.type===3 && /^legacy-starport:\d{17,20}$/.test(i.data?.custom_id||'')) || (i.type===2 && i.data?.type===3 && i.data.name===command) || (i.type===3 && /^refer:(leave|move|retry|ios|android):\d{17,20}$/.test(i.data?.custom_id||''));
+  return (i.type===3 && /^legacy-starport:\d{17,20}$/.test(i.data?.custom_id||'')) || (i.type===2 && i.data?.type===3 && i.data.name===command) || (i.type===3 && /^refer:(leave|move|retry|ios|android|type):\d{17,20}$/.test(i.data?.custom_id||''));
 }
 export async function referralInteraction(i,env,ctx){
   const inReview=configured(env)&&i.guild_id===guild&&i.channel_id===env.COMPANION_REVIEW_THREAD_ID;
@@ -431,7 +463,10 @@ export async function referralInteraction(i,env,ctx){
   const reply=text=>Response.json({type:4,data:card(text)});
   const manual=i.type===2;
   const legacySelect=i.type===3 && /^legacy-starport:\d{17,20}$/.test(i.data?.custom_id||'');
-  if(!configured(env)||i.guild_id!==guild||(!manual && !legacySelect && i.channel_id!==env.COMPANION_REVIEW_THREAD_ID))return reply('Use the configured support review thread.');
+  const [,action,source]=manual?['','manual',i.channel_id]:(i.data?.custom_id||'').split(':');
+  const inSource=!manual&&!legacySelect&&i.channel_id===source;
+  if(!configured(env)||i.guild_id!==guild||(!manual && !legacySelect && !inSource && i.channel_id!==env.COMPANION_REVIEW_THREAD_ID))return reply('Use the configured support review thread.');
+  if(action==='type'&&!inSource)return reply('Use this command in a driving report thread.');
   const settings=env.REPORTS.get(env.REPORTS.idFromName('companion-bot-setup'));
   const sage=await settings.fetch('https://reports/sage-role');
   if(!sage.ok || !i.member?.roles?.includes((await sage.json()).id))return reply('This action requires StarPilot Sage.');
@@ -442,12 +477,11 @@ export async function referralInteraction(i,env,ctx){
     const picker={type:1,components:[{type:5,custom_id:'legacy-starport:'+target,placeholder:'Select the reporter to move this report',min_values:1,max_values:1}]};
     return Response.json({type:4,data:privateCard('**Confirm the StarPort reporter**'+hint+' Select their Discord account to copy this note and ZIP to Companion support.',[picker])});
   }
-  const [,action,source]=manual?['','manual',i.channel_id]:i.data.custom_id.split(':');
   ctx.waitUntil((async()=>{
     let controls=[];
     let text='Could not confirm this referral. Check the review thread.';
     try{
-      const res=legacySelect ? await object(env).fetch('https://reports/referrals/legacy-starport',{method:'POST',body:JSON.stringify({channel:i.channel_id,message:i.data.custom_id.split(':')[1],reporter:i.data.values?.[0]})}) : await object(env).fetch('https://reports/referrals/action',{method:'POST',body:JSON.stringify({action,source,actor:i.member.user.id})});
+      const res=legacySelect ? await object(env).fetch('https://reports/referrals/legacy-starport',{method:'POST',body:JSON.stringify({channel:i.channel_id,message:i.data.custom_id.split(':')[1],reporter:i.data.values?.[0]})}) : await object(env).fetch('https://reports/referrals/action',{method:'POST',body:JSON.stringify({action,source,actor:i.member.user.id,value:i.data?.values?.[0]})});
       const result=await res.json();
       text=result.message||text;
       const choices=result.choosePlatform?[['ios','iOS'],['android','Android']]:result.retryMove?[['retry','Retry creation']]:[];

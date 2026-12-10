@@ -186,6 +186,19 @@ class DriveStatsTest(unittest.TestCase):
       time.sleep(.01)
     self.fail('background scan did not finish')
 
+  def test_recording_scan_starts_with_recent_route_ids_and_reaches_older_windows(self):
+    from openpilot.starpilot.galaxy import drive_stats
+
+    identifiers = [f'{index:08x}--0123456789' for index in range(5)]
+    self.history.routes = [route(identifier) for identifier in identifiers]
+    owner = self.owner()
+    with mock.patch.object(drive_stats, 'MAX_SCAN_ROUTES', 2):
+      owner._run()
+      assert set(owner.recording_dates(identifiers)) == set(identifiers[-2:])
+      owner._run()
+      owner._run()
+    assert set(owner.recording_dates(identifiers)) == set(identifiers)
+
   def test_recording_dates_reads_cache_without_starting_analysis(self):
     owner = self.owner()
     record = analyzed(self.root, route('abc'), lambda: True)

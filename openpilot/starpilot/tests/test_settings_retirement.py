@@ -187,12 +187,12 @@ class TestHighwaySmoothingEnrollment(unittest.TestCase):
         if saved is not None:
           params.put("HighwaySmoothingLevel", saved)
         retire_settings(params)
-        self.assertEqual(params.get("HighwaySmoothingLevel"), b"10.0")
+        self.assertEqual(params.get("HighwaySmoothingLevel"), None if saved is None else b"10.0")
         self.assertEqual(params.get("HighwaySmoothingZeroDefaultApplied"), b"1")
         self.assertEqual(params.get("SteerFriction"), b"0.123")
         self.assertEqual(params.get("HighwaySmoothingDefaultApplied"), b"1")
         retire_settings(SavedParams(root))
-        self.assertEqual(params.get("HighwaySmoothingLevel"), b"10.0")
+        self.assertEqual(params.get("HighwaySmoothingLevel"), None if saved is None else b"10.0")
         for chosen in (10., 6., 3.7, 1.):
           params.put("HighwaySmoothingLevel", chosen)
           retire_settings(SavedParams(root))
@@ -209,6 +209,7 @@ class TestHighwaySmoothingEnrollment(unittest.TestCase):
 
   def test_failed_strength_write_is_not_marked_complete(self):
     from unittest.mock import patch
+    self.params.put("HighwaySmoothingLevel", 4.)
     original_put = self.params.put
     def put(key, value, block=True):
       if key == "HighwaySmoothingLevel":

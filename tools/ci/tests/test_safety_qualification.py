@@ -96,6 +96,7 @@ class TestSafetyQualificationRunner(TestCase):
     from tools.ci import safety_pytest_coverage as coverage
     selected = coverage.targets_for_coverage(qualification.ROOT)
     for name in ('opendbc_repo/opendbc/safety/tests/test_tesla_preap_pedal.py::test_actual_registered_priming_rate_absolute_bus_and_counter_bounds',
+                 'opendbc_repo/opendbc/car/gm/tests/test_volt_camera_cc.py',
                  'openpilot/starpilot/car/nissan/tests/test_aol.py',
                  'openpilot/starpilot/car/rivian/tests/test_aol_native.py',
                  'openpilot/starpilot/aol/tests/test_pq_aol.py'):

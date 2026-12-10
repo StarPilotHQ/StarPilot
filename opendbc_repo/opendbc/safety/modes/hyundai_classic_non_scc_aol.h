@@ -11,6 +11,7 @@
 #define HYUNDAI_NON_SCC_HEV_AOL_LDA 0x1C02U
 #define HYUNDAI_NON_SCC_EV_ALT_AOL_MAIN 0x1441U
 #define HYUNDAI_NON_SCC_EV_ALT_AOL_LDA 0x1C41U
+#define HYUNDAI_KONA_EV_LABEL_CRUISE_AOL_MAIN 0x1451U
 #define HYUNDAI_KONA_EV_LABEL_CRUISE_AOL 0x1C51U
 #define HYUNDAI_CLASSIC_SOURCE_MAX_AGE_US 300000U
 
@@ -271,13 +272,13 @@ static void classic_non_scc_aol_configure(uint16_t param, bool legacy) {
                                (param == HYUNDAI_KONA_AOL_MAIN) || (param == HYUNDAI_KONA_AOL_LDA) ||
                                (param == HYUNDAI_NON_SCC_HEV_AOL_MAIN) || (param == HYUNDAI_NON_SCC_HEV_AOL_LDA) ||
                                (param == HYUNDAI_NON_SCC_EV_ALT_AOL_MAIN) || (param == HYUNDAI_NON_SCC_EV_ALT_AOL_LDA) ||
-                               (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL))) || classic_scc_aol_enabled || classic_long_aol_enabled) &&
+                               (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL_MAIN) || (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL))) || classic_scc_aol_enabled || classic_long_aol_enabled) &&
     ((unsigned int)alternative_experience == 32U);
   classic_non_scc_aol_lda = classic_non_scc_aol_enabled && (((classic_scc_aol_enabled || classic_long_aol_enabled) && ((param & 0x0800U) != 0U)) || (param == HYUNDAI_FORTE_AOL_LDA) || (param == HYUNDAI_KONA_AOL_LDA) ||
                                                           (param == HYUNDAI_NON_SCC_HEV_AOL_LDA) ||
                                                           (param == HYUNDAI_NON_SCC_EV_ALT_AOL_LDA) || (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL));
   classic_non_scc_aol_ev = classic_non_scc_aol_enabled && ((param == HYUNDAI_NON_SCC_EV_ALT_AOL_MAIN) || (param == HYUNDAI_NON_SCC_EV_ALT_AOL_LDA) ||
-                                                          (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL));
+                                                          (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL_MAIN) || (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL));
   classic_non_scc_aol_hev = classic_non_scc_aol_enabled && ((param == HYUNDAI_NON_SCC_HEV_AOL_MAIN) || (param == HYUNDAI_NON_SCC_HEV_AOL_LDA));
   if (classic_non_scc_aol_enabled) {
     static const AolSafetyPolicy policy = {

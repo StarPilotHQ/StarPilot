@@ -24,8 +24,8 @@ class TestChryslerSafety(common.CarSafetyTest, common.MotorTorqueSteeringSafetyT
 
   DAS_BUS = 0
 
-  def _button_msg(self, cancel=False, resume=False):
-    values = {"ACC_Cancel": cancel, "ACC_Resume": resume}
+  def _button_msg(self, cancel=False, resume=False, accel=False, decel=False):
+    values = {"ACC_Cancel": cancel, "ACC_Resume": resume, "ACC_Accel": accel, "ACC_Decel": decel}
     return self.packer.make_can_msg_safety("CRUISE_BUTTONS", self.DAS_BUS, values)
 
   def _pcm_status_msg(self, enable):
@@ -65,6 +65,54 @@ class TestChryslerSafety(common.CarSafetyTest, common.MotorTorqueSteeringSafetyT
       # only one button at a time
       self.assertFalse(self._tx(self._button_msg(cancel=True, resume=True)))
       self.assertFalse(self._tx(self._button_msg(cancel=False, resume=False)))
+
+      # accel/decel blocked unless PACIFICA_HYBRID_ECO is enabled
+      self.assertFalse(self._tx(self._button_msg(accel=True)))
+      self.assertFalse(self._tx(self._button_msg(decel=True)))
+
+  def test_eco_requires_stock_acc_and_released_pedals(self):
+    if type(self) is not TestChryslerSafety:
+      self.skipTest("Pacifica Eco uses the Pacifica safety mode")
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, ChryslerSafetyFlags.PACIFICA_HYBRID_ECO)
+    self.safety.init_tests()
+    for command in (self._button_msg(accel=True), self._button_msg(decel=True)):
+      self._rx(self._pcm_status_msg(False))
+      self.safety.set_controls_allowed(True)
+      self.assertFalse(self._tx(command))
+      self.assertTrue(self._rx(self._pcm_status_msg(True)))
+      self.safety.set_controls_allowed(True)
+      self.assertTrue(self._tx(command))
+      self.assertTrue(self._rx(self._user_gas_msg(True)))
+      self.safety.set_controls_allowed(True)
+      self.assertFalse(self._tx(command))
+      self.assertTrue(self._rx(self._user_gas_msg(False)))
+      self.assertTrue(self._rx(self._user_brake_msg(True)))
+      self.safety.set_controls_allowed(True)
+      self.assertFalse(self._tx(command))
+      self.assertTrue(self._rx(self._user_brake_msg(False)))
+
+  def test_eco_buttons(self):
+    if type(self) is not TestChryslerSafety:
+      self.skipTest("Pacifica Eco uses the Pacifica safety mode")
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, ChryslerSafetyFlags.PACIFICA_HYBRID_ECO)
+    self.safety.init_tests()
+    self.assertTrue(self._rx(self._pcm_status_msg(True)))
+    for controls_allowed in (True, False):
+      self.safety.set_controls_allowed(controls_allowed)
+
+      self.assertEqual(controls_allowed, self._tx(self._button_msg(resume=True)))
+      self.assertEqual(controls_allowed, self._tx(self._button_msg(accel=True)))
+      self.assertEqual(controls_allowed, self._tx(self._button_msg(decel=True)))
+      self.assertTrue(self._tx(self._button_msg(cancel=True)))
+
+      # single-button exclusivity
+      self.assertFalse(self._tx(self._button_msg(cancel=True, resume=True)))
+      self.assertFalse(self._tx(self._button_msg(cancel=True, accel=True)))
+      self.assertFalse(self._tx(self._button_msg(cancel=True, decel=True)))
+      self.assertFalse(self._tx(self._button_msg(resume=True, accel=True)))
+      self.assertFalse(self._tx(self._button_msg(resume=True, decel=True)))
+      self.assertFalse(self._tx(self._button_msg(accel=True, decel=True)))
+      self.assertFalse(self._tx(self._button_msg(cancel=False, resume=False, accel=False, decel=False)))
 
 
 class TestChryslerRamDTSafety(TestChryslerSafety):

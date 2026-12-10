@@ -92,3 +92,70 @@ def test_existing_vehicle_policy_is_not_replaced(car):
   control = LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STARPILOT)
   assert selected_policy(control) is not None
   assert not isinstance(selected_policy(control), GenericTorquePolicy)
+
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+def test_sportage_hda1_reduces_shallow_steering_corrections(alpha):
+  with ExitStack() as stack:
+    cp = factory(CAR.KIA_SPORTAGE_5TH_GEN, alpha, stack)
+    ci = CarInterface(cp)
+    control = LatControlTorque(cp, ci, .01, controller_mode=ControllerMode.STARPILOT)
+    policy = selected_policy(control)
+    assert isinstance(policy, GenericTorquePolicy)
+    for speed, friction, feedback in ((5., .55, .55), (17., 1., 1.), (29., .80, .75)):
+      assert policy.friction_context(.1, .1, 0., speed)[1] == pytest.approx(friction)
+      assert policy.pid_error_context(.4, .1, speed) == pytest.approx(.4 * feedback)
+      assert policy.friction_context(.65, .1, 0., speed)[1] == 1.0
+      assert policy.friction_context(.1, 1., 0., speed)[1] == 1.0
+    policy.sportage_demand = .65
+    assert policy.friction_context(.1, 0., 0., 5.)[1] == 1.0
+    policy.sportage_demand = 0.
+    policy.sportage_driver_steering = True
+    assert policy.friction_context(.1, 0., 0., 5.)[1] == 1.0
+    assert policy.pid_error_context(-.4, .1, 5.) == -.4
+    standard = LatControlTorque(cp, ci, .01, controller_mode=ControllerMode.STANDARD)
+    assert selected_policy(standard) is None
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+@pytest.mark.parametrize('direction', (-1., 1.))
+def test_sportage_hda1_releases_torque_when_steering_past_curve_demand(alpha, direction):
+  with ExitStack() as stack:
+    cp = factory(CAR.KIA_SPORTAGE_5TH_GEN, alpha, stack)
+    control = LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STARPILOT)
+    policy = selected_policy(control)
+    value, setpoint = .4 * direction, 1.5 * direction
+    policy.sportage_demand = 1.4 * direction
+    assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 10.) == pytest.approx(.5 * value)
+    assert policy.output_context(value, setpoint, 0., 2.0 * direction, 10.) == pytest.approx(.75 * value)
+    assert policy.output_context(value, setpoint, .5 * direction, 2.0 * direction, 10.) == value
+    assert policy.output_context(value, setpoint, -.8 * direction, 1.4 * direction, 10.) == value
+    assert policy.output_context(-value, setpoint, -.8 * direction, 2.0 * direction, 10.) == -value
+    assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 25.) == value
+    policy.sportage_demand = 2.1 * direction
+    assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 10.) == value
+    policy.sportage_demand = -1.4 * direction
+    assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 10.) == value
+    policy.sportage_demand = 1.4 * direction
+    policy.sportage_driver_steering = True
+    assert policy.output_context(value, setpoint, -.8 * direction, 2.0 * direction, 10.) == value
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+@pytest.mark.parametrize('direction', (-1., 1.))
+def test_sportage_hda1_reduces_sustained_steady_curve_oversteer(alpha, direction):
+  with ExitStack() as stack:
+    cp = factory(CAR.KIA_SPORTAGE_5TH_GEN, alpha, stack)
+    control = LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STARPILOT)
+    policy = selected_policy(control)
+    policy.sportage_demand = .9 * direction
+    value, setpoint, actual, jerk = .4 * direction, .9 * direction, 1.12 * direction, .20 * direction
+    baseline = policy.output_context(value, setpoint, jerk, actual, 13.)
+    for _ in range(18):
+      assert policy.output_context(value, setpoint, jerk, actual, 13.) == baseline
+    for _ in range(22):
+      result = policy.output_context(value, setpoint, jerk, actual, 13.)
+    assert result == pytest.approx(.5 * value)
+    assert policy.output_context(value, setpoint, jerk, .85 * direction, 13.) == value
+    assert policy.output_context(value, setpoint, jerk, actual, 13.) == baseline

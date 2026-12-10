@@ -4,6 +4,8 @@ from collections.abc import Callable
 import math
 import time
 
+import numpy as np
+
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.selfdrive.ui.layouts.arabesque.theme import DEFAULT_THEME
@@ -13,7 +15,7 @@ from openpilot.system.ui.widgets import Widget, device
 from openpilot.system.ui.widgets.keyboard import KEYBOARD_LAYOUTS, BACKSPACE_KEY, ENTER_KEY, SHIFT_ACTIVE_KEY, SHIFT_INACTIVE_KEY
 from openpilot.system.ui.widgets.label import gui_label
 
-_KEYS = {rl.KEY_ENTER: 0xff0d, rl.KEY_KP_ENTER: 0xff0d, rl.KEY_BACKSPACE: 0xff08, rl.KEY_TAB: 0xff09,
+_KEYS: dict[int, int] = {rl.KEY_ENTER: 0xff0d, rl.KEY_KP_ENTER: 0xff0d, rl.KEY_BACKSPACE: 0xff08, rl.KEY_TAB: 0xff09,
          rl.KEY_ESCAPE: 0xff1b, rl.KEY_DELETE: 0xffff, rl.KEY_LEFT: 0xff51, rl.KEY_UP: 0xff52,
          rl.KEY_RIGHT: 0xff53, rl.KEY_DOWN: 0xff54, rl.KEY_HOME: 0xff50, rl.KEY_END: 0xff57,
          rl.KEY_PAGE_UP: 0xff55, rl.KEY_PAGE_DOWN: 0xff56}
@@ -207,11 +209,17 @@ class Browser(Widget):
     slot, buffer = frame
     pixels, failure = None, None
     try:
-      if self._shader is None:
+      software = bool(getattr(getattr(rl, "cpu", None), "software", False))
+      if not software and self._shader is None:
         self._shader = rl.load_shader_from_memory(_VERTEX, _FRAGMENT)
         if not rl.is_shader_valid(self._shader) or self._shader.id == rl.rl_get_shader_id_default():
           raise RuntimeError('Firefox color shader failed')
-      pixels = buffer
+      if software:
+        pixels = np.frombuffer(buffer, dtype=np.uint8).reshape(session.height, session.width, 4)[:, :, [2, 1, 0, 3]]
+        pixels = np.ascontiguousarray(pixels)
+        pixels[:, :, 3] = 255
+      else:
+        pixels = buffer
       if self._texture is None:
         image = rl.Image(pixels, session.width, session.height, 1, rl.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
         self._texture = rl.load_texture_from_image(image)
@@ -277,7 +285,7 @@ class Browser(Widget):
     super()._process_mouse_events()
 
   def _handle_mouse_press(self, pos: MousePos):
-    self._pressed = next((key for bounds, _, key in self._actions + self._buttons if rl.check_collision_point_rec(pos, bounds)), None)
+    self._pressed = next((key for bounds, _, key in self._actions + self._buttons if rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), bounds)), None)
     if self._pressed is not None or not self._session or not self._session.interactive:
       return
     if point := self._point(pos):
@@ -317,7 +325,8 @@ class Browser(Widget):
 
   def _handle_mouse_release(self, pos: MousePos):
     key, self._pressed = self._pressed, None
-    if key is None or not any(value == key and rl.check_collision_point_rec(pos, bounds) for bounds, _, value in self._actions + self._buttons):
+    if key is None or not any(value == key and rl.check_collision_point_rec(rl.Vector2(pos.x, pos.y), bounds)
+           for bounds, _, value in self._actions + self._buttons):
       return
     self._reset_input()
     if key in ('update', 'later'):
@@ -371,10 +380,14 @@ class Browser(Widget):
     if (self._texture is not None and self._session and self._session.interactive and not self._session.error and
         self._texture_generation == (id(self._session), self._session.generation)):
       source = rl.Rectangle(0, self._scroll_y, self._session.width, self._image.height / self._factor)
-      rl.begin_shader_mode(self._shader)
-      rl.draw_texture_pro(self._texture, source, self._image, rl.Vector2(0, 0), 0, rl.WHITE)
-      rl.end_shader_mode()
-      if self._pointer and self._cursor and rl.check_collision_point_rec(self._cursor, self._image):
+      if self._shader is not None:
+        rl.begin_shader_mode(self._shader)
+      try:
+        rl.draw_texture_pro(self._texture, source, self._image, rl.Vector2(0, 0), 0, rl.WHITE)
+      finally:
+        if self._shader is not None:
+          rl.end_shader_mode()
+      if self._pointer and self._cursor and rl.check_collision_point_rec(rl.Vector2(self._cursor.x, self._cursor.y), self._image):
         rl.draw_circle_lines(int(self._cursor.x), int(self._cursor.y), 12 * s, theme.text)
     else:
       choices = []

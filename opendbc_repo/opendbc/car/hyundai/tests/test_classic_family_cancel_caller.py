@@ -219,7 +219,9 @@ def test_actual_classic_family_cancel_and_manual_withdrawal(identity, monkeypatc
       dispatch_tree = ast.parse(textwrap.dedent(inspect.getsource(card_module.Car._step))).body[0].body
       assignments = [node for node in dispatch_tree if isinstance(node, ast.Assign) and
                      any(isinstance(t, ast.Name) and t.id == 'initialized' for t in node.targets)]
-      decisions = [node for node in dispatch_tree if isinstance(node, ast.If) and ast.unparse(node.test) == 'not self.CP.passive and initialized']
+      decisions = [node for node in dispatch_tree if isinstance(node, ast.If) and any(
+        isinstance(child, ast.If) and ast.unparse(child.test) == 'not self.CP.passive and initialized' for child in ast.walk(node)
+      )]
       assert len(assignments) == len(decisions) == 1
       dispatch = compile(ast.Module(body=assignments + decisions, type_ignores=[]), 'actual-Card-step-control-dispatch', 'exec')
       queued, received, previous_sd = [], {}, {}

@@ -1,12 +1,8 @@
 """Current Card/SD location retention with explicit synthetic wire transport."""
 
-from contextlib import ExitStack
-from unittest import mock
-
 import pytest
 
-from opendbc.car import gen_empty_fingerprint, structs
-from openpilot.cereal import log
+from opendbc.car import gen_empty_fingerprint
 from opendbc.car.chrysler.interface import CarInterface
 from opendbc.car.chrysler.radar_interface import RadarInterface
 from opendbc.car.chrysler.values import CAR
@@ -44,47 +40,7 @@ def test_location_loss_retains_existing_stock_lateral_intent(monkeypatch, candid
 @pytest.mark.parametrize('candidate', (CAR.CHRYSLER_PACIFICA_2018, CAR.RAM_1500_5TH_GEN))
 @pytest.mark.parametrize('fault', ('native_denial', 'native_invalid', 'panda_rx', 'relay', 'permanent_eps',
   'invalid_can', 'can_timeout', 'door', 'seatbelt', 'brake', 'regen', 'gas', 'physical_cancel', 'reverse', 'unknown_gear',
-  'extra_user', 'hard_event', 'epoch', 'session', 'expired', 'future_source', 'no_baseline'))
+  'extra_user', 'hard_event', 'epoch', 'session', 'expired', 'future_source', 'no_baseline', 'configured_cancel'))
 def test_location_retention_rejects_independent_faults(monkeypatch, candidate, fault):
-  if fault == 'physical_cancel':
-    physical_cancel_clears_location_intent(candidate)
-  else:
-    monkeypatch.setattr(shared_cases, 'stock_family_callers', chrysler_callers)
-    shared_cases.test_stock_location_never_retains_intent_through_independent_fault(candidate, fault)
-
-
-def physical_cancel_clears_location_intent(candidate):
-  # Chrysler CANCEL is a physical disarm even with no optional button mapping.
-  # The shared HKG case instead permits its unassigned CANCEL to pause output.
-  with ExitStack() as cleanup:
-    sd, drive, card, receive, state = chrysler_callers(cleanup, candidate)
-    assert card.aol_card_intent.settings.cancel_actions == (0, 0, 0)
-    for tick in range(2, 5):
-      axis, _, command = drive(tick, observed_state=state, panda_controls_allowed=False, native_request_long=False)
-      assert axis.lateralActive and command.latActive
-      assert not axis.longitudinalActive and not command.longActive
-      assert receive(10_000_000_000 + tick * 10_000_000, state=state,
-                     axis=sd.pm.messages['aolAxisState'], event=sd.pm.messages['onroadEvents'])
-    assert card.aol_transport_feedback.lateral_baseline_ns
-    original = sd.sm.update_msgs
-
-    def update(timestamp, messages):
-      selected = []
-      for message in messages:
-        if message.which() == 'deviceMotion':
-          message = message.as_builder()
-          message.deviceMotion.inputsOK = False
-          message = message.as_reader()
-        selected.append(message)
-      return original(timestamp, selected)
-
-    with mock.patch.object(sd.sm, 'update_msgs', side_effect=update):
-      axis, _, command = drive(5, observed_state=state, panda_controls_allowed=False, native_request_long=False)
-    assert log.OnroadEvent.EventName.locationdTemporaryError in sd.events.names
-    assert log.OnroadEvent.EventName.pcmDisable in sd.events.names
-    assert not axis.lateralActive and not axis.longitudinalActive
-    assert not command.latActive and not command.longActive
-    state.buttonEvents = [structs.CarState.ButtonEvent(type='cancel', pressed=True)]
-    assert not receive(10_050_000_001, state=state,
-                       axis=sd.pm.messages['aolAxisState'], event=sd.pm.messages['onroadEvents'])
-    assert not card.aol_card_intent.allowed_latch
+  monkeypatch.setattr(shared_cases, 'stock_family_callers', chrysler_callers)
+  shared_cases.test_stock_location_never_retains_intent_through_independent_fault(candidate, fault)

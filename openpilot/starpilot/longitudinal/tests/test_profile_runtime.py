@@ -72,9 +72,8 @@ class ProfileRuntimeTests(unittest.TestCase):
         assert tuning is not None
         self.assertEqual(tuning.personality_id, 'traffic')
         self.assertAlmostEqual(tuning.follow_seconds, expected)
-        jerk = 1.0 - 0.5 * min(speed / 25.0, 1.0)
         self.assertEqual((tuning.acceleration_jerk, tuning.deceleration_jerk, tuning.speed_jerk,
-                          tuning.speed_decrease_jerk, tuning.danger_jerk), (jerk, jerk, jerk, jerk, 1.0))
+                          tuning.speed_decrease_jerk, tuning.danger_jerk), (0.5, 0.5, 0.5, 0.5, 1.0))
         self.assertAlmostEqual(required_float(tuning.cruise_brake_magnitude), 0.42)
     for speed, expected in ((0.0, 1.10), (5.0, 0.87), (10.0, 0.67), (12.5, 0.60),
                             (15.0, 0.53), (20.0, 0.44), (25.0, 0.34), (40.0, 0.23)):
@@ -571,7 +570,8 @@ class ProfileRuntimeTests(unittest.TestCase):
       'ordinary': (0.9333333333333333, 0.9333333333333333, '0', 20.74389339004308),
       'lead': (-2.7921389094943962, 0.9333333333333333, '1', 17.200449813861578),
       'e2e': (-2.0, 1.4933333333333327, '4', 17.883714999983308),
-      'force': (-0.5, -0.5, '0', 19.53261473430761),
+      # Upstream #39574 preserves full braking during a force-decel request.
+      'force': (-1.2, -1.2, '0', 19.159553191798594),
     }
     for case, (target, cruise, source, speed0) in golden.items():
       with self.subTest(case=case):

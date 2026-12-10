@@ -79,6 +79,7 @@ class CarController(CarControllerBase):
     super().__init__(dbc_names, CP)
     self.door_locks = DoorLocks()
     self.reverse_cruise_input = None
+    self.sync_dashboard_gap = False
     self.prius_filter_input = None
     self.original_prius_sdsu = prius_sdsu.configured(CP) or prius_longitudinal.eps73_status_configured(CP)
     self.original_prius_filter = self.original_prius_sdsu or prius_advert_filter.configured(CP)
@@ -387,7 +388,7 @@ class CarController(CarControllerBase):
         # Press distance button until we are at the correct bar length. Only change while enabled to avoid skipping startup popup
         if self.frame % 6 == 0 and self.CP.openpilotLongitudinalControl:
           desired_distance = 4 - hud_control.leadDistanceBars
-          if CS.out.cruiseState.enabled and CS.pcm_follow_distance != desired_distance:
+          if not self.sync_dashboard_gap and CS.out.cruiseState.enabled and CS.pcm_follow_distance != desired_distance:
             self.distance_button = not self.distance_button
           else:
             self.distance_button = 0
@@ -473,6 +474,10 @@ class CarController(CarControllerBase):
         if ((bypass_long or rav4h_long or pedal_owner or advert_long or original_prius_long) and not long_active and
             not (self.brake_hold_active and not uses_toyota_auto_hold_aeb(self.CP))):
           pcm_accel_cmd = 0.
+        if original_prius_long and long_active and not pcm_cancel_cmd and getattr(self, 'prius_radar_stop_active', False):
+          pcm_accel_cmd = TOYOTA_AUTO_HOLD_ACCEL
+          self.permit_braking = True
+          self.standstill_req = CS.out.standstill or CS.out.cruiseState.standstill
         main_accel_cmd = 0. if self.CP.flags & ToyotaFlags.SECOC.value else pcm_accel_cmd
         if (self.camry_se_idle_contract and CS.out.canValid and not CS.out.canTimeout and
             not CS.out.accFaulted and not CS.out.stockAeb and CS.pcm_acc_status == 0 and not CS.out.cruiseState.enabled and

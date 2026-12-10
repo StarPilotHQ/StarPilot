@@ -1,0 +1,269 @@
+# distutils: language = c++
+# cython: language_level=3
+"""Batch the compact road renderer's ribbon assembly and clipping."""
+import numpy as np
+from libc.math cimport fabsf, isfinite
+
+def project(lines, widths, Py_ssize_t max_idx, z_offsets, bint invert_last, transform, clip):
+  cdef Py_ssize_t n = len(lines), i, j, k, end, total = 0, span, count, dest
+  cdef const float[:, :] line
+  cdef float[:, :, :] expanded
+  cdef const float[:, :, :] proj
+  cdef float[:, :] scratch, polygon
+  cdef float width, z_offset, x, y, z, zl, zr, lx, ly, rx, ry, ymin
+  cdef bint invert
+  cdef float xmin, xmax, top, bottom
+
+  if len(widths) != n or (z_offsets is not None and len(z_offsets) != n):
+    raise ValueError("Ribbon dimensions must match")
+  counts = []
+  for i in range(n):
+    line = lines[i]
+    end = min(max_idx + 1, line.shape[0])
+    count = 0
+    for j in range(end):
+      if line[j, 0] >= 0:
+        count += 1
+    counts.append(count)
+    total += count
+  if not total or clip is None:
+    return [np.empty((0, 2), dtype=np.float32) for _ in lines]
+
+  points = np.empty((2, total, 3), dtype=np.float32)
+  expanded = points
+  k = 0
+  for i in range(n):
+    line = lines[i]
+    width = widths[i]
+    z_offset = 0 if z_offsets is None else z_offsets[i]
+    for j in range(min(max_idx + 1, line.shape[0])):
+      x = line[j, 0]
+      if not x >= 0:
+        continue
+      y, z = line[j, 1], line[j, 2] + z_offset
+      expanded[0,k,0] = expanded[1,k,0] = x
+      expanded[0,k,1] = y - width
+      expanded[1,k,1] = y + width
+      expanded[0,k,2] = expanded[1,k,2] = z
+      k += 1
+
+  # Preserve the renderer's exact matrix multiplication grouping.
+  if n > 1 and invert_last and z_offsets is not None:
+    count = counts[-1]
+    span = total - count
+    lanes = (transform @ points[:, :span].reshape(2 * span, 3).T).reshape(3, 2, span)
+    path = (transform @ points[:, span:].reshape(2 * count, 3).T).reshape(3, 2, count)
+    proj = np.concatenate((lanes, path), axis=2)
+  else:
+    proj = (transform @ points.reshape(2 * total, 3).T).reshape(3, 2, total)
+
+  xmin, top = clip.x, clip.y
+  xmax, bottom = xmin + clip.width, top + clip.height
+  scratch = np.empty((max(counts), 4), dtype=np.float32)
+  result = []
+  k = 0
+  for i in range(n):
+    count = 0
+    ymin = 0
+    invert = invert_last and i == n - 1
+    end = k + counts[i]
+    for j in range(k, end):
+      zl, zr = proj[2,0,j], proj[2,1,j]
+      if not (fabsf(zl) >= <float>1e-6 and fabsf(zr) >= <float>1e-6):
+        continue
+      lx, ly = proj[0,0,j] / zl, proj[1,0,j] / zl
+      rx, ry = proj[0,1,j] / zr, proj[1,1,j] / zr
+      if not (xmin <= lx <= xmax and xmin <= rx <= xmax and top <= ly <= bottom and top <= ry <= bottom):
+        continue
+      if invert and count and ly > ymin:
+        continue
+      ymin = ly
+      scratch[count,0], scratch[count,1] = lx, ly
+      scratch[count,2], scratch[count,3] = rx, ry
+      count += 1
+    k = end
+    output = np.empty((2 * count, 2), dtype=np.float32)
+    polygon = output
+    for j in range(count):
+      dest = 2 * count - 1 - j
+      polygon[j,0], polygon[j,1] = scratch[j,0], scratch[j,1]
+      polygon[dest,0], polygon[dest,1] = scratch[j,2], scratch[j,3]
+    result.append(output)
+  return result
+
+cdef inline double hue_channel(double m1, double m2, double hue):
+  if hue < 0.: hue += 1.
+  if hue >= 1.: hue -= 1.
+  if hue < 1./6.: return m1 + (m2-m1)*hue*6.
+  if hue < .5: return m2
+  if hue < 2./3.: return m1 + (m2-m1)*(2./3.-hue)*6.
+  return m1
+
+def shade(const float[:,:] points, const float[:] acceleration, float y, float height, make_color):
+  cdef Py_ssize_t count = min(points.shape[0] // 2, acceleration.shape[0]), i=0
+  cdef float track, stop, accel, hue, sat
+  cdef double light, alpha, m1, m2
+  stops, colors = [], []
+  while i < count:
+    track = points[i,1] + y
+    if not y <= track <= y + height:
+      i += 1
+      continue
+    stop = 1 - (track-y) / height
+    accel = acceleration[i]
+    if not isfinite(accel):
+      return [], []
+    hue = min(max(60 + accel*35, 0), 120)/<float>360
+    sat = min(fabsf(accel*<float>1.5), <float>1)
+    light = .95 + (.62-.95)*sat
+    alpha = .4 if stop <= .375 else 0 if stop >= .75 else .4 - (stop-.375)*(.4/.375)
+    m2 = light + sat - light*sat
+    m1 = 2*light-m2
+    colors.append(make_color(<int>(255*hue_channel(m1,m2,hue+1./3.)),
+                             <int>(255*hue_channel(m1,m2,hue)),
+                             <int>(255*hue_channel(m1,m2,hue-1./3.)), <int>(255*alpha)))
+    stops.append(stop)
+    i += 2 if i+2 < count else 1
+  return colors, stops
+
+def xyz_points(line):
+  x, y, z = line.x, line.y, line.z
+  cdef Py_ssize_t n=len(x), i
+  if len(y) != n or len(z) != n:
+    return np.array([x,y,z],dtype=np.float32).T
+  out=np.empty((3,n),dtype=np.float32)
+  cdef float[:,:] view=out
+  for i in range(n):
+    view[0,i] = x[i]
+    view[1,i] = y[i]
+    view[2,i] = z[i]
+  return out.T
+
+from libc.math cimport nearbyint
+
+def blend_edge(unsigned char[:, :] pixels, const unsigned char[:, :] origin,
+               const unsigned char[:, :] target, const unsigned char[:, :] palette,
+               const double[:] heat, const double[:] settle, const double[:] alpha):
+  cdef Py_ssize_t i, j, n=pixels.shape[0], k
+  cdef double moving, color
+  if (origin.shape[0] != n or target.shape[0] != n or heat.shape[0] != n or settle.shape[0] != n or alpha.shape[0] != n
+      or pixels.shape[1] < 3 or origin.shape[1] < 3 or target.shape[1] < 3 or palette.shape[1] < 3 or palette.shape[0] != 512):
+    raise ValueError("Color buffers must describe the same edge")
+  for i in range(n):
+    k = <Py_ssize_t>heat[i]
+    for j in range(3):
+      moving = palette[k,j]
+      color = moving + (target[i,j]-moving)*settle[i]
+      pixels[i,j] = <unsigned char>nearbyint(origin[i,j] + (color-origin[i,j])*alpha[i])
+
+
+from cython cimport boundscheck, cdivision, wraparound
+from libc.math cimport expf, fmaxf, hypotf, nearbyintf
+
+
+cdef inline float clamp_unit(float value) noexcept nogil:
+  return 0 if value < 0 else 1 if value > 1 else value
+
+
+cdef inline unsigned char glow_alpha(float distance, float stroke, float spread) noexcept nogil:
+  cdef float bezel = clamp_unit(-distance)
+  if bezel == 0:
+    return 0
+  cdef float tail = fmaxf(-distance - stroke, 0) / spread
+  return <unsigned char>nearbyintf(<float>(255 * 0.48) * bezel * expf(<float>-0.5 * (tail * tail)))
+
+
+@boundscheck(False)
+@wraparound(False)
+@cdivision(True)
+def fill_glow(unsigned char[:, :, ::1] pixels, const unsigned char[:, ::1] palette,
+              float x0, float y0, float dx, float dy, float width, float height, float radius, float stroke):
+  """Fill one large software glow tile, from the same pixel centers as the NumPy renderer."""
+  cdef Py_ssize_t rows = pixels.shape[0], cols = pixels.shape[1], x, y, channel
+  cdef int stop
+  cdef float px, py, qy, y_color
+  cdef unsigned char opacity, y_alpha
+  cdef double u, mix
+  if (pixels.shape[2] != 4 or palette.shape[0] != 4 or palette.shape[1] != 3 or
+      not (0 <= x0 <= 1 and 0 <= y0 <= 1 and 0 < dx <= 1 and 0 < dy <= 1 and
+           isfinite(width) and isfinite(height) and 0 <= radius <= width and 0 <= stroke <= height and height > 0)):
+    raise ValueError("Invalid software glow tile")
+
+  cdef float[::1] offsets = np.empty(cols, dtype=np.float32)
+  cdef float[::1] x_colors = np.empty(cols, dtype=np.float32)
+  cdef unsigned char[::1] x_alpha = np.empty(cols, dtype=np.uint8)
+  cdef float spread = height / 48
+  radius += stroke
+  with nogil:
+    for x in range(cols):
+      px = x0 + (x + <float>0.5) * dx - <float>0.5
+      offsets[x] = fabsf(px) * width - width / 2 + radius
+      x_colors[x] = <float>0.74 * (px + <float>0.5)
+      x_alpha[x] = glow_alpha(offsets[x] - radius, stroke, spread)
+    for y in range(rows):
+      py = y0 + (y + <float>0.5) * dy - <float>0.5
+      qy = fabsf(py) * height - height / 2 + radius
+      y_color = <float>0.26 * (py + <float>0.5)
+      y_alpha = glow_alpha(qy - radius, stroke, spread)
+      for x in range(cols):
+        if offsets[x] > 0 and qy > 0:
+          opacity = glow_alpha(hypotf(offsets[x], qy) - radius, stroke, spread)
+        else:
+          opacity = y_alpha if qy > offsets[x] else x_alpha[x]
+        if opacity == 0:
+          continue
+        pixels[y, x, 3] = opacity
+        u = 3 * clamp_unit(1 - (x_colors[x] + y_color))
+        stop = 2 if u >= 3 else <int>u
+        mix = u - stop
+        for channel in range(3):
+          pixels[y, x, channel] = <unsigned char>nearbyint(
+            palette[stop, channel] + (palette[stop + 1, channel] - palette[stop, channel]) * mix)
+
+
+cdef extern from *:
+  """
+  #if defined(__GNUC__) && !defined(__clang__)
+  __attribute__((optimize("fp-contract=off")))
+  #endif
+  static inline float sp_pip_lerp(float a, float b, float fraction) {
+  #ifdef __clang__
+  #pragma clang fp contract(off)
+  #endif
+    return a * (1.0f - fraction) + b * fraction;
+  }
+  """
+  float sp_pip_lerp(float a, float b, float fraction) noexcept nogil
+
+
+def sample_plane(const unsigned char[:, :] plane, const int[:, :] left, const int[:, :] top,
+                 const int[:, :] right, const int[:, :] bottom, const float[:, :] xf, const float[:, :] yf):
+  """Sample a PiP luma or chroma plane with cached bilinear taps."""
+  cdef Py_ssize_t h = max(xf.shape[0], yf.shape[0]), w = max(xf.shape[1], yf.shape[1])
+  cdef Py_ssize_t row, col, xr, yr, xc, yc
+  cdef int x0, x1, y0, y1
+  cdef float fx, fy, upper, lower
+  cdef float[:, ::1] out
+  if (left.shape[0] != xf.shape[0] or left.shape[1] != xf.shape[1] or
+      right.shape[0] != xf.shape[0] or right.shape[1] != xf.shape[1] or
+      top.shape[0] != yf.shape[0] or top.shape[1] != yf.shape[1] or
+      bottom.shape[0] != yf.shape[0] or bottom.shape[1] != yf.shape[1] or
+      xf.shape[0] not in (1, h) or yf.shape[0] not in (1, h) or
+      xf.shape[1] not in (1, w) or yf.shape[1] not in (1, w)):
+    raise ValueError("PiP sampling taps must broadcast to the output size")
+  pixels = np.empty((h, w), dtype=np.float32)
+  out = pixels
+  with nogil:
+    for row in range(h):
+      xr = 0 if xf.shape[0] == 1 else row
+      yr = 0 if yf.shape[0] == 1 else row
+      for col in range(w):
+        xc = 0 if xf.shape[1] == 1 else col
+        yc = 0 if yf.shape[1] == 1 else col
+        x0, x1 = left[xr, xc], right[xr, xc]
+        y0, y1 = top[yr, yc], bottom[yr, yc]
+        fx, fy = xf[xr, xc], yf[yr, yc]
+        upper = sp_pip_lerp(plane[y0, x0], plane[y0, x1], fx)
+        lower = sp_pip_lerp(plane[y1, x0], plane[y1, x1], fx)
+        out[row, col] = sp_pip_lerp(upper, lower, fy)
+  return pixels

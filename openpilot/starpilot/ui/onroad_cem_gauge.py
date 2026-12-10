@@ -11,7 +11,9 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
-from openpilot.starpilot.ui.onroad_conditional import curve_slowing, reason, status, stop_active, stop_observed
+from openpilot.starpilot.ui.onroad_conditional import (
+  BOOST_COLOR, boost_displayed, curve_slowing, draw_boost_arrow, reason, status, stop_active, stop_observed,
+)
 from openpilot.starpilot.ui.onroad_curve import controlling, glow_color, glowing, intensity
 from openpilot.starpilot.ui.onroad_customization import CEM_GAUGE_FRAME, CEM_GAUGE_INSET, placement
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadState
@@ -35,6 +37,9 @@ ROAD_THICKNESS = 4.0 * SCALE
 ROAD_HALF_SIZE = 40.0 * SCALE
 ROAD_EDGE_INSET = 2.0 * SCALE
 FILL_ALPHA = 90
+_ROAD_T = tuple(i / ROAD_SEGMENTS for i in range(ROAD_SEGMENTS + 1))
+_ROAD_ROWS = tuple((t, t ** PERSPECTIVE_EXPONENT, ROAD_W_BOTTOM - t * (ROAD_W_BOTTOM - ROAD_W_TOP)) for t in _ROAD_T)
+_ROAD_STROKES = tuple(ROAD_THICKNESS * (1.0 - 0.6 * t) for t in _ROAD_T[:-1])
 
 STOP_DISTANCE_MAX = 60.0
 
@@ -93,6 +98,7 @@ class IndicatorType(Enum):
   ROAD_CURVE = "road_curve"
   STOP_LIGHT = "stop_light"
   LEAD = "lead"
+  BOOST = "boost"
 
 
 @dataclass(frozen=True)
@@ -147,6 +153,8 @@ def gauge_data(state: OnroadState, *, lead_stopped: bool = False) -> AetherGauge
                            indicator_extra='stopped' if stopped else 'slower' if lead is not None else '')
   if state.e2e_slowdown is not None:
     return AetherGaugeData(state.e2e_slowdown.upper(), color=COLOR_REDUCTION)
+  if boost_displayed(state):
+    return AetherGaugeData('BOOST', color=BOOST_COLOR, indicator_type=IndicatorType.BOOST)
   return None
 
 
@@ -177,7 +185,14 @@ class AetherGauge:
     self._speed_mps = state.speed_mps or 0.0
     # Draw in the gauge's full frame; the saved box is the inset part it actually fills.
     rect = rl.Rectangle(saved['x'] - CEM_GAUGE_INSET[0], saved['y'] - CEM_GAUGE_INSET[1], *CEM_GAUGE_FRAME)
-    self._render_unified_road(rect, rect.x + rect.width / 2, rect.y + 145 - ROAD_HALF_SIZE, data)
+    cx = rect.x + rect.width / 2
+    if data.indicator_type == IndicatorType.BOOST:
+      draw_boost_arrow(rl.Rectangle(cx - 30, rect.y + 38, 60, 60))
+      size = 34
+      text = self.fonts.measure(data.text, FontRole.BOLD, size)
+      self.fonts.draw(data.text, FontRole.BOLD, size, cx - text.width / 2, rect.y + 107, data.color)
+      return
+    self._render_unified_road(rect, cx, rect.y + 145 - ROAD_HALF_SIZE, data)
 
   def _render_unified_road(self, rect, icx, icy, data):
     bottom = icy + ROAD_HALF_SIZE
@@ -190,20 +205,16 @@ class AetherGauge:
     self._current_road_h = self._road_h_filter.update(_get_road_height(data))
     road_h = self._current_road_h
 
-    for i in range(ROAD_SEGMENTS + 1):
-      t = i / ROAD_SEGMENTS
-      offset = _get_perspective_offset(t, data)
-      cx_t = icx + offset
+    top_offset = _get_perspective_offset(1.0, data)
+    for t, perspective, w_t in _ROAD_ROWS:
+      cx_t = icx + top_offset * perspective
       y_t = bottom - t * road_h
-      w_t = ROAD_W_BOTTOM - t * (ROAD_W_BOTTOM - ROAD_W_TOP)
 
       points_left.append(rl.Vector2(cx_t - w_t, y_t))
       points_right.append(rl.Vector2(cx_t + w_t, y_t))
 
     fill_color = _with_alpha(data.color, FILL_ALPHA)
-    for i in range(ROAD_SEGMENTS):
-      t = i / ROAD_SEGMENTS
-      stroke = ROAD_THICKNESS * (1.0 - 0.6 * t)
+    for i, stroke in enumerate(_ROAD_STROKES):
       rl.draw_triangle(points_left[i], points_right[i], points_left[i+1], fill_color)
       rl.draw_triangle(points_right[i], points_right[i+1], points_left[i+1], fill_color)
       rl.draw_line_ex(points_left[i], points_left[i+1], stroke, COLOR_SHADOW)

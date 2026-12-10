@@ -152,9 +152,11 @@ static void chrysler_aol_optional_rx(const CANPacket_t *msg) {
         const bool advanced = chrysler_aol_advance(2U, msg->data[1] >> 4, now);
         const bool press = (msg->data[0] & 0xDEU) != 0U;
         if (GET_BIT(msg, 0U)) {
-          chrysler_aol_cancelled = true;
-          chrysler_aol_armed = false;
+          // CANCEL preserves an armed lateral session, never a pending button gesture.
           chrysler_aol_gesture_seen = false;
+          if (!chrysler_aol_armed) {
+            chrysler_aol_cancelled = true;
+          }
         } else if (advanced && !press) {
           chrysler_aol_button_neutral = true;
         } else if (advanced && press && !chrysler_aol_button_held && chrysler_aol_button_neutral) {
@@ -172,8 +174,9 @@ static void chrysler_aol_optional_rx(const CANPacket_t *msg) {
 
 static void chrysler_aol_configure(uint16_t param) {
   chrysler_aol_reset();
-  chrysler_aol_set_guard = param == 8U;
-  chrysler_aol_enabled = (alternative_experience == 32) && ((param == 0U) || (param == 1U) || (param == 4U) || (param == 8U));
+  chrysler_aol_set_guard = (param == 8U) || (param == 24U);
+  chrysler_aol_enabled = (alternative_experience == 32) &&
+    ((param == 0U) || (param == 1U) || (param == 4U) || (param == 8U) || (param == 16U) || (param == 24U));
   if (chrysler_aol_enabled) {
     static const AolSafetyPolicy policy = {
       .reset = chrysler_aol_reset,
