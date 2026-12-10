@@ -378,7 +378,10 @@ class SelfdriveD:
   def _update_car_event_sample(self, CS, previous):
     # Block resume if cruise never previously enabled
     resume_pressed = any(be.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for be in CS.buttonEvents)
-    if not self.CP.pcmCruise and CS.vCruise > 250 and resume_pressed:
+    # WK2 treats SET+, SET−, and RES as the first engage. Brand-gated import so
+    # other cars do not depend on the Chrysler package at module load.
+    from opendbc.car.chrysler.wk2 import initial_cruise_set_allowed
+    if not self.CP.pcmCruise and CS.vCruise > 250 and resume_pressed and not initial_cruise_set_allowed(self.CP):
       self.events.add(EventName.resumeBlocked)
 
     kona_pedal_guard = getattr(self, 'kona_label_pedal_guard', False)

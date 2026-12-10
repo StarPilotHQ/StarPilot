@@ -198,6 +198,8 @@ class LongitudinalPlanner:
     self.vision_stop_buffer = vision_stop_owner(CP)
     self.ford_stop_approach = ford_stop_owner(CP, STOP_DISTANCE - .5) or vw_stop_owner(CP, STOP_DISTANCE - .5)
     self.preap_adaptive = preap_adaptive_owner(CP)
+    from openpilot.starpilot.car.chrysler.stationary_object import owner_for as jeep_stationary_owner
+    self.jeep_stationary_cap = jeep_stationary_owner(CP, STOP_DISTANCE)
 
   def update(self, sm, *, cruise_ceiling: CruiseCeiling | None = None,
              profile_tuning: ProfileTuning | None = None, curve_ceiling: CurveCeiling | None = None,
@@ -341,6 +343,12 @@ class LongitudinalPlanner:
         follow_seconds=selected_follow, active=profile_eligible and not reset_state)
       if preap_acceleration_cap is not None:
         acceleration_cap = preap_acceleration_cap
+    stationary_acceleration_cap = None
+    if self.jeep_stationary_cap is not None:
+      stationary_acceleration_cap = self.jeep_stationary_cap.sample(
+        sm, now_ns=sample_now_ns, drive_id=drive_id, active=profile_eligible and not reset_state)
+      if stationary_acceleration_cap is not None:
+        acceleration_cap = stationary_acceleration_cap if acceleration_cap is None else min(acceleration_cap, stationary_acceleration_cap)
     self.mpc.update(sm['radarState'], personality=sm['selfdriveState'].personality,
                     follow_seconds=follow if follow is not None else
                     (self.last_profile.follow_seconds if self.last_profile is not None else None),
@@ -724,6 +732,8 @@ class LongitudinalPlanner:
         active=profile_eligible and not reset_state and self.mpc.solution_status == 0)
     if preap_acceleration_cap is not None:
       output_a_target = min(output_a_target, preap_acceleration_cap)
+    if stationary_acceleration_cap is not None:
+      output_a_target = min(output_a_target, stationary_acceleration_cap)
     if self.ford_stop_approach is not None:
       output_a_target, self.output_should_stop = self.ford_stop_approach.sample(
         sm, now_ns=sample_now_ns, drive_id=drive_id, target=float(output_a_target),

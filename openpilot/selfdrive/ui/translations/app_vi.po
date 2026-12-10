@@ -3019,8 +3019,8 @@ msgid "Changes require confirmation"
 msgstr "Thay đổi cần xác nhận"
 
 #: openpilot/starpilot/galaxy/web/js/vehicle-controls.js
-msgid "Changes require fresh parked vehicle evidence."
-msgstr "Thay đổi cần bằng chứng xe đang đỗ mới."
+msgid "Locked while the car is on. Turn the ignition off and wait for the device to go offroad to change the vehicle."
+msgstr "Bị khóa khi xe đang bật. Hãy tắt máy và đợi thiết bị chuyển sang chế độ offroad để đổi xe."
 
 #: openpilot/starpilot/ui/feature_settings_state.py
 msgid "Changes save automatically"

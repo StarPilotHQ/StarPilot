@@ -1,7 +1,7 @@
 from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.chrysler.aol_contract import qualified as aol_qualified
-from opendbc.car.chrysler.values import CUSW_CARS, DBC, STEER_THRESHOLD, RAM_CARS, ChryslerFlags
+from opendbc.car.chrysler.values import CUSW_CARS, DBC, STEER_THRESHOLD, RAM_CARS, WK2_2019, ChryslerFlags
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 
@@ -27,7 +27,13 @@ class CarState(CarStateBase):
     self.cruise_buttons = {"accel": False, "decel": False, "resume": False, "cancel": False}
     self.aol_pause_longitudinal = False
     self.aol_pause_longitudinal_stamp_ns = 0
-    self.aol_buttons = {ButtonType.mainCruise: 0, ButtonType.cancel: 0}
+    self.aol_buttons = {
+      ButtonType.mainCruise: 0,
+      ButtonType.cancel: 0,
+      ButtonType.accelCruise: 0,
+      ButtonType.decelCruise: 0,
+      ButtonType.resumeCruise: 0,
+    }
     self.brake_hold = False
     self.das_3 = {}
     self.das_3_timestamp = 0
@@ -42,8 +48,13 @@ class CarState(CarStateBase):
 
     ret = structs.CarState()
 
+    buttons = cp.vl["CRUISE_BUTTONS"]
     prev_distance_button = self.distance_button
-    self.distance_button = cp.vl["CRUISE_BUTTONS"]["ACC_Distance_Dec"]
+    # WK2 2019-21 only: Distance+ joins Distance− for gapAdjustCruise. Other Chrysler unchanged.
+    if self.CP.carFingerprint in WK2_2019:
+      self.distance_button = int(bool(buttons["ACC_Distance_Dec"] or buttons["ACC_Distance_Inc"]))
+    else:
+      self.distance_button = buttons["ACC_Distance_Dec"]
 
     # lock info
     ret.doorOpen = any([cp.vl["BCM_1"]["DOOR_OPEN_FL"],
@@ -82,18 +93,34 @@ class CarState(CarStateBase):
 
     # cruise state
     cp_cruise = cp_cam if self.CP.carFingerprint in RAM_CARS else cp
+    # WK2 DAS_3 comes from the radar on the car side (bus 0); the camera never sends it,
+    # so alpha long must not switch to bus 2.
+    wk2_2019_long = (self.CP.carFingerprint in WK2_2019 and
+                     self.CP.openpilotLongitudinalControl)
+    cp_das3 = cp_cruise
 
-    ret.cruiseState.available = cp_cruise.vl["DAS_3"]["ACC_AVAILABLE"] == 1
-    ret.cruiseState.enabled = cp_cruise.vl["DAS_3"]["ACC_ACTIVE"] == 1
+    ret.cruiseState.available = cp_das3.vl["DAS_3"]["ACC_AVAILABLE"] == 1
+    ret.cruiseState.enabled = cp_das3.vl["DAS_3"]["ACC_ACTIVE"] == 1
     ret.cruiseState.speed = cp_cruise.vl["DAS_4"]["ACC_SET_SPEED_KPH"] * CV.KPH_TO_MS
     ret.cruiseState.nonAdaptive = cp_cruise.vl["DAS_4"]["ACC_STATE"] in (1, 2)  # 1 NormalCCOn and 2 NormalCCSet
-    ret.cruiseState.standstill = cp_cruise.vl["DAS_3"]["ACC_STANDSTILL"] == 1
-    ret.accFaulted = cp_cruise.vl["DAS_3"]["ACC_FAULTED"] != 0
-    if self.CP.flags & ChryslerFlags.JEEP_BRAKE_HOLD_AVAILABLE:
-      self.das_3 = dict(cp_cruise.vl["DAS_3"])
-      self.jeep_driver_cancel = bool(cp.vl["CRUISE_BUTTONS"]["ACC_Cancel"])
-      self.das_3_timestamp = cp_cruise.ts_nanos["DAS_3"]["COUNTER"]
-      ret.brakeHoldActive = self.brake_hold
+    ret.cruiseState.standstill = cp_das3.vl["DAS_3"]["ACC_STANDSTILL"] == 1
+    ret.accFaulted = cp_das3.vl["DAS_3"]["ACC_FAULTED"] != 0
+
+    # Jeep brake-hold (both GC gens) and/or WK2-2019 alpha-long need a fresh DAS_3 source.
+    if self.CP.flags & ChryslerFlags.JEEP_BRAKE_HOLD_AVAILABLE or wk2_2019_long:
+      self.das_3 = dict(cp_das3.vl["DAS_3"])
+      self.jeep_driver_cancel = bool(buttons["ACC_Cancel"])
+      self.das_3_timestamp = cp_das3.ts_nanos["DAS_3"]["COUNTER"]
+      if self.CP.flags & ChryslerFlags.JEEP_BRAKE_HOLD_AVAILABLE and not wk2_2019_long:
+        ret.brakeHoldActive = self.brake_hold
+
+    # WK2 2019 alpha-long only: software cruise from stalk; stock ACC_ACTIVE is not the owner.
+    # cruiseState.available stays DAS_3 ACC_AVAILABLE, the same bit the panda requires to engage.
+    if wk2_2019_long:
+      ret.cruiseState.nonAdaptive = False
+      ret.cruiseState.enabled = False
+      # OEM forward collision warning; the alpha-long controller yields DAS_3 to stock while set.
+      ret.stockFcw = cp.vl["DAS_ALERTS"]["FCW_ALERT"] == 1
 
     if self.CP.carFingerprint in RAM_CARS:
       # Auto High Beam isn't Located in this message on chrysler or jeep currently located in 729 message
@@ -109,7 +136,6 @@ class CarState(CarStateBase):
       ret.rightBlindspot = cp.vl["BSM_1"]["RIGHT_STATUS"] == 1
 
     self.lkas_car_model = cp_cam.vl["DAS_6"]["CAR_MODEL"]
-    buttons = cp.vl["CRUISE_BUTTONS"]
     self.button_counter = buttons["COUNTER"]
     self.cruise_buttons = {
       "accel": bool(buttons["ACC_Accel"]),
@@ -119,7 +145,20 @@ class CarState(CarStateBase):
     }
 
     button_events = create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
-    if aol_qualified(self.CP, marked_only=True):
+    if wk2_2019_long:
+      # WK2 2019 only: map OEM ACC stalk to software-cruise button events.
+      long_buttons = {
+        ButtonType.accelCruise: bool(buttons["ACC_Accel"]),
+        ButtonType.decelCruise: bool(buttons["ACC_Decel"]),
+        ButtonType.resumeCruise: bool(buttons["ACC_Resume"]),
+        ButtonType.cancel: bool(buttons["ACC_Cancel"]),
+        ButtonType.mainCruise: bool(buttons["Cruise_OnOff"] or buttons["ACC_OnOff"]),
+      }
+      for button, value in long_buttons.items():
+        prev = self.aol_buttons.get(button, 0)
+        button_events += create_button_events(value, prev, {1: button})
+        self.aol_buttons[button] = value
+    elif aol_qualified(self.CP, marked_only=True):
       values = {ButtonType.mainCruise: bool(buttons["Cruise_OnOff"] or buttons["ACC_OnOff"]),
                 ButtonType.cancel: bool(buttons["ACC_Cancel"])}
       for button, value in values.items():
@@ -178,7 +217,11 @@ class CarState(CarStateBase):
 
   @staticmethod
   def get_can_parsers(CP):
+    pt_messages = []
+    if CP.carFingerprint in WK2_2019 and CP.openpilotLongitudinalControl:
+      # Event-driven 1 Hz alert frame: never let its absence mark CAN invalid.
+      pt_messages.append(("DAS_ALERTS", float('nan')))
     return {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 0),
+      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], 2),
     }
