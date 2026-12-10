@@ -1,7 +1,7 @@
 from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as pe_long_qualified
 from opendbc.car.hyundai.ioniq5pe_longitudinal import PELongitudinalPolicy
 from opendbc.car.hyundai import ioniq5pe_long_sender
-from opendbc.car.hyundai.ioniq5pe_steering_reference import PESteeringReference
+from opendbc.car.hyundai.angle_steering_reference import AngleSteeringReference
 from opendbc.car.hyundai.canfd_angle_aol import qualified as qualified_angle_aol, command_allowed as angle_aol_command_allowed
 from opendbc.car.hyundai.ev9_longitudinal import (
   EV9LongitudinalPolicy,
@@ -153,7 +153,7 @@ class CarController(CarControllerBase):
                                 if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and CP.openpilotLongitudinalControl and
                                    int(CP.safetyConfigs[-1].safetyParam) in (0x8015, 0x8095, 0x8815, 0x8895) else None)
     self.pe_longitudinal = PELongitudinalPolicy() if pe_long_qualified(CP) else None
-    self.pe_steering_reference = PESteeringReference() if self.pe_longitudinal is not None else None
+    self.angle_steering_reference = AngleSteeringReference() if self.angle_vm is not None else None
     self.pe_startup = None
     self.ev9_longitudinal = EV9LongitudinalPolicy() if ev9_long_qualified(CP) else None
     self.ev9_lead_inputs = None
@@ -484,11 +484,34 @@ class CarController(CarControllerBase):
     self.last_button_frame = self.frame
     return frames
 
+  def correct_angle_reference(self, desired, active, CS, CC, *, bound=None, rejected=False):
+    reference = getattr(CS, "angle_reference", None)
+    if reference is None or not active or rejected or CS.out.vEgo < 23.:
+      self.angle_steering_reference.reset()
+      return desired
+
+    if bound is None:
+      bound = get_max_angle_vm(max(CS.out.vEgoRaw - 1., 1.), self.angle_vm, self.params)
+
+    stamp, eps_angle, difference = reference
+    out = CS.out
+    lateral_accel = abs(CC.actuators.curvature) * out.vEgo**2
+    healthy = (out.gearShifter == structs.CarState.GearShifter.drive and
+               out.canValid and not out.canTimeout and
+               not (out.brakePressed or out.gasPressed or out.steeringPressed or out.steerFaultTemporary or
+                    out.steerFaultPermanent or out.leftBlinker or out.rightBlinker) and
+               abs(out.steeringTorque) < 125. and lateral_accel < .8 and
+               abs(desired) + AngleSteeringReference.MAX_CORRECTION <= bound)
+    tracking = (lateral_accel <= .55 and abs(out.steeringRateDeg) <= 1.5 and self.angle_gain_last >= .8 and
+                abs(eps_angle - self.apply_angle_last) <= .4)
+    return desired - self.angle_steering_reference.update((stamp, difference), clock_boot_ns(), healthy=healthy, tracking=tracking)
+
   def create_canfd_msgs(self, apply_steer_req, apply_torque, set_speed_in_units, accel, stopping, hud_control, CS, CC, now_nanos):
     if (interceptor := getattr(self, 'interceptor', None)) is not None:
       from opendbc.car.hyundai.adas_drv_interceptor import angle_frames, display_frames, options, torque_frames
 
       sends = []
+      ready = False
       if CS.out.canValid and not CS.out.canTimeout and not CS.out.accFaulted:
         ready = interceptor.ready(now_nanos)
         parked = CS.out.standstill and CS.out.gearShifter == structs.CarState.GearShifter.park
@@ -503,11 +526,14 @@ class CarController(CarControllerBase):
           panel = 0x161 if ccnc else 0x1e0
           press = interceptor.lfa_press(panel, self.frame, now_nanos)
           emergency = interceptor.emergency_active(now_nanos)
+          camera = interceptor.camera_current(now_nanos)
+          if self.angle_steering_reference is not None and (emergency or not camera):
+            self.angle_steering_reference.reset()
           if emergency:
             self.apply_torque_last = 0
             self.apply_angle_last = CS.angle_steering_angle
             self.angle_gain_last = 0.0
-          if (camera := interceptor.camera_current(now_nanos)) and not emergency:
+          if camera and not emergency:
             if self.angle_vm is None:
               sends.extend(torque_frames(self.packer, self.CAN, request, apply_torque if request else 0, CC.enabled, camera, lfa_button=press))
             else:
@@ -520,6 +546,7 @@ class CarController(CarControllerBase):
                 CC, CS.out, CS.angle_steering_fault, independent=self.CP.alternativeExperience == 32) and (
                 abs(measured) <= bound and abs(self.apply_angle_last) <= bound and not self.angle_fault_driver_override)
               desired = float(np.clip(CC.actuators.steeringAngleDeg, -target_max, target_max))
+              desired = self.correct_angle_reference(desired, active, CS, CC, bound=bound)
               self.apply_angle_last = apply_steer_angle_limits_vm(desired, self.apply_angle_last, safety_speed, measured,
                                                                 active, self.params, self.angle_vm)
               self.angle_gain_last = angle_torque_reduction_gain(CS.out.steeringTorque, CS.out.vEgoRaw, active, self.angle_gain_last)
@@ -551,6 +578,8 @@ class CarController(CarControllerBase):
               sends.extend(self.create_standard_canfd_cruise_button(CS, Buttons.RES_ACCEL))
         else:
           self.accel_last = 0.
+      if self.angle_steering_reference is not None and not ready:
+        self.angle_steering_reference.reset()
       return sends
 
     _projection = self.learning_projection_observer
@@ -618,19 +647,7 @@ class CarController(CarControllerBase):
       desired = self.ev9_angle_filter.update(float(np.clip(CC.actuators.steeringAngleDeg,
                                                          -target_max,
                                                          target_max)))
-      if self.pe_steering_reference is not None:
-        reference = getattr(CS, 'pe_angle_reference', None)
-        v_ego = CS.out.vEgo
-        lateral_accel = abs(CC.actuators.curvature) * v_ego**2
-        healthy = (active and drive and not rejected and CS.out.canValid and not CS.out.canTimeout and
-                   not (CS.out.brakePressed or CS.out.gasPressed or CS.out.steeringPressed or
-                        CS.out.steerFaultTemporary or CS.out.steerFaultPermanent or CS.out.leftBlinker or CS.out.rightBlinker) and
-                   abs(CS.out.steeringTorque) < 125. and v_ego >= 23. and lateral_accel < .8 and
-                   abs(desired) + PESteeringReference.MAX_CORRECTION <= bound)
-        tracking = (lateral_accel <= .55 and abs(CS.out.steeringRateDeg) <= 1.5 and self.angle_gain_last >= .8 and
-                    abs(measured - self.apply_angle_last) <= .4)
-        desired -= self.pe_steering_reference.update(reference, clock_boot_ns() if reference is not None else 0,
-                                                     healthy=healthy, tracking=tracking)
+      desired = self.correct_angle_reference(desired, active, CS, CC, bound=bound, rejected=rejected)
       # Preserve the original two VM passes and its final tolerance-envelope delta.
       angle = apply_steer_angle_limits_vm(desired, self.apply_angle_last, CS.out.vEgoRaw, measured,
                                          active, self.params, self.angle_vm)
@@ -672,12 +689,14 @@ class CarController(CarControllerBase):
         angle_active &= (CS.out.canValid and not CS.out.canTimeout and not CS.out.standstill and
                          CS.out.vEgoRaw > 0.3 and not CS.out.steerFaultPermanent)
       measured_angle = CS.angle_steering_angle if ev6_hda2 else CS.out.steeringAngleDeg
-      if self.angle_tx_recovery is not None and self.angle_tx_recovery.take_rejection(self.frame):
+      rejected = self.angle_tx_recovery is not None and self.angle_tx_recovery.take_rejection(self.frame)
+      if rejected:
         self.apply_angle_last = measured_angle
         self.angle_gain_last = 0.0
       desired_angle = float(np.clip(CC.actuators.steeringAngleDeg, -self.params.ANGLE_LIMITS.STEER_ANGLE_MAX,
                                     self.params.ANGLE_LIMITS.STEER_ANGLE_MAX))
       safety_speed = max(CS.out.vEgoRaw - 1.0, 1.0)
+      desired_angle = self.correct_angle_reference(desired_angle, angle_active, CS, CC, rejected=rejected)
       self.apply_angle_last = apply_steer_angle_limits_vm(
         desired_angle, self.apply_angle_last, safety_speed, measured_angle,
         angle_active, self.params, self.angle_vm)

@@ -1,7 +1,7 @@
 import math
 
 
-class PESteeringReference:
+class AngleSteeringReference:
   MAX_CORRECTION = .75
   MAX_RATE = .075
   MAX_AGE_NS = 30_000_000
@@ -9,20 +9,21 @@ class PESteeringReference:
   TAU = 8.0
 
   def __init__(self):
+    self.reset()
+
+  def reset(self):
     self.offset = 0.
     self.sample_ns = 0
     self.healthy_since_ns = 0
 
   def update(self, reference, now_ns, *, healthy, tracking):
     if not healthy or reference is None:
-      self.offset = 0.
-      self.sample_ns = self.healthy_since_ns = 0
+      self.reset()
       return 0.
 
     stamp, difference = reference
     if not (0 < stamp <= now_ns <= stamp + self.MAX_AGE_NS and math.isfinite(difference) and abs(difference) <= 2.):
-      self.offset = 0.
-      self.sample_ns = self.healthy_since_ns = 0
+      self.reset()
       return 0.
 
     delta_ns = stamp - self.sample_ns

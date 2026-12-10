@@ -2,15 +2,15 @@ import pytest
 
 from opendbc.car import structs
 from opendbc.car.hyundai import carcontroller
-from opendbc.car.hyundai.ioniq5pe_steering_reference import PESteeringReference
+from opendbc.car.hyundai.angle_steering_reference import AngleSteeringReference
 from opendbc.car.hyundai.tests.test_angle_fault_recovery import controller
 from opendbc.car.hyundai.tests.test_pe_direct_angle_envelope import direct
 from opendbc.car.hyundai.values import CAR
 
 
 @pytest.mark.parametrize('sign', (-1, 1))
-def test_pe_steering_reference_bounded_ramp_and_freshness(sign):
-  learner = PESteeringReference()
+def test_angle_steering_reference_bounded_ramp_and_freshness(sign):
+  learner = AngleSteeringReference()
   now = 1_000_000_000
   previous = 0.
   for tick in range(4500):
@@ -25,14 +25,17 @@ def test_pe_steering_reference_bounded_ramp_and_freshness(sign):
   assert learner.update((now, sign * .9), now, healthy=True, tracking=True) == 0.
 
 
+@pytest.mark.parametrize('platform', (CAR.HYUNDAI_IONIQ_5_PE, CAR.KIA_EV9))
+@pytest.mark.parametrize('long', (False, True))
 @pytest.mark.parametrize('sign', (-1, 1))
-def test_pe_direct_command_translates_motor_reference_without_changing_authority(monkeypatch, sign):
+def test_angle_command_translates_motor_reference_without_changing_authority(monkeypatch, platform, long, sign):
   now = 1_000_000_000
   monkeypatch.setattr(carcontroller, 'clock_boot_ns', lambda: now)
-  ci, _ = controller(CAR.HYUNDAI_IONIQ_5_PE, True, False)
+  ci, _ = controller(platform, long, False)
   cs = ci.CS
   cs.out.vEgo = cs.out.vEgoRaw = 30.
   cs.out.canValid = True
+  cs.out.cruiseState.enabled = True
   cs.out.gearShifter = 'drive'
   cs.out.steeringPressed = False
   cs.out.steeringTorque = 0.
@@ -45,30 +48,29 @@ def test_pe_direct_command_translates_motor_reference_without_changing_authority
     now += 10_000_000
     cs.angle_steering_angle = ci.CC.apply_angle_last
     cs.out.steeringAngleDeg = cs.angle_steering_angle + sign * .9
-    cs.pe_angle_reference = (now, sign * .9)
+    cs.angle_reference = (now, cs.angle_steering_angle, sign * .9)
     _, frames = ci.apply(cc.as_reader(), now)
-    angle, active, gain, bus = direct(frames)
-    assert active == 2 and 0 < gain <= 1. and bus == 1
+    angle = ci.CC.apply_angle_last
+    assert 0 < ci.CC.angle_gain_last <= 1.
+    if long:
+      _, active, gain, bus = direct(frames)
+      assert active == 2 and 0 < gain <= 1. and bus == 1
     if tick < 300:
       assert angle == pytest.approx(sign * 1.)
   assert 0.2 < sign * angle < .6
   cs.out.steeringPressed = True
   now += 10_000_000
   ci.apply(cc.as_reader(), now)
-  assert ci.CC.pe_steering_reference.offset == 0.
+  assert ci.CC.angle_steering_reference.offset == 0.
   cs.out.steerFaultTemporary = True
   _, frames = ci.apply(cc.as_reader(), now)
-  _, active, gain, _ = direct(frames)
-  assert active == 1 and gain == 0.
+  assert ci.CC.angle_gain_last == 0.
+  if long:
+    _, active, gain, _ = direct(frames)
+    assert active == 1 and gain == 0.
 
 
-@pytest.mark.parametrize('platform,long', ((CAR.HYUNDAI_IONIQ_5_PE, False), (CAR.KIA_EV9, True)))
-def test_other_angle_profiles_keep_original_reference(platform, long):
-  ci, _ = controller(platform, long, False)
-  assert ci.CC.pe_steering_reference is None
-
-
-def test_pe_angle_reference_requires_both_recent_sensor_frames():
+def test_angle_reference_requires_both_recent_sensor_frames():
   from opendbc.can import CANPacker
   from opendbc.car.hyundai.tests.test_direct_angle_rate import frame_inputs
 
@@ -82,7 +84,8 @@ def test_pe_angle_reference_requires_both_recent_sensor_frames():
       frames.append(packer.make_can_msg('STEERING_SENSORS', 1, {'COUNTER': tick, 'STEERING_ANGLE': .9}))
     ci.update([(tick * 10_000_000, frames)])
     if tick == 10:
-      stamp, offset = ci.CS.pe_angle_reference
+      stamp, eps, offset = ci.CS.angle_reference
+      assert eps == 0.
       assert stamp == tick * 10_000_000
       assert offset == pytest.approx(.9)
-  assert ci.CS.pe_angle_reference is None
+  assert ci.CS.angle_reference is None
