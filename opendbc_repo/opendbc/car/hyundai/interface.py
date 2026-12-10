@@ -446,6 +446,9 @@ class CarInterface(CarInterfaceBase):
                   all(fingerprint[CAN.CAM].get(address) == 32 for address in (0x110, 0x362)) and
                   all(fingerprint[CAN.ECAN].get(address) == length for address, length in
                       ((0x35, 32), (0xa0, 24), (0xea, 24), (0x175, 24), (0x1a0, 32), (0x1cf, 8))))
+      if ev6_hda2:
+        # radar_dbc() selects MRR35 for this profile; the MRR30 check above cannot see its bank.
+        ret.radarUnavailable = fingerprint[radar_bus(ret)].get(MRR35_RADAR_START_ADDR) != 24
       if not ev6_hda2 and (ev6_wind_firmware_seen or
                            (candidate == CAR.KIA_EV6_2025 and ret.flags & (HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.HYBRID))):
         ret.dashcamOnly = True
