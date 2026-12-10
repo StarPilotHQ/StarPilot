@@ -1,5 +1,5 @@
 from opendbc.car import structs
-from opendbc.car.mazda.stock_aol import admitted, temporary_restriction, within_restriction_grace
+from opendbc.car.mazda.stock_aol import admitted, gen2_qualified, temporary_restriction, within_restriction_grace
 from openpilot.selfdrive.car.cruise import CRUISE_LONG_PRESS
 from openpilot.starpilot.aol.intent import AolCardIntent, AOL_TOGGLE, ButtonType
 
@@ -109,10 +109,12 @@ class MazdaStockCardIntent(AolCardIntent):
         self.main_pulse = False
       if not available:
         self.main_neutral = True
-        if self.settings.enabled and not state.steerFaultPermanent and not state.accFaulted:
-          # A fault may consume one-time startup eligibility. A healthy MAIN-off
-          # observation lets the driver deliberately reauthorize with a fresh
-          # MAIN-on edge; recovery alone never reopens independent arming.
+        if (self.settings.enabled and not state.steerFaultPermanent and not state.accFaulted and
+            gen2_qualified(self.cp, marked_only=True)):
+          # GEN2 only (GEN1 keeps StarPilot's stock behaviour). A fault may consume
+          # one-time startup eligibility. A healthy MAIN-off observation lets the
+          # driver deliberately reauthorize with a fresh MAIN-on edge; recovery alone
+          # never reopens independent arming.
           self.startup_main_pending = True
           self.startup_main_source_ns = 0
           self.startup_binding = None
@@ -134,7 +136,10 @@ class MazdaStockCardIntent(AolCardIntent):
         not (self.cancel_held and any(self.settings.cancel_actions)))
       source_ns = kwargs.get('now_ns', 0)
       if not eligible:
-        if available or not self.settings.enabled or state.steerFaultPermanent or state.accFaulted:
+        # GEN2 keeps startup arming pending through MAIN-off (re-armed by the next
+        # MAIN-on edge); GEN1 keeps StarPilot's stock rule and drops it.
+        if (available or not self.settings.enabled or state.steerFaultPermanent or state.accFaulted or
+            not gen2_qualified(self.cp, marked_only=True)):
           self.startup_main_pending = False
           self.startup_main_source_ns = 0
           self.startup_binding = None
@@ -153,7 +158,9 @@ class MazdaStockCardIntent(AolCardIntent):
     now_ns = kwargs.get('now_ns', 0)
     if getattr(self.cp, 'brand', None) == 'mazda' and temporary_restriction(self.cp, state):
       self.restricted_ns = now_ns
-    elif kwargs.get('native_rejection_ns', 0) and within_restriction_grace(self.restricted_ns, now_ns):
+    elif (kwargs.get('native_rejection_ns', 0) and within_restriction_grace(self.restricted_ns, now_ns) and
+          gen2_qualified(self.cp, marked_only=True)):
+      # GEN2 only: a denial sampled during a TI2 pause or stop arrives late.
       kwargs['native_rejection_ns'] = 0
     super().update(state.as_reader(), **kwargs)
     if startup_main and not self._fault_inhibit:

@@ -13,6 +13,7 @@ from openpilot.starpilot.aol.transport_pause_native import bolt_brake_health_pre
 from openpilot.starpilot.aol.panda_faults import blocking_fault_list
 from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, SAFETY_MAX_AGE_NS, current_native, native_inventory_matches_cp
 from openpilot.starpilot.aol.wire import SafetyState, decode_intent as decode_intent
+from opendbc.car.mazda.stock_aol import GEN2_CARS as MAZDA_GEN2_CARS
 
 
 def _configured_transport_native(sm, cp, session, now_ns, native=None, *, require_longitudinal=True, allow_restricted_lateral=False):
@@ -1236,7 +1237,9 @@ class TransportPauseFeedback:
     self.awaiting = False
     self.retention_qualified = False
     self.retention_pending = False
-    if getattr(cp, 'brand', None) == 'mazda':
+    # Read only by _mazda_restricted_lateral_current, which is GEN2-only. The model
+    # check is a cheap frozenset test; full GEN2 admission is checked where it is read.
+    if getattr(cp, 'brand', None) == 'mazda' and cp.carFingerprint in MAZDA_GEN2_CARS:
       from opendbc.car.mazda.stock_aol import temporary_restriction as mazda_restriction
       if mazda_restriction(cp, cs):
         self.mazda_restricted_ns = now_ns
@@ -1783,7 +1786,7 @@ class TransportPauseFeedback:
         self.healthy_inventory = ((native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory))
           if native is not None else None)
         self.session = str(axis.sessionId)
-        if getattr(cp, 'brand', None) == 'mazda':
+        if getattr(cp, 'brand', None) == 'mazda' and cp.carFingerprint in MAZDA_GEN2_CARS:
           self.mazda_inventory = self.healthy_inventory
           self.mazda_producer = (str(axis.intentProducerSessionId) if intent_producer_session and
             str(axis.intentProducerSessionId) == intent_producer_session else '')

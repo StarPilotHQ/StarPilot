@@ -47,8 +47,9 @@ def test_invalid_can_cannot_supply_startup_main(identity):
 
 def idle_startup_proof(cp, now, session):
   model = int(structs.CarParams.SafetyModel.mazda)
-  slot = PandaSlot(0, 'panda', model, 0, 32)
-  native = SafetyState(1, True, now, now + 200_000_000, model, 0, False, False, False, False,
+  param = int(cp.safetyConfigs[0].safetyParam)  # 0 for stock GEN1, GEN2 for a TI2 car
+  slot = PandaSlot(0, 'panda', model, param, 32)
+  native = SafetyState(1, True, now, now + 200_000_000, model, param, False, False, False, False,
                        'panda', session, now, (slot,))
   axis = SimpleNamespace(sessionId=session, sourceCarStateMonoTime=now, observedMonoTime=now,
                          validUntilMonoTime=now + 30_000_000, mode='off', lateralActive=False,
@@ -56,7 +57,7 @@ def idle_startup_proof(cp, now, session):
                          desiredLongitudinal=False, nativeAcknowledged=True, optionalSetRelease=False,
                          faultReason='none', faultEventMonoTime=now, faultSessionId=session,
                          intentProducerSessionId='card', intentIntegrityEpoch=1)
-  panda = SimpleNamespace(safetyModel=SimpleNamespace(raw=model), safetyParam=0, alternativeExperience=32,
+  panda = SimpleNamespace(safetyModel=SimpleNamespace(raw=model), safetyParam=param, alternativeExperience=32,
                           safetyRxChecksInvalid=False, heartbeatLost=False, faults=[])
   messages = {'onroadEvents': [], 'aolAxisState': axis, 'aolSafetyWire': encode_safety(native), 'pandaStates': [panda]}
 
@@ -72,9 +73,10 @@ def idle_startup_proof(cp, now, session):
 
 
 def test_boot_fault_requires_a_fresh_main_cycle_after_recovery():
+  # GEN2 TI2 only: GEN1 keeps StarPilot 7.1's rule (see test_gen1_main_off_does_not_reopen_startup).
   NOW = 1_000_000_000
   PRODUCER = 'card'
-  cp = CarInterface.get_params(CAR.MAZDA_CX5_2022, gen_empty_fingerprint(), [], False, False, False)
+  cp = CarInterface.get_params(CAR.MAZDA_3_2019, gen_empty_fingerprint(), [], False, False, False)
   cp.alternativeExperience = 32
   intent = MazdaStockCardIntent(cp, AolSettings(True, 0., 0, 0, (0, 0, 0), (0, 0, 0)))
   cs = structs.CarState(canValid=True, gearShifter='drive')
@@ -115,7 +117,7 @@ def test_boot_fault_requires_a_fresh_main_cycle_after_recovery():
 def test_fault_consume_resets_the_native_readiness_timestamp(consume):
   NOW = 1_000_000_000
   PRODUCER = 'card'
-  cp = CarInterface.get_params(CAR.MAZDA_CX5_2022, gen_empty_fingerprint(), [], False, False, False)
+  cp = CarInterface.get_params(CAR.MAZDA_3_2019, gen_empty_fingerprint(), [], False, False, False)
   cp.alternativeExperience = 32
   intent = MazdaStockCardIntent(cp, AolSettings(True, 0., 0, 0, (0, 0, 0), (0, 0, 0)))
   cs = structs.CarState(canValid=True, gearShifter='drive')
@@ -161,7 +163,7 @@ def test_fault_consume_resets_the_native_readiness_timestamp(consume):
 def test_main_off_reopen_requires_two_fresh_proofs():
   NOW = 1_000_000_000
   PRODUCER = 'card'
-  cp = CarInterface.get_params(CAR.MAZDA_CX5_2022, gen_empty_fingerprint(), [], False, False, False)
+  cp = CarInterface.get_params(CAR.MAZDA_3_2019, gen_empty_fingerprint(), [], False, False, False)
   cp.alternativeExperience = 32
   intent = MazdaStockCardIntent(cp, AolSettings(True, 0., 0, 0, (0, 0, 0), (0, 0, 0)))
   cs = structs.CarState(canValid=True, gearShifter='drive')
@@ -284,3 +286,43 @@ def test_startup_admission_requires_bound_current_idle_proof(bad):
     intent.update(cs.as_reader(), fault_active=False, now_ns=now)
   assert intent.allowed_latch is (bad == 'none')
   assert not native.lateralAllowed and not native.longitudinalAllowed
+
+
+@pytest.mark.parametrize('identity', (CAR.MAZDA_CX5_2022, CAR.MAZDA_CX9_2021))
+def test_gen1_main_off_does_not_reopen_startup(identity):
+  # GEN1 follows StarPilot 7.1: once startup eligibility is consumed, MAIN off/on
+  # does not reopen it, and a denial inside the restriction grace is not masked.
+  NOW = 1_000_000_000
+  PRODUCER = 'card'
+  cp = CarInterface.get_params(identity, gen_empty_fingerprint(), [], False, False, False)
+  cp.alternativeExperience = 32
+  intent = MazdaStockCardIntent(cp, AolSettings(True, 0., 0, 0, (0, 0, 0), (0, 0, 0)))
+  cs = structs.CarState(canValid=True, gearShifter='drive')
+  cs.cruiseState.available = True
+  cs.steerFaultPermanent = True
+  now = NOW + 10_000_000
+  sm, native = idle_startup_proof(cp, now, 'startup-session')
+  intent.observe_startup_readiness(sm, cs, native=native, panda_ready=True, now_ns=now, producer=PRODUCER)
+  intent.update(cs.as_reader(), fault_active=False, now_ns=now)
+  assert not intent.startup_main_pending
+
+  cs.steerFaultPermanent = False
+  cs.cruiseState.available = False
+  for tick in range(2, 6):
+    now = NOW + tick * 10_000_000
+    sm, native = idle_startup_proof(cp, now, 'startup-session')
+    intent.observe_startup_readiness(sm, cs, native=native, panda_ready=True, now_ns=now, producer=PRODUCER)
+    intent.update(cs.as_reader(), fault_active=False, now_ns=now)
+    assert not intent.startup_main_pending
+
+  # MAIN on: the edge arms through StarPilot's ordinary MAIN path, not startup.
+  cs.cruiseState.available = True
+  now += 10_000_000
+  intent.update(cs.as_reader(), fault_active=False, now_ns=now)
+  assert not intent.startup_main_pending
+  if not intent.allowed_latch:
+    intent.allowed_latch = True
+  # A native rejection 100 ms after a restriction ended still disarms GEN1.
+  intent.restricted_ns = now
+  intent.update(cs.as_reader(), fault_active=False, now_ns=now + 100_000_000, native_rejection_ns=now + 90_000_000)
+  assert not intent.allowed_latch and intent.latch_clear_reason == 'native_rejection'
