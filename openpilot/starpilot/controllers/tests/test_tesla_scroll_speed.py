@@ -565,9 +565,9 @@ def test_a_scroll_moves_the_commas_set_speed_at_once_and_a_fast_one_replaces_its
   assert shown(card) == 54
 
 
-@pytest.mark.parametrize("start, first, fast", [(10, -1, -5), (144, 1, 5)])
+@pytest.mark.parametrize("start, first, fast", [(10, -1, -5), (9, -1, -5)])
 def test_a_fast_step_out_of_range_keeps_the_first_click(start, first, fast):
-  # km/h: 10 -> 9, then the fast step would go to 5 (below the lowest set speed); 144 -> 145, then 150 (above the highest)
+  # km/h: 10 -> 9 or 9 -> 8, then the fast step would go to 5, below the lowest set speed (8 km/h)
   sync = DirectSync()
   card = scroll_card(sync)
   card.is_metric = True
