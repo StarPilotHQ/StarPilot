@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from openpilot.common.params import Params
+from openpilot.starpilot import vision_dsp
 from openpilot.starpilot.galaxy.settings import LiveContextSource, PAGES, SettingsChanged, SettingsGateway
 from openpilot.starpilot.vehicle_selection import encode
 
@@ -58,10 +59,12 @@ class TestOffroadConfigurationPages(unittest.TestCase):
             expected = saved[name]
             if name == 'developer':
               # gated by Park, not by the vehicle
-              self.assertEqual([row[0] for row in expected[:2]], ['Use VOACC', 'Always Hold Enhanced Stops'])
-              self.assertEqual([row[1] for row in expected[:2]], [False, False])
-              self.assertEqual([row[1] for row in current[:2]], [True, True])
-              expected = [(row[0], True, *row[2:]) for row in expected[:2]] + expected[2:]
+              parked = 2 + len(vision_dsp.KEYS)
+              self.assertEqual([row[0] for row in expected[:parked]],
+                               ['Use VOACC', 'Always Hold Enhanced Stops', *vision_dsp.LABELS.values()])
+              self.assertEqual([row[1] for row in expected[:parked]], [False] * parked)
+              self.assertEqual([row[1] for row in current[:parked]], [True] * parked)
+              expected = [(row[0], True, *row[2:]) for row in expected[:parked]] + expected[parked:]
             if name == 'profiles':
               # Saved configuration uses the native catalog; this preference is Galaxy-only.
               label = 'Disengage on Accelerator Pedal'

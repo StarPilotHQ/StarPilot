@@ -1,0 +1,1 @@
+{"activation_encodings": {"speed_face_logit": [{"bitwidth": 8, "min": -16.0, "max": 15.875, "offset": -128, "scale": 0.125, "is_symmetric": "False"}], "stop_face_logit": [{"bitwidth": 8, "min": -16.0, "max": 15.875, "offset": -128, "scale": 0.125, "is_symmetric": "False"}]}, "param_encodings": {}}

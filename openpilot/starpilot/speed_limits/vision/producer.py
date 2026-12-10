@@ -204,6 +204,12 @@ def main() -> None:
   stream = 'unknown'
   client = None
   core = None
+  dsp = None
+  from openpilot.starpilot.vision_dsp import driving_directory
+  directory = driving_directory("SIGNS")
+  if directory is not None and cv2 is not None:
+    from openpilot.starpilot.speed_limits.vision.dsp import DrivingSignNetworks
+    dsp = DrivingSignNetworks(directory)
   last_unavailable = 0.0
   tasks = _requested_tasks(params)
   coexistence = _place_inference(params)
@@ -213,6 +219,8 @@ def main() -> None:
     is_metric = params.get_bool('IsMetric')
     core = VisionModelCore(is_metric=is_metric, speed_enabled=tasks[0])
     core.set_coexistence(coexistence)
+    if dsp is not None:
+      dsp.install(core)
   except Exception as error:
     cloudlog.error('vision SLC model unavailable: %s', error)
   last_inference_ns = 0
@@ -238,9 +246,14 @@ def main() -> None:
         tasks = current_tasks
         if core is not None:
           try:
+            speed_changed = dsp is not None and core.speed_enabled != tasks[0]
             core.set_speed_enabled(tasks[0])
+            if speed_changed and dsp is not None:
+              dsp.install(core)
           except Exception as error:
             cloudlog.error('vision SLC model unavailable: %s', error)
+            if dsp is not None:
+              dsp.close()
             core = None
           else:
             core.reset()
@@ -438,6 +451,8 @@ def main() -> None:
         cloudlog.error('vision SLC inference unavailable: %s', error)
         _send(pm, session=session, status='unavailable', stream=stream)
         client = None
+        if dsp is not None:
+          dsp.close()
         core = None
         continue
       sm.update(0)

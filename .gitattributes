@@ -70,3 +70,5 @@ openpilot/starpilot/tests/testdata/ford_mache_lead_departure.json.gz -text
 starpilot/assets/vision_models/vasm/*.so -text
 starpilot/assets/vision_models/vasm/*.dlc -text
 starpilot/assets/vision_models/vasm/dsp_runner -text
+starpilot/assets/vision_models/signs/*.dlc -text
+starpilot/assets/vision_models/vision_runner -text

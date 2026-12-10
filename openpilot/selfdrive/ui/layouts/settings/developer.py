@@ -2,6 +2,7 @@ from collections.abc import Callable
 
 from openpilot.common.params import Params
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, LABEL as HOLD_LABEL, DESCRIPTION as HOLD_DESCRIPTION
+from openpilot.starpilot import vision_dsp
 from openpilot.starpilot.car.hyundai.aol import ioniq6_alpha_long_available
 from openpilot.starpilot.car.ford.longitudinal_preferences import release_long_available as ford_release_long_available
 from opendbc.car.volkswagen.meb_modes import MEB_CARS, settings_capable as meb_settings_capable
@@ -99,6 +100,14 @@ class DeveloperLayout(Widget):
       initial_state=self._params.get_bool(HOLD_KEY), callback=self._on_always_hold, enabled=ui_state.is_offroad,
     )
 
+    self._dsp_toggles = {
+      feature: toggle_item(
+        vision_dsp.LABELS[feature], description=vision_dsp.DESCRIPTIONS[feature],
+        initial_state=self._params.get_bool(vision_dsp.KEYS[feature]),
+        callback=lambda state, feature=feature: self._on_dsp(feature, state), enabled=ui_state.is_offroad,
+      ) for feature in vision_dsp.KEYS
+    }
+
     self._ui_debug_toggle = toggle_item(
       lambda: tr("UI Debug Mode"),
       description="",
@@ -125,6 +134,7 @@ class DeveloperLayout(Widget):
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
       self._always_hold_toggle,
+      *self._dsp_toggles.values(),
       self._ui_debug_toggle,
       self._cellular_disabled_toggle,
     ], line_separator=True, spacing=0)
@@ -176,6 +186,7 @@ class DeveloperLayout(Widget):
       ("LateralManeuverMode", self._lat_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       (HOLD_KEY, self._always_hold_toggle),
+      *((vision_dsp.KEYS[feature], item) for feature, item in getattr(self, "_dsp_toggles", {}).items()),
       ("ShowDebugInfo", self._ui_debug_toggle),
       ("CellularDisabled", self._cellular_disabled_toggle),
     ):
@@ -187,6 +198,12 @@ class DeveloperLayout(Widget):
     if ui_state.is_offroad():
       self._params.put_bool(HOLD_KEY, state, block=True)
     self._always_hold_toggle.action_item.set_state(self._params.get_bool(HOLD_KEY))
+
+  def _on_dsp(self, feature: str, state: bool):
+    key = vision_dsp.KEYS[feature]
+    if ui_state.is_offroad():
+      self._params.put_bool(key, state, block=True)
+    self._dsp_toggles[feature].action_item.set_state(self._params.get_bool(key))
 
   def _on_enable_ui_debug(self, state: bool):
     self._params.put_bool("ShowDebugInfo", state, block=True)

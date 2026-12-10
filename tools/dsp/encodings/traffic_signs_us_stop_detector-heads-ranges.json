@@ -1,0 +1,1 @@
+{"activation_encodings": {"stop//head/detect/cv3.0/cv3.0.4/Conv_output_0": [{"bitwidth": 8, "min": -32.0, "max": 31.75, "offset": -128, "scale": 0.25, "is_symmetric": "False"}]}, "param_encodings": {}}

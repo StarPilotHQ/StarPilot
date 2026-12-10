@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from openpilot.common.params import Params
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY, LABEL as HOLD_LABEL, DESCRIPTION as HOLD_DESCRIPTION
+from openpilot.starpilot import vision_dsp
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.system.ui.widgets.scroller import NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle, BigParamControl, BigCircleParamControl, GreyBigButton
@@ -115,6 +116,12 @@ class DeveloperLayoutMici(NavScroller):
                                                     "Braking (AEB).")
     self._always_hold_toggle = BigToggle(HOLD_LABEL, initial_state=ui_state.params.get_bool(HOLD_KEY),
                                            toggle_callback=self._on_always_hold, description=HOLD_DESCRIPTION)
+    self._dsp_toggles = {
+      feature: BigToggle(vision_dsp.LABELS[feature], initial_state=ui_state.params.get_bool(vision_dsp.KEYS[feature]),
+                         toggle_callback=lambda state, feature=feature: self._on_dsp(feature, state),
+                         description=vision_dsp.DESCRIPTIONS[feature])
+      for feature in vision_dsp.KEYS
+    }
     self._navigation_toggle = BigParamControl("navigation (alpha)", "NavigationEnabled",
                                               description="Turn-by-turn navigation with a route map. Set a destination from comma connect.")
     self._debug_mode_toggle = BigParamControl("ui debug mode", "ShowDebugInfo",
@@ -132,6 +139,7 @@ class DeveloperLayoutMici(NavScroller):
       self._joystick_toggle,
       self._alpha_long_toggle,
       self._always_hold_toggle,
+      *self._dsp_toggles.values(),
       self._debug_mode_toggle,
       self._navigation_toggle,
       self._cellular_off_toggle,
@@ -144,11 +152,12 @@ class DeveloperLayoutMici(NavScroller):
       ("JoystickDebugMode", self._joystick_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       (HOLD_KEY, self._always_hold_toggle),
+      *((vision_dsp.KEYS[feature], item) for feature, item in self._dsp_toggles.items()),
       ("ShowDebugInfo", self._debug_mode_toggle),
       ("NavigationEnabled", self._navigation_toggle),
       ("CellularDisabled", self._cellular_off_toggle),
     )
-    onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle, self._always_hold_toggle)
+    onroad_blocked_toggles = (self._adb_toggle, self._joystick_toggle, self._always_hold_toggle, *self._dsp_toggles.values())
     release_blocked_toggles = (self._joystick_toggle, self._alpha_long_toggle, self._navigation_toggle)
 
     # Hide non-release toggles on release builds
@@ -201,6 +210,12 @@ class DeveloperLayoutMici(NavScroller):
     if ui_state.is_offroad():
       live_params(ui_state.params).put_bool(HOLD_KEY, state, block=True)
     self._always_hold_toggle.set_checked(ui_state.params.get_bool(HOLD_KEY))
+
+  def _on_dsp(self, feature: str, state: bool):
+    key = vision_dsp.KEYS[feature]
+    if ui_state.is_offroad():
+      live_params(ui_state.params).put_bool(key, state, block=True)
+    self._dsp_toggles[feature].set_checked(ui_state.params.get_bool(key))
 
   def _on_joystick_debug_mode(self, state: bool):
     live_params(ui_state.params).put_bool("JoystickDebugMode", state, block=True)

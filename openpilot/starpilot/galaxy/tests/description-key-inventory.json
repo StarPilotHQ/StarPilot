@@ -10,6 +10,7 @@
   "AlphaLongitudinalEnabled",
   "AlwaysAllowUploads",
   "AlwaysHoldEnhancedStops",
+  "SignReaderOnDSP",
   "AlwaysOnLateral",
   "AolBrakePauseSpeedMps",
   "BlindSpotMetrics",

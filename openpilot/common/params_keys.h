@@ -84,6 +84,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ReverseCruise", {PERSISTENT, BOOL, "0"}},
     {"ForceStops", {PERSISTENT, BOOL, "1"}},
     {"AlwaysHoldEnhancedStops", {PERSISTENT, BOOL, "0"}},
+    {"SignReaderOnDSP", {PERSISTENT, BOOL, "0"}},
     {"DriveModeProfiles", {PERSISTENT, BOOL, "0"}},
     {"DriveModeAcceleration", {PERSISTENT, BOOL, "1"}},
     {"DriveModeDeceleration", {PERSISTENT, BOOL, "1"}},

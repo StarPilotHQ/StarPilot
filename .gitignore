@@ -147,3 +147,4 @@ openpilot/starpilot/flm/_primitive_walk.cpp
 
 # Bundled VASM DSP runtime required by the spot-monitor backend.
 !starpilot/assets/vision_models/vasm/*.so
+!starpilot/assets/vision_models/*.so

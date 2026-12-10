@@ -104,7 +104,7 @@ class DeviceSettingsTest(unittest.TestCase):
     service = SimpleNamespace(call=Mock(side_effect=RuntimeError("off")))
     owner = DeviceSettingsOwner(self.params, lambda: self.parked, starport=lambda: service)
     self.assertEqual([row.key for row in owner.snapshot("developer").rows],
-                     [KEY, HOLD_KEY, DRIVER_MONITORING_RESET, CALIBRATION_RESET])
+                     [KEY, HOLD_KEY, "SignReaderOnDSP", DRIVER_MONITORING_RESET, CALIBRATION_RESET])
     self.assertNotIn("resets", PAGES)
     service.call.assert_not_called()
     self.assertEqual(owner.snapshot("starport_options").rows, ())
@@ -134,6 +134,24 @@ class DeviceSettingsTest(unittest.TestCase):
       path.write_bytes(raw)
       self.assertFalse(hold_selected(params))
       self.assertFalse(owner.apply(FeatureSettingsRequest(HOLD_KEY, raw, "On")))
+
+  def test_dsp_toggles_default_off_save_exactly_and_need_park(self):
+    from openpilot.common.params import Params, ParamKeyType
+    from openpilot.starpilot import vision_dsp
+    params = Params(str(self.params.root.parent / "dsp-params"))
+    owner = DeviceSettingsOwner(params, lambda: self.parked)
+    for feature, key in vision_dsp.KEYS.items():
+      self.assertEqual(params.get_type(key), ParamKeyType.BOOL)
+      self.assertIs(params.get_default_value(key), False)
+      row = next(row for row in owner.snapshot("developer").rows if row.key == key)
+      self.assertEqual((row.label, row.value, row.reason), (vision_dsp.LABELS[feature], "Off", vision_dsp.DESCRIPTIONS[feature]))
+      self.assertTrue(owner.apply(FeatureSettingsRequest(key, row.source, "On")))
+      self.assertTrue(vision_dsp.selected(feature, params))
+      self.parked = False
+      self.assertFalse(owner.apply(FeatureSettingsRequest(key, b"1", "Off")))
+      self.parked = True
+      self.assertTrue(owner.apply(FeatureSettingsRequest(key, b"1", "Off")))
+      self.assertFalse(vision_dsp.selected(feature, params))
 
   def test_default_off_strict_selection_and_vehicle_admission(self):
     self.assertEqual(self.owner.snapshot("developer").rows[0].value, "Off")
