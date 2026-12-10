@@ -280,7 +280,7 @@ class CarState(CarStateBase):
         buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
 
     if (self.CP.carFingerprint in (CAR.TOYOTA_PRIUS, CAR.TOYOTA_PRIUS_RETROFIT) or
-        self.CP.flags & (ToyotaFlags.LONG_FILTER | ToyotaFlags.FILTER_BUTTONS) or advert_owner):
+        self.CP.flags & (ToyotaFlags.RADAR_CAN_FILTER | ToyotaFlags.LONG_FILTER | ToyotaFlags.FILTER_BUTTONS) or advert_owner):
       prev_distance_button = self.distance_button
       if self.CP.flags & ToyotaFlags.FILTER_BUTTONS or advert_owner or prius_advert_filter.configured(self.CP):
         fresh = cp.advert_button_ns > 0 and 0 <= cp._last_update_nanos - cp.advert_button_ns <= 200_000_000
@@ -290,7 +290,7 @@ class CarState(CarStateBase):
         # A live gesture needs its source until the physical release arrives.
         cp_acc.message_states[0x343].ignore_alive = not self.distance_button
       else:
-        self.distance_button = (cp.vl["SDSU"]["FD_BUTTON"] if self.CP.flags & ToyotaFlags.LONG_FILTER
+        self.distance_button = (cp.vl["SDSU"]["FD_BUTTON"] if self.CP.flags & (ToyotaFlags.RADAR_CAN_FILTER | ToyotaFlags.LONG_FILTER)
                                 else cp_acc.vl["ACC_CONTROL"]["DISTANCE"])
       buttonEvents += create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise})
 
