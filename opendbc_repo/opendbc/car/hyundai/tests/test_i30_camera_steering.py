@@ -59,7 +59,13 @@ def test_i30_yields_to_factory_camera_before_sending_any_torque():
   (0, 0, False, True, (3, 0)),
   (1, 0, False, True, (3, 0)),
   (3, 0, False, True, (3, 0)),
-  (4, 0, False, True, (4, 0)),
+  (2, 0, False, True, (3, 0)),
+  (4, 0, False, True, (3, 0)),
+  (5, 0, False, True, (5, 0)),
+  (6, 0, False, True, (6, 0)),
+  (7, 0, False, True, (7, 0)),
+  (2, 4, False, True, (2, 4)),
+  (4, 0, True, True, (4, 0)),
   (1, 4, False, True, (1, 4)),
   (15, 15, False, True, (15, 15)),
   (0, 0, True, True, (0, 0)),
@@ -79,7 +85,7 @@ def test_i30_lkas_hud_uses_host_state_only_with_a_healthy_idle_camera(camera_sta
 
 
 
-@pytest.mark.parametrize("idle_state", (0, 1, 3))
+@pytest.mark.parametrize("idle_state", (0, 1, 2, 3, 4))
 def test_i30_replaces_15_15_only_after_a_healthy_steering_handoff(idle_state):
   ci = i30_interface()
   state = structs.CarState.new_message(vEgo=16, canValid=True)
