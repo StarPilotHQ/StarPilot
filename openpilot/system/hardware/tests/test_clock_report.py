@@ -27,27 +27,41 @@ class TestClockReport(TestCase):
   def test_snapshot_flags_slow_cluster(self):
     with TemporaryDirectory() as d:
       cpu, gpu = self.tree(Path(d), '1209600')
-      state = clocks.snapshot(cpu, gpu)
+      state = clocks.snapshot(cpu, gpu, cpu / 'devfreq')
     self.assertEqual(state['slow'], ['policy4'])
     self.assertEqual(state['online'], '0-7')
     self.assertEqual(state['policies']['policy4']['related_cpus'], '4 5 6 7')
     self.assertEqual(state['gpu']['clock'], '710000000')
     self.assertIsNone(state['gpu']['max_clock'])
 
+  def test_snapshot_flags_unpinned_memory_buses(self):
+    with TemporaryDirectory() as d:
+      cpu, gpu = self.tree(Path(d), '1689600')
+      devfreq = Path(d) / 'devfreq'
+      for bus, governor, cur in (('soc:qcom,cpubw', 'performance', '14236'), ('soc:qcom,memlat-cpu4', 'mem_latency', '6881'),
+                                 ('soc:qcom,l3-cpu4', 'cpufreq', '300000000')):
+        write(devfreq / bus / 'governor', governor)
+        write(devfreq / bus / 'cur_freq', cur)
+        write(devfreq / bus / 'max_freq', '14236' if bus == 'soc:qcom,cpubw' else cur)
+      write(devfreq / 'soc:qcom,cpubw' / 'cur_freq', '1525')
+      state = clocks.snapshot(cpu, gpu, devfreq)
+    self.assertEqual(state['slow'], ['soc:qcom,cpubw', 'soc:qcom,memlat-cpu4'])
+    self.assertEqual(state['buses']['soc:qcom,l3-cpu4']['governor'], 'cpufreq')
+
   def test_snapshot_normal_clusters(self):
     with TemporaryDirectory() as d:
       cpu, gpu = self.tree(Path(d), '1689600')
-      self.assertEqual(clocks.snapshot(cpu, gpu)['slow'], [])
+      self.assertEqual(clocks.snapshot(cpu, gpu, cpu / 'devfreq')['slow'], [])
 
   def test_lowered_limit_still_counts_as_slow(self):
     with TemporaryDirectory() as d:
       cpu, gpu = self.tree(Path(d), '1209600')
       write(cpu / 'cpufreq' / 'policy4' / 'scaling_max_freq', '1209600')
-      self.assertEqual(clocks.snapshot(cpu, gpu)['slow'], ['policy4'])
+      self.assertEqual(clocks.snapshot(cpu, gpu, cpu / 'devfreq')['slow'], ['policy4'])
 
   def test_missing_files(self):
     with TemporaryDirectory() as d:
-      state = clocks.snapshot(Path(d) / 'cpu', Path(d) / 'gpu')
+      state = clocks.snapshot(Path(d) / 'cpu', Path(d) / 'gpu', Path(d) / 'devfreq')
     self.assertEqual(state['policies'], {})
     self.assertIsNone(state['online'])
 

@@ -4,6 +4,9 @@ from openpilot.common.swaglog import cloudlog
 
 CPU = Path('/sys/devices/system/cpu')
 GPU = Path('/sys/class/kgsl/kgsl-3d0')
+DEVFREQ = Path('/sys/class/devfreq')
+BUSES = ('soc:qcom,cpubw', 'soc:qcom,memlat-cpu4', 'soc:qcom,l3-cpu4')
+PINNED_BUSES = ('soc:qcom,cpubw', 'soc:qcom,memlat-cpu4')
 FIRST_DELAY = 5.
 INTERVAL = 30.
 SLOW_RATIO = .9
@@ -24,7 +27,7 @@ def _int(value: str | None) -> int | None:
     return None
 
 
-def snapshot(cpu: Path = CPU, gpu: Path = GPU) -> dict:
+def snapshot(cpu: Path = CPU, gpu: Path = GPU, devfreq: Path = DEVFREQ) -> dict:
   policies = {}
   slow = []
   for policy in sorted(cpu.glob('cpufreq/policy*')):
@@ -38,7 +41,15 @@ def snapshot(cpu: Path = CPU, gpu: Path = GPU) -> dict:
   gpu_state = {key: _read(gpu / name) for key, name in
                (('clock', 'gpuclk'), ('max_clock', 'max_gpuclk'), ('governor', 'devfreq/governor'),
                 ('min_pwrlevel', 'min_pwrlevel'), ('max_pwrlevel', 'max_pwrlevel'))}
-  return {'online': _read(cpu / 'online'), 'policies': policies, 'gpu': gpu_state, 'slow': slow}
+  buses = {}
+  for bus in BUSES:
+    state = {key: _read(devfreq / bus / key) for key in ('governor', 'cur_freq', 'max_freq')}
+    buses[bus] = state
+    cur, top = _int(state['cur_freq']), _int(state['max_freq'])
+    if bus in PINNED_BUSES and state['governor'] is not None and (state['governor'] != 'performance' or
+                                                                 (cur is not None and top and cur < top * SLOW_RATIO)):
+      slow.append(bus)
+  return {'online': _read(cpu / 'online'), 'policies': policies, 'gpu': gpu_state, 'buses': buses, 'slow': slow}
 
 
 class ClockReport:
