@@ -1021,20 +1021,20 @@ class TransportPauseFeedback:
 
   def _angle_stop_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, latched, producer):
     from opendbc.car.hyundai.canfd_angle_aol import qualified, temporary_restriction
+    from opendbc.car.mazda.stock_aol import qualified as mazda_qualified, temporary_restriction as mazda_restriction
     from opendbc.car.subaru.stock_aol import temporary_restriction as subaru_restriction
 
     from opendbc.car.hyundai.values import CAR
 
-    # Mazda is handled by _mazda_restricted_lateral_current.
+    # GEN1 Mazda only (stock_aol.qualified); GEN2 is handled by _mazda_restricted_lateral_current.
     ccnc_stop = bool((cs.standstill or 0 <= cs.vEgoRaw <= .3) and cp.openpilotLongitudinalControl and
       cp.carFingerprint in (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE) and not cs.accFaulted and not cs.steeringDisengage)
     combined_stop = bool(ccnc_stop and axis.desiredLongitudinal and axis.longitudinalActive)
     pending_stop = bool(ccnc_stop and axis.desiredLongitudinal and not axis.longitudinalActive and not axis.lateralActive)
     subaru_stop = cs.standstill and subaru_restriction(cp, cs)
-    if (not (qualified(cp, marked_only=True) or subaru_stop or ccnc_stop) or
+    if (not (qualified(cp, marked_only=True) or mazda_qualified(cp, marked_only=True) or subaru_stop or ccnc_stop) or
       not subaru_stop_drive_gear(cp, cs.gearShifter, subaru_stop) or
-      not (temporary_restriction(cp, cs) or subaru_stop) or
-      cs.steerFaultTemporary or cs.steerFaultPermanent or
+      not (temporary_restriction(cp, cs) or mazda_restriction(cp, cs) or subaru_stop) or cs.steerFaultTemporary or cs.steerFaultPermanent or
       not latched or self.failed or self.paused or self.pending_event or self.retention_started_ns or
       not (self.lateral_only_baseline or ccnc_stop) or not self.lateral_inventory or not self.lateral_baseline_ns or
       not self.session or axis.sessionId != self.session or str(axis.faultReason) != 'none' or
@@ -1091,11 +1091,13 @@ class TransportPauseFeedback:
     longitudinal with controls allowed. A TI2 pause or a low-speed restriction while
     moving with longitudinal engaged is not covered.
     """
-    from opendbc.car.mazda.stock_aol import admitted, temporary_restriction, within_restriction_grace
+    from opendbc.car.mazda.stock_aol import gen2_qualified, temporary_restriction, within_restriction_grace
     from opendbc.car.structs import car
+    # GEN2 only: upstream's own GEN1 stock path (retain_pending_restriction and the EPS
+    # recovery in temporary_steering) owns GEN1 restrictions.
     combined_stop = bool(axis.desiredLongitudinal and axis.longitudinalActive and not cs.accFaulted and
       (_mazda_combined_stopped(cp, cs) or within_restriction_grace(self.mazda_stopped_ns, now_ns)))
-    if (not admitted(cp, marked_only=True) or not latched or self.failed or self.paused or self.pending_event or
+    if (not gen2_qualified(cp, marked_only=True) or not latched or self.failed or self.paused or self.pending_event or
         self.retention_started_ns or cs.steerFaultPermanent or not cs.canValid or cs.canTimeout or
         cs.gearShifter != car.CarState.GearShifter.drive or
         not (temporary_restriction(cp, cs) or combined_stop or within_restriction_grace(self.mazda_restricted_ns, now_ns)) or
