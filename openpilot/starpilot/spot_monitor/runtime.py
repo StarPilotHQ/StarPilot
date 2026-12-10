@@ -224,6 +224,7 @@ class VASMRuntime:
     self.last_inference_duration_ns = 0
     self.waiting_for_frame = False
     self.waiting_since_ns = 0
+    self._health_sequence, self._health_ns = 0, 0  # results since the last minute summary
     self._crops: dict[str, np.ndarray] = {}
     self.last_side_mono_ns = {"left": 0, "right": 0}
     self.side_frame_id = {"left": 0, "right": 0}
@@ -231,15 +232,16 @@ class VASMRuntime:
     self.status = "disabled"
     self.last_diagnostic_ns: int | None = None
 
-  def _diagnostic(self, now_ns: int, status: str, reason: str, **details) -> None:
+  def _diagnostic(self, now_ns: int, status: str, reason: str, **details) -> bool:
     # One shared budget also bounds noisy fail/recover cycles. Successful
     # inference gets only a minute summary; observations already carry scores.
     interval = HEALTH_INTERVAL_NS if status == "valid" else DIAGNOSTIC_INTERVAL_NS
     if self.last_diagnostic_ns is not None and 0 <= now_ns - self.last_diagnostic_ns < interval:
-      return
+      return False
     self.last_diagnostic_ns = now_ns
     cloudlog.event("vasm.status", status=status, reason=reason,
                    settings_fingerprint=self.saved.fingerprint, cores=list(self.inference_cores), **details)
+    return True
 
   def _reset(self, status: str, now_ns: int, *, reason: str = "", **details) -> None:
     if reason:
@@ -254,6 +256,7 @@ class VASMRuntime:
     self.session = uuid.uuid4().hex if changed else self.session
     if changed:
       self.sequence = 0
+      self._health_sequence, self._health_ns = 0, 0
     self.last_pair_offset_ns = None
     self.last_frame_id = -1
     self.waiting_for_frame = False
@@ -453,11 +456,14 @@ class VASMRuntime:
       self.sequence += 1
       observation = self._observation("valid", after[0], after[1], eof_boot_ns, frame_id, side, state)
       self.emit(observation)
-      self._diagnostic(after[0], "valid", "inference_ok", frame_id=frame_id,
+      results_per_s = ((self.sequence - self._health_sequence) / ((after[0] - self._health_ns) / 1e9)
+                       if self._health_ns and after[0] > self._health_ns else None)
+      if self._diagnostic(after[0], "valid", "inference_ok", frame_id=frame_id, results_per_s=results_per_s,
                        frame_age_ms=(after[1] - eof_boot_ns) / 1e6, inference_ms=(after[0] - pair[0]) / 1e6,
                        interval_ms=interval_ns / 1e6, left_confidence=state.display_left_confidence,
                        right_confidence=state.display_right_confidence,
-                       backend="snpe_dsp", batch=2)
+                       backend="snpe_dsp", batch=2):
+        self._health_sequence, self._health_ns = self.sequence, after[0]
       return observation
     except Exception as error:
       self._reset("unavailable", now_ns, reason="exception", detail=str(error), error=True)
