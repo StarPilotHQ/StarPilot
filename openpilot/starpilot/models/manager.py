@@ -24,7 +24,7 @@ from urllib.request import urlopen
 from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_ID, CHRONOS_SHA256, CHRONOS_SIZE
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
-  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, model_entries,
+  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, PREVIOUS_CRUMBLY_SHA256, model_entries,
 )
 
 RESOURCE_URL = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve"
@@ -341,7 +341,10 @@ def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: b
   prefs = randomize_next_start(chestnut_available, root=root) if randomize else preferences(root)
   entries = catalog(root)
   small, big = prefs["small"], prefs["big"]
-  small_path = verified_artifact(small, entries, root)
+  # An older cached catalog and download must not take precedence over the
+  # bundled rebuild of the same Crumbly model.
+  retired_crumbly = small == DEFAULT_SMALL and entries[small].get("artifact_sha256") == PREVIOUS_CRUMBLY_SHA256
+  small_path = None if retired_crumbly else verified_artifact(small, entries, root)
   shipped = small == DEFAULT_SMALL and small_path is None
   if shipped:
     small_path = shipped_default()
