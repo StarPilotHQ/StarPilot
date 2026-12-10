@@ -63,6 +63,7 @@ class CANFDLfaStatus:
     self.sportage_host_active_ns = 0
     self.sportage_fault_ns = 0
     self.sportage_popup_sample_ns = 0
+    self.sportage_popup_sample = None
     self.last_packet_ns = 0
     self.counter = None
     self.body = None
@@ -281,16 +282,26 @@ class CANFDLfaStatus:
     normal = body is not None and indication < 4 and not (body[6] & 0xF0 or body[7] >> 4 == 15)
     if not healthy or not self.camera_integrity or not eps_fresh or not self.eps_healthy or not (normal or qualified_warning):
       self.popup_last_applied_ns = self.sportage_popup_sample_ns = 0
+      self.sportage_popup_sample = None
       return False
     if self.sportage_hybrid_handoff:
       sample = cluster_source.current(now_ns) if cluster_source is not None else None
       popup_stamp = cluster_source.observed_ns if sample is not None and sample[4] & 7 == 3 else 0
       if qualified_warning and self.sportage_fault_ns:
         self.sportage_popup_sample_ns = popup_stamp
+        self.sportage_popup_sample = sample if popup_stamp else None
         return True
-      if normal and 0 < popup_stamp == self.sportage_popup_sample_ns:
-        return True
+      if normal and self.sportage_popup_sample_ns and popup_stamp:
+        previous = self.sportage_popup_sample
+        delta_ns = popup_stamp - self.sportage_popup_sample_ns
+        if delta_ns == 0:
+          return True
+        if (not active and not self.eps_active and previous is not None and
+            40_000_000 <= delta_ns <= 60_000_000 and now_ns <= self.sportage_popup_sample_ns + DISPLAY_RELEASE_NS and
+            sample[2] == (previous[2] + 1) % 256 and sample[3:] == previous[3:]):
+          return True
       self.sportage_popup_sample_ns = 0
+      self.sportage_popup_sample = None
     if active and self.eps_active and 0 < self.request_since_ns <= self.eps_active_since_ns:
       self.popup_last_applied_ns = now_ns
       return True

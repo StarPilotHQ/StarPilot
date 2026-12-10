@@ -1199,3 +1199,41 @@ def test_sportage_filters_only_the_same_popup_during_camera_recovery(clock, new_
   if new_sample:
     sample.observed_ns = clock[0]
   assert source.owns_disengage_popup(False, clock[0], healthy=True, cluster_source=sample) == (not new_sample)
+
+
+@pytest.mark.parametrize('delta,counter,payload,eps_active,healthy,owned', (
+  (50, 0x62, b'\x07\x03', False, True, True),
+  (50, 0x63, b'\x07\x03', False, True, False),
+  (50, 0x62, b'\x02\x03', False, True, False),
+  (50, 0x62, b'\x07\x05', False, True, False),
+  (50, 0x62, b'\x07\x03', True, True, False),
+  (50, 0x62, b'\x07\x03', False, False, False),
+  (90, 0x62, b'\x07\x03', False, True, False),
+))
+def test_sportage_recovery_owns_one_contiguous_identical_popup(clock, delta, counter, payload, eps_active, healthy, owned):
+  from types import SimpleNamespace
+
+  packer = CANPacker(DBC[CAR.KIA_SPORTAGE_5TH_GEN][Bus.pt])
+  source = CANFDLfaStatus(2, sportage_hybrid_handoff=True)
+  source.eps_healthy = source.camera_integrity = True
+  source.eps_observed_ns = source.observed_ns = clock[0]
+  source.body = template(packer, 2, 1, warning=15)[1]
+  source.sportage_fault_ns = clock[0]
+  sample = SimpleNamespace(observed_ns=clock[0], body=b'\x00\x00\x61\x07\x03' + bytes(11))
+  sample.current = lambda _: sample.body
+  assert source.owns_disengage_popup(False, clock[0], healthy=True, qualified_warning=True, cluster_source=sample)
+
+  clock[0] += delta * 1_000_000
+  sample.observed_ns = clock[0]
+  sample.body = bytes((0, 0, counter)) + payload + bytes(11)
+  source.eps_active = eps_active
+  source.body = template(packer, 2, 2)[1]
+  source.eps_observed_ns = source.observed_ns = clock[0]
+  source.sportage_fault_ns = 0
+  assert source.owns_disengage_popup(False, clock[0], healthy=healthy, cluster_source=sample) == owned
+  if owned:
+    clock[0] += 50_000_000
+    sample.observed_ns = clock[0]
+    sample.body = b'\x00\x00\x63\x07\x03' + bytes(11)
+    source.eps_observed_ns = source.observed_ns = clock[0]
+    assert not source.owns_disengage_popup(False, clock[0], healthy=True, cluster_source=sample)
