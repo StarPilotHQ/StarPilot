@@ -5,7 +5,7 @@ import pytest
 from openpilot.common.test import require_value
 from openpilot.common.file_chunker import package_file
 from openpilot.starpilot.models import manager
-from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, DEFAULT_SMALL, DEFAULT_SMALL_SHA256
+from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, DEFAULT_SMALL, DEFAULT_SMALL_SHA256, PREVIOUS_CRUMBLY_SHA256
 
 
 def test_unset_small_loads_shipped_cheddar_with_v16_parser(tmp_path, monkeypatch):
@@ -55,6 +55,17 @@ def test_verified_download_precedes_shipped_default(tmp_path, monkeypatch):
   selected = manager.resolve_runtime(False, root=tmp_path)
   assert selected.small_path == path
   assert selected.small_sha256 == "download-hash"
+
+
+def test_older_cached_crumbly_does_not_override_the_bundled_rebuild(tmp_path, monkeypatch):
+  monkeypatch.setattr(manager, "catalog", lambda _: {DEFAULT_SMALL: {"artifact_sha256": PREVIOUS_CRUMBLY_SHA256, "version": "v16"}})
+  monkeypatch.setattr(manager, "verified_artifact", lambda *args: tmp_path / "old.pkl")
+  shipped = tmp_path / "shipped.pkl"
+  monkeypatch.setattr(manager, "shipped_default", lambda: shipped)
+  selected = manager.resolve_runtime(False, root=tmp_path)
+  assert selected.small_id == DEFAULT_SMALL
+  assert selected.small_path == shipped
+  assert selected.small_sha256 == DEFAULT_SMALL_SHA256
 
 
 @pytest.mark.parametrize("damage", [None, "bytes", "size", "missing"])

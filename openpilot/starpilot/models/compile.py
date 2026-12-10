@@ -476,7 +476,8 @@ def make_run_stateful_supercombo(model_runner, metadata):
     if metadata.get('mapped_image_input', False):
       if mapped_gpu_image is None:
         raise ValueError('Mapped stateful image queue is missing')
-      image = warped.to('CPU').realize().to(Device.DEFAULT)
+      # Keep the warped image on-device when the warp and policy share a device.
+      image = warped if warped.device == Device.DEFAULT else warped.to('CPU').realize().to(Device.DEFAULT)
       image = mapped_gpu_image.assign(image).realize()
     else:
       image = warped.to(Device.DEFAULT)
