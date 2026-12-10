@@ -8,6 +8,9 @@ a frame. Priorities, highest first:
   2. The active route's corridor.
   3. Offline areas, only on Wi-Fi or Ethernet.
 
+While the 3D drive render is on, building and traffic-control tiles follow the same order: around the car, the start
+of the route, then the middle of each offline area on Wi-Fi, so a drive without a connection still has them.
+
 Every request counts toward the month's Mapbox usage shown in Galaxy.
 """
 
@@ -45,6 +48,9 @@ TRIM_INTERVAL_S = 300.0
 LAYOUT_CHECK_S = 15.0
 FAILURE_NETWORK, FAILURE_KEY, FAILURE_SERVER, FAILURE_BUDGET = "network", "key", "server", "budget"
 BUDGET_RECHECK_S = 3600.0
+BUILDING_ROUTE_LIMIT = 400                                    # z15 tiles along the start of the route
+BUILDING_AREA_MAX_KM = 15.0                                   # building tiles only this far from an area's centre
+BUILDING_PREFETCH_MAX_BYTES = building_tiles.STORE_MAX_BYTES * 3 // 4  # room left for the tiles around the car
 
 
 @dataclass
@@ -248,6 +254,12 @@ class TileDaemon:
     self.sizes = dict.fromkeys(("saved", "driven", "cache"), 0)
     self.buildings_root = building_tiles.buildings_root()
     self.building_retry: dict[TileKey, float] = {}
+    self.building_bytes: int | None = None
+    self.building_route: list[TileKey] = []
+    self.building_route_index = 0
+    self.building_areas: list[TileKey] = []
+    self.building_areas_key: tuple | None = None
+    self.building_areas_index = 0
 
   # ---- planning
 
@@ -269,6 +281,9 @@ class TileDaemon:
       self.route_key = route_key
       self.route_plan = corridor_tiles(env.route) if len(env.route) >= 2 else []
       self.route_index = 0
+      self.building_route = corridor_tiles(env.route, zoom=building_tiles.BUILDING_ZOOM,
+                                           limit=BUILDING_ROUTE_LIMIT) if len(env.route) >= 2 else []
+      self.building_route_index = 0
 
     areas = {area["id"]: area for area in self.state.areas()}
     removed = [area_id for area_id in self.known_areas if area_id not in areas]
@@ -285,6 +300,18 @@ class TileDaemon:
       if progress is None or _shape(progress.area) != _shape(area) or retry:
         self.progress[area_id] = AreaProgress(area, self.store, refresh=stale)
     self.known_areas = areas
+    areas_key = tuple(sorted((area_id, _shape(area)) for area_id, area in areas.items()))
+    if areas_key != self.building_areas_key:
+      self.building_areas_key = areas_key
+      seen: set[TileKey] = set()
+      self.building_areas = []
+      for area in areas.values():
+        radius_m = min(area["radiusKm"], BUILDING_AREA_MAX_KM) * 1000.0
+        for key in building_tiles.wanted_tiles(area["latitude"], area["longitude"], radius_m):
+          if key not in seen:
+            seen.add(key)
+            self.building_areas.append(key)
+      self.building_areas_index = 0
 
   # ---- work
 
@@ -362,6 +389,12 @@ class TileDaemon:
       elif self.fetcher.blocked:
         self.route_index -= 1
       return 0.0
+    if env.buildings and self._building_room():
+      key, self.building_route_index = self._next_building(self.building_route, self.building_route_index)
+      if key is not None:
+        if self._fetch_building(key, env):
+          self.building_route_index += 1
+        return 0.0
     if env.network != "wifi":
       return None
     if self.saved_full_at == self.sizes["saved"]:
@@ -408,7 +441,18 @@ class TileDaemon:
         progress.index += 1
         progress.retry_after = self.clock() + SERVER_BACKOFF_S
       return 0.0
-    return None
+    if not env.buildings or not self._building_room():
+      return None
+    key, self.building_areas_index = self._next_building(self.building_areas, self.building_areas_index)
+    if key is None:
+      return None
+    wait = AREA_INTERVAL_S - (self.clock() - self.last_area_fetch)
+    if wait > 0:
+      return wait
+    self.last_area_fetch = self.clock()
+    if self._fetch_building(key, env):
+      self.building_areas_index += 1
+    return 0.0
 
   def _building_step(self, env: Environment) -> bool:
     """Fetch one missing building tile near the car while the 3D drive render is on. True when one was tried."""
@@ -418,11 +462,36 @@ class TileDaemon:
     for key in building_tiles.wanted_tiles(*env.position):
       if now < self.building_retry.get(key, 0.0) or building_tiles.tile_path(self.buildings_root, key).is_file():
         continue
-      data = self.fetcher.fetch_buildings(key, env.token)
-      if data is None or not building_tiles.write_tile(self.buildings_root, key, data):
-        self.building_retry[key] = now + SERVER_BACKOFF_S
+      self._fetch_building(key, env)
       return True
     return False
+
+  def _building_room(self) -> bool:
+    if self.building_bytes is None:
+      self.building_bytes = building_tiles.store_size(self.buildings_root)
+    return self.building_bytes < BUILDING_PREFETCH_MAX_BYTES
+
+  def _next_building(self, keys: list[TileKey], index: int) -> tuple[TileKey | None, int]:
+    """The first key from index on that is neither stored nor waiting out a failure, and its index."""
+    now = self.clock()
+    while index < len(keys):
+      key = keys[index]
+      if now >= self.building_retry.get(key, 0.0) and not building_tiles.tile_path(self.buildings_root, key).is_file():
+        return key, index
+      index += 1
+    return None, index
+
+  def _fetch_building(self, key: TileKey, env: Environment) -> bool:
+    """Fetch and store one building tile. False only when the fetcher is blocked and the tile should be tried again."""
+    data = self.fetcher.fetch_buildings(key, env.token)
+    if data is not None and building_tiles.write_tile(self.buildings_root, key, data):
+      if self.building_bytes is not None:
+        self.building_bytes += len(data)
+      return True
+    if self.fetcher.blocked:
+      return False
+    self.building_retry[key] = self.clock() + SERVER_BACKOFF_S
+    return True
 
   def sweep_saved(self) -> None:
     """Tiles of deleted areas become ordinary cache."""
@@ -451,7 +520,7 @@ class TileDaemon:
     self.sizes["cache"] = self.store.trim("cache", CACHE_MAX_BYTES)
     self.sizes["driven"] = self.store.trim("driven", DRIVEN_MAX_BYTES)
     self.sizes["saved"] = self.store.size("saved")
-    building_tiles.trim(self.buildings_root)
+    self.building_bytes = building_tiles.trim(self.buildings_root)
     self.usage.flush()
 
   def status(self, env: Environment, *, force: bool = False) -> None:

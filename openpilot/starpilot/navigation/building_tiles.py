@@ -2,7 +2,7 @@
 drive render.
 
 Mapbox Streets carries buildings (an outline and a height each) only from zoom 15, so they are fetched per z15
-tile, separately from the z14 road-line tiles, and only around the car while the 3D drive render is on. This
+tile, separately from the z14 road-line tiles, and only while the 3D drive render is on. This
 module keeps each tile's building layer as a small compact file; ``navtilesd`` owns the downloads and the
 render reads the files.
 
@@ -287,12 +287,19 @@ def write_tile(root: Path, key: TileKey, data: bytes) -> bool:
     return False
 
 
-def trim(root: Path, max_bytes: int = STORE_MAX_BYTES) -> None:
-  """Delete the least recently written tiles past max_bytes."""
+def store_size(root: Path) -> int:
+  try:
+    return sum(p.stat().st_size for p in root.glob("*/*/*.bt"))
+  except OSError:
+    return 0
+
+
+def trim(root: Path, max_bytes: int = STORE_MAX_BYTES) -> int:
+  """Delete the least recently written tiles past max_bytes. Returns the bytes left."""
   try:
     files = [(p.stat().st_mtime, p.stat().st_size, p) for p in root.glob("*/*/*.bt")]
   except OSError:
-    return
+    return 0
   total = sum(size for _, size, _ in files)
   for _, size, path in sorted(files):
     if total <= max_bytes:
@@ -302,3 +309,4 @@ def trim(root: Path, max_bytes: int = STORE_MAX_BYTES) -> None:
       total -= size
     except OSError:
       pass
+  return total

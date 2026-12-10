@@ -392,3 +392,69 @@ def test_building_tiles_are_fetched_near_the_car_only_while_the_3d_view_is_on(tm
   before = len(d.fetcher.session.urls)
   run(d, env)
   assert len(d.fetcher.session.urls) == before, "stored tiles are not fetched again"
+
+
+def building_daemon(tmp_path):
+  from openpilot.starpilot.navigation.tests.test_building_tiles import HOUSE, building_mvt
+  d = daemon(tmp_path, Session(body=building_mvt([([HOUSE], {"height": 9.0})])))
+  d.buildings_root = tmp_path / "buildings"
+  return d
+
+
+def stored_buildings(d):
+  return {TileKey(int(p.parts[-3]), int(p.parts[-2]), int(p.stem)) for p in d.buildings_root.glob("*/*/*.bt")}
+
+
+def test_offline_area_building_tiles_download_on_wifi_while_the_3d_view_is_on(tmp_path, monkeypatch):
+  from openpilot.starpilot.navigation import building_tiles
+  monkeypatch.setattr(navtilesd, "BUILDING_AREA_MAX_KM", 1.0)
+  d = building_daemon(tmp_path)
+  area = OfflineState(tmp_path).add_area({"latitude": 36.1147, "longitude": -115.1728, "radiusKm": 2, "name": "Strip"})
+  run(d, Environment(token="pk.test", network="wifi"))
+  assert stored_buildings(d) == set(), "3D view off: no building requests"
+  run(d, Environment(token="pk.test", network="cellular", buildings=True))
+  assert stored_buildings(d) == set(), "areas wait for Wi-Fi"
+  run(d, Environment(token="pk.test", network="wifi", buildings=True))
+  assert all(d.store.has("saved", key) for key in area_tiles(area)), "road tiles of the area come first"
+  wanted = set(building_tiles.wanted_tiles(36.1147, -115.1728, 1000.0))
+  assert wanted and stored_buildings(d) == wanted, "only the capped radius around the centre"
+  fetched = len(d.fetcher.session.urls)
+  run(d, Environment(token="pk.test", network="wifi", buildings=True))
+  assert len(d.fetcher.session.urls) == fetched, "stored building tiles are not fetched again"
+
+
+def test_route_building_tiles_are_prefetched_up_to_the_limit(tmp_path, monkeypatch):
+  from openpilot.starpilot.navigation import building_tiles
+  from openpilot.starpilot.navigation.road_tiles import corridor_tiles
+  monkeypatch.setattr(navtilesd, "BUILDING_ROUTE_LIMIT", 12)
+  d = building_daemon(tmp_path)
+  route = [(36.10, -115.17), (36.30, -115.17)]
+  run(d, Environment(token="pk.test", network="cellular", route=route))
+  assert stored_buildings(d) == set()
+  run(d, Environment(token="pk.test", network="cellular", buildings=True, route=route))
+  assert stored_buildings(d) == set(corridor_tiles(route, zoom=building_tiles.BUILDING_ZOOM, limit=12))
+
+
+def test_building_prefetch_stops_at_its_share_of_the_store(tmp_path, monkeypatch):
+  monkeypatch.setattr(navtilesd, "BUILDING_PREFETCH_MAX_BYTES", 1)
+  d = building_daemon(tmp_path)
+  OfflineState(tmp_path).add_area({"latitude": 36.1147, "longitude": -115.1728, "radiusKm": 2})
+  run(d, Environment(token="pk.test", network="wifi", buildings=True, route=[(36.10, -115.17), (36.30, -115.17)]))
+  assert len(stored_buildings(d)) == 1, "one tile fills the share; nothing more is prefetched"
+  d.last_trim = -1e9
+  d.maintain()
+  assert d.building_bytes == sum(p.stat().st_size for p in d.buildings_root.glob("*/*/*.bt"))
+
+
+def test_building_prefetch_retries_after_a_blocked_fetch(tmp_path, monkeypatch):
+  d = building_daemon(tmp_path)
+  route = [(36.10, -115.17), (36.12, -115.17)]
+  env = Environment(token="pk.test", network="cellular", buildings=True, route=route)
+  d.plan(env)
+  monkeypatch.setattr(d, "_route_job", lambda: None)
+  d.fetcher.session.error = requests.ConnectionError()
+  assert d.step(env) == 0.0 and d.building_route_index == 0, "a blocked fetch keeps its place"
+  d.fetcher.session.error = None
+  d.clock.now += navtilesd.NETWORK_BACKOFF_S + 1
+  run(d, env)
+  assert d.building_route[0] in stored_buildings(d)
