@@ -41,7 +41,7 @@ def test_actual_native_wake_gpu_is_onroad_only_and_manual_off_wins(started, load
   device._prev_timed_out = False
   device._interactive_timeout_callbacks = []
   device._wake_touch_active = False
-  device._display_preferences = DisplayPreferences(keep_screen_on_gpu_loading=True, turn_off_screen=True)
+  device._display_preferences = DisplayPreferences(keep_screen_on_gpu_loading=True, auto_screen_off=True)
   device._set_awake = Mock()
   ui = NS(started=started, ignition=False, chestnut_loading=loading, sm=NS(valid={}, alive={}))
   with (
