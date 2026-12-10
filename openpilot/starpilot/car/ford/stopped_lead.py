@@ -15,13 +15,16 @@ MIN_DISTANCE = 3.
 DISTANCE_MARGIN = 3.
 MIN_BRAKE = .16
 MAX_BRAKE = .26
+HOLD_MARGIN = 6.5  # m
 
 
 def owner_for(cp, stop_distance):
   try:
-    if (cp.brand == 'ford' and cp.carFingerprint == CAR.FORD_MUSTANG_MACH_E_MK1 and
-        cp.openpilotLongitudinalControl and qualified(cp)):
-      return RollingStoppedLead(stop_distance)
+    if cp.brand == 'ford' and cp.openpilotLongitudinalControl and qualified(cp):
+      if cp.carFingerprint == CAR.FORD_MUSTANG_MACH_E_MK1:
+        return RollingStoppedLead(stop_distance)
+      if cp.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1:
+        return StandstillStoppedLead(stop_distance)
   except (AttributeError, TypeError, ValueError):
     pass
   return None
@@ -50,6 +53,9 @@ class RollingStoppedLead:
     brake = min(max(MIN_BRAKE + .06 * distance_factor + .02 * speed_factor + .02 * delta_factor, MIN_BRAKE), MAX_BRAKE)
     return -brake if accel_min >= 0. else max(accel_min, -brake)
 
+  def hold(self, lead):
+    return False
+
   def sample(self, sm, *, now_ns, drive_id, target, stopping, accel_min, active):
     try:
       car = sm['carState']
@@ -76,6 +82,8 @@ class RollingStoppedLead:
         self.rolling = False
       elif speed > MAX_EGO_SPEED:
         self.rolling = True
+      if not self.rolling and speed <= MAX_EGO_SPEED and any(self.hold(lead) for lead in leads):
+        return min(target, 0.), True
       # The original stopped-car departure owner remains responsible after an
       # actual standstill. Missing history cannot invent a new rolling approach.
       if not self.rolling or speed > MAX_EGO_SPEED:
@@ -85,3 +93,10 @@ class RollingStoppedLead:
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       self.reset()
       return target, stopping
+
+
+# Lightning: creeping toward the planner's gap flips should_stop, restarting the stopping brake ramp from zero
+class StandstillStoppedLead(RollingStoppedLead):
+  def hold(self, lead):
+    return bool(lead.present and (lead.radar or lead.modelProb >= MIN_MODEL_PROB) and abs(lead.yRel) <= MAX_LATERAL_OFFSET and
+                max(float(lead.vLead), 0.) <= MAX_LEAD_SPEED and lead.dRel <= self.stop_distance + HOLD_MARGIN)
