@@ -7,7 +7,8 @@ from openpilot.starpilot.lateral import hkg_vehicle_shaping as shaping
 
 from openpilot.starpilot.lateral.hkg_torque_policy import HKGShapedTorquePolicy, supported_torque_cp
 
-EV6_HDA2_EXTRA_CENTER_DAMPING = 0.14
+EV6_HDA2_EXTRA_CENTER_DAMPING = 0.26
+EV6_HDA2_HIGHWAY_PHASE_BLEND = .88
 
 
 PROFILES = {
@@ -134,6 +135,12 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         curve_weight = float(np.interp(abs(setpoint), (.65, 1., 2.5, 3.1), (0., 1., 1., 0.)))
         steady_scale = shaping.get_kia_ev6_ff_scale(setpoint, 0.0, speed)
         ff_scale += .60 * road_speed * curve_weight * (steady_scale - ff_scale)
+      if (self.ev6_hda2 and speed > 27. and .45 < abs(setpoint) < 1.45 and jerk != 0. and
+          not (self.steering_pressed or self.previous_pressed)):
+        highway = np.interp(speed, (27., 31.), (0., 1.))
+        arc = np.interp(abs(setpoint), (.45, .65, 1.15, 1.45), (0., 1., 1., 0.))
+        steady_scale = shaping.get_kia_ev6_ff_scale(setpoint, 0., speed)
+        ff_scale += EV6_HDA2_HIGHWAY_PHASE_BLEND * highway * arc * (steady_scale - ff_scale)
       value *= ff_scale * shaping.get_kia_ev6_center_taper_scale(setpoint, speed)
       ev6_ff = self.ev6_ff
       if ev6_ff is not None and self.ev6_ff_active:
