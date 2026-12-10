@@ -64,6 +64,7 @@ from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
 from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal
 from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead, supported as signal_stop_supported
 from openpilot.starpilot.navigation.signal_turn_side import SideTurn, supported as side_turn_supported
+from openpilot.starpilot.navigation.turn_reminder import TurnReminder, supported as turn_reminder_supported
 from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, BY_ID, DEFAULT_SMALL, DEFAULT_SMALL_SHA256
 from openpilot.starpilot.models.runner import CatalogModelState, load_verified_model
 from openpilot.starpilot.models.chronos import ChronosModelState, light_warp_matrix
@@ -577,6 +578,8 @@ def main(demo=False):
   stop_ahead = False
   signal_side = SideTurn() if side_turn_supported(CP) else None
   side_turn = False
+  turn_reminder = TurnReminder(CP.steerRatio, CP.wheelbase) if turn_reminder_supported(CP) else None
+  turn_probs = (0.0, 0.0)
   lane_status_session = uuid.uuid4().hex
   lane_status_sequence = 0
   unavailable_grace = UnavailableGrace()
@@ -625,6 +628,10 @@ def main(demo=False):
                                      supported=turn_supported, model_stop=bool(prev_action.shouldStop),
                                      waiting_for_lane=DH.waiting_for_lane(sm["carState"]), stop_ahead=stop_ahead,
                                      side_turn=side_turn)
+    if turn_reminder is not None:
+      cs = sm['carState']
+      turn_dir = -1 if cs.leftBlinker and not cs.rightBlinker else (1 if cs.rightBlinker and not cs.leftBlinker else 0)
+      desire = turn_reminder.update(desire, turn_dir, turn_probs[0 if turn_dir < 0 else 1], float(cs.vEgo), float(cs.steeringAngleDeg))
     is_rhd = sm["driverMonitoringState"].isRHD
     frame_id = sm["narrowRoadCameraState"].frameId
     v_ego = max(sm["carState"].vEgo, 0.)
@@ -770,6 +777,8 @@ def main(demo=False):
         creep_turn_state = 0.
 
       desire_state = modelv2_send.modelV2.meta.desireState
+      if len(desire_state) > log.Desire.turnRight:
+        turn_probs = (float(desire_state[log.Desire.turnLeft]), float(desire_state[log.Desire.turnRight]))
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]
       r_lane_change_prob = desire_state[log.Desire.laneChangeRight]
       lane_change_prob = l_lane_change_prob + r_lane_change_prob
