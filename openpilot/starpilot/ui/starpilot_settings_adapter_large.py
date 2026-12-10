@@ -19,6 +19,20 @@ from openpilot.system.ui.widgets.list_view import ButtonAction, DualButtonAction
 from openpilot.system.ui.widgets.network import NetworkUI, PanelType, UIState
 
 
+class LiveSoftwareStatusDialog(ConfirmDialog):
+  def __init__(self, panel, item):
+    self.panel, self.item = panel, item
+    self.text = item.description or item.action_item.value
+    super().__init__(self.text, tr("OK"), cancel_text="", rich=True)
+
+  def _update_state(self):
+    self.panel._update_state()
+    text = self.item.description or self.item.action_item.value
+    if text != self.text:
+      self.text = text
+      self.set_text(text)
+
+
 class StarPilotSettingsAdapterLarge(Widget):
   def __init__(self, panel, fonts, title: str, on_back: Callable[[], None]):
     super().__init__()
@@ -126,6 +140,7 @@ class StarPilotSettingsAdapterLarge(Widget):
       elif isinstance(action, TextAction):
         value, enabled = action.text, False
       elif isinstance(action, DualButtonAction):
+        value = getattr(action, 'value', '')
         buttons = tuple((_resolve_value(button._label._text), button.enabled) for button in (
           action.left_button, action.right_button) if button.is_visible)
       elif isinstance(action, MultipleButtonAction):
@@ -139,7 +154,9 @@ class StarPilotSettingsAdapterLarge(Widget):
         buttons = ((tr(action._state.value), action._state != SshKeyActionState.LOADING),)
       else:
         enabled = False
-      rows.append(FeatureRow(key, item.title or tr("Device power"), value, choices=choices, available=enabled, actions=buttons))
+      description = item.description if self.title == "Software" and isinstance(action, ToggleAction) else ""
+      rows.append(FeatureRow(key, item.title or tr("Device power"), value, choices=choices, available=enabled, actions=buttons,
+                             reason=description))
     return self._state(page, rows)
 
   def _state(self, page, rows):
@@ -250,7 +267,10 @@ class StarPilotSettingsAdapterLarge(Widget):
     if request.kind == "details":
       if item.description_opened_callback is not None:
         item.description_opened_callback()
-      gui_app.push_widget(ConfirmDialog(item.description or row.value or row.label, tr("OK"), cancel_text="", rich=True))
+      if self.title == "Software" and item is self.panel._download_btn:
+        gui_app.push_widget(LiveSoftwareStatusDialog(self.panel, item))
+      else:
+        gui_app.push_widget(ConfirmDialog(item.description or row.value or row.label, tr("OK"), cancel_text="", rich=True))
     elif request.kind == "change" and isinstance(action, ToggleAction):
       action.set_state(not action.get_state())
       if action.toggle._callback is not None:

@@ -1943,6 +1943,7 @@ class StarMainLayout(MainLayout):
     except Exception:
       self._native_onroad.close()
       raise
+    self.star.adapter.software_update = self._large_panels[Destination.SOFTWARE]._direct_update
     self.page = StarShellPage(self.star, ShellMode.HOME, on_background_tap=self._on_background_tap)
     device_scroller = self._large_panels[Destination.DEVICE]._scroller
     device_scroller._items.remove(self._large_panels[Destination.DEVICE]._power_off_btn)

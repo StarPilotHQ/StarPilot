@@ -143,12 +143,9 @@ if __name__ == '__main__':
   unittest.main()
 
 
-def test_fresh_preferences_disable_scheduled_automatic_installation(tmp_path):
-  from openpilot.starpilot.software.auto_install import InstallSettings
-  settings = InstallSettings(tmp_path / 'software' / 'auto-install')
-  value = settings.read()
-  assert value is not None
-  settings.save(True, '0 0 * * *', value['revision'], lambda: True)
+def test_fresh_preferences_remove_legacy_restart_schedule(tmp_path):
+  file = tmp_path / 'software/auto-install/settings.json'
+  file.parent.mkdir(parents=True)
+  file.write_text('{"enabled": true, "cron": "0 0 * * *"}')
   assert reset.reset_external_preferences(tmp_path, tmp_path / 'models') == ()
-  value = settings.read()
-  assert value is not None and not value['enabled']
+  assert not file.exists()

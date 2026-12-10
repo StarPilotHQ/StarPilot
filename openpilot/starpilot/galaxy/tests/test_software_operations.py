@@ -10,7 +10,6 @@ from openpilot.starpilot.galaxy.software_operations import (
   SoftwareOperations, SoftwareOperationError, UpdaterProcess, PROCESS_TITLE,
 )
 from openpilot.starpilot.software.update_control import UpdaterControlError
-from openpilot.starpilot.software.auto_install import InstallSettings
 
 
 class FakeProcess:
@@ -66,9 +65,64 @@ class SoftwareOperationsTest(unittest.TestCase):
     self.git: dict[Path, tuple[str, str] | None] = {self.installed: ("main", "a" * 40), self.finalized: ("release", "b" * 40)}
     self.owner = SoftwareOperations(self.params, parked=lambda: self.parked, process=self.process,
                                     finalized=self.finalized, metadata=self.metadata, installed=self.installed,
-                                    install_settings=InstallSettings(root / 'install-settings'),
                                     git_identity=lambda path: self.git.get(path))
     self.addCleanup(self.owner.close)
+
+  def test_independent_clients_share_operation_progress_and_terminal_result(self):
+    from openpilot.starpilot.software.operation import new_operation
+    other = SoftwareOperations(self.params, parked=lambda: True, process=self.process, finalized=self.finalized,
+                               metadata=self.metadata, installed=self.installed, git_identity=lambda path: self.git.get(path))
+    self.addCleanup(other.close)
+    request = new_operation('download-version', 'main', 'b' * 40)
+    progress = {'version': 1, 'stage': 'agnos', 'detail': 'Downloading AGNOS system', 'percent': 42, 'operation': request}
+    self.params.put('UpdaterFastState', progress, block=True)
+    for client in (self.owner, other):
+      view = client.snapshot(include_history=False)
+      self.assertEqual(view['request'], request)
+      self.assertEqual(view['progress']['percent'], 42)
+      self.assertFalse(view['canFastUpdate'])
+      self.assertTrue(view['canCheck'])
+    self.denied('update', 409, 'main')
+    self.assertEqual(self.process.sent, [])
+    failed = dict(request, state='failed', error='connection lost')
+    self.params.put('UpdaterFastState', dict(progress, operation=failed, stage='error'), block=True)
+    for client in (self.owner, other):
+      self.assertEqual(client.snapshot(include_history=False)['request'], failed)
+
+  def test_restart_cannot_race_an_operation_accepted_by_another_client(self):
+    from openpilot.starpilot.software.operation import new_operation
+    self.params.put('UpdaterFastState', {'version': 1, 'stage': 'preparing', 'detail': 'Accepted',
+                                        'operation': new_operation('update', 'main')}, block=True)
+    with mock.patch('openpilot.starpilot.galaxy.software_operations.COMMA_HARDWARE', True):
+      with self.assertRaisesRegex(SoftwareOperationError, 'Wait for the software operation'):
+        self.owner.action('restart', {'action': 'restart', 'confirmed': True}, authorized=lambda: True)
+    self.assertFalse(self.params.get_bool('DoReboot'))
+
+  def test_failed_background_operation_has_the_same_bounded_error_for_every_ui(self):
+    self.params.put('UpdateFailedCount', 1, block=True)
+    self.params.put('LastUpdateException', 'AGNOS download failed: ' + 'x' * 1000, block=True)
+    view = self.owner.snapshot(include_history=False)
+    self.assertEqual(view['progress']['stage'], 'error')
+    self.assertTrue(view['progress']['detail'].startswith('AGNOS download failed: '))
+    self.assertEqual(len(view['progress']['detail']), 512)
+
+  def test_conflict_retry_source_identity_is_shared_between_clients(self):
+    from openpilot.starpilot.software.operation import new_operation
+    from openpilot.starpilot.software.fast_update import CONFLICT_WARNING
+    request = dict(new_operation('update', 'main', expected_commit='a' * 40), state='failed', error=CONFLICT_WARNING)
+    self.params.put('UpdaterFastState', {'version': 1, 'stage': 'error', 'detail': CONFLICT_WARNING, 'operation': request}, block=True)
+    self.assertTrue(self.owner.snapshot(include_history=False)['canUpdateAnyway'])
+    self.assertEqual(self.owner._fast_commit, 'a' * 40)
+    self.act('update-anyway', 'main')
+    self.assertEqual(self.process.sent, ['update-anyway'])
+
+  def test_external_target_change_invalidates_client_branch_preview(self):
+    self.act('versions', 'release')
+    self.owner.request = None
+    self.params.put('UpdaterTargetBranch', 'release', block=True)
+    view = self.owner.snapshot(include_history=False)
+    self.assertEqual(view['selectedTarget'], 'release')
+    self.assertIsNone(self.owner.selected_target)
 
   def act(self, action, branch=None):
     body = {"action": action}
@@ -519,45 +573,12 @@ class SoftwareOperationsTest(unittest.TestCase):
       history.assert_called_once()
       self.assertEqual(light, {key: value for key, value in full.items() if key != 'history'})
 
-  def test_install_preferences_default_off_and_validate_cron_and_revision(self):
-    initial = self.owner.snapshot(include_history=False)
-    self.assertFalse(initial['automaticInstalls'])
-    self.assertEqual(initial['restartSchedule'], '0 0 * * *')
-    body = {'action': 'install-preferences', 'automaticInstalls': True, 'restartSchedule': '0 0 * * *',
-            'expectedRevision': initial['installPreferenceRevision'], 'restartTimezone': 'America/Los_Angeles'}
-    result = self.owner.action('install-preferences', body, authorized=lambda: True)
-    self.assertTrue(result['automaticInstalls'])
-    self.assertEqual(result['restartTimezone'], 'America/Los_Angeles')
-    self.assertFalse(self.params.get_bool('DoReboot'))
-    self.assertEqual(self.process.sent, [])
-    with self.assertRaises(SoftwareOperationError) as caught:
-      self.owner.action('install-preferences', body, authorized=lambda: True)
-    self.assertEqual(caught.exception.status, 409)
-    body['expectedRevision'] = result['installPreferenceRevision']
-    body['restartTimezone'] = 'Invalid/Timezone'
-    with self.assertRaises(SoftwareOperationError) as caught:
-      self.owner.action('install-preferences', body, authorized=lambda: True)
-    self.assertEqual(caught.exception.status, 400)
-    body['restartTimezone'] = 'America/Los_Angeles'
-    body['restartSchedule'] = '0 24 * * *'
-    with self.assertRaises(SoftwareOperationError) as caught:
-      self.owner.action('install-preferences', body, authorized=lambda: True)
-    self.assertEqual(caught.exception.status, 400)
-    saved = self.owner.install_settings.read()
-    assert saved is not None
-    self.assertEqual(saved['cron'], '0 0 * * *')
-
-  def test_install_preferences_recheck_offroad_before_saving(self):
-    body = {'action': 'install-preferences', 'automaticInstalls': True, 'restartSchedule': '0 0 * * *', 'expectedRevision': '0' * 32}
-    with self.assertRaises(SoftwareOperationError) as caught:
-      self.owner.action('install-preferences', body, authorized=lambda: False)
-    self.assertEqual(caught.exception.status, 403)
-    checks = iter((True, False))
-    with mock.patch.object(self.owner, '_parked', side_effect=lambda: next(checks)), self.assertRaises(SoftwareOperationError) as caught:
-      self.owner.action('install-preferences', body, authorized=lambda: True)
-    self.assertEqual(caught.exception.status, 403)
-    self.assertFalse(self.owner.install_settings.path.exists())
-    self.assertFalse(self.params.get_bool('DoReboot'))
+  def test_restart_schedule_is_no_longer_exposed_or_configurable(self):
+    view = self.owner.snapshot()
+    self.assertNotIn('automaticInstalls', view)
+    self.assertNotIn('restartSchedule', view)
+    with self.assertRaises(SoftwareOperationError):
+      self.owner.action('install-preferences', {'action': 'install-preferences'}, authorized=lambda: True)
 
   def test_history_includes_previous_installed_version(self):
     previous = {'hash': 'd' * 40, 'date': '2026-09-28T12:00:00+00:00', 'subject': 'Previous installed build'}

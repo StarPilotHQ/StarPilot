@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 from openpilot.starpilot.ui.settings_state import Destination
 from openpilot.starpilot.ui.shell import ShellMode
+from openpilot.starpilot.ui.tests.test_software_update import native_fixture
 from openpilot.starpilot.ui.tests.test_runtime_snapshot import NOW, RuntimeSnapshotAdapter, ui_fake
 from openpilot.tools.replay.display_clock import ClockSample
 
@@ -67,7 +68,7 @@ class TestOnroadLeafScope(unittest.TestCase):
     ui.params.values.update(DongleId="new-device", UpdaterState="downloading", GitCommit="new-commit")
     settings = adapter.build(ShellMode.SETTINGS, Destination.DEVICE, now_ns=NOW + 1, onroad_view_only=True)
     self.assertEqual(settings.device.dongle_id, "new-device")
-    self.assertEqual(settings.software.download_status, "downloading")
+    self.assertEqual(settings.software.download_status, "Updater status unavailable")
     self.assertIsNone(adapter._onroad_view_ancillary)
     home = adapter.build(ShellMode.HOME, now_ns=NOW + 2, onroad_view_only=True)
     self.assertEqual(home.home.commit, "new-commit")
@@ -109,8 +110,9 @@ class TestOnroadLeafScope(unittest.TestCase):
     adapter = RuntimeSnapshotAdapter(ui)
     adapter.build(ShellMode.ONROAD, now_ns=NOW)
     adapter.build(ShellMode.ONROAD, now_ns=NOW + 1, onroad_view_only=True)
-    ui.params.values["UpdaterState"] = "downloading"
+    adapter.software_update = native_fixture(lambda: True)
+    adapter.software_update.operations['progress'] = {'detail': 'Downloading AGNOS', 'percent': 42}
     full = adapter.build(ShellMode.SETTINGS, Destination.SOFTWARE, now_ns=NOW + 2)
-    self.assertEqual(full.software.download_status, "downloading")
+    self.assertEqual(full.software.download_status, "Downloading AGNOS (42%)")
     self.assertIsNone(adapter._onroad_view_ancillary)
     self.assertIsNone(adapter._onroad_ancillary)

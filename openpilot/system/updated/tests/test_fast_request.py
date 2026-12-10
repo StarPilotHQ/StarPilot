@@ -89,7 +89,7 @@ class TestFastRequest(unittest.TestCase):
         self.writes.clear()
         self.values.pop("LastUpdateTime", None)
         self.helper._control_request("download")
-        self.helper.sleep = Mock(side_effect=[None, StopLoop])
+        self.helper.sleep = Mock(side_effect=StopLoop)
         self.updated.system_time_valid = Mock(return_value=True)
         module.finalize_update = Mock(side_effect=RuntimeError("copy failed") if failure else None)
         self.updater.fetch_update.side_effect = actual.fetch_update

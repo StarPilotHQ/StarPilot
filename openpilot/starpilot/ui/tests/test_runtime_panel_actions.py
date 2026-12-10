@@ -27,6 +27,8 @@ from openpilot.starpilot.ui.feature_settings_state import FEATURE_ROW_HEIGHT, FE
 from openpilot.starpilot.ui.toggles_state import ToggleRequest, ToggleKey
 from openpilot.starpilot.ui.settings_state import Destination, SettingsAction, SettingsActionKind, tile_rects
 from openpilot.starpilot.ui.shell import ShellInput, ShellMode, ShellRequest, ShellView
+from openpilot.starpilot.ui.tests.test_software_update import native_fixture
+from openpilot.starpilot.ui.software_options import SoftwareOptions
 from openpilot.starpilot.ui.software_state import SoftwareAction, SoftwareRequest
 from openpilot.starpilot.ui.tests.test_runtime_snapshot import BOOT_OFFSET_NS, NOW, ui_fake
 from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
@@ -533,6 +535,8 @@ class TestRuntimePanelActions(unittest.TestCase):
     self.device._params = Mock()
     self.device._update_calib_description = Mock()
     self.software = native_software.SoftwareLayout.__new__(native_software.SoftwareLayout)
+    self.update = self.software._direct_update = native_fixture(self.ui.is_offroad)
+    self.software._options = SoftwareOptions(self.update)
     object.__setattr__(self.software, "_download_btn", NS(action_item=NS(text="CHECK", enabled=True, set_enabled=Mock())))
     self.software._waiting_for_updater = False
     self.software._update_state = Mock()
@@ -770,7 +774,7 @@ class TestRuntimePanelActions(unittest.TestCase):
 
   def test_runtime_snapshot_marks_only_evidenced_controls_available(self):
     shown = self.layout.star.adapter.build(ShellMode.SETTINGS, Destination.SOFTWARE, now_ns=NOW)
-    self.assertTrue(shown.software.automatic_updates)
+    self.assertIsNone(shown.software.automatic_updates)
     self.assertEqual(shown.software.available_actions, frozenset({
       SoftwareRequest.OPEN_UNINSTALL_CONFIRMATION, SoftwareRequest.OPEN_ERROR_LOG,
     }))
@@ -779,8 +783,7 @@ class TestRuntimePanelActions(unittest.TestCase):
     self.assertIsNone(shown.device.galaxy_paired)
     self.ui.params.values.pop("DisableUpdates", None)
     self.assertIsNone(self.layout.star.adapter.build(ShellMode.SETTINGS, Destination.SOFTWARE, now_ns=NOW).software.automatic_updates)
-    self.ui.params.values["UpdaterState"] = "idle"
-    self.ui.params.values["UpdaterAvailableBranches"] = "new,old"
+    self.layout.star.adapter.software_update = self.update
     known = self.layout.star.adapter.build(ShellMode.SETTINGS, Destination.SOFTWARE, now_ns=NOW)
     self.assertIn(SoftwareRequest.CHECK_FOR_UPDATES, known.software.available_actions)
     self.assertIn(SoftwareRequest.OPEN_BRANCH_CHOOSER, known.software.available_actions)
@@ -885,29 +888,28 @@ class TestRuntimePanelActions(unittest.TestCase):
 
   def test_software_check_owner_and_waiting_gate_with_mocked_final_effect(self):
     self.layout.star.selected = Destination.SOFTWARE
-    self.ui.params.values["UpdaterState"] = "idle"
-    with patch.object(native_software.subprocess, "run") as effect:
-      self.assertTrue(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.CHECK_FOR_UPDATES)))
-      effect.assert_called_once()
-      self.assertTrue(self.software._waiting_for_updater)
-      self.assertFalse(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.CHECK_FOR_UPDATES)))
-      self.ui.params.values["UpdaterFetchAvailable"] = "1"
-      self.software._waiting_for_updater = False
-      self.assertFalse(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.CHECK_FOR_UPDATES)))
-      object.__setattr__(self.software._download_btn.action_item, "text", "DOWNLOAD")
-      self.assertTrue(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.DOWNLOAD_UPDATE)))
-      self.assertEqual(effect.call_count, 2)
+    self.layout.star.adapter.software_update = self.update
+    self.assertTrue(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.CHECK_FOR_UPDATES)))
+    self.assertEqual(self.update.owner.action.call_args.args[:2], ('check', {'action': 'check'}))
+    self.update.operations['canCheck'] = False
+    self.assertFalse(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.CHECK_FOR_UPDATES)))
+    self.update.status['updater']['targetChangeFound'] = True
+    self.assertFalse(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.CHECK_FOR_UPDATES)))
+    self.assertTrue(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.DOWNLOAD_UPDATE)))
+    self.assertEqual(self.update.owner.action.call_args.args[0], 'download')
 
   def test_software_native_uninstall_confirmation_and_branch_owner(self):
     self.layout.star.selected = Destination.SOFTWARE
+    self.layout.star.adapter.software_update = self.update
     self.ui.params.values.update(UpdaterState="idle", UpdaterAvailableBranches="new,old")
     self.ui.params.put_bool = Mock()
     self.ui.params.put = Mock()
     object.__setattr__(self.software, "_branch_btn", NS(action_item=NS(set_value=Mock())))
     with patch.object(native_software, "ConfirmDialog", side_effect=lambda *a, **k: NS(callback=k["callback"])), \
-         patch.object(native_software, "MultiOptionDialog", side_effect=lambda *a, **k: NS(callback=k["callback"], selection="new")), \
+         patch.object(self.software._options, "choose",
+                      side_effect=lambda title, rows, current, callback: gui_app.push_widget(NS(callback=callback))), \
          patch.object(native_software.gui_app, "push_widget") as pushed, \
-         patch.object(native_software.subprocess, "run") as effect, \
+         patch.object(self.update.owner, "action") as effect, \
          patch.object(native_software, "ui_state", self.ui):
       self.assertTrue(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.OPEN_UNINSTALL_CONFIRMATION)))
       dialog = pushed.call_args.args[0]
@@ -925,18 +927,18 @@ class TestRuntimePanelActions(unittest.TestCase):
       self.ui.params.put.assert_not_called()
       self.ui.sm["pandaStates"][0].ignitionLine = True
       self.ui.sm["deviceState"].started = True
-      branch_dialog.callback(native_software.DialogResult.CONFIRM)
+      branch_dialog.callback("new")
       self.ui.params.put.assert_not_called()
       self.ui.sm["deviceState"].started = False
       self.assertTrue(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.OPEN_BRANCH_CHOOSER)))
       branch_dialog = pushed.call_args.args[0]
-      branch_dialog.callback(native_software.DialogResult.CONFIRM)
-      self.ui.params.put.assert_called_once_with("UpdaterTargetBranch", "new", block=True)
-      effect.assert_called_once()
+      branch_dialog.callback("new")
+      self.ui.params.put.assert_not_called()
+      self.assertEqual(effect.call_args_list[0].args[:2], ("versions", {"action": "versions", "branch": "new"}))
       with patch.object(self.software, "_on_error_log") as open_error_log:
         self.assertTrue(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.OPEN_ERROR_LOG)))
         open_error_log.assert_called_once_with()
-      self.assertFalse(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.SET_AUTOMATIC_UPDATES, False)))
+      self.assertTrue(self.layout._deliver_settings_request(SoftwareAction(SoftwareRequest.SET_AUTOMATIC_UPDATES, False)))
 
 
 if __name__ == "__main__":

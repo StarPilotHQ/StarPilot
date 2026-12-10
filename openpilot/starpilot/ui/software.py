@@ -8,7 +8,7 @@ from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 from openpilot.starpilot.ui.software_state import DownloadLabel, SoftwareRequest, SoftwareState, DIRECT_BUTTONS, button_rect
 
 
-TITLES = ("Current Version", "Automatically Install Updates", "Download", "Target Branch", "Uninstall", "Error Log")
+TITLES = ("Current Version", "Automatically Download Updates", "Download", "Target Branch", "Uninstall", "Error Log")
 VALUE_COLOR = rl.Color(170, 170, 170, 255)
 BUTTON_COLOR = rl.Color(57, 57, 57, 255)
 BUTTON_DISABLED = rl.Color(51, 51, 51, 255)
@@ -62,7 +62,7 @@ class SoftwareView:
           for request, (x, y, width, height) in DIRECT_BUTTONS:
             enabled = request in state.available_actions
             rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), 1, 10, BUTTON_COLOR if enabled else BUTTON_DISABLED)
-            text = "FAST" if request == SoftwareRequest.FAST_UPDATE else "PREVIOUS"
+            text = "UPDATE" if request == SoftwareRequest.FAST_UPDATE else "PREVIOUS"
             measured = self.fonts.measure(text, FontRole.MEDIUM, 30)
             self.fonts.draw(text, FontRole.MEDIUM, 30, x + (width - measured.width) // 2,
                             y + (height - measured.height) // 2, BUTTON_TEXT_COLOR if enabled else VALUE_COLOR)

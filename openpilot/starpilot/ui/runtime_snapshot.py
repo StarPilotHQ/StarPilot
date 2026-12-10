@@ -58,7 +58,7 @@ from openpilot.starpilot.ui.onroad_camera import ReverseDriverCamera
 from openpilot.starpilot.ui.navigation_state import navigation_display, official_navigation_display
 from openpilot.starpilot.ui.settings_state import Destination, DestinationAvailability, SettingsState
 from openpilot.starpilot.ui.shell import ShellMode, ShellSnapshot
-from openpilot.starpilot.ui.software_state import DownloadLabel, SoftwareRequest, SoftwareState
+from openpilot.starpilot.ui.software_state import SoftwareRequest, SoftwareState
 from openpilot.starpilot.ui.toggles_state import Personality, ToggleKey, TogglesState
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.speed_limits import offset_document
@@ -336,6 +336,7 @@ class RuntimeSnapshotAdapter:
                mono_clock: Callable[[], int] = time.monotonic_ns,
                boot_clock: Callable[[], int] = _boot_time_ns):
     self.ui_state = ui_state
+    self.software_update = None
     self.galaxy_access = galaxy_access
     self.bluetooth_powered = bluetooth_powered
     self.home_stats = home_stats
@@ -1064,37 +1065,14 @@ class RuntimeSnapshotAdapter:
                                galaxy_status=galaxy_status, galaxy_local_only=self.galaxy_access is not None,
                                offroad=confirmed_offroad,
                                available_actions=frozenset(device_actions))
-    updater_state = _text(params, "UpdaterState")
-    fast = params.get('UpdaterFastState')
-    fast = fast if isinstance(fast, dict) else {}
-    checking_metadata = fast.get('check', {}).get('state') == 'checking'
-    background = fast.get('background') and updater_state in ('downloading...', 'finalizing update...')
-    available = _flag(params, "UpdaterFetchAvailable")
-    status = "updater status unavailable" if not updater_state else updater_state if updater_state != "idle" else (
-      "update available" if available else "up to date, last checked " + ("previously" if _text(params, "LastUpdateTime") else "never"))
-    if updater_state == "idle" and _text(params, "UpdateFailedCount", "0") not in ("", "0"):
-      error = _text(params, "LastUpdateException", "Updater reported a failure")[:4096]
-      status = "Update failed: " + " ".join(error.split())
-    software_actions: set[SoftwareRequest] = set()
-    if confirmed_offroad:
-      software_actions.update((SoftwareRequest.OPEN_UNINSTALL_CONFIRMATION, SoftwareRequest.OPEN_ERROR_LOG))
-      if updater_state == "idle":
-        software_actions.update((SoftwareRequest.FAST_UPDATE, SoftwareRequest.ROLLBACK))
-        software_actions.add(SoftwareRequest.DOWNLOAD_UPDATE if available else SoftwareRequest.CHECK_FOR_UPDATES)
-      elif background and not checking_metadata:
-        software_actions.add(SoftwareRequest.CHECK_FOR_UPDATES)
-      if checking_metadata:
-        software_actions.discard(SoftwareRequest.CHECK_FOR_UPDATES)
-        software_actions.discard(SoftwareRequest.DOWNLOAD_UPDATE)
-      if not _flag(params, "IsTestedBranch") and _text(params, "UpdaterAvailableBranches"):
-        software_actions.add(SoftwareRequest.OPEN_BRANCH_CHOOSER)
-    software = SoftwareState(current_version=home_description(_text(params, "UpdaterCurrentDescription")),
-                             automatic_updates=(None if _text(params, "DisableUpdates") == "" else
-                                                not _flag(params, "DisableUpdates")),
-                             download_status=status,
-                             download_label=DownloadLabel.DOWNLOAD if available and updater_state == "idle" else DownloadLabel.CHECK,
-                             target_branch=_text(params, "UpdaterTargetBranch"),
-                             available_actions=frozenset(software_actions))
+    software = SoftwareState(current_version=home_description(_text(params, 'UpdaterCurrentDescription')),
+                             automatic_updates=None, download_status='Updater status unavailable',
+                             available_actions=frozenset((SoftwareRequest.OPEN_UNINSTALL_CONFIRMATION, SoftwareRequest.OPEN_ERROR_LOG))
+                             if confirmed_offroad else frozenset())
+    if mode == ShellMode.SETTINGS and selected == Destination.SOFTWARE and self.software_update is not None:
+      self.software_update.refresh()
+      software = self.software_update.view_state(software.current_version, offroad=confirmed_offroad,
+                                                 branch_locked=_flag(params, 'IsTestedBranch'))
     toggles = TogglesState(enabled=_flag(params, "OpenpilotEnabledToggle"),
                            experimental=experimental, disengage_accelerator=_flag(params, "DisengageOnAccelerator"),
                            lane_departure=_flag(params, "IsLdwEnabled"),

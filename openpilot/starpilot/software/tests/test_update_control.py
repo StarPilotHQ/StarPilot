@@ -100,13 +100,13 @@ class UpdaterControlTests(unittest.TestCase):
     self.assertEqual(request, updated.UserRequest.ROLLBACK)
     self.assertEqual(target, ('Dom', 'a' * 40))
 
-  def test_check_requests_background_work_but_versions_only_requests_metadata(self):
+  def test_check_and_versions_only_request_metadata(self):
     from openpilot.system.updated import updated
     callback = mock.Mock()
     helper = updated.WaitTimeHelper.__new__(updated.WaitTimeHelper)
     helper.metadata = callback
     helper._control_request('check')
-    callback.assert_called_with(branch=None, commit=None, download_after=True)
+    callback.assert_called_with(branch=None, commit=None, download_after=False)
     helper._control_request('versions', branch='Dom', commit='a' * 40)
     callback.assert_called_with(branch='Dom', commit='a' * 40, download_after=False)
 

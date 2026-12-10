@@ -20,6 +20,7 @@ from openpilot.starpilot.ui.brand import DISPLAY_VERSION
 from openpilot.starpilot.ui.onroad_state import AlertSize, ObservationKind
 from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter as NativeRuntimeSnapshotAdapter, current_alert, current_message, display_message
 from openpilot.starpilot.ui.settings_state import Destination
+from openpilot.starpilot.ui.tests.test_software_update import native_fixture
 from openpilot.starpilot.ui.onroad_customization import default_document
 from openpilot.starpilot.ui.shell import ShellMode
 
@@ -567,7 +568,7 @@ class TestRuntimeSnapshot(unittest.TestCase):
     self.assertFalse(leaf_keys.intersection(reads))
     reads.clear()
     adapter.build(ShellMode.SETTINGS, now_ns=NOW + 1)
-    self.assertTrue(leaf_keys.issubset(reads))
+    self.assertTrue((leaf_keys - {'UpdaterState', 'UpdaterFetchAvailable', 'UpdaterTargetBranch', 'DisableUpdates'}).issubset(reads))
 
   def test_home_branch_and_native_chestnut_state(self):
     ui = ui_fake()
@@ -614,24 +615,26 @@ class TestRuntimeSnapshot(unittest.TestCase):
         self.assertEqual(state.personality, 2)
         self.assertEqual(reads.count('LongitudinalPersonality'), 1)
 
-  def test_updater_failure_is_visible_bounded_and_clears_after_success(self):
-    ui = ui_fake()
-    ui.params.values.update(UpdaterState="idle", UpdateFailedCount=1,
-                            LastUpdateException="AGNOS hash mismatch\n" + "x" * 5000)
-    adapter = RuntimeSnapshotAdapter(ui)
-    failed = adapter.build(ShellMode.SETTINGS, now_ns=NOW).software
-    self.assertTrue(failed.download_status.startswith("Update failed: AGNOS hash mismatch "))
-    self.assertLessEqual(len(failed.download_status), 4111)
-    ui.params.values["UpdaterState"] = "downloading..."
-    self.assertEqual(adapter.build(ShellMode.SETTINGS, now_ns=NOW+1).software.download_status, "downloading...")
-    ui.params.values.update(UpdaterState="idle", UpdateFailedCount=0)
-    self.assertNotIn("hash mismatch", adapter.build(ShellMode.SETTINGS, now_ns=NOW+2).software.download_status)
+  def test_updater_failure_is_supplied_by_shared_backend_and_clears_after_success(self):
+    adapter = RuntimeSnapshotAdapter(ui_fake())
+    update = adapter.software_update = native_fixture(lambda: True)
+    update.operations['request'] = {'state': 'failed', 'error': 'AGNOS hash mismatch'}
+    failed = adapter.build(ShellMode.SETTINGS, Destination.SOFTWARE, now_ns=NOW).software
+    self.assertEqual(failed.download_status, 'AGNOS hash mismatch')
+    update.operations['request'] = None
+    update.operations['progress'] = {'stage': 'agnos', 'detail': 'Downloading AGNOS system', 'percent': 42}
+    shown = adapter.build(ShellMode.SETTINGS, Destination.SOFTWARE, now_ns=NOW+1).software
+    self.assertEqual(shown.download_status, 'Downloading AGNOS system (42%)')
+    update.operations['progress'] = {'detail': 'Update ready'}
+    self.assertEqual(adapter.build(ShellMode.SETTINGS, Destination.SOFTWARE, now_ns=NOW+2).software.download_status, 'Update ready')
 
-  def test_updater_missing_exception_retains_failure(self):
-    ui = ui_fake()
-    ui.params.values.update(UpdaterState="idle", UpdateFailedCount="2")
-    snapshot = RuntimeSnapshotAdapter(ui).build(ShellMode.SETTINGS, now_ns=NOW).software
-    self.assertEqual(snapshot.download_status, "Update failed: Updater reported a failure")
+  def test_missing_updater_backend_disables_mutations(self):
+    from openpilot.starpilot.ui.software_state import SoftwareRequest
+    adapter = RuntimeSnapshotAdapter(ui_fake())
+    state = adapter.build(ShellMode.SETTINGS, Destination.SOFTWARE, now_ns=NOW).software
+    self.assertEqual(state.download_status, 'Updater status unavailable')
+    self.assertNotIn(SoftwareRequest.FAST_UPDATE, state.available_actions)
+    self.assertNotIn(SoftwareRequest.CHECK_FOR_UPDATES, state.available_actions)
 
   def test_onroad_ancillary_reads_are_bounded_and_settings_refreshes_immediately(self):
     ui = ui_fake()
@@ -650,22 +653,22 @@ class TestRuntimeSnapshot(unittest.TestCase):
     self.assertEqual(reads, ['LongitudinalPersonality'])
     self.assertEqual(same_second.software, first.software)
     refreshed = adapter.build(ShellMode.ONROAD, now_ns=NOW + 1_000_000_000)
-    self.assertNotEqual(refreshed.software, first.software)
+    self.assertEqual(refreshed.software, first.software)
     ui.params.values['UpdaterState'] = 'idle'
     settings = adapter.build(ShellMode.SETTINGS, now_ns=NOW + 1_000_000_001)
     self.assertEqual(settings.software, first.software)
     self.assertEqual(adapter.build(ShellMode.ONROAD, now_ns=NOW + 1_000_000_002).software, first.software)
 
-  def test_background_finalization_allows_metadata_check(self):
+  def test_background_finalization_uses_shared_metadata_check_capability(self):
     from openpilot.starpilot.ui.software_state import SoftwareRequest
-    ui = ui_fake()
-    ui.params.values['UpdaterState'] = 'finalizing update...'
-    ui.params.values['UpdaterFastState'] = {'background': True}
+    adapter = RuntimeSnapshotAdapter(ui_fake())
+    update = adapter.software_update = native_fixture(lambda: True)
+    update.operations['progress'] = {'stage': 'finalizing', 'detail': 'Preparing update', 'background': True}
     with patch.object(RuntimeSnapshotAdapter, '_parked', return_value=True):
-      state = RuntimeSnapshotAdapter(ui).build(ShellMode.SETTINGS, now_ns=NOW).software
+      state = adapter.build(ShellMode.SETTINGS, Destination.SOFTWARE, now_ns=NOW).software
       self.assertIn(SoftwareRequest.CHECK_FOR_UPDATES, state.available_actions)
-      ui.params.values['UpdaterFastState']['check'] = {'state': 'checking'}
-      state = RuntimeSnapshotAdapter(ui).build(ShellMode.SETTINGS, now_ns=NOW).software
+      update.operations['canCheck'] = False
+      state = adapter.build(ShellMode.SETTINGS, Destination.SOFTWARE, now_ns=NOW).software
       self.assertNotIn(SoftwareRequest.CHECK_FOR_UPDATES, state.available_actions)
 
   def test_customization_uses_existing_refresh_and_invalidation(self):
