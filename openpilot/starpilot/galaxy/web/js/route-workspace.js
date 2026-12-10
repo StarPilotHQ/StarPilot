@@ -7,6 +7,8 @@ import { GalaxySelect } from "./galaxy-select.js"
 import { RecordingActions } from "./recording-actions.js"
 import { CameraViewer } from "./camera-viewer.js"
 import { ReplayViewer, replayableSegment } from "./replay.js"
+import { PollTimer } from "./polling.js"
+import { recommendationText, learningReason } from "./flm-training-results.js"
 import { requestJson } from "./startup.js"
 import { LOCAL, VIDEOS, hasVideo, availableFiles, validRouteDetail, routeDate, cameraLabel, recordingUrl, driveVideoUrl,
   logUrl, logArchiveUrl, connectRouteUrl, formatBytes, detailMetric, segmentSummaryUrl, validSegmentSummary } from "./recording-data.js"
@@ -19,7 +21,7 @@ export const RouteWorkspace = {
   data() { return { route: null, status: "loading", error: "", viewMode: this.initialMode, segmentNumber: null, camera: "fcamera",
     replayMounted: false, replayBusy: false, changingMode: false, infoMode: "files", generation: 0,
     details: null, detailsName: null, detailsStatus: "idle", detailsError: "", detailsGeneration: 0,
-    deleting: null, deleteSelection: null, deleteError: "" } },
+    deleting: null, deleteSelection: null, deleteError: "", flmReview: null, flmError: "", flmBusy: false } },
   computed: {
     segment() { return this.route?.segments.find(segment => segment.number === this.segmentNumber) || this.route?.segments[0] || null },
     segmentIndex() { return this.route?.segments.indexOf(this.segment) ?? -1 },
@@ -28,16 +30,62 @@ export const RouteWorkspace = {
     title() { return this.route?.displayName && this.route.displayName !== this.routeId ? this.route.displayName : this.date.label },
     replayable() { return !!this.segment && replayableSegment(this.segment) },
     job() { return this.exports.job?.routeId === this.routeId && this.exports.job.owned ? this.exports.job : null },
+    canScanSegment() { return /^[a-f0-9]{8}--[a-f0-9]{10}$/.test(this.routeId) && this.segment?.files.rlog },
+    selectedReview() {
+      return this.flmReview?.routeId === this.routeId && this.flmReview.segment === this.segment?.number ? this.flmReview : null
+    },
+    reviewPending() { return ["queued", "running"].includes(this.flmReview?.state) },
     connect() { return connectRouteUrl(this.route?.connectUrl ? this.route : this.summary) },
   },
   mounted() {
     this.visibility = () => { if (document.hidden) { this.closeDetails(); this.infoMode = "files"; this.replayMounted = false; this.replayBusy = false } }
     document.addEventListener("visibilitychange", this.visibility)
+    this.flmPoller = new PollTimer({ read: () => this.readSegmentReview(), interval: 2500 })
     this.load()
+    if (/^[a-f0-9]{8}--[a-f0-9]{10}$/.test(this.routeId)) this.readSegmentReview()
   },
-  beforeUnmount() { this.generation++; this.inventoryRequest?.abort(); this.deleteRequest?.abort(); this.closeDetails(); document.removeEventListener("visibilitychange", this.visibility) },
+  beforeUnmount() { this.flmPoller.stop(); this.flmRead?.abort(); this.flmWrite?.abort(); this.generation++; this.inventoryRequest?.abort(); this.deleteRequest?.abort(); this.closeDetails(); document.removeEventListener("visibilitychange", this.visibility) },
   methods: {
     cameraLabel, recordingUrl, driveVideoUrl, availableFiles, logUrl, logArchiveUrl, formatBytes, detailMetric, hasVideo,
+    recommendationText, learningReason,
+    async readSegmentReview() {
+      if (document.hidden || this.flmRead || this.flmBusy) return
+      const controller = this.flmRead = new AbortController()
+      try {
+        const result = await requestJson("./api/flm/segment-review", { request: { signal: controller.signal } })
+        if (controller.signal.aborted || this.flmBusy) return
+        this.flmReview = result.review
+        if (!this.reviewPending) this.flmPoller.stop()
+        else if (!this.flmPoller.active) this.flmPoller.start()
+      } catch (error) {
+        if (!controller.signal.aborted && error.status === 401) this.unauthorized()
+      } finally {
+        if (this.flmRead === controller) this.flmRead = null
+      }
+    },
+    async scanSegment() {
+      if (!this.canScanSegment || this.flmBusy || this.reviewPending) return
+      const segment = this.segment.number
+      const controller = this.flmWrite = new AbortController()
+      this.flmRead?.abort()
+      this.flmBusy = true
+      this.flmError = ""
+      try {
+        const result = await requestJson("./api/settings/flm-segment-review", { request: { method: "POST", signal: controller.signal,
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ routeId: this.routeId, segment }) } })
+        if (!controller.signal.aborted) {
+          this.flmReview = result
+          this.flmPoller.start()
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          if (error.status === 401) this.unauthorized()
+          else this.flmError = error.message || "Could not queue this segment."
+        }
+      } finally {
+        this.flmBusy = false
+      }
+    },
     async load() {
       this.inventoryRequest?.abort()
       const generation = ++this.generation, controller = this.inventoryRequest = new AbortController()
@@ -247,6 +295,28 @@ export const RouteWorkspace = {
             </details>
           </div>
         </template>
+      </section>
+      <section v-if="canScanSegment" class="gx-card gx-route-workspace__files" aria-labelledby="gx-flm-segment">
+        <header class="gx-route-workspace__file-head"><h3 id="gx-flm-segment">FLM segment review</h3></header>
+        <div class="gx-route-workspace__file-group">
+          <p class="gx-note">Check steering in segment {{ segment.number }} while parked. Suggestions appear here.</p>
+          <button type="button" class="gx-btn gx-btn--tonal" :disabled="flmBusy || reviewPending || changingMode" @click="scanSegment">
+            Analyze segment {{ segment.number }}
+          </button>
+          <GxNotice v-if="flmError" tone="danger">{{ flmError }}</GxNotice>
+          <p v-if="reviewPending" role="status">{{ flmReview.state === 'running' ? 'Analyzing' : 'Queued' }} · segment {{ flmReview.segment }}</p>
+          <GxNotice v-if="selectedReview?.state === 'failed'" tone="danger">{{ selectedReview.reason }}</GxNotice>
+          <template v-if="selectedReview?.state === 'complete'">
+            <p role="status">{{ selectedReview.findings.length ? 'Segment suggestions' : 'No steering suggestions for this segment' }}</p>
+            <p v-if="selectedReview.model" class="gx-note">Recorded model selection · {{ selectedReview.model }}</p>
+            <ul v-if="selectedReview.findings.length">
+              <li v-for="finding in selectedReview.findings" :key="finding.parameter">
+                <strong>{{ learningReason(finding.parameter) }}</strong> {{ recommendationText({ ...finding, delta: finding.target - finding.baseline }) }}
+                <p class="gx-note">{{ learningReason(finding.reason) }}</p>
+              </li>
+            </ul>
+          </template>
+        </div>
       </section>
       <section v-if="segment" class="gx-card gx-route-workspace__files" aria-label="Route files and details">
         <header class="gx-route-workspace__file-head"><div class="gx-tabs" aria-label="Segment information"><button class="gx-btn gx-btn--tonal" :aria-pressed="infoMode === 'files'" @click="infoMode='files'; closeDetails()">Logs &amp; files</button><button class="gx-btn gx-btn--tonal" :aria-pressed="infoMode === 'details'" @click="infoMode='details'; openDetails(segment)">Details</button></div></header>

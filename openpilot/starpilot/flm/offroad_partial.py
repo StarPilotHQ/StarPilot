@@ -17,9 +17,22 @@ from openpilot.starpilot.galaxy.drive_history import _segment_files, DIR_FLAGS, 
 MAX_LONG_REVIEW_SEGMENTS = 32
 
 
-def partial_inventory(root, route_id, *, permitted):
+def partial_inventory(root, route_id, *, permitted, selected_segment=None):
   if type(route_id) is not str or not LOCAL_ID.fullmatch(route_id):
     raise RouteInputError(route_id, 'Original local partial recording required')
+  if selected_segment is not None:
+    if type(selected_segment) is not int or not 0 <= selected_segment < MAX_ROOT_ENTRIES:
+      raise ValueError('Choose one recording segment')
+    name = f'{route_id}--{selected_segment}'
+    fd = os.open(root, DIR_FLAGS)
+    try:
+      files, unavailable, _, _ = _segment_files(fd, name)
+    finally:
+      os.close(fd)
+    if unavailable or not files or not files.get('rlog'):
+      raise ValueError('The selected segment has no closed full log')
+    return {'routeId': route_id, 'segmentCount': 1, 'selectedSegment': selected_segment,
+            'segments': [{'number': selected_segment, 'segmentName': name, 'files': files, 'unavailable': False}]}
   names = _route_names(Path(root), route_id, permitted)
   numbers = {}
   for name in names:
@@ -49,12 +62,13 @@ def partial_inventory(root, route_id, *, permitted):
 
 
 @route_reader
-def walk_partial_route(root, route, *, permitted, consume, on_progress=None):
+def walk_partial_route(root, route, *, permitted, consume, on_progress=None, on_segment=None):
   from openpilot.starpilot.flm.runtime_adapter_registry import car_params_digest
   from openpilot.starpilot.flm.offroad_evidence import torque_vehicle
 
   route_id = route['routeId']
-  if partial_inventory(root, route_id, permitted=permitted) != route:
+  selected_segment = route.get('selectedSegment')
+  if partial_inventory(root, route_id, permitted=permitted, selected_segment=selected_segment) != route:
     raise ValueError('Partial inventory changed')
   before = source_revisions(root, route)
   started = time.monotonic()
@@ -111,7 +125,7 @@ def walk_partial_route(root, route, *, permitted, consume, on_progress=None):
           if kind not in ('initData', 'carParams', 'sentinel') and stamp > 0:
             start = stamp if start is None else min(start, stamp)
             end = max(end, stamp)
-        if 'endOfRoute' in endings and number != len(route['segments']) - 1:
+        if selected_segment is None and 'endOfRoute' in endings and number != len(route['segments']) - 1:
           raise RouteInputError(route_id, 'Route ended before its final original segment')
         if cp is None or start is None or start >= end or len(endings) != 1 or clock is None or not 0 <= end - clock[0] <= 10_000_000_000:
           raise LogDecodeError('Segment has no complete identity, closing record or clock')
@@ -120,6 +134,8 @@ def walk_partial_route(root, route, *, permitted, consume, on_progress=None):
         route_ended |= 'endOfRoute' in endings
         cp_hash = cp
         consume(number, events)
+        if on_segment is not None:
+          on_segment(events)
         for event in events:
           if event.which() == 'starpilotLateralState' and event.valid and event.starpilotLateralState.learningEvidence.version == 1:
             evidence = event.starpilotLateralState.learningEvidence
@@ -133,20 +149,29 @@ def walk_partial_route(root, route, *, permitted, consume, on_progress=None):
       raise
     except (LogDecodeError, _Incomplete, OSError) as error:
       omitted.append((number, str(error)[:160]))
-  if not decoded or cp_hash is None or first is None or (route_ended and not omitted):
-    raise ValueError('No independently closed partial segments, or complete input must be retried')
+  if not decoded or cp_hash is None or first is None or (selected_segment is None and route_ended and not omitted):
+    raise ValueError(omitted[0][1] if selected_segment is not None and omitted else
+                     'No independently closed partial segments, or complete input must be retried')
   _reading_progress(on_progress, 'verifying', len(decoded), len(route['segments']))
-  if (source_revisions(root, route) != before or partial_inventory(root, route_id, permitted=allowed) != route or not allowed()):
+  if (source_revisions(root, route) != before
+      or partial_inventory(root, route_id, permitted=allowed, selected_segment=selected_segment) != route or not allowed()):
     raise RouteInputCancelled('Partial recording changed before review completed')
   digest = hashlib.sha256(json.dumps((route_id, receipts, omitted), separators=(',', ':')).encode()).hexdigest()
   return PartialRouteReceipt(route_id, digest, tuple(receipts), cp_hash, first, last, 0, tuple(sorted(contexts)), tuple(decoded), tuple(omitted), wall)
 
 
-def analyze_partial(root, route_id, previous, *, permitted, on_progress=None):
+def analyze_partial(root, route_id, previous, *, permitted, on_progress=None, selected_segment=None, on_segment=None):
+  from functools import partial
+
   from openpilot.starpilot.flm.offroad_processor import collect_route_inputs, _assess_inputs
 
-  route = partial_inventory(root, route_id, permitted=permitted)
-  inputs = collect_route_inputs(root, route, permitted=permitted, walker=walk_partial_route, isolate_segments=True, on_progress=on_progress)
+  route = partial_inventory(root, route_id, permitted=permitted, selected_segment=selected_segment)
+  before = source_revisions(root, route) if selected_segment is not None else None
+  inputs = collect_route_inputs(root, route, permitted=permitted, walker=partial(walk_partial_route, on_segment=on_segment),
+                                isolate_segments=True, on_progress=on_progress)
   _reading_progress(on_progress, 'checking', inputs.counts['original_segments_reviewed'], len(inputs.receipt.segments))
   inputs.counts.update(evidence_drives=0, evidence_windows=0)
-  return _assess_inputs(route, inputs, previous, permitted=permitted)
+  assessment = _assess_inputs(route, inputs, previous, permitted=permitted)
+  if before is not None and (source_revisions(root, route) != before or not permitted()):
+    raise RouteInputCancelled('Selected segment changed before review completed')
+  return assessment

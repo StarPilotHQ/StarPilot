@@ -1485,6 +1485,14 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         result = training_results_source.snapshot()
         if self.require_session():
           self.json(200, result)
+      elif path == '/api/flm/segment-review':
+        if not self.require_session():
+          return
+        if not self.direct_local() or urlsplit(self.path).query:
+          self.json(403, {'error': 'Segment review requires a local Galaxy connection'})
+          return
+        from openpilot.starpilot.flm.segment_review import visible_snapshot
+        self.json(200, {'review': visible_snapshot(training_results_source.preference())})
       elif path.startswith('/api/flm/'):
         if self.require_session():
           self.json(404, {'error': 'Not found'})
@@ -1897,6 +1905,26 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(202, result)
           else:
             self.json(401, {'error': 'Sign in to Galaxy'})
+        return
+      if path == '/api/settings/flm-segment-review':
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        if not self.direct_local() or urlsplit(self.path).query:
+          self.json(403, {'error': 'Segment review requires a local Galaxy connection'})
+          return
+        from openpilot.starpilot.flm.segment_review import request
+        def authorized():
+          return self.settings_session() == identity
+        try:
+          result = request(payload, training_results_source.preference, authorized)
+        except ValueError as error:
+          self.json(409 if authorized() else 401, {'error': str(error) if authorized() else 'Sign in to Galaxy'})
+        except OSError:
+          self.json(503, {'error': 'Could not queue the segment review'})
+        else:
+          self.json(202 if authorized() else 401, result if authorized() else {'error': 'Sign in to Galaxy'})
         return
       if path == '/api/settings/flm-finding/accept':
         identity = self.settings_session()
