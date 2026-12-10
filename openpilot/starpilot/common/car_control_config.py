@@ -14,7 +14,9 @@ STALK_TAP = 'right_stalk_down_tap_engaged'
 INPUTS[STALK_TAP] = ('Right stalk', 'Down — half press while engaged')
 STALK_TAP_FULL = 'right_stalk_down_full_engaged'
 INPUTS[STALK_TAP_FULL] = ('Right stalk', 'Down — full press while engaged')
-# Holding the stalk down also makes the Tesla set its own speed to the limit it detects (after about a second).
+# Holding the stalk down makes the Tesla set its own speed to the limit it detects (after about a second). That is left to
+# the Tesla: the hold is not assignable, and while the comma owns the set speed it takes the Tesla's new number
+# (opendbc.car.tesla.speed_sync: the stalk hold). The input stays for its decoder.
 STALK_HOLD = 'right_stalk_down_hold'
 INPUTS[STALK_HOLD] = ('Right stalk', 'Down — hold')
 INPUTS['park_press'] = ('Right stalk', 'Park button')
@@ -65,8 +67,8 @@ NO_LIMIT_REASON = 'No current speed limit'
 # An explicit "Unassigned" saved over a default binding.
 NO_ACTION = '__starpilot_controller_action__:none'
 _RESUME = {'key': SPEED_RESUME, 'value': None, 'label': 'Resume Speed Limit + Offset'}
-# Holding the right stalk down always sets the comma speed to its limit (the Tesla sets its own limit too).
-FIXED_BINDINGS = {STALK_HOLD: _RESUME}
+# Controls bound for good, whatever is saved: none now (the stalk's hold is the Tesla's own, above).
+FIXED_BINDINGS = {}
 # The favorites catalog's Cycle Driving Personality (favorites/actions.py CYCLE_PERSONALITY; this module imports nothing).
 CYCLE_PERSONALITY = '__starpilot_controller_action__:cycle_driving_personality'
 # What a control starts on until it is changed: the half press while engaged on the hold's action, and the right scroll
@@ -80,10 +82,10 @@ DEFAULT_BINDINGS = {STALK_TAP: _RESUME,
 # own cruise does; otherwise the scroll is left to the Tesla.
 SCROLL_BINDINGS = {'right_wheel_up': {'key': SPEED_UP, 'value': None, 'label': 'Increase Comma Set Speed'},
                    'right_wheel_down': {'key': SPEED_DOWN, 'value': None, 'label': 'Decrease Comma Set Speed'}}
-# The Tesla controls StarPilot uses: the right scroll wheel, the right stalk's presses while engaged and its hold, and the
-# screen tap. The others steer, signal, light, wipe or shift the car.
+# The Tesla controls StarPilot uses: the right scroll wheel, the right stalk's presses while engaged, and the screen tap.
+# The others steer, signal, light, wipe or shift the car.
 ACTIVE_INPUTS = frozenset(('right_wheel_up', 'right_wheel_down', 'right_wheel_left', 'right_wheel_right', *WHEEL_HOLDS.values(),
-                           STALK_TAP, STALK_TAP_FULL, STALK_HOLD, 'screen_three_finger_tap'))
+                           STALK_TAP, STALK_TAP_FULL, 'screen_three_finger_tap'))
 
 
 def effective_bindings(document, *, comma_speed=False):

@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from typing import Any
 
+from opendbc.car.tesla.speed_sync import STALK_HOLD_NS
 from openpilot.starpilot.common.car_control_config import STALK_HOLD, STALK_TAP, STALK_TAP_FULL, WHEEL_HOLDS
 
 # Raw scroll count in one ~100 ms packet; retain the peak until neutral.
@@ -9,10 +10,11 @@ FAST_SCROLL_TICKS = 2
 # Wheel tilts and presses, which can end with one stray scroll click as the wheel springs back.
 NUDGES = frozenset(f'{side}_wheel_{action}' for side in ('left', 'right') for action in ('left', 'right', 'press'))
 # Holding the right stalk down sets the Tesla's own set speed to its detected limit after about 1 s (measured 1.02 to
-# 1.07 s into a hold); taps to engage last under 0.4 s. The hold fires earlier, so the comma's own change lands first
-# and the Tesla's reply is not adopted as a driver change. A down press shorter than this, started once cruise had been
-# on for ENGAGED_BEFORE_PRESS_SECONDS, is a tap while engaged.
-HOLD_SECONDS = .6
+# 1.07 s into a hold); taps to engage last under 0.4 s. One number for the whole comma, shared with speed sync: a pull down
+# this long is a hold, a shorter one is a press; on a hold the comma adopts the Tesla's own new set speed. A down press
+# shorter than this, started once cruise had been on for
+# ENGAGED_BEFORE_PRESS_SECONDS, is a press while engaged.
+HOLD_SECONDS = STALK_HOLD_NS / 1e9
 # A down press counts as "while engaged" only if cruise had already been on for this long, in frame time, when the press
 # started. The car engages on the same press that engages cruise, so cruise is already on by that press's first frames.
 ENGAGED_BEFORE_PRESS_SECONDS = .5

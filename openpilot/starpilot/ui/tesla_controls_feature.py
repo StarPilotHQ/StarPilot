@@ -1,6 +1,6 @@
 """Vehicle input assignments shared by native settings and Galaxy."""
 import json
-from openpilot.starpilot.common.car_control_config import (PARAM, MAX_ASSIGNMENT_BYTES, INPUTS, MODELS, SPEED_SET, SPEED_RESUME, STALK_HOLD, STALK_TAP,
+from openpilot.starpilot.common.car_control_config import (PARAM, MAX_ASSIGNMENT_BYTES, INPUTS, MODELS, SPEED_SET, SPEED_RESUME, STALK_TAP,
   STALK_TAP_FULL, WHEEL_HOLDS, DEFAULT_BINDINGS, FIXED_BINDINGS, NO_ACTION, comma_speed, effective_bindings, parse_assignments,
   vehicle_supported, screen_reserved)
 from openpilot.starpilot.favorites.actions import (BOOKMARK, CYCLE_PERSONALITY, EXPERIMENTAL, FORCE_COAST, PULSE_GLIDE, DISENGAGE, SELFIE,
@@ -21,14 +21,14 @@ AOL_NOTE = 'Always On Lateral on/off applies after the next startup'
 AOL_PENDING = 'Always On Lateral on/off stays on this tap until the next startup'
 # A Tesla shows only the controls StarPilot can use: the rest steer, signal, light, wipe or shift the car. The right
 # scroll wheel's scroll always changes the set speed and the right stalk's plain down and up engage and disengage, so
-# they show grayed; the stalk's hold is fixed (FIXED_BINDINGS).
+# they show grayed; holding the stalk down is the Tesla's own (it sets its detected limit).
 TESLA_INPUTS = ('right_wheel_left', WHEEL_HOLDS['right_wheel_left'], 'right_wheel_right', WHEEL_HOLDS['right_wheel_right'],
-                STALK_TAP, STALK_TAP_FULL, STALK_HOLD, SCREEN)
+                STALK_TAP, STALK_TAP_FULL, SCREEN)
 # What each scroll does to the set speed, and by how much in the units shown: one unit, or on to the next multiple of
 # five for a fast scroll, as the Tesla's own cruise steps (cruise_action.TESLA_STEPS).
 SCROLL_INFO = (('Scroll up', 'Increase set speed', 'By 1 {unit}'), ('Fast scroll up', 'Increase set speed', 'To the next 5 {unit}'),
   ('Scroll down', 'Decrease set speed', 'By 1 {unit}'), ('Fast scroll down', 'Decrease set speed', 'To the next 5 {unit}'))
-STALK_INFO = (('Down', 'Engage StarPilot'), ('Up', 'Disengage StarPilot'))
+STALK_INFO = (('Down', 'Engage StarPilot'), ('Up', 'Disengage StarPilot'), ('Down — hold', "Tesla's detected speed limit"))
 SET_SPEED_NEEDS = 'Set Speed To needs Comma can set speed on Tesla dashboard turned on in Vehicle Settings'
 # Every settings key these rows use (each control, and its speed when it is on Set Speed To).
 KEYS = frozenset(PREFIX + name + suffix for name in TESLA_INPUTS for suffix in ('', ':speed'))

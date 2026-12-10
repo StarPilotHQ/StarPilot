@@ -112,6 +112,18 @@ CMD_OPEN_NS = 800_000_000         # ...forgotten after this
 CMD_PAUSE_NS = 10 * NS            # how long wheel frames keep it, doubling each time in a row
 CMD_REFUSED_NS = 300_000_000      # the same after a refusal by the panda; the first two only wait
 CMD_PAUSE_MAX_NS = 120 * NS
+# The driver holding the right stalk down (SCCM_rightStalk 0x229, Vehicle CAN): about a second in, the Tesla sets its own
+# speed to the limit it detects (measured 1.02-1.07 s). A pull down this long is a hold, everywhere on the comma: the Wheel
+# Controls decoder (openpilot starpilot/controllers/tesla_controls.py) uses the same number, so a shorter pull is a press
+# and never a hold, and a longer one is a hold and never a press. A change of the Tesla's set speed while the stalk has been
+# held this long, or just after it is let go, is the Tesla's hold: card takes it as the comma's set speed instead of
+# scrolling it back.
+STALK_HOLD_NS = 800_000_000
+STALK_AFTER_NS = 400_000_000      # the change can show this long after the stalk is let go
+# The stalk's frames come at most 0.2 s apart (measured 0.2032 s): one lost frame must not end a hold, or the Tesla's change
+# could arrive in the gap and be scrolled back instead of taken.
+STALK_FRESH_NS = 450_000_000
+STALK_ADOPT_NS = 1_000_000_000    # nothing is sent while the comma's set speed catches up, for at most this long
 
 
 def neutral_wheel(data):
@@ -342,6 +354,14 @@ class SpeedSynchronizer:
     self.own_wheel_open = False
     self.own_wheel_ticks = 0
     self.cmd_hold_until = 0       # steps of a run that was cut short may still be landing
+    # The right stalk held down: the Tesla's own set speed for card to take
+    self.stalk_key = (0, -1)
+    self.stalk_ns = 0             # the stalk's last frame
+    self.stalk_down_ns = 0        # when the stalk went down, 0 while it is not down
+    self.stalk_up_ns = 0          # when a hold was let go
+    self.stalk_adopt = None       # (stamp, the Tesla's new set speed, its units)
+    self.stalk_wait_until = 0
+    self.stalk_wait_speed = None
 
   def _cmd_drop(self):
     if self.cmd_run is not None:
@@ -660,6 +680,8 @@ class SpeedSynchronizer:
             if self.pending is not None:
               self._record("input_during_request", stamp)
             self._cmd_drop()
+        elif address == 0x229 and bus == 1:
+          self._observe_stalk(data, stamp, frame_index)
         elif address == 0x286 and bus == 0:
           # Several DI frames can share one receive batch (same stamp), so
           # order by (stamp, index) like the wheel frames above.
@@ -686,6 +708,10 @@ class SpeedSynchronizer:
           if native != self.native:
             self.cmd_open = 0
             self.native_changed_ns = stamp
+            if self.native is not None and native > 0 and self._stalk_holding(stamp):
+              self.stalk_adopt = (stamp, native, (bits >> 24) & 1)
+              self.stalk_wait_until, self.stalk_wait_speed = stamp + STALK_ADOPT_NS, math.floor(native + .5)
+              self._record("stalk_hold_speed", stamp, before=self.native, after=native)
           self.native = native
           self.units = (bits >> 24) & 1  # 0 mph, 1 km/h
           self.cruise_state = (bits >> 12) & 7
@@ -733,6 +759,35 @@ class SpeedSynchronizer:
       self.manual_active = None
       self.manual_armed = False
       self.wheel_held = True
+
+  def _observe_stalk(self, data, stamp, frame_index):
+    key = (stamp, frame_index)
+    if key <= self.stalk_key or len(data) < 3:
+      return
+    self.stalk_key, self.stalk_ns = key, stamp
+    if ((int.from_bytes(data, "little") >> 12) & 7) in (3, 4):  # down, first click or all the way
+      if not self.stalk_down_ns:
+        self.stalk_down_ns = stamp
+        self._cmd_drop()  # the driver's own control: nothing of ours goes out while it is held
+    elif self.stalk_down_ns:
+      if stamp - self.stalk_down_ns >= STALK_HOLD_NS:
+        self.stalk_up_ns = stamp
+      self.stalk_down_ns = 0
+
+  def _stalk_down(self, now_ns):
+    """The stalk is held down now, by its own current frames."""
+    return bool(self.stalk_down_ns and abs(now_ns - self.stalk_ns) <= STALK_FRESH_NS)
+
+  def _stalk_holding(self, stamp):
+    return bool(self._stalk_down(stamp) and stamp - self.stalk_down_ns >= STALK_HOLD_NS or
+                self.stalk_up_ns and 0 <= stamp - self.stalk_up_ns <= STALK_AFTER_NS)
+
+  def take_stalk_hold(self, now_ns):
+    """The Tesla's set speed after a stalk hold set it to the limit, as (speed, units: 0 mph, 1 km/h), once; or None."""
+    adopt, self.stalk_adopt = self.stalk_adopt, None
+    if adopt is None or not 0 <= now_ns - adopt[0] <= STALK_ADOPT_NS:
+      return None
+    return adopt[1], adopt[2]
 
   def _pause_manual(self, reason):
     """Wheel input that cannot be read as one clean scroll. The comma's own input reader ignores the same gesture, so
@@ -956,6 +1011,7 @@ class SpeedSynchronizer:
       self.manual_receipts.clear()
       self.manual_receipt_acks.clear()
       self.manual_ack_key = self.wheel_key
+      self.stalk_adopt, self.stalk_wait_until, self.stalk_wait_speed = None, 0, None
       self.status = "inactive"
       self.last_update = now_ns
       return None
@@ -1014,6 +1070,16 @@ class SpeedSynchronizer:
     target_key = (target, self.units)
     if self.target != target_key:
       self.target = target_key
+    # The driver is holding the right stalk down, has just let go of a hold (the Tesla's own change can still arrive, and
+    # a step of ours sent now could be taken for it), or the comma's set speed is still catching up with the Tesla's after
+    # a hold: nothing is sent.
+    if self.stalk_wait_until and (now_ns >= self.stalk_wait_until or target == self.stalk_wait_speed):
+      self.stalk_wait_until, self.stalk_wait_speed = 0, None
+    if (self._stalk_down(now_ns) or self.stalk_wait_until or
+        self.stalk_up_ns and 0 <= now_ns - self.stalk_up_ns <= STALK_AFTER_NS):
+      self._cmd_drop()
+      self.status = "waiting_for_stalk"
+      return None
     # Card and controls publish independently. A genuine pedal release may
     # precede longActive by a frame; never transmit while neither current
     # authority is present.

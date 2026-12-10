@@ -117,7 +117,8 @@ def test_safe_mode_turns_the_comma_scroll_off_like_the_switch(setup):
   assert s.calls == []
 
 
-def test_end_to_end_stalk_hold_runs_its_action_instead_of_the_press(setup):
+def test_end_to_end_stalk_hold_runs_nothing(setup):
+  # Holding the stalk down is the Tesla's own: it sets its detected limit, and speed sync takes the new number.
   s = setup
   s.doc['bindings'][STALK_HOLD] = {'key': SPEED_RESUME, 'value': None, 'label': 'Resume Speed Limit + Offset'}
   s.doc['bindings']['right_stalk_down_half'] = {'key': SPEED_UP, 'value': None, 'label': 'Up'}
@@ -126,23 +127,11 @@ def test_end_to_end_stalk_hold_runs_its_action_instead_of_the_press(setup):
   s.feed(stalk(0, 0), address=0x229)
   for counter in range(1, 10):
     s.feed(stalk(3, counter), address=0x229)
-  assert s.calls == ['resume']
   s.feed(stalk(0, 10), address=0x229)
-  assert s.calls == ['resume'], 'the release is not also a down press'
+  assert s.calls == [], 'neither the saved hold nor the release acts'
   s.feed(stalk(3, 11), address=0x229)
   s.feed(stalk(0, 12), address=0x229)
-  assert s.calls == ['resume'], 'a plain down press (the engage press) has no action of its own'
-
-
-def test_stalk_hold_is_fixed_whatever_is_saved_for_it(setup):
-  s = setup
-  s.doc['bindings'][STALK_HOLD] = {'key': CUSTOM, 'value': None, 'label': 'Custom'}
-  save(s)
-  s.actions[SPEED_RESUME] = NS(available=True, invoke=lambda: s.calls.append('resume'), invoke_value=None)
-  s.feed(stalk(0, 0), address=0x229)
-  for counter in range(1, 10):
-    s.feed(stalk(3, counter), address=0x229)
-  assert s.calls == ['resume']
+  assert s.calls == [], 'a plain down press (the engage press) has no action of its own'
 
 
 def test_end_to_end_tap_while_engaged(setup):

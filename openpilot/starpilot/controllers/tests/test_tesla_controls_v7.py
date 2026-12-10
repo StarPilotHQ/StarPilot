@@ -21,8 +21,8 @@ SCROLL_LABELS = ['Right scroll wheel / Scroll up', 'Right scroll wheel / Fast sc
 ROW_LABELS = SCROLL_LABELS + [
   'Right scroll wheel / Nudge left', 'Right scroll wheel / Nudge left — hold',
   'Right scroll wheel / Nudge right', 'Right scroll wheel / Nudge right — hold',
-  'Right stalk / Down', 'Right stalk / Up',
-  'Right stalk / Down — half press while engaged', 'Right stalk / Down — full press while engaged', 'Right stalk / Down — hold',
+  'Right stalk / Down', 'Right stalk / Up', 'Right stalk / Down — hold',
+  'Right stalk / Down — half press while engaged', 'Right stalk / Down — full press while engaged',
   'Tesla screen / Three-finger tap']
 LEFT = PREFIX + 'right_wheel_left'
 SCREEN = PREFIX + 'screen_three_finger_tap'
@@ -71,7 +71,7 @@ def cabled_request(tmp_path, value='Bookmark'):
 
 def test_the_keys_are_every_control_and_its_speed():
   assert TESLA_INPUTS == ('right_wheel_left', 'right_wheel_left_hold', 'right_wheel_right', 'right_wheel_right_hold',
-                          STALK_TAP, STALK_TAP_FULL, STALK_HOLD, 'screen_three_finger_tap')
+                          STALK_TAP, STALK_TAP_FULL, 'screen_three_finger_tap')
   assert KEYS == frozenset(PREFIX + name + suffix for name in TESLA_INPUTS for suffix in ('', ':speed'))
   assert PREFIX == 'tesla_input:'
 
@@ -81,14 +81,13 @@ def test_rows_are_the_scroll_information_then_the_controls_in_order(tmp_path, mo
   rig = Rig(tmp_path, tesla(model))
   rows = rig.feature.rows()
   assert [row.label for row in rows] == ROW_LABELS
-  assert [row.key for row in rows] == [''] * 4 + [PREFIX + name for name in TESLA_INPUTS[:4]] + ['', ''] + \
+  assert [row.key for row in rows] == [''] * 4 + [PREFIX + name for name in TESLA_INPUTS[:4]] + ['', '', ''] + \
                                       [PREFIX + name for name in TESLA_INPUTS[4:]]
   assert [row.value for row in rows[:4]] == ['Increase set speed'] * 2 + ['Decrease set speed'] * 2
   assert not any(row.available or row.choices for row in rows[:4]), 'the scroll is never assignable'
-  down, up = rows[8], rows[9]
+  down, up, hold = rows[8], rows[9], rows[10]
   assert (down.value, down.available, up.value, up.available) == ('Engage StarPilot', False, 'Disengage StarPilot', False)
-  hold = rig.row(PREFIX + STALK_HOLD)
-  assert (hold.value, hold.available) == ('Resume Speed Limit + Offset', False)
+  assert (hold.value, hold.available) == ("Tesla's detected speed limit", False), "the hold is the Tesla's own"
   half = rig.row(PREFIX + STALK_TAP)
   assert (half.value, half.available) == ('Resume Speed Limit + Offset', True), 'starts on Resume Speed Limit + Offset'
   right = rig.row(PREFIX + 'right_wheel_right')
@@ -187,15 +186,12 @@ def test_nudge_right_starts_on_cycle_driving_personality_and_can_be_changed(rig)
   assert rig.choose(right, 'Cycle Driving Personality') and rig.row(right).value == 'Cycle Driving Personality'
 
 
-def test_the_stalk_hold_is_fixed(rig):
-  assert STALK_HOLD in FIXED_BINDINGS
-  row = rig.row(PREFIX + STALK_HOLD)
-  for value in ('Bookmark', 'Unassigned'):
-    assert not rig.feature.apply(request(row, value))
-  assert rig.saved(PARAM) is None
+def test_the_stalk_hold_is_the_teslas_own(rig):
+  assert FIXED_BINDINGS == {}
+  assert PREFIX + STALK_HOLD not in {row.key for row in rig.feature.rows()}, 'not assignable'
   rig.params.put(PARAM, json.dumps({'version': 1, 'vehicle': 'TESLA_MODEL_3', 'bindings': {
     STALK_HOLD: {'key': BOOKMARK, 'value': None, 'label': 'Bookmark'}}}).encode(), block=True)
-  assert rig.row(PREFIX + STALK_HOLD).value == 'Resume Speed Limit + Offset', 'whatever was saved for it'
+  assert STALK_HOLD not in effective_bindings(parse_assignments(rig.saved(PARAM))), 'whatever was saved for it'
 
 
 @pytest.mark.parametrize('value', ['Not a choice', '', AOL_ACTION])

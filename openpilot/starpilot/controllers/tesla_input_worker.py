@@ -76,7 +76,7 @@ class InputPump:
       self.raw = raw
       self.document = parse_assignments(raw) if readable else None
     doc = self.document if readable else None
-    # Nothing saved yet still has the fixed and default bindings (the right stalk hold and half press). A saved document
+    # Nothing saved yet still has the default bindings (the right stalk half press and nudge right). A saved document
     # is a Model 3's or a Model Y's (parse_assignments); the two have the same controls, so either car uses it.
     bindings = effective_bindings(doc, comma_speed=self.comma_speed(cp)) if doc else {}
     if not bindings:
