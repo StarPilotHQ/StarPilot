@@ -132,11 +132,44 @@ def _handshake(log_dir: Path | None, logs_to_check: int = 3) -> str:
   return ""
 
 
+def _last_session(log_dir: Path | None) -> str:
+  """When the newest session started, so an old session is not read as the current setup."""
+  from openpilot.starpilot.system.starport import compat_report
+  for path in compat_report.session_logs(log_dir or identity_store.LOG_DIR)[:1]:
+    return str(compat_report.summarize(compat_report.load_events(path)).get("started") or "")[:16].replace("T", " ") or "date unknown"
+  return "none yet"
+
+
+def _current_setup(config: dict) -> str:
+  connection = str(config.get("connection") or "wireless")
+  parts = [connection]
+  if connection == "wireless":
+    parts.append(str(config.get("car_type") or "auto"))
+  if config.get("car_profile_override"):
+    parts.append(f"profile {config['car_profile_override']}")
+  return " / ".join(parts)
+
+
+def _paired(config: dict) -> str:
+  from openpilot.starpilot.system.starport import bluetooth_state
+  if (config.get("connection") or "wireless") != "wireless":
+    return f"not needed for {config.get('connection')}"
+  kind = bluetooth_state.receiver_kind(config)
+  car = bluetooth_state.chosen_car(config)
+  if car is None:
+    return f"no - pair the {kind} in StarPort setup (Park or offroad)"
+  if not car.get("Paired"):
+    return f"no - the chosen {kind} is no longer paired on the comma; pair it again"
+  return f"yes ({kind}) · bonded {'yes' if car.get('Bonded') else 'no'} · connected {'yes' if car.get('Connected') else 'no'}"
+
+
 def device_summary(log_dir: Path | None = None) -> dict:
   from openpilot.starpilot.system.starport.bugsink_transport import device_metadata
   summary = device_metadata()
+  config = identity_store.load_config()
   for key, read in (("car_fingerprint", _car_fingerprint), ("head_unit", lambda: _head_unit(log_dir)), ("setup", lambda: _setup(log_dir)),
-                    ("handshake", lambda: _handshake(log_dir))):
+                    ("current_setup", lambda: _current_setup(config)), ("paired", lambda: _paired(config)),
+                    ("last_session", lambda: _last_session(log_dir)), ("handshake", lambda: _handshake(log_dir))):
     try:
       summary[key] = read()
     except Exception as error:
@@ -147,7 +180,9 @@ def device_summary(log_dir: Path | None = None) -> dict:
 def device_lines(summary: dict) -> list[str]:
   return [f"Car: {summary.get('car_fingerprint') or 'unknown'}",
           f"Head unit: {summary.get('head_unit') or 'unknown'}",
-          f"Setup: {summary.get('setup') or 'unknown'}",
+          f"Current setup: {summary.get('current_setup') or 'unknown'}",
+          f"Paired: {summary.get('paired') or 'unknown'}",
+          f"Last session: {summary.get('last_session') or 'unknown'} · {summary.get('setup') or 'setup unknown'}",
           f"Handshake: {summary.get('handshake') or 'unknown'}",
           f"Repo {summary.get('repo', '?')} · Branch {summary.get('branch', '?')} @ {str(summary.get('commit', '?'))[:10]}"]
 
