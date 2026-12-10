@@ -12,7 +12,8 @@ GAS = event('gasPressedOverride')
 
 
 def active(events, **overrides):
-  args = dict(pedal_commands=True, enabled=True, long_active=False, gas_pressed=True, brake_pressed=False, selfdrive_enabled=True)
+  args = {'pedal_commands': True, 'enabled': True, 'long_active': False, 'gas_pressed': True, 'brake_pressed': False,
+          'selfdrive_enabled': True}
   args.update(overrides)
   return tesla_pedal_long_active(events=events, **args)
 
