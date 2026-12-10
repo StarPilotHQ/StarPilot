@@ -389,6 +389,11 @@ class AppearanceSettingsTests(unittest.TestCase):
       self.assertEqual(view.compact_sidebar.render.call_count, 3)
       view.stock_confidence_layer.assert_not_called()
 
+      view.compact_sidebar.render.reset_mock()
+      view.render(replace(base, engaged=False, e2e_preview_slowdown='Curve'))
+      view.compact_sidebar.render.assert_called_once()
+      view.stock_confidence_layer.assert_not_called()
+
   def test_native_stock_confidence_reset_clears_previous_drive_filter(self):
     from openpilot.common.filter_simple import FirstOrderFilter
     from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView

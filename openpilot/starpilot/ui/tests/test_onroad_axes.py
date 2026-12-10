@@ -515,6 +515,29 @@ class TestOnroadAxes(unittest.TestCase):
     curve.validUntilMonoTime = NOW - 1
     self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
 
+  def test_manual_curve_before_first_engagement(self):
+    sm = self.ui.sm
+    sm['selfdriveState'].enabled = sm['selfdriveState'].experimentalMode = False
+    sm['carState'].vCruiseCluster = 255
+    model = NS(action=NS(shouldStop=False, desiredAcceleration=0.0),
+               orientationRate=NS(z=[0.12] * 33, t=[i / 5 for i in range(33)]),
+               velocity=NS(x=[15.0] * 33))
+    sm.put('modelV2', model)
+    state = self.state(False, False)
+    self.assertFalse(state.engaged or state.longitudinal_active or state.lateral_active)
+    self.assertEqual(MiciSidebarWidgets(Mock())._cue_name(state), 'curve')
+    self.assertEqual(rgba(axis_status_color(state)), (18, 40, 57, 255))
+    self.assertIsNone(onroad.active_curve_curvature(state))
+    sm['carState'].leftBlinker = True
+    self.assertIsNone(self.state(False, False).e2e_preview_slowdown)
+    sm['carState'].leftBlinker = False
+    sm.valid['modelV2'] = False
+    self.assertIsNone(self.state(False, False).e2e_preview_slowdown)
+    sm.valid['modelV2'] = True
+    sm.logMonoTime['modelV2'] = NOW - 1
+    model.orientationRate.z = [0.0] * 33
+    self.assertIsNone(self.state(False, False).e2e_preview_slowdown)
+
   def test_generic_slowdown_requires_continuous_deceleration(self):
     show = self.adapter._show_generic_slowdown
     for ms in range(0, 1000, 50):

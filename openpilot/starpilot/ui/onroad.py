@@ -546,7 +546,8 @@ class OnroadView:
     stock_layer = getattr(self, "stock_confidence_layer", None)
     source_ns = state.stock_confidence_source_stamp_ns if state.stock_confidence_source_fresh else None
     use_stock = (not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE and
-                 state.appearance.show_stock_confidence_ball and source_ns is not None and stock_layer is not None)
+                 state.e2e_preview_slowdown != 'Curve' and state.appearance.show_stock_confidence_ball and
+                 source_ns is not None and stock_layer is not None)
     if use_stock:
       last_source_ns = getattr(self, "_stock_confidence_last_source_ns", None)
       last_drive_frame = getattr(self, "_stock_confidence_last_drive_frame", None)
