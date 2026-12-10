@@ -105,7 +105,8 @@ def comma_speed(params, cp):
 def vehicle_supported(cp):
   from opendbc.car.tesla.values import TeslaFlags
   return bool(cp is not None and cp.carFingerprint in MODELS and cp.brand=='tesla' and
-              cp.flags & TeslaFlags.HAS_VEHICLE_BUS and not cp.passive and not cp.notCar and not cp.dashcamOnly)
+              cp.flags & TeslaFlags.HAS_VEHICLE_BUS and not cp.flags & TeslaFlags.HW4_GEN2 and not cp.passive and
+              not cp.notCar and not cp.dashcamOnly)
 
 def screen_reserved(cp):
   from opendbc.car.tesla.values import TeslaFlags,TeslaSafetyFlags

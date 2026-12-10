@@ -319,21 +319,51 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
                                          self.steer_control_types["ANGLE_CONTROL"])
       self.assertEqual(should_tx, self._tx(self._angle_cmd_msg(0, state=steer_control_type)))
 
-  def test_stock_lkas_passthrough(self):
-    # TODO: make these generic passthrough tests
-    no_lkas_msg = self._angle_cmd_msg(0, state=False)
-    no_lkas_msg_cam = self._angle_cmd_msg(0, state=True, bus=2)
-    lkas_msg_cam = self._angle_cmd_msg(0, state=self.steer_control_types['LANE_KEEP_ASSIST'], bus=2)
+  def test_stock_steering_control_passthrough(self):
+    # Any car-initiated steering (LKAS, emergency LKAS, Autopark) is passed through (AmyJeanes, commaai/opendbc#2902)
+    no_steer_msg = self._angle_cmd_msg(0, state=False)
 
-    # stock system sends no LKAS -> no forwarding, and OP is allowed to TX
-    self.assertEqual(1, self._rx(no_lkas_msg_cam))
-    self.assertEqual(-1, self.safety.safety_fwd_hook(2, no_lkas_msg_cam.addr))
-    self.assertTrue(self._tx(no_lkas_msg))
+    for steer_control_type in range(8):
+      # stock system sends no steering control -> no forwarding, and OP is allowed to TX
+      self.assertEqual(1, self._rx(self._angle_cmd_msg(0, state=self.steer_control_types["NONE"], bus=2)))
+      self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+      self.assertTrue(self._tx(no_steer_msg))
 
-    # stock system sends LKAS -> forwarding, and OP is not allowed to TX
-    self.assertEqual(1, self._rx(lkas_msg_cam))
-    self.assertEqual(0, self.safety.safety_fwd_hook(2, lkas_msg_cam.addr))
-    self.assertFalse(self._tx(no_lkas_msg))
+      # stock system sends any steering control -> forwarding, and OP is not allowed to TX
+      stock_steering = steer_control_type != self.steer_control_types["NONE"]
+      self.assertEqual(1, self._rx(self._angle_cmd_msg(0, state=steer_control_type, bus=2)))
+      self.assertEqual(0 if stock_steering else -1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+      self.assertEqual(not stock_steering, self._tx(no_steer_msg))
+
+  def test_stock_steering_control_while_enabled(self):
+    # We should not respect stock steering control that activates while controls are allowed
+    self.safety.set_controls_allowed(True)
+    self._rx(self._angle_cmd_msg(0, state=self.steer_control_types["NONE"], bus=2))
+    self._rx(self._angle_cmd_msg(0, state=self.steer_control_types["ANGLE_CONTROL"], bus=2))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertTrue(self._tx(self._angle_cmd_msg(0, True)))
+
+    # We should still not respect it after controls are disallowed, until a new rising edge
+    self.safety.set_controls_allowed(False)
+    self._rx(self._angle_cmd_msg(0, state=self.steer_control_types["ANGLE_CONTROL"], bus=2))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertTrue(self._tx(self._angle_cmd_msg(0, False)))
+
+  def test_stock_steering_control_before_controls_allowed(self):
+    # Stock steering that came up before cruise stays passed through once controls are allowed, until it is released
+    self._rx(self._pcm_status_msg(False))
+    self._rx(self._angle_cmd_msg(0, state=self.steer_control_types["NONE"], bus=2))
+    self._rx(self._angle_cmd_msg(0, state=self.steer_control_types["ANGLE_CONTROL"], bus=2))
+    self._rx(self._pcm_status_msg(True))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertFalse(self._tx(self._angle_cmd_msg(0, True)))
+    self.assertFalse(self._tx(self._long_control_msg(0, acc_state=self.acc_states["ACC_CANCEL_GENERIC_SILENT"])))
+
+    self._rx(self._angle_cmd_msg(0, state=self.steer_control_types["NONE"], bus=2))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertTrue(self._tx(self._angle_cmd_msg(0, False)))
+    self.assertTrue(self._tx(self._long_control_msg(0, acc_state=self.acc_states["ACC_CANCEL_GENERIC_SILENT"])))
 
   # Tesla uses get_max_angle_delta_vm and get_max_angle_vm for real lateral accel and jerk limits
   # TODO: integrate this into AngleSteeringSafetyTest
@@ -469,6 +499,23 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.assertEqual(0, self.safety.safety_fwd_hook(2, aeb_msg_cam.addr))
     self.assertFalse(self._tx(no_aeb_msg))
 
+  def test_stock_steering_control_passes_its_own_long_through(self):
+    # Autopark steers and sets its speed itself: while the car steers (rising edge with controls not allowed), its
+    # DAS_control is forwarded and openpilot's is blocked, as for stock AEB
+    self._rx(self._angle_cmd_msg(0, state=self.steer_control_types["NONE"], bus=2))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    self.assertTrue(self._tx(self._long_control_msg(10, acc_state=self.acc_states["ACC_ON"])))
+
+    self._rx(self._angle_cmd_msg(0, state=self.steer_control_types["ANGLE_CONTROL"], bus=2))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    self.assertFalse(self._tx(self._long_control_msg(10, acc_state=self.acc_states["ACC_ON"])))
+    self.assertFalse(self._tx(self._long_control_msg(0, acc_state=self.acc_states["ACC_CANCEL_GENERIC_SILENT"])))
+
+    # back to NONE: openpilot's DAS_control again
+    self._rx(self._angle_cmd_msg(0, state=self.steer_control_types["NONE"], bus=2))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    self.assertTrue(self._tx(self._long_control_msg(10, acc_state=self.acc_states["ACC_ON"])))
+
   def test_prevent_reverse(self):
     # Note: Tesla can reverse while at a standstill if both accel_min and accel_max are negative.
     self.safety.set_controls_allowed(True)
@@ -519,6 +566,46 @@ class TestTeslaIgnition(common.SafetyTestBase):
     self.safety.ignition_can_hook(self._msg(2, 2))
     self.safety.ignition_can_hook(self._msg(3, 2))
     self.assertFalse(self.safety.get_ignition_can())
+
+
+class TestTeslaHW4Gen2Param(unittest.TestCase):
+  """2026+ Model Y (HW4 gen2): safety bit 4, only on a plain word."""
+  HW4_GEN2 = int(TeslaSafetyFlags.HW4_GEN2)
+  LONG = int(TeslaSafetyFlags.LONG_CONTROL)
+
+  def setUp(self):
+    self.safety = libsafety_py.libsafety
+
+  def _accepted(self, param):
+    self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, param)
+    return (self.safety.get_current_safety_mode() == CarParams.SafetyModel.tesla and
+            self.safety.get_current_safety_param() == param)
+
+  def test_plain_words_only(self):
+    self.assertTrue(self._accepted(self.HW4_GEN2))
+    self.assertTrue(self._accepted(self.HW4_GEN2 | self.LONG))
+    for other in (256, 257, 512, 513, 2048, 2049, 4097, 16, 17, 2):
+      self.assertFalse(self._accepted(self.HW4_GEN2 | other), other)
+
+  def _rx(self, *messages):
+    packer = common.CANPackerSafety("tesla_model3_party")
+    for name, bus, values in messages:
+      self.safety.safety_rx_hook(packer.make_can_msg_safety(name, bus, values))
+    return self.safety.safety_config_valid()
+
+  def test_no_ui_warning_needed(self):
+    # UI_warning (0x311) is not sent on HW4 gen2, so it is not one of the messages the safety mode needs there
+    needed = (("DAS_control", 2, {}), ("DAS_steeringControl", 2, {}), ("DI_speed", 0, {}),
+              ("ESP_B", 0, {"ESP_wheelSpeedsQF": 1}), ("EPAS3S_sysStatus", 0, {"EPAS3S_eacStatus": 1}),
+              ("DI_systemStatus", 0, {}), ("ESP_status", 0, {"ESP_driverBrakeApply": 1}), ("DI_state", 0, {}))
+    for longitudinal in (0, self.LONG):
+      self.assertTrue(self._accepted(self.HW4_GEN2 | longitudinal))
+      self.assertFalse(self._rx(*needed[:-1]))
+      self.assertTrue(self._rx(needed[-1]))
+
+      self.assertTrue(self._accepted(longitudinal))
+      self.assertFalse(self._rx(*needed))
+      self.assertTrue(self._rx(("UI_warning", 0, {})))
 
 
 if __name__ == "__main__":

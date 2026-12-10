@@ -680,6 +680,8 @@ UNSUPPORTED = {
   'model x': lambda: tesla('TESLA_MODEL_X'),
   'model 3 without the cable': lambda: tesla(cable=False),
   'model y without the cable': lambda: tesla('TESLA_MODEL_Y', cable=False),
+  '2026 model y (hw4 gen2) with the cable': lambda: car.CarParams.new_message(
+    carFingerprint='TESLA_MODEL_Y', brand='tesla', flags=int(TeslaFlags.HAS_VEHICLE_BUS | TeslaFlags.HW4_GEN2)),
   'dashcam': lambda: car.CarParams.new_message(carFingerprint='TESLA_MODEL_3', brand='tesla', dashcamOnly=True,
                                                flags=int(TeslaFlags.HAS_VEHICLE_BUS)),
   'passive': lambda: car.CarParams.new_message(carFingerprint='TESLA_MODEL_3', brand='tesla', passive=True,

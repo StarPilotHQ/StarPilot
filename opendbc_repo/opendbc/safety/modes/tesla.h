@@ -9,10 +9,15 @@ static bool tesla_longitudinal = false;
 static bool tesla_coop_steering = false;
 static bool tesla_stock_aeb = false;
 
-// Only rising edges while controls are not allowed are considered for these systems:
-// TODO: Only LKAS (non-emergency) is currently supported since we've only seen it
+// Only rising edges while controls are not allowed are considered for these systems.
+// Car-initiated steering of any type other than NONE: Lane Departure Avoidance, Emergency Lane Departure Avoidance and
+// Autopark (AmyJeanes, commaai/opendbc#2902). While it is latched the car's own steering and, with openpilot
+// longitudinal, its own DAS_control pass through and openpilot's are blocked.
 static bool tesla_stock_lkas = false;
 static bool tesla_stock_lkas_prev = false;
+
+// 2026+ Model Y (HW4 gen2, lukasloetkolben): no UI_warning (0x311). Only on a plain word (with or without longitudinal).
+#define TESLA_HW4_GEN2_FLAG 4U
 
 // Only Summon is currently supported due to Autopark not setting Autopark state properly
 static bool tesla_autopark = false;
@@ -184,7 +189,7 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
   // DAS_steeringControl
   if (msg_matches(msg, 0x488U, 2U)) {
     int steering_control_type = msg->data[2] >> 5;  // DAS_steeringControlType
-    bool tesla_stock_lkas_now = steering_control_type == 2;  // "LANE_KEEP_ASSIST"
+    bool tesla_stock_lkas_now = steering_control_type != 0;  // not "NONE"
 
     // Only consider rising edges while controls are not allowed
     if (tesla_stock_lkas_now && !tesla_stock_lkas_prev &&
@@ -268,6 +273,11 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
       violation = true;
     }
 
+    // Nor while the car steers itself (Autopark, lane departure avoidance): its own DAS_control is passed through
+    if (tesla_stock_lkas) {
+      violation = true;
+    }
+
     int raw_accel_max = ((msg->data[6] & 0x1FU) << 4) | (msg->data[5] >> 4);
     int raw_accel_min = ((msg->data[5] & 0x0FU) << 5) | (msg->data[4] >> 3);
     int acc_state = msg->data[1] >> 4;
@@ -322,7 +332,7 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
       }
 
       // DAS_control
-      if (tesla_longitudinal && (addr == 0x2b9) && !tesla_stock_aeb) {
+      if (tesla_longitudinal && (addr == 0x2b9) && !tesla_stock_aeb && !tesla_stock_lkas) {
         block_msg = true;
       }
     }
@@ -331,7 +341,18 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
   return block_msg;
 }
 
-static safety_config tesla_init(uint16_t param) {
+static bool tesla_hw4_gen2_param_valid(uint16_t param) {
+  const uint16_t base = (uint16_t)(param & ~TESLA_HW4_GEN2_FLAG);
+  bool valid = GET_FLAG(param, TESLA_HW4_GEN2_FLAG) && (base == 0U);
+#ifdef ALLOW_DEBUG
+  valid = valid || (GET_FLAG(param, TESLA_HW4_GEN2_FLAG) && (base == 1U));
+#endif
+  return valid;
+}
+
+static safety_config tesla_init(uint16_t param_in) {
+  const bool tesla_hw4_gen2 = tesla_hw4_gen2_param_valid(param_in);
+  const uint16_t param = tesla_hw4_gen2 ? (uint16_t)(param_in & ~TESLA_HW4_GEN2_FLAG) : param_in;
   static const CanMsg TESLA_M3_Y_TX_MSGS[] = {
     {0x488, 0, 4, .check_relay = true, .disable_static_blocking = true},   // DAS_steeringControl
     {0x2b9, 0, 8, .check_relay = false},                                   // DAS_control (for cancel)
@@ -372,8 +393,26 @@ static safety_config tesla_init(uint16_t param) {
     {.msg = {{0x311, 0, 7, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // UI_warning (blinkers, buckle switch & doors)
   };
 
+  // HW4 gen2 doesn't send UI_warning
+  static const RxCheck tesla_hw4_gen2_rx_checks[] = {
+    {.msg = {{0x2b9, 2, 8, 25U, .max_counter = 7U, .ignore_quality_flag = true}, { 0 }, { 0 }}},    // DAS_control
+    {.msg = {{0x488, 2, 4, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // DAS_steeringControl
+    {.msg = {{0x257, 0, 8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // DI_speed (speed in kph)
+    {.msg = {{0x155, 0, 8, 50U, .max_counter = 15U}, { 0 }, { 0 }}},                                // ESP_B (2nd speed in kph)
+    {.msg = {{0x370, 0, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // EPAS3S_sysStatus (steering angle)
+    {.msg = {{0x118, 0, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // DI_systemStatus (gas pedal)
+    {.msg = {{0x145, 0, 8, 50U, .max_counter = 15U}, { 0 }, { 0 }}},                                // ESP_status (brakes)
+    {.msg = {{0x286, 0, 8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // DI_state (acc state)
+  };
+
   safety_config ret;
-  if (tesla_longitudinal) {
+  if (tesla_hw4_gen2) {
+    if (tesla_longitudinal) {
+      ret = BUILD_SAFETY_CFG(tesla_hw4_gen2_rx_checks, TESLA_M3_Y_LONG_TX_MSGS);
+    } else {
+      ret = BUILD_SAFETY_CFG(tesla_hw4_gen2_rx_checks, TESLA_M3_Y_TX_MSGS);
+    }
+  } else if (tesla_longitudinal) {
     ret = BUILD_SAFETY_CFG(tesla_model3_y_rx_checks, TESLA_M3_Y_LONG_TX_MSGS);
   } else {
     ret = BUILD_SAFETY_CFG(tesla_model3_y_rx_checks, TESLA_M3_Y_TX_MSGS);

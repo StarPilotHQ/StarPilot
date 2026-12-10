@@ -26,11 +26,16 @@ class CarInterface(CarInterfaceBase):
     if candidate == CAR.TESLA_MODEL_S_HW1:
       return get_hw1_params(ret, fingerprint, alpha_long)
 
-    ret.flags &= ~int(TeslaFlags.HAS_VEHICLE_BUS | TeslaFlags.AOL_SCREEN_BUTTON)
+    ret.flags &= ~int(TeslaFlags.HAS_VEHICLE_BUS | TeslaFlags.AOL_SCREEN_BUTTON | TeslaFlags.STALKLESS |
+                      TeslaFlags.HW4_GEN2 | TeslaFlags.HW4_GEN2_VEHICLE_BUS)
     ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.tesla)]
 
     if candidate in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y) and fingerprint[CANBUS.vehicle].get(0x3DF) == 8:
       ret.flags |= TeslaFlags.HAS_VEHICLE_BUS.value
+      # Only a tapped vehicle bus can show that there is no stalk; a stalk car's DAS also sends cancel (13) on brake,
+      # stalk and accelerator presses with cruise off, which must never reach Always On Lateral.
+      if candidate == CAR.TESLA_MODEL_3 and 0x229 not in fingerprint[CANBUS.vehicle]:
+        ret.flags |= TeslaFlags.STALKLESS.value
 
     ret.steerLimitTimer = 0.4
     ret.steerActuatorDelay = 0.1
@@ -38,16 +43,23 @@ class CarInterface(CarInterfaceBase):
 
     ret.steerControlType = structs.CarParams.SteerControlType.angle
 
-    # Model X and HW 2.5 vehicles are missing DAS_settings
-    if 0x293 not in fingerprint[CANBUS.autopilot_party]:
-      ret.flags |= TeslaFlags.MISSING_DAS_SETTINGS.value
+    # 2026+ Model Y (HW4 gen2, lukasloetkolben): DAS_status is at 0x399 instead of 0x39b, UI_warning (blinkers, buckle
+    # switch & doors) isn't sent at all, and DAS_settings is on the party bus
+    if candidate == CAR.TESLA_MODEL_Y and 0x399 in fingerprint[CANBUS.autopilot_party]:
+      ret.flags |= TeslaFlags.HW4_GEN2.value
+      ret.safetyConfigs[0].safetyParam |= TeslaSafetyFlags.HW4_GEN2.value
+      # VCFRONT_lighting (blinkers) and VCFRONT_vehicleStatus (seatbelt) are only on the vehicle bus
+      if 0x3F5 in fingerprint[CANBUS.vehicle]:
+        ret.flags |= TeslaFlags.HW4_GEN2_VEHICLE_BUS.value
 
     # Radar support is intended to work for:
     # - Tesla Model 3 vehicles built approximately mid-2017 through early-2021
     # - Tesla Model Y vehicles built approximately mid-2020 through early-2021
     # - Vehicles equipped with the Continental ARS4-B radar (used on HW2 / HW2.5 / early HW3)
     # - Radar CAN lines must be tapped and connected to CAN bus 1 (normally not used for tesla vehicles)
-    ret.radarUnavailable = RADAR_START_ADDR not in fingerprint[1] or Bus.radar not in DBC[candidate]
+    # On HW4 gen2 the vehicle bus is tapped into bus 1 and carries an unrelated RADAR_START_ADDR
+    ret.radarUnavailable = (bool(ret.flags & TeslaFlags.HW4_GEN2) or RADAR_START_ADDR not in fingerprint[1] or
+                            Bus.radar not in DBC[candidate])
 
     ret.alphaLongitudinalAvailable = True
     if alpha_long:
@@ -62,7 +74,8 @@ class CarInterface(CarInterfaceBase):
     # - HW2.5/HW3/HW4: DI_autonomyHealth (0x054)
     das_steering_3_bit = 0x489 in fingerprint[CANBUS.autopilot_party] or 0x054 in fingerprint[CANBUS.party]
 
-    ret.dashcamOnly = (candidate in (CAR.TESLA_MODEL_X,) or  # dashcam only, pending find invalidLkasSetting signal
-                       (not das_steering_3_bit and not docs))  # the car's software needs to be updated
+    # Model X was dashcam-only pending a signal for stock Autosteer (it has no DAS_settings); invalidLkasSetting now
+    # comes from DAS_status.DAS_autopilotState, which it sends (sunnypilot/opendbc#258 lifted it there too).
+    ret.dashcamOnly = not das_steering_3_bit and not docs  # the car's software needs to be updated
 
     return ret

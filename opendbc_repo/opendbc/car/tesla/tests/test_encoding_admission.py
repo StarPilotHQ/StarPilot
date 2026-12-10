@@ -38,4 +38,6 @@ def test_hw1_and_model_x_stay_independent_of_modern_marker(alpha):
   assert hw1.safetyConfigs[0].safetyParam == TeslaSafetyFlags.HW1 | int(alpha)
   fingerprint[CANBUS.autopilot_party][0x489] = 8
   model_x = CarInterface.get_params(CAR.TESLA_MODEL_X, fingerprint, [], alpha, False, False)
-  assert model_x.dashcamOnly
+  # No longer dashcam-only: stock Autosteer now comes from DAS_status, which the Model X sends
+  assert not model_x.dashcamOnly
+  assert model_x.safetyConfigs[0].safetyParam == int(alpha)

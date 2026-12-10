@@ -8,7 +8,7 @@ AOL_WORDS = SCREEN_WORDS | ORDINARY_WORDS
 SPEED_SYNC = int(TeslaSafetyFlags.SCROLL_SPEED_SYNC)
 # Exact native tesla_sync_param_valid words: scroll speed sync (4096) on a word that carries LONG_CONTROL.
 SYNC_WORDS = frozenset(SPEED_SYNC | word for word in (1, 257, 513, 769, 1537, 1793, 2049, 2305, 3073, 3329))
-KNOWN_FLAGS = int(TeslaFlags.MISSING_DAS_SETTINGS | TeslaFlags.HAS_VEHICLE_BUS | TeslaFlags.AOL_SCREEN_BUTTON)
+KNOWN_FLAGS = int(TeslaFlags.MISSING_DAS_SETTINGS | TeslaFlags.HAS_VEHICLE_BUS | TeslaFlags.AOL_SCREEN_BUTTON | TeslaFlags.STALKLESS)
 
 
 def speed_sync_allowed(cp, word):
