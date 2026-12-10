@@ -27,8 +27,8 @@ but publishes only that side. Output is two binary logits per crop, with class
 
 New/reset settings use VASM's tune-selected F0.5 policy: trigger 0.85, release
 0.425, rising/falling EMA alpha 0.5/0.15 at 20 Hz, and 0.30 seconds above the
-trigger to confirm. EMA uses source-time deltas. Sampling waits 50 ms after
-completion and slows down after unusually long inference. Camera left still
+trigger to confirm. EMA uses source-time deltas. Inference starts every 100 ms
+(10 Hz) and slows down after unusually long inference. Camera left still
 maps to display right. Existing saved confidence values remain overrides;
 release is half the configured trigger. The legacy JSON key `smoothSeconds`
 now stores the warning-confirmation duration, shown as “Warning confirmation”

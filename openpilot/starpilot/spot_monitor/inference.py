@@ -53,7 +53,7 @@ class _Geometry:
 @lru_cache(maxsize=8)
 def _geometry(annotation: Annotation, side: str, width: int, height: int, cv2_module) -> _Geometry | None:
   # The polygons only change when the annotation does, so the crop, trim, mask
-  # and letterbox are worked out once instead of on every 20 Hz frame.
+  # and letterbox are worked out once instead of on every 10 Hz frame.
   crop = crop_for_side(annotation, side, width, height)
   if crop is None:
     return None

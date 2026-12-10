@@ -504,9 +504,12 @@ def test_duration_backoff_waits_after_completion_and_recovers_without_cpu_teleme
   client.add(clock[0] + 1_000_000_000, 0)
   assert runtime.tick() is not None
   assert runtime.last_processed_ns == 1_380_000_000
-  for wait_ns, expected_calls in ((49_000_000, 1), (50_000_000, 2),
-                                   (169_000_000, 2), (170_000_000, 3),
-                                   (49_000_000, 3), (50_000_000, 4)):
+  from openpilot.starpilot.spot_monitor.runtime import BASE_INTERVAL_NS, _post_completion_interval_ns
+  backoff_ns = _post_completion_interval_ns(BASE_INTERVAL_NS, 480_000_000)
+  assert backoff_ns > BASE_INTERVAL_NS
+  for wait_ns, expected_calls in ((BASE_INTERVAL_NS - 1_000_000, 1), (BASE_INTERVAL_NS, 2),
+                                   (backoff_ns - 1_000_000, 2), (backoff_ns, 3),
+                                   (BASE_INTERVAL_NS - 1_000_000, 3), (BASE_INTERVAL_NS, 4)):
     clock[0] = runtime.last_processed_ns + wait_ns
     messages.refresh()
     if expected_calls > len(calls):
@@ -559,13 +562,19 @@ def test_quick_inference_runs_on_every_tick_start_to_start(tmp_path):
   runtime = VASMRuntime(params, messages, lambda: client, lambda _event: None, model_path=Path('/external/model.onnx'),
                         mono_clock=lambda: clock[0], pair_clock=lambda: (clock[0], clock[0] + 1_000_000_000),
                         model_factory=lambda _: TimedModel())
+  from openpilot.starpilot.spot_monitor.runtime import BASE_INTERVAL_NS
   for frame_id in range(4):
     client.add(clock[0] + 1_000_000_000, frame_id)
     runtime.tick()
     assert not runtime.waiting_for_frame
-    clock[0] = calls[-1] + 50_000_000  # the next 50 ms tick: 20 ms after a 30 ms inference ended
+    clock[0] = calls[-1] + 50_000_000  # the loop's in-between 50 ms tick is not due yet
     messages.refresh()
-  assert len(calls) == 4 and np.diff(calls).tolist() == [50_000_000] * 3
+    runtime.tick()
+    assert calls[-1] + 50_000_000 == clock[0] and not runtime.waiting_for_frame
+    clock[0] = calls[-1] + BASE_INTERVAL_NS  # due: start to start, 70 ms after a 30 ms inference ended
+    messages.refresh()
+  assert BASE_INTERVAL_NS == 100_000_000
+  assert len(calls) == 4 and np.diff(calls).tolist() == [BASE_INTERVAL_NS] * 3
   # Due with no new frame yet: the loop looks again soon instead of a whole tick later.
   runtime.tick()
   assert len(calls) == 4 and runtime.waiting_for_frame
