@@ -106,9 +106,10 @@ def tesla_pedal_long_active(pedal_commands: bool, enabled: bool, long_active: bo
                             selfdrive_enabled: bool, events) -> bool:
   """Tesla: the longitudinal controller keeps running under the accelerator only while the gas override itself is
   active. A gasPressedOverride event must be present, and it must be the only event overriding longitudinal."""
+  if not (pedal_commands and enabled and not long_active and gas_pressed and not brake_pressed and selfdrive_enabled):
+    return False  # every other car, and every other moment: the events are not read
   overrides = [e.name for e in events if e.overrideLongitudinal]
-  return bool(pedal_commands and enabled and not long_active and gas_pressed and not brake_pressed and selfdrive_enabled and
-              overrides and all(name == 'gasPressedOverride' for name in overrides))
+  return bool(overrides) and all(name == 'gasPressedOverride' for name in overrides)
 
 
 class Controls:
