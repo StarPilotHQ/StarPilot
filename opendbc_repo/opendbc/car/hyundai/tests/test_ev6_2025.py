@@ -49,9 +49,12 @@ def test_angle_ev6_alpha_request_preserves_factory_acc(safety_param):
   cp = CarInterface.get_params(CAR.KIA_EV6_2025, fp, fw, True, False, False)
   assert cp.safetyConfigs[-1].safetyParam == safety_param
   assert not cp.dashcamOnly and cp.pcmCruise
-  assert not cp.alphaLongitudinalAvailable and not cp.openpilotLongitudinalControl
+  # The 2026 HDA II (0x7891) advertises the developer PE-shaped long profile (0x7895), but fingerprinting
+  # never selects it: factory ACC stays until startup promotes the saved choice before READY.
+  hda2 = safety_param == 0x7891
+  assert cp.alphaLongitudinalAvailable == hda2 and not cp.openpilotLongitudinalControl
   assert not ev6_startup.eligible(cp)
-  assert ioniq5pe_long_profile.candidate(cp, enabled=True, is_release=False) is None
+  assert (ioniq5pe_long_profile.candidate(cp, enabled=True, is_release=False) is not None) == hda2
   assert ev9_longitudinal.candidate(cp, enabled=True, is_release=False) is cp
   heartbeat = adas_drv_interceptor.InterceptorHeartbeat(1, adas_drv_interceptor.INTERCEPTOR_MODE,
                                                        adas_drv_interceptor.INTERCEPTOR_VERSION, 0)
@@ -191,3 +194,24 @@ class TestEv62025(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+def test_2026_hda2_radar_uses_mrr35_bank_on_acan():
+  from opendbc.car.hyundai.radar_interface import MRR35_RADAR_START_ADDR, radar_bus, radar_dbc
+  from opendbc.car.hyundai.values import HYUNDAI_MRR35_RADAR_DBC, HYUNDAI_MRR30_RADAR_DBC
+
+  fp, fw = wind_hda2()
+  cp = CarInterface.get_params(CAR.KIA_EV6_2025, fp, fw, False, False, False)
+  assert cp.safetyConfigs[-1].safetyParam == 0x7891 and not cp.dashcamOnly
+  assert radar_dbc(cp) == HYUNDAI_MRR35_RADAR_DBC
+  assert radar_bus(cp) == 0
+  assert cp.radarUnavailable  # no MRR35 objects in this fingerprint
+
+  fp, fw = wind_hda2()
+  fp[0][MRR35_RADAR_START_ADDR] = 24
+  cp = CarInterface.get_params(CAR.KIA_EV6_2025, fp, fw, False, False, False)
+  assert radar_dbc(cp) == HYUNDAI_MRR35_RADAR_DBC
+  assert not cp.radarUnavailable
+
+  # HDA I keeps the MRR30 bank.
+  assert radar_dbc(params()) == HYUNDAI_MRR30_RADAR_DBC
