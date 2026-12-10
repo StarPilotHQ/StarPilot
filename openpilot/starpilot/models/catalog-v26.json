@@ -1252,8 +1252,8 @@
     {
       "artifact_chunk_count": 0,
       "artifact_format": "tinygrad_single_v1_arena",
-      "artifact_sha256": "c1d8adad5f364cd0dc347946acf912f1f71ed45633fa9fba67a21a3201fd6805",
-      "artifact_size": 85980101,
+      "artifact_sha256": "84905ee2bbbbb0429b8a1dec1becdd49e0c766dc0139642e291da1ff17e9b019",
+      "artifact_size": 85979859,
       "community_favorite": false,
       "id": "ch3",
       "model_size": "small",

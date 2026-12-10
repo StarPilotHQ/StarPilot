@@ -2,10 +2,9 @@ import hashlib
 
 import pytest
 
-from openpilot.common.test import require_value
 from openpilot.common.file_chunker import package_file
 from openpilot.starpilot.models import manager
-from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, DEFAULT_SMALL, DEFAULT_SMALL_SHA256, PREVIOUS_CRUMBLY_SHA256
+from openpilot.starpilot.models.catalog import BUNDLED_CURRENT, DEFAULT_SMALL, DEFAULT_SMALL_SHA256, RETIRED_CRUMBLY_SHA256
 
 
 def test_unset_small_loads_shipped_cheddar_with_v16_parser(tmp_path, monkeypatch):
@@ -57,8 +56,9 @@ def test_verified_download_precedes_shipped_default(tmp_path, monkeypatch):
   assert selected.small_sha256 == "download-hash"
 
 
-def test_older_cached_crumbly_does_not_override_the_bundled_rebuild(tmp_path, monkeypatch):
-  monkeypatch.setattr(manager, "catalog", lambda _: {DEFAULT_SMALL: {"artifact_sha256": PREVIOUS_CRUMBLY_SHA256, "version": "v16"}})
+@pytest.mark.parametrize("older_sha256", sorted(RETIRED_CRUMBLY_SHA256))
+def test_older_cached_crumbly_does_not_override_the_bundled_rebuild(tmp_path, monkeypatch, older_sha256):
+  monkeypatch.setattr(manager, "catalog", lambda _: {DEFAULT_SMALL: {"artifact_sha256": older_sha256, "version": "v16"}})
   monkeypatch.setattr(manager, "verified_artifact", lambda *args: tmp_path / "old.pkl")
   shipped = tmp_path / "shipped.pkl"
   monkeypatch.setattr(manager, "shipped_default", lambda: shipped)
@@ -107,6 +107,7 @@ def test_shipped_default_is_verified_asynchronously_in_menu(tmp_path, monkeypatc
     assert row["installed"] and row["selectable"] and not row["checking"]
     owner.action("active", {"profile": "small", "model": DEFAULT_SMALL})
     selected = manager.resolve_runtime(False, root=owner.root)
-    assert selected.small_id == DEFAULT_SMALL and require_value(selected.small_path).read_bytes() == data
+    assert selected.small_id == DEFAULT_SMALL and selected.small_path is not None
+    assert selected.small_path.read_bytes() == data
   finally:
     owner.close()
