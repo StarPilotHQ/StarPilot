@@ -192,7 +192,7 @@ static uint8_t ford_aol_permission_mask(void) {
   const bool needs_lka = (base == 2U) || (base == 10U) || (base == 12U);
   const uint8_t requested = ford_aol_request_mask();
   if (((requested & 1U) != 0U) && (controls_allowed || ford_aol_token) &&
-      ford_aol_main_available && ford_aol_drive && (ford_aol_eps == 0U) && (!needs_lka || ford_aol_lka_ready)) {
+      (ford_aol_main_available || ford_aol_main_off) && ford_aol_drive && (ford_aol_eps == 0U) && (!needs_lka || ford_aol_lka_ready)) {
     result = 1U;
   }
   if (((requested & 2U) != 0U) && ((ford_aol_param & 1U) != 0U) && controls_allowed &&
@@ -214,7 +214,7 @@ static void ford_aol_rx(const CANPacket_t *msg) {
       ford_aol_main_available = main_available;
       ford_aol_main_off = state == 0U;
       if (!main_available) {
-        ford_aol_clear();
+        if (!ford_aol_main_off) { ford_aol_clear(); }
         ford_aol_main_neutral = true;
       } else if (ford_aol_main_neutral && !ford_aol_main_previous && (aol_host_axis_mask == 0U)) {
         ford_aol_arm();
@@ -267,7 +267,7 @@ static void ford_aol_rx(const CANPacket_t *msg) {
     // A transient physical veto revokes only display ownership, even when a
     // healthy packet follows in the same RX batch. AOL intent is retained.
     if (ford_aol_retained_display_profile() &&
-        (!ford_aol_main_available || !ford_aol_drive || (ford_aol_eps != 0U) || !ford_aol_lka_ready)) {
+        ((!ford_aol_main_available && !ford_aol_main_off) || !ford_aol_drive || (ford_aol_eps != 0U) || !ford_aol_lka_ready)) {
       ford_aol_owned &= FORD_AOL_STEERING_OWNED;
     }
   }

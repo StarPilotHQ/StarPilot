@@ -179,6 +179,30 @@ class TestFordAolDriverIntent(unittest.TestCase):
         self.assertEqual(self.safety.aol_get_permission_mask(), 0)
         self.rearm()
 
+  def test_lkas_with_main_off_grants_lateral_only(self):
+    for word in self.PROFILES:
+      with self.subTest(word=word):
+        self.reset(word)
+        self.pump(20, main=0)
+        self.safety.aol_set_host_request(1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+        self.pump(10, main=0, tja=True)
+        self.safety.aol_set_host_request(3)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+        self.assertFalse(self.safety.get_controls_allowed())
+        self.pump(20, main=0, mask=3)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+        self.pump(10, main=6, mask=1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 0)
+
+  def test_main_off_keeps_existing_lateral(self):
+    for word in self.PROFILES:
+      with self.subTest(word=word):
+        self.reset(word)
+        self.arm()
+        self.pump(20, main=0, mask=1)
+        self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
   def test_main_cancel_states_and_physical_cancel_buttons_withdraw(self):
     for state in (1, 2):
       self.reset(0)

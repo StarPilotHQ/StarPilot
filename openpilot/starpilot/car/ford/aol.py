@@ -31,7 +31,7 @@ def qualified(cp, *, marked_only=False):
 
 def policy_for(cp):
   if qualified(cp):
-    return AolVehiclePolicy(intent_supported=True, settings_supported=True, runtime_supported=True,
+    return AolVehiclePolicy(cruise_main_required=False, intent_supported=True, settings_supported=True, runtime_supported=True,
                             normal_runtime_supported=True, ordinary_axis_ack_required=qualified(cp, marked_only=True),
                             explicit_latch=True, alternative_experience_addition=32,
                             safety_param_addition=MANUAL if cp.transmissionType == structs.CarParams.TransmissionType.manual else 0)

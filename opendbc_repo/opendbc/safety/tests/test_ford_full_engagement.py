@@ -136,7 +136,9 @@ def test_ordinary_engagement_with_accelerator_preserves_only_lateral_after_stock
   n.pump(20, main=3, mask=1)
   assert n.safety.aol_get_permission_mask() == 1
   assert n.safety.aol_get_permission_mask() & 2 == 0
-  n.pump(10, main=0, mask=1)
+  n.pump(10, main=0, mask=request)
+  assert n.safety.aol_get_permission_mask() == 1
+  n.pump(10, main=2, mask=1)
   assert n.safety.aol_get_permission_mask() == 0
   n.pump(40, main=3, mask=0)
   assert n.safety.aol_get_permission_mask() == 0

@@ -79,7 +79,7 @@ def test_display_survives_fresh_inactive_packets_without_steering_ownership(owne
     assert not owner.safety.get_controls_allowed()
 
 
-@pytest.mark.parametrize('loss', ('rejected', 'expired', 'host_lat', 'heartbeat', 'eps', 'main', 'cancel', 'rx', 'relay', 'eps_temp', 'lka', 'gear'))
+@pytest.mark.parametrize('loss', ('rejected', 'expired', 'host_lat', 'heartbeat', 'eps', 'main_denied', 'cancel', 'rx', 'relay', 'eps_temp', 'lka', 'gear'))
 def test_display_drops_on_actual_authority_loss_and_does_not_reacquire_inactive(owner, loss):
   acquire(owner)
   assert owner.safety.safety_tx_hook(command(owner, active=False))
@@ -99,8 +99,8 @@ def test_display_drops_on_actual_authority_loss_and_does_not_reacquire_inactive(
     owner.rx('Lane_Assist_Data3_FD1', {'LatCtlSte_D_Stat': 0, 'LaActAvail_D_Actl': 0, 'LaActDeny_B_Actl': 1})
   elif loss == 'gear':
     owner.pump(10, mask=1, gear=1)
-  elif loss == 'main':
-    owner.pump(10, main=0, mask=1)
+  elif loss == 'main_denied':
+    owner.pump(10, main=2, mask=1)
   elif loss == 'cancel':
     owner.rx('Steering_Data_FD1', {'CcAslButtnCnclPress': 1})
   elif loss == 'rx':
