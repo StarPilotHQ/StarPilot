@@ -33,11 +33,11 @@ class RadarInterface(RadarInterfaceBase):
     self.track_id = 0
     self.rcp = None if CP.radarUnavailable else _create_radar_can_parser(CP)
 
-  def update(self, can_strings):
+  def update(self, can_packets):
     if self.rcp is None:
-      return super().update(can_strings)
+      return super().update(can_packets)
 
-    self.updated_messages.update(self.rcp.update(can_strings))
+    self.updated_messages.update(self.rcp.update(can_packets))
 
     # Publish after the last slot of a sweep
     if TRIGGER_MSG_ADDR not in self.updated_messages:
