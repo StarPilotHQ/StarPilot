@@ -870,8 +870,11 @@ class RuntimeSnapshotAdapter:
         model_target = getattr(model_action, 'desiredAcceleration', 0.0)
         if math.isfinite(plan_target) and plan_target < -0.15 and source in ('lead0', 'lead1') and display_lead:
           e2e_preview_slowdown = "Lead vehicle"
-        elif (math.isfinite(plan_target) and plan_target < -0.15 and source == 'cruise' and
-              curve is not None and curve.applied and curve.controlling):
+        elif curve is not None and (
+            (math.isfinite(plan_target) and plan_target < -0.15 and source == 'cruise' and curve.applied and curve.controlling)
+            or (curve.configured and curve.candidate_mps is not None and raw_speed is not None
+                and curve.candidate_mps + 0.5 < min(raw_speed, cruise / 3.6 if cruise is not None else math.inf))
+        ):
           e2e_preview_slowdown = "Curve"
         elif math.isfinite(model_target) and model_target < -0.15:
           e2e_preview_slowdown = "Slowing"
