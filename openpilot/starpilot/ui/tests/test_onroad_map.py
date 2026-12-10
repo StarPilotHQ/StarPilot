@@ -17,6 +17,7 @@ from openpilot.starpilot.navigation.offline_roads import TileStore
 from openpilot.starpilot.navigation.road_tiles import (
   DATA_ZOOM, EXTENT, MAJOR, MINOR, MOTORWAY, STREET, TileKey, decode_road_tile, encode_road_tile, lat_lon, world_xy,
 )
+from openpilot.starpilot.ui.render_target import load_render_target
 from openpilot.starpilot.ui.onroad_map import (
   CAR_ANCHOR, HEADING_DEADBAND_DEG, MAX_TURN_DEG_S, ZOOM_FAST_M_PER_PX, ZOOM_SLOW_M_PER_PX, CanvasRequest, MapFix, MapInput, MapOverlay, TileReader,
   build_canvas, line_strip, route_guidance, snap_to_route, split_route, zoom_for_speed, zoom_target,
@@ -278,7 +279,7 @@ def render_overlay(rl, tmp_path, bearing, width=560, height=420, opacity=1.0, ro
     rl.clear_background(rl.Color(70, 90, 70, 255))          # stands in for the camera
     overlay.draw(rl.Rectangle(0, 0, width, height), opacity)
     rl.end_texture_mode()
-    image = rl.load_image_from_texture(target.texture)
+    image = load_render_target(target)
     rl.image_flip_vertical(image)
     pixels = np.frombuffer(image.data[:width * height * 4], np.uint8).reshape(height, width, 4).copy()
     rl.unload_image(image)
@@ -669,7 +670,8 @@ def guidance_overlay(tmp_path, monkeypatch, clock):
                "draw_rectangle", "draw_texture_pro", "rl_push_matrix", "rl_pop_matrix", "rl_translatef", "rl_rotatef",
                "rl_scalef", "draw_triangle_strip", "draw_circle_v", "draw_triangle"):
     monkeypatch.setattr(onroad_map.rl, name, lambda *args: None)
-  overlay._canvas = object()
+  overlay._canvas = onroad_map.rl.RenderTexture()
+  overlay._guidance = onroad_map.rl.RenderTexture()
   return overlay, route, builds
 
 
@@ -946,7 +948,7 @@ def test_google_tiles_line_up_with_the_car_and_heading(gl, tmp_path):
     rl.clear_background(rl.Color(0, 0, 0, 255))
     overlay.draw(rl.Rectangle(0, 0, width, height), 1.0)
     rl.end_texture_mode()
-    image = rl.load_image_from_texture(target.texture)
+    image = load_render_target(target)
     rl.image_flip_vertical(image)
     pixels = np.frombuffer(image.data[:width * height * 4], np.uint8).reshape(height, width, 4).copy()
     rl.unload_image(image)

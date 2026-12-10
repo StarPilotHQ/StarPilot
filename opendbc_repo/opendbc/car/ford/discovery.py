@@ -2,6 +2,9 @@
 import time
 
 from opendbc.car.ford.values import CAR, FordFlags
+from opendbc.car.structs import CarParams
+
+LIGHTNING_EPS_ADDRESS = 0x730
 
 
 def normal_bus0_queries():
@@ -36,6 +39,27 @@ def normal_bus0_queries():
 def normal_bus0_selection(candidate):
   return bool(candidate in CAR and CAR(candidate).config.flags & FordFlags.CANFD and
               not CAR(candidate).config.flags & FordFlags.LKA_STEERING and normal_bus0_queries())
+
+
+def lightning_eps_retry_bus(car_fw):
+  from opendbc.car.fw_versions import build_fw_dict, VERSIONS
+
+  ford_fw = [fw for fw in car_fw if fw.brand == 'ford' and not fw.logging and fw.bus in (0, 4)]
+  if not ford_fw or any(fw.address == LIGHTNING_EPS_ADDRESS for fw in ford_fw):
+    return None
+
+  # Require all three other Lightning identification replies on a single normal bus.
+  expected = VERSIONS['ford'][CAR.FORD_F_150_LIGHTNING_MK1]
+  supporting_ecus = (CarParams.Ecu.abs, CarParams.Ecu.fwdCamera, CarParams.Ecu.fwdRadar)
+  candidates = []
+  for bus in {fw.bus for fw in ford_fw}:
+    observed = build_fw_dict([fw for fw in ford_fw if fw.bus == bus], filter_brand='ford')
+    if all(observed.get((addr, subaddr), set()).intersection(versions)
+           for (ecu, addr, subaddr), versions in expected.items() if ecu in supporting_ecus):
+      candidates.append(bus)
+  if len(candidates) == 1 and normal_bus0_queries():
+    return candidates[0]
+  return None
 
 
 # Normal harness PT/chassis and stock-camera messages. This selects only a

@@ -123,8 +123,12 @@ class CornerHintCache:
     return texture
 
 
-def render_corner_hint(rect: rl.Rectangle, *, cache: CornerHintCache | None = None) -> None:
+def render_corner_hint(rect: rl.Rectangle, *, cache: CornerHintCache | None = None, horizon_layout=False) -> None:
   """Compose retained primitives once when a view-owned texture is available."""
+  if horizon_layout:
+    from openpilot.starpilot.ui.horizon import draw_art
+    draw_art('quick-access.png', rl.Rectangle(rect.x + 21, rect.y + rect.height - 61, 43, 43))
+    return
   texture = cache.get(rect) if cache is not None else None
   if texture is None:
     for draw, arguments in _commands(rect.x, rect.y, rect.width, rect.height):

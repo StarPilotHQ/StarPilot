@@ -17,11 +17,22 @@ def params(alpha=True, release=False, fp=None):
   return CarInterface.get_params(CAR.CHEVROLET_VOLT, recorded_fingerprint() if fp is None else fp, [], alpha, release, False)
 
 
+def flashed_be_fingerprint():
+  # Required source subset from ee3807eb6106eac5/00000009--9e7c5d895f.
+  fp = recorded_fingerprint()
+  fp[0][0xBE] = 6
+  fp[2] = {0x180: 8}
+  return fp
+
+
 def tick(ci, packer, now, index=0, analog=0, brake=False, regen=False, gas=False, friction=False, button=1):
   _, frames = feed(
     SimpleNamespace(update=lambda _: None), packer, now, counter=index % 4, camera=False, active=False, brake=brake, regen=regen, gas=gas, speed=15
   )
   frames = [m for m in frames if m[0] not in (0xBE, 0x1C4, 0x1E1, 0x232)]
+  if ci.CP.carFingerprint == CAR.CHEVROLET_VOLT_FLASHED:
+    frames += [packer.make_can_msg('ECMAcceleratorPos', 0, {'BrakePedalPos': 12 if brake else 0}),
+               (0x180, bytes(8), 2)]
   frames += [
     packer.make_can_msg('EBCMBrakePedalPosition', 0, {'BrakePedalPosition': analog}),
     packer.make_can_msg('AcceleratorPedal2', 0, {'CruiseState': 3, 'AcceleratorPedal2': 30 if gas else 0}),
@@ -58,6 +69,28 @@ def test_other_installations_do_not_enter_flashed_owner(mutation):
   assert not is_volt_flashed_profile(params(fp=fp, release=mutation == 'release'))
 
 
+@pytest.mark.parametrize("alpha", [False, True])
+def test_flashed_be_has_its_own_owner(alpha):
+  fp = flashed_be_fingerprint()
+  cp = CarInterface.get_params(CAR.CHEVROLET_VOLT_FLASHED, fp, [], alpha, False, False)
+  cp.alternativeExperience = 32
+  assert is_volt_flashed_profile(cp) and not cp.dashcamOnly and qualified_gm(cp)
+  assert cp.alphaLongitudinalAvailable and not cp.pcmCruise
+  assert cp.openpilotLongitudinalControl == alpha and cp.safetyConfigs[0].safetyParam == 0x4004
+  assert params(alpha, fp=fp).dashcamOnly
+  release_cp = CarInterface.get_params(CAR.CHEVROLET_VOLT_FLASHED, fp, [], alpha, True, False)
+  assert release_cp.dashcamOnly and release_cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.noOutput
+
+
+@pytest.mark.parametrize("bus,address,length", [(0, 0xBE, 8), (2, 0x180, 4), (2, 0x320, 6), (2, 0x315, 5), (1, 0x460, 8)])
+def test_flashed_be_rejects_unqualified_layout(bus, address, length):
+  fp = flashed_be_fingerprint()
+  fp[bus][address] = length
+  cp = CarInterface.get_params(CAR.CHEVROLET_VOLT_FLASHED, fp, [], True, False, False)
+  assert cp.dashcamOnly and not cp.alphaLongitudinalAvailable
+  assert cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.noOutput
+
+
 @pytest.mark.parametrize(
   'analog,foot,regen,gas', [(0, False, False, False), (8, False, False, False), (0, True, False, False), (0, False, True, False), (0, False, False, True)]
 )
@@ -81,15 +114,16 @@ def test_friction_unavailability_stays_a_fault():
 
 
 @pytest.mark.parametrize("accel", [-1.5, 1.0])
-def test_native_direct_long_uses_set_without_stock_cruise(accel):
-  cp = params()
+@pytest.mark.parametrize("flashed_be", [False, True])
+def test_native_direct_long_uses_set_without_stock_cruise(accel, flashed_be):
+  cp = CarInterface.get_params(CAR.CHEVROLET_VOLT_FLASHED, flashed_be_fingerprint(), [], True, False, False) if flashed_be else params()
   cp.alternativeExperience = 32
   ci = CarInterface(cp)
   packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
   safety = libsafety_py.libsafety
   safety.init_tests()
   safety.set_alternative_experience(32)
-  assert safety.set_safety_hooks(structs.CarParams.SafetyModel.gm, 0xC004) == 0
+  assert safety.set_safety_hooks(structs.CarParams.SafetyModel.gm, cp.safetyConfigs[0].safetyParam) == 0
   for i in range(80):
     now = 1_000_000_000 + i * 10_000_000
     safety.set_timer(now // 1000)
@@ -117,20 +151,29 @@ def test_native_direct_long_uses_set_without_stock_cruise(accel):
     sent.extend(messages)
     for a, d, b in messages:
       assert safety.safety_tx_hook(libsafety_py.make_CANPacket(a, b, d)), hex(a)
-  assert any(a == 0x2CB and b == 0 for a, _, b in sent) and any(a == 0x315 and b == 0 for a, _, b in sent)
+  brake_bus = 2 if flashed_be else 0
+  assert any(a == 0x2CB and b == 0 for a, _, b in sent) and any(a == 0x315 and b == brake_bus for a, _, b in sent)
   assert any(a == 0x2CB and d[0] & 1 for a, d, _ in sent)
   if accel < 0:
     assert any(a == 0x315 and d[0] >> 4 in (0xA, 0xD) for a, d, _ in sent)
   assert not any(a == 0x1E1 for a, _, _ in sent)
+  if flashed_be:
+    now += 10_000_000
+    safety.set_timer(now // 1000)
+    cs, frames = tick(ci, packer, now, 90, brake=True)
+    for a, d, b in frames:
+      assert safety.safety_rx_hook(libsafety_py.make_CANPacket(a, b, d))
+    assert cs.brakePressed and not safety.get_controls_allowed()
 
 
-def test_actual_set_drives_selfdrived_and_controls_without_stock_cruise():
+@pytest.mark.parametrize("flashed_be", [False, True])
+def test_actual_set_drives_selfdrived_and_controls_without_stock_cruise(flashed_be):
   from contextlib import ExitStack
   from openpilot.cereal import messaging, log
   from openpilot.common.prefix import OpenpilotPrefix
   from openpilot.starpilot.aol.tests import test_ioniq_availability as fixture
 
-  cp = params()
+  cp = CarInterface.get_params(CAR.CHEVROLET_VOLT_FLASHED, flashed_be_fingerprint(), [], True, False, False) if flashed_be else params()
   cp.alternativeExperience = 32
   case = fixture.IoniqAvailabilityTests(methodName='runTest')
   with OpenpilotPrefix(), ExitStack() as cleanup:
@@ -141,7 +184,7 @@ def test_actual_set_drives_selfdrived_and_controls_without_stock_cruise():
     safety = libsafety_py.libsafety
     safety.init_tests()
     safety.set_alternative_experience(32)
-    assert safety.set_safety_hooks(structs.CarParams.SafetyModel.gm, 0xC004) == 0
+    assert safety.set_safety_hooks(structs.CarParams.SafetyModel.gm, cp.safetyConfigs[0].safetyParam) == 0
     for i in range(320):
       now = 10_000_000_000 + i * 10_000_000
       safety.set_timer(now // 1000)

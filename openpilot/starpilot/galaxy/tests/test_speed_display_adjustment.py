@@ -88,9 +88,10 @@ def test_actual_speed_label_only_changes_display(metric, speed, adjustment, expe
   before = copy.deepcopy(state)
   fonts = Mock()
   fonts.vertical_ink.return_value = (0, 100)
-  with patch('openpilot.starpilot.ui.onroad_large_widgets._center') as draw:
+  fonts.horizontal_ink.return_value = (0, 50)
+  with patch('openpilot.starpilot.ui.horizon.label'):
     CurrentSpeedHud(fonts).render(rl.Rectangle(0, 0, 1860, 1080), state)
-  assert draw.call_args_list[0].args[1] == expected
+  assert fonts.draw.call_args_list[-1].args[0] == expected
   assert state == before and state.speed_mps == speed and state.cruise_kph == 120.
   assert replace(state, speed_display_offset_percent=0.).display_speed_mps == speed
 

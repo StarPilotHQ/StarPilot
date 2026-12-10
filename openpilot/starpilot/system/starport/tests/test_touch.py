@@ -161,12 +161,23 @@ def test_setup_tap_tells_units_apart_on_other_cars(touch, video, margin, units):
   assert mapper.calibrated == units and not mapper.calibrating
 
 
-def test_saved_pixels_skip_setup_but_a_touch_past_them_still_switches(session):
+def test_saved_pixels_stay_pixels_after_a_touch_past_them(session):
   ford_session(session, {FORD: 'pixels'})
   assert not session.touch.calibrating and session.touch.content_pixels
   tap(session, 1100, 1200)
-  session.on_touch_units.assert_called_once_with(FORD, 'touchscreen')
-  assert sum(name == 'touch_units_switched' for name, _ in session.events) == 1
+  tap(session, 646, 648)
+  assert session.touch.content_pixels
+  session.on_touch_units.assert_not_called()
+  assert [event.kind for event in session.touch_events][-2:] == ['down', 'up']
+
+
+def test_setup_tap_pixels_stay_pixels_for_the_rest_of_the_session(session):
+  ford_session(session)
+  tap(session, 646, 648)
+  session.on_touch_units.reset_mock()
+  tap(session, 1100, 1200)
+  assert session.touch.content_pixels
+  session.on_touch_units.assert_not_called()
 
 
 def test_remembered_touchscreen_units_apply_from_the_first_touch(session):

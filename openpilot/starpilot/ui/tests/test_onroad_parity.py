@@ -98,6 +98,7 @@ def test_stationary_confidence_ball_tracks_native_color_with_no_movement():
 
 def test_aol_model_geometry_uses_fresh_lateral_display_context(monkeypatch):
   renderer = native_model.ModelRenderer.__new__(native_model.ModelRenderer)
+  renderer.road_style = {}
   renderer._init_markers()
   renderer._markers = PathMarkerInput()
   renderer._torque_filter = Mock()
@@ -197,8 +198,10 @@ def test_configured_cem_idle_and_unknown_reason_use_original_couch():
     base = road(longitudinal_active=True, conditional_configured=ModeChoice.CEM, experimental_enabled=True)
     for value in (None, unknown, inactive):
       widget._conditional(rl.Rectangle(476, 80, 60, 80), replace(base, conditional_effective=value))
-    widget._conditional(rl.Rectangle(476, 80, 60, 80), replace(base, conditional_effective=inactive, conditional_configured=None))
-    assert couch.call_count == 4
+    assert couch.call_count == 3
+    with patch.object(widget, '_gibbous_icon') as moon:
+      widget._conditional(rl.Rectangle(476, 80, 60, 80), replace(base, conditional_effective=inactive, conditional_configured=None))
+      moon.assert_called_once()
     manual_e.assert_not_called()
 
 
@@ -237,7 +240,7 @@ def test_valid_vision_limit_has_persistent_sign_without_action_receipt():
     renderer._speed_limit_sign(shown)
     fill.assert_not_called()
     outline.assert_called_once()
-    assert outline.call_args.args[:2] == (384, 90)
+    assert outline.call_args.args[:2] == (378, 90)
     assert [call.args[0] for call in foreground_calls(fonts.draw)] == ['VISION', '55']
     outline.reset_mock()
     renderer._speed_limit_sign(replace(shown, speed_limit=SpeedLimitObservation(kind=ObservationKind.STALE)))
@@ -291,7 +294,7 @@ def test_compact_pending_label_and_buttons_follow_the_sign():
     view._slc_actions(state)
   assert [call.args[0] for call in foreground_calls(view.fonts.draw) if call.args[0] in ('ACCEPT', 'REJECT')] == ['ACCEPT', 'REJECT']
   button.assert_not_called()
-  assert slc_controls(Profile.COMPACT, state)[0].bounds == (156., 48., 306., 160.)
+  assert slc_controls(Profile.COMPACT, state)[0].bounds == (155., 42., 305., 154.)
 
 
 def test_fresh_physical_blinker_uses_upstream_art_without_optional_border():

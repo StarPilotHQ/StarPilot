@@ -51,10 +51,11 @@ def test_big_and_projected_editor_share_one_graphic_cem_without_legacy_caption(v
     stack.enter_context(patch.object(onroad.clip,'end_scissor_mode'))
     for name in ('render_glow','render_corner_hint'):
       stack.enter_context(patch.object(onroad,name))
-    border = stack.enter_context(patch.object(onroad,'render_large_half_borders'))
+    border = stack.enter_context(patch.object(view.status_edge,'draw'))
     view._large(state)
   assert ordered_draw.call_count == int(ordered)
   border.assert_called_once()
+  assert border.call_args.kwargs["halves"] == onroad.half_colors(state, 0)
   view.cem_gauge.render.assert_called_once_with(state)
   assert not any(str(call.args[0]).startswith(('CEM ','CCM ')) for call in view.fonts.draw.call_args_list)
 

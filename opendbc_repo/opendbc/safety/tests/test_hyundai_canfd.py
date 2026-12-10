@@ -2,7 +2,7 @@
 from opendbc.testing import parameterized_class
 import unittest
 
-from opendbc.car.hyundai.values import HyundaiSafetyFlags
+from opendbc.car.hyundai.values import Buttons, HyundaiSafetyFlags
 from opendbc.car.structs import CarParams
 from opendbc.safety.tests.common import CANPackerSafety
 from opendbc.safety.tests.libsafety import libsafety_py
@@ -446,6 +446,43 @@ class TestHyundaiCanfdCCNCLongAltButtons(TestHyundaiCanfdCCNCLong):
   _button_msg = TestHyundaiCanfdLFASteeringAltButtonsBase._button_msg
   test_button_sends = TestHyundaiCanfdLFASteeringAltButtonsBase.test_button_sends
 
+
+
+def test_stock_slc_decrement_requires_fresh_factory_buttons_and_authority():
+  safety = libsafety_py.libsafety
+  packer = CANPackerSafety("hyundai_canfd_generated")
+
+  def rx(name, fields):
+    assert safety.safety_rx_hook(packer.make_can_msg_safety(name, 1, fields)), name
+
+  def decrement(counter):
+    return packer.make_can_msg_safety("CRUISE_BUTTONS", 1, {
+      "COUNTER": counter, "CRUISE_BUTTONS": Buttons.SET_DECEL, "SET_ME_1": 1,
+    })
+
+  safety.set_alternative_experience(0)
+  for word in (0x0811, 0x1811):
+    assert safety.set_safety_hooks(CarParams.SafetyModel.hyundaiCanfd, word) == 0
+    safety.init_tests()
+    safety.set_timer(1_000_000)
+    for name in ("ACCELERATOR", "TCS", "MDPS"):
+      rx(name, {})
+    rx("WHEEL_SPEEDS", {f"WHL_Spd{wheel}Val": 36 for wheel in ("FL", "FR", "RL", "RR")})
+    rx("CRUISE_BUTTONS", {"COUNTER": 2})
+    rx("SCC_CONTROL", {"ACCMode": 0, "VSetDis": 80})
+    rx("SCC_CONTROL", {"ACCMode": 1, "VSetDis": 80})
+    safety.safety_tick()
+    assert safety.aol_rx_healthy()
+
+    # Set the independent cruise-authority input only after validating native RX.
+    safety.set_controls_allowed(False)
+    assert not safety.safety_tx_hook(decrement(3))
+    safety.set_controls_allowed(True)
+    assert not safety.safety_tx_hook(decrement(4))
+    assert bool(safety.safety_tx_hook(decrement(3))) == (word == 0x1811)
+    assert not safety.safety_tx_hook(decrement(3))
+    safety.set_timer(1_250_000)
+    assert not safety.safety_tx_hook(decrement(3))
 
 if __name__ == "__main__":
   unittest.main()

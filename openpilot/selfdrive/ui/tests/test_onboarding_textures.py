@@ -17,16 +17,18 @@ def test_release_unloads_textures_and_images_once(monkeypatch):
   monkeypatch.setattr(training_guide.rl, "unload_image", lambda image: unloaded.append(("image", image)))
 
   loader = training_guide.TextureLoader()
-  loader._textures = {"a": "texture-0", "b": "texture-1"}
-  loader._images = {"c": "image-0"}
+  texture_a, texture_b = training_guide.rl.Texture(id=1), training_guide.rl.Texture(id=2)
+  image = training_guide.rl.Image()
+  loader._textures = {"a": texture_a, "b": texture_b}
+  loader._images = {"c": image}
   loader.release()
 
   assert loader._textures == {}
   assert loader._images == {}
-  assert unloaded == [("texture", "texture-0"), ("texture", "texture-1"), ("image", "image-0")]
+  assert unloaded == [("texture", texture_a), ("texture", texture_b), ("image", image)]
 
   loader.release()
-  assert unloaded == [("texture", "texture-0"), ("texture", "texture-1"), ("image", "image-0")]
+  assert unloaded == [("texture", texture_a), ("texture", texture_b), ("image", image)]
 
 
 def test_preload_thread_does_not_append_after_release(monkeypatch):
@@ -46,13 +48,14 @@ def test_hide_event_releases_textures(monkeypatch):
   unloaded = []
   monkeypatch.setattr(training_guide.rl, "unload_texture", unloaded.append)
   loader = training_guide.TextureLoader()
-  loader._textures = {"a": "texture-0"}
+  texture = training_guide.rl.Texture(id=1)
+  loader._textures = {"a": texture}
   guide = make_guide(loader)
 
   guide.hide_event()
 
   assert loader._textures == {}
-  assert unloaded == ["texture-0"]
+  assert unloaded == [texture]
 
 
 def test_onboarding_window_registers_guide_as_child(monkeypatch):
@@ -85,7 +88,8 @@ def test_onboarding_window_hide_event_releases_child_guide(monkeypatch):
   unloaded = []
   monkeypatch.setattr(training_guide.rl, "unload_texture", unloaded.append)
   loader = training_guide.TextureLoader()
-  loader._textures = {"a": "texture-0"}
+  texture = training_guide.rl.Texture(id=1)
+  loader._textures = {"a": texture}
 
   window = object.__new__(onboarding.OnboardingWindow)
   window._children = []
@@ -93,7 +97,7 @@ def test_onboarding_window_hide_event_releases_child_guide(monkeypatch):
   window.hide_event()
 
   assert loader._textures == {}
-  assert unloaded == ["texture-0"]
+  assert unloaded == [texture]
 
 
 def test_release_while_preload_is_loading_discards_pending_image(monkeypatch):

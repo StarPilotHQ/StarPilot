@@ -17,6 +17,9 @@ from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner, 
 from openpilot.starpilot.galaxy.setting_descriptions import description
 from openpilot.starpilot.galaxy.settings_mode import read_mode, save_mode
 from openpilot.starpilot.galaxy.localization_settings import LocalizationSettingsOwner
+from openpilot.starpilot.conditional_mode.policy import ModeChoice
+from openpilot.starpilot.conditional_mode.preferences import PreferenceError, decode_preferences
+from openpilot.starpilot.conditional_mode.runtime_settings import read_mode_sources
 from openpilot.starpilot.ui.controller_feature import SETUP_ACTION, SETUP_QUESTION
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question as vehicle_question
 from openpilot.starpilot.ui.conditional_feature import confirmation_question as conditional_question
@@ -150,7 +153,8 @@ def _onroad_preference(page: str, key: str) -> bool:
   # multi-key reset/repair operations need the offroad transaction boundary;
   # their owners independently recheck that requirement at commit time.
   return bool(page not in ("starport_options", "power") and key and key != SETUP_ACTION and key not in (
-    VOACC_KEY, HOLD_KEY, DRIVER_MONITORING_RESET, CALIBRATION_RESET, "IsRhdDetected", "AlphaLongitudinalEnabled", "reset_profiles", "curve_reset", "slc_reset",
+    VOACC_KEY, HOLD_KEY, DRIVER_MONITORING_RESET, CALIBRATION_RESET, "IsRhdDetected", "AlphaLongitudinalEnabled",
+    "ToyotaDashDistanceSync", "reset_profiles", "curve_reset", "slc_reset",
     "conditional:reset", "conditional:manual_reset",
   ) and not is_long_confirm_action(key) and not key.startswith("torque_repair:"))
 
@@ -694,6 +698,17 @@ class SettingsGateway:
                                       system_long=_qualified(ctx, "long"),
                                       lateral_context=_qualified(ctx, "lane") or (page == "lane" and _qualified(ctx, "lane_live")),
                                       metric=ctx.metric, configure_while_driving=True)
+    if page == "conditional/cem":
+      (document, readable), (experimental, experimental_readable), _ = read_mode_sources(self.params)
+      if readable and experimental_readable and experimental == b"1":
+        try:
+          mode = ModeChoice.STOCK if document is None else decode_preferences(document).mode
+        except PreferenceError:
+          mode = None
+        if mode is ModeChoice.STOCK:
+          # Enhanced Stops also uses these two settings outside Automatic.
+          state = replace(state, rows=tuple(row for row in state.rows if not row.key.startswith("conditional:cem:") or
+                                            row.key in ("conditional:cem:stop_lights", "conditional:cem:model_stop_s")))
     if page == "data":
       state = replace(state, title="Data & Connections")
     if page == "hub":

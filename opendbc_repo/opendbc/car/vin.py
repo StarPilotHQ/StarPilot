@@ -29,7 +29,7 @@ def is_valid_vin(vin: str):
   return re.fullmatch(VIN_RE, vin) is not None
 
 
-def get_vin(can_recv, can_send, buses, timeout=0.1, retry=2):
+def get_vin(can_recv, can_send, buses, timeout=0.1, retry=2, *, physical_address: int | None = None):
   for i in range(retry):
     for bus in buses:
       for request, response, valid_buses, vin_addrs, functional_addrs, rx_offset in (
@@ -40,7 +40,7 @@ def get_vin(can_recv, can_send, buses, timeout=0.1, retry=2):
         (StdQueries.UDS_VIN_REQUEST, StdQueries.UDS_VIN_RESPONSE, (0,), [0x74f], None, 0x6a),  # Volkswagen fwdCamera
         (StdQueries.UDS_VIN_REQUEST, StdQueries.UDS_VIN_RESPONSE, (0,), [0x733], None, 0x40),  # Rivian EPAS
       ):
-        if bus not in valid_buses:
+        if bus not in valid_buses or (physical_address is not None and (functional_addrs is not None or physical_address not in vin_addrs)):
           continue
 
         # When querying functional addresses, ideally we respond to everything that sends a first frame to avoid leaving the

@@ -15,7 +15,7 @@ from openpilot.system.ui.widgets.label import UnifiedLabel
 AlertSize = log.SelfdriveState.AlertSize
 AlertStatus = log.SelfdriveState.AlertStatus
 
-ALERT_MARGIN = 18
+ALERT_MARGIN = 24
 
 ALERT_FONT_SMALL = 66 - 50
 ALERT_FONT_BIG = 88 - 40
@@ -172,9 +172,9 @@ class AlertRenderer(Widget):
 
     text_rect = rl.Rectangle(
       text_x,
-      self._alert_y_filter.x,
+      self._alert_y_filter.x + 6,
       text_width,
-      self._rect.height,
+      self._rect.height - 6,
     )
     icon_layout = IconLayout(txt_icon, icon_side, icon_margin_x, icon_margin_y) if txt_icon is not None and icon_side is not None else None
     return AlertLayout(text_rect, icon_layout)

@@ -17,6 +17,7 @@ class SettingsAssets:
     self._manifest = {entry["file"]: entry for entry in manifest["files"]}
     self._images: dict[tuple, rl.Texture] = {}
     self._icons: dict[tuple, rl.RenderTexture] = {}
+    self._tiles: dict[tuple[int, int], rl.Texture] = {}
     self._pixel_scale = (max(1, rl.get_render_width() / max(1, rl.get_screen_width())),
                          max(1, rl.get_render_height() / max(1, rl.get_screen_height())))
 
@@ -68,10 +69,14 @@ class SettingsAssets:
       return
     padding = max(1, math.ceil(3 * scale))
     size = max(1, round(60 * scale)) + 2 * padding
-    target = rl.load_render_texture(size, size)
+    self._icons[key] = self._prepare_layer(size, size, lambda: draw_icon_geometry(name, padding, padding, scale, color))
+
+  @staticmethod
+  def _prepare_layer(width: int, height: int, draw) -> rl.RenderTexture:
+    target = rl.load_render_texture(width, height)
     try:
       if not target.id or not target.texture.id:
-        raise RuntimeError("Unable to create Settings vector cache")
+        raise RuntimeError("Unable to create Settings render cache")
       rl.begin_texture_mode(target)
       try:
         rl.clear_background(rl.BLANK)
@@ -79,7 +84,7 @@ class SettingsAssets:
                                        rl.RL_ONE, rl.RL_ONE_MINUS_SRC_ALPHA, rl.RL_FUNC_ADD, rl.RL_FUNC_ADD)
         rl.begin_blend_mode(rl.BlendMode.BLEND_CUSTOM_SEPARATE)
         try:
-          draw_icon_geometry(name, padding, padding, scale, color)
+          draw()
         finally:
           rl.end_blend_mode()
       finally:
@@ -90,7 +95,39 @@ class SettingsAssets:
       if target.id:
         rl.unload_render_texture(target)
       raise
-    self._icons[key] = target
+    return target
+
+  def prepare_tile(self, width: int, height: int) -> None:
+    from openpilot.starpilot.ui.render_target import load_render_target
+    from openpilot.starpilot.ui.settings_geometry import ACCENT, draw_hud_background
+
+    key = width, height
+    if key in self._tiles:
+      return
+    target = self._prepare_layer(width + 22, height + 22,
+        lambda: draw_hud_background(rl.Rectangle(11, 11, width, height), ACCENT))
+    try:
+      image = load_render_target(target)
+      try:
+        rl.image_flip_vertical(image)
+        texture = rl.load_texture_from_image(image)
+        if not texture.id:
+          raise RuntimeError("Unable to upload Settings tile cache")
+        self._tiles[key] = texture
+      finally:
+        rl.unload_image(image)
+    finally:
+      rl.unload_render_texture(target)
+
+  def tiles(self, bounds) -> None:
+    rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
+    try:
+      for x, y, width, height in bounds:
+        texture = self._tiles[width, height]
+        rl.draw_texture_pro(texture, rl.Rectangle(0, 0, texture.width, texture.height),
+                            rl.Rectangle(x - 11, y - 11, texture.width, texture.height), rl.Vector2(0, 0), 0, rl.WHITE)
+    finally:
+      rl.end_blend_mode()
 
   def icons(self, placed: list[tuple[str, float, float]], scale: float, color: rl.Color) -> None:
     """Draw prepared (name, x, y) icons in one premultiplied pass, since each blend change flushes Raylib's batch."""
@@ -109,7 +146,10 @@ class SettingsAssets:
     if rl.is_window_ready():
       for image in self._images.values():
         rl.unload_texture(image)
+      for tile in self._tiles.values():
+        rl.unload_texture(tile)
       for icon in self._icons.values():
         rl.unload_render_texture(icon)
     self._images.clear()
     self._icons.clear()
+    self._tiles.clear()

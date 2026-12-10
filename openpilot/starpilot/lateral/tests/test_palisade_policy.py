@@ -57,7 +57,7 @@ def test_actual_selected_controller_output_and_inactive_recovery(topology):
   cp = topology_params(topology)
   controller = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01)
   vm = VehicleModel(cp)
-  state = SimpleNamespace(vEgo=12., steeringAngleDeg=0., steeringPressed=False)
+  state = SimpleNamespace(vEgo=12., steeringAngleDeg=0., steeringPressed=False, leftBlinker=False, rightBlinker=False)
   parameters = log.VehicleParameters.new_message(angleOffsetDeg=0., roll=.01)
   for curvature in (.0002, -.0002, 0.):
     for _ in range(25):
@@ -120,10 +120,14 @@ def test_hda2_softens_shallow_highway_friction_in_both_longitudinal_modes(alpha)
   cp.openpilotLongitudinalControl, cp.pcmCruise = alpha, not alpha
   policy = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01).starpilot_extension.policy
   baseline = shaping.get_palisade_friction_threshold(30., .4, 1.1)
-  assert policy.friction(.4, 1.1, 30.)[0] == pytest.approx(baseline + .16)
+  assert policy.friction(.4, 1.1, 30.)[0] == pytest.approx(baseline + .64)
   for speed, setpoint in ((4., .4), (30., 1.0), (24., -.4)):
     assert policy.friction(setpoint, 1.1, speed)[0] == shaping.get_palisade_friction_threshold(speed, setpoint, 1.1)
 
+  for state in ('signaling', 'driver_steering'):
+    setattr(policy, state, True)
+    assert policy.friction(.4, 1.1, 30.)[0] == pytest.approx(baseline + .16)
+    setattr(policy, state, False)
   policy.previous_pressed = True
   assert policy.friction(.4, 1.1, 30.)[0] == baseline
   hda1_cp = topology_params('hdai')
@@ -139,7 +143,7 @@ def test_exit_feedforward_damps_hda2_and_reseeds_after_driver_override(topology,
   policy = controller.starpilot_extension.policy
   vm = VehicleModel(cp)
   parameters = SimpleNamespace(angleOffsetDeg=0., roll=0.)
-  state = SimpleNamespace(vEgo=29., steeringAngleDeg=0., steeringPressed=False)
+  state = SimpleNamespace(vEgo=29., steeringAngleDeg=0., steeringPressed=False, leftBlinker=False, rightBlinker=False)
 
   def tick(target, active=True):
     controller.update(active, state, vm, parameters, False, target / state.vEgo**2, False, .22)
@@ -169,7 +173,7 @@ def test_palisade_damps_shallow_mid_speed_corrections_without_softening_deeper_t
   policy = controller.starpilot_extension.policy
   vm = VehicleModel(cp)
   parameters = SimpleNamespace(angleOffsetDeg=0., roll=0.)
-  state = SimpleNamespace(vEgo=14., steeringAngleDeg=0., steeringPressed=False)
+  state = SimpleNamespace(vEgo=14., steeringAngleDeg=0., steeringPressed=False, leftBlinker=False, rightBlinker=False)
   setpoint, jerk = .4, .5
   raw = shaping.get_palisade_ff_scale(setpoint, jerk, state.vEgo) * shaping.get_palisade_center_taper_scale(setpoint, state.vEgo)
 
@@ -197,7 +201,7 @@ def test_hda2_uses_stronger_friction_damping_in_both_longitudinal_modes(alpha):
 
   vm = VehicleModel(cp)
   parameters = log.VehicleParameters.new_message(angleOffsetDeg=0., roll=0.)
-  state = SimpleNamespace(vEgo=24., steeringAngleDeg=0., steeringPressed=False)
+  state = SimpleNamespace(vEgo=24., steeringAngleDeg=0., steeringPressed=False, leftBlinker=False, rightBlinker=False)
   shaped = policy.friction_context
   increments = []
 

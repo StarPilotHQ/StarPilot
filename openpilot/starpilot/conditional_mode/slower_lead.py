@@ -12,9 +12,8 @@ import numpy as np
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import COMFORT_BRAKE
 from openpilot.starpilot.conditional_mode.policy import LeadEvidence
-
+from openpilot.starpilot.longitudinal.follow_distance import COMFORT_BRAKE
 
 MAX_SOURCE_AGE_S = 0.25
 MAX_FRAME_GAP_S = 2 * DT_MDL

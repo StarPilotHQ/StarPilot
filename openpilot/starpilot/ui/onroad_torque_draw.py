@@ -1,4 +1,6 @@
 """Antialiased torque arc, painted in one bounded pass without a polygon cache."""
+from functools import lru_cache
+
 import numpy as np
 
 import math
@@ -61,14 +63,28 @@ void main() {
 """
 
 
+@lru_cache(maxsize=256)
+def software_gradient(center: int, edge: int, blue: int, alpha: int) -> np.ndarray:
+  ramp = np.empty((256, 4), dtype=np.uint8)
+  ramp[:, 0] = 255
+  ramp[:, 1] = np.rint(np.linspace(center, edge, 256))
+  ramp[:, 2] = blue
+  ramp[:, 3] = alpha
+  return ramp.view(np.uint32).ravel()
+
+
 class TorqueBarPainter:
   def __init__(self):
     self._shader = None
     self._uniforms = {}
     self._previous = {}
 
+  @property
+  def software_renderer(self) -> bool:
+    return bool(getattr(getattr(rl, 'cpu', None), 'software', False))
+
   def prepare(self) -> None:
-    if self._shader is not None:
+    if self.software_renderer or self._shader is not None:
       return
     shader = rl.load_shader_from_memory(VERTEX_SHADER, FRAGMENT_SHADER)
     names = ('geometry', 'backgroundNormals', 'indicatorNormals', 'style', 'dotGeometry', 'gradient')
@@ -82,7 +98,7 @@ class TorqueBarPainter:
     self._shader = shader
 
   def render(self, rect: rl.Rectangle, torque: float, alpha: float, screen_width: float, cap_radius: float,
-             offset: tuple[float, float] = (0, 0)) -> None:
+             offset: tuple[float, float] = (0, 0), *, transform: tuple[float, float, float] = (1, 0, 0)) -> None:
     if alpha <= 0:
       return
     self.prepare()
@@ -92,10 +108,14 @@ class TorqueBarPainter:
     thickness = MIN_HEIGHT * scale + (MAX_HEIGHT * scale - MIN_HEIGHT * scale) * strength
     radius = RADIUS * scale
     middle_radius = radius + thickness / 2
-    cap = min(cap_radius, thickness / 2)
     cx = rect.x + rect.width / 2 + 8 + offset[0]
     cy = rect.y + rect.height + radius - torque_offset + offset[1]
     half_span = math.radians(alpha * TORQUE_ANGLE_SPAN / 2)
+    # Keep the ends round at minimum thickness, with the same corner radius as the bar grows.
+    inset = min(cap_radius, thickness / 2)
+    extent = (radius + thickness - inset) * math.sin(half_span) + inset
+    cap = min(MIN_HEIGHT * scale / 2, extent)
+    half_span = math.asin((extent - cap) / (radius + thickness - cap))
     sine, cosine = math.sin(half_span), math.cos(half_span)
     end_sine, end_cosine = math.sin(half_span * torque), math.cos(half_span * torque)
     root_sine = math.copysign(min(cap / middle_radius, abs(end_sine)), torque)
@@ -104,7 +124,6 @@ class TorqueBarPainter:
     dot_y = rect.y + rect.height - torque_offset - thickness / 2 + offset[1]
     indicator_alpha = int(255 * 0.9 * alpha) / 255
     warmth = max(0.0, min(1.0, (abs(torque) - 0.75) * 4))
-    extent = (middle_radius + thickness / 2 - cap) * sine + cap
     reach = max(0.65 * extent, 0.0001)
     values = {
       'geometry': (cx, cy, middle_radius, thickness / 2),
@@ -116,18 +135,23 @@ class TorqueBarPainter:
       'gradient': (math.copysign(1 / reach, torque), 1 - warmth + warmth * (115 / 255),
                    warmth * (85 / 255), 1 - warmth),
     }
+    if self.software_renderer:
+      self._render_software(values, half_span, torque, cap, transform)
+      return
     # Cover subpixel edge samples without allocating an offscreen surface, including desktop downscaling.
     extent += 4
     top = rect.y + rect.height - torque_offset - thickness + offset[1] - 4
     bottom = cy - (radius + cap) * cosine + cap + 4
     # Use the native bindings without per-vertex Python wrappers.
-    native_rl.begin_shader_mode(self._shader)
+    shader = self._shader
+    assert shader is not None
+    native_rl.begin_shader_mode(shader)
     try:
       for name, value in values.items():
         if self._previous.get(name) != value:
           location, pointer = self._uniforms[name]
           pointer[0:4] = value
-          native_rl.set_shader_value(self._shader, location, pointer, rl.ShaderUniformDataType.SHADER_UNIFORM_VEC4)
+          native_rl.set_shader_value(shader, location, pointer, rl.ShaderUniformDataType.SHADER_UNIFORM_VEC4)
           self._previous[name] = value
       # rlgl may transform positions on the CPU; UVs keep distance calculations in logical pixels.
       left, right = cx - extent, cx + extent
@@ -139,6 +163,39 @@ class TorqueBarPainter:
       native_rl.rl_end()
     finally:
       native_rl.end_shader_mode()
+
+  @staticmethod
+  def _render_software(values, half_span, torque, cap, transform):
+    from openpilot.selfdrive.ui.mici.onroad.torque_bar import arc_bar_pts
+
+    cx, cy, middle_radius, half_thickness = values['geometry']
+    _, bg_alpha, indicator_alpha, dot_alpha = values['style']
+    _, center_green, green_delta, blue = values['gradient']
+    inverse_reach = values['gradient'][0]
+    scale, dx, dy = transform
+    center = np.array([cx, cy], dtype=np.float32)
+    thickness = half_thickness * 2
+    span = math.degrees(half_span)
+    root_angle = math.degrees(math.atan2(values['indicatorNormals'][0 if torque >= 0 else 2],
+                                        -values['indicatorNormals'][1 if torque >= 0 else 3]))
+
+    def polygon(first, last, colors, *gradient):
+      points = arc_bar_pts(middle_radius, thickness, first - 90, last - 90, cap_radius=cap)
+      points = np.ascontiguousarray((points + center) * scale + (dx, dy), dtype=np.float32)
+      rl.cpu.polygon(points, colors, *gradient)
+
+    rl.cpu.target_raylib()
+    background = np.array([0xffffff | round(bg_alpha * 255) << 24], dtype=np.uint32)
+    polygon(-span, span, background)
+    colors = software_gradient(round(center_green * 255), round((center_green + green_delta) * 255),
+                               round(blue * 255), round(indicator_alpha * 255))
+    tx = inverse_reach / scale
+    polygon(root_angle, span * torque, colors, tx, 0.0, -tx * (cx * scale + dx))
+
+    if dot_alpha:
+      x, y, radius, _ = values['dotGeometry']
+      rl.draw_circle(round(x * scale + dx), round(y * scale + dy), radius * scale,
+                     rl.Color(182, 182, 182, round(255 * dot_alpha)))
 
   def close(self) -> None:
     if self._shader is not None and rl.is_window_ready():

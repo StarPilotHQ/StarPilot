@@ -4,6 +4,7 @@ from functools import lru_cache
 import hashlib
 from pathlib import Path
 import re
+import stat
 from urllib.parse import unquote
 
 from openpilot.starpilot.galaxy.http_server import static_asset
@@ -43,10 +44,12 @@ class WebAssets:
       target = (self.root / unquote(path).lstrip('/')).resolve()
       if path == '/':
         target = self.root / 'index.html'
-      if not target.is_relative_to(self.root) or not target.is_file():
+      if not target.is_relative_to(self.root):
         raise FileNotFoundError
       info = target.stat()
-      body, packed, content_type = static_asset(str(target), (info.st_ino, info.st_mtime_ns, info.st_size))
+      if not stat.S_ISREG(info.st_mode):
+        raise FileNotFoundError
+      body, packed, content_type, plain_etag, packed_etag = static_asset(str(target), (info.st_ino, info.st_mtime_ns, info.st_size))
       if target == self.root / 'index.html' and versioned:
         raise FileNotFoundError
       if path == '/':
@@ -62,7 +65,7 @@ class WebAssets:
     encodings = [entry.strip() for entry in handler.headers.get('Accept-Encoding', '').lower().split(',')]
     compressed = 'gzip' in encodings and packed is not body
     payload = packed if compressed else body
-    etag = '"' + hashlib.sha256(payload).hexdigest() + '"'
+    etag = packed_etag if compressed else plain_etag
     headers = {'ETag': etag, 'Vary': 'Accept-Encoding'}
     if compressed:
       headers['Content-Encoding'] = 'gzip'

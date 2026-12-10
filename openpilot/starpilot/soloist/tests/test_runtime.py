@@ -33,7 +33,9 @@ def test_preferences_validate_and_round_trip(layout):
   assert saved.device_name == 'Civic' and saved.output_address == 'AA:BB:CC:DD:EE:FF'
   assert preferences.load(layout) == saved
   assert preferences.validated({**preferences.Preferences().__dict__, 'output': 'starport'}).output == 'starport'
-  for bad in ({'device_name': ''}, {'cache_mb': 50}, {'initial_volume': 101}, {'output': 'speaker'}, {'output_address': 'nope'}):
+  for bad in ({'device_name': ''}, {'cache_mb': 50}, {'initial_volume': 101}, {'output': 'speaker'}, {'output_address': 'nope'},
+              {'duck_level': -1}, {'duck_level': 101}, {'duck_level': True},
+              {'mute_comma_alerts': 1}, {'mute_comma_alerts': 'yes'}):
     with pytest.raises(ValueError):
       preferences.validated({**preferences.Preferences().__dict__, **bad})
   layout.config.write_text('{"device_name": 7}')

@@ -16,6 +16,7 @@ from openpilot.starpilot.ui.preview_home import reference_state
 from openpilot.starpilot.ui.preview_settings import reference_settings_state
 from openpilot.starpilot.ui.preview_shell import reference_onroad
 from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.render_target import load_render_target
 from openpilot.starpilot.ui.shell import ShellMode, ShellSnapshot, ShellView
 
 
@@ -54,7 +55,7 @@ def main():
                                        home=reference_state(), settings=reference_settings_state(), onroad=state))
             rl.end_texture_mode()
             if frame % 3 == 0:
-              image = rl.load_image_from_texture(target.texture)
+              image = load_render_target(target)
               rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
               rl.image_flip_vertical(image)
               capture = Image.frombytes('RGBA', (width, height), bytes(image.data[:width * height * 4])).convert('RGB')

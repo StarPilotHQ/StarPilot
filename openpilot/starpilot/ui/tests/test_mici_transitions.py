@@ -171,11 +171,16 @@ def camera(monkeypatch):
   view._switching = True
   view.frame = NS(owner=view.client)
   view.available_streams = [view._stream_type, view._target_stream_type]
-  view.texture_y = NS(id=1)
-  view.texture_uv = NS(id=2)
+  view.texture_y = base_cameraview.rl.Texture()
+  view.texture_y.id = 1
+  view.texture_uv = base_cameraview.rl.Texture()
+  view.texture_uv.id = 2
   monkeypatch.setattr(view, 'egl_images', {0: 'old-image'}, raising=False)
-  view.shader = NS(id=3)
-  view.egl_texture = NS(id=4)
+  view.shader = base_cameraview.rl.Shader()
+  view.shader.id = 3
+  view._software_renderer = False
+  view.egl_texture = base_cameraview.rl.Texture()
+  view.egl_texture.id = 4
   view._texture_needs_update = False
   view.last_connection_attempt = 99.0
   view._draw_placeholder = Mock()
@@ -250,9 +255,11 @@ def test_compact_home_wakes_once_when_visible_and_after_a_long_ignition_stop(mon
   off_center = shell.rl.Rectangle(100, 0, 536, 240)
 
   page._render(off_center)
-  draw.assert_not_called()
+  draw.assert_called_once_with(off_center, shell.rl.BLACK)
+  draw.reset_mock()
   page._render(visible)
-  assert draw.call_count == 2 and alerts.render.call_count == 2
+  assert [call.args[1].a for call in draw.call_args_list] == [255, 255]
+  assert alerts.render.call_count == 2
   clock[0] = .9
   draw.reset_mock()
   page._render(visible)
@@ -264,15 +271,16 @@ def test_compact_home_wakes_once_when_visible_and_after_a_long_ignition_stop(mon
   draw.reset_mock()
   page._render(visible)
   page.update_home_ignition(False)
-  clock[0] += 10.
+  clock[0] += 119.
   page.update_home_ignition(True)
   page._render(visible)
   draw.assert_not_called()
 
   page.update_home_ignition(False)
-  clock[0] += shell.GREET_IGNITION_OFF_TIME + 1.
+  clock[0] += 120.
   page.update_home_ignition(True)
   page._render(off_center)
-  draw.assert_not_called()
+  draw.assert_called_once_with(off_center, shell.rl.BLACK)
+  draw.reset_mock()
   page._render(visible)
-  assert draw.call_count == 2
+  assert [call.args[1].a for call in draw.call_args_list] == [255, 255]

@@ -129,13 +129,13 @@ class TestSettingsDefaults(fixtures.SettingsGatewayFixture):
     self.assertFalse(self.params.get_bool('StockConfidenceBallWidget'))
 
   def test_sound_auto_default_retains_encoding_and_other_volumes(self):
-    self.params.put('EngageVolume', 65, block=True)
+    self.params.put('AccEngageVolume', 65, block=True)
     self.params.put('DisengageVolume', 80, block=True)
-    label = SPECS['EngageVolume'][0]
+    label = SPECS['AccEngageVolume'][0]
     row, intent = self.reset('sounds', label)
     self.assertEqual(row['defaultValue'], 'Auto')
     self.assertTrue(self.confirm(intent))
-    self.assertEqual(self.params.get('EngageVolume'), AUTO)
+    self.assertEqual(self.params.get('AccEngageVolume'), AUTO)
     self.assertEqual(self.params.get('DisengageVolume'), 80)
 
   def test_reset_cannot_supply_value_or_cross_session(self):
@@ -227,12 +227,12 @@ def slider(fixture):
   return page, index, page['rows'][index]
 
 
-def test_default_is_zero_percent_with_off_still_at_left(gateway):
+def test_qualified_ioniq_default_is_65_percent_with_off_still_at_left(gateway):
   _, _, row = slider(gateway)
-  assert (row['value'], row['defaultValue'], row['minimum'], row['maximum'], row['unit']) == ('0', '0', 0, 100, '%')
+  assert (row['value'], row['defaultValue'], row['minimum'], row['maximum'], row['unit']) == ('65', '65', 0, 100, '%')
   assert row['step'] == 1 and row['resetAvailable']
   assert '0% is off' in row['reason'] and 'higher values add more smoothing' in row['reason']
-  assert read_gain(gateway.params) == 1
+  assert read_gain(gateway.params, gateway.context.value.cp) == pytest.approx(.415)
   assert read_saved(gateway.params, KEY, 16)[0] is None
 
 
@@ -246,7 +246,7 @@ def test_saved_effect_is_preserved_without_migration(gateway, saved, shown):
 
 
 @pytest.mark.parametrize(('strength', 'gain'), [(0, 1.), (50, .55), (100, .1)])
-def test_higher_strength_saves_more_smoothing_and_default_restores_zero(gateway, strength, gain):
+def test_higher_strength_saves_more_smoothing_and_reset_restores_vehicle_default(gateway, strength, gain):
   page, index, _ = slider(gateway)
   intent = gateway.gateway.preview(page['view'], index, 0, gateway.session, gateway.generation, value=strength)
   assert gateway.gateway.confirm(intent['intent'], gateway.session, gateway.generation)
@@ -255,8 +255,8 @@ def test_higher_strength_saves_more_smoothing_and_default_restores_zero(gateway,
   page, index, _ = slider(gateway)
   intent = gateway.gateway.preview(page['view'], index, 0, gateway.session, gateway.generation, reset_default=True)
   assert gateway.gateway.confirm(intent['intent'], gateway.session, gateway.generation)
-  assert read_gain(gateway.params) == pytest.approx(1.)
-  assert slider(gateway)[2]['value'] == '0'
+  assert read_gain(gateway.params, gateway.context.value.cp) == pytest.approx(.415)
+  assert slider(gateway)[2]['value'] == '65'
 
 
 @pytest.mark.parametrize('value', [-1, 101, float('nan'), float('inf')])
@@ -282,8 +282,8 @@ def test_enrollment_then_galaxy_custom_strength_persists_across_startups(gateway
   from openpilot.starpilot.settings_retirement import retire_settings
   assert gateway.params.get_default_value(KEY) == pytest.approx(10.)
   retire_settings(gateway.params)
-  assert slider(gateway)[2]['value'] == '0'
-  assert read_gain(gateway.params) == pytest.approx(1.)
+  assert slider(gateway)[2]['value'] == '65'
+  assert read_gain(gateway.params, gateway.context.value.cp) == pytest.approx(.415)
   page, index, _ = slider(gateway)
   intent = gateway.gateway.preview(page['view'], index, 0, gateway.session, gateway.generation, value=70)
   assert gateway.gateway.confirm(intent['intent'], gateway.session, gateway.generation)

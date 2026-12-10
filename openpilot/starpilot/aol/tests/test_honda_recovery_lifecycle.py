@@ -50,6 +50,9 @@ class TestHondaCurrentCaller(unittest.TestCase):
   def test_radarless_civic_temporary_eps_reverse_return(self):
     self.run_current_caller(candidate=CAR.HONDA_CIVIC_2022, word=8)
 
+  def test_prelude_stock_temporary_eps_reverse_return(self):
+    self.run_current_caller(candidate=CAR.HONDA_PRELUDE_6G, word=8, hybrid=True)
+
   def test_nidec_civic_temporary_eps_reverse_return(self):
     self.run_current_caller(candidate=CAR.HONDA_CIVIC, word=0)
 

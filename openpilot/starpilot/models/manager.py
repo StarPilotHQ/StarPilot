@@ -21,9 +21,10 @@ import uuid
 from collections.abc import Callable
 from urllib.request import urlopen
 
+from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_ID, CHRONOS_SHA256, CHRONOS_SIZE
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
-  DEFAULT_SMALL_SIZE, GENERATION, model_entries,
+  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, RETIRED_CRUMBLY_SHA256, model_entries,
 )
 
 RESOURCE_URL = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve"
@@ -84,9 +85,10 @@ def state_lock(root: Path):
     yield
 
 
-def validate_manifest(data: object) -> dict[str, dict]:
+def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
   if (not isinstance(data, dict) or data.get("generation") != GENERATION or data.get("compiler_revision") != COMPILER_REVISION or
-      data.get("artifact_abi") != ARTIFACT_ABI or not isinstance(data.get("models"), list)):
+      data.get("artifact_abi") != ARTIFACT_ABI or not isinstance(data.get("models"), list) or
+      data.get("manifest_version") not in ((MANIFEST_VERSION,) if online else (None, MANIFEST_VERSION))):
     raise ModelError("The model catalog targets a different runtime")
   rows = {}
   for entry in data["models"]:
@@ -135,9 +137,14 @@ def validate_manifest(data: object) -> dict[str, dict]:
       if "artifact_sha256" not in artifact:
         continue
       size, chunks = artifact.get("artifact_size"), artifact.get("artifact_chunk_count")
+      chronos = (model_id == CHRONOS_ID and data.get("manifest_version") == MANIFEST_VERSION and
+                 artifact is entry and not variants and not runtime_artifacts and
+                 entry.get("version") == "v16" and not entry.get("uses_external_gpu") and
+                 not entry.get("model_lab_eligible") and artifact["artifact_sha256"] == CHRONOS_SHA256 and
+                 size == CHRONOS_SIZE and chunks == 3 and artifact.get("artifact_format") == CHRONOS_FORMAT)
       if (not isinstance(artifact["artifact_sha256"], str) or not SHA.fullmatch(artifact["artifact_sha256"]) or
           type(size) is not int or not 0 < size <= MAX_ARTIFACT or type(chunks) is not int or not 0 <= chunks <= 99 or
-          artifact.get("artifact_format") != ARTIFACT_ABI):
+          (not chronos and (model_id == CHRONOS_ID or artifact.get("artifact_format") != ARTIFACT_ABI))):
         raise ModelError("Invalid compiled artifact metadata")
     row = dict(entry)
     compatible = [artifact for artifact in runtime_artifacts if artifact["min_runner_revision"] <= MODEL_RUNNER_REVISION]
@@ -334,7 +341,10 @@ def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: b
   prefs = randomize_next_start(chestnut_available, root=root) if randomize else preferences(root)
   entries = catalog(root)
   small, big = prefs["small"], prefs["big"]
-  small_path = verified_artifact(small, entries, root)
+  # An older cached catalog and download must not take precedence over the
+  # bundled rebuild of the same Crumbly model.
+  retired_crumbly = small == DEFAULT_SMALL and entries[small].get("artifact_sha256") in RETIRED_CRUMBLY_SHA256
+  small_path = None if retired_crumbly else verified_artifact(small, entries, root)
   shipped = small == DEFAULT_SMALL and small_path is None
   if shipped:
     small_path = shipped_default()
@@ -815,13 +825,13 @@ class ModelManager:
       raise ModelError("Unknown model action")
 
   def _refresh(self) -> None:
-    url = f"{RESOURCE_URL}/manifests/model_names_{GENERATION}.json"
+    url = f"{RESOURCE_URL}/manifests/model_names_v{MANIFEST_VERSION}.json"
     with self.opener(url, timeout=30) as response:
       raw = response.read(MAX_MANIFEST + 1)
     if len(raw) > MAX_MANIFEST:
       raise ModelError("Model catalog is too large")
     data = json.loads(raw)
-    validate_manifest(data)
+    validate_manifest(data, online=True)
     atomic_json(self.root / "catalog.json", data)
 
   def _work(self, action: str, payload: dict, lock) -> None:

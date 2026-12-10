@@ -29,7 +29,8 @@ def publication_program():
     isinstance(child, ast.Assign) and ast.unparse(child.targets[0]) == "vipc_dropped_frames" for child in node.body))
   count = next(node for node in loop.body if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "vipc_dropped_frames")
   advance = next(node for node in loop.body if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "last_vipc_frame_id")
-  program = ast.Module(body=[copy.deepcopy(count), *slice_statements(loop.body), copy.deepcopy(advance)], type_ignores=[])
+  publish = next(node for node in loop.body if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "published")
+  program = ast.Module(body=[copy.deepcopy(count), copy.deepcopy(publish), *slice_statements(loop.body), copy.deepcopy(advance)], type_ignores=[])
   services = [node.value.args[0].value for node in ast.walk(program) if sends(node)]
   assert sorted(services) == sorted(["modelV2", "drivingModelData", "cameraOdometry", "laneChangeAssistWire"])
   return compile(ast.fix_missing_locations(program), "<actual modeld publication slice>", "exec")

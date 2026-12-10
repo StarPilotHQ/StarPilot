@@ -4,7 +4,7 @@ import math
 import tempfile
 from unittest.mock import patch
 
-from openpilot.starpilot.longitudinal.force_stop_braking import current_braking, distance_target
+from openpilot.starpilot.longitudinal.enhanced_stop_braking import current_braking, distance_target, model_approach_target
 
 BASE = 100_000_000_000
 NOW = BASE+1_000_000_000
@@ -60,6 +60,17 @@ class ForceStopBrakingTests(TestCase):
     self.assertEqual(distance_target(4.,float('nan'),12.,.5),-3.5)
     self.assertEqual(distance_target(4.,0.,12.,-1.),-3.5)
     self.assertEqual(distance_target(0.,0.,0.,.5),0.)
+
+  def test_model_stop_handoff_softens_only_while_there_is_braking_reserve(self):
+    speed, accel, delay = 15.2, -.88, .55
+    distance = 87.
+    target = distance_target(speed, accel, distance, delay)
+    eased = model_approach_target(target, -.91, speed, accel, distance, delay, 0., .05)
+    self.assertAlmostEqual(eased, -.985)
+    self.assertEqual(model_approach_target(target, -.91, speed, accel, distance, delay, .6, .05), target)
+    self.assertEqual(model_approach_target(target, -.91, speed, accel, distance, delay, None, .05), target)
+    close = distance_target(speed, accel, 60., delay)
+    self.assertEqual(model_approach_target(close, -.91, speed, accel, 60., delay, 0., .05), close)
 
 
 class NativeForceStopBrakingTests(TestCase):
@@ -134,7 +145,7 @@ def pe_pair():
 
 class Ioniq5PEDistanceBrakingTests(TestCase):
   def test_only_the_existing_sealed_pe_owner_is_admitted(self):
-    from openpilot.starpilot.longitudinal.force_stop_braking import eligible
+    from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible
     stock, cp = pe_pair()
     self.assertFalse(eligible(stock))
     self.assertTrue(eligible(cp))
@@ -197,8 +208,8 @@ class KonaDistanceBrakingTests(TestCase):
     from dataclasses import replace
 
     from opendbc.car.hyundai.tests.test_kona_ccnc_long_aol import CARS, kona_params
-    from openpilot.starpilot.longitudinal.force_stop import ForceStop, vehicle_tune
-    from openpilot.starpilot.longitudinal.force_stop_braking import eligible, kona_eligible
+    from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, vehicle_tune
+    from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible, kona_eligible
     from openpilot.starpilot.longitudinal.tests.test_force_stop import frame
 
     cp = kona_params(CARS[0])
@@ -207,7 +218,7 @@ class KonaDistanceBrakingTests(TestCase):
     self.assertTrue(eligible(cp) and kona_eligible(cp))
     cp.safetyConfigs[0].safetyParam = 0x0C0C
     self.assertFalse(eligible(cp))
-    current, new = ForceStop(), ForceStop()
+    current, new = EnhancedStop(), EnhancedStop()
     tune = vehicle_tune(str(cp.carFingerprint))
     for force in (current, new):
       force.forcing = True

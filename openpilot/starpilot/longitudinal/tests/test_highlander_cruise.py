@@ -9,7 +9,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPl
 from openpilot.starpilot.longitudinal.highlander_cruise import owner_for
 from openpilot.starpilot.longitudinal.profile_runtime import SelectedProfileTuning
 from openpilot.starpilot.longitudinal.tests.test_conditional_handoff import Frame, NOW, DRIVE
-from openpilot.starpilot.longitudinal.force_stop import StopPlan
+from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
 
 
 def frame(tick, *, speed=25., setting=90.):

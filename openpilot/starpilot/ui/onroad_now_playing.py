@@ -264,6 +264,7 @@ class TrackText:
       return None
     rl.gen_texture_mipmaps(font.texture)
     rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+    rl.release_font_glyph_images(font)
     return font
 
   def _unload(self, key):

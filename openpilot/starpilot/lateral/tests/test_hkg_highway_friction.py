@@ -268,3 +268,18 @@ def test_tucson_reduces_wobble_feedback_without_dulling_small_corrections():
         setattr(policy, field, True)
         assert policy.pid_error_context(side * .5, side * .5, 20.) == side * .5
         setattr(policy, field, False)
+
+
+def test_tucson_reduces_shallow_turn_friction_in_both_cruise_modes():
+  for alpha_long in (False, True):
+    _, controller = controller_for(CAR.HYUNDAI_TUCSON_4TH_GEN, ControllerMode.STARPILOT,
+                                   openpilotLongitudinalControl=alpha_long, pcmCruise=not alpha_long)
+    policy = controller.starpilot_extension.policy
+    for side in (-1., 1.):
+      for speed, demand, expected in ((4., .3, 1.), (7., .3, .775), (23., .3, .55), (23., .575, .775), (23., .85, 1.)):
+        threshold, scale = policy.friction_context(side * demand, 0., 0., speed)
+        assert math.isclose(scale, expected)
+        for field in ('steering_pressed', 'previous_pressed'):
+          setattr(policy, field, True)
+          assert policy.friction_context(side * demand, 0., 0., speed) == (threshold, 1.)
+          setattr(policy, field, False)

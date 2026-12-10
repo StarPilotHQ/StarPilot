@@ -18,6 +18,7 @@ from openpilot.common.time_helpers import system_time_valid
 from openpilot.common.hardware.comma.pins import GPIO
 from openpilot.common.serial import Serial
 from openpilot.common.swaglog import cloudlog
+from openpilot.starpilot.gps.car_external import CarGpsExternal
 from openpilot.system.qcomgpsd.modemdiag import ModemDiag, DIAG_LOG_F, setup_logs, send_recv
 from openpilot.system.qcomgpsd.structs import (dict_unpacker, position_report, relist,
                                               gps_measurement_report, gps_measurement_report_sv,
@@ -218,9 +219,21 @@ def main() -> NoReturn:
   gpio_set(GPIO.GNSS_PWR_EN, True)
 
   pm = messaging.PubMaster(['qcomGnss', 'gpsLocation'])
+  car_gps = messaging.SubMaster(['starpilotCarState'])
+  car_external = CarGpsExternal('gpsLocation')
+  next_car_poll = 0
 
   while 1:
-    opcode, payload = diag.recv()
+    received = diag.recv(timeout=0.1)
+    now_ns = time.monotonic_ns()
+    if now_ns >= next_car_poll:
+      next_car_poll = now_ns + 1_000_000_000
+      car_gps.update(0)
+      if (fallback := car_external.select(car_gps, time.monotonic_ns())) is not None:
+        pm.send('gpsLocation', fallback)
+    if received is None:
+      continue
+    opcode, payload = received
     if opcode != DIAG_LOG_F:
       cloudlog.error(f"Unhandled opcode: {opcode}")
       continue
@@ -313,7 +326,8 @@ def main() -> NoReturn:
       gps.speedAccuracy = math.sqrt(sum([x**2 for x in vNEDsigma]))
       # quectel gps verticalAccuracy is clipped to 500, set invalid if so
       gps.hasFix = gps.verticalAccuracy != 500
-      pm.send('gpsLocation', msg)
+      if (location := car_external.select(car_gps, time.monotonic_ns(), msg)) is not None:
+        pm.send('gpsLocation', location)
 
     elif log_type == LOG_GNSS_OEMDRE_SVPOLY_REPORT:
       msg = messaging.new_message('qcomGnss', valid=True)

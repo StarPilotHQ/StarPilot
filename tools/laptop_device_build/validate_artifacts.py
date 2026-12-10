@@ -31,6 +31,7 @@ ELF_FILES = (
   "openpilot/system/loggerd/loggerd",
   "openpilot/system/loggerd/encoderd",
   "openpilot/starpilot/ui/native/_raylib_extra.so",
+  "openpilot/starpilot/ui/native/_ribbon.so",
   "msgq_repo/msgq/_ipc.so",
   "msgq_repo/msgq/visionipc/_visionipc.so",
   "rednose_repo/rednose/helpers/ekf_sym_pyx.so",

@@ -71,6 +71,9 @@ def warning_context_box(rgb256, box):
   center = (float((box[0] + box[2]) / 2), float((box[1] + box[3]) / 2))
   matches = []
   for contour in contours:
+    x, y, width, height = cv2.boundingRect(contour)
+    if not (x < box[0] and y < box[1] and x + width > box[2] and y + height > box[3]):
+      continue
     hull = cv2.convexHull(contour)
     if (hull <= 0).any() or (hull >= 255).any():
       continue
@@ -84,9 +87,7 @@ def warning_context_box(rgb256, box):
         not (top[1] < min(left[1], right[1]) and bottom[1] > max(left[1], right[1]) and
              left[0] < min(top[0], bottom[0]) and right[0] > max(top[0], bottom[0]))):
       continue
-    x, y, width, height = cv2.boundingRect(hull)
-    if (cv2.pointPolygonTest(quad, center, False) >= 0 and
-        x < box[0] and y < box[1] and x + width > box[2] and y + height > box[3]):
+    if cv2.pointPolygonTest(quad, center, False) >= 0:
       outline = cv2.approxPolyDP(contour, .02 * cv2.arcLength(contour, True), True)
       matches.append(np.asarray([x, y, x + width, y + height], np.float32)
                      if len(outline) == 4 and cv2.isContourConvex(outline) else None)

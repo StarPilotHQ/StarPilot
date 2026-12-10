@@ -1,7 +1,7 @@
 from dataclasses import replace
 import math
 import pytest
-from openpilot.starpilot.longitudinal.force_stop import ForceStop, StopFrame, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFrame, vehicle_tune
 
 
 def approach(**changes):
@@ -34,7 +34,7 @@ def approach(**changes):
 
 
 def acquire(frame, *, tune=None, offset=0):
-  owner = ForceStop()
+  owner = EnhancedStop()
   tune = vehicle_tune('HYUNDAI_IONIQ_6') if tune is None else tune
   plans = []
   for i in range(5):
@@ -51,11 +51,10 @@ def acquire(frame, *, tune=None, offset=0):
   return owner, plans
 
 
-def test_fresh_confirmed_ranged_sign_is_not_masked_by_rolling_lead():
+def test_rolling_lead_keeps_ranged_sign_from_owning_braking():
   owner, plans = acquire(approach())
-  assert plans[-1].forcing and owner.sign_confirmed
-  assert 0 < plans[-1].tracked_distance_m <= 12.3
-  assert not plans[0].forcing  # Original commitment dwell retained.
+  assert not owner.sign_confirmed
+  assert not any(plan.forcing or plan.obstacle_m is not None for plan in plans)
 
 
 @pytest.mark.parametrize(
@@ -82,13 +81,13 @@ def test_fresh_confirmed_ranged_sign_is_not_masked_by_rolling_lead():
     {'speed_mps': 8.74, 'vision_distance_m': 6.34, 'lead_speed_mps': 7.0},
   ],
 )
-def test_lead_exception_requires_complete_fresh_normal_stopping_proof(changes):
+def test_ranged_sign_observations_do_not_start_an_enhanced_stop_while_following(changes):
   owner, plans = acquire(approach(**changes))
   assert not any(p.forcing for p in plans)
 
 
 def test_expired_sign_does_not_gain_commitment_from_cached_range():
-  owner = ForceStop()
+  owner = EnhancedStop()
   tune = vehicle_tune('HYUNDAI_IONIQ_6')
   frame = approach()
   assert not owner.step(frame, tune).forcing
@@ -97,8 +96,8 @@ def test_expired_sign_does_not_gain_commitment_from_cached_range():
     assert not plan.forcing
 
 
-def test_ranged_sign_remains_held_after_lead_departs_and_model_requests_go():
-  owner, plans = acquire(approach())
+def test_independent_ranged_sign_remains_held_when_model_requests_go():
+  owner, plans = acquire(approach(tracking_lead=False, lead_present=False))
   assert plans[-1].forcing
   frame = approach(
     model_ns=100_250_000_000,
@@ -116,7 +115,7 @@ def test_ranged_sign_remains_held_after_lead_departs_and_model_requests_go():
 
 
 def test_driver_override_clears_ranged_sign_hold():
-  owner, plans = acquire(approach())
+  owner, plans = acquire(approach(tracking_lead=False, lead_present=False))
   assert plans[-1].forcing
   frame = approach(model_ns=100_250_000_000, speed_mps=0.0, standstill=True, sign=False, vision_distance_m=None, lead_present=False, tracking_lead=False)
   assert owner.step(frame, vehicle_tune('HYUNDAI_IONIQ_6')).manual_hold
@@ -127,7 +126,7 @@ def test_driver_override_clears_ranged_sign_hold():
 
 @pytest.mark.parametrize('bias,offset', [(6.0, 0), (0.0, 1), (0.0, -1)])
 def test_shifted_stop_coordinates_retain_original_lead_guard(bias, offset):
-  owner = ForceStop()
+  owner = EnhancedStop()
   tune = replace(vehicle_tune('HYUNDAI_IONIQ_6'), distance_bias_m=bias)
   frame = approach()
   for i in range(5):
@@ -136,53 +135,51 @@ def test_shifted_stop_coordinates_retain_original_lead_guard(bias, offset):
 
 
 def test_repeated_poll_does_not_count_as_an_independent_camera_sample():
-  owner, plans = acquire(approach())
+  owner, plans = acquire(approach(tracking_lead=False, lead_present=False))
   assert plans[-1].forcing and owner.vision_samples == 1
 
 
 def test_new_confirmation_without_range_cannot_borrow_old_range():
-  owner = ForceStop()
+  owner = EnhancedStop()
   tune = vehicle_tune('HYUNDAI_IONIQ_6')
   frame = approach()
   assert not owner.step(frame, tune).forcing
   for i in range(1, 6):
     plan = owner.step(replace(frame, model_ns=frame.model_ns + i * 50_000_000, vision_source_ns=99_700_000_000, vision_distance_m=None), tune)
     assert not plan.forcing
-  assert owner.vision_samples == 1
+  assert owner.vision_samples == 0
 
 
 def test_regressed_camera_source_cannot_build_commitment():
-  owner = ForceStop()
+  owner = EnhancedStop()
   tune = vehicle_tune('HYUNDAI_IONIQ_6')
   frame = approach()
   assert not owner.step(frame, tune).forcing
   for i in range(1, 6):
     plan = owner.step(replace(frame, model_ns=frame.model_ns + i * 50_000_000, vision_source_ns=99_400_000_000), tune)
     assert not plan.forcing
-  assert owner.vision_samples == 1
+  assert owner.vision_samples == 0
 
 
-def test_larger_later_range_cannot_extend_a_committed_stop():
-  owner, plans = acquire(approach())
-  before = plans[-1]
-  assert before.forcing and not before.should_stop
+def test_cut_in_lead_takes_over_an_independent_ranged_approach():
+  owner, plans = acquire(approach(lead_present=False, tracking_lead=False))
+  assert plans[-1].forcing
   frame = approach(model_ns=100_250_000_000, speed_mps=4.9175, vision_source_ns=99_750_000_000, vision_distance_m=25.0)
   after = owner.step(frame, vehicle_tune('HYUNDAI_IONIQ_6'))
-  assert after.forcing and after.episode_ns == before.episode_ns
-  assert after.tracked_distance_m <= before.tracked_distance_m - frame.speed_mps * 0.05 + 1e-8
+  assert not after.forcing and after.obstacle_m is None
 
 
 def test_green_light_with_departing_lead_does_not_gain_sign_retention():
-  owner = ForceStop()
+  owner = EnhancedStop()
   tune = vehicle_tune('HYUNDAI_IONIQ_6')
   frame = approach(light=True, sign=False, vision_distance_m=None, vision_source_ns=0, tracking_lead=False, lead_present=False)
   for i in range(12):
     plan = owner.step(replace(frame, model_ns=100_000_000_000 + i * 50_000_000), tune)
-  assert plan.forcing and not owner.ranged_stop
+  assert plan.forcing
   frame = replace(frame, light=False, raw_model_stopped=False, model_should_stop=False, horizon_m=80.0, tracking_lead=True, lead_present=True)
   for i in range(12, 27):
     plan = owner.step(replace(frame, model_ns=100_000_000_000 + i * 50_000_000), tune)
-  assert not plan.forcing and not owner.ranged_stop
+  assert not plan.forcing
 
 
 @pytest.mark.parametrize('speed', [0.0, 5.0])
@@ -258,3 +255,27 @@ def test_clear_light_prediction_can_release_with_a_departing_lead():
     )
     observation = detector.step(frame)
   assert not detector.committed and not observation.standstill_hold
+
+
+@pytest.mark.parametrize(('track_id', 'lead_distance', 'pedal', 'expected'), [
+  (23, 14.5, False, True),
+  (23, 8.0, False, False),
+  (24, 13.5, False, False),
+  (23, 13.5, True, False),
+])
+def test_rolling_sign_queue_stops_only_after_same_radar_lead_clears_line(track_id, lead_distance, pedal, expected):
+  tune = vehicle_tune('HYUNDAI_IONIQ_6')
+  owner = EnhancedStop()
+  approaching = approach(speed_mps=3.5, lead_distance_m=8., lead_speed_mps=1., radar_track_id=23,
+                         vision_distance_m=11., acceleration_mps2=-1.)
+  assert not owner.step(approaching, tune).forcing
+  assert owner.queue_line == 11.
+  driving_away = replace(approaching, speed_mps=1.7, lead_speed_mps=4., lead_distance_m=lead_distance,
+                         radar_track_id=track_id, sign=False, vision_distance_m=None, pedal_override=pedal)
+  for tick in range(1, 36):
+    plan = owner.step(replace(driving_away, model_ns=approaching.model_ns + tick * 50_000_000), tune)
+    if tick < 18:
+      assert not plan.forcing
+  assert plan.forcing == expected
+  if expected:
+    assert plan.obstacle_m is not None and 0. < plan.obstacle_m < 9.

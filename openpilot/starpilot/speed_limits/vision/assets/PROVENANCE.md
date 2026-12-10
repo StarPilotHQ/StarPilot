@@ -1,3 +1,39 @@
+## Numeric reader activation fusion and advisory update (December 2, 2026)
+
+The numeric reader SHA-256 is
+`6e3c599951a62a4dd843953f06052c37c1f11705e32773ef7f2aa5ff4c3ce0ab`.
+The fit updated the existing advisory residual's final linear weights and
+bias using 5,645 admitted training examples with group-separated internal
+selection. Numeric weights and class order were retained. The exported
+opset 24 graph uses standard Swish for 35 single-consumer sigmoid/multiply
+pairs. Outputs include the original 19-class logits and the advisory-adjusted
+probabilities. Existing model attribution and license terms apply.
+
+On 3,920 validation crops the combined reader rejected five additional
+reviewed advisory numerals and preserved the other decoded values. The five
+corresponding full frames already produced no numeric speed with either
+reader. Across 1,486 full-frame comparisons the speed values, strong
+consensus flags and STOP outputs matched. One advisory frame retained a
+false 20 reading with confidence reduced from 0.9500 to 0.9457.
+
+On 160 actual crops the median Mac CPU reader call fell from 3.32 ms
+to 2.38 ms with activation fusion. Linux ARM64 OpenCV 4.11 passed 63 tests
+covering the reader, identity checks, advisory rejection and detector modes.
+
+## Detector execution graph (December 2, 2026)
+
+The joint detector and STOP-only projection use the standard ONNX opset 24
+Swish operator for single-consumer sigmoid-and-multiply pairs with the same
+input. Both graphs retain the trained weights and output names of the prior
+release. The joint graph SHA-256 is `56c847ce33ef4d46a41660b13e02c90b0bd7fb5b80746905b8d5ae152fc50f01`;
+the STOP-only graph SHA-256 is `f1740735f21c43cd51b7fdd18d33ac2ad8398d45f4d5a1469879878f8e76f270`.
+
+OpenCV 4.11 loaded and ran both models on Linux ARM64. Offline comparison
+preserved the selected speeds and STOP boxes on 1,486 development frames.
+The maximum published confidence differences were 0.000000675 for speed
+and 0.00000114 for STOP. Fifty-three ordered source frames retained their
+confirmation outcomes. Timing measurements came from offline replay.
+
 ## Current small-sign recovery branch (November 12, 2026)
 
 The joint detector is 9,742,928 bytes, SHA-256

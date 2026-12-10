@@ -3,9 +3,11 @@ import math
 
 from opendbc.car import structs
 from opendbc.car.volkswagen.values import CAR, VolkswagenFlags
+from openpilot.starpilot.car.volkswagen.torque_response import supported as chronos_torque_supported
 from openpilot.starpilot.models.receipt import process_start_ticks, read_receipt
 from openpilot.starpilot.models.status import ModelLoad, ModelVariant
 
+CHRONOS_SHA256 = "5d8d09419fe0aaffbf145243b76eab866fecb37718c37ce42894112629a668f0"
 POPV2_SHA256 = "e147dd4f0d7be4e7931ebc2b07eb28a0eda08a7b26e562188d53e22efc340e58"
 
 
@@ -43,12 +45,15 @@ class ControlSmoothing:
   def __init__(self, cp):
     self.cp = cp
     self.supported = supported(cp)
+    self.torque_supported = chronos_torque_supported(cp)
+    self.chronos_active = False
     self.load: ModelLoad | None = None
     self.next_read_ns = 0
     self.last_ns = 0
 
   def seconds(self, model_ns, now_ns):
-    if not self.supported:
+    self.chronos_active = False
+    if not (self.supported or self.torque_supported):
       return 0.
     if now_ns < self.last_ns:
       self.load = None
@@ -61,4 +66,7 @@ class ControlSmoothing:
         self.load = None
     if self.load is None or model_ns <= 0 or not 0 < self.load.loaded_mono_ns <= now_ns:
       return 0.
-    return seconds(self.cp, self.load)
+    self.chronos_active = (self.torque_supported and self.load.model_id == 'chronos' and self.load.variant == ModelVariant.SMALL and
+                           self.load.artifact_sha256 == CHRONOS_SHA256 and self.load.fallback_reason is None and
+                           self.load.loaded_mono_ns <= model_ns <= now_ns and now_ns - model_ns <= 125_000_000)
+    return seconds(self.cp, self.load) if self.supported else 0.

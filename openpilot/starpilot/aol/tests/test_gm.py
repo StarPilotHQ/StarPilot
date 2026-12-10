@@ -151,7 +151,9 @@ def _configurations():
 
 
 def configurations():
+  from opendbc.car.gm.tests.test_volt_camera_cc import recorded_camera_cc_fingerprint
   from opendbc.car.gm.tests.test_volt_cc_f1 import params as f1_params
+  yield CarInterface.get_params(CAR.CHEVROLET_VOLT_CAMERA_CC, recorded_camera_cc_fingerprint(), [], False, True, False)
   yield f1_params()
   yield silverado_stock_params()
   for cp in _configurations():

@@ -35,6 +35,41 @@ class TestHondaNormalDiscovery(unittest.TestCase):
     generic_query.assert_not_called()
     self.assertIsNone(actual[0])
 
+  def test_prelude_discovers_firmware_without_probing_unused_bus(self):
+    # First CAN sample from the Prelude startup that hit interruptRateCan2.
+    frames = [CanData(address, bytes.fromhex(data), bus) for bus, address, data in (
+      (0, 0x14A, 'ffe4000007ffe0d9'), (0, 0x158, '0000000000001e1a'),
+      (0, 0x17C, '000100000100201f'), (0, 0x18F, 'febe0000000019'), (2, 0xE4, '0000000015'),
+    )]
+    switches, buses = [], []
+
+    class Query:
+      def __init__(self, send, recv, bus, addresses, requests, responses, offset):
+        buses.append(bus)
+        self.addresses = addresses
+
+      def get_data(self, timeout):
+        camera = (0x18DAB0F1, None)
+        return {camera: b'8S102-36W-J040\x00\x00'} if camera in self.addresses else {}
+
+    with patch('opendbc.car.car_helpers.get_vin', return_value=(-1, -1, VIN_UNKNOWN)) as vin, \
+         patch('opendbc.car.car_helpers.get_present_ecus', return_value=set()) as present, \
+         patch('opendbc.car.car_helpers.get_fw_versions_ordered', return_value=[]) as generic_query, \
+         patch.object(fw_versions, 'IsoTpParallelQuery', Query), \
+         patch('opendbc.car.car_helpers.can_fingerprint', return_value=(None, {})):
+      car, _, _, firmware, source, _ = fingerprint(lambda wait_for_one=False: [frames],
+                                                   lambda packets: None, switches.append, None)
+
+    self.assertEqual(car, CAR.HONDA_PRELUDE_6G)
+    self.assertEqual(source, structs.CarParams.FingerprintSource.fw)
+    self.assertTrue(firmware)
+    self.assertEqual(set(buses), {0})
+    self.assertTrue(switches)
+    self.assertFalse(any(switches))
+    self.assertEqual(vin.call_args.args[2], (0,))
+    present.assert_not_called()
+    generic_query.assert_not_called()
+
   def _accord_discovery(self, normal_read, obd_read):
     switches = []
     with patch('opendbc.car.car_helpers.get_vin', return_value=(-1, -1, VIN_UNKNOWN)) as vin, \
@@ -45,8 +80,8 @@ class TestHondaNormalDiscovery(unittest.TestCase):
     return switches, vin, query, actual
 
   def test_accord_without_an_eps_read_queries_the_obd_port(self):
-    radar = SimpleNamespace(ecu="fwdRadar", logging=False, responseAddress=0, subAddress=0, bus=1)
-    eps = SimpleNamespace(ecu="eps", logging=False, responseAddress=0, subAddress=0, bus=1)
+    radar = SimpleNamespace(brand="honda", ecu="fwdRadar", logging=False, responseAddress=0, subAddress=0, bus=1)
+    eps = SimpleNamespace(brand="honda", ecu="eps", logging=False, responseAddress=0, subAddress=0, bus=1)
     switches, vin, query, actual = self._accord_discovery([radar], [radar, eps])
     self.assertEqual(switches, [False, True, False])
     self.assertEqual(vin.call_count, 2)
@@ -55,7 +90,7 @@ class TestHondaNormalDiscovery(unittest.TestCase):
     self.assertEqual(actual[3], [radar, eps])
 
   def test_accord_with_an_eps_read_stays_on_normal_wiring(self):
-    eps = SimpleNamespace(ecu="eps", logging=False, responseAddress=0, subAddress=0, bus=1)
+    eps = SimpleNamespace(brand="honda", ecu="eps", logging=False, responseAddress=0, subAddress=0, bus=1)
     switches, vin, query, _ = self._accord_discovery([eps], AssertionError("no second query"))
     self.assertFalse(any(switches))
     query.assert_called_once()

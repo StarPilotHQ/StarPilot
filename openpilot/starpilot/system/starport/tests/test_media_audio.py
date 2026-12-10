@@ -231,12 +231,12 @@ def test_rejections_and_timeouts_leave_projection_alone(audio):
   stream, session, source, now, _ = audio
   stream.service()
   stream.handle(4, ma.MSG_CHANNEL_OPEN_RESPONSE, {1: [0xFFFFFFFFFFFFFFFF]})  # -1 as a varint
-  assert stream.state == 'unavailable'
+  assert stream.state == 'unavailable' and source.closed
   other = ma.MediaAudio(Session(), 4, 0, Source(), lambda *a, **k: None, clock=lambda: now[0])
   other.service()
   now[0] += ma.STEP_TIMEOUT + 1
   other.service()
-  assert other.state == 'unavailable'
+  assert other.state == 'unavailable' and other.source.closed
 
 
 def test_ack_stall_gives_focus_back(audio):
@@ -351,3 +351,29 @@ def test_replaced_pipe_reopens_instead_of_reading_previous_source(tmp_path):
     source.close()
     os.close(old)
     os.close(new)
+
+
+def test_alerts_deliverable_only_while_the_car_can_take_media_audio(audio):
+  stream, session, source, now, _ = audio
+  ready(stream, session)
+  assert source.deliverable is False
+  stream.service()
+  assert source.deliverable is True
+
+  source.data += TONE
+  stream.service()
+  assert stream.state == 'focus_wait'
+  now[0] += ma.STEP_TIMEOUT + 0.1
+  stream.service()
+  stream.service()
+  assert stream.state == 'ready' and source.deliverable is False
+  now[0] += ma.RETRY_AFTER
+  stream.service()
+  assert source.deliverable is True
+
+  play(stream, session, source, now)
+  stream.service()
+  assert source.deliverable is True
+  stream.handle(0, ma.AUDIO_FOCUS_NOTIFICATION, {1: [ma.STATE_LOSS], 2: [1]})
+  stream.service()
+  assert source.deliverable is False

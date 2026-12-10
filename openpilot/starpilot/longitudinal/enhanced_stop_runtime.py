@@ -1,9 +1,9 @@
-"""Current-drive Force Stop owner with bounded preference reads and live scene inputs."""
+"""Current-drive Enhanced Stop owner with bounded preference reads and live scene inputs."""
 
 from dataclasses import replace
 import math
 
-from opendbc.car.gm.values import CAR as GM, is_bolt_euv_longitudinal
+from opendbc.car.gm.values import CAR as GM, is_bolt_euv_longitudinal, is_bolt_pedal_profile
 from openpilot.starpilot.conditional_mode.curve import frozen_raw_curve
 from openpilot.starpilot.conditional_mode.preferences import CEMOptions, decode_preferences, PreferenceError
 from openpilot.starpilot.conditional_mode.projection import _horizon
@@ -12,11 +12,11 @@ from openpilot.starpilot.conditional_mode.stop import (
 )
 from openpilot.starpilot.lead_tracking import LeadDetector
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import selected as always_hold_selected
-from openpilot.starpilot.longitudinal.force_stop import ForceStop, StopFrame, StopPlan, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFrame, StopPlan, vehicle_tune
 from openpilot.starpilot.model_geometry import road_curvature, standstill_clear_horizon, standstill_release_speed
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.longitudinal.stop_resume import StopResume
-from openpilot.starpilot.longitudinal.force_stop_braking import eligible as distance_braking_eligible, kona_eligible
+from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible, kona_eligible
 from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STOP_MAX_AGE_NS, StopConfirmation
 
 
@@ -26,7 +26,7 @@ SOURCE_AGE_NS = 150_000_000
 
 
 def standstill_takeoff_light(model, car) -> bool | None:
-  """Fresh takeoff metadata only; Force Stop keeps its strict spatial policy."""
+  """Fresh takeoff metadata only; Enhanced Stop keeps its strict spatial policy."""
   if not standstill_release_speed(car.standstill, car.vEgo, car.vEgoRaw):
     return None
   should_stop = model.action.shouldStop
@@ -49,10 +49,10 @@ def dashboard_stop_sign(sm, *, now_ns: int, drive_id: int) -> bool:
     return False
 
 
-class ForceStopRuntime:
+class EnhancedStopRuntime:
   def __init__(self, params):
     self.params = params
-    self.policy = ForceStop()
+    self.policy = EnhancedStop()
     self.resume = StopResume()
     self.vision_stop = StopConfirmation()
     self.vision_ranged_ns = 0
@@ -90,10 +90,10 @@ class ForceStopRuntime:
         self.reset()
       self.sources = values
       if not all(readable for _, readable in values):
-        raise ValueError('unreadable Force Stop settings')
+        raise ValueError('unreadable Enhanced Stop settings')
       master, offset, safe, conditional = (raw for raw, _ in values)
       if master not in (None, b'0', b'1') or safe not in (None, b'0', b'1'):
-        raise ValueError('invalid Force Stop switch')
+        raise ValueError('invalid Enhanced Stop switch')
       self.offset = int(offset) if offset is not None else 0
       if not -20 <= self.offset <= 20:
         raise ValueError('invalid stop offset')
@@ -173,7 +173,7 @@ class ForceStopRuntime:
         if fallback is not None:
           takeoff_observed, takeoff_light = True, fallback
       if takeoff_enabled and not self.enabled:
-        # Perception may veto takeoff while Force Stop stays entirely inactive.
+        # Perception may veto takeoff while Enhanced Stop stays entirely inactive.
         self.resume.reset()
         self.policy.reset()
         self.plan = StopPlan(model_ns=stamp, takeoff_light_observed=takeoff_observed,
@@ -207,6 +207,7 @@ class ForceStopRuntime:
                         perception_available=perception_available, sign=dashboard_sign or vision_fresh,
                         dashboard_sign=dashboard_sign, vision_distance_m=vision_distance, always_hold=self.always_hold,
                         acceleration_mps2=float(car.aEgo), actuator_delay_s=float(cp.longitudinalActuatorDelay),
+                        radar_track_id=int(lead.radarTrackId) if lead.present and lead.radar and lead.radarTrackId >= 0 else None,
                         vision_source_ns=int(vision_sign) if vision_fresh else 0,
                         acceleration_ns=int(sm.logMonoTime['carState']), sample_ns=now_ns,
                         moving_preview=bool(perception_available and not model.action.shouldStop and
@@ -222,6 +223,15 @@ class ForceStopRuntime:
           model_stop and not (frame.sign or frame.lead_present or frame.tracking_lead or self.policy.sign_confirmed or
                               self.policy.queue_line is not None)):
         offset_ft = 4
+      if (offset_ft == 0 and cp.carFingerprint == GM.CHEVROLET_BOLT_CC_2018_2021 and is_bolt_pedal_profile(cp) and
+          perception_available and not (frame.lead_present or frame.tracking_lead or sm['radarState'].leadTwo.present or
+                                        self.policy.queue_line is not None or self.policy.stop_requested or
+                                        frame.model_should_stop or frame.standstill or frame.pedal_override or frame.resume_requested)):
+        if (self.policy.sign_confirmed and not frame.dashboard_sign and vision_distance is not None and
+            0. < vision_distance <= 30. and horizon is not None and horizon < 50.):
+          offset_ft = 8
+        elif model_stop and not (frame.sign or self.policy.sign_confirmed):
+          offset_ft = 4
       self.plan = self.policy.step(frame, tune, offset_ft)
       if takeoff_enabled:
         self.plan = replace(self.plan, takeoff_light_observed=takeoff_observed, takeoff_light=takeoff_light)

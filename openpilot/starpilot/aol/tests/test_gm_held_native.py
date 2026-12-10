@@ -126,6 +126,37 @@ def test_native_long_withdrawal_before_parser_keeps_existing_card_intent(health_
     assert not native.longitudinalAllowed
 
 
+@pytest.mark.parametrize('outcome', ['paddle', 'expired', 'relayFault'])
+def test_bolt_panda_health_arrives_before_native_paddle_grant(outcome):
+  with OpenpilotPrefix():
+    card, feedback, prior = baseline()
+    prior = replace(prior, sourcePandaStatesMonoTime=NOW + 400_000)
+    producer = card.slc_producer_session
+    now = NOW + 10_000_000
+    cs = parse(card, now, counter=1)
+    health_first, _ = peers(card.CP, producer, now, controls=False, native=prior, sequence=2)
+    assert not feedback.observe(health_first, card.CP, cs, now, latched=True, intent_producer_session=producer)
+    assert feedback.healthy_feedback_ns == NOW
+
+    now += 10_000_000 if outcome != 'expired' else 21_000_000
+    paddle = outcome == 'paddle'
+    cs = parse(card, now, 'paddle' if paddle else None, counter=2)
+    native = replace(prior, observedMonoTime=NOW + 10_000_000, validUntilMonoTime=NOW + 210_000_000,
+      sourcePandaStatesMonoTime=NOW + 10_000_000, longitudinalAllowed=False,
+      pandaInventory=(replace(prior.pandaInventory[0], controlsAllowed=False),)) if paddle else prior
+    next_peers, _ = peers(card.CP, producer, now, controls=False, native=native, sequence=3)
+    if outcome == 'relayFault':
+      fault = next_peers.messages['pandaStates'].as_builder()
+      fault.pandaStates[0].faults = ['relayMalfunction']
+      next_peers.messages['pandaStates'] = fault.as_reader()
+    reset = feedback.observe(next_peers, card.CP, cs, now, latched=True, intent_producer_session=producer)
+    card.aol_card_intent.update(cs, fault_active=reset, now_ns=now)
+    assert reset == feedback.failed == (not paddle)
+    assert card.aol_card_intent.allowed_latch == paddle
+    if paddle:
+      assert native.lateralAllowed and not native.longitudinalAllowed
+
+
 @pytest.mark.parametrize('gesture', ['brake', 'paddle', 'cancel'])
 def test_real_physical_withdrawal_retains_latch_with_held_long_wire(gesture):
   with OpenpilotPrefix():

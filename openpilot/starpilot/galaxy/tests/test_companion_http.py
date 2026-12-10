@@ -132,6 +132,44 @@ def test_bluetooth_runtime_tracks_upstream_restart_and_blocks_replay(companion_h
     assert proxy.handle({'id': 'replay', 'method': 'POST', 'path': path})['status'] == 501
 
 
+def test_runtime_reports_one_device_identity_across_restarts(tmp_path):
+  from openpilot.starpilot.galaxy.remote import RemotePairing
+
+  def runtime(instance):
+    access = GalaxyAccessOwner(tmp_path / 'access')
+    server = make_server(port=0, owner=access, companion=CompanionRegistry(tmp_path / 'settings', tmp_path / 'lease', tmp_path / 'status'),
+                         parked=Mock(return_value=True), starport_setup=Mock(**{'enabled.return_value': False}),
+                         remote_pairing=RemotePairing(tmp_path / 'galaxy'))
+    worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
+    worker.start()
+    try:
+      with patch('openpilot.starpilot.galaxy.server.INSTANCE', instance):
+        results = []
+        for path in ('/data/runtime.json', '/api/companion/runtime'):
+          connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+          try:
+            connection.request('GET', path)
+            response = connection.getresponse()
+            assert response.status == 200
+            results.append(json.loads(response.read()))
+          finally:
+            connection.close()
+        assert results[0] == results[1]
+        return results[0]
+    finally:
+      server.shutdown()
+      worker.join(timeout=2)
+      server.server_close()
+
+  before, after = runtime('before-restart'), runtime('after-restart')
+  assert set(before) == {'schemaVersion', 'monitor', 'instance', 'device'}
+  assert (before['instance'], after['instance']) == ('before-restart', 'after-restart')
+  assert before['device'] == after['device'] and len(before['device']) == 32
+  assert not RemotePairing(tmp_path / 'galaxy').read()
+  (tmp_path / 'galaxy' / 'device-identity.json').write_text('corrupt')
+  assert set(runtime('unreadable')) == {'schemaVersion', 'monitor', 'instance'}
+
+
 def test_web_manifest_lists_verifiable_files_the_apps_accept(companion_http):
   import hashlib
   from openpilot.starpilot.galaxy.server import WEB

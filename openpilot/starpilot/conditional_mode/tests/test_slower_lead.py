@@ -1,10 +1,11 @@
 """Frozen Following/CEM slower-lead behavior with actual current RadarState wire."""
 
 from dataclasses import replace
+import subprocess
+import sys
 import unittest
 
 from openpilot.cereal import messaging
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import COMFORT_BRAKE
 from openpilot.starpilot.conditional_mode.policy import LeadEvidence
 from openpilot.starpilot.conditional_mode.slower_lead import SlowerLeadDetector, SlowerLeadFrame, following_slow_lead
 
@@ -55,8 +56,11 @@ def frame(
 
 
 class TestSlowerLead(unittest.TestCase):
+  def test_importing_does_not_load_the_mpc_solver(self):
+    code = "import sys; import openpilot.starpilot.conditional_mode.slower_lead; assert 'casadi' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
   def test_following_formula_uses_actual_comfort_brake_and_headway(self):
-    self.assertEqual(COMFORT_BRAKE, 2.5)
     self.assertTrue(
       following_slow_lead(long_active=True, tracking=True, option=True, speed_mps=30, lead_distance_m=50, lead_speed_mps=20, selected_follow_s=1.45)
     )

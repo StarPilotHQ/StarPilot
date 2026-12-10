@@ -11,7 +11,7 @@ from openpilot.system.ui.widgets.mici_keyboard import MiciKeyboard, SELECTED_CHA
 def layout():
   keyboard = object.__new__(MiciKeyboard)
   keyboard._rect = rl.Rectangle(0, 0, 520, 240)
-  keyboard._txt_bg = SimpleNamespace(width=520, height=170)
+  keyboard._txt_bg = rl.Texture(width=520, height=170)
   keys = [[Mock(rect=rl.Rectangle(0, 0, 30, 40), original_position=rl.Vector2(x * 40, y * 40)) for x in range(2)] for y in range(2)]
   keyboard._closest_key = (keys[0][0], 0)
   vars(keyboard)['_selected_key_filter'] = SimpleNamespace(x=0.45)

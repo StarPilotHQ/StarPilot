@@ -2673,12 +2673,12 @@ msgid "Button test shows input without running its action."
 msgstr "ボタンテストでは、動作を実行せずに入力を表示します。"
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
-msgstr "C4 の黄色い方向指示器の枠"
-
-#: openpilot/starpilot/ui/appearance_owner.py
 msgid "C4 red blind-spot border"
 msgstr "C4 の赤い死角警告の枠"
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 turn signal animation"
+msgstr "C4の方向指示器アニメーション"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js

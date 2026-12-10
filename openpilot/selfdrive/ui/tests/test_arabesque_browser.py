@@ -683,7 +683,11 @@ def test_browser_poll_follows_fresh_state_before_any_render():
   tree = ast.parse(path.read_text())
   tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'update_frame']
   events = []
-  namespace: dict = {'gui_app': NS(measure_frame_phase=lambda _, callback: callback()), 'ui_state': NS(update=lambda: events.append('state'))}
+  namespace: dict = {
+    'gui_app': NS(measure_frame_phase=lambda _, callback: callback()),
+    'ui_state': NS(update=lambda: events.append('state')),
+    'refresh_local_timezone': Mock(),
+  }
   exec(compile(ast.fix_missing_locations(tree), str(path), 'exec'), namespace)
   namespace['update_frame'](arabesque=lambda: events.append('browser'))
   assert events == ['state', 'browser']
@@ -844,6 +848,7 @@ def test_failed_gpu_upload_cannot_acknowledge_the_candidate(tool, monkeypatch):
   session = tool.sessions[0]
   session.interactive = False
   session.take_frame.return_value = (0, bytearray(session.width * session.height * 4))
+  monkeypatch.setattr(rl, 'cpu', NS(software=False), raising=False)
   monkeypatch.setattr(rl, 'load_shader_from_memory', Mock())
   monkeypatch.setattr(rl, 'is_shader_valid', lambda _: False)
   tool.view._prepare()
@@ -1087,6 +1092,7 @@ def test_real_texture_swizzle_alpha_and_reuse():
       texture_id = view._texture.id
       rl.begin_drawing()
       rl.clear_background(rl.BLACK)
+      assert view._shader is not None
       rl.begin_shader_mode(view._shader)
       bounds = rl.Rectangle(0, 0, 320, 240)
       rl.draw_texture_pro(view._texture, bounds, bounds, rl.Vector2(0, 0), 0, rl.WHITE)

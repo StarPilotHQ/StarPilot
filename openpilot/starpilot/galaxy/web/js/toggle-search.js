@@ -144,12 +144,18 @@ export const ToggleSearch = {
   },
   mounted() {
     this.onViewportChange = () => { if (this.state.open) this.measure() }
+    this.onDrivingModeChange = () => {
+      this.index.stop()
+      if (this.settingsEnabled && this.showResults) this.index.load()
+    }
+    globalThis.addEventListener("galaxy-driving-mode-changed", this.onDrivingModeChange)
     window.addEventListener("resize", this.onViewportChange)
     window.addEventListener("scroll", this.onViewportChange, true)
     document.addEventListener("pointerdown", this.onOutsidePointer, true)
   },
   beforeUnmount() {
     this.index.stop()
+    globalThis.removeEventListener("galaxy-driving-mode-changed", this.onDrivingModeChange)
     window.removeEventListener("resize", this.onViewportChange)
     window.removeEventListener("scroll", this.onViewportChange, true)
     document.removeEventListener("pointerdown", this.onOutsidePointer, true)

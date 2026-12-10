@@ -137,6 +137,10 @@ class BoltTorquePolicy:
     lsf = (np.interp(cs.vEgo, LOW_SPEED_X, LOW_SPEED_Y) / max(cs.vEgo, MIN_SPEED)) ** 2
     kp = np.interp(cs.vEgo, parent.pid._k_p[0], parent.pid._k_p[1])
     error = (setpoint - measurement) * (1 + lsf / max(kp, 1e-3))
+    if self.generation == 2018:
+      # Limit feedback gain where right-curve corrections can overshoot and reverse.
+      right_curve = np.interp(cs.vEgo, [14.0, 17.0], [0.0, 1.0]) * np.interp(setpoint, [0.4, 0.8], [0.0, 1.0])
+      error *= 1.0 - 0.15 * right_curve
     gravity_adjusted = future - roll
     ff = gravity_adjusted - parent.torque_params.latAccelOffset * fade
     ff *= np.interp(ff, [-0.05, 0.0, 0.05], [self.ff_negative, 1.0, self.ff_positive])

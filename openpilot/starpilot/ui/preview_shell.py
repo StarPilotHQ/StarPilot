@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.render_target import load_render_target
 
 from openpilot.starpilot.ui.device_state import DeviceState
 from openpilot.starpilot.ui.display_preferences import MASTER, SCREEN_OFF, SCREEN_OFF_DESCRIPTION
@@ -229,7 +230,7 @@ def main() -> None:
             rl.clear_background(rl.BLACK)
             views.render(scene)
             rl.end_texture_mode()
-          image = rl.load_image_from_texture(target.texture)
+          image = load_render_target(target)
           try:
             rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
             rl.image_flip_vertical(image)

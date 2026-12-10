@@ -53,6 +53,7 @@ class ConditionalHandoffTests(unittest.TestCase):
     self.cp = CarInterface.get_non_essential_params(CAR.HYUNDAI_IONIQ_6)
     self.cp.openpilotLongitudinalControl = True
     self.sm = Frame()
+    self.save(ModeChoice.CEM)
     self.host.settings.refresh(NOW)
 
   def key(self, now=NOW, drive=DRIVE):

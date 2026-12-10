@@ -73,8 +73,9 @@ def verify(root, manifest):
     raise ValueError('Tracked inventory changed')
   if git(root, 'diff', '--cached', '--name-only'):
     raise ValueError('Index changed during build')
-  if git(root, 'ls-files', '--others', '--exclude-standard', '-z'):
-    raise ValueError('Untracked files created during build')
+  untracked = [os.fsdecode(name) for name in git(root, 'ls-files', '--others', '--exclude-standard', '-z').split(b'\0') if name]
+  if untracked:
+    raise ValueError(f'Untracked files created during build: {untracked[:20]!r} ({len(untracked)} total)')
   for name, before in files.items():
     if Path(name).is_absolute() or '..' in Path(name).parts:
       raise ValueError('Unsafe manifest path')

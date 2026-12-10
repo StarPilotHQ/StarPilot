@@ -1,4 +1,6 @@
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_triangle_strip, rl
+from functools import lru_cache
+
 import numpy as np
 from dataclasses import dataclass
 from typing import Any, Optional, cast
@@ -108,15 +110,15 @@ class ShaderState:
     self.shader = None
 
     # Shader uniform locations
-    self.locations = {
-      'fillColor': None,
-      'useGradient': None,
-      'gradientStart': None,
-      'gradientEnd': None,
-      'gradientColors': None,
-      'gradientStops': None,
-      'gradientColorCount': None,
-      'mvp': None,
+    self.locations: dict[str, int] = {
+      'fillColor': -1,
+      'useGradient': -1,
+      'gradientStart': -1,
+      'gradientEnd': -1,
+      'gradientColors': -1,
+      'gradientStops': -1,
+      'gradientColorCount': -1,
+      'mvp': -1,
     }
 
     # Pre-allocated uniform buffers
@@ -159,6 +161,7 @@ class ShaderState:
     """Upload only a changed value. ``values`` is compared, not the pointer, so in-place color edits still upload."""
     if self.uniform_values.get(name) == values:
       return
+    assert self.shader is not None
     if count is None:
       rl.set_shader_value(self.shader, self.locations[name], pointer, kind)
     else:
@@ -214,6 +217,39 @@ def triangulate(pts: np.ndarray) -> np.ndarray:
   return tri_strip
 
 
+def _pack(color: rl.Color) -> int:
+  return color.r | color.g << 8 | color.b << 16 | color.a << 24
+
+@lru_cache(maxsize=16)
+def _ramp(colors: tuple[tuple[int, int, int, int], ...], stops: tuple[float, ...]) -> np.ndarray:
+  """the gradient's colors at 256 steps of t"""
+  t = np.linspace(0.0, 1.0, 256)
+  channels = np.array(colors, dtype=np.float32)
+  ramp = np.empty((256, 4), dtype=np.uint8)
+  for i in range(4):
+    ramp[:, i] = np.rint(np.interp(t, stops, channels[:, i]))
+  return ramp.view(np.uint32).ravel()
+
+def _gradient_ramp(gradient: Gradient, origin_rect: rl.Rectangle) -> tuple[np.ndarray, float, float, float]:
+  """the gradient for rl.cpu.polygon: its ramp of colors, and t's coefficients in x and y.
+  t measures y from the bottom of the screen, like the GL shader the UI's gradients were made with"""
+  start_x = origin_rect.x + gradient.start[0] * origin_rect.width
+  start_y = origin_rect.y + gradient.start[1] * origin_rect.height
+  end_x = origin_rect.x + gradient.end[0] * origin_rect.width
+  end_y = origin_rect.y + gradient.end[1] * origin_rect.height
+  dx = start_x - end_x
+  dy = start_y - end_y
+  length2 = max(dx * dx + dy * dy, 1e-6)
+
+  # t = ((x, height - y) - end) . (dx, dy) / length2
+  tx = dx / length2
+  ty = -dy / length2
+  t0 = (-end_x * dx + (gui_app.height - end_y) * dy) / length2
+
+  stops = tuple(min(max(float(s), 0.0), 1.0) for s in gradient.stops[:len(gradient.colors)])
+  colors = tuple((c.r, c.g, c.b, c.a) for c in gradient.colors[:len(stops)])
+  return _ramp(colors, stops), tx, ty, t0
+
 def draw_polygon(origin_rect: rl.Rectangle, points: np.ndarray,
                  color: Optional[rl.Color] = None, gradient: Gradient | None = None):  # noqa: UP045  # rl.Color is a function, so `rl.Color | None` fails
 
@@ -230,12 +266,23 @@ def draw_polygon(origin_rect: rl.Rectangle, points: np.ndarray,
   if color is not None and color.a == 0:
     return
 
+  if getattr(getattr(rl, 'cpu', None), 'software', False):
+    rl.cpu.target_raylib()
+    points = np.ascontiguousarray(pts, dtype=np.float32)
+    if gradient is not None:
+      rl.cpu.polygon(points, *_gradient_ramp(gradient, origin_rect))
+    else:
+      assert color is not None
+      rl.cpu.polygon(points, np.array([_pack(color)], dtype=np.uint32))
+    return
+
   # Triangulate via interleaving
   tri_strip = triangulate(pts)
   vertices = tri_strip
 
   if gradient is None:
-    rl.draw_triangle_strip(vertices, len(tri_strip), color)
+    assert color is not None
+    draw_triangle_strip(vertices, len(tri_strip), color)
     return
 
   state = ShaderState.get_instance()
@@ -244,7 +291,7 @@ def draw_polygon(origin_rect: rl.Rectangle, points: np.ndarray,
 
   # Draw strip, color here doesn't matter
   rl.begin_shader_mode(state.shader)
-  rl.draw_triangle_strip(vertices, len(tri_strip), rl.WHITE)
+  draw_triangle_strip(vertices, len(tri_strip), rl.WHITE)
   rl.end_shader_mode()
 
 

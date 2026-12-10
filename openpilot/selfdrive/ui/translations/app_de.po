@@ -2677,12 +2677,12 @@ msgid "Button test shows input without running its action."
 msgstr "Der Tastentest zeigt Eingaben, ohne die zugewiesene Aktion auszuführen."
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
-msgstr "Gelber C4-Blinkerrand"
-
-#: openpilot/starpilot/ui/appearance_owner.py
 msgid "C4 red blind-spot border"
 msgstr "Roter C4-Totwinkelrand"
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 turn signal animation"
+msgstr "C4-Blinkeranimation"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js

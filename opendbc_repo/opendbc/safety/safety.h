@@ -175,7 +175,6 @@ safety_config current_safety_config;
 RxStatus rx_status[MAX_RX_CHECKS];  // dynamic state of current_safety_config.rx_checks
 
 static void generic_rx_checks(void);
-static void stock_ecu_check(bool stock_ecu_detected, bool immediate);
 
 static bool is_msg_valid(int index) {
   bool valid = true;

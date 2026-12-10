@@ -1,4 +1,5 @@
 import os
+from typing import cast
 
 import pytest
 
@@ -36,7 +37,7 @@ class FakeLease:
     ssid, seen = world.access_points[path]
     return {"Ssid": ssid.encode(), "LastSeen": int(seen)}[name]
 
-  def _call(self, path, interface, member, signature=None, body=(), timeout=10.0):
+  def _call(self, path, interface, member, signature=None, body: tuple = (), timeout=10.0):
     world = self.world
     world.calls.append(member)
     if member == "RequestScan":
@@ -65,7 +66,7 @@ class World:
     self.access_points = {}
     self.profiles = {"/settings/1": profile("RayNetOutside", 50), "/settings/2": profile("Fantasia-5G", 40)}
     self.calls, self.activated, self.events = [], [], []
-    self.keeper = HomeWifiKeeper(lambda event, **fields: self.events.append(event), lease=lambda log, interface: FakeLease(self),
+    self.keeper = HomeWifiKeeper(lambda event, **fields: self.events.append(event), lease=lambda log, interface: cast("network.NetworkLease", FakeLease(self)),
                                  boottime=lambda: self.clock)
 
   def run(self, seconds):
@@ -139,7 +140,7 @@ def test_a_dbus_failure_is_logged_once_and_checked_again():
   world.keeper._lease = broken
   world.run(300)
   assert world.events == ["home_wifi_check_failed"]
-  world.keeper._lease = lambda log, interface: FakeLease(world)
+  world.keeper._lease = lambda log, interface: cast("network.NetworkLease", FakeLease(world))
   world.run(120)
   assert world.activated == ["/settings/1"]
 
@@ -178,9 +179,11 @@ def test_closing_a_router_leaves_no_descriptor_behind():
   assert len(os.listdir("/proc/self/fd")) == before
 
 
-def test_keeps_home_wifi_only_while_parked_with_the_hotspot_down():
+def test_keeps_home_wifi_only_while_parked_with_the_hotspot_down(monkeypatch):
   steps, closed = [], []
-  keeper = type("Keeper", (), {"step": lambda self, now: steps.append(now), "close": lambda self: closed.append(True)})()
+  keeper = HomeWifiKeeper(lambda *args, **kwargs: None)
+  monkeypatch.setattr(keeper, "step", steps.append)
+  monkeypatch.setattr(keeper, "close", lambda: closed.append(True))
   tend(keeper, 1.0, parked=lambda: False, hotspot_up=lambda: False)
   tend(keeper, 2.0, parked=lambda: True, hotspot_up=lambda: True)
   tend(keeper, 3.0, parked=lambda: True, hotspot_up=lambda: False)

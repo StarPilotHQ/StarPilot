@@ -1,6 +1,7 @@
 import {isReferral,referralInteraction} from './referrals.mjs';
 import {galaxyLogSteps,routeSteps} from './galaxy-log-request.mjs';
 import {caseInteraction,privateStaffCommand,reporterButtons} from './case-actions.mjs';
+import {openTicketCommand,openTicketInteraction} from './open-ticket.mjs';
 import {botPost,supportCard,privateCard} from './bot-delivery.mjs';
 import {rememberDriveMessage,webhookMessage} from './codex-review.mjs';
 import { getReportThread, supportTags, supportForum } from './thread-tags.mjs';
@@ -295,7 +296,8 @@ export async function driveInteraction(request,env,origin,ctx) {
   const interaction=JSON.parse(raw);
   if(interaction.type===1)return reply({type:1});
   const answer=content=>reply({type:4,data:privateCard(content)});
-  if(interaction.type===2&&interaction.data?.type===1&&['companion-staff-action','test-app'].includes(interaction.data.name))return privateStaffCommand(interaction,env,ctx);
+  if(interaction.type===2&&interaction.data?.type===1&&['companion-staff-action','test-app','change-report-type'].includes(interaction.data.name))return privateStaffCommand(interaction,env,ctx);
+  if(interaction.type===2&&interaction.data?.type===1&&interaction.data.name===openTicketCommand)return openTicketInteraction(interaction,env,ctx);
   if(isReferral(interaction))return referralInteraction(interaction,env,ctx);
   if([3,5].includes(interaction.type))return caseInteraction(interaction,env,origin,ctx);
   if(interaction.type!==2||interaction.data?.name!=='request-logs')return answer('Unknown command.');
