@@ -126,7 +126,7 @@ def test_duplicate_json_members_and_oversized_namespace_rejected():
   with pytest.raises(ValueError):
     decode(b'{"version":2,"profiles":{},"fullSurfaces":{},"fullSurfaces":{}}')
   with pytest.raises(ValueError):
-    decode(json.dumps({'version': 2, 'profiles': {}, 'fullSurfaces': dict.fromkeys([str(i) * 64 for i in range(5)], {})}).encode())
+    decode(json.dumps({'version': 2, 'profiles': {}, 'fullSurfaces': {str(i) * 64: {} for i in range(5)}}).encode())
 
 
 def wire_profile(full):

@@ -20,7 +20,7 @@ from openpilot.starpilot.longitudinal.experimental_release import ConditionalHan
 from openpilot.starpilot.longitudinal.lead_approach import LeadApproachKey
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import TakeoffPreferences
 from openpilot.starpilot.longitudinal.encouragement import NudgePreferences
-from openpilot.starpilot.longitudinal.force_stop_runtime import ForceStopRuntime
+from openpilot.starpilot.longitudinal.enhanced_stop_runtime import EnhancedStopRuntime
 from openpilot.starpilot.longitudinal.stop_resume import collect_resume
 from openpilot.starpilot.longitudinal.lead_approach_runtime import LeadApproachPreferences
 from openpilot.starpilot.curve_speed.host import CurveHost
@@ -125,8 +125,8 @@ def confirm_curve_frame(host: CurveHost | None, planner: LongitudinalPlanner, no
     host.runtime.confirm_applied(now_ns, applied=bool(planner.last_curve_ceiling_applied))
 
 
-def wheel_override_blocked(force_stop: ForceStopRuntime | None, curve_host: CurveHost | None, *, curve_backlog: bool = False) -> bool:
-  # Force Stop can consume RES on the tick it commits, before a forcing plan is published.
+def wheel_override_blocked(force_stop: EnhancedStopRuntime | None, curve_host: CurveHost | None, *, curve_backlog: bool = False) -> bool:
+  # Enhanced Stop can consume RES on the tick it commits, before a forcing plan is published.
   return ((force_stop is not None and (force_stop.policy.can_commit_next_frame or force_stop.plan.speed_ceiling_mps is not None)) or
           (curve_host is not None and (curve_backlog or curve_host.runtime.was_controlling)))
 
@@ -360,7 +360,7 @@ def starpilot_main():
   curve_preferences = CurvePreferenceHost(params) if curve_replay else None
   curve_host = curve_preferences.make_host(replay='REPLAY' in os.environ) if curve_preferences is not None else None
   curve_status = CurveStatusPublisher() if curve_host is not None else None
-  force_stop_owner = ForceStopRuntime(params) if CP.openpilotLongitudinalControl else None
+  force_stop_owner = EnhancedStopRuntime(params) if CP.openpilotLongitudinalControl else None
   takeoff_preferences = TakeoffPreferences(params) if CP.openpilotLongitudinalControl else None
   stop_resume_sock = messaging.sub_sock("carState", conflate=False) if force_stop_owner is not None else None
   conditional_host = (ConditionalPlannerHost(params, enabled_scene_owners=(frozenset({'traffic_mode'}) if traffic_capable else frozenset()) |

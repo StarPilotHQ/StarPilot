@@ -23,6 +23,17 @@ _EXCLUDED = (_FLAG_CANFD_ANGLE_STEERING | _FLAG_CANFD_LKA_STEER_MSG_ALT |
              _FLAG_CANFD_ALT_BUTTONS | _FLAG_CANFD_CAMERA_SCC | _FLAG_CCNC | _FLAG_HYBRID)
 
 
+STOCK_SLC_MARKER = 0x1000
+STOCK_SLC_BASE_WORDS = frozenset(topology | fuel for topology in (0x00, 0x08, 0x10, 0x90) for fuel in (0, 1, 2))
+STOCK_SLC_WORDS = frozenset(
+  base | aol | STOCK_SLC_MARKER for base in STOCK_SLC_BASE_WORDS for aol in (0, 0x0800)
+)
+
+
+def stock_cruise_base_param(param):
+  return param ^ STOCK_SLC_MARKER if param in STOCK_SLC_WORDS else param
+
+
 def topology_index(cp):
   if len(cp.safetyConfigs) == 1:
     return 0 if cp.safetyConfigs[0].safetyModel == CarParams.SafetyModel.hyundaiCanfd else None
@@ -63,7 +74,7 @@ def _config_index_uncached(cp):
       return 1
     if cp.carFingerprint in (CAR.KIA_EV6, CAR.GENESIS_GV70_ELECTRIFIED_1ST_GEN) and raw == (word | 0x800) and cp.alternativeExperience == 32:
       return 1
-  elif not cp.openpilotLongitudinalControl and cp.pcmCruise and cp.alternativeExperience == 0 and raw in (0x11, 0x811):
+  elif not cp.openpilotLongitudinalControl and cp.pcmCruise and cp.alternativeExperience == 0 and stock_cruise_base_param(raw) in (0x11, 0x811):
     return 1
   return None
 

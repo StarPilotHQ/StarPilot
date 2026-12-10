@@ -75,6 +75,7 @@ def create_steering_messages(packer, CP, CAN, enabled, lat_active, apply_torque,
     ret.append(packer.make_can_msg(lkas_msg, CAN.ACAN, lkas_values))
   else:
     message = packer.make_can_msg("LFA", CAN.ECAN, values)
+    from opendbc.car.hyundai.canfd_lfa_status import sportage_hybrid_handoff_profile
     source = stock_lfa if stock_lfa is not None else stock_lfa_faults
     if source is not None:
       # Stale samples retain only faults; a fresh healthy camera sample clears them.
@@ -82,7 +83,8 @@ def create_steering_messages(packer, CP, CAN, enabled, lat_active, apply_torque,
       stock_indication = (source[4] >> 6) | ((source[5] & 1) << 2)
       owned_status = (stock_lfa is not None and stock_indication == 4 and source[7] >> 4 == 15 and
                       not source[6] & 0xC0 and
-                      (legacy_lane_display or (stock_lfa_owned_status and not source[6] & 0x30)))
+                      (legacy_lane_display or (stock_lfa_owned_status and
+                       (not source[6] & 0x30 or sportage_hybrid_handoff_profile(CP)))))
       if owned_status:
         mask = bytearray(mask)
         mask[7] |= 0xF0
@@ -120,6 +122,8 @@ def _create_angle_frame(packer, name, bus, enabled, lat_active, apply_angle, red
     "LKA_RcgSta": 3 if lat_active else 0,
     "Damping_Gain": 100,
   })
+  if name == "LKAS_ALT":
+    values["FCA_ESA_CtrlSta"] = 0
   address, packed, _ = packer.make_can_msg(name, bus, values)
   data = bytearray(packed)
   angle = float(np.clip(apply_angle, -360.0, 360.0))
@@ -286,6 +290,28 @@ def create_acc_control(packer, CAN, enabled, accel_last, accel, stopping, gas_ov
 
   if lead_distance is not None or lead_rel_speed is not None or lead_visible is not None:
     values["ACC_ObjRelSpd"] = object_relative
+  return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values)
+
+
+def create_niro_parked_acc_control(packer, CAN):
+  values = {
+    "ACCMode": 0,
+    "MainMode_ACC": 0,
+    "VSetDis": 0,
+    "aReqValue": 0,
+    "aReqRaw": 0,
+    "StopReq": 0,
+    "CRUISE_STANDSTILL": 0,
+    "JerkUpperLimit": 1.4,
+    "JerkLowerLimit": 1.0,
+    "ACC_ObjDist": 204.6,
+    "ACC_ObjRelSpd": 34.6,
+    "ObjValid": 1,
+    "SET_ME_2": 4,
+    "SET_ME_3": 3,
+    "SET_ME_TMP_64": 100,
+    "NEW_SIGNAL_15": 204.6,
+  }
   return packer.make_can_msg("SCC_CONTROL", CAN.ECAN, values)
 
 

@@ -16,6 +16,7 @@ from openpilot.common.params import Params, ParamKeyFlag, UnknownKeyName
 from openpilot.common.text_window import TextWindow
 from openpilot.common.hardware import HARDWARE, PC
 from openpilot.system.manager.helpers import unblock_stdout, save_bootlog
+from openpilot.system.manager.nvme_fallback import NvmeFallback
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes
 from openpilot.system.athena.registration import register_at_startup, UNREGISTERED_DONGLE_ID
@@ -41,6 +42,14 @@ def manager_init() -> None:
     from openpilot.starpilot.models.manager import ROOT as model_preferences_root
     for issue in reset_external_preferences(starpilot_storage_root(), model_preferences_root):
       cloudlog.warning('Fresh software preferences: %s', issue)
+  build_metadata = get_build_metadata()
+  if not PC and build_metadata.channel == "testing":
+    from openpilot.starpilot.testing_driving_defaults import enroll
+    try:
+      if issue := enroll(params, build_metadata.openpilot.git_origin, build_metadata.channel):
+        cloudlog.warning("Testing driving defaults: %s", issue)
+    except (OSError, ValueError, KeyError, UnknownKeyName):
+      cloudlog.exception("Testing driving defaults interrupted; retrying at next startup")
   from openpilot.starpilot.settings_retirement import retire_settings
   try:
     for issue in retire_settings(params):
@@ -59,8 +68,6 @@ def manager_init() -> None:
     os.environ['STARPILOT_CLOUD_DISABLED'] = '1'
     cloudlog.warning('Cloud provider state needs repair; cloud services disabled for this session')
   save_bootlog()
-
-  build_metadata = get_build_metadata()
 
   clear_bookmark_checkpoint()
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
@@ -87,6 +94,8 @@ def manager_init() -> None:
   for k in params.all_keys():
     if k == b"LKASButtonControl":
       continue  # Card enrolls the vehicle-specific default after identification.
+    if k == b"HighwaySmoothingLevel":
+      continue
     default_value = not os.path.lexists(params.get_param_path("Version")) if k == b"ForceStops" else params.get_default_value(k)
     if default_value is not None and not os.path.lexists(params.get_param_path(k)):
       params.put(k, default_value, block=True)
@@ -145,7 +154,7 @@ def manager_cleanup() -> None:
   cloudlog.info("everything is dead")
 
 
-def manager_thread() -> bool:
+def manager_thread(nvme_fallback: NvmeFallback | None = None) -> bool:
   cloudlog.bind(daemon="manager")
   cloudlog.info("manager start")
   cloudlog.info({"environ": os.environ})
@@ -194,6 +203,8 @@ def manager_thread() -> bool:
     ignition_prev = ignition
 
     managed_processes['modeld'].observe(sm, started)
+    if nvme_fallback is not None:
+      nvme_fallback.update(managed_processes, cloudlog)
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore)
     if not started:
       # Stops can be nonblocking. Repeat the cheap unlink offroad to retire late writes.
@@ -251,9 +262,10 @@ def main() -> None:
   # SystemExit on sigterm
   signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(1))
 
+  nvme_fallback = NvmeFallback() if HARDWARE.get_device_type() == "tici" else None
   save_me_requested = False
   try:
-    save_me_requested = manager_thread()
+    save_me_requested = manager_thread(nvme_fallback)
   except Exception:
     traceback.print_exc()
     cloudlog.exception("crash")
@@ -265,6 +277,8 @@ def main() -> None:
       shutdown_jetlink(Params())
     except Exception:
       cloudlog.exception("Jetlink shutdown handoff failed")
+    if nvme_fallback is not None:
+      nvme_fallback.close(cloudlog)
     manager_cleanup()
 
   if save_me_requested:

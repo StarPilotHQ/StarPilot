@@ -26,7 +26,7 @@ from openpilot.starpilot.ui.tests.test_unified_speed_native import drawing as dr
 @pytest.mark.parametrize('confirmation', [False, True])
 @pytest.mark.parametrize('metric, number', [(False, 30), (False, 50), (False, 80),
                                          (True, 30), (True, 50), (True, 80), (True, 100), (True, 120)])
-def test_vision_sign_and_slc_cap_use_configured_units_without_rewriting_set(profile, confirmation, metric, number):
+def test_vision_sign_and_slc_cap_use_configured_units_without_rewriting_set(profile, confirmation, metric, number, drawing):
   sent = []
   producer._send(SimpleNamespace(send=lambda service, event: sent.append(event)),
                  session='camera', status='valid', stream='road', is_metric=metric,
@@ -57,6 +57,7 @@ def test_vision_sign_and_slc_cap_use_configured_units_without_rewriting_set(prof
     current = OnroadState(True, False, 20., cruise_kph, speed_limit_from_message(state),
                           metric=metric, longitudinal_active=True, observed_ns=now, drive_frame=1)
     font = fonts(profile)
+    drawing['horizon_label'].reset_mock()
     if profile == Profile.LARGE:
       widget = UnifiedSpeedWidget(font)
       widget.render(rl.Rectangle(30, 30, 1800, 1020), current)
@@ -67,7 +68,7 @@ def test_vision_sign_and_slc_cap_use_configured_units_without_rewriting_set(prof
       widget._speed_limit_widget.render_confirmation(current)
       widget.render_max_speed(current)
       widget.render_max_speed(replace(current, observed_ns=now + 20_000_000))
-    return [call.args[0] for call in foreground_calls(font.draw)]
+    return [call.args[0] for call in foreground_calls(font.draw) + drawing['horizon_label'].call_args_list]
 
   texts = render(output.message.slcState, 90.)
   # The sign is always the VISION limit, whether or not SET is below it.
@@ -86,5 +87,5 @@ def test_vision_sign_and_slc_cap_use_configured_units_without_rewriting_set(prof
   texts = render(output.message.slcState, car.vCruise)
   assert str(number) in texts
   assert str(round(90. if metric else 90. * CV.KPH_TO_MPH)) in texts
-  assert ('SET' if profile == Profile.LARGE else 'MAX') in texts
+  assert 'MAX' in texts
   assert 'VISION' in texts and not any(text in ('SET IS LOW', 'RAISE SET', 'LIMIT') for text in texts)

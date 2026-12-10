@@ -99,7 +99,7 @@ class SettingsAction:
   destination: DestinationAvailability | None = None
 
 
-def tile_rects(state: SettingsState) -> tuple[tuple[float, float, float, float], ...]:
+def tile_rects(state: SettingsState) -> tuple[tuple[int, int, int, int], ...]:
   x, width = (520.0, 1620.0) if state.sidebar_expanded else (20.0, 2120.0)
   tile_width = (width - 32) / 3
   return tuple((round(x + column * (tile_width + 16)), 112 + row * 477, round(tile_width), 461)

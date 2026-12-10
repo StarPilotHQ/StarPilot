@@ -10,12 +10,13 @@ import tempfile
 import threading
 import time
 
-from openpilot.starpilot.audio.alert_volume import SPECS
+from openpilot.starpilot.audio.alert_volume import ACC_ENGAGE_VOLUME, AOL_ENGAGE_VOLUME, SPECS
 
 ALERTS = {
   'WarningImmediateVolume': 'warningImmediate', 'WarningSoftVolume': 'warningSoft',
   'RefuseVolume': 'refuse', 'PromptDistractedVolume': 'promptDistracted',
   'EngageVolume': 'engage', 'DisengageVolume': 'disengage', 'PromptVolume': 'prompt',
+  ACC_ENGAGE_VOLUME: 'engage', AOL_ENGAGE_VOLUME: 'engage',
 }
 
 
@@ -57,7 +58,10 @@ def play_saved_alert(key, *, params, context, sound, audio, alert, now=time.mono
     raise AlertPreviewError('Offroad audio is unavailable.')
   context.evidence_wait_ms = 0
   sound.refresh_saved_volumes(now())
-  sound.update_alert(alert)
+  if key == AOL_ENGAGE_VOLUME:
+    sound.update_alert(alert, chime_volume=key)
+  else:
+    sound.update_alert(alert)
   samples = sound.loaded_sounds[alert]
   duration = 2.0 if ALERTS[key] in ('warningSoft', 'warningImmediate', 'promptDistracted') else min(3.0, len(samples) / 48000)
   if not context.offroad():

@@ -57,7 +57,10 @@ class CarController(CarControllerBase):
     # Longitudinal control
     if self.CP.openpilotLongitudinalControl:
       if self.base_gen1:
-        long_active = CC.enabled and CC.longActive and CS.out.gearShifter == structs.CarState.GearShifter.drive
+        cruise_active = (CC.enabled and not CC.cruiseControl.cancel and CS.out.canValid and CS.out.cruiseState.enabled and not CS.out.accFaulted and
+                         not CS.out.brakePressed and CS.out.gearShifter == structs.CarState.GearShifter.drive)
+        # Keep the VDM interface engaged through accelerator override with a neutral request.
+        long_active = cruise_active and (CC.longActive or CS.out.gasPressed)
         accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, ACCEL_MAX_TAKEOFF)) if long_active and not CS.out.gasPressed else 0.0
       else:
         long_active = CC.enabled

@@ -64,18 +64,21 @@ class TestBoltCcIntegrator(unittest.TestCase):
       (True, False, -.06, 'e2e', False, False),
       (True, False, -.06, 'cruise', True, False),
     ):
-      plan.hasLead, plan.aTarget, plan.longitudinalPlanSource, plan.shouldStop = lead, target, source, stop
-      with patch('openpilot.starpilot.longitudinal.inputs.time.monotonic_ns', return_value=2_000_000_000), \
-           patch('openpilot.starpilot.longitudinal.inputs.fresh_service', return_value=checks):
-        settle = inputs._bolt_cruise_settle()
-      self.assertEqual(settle, permitted)
-      controller = LongControl(cp)
-      controller.pid.i = .34
-      controller.update(True, state, target, stop, (-3., 2.), context=LongitudinalContext(bolt_cruise_settle=settle))
-      if permitted:
-        self.assertGreater(controller.pid.i, .32)
-      else:
-        self.assertLess(controller.pid.i, .19)
+      for experimental in (False, True):
+        with self.subTest(experimental=experimental, source=source, target=target, stop=stop, lead=lead, fresh=checks):
+          sm['selfdriveState'].experimentalMode = experimental
+          plan.hasLead, plan.aTarget, plan.longitudinalPlanSource, plan.shouldStop = lead, target, source, stop
+          with patch('openpilot.starpilot.longitudinal.inputs.time.monotonic_ns', return_value=2_000_000_000), \
+               patch('openpilot.starpilot.longitudinal.inputs.fresh_service', return_value=checks):
+            settle = inputs._bolt_cruise_settle()
+          self.assertEqual(settle, permitted)
+          controller = LongControl(cp)
+          controller.pid.i = .34
+          controller.update(True, state, target, stop, (-3., 2.), context=LongitudinalContext(bolt_cruise_settle=settle))
+          if permitted:
+            self.assertGreater(controller.pid.i, .32)
+          else:
+            self.assertLess(controller.pid.i, .19)
     plan.shouldStop = False
     sm['radarState'].leadTwo.present = True
     with patch('openpilot.starpilot.longitudinal.inputs.fresh_service', return_value=True):

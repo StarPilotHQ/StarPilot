@@ -42,7 +42,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
                                                                route2c_start=False, startup_block_until=0, startup_expect_expiry=False,
                                                                startup_probe_denials=False, startup_stall=None, startup_stall_mode='frozen',
                                                                startup_floor_dip=False, cancel_delivery_delay=0, brake_delivery_delay=0, rushed_start=False,
-                                                               heartbeat_after_can=False):
+                                                               heartbeat_after_can=False, brake_in_reverse=False):
   pq = candidate == CAR.VOLKSWAGEN_SHARAN_MK2
   with ExitStack() as cleanup:
     cleanup.enter_context(OpenpilotPrefix())
@@ -186,7 +186,8 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         assert native.get_current_safety_mode() != quiet.get_current_safety_mode()
 
       brake = (((60 if early_brake else 65) <= tick < 75 and not startup_floor_dip) or
-               (brake_held_engagement and tick < 29) or (reverse_boot and not reverse_unbraked and tick < 40))
+               (brake_held_engagement and tick < 29) or (reverse_boot and not reverse_unbraked and tick < 40) or
+               (brake_in_reverse and 91 <= tick < 94))
       reverse = 85 <= tick < 95 or (reverse_boot and tick < 35)
       if route2c_start:
         reverse = 20 <= tick < 35 or 85 <= tick < 95
@@ -1177,3 +1178,37 @@ def test_mqb_cold_drive_waits_for_healthy_startup(phase):
   test_mqb_full_engagement_brake_reverse_drive_actual_callers(
     'manual', True, 0, False, False, parked_boot=True, delayed_heartbeat=True,
     native_phase=phase, rushed_start=True)
+
+
+def test_manual_mqb_brake_in_reverse_preserves_aol_intent():
+  receipt = []
+  test_mqb_full_engagement_brake_reverse_drive_actual_callers(
+    'manual', True, 0, False, True, brake_in_reverse=True, receipt_sink=receipt)
+  assert all(row['card_intent']['allowed'] and not row['control'].get('latActive') and not row['control'].get('longActive')
+             for row in receipt[91:94])
+  assert any(row['control'].get('latActive') and row['permission_mask'] & 1 for row in receipt[95:105])
+
+
+def test_manual_mqb_reverse_exit_waits_for_first_healthy_host_proof():
+  from openpilot.starpilot.aol.intent import AolSettings
+  from openpilot.starpilot.car.volkswagen.aol import VolkswagenStockCardIntent, longitudinal_speed_event, policy_for
+
+  fingerprint = {bus: ({0xFD: 8} if bus == 1 else {}) for bus in range(8)}
+  cp = CarInterface.get_params(CAR.VOLKSWAGEN_GOLF_MK7, fingerprint, [], True, False, False)
+  policy = policy_for(cp)
+  cp.safetyConfigs[-1].safetyParam |= policy.safety_param_addition
+  cp.alternativeExperience |= policy.alternative_experience_addition
+  owner = VolkswagenStockCardIntent(cp, AolSettings(True, 0., 0, 0, (0, 0, 0), (0, 0, 0)))
+  gears = structs.CarState.GearShifter
+  state = structs.CarState(canValid=True, gearShifter=gears.reverse, vEgo=0.418, vEgoRaw=0.416)
+  state.cruiseState.available = True
+  owner.update(state, now_ns=10_000_000_000)
+  state.gearShifter = gears.drive
+  assert longitudinal_speed_event(cp, state)
+  owner.update(state, now_ns=10_010_000_000)
+  assert owner.main_startup_pending and not owner.startup_arm_ns and not owner.allowed_latch
+  owner.update(state, now_ns=11_490_000_000)
+  assert owner.main_startup_pending and not owner.startup_aborted and not owner.allowed_latch
+  owner.startup_ready = True  # observe_startup_readiness accepted the fresh Drive proof.
+  owner.update(state, now_ns=11_500_000_000)
+  assert owner.startup_arm_ns == 11_500_000_000 and owner.allowed_latch

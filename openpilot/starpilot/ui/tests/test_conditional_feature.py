@@ -229,13 +229,15 @@ class ConditionalFeatureTests(unittest.TestCase):
   def row(self, key, page=FeaturePage.CONDITIONAL):
     return next(row for row in self.rows(FeaturePage.WHEEL if key.startswith(BUTTON_PREFIX) else page) if row.key == key)
 
-  def test_factory_cem_and_honda_pcm_cruise_does_not_veto(self):
+  def test_default_e2e_and_honda_pcm_cruise_does_not_veto(self):
+    self.params.put_bool("ExperimentalMode", True, block=True)
     self.assertIsNone(self.params.get("ConditionalModeConfig"))
     self.assertIn(FeaturePage.CONDITIONAL, [row.page for row in self.rows(FeaturePage.HUB)])
     mode = self.row("conditional:mode")
-    self.assertEqual(mode.value, "Automatic")
+    self.assertEqual(mode.value, "End to End")
+    self.assertEqual(mode.default_value, "End to End")
     self.assertTrue(mode.available)
-    self.assertTrue(self.owner.apply(required_change(mode)))
+    self.assertTrue(self.owner.apply(replace(required_change(mode), value="Chill")))
     saved = decode_preferences(Path(self.params.get_param_path("ConditionalModeConfig")).read_bytes())
     self.assertEqual(saved.mode.value, "stock")
     self.assertFalse(saved.cem.persist_manual)
@@ -560,13 +562,13 @@ class ConditionalFeatureTests(unittest.TestCase):
     self.assertEqual(decode_preferences(path.read_bytes()).mode.value, "stock")
 
   def test_core_configuration_survives_car_change_and_params_lock_contention(self):
-    request = required_change(self.row("conditional:mode"))
+    request = replace(required_change(self.row("conditional:mode")), value="Automatic")
     assert self.cp is not None
     self.cp.carVin = "VIN2"
     self.assertTrue(self.owner.apply(request))
     self.cp.carVin = "VIN1"
     Path(self.params.get_param_path("ConditionalModeConfig")).unlink()
-    request = required_change(self.row("conditional:mode"))
+    request = replace(required_change(self.row("conditional:mode")), value="Automatic")
     root = Path(self.params.get_param_path("ConditionalModeConfig")).parent.parent
     script = "import fcntl,sys; f=open(sys.argv[1],'a'); fcntl.flock(f,fcntl.LOCK_EX); print('ready',flush=True); sys.stdin.read(1)"
     child = subprocess.Popen([sys.executable, "-c", script, str(root / ".lock")],

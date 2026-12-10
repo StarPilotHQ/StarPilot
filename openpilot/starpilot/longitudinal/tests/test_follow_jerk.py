@@ -8,7 +8,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPl
 from openpilot.selfdrive.controls.plannerd import update_curve_frame
 from openpilot.starpilot.curve_speed.host import CurveHost
 from openpilot.starpilot.longitudinal.follow_jerk import FollowJerk
-from openpilot.starpilot.longitudinal.force_stop import StopPlan
+from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
 from openpilot.starpilot.longitudinal.profile_runtime import ProfileTuning
 from openpilot.starpilot.longitudinal.tests.test_lead_approach_planner import Frame, DRIVE_NS
 

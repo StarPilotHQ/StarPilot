@@ -81,6 +81,18 @@ def result(core, frame):
 
 
 class TestClassifierReuse(unittest.TestCase):
+  def test_coexistence_reduces_classifier_work_and_restores_solo_budget(self):
+    frame = np.random.default_rng(6).integers(0, 256, (200, 240, 3), dtype=np.uint8)
+    core = fixture(frame, [(.9, 0, (85, 22, 160, 122)), (.8, 0, (85, 22, 160, 122))])
+    core.published_speed_limit_mph = 55
+    for enabled, expected_calls in ((False, 3), (True, 2), (False, 3)):
+      core.set_coexistence(enabled)
+      core.calls.clear()
+      core.last_classifier_forward_count = 0
+      result(core, frame)
+      self.assertEqual(len(core.calls), expected_calls)
+      self.assertEqual(core.published_speed_limit_mph, 55)
+
   def test_school_fallback_preserves_votes_and_both_flags(self):
     frame = np.random.default_rng(5).integers(0, 256, (200, 240, 3), dtype=np.uint8)
     proposals = [(.9, 2, (85, 22, 160, 122))]

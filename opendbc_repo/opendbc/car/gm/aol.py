@@ -10,7 +10,7 @@ from opendbc.car.structs import CarParams
 from opendbc.car.gm.values import (malibu_hybrid_profile, volt_cc_pedal_profile, control_flags,
   camera_acc_pedal_profile, CAR, GMFlags, GMSafetyFlags, is_bolt_cc_profile, is_bolt_pedal_profile,
   is_ordinary_ascm_profile, is_ordinary_camera_profile, is_ordinary_sdgm_profile, is_bolt_euv_longitudinal,
-  is_volt_gateway_profile, is_volt_cc_profile, is_silverado_cc_stock_profile,
+  is_volt_gateway_profile, is_volt_cc_profile, is_silverado_cc_stock_profile, VOLT_CAMERA_CC_WORD,
   is_volt_ascm_longitudinal, is_volt_camera_stock, is_volt_camera_longitudinal,
   is_volt_camera_removed, is_volt_sdgm_profile, is_ordinary_cc_profile, is_ordinary_cc_stock_profile, is_conventional_cc_pedal_profile,
 )
@@ -39,6 +39,7 @@ GM_AOL_WORDS = (frozenset(range(0xE600, 0xE608)) | frozenset(range(0xE610, 0xE61
   0xC110, 0xC111, 0xC120, 0xC121, 0xC130, 0xC131, 0xC140, 0xC141,
   0xE800, 0xE801, 0xE802, 0xE803, 0xE804, 0xE805,
   0xC150, 0xC151, 0xC160, 0xC161, 0xC162, 0xC163, 0xC170, 0xC171, 0xC172, 0xC173, 0xC180, 0xC181, 0xC182, 0xC183, 0xC184, 0xC185, 0xC186, 0xC187,
+  VOLT_CAMERA_CC_WORD,
 ))
 
 
@@ -90,6 +91,10 @@ def _qualified_gm_uncached(cp) -> bool:
       return True
     if cp.carFingerprint == CAR.CHEVROLET_VOLT_ASCM:
       return lane_centering_supported(cp)
+    if cp.carFingerprint == CAR.CHEVROLET_VOLT_CAMERA_CC:
+      return (cp.networkLocation == CarParams.NetworkLocation.fwdCamera and cp.pcmCruise and cp.radarUnavailable and
+              not cp.openpilotLongitudinalControl and not cp.alphaLongitudinalAvailable and control_flags(cp) == 0 and
+              int(cp.safetyConfigs[0].safetyParam) == VOLT_CAMERA_CC_WORD)
     return (cp.carFingerprint in (CAR.CHEVROLET_BOLT_EUV, CAR.CHEVROLET_BOLT_ACC_2022_2023) and
             cp.networkLocation == CarParams.NetworkLocation.fwdCamera and control_flags(cp) == 0 and
             cp.pcmCruise and not cp.openpilotLongitudinalControl and cp.radarUnavailable and

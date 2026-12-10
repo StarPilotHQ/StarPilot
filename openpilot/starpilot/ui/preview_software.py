@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from openpilot.starpilot.ui.raylib import native_library_path, rl
+from openpilot.starpilot.ui.render_target import load_render_target
 
 from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
 from openpilot.starpilot.ui.settings import SettingsView
@@ -50,7 +51,7 @@ def main() -> None:
             settings.render_rail(SettingsState(), selected=Destination.SOFTWARE)
           finally:
             rl.end_texture_mode()
-        pixels = rl.load_image_from_texture(target.texture)
+        pixels = load_render_target(target)
         try:
           if pixels.data is None:
             raise RuntimeError("Unable to read Software framebuffer")

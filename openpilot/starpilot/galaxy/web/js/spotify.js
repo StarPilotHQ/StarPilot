@@ -131,6 +131,13 @@ export function muteLabel(seconds) {
   return ms === 0 ? "Off" : `${ms} ms`
 }
 
+export function duckLevelLabel(level) {
+  const raw = level === null || level === undefined ? 25 : Number(level)
+  if (!Number.isFinite(raw)) return "25%"
+  const value = Math.max(0, Math.min(100, Math.round(raw)))
+  return value === 0 ? "0% (Muted)" : `${value}%`
+}
+
 export class SpotifyFeed {
   constructor({ publish, unauthorized = () => { }, fetcher = (...args) => fetch(...args), uploader = uploadPackage,
     later = (fn, ms) => setTimeout(fn, ms), cancelTimer = (id) => clearTimeout(id),
@@ -264,7 +271,7 @@ export const SpotifyPage = {
     setup: null, busy: false, error: "", uploadProgress: null, now: Date.now(),
     installOpen: false, removeOpen: false, resetOpen: false, showSetup: false, downloadStarted: false,
     archiveFile: null, archiveMagicError: "", archiveChecking: false, archiveSelection: 0, installAttempted: false, installBaseline: null,
-    keyValue: "", keyEditing: false, nameValue: "", pauseDraft: null, skipDraft: null,
+    keyValue: "", keyEditing: false, nameValue: "", pauseDraft: null, skipDraft: null, alertVolumeDraft: null, duckLevelDraft: null,
   }),
   mounted() {
     this.feed = new SpotifyFeed({ publish: (value) => Object.assign(this, value, { now: Date.now() }), unauthorized: this.unauthorized })
@@ -293,6 +300,12 @@ export const SpotifyPage = {
     phoneSource() { return this.setup?.preferences.source === "phone" },
     pauseMuteLabel() { return muteLabel(this.pauseDraft ?? this.setup?.preferences.pauseMute) },
     skipMuteLabel() { return muteLabel(this.skipDraft ?? this.setup?.preferences.skipMute) },
+    alertVolumeValue() { return this.alertVolumeDraft ?? this.setup?.preferences.alertVolume ?? 70 },
+    duckLevelValue() { return this.duckLevelDraft ?? this.setup?.preferences.duckLevel ?? 25 },
+    duckLevelLabel() { return duckLevelLabel(this.duckLevelValue) },
+    duckAlertsDesc() {
+      return this.duckLevelValue === 0 ? "Mute music while a comma alert plays." : `Lower music to ${this.duckLevelValue}% while a comma alert plays.`
+    },
     setupDone() {
       return this.phoneSource ? !!(ADDRESS.test(this.setup?.preferences.phoneAddress || "") && this.outputChosen) :
         !!(this.installed && this.setup?.keyPresent && this.outputChosen)
@@ -394,6 +407,17 @@ export const SpotifyPage = {
       this[`${kind}Draft`] = null
       if (Number.isFinite(value)) return this.feed.post("./api/spotify/preferences", { [`${kind}Mute`]: value })
     },
+    async commitAlertPercent(field, event) {
+      const raw = Number(event.target.value)
+      if (!Number.isFinite(raw)) { this[`${field}Draft`] = null; return }
+      const value = Math.max(0, Math.min(100, Math.round(raw)))
+      this[`${field}Draft`] = value
+      try {
+        return await this.feed.post("./api/spotify/preferences", { [field]: value })
+      } finally {
+        this[`${field}Draft`] = null
+      }
+    },
     openInstall() { this.chooseAgain(); Object.assign(this, { installOpen: true, downloadStarted: false }) },
     closeInstall() { this.installOpen = false },
     markDownloadStarted() {
@@ -446,9 +470,10 @@ export const SpotifyPage = {
       </GxNotice>
 
       <section v-if="setup" class="gx-card gx-settings__section" aria-labelledby="gx-music-source-title">
-        <div class="gx-row gx-row--borderless">
+        <div class="gx-section__header"><i class="bi bi-broadcast" aria-hidden="true"></i><span id="gx-music-source-title" class="gx-section__title">Music Source</span></div>
+        <div class="gx-row">
           <div class="gx-row__info">
-            <span id="gx-music-source-title" class="gx-row__label"><i class="bi bi-broadcast" aria-hidden="true"></i> Music Source</span>
+            <span class="gx-row__label">Play music from</span>
             <span class="gx-row__desc">{{ phoneSource ? 'Your phone sends music to the comma over Bluetooth. No Spotify install or API key is needed.' : 'Spotify streams on the comma. Your phone controls playback in Spotify.' }}</span>
           </div>
           <select class="gx-field" aria-label="Play music from" :value="setup.preferences.source || 'spotify'" :disabled="busy" @change="chooseSource">
@@ -500,12 +525,50 @@ export const SpotifyPage = {
         </template>
       </section>
 
+      <section v-if="setup?.preferences.output === 'starport'" class="gx-card gx-settings__section" aria-labelledby="gx-car-alerts-title">
+        <div class="gx-section__header"><i class="bi bi-volume-up" aria-hidden="true"></i><span id="gx-car-alerts-title" class="gx-section__title">Car Speaker Alerts</span></div>
+        <GalaxySettingRow
+          :row="switchRow('Comma alerts on car speakers', setup.preferences.carAlerts, 'Also play driving alerts through the connected StarPort music output.')"
+          :index="0" :busy="busy" :save-value="(index, value) => feed.post('./api/spotify/preferences', { carAlerts: value === 'On' })" />
+        <template v-if="setup.preferences.carAlerts">
+          <GalaxySettingRow
+            :row="switchRow('Mute comma speaker', setup.preferences.muteCommaAlerts, 'Silence the comma speaker while alerts play through StarPort to avoid echo. Alerts fall back to the comma speaker if StarPort disconnects or car alert volume is 0%.')"
+            :index="1" :busy="busy" :save-value="(index, value) => feed.post('./api/spotify/preferences', { muteCommaAlerts: value === 'On' })" />
+          <div class="gx-row gx-row--stack">
+            <label class="gx-slider-row"><span class="gx-row__label">Car alert volume <span class="gx-row__value">{{ alertVolumeValue }}%</span></span>
+              <input type="range" class="gx-slider" min="0" max="100" step="1" :value="alertVolumeValue"
+                aria-label="Car alert volume" :disabled="busy"
+                @input="alertVolumeDraft = Number($event.target.value)" @change="commitAlertPercent('alertVolume', $event)" /></label>
+          </div>
+          <GalaxySettingRow
+            :row="switchRow('Duck music during alerts', setup.preferences.duckAlerts, duckAlertsDesc)"
+            :index="2" :busy="busy" :save-value="(index, value) => feed.post('./api/spotify/preferences', { duckAlerts: value === 'On' })" />
+          <div v-if="setup.preferences.duckAlerts" class="gx-row gx-row--stack">
+            <label class="gx-slider-row"><span class="gx-row__label">Music level during alerts <span class="gx-row__value">{{ duckLevelLabel }}</span></span>
+              <input type="range" class="gx-slider" min="0" max="100" step="1" :value="duckLevelValue"
+                aria-label="Music level during alerts" :disabled="busy"
+                @input="duckLevelDraft = Number($event.target.value)" @change="commitAlertPercent('duckLevel', $event)" /></label>
+            <span class="gx-row__desc">Music volume while an alert plays. 0% mutes music during alerts; 100% leaves it unchanged.</span>
+          </div>
+          <div class="gx-row">
+            <div class="gx-row__info">
+              <span class="gx-row__label">Test alert</span>
+              <span class="gx-row__desc">Play a sample alert through StarPort to check the alert volume and ducking level.</span>
+              <span v-if="!setup.enabled" class="gx-row__desc">Turn on {{ phoneSource ? 'Phone Audio' : 'Spotify' }} to play a test alert.</span>
+              <span v-else-if="!setup.preferences.alertVolume" class="gx-row__desc">Raise Car alert volume above 0% to play a test alert.</span>
+            </div>
+            <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy || !setup.enabled || !setup.preferences.alertVolume"
+              @click="feed.post('./api/spotify/test-alert', {})"><i class="bi bi-volume-up" aria-hidden="true"></i> Play test alert</button>
+          </div>
+        </template>
+      </section>
+
       <section v-if="setup && setupDone && !phoneSource" class="gx-card gx-settings__section" aria-labelledby="gx-spotify-now-title">
-        <div class="gx-row gx-row--borderless">
+        <div class="gx-section__header"><i class="bi bi-spotify" aria-hidden="true"></i><span id="gx-spotify-now-title" class="gx-section__title">Spotify</span>
+          <span role="status" class="gx-starport-pill" :class="{ 'gx-starport-pill--ready': playing }">{{ statusText }}</span></div>
+        <div class="gx-row">
           <div class="gx-row__info">
-            <span class="gx-row__label"><i class="bi bi-spotify" aria-hidden="true"></i>
-              <span id="gx-spotify-now-title" class="gx-truncate" translate="no">{{ track?.title || setup.preferences.deviceName }}</span>
-              <span role="status" class="gx-starport-pill" :class="{ 'gx-starport-pill--ready': playing }">{{ statusText }}</span></span>
+            <span class="gx-row__label"><span class="gx-truncate" translate="no">{{ track?.title || setup.preferences.deviceName }}</span></span>
             <span v-if="track" class="gx-row__desc gx-truncate"><span translate="no">{{ track.artists }}</span><template v-if="track.album"> · <span translate="no">{{ track.album }}</span></template></span>
             <span v-if="setup.enabled" class="gx-row__desc">Output: {{ outputName }}</span>
             <span v-if="setup.enabled && player?.loggedIn && player.volume !== null" class="gx-row__desc">Volume {{ player.volume }}% - change in Spotify app if needed, otherwise use car volume</span>
@@ -636,16 +699,23 @@ export const SpotifyPage = {
         </li>
       </ol>
 
-      <section v-if="setup && !phoneSource && (setupDone ? showSetup : setup.release.installed)" class="gx-card gx-step" aria-labelledby="gx-spotify-manage-title">
-        <h3 id="gx-spotify-manage-title">Storage & Account</h3>
-        <label class="gx-stack"><span>Music cache</span>
-          <select class="gx-field" :value="setup.preferences.cacheMb" :disabled="busy" @change="saveCache">
+      <section v-if="setup && !phoneSource && (setupDone ? showSetup : setup.release.installed)" class="gx-card gx-settings__section" aria-labelledby="gx-spotify-manage-title">
+        <div class="gx-section__header"><i class="bi bi-hdd-stack" aria-hidden="true"></i><span id="gx-spotify-manage-title" class="gx-section__title">Storage &amp; Account</span></div>
+        <div class="gx-row">
+          <div class="gx-row__info">
+            <span class="gx-row__label">Music cache</span>
+            <span class="gx-row__desc">Storage reserved on this comma for recently played tracks.</span>
+          </div>
+          <select class="gx-field" aria-label="Music cache" :value="setup.preferences.cacheMb" :disabled="busy" @change="saveCache">
             <option v-for="size in setup.cacheChoices" :key="size" :value="size">{{ size >= 1024 ? (size / 1024) + ' GB' : size + ' MB' }}</option>
-          </select></label>
-        <div class="gx-actions">
-          <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy || !setup.parked" @click="clearCache">Clear Cache</button>
-          <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy || !setup.parked" @click="resetOpen = true">Use a Different Spotify Account</button>
-          <button type="button" class="gx-btn gx-btn--danger" :disabled="busy || setup.import?.state === 'running'" @click="removeOpen = true">Remove Spotify</button>
+          </select>
+        </div>
+        <div class="gx-row">
+          <div class="gx-actions">
+            <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy || !setup.parked" @click="clearCache">Clear Cache</button>
+            <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy || !setup.parked" @click="resetOpen = true">Use a Different Spotify Account</button>
+            <button type="button" class="gx-btn gx-btn--danger" :disabled="busy || setup.import?.state === 'running'" @click="removeOpen = true">Remove Spotify</button>
+          </div>
         </div>
       </section>
 
@@ -671,7 +741,7 @@ export const SpotifyPage = {
           <p>Yes, when your comma streams over cellular. Music usually uses about 40–150 MB an hour depending on quality. Songs you’ve played recently come from the cache instead.</p>
         </details>
         <details class="gx-starport-wiki"><summary>Will music cover up StarPilot’s alerts?</summary>
-          <p>Music plays through your car or speaker; alerts keep playing from the comma’s own speaker. Keep the music at a level where you can still hear the comma.</p>
+          <p>Alerts play from the comma’s speaker. With StarPort selected, turn on Comma alerts on car speakers to hear them over the music too. You can set their volume, lower the music during alerts, optionally mute the comma speaker while StarPort is connected, and play a test tone.</p>
         </details>
         <details class="gx-starport-wiki"><summary>Can I use it with Android Auto?</summary>
           <p>Yes. Under <strong>Send audio to</strong>, choose <strong>Car speakers via StarPort (Android Auto)</strong>, and music plays through the car as Android Auto audio alongside the StarPilot screen. It needs Android Auto to be connected, so if it isn’t, music has nowhere to play.</p>

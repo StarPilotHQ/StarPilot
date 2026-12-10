@@ -104,7 +104,7 @@ class BookmarkIcon(Widget):
         continue
       if event.left_pressed:
         self.cancel_gesture()
-        if not can_start or not rl.check_collision_point_rec(event.pos, self._hit_rect):
+        if not can_start or not rl.check_collision_point_rec(rl.Vector2(event.pos.x, event.pos.y), self._hit_rect):
           continue
       elif not self._is_swiping:
         continue
@@ -399,8 +399,8 @@ class AugmentedRoadView(CameraView):
     # Use self._content_rect for positioning within camera bounds
     if show_navigation:
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
-    else:
-      self._confidence_ball.render(self.rect)
+    self._confidence_ball.set_visible(not show_navigation and (alert_to_render is None or not_animating_out))
+    self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
 

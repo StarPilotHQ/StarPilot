@@ -67,13 +67,22 @@ export function matchQuality(history, desired, actual, { minSpeed = 0, minDemand
 }
 
 export function chartGeometry(history, keys) {
-  const valid = history.filter((sample) => keys.some((key) => Number.isFinite(sample[key])))
-  const lo = Math.min(0, ...valid.flatMap((sample) => keys.map((key) => sample[key]).filter(Number.isFinite)))
-  const hi = Math.max(0, ...valid.flatMap((sample) => keys.map((key) => sample[key]).filter(Number.isFinite)))
+  let lo = 0, hi = 0, validSamples = 0
+  for (const sample of history) {
+    let hasValue = false
+    for (const key of keys) {
+      const value = sample[key]
+      if (!Number.isFinite(value)) continue
+      hasValue = true
+      lo = Math.min(lo, value)
+      hi = Math.max(hi, value)
+    }
+    if (hasValue) validSamples++
+  }
   const span = Math.max(0.01, hi - lo)
   const first = history[0]?.at ?? 0, elapsed = Math.max(1, (history.at(-1)?.at ?? first) - first)
   const y = (value) => 132 - (value - lo) / span * 114
-  const duration = valid.length > 1 ? Math.max(0, (history.at(-1).at - first) / 1000) : 0
+  const duration = validSamples > 1 ? Math.max(0, (history.at(-1).at - first) / 1000) : 0
   const paths = keys.map((key) => {
     let points = [], paths = [], previousAt = null
     for (const sample of history) {
@@ -88,7 +97,7 @@ export function chartGeometry(history, keys) {
     if (points.length > 1) paths.push(points.join(' '))
     return paths
   })
-  return { paths, valid: valid.length > 0, top: hi.toFixed(2), bottom: lo.toFixed(2), zeroY: y(0),
+  return { paths, valid: validSamples > 0, top: hi.toFixed(2), bottom: lo.toFixed(2), zeroY: y(0),
     from: duration > 0 ? `−${duration < 10 ? duration.toFixed(1) : Math.round(duration)} s` : '0 s' }
 }
 

@@ -170,7 +170,7 @@ class ConditionalFeature:
       choices = MODES if choice == "End to End" or experimental_available(cp) and mode_safe in (None, b"0") else tuple(
         mode for mode in MODES if mode != "End to End")
       rows.append(FeatureRow(MODE, "Driving Mode", choice if mode_valid else "Unavailable", document,
-                             choices if mode_valid else (), default_value=MODES[0], available=allowed and mode_valid,
+                             choices if mode_valid else (), default_value=choices[-1], available=allowed and mode_valid,
                              reason="Automatic switches between Chill and End to End using your saved conditions." if allowed and mode_valid else unavailable,
                              vehicle_fingerprint=self.owner.vehicle_fingerprint(), capability=_mode_capability(cp),
                              dependencies=dependencies + (("ExperimentalMode", baseline), ("SafeMode", mode_safe))))

@@ -47,7 +47,8 @@ def test_build_mutations_rejected(checkout, change):
   else:
     target.write_text('changed')
     subprocess.run(['git', '-C', str(root), 'add', 'output.bin'], check=True)
-  with pytest.raises((ValueError, FileNotFoundError)):
+  match = 'unexpected[.]py' if change == 'untracked' else None
+  with pytest.raises((ValueError, FileNotFoundError), match=match):
     verify(root, manifest)
 
 

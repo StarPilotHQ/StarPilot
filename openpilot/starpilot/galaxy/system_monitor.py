@@ -131,8 +131,10 @@ class SystemMonitor:
     cpu_now, cores = {}, []
     overall = capacity = None
     for line in (self.root / 'stat').read_text().splitlines():
-      values = line.split()
-      if not values or not (values[0] == 'cpu' or values[0].startswith('cpu') and values[0][3:].isdigit()):
+      if not line.lstrip().startswith('cpu'):
+        continue
+      values = line.split(maxsplit=9)
+      if values[0] != 'cpu' and not values[0][3:].isdigit():
         continue
       ticks = [int(value) for value in values[1:9]]
       if len(ticks) < 5 or any(value < 0 for value in ticks):

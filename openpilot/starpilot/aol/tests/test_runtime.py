@@ -82,6 +82,8 @@ class CardIntentTests(unittest.TestCase):
     sd.aol_authority_lost = False
     sd.aol_settings = None
     sd.events, sd.state_machine = Events(), StateMachine()
+    sd.events_prev = []
+    sd.CS_prev = car_state()
     sd.state_machine.state = log.SelfdriveState.OpenpilotState.enabled
 
     def step(*, pressed=True, case=None, extra=None):
@@ -190,6 +192,8 @@ class CardIntentTests(unittest.TestCase):
     sd.aol_authority_lost = False
     sd.aol_settings = None
     sd.events, sd.state_machine = Events(), StateMachine()
+    sd.events_prev = []
+    sd.CS_prev = car_state()
 
     def step(speed, *, armed, long_requested, event=None):
       state.vEgo = speed
@@ -1594,6 +1598,7 @@ class IpcAxisContractTests(availability_fixture.IoniqAuthorityFixture):
         sd.aol_settings = None
         sd.nostalgia_paddle_cancel = False
         sd.events, sd.state_machine = Events(), StateMachine()
+        sd.events_prev = []
         sd.update_alerts = mock.Mock()
         sd.update_conditional_mode = mock.Mock()
         sd.publish_selfdriveState = mock.Mock()
@@ -1848,6 +1853,7 @@ class IpcAxisContractTests(availability_fixture.IoniqAuthorityFixture):
         sd.aol_settings = None
         sd.nostalgia_paddle_cancel = False
         sd.events, sd.state_machine = Events(), StateMachine()
+        sd.events_prev = []
         sd.update_alerts = mock.Mock()
         sd.update_conditional_mode = mock.Mock()
         sd.publish_selfdriveState = mock.Mock()

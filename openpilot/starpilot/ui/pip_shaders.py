@@ -82,6 +82,9 @@ void main() {
 }
 """
 
+# Keep the selected compact outer silhouette as the border grows inward.
+COMPACT_CORNER_FRACTION = 36.53333333333333 / 240
+
 PIP_CURVED_FRAGMENT_SHADER = PIP_SHADER_VERSION + """
 in vec2 fragTexCoord;
 uniform sampler2D texture0;
@@ -94,7 +97,7 @@ uniform float uSaturation;
 uniform vec2 uRectSize;
 out vec4 fragColor;
 
-const float CORNER_RADIUS_FRACTION = 0.22;
+const float CORNER_RADIUS_FRACTION = """ + str(COMPACT_CORNER_FRACTION) + """;
 const float CURVE_AMOUNT = 0.07;
 const float EDGE_DARKEN = 0.14;
 const float RIM_BLEND = 0.06;

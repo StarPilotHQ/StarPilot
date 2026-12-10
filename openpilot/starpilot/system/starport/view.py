@@ -16,6 +16,7 @@ from pathlib import Path
 
 from openpilot.starpilot.system.starport.frame_source import DEFAULT_PATH, FrameConsumer, FrameRequest, SyntheticFrames
 from openpilot.starpilot.system.starport.projection_control import DEFAULT_CONTROL_SOCKET, ProjectionControlReceiver
+from openpilot.starpilot.ui.native.renderer import FORCE_ENV
 from openpilot.starpilot.system.starport.touch import DEFAULT_TOUCH_SOCKET, TouchEvent, TouchSender
 
 CAR_FRAME_PATH = "/dev/shm/starpilot_starport_car_frame"
@@ -88,7 +89,7 @@ class ViewSource:
           output = subprocess.DEVNULL
       try:
         self.process = subprocess.Popen(self.renderer_command, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                                        close_fds=True)
+                                        close_fds=True, env={**os.environ, FORCE_ENV: "1"})
       finally:
         if not isinstance(output, int):
           output.close()

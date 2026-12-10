@@ -8,6 +8,11 @@ NORMAL_BUS_LAYOUT = {(1, 0x158): 8, (1, 0x17C): 8, (1, 0x18F): 7,
                      (1, 0x296): 4, (2, 0xE4): 5, (2, 0x400): 4}
 
 
+# Radarless Bosch splits the powertrain CAN between buses 0 and 2.
+RADARLESS_BUS0_LAYOUT = {(0, 0x14A): 8, (0, 0x158): 8, (0, 0x17C): 8,
+                         (0, 0x18F): 7, (2, 0xE4): 5}
+
+
 # Nidec uses two SCM layouts and two EPS status lengths on normal bus 0.
 NIDEC_BUS0_COMMON = {(0, 0x158): 8, (0, 0x17C): 8}
 NIDEC_BUS0_LAYOUTS = (
@@ -27,6 +32,11 @@ def normal_bus_topology(packets, *, layout=NORMAL_BUS_LAYOUT):
           return False
         observed.add(key)
   return observed == layout.keys()
+
+
+def radarless_bus0_topology(packets):
+  return (not any(frame.src == 1 for packet in packets for frame in packet) and
+          normal_bus_topology(packets, layout=RADARLESS_BUS0_LAYOUT))
 
 
 def nidec_bus0_topology(packets):

@@ -23,6 +23,8 @@ UNAVAILABLE_RETRY_SECONDS = 1.0
 INFERENCE_INTERVAL_NS = 166_666_667
 FOLLOWUP_INFERENCE_INTERVAL_NS = 100_000_000
 FOLLOWUP_WINDOW_NS = 2_000_000_000
+COEXISTENCE_INTERVAL_NS = 800_000_000
+COEXISTENCE_FOLLOWUP_INTERVAL_NS = 400_000_000
 # Retain a cooldown even when processing reaches the result-age budget.
 BUSY_INFERENCE_INTERVAL_NS = MAX_RESULT_AGE_NS * 3 // 2
 
@@ -35,11 +37,16 @@ def _requested_tasks(params) -> tuple[bool, bool]:
   return speed, requested(params, 'vision_stop')
 
 
-def _inference_interval_ns(processing_interval_ns: int, last_detection_ns: int, now_ns: int) -> int:
+def _inference_interval_ns(processing_interval_ns: int, last_detection_ns: int, now_ns: int,
+                           *, coexistence: bool = False) -> int:
   # Original Dom follow-up after a usable candidate, still bounded by measured
   # processing cost. Holding a published sign alone does not renew this window.
   followup = last_detection_ns > 0 and 0 <= now_ns - last_detection_ns < FOLLOWUP_WINDOW_NS
-  return max(processing_interval_ns, FOLLOWUP_INFERENCE_INTERVAL_NS if followup else INFERENCE_INTERVAL_NS)
+  interval = max(processing_interval_ns, FOLLOWUP_INFERENCE_INTERVAL_NS if followup else INFERENCE_INTERVAL_NS)
+  if coexistence:
+    floor = COEXISTENCE_FOLLOWUP_INTERVAL_NS if followup else COEXISTENCE_INTERVAL_NS
+    return max(interval, floor)
+  return interval
 
 
 def _configure_process() -> None:
@@ -59,10 +66,11 @@ def _configure_process() -> None:
     pass
 
 
-def _place_inference(params) -> None:
+def _place_inference(params) -> bool:
   from openpilot.common.hardware import PC
   from openpilot.common.realtime import set_core_affinity
-  cores = list(VISION_WITH_VASM if vasm_enabled(params, development=True) else LITTLE_CORES)
+  coexistence = vasm_enabled(params, development=True)
+  cores = list(VISION_WITH_VASM if coexistence else LITTLE_CORES)
   try:
     set_core_affinity(cores)
     if not PC:
@@ -73,6 +81,7 @@ def _place_inference(params) -> None:
           continue
   except OSError:
     pass
+  return coexistence
 
 
 def _driving_model_ready(sm, now_ns: int) -> bool:
@@ -110,8 +119,7 @@ def _convert_camera_buffer(info) -> tuple[np.ndarray, int, int] | None:
     return None
   y = raw[:stride * height].reshape((height, stride))[:, :width]
   uv = raw[uv_offset:required].reshape((height // 2, stride))[:, :width]
-  nv12 = np.concatenate((y, uv), axis=0)
-  frame = cv2.cvtColor(nv12, cv2.COLOR_YUV2BGR_NV12)
+  frame = cv2.cvtColorTwoPlane(y, uv.reshape(height // 2, width // 2, 2), cv2.COLOR_YUV2BGR_NV12)
   return frame, eof_boot_ns, frame_id
 
 
@@ -198,12 +206,13 @@ def main() -> None:
   core = None
   last_unavailable = 0.0
   tasks = _requested_tasks(params)
-  _place_inference(params)
+  coexistence = _place_inference(params)
   try:
     if cv2 is not None:
       cv2.setNumThreads(1)
     is_metric = params.get_bool('IsMetric')
     core = VisionModelCore(is_metric=is_metric, speed_enabled=tasks[0])
+    core.set_coexistence(coexistence)
   except Exception as error:
     cloudlog.error('vision SLC model unavailable: %s', error)
   last_inference_ns = 0
@@ -220,7 +229,9 @@ def main() -> None:
   while True:
     now = time.monotonic()
     if now - last_placement_check >= 2.0:
-      _place_inference(params)
+      coexistence = _place_inference(params)
+      if core is not None:
+        core.set_coexistence(coexistence)
       last_placement_check = now
       current_tasks = _requested_tasks(params)
       if current_tasks != tasks:
@@ -335,7 +346,8 @@ def main() -> None:
       offset_stable = (last_clock_offset_ns is None or
                        abs(admission_offset_ns - last_clock_offset_ns) <= MAX_PAIR_SKEW_NS)
       inference_interval_ns = _inference_interval_ns(
-        processing_interval_ns, int(core.last_detection_at * 1e9), admission_pair[0])
+        processing_interval_ns, int(core.last_detection_at * 1e9), admission_pair[0],
+        coexistence=coexistence)
       if offset_stable and admission_pair[0] - last_inference_ns < inference_interval_ns:
         del buffer_info
         # Camera/model liveness is separate from costly sign inference. Keep
@@ -402,7 +414,8 @@ def main() -> None:
         last_inference_ns = 0
         processing_interval_ns = 0
       last_clock_offset_ns = offset_ns
-      inference_interval_ns = _inference_interval_ns(processing_interval_ns, int(core.last_detection_at * 1e9), pair[0])
+      inference_interval_ns = _inference_interval_ns(processing_interval_ns, int(core.last_detection_at * 1e9), pair[0],
+                                                   coexistence=coexistence)
       if pair[0] - last_inference_ns < inference_interval_ns:
         continue
       # Budget camera conversion together with inference, as in the original Dom loop.

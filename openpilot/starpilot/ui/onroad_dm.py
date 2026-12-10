@@ -23,19 +23,25 @@ def valid_observation(monitor, driver):
     return False
 
 
-def monitor_bounds(document, profile, is_rhd):
+def monitor_bounds(document, profile, is_rhd, *, horizon=False):
   position = placement(document, profile, 'driver_monitor')
   widget = PROFILES[str(profile)]['widgets']['driver_monitor']
   width, height = widget_size(document, profile, 'driver_monitor')
   x, y = position['x'], position['y']
+  if horizon and profile == Profile.LARGE and (x, y) == (widget['default']['x'], widget['default']['y']):
+    return rl.Rectangle(292, 856, width, height)
   if profile == Profile.LARGE and is_rhd and (x, y) == (widget['default']['x'], widget['default']['y']):
     bounds = PROFILES['large']['bounds']
     x = 2 * bounds['x'] + bounds['width'] - x - width
   return rl.Rectangle(x, y, width, height)
 
 
-def draw_monitor_art(renderer, bounds, profile):
+def draw_monitor_art(renderer, bounds, profile, *, horizon=False):
   """Scale the native icon and cone together inside the saved square."""
+  if horizon and profile == Profile.LARGE:
+    from openpilot.starpilot.ui.horizon import draw_monitor
+    draw_monitor(renderer, bounds)
+    return
   base = 128 if profile == Profile.LARGE else 60
   renderer._rect = rl.Rectangle(bounds.x, bounds.y, base, base)
   rl.rl_push_matrix()
@@ -124,7 +130,7 @@ class DriverMonitorLayer:
 
     ready = fresh and valid_observation(monitor, driver)
     is_rhd = monitor.isRHD if ready else getattr(self.renderer, '_is_rhd', False)
-    bounds = monitor_bounds(state.customization, self.profile, is_rhd)
+    bounds = monitor_bounds(state.customization, self.profile, is_rhd, horizon=state.horizon_layout)
     bounds.y += y_offset
     visible = monitor_visible(self.profile, state, fresh=ready, onroad=onroad, top_icons=top_icons, bounds=bounds)
     self.renderer.set_should_draw(visible)
@@ -137,4 +143,4 @@ class DriverMonitorLayer:
       self.renderer._fade_filter.update(0.35 if visible else 0.0)
     if visible:
       draw_widget_frame(bounds, state.customization, self.profile, "driver_monitor")
-      draw_monitor_art(self.renderer, bounds, self.profile)
+      draw_monitor_art(self.renderer, bounds, self.profile, horizon=state.horizon_layout)

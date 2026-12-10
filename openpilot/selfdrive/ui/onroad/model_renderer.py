@@ -34,6 +34,13 @@ NO_THROTTLE_COLORS = [
 ]
 
 
+try:
+  from openpilot.starpilot.ui.native._ribbon import xyz_points
+except ImportError:
+  def xyz_points(line):
+    return np.array([line.x, line.y, line.z], dtype=np.float32).T
+
+
 @dataclass
 class ModelPoints:
   raw_points: np.ndarray = field(default_factory=lambda: np.empty((0, 3), dtype=np.float32))
@@ -50,6 +57,26 @@ class ModelGeometry:
   _road_edge_stds: np.ndarray
   _acceleration_x: np.ndarray
 
+  def _draw_blind_spot_lanes(self, *, offset: tuple[float, float] = (0.0, 0.0)) -> None:
+    sides = self.road_style.get("blindSpotSides")
+    if not sides or not ui_state.sm.all_checks(["modelV2", "extrinsicsCalibration"]):
+      return
+
+    for occupied, first in zip(sides, (0, 2), strict=True):
+      if not occupied or len(self._lane_line_probs) <= first + 1 or not np.all(self._lane_line_probs[first:first + 2] > 0.25):
+        continue
+      left, right = (line.raw_points for line in self._lane_lines[first:first + 2])
+      count = min(len(left), len(right))
+      boundaries = np.stack((left[:count], right[:count]))
+      projected = boundaries @ self._car_space_transform.T
+      valid = (np.isfinite(projected).all(axis=(0, 2)) & (projected[:, :, 2] > 1e-6).all(axis=0) &
+               (boundaries[:, :, 0] <= MAX_DRAW_DISTANCE).all(axis=0) & (boundaries[0, :, 1] < boundaries[1, :, 1]))
+      projected = projected[:, valid]
+      if projected.shape[1] < 2:
+        continue
+      points = projected[:, :, :2] / projected[:, :, 2:3] + np.asarray(offset, dtype=np.float32)
+      draw_polygon(self._rect, np.vstack((points[0], points[1, ::-1])), rl.Color(219, 41, 56, 112))
+
   def set_transform(self, transform: np.ndarray):
     transform = transform.astype(np.float32)
     if not np.array_equal(transform, self._car_space_transform):
@@ -58,14 +85,14 @@ class ModelGeometry:
 
   def _update_raw_points(self, model):
     """Update raw 3D points from model data"""
-    self._path.raw_points = np.array([model.position.x, model.position.y, model.position.z], dtype=np.float32).T
+    self._path.raw_points = xyz_points(model.position)
 
     # Older logs may append lane centers after the four boundaries.
     for points, lane_line in zip(self._lane_lines, model.laneLines, strict=False):
-      points.raw_points = np.array([lane_line.x, lane_line.y, lane_line.z], dtype=np.float32).T
+      points.raw_points = xyz_points(lane_line)
 
     for i, road_edge in enumerate(model.roadEdges):
-      self._road_edges[i].raw_points = np.array([road_edge.x, road_edge.y, road_edge.z], dtype=np.float32).T
+      self._road_edges[i].raw_points = xyz_points(road_edge)
 
     self._lane_line_probs = np.array(model.laneLineProbs, dtype=np.float32)
     self._road_edge_stds = np.array(model.roadEdgeStds, dtype=np.float32)
@@ -190,6 +217,7 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     self._update_markers(sm)
 
     # Draw elements
+    self._draw_blind_spot_lanes()
     self._draw_lane_lines()
     self._draw_path(sm)
     self._draw_markers()

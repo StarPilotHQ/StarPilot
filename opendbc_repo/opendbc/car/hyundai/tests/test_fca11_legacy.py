@@ -148,11 +148,43 @@ def test_legacy_integrity_never_changes_acceleration_or_aeb_requests():
           assert (new_bits >> 8) & 255 == 0
 
 
-def test_legacy_fca11_native_actuation_guards_remain_in_force():
+NIRO_RADAR_FW = b'\xf1\x00DEhe SCC FHCUP      1.00 1.00 99110-G5600         '
+
+
+def test_niro_phev_uses_recorded_fca_integrity_without_kona_brake_encoding():
+  cp = params([firmware(NIRO_RADAR_FW), firmware(b'\xf1\x10\x17\xdf\x00\x00')], CAR.KIA_NIRO_PHEV_2022)
+  assert hyundaican.uses_legacy_fca11(cp)
+  ci = CarInterface(cp)
+  ci.update([])
+  command = structs.CarControl(enabled=True, longActive=True)
+  command.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
+  command.actuators.accel = -1.9
+  command.hudControl.leadVisible = True
+  command.hudControl.leadDistanceBars = 2
+
+  counters = []
+  for frame in range(32):
+    _, output = ci.CC.update(command.as_reader(), ci.CS, frame * 10_000_000)
+    if frame % 2 == 0:
+      original = packets(cp, frame // 2, False, accel=-1.9)
+      assert next(msg for msg in output if msg[0] == 0x389) == next(msg for msg in original if msg[0] == 0x389)
+      _, data, bus = fca_packet(output)
+      assert bus == 0
+      assert sum(sum(divmod(byte, 16)) for byte in data) % 16 == 0
+      assert data[2:5] == b'\x45\x00\x00'
+      counters.append(data[7] & 15)
+  assert counters == [index % 15 for index in range(16)]
+
+  cp.carFw = [firmware(NIRO_RADAR_FW.replace(b'G5600', b'G5610'))]
+  assert not hyundaican.uses_legacy_fca11(cp)
+
+
+@pytest.mark.parametrize('car,version', [(CAR.HYUNDAI_KONA_EV, RADAR_FW), (CAR.KIA_NIRO_PHEV_2022, NIRO_RADAR_FW)])
+def test_legacy_fca11_native_actuation_guards_remain_in_force(car, version):
   from opendbc.safety.tests.libsafety import libsafety_py
   from opendbc.safety.tests.libsafety.libsafety_py import make_CANPacket
 
-  cp = params()
+  cp = params([firmware(version)], car)
   config = cp.safetyConfigs[-1]
   native = libsafety_py.libsafety
   for controls in (False, True):

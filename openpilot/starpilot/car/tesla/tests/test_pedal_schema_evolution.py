@@ -116,12 +116,16 @@ def test_standalone_startup_does_not_modify_parent_and_old_relay_preserves_navig
     assert_occupied_equal(parent, recovered)
 
 
-def test_regen_gear_default_and_old_reader_relay(historical):
+def test_regen_gear_and_radar_brake_hold_defaults_and_old_reader_relay(historical):
   old = historical.StarPilotCarState.new_message(sourceCarStateMonoTime=123456, lateralAuthorityUnavailable=True)
   with custom.StarPilotCarState.from_bytes(old.to_bytes()) as decoded:
     assert not decoded.gmRegenGear
+    assert not decoded.toyotaRadarBrakeHold
     new = decoded.as_builder()
   new.gmRegenGear = True
+  assert not new.toyotaRadarBrakeHold
+  new.toyotaRadarBrakeHold = True
+  assert new.gmRegenGear
   with historical.StarPilotCarState.from_bytes(new.to_bytes()) as old_reader:
     assert old_reader.to_dict() == old.to_dict()
     relayed = old_reader.as_builder().to_bytes()
@@ -220,7 +224,9 @@ def test_additive_steering_limits_preserve_defaults_and_survive_incumbent_relay(
   with custom.StarPilotCarState.from_bytes(original.to_bytes()) as decoded:
     assert not decoded.steeringLimitInfo.valid
     assert decoded.steeringLimitInfo.monoTime == 0
+    assert decoded.toyotaDashGap == 0
     current = decoded.as_builder()
+  current.toyotaDashGap = 2
   current.feedbackPublication = {'version': 1, 'publicationSequence': 27, 'reportedTorque': 0.25}
   current.toyotaCruise = {'version': 1, 'status': 'active', 'targetKph': 72., 'sessionId': 'incumbent'}
   current.steeringLimitInfo = {
@@ -339,7 +345,8 @@ def test_reviewed_vision_addition_does_not_allow_other_schema_changes(historical
   ('toyotaCruise @38 :ToyotaCruise;', 'toyotaCruise @38 :StarPilotCarControl.SteeringLimitInfo;'),
   ('steeringLimitInfo @39 :StarPilotCarControl.SteeringLimitInfo;', 'steeringLimitInfo @39 :StarPilotCarState.Gps;'),
   ('gmRegenGear @40 :Bool;', 'gmRegenGear @40 :Bool = true;'),
-  ('gmRegenGear @40 :Bool;', 'gmRegenGear @40 :Bool; unreviewed @41 :Bool;'),
+  ('toyotaRadarBrakeHold @42 :Bool;', 'toyotaRadarBrakeHold @42 :Bool = true;'),
+  ('toyotaRadarBrakeHold @42 :Bool;', 'toyotaRadarBrakeHold @42 :Bool; unreviewed @43 :Bool;'),
 ])
 def test_reviewed_steering_addition_does_not_allow_other_schema_changes(historical, tmp_path, before, after):
   source = Path(CEREAL_PATH, 'custom.capnp').read_text()
@@ -383,11 +390,13 @@ def test_additive_force_stop_fields_preserve_defaults_and_incumbent_relay(histor
     assert decoded.forceStopEpisodeMonoTime == 0
     assert decoded.departureAlertKind == 0
     assert decoded.departureAlertMonoTime == 0
+    assert decoded.extraBoostMps2 == 0.0
     current = decoded.as_builder()
   current.forceStopBraking = True
   current.forceStopEpisodeMonoTime = 44
   current.departureAlertKind = 2
   current.departureAlertMonoTime = 55
+  current.extraBoostMps2 = 0.25
   expected = current.to_dict()
   with historical.StarPilotLongitudinalPlan.from_bytes(current.to_bytes()) as prior:
     assert prior.to_dict() == incumbent
@@ -402,7 +411,7 @@ def test_additive_force_stop_fields_preserve_defaults_and_incumbent_relay(histor
   ('forceStopBraking @5 :Bool;', 'forceStopBraking @5 :Bool = true;'),
   ('forceStopEpisodeMonoTime @6 :UInt64;', 'forceStopEpisodeMonoTime @6 :UInt32;'),
   ('forceStopEpisodeMonoTime @6 :UInt64;', 'forceStopEpisodeMonoTime @6 :UInt64 = 1;'),
-  ('forceStopEpisodeMonoTime @6 :UInt64;', 'forceStopEpisodeMonoTime @6 :UInt64; unreviewed @9 :Bool;'),
+  ('forceStopEpisodeMonoTime @6 :UInt64;', 'forceStopEpisodeMonoTime @6 :UInt64; unreviewed @10 :Bool;'),
 ])
 def test_reviewed_force_stop_addition_rejects_other_changes(historical, tmp_path, before, after):
   source = Path(CEREAL_PATH, 'custom.capnp').read_text()

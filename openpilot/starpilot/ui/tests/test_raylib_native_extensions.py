@@ -1,15 +1,19 @@
+from collections.abc import Callable
 import gc
+from typing import cast
 
 import numpy as np
 import pytest
 
-from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.raylib import draw_triangle_strip, rl
 
 
 def test_native_values_keep_tuple_callers_compatible():
-  point = rl.Vector2((2., 3.))
+  vector_with_tuple = cast("Callable[[tuple[float, float]], rl.Vector2]", rl.Vector2)
+  collision_with_tuple = cast("Callable[[tuple[float, float], rl.Rectangle], bool]", rl.check_collision_point_rec)
+  point = vector_with_tuple((2., 3.))
   assert (point.x, point.y) == (2., 3.)
-  assert rl.check_collision_point_rec((2., 3.), rl.Rectangle(0, 0, 10, 10))
+  assert collision_with_tuple((2., 3.), rl.Rectangle(0, 0, 10, 10))
   color = rl.color_lerp((0, 0, 0, 255), (100, 200, 50, 255), .5)
   assert (color.r, color.g, color.b, color.a) == (50, 100, 25, 255)
 
@@ -55,4 +59,30 @@ def test_zero_copy_strip_checks_bounds_before_drawing():
   points = np.zeros((4, 2), dtype=np.float32)
   for count in (-1, 5):
     with pytest.raises(ValueError, match='bounds'):
-      rl.draw_triangle_strip(points, count, rl.WHITE)
+      draw_triangle_strip(points, count, rl.WHITE)
+
+
+def test_release_font_glyph_images_frees_owned_buffers_and_guards_default_font():
+  from openpilot.starpilot.ui.presentation import default_font_directory
+  with pytest.raises(TypeError):
+    rl.release_font_glyph_images(object())
+  rl.release_font_glyph_images(rl.Font())
+  owns_context = not rl.is_window_ready()
+  if owns_context:
+    rl.init_window(64, 64, 'glyph release test')
+  try:
+    default = rl.get_font_default()
+    rl.release_font_glyph_images(default)
+    assert any(default.glyphs[i].image.data is not None for i in range(default.glyphCount))
+    font = rl.load_font(str(default_font_directory() / 'DINish-Speed.fnt'))
+    try:
+      assert any(font.glyphs[i].image.data is not None for i in range(font.glyphCount))
+      rl.release_font_glyph_images(font)
+      assert all(font.glyphs[i].image.data is None for i in range(font.glyphCount))
+      assert rl.measure_text_ex(font, '88', 64, 0).x > 0  # noqa: TID251
+      rl.release_font_glyph_images(font)
+    finally:
+      rl.unload_font(font)
+  finally:
+    if owns_context:
+      rl.close_window()

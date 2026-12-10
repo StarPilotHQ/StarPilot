@@ -425,7 +425,7 @@ class TestHyundaiMRR35AngleFour(unittest.TestCase):
           self.assertEqual(safety.safety_fwd_hook(0, frame[0]), -1)
           self.assertFalse(safety.safety_tx_hook(self.packet(frame)))
 
-  def test_all_angle_tagged_raw_params_have_exactly_seventy_six_profiles(self):
+  def test_all_angle_tagged_raw_params_have_exactly_seventy_eight_profiles(self):
     safety = libsafety_py.libsafety
     valid = set()
     neutral_frames = []
@@ -460,15 +460,28 @@ class TestHyundaiMRR35AngleFour(unittest.TestCase):
           packer = CANPacker(DBC[car][Bus.pt])
           neutral_frames += create_angle_steering_messages(packer, cp, CanBus(cp), False, False, 0.0, 0.0)
     for topology in ("lfa", "lfa_alt"):
-      valid.add(params(CAR.KIA_EV6_2025, topology).safetyConfigs[-1].safetyParam)
+      car = CAR.KIA_EV6_2025
+      cp = params(car, topology)
+      valid.add(cp.safetyConfigs[-1].safetyParam)
+      packer = CANPacker(DBC[car][Bus.pt])
+      neutral_frames += create_angle_steering_messages(packer, cp, CanBus(cp), False, False, 0.0, 0.0)
     self.assertEqual(len(valid), 78)
+    # This stock Santa Fe profile keeps the factory camera in charge at standby.
+    # Its active handoff is covered by the corresponding CCNC controller test.
+    santa_fe_standby = ccnc_params(CAR.HYUNDAI_SANTA_FE_HEV_5TH_GEN, "lka_alt", release=True, hybrid=True).safetyConfigs[-1].safetyParam
+    self.assertEqual(santa_fe_standby, 0x4492)
+    self.assertIn(santa_fe_standby, valid)
+    safety.set_alternative_experience(0)
     for raw in range(0x4000, 0x10000):
       if not raw & 0x4000:
         continue
       self.assertEqual(safety.set_safety_hooks(structs.CarParams.SafetyModel.hyundaiCanfd, raw), 0)
       safety.init_tests()
       accepted = any(safety.safety_tx_hook(self.packet(frame)) for frame in neutral_frames)
-      self.assertEqual(accepted, raw in valid, hex(raw))
+      self.assertEqual(accepted, raw in valid and raw != santa_fe_standby, hex(raw))
+      if raw == santa_fe_standby:
+        self.assertEqual(safety.safety_fwd_hook(2, 0x110), 0)
+        self.assertEqual(safety.safety_fwd_hook(2, 0x362), 0)
 
   def test_mrr35_cycle_freshness(self):
     cp = params(CAR.HYUNDAI_IONIQ_9, radar=True)

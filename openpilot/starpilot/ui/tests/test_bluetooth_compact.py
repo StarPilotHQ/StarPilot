@@ -11,6 +11,7 @@ from unittest.mock import Mock
 
 from openpilot.starpilot.ui.bluetooth_compact import BluetoothCompact, device_label
 from openpilot.starpilot.ui.presentation import Profile
+from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.settings_state import Destination, SettingsInput, SettingsState
 
 
@@ -25,7 +26,7 @@ class TestBluetoothCompact(unittest.TestCase):
 
   def test_connected_unpaired_phone_app_is_forgotten_not_paired(self):
     page = BluetoothCompact.__new__(BluetoothCompact)
-    page.icon = object()
+    page.icon = rl.Texture()
     page.status = {"devices": [{"address": "AA:BB:CC:DD:EE:FF", "name": "iPhone", "paired": False, "connected": True}]}
     with patch.object(page, "_request") as request, \
          patch("openpilot.starpilot.ui.bluetooth_compact.gui_app.push_widget") as push, \
@@ -54,7 +55,7 @@ class TestBluetoothCompact(unittest.TestCase):
     page.pending = None
     page.queued = None
     page.return_to_root = False
-    page.icon = object()
+    page.icon = rl.Texture()
     page.pair_dialog = None
     page.pair_dialog_id = None
     self.enterContext(patch.object(page, 'executor', NS(submit=Mock(return_value=Future())), create=True))

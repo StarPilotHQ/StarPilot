@@ -3,7 +3,7 @@ from importlib.metadata import distribution
 from pathlib import Path
 import nanobind
 
-Import('env', 'arch')
+Import('env', 'arch', 'envCython')
 nb_dir = Path(nanobind.source_dir()).parent
 include = distribution('comma-deps-raylib').locate_file('raylib/install/include')
 native = env.Clone(LIBS=[])
@@ -20,3 +20,7 @@ runtime = native.Clone()
 runtime['CCFLAGS'] = [flag for flag in runtime['CCFLAGS'] if not flag.startswith('-Wshadow')]
 combined = runtime.SharedObject('nb_combined.os', str(nb_dir / 'src/nb_combined.cpp'))
 native.Program('_raylib_extra.so', ['raylib_extra.cc', combined])
+
+ribbon = envCython.Clone()
+ribbon.Append(CCFLAGS=['-fno-fast-math', '-ffp-contract=off'])
+ribbon.Program('_ribbon.so', '_ribbon.pyx', LIBS=[])

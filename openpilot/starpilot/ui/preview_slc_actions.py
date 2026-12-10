@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.render_target import load_render_target
 
 from openpilot.starpilot.ui.device_state import DeviceState
 from openpilot.starpilot.ui.onroad_state import ObservationKind, SpeedLimitObservation
@@ -64,7 +65,7 @@ def main() -> None:
             rl.clear_background(rl.BLACK)
             view.render(snapshot)
             rl.end_texture_mode()
-          image = rl.load_image_from_texture(target.texture)
+          image = load_render_target(target)
           try:
             rl.image_flip_vertical(image)
             path = args.output / f"slc_{name}.png"

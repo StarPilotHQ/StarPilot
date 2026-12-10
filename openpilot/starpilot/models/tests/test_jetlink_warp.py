@@ -47,7 +47,7 @@ def small_model(descriptor_shape=SHAPE, descriptor=True, live=True, copied="a CP
   small = NS(warp_copied=copied, camera_warp_descriptor=NS(output_shape=descriptor_shape, dtype=np.dtype(np.uint8)) if descriptor else None,
              warp_enqueue=enqueue, vision_input_names=("img", "big_img"), npy=npy,
              input_queues={"tfm": "tfm queue", "big_tfm": "big_tfm queue", "img_q": "history"},
-             warp_input_keys=("tfm", "big_tfm"), _blob_cache={}, frame_buf_size=32, warp_device="QCOM")
+             warp_input_keys=("tfm", "big_tfm"), _blob_cache={}, frame_buf_size=32, warp_device="QCOM", _mapped_camera_transforms=False)
   # the runner's own warp call, over this model's fakes
   small.warp_frames = MethodType(CatalogModelState.warp_frames, small)
   return small, calls, buffers

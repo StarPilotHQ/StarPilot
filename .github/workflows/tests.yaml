@@ -351,7 +351,11 @@ jobs:
         .venv/bin/python -c "import cv2; assert cv2.__version__ == '4.11.0'; assert callable(cv2.dnn.readNetFromONNX); assert callable(cv2.dnn.NMSBoxes)"
     - name: Provide Mesa software graphics for pixel-level tests
       if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      run: sudo apt-get update && sudo apt-get install -y libegl1 libgles-dev libgl1-mesa-dri
+      run: |
+        sudo apt-get update && sudo apt-get install -y libegl1 libgles-dev libgl1-mesa-dri
+        # StarPort's accelerated renderer uses post106. Its headless wheel uses Mesa GLES.
+        printf '%s\n' 'comma-deps-raylib==6.0.0.1.post106 --hash=sha256:22a267761192f9303d13bffe765b9e9bde27986293a10653960aa07a8c65c0ff' > "$RUNNER_TEMP/starpilot-ci-raylib.txt"
+        uv pip install --python .venv/bin/python --target "$RUNNER_TEMP/starpilot-ci-raylib" --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/starpilot-ci-raylib.txt"
     - name: Test every assigned custom pytest node serially
       if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       timeout-minutes: 30
@@ -359,6 +363,7 @@ jobs:
         RAYLIB_BACKEND: headless
         STARPILOT_AUTO_GL_TEST: "1"
         STARPILOT_TEST_SOFTWARE_EGL: "1"
+        PYTHONPATH: ${{ runner.temp }}/starpilot-ci-raylib
         LIBGL_ALWAYS_SOFTWARE: "1"
       run: .venv/bin/python -m tools.ci.custom_pytest_shards run --group "${{ matrix.group }}" --groups 9 --count 32 --output "ci-results/custom-pytest-group-${{ matrix.group }}"
     - name: Save collection, every outcome, JUnit and durable worker diagnostics
@@ -701,7 +706,9 @@ jobs:
       continue-on-error: true
       with:
         name: diff_report_${{ github.event.number }}
-        path: openpilot/selfdrive/test/process_replay/diff_report.txt
+        path: |
+          openpilot/selfdrive/test/process_replay/diff_report.txt
+          openpilot/selfdrive/test/process_replay/diff_report.json
     - name: Checkout ci-artifacts
       if: github.repository == 'commaai/openpilot' && github.ref == 'refs/heads/master'
       uses: actions/checkout@v7

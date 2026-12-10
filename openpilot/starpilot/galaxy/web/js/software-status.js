@@ -8,7 +8,7 @@ import { GalaxySelect } from "./galaxy-select.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
 import { requestJson } from "./startup.js"
 
-const ACTIONS = new Set(["check", "download", "select", "install", "preferences", "install-preferences", "update", "fast", "rollback", "versions", "version", "download-version"])
+const ACTIONS = new Set(["check", "download", "select", "install", "preferences", "install-preferences", "update-anyway", "update", "fast", "rollback", "versions", "version", "download-version"])
 const REQUEST_STATES = new Set(["pending", "complete", "failed"])
 const UPDATER_ACTIVE = new Set(["checking...", "downloading...", "finalizing update...", "updating..."])
 const PRIMARY_BRANCH_LABELS = { stable: "Stable", testing: "Testing", StarPilot: "Stable — StarPilot (legacy name)", Dom: "Testing — Dom (legacy name)" }
@@ -231,7 +231,7 @@ export class SoftwareStatusFeed {
         this.uncertain = false
         this.uncertainAction = null
         this.actionPriorRequestId = null
-        if (["update", "fast", "rollback", "version"].includes(body.action)) {
+        if (["update-anyway", "update", "fast", "rollback", "version"].includes(body.action)) {
           this.notice = `Updating ${body.branch}. Waiting for completion or reconnect.`
         } else if (body.action === "install") {
           this.installBaseline = this.installBaseline || { commit: payload.installed.commit, branch: payload.installed.branch, target: body.branch }
@@ -259,7 +259,7 @@ export class SoftwareStatusFeed {
           this.uncertainAction = null
           this.actionPriorRequestId = null
         }
-        if (["update", "fast", "version"].includes(this.installBaseline?.action) && observed?.action === this.installBaseline.action && observed.target === this.installBaseline.target &&
+        if (["update-anyway", "update", "fast", "version"].includes(this.installBaseline?.action) && observed?.action === this.installBaseline.action && observed.target === this.installBaseline.target &&
             (!this.installBaseline.selectedCommit || observed.selectedCommit === this.installBaseline.selectedCommit) &&
             ["complete", "failed"].includes(observed.state)) {
           if (observed.state === "failed" || observed.outcome === "up_to_date") {
@@ -299,7 +299,7 @@ export class SoftwareStatusFeed {
         if (body !== null) {
           this.uncertain = !error?.rejected
           this.uncertainAction = this.uncertain ? body : null
-          if (error?.rejected && ["install", "update", "fast", "rollback", "version"].includes(body.action)) {
+          if (error?.rejected && ["install", "update-anyway", "update", "fast", "rollback", "version"].includes(body.action)) {
             this.installBaseline = null
             this.cancelPreparation()
           }
@@ -337,13 +337,13 @@ export class SoftwareStatusFeed {
 
   action(action, branch = null, selection = null) {
     const operations = this.data?.operations
-    const capability = { check: "canCheck", download: "canDownload", select: "canSelect", install: "canInstall", update: "canFastUpdate", fast: "canFastUpdate", rollback: "canRollback", versions: "canCheck", version: "canFastUpdate", "download-version": "canFastUpdate" }[action]
+    const capability = { check: "canCheck", download: "canDownload", select: "canSelect", install: "canInstall", "update-anyway": "canUpdateAnyway", update: "canFastUpdate", fast: "canFastUpdate", rollback: "canRollback", versions: "canCheck", version: "canFastUpdate", "download-version": "canFastUpdate" }[action]
     if (!this.active || !capability || this.mutating || this.blocked || this.uncertain || !operations?.parked ||
         operations[capability] !== true || operations.request?.state === "pending" &&
         !(["check", "versions"].includes(action) && ["download", "download-version"].includes(operations.request.action))) return null
     if (action === "select" && (branch === "other:" || !operations.availableBranches.includes(branch) || branch === operations.selectedTarget)) return null
     if (["download", "install"].includes(action) && (!branch || branch !== operations.selectedTarget)) return null
-    if (["update", "fast", "versions", "version", "download-version"].includes(action) && (!branch || branch !== this.data.installed.branch && !operations.availableBranches.includes(branch))) return null
+    if (["update-anyway", "update", "fast", "versions", "version", "download-version"].includes(action) && (!branch || branch !== this.data.installed.branch && !operations.availableBranches.includes(branch))) return null
     if (action === "rollback" && branch !== this.data.installed.branch) return null
     if (["version", "download-version"].includes(action)) {
       if (selection?.expectedCommit !== this.data.installed.commit || !/^[0-9a-f]{40}$/.test(selection?.selectedCommit) ||
@@ -358,7 +358,7 @@ export class SoftwareStatusFeed {
     if (action === "install") this.installBaseline = { commit: this.data.installed.commit,
       branch: this.data.installed.branch, target: branch, action,
       ...(selection?.selectedCommit ? { selectedCommit: selection.selectedCommit } : {}) }
-    if (["update", "fast", "rollback", "version"].includes(action)) this.installBaseline = { commit: this.data.installed.commit, branch: this.data.installed.branch, target: branch, action, ...(action === "version" ? { selectedCommit: selection.selectedCommit } : {}) }
+    if (["update-anyway", "update", "fast", "rollback", "version"].includes(action)) this.installBaseline = { commit: this.data.installed.commit, branch: this.data.installed.branch, target: branch, action, ...(action === "version" ? { selectedCommit: selection.selectedCommit } : {}) }
     if (this.installBaseline) this.preparing(this.installBaseline)
     if (["version", "download-version"].includes(action) || action === "install" && selection?.selectedCommit) return this.run({ action, branch, expectedCommit: selection.expectedCommit, selectedCommit: selection.selectedCommit })
     return this.run(action === "check" ? { action } : { action, branch })
@@ -621,7 +621,7 @@ export const SoftwarePage = {
     requestMessage(request) {
       if (!request) return ""
       if (request.state === "failed") return request.error || "Update request failed. Refresh and try again."
-      if (["update", "fast", "rollback", "version"].includes(request.action)) return request.state === "pending" ? `Updating ${request.target}…` :
+      if (["update-anyway", "update", "fast", "rollback", "version"].includes(request.action)) return request.state === "pending" ? `Updating ${request.target}…` :
         request.outcome === "up_to_date" ? "Installed branch is already up to date. No restart needed." :
         "Update installed. Waiting to reconnect and verify the installed build."
       if (request.action === "download-version") return request.state === "pending" ? "Downloading selected version…" : "Downloaded · Ready to install"
@@ -731,7 +731,8 @@ export const SoftwarePage = {
           </div>
           <div v-if="!initialChecking && !updateProgress" class="gx-actions">
             <button type="button" class="gx-btn gx-btn--tonal" :disabled="metadataActionDisabled || !operations?.canCheck" @click="feed.action('check')">Check for updates</button>
-            <button v-if="updateAvailable || branchChanging" type="button" class="gx-btn" :disabled="actionDisabled || !canUpdate" @click="askUpdate">{{ branchChanging ? 'Switch to ' + branchLabel(draftBranch) : 'Update' }}</button>
+            <button v-if="operations?.canUpdateAnyway && operations.request.target === draftBranch" type="button" class="gx-btn" :disabled="actionDisabled" @click="feed.action('update-anyway', operations.request.target)">Update anyway</button>
+            <button v-else-if="updateAvailable || branchChanging" type="button" class="gx-btn" :disabled="actionDisabled || !canUpdate" @click="askUpdate">{{ branchChanging ? 'Switch to ' + branchLabel(draftBranch) : 'Update' }}</button>
           </div>
           <div v-if="backgroundProgress" class="gx-update-progress" role="status" aria-live="polite">
             <div class="gx-update-progress__heading"><span>Background download · {{ backgroundProgress.label }}</span><span v-if="backgroundProgress.percent !== null">{{ Math.round(backgroundProgress.percent) }}%</span></div>

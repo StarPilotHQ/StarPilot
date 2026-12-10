@@ -281,7 +281,8 @@ def get_fw_versions_ordered(can_recv: CanRecvCallable, can_send: CanSendCallable
 
 def get_fw_versions(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multiplexing: ObdCallback, query_brand: str | None = None,
                     extra: OfflineFwVersions | None = None, timeout: float = 0.1, progress: bool = False,
-                    *, normal_bus_only: bool = False, query_bus: int | None = None) -> list[CarParams.CarFw]:
+                    *, normal_bus_only: bool = False, query_bus: int | None = None,
+                    identification_address: int | None = None) -> list[CarParams.CarFw]:
   versions = VERSIONS.copy()
 
   if query_brand is not None:
@@ -299,6 +300,8 @@ def get_fw_versions(can_recv: CanRecvCallable, can_send: CanSendCallable, set_ob
   for brand, brand_versions in versions.items():
     config = FW_QUERY_CONFIGS[brand]
     for ecu_type, addr, sub_addr in config.get_all_ecus(brand_versions):
+      if identification_address is not None and addr != identification_address:
+        continue
       a = (brand, addr, sub_addr)
       if a not in ecu_types:
         ecu_types[a] = ecu_type
@@ -316,6 +319,7 @@ def get_fw_versions(can_recv: CanRecvCallable, can_send: CanSendCallable, set_ob
   car_fw = []
   requests = [(brand, config, r) for brand, config, r in firmware_requests(query_brand) if
               (query_bus is None or r.bus == query_bus) and
+              (identification_address is None or not r.logging) and
               not (normal_bus_only and r.bus % 4 == 1 and r.obd_multiplexing)]
   for addr_group in tqdm(addrs, disable=not progress):  # split by subaddr, if any
     for addr_chunk in chunks(addr_group):

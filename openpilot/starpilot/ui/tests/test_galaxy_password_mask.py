@@ -16,9 +16,9 @@ class TestCompactPasswordMask(unittest.TestCase):
     self.enterContext(patch.object(dialog, "_keyboard", NS(text=lambda: "secret", get_candidate_character=lambda: "x",
                                                        get_keyboard_height=lambda: 80, render=Mock()), create=True))
     self.enterContext(patch.object(dialog, "_hint_label", NS(text="hint", render=Mock()), create=True))
-    dialog._enter_img = NS(width=76)
-    dialog._enter_disabled_img = NS()
-    dialog._backspace_img = NS(width=42)
+    dialog._enter_img = rl.Texture(width=76)
+    dialog._enter_disabled_img = rl.Texture()
+    dialog._backspace_img = rl.Texture(width=42)
     self.enterContext(patch.object(dialog, "_backspace_img_alpha", NS(x=0, update=Mock()), create=True))
     self.enterContext(patch.object(dialog, "_enter_img_alpha", NS(x=0, update=Mock()), create=True))
     dialog._text_valid = lambda text: len(text) >= 6

@@ -540,6 +540,8 @@ class Device:
     self._interactive_timeout_callbacks: list[Callable] = []
     self._prev_timed_out = False
     self._awake: bool = True
+    self.defer_ignition_wake = False
+    self._display_wake_pending = False
 
     self._offroad_brightness: int = BACKLIGHT_OFFROAD
     self._last_brightness: int = 0
@@ -709,7 +711,8 @@ class Device:
     self._prev_timed_out = interaction_timeout
 
     auto_screen_off = ui_state.started and self._display_preferences.turn_off_screen and interaction_timeout and not critical and not gpu_loading
-    self._set_awake(not self._screen_off and not auto_screen_off and (ui_state.started or not interaction_timeout or PC))
+    self._set_awake(not self._screen_off and not auto_screen_off and (ui_state.started or not interaction_timeout or PC),
+                    after_frame=self.defer_ignition_wake and self._ignition and not critical)
     # The entire wake gesture belongs to the display, including its release.
     # Widgets were not rendered while asleep, so their touch state can be stale.
     if self._wake_touch_active:
@@ -717,12 +720,21 @@ class Device:
         self._wake_touch_active = False
       gui_app.mouse_events.clear()
 
-  def _set_awake(self, on: bool):
+  def finish_display_wake(self) -> None:
+    if self._display_wake_pending:
+      self._display_wake_pending = False
+      HARDWARE.set_display_power(True)
+
+  def _set_awake(self, on: bool, *, after_frame: bool = False):
     if on != self._awake:
       self._awake = on
+      self._display_wake_pending = on and after_frame
       cloudlog.debug(f"setting display power {int(on)}")
-      HARDWARE.set_display_power(on)
+      if not self._display_wake_pending:
+        HARDWARE.set_display_power(on)
       gui_app.set_should_render(on)
+    elif on and not after_frame:
+      self.finish_display_wake()
 
 
 # Global instance

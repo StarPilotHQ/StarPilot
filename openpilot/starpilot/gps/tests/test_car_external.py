@@ -139,3 +139,43 @@ def test_actual_ubloxd_loop_publishes_car_gps_even_without_ubx_bytes():
   assert len(sent) == 1 and sent[0][0] == 'gpsLocationExternal'
   with log.Event.from_bytes(sent[0][1]) as event:
     assert event.gpsLocationExternal.hasFix and str(event.gpsLocationExternal.source) == 'car'
+
+
+def test_actual_qcom_loop_logs_gm_fix_before_any_modem_packet():
+  from openpilot.system.qcomgpsd import qcomgpsd
+
+  sm, sent = Messages(), []
+  sm.event.starpilotCarState.gps.unixTimestampMillis = 0
+
+  class StopLoop(Exception):
+    pass
+
+  publisher = SimpleNamespace(send=lambda service, event: sent.append((service, event.to_bytes())))
+  with (
+    patch.object(qcomgpsd, 'wait_for_modem'),
+    patch.object(qcomgpsd, 'setup_quectel'),
+    patch.object(qcomgpsd, 'gpio_init'),
+    patch.object(qcomgpsd, 'gpio_set'),
+    patch.object(qcomgpsd.signal, 'signal'),
+    patch.object(qcomgpsd, 'ModemDiag') as diag,
+    patch.object(qcomgpsd.messaging, 'SubMaster', return_value=sm),
+    patch.object(qcomgpsd.messaging, 'PubMaster', return_value=publisher),
+    patch.object(qcomgpsd.time, 'monotonic_ns', return_value=NOW),
+  ):
+    diag.return_value.recv.side_effect = (None, StopLoop)
+    with pytest.raises(StopLoop):
+      qcomgpsd.main()
+    diag.return_value.recv.assert_called_with(timeout=.1)
+  assert len(sent) == 1 and sent[0][0] == 'gpsLocation'
+  with log.Event.from_bytes(sent[0][1]) as event:
+    assert event.valid and event.logMonoTime == sm.event.starpilotCarState.gps.sourceMonoTime
+    assert str(event.gpsLocation.source) == 'car' and event.gpsLocation.hasFix
+    assert event.gpsLocation.unixTimestampMillis == 0
+
+
+def test_qcom_native_recovery_wins_over_car_fix():
+  sm, owner = Messages(), CarGpsExternal('gpsLocation')
+  native_fix = messaging.new_message('gpsLocation', valid=True, logMonoTime=NOW)
+  native_fix.gpsLocation = {'source': 'qcomdiag', 'hasFix': True}
+  assert owner.select(sm, NOW, native_fix) is native_fix
+  assert owner.select(sm, NOW + 1_000_000_000) is None

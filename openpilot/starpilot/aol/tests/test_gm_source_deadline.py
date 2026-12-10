@@ -174,6 +174,51 @@ def test_volt_deferral_cannot_hide_driver_edges_or_failed_proof(bad):
     assert old.validUntilMonoTime == BASE + 34_530_833
 
 
+@pytest.mark.parametrize('age_ns, lane_prompt', [(30_100_000, False), (32_470_000, True)])
+@pytest.mark.parametrize('successor', ['fresh', 'missing'])
+def test_bolt_held_paddle_timeout_preserves_only_existing_lateral_lease(successor, age_ns, lane_prompt):
+  from opendbc.car.gm.tests.test_bolt_pedal import params as bolt_params
+  from opendbc.car.gm.values import CAR
+  from openpilot.cereal import log
+
+  case = fixture.IoniqAvailabilityTests(methodName='runTest')
+  with OpenpilotPrefix(), ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    cp = bolt_params(CAR.CHEVROLET_BOLT_CC_2018_2021, pedal=True, camera=True, removed=False)
+    sd, _, step = case._authority_callers(False, cp=cp, genuine_events=True)
+    step = bind_steering_receipts(sd, step, cleanup)
+    sd.aol_settings = read_settings(sd.params)
+    cs = fixture.car_state()
+    cs.regenBraking = True
+    old, _, command = step(2, state_stamp=BASE, offset_ns=5_467_396,
+      intent_message=intent(BASE, 3), observed_state=cs, native_request_long=False)
+    assert old.lateralActive and command.latActive and not command.longActive
+
+    update_events = sd.update_events
+
+    def update_with_lane_prompt(state):
+      update_events(state)
+      if lane_prompt:
+        sd.events.add(log.OnroadEvent.EventName.preLaneChangeLeft)
+
+    with patch('openpilot.selfdrive.selfdrived.selfdrived.time.monotonic_ns', return_value=BASE + age_ns), \
+         patch.object(sd, 'update_events', side_effect=update_with_lane_prompt):
+      held, state, _ = step(5, timeout=True, offset_ns=age_ns - 30_000_000,
+        intent_message=intent(BASE, 3), observed_state=cs, native_request_long=False)
+    assert sd.aol_axis_publication_deferred
+    assert held.to_dict() == old.to_dict()
+    assert not sd.aol_authority_lost
+    assert state.alertType != 'controlsMismatch/immediateDisable'
+
+    fresh = BASE + 36_000_000
+    axis, _, command = step(6, state_stamp=fresh, timeout=successor == 'missing',
+      intent_message=intent(fresh, 4) if successor == 'fresh' else intent(BASE, 3),
+      observed_state=cs, native_request_long=False)
+    assert not sd.aol_axis_publication_deferred
+    assert bool(axis.lateralActive) == bool(command.latActive) == (successor == 'fresh')
+    assert not axis.longitudinalActive and not command.longActive
+
+
 @pytest.mark.parametrize('cp', [cp for cp in profiles() if cp.carFingerprint == 'CHEVROLET_VOLT_ASCM'],
                          ids=lambda cp: f'{cp.safetyConfigs[0].safetyParam:x}')
 def test_ascm_separate_steering_companion_expiry_still_withdraws_outputs(cp):

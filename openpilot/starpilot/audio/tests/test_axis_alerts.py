@@ -12,6 +12,7 @@ from openpilot.selfdrive.ui.soundd import Soundd
 from openpilot.starpilot.aol.intent import AOL_TOGGLE, AolCardIntent, AolSettings
 from openpilot.starpilot.aol.runtime import decide_axes
 from openpilot.starpilot.aol.wire import INTENT_SERVICE, IntentState, decode_intent, encode_intent
+from openpilot.starpilot.audio.alert_volume import AOL_ENGAGE_VOLUME
 from openpilot.starpilot.audio.axis_alerts import AudibleAlert, AxisAlerts
 
 
@@ -235,6 +236,42 @@ def test_longitudinal_transitions_without_aol(audio):
   assert audio.publish(longitudinal=True) == AudibleAlert.engage
   assert audio.publish(longitudinal=True) == AudibleAlert.none
   assert audio.publish() == AudibleAlert.disengage
+
+
+def test_while_aol_is_active_acc_uses_a_separate_chime_volume(audio):
+  audio.publish()
+  assert audio.publish(armed=True, lateral=True) == AudibleAlert.engage
+  audio.sound.update_alert.assert_called_with(AudibleAlert.engage, chime_volume=AOL_ENGAGE_VOLUME)
+  for _ in range(5):
+    assert audio.publish(armed=True, lateral=True) == AudibleAlert.none
+  assert audio.publish(armed=True, lateral=True, longitudinal=True) == AudibleAlert.engage
+  audio.sound.update_alert.assert_called_with(AudibleAlert.engage)
+  assert audio.publish(armed=True, lateral=True) == AudibleAlert.disengage
+  audio.sound.update_alert.assert_called_with(AudibleAlert.disengage)
+  for _ in range(5):
+    assert audio.publish(armed=True, lateral=True) == AudibleAlert.none
+  assert audio.publish() == AudibleAlert.disengage
+  audio.sound.update_alert.assert_called_with(AudibleAlert.disengage, chime_volume=AOL_ENGAGE_VOLUME)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_combined_or_legacy_engagement_uses_one_aol_chime(audio, legacy):
+  audio.publish()
+  audio.sound.update_alert.reset_mock()
+  alert_type = "legacy2025AolEngage/enable" if legacy else "pcmEnable/enable"
+  assert audio.publish(armed=not legacy, lateral=not legacy, longitudinal=not legacy,
+                       native=AudibleAlert.engage, alert_type=alert_type) == AudibleAlert.engage
+  audio.sound.update_alert.assert_called_once_with(AudibleAlert.engage, chime_volume=AOL_ENGAGE_VOLUME)
+
+
+def test_native_cancel_and_safety_reusing_disengage_sound_are_distinct(audio):
+  audio.publish()
+  assert audio.publish(native=AudibleAlert.disengage, alert_type="pcmDisable/userDisable") == AudibleAlert.disengage
+  audio.sound.update_alert.assert_called_with(AudibleAlert.disengage)
+  assert audio.publish(native=AudibleAlert.disengage, alert_type="speedTooLow/immediateDisable") == AudibleAlert.disengage
+  audio.sound.update_alert.assert_called_with(AudibleAlert.disengage, chime_volume=None)
+  assert audio.publish(native=AudibleAlert.disengage, alert_type="legacy2025AolDisengage/userDisable") == AudibleAlert.disengage
+  audio.sound.update_alert.assert_called_with(AudibleAlert.disengage, chime_volume=AOL_ENGAGE_VOLUME)
 
 
 @pytest.mark.parametrize('native', [AudibleAlert.warningImmediate, AudibleAlert.warningSoft, AudibleAlert.refuse,

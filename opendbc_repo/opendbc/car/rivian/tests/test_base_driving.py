@@ -122,7 +122,7 @@ def test_reverse_withdraws_and_drive_needs_new_ack():
 
 
 @pytest.mark.parametrize('gas,long_active,enabled,gear,expected_enabled', [
-  (True, True, True, 4, True), (False, False, True, 4, False),
+  (True, True, True, 4, True), (True, False, True, 4, True), (False, False, True, 4, False),
   (False, True, False, 4, False), (False, True, True, 2, False),
 ])
 def test_long_axis_gas_and_gear_boundary(gas, long_active, enabled, gear, expected_enabled):
@@ -183,3 +183,26 @@ def test_disabled_lateral_outputs_zero():
   output, values, _ = rig.apply(rig.request(enabled=False, lat=False))
   assert output.torqueOutputCan == 0
   assert not values['ACM_lkaHbaCmd']['ACM_lkaActToi']
+
+
+@pytest.mark.parametrize('brake,gear,feature,cancel', [
+  (True, 4, 1, False), (False, 2, 1, False), (False, 4, 0, False), (False, 4, 4, False), (False, 4, 1, True),
+])
+def test_gas_override_respects_cruise_withdrawal(brake, gear, feature, cancel):
+  rig = ControllerRig(alpha=True)
+  rig.feed(gas=True, brake=brake, gear=gear, feature=feature)
+  cc = rig.request(lat=False, long=False).as_builder()
+  cc.cruiseControl.cancel = cancel
+  _, values, _ = rig.apply(cc.as_reader())
+  assert values['ACM_longitudinalRequest']['ACM_AccelerationRequest'] == 0
+  assert not values['ACM_longitudinalRequest']['ACM_longInterfaceEnable']
+
+
+def test_gas_override_keeps_longitudinal_interface_through_cruise_engagement():
+  rig = ControllerRig(alpha=True)
+  for active, gas, long in ((False, True, False), (True, True, False), (True, False, True), (False, False, False)):
+    rig.feed(gas=gas, feature=int(active))
+    _, values, _ = rig.apply(rig.request(lat=False, long=long, enabled=active))
+    msg = values['ACM_longitudinalRequest']
+    assert bool(msg['ACM_longInterfaceEnable']) == active
+    assert msg['ACM_AccelerationRequest'] == (0.5 if long else 0)

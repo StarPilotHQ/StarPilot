@@ -54,6 +54,7 @@ for (const [offroadOnly, lockout, mode, expected] of [
   [true,true,'auto',true], [true,false,'auto',false], [true,false,'offroad',true], [false,false,'auto',true],
 ]) assert.equal(DriveStatePanel.computed.visible.call({offroadOnly,lockout,state:snapshot(mode)}),expected)
 assert.match(DriveStatePanel.template,/Force device offroad/)
+assert.match(DriveStatePanel.template, /offroad: 'Offroad', onroad: 'Onroad', auto: 'Return to Auto'/)
 
 // A rejected enable must not look enabled or lose its error during status polling.
 const rejectedToggle=panel();rejectedToggle.offroadOnly=true;rejectedToggle.lockout=false;rejectedToggle.state=snapshot()

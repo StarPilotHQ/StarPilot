@@ -195,3 +195,59 @@ def test_route_4f_new_source_after_previous_output_deadline(latched):
       assert state.enabled and sd.enabled and sd.active
       assert not sd.aol_authority_lost
       assert log.OnroadEvent.EventName.controlsMismatch not in sd.events.names
+
+
+@pytest.mark.parametrize('veto', (None, 'configured_cancel', 'native_denied', 'invalid_source'))
+def test_manual_mqb_queued_cancel_keeps_only_lateral_on_fresh_successor(veto):
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.volkswagen.interface import CarInterface
+  from opendbc.car.volkswagen.values import CAR
+  from openpilot.starpilot.aol.intent import read_settings
+
+  with OpenpilotPrefix(), ExitStack() as cleanup:
+    case = fixture.IoniqAvailabilityTests(methodName='runTest')
+    cleanup.callback(case.doCleanups)
+    fingerprints = gen_empty_fingerprint()
+    fingerprints[1][0xFD] = 8
+    cp = CarInterface.get_params(CAR.VOLKSWAGEN_GOLF_MK7, fingerprints, [], True, False, False)
+    sd, _, drive = case._authority_callers(True, cp=cp, genuine_events=True)
+    if veto == 'configured_cancel':
+      sd.params.put('CancelButtonControl', 9, block=True)
+    sd.aol_settings = read_settings(sd.params)
+
+    state = fixture.car_state()
+    state.cruiseState.available = state.cruiseState.enabled = True
+    state.vEgoRaw = state.vEgo
+    axis, _, command = drive(2, state_stamp=BASE, offset_ns=5_000_000, observed_state=state, intent_message=intent(BASE, 3))
+    assert axis.lateralActive and axis.longitudinalActive and command.latActive and command.longActive
+
+    press = BASE + 12_680_000
+    successor = press + 26_389_000
+    queued = deque()
+    cancel = state.as_reader().as_builder()
+    cancel.buttonEvents = [{'type': 'cancel', 'pressed': True}]
+    health = sd.update_process_health
+    original_receive = messaging.recv_one_or_none
+
+    def queue_successor():
+      result = health()
+      queued.append(message(successor, state, valid=veto != 'invalid_source'))
+      return result
+
+    def receive(sock):
+      if sock is sd.car_state_sock:
+        return queued.popleft() if queued else None
+      if sock is sd.aol_intent_companion.sock:
+        return None
+      return original_receive(sock)
+
+    with mock.patch.object(sd, 'update_process_health', side_effect=queue_successor), \
+         mock.patch('openpilot.selfdrive.selfdrived.selfdrived.messaging.recv_one_or_none', side_effect=receive):
+      axis, _, command = drive(6, offset_ns=3_380_000, state_stamp=press, observed_state=cancel,
+                                intent_message=intent(successor, 4), long_allowed=False, allowed=veto != 'native_denied')
+    assert not command.longActive and not sd.enabled
+    if veto is None:
+      assert not sd.aol_authority_lost
+      assert axis.sourceCarStateMonoTime == successor and axis.lateralActive and command.latActive
+    else:
+      assert not command.latActive

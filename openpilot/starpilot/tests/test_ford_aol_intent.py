@@ -121,3 +121,36 @@ class TestFordAolIntent(unittest.TestCase):
     self.assertFalse(allowed(previous=AxisDecision()))
     self.assertFalse(allowed(source_ns=now - 1))
     self.assertFalse(allowed(settings=replace(settings, cancel_actions=(1, 0, 0))))
+
+
+  def test_escape_alpha_long_requires_a_new_cruise_edge_after_releasing_brake(self):
+    from opendbc.car.ford.values import CAR
+    from openpilot.selfdrive.car.car_events import CarEvents
+    from openpilot.selfdrive.selfdrived.events import ET
+    from openpilot.selfdrive.selfdrived.state import StateMachine
+
+    for model, alpha_long, blocked in (
+      (CAR.FORD_ESCAPE_MK4_5, True, True),
+      (CAR.FORD_ESCAPE_MK4_5, False, False),
+      (CAR.FORD_MUSTANG_MACH_E_MK1, True, False),
+    ):
+      with self.subTest(model=model, alpha_long=alpha_long):
+        cp = structs.CarParams(brand="ford", carFingerprint=model, pcmCruise=True, openpilotLongitudinalControl=alpha_long)
+        car_events = CarEvents(cp)
+        machine = StateMachine()
+        control = structs.CarControl.new_message()
+        initial = structs.CarState(canValid=True, gearShifter=structs.CarState.GearShifter.drive, standstill=True, brakePressed=True)
+        initial.cruiseState.available = True
+        engaged = initial.copy()
+        engaged.cruiseState.enabled = True
+        events = car_events.update(engaged, initial, control)
+        self.assertEqual(events.contains(ET.NO_ENTRY), blocked)
+        self.assertEqual(events.contains(ET.PRE_ENABLE), not blocked)
+        self.assertEqual(machine.update(events), (not blocked, False))
+        released = engaged.copy()
+        released.brakePressed = False
+        self.assertEqual(machine.update(car_events.update(released, engaged, control)), (not blocked, not blocked))
+        disengaged = released.copy()
+        disengaged.cruiseState.enabled = False
+        self.assertEqual(machine.update(car_events.update(disengaged, released, control)), (False, False))
+        self.assertEqual(machine.update(car_events.update(released, disengaged, control)), (True, True))

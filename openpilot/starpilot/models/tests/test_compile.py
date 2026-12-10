@@ -106,10 +106,12 @@ class CompileTest(unittest.TestCase):
       run = make_run_stateful_supercombo(Model(), metadata)
       with self.assertRaisesRegex(ValueError, "Mapped stateful image queue is missing"):
         run(Tensor(np.zeros((2, 6, 4, 8), dtype=np.uint8)), queues["packed_npy_inputs"], history=queues["history"])
-      compile_jit(TinyJit(run, prune=True),
-                  lambda rng: {"warped": Tensor(rng.integers(0, 256, (2, 6, 4, 8), dtype=np.uint8), device="NPY").realize()},
-                  ("packed_npy_inputs", "mapped_gpu_image", "history"),
-                  partial(make_stateful_input_queues, metadata), validation_runs=3)
+      for warp_device in (Device.DEFAULT, "NPY"):
+        with self.subTest(warp_device=warp_device):
+          compile_jit(TinyJit(run, prune=True),
+                      lambda rng, device=warp_device: {"warped": Tensor(rng.integers(0, 256, (2, 6, 4, 8), dtype=np.uint8), device=device).realize()},
+                      ("packed_npy_inputs", "mapped_gpu_image", "history"),
+                      partial(make_stateful_input_queues, metadata), validation_runs=3)
 
   def test_legacy_stateful_queue_layout_and_values_remain_unchanged(self):
     from tinygrad import Context, Device

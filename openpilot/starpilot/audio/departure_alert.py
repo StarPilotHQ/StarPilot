@@ -103,7 +103,7 @@ class DepartureNotifications:
     )
     from openpilot.starpilot.conditional_mode.preferences import CEMOptions
     from openpilot.starpilot.conditional_mode.planner_host import selected_follow_time
-    from openpilot.starpilot.longitudinal.force_stop_runtime import dashboard_stop_sign
+    from openpilot.starpilot.longitudinal.enhanced_stop_runtime import dashboard_stop_sign
     pair = clocks if clocks is not None else paired_clocks_ns()
     if pair is None:
       self.projector = None

@@ -27,8 +27,13 @@ class PersonalityAccelBoost:
     self.plan_ahead_filter.initialized = False
     self.bias_filter.x = 0.0
 
-  def update(self, sm, output_a_target_e2e, curve_offset):
-    bias, gain = get_accel_boost(sm['selfdriveState'].personality)
+  def update(self, sm, output_a_target_e2e, curve_offset, strength=None):
+    if strength is None:
+      bias, gain = get_accel_boost(sm['selfdriveState'].personality)
+    else:
+      bias, gain = get_accel_boost(log.LongitudinalPersonality.aggressive)
+      bias *= strength
+      gain *= strength
     pos = sm['modelV2'].position
     # m/s the plan's average speed over the next 10 s (distance / time) runs ahead of the current speed
     if (not len(pos.x) or len(pos.x) != len(pos.t) or not np.isfinite(pos.x[-1]) or

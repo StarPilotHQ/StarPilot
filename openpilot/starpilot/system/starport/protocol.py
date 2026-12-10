@@ -88,13 +88,15 @@ def forget_car(address: str, client: StarPortClient | None = None) -> bool:
   companion = config["companion_address"].upper() == address
   cache = dict(config["rfcomm_cache"])
   replies = dict(config["modern_reply_cache"])
+  styles = dict(config["tls_style_cache"])
   cached = cache.pop(address, None) is not None
   cached = replies.pop(address, None) is not None or cached
+  cached = styles.pop(address, None) is not None or cached
   learned = setup_ladder.SetupLadder(identity.CONFIG_PATH.with_name("setup_state.json")).forget(address)
   learned = quirk_state.forget_offline(address, identity.CONFIG_PATH.with_name("quirk_state.json")) or learned
   if not (chosen or companion or cached or learned):
     return False
-  config.update(rfcomm_cache=cache, modern_reply_cache=replies)
+  config.update(rfcomm_cache=cache, modern_reply_cache=replies, tls_style_cache=styles)
   if chosen:
     config.update(receiver_address="", receiver_name="", companion_address="", companion_name="", car_fingerprint={},
                   touch_units_cache={})

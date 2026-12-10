@@ -280,7 +280,8 @@ class SelectedProfilesTests(ProfileTestCase):
         native, _ = self.run_planner(**kwargs)
         selected, cruise = self.run_planner(SelectedProfileTuning(cruise_brake_magnitude=2.4), **kwargs)
         self.assertEqual(snapshot(native), snapshot(selected))
-        self.assertEqual(cruise['base_brake_floor'], planner_module.A_CRUISE_MIN)
+        expected_floor = planner_module.A_FORCE_DECEL_MIN if kwargs.get('force') else planner_module.A_CRUISE_MIN
+        self.assertEqual(cruise['base_brake_floor'], expected_floor)
 
   def test_traffic_explicit_and_inherited_acceleration_share_effective_curve(self):
     document = self.document('sport', 'dom_default')

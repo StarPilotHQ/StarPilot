@@ -9,7 +9,7 @@ from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView as BaseCameraView, VERSION, VERTEX_SHADER as VERTEX_SHADER, CONNECTION_RETRY_INTERVAL
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.starpilot.ui.camera_color import ROAD_COLOR_SHADER, road_color_strength
+from openpilot.starpilot.ui.camera_color import ROAD_COLOR_SHADER, camera_color_curve, road_color_strength
 
 
 
@@ -97,6 +97,7 @@ class CameraView(BaseCameraView):
     self.client = VisionIpcClient(name, stream_type, conflate=True)
 
   def _init_color_uniforms(self, stream_type: VisionStreamType):
+    assert self.shader is not None
     self._engaged_loc = rl.get_shader_location(self.shader, "engaged")
     self._engaged_val = np.array([1], dtype=np.int32)
     self._color_strength_loc = rl.get_shader_location(self.shader, "color_strength")
@@ -185,16 +186,18 @@ class CameraView(BaseCameraView):
 
     dst_rect = rl.Rectangle(x_offset, y_offset, scale_x, scale_y)
 
-    # Render with appropriate method
-    if COMMA_HARDWARE:
-      self._render_egl(src_rect, dst_rect)
-    else:
-      self._render_textures(src_rect, dst_rect)
+    self._render_frame(src_rect, dst_rect)
+
+  def _frame_color(self) -> tuple[np.ndarray, float]:
+    if self._stream_type == VisionStreamType.VISION_STREAM_CABIN:
+      return camera_color_curve(None, cabin_engaged=ui_state.status != UIStatus.DISENGAGED)
+    return camera_color_curve(road_color_strength(ui_state))
 
 
 
 
   def _update_texture_color_filtering(self):
+    assert self.shader is not None
     self._color_strength_val[0] = road_color_strength(ui_state)
     self._engaged_val[0] = 1 if ui_state.status != UIStatus.DISENGAGED else 0
     self._enhance_driver_val[0] = int(self._stream_type == VisionStreamType.VISION_STREAM_CABIN)

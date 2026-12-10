@@ -2,15 +2,25 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 from typing import BinaryIO
 
 
 def source_digest(source: Path) -> str:
-  files = {path.relative_to(source).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-           for path in source.rglob('*') if path.is_file() and path.name != '.DS_Store' and
-           path.relative_to(source).parts[0] not in ('.git', 'build', 'media', 'offline')}
+  files = {}
+  excluded = {'.git', 'build', 'media', 'offline'}
+  for directory, dirs, names in os.walk(source):
+    root = Path(directory)
+    if root == source:
+      dirs[:] = [name for name in dirs if name not in excluded]
+    for name in names:
+      if name == '.DS_Store' or (root == source and name in excluded):
+        continue
+      path = root / name
+      if path.is_file():
+        files[path.relative_to(source).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
   return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 

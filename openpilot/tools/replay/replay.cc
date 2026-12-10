@@ -584,6 +584,14 @@ void Replay::streamThread() {
       continue;
     }
 
+    if (it == events.cend() && hasFlag(REPLAY_FLAG_NO_LOOP) && !hasFlag(REPLAY_FLAG_BENCHMARK) &&
+        event_data_->isSegmentLoaded(seg_mgr_->route_.segments().rbegin()->first)) {
+      user_paused_ = true;
+      display_clock_.pause(true);
+      events_ready_ = false;
+      continue;
+    }
+
     if (it == events.cend() && !hasFlag(REPLAY_FLAG_NO_LOOP) && !hasFlag(REPLAY_FLAG_BENCHMARK)) {
       int last_segment = seg_mgr_->route_.segments().rbegin()->first;
       if (event_data_->isSegmentLoaded(last_segment)) {
@@ -716,18 +724,19 @@ std::vector<Event>::const_iterator Replay::publishEvents(std::vector<Event>::con
     cur_mono_time_ = evt.mono_time;
     cur_which_ = evt.which;
 
-    // Consumers must never receive recorded data ahead of the display clock.
-    if (hasFlag(REPLAY_FLAG_LOCAL_MACHINE)) display_clock_.published(evt.mono_time, speed_);
+    // Publish the display clock before waking subscribers for recorded monotonic messages.
+    using Which = cereal::Event::Which;
+    if (hasFlag(REPLAY_FLAG_LOCAL_MACHINE) || evt.which == Which::SELFDRIVE_STATE ||
+        evt.which == Which::CAR_STATE || evt.which == Which::CAR_CONTROL || evt.which == Which::CAR_OUTPUT ||
+        evt.which == Which::CONTROLS_STATE || evt.which == Which::MODEL_V2 ||
+        evt.which == Which::STARPILOT_SELFDRIVE_STATE || evt.which == Which::AOL_INTENT_WIRE ||
+        evt.which == Which::LONGITUDINAL_PLAN || evt.which == Which::STARPILOT_LONGITUDINAL_PLAN) {
+      display_clock_.published(evt.mono_time, speed_);
+    }
 
     if (evt.eidx_segnum == -1) {
       bool published = publishMessage(&evt);
       if (published && display_clock_.active()) {
-        // These Python publishers use CLOCK_MONOTONIC; native envelopes can use CLOCK_BOOTTIME.
-        if (!hasFlag(REPLAY_FLAG_LOCAL_MACHINE) &&
-            (evt.which == cereal::Event::Which::SELFDRIVE_STATE || evt.which == cereal::Event::Which::CAR_CONTROL ||
-             evt.which == cereal::Event::Which::MODEL_V2)) {
-          display_clock_.published(evt.mono_time, speed_);
-        }
         if (evt.which == cereal::Event::Which::SPOT_MONITOR_STATE) {
           capnp::FlatArrayMessageReader reader(evt.data);
           auto event = reader.getRoot<cereal::Event>();

@@ -241,3 +241,16 @@ def test_actual_selfdrived_socket_live_setting_publication_and_sound(tmp_path):
       sd.params_thread(stop)
     sample(26)
     assert ALERT_TYPE not in sd.AM.alerts
+
+
+@pytest.mark.parametrize('fields,mute,expected', [
+  ({}, False, True),
+  ({'rightBlinker': True}, False, False),
+  ({'leftBlindspot': False, 'rightBlindspot': True}, False, False),
+  ({'standstill': True}, True, False),
+])
+def test_side_detector_advisory_without_lane_change_permission(fields, mute, expected):
+  alert = blindspot_alert(car(**fields), Messages(active=True), loud=True, without_lateral=False,
+                          lane_change_blocked=False, now_ns=NOW, car_ns=NOW - 10_000_000, car_valid=True,
+                          mute_at_standstill=mute, side_detector_only=True)
+  assert bool(alert) == expected

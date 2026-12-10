@@ -1,5 +1,6 @@
 """Acknowledged, retryable delivery to the device's Android Auto Bugsink project."""
 
+import gzip
 import hashlib
 import json
 import os
@@ -57,8 +58,10 @@ class Sender:
     if len(data) > MAX_EVENT_BYTES:
       print(json.dumps({"event": "bugsink_delivery_failed", "reason": "event_too_large"}), flush=True)
       return False
-    request = urllib.request.Request(self.endpoint, data=data, headers={"Content-Type": "application/json", "User-Agent": self.client,
-      "X-Sentry-Auth": f"Sentry sentry_version=7,sentry_client={self.client},sentry_key={self.key}"})
+    # Gzip the body at the fastest level; Bugsink decompresses it on receipt.
+    data = gzip.compress(data, compresslevel=1)
+    request = urllib.request.Request(self.endpoint, data=data, headers={"Content-Type": "application/json", "Content-Encoding": "gzip",
+      "User-Agent": self.client, "X-Sentry-Auth": f"Sentry sentry_version=7,sentry_client={self.client},sentry_key={self.key}"})
     try:
       with self.opener.open(request, timeout=HTTP_TIMEOUT_S) as response:
         accepted = json.loads(response.read(4096))

@@ -2673,12 +2673,12 @@ msgid "Button test shows input without running its action."
 msgstr "버튼 테스트는 동작을 실행하지 않고 입력을 표시합니다."
 
 #: openpilot/starpilot/ui/appearance_owner.py
-msgid "C4 amber signal border"
-msgstr "C4 황색 방향지시등 테두리"
-
-#: openpilot/starpilot/ui/appearance_owner.py
 msgid "C4 red blind-spot border"
 msgstr "C4 빨간색 사각지대 테두리"
+
+#: openpilot/starpilot/ui/appearance_owner.py
+msgid "C4 turn signal animation"
+msgstr "C4 방향지시등 애니메이션"
 
 #: openpilot/starpilot/galaxy/web/js/spotify.js
 #: openpilot/starpilot/galaxy/web/js/starport.js

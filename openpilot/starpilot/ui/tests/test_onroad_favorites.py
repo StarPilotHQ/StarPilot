@@ -391,6 +391,8 @@ class TestOnroadFavorites(unittest.TestCase):
     with patch.object(runtime_app, 'ui_state', NS(params=params, CP=object())), patch.object(runtime_app, 'feature_enabled', return_value=True):
       assert not session._conditional_favorite_active()
       params.get.return_value = None
+      assert not session._conditional_favorite_active()
+      params.get.return_value = encode_preferences(SavedPreferences(mode=ModeChoice.CEM))
       assert session._conditional_favorite_active()
       params.get.return_value = b'{'
       assert session._conditional_favorite_active()

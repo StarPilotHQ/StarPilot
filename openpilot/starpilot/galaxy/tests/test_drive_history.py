@@ -34,6 +34,7 @@ class DriveHistoryTest(unittest.TestCase):
     self.assertEqual(output['source'], 'local')
     self.assertTrue(output['partialHistory'])
     self.assertFalse(output['scanIncomplete'])
+    self.assertFalse(output['listLimited'])
     by_id = {route['routeId']: route for route in output['routes']}
     self.assertEqual(set(by_id), {current, '2021-02-03--04-05-06',
                                   '8bc6f0b166ab516e|0000021e--371eaf116b'})
@@ -135,11 +136,24 @@ class DriveHistoryTest(unittest.TestCase):
       with self.assertRaises(ValueError):
         drive_history.DriveHistory(self.root, max_segments_per_route=512, max_segments=invalid)
 
+  def test_capped_scan_keeps_newest_routes_whole(self):
+    for counter in range(4):
+      for number in range(3):
+        path = self.segment(f'{counter:08x}--aaaaaaaaaa--{number}', 'rlog.zst')
+        modified = 1_700_000_000 + counter * 100 + number
+        os.utime(path, (modified, modified))
+    result = drive_history.DriveHistory(self.root, max_segments_per_route=6, max_segments=6).snapshot()
+    self.assertTrue(result['scanIncomplete'])
+    self.assertTrue(result['listLimited'])
+    self.assertEqual({route['routeId']: route['segmentCount'] for route in result['routes']},
+                     {'00000003--aaaaaaaaaa': 3, '00000002--aaaaaaaaaa': 3})
+
   def test_explicit_route_budget_preserves_default_and_rejects_invalid_limits(self):
     for counter in range(101):
       self.segment(f'{counter:08x}--aaaaaaaaaa--0', 'rlog.zst')
     ordinary = self.reader.snapshot()
     self.assertTrue(ordinary['scanIncomplete'])
+    self.assertTrue(ordinary['listLimited'])
     self.assertEqual(len(ordinary['routes']), 100)
     expanded = drive_history.DriveHistory(self.root, max_routes=2048).snapshot()
     self.assertFalse(expanded['scanIncomplete'])

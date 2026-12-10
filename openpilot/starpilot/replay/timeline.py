@@ -5,11 +5,17 @@ import math
 import os
 from pathlib import Path
 import stat
+from typing import TypedDict
 
 from openpilot.starpilot.replay.client import parse
 
 
-LEGEND = {
+class LegendEntry(TypedDict):
+  label: str
+  rgb: list[int]
+
+
+LEGEND: dict[str, LegendEntry] = {
   'chill': {'label': 'Chill', 'rgb': [22, 127, 64]},
   'experimental': {'label': 'End to End', 'rgb': [218, 111, 37]},
   'aol': {'label': 'AOL', 'rgb': [10, 186, 181]},

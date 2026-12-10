@@ -45,7 +45,8 @@ STATES = frozenset(('idle', 'transferring', 'validating', 'selecting', 'complete
                     'canceled', 'failed', 'interrupted', 'unavailable'))
 ERROR_CODES = frozenset(('invalid_request', 'invalid_region', 'invalid_budget', 'busy', 'selection_changed',
                          'not_parked', 'operation_changed', 'package_unavailable', 'process_failed',
-                         'canceled', 'interrupted', 'unavailable'))
+                         'canceled', 'interrupted', 'unavailable', 'catalog_timeout',
+                         'catalog_launch_failed', 'catalog_process_failed', 'catalog_invalid'))
 
 
 class MapOperationUnavailable(RuntimeError):
@@ -280,6 +281,13 @@ def _catalog() -> list[dict]:
   try:
     completed = subprocess.run([str(shadow.PROVIDER_BINARY), '--snapshot-catalog'], capture_output=True,
                                timeout=5, check=True)
+  except subprocess.TimeoutExpired as error:
+    raise OperationError('catalog_timeout') from error
+  except subprocess.SubprocessError as error:
+    raise OperationError('catalog_process_failed') from error
+  except OSError as error:
+    raise OperationError('catalog_launch_failed') from error
+  try:
     if len(completed.stdout) > MAX_CATALOG or len(completed.stderr) > MAX_STATUS:
       raise ValueError('catalog output exceeds bound')
     rows = json.loads(completed.stdout, object_pairs_hook=_unique_object)
@@ -297,8 +305,8 @@ def _catalog() -> list[dict]:
         raise ValueError('catalog row invalid')
       seen.add(row['token'])
     return rows
-  except (OSError, subprocess.SubprocessError, ValueError, TypeError) as error:
-    raise OperationError('package_unavailable') from error
+  except (ValueError, TypeError, RecursionError) as error:
+    raise OperationError('catalog_invalid') from error
 
 
 def _package_identity() -> tuple:

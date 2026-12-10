@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
-from tinygrad import Context, Device
+from tinygrad import Context, Device, Tensor
 
 from openpilot.cereal import log
 from openpilot.starpilot.models.runner import (ARTIFACT_ABI, COMPILER_REVISION, CatalogModelState,
@@ -41,6 +41,29 @@ def artifact_fixture():
 
 
 class TestCatalogRunner(unittest.TestCase):
+  def test_mapped_camera_transforms_wait_before_host_writes(self):
+    runner = CatalogModelState.__new__(CatalogModelState)
+    runner._mapped_camera_transforms = True
+    runner.warp_device = "QCOM"
+    runner._blob_cache = {("img", 1): Tensor.empty(1, device="NPY"), ("big_img", 2): Tensor.empty(1, device="NPY")}
+    runner.npy = {key: np.zeros((3, 3), dtype=np.float32) for key in ("tfm", "big_tfm")}
+    runner.warp_input_keys = ("tfm", "big_tfm")
+    runner.input_queues = runner.npy
+    runner.warp_enqueue = Mock()
+    road, wide = np.eye(3, dtype=np.float32), np.eye(3, dtype=np.float32) * 2
+
+    def verify_wait():
+      for matrix in runner.npy.values():
+        np.testing.assert_array_equal(matrix, np.zeros_like(matrix))
+
+    synchronize = Mock(side_effect=verify_wait)
+    with patch("openpilot.starpilot.models.runner.Device", {"QCOM": Mock(synchronize=synchronize)}):
+      runner.warp_frames((1, 2), road, wide)
+    synchronize.assert_called_once_with()
+    np.testing.assert_array_equal(runner.npy["tfm"], road)
+    np.testing.assert_array_equal(runner.npy["big_tfm"], wide)
+    runner.warp_enqueue.assert_called_once()
+
   def test_warmup_uses_declared_device_without_autoselection(self):
     runner = CatalogModelState.__new__(CatalogModelState)
     runner.frame_buf_size = 256

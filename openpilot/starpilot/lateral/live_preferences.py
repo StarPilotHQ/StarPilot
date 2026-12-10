@@ -19,14 +19,15 @@ class SteeringPreferences:
 class LiveSteeringPreferences:
   INTERVAL = 1.0
 
-  def __init__(self, params):
+  def __init__(self, params, cp=None):
     self.params = params
+    self.cp = cp
     self.current = self._read()
     self._stop = threading.Event()
     self._thread: threading.Thread | None = None
 
   def _read(self):
-    return SteeringPreferences(read_gain(self.params), read_settings(self.params), read_saved(self.params))
+    return SteeringPreferences(read_gain(self.params, self.cp), read_settings(self.params), read_saved(self.params))
 
   def start(self):
     if self._thread is None:

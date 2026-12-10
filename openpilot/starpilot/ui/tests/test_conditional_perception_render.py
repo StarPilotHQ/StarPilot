@@ -34,6 +34,7 @@ def test_compact_aol_light_is_informational_without_orange_border():
 
 def test_large_aol_light_uses_same_perception_without_control_authority():
   view = OnroadView.__new__(OnroadView)
+  view.status_edge = Mock()
   view.personality = Mock()
   view.fonts = Mock(profile=Profile.LARGE)
   view.fonts.measure.return_value = NS(width=100, height=30)
