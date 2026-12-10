@@ -1,6 +1,7 @@
 from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as pe_long_qualified
 from opendbc.car.hyundai.ioniq5pe_longitudinal import PELongitudinalPolicy
 from opendbc.car.hyundai import ioniq5pe_long_sender
+from opendbc.car.hyundai.ioniq5pe_steering_reference import PESteeringReference
 from opendbc.car.hyundai.canfd_angle_aol import qualified as qualified_angle_aol, command_allowed as angle_aol_command_allowed
 from opendbc.car.hyundai.ev9_longitudinal import (
   EV9LongitudinalPolicy,
@@ -152,6 +153,7 @@ class CarController(CarControllerBase):
                                 if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and CP.openpilotLongitudinalControl and
                                    int(CP.safetyConfigs[-1].safetyParam) in (0x8015, 0x8095, 0x8815, 0x8895) else None)
     self.pe_longitudinal = PELongitudinalPolicy() if pe_long_qualified(CP) else None
+    self.pe_steering_reference = PESteeringReference() if self.pe_longitudinal is not None else None
     self.pe_startup = None
     self.ev9_longitudinal = EV9LongitudinalPolicy() if ev9_long_qualified(CP) else None
     self.ev9_lead_inputs = None
@@ -594,7 +596,8 @@ class CarController(CarControllerBase):
         self.angle_fault_driver_override or CS.out.steerFaultTemporary or CS.out.steerFaultPermanent))
       drive = CS.out.gearShifter == structs.CarState.GearShifter.drive
       measured = CS.angle_steering_angle
-      if self.angle_tx_recovery is not None and self.angle_tx_recovery.take_rejection(self.frame):
+      rejected = self.angle_tx_recovery is not None and self.angle_tx_recovery.take_rejection(self.frame)
+      if rejected:
         self.apply_angle_last = float(np.clip(measured, -self.params.ANGLE_LIMITS.STEER_ANGLE_MAX,
                                               self.params.ANGLE_LIMITS.STEER_ANGLE_MAX))
         self.angle_gain_last = 0.0
@@ -615,6 +618,19 @@ class CarController(CarControllerBase):
       desired = self.ev9_angle_filter.update(float(np.clip(CC.actuators.steeringAngleDeg,
                                                          -target_max,
                                                          target_max)))
+      if self.pe_steering_reference is not None:
+        reference = getattr(CS, 'pe_angle_reference', None)
+        v_ego = CS.out.vEgo
+        lateral_accel = abs(CC.actuators.curvature) * v_ego**2
+        healthy = (active and drive and not rejected and CS.out.canValid and not CS.out.canTimeout and
+                   not (CS.out.brakePressed or CS.out.gasPressed or CS.out.steeringPressed or
+                        CS.out.steerFaultTemporary or CS.out.steerFaultPermanent or CS.out.leftBlinker or CS.out.rightBlinker) and
+                   abs(CS.out.steeringTorque) < 125. and v_ego >= 23. and lateral_accel < .8 and
+                   abs(desired) + PESteeringReference.MAX_CORRECTION <= bound)
+        tracking = (lateral_accel <= .55 and abs(CS.out.steeringRateDeg) <= 1.5 and self.angle_gain_last >= .8 and
+                    abs(measured - self.apply_angle_last) <= .4)
+        desired -= self.pe_steering_reference.update(reference, clock_boot_ns() if reference is not None else 0,
+                                                     healthy=healthy, tracking=tracking)
       # Preserve the original two VM passes and its final tolerance-envelope delta.
       angle = apply_steer_angle_limits_vm(desired, self.apply_angle_last, CS.out.vEgoRaw, measured,
                                          active, self.params, self.angle_vm)

@@ -98,6 +98,7 @@ class CarState(CarStateBase):
                                if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and CP.openpilotLongitudinalControl else None)
     self.torque_ev_camera_lead = CANFDCameraLead(CP, CanBus(CP).ECAN) if torque_ev_scc_eligible(CP) else None
     self.angle_steering_angle = 0.0
+    self.pe_angle_reference = None
     self.ev6_hda2_angle = ev6_hda2_profile(CP)
     self.angle_steering_fault = False
     self.hba_icon = 0
@@ -490,6 +491,12 @@ class CarState(CarStateBase):
         self.angle_steering_angle = cp.vl["MDPS"]["MDPS_EstStrAnglVal"]
         self.angle_steering_fault = bool(angle_fault) if self.pe_long or self.ev6_hda2_angle else bool(angle_fault & 2)
         ret.steerFaultTemporary |= self.angle_steering_fault
+        if self.pe_long:
+          wheel_ns = cp.ts_nanos["STEERING_SENSORS"]["STEERING_ANGLE"]
+          eps_ns = cp.ts_nanos["MDPS"]["MDPS_EstStrAnglVal"]
+          self.pe_angle_reference = (min(wheel_ns, eps_ns), ret.steeringAngleDeg - self.angle_steering_angle) if (
+            wheel_ns and eps_ns and abs(wheel_ns - eps_ns) <= 20_000_000 and
+            abs(self.angle_steering_angle) <= 360.0) else None
       else:
         ret.steerFaultTemporary |= bool(angle_fault if self.CP.carFingerprint in (CAR.HYUNDAI_IONIQ_5_PE, CAR.KIA_EV9) else angle_fault & 2)
 
