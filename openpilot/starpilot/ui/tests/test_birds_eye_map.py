@@ -112,6 +112,21 @@ def test_underlay_reads_gps_at_10_hz_and_dead_reckons_between():
   assert bm.MapUnderlay(reader=_Reader([]), feed=_Feed(_fix(bearing=None)), clock=_Clock()).update() is None
 
 
+def test_gyro_turns_the_map_between_late_gps_bearings():
+  clock, rate = _Clock(), [0.0]
+  feed = _Feed(_fix(bearing=0.0, speed=10.0, at=100.0))
+  underlay = bm.MapUnderlay(reader=_Reader([_north_south_tile()]), feed=feed, clock=clock, gyro=lambda: rate[0])
+  assert underlay.update()[0][1][2] == pytest.approx(0.0)
+  rate[0] = math.radians(20.0)
+  for step in range(1, 11):
+    clock.t = 100.0 + step * 0.1
+    bearing = underlay.update()[0][1][2]
+  assert 15.0 < math.degrees(bearing) <= 20.0, 'a right turn swings the heading with the car, not a second late'
+  rate[0] = None
+  clock.t = 101.1
+  assert math.degrees(underlay.update()[0][1][2]) < 20.0, 'without the gyro, the GPS bearing pulls it back'
+
+
 def test_far_tiles_are_not_placed():
   far = _north_south_tile(lat=LAT + 0.05)
   underlay = bm.MapUnderlay(reader=_Reader([far]), feed=_Feed(_fix(speed=0.0)), clock=_Clock())
@@ -208,6 +223,13 @@ def test_map_matching_snaps_the_car_onto_its_road():
     lateral, turn = view._map_alignment(view.scene, placed(np.array([(-50.0, 4.0), (60.0, 4.0)])))
   assert lateral == pytest.approx(-4.0, abs=0.05), 'with a model road, its centre picks the lane'
   view.scene.edges = []
+  now[0] += 1.0
+  lateral, _ = view._map_alignment(view.scene, placed(np.array([(-50.0, 4.0), (60.0, 4.0)])))
+  assert lateral == pytest.approx(-4.0, abs=0.05), 'the edges dropping out keeps the camera match, not the GPS guess'
+  now[0] += ber.MAP_CAMERA_HOLD_S
+  for _ in range(300):
+    lateral, _ = view._map_alignment(view.scene, placed(np.array([(-50.0, 4.0), (60.0, 4.0)])))
+  assert lateral == pytest.approx(-ber.MAP_LANE_OFFSET - 4.0, abs=0.05), 'after the hold, the GPS guess again'
   now[0] += ber.MAP_LOCK_LOST_S + 0.1
   view._map_alignment(view.scene, placed(far))
   assert not view._map_locked, 'moving without a match for a while hides it again'

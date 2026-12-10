@@ -279,6 +279,7 @@ MAP_MATCH_Y = 25.0            # m: the car is snapped onto a map road at most th
 MAP_MATCH_ANGLE = math.radians(30.0)  # and only onto one heading within this of the car's
 MAP_LANE_OFFSET = 1.8         # m: with no model road, the car is put this far right of the map road's centre line
 MAP_ALIGN_RATE = 0.08
+MAP_CAMERA_HOLD_S = 8.0       # s: after a camera match, keep its correction instead of the GPS-only guess
 GPU_MAP_ALIGN_RATE = 0.3      # per frame: the GPU map's road catches up with the car within a few frames
 MAP_CELL = 100.0              # m: map lines are drawn in cells this size, only those in front of the car
 MAP_NEAR, MAP_NEAR_STEP = 80.0, 20.0  # m: segments considered when lining the map up, and how often they're re-picked
@@ -2765,10 +2766,15 @@ class BirdsEyeRenderer(Widget):
         y, angle = road
         turn = self._road_heading(scene, model_x) - angle
         target = (centre - (y + model_x * math.tan(turn)), turn)
+        self._camera_match_at = self.clock()
     else:  # the GPU map, or no model road: the road at the car itself, nearest to its GPS position (curves can't
       # swap it for a neighbour the way a match 12 m ahead can)
       road = road_at(segments, x=0.0, max_y=MAP_MATCH_Y, max_angle=MAP_MATCH_ANGLE)
-      if road is not None:
+      held = not self.gpu_render and self._map_locked and \
+        self.clock() - getattr(self, '_camera_match_at', -math.inf) < MAP_CAMERA_HOLD_S
+      if road is not None and held:
+        target = self._map_shift
+      elif road is not None:
         y, angle = road
         offset = 0.0 if self.gpu_render else MAP_LANE_OFFSET
         target = (-offset - y, 0.0 if self.gpu_render else -angle)  # the road's centre half a lane to the car's left (under it, on the GPU map)

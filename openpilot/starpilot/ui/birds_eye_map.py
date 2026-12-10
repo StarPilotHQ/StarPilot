@@ -21,6 +21,9 @@ MAX_DEAD_RECKON_S = 1.5
 FEED_PERIOD_S = 0.1       # GPS is read at 10 Hz; frames between reads dead-reckon from the last fix
 KEYS_PERIOD_S = 0.5
 MIN_BEARING_SPEED = 1.5   # m/s: slower than this the GPS bearing is noise, so the last good one is kept
+GPS_BEARING_TAU_S = 0.55
+GYRO_BEARING_TAU_S = 2.5  # with the gyro turning the heading, GPS bearing (late in turns) only corrects slow drift
+GYRO_MAX_AGE_NS = 300_000_000
 TILE_CACHE = 12           # decoded tiles kept: the ring around the car plus a few just left behind
 WIDTHS = {MOTORWAY: 11.0, MAJOR: 8.0, STREET: 6.5, LINK: 5.0, MINOR: 4.0}  # m
 ALIGN_X = 12.0            # m ahead: where the map's road is matched to the model's
@@ -301,8 +304,11 @@ class MapUnderlay:
   Each tile's geometry (and the renderer's draw data, via `decorate`) is built once, on the tile reader's thread,
   so driving never rebuilds anything on the render thread."""
 
-  def __init__(self, reader=None, feed=None, clock=time.monotonic):
+  def __init__(self, reader=None, feed=None, clock=time.monotonic, gyro=None):
     self._reader, self._feed, self.clock = reader, feed, clock
+    self._gyro = gyro
+    self._fix_seen = None
+    self._fix_bearing: float | None = None
     self.decorate = None
     self.geometry: dict = {}
     self._bearing_at = -math.inf
@@ -351,12 +357,18 @@ class MapUnderlay:
       self._car = None
       return None
     speed = fix.speed if math.isfinite(fix.speed) else 0.0
+    dt = max(0.0, now - self._bearing_at)
+    yaw_rate = self._yaw_rate()
+    if yaw_rate is not None and self._bearing is not None:
+      self._bearing += yaw_rate * min(dt, 0.5)
     if fix.bearing is not None and math.isfinite(fix.bearing) and (speed >= MIN_BEARING_SPEED or self._bearing is None):
       target = math.radians(fix.bearing)
       delta = math.remainder(target - (self._bearing or 0.0), math.tau)
-      dt = max(0.0, now - self._bearing_at)
-      self._bearing = target if self._bearing is None else self._bearing + delta * -math.expm1(-dt / 0.55)
+      tau = GYRO_BEARING_TAU_S if yaw_rate is not None else GPS_BEARING_TAU_S
+      self._bearing = target if self._bearing is None else self._bearing + delta * -math.expm1(-dt / tau)
     self._bearing_at = now
+    if self._bearing is not None and fix is not self._fix_seen:
+      self._fix_seen, self._fix_bearing = fix, self._bearing
     if self._bearing is None:
       self._car = None
       return None
@@ -371,8 +383,11 @@ class MapUnderlay:
         reader.submit(lambda: self._build(missing))
     b = self._bearing
     ahead = speed * min(max(now - fix.monotonic, 0.0), MAX_DEAD_RECKON_S)
+    if yaw_rate is not None and self._fix_bearing is not None:
+      b = self._fix_bearing + math.remainder(self._bearing - self._fix_bearing, math.tau) / 2  # along the arc since the fix
     wx, wy = world_xy(fix.latitude, fix.longitude)
-    self._car = (wx, wy, ahead * math.cos(b), ahead * math.sin(b), b)
+    heading = self._bearing
+    self._car = (wx, wy, ahead * math.cos(b), ahead * math.sin(b), heading)
     placed = []
     for anchor in list(self.geometry.values()):
       north = (anchor.y - wy) * anchor.meters + ahead * math.cos(b)
@@ -380,8 +395,19 @@ class MapUnderlay:
       # Distance from the car to the tile's square: north in [-meters, 0], east in [0, meters].
       gap = math.hypot(max(north, 0.0, -anchor.meters - north), max(-east, 0.0, east - anchor.meters))
       if gap < NEAR_M:
-        placed.append((anchor, (north, east, b)))
+        placed.append((anchor, (north, east, heading)))
     return placed
+
+  def _yaw_rate(self) -> float | None:
+    """The car's turn rate in rad/s, clockwise from above like a bearing (deviceMotion), or None when stale or absent."""
+    gyro = self._gyro
+    if gyro is None:
+      return None
+    try:
+      return gyro()
+    except Exception:
+      self._gyro = None
+      return None
 
   def _build(self, tiles) -> None:
     try:
@@ -425,6 +451,25 @@ class MapUnderlay:
 def new_underlay():
   """A MapUnderlay, or None where map tiles cannot be read."""
   try:
-    return MapUnderlay()
+    return MapUnderlay(gyro=pose_yaw_rate())
   except Exception:
     return None
+
+
+def pose_yaw_rate():
+  """A reader of deviceMotion's yaw rate (device frame z points down, so positive turns right like a bearing), or None."""
+  try:
+    from openpilot.cereal import messaging
+    sm = messaging.SubMaster(['deviceMotion'])
+  except Exception:
+    return None
+
+  def read() -> float | None:
+    sm.update(0)
+    if sm.recv_frame['deviceMotion'] == 0 or not sm.valid['deviceMotion']:
+      return None
+    if time.monotonic_ns() - sm.logMonoTime['deviceMotion'] > GYRO_MAX_AGE_NS:
+      return None
+    rate = sm['deviceMotion'].angularVelocityDevice
+    return float(rate.z) if rate.valid and math.isfinite(rate.z) else None
+  return read
