@@ -74,8 +74,14 @@ def apply_driver_steps(card, CS, *, enabled: bool) -> None:
     if last is not None and last[0] == scroll:
       if abs(helper.v_cruise_kph - last[2]) > 1e-6:
         continue  # something else (a limit, the pedal) has set it since: leave that
+      shown = (helper.v_cruise_kph, helper.v_cruise_cluster_kph)
       before = last[1]
       helper.v_cruise_kph = helper.v_cruise_cluster_kph = before
+      target = step_target(helper, step, card.is_metric)
+      if not V_CRUISE_MIN / 3.6 - 1e-5 <= target <= V_CRUISE_MAX / 3.6 + 1e-5:
+        # The fast step would leave the range (e.g. 10 -> 5 km/h): keep the first click instead.
+        helper.v_cruise_kph, helper.v_cruise_cluster_kph = shown
+        continue
     target = step_target(helper, step, card.is_metric)
     if V_CRUISE_MIN / 3.6 - 1e-5 <= target <= V_CRUISE_MAX / 3.6 + 1e-5:
       helper.apply_slc_target(target, card.is_metric)

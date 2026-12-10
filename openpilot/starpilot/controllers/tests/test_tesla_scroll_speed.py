@@ -565,6 +565,36 @@ def test_a_scroll_moves_the_commas_set_speed_at_once_and_a_fast_one_replaces_its
   assert shown(card) == 54
 
 
+@pytest.mark.parametrize("start, first, fast", [(10, -1, -5), (144, 1, 5)])
+def test_a_fast_step_out_of_range_keeps_the_first_click(start, first, fast):
+  # km/h: 10 -> 9, then the fast step would go to 5 (below the lowest set speed); 144 -> 145, then 150 (above the highest)
+  sync = DirectSync()
+  card = scroll_card(sync)
+  card.is_metric = True
+  card.v_cruise_helper.v_cruise_kph = card.v_cruise_helper.v_cruise_cluster_kph = float(start)
+  sync.steps = [(1, first)]
+  apply_driver_steps(card, state(), enabled=True)
+  assert round(card.v_cruise_helper.v_cruise_kph) == start + first
+  sync.steps = [(1, fast)]
+  apply_driver_steps(card, state(), enabled=True)
+  assert round(card.v_cruise_helper.v_cruise_kph) == start + first
+  assert round(card.v_cruise_helper.v_cruise_cluster_kph) == start + first
+  sync.steps = [(2, first)]  # the next scroll still steps from there
+  apply_driver_steps(card, state(), enabled=True)
+  assert round(card.v_cruise_helper.v_cruise_kph) == start + first + (first if V_CRUISE_MIN <= start + 2 * first <= V_CRUISE_MAX else 0)
+
+
+def test_a_fast_step_inside_the_range_still_replaces_the_first_click():
+  sync = DirectSync()
+  card = scroll_card(sync, start=10)
+  sync.steps = [(1, -1)]
+  apply_driver_steps(card, state(), enabled=True)
+  assert shown(card) == 9
+  sync.steps = [(1, -5)]  # 5 mph is inside the range
+  apply_driver_steps(card, state(), enabled=True)
+  assert shown(card) == 5
+
+
 def test_a_fast_step_leaves_a_speed_something_else_set_since_alone():
   sync = DirectSync()
   card = scroll_card(sync)
