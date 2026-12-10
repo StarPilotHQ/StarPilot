@@ -521,3 +521,24 @@ def test_nav_indicator_joins_older_layouts_and_pop_out_validates():
   document['navPopout'] = 'tiny'
   with pytest.raises(ValueError, match='pop-out'):
     validate_document(document)
+
+
+def test_exit_number_comes_from_the_instruction_but_never_a_roundabout():
+  from openpilot.starpilot.ui.navigation_state import exit_number
+  assert exit_number('Take exit 42B toward Main St', 'off ramp') == '42B'
+  assert exit_number('Take Exit 12-A to I-15 N', 'fork') == '12-A'
+  assert exit_number('At the roundabout, take exit 2', 'roundabout') == ''
+  assert exit_number('Take the 2nd exit onto Elm St', 'rotary') == exit_number('Turn left onto Main Street', 'turn') == ''
+
+
+def test_the_display_carries_the_route_once_and_the_exit():
+  nav = message()
+  nav.instruction.text = 'Take exit 42 toward Main St'
+  nav.route = [{'latitude': 36.1 + i * 1e-3, 'longitude': -115.1} for i in range(5)]
+  first = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
+  again = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
+  assert first.exit == '42' and first.route[0] == pytest.approx((36.1, -115.1)) and len(first.route) == 5
+  assert again.route is first.route, 'the same route is converted once and shared'
+  nav.status = 'arrived'
+  arrived = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
+  assert arrived.route == () and arrived.exit == ''

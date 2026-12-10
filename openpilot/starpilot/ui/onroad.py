@@ -18,7 +18,7 @@ from typing import Protocol
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.starpilot.ui.onroad_rear_fog import render_rear_fog
-from openpilot.starpilot.ui import clip
+from openpilot.starpilot.ui import clip, drive_render, streaming_blackout
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDGET, NAV_CHIP_WIDGET, RAIL_WIDGETS, STOPPED_TIMER_WIDGET, cluster_box,
                                                          compact_cluster, placement, rgba, widget_order, widget_size)
@@ -172,7 +172,14 @@ class OnroadView:
     self.extra_overlays = extra_overlays
     self.driver_monitor_layer: OverlayLayer | None = None
     self.map_layer: OverlayLayer | None = None  # Android Auto map overlay, under the HUD widgets
+    self.birds_eye_layer: OverlayLayer | None = None  # Android Auto birds-eye panel, under the HUD widgets
     self.projection_exit_layer: ProjectionControlLayer | None = None
+    # The native comma 3 / 3X screen sets this (an onroad_drive_render.DriveRenderLayer): the birds-eye view
+    # takes the camera's place while its toggle is on and StarPort is not streaming.
+    self.drive_render = None
+    # The comma's own screen sets this (a projection_stream_lease.StreamLeaseReader): True while StarPort's drive
+    # view is reaching the car screen. With "Black screen while StarPort streams" on, this screen then draws black.
+    self.streaming_blackout: Callable[[], bool] | None = None
     self.pip_layer = pip_layer
     self.stock_confidence_layer: OverlayLayer | None = None
     self.stock_confidence_reset: Callable[[], None] | None = None
@@ -218,12 +225,74 @@ class OnroadView:
       uniden.feed.set_enabled(uniden.runtime_active)
     if state.camera_available and self.camera_layer is None:
       raise ValueError("Camera observation requires a camera renderer")
-    if self.fonts.profile == Profile.LARGE:
+    if self.streaming_blackout_active(state):
+      self._alerts_only(state)
+      if uniden := getattr(self, "uniden", None):
+        uniden.render_border(state, state.viewport_width, 1080)
+    elif self.fonts.profile == Profile.LARGE:
       self._large(state)
       if uniden := getattr(self, "uniden", None):
         uniden.render_border(state, *(self.projection_viewport or (state.viewport_width, 1080)))
     else:
       self._compact(state)
+
+  def streaming_blackout_active(self, state: OnroadState) -> bool:
+    """The comma's own screen is black with alerts only for this frame: the owner turned on "Black screen while
+    StarPort streams" and StarPort's drive view is reaching the car screen.
+
+    Never the projection, a layout or replay preview, or the reverse driver camera. A speed limit waiting for the
+    driver's answer brings the normal screen back while its prompt can show, since the prompt and its tap targets
+    belong to it. The lease is only read once the saved choice is on.
+    """
+    reader = getattr(self, "streaming_blackout", None)
+    return bool(reader is not None and self.projection_viewport is None and state.visual_preview is None and
+                not state.reverse_driver_camera and streaming_blackout.enabled(state.customization) and
+                not manual_slc_confirmation(self.fonts.profile, state) and reader())
+
+  def _alerts_only(self, state: OnroadState) -> None:
+    """A black screen with the alert layer: no camera receive or upload, model, HUD, widgets, borders, map or PiP.
+
+    The large screen also keeps an open Quick Select and its developer sidebar; render() adds the Uniden border.
+    The widgets' places take no taps.
+    """
+    if self.fonts.profile == Profile.LARGE:
+      width, height = state.viewport_width, 1080
+      rl.draw_rectangle_rec(rl.Rectangle(0, 0, width, height), rl.BLACK)
+      content = rl.Rectangle(30, 30, width - 60, height - 60)
+      clip.begin_scissor_mode(30, 30, int(content.width), int(content.height))
+      try:
+        if (quick_select := getattr(self, 'quick_select_layer', None)) is not None:
+          quick_select(content, state)
+        self.alert.render(content, state.alert)
+      finally:
+        clip.end_scissor_mode()
+      if state.appearance.show_developer_sidebar:
+        render_live_sidebar(self.fonts, rl.Rectangle(width, 0, SIDEBAR_WIDTH, height), state.developer_metrics)
+      return
+    rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
+    clip.begin_scissor_mode(0, 0, 476, 240)
+    try:
+      signals = state.border_signals
+      direction = (-1 if signals.left_blinker else 1 if signals.right_blinker else 0) if signals else 0
+      self.alert.render(rl.Rectangle(0, 0, 476, 240), state.alert, signal_direction=direction)
+    finally:
+      clip.end_scissor_mode()
+
+  def drive_render_active(self, state: OnroadState) -> bool:
+    """The comma's own large screen draws the birds-eye view in the camera's place for this frame.
+
+    Never while StarPort streams (the car screen draws it then), the projection, a layout or replay preview, or the
+    reverse driver camera; a render that cannot be built leaves the camera in place.
+    """
+    layer = getattr(self, "drive_render", None)
+    if layer is not None and not drive_render.enabled(state.customization):
+      layer.close()
+      return False
+    if not (layer is not None and self.fonts.profile == Profile.LARGE and self.projection_viewport is None and
+            state.visual_preview is None and not state.reverse_driver_camera):
+      return False
+    streaming = getattr(self, "streaming_blackout", None)
+    return not (streaming is not None and streaming()) and layer.ready()
 
   def _slc_actions(self, state: OnroadState) -> None:
     sign = self.unified_speed.sign if self.fonts.profile == Profile.LARGE else self.compact_hud._speed_limit_widget
@@ -347,6 +416,9 @@ class OnroadView:
       if "nav_map" in state.customization["layouts"]["large"] and state.alert.size != AlertSize.FULL:
         if map_layer := getattr(self, "map_layer", None):
           submit("nav_map", lambda: map_layer(content, state))
+      if "birds_eye" in state.customization["layouts"]["large"] and state.alert.size != AlertSize.FULL:
+        if birds_eye_layer := getattr(self, "birds_eye_layer", None):
+          submit("birds_eye", lambda: birds_eye_layer(content, state))
       if "nav_card" in state.customization["layouts"]["large"]:
         submit("nav_card", lambda: self.navigation.render(state))
       for key in ("nav_home", "nav_work", "bookmark"):
@@ -447,7 +519,9 @@ class OnroadView:
     rl.draw_rectangle_rec(road, color)
     clip.begin_scissor_mode(stroke, stroke, int(road.width), int(road.height))
     try:
-      if self.camera_layer is not None and state.camera_available:
+      if self.drive_render_active(state):
+        self.drive_render.render(road, state)
+      elif self.camera_layer is not None and state.camera_available:
         self.camera_layer(road, state)
       elif self.background_layer is not None:
         self.background_layer(road, state)
@@ -464,6 +538,9 @@ class OnroadView:
         map_layer = getattr(self, "map_layer", None)
         if map_layer is not None and state.alert.size != AlertSize.FULL:
           map_layer(content, state)
+        birds_eye_layer = getattr(self, "birds_eye_layer", None)
+        if birds_eye_layer is not None and state.alert.size != AlertSize.FULL:
+          birds_eye_layer(content, state)
         if state.alert.size != AlertSize.FULL:
           if placement(state.customization, "large", "cruise_limits")["enabled"]:
             self.unified_speed.render(content, state)

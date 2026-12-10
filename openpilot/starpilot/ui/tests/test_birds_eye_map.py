@@ -1,0 +1,329 @@
+import ctypes
+import math
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from openpilot.starpilot.navigation.road_tiles import EXTENT, MOTORWAY, STREET, RoadTile, TileKey, world_xy
+from openpilot.starpilot.ui import birds_eye_map as bm
+
+LAT, LON = 36.1, -115.15
+
+
+def _north_south_tile(lat=LAT, lon=LON):
+  """One tile holding a straight street running north-south through (lat, lon)."""
+  wx, wy = world_xy(lat, lon)
+  key = TileKey(14, int(wx), int(wy))
+  px = (wx - key.x) * EXTENT
+  points = np.array([(px, 0.0), (px, EXTENT * 0.5), (px, EXTENT - 1.0)], dtype=np.float32)
+  return RoadTile(key, {STREET: (points, np.array([0, 3], dtype=np.int32))})
+
+
+class _Reader:
+  def __init__(self, tiles):
+    self.tiles, self.wanted, self.jobs = {t.key: t for t in tiles}, (), 0
+
+  def want(self, keys):
+    self.wanted = tuple(keys)
+
+  def snapshot(self, keys):
+    return {k: self.tiles[k] for k in keys if k in self.tiles}
+
+  def submit(self, job):
+    self.jobs += 1
+    job()
+
+  def close(self):
+    pass
+
+
+class _Feed:
+  def __init__(self, fix):
+    self.fix, self.reads = fix, 0
+
+  def read(self):
+    self.reads += 1
+    return SimpleNamespace(fix=self.fix)
+
+
+class _Clock:
+  def __init__(self, t=100.0):
+    self.t = t
+
+  def __call__(self):
+    return self.t
+
+
+def _fix(lat=LAT, lon=LON, bearing=0.0, speed=10.0, at=100.0):
+  return SimpleNamespace(latitude=lat, longitude=lon, bearing=bearing, speed=speed, monotonic=at)
+
+
+def test_to_car_turns_north_and_east_into_forward_and_right():
+  assert bm.to_car([(10.0, 0.0)], 0.0, 0.0, 0.0) == pytest.approx(np.array([[10.0, 0.0]]))
+  assert bm.to_car([(0.0, 10.0)], 0.0, 0.0, math.pi / 2) == pytest.approx(np.array([[10.0, 0.0]]), abs=1e-9)
+  assert bm.to_car([(10.0, 0.0)], 0.0, 0.0, math.pi / 2) == pytest.approx(np.array([[0.0, -10.0]]), abs=1e-9), 'north is left when facing east'
+  assert bm.to_car([(5.0, 2.0)], 5.0, 0.0, 0.0, lateral=1.5) == pytest.approx(np.array([[0.0, 3.5]]))
+  m = bm.pose_matrix(3.0, -4.0, 0.7, lateral=0.5, turn=0.1)
+  assert (np.array([8.0, 1.0, 0.0, 1.0]) @ m.T)[:2] == pytest.approx(bm.to_car([(8.0, 1.0)], 3.0, -4.0, 0.7, 0.5, 0.1)[0])
+
+
+def test_road_at_finds_the_nearest_forward_line():
+  segments = np.array([[(0.0, 3.0), (30.0, 3.0)], [(0.0, -1.0), (30.0, 1.0)], [(12.0, -20.0), (12.0, 20.0)]])
+  y, angle = bm.road_at(segments)
+  assert y == pytest.approx(-1.0 + 2.0 * 12.0 / 30.0) and angle == pytest.approx(math.atan(2.0 / 30.0))
+  assert bm.road_at(segments[2:]) is None, 'a cross street is not the road ahead'
+  assert bm.road_at(np.empty((0, 2, 2))) is None
+
+
+def test_underlay_builds_each_tile_once_off_the_render_path_and_places_its_street_under_the_car():
+  clock, reader = _Clock(), _Reader([_north_south_tile()])
+  feed = _Feed(_fix(bearing=0.0, speed=0.0))
+  underlay = bm.MapUnderlay(reader=reader, feed=feed, clock=clock)
+  underlay.decorate = lambda anchor: 'drawn'
+  (anchor, pose), = underlay.update()
+  assert anchor.drawn == 'drawn' and reader.jobs == 1
+  (road_class, line), = anchor.lines
+  car = bm.to_car(line, *pose)
+  assert road_class == STREET and np.abs(car[:, 1]).max() < 0.5, 'the street runs straight ahead'
+  feed.fix = _fix(lat=LAT + 200.0 / 111_000, bearing=0.0, speed=0.0)
+  for step in range(1, 4):
+    clock.t = 100.0 + step
+    (again, moved), = underlay.update()
+  assert again is anchor and reader.jobs == 1, 'driving on never rebuilds a tile'
+  assert moved[0] - pose[0] == pytest.approx(200.0, abs=2.0)
+
+
+def test_underlay_reads_gps_at_10_hz_and_dead_reckons_between():
+  clock = _Clock()
+  feed = _Feed(_fix(bearing=90.0, speed=20.0, at=99.5))
+  underlay = bm.MapUnderlay(reader=_Reader([_north_south_tile()]), feed=feed, clock=clock)
+  (_, (n0, e0, bearing)), = underlay.update()
+  assert bearing == pytest.approx(math.pi / 2)
+  clock.t = 100.05
+  (_, (n1, e1, _)), = underlay.update()
+  assert feed.reads == 1 and e1 - e0 == pytest.approx(1.0, abs=0.01) and n1 == pytest.approx(n0)
+  feed.fix = _fix(bearing=200.0, speed=0.3, at=100.2)
+  clock.t = 100.2
+  assert underlay.update()[0][1][2] == pytest.approx(math.pi / 2), 'a creeping bearing is noise'
+  feed.fix = None
+  clock.t = 100.4
+  assert underlay.update() is None
+  assert bm.MapUnderlay(reader=_Reader([]), feed=_Feed(_fix(bearing=None)), clock=_Clock()).update() is None
+
+
+def test_far_tiles_are_not_placed():
+  far = _north_south_tile(lat=LAT + 0.05)
+  underlay = bm.MapUnderlay(reader=_Reader([far]), feed=_Feed(_fix(speed=0.0)), clock=_Clock())
+  assert underlay.update() == []
+
+
+def test_map_ops_draw_major_roads_last_and_alignment_eases_onto_the_model_road():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  line = np.array([(-50.0, 4.0), (0.0, 4.0), (60.0, 4.0)])
+  anchor = bm.Anchor(0.0, 0.0, 1.0, ((MOTORWAY, line), (STREET, line + 20.0)), bm.segments_of([(MOTORWAY, line)]))
+  cells = ber._map_cells(anchor)
+  assert cells.layers[-1][0] == MOTORWAY, 'major roads draw last'
+  fills = [(c, layer) for c, layer in cells.layers if c < ber.MAP_EDGE_KEY]
+  curbs = [c for c, _ in cells.layers if c >= ber.MAP_EDGE_KEY]
+  assert sum(len(layer) for _, layer in fills) == len(cells.centres) + 1, 'one strip per cell and class'
+  assert sorted(curbs) == sorted(ber.MAP_EDGE_KEY + c for c, _ in fills), 'each class has its curb layer'
+  assert cells.layers.index(next(x for x in cells.layers if x[0] < ber.MAP_EDGE_KEY)) == len(curbs), 'curbs under all asphalt'
+  assert [key for *_, key in cells.calls] == [c for c, layer in cells.layers for _ in layer], 'flat calls keep the draw order'
+  assert len(cells.cell_of) == len(cells.calls)
+  view, _ = _renderer_with_scene()
+  edge = np.ones_like(view.scene.grid)
+  view.scene.edges = [edge * -5.0, edge * 5.0]
+  for _ in range(200):
+    lateral, turn = view._map_alignment(view.scene, [(anchor, (0.0, 0.0, 0.0))])
+  assert lateral == pytest.approx(-4.0, abs=0.05) and abs(turn) < 1e-6
+
+
+def test_map_lines_are_cut_into_cells_and_each_cells_pieces_join_into_one_strip():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  long_road = ber._densify(np.array([(0.0, 0.0), (450.0, 0.0)]), ber.MAP_CELL / 2)
+  pieces = [long_road[lo:hi] for lo, hi in ber._cuts(long_road, ber.MAP_CELL)]
+  assert len(pieces) >= 4 and all(np.ptp(p[:, 0]) <= ber.MAP_CELL + 1e-6 for p in pieces)
+  assert pieces[0][0, 0] == 0.0 and pieces[-1][-1, 0] == 450.0
+  assert all(a[-1].tolist() == b[0].tolist() for a, b in zip(pieces[:-1], pieces[1:], strict=True)), 'no gaps'
+  bend = np.array([(x, 0.002 * max(x, 0.0) ** 2) for x in np.arange(-150.0, 150.0, 5.0)])
+  cells = ber._map_cells(bm.Anchor(0.0, 0.0, 1.0, ((STREET, bend),), bm.segments_of([(STREET, bend)])))
+  ends = [np.frombuffer((ctypes.c_float * (n * 2)).from_address(ptr), dtype=np.float32).reshape(-1, 2)
+          for c, layer in cells.layers if c < ber.MAP_EDGE_KEY for _, (_, ptr, n) in layer]
+  assert len(ends) >= 2
+  tails = {tuple(np.round(v, 3)) for strip in ends for v in (strip[-2], strip[-1])}
+  heads = [tuple(np.round(v, 3)) for strip in ends for v in (strip[0], strip[1])]
+  assert sum(head in tails for head in heads) == 2 * (len(ends) - 1), 'pieces meet edge to edge on a curve'
+  lines = [(STREET, np.array([(10.0, 10.0), (10.0, 60.0)])), (STREET, np.array([(30.0, 10.0), (30.0, 60.0)]))]
+  cells = ber._map_cells(bm.Anchor(0.0, 0.0, 1.0, tuple(lines), bm.segments_of(lines)))
+  ((_, layer),) = [x for x in cells.layers if x[0] < ber.MAP_EDGE_KEY]
+  assert len(layer) == 1 and layer[0][1][2] == 2 * 2 + 2 + 2 * 2, 'two ribbons and a two-vertex bridge in one call'
+  assert cells.radii[0] >= np.hypot(25.0, 25.0)
+
+
+def test_the_route_near_the_car_is_cut_once_and_placed_like_a_tile():
+  clock = _Clock()
+  feed = _Feed(_fix(bearing=0.0, speed=0.0))
+  underlay = bm.MapUnderlay(reader=_Reader([_north_south_tile()]), feed=feed, clock=clock)
+  assert underlay.route(((LAT, LON), (LAT + 0.01, LON))) is None, 'nothing before the first fix'
+  underlay.update()
+  route = tuple((LAT + i * 0.002, LON) for i in range(-20, 21))  # 0.002 deg ~ 222 m: the car sits on it
+  (anchor, pose) = underlay.route(route)
+  (road_class, line), = anchor.lines
+  assert road_class == bm.LINK and np.hypot(*line.T).max() < bm.ROUTE_REACH_M + 250.0, 'only the route near the car'
+  car = bm.to_car(line, *pose)
+  assert np.abs(car[:, 1]).max() < 1.0 and car[:, 0].min() < 0 < car[:, 0].max(), 'the route runs straight through the car'
+  assert underlay.route(route)[0] is anchor, 'kept while the car stays close'
+  feed.fix = _fix(lat=LAT + 800.0 / 111_000, bearing=0.0, speed=0.0)
+  clock.t += 1.0
+  underlay.update()
+  assert underlay.route(route)[0] is not anchor, 'cut again once the car has moved on'
+  assert underlay.route(()) is None
+
+
+def test_map_matching_snaps_the_car_onto_its_road():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  far = np.array([(-50.0, 40.0), (60.0, 40.0)])  # 40 m to the side: beyond any GPS error
+  near = np.array([(-50.0, 15.0), (60.0, 21.0)])  # 15 m right of the GPS fix and angled 3 degrees
+  def placed(*lines):
+    anchor = bm.Anchor(0.0, 0.0, 1.0, tuple((MOTORWAY, l) for l in lines), bm.segments_of([(MOTORWAY, l) for l in lines]))
+    return [(anchor, (0.0, 0.0, 0.0))]
+  view, _ = _renderer_with_scene()
+  now = [0.0]
+  view.clock = lambda: now[0]
+  view.scene.v_ego = 10.0
+  view.scene.edges = []
+  view._map_alignment(view.scene, placed(far))
+  assert not view._map_locked, 'no road near enough: not matched, so not shown'
+  lateral, turn = view._map_alignment(view.scene, placed(far, near))
+  assert view._map_locked, 'stopped or without a model road it still matches'
+  y0 = 15.0 + 50.0 * 6.0 / 110.0
+  assert turn == pytest.approx(-math.atan(6.0 / 110.0)) and lateral == pytest.approx(-ber.MAP_LANE_OFFSET - y0), \
+    'the first match snaps: the car half a lane right of the road centre, turned to the road'
+  edge = np.ones_like(view.scene.grid)
+  view.scene.edges = [edge * -5.0, edge * 5.0]
+  for _ in range(300):
+    lateral, turn = view._map_alignment(view.scene, placed(np.array([(-50.0, 4.0), (60.0, 4.0)])))
+  assert lateral == pytest.approx(-4.0, abs=0.05), 'with a model road, its centre picks the lane'
+  view.scene.edges = []
+  now[0] += ber.MAP_LOCK_LOST_S + 0.1
+  view._map_alignment(view.scene, placed(far))
+  assert not view._map_locked, 'moving without a match for a while hides it again'
+
+
+def test_traffic_controls_show_only_on_the_cars_own_road_one_per_intersection():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  from openpilot.starpilot.navigation.building_tiles import STOP_SIGN, TRAFFIC_SIGNALS, YIELD_SIGN
+  road = np.array([(-50.0, 0.0), (99.0, 0.0)])         # straight ahead (north, east)
+  side = np.array([(40.0, 3.0), (40.0, 60.0)])          # a side street off to the right
+  anchor = bm.Anchor(0.0, 0.0, 1.0, ((STREET, road), (STREET, side)), bm.segments_of([(STREET, road), (STREET, side)]))
+  controls = np.array([
+    (TRAFFIC_SIGNALS, 60.0, 0.5),    # on the road
+    (TRAFFIC_SIGNALS, 75.0, 1.0),    # the same intersection's other approach: one light
+    (STOP_SIGN, 40.0, 12.0),         # the side street's stop sign: not for this car
+    (YIELD_SIGN, 90.0, -1.0),
+    (STOP_SIGN, -10.0, 0.0),         # behind
+  ], dtype=np.float32)
+  mesh = SimpleNamespace(controls=controls)
+
+  class Underlay:
+    def buildings(self):
+      return [(mesh, (0.0, 0.0, 0.0))]
+  view, _ = _renderer_with_scene()
+  view.scene.v_ego = 10.0
+  view.scene.edges = []
+  view._map_alignment(view.scene, [(anchor, (0.0, 0.0, 0.0))])
+  view.map_underlay, view._map_vis, view._map_shift = Underlay(), 1.0, (0.0, 0.0)
+  places = view._control_places(view.scene, view.view_config())
+  assert [cls for cls, _, _, _ in places] == [TRAFFIC_SIGNALS, YIELD_SIGN]
+  assert places[0][1] == pytest.approx(60.0, abs=0.1) and len(places) == ber.CONTROL_MAX
+  view.scene.stop_d = 52.0
+  assert view._control_places(view.scene, view.view_config())[0][1] == 60.0, 'the mapped post stays put when the planned stop moves'
+  view._map_vis = 0.0
+  assert view._control_places(view.scene, view.view_config()) == [], 'not while the map is hidden'
+
+
+def test_mapd_lane_count_is_per_direction():
+  from openpilot.starpilot.ui.onroad_map import lanes_each_way
+  assert lanes_each_way(SimpleNamespace(lanes=3, oneWay=True, tileLoaded=True)) == 3
+  assert lanes_each_way(SimpleNamespace(lanes=5, oneWay=False, tileLoaded=True)) == 2, 'centre turn lane to neither'
+  assert lanes_each_way(SimpleNamespace(lanes=0, oneWay=True, tileLoaded=True)) == 0
+  assert lanes_each_way(SimpleNamespace(lanes=4, oneWay=True, tileLoaded=False)) == 0
+
+
+def test_mapd_lanes_beyond_the_models_are_added_on_the_side_with_room():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  view, _ = _renderer_with_scene()
+  scene = view.scene
+  ones = np.ones_like(scene.grid)
+  scene.lanes = [ones * y for y in (-5.4, -1.8, 1.8, 5.4)]
+  scene.lane_probs = np.array([0.6, 0.95, 0.95, 0.6])
+  scene.edges = [ones * -7.0, ones * 14.0]           # room for two more lanes on one side only
+  assert ber.BirdsEyeRenderer._map_lane_lines(scene, 3) == [], 'the model already shows three lanes'
+  added = ber.BirdsEyeRenderer._map_lane_lines(scene, 5)
+  assert [outer for _, outer in added] == [3, 3]
+  assert [float(line[0]) for line, _ in added] == pytest.approx([9.0, 12.6])
+  added = ber.BirdsEyeRenderer._map_lane_lines(scene, 8)
+  assert len(added) == 2, 'never past the road edge, whatever the count says'
+  scene.edges = []
+  assert ber.BirdsEyeRenderer._map_lane_lines(scene, 5) == [], 'no edges: nowhere to put them'
+
+
+def test_mapped_signal_stays_red_when_the_model_would_drive(monkeypatch):
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_data import _nav_view
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import RECT
+  from openpilot.starpilot.navigation.building_tiles import TRAFFIC_SIGNALS
+  renderer, reference = _nav_view()
+  renderer.scene.should_stop = False
+  renderer._map_vis = 1.0
+  monkeypatch.setattr(renderer, '_control_places', lambda *_: [(TRAFFIC_SIGNALS, 25.0, 3.0, 1)])
+  for name in ('draw_rectangle', 'draw_rectangle_rounded'):
+    monkeypatch.setattr(ber.rl, name, lambda *args: None)
+  lamps = []
+  monkeypatch.setattr(ber.rl, 'draw_circle_v', lambda pos, r, color: lamps.append((color.r, color.g, color.b)))
+  renderer._traffic_controls(renderer.scene, RECT, reference.view)
+  assert len(lamps) == 3 and lamps[0][0] == 255 and max(lamps[2]) < 64
+  renderer.clock_ns = lambda: 100
+  renderer._green_notice_until_ns = 101
+  renderer._traffic_controls(renderer.scene, RECT, reference.view)
+  assert lamps[-1][1] == 220
+  renderer.clock_ns = lambda: 101
+  renderer._traffic_controls(renderer.scene, RECT, reference.view)
+  assert max(lamps[-1]) < 64
+
+
+def test_sparse_navigation_route_crossing_the_car_is_preserved():
+  ax, ay = bm.world_xy(LAT, LON)
+  anchor = bm.route_anchor(((LAT - 0.05, LON), (LAT + 0.05, LON)), ax, ay)
+  (_, line), = anchor.lines
+  assert line[0, 0] == pytest.approx(-bm.ROUTE_REACH_M)
+  assert line[-1, 0] == pytest.approx(bm.ROUTE_REACH_M)
+
+
+def test_sign_jitter_is_held_without_delaying_a_new_sign():
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  view, _ = _renderer_with_scene()
+  clock = _Clock()
+  view.clock = clock
+  assert view._sign_x('A', 140.) == 140.
+  clock.t += 0.05
+  assert view._sign_x('A', 141.5) == 140.
+  assert view._sign_x('B', 155.) == 155.
+  clock.t += 0.05
+  assert 140. < view._sign_x('A', 148.) < 148.
+
+
+def test_heading_eases_across_north():
+  clock = _Clock()
+  feed = _Feed(_fix(bearing=359.0))
+  underlay = bm.MapUnderlay(reader=_Reader([_north_south_tile()]), feed=feed, clock=clock)
+  underlay.update()
+  feed.fix = _fix(bearing=1.0, at=100.2)
+  clock.t = 100.2
+  bearing = underlay.update()[0][1][2]
+  assert 359.0 < math.degrees(bearing) < 360.0

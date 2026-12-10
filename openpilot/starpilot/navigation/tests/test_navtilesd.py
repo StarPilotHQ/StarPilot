@@ -371,3 +371,24 @@ def test_environment_passes_the_google_key_only_while_google_is_chosen():
     settings["mapProvider"] = "mapbox"
     env = navtilesd._environment(sm, owner, True, 0)
   assert env.google_key == "" and env.token == "pk.test"
+
+
+def test_building_tiles_are_fetched_near_the_car_only_while_the_3d_view_is_on(tmp_path, monkeypatch):
+  from openpilot.starpilot.navigation import building_tiles
+  from openpilot.starpilot.navigation.tests.test_building_tiles import HOUSE, building_mvt
+  d = daemon(tmp_path, Session(body=building_mvt([([HOUSE], {"height": 9.0})])))
+  d.buildings_root = tmp_path / "buildings"
+  d.urgent.clear()
+  monkeypatch.setattr(d, "_urgent_job", lambda: None)
+  monkeypatch.setattr(d, "_route_job", lambda: None)
+  env = Environment(token="pk.test", network="cellular", onroad=True, position=(36.1147, -115.1728), bearing=0.0)
+  assert d.step(env) is None, "3D view off: no building requests"
+  env.buildings = True
+  run(d, env)
+  keys = building_tiles.wanted_tiles(36.1147, -115.1728)
+  assert keys and all(building_tiles.tile_path(d.buildings_root, key).is_file() for key in keys)
+  tile = building_tiles.decode_building_tile(keys[0], building_tiles.tile_path(d.buildings_root, keys[0]).read_bytes())
+  assert tile.heights.tolist() == [9.0]
+  before = len(d.fetcher.session.urls)
+  run(d, env)
+  assert len(d.fetcher.session.urls) == before, "stored tiles are not fetched again"

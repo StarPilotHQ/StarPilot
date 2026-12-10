@@ -197,6 +197,9 @@ class StarShellSession(TeslaSpeedActions):
       self.view = ShellView(self.fonts, Path(__file__).parents[2] / "selfdrive/assets",
                             camera_layer=camera_layer,
                             pip_layer=self._render_pip)
+      # "Black screen while StarPort streams": the lease StarPort keeps fresh while its drive view reaches the car.
+      from openpilot.starpilot.system.starport.projection_stream_lease import StreamLeaseReader
+      self.view.onroad.streaming_blackout = StreamLeaseReader()
       self.view.onroad.driver_monitor_layer = self._render_driver_monitor
       self._driver_monitor_layer = None
       if profile == Profile.COMPACT:
@@ -215,6 +218,10 @@ class StarShellSession(TeslaSpeedActions):
           finally:
             rl.rl_pop_matrix()
         self.view.onroad.extra_overlays = gpu_layer
+        # Galaxy's "Birds-eye view instead of camera"; nothing is built until a frame needs it.
+        from openpilot.starpilot.ui.onroad_drive_render import DriveRenderLayer
+        self.view.onroad.drive_render = DriveRenderLayer(self.fonts, ui_state)
+        gui_app.add_render_prepare(self.view.onroad.drive_render.prepare, self.view.onroad.drive_render.close)
     except Exception:
       self.fonts.close()
       raise
@@ -275,6 +282,8 @@ class StarShellSession(TeslaSpeedActions):
                             native_panels=NATIVE_SETTINGS_PANELS if profile == Profile.LARGE and settings_layer is not None else ())
     if profile == Profile.LARGE:
       self.view.onroad.pressed_action = lambda: self.input.onroad.pressed_action
+    # The black streaming screen draws no layout widgets, so the wheel's and the follow distance's places take no taps.
+    self.input.onroad.widgets_hidden = self._widgets_hidden
     self.selected = Destination.STAR
     self.sidebar_expanded = True
     self._onroad_page_width = 2160.0
@@ -395,6 +404,14 @@ class StarShellSession(TeslaSpeedActions):
     self._driver_monitor_layer.render(state, monitor=monitor, driver=driver,
                                       fresh=monitor is not None and driver is not None,
                                       onroad=ui_state.is_onroad(), top_icons=top_icons)
+
+  def _streaming_blackout(self, state) -> bool:
+    """The onroad view is black with alerts only this frame: StarPort is streaming and the owner chose that."""
+    active = getattr(getattr(self.view, "onroad", None), "streaming_blackout_active", None)
+    return active is not None and active(state) is True
+
+  def _widgets_hidden(self, state) -> bool:
+    return self._streaming_blackout(state)
 
   def _favorite_actions(self):
     return self._resolve_favorite_actions()
@@ -1556,7 +1573,8 @@ class StarShellSession(TeslaSpeedActions):
         snapshot = replace(snapshot, onroad=self.favorites.present(snapshot.onroad))
     else:
       self.favorites.cancel()
-    if mode != ShellMode.ONROAD or not snapshot.onroad.camera_available:
+    # The black streaming screen draws no camera and no borders, so the PiP cameras and their warnings close with it.
+    if mode != ShellMode.ONROAD or not snapshot.onroad.camera_available or self._streaming_blackout(snapshot.onroad):
       self.pip_warning.close()
       self._pip_signals_cache = None
       self._pip_saved = None
@@ -1825,7 +1843,8 @@ class StarShellSession(TeslaSpeedActions):
     self.input.press(x, y, now, self._input_snapshot(mode))
     self._onroad_claimed = mode == ShellMode.ONROAD and self.input.onroad.claimed
     if mode == ShellMode.ONROAD and not self.input.onroad.claimed:
-      if self.view.onroad.navigation.press(x, y, snapshot.onroad):
+      # The black streaming screen draws no navigation card, so its place takes no taps.
+      if not self._widgets_hidden(snapshot.onroad) and self.view.onroad.navigation.press(x, y, snapshot.onroad):
         self._navigation_claimed = True
         self.input.cancel()
         return
@@ -1922,6 +1941,8 @@ class StarShellSession(TeslaSpeedActions):
       self.bluetooth_source.close()
     self.pip_warning.close()
     self.pip_renderer.close()
+    if (layer := getattr(getattr(self.view, "onroad", None), "drive_render", None)) is not None:
+      layer.close()
     if self.model_source is not None:
       self.model_source.close()
       self.model_source = None

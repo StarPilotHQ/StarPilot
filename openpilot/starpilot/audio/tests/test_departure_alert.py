@@ -184,13 +184,19 @@ def test_defaults_skip_perception_and_never_mutate_settings(tmp_path):
   assert all(not Path(params.get_param_path(k)).exists() for k in KEYS)
 
 
-@pytest.mark.parametrize('kind,prefix_noise', [(1, False), (1, True), (2, False), (2, True)])
+@pytest.mark.parametrize('kind,prefix_noise', [(1, False), (1, True), (2, False), (2, True), (0, False)])
 def test_existing_scene_projector_drives_each_notice_without_control_changes(tmp_path, kind, prefix_noise):
   import numpy as np
   from openpilot.starpilot.conditional_mode.tests.test_projection import FakeSubMaster, serialized_scene
 
   params = Params(str(tmp_path))
-  Path(params.get_param_path(KEYS[kind - 1])).write_bytes(b'1')
+  if kind == 0:
+    import json
+    from openpilot.starpilot.ui.onroad_customization import PARAM_KEY, default_document
+    Path(params.get_param_path(PARAM_KEY)).write_text(json.dumps(dict(default_document(), driveRender=True)))
+    kind = 1
+  else:
+    Path(params.get_param_path(KEYS[kind - 1])).write_bytes(b'1')
   owner = DepartureNotifications(params)
   cp = NS(openpilotLongitudinalControl=True, pcmCruise=False, carFingerprint='HYUNDAI_IONIQ_6', passive=False, dashcamOnly=False, notCar=False)
   planner = NS(mpc=NS(params=np.array([[0.0, 0.0, 0.0, 0.0, 1.45]])))
@@ -358,3 +364,10 @@ def test_stopped_physical_lead_departure_does_not_need_moving_control_tracking(t
   else:
     assert not emitted
   np.testing.assert_array_equal(planner.mpc.params, before)
+
+def test_muted_chime_keeps_visual_observation(delivery):
+  from openpilot.starpilot.audio.departure_alert import departure_observation
+  sm, cs, kwargs = delivery
+  kwargs.pop('enabled')
+  assert departure_observation(sm, cs, **kwargs) == (1, NOW - 50000000)
+  assert not departure_alerts(sm, cs, enabled=(False, False), **kwargs)

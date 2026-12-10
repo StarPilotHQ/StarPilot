@@ -2239,6 +2239,8 @@ class Supervisor:
       if session.focused:
         source.demand(1.0)
       else:
+        # Frames are requested only while focused. Give the renderer its normal grace period on return.
+        last_fresh = now
         source.release_demand()
       touch = getattr(session, "touch", None)
       if touch is not None:
@@ -2284,6 +2286,8 @@ class Supervisor:
           # The UI stopped producing frames (e.g. the offroad render budget ran
           # out). Say so on the car instead of freezing on an old image.
           text = "Starting StarPilot" if source.waiting_for_first_frame else "StarPilot display unavailable"
+          if last_unavailable < last_fresh:
+            self.log("projection_frame_gap", view=source.label, gap_ms=round((now - last_fresh) * 1000))
           if text not in unavailable:
             unavailable[text] = self._unavailable_frame(source.request, text)
           encoded = self._encode(encoder, encoder.encode_rgba, unavailable[text], True, recoveries)

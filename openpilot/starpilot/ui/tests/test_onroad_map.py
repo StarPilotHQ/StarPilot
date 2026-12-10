@@ -975,3 +975,44 @@ def test_google_layer_is_off_unless_google_is_chosen(tmp_path):
   assert chosen_key(path) == ""
   path.write_text(json.dumps({"mapProvider": "google", "googleKey": "AIzaSyFixtureKey_0123456789abcdef"}))
   assert chosen_key(path) == "AIzaSyFixtureKey_0123456789abcdef"
+
+
+def test_composition_reuses_only_unchanged_layers(tmp_path, monkeypatch):
+  overlay = MapOverlay(tmp_path)
+  draws = []
+  monkeypatch.setattr(overlay, '_compose_layer', lambda w, h, guidance: draws.append(guidance))
+  try:
+    overlay._canvas = overlay._canvas_request = object()
+    overlay._world = (1., 2.)
+    overlay._compose(400, 300)
+    overlay._compose(400, 300)
+    assert draws == [False, True]
+    draws.clear()
+    overlay._world = (2., 3.)
+    overlay._compose(400, 300)
+    assert draws == [False]
+    draws.clear()
+    overlay._bearing += 1
+    overlay._compose(400, 300)
+    assert draws == [False, True]
+    draws.clear()
+    overlay._route(((1., 2.), (3., 4.)))
+    overlay._compose(400, 300)
+    overlay._world = (3., 4.)
+    overlay._compose(400, 300)
+    assert draws == [True, False, True]
+  finally:
+    overlay._canvas = None
+    overlay.close()
+
+
+def test_cached_guidance_matches_full_resolution_redraw(gl, tmp_path, monkeypatch):
+  cached = render_overlay(gl, tmp_path / "cached", bearing=27.0)
+
+  def redraw(overlay, width, height):
+    overlay._compose_layer(width, height, False)
+    overlay._compose_layer(width, height, True)
+
+  monkeypatch.setattr(MapOverlay, "_compose", redraw)
+  reference = render_overlay(gl, tmp_path / "reference", bearing=27.0)
+  assert np.array_equal(cached, reference)

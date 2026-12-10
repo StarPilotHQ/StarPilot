@@ -4,7 +4,7 @@ The only process that requests map tiles. The renderer reads tiles from disk
 and never touches the network, so a slow or metered connection can never stall
 a frame. Priorities, highest first:
 
-  1. Tiles around the car and ahead of it, while the map overlay is on a layout.
+  1. Tiles around the car and ahead of it, while the map overlay or the birds-eye view is on.
   2. The active route's corridor.
   3. Offline areas, only on Wi-Fi or Ethernet.
 
@@ -25,6 +25,7 @@ from pathlib import Path
 
 import requests
 
+from openpilot.starpilot.navigation import building_tiles
 from openpilot.starpilot.navigation.google_tiles import GoogleTiles
 from openpilot.starpilot.navigation.offline_roads import (
   AREA_REFRESH_SECONDS, CACHE_MAX_BYTES, DRIVEN_MAX_BYTES, SAVED_MAX_BYTES, OfflineState, TileStore, Usage, area_tiles,
@@ -54,6 +55,7 @@ class Environment:
   network: str = "offline"          # offline, cellular, wifi
   onroad: bool = False
   map_enabled: bool = False
+  buildings: bool = False           # the 3D drive render is on: fetch building footprints around the car
   position: tuple[float, float] | None = None
   bearing: float | None = None
   route: list[tuple[float, float]] = field(default_factory=list)
@@ -103,6 +105,30 @@ class Fetcher:
 
   def fetch(self, key: TileKey, token: str) -> bytes | None:
     """Encoded road tile, or None after recording why it could not be fetched."""
+    data = self.download(key, token)
+    if data is None:
+      return None
+    try:
+      roads = decode_mvt_roads(data) if data else {}
+    except (TileFormatError, OSError, EOFError, ValueError):
+      return None
+    self.failure = None
+    return encode_road_tile(roads)
+
+  def fetch_buildings(self, key: TileKey, token: str) -> bytes | None:
+    """Encoded building and traffic-control tile (a z15 key), or None after recording why it could not be fetched."""
+    data = self.download(key, token)
+    if data is None:
+      return None
+    try:
+      buildings, controls = building_tiles.decode_mvt_details(data) if data else ([], [])
+    except (TileFormatError, OSError, EOFError, ValueError):
+      return None
+    self.failure = None
+    return building_tiles.encode_building_tile(buildings, controls)
+
+  def download(self, key: TileKey, token: str) -> bytes | None:
+    """The raw vector tile (b"" where nothing is mapped), or None after recording why it could not be fetched."""
     if self.blocked or not token:
       return None
     if self.usage is not None:
@@ -144,12 +170,7 @@ class Fetcher:
       data = b""          # nothing mapped here (open water): store an empty tile so it is not asked again
     elif status != 200:
       return None
-    try:
-      roads = decode_mvt_roads(data) if data else {}
-    except (TileFormatError, OSError, EOFError, ValueError):
-      return None
-    self.failure = None
-    return encode_road_tile(roads)
+    return data
 
 
 class AreaProgress:
@@ -225,6 +246,8 @@ class TileDaemon:
     self.storage_retry_after = 0.0
     self.saved_full_at: int | None = None
     self.sizes = dict.fromkeys(("saved", "driven", "cache"), 0)
+    self.buildings_root = building_tiles.buildings_root()
+    self.building_retry: dict[TileKey, float] = {}
 
   # ---- planning
 
@@ -328,6 +351,8 @@ class TileDaemon:
       elif self.fetcher.blocked:
         self.urgent.appendleft(key)
       return 0.0
+    if self._building_step(env):
+      return 0.0
     key = self._route_job()
     if key is not None:
       data = self.fetcher.fetch(key, env.token)
@@ -385,6 +410,20 @@ class TileDaemon:
       return 0.0
     return None
 
+  def _building_step(self, env: Environment) -> bool:
+    """Fetch one missing building tile near the car while the 3D drive render is on. True when one was tried."""
+    if not env.buildings or env.position is None:
+      return False
+    now = self.clock()
+    for key in building_tiles.wanted_tiles(*env.position):
+      if now < self.building_retry.get(key, 0.0) or building_tiles.tile_path(self.buildings_root, key).is_file():
+        continue
+      data = self.fetcher.fetch_buildings(key, env.token)
+      if data is None or not building_tiles.write_tile(self.buildings_root, key, data):
+        self.building_retry[key] = now + SERVER_BACKOFF_S
+      return True
+    return False
+
   def sweep_saved(self) -> None:
     """Tiles of deleted areas become ordinary cache."""
     if not self.sweep_needed:
@@ -412,6 +451,7 @@ class TileDaemon:
     self.sizes["cache"] = self.store.trim("cache", CACHE_MAX_BYTES)
     self.sizes["driven"] = self.store.trim("driven", DRIVEN_MAX_BYTES)
     self.sizes["saved"] = self.store.size("saved")
+    building_tiles.trim(self.buildings_root)
     self.usage.flush()
 
   def status(self, env: Environment, *, force: bool = False) -> None:
@@ -448,8 +488,25 @@ def _map_enabled() -> bool:
   from openpilot.starpilot.navigation.offline_roads import read_json
   document = read_json(Path(DOCUMENT_PATH), 1 << 16)
   try:
-    return bool(document["widgets"]["nav_map"]["enabled"])
+    if document["widgets"]["nav_map"]["enabled"]:
+      return True
   except (TypeError, KeyError):
+    pass
+  # The birds-eye view lays the road network under its road.
+  try:
+    from openpilot.common.params import Params
+    from openpilot.starpilot.ui import drive_render
+    return drive_render.read(Params())
+  except Exception:
+    return False
+
+
+def _drive_render_enabled() -> bool:
+  try:
+    from openpilot.common.params import Params
+    from openpilot.starpilot.ui import drive_render
+    return drive_render.read(Params())
+  except Exception:
     return False
 
 
@@ -497,13 +554,14 @@ def main() -> None:
   owner = NavigationOwner()
   from openpilot.starpilot.gps.source import GPS_SERVICES
   sm = messaging.SubMaster(["deviceState", *GPS_SERVICES])
-  map_enabled, layout_checked = False, -math.inf
+  map_enabled, buildings, layout_checked = False, False, -math.inf
   while True:
     sm.update(0)
     now = time.monotonic()
     if now - layout_checked > LAYOUT_CHECK_S:
-      layout_checked, map_enabled = now, _map_enabled()
+      layout_checked, map_enabled, buildings = now, _map_enabled(), _drive_render_enabled()
     env = _environment(sm, owner, map_enabled, time.monotonic_ns())
+    env.buildings = buildings
     daemon.plan(env)
     daemon.maintain()
     idle = False

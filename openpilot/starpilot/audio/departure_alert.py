@@ -88,7 +88,9 @@ class DepartureNotifications:
     if now >= self.next_refresh:
       self.next_refresh = now + 1_000_000_000
       values = [read_saved(self.params, k, 8) for k in (*KEYS, 'SafeMode')]
+      from openpilot.starpilot.ui import drive_render
       enabled = tuple(raw == b'1' and readable for raw, readable in values[:2])
+      enabled = (enabled[0] or drive_render.read(self.params), enabled[1])
       safe, readable = values[2]
       if not readable or safe not in (None, b'0'):
         enabled = (False, False)
@@ -162,29 +164,37 @@ class DepartureNotifications:
       return (0, 0)
 
 
-def departure_alerts(sm, cs, *, enabled, now_ns, car_ns, car_valid):
+def departure_observation(sm, cs, *, now_ns, car_ns, car_valid):
   try:
     name = 'starpilotLongitudinalPlan'
     if not car_valid or not cs.canValid or cs.canTimeout or not cs.standstill or cs.gasPressed or str(cs.gearShifter) != 'drive':
-      return []
+      return None
     if not 0 < car_ns <= now_ns or now_ns - car_ns > 150_000_000 or not sm.all_checks([name, 'deviceState']):
-      return []
+      return None
     value, device = sm[name], sm['deviceState']
     stamp, device_ns = int(sm.logMonoTime[name]), int(sm.logMonoTime['deviceState'])
     kind, event_ns = int(value.departureAlertKind), int(value.departureAlertMonoTime)
-    if (kind not in (1, 2) or not enabled[kind - 1] or value.version != 1 or not device.started or
+    if (kind not in (1, 2) or value.version != 1 or not device.started or
         value.driveStartMonoTime != device.startedMonoTime or
         not 0 < device.startedMonoTime < value.modelMonoTime <= value.sourcePlanMonoTime == stamp <= now_ns or
         now_ns - stamp > 150_000_000 or now_ns - value.modelMonoTime > 250_000_000 or
         not 0 < device_ns <= now_ns or now_ns - device_ns > 2_000_000_000 or
         not device.startedMonoTime < event_ns <= value.modelMonoTime or not 0 <= now_ns - event_ns < DURATION_NS):
-      return []
+      return None
     for service, limit in ((name, 150_000_000), ('deviceState', 2_000_000_000)):
       receipt = int(sm.recv_time[service] * 1e9)
       if not device.startedMonoTime < receipt <= now_ns or now_ns - receipt > limit:
-        return []
+        return None
   except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RuntimeError):
+    return None
+  return kind, event_ns
+
+
+def departure_alerts(sm, cs, *, enabled, now_ns, car_ns, car_valid):
+  observation = departure_observation(sm, cs, now_ns=now_ns, car_ns=car_ns, car_valid=car_valid)
+  if observation is None or not enabled[observation[0] - 1]:
     return []
+  kind, event_ns = observation
   from openpilot.selfdrive.selfdrived.events import Alert, AlertSize, AlertStatus, AudibleAlert, Priority, VisualAlert
   alert = Alert('Green Light' if kind == 1 else 'Lead Vehicle Departing', '', AlertStatus.userPrompt,
                 AlertSize.small, Priority.LOW, VisualAlert.none, AudibleAlert.prompt, (DURATION_NS - (now_ns - event_ns)) / 1e9)
