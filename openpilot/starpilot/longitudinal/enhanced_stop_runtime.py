@@ -16,6 +16,7 @@ from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFra
 from openpilot.starpilot.model_geometry import road_curvature, standstill_clear_horizon, standstill_release_speed
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.longitudinal.stop_resume import StopResume
+from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible, kona_eligible
 from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STOP_MAX_AGE_NS, StopConfirmation
 
@@ -23,6 +24,24 @@ from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STO
 KEY = 'ForceStops'
 OFFSET_KEY = 'ForceStopDistanceOffset'
 SOURCE_AGE_NS = 150_000_000
+DEPARTURE_MAX_DISTANCE = 12.0
+DEPARTURE_MAX_LATERAL = 1.0
+DEPARTURE_MIN_SPEED = 0.3
+DEPARTURE_MIN_ACCEL = 0.15
+DEPARTURE_MIN_MODEL_ACCEL = 0.1
+DEPARTURE_CONFIRM_NS = 200_000_000
+
+
+def lead_departing(lead, model, car) -> bool:
+  """A stopped Corolla's radar lead pulling away while the model plans to go."""
+  try:
+    values = (float(lead.dRel), float(lead.yRel), float(lead.vLead), float(lead.aLeadK), float(model.action.desiredAcceleration))
+    return bool(car.standstill is True and lead.present is True and lead.radar is True and all(math.isfinite(v) for v in values) and
+                0.0 < values[0] <= DEPARTURE_MAX_DISTANCE and abs(values[1]) <= DEPARTURE_MAX_LATERAL and
+                values[2] >= DEPARTURE_MIN_SPEED and values[3] >= DEPARTURE_MIN_ACCEL and
+                model.action.shouldStop is False and values[4] >= DEPARTURE_MIN_MODEL_ACCEL)
+  except (AttributeError, TypeError, ValueError):
+    return False
 
 
 def standstill_takeoff_light(model, car) -> bool | None:
@@ -69,6 +88,7 @@ class EnhancedStopRuntime:
     self.offset = 0
     self.options = CEMOptions()
     self.clock_offset = None
+    self.departure_since = None
 
   def reset(self):
     self.vision_stop.reset()
@@ -78,6 +98,7 @@ class EnhancedStopRuntime:
     self.light.reset()
     self.lead.reset()
     self.plan = StopPlan()
+    self.departure_since = None
 
   def _preferences(self, now_ns: int):
     if now_ns < self.next_refresh_ns:
@@ -139,6 +160,9 @@ class EnhancedStopRuntime:
       curvature = road_curvature(model, car.vEgo)
       raw_curve = frozen_raw_curve(model, car.vEgo, sm['controlsState'].curvature, car.leftBlinker, car.rightBlinker)
       lead = sm['radarState'].leadOne
+      departing = takeoff_enabled and corolla_eligible(cp) and lead_departing(lead, model, car)
+      self.departure_since = (stamp if self.departure_since is None else self.departure_since) if departing else None
+      departed = self.departure_since is not None and stamp - self.departure_since >= DEPARTURE_CONFIRM_NS
       perception_available = horizon is not None and curvature is not None and raw_curve is not None
       tracked = None
       light_context = False
@@ -160,7 +184,7 @@ class EnhancedStopRuntime:
           right_blinker=bool(car.rightBlinker), steering_angle_deg=float(car.steeringAngleDeg),
           driving_in_curve=raw_curve[1], car_fingerprint=str(cp.carFingerprint), dashboard_stop_sign=False,
           pedal_override=bool(car.gasPressed), model_tick_mono_s=stamp / 1e9,
-          model_should_stop=bool(model.action.shouldStop)))
+          model_should_stop=bool(model.action.shouldStop), stationary_launch_clear=departed))
         perception_available = observation.light_detected is not None
         light_context = observation.light_detected is True or (observation.standstill_hold is True and
                                                              observation.standstill_reason == 'light')
@@ -171,7 +195,7 @@ class EnhancedStopRuntime:
       if takeoff_enabled and not perception_available:
         fallback = standstill_takeoff_light(model, car)
         if fallback is not None:
-          takeoff_observed, takeoff_light = True, fallback
+          takeoff_observed, takeoff_light = True, fallback and not departed
       if takeoff_enabled and not self.enabled:
         # Perception may veto takeoff while Enhanced Stop stays entirely inactive.
         self.resume.reset()

@@ -29,6 +29,22 @@ _ACCEL_MIN, _ACCEL_MAX = -5.0, 3.0
 RADAR_MAX_AGE_NS = 100_000_000  # Two periods of the current 20 Hz radarState service.
 CLOCK_PAIR_MAX_SKEW_NS = 5_000_000
 COROLLA_BRAKE_RELEASE_RATE = 4.0  # Match the Toyota PCM acceleration unwind limit.
+COROLLA_STANDSTILL_SPEED = 0.1
+COROLLA_BREAKAWAY_TARGET = 0.15
+COROLLA_BREAKAWAY_ACCEL = 1.0
+COROLLA_CREEP_MIN_DISTANCE = 2.5
+COROLLA_CREEP_MAX_DISTANCE = 12.0
+COROLLA_CREEP_SPEED = 0.25
+COROLLA_CREEP_ACCEL = 0.12
+COROLLA_CREEP_CONFIRM_FRAMES = 12
+COROLLA_PRERELEASE_ACCEL = 0.0
+COROLLA_GO_TARGET = 0.2
+COROLLA_GO_CONFIRM_FRAMES = 8
+COROLLA_LAUNCH_ACCEL = 1.5
+COROLLA_LAUNCH_SPEED = 15 / 3.6
+COROLLA_LAUNCH_ABORT_TARGET = 0.0
+COROLLA_LAUNCH_CLEAR_DISTANCE = 12.0
+COROLLA_KICK_DECAY = 0.5
 
 
 def clock_pair_ns() -> tuple[int, int] | None:
@@ -158,6 +174,14 @@ def development_enabled(cp) -> bool:
   return os.getenv('TOYOTA_LONG_OUTPUT_REPLAY_RUNTIME') == '1' and eligible(cp)
 
 
+def corolla_gas(cp) -> bool:
+  return str(cp.carFingerprint) == COROLLA and not cp.flags & ToyotaFlags.HYBRID
+
+
+def corolla_eligible(cp) -> bool:
+  return (production_enabled(cp) or development_enabled(cp)) and corolla_gas(cp)
+
+
 def _finite(value: object, low: float, high: float) -> bool:
   if isinstance(value, bool) or not isinstance(value, (int, float)):
     return False
@@ -177,6 +201,11 @@ class ToyotaOutputPolicy:
     if not eligible(cp):
       raise ValueError('unsupported Toyota longitudinal controller')
     self.corolla = str(cp.carFingerprint) == COROLLA
+    self.corolla_gas = corolla_gas(cp)
+    self.creep_frames = 0
+    self.go_frames = 0
+    self.launching = False
+    self.kick = 0.0
     self.reset()
 
   def reset(self) -> None:
@@ -198,6 +227,40 @@ class ToyotaOutputPolicy:
                   lead.present and 0 < lead.distance_m <= 8.0 and
                   abs(lead.lateral_m) <= 1.75 and abs(lead.speed_mps) <= 0.35 for lead in leads))
 
+  def lead_creeping(self, speed_mps, leads) -> bool:
+    """The stopped Corolla's nearest in-path lead has just begun to pull away."""
+    if not (self.corolla_gas and math.isfinite(speed_mps) and speed_mps <= COROLLA_STANDSTILL_SPEED and self._leads_valid(leads)):
+      self.creep_frames = 0
+      return False
+    nearest = min((lead for lead in leads if lead.present and lead.distance_m > 0 and abs(lead.lateral_m) <= 1.75),
+                  key=lambda lead: lead.distance_m, default=None)
+    creeping = (nearest is not None and COROLLA_CREEP_MIN_DISTANCE <= nearest.distance_m <= COROLLA_CREEP_MAX_DISTANCE and
+                nearest.speed_mps >= COROLLA_CREEP_SPEED and nearest.accel_mps2 >= COROLLA_CREEP_ACCEL)
+    self.creep_frames = self.creep_frames + 1 if creeping else 0
+    return self.creep_frames >= COROLLA_CREEP_CONFIRM_FRAMES
+
+  def launch_clear(self, leads) -> bool:
+    return bool(self._leads_valid(leads) and not any(
+      lead.present and 0 < lead.distance_m <= COROLLA_LAUNCH_CLEAR_DISTANCE and abs(lead.lateral_m) <= 1.75 for lead in leads))
+
+  def observe_go(self, a_target, speed_mps, should_stop, leads, *, interrupted: bool = False) -> bool:
+    """Confirm a lead-less departure of the stopped Corolla; True once it is launching."""
+    if not self.corolla_gas:
+      return False
+    valid = math.isfinite(a_target) and math.isfinite(speed_mps)
+    if not valid or interrupted:
+      self.kick = 0.0
+    if (not valid or interrupted or should_stop or a_target <= COROLLA_LAUNCH_ABORT_TARGET or
+        speed_mps >= COROLLA_LAUNCH_SPEED or not self.launch_clear(leads)):
+      self.launching = False
+    if not valid or interrupted or should_stop or speed_mps > COROLLA_STANDSTILL_SPEED:
+      self.go_frames = 0
+      return self.launching
+    self.go_frames = self.go_frames + 1 if a_target >= COROLLA_GO_TARGET else 0
+    if self.go_frames >= COROLLA_GO_CONFIRM_FRAMES and self.launch_clear(leads):
+      self.launching = True
+    return self.launching
+
   def moving_lead_for_resume(self, leads):
     if not self._leads_valid(leads):
       return False
@@ -213,7 +276,24 @@ class ToyotaOutputPolicy:
       self.reset()
       return None
     if self.corolla:
-      return self._corolla(float(a_target), float(v_ego), should_stop, float(last_output_accel), release_brake)
+      shaped = self._corolla(float(a_target), float(v_ego), should_stop, float(last_output_accel), release_brake)
+      if not self.corolla_gas:
+        return shaped
+      if (self.launching and not should_stop and a_target > COROLLA_LAUNCH_ABORT_TARGET and v_ego < COROLLA_LAUNCH_SPEED and
+          self.launch_clear(leads)):
+        self.kick = COROLLA_LAUNCH_ACCEL
+        return max(shaped, COROLLA_LAUNCH_ACCEL)
+      if (not should_stop and v_ego <= COROLLA_STANDSTILL_SPEED and a_target >= COROLLA_BREAKAWAY_TARGET and
+          self._leads_valid(leads) and not self.hold_stopped_lead(v_ego, leads) and
+          (self.go_frames >= COROLLA_GO_CONFIRM_FRAMES or self.moving_lead_for_resume(leads))):
+        self.kick = COROLLA_BREAKAWAY_ACCEL
+        return max(shaped, COROLLA_BREAKAWAY_ACCEL)
+      if (self.kick > 0.0 and not should_stop and a_target > COROLLA_LAUNCH_ABORT_TARGET and
+          COROLLA_STANDSTILL_SPEED < v_ego < 2 * COROLLA_LAUNCH_SPEED and self._leads_valid(leads)):
+        self.kick = max(0.0, self.kick - COROLLA_KICK_DECAY * DT_CTRL)
+        return max(shaped, self.kick)
+      self.kick = 0.0
+      return shaped
     if not self._leads_valid(leads):
       self.reset()
       return None
@@ -235,7 +315,8 @@ class ToyotaOutputPolicy:
     tau = 0.18 if target < self.filtered_target else 0.30
     self.filtered_target += DT_CTRL / (tau + DT_CTRL) * (target - self.filtered_target)
     if self.releasing_brake:
-      self.filtered_target = max(self.filtered_target, min(0.0, previous_output + COROLLA_BRAKE_RELEASE_RATE * DT_CTRL))
+      self.filtered_target = max(self.filtered_target, 0.0 if self.corolla_gas and speed <= COROLLA_STANDSTILL_SPEED else
+                                 min(0.0, previous_output + COROLLA_BRAKE_RELEASE_RATE * DT_CTRL))
     return self.filtered_target
 
   def _sienna(self, target: float, speed: float, should_stop: bool, leads: tuple[Lead, ...]) -> float:
