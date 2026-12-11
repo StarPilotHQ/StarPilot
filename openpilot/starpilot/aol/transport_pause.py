@@ -193,7 +193,13 @@ class TransportPauseFeedback:
       (volkswagen_brake or physical_cancel(cs, cp) or volkswagen_cancel or
        0 < self.longitudinal_cancel_ns <= now_ns <= self.longitudinal_cancel_ns + SAFETY_MAX_AGE_NS or
        not axis.desiredLongitudinal and not axis.longitudinalActive))
-    early_long = gm or cp.brand == 'hyundai' and early_native_long_withdrawal_supported(cp) or ev9 or ford_withdrawal or ford_long or volkswagen_withdrawal
+    from openpilot.starpilot.car.tesla.aol import native_long_withdrawal_supported as tesla_long_withdrawal_supported
+    # Panda may see the pedal or cruise withdrawal before Card publishes it.
+    tesla_withdrawal = bool(cp.brand == 'tesla' and tesla_long_withdrawal_supported(cp, cs) and
+      (cs.brakePressed or not cs.cruiseState.enabled or
+       axis.longitudinalActive and 0 <= now_ns - self.healthy_feedback_ns <= AXIS_MAX_AGE_NS))
+    early_long = (gm or cp.brand == 'hyundai' and early_native_long_withdrawal_supported(cp) or ev9 or
+                  ford_withdrawal or ford_long or volkswagen_withdrawal or tesla_withdrawal)
     from openpilot.starpilot.car.gm.aol import f1_conventional_lateral_owner, gm_physical_pedal_withdrawal
     gm_pedal = gm_physical_pedal_withdrawal(cp, cs) and not f1_conventional_lateral_owner(cp)
     classic_brake = classic_brake_withdrawal(cp, cs)
@@ -228,6 +234,8 @@ class TransportPauseFeedback:
             (gm_pedal or classic_brake or volkswagen_brake and volkswagen_withdrawal or released_volkswagen_brake) and
             event.name == log.OnroadEvent.EventName.pedalPressed or
             volkswagen_withdrawal and event.name in (log.OnroadEvent.EventName.buttonCancel, log.OnroadEvent.EventName.pcmDisable) or
+            tesla_withdrawal and (event.name == log.OnroadEvent.EventName.pcmDisable and not cs.cruiseState.enabled or
+              event.name == log.OnroadEvent.EventName.pedalPressed and cs.brakePressed) or
             ford_withdrawal and event.name in (log.OnroadEvent.EventName.pedalPressed, log.OnroadEvent.EventName.pcmDisable,
               log.OnroadEvent.EventName.buttonCancel)) for event in sm['onroadEvents'])):
       return None

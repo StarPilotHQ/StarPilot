@@ -2317,7 +2317,9 @@ class SelfdriveD:
     # Ioniq6 also checks the physical brake before its separately published host sample.
     # Retain only its already granted LAT; all proof, health and LONG withdrawal gates remain.
     # The exact vehicle policies and all proof/health checks above remain required.
+    from openpilot.starpilot.car.tesla.aol import native_long_withdrawal_supported as tesla_long_withdrawal_supported
     return bool(ordinary_ford or honda_aol_qualified(self.CP, marked_only=True) or
+                self.CP.brand == 'tesla' and tesla_long_withdrawal_supported(self.CP, CS) or
                 gm_native_accepts_cp(self.CP, native.safetyModel, native.safetyParam) or
                 early_native_long_withdrawal_supported(self.CP) or
                 toyota_longitudinal or

@@ -1,4 +1,5 @@
 from opendbc.car import structs
+from opendbc.car.tesla.values import TeslaSafetyFlags
 from opendbc.car.tesla.preap.aol import qualified, temporary_restriction as preap_temporary_restriction
 from openpilot.starpilot.aol.policy import AolVehiclePolicy
 from openpilot.starpilot.car.tesla.stock_intent import TeslaPreapCardIntent
@@ -43,6 +44,14 @@ def native_latch_rejected(cp, native):
 def ordinary_axis_request_allowed(cp, state):
   return bool((qualified(cp, marked_only=True) or modern_aol_qualified(cp, marked_only=True)) and
               state.canValid and not state.canTimeout and not state.steerFaultPermanent)
+
+
+def native_long_withdrawal_supported(cp, state):
+  return bool(modern_aol_qualified(cp, marked_only=True) and cp.openpilotLongitudinalControl and state.cruiseState.available and
+    state.canValid and not state.canTimeout and not (state.steerFaultTemporary or state.steerFaultPermanent or state.steeringDisengage or
+      state.accFaulted or state.doorOpen or state.seatbeltUnlatched or state.vehicleSensorsInvalid or state.gasPressed or state.regenBraking) and
+    state.gearShifter == structs.CarState.GearShifter.drive and
+    not (state.brakePressed and int(cp.safetyConfigs[0].safetyParam) & TeslaSafetyFlags.AOL_SCREEN_DISENGAGE_ON_BRAKE))
 
 
 def retain_on_native_denial(cp, native, state):
