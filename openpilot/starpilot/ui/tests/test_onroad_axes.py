@@ -718,13 +718,25 @@ class TestOnroadAxes(unittest.TestCase):
                patch.object(onroad.rl, "draw_rectangle_rec"), patch.object(onroad.rl, "draw_rectangle_gradient_v"), \
                patch.object(onroad.rl, "draw_rectangle_lines_ex"), patch.object(onroad.rl, "draw_rectangle"), \
                patch.object(onroad.rl, "draw_texture_ex"), patch.object(onroad.StatusEdge, "draw") as border, \
-               patch.object(onroad, "render_corner_hint"), \
+               patch.object(onroad, "render_corner_hint"), patch.object(onroad, "draw_top_scrim") as top_scrim, \
+               patch.object(onroad.horizon, "draw_art") as horizon_art, \
                patch.object(view, "_slc_actions"):
             view.render(state)
             stock_width = 30 if profile == Profile.LARGE else 6
             self.assertEqual(border.call_args.args[2], stock_width)
-            view.render(replace(state, customization={**state.customization, "borderWidth": 50}))
+            view.render(replace(state, customization={**state.customization, "borderWidth": 50},
+                                camera_available=True, horizon_layout=profile == Profile.LARGE))
             self.assertEqual(border.call_args.args[2], 15 if profile == Profile.LARGE else 4)
+            if profile == Profile.LARGE:
+              road = view.camera_layer.call_args.args[0]
+              shade = top_scrim.call_args.args[0]
+              feather = next(call.args[1] for call in horizon_art.call_args_list if call.args[0] == 'bottom-feather.png')
+              self.assertEqual((road.x, road.y), (15, 15))
+              self.assertEqual((shade.x, shade.y, shade.width, shade.height), (road.x, road.y, road.width, road.height))
+              self.assertEqual((feather.x, feather.width), (road.x, road.width))
+              self.assertAlmostEqual(feather.y + feather.height, road.y + road.height, places=3)
+              hud = view.alert.render.call_args.args[0]
+              self.assertEqual((hud.x, hud.y), (30, 30))
           expected = compact_color
           self.assertEqual(rgba(border.call_args.args[3]), expected)
           if alert.size == AlertSize.NONE:

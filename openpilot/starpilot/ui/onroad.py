@@ -434,10 +434,10 @@ class OnroadView:
         self.camera_layer(road, state)
       elif self.background_layer is not None:
         self.background_layer(road, state)
-      draw_top_scrim(content)
+      draw_top_scrim(road)
       if state.horizon_layout:
-        height = content.height * .46
-        horizon.draw_art('bottom-feather.png', rl.Rectangle(content.x, content.y + content.height - height, content.width, height))
+        feather_height = road.height * .46
+        horizon.draw_art('bottom-feather.png', rl.Rectangle(road.x, road.y + road.height - feather_height, road.width, feather_height))
       ordered = bool(state.customization.get("widgetOrder", {}).get("large"))
       if ordered:
         self._ordered_widgets(content, state)
