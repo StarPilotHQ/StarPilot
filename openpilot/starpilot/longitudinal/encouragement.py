@@ -108,8 +108,7 @@ class Encouragement:
     self.coast_seconds = 0.
 
   def update(self, sm, cp, *, now_ns, drive_id, dt, target_speed, model_accel, mpc_accel, cruise_accel,
-             lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None, uncapped=False, slc_limited=False,
-             bolt_pedal_gentle_bend=False):
+             lateral_accel, blocked, scale=1.0, converge=False, follow_seconds=None, uncapped=False, slc_limited=False):
     eligible = False
     model_ns = 0
     steady_road = False
@@ -151,9 +150,8 @@ class Encouragement:
                   abs(lateral_accel) < (CONVERGENCE_MAX_LATERAL_ACCEL if converge else .5) and
                   min(mpc_accel, cruise_accel) > max(0., model_accel))
       speed_gap = target_speed - car.vEgo
-      coast_steering_limit = GENTLE_BEND_LATERAL_ACCEL if bolt_pedal_gentle_bend else .5
       deeper_slc_coast = (slc_limited and not leads and speed_gap >= LARGE_STEADY_SPEED_GAP and
-                          abs(lateral_accel) < coast_steering_limit and MIN_SLC_COAST_ACCEL < model_accel < MIN_STEADY_MODEL_ACCEL)
+                          MIN_SLC_COAST_ACCEL < model_accel < MIN_STEADY_MODEL_ACCEL)
       gentle_bend = not leads and (slc_limited or
                                   uncapped and cp.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(cp))
       steering_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_STEERING_ACCEL
