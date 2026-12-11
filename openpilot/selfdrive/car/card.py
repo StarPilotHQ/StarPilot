@@ -812,7 +812,6 @@ class Car:
       if hasattr(self.aol_card_intent, 'observe_vehicle_state'):
         self.aol_card_intent.observe_vehicle_state(self.CI.CS)
       consumed_buttons = claim_remapped_lkas(self.params, self.aol_settings, CS)
-      _latch_diag_before = bool(self.aol_card_intent.allowed_latch)
       self.aol_card_intent.update(CS, consumed_buttons=consumed_buttons, fault_active=fault_active, now_ns=now_ns, native_rejection_ns=rejection_ns,
                                   standard_enabled=(host_enabled if getattr(self.aol_card_intent, 'observe_stock_engagement', False)
                                                     else host_control_enabled))
@@ -828,33 +827,6 @@ class Car:
         observation_valid=bool(engagement_seen and self.sm.valid['selfdriveState'] and self.sm.alive['selfdriveState'] and
           0 < engagement_ns <= now_ns and now_ns - engagement_ns <= AXIS_MAX_AGE_NS))
     if self.aol_card_intent is not None and preap_aol:
-      # TEMPORARY DIAGNOSTIC (log only): why the pre-AP steering latch changed. Never affects card.
-      try:
-        _latch_diag_after = bool(self.aol_card_intent.allowed_latch)
-        if _latch_diag_after != _latch_diag_before:
-          _fb = self.aol_transport_feedback
-          _sig = getattr(_fb, 'signature', None)
-          _axis = self.sm['aolAxisState']
-          cloudlog.event('preap_latch_change', before=_latch_diag_before, after=_latch_diag_after,
-            transport_reset=bool(transport_reset), fault_active=fault_active, rejected=bool(rejected),
-            native_reset=bool(native_reset), lost=bool(locals().get('lost', False)), rejection_ns=int(rejection_ns),
-            host_enabled=bool(host_enabled), host_control_enabled=bool(host_control_enabled),
-            gas=bool(CS.gasPressed), brake=bool(CS.brakePressed), standstill=bool(CS.standstill),
-            cruise_enabled=bool(CS.cruiseState.enabled), steering_disengage=bool(CS.steeringDisengage),
-            acc_faulted=bool(CS.accFaulted), gear=str(CS.gearShifter),
-            buttons=[(str(b.type), bool(b.pressed)) for b in CS.buttonEvents],
-            native=None if native is None else dict(lat=bool(native.lateralAllowed), long=bool(native.longitudinalAllowed),
-              req_lat=bool(native.requestedLateral), req_long=bool(native.requestedLongitudinal)),
-            axis=dict(mode=str(_axis.mode), des_lat=bool(_axis.desiredLateral), des_long=bool(_axis.desiredLongitudinal),
-              lat=bool(_axis.lateralActive), long=bool(_axis.longitudinalActive), reason=str(_axis.faultReason),
-              acked=bool(_axis.nativeAcknowledged)),
-            feedback=dict(failed=bool(getattr(_fb, 'failed', False)), paused=bool(getattr(_fb, 'paused', False)),
-              pending_event=int(getattr(_fb, 'pending_event', 0) or 0), qualified=bool(getattr(_fb, 'qualified', False)),
-              awaiting=bool(getattr(_fb, 'awaiting', False)), reason=None if _sig is None else str(_sig[5]),
-              sig_axes=None if _sig is None else [bool(x) for x in _sig[9:14]]),
-            events=[str(e.name) for e in self.sm['onroadEvents']], now_ns=int(now_ns))
-      except Exception:
-        pass
       # Full engagement (double pull) authorizes lateral on its own: the AOL latch is
       # cleared at the handover, which left steering pinned to the measured angle while
       # selfdrived still had latActive (route 00000014, 2026-12-08, 338-352 s).
