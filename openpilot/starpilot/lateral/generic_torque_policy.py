@@ -4,6 +4,7 @@ from math import copysign
 
 from numpy import interp
 
+from opendbc.car.chrysler.values import CAR as CHRYSLER
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.toyota import legacy_advert_filter
 from opendbc.car.toyota.values import CAR as TOYOTA
@@ -28,15 +29,22 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
                              cp.flags & HyundaiFlags.CANFD_CAMERA_SCC and not cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     self.sportage_demand = 0.0
     self.sportage_driver_steering = False
-    self.sportage_feedback_scale = 1.0
+    self.feedback_scale = 1.0
     self.sportage_excess_time = 0.0
     self.sportage_feedforward = FirstOrderFilter(0.0, .14, self.dt, initialized=False) if self.sportage_hda1 else None
     self.sportage_shallow_highway = False
+    self.ram_1500 = cp.carFingerprint == CHRYSLER.RAM_1500_5TH_GEN
+    self.ram_demand = None
     self.sienna_ramp = (FirstOrderFilter(0.0, .08, self.dt) if cp.carFingerprint == TOYOTA.TOYOTA_SIENNA
                         and legacy_advert_filter.enabled(cp) else None)
     self.sienna_demand = None
 
   def update(self, active, cs, vm, params, safety_limited, curvature, curvature_limited, delay):
+    if self.ram_1500:
+      self.ram_demand = None
+      if (active and not safety_limited and not curvature_limited and
+          not (cs.steeringPressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker)):
+        self.ram_demand = abs(curvature) * cs.vEgo ** 2
     if self.sportage_hda1:
       self.sportage_demand = curvature * cs.vEgo ** 2
       self.sportage_driver_steering = cs.steeringPressed or self.previous_pressed
@@ -56,8 +64,13 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
 
   def friction_context(self, setpoint, jerk, measurement, speed):
     threshold, scale = self.friction(setpoint, jerk, speed)
+    self.feedback_scale = 1.0
+    if self.ram_demand is not None:
+      demand = max(self.ram_demand, abs(setpoint))
+      center = interp(speed, (8., 12.), (0., 1.)) * interp(demand, (.20, .85), (1., 0.))
+      self.feedback_scale = 1. - .35 * center
+      return threshold, scale * (1. - .28 * center)
     if not self.sportage_hda1 or self.sportage_driver_steering:
-      self.sportage_feedback_scale = 1.0
       return threshold, scale
     demand = max(abs(setpoint), abs(self.sportage_demand))
     jerk = abs(jerk)
@@ -65,11 +78,11 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
              interp(demand, (.15, .45), (1., 0.)) * interp(jerk, (.45, .80), (1., 0.)))
     highway = (interp(speed, (27.5, 29., 31., 34.), (0., 1., 1., 0.)) *
                interp(demand, (.25, .60), (1., 0.)) * interp(jerk, (.55, 1.), (1., 0.)))
-    self.sportage_feedback_scale = 1. - .45 * crawl - .25 * highway
+    self.feedback_scale = 1. - .45 * crawl - .25 * highway
     return threshold, scale * (1. - .45 * crawl - .20 * highway)
 
   def pid_error_context(self, error, setpoint, speed):
-    return error * self.sportage_feedback_scale
+    return error * self.feedback_scale
 
   def feedforward(self, value, setpoint, jerk, speed):
     if not self.sportage_shallow_highway:
