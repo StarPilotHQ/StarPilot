@@ -375,7 +375,7 @@ def test_the_ego_tail_lights_follow_braking(monkeypatch):
   car = SimpleNamespace(steeringAngleDeg=0.0, leftBlinker=False, rightBlinker=False, vEgo=20.0, aEgo=-0.4, brakePressed=True)
   view.ingest(None, None, car)
   view._ego(view.scene, camera)
-  assert drawn[-1].count((*ber.EGO_BRAKE, 255)) == 3, 'the brake pedal lights the whole bar'
+  assert drawn[-1].count((*ber.EGO_BRAKE, 255)) >= 3 and (*ber.EGO_LIGHT, 255) not in drawn[-1], 'the brake pedal lights every lamp'
   car.brakePressed, car.aEgo = False, ber.BRAKE_LIGHT_ACCEL - 0.5
   view.ingest(None, None, car)
   assert view.scene.braking, 'so does a firm deceleration without the pedal (openpilot braking)'
@@ -527,10 +527,10 @@ def test_lead_heading_follows_the_lanes_not_the_planned_path():
 
 
 def test_zoom_follows_speed_and_keeps_the_view_anchored():
-  cfg = bem.DEFAULT_CONFIG
-  assert bem.zoom_x_max(0.0) == bem.zoom_x_max(10.0) == bem.ZOOM_NEAR_X_MAX
-  assert bem.zoom_x_max(30.0) == bem.zoom_x_max(40.0) == cfg.x_max
-  assert bem.zoom_x_max(20.0) == pytest.approx((bem.ZOOM_NEAR_X_MAX + cfg.x_max) / 2)
+  cfg = SPEED_ZOOM_CONFIG
+  assert bem.zoom_x_max(0.0, cfg) == bem.zoom_x_max(10.0, cfg) == bem.ZOOM_NEAR_X_MAX
+  assert bem.zoom_x_max(30.0, cfg) == bem.zoom_x_max(40.0, cfg) == cfg.x_max
+  assert bem.zoom_x_max(20.0, cfg) == pytest.approx((bem.ZOOM_NEAR_X_MAX + cfg.x_max) / 2)
   assert bem.zoomed_config(cfg, cfg.x_max) is cfg
   stream = SimpleNamespace(x=0.0, y=0.0, width=1280.0, height=720.0)
   near = bem.zoomed_config(cfg, bem.ZOOM_NEAR_X_MAX)

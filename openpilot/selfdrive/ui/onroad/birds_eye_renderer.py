@@ -31,6 +31,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from openpilot.selfdrive.ui.onroad import birds_eye_ego as bee
 from openpilot.selfdrive.ui.onroad import birds_eye_gpu as beg
 from openpilot.selfdrive.ui.onroad import birds_eye_math as bem
 from openpilot.starpilot.ui.raylib import native_library_path, rl
@@ -2921,10 +2922,23 @@ class BirdsEyeRenderer(Widget):
     alpha = 255 * self.opacity
     palette = ((EGO_BODY, alpha), (EGO_GLASS, alpha), (EGO_BRAKE if scene.braking else EGO_LIGHT, alpha))
     # The ego never moves on screen: its body is reprojected only when the camera or its lights change.
-    ops = self._cached('ego', (id(view), palette), lambda: self._cars(
-      view, [(EGO_FRONT - EGO_LENGTH / 2, 0.0, 0.0)], _car_mesh(EGO_LENGTH, EGO_WIDTH), [palette])[0][0], keep=(view,))
+    ops = self._cached('ego', (id(view), palette), lambda: self._ego_body(view, palette), keep=(view,))
     _run(ops)
     self._blinkers(scene, view)
+
+  def _ego_body(self, view, palette) -> list:
+    mesh = bee.ego_mesh(EGO_LENGTH, EGO_WIDTH)
+    x = EGO_FRONT - EGO_LENGTH / 2
+    screen, visible, _ = self._car_frames(view, [(x, 0.0, 0.0)], mesh)
+    points = np.ascontiguousarray(screen[0], dtype=np.float32)
+    camera = (view.position[0] - x, view.position[1], view.position[2])
+    (paint, alpha), (glass, _), (light, _) = palette
+    colours = bee.face_colours(mesh, camera, paint, glass, light).astype(int).tolist()
+    base, stride, starts = points.ctypes.data, 2 * points.itemsize, mesh.starts
+    ops: list = [(_raw.DrawTriangleFan, base + starts[f] * stride, starts[f + 1] - starts[f], _ccolor((*colours[f], alpha)))
+                 for f in bee.draw_order(mesh, camera, visible[0])]
+    ops.append((_keep, points))
+    return ops
 
   def _blinkers(self, scene, view) -> None:
     """Amber lamps at the front and rear corners of the blinking side, on for half of each flash."""
@@ -2933,7 +2947,7 @@ class BirdsEyeRenderer(Widget):
       return
     nose = 1.0 - 0.5 / EGO_LENGTH
     front = (EGO_FRONT - 0.25, float(_car_width(nose, EGO_WIDTH / 2)) - 0.1, float(_car_deck(nose)))
-    rear = (EGO_FRONT - EGO_LENGTH - 0.02, 0.68 * float(_car_width(-1.0, EGO_WIDTH / 2)), 0.635)
+    rear = (EGO_FRONT - EGO_LENGTH - 0.03, 0.62 * EGO_WIDTH / 2, 0.82)
     corners = [(x, side * y, z) for side in sides for x, y, z in (front, rear)]
     pixels = bem.car_to_widget(corners, None, view=view)
     radii = BLINKER_RADIUS / bem.meters_per_pixel(np.array([c[0] for c in corners]), view)
