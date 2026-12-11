@@ -24,7 +24,7 @@ HESITATION_FILTER_SECONDS = .5
 MIN_BRIEF_COAST_ACCEL = -.02
 MAX_BRIEF_COAST_SECONDS = .5
 MIN_STEADY_MODEL_ACCEL = -.15
-MIN_SLC_COAST_ACCEL = -.25
+MIN_CLEAR_ROAD_COAST_ACCEL = -.25
 STEADY_FORECAST_SAMPLES = 21
 MAX_STEADY_SPEED_DROP = .4
 MAX_GRADE_SPEED_DROP = .8
@@ -150,19 +150,19 @@ class Encouragement:
                   abs(lateral_accel) < (CONVERGENCE_MAX_LATERAL_ACCEL if converge else .5) and
                   min(mpc_accel, cruise_accel) > max(0., model_accel))
       speed_gap = target_speed - car.vEgo
-      deeper_slc_coast = (slc_limited and not leads and speed_gap >= LARGE_STEADY_SPEED_GAP and
-                          MIN_SLC_COAST_ACCEL < model_accel < MIN_STEADY_MODEL_ACCEL)
-      gentle_bend = not leads and (slc_limited or
+      deeper_coast = (recovery_allowed and not leads and speed_gap >= LARGE_STEADY_SPEED_GAP and
+                      MIN_CLEAR_ROAD_COAST_ACCEL < model_accel < MIN_STEADY_MODEL_ACCEL)
+      gentle_bend = not leads and (slc_limited or deeper_coast or
                                   uncapped and cp.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(cp))
       steering_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_STEERING_ACCEL
       # Once active on a clear road, let the existing taper carry boost toward set speed.
-      if (eligible and converge and recovery_allowed and (model_accel >= MIN_STEADY_MODEL_ACCEL or deeper_slc_coast) and
+      if (eligible and converge and recovery_allowed and (model_accel >= MIN_STEADY_MODEL_ACCEL or deeper_coast) and
           (speed_gap >= MIN_STEADY_HESITATION_GAP or (self.boost > 0. and not leads)) and
           abs(lateral_accel) < steering_limit and unimpeded):
         try:
           lateral_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_LATERAL_ACCEL
           steady_road = steady_road_forecast(model, car.vEgo, lateral_limit,
-                                            speed_drop=MAX_STEADY_SPEED_DROP if deeper_slc_coast else forecast_speed_drop)
+                                            speed_drop=MAX_STEADY_SPEED_DROP if deeper_coast else forecast_speed_drop)
           recovery_road = (speed_gap > FAST_RECOVERY_MIN_GAP and
                            (steady_road or (model_accel >= 0. and abs(lateral_accel) < FAST_RECOVERY_MAX_LATERAL_ACCEL and
                                             steady_road_forecast(model, car.vEgo, FAST_RECOVERY_MAX_LATERAL_ACCEL))))

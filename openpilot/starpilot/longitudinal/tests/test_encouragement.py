@@ -797,10 +797,11 @@ def test_bolt_manual_set_speed_recovers_through_a_gentle_bend(restriction):
   assert target == pytest.approx(.5 if restriction is None else -.06)
 
 
-@pytest.mark.parametrize('restriction', [None, 'no_slc', 'off', 'sharp_bend', 'steering', 'slowing', 'stop', 'lead'])
+@pytest.mark.parametrize('restriction', [None, 'off', 'sharp_bend', 'steering', 'slowing', 'stop', 'lead'])
+@pytest.mark.parametrize('target_source', ['manual', 'slc', 'navigation'])
 @pytest.mark.parametrize('interface, car', [(HondaInterface, HONDA.HONDA_CIVIC), (HyundaiInterface, HYUNDAI.HYUNDAI_IONIQ_6),
                                            (ToyotaInterface, TOYOTA.TOYOTA_RAV4_TSS2)])
-def test_slc_capped_extra_boost_recovers_mild_coast_on_a_gentle_bend(interface, car, restriction):
+def test_extra_boost_recovers_mild_coast_on_a_gentle_bend(interface, car, target_source, restriction):
   params = interface.get_non_essential_params(car)
   params.openpilotLongitudinalControl = True
   owner = Encouragement()
@@ -818,10 +819,10 @@ def test_slc_capped_extra_boost_recovers_mild_coast_on_a_gentle_bend(interface, 
       lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 17., 12., 12., -2.2
     target = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=17.,
                           model_accel=-.21, mpc_accel=.35, cruise_accel=.5, lateral_accel=1.16 if restriction == 'steering' else 1.1,
-                          blocked=False, converge=restriction != 'off', uncapped=restriction == 'no_slc',
-                          slc_limited=restriction != 'no_slc')
+                          blocked=False, converge=restriction != 'off', uncapped=target_source == 'manual',
+                          slc_limited=target_source == 'slc')
     assert target <= .35
-  assert target == pytest.approx(.35 if restriction is None else -.21)
+  assert target == pytest.approx(.35 if restriction is None and target_source != 'navigation' else -.21)
 
 
 def test_uncapped_clear_road_keeps_the_timer_but_yields_braking_through_a_short_forecast_dip():
