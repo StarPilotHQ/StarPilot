@@ -73,6 +73,7 @@ class AvailabilityPause:
     self.native_ns = 0
     self.baseline_ns = 0
     self.active = False
+    self.lateral_only = False
 
   def observe(self, *, cp, session, sm, cs, native, now_ns, companion, intent,
               events, model_ready, source_current, prior_lateral_active, hard_fault, healthy_native, source_expired=False,
@@ -81,10 +82,22 @@ class AvailabilityPause:
     try:
       healthy = healthy_native
       identity = transport.cp_identity(cp) if current_cp_identity is None else current_cp_identity
+      granted = bool(healthy is not None and healthy.requestedLateral and healthy.lateralAllowed)
+      neutral_bolt_pause = False
+      if (cp.brand == 'gm' and not granted and self.active and self.lateral_only and source_expired and not source_current and
+          healthy is not None and not any((healthy.requestedLateral, healthy.lateralAllowed,
+                                          healthy.requestedLongitudinal, healthy.longitudinalAllowed)) and
+          cs.cruiseState.available and not cs.cruiseState.enabled and
+          not (cs.brakePressed or cs.regenBraking or cs.doorOpen or cs.seatbeltUnlatched or cs.buttonEvents) and
+          transport.forward_gear_allowed(cp, cs.gearShifter) and not any(event.userDisable for event in events)):
+        from opendbc.car.gm.values import is_bolt_euv_longitudinal
+        # A timed-out Card request can already be neutral while Selfdrive is
+        # publishing the same availability pause. Keep intent only.
+        neutral_bolt_pause = is_bolt_euv_longitudinal(cp)
       eligible = bool(identity == self.cp and
         session == self.session and not hard_fault and model_ready and (source_current or source_expired) and companion is not None and
         companion.last_drain_ok and intent is not None and intent.allowedLatch and intent.lateralArmed and
-        healthy is not None and healthy.requestedLateral and healthy.lateralAllowed and healthy.pandaInventory)
+        (granted or neutral_bolt_pause) and healthy.pandaInventory)
       if not eligible:
         self.active = False
         self.baseline_ns = 0
@@ -111,6 +124,7 @@ class AvailabilityPause:
           sm_intent.settingsQualified and sm_intent.allowedLatch and sm_intent.lateralArmed and
           sm_intent.producerSessionId == intent.producerSessionId)
         if (raw is None or not raw.settingsQualified or not raw.allowedLatch or not raw.lateralArmed or
+          neutral_bolt_pause and (raw.pauseLateral or raw.pauseLongitudinal or intent.pauseLateral or intent.pauseLongitudinal) or
           raw.producerSessionId != intent.producerSessionId or
           not 0 < intent.carStateLogMonoTime <= now_ns or
           now_ns - intent.carStateLogMonoTime > transport.SAFETY_MAX_AGE_NS or
@@ -130,6 +144,7 @@ class AvailabilityPause:
         if prior_lateral_active or recovery_handoff:
           self.producer, self.epoch = intent.producerSessionId, companion.integrity_epoch
           self.inventory, self.native_ns, self.baseline_ns = inventory, healthy.observedMonoTime, now_ns
+          self.lateral_only = not healthy.requestedLongitudinal and not healthy.longitudinalAllowed
         return False
       matched = bool(transport.availability_only(events) and self.producer == intent.producerSessionId and
         self.epoch == companion.integrity_epoch and self.inventory == inventory and

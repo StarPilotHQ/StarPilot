@@ -1640,7 +1640,8 @@ class SelfdriveD:
           self.state_machine.current_alert_types.remove(ET.ENABLE)
         if self.aol_availability_ordinary_warning and ET.SOFT_DISABLE not in self.state_machine.current_alert_types:
           self.state_machine.current_alert_types.append(ET.SOFT_DISABLE)
-        self.aol_axis_decision = AxisDecision(desired_lateral=True, native_acknowledged=True)
+        granted = healthy.requestedLateral and healthy.lateralAllowed
+        self.aol_axis_decision = AxisDecision(desired_lateral=granted, native_acknowledged=granted)
         if ET.WARNING not in self.state_machine.current_alert_types:
           self.state_machine.current_alert_types.append(ET.WARNING)
         return
@@ -2628,7 +2629,9 @@ class SelfdriveD:
       if self.aol_ordinary_source_pause:
         self.aol_axis_decision = self.ordinary_source_withdrawal()
       elif availability:
-        self.aol_axis_decision = AxisDecision() if stopped_availability else AxisDecision(desired_lateral=True, native_acknowledged=True)
+        granted = bool(not stopped_availability and healthy_native is not None and
+                       healthy_native.requestedLateral and healthy_native.lateralAllowed)
+        self.aol_axis_decision = AxisDecision(desired_lateral=granted, native_acknowledged=granted)
       elif getattr(self, 'aol_availability_long_inhibit', False):
         decision = self.aol_axis_decision
         self.aol_axis_decision = AxisDecision(desired_lateral=decision.desired_lateral,
