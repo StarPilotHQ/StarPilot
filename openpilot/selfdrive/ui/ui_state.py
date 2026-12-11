@@ -577,6 +577,10 @@ class Device:
   def awake(self) -> bool:
     return self._awake
 
+  @property
+  def retain_camera_saturation(self) -> bool:
+    return self._display_preferences.retain_camera_saturation
+
   def toggle_screen_off(self) -> bool:
     if ui_state.projection_read_only or not ui_state.started:
       return False

@@ -10,7 +10,7 @@ from openpilot.common.hardware import COMMA_HARDWARE
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.egl import init_egl, create_egl_image, destroy_egl_image, bind_egl_image_to_texture, EGLImage
 from openpilot.system.ui.widgets import Widget
-from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.starpilot.ui.camera_color import ROAD_COLOR_SHADER, camera_color_curve, road_color_strength
 
 CONNECTION_RETRY_INTERVAL = 0.2  # seconds between connection attempts
@@ -279,7 +279,7 @@ class CameraView(Widget):
 
   def _frame_color(self) -> tuple[np.ndarray, float]:
     if self._stream_type in ROAD_STREAMS:
-      return camera_color_curve(road_color_strength(ui_state))
+      return camera_color_curve(road_color_strength(ui_state, retain_saturation=device.retain_camera_saturation))
     return camera_color_curve(None)
 
   def _draw_placeholder(self, rect: rl.Rectangle):
@@ -346,7 +346,8 @@ class CameraView(Widget):
 
   def _update_texture_color_filtering(self):
     assert self.shader is not None
-    self._color_strength_val[0] = road_color_strength(ui_state)
+    retain_saturation = self._stream_type in ROAD_STREAMS and device.retain_camera_saturation
+    self._color_strength_val[0] = road_color_strength(ui_state, retain_saturation=retain_saturation)
     self._road_camera_val[0] = int(self._stream_type in ROAD_STREAMS)
     rl.set_shader_value(self.shader, self._color_strength_loc, self._color_strength_val, rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
     rl.set_shader_value(self.shader, self._road_camera_loc, self._road_camera_val, rl.ShaderUniformDataType.SHADER_UNIFORM_INT)

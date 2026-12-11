@@ -12,7 +12,7 @@ import unittest
 from openpilot.common.params import Params
 from openpilot.starpilot.ui import display_compact
 from openpilot.starpilot.ui.display_owner import DisplayOwner
-from openpilot.starpilot.ui.display_preferences import MASTER, SCREEN_OFF, read_choice, read_preferences
+from openpilot.starpilot.ui.display_preferences import MASTER, RETAIN_CAMERA_SATURATION, SCREEN_OFF, read_choice, read_preferences
 from openpilot.starpilot.ui.feature_settings_state import (
   FEATURE_CONTROL_LEFT, FEATURE_CONTROL_RIGHT, FEATURE_ROW_HEIGHT, FEATURE_VISIBLE_ROWS,
   FeatureInput, FeatureSettingsRequest, feature_row_top, row_change,
@@ -85,7 +85,8 @@ class DisplaySettingsTests(unittest.TestCase):
           session._display_ui(FeatureUiAction("open", rows[2]))
           submenu = session.system_snapshot()
           self.assertEqual(tuple(row.key for row in submenu.rows), (MASTER, "ScreenBrightness", "ScreenBrightnessOnroad",
-                                                                   "ScreenTimeout", "ScreenTimeoutOnroad", SCREEN_OFF, "OnroadScreenOffMinutes"))
+                                                                   "ScreenTimeout", "ScreenTimeoutOnroad", SCREEN_OFF, "OnroadScreenOffMinutes",
+                                                                   RETAIN_CAMERA_SATURATION))
           self.assertEqual(submenu.rows[1].source, self.row("ScreenBrightness").source)
           self.assertEqual(submenu.rows[1].dependencies, self.row("ScreenBrightness").dependencies)
           session._display_ui(FeatureUiAction("back"))
@@ -153,9 +154,10 @@ class DisplaySettingsTests(unittest.TestCase):
         inputs.release(800, y, root)
         submenu = session.system_snapshot()
         self.assertEqual(submenu.page, "display")
-        self.assertEqual(len(submenu.rows), 7)
+        self.assertEqual(len(submenu.rows), 8)
         self.assertEqual(submenu.rows[0].key, MASTER)
-        self.assertTrue(all(not row.available for row in submenu.rows[1:] if row.key not in (SCREEN_OFF, "OnroadScreenOffMinutes")))
+        self.assertTrue(all(not row.available for row in submenu.rows[1:]
+                            if row.key not in (SCREEN_OFF, "OnroadScreenOffMinutes", RETAIN_CAMERA_SATURATION)))
         self.assertTrue(submenu.rows[-1].available)
         self.assertFalse(read_preferences(self.params, large=True).enabled)
         session._emit(ShellRequest("settings", SettingsAction(SettingsActionKind.CLOSE)))
@@ -177,7 +179,7 @@ class DisplaySettingsTests(unittest.TestCase):
         self.assertEqual(session.system_snapshot().page, "display")
         self.assertFalse(read_preferences(self.params, large=True).enabled)
         self.assertTrue(all(not row.available for row in session.system_snapshot().rows[1:]
-                            if row.key not in (SCREEN_OFF, "OnroadScreenOffMinutes")))
+                            if row.key not in (SCREEN_OFF, "OnroadScreenOffMinutes", RETAIN_CAMERA_SATURATION)))
         session._display_ui(FeatureUiAction("back"))
         self.parked = False
         root = session.system_snapshot()
@@ -377,6 +379,21 @@ class DisplaySettingsTests(unittest.TestCase):
     self.assertFalse(prefs.enabled)
     self.assertFalse(prefs.turn_off_screen)
     self.assertEqual(prefs.screen_off_minutes, 3)
+
+  def test_retain_camera_saturation_is_off_by_default_and_independent(self):
+    key = RETAIN_CAMERA_SATURATION
+    self.assertEqual(self.params.get_type(key).name, "BOOL")
+    for profile in Profile:
+      row = self.row(key, profile)
+      self.assertEqual((row.value, row.default_value, row.choices), ("Off", "Off", ("Off", "On")))
+      self.assertTrue(row.available)
+    self.assertFalse(read_preferences(self.params, large=True).retain_camera_saturation)
+    self.assertTrue(self.owner.apply(self.request(key)))
+    prefs = read_preferences(self.params, large=False)
+    self.assertFalse(prefs.enabled)
+    self.assertTrue(prefs.retain_camera_saturation)
+    Path(self.params.get_param_path(key)).write_bytes(b"2")
+    self.assertFalse(read_preferences(self.params, large=True).retain_camera_saturation)
 
   def test_screen_off_is_independent_default_off_persistent_and_source_guarded(self):
     for profile in Profile:

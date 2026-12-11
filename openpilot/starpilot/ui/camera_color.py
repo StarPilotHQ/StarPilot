@@ -52,9 +52,11 @@ def camera_color_curve(strength: float | None, *, cabin_engaged: bool | None = N
   return np.rint(rgb * 255).astype(np.uint8), saturation
 
 
-def road_color_strength(ui) -> float:
+def road_color_strength(ui, *, retain_saturation: bool = False) -> float:
   if not ui.started:
     return 0.2
+  if retain_saturation:
+    return 1.0
   now = ui.display_time_ns()
   control = display_message(ui.sm, 'carControl', now, after_frame=ui.started_frame)
   if control is None:

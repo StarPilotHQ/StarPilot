@@ -5,7 +5,7 @@ from dataclasses import replace
 import math
 
 from openpilot.starpilot.ui.display_preferences import (
-  AUTO, GPU_LOADING, BRIGHTNESS, CUSTOM_KEYS, KEYS, MASTER, MAX_SCREEN_OFF_MINUTES,
+  AUTO, GPU_LOADING, BRIGHTNESS, CUSTOM_KEYS, DISPLAY_SWITCHES, KEYS, MASTER, MAX_SCREEN_OFF_MINUTES, RETAIN_CAMERA_SATURATION,
   SCREEN_OFF, SCREEN_OFF_DESCRIPTION, SCREEN_OFF_MINUTES, default_value, read_choice,
 )
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsRequest, FeatureSettingsState
@@ -21,9 +21,10 @@ LABELS = {
   SCREEN_OFF: "Turn Off Comma Screen",
   SCREEN_OFF_MINUTES: "On-Road Screen Off Timer",
   GPU_LOADING: "Keep Screen On While eGPU Loads",
+  RETAIN_CAMERA_SATURATION: "Retain color saturation through all engagement levels",
 }
 AUTO_PREFIX = "display:auto:"
-INDEPENDENT = (SCREEN_OFF, SCREEN_OFF_MINUTES, GPU_LOADING)
+INDEPENDENT = (SCREEN_OFF, SCREEN_OFF_MINUTES, GPU_LOADING, RETAIN_CAMERA_SATURATION)
 BRIGHTNESS_CHOICES = ("Auto",) + tuple(f"{number}%" for number in range(5, 101))
 TIMEOUT_CHOICES = tuple(f"{number} s" for number in range(5, 61, 5))
 
@@ -33,7 +34,7 @@ def _display(key: str, value: int | None, valid: bool, unsupported: bool) -> str
     return "Saved Off (unsupported)"
   if not valid or value is None:
     return "Invalid saved choice"
-  if key in (MASTER, SCREEN_OFF, GPU_LOADING):
+  if key in DISPLAY_SWITCHES:
     return "On" if value else "Off"
   if key in BRIGHTNESS:
     return "Auto" if value == AUTO else str(value)
@@ -70,13 +71,15 @@ class DisplayOwner:
                   "Keep the driving screen awake while an eGPU model loads. Manual Screen Off still takes priority.")
       elif key == SCREEN_OFF_MINUTES:
         reason = "Requires Turn Off Comma Screen. 0 min uses the existing Driving Interaction Timeout."
+      elif key == RETAIN_CAMERA_SATURATION:
+        reason = "Keeps the road camera at full color even when disengaged."
       elif key != MASTER and master.value != 1:
         reason = "Saved; custom display is off"
       elif key == "ScreenTimeoutOnroad":
         reason = "Returns to driving view; also turns off the screen if no separate screen-off timer is set"
       else:
         reason = ""
-      boolean = key in (MASTER, SCREEN_OFF, GPU_LOADING)
+      boolean = key in DISPLAY_SWITCHES
       repair = "Off" if boolean else "0 min" if key == SCREEN_OFF_MINUTES else "Auto" if key in BRIGHTNESS else "30 s" if key == "ScreenTimeout" else \
         "10 s" if large else "5 s"
       dependencies = (() if key in INDEPENDENT else tuple((name, saved[name].raw) for name in CUSTOM_KEYS) if key == MASTER else
@@ -97,7 +100,7 @@ class DisplayOwner:
         rows.append(FeatureRow(AUTO_PREFIX + key, "Use Auto " + LABELS[key], "Fixed level saved",
                                source=choice.raw, available=editable,
                                repair_value="Auto", dependencies=((MASTER, master.raw),)))
-    defaults = {key: ('Off' if key in (MASTER, SCREEN_OFF, GPU_LOADING) else 'Auto' if key in BRIGHTNESS else str(default_value(key, large=large)))
+    defaults = {key: ('Off' if key in DISPLAY_SWITCHES else 'Auto' if key in BRIGHTNESS else str(default_value(key, large=large)))
                 for key in KEYS}
     rows = tuple(replace(row, default_value=defaults[row.key]) if row.key in defaults else row for row in rows)
     return FeatureSettingsState(page="display", title="Display", subtitle="Saved brightness and interaction timing.",
@@ -109,7 +112,7 @@ class DisplayOwner:
       return False
     if request.key.startswith(AUTO_PREFIX) and key not in BRIGHTNESS:
       return False
-    if key in (MASTER, SCREEN_OFF, GPU_LOADING):
+    if key in DISPLAY_SWITCHES:
       if request.value not in ("Off", "On"):
         return False
       desired = int(request.value == "On")
@@ -162,7 +165,7 @@ class DisplayOwner:
       if not final:
         continue
     try:
-      if key in (MASTER, SCREEN_OFF, GPU_LOADING):
+      if key in DISPLAY_SWITCHES:
         self.params.put_bool(key, bool(desired), block=True)
       else:
         self.params.put(key, desired, block=True)
