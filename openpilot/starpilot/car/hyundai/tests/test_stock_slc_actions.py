@@ -5,7 +5,7 @@ import pytest
 
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import Bus
-from opendbc.car.hyundai.hyundaicanfd import CanBus, create_buttons
+from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.values import Buttons, CAR, HyundaiFlags
 from opendbc.car.structs import CarControl, CarParams, CarState
 from openpilot.starpilot.car.hyundai.stock_slc import Adjustment
@@ -39,16 +39,18 @@ class Subscriptions(dict):
   ('map', 'wheel_wrong_target', True, None),
   ('online', 'automatic', True, None),
 ))
-def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action, factory_active, expected):
+@pytest.mark.parametrize("below", (False, True))
+def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action, factory_active, expected, below):
   now = 10_000_000_000
+  target = 20. if below else 26.
   accepted = 0 if action == 'restored' else now - 50_000_000 if action == 'old' else now
   wheel = now - 20_000_000 if action.startswith('wheel') else 0
   limit = SimpleNamespace(enabled=True, displayOnly=False, sessionId='planner', frameMonoTime=now,
-                          observationKind='valid', source=source, speedLimit=26., upcomingBoundaryId='',
+                          observationKind='valid', source=source, speedLimit=target, upcomingBoundaryId='',
                           acceptedIsPreview=False, hasAcceptedAdjustedLimit=True, hasPresentationAdjustedLimit=True,
-                          acceptedSource=source, acceptedSpeedLimit=26., acceptedAdjustedLimit=26., presentationAdjustedLimit=26.,
+                          acceptedSource=source, acceptedSpeedLimit=target, acceptedAdjustedLimit=target, presentationAdjustedLimit=target,
                           hasCeiling=action != 'accepted_while_off', acceptedMonoTime=accepted, wheelAdoptMonoTime=wheel,
-                          wheelAdoptTargetMps=25. if action == 'wheel_wrong_target' else 26., sourceEpisode=0,
+                          wheelAdoptTargetMps=target - 1. if action == 'wheel_wrong_target' else target, sourceEpisode=0,
                           sourceProducerSessionId='')
   cp = car_params(True)
   packer = CANPacker('hyundai_canfd_generated')
@@ -67,7 +69,8 @@ def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action,
                          CI=SimpleNamespace(CS=SimpleNamespace(is_metric=True), can_parsers={Bus.pt: parser},
                                             CC=SimpleNamespace(packer=packer, CAN=CanBus(cp))))
   controller = Adjustment()
-  expected_frame = create_buttons(packer, cp, CanBus(cp), 8, expected) if expected is not None else None
+  body = bytes.fromhex("7b80022000000000" if below else "b180012000000000")
+  expected_frame = (0x1CF, body, 1) if expected is not None else None
   assert controller.update(card, cs, cc, now) == expected_frame
   assert controller.update(card, cs, cc, now + 1) is None
 

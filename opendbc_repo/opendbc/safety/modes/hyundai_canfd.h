@@ -543,6 +543,14 @@ static uint8_t hyundai_canfd_get_counter(const CANPacket_t *msg) {
   return ret;
 }
 
+static uint8_t hyundai_canfd_button_checksum(const CANPacket_t *msg) {
+  uint8_t crc = 0U;
+  for (int i = 1; i < 8; i++) {
+    crc = crc8_update(crc, msg->data[i], 0x1DU);
+  }
+  return crc ^ 0x97U;
+}
+
 static uint32_t hyundai_canfd_get_checksum(const CANPacket_t *msg) {
   uint32_t chksum = msg->data[0] | (msg->data[1] << 8);
   return chksum;
@@ -630,25 +638,17 @@ static void hyundai_kona_camera_rx(const CANPacket_t *msg) {
   }
 }
 
-static uint8_t hyundai_kona_button_checksum(const CANPacket_t *msg) {
-  uint8_t crc = 0U;
-  for (int i = 1; i < 8; i++) {
-    crc = crc8_update(crc, msg->data[i], 0x1DU);
-  }
-  return crc ^ 0x97U;
-}
-
 static bool hyundai_kona_button_forward_blocked(const CANPacket_t *msg) {
   return hyundai_kona_ccnc_feedback && (msg->addr == 0x1CFU) && (msg->bus == 0U) &&
          (msg->extended || (GET_LEN(msg) != 8U) ||
-          (((msg->data[2] & 0x28U) != 0U) && (msg->data[0] != hyundai_kona_button_checksum(msg))));
+          (((msg->data[2] & 0x28U) != 0U) && (msg->data[0] != hyundai_canfd_button_checksum(msg))));
 }
 
 static void hyundai_kona_forward_output(const CANPacket_t *msg, CANPacket_t *output, bool *replaced) {
   if (hyundai_kona_ccnc_feedback && (msg->addr == 0x1CFU) && (msg->bus == 0U) && ((msg->data[2] & 0x28U) != 0U)) {
     *output = *msg;
     output->data[2] &= 0xD7U;
-    output->data[0] = hyundai_kona_button_checksum(output);
+    output->data[0] = hyundai_canfd_button_checksum(output);
     *replaced = true;
   }
 
@@ -1407,7 +1407,8 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
                 hyundai_stock_slc.cruise_ready && safety_get_ts_elapsed(now, hyundai_stock_slc.cruise_ts) <= 60000U &&
                 (!hyundai_stock_slc.sent || safety_get_ts_elapsed(now, hyundai_stock_slc.send_ts) >= 200000U) &&
                 ((msg->data[1] & 0xFU) == 0U) && (hyundai_canfd_get_counter(msg) == counter) &&
-                (msg->data[0] == 0U) && (msg->data[3] == 0x20U) && (GET_BYTES_LE(msg, 4, 4) == 0U);
+                (msg->data[0] == hyundai_canfd_button_checksum(msg)) && (msg->data[3] == 0x20U) &&
+                (GET_BYTES_LE(msg, 4, 4) == 0U);
       if (allowed && tx) {
         hyundai_stock_slc.sent = true;
         hyundai_stock_slc.send_ts = now;

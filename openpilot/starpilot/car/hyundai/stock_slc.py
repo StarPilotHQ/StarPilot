@@ -1,4 +1,5 @@
-from opendbc.car import Bus
+from opendbc.car import Bus, CanData
+from opendbc.car.crc import CRC8J1850, mk_crc8_fun
 from opendbc.car.hyundai.canfd_owner import STOCK_SLC_MARKER
 from opendbc.car.hyundai.canfd_stock_aol import stock_slc_owner
 from opendbc.car.hyundai.hyundaicanfd import create_buttons
@@ -16,6 +17,9 @@ ACTION_AGE_NS = 250_000_000
 STEP_NS = 200_000_000
 ACK_NS = 450_000_000
 ADJUSTMENT_NS = 8_000_000_000
+
+
+button_crc = mk_crc8_fun(CRC8J1850, init_crc=0x97, xor_out=0x97)
 
 
 class Adjustment:
@@ -105,7 +109,8 @@ class Adjustment:
     if button is None:
       return None
     controller = card.CI.CC
-    return create_buttons(controller.packer, card.CP, controller.CAN, (int(buttons['COUNTER']) + 1) % 15, button)
+    address, data, bus = create_buttons(controller.packer, card.CP, controller.CAN, (int(buttons['COUNTER']) + 1) % 15, button)
+    return CanData(address, bytes((button_crc(data[1:]),)) + data[1:], bus)
 
 
 def configure(card):
