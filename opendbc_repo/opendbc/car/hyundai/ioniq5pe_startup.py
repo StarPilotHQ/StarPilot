@@ -70,6 +70,8 @@ def _configuration_bytes(cp):
 
 
 class PEPendingStartup:
+  first_replacement_ids = ((0x1A0, 1, 32), (0x100, 0, 24), (0xCB, 1, 24))
+
   @staticmethod
   def profile_qualified(cp):
     return qualified(cp)
@@ -403,12 +405,13 @@ class PEPendingStartup:
         return
     by_id = {(address, bus): data for address, data, bus in frames}
     tester = make_tester_present_msg(0x730, 1, suppress_response=True)
-    scc, heartbeat, angle = by_id.get((0x1A0, 1)), by_id.get((0x100, 0)), by_id.get((0xCB, 1))
+    scc, angle = by_id.get((0x1A0, 1)), by_id.get((0xCB, 1))
     if not self.handed_off:
-      if tester not in frames or scc is None or heartbeat is None or angle is None:
+      replacements = [(address, by_id.get((address, bus)), length) for address, bus, length in self.first_replacement_ids]
+      if tester not in frames or any(data is None for _, data, _ in replacements):
         return
       if any(len(data) != length or int.from_bytes(data[:2], 'little') != hkg_can_fd_checksum(address, None, bytearray(data))
-             for address, data, length in ((0x1A0, scc, 32), (0x100, heartbeat, 24), (0xCB, angle, 24))):
+             for address, data, length in replacements):
         self.fault = 'PE first emitted replacement integrity/length invalid'
         return
       raw = (((scc[17] & 7) << 8) | scc[16]) - 1023
@@ -452,3 +455,38 @@ class PEPendingStartup:
     if not self._restore():
       self.owner.phase = Phase.ABORT
       raise RuntimeError('PE stock restoration remains unverified; never relabel published CP')
+
+
+class WindPendingStartup(PEPendingStartup):
+  first_replacement_ids = ((0x1A0, 1, 32), (0xCB, 1, 24))
+
+  def commit_pending(self, ci, **kwargs):
+    from opendbc.car import structs
+
+    state = ci.CS.out
+    if state.gearShifter != structs.CarState.GearShifter.park or not state.standstill or state.brakePressed:
+      raise RuntimeError('Wind takeover requires Park and standstill')
+    return super().commit_pending(ci, **kwargs)
+
+  def _restore(self):
+    if self.restored or not (self.session_attempted or self.takeover_attempted):
+      return True
+    if not super()._restore():
+      return False
+    if not self.takeover_attempted:
+      return True
+    floor = self.boot_clock()
+    deadline = self.clock() + .3
+    while self.clock() < deadline:
+      for batch in self.callbacks[0](wait_for_one=False):
+        stamp = getattr(batch, 'log_mono_time_ns', 0)
+        if not floor < stamp <= self.boot_clock():
+          continue
+        for address, data, bus in batch:
+          if (address == 0x1A0 and bus == 1 and len(data) == 32 and
+              int.from_bytes(data[:2], 'little') == hkg_can_fd_checksum(address, None, bytearray(data))):
+            return True
+      time.sleep(.001)
+    self.restored = False
+    self.owner.phase = Phase.ABORT
+    return False

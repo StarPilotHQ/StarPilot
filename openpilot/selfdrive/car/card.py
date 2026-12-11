@@ -294,13 +294,22 @@ class Car:
           else:
             self.ioniq6_restore_callbacks = None
         cp = startup_preferences.prepare(cp, fingerprints=fingerprints)
+        startup_requested = alpha_long_allowed
+        if candidate == HYUNDAI_CAR.KIA_EV6_2025:
+          from openpilot.starpilot.car.hyundai.wind_parked_test import eligible as wind_eligible
+          from openpilot.starpilot.longitudinal.voacc import KEY as voacc_key
+          wind_available = (not is_release and not REPLAY and wind_eligible(self.params, cp))
+          if wind_available:
+            cp.alphaLongitudinalAvailable = True
+          from openpilot.starpilot.saved_source import read_saved
+          startup_requested = wind_available and alpha_long_allowed and read_saved(self.params, voacc_key, 8) == (b"1", True)
         if cp.brand == 'subaru':
           from openpilot.starpilot.car.subaru.alpha_long import prepare_closed_course
           cp = prepare_closed_course(cp, alpha_long_allowed and not REPLAY)
         from openpilot.starpilot.car.ford.longitudinal_preferences import prepare_release_long as prepare_ford_release_long
         cp = prepare_ford_release_long(cp, self.params, is_release=is_release, enabled=openpilot_enabled_toggle)
         return self.vehicle_startup.prepare(cp, interfaces[candidate], self.can_callbacks,
-                                            requested=alpha_long_allowed,
+                                            requested=startup_requested,
                                             admission=self.startup_diagnostic_admission, defer_until_controls=True)
 
       self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params,

@@ -117,6 +117,7 @@ static bool hyundai_interceptor_emergency(void) {
 
 // Exact stock-SCC Ioniq 5 PE banked angle profile.
 #define HYUNDAI_EV6_HDA2_STOCK_PARAM 0x7891U
+#define HYUNDAI_EV6_HDA2_VOACC_PARAM 0x7895U
 #define HYUNDAI_IONIQ5_PE_STOCK_PARAM 0x5491U
 #define HYUNDAI_EV9_STOCK_PARAM 0x5C91U
 #define HYUNDAI_EV9_LONG_PARAM 0x5C95U
@@ -1934,8 +1935,10 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
   const bool pe_long_requested = false;
 #endif
 #ifdef ALLOW_DEBUG
-  const bool ccnc_long_requested = ev9_long_requested || pe_long_requested;
+  const bool wind_long_requested = (param == HYUNDAI_EV6_HDA2_VOACC_PARAM) && (alternative_experience == 0);
+  const bool ccnc_long_requested = ev9_long_requested || pe_long_requested || wind_long_requested;
 #else
+  const bool wind_long_requested = false;
   const bool ccnc_long_requested = false;
 #endif
   const uint16_t angle_strip_mask = HYUNDAI_PARAM_CANFD_ANGLE | HYUNDAI_PARAM_ANGLE_CCNC_MODEL_BANK | HYUNDAI_PARAM_ANGLE_MODEL_MASK |
@@ -2158,7 +2161,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
     if (valid_angle || ccnc_long_requested) {
     hyundai_canfd_angle_steering = true;
     hyundai_canfd_angle_observed_adas = observed_adas;
-    hyundai_canfd_angle_model = (pe_requested || pe_long_requested) ? 10U : (ev9_requested || ev9_long_requested) ? 11U : ccnc_bank ? (uint8_t)(7U + model) : (ev6_stock_profile ? 9U : model);
+    hyundai_canfd_angle_model = (pe_requested || pe_long_requested) ? 10U : (ev9_requested || ev9_long_requested) ? 11U : ccnc_bank ? (uint8_t)(7U + model) : ((ev6_stock_profile || wind_long_requested) ? 9U : model);
     static RxCheck hyundai_canfd_angle_lka_rx_checks[] = {
       HYUNDAI_CANFD_STD_BUTTONS_RX_CHECKS(1)
       HYUNDAI_CANFD_SCC_ADDR_CHECK(1)
@@ -2296,8 +2299,16 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
       if (pe_long_requested) {
         SET_TX_MSGS(pe_long_tx_msgs, ret);
       }
+      if (wind_long_requested) {
+        static const CanMsg wind_long_tx_msgs[] = {
+          {0xCB, 1, 24, .check_relay = true, .check_relay_immediately = true},
+          {0x1A0, 1, 32, .check_relay = true, .check_relay_immediately = true},
+          {0x730, 1, 8, .check_relay = false},
+        };
+        SET_TX_MSGS(wind_long_tx_msgs, ret);
+      }
       hyundai_canfd_ccnc_ev_long = true;
-      hyundai_canfd_pe_long = pe_long_requested;
+      hyundai_canfd_pe_long = pe_long_requested || wind_long_requested;
     }
     if (ordinary_angle_requested) {
       static RxCheck ordinary_angle_rx_checks[] = {
@@ -2974,7 +2985,12 @@ static safety_config hyundai_canfd_init(uint16_t supplied_param) {
                               (hyundai_canfd_torque_long_aol_param(param) && ((unsigned int)alternative_experience == 32U)) ||
 #endif
                               (param == 0x8815U) || (param == 0x8895U);
-    if (kona_profile_valid && valid && marker_valid) {
+    const bool wind_profile_valid = (param != HYUNDAI_EV6_HDA2_VOACC_PARAM)
+#ifdef ALLOW_DEBUG
+                                    || (alternative_experience == 0)
+#endif
+                                    ;
+    if (kona_profile_valid && valid && marker_valid && wind_profile_valid) {
       ret = hyundai_canfd_init_validated(param);
       const bool daw_profile = (param == 0x0011U) || (param == 0x0091U) || (param == 0x0811U) || (param == 0x0891U) ||
                                (param == 0x8015U) || (param == 0x8095U) || (param == 0x8815U) || (param == 0x8895U);

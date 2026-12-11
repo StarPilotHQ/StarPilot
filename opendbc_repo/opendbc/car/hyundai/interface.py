@@ -75,10 +75,11 @@ class CarInterface(CarInterfaceBase):
     from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
     if interceptor_qualified(cp):
       return None
-    from opendbc.car.hyundai.ioniq5pe_startup import PEPendingStartup
+    from opendbc.car.hyundai.ioniq5pe_startup import PEPendingStartup, WindPendingStartup
     pe_cp = pe_long_candidate(cp, enabled=requested, is_release=False)
     if pe_cp is not None:
-      return PEPendingStartup(pe_cp, callbacks, stock_cp=cp)
+      owner = WindPendingStartup if pe_cp.carFingerprint == CAR.KIA_EV6_2025 else PEPendingStartup
+      return owner(pe_cp, callbacks, stock_cp=cp)
     from opendbc.car.hyundai.legacy_long_aol import candidate as legacy_candidate
     from opendbc.car.hyundai.legacy_long_startup import LegacyLongStartup
     legacy_cp = legacy_candidate(cp, requested=requested)

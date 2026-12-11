@@ -668,6 +668,8 @@ class CarController(CarControllerBase):
         if drive:
           can_sends.append(long_sender.create_angle_adas_cmd(self.packer, self.CAN, self.apply_angle_last,
                                                                 active, self.angle_gain_last))
+        elif self.CP.carFingerprint == CAR.KIA_EV6_2025:
+          can_sends.append(long_sender.create_angle_adas_cmd(self.packer, self.CAN, measured, False, 0.0))
         else:
           can_sends.extend(long_sender.create_inactive_angle_steering_messages(self.packer, self.CAN,
                                                                                  self.apply_angle_last))
@@ -763,6 +765,7 @@ class CarController(CarControllerBase):
       and (not ccnc_ev_stock or ccnc_ev_replacement)
       and (not santa_fe_stock or angle_active)
       and (not ev9_long or ev9_lateral_allowed)
+      and not (ev9_long and self.CP.carFingerprint == CAR.KIA_EV6_2025)
     ):
       can_sends.append(hyundaicanfd.create_suppress_lfa(self.packer, self.CAN, CS.lfa_block_msg,
                                                         self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG_ALT))
@@ -804,7 +807,7 @@ class CarController(CarControllerBase):
       can_sends.extend(hyundaicanfd.create_spas_messages(self.packer, self.CAN, CC.leftBlinker, CC.rightBlinker))
 
     if self.CP.openpilotLongitudinalControl:
-      if ev9_long:
+      if ev9_long and self.CP.carFingerprint != CAR.KIA_EV6_2025:
         left_escalated = CS.left_blindspot_from_radar and CC.leftBlinker and not CC.rightBlinker
         right_escalated = CS.right_blindspot_from_radar and CC.rightBlinker and not CC.leftBlinker
         left_warning, right_warning = BlindspotWarningOutput(), BlindspotWarningOutput()
@@ -819,7 +822,7 @@ class CarController(CarControllerBase):
           left_warning_lamp=left_warning.mirror_lamp_active, right_warning_lamp=right_warning.mirror_lamp_active,
           left_sound_active=left_warning.sound_active, right_sound_active=right_warning.sound_active))
         can_sends.append(long_sender.create_radar_heartbeat(self.frame, CS.out.brakePressed, CS.out.gasPressed))
-      elif lka_steering:
+      elif lka_steering and not ev9_long:
         can_sends.extend(hyundaicanfd.create_adrv_messages(
           self.packer, self.CAN, self.frame, template=self.adrv_template,
           drive_gear=CS.out.gearShifter == structs.CarState.GearShifter.drive,
@@ -841,7 +844,7 @@ class CarController(CarControllerBase):
             can_sends.extend(hyundaicanfd.create_ioniq6_blindspot_status(self.ioniq6_bsm_counter, status, bus=self.CAN.ECAN))
             self.ioniq6_bsm_counter = (self.ioniq6_bsm_counter + 1) & 0xff
             self.ioniq6_bsm_last_can_ns = can_now_ns
-      elif not ccnc_non_lka:
+      elif not ccnc_non_lka and not ev9_long:
         can_sends.extend(hyundaicanfd.create_fca_warning_light(self.packer, self.CAN, self.frame))
       if self.frame % 2 == 0:
         acc_enabled = CC.enabled
@@ -887,10 +890,19 @@ class CarController(CarControllerBase):
             accel = zero
           lead = (self.ev9_lead_inputs.update(CS.ev9_camera_lead, hud_control.leadVisible, now_nanos)
                   if self.ev9_lead_inputs is not None else ABSENT)
+          if self.CP.carFingerprint == CAR.KIA_EV6_2025:
+            lead = ABSENT
           lead_visible, lead_distance, lead_rel_speed = lead.visible, lead.distance, lead.relative_speed
           accel = float(np.clip(accel, -3.5, ACCEL_MAX_TAKEOFF))
+          enabled = CC.enabled
+          if self.CP.carFingerprint == CAR.KIA_EV6_2025:
+            enabled = (CC.enabled and CC.longActive and not CC.cruiseControl.cancel and
+                       CS.out.canValid and not CS.out.canTimeout and not CS.out.accFaulted and
+                       not CS.out.brakePressed and not CS.out.gasPressed and drive)
+            if not enabled:
+              accel = 0.0
           can_sends.append(long_sender.create_ccnc_acc_control(
-            self.packer, self.CAN, CC.enabled, accel, ccnc_longitudinal.stop.stop_request,
+            self.packer, self.CAN, enabled, accel, enabled and ccnc_longitudinal.stop.stop_request,
             ccnc_longitudinal.stop.cruise_standstill, CC.cruiseControl.override, set_speed_in_units,
             int(CS.out.cruiseState.available), lead_distance, lead_rel_speed, lead_visible, CS.out.vEgo,
             jerk_lower=jerk_lower, jerk_upper=jerk_upper))
