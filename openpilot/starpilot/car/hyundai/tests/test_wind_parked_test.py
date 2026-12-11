@@ -15,7 +15,7 @@ def packet(address, length, counter, set_bytes):
   return CanData(address, bytes(data), 1)
 
 
-@pytest.mark.parametrize('case', ('accepted', 'overlap', 'moving', 'reverse', 'ready', 'no_admission', 'rejected', 'restore_failure'))
+@pytest.mark.parametrize('case', ('accepted', 'settling', 'overlap', 'moving', 'reverse', 'ready', 'no_admission', 'rejected', 'restore_failure'))
 def test_parked_handoff_attempt(case):
   now = 1_000_000_000
   counter = 0
@@ -28,7 +28,7 @@ def test_parked_handoff_attempt(case):
     now += 10_000_000
     counter = (counter + 1) % 256
     frames = [packet(0x35, 32, counter, {3: 64 if case == 'ready' else 0, 24: 7 if case == 'reverse' else 0}),
-              packet(0xa0, 24, counter, {8: 1 if case == 'moving' else 0})]
+              packet(0xa0, 24, counter, {8: int(case == 'moving' or case == 'settling' and now < 2_700_000_000)})]
     if not quiet or case == 'overlap':
       frames.append(packet(0x1a0, 32, counter, {8: 0x40}))
     return [TimestampedCanPacket(frames, now - 1000)]
@@ -36,6 +36,8 @@ def test_parked_handoff_attempt(case):
   def exchange(recv, send, request, response, *, ecan_bus):
     nonlocal quiet
     assert ecan_bus == 1
+    if case == "settling":
+      assert now >= 2_700_000_000
     send([CanData(0x730, bytes([len(request)]) + request.ljust(7, b'\x00'), 1)])
     commands.append(request)
     if request == b'\x28\x01\x01':
@@ -56,5 +58,5 @@ def test_parked_handoff_attempt(case):
   assert commands == [b'\x10\x03', b'\x28\x01\x01', b'\x28\x00\x01', b'\x10\x01']
   assert all(frame.address == 0x730 and frame.src == 1 for frame in output)
   assert outcome['accepted'] == (case != 'rejected')
-  assert outcome['quiet'] == (case in ('accepted', 'restore_failure'))
+  assert outcome['quiet'] == (case in ('accepted', 'settling', 'restore_failure'))
   assert outcome['restored'] == outcome['resumed'] == (case != 'restore_failure')

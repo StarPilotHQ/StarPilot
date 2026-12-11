@@ -114,7 +114,7 @@ def probe(can_recv, can_send, admit, *, clock=clock_boot_ns, exchange=query_ioni
     return exchange(receive, send, request, response, ecan_bus=1)
 
   result = {"phase": "noParkedBaseline", "accepted": False, "quiet": False, "restored": False, "resumed": False}
-  if not window(1_000_000_000, lambda: parked(baseline=True)) or not admit():
+  if not window(3_000_000_000, lambda: parked(baseline=True)) or not admit():
     return result
   result["phase"] = "sessionRejected"
   attempted_handoff = False
