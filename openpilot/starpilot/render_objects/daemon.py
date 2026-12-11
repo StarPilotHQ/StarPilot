@@ -41,6 +41,7 @@ EXEC_BASELINE_SAMPLES = 60
 EXEC_WINDOW = 100           # about 5 s of model frames
 EXEC_RISE = 1.15
 EXEC_RISE_FLOOR_S = 0.002
+EXEC_SPIKE_S = 0.015        # one driving model frame this much over its baseline and it stays off for the drive
 LOAD_RETRY_S = 60.0
 LOAD_ATTEMPTS = 3
 LITTLE_CORES = (0, 1, 2)
@@ -120,6 +121,7 @@ class ExecWatch:
     self.baseline: float | None = None
     self._baseline_samples: list[float] = []
     self.recent: deque[float] = deque(maxlen=EXEC_WINDOW)
+    self.peak = 0.0
     self._last_frame = -1
 
   def sample(self, frame: int, exec_time: float, inferring: bool) -> None:
@@ -133,11 +135,15 @@ class ExecWatch:
           self.baseline = float(np.median(self._baseline_samples))
       return
     self.recent.append(exec_time)
+    self.peak = max(self.peak, exec_time)
 
   def slowed(self) -> bool:
     if self.baseline is None or len(self.recent) < EXEC_WINDOW // 2:
       return False
     return float(np.mean(self.recent)) > max(self.baseline * EXEC_RISE, self.baseline + EXEC_RISE_FLOOR_S)
+
+  def spiked(self) -> bool:
+    return self.baseline is not None and self.peak > self.baseline + EXEC_SPIKE_S
 
 
 class Shedder:
@@ -167,6 +173,8 @@ class Shedder:
 
   def check(self, device_state, model_data) -> str:
     """A reason to pause now, or ''."""
+    if self.model.spiked():
+      return "model_spike"
     if device_state is not None:
       if str(device_state.thermalStatus) != "ok":
         return "thermal"
@@ -192,10 +200,11 @@ class Shedder:
     self.until = now + SHED_S
     self.model.recent.clear()
     self.dm.recent.clear()
+    self.model.peak = self.dm.peak = 0.0
     self.history.append(now)
     while self.history and now - self.history[0] > SHED_WINDOW_S:
       self.history.popleft()
-    if len(self.history) >= SHED_LIMIT:
+    if len(self.history) >= SHED_LIMIT or reason == "model_spike":
       self.off_for_drive = True
 
 

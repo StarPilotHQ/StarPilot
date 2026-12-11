@@ -38,6 +38,20 @@ def test_a_slower_driving_model_pauses_it():
   assert s.check(None, None) == "model_slower"
 
 
+def test_one_slow_driving_model_frame_turns_it_off_for_the_drive():
+  s = daemon.Shedder()
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.model_sample(frame, 0.038, inferring=False)
+  for frame in range(1000, 1100):
+    s.model_sample(frame, 0.039, inferring=True)
+  s.model_sample(1100, 0.047, inferring=True)
+  assert s.check(None, None) == "", 'the 47 ms peaks seen while driving without it'
+  s.model_sample(2000, 0.061, inferring=True)
+  assert s.check(None, None) == "model_spike"
+  s.shed("model_spike")
+  assert s.off_for_drive and s.paused()
+
+
 def test_a_slower_driver_monitoring_model_pauses_it():
   s = daemon.Shedder()
   for frame in range(daemon.EXEC_BASELINE_SAMPLES):
