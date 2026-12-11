@@ -797,6 +797,29 @@ def test_bolt_manual_set_speed_recovers_through_a_gentle_bend(restriction):
   assert target == pytest.approx(.5 if restriction is None else -.06)
 
 
+@pytest.mark.parametrize('restriction', [None, 'other_car', 'no_slc', 'off', 'sharp_bend', 'slowing', 'stop', 'lead'])
+def test_slc_capped_bolt_pedal_recovers_mild_coast_on_a_gentle_bend(restriction):
+  owner = Encouragement()
+  for tick in range(80):
+    sm, now = frame(tick)
+    speed = 14.2
+    sm['carState'].vEgo = speed
+    sm['carState'].aEgo = -.1
+    model = sm['modelV2']
+    model.velocity.x = [speed - (i * .05 if restriction == 'slowing' else 0.) for i in range(33)]
+    model.orientationRate.z = [.075 if restriction != 'sharp_bend' else .09] * 33
+    model.action.shouldStop = restriction == 'stop'
+    if restriction == 'lead':
+      lead = sm['radarState'].leadOne
+      lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 17., 12., 12., -2.2
+    target = owner.update(sm, cp(), now_ns=now, drive_id=1, dt=.05, target_speed=17.,
+                          model_accel=-.21, mpc_accel=.35, cruise_accel=.5, lateral_accel=1.1,
+                          blocked=False, converge=restriction != 'off', uncapped=restriction == 'no_slc',
+                          slc_limited=restriction != 'no_slc', bolt_pedal_gentle_bend=restriction != 'other_car')
+    assert target <= .35
+  assert target == pytest.approx(.35 if restriction is None else -.21)
+
+
 def test_uncapped_clear_road_keeps_the_timer_but_yields_braking_through_a_short_forecast_dip():
   owner = Encouragement()
   for tick in range(88):
