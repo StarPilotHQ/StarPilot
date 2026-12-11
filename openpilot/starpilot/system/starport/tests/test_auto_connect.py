@@ -447,3 +447,27 @@ def test_car_ending_projection_still_gets_its_full_pause(identity, tmp_path, mon
   starts, waits = _wireless_backoff_harness(sup, monkeypatch, PeerRequestedStop("Head unit ended projection"))
   sup._run(1)
   assert waits[0] == supervisor.PEER_STOP_RETRY_SECONDS
+
+
+@pytest.mark.parametrize("connection", ["headunitpad", "openheadunit"])
+def test_tablet_modes_listen_without_pressing_connect(identity, tmp_path, monkeypatch, connection):
+  onroad = {"value": False}
+  sup, starts, alive = auto_supervisor(identity, tmp_path, monkeypatch, onroad)
+  sup.config["connection"] = connection
+  sup.maintain(0)
+  assert starts == ["car_connected"] and alive["value"]
+  sup.maintain(100)
+  assert starts == ["car_connected"]
+  sup.user_stop()
+  alive["value"] = False
+  sup.maintain(200)
+  assert starts == ["car_connected"] and sup.status()["auto_paused"]
+
+
+def test_tablet_mode_auto_connect_off_stays_manual(identity, tmp_path, monkeypatch):
+  onroad = {"value": True}
+  sup, starts, _ = auto_supervisor(identity, tmp_path, monkeypatch, onroad)
+  sup.config["connection"] = "headunitpad"
+  sup.set_auto_connect(False)
+  sup.maintain(0)
+  assert starts == []

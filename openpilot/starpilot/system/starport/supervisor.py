@@ -869,6 +869,13 @@ class Supervisor:
       action = self.auto.decide(now, enabled=True, onroad=onroad, car_link=False, ready=True, running=self._session_alive())
       self._apply_auto_action(now, action, onroad)
       return
+    if config["connection"] in ("headunitpad", "openheadunit") and self._projection_enabled() and config["auto_connect"]:
+      if self._bluez is not None and not self._session_alive():
+        self._release_phone()
+      onroad = self._onroad()
+      action = self.auto.decide(now, enabled=True, onroad=onroad, car_link=True, ready=True, running=self._session_alive())
+      self._apply_auto_action(now, action, onroad)
+      return
     if not (self._projection_enabled() and config["auto_connect"] and config["connection"] == "wireless" and address):
       if self._bluez is not None and not self._session_alive() and not self._pairing_active():
         self._release_phone()  # drop a standby gateway left from before auto-connect was turned off
