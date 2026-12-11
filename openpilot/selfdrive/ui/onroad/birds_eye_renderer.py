@@ -32,6 +32,7 @@ from typing import NamedTuple
 import numpy as np
 
 from openpilot.selfdrive.ui.onroad import birds_eye_ego as bee
+from openpilot.selfdrive.ui.onroad import birds_eye_fuse as bef
 from openpilot.selfdrive.ui.onroad import birds_eye_gpu as beg
 from openpilot.selfdrive.ui.onroad import birds_eye_math as bem
 from openpilot.starpilot.ui.raylib import native_library_path, rl
@@ -248,7 +249,7 @@ NAV_LANES_RANGE = (15.0, 55.0)
 NAV_BENDS = {'straight': 0.0, 'slightright': 0.6, 'right': 1.35, 'sharpright': 2.2, 'uturn': -2.8,
              'slightleft': -0.6, 'left': -1.35, 'sharpleft': -2.2}  # rad, right-positive
 NAV_NO_ARROW = {'arrive', 'depart', 'notification', 'new name', 'continue'}
-MAP_FILL = {0: (47, 51, 61), 1: (40, 44, 53), 2: (33, 36, 44), 3: (42, 46, 56), 4: (27, 30, 38)}       # the map's roads: dark asphalt on the black background
+MAP_FILL = {0: (54, 57, 66), 1: (54, 57, 66), 2: (49, 52, 61), 3: (54, 57, 66), 4: (34, 37, 45)}       # the map's roads: the same asphalt as the model's
 MAP_EDGE = {0: (67, 71, 81), 1: (56, 60, 70), 2: (43, 46, 54), 3: (53, 57, 67), 4: (34, 37, 45)}  # curbs, by class
 MAP_EDGE_WIDTH = 0.35         # m of curb each side of a map road
 MAP_EDGE_KEY = 10             # layer key offset: road class + this is that class's curb layer
@@ -1145,6 +1146,9 @@ class BirdsEyeRenderer(Widget):
     self._camera_yaw = 0.0
     self._camera_time = None
     self._eased: dict[str, tuple[float, float]] = {}
+    self._fused: tuple = (None, None, None)
+    self._blended: tuple = (None, None, None)
+    self._map_placed: list = []
     self._profile_file = os.getenv('BIRDS_EYE_PROFILE')
     self._frame_times = []
     if self._profile_file:
@@ -1798,9 +1802,56 @@ class BirdsEyeRenderer(Widget):
     share = FADE_SHARE if far is None else LEAD_ROAD_FADE_SHARE
     return float(round(self._ease('road_end', end))), round(self._ease('road_share', share), 2)
 
+  def _with_map(self, scene):
+    shown = self._map_vis > 0.0 and len(scene.lanes) == 4 and len(scene.edges) == 2 and len(scene.lane_probs) >= 4 \
+      and min(scene.lane_probs[1], scene.lane_probs[2]) >= 0.5
+    if not shown:
+      self._eased.pop('map_fuse', None)
+      return scene
+    arrays = (scene.grid, *scene.lanes, *scene.edges)
+    key = tuple(map(id, arrays))
+    if self._fused[0] != key:
+      self._fused = key, self._fuse_geometry(scene), arrays
+    geometry = self._fused[1]
+    if geometry is None:
+      self._eased['map_fuse'] = (0.0, self.clock())
+      return scene
+    at, centre, along = geometry
+    amount = round(self._ease('map_fuse', 1.0) * self._map_vis, 1)
+    if amount <= 0.0:
+      return scene
+    if self._blended[0] != (key, amount):
+      lanes = [bef.blend(scene.grid, line, centre, along, at, amount) for line in scene.lanes]
+      edges = [bef.blend(scene.grid, line, centre, along, at, amount) for line in scene.edges]
+      self._blended = (key, amount), replace(scene, lanes=lanes, edges=edges, lane_ystds=[None] * 4, edge_ystds=[None] * 2), arrays
+    return replace(self._blended[1], leads=scene.leads, draw_distance=scene.draw_distance, lat_active=scene.lat_active,
+                   lane_centering_direction=scene.lane_centering_direction)
+
+  def _fuse_geometry(self, scene):
+    left, right = scene.lanes[1], scene.lanes[2]
+    stds = self._ystds(scene.lane_ystds, 4)[1:3]
+    at = bef.handoff(scene.grid, left, right, stds)
+    road = bef.map_centre(self._road_segments(float(scene.grid[-1])), float(scene.grid[-1])) if at is not None else None
+    if road is None:
+      return None
+    centre = (left + right) / 2
+    along = bef.extension(scene.grid, centre, road, at)
+    return None if along is None else (at, centre, along)
+
+  def _road_segments(self, reach: float) -> np.ndarray:
+    from openpilot.starpilot.ui.birds_eye_map import to_car
+    parts = [np.empty((0, 2, 2))]
+    for anchor, pose in self._map_placed:
+      if len(anchor.segments):
+        segments = to_car(anchor.segments.reshape(-1, 2), *pose, *self._map_shift).reshape(-1, 2, 2)
+        x, y = segments[..., 0], segments[..., 1]
+        parts.append(segments[(x.max(axis=1) > -20.0) & (x.min(axis=1) < reach) & (np.abs(y).min(axis=1) < reach)])
+    return np.concatenate(parts)
+
   def _road_draw(self, scene, reference: Reference) -> RoadDraw:
     """Road, edges and lane lines; rebuilt only when the geometry, the draw distance, the width reference or a
     setting changes. The camera is not part of the key: the ops are in meters."""
+    scene = self._with_map(scene)
     reach = round(max(scene.draw_distance, ROAD_MIN_REACH) * 2) / 2  # 0.5 m steps steady the cache key
     share = 0.0
     if ROAD_SOFT_ENDS:
@@ -1814,7 +1865,10 @@ class BirdsEyeRenderer(Widget):
     return self._cached('road', key, lambda: self._build_road(scene, reference, reach, share), keep=arrays)
 
   def _road_pair(self, scene) -> list:
-    """Fill the span between the outermost confident lane markings."""
+    """Fill the span between the outermost confident lane markings, or the road edges while the map is shown."""
+    if self._map_vis > 0.0 and len(scene.edges) == 2 and len(scene.edge_stds) >= 2 and max(scene.edge_stds[:2]) < 0.6:
+      stds = self._ystds(scene.edge_ystds, 2)
+      return [(scene.edges[0] - bef.SHOULDER, stds[0]), (scene.edges[1] + bef.SHOULDER, stds[1])]
     visible = [i for i, prob in enumerate(scene.lane_probs[:len(scene.lanes)]) if prob >= LANE_HEADING_PROB]
     if len(visible) < 2:
       return []
@@ -1934,7 +1988,8 @@ class BirdsEyeRenderer(Widget):
         ok_b = np.isfinite(b)
         yb = np.interp(xs, grid[ok_b], b[ok_b]) if np.count_nonzero(ok_b) >= 2 else np.full(xs.shape, np.nan)
         road_ops = self._faded_strips(np.stack((xs, ya), axis=1), np.stack((xs, yb), axis=1), ok & np.isfinite(yb),
-                                      bem.alpha_groups(bem.taper(xs, end, fade), LINE_ALPHA_STEP), ROAD, 215 * self.opacity)
+                                      bem.alpha_groups(bem.taper(xs, end, fade), LINE_ALPHA_STEP), ROAD,
+                                      (255 if self._map_vis >= 1.0 else 215) * self.opacity)
     # Lines with the same rows (the usual case: one model frame, one end) share one ribbon pass.
     styles = self._line_styles(scene)
     rows = [bem.line_rows(grid, line[0], min(reach, bem.std_end(grid, line[5])), start, TAIL_STEP, top, share) for line in styles]
@@ -2788,6 +2843,7 @@ class BirdsEyeRenderer(Widget):
              for anchor, pose in placed if len(near := self._near_segments(anchor, pose))]
     segments = np.concatenate(parts) if parts else np.empty((0, 2, 2))
     self._map_segments = segments
+    self._map_placed = placed
     target = None
     model_x = min(ALIGN_X, scene.draw_distance - 1.0)
     left = right = math.nan
