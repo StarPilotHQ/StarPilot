@@ -126,8 +126,10 @@ def command(packer, value, counter):
 
 
 def supports_standstill_resume(cp):
-  return (cp is not None and cp.brand == 'toyota' and cp.carFingerprint == CAR.TOYOTA_RAV4 and cp.openpilotLongitudinalControl and
-          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyParam == 0xB549 and configured(cp))
+  from opendbc.car.toyota.pedal_composite import AVALON_ADVERT_PEDAL_WORD
+  profiles = {CAR.TOYOTA_RAV4: 0xB549, CAR.TOYOTA_AVALON: AVALON_ADVERT_PEDAL_WORD}
+  return (cp is not None and cp.brand == 'toyota' and cp.openpilotLongitudinalControl and
+          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyParam == profiles.get(cp.carFingerprint) and configured(cp))
 
 
 def amount(cp, cc, cs, accel):

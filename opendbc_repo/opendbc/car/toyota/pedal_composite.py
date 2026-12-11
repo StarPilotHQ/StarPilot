@@ -8,7 +8,10 @@ from opendbc.car import structs
 from opendbc.car.toyota.config_cache import cached_config
 from opendbc.car.toyota.values import CAR, ToyotaFlags
 
+AVALON_ADVERT_PEDAL_WORD = 0xBC49
+
 PARENT_WORDS = {
+  AVALON_ADVERT_PEDAL_WORD: 0x9449,
   0xE449: 0x9849,
   0xE649: 0x9A49,
   0x3049: 0x1049,
@@ -78,6 +81,8 @@ def marked(cp):
     and len(cp.safetyConfigs) == 1
     and cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.toyota
     and cp.safetyConfigs[0].safetyParam in PARENT_WORDS
+    and (cp.safetyConfigs[0].safetyParam != AVALON_ADVERT_PEDAL_WORD or
+         cp.carFingerprint == CAR.TOYOTA_AVALON and cp.openpilotLongitudinalControl)
     and (cp.safetyConfigs[0].safetyParam not in (0xE449, 0xE649) or
          cp.carFingerprint == CAR.TOYOTA_PRIUS_RETROFIT and cp.flags & ToyotaFlags.HYBRID)
   )
@@ -175,6 +180,8 @@ def without_pedal(fingerprint):
 def composite_word(cp, *, legacy_prius=False):
   if legacy_prius:
     return 0xE449 if cp.openpilotLongitudinalControl else 0xE649
+  if cp.carFingerprint == CAR.TOYOTA_AVALON and cp.safetyConfigs[0].safetyParam == 0x9449:
+    return AVALON_ADVERT_PEDAL_WORD
   return cp.safetyConfigs[0].safetyParam | 0x2000
 
 
