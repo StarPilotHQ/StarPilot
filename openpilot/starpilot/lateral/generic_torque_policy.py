@@ -30,6 +30,8 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     self.sportage_driver_steering = False
     self.sportage_feedback_scale = 1.0
     self.sportage_excess_time = 0.0
+    self.sportage_feedforward = FirstOrderFilter(0.0, .14, self.dt, initialized=False) if self.sportage_hda1 else None
+    self.sportage_shallow_highway = False
     self.sienna_ramp = (FirstOrderFilter(0.0, .08, self.dt) if cp.carFingerprint == TOYOTA.TOYOTA_SIENNA
                         and legacy_advert_filter.enabled(cp) else None)
     self.sienna_demand = None
@@ -38,6 +40,10 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     if self.sportage_hda1:
       self.sportage_demand = curvature * cs.vEgo ** 2
       self.sportage_driver_steering = cs.steeringPressed or self.previous_pressed
+      self.sportage_shallow_highway = (active and not curvature_limited and
+                                      not (self.sportage_driver_steering or cs.leftBlinker or cs.rightBlinker) and cs.vEgo > 27.5)
+      if not self.sportage_shallow_highway:
+        self.sportage_feedforward.initialized = False
       if not active or safety_limited or curvature_limited:
         self.sportage_excess_time = 0.0
     if self.sienna_ramp is not None:
@@ -66,7 +72,17 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     return error * self.sportage_feedback_scale
 
   def feedforward(self, value, setpoint, jerk, speed):
-    return value
+    if not self.sportage_shallow_highway:
+      return value
+    speed_weight = interp(speed, (27.5, 30.), (0., 1.))
+    curve_weight = interp(max(abs(setpoint), abs(self.sportage_demand)), (.35, .65), (1., 0.))
+    smoother = self.sportage_feedforward
+    if curve_weight == 0:
+      smoother.initialized = False
+      return value
+    correction = clip_scalar((smoother.update(value) - value) * speed_weight * curve_weight, -.18, .18)
+    shaped = value + correction
+    return shaped if shaped * value > 0. else 0.
 
   def friction(self, setpoint, jerk, speed):
     threshold = get_hkg_canfd_base_friction_threshold if self.hkg_canfd else get_standard_friction_threshold
