@@ -127,11 +127,11 @@ class Fetcher:
     if data is None:
       return None
     try:
-      buildings, controls = building_tiles.decode_mvt_details(data) if data else ([], [])
+      buildings, controls, scene = building_tiles.decode_mvt_all(data) if data else ([], [], None)
     except (TileFormatError, OSError, EOFError, ValueError):
       return None
     self.failure = None
-    return building_tiles.encode_building_tile(buildings, controls)
+    return building_tiles.encode_building_tile(buildings, controls, scene)
 
   def download(self, key: TileKey, token: str) -> bytes | None:
     """The raw vector tile (b"" where nothing is mapped), or None after recording why it could not be fetched."""
@@ -460,7 +460,7 @@ class TileDaemon:
       return False
     now = self.clock()
     for key in building_tiles.wanted_tiles(*env.position):
-      if now < self.building_retry.get(key, 0.0) or building_tiles.tile_path(self.buildings_root, key).is_file():
+      if now < self.building_retry.get(key, 0.0) or building_tiles.current(building_tiles.tile_path(self.buildings_root, key)):
         continue
       self._fetch_building(key, env)
       return True
@@ -476,7 +476,7 @@ class TileDaemon:
     now = self.clock()
     while index < len(keys):
       key = keys[index]
-      if now >= self.building_retry.get(key, 0.0) and not building_tiles.tile_path(self.buildings_root, key).is_file():
+      if now >= self.building_retry.get(key, 0.0) and not building_tiles.current(building_tiles.tile_path(self.buildings_root, key)):
         return key, index
       index += 1
     return None, index

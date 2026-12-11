@@ -36,6 +36,7 @@ from openpilot.selfdrive.ui.onroad import birds_eye_fuse as bef
 from openpilot.selfdrive.ui.onroad import birds_eye_gpu as beg
 from openpilot.selfdrive.ui.onroad import birds_eye_math as bem
 from openpilot.selfdrive.ui.onroad.birds_eye_objects import ObjectLayer
+from openpilot.starpilot.navigation import scenery as _scenery
 from openpilot.starpilot.render_objects.classes import CYCLIST, HYDRANT, PERSON, STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
 from openpilot.starpilot.ui.raylib import native_library_path, rl
 from openpilot.system.ui.lib.shader_polygon import Gradient
@@ -256,7 +257,17 @@ MAP_EDGE = {0: (67, 71, 81), 1: (56, 60, 70), 2: (43, 46, 54), 3: (53, 57, 67), 
 MAP_EDGE_WIDTH = 0.35         # m of curb each side of a map road
 MAP_EDGE_KEY = 10             # layer key offset: road class + this is that class's curb layer
 MAP_ALPHA = 255
-BUILDING_UPLOADS_PER_FRAME = 1
+BUILDING_UPLOADS_PER_FRAME = 1  # per kind of tile mesh (buildings, ground, marks, solids)
+PLACE_RANGE = (8.0, 160.0)      # m ahead: named places and bus stops between these get a sign
+PLACE_SIDE = 70.0               # m to either side
+PLACE_SIGNS = 5                 # the nearest this many are drawn, so the view never fills with labels
+PLACE_LABEL_CHARS = 22
+PLACE_SIGN_M = 1.6              # m: a place marker's width on the ground scale
+PLACE_RGB = {
+  'food': (232, 142, 62), 'shop': (156, 124, 226), 'medical': (226, 84, 84), 'culture': (206, 174, 104),
+  'outdoors': (92, 184, 112), 'lodging': (92, 144, 226), 'motorist': (62, 174, 186), 'other': (164, 170, 182),
+}
+BUS_STOP_RGB = (52, 120, 226)
 MAP_LOCK_LOST_S = 4.0         # s moving without a match to the model's road before the map hides again
 MAP_FADE_S = 0.6              # s for the map to fade in or out
 ROUTE_ALPHA = 190             # the navigation route over the map
@@ -1453,6 +1464,7 @@ class BirdsEyeRenderer(Widget):
         self._draw_gpu(gp, scene, rect, view, reference, leads)
         self._route_status(rect)
         return
+      self._scenery_layer(view, 'ground')
       saved = _begin_ground(view)
       try:
         route = self._map(scene, view.x_max, tiles=True)
@@ -1460,6 +1472,11 @@ class BirdsEyeRenderer(Widget):
           self._update_throttle(scene)
           road = self._road_draw(scene, reference)
           _run(road.road)
+        if self._building_tiles('marks') is not None:
+          _end_ground(saved)
+          self._scenery_layer(view, 'marks')
+          saved = _begin_ground(view)
+        if scene.valid:
           _run(road.lines)
         _run(route)
         if scene.valid:
@@ -1475,6 +1492,8 @@ class BirdsEyeRenderer(Widget):
         self._ego_ground()
       finally:
         _end_ground(saved)
+      self._buildings(view)
+      self._places(scene, rect, view)
       if scene.valid:
         self._traffic_controls(scene, rect, view)
         self._curve_label(scene, rect, view)
@@ -2441,7 +2460,7 @@ class BirdsEyeRenderer(Widget):
     if underlay is None or self._map_vis <= 0.0 or getattr(underlay, 'buildings', None) is None:
       return []
     try:
-      tiles = underlay.buildings()
+      tiles = self._tile_meshes(underlay)
     except Exception:
       return []
     from openpilot.starpilot.ui.birds_eye_map import to_car
@@ -2488,6 +2507,96 @@ class BirdsEyeRenderer(Widget):
     self._sign_positions = {k: v for k, v in self._sign_positions.items() if now - v[1] < 0.5}
     self._sign_positions[key] = (x, now)
     return x
+
+  def _tile_meshes(self, underlay) -> list:
+    """underlay.buildings(), asked once a frame: the ground, marks, buildings, signs and places all read it."""
+    now = self.clock()
+    held = getattr(self, '_tiles_held', None)
+    if held is None or held[0] != now or held[1] is not underlay:
+      held = self._tiles_held = (now, underlay, underlay.buildings())
+    return held[2]
+
+  def _place_list(self, view) -> list:
+    """[(x, y, kind, class, label)] of the map's named places, bus stops and rail crossings in reach, nearest first."""
+    underlay = self.map_underlay
+    if underlay is None or self._map_vis <= 0.0 or getattr(underlay, 'buildings', None) is None:
+      return []
+    try:
+      tiles = self._tile_meshes(underlay)
+    except Exception:
+      return []
+    from openpilot.starpilot.ui.birds_eye_map import to_car
+    lateral, turn = self._map_shift
+    far = min(PLACE_RANGE[1], view.x_max)
+    found = []
+    for mesh, pose in tiles:
+      extras = getattr(mesh, 'scenery', None)
+      if pose is None or extras is None or not len(extras.places):
+        continue
+      xy = to_car(extras.places[:, 2:4], *pose, lateral, turn)
+      near = np.flatnonzero((xy[:, 0] > PLACE_RANGE[0] + EGO_FRONT) & (xy[:, 0] < far) & (np.abs(xy[:, 1]) < PLACE_SIDE))
+      for i in near.tolist():
+        found.append((float(xy[i, 0]), float(xy[i, 1]), int(extras.places[i, 0]), int(extras.places[i, 1]), extras.labels[i]))
+    found.sort(key=lambda p: math.hypot(p[0], p[1]))
+    return found[:PLACE_SIGNS]
+
+  @staticmethod
+  def _place_rgb(cls: int):
+    name = _scenery.PLACE_CLASSES[cls] if 0 <= cls < len(_scenery.PLACE_CLASSES) else 'general'
+    group = {'food_and_drink': 'food', 'food_and_drink_stores': 'food', 'store_like': 'shop', 'commercial_services': 'shop',
+             'medical': 'medical', 'education': 'culture', 'religion': 'culture', 'historic': 'culture',
+             'landmark': 'culture', 'arts_and_entertainment': 'culture', 'park_like': 'outdoors',
+             'sport_and_leisure': 'outdoors', 'lodging': 'lodging', 'motorist': 'motorist'}.get(name, 'other')
+    return PLACE_RGB[group]
+
+  def _places(self, scene, rect, view) -> None:
+    """Pins for the map's named places (coloured by kind, with the name), bus stop signs and rail crossbucks, far
+    to near, each label kept clear of the ones already drawn."""
+    places = self._place_list(view)
+    if not places:
+      return
+    a = self.opacity * self._map_vis
+    font = self._font_size(rect)
+    boxes: list[tuple[float, float, float, float]] = []
+    for x, y, kind, cls, label in places:  # nearest first: the nearest label wins any overlap
+      foot = bem.car_to_widget(np.array([[x, y, 0.0]]), rect, view=view)[0]
+      px = float(np.clip(PLACE_SIGN_M / float(bem.meters_per_pixel(x, view)), 0.55 * font, 1.2 * font))
+      post = 1.1 * px
+      cx, cy = float(foot[0]), float(foot[1]) - post - px / 2
+      if not (rect.x + px < cx < rect.x + rect.width - px) or cy - px < rect.y:
+        continue
+      fade = a * float(np.clip((view.x_max - x) / 25.0, 0.0, 1.0))
+      if fade <= 0.02:
+        continue
+      rl.draw_rectangle(int(cx) - 1, int(cy + px / 2), 2, int(post), _color((176, 182, 192), 200 * fade))
+      centre = rl.Vector2(cx, cy)
+      if kind == _scenery.BUS_STOP:
+        box = rl.Rectangle(cx - px * 0.45, cy - px * 0.5, px * 0.9, px)
+        rl.draw_rectangle_rounded(box, 0.3, 6, _color(BUS_STOP_RGB, 245 * fade))
+        size = px * 0.42
+        w, h = self.text.measure("BUS", size)
+        self.text.draw("BUS", size, round(cx - w / 2), round(cy - h / 2), _color((255, 255, 255), 255 * fade))
+        continue
+      if kind == _scenery.RAIL_CROSSING:
+        r = px * 0.6
+        for sx in (-1, 1):
+          rl.draw_line_ex(rl.Vector2(cx - r, cy - sx * r * 0.45), rl.Vector2(cx + r, cy + sx * r * 0.45), px * 0.22,
+                          _color((240, 240, 240), 255 * fade))
+        continue
+      rl.draw_circle_v(centre, px * 0.5, _color((24, 28, 36), 230 * fade))
+      rl.draw_circle_v(centre, px * 0.4, _color(self._place_rgb(cls), 255 * fade))
+      rl.draw_circle_v(centre, px * 0.14, _color((255, 255, 255), 240 * fade))
+      text = label if len(label) <= PLACE_LABEL_CHARS else label[:PLACE_LABEL_CHARS - 3].rstrip() + "..."
+      if not text:
+        continue
+      size = font * SUBLABEL_SCALE
+      w, h = self.text.measure(text, size)
+      bx, by = cx - w / 2, cy - px * 0.5 - h - 2
+      box = (bx - 3, by - 2, bx + w + 3, by + h + 2)
+      if any(box[0] < o[2] and o[0] < box[2] and box[1] < o[3] and o[1] < box[3] for o in boxes):
+        continue
+      boxes.append(box)
+      self._outlined(text, size, bx, by, (226, 230, 236))
 
   def _traffic_controls(self, scene, rect, view) -> None:
     """Draw mapped controls. The nearest signal can reflect the active green-light departure notice."""
@@ -2750,24 +2859,36 @@ class BirdsEyeRenderer(Widget):
     return self._route_ops(scene, *route, lateral if self._map_vis else 0.0, turn if self._map_vis else 0.0, x_max, placed)
 
   def _buildings(self, view) -> None:
-    """3D buildings from the map, extruded from their footprints and placed like the road lines. Drawn after the
-    ground (a building always covers the ground behind it) with depth testing among themselves, before the cars."""
-    got = self._building_tiles()
+    """3D buildings from the map, extruded from their footprints and placed like the road lines, with the fences,
+    walls and hedges. Drawn after the ground (a building always covers the ground behind it) with depth testing
+    among themselves, before the cars."""
+    got = [g for g in (self._building_tiles('buildings'), self._building_tiles('solids')) if g is not None]
+    if got:
+      self._draw_tile_meshes(view, got[0][0], [d for _, drawn in got for d in drawn], depth=True)
+
+  def _scenery_layer(self, view, which: str) -> bool:
+    """The map's flat scenery ('ground': parks, water, paths, rail; 'marks': crosswalk stripes) in painter order,
+    outside the ground pass. True when anything was drawn."""
+    got = self._building_tiles(which)
     if got is None:
-      return
-    gpu, drawn = got
+      return False
+    self._draw_tile_meshes(view, got[0], got[1], depth=False)
+    return True
+
+  def _draw_tile_meshes(self, view, gpu, drawn, depth: bool) -> None:
     from openpilot.starpilot.ui.birds_eye_map import pose_matrix
     lateral, turn = self._map_shift
     _raw.rlDrawRenderBatchActive()
-    if gpu.depth_bits() == 0:
+    if depth and gpu.depth_bits() == 0:
       return  # no depth buffer on this target: buildings would overlap wrongly, so they are left out
     modelview, outer = _matrix_array(_raw.rlGetMatrixModelview()), _matrix_array(_raw.rlGetMatrixTransform())
     if np.allclose(outer, modelview):
       outer = np.eye(4)
     camera = _matrix_array(gpu.projection()) @ modelview @ outer @ bem.depth_matrix(view)
     shader = gpu.shader_id()
-    gpu.gl_clear(gpu.GL_DEPTH_BUFFER_BIT)
-    gpu.depth_on()
+    if depth:
+      gpu.gl_clear(gpu.GL_DEPTH_BUFFER_BIT)
+      gpu.depth_on()
     gpu.enable_shader(shader)
     gpu.texture_slot(0)
     gpu.enable_texture(gpu.default_texture())
@@ -2786,30 +2907,43 @@ class BirdsEyeRenderer(Widget):
     finally:
       gpu.disable_texture()
       gpu.disable_shader()
-      gpu.depth_off()
+      if depth:
+        gpu.depth_off()
 
-  def _building_tiles(self):
-    """(_Gpu3d, [(uploaded buffers, pose)]) of the building tiles to draw this frame, uploading at most
-    BUILDING_UPLOADS_PER_FRAME new ones and releasing those gone; None when there is nothing to draw."""
+  def _building_tiles(self, which: str = 'buildings'):
+    """(_Gpu3d, [(uploaded buffers, pose)]) of one kind of tile mesh to draw this frame: 'buildings', or a scenery
+    list ('ground', 'marks', 'solids'). Uploads at most BUILDING_UPLOADS_PER_FRAME new ones of that kind and releases
+    every kind of a tile once it is gone; None when there is nothing to draw."""
     underlay = self.map_underlay
     if underlay is None or self._map_vis <= 0.0 or getattr(underlay, 'buildings', None) is None:
       return None
     try:
-      tiles = underlay.buildings()
+      tiles = self._tile_meshes(underlay)
     except Exception:
       return None
     gpu = _gpu() if tiles or self._building_gpu else None
     if gpu is None:
       return None
     live = {id(mesh) for mesh, _ in tiles}
-    for key in [k for k in self._building_gpu if k not in live]:
+    for key in [k for k in self._building_gpu if (k[0] if isinstance(k, tuple) else k) not in live]:
       gpu.release(self._building_gpu.pop(key))
     uploads = BUILDING_UPLOADS_PER_FRAME
-    for mesh, _ in tiles:
-      if id(mesh) not in self._building_gpu and len(mesh.positions) and uploads > 0:
-        self._building_gpu[id(mesh)] = gpu.upload(mesh.positions, mesh.colors)
+    drawn = []
+    for mesh, pose in tiles:
+      if which == 'buildings':
+        key, arrays = id(mesh), (mesh.positions, mesh.colors)
+      else:
+        extras = getattr(mesh, 'scenery', None)
+        if extras is None:
+          continue
+        key, arrays = (id(mesh), which), getattr(extras, which)
+      if key not in self._building_gpu:
+        if not len(arrays[0]) or uploads <= 0:
+          continue
+        self._building_gpu[key] = gpu.upload(*arrays)
         uploads -= 1
-    drawn = [(self._building_gpu[id(mesh)], pose) for mesh, pose in tiles if id(mesh) in self._building_gpu and pose is not None]
+      if pose is not None:
+        drawn.append((self._building_gpu[key], pose))
     return (gpu, drawn) if drawn else None
 
   def _map_tiles(self, placed, lateral: float, turn: float, x_max: float) -> None:

@@ -185,6 +185,8 @@ class BuildingMesh:
   gpu: object = None          # the renderer's uploaded buffers
   controls: np.ndarray = dataclass_field(default_factory=lambda: np.empty((0, 3), dtype=np.float32))
   # (C, 3): class (building_tiles.STOP_SIGN / TRAFFIC_SIGNALS / YIELD_SIGN), north, east in the frame of positions
+  scenery: object = None      # birds_eye_scenery.SceneryMesh, in the frame of positions
+  scenery_gpu: dict = dataclass_field(default_factory=dict)  # the renderer's uploaded buffers per scenery list
 
 
 def building_mesh(tile) -> BuildingMesh:
@@ -230,9 +232,14 @@ def building_mesh(tile) -> BuildingMesh:
   points = getattr(tile, 'control_points', np.empty((0, 2)))
   controls = np.column_stack((getattr(tile, 'control_classes', np.empty(0)), -points[:, 1] / EXTENT * size,
                               points[:, 0] / EXTENT * size)).astype(np.float32).reshape(-1, 3)
+  scene = getattr(tile, 'scene', None)
+  extras = None
+  if scene is not None:
+    from openpilot.starpilot.ui.birds_eye_scenery import scenery_mesh
+    extras = scenery_mesh(scene, size)
   return BuildingMesh((tile.key.z, tile.key.x, tile.key.y), frame,
                       np.asarray(positions, dtype=np.float32).reshape(-1, 3), np.asarray(colors, dtype=np.uint8).reshape(-1, 4),
-                      controls=controls)
+                      controls=controls, scenery=extras)
 
 
 class BuildingReader:
@@ -278,7 +285,7 @@ class BuildingReader:
         if mtime < 0:
           continue
         try:
-          mesh = building_mesh(decode_building_tile(TileKey(*key), path.read_bytes(), controls_only=True))
+          mesh = building_mesh(decode_building_tile(TileKey(*key), path.read_bytes()))
         except Exception:
           continue
         with self._lock:

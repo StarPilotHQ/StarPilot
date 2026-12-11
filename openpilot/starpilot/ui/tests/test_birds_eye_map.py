@@ -350,3 +350,24 @@ def test_heading_eases_across_north():
   clock.t = 100.2
   bearing = underlay.update()[0][1][2]
   assert 359.0 < math.degrees(bearing) < 360.0
+
+
+def test_places_and_bus_stops_show_nearest_first_within_reach():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  from openpilot.starpilot.navigation import scenery as sc
+  places = np.array([(sc.PLACE, 4, 40.0, 10.0), (sc.BUS_STOP, 0, 20.0, -6.0), (sc.PLACE, 4, 2.0, 5.0),
+                     (sc.PLACE, 4, 60.0, 400.0)] + [(sc.PLACE, 4, 80.0 + i, 0.0) for i in range(10)], dtype=np.float32)
+  labels = ("Cafe", "Main at First", "Behind", "Far side") + tuple(f"Shop {i}" for i in range(10))
+  mesh = SimpleNamespace(controls=np.empty((0, 3), np.float32), scenery=SimpleNamespace(places=places, labels=labels))
+
+  class Underlay:
+    def buildings(self):
+      return [(mesh, (0.0, 0.0, 0.0))]
+  view, _ = _renderer_with_scene()
+  view.map_underlay, view._map_vis, view._map_shift = Underlay(), 1.0, (0.0, 0.0)
+  found = view._place_list(SimpleNamespace(x_max=200.0))
+  assert [p[4] for p in found][:2] == ["Main at First", "Cafe"], "too close, behind or too far to the side are left out"
+  assert len(found) == ber.PLACE_SIGNS
+  view._map_vis = 0.0
+  assert view._place_list(SimpleNamespace(x_max=200.0)) == []

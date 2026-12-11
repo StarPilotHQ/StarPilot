@@ -3,7 +3,7 @@ import struct
 import numpy as np
 import pytest
 
-from openpilot.starpilot.navigation import building_tiles as bt
+from openpilot.starpilot.navigation import building_tiles as bt, scenery
 from openpilot.starpilot.navigation.road_tiles import EXTENT, TileFormatError, TileKey
 from openpilot.starpilot.navigation.tests.test_road_tiles import _field, _varint, _zigzag
 
@@ -167,6 +167,28 @@ def test_version_1_building_tiles_still_read_with_no_controls():
   magic, _, count = bt._HEADER.unpack_from(data)
   import zlib
   body = zlib.decompress(data[bt._HEADER.size:])
-  old = bt._HEADER.pack(magic, 1, count) + zlib.compress(body[:-bt._CONTROLS.size])
+  tail = bt._CONTROLS.size + len(scenery.encode(scenery.Scene()))
+  old = bt._HEADER.pack(magic, 1, count) + zlib.compress(body[:-tail])
   tile = bt.decode_building_tile(TileKey(15, 1, 2), old)
   assert len(tile.heights) == 1 and len(tile.control_classes) == 0
+
+
+def test_version_2_building_tiles_still_read_with_no_scenery():
+  data = bt.encode_building_tile([(np.array(HOUSE, dtype=float), 7.5, 0.0)], [(bt.STOP_SIGN, 10.0, 20.0)])
+  magic, _, count = bt._HEADER.unpack_from(data)
+  import zlib
+  body = zlib.decompress(data[bt._HEADER.size:])
+  old = bt._HEADER.pack(magic, 2, count) + zlib.compress(body[:-len(scenery.encode(scenery.Scene()))])
+  tile = bt.decode_building_tile(TileKey(15, 1, 2), old)
+  assert len(tile.heights) == 1 and tile.control_classes.tolist() == [bt.STOP_SIGN] and not len(tile.scene.triangles)
+
+
+def test_only_tiles_in_this_version_count_as_stored(tmp_path):
+  path = tmp_path / "t.bt"
+  assert not bt.current(path)
+  data = bt.encode_building_tile([])
+  path.write_bytes(data)
+  assert bt.current(path)
+  magic, _, count = bt._HEADER.unpack_from(data)
+  path.write_bytes(bt._HEADER.pack(magic, 2, count) + data[bt._HEADER.size:])
+  assert not bt.current(path), "an older tile is fetched again for the scenery it lacks"
