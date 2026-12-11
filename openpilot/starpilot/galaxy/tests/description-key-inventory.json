@@ -107,6 +107,7 @@
   "ScreenBrightnessOnroad",
   "ScreenTimeout",
   "ScreenTimeoutOnroad",
+  "OnroadScreenOffMinutes",
   "ShowBrakeStatus",
   "ShowCSCStatus",
   "ShowSpeedLimits",

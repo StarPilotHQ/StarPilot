@@ -85,7 +85,7 @@ class DisplaySettingsTests(unittest.TestCase):
           session._display_ui(FeatureUiAction("open", rows[2]))
           submenu = session.system_snapshot()
           self.assertEqual(tuple(row.key for row in submenu.rows), (MASTER, "ScreenBrightness", "ScreenBrightnessOnroad",
-                                                                   "ScreenTimeout", "ScreenTimeoutOnroad", SCREEN_OFF))
+                                                                   "ScreenTimeout", "ScreenTimeoutOnroad", SCREEN_OFF, "OnroadScreenOffMinutes"))
           self.assertEqual(submenu.rows[1].source, self.row("ScreenBrightness").source)
           self.assertEqual(submenu.rows[1].dependencies, self.row("ScreenBrightness").dependencies)
           session._display_ui(FeatureUiAction("back"))
@@ -153,9 +153,9 @@ class DisplaySettingsTests(unittest.TestCase):
         inputs.release(800, y, root)
         submenu = session.system_snapshot()
         self.assertEqual(submenu.page, "display")
-        self.assertEqual(len(submenu.rows), 6)
+        self.assertEqual(len(submenu.rows), 7)
         self.assertEqual(submenu.rows[0].key, MASTER)
-        self.assertTrue(all(not row.available for row in submenu.rows[1:] if row.key != SCREEN_OFF))
+        self.assertTrue(all(not row.available for row in submenu.rows[1:] if row.key not in (SCREEN_OFF, "OnroadScreenOffMinutes")))
         self.assertTrue(submenu.rows[-1].available)
         self.assertFalse(read_preferences(self.params, large=True).enabled)
         session._emit(ShellRequest("settings", SettingsAction(SettingsActionKind.CLOSE)))
@@ -176,7 +176,8 @@ class DisplaySettingsTests(unittest.TestCase):
         session._display_ui(FeatureUiAction("change", session.system_snapshot().rows[0]))
         self.assertEqual(session.system_snapshot().page, "display")
         self.assertFalse(read_preferences(self.params, large=True).enabled)
-        self.assertTrue(all(not row.available for row in session.system_snapshot().rows[1:] if row.key != SCREEN_OFF))
+        self.assertTrue(all(not row.available for row in session.system_snapshot().rows[1:]
+                            if row.key not in (SCREEN_OFF, "OnroadScreenOffMinutes")))
         session._display_ui(FeatureUiAction("back"))
         self.parked = False
         root = session.system_snapshot()
@@ -243,6 +244,7 @@ class DisplaySettingsTests(unittest.TestCase):
     self.params.put_bool(MASTER, True, block=True)
     steps = {"ScreenBrightness": ("25", "26"), "ScreenBrightnessOnroad": ("25", "26"),
              "ScreenTimeout": ("15", "20"), "ScreenTimeoutOnroad": ("15", "20"),
+             "OnroadScreenOffMinutes": ("5", "6"),
              HOURS: ("6 h", "7 h"), VOLTS: ("12.0 V", "12.1 V")}
     self.assertEqual(set(SYSTEM_PRESETS), set(steps))
     def fake_dialog(_question, _button, callback):
@@ -360,9 +362,21 @@ class DisplaySettingsTests(unittest.TestCase):
     self.assertEqual((self.row("ScreenTimeout").value, self.row("ScreenTimeout").unit), ("30", "s"))
     self.assertEqual(self.row("ScreenTimeoutOnroad").value, "10")
     self.assertEqual(self.row("ScreenTimeoutOnroad", Profile.COMPACT).value, "5")
+    timer = self.row("OnroadScreenOffMinutes")
+    self.assertEqual((timer.value, timer.minimum, timer.maximum, timer.unit, timer.available), ("0", 0, 30, "min", True))
     self.assertEqual(list(Path(self.params.get_param_path(MASTER)).parent.iterdir()), [])
     for key in (MASTER, "ScreenBrightness", "ScreenBrightnessOnroad", "ScreenTimeout", "ScreenTimeoutOnroad", SCREEN_OFF):
       self.assertIsNone(read_choice(self.params, key, large=True).raw)
+
+  def test_screen_off_minutes_are_independent_of_custom_display(self):
+    timer = self.row("OnroadScreenOffMinutes")
+    for invalid in ("-1", "31", "2.5", "nan"):
+      self.assertFalse(self.owner.apply(FeatureSettingsRequest(timer.key, timer.source, invalid)))
+    self.assertTrue(self.owner.apply(FeatureSettingsRequest(timer.key, timer.source, "3 min")))
+    prefs = read_preferences(self.params, large=False)
+    self.assertFalse(prefs.enabled)
+    self.assertFalse(prefs.turn_off_screen)
+    self.assertEqual(prefs.screen_off_minutes, 3)
 
   def test_screen_off_is_independent_default_off_persistent_and_source_guarded(self):
     for profile in Profile:

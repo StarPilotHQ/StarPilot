@@ -543,6 +543,8 @@ class SettingsGatewayTest(SettingsGatewayFixture):
       display = self.page("display")
       timeout = next(row for row in display["rows"] if row["label"] == "Driving Interaction Timeout")
       self.assertEqual(timeout["value"], "5")
+      timer = next(row for row in display["rows"] if row["id"] == "OnroadScreenOffMinutes")
+      self.assertEqual((timer["value"], timer["minimum"], timer["maximum"], timer["unit"]), ("0", 0, 30, "min"))
       master = next(i for i, row in enumerate(display["rows"]) if row["label"] == "Custom Display Settings")
       preview = self.gateway.preview(display["view"], master, 1, self.session, self.generation)
       self.assertEqual(preview["proposed"], "On")
