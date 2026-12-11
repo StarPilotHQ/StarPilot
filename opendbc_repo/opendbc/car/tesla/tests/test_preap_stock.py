@@ -91,11 +91,11 @@ def test_full_literal_fingerprint_is_unique_in_production_candidate_inventory():
   from opendbc.car.fingerprints import all_legacy_fingerprint_cars, eliminate_incompatible_cars
   from opendbc.car.tesla.fingerprints import FINGERPRINTS
 
-  candidates = all_legacy_fingerprint_cars()
-  assert len(FINGERPRINTS[CAR.TESLA_MODEL_S_PREAP]) == 1
-  for address, length in FINGERPRINTS[CAR.TESLA_MODEL_S_PREAP][0].items():
-    candidates = eliminate_incompatible_cars(SimpleNamespace(address=address, dat=bytes(length)), candidates)
-  assert candidates == [CAR.TESLA_MODEL_S_PREAP]
+  for fingerprint in FINGERPRINTS[CAR.TESLA_MODEL_S_PREAP]:
+    candidates = all_legacy_fingerprint_cars()
+    for address, length in fingerprint.items():
+      candidates = eliminate_incompatible_cars(SimpleNamespace(address=address, dat=bytes(length)), candidates)
+    assert candidates == [CAR.TESLA_MODEL_S_PREAP]
 
 
 def test_controller_attempted_cancel_echo_requires_fresh_native_reconciliation():
@@ -162,3 +162,27 @@ def test_ordinary_temporary_restriction_without_matched_cancel_retains_arm():
     now_ns=100, pending_since_ns=1, pending_cancel_ns=0) == (0, False, False)
   assert native_observation(None, latched=True, panda_ready=True, restricted=True,
     now_ns=100, pending_since_ns=1, pending_cancel_ns=0) == (0, True, False)
+
+
+def test_preap_manual_selection_requires_the_confirming_can_fingerprint(monkeypatch):
+  from opendbc.car.car_helpers import can_fingerprint, get_car
+  from opendbc.car.tesla.fingerprints import FINGERPRINTS
+  from opendbc.car.tesla.preap.aol import no_pedal_acc_qualified
+  from openpilot.starpilot.car.tesla.preap_preferences import prepare_stock
+
+  frames = [CanData(address, bytes(length), 0) for address, length in FINGERPRINTS[CAR.TESLA_MODEL_S_PREAP][-1].items()]
+  candidate, fingerprints = can_fingerprint(lambda **kwargs: [frames])
+  assert candidate == CAR.TESLA_MODEL_S_PREAP
+
+  def selected(identity):
+    observation = (identity, fingerprints, '0' * 17, [], structs.CarParams.FingerprintSource.can, True)
+    monkeypatch.setattr('opendbc.car.car_helpers.fingerprint', lambda *args, **kwargs: observation)
+    return get_car(None, None, None, True, False, forced_candidate=str(CAR.TESLA_MODEL_S_PREAP),
+                   pre_create_hook=lambda cp, *_: prepare_stock(cp, True, no_pedal_acc=True)).CP
+
+  cp = selected(candidate)
+  assert cp.fingerprintSource == structs.CarParams.FingerprintSource.can and no_pedal_acc_qualified(cp)
+  assert selected(None).dashcamOnly
+  assert selected(CAR.TESLA_MODEL_3).dashcamOnly
+  del fingerprints[0][0x370]
+  assert selected(candidate).dashcamOnly

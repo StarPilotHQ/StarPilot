@@ -379,7 +379,11 @@ def get_car(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multip
   else:
     candidate, fingerprints, vin, car_fw, source, exact_match = fingerprint(can_recv, can_send, set_obd_multiplexing, cached_params)
 
-  if forced_candidate is not None:
+  confirmed_preap = (forced_candidate == candidate == 'TESLA_MODEL_S_PREAP' and source == CarParams.FingerprintSource.can and
+                     exact_match and all(fingerprints[0].get(address) == length for address, length in
+                       ((0x45, 8), (0x108, 8), (0x118, 6), (0x155, 8), (0x201, 5),
+                        (0x20A, 8), (0x318, 8), (0x368, 8), (0x370, 8))))
+  if forced_candidate is not None and not confirmed_preap:
     candidate = forced_candidate
     source = CarParams.FingerprintSource.fixed
     exact_match = True
