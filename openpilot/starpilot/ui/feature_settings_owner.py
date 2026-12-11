@@ -37,7 +37,8 @@ from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_SE
 
 from openpilot.starpilot.longitudinal.profile_document import (
   ACCELERATION_SPEEDS_MPH, CURVE_BOUNDS,
-  DEFAULT_DECELERATION_PROFILE, MAX_EXTRA_STOPPED_GAP_M, PERSONALITY_PROFILES_PARAM, default_personality_profiles, FOLLOWING_SPEEDS_MPH, is_ev_fingerprint, is_truck_fingerprint,
+  DEFAULT_DECELERATION_PROFILE, MAX_EXTRA_STOPPED_GAP_M, PERSONALITY_PROFILES_PARAM, default_personality_profiles, FOLLOWING_SPEEDS_MPH,
+  is_ev_fingerprint, is_truck_fingerprint,
   personality_reference_curves, serialize_personality_profiles,
   synchronise_profile_document_enabled,
 )
@@ -223,6 +224,13 @@ class FeatureSettingsOwner:
   def _alpha_long_rows(self, parked):
     capability = self._alpha_long_capability()
     if capability is None:
+      cp = self.vehicle_params()
+      if (self._galaxy() and cp is not None and cp.brand == 'subaru' and cp.carFingerprint == 'SUBARU_CROSSTREK_2018' and
+          cp.pcmCruise and not cp.openpilotLongitudinalControl and not cp.passive and not cp.dashcamOnly and not cp.notCar):
+        return (FeatureRow('', 'Alpha Longitudinal', 'Unavailable', available=False, level=SettingLevel.ADVANCED,
+                           reason='This Crosstrek uses factory EyeSight cruise. Subaru Alpha Longitudinal is disabled ' +
+                                  'in this build. End to End, Enhanced Stops and Curve Speed Controller require ' +
+                                  'StarPilot control of acceleration and braking.'),)
       return ()
     raw, readable = read_saved(self.params, 'AlphaLongitudinalEnabled', 8)
     valid = readable and raw in (None, b'0', b'1')
