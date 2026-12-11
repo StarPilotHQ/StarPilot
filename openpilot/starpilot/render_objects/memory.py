@@ -23,13 +23,24 @@ IN_VIEW_UNSEEN_S = 2.0     # gone from where the camera is looking: it was a fal
 EXTRAPOLATE_S = 1.5
 MAX_OBJECTS = 40
 SMOOTHING = 0.5
+MOVING_SMOOTHING = 0.8     # a moving thing follows its sightings closely
 VELOCITY_SMOOTHING = 0.3
-STATIC_SPEED = 1.5         # m/s: a car slower than this is parked or queued, pinned to the road
+FIRST_VELOCITY_WEIGHT = 0.6 # the first speed estimate counts for more, but range noise stops it counting fully
+STATIC_SPEED = 3.0         # m/s: a car slower than this is parked or queued, pinned to the road (range noise alone reads as ~2)
+WALKING_SPEED = 0.8        # m/s: people and cyclists count as moving from a slow walk
 FIXED = (TRAFFIC_LIGHT, STOP_SIGN, HYDRANT)
 MOVERS = (PERSON, CYCLIST, VEHICLE)
 # How far a new sighting may be from a remembered one and still be it: grows with range, as the range estimate does.
 MATCH_M = {VEHICLE: 2.5, PERSON: 1.5, CYCLIST: 2.0, TRAFFIC_LIGHT: 2.0, STOP_SIGN: 2.0, HYDRANT: 1.5}
 MATCH_PER_M = 0.06
+MERGE_LATERAL_M = 2.5
+MERGE_SPEED_DIFF = 3.0
+FIXED_MATCH_PER_M = 0.1    # fixed things get a wider gate: nothing else of their kind stands that close
+# A mover whose speed is not known yet may have kept pace with the car or come towards it at the car's speed, so it is
+# looked for along that stretch of road too; once its speed is known only a little of that slack stays.
+UNKNOWN_SPEED_SLACK = 1.0
+KNOWN_SPEED_SLACK = 0.5
+SPEED_KNOWN_AFTER = 3       # sightings
 VIEW_SLOPE = 0.5           # |y| < 0.5 x: inside the road camera's view
 VIEW_RANGE = (6.0, 60.0)
 CONFIRM_SIGHTINGS = 2      # one-frame boxes are not drawn unless the detector is sure
@@ -53,7 +64,9 @@ class Remembered:
 
   @property
   def moving(self) -> bool:
-    return self.cls in MOVERS and math.hypot(self.vx, self.vy) >= STATIC_SPEED
+    if self.cls not in MOVERS:
+      return False
+    return math.hypot(self.vx, self.vy) >= (STATIC_SPEED if self.cls == VEHICLE else WALKING_SPEED)
 
 
 @dataclass(frozen=True)
@@ -63,6 +76,10 @@ class Shown:
   y: float
   alpha: float
   moving: bool
+
+
+def _gate(cls: int, x: float) -> float:
+  return MATCH_M[cls] + (FIXED_MATCH_PER_M if cls in FIXED else MATCH_PER_M) * max(x, 0.0)
 
 
 def in_view(x: float, y: float) -> bool:
@@ -76,6 +93,7 @@ class ObjectMemory:
     self._stopped_since: float | None = None
     self._frame_id: int | None = None
     self._feed_shed = False
+    self._v = 0.0
 
   def clear(self) -> None:
     self.objects.clear()
@@ -88,6 +106,7 @@ class ObjectMemory:
     dt = 0.0 if self._clock is None else min(max(now - self._clock, 0.0), 0.5)
     self._clock = now
     v = v_ego if v_ego is not None and math.isfinite(v_ego) else 0.0
+    self._v = v
     if v < STOPPED_V:
       self._stopped_since = now if self._stopped_since is None else self._stopped_since
     else:
@@ -118,8 +137,8 @@ class ObjectMemory:
       for i, o in enumerate(self.objects):
         if i in taken or not self._same_kind(o.cls, item.cls) or o.fade_from is not None:
           continue
-        d = math.hypot(o.x - item.x, o.y - item.y)
-        if d < best_d and d <= MATCH_M[item.cls] + MATCH_PER_M * max(item.x, 0.0):
+        d = self._distance(o, item, now)
+        if d < best_d and d <= _gate(item.cls, item.x):
           best, best_d = i, d
       if best is None:
         self.objects.append(Remembered(item.cls, item.x, item.y, item.score, now, now, rx=item.x, ry=item.y))
@@ -130,19 +149,58 @@ class ObjectMemory:
       dt = now - o.last_seen
       if o.cls in MOVERS and 0.02 < dt < 2.0 and math.isfinite(o.rx):
         vx, vy = (item.x - o.rx) / dt, (item.y - o.ry) / dt
-        o.vx += (vx - o.vx) * VELOCITY_SMOOTHING
-        o.vy += (vy - o.vy) * VELOCITY_SMOOTHING
-      o.x += (item.x - o.x) * SMOOTHING
-      o.y += (item.y - o.y) * SMOOTHING
+        k = FIRST_VELOCITY_WEIGHT if o.sightings == 1 else VELOCITY_SMOOTHING
+        o.vx += (vx - o.vx) * k
+        o.vy += (vy - o.vy) * k
+      k = MOVING_SMOOTHING if o.moving else SMOOTHING
+      o.x += (item.x - o.x) * k
+      o.y += (item.y - o.y) * k
       o.rx, o.ry = item.x, item.y
       o.score = max(o.score * 0.9, item.score)
       o.last_seen = now
       o.sightings += 1
       if o.cls != item.cls and item.cls == CYCLIST:
         o.cls = CYCLIST
+    self._merge()
     if len(self.objects) > MAX_OBJECTS:
       self.objects.sort(key=lambda o: o.last_seen)
       del self.objects[:len(self.objects) - MAX_OBJECTS]
+
+  def _distance(self, o: Remembered, item, now: float) -> float:
+    dy = o.y - item.y
+    d = math.hypot(o.x - item.x, dy)
+    if o.cls not in MOVERS:
+      return d
+    slack = (UNKNOWN_SPEED_SLACK if o.sightings < SPEED_KNOWN_AFTER else KNOWN_SPEED_SLACK) * abs(self._v) * min(now - o.last_seen, 2.0)
+    dx = max(abs(item.x - o.x) - slack, 0.0)
+    return min(d, math.hypot(dx, dy))
+
+  def _merge(self) -> None:
+    """Two remembered things of one kind on the same spot are one thing seen twice. Fixed things merge on distance;
+    movers only when both move together within a lane's width, since parked cars stand closer than any gate."""
+    live = [o for o in self.objects if o.fade_from is None and (o.cls in FIXED or o.moving)]
+    gone: set[int] = set()
+    for i, a in enumerate(live):
+      if id(a) in gone:
+        continue
+      for b in live[i + 1:]:
+        if id(b) in gone or a.cls != b.cls:
+          continue
+        if math.hypot(a.x - b.x, a.y - b.y) > _gate(a.cls, min(a.x, b.x)):
+          continue
+        if a.cls in MOVERS and (abs(a.y - b.y) > MERGE_LATERAL_M or math.hypot(a.vx - b.vx, a.vy - b.vy) > MERGE_SPEED_DIFF):
+          continue
+        keep, drop = (a, b) if (a.sightings, a.last_seen) >= (b.sightings, b.last_seen) else (b, a)
+        if drop.last_seen > keep.last_seen:
+          keep.x, keep.y, keep.rx, keep.ry, keep.last_seen = drop.x, drop.y, drop.rx, drop.ry, drop.last_seen
+        keep.sightings += drop.sightings
+        keep.score = max(keep.score, drop.score)
+        keep.first_seen = min(keep.first_seen, drop.first_seen)
+        gone.add(id(drop))
+        if drop is a:
+          break
+    if gone:
+      self.objects = [o for o in self.objects if id(o) not in gone]
 
   @staticmethod
   def _same_kind(a: int, b: int) -> bool:

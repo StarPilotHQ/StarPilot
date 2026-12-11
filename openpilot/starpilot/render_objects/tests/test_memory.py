@@ -4,7 +4,7 @@ import pytest
 
 from openpilot.starpilot.render_objects import memory as mem
 from openpilot.starpilot.render_objects.channel import Seen
-from openpilot.starpilot.render_objects.classes import CYCLIST, HYDRANT, PERSON, STOP_SIGN, VEHICLE
+from openpilot.starpilot.render_objects.classes import CYCLIST, HYDRANT, PERSON, STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
 
 DT = 0.05
 
@@ -67,8 +67,8 @@ def test_a_walker_keeps_walking_briefly_out_of_view_then_freezes():
   for i in range(20):
     d.step(0.0, [Seen(PERSON, 0.8, 12.0, -3.0 + 1.5 * DT * i)])
   o = d.m.objects[0]
-  assert o.vy == pytest.approx(1.5, rel=0.25) and o.moving is False
-  o.vx, o.vy = 0.0, 2.0  # a jogger, above the static speed
+  assert o.vy == pytest.approx(1.5, rel=0.25) and o.moving
+  o.vx, o.vy = 0.0, 2.0  # a jogger
   y0 = o.y
   for _ in range(int(3.0 / DT)):
     d.step(0.0, None)
@@ -112,6 +112,65 @@ def test_a_shed_detector_fades_everything():
 
 def test_the_memory_is_capped():
   d = Drive()
-  d.step(0.0, [Seen(HYDRANT, 0.9, 10.0 + 3 * i, 0.0) for i in range(30)])
-  d.step(0.0, [Seen(HYDRANT, 0.9, 10.0 + 3 * i, 30.0) for i in range(30)])
+  d.step(0.0, [Seen(HYDRANT, 0.9, 10.0, -45.0 + 3 * i) for i in range(30)])
+  d.step(0.0, [Seen(HYDRANT, 0.9, 40.0, -90.0 + 6 * i) for i in range(30)])
   assert len(d.m.objects) == mem.MAX_OBJECTS
+
+
+def _drive_with(v, positions, seconds=5.0, every=0.5):
+  d = Drive()
+  t = 0.0
+  while t < seconds:
+    for _ in range(int(every / DT) - 1):
+      d.step(v, None)
+    shown = d.step(v, [Seen(VEHICLE, 0.9, *p(t)) for p in positions])
+    t += every
+  return d, shown
+
+
+def test_a_car_keeping_pace_on_the_highway_stays_one_car():
+  d, shown = _drive_with(31.0, [lambda t: (25.0, -3.6)])
+  assert len(d.m.objects) == 1 and len(shown) == 1
+  assert shown[0].x == pytest.approx(25.0, abs=1.5) and shown[0].moving
+
+
+def test_an_oncoming_car_stays_one_car():
+  d, shown = _drive_with(20.0, [lambda t: (90.0 - 40.0 * t, -3.6)], seconds=2.0)
+  assert len([o for o in d.m.objects if o.fade_from is None]) == 1
+
+
+def test_two_cars_in_one_lane_stay_two():
+  d, shown = _drive_with(31.0, [lambda t: (20.0, 0.0), lambda t: (35.0, 0.0)])
+  assert len(shown) == 2
+
+
+def test_a_noisy_range_does_not_double_a_traffic_light():
+  d = Drive()
+  for x in (26.0, 28.5, 23.5, 28.0, 24.0):
+    for _ in range(9):
+      d.step(0.0, None)
+    shown = d.step(0.0, [Seen(TRAFFIC_LIGHT, 0.8, x, -5.6)])
+  assert len(shown) == 1
+
+
+def test_two_copies_of_one_thing_merge():
+  m = mem.ObjectMemory()
+  m.objects = [mem.Remembered(HYDRANT, 20.0, 7.0, 0.7, 1.0, 5.0, sightings=4), mem.Remembered(HYDRANT, 21.5, 7.2, 0.8, 4.0, 6.0, sightings=2)]
+  m.observe(6.0, 1, [])
+  (o,) = m.objects
+  assert o.sightings == 6 and o.last_seen == 6.0 and o.x == 21.5 and o.score == 0.8
+
+
+def test_parked_cars_bumper_to_bumper_stay_apart():
+  d, shown = _drive_with(8.0, [lambda t, x=x: (x - 8.0 * t, -5.6) for x in (30.0, 36.0, 42.0, 48.0, 54.0)], seconds=1.5)
+  assert len(shown) == 5
+
+
+def test_a_split_moving_car_merges_but_side_by_side_cars_do_not():
+  m = mem.ObjectMemory()
+  m.objects = [mem.Remembered(VEHICLE, 50.0, 1.0, 0.9, 1.0, 5.0, vx=30.8, sightings=12),
+               mem.Remembered(VEHICLE, 50.0, -1.2, 0.9, 1.0, 5.5, vx=30.7, sightings=13),
+               mem.Remembered(VEHICLE, 20.0, 3.6, 0.9, 1.0, 5.5, vx=30.0, sightings=9),
+               mem.Remembered(VEHICLE, 20.5, 0.0, 0.9, 1.0, 5.5, vx=30.0, sightings=9)]
+  m.observe(5.5, 1, [])
+  assert sorted((round(o.x), round(o.y)) for o in m.objects) == [(20, 0), (20, 4), (50, -1)]

@@ -55,6 +55,7 @@ def test_a_broken_feed_turns_the_layer_off_without_raising():
 def test_detected_cars_draw_beside_but_never_on_top_of_a_lead():
   view, _ = _renderer_with_scene()  # a radar lead 30 m ahead in the lane
   view.objects.shown = [Shown(VEHICLE, 30.0 + 0.5, 0.2, 1.0, False), Shown(VEHICLE, 22.0, 3.6, 0.5, False),
+                        Shown(VEHICLE, 30.0 + 5.0, -0.6, 1.0, False),  # the camera ranges it 6 m long: still the lead
                         Shown(PERSON, 15.0, -4.0, 1.0, False)]
   pv = bem.view_params(RECT, view.config)
   cars = view._object_car_poses(view.scene, pv, view._lead_poses(view.scene, pv))

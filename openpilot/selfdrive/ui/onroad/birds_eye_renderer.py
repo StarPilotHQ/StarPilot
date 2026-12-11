@@ -364,7 +364,8 @@ OBJECT_PERSON = (255, 168, 64)
 OBJECT_CYCLIST = (214, 120, 255)
 OBJECT_HYDRANT = (214, 44, 40)
 OBJECT_LAMPS = ((70, 34, 32), (62, 54, 34), (32, 54, 40))  # unlit: the detector does not know the light's colour yet
-OBJECT_LEAD_GAP = (4.0, 1.6)   # m: a detected car this close to a drawn lead is that lead
+OBJECT_LEAD_GAP = (4.0, 1.6)   # m: a detected car this close to a drawn lead is that lead ...
+OBJECT_LEAD_GAP_PER_M = 0.1    # ... and the camera's range error grows with distance
 OBJECT_BEHIND = 30.0
 PERSON_HEIGHT = 1.7
 PREVIEW_ALPHA = 160
@@ -2551,7 +2552,8 @@ class BirdsEyeRenderer(Widget):
       cx = o.x + LEAD_LENGTH / 2  # the box's bottom edge is the car's near end
       if not -OBJECT_BEHIND <= cx <= view.x_max:
         continue
-      if any(abs(cx - lx) < OBJECT_LEAD_GAP[0] and abs(o.y - ly) < OBJECT_LEAD_GAP[1] for lx, ly in taken):
+      if any(abs(cx - lx) < OBJECT_LEAD_GAP[0] + OBJECT_LEAD_GAP_PER_M * max(lx, 0.0) and abs(o.y - ly) < OBJECT_LEAD_GAP[1]
+             for lx, ly in taken):
         continue
       heading = self._road_heading(scene, cx) if scene.valid and cx > 0 else 0.0
       out.append((o.alpha, (cx, o.y, heading)))
