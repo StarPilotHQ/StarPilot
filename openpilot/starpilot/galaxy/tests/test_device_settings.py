@@ -285,7 +285,7 @@ class DeviceSettingsTest(unittest.TestCase):
     owner = DeviceSettingsOwner(self.params, lambda: self.parked, starport=lambda: service)
     rows = owner.snapshot("starport_options").rows
     keys = [row.key for row in rows]
-    self.assertEqual(keys[0], STARPORT_WIFI_KEY)
+    self.assertEqual(keys[0], STARPORT_EXPERIMENTS_KEY)
     self.assertNotIn("StarPortNewSetup", keys)
 
   def test_allow_h265_toggle_defaults_off_and_follows_the_daemon(self):
@@ -294,7 +294,7 @@ class DeviceSettingsTest(unittest.TestCase):
     rows = owner.snapshot("starport_options").rows
     keys = [row.key for row in rows]
     self.assertEqual(keys[:keys.index(STARPORT_HEVC_KEY) + 1],
-                     [STARPORT_WIFI_KEY, STARPORT_HEVC_KEY])
+                     [STARPORT_EXPERIMENTS_KEY, STARPORT_WIFI_KEY, "heading:starport_polestar", STARPORT_HEVC_KEY])
     row = rows[keys.index(STARPORT_HEVC_KEY)]
     self.assertEqual((row.value, row.default_value, row.available), ("Off", "Off", True))
     self.assertTrue(owner.apply(FeatureSettingsRequest(STARPORT_HEVC_KEY, row.source, "On")))
@@ -401,14 +401,17 @@ class DeviceSettingsTest(unittest.TestCase):
     keys = [row.key for row in owner.snapshot("starport_options").rows]
     self.assertIn(STARPORT_EXPERIMENTS_KEY, keys)
     self.assertFalse([key for key in keys if key.startswith(STARPORT_EXPERIMENT_PREFIX)])
-    self.assertNotIn("heading:starport_experiments", keys)
+    self.assertNotIn("heading:starport_experiments_gm", keys)
     self.assertTrue(owner.apply(FeatureSettingsRequest(STARPORT_EXPERIMENTS_KEY, b"0", "On")))
     rows = owner.snapshot("starport_options").rows
     keys = [row.key for row in rows]
-    self.assertEqual(keys[keys.index(STARPORT_EXPERIMENTS_KEY) + 1:],
-                     [STARPORT_EXPERIMENT_PREFIX + "gm_mychevrolet_w28e", STARPORT_EXPERIMENT_PREFIX + "polestar_ps2_aar_301433653",
-                      STARPORT_EXPERIMENT_PREFIX + "gm_wireless_pairing", STARPORT_EXPERIMENT_PREFIX + "ford_wireless_pairing",
-                      STARPORT_EXPERIMENT_PREFIX + "phone_ping"])
+    self.assertEqual(keys, [STARPORT_EXPERIMENTS_KEY, STARPORT_WIFI_KEY,
+                            "heading:starport_experiments_gm", STARPORT_EXPERIMENT_PREFIX + "gm_mychevrolet_w28e",
+                            STARPORT_EXPERIMENT_PREFIX + "gm_wireless_pairing",
+                            "heading:starport_experiments_ford", STARPORT_EXPERIMENT_PREFIX + "ford_wireless_pairing",
+                            "heading:starport_polestar", STARPORT_HEVC_KEY, STARPORT_KEYFRAME_TEST_KEY, STARPORT_TALL_HEVC_KEY,
+                            STARPORT_UNACKED_VIDEO_KEY, "heading:starport_usb", STARPORT_WIRED_HANDSFREE_KEY, STARPORT_USB_PHONE_KEY,
+                            "heading:starport_adapter", STARPORT_PATIENT_TCP_KEY, STARPORT_EXPERIMENT_PREFIX + "phone_ping"])
     rule_key = STARPORT_EXPERIMENT_PREFIX + "gm_mychevrolet_w28e"
     row = rows[keys.index(rule_key)]
     self.assertEqual((row.value, row.default_value, row.available), ("Off", "Off", True))

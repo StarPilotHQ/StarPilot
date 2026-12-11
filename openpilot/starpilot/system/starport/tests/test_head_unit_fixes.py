@@ -38,7 +38,7 @@ POLESTAR = {"car_make": "Polestar", "car_model": "PS2", "car_year": "2022", "hea
 
 def test_a_bracketed_head_unit_model_is_allowed():
   """Brackets are literal in an exact match, so they cannot widen a rule."""
-  rule = next(r for r in hf.RULES if r.match["head_unit_model"] == "Polestar [AAR]")
+  rule = replace(RULE, match=POLESTAR)
   assert hf.validate_rules((rule,)) == []
   assert hf.matches(rule, POLESTAR)
   assert not hf.matches(rule, {**POLESTAR, "head_unit_model": "Polestar [AAX]"})
