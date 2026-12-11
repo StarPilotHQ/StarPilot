@@ -37,7 +37,7 @@ def test_the_camera_is_above_and_behind_the_car_looking_down_the_road():
   # Sideways scale falls with the distance from the camera: the far end is drawn about a quarter as wide.
   near_ppm, far_ppm = bem.scale_at(np.array([cfg.x_min, cfg.x_max]), view)
   assert far_ppm / near_ppm == pytest.approx(math.sin(far) / math.sin(near), rel=1e-6)
-  assert 0.1 < far_ppm / near_ppm < 0.4
+  assert 0.05 < far_ppm / near_ppm < 0.4
   assert float(bem.meters_per_pixel(30.0, view)) == pytest.approx(1 / float(bem.scale_at(30.0, view)))
   # scale_at and depth_scale_at are the pixel derivatives of the projection.
   step = 1e-3
@@ -264,6 +264,7 @@ def _hard_road_ends(monkeypatch):
   """The road's strips as one hard-cut ribbon per line (no soft end, no minimum reach), for counting strips."""
   from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
   monkeypatch.setattr(ber, 'ROAD_SOFT_ENDS', False)
+  monkeypatch.setattr(ber, 'SOFT_ENDS', False)
   monkeypatch.setattr(ber, 'ROAD_MIN_REACH', 0.0)
 
 def test_scene_geometry_is_cached_until_an_input_changes(monkeypatch):
@@ -713,7 +714,7 @@ def test_lines_stop_at_the_camera_draw_distance_and_the_path_at_the_camera_lead_
   assert ber.camera_path_end(10.0, 80.0) == pytest.approx(13.0), 'lead_d = 20, minus 7'
   assert ber.camera_path_end(60.0, 80.0) == 80.0
   view, radar = _renderer_with_scene()  # the plan reaches 120 m, a radar lead at 30 m
-  assert view.scene.draw_distance == ber.MAX_DRAW_DISTANCE and view.scene.lead_one_d == 30.0
+  assert view.scene.draw_distance == 120.0 and view.scene.lead_one_d == 30.0
   short = _model()
   short.position = _xyz(np.linspace(0, 40, 33), np.zeros(33))
   view.ingest(short, radar, None)
@@ -721,12 +722,12 @@ def test_lines_stop_at_the_camera_draw_distance_and_the_path_at_the_camera_lead_
   captured = {}
   original = view._build_road
 
-  def spy(scene, reference, reach):
+  def spy(scene, reference, reach, share):
     captured.update(reach=reach)
-    return original(scene, reference, reach)
+    return original(scene, reference, reach, share)
   view._build_road = spy
   road, path = _layers(view)
-  assert captured['reach'] == ber.ROAD_MIN_REACH, 'lane lines reach past a short plan; the path does not'
+  assert captured['reach'] == round(30.0 + ber.EGO_FRONT + ber.LEAD_ROAD_PAST), 'lane lines reach past the lead; the path does not'
   assert path.end is not None and path.end[0] <= 40.0, 'the lead cut (50 m) is clipped to the draw distance'
   for op in _draw_ops(road.road + road.lines):
     assert _op_points(op)[:, 0].max() <= ber.ROAD_MIN_REACH + 0.2, 'the road stops by its minimum reach (ops are in meters)'

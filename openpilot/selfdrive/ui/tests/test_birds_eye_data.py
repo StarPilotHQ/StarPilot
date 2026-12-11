@@ -141,6 +141,7 @@ def test_path_ends_short_of_a_lead_on_it_not_one_beside_it():
   radar.leadOne.yRel = -3.6
   view.ingest(None, radar, None)
   view.scene.leads = [view.scene.leads[0].__class__(30.0, 3.6, -2.0)]
+  view._eased.clear()
   _, path = _layers(view)
   assert path.end[0] == pytest.approx(50.0, abs=0.3), 'a lead one lane over keeps the camera rule'
 
@@ -158,18 +159,46 @@ def _standstill_view():
 
 def test_stopped_lane_lines_reach_on_and_fade_while_the_path_stays_short():
   from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
-  assert ber.SOFT_ENDS is False and ber.ROAD_SOFT_ENDS is True
+  assert ber.SOFT_ENDS is True and ber.ROAD_SOFT_ENDS is True
   view, stream, reference = _standstill_view()
   road = view._road_draw(view.scene, reference)
   for ops in (road.road, road.lines):
     far = max(_op_points(op)[:, 0].max() for op in _draw_ops(ops))
-    assert far == pytest.approx(ber.ROAD_MIN_REACH, abs=0.6), 'the road reaches on past the 10 m the camera view draws'
+    assert far == pytest.approx(min(ber.ROAD_MIN_REACH, 120.0), abs=1.2), 'the road reaches on past the 10 m the camera view draws'
   alphas = {op[3].a for op in _draw_ops(road.lines)}
   assert len(alphas) > 2, 'each line fades out over its last metres in a few steps instead of cutting off'
   path = view._path_draw(view.scene, reference)
   strips = _draw_ops(path.strips)
-  assert len(strips) == 1, 'the path is one strip of one alpha'
+  assert len({op[3].a for op in strips}) > 2, 'the path fades out too'
   assert _op_points(strips[-1])[:, 0].max() <= 10.0 + 0.1, 'and still ends by the draw distance'
+
+
+def test_a_lead_shortens_the_road_smoothly_and_the_lines_outlast_the_path():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  view, _ = _renderer_with_scene()
+  now = [0.0]
+  view.clock = lambda: now[0]
+  leads = view.scene.leads
+  view.scene.leads = []
+  open_end, open_share = view._road_fade(view.scene, ber.ROAD_MIN_REACH)
+  assert (open_end, open_share) == (ber.ROAD_MIN_REACH, ber.FADE_SHARE)
+  view.scene.leads = leads
+  now[0] += 1 / 30
+  end, share = view._road_fade(view.scene, ber.ROAD_MIN_REACH)
+  assert open_end - 10.0 < end < open_end and share > ber.LEAD_ROAD_FADE_SHARE, 'it glides'
+  for _ in range(300):
+    now[0] += 1 / 30
+    end, share = view._road_fade(view.scene, ber.ROAD_MIN_REACH)
+  assert end == pytest.approx(30.0 + ber.EGO_FRONT + ber.LEAD_ROAD_PAST, abs=1.0)
+  assert share == ber.LEAD_ROAD_FADE_SHARE
+  _, path = _layers(view)
+  assert path.end[0] < end
+
+
+def test_the_road_markings_are_covered_under_a_lead():
+  view, _ = _renderer_with_scene()
+  ops = view._under_cars(view._lead_poses(view.scene, view._reference(720.0, view.config.x_max).view))
+  assert len(ops) == len(view.scene.leads) and all(op[3].a == 255 for op in ops)
 
 
 def test_each_line_ends_at_its_own_uncertainty_distance():

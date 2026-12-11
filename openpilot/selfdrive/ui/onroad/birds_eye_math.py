@@ -37,9 +37,9 @@ class BirdsEyeConfig:
     top edge reaches 27 % further.
   """
   x_min: float = -4.6          # meters of ground behind the device shown at the bottom edge
-  x_max: float = 150.0         # meters ahead at the top edge
-  pitch: float = 17.0          # degrees the camera looks below the horizon
-  fov: float = 26.0            # vertical field of view, degrees
+  x_max: float = 300.0         # meters ahead at the top edge
+  pitch: float = 19.6          # degrees the camera looks below the horizon
+  fov: float = 34.0            # vertical field of view, degrees
   sample_step: float = 1.5     # meters between resampled line points near the car
 
 
@@ -57,7 +57,7 @@ ZOOM_TAU = 1.0    # s, first-order filter time constant
 ZOOM_MAX_RATE = 12.0  # m/s, the most x_max may move per second: a lead appearing 20 m ahead on the highway takes ~3 s
 ZOOM_STEP = 0.5   # m, x_max quantum of ZoomFilter.x_max (the camera itself follows the unquantized ZoomFilter.value)
 ZOOM_LEAD_BUFFER = 6.0  # m shown beyond a lead's front bumper
-MIN_FAR_RAY = math.radians(4.0)  # the top edge ray stays at least this far below the horizon
+MIN_FAR_RAY = math.radians(2.0)  # the top edge ray stays at least this far below the horizon
 NEAR_DEPTH = 0.5  # m: points nearer the camera plane than this (or behind it) are projected as if at it
 
 
@@ -491,7 +491,8 @@ def std_end(grid: np.ndarray, y_std: np.ndarray | None, limit: float = LINE_STD_
   return float(grid[over[0]]) if over.size else math.inf
 
 
-def line_rows(grid: np.ndarray, ys: np.ndarray, end: float, start: float, step: float = 0.75, top: float = math.inf):
+def line_rows(grid: np.ndarray, ys: np.ndarray, end: float, start: float, step: float = 0.75, top: float = math.inf,
+              share: float = 0.0):
   """Rows to draw a resampled line up to `end` with a soft end: its grid rows before the fade, then every `step`
   metres over the fade (bem.end_fade_length from `start`, the view's bottom), the last row exactly at the end.
 
@@ -508,6 +509,9 @@ def line_rows(grid: np.ndarray, ys: np.ndarray, end: float, start: float, step: 
     return None
   # A line running to the grid's end runs off the widest view: no soft end there.
   fade = 0.0 if end >= grid[-1] - 1e-6 else end_fade_length(max(start, first), end)
+  if share > 0.0:
+    fade = max(0.0, share * (end - max(start, first)))
+    step = max(step, fade / 32)
   if end - fade >= top:  # the soft end is off the top of the view
     fade = 0.0
   body = grid[(grid >= first) & (grid < end - fade)]

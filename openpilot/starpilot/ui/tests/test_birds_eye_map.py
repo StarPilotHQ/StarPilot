@@ -300,7 +300,8 @@ def test_mapped_signal_stays_red_when_the_model_would_drive(monkeypatch):
   from openpilot.selfdrive.ui.tests.test_birds_eye_data import _nav_view
   from openpilot.selfdrive.ui.tests.test_birds_eye_math import RECT
   from openpilot.starpilot.navigation.building_tiles import TRAFFIC_SIGNALS
-  renderer, reference = _nav_view()
+  renderer, _ = _nav_view()
+  reference = renderer._reference(RECT.height, renderer.config.x_max)
   renderer.scene.should_stop = False
   renderer._map_vis = 1.0
   monkeypatch.setattr(renderer, '_control_places', lambda *_: [(TRAFFIC_SIGNALS, 25.0, 3.0, 1)])

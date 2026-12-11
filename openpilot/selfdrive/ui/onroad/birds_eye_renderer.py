@@ -263,7 +263,7 @@ EXIT_SIGN_RANGE = (12.0, 400.0)  # m ahead the exit sign is shown
 MAP_LANE_ALPHA = 0.6          # lane lines added from mapd's lane count, beside the model's: fainter, as inferred
 MAP_LANE_PROB = 0.3           # a model lane line this likely counts as a lane the model already shows
 MAP_LANE_AT = 20.0            # m ahead where the room between the model's outer lines and the road edges is measured
-CONTROL_RANGE = (4.0, 100.0)  # m ahead a stop sign, traffic light or yield sign from the map is shown
+CONTROL_RANGE = (4.0, 190.0)  # m ahead a stop sign, traffic light or yield sign from the map is shown
 CONTROL_ON_ROAD = 3.0         # m: only those this near a map line heading the car's way (MAP_MATCH_ANGLE): a side
                               # street's stop sign sits on the side street, before the crossing
 CONTROL_PATH_Y = 10.0         # m: and only this near the driving path at that distance (not a cross street or parallel road)
@@ -295,13 +295,19 @@ EDGE_MIN_PX = 3.5
 PATH_MIN_PX = 3.0
 WIDTH_REFERENCE_STEP = 8.0  # m of zoom per width reference: the minimum widths are sized for the zoom rounded up to it
 TAIL_STEP = 0.5             # m between rows in a ribbon's soft end
-SOFT_ENDS = False           # the path ends with a hard cut: it shows how far the car will go
+SOFT_ENDS = True            # the path fades out toward its end
 ROAD_SOFT_ENDS = True       # lane lines, edges and the road fill fade out where they end instead of cutting off
-ROAD_MIN_REACH = 55.0       # m: lane lines and edges reach at least this far (the model reports them when stopped),
+ROAD_MIN_REACH = 190.0      # m: lane lines and edges reach at least this far (the model reports them when stopped),
                             # though the path may end much nearer
+FADE_SHARE = 0.75           # share of the road and path that fades out on an open road
+LEAD_ROAD_FADE_SHARE = 0.5  # with a lead ahead
+LEAD_PATH_FADE_SHARE = 0.25
+LEAD_ROAD_PAST = 70.0       # m of road kept beyond the farthest lead
+FADE_TAU = 0.7              # s
+UNDER_CAR_GROW = 0.5        # m
 # model_renderer.MIN/MAX_DRAW_DISTANCE (not imported: that module needs Params and the UI state at import).
 MIN_DRAW_DISTANCE = 10.0
-MAX_DRAW_DISTANCE = 100.0
+MAX_DRAW_DISTANCE = 190.0
 LABEL_PAD = 6.0
 LABEL_SMOOTHING = 0.5   # per frame, toward the glyph-attached label position
 LABEL_SNAP_PX = 80.0    # a jump larger than this (side flip, a new lead) is taken directly
@@ -1138,6 +1144,7 @@ class BirdsEyeRenderer(Widget):
     self._stop_frames = 0
     self._camera_yaw = 0.0
     self._camera_time = None
+    self._eased: dict[str, tuple[float, float]] = {}
     self._profile_file = os.getenv('BIRDS_EYE_PROFILE')
     self._frame_times = []
     if self._profile_file:
@@ -1439,6 +1446,7 @@ class BirdsEyeRenderer(Widget):
           _run(path.curve_edge)
           _run(self._marks(scene, reference, path))
         _run(self._lane_change_ghost(scene))
+        _run(self._under_cars(leads))
         _run(self._lead_previews(scene, leads))
         _run(self._shadows([pose for _, pose in leads]))
         self._ego_ground()
@@ -1518,7 +1526,7 @@ class BirdsEyeRenderer(Widget):
   def _build_gpu_road(self, scene, reference: Reference, reach: float) -> np.ndarray:
     """_build_road's ribbons, each line one strip whose soft end fades per vertex."""
     grid = scene.grid
-    start, top = self.config.x_min, reference.view.x_max if SOFT_ENDS or ROAD_SOFT_ENDS else -math.inf
+    start, top = self.config.x_min, reference.view.x_max if ROAD_SOFT_ENDS else -math.inf
     parts: list = []
     pair = self._road_pair(scene)
     if pair:
@@ -1776,17 +1784,34 @@ class BirdsEyeRenderer(Widget):
 
   # ---- road and lines ---------------------------------------------------------------------------
 
+  def _ease(self, name: str, target: float) -> float:
+    now = self.clock()
+    value, then = self._eased.get(name, (target, now))
+    dt = now - then
+    value = target if dt > 1.0 else value + (target - value) * -math.expm1(-max(0.0, dt) / FADE_TAU)
+    self._eased[name] = (value, now)
+    return value
+
+  def _road_fade(self, scene, reach: float) -> tuple[float, float]:
+    far = max((lead.d_rel for lead in scene.leads), default=None)
+    end = reach if far is None else min(reach, far + EGO_FRONT + LEAD_ROAD_PAST)
+    share = FADE_SHARE if far is None else LEAD_ROAD_FADE_SHARE
+    return float(round(self._ease('road_end', end))), round(self._ease('road_share', share), 2)
+
   def _road_draw(self, scene, reference: Reference) -> RoadDraw:
     """Road, edges and lane lines; rebuilt only when the geometry, the draw distance, the width reference or a
     setting changes. The camera is not part of the key: the ops are in meters."""
     reach = round(max(scene.draw_distance, ROAD_MIN_REACH) * 2) / 2  # 0.5 m steps steady the cache key
+    share = 0.0
+    if ROAD_SOFT_ENDS:
+      reach, share = self._road_fade(scene, reach)
     self._map_lane_count = self._map_lanes()
     style = self.road_style
     arrays = (scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds,
               *scene.lane_ystds, *scene.edge_ystds)
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
-           scene.lat_active, scene.lane_centering_direction, self._map_lane_count)
-    return self._cached('road', key, lambda: self._build_road(scene, reference, reach), keep=arrays)
+           scene.lat_active, scene.lane_centering_direction, self._map_lane_count, share)
+    return self._cached('road', key, lambda: self._build_road(scene, reference, reach, share), keep=arrays)
 
   def _road_pair(self, scene) -> list:
     """Fill the span between the outermost confident lane markings."""
@@ -1889,7 +1914,7 @@ class BirdsEyeRenderer(Widget):
         out.append((np.where(inside, line, np.nan), outer))
     return out
 
-  def _build_road(self, scene, reference: Reference, reach=MAX_DRAW_DISTANCE) -> RoadDraw:
+  def _build_road(self, scene, reference: Reference, reach=MAX_DRAW_DISTANCE, share=0.0) -> RoadDraw:
     """The road fill, edges and lane lines as ground-plane strips in meters, each ending at its own distance
     (with SOFT_ENDS off, a hard cut there: one strip per unbroken line).
 
@@ -1897,13 +1922,13 @@ class BirdsEyeRenderer(Widget):
     last bem.end_fade_length metres as a few constant-alpha strips (LINE_ALPHA_STEP), unless that soft end starts
     beyond the reference zoom's top edge, where it could not be seen."""
     grid = scene.grid
-    start, top = self.config.x_min, reference.view.x_max if SOFT_ENDS or ROAD_SOFT_ENDS else -math.inf
+    start, top = self.config.x_min, reference.view.x_max if ROAD_SOFT_ENDS else -math.inf
     road_ops: list = []
     pair = self._road_pair(scene)
     if pair:
       (a, a_std), (b, b_std) = pair
       end = min(reach, bem.std_end(grid, a_std), bem.std_end(grid, b_std))
-      rows = bem.line_rows(grid, np.where(np.isfinite(b), a, np.nan), end, start, TAIL_STEP, top)
+      rows = bem.line_rows(grid, np.where(np.isfinite(b), a, np.nan), end, start, TAIL_STEP, top, share)
       if rows is not None:
         xs, ya, ok, end, fade = rows
         ok_b = np.isfinite(b)
@@ -1912,7 +1937,7 @@ class BirdsEyeRenderer(Widget):
                                       bem.alpha_groups(bem.taper(xs, end, fade), LINE_ALPHA_STEP), ROAD, 215 * self.opacity)
     # Lines with the same rows (the usual case: one model frame, one end) share one ribbon pass.
     styles = self._line_styles(scene)
-    rows = [bem.line_rows(grid, line[0], min(reach, bem.std_end(grid, line[5])), start, TAIL_STEP, top) for line in styles]
+    rows = [bem.line_rows(grid, line[0], min(reach, bem.std_end(grid, line[5])), start, TAIL_STEP, top, share) for line in styles]
     batches: dict = {}
     for i, r in enumerate(rows):
       if r is not None:
@@ -1969,15 +1994,19 @@ class BirdsEyeRenderer(Widget):
     from openpilot.starpilot.ui.road_colors import path_mode
     if scene.path is None:
       return NO_PATH
-    end = round(self._path_end(scene, scene.draw_distance) * 4) / 4  # 0.25 m steps: a lead's jitter replays the cache
+    target = self._path_end(scene, scene.draw_distance)
+    eased = min(target, self._ease('path_end', target))
+    self._eased['path_end'] = (eased, self._eased['path_end'][1])
+    end = round(eased * 4) / 4  # 0.25 m steps: a lead's jitter replays the cache
+    share = round(self._ease('path_share', LEAD_PATH_FADE_SHARE if scene.leads else FADE_SHARE), 2)
     style = self.road_style
     mode = path_mode(style)
-    build = lambda: self._build_path(scene, reference, end)  # noqa: E731
+    build = lambda: self._build_path(scene, reference, end, share)  # noqa: E731
     if scene.engaged and mode == 'rainbow':  # animated: rebuilt every frame
       return build()
     arrays = (scene.grid, scene.path, self._accel(scene), scene.path_curvature)
     key = (reference.key, self.opacity, tuple(map(id, arrays)), end, self._throttle_blend, scene.engaged, scene.experimental,
-           mode, style.get('path'))
+           mode, style.get('path'), share)
     return self._cached('path', key, build, keep=arrays)
 
   def _per_vertex_path(self, scene) -> bool:
@@ -2007,7 +2036,7 @@ class BirdsEyeRenderer(Widget):
     rgb = tuple(n + (th - n) * blend for n, th in zip(NO_THROTTLE[0], THROTTLE[0], strict=True))
     return rgb, 178 * a
 
-  def _build_path(self, scene, reference: Reference, end: float) -> PathDraw:
+  def _build_path(self, scene, reference: Reference, end: float, share: float = FADE_SHARE) -> PathDraw:
     """The path from just ahead of the ego to `end` as a ground-plane ribbon in meters, ending softly over its last
     bem.end_fade_length metres.
 
@@ -2025,9 +2054,9 @@ class BirdsEyeRenderer(Widget):
       gy = np.append(gy, np.interp(end, grid[hi - 1:hi + 1], ys_all[hi - 1:hi + 1]))
     if gx.size < 2:
       return NO_PATH
-    fade = bem.end_fade_length(gx[0], gx[-1]) if SOFT_ENDS else 0.0
+    fade = share * (gx[-1] - gx[0]) if SOFT_ENDS else 0.0
     body = gx[gx < gx[-1] - fade - 1e-6]
-    xs = np.concatenate((body, np.arange(gx[-1] - fade, gx[-1] - 1e-6, TAIL_STEP), [gx[-1]]))
+    xs = np.concatenate((body, np.arange(gx[-1] - fade, gx[-1] - 1e-6, max(TAIL_STEP, fade / 32)), [gx[-1]]))
     ys = np.interp(xs, gx, gy)
     ok = np.ones(xs.size, dtype=bool)
     left, right = bem.ribbon_sides(np.stack((xs, ys), axis=1), self._half_width(PATH_WIDTH, PATH_MIN_PX, xs, reference), ok)
@@ -2341,7 +2370,7 @@ class BirdsEyeRenderer(Widget):
     live = {id(mesh) for mesh, _ in tiles}
     self._control_masks = {key: value for key, value in self._control_masks.items() if key in live}
     found = []
-    far = self._cue_range(scene, 7.0, min(CONTROL_RANGE[1], max(60.0, view.x_max)), 160.0)
+    far = self._cue_range(scene, 7.0, min(CONTROL_RANGE[1], max(60.0, view.x_max)), CONTROL_RANGE[1])
     for mesh, pose in tiles:
       controls = getattr(mesh, 'controls', None)
       if pose is None or controls is None or not len(controls):
@@ -2478,6 +2507,10 @@ class BirdsEyeRenderer(Widget):
       ops.append((_keep, points))
       cars.append(ops)
     return cars, screen
+
+  def _under_cars(self, leads) -> list:
+    return [_fan(car_plan(x, y, heading, LEAD_LENGTH + UNDER_CAR_GROW, LEAD_WIDTH + UNDER_CAR_GROW), _rgba(ROAD, 255 * self.opacity))
+            for _, (x, y, heading) in leads]
 
   def _shadows(self, poses) -> list:
     """Ground ops: a soft dark footprint under each car at poses (x, y, heading), a little larger than its body."""
@@ -2875,9 +2908,10 @@ class BirdsEyeRenderer(Widget):
     palettes, rgbs = [], []
     for lead, _ in leads:
       rgb = bem.lead_color(lead.d_rel, lead.v_rel if math.isfinite(lead.v_rel) else 0.0)
-      alpha = 255 * (1.0 if lead.radar else 0.7) * self.opacity
+      alpha = 255 * self.opacity
       lit = lead.braking or (scene.hard_brake and lead is leads[-1][0])
-      body = tuple(int(round(c / 8) * 8) for c in rgb)  # coarse steps keep the colour cache warm as the distance changes
+      shade = rgb if lead.radar else tuple(0.7 * c + 0.3 * road for c, road in zip(rgb, ROAD, strict=True))
+      body = tuple(int(round(c / 8) * 8) for c in shade)  # coarse steps keep the colour cache warm as the distance changes
       palettes.append(((body, round(alpha)), (LEAD_GLASS, round(alpha)), (EGO_BRAKE if lit else LEAD_LIGHT, round(alpha))))
       rgbs.append(rgb)
     # Poses snap to LEAD_POSE_STEP, so a lead holding its place reuses last frame's projected body.
