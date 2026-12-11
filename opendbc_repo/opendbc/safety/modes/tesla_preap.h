@@ -4,6 +4,14 @@
 #include "tesla_preap_radar.h"
 
 static bool tesla_preap_admitted = false;
+static bool tesla_preap_no_pedal_acc = false;
+static bool tesla_preap_stock_cruise = false;
+static bool tesla_preap_stock_acc_armed = false;
+static bool tesla_preap_stock_pull_seen = false;
+static uint32_t tesla_preap_stock_pull_ts = 0U;
+static uint32_t tesla_preap_stock_cruise_ts = 0U;
+static bool tesla_preap_speed_tx_seen = false;
+static uint32_t tesla_preap_speed_tx_ts = 0U;
 static bool tesla_preap_pedal_long_armed = false;
 static bool tesla_preap_pedal_pull_seen = false;
 static bool tesla_preap_doors_open = true;
@@ -30,6 +38,8 @@ static uint32_t tesla_preap_stw_ts = 0U;
 static uint32_t tesla_preap_echo_ts = 0U;
 
 static void tesla_preap_clear(void) {
+  tesla_preap_stock_acc_armed = false;
+  tesla_preap_stock_pull_seen = false;
   if (tesla_preap_pedal_configured) { pcm_cruise_check(false); }
   tesla_preap_pedal_long_armed = false;
   tesla_preap_pedal_pull_seen = false;
@@ -92,9 +102,14 @@ static uint8_t tesla_preap_request_mask(void) {
       tesla_preap_engage_seen = true;
       tesla_preap_pending_physical = false;
     }
-    request = aol_host_axis_mask & (tesla_preap_pedal_configured ? 3U : 1U);
+    request = aol_host_axis_mask & ((tesla_preap_pedal_configured || tesla_preap_no_pedal_acc) ? 3U : 1U);
   }
   return request;
+}
+
+static bool tesla_preap_stock_acc_current(void) {
+  return tesla_preap_stock_acc_armed && tesla_preap_stock_cruise &&
+    (safety_get_ts_elapsed(microsecond_timer_get(), tesla_preap_stock_cruise_ts) <= 250000U);
 }
 
 static uint8_t tesla_preap_permission(void) {
@@ -106,6 +121,10 @@ static uint8_t tesla_preap_permission(void) {
     !steering_disengage && !tesla_preap_eps_fault;
   if (tesla_preap_pedal_configured && tesla_preap_pedal_long_armed && tesla_preap_pedal_tx_seen && ordinary_ready && controls_allowed && !brake_pressed && !gas_pressed &&
       tesla_preap_sources_ready(true) && tesla_preap_pedal_feedback_ready(microsecond_timer_get())) {
+    permission |= request & 2U;
+  }
+  if (tesla_preap_no_pedal_acc && ordinary_ready && controls_allowed && !brake_pressed &&
+      tesla_preap_stock_acc_current() && tesla_preap_sources_ready(true)) {
     permission |= request & 2U;
   }
   return permission;
@@ -156,6 +175,16 @@ static void tesla_preap_optional_rx(const CANPacket_t *msg) {
 static void tesla_preap_rx_hook(const CANPacket_t *msg) {
   if (msg->addr == 0x552U) { tesla_preap_optional_rx(msg); }
   if (msg->bus == 0U) {
+    if (tesla_preap_no_pedal_acc && (msg->addr == 0x368U)) {
+      const unsigned int cruise = msg->data[1] >> 4U;
+      tesla_preap_stock_cruise_ts = microsecond_timer_get();
+      const bool active = ((cruise == 2U) || (cruise == 4U)) && (msg->data[6] > 0U) && (msg->data[6] <= 250U);
+      if (tesla_preap_stock_acc_armed && tesla_preap_stock_cruise && !active) {
+        tesla_preap_stock_acc_armed = false;
+        tesla_preap_stock_pull_seen = false;
+      }
+      tesla_preap_stock_cruise = active;
+    }
     if (msg->addr == 0x370U) {
       const unsigned int angle_raw = ((msg->data[4] & 0x3FU) << 8U) | msg->data[5];
       const int angle = (int)angle_raw - 8192;
@@ -187,6 +216,8 @@ static void tesla_preap_rx_hook(const CANPacket_t *msg) {
         (((msg->data[5] >> 6U) & 3U) != 0U);
     }
     if ((tesla_preap_gear != 4) || tesla_preap_doors_open || steering_disengage || brake_pressed) {
+      tesla_preap_stock_acc_armed = false;
+      tesla_preap_stock_pull_seen = false;
       controls_allowed = false;
       if (tesla_preap_pedal_configured) { pcm_cruise_check(false); }
       tesla_preap_pedal_long_armed = false;
@@ -224,6 +255,13 @@ static void tesla_preap_rx_hook(const CANPacket_t *msg) {
           const int lever = msg->data[0] & 0x3FU;
           if (established_counter && (lever == 2) && (tesla_preap_lever_previous == 0) && tesla_preap_sources_ready(!tesla_preap_axis) &&
               (tesla_preap_gear == 4) && !tesla_preap_doors_open && !steering_disengage && (!brake_pressed || tesla_preap_axis)) {
+            if (tesla_preap_no_pedal_acc) {
+              const uint32_t now = microsecond_timer_get();
+              tesla_preap_stock_acc_armed = tesla_preap_stock_pull_seen && !brake_pressed &&
+                (safety_get_ts_elapsed(now, tesla_preap_stock_pull_ts) < 500000U);
+              tesla_preap_stock_pull_seen = true;
+              tesla_preap_stock_pull_ts = now;
+            }
             if (tesla_preap_pedal_configured) {
               static uint32_t tesla_preap_pedal_pull_ts = 0U;
               const uint32_t now = microsecond_timer_get();
@@ -270,15 +308,29 @@ static bool tesla_preap_tx_hook(const CANPacket_t *msg) {
       ((sum & 255U) == msg->data[2]);
   } else if (msg->addr == 0x45U) {
     const int lever = msg->data[0] & 63U;
-    accepted = tesla_preap_admitted && tesla_preap_stw_seen && tesla_preap_sources_ready(true) &&
+    const bool engage = (lever == 16) && tesla_preap_engage_seen &&
+      (!tesla_preap_no_pedal_acc || (!tesla_preap_stock_cruise && !gas_pressed && tesla_preap_stock_acc_armed &&
+        (safety_get_ts_elapsed(microsecond_timer_get(), tesla_preap_stock_pull_ts) <= 500000U)));
+    const bool speed_button = (lever == 4) || (lever == 8) || (lever == 16) || (lever == 32);
+    const bool speed_change = tesla_preap_no_pedal_acc && tesla_preap_stock_acc_current() && speed_button &&
+      !gas_pressed && controls_allowed && longitudinal_controls_allowed() &&
+      ((float)vehicle_speed.values[0] / VEHICLE_SPEED_FACTOR >= 17.1F * 0.44704F);
+    const uint32_t now = microsecond_timer_get();
+    const bool speed_spacing = !tesla_preap_no_pedal_acc || !speed_button || !tesla_preap_speed_tx_seen ||
+      (safety_get_ts_elapsed(now, tesla_preap_speed_tx_ts) >= 300000U);
+    accepted = tesla_preap_admitted && speed_spacing && tesla_preap_stw_seen && tesla_preap_sources_ready(true) &&
       (safety_get_ts_elapsed(microsecond_timer_get(), tesla_preap_stw_ts) <= 300000U) &&
-      ((lever == 1) || ((lever == 16) && tesla_preap_engage_seen && !brake_pressed &&
+      ((lever == 1) || ((engage || speed_change) && !brake_pressed &&
        (tesla_preap_gear == 4) && !tesla_preap_doors_open && !steering_disengage && !tesla_preap_eps_temporary)) &&
       ((msg->data[0] & 192U) == 64U) && (tesla_preap_crc(msg) == msg->data[7]) &&
       ((msg->data[6] >> 4U) == (((tesla_preap_stw[6] >> 4U) + 1U) & 15U));
     for (int i = 1; i < 6; i++) { accepted = accepted && (msg->data[i] == tesla_preap_stw[i]); }
     accepted = accepted && ((msg->data[6] & 15U) == (tesla_preap_stw[6] & 15U));
     if (accepted && !relay_malfunction) {
+      if (tesla_preap_no_pedal_acc && speed_button) {
+        tesla_preap_speed_tx_ts = now;
+        tesla_preap_speed_tx_seen = true;
+      }
       for (int i = 0; i < 8; i++) { tesla_preap_echo[i] = msg->data[i]; }
       tesla_preap_echo_pending = true;
       tesla_preap_echo_ts = microsecond_timer_get();
@@ -305,10 +357,18 @@ static bool tesla_preap_fwd_hook(int bus, int addr) {
   return true;
 }
 
+static bool tesla_preap_no_pedal_param(uint16_t param) {
+  return (param == 8U) || (param == 10U) || (param == 14U);
+}
+
 static safety_config tesla_preap_init(uint16_t param) {
   const bool pedal = ((param == 1U) || (param == 3U) || (param == 7U)) && tesla_preap_pedal_profile_init(param);
   if ((param != 1U) && (param != 3U) && (param != 7U)) { tesla_preap_pedal_startup.staged_ready = false; }
-  tesla_preap_admitted = (((param == 0U) || (param == 2U) || (param == 6U)) || pedal) &&
+  tesla_preap_no_pedal_acc = tesla_preap_no_pedal_param(param);
+  tesla_preap_stock_cruise = false;
+  tesla_preap_speed_tx_seen = false;
+  tesla_preap_speed_tx_ts = 0U;
+  tesla_preap_admitted = (((param == 0U) || (param == 2U) || (param == 6U)) || pedal || tesla_preap_no_pedal_acc) &&
     ((alternative_experience == 0) || (alternative_experience == 32));
   tesla_preap_axis = alternative_experience == 32;
   tesla_preap_reset();

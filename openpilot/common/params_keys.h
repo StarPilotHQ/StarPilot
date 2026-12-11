@@ -381,6 +381,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ConditionalManualState", {PERSISTENT | DONT_LOG, JSON}},
     {"VehicleSelection", {PERSISTENT | DONT_LOG, JSON}},
     {"NAPAdaptiveAccel", {PERSISTENT, BOOL, "1"}},
+    {"NAPNoPedalACCEnabled", {PERSISTENT, BOOL, "0"}},
     {"NAPPedalEnabled", {PERSISTENT, BOOL, "0"}},
     {"TeslaPreAPRadarConfig", {PERSISTENT, JSON}},
     {"NAPRadarOffset", {PERSISTENT, FLOAT, "0.0"}},

@@ -28,7 +28,7 @@ def policy_for(cp):
 def native_profile_supported(model, param):
   # Scroll speed sync rides on top of an Always On Lateral word; the panda reports the whole word.
   screen = param & ~SPEED_SYNC if param in SYNC_WORDS else param
-  return (model == 39 and param in (0, 1, 2, 3, 6, 7)) or (model == 10 and screen in AOL_WORDS)
+  return (model == 39 and param in (0, 1, 2, 3, 6, 7, 8, 10, 14)) or (model == 10 and screen in AOL_WORDS)
 
 
 def native_accepts_cp(cp, model, param):

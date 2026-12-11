@@ -4,25 +4,35 @@ from opendbc.car import structs
 from opendbc.car.tesla.values import CAR
 
 
-def _stock_qualified(cp, *, marked_only=False):
+NO_PEDAL_ACC = 8
+
+
+def no_pedal_acc_qualified(cp, *, marked_only=False):
+  return _stock_qualified(cp, marked_only=marked_only, no_pedal=True)
+
+
+def _stock_qualified(cp, *, marked_only=False, no_pedal=False):
   try:
+    flags = int(cp.safetyConfigs[0].safetyParam)
+    profile = flags ^ NO_PEDAL_ACC if no_pedal and flags & NO_PEDAL_ACC else flags
     return bool(cp.brand == "tesla" and cp.carFingerprint == CAR.TESLA_MODEL_S_PREAP and cp.flags == 0 and
-      not cp.passive and not cp.notCar and not cp.dashcamOnly and ((cp.safetyConfigs[0].safetyParam == 0 and cp.radarUnavailable) or
-       (cp.safetyConfigs[0].safetyParam in (2, 6) and not cp.radarUnavailable)) and
+      not cp.passive and not cp.notCar and not cp.dashcamOnly and ((profile == 0 and cp.radarUnavailable) or
+       (profile in (2, 6) and not cp.radarUnavailable)) and
       cp.transmissionType != structs.CarParams.TransmissionType.manual and
       cp.fingerprintSource != structs.CarParams.FingerprintSource.fixed and
-      cp.pcmCruise and not cp.openpilotLongitudinalControl and not cp.alphaLongitudinalAvailable and
+      bool(cp.pcmCruise) != no_pedal and bool(cp.openpilotLongitudinalControl) == no_pedal and not cp.alphaLongitudinalAvailable and
       cp.steerControlType == structs.CarParams.SteerControlType.angle and cp.steerAtStandstill and
       math.isfinite(cp.wheelbase) and math.isclose(cp.wheelbase, 2.96, rel_tol=0.0, abs_tol=1e-6) and cp.steerRatio == 15.0 and len(cp.safetyConfigs) == 1 and
       cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.teslaPreap and
-      cp.safetyConfigs[0].safetyParam in (0, 2, 6) and cp.alternativeExperience in ((32,) if marked_only else (0, 32)))
+      profile in (0, 2, 6) and bool(flags & NO_PEDAL_ACC) == no_pedal and cp.alternativeExperience in ((32,) if marked_only else (0, 32)))
   except (AttributeError, TypeError, ValueError, OverflowError, IndexError):
     return False
 
 
 def qualified(cp, *, marked_only=False):
   from opendbc.car.tesla.preap.pedal_profile import qualified as pedal_qualified
-  return _stock_qualified(cp, marked_only=marked_only) or (pedal_qualified(cp) and (not marked_only or cp.alternativeExperience == 32))
+  return (_stock_qualified(cp, marked_only=marked_only) or no_pedal_acc_qualified(cp, marked_only=marked_only) or
+          (pedal_qualified(cp) and (not marked_only or cp.alternativeExperience == 32)))
 
 
 def temporary_restriction(cp, state):

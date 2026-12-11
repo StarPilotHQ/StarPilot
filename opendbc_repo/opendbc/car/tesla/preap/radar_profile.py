@@ -20,7 +20,7 @@ class RadarStartupContext:
 
 def qualified(cp):
   try:
-    return bool(stock_qualified(cp) and not cp.radarUnavailable and cp.safetyConfigs[0].safetyParam in (2, 3, 6, 7))
+    return bool(stock_qualified(cp) and not cp.radarUnavailable and cp.safetyConfigs[0].safetyParam in (2, 3, 6, 7, 10, 14))
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return False
 

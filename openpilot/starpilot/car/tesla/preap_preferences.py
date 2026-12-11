@@ -1,6 +1,6 @@
 from opendbc.car import get_safety_config, structs
 from opendbc.car.tesla.values import CAR
-from opendbc.car.tesla.preap.aol import qualified
+from opendbc.car.tesla.preap.aol import NO_PEDAL_ACC, qualified, no_pedal_acc_qualified
 from opendbc.car.tesla.preap.radar_profile import qualified as radar_qualified
 from openpilot.starpilot.car.tesla.radar_settings import read_radar_settings
 
@@ -15,7 +15,7 @@ def stock_configuration(params, radar=None, pedal=None):
     return False
 
 
-def prepare_stock(cp, admitted, radar=None, pedal=None):
+def prepare_stock(cp, admitted, radar=None, pedal=None, *, no_pedal_acc=False):
   if cp.brand != "tesla" or cp.carFingerprint != CAR.TESLA_MODEL_S_PREAP:
     return cp
   if pedal is not None and pedal.enabled:
@@ -38,6 +38,8 @@ def prepare_stock(cp, admitted, radar=None, pedal=None):
     cp.alternativeExperience = 0
     cp.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.noOutput)]
     return cp
+  if no_pedal_acc and admitted and no_pedal_acc_qualified(cp):
+    return cp
   if radar is not None and not radar.valid:
     admitted = False
   if admitted and radar is not None and radar.valid and radar.enabled and (qualified(cp) or radar_qualified(cp)):
@@ -47,4 +49,9 @@ def prepare_stock(cp, admitted, radar=None, pedal=None):
     cp.dashcamOnly = True
     cp.alternativeExperience = 0
     cp.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.noOutput)]
+  if no_pedal_acc and not cp.dashcamOnly and qualified(cp):
+    cp.safetyConfigs[0].safetyParam |= NO_PEDAL_ACC
+    cp.openpilotLongitudinalControl = True
+    cp.pcmCruise = False
+    cp.longitudinalActuatorDelay = .8
   return cp

@@ -127,7 +127,7 @@ class TestTeslaPreapRadar(unittest.TestCase):
       self.safety.set_safety_hooks(39, parameter)
       self.safety.reset_recorded_can()
       self.safety.safety_rx_hook(self.source(0x145))
-      self.assertEqual(self.safety.get_recorded_can_count(), int(parameter in (2, 6)), parameter)
+      self.assertEqual(self.safety.get_recorded_can_count(), int(parameter in (2, 6, 10, 14)), parameter)
 
   def test_mount_and_counter_transforms_have_independent_literal_bytes(self):
     for parameter, expected in ((2, bytes.fromhex('40050000000000f0')),

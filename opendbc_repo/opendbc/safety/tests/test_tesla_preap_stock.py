@@ -191,11 +191,11 @@ class TestTeslaPreapStock(unittest.TestCase):
     self.assertFalse(self.safety.safety_tx_hook(make_msg(0, 0x488, dat=bytes([64, 0, 64, 0]))))
     self.assertFalse(self.safety.safety_tx_hook(make_msg(1, 0x488, dat=bytes([64, 0, 64, 12]))))
 
-  def test_all_16bit_parameters_accept_only_stock_and_radar_profiles(self):
+  def test_all_16bit_parameters_accept_only_supported_non_pedal_profiles(self):
     command = self.steering(control_type=0)
     for parameter in range(65536):
       self.safety.set_safety_hooks(39, parameter)
-      self.assertEqual(bool(self.safety.safety_tx_hook(command)), parameter in (0, 2, 6), parameter)
+      self.assertEqual(bool(self.safety.safety_tx_hook(command)), parameter in (0, 2, 6, 8, 10, 14), parameter)
 
   def test_required_sources_loss_wrong_bus_length_and_fresh_rearm(self):
     for address in (0x370, 0x108, 0x118, 0x20A, 0x368, 0x318, 0x45, 0x155, 0x201):

@@ -559,6 +559,7 @@ struct SlcCruiseEvent @0xcd96dafb67a082d0 {
     cpFingerprint @2 :Text;
     engaged @3 :Bool;
     notArmed @4 :Bool;
+    brakeHandoff @5 :Bool;
   }
 
   enum Kind {

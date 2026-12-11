@@ -42,6 +42,7 @@ class VehicleStartupPreferences:
   disable_bolt_long: bool = False
   honda_bosch_a_radar: bool = True
   tesla_preap_stock: bool = True
+  tesla_preap_no_pedal: bool = field(default=False, kw_only=True)
   tesla_preap_radar: RadarSettings | None = field(default=None, kw_only=True)
   tesla_preap_pedal: PedalSettings | None = field(default=None, kw_only=True)
   subaru_smoothing: Snapshot | None = field(default=None, kw_only=True)
@@ -166,7 +167,10 @@ class VehicleStartupPreferences:
                toyota_filter=bool(enabled and not disable_bolt and readable and safe in (None, b"0")),
                turn_assist=bool(enabled and assist and readable and safe in (None, b"0")),
                gm_long_pitch=pitch_enabled, disable_bolt_long=disable_bolt, honda_bosch_a_radar=honda_radar,
-               tesla_preap_stock=preap_stock, tesla_preap_radar=radar, tesla_preap_pedal=pedal)
+               tesla_preap_stock=preap_stock,
+               tesla_preap_no_pedal=bool(enabled and readable and safe in (None, b"0") and
+                                        read_saved(params, "NAPNoPedalACCEnabled", 8) == (b"1", True)),
+               tesla_preap_radar=radar, tesla_preap_pedal=pedal)
 
   def _prepare_honda_radar(self, cp) -> None:
     if cp.brand != "honda":
@@ -229,7 +233,8 @@ class VehicleStartupPreferences:
     cp = prepare_avh(cp, self.subaru_avh_startup)
     from opendbc.car.gm.values import apply_gm_auto_hold, apply_volt_one_pedal
     from openpilot.starpilot.car.tesla.preap_preferences import prepare_stock
-    prepare_stock(cp, self.tesla_preap_stock, self.tesla_preap_radar, self.tesla_preap_pedal)
+    prepare_stock(cp, self.tesla_preap_stock, self.tesla_preap_radar, self.tesla_preap_pedal,
+                  no_pedal_acc=self.tesla_preap_no_pedal)
     from opendbc.car.tesla.screen_button import apply_modern_aol
     apply_modern_aol(cp, self.tesla_aol, self.tesla_screen, self.tesla_screen_brake)
     from openpilot.starpilot.car.tesla.coop_preferences import prepare
@@ -282,7 +287,8 @@ class VehicleStartupPreferences:
     admitted_one_pedal = is_volt_one_pedal(cp)
     admitted_hold = is_gm_auto_hold(cp)
     from openpilot.starpilot.car.tesla.preap_preferences import prepare_stock
-    prepare_stock(cp, self.tesla_preap_stock, self.tesla_preap_radar, self.tesla_preap_pedal)
+    prepare_stock(cp, self.tesla_preap_stock, self.tesla_preap_radar, self.tesla_preap_pedal,
+                  no_pedal_acc=self.tesla_preap_no_pedal)
     from opendbc.car.tesla.screen_button import apply_modern_aol
     apply_modern_aol(cp, self.tesla_aol, self.tesla_screen, self.tesla_screen_brake)
     from openpilot.starpilot.car.tesla.coop_preferences import prepare
