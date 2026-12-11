@@ -35,7 +35,7 @@ def snapshot(cp, stamp, native, *, combined, names=(), controls_allowed=True, se
 
 
 @pytest.mark.parametrize('screen,brake', [(False, True), (True, True), (True, False), (False, False)])
-@pytest.mark.parametrize('fault', [None, 'lateral_denied', 'wrong_panda', 'mismatch', 'steering_override', 'stale'])
+@pytest.mark.parametrize('fault', [None, 'gas_after_cruise', 'lateral_denied', 'wrong_panda', 'mismatch', 'steering_override', 'stale'])
 def test_cruise_withdrawal_retains_only_the_live_tesla_lateral_grant(screen, brake, fault):
   cp = screen_params(CAR.TESLA_MODEL_Y if screen else CAR.TESLA_MODEL_3, harness=screen, long=True)
   apply_modern_aol(cp, True, screen, False)
@@ -54,6 +54,7 @@ def test_cruise_withdrawal_retains_only_the_live_tesla_lateral_grant(screen, bra
   cs.brakePressed = brake
   cs.cruiseState.enabled = False
   cs.steeringDisengage = fault == 'steering_override'
+  cs.gasPressed = fault == 'gas_after_cruise' and not brake
   native = replace(native, observedMonoTime=stamp, validUntilMonoTime=stamp+200_000_000,
                    longitudinalAllowed=False, lateralAllowed=fault != 'lateral_denied')
   if fault == 'wrong_panda':
@@ -61,15 +62,15 @@ def test_cruise_withdrawal_retains_only_the_live_tesla_lateral_grant(screen, bra
   names = ('controlsMismatch',) if fault == 'mismatch' else ('pcmDisable', 'pedalPressed') if brake else ('pcmDisable',)
   peers = snapshot(cp, stamp, native, combined=False, names=names, controls_allowed=False)
   now = stamp + (31_000_000 if fault == 'stale' else 0)
-  assert feedback.observe(peers, cp, cs, now, intent_producer_session='card') is (fault is not None)
-  if fault is None:
+  assert feedback.observe(peers, cp, cs, now, intent_producer_session='card') is (fault not in (None, 'gas_after_cruise'))
+  if fault in (None, 'gas_after_cruise'):
     intent = IntentState('card', 2, stamp, stamp, stamp+30_000_000, True, False, False, True, True)
     decision = decide_axes(standard_lateral=False, standard_longitudinal=False, intent=intent, native=native, car_state=cs,
       initialized=True, model_ready=True, no_entry=False, immediate_disable=False, dm_lockout=False, pause_brake_mps=0.)
     assert decision.lateral_active and not decision.longitudinal_active
 
 
-@pytest.mark.parametrize('fault', [None, 'no_brake', 'brake_disarm', 'steering_override', 'controlsMismatch', 'wrong_panda', 'expired'])
+@pytest.mark.parametrize('fault', [None, 'no_brake', 'brake_disarm', 'steering_override', 'controlsMismatch', 'wrong_panda', 'expired', 'native_first'])
 def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault):
   cp = screen_params(CAR.TESLA_MODEL_3, harness=False, long=True)
   apply_modern_aol(cp, True, False, fault == 'brake_disarm')
@@ -89,7 +90,7 @@ def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault)
   assert not feedback.observe(snapshot(cp, source, lat, combined=False, controls_allowed=False), cp, cs, source,
                               intent_producer_session='card')
 
-  native_stamp = source+300_000_000
+  native_stamp = source+(10_000_000 if fault == 'native_first' else 300_000_000)
   cs.cruiseState.available = False
   cs.brakePressed = fault != 'no_brake'
   cs.steeringDisengage = fault == 'steering_override'
@@ -100,12 +101,23 @@ def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault)
     denied = replace(denied, pandaSerial='other', pandaInventory=(replace(slot, hardwareSerial='other', controlsAllowed=False),))
   names = ('wrongCarMode', 'pcmDisable', 'pedalPressed') + (('controlsMismatch',) if fault == 'controlsMismatch' else ())
   peers = snapshot(cp, native_stamp, denied, combined=False, controls_allowed=False, names=names, sequence=3)
-  rejected = fault not in (None, 'expired')
+  if fault == 'native_first':
+    cs.cruiseState.available = True
+    peers = snapshot(cp, native_stamp, denied, combined=False, controls_allowed=False,
+                     names=('pcmDisable', 'pedalPressed'), sequence=3)
+    assert not feedback.observe(peers, cp, cs, native_stamp, intent_producer_session='card')
+    assert feedback.tesla_brake_native_ns == native_stamp
+    assert not feedback.tesla_brake_pause_ns
+    cs.cruiseState.available = False
+    native_stamp += 10_000_000
+    peers = snapshot(cp, native_stamp, denied, combined=False, controls_allowed=False, sequence=4,
+                     names=names, lateral_active=False)
+  rejected = fault not in (None, 'expired', 'native_first')
   assert feedback.observe(peers, cp, cs, native_stamp, intent_producer_session='card') is rejected
   if rejected:
     assert not feedback.tesla_brake_native_ns
     return
-  assert feedback.tesla_brake_native_ns == native_stamp
+  assert feedback.tesla_brake_native_ns == denied.observedMonoTime
   intent = IntentState('card', 3, native_stamp, native_stamp, native_stamp+30_000_000, True, False, False, True, True)
   decision = decide_axes(standard_lateral=False, standard_longitudinal=False, intent=intent, native=denied, car_state=cs,
     initialized=True, model_ready=True, no_entry=False, immediate_disable=False, dm_lockout=False, pause_brake_mps=0.)
@@ -125,7 +137,7 @@ def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault)
   cs.cruiseState.available = True
   granted = replace(denied, observedMonoTime=recovery, validUntilMonoTime=recovery+200_000_000,
                     sourcePandaStatesMonoTime=recovery, lateralAllowed=True)
-  assert not feedback.observe(snapshot(cp, recovery, granted, combined=False, controls_allowed=False, sequence=4), cp, cs,
+  assert not feedback.observe(snapshot(cp, recovery, granted, combined=False, controls_allowed=False, sequence=5), cp, cs,
                               recovery, intent_producer_session='card')
   assert not feedback.tesla_brake_native_ns
   intent = IntentState('card', 4, recovery, recovery, recovery+30_000_000, True, False, False, True, True)

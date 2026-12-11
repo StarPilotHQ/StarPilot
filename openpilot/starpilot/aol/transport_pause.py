@@ -197,7 +197,9 @@ class TransportPauseFeedback:
        not axis.desiredLongitudinal and not axis.longitudinalActive))
     from openpilot.starpilot.car.tesla.aol import native_long_withdrawal_supported as tesla_long_withdrawal_supported
     # Panda may see the pedal or cruise withdrawal before Card publishes it.
-    tesla_withdrawal = bool(cp.brand == 'tesla' and tesla_long_withdrawal_supported(cp, cs) and
+    tesla_gas_after_cruise = not cs.cruiseState.enabled and not axis.desiredLongitudinal and not axis.longitudinalActive
+    tesla_withdrawal = bool(cp.brand == 'tesla' and
+      tesla_long_withdrawal_supported(cp, cs, allow_gas=tesla_gas_after_cruise) and
       (cs.brakePressed or not cs.cruiseState.enabled or
        axis.longitudinalActive and 0 <= now_ns - self.healthy_feedback_ns <= AXIS_MAX_AGE_NS))
     early_long = (gm or cp.brand == 'hyundai' and early_native_long_withdrawal_supported(cp) or ev9 or
