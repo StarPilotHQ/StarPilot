@@ -35,6 +35,8 @@ from openpilot.selfdrive.ui.onroad import birds_eye_ego as bee
 from openpilot.selfdrive.ui.onroad import birds_eye_fuse as bef
 from openpilot.selfdrive.ui.onroad import birds_eye_gpu as beg
 from openpilot.selfdrive.ui.onroad import birds_eye_math as bem
+from openpilot.selfdrive.ui.onroad.birds_eye_objects import ObjectLayer
+from openpilot.starpilot.render_objects.classes import CYCLIST, HYDRANT, PERSON, STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
 from openpilot.starpilot.ui.raylib import native_library_path, rl
 from openpilot.system.ui.lib.shader_polygon import Gradient
 from openpilot.system.ui.widgets import Widget
@@ -355,6 +357,16 @@ GPU_FLOW_BASE, GPU_FLOW_RATE = 3.0, 0.35  # m/s: the engaged path's pulse flows 
 PATH_GLOW_SPREAD, PATH_GLOW_ALPHA = 2.4, 0.22  # the path's halo: this many times its width, at this share of its alpha
 SHADOW_GROW, SHADOW_SOFT, SHADOW_RADIUS = 0.12, 0.35, 0.55  # m: a car's soft shadow beyond its body, its blur, its corners
 GPU_SHADOW_ALPHA = 150
+# Detected objects (render_objectsd, a developer option). Cars are neutral so radar and model leads keep their colours.
+OBJECT_CAR = (128, 136, 150)
+OBJECT_CAR_ALPHA = 0.6
+OBJECT_PERSON = (255, 168, 64)
+OBJECT_CYCLIST = (214, 120, 255)
+OBJECT_HYDRANT = (214, 44, 40)
+OBJECT_LAMPS = ((70, 34, 32), (62, 54, 34), (32, 54, 40))  # unlit: the detector does not know the light's colour yet
+OBJECT_LEAD_GAP = (4.0, 1.6)   # m: a detected car this close to a drawn lead is that lead
+OBJECT_BEHIND = 30.0
+PERSON_HEIGHT = 1.7
 PREVIEW_ALPHA = 160
 UNDERGLOW = (0.55, 0.45, 0.9, 85)  # m beyond the ego's body, its blur, its corner rounding, alpha: the path colour, engaged
 BRAKE_GLOW = (0.9, 0.8, 1.1, 70)   # m half length and half width of the red light a braking car throws behind it, blur, alpha
@@ -1149,6 +1161,9 @@ class BirdsEyeRenderer(Widget):
     self._fused: tuple = (None, None, None)
     self._blended: tuple = (None, None, None)
     self._map_placed: list = []
+    self.objects = ObjectLayer()
+    self._object_cars: list = []
+    self._control_xy: list = []
     self._profile_file = os.getenv('BIRDS_EYE_PROFILE')
     self._frame_times = []
     if self._profile_file:
@@ -1320,6 +1335,7 @@ class BirdsEyeRenderer(Widget):
                 lat_active=lat_active, lane_centering_direction=lane_dir,
                 curve=read_curve(sm, now_ns, started_frame), speed_limit=self._read_speed_limit(sm, now_ns, started_frame),
                 plan=plan, op_accel=op_accel)
+    self.objects.update(self.scene.v_ego, self._car_fresh)
 
   def _lane_centering_direction(self, sm, started_frame: int) -> int:
     try:
@@ -1429,6 +1445,8 @@ class BirdsEyeRenderer(Widget):
     try:
       scene = self.scene
       leads = self._lead_poses(scene, view)
+      self._object_cars = self._object_car_poses(scene, view, leads)
+      self._control_xy = []
       gp = _gpu_pass() if self.gpu_render else None
       if gp is not None:
         self._draw_gpu(gp, scene, rect, view, reference, leads)
@@ -1460,7 +1478,9 @@ class BirdsEyeRenderer(Widget):
         self._traffic_controls(scene, rect, view)
         self._curve_label(scene, rect, view)
       self._exit_sign(scene, rect, view)
+      self._object_cars_cpu(view)
       self._leads(scene, rect, view, leads)
+      self._object_markers(rect, view)
       self._ego(scene, view)
       self._route_status(rect)
       self._speed_limit_sign(scene, rect)
@@ -1508,6 +1528,7 @@ class BirdsEyeRenderer(Widget):
       self._curve_label(scene, rect, view)
     self._exit_sign(scene, rect, view)
     self._road_name(rect)
+    self._object_markers(rect, view)
     if cars:
       self._gpu_lead_label(scene, rect, view, leads)
       self._blinkers(scene, view)
@@ -1680,6 +1701,9 @@ class BirdsEyeRenderer(Widget):
     for x, y, heading in [pose for _, pose in leads] + [ego]:
       parts.append(beg.shape_quad(x, y, heading, shadow, (0, 0, 0, int(GPU_SHADOW_ALPHA * a)), beg.SOFT, SHADOW_SOFT,
                                   reach=2 * SHADOW_SOFT))
+    for alpha, (x, y, heading) in self._object_cars:
+      parts.append(beg.shape_quad(x, y, heading, shadow, (0, 0, 0, int(GPU_SHADOW_ALPHA * a * alpha * OBJECT_CAR_ALPHA)), beg.SOFT,
+                                  SHADOW_SOFT, reach=2 * SHADOW_SOFT))
     parts.append(self._gpu_part('tyres', self._front_tyres(scene.steering_deg), _op_vertices))
     return gp.stream_upload(beg.join(parts))
 
@@ -1721,6 +1745,12 @@ class BirdsEyeRenderer(Widget):
 
   def _gpu_cars(self, gp: beg.GpuPass, scene, leads) -> None:
     """The lead bodies and the ego as lit meshes, depth tested against each other and the buildings."""
+    if self._object_cars:
+      mesh = self._gpu_car_mesh(gp, 'lead', LEAD_LENGTH, LEAD_WIDTH)
+      gp.car_colours(OBJECT_CAR, LEAD_GLASS, LEAD_LIGHT, 0.0)
+      for alpha, pose in self._object_cars:
+        gp.mode(beg.MODE_CAR, (1.0, 1.0, 1.0, OBJECT_CAR_ALPHA * alpha * self.opacity))
+        gp.draw(mesh, beg.placement(*pose))
     if leads:
       lead_mesh = self._gpu_car_mesh(gp, 'lead', LEAD_LENGTH, LEAD_WIDTH)
     for lead, pose in leads:
@@ -2464,6 +2494,7 @@ class BirdsEyeRenderer(Widget):
     a = self.opacity * self._map_vis
     font = self._font_size(rect)
     places = self._control_places(scene, view)
+    self._control_xy = [(x, y) for _, x, y, _ in places]
     pin = min(55.0, view.x_max * 0.60)
     for cls, x, y, key in reversed(places):
       if x > pin and key != places[0][3]:
@@ -2507,6 +2538,100 @@ class BirdsEyeRenderer(Widget):
         k, mid = 0.55, (cx, cy - r * 0.03)
         inner = [rl.Vector2(mid[0] + (p[0] - mid[0]) * k, mid[1] + (p[1] - mid[1]) * k) for p in (left, top, right)]
         rl.draw_triangle(*inner, _color((255, 255, 255), 255 * a))
+
+  # ---- detected objects -------------------------------------------------------------------------
+
+  def _object_car_poses(self, scene, view, leads) -> list[tuple[float, tuple]]:
+    """(alpha, (x, y, heading)) of each remembered detected car that is not a drawn lead, far to near."""
+    taken = [(x, y) for _, (x, y, _) in leads]
+    out = []
+    for o in self.objects.shown:
+      if o.cls != VEHICLE:
+        continue
+      cx = o.x + LEAD_LENGTH / 2  # the box's bottom edge is the car's near end
+      if not -OBJECT_BEHIND <= cx <= view.x_max:
+        continue
+      if any(abs(cx - lx) < OBJECT_LEAD_GAP[0] and abs(o.y - ly) < OBJECT_LEAD_GAP[1] for lx, ly in taken):
+        continue
+      heading = self._road_heading(scene, cx) if scene.valid and cx > 0 else 0.0
+      out.append((o.alpha, (cx, o.y, heading)))
+    out.sort(key=lambda item: -item[1][0])
+    return out
+
+  def _object_cars_cpu(self, view) -> None:
+    if not self._object_cars:
+      return
+    poses = tuple((round(x / LEAD_POSE_STEP) * LEAD_POSE_STEP, round(y / LEAD_POSE_STEP) * LEAD_POSE_STEP, round(h, 3))
+                  for _, (x, y, h) in self._object_cars)
+    palettes = []
+    for alpha, _ in self._object_cars:
+      a = int(round(255 * OBJECT_CAR_ALPHA * alpha * self.opacity / 16) * 16)
+      palettes.append(((OBJECT_CAR, a), (LEAD_GLASS, a), (LEAD_LIGHT, a)))
+    cars, _ = self._cars(view, poses, _car_mesh(LEAD_LENGTH, LEAD_WIDTH, fine=False), palettes)
+    for ops in cars:
+      _run(ops)
+
+  def _object_markers(self, rect, view) -> None:
+    """People, cyclists, hydrants, traffic lights and stop signs the detector found, standing where it put them."""
+    shown = [o for o in self.objects.shown if o.cls != VEHICLE and -10.0 <= o.x <= view.x_max]
+    if not shown:
+      return
+    font = self._font_size(rect)
+    for o in sorted(shown, key=lambda o: -o.x):
+      if o.cls in (STOP_SIGN, TRAFFIC_LIGHT) and any(abs(o.x - x) < 12 and abs(o.y - y) < 8 for x, y in self._control_xy):
+        continue  # the map already draws this one
+      foot = bem.car_to_widget(np.array([[o.x, o.y, 0.0]]), rect, view=view)[0]
+      fx, fy = float(foot[0]), float(foot[1])
+      if not (rect.x - 20 < fx < rect.x + rect.width + 20 and rect.y < fy < rect.y + rect.height + 40):
+        continue
+      a = o.alpha * self.opacity
+      metres = float(bem.meters_per_pixel(max(o.x, 1.0), view))
+      if o.cls in (PERSON, CYCLIST):
+        head = bem.car_to_widget(np.array([[o.x, o.y, PERSON_HEIGHT]]), rect, view=view)[0]
+        self._figure(fx, fy, float(np.clip(fy - float(head[1]), 0.7 * font, 2.2 * font)), o.cls == CYCLIST, a)
+      elif o.cls == HYDRANT:
+        h = float(np.clip(0.8 / metres, 0.45 * font, 0.9 * font))
+        w = h * 0.5
+        rl.draw_rectangle_rounded(rl.Rectangle(fx - w / 2 - 1, fy - h - 1, w + 2, h + 2), 0.4, 6, _color((20, 20, 24), 200 * a))
+        rl.draw_rectangle_rounded(rl.Rectangle(fx - w / 2, fy - h, w, h), 0.4, 6, _color(OBJECT_HYDRANT, 255 * a))
+        rl.draw_rectangle(int(fx - w * 0.8), int(fy - h * 0.62), int(w * 1.6), max(2, int(h * 0.14)), _color(OBJECT_HYDRANT, 255 * a))
+      else:
+        px = float(np.clip(CONTROL_SIGN_M / metres, 0.8 * font, 1.5 * font))
+        post = 0.9 * px
+        cx, cy = fx, fy - post - px / 2
+        if cy - px / 2 < rect.y:
+          continue
+        rl.draw_rectangle(int(cx) - 1, int(cy + px / 2), 3, int(post), _color((200, 204, 212), 230 * a))
+        centre = rl.Vector2(cx, cy)
+        if o.cls == STOP_SIGN:
+          rl.draw_poly(centre, 8, px / 2, 22.5, _color((255, 255, 255), 255 * a))
+          rl.draw_poly(centre, 8, px / 2 * 0.88, 22.5, _color(STOP_SIGN_RED, 255 * a))
+          size = px * 0.3
+          w, h = self.text.measure("STOP", size)
+          self.text.draw("STOP", size, round(cx - w / 2), round(cy - h / 2), _color((255, 255, 255), 255 * a))
+        else:
+          w, h = px * 0.46, px * 1.1
+          box = rl.Rectangle(cx - w / 2, cy - h / 2, w, h)
+          rl.draw_rectangle_rounded(rl.Rectangle(box.x - 2, box.y - 2, w + 4, h + 4), 0.4, 6, _color((200, 204, 212), 230 * a))
+          rl.draw_rectangle_rounded(box, 0.4, 6, _color(LIGHT_HOUSING, 255 * a))
+          for i, rgb in enumerate(OBJECT_LAMPS):
+            rl.draw_circle_v(rl.Vector2(cx, box.y + h * (0.2 + 0.3 * i)), w * 0.32, _color(rgb, 255 * a))
+
+  def _figure(self, fx: float, fy: float, height: float, cyclist: bool, a: float) -> None:
+    """A standing person (or a person on a bike) height pixels tall with their feet at (fx, fy)."""
+    rgb = OBJECT_CYCLIST if cyclist else OBJECT_PERSON
+    r = 0.13 * height
+    body = rl.Rectangle(fx - 0.17 * height, fy - height + 2.2 * r, 0.34 * height, height - 2.2 * r - 0.06 * height)
+    dark = _color((16, 18, 22), 190 * a)
+    rl.draw_circle_v(rl.Vector2(fx, fy - height + r), r + 1.5, dark)
+    rl.draw_rectangle_rounded(rl.Rectangle(body.x - 1.5, body.y - 1.5, body.width + 3, body.height + 3), 0.6, 6, dark)
+    rl.draw_circle_v(rl.Vector2(fx, fy - height + r), r, _color(rgb, 255 * a))
+    rl.draw_rectangle_rounded(body, 0.6, 6, _color(rgb, 255 * a))
+    if cyclist:
+      wheel = 0.17 * height
+      for side in (-1, 1):
+        centre = rl.Vector2(fx + side * 0.24 * height, fy - wheel)
+        rl.draw_ring(centre, wheel * 0.62, wheel, 0, 360, 20, _color(rgb, 255 * a))
 
   # ---- cars -------------------------------------------------------------------------------------
 

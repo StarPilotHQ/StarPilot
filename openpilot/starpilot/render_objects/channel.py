@@ -1,0 +1,109 @@
+"""The detector's latest objects, handed from render_objectsd to the drive render through one small file in RAM.
+
+It is not a cereal service on purpose: nothing is logged, and no driving process can subscribe to it. A missing,
+stale or unreadable file just means no objects.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import tempfile
+import time
+from typing import NamedTuple
+
+from openpilot.starpilot.render_objects.classes import CLASSES
+
+VERSION = 1
+MAX_AGE_NS = 1_000_000_000
+MAX_BYTES = 16384
+MAX_OBJECTS = 40
+
+
+def default_path() -> str:
+  env = os.environ.get("STARPILOT_RENDER_OBJECTS_PATH")
+  if env:
+    return env
+  root = "/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir()
+  return os.path.join(root, f"starpilot_render_objects{os.environ.get('OPENPILOT_PREFIX', '')}.json")
+
+
+class Seen(NamedTuple):
+  cls: int
+  score: float
+  x: float
+  y: float
+
+
+class Frame(NamedTuple):
+  stamp_ns: int
+  frame_id: int
+  shed: bool
+  objects: tuple[Seen, ...]
+
+
+def publish(objects, *, stamp_ns: int, frame_id: int, shed: bool = False, path: str | None = None) -> None:
+  path = path or default_path()
+  body = {"v": VERSION, "t": int(stamp_ns), "f": int(frame_id), "shed": bool(shed),
+          "o": [[int(o.cls), round(float(o.score), 3), round(float(o.x), 2), round(float(o.y), 2)] for o in objects[:MAX_OBJECTS]]}
+  tmp = f"{path}.{os.getpid()}.tmp"
+  with open(tmp, "w") as f:
+    json.dump(body, f, separators=(",", ":"))
+  os.replace(tmp, path)
+
+
+def clear(path: str | None = None) -> None:
+  try:
+    os.unlink(path or default_path())
+  except OSError:
+    pass
+
+
+def _parse(raw: bytes) -> Frame | None:
+  try:
+    body = json.loads(raw)
+    if type(body) is not dict or body.get("v") != VERSION:
+      return None
+    stamp, frame, shed, items = body["t"], body["f"], body["shed"], body["o"]
+    if type(stamp) is not int or type(frame) is not int or type(shed) is not bool or type(items) is not list:
+      return None
+    objects = []
+    for item in items[:MAX_OBJECTS]:
+      cls, score, x, y = item
+      if type(cls) is not int or not 0 <= cls < len(CLASSES):
+        continue
+      values = (float(score), float(x), float(y))
+      if all(math.isfinite(v) for v in values):
+        objects.append(Seen(cls, *values))
+    return Frame(stamp, frame, shed, tuple(objects))
+  except (ValueError, KeyError, TypeError):
+    return None
+
+
+class Reader:
+  """Cheap to call every frame: the file is parsed only when it changes."""
+
+  def __init__(self, path: str | None = None, clock=time.monotonic_ns):
+    self.path = path or default_path()
+    self.clock = clock
+    self._key = None
+    self._frame: Frame | None = None
+
+  def latest(self) -> Frame | None:
+    try:
+      info = os.stat(self.path)
+    except OSError:
+      self._key, self._frame = None, None
+      return None
+    key = (info.st_mtime_ns, info.st_size, info.st_ino)
+    if key != self._key and 0 < info.st_size <= MAX_BYTES:
+      try:
+        with open(self.path, "rb") as f:
+          self._frame = _parse(f.read(MAX_BYTES + 1))
+      except OSError:
+        self._frame = None
+      self._key = key
+    frame = self._frame
+    if frame is None or not 0 <= self.clock() - frame.stamp_ns <= MAX_AGE_NS:
+      return None
+    return frame

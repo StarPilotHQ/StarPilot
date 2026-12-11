@@ -1,0 +1,78 @@
+import numpy as np
+import pytest
+
+from openpilot.starpilot.render_objects import detect
+from openpilot.starpilot.render_objects.classes import STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
+
+
+def _outputs(hits):
+  """Raw outputs with every anchor quiet except hits: [(anchor, cls, logit, (l, t, r, b))]."""
+  n = detect.priors().shape[0]
+  cls = np.full((1, n, len(detect.CLASSES)), -9.0, np.float32)
+  reg = np.ones((1, n, 4), np.float32)
+  for anchor, c, logit, dist in hits:
+    cls[0, anchor, c] = logit
+    reg[0, anchor] = dist
+  return cls, reg
+
+
+def _anchor(x, y, stride=8):
+  pts = detect.priors()
+  offset = {8: 0, 16: 40 * 68, 32: 40 * 68 + 20 * 34}[stride]
+  idx = offset + (y // stride) * (detect.INPUT_W // stride) + x // stride
+  assert tuple(pts[idx]) == (x, y)
+  return idx
+
+
+def test_letterbox_fits_the_comma_cameras_into_the_input():
+  assert detect.letterbox(1344, 760) == detect.Letterbox(544, 308, 544 / 1344, 308 / 760)
+  lb = detect.letterbox(1928, 1208)
+  assert lb.height == 320 and lb.width == 510 and lb.width % 2 == 0
+
+
+def test_priors_cover_three_strides_without_half_cell_offset():
+  pts = detect.priors()
+  assert pts.shape == (40 * 68 + 20 * 34 + 10 * 17, 2)
+  assert tuple(pts[0]) == (0, 0) and tuple(pts[1]) == (8, 0) and tuple(pts[68]) == (0, 8)
+
+
+def test_a_confident_anchor_becomes_a_box_in_frame_pixels():
+  lb = detect.letterbox(1344, 760)
+  cls, reg = _outputs([(_anchor(272, 200), VEHICLE, 3.0, (20, 30, 40, 10))])
+  (box,) = detect.decode(cls, reg, lb, 760)
+  assert box.cls == VEHICLE and box.score == pytest.approx(1 / (1 + np.exp(-3)), rel=1e-4)
+  assert box.x0 == pytest.approx(252 / lb.sx) and box.x1 == pytest.approx(312 / lb.sx)
+  assert box.y0 == pytest.approx(170 / lb.sy) and box.y1 == pytest.approx(210 / lb.sy)
+
+
+def test_low_scores_sky_cars_and_duplicates_are_dropped():
+  lb = detect.letterbox(1344, 760)
+  hits = [(_anchor(104, 200), VEHICLE, -1.0, (10, 10, 10, 10)),        # score 0.27: under the 0.35 threshold
+          (_anchor(200, 40), VEHICLE, 4.0, (10, 10, 10, 10)),          # bottom edge high in the frame: a false sky box
+          (_anchor(200, 40), TRAFFIC_LIGHT, 0.0, (10, 10, 10, 10)),    # a light up there is fine (but the vehicle wins this anchor)
+          (_anchor(400, 160), TRAFFIC_LIGHT, 2.0, (20, 20, 20, 20)),
+          (_anchor(408, 160), TRAFFIC_LIGHT, 1.0, (20, 20, 20, 20)),   # overlaps the one above: suppressed
+          (_anchor(48, 96), STOP_SIGN, 1.5, (12, 12, 12, 12))]
+  boxes = detect.decode(*_outputs(hits), lb, 760)
+  assert sorted(b.cls for b in boxes) == [TRAFFIC_LIGHT, STOP_SIGN]
+  assert boxes[0].score > boxes[1].score
+
+
+def test_bad_output_shapes_raise():
+  with pytest.raises(ValueError):
+    detect.decode(np.zeros((1, 10, 6)), np.zeros((1, 10, 4)), detect.letterbox(1344, 760), 760)
+
+
+def test_nv12_input_letterboxes_with_grey_padding(monkeypatch):
+  y = np.full((760, 1344), 128, np.uint8)
+  uv = np.full((380, 672, 2), 128, np.uint8)
+  out = np.zeros((1, 3, detect.INPUT_H, detect.INPUT_W), np.float32)
+  lb = detect.nv12_input(y, uv, out)
+  assert np.all(out[0, :, lb.height:, :] == detect.PAD)
+  inside = out[0, :, :lb.height, :lb.width]
+  assert inside.min() > 110 and inside.max() < 150
+  if detect.cv2 is not None:
+    monkeypatch.setattr(detect, 'cv2', None)
+    plain = np.zeros_like(out)
+    detect.nv12_input(y, uv, plain)
+    assert np.abs(plain - out).max() <= 3

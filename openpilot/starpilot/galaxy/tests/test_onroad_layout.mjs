@@ -1445,9 +1445,17 @@ for (const blackWhileStreaming of [true, false]) {
 for (const blackWhileStreaming of [null, "", "On", 1]) {
   assert.equal(validDocument({ ...snapshot().document, blackWhileStreaming }, speedAdjustment.metadata), false)
 }
+for (const renderObjects of [true, false]) {
+  const document = { ...snapshot().document, renderObjects }
+  assert.ok(validDocument(document, speedAdjustment.metadata))
+  assert.equal(layoutDocument({ ...document, display: {} }).renderObjects, renderObjects)
+}
+for (const renderObjects of [null, "", "On", 1]) {
+  assert.equal(validDocument({ ...snapshot().document, renderObjects }, speedAdjustment.metadata), false)
+}
 {
   // "Reset to stock" restores colors and layouts and leaves the Developer page's choices alone.
-  const owned = { driveRender: true, blackWhileStreaming: true }
+  const owned = { driveRender: true, blackWhileStreaming: true, renderObjects: true }
   const fixture = editor()
   fixture.publish({ status: "ready", data: { ...snapshot(), document: { ...snapshot().document, ...owned } },
     draft: { ...copy(snapshot().document), ...owned } })

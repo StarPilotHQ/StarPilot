@@ -9,7 +9,7 @@ from functools import lru_cache
 from typing import Any, NotRequired, TypedDict, cast
 
 from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.ui import drive_render, streaming_blackout
+from openpilot.starpilot.ui import drive_render, render_objects, streaming_blackout
 from openpilot.starpilot.ui.onroad_torque_geometry import maximum_footprint
 from openpilot.starpilot.ui.large_speed_geometry import (
   CARD_HEIGHT, CRUISE_OPACITY_RANGE, CRUISE_SCALE_RANGE, HORIZON_CARD_PAD_Y, HORIZON_CENTER_SPEED_X, HORIZON_SIGN_X, HORIZON_SIGN_Y,
@@ -658,6 +658,10 @@ def validate_document(value):
     fields.add(drive_render.FIELD)
     if type(value[drive_render.FIELD]) is not bool:
       raise ValueError('Invalid birds-eye view choice')
+  if render_objects.FIELD in value:
+    fields.add(render_objects.FIELD)
+    if type(value[render_objects.FIELD]) is not bool:
+      raise ValueError('Invalid detected objects choice')
   if streaming_blackout.FIELD in value:
     fields.add(streaming_blackout.FIELD)
     if type(value[streaming_blackout.FIELD]) is not bool:
@@ -922,6 +926,8 @@ def validate_document(value):
     result[drive_render.FIELD] = value[drive_render.FIELD]
   if streaming_blackout.FIELD in value:
     result[streaming_blackout.FIELD] = value[streaming_blackout.FIELD]
+  if render_objects.FIELD in value:
+    result[render_objects.FIELD] = value[render_objects.FIELD]
   if value['version'] < 10:
     migrate_large_sign_layout(result['layouts']['large'], PROFILES['large']['bounds'], extra_height=sources_extent(result))
   if value['version'] < 8:

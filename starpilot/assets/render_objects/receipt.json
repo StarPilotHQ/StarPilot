@@ -1,0 +1,10 @@
+{
+  "artifact": "detector_v52_320x544_qcom.pkl",
+  "artifact_sha256": "4bceec79daa521cc6e1d1d003ef464c4a0f676b04a39d31a1acdee74376dc90a",
+  "source": "TRY_THIS_FIRST_v52_320x544.onnx",
+  "source_sha256": "93e2c0f8bd7492dac25483a27b8e3018c2266769eed63e394eab28b4490ecb89",
+  "compiler_revision": "9d0446a4ba8a532c8b674fb6ad795af015cd9dcf",
+  "recipe": "DEV=QCOM IMAGE=1 FLOAT16=1 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 compile_onnx.py --out-of-band",
+  "classes": ["vehicle", "person", "cyclist", "traffic_light", "stop_sign", "hydrant"],
+  "median_ms": 51.7
+}
