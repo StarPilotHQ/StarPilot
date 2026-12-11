@@ -30,11 +30,23 @@ def anti_overshoot(apply_curvature, apply_curvature_last, v_ego):
   return float(np.interp(v_ego, [5, 10], [apply_curvature, output_curvature]))
 
 
-LIGHTNING_STOP_BUDGET_M = 4.8  # 80% of Enhanced Stop's 6 m handoff
+LIGHTNING_STOP_BUDGET_M = 5.8  # of Enhanced Stop's 6 m handoff
 LIGHTNING_STOP_ENTRY_SPEED = .5  # m/s
-LIGHTNING_STOP_MIN_DECEL = .5  # m/s^2
 LIGHTNING_STOP_RELEASE_JERK = 1.5  # m/s^3
 LIGHTNING_STOP_APPLY_JERK = 3.  # m/s^3
+# Below ~4 mph regen hands over to friction; easing the request there makes friction let go as creep torque comes in.
+LIGHTNING_STOP_HANDOVER_SPEED = 1.8  # m/s
+LIGHTNING_STOP_HANDOVER_DECEL = (.7, 1.)  # m/s^2 at HANDOVER_SPEED, at standstill
+LIGHTNING_STOP_HANDOVER_MAX_DECEL = 1.3  # m/s^2; harder at the stop trips the ABS soft-stop release
+
+
+def _handover_distance() -> float:
+  a_start, a_end = LIGHTNING_STOP_HANDOVER_DECEL
+  k = (a_end - a_start) / LIGHTNING_STOP_HANDOVER_SPEED
+  return -LIGHTNING_STOP_HANDOVER_SPEED / k + a_end / k ** 2 * math.log(a_end / a_start)
+
+
+LIGHTNING_STOP_HANDOVER_M = _handover_distance()
 
 
 class LightningStopProfile:
@@ -56,12 +68,21 @@ class LightningStopProfile:
         return accel
       self.distance, self.last = 0., min(accel, 0.)
     self.distance += max(v_ego, 0.) * dt
+    remaining = LIGHTNING_STOP_BUDGET_M - self.distance
+    a_start, a_end = LIGHTNING_STOP_HANDOVER_DECEL
+    upper = self.last + LIGHTNING_STOP_RELEASE_JERK * dt
     if standstill or v_ego < .05:
       target = accel
+    elif v_ego > LIGHTNING_STOP_HANDOVER_SPEED:
+      decel = (v_ego ** 2 - LIGHTNING_STOP_HANDOVER_SPEED ** 2) / (2 * max(remaining - LIGHTNING_STOP_HANDOVER_M, .5))
+      # brake no harder than can be released to a_start by HANDOVER_SPEED
+      release_cap = math.sqrt(a_start ** 2 + 2 * LIGHTNING_STOP_RELEASE_JERK * (v_ego - LIGHTNING_STOP_HANDOVER_SPEED))
+      target = -min(max(decel, a_start), release_cap)
     else:
-      remaining = max(LIGHTNING_STOP_BUDGET_M - self.distance, .5)
-      target = -max(v_ego ** 2 / (2 * remaining), LIGHTNING_STOP_MIN_DECEL)
-    self.last = float(np.clip(target, self.last - LIGHTNING_STOP_APPLY_JERK * dt, self.last + LIGHTNING_STOP_RELEASE_JERK * dt))
+      scheduled = float(np.interp(v_ego, [0., LIGHTNING_STOP_HANDOVER_SPEED], [a_end, a_start]))
+      target = -min(max(scheduled, v_ego ** 2 / (2 * max(remaining, .3))), LIGHTNING_STOP_HANDOVER_MAX_DECEL)
+      upper = min(upper, max(self.last, -LIGHTNING_STOP_HANDOVER_MAX_DECEL))
+    self.last = float(np.clip(target, self.last - LIGHTNING_STOP_APPLY_JERK * dt, upper))
     return self.last
 
 
