@@ -30,6 +30,13 @@ def anti_overshoot(apply_curvature, apply_curvature_last, v_ego):
   return float(np.interp(v_ego, [5, 10], [apply_curvature, output_curvature]))
 
 
+# The brake bits light the stop lamps even when regen does the braking; stock ACC coasts on AccPrpl_A_Rq down to ~-0.12.
+BRAKE_HYSTERESIS_MIN_SPEED = 5.  # m/s
+BRAKE_ACTUATE_ON = -.14  # m/s^2, pitch compensated
+BRAKE_ACTUATE_OFF = -.06
+BRAKE_HOLD_ON = 0.
+BRAKE_HOLD_OFF = .3
+
 LIGHTNING_STOP_BUDGET_M = 5.8  # of Enhanced Stop's 6 m handoff
 LIGHTNING_STOP_ENTRY_SPEED = .5  # m/s
 LIGHTNING_STOP_RELEASE_JERK = 1.5  # m/s^3
@@ -127,7 +134,6 @@ class CarController(CarControllerBase):
     self.accel = 0.0
     self.gas = 0.0
     self.brake_request = False
-    self.brake_release_inputs = None
     self.main_on_last = False
     self.lkas_enabled_last = False
     self.steer_alert_last = False
@@ -288,18 +294,15 @@ class CarController(CarControllerBase):
         accel_due_to_pitch = math.sin(CC.orientationNED[1]) * ACCELERATION_DUE_TO_GRAVITY
 
       accel_pitch_compensated = accel + accel_due_to_pitch
-      if accel_pitch_compensated > 0.3 or not CC.longActive:
+      coast_allowed = (actuators.longControlState == LongCtrlState.pid and len(CC.orientationNED) == 3 and
+                       CS.out.vEgo >= BRAKE_HYSTERESIS_MIN_SPEED and not (CS.out.standstill or CS.out.cruiseState.standstill) and
+                       CS.out.canValid and not (CS.out.canTimeout or CS.out.accFaulted or CS.out.brakePressed or CS.out.gasPressed) and
+                       not (fcw_alert or CS.out.stockFcw or CS.out.stockAeb or CC.driverMonitoringEscalation))
+      brake_on, brake_off = (BRAKE_ACTUATE_ON, BRAKE_ACTUATE_OFF) if coast_allowed else (BRAKE_HOLD_ON, BRAKE_HOLD_OFF)
+      if accel_pitch_compensated > brake_off or not CC.longActive:
         self.brake_request = False
-      elif accel_pitch_compensated < 0.0:
+      elif accel_pitch_compensated < brake_on:
         self.brake_request = True
-      elif (self.brake_request and self.brake_release_inputs is not None and
-            actuators.longControlState == LongCtrlState.pid and accel >= 0.02 and gas >= 0.02 and
-            len(CC.orientationNED) == 3 and accel_pitch_compensated >= 0.08 and
-            CS.out.vEgo >= 5. and not (CS.out.standstill or CS.out.cruiseState.standstill) and
-            CS.out.canValid and not (CS.out.canTimeout or CS.out.accFaulted or CS.out.brakePressed or CS.out.gasPressed) and
-            not (fcw_alert or CS.out.stockFcw or CS.out.stockAeb or CC.driverMonitoringEscalation) and
-            self.brake_release_inputs.clear_road(now_nanos, CS.out.vEgo)):
-        self.brake_request = False
 
       # TODO: look into using the actuators packet to send the desired speed
       can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stopping, self.brake_request, v_ego_kph=V_CRUISE_MAX))
