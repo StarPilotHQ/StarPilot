@@ -18,7 +18,7 @@ from tinygrad.uop.ops import UOp
 from openpilot.common.transformations.camera import get_view_frame_from_calib_frame, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
 from openpilot.starpilot.models.chronos_plan import (
-  CHRONOS_SHA256, CHRONOS_SIZE, PART_SIZES, ChronosPlan, _MetadataUnpickler, frame_part, host_shapes, pack_layout, read_part,
+  ChronosPlan, ChronosRelease, _MetadataUnpickler, frame_part, host_shapes, pack_layout, read_part,
 )
 from openpilot.starpilot.models.parser import Parser
 from openpilot.starpilot.models.runner import CatalogModelState, REQUIRED_OUTPUTS
@@ -44,11 +44,11 @@ class ChronosModelState(CatalogModelState):
   queue_device = warp_device = "QCOM"
   camera_warp_descriptor = last_warp = None
 
-  def __init__(self, cam_w: int, cam_h: int, path: Path):
+  def __init__(self, cam_w: int, cam_h: int, path: Path, release: ChronosRelease):
     part_index = WARP_PART[(cam_w, cam_h)]
-    offsets = np.cumsum((0, *PART_SIZES))
+    offsets = np.cumsum((0, *release.part_sizes))
     with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as payload:
-      if len(payload) != CHRONOS_SIZE or hashlib.sha256(payload).hexdigest() != CHRONOS_SHA256:
+      if len(payload) != release.size or hashlib.sha256(payload).hexdigest() != release.sha256:
         raise ValueError("Chronos package does not match the qualified release")
       model, extras = read_part(payload[:offsets[1]])
       road, _ = read_part(payload[offsets[part_index]:offsets[part_index+1]])

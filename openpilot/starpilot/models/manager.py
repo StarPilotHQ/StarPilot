@@ -21,7 +21,7 @@ import uuid
 from collections.abc import Callable
 from urllib.request import urlopen
 
-from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_ID, CHRONOS_SHA256, CHRONOS_SIZE
+from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
   DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, RETIRED_CRUMBLY_SHA256, model_entries,
@@ -38,6 +38,8 @@ MAX_ARTIFACT = 2 * 1024 * 1024 * 1024
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 SUPPORTED_VERSIONS = {f"v{version}" for version in range(8, 17)}
 SHA = re.compile(r"[0-9a-f]{64}\Z")
+# The catalog only refreshes from a Models view, so a cache written by the previous build must keep loading offline after an update.
+CACHED_MANIFEST_VERSIONS = (MANIFEST_VERSION - 1, MANIFEST_VERSION)
 SHIPPED_MODELS = Path(__file__).resolve().parents[2] / "selfdrive/modeld/models"
 DOM_CATALOG_PATH = Path(__file__).with_name("catalog-dom-v25.json")
 DOM_CATALOG_SHA256 = "363dd6d29182186bdaf6a32f0cd6f0bbf7d7720ee77cfd1538e3b82b874d2821"
@@ -88,8 +90,9 @@ def state_lock(root: Path):
 def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
   if (not isinstance(data, dict) or data.get("generation") != GENERATION or data.get("compiler_revision") != COMPILER_REVISION or
       data.get("artifact_abi") != ARTIFACT_ABI or not isinstance(data.get("models"), list) or
-      data.get("manifest_version") not in ((MANIFEST_VERSION,) if online else (None, MANIFEST_VERSION))):
+      data.get("manifest_version") not in ((MANIFEST_VERSION,) if online else (None, *CACHED_MANIFEST_VERSIONS))):
     raise ModelError("The model catalog targets a different runtime")
+  chronos_versions = (MANIFEST_VERSION,) if online else CACHED_MANIFEST_VERSIONS
   rows = {}
   for entry in data["models"]:
     if not isinstance(entry, dict):
@@ -137,14 +140,15 @@ def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
       if "artifact_sha256" not in artifact:
         continue
       size, chunks = artifact.get("artifact_size"), artifact.get("artifact_chunk_count")
-      chronos = (model_id == CHRONOS_ID and data.get("manifest_version") == MANIFEST_VERSION and
+      release = CHRONOS_RELEASES.get(model_id)
+      chronos = (release is not None and data.get("manifest_version") in chronos_versions and
                  artifact is entry and not variants and not runtime_artifacts and
                  entry.get("version") == "v16" and not entry.get("uses_external_gpu") and
-                 not entry.get("model_lab_eligible") and artifact["artifact_sha256"] == CHRONOS_SHA256 and
-                 size == CHRONOS_SIZE and chunks == 3 and artifact.get("artifact_format") == CHRONOS_FORMAT)
+                 not entry.get("model_lab_eligible") and artifact["artifact_sha256"] == release.sha256 and
+                 size == release.size and chunks == release.chunk_count and artifact.get("artifact_format") == CHRONOS_FORMAT)
       if (not isinstance(artifact["artifact_sha256"], str) or not SHA.fullmatch(artifact["artifact_sha256"]) or
           type(size) is not int or not 0 < size <= MAX_ARTIFACT or type(chunks) is not int or not 0 <= chunks <= 99 or
-          (not chronos and (model_id == CHRONOS_ID or artifact.get("artifact_format") != ARTIFACT_ABI))):
+          (not chronos and (release is not None or artifact.get("artifact_format") != ARTIFACT_ABI))):
         raise ModelError("Invalid compiled artifact metadata")
     row = dict(entry)
     compatible = [artifact for artifact in runtime_artifacts if artifact["min_runner_revision"] <= MODEL_RUNNER_REVISION]
