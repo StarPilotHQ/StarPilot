@@ -88,8 +88,16 @@ class TestSteerAssistLead(unittest.TestCase):
     pts = driver.step(20., raw=[(20., -10.)])
     self.assertAlmostEqual(pts[0].vRel, 0., delta=.3)
 
+  def test_stationary_clutter_short_of_a_departing_lead_is_not_its_speed(self):
+    driver = SteerAssistDriver(CAR.FORD_F_150_LIGHTNING_MK1)
+    for _ in range(8):
+      driver.step(None, raw=[(3.4, 0.)])
+    for k in range(6):
+      pts = driver.step(5.2 + LEAD_SPEED * k * DT_NS / 1e9, raw=[(3.4, 0.)])
+    self.assertAlmostEqual(pts[0].vRel, LEAD_SPEED, delta=.3)
+
   def test_other_fords_never_borrow_raw_speed(self):
-    self.assertIsNone(SteerAssistDriver(CAR.FORD_MUSTANG_MACH_E_MK1).ri.raw)
+    self.assertIsNone(SteerAssistDriver(CAR.FORD_F_150_MK14).ri.raw)
 
 
 if __name__ == "__main__":

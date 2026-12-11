@@ -24,7 +24,7 @@ STEER_ASSIST_RATE_HZ = 20
 STEER_ASSIST_MIN_SAMPLES = 4  # distance is in 0.1 m steps, 2 m/s per frame
 STEER_ASSIST_BRIDGE_FRAMES = 20
 STEER_ASSIST_BRIDGE_DIST = 3.
-RAW_VREL_MATCH_DIST, RAW_VREL_MATCH_LATERAL = 2.5, 1.5
+RAW_VREL_MATCH_DIST, RAW_VREL_MATCH_LATERAL = 1.5, 1.5
 RAW_VREL_MAX_JUMP = 5.  # roadside clutter beside a moving lead reads about -v_ego
 
 RAW_RADAR_MSG_COUNT = 22
@@ -37,7 +37,7 @@ RAW_RADAR_TRACK_ID_SPAN = 1 << 30
 
 
 def raw_radar_enabled(CP) -> bool:
-  return (CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 and bool(CP.flags & FordFlags.CANFD) and
+  return (CP.carFingerprint in (CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_MUSTANG_MACH_E_MK1) and bool(CP.flags & FordFlags.CANFD) and
           not CP.radarUnavailable and DBC[CP.carFingerprint].get(Bus.radar) == RADAR.STEER_ASSIST_DATA)
 
 
@@ -323,8 +323,7 @@ class RadarInterface(RadarInterfaceBase):
                (last_v_rel is None or abs(p.vRel - last_v_rel) < RAW_VREL_MAX_JUMP)]
     if not matches:
       return fallback
-    key = (lambda p: abs(p.dRel - distance)) if last_v_rel is None else (lambda p: abs(p.vRel - last_v_rel))
-    return min(matches, key=key).vRel
+    return min(matches, key=lambda p: abs(p.dRel - distance)).vRel
 
   def _update_delphi_esr(self):
     for ii in sorted(self.updated_messages):

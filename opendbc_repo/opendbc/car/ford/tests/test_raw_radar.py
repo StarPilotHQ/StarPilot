@@ -54,15 +54,14 @@ class TestFordRawRadar(unittest.TestCase):
       ret = self.frames(detections, skip_raw) or ret
     return ret
 
-  def test_enabled_only_on_the_lightning(self):
-    self.assertTrue(raw_radar_enabled(self.CP))
-    self.assertIsNotNone(self.ri.raw)
-    for candidate in (FORD_CANFD_CARS | FORD_CLASSIC_CARS) - {CAR.FORD_F_150_LIGHTNING_MK1}:
+  def test_enabled_only_on_the_lightning_and_mach_e(self):
+    enabled = {CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_MUSTANG_MACH_E_MK1}
+    for candidate in FORD_CANFD_CARS | FORD_CLASSIC_CARS:
       with self.subTest(candidate=candidate):
         cp = params(candidate)
-        self.assertFalse(raw_radar_enabled(cp))
+        self.assertEqual(raw_radar_enabled(cp), candidate in enabled)
         if not cp.radarUnavailable:
-          self.assertIsNone(RadarInterface(cp).raw)
+          self.assertEqual(RadarInterface(cp).raw is not None, candidate in enabled)
 
   def test_detection_becomes_a_left_positive_raw_track(self):
     ret = self.run_cycles(8, [(40.0, 0.05, -2.0)])
