@@ -62,7 +62,9 @@ def apply_comfort_limit(angle, previous, speed):
 def get_stock_params(ret):
   ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.teslaPreap, 0)]
   ret.steerLimitTimer = 0.4
-  ret.steerActuatorDelay = 0.1
+  # lagd starts from this + 0.2 s; it learns 0.39 s on this car (routes 0000002b-0000002f), so start there
+  # instead of re-learning for ~20 min of engaged driving after every reset.
+  ret.steerActuatorDelay = 0.2
   ret.steerAtStandstill = True
   ret.steerControlType = structs.CarParams.SteerControlType.angle
   ret.radarUnavailable = True
