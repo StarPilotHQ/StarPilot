@@ -28,10 +28,10 @@ def test_a_fixed_object_slides_past_at_the_car_speed_and_fades_thirty_metres_beh
   d = Drive()
   for _ in range(3):
     shown = d.step(20.0, [Seen(HYDRANT, 0.9, 40.0, 4.0)])
-  x0 = shown[0].x
+  x0 = d.m.objects[0].x
   for _ in range(20):
     shown = d.step(20.0, None)
-  assert shown[0].x == pytest.approx(x0 - 20.0 * 20 * DT) and shown[0].y == pytest.approx(4.0, abs=0.05)
+  assert shown[0].x == pytest.approx(x0 - 20.0 * 20 * DT, abs=0.01) and shown[0].y == pytest.approx(4.0, abs=0.05)
   while d.m.objects and d.m.objects[0].x > -mem.BEHIND_M:
     shown = d.step(20.0, None)
     assert shown and shown[0].alpha == 1.0, 'kept until it is passed, though the camera lost it long ago'
@@ -174,3 +174,16 @@ def test_a_split_moving_car_merges_but_side_by_side_cars_do_not():
                mem.Remembered(VEHICLE, 20.5, 0.0, 0.9, 1.0, 5.5, vx=30.0, sightings=9)]
   m.observe(5.5, 1, [])
   assert sorted((round(o.x), round(o.y)) for o in m.objects) == [(20, 0), (20, 4), (50, -1)]
+
+
+def test_a_new_sighting_glides_the_drawn_object_instead_of_jumping():
+  d = Drive()
+  for _ in range(3):
+    d.step(0.0, [Seen(STOP_SIGN, 0.9, 30.0, 2.0)])
+  before = d.step(0.0, None)[0].y
+  steps = [d.step(0.0, [Seen(STOP_SIGN, 0.9, 30.0, 3.0)])[0].y]
+  for _ in range(int(0.5 / DT)):
+    steps.append(d.step(0.0, None)[0].y)
+  assert steps[0] == pytest.approx(before, abs=0.2), 'no jump on the frame the detection lands'
+  assert max(abs(b - a) for a, b in zip([before] + steps, steps)) < 0.2
+  assert steps[-1] == pytest.approx(d.m.objects[0].y, abs=0.02)

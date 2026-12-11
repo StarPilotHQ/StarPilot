@@ -45,6 +45,7 @@ VIEW_SLOPE = 0.5           # |y| < 0.5 x: inside the road camera's view
 VIEW_RANGE = (6.0, 60.0)
 CONFIRM_SIGHTINGS = 2      # one-frame boxes are not drawn unless the detector is sure
 CONFIRM_SCORE = 0.6
+GLIDE_TAU_S = 0.15         # a new sighting moves the drawn object there over a few render frames, not in one jump
 
 
 @dataclass
@@ -61,6 +62,8 @@ class Remembered:
   sightings: int = 1
   rx: float = math.nan  # the last sighting itself, unsmoothed, for the velocity
   ry: float = math.nan
+  gx: float = 0.0  # drawn minus estimated position, shrinking to zero
+  gy: float = 0.0
 
   @property
   def moving(self) -> bool:
@@ -115,6 +118,7 @@ class ObjectMemory:
       return
     turn = (yaw_rate if yaw_rate is not None and math.isfinite(yaw_rate) else 0.0) * dt
     c, s = math.cos(turn), math.sin(turn)
+    decay = math.exp(-dt / GLIDE_TAU_S)
     for o in self.objects:
       if o.moving and now - o.last_seen <= EXTRAPOLATE_S:
         o.x += o.vx * dt
@@ -124,6 +128,7 @@ class ObjectMemory:
       rx = o.rx - v * dt
       o.rx, o.ry = c * rx + s * o.ry, -s * rx + c * o.ry
       o.vx, o.vy = c * o.vx + s * o.vy, -s * o.vx + c * o.vy
+      o.gx, o.gy = (c * o.gx + s * o.gy) * decay, (-s * o.gx + c * o.gy) * decay
 
   def observe(self, now: float, frame_id: int, seen, shed: bool = False) -> None:
     """Take one detector frame (each item has cls, score, x, y); a repeated frame id is ignored."""
@@ -153,6 +158,8 @@ class ObjectMemory:
         o.vx += (vx - o.vx) * k
         o.vy += (vy - o.vy) * k
       k = MOVING_SMOOTHING if o.moving else SMOOTHING
+      o.gx -= (item.x - o.x) * k
+      o.gy -= (item.y - o.y) * k
       o.x += (item.x - o.x) * k
       o.y += (item.y - o.y) * k
       o.rx, o.ry = item.x, item.y
@@ -192,6 +199,7 @@ class ObjectMemory:
           continue
         keep, drop = (a, b) if (a.sightings, a.last_seen) >= (b.sightings, b.last_seen) else (b, a)
         if drop.last_seen > keep.last_seen:
+          keep.gx, keep.gy = keep.x + keep.gx - drop.x, keep.y + keep.gy - drop.y
           keep.x, keep.y, keep.rx, keep.ry, keep.last_seen = drop.x, drop.y, drop.rx, drop.ry, drop.last_seen
         keep.sightings += drop.sightings
         keep.score = max(keep.score, drop.score)
@@ -232,6 +240,6 @@ class ObjectMemory:
       kept.append(o)
       if o.sightings < CONFIRM_SIGHTINGS and o.score < CONFIRM_SCORE:
         continue
-      out.append(Shown(o.cls, o.x, o.y, max(0.0, min(1.0, alpha)), o.moving))
+      out.append(Shown(o.cls, o.x + o.gx, o.y + o.gy, max(0.0, min(1.0, alpha)), o.moving))
     self.objects = kept
     return out
