@@ -85,3 +85,13 @@ def test_restore_requires_actual_fresh_factory_scc(live):
   assert owner._restore() == live
   assert owner.owner.phase is (Phase.RESTORED if live else Phase.ABORT)
   assert [call.args[-2] for call in exchange.call_args_list] == [b"\x10\x03", b"\x28\x00\x01", b"\x10\x01"]
+
+def test_wind_alpha_selects_vision_without_reading_the_saved_toggle():
+  from openpilot.starpilot.longitudinal.voacc import selected
+
+  params = Mock()
+  params.get_param_path.side_effect = AssertionError("Wind Alpha Long should not read UseVOACC")
+  cp = stock()
+  assert not selected(params, cp)
+  candidate = profile.candidate(cp, enabled=True, is_release=False)
+  assert selected(params, candidate)

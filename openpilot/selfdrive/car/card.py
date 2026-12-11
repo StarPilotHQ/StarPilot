@@ -297,12 +297,10 @@ class Car:
         startup_requested = alpha_long_allowed
         if candidate == HYUNDAI_CAR.KIA_EV6_2025:
           from openpilot.starpilot.car.hyundai.wind_parked_test import eligible as wind_eligible
-          from openpilot.starpilot.longitudinal.voacc import KEY as voacc_key
           wind_available = (not is_release and not REPLAY and wind_eligible(self.params, cp))
           if wind_available:
             cp.alphaLongitudinalAvailable = True
-          from openpilot.starpilot.saved_source import read_saved
-          startup_requested = wind_available and alpha_long_allowed and read_saved(self.params, voacc_key, 8) == (b"1", True)
+          startup_requested = wind_available and alpha_long_allowed
         if cp.brand == 'subaru':
           from openpilot.starpilot.car.subaru.alpha_long import prepare_closed_course
           cp = prepare_closed_course(cp, alpha_long_allowed and not REPLAY)
