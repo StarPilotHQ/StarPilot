@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { ModelStatusFeed, ModelManagerFeed, ModelsPage, modelActionAllowed, fitsModelProfile, formatRate, formatEta, describeProgress } from "../web/js/models.js"
 
+assert.equal((ModelsPage.template.match(/v-if="m\.upstreamMaster === true"[^>]*>Upstream Master</g) || []).length, 2)
+
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 function fixture() {
   const requests = [], states = [], timers = new Map()

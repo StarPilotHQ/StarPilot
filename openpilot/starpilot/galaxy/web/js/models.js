@@ -1083,6 +1083,7 @@ export const ModelsPage = {
                       <span v-if="isPolaris(m)" class="gx-chip gx-polaris-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> StarPilot Custom</span>
                       <span v-if="isChronos(m)" class="gx-chip gx-chronos-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> Chubbs Custom</span>
                       <span v-if="m.communityFavorite" class="gx-chip">Community Favorite</span>
+                      <span v-if="m.upstreamMaster === true" class="gx-chip" title="Appeared on upstream openpilot master. This does not imply a stable release or endorsement.">Upstream Master</span>
                     </div>
                   </div>
                   <div class="gx-model-item__date">{{ releasedText(m.released) }}</div>
@@ -1164,6 +1165,7 @@ export const ModelsPage = {
                     <button v-if="isPolaris(m)" type="button" class="gx-icon-btn gx-model-about" aria-label="About Polaris models" title="About Polaris models" @click="polarisAbout = true"><i class="bi bi-question-circle" aria-hidden="true"></i></button>
                     <span v-if="isChronos(m)" class="gx-chip gx-chronos-badge"><span class="gx-polaris-badge__star" aria-hidden="true">✦</span> Chubbs Custom</span>
                       <span v-if="m.communityFavorite" class="gx-chip">Community Favorite</span>
+                    <span v-if="m.upstreamMaster === true" class="gx-chip" title="Appeared on upstream openpilot master. This does not imply a stable release or endorsement.">Upstream Master</span>
                     <span v-if="pairableFilter && isPairable(m)" class="gx-model-tag gx-model-tag--pair" title="An eGPU variant is published, so this model can be part of a model pair"><i aria-hidden="true" class="bi bi-bezier2"></i> Pairable</span>
                   </div>
                   <div class="gx-model-item__meta">
