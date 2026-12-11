@@ -83,9 +83,24 @@ def test_three_pauses_in_ten_minutes_turn_it_off_for_the_drive():
   assert s.off_for_drive and s.paused()
 
 
-def test_it_runs_at_most_twice_a_second_and_a_third_busy():
-  assert daemon.interval(0.05) == daemon.MIN_INTERVAL_S == 0.5
-  assert daemon.interval(0.3) == pytest.approx(0.9)
+def test_it_runs_a_few_short_pieces_right_after_driver_monitoring():
+  assert daemon.PIECES_PER_FRAME <= 4
+  longest = max(p["median_ms"] for p in json.loads(daemon.RECEIPT.read_text())["pieces"])
+  # driver monitoring ends about 25 ms into a 50 ms frame; the last piece starts inside the window and ends by 50 ms
+  assert daemon.GPU_WINDOW_S * 1000 + longest <= 25.0
+
+
+def test_objects_are_carried_from_their_frame_to_now_like_the_render_moves_them():
+  from openpilot.starpilot.render_objects.memory import ObjectMemory, Remembered
+  ego, mem = daemon.EgoMotion(10.0), ObjectMemory()
+  mem.objects.append(Remembered(4, 30.0, 2.0, 0.9, 10.0, 10.0, rx=30.0, ry=2.0))
+  mem.advance(10.0, 15.0, 0.2)
+  for t in (10.1, 10.2, 10.35):
+    ego.advance(t, 15.0, 0.2)
+    mem.advance(t, 15.0, 0.2)
+  x, y = ego.apply(30.0, 2.0)
+  assert (x, y) == pytest.approx((mem.objects[0].x, mem.objects[0].y))
+  assert x == pytest.approx(30.0 - 15.0 * 0.35, abs=0.3)
 
 
 def test_it_needs_the_setting_and_the_chestnut(monkeypatch):
@@ -102,20 +117,32 @@ def test_the_detector_asks_for_the_lowest_gpu_priority():
   assert 'os.environ["QCOM_PRIORITY"] = str(GPU_PRIORITY)' in Path(daemon.__file__).read_text()
 
 
-def test_the_shipped_artifact_matches_its_receipt():
+def test_the_shipped_pieces_match_their_receipt():
   receipt = json.loads(daemon.RECEIPT.read_text())
-  assert daemon.verified_model().name == receipt["artifact"]
-  assert hashlib.sha256((daemon.ASSETS / receipt["artifact"]).read_bytes()).hexdigest() == receipt["artifact_sha256"]
+  pieces = daemon.verified_pieces()
+  assert [p.name for p, _ in pieces] == [p["file"] for p in receipt["pieces"]]
+  for piece in receipt["pieces"]:
+    assert hashlib.sha256((daemon.ASSETS / piece["file"]).read_bytes()).hexdigest() == piece["sha256"]
   assert receipt["classes"] == ["vehicle", "person", "cyclist", "traffic_light", "stop_sign", "hydrant"]
+  shipped = {p.name for p in daemon.ASSETS.iterdir()} - {"receipt.json"}
+  assert shipped == {p["file"] for p in receipt["pieces"]}, 'no stale artifact left beside the pieces'
+  produced = {receipt["input"]}
+  for piece in receipt["pieces"]:
+    assert set(piece["inputs"]) <= produced, piece["file"]
+    produced |= set(piece["outputs"])
+  assert {"cls", "reg"} <= produced
 
 
-def test_a_tampered_artifact_is_refused(tmp_path, monkeypatch):
-  (tmp_path / "x.pkl").write_bytes(b"other")
-  (tmp_path / "receipt.json").write_text(json.dumps({"artifact": "x.pkl", "artifact_sha256": "0" * 64}))
+def test_a_tampered_piece_is_refused(tmp_path, monkeypatch):
+  (tmp_path / "a.pkl").write_bytes(b"one")
+  (tmp_path / "b.pkl").write_bytes(b"other")
+  good = hashlib.sha256(b"one").hexdigest()
+  (tmp_path / "receipt.json").write_text(json.dumps({"pieces": [{"file": "a.pkl", "sha256": good, "inputs": ["x"]},
+                                                                {"file": "b.pkl", "sha256": "0" * 64, "inputs": ["y"]}]}))
   monkeypatch.setattr(daemon, 'ASSETS', tmp_path)
   monkeypatch.setattr(daemon, 'RECEIPT', tmp_path / "receipt.json")
   with pytest.raises(ValueError):
-    daemon.verified_model()
+    daemon.verified_pieces()
 
 
 def test_nothing_that_drives_the_car_reads_the_detector():

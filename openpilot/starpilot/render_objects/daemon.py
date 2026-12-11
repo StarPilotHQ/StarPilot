@@ -4,6 +4,9 @@ It reads the road camera a few times a second, runs the detector on the comma's 
 through render_objects.channel. Nothing that drives the car reads it. It runs at the lowest CPU priority on the
 little cores and the lowest GPU priority, only while the driving model is on the Chestnut, and backs off whenever
 the device is hot or the driving or driver monitoring model shows any sign of slowing. Any failure leaves the render without objects and nothing else.
+
+The network is split into short pieces. A few run right after driver monitoring finishes each frame, when the
+driving model's warp is already done, so the GPU never holds one long detector batch when a driving frame arrives.
 """
 from __future__ import annotations
 
@@ -26,9 +29,9 @@ ROOT = Path(__file__).resolve().parents[3]
 ASSETS = ROOT / "starpilot/assets/render_objects"
 RECEIPT = ASSETS / "receipt.json"
 
-MIN_INTERVAL_S = 0.5        # at most 2 detections a second
 GPU_PRIORITY = 15           # lowest KGSL context priority, so driver monitoring and the warps preempt it
-INTERVAL_PER_RUN = 3.0      # and never more than a third of the time busy
+PIECES_PER_FRAME = 3        # detector pieces run after each driver monitoring frame
+GPU_WINDOW_S = 0.012        # and only this soon after it finished, well before the next camera frame
 CHECK_S = 2.0
 SHED_S = 30.0
 SHED_LIMIT = 3              # this many sheds inside SHED_WINDOW_S and it stays off for the drive
@@ -74,44 +77,103 @@ def _pin_threads() -> None:
     pass
 
 
-def verified_model() -> Path:
+def verified_pieces() -> list[tuple[Path, list[str]]]:
+  """The detector's pieces in order, each with the names it reads, after checking every file against the receipt."""
   receipt = json.loads(RECEIPT.read_text())
-  path = ASSETS / receipt["artifact"]
-  digest = hashlib.sha256(path.read_bytes()).hexdigest()
-  if digest != receipt["artifact_sha256"]:
-    raise ValueError("render objects artifact does not match its receipt")
-  return path
+  pieces = []
+  for piece in receipt["pieces"]:
+    path = ASSETS / piece["file"]
+    if hashlib.sha256(path.read_bytes()).hexdigest() != piece["sha256"]:
+      raise ValueError("render objects artifact does not match its receipt")
+    pieces.append((path, list(piece["inputs"])))
+  if not pieces:
+    raise ValueError("render objects receipt lists no pieces")
+  return pieces
 
 
 class Runner:
-  """The compiled detector on the comma's GPU, through the pinned model runtime's own bundle."""
+  """The compiled detector on the comma's GPU, through the pinned model runtime's own bundle, one piece at a time."""
 
-  def __init__(self, path: Path):
+  def __init__(self, pieces: list[tuple[Path, list[str]]]):
     os.environ["QCOM_PRIORITY"] = str(GPU_PRIORITY)
     from openpilot.starpilot.models.runtime_bridge.bootstrap import LEGACY_REVISION, activate
     from openpilot.starpilot.models.runtime_bridge.runtime import BUNDLE, MANIFEST_SHA256
     activate(BUNDLE, MANIFEST_SHA256, LEGACY_REVISION, "monitoring",
              Path(tempfile.gettempdir()).resolve() / "starpilot-render-objects")
-    from tinygrad import Context, Tensor
+    from tinygrad import Context, Device, Tensor
     from tinygrad_repo.examples.openpilot.helpers import load_pickle
-    with Context(DEV="QCOM"):
-      artifact = load_pickle(str(path), out_of_band=True)
-    (name, (shape, dtype, device)), = artifact["input_specs"].items()
-    if tuple(shape) != (1, 3, INPUT_H, INPUT_W) or dtype != "float32":
-      raise ValueError("unexpected detector input")
-    self.name = name
-    self.host = np.zeros(shape, dtype=np.float32)
-    self._host_buffer = Tensor(self.host, device="NPY")._buffer()
-    self.input = Tensor(self.host, device=device).realize()
-    self.outputs = {k: Tensor(np.zeros(s, dtype=d), device=dev).realize() for k, (s, d, dev) in artifact["output_specs"].items()}
-    if set(self.outputs) != {"cls", "reg"}:
+    self._device = Device["QCOM"]
+    self.pieces = []
+    self.values = {}
+    for i, (path, names) in enumerate(pieces):
+      with Context(DEV="QCOM"):
+        artifact = load_pickle(str(path), out_of_band=True)
+      # The device keeps one program buffer per placeholder shape, so pieces of the same shape would share (and
+      # overwrite) each other's GPU code. Link each piece now against a buffer of its own.
+      self._device.prog_bufs.clear()
+      _ = artifact["run"].captured.linear
+      specs = artifact["input_specs"]
+      if set(specs) != set(names):
+        raise ValueError("detector piece inputs differ from the receipt")
+      if i == 0:
+        (name, (shape, dtype, device)), = specs.items()
+        if tuple(shape) != (1, 3, INPUT_H, INPUT_W) or dtype != "float32":
+          raise ValueError("unexpected detector input")
+        self.name = name
+        self.host = np.zeros(shape, dtype=np.float32)
+        self._host_buffer = Tensor(self.host, device="NPY")._buffer()
+        self.values[name] = Tensor(self.host, device=device).realize()
+      outputs = {k: Tensor(np.zeros(s, dtype=d), device=dev).realize() for k, (s, d, dev) in artifact["output_specs"].items()}
+      for k, tensor in outputs.items():
+        self.values.setdefault(k, tensor)  # a piece that only passes a value on never replaces where it was made
+      self.pieces.append((artifact["run"], names, outputs))
+    if not {"cls", "reg"} <= set(self.pieces[-1][2]):
       raise ValueError("unexpected detector outputs")
-    self.run_jit = artifact["run"]
+    self.next = len(self.pieces)
 
-  def __call__(self) -> tuple[np.ndarray, np.ndarray]:
-    self.input._buffer().copy_from(self._host_buffer)
-    self.run_jit(output_buffers=self.outputs, **{self.name: self.input})
-    return self.outputs["cls"].numpy(), self.outputs["reg"].numpy()
+  @property
+  def busy(self) -> bool:
+    return self.next < len(self.pieces)
+
+  def start(self) -> None:
+    """Upload runner.host as the next detection's input."""
+    self.values[self.name]._buffer().copy_from(self._host_buffer)
+    self.next = 0
+
+  def step(self) -> bool:
+    """Run the next piece to completion on the GPU. True once the last piece has run."""
+    run, names, outputs = self.pieces[self.next]
+    run(output_buffers=outputs, **{k: self.values[k] for k in names})
+    self._device.synchronize()
+    self.next += 1
+    return not self.busy
+
+  def result(self) -> tuple[np.ndarray, np.ndarray]:
+    return self.values["cls"].numpy(), self.values["reg"].numpy()
+
+
+class EgoMotion:
+  """The car's motion since a camera frame, to bring that frame's objects to where they are now (same steps as
+  ObjectMemory.advance: back by the distance driven, then turned by the yaw)."""
+
+  def __init__(self, start: float):
+    self.clock = start
+    self.a = np.eye(2)
+    self.b = np.zeros(2)
+
+  def advance(self, now: float, v_ego: float | None, yaw_rate: float | None) -> None:
+    dt = min(max(now - self.clock, 0.0), 0.5)
+    self.clock = now
+    v = v_ego if v_ego is not None and math.isfinite(v_ego) else 0.0
+    turn = (yaw_rate if yaw_rate is not None and math.isfinite(yaw_rate) else 0.0) * dt
+    c, s = math.cos(turn), math.sin(turn)
+    r = np.array([[c, s], [-s, c]])
+    self.a = r @ self.a
+    self.b = r @ (self.b - np.array([v * dt, 0.0]))
+
+  def apply(self, x: float, y: float) -> tuple[float, float]:
+    p = self.a @ np.array([x, y]) + self.b
+    return float(p[0]), float(p[1])
 
 
 class ExecWatch:
@@ -208,10 +270,6 @@ class Shedder:
       self.off_for_drive = True
 
 
-def interval(run_s: float) -> float:
-  return max(MIN_INTERVAL_S, INTERVAL_PER_RUN * run_s)
-
-
 def _frame(client):
   buf = client.recv(100)
   if buf is None:
@@ -225,6 +283,13 @@ def _frame(client):
   y = raw[:stride * h].reshape(h, stride)[:, :w].copy()
   uv = raw[uv_offset:uv_offset + stride * (h // 2)].reshape(h // 2, stride)[:, :w].copy().reshape(h // 2, w // 2, 2)
   return y, uv, int(client.frame_id), int(client.timestamp_eof)
+
+
+def _yaw_rate(sm) -> float | None:
+  if not sm.seen["deviceMotion"] or not sm.valid["deviceMotion"]:
+    return None
+  rate = sm["deviceMotion"].angularVelocityDevice
+  return float(rate.z) if rate.valid and math.isfinite(rate.z) else None
 
 
 def allowed(params) -> bool:
@@ -246,7 +311,7 @@ def main() -> None:
   except ImportError:
     pass
   params = Params()
-  sm = messaging.SubMaster(["deviceState", "drivingModelData", "driverStateV2", "extrinsicsCalibration"])
+  sm = messaging.SubMaster(["deviceState", "drivingModelData", "driverStateV2", "extrinsicsCalibration", "carState", "deviceMotion"])
   shedder = Shedder()
   runner = None
   attempts = 0
@@ -256,12 +321,13 @@ def main() -> None:
   rpy = (0.0, 0.0, 0.0)
   next_check = 0.0
   ok = False
-  next_run = 0.0
+  pending = None
+  dm_done = False
   shed_note = 0.0
   channel.clear()
   while True:
+    sm.update(20 if pending is not None else 0)
     now = time.monotonic()
-    sm.update(0)
     if sm.updated["extrinsicsCalibration"]:
       calib = list(sm["extrinsicsCalibration"].rpyCalib)
       if len(calib) == 3 and all(math.isfinite(a) for a in calib):
@@ -273,6 +339,7 @@ def main() -> None:
     if sm.updated["driverStateV2"]:
       ds = sm["driverStateV2"]
       shedder.dm_sample(int(ds.frameId), float(ds.modelExecutionTime), runner is not None and ok)
+      dm_done = True
     if now >= next_check:
       next_check = now + CHECK_S
       try:
@@ -282,6 +349,9 @@ def main() -> None:
       if not ok:
         channel.clear()
     if not ok or shedder.off_for_drive:
+      pending = None
+      if runner is not None:
+        runner.next = len(runner.pieces)
       time.sleep(0.5)
       continue
     if runner is None:
@@ -290,7 +360,7 @@ def main() -> None:
         continue
       attempts += 1
       try:
-        runner = Runner(verified_model())
+        runner = Runner(verified_pieces())
         _pin_threads()
         cloudlog.warning("render_objectsd: detector loaded")
       except Exception:
@@ -304,46 +374,62 @@ def main() -> None:
       shedder.shed(reason)
       cloudlog.warning("render_objectsd: paused (%s)%s", reason, ", off for this drive" if shedder.off_for_drive else "")
     if shedder.paused():
+      pending = None
+      runner.next = len(runner.pieces)
       if now >= shed_note:
         shed_note = now + 1.0
         channel.publish([], stamp_ns=time.monotonic_ns(), frame_id=-1, shed=True)
       time.sleep(0.5)
       continue
-    if now < next_run:
-      time.sleep(min(0.1, next_run - now))
-      continue
     try:
-      if client is None:
-        client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
-      if not client.is_connected() and not client.connect(False):
-        client = None
-        time.sleep(0.5)
+      if pending is None:
+        if client is None:
+          client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
+        if not client.is_connected() and not client.connect(False):
+          client = None
+          time.sleep(0.5)
+          continue
+        got = _frame(client)
+        if got is None:
+          continue
+        y, uv, frame_id, eof_ns = got
+        if eof_ns > 0 and time.monotonic_ns() - eof_ns > MAX_FRAME_AGE_NS:
+          continue
+        if camera is None or (camera.width, camera.height) != (y.shape[1], y.shape[0]):
+          camera = Camera(y.shape[1], y.shape[0], rpy)
+        lb = nv12_input(y, uv, runner.host)
+        start = eof_ns / 1e9 if eof_ns > 0 else time.monotonic()
+        pending = (lb, frame_id, y.shape[0], camera, EgoMotion(start))
         continue
-      got = _frame(client)
-      if got is None:
+      lb, frame_id, frame_h, frame_camera, ego = pending
+      ego.advance(time.monotonic(), sm["carState"].vEgo if sm.seen["carState"] else None, _yaw_rate(sm))
+      if not dm_done:
         continue
-      y, uv, frame_id, eof_ns = got
-      if eof_ns > 0 and time.monotonic_ns() - eof_ns > MAX_FRAME_AGE_NS:
+      dm_done = False
+      if time.monotonic_ns() - sm.logMonoTime["driverStateV2"] > GPU_WINDOW_S * 1e9:
         continue
-      if camera is None or (camera.width, camera.height) != (y.shape[1], y.shape[0]):
-        camera = Camera(y.shape[1], y.shape[0], rpy)
-      t0 = time.monotonic()
-      lb = nv12_input(y, uv, runner.host)
-      cls, reg = runner()
-      boxes = decode(cls, reg, lb, y.shape[0])
+      if not runner.busy:
+        runner.start()
+      for _ in range(PIECES_PER_FRAME):
+        if time.monotonic_ns() - sm.logMonoTime["driverStateV2"] > GPU_WINDOW_S * 1e9 or runner.step():
+          break
+      if runner.busy:
+        continue
+      cls, reg = runner.result()
+      ego.advance(time.monotonic(), sm["carState"].vEgo if sm.seen["carState"] else None, _yaw_rate(sm))
       seen = []
-      for box in boxes:
-        place = camera.place(box)
+      for box in decode(cls, reg, lb, frame_h):
+        place = frame_camera.place(box)
         if place is not None:
-          seen.append(channel.Seen(box.cls, box.score, *place))
-      run_s = time.monotonic() - t0
+          seen.append(channel.Seen(box.cls, box.score, *ego.apply(*place)))
       channel.publish(seen, stamp_ns=time.monotonic_ns(), frame_id=frame_id)
-      next_run = now + interval(run_s)
+      pending = None
     except Exception:
       cloudlog.exception("render_objectsd: detection failed")
       channel.clear()
-      next_run = now + 5.0
-
+      pending = None
+      runner.next = len(runner.pieces)
+      time.sleep(5.0)
 
 if __name__ == "__main__":
   main()

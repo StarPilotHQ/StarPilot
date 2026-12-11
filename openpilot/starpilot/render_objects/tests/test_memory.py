@@ -185,5 +185,5 @@ def test_a_new_sighting_glides_the_drawn_object_instead_of_jumping():
   for _ in range(int(0.5 / DT)):
     steps.append(d.step(0.0, None)[0].y)
   assert steps[0] == pytest.approx(before, abs=0.2), 'no jump on the frame the detection lands'
-  assert max(abs(b - a) for a, b in zip([before] + steps, steps)) < 0.2
+  assert max(abs(b - a) for a, b in zip([before] + steps, steps, strict=False)) < 0.2
   assert steps[-1] == pytest.approx(d.m.objects[0].y, abs=0.02)

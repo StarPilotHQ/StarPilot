@@ -1,10 +1,209 @@
 {
-  "artifact": "detector_v52_320x544_qcom.pkl",
-  "artifact_sha256": "4bceec79daa521cc6e1d1d003ef464c4a0f676b04a39d31a1acdee74376dc90a",
   "source": "TRY_THIS_FIRST_v52_320x544.onnx",
   "source_sha256": "93e2c0f8bd7492dac25483a27b8e3018c2266769eed63e394eab28b4490ecb89",
+  "split": "openpilot/starpilot/render_objects/tools/split_onnx.py TRY_THIS_FIRST_v52_320x544.onnx 16",
   "compiler_revision": "9d0446a4ba8a532c8b674fb6ad795af015cd9dcf",
-  "recipe": "DEV=QCOM IMAGE=1 FLOAT16=1 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 compile_onnx.py --out-of-band",
-  "classes": ["vehicle", "person", "cyclist", "traffic_light", "stop_sign", "hydrant"],
-  "median_ms": 51.7
+  "recipe": "DEV=QCOM IMAGE=1 FLOAT16=1 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 compile_onnx.py --out-of-band, per piece",
+  "classes": [
+    "vehicle",
+    "person",
+    "cyclist",
+    "traffic_light",
+    "stop_sign",
+    "hydrant"
+  ],
+  "input": "images",
+  "pieces": [
+    {
+      "file": "detector_v52_320x544_qcom_part00.pkl",
+      "sha256": "ded23f9c528ec08e33f8eab7d109fc610784d16a0c981f7043a0ead69cad2df6",
+      "inputs": [
+        "images"
+      ],
+      "outputs": [
+        "/backbone/stem/stem.1/activate/Mul_output_0"
+      ],
+      "median_ms": 3.68
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part01.pkl",
+      "sha256": "102b1abe2c0fdff8f804b82341667659f1dd916971ecbfa05f986356a824e0f2",
+      "inputs": [
+        "/backbone/stem/stem.1/activate/Mul_output_0"
+      ],
+      "outputs": [
+        "/backbone/stage1/stage1.0/activate/Mul_output_0"
+      ],
+      "median_ms": 11.71
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part02.pkl",
+      "sha256": "fc159a9ed9a63fa810121ca16cb2fcec36391027cc9fe15690f34921c0d0fafd",
+      "inputs": [
+        "/backbone/stage1/stage1.0/activate/Mul_output_0"
+      ],
+      "outputs": [
+        "/backbone/stage1/stage1.1/Concat_output_0"
+      ],
+      "median_ms": 4.0
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part03.pkl",
+      "sha256": "69e6253893018ef5d8857c671c5418e1ee4d5ae0b4a4fb1df95f05bb29055e68",
+      "inputs": [
+        "/backbone/stage1/stage1.1/Concat_output_0"
+      ],
+      "outputs": [
+        "/backbone/stage2/stage2.0/activate/Mul_output_0"
+      ],
+      "median_ms": 2.82
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part04.pkl",
+      "sha256": "0772ee23339a7005f6e57a8fe54b8598499f05bbac8ac23d4b8cf193e4666d2a",
+      "inputs": [
+        "/backbone/stage2/stage2.0/activate/Mul_output_0"
+      ],
+      "outputs": [
+        "/backbone/stage2/stage2.1/final_conv/activate/Mul_output_0"
+      ],
+      "median_ms": 3.52
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part05.pkl",
+      "sha256": "5d524939e7952b3657efb3321879f54fc327e1e828f07d8bd23f6e4705fcf9ca",
+      "inputs": [
+        "/backbone/stage2/stage2.1/final_conv/activate/Mul_output_0"
+      ],
+      "outputs": [
+        "/backbone/stage3/stage3.1/Concat_output_0",
+        "/backbone/stage2/stage2.1/final_conv/activate/Mul_output_0"
+      ],
+      "median_ms": 5.85
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part06.pkl",
+      "sha256": "4ddbcd2b17069bc3fbbef431e96aef20032bfd0eb342e5d1e40b7c93a5e98a28",
+      "inputs": [
+        "/backbone/stage3/stage3.1/Concat_output_0"
+      ],
+      "outputs": [
+        "/backbone/stage3/stage3.1/final_conv/activate/Mul_output_0"
+      ],
+      "median_ms": 2.05
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part07.pkl",
+      "sha256": "fffc3575cb47c014697b48aee203790cba7ee5f12db1128c810e8921a6282020",
+      "inputs": [
+        "/backbone/stage3/stage3.1/final_conv/activate/Mul_output_0"
+      ],
+      "outputs": [
+        "/backbone/stage4/stage4.2/attention/Mul_output_0",
+        "/backbone/stage3/stage3.1/final_conv/activate/Mul_output_0"
+      ],
+      "median_ms": 10.48
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part08.pkl",
+      "sha256": "a5f712ad63fd4f2508ddf1a500f5abae4eb1e3272d57ce65b324bd7539948cc3",
+      "inputs": [
+        "/backbone/stage3/stage3.1/final_conv/activate/Mul_output_0",
+        "/backbone/stage4/stage4.2/attention/Mul_output_0"
+      ],
+      "outputs": [
+        "/neck/reduce_layers.0/activate/Mul_output_0",
+        "/neck/top_down_blocks.0/Concat_output_0"
+      ],
+      "median_ms": 6.11
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part09.pkl",
+      "sha256": "1027fba810b732c2b6938afa714b8df381e3fea9c4b47a16a4304797d92f2117",
+      "inputs": [
+        "/backbone/stage2/stage2.1/final_conv/activate/Mul_output_0",
+        "/neck/top_down_blocks.0/Concat_output_0"
+      ],
+      "outputs": [
+        "/neck/reduce_layers.1/activate/Mul_output_0",
+        "/neck/top_down_blocks.1/Concat_output_0"
+      ],
+      "median_ms": 5.04
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part10.pkl",
+      "sha256": "8739b0148ef96b2dc4dd3756f358a46d3d724b22df7b6a59365af49c8358a205",
+      "inputs": [
+        "/neck/reduce_layers.1/activate/Mul_output_0",
+        "/neck/top_down_blocks.1/Concat_output_0"
+      ],
+      "outputs": [
+        "/neck/top_down_blocks.1/final_conv/activate/Mul_output_0",
+        "/neck/bottom_up_blocks.0/Concat_output_0"
+      ],
+      "median_ms": 6.63
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part11.pkl",
+      "sha256": "5054112a23dcb2535aa7d1753172af710dcdce1969f9214ad6cb92880b2e4bc1",
+      "inputs": [
+        "/neck/reduce_layers.0/activate/Mul_output_0",
+        "/neck/bottom_up_blocks.0/Concat_output_0"
+      ],
+      "outputs": [
+        "/neck/bottom_up_blocks.0/final_conv/activate/Mul_output_0",
+        "/neck/bottom_up_blocks.1/Concat_output_0"
+      ],
+      "median_ms": 7.73
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part12.pkl",
+      "sha256": "2208ec65881a0ffc680486d516969c4bdfb836f4d2579dcbd26937aef1dd043f",
+      "inputs": [
+        "/neck/top_down_blocks.1/final_conv/activate/Mul_output_0",
+        "/neck/bottom_up_blocks.1/Concat_output_0"
+      ],
+      "outputs": [
+        "/neck/bottom_up_blocks.1/final_conv/activate/Mul_output_0",
+        "/neck/out_convs.0/activate/Mul_output_0"
+      ],
+      "median_ms": 5.44
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part13.pkl",
+      "sha256": "7a9eaa2a9b2c9337963af226246b2e4e27777efe2aad5521bed3b32f87580ac3",
+      "inputs": [
+        "/neck/bottom_up_blocks.0/final_conv/activate/Mul_output_0"
+      ],
+      "outputs": [
+        "/neck/out_convs.1/activate/Mul_output_0"
+      ],
+      "median_ms": 4.49
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part14.pkl",
+      "sha256": "1a37b77bf1c4d0c3f7dee1be4530ab4a85ec9c384c7c9a0a460237529986a2d6",
+      "inputs": [
+        "/neck/bottom_up_blocks.1/final_conv/activate/Mul_output_0"
+      ],
+      "outputs": [
+        "/neck/out_convs.2/activate/Mul_output_0"
+      ],
+      "median_ms": 3.22
+    },
+    {
+      "file": "detector_v52_320x544_qcom_part15.pkl",
+      "sha256": "53f55d4822ab748460888d8926a96dcabfd798fba27b9d498b351f0555c7a2ee",
+      "inputs": [
+        "/neck/out_convs.0/activate/Mul_output_0",
+        "/neck/out_convs.1/activate/Mul_output_0",
+        "/neck/out_convs.2/activate/Mul_output_0"
+      ],
+      "outputs": [
+        "cls",
+        "reg"
+      ],
+      "median_ms": 5.82
+    }
+  ]
 }
