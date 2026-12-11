@@ -772,6 +772,42 @@ class TestOnroadAxes(unittest.TestCase):
         view._driving_mode(replace(state, alert=OnroadAlert(size=size)))
         view.fonts.draw.assert_not_called()
 
+  def test_factory_resume_max_after_cancel(self):
+    from openpilot.starpilot.ui.unified_speed_presentation import resolve_unified_speed
+
+    self.ui.CP.openpilotLongitudinalControl = False
+    self.ui.CP.pcmCruise = True
+    car = self.ui.sm["carState"]
+    car.cruiseState = NS(enabled=False, available=True)
+    car.gearShifter = 'drive'
+
+    def shown():
+      return resolve_unified_speed(replace(self.state(False, False), metric=False)).max_text
+
+    car.vCruiseCluster = 255.
+    self.assertEqual(shown(), '–')
+    for mph in (22, 30):
+      car.cruiseState.enabled = True
+      car.vCruiseCluster = mph * 1.609344
+      self.assertEqual(shown(), str(mph))
+    car.cruiseState.enabled = False
+    car.vCruiseCluster = 255.
+    self.assertEqual(shown(), '30')
+    state = self.state(False, False)
+    self.assertFalse(state.cruise_active)
+    self.assertIsNone(state.cruise_kph)
+    self.assertEqual(resolve_unified_speed(replace(state, metric=True)).max_text, '48')
+    self.ui.started_frame += 1
+    self.assertEqual(shown(), '–')
+    car.cruiseState.enabled = True
+    car.vCruiseCluster = 40.
+    self.state(False, False)
+    car.cruiseState.enabled = car.cruiseState.available = False
+    car.vCruiseCluster = 255.
+    self.assertEqual(shown(), '–')
+    car.cruiseState.available = True
+    self.assertEqual(shown(), '–')
+
   def test_stock_cruise_is_distinct_from_system_long_and_lateral(self):
     self.ui.CP.openpilotLongitudinalControl = False
     self.ui.CP.pcmCruise = True

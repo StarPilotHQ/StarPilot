@@ -357,6 +357,8 @@ class RuntimeSnapshotAdapter:
     self._last_aol = None
     self._initial_steering = False
     self._last_cruise = None
+    self._stock_resume_drive: tuple[int, int] | None = None
+    self._stock_resume_kph: float | None = None
     self._initial_gas = False
     self._conditional_choice: ModeChoice | None = None
     self._saved_e2e: bool | None = None
@@ -680,6 +682,16 @@ class RuntimeSnapshotAdapter:
     stock_cruise = bool(display_car_valid and
                         bool(getattr(getattr(display_car, "cruiseState", None), "enabled", False)) and
                         cp is not None and not cp.openpilotLongitudinalControl)
+    # Some factory cruise systems publish 255 on CANCEL, then restore the same SET on RES.
+    factory_ready = (display_car_valid and cp is not None and cp.pcmCruise and not cp.openpilotLongitudinalControl
+                     and getattr(display_car.cruiseState, 'available', False)
+                     and str(getattr(display_car, 'gearShifter', '')) not in ('park', 'reverse'))
+    if drive_key != self._stock_resume_drive or not factory_ready:
+      self._stock_resume_kph = None
+    self._stock_resume_drive = drive_key
+    if factory_ready and stock_cruise and cruise is not None:
+      self._stock_resume_kph = cruise
+    resume_kph = self._stock_resume_kph if factory_ready and not stock_cruise and cluster_cruise == 255 else None
     show_slc = slc is not None and (slc.enabled or slc.displayOnly)
     observation = speed_limit_from_message(slc) if show_slc else SpeedLimitObservation()
     if slc is None and started:
@@ -935,7 +947,7 @@ class RuntimeSnapshotAdapter:
       sm.logMonoTime['longitudinalPlan'] == sm.logMonoTime['starpilotLongitudinalPlan'])
     onroad = OnroadState(weather_location=weather_location, developer_metrics=developer_metrics, stop_sign_observed_ns=stop_observed_ns,
                          engaged=display_lat_active or display_long_active or longitudinal_overridden, camera_available=started,
-                         speed_mps=raw_speed, cruise_kph=cruise, speed_limit=observation,
+                         speed_mps=raw_speed, cruise_kph=cruise, resume_kph=resume_kph, speed_limit=observation,
                          speed_display_offset_percent=self._customization_value.get("speedDisplayOffset", 0.),
                          appearance=self._appearance_value, customization=self._customization_value,
                          alert=alert, metric=bool(ui.is_metric), slc_offset_schedule=self._slc_offset_schedule,

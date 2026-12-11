@@ -261,6 +261,7 @@ class OnroadState:
   slc_offset_schedule: OffsetSchedule | None = None
   speed_display_offset_percent: float = 0.0
   horizon_layout: bool = False
+  resume_kph: float | None = None
 
   @property
   def display_speed_mps(self) -> float | None:
