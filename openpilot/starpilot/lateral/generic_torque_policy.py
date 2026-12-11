@@ -68,8 +68,9 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     if self.ram_demand is not None:
       demand = max(self.ram_demand, abs(setpoint))
       center = interp(speed, (8., 12.), (0., 1.)) * interp(demand, (.20, .85), (1., 0.))
-      self.feedback_scale = 1. - .35 * center
-      return threshold, scale * (1. - .28 * center)
+      center *= interp(abs(setpoint - measurement), (.25, .65), (1., 0.))
+      self.feedback_scale = 1. - .60 * center
+      return threshold, scale * (1. - .48 * center)
     if not self.sportage_hda1 or self.sportage_driver_steering:
       return threshold, scale
     demand = max(abs(setpoint), abs(self.sportage_demand))

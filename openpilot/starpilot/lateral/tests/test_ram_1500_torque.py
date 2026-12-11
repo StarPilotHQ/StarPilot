@@ -12,8 +12,8 @@ from openpilot.starpilot.lateral.torque_extension import selected_policy
 
 
 @pytest.mark.parametrize('speed,demand,driver,blinker,safety_limited,curvature_limited,scale', (
-  (22., .1, False, False, False, False, .65),
-  (22., .525, False, False, False, False, .825),
+  (22., .1, False, False, False, False, .4),
+  (22., .525, False, False, False, False, .90625),
   (22., -.9, False, False, False, False, 1.),
   (7., .1, False, False, False, False, 1.),
   (22., .1, True, False, False, False, 1.),
@@ -53,3 +53,18 @@ def test_ram_1500_policy_scope():
   assert selected_policy(control) is None
   hd_cp = CarInterface.get_non_essential_params(CAR.RAM_HD_5TH_GEN).as_reader()
   assert policy_for(hd_cp) is None
+
+
+def test_ram_1500_restores_feedback_on_large_tracking_error():
+  cp = CarInterface.get_non_essential_params(CAR.RAM_1500_5TH_GEN).as_reader()
+  control = LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STARPILOT)
+  policy = selected_policy(control)
+  state = CarState(vEgo=22.)
+  vm = VehicleModel(cp)
+  params = log.VehicleParameters.new_message()
+  for _ in range(50):
+    control.update(True, state, vm, params, False, .1 / state.vEgo ** 2, False, .2)
+  assert policy.feedback_scale == pytest.approx(.4)
+  state.steeringAngleDeg = 15.
+  control.update(True, state, vm, params, False, .1 / state.vEgo ** 2, False, .2)
+  assert policy.feedback_scale == 1.
