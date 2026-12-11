@@ -69,6 +69,10 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
       ramp_speed = np.interp(speed, (10.5, 13.5, 20.5, 24.), (0., 1., 1., 0.))
       near_center = np.interp(abs(setpoint), (.12, .65), (1., 0.))
       threshold += .25 * ramp_speed * near_center
+      if not self.signaling:
+        city = np.interp(speed, (5., 6.5, 8.5, 10.5), (0., 1., 1., 0.))
+        shallow = np.interp(max(abs(setpoint), abs(self.feedforward_demand)), (.25, .80), (1., 0.))
+        scale *= 1.0 - .65 * city * shallow
     return threshold, scale
 
   def output(self, value, setpoint, speed):
