@@ -24,7 +24,7 @@ class CarInterface(CarInterfaceBase):
       # This Alpha profile continued requesting acceleration past the driver's set speed.
       speed_valid = math.isfinite(current_speed) and 0.0 < cruise_speed <= MAX_CTRL_SPEED
       speed_error = cruise_speed - current_speed if speed_valid else 0.0
-      upper = min(upper, 1.0, max(0.0, speed_error / 1.5))
+      upper = min(upper, max(0.0, speed_error / 1.5))
     return lower, upper
 
   def update(self, can_packets):

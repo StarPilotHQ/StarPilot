@@ -15,6 +15,7 @@ from opendbc.car.vehicle_model import VehicleModel
 # involves the total steering angle change rather than rate, but these limits work well for now
 MAX_STEER_RATE = 25  # deg/s
 MAX_STEER_RATE_FRAMES = 7  # tx control frames needed before torque can be cut
+CROSSTREK_ALPHA_ACCEL_RISE_PER_COMMAND = 1.0 * 5 * DT_CTRL
 GEN2_ANGLE_PORTS = frozenset((CAR.SUBARU_CROSSTREK_2025, CAR.SUBARU_IMPREZA_2025, CAR.SUBARU_LEGACY_2025,
                                CAR.SUBARU_ASCENT_2023, CAR.SUBARU_FORESTER_2022, CAR.SUBARU_OUTBACK_2023))
 
@@ -27,6 +28,8 @@ class CarController(CarControllerBase):
     from opendbc.car.subaru.avh import selected as avh_selected, AvhStartup
     self.avh_startup = AvhStartup() if avh_selected(CP) else None
     self.apply_torque_last = 0
+    self.crosstrek_alpha = CP.carFingerprint == CAR.SUBARU_CROSSTREK_2018 and CP.openpilotLongitudinalControl
+    self.crosstrek_alpha_accel = 0.0
     self.angle_filter = (FirstOrderFilter(0.0, 0.3, DT_CTRL)
                          if CP.carFingerprint in (CAR.SUBARU_CROSSTREK_2025, CAR.SUBARU_IMPREZA_2025, CAR.SUBARU_LEGACY_2025)
                          else None)
@@ -294,10 +297,19 @@ class CarController(CarControllerBase):
 
     # *** longitudinal ***
 
+    requested_accel = actuators.accel
+    if self.crosstrek_alpha:
+      if not CC.longActive:
+        self.crosstrek_alpha_accel = 0.0
+      elif self.frame % 5 == 0:
+        # Bound the rise of each 20 Hz command. Braking and withdrawal take effect in the next frame.
+        self.crosstrek_alpha_accel = min(requested_accel, max(0.0, self.crosstrek_alpha_accel) + CROSSTREK_ALPHA_ACCEL_RISE_PER_COMMAND)
+      requested_accel = self.crosstrek_alpha_accel
+
     if CC.longActive:
-      apply_throttle = int(round(np.interp(actuators.accel, CarControllerParams.THROTTLE_LOOKUP_BP, CarControllerParams.THROTTLE_LOOKUP_V)))
-      apply_rpm = int(round(np.interp(actuators.accel, CarControllerParams.RPM_LOOKUP_BP, CarControllerParams.RPM_LOOKUP_V)))
-      apply_brake = int(round(np.interp(actuators.accel, CarControllerParams.BRAKE_LOOKUP_BP, CarControllerParams.BRAKE_LOOKUP_V)))
+      apply_throttle = int(round(np.interp(requested_accel, CarControllerParams.THROTTLE_LOOKUP_BP, CarControllerParams.THROTTLE_LOOKUP_V)))
+      apply_rpm = int(round(np.interp(requested_accel, CarControllerParams.RPM_LOOKUP_BP, CarControllerParams.RPM_LOOKUP_V)))
+      apply_brake = int(round(np.interp(requested_accel, CarControllerParams.BRAKE_LOOKUP_BP, CarControllerParams.BRAKE_LOOKUP_V)))
 
       # limit min and max values
       cruise_throttle = np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, CarControllerParams.THROTTLE_MAX)
@@ -435,6 +447,8 @@ class CarController(CarControllerBase):
           can_sends.append(subarucan.create_es_static_2(self.packer))
 
     new_actuators = actuators.as_builder()
+    if self.crosstrek_alpha:
+      new_actuators.accel = requested_accel
     new_actuators.torque = self.apply_torque_last / self.p.STEER_MAX
     new_actuators.torqueOutputCan = self.apply_torque_last
     if self.CP.carFingerprint in GEN2_ANGLE_PORTS:
