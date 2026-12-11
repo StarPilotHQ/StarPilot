@@ -966,9 +966,11 @@ class SelfdriveD:
   def ford_source_deadline_supported(self):
     from opendbc.car.ford.aol import profile_word, qualified
     from opendbc.car.ford.values import CAR
-    return (self.CP.carFingerprint == CAR.FORD_MUSTANG_MACH_E_MK1 and
-            qualified(self.CP, marked_only=True) and
-            len(self.CP.safetyConfigs) == 1 and profile_word(self.CP.safetyConfigs[0].safetyParam) in (2, 3))
+    cp = self.CP
+    supported = (cp.carFingerprint == CAR.FORD_MUSTANG_MACH_E_MK1 or
+                 cp.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 and cp.openpilotLongitudinalControl)
+    return (supported and len(cp.safetyConfigs) == 1 and profile_word(cp.safetyConfigs[0].safetyParam) in (2, 3) and
+            qualified(cp, marked_only=True))
 
   def source_deadline_deferral_supported(self):
     from openpilot.starpilot.car.hyundai.aol import source_deadline_supported

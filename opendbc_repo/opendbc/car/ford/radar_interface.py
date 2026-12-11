@@ -112,7 +112,11 @@ class RawRadar:
 
   def __init__(self, CP):
     messages = [(f"MRR_Detection_{i:03d}", 20) for i in range(1, RAW_RADAR_MSG_COUNT + 1)]
-    self.rcp = CANParser(RADAR.DELPHI_MRR_64, messages, CanBus(CP).radar)
+    # Decode only fields consumed by the raw-track scan. CANParser still validates counters and checksums.
+    fields = ("CAN_SCAN_INDEX_2LSB", "CAN_DET_VALID_LEVEL", "CAN_DET_RANGE", "CAN_DET_AZIMUTH", "CAN_DET_RANGE_RATE")
+    signals = {name: [f"{field}_{i:02d}_{j:02d}" for j in range(1, (6 if i < RAW_RADAR_MSG_COUNT else 3) + 1)
+                      for field in fields] for i, (name, _) in enumerate(messages, 1)}
+    self.rcp = CANParser(RADAR.DELPHI_MRR_64, messages, CanBus(CP).radar, signals=signals)
     self.updated_messages: set[int] = set()
     self.points: list[list[float]] = []
     self.clusters: list[Cluster] = []
