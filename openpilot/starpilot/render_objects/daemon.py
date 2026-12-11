@@ -38,7 +38,8 @@ SHED_LIMIT = 3              # this many sheds inside SHED_WINDOW_S and it stays 
 SHED_WINDOW_S = 600.0
 MAX_FRAME_AGE_NS = 250_000_000
 MEMORY_LIMIT = 85
-CPU_LIMIT = 85
+CPU_LIMIT = 95
+CPU_HOLD_S = 10.0           # the little cores must stay over CPU_LIMIT this long
 FRAME_DROP_LIMIT = 1.0      # drivingModelData.frameDropPerc, percent
 EXEC_BASELINE_SAMPLES = 60
 EXEC_WINDOW = 100           # about 5 s of model frames
@@ -219,6 +220,7 @@ class Shedder:
     self.model = ExecWatch()
     self.dm = ExecWatch()
     self.reason = ""
+    self.cpu_since: float | None = None
 
   @property
   def baseline(self) -> float | None:
@@ -244,7 +246,12 @@ class Shedder:
         return "memory"
       little = [c for i, c in enumerate(device_state.cpuUsagePercent) if i in LITTLE_CORES]
       if little and sum(little) / len(little) > CPU_LIMIT:
-        return "cpu"
+        if self.cpu_since is None:
+          self.cpu_since = self.clock()
+        if self.clock() - self.cpu_since >= CPU_HOLD_S:
+          return "cpu"
+      else:
+        self.cpu_since = None
     if model_data is not None and model_data.frameDropPerc > FRAME_DROP_LIMIT:
       return "frame_drops"
     if self.model.slowed():

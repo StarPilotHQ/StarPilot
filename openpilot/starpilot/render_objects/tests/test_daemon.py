@@ -20,9 +20,23 @@ def test_heat_memory_busy_cores_and_frame_drops_pause_it():
   assert s.check(_device(), SimpleNamespace(frameDropPerc=0.0)) == ""
   assert s.check(_device(thermal="overheated"), None) == "thermal"
   assert s.check(_device(memory=90), None) == "memory"
-  assert s.check(_device(cpu=(90, 95, 90, 10)), None) == "cpu"
   assert s.check(_device(cpu=(10, 10, 10, 100, 100, 100, 100, 100)), None) == "", 'only the little cores it runs on count'
   assert s.check(None, SimpleNamespace(frameDropPerc=2.0)) == "frame_drops"
+
+
+def test_only_little_cores_held_over_95_for_10_s_pause_it():
+  now = [0.0]
+  s = daemon.Shedder(clock=lambda: now[0])
+  busy = _device(cpu=(97, 98, 96, 10))
+  assert s.check(_device(cpu=(92, 93, 94, 10)), None) == "", 'the 92% the 3d view keeps them at'
+  assert s.check(busy, None) == ""
+  now[0] += 9.0
+  assert s.check(busy, None) == ""
+  assert s.check(_device(cpu=(90, 90, 90, 10)), None) == "", 'a dip starts the hold again'
+  now[0] += 1.0
+  assert s.check(busy, None) == ""
+  now[0] += daemon.CPU_HOLD_S
+  assert s.check(busy, None) == "cpu"
 
 
 def test_a_slower_driving_model_pauses_it():
