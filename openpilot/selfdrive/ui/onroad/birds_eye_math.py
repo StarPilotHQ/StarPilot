@@ -37,9 +37,9 @@ class BirdsEyeConfig:
     top edge reaches 27 % further.
   """
   x_min: float = -4.6          # meters of ground behind the device shown at the bottom edge
-  x_max: float = 75.0          # meters ahead at the top edge
-  pitch: float = 36.0          # degrees the camera looks below the horizon
-  fov: float = 42.0            # vertical field of view, degrees
+  x_max: float = 150.0         # meters ahead at the top edge
+  pitch: float = 17.0          # degrees the camera looks below the horizon
+  fov: float = 26.0            # vertical field of view, degrees
   sample_step: float = 1.5     # meters between resampled line points near the car
 
 

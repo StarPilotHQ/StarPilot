@@ -12,7 +12,7 @@ RECT = SimpleNamespace(x=100.0, y=50.0, width=520.0, height=650.0)
 
 
 # The speed/lead zoom is off by default (fixed camera); these tests turn it on, on the config it was tuned for.
-SPEED_ZOOM_CONFIG = bem.BirdsEyeConfig(x_min=-6.9, x_max=102.0, pitch=32.0)
+SPEED_ZOOM_CONFIG = bem.BirdsEyeConfig(x_min=-6.9, x_max=102.0, pitch=32.0, fov=42.0)
 
 
 def test_the_ground_at_x_min_is_the_bottom_edge_and_at_x_max_the_top_edge():
@@ -527,10 +527,10 @@ def test_lead_heading_follows_the_lanes_not_the_planned_path():
 
 
 def test_zoom_follows_speed_and_keeps_the_view_anchored():
-  cfg = SPEED_ZOOM_CONFIG
-  assert bem.zoom_x_max(0.0, cfg) == bem.zoom_x_max(10.0, cfg) == bem.ZOOM_NEAR_X_MAX
-  assert bem.zoom_x_max(30.0, cfg) == bem.zoom_x_max(40.0, cfg) == cfg.x_max
-  assert bem.zoom_x_max(20.0, cfg) == pytest.approx((bem.ZOOM_NEAR_X_MAX + cfg.x_max) / 2)
+  cfg = bem.DEFAULT_CONFIG
+  assert bem.zoom_x_max(0.0) == bem.zoom_x_max(10.0) == bem.ZOOM_NEAR_X_MAX
+  assert bem.zoom_x_max(30.0) == bem.zoom_x_max(40.0) == cfg.x_max
+  assert bem.zoom_x_max(20.0) == pytest.approx((bem.ZOOM_NEAR_X_MAX + cfg.x_max) / 2)
   assert bem.zoomed_config(cfg, cfg.x_max) is cfg
   stream = SimpleNamespace(x=0.0, y=0.0, width=1280.0, height=720.0)
   near = bem.zoomed_config(cfg, bem.ZOOM_NEAR_X_MAX)

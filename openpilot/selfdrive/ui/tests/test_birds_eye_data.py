@@ -207,7 +207,7 @@ def test_far_lines_are_widened_to_a_minimum_pixel_width():
   xs, widths = points[0::2, 0], np.abs(points[0::2, 1] - points[1::2, 1])
   near, far = np.argmin(np.abs(xs - 0.0)), np.argmax(xs)
   assert widths[near] == pytest.approx(max(ber.LANE_WIDTH, ber.LANE_MIN_PX * float(bem.meters_per_pixel(xs[near], reference.view))), rel=1e-3)
-  assert widths[far] > 2 * ber.LANE_WIDTH, 'a painted line 100 m away would be under a pixel'
+  assert widths[far] > 1.5 * ber.LANE_WIDTH, 'a painted line 100 m away would be under a pixel'
   assert widths[far] * float(bem.scale_at(xs[far], reference.view)) == pytest.approx(ber.LANE_MIN_PX, rel=1e-3)
 
 

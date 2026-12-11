@@ -1,5 +1,4 @@
 import ctypes
-from dataclasses import replace
 import math
 from types import SimpleNamespace
 
@@ -256,7 +255,6 @@ def test_traffic_controls_show_only_on_the_cars_own_road_one_per_intersection():
     def buildings(self):
       return [(mesh, (0.0, 0.0, 0.0))]
   view, _ = _renderer_with_scene()
-  view.config = replace(view.config, x_max=150.0)
   view.scene.v_ego = 10.0
   view.scene.edges = []
   view._map_alignment(view.scene, [(anchor, (0.0, 0.0, 0.0))])
