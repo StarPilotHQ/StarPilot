@@ -454,6 +454,9 @@ class CarController(CarControllerBase):
           else:
             # constantly slowly unwind integral to recover from large temporary errors
             unwind = ACCEL_PID_UNWIND * (8. if (self.prius_longitudinal or dom_defaults.camry_hybrid(self.CP)) and pcm_accel_cmd * self.long_pid.i < 0. else 1.)
+            if self.prius_longitudinal and pcm_accel_cmd > 0. and self.long_pid.i > 0.:
+              # Retain acceleration correction without changing braking or sign-reversal recovery.
+              unwind /= 3.
             self.long_pid.i -= unwind * float(np.sign(self.long_pid.i))
 
             error_future = pcm_accel_cmd - a_ego_future
