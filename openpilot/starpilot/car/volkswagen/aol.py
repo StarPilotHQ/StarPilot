@@ -226,6 +226,7 @@ class VolkswagenStockCardIntent(AolCardIntent):
 
 
   def observe_startup_readiness(self, sm, cs, *, native, panda_ready, now_ns, producer):
+    from openpilot.cereal import log
     from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, SAFETY_MAX_AGE_NS, current_axis
     from openpilot.starpilot.aol.transport_pause import _configured_transport_native, cp_identity
     if (self.stock_main_rearm_ns and panda_ready and native is not None and native.requestedLateral and native.lateralAllowed and
@@ -275,6 +276,9 @@ class VolkswagenStockCardIntent(AolCardIntent):
         return
       event_ns = int(sm.logMonoTime['onroadEvents'])
       deadline = self.startup_arm_ns + SAFETY_MAX_AGE_NS
+      unconfirmed = (self.allowed_latch and self.startup_release_ns and not self.startup_aborted and now_ns <= deadline)
+      brake_before_grant = cs.brakePressed and unconfirmed and not (axis.lateralActive or proof.lateralAllowed)
+      pedal_event = log.OnroadEvent.EventName.pedalPressed
       if (not panda_ready or axis is None or not axis.qualified or not producer or
           axis.intentProducerSessionId != producer or not axis.sessionId or axis.faultSessionId != axis.sessionId or
           axis.faultReason != 'none' or axis.sequence <= 0 or
@@ -286,7 +290,9 @@ class VolkswagenStockCardIntent(AolCardIntent):
           not (0 < event_ns == axis.faultEventMonoTime <= axis.observedMonoTime and
                (self.startup_arm_ns <= event_ns or event_ns == self.startup_floor_event_ns)) or
           now_ns - event_ns > 1_500_000_000 or
-          any(e.immediateDisable or e.softDisable or e.userDisable for e in sm['onroadEvents']) or
+          any(e.immediateDisable or e.softDisable or
+              e.userDisable and not (e.name == pedal_event and (brake_before_grant or floor_pending))
+              for e in sm['onroadEvents']) or
           not cs.canValid or cs.canTimeout or not cs.cruiseState.available or
           cs.steerFaultTemporary or cs.steerFaultPermanent or cs.accFaulted or cs.vehicleSensorsInvalid or
           cs.doorOpen or cs.seatbeltUnlatched or cs.steeringDisengage or cs.buttonEvents or
@@ -298,9 +304,9 @@ class VolkswagenStockCardIntent(AolCardIntent):
       if floor_pending and not 0 <= now_ns - self.startup_floor_seen_ns <= AXIS_MAX_AGE_NS:
         return
       at_floor = min(abs(cs.vEgo), abs(cs.vEgoRaw)) <= max(self.cp.minSteerSpeed, .3) or cs.standstill
-      if at_floor:
-        if floor_pending or (self.allowed_latch and self.startup_release_ns and not self.startup_aborted and now_ns <= deadline):
-          # A physical floor withdrawal ends this attempt; no armed lease survives it.
+      if at_floor or brake_before_grant or (floor_pending and cs.brakePressed):
+        if floor_pending or unconfirmed:
+          # A physical floor or brake withdrawal ends this attempt and its armed lease.
           self.startup_floor_pending = True
           self.startup_floor_source_ns = self.startup_floor_seen_ns = now_ns
           self.allowed_latch = self.main_startup_pending = False
@@ -310,7 +316,8 @@ class VolkswagenStockCardIntent(AolCardIntent):
         self.startup_floor_pending = True
         self.startup_floor_seen_ns = now_ns
         if (axis.sourceCarStateMonoTime > self.startup_floor_source_ns and not cs.brakePressed and not cs.regenBraking and
-            not axis.desiredLateral and not axis.lateralActive and not proof.requestedLateral and not proof.lateralAllowed):
+            not axis.desiredLateral and not axis.lateralActive and not proof.requestedLateral and not proof.lateralAllowed and
+            not any(e.name == pedal_event and e.userDisable for e in sm['onroadEvents'])):
           self.startup_floor_pending = False
           self.startup_aborted = False
           self.main_startup_pending = self.startup_ready = True

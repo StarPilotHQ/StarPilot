@@ -42,7 +42,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
                                                                route2c_start=False, startup_block_until=0, startup_expect_expiry=False,
                                                                startup_probe_denials=False, startup_stall=None, startup_stall_mode='frozen',
                                                                startup_floor_dip=False, cancel_delivery_delay=0, brake_delivery_delay=0, rushed_start=False,
-                                                               heartbeat_after_can=False, brake_in_reverse=False):
+                                                               heartbeat_after_can=False, brake_in_reverse=False, startup_brake=False):
   pq = candidate == CAR.VOLKSWAGEN_SHARAN_MK2
   with ExitStack() as cleanup:
     cleanup.enter_context(OpenpilotPrefix())
@@ -172,6 +172,8 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
     floor_vetoes_checked = False
     reverse_event_vetoes_checked = False
     cancel_join_vetoes_checked = False
+    startup_brake_tick = None
+    startup_brake_ticks = 27
     for tick in range(120):
       now = 10_000_000_000 + tick * 10_000_000
       native.set_timer(1_000_000 + tick * 10_000)
@@ -185,7 +187,10 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         assert not quiet.get_controls_allowed()
         assert native.get_current_safety_mode() != quiet.get_current_safety_mode()
 
-      brake = (((60 if early_brake else 65) <= tick < 75 and not startup_floor_dip) or
+      if startup_brake and startup_brake_tick is None and require_value(card.aol_card_intent).startup_release_ns:
+        startup_brake_tick = tick
+      startup_braking = startup_brake_tick is not None and tick < startup_brake_tick + startup_brake_ticks
+      brake = (startup_braking or ((60 if early_brake else 65) <= tick < 75 and not (startup_floor_dip or startup_brake)) or
                (brake_held_engagement and tick < 29) or (reverse_boot and not reverse_unbraked and tick < 40) or
                (brake_in_reverse and 91 <= tick < 94))
       reverse = 85 <= tick < 95 or (reverse_boot and tick < 35)
@@ -340,7 +345,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
             reverse_event_vetoes_checked = True
           assert owner.startup_arm_ns == anchor
           startup_vetoes_checked = True
-      if startup_floor_dip and getattr(card.aol_card_intent, 'startup_floor_pending', False) and not floor_vetoes_checked:
+      if (startup_floor_dip or startup_brake) and getattr(card.aol_card_intent, 'startup_floor_pending', False) and not floor_vetoes_checked:
         assert_floor_recovery_vetoes(card, state, now)
         floor_vetoes_checked = True
       if startup_probe_denials and not route2c_denials_checked and require_value(card.aol_card_intent).startup_ready:
@@ -360,6 +365,8 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       if rushed_start and 30 <= tick < 42:
         assert card.aol_card_intent is not None
         assert not card.aol_card_intent.allowed_latch, 'VW_STARTUP_ARMED_BEFORE_HOST_READY'
+        assert not command.latActive and not command.longActive
+      if startup_braking and state.brakePressed:
         assert not command.latActive and not command.longActive
       if startup_floor_dip and state.vEgo <= cp.minSteerSpeed:
         assert not command.latActive and not command.longActive
@@ -577,6 +584,13 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
     if startup_expect_expiry:
       assert not any(lat_commands[35:]) and not any(long_commands)
       assert require_value(card.aol_card_intent).startup_aborted and not require_value(card.aol_card_intent).allowed_latch
+      return
+    if startup_brake:
+      assert startup_brake_tick is not None
+      assert not any(lat_commands[:startup_brake_tick + startup_brake_ticks])
+      assert any(lat_commands[startup_brake_tick + startup_brake_ticks:85]), "AOL must retry after the brake interrupts the first grant"
+      assert floor_vetoes_checked
+      assert not any(long_commands)
       return
     if rushed_start:
       assert any(lat_commands[43:75])
@@ -1105,6 +1119,14 @@ def test_mqb_cold_start_floor_dip_recovers_on_fresh_drive_feedback(phase):
     'manual', True, 0, False, False, parked_boot=True, reverse_boot=True,
     reverse_unbraked=True, delayed_heartbeat=True, native_phase=phase, cold_creep=True, route2c_start=True,
     startup_delivery_delay=1, startup_delivery_services=('aolAxisState', 'onroadEvents'), startup_floor_dip=True)
+
+
+@pytest.mark.parametrize('phase', (0, 3, 6, 9))
+def test_mqb_startup_brake_before_first_grant(phase):
+  test_mqb_full_engagement_brake_reverse_drive_actual_callers(
+    'manual', True, 0, False, False, parked_boot=True, reverse_boot=True,
+    reverse_unbraked=True, delayed_heartbeat=True, native_phase=phase, cold_creep=True, route2c_start=True,
+    startup_delivery_delay=1, startup_delivery_services=('aolAxisState', 'onroadEvents'), startup_brake=True)
 
 
 @pytest.mark.parametrize('phase', range(10))
