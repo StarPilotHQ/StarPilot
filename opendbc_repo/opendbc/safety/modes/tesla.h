@@ -120,6 +120,9 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
     // Vehicle speed: ((val * 0.08) - 40) / MS_TO_KPH
     float speed = ((((msg->data[2] << 4) | (msg->data[1] >> 4)) * 0.08) - 40.) * KPH_TO_MS;
     UPDATE_VEHICLE_SPEED(speed);
+
+    // Signal: DI_accelPedalPressed. The car's own pressed bit: no noise near zero, unlike DI_accelPedalPos
+    gas_pressed = GET_BIT(msg, 34U);
   }
 
   // 2nd vehicle speed (ESP_B)
@@ -127,11 +130,6 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
     // Disable controls if speeds from DI (Drive Inverter) and ESP ECUs are too far apart.
     float esp_speed = (((msg->data[6] & 0x0FU) << 6) | (msg->data[5] >> 2)) * 0.5 * KPH_TO_MS;
     speed_mismatch_check(esp_speed);
-  }
-
-  // Gas pressed
-  if (msg_matches(msg, 0x118U, 0U)) {
-    gas_pressed = (msg->data[4] != 0U);
   }
 
   // Brake pressed
@@ -201,6 +199,16 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
 static void tesla_optional_rx(const CANPacket_t *msg) {
   tesla_screen_optional_rx(msg);
   tesla_sync_optional_rx(msg);
+}
+
+// The accelerator does not block DAS_control acceleration limits on Tesla, so openpilot's request carries on under the
+// pedal and is already in place when the pedal comes up. While the pedal is pressed the car shows OVERRIDE and follows
+// the pedal. Same as longitudinal_accel_checks() without the !gas_pressed_prev term: controls must still be allowed and
+// the limits stay inside TESLA_LONG_LIMITS. Other brands are unchanged. After dzid26/opendbc "allow accel with gas".
+static bool tesla_accel_checks(int desired_accel, const LongitudinalLimits limits) {
+  bool accel_valid = longitudinal_controls_allowed() && !safety_max_limit_check(desired_accel, limits.max_accel, limits.min_accel);
+  bool accel_inactive = desired_accel == limits.inactive_accel;
+  return !(accel_valid || accel_inactive);
 }
 
 static bool tesla_tx_hook(const CANPacket_t *msg) {
@@ -278,9 +286,18 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
         violation = true;
       }
 
+      // Nonzero limits may wait under the accelerator only with both jerk limits at encoded zero.
+      const unsigned int jerk_min = ((msg->data[3] & 7U) << 6U) | (msg->data[2] >> 2U);
+      const unsigned int jerk_max = ((msg->data[4] & 7U) << 5U) | (msg->data[3] >> 3U);
+      if (gas_pressed_prev && ((raw_accel_max != TESLA_LONG_LIMITS.inactive_accel) ||
+                               (raw_accel_min != TESLA_LONG_LIMITS.inactive_accel)) &&
+          ((jerk_min != 506U) || (jerk_max != 0U))) {
+        violation = true;
+      }
+
       // Don't allow any acceleration limits above the safety limits
-      violation |= longitudinal_accel_checks(raw_accel_max, TESLA_LONG_LIMITS);
-      violation |= longitudinal_accel_checks(raw_accel_min, TESLA_LONG_LIMITS);
+      violation |= tesla_accel_checks(raw_accel_max, TESLA_LONG_LIMITS);
+      violation |= tesla_accel_checks(raw_accel_min, TESLA_LONG_LIMITS);
     } else {
       // Can only send cancel longitudinal messages when not controlling longitudinal
       if (acc_state != 13) {  // ACC_CANCEL_GENERIC_SILENT
@@ -298,9 +315,13 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     tx = false;
   }
 
-  // Speed sync: the wheel frame is decided by its own gate alone (Autopark included); nothing above has a side effect for it
+  // Speed sync: the wheel frame and the set-speed command are each decided by their own gate alone (Autopark included);
+  // nothing above has a side effect for them
   if (msg->addr == 0x3C2U) {
     tx = tesla_sync_tx(msg, tesla_stock_aeb, tesla_autopark, tesla_stock_lkas);
+  }
+  if (msg->addr == 0x213U) {
+    tx = tesla_sync_cmd_tx(msg, tesla_stock_aeb, tesla_autopark, tesla_stock_lkas);
   }
 
   return tx;
@@ -340,6 +361,7 @@ static safety_config tesla_init(uint16_t param) {
 
   static const CanMsg TESLA_M3_Y_LONG_TX_MSGS[] = {
     {0x3C2, 1, 8, .check_relay = false}, // speed sync: gated single-wheel-step capability
+    {0x213, 1, 3, .check_relay = false}, // speed sync: gated single set-speed step
     {0x488, 0, 4, .check_relay = true, .disable_static_blocking = true},  // DAS_steeringControl
     {0x2b9, 0, 8, .check_relay = true, .disable_static_blocking = true},  // DAS_control
     {0x27D, 0, 3, .check_relay = true, .disable_static_blocking = true},  // APS_eacMonitor
@@ -363,10 +385,10 @@ static safety_config tesla_init(uint16_t param) {
   static const RxCheck tesla_model3_y_rx_checks[] = {
     {.msg = {{0x2b9, 2, 8, 25U, .max_counter = 7U, .ignore_quality_flag = true}, { 0 }, { 0 }}},    // DAS_control
     {.msg = {{0x488, 2, 4, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // DAS_steeringControl
-    {.msg = {{0x257, 0, 8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // DI_speed (speed in kph)
+    {.msg = {{0x257, 0, 8, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // DI_speed (speed in kph, gas pressed)
     {.msg = {{0x155, 0, 8, 50U, .max_counter = 15U}, { 0 }, { 0 }}},                                // ESP_B (2nd speed in kph)
     {.msg = {{0x370, 0, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // EPAS3S_sysStatus (steering angle)
-    {.msg = {{0x118, 0, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // DI_systemStatus (gas pedal)
+    {.msg = {{0x118, 0, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  // DI_systemStatus (gear)
     {.msg = {{0x145, 0, 8, 50U, .max_counter = 15U}, { 0 }, { 0 }}},                                // ESP_status (brakes)
     {.msg = {{0x286, 0, 8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // DI_state (acc state)
     {.msg = {{0x311, 0, 7, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},   // UI_warning (blinkers, buckle switch & doors)

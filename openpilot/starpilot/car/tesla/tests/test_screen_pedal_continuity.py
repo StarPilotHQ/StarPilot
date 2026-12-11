@@ -53,7 +53,7 @@ def test_explicit_screen_axis_survives_sparse_touch_and_stock_availability(coope
       messages: tuple[tuple[str, int, dict[str, float]], ...] = (
         ('DAS_control', 2, {}), ('DAS_steeringControl', 2, {}),
         ('SCCM_steeringAngleSensor', 2, {}), ('DAS_status', 2, {}), ('DAS_settings', 2, {}),
-        ('DI_speed', 0, {'DI_vehicleSpeed': 0}),
+        ('DI_speed', 0, {'DI_vehicleSpeed': 0, 'DI_accelPedalPressed': 1 if tick % 30 < 15 else 0}),
         ('ESP_B', 0, {'ESP_vehicleSpeed': 0, 'ESP_wheelSpeedsQF': 1, 'ESP_vehicleStandstillSts': 1}),
         ('EPAS3S_sysStatus', 0, {'EPAS3S_internalSAS': 0, 'EPAS3S_eacStatus': 1,
                                'EPAS3S_handsOnLevel': 3 if tick >= 240 else 0, 'EPAS3S_torsionBarTorque': 0}),

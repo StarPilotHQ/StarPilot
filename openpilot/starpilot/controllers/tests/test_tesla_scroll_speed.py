@@ -14,6 +14,7 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_MIN, V_CRUISE_
 from openpilot.starpilot.controllers.cruise_action import (TESLA_STEPS, CruiseActionConsumer, CruiseActionPublisher, eligible, tesla_set_speed,
                                                            ui_authority)
 from openpilot.starpilot.controllers.tests.test_cruise_action import State, Publisher, cp as mock_cp
+from openpilot.starpilot.speed_limits.tesla_set_speed_card import apply_driver_steps
 from openpilot.starpilot.tests.tesla_set_speed_fixture import tesla
 
 MPH = 1.609344
@@ -518,3 +519,99 @@ def test_card_reads_the_switch_only_for_a_car_that_may_own_its_set_speed(tmp_pat
     params.put_bool('TeslaSpeedSync', False, block=True)
     tesla_set_speed_card.refresh(owner)
     assert helper.tesla_set_speed is False
+
+
+# ***** the driver's scrolls counted by card (speed sync sees the UI's UI_cruiseControl frames) *****
+
+def test_the_input_workers_step_is_refused_while_card_counts_the_scrolls():
+  r = Rig()
+  r.helper.tesla_direct_steps = True
+  assert not r.step(1) and r.displayed == 50, 'a scroll is never counted twice'
+  r.helper.tesla_direct_steps = False
+  assert r.step(1) and r.displayed == 51
+
+
+class DirectSync:
+  """Speed sync as card sees it: the driver's steps taken once each."""
+  def __init__(self):
+    self.direct, self.steps = True, []
+
+  def take_driver_steps(self, now_ns):
+    steps, self.steps = tuple(self.steps), []
+    return steps
+
+
+def scroll_card(sync, start=50):
+  helper = owned(tesla(selected=True))
+  helper.v_cruise_kph = helper.v_cruise_cluster_kph = round(start * MPH, 1)
+  return NS(CI=NS(CC=NS(speed_sync=sync)), v_cruise_helper=helper, is_metric=False, tesla_scroll=None)
+
+
+def shown(card):
+  return round(card.v_cruise_helper.v_cruise_kph / MPH)
+
+
+def test_a_scroll_moves_the_commas_set_speed_at_once_and_a_fast_one_replaces_its_first_step():
+  sync = DirectSync()
+  card = scroll_card(sync)
+  sync.steps = [(1, 1)]
+  apply_driver_steps(card, state(), enabled=True)
+  assert card.v_cruise_helper.tesla_direct_steps and shown(card) == 51
+  sync.steps = [(1, 5)]  # more clicks of the same scroll made it fast: from the speed before the scroll
+  apply_driver_steps(card, state(), enabled=True)
+  assert shown(card) == 55
+  sync.steps = [(2, -1)]
+  apply_driver_steps(card, state(), enabled=True)
+  assert shown(card) == 54
+
+
+@pytest.mark.parametrize("start, first, fast", [(10, -1, -5), (9, -1, -5)])
+def test_a_fast_step_out_of_range_keeps_the_first_click(start, first, fast):
+  # km/h: 10 -> 9 or 9 -> 8, then the fast step would go to 5, below the lowest set speed (8 km/h)
+  sync = DirectSync()
+  card = scroll_card(sync)
+  card.is_metric = True
+  card.v_cruise_helper.v_cruise_kph = card.v_cruise_helper.v_cruise_cluster_kph = float(start)
+  sync.steps = [(1, first)]
+  apply_driver_steps(card, state(), enabled=True)
+  assert round(card.v_cruise_helper.v_cruise_kph) == start + first
+  sync.steps = [(1, fast)]
+  apply_driver_steps(card, state(), enabled=True)
+  assert round(card.v_cruise_helper.v_cruise_kph) == start + first
+  assert round(card.v_cruise_helper.v_cruise_cluster_kph) == start + first
+  sync.steps = [(2, first)]  # the next scroll still steps from there
+  apply_driver_steps(card, state(), enabled=True)
+  assert round(card.v_cruise_helper.v_cruise_kph) == start + first + (first if V_CRUISE_MIN <= start + 2 * first <= V_CRUISE_MAX else 0)
+
+
+def test_a_fast_step_inside_the_range_still_replaces_the_first_click():
+  sync = DirectSync()
+  card = scroll_card(sync, start=10)
+  sync.steps = [(1, -1)]
+  apply_driver_steps(card, state(), enabled=True)
+  assert shown(card) == 9
+  sync.steps = [(1, -5)]  # 5 mph is inside the range
+  apply_driver_steps(card, state(), enabled=True)
+  assert shown(card) == 5
+
+
+def test_a_fast_step_leaves_a_speed_something_else_set_since_alone():
+  sync = DirectSync()
+  card = scroll_card(sync)
+  sync.steps = [(1, 1)]
+  apply_driver_steps(card, state(), enabled=True)
+  card.v_cruise_helper.v_cruise_kph = card.v_cruise_helper.v_cruise_cluster_kph = round(60 * MPH, 1)  # a new limit
+  sync.steps = [(1, 5)]
+  apply_driver_steps(card, state(), enabled=True)
+  assert shown(card) == 60
+
+
+def test_scrolls_wait_for_engagement_and_for_the_uis_frames():
+  sync = DirectSync()
+  card = scroll_card(sync)
+  sync.steps = [(1, 1)]
+  apply_driver_steps(card, state(), enabled=False)
+  assert shown(card) == 50 and card.tesla_scroll is None
+  sync.direct, sync.steps = False, [(2, 1)]
+  apply_driver_steps(card, state(), enabled=True)
+  assert not card.v_cruise_helper.tesla_direct_steps and shown(card) == 50

@@ -5,12 +5,13 @@ Only a Model 3/Y selected by opendbc.car.tesla.speed_sync gets a receiver or rea
 neither, so nothing here subscribes, reads or writes for it.
 """
 import math
+import time
 from collections import deque
 
 from opendbc.car.tesla.speed_sync import selected
 from openpilot.cereal import messaging
 from openpilot.common.constants import CV
-from openpilot.selfdrive.car.cruise import slc_target_kph
+from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_MIN, slc_target_kph
 from openpilot.starpilot.car.tesla import set_speed
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.speed_limits import physical_actions
@@ -48,6 +49,46 @@ def attach(card) -> Receiver | None:
 def rule(card) -> bool:
   """SLC writes SET on this car now."""
   return bool(getattr(card, 'slc_set_speed', None) is not None and card.v_cruise_helper.tesla_set_speed)
+
+
+def apply_driver_steps(card, CS, *, enabled: bool) -> None:
+  """The driver's right-wheel scrolls move the comma's set speed at once, always from the comma's own number; speed sync
+  then puts the Tesla's on the same one, however the Tesla read the scroll. When more clicks make it a fast scroll, that
+  step replaces the first one (speed_sync.take_driver_steps), from the number before the scroll. With this active, steps
+  from the input worker are refused. tesla_set_speed is off in Safe Mode."""
+  controller, helper = card.CI.CC, card.v_cruise_helper
+  sync = getattr(controller, 'speed_sync', None)
+  helper.tesla_direct_steps = bool(sync is not None and sync.direct)
+  if sync is None or not helper.tesla_direct_steps:
+    return
+  from openpilot.starpilot.controllers.cruise_action import step_target
+  steps = sync.take_driver_steps(time.clock_gettime_ns(time.CLOCK_BOOTTIME))
+  if not (enabled and helper.tesla_set_speed and helper.v_cruise_initialized and CS.canValid and not CS.canTimeout and
+          CS.cruiseState.available):
+    card.tesla_scroll = None
+    return
+  for scroll, step in steps:
+    before = helper.v_cruise_kph
+    previous = helper.v_cruise_kph if helper.slc_cruise_change is None else helper.slc_cruise_change[0] * 3.6
+    last = getattr(card, 'tesla_scroll', None)
+    if last is not None and last[0] == scroll:
+      if abs(helper.v_cruise_kph - last[2]) > 1e-6:
+        continue  # something else (a limit, the pedal) has set it since: leave that
+      shown = (helper.v_cruise_kph, helper.v_cruise_cluster_kph)
+      before = last[1]
+      helper.v_cruise_kph = helper.v_cruise_cluster_kph = before
+      target = step_target(helper, step, card.is_metric)
+      if not V_CRUISE_MIN / 3.6 - 1e-5 <= target <= V_CRUISE_MAX / 3.6 + 1e-5:
+        # The fast step would leave the range (e.g. 10 -> 5 km/h): keep the first click instead.
+        helper.v_cruise_kph, helper.v_cruise_cluster_kph = shown
+        continue
+    target = step_target(helper, step, card.is_metric)
+    if V_CRUISE_MIN / 3.6 - 1e-5 <= target <= V_CRUISE_MAX / 3.6 + 1e-5:
+      helper.apply_slc_target(target, card.is_metric)
+    current = helper.v_cruise_kph
+    card.tesla_scroll = (scroll, before, current)
+    helper.slc_cruise_change = (None if abs(current - previous) < 1e-6 else
+                                (float(previous / 3.6), float(current / 3.6), 'accel' if current > previous else 'decel', False))
 
 
 def pedal_hold(card, CS, now_ns: int) -> bool:

@@ -21,6 +21,9 @@ class TeslaScreenCANParser(CANParser):
                            for stamp, frames in strings], sendcan)
 
 
+DASH_SPEED_MAX_OFF = 0.05  # of the true speed, plus 1 m/s: how far the dash number may be from it to be used
+
+
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
@@ -44,6 +47,7 @@ class CarState(CarStateBase):
     self.autopark = False
     self.autopark_prev = False
     self.cruise_enabled_prev = False
+    self.cruise_override = False
 
     self.hands_on_level = 0
     self.das_control = None
@@ -85,8 +89,20 @@ class CarState(CarStateBase):
     ret.vEgoRaw = cp_party.vl["DI_speed"]["DI_vehicleSpeed"] * CV.KPH_TO_MS
     ret.vEgo, ret.aEgo = self.update_speed_kf(ret.vEgoRaw)
 
+    # The speed the dash shows (dzid26): about 1 % over the true speed, in whole display units. The units come from
+    # DI_state (as for the set speed) since DI_uiSpeedUnits' bit is in doubt (32 here, 33 in dzid26's DBC).
+    display_units = self.can_define.dv["DI_state"]["DI_speedUnits"].get(int(cp_party.vl["DI_state"]["DI_speedUnits"]), None)
+    ui_speed = cp_party.vl["DI_speed"]["DI_uiSpeed"]
+    cluster = ui_speed * (CV.KPH_TO_MS if display_units == "KPH" else CV.MPH_TO_MS)
+    # Only a number near the true speed (the dash reads about 1 % over, in whole units): a stale or glitched byte, or a
+    # unit change seen on one message before the other, falls back to the true speed
+    if 0 <= ui_speed < 255 and display_units in ("MPH", "KPH") and abs(cluster - ret.vEgo) <= DASH_SPEED_MAX_OFF * ret.vEgo + 1.:
+      ret.vEgoCluster = cluster
+    else:
+      ret.vEgoCluster = ret.vEgo
+
     # Gas pedal
-    ret.gasPressed = cp_party.vl["DI_systemStatus"]["DI_accelPedalPos"] > 0
+    ret.gasPressed = cp_party.vl["DI_speed"]["DI_accelPedalPressed"] == 1
 
     # Brake pedal
     ret.brakePressed = cp_party.vl["ESP_status"]["ESP_driverBrakeApply"] == 2
@@ -115,6 +131,7 @@ class CarState(CarStateBase):
     cruise_state = self.can_define.dv["DI_state"]["DI_cruiseState"].get(int(cp_party.vl["DI_state"]["DI_cruiseState"]), None)
     speed_units = self.can_define.dv["DI_state"]["DI_speedUnits"].get(int(cp_party.vl["DI_state"]["DI_speedUnits"]), None)
 
+    self.cruise_override = cruise_state == "OVERRIDE"
     autopark_state = self.can_define.dv["DI_state"]["DI_autoparkState"].get(int(cp_party.vl["DI_state"]["DI_autoparkState"]), None)
     cruise_enabled = cruise_state in ("ENABLED", "STANDSTILL", "OVERRIDE", "PRE_FAULT", "PRE_CANCEL")
     self.update_autopark_state(autopark_state, cruise_enabled)

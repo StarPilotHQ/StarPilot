@@ -63,7 +63,7 @@ class LongControl:
     if self.extension is not None:
       self.extension.reset(reset_start=reset_start)
 
-  def update(self, active, CS, a_target, should_stop, accel_limits, *, context=None):
+  def update(self, active, CS, a_target, should_stop, accel_limits, *, context=None, freeze_integrator=False):
     """Update longitudinal control. This updates the state machine and runs a PID loop"""
     context = context if context is not None else LongitudinalContext()
     if context.faster_takeoffs and takeoff_eligible(self.CP):
@@ -126,12 +126,13 @@ class LongControl:
       if self.extension is not None:
         a_target = self.extension.target(a_target, CS, should_stop, self.last_output_accel, context)
       error = a_target - CS.aEgo
-      feedforward, freeze_integrator = a_target, False
+      feedforward, extension_freeze = a_target, False
       if self.extension is not None:
-        feedforward, freeze_integrator = self.extension.prepare_pid(
+        feedforward, extension_freeze = self.extension.prepare_pid(
           self.pid, a_target, error, CS, self.last_output_accel, accel_limits, should_stop, context)
+      # freeze_integrator: the caller's hold, e.g. a Tesla request carried on under the accelerator (controlsd)
       output_accel = self.pid.update(error, speed=CS.vEgo, feedforward=feedforward,
-                                     freeze_integrator=freeze_integrator)
+                                     freeze_integrator=freeze_integrator or extension_freeze)
       if self.extension is not None:
         output_accel = self.extension.shape_output(output_accel, a_target, error, CS, self.last_output_accel,
                                                   previous_state, should_stop, context)
