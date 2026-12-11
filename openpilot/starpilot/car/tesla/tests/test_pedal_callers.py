@@ -34,6 +34,9 @@ FAULTS = ['gas', 'brake', 'dropout', 'reverse', 'feedback_state', 'counter', 'ch
                                    'gas_wire', 'gas_state5', 'long_withheld',
                                    # one stalk pull only: lateral without pedal LONG must stay up, with no fault
                                    'single_pull',
+                                   # one stalk pull while pedal cruise is engaged, hands on the wheel (route 00000014,
+                                   # 352 s): lateral only with no fault, as NAP; a double pull brings pedal LONG back
+                                   'pull_while_engaged',
                                    # radar-bus interrupt runaway while engaged: the live bus-1 bound soft-disables
                                    'bus1_runaway']
 
@@ -74,7 +77,7 @@ def test_real_selected_pedal_fault_withdrawal_and_physical_reengagement(bus, rad
                                              180 if fault in ('dropout', 'reverse', 'wrong_bus', 'can_missing') else 140))
         bad = start <= tick < end
         brake = 2 if bad and fault == 'brake' else 0 if bad and fault == 'brake_status_0' else 3 if bad and fault == 'brake_status_3' else 1
-        lever = (2 if tick == 65 else 0) if fault == 'single_pull' else \
+        lever = (2 if tick == 65 else 0) if fault == 'single_pull' else                 2 if fault == 'pull_while_engaged' and tick == 150 else \
                 2 if tick in (65, 75) or tick in (220, 230) and fault not in ('long_withheld', 'bus1_runaway') else \
                 1 if tick == 275 and fault != 'bus1_runaway' else 2 if fault == 'bus1_runaway' and tick in (770, 780) else 0
         incoming = stream.frames(tick, lever=lever, cruise=1, brake=brake, di_brake=int(bad and fault == 'di_brake'),
@@ -82,7 +85,8 @@ def test_real_selected_pedal_fault_withdrawal_and_physical_reengagement(bus, rad
           gear=2 if bad and fault == 'reverse' else 4,
           doors=1 if bad and fault == 'door' else 0, belt=0 if bad and fault == 'belt' else 1,
           eps_status=3 if bad and fault == 'eps' else 0 if bad and fault == 'eps_temporary' else 1,
-          eps_error=15 if bad and fault == 'eps' else 0)
+          eps_error=15 if bad and fault == 'eps' else 0,
+          torque=2.5 if fault == 'pull_while_engaged' and 140 <= tick < 170 else 0)
         if tick % 2 == 0 and not (bad and fault == 'dropout'):
           counter = 59 if bad and fault == 'counter' else tick // 2
           incoming.append(feedback_frame(calibration, counter, di=8. if bad and gas else CALIBRATIONS[cal][2],
@@ -232,6 +236,16 @@ def test_real_selected_pedal_fault_withdrawal_and_physical_reengagement(bus, rad
         assert not any(enabled for t, enabled in enabled_ticks), diagnostics
         return
       assert any(observed[t][0] and observed[t][1] for t in range(95, 115)), ('actual initial pedal engagement missing', diagnostics)
+      if fault == 'pull_while_engaged':
+        # The pull at tick 150 drops pedal LONG (car and panda) and keeps lateral; selfdrived stays enabled with no
+        # controlsMismatch, and the double pull at 220/230 re-arms pedal LONG.
+        assert not [t for t in mismatch_ticks if t >= 60], (mismatch_ticks, diagnostics)
+        assert all(enabled for t, enabled in enabled_ticks if 100 <= t < 275), diagnostics
+        assert not any(observed[t][0] or observed[t][1] for t in range(160, 219)), diagnostics
+        assert all(observed[t][4] for t in range(160, 219)), diagnostics
+        assert any(observed[t][0] and observed[t][1] for t in range(235, 270)), ('double pull did not re-arm long', diagnostics)
+        assert 'teslaPreapPedal/disengaged/warning' in alerts_seen
+        return
       if fault == 'bus1_runaway':
         # Reported above the bound from tick 300; the 2.1 s settling after the mode change is long over. Trip after
         # 1.3 s, then the ordinary 3 s soft disable (no immediate disable); a new double pull while it lasts does not

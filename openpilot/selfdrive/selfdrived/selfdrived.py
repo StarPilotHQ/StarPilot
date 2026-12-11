@@ -2149,10 +2149,12 @@ class SelfdriveD:
        is_ordinary_ascm_profile(self.CP, longitudinal=True) or
        is_ordinary_sdgm_profile(self.CP, longitudinal=True) or
        (self.CP.carFingerprint in (GM_CAR.BUICK_LACROSSE, GM_CAR.CHEVROLET_SUBURBAN) and qualified_gm(self.CP))))
+    from openpilot.starpilot.car.tesla.aol import pedal_lateral_only
     decision = decide_axes(
       standard_lateral=self.active, standard_longitudinal=bool(self.enabled and self.CP.openpilotLongitudinalControl and
         not honda_below_entry_speed and not esc_off_lateral_only and
         not raw_longitudinal_withdrawal(self.CP, CS, self.sm, native, session=self.aol_session_id, now_ns=now_ns) and
+        not pedal_lateral_only(self.CP, self.sm, CS) and
         not any(event in LONGITUDINAL_ONLY_EVENTS for event in self.events.names) and
         not any(sample.seatbeltUnlatched or sample.doorOpen for sample, _ in getattr(self, 'car_state_samples', ()))),
       intent=intent, native=native, car_state=CS, initialized=self.initialized,

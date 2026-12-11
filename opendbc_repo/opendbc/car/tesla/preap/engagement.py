@@ -77,6 +77,12 @@ class PreAPEngagement:
       self.enableJustCC = True
       self.pending_enable = False
       self.pedal_speed_kph = 0.0
+    # Panda (tesla_preap.h rx hook): brake clears tesla_preap_pedal_pull_seen on every frame, so a pull made with the
+    # brake held is not the first half of a double pull there. Give it no credit here either; otherwise the host asks
+    # for pedal LONG the panda never armed (controlsMismatch after 1 s; route 00000017, 2026-12-09, 31-32 s).
+    if use_pedal and real_brake_pressed:
+      self.stalk_pull_time_ms = min(self.stalk_pull_time_ms, curr_time_ms - self.double_pull_window_ms - 1)
+      self.pending_enable = False
     self.preap_brake_pressed_prev = real_brake_pressed
 
     return button_events

@@ -156,6 +156,24 @@
           "ordinal": {
             "explicit": 43
           }
+        },
+        {
+          "slot": {
+            "offset": 11,
+            "type": {
+              "uint8": null
+            },
+            "defaultValue": {
+              "uint8": 0
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "preapFollowDial",
+          "codeOrder": 44,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 44
+          }
         }
       ]
     },

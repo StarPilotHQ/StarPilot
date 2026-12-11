@@ -133,6 +133,28 @@ def early_native_long_withdrawal_supported(cp):
   return bool(pedal_qualified(cp) and qualified(cp, marked_only=True))
 
 
+PEDAL_COMPANION_MAX_SKEW_NS = 100_000_000
+
+
+def pedal_lateral_only(cp, sm, car_state):
+  """Pre-AP pedal: a single stalk pull while engaged gives lateral only (NAP `_handle_double_pull`), and the panda
+  disarms pedal LONG on the same pull (`tesla_preap_pedal_long_armed`). card then publishes cruise still on with pedal
+  LONG off. That is the driver's choice, not a lost permission: selfdrived must stop wanting LONG and keep lateral,
+  instead of seeing the panda's LONG denial as controlsMismatch (route 00000014, 2026-12-08, 352 s).
+  A double pull re-arms both sides and pedalLongActive comes back."""
+  try:
+    if not early_native_long_withdrawal_supported(cp) or not car_state.cruiseState.enabled:
+      return False
+    if not (sm.valid['starpilotCarState'] and sm.alive['starpilotCarState']):
+      return False
+    status = sm['starpilotCarState']
+    if abs(int(status.sourceCarStateMonoTime) - int(sm.logMonoTime['carState'])) > PEDAL_COMPANION_MAX_SKEW_NS:
+      return False
+    return not status.pedalLongActive
+  except (AttributeError, KeyError, TypeError, ValueError):
+    return False
+
+
 LONG_DENIAL_LIMIT_NS = 1_000_000_000
 
 

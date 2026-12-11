@@ -4,8 +4,8 @@ import math
 import numpy as np
 
 from opendbc.car.tesla.preap.pedal_contract import STATE_OK, PedalCodec, pedal_max
-from opendbc.car.tesla.preap.pedal_dynamics import PEDAL_RAMP_RATE_UP, PedalZeroTorque
-from opendbc.car.tesla.preap.virtual_das import VirtualDAS
+from opendbc.car.tesla.preap.pedal_dynamics import PEDAL_RAMP_RATE_UP
+from opendbc.car.tesla.preap.virtual_das import VirtualDAS, coast_di
 
 # Grace period after engage: ramp accel limit from 0 → full over this window.
 # Prevents both regen spike (negative) and pedal stab (MPC requesting high
@@ -115,8 +115,7 @@ def command_ceiling(v_ego_raw):
 class PreAPPedalControl:
   def __init__(self, calibration):
     self.codec = PedalCodec(calibration)
-    self.zero_torque = PedalZeroTorque()
-    self.vdas = VirtualDAS(zero_torque=self.zero_torque)
+    self.vdas = VirtualDAS()
     self.previous_di = 0.
     self.was_requested = False
     self.was_active = False
@@ -133,13 +132,10 @@ class PreAPPedalControl:
     self.regen_decel_monitor = RegenDecelMonitor()
 
   def _observe(self, CC, CS, feedback):
-    # NAP while not commanding: the aEgo filter and grade estimate stay warm (no authority), the zero-torque
-    # learner sees an inactive update (its settle count and best-torque memory restart), the regen prompt clears.
+    # NAP while not commanding: the aEgo filter and grade estimate stay warm (no authority), the regen prompt clears.
     # Non-finite inputs are not fed to the filters: nothing in the engage path would ever clear them again.
     if _finite(CS.out.aEgo, *CC.orientationNED):
       self.vdas.observe(CS.out.aEgo, list(CC.orientationNED))
-    self.zero_torque.update(float(getattr(feedback, 'torque_level', 0.)), self.previous_di, CS.out.vEgo,
-                            control_active=False, accel_command=self.vdas.jerk_limiter.a_limited)
     self.handoff_slew_active = False
     self.regen_decel_monitor.reset()
 
@@ -213,12 +209,11 @@ class PreAPPedalControl:
       # Seed and grace start when control really starts (NAP), not when it was first asked for.
       self.engage_frame = frame
       self.handoff_slew_active = True
-      # NAP seeds at max(measured pedal, learned coast point). The first frame never goes above that, and never more
+      # NAP seeds at max(measured pedal, table coast point). The first frame never goes above that, and never more
       # than FIRST_COMMAND_ABOVE_FEEDBACK above the measured pedal (the panda's window); the grace ramp climbs on.
-      seed = min(max(feedback.value, self.zero_torque.get(CS.out.vEgo)), feedback.value + FIRST_COMMAND_ABOVE_FEEDBACK)
+      seed = min(max(feedback.value, coast_di(CS.out.vEgo)), feedback.value + FIRST_COMMAND_ABOVE_FEEDBACK)
       self.previous_di = min(command_ceiling(CS.out.vEgoRaw), max(-5., seed))
-      self.vdas.reset(measured_accel=CS.out.aEgo, commanded_accel=0., pedal_di_init=self.previous_di,
-                      preserve_grade=True)
+      self.vdas.reset(measured_accel=CS.out.aEgo, commanded_accel=0., preserve_grade=True)
       self.engage_a_max = CS.preap_accel_max
     self.was_active = active and finite
     if not wanted:
@@ -245,8 +240,6 @@ class PreAPPedalControl:
     if (self.enabled_since_ns is not None and now_ns - self.enabled_since_ns > ECHO_TIMEOUT_NS and
         now_ns - feedback.echo_ns > ECHO_TIMEOUT_NS):
       return self._fail(CC, CS, feedback, now_ns)
-    self.zero_torque.update(feedback.torque_level, self.previous_di, CS.out.vEgo,
-                            control_active=True, accel_command=self.vdas.jerk_limiter.a_limited)
     elapsed = frame - self.engage_frame
     grace = elapsed < ENGAGE_GRACE_FRAMES
     demand = float(CC.actuators.accel)
@@ -277,7 +270,7 @@ class PreAPPedalControl:
       # NAP: a command that cannot be computed or encoded ends pedal cruise, never an exception in card.
       return self._fail(CC, CS, feedback, now_ns)
     if self.regen_decel_monitor.update(pedal_control_active=True, in_engage_grace=grace, pedal_di=proposed,
-                                       limited_accel=self.vdas.jerk_limiter.a_limited,
+                                       limited_accel=self.vdas.last_a_cmd,
                                        actual_accel=CS.out.aEgo, v_ego=CS.out.vEgo):
       CS.pccEvent = 'pedalMaxRegen'
     return [command]

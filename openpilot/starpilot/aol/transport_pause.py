@@ -202,8 +202,14 @@ class TransportPauseFeedback:
       tesla_long_withdrawal_supported(cp, cs, allow_gas=tesla_gas_after_cruise) and
       (cs.brakePressed or not cs.cruiseState.enabled or
        axis.longitudinalActive and 0 <= now_ns - self.healthy_feedback_ns <= AXIS_MAX_AGE_NS))
+    # Pre-AP pedal: the panda grants LONG only after the disabled 0x551 / interceptor wake handshake and withholds it on
+    # gas, while controls_allowed is already set. A LONG-only denial with lateral healthy is ordinary there (selfdrived
+    # bounds it at 1 s, tesla/aol.py long_denial_expired) and must not clear the stalk-armed lateral latch at the
+    # handover to full engagement (route 00000017, 2026-12-09, preap_latch_change transport_reset).
+    from openpilot.starpilot.car.tesla.aol import early_native_long_withdrawal_supported as preap_pedal_early_long
+    preap_pedal = cp.brand == 'tesla' and preap_pedal_early_long(cp)
     early_long = (gm or cp.brand == 'hyundai' and early_native_long_withdrawal_supported(cp) or ev9 or
-                  ford_withdrawal or ford_long or volkswagen_withdrawal or tesla_withdrawal)
+                  ford_withdrawal or ford_long or volkswagen_withdrawal or tesla_withdrawal or preap_pedal)
     from openpilot.starpilot.car.gm.aol import f1_conventional_lateral_owner, gm_physical_pedal_withdrawal
     gm_pedal = gm_physical_pedal_withdrawal(cp, cs) and not f1_conventional_lateral_owner(cp)
     classic_brake = classic_brake_withdrawal(cp, cs)
