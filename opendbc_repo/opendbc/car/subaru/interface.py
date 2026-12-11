@@ -1,8 +1,9 @@
+import math
 import time
 
 from opendbc.car import get_safety_config, structs, uds
 from opendbc.car.disable_ecu import disable_ecu
-from opendbc.car.interfaces import CarInterfaceBase
+from opendbc.car.interfaces import MAX_CTRL_SPEED, CarInterfaceBase
 from opendbc.car.subaru.carcontroller import CarController
 from opendbc.car.subaru.carstate import CarState
 from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS, EARLY_GLOBAL_TORQUE_CARS, GLOBAL_ES_ADDR, CanBus, SubaruFlags, SubaruSafetyFlags
@@ -15,6 +16,16 @@ class CarInterface(CarInterfaceBase):
   CarState = CarState
   CarController = CarController
   DRIVABLE_GEARS = (structs.CarState.GearShifter.manumatic,)
+
+  @staticmethod
+  def get_pid_accel_limits(CP, current_speed, cruise_speed, *, faster_takeoffs=False):
+    lower, upper = CarInterfaceBase.get_pid_accel_limits(CP, current_speed, cruise_speed, faster_takeoffs=faster_takeoffs)
+    if CP.carFingerprint == CAR.SUBARU_CROSSTREK_2018 and CP.openpilotLongitudinalControl:
+      # This Alpha profile continued requesting acceleration past the driver's set speed.
+      speed_valid = math.isfinite(current_speed) and 0.0 < cruise_speed <= MAX_CTRL_SPEED
+      speed_error = cruise_speed - current_speed if speed_valid else 0.0
+      upper = min(upper, 1.0, max(0.0, speed_error / 1.5))
+    return lower, upper
 
   def update(self, can_packets):
     source = self.CS.startup_sources
