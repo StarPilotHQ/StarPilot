@@ -43,7 +43,7 @@ def update_translations():
   for name in multilang.languages.values():
     po_file = os.path.join(str(TRANSLATIONS_DIR), f"app_{name}.po")
     if os.path.exists(po_file):
-      merge_po(po_file, POT_FILE)
+      merge_po(po_file, POT_FILE, keep_translated_extras=name == "ja")
     else:
       init_po(POT_FILE, po_file, name)
 
