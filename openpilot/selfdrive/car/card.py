@@ -294,6 +294,9 @@ class Car:
           else:
             self.ioniq6_restore_callbacks = None
         cp = startup_preferences.prepare(cp, fingerprints=fingerprints)
+        if cp.brand == 'subaru':
+          from openpilot.starpilot.car.subaru.alpha_long import prepare_closed_course
+          cp = prepare_closed_course(cp, alpha_long_allowed and not REPLAY)
         from openpilot.starpilot.car.ford.longitudinal_preferences import prepare_release_long as prepare_ford_release_long
         cp = prepare_ford_release_long(cp, self.params, is_release=is_release, enabled=openpilot_enabled_toggle)
         return self.vehicle_startup.prepare(cp, interfaces[candidate], self.can_callbacks,
