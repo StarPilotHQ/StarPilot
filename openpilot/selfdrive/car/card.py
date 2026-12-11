@@ -118,9 +118,11 @@ class Car:
     self.curve_replay = os.getenv('CURVE_REPLAY_RUNTIME') == '1' or feature_requested(self.params, 'curve')
     self.aol_replay = os.getenv('AOL_REPLAY_RUNTIME') == '1' or feature_requested(self.params, 'aol')
     self.conditional_replay = os.getenv('CONDITIONAL_MODE_REPLAY_RUNTIME') == '1' or feature_requested(self.params, 'conditional')
-    subscribed_services = ['pandaStates', 'carControl', 'onroadEvents', 'deviceState', 'autoSteeringLearning']
-    if self.params.get_bool('SubaruRedneckCruise') or self.params.get_bool('SubaruSNG'):
-      subscribed_services.extend(('longitudinalPlan', 'selfdriveState'))
+    # selfdriveState/longitudinalPlan are needed for Mazda BlendedACC regardless of
+    # Subaru/AOL toggles. Production startup can construct Car with CI=None, so a
+    # brand-conditional subscription would never happen; subscribe unconditionally.
+    subscribed_services = ['pandaStates', 'carControl', 'onroadEvents', 'deviceState', 'autoSteeringLearning',
+                           'longitudinalPlan', 'selfdriveState']
     if self.aol_replay:
       subscribed_services.extend(service for service in ('aolSafetyWire', 'managerState', 'aolAxisState', 'selfdriveState')
                                  if service not in subscribed_services)
@@ -189,7 +191,8 @@ class Car:
       enroll_missing_preference(self.params, cp)
       if not self.aol_replay and feature_requested(self.params, 'aol'):
         self.aol_replay = True
-        subscribed_services.extend(('aolSafetyWire', 'managerState', 'aolAxisState', 'selfdriveState'))
+        subscribed_services.extend(service for service in ('aolSafetyWire', 'managerState', 'aolAxisState', 'selfdriveState')
+                                   if service not in subscribed_services)
         self.sm = messaging.SubMaster(subscribed_services)
         self.pm.sock['aolIntentWire'] = messaging.pub_sock('aolIntentWire')
 
@@ -381,7 +384,8 @@ class Car:
     aol_policy = aol_policy_for(self.CP)
     if aol_policy.full_axis_runtime_required and not self.aol_replay:
       self.aol_replay = True
-      subscribed_services.extend(('aolSafetyWire', 'managerState', 'aolAxisState', 'selfdriveState'))
+      subscribed_services.extend(service for service in ('aolSafetyWire', 'managerState', 'aolAxisState', 'selfdriveState')
+                                 if service not in subscribed_services)
       self.sm = messaging.SubMaster(subscribed_services)
       self.pm.sock['aolIntentWire'] = messaging.pub_sock('aolIntentWire')
     initialize_aol_preference(self.CP)
@@ -1904,6 +1908,12 @@ class Car:
             limited.longActive = False
             limited.cruiseControl.cancel = CS.cruiseState.enabled
           CC = limited.as_reader()
+      if self.CP.brand == "mazda":
+        # BlendedACC needs the live CEM state; CarControl has no such field on
+        # this base, so inject it as a controller attribute (same pattern as
+        # learning_projection_observer).
+        self.CI.CC.experimental_mode = bool(self.sm.valid.get('selfdriveState', False) and self.sm.alive.get('selfdriveState', False) and
+                                          self.sm['selfdriveState'].experimentalMode)
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos)
       stock_slc = getattr(self, 'stock_slc', None)
       if stock_slc is not None:

@@ -13,6 +13,7 @@ from openpilot.starpilot.aol.transport_pause_native import bolt_brake_health_pre
 from openpilot.starpilot.aol.panda_faults import blocking_fault_list
 from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, SAFETY_MAX_AGE_NS, current_native, native_inventory_matches_cp
 from openpilot.starpilot.aol.wire import SafetyState, decode_intent as decode_intent
+from opendbc.car.mazda.stock_aol import GEN2_CARS as MAZDA_GEN2_CARS
 
 
 def _configured_transport_native(sm, cp, session, now_ns, native=None, *, require_longitudinal=True, allow_restricted_lateral=False):
@@ -20,6 +21,18 @@ def _configured_transport_native(sm, cp, session, now_ns, native=None, *, requir
                                      allow_restricted_lateral=allow_restricted_lateral, native_provider=current_native,
                                      inventory_matches_cp=native_inventory_matches_cp)
 
+
+
+def _mazda_combined_stopped(cp, cs):
+  """GEN2 with openpilot longitudinal, stopped in Drive: panda's vehicle_moving gate withholds lateral."""
+  from opendbc.car.mazda.stock_aol import gen2_qualified
+  from opendbc.car.structs import car
+  try:
+    return bool(cs.standstill and cs.canValid and not cs.canTimeout and
+      cs.gearShifter == car.CarState.GearShifter.drive and
+      cp.brand == 'mazda' and cp.openpilotLongitudinalControl and gen2_qualified(cp, marked_only=True))
+  except (AttributeError, TypeError, ValueError):
+    return False
 
 
 def _healthy_transport_native(sm, cp, cs, session, now_ns, native=None, *, require_longitudinal=True):
@@ -57,6 +70,20 @@ class TransportPauseFeedback:
   """Card accepts pause provenance only after a healthy same-session baseline."""
   def __init__(self, cp):
     self.cp = cp_identity(cp)
+    # Last observation at which a Mazda temporary restriction held (see
+    # opendbc.car.mazda.stock_aol.RESTRICTION_RELEASE_GRACE_NS).
+    self.mazda_restricted_ns = 0
+    # Last observation at which a GEN2 car with openpilot longitudinal was stopped in
+    # Drive (see _mazda_restricted_lateral_current: combined stops).
+    self.mazda_stopped_ns = 0
+    # Last observation at which a combined stop was retained. A panda sample taken before
+    # it may still show longitudinal requested after the driver cancels cruise at the stop.
+    self.mazda_combined_ns = 0
+    # Session anchors from the last healthy observation, active lateral or not (see
+    # _mazda_restricted_lateral_current).
+    self.mazda_inventory = None
+    self.mazda_producer = ''
+    self.mazda_epoch = None
     self.session = ''
     self.sequence = 0
     self.subaru_paddle_denial = None
@@ -422,7 +449,7 @@ class TransportPauseFeedback:
     from openpilot.starpilot.car.ford.aol import qualified as ford_qualified
     from opendbc.car.rivian.stock_aol import qualified as rivian_qualified
     from openpilot.starpilot.car.volkswagen.aol import qualified as volkswagen_qualified
-    from opendbc.car.mazda.stock_aol import qualified as mazda_qualified
+    from opendbc.car.mazda.stock_aol import admitted as mazda_admitted
     from opendbc.car.subaru.stock_aol import qualified as subaru_qualified
     from opendbc.car.hyundai.canfd_angle_aol import qualified as angle_qualified
     from opendbc.car.hyundai.canfd_stock_aol import qualified as stock_canfd_qualified
@@ -430,7 +457,7 @@ class TransportPauseFeedback:
 
     previous = self.signature
     eps_event = getattr(self, 'temporary_eps_event_ns', 0)
-    mazda_eps_recovery = bool(mazda_qualified(cp, marked_only=True) and self.lateral_only_baseline and
+    mazda_eps_recovery = bool(mazda_admitted(cp, marked_only=True) and self.lateral_only_baseline and
       not cs.steerFaultTemporary and not cs.doorOpen and not cs.seatbeltUnlatched and not cs.vehicleSensorsInvalid and
       not cs.regenBraking and not cs.buttonEvents and cs.cruiseState.available and
       cs.gearShifter == 'drive' and str(axis.faultReason) == 'none' and str(axis.mode) == 'off' and
@@ -457,7 +484,7 @@ class TransportPauseFeedback:
     stock_temporary_user = bool(recovering_user and (stock_hkg or cp.brand == 'chrysler' and chrysler_qualified(cp, marked_only=True) or
       cp.brand == 'ford' and ford_qualified(cp, marked_only=True) or cp.brand == 'nissan' and nissan_qualified(cp, marked_only=True)
       or cp.brand == 'subaru' and subaru_qualified(cp, marked_only=True)
-      or cp.brand == 'mazda' and mazda_qualified(cp, marked_only=True)
+      or cp.brand == 'mazda' and mazda_admitted(cp, marked_only=True)
       or cp.brand == 'rivian' and rivian_qualified(cp, marked_only=True)
       or cp.brand == 'volkswagen' and volkswagen_qualified(cp, marked_only=True)) and users and
       not axis.desiredLongitudinal and not axis.longitudinalActive and
@@ -1000,6 +1027,7 @@ class TransportPauseFeedback:
 
     from opendbc.car.hyundai.values import CAR
 
+    # GEN1 Mazda only (stock_aol.qualified); GEN2 is handled by _mazda_restricted_lateral_current.
     ccnc_stop = bool((cs.standstill or 0 <= cs.vEgoRaw <= .3) and cp.openpilotLongitudinalControl and
       cp.carFingerprint in (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE) and not cs.accFaulted and not cs.steeringDisengage)
     combined_stop = bool(ccnc_stop and axis.desiredLongitudinal and axis.longitudinalActive)
@@ -1044,6 +1072,68 @@ class TransportPauseFeedback:
        combined_stop and native.requestedLongitudinal and native.longitudinalAllowed) and
       native.observedMonoTime >= self.lateral_native_ns and
       (native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory)) == self.lateral_inventory)
+
+  def _mazda_restricted_lateral_current(self, sm, cp, cs, axis, stamp, now_ns, *, latched, producer):
+    """Mazda: a panda lateral denial explained by a temporary restriction is not a transport failure.
+
+    Panda withholds lateral while stopped (its vehicle_moving gate), during a TI2 pause and
+    outside Drive, and keeps its AOL token. Retain host intent while the restriction holds
+    and for RESTRICTION_RELEASE_GRACE_NS after it. This anchors to the session's last
+    healthy panda inventory, producer and epoch, not to a recent active-lateral baseline:
+    a TI2 pause ending at standstill legitimately clears that baseline. A temporary steering
+    fault is itself a restriction, so a pause's first frames are covered before its event
+    arrives. Every other check stays: session, freshness, Drive, no permanent fault, no
+    disabling event, no longitudinal request. A Mazda denial with no restriction still fails.
+
+    Combined stops (GEN2, openpilot longitudinal): panda withholds lateral at a stop but
+    keeps longitudinal, and openpilot holds the car. Retain lateral intent then too, but
+    only while the car is stopped (or within the release grace after it was), the axis
+    still has longitudinal desired and active, and panda still requests and allows
+    longitudinal with controls allowed. A TI2 pause or a low-speed restriction while
+    moving with longitudinal engaged is not covered.
+    """
+    from opendbc.car.mazda.stock_aol import gen2_qualified, temporary_restriction, within_restriction_grace
+    from opendbc.car.structs import car
+    # GEN2 only: upstream's own GEN1 stock path (retain_pending_restriction and the EPS
+    # recovery in temporary_steering) owns GEN1 restrictions.
+    combined_stop = bool(axis.desiredLongitudinal and axis.longitudinalActive and not cs.accFaulted and
+      (_mazda_combined_stopped(cp, cs) or within_restriction_grace(self.mazda_stopped_ns, now_ns)))
+    if (not gen2_qualified(cp, marked_only=True) or not latched or self.failed or self.paused or self.pending_event or
+        self.retention_started_ns or cs.steerFaultPermanent or not cs.canValid or cs.canTimeout or
+        cs.gearShifter != car.CarState.GearShifter.drive or
+        not (temporary_restriction(cp, cs) or combined_stop or within_restriction_grace(self.mazda_restricted_ns, now_ns)) or
+        not self.session or str(axis.sessionId) != self.session or str(axis.faultReason) != 'none' or
+        not producer or producer != self.mazda_producer or str(axis.intentProducerSessionId) != producer or
+        self.mazda_epoch is None or int(axis.intentIntegrityEpoch) != self.mazda_epoch or
+        not self.mazda_inventory or not axis.nativeAcknowledged or
+        (axis.desiredLongitudinal or axis.longitudinalActive) and not combined_stop or
+        not 0 < axis.sourceCarStateMonoTime <= stamp <= now_ns or
+        now_ns - axis.sourceCarStateMonoTime > AXIS_MAX_AGE_NS):
+      return False
+    event_ns = int(sm.logMonoTime['onroadEvents'])
+    if (not sm.seen['onroadEvents'] or not sm.valid['onroadEvents'] or not sm.alive['onroadEvents'] or
+        not 0 < event_ns <= now_ns or now_ns - event_ns > 1_500_000_000 or
+        any(event.immediateDisable or
+            event.softDisable and event.name != log.OnroadEvent.EventName.steerTempUnavailable or
+            event.userDisable and event.name not in (log.OnroadEvent.EventName.pcmDisable,
+                                                     log.OnroadEvent.EventName.pedalPressed)
+            for event in sm['onroadEvents'])):
+      return False
+    native = _configured_transport_native(sm, cp, self.session, now_ns, allow_restricted_lateral=True)
+    if native is None or not native.pandaInventory:
+      return False
+    if combined_stop:
+      longitudinal = native.requestedLongitudinal and native.longitudinalAllowed
+    else:
+      # Longitudinal withdrawn, or a sample from before the host dropped it at a combined
+      # stop (driver cancelled cruise; panda's report lags). A newer sample must agree.
+      longitudinal = (not native.requestedLongitudinal and not native.longitudinalAllowed or
+                      0 < native.observedMonoTime <= self.mazda_combined_ns)
+    retained = bool(longitudinal and not (native.requestedLateral and native.lateralAllowed) and
+      (native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory)) == self.mazda_inventory)
+    if retained and combined_stop:
+      self.mazda_combined_ns = now_ns
+    return retained
 
   def _inactive_gear_source_gap(self, sm, cp, cs, axis, stamp, now_ns, *, latched, producer):
     from opendbc.car import structs
@@ -1147,6 +1237,14 @@ class TransportPauseFeedback:
     self.awaiting = False
     self.retention_qualified = False
     self.retention_pending = False
+    # Read only by _mazda_restricted_lateral_current, which is GEN2-only. The model
+    # check is a cheap frozenset test; full GEN2 admission is checked where it is read.
+    if getattr(cp, 'brand', None) == 'mazda' and cp.carFingerprint in MAZDA_GEN2_CARS:
+      from opendbc.car.mazda.stock_aol import temporary_restriction as mazda_restriction
+      if mazda_restriction(cp, cs):
+        self.mazda_restricted_ns = now_ns
+      if _mazda_combined_stopped(cp, cs):
+        self.mazda_stopped_ns = now_ns
     try:
       axis = sm['aolAxisState']
       same_cp = cp_identity(cp) == self.cp
@@ -1311,8 +1409,10 @@ class TransportPauseFeedback:
         if not recovery_ahead:
           self.failed = True
           return True
-      if current and continuity and self._angle_stop_intent_current(sm, cp, cs, axis, stamp, now_ns,
-          latched=latched, producer=intent_producer_session):
+      if current and continuity and (self._mazda_restricted_lateral_current(sm, cp, cs, axis, stamp, now_ns,
+          latched=latched, producer=intent_producer_session) or
+          self._angle_stop_intent_current(sm, cp, cs, axis, stamp, now_ns,
+          latched=latched, producer=intent_producer_session)):
         previous = self.signature
         if (cp.brand == 'hyundai' and not axis.lateralActive and previous is not None and previous[9] and previous[11] and previous[13] and
             0 < previous[8] <= previous[2] <= now_ns <= previous[4] and now_ns - previous[8] <= AXIS_MAX_AGE_NS):
@@ -1410,11 +1510,11 @@ class TransportPauseFeedback:
             informational_events=(log.OnroadEvent.EventName.userBookmarkNotPaired,), allow_withdrawal_join=True):
           return False
       if cp.brand == 'mazda' and current and continuity:
-        from opendbc.car.mazda.stock_aol import qualified as mazda_qualified
+        from opendbc.car.mazda.stock_aol import admitted as mazda_admitted
         from openpilot.starpilot.aol.reverse_intent import retain_reverse_intent
 
         if retain_reverse_intent(self, sm, cp, cs, axis, now_ns, latched=latched, producer=intent_producer_session,
-            qualified_cp=mazda_qualified(cp, marked_only=True),
+            qualified_cp=mazda_admitted(cp, marked_only=True),
             informational_events=(log.OnroadEvent.EventName.userBookmarkNotPaired,), allow_withdrawal_join=True):
           return False
       if cp.brand == 'rivian' and current and continuity:
@@ -1686,6 +1786,11 @@ class TransportPauseFeedback:
         self.healthy_inventory = ((native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory))
           if native is not None else None)
         self.session = str(axis.sessionId)
+        if getattr(cp, 'brand', None) == 'mazda' and cp.carFingerprint in MAZDA_GEN2_CARS:
+          self.mazda_inventory = self.healthy_inventory
+          self.mazda_producer = (str(axis.intentProducerSessionId) if intent_producer_session and
+            str(axis.intentProducerSessionId) == intent_producer_session else '')
+          self.mazda_epoch = int(axis.intentIntegrityEpoch) if self.mazda_producer else None
         lateral_baseline = bool(axis.desiredLateral and axis.lateralActive and native is not None and
           native.pandaInventory and native.requestedLateral and native.lateralAllowed)
         self.lateral_baseline_ns = now_ns if lateral_baseline else 0
