@@ -1,6 +1,7 @@
 """Dom pedal protocol for qualified TSS2 camera and radar longitudinal owners."""
 import numpy as np
 from opendbc.can import CANParser
+from opendbc.car.toyota.pedal_composite import AVALON_ADVERT_PEDAL_WORD
 from opendbc.car.toyota.toyotacan import toyota_checksum
 from opendbc.car import structs, CanData
 from opendbc.car.toyota.values import ARS510_RADAR_CAR, CAR, ToyotaFlags, MIN_ACC_SPEED, PEDAL_TRANSITION
@@ -126,7 +127,6 @@ def command(packer, value, counter):
 
 
 def supports_standstill_resume(cp):
-  from opendbc.car.toyota.pedal_composite import AVALON_ADVERT_PEDAL_WORD
   profiles = {CAR.TOYOTA_RAV4: 0xB549, CAR.TOYOTA_AVALON: AVALON_ADVERT_PEDAL_WORD}
   return (cp is not None and cp.brand == 'toyota' and cp.openpilotLongitudinalControl and
           len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyParam == profiles.get(cp.carFingerprint) and configured(cp))
@@ -139,7 +139,7 @@ def amount(cp, cc, cs, accel):
     return 0.
   if cs.out.standstill:
     return .12 if accel > 0 else 0.
-  if cp.carFingerprint == CAR.TOYOTA_RAV4:
+  if cp.carFingerprint == CAR.TOYOTA_RAV4 or cp.safetyConfigs[0].safetyParam == AVALON_ADVERT_PEDAL_WORD:
     scale = float(np.interp(cs.out.vEgo, [0., 5., MIN_ACC_SPEED, MIN_ACC_SPEED + PEDAL_TRANSITION], [.11, .23, .3, 0.]))
   elif cp.carFingerprint in (CAR.TOYOTA_COROLLA, CAR.TOYOTA_MATRIX_RETROFIT):
     scale = float(np.interp(cs.out.vEgo, [0., MIN_ACC_SPEED, MIN_ACC_SPEED + PEDAL_TRANSITION], [.3, .4, 0.]))

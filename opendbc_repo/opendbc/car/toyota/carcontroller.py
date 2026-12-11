@@ -29,6 +29,7 @@ VisualAlert = structs.CarControl.HUDControl.VisualAlert
 # the down limit roughly matches the rate of ACCEL_NET, reducing PCM compensation windup
 ACCEL_WINDUP_LIMIT = 4.0 * DT_CTRL * 3  # m/s^2 / frame
 ACCEL_WINDDOWN_LIMIT = -4.0 * DT_CTRL * 3  # m/s^2 / frame
+AVALON_PEDAL_RISE_PER_FRAME = 0.12 * DT_CTRL * 2
 ACCEL_PID_UNWIND = 0.03 * DT_CTRL * 3  # m/s^2 / frame
 
 MAX_PITCH_COMPENSATION = 1.5  # m/s^2
@@ -86,6 +87,8 @@ class CarController(CarControllerBase):
     self.original_prius_sdsu = prius_sdsu.configured(CP) or prius_longitudinal.eps73_status_configured(CP)
     self.original_prius_filter = self.original_prius_sdsu or prius_advert_filter.configured(CP)
     self.pedal_input = None
+    self.avalon_pedal_ramp = CP.carFingerprint == CAR.TOYOTA_AVALON and pedal.supports_standstill_resume(CP)
+    self.last_pedal_value = 0.
     self.rav4h_filter_input = None
     self.advert_filter_input = None
     self.params = CarControllerParams(self.CP)
@@ -583,6 +586,10 @@ class CarController(CarControllerBase):
 
     if pedal_owner and self.frame % 2 == 0:
       pedal_value = pedal.amount(self.CP, CC, CS, self.accel) if filter_allowed and not self.brake_hold_active else 0.
+      if self.avalon_pedal_ramp:
+        # Ease into throttle and keep pedal withdrawal immediate on braking or source loss.
+        pedal_value = min(pedal_value, self.last_pedal_value + AVALON_PEDAL_RISE_PER_FRAME)
+        self.last_pedal_value = pedal_value
       can_sends.append(pedal.command(self.packer, pedal_value, self.frame // 2))
     self.frame += 1
     if _projection is not None:
