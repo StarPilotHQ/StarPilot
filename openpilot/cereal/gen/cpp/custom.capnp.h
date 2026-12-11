@@ -6553,6 +6553,8 @@ public:
 
   inline bool getNotArmed() const;
 
+  inline bool getBrakeHandoff() const;
+
 private:
   ::capnp::_::StructReader _reader;
   template <typename, ::capnp::Kind>
@@ -6599,6 +6601,9 @@ public:
 
   inline bool getNotArmed();
   inline void setNotArmed(bool value);
+
+  inline bool getBrakeHandoff();
+  inline void setBrakeHandoff(bool value);
 
 private:
   ::capnp::_::StructBuilder _builder;
@@ -23539,6 +23544,20 @@ inline bool SlcCruiseEvent::TeslaStockCruise::Builder::getNotArmed() {
 inline void SlcCruiseEvent::TeslaStockCruise::Builder::setNotArmed(bool value) {
   _builder.setDataField<bool>(
       ::capnp::bounded<17>() * ::capnp::ELEMENTS, value);
+}
+
+inline bool SlcCruiseEvent::TeslaStockCruise::Reader::getBrakeHandoff() const {
+  return _reader.getDataField<bool>(
+      ::capnp::bounded<18>() * ::capnp::ELEMENTS);
+}
+
+inline bool SlcCruiseEvent::TeslaStockCruise::Builder::getBrakeHandoff() {
+  return _builder.getDataField<bool>(
+      ::capnp::bounded<18>() * ::capnp::ELEMENTS);
+}
+inline void SlcCruiseEvent::TeslaStockCruise::Builder::setBrakeHandoff(bool value) {
+  _builder.setDataField<bool>(
+      ::capnp::bounded<18>() * ::capnp::ELEMENTS, value);
 }
 
 inline  ::uint16_t SlcCruiseEvent::TrafficModeGesture::Reader::getVersion() const {
