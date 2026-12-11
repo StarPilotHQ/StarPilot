@@ -91,6 +91,8 @@ assert.deepEqual(vm.state.draft.layouts, savedLayouts)
 assert.equal(validDocument(vm.state.draft, data.metadata), true)
 assert.equal(validDocument({...vm.state.draft, centerSpeedDisplay: 'true'}, data.metadata), false)
 assert.equal(validDocument({...vm.state.draft, reduceMotion: 'true'}, data.metadata), false)
+assert.equal(validDocument({...vm.state.draft, mapNorthUp: true}, data.metadata), true)
+assert.equal(validDocument({...vm.state.draft, mapNorthUp: 'true'}, data.metadata), false)
 const malformedShelves = structuredClone(data)
 malformedShelves.metadata.profiles.large.quickSelectShelves[0].width = NaN
 assert.equal(validSnapshot(malformedShelves), false)

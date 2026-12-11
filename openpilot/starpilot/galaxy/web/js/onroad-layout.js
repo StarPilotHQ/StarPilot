@@ -1336,6 +1336,16 @@ export const OnroadLayoutPage = {
       this.state.notice = ''
       showDraftChange()
     },
+    setMapNorthUp(enabled) {
+      if (this.projection) return this.setProjectionDisplay('mapNorthUp', enabled ? 'On' : 'Off')
+      if (!this.editable || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) this.state.draft.mapNorthUp = true
+      else delete this.state.draft.mapNorthUp
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
     setBlindSpotLaneShading(enabled) {
       if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
       const before = clone(this.state.draft)

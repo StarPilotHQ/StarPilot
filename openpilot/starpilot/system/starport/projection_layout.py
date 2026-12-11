@@ -161,7 +161,7 @@ def layout_metadata_for_viewport(viewport):
 DISPLAY_DEFAULTS = {'blindSpotBorder': False, 'signalBorder': False, 'blindSpotCamera': False,
                     'hidePersonalityAlerts': False, 'wheelPedalFeedback': False,
                     'leadIndicator': False, 'leadInfo': 'Off', 'speedSources': False,
-                    'speedSourcesCard': False, 'speedAlign': 'left', 'showMaxSpeed': True}
+                    'speedSourcesCard': False, 'speedAlign': 'left', 'showMaxSpeed': True, 'mapNorthUp': False}
 # Lead info shown below the lead line, in LeadInfoMode order.
 LEAD_INFO_CHOICES = ('Off', 'Distance', 'Speed', 'Relative speed')
 
@@ -508,7 +508,7 @@ def projection_customization(document, base_customization):
   for key, placement in document['widgets'].items():
     dx, dy = shifts.get(key, (0, 0))
     result['layouts']['large'][key] = {**placement, 'x': placement['x'] - dx, 'y': placement['y'] - dy}
-  for key in ('speedSources', 'speedSourcesCard', 'speedAlign', 'showMaxSpeed'):
+  for key in ('speedSources', 'speedSourcesCard', 'speedAlign', 'showMaxSpeed', 'mapNorthUp'):
     if key in document:
       result[key] = document[key]
   return result

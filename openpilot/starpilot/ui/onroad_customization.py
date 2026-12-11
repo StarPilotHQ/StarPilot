@@ -632,6 +632,10 @@ def validate_document(value):
     fields.add('blindSpotLaneShading')
     if type(value['blindSpotLaneShading']) is not bool:
       raise ValueError('Invalid blind-spot lane shading preference')
+  if 'mapNorthUp' in value:
+    fields.add('mapNorthUp')
+    if type(value['mapNorthUp']) is not bool:
+      raise ValueError('Invalid map orientation preference')
   if 'showMaxSpeed' in value:
     fields.add('showMaxSpeed')
     if type(value['showMaxSpeed']) is not bool:
@@ -883,6 +887,8 @@ def validate_document(value):
     result['clock24Hour'] = value['clock24Hour']
   if value.get('blindSpotLaneShading') is True:
     result['blindSpotLaneShading'] = True
+  if value.get('mapNorthUp') is True:
+    result['mapNorthUp'] = True
   if value.get('navAutoHide') is True:
     result['navAutoHide'] = True
   if value.get('navPopout') == 'pill':

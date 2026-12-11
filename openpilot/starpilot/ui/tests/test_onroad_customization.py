@@ -59,6 +59,15 @@ def test_torque_bar_keeps_its_familiar_customization_label():
     assert profile['widgets']['torque_bar']['label'] == 'Torque bar'
 
 
+def test_map_north_up_is_kept_only_when_on_and_must_be_boolean():
+  assert 'mapNorthUp' not in default_document()
+  assert validate_document({**default_document(), 'mapNorthUp': True})['mapNorthUp'] is True
+  assert 'mapNorthUp' not in validate_document({**default_document(), 'mapNorthUp': False})
+  for bad in (1, 'true', None):
+    with pytest.raises(ValueError):
+      validate_document({**default_document(), 'mapNorthUp': bad})
+
+
 def test_v12_portrait_upgrade_preserves_preferences_and_is_idempotent():
   import copy
   old = default_document()

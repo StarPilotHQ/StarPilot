@@ -387,6 +387,7 @@ class ProjectionOnroad:
     from openpilot.starpilot.system.starport.projection_favorites import destination_label
     data = self.map_feed.read(self.native.ui_state.sm, navigation_requested=requested,
                               destination=destination_label(document) if document is not None else None)
+    self.map.north_up = self.customization.get('mapNorthUp') is True
     self.map.prepare(data, placed['width'], placed['height'])
 
   def _map_layer(self, rect, state):

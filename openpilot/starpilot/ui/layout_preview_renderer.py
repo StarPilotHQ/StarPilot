@@ -320,6 +320,7 @@ class _Canvas:
     placed = self._map_placement(state) if self.map is not None else None
     if placed is not None and self.map is not None:
       from openpilot.starpilot.ui.onroad_map import sample_input
+      self.map.north_up = state.customization.get("mapNorthUp") is True
       self.map.prepare(sample_input(), placed["width"], placed["height"])  # offscreen, before the preview target
     rl.begin_texture_mode(self.target)
     try:
