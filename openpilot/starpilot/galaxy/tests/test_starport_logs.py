@@ -75,7 +75,18 @@ class StarPortLogsReaderTest(unittest.TestCase):
 
   def test_missing_directory_is_an_empty_listing(self):
     reader = StarPortLogs(self.root / "absent")
-    self.assertEqual(reader.list(), {"schemaVersion": 1, "sessions": [], "others": []})
+    self.assertEqual(reader.list(), {"schemaVersion": 1, "sessions": [], "others": [], "view3d": []})
+
+  def test_3d_live_view_log_is_listed_on_its_own_served_and_bundled(self):
+    (self.logs / "view3d.jsonl").write_text('{"event":"view_stats"}\n')
+    (self.logs / "view3d.1.jsonl").write_text('{"event":"view_start"}\n')
+    listing = self.reader.list()
+    self.assertEqual(sorted(item["name"] for item in listing["view3d"]), ["view3d.1.jsonl", "view3d.jsonl"])
+    self.assertNotIn("view3d.jsonl", [item["name"] for item in listing["others"]])
+    self.assertEqual(self.reader.file("view3d.jsonl"), ("view3d.jsonl", b'{"event":"view_stats"}\n'))
+    with zipfile.ZipFile(io.BytesIO(self.reader.bundle()[1])) as archive:
+      self.assertIn("logs/view3d.jsonl", archive.namelist())
+      self.assertIn("logs/view3d.1.jsonl", archive.namelist())
 
 
 class StarPortLogsHTTPTest(unittest.TestCase):

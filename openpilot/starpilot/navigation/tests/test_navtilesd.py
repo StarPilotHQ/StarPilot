@@ -458,3 +458,44 @@ def test_building_prefetch_retries_after_a_blocked_fetch(tmp_path, monkeypatch):
   d.clock.now += navtilesd.NETWORK_BACKOFF_S + 1
   run(d, env)
   assert d.building_route[0] in stored_buildings(d)
+
+
+def test_fetch_failures_log_once_per_change_and_stats_sum_a_window(tmp_path, monkeypatch):
+  lines = []
+
+  class Log:
+    def warning(self, *args):
+      lines.append(("warning", args[0] % args[1:]))
+
+    def event(self, name, **values):
+      lines.append((name, values))
+
+  monkeypatch.setattr(navtilesd, "_cloudlog", Log)
+  clock = Clock()
+  session = Session(status=503)
+  d = daemon(tmp_path, session, clock)
+  assert d.fetcher.fetch(TileKey(14, 0, 0), "pk.test") is None
+  clock.now += navtilesd.SERVER_BACKOFF_S + 1
+  assert d.fetcher.fetch(TileKey(14, 0, 1), "pk.test") is None
+  assert [line for kind, line in lines if kind == "warning"] == ["navtilesd: map tile downloads paused (server: HTTP 503), retry in 30 s"]
+  clock.now += navtilesd.SERVER_BACKOFF_S + 1
+  session.status = 200
+  assert d.fetcher.fetch(TileKey(14, 0, 2), "pk.test") is not None
+  assert lines[-1] == ("warning", "navtilesd: map tile downloads working again after server")
+  session.body = b"\xff\xff not a tile"
+  assert d.fetcher.fetch(TileKey(14, 0, 3), "pk.test") is None
+  assert lines[-1][1].startswith("navtilesd: road tile 14/0/3 unreadable:")
+  env = Environment(network="wifi")
+  clock.now = d.last_stats + navtilesd.STATS_INTERVAL_S - 1
+  d.log_stats(env)
+  assert lines[-1][0] == "warning", "nothing before the interval"
+  clock.now = d.last_stats + navtilesd.STATS_INTERVAL_S
+  d.log_stats(env)
+  name, values = lines[-1]
+  assert name == "navtilesd_stats"
+  assert values["requests"] == 4 and values["stored"] == 1 and values["failed"] == 3 and values["empty"] == 0
+  assert values["network"] == "wifi" and values["failure"] is None and "ms_mean" in values and "ms_total" not in values
+  clock.now += navtilesd.STATS_INTERVAL_S
+  count = len(lines)
+  d.log_stats(env)
+  assert len(lines) == count, "a quiet window logs nothing"

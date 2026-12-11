@@ -36,6 +36,7 @@ from openpilot.selfdrive.ui.onroad import birds_eye_fuse as bef
 from openpilot.selfdrive.ui.onroad import birds_eye_gpu as beg
 from openpilot.selfdrive.ui.onroad import birds_eye_math as bem
 from openpilot.selfdrive.ui.onroad.birds_eye_objects import ObjectLayer
+from openpilot.selfdrive.ui.onroad.birds_eye_stats import ViewStats
 from openpilot.starpilot.navigation import scenery as _scenery
 from openpilot.starpilot.render_objects.classes import CYCLIST, HYDRANT, PERSON, STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
 from openpilot.starpilot.ui.raylib import native_library_path, rl
@@ -198,6 +199,8 @@ def _gpu() -> _Gpu3d | None:
     except (OSError, AttributeError):
       from openpilot.common.swaglog import cloudlog
       cloudlog.exception("3D drive render: no GPU vertex buffers, buildings off")
+      from openpilot.starpilot.ui import view3d_log
+      view3d_log.exception("view_error", what="no GPU vertex buffers, buildings off")
       _gpu3d = False
   return _gpu3d or None
 
@@ -219,6 +222,8 @@ def _gpu_pass() -> beg.GpuPass | None:
     except (OSError, AttributeError, RuntimeError):
       from openpilot.common.swaglog import cloudlog
       cloudlog.exception("3D drive render: GPU pass unavailable, drawing through raylib's batch")
+      from openpilot.starpilot.ui import view3d_log
+      view3d_log.exception("view_error", what="GPU pass unavailable")
       _gpu_pass_state = False
   return _gpu_pass_state or None
 
@@ -1178,6 +1183,10 @@ class BirdsEyeRenderer(Widget):
     self._control_xy: list = []
     self._profile_file = os.getenv('BIRDS_EYE_PROFILE')
     self._frame_times = []
+    self.stats = ViewStats()
+    self._fuse_amount = 0.0
+    self._log_state: tuple | None = None
+    self._log_state_at = -math.inf
     if self._profile_file:
       import cProfile
       self._profiler = cProfile.Profile()
@@ -1400,9 +1409,58 @@ class BirdsEyeRenderer(Widget):
         self._profiler.clear()
         self._frame_times.clear()
     else:
+      start = time.perf_counter()
       self._render_frame(rect)
+      self._count_frame((time.perf_counter() - start) * 1000)
+
+  def _count_frame(self, ms: float) -> None:
+    from openpilot.starpilot.ui import view3d_log
+    try:
+      if self._log_state is None:
+        self._log_start(view3d_log)
+      underlay = self.map_underlay
+      held = getattr(self, '_tiles_held', None)
+      fix = getattr(underlay, '_car', None) is not None
+      fused = self._fuse_amount > 0.0
+      scene = self.scene
+      report = self.stats.frame(ms, map_fix=fix, map_locked=self._map_locked, map_fused=fused,
+                                tiles=len(self._map_placed) if fix else 0,
+                                buildings=len(held[2]) if held is not None and held[1] is underlay else 0,
+                                objects=len(self.objects.shown), scene_valid=bool(scene.valid), car_fresh=self._car_fresh,
+                                leads=len(scene.leads or ()))
+      state = (fix, self._map_locked, fused, bool(scene.valid), self.objects.failed)
+      now = self.clock()
+      if state != self._log_state and now - self._log_state_at >= 1.0:
+        self._log_state, self._log_state_at = state, now
+        view3d_log.write("view_state", map_fix=fix, map_locked=self._map_locked, map_fused=fused, model_road=bool(scene.valid),
+                         objects_failed=self.objects.failed, map_shift_m=round(self._map_shift[0], 2),
+                         map_turn_deg=round(math.degrees(self._map_shift[1]), 2), v_ego=round(scene.v_ego or 0.0, 1))
+      if report is not None:
+        from openpilot.common.swaglog import cloudlog
+        gpu = bool(self.gpu_render and _gpu_pass_state)
+        cloudlog.event("birds_eye_stats", gpu=gpu, **report)
+        view3d_log.write("view_stats", gpu=gpu, **report)
+    except Exception:
+      self.stats.reset(self.clock())
+
+  def _log_start(self, view3d_log) -> None:
+    self._log_state = ()
+    cfg = self.config
+    settings = {}
+    try:
+      from openpilot.common.params import Params
+      from openpilot.starpilot.ui.render_objects import saved
+      params = Params()
+      settings = {"objects_setting": saved(params), "chestnut_active": params.get_bool("ChestnutActive")}
+    except Exception:
+      pass
+    view3d_log.write("view_start", **view3d_log.versions(), **settings, gpu_render=bool(self.gpu_render),
+                     map_underlay=self.map_underlay is not None, metric=self.metric, speed_zoom=self.speed_zoom,
+                     road_style=self.road_style, panel=self.panel,
+                     config={k: v for k, v in vars(cfg).items() if isinstance(v, (int, float, bool, str))})
 
   def _render_frame(self, rect):
+    self._fuse_amount = 0.0
     if self.source is not None:
       sm, started_frame = self.source()
       self.poll(sm, started_frame)
@@ -1868,6 +1926,7 @@ class BirdsEyeRenderer(Widget):
       return scene
     at, centre, along = geometry
     amount = round(self._ease('map_fuse', 1.0) * self._map_vis, 1)
+    self._fuse_amount = amount
     if amount <= 0.0:
       return scene
     if self._blended[0] != (key, amount):
@@ -2820,6 +2879,8 @@ class BirdsEyeRenderer(Widget):
     except Exception:
       from openpilot.common.swaglog import cloudlog
       cloudlog.exception("3D navigation data unavailable")
+      from openpilot.starpilot.ui import view3d_log
+      view3d_log.exception("view_error", what="3D navigation data unavailable")
       self._map_retry_at = self.clock() + 2.0
       self._map_locked = False
       self._map_vis = 0.0

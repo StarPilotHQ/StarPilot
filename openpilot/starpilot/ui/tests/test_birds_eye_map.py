@@ -371,3 +371,26 @@ def test_places_and_bus_stops_show_nearest_first_within_reach():
   assert len(found) == ber.PLACE_SIGNS
   view._map_vis = 0.0
   assert view._place_list(SimpleNamespace(x_max=200.0)) == []
+
+
+def test_building_reader_logs_unreadable_tiles_and_decode_cost(tmp_path, monkeypatch):
+  import time as _time
+  from openpilot.starpilot.navigation.building_tiles import tile_path
+  from openpilot.starpilot.navigation.road_tiles import TileKey
+  from openpilot.starpilot.ui import birds_eye_map
+  warnings, events = [], []
+  monkeypatch.setattr(birds_eye_map, "_log_warning", lambda *args: warnings.append(args[0] % args[1:]))
+  monkeypatch.setattr(birds_eye_map, "_log_event", lambda name, **values: events.append((name, values)))
+  path = tile_path(tmp_path, TileKey(15, 1, 2))
+  path.parent.mkdir(parents=True, exist_ok=True)
+  path.write_bytes(b"not a tile")
+  reader = birds_eye_map.BuildingReader(tmp_path)
+  try:
+    reader.want(((15, 1, 2),))
+    deadline = _time.monotonic() + 5.0
+    while not events and _time.monotonic() < deadline:
+      _time.sleep(0.01)
+  finally:
+    reader.close()
+  assert len(warnings) == 1 and warnings[0].startswith("3D view building tile (15, 1, 2) unreadable:")
+  assert events == [("birds_eye_building_tiles", {"decoded": 0, "failed": 1, "slowest_ms": 0.0, "held": 0})]

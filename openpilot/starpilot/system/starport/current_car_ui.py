@@ -158,6 +158,7 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
   placement = RendererPlacement(core=BACKGROUND_RENDER_CORES, report=lambda event: print(json.dumps(event), flush=True))
   placement.start()
 
+  from openpilot.starpilot.ui import view3d_log
   os.environ['BIG'] = '1'
   os.environ['STARPILOT_PROJECTION_READ_ONLY'] = '1'
   stopped = False
@@ -259,6 +260,9 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
     pipeline = f"{pixel_format_name}, {'async' if readback.asynchronous else 'sync'} readback"
     print(f"car view pipeline: {pipeline}", flush=True)
     print(f"car view content: {stream_content}", flush=True)
+    view3d_log.set_process("starport_renderer")
+    view3d_log.write("liveview_renderer_start", pipeline=pipeline, content=stream_content, width=request.width,
+                     height=request.height, interval_ms=request.interval_us / 1000)
     from openpilot.starpilot.system.starport import identity as identity_store
     from openpilot.starpilot.system.starport.render_profile import RenderPipelineSummary, RenderSampler, RenderSummary
     config = identity_store.load_config()
@@ -429,6 +433,7 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
       report = summary.frame_done(frame_began, time.monotonic(), camera_paced=camera_paced)
       if report is not None:
         print(json.dumps(report), flush=True)  # car_ui.log: one line per window, copied off with the other logs
+        view3d_log.write("liveview_render_stats", **{k: v for k, v in report.items() if k != "event"})
         if sampler is not None:
           sampler.summary = {**(sampler.summary or {}), **report}
       gui_app._frame += 1

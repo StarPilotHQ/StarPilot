@@ -15,7 +15,7 @@ export class StarPortLogsFeed {
   }
 
   clear() {
-    this.publish({ sessions: [], others: [], status: "idle", error: "" })
+    this.publish({ sessions: [], others: [], view3d: [], status: "idle", error: "" })
   }
 
   stop() {
@@ -61,10 +61,10 @@ export class StarPortLogsFeed {
       if (!response.ok) throw new Error("StarPort logs are unavailable")
       const body = await response.json()
       if (!current()) return
-      this.publish({ sessions: body.sessions ?? [], others: body.others ?? [], status: "ready", error: "" })
+      this.publish({ sessions: body.sessions ?? [], others: body.others ?? [], view3d: body.view3d ?? [], status: "ready", error: "" })
     } catch (error) {
       if (!current() || error?.name === "AbortError") return
-      this.publish({ sessions: [], others: [], status: "unavailable", error: error?.message || "StarPort logs are unavailable" })
+      this.publish({ sessions: [], others: [], view3d: [], status: "unavailable", error: error?.message || "StarPort logs are unavailable" })
     }
   }
 }

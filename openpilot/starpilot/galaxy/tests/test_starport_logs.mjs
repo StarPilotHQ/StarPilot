@@ -21,7 +21,7 @@ assert.equal(outcomeLabel("failed: RFCOMM: timed out"), "Failed: RFCOMM: timed o
 assert.equal(outcomeLabel(""), "Unknown")
 
 const listing = { schemaVersion: 1, sessions: [{ name: "session-000002-x.jsonl", size: 10, modifiedAt: 100, outcome: "projected", car: "Honda Civic" }],
-  others: [{ name: "car_ui.log", size: 5, modifiedAt: 90 }] }
+  others: [{ name: "car_ui.log", size: 5, modifiedAt: 90 }], view3d: [{ name: "view3d.jsonl", size: 7, modifiedAt: 95 }] }
 
 const normal = fixture()
 normal.feed.start()
@@ -31,11 +31,13 @@ await normal.reply(0, listing)
 assert.equal(normal.states.at(-1).status, "ready")
 assert.deepEqual(normal.states.at(-1).sessions, listing.sessions)
 assert.deepEqual(normal.states.at(-1).others, listing.others)
+assert.deepEqual(normal.states.at(-1).view3d, listing.view3d)
 normal.feed.load()
 assert.equal(normal.requests[1].url, "./api/starport/logs")
 normal.feed.stop()
 assert.equal(normal.requests[1].signal.aborted, true)
 assert.deepEqual(normal.states.at(-1).sessions, [])
+assert.deepEqual(normal.states.at(-1).view3d, [])
 
 const stale = fixture()
 stale.feed.start()

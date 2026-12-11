@@ -242,6 +242,26 @@ def building_mesh(tile) -> BuildingMesh:
                       controls=controls, scenery=extras)
 
 
+def _log_warning(*args) -> None:
+  try:
+    from openpilot.common.swaglog import cloudlog
+    from openpilot.starpilot.ui import view3d_log
+    cloudlog.warning(*args)
+    view3d_log.write("tile_error", message=args[0] % args[1:])
+  except Exception:
+    pass
+
+
+def _log_event(name: str, **values) -> None:
+  try:
+    from openpilot.common.swaglog import cloudlog
+    from openpilot.starpilot.ui import view3d_log
+    cloudlog.event(name, **values)
+    view3d_log.write(name, **values)
+  except Exception:
+    pass
+
+
 class BuildingReader:
   """Building tiles from disk around the car, decoded and meshed on a worker thread."""
 
@@ -273,6 +293,7 @@ class BuildingReader:
         if self._stopped:
           return
         wanted = self._wanted
+      decoded, failed, slowest = 0, 0, 0.0
       for key in wanted:
         path = tile_path(self.root, TileKey(*key))
         try:
@@ -284,12 +305,20 @@ class BuildingReader:
         self._tried[key] = mtime
         if mtime < 0:
           continue
+        started = time.perf_counter()
         try:
           mesh = building_mesh(decode_building_tile(TileKey(*key), path.read_bytes()))
-        except Exception:
+        except Exception as error:
+          failed += 1
+          _log_warning("3D view building tile %s unreadable: %s: %s", key, type(error).__name__, error)
           continue
+        decoded += 1
+        slowest = max(slowest, time.perf_counter() - started)
         with self._lock:
           self.meshes[key] = mesh
+      if decoded or failed:
+        _log_event("birds_eye_building_tiles", decoded=decoded, failed=failed, slowest_ms=round(slowest * 1000, 1),
+                   held=len(self.meshes))
       with self._lock:
         self._tried = {key: stamp for key, stamp in self._tried.items() if key in self._wanted}
         for key in [k for k in self.meshes if k not in self._wanted]:

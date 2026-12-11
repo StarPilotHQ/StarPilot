@@ -47,6 +47,8 @@ class DriveRenderLayer:
         self._failed = True
         from openpilot.common.swaglog import cloudlog
         cloudlog.exception("3D drive render unavailable on the comma display; showing the camera")
+        from openpilot.starpilot.ui import view3d_log
+        view3d_log.exception("view_error", what="unavailable on the comma display")
     return self.view is not None
 
   def render(self, content, state) -> None:
@@ -123,6 +125,8 @@ class DriveRenderLayer:
     self.close()
     from openpilot.common.swaglog import cloudlog
     cloudlog.exception("3D drive render failed on the comma display; showing the camera")
+    from openpilot.starpilot.ui import view3d_log
+    view3d_log.exception("view_error", what="failed on the comma display")
 
   def _release_target(self) -> None:
     target, self._target, self._target_size = self._target, None, None

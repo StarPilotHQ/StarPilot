@@ -31,6 +31,10 @@ OUTPUT_TAIL_LINES = 40
 OUTPUT_TAIL_BYTES = 8192
 
 
+def previous_log(path: Path) -> Path:
+  return path.with_name(f"{path.stem}.1{path.suffix}")
+
+
 class UnavailableFrames:
   def demand(self, seconds: float = 1.0) -> None: pass
   def release_demand(self) -> None: pass
@@ -84,6 +88,11 @@ class ViewSource:
       if self.renderer_log is not None:
         try:
           self.renderer_log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+          try:
+            if self.renderer_log.stat().st_size:
+              os.replace(self.renderer_log, previous_log(self.renderer_log))
+          except OSError:
+            pass
           output = open(self.renderer_log, "w")
         except OSError:
           output = subprocess.DEVNULL

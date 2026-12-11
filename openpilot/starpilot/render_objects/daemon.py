@@ -49,6 +49,7 @@ EXEC_SPIKE_S = 0.015        # one driving model frame this much over its baselin
 LOAD_RETRY_S = 60.0
 LOAD_ATTEMPTS = 3
 LITTLE_CORES = (0, 1, 2)
+STATS_S = 30.0
 
 
 def _configure_process() -> None:
@@ -200,6 +201,9 @@ class ExecWatch:
     self.recent.append(exec_time)
     self.peak = max(self.peak, exec_time)
 
+  def mean(self) -> float | None:
+    return float(np.mean(self.recent)) if self.recent else None
+
   def slowed(self) -> bool:
     if self.baseline is None or len(self.recent) < EXEC_WINDOW // 2:
       return False
@@ -207,6 +211,10 @@ class ExecWatch:
 
   def spiked(self) -> bool:
     return self.baseline is not None and self.peak > self.baseline + EXEC_SPIKE_S
+
+
+def _ms(seconds: float | None) -> float | None:
+  return round(seconds * 1000, 1) if seconds is not None else None
 
 
 class Shedder:
@@ -260,6 +268,18 @@ class Shedder:
       return "dm_slower"
     return ""
 
+  def readings(self, device_state, model_data) -> dict:
+    """What check() looked at, for the log line that says why it paused."""
+    out = {"model_ms": _ms(self.model.mean()), "model_base_ms": _ms(self.model.baseline),
+           "dm_ms": _ms(self.dm.mean()), "dm_base_ms": _ms(self.dm.baseline)}
+    if device_state is not None:
+      little = [c for i, c in enumerate(device_state.cpuUsagePercent) if i in LITTLE_CORES]
+      out.update(thermal=str(device_state.thermalStatus), memory_pct=int(device_state.memoryUsagePercent),
+                 little_cpu_pct=round(sum(little) / len(little)) if little else None)
+    if model_data is not None:
+      out["frame_drop_pct"] = round(float(model_data.frameDropPerc), 2)
+    return out
+
   def paused(self) -> bool:
     return self.off_for_drive or self.clock() < self.until
 
@@ -275,6 +295,38 @@ class Shedder:
       self.history.popleft()
     if len(self.history) >= SHED_LIMIT or reason == "model_spike":
       self.off_for_drive = True
+
+
+class RunStats:
+  """Detector runs over the last STATS_S, as one log line."""
+
+  def __init__(self, now: float, interval: float = STATS_S):
+    self.interval = interval
+    self.reset(now)
+
+  def reset(self, now: float) -> None:
+    self.started = now
+    self.runs: list[float] = []
+    self.objects = 0
+    self.objects_max = 0
+    self.stale = 0
+    self.paused_s = 0.0
+
+  def run(self, run_s: float, objects: int) -> None:
+    self.runs.append(run_s)
+    self.objects += objects
+    self.objects_max = max(self.objects_max, objects)
+
+  def report(self, now: float) -> dict | None:
+    if now - self.started < self.interval:
+      return None
+    runs = sorted(self.runs)
+    out = {"window_s": round(now - self.started), "runs": len(runs), "stale_frames": self.stale,
+           "paused_s": round(self.paused_s), "objects_max": self.objects_max,
+           "objects_mean": round(self.objects / len(runs), 1) if runs else None,
+           "run_ms_p50": _ms(runs[len(runs) // 2]) if runs else None, "run_ms_max": _ms(runs[-1]) if runs else None}
+    self.reset(now)
+    return out
 
 
 def _frame(client):
@@ -310,7 +362,12 @@ def main() -> None:
   from msgq.visionipc import VisionIpcClient
   from openpilot.common.params import Params
   from openpilot.common.swaglog import cloudlog
+  from openpilot.starpilot.ui import view3d_log
 
+  view3d_log.set_process("render_objectsd")
+  view3d_log.write("detector_start", **view3d_log.versions(), pieces_per_frame=PIECES_PER_FRAME, gpu_window_ms=GPU_WINDOW_S * 1000, gpu_priority=GPU_PRIORITY,
+                   shed_s=SHED_S, shed_limit=SHED_LIMIT, memory_limit=MEMORY_LIMIT, cpu_limit=CPU_LIMIT, cpu_hold_s=CPU_HOLD_S,
+                   frame_drop_limit=FRAME_DROP_LIMIT, exec_rise=EXEC_RISE, exec_spike_ms=EXEC_SPIKE_S * 1000)
   _configure_process()
   try:
     import cv2
@@ -330,11 +387,24 @@ def main() -> None:
   ok = False
   pending = None
   dm_done = False
+  gpu_s = 0.0
   shed_note = 0.0
+  stats = RunStats(time.monotonic())
+  was_ok = None
+  was_paused = False
+  last_loop = time.monotonic()
   channel.clear()
   while True:
     sm.update(20 if pending is not None else 0)
     now = time.monotonic()
+    if was_paused:
+      stats.paused_s += now - last_loop
+    last_loop = now
+    if ok and runner is not None and (report := stats.report(now)) is not None:
+      report.update(off_for_drive=shedder.off_for_drive, **shedder.readings(
+        sm["deviceState"] if sm.seen["deviceState"] else None, sm["drivingModelData"] if sm.seen["drivingModelData"] else None))
+      cloudlog.event("render_objectsd_stats", **report)
+      view3d_log.write("detector_stats", **report)
     if sm.updated["extrinsicsCalibration"]:
       calib = list(sm["extrinsicsCalibration"].rpyCalib)
       if len(calib) == 3 and all(math.isfinite(a) for a in calib):
@@ -355,6 +425,11 @@ def main() -> None:
         ok = False
       if not ok:
         channel.clear()
+      if ok != was_ok:
+        was_ok = ok
+        cloudlog.warning("render_objectsd: %s", "allowed" if ok else "off (toggle off or not on the Chestnut model)")
+        view3d_log.write("detector_allowed" if ok else "detector_off", why="" if ok else "toggle off or not on the Chestnut model")
+        stats.reset(now)
     if not ok or shedder.off_for_drive:
       pending = None
       if runner is not None:
@@ -367,20 +442,33 @@ def main() -> None:
         continue
       attempts += 1
       try:
+        load_t0 = time.monotonic()
         runner = Runner(verified_pieces())
         _pin_threads()
-        cloudlog.warning("render_objectsd: detector loaded")
+        cloudlog.warning("render_objectsd: detector loaded in %.1f s", time.monotonic() - load_t0)
+        view3d_log.write("detector_loaded", load_s=round(time.monotonic() - load_t0, 1))
+        stats.reset(time.monotonic())
       except Exception:
-        cloudlog.exception("render_objectsd: detector unavailable")
+        cloudlog.exception("render_objectsd: detector unavailable (attempt %d of %d)", attempts, LOAD_ATTEMPTS)
+        view3d_log.exception("detector_load_failed", attempt=attempts, of=LOAD_ATTEMPTS)
         runner = None
         next_load = now + LOAD_RETRY_S
         continue
-    reason = shedder.check(sm["deviceState"] if sm.seen["deviceState"] else None,
-                           sm["drivingModelData"] if sm.seen["drivingModelData"] else None)
+    device_state = sm["deviceState"] if sm.seen["deviceState"] else None
+    model_data = sm["drivingModelData"] if sm.seen["drivingModelData"] else None
+    reason = shedder.check(device_state, model_data)
     if reason and not shedder.paused():
+      readings = shedder.readings(device_state, model_data)
       shedder.shed(reason)
-      cloudlog.warning("render_objectsd: paused (%s)%s", reason, ", off for this drive" if shedder.off_for_drive else "")
-    if shedder.paused():
+      paused_info = {"reason": reason, "off_for_drive": shedder.off_for_drive, "pauses_10min": len(shedder.history), **readings}
+      cloudlog.warning({"event": "render_objectsd_paused", **paused_info})
+      view3d_log.write("detector_paused", **paused_info)
+    paused = shedder.paused()
+    if was_paused and not paused:
+      cloudlog.warning("render_objectsd: resumed after %s pause", shedder.reason)
+      view3d_log.write("detector_resumed", after=shedder.reason)
+    was_paused = paused
+    if paused:
       pending = None
       runner.next = len(runner.pieces)
       if now >= shed_note:
@@ -401,6 +489,7 @@ def main() -> None:
           continue
         y, uv, frame_id, eof_ns = got
         if eof_ns > 0 and time.monotonic_ns() - eof_ns > MAX_FRAME_AGE_NS:
+          stats.stale += 1
           continue
         if camera is None or (camera.width, camera.height) != (y.shape[1], y.shape[0]):
           camera = Camera(y.shape[1], y.shape[0], rpy)
@@ -417,9 +506,12 @@ def main() -> None:
         continue
       if not runner.busy:
         runner.start()
+        gpu_s = 0.0
+      step_t0 = time.monotonic()
       for _ in range(PIECES_PER_FRAME):
         if time.monotonic_ns() - sm.logMonoTime["driverStateV2"] > GPU_WINDOW_S * 1e9 or runner.step():
           break
+      gpu_s += time.monotonic() - step_t0
       if runner.busy:
         continue
       cls, reg = runner.result()
@@ -429,10 +521,12 @@ def main() -> None:
         place = frame_camera.place(box)
         if place is not None:
           seen.append(channel.Seen(box.cls, box.score, *ego.apply(*place)))
+      stats.run(gpu_s, len(seen))
       channel.publish(seen, stamp_ns=time.monotonic_ns(), frame_id=frame_id)
       pending = None
     except Exception:
       cloudlog.exception("render_objectsd: detection failed")
+      view3d_log.exception("detector_error")
       channel.clear()
       pending = None
       runner.next = len(runner.pieces)

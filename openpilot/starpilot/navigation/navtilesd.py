@@ -51,6 +51,21 @@ BUDGET_RECHECK_S = 3600.0
 BUILDING_ROUTE_LIMIT = 400                                    # z15 tiles along the start of the route
 BUILDING_AREA_MAX_KM = 15.0                                   # building tiles only this far from an area's centre
 BUILDING_PREFETCH_MAX_BYTES = building_tiles.STORE_MAX_BYTES * 3 // 4  # room left for the tiles around the car
+STATS_INTERVAL_S = 60.0
+
+
+def _cloudlog():
+  from openpilot.common.swaglog import cloudlog
+  return cloudlog
+
+
+def _view3d(event: str, **values) -> None:
+  from openpilot.starpilot.ui import view3d_log
+  view3d_log.write(event, **values)
+
+
+def _new_window() -> dict:
+  return {"requests": 0, "stored": 0, "empty": 0, "failed": 0, "bytes": 0, "ms_total": 0.0, "ms_max": 0.0}
 
 
 @dataclass
@@ -100,14 +115,33 @@ class Fetcher:
     self.clock = clock
     self.blocked_until = 0.0
     self.failure: str | None = None
+    self.window = _new_window()
+    self.view3d = False
 
   @property
   def blocked(self) -> bool:
     return self.clock() < self.blocked_until
 
-  def _block(self, failure: str, seconds: float) -> None:
+  def _block(self, failure: str, seconds: float, detail: str = "") -> None:
+    if failure != self.failure:
+      _cloudlog().warning("navtilesd: map tile downloads paused (%s%s), retry in %d s", failure, detail, seconds)
+      if self.view3d:
+        _view3d("tiles_paused", failure=failure, detail=detail.removeprefix(": "), retry_s=seconds)
     self.failure = failure
     self.blocked_until = self.clock() + seconds
+
+  def _recovered(self) -> None:
+    if self.failure is not None:
+      _cloudlog().warning("navtilesd: map tile downloads working again after %s", self.failure)
+      if self.view3d:
+        _view3d("tiles_resumed", after=self.failure)
+    self.failure = None
+
+  def _decode_failed(self, kind: str, key: TileKey, error: Exception) -> None:
+    self.window["failed"] += 1
+    _cloudlog().warning("navtilesd: %s tile %s/%s/%s unreadable: %s: %s", kind, key.z, key.x, key.y, type(error).__name__, error)
+    if self.view3d:
+      _view3d("tile_error", message=f"downloaded {kind} tile {key.z}/{key.x}/{key.y} unreadable: {type(error).__name__}: {error}")
 
   def fetch(self, key: TileKey, token: str) -> bytes | None:
     """Encoded road tile, or None after recording why it could not be fetched."""
@@ -116,9 +150,11 @@ class Fetcher:
       return None
     try:
       roads = decode_mvt_roads(data) if data else {}
-    except (TileFormatError, OSError, EOFError, ValueError):
+    except (TileFormatError, OSError, EOFError, ValueError) as error:
+      self._decode_failed("road", key, error)
       return None
-    self.failure = None
+    self._recovered()
+    self.window["stored"] += 1
     return encode_road_tile(roads)
 
   def fetch_buildings(self, key: TileKey, token: str) -> bytes | None:
@@ -128,9 +164,11 @@ class Fetcher:
       return None
     try:
       buildings, controls, scene = building_tiles.decode_mvt_all(data) if data else ([], [], None)
-    except (TileFormatError, OSError, EOFError, ValueError):
+    except (TileFormatError, OSError, EOFError, ValueError) as error:
+      self._decode_failed("building", key, error)
       return None
-    self.failure = None
+    self._recovered()
+    self.window["stored"] += 1
     return building_tiles.encode_building_tile(buildings, controls, scene)
 
   def download(self, key: TileKey, token: str) -> bytes | None:
@@ -144,6 +182,8 @@ class Fetcher:
         return None
     if self.usage is not None:
       self.usage.add()
+    self.window["requests"] += 1
+    started = time.monotonic()
     try:
       response = self.session.get(MVT_URL.format(z=key.z, x=key.x, y=key.y), params={"access_token": token},
                                   timeout=REQUEST_TIMEOUT, stream=True)
@@ -161,21 +201,32 @@ class Fetcher:
           data = b"".join(chunks)
       finally:
         response.close()
-    except requests.RequestException:
-      self._block(FAILURE_NETWORK, NETWORK_BACKOFF_S)
+    except requests.RequestException as error:
+      self.window["failed"] += 1
+      self._block(FAILURE_NETWORK, NETWORK_BACKOFF_S, f": {type(error).__name__}")
       return None
     except TileFormatError:
+      self.window["failed"] += 1
       return None
+    finally:
+      spent_ms = (time.monotonic() - started) * 1000
+      self.window["ms_total"] += spent_ms
+      self.window["ms_max"] = max(self.window["ms_max"], spent_ms)
     if status in (401, 403):
-      self._block(FAILURE_KEY, KEY_BACKOFF_S)
+      self.window["failed"] += 1
+      self._block(FAILURE_KEY, KEY_BACKOFF_S, f": HTTP {status}")
       return None
     if status == 429 or status >= 500:
-      self._block(FAILURE_SERVER, SERVER_BACKOFF_S)
+      self.window["failed"] += 1
+      self._block(FAILURE_SERVER, SERVER_BACKOFF_S, f": HTTP {status}")
       return None
     if status in (204, 404):
+      self.window["empty"] += 1
       data = b""          # nothing mapped here (open water): store an empty tile so it is not asked again
     elif status != 200:
+      self.window["failed"] += 1
       return None
+    self.window["bytes"] += len(data)
     return data
 
 
@@ -247,6 +298,7 @@ class TileDaemon:
     self.sweep_needed = True
     self.last_area_fetch = 0.0
     self.last_status = -math.inf
+    self.last_stats = self.clock()
     self.last_trim = -math.inf
     self.no_space = False
     self.storage_retry_after = 0.0
@@ -523,6 +575,21 @@ class TileDaemon:
     self.building_bytes = building_tiles.trim(self.buildings_root)
     self.usage.flush()
 
+  def log_stats(self, env: Environment) -> None:
+    """Every STATS_INTERVAL_S that saw requests, one line: how many tiles, how long they took, what failed."""
+    now = self.clock()
+    if now - self.last_stats < STATS_INTERVAL_S:
+      return
+    self.last_stats = now
+    window, self.fetcher.window = self.fetcher.window, _new_window()
+    if not window["requests"]:
+      return
+    window["ms_mean"] = round(window.pop("ms_total") / window["requests"], 1)
+    window["ms_max"] = round(window["ms_max"], 1)
+    _cloudlog().event("navtilesd_stats", network=env.network, buildings=env.buildings, failure=self.fetcher.failure, **window)
+    if env.buildings:
+      _view3d("tiles_stats", network=env.network, failure=self.fetcher.failure, **window)
+
   def status(self, env: Environment, *, force: bool = False) -> None:
     now = self.clock()
     if not force and now - self.last_status < STATUS_INTERVAL_S:
@@ -618,6 +685,8 @@ def main() -> None:
     os.nice(10)
   except OSError:
     pass
+  from openpilot.starpilot.ui import view3d_log
+  view3d_log.set_process("navtilesd")
   daemon = TileDaemon()
   google = GoogleTiles()
   owner = NavigationOwner()
@@ -631,6 +700,7 @@ def main() -> None:
       layout_checked, map_enabled, buildings = now, _map_enabled(), _drive_render_enabled()
     env = _environment(sm, owner, map_enabled, time.monotonic_ns())
     env.buildings = buildings
+    daemon.fetcher.view3d = buildings
     daemon.plan(env)
     daemon.maintain()
     idle = False
@@ -645,6 +715,7 @@ def main() -> None:
       if wait > 0:
         time.sleep(min(wait, max(0.0, deadline - time.monotonic())))
     daemon.status(env)
+    daemon.log_stats(env)
     google.write_status()
     if idle:
       time.sleep(1.0)

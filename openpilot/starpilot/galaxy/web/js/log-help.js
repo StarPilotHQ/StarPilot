@@ -23,7 +23,7 @@ export const LOG_TOPICS = [
     placeholder: "What happened on the car screen?",
     whatWeNeed: "Try connecting to your car once first so the attempt is recorded, then describe what happened on your car screen.",
     extraHint: "",
-    attaches: "Last 20 StarPort sessions, StarPort settings, renderer logs, and masked device snapshot.",
+    attaches: "Last 20 StarPort sessions, StarPort settings, renderer logs, the 3D Live View log, and masked device snapshot.",
   },
   {
     id: "connection",
@@ -256,8 +256,10 @@ export const LogHelp = {
     return {
       selected: KINDS.includes(this.topic) ? this.topic : "starport",
       stage: { state: "idle", message: "", claimUrl: "", kind: "", available: true, fork: false, repo: "", noteLimit: NOTE_LIMIT, modelLimit: MODEL_LIMIT, error: "" },
-      starportLogs: { sessions: [], others: [], status: "idle", error: "" },
+      starportLogs: { sessions: [], others: [], view3d: [], status: "idle", error: "" },
+      view3dLogs: { sessions: [], others: [], view3d: [], status: "idle", error: "" },
       sessionsOpen: false,
+      view3dOpen: false,
       bluetooth: bluetoothConnection(),
       notes: { starport: "", connection: "", controller: "" },
       phone: "ios",
@@ -301,6 +303,10 @@ export const LogHelp = {
       publish: update => Object.assign(this.starportLogs, update),
       unauthorized: this.unauthorized,
     })
+    this.view3dFeed = new StarPortLogsFeed({
+      publish: update => Object.assign(this.view3dLogs, update),
+      unauthorized: this.unauthorized,
+    })
   },
   mounted() {
     if (this.mode === "local") this.stageClient.start()
@@ -309,6 +315,7 @@ export const LogHelp = {
     this.zipSignal?.abort()
     this.stageClient.stop()
     this.starportFeed.stop()
+    this.view3dFeed.stop()
   },
   watch: {
     topic(next) {
@@ -318,9 +325,11 @@ export const LogHelp = {
       if (next === "local") {
         this.stageClient.start()
         if (this.sessionsOpen && this.selected === "starport") this.starportFeed.start()
+        if (this.view3dOpen) this.view3dFeed.start()
       } else {
         this.stageClient.stop()
         this.starportFeed.stop()
+        this.view3dFeed.stop()
       }
     },
     selected(next) {
@@ -369,6 +378,11 @@ export const LogHelp = {
           this.zipBusy = false
         }
       }
+    },
+    onView3dToggle(event) {
+      this.view3dOpen = !!event.target?.open
+      if (this.view3dOpen && this.mode === "local") this.view3dFeed.start()
+      else this.view3dFeed.stop()
     },
     onSessionsToggle(event) {
       this.sessionsOpen = !!event.target?.open
@@ -524,6 +538,28 @@ export const LogHelp = {
             </div>
           </details>
         </template>
+      </section>
+
+      <section class="gx-card gx-panel gx-log-help__view3d" aria-labelledby="gx-log-help-view3d-title">
+        <details class="gx-log-help__sessions" @toggle="onView3dToggle">
+          <summary id="gx-log-help-view3d-title">3D Live View log</summary>
+          <div class="gx-stack gx-log-help__sessions-body">
+            <p class="gx-note">Everything behind the 3D view in one file: frame times, map tiles and how the map road lines up with the camera road, detected objects and every detector pause, Live View streaming, heat, memory and errors. The newest is view3d.jsonl; view3d.1.jsonl is the one before. Both are also in Send StarPort logs.</p>
+            <div class="gx-actions">
+              <button type="button" class="gx-btn gx-btn--tonal" @click="view3dFeed.load()"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Refresh</span></button>
+            </div>
+            <GxState v-if="view3dLogs.status === 'loading'" loading>Loading 3D Live View log…</GxState>
+            <GxNotice v-else-if="view3dLogs.status === 'unavailable'" tone="danger">{{ view3dLogs.error || '3D Live View log is unavailable.' }}</GxNotice>
+            <GxState v-else-if="view3dLogs.status === 'ready' && !view3dLogs.view3d.length">Nothing logged yet. Drive with the 3D view on Live View first.</GxState>
+            <div v-if="view3dLogs.status === 'ready' && view3dLogs.view3d.length" class="gx-starport-log-list">
+              <article v-for="log in view3dLogs.view3d" :key="log.name" class="gx-card gx-starport-log">
+                <div class="gx-starport-log__body"><strong>{{ log.name }}</strong><span>{{ reportDate(log.modifiedAt) }} · {{ reportSize(log.size) }}</span></div>
+                <a v-if="!bluetooth" class="gx-icon-btn gx-starport-log__download" :href="fileUrl(log.name)" :download="log.name" :aria-label="'Download ' + log.name" :title="'Download ' + log.name"><i class="bi bi-download" aria-hidden="true"></i></a>
+              </article>
+            </div>
+            <p v-if="bluetooth" class="gx-note">Connect over Wi-Fi to download the file, or use Send StarPort logs.</p>
+          </div>
+        </details>
       </section>
 
       <section class="gx-card gx-panel gx-log-help__discord" aria-label="Discord community support">

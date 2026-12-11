@@ -171,3 +171,28 @@ def test_nothing_that_drives_the_car_reads_the_detector():
     "openpilot/starpilot/ui/render_objects.py",
     "openpilot/starpilot/galaxy/settings.py",
   }, users
+
+
+def test_pause_readings_name_what_was_measured():
+  s = daemon.Shedder()
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.model_sample(frame, 0.020, False)
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES, daemon.EXEC_BASELINE_SAMPLES + 10):
+    s.model_sample(frame, 0.030, True)
+  out = s.readings(_device(thermal="overheated", memory=70, cpu=(30, 60, 90, 0)), SimpleNamespace(frameDropPerc=1.234))
+  assert out == {"model_ms": 30.0, "model_base_ms": 20.0, "dm_ms": None, "dm_base_ms": None, "thermal": "overheated",
+                 "memory_pct": 70, "little_cpu_pct": 60, "frame_drop_pct": 1.23}
+  assert daemon.Shedder().readings(None, None) == {"model_ms": None, "model_base_ms": None, "dm_ms": None, "dm_base_ms": None}
+
+
+def test_run_stats_summarize_a_window():
+  stats = daemon.RunStats(0.0, interval=60.0)
+  for run_s, objects in ((0.05, 2), (0.06, 5), (0.20, 0)):
+    stats.run(run_s, objects)
+  stats.stale = 4
+  stats.paused_s = 12.4
+  assert stats.report(59.0) is None
+  assert stats.report(60.0) == {"window_s": 60, "runs": 3, "stale_frames": 4, "paused_s": 12, "objects_max": 5,
+                                "objects_mean": 2.3, "run_ms_p50": 60.0, "run_ms_max": 200.0}
+  assert stats.runs == [] and stats.started == 60.0
+  assert stats.report(120.0)["run_ms_p50"] is None

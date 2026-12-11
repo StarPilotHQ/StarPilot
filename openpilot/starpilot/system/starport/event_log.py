@@ -14,6 +14,9 @@ from openpilot.starpilot.system.starport import identity as identity_store, syst
 MAX_LOG_FILES = 20
 LOG_QUEUE_MAX = 1000          # session log records waiting for the writer; past this they are dropped and counted
 STALL_CAPTURE_S = 20.0       # device logs kept from before a shared-radio stall is reported
+LIVE_VIEW_EVENTS = frozenset({"stats", "stream_stall", "projection_frame_gap", "frame_pipeline", "encoder", "encoder_fallback",
+                              "view_selected", "car_view_started", "car_view_restart", "car_view_output", "car_view_fallback",
+                              "session_ended"})
 
 
 class EventLog:
@@ -99,6 +102,9 @@ class EventLog:
     return json.dumps(record, default=str) + "\n"
 
   def __call__(self, name: str, **values) -> None:
+    if name in LIVE_VIEW_EVENTS:
+      from openpilot.starpilot.ui import view3d_log
+      view3d_log.write(f"liveview_{name}", **values)
     record = {"t": datetime.now(UTC).isoformat(timespec="milliseconds"), "event": name, "mono_s": time.monotonic(), **values}
     with self.lock:
       self.recent.append(record)

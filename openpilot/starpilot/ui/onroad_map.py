@@ -439,8 +439,11 @@ class TileReader:
         raw = self.store.read(key)
         try:
           tile = decode_road_tile(key, raw) if raw is not None else None
-        except TileFormatError:
+        except TileFormatError as error:
           tile = None
+          if key not in self._missing:
+            from openpilot.starpilot.ui import view3d_log
+            view3d_log.write("tile_error", message=f"road tile {key.z}/{key.x}/{key.y} unreadable: {error}")
         with self._lock:
           if tile is None:
             self._missing[key] = self.clock() + MISSING_RETRY_S

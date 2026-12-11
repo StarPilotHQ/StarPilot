@@ -55,6 +55,8 @@ class ObjectLayer:
       try:
         from openpilot.common.swaglog import cloudlog
         cloudlog.exception("3D view object layer failed; drawing without it")
+        from openpilot.starpilot.ui import view3d_log
+        view3d_log.exception("view_error", what="object layer failed; drawing without it")
       except Exception:
         pass
     return self.shown
