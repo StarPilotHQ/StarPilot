@@ -343,6 +343,7 @@ class MapUnderlay:
   def __init__(self, reader=None, feed=None, clock=time.monotonic, gyro=None):
     self._reader, self._feed, self.clock = reader, feed, clock
     self._gyro = gyro
+    self.vehicle_speed = None
     self._fix_seen = None
     self._fix_bearing: float | None = None
     self.decorate = None
@@ -400,6 +401,8 @@ class MapUnderlay:
     if fix.bearing is not None and math.isfinite(fix.bearing) and (speed >= MIN_BEARING_SPEED or self._bearing is None):
       target = math.radians(fix.bearing)
       delta = math.remainder(target - (self._bearing or 0.0), math.tau)
+      if self.vehicle_speed is not None and self._bearing is not None and yaw_rate is not None and abs(yaw_rate) > 0.06:
+        delta = max(-0.1, min(0.1, delta))
       tau = GYRO_BEARING_TAU_S if yaw_rate is not None else GPS_BEARING_TAU_S
       self._bearing = target if self._bearing is None else self._bearing + delta * -math.expm1(-dt / tau)
     self._bearing_at = now
@@ -423,11 +426,25 @@ class MapUnderlay:
       b = self._fix_bearing + math.remainder(self._bearing - self._fix_bearing, math.tau) / 2  # along the arc since the fix
     wx, wy = world_xy(fix.latitude, fix.longitude)
     heading = self._bearing
-    self._car = (wx, wy, ahead * math.cos(b), ahead * math.sin(b), heading)
+    north_step, east_step = ahead * math.cos(b), ahead * math.sin(b)
+    if (self._car is not None and self.vehicle_speed is not None and math.isfinite(self.vehicle_speed)
+        and 0.0 < dt <= 0.25 and yaw_rate is not None):
+      px, py, pn, pe, previous_heading = self._car
+      scale = meters_per_tile(fix.latitude)
+      mid = previous_heading + math.remainder(heading - previous_heading, math.tau) * 0.5
+      distance = max(0.0, self.vehicle_speed) * dt
+      north = (wy - py) * scale + pn + distance * math.cos(mid)
+      east = (px - wx) * scale + pe + distance * math.sin(mid)
+      error = math.hypot(north_step - north, east_step - east)
+      if 0.0 < error < 15.0:
+        weight = min(-math.expm1(-dt / 0.6), 2.4 * dt / error)
+        north_step = north + weight * (north_step - north)
+        east_step = east + weight * (east_step - east)
+    self._car = (wx, wy, north_step, east_step, heading)
     placed = []
     for anchor in list(self.geometry.values()):
-      north = (anchor.y - wy) * anchor.meters + ahead * math.cos(b)
-      east = (wx - anchor.x) * anchor.meters + ahead * math.sin(b)
+      north = (anchor.y - wy) * anchor.meters + north_step
+      east = (wx - anchor.x) * anchor.meters + east_step
       # Distance from the car to the tile's square: north in [-meters, 0], east in [0, meters].
       gap = math.hypot(max(north, 0.0, -anchor.meters - north), max(-east, 0.0, east - anchor.meters))
       if gap < NEAR_M:

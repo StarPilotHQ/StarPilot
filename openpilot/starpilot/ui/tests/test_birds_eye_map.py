@@ -394,3 +394,18 @@ def test_building_reader_logs_unreadable_tiles_and_decode_cost(tmp_path, monkeyp
     reader.close()
   assert len(warnings) == 1 and warnings[0].startswith("3D view building tile (15, 1, 2) unreadable:")
   assert events == [("birds_eye_building_tiles", {"decoded": 0, "failed": 1, "slowest_ms": 0.0, "held": 0})]
+
+
+def test_vehicle_motion_softens_small_gps_jumps_and_reacquires_after_gaps():
+  clock = _Clock()
+  feed = _Feed(_fix(bearing=0.0, speed=0.0))
+  underlay = bm.MapUnderlay(reader=_Reader([_north_south_tile()]), feed=feed, clock=clock, gyro=lambda: 0.0)
+  underlay.vehicle_speed = 5.0
+  anchor, start = underlay.update()[0]
+  feed.fix = _fix(lat=LAT + 8.0 / 111_000, bearing=0.0, speed=0.0, at=100.2)
+  clock.t = 100.2
+  _, pose = underlay.update()[0]
+  assert 1.0 < pose[0] - start[0] < 1.6
+  assert underlay.place(anchor) == pytest.approx(pose)
+  clock.t = 101.0
+  assert underlay.update()[0][1][0] - start[0] == pytest.approx(8.0, abs=0.1)

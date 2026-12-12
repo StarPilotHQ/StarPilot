@@ -373,8 +373,8 @@ PATH_GLOW_SPREAD, PATH_GLOW_ALPHA = 2.4, 0.22  # the path's halo: this many time
 SHADOW_GROW, SHADOW_SOFT, SHADOW_RADIUS = 0.12, 0.35, 0.55  # m: a car's soft shadow beyond its body, its blur, its corners
 GPU_SHADOW_ALPHA = 150
 # Detected objects (render_objectsd, a developer option). Cars are neutral so radar and model leads keep their colours.
-OBJECT_CAR = (128, 136, 150)
-OBJECT_CAR_ALPHA = 0.8
+OBJECT_CAR = (164, 173, 186)
+OBJECT_CAR_ALPHA = 0.94
 OBJECT_PERSON = (255, 168, 64)
 OBJECT_CYCLIST = (214, 120, 255)
 OBJECT_HYDRANT = (214, 44, 40)
@@ -2911,6 +2911,8 @@ class BirdsEyeRenderer(Widget):
       return []
     if tiles and getattr(underlay, 'decorate', None) is None:
       underlay.decorate = _map_cells  # each tile's draw data, built once on the tile reader's thread
+    if hasattr(underlay, 'vehicle_speed'):
+      underlay.vehicle_speed = getattr(scene, 'v_ego', None)
     placed = underlay.update()
     if placed is None:
       self._map_locked = False
