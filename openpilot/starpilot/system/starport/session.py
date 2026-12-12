@@ -22,7 +22,7 @@ import struct
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from openpilot.starpilot.system.starport.nav_status import NAVIGATION_SERVICE, parse_navigation
 from openpilot.starpilot.system.starport.touch import InputConfig, KeyTracker, TouchEvent, TouchMapper, parse_input_config
@@ -717,6 +717,7 @@ class ProjectionSession(Session):
   ACK_GRACE_TIMEOUT = 8.0
   ACK_DRAIN_SECONDS = 0.1  # before calling an ACK late, read what already arrived, for at most this long
   MAX_WINDOW = 2
+  layout_changed = False  # set when the car moves the visible area; the supervisor restarts the car view
   ack_timeout = ACK_TIMEOUT  # longer for unofficial dongles, which relay acks from the car
   nav = None
   grace_frame: float | None = None  # send time of the frame whose late ack is being waited out
@@ -1041,11 +1042,10 @@ class ProjectionSession(Session):
       elif kind == VIDEO_UI_CONFIG_REQUEST:
         if data != self.last_ui_config:
           self.last_ui_config = data
-          self.event("ui_config_request", channel=channel, insets=ui_config_insets(fields), message=describe(data),
-                     replied=mode.codec == CODEC_H265)
-        if mode.codec == CODEC_H265:
-          self.send(channel, VIDEO_UI_CONFIG_REPLY, data)
-          self.event("ui_config_replied", channel=channel, bytes=len(data))
+          insets = ui_config_insets(fields)
+          self.event("ui_config_request", channel=channel, insets=insets, message=describe(data), replied=True)
+          self._apply_insets(insets)
+        self.send(channel, VIDEO_UI_CONFIG_REPLY, data)
       else:
         self.ignored("video_ignored", channel, kind, data)
     elif channel == self.input_channel:
@@ -1112,6 +1112,26 @@ class ProjectionSession(Session):
         self.ignored("bluetooth_ignored", channel, kind, data)
     else:
       self.ignored("channel_ignored", channel, kind, data)
+
+  def _apply_insets(self, insets: dict) -> None:
+    """Split screen: the car hides part of the picture under its own panel, so draw and map touch inside the rest."""
+    mode = self.mode
+    if mode is None or len(insets) != 4:
+      return
+    left, right, top, bottom = insets["left"], insets["right"], insets["top"], insets["bottom"]
+    margin_width, margin_height = left + right, top + bottom
+    current_top = mode.content_top if mode.content_top is not None else mode.margin_height // 2
+    if min(insets.values()) < 0 or margin_width >= mode.width or margin_height != mode.margin_height or abs(top - current_top) > 1:
+      self.event("ui_config_unapplied", insets=insets)
+      return
+    current_left = mode.content_left if mode.content_left is not None else mode.margin_width // 2
+    if (margin_width, left) == (mode.margin_width, current_left):
+      return
+    self.mode = replace(mode, margin_width=margin_width, content_left=left, content_top=top)
+    self.layout_changed = True
+    if self.touch is not None:
+      self.touch_events.extend(self.touch.set_content(margin_width, margin_height, left, top))
+    self.event("layout_changed", mode=self.mode.as_dict())
 
   def _handle_focus(self, focus, unsolicited) -> None:
     was_focused = self.focused

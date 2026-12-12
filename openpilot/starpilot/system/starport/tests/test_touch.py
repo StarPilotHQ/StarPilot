@@ -208,3 +208,21 @@ def test_remembered_touchscreen_units_apply_from_the_first_touch(session):
   session.handle(3, INPUT_EVENT, packet(0, 600, 622))
   assert session.touch_events == [TouchEvent('down', .5, .5)]
   session.on_touch_units.assert_not_called()
+
+
+F150 = InputConfig((), 1920, 882)
+
+
+def test_ford_split_screen_maps_touch_into_the_narrower_picture():
+  mapper = TouchMapper(F150, 1280, 720, 0, 132, content_left=0, content_top=66)
+  mapper.content_pixels = True
+  assert mapper.set_content(390, 132, 0, 66) == []
+  assert mapper.decode(packet(0, 445, 294)) == [TouchEvent('down', .5, .5)]
+
+
+def test_ford_starting_in_split_screen_keeps_the_full_screen_touch_setup():
+  mapper = TouchMapper(F150, 1280, 720, 390, 132, content_left=0, content_top=66)
+  assert mapper.content_space and mapper.key == '1920x882@1280x720-0x132'
+  mapper.calibrating = True
+  assert mapper.decode(packet(0, round(.93 * 890), round(.90 * 588))) == []
+  assert mapper.calibrated == 'pixels'

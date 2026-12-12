@@ -1,5 +1,6 @@
 """H.265 is an opt-in for a car that offers nothing else; every car with an H.264 mode is chosen exactly as before."""
 import itertools
+from collections import deque
 
 import pytest
 
@@ -7,8 +8,8 @@ from openpilot.starpilot.system.starport import hw_encoder
 from openpilot.starpilot.system.starport.hw_encoder import HEVC_AUD, normalize_access_unit_hevc
 from openpilot.starpilot.system.starport.session import (CODEC_H264_BP, CODEC_H265, START_CODE, VIDEO_UI_CONFIG_REPLY,
                                                          VIDEO_UI_CONFIG_REQUEST, ProjectionSession, VideoMode, choose_video_mode,
-                                                         codec_config, codec_config_hevc, hevc_keyframe_summary, wire_frame,
-                                                         wire_frame_hevc)
+                                                         codec_config, codec_config_hevc, field, hevc_keyframe_summary,
+                                                         wire_frame, wire_frame_hevc)
 
 SC = b"\x00\x00\x00\x01"
 
@@ -137,29 +138,48 @@ def video_session(codec):
   session.mode = VideoMode(1, 2, 720, 1280, 60, 0, 541, codec=codec)
   session.ignored_counts = {}
   session.last_ui_config = b""
+  session.touch = None
+  session.touch_events = deque()
   session._log = lambda name, **values: events.append(name)
   return session, sent, events
 
 
-def test_h265_session_answers_the_ui_config_request_with_the_same_config():
-  session, sent, events = video_session(CODEC_H265)
+@pytest.mark.parametrize("codec", [CODEC_H265, CODEC_H264_BP])
+def test_session_answers_the_ui_config_request_with_the_same_config(codec):
+  session, sent, events = video_session(codec)
   body = ui_config_body()
   session.handle(1, VIDEO_UI_CONFIG_REQUEST, body)
   assert sent == [(1, VIDEO_UI_CONFIG_REPLY, body)]
-  assert events == ["ui_config_request", "ui_config_replied"]
-
-
-def test_h264_session_logs_but_does_not_answer_the_ui_config_request():
-  session, sent, events = video_session(CODEC_H264_BP)
-  session.handle(1, VIDEO_UI_CONFIG_REQUEST, ui_config_body())
-  assert sent == [] and events == ["ui_config_request"]
+  assert events[0] == "ui_config_request"
 
 
 def test_repeated_ui_config_request_is_logged_once():
+  session, sent, events = video_session(CODEC_H264_BP)
+  session.handle(1, VIDEO_UI_CONFIG_REQUEST, ui_config_body())
+  session.handle(1, VIDEO_UI_CONFIG_REQUEST, ui_config_body())
+  assert events.count("ui_config_request") == 1 and len(sent) == 2
+
+
+def ford_insets(right):
+  return field(1, field(1, field(1, 66) + field(2, 66) + field(3, 0) + field(4, right)))
+
+
+def test_ford_split_screen_moves_the_picture_into_the_visible_area_and_back():
   session, _, events = video_session(CODEC_H264_BP)
-  session.handle(1, VIDEO_UI_CONFIG_REQUEST, ui_config_body())
-  session.handle(1, VIDEO_UI_CONFIG_REQUEST, ui_config_body())
-  assert events == ["ui_config_request"]
+  session.mode = VideoMode(1, 1, 1280, 720, 60, 0, 132, content_left=0, content_top=66)
+  session.handle(1, VIDEO_UI_CONFIG_REQUEST, ford_insets(390))
+  assert (session.mode.margin_width, session.mode.content_left, session.mode.content_top) == (390, 0, 66)
+  assert session.layout_changed and "layout_changed" in events
+  session.layout_changed = False
+  session.handle(1, VIDEO_UI_CONFIG_REQUEST, ford_insets(0))
+  assert session.mode.margin_width == 0 and session.layout_changed
+
+
+def test_insets_that_change_the_height_are_not_applied():
+  session, _, events = video_session(CODEC_H264_BP)
+  session.mode = VideoMode(1, 1, 1280, 720, 60, 0, 132, content_left=0, content_top=66)
+  session.handle(1, VIDEO_UI_CONFIG_REQUEST, field(1, field(1, field(1, 0) + field(2, 0) + field(3, 0) + field(4, 390))))
+  assert session.mode.margin_width == 0 and not session.layout_changed and "ui_config_unapplied" in events
 
 
 def test_ui_config_insets_reads_the_margins():

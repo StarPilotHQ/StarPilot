@@ -26,6 +26,7 @@ CAR_FRAME_PATH = "/dev/shm/starpilot_starport_car_frame"
 CAR_STARTUP_TIMEOUT = 60.0
 CAR_STALL_TIMEOUT = 5.0
 MAX_RESTARTS = 2
+RESIZE_EXIT = 3  # the car view's exit code when the visible area changed
 RESTART_WINDOW = 300.0
 OUTPUT_TAIL_LINES = 40
 OUTPUT_TAIL_BYTES = 8192
@@ -110,6 +111,13 @@ class ViewSource:
   def waiting_for_first_frame(self) -> bool:
     return self.frames == 0 and not self.fallback_reason
 
+  def reconfigure(self, request: FrameRequest) -> None:
+    """The car moved the visible area: restart the car view for it, not counted as a failure."""
+    self.request = request
+    if self.view == "car" or isinstance(self.source, SyntheticFrames):
+      self.source.configure(request)  # the renderer sees the new size and exits 3; check() starts the next one
+    self.log("car_view_reconfigured", margin_w=request.margin_w, content_left=request.content_left)
+
   def demand(self, seconds: float = 1.0) -> None:
     self.source.demand(seconds)
 
@@ -150,6 +158,13 @@ class ViewSource:
       self.unfocused_since = None
     reason = ""
     code = self.process.poll() if self.process is not None else None
+    if code == RESIZE_EXIT:
+      self.log("car_view_restart", reason="new visible area", attempt=0)
+      self._stop_car()
+      self.frames = 0
+      self.unfocused_since = None
+      self._start_car()
+      return
     if code is not None:
       reason = f"renderer exited with {code}"
     elif not focused:

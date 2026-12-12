@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import ipaddress
 import math
@@ -2234,6 +2235,12 @@ class Supervisor:
           self.log("nav_status_failed", error=f"{type(error).__name__}: {error}")
           nav.close()
           nav = session.nav = None
+      if session.layout_changed:
+        session.layout_changed = False
+        mode = session.mode
+        source.reconfigure(dataclasses.replace(source.request, margin_w=mode.margin_width, margin_h=mode.margin_height,
+                                               content_left=mode.content_left, content_top=mode.content_top))
+        unavailable.clear()
       now = time.monotonic()
       wait_for_frame = True
       if session.focused:
