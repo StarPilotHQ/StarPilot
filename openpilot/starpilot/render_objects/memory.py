@@ -46,7 +46,7 @@ VIEW_RANGE = (6.0, 60.0)
 CONFIRM_SIGHTINGS = 2
 CAR_COAST_S = 3.0
 REAR_BUMPER_M = -4.0
-MAX_PREDICTION_S = 0.45
+MAX_PREDICTION_S = 0.75
 GLIDE_TAU_S = 0.15         # a new sighting moves the drawn object there over a few render frames, not in one jump
 
 
@@ -186,7 +186,7 @@ class ObjectMemory:
       o.rx, o.ry = item.x, item.y
       o.score = max(o.score * 0.9, item.score)
       o.last_seen = now
-      o.sightings = 1 if o.sightings == 1 and dt > 1.0 else o.sightings + 1
+      o.sightings = 1 if o.sightings == 1 and dt > 1.25 else o.sightings + 1
       if o.cls != item.cls and item.cls == CYCLIST:
         o.cls = CYCLIST
     self._merge()

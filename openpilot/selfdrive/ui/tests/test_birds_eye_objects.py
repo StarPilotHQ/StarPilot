@@ -58,9 +58,19 @@ def test_stale_frame_does_not_confirm_a_sign():
   layer, reader, t = _layer()
   for frame in (1, 2):
     t[0] = frame
-    reader.frame = Frame(frame * 10**9, frame, False, (Seen(STOP_SIGN, 0.95, 30., 3.),), 0.8)
+    reader.frame = Frame(frame * 10**9, frame, False, (Seen(STOP_SIGN, 0.95, 30., 3.),), 1.1)
     assert not layer.update(10.0, True)
   assert not layer.memory.objects
+
+
+def test_slow_detector_still_confirms_a_pacing_vehicle():
+  layer, reader, t = _layer()
+  for frame in range(1, 241):
+    t[0] = frame * 0.05
+    if frame % 16 == 1:
+      reader.frame = Frame(round(t[0] * 1e9), frame, False, (Seen(VEHICLE, 0.9, 10., 3.5),), 0.75)
+    shown = layer.update(20., True)
+  assert len(shown) == 1 and shown[0].x == pytest.approx(25., abs=1)
 
 
 def test_a_broken_feed_turns_the_layer_off_without_raising():

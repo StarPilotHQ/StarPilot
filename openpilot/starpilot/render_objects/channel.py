@@ -16,7 +16,7 @@ from openpilot.starpilot.render_objects.classes import CLASSES
 
 VERSION = 1
 MAX_AGE_NS = 1_000_000_000
-MAX_CAPTURE_AGE_S = 0.6
+MAX_CAPTURE_AGE_S = 1.0
 MAX_BYTES = 16384
 MAX_OBJECTS = 40
 
