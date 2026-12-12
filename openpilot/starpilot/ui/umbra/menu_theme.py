@@ -46,7 +46,7 @@ def sized_card(name,w,h):
 def card(rect,secondary=False,pressed=False,*,resizing=False):
   name='pressed' if pressed else 'cyan' if secondary else 'violet'
   shape=(round(rect.width),round(rect.height))
-  if not resizing and 0<shape[0]<=536 and 0<shape[1]<=240:
+  if not pressed and not resizing and 0<shape[0]<=536 and 0<shape[1]<=240:
     rl.draw_texture(sized_card(name,*shape),round(rect.x),round(rect.y),rl.WHITE)
     return
   tex=skin(name)

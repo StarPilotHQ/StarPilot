@@ -19,7 +19,8 @@ def _grey_card(title: str, value: str) -> GreyBigButton:
 
 class ModelSession(Protocol):
   def model_snapshot(self) -> FeatureSettingsState: ...
-  def model_manager_snapshot(self) -> dict: ...
+  def model_manager_snapshot(self, fresh: bool = False) -> dict | None: ...
+  def model_read_ready(self) -> bool: ...
   def model_manager_action(self, action: str, payload: dict) -> dict: ...
 
 
@@ -34,6 +35,8 @@ class _ModelsPage(NavScroller):
 
   def render(self, rect=None):
     # Keep the original row alive until the widget has processed the release.
+    if self.owner.session.model_read_ready():
+      self.next_refresh = 0
     if not self.is_pressed and not any(event.left_pressed or event.left_released for event in gui_app.mouse_events):
       self.owner.refresh_visible(self)
     return super().render(rect)
@@ -54,9 +57,9 @@ class ModelsCompact:
     button.set_click_callback(self.open)
     return button
 
-  def _snapshot(self) -> dict | None:
+  def _snapshot(self, *, action: bool = False) -> dict | None:
     try:
-      data = self.session.model_manager_snapshot()
+      data = self.session.model_manager_snapshot(fresh=True) if action else self.session.model_manager_snapshot()
       if isinstance(data, dict) and data.get("schemaVersion") == 1 and isinstance(data.get("models"), list):
         return data
     except (AttributeError, OSError, ValueError):
@@ -195,7 +198,7 @@ class ModelsCompact:
   def _action(self, page: _ModelsPage, action: str, model_id: str = "", profile: str = "", confirmed: bool = False) -> None:
     if gui_app.get_active_widget() is not page:
       return
-    data = self._snapshot()
+    data = self._snapshot(action=True)
     model = next((m for m in data["models"] if m["value"] == model_id), None) if data else None
     needs_gpu = bool(data) and model_needs_gpu(data, action, model)
     request = model_request(data, action, model_id, profile, allow_gpu=needs_gpu and confirmed) if data else None

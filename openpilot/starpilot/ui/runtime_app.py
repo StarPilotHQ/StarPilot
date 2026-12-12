@@ -990,7 +990,11 @@ class StarShellSession(TeslaSpeedActions):
         cloudlog.exception("Driving model runtime status unavailable")
       status = project_status(None, None, None, None, time.monotonic_ns())
     try:
-      return model_page(status, self.model_manager_snapshot(), getattr(self, "model_page", "models"),
+      data = self.model_manager_snapshot()
+      if data is None:
+        from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsState
+        return FeatureSettingsState(page="models", title="Model library", subtitle="Reading catalog…")
+      return model_page(status, data, getattr(self, "model_page", "models"),
                         getattr(self, "model_filter", "installed"), getattr(self, "model_sort", "date"),
                         getattr(self, "model_size", "all"))
     except Exception as error:
@@ -1009,20 +1013,42 @@ class StarShellSession(TeslaSpeedActions):
       self.model_manager = ModelManager(parked=self.confirmed_offroad, download_allowed=self.adapter.model_download_allowed, refresh_catalog=True)
     return self.model_manager
 
+  def model_read_ready(self) -> bool:
+    return getattr(self, "_model_read", None) is not None and self._model_read.done()
+
   def model_manager_snapshot(self, fresh: bool = False):
     # The manager reads files and takes a lock; twice a second keeps download progress current.
     cached = getattr(self, "_model_data", None)
     now = time.monotonic()
-    if fresh or cached is None or now - cached[0] >= 0.5:
-      snapshot = self._model_manager().snapshot()
-      cached = self._model_data = (time.monotonic(), snapshot)
-    return cached[1]
+    if not fresh and cached is not None and now - cached[0] < 0.5:
+      return cached[1]
+    manager = self._model_manager()
+    if not fresh and self.profile == Profile.COMPACT:
+      # Keep one read in flight. Repaints reuse the last complete catalog until it finishes.
+      if getattr(self, "_model_read", None) is None:
+        from concurrent.futures import ThreadPoolExecutor
+        if getattr(self, "_model_reader", None) is None:
+          self._model_reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model-list")
+        self._model_read = self._model_reader.submit(manager.read_snapshot, *manager.prepare_snapshot())
+      if not self._model_read.done():
+        return cached[1] if cached else None
+      read, self._model_read = self._model_read, None
+      try:
+        snapshot = read.result()
+      except Exception:
+        self._model_data = None
+        raise
+    else:
+      self._model_read = None
+      snapshot = manager.snapshot()
+    self._model_data = (time.monotonic(), snapshot)
+    return snapshot
 
   def model_manager_action(self, action, payload):
     try:
       return self._model_manager().action(action, payload)
     finally:
-      self._model_data = None
+      self._model_read = self._model_data = None
 
   def _model_open(self, page: str) -> None:
     self.model_stack.append((self.model_page, self.model_scroll))
@@ -1921,6 +1947,8 @@ class StarShellSession(TeslaSpeedActions):
     self.drive_state.physical.close()
     self.slc_actions = self.slc_car_actions = None
     self.galaxy_flow.close()
+    if getattr(self, '_model_reader', None) is not None:
+      self._model_reader.shutdown(wait=False, cancel_futures=True)
     if getattr(self, 'model_manager', None) is not None:
       self.model_manager.close()
     if self.bluetooth_source is not None:

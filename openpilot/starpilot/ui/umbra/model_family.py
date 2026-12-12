@@ -14,13 +14,12 @@ def configure(button,model):
   button.model_card=True
   button.family=family(model)
   if button.family:button.family_label=model.get('label') or model['value']
-@lru_cache(64)
-def title(name,kind):
-  fontpath=FONT_DIR/'Inter-Bold.ttf'
-  font=ImageFont.truetype(str(fontpath),29)
-  while font.getlength(name)>473 and font.size>18:font=ImageFont.truetype(str(fontpath),font.size-1)
-  width=min(480,max(1,round(font.getlength(name))+3))
-  mask=Image.new('L',(width,38));ImageDraw.Draw(mask).text((0,1),name,font=font,fill=255,anchor='lt')
+@lru_cache(12)
+def title_font(size):
+  return ImageFont.truetype(str(FONT_DIR/'Inter-Bold.ttf'),size)
+@lru_cache(2)
+def title_palette(kind):
+  import numpy as np
   stops=[tuple(bytes.fromhex(x)) for x in (POLARIS if kind=='polaris' else CHRONOS)]
   palette=[]
   for byte in range(256):
@@ -28,14 +27,21 @@ def title(name,kind):
     i=next((i for i in range(6) if STOPS[i+1]>=t),5)
     f=(t-STOPS[i])/(STOPS[i+1]-STOPS[i])
     palette.append(tuple(round(a+(b-a)*f) for a,b in zip(stops[i],stops[i+1])))
+  return np.asarray([(*rgb,255) for rgb in palette],dtype=np.uint8).view(np.uint32).ravel()
+@lru_cache(64)
+def title(name,kind):
+  font=title_font(29)
+  while font.getlength(name)>473 and font.size>18:font=title_font(font.size-1)
+  width=min(480,max(1,round(font.getlength(name))+3))
+  mask=Image.new('L',(width,38));ImageDraw.Draw(mask).text((0,1),name,font=font,fill=255,anchor='lt')
   import numpy as np
   y,x=np.ogrid[:38,:width]
   index=(128*(x+.364*y)/(width+13)).astype(np.uint8)
-  colors=np.asarray(palette,dtype=np.uint8)
+  colors=title_palette(kind)
   pixels=np.empty((30,38,width,4),dtype=np.uint8)
+  offsets=np.rint(np.arange(30)*256/30).astype(np.uint8)
+  np.take(colors,index+offsets[:,None,None],out=pixels.view(np.uint32)[...,0],mode="clip")
   pixels[:,:,:,3]=np.asarray(mask)
-  for n in range(30):
-    pixels[n,:,:,:3]=colors[index+np.uint8(round(256*n/30))]
   atlas=Image.fromarray(pixels.reshape(30*38,width,4))
   from .menu_theme import upload_image
   return upload_image(atlas)

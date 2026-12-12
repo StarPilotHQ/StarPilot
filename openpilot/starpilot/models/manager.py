@@ -24,7 +24,7 @@ from urllib.request import urlopen
 from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
-  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, RETIRED_CRUMBLY_SHA256, model_entries,
+  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, RETIRED_CRUMBLY_SHA256, _document_identity, model_entries,
 )
 
 RESOURCE_URL = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve"
@@ -413,7 +413,7 @@ class ModelManager:
       job = read_json(self.root / ".download-job.json", 16384)
       if (job.get("schemaVersion") == 1 and isinstance(job.get("jobId"), str) and
           re.fullmatch(r"[0-9a-f]{32}", job["jobId"]) and job.get("state") in ("running", "completed", "failed", "interrupted") and
-          job.get("model") in ("", *catalog(self.root)) and isinstance(job.get("progress"), str) and
+          (job.get("model") == "" or job.get("model") in catalog(self.root)) and isinstance(job.get("progress"), str) and
           type(job.get("downloadAll")) is bool and type(job.get("cancelRequested")) is bool and
           job.get("variant", "standard") in ("standard", "amd")):
         return job
@@ -624,13 +624,27 @@ class ModelManager:
     return {"phase": phase, "model": model if model in catalog(self.root) else "", "received": whole("received"), "total": whole("total"),
             "rate": rate, "index": whole("index"), "count": whole("count"), "error": error}
 
-  def snapshot(self) -> dict:
+  def prepare_snapshot(self) -> tuple[bool, bool]:
+    # Read live transport state on its owning thread. These flags are display-only.
     with self.lock:
       self._refresh_if_needed()
+      parked = self.parked()
+      return parked, parked or (self.download_allowed is not None and self.download_allowed())
+
+  def snapshot(self) -> dict:
+    with self.lock:
+      return self.read_snapshot(*self.prepare_snapshot())
+
+  def read_snapshot(self, parked: bool, downloads: bool) -> dict:
+    with self.lock:
       from openpilot.starpilot.models.laboratory import configuration
-      entries, prefs = catalog(self.root), preferences(self.root)
-      parked, gpu = self.parked(), self.gpu_present()
-      downloads = parked or (self.download_allowed is not None and self.download_allowed())
+      # Reuse only the display metadata. Actions and artifact checks still read live state.
+      identities = MODEL_RUNNER_REVISION, tuple(_document_identity(path) for path in (CATALOG_PATH, self.root / "catalog.json", DOM_CATALOG_PATH))
+      if identities != getattr(self, "_display_identities", None):
+        self._display_entries = catalog(self.root)
+        self._display_identities = identities
+      entries, prefs = self._display_entries, preferences(self.root)
+      gpu = self.gpu_present()
       job = self._job_status()
       owner = self.jetlink_owner()
       jetlink = owner.snapshot()
@@ -837,7 +851,15 @@ class ModelManager:
       raise ModelError("Model catalog is too large")
     data = json.loads(raw)
     validate_manifest(data, online=True)
-    atomic_json(self.root / "catalog.json", data)
+    path = self.root / "catalog.json"
+    # Replacing an identical file invalidates catalog and model-name caches in every process.
+    try:
+      if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_MANIFEST and path.read_bytes() == json.dumps(
+          data, ensure_ascii=False, allow_nan=False, sort_keys=True).encode():
+        return
+    except OSError:
+      pass
+    atomic_json(path, data)
 
   def _work(self, action: str, payload: dict, lock) -> None:
     failed = True
