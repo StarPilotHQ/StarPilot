@@ -275,3 +275,15 @@ def test_weak_car_fades_after_misses_and_can_be_reacquired():
     if 40 <= i < 48:
       assert not shown
   assert len(shown) == 1 and shown[0].alpha == 1
+
+
+def test_distant_vehicle_prefers_the_closest_range_at_city_speed():
+  m = mem.ObjectMemory()
+  m.advance(0.0, 8.0, 0.0)
+  m.observe(0.0, 1, [Seen(VEHICLE, 0.9, 44.0, 3.5), Seen(VEHICLE, 0.9, 52.0, 3.5)])
+  for i in range(1, 13):
+    m.advance(i / 20, 8.0, 0.0)
+  m.observe(0.6, 2, [Seen(VEHICLE, 0.9, 47.2, 3.5)])
+  shown, = m.visible(0.6)
+  assert shown.x == pytest.approx(47.2)
+  assert not shown.moving

@@ -233,6 +233,9 @@ class ObjectMemory:
     else:
       slack = (UNKNOWN_SPEED_SLACK if o.sightings < SPEED_KNOWN_AFTER else KNOWN_SPEED_SLACK) * abs(self._v) * min(now - o.last_seen, 2.0)
     dx = max(delta - slack, 0.0)
+    # At city speeds, favour the closer range when two distant cars share a bearing.
+    if o.cls == VEHICLE and item.x > 30.0 and abs(self._v) < 12.0:
+      return math.hypot(dx, dy) + 0.12 * d
     return math.hypot(dx, dy) + (0.01 * d if o.sightings >= SPEED_KNOWN_AFTER else 0.0)
 
   def _merge(self) -> None:

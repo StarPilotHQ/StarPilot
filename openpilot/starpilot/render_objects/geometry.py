@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from openpilot.starpilot.render_objects.classes import HYDRANT, ON_GROUND, STOP_SIGN, TRAFFIC_LIGHT
+from openpilot.starpilot.render_objects.classes import HYDRANT, ON_GROUND, STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
 
 CAMERA_HEIGHT = 1.22  # m, the height openpilot's calibration assumes
 # Real sizes for things that are not standing on the road where the box ends: height in m of the box.
@@ -73,4 +73,15 @@ class Camera:
     x, y = point
     if not (MIN_X <= x <= MAX_X and abs(y) <= MAX_Y):
       return None
+    if box.cls == VEHICLE and x > 12.0 and abs(y) < 0.4 * x:
+      # At distance a few pixels of road slope can move a car by many metres.
+      # Blend a bounded height estimate only for complete front or rear views.
+      pixels = box.y1 - box.y0
+      if (pixels >= 18 and 0.8 <= (box.x1 - box.x0) / pixels <= 1.8 and
+          box.x0 > 6 and box.x1 < self.width - 6 and box.y1 < self.height - 6 and box.y0 > 6):
+        ratio = self.f * 1.6 / (pixels * x)
+        if abs(ratio - 1.0) > 0.10:
+          weight = min(0.7, (x - 12.0) / 36.0)
+          scale = min(MAX_X / x, 1.0 + max(-0.20, min(0.35, (ratio - 1.0) * weight)))
+          x, y = x * scale, y * scale
     return x, y

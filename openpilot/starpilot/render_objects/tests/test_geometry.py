@@ -54,3 +54,24 @@ def test_ground_objects_use_the_bottom_edge_and_far_or_behind_ones_are_dropped()
   assert cam.place(Box(VEHICLE, 0.8, 600, 300, 700, 381)) is None, 'beyond 120 m'
   assert cam.place(Box(PERSON, 0.8, 600, 300, 700, 370)) is None
   assert math.isclose(geometry.focal_length(1928, 1208), 2648.0)
+
+
+def test_distant_vehicle_range_blend_preserves_bearing_and_caps_change():
+  cam = geometry.Camera(1344, 760)
+  bottom = 380 + cam.f * 1.22 / 50.0
+  box = Box(VEHICLE, 0.8, 752, bottom - 20, 776, bottom)
+  x, y = cam.place(box)
+  assert x == pytest.approx(67.5)
+  assert y / x == pytest.approx(92 / cam.f)
+  assert cam.place(box._replace(y0=bottom - 60, x1=826))[0] == pytest.approx(40.0)
+
+
+@pytest.mark.parametrize('distance,width,height,left', [(10, 100, 80, 680), (50, 70, 25, 680), (50, 17, 16, 680),
+                                                         (50, 28, 24, 1315)])
+def test_vehicle_range_fallback(distance, width, height, left):
+  cam = geometry.Camera(1344, 760)
+  bottom = 380 + cam.f * 1.22 / distance
+  right = left + width
+  box = Box(VEHICLE, 0.9, left, bottom - height, right, bottom)
+  assert cam.place(box)[0] == pytest.approx(distance)
+  assert cam.place(box._replace(cls=PERSON))[0] == pytest.approx(distance)
