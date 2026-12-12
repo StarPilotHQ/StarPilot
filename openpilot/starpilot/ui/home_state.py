@@ -17,6 +17,7 @@ class HomeMode(StrEnum):
 class HomeActionKind(StrEnum):
   OPEN_SETTINGS = "open_settings"
   OPEN_ALERTS = "open_alerts"
+  OPEN_STATUS = "open_status"
   OPEN_TOGGLES = "open_toggles"
   OPEN_PAIRING = "open_pairing"
   SET_EXPERIMENTAL = "set_experimental"
@@ -80,12 +81,34 @@ class HomeState:
   temperature_metric: bool = False
   temperature_high: bool = False
   jetlink: str = "off"
+  drive_label: str = "State unavailable"
+  drive_menu_available: bool = False
 
 
 @dataclass(frozen=True)
 class HomeAction:
   kind: HomeActionKind
-  value: bool | None = None
+  value: bool | str | None = None
+
+
+def compact_status_target(x,y,state):
+  if 91<=y<133 and 6<=x<204:return 'drive-menu' if state.drive_menu_available else 'inactive'
+  if 45<=y<91 and 6<=x<360 and state.model_label:return 'models'
+  if 133<=y<186 and 272<=x<529:return 'updates'
+  if not 186<=y<240 or not 0<=x<418:return None
+  x+=62
+  if 64<=x<136:return 'network' if state.network.startswith('cell') else 'wifi'
+  edge=136
+  choices=[]
+  if state.bluetooth:choices.append((56,'bluetooth'))
+  choices.append((66,'modes'))
+  if state.gpu_present or state.gpu_state in ('loading','active','failed','uncompiled'):choices.append((76,'models'))
+  if state.jetlink in ('plugged','connected'):choices.append((58,'models'))
+  if state.recording_audio:choices.append((52,'privacy'))
+  for width,target in choices:
+    if edge<=x<edge+width:return target
+    edge+=width
+  return None
 
 
 class HomeInput:
@@ -99,7 +122,8 @@ class HomeInput:
     self._hold_started: float | None = None
     self._inside = False
 
-  def press(self, x: float, y: float, timestamp: float) -> None:
+  def press(self, x: float, y: float, timestamp: float,state: HomeState | None=None) -> None:
+    self.status_target=compact_status_target(x,y,state) if self.profile==Profile.COMPACT and state else None
     width, height = self.profile.size
     self._press = (x, y, timestamp) if 0 <= x < width and 0 <= y < height else None
     self._long_press_handled = False
@@ -119,7 +143,7 @@ class HomeInput:
 
   def tick(self, timestamp: float, state: HomeState) -> None:
     if self.profile == Profile.COMPACT and self._hold_started is not None and not self._long_press_handled:
-      if timestamp - self._hold_started > 0.5:
+      if timestamp - self._hold_started > 0.5 and self.status_target in (None, 'modes'):
         self._long_press_handled = True
         if state.experimental_available:
           self.emit(HomeAction(HomeActionKind.SET_EXPERIMENTAL, not state.experimental_enabled))
@@ -135,6 +159,11 @@ class HomeInput:
     if self._long_press_handled:
       return
     if self.profile == Profile.COMPACT:
+      if abs(x-px)>28 or abs(y-py)>28:return
+      target=compact_status_target(x,y,state)
+      if self.status_target:
+        if target==self.status_target and target!='inactive':self.emit(HomeAction(HomeActionKind.OPEN_STATUS,target))
+        return
       if 0 <= x < 536 and 0 <= y < 240:
         # Right edge is upstream's alerts pill zone (mici ALERTS_ZONE_WIDTH); without alerts it opens settings
         self.emit(HomeAction(HomeActionKind.OPEN_ALERTS if x >= 536 - 180 else HomeActionKind.OPEN_SETTINGS))

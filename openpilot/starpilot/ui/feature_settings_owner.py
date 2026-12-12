@@ -319,12 +319,14 @@ class FeatureSettingsOwner:
     return False
 
   def _bolt_disable_capability(self) -> tuple | None:
+    cp = self.vehicle_params()
+    if cp is None:
+      return None
     from openpilot.starpilot.vehicle_preferences import bolt_disable_supported, toyota_disable_long_supported
     from opendbc.car.gm.startup_preferences import disable_long_supported
-    cp = self.vehicle_params()
     try:
       from opendbc.car.volkswagen.meb_modes import supported as meb_stock_supported
-      if cp is None or not (bolt_disable_supported(cp) or disable_long_supported(cp) or meb_stock_supported(cp) or
+      if not (bolt_disable_supported(cp) or disable_long_supported(cp) or meb_stock_supported(cp) or
                             toyota_disable_long_supported(cp)):
         return None
       return (str(cp.carFingerprint), str(cp.brand), bool(cp.openpilotLongitudinalControl),
@@ -563,10 +565,12 @@ class FeatureSettingsOwner:
                         expected=request.expected, authorized=authorized, temp_prefix=".toyota-bsm-").verified
 
   def _auto_hold_capability(self) -> tuple | None:
-    from opendbc.car.toyota.interface import toyota_auto_hold_supported
     cp = self.vehicle_params()
+    if getattr(cp, "brand", None) != "toyota":
+      return None
+    from opendbc.car.toyota.interface import toyota_auto_hold_supported
     try:
-      if cp is None or not toyota_auto_hold_supported(cp):
+      if not toyota_auto_hold_supported(cp):
         return None
       return (str(cp.carFingerprint), str(cp.brand), bool(cp.openpilotLongitudinalControl), bool(cp.pcmCruise),
               int(cp.flags), int(cp.alternativeExperience),

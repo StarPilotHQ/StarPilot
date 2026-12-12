@@ -998,7 +998,10 @@ class StarShellSession(TeslaSpeedActions):
       if getattr(self, "_model_error", None) != repr(error):
         self._model_error = repr(error)
         cloudlog.exception("Driving Model page unavailable")
-      return model_page(status)
+      fallback = model_page(status)
+      if isinstance(error, PermissionError):
+        return replace(fallback, title="Model storage unavailable", subtitle="Permission denied · Check model folder access")
+      return fallback
 
   def _model_manager(self):
     if getattr(self, 'model_manager', None) is None:
@@ -1011,7 +1014,8 @@ class StarShellSession(TeslaSpeedActions):
     cached = getattr(self, "_model_data", None)
     now = time.monotonic()
     if fresh or cached is None or now - cached[0] >= 0.5:
-      cached = self._model_data = (now, self._model_manager().snapshot())
+      snapshot = self._model_manager().snapshot()
+      cached = self._model_data = (time.monotonic(), snapshot)
     return cached[1]
 
   def model_manager_action(self, action, payload):
@@ -1455,6 +1459,13 @@ class StarShellSession(TeslaSpeedActions):
       snapshot = fit_road_snapshot(snapshot, width)
       snapshot = replace(snapshot, onroad=replace(snapshot.onroad, horizon_layout=True))
     if mode == ShellMode.HOME:
+      if self.profile==Profile.COMPACT:
+        from openpilot.starpilot.ui.umbra.umbra_home import drive_label, home_gpu_state
+        drive=self.drive_state.snapshot()
+        snapshot=replace(snapshot,home=replace(snapshot.home,
+          drive_label=drive_label(self.adapter.ui_state.started,snapshot.device.offroad,drive['effective']),
+          drive_menu_available=drive['available'],
+          gpu_state=home_gpu_state(self,snapshot.home,self.adapter.ui_state.started,time.monotonic())))
       now = time.monotonic()
       previous = getattr(self, "_home_model", None)
       if previous is None or not 0 <= now - previous[0] < 1.0:
@@ -1628,7 +1639,12 @@ class StarShellSession(TeslaSpeedActions):
         self._unavailable("experimental shortcut in this context")
       return
     if request.source == "home" and isinstance(action, HomeAction):
-      if action.kind == HomeActionKind.OPEN_ALERTS and self._on_alerts is not None and self._on_alerts():
+      if action.kind==HomeActionKind.OPEN_STATUS and self.profile==Profile.COMPACT and self._on_compact_destination:
+        destinations={'drive-menu':Destination.FORCE_DRIVE,'updates':Destination.SOFTWARE,'wifi':Destination.NETWORK,'network':Destination.NETWORK,'bluetooth':Destination.BLUETOOTH,'modes':Destination.DRIVING_CONTROLS,'models':Destination.DRIVING_MODEL,'privacy':Destination.TOGGLES}
+        dest=destinations.get(action.value)
+        if dest and self.snapshot(ShellMode.SETTINGS).settings.destination(dest).available:
+          self._on_compact_destination(dest,shortcut=action.value)
+      elif action.kind == HomeActionKind.OPEN_ALERTS and self._on_alerts is not None and self._on_alerts():
         pass  # on_alerts returns False when no alert is active, so the tap falls through to settings
       elif action.kind in (HomeActionKind.OPEN_SETTINGS, HomeActionKind.OPEN_ALERTS) and self._on_settings is not None:
         self.selected = Destination.STAR

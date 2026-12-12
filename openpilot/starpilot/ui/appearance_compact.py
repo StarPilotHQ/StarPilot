@@ -6,7 +6,7 @@ from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest
 from openpilot.starpilot.ui.appearance_preferences import CAMERA_LABELS, LEAD_INFO_LABELS
 from openpilot.starpilot.ui.pip_owner import FORMAT_PREFIX as PIP_FORMAT_PREFIX, RESET as PIP_RESET
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
 
@@ -35,7 +35,8 @@ class AppearanceCompact:
     return button
 
   def open(self, page_name: str = "appearance") -> None:
-    page = NavScroller()
+    from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
+    page = PagedActions() if page_name=="appearance" and getattr(self,"visual_group",None) else NavScroller()
     self._populate(page, page_name)
     gui_app.push_widget(page)
 
@@ -50,6 +51,15 @@ class AppearanceCompact:
       slc = self.session.feature_snapshot("slc")
       visible = [row for row in slc.rows if row.key in SLC_VISUAL_LABELS]
       rows[-1:-1] = visible
+    group=getattr(self,"visual_group",None)
+    if group and page_name=="appearance":
+      def section(key):
+        if key in ("CameraView","DriverCamera"):return "Camera"
+        if key in ("SignalMetrics","BlindSpotMetrics"):return "Border alerts"
+        if key.startswith("TurnByTurn") or key in SLC_VISUAL_LABELS:return "Navigation"
+        return "Widgets"
+      rows=[r for r in rows if section(r.key)==group]
+      cards=[]
     for row in rows:
       if row.key == "CameraView" and row.available:
         button = BigButton(row.label.lower(), row.value.lower())
@@ -84,10 +94,15 @@ class AppearanceCompact:
         cards.append(button)
         continue
       if not row.available:
-        cards.append(GreyBigButton(SLC_VISUAL_LABELS.get(row.key, row.label.lower()), f"{row.value}. {row.reason}".lower()))
+        button=GreyBigButton(SLC_VISUAL_LABELS.get(row.key,row.label.lower()),f"{row.value}. {row.reason}".lower())
+        from openpilot.starpilot.ui.feature_settings_state import boolean_value
+        button.umbra_binary=boolean_value(row) if not row.page else None
+        cards.append(button)
         continue
       label = SLC_VISUAL_LABELS.get(row.key, row.label.lower()) + (" set " + row.repair_value.lower() if row.repair_value else "")
       button = BigButton(label, row.value.lower())
+      button.trial_title=SLC_VISUAL_LABELS.get(row.key,row.label)
+      button.trial_toggle=tuple(row.choices)==("Off","On") and not row.repair_value
       def clicked(source=row) -> None:
         request = row_change(source)
         apply = self.session.feature_request if source.key in SLC_VISUAL_LABELS else self.session.appearance_request

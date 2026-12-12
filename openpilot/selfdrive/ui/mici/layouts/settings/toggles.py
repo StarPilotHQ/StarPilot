@@ -1,6 +1,6 @@
 from openpilot.cereal import log
 
-from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigParamControl, BigMultiParamToggle, BigToggle
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.selfdrive.ui.layouts.settings.common import restart_needed_callback
@@ -15,7 +15,9 @@ PERSONALITY_TO_INT = log.LongitudinalPersonality.schema.enumerants
 
 
 
-class TogglesLayoutMici(NavScroller):
+from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
+
+class TogglesLayoutMici(PagedActions):
   def __init__(self):
     super().__init__()
     self._slc_offsets = SlcOffsetOwner(ui_state.params, lambda: native_parked(ui_state), lambda: ui_state.CP)

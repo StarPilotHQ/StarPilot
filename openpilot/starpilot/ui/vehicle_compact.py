@@ -7,7 +7,7 @@ from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.starpilot.vehicle_selection import SelectionSnapshot, VehicleChoice, VehicleSelectionOwner
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 
 
 def vehicle_identity(cp: object | None) -> str:
@@ -80,6 +80,7 @@ class VehicleCompact(NavScroller):
     cards = [auto]
     for make, models in groups.items():
       button = BigButton(make, f"{len(models)} models")
+      button.vehicle_mark=make[:2].upper()
       button.set_click_callback(lambda name=make, items=tuple(models): self._open_models(name, items))
       cards.append(button)
     page._scroller.add_widgets(cards)
@@ -90,6 +91,8 @@ class VehicleCompact(NavScroller):
     cards = [GreyBigButton(make, "select car model")]
     for model in models:
       button = BigButton(model.label.lower(), scroll=True)
+      words=model.label.upper().split()
+      button.vehicle_mark=next((w[:3] for w in words if w.casefold()!=make.casefold()),make[:2].upper())
       button.set_click_callback(lambda platform=model.platform: self._choose(platform))
       button.set_enabled(self.owner.authorized)
       cards.append(button)

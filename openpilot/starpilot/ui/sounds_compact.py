@@ -6,7 +6,7 @@ from typing import Protocol
 
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest, FeatureSettingsState, row_change
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 
 class SoundsSession(Protocol):

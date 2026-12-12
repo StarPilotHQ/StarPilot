@@ -4,7 +4,7 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle
 from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION
 from openpilot.system.ui.lib.application import gui_app, MousePos
-from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.software_options import SoftwareOptions
 
@@ -148,7 +148,9 @@ class DownloadUpdateButton(SoftwareActionButton):
         rl.draw_rectangle_rounded(fill, .5, 4, rl.WHITE)
 
 
-class SoftwareLayoutMici(NavScroller):
+from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
+
+class SoftwareLayoutMici(PagedActions):
   def __init__(self, update=None):
     super().__init__()
 
@@ -164,15 +166,26 @@ class SoftwareLayoutMici(NavScroller):
     from openpilot.starpilot.ui.software_update import NativeSoftwareUpdate
     direct_update = update if update is not None else NativeSoftwareUpdate(ui_state.is_offroad)
     options = SoftwareOptions(direct_update, compact=True)
-    check_update_btn = CheckUpdateButton(direct_update)
+    from openpilot.starpilot.ui.umbra.menu_update import UpdateTile,paint_automatic
+    single=isinstance(self,PagedActions) and hasattr(self,'add_controls')
+    check_update_btn = UpdateTile(direct_update,self) if single else CheckUpdateButton(direct_update)
+    automatic = SoftwarePreferenceToggle(direct_update, 'automatic updates', 'automaticDownloads', options.automatic_downloads)
     self._scroller.add_widgets([
-      SoftwareInfoLayoutMici(),
-      check_update_btn,
-      DownloadUpdateButton(direct_update),
+      *([check_update_btn, automatic, SoftwareInfoLayoutMici()] if single else [SoftwareInfoLayoutMici(), check_update_btn]),
+      *([] if single else [DownloadUpdateButton(direct_update)]),
       DirectUpdateButton(direct_update, "update-anyway"),
       DirectUpdateButton(direct_update, "rollback"),
       TargetBranchButton(direct_update),
-      SoftwarePreferenceToggle(direct_update, 'automatic updates', 'automaticDownloads', options.automatic_downloads),
+      *([] if single else [automatic]),
       SoftwareActionButton(direct_update, 'restart device', options.restart, lambda: direct_update.available('restart')),
       uninstall_openpilot_btn,
     ])
+    self.update_tile=check_update_btn if single else None
+    if single:
+      automatic._render=lambda rect: paint_automatic(automatic,rect)
+
+  def set_enabled(self,enabled):
+    super().set_enabled(enabled)
+    if enabled is False and getattr(self,'update_tile',None) is not None:
+      self.update_tile.wait_until=None
+      self.update_tile.pressed_action=None

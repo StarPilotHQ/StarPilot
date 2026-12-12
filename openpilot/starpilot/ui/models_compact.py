@@ -8,7 +8,7 @@ from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsState
 from openpilot.starpilot.ui.models_state import (big_none_label, model_action_allowed, model_catalog_rows, model_needs_gpu, model_request,
                                                 model_display_text as _display_text)
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
 
@@ -33,7 +33,9 @@ class _ModelsPage(NavScroller):
     self.sort_mode = "date"
 
   def render(self, rect=None):
-    self.owner.refresh_visible(self)
+    # Keep the original row alive until the widget has processed the release.
+    if not self.is_pressed and not any(event.left_pressed or event.left_released for event in gui_app.mouse_events):
+      self.owner.refresh_visible(self)
     return super().render(rect)
 
 
@@ -87,6 +89,7 @@ class ModelsCompact:
   @staticmethod
   def _button(title: str, value: str, callback: Callable, enabled: bool = True) -> BigButton:
     button = BigButton(_display_text(title).lower(), _display_text(value).lower(), scroll=True)
+    button.trial_title=_display_text(title)
     button.set_click_callback(callback)
     button.set_enabled(enabled)
     return button
@@ -134,7 +137,7 @@ class ModelsCompact:
       cards.append(self._button("none", big_none_label(data).lower() if jetlink else "always use active small",
                                 lambda: self._action(page, "active", profile="big"), model_action_allowed(data, "active", profile="big")))
     rows = model_catalog_rows(data, page.sort_mode, profile, installed_only=bool(profile))
-    for model in rows:
+    def make_card(model):
       mid = model["value"]
       tags = ["runs over jetlink" if jetlink else "installed" if model.get("installed") else
               model.get("unavailableReason", "download required")]
@@ -146,8 +149,12 @@ class ModelsCompact:
       if model.get("communityFavorite"):
         tags.append("community pick")
       callback = (lambda m=mid: self._action(page, "active", m, profile)) if profile else lambda m=mid: self.open("details", model_id=m)
-      cards.append(self._button(model.get("label", mid), " · ".join(tags), callback,
-                                not profile or model_action_allowed(data, "active", model, profile)))
+      return self._button(model.get("label", mid), " · ".join(tags), callback,
+                                not profile or model_action_allowed(data, "active", model, profile))
+    if hasattr(page, 'prepare_catalog') and rows:
+      page.prepare_catalog(rows, make_card)
+    else:
+      cards.extend(make_card(model) for model in rows)
     if not rows:
       cards.append(_grey_card("no models", "no models match this filter"))
     return cards

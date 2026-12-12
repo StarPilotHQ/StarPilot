@@ -318,14 +318,8 @@ class AugmentedRoadView(CameraView):
     height = self._offroad_label.get_content_height(int(text.width))
     self._offroad_label.render(rl.Rectangle(text.x, text.y, text.width, height))
     self._offroad_sublabel.render(rl.Rectangle(text.x, text.y + height + 8, text.width, text.height - height - 8))
-    for asset, width, height, y in (
-      ("onroad/driver_monitoring/dm_person.png", 42, 42, 48),
-      ("longitudinal/speed_dial.png", 48, 41, 120),
-      ("wheel.png", 43, 43, 192),
-    ):
-      texture = gui_app.texture(f"icons_mici/{asset}", width, height)
-      pos = rl.Vector2(rect.x + rect.width - 30 - width / 2, rect.y + y - height / 2)
-      rl.draw_texture_ex(texture, pos, 0.0, 1.0, rl.Color(255, 255, 255, 82))
+    from openpilot.starpilot.ui.umbra.umbra_parked_rail import draw_parked_indicators
+    draw_parked_indicators(rect)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     # Don't trigger click callback if bookmark was triggered

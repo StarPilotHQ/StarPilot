@@ -18,7 +18,7 @@ from openpilot.system.ui.lib.multilang import tr
 from openpilot.selfdrive.ui.ui_state import ProjectionPrimeState, device, ui_state, live_params
 from openpilot.starpilot.ui.slc_offset_feature import native_parked
 from openpilot.starpilot.ui.calibration_reset import calibration_reset
-from openpilot.system.ui.widgets.html_render import HtmlRenderer
+from openpilot.system.ui.widgets.html_render import ElementType, HtmlRenderer
 from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
 
 
@@ -46,14 +46,14 @@ class ReviewTrainingGuide(TrainingGuide):
 class MiciFccModal(NavRawScrollPanel):
   def __init__(self, file_path: str | None = None, text: str | None = None):
     super().__init__()
-    self._content = HtmlRenderer(file_path=file_path, text=text)
+    self._content = HtmlRenderer(file_path=file_path, text=text, text_size={ElementType.P:26,ElementType.H3:30})
     self._fcc_logo = gui_app.texture("icons_mici/settings/device/fcc_logo.png", 76, 64)
 
   def _render(self, rect: rl.Rectangle):
-    content_height = self._content.get_total_height(int(rect.width))
+    content_height = self._content.get_total_height(int(rect.width)-32)
     content_height += self._fcc_logo.height + 20
 
-    scroll_content_rect = rl.Rectangle(rect.x, rect.y, rect.width, content_height)
+    scroll_content_rect = rl.Rectangle(rect.x+16, rect.y, rect.width-32, content_height)
     scroll_offset = round(self._scroll_panel.update(rect, scroll_content_rect.height))
 
     fcc_pos = rl.Vector2(rect.x + 20, rect.y + 20 + scroll_offset)
@@ -149,7 +149,10 @@ class PairBigButton(BigButton):
     gui_app.push_widget(dlg)
 
 
-class DeviceLayoutMici(NavScroller):
+from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
+
+
+class DeviceLayoutMici(PagedActions):
   def __init__(self):
     super().__init__()
 
@@ -199,7 +202,7 @@ class DeviceLayoutMici(NavScroller):
     terms_btn = BigButton("terms &\nconditions", "", gui_app.texture("icons_mici/settings/device/info.png", 64, 64))
     terms_btn.set_click_callback(lambda: gui_app.push_widget(ReviewTermsPage()))
 
-    self._scroller.add_widgets([
+    controls = [
       DeviceInfoLayoutMici(),
       self._pairing_button,
       review_training_guide_btn,
@@ -210,7 +213,15 @@ class DeviceLayoutMici(NavScroller):
       reset_calibration_btn,
       reboot_btn,
       self._power_off_btn,
-    ])
+    ]
+    if hasattr(self,"show_item"):
+      reboot_btn.deck_title="Restart"
+      self._power_off_btn.deck_title="Power off"
+      controls.remove(cabin_cam_btn)
+      controls.remove(self._pairing_button)
+      controls.insert(0,cabin_cam_btn)
+      controls.append(self._pairing_button)
+    self._scroller.add_widgets(controls)
 
   def _can_reset_driver_monitoring(self) -> bool:
     return native_parked(ui_state) and not ui_state.params.get_bool("IsDriverViewEnabled")
@@ -230,9 +241,8 @@ class DeviceLayoutMici(NavScroller):
     if error := calibration_reset.take_error():
       gui_app.push_widget(BigDialog("", error))
     if self._pending_pairing_grow_animation:
-      btn_right = self._pairing_button.rect.x + self._pairing_button.rect.width
-      visible_right = self._rect.x + self._rect.width
-      if btn_right < visible_right + 50:
+      offset=self._pairing_offset()
+      if abs(offset) < 50:
         self._pending_pairing_grow_animation = False
         self._pairing_button.trigger_grow_animation()
 
@@ -246,9 +256,18 @@ class DeviceLayoutMici(NavScroller):
     self.set_shown_callback(None)
     self._pending_pairing_grow_animation = False
 
+  def _pairing_offset(self):
+    button=self._pairing_button.rect
+    if self._scroller._horizontal:
+      return (button.x + button.width / 2) - (self._rect.x + self._rect.width / 2)
+    return (button.y + button.height / 2) - (self._rect.y + self._rect.height / 2)
+
   def scroll_to_pairing(self):
+    if hasattr(self,"show_item"):
+      self.show_item(self._pairing_button)
+      return
     self._scroller._layout()
-    offset = (self._pairing_button.rect.x + self._pairing_button.rect.width / 2) - (self._rect.x + self._rect.width / 2)
+    offset = self._pairing_offset()
     self._scroller.scroll_to(offset, smooth=True, block_interrupt=True, block_widget_interaction=True)
     self._pending_pairing_grow_animation = True
 

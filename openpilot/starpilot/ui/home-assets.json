@@ -23,6 +23,11 @@
       "sha256": "ec3dcf64cbc34251d8423cb8b3b31d743e93d14002dec43c389a857cb7e8eb17"
     },
     {
+      "file": "icons_mici/egpu_crossed.png",
+      "bytes": 2034,
+      "sha256": "8a8c5fece2a1c7587feb41cbe04c6aee08e768ecd9b5d00da6af9832a4ccc842"
+    },
+    {
       "file": "icons_mici/egpu_gray.png",
       "bytes": 7279,
       "sha256": "7409c53d7c72681c24982fd83b56ce70f80797c9c0f936d9296a5c18557ac472"

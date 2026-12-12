@@ -244,9 +244,9 @@ def test_compact_home_wakes_once_when_visible_and_after_a_long_ignition_stop(mon
   from openpilot.starpilot.ui.shell import ShellMode
 
   clock = [0.]
-  draw = Mock()
+  from openpilot.starpilot.ui.umbra.umbra_motion import END, layers
+
   monkeypatch.setattr(shell.rl, 'get_time', lambda: clock[0])
-  monkeypatch.setattr(shell.rl, 'draw_rectangle_rec', draw)
   monkeypatch.setattr(shell.time, 'monotonic', lambda: clock[0])
   session = Mock(profile=Profile.COMPACT)
   alerts = Mock(rect=shell.rl.Rectangle(0, 0, 100, 48))
@@ -254,33 +254,35 @@ def test_compact_home_wakes_once_when_visible_and_after_a_long_ignition_stop(mon
   visible = shell.rl.Rectangle(0, 0, 536, 240)
   off_center = shell.rl.Rectangle(100, 0, 536, 240)
 
-  page._render(off_center)
-  draw.assert_called_once_with(off_center, shell.rl.BLACK)
-  draw.reset_mock()
-  page._render(visible)
-  assert [call.args[1].a for call in draw.call_args_list] == [255, 255]
-  assert alerts.render.call_count == 2
-  clock[0] = .9
-  draw.reset_mock()
-  page._render(visible)
-  draw.assert_called_once()
-  assert draw.call_args.args[0].height == 48 and 0 < draw.call_args.args[1].a < 255
+  def render(rect):
+    page._render(rect)
+    return layers(session.view.home.umbra_elapsed)
 
-  clock[0] = 2.
+  assert render(off_center) == (0, 0, 0)
+  clock[0] = 1.
+  assert render(visible) == (0, 0, 0)
+  assert alerts.render.call_count == 2
+  clock[0] += .2
+  body, icons, logo = render(visible)
+  assert 0 < body < 255 and icons == logo == 0
+  clock[0] += .4
+  body, icons, logo = render(visible)
+  assert body == 255 and 0 < icons < 255 and logo == 0
+  clock[0] += .5
+  body, icons, logo = render(visible)
+  assert body == icons == 255 and 0 < logo < 255
+
+  clock[0] += END
   page.update_home_ignition(True)
-  draw.reset_mock()
-  page._render(visible)
+  assert render(visible) == (255, 255, 255)
   page.update_home_ignition(False)
   clock[0] += 119.
   page.update_home_ignition(True)
-  page._render(visible)
-  draw.assert_not_called()
+  assert render(visible) == (255, 255, 255)
 
   page.update_home_ignition(False)
   clock[0] += 120.
   page.update_home_ignition(True)
-  page._render(off_center)
-  draw.assert_called_once_with(off_center, shell.rl.BLACK)
-  draw.reset_mock()
-  page._render(visible)
-  assert [call.args[1].a for call in draw.call_args_list] == [255, 255]
+  assert render(off_center) == (0, 0, 0)
+  assert render(visible) == (0, 0, 0)
+  assert alerts.render.call_count == 9

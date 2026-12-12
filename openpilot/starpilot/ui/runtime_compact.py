@@ -12,6 +12,8 @@ class StarMiciMainLayout(MiciMainLayout):
     from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoadView
     from openpilot.selfdrive.ui.mici.layouts.home import MiciHomeLayout
     from openpilot.starpilot.ui import runtime_app as runtime
+    from openpilot.starpilot.ui.umbra.settings import install
+    install()
     runtime.validate_runtime_fonts(runtime.Profile.COMPACT)
     runtime.validate_runtime_assets()
     super().__init__()
@@ -98,8 +100,15 @@ class StarMiciMainLayout(MiciMainLayout):
     runtime.gui_app.pop_widgets_to(self, instant=True)
     self._scroller.scroll_to(self._onroad_layout.rect.x if runtime.ui_state.started else self._home_layout.rect.x, smooth=False)
 
-  def _open_compact_destination(self, destination: Destination) -> None:
+  def _open_compact_destination(self, destination: Destination, *, shortcut=None) -> None:
     from openpilot.starpilot.ui import runtime_app as runtime
+    if destination == runtime.Destination.FORCE_DRIVE and shortcut=='drive-menu':
+      if not self.star.snapshot(runtime.ShellMode.SETTINGS).settings.destination(destination).available:return
+      page=runtime.StarCompactSettings(self.star)
+      from openpilot.starpilot.ui.umbra.settings import GROUPS
+      page.page_index=GROUPS['Settings'].index('Drive state')//2
+      runtime.gui_app.push_widget(page)
+      return
     if destination == runtime.Destination.BLUETOOTH:
       from openpilot.starpilot.ui.bluetooth_compact import BluetoothCompact
       panel = self._compact_panels.get(destination)
@@ -119,7 +128,7 @@ class StarMiciMainLayout(MiciMainLayout):
       return
     if destination == runtime.Destination.DRIVING_CONTROLS:
       from openpilot.starpilot.ui.feature_settings_compact import FeatureSettingsCompact
-      FeatureSettingsCompact(self.star).open(runtime.FeaturePage.HUB)
+      FeatureSettingsCompact(self.star).open(runtime.FeaturePage.CONDITIONAL if shortcut=="modes" else runtime.FeaturePage.HUB)
       return
     if destination == runtime.Destination.APPEARANCE:
       from openpilot.starpilot.ui.appearance_compact import AppearanceCompact
@@ -154,6 +163,10 @@ class StarMiciMainLayout(MiciMainLayout):
         panel._scroller.add_widgets([DisplayCompact(self.star).entry_button(), replay_entry(self.star)])
       self._compact_panels[destination] = panel
     runtime.gui_app.push_widget(panel)
+    if shortcut=='wifi':runtime.gui_app.push_widget(panel._wifi_ui)
+    elif shortcut=='privacy' and hasattr(panel,'controls'):
+      from openpilot.starpilot.ui.umbra.settings import filter_preferences
+      filter_preferences(panel,True)
 
   def close(self) -> None:
     self.star.close()

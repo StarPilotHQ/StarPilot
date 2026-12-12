@@ -29,6 +29,12 @@ function agnos_init {
   # set success flag for current boot slot
   sudo abctl --set_success
 
+  # Some images ship an empty, root-owned model directory. Leave existing data untouched.
+  if [ -d /data/models ] && [ ! -L /data/models ] && [ ! -w /data/models ] &&
+     [ ! -e /data/models/v26 ] && [ ! -L /data/models/v26 ] && [ "$(stat -c %u /data/models)" = 0 ]; then
+    sudo -n install -d -m 0755 -o comma -g comma /data/models/v26
+  fi
+
   # TODO: do this without udev in AGNOS
   # udev does this, but sometimes we startup faster
   sudo chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0

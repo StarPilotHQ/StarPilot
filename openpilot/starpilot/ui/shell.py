@@ -180,7 +180,7 @@ class ShellInput:
     self._sync(snapshot)
     self._pane = (snapshot.mode, snapshot.selected)
     if snapshot.mode == ShellMode.HOME:
-      self.home.press(x, y, now)
+      self.home.press(x, y, now, snapshot.home)
     elif snapshot.mode == ShellMode.ONROAD:
       self.onroad.press(x, y, snapshot.onroad)
     else:

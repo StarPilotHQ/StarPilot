@@ -247,6 +247,19 @@ class TestModelManager(unittest.TestCase):
       callback(DialogResult.CONFIRM)
     self.assertEqual((session.model_size, session.model_scroll), ("big", 0))
 
+  def test_model_storage_permission_error_recovers_without_changing_selection(self):
+    from openpilot.starpilot.ui import runtime_app
+
+    session = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
+    session.model_source = mock.Mock()
+    session.model_source.snapshot.return_value = ModelStatus(BUNDLED_CURRENT, None, None, ModelHealth.UNAVAILABLE, False, None, None)
+    session.model_manager_snapshot = mock.Mock(side_effect=[PermissionError("model storage"), self.data])
+    with mock.patch.object(runtime_app.cloudlog, "exception"):
+      blocked = session.model_snapshot()
+    self.assertEqual(blocked.title, "Model storage unavailable")
+    self.assertFalse(any(row.actions for row in blocked.rows))
+    self.assertEqual(session.model_snapshot().rows[0].key, "models:active")
+
   def test_large_picker_keeps_working_when_runtime_receipt_is_unavailable(self):
     from openpilot.starpilot.ui import runtime_app
 

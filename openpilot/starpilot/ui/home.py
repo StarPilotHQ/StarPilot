@@ -205,16 +205,13 @@ class HomeView:
         if image.data is None or not 0 < image.width <= 4096 or not 0 < image.height <= 4096:
           raise ValueError("Invalid mode atom image")
         rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
-        pixels = bytearray(image.data[:image.width * image.height * 4])
-        for row in range(image.height):
-          for column in range(image.width):
-            offset = (row * image.width + column) * 4
-            if pixels[offset + 3] == 0:
-              continue
-            shade = 0.65 + max(pixels[offset:offset + 3]) / 255.0 * 0.35
-            color = mode_atom_color(mode, column / max(image.width - 1, 1))
-            pixels[offset:offset + 3] = bytes(round(value * shade) for value in (color.r, color.g, color.b))
-        image.data[:len(pixels)][:] = bytes(pixels)
+        import numpy as np
+        pixels = np.frombuffer(image.data, dtype=np.uint8, count=image.width * image.height * 4).reshape(image.height, image.width, 4)
+        colors = [mode_atom_color(mode, x / max(image.width - 1, 1)) for x in range(image.width)]
+        gradient = np.array([(c.r, c.g, c.b) for c in colors], dtype=np.float64)
+        shade = 0.65 + pixels[:, :, :3].max(axis=2) / 255.0 * 0.35
+        shaded = np.rint(shade[:, :, None] * gradient).astype(np.uint8)
+        np.copyto(pixels[:, :, :3], shaded, where=pixels[:, :, 3:4] != 0)
         texture = rl.load_texture_from_image(image)
         if texture.id == 0:
           raise RuntimeError("Unable to load mode atom texture")
@@ -253,6 +250,9 @@ class HomeView:
         date_x = 6 + self._measure(text, FontRole.ROMAN, size).width + 16
         self._text(state.commit_date, FontRole.ROMAN, 30, date_x, y, rl.GRAY)
     self._icon("icons_mici/settings.png", 48, 48, 8, 192, 0.9)
+    self._compact_status_icons(state)
+
+  def _compact_status_icons(self, state):
     if state.network == "wifi":
       suffix = "none" if state.network_strength == 0 else "medium" if state.network_strength == 3 else "full" if state.network_strength >= 4 else "low"
       self._icon(f"icons_mici/settings/network/wifi_strength_{suffix}.png", 50, 37, 76, 197.5, 0.9)
@@ -273,7 +273,8 @@ class HomeView:
     if state.gpu_present or state.gpu_state in ("loading", "active", "failed", "uncompiled"):
       failed = state.gpu_state in ("failed", "uncompiled")
       loading = state.gpu_state == "loading"
-      icon = "chestnut_orange.png" if failed else "chestnut.png" if loading else "chestnut_green.png"
+      icon = ("egpu_crossed.png" if state.gpu_state == "idle" else "chestnut_orange.png" if failed else
+              "chestnut.png" if loading else "chestnut_green.png")
       opacity = 0.35 + 0.65 * (0.5 - 0.5 * math.cos(rl.get_time() * 6)) if loading else 1.0
       self._icon("icons_mici/" + icon, 68 if failed else 54, 40, x, 197, opacity)
       x += 76

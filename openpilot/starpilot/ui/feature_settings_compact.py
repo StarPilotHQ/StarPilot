@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
 from openpilot.starpilot.ui.lane_change_feature import confirm_question as lane_change_question
 
 from collections.abc import Callable
 from dataclasses import replace
+from openpilot.starpilot.ui.feature_settings_state import boolean_value
 from typing import Protocol
 
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question as vehicle_question
@@ -18,7 +21,7 @@ from openpilot.starpilot.ui.long_profile_feature import long_confirm_question
 from openpilot.starpilot.ui.conditional_feature import confirmation_question as conditional_question
 from openpilot.starpilot.ui.controller_feature import SETUP_ACTION, SETUP_QUESTION
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigConfirmationCircleButton, SettingDescriptionDialog
 
@@ -37,7 +40,12 @@ class FeatureSettingsCompact:
     return button
 
   def open(self, page_name: str) -> None:
-    page = NavScroller()
+    from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
+    if page_name==FeaturePage.LANE:
+      from openpilot.starpilot.ui.umbra.umbra_lane import LaneSection
+      page=LaneSection()
+    else:
+      page = PagedActions() if page_name==FeaturePage.HUB and getattr(self,"hub_filter",None) else NavScroller()
     self._populate(page, page_name)
     gui_app.push_widget(page)
 
@@ -46,9 +54,16 @@ class FeatureSettingsCompact:
     def refresh() -> None:
       self._populate(page, page_name)
     cards = [GreyBigButton(state.title.lower(), state.subtitle.lower())]
+    hub_filter=getattr(self,'hub_filter',None) if page_name==FeaturePage.HUB else None
+    if hub_filter:cards=[]
     for row in state.rows:
+      if hub_filter and not hub_filter(row):continue
       if row.page and row.available:
-        button = BigButton(row.label.lower(), row.value.lower())
+        if hub_filter:
+          title={"torque/developer":"Advanced steering","profiles/developer":"Advanced acceleration"}.get(row.page,row.label)
+          button=BigButton(title,"",description=row.value)
+        else:
+          button = BigButton(row.label.lower(), row.value.lower())
         button.set_click_callback(lambda name=row.page: self.open(name))
         cards.append(button)
       elif (row.key in FEATURE_CONFIRM_ACTIONS or
@@ -64,7 +79,12 @@ class FeatureSettingsCompact:
         detail = value_text(row) if row.key == "LaneCenteringStrength" else (row.value + " " + row.unit).strip()
         if value_reason(row):
           detail += " · " + value_reason(row)
-        cards.append(GreyBigButton(row.label.lower(), detail.lower()))
+        button=GreyBigButton(row.label.lower(), detail.lower())
+        button.umbra_binary=boolean_value(row) if not row.page else None
+        cards.append(button)
+    if (page_name == FeaturePage.TORQUE and len(state.rows) == 1 and
+        not state.rows[0].vehicle_fingerprint and state.rows[0].capability is None):
+      cards.append(GreyBigButton("Vehicle-specific controls", "Waiting for vehicle data · More settings appear when StarPilot recognizes a supported vehicle."))
     page._scroller.items.clear()
     page._scroller.add_widgets(cards)
 
@@ -80,6 +100,7 @@ class FeatureSettingsCompact:
       elif value_reason(row):
         detail += " · " + value_reason(row)
       button = BigButton(label, detail)
+      button.umbra_binary=boolean_value(row) if not row.page else None
 
       def clicked(source=row, direction=direction) -> None:
         request = row_change(source, direction)
