@@ -142,11 +142,13 @@ def road_at(segments: np.ndarray, x: float = ALIGN_X, max_y: float = ALIGN_MAX_Y
   return float(y[i]), float(angle[i])
 
 
-def _ear_clip(points: np.ndarray) -> list[tuple[int, int, int]]:
+def _ear_clip(points: list[tuple[float, float]]) -> list[tuple[int, int, int]]:
   """Triangles (vertex indices) of a simple polygon given counter-clockwise (north/east plane, east as x)."""
   n = len(points)
   if n < 3:
     return []
+  # Avoid NumPy scalar indexing inside the quadratic ear search.
+  vertices = points
   idx = list(range(n))
   out = []
   def cross(a, b, c):
@@ -157,16 +159,24 @@ def _ear_clip(points: np.ndarray) -> list[tuple[int, int, int]]:
     clipped = False
     for k in range(len(idx)):
       i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]
-      a, b, c = points[i0], points[i1], points[i2]
+      a, b, c = vertices[i0], vertices[i1], vertices[i2]
       if cross(a, b, c) <= 1e-9:
         continue
-      if any(cross(a, b, points[j]) >= 0 and cross(b, c, points[j]) >= 0 and cross(c, a, points[j]) >= 0
-             for j in idx if j not in (i0, i1, i2)):
-        continue
-      out.append((i0, i1, i2))
-      del idx[k]
-      clipped = True
-      break
+      xmin, xmax = min(a[0], b[0], c[0]), max(a[0], b[0], c[0])
+      ymin, ymax = min(a[1], b[1], c[1]), max(a[1], b[1], c[1])
+      for j in idx:
+        if j in (i0, i1, i2):
+          continue
+        point = vertices[j]
+        if not (xmin <= point[0] <= xmax and ymin <= point[1] <= ymax):
+          continue
+        if cross(a, b, point) >= 0 and cross(b, c, point) >= 0 and cross(c, a, point) >= 0:
+          break
+      else:
+        out.append((i0, i1, i2))
+        del idx[k]
+        clipped = True
+        break
     if not clipped:
       break
   if len(idx) == 3:
@@ -198,36 +208,36 @@ def building_mesh(tile) -> BuildingMesh:
   light = np.asarray(BUILDING_LIGHT, dtype=np.float64)
   light /= np.linalg.norm(light)
   positions, colors = [], []
-  roof_rgb = np.asarray(BUILDING_ROOF, dtype=np.float64)
-  wall_rgb = np.asarray(BUILDING_WALL, dtype=np.float64)
+  ln, le, lu = light.tolist()
+  roof = tuple(c * (0.85 + 0.15 * lu) for c in BUILDING_ROOF) + (255,)
+  # Convert once per tile. Most footprints have only four sides.
+  points = tile.points.tolist()
   for b in range(len(tile.heights)):
-    ring = tile.points[tile.offsets[b]:tile.offsets[b + 1]].astype(np.float64)
-    if len(ring) >= 4 and np.allclose(ring[0], ring[-1]):
-      ring = ring[:-1]
+    ring = points[tile.offsets[b]:tile.offsets[b + 1]]
+    if len(ring) >= 4 and all(abs(x - y) <= 1e-8 + 1e-5 * abs(y) for x, y in zip(ring[0], ring[-1])):
+      ring.pop()
     if len(ring) < 3:
       continue
-    ne = np.column_stack((-ring[:, 1] / EXTENT * size, ring[:, 0] / EXTENT * size))  # north, east
-    # MVT exterior rings are clockwise with y down, so clockwise in (east, north) too: reverse for counter-clockwise.
-    ne = ne[::-1]
+    # Reverse clockwise exterior rings for the counter-clockwise ear clipper in (east, north).
+    flat = [(x / EXTENT * size, -y / EXTENT * size) for x, y in reversed(ring)]
     top, base = float(tile.heights[b]), float(tile.bases[b])
-    nxt = np.roll(ne, -1, axis=0)
-    edge = nxt - ne
-    length = np.hypot(edge[:, 0], edge[:, 1])
-    ok = length > 0.05
-    # Outward normal of a counter-clockwise ring in (east, north): (dn, -de) in east/north, i.e. north = -de, east = dn.
-    normal = np.column_stack((-edge[:, 1], edge[:, 0])) / np.maximum(length, 1e-9)[:, None]
-    shade = 0.62 + 0.38 * np.clip(normal[:, 0] * light[0] + normal[:, 1] * light[1], 0.0, 1.0)
-    for i in np.flatnonzero(ok):
-      p0, p1 = ne[i], nxt[i]
-      quad = [(*p0, base), (*p1, base), (*p1, top), (*p0, top)]
-      positions += [quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]]
-      rgb = np.clip(wall_rgb * shade[i], 0, 255)
-      colors += [(*rgb, 255)] * 6
-    flat = np.column_stack((ne[:, 1], ne[:, 0]))  # (east, north): counter-clockwise for the ear clipper
-    roof = np.clip(roof_rgb * (0.85 + 0.15 * light[2]), 0, 255)
+    upper = [(n, e, top) for e, n in flat]
+    for i, (e, n) in enumerate(flat):
+      j = (i + 1) % len(flat)
+      e1, n1 = flat[j]
+      de, dn = e1 - e, n1 - n
+      length = math.hypot(de, dn)
+      if length <= 0.05:
+        continue
+      # Outward normal in (north, east) is (-de, dn) divided by edge length.
+      shade = 0.62 + 0.38 * max(0.0, min(1.0, -de / length * ln + dn / length * le))
+      rgba = tuple(c * shade for c in BUILDING_WALL) + (255,)
+      lower = (n, e, base)
+      positions.extend((lower, (n1, e1, base), upper[j], lower, upper[j], upper[i]))
+      colors.extend([rgba] * 6)
     for i0, i1, i2 in _ear_clip(flat):
-      positions += [(*ne[i0], top), (*ne[i1], top), (*ne[i2], top)]
-      colors += [(*roof, 255)] * 3
+      positions.extend((upper[i0], upper[i1], upper[i2]))
+      colors.extend([roof] * 3)
   frame = Anchor(frame_x, frame_y, meters, (), np.empty((0, 2, 2)))
   points = getattr(tile, 'control_points', np.empty((0, 2)))
   controls = np.column_stack((getattr(tile, 'control_classes', np.empty(0)), -points[:, 1] / EXTENT * size,

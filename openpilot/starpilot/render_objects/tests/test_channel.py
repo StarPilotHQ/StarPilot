@@ -37,3 +37,18 @@ def test_the_default_path_is_in_ram_and_per_prefix(monkeypatch):
   assert channel.default_path().endswith('starpilot_render_objectsabc.json')
   monkeypatch.setenv('STARPILOT_RENDER_OBJECTS_PATH', '/x/y.json')
   assert channel.default_path() == '/x/y.json'
+
+
+def test_only_a_live_view_requests_work(tmp_path, monkeypatch):
+  import os
+  path = str(tmp_path / 'objects.json')
+  monkeypatch.setenv("STARPILOT_RENDER_OBJECTS_PATH", path)
+  assert not channel.view_demand()()
+  reader = channel.Reader()
+  assert reader.latest() is None
+  assert channel.view_demand()()
+  os.utime(path + ".view", (1, 1))
+  assert not channel.view_demand()()
+  assert reader.latest() is None
+  assert not channel.view_demand()()  # no filesystem write for every frame
+  assert not os.path.exists(path)

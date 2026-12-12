@@ -276,6 +276,8 @@ class Shedder:
     """What check() looked at, for the log line that says why it paused."""
     out = {"model_ms": _ms(self.model.mean()), "model_base_ms": _ms(self.model.baseline),
            "dm_ms": _ms(self.dm.mean()), "dm_base_ms": _ms(self.dm.baseline)}
+    if self.model.peak:
+      out["model_peak_ms"] = _ms(self.model.peak)
     if device_state is not None:
       little = [c for i, c in enumerate(device_state.cpuUsagePercent) if i in LITTLE_CORES]
       out.update(thermal=str(device_state.thermalStatus), memory_pct=int(device_state.memoryUsagePercent),
@@ -398,12 +400,14 @@ def main() -> None:
   gpu_s = 0.0
   shed_note = 0.0
   stats = RunStats(time.monotonic())
+  demand = channel.view_demand()
+  viewing = None
   was_ok = None
   was_paused = False
   last_loop = time.monotonic()
   channel.clear()
   while True:
-    sm.update(20 if pending is not None or not shedder.ready() else 0)
+    sm.update(20 if pending is not None or not viewing or not shedder.ready() else 0)
     now = time.monotonic()
     if was_paused:
       stats.paused_s += now - last_loop
@@ -447,6 +451,45 @@ def main() -> None:
     if not shedder.ready():
       dm_done = False
       continue
+    # Keep sampling model timing while idle. Never reset a peak or a drive lockout on reconnect.
+    active = demand()
+    if active != viewing:
+      viewing = active
+      view3d_log.write("detector_view", active=active)
+      if not active:
+        channel.clear()
+        pending = None
+        dm_done = False
+        if runner is not None:
+          runner.next = len(runner.pieces)
+    if runner is None and not active:
+      continue
+    device_state = sm["deviceState"] if sm.seen["deviceState"] else None
+    model_data = sm["drivingModelData"] if sm.seen["drivingModelData"] else None
+    reason = shedder.check(device_state, model_data)
+    if reason and not shedder.paused():
+      readings = shedder.readings(device_state, model_data)
+      shedder.shed(reason)
+      paused_info = {"reason": reason, "off_for_drive": shedder.off_for_drive, "pauses_10min": len(shedder.history), **readings}
+      cloudlog.warning({"event": "render_objectsd_paused", **paused_info})
+      view3d_log.write("detector_paused", **paused_info)
+    paused = shedder.paused()
+    if was_paused and not paused:
+      cloudlog.warning("render_objectsd: resumed after %s pause", shedder.reason)
+      view3d_log.write("detector_resumed", after=shedder.reason)
+    was_paused = paused
+    if paused:
+      pending = None
+      if runner is not None:
+        runner.next = len(runner.pieces)
+      if now >= shed_note:
+        shed_note = now + 1.0
+        channel.publish([], stamp_ns=time.monotonic_ns(), frame_id=-1, shed=True)
+      time.sleep(0.5)
+      continue
+    if not active:
+      dm_done = False
+      continue
     if runner is None:
       if attempts >= LOAD_ATTEMPTS or now < next_load:
         time.sleep(0.5)
@@ -467,28 +510,6 @@ def main() -> None:
         runner = None
         next_load = now + LOAD_RETRY_S
         continue
-    device_state = sm["deviceState"] if sm.seen["deviceState"] else None
-    model_data = sm["drivingModelData"] if sm.seen["drivingModelData"] else None
-    reason = shedder.check(device_state, model_data)
-    if reason and not shedder.paused():
-      readings = shedder.readings(device_state, model_data)
-      shedder.shed(reason)
-      paused_info = {"reason": reason, "off_for_drive": shedder.off_for_drive, "pauses_10min": len(shedder.history), **readings}
-      cloudlog.warning({"event": "render_objectsd_paused", **paused_info})
-      view3d_log.write("detector_paused", **paused_info)
-    paused = shedder.paused()
-    if was_paused and not paused:
-      cloudlog.warning("render_objectsd: resumed after %s pause", shedder.reason)
-      view3d_log.write("detector_resumed", after=shedder.reason)
-    was_paused = paused
-    if paused:
-      pending = None
-      runner.next = len(runner.pieces)
-      if now >= shed_note:
-        shed_note = now + 1.0
-        channel.publish([], stamp_ns=time.monotonic_ns(), frame_id=-1, shed=True)
-      time.sleep(0.5)
-      continue
     try:
       if pending is None:
         if client is None:

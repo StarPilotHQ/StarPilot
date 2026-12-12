@@ -14,6 +14,8 @@ from typing import NamedTuple
 
 from openpilot.starpilot.render_objects.classes import CLASSES
 
+from openpilot.starpilot.system.starport.projection_stream_lease import StreamLeaseReader, StreamLeaseWriter
+
 VERSION = 1
 MAX_AGE_NS = 1_000_000_000
 MAX_CAPTURE_AGE_S = 1.0
@@ -85,16 +87,23 @@ def _parse(raw: bytes) -> Frame | None:
     return None
 
 
+def view_demand():
+  """Both the native and projected views use Reader. Expire automatically if either process stops."""
+  return StreamLeaseReader(default_path() + ".view")
+
+
 class Reader:
   """Cheap to call every frame: the file is parsed only when it changes."""
 
   def __init__(self, path: str | None = None, clock=time.monotonic_ns):
     self.path = path or default_path()
     self.clock = clock
+    self._view = StreamLeaseWriter(self.path + ".view")
     self._key = None
     self._frame: Frame | None = None
 
   def latest(self) -> Frame | None:
+    self._view.touch()
     try:
       info = os.stat(self.path)
     except OSError:

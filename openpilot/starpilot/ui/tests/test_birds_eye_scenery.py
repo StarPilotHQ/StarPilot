@@ -42,3 +42,20 @@ def test_ribbons_and_walls_have_their_width_and_both_faces():
   faces = bes.wall(line, 1.2).reshape(-1, 3, 3)
   normals = np.cross(faces[:, 1] - faces[:, 0], faces[:, 2] - faces[:, 0])
   assert len(faces) == 4 and (normals[:, 1] > 0).sum() == 2 and (normals[:, 1] < 0).sum() == 2
+
+
+def test_concave_roof_and_closed_ring():
+  points = np.array([[0, 0], [60, 0], [60, 20], [20, 20], [20, 60], [0, 60]], dtype=np.float32)
+
+  def mesh(ring):
+    return building_mesh(bt.BuildingTile(TileKey(15, 9082, 11975), ring, np.array([0, len(ring)]), np.array([7]), np.array([2])))
+
+  result = mesh(points)
+  closed = mesh(np.vstack((points, points[0])))
+  np.testing.assert_array_equal(result.positions, closed.positions)
+  np.testing.assert_array_equal(result.colors, closed.colors)
+  triangles = result.positions.reshape(-1, 3, 3)
+  roofs = triangles[(triangles[:, :, 2] == 7).all(axis=1), :, :2]
+  assert len(roofs) == 4 and len(triangles) == 16
+  area = np.abs(np.linalg.det(roofs[:, 1:] - roofs[:, :1])).sum() / 2
+  assert np.isclose(area, np.prod(np.ptp(points, axis=0)) * (5 / 9) * (np.ptp(roofs[:, :, 0]) / 60) ** 2)

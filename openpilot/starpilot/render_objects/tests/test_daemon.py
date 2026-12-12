@@ -62,6 +62,7 @@ def test_one_slow_driving_model_frame_turns_it_off_for_the_drive():
   assert s.check(None, None) == "", 'the 47 ms peaks seen while driving without it'
   s.model_sample(2000, 0.061, inferring=True)
   assert s.check(None, None) == "model_spike"
+  assert s.readings(None, None)["model_peak_ms"] == 61.0
   s.shed("model_spike")
   assert s.off_for_drive and s.paused()
 
@@ -180,7 +181,7 @@ def test_pause_readings_name_what_was_measured():
   for frame in range(daemon.EXEC_BASELINE_SAMPLES, daemon.EXEC_BASELINE_SAMPLES + 10):
     s.model_sample(frame, 0.030, True)
   out = s.readings(_device(thermal="overheated", memory=70, cpu=(30, 60, 90, 0)), SimpleNamespace(frameDropPerc=1.234))
-  assert out == {"model_ms": 30.0, "model_base_ms": 20.0, "dm_ms": None, "dm_base_ms": None, "thermal": "overheated",
+  assert out == {"model_ms": 30.0, "model_peak_ms": 30.0, "model_base_ms": 20.0, "dm_ms": None, "dm_base_ms": None, "thermal": "overheated",
                  "memory_pct": 70, "little_cpu_pct": 60, "frame_drop_pct": 1.23}
   assert daemon.Shedder().readings(None, None) == {"model_ms": None, "model_base_ms": None, "dm_ms": None, "dm_base_ms": None}
 
