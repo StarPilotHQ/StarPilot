@@ -40,3 +40,24 @@ def test_lines_end_where_the_map_road_does():
   along = bef.extension(GRID, np.zeros(GRID.shape), road, 60.0)
   out = bef.blend(GRID, np.full(GRID.shape, 1.8), np.zeros(GRID.shape), along, 60.0, 1.0)
   assert np.isfinite(out[GRID <= 120.0]).all() and np.isnan(out[GRID > 121.0]).all()
+
+
+@pytest.mark.parametrize("amount", [0.0, 0.5, 0.95, 1.0])
+def test_fused_lines_match_individual_lanes_and_edges(amount):
+  centre = GRID * 0.01
+  along = np.where(GRID <= 150, centre + 0.5, np.nan)
+  lines = [centre + offset for offset in (-5, -2, 2, 5, -7, 7)]
+  lines[0][:] = np.nan
+  lines[1][GRID > 110] = np.nan
+  lines[4][::4] = np.nan
+  expected = [bef.blend(GRID, line, centre, along, 65, amount) for line in lines]
+  np.testing.assert_array_equal(bef.blend_lines(GRID, lines, centre, along, 65, amount), expected)
+
+
+def test_dense_and_sparse_paths_select_the_same_road():
+  x = np.arange(-10., 300., 10.)
+  road = _segments(x, x * 0.025)
+  sparse = bef.map_centre(road, 250.)
+  dense = bef.map_centre(np.tile(road, (100, 1, 1)), 250.)
+  assert sparse is not None
+  np.testing.assert_array_equal(dense, sparse)

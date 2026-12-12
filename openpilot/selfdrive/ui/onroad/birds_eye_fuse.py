@@ -22,6 +22,38 @@ def map_centre(segments: np.ndarray, reach: float):
   slope = dy / safe
   forward = (np.abs(dx) > 1e-6) & (np.abs(slope) < MAX_SLOPE)
   p0, dx, dy, slope = p0[forward], safe[forward], dy[forward], slope[forward]
+  xs = np.arange(0.0, reach + STEP, STEP)
+  if not len(xs):
+    return None
+  # Bound temporary space for dense intersections.
+  if len(xs) * len(dx) > 65536:
+    return _walk_segments(p0, dx, dy, slope, reach)
+  t = (xs[:, None] - p0[:, 0]) / dx
+  i, j = np.nonzero((t >= -1e-6) & (t <= 1 + 1e-6))
+  at = (p0[j, 1] + t[i, j] * dy[j]).tolist()
+  slopes = slope[j].tolist()
+  ys = []
+  y = heading = 0.0
+  start = 0
+  for count in np.bincount(i).tolist():
+    if not count:
+      break
+    expected = y + heading * STEP if ys else y
+    best = start
+    cost = float("inf")
+    for k in range(start, start + count):
+      score = abs(at[k] - expected) + 8.0 * abs(slopes[k] - heading)
+      if score < cost:
+        cost, best = score, k
+    if abs(at[best] - expected) > (CATCH if ys else 12.0):
+      break
+    y, heading = at[best], slopes[best]
+    ys.append(y)
+    start += count
+  return (xs[: len(ys)], np.array(ys)) if len(ys) >= 3 else None
+
+
+def _walk_segments(p0, dx, dy, slope, reach):
   xs, ys = [], []
   y, heading = 0.0, 0.0
   for x in np.arange(0.0, reach + STEP, STEP):
@@ -74,3 +106,21 @@ def blend(grid: np.ndarray, line: np.ndarray, centre: np.ndarray, along: np.ndar
   w = np.where(np.isfinite(line), w, np.where(grid > at, 1.0 if amount > 0.95 else 0.0, 0.0))
   mixed = np.where((w > 0) & np.isfinite(followed), np.nan_to_num(line) * (1 - w) + np.nan_to_num(followed) * w, line)
   return np.where((grid > at) & ~np.isfinite(followed), np.nan if amount > 0.95 else mixed, mixed)
+
+
+def blend_lines(grid, lines, centre, along, at, amount):
+  """Blend all lanes and edges with one set of weights per frame."""
+  values = np.stack(lines)
+  finite = np.isfinite(values)
+  near = (grid >= 8.0) & (grid <= at) & np.isfinite(centre) & finite
+  valid = near.any(axis=1)
+  offsets = values - centre
+  held = np.array([np.median(row[mask]) if use else 0.0 for row, mask, use in zip(offsets, near, valid)])
+  followed = along + held[:, None]
+  w = np.clip((grid - (at - BLEND)) / BLEND, 0.0, 1.0) * amount
+  w = np.where(finite, w, np.where(grid > at, 1.0 if amount > 0.95 else 0.0, 0.0))
+  usable = np.isfinite(followed)
+  result = np.where((w > 0) & usable, np.nan_to_num(values) * (1 - w) + np.nan_to_num(followed) * w, values)
+  if amount > 0.95:
+    result[(grid > at) & ~usable] = np.nan
+  return [result[j] if use else lines[j] for j, use in enumerate(valid)]

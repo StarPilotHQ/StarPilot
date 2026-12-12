@@ -1925,8 +1925,8 @@ class BirdsEyeRenderer(Widget):
     if amount <= 0.0:
       return scene
     if self._blended[0] != (key, amount):
-      lanes = [bef.blend(scene.grid, line, centre, along, at, amount) for line in scene.lanes]
-      edges = [bef.blend(scene.grid, line, centre, along, at, amount) for line in scene.edges]
+      lines = bef.blend_lines(scene.grid, [*scene.lanes, *scene.edges], centre, along, at, amount)
+      lanes, edges = lines[:4], lines[4:]
       self._blended = (key, amount), replace(scene, lanes=lanes, edges=edges, lane_ystds=[None] * 4, edge_ystds=[None] * 2), arrays
     return replace(self._blended[1], leads=scene.leads, draw_distance=scene.draw_distance, lat_active=scene.lat_active,
                    lane_centering_direction=scene.lane_centering_direction)
