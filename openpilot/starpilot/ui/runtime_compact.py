@@ -80,11 +80,12 @@ class StarMiciMainLayout(MiciMainLayout):
                                              lambda index: panel().request_personality(index),
                                              lambda: panel().request_experimental())
 
+  def poll_home_ignition(self, ignition: bool) -> None:
+    self._home_layout.update_home_ignition(ignition)
+
   def _handle_transitions(self):
     from openpilot.starpilot.ui import runtime_app as runtime
     from openpilot.starpilot.ui.spacepilot.native import SpacePilotPage, Stage, live_witness
-    if isinstance(self._home_layout, runtime.StarShellPage):
-      self._home_layout.update_home_ignition(runtime.ui_state.ignition)
     page = runtime.gui_app.get_active_widget()
     if (isinstance(page, SpacePilotPage) and not page.closed and page.session.stage != Stage.CLOSED and
         live_witness() is not None):
