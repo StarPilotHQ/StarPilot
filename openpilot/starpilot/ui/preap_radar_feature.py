@@ -50,7 +50,7 @@ class PreAPRadarFeature:
     if pedal.valid and not pedal.enabled and readable and toggle in (None, b"0", b"1"):
       rows.append(FeatureRow(NO_PEDAL_ACC_KEY, "Pedal-less Adaptive Cruise", "On" if toggle == b"1" else "Off", toggle,
         choices=("Off", "On"), available=allowed, capability=capable, vehicle_fingerprint=owner.vehicle_fingerprint(),
-        reason="Pre-AP only. Regen slowing only. Driver handles braking. Applies after restart.", level=SettingLevel.ADVANCED))
+        reason="Pre-AP only. Regen slowing only. Driver handles braking. Applies after restart.", level=SettingLevel.SIMPLE))
     return rows
 
   def apply(self, request):

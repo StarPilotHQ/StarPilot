@@ -76,6 +76,30 @@ class TestTeslaPreapStock(unittest.TestCase):
     self.safety.aol_set_host_request(1)
     self.assertEqual(self.safety.aol_get_permission_mask(), 1)
 
+  def test_fresh_main_restores_stock_cruise_permission_after_aol_only(self):
+    self.arm()
+    self.assertTrue(self.safety.get_controls_allowed())
+    # Panda can withdraw ordinary controls independently of the AOL grant.
+    self.safety.set_controls_allowed(False)
+    self.feed(lever=2)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+    self.feed()
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.feed(lever=2)
+    self.safety.aol_set_host_request(1)
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertEqual(self.safety.aol_get_permission_mask(), 1)
+
+    self.feed(brake=2)
+    self.feed(lever=2, brake=2)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.feed(lever=2)
+    self.assertFalse(self.safety.get_controls_allowed())
+    self.feed()
+    self.feed(lever=2)
+    self.assertTrue(self.safety.get_controls_allowed())
+
   def test_unbuckled_aol_requires_valid_belt_source_but_denies_stock_resume(self):
     self.safety.set_aol_test_heartbeat(False)
     for _ in range(10):

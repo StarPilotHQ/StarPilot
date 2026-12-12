@@ -271,7 +271,15 @@ static void tesla_preap_rx_hook(const CANPacket_t *msg) {
               tesla_preap_pedal_pull_seen = true;
               tesla_preap_pedal_pull_ts = now;
             }
-            if (tesla_preap_belt_latched) { pcm_cruise_check(true); }
+            if (tesla_preap_belt_latched) {
+              if (tesla_preap_pedal_configured) {
+                pcm_cruise_check(true);
+              } else if (!brake_pressed && !relay_malfunction) {
+                // Each validated physical MAIN edge is a separate cruise request.
+                enter_controls();
+              } else {
+              }
+            }
             tesla_preap_engage_ts = microsecond_timer_get();
             tesla_preap_engage_seen = !tesla_preap_axis;
             tesla_preap_pending_physical = tesla_preap_axis;
