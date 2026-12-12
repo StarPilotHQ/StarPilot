@@ -177,7 +177,16 @@ def retain_paddle_denial(feedback, sm, cp, state, axis, stamp, now_ns, *, latche
     return False
   denied_ns = int(native.observedMonoTime)
   if pending is None:
-    if (not previous[9] or not previous[11] or not previous[13] or
+    # The denial and the withdrawal it causes are two publications of one
+    # event, stamped ~1 ms apart; either can be consumed first. When the
+    # withdrawal was consumed first, the previous signature is the OFF
+    # signature of this same pause onset: accept it when the denial is
+    # tied to the entry carState it was published from. An established
+    # pause's OFF signature is far older than the tie allows.
+    withdrawn = (not previous[9] and not previous[11] and previous[13] and
+                 abs(previous[2] - denied_ns) <= AXIS_MAX_AGE_NS and
+                 abs(denied_ns - previous[8]) <= AXIS_MAX_AGE_NS)
+    if (not (previous[9] and previous[11] or withdrawn) or not previous[13] or
         not 0 < previous[8] <= previous[2] <= now_ns <= previous[4] or
         not 0 < feedback.healthy_native_ns < denied_ns <= now_ns):
       return False
