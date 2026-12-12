@@ -1043,7 +1043,7 @@ class ProjectionSession(Session):
         if data != self.last_ui_config:
           self.last_ui_config = data
           insets = ui_config_insets(fields)
-          self.event("ui_config_request", channel=channel, insets=insets, message=describe(data), replied=True)
+          self.event("ui_config_request", channel=channel, insets=insets, message=describe(data))
           self._apply_insets(insets)
         self.send(channel, VIDEO_UI_CONFIG_REPLY, data)
       else:

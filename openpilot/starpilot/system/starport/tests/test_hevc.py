@@ -175,6 +175,13 @@ def test_ford_split_screen_moves_the_picture_into_the_visible_area_and_back():
   assert session.mode.margin_width == 0 and session.layout_changed
 
 
+def test_insets_matching_the_centered_picture_do_not_restart_it():
+  session, _, _ = video_session(CODEC_H264_BP)
+  session.mode = VideoMode(1, 1, 1280, 720, 60, 200, 0)
+  session.handle(1, VIDEO_UI_CONFIG_REQUEST, field(1, field(1, field(1, 0) + field(2, 0) + field(3, 100) + field(4, 100))))
+  assert session.mode.content_left is None and not session.layout_changed
+
+
 def test_insets_that_change_the_height_are_not_applied():
   session, _, events = video_session(CODEC_H264_BP)
   session.mode = VideoMode(1, 1, 1280, 720, 60, 0, 132, content_left=0, content_top=66)
