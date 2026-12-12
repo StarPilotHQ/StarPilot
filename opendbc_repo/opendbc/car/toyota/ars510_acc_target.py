@@ -36,12 +36,17 @@ class RadarInterface(RadarInterfaceBase):
     t = can_strings[-1][0] * 1e-9 if can_strings else None
     cycle = self.rcp.vl["ACC_TARGET_3"]["TIMESTAMP"]
     clock_seen = bool(self.rcp.ts_nanos["ACC_TARGET_3"]["TIMESTAMP"])
-    if self.trigger_msg not in self.updated_messages or not clock_seen or cycle == self.cycle:
+    # publish a cycle only from its own ACC_TARGET_1 / 2 / 3: they repeat every 20 ms
+    fresh = TARGET_ADDRS <= self.updated_messages
+    if fresh and clock_seen and cycle == self.cycle:
+      self.updated_messages.clear()  # a repeat of the published cycle
+    if not fresh or not clock_seen or cycle == self.cycle:
       # Keep card publishing through startup or a stopped cycle clock, without erasing healthy tracks between scans.
       if t is None or self.frame % 5 != 0 or (self.last_record_t is not None and t - self.last_record_t <= 0.5):
         return None
       ret = RadarData()
       ret.errors.radarUnavailableTemporary = self.last_record_t is not None
+      self.pts.clear()
       return ret
 
     self.cycle = cycle
@@ -50,19 +55,28 @@ class RadarInterface(RadarInterfaceBase):
     ret = RadarData()
     if not self.rcp.can_valid:
       ret.errors.canError = True
-      return ret
-    if self.fault_cycles >= 2:
+      self.pts.clear()
+    elif self.fault_cycles >= 2:
       ret.errors.radarUnavailableTemporary = True
-      return ret
+      self.pts.clear()
+    else:
+      target, position = self.rcp.vl["ACC_TARGET_1"], self.rcp.vl["ACC_TARGET_2"]
+      if target["STATE"] == 5 and position["PRESENT"]:
+        # a new track for a new target or after a cycle without one; the radar's 6-bit TARGET_ID is reused
+        target_id = int(target["TARGET_ID"])
+        if target_id not in self.pts:
+          pt = RadarData.RadarPoint()
+          pt.trackId = self.track_id
+          self.track_id += 1
+          pt.deprecated.aRel = pt.deprecated.yvRel = nan
+          pt.deprecated.measured = True
+          self.pts = {target_id: pt}
+        pt = self.pts[target_id]
+        pt.dRel = position["LONG_DIST"]
+        pt.yRel = position["LAT_DIST"]
+        pt.vRel = target["REL_SPEED"]
+      else:
+        self.pts.clear()
 
-    target, position = self.rcp.vl["ACC_TARGET_1"], self.rcp.vl["ACC_TARGET_2"]
-    if target["STATE"] == 5 and position["PRESENT"]:
-      pt = RadarData.RadarPoint()
-      pt.trackId = int(target["TARGET_ID"])
-      pt.dRel = position["LONG_DIST"]
-      pt.yRel = position["LAT_DIST"]
-      pt.vRel = target["REL_SPEED"]
-      pt.deprecated.aRel = pt.deprecated.yvRel = nan
-      pt.deprecated.measured = True
-      ret.points = [pt]
+    ret.points = list(self.pts.values())
     return ret
