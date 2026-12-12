@@ -26,6 +26,8 @@ SMOOTHING = 0.5
 MOVING_SMOOTHING = 0.8     # a moving thing follows its sightings closely
 VELOCITY_SMOOTHING = 0.3
 FIRST_VELOCITY_WEIGHT = 0.6 # the first speed estimate counts for more, but range noise stops it counting fully
+PASSING_SPEED_MPS = 8.0    # extra speed relative to ego allowed before the first velocity estimate
+CONFIRM_WITHIN_S = 1.25
 STATIC_SPEED = 3.0         # m/s: a car slower than this is parked or queued, pinned to the road (range noise alone reads as ~2)
 WALKING_SPEED = 0.8        # m/s: people and cyclists count as moving from a slow walk
 FIXED = (TRAFFIC_LIGHT, STOP_SIGN, HYDRANT)
@@ -67,6 +69,7 @@ class Remembered:
   gx: float = 0.0  # drawn minus estimated position, shrinking to zero
   gy: float = 0.0
   age_s: float = 0.0
+  short_coast: bool = False
 
   @property
   def moving(self) -> bool:
@@ -162,11 +165,16 @@ class ObjectMemory:
       dt = now - o.last_seen + o.age_s - age_s
       if dt <= 0:
         continue
-      if o.cls in MOVERS and 0.02 < dt < 2.0 and math.isfinite(o.rx):
+      stale_first = o.sightings == 1 and dt > CONFIRM_WITHIN_S
+      if o.cls in MOVERS and not stale_first and 0.02 < dt < 2.0 and math.isfinite(o.rx):
         vx, vy = (item.x - o.rx) / dt, (item.y - o.ry) / dt
         k = FIRST_VELOCITY_WEIGHT if o.sightings == 1 else VELOCITY_SMOOTHING
         if abs(vx) < 65.0 and abs(vy) < 15.0:
-          o.vx += (vx - o.vx) * k
+          # A large displacement over a long capture interval is unlikely to be range noise.
+          # Starting it at 60% speed would also under-correct the whole detector delay.
+          clear_motion = (o.cls == VEHICLE and o.sightings == 1 and dt >= 0.3 and
+                          abs(item.x - o.rx) >= 2 * _gate(o.cls, item.x))
+          o.vx += (vx - o.vx) * (1.0 if clear_motion else k)
           o.vy += (vy - o.vy) * k
       k = MOVING_SMOOTHING if o.moving else SMOOTHING
       if o.cls in FIXED and o.sightings >= CONFIRM_SIGHTINGS:
@@ -186,10 +194,15 @@ class ObjectMemory:
       o.rx, o.ry = item.x, item.y
       o.score = max(o.score * 0.9, item.score)
       o.last_seen = now
-      o.sightings = 1 if o.sightings == 1 and dt > 1.25 else o.sightings + 1
+      o.short_coast = False
+      o.sightings = 1 if stale_first else o.sightings + 1
       if o.cls != item.cls and item.cls == CYCLIST:
         o.cls = CYCLIST
     self._merge()
+    for o in self.objects:
+      if o.cls == VEHICLE and o.last_seen < now:
+        # Latch until reacquired so an extrapolated car cannot reappear as it gets closer.
+        o.short_coast |= o.sightings < SPEED_KNOWN_AFTER or o.rx > 30.0 or abs(o.ry) > 8.0 or o.x < REAR_BUMPER_M
     if len(self.objects) > MAX_OBJECTS:
       self.objects.sort(key=lambda o: o.last_seen)
       del self.objects[:len(self.objects) - MAX_OBJECTS]
@@ -201,7 +214,24 @@ class ObjectMemory:
     d = math.hypot(delta, dy)
     if o.cls not in MOVERS:
       return d
-    slack = (UNKNOWN_SPEED_SLACK if o.sightings < SPEED_KNOWN_AFTER else KNOWN_SPEED_SLACK) * abs(self._v) * min(now - o.last_seen, 2.0)
+    if o.cls == VEHICLE and abs(dy) > MERGE_LATERAL_M and now - o.last_seen <= 0.75:
+      # A different car in the next lane must not confirm this track.
+      return math.inf
+    if o.cls == VEHICLE and o.sightings == 1:
+      # The first raw position has already moved with ego motion. Only the other car's
+      # movement between captures remains, even when successive inferences take different times.
+      elapsed = min(max(now - o.last_seen + o.age_s - age_s, 0.0), CONFIRM_WITHIN_S)
+      # At long range, a noisy second box can look like a fast approaching car.
+      # Require a fresh pair before projecting that jump through the detector delay.
+      if item.x > VIEW_RANGE[1] and o.rx - item.x > (abs(self._v) + PASSING_SPEED_MPS) * elapsed:
+        return math.inf
+      slack = (abs(self._v) + min(abs(self._v), PASSING_SPEED_MPS)) * elapsed
+      # First sightings were inserted near to far. Within the same narrow lateral
+      # band, preserve that order instead of swapping cars over centimetres of noise.
+      if abs(dy) < 0.35:
+        dy = 0.0
+    else:
+      slack = (UNKNOWN_SPEED_SLACK if o.sightings < SPEED_KNOWN_AFTER else KNOWN_SPEED_SLACK) * abs(self._v) * min(now - o.last_seen, 2.0)
     dx = max(delta - slack, 0.0)
     return math.hypot(dx, dy) + (0.01 * d if o.sightings >= SPEED_KNOWN_AFTER else 0.0)
 
@@ -224,6 +254,7 @@ class ObjectMemory:
         simultaneous = drop.last_seen == keep.last_seen
         if drop.last_seen > keep.last_seen:
           keep.age_s = drop.age_s
+          keep.short_coast = drop.short_coast
           keep.gx, keep.gy = keep.x + keep.gx - drop.x, keep.y + keep.gy - drop.y
           keep.x, keep.y, keep.rx, keep.ry, keep.last_seen = drop.x, drop.y, drop.rx, drop.ry, drop.last_seen
         if not simultaneous:
@@ -268,6 +299,11 @@ class ObjectMemory:
       kept.append(o)
       if o.sightings < CONFIRM_SIGHTINGS:
         continue
+      if o.short_coast:
+        # Keep association through gaps, but fade weak guesses after a missed update.
+        alpha = min(alpha, (1.35 - (now - o.last_seen)) / 0.65)
+        if alpha <= 0.0:
+          continue
       out.append(Shown(o.cls, o.x + o.gx, o.y + o.gy, max(0.0, min(1.0, alpha)), o.moving))
     self.objects = kept
     return out

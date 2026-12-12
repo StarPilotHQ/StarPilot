@@ -203,3 +203,75 @@ def test_car_keeps_pace_through_short_gap(position):
 def test_duplicate_boxes_in_one_frame_do_not_confirm():
   d = Drive()
   assert not d.step(10.0, [Seen(STOP_SIGN, 0.9, x, 3.0) for x in (55.0, 55.5)])
+
+
+@pytest.mark.parametrize("speed,other", [(25.0, 25.0), (20.0, 26.0)])
+def test_delayed_vehicle_uses_capture_interval_for_motion(speed, other):
+  m = mem.ObjectMemory()
+  for i in range(49):
+    now = i / 20
+    x = 20.0 + (other - speed) * now
+    m.advance(now, speed, 0.0)
+    if i % 12 == 0:
+      age = (0.72, 0.39, 0.59, 0.65, 0.43)[i // 12]
+      m.observe(now, i, [Seen(VEHICLE, 0.9, x - other * age, 3.5)], age_s=age)
+    if i >= 12:
+      shown, = m.visible(now)
+      assert shown.x == pytest.approx(x, abs=0.1)
+
+
+def test_two_delayed_cars_do_not_swap_over_small_lateral_noise():
+  m = mem.ObjectMemory()
+  for i in range(13):
+    m.advance(i / 20, 27.0, 0.0)
+    if i in (0, 12):
+      age = 0.72 if i == 0 else 0.39
+      cars = [Seen(VEHICLE, 0.9, x - 27.0 * age, y) for x, y in [(28.0, 3.49 if i == 0 else 3.54), (43.0, 3.50)]]
+      m.observe(i / 20, i, cars, age_s=age)
+  assert sorted(o.x for o in m.visible(0.6)) == pytest.approx([28.0, 43.0])
+
+
+def test_stale_first_sighting_does_not_supply_velocity():
+  m = mem.ObjectMemory()
+  m.advance(0, 20.0, 0.0)
+  m.observe(0, 1, [Seen(VEHICLE, 0.9, 25.0, 0.0)])
+  for i in range(1, 31):
+    m.advance(i / 20, 20.0, 0.0)
+  m.observe(1.5, 2, [Seen(VEHICLE, 0.9, 25.0, 0.0)])
+  assert not m.visible(1.5)
+  assert all(o.vx == 0.0 for o in m.objects)
+
+
+def test_adjacent_car_does_not_confirm_a_missing_car():
+  m = mem.ObjectMemory()
+  m.advance(0.0, 25.0, 0.0)
+  m.observe(0.0, 1, [Seen(VEHICLE, 0.9, 22.0, 0.0)], age_s=0.6)
+  for i in range(1, 13):
+    m.advance(i / 20, 25.0, 0.0)
+  m.observe(0.6, 2, [Seen(VEHICLE, 0.9, 22.0, 3.6)], age_s=0.6)
+  assert not m.visible(0.6)
+
+
+def test_distant_range_jump_does_not_create_a_fast_approaching_car():
+  m = mem.ObjectMemory()
+  m.advance(0.0, 8.0, 0.0)
+  m.observe(0.0, 1, [Seen(VEHICLE, 0.9, 90.0, -2.8)], age_s=0.6)
+  for i in range(1, 13):
+    m.advance(i / 20, 8.0, 0.0)
+  m.observe(0.6, 2, [Seen(VEHICLE, 0.9, 69.8, -2.3)], age_s=0.6)
+  assert not m.visible(0.6)
+
+
+def test_weak_car_fades_after_misses_and_can_be_reacquired():
+  m = mem.ObjectMemory()
+  for i in range(49):
+    t = i / 20
+    m.advance(t, 8.0, 0.0)
+    if i % 12 == 0:
+      m.observe(t, i, [Seen(VEHICLE, 0.9, 40.0 - t * 8, 3.5)] if i in (0, 12, 48) else [])
+    shown = m.visible(t)
+    if i == 32:
+      assert 0 < shown[0].alpha < 1
+    if 40 <= i < 48:
+      assert not shown
+  assert len(shown) == 1 and shown[0].alpha == 1
