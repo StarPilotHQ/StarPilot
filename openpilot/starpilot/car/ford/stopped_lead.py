@@ -17,23 +17,30 @@ MIN_BRAKE = .16
 MAX_BRAKE = .26
 HOLD_MARGIN = 6.5  # m
 HOLD_RELEASE_LEAD_SPEED = .8  # creeping leads hover at .3-.7 m/s
+NUDGE_WINDOW_NS = 3_000_000_000
+NUDGE_MAX_SPEED = 3.
+NUDGE_GAP = 2.5
+NUDGE_MARGIN = 1.25
+NUDGE_MIN_BRAKE = .3
 
 
 def owner_for(cp, stop_distance):
   try:
     if cp.brand == 'ford' and cp.openpilotLongitudinalControl and qualified(cp):
       if cp.carFingerprint == CAR.FORD_MUSTANG_MACH_E_MK1:
-        return RollingStoppedLead(stop_distance)
+        return RollingStoppedLead(stop_distance, nudge=True)
       if cp.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1:
-        return StandstillStoppedLead(stop_distance)
+        return StandstillStoppedLead(stop_distance, nudge=True)
   except (AttributeError, TypeError, ValueError):
     pass
   return None
 
 
 class RollingStoppedLead:
-  def __init__(self, stop_distance):
+  def __init__(self, stop_distance, nudge=False):
     self.stop_distance = stop_distance
+    self.nudge = nudge
+    self.gas_ns = 0
     self.reset()
 
   def reset(self):
@@ -58,9 +65,18 @@ class RollingStoppedLead:
   def hold(self, lead):
     return False
 
+  def nudge_brake(self, lead, speed):
+    if (not lead.present or not lead.radar and lead.modelProb < MIN_MODEL_PROB or abs(lead.yRel) > MAX_LATERAL_OFFSET or
+        max(float(lead.vLead), 0.) > MAX_LEAD_SPEED or lead.dRel > self.stop_distance + HOLD_MARGIN):
+      return None
+    room = lead.dRel - NUDGE_GAP
+    return math.inf if room <= 0. else max(NUDGE_MIN_BRAKE, NUDGE_MARGIN * speed * speed / (2 * room))
+
   def sample(self, sm, *, now_ns, drive_id, target, stopping, accel_min, active):
     try:
       car = sm['carState']
+      if car.gasPressed and type(now_ns) is int:
+        self.gas_ns = now_ns
       if (type(now_ns) is not int or type(drive_id) is not int or not 0 < drive_id < now_ns or not active or
           not all(sm.valid[name] and sm.alive[name] and drive_id < sm.logMonoTime[name] <= now_ns and
                   now_ns - sm.logMonoTime[name] <= MAX_AGE_NS for name in SOURCES) or
@@ -84,9 +100,16 @@ class RollingStoppedLead:
         self.rolling = False
       elif speed > MAX_EGO_SPEED:
         self.rolling = True
+      floor = None
+      if self.nudge and 0. < speed <= NUDGE_MAX_SPEED and 0 < now_ns - self.gas_ns <= NUDGE_WINDOW_NS:
+        brakes = [value for lead in leads if (value := self.nudge_brake(lead, speed)) is not None]
+        if brakes:
+          floor = -max(brakes)
       self.holding = not self.rolling and speed <= MAX_EGO_SPEED and any(self.hold(lead) for lead in leads)
       if self.holding:
-        return min(target, 0.), True
+        return (min(target, 0.) if floor is None else max(min(target, 0.), floor)), True
+      if floor is not None:
+        return max(target, floor), stopping
       # The original stopped-car departure owner remains responsible after an
       # actual standstill. Missing history cannot invent a new rolling approach.
       if not self.rolling or speed > MAX_EGO_SPEED:
