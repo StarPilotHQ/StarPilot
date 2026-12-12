@@ -229,11 +229,16 @@ class AolCardIntent:
       if self.allowed_latch:
         self.pause_lateral = False
     elif action == PAUSE_LATERAL:
-      self.pause_lateral = not self.pause_lateral
       if self.pause_lateral:
-        self._withdraw_full_engagement()
+        self.pause_lateral = False
+      else:
+        self.disengage_lateral()
     elif action == PAUSE_LONGITUDINAL:
       self.pause_longitudinal = not self.pause_longitudinal
+
+  def disengage_lateral(self) -> None:
+    self.pause_lateral = True
+    self._withdraw_full_engagement()
 
   def _withdraw_full_engagement(self) -> None:
     self._engagement_consumed = True

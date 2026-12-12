@@ -10,12 +10,14 @@ from openpilot.starpilot.conditional_mode.ui_action import current_authority, fr
 LIFETIME_NS = 250_000_000
 KINDS = {'trafficModeToggle': 'traffic', 'switchbackModeToggle': 'switchback', 'forceCoastToggle': 'coast',
          'pulseGlideToggle': 'pulse', 'disengageRequest': 'disengage'}
+DISENGAGE_LATERAL_KIND = 'disengageLateral'
+DISENGAGE_MODES = ('disengage', 'disengage_lateral')
 SESSION = re.compile(r'[0-9a-f]{32}\Z')
 
 
-def authority(sm, cp, now_ns: int, mode: str) -> bool:
+def authority(sm, cp, now_ns: int, mode: str, *, car_state=None) -> bool:
   try:
-    if mode not in ('traffic', 'switchback', 'coast', 'pulse', 'disengage') or cp is None:
+    if mode not in ('traffic', 'switchback', 'coast', 'pulse', *DISENGAGE_MODES) or cp is None:
       return False
     drive = int(sm['deviceState'].startedMonoTime)
     if mode in ('traffic', 'pulse'):
@@ -26,11 +28,19 @@ def authority(sm, cp, now_ns: int, mode: str) -> bool:
       return False
     if mode == 'coast' and not cp.openpilotLongitudinalControl:
       return False
+    if mode == 'disengage_lateral' and car_state is None:
+      from openpilot.starpilot.aol.runtime import current_axis
+      if current_axis(sm, now_ns=now_ns) is None:
+        return False
+    if car_state is None:
+      if not fresh_service(sm, 'carState', drive, now_ns):
+        return False
+      car_state = sm['carState']
     return bool(not cp.passive and not cp.dashcamOnly and not cp.notCar and
                 0 < drive < now_ns and sm['deviceState'].started and
                 fresh_service(sm, 'deviceState', drive, now_ns, 1_000_000_000) and
-                all(fresh_service(sm, name, drive, now_ns) for name in ('carState', 'carControl')) and
-                sm['carState'].canValid and not sm['carState'].canTimeout and
+                fresh_service(sm, 'carControl', drive, now_ns) and
+                car_state.canValid and not car_state.canTimeout and
                 (mode == 'coast' or mode == 'disengage' and sm['selfdriveState'].enabled or sm['carControl'].latActive))
   except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
     return False
@@ -44,12 +54,13 @@ class ModeActionPublisher:
 
   def dispatch(self, mode: str, sm, cp, publisher, *, now_ns: int) -> bool:
     if (now_ns - self.last_ns < 100_000_000 or not authority(sm, cp, now_ns, mode) or
-        mode != 'disengage' and not producer_available(sm, now_ns=now_ns)):
+        mode not in DISENGAGE_MODES and not producer_available(sm, now_ns=now_ns)):
       return False
     self.sequence += 1
     event = messaging.new_message('slcAction', valid=True)
     event.logMonoTime = now_ns
-    event.slcAction.kind = next(kind for kind, value in KINDS.items() if value == mode)
+    event.slcAction.kind = (DISENGAGE_LATERAL_KIND if mode == 'disengage_lateral' else
+                            next(kind for kind, value in KINDS.items() if value == mode))
     event.slcAction.controllerMode = {
       'version': 1, 'sessionId': self.session, 'sequence': self.sequence,
       'observedMonoTime': now_ns, 'validUntilMonoTime': now_ns + LIFETIME_NS,
@@ -81,15 +92,21 @@ class ModeActionOwner:
     self.requested = {'traffic': False, 'switchback': False, 'coast': False, 'pulse': False, 'disengage': False}
     self.last_apply_ns = 0
 
-  def update(self, event, sm, cp, *, now_ns: int) -> bool:
+  def update(self, event, sm, cp, *, now_ns: int, car_state=None) -> bool:
     try:
       drive = int(sm['deviceState'].startedMonoTime) if sm['deviceState'].started else 0
       if drive != self.drive:
         self.reset(drive)
       if event is None or not event.valid or event.which() != 'slcAction':
         return False
-      mode = KINDS.get(str(event.slcAction.kind))
-      if mode is None or not authority(sm, cp, now_ns, mode):
+      kind = str(event.slcAction.kind)
+      if car_state is not None:
+        if kind != DISENGAGE_LATERAL_KIND:
+          return False
+        mode = 'disengage_lateral'
+      else:
+        mode = KINDS.get(kind)
+      if mode is None or not authority(sm, cp, now_ns, mode, car_state=car_state):
         return False
       wire = event.slcAction.controllerMode
       session, sequence = str(wire.sessionId), int(wire.sequence)
@@ -104,7 +121,8 @@ class ModeActionOwner:
         return False
       self.sequences[session] = sequence
       self.last_apply_ns = now_ns
-      self.requested[mode] = not self.requested[mode]
+      if mode != 'disengage_lateral':
+        self.requested[mode] = not self.requested[mode]
       return True
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       return False

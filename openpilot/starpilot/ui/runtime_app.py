@@ -85,9 +85,9 @@ from openpilot.starpilot.controllers.wheel_actions import SCREEN_OFF_ACTION, Whe
 from openpilot.starpilot.ui.wheel_input import onroad_action_context
 from openpilot.starpilot.system.starport.projection_bookmark import BookmarkReceiver
 from openpilot.starpilot.system.starport.projection_slc_action import SlcActionReceiver
-from openpilot.starpilot.controllers.mode_actions import ModeActionPublisher, producer_available, authority as mode_action_authority
+from openpilot.starpilot.controllers.mode_actions import DISENGAGE_MODES, ModeActionPublisher, producer_available, authority as mode_action_authority
 from openpilot.starpilot.favorites.actions import (BOOKMARK, CYCLE_PERSONALITY, EXPERIMENTAL, INCREASE_SPEED, DECREASE_SPEED, SET_SPEED,
-                                                  FORCE_COAST, PULSE_GLIDE, DISENGAGE, TRAFFIC, SWITCHBACK, SCREEN_OFF, mapped_actions)
+                                                  FORCE_COAST, PULSE_GLIDE, DISENGAGE, DISENGAGE_LATERAL, TRAFFIC, SWITCHBACK, SCREEN_OFF, mapped_actions)
 from openpilot.starpilot.favorites.state import FavoriteAction
 from openpilot.starpilot.ui.tesla_speed_actions import TeslaSpeedActions
 from openpilot.starpilot.favorites.layout_actions import layout_actions
@@ -515,12 +515,14 @@ class StarShellSession(TeslaSpeedActions):
         token=repr((drive, mode, requested, allowed)), invoke=toggle_mode)
 
     for key, label, mode in ((FORCE_COAST, "Force Coasting", "coast"), (PULSE_GLIDE, "Pulse and Glide", "pulse"),
-                             (DISENGAGE, "Disengage Openpilot", "disengage")):
+                             (DISENGAGE, "Disengage Openpilot", "disengage"),
+                             (DISENGAGE_LATERAL, "Disengage Lateral", "disengage_lateral")):
       now_ns = time.monotonic_ns()
       allowed = (self._favorite_authority() and mode_action_authority(ui_state.sm, ui_state.CP, now_ns, mode) and
-                 (mode == "disengage" or not ui_state.params.get_bool("SafeMode") and producer_available(ui_state.sm, now_ns=now_ns)))
+                 (mode in DISENGAGE_MODES or
+                  not ui_state.params.get_bool("SafeMode") and producer_available(ui_state.sm, now_ns=now_ns)))
       def apply_mode(mode=mode):
-        return bool(self._favorite_authority() and (mode == "disengage" or not ui_state.params.get_bool("SafeMode")) and
+        return bool(self._favorite_authority() and (mode in DISENGAGE_MODES or not ui_state.params.get_bool("SafeMode")) and
                     self.mode_actions.dispatch(mode, ui_state.sm, ui_state.CP, _slc_action_publisher(), now_ns=time.monotonic_ns()))
       actions[key] = FavoriteAction(key, label, available=allowed, token=repr((drive, mode, allowed)),
                                    reason="Fresh onroad control required", invoke=apply_mode)

@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
 from openpilot.starpilot.favorites.actions import (
-  BOOKMARK, INCREASE_SPEED, DECREASE_SPEED, TRAFFIC, SWITCHBACK, SCREEN_OFF, mapped_actions,
+  BOOKMARK, INCREASE_SPEED, DECREASE_SPEED, TRAFFIC, SWITCHBACK, SCREEN_OFF, DISENGAGE_LATERAL, mapped_actions,
 )
 from openpilot.starpilot.ui.onroad import axis_status_color
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
@@ -12,7 +12,7 @@ from openpilot.starpilot.ui.onroad_state import OnroadState, SpeedLimitObservati
 
 def test_catalog_contains_real_native_mode_speed_and_bookmark_callbacks_only():
   actions = mapped_actions(lambda *_: NS(rows=[]), Mock(), lambda: NS(rows=[]), Mock())
-  for key in (BOOKMARK, INCREASE_SPEED, DECREASE_SPEED, TRAFFIC, SWITCHBACK, SCREEN_OFF):
+  for key in (BOOKMARK, INCREASE_SPEED, DECREASE_SPEED, TRAFFIC, SWITCHBACK, SCREEN_OFF, DISENGAGE_LATERAL):
     assert key in actions
     assert not actions[key].available  # Native session installs qualified callbacks.
   assert '__starpilot_controller_action__:force_coasting' not in actions
@@ -68,10 +68,12 @@ def test_actual_native_callbacks_recheck_safety_and_current_producer(monkeypatch
     assert actions[SCREEN_OFF].invoke()
     assert actions[TRAFFIC].invoke()
     assert actions[SWITCHBACK].invoke()
-    assert [call.args[0] for call in session.mode_actions.dispatch.call_args_list] == ['traffic', 'switchback']
+    assert actions[DISENGAGE_LATERAL].invoke()
+    assert [call.args[0] for call in session.mode_actions.dispatch.call_args_list] == ['traffic', 'switchback', 'disengage_lateral']
     session._favorite_authority.return_value = False
     assert not actions[SWITCHBACK].invoke()
-    assert session.mode_actions.dispatch.call_count == 2
+    assert not actions[DISENGAGE_LATERAL].invoke()
+    assert session.mode_actions.dispatch.call_count == 3
     bookmark.assert_called_once()
     device.toggle_screen_off.assert_called_once()
 

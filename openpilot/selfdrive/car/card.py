@@ -80,6 +80,7 @@ from openpilot.starpilot.controller_extensions import configure_controller, obse
 from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
 from openpilot.starpilot.controllers.wheel_actions import LIFETIME_NS as WHEEL_ACTION_MAX_AGE_NS, WheelPublisher, key_for
 from openpilot.starpilot.controllers.cruise_action import CruiseActionConsumer, eligible as cruise_action_eligible
+from openpilot.starpilot.controllers.mode_actions import DISENGAGE_LATERAL_KIND, ModeActionOwner
 from openpilot.starpilot.schema_cache import get_cache, prewarm_cache_contracts, put_cache
 
 REPLAY = "REPLAY" in os.environ
@@ -488,7 +489,9 @@ class Car:
     put_cache(self.params, "CarParamsPersistent", self.CP)
 
     self.controller_cruise_consumer = CruiseActionConsumer()
-    self.controller_cruise_sock = messaging.sub_sock('slcAction', conflate=False) if cruise_action_eligible(self.CP) else None
+    self.controller_lateral_owner = ModeActionOwner() if self.aol_card_intent is not None else None
+    self.controller_cruise_sock = (messaging.sub_sock('slcAction', conflate=False)
+                                  if self.controller_lateral_owner is not None or cruise_action_eligible(self.CP) else None)
     self.v_cruise_helper = VCruiseHelper(self.CP)
     self.slc_set_speed = tesla_set_speed_card.attach(self)
     self.v_cruise_helper.intervals = read_cruise_intervals(self.params, self.CP)
@@ -640,11 +643,17 @@ class Car:
     stop = slc_physical.accepted_target(self.sm, now_ns, after_ns=floor_ns) if self.slc_replay else None
     cruise_helper.slc_stop_kph = slc_target_kph(stop, self.is_metric) if stop is not None else None
     self.update_cruise_speed(CS, pending, wheel_context=wheel_context)
+    disengage_lateral = False
     if self.controller_cruise_sock is not None:
       for _ in range(8):
         request = messaging.recv_one_or_none(self.controller_cruise_sock)
         if request is None:
           break
+        if str(request.slcAction.kind) == DISENGAGE_LATERAL_KIND:
+          if (self.controller_lateral_owner is not None and can_rcv_valid and self.aol_card_intent.settings.enabled and
+              self.controller_lateral_owner.update(request, self.sm, self.CP, now_ns=now_ns, car_state=CS)):
+            disengage_lateral = True
+          continue
         self.controller_cruise_consumer.apply(request, self.CP, CS, self.sm, self.v_cruise_helper,
                                              now_ns=now_ns, is_metric=self.is_metric,
                                              enabled=bool((host_control_enabled or cruise_helper.tesla_set_speed and host_enabled) and
@@ -811,12 +820,14 @@ class Car:
     if self.aol_card_intent is not None and preap_aol:
       self.CI.CS.preap_lateral_authorized = bool(
         native is not None and native.lateralAllowed and self.aol_card_intent.allowed_latch and
-        not self.aol_card_intent.pause_lateral and CS.canValid and not CS.canTimeout and
+        not disengage_lateral and not self.aol_card_intent.pause_lateral and CS.canValid and not CS.canTimeout and
         CS.gearShifter == structs.CarState.GearShifter.drive and not CS.doorOpen and
         not CS.steerFaultPermanent and not CS.steeringDisengage)
     if self.aol_card_intent is not None:
       self.aol_card_intent.update_auxiliary(CS, media=media_observation,
         media_eligible=ioniq6_media_eligible(self.CP), fault_active=fault_active)
+      if disengage_lateral:
+        self.aol_card_intent.disengage_lateral()
       self.observe_aol_calibration(CS, now_ns,
         host_enabled if getattr(self.aol_card_intent, 'observe_stock_engagement', False) else host_control_enabled)
     if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_KONA_2ND_GEN:

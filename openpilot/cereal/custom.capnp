@@ -531,6 +531,7 @@ struct SlcAction @0x9ccdc8676701b412 {
     pulseGlideToggle @11;
     disengageRequest @12;
     cruiseStep @13;
+    disengageLateral @14;
   }
 }
 

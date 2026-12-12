@@ -11,6 +11,7 @@ DECREASE_SPEED = "__starpilot_controller_action__:decrease_speed"
 FORCE_COAST = "__starpilot_controller_action__:force_coast"
 PULSE_GLIDE = "__starpilot_controller_action__:pulse_and_glide"
 DISENGAGE = "__starpilot_controller_action__:disengage_openpilot"
+DISENGAGE_LATERAL = "__starpilot_controller_action__:disengage_lateral"
 SET_SPEED = "__starpilot_controller_action__:set_speed"
 SELFIE = "__starpilot_controller_action__:selfie"
 EXPERIMENTAL = "ExperimentalMode"
@@ -64,6 +65,7 @@ def mapped_actions(feature_snapshot, feature_apply, appearance_snapshot, appeara
   for key, label in ((INCREASE_SPEED, "Increase Set Speed"), (DECREASE_SPEED, "Decrease Set Speed"),
                      (SET_SPEED, "Set Speed To"), (FORCE_COAST, "Force Coasting"),
                      (PULSE_GLIDE, "Pulse and Glide"), (DISENGAGE, "Disengage Openpilot"),
+                     (DISENGAGE_LATERAL, "Disengage Lateral"),
                      (TRAFFIC, "Traffic Mode"), (SWITCHBACK, "Switchback Mode"), (SCREEN_OFF, "Toggle Screen Off"), (SELFIE, "Selfie")):
     actions[key] = FavoriteAction(key, label, kind="toggle" if key in (TRAFFIC, SWITCHBACK, SCREEN_OFF) else "action",
                                   reason="Use the qualified control on the device", section="Driving")
