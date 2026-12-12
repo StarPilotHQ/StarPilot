@@ -575,6 +575,27 @@ class TestRuntimePanelActions(unittest.TestCase):
       self.layout._show_pairing()
       pushed.assert_not_called()
 
+  def test_large_connect_selects_native_pairing_or_paired_details_from_live_state(self):
+    with (
+      patch("openpilot.selfdrive.ui.widgets.pairing_dialog.PairingDialog", return_value="pairing") as pairing,
+      patch("openpilot.selfdrive.ui.widgets.pairing_dialog.PairedConnectDialog", return_value="account") as account,
+      patch.object(runtime_app.gui_app, "push_widget") as pushed,
+    ):
+      self.layout._show_connect()
+      pairing.assert_called_once_with()
+      pushed.assert_called_once_with("pairing")
+      pushed.reset_mock()
+      pairing.reset_mock()
+      self.ui.prime_state = NS(is_paired=lambda: True)
+      self.layout._show_connect()
+      account.assert_called_once_with(self.layout._confirmed_offroad)
+      pushed.assert_called_once_with("account")
+      pairing.assert_not_called()
+      pushed.reset_mock()
+      self.ui.sm["deviceState"].started = True
+      self.layout._show_connect()
+      pushed.assert_not_called()
+
   def test_camera_and_calibration_use_native_dialogs_and_confirmation(self):
     with patch.object(runtime_app.gui_app, "push_widget") as pushed, \
          patch.object(native_device, "ConfirmDialog", side_effect=lambda *a, **k: NS(callback=k["callback"])), \

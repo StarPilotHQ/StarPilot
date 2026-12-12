@@ -48,6 +48,11 @@
       "sha256": "14b457d2dc19d8658f525cc6989c9cfcf0edaf695b18767514242acbdbe2a6dd"
     },
     {
+      "file": "icons_mici/settings/device/update.png",
+      "bytes": 2409,
+      "sha256": "f28cdeaba9146521335bc11ad60a8e0368eb0ed1381e88b35a12a6138ba22ed6"
+    },
+    {
       "file": "icons_mici/settings/bluetooth.png",
       "bytes": 1060,
       "sha256": "341185f3c7b853619f6e0919bc1b13183726137998ffd5f78dc4014bba0b9eab"

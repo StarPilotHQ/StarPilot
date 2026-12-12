@@ -284,8 +284,8 @@ class ShellActionTests(unittest.TestCase):
     touch = ShellInput(Profile.LARGE, requests.append)
     snapshot = ShellSnapshot(ShellMode.HOME, reference_state(), SettingsState(),
                              OnroadState(False, False, 0.0, None, SpeedLimitObservation()))
-    touch.press(100, 100, 0.0, snapshot)
-    touch.release(100, 100, 0.1, snapshot)
+    touch.press(130, 720, 0.0, snapshot)
+    touch.release(130, 720, 0.1, snapshot)
     self.assertEqual(requests[-1].source, "home")
     settings = replace(snapshot, mode=ShellMode.SETTINGS)
     touch.press(200, 450, 0.2, settings)

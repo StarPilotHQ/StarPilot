@@ -10,15 +10,9 @@ import math
 from pathlib import Path
 
 from openpilot.starpilot.ui.raylib import rl
-from openpilot.starpilot.ui.temperature import format_temperature
-
-from openpilot.starpilot.ui import clip
-
-from openpilot.starpilot.ui.home_colors import draw_mode_banner_gradient, mode_atom_color
-from openpilot.starpilot.ui.home_geometry import outside_rounded_border
+from openpilot.starpilot.ui.home_colors import mode_atom_color
 from openpilot.starpilot.ui.home_state import HomeMode, HomeState
 from openpilot.starpilot.ui.moon import draw_moon
-from openpilot.starpilot.ui.home_stats import DriveStatsDashboard
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 
 
@@ -113,89 +107,9 @@ class HomeView:
       self._compact(state)
 
   def _large(self, state: HomeState) -> None:
-    self._sidebar(state)
-    header = rl.Rectangle(340, 40, 1780, 80)
-    description = state.description
-    if state.branch in ("StarPilot", "stable"):
-      parts = description.split(" / ")
-      if len(parts) > 1 and parts[1] in ("StarPilot", "stable"):
-        parts[1] = "Stable"
-      description = " / ".join(parts)
-    detail = (" " + description if description else "") + (" - " + state.model_label if state.model_label else "")
-    size = 48
-    brand = self._measure("StarPilot", FontRole.BRAND, size + 2)
-    model = self._measure(detail, FontRole.MEDIUM, size)
-    if brand.width + model.width > header.width:
-      size = max(32, int(size * header.width / (brand.width + model.width)))
-      brand = self._measure("StarPilot", FontRole.BRAND, size + 2)
-      model = self._measure(detail, FontRole.MEDIUM, size)
-    rendered_width = min(brand.width + model.width, header.width)
-    x = header.x + header.width - rendered_width
-    self._label("StarPilot", FontRole.BRAND, size + 2, rl.Rectangle(x, header.y, brand.width, header.height))
-    self._label(detail, FontRole.MEDIUM, size, rl.Rectangle(x + brand.width, header.y, model.width, header.height))
-    if state.stats is None:
-      for rect in (rl.Rectangle(340, 145, 1005, 895), rl.Rectangle(1370, 295, 750, 745)):
-        rl.draw_rectangle_rounded(rect, 0.04, 12, rl.Color(18, 20, 29, 255))
-        self._label("Drive history unavailable", FontRole.MEDIUM, 36,
-                    rl.Rectangle(rect.x + 30, rect.y + 30, rect.width - 60, 70), rl.GRAY)
-    else:
-      dashboard = DriveStatsDashboard(self.fonts, state.stats)
-      dashboard.render_overview(rl.Rectangle(340, 145, 1005, 895))
-      dashboard.render_records(rl.Rectangle(1370, 295, 750, 745))
-    self._mode_banner(state, rl.Rectangle(1370, 145, 750, 125))
-    if not state.paired:
-      pair = rl.Rectangle(1370, 300, 750, 130)
-      rl.draw_rectangle_rounded(pair, 0.16, 10, rl.Color(24, 47, 67, 255))
-      rl.draw_rectangle_rounded_lines_ex(pair, 0.16, 10, 4, rl.Color(87, 176, 229, 255))
-      self._label("PAIR DEVICE", FontRole.SEMI_BOLD, 43,
-                  rl.Rectangle(pair.x + 35, pair.y + 10, pair.width - 70, pair.height - 20))
+    from openpilot.starpilot.ui.nightfall import render_nightfall
 
-  def _sidebar(self, state: HomeState):
-    self._icon("images/button_settings.png", 200, 117, 50, 35)
-    self._icon("images/button_home.png", 180, 180, 60, 860)
-    for index in range(5):
-      color = rl.WHITE if index < state.network_strength else rl.Color(84, 84, 84, 255)
-      rl.draw_circle(71 + index * 37, 209, 13, color)
-    network_labels = {"none": "--", "wifi": "Wi-Fi", "ethernet": "ETH", "cell2G": "2G", "cell3G": "3G", "cell4G": "LTE", "cell5G": "5G"}
-    self._text(network_labels.get(state.network, "Unknown"), FontRole.NORMAL, 35, 58, 247)
-    temperature = format_temperature(state.temperature_c, state.temperature_metric)
-    metrics = [("TEMP", temperature, rl.Color(201, 34, 49, 255) if state.temperature_high else rl.WHITE, 338),
-               ("VEHICLE" if state.vehicle_online else "NO", "ONLINE" if state.vehicle_online else "PANDA",
-                rl.WHITE if state.vehicle_online else rl.Color(201, 34, 49, 255), 496),
-               ("CONNECT", state.connection, rl.WHITE if state.connection == "ONLINE" else rl.Color(218, 202, 37, 255), 654)]
-    for label, value, color, y in metrics:
-      rect = rl.Rectangle(30, y, 240, 126)
-      clip.begin_scissor_mode(34, y, 18, 126)
-      rl.draw_rectangle_rounded(rl.Rectangle(34, y + 4, 100, 118), 0.3, 10, color)
-      clip.end_scissor_mode()
-      outside_rounded_border(rect, 0.3, 10, 2, rl.Color(255, 255, 255, 85))
-      line = self._measure(label, FontRole.SEMI_BOLD, 35).height
-      for text, top in ((label, y + 63 - line), (value, y + 63)):  # two lines centered on the 126 px card
-        width = self._measure(text, FontRole.SEMI_BOLD, 35).width
-        self._text(text, FontRole.SEMI_BOLD, 35, 52 + (218 - width) / 2, top)
-    if state.recording_audio:
-      rl.draw_rectangle_rounded(rl.Rectangle(170, 245, 75, 40), 1, 10, rl.Color(201, 34, 49, 255))
-      self._icon("icons/microphone.png", 30, 30, 192.5, 250)
-
-  def _mode_banner(self, state: HomeState, rect: rl.Rectangle):
-    clip.begin_scissor_mode(int(rect.x), int(rect.y), int(rect.width), int(rect.height))
-    draw_mode_banner_gradient(rect, state.mode)
-    outside_rounded_border(rect, 0.19, 10, 5, rl.BLACK)
-    clip.end_scissor_mode()
-    line_x = rect.x + rect.width - 130
-    rl.draw_line_ex(rl.Vector2(line_x, rect.y), rl.Vector2(line_x, rect.y + rect.height), 3, rl.Color(0, 0, 0, 77))
-    text = {HomeMode.CONDITIONAL_EXPERIMENTAL: "AUTOMATIC END TO END", HomeMode.CONDITIONAL_CHILL: "CONDITIONAL CHILL",
-            HomeMode.EXPERIMENTAL: "END TO END ON", HomeMode.CHILL: "CHILL MODE ON"}[state.mode]
-    size = 45
-    width = self._measure(text, FontRole.NORMAL, size).width
-    if width > line_x - rect.x - 50:
-      size = max(32, int(size * (line_x - rect.x - 50) / width))
-    height = self._measure(text, FontRole.NORMAL, size).height
-    self._text(text, FontRole.NORMAL, size, int(rect.x + 25), int(rect.y + rect.height / 2 - height // 2), rl.BLACK)
-    if state.experimental_enabled:
-      self._icon("icons/experimental_grey.png", 80, 80, rect.x + rect.width - 105, rect.y + (rect.height - 80) / 2)
-    else:
-      draw_moon(rl.Rectangle(rect.x + rect.width - 97, rect.y + (rect.height - 64) / 2, 64, 64))
+    render_nightfall(self, state)
 
   def _mode_atom(self, mode: HomeMode, x: float, y: float):
     if mode not in self._mode_textures:

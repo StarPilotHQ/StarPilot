@@ -19,7 +19,12 @@ class HomeActionKind(StrEnum):
   OPEN_ALERTS = "open_alerts"
   OPEN_STATUS = "open_status"
   OPEN_TOGGLES = "open_toggles"
-  OPEN_PAIRING = "open_pairing"
+  OPEN_CONNECT = "open_connect"
+  OPEN_SOFTWARE = "open_software"
+  OPEN_MODELS = "open_models"
+  OPEN_PRIVACY = "open_privacy"
+  OPEN_JOURNAL = "open_journal"
+  CLOSE_JOURNAL = "close_journal"
   SET_EXPERIMENTAL = "set_experimental"
 
 
@@ -83,12 +88,37 @@ class HomeState:
   jetlink: str = "off"
   drive_label: str = "State unavailable"
   drive_menu_available: bool = False
+  journal_open: bool = False
 
 
 @dataclass(frozen=True)
 class HomeAction:
   kind: HomeActionKind
   value: bool | str | None = None
+
+
+BIG_HOME_AREAS = {
+  HomeActionKind.OPEN_SETTINGS: (84, 674, 394, 118),
+  HomeActionKind.OPEN_SOFTWARE: (514, 674, 394, 118),
+  HomeActionKind.OPEN_JOURNAL: (1088, 588, 988, 252),
+  HomeActionKind.CLOSE_JOURNAL: (84, 126, 280, 90),
+  HomeActionKind.OPEN_MODELS: (80, 303, 1240, 140),
+  HomeActionKind.OPEN_TOGGLES: (404, 464, 560, 75),
+  HomeActionKind.OPEN_PRIVACY: (1040, 465, 64, 66),
+  HomeActionKind.OPEN_CONNECT: (1080, 886, 498, 126),
+}
+
+
+def big_home_target(x: float, y: float, state: HomeState) -> HomeActionKind | None:
+  for action, (left, top, width, height) in BIG_HOME_AREAS.items():
+    if state.journal_open != (action == HomeActionKind.CLOSE_JOURNAL):
+      continue
+    if ((action == HomeActionKind.OPEN_MODELS and not state.model_label) or
+        (action == HomeActionKind.OPEN_PRIVACY and not state.recording_audio)):
+      continue
+    if left <= x < left + width and top <= y < top + height:
+      return action
+  return None
 
 
 def compact_status_target(x,y,state):
@@ -121,9 +151,11 @@ class HomeInput:
     self._long_press_handled = False
     self._hold_started: float | None = None
     self._inside = False
+    self._big_target: HomeActionKind | None = None
 
   def press(self, x: float, y: float, timestamp: float,state: HomeState | None=None) -> None:
     self.status_target=compact_status_target(x,y,state) if self.profile==Profile.COMPACT and state else None
+    self._big_target = big_home_target(x, y, state) if self.profile == Profile.LARGE and state is not None else None
     width, height = self.profile.size
     self._press = (x, y, timestamp) if 0 <= x < width and 0 <= y < height else None
     self._long_press_handled = False
@@ -167,16 +199,12 @@ class HomeInput:
       if 0 <= x < 536 and 0 <= y < 240:
         # Right edge is upstream's alerts pill zone (mici ALERTS_ZONE_WIDTH); without alerts it opens settings
         self.emit(HomeAction(HomeActionKind.OPEN_ALERTS if x >= 536 - 180 else HomeActionKind.OPEN_SETTINGS))
-    elif px < 300 and 50 <= x <= 250 and 35 <= y <= 152:
-      self.emit(HomeAction(HomeActionKind.OPEN_SETTINGS))
-    elif px < 300 and state.recording_audio and 170 <= x <= 245 and 245 <= y <= 285:
-      self.emit(HomeAction(HomeActionKind.OPEN_TOGGLES))
-    elif 1370 <= px <= 2120 and 145 <= py <= 270 and 1370 <= x <= 2120 and 145 <= y <= 270:
-      self.emit(HomeAction(HomeActionKind.OPEN_TOGGLES))
-    elif not state.paired and 1370 <= px <= 2120 and 300 <= py <= 430 and 1370 <= x <= 2120 and 300 <= y <= 430:
-      self.emit(HomeAction(HomeActionKind.OPEN_PAIRING))
+    elif self._big_target is not None and abs(x - px) <= 72 and abs(y - py) <= 72:
+      if big_home_target(x, y, state) == self._big_target:
+        self.emit(HomeAction(self._big_target))
 
   def cancel(self) -> None:
+    self._big_target = None
     self._press = None
     self._long_press_handled = False
     self._hold_started = None
