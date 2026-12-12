@@ -626,9 +626,10 @@ class CarController(CarControllerBase):
     bolt_sources_fresh = (len(bolt_sources) == 7 and all(stamp > 0 and 0 <= now_nanos - stamp <= 300_000_000
                                                      for stamp, raw in bolt_sources))
     if self.bolt_cc_profile:
+      paddle_steer = aol_lateral and getattr(CS, "bolt_cc_paddle", False)
       stock_steer_ready = (bolt_sources_fresh and CS.out.canValid and not CS.out.canTimeout and
                           CS.out.cruiseState.available and (aol_lateral or bool(bolt_sources[1][1][4] & 128)) and
-                          CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.low) and
+                          (paddle_steer or CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.low)) and
                           (aol_lateral or not CS.out.brakePressed and not CS.out.regenBraking))
     if self.ordinary_camera_removed and self.camera_pedal_profile is None:
       stock_steer_ready = (CS.out.canValid and not CS.out.canTimeout and len(CS.ordinary_removed_sources) == 6 and

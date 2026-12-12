@@ -77,7 +77,7 @@ def test_checked_bolt_unsupported_gear_blocks_entry_and_disables_immediately(ide
 
 @pytest.mark.parametrize('identity', sorted(NO_ACC_BOLT_CAR))
 @pytest.mark.parametrize('removed', (False, True))
-def test_conventional_bolt_raw_regen_gear_changes_alert_text_only(identity, removed):
+def test_conventional_bolt_accepts_only_verified_forward_regen(identity, removed):
   cp = params(identity, removed)
   ci = CarInterface(cp)
   packer = CANPacker(DBC[identity][Bus.pt])
@@ -96,7 +96,10 @@ def test_conventional_bolt_raw_regen_gear_changes_alert_text_only(identity, remo
       assert ci.CS.gm_regen_gear == recognized_regen
       alerts = [alert for alert in events.create_alerts([ET.NO_ENTRY, ET.USER_DISABLE])
                 if alert.alert_type.startswith('wrongGear/')]
-      assert len(alerts) == 2
+      regen_gear = 5 if identity == CAR.CHEVROLET_BOLT_CC_2022_2023 else 7
+      paddle_forward = prndl2 == regen_gear and manual and paddle
+      assert ci.CS.bolt_cc_paddle == paddle_forward
+      assert len(alerts) == (0 if paddle_forward else 2)
       for alert in alerts:
         display = regen_gear_alert_text(alert) if ci.CS.gm_regen_gear else alert
         expected = 'Regen Gear Selected' if recognized_regen else 'Gear not D'
@@ -106,7 +109,20 @@ def test_conventional_bolt_raw_regen_gear_changes_alert_text_only(identity, remo
       machine = StateMachine()
       _, allowed = events_for(cp, state(Gear.drive, enable=True), previous)
       assert machine.update(allowed)[0]
-      assert not machine.update(events)[0]
+      assert machine.update(events)[0] == paddle_forward
+
+  now += 25_000_000
+  gear = packer.make_can_msg('ECMPRDNL2', 0, {'PRNDL2': regen_gear, 'ManualMode': 1})
+  regen = packer.make_can_msg('EBCMRegenPaddle', 0, {'RegenPaddle': 2})
+  asserted = ci.update([(now, frames + [gear, regen])])
+  assert asserted.regenBraking and ci.CS.bolt_cc_paddle
+  release = packer.make_can_msg('EBCMRegenPaddle', 0, {})
+  releasing = ci.update([(now + 25_000_000, frames + [gear, release])])
+  _, events = events_for(cp, releasing, asserted)
+  assert Name.wrongGear not in events.names and releasing.regenBraking
+  expired = ci.update([(now + 125_000_000, frames + [gear, release])])
+  _, events = events_for(cp, expired, releasing)
+  assert Name.wrongGear in events.names and not ci.CS.bolt_cc_paddle
 
 
 def test_card_publishes_regen_gear_on_the_exact_fork_car_state_sample():

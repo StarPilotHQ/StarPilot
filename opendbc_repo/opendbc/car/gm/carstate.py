@@ -48,6 +48,7 @@ class CarState(CarStateBase):
     self.hybrid_status = None
     self.gm_auto_hold_config = auto_hold_config_for(CP)
     self.camera_pedal_profile = camera_acc_pedal_profile(CP)
+    self.bolt_cc_paddle_ns = 0
     self.camera_pedal_sources = ()
     self.camera_pedal_rear = (0., 0.)
     self.camera_pedal_forward = False
@@ -460,6 +461,24 @@ class CarState(CarStateBase):
     # Regen braking is braking
     if self.CP.transmissionType == TransmissionType.direct:
       ret.regenBraking = pt_cp.vl["EBCMRegenPaddle"]["RegenPaddle"] != 0
+    self.bolt_cc_paddle = False
+    if self.gm_regen_gear and gear["ManualMode"] == 1:
+      regen_gear = 5 if self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023 else 7
+      now = pt_cp._last_update_nanos
+      paddle = pt_cp.vl["EBCMRegenPaddle"]["RegenPaddle"]
+      paddle_ns = pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"]
+      gear_ns = pt_cp.ts_nanos["ECMPRDNL2"]["PRNDL2"]
+      if (gear["PRNDL2"] == regen_gear and paddle in (0, 2) and
+          all(0 < stamp <= now and now - stamp <= 100_000_000 for stamp in (paddle_ns, gear_ns))):
+        if paddle == 2:
+          self.bolt_cc_paddle_ns = paddle_ns
+        # A release can lead the ECM's return to D or L by a few frames.
+        self.bolt_cc_paddle = 0 < self.bolt_cc_paddle_ns <= now <= self.bolt_cc_paddle_ns + 100_000_000
+        ret.regenBraking |= self.bolt_cc_paddle
+    if not self.bolt_cc_paddle:
+      self.bolt_cc_paddle_ns = 0
+    if self.bolt_cc_profile and self.CP.carFingerprint in NO_ACC_BOLT_CAR and gear["ManualMode"] == 1 and ret.regenBraking and not self.bolt_cc_paddle:
+      ret.gearShifter = structs.CarState.GearShifter.unknown
 
     ret.gasPressed = pt_cp.vl["AcceleratorPedal2"]["AcceleratorPedal2"] / 254. > 1e-5
 
