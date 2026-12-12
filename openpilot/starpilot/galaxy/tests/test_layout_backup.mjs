@@ -1,47 +1,134 @@
 import assert from "node:assert/strict"
 import { createHash, webcrypto } from "node:crypto"
-import { decodeLayoutBackup, encodeLayoutBackup, sha256 } from "../web/js/layout-backup.js"
+import { decodeLayoutBackup, encodeLayoutBackup, exportLayout, importLayout, importWarning, layoutFileName, sha256 } from "../web/js/layout-backup.js"
+import { editorSnapshot } from "../web/js/projection-layout.js"
+import { snapshot } from "./test_onroad_layout.mjs"
 import { ToggleBackup } from "../web/js/toggle-backup.js"
 
-const layout = { version: 4, palette: { text: "#FFFFFFFF" }, layouts: { large: {}, compact: {} } }
-const encoded = await encodeLayoutBackup(layout, webcrypto)
-assert.deepEqual(await decodeLayoutBackup(encoded, webcrypto), layout)
-assert.deepEqual(await decodeLayoutBackup(encoded, {}), layout) // Plain HTTP has no crypto.subtle.
-assert.equal(await encodeLayoutBackup(layout, {}), encoded)
+const copy = (value) => JSON.parse(JSON.stringify(value))
+const layout = { version: 20, palette: { text: "#FFFFFFFF" }, layouts: { large: {} } }
+const encoded = await encodeLayoutBackup("large", layout, webcrypto)
+assert.deepEqual(await decodeLayoutBackup(encoded, webcrypto), { screen: "large", document: layout })
+assert.deepEqual(await decodeLayoutBackup(encoded, {}), { screen: "large", document: layout }) // Plain HTTP has no crypto.subtle.
+assert.equal(await encodeLayoutBackup("large", layout, {}), encoded)
 for (const value of ["", "abc", "a".repeat(55), "a".repeat(56), "a".repeat(64), "a".repeat(1024),
   "Café 🚗", "x".repeat(16384)]) {
   const expected = createHash("sha256").update(value).digest("hex")
   assert.equal(await sha256(value, {}), expected)
   assert.equal(await sha256(value, webcrypto), expected)
 }
-assert.deepEqual(Object.keys(JSON.parse(encoded)), ["format", "version", "document", "sha256"])
-assert.doesNotMatch(encoded, /calibration|credential|model/i)
+assert.deepEqual(Object.keys(JSON.parse(encoded)), ["format", "version", "screen", "document", "sha256"])
+await assert.rejects(encodeLayoutBackup("tablet", layout, webcrypto))
+assert.deepEqual(["large", "compact", "projection"].map(layoutFileName),
+  ["starpilot-layout-3x.json", "starpilot-layout-4.json", "starpilot-layout-starport.json"])
 
 for (const invalid of [
   encoded.replace("#FFFFFFFF", "#000000FF"),
-  encoded.replace('"version":1', '"version":2'),
+  encoded.replace('"version":2', '"version":1'),
+  encoded.replace('"screen":"large"', '"screen":"tablet"'),
   encoded.replace('"sha256":', '"extra":1,"sha256":'),
-  encoded.trimEnd(),
+  JSON.stringify({ format: "starpilot-visual-layout", version: 1, document: layout, sha256: "a".repeat(64) }),
   "x".repeat(32769),
 ]) {
   await assert.rejects(decodeLayoutBackup(invalid, webcrypto))
 }
 
-// The page obtains a fresh revision immediately before the existing owner performs the restore.
-const calls = []
-const context = { draft: layout, legacy: true, busy: false, notice: "", error: "",
-  request: async (...args) => { calls.push(args); return args.length === 2 ? {valid:true} : {editable:true,revision:"current-revision"} } }
-await ToggleBackup.methods.restoreBackup.call(context)
-assert.deepEqual(calls, [["./api/ui/layout"], ["./api/ui/layout", {document:layout, revision:"current-revision"}]])
-assert.equal(context.notice,"Layout and colors restored.")
-assert.equal(context.draft,null)
-let writes = 0
-const moving = { draft:layout,legacy:true,busy:false,notice:"",error:"",
-  request:async () => {writes++;return {editable:false,revision:"old"}} }
-await ToggleBackup.methods.restoreBackup.call(moving)
-assert.equal(writes,1)
-assert.match(moving.error,/Park/)
-console.log("Portable layout files and legacy restore through Toggle backup passed")
+// Comma screens: one profile's slice round-trips and the other profile is untouched.
+const data = snapshot()
+const changed = copy(data.document)
+const [firstLarge] = Object.keys(changed.layouts.large)
+changed.layouts.large[firstLarge].enabled = !changed.layouts.large[firstLarge].enabled
+changed.palette.text = "#123456FF"
+changed.centerSpeedDisplay = true
+changed.navAutoHide = true
+changed.display = { DeveloperSidebar: "On" }
+const largeFile = exportLayout(changed, "large", data.metadata)
+assert.deepEqual(Object.keys(largeFile.layouts), ["large"])
+assert.equal(Object.hasOwn(largeFile, "display"), false, "Display rows are device Params")
+assert.equal(Object.hasOwn(largeFile, "navAutoHide"), false, "Small-only options stay out of a Big file")
+const round = await decodeLayoutBackup(await encodeLayoutBackup("large", largeFile, webcrypto), webcrypto)
+const target = copy(data.document)
+target.layouts.compact[Object.keys(target.layouts.compact)[0]].enabled = false
+target.display = { DeveloperSidebar: "Off" }
+const imported = importLayout(target, data.defaults, "large", data.metadata, round).document
+assert.deepEqual(imported.layouts.large, changed.layouts.large)
+assert.deepEqual(imported.layouts.compact, target.layouts.compact)
+assert.equal(imported.palette.text, "#123456FF")
+assert.equal(imported.centerSpeedDisplay, true)
+assert.equal(Object.hasOwn(imported, "navAutoHide"), false)
+assert.deepEqual(imported.display, target.display)
+assert.equal(JSON.stringify(importLayout(data.document, data.defaults, "large", data.metadata,
+  { screen: "large", document: exportLayout(data.document, "large", data.metadata) }).document), JSON.stringify(data.document),
+  "Re-importing the same layout leaves the draft clean")
+const ordered = copy(data.document)
+ordered.widgetOrder = { compact: Object.keys(data.metadata.profiles.compact.widgets) }
+const smallFile = exportLayout(ordered, "compact", data.metadata)
+assert.deepEqual(importLayout(data.document, data.defaults, "compact", data.metadata, { screen: "compact", document: smallFile }).document.widgetOrder, ordered.widgetOrder)
+assert.equal(Object.hasOwn(importLayout(ordered, data.defaults, "compact", data.metadata, { screen: "compact", document: exportLayout(data.document, "compact", data.metadata) }).document, "widgetOrder"), false)
+assert.throws(() => importLayout(data.document, data.defaults, "compact", data.metadata, round), /Big \(comma 3X\) layout/)
+// Older or newer files: unknown and unplaceable widgets are skipped, widgets the file never had stay off.
+const older = copy(largeFile)
+older.version = 12
+older.layouts.large[firstLarge].x = 99999
+older.layouts.large.retired_widget = { x: 0, y: 0, enabled: true }
+older.widgetColors.large = { retired_widget: { text: "#FFFFFFFF" } }
+older.widgetOrder = { large: ["retired_widget", ...Object.keys(data.metadata.profiles.large.widgets).slice(1).reverse()] }
+const [, secondLarge] = Object.keys(data.metadata.profiles.large.widgets)
+delete older.layouts.large[secondLarge]
+const tolerant = importLayout(data.document, data.defaults, "large", data.metadata, { screen: "large", document: older })
+assert.equal(tolerant.document.version, data.document.version)
+assert.deepEqual(tolerant.document.layouts.large[firstLarge], { ...data.defaults.layouts.large[firstLarge], enabled: false })
+assert.equal(tolerant.document.layouts.large[secondLarge].enabled, data.metadata.profiles.large.widgets[secondLarge].required === true)
+assert.deepEqual(tolerant.document.widgetColors.large, {})
+assert.equal(tolerant.document.widgetOrder.large.length, Object.keys(data.metadata.profiles.large.widgets).length)
+assert.deepEqual(tolerant.unknown, ["retired_widget"])
+assert.deepEqual(tolerant.misfit, [data.metadata.profiles.large.widgets[firstLarge].label])
+assert.deepEqual(tolerant.missing, [data.metadata.profiles.large.widgets[secondLarge].label])
+assert.match(importWarning(tolerant), /Not in this file, left off: .*Not in this StarPilot version, skipped: retired_widget\. Position or size no longer fits/)
+assert.equal(importWarning({ missing: [], unknown: [], misfit: [] }), "")
+const partial = copy(largeFile)
+partial.layouts.large[secondLarge].enabled = true
+delete partial.layouts.large[secondLarge].x
+const filled = importLayout(data.document, data.defaults, "large", data.metadata, { screen: "large", document: partial }).document
+assert.equal(filled.layouts.large[secondLarge].x, data.defaults.layouts.large[secondLarge].x, "Missing fields take the stock value")
+assert.throws(() => importLayout(data.document, data.defaults, "large", data.metadata, { screen: "large", document: { ...largeFile, layouts: { compact: {} } } }), /damaged/)
+
+// StarPort: layout and display switches only, tied to the negotiated canvas.
+const metadata = copy(data.metadata.profiles.large)
+for (const widget of Object.values(metadata.widgets)) for (const field of ["bounds", "anchorShift", "expandable"]) delete widget[field]
+const widgets = Object.fromEntries(Object.entries(metadata.widgets).map(([id, widget]) => [id,
+  { ...widget.default, ...(widget.resizable ? { size: widget.resizable.default } : {}) }]))
+const doc = { version: 7, canvas: { width: metadata.width, height: metadata.height }, widgets }
+const projection = editorSnapshot({ version: 1, document: doc, defaults: copy(doc), metadata, screen: {}, revision: "r", editable: true, valid: true,
+  colors: { palette: data.document.palette, widgetColors: {}, roadColors: {} } })
+const projected = copy(projection.document)
+projected.clock24Hour = true
+const starportFile = exportLayout(projected, "projection", projection.metadata)
+assert.deepEqual(starportFile.canvas, { width: metadata.width, height: metadata.height })
+for (const key of ["palette", "widgetColors", "roadColors"]) assert.equal(Object.hasOwn(starportFile, key), false)
+const themed = copy(projection.document)
+themed.palette.text = "#00FF00FF"
+const restored = importLayout(themed, projection.defaults, "projection", projection.metadata, { screen: "projection", document: starportFile }).document
+assert.equal(restored.clock24Hour, true)
+assert.equal(restored.palette.text, "#00FF00FF", "StarPort colors follow the comma theme")
+assert.equal(Object.hasOwn(restored, "canvas"), false)
+assert.throws(() => importLayout(themed, projection.defaults, "projection", projection.metadata,
+  { screen: "projection", document: { ...starportFile, canvas: { width: 800, height: 480 } } }), /800 × 480 screen/)
+assert.throws(() => importLayout(themed, projection.defaults, "projection", projection.metadata, round), /only be imported/)
+const wheelMetadata = copy(data.metadata)
+Object.assign(wheelMetadata.profiles.large.widgets.steering_wheel, { kind: "steering_wheel", rotateToggle: true })
+const rotating = copy(data.document)
+rotating.layouts.large.steering_wheel.rotate = true
+const rotationFile = exportLayout(rotating, "large", data.metadata)
+assert.equal(Object.hasOwn(rotationFile.layouts.large.steering_wheel, "rotate"), false, "Wheel rotation stays on the device")
+assert.equal(Object.hasOwn(rotating.layouts.large.steering_wheel, "rotate"), true, "Export leaves the draft alone")
+const withRotate = importLayout(rotating, data.defaults, "large", wheelMetadata, { screen: "large", document: exportLayout(data.document, "large", data.metadata) }).document
+assert.equal(withRotate.layouts.large.steering_wheel.rotate, true)
+const sourced = copy(rotationFile)
+sourced.layouts.large.steering_wheel.rotate = true
+const withoutRotate = importLayout(data.document, data.defaults, "large", wheelMetadata, { screen: "large", document: sourced }).document
+assert.equal(Object.hasOwn(withoutRotate.layouts.large.steering_wheel, "rotate"), false)
+console.log("Per-screen layout files: format, checksum, Big/Small/StarPort export and import passed")
 
 assert.match(ToggleBackup.template, /Reset toggles to default/)
 assert.ok(ToggleBackup.template.indexOf('Restore toggles') < ToggleBackup.template.indexOf('Reset toggles to default'))

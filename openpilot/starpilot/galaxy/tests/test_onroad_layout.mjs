@@ -4,6 +4,7 @@ import * as documentHelpers from "../web/js/onroad-layout-document.js"
 import * as layoutModule from "../web/js/onroad-layout.js"
 import { ONROAD_LAYOUT_TEMPLATE } from "../web/js/onroad-layout-template.js"
 import { readFileSync } from "node:fs"
+import { encodeLayoutBackup, exportLayout } from "../web/js/layout-backup.js"
 import { LayoutWidgetPreview, OnroadLayoutFeed, OnroadLayoutPage, validSnapshot, validDocument, clampPlacement, previewPoint, withAlpha, widgetPalette,
   withDisplay, layoutDocument, previewDocument } from "../web/js/onroad-layout.js"
 import { SettingsPage, SETTINGS_SECTIONS } from "../web/js/settings.js"
@@ -1491,4 +1492,35 @@ assert.ok(SETTINGS_SECTIONS.find(section => section.id === "device").pages.inclu
   vm.changePosition("current_speed", 100, 400)
   assert.equal(cluster.y, 400)
   assert.equal(sign.x, 680)
+}
+
+{
+  const { vm } = editor(), saved = copy(vm.state.draft)
+  const source = copy(saved), [first] = Object.keys(source.layouts.large)
+  source.layouts.large[first].enabled = !source.layouts.large[first].enabled
+  const chosen = async (screen, document) => { const text = await encodeLayoutBackup(screen, document); return { target: { value: "x", files: [{ size: text.length, text: async () => text }] } } }
+  const good = await chosen("large", exportLayout(source, "large", vm.state.data.metadata))
+  await vm.importLayoutFile(good)
+  assert.equal(good.target.value, "")
+  assert.equal(vm.state.fileError, "")
+  assert.equal(vm.state.draft.layouts.large[first].enabled, source.layouts.large[first].enabled)
+  assert.deepEqual(vm.state.draft.layouts.compact, saved.layouts.compact)
+  assert.match(vm.state.notice, /imported into your draft/)
+  assert.equal(vm.canUndo, true)
+  vm.undo()
+  assert.deepEqual(vm.state.draft, saved)
+  assert.equal(vm.state.fileWarning, "")
+  await vm.importLayoutFile(await chosen("compact", exportLayout(source, "compact", vm.state.data.metadata)))
+  assert.match(vm.state.fileError, /Small \(comma four\)/)
+  const older = exportLayout(source, "large", vm.state.data.metadata)
+  older.version = 3
+  delete older.layouts.large[first]
+  await vm.importLayoutFile(await chosen("large", older))
+  assert.match(vm.state.fileWarning, /left off/)
+  assert.equal(vm.state.draft.layouts.large[first].enabled, vm.state.data.metadata.profiles.large.widgets[first].required === true)
+  vm.undo()
+  assert.deepEqual(vm.state.draft, saved)
+  vm.selectProfile("compact")
+  assert.equal(vm.state.fileError, "")
+  console.log("Theme maker layout import: draft, undo, wrong screen and error clearing passed")
 }

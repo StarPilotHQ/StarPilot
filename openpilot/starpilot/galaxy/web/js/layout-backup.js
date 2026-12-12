@@ -1,6 +1,8 @@
-// A portable copy of the single OnroadCustomizations document, not a Params backup.
+// A portable copy of one theme maker screen: Big, Small or StarPort.
+import { HEX, PATH_MODES, ROAD_COLORS, validDocument } from "./onroad-layout-document.js"
+
 const FORMAT = "starpilot-visual-layout"
-const VERSION = 1
+const VERSION = 2
 export const MAX_LAYOUT_BACKUP_BYTES = 32768
 
 const K = new Uint32Array([
@@ -62,13 +64,26 @@ export async function sha256(value, cryptoSource = globalThis.crypto) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-function body(document) {
-  if (!document || typeof document !== "object" || Array.isArray(document)) throw new Error("Visual layout is unavailable.")
-  return { format: FORMAT, version: VERSION, document }
+export const LAYOUT_SCREENS = { large: "Big (comma 3X)", compact: "Small (comma four)", projection: "StarPort" }
+const FILE_NAMES = { large: "3x", compact: "4", projection: "starport" }
+const MAPS = ["layouts", "widgetColors", "roadColors", "widgetOrder"]
+const PROFILE_ONLY = { large: ["centerSpeedDisplay", "hideCurrentSpeed", "reduceMotion"], compact: ["navAutoHide", "navPopout"] }
+const clone = (value) => JSON.parse(JSON.stringify(value))
+const object = (value) => value && typeof value === "object" && !Array.isArray(value)
+const profileOf = (screen) => screen === "projection" ? "large" : screen
+// StarPort colors follow the comma theme; display rows are device Params.
+const kept = (screen) => screen === "projection" ? ["version", "palette", "widgetColors", "roadColors"] :
+  ["version", "display", ...PROFILE_ONLY[screen === "large" ? "compact" : "large"]]
+
+export const layoutFileName = (screen) => `starpilot-layout-${FILE_NAMES[screen]}.json`
+
+function body(screen, document) {
+  if (!Object.hasOwn(LAYOUT_SCREENS, screen) || !object(document)) throw new Error("Visual layout is unavailable.")
+  return { format: FORMAT, version: VERSION, screen, document }
 }
 
-export async function encodeLayoutBackup(document, cryptoSource = globalThis.crypto) {
-  const content = body(document)
+export async function encodeLayoutBackup(screen, document, cryptoSource = globalThis.crypto) {
+  const content = body(screen, document)
   const sha256Value = await sha256(JSON.stringify(content), cryptoSource)
   const encoded = JSON.stringify({ ...content, sha256: sha256Value }) + "\n"
   if (new TextEncoder().encode(encoded).length > MAX_LAYOUT_BACKUP_BYTES) throw new Error("Visual layout backup is too large.")
@@ -77,20 +92,115 @@ export async function encodeLayoutBackup(document, cryptoSource = globalThis.cry
 
 export async function decodeLayoutBackup(text, cryptoSource = globalThis.crypto) {
   if (typeof text !== "string" || new TextEncoder().encode(text).length > MAX_LAYOUT_BACKUP_BYTES) {
-    throw new Error("Visual layout backup is too large or unreadable.")
+    throw new Error("Layout file is too large or unreadable.")
   }
   let parsed
-  try { parsed = JSON.parse(text) } catch { throw new Error("Visual layout backup is not valid JSON.") }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
-      Object.keys(parsed).join(",") !== "format,version,document,sha256" ||
-      parsed.format !== FORMAT || parsed.version !== VERSION ||
-      !/^[0-9a-f]{64}$/.test(parsed.sha256) ||
-      text !== JSON.stringify(parsed) + "\n") {
-    throw new Error("Visual layout backup has an unsupported format.")
+  try { parsed = JSON.parse(text) } catch { throw new Error("Layout file is not valid JSON.") }
+  if (!object(parsed) || Object.keys(parsed).join(",") !== "format,version,screen,document,sha256" ||
+      parsed.format !== FORMAT || parsed.version !== VERSION || !Object.hasOwn(LAYOUT_SCREENS, parsed.screen) ||
+      !/^[0-9a-f]{64}$/.test(parsed.sha256) || text.trimEnd() !== JSON.stringify(parsed)) {
+    throw new Error("Choose a StarPilot layout file.")
   }
-  const content = body(parsed.document)
+  const content = body(parsed.screen, parsed.document)
   if (await sha256(JSON.stringify(content), cryptoSource) !== parsed.sha256) {
-    throw new Error("Visual layout backup checksum does not match.")
+    throw new Error("Layout file checksum does not match.")
   }
-  return parsed.document
+  return { screen: parsed.screen, document: parsed.document }
+}
+
+export function exportLayout(draft, screen, metadata) {
+  const profile = profileOf(screen), skip = kept(screen).filter(key => key !== "version"), document = {}
+  for (const [key, value] of Object.entries(draft)) {
+    if (skip.includes(key)) continue
+    if (!MAPS.includes(key)) document[key] = clone(value)
+    else if (Object.hasOwn(value, profile)) document[key] = { [profile]: clone(value[profile]) }
+  }
+  if (document.layouts?.large?.steering_wheel) delete document.layouts.large.steering_wheel.rotate
+  if (screen === "projection") {
+    const { width, height } = metadata.profiles.large
+    document.canvas = { width, height }
+  }
+  return document
+}
+
+const assemble = (draft, profile, skip, scalars, slice) => {
+  const result = {}
+  for (const key of new Set([...Object.keys(draft), ...Object.keys(scalars), ...MAPS])) {
+    if (skip.includes(key)) { if (Object.hasOwn(draft, key)) result[key] = clone(draft[key]) }
+    else if (MAPS.includes(key)) {
+      const merged = clone(draft[key] || {})
+      if (slice[key] === undefined) delete merged[profile]
+      else merged[profile] = clone(slice[key])
+      if (Object.keys(merged).length) result[key] = merged
+    } else if (Object.hasOwn(scalars, key)) result[key] = clone(scalars[key])
+  }
+  return result
+}
+
+// Older files load what still fits: unknown widgets are skipped and widgets the file never had stay off.
+export function importLayout(draft, defaults, screen, metadata, file) {
+  if (file.screen !== screen) throw new Error(`This is a ${LAYOUT_SCREENS[file.screen]} layout. It can only be imported into that editor.`)
+  const source = file.document, profile = profileOf(screen), skip = kept(screen), widgets = metadata.profiles[profile].widgets
+  if (screen === "projection") {
+    const { width, height } = metadata.profiles.large
+    if (source.canvas?.width !== width || source.canvas?.height !== height)
+      throw new Error(`This layout was made for a ${source.canvas?.width} × ${source.canvas?.height} screen. This StarPort screen is ${width} × ${height}.`)
+  }
+  for (const key of MAPS) {
+    if (Object.hasOwn(source, key) && (!object(source[key]) || Object.keys(source[key]).join(",") !== profile)) throw new Error("This layout file is damaged.")
+  }
+  const sourceLayout = source.layouts?.[profile]
+  if (!object(sourceLayout)) throw new Error("This layout file is damaged.")
+  const valid = (scalars, slice) => validDocument(assemble(draft, profile, skip, scalars, slice), metadata)
+  const base = defaults.layouts[profile]
+  const layout = Object.fromEntries(Object.keys(draft.layouts[profile]).map(id => [id, { ...clone(base[id]), enabled: base[id].enabled && widgets[id].required === true }]))
+  const slice = { layouts: layout, widgetColors: {}, roadColors: {}, widgetOrder: undefined }
+  const scalars = {}
+  for (const [key, value] of Object.entries(source)) {
+    if (key === "canvas" || key === "version" || skip.includes(key) || MAPS.includes(key)) continue
+    if (valid({ ...scalars, [key]: value }, slice)) scalars[key] = clone(value)
+  }
+  const unknown = [], misfit = [], missing = []
+  for (const [id, placement] of Object.entries(sourceLayout)) {
+    if (!Object.hasOwn(widgets, id)) { unknown.push(id); continue }
+    if (!object(placement)) { misfit.push(widgets[id].label || id); continue }
+    const current = draft.layouts[profile][id], candidate = {}
+    for (const field of Object.keys(current)) if (field !== "rotate") candidate[field] = Object.hasOwn(placement, field) ? placement[field] : base[id][field]
+    const trial = { ...slice, layouts: { ...layout, [id]: candidate } }
+    if (valid(scalars, trial)) layout[id] = candidate
+    else misfit.push(widgets[id].label || id)
+  }
+  for (const [id, widget] of Object.entries(widgets)) {
+    if (!Object.hasOwn(sourceLayout, id) && !widget.required && widget.hidden !== true && widget.available !== false) missing.push(widget.label || id)
+  }
+  const colors = {}
+  for (const [id, overrides] of Object.entries(source.widgetColors?.[profile] || {})) {
+    const fields = widgets[id]?.colors
+    if (!fields || !object(overrides)) continue
+    const allowed = Object.fromEntries(Object.entries(overrides).filter(([key, value]) => Object.hasOwn(fields, key) && typeof value === "string" && HEX.test(value)))
+    if (Object.keys(allowed).length) colors[id] = allowed
+  }
+  if (valid(scalars, { ...slice, widgetColors: colors })) slice.widgetColors = colors
+  const road = Object.fromEntries(Object.entries(source.roadColors?.[profile] || {}).filter(([key, value]) =>
+    key === "pathMode" ? PATH_MODES.includes(value) : (ROAD_COLORS.includes(key) || key === "leadMarker") && typeof value === "string" && HEX.test(value)))
+  if (valid(scalars, { ...slice, roadColors: road })) slice.roadColors = road
+  const order = source.widgetOrder?.[profile]
+  if (Array.isArray(order)) {
+    const known = [...new Set(order.filter(id => typeof id === "string" && Object.hasOwn(widgets, id)))]
+    const front = Object.keys(widgets).filter(id => widgets[id].frontmost === true)
+    const full = [...known.filter(id => !front.includes(id)), ...Object.keys(widgets).filter(id => !known.includes(id) && !front.includes(id)), ...front]
+    if (valid(scalars, { ...slice, widgetOrder: full })) slice.widgetOrder = full
+  }
+  const result = assemble(draft, profile, skip, scalars, slice)
+  // Wheel rotation is a device setting, not part of a shared layout.
+  const own = draft.layouts?.large?.steering_wheel
+  if (profile === "large" && own && Object.hasOwn(own, "rotate")) result.layouts.large.steering_wheel.rotate = own.rotate
+  if (!validDocument(result, metadata)) throw new Error("This layout does not fit this screen.")
+  return { document: result, missing, unknown, misfit }
+}
+
+export function importWarning({ missing, unknown, misfit }) {
+  return [missing.length ? "Not in this file, left off: " + missing.join(", ") + "." : "",
+    unknown.length ? "Not in this StarPilot version, skipped: " + unknown.join(", ") + "." : "",
+    misfit.length ? "Position or size no longer fits, left off: " + misfit.join(", ") + "." : ""].filter(Boolean).join(" ")
 }
