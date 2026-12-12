@@ -225,7 +225,8 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
           safety.safety_rx_hook(libsafety_py.make_CANPacket(addr, bus, data))
         safety.safety_tick()
         hard_stop_receipt = (hard_stop_native_first or host_first_stop) and elapsed == 125
-        paddle_native_receipt = bool(manual_phase and elapsed == 150 + manual_phase - paddle_gear_delay)
+        paddle_native_receipt = bool(manual_phase and not (exit_gear and exit_tick < 185) and
+                                     elapsed == 150 + manual_phase - paddle_gear_delay)
         if hard_stop_receipt or paddle_native_receipt:
           # Native zero wheels and its USB poll precede the host's stopped CarState.
           receipt, hard_order = pandad.step(driven, published, now)
@@ -304,7 +305,9 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
         cs = published['carState'].carState
         expected_gear = {3: structs.CarState.GearShifter.reverse, 121: structs.CarState.GearShifter.drive}.get(
           gear, structs.CarState.GearShifter.manumatic)
-        retained_exit = bool(manual_ratio and exit_tick - 184 <= 200 and exit_gear in (1, 129))
+        paddle_entry = exit_tick < 185
+        retained_exit = bool(manual_ratio and (exit_gear == 129 if paddle_entry else
+                             exit_tick - 184 <= 200 and exit_gear in (1, 129)))
         if exit_transition and (not retained_exit or tick >= exit_tick + 15):
           expected_gear = structs.CarState.GearShifter.unknown
         assert cs.brakePressed == brake and cs.gearShifter == expected_gear, (tick, gear, cs.gearShifter, expected_gear)
@@ -518,7 +521,8 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
           elif tick > exit_tick and (not retained_exit or tick > exit_tick + 15):
             assert not row['cardLatch'] and not row['armed'], row
             return
-        if exit_gear and tick == exit_tick + exit_duration + 15:
+        recovery_tick = max(200, exit_tick + exit_duration + 15) if paddle_entry else exit_tick + exit_duration + 15
+        if exit_gear and tick == recovery_tick:
           assert row['cardLatch'] and row['armed'] and row['lat'] and row['permission'] == 1, row
           return
         assert not command.longActive, row
@@ -883,12 +887,12 @@ def test_actual_crosstrek_panda_denial_before_card_gear(subaru_native_pair, tmp_
     paddle_gear_delay=delay, preferences={'SubaruSNG': True})
 
 
-@pytest.mark.parametrize(("gear", "duration", "tick"), [(1, 7, 236), (129, 7, 220), (129, 30, 220), (200, 7, 220),
+@pytest.mark.parametrize(("gear", "duration", "tick"), [(129, 5, 150), (129, 30, 150), (1, 5, 150), (1, 7, 236), (129, 7, 220), (129, 30, 220), (200, 7, 220),
                                     (1, 6, 339), (129, 6, 339), (1, 7, 390)])
 def test_actual_crosstrek_paddle_exit_gear(subaru_native_pair, tmp_path, gear, duration, tick):
   test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(
     CAR.SUBARU_IMPREZA_2020, subaru_native_pair, tmp_path, main_only=True, manual_ratio=145, exit_gear=gear,
-    exit_duration=duration, exit_tick=tick, crawl=True, preferences={'SubaruSNG': True})
+    manual_phase=5 if tick < 185 else 0, exit_duration=duration, exit_tick=tick, crawl=True, preferences={'SubaruSNG': True})
 
 
 @pytest.mark.parametrize("pedal", (1, 2, 3), ids=("gas", "brake", "clears-in-manual"))
