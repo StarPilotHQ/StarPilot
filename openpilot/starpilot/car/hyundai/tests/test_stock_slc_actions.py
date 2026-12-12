@@ -98,6 +98,18 @@ def test_factory_cruise_buttons_cannot_adopt_and_another_button_can(tmp_path):
       assert wheel_actions.factory_button_adopt_allowed(car_params(False), key)
 
 
+@pytest.mark.parametrize('target,button', [(65, Buttons.RES_ACCEL), (55, Buttons.SET_DECEL)])
+def test_stock_slc_waits_for_next_button_frame_without_losing_acceptance(target, button):
+  controller = Adjustment()
+  now = 10_000_000_000
+  identity = ('new limit',)
+  assert controller.step(now, identity, now, 60, target, send_window=False) is None
+  assert controller.step(now + 10_000_000, identity, 0, 60, target) == button
+  assert controller.step(now + 220_000_000, identity, 0, 60, target) is None
+  assert controller.step(now + 230_000_000, None, 0, 60, target, send_window=False) is None
+  assert controller.step(now + 240_000_000, identity, 0, 60, target) is None
+
+
 def test_new_acceptance_does_not_send_while_a_step_is_unacknowledged():
   controller = Adjustment()
   first = 10_000_000_000

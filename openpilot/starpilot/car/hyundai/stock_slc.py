@@ -15,6 +15,7 @@ from openpilot.starpilot.speed_limits.selection import Source
 
 ACTION_AGE_NS = 250_000_000
 STEP_NS = 200_000_000
+BUTTON_SEND_AGE_NS = 10_000_000
 ACK_NS = 450_000_000
 ADJUSTMENT_NS = 8_000_000_000
 
@@ -31,7 +32,7 @@ class Adjustment:
     self.sent_at = 0
     self.awaiting = False
 
-  def step(self, now, identity, action, speed, target):
+  def step(self, now, identity, action, speed, target, *, send_window=True):
     fresh_action = self.last_action < action <= now <= action + ACTION_AGE_NS
     if fresh_action:
       self.last_action = action
@@ -60,7 +61,7 @@ class Adjustment:
       return None
     self.awaiting = False
     self.previous = speed
-    if now - self.sent_at < STEP_NS:
+    if not send_window or now - self.sent_at < STEP_NS:
       return None
     self.expected = speed + (1 if target > speed else -1)
     self.sent_at = now
@@ -105,7 +106,7 @@ class Adjustment:
           max(speed, target) * unit <= V_CRUISE_MAX * CV.KPH_TO_MS):
         identity = (str(limit.sessionId), int(limit.acceptedMonoTime), str(limit.source), int(limit.sourceEpisode),
                     str(limit.sourceProducerSessionId), card.slc_source_floor_ns, state.is_metric, target)
-    button = self.step(now, identity, action, speed, target)
+    button = self.step(now, identity, action, speed, target, send_window=now - button_ns <= BUTTON_SEND_AGE_NS)
     if button is None:
       return None
     controller = card.CI.CC
