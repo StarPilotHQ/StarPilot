@@ -3,6 +3,7 @@ from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaSt
                                                   preserves_stock_lfa, preserves_stock_lkas_damping, sportage_hybrid_handoff_profile)
 from opendbc.car.hyundai.left_paddle import has_left_paddle
 from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as pe_long_qualified
+from opendbc.car.hyundai.ioniq5pe_long_profile import wind_long
 from opendbc.car.hyundai.ioniq5pe_ready import PEReadySource
 from opendbc.car.hyundai.blended_stock_aol import qualified as qualified_blended_stock, qualified_alpha as qualified_blended_alpha, MixedStockLkasSources
 from opendbc.car.hyundai.classic_long_aol import qualified as qualified_classic_long
@@ -90,6 +91,7 @@ class CarState(CarStateBase):
     self.long_buttons = (LongCruiseButtons(track_main=CP.carFingerprint != CAR.HYUNDAI_IONIQ_5_PE)
                          if long_buttons_qualified(CP) else None)
     self.pe_long = pe_long_qualified(CP)
+    self.wind_long = wind_long(CP)
     self.pe_ready = PEReadySource() if self.pe_long or ev9_long_qualified(CP) else None
     self.ev9_long = ev9_long_qualified(CP) or self.pe_long
     self.ev9_camera_lead = (CANFDCameraLead(CP, CanBus(CP).ECAN) if self.pe_long else
@@ -521,8 +523,10 @@ class CarState(CarStateBase):
         ret.leftBlindspot, ret.rightBlindspot = decode_ioniq_6_corner_bsm(self.niro_mirror_side_bits)
     elif self.CP.deprecated.enableBsm:
       rear = cp.vl["ADAS_CMD_50_50ms"]
-      ret.leftBlindspot = rear["BCW_LtIndSta"] in (1, 2)
-      ret.rightBlindspot = rear["BCW_RtIndSta"] in (1, 2)
+      rear_current = not self.wind_long or ioniq_6_bsm_source_fresh(
+        cp._last_update_nanos, cp.ts_nanos["ADAS_CMD_50_50ms"]["ADAS_CMD_Crc50Val"])
+      ret.leftBlindspot = rear_current and rear["BCW_LtIndSta"] in (1, 2)
+      ret.rightBlindspot = rear_current and rear["BCW_RtIndSta"] in (1, 2)
       if self.CP.carFingerprint == CAR.KIA_EV9:
         corner_left, corner_right = decode_ioniq_6_corner_bsm(int(cp.vl["BLINDSPOTS_FRONT_CORNER_2"]["SIDE_DETECT_STATE"]))
         if self.ev9_long:
@@ -669,6 +673,8 @@ class CarState(CarStateBase):
       # The separately gated exact-long controller may use a fresh source for
       # paired dashboard status; parsing alone never authorizes TX.
       msgs.extend((("ADAS_CMD_50_50ms", math.nan), ("BLINDSPOTS_FRONT_CORNER_2", math.nan)))
+    if CP.deprecated.enableBsm and self.wind_long:
+      msgs.append(("ADAS_CMD_50_50ms", math.nan))
     if CP.deprecated.enableBsm and niro_hda2_alpha_disables_bsm(CP):
       msgs.append(("BLINDSPOTS_FRONT_CORNER_2", math.nan))
     if CP.flags & HyundaiFlags.EV:
