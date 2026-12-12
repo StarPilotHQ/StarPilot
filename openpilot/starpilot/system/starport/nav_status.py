@@ -326,11 +326,13 @@ class NavStatus:
 
   def handle(self, channel: int, kind: int, fields: dict) -> bool:
     if channel == 0 and kind == NAV_FOCUS_NOTIFICATION:
-      self.focus = one(fields, 1)
-      self.log('nav_focus', focus=self.focus)
-      if self.focus == FOCUS_PROJECTED:
-        self._reset()
-        self.next_check = 0.0
+      previous, self.focus = self.focus, one(fields, 1)
+      # Some cars repeat the notification after each guidance message; only a change resends.
+      if self.focus != previous:
+        self.log('nav_focus', focus=self.focus)
+        if self.focus == FOCUS_PROJECTED:
+          self._reset()
+          self.next_check = 0.0
       return True
     if channel != self.channel_id:
       return False

@@ -243,6 +243,20 @@ def test_native_focus_pauses_updates_and_projected_focus_resends(nav):
   assert [kind for _, kind, _ in session.sent] == [ns.NAV_STATUS, ns.NAV_TURN, ns.NAV_NOTIFICATION, ns.NAV_DISTANCE, ns.NAV_CURRENT_POSITION]
 
 
+def test_repeated_projected_focus_does_not_resend_guidance(nav):
+  stream, session, feed, now = nav
+  start(stream, session, now)
+  feed.value = GUIDING
+  tick(stream, now)
+  assert stream.handle(0, 0x0e, {1: [2]})
+  tick(stream, now)
+  session.sent.clear()
+  for _ in range(5):
+    assert stream.handle(0, 0x0e, {1: [2]})
+    tick(stream, now, 0.01)
+  assert session.sent == []
+
+
 def test_repeated_cluster_start_resends_current_guidance(nav):
   stream, session, feed, now = nav
   start(stream, session, now)
