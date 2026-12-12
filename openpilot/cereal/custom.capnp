@@ -532,6 +532,7 @@ struct SlcAction @0x9ccdc8676701b412 {
     disengageRequest @12;
     cruiseStep @13;
     disengageLateral @14;
+    controllerAolToggle @15;
   }
 }
 

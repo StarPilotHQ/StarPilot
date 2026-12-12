@@ -55,7 +55,7 @@ def test_request_replay_expiry_wrong_vehicle_and_drive_never_toggle():
     assert not owner.requested['traffic']
 
 
-def test_lateral_disengage_requires_live_axis_and_card_owns_the_request():
+def test_aol_toggle_requires_live_axis_and_card_owns_both_edges():
   sm, cp = fixture()
   sm['aolAxisState'] = NS(qualified=True, sessionId='axis', observedMonoTime=NOW - 10_000_000,
                          validUntilMonoTime=NOW + 50_000_000)
@@ -66,48 +66,58 @@ def test_lateral_disengage_requires_live_axis_and_card_owns_the_request():
   sent = []
   publisher = ModeActionPublisher()
   transport = NS(send=lambda service, message: sent.append(message))
-  assert publisher.dispatch('disengage_lateral', sm, cp, transport, now_ns=NOW)
+  assert publisher.dispatch('toggle_aol', sm, cp, transport, now_ns=NOW)
   event, = sent
-  assert str(event.slcAction.kind) == 'disengageLateral'
+  assert str(event.slcAction.kind) == 'controllerAolToggle'
   assert not ModeActionOwner().update(event, sm, cp, now_ns=NOW)
   car_state = sm.pop('carState')
   owner = ModeActionOwner()
   assert owner.update(event, sm, cp, now_ns=NOW, car_state=car_state)
+  assert owner.requested['toggle_aol']
   assert not owner.update(event, sm, cp, now_ns=NOW + 100_000_000, car_state=car_state)
+  assert owner.requested['toggle_aol']
+  sm['carControl'].latActive = False
+  resume = request(sm, cp, 'controllerAolToggle', sequence=2, now=NOW + 100_000_000)
+  assert owner.update(resume, sm, cp, now_ns=NOW + 100_000_000, car_state=car_state)
+  assert not owner.requested['toggle_aol']
   assert not ModeActionOwner().update(event, sm, cp, now_ns=NOW + 251_000_000, car_state=car_state)
   full_cancel = request(sm, cp, 'disengageRequest')
   assert not ModeActionOwner().update(full_cancel, sm, cp, now_ns=NOW, car_state=car_state)
+  old_disengage = request(sm, cp, 'disengageLateral')
+  assert not ModeActionOwner().update(old_disengage, sm, cp, now_ns=NOW, car_state=car_state)
   car_state.canValid = False
   assert not ModeActionOwner().update(event, sm, cp, now_ns=NOW, car_state=car_state)
   sm['carState'] = car_state
   car_state.canValid = True
   sm['aolAxisState'].qualified = False
-  assert not ModeActionPublisher().dispatch('disengage_lateral', sm, cp, transport, now_ns=NOW)
+  assert not ModeActionPublisher().dispatch('toggle_aol', sm, cp, transport, now_ns=NOW)
 
 
-def test_tesla_lateral_disengage_is_one_way_and_preserves_longitudinal_request():
+def test_aol_button_never_supplies_missing_permission_or_changes_cruise():
   from opendbc.car import structs
-  from openpilot.starpilot.aol.intent import AolSettings
+  from openpilot.selfdrive.car.card import Car
   from openpilot.starpilot.aol.runtime import decide_axes
-  from openpilot.starpilot.car.tesla.screen_intent import TeslaScreenCardIntent
 
-  settings = AolSettings(True, 0., 0, 0, (0, 0, 0), (0, 0, 0))
-  intent = TeslaScreenCardIntent(NS(safetyConfigs=[NS(safetyParam=512)]), settings)
-  cs = structs.CarState(canValid=True, gearShifter='drive', cruiseState={'enabled': True, 'available': True}).as_reader()
-  intent.update(cs, now_ns=NOW)
-  assert intent.output(cs) == (True, False, False)
-  for i in range(2):
-    intent.disengage_lateral()
-    intent.update(cs, now_ns=NOW + i + 1)
-    latch, pause_lat, pause_long = intent.output(cs)
-    decision = decide_axes(standard_lateral=True, standard_longitudinal=True,
-                           intent=NS(allowedLatch=latch, pauseLateral=pause_lat, pauseLongitudinal=pause_long),
-                           native=NS(requestedLateral=False, requestedLongitudinal=True,
-                                     lateralAllowed=False, longitudinalAllowed=True),
+  sm, cp = fixture()
+  car = Car.__new__(Car)
+  car.sm, car.controller_aol_owner = sm, ModeActionOwner()
+  cs = structs.CarState(canValid=True, gearShifter='drive').as_reader()
+  for i, (allowed, expected) in enumerate(((True, False), (True, True), (False, False), (False, False))):
+    now = NOW + 100_000_000 * i
+    sm.logMonoTime['carControl'] = now - 10_000_000
+    sm.recv_time['carControl'] = (now - 5_000_000) / 1e9
+    event = request(sm, cp, 'controllerAolToggle', sequence=i + 1, now=now)
+    assert car.controller_aol_owner.update(event, sm, cp, now_ns=now, car_state=cs)
+    decision = decide_axes(standard_lateral=False, standard_longitudinal=True,
+                           intent=NS(allowedLatch=allowed, pauseLateral=car.controller_aol_paused(), pauseLongitudinal=False),
+                           native=NS(requestedLateral=expected, requestedLongitudinal=True,
+                                     lateralAllowed=expected, longitudinalAllowed=True),
                            car_state=cs, initialized=True, model_ready=True,
                            no_entry=False, immediate_disable=False, dm_lockout=False, pause_brake_mps=0.)
-    assert not decision.desired_lateral and not decision.lateral_active
+    assert decision.desired_lateral == expected and decision.lateral_active == expected
     assert decision.desired_longitudinal and decision.longitudinal_active
+  sm['deviceState'].startedMonoTime += 1
+  assert not car.controller_aol_paused()
 
 
 def test_temporary_authority_loss_pauses_effective_intent_without_stale_display():

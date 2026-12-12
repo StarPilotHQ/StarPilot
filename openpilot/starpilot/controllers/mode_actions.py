@@ -10,14 +10,13 @@ from openpilot.starpilot.conditional_mode.ui_action import current_authority, fr
 LIFETIME_NS = 250_000_000
 KINDS = {'trafficModeToggle': 'traffic', 'switchbackModeToggle': 'switchback', 'forceCoastToggle': 'coast',
          'pulseGlideToggle': 'pulse', 'disengageRequest': 'disengage'}
-DISENGAGE_LATERAL_KIND = 'disengageLateral'
-DISENGAGE_MODES = ('disengage', 'disengage_lateral')
+TOGGLE_AOL_KIND = 'controllerAolToggle'
 SESSION = re.compile(r'[0-9a-f]{32}\Z')
 
 
 def authority(sm, cp, now_ns: int, mode: str, *, car_state=None) -> bool:
   try:
-    if mode not in ('traffic', 'switchback', 'coast', 'pulse', *DISENGAGE_MODES) or cp is None:
+    if mode not in ('traffic', 'switchback', 'coast', 'pulse', 'disengage', 'toggle_aol') or cp is None:
       return False
     drive = int(sm['deviceState'].startedMonoTime)
     if mode in ('traffic', 'pulse'):
@@ -28,7 +27,7 @@ def authority(sm, cp, now_ns: int, mode: str, *, car_state=None) -> bool:
       return False
     if mode == 'coast' and not cp.openpilotLongitudinalControl:
       return False
-    if mode == 'disengage_lateral' and car_state is None:
+    if mode == 'toggle_aol' and car_state is None:
       from openpilot.starpilot.aol.runtime import current_axis
       if current_axis(sm, now_ns=now_ns) is None:
         return False
@@ -41,7 +40,7 @@ def authority(sm, cp, now_ns: int, mode: str, *, car_state=None) -> bool:
                 fresh_service(sm, 'deviceState', drive, now_ns, 1_000_000_000) and
                 fresh_service(sm, 'carControl', drive, now_ns) and
                 car_state.canValid and not car_state.canTimeout and
-                (mode == 'coast' or mode == 'disengage' and sm['selfdriveState'].enabled or sm['carControl'].latActive))
+                (mode in ('coast', 'toggle_aol') or mode == 'disengage' and sm['selfdriveState'].enabled or sm['carControl'].latActive))
   except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
     return False
 
@@ -54,12 +53,12 @@ class ModeActionPublisher:
 
   def dispatch(self, mode: str, sm, cp, publisher, *, now_ns: int) -> bool:
     if (now_ns - self.last_ns < 100_000_000 or not authority(sm, cp, now_ns, mode) or
-        mode not in DISENGAGE_MODES and not producer_available(sm, now_ns=now_ns)):
+        mode not in ('disengage', 'toggle_aol') and not producer_available(sm, now_ns=now_ns)):
       return False
     self.sequence += 1
     event = messaging.new_message('slcAction', valid=True)
     event.logMonoTime = now_ns
-    event.slcAction.kind = (DISENGAGE_LATERAL_KIND if mode == 'disengage_lateral' else
+    event.slcAction.kind = (TOGGLE_AOL_KIND if mode == 'toggle_aol' else
                             next(kind for kind, value in KINDS.items() if value == mode))
     event.slcAction.controllerMode = {
       'version': 1, 'sessionId': self.session, 'sequence': self.sequence,
@@ -83,13 +82,12 @@ class ModeActionOwner:
   def __init__(self):
     self.drive = 0
     self.sequences = {}
-    self.requested = {'traffic': False, 'switchback': False, 'coast': False, 'pulse': False, 'disengage': False}
-    self.last_apply_ns = 0
+    self.reset()
 
   def reset(self, drive: int = 0) -> None:
     self.drive = drive
     self.sequences.clear()
-    self.requested = {'traffic': False, 'switchback': False, 'coast': False, 'pulse': False, 'disengage': False}
+    self.requested = dict.fromkeys((*KINDS.values(), 'toggle_aol'), False)
     self.last_apply_ns = 0
 
   def update(self, event, sm, cp, *, now_ns: int, car_state=None) -> bool:
@@ -101,9 +99,9 @@ class ModeActionOwner:
         return False
       kind = str(event.slcAction.kind)
       if car_state is not None:
-        if kind != DISENGAGE_LATERAL_KIND:
+        if kind != TOGGLE_AOL_KIND:
           return False
-        mode = 'disengage_lateral'
+        mode = 'toggle_aol'
       else:
         mode = KINDS.get(kind)
       if mode is None or not authority(sm, cp, now_ns, mode, car_state=car_state):
@@ -121,8 +119,7 @@ class ModeActionOwner:
         return False
       self.sequences[session] = sequence
       self.last_apply_ns = now_ns
-      if mode != 'disengage_lateral':
-        self.requested[mode] = not self.requested[mode]
+      self.requested[mode] = not self.requested[mode]
       return True
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       return False
