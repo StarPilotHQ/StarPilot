@@ -2240,9 +2240,9 @@ msgstr "Weist die von {} ausgeführte Aktion zu."
 msgid "Assists automatic resume from a cruise-controlled stop when fresh lead and stopping information allow it."
 msgstr "Unterstützt das automatische Wiederanfahren aus einem tempomatgeregelten Stillstand, wenn aktuelle Informationen zum vorausfahrenden Fahrzeug und zum Anhalten dies erlauben."
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Assists lead departure and standstill hold with factory ACC. Applies after the next startup."
-msgstr "Unterstützt das Anfahren hinter einem vorausfahrenden Fahrzeug und das Halten im Stillstand mit werkseitigem ACC. Gilt nach dem nächsten Start."
+#: openpilot/starpilot/ui/vehicle_feature_rows.py
+msgid "Helps factory ACC hold at a standstill. Factory ACC handles resuming. Applies after the next startup."
+msgstr "Unterstützt den werkseitigen Abstandsregeltempomaten beim Halten im Stillstand. Das Wiederanfahren übernimmt das Werkssystem. Gilt ab dem nächsten Start."
 
 #: openpilot/starpilot/galaxy/web/js/logs.js
 #: openpilot/starpilot/galaxy/web/js/sentry.js

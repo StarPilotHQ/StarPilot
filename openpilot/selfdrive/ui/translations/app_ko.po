@@ -2236,9 +2236,9 @@ msgstr "{}이(가) 수행하는 동작을 지정합니다."
 msgid "Assists automatic resume from a cruise-controlled stop when fresh lead and stopping information allow it."
 msgstr "새로운 선행 차량 및 정지 정보가 허용할 때 크루즈 제어 정지 상태에서 자동 재출발을 보조합니다."
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Assists lead departure and standstill hold with factory ACC. Applies after the next startup."
-msgstr "순정 ACC를 사용하여 선행 차량 출발과 정차 유지를 보조합니다. 다음 시작 후 적용됩니다."
+#: openpilot/starpilot/ui/vehicle_feature_rows.py
+msgid "Helps factory ACC hold at a standstill. Factory ACC handles resuming. Applies after the next startup."
+msgstr "순정 어댑티브 크루즈 컨트롤(ACC)이 정차를 유지하도록 보조합니다. 재출발은 순정 ACC가 제어합니다. 다음 시동부터 적용됩니다."
 
 #: openpilot/starpilot/galaxy/web/js/logs.js
 #: openpilot/starpilot/galaxy/web/js/sentry.js

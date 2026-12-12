@@ -2240,9 +2240,9 @@ msgstr "Asigna la acción realizada por {}."
 msgid "Assists automatic resume from a cruise-controlled stop when fresh lead and stopping information allow it."
 msgstr "Ayuda a reanudar automáticamente desde una parada controlada por el control de crucero cuando la información reciente del vehículo precedente y de parada lo permite."
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Assists lead departure and standstill hold with factory ACC. Applies after the next startup."
-msgstr "Ayuda con la salida del vehículo precedente y la retención en parado con ACC de fábrica. Se aplica después del próximo arranque."
+#: openpilot/starpilot/ui/vehicle_feature_rows.py
+msgid "Helps factory ACC hold at a standstill. Factory ACC handles resuming. Applies after the next startup."
+msgstr "Ayuda al control de crucero adaptativo de fábrica a mantener el vehículo detenido. El sistema de fábrica gestiona la reanudación. Se aplica tras el próximo arranque."
 
 #: openpilot/starpilot/galaxy/web/js/logs.js
 #: openpilot/starpilot/galaxy/web/js/sentry.js
