@@ -1,6 +1,11 @@
 from opendbc.car import structs
+from opendbc.car.honda.values import CAR
 from openpilot.selfdrive.car.cruise import CRUISE_LONG_PRESS
 from openpilot.starpilot.aol.intent import AolCardIntent, AOL_TOGGLE, ButtonType
+
+
+def default_lkas_toggle(cp):
+  return cp.carFingerprint == CAR.HONDA_ODYSSEY_5G_MMR
 
 
 class HondaStockCardIntent(AolCardIntent):
@@ -14,7 +19,14 @@ class HondaStockCardIntent(AolCardIntent):
     self.main_pulse = False
     self.cancel_held = False
     self.cancel_ticks = 0
-    self.auto_main = settings.lkas_action != AOL_TOGGLE and settings.main_action != AOL_TOGGLE
+    self._default_lkas_toggle = default_lkas_toggle(cp)
+    self.auto_main = self.lkas_action != AOL_TOGGLE and settings.main_action != AOL_TOGGLE
+
+  @property
+  def lkas_action(self) -> int:
+    if self._default_lkas_toggle and self.settings.default_lkas_toggle:
+      return AOL_TOGGLE
+    return super().lkas_action
 
   def cancel_action(self, action):
     if action == AOL_TOGGLE and self.settings.enabled:
@@ -38,7 +50,7 @@ class HondaStockCardIntent(AolCardIntent):
           self.cancel_held = False
           self.cancel_ticks = 0
       elif event.type in (ButtonType.mainCruise, ButtonType.lkas):
-        action = self.settings.main_action if event.type == ButtonType.mainCruise else self.settings.lkas_action
+        action = self.settings.main_action if event.type == ButtonType.mainCruise else self.lkas_action
         if action == AOL_TOGGLE:
           events.append(structs.CarState.ButtonEvent(**event.to_dict()))
         elif event.pressed:
