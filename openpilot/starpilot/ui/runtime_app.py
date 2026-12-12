@@ -1504,7 +1504,7 @@ class StarShellSession(TeslaSpeedActions):
         try:
           if self.model_source is None:
             self.model_source = ModelStatusSource(self.adapter.ui_state.params)
-          label = self.model_source.home_label(snapshot.home.commit if self.profile == Profile.COMPACT else "")
+          label = self.model_source.home_label()
         except (OSError, RuntimeError, ValueError):
           label = "Driving model unavailable"
         self._home_model = (now, label)
