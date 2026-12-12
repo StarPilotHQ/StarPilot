@@ -34,8 +34,8 @@ def radar_data(points):
   return msg.as_reader()
 
 
-def run(points, lead=None, v_ego=20., frames=RAW_TRACK_MIN_CNT + 1, ford_raw=True):
-  rd = RadarD(ford_raw_radar=ford_raw)
+def run(points, lead=None, v_ego=20., frames=RAW_TRACK_MIN_CNT + 1, ford_raw=True, raw_lead=True):
+  rd = RadarD(ford_raw_radar=ford_raw, ford_raw_lead=raw_lead)
   sm = SM()
   sm.data['carState'] = NS(vEgo=v_ego)
   sm.data['modelV2'] = NS(velocity=NS(x=[v_ego]), leadsV3=[lead or model_lead(), model_lead()])
@@ -93,6 +93,23 @@ def test_raw_track_must_be_mature_and_beside_the_vision_lead():
 def test_ford_target_in_the_same_direction_vetoes_a_disagreeing_raw_track():
   lead = run([(1, 80., 0.5, 0.), (RAW + 1, 55., 0., 0.)], model_lead(1., 50., 0., 20.)).radar_state.leadOne
   assert lead.present and not lead.radar
+
+
+def test_without_raw_lead_raw_points_stay_out_of_leads_and_tracks():
+  rd = run([(RAW + 1, 60., 0.3, 0.), (RAW + 2, 6., 0., -1.)], model_lead(1., 50., 0.2, 20.), raw_lead=False)
+  lead = rd.radar_state.leadOne
+  assert lead.present and not lead.radar and abs(lead.dRel - 50.) < 1e-3
+  assert rd.raw_tracks == {} and all(i < RAW for i in rd.tracks)
+  assert not run([(RAW + 2, 6., 0., -1.)], v_ego=1., raw_lead=False).radar_state.leadOne.present
+
+
+def test_raw_lead_is_lightning_only():
+  from opendbc.car.ford.radar_interface import raw_radar_enabled, raw_radar_lead_enabled
+  from opendbc.car.ford.tests.test_raw_radar import params
+  from opendbc.car.ford.values import CAR
+  lightning, mach_e = params(CAR.FORD_F_150_LIGHTNING_MK1), params(CAR.FORD_MUSTANG_MACH_E_MK1)
+  assert raw_radar_lead_enabled(lightning)
+  assert raw_radar_enabled(mach_e) and not raw_radar_lead_enabled(mach_e)
 
 
 def test_other_cars_are_unchanged():

@@ -41,6 +41,11 @@ def raw_radar_enabled(CP) -> bool:
           not CP.radarUnavailable and DBC[CP.carFingerprint].get(Bus.radar) == RADAR.STEER_ASSIST_DATA)
 
 
+# Mach-E keeps raw Doppler for its Ford target only: raw ranging there quadrupled lead source switches for no smoothing gain
+def raw_radar_lead_enabled(CP) -> bool:
+  return raw_radar_enabled(CP) and CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1
+
+
 @dataclass
 class Cluster:
   dRel: float = 0.0

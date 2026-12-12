@@ -9,7 +9,7 @@ import time
 
 import capnp
 from openpilot.cereal import messaging, log
-from opendbc.car.ford.radar_interface import RAW_RADAR_TRACK_ID_BASE, raw_radar_enabled
+from opendbc.car.ford.radar_interface import RAW_RADAR_TRACK_ID_BASE, raw_radar_enabled, raw_radar_lead_enabled
 from opendbc.car.structs import car
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.params import Params
@@ -293,11 +293,12 @@ def model_path(model) -> tuple[np.ndarray, np.ndarray] | None:
 class RadarD:
   def __init__(self, delay: float = 0.0, *, adjacent_enabled: bool = False, radar_available: bool = False,
                clock_pair_fn=None, honda_bosch_a_radar: bool = False, use_voacc: bool = False,
-               path_aware_low_speed: bool = False, ford_raw_radar: bool = False):
+               path_aware_low_speed: bool = False, ford_raw_radar: bool = False, ford_raw_lead: bool = True):
     self.use_voacc = use_voacc
     self.path_aware_low_speed = path_aware_low_speed
     self.tracks: dict[int, Track] = {}
     self.ford_raw_radar = ford_raw_radar
+    self.ford_raw_lead = ford_raw_radar and ford_raw_lead
     self.raw_tracks: dict[int, Track] = {}
     self.raw_lead_holds = [RawLeadHold(), RawLeadHold()]
     self.ford_lead_memory = [FordLeadMemory(), FordLeadMemory()]
@@ -429,7 +430,8 @@ class RadarD:
     else:
       ar_pts = {pt.trackId: [pt.dRel, pt.yRel, pt.vRel] for pt in rr.points}
       if self.ford_raw_radar:
-        self._update_tracks(self.raw_tracks, {ids: rpt for ids, rpt in ar_pts.items() if ids >= RAW_RADAR_TRACK_ID_BASE})
+        if self.ford_raw_lead:
+          self._update_tracks(self.raw_tracks, {ids: rpt for ids, rpt in ar_pts.items() if ids >= RAW_RADAR_TRACK_ID_BASE})
         ar_pts = {ids: rpt for ids, rpt in ar_pts.items() if ids < RAW_RADAR_TRACK_ID_BASE}
       self._update_tracks(self.tracks, ar_pts)
 
@@ -466,7 +468,7 @@ class RadarD:
                             path=model_path(sm['modelV2']) if self.path_aware_low_speed else None)
         lead_two = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego,
                             self.lead_prob_filters[1].x, low_speed_override=False)
-        if self.ford_raw_radar:
+        if self.ford_raw_lead:
           self.ford_lead_memory[0].update(lead_one)
           self.ford_lead_memory[1].update(lead_two)
           lead_one = raw_radar_lead(lead_one, self.v_ego, leads_v3[0], self.lead_prob_filters[0].x,
@@ -533,7 +535,8 @@ def main() -> None:
   honda_bosch_a = CP.brand == "honda" and CP.carFingerprint in VERIFIED_BOSCH_A_CARS and not CP.radarUnavailable
   RD = RadarD(CP.radarDelay, adjacent_enabled=adjacent_enabled, radar_available=not CP.radarUnavailable,
               honda_bosch_a_radar=honda_bosch_a, use_voacc=voacc_selected(params, CP),
-              path_aware_low_speed=corolla_eligible(CP), ford_raw_radar=CP.brand == "ford" and raw_radar_enabled(CP))
+              path_aware_low_speed=corolla_eligible(CP), ford_raw_radar=CP.brand == "ford" and raw_radar_enabled(CP),
+              ford_raw_lead=CP.brand == "ford" and raw_radar_lead_enabled(CP))
   set_core_affinity([3, 5])
 
   while 1:
