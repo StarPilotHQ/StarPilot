@@ -92,8 +92,10 @@ class StopAndGo:
     speed = state.standstill and duration > 50
     if state.standstill and self.previous_distance is not None and 3.0 < distance < 4.5 and distance > self.previous_distance and not self.departure_seen:
       self.departure_seen = True
-      self.remaining = 15
-    throttle = state.standstill and self.remaining > 0
-    self.remaining = max(0, self.remaining - 1)
+    # No throttle spoof on departure: on the recorded stops it made EyeSight
+    # release the hold and then re-apply the brake. The hold pulses above
+    # carry the stop until the driver's own gas press, which releases the
+    # hold in one step.
+    throttle = False
     self.previous_distance = distance
     return throttle, speed
