@@ -16,6 +16,7 @@ from openpilot.starpilot.render_objects.classes import CLASSES
 
 VERSION = 1
 MAX_AGE_NS = 1_000_000_000
+MAX_CAPTURE_AGE_S = 0.6
 MAX_BYTES = 16384
 MAX_OBJECTS = 40
 
@@ -40,11 +41,12 @@ class Frame(NamedTuple):
   frame_id: int
   shed: bool
   objects: tuple[Seen, ...]
+  age_s: float = 0.0
 
 
-def publish(objects, *, stamp_ns: int, frame_id: int, shed: bool = False, path: str | None = None) -> None:
+def publish(objects, *, stamp_ns: int, frame_id: int, shed: bool = False, path: str | None = None, age_s: float = 0.0) -> None:
   path = path or default_path()
-  body = {"v": VERSION, "t": int(stamp_ns), "f": int(frame_id), "shed": bool(shed),
+  body = {"v": VERSION, "t": int(stamp_ns), "f": int(frame_id), "shed": bool(shed), "age": round(age_s, 4),
           "o": [[int(o.cls), round(float(o.score), 3), round(float(o.x), 2), round(float(o.y), 2)] for o in objects[:MAX_OBJECTS]]}
   tmp = f"{path}.{os.getpid()}.tmp"
   with open(tmp, "w") as f:
@@ -75,7 +77,10 @@ def _parse(raw: bytes) -> Frame | None:
       values = (float(score), float(x), float(y))
       if all(math.isfinite(v) for v in values):
         objects.append(Seen(cls, *values))
-    return Frame(stamp, frame, shed, tuple(objects))
+    age = body.get("age", 0.0)
+    if type(age) not in (float, int) or not 0 <= age <= 1.0:
+      return None
+    return Frame(stamp, frame, shed, tuple(objects), age)
   except (ValueError, KeyError, TypeError):
     return None
 

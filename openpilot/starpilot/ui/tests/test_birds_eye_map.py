@@ -295,7 +295,7 @@ def test_mapd_lanes_beyond_the_models_are_added_on_the_side_with_room():
   assert ber.BirdsEyeRenderer._map_lane_lines(scene, 5) == [], 'no edges: nowhere to put them'
 
 
-def test_mapped_signal_stays_red_when_the_model_would_drive(monkeypatch):
+def test_mapped_signal_is_unlit_without_a_green_notice(monkeypatch):
   from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
   from openpilot.selfdrive.ui.tests.test_birds_eye_data import _nav_view
   from openpilot.selfdrive.ui.tests.test_birds_eye_math import RECT
@@ -310,7 +310,7 @@ def test_mapped_signal_stays_red_when_the_model_would_drive(monkeypatch):
   lamps = []
   monkeypatch.setattr(ber.rl, 'draw_circle_v', lambda pos, r, color: lamps.append((color.r, color.g, color.b)))
   renderer._traffic_controls(renderer.scene, RECT, reference.view)
-  assert len(lamps) == 3 and lamps[0][0] == 255 and max(lamps[2]) < 64
+  assert tuple(lamps) == ber.OBJECT_LAMPS
   renderer.clock_ns = lambda: 100
   renderer._green_notice_until_ns = 101
   renderer._traffic_controls(renderer.scene, RECT, reference.view)

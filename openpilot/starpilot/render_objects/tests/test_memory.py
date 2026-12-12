@@ -84,12 +84,12 @@ def test_a_right_turn_swings_objects_to_the_left():
   assert o.y < -4.0 and o.x < 20.0
 
 
-def test_one_frame_boxes_wait_for_a_second_sighting_unless_sure():
+def test_one_frame_boxes_wait_for_a_second_sighting_even_when_sure():
   d = Drive()
   assert d.step(10.0, [Seen(CYCLIST, 0.4, 20.0, 2.0)]) == []
   assert len(d.step(10.0, [Seen(CYCLIST, 0.45, 19.6, 2.0)])) == 1
   d2 = Drive()
-  assert len(d2.step(10.0, [Seen(VEHICLE, 0.7, 20.0, 2.0)])) == 1
+  assert not d2.step(10.0, [Seen(VEHICLE, 0.99, 20.0, 2.0)])
 
 
 def test_a_box_the_camera_stops_seeing_while_driving_fades():
@@ -187,3 +187,19 @@ def test_a_new_sighting_glides_the_drawn_object_instead_of_jumping():
   assert steps[0] == pytest.approx(before, abs=0.2), 'no jump on the frame the detection lands'
   assert max(abs(b - a) for a, b in zip([before] + steps, steps, strict=False)) < 0.2
   assert steps[-1] == pytest.approx(d.m.objects[0].y, abs=0.02)
+
+
+@pytest.mark.parametrize("position", [(25.0, 0.0), (1.0, 3.6)])
+def test_car_keeps_pace_through_short_gap(position):
+  d, _ = _drive_with(20.0, [lambda t: position])
+  for _ in range(round(2.5 / DT)):
+    shown = d.step(20.0, [])
+  assert len(shown) == 1 and shown[0].x == pytest.approx(position[0], abs=2)
+  for _ in range(round(2.0 / DT)):
+    shown = d.step(20.0, [])
+  assert not shown
+
+
+def test_duplicate_boxes_in_one_frame_do_not_confirm():
+  d = Drive()
+  assert not d.step(10.0, [Seen(STOP_SIGN, 0.9, x, 3.0) for x in (55.0, 55.5)])

@@ -159,6 +159,7 @@ class EgoMotion:
   ObjectMemory.advance: back by the distance driven, then turned by the yaw)."""
 
   def __init__(self, start: float):
+    self.start = start
     self.clock = start
     self.a = np.eye(2)
     self.b = np.zeros(2)
@@ -234,6 +235,9 @@ class Shedder:
   def baseline(self) -> float | None:
     return self.model.baseline
 
+  def ready(self) -> bool:
+    return self.model.baseline is not None and self.dm.baseline is not None
+
   def model_sample(self, frame: int, exec_time: float, inferring: bool) -> None:
     self.model.sample(frame, exec_time, inferring)
 
@@ -307,13 +311,15 @@ class RunStats:
   def reset(self, now: float) -> None:
     self.started = now
     self.runs: list[float] = []
+    self.ages: list[float] = []
     self.objects = 0
     self.objects_max = 0
     self.stale = 0
     self.paused_s = 0.0
 
-  def run(self, run_s: float, objects: int) -> None:
+  def run(self, run_s: float, objects: int, age_s: float) -> None:
     self.runs.append(run_s)
+    self.ages.append(age_s)
     self.objects += objects
     self.objects_max = max(self.objects_max, objects)
 
@@ -321,9 +327,11 @@ class RunStats:
     if now - self.started < self.interval:
       return None
     runs = sorted(self.runs)
+    ages = sorted(self.ages)
     out = {"window_s": round(now - self.started), "runs": len(runs), "stale_frames": self.stale,
            "paused_s": round(self.paused_s), "objects_max": self.objects_max,
            "objects_mean": round(self.objects / len(runs), 1) if runs else None,
+           "age_ms_p50": _ms(ages[len(ages) // 2]) if ages else None, "age_ms_max": _ms(ages[-1]) if ages else None,
            "run_ms_p50": _ms(runs[len(runs) // 2]) if runs else None, "run_ms_max": _ms(runs[-1]) if runs else None}
     self.reset(now)
     return out
@@ -395,7 +403,7 @@ def main() -> None:
   last_loop = time.monotonic()
   channel.clear()
   while True:
-    sm.update(20 if pending is not None else 0)
+    sm.update(20 if pending is not None or not shedder.ready() else 0)
     now = time.monotonic()
     if was_paused:
       stats.paused_s += now - last_loop
@@ -412,10 +420,10 @@ def main() -> None:
         camera = None
     if sm.updated["drivingModelData"]:
       data = sm["drivingModelData"]
-      shedder.model_sample(sm.recv_frame["drivingModelData"], float(data.modelExecutionTime), runner is not None and ok)
+      shedder.model_sample(sm.recv_frame["drivingModelData"], float(data.modelExecutionTime), runner is not None and ok and shedder.ready())
     if sm.updated["driverStateV2"]:
       ds = sm["driverStateV2"]
-      shedder.dm_sample(int(ds.frameId), float(ds.modelExecutionTime), runner is not None and ok)
+      shedder.dm_sample(int(ds.frameId), float(ds.modelExecutionTime), runner is not None and ok and shedder.ready())
       dm_done = True
     if now >= next_check:
       next_check = now + CHECK_S
@@ -436,6 +444,9 @@ def main() -> None:
         runner.next = len(runner.pieces)
       time.sleep(0.5)
       continue
+    if not shedder.ready():
+      dm_done = False
+      continue
     if runner is None:
       if attempts >= LOAD_ATTEMPTS or now < next_load:
         time.sleep(0.5)
@@ -448,6 +459,8 @@ def main() -> None:
         cloudlog.warning("render_objectsd: detector loaded in %.1f s", time.monotonic() - load_t0)
         view3d_log.write("detector_loaded", load_s=round(time.monotonic() - load_t0, 1))
         stats.reset(time.monotonic())
+        dm_done = False
+        continue
       except Exception:
         cloudlog.exception("render_objectsd: detector unavailable (attempt %d of %d)", attempts, LOAD_ATTEMPTS)
         view3d_log.exception("detector_load_failed", attempt=attempts, of=LOAD_ATTEMPTS)
@@ -521,8 +534,12 @@ def main() -> None:
         place = frame_camera.place(box)
         if place is not None:
           seen.append(channel.Seen(box.cls, box.score, *ego.apply(*place)))
-      stats.run(gpu_s, len(seen))
-      channel.publish(seen, stamp_ns=time.monotonic_ns(), frame_id=frame_id)
+      age_s = max(0.0, ego.clock - ego.start)
+      stats.run(gpu_s, len(seen), age_s)
+      if age_s > channel.MAX_CAPTURE_AGE_S:
+        stats.stale += 1
+      else:
+        channel.publish(seen, stamp_ns=int(ego.clock * 1e9), frame_id=frame_id, age_s=age_s)
       pending = None
     except Exception:
       cloudlog.exception("render_objectsd: detection failed")

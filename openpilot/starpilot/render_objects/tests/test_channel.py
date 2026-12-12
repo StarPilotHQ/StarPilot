@@ -6,9 +6,10 @@ def test_round_trip_and_staleness(tmp_path):
   now = [10_000_000_000]
   reader = channel.Reader(path, clock=lambda: now[0])
   assert reader.latest() is None
-  channel.publish([channel.Seen(0, 0.81234, 12.345, -1.5)], stamp_ns=now[0], frame_id=7, path=path)
+  channel.publish([channel.Seen(0, 0.81234, 12.345, -1.5)], stamp_ns=now[0], frame_id=7, path=path, age_s=0.32)
   frame = reader.latest()
   assert frame.frame_id == 7 and not frame.shed
+  assert frame.age_s == 0.32
   assert frame.objects == (channel.Seen(0, 0.812, 12.35, -1.5),)
   now[0] += channel.MAX_AGE_NS + 1
   assert reader.latest() is None, 'a detector that stopped writing shows nothing'

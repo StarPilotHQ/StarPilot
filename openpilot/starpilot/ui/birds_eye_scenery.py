@@ -1,12 +1,10 @@
 """Triangle lists for the scenery of a building tile (navigation.scenery), in the tile's north/east/up metres.
 
-Three lists, drawn at three moments: the ground (areas, paths, rail, streams) under the roads, the marks
-(crosswalk stripes) over the road surface, and the solids (fences, walls, hedges) with the buildings. Places and
+Ground detail sits below the road and solids sit with the buildings. Places and
 bus stops stay points for the renderer's screen-space signs. Built once per tile on the reader's thread.
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -26,11 +24,7 @@ LINE_STYLE = {
 }
 RAIL_RGB, RAIL_GAUGE, RAIL_WIDTH = (138, 138, 146), 1.435, 0.14
 SOLID_STYLE = {sc.FENCE: (1.2, (92, 95, 102)), sc.WALL: (1.8, (100, 97, 94)), sc.HEDGE: (1.5, (42, 78, 50))}
-STRIPE_RGB, STRIPE_ALPHA = (226, 228, 232), 210
-STRIPE_WIDTH, STRIPE_STEP, STRIPE_LENGTH = 0.5, 1.0, 3.0
-CROSSWALK_SPAN = 8.0       # m: a crosswalk point stripes this much road (the map does not say how wide it is)
-CROSSING_NEAR = 6.0        # m: a crosswalk point this close to a mapped crossing line is that crossing
-GROUND_ALPHA = 255
+
 
 
 @dataclass(eq=False)
@@ -99,21 +93,6 @@ def wall(line: np.ndarray, height: float) -> np.ndarray:
   return faces.reshape(-1, 3).astype(np.float32)
 
 
-def stripes(centre: np.ndarray, along: np.ndarray, span: float) -> np.ndarray:
-  """Zebra bars for a crossing of length `span` through `centre` in direction `along` (unit north/east): bars
-  STRIPE_WIDTH wide every STRIPE_STEP, each STRIPE_LENGTH long across the crossing's direction."""
-  n = max(1, int(span / STRIPE_STEP))
-  across = np.array((-along[1], along[0]))
-  out = []
-  for k in range(n):
-    c = centre + along * ((k - (n - 1) / 2) * STRIPE_STEP)
-    hw, hl = along * STRIPE_WIDTH / 2, across * STRIPE_LENGTH / 2
-    p0, p1, p2, p3 = c - hw - hl, c + hw - hl, c + hw + hl, c - hw + hl
-    out += [p0, p1, p2, p0, p2, p3]
-  pts = np.asarray(out)
-  return np.column_stack((pts, np.zeros(len(pts)))).astype(np.float32)
-
-
 def scenery_mesh(scene: sc.Scene, size: float) -> SceneryMesh:
   """The three triangle lists and the points of one tile's Scene; `size` is the tile's edge in metres."""
   ground, marks, solids = _Tris(), _Tris(), _Tris()
@@ -124,8 +103,7 @@ def scenery_mesh(scene: sc.Scene, size: float) -> SceneryMesh:
       tri = corners[kinds == kind]
       if len(tri):
         flat = np.concatenate((tri, np.zeros((len(tri), 3, 1))), axis=2)
-        ground.add(flat, AREA_RGB[kind], GROUND_ALPHA)
-  crossings = []
+        ground.add(flat, AREA_RGB[kind])
   for i, kind in enumerate(scene.line_kinds.tolist()):
     line = _ne(scene.line(i), size)
     if kind in LINE_STYLE:
@@ -137,35 +115,12 @@ def scenery_mesh(scene: sc.Scene, size: float) -> SceneryMesh:
     elif kind in SOLID_STYLE:
       height, rgb = SOLID_STYLE[kind]
       solids.add(wall(line, height), rgb)
-    elif kind == sc.CROSSING:
-      crossings.append(line)
-      for a, b in zip(line[:-1], line[1:], strict=True):
-        d = b - a
-        length = math.hypot(*d)
-        if length > 1.0:
-          marks.add(stripes((a + b) / 2, d / length, length), STRIPE_RGB, STRIPE_ALPHA)
   places, labels = [], []
   if len(scene.points):
     where = _ne(scene.points, size)
-    for k, (kind, cls, angle) in enumerate(zip(scene.point_kinds.tolist(), scene.point_classes.tolist(),
-                                                scene.point_angles.tolist(), strict=True)):
-      if kind == sc.CROSSWALK:
-        if angle == sc.NO_ANGLE or any(_near_line(where[k], line, CROSSING_NEAR) for line in crossings):
-          continue
-        road = math.radians(angle)  # tile frame, y down: (cos, sin) is (east, south)
-        along_road = np.array((-math.sin(road), math.cos(road)))  # (north, east)
-        crossing = np.array((-along_road[1], along_road[0]))
-        marks.add(stripes(where[k], crossing, CROSSWALK_SPAN), STRIPE_RGB, STRIPE_ALPHA)
-      elif kind in (sc.PLACE, sc.BUS_STOP, sc.RAIL_CROSSING):
+    for k, (kind, cls) in enumerate(zip(scene.point_kinds.tolist(), scene.point_classes.tolist(), strict=True)):
+      if kind in (sc.PLACE, sc.BUS_STOP, sc.RAIL_CROSSING):
         places.append((kind, cls, where[k][0], where[k][1]))
         labels.append(scene.labels[k])
   return SceneryMesh(ground.done(), marks.done(), solids.done(),
                      np.asarray(places, dtype=np.float32).reshape(-1, 4), tuple(labels))
-
-
-def _near_line(p: np.ndarray, line: np.ndarray, reach: float) -> bool:
-  a, b = line[:-1], line[1:]
-  ab = b - a
-  length2 = np.maximum((ab ** 2).sum(axis=1), 1e-9)
-  t = np.clip(((p - a) * ab).sum(axis=1) / length2, 0.0, 1.0)
-  return bool((np.hypot(*(a + t[:, None] * ab - p).T) < reach).any())

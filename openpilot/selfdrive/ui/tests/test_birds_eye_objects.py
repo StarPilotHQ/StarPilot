@@ -43,6 +43,26 @@ def test_objects_appear_move_with_the_car_and_clear_when_the_drive_ends():
   assert layer.update(8.0, False) == [] and layer.memory.objects == []
 
 
+def test_delayed_frames_do_not_leave_a_pacing_car_behind():
+  layer, reader, t = _layer()
+  for frame in range(1, 81):
+    t[0] = frame * 0.05
+    if frame % 6 == 1:
+      age = 0.30 if frame % 12 == 1 else 0.25
+      reader.frame = Frame(round((t[0] - 0.03) * 1e9), frame, False, (Seen(VEHICLE, 0.9, 20 - 20 * age, 3.5),), age)
+    shown = layer.update(20.0, True)
+  assert len(shown) == 1 and shown[0].x == pytest.approx(20.0, abs=0.5)
+
+
+def test_stale_frame_does_not_confirm_a_sign():
+  layer, reader, t = _layer()
+  for frame in (1, 2):
+    t[0] = frame
+    reader.frame = Frame(frame * 10**9, frame, False, (Seen(STOP_SIGN, 0.95, 30., 3.),), 0.8)
+    assert not layer.update(10.0, True)
+  assert not layer.memory.objects
+
+
 def test_a_broken_feed_turns_the_layer_off_without_raising():
   class Broken:
     def latest(self):
@@ -68,7 +88,7 @@ def test_markers_draw_each_kind_and_skip_what_the_map_already_shows(monkeypatch)
   from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
   view, _ = _renderer_with_scene()
   calls = []
-  for name in ('draw_rectangle', 'draw_rectangle_rounded', 'draw_circle_v', 'draw_poly', 'draw_ring'):
+  for name in ('draw_rectangle', 'draw_rectangle_rounded', 'draw_circle_v', 'draw_triangle', 'draw_ring'):
     monkeypatch.setattr(ber.rl, name, lambda *a, _n=name: calls.append(_n))
   pv = bem.view_params(RECT, view.config)
   for cls in (PERSON, CYCLIST, HYDRANT, STOP_SIGN, TRAFFIC_LIGHT):
@@ -79,15 +99,37 @@ def test_markers_draw_each_kind_and_skip_what_the_map_already_shows(monkeypatch)
     if cls == CYCLIST:
       assert calls.count('draw_ring') == 2
     if cls == STOP_SIGN:
-      assert calls.count('draw_poly') == 2
+      assert calls.count('draw_triangle') == 16
   calls.clear()
-  view._control_xy = [(27.0, 3.0)]
+  view._control_xy = [(False, 27.0, 3.0)]
   view.objects.shown = [Shown(STOP_SIGN, 25.0, 2.0, 1.0, False)]
   view._object_markers(RECT, pv)
   assert calls == []
   view.objects.shown = [Shown(PERSON, pv.x_max + 50, 0.0, 1.0, False)]
   view._object_markers(RECT, pv)
   assert calls == []
+
+
+def test_one_signal_per_cluster_and_separate_heads_across_the_road(monkeypatch):
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  view, _ = _renderer_with_scene()
+  lamps = []
+  monkeypatch.setattr(ber.rl, 'draw_rectangle', lambda *a: None)
+  monkeypatch.setattr(ber.rl, 'draw_rectangle_rounded', lambda *a: None)
+  monkeypatch.setattr(ber.rl, 'draw_circle_v', lambda *a: lamps.append(a))
+  view.objects.shown = [Shown(TRAFFIC_LIGHT, x, y, 1., False) for x, y in ((25, -5), (32, -6), (27, 5), (30, 6))]
+  view._object_markers(RECT, bem.view_params(RECT, view.config))
+  assert len(lamps) == 6
+
+
+def test_mapped_stop_sign_keeps_its_distance_beyond_55_metres(monkeypatch):
+  from openpilot.starpilot.navigation.building_tiles import STOP_SIGN as MAP_STOP
+  view, _ = _renderer_with_scene()
+  calls = []
+  monkeypatch.setattr(view, '_control_places', lambda *_: [(MAP_STOP, 85., 0., 1)])
+  monkeypatch.setattr(view, '_post', lambda rect, pv, x, y, *_: calls.append((x, y)))
+  view._traffic_controls(view.scene, RECT, bem.view_params(RECT, view.config))
+  assert calls[0][0] == 85. and calls[0][1] > 2.
 
 
 def test_poll_feeds_the_layer_with_the_car_speed(monkeypatch):

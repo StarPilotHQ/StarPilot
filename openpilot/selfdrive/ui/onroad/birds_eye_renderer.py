@@ -294,7 +294,6 @@ CONTROL_SIGN_M = 2.2          # m: a marker's width on the ground scale, kept be
 STOP_SIGN_RED = (200, 24, 32)
 YIELD_RED = (210, 30, 40)
 LIGHT_HOUSING = (34, 36, 40)
-LIGHT_LAMPS = ((255, 52, 40), (48, 40, 28), (27, 43, 34))
 MAP_MATCH_Y = 25.0            # m: the car is snapped onto a map road at most this far to either side (GPS error)
 MAP_MATCH_ANGLE = math.radians(30.0)  # and only onto one heading within this of the car's
 MAP_LANE_OFFSET = 1.8         # m: with no model road, the car is put this far right of the map road's centre line
@@ -375,7 +374,7 @@ SHADOW_GROW, SHADOW_SOFT, SHADOW_RADIUS = 0.12, 0.35, 0.55  # m: a car's soft sh
 GPU_SHADOW_ALPHA = 150
 # Detected objects (render_objectsd, a developer option). Cars are neutral so radar and model leads keep their colours.
 OBJECT_CAR = (128, 136, 150)
-OBJECT_CAR_ALPHA = 0.6
+OBJECT_CAR_ALPHA = 0.8
 OBJECT_PERSON = (255, 168, 64)
 OBJECT_CYCLIST = (214, 120, 255)
 OBJECT_HYDRANT = (214, 44, 40)
@@ -1530,10 +1529,6 @@ class BirdsEyeRenderer(Widget):
           self._update_throttle(scene)
           road = self._road_draw(scene, reference)
           _run(road.road)
-        if self._building_tiles('marks') is not None:
-          _end_ground(saved)
-          self._scenery_layer(view, 'marks')
-          saved = _begin_ground(view)
         if scene.valid:
           _run(road.lines)
         _run(route)
@@ -2657,47 +2652,65 @@ class BirdsEyeRenderer(Widget):
       boxes.append(box)
       self._outlined(text, size, bx, by, (226, 230, 236))
 
+  @staticmethod
+  def _post(rect, view, x, y, signal, font, alpha):
+    height = 5.6 if signal else 2.2
+    base_y = math.copysign(6.2, y) if signal and abs(y) < 6.2 else y
+    base, head = bem.car_to_widget(np.array([[x, base_y, 0.0], [x, y, height]]), rect, view=view)
+    cx, cy = map(float, head)
+    px = float(np.clip(CONTROL_SIGN_M / float(bem.meters_per_pixel(x, view)), 0.8 * font, 1.6 * font))
+    if cy - px * 0.65 < rect.y or not rect.x < cx < rect.x + rect.width:
+      return None
+    color = _color((185, 193, 205), 230 * alpha)
+    bx, by = map(float, base)
+    thick = max(2, round(px * 0.09))
+    rl.draw_rectangle(round(bx) - thick // 2, round(cy), thick, max(1, round(by - cy)), color)
+    if signal:
+      rl.draw_rectangle(round(min(bx, cx)), round(cy), round(abs(bx - cx)) + 1, thick, color)
+    return cx, cy, px
+
+  def _stop_face(self, cx, cy, px, alpha):
+    centre = rl.Vector2(cx, cy)
+    for radius, rgb in ((px * 0.5, (255, 255, 255)), (px * 0.43, STOP_SIGN_RED)):
+      a, b = radius * 0.924, radius * 0.383
+      points = [rl.Vector2(cx + x, cy + y) for x, y in ((a, b), (a, -b), (b, -a), (-b, -a), (-a, -b), (-a, b), (-b, a), (b, a))]
+      color = _color(rgb, 255 * alpha)
+      for i, point in enumerate(points):
+        rl.draw_triangle(centre, points[i - 1], point, color)
+    if px >= 22:
+      size = px * 0.3
+      w, h = self.text.measure("STOP", size)
+      self.text.draw("STOP", size, round(cx - w / 2), round(cy - h / 2), _color((255, 255, 255), 255 * alpha))
+
   def _traffic_controls(self, scene, rect, view) -> None:
     """Draw mapped controls. The nearest signal can reflect the active green-light departure notice."""
     from openpilot.starpilot.navigation.building_tiles import STOP_SIGN, TRAFFIC_SIGNALS
     a = self.opacity * self._map_vis
     font = self._font_size(rect)
     places = self._control_places(scene, view)
-    self._control_xy = [(x, y) for _, x, y, _ in places]
-    pin = min(55.0, view.x_max * 0.60)
+    self._control_xy = []
     for cls, x, y, key in reversed(places):
-      if x > pin and key != places[0][3]:
+      if x > view.x_max:
         continue
-      display_x = min(x, pin)
-      display_y = y if x <= pin else self._lateral_at(scene, display_x) + (y - self._lateral_at(scene, x))
-      foot = bem.car_to_widget(np.array([[display_x, display_y, 0.0]]), rect, view=view)[0]
-      foot[0] = self._sign_x(('control', key), float(foot[0]))
-      px = float(np.clip(CONTROL_SIGN_M / float(bem.meters_per_pixel(display_x, view)), 1.0 * font, 1.8 * font))
-      post = 0.9 * px
-      cx, cy = float(foot[0]), float(foot[1]) - post - px / 2
-      if not (rect.x + px / 2 < cx < rect.x + rect.width - px / 2) or cy - px / 2 < rect.y:
+      signal = cls == TRAFFIC_SIGNALS
+      if not signal and abs(y - self._lateral_at(scene, x)) < 2.0:
+        y = self._lateral_at(scene, x) + 3.5
+      marker = self._post(rect, view, x, y, signal, font, a)
+      if marker is None:
         continue
-      rl.draw_rectangle(int(cx) - 1, int(cy + px / 2), 3, int(post), _color((200, 204, 212), 230 * a))
-      if x > pin:
-        label = bem.distance_label(x - EGO_FRONT, self.metric)
-        size = font * SUBLABEL_SCALE
-        width, _ = self.text.measure(label, size)
-        self._outlined(label, size, cx - width / 2, cy + px * 0.6, (230, 233, 238))
-      centre = rl.Vector2(cx, cy)
+      cx, cy, px = marker
+      if signal or cls == STOP_SIGN:
+        self._control_xy.append((signal, x, y))
       if cls == STOP_SIGN:
-        rl.draw_poly(centre, 8, px / 2, 22.5, _color((255, 255, 255), 255 * a))
-        rl.draw_poly(centre, 8, px / 2 * 0.88, 22.5, _color(STOP_SIGN_RED, 255 * a))
-        size = px * 0.3
-        w, h = self.text.measure("STOP", size)
-        self.text.draw("STOP", size, round(cx - w / 2), round(cy - h / 2), _color((255, 255, 255), 255 * a))
+        self._stop_face(cx, cy, px, a)
       elif cls == TRAFFIC_SIGNALS:
         w, h = px * 0.46, px * 1.1
         box = rl.Rectangle(cx - w / 2, cy - h / 2, w, h)
         rl.draw_rectangle_rounded(rl.Rectangle(box.x - 2, box.y - 2, w + 4, h + 4), 0.4, 6, _color((200, 204, 212), 230 * a))
         rl.draw_rectangle_rounded(box, 0.4, 6, _color(LIGHT_HOUSING, 255 * a))
-        lamps = LIGHT_LAMPS
+        lamps = OBJECT_LAMPS
         if key == places[0][3] and x - EGO_FRONT <= 45.0 and self.clock_ns() < self._green_notice_until_ns:
-          lamps = ((45, 29, 30), LIGHT_LAMPS[1], (40, 220, 110))
+          lamps = (OBJECT_LAMPS[0], OBJECT_LAMPS[1], (40, 220, 110))
         for i, rgb in enumerate(lamps):
           rl.draw_circle_v(rl.Vector2(cx, box.y + h * (0.2 + 0.3 * i)), w * 0.32, _color(rgb, 255 * a))
       else:  # yield: a red-rimmed triangle, point down
@@ -2724,6 +2737,8 @@ class BirdsEyeRenderer(Widget):
              for lx, ly in taken):
         continue
       heading = self._road_heading(scene, cx) if scene.valid and cx > 0 else 0.0
+      if any(abs(cx - x) < LEAD_LENGTH * 0.8 and abs(o.y - y) < LEAD_WIDTH * 0.8 for _, (x, y, _) in out):
+        continue
       out.append((o.alpha, (cx, o.y, heading)))
     out.sort(key=lambda item: -item[1][0])
     return out
@@ -2747,8 +2762,14 @@ class BirdsEyeRenderer(Widget):
     if not shown:
       return
     font = self._font_size(rect)
-    for o in sorted(shown, key=lambda o: -o.x):
-      if o.cls in (STOP_SIGN, TRAFFIC_LIGHT) and any(abs(o.x - x) < 12 and abs(o.y - y) < 8 for x, y in self._control_xy):
+    signals = []
+    for o in sorted((o for o in shown if o.cls == TRAFFIC_LIGHT), key=lambda o: (-o.alpha, o.x)):
+      if not any(abs(o.x - other.x) < CONTROL_MERGE and abs(o.y - other.y) < 4.0 for other in signals):
+        signals.append(o)
+    markers = [o for o in shown if o.cls != TRAFFIC_LIGHT] + signals
+    for o in sorted(markers, key=lambda o: -o.x):
+      if o.cls in (STOP_SIGN, TRAFFIC_LIGHT) and any(
+          signal == (o.cls == TRAFFIC_LIGHT) and abs(o.x - x) < 12 and abs(o.y - y) < 8 for signal, x, y in self._control_xy):
         continue  # the map already draws this one
       foot = bem.car_to_widget(np.array([[o.x, o.y, 0.0]]), rect, view=view)[0]
       fx, fy = float(foot[0]), float(foot[1])
@@ -2766,19 +2787,12 @@ class BirdsEyeRenderer(Widget):
         rl.draw_rectangle_rounded(rl.Rectangle(fx - w / 2, fy - h, w, h), 0.4, 6, _color(OBJECT_HYDRANT, 255 * a))
         rl.draw_rectangle(int(fx - w * 0.8), int(fy - h * 0.62), int(w * 1.6), max(2, int(h * 0.14)), _color(OBJECT_HYDRANT, 255 * a))
       else:
-        px = float(np.clip(CONTROL_SIGN_M / metres, 0.8 * font, 1.5 * font))
-        post = 0.9 * px
-        cx, cy = fx, fy - post - px / 2
-        if cy - px / 2 < rect.y:
+        marker = self._post(rect, view, o.x, o.y, o.cls == TRAFFIC_LIGHT, font, a)
+        if marker is None:
           continue
-        rl.draw_rectangle(int(cx) - 1, int(cy + px / 2), 3, int(post), _color((200, 204, 212), 230 * a))
-        centre = rl.Vector2(cx, cy)
+        cx, cy, px = marker
         if o.cls == STOP_SIGN:
-          rl.draw_poly(centre, 8, px / 2, 22.5, _color((255, 255, 255), 255 * a))
-          rl.draw_poly(centre, 8, px / 2 * 0.88, 22.5, _color(STOP_SIGN_RED, 255 * a))
-          size = px * 0.3
-          w, h = self.text.measure("STOP", size)
-          self.text.draw("STOP", size, round(cx - w / 2), round(cy - h / 2), _color((255, 255, 255), 255 * a))
+          self._stop_face(cx, cy, px, a)
         else:
           w, h = px * 0.46, px * 1.1
           box = rl.Rectangle(cx - w / 2, cy - h / 2, w, h)
@@ -2928,7 +2942,7 @@ class BirdsEyeRenderer(Widget):
       self._draw_tile_meshes(view, got[0][0], [d for _, drawn in got for d in drawn], depth=True)
 
   def _scenery_layer(self, view, which: str) -> bool:
-    """The map's flat scenery ('ground': parks, water, paths, rail; 'marks': crosswalk stripes) in painter order,
+    """The map's flat scenery ('ground': parks, water, paths, rail; 'marks': reserved) in painter order,
     outside the ground pass. True when anything was drawn."""
     got = self._building_tiles(which)
     if got is None:

@@ -74,7 +74,8 @@ def nv12_input(y: np.ndarray, uv: np.ndarray, out: np.ndarray) -> Letterbox:
     ys = y[_nearest(frame_h, lb.height)][:, _nearest(frame_w, lb.width)]
     uvs = uv[_nearest(frame_h // 2, lb.height // 2)][:, _nearest(frame_w // 2, lb.width // 2)]
     bgr = _yuv_to_bgr(ys, uvs)
-  out[...] = PAD
+  out[0, :, lb.height:, :] = PAD
+  out[0, :, :lb.height, lb.width:] = PAD
   out[0, :, :lb.height, :lb.width] = bgr.transpose(2, 0, 1)
   return lb
 

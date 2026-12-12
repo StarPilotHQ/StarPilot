@@ -188,11 +188,22 @@ def test_pause_readings_name_what_was_measured():
 def test_run_stats_summarize_a_window():
   stats = daemon.RunStats(0.0, interval=60.0)
   for run_s, objects in ((0.05, 2), (0.06, 5), (0.20, 0)):
-    stats.run(run_s, objects)
+    stats.run(run_s, objects, run_s + 0.25)
   stats.stale = 4
   stats.paused_s = 12.4
   assert stats.report(59.0) is None
   assert stats.report(60.0) == {"window_s": 60, "runs": 3, "stale_frames": 4, "paused_s": 12, "objects_max": 5,
-                                "objects_mean": 2.3, "run_ms_p50": 60.0, "run_ms_max": 200.0}
+                                "objects_mean": 2.3, "run_ms_p50": 60.0, "run_ms_max": 200.0, "age_ms_p50": 310.0, "age_ms_max": 450.0}
   assert stats.runs == [] and stats.started == 60.0
   assert stats.report(120.0)["run_ms_p50"] is None
+
+
+def test_detector_waits_for_both_clean_baselines():
+  s = daemon.Shedder()
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.model_sample(frame, 0.038, False)
+    assert not s.ready()
+    s.dm_sample(frame, 0.026, False)
+  assert s.ready()
+  s.model_sample(1000, 0.056, True)
+  assert s.check(None, None) == "model_spike"

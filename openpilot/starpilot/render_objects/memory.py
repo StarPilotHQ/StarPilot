@@ -2,7 +2,7 @@
 
 Positions live in the car's frame (x forward from the camera, y right) and are moved every frame by the car's own
 motion, so a parked car slides past and behind at exactly the car's speed and holds still while the car is stopped.
-People, cyclists and moving cars carry a velocity for a short while after they leave the camera, then freeze.
+Moving cars ahead and alongside coast through brief gaps, then fade while still moving.
 Everything fades out over FADE_S once it is far behind, long unseen, or no longer seen where the camera can see.
 """
 from __future__ import annotations
@@ -43,8 +43,10 @@ KNOWN_SPEED_SLACK = 0.5
 SPEED_KNOWN_AFTER = 3       # sightings
 VIEW_SLOPE = 0.5           # |y| < 0.5 x: inside the road camera's view
 VIEW_RANGE = (6.0, 60.0)
-CONFIRM_SIGHTINGS = 2      # one-frame boxes are not drawn unless the detector is sure
-CONFIRM_SCORE = 0.6
+CONFIRM_SIGHTINGS = 2
+CAR_COAST_S = 3.0
+REAR_BUMPER_M = -4.0
+MAX_PREDICTION_S = 0.45
 GLIDE_TAU_S = 0.15         # a new sighting moves the drawn object there over a few render frames, not in one jump
 
 
@@ -64,6 +66,7 @@ class Remembered:
   ry: float = math.nan
   gx: float = 0.0  # drawn minus estimated position, shrinking to zero
   gy: float = 0.0
+  age_s: float = 0.0
 
   @property
   def moving(self) -> bool:
@@ -120,7 +123,7 @@ class ObjectMemory:
     c, s = math.cos(turn), math.sin(turn)
     decay = math.exp(-dt / GLIDE_TAU_S)
     for o in self.objects:
-      if o.moving and now - o.last_seen <= EXTRAPOLATE_S:
+      if o.moving and (now - o.last_seen <= EXTRAPOLATE_S or (o.cls == VEHICLE and o.x >= REAR_BUMPER_M)):
         o.x += o.vx * dt
         o.y += o.vy * dt
       x = o.x - v * dt
@@ -130,42 +133,60 @@ class ObjectMemory:
       o.vx, o.vy = c * o.vx + s * o.vy, -s * o.vx + c * o.vy
       o.gx, o.gy = (c * o.gx + s * o.gy) * decay, (-s * o.gx + c * o.gy) * decay
 
-  def observe(self, now: float, frame_id: int, seen, shed: bool = False) -> None:
+  def observe(self, now: float, frame_id: int, seen, shed: bool = False, *, age_s=0.0, delay=0.0, yaw_rate=None) -> None:
     """Take one detector frame (each item has cls, score, x, y); a repeated frame id is ignored."""
     self._feed_shed = shed
     if shed or frame_id == self._frame_id:
       return
     self._frame_id = frame_id
     taken: set[int] = set()
-    for item in sorted(seen, key=lambda s: -s.score):
+    turn = yaw_rate * delay if yaw_rate is not None and math.isfinite(yaw_rate) else 0.0
+    c, s = math.cos(turn), math.sin(turn)
+    for item in sorted(seen, key=lambda s: (s.x, -s.score)):
+      if delay:
+        x = item.x - self._v * delay
+        item = item._replace(x=c * x + s * item.y, y=-s * x + c * item.y)
       best, best_d = None, math.inf
       for i, o in enumerate(self.objects):
         if i in taken or not self._same_kind(o.cls, item.cls) or o.fade_from is not None:
           continue
-        d = self._distance(o, item, now)
+        d = self._distance(o, item, now, age_s)
         if d < best_d and d <= _gate(item.cls, item.x):
           best, best_d = i, d
       if best is None:
-        self.objects.append(Remembered(item.cls, item.x, item.y, item.score, now, now, rx=item.x, ry=item.y))
+        self.objects.append(Remembered(item.cls, item.x, item.y, item.score, now, now, rx=item.x, ry=item.y, age_s=age_s))
         taken.add(len(self.objects) - 1)
         continue
       o = self.objects[best]
       taken.add(best)
-      dt = now - o.last_seen
+      dt = now - o.last_seen + o.age_s - age_s
+      if dt <= 0:
+        continue
       if o.cls in MOVERS and 0.02 < dt < 2.0 and math.isfinite(o.rx):
         vx, vy = (item.x - o.rx) / dt, (item.y - o.ry) / dt
         k = FIRST_VELOCITY_WEIGHT if o.sightings == 1 else VELOCITY_SMOOTHING
-        o.vx += (vx - o.vx) * k
-        o.vy += (vy - o.vy) * k
+        if abs(vx) < 65.0 and abs(vy) < 15.0:
+          o.vx += (vx - o.vx) * k
+          o.vy += (vy - o.vy) * k
       k = MOVING_SMOOTHING if o.moving else SMOOTHING
-      o.gx -= (item.x - o.x) * k
-      o.gy -= (item.y - o.y) * k
-      o.x += (item.x - o.x) * k
-      o.y += (item.y - o.y) * k
+      if o.cls in FIXED and o.sightings >= CONFIRM_SIGHTINGS:
+        k = 0.08
+      # Positions already include ego motion. Move confirmed vehicles from capture time to display time.
+      lag = min(age_s, MAX_PREDICTION_S) if o.cls == VEHICLE and o.moving else 0.0
+      if o.sightings == 1 and o.cls == VEHICLE:
+        k = 1.0
+      dx = (item.x + o.vx * lag - o.x) * k
+      dy = (item.y + max(-1.0, min(o.vy * lag, 1.0)) - o.y) * k
+      if o.sightings >= CONFIRM_SIGHTINGS:
+        o.gx -= dx
+        o.gy -= dy
+      o.x += dx
+      o.y += dy
+      o.age_s = age_s
       o.rx, o.ry = item.x, item.y
       o.score = max(o.score * 0.9, item.score)
       o.last_seen = now
-      o.sightings += 1
+      o.sightings = 1 if o.sightings == 1 and dt > 1.0 else o.sightings + 1
       if o.cls != item.cls and item.cls == CYCLIST:
         o.cls = CYCLIST
     self._merge()
@@ -173,14 +194,16 @@ class ObjectMemory:
       self.objects.sort(key=lambda o: o.last_seen)
       del self.objects[:len(self.objects) - MAX_OBJECTS]
 
-  def _distance(self, o: Remembered, item, now: float) -> float:
-    dy = o.y - item.y
-    d = math.hypot(o.x - item.x, dy)
+  def _distance(self, o: Remembered, item, now: float, age_s: float) -> float:
+    lag = min(age_s, MAX_PREDICTION_S) if o.cls == VEHICLE and o.moving else 0.0
+    dy = o.y - item.y - o.vy * lag
+    delta = abs(o.x - item.x - o.vx * lag)
+    d = math.hypot(delta, dy)
     if o.cls not in MOVERS:
       return d
     slack = (UNKNOWN_SPEED_SLACK if o.sightings < SPEED_KNOWN_AFTER else KNOWN_SPEED_SLACK) * abs(self._v) * min(now - o.last_seen, 2.0)
-    dx = max(abs(item.x - o.x) - slack, 0.0)
-    return min(d, math.hypot(dx, dy))
+    dx = max(delta - slack, 0.0)
+    return math.hypot(dx, dy) + (0.01 * d if o.sightings >= SPEED_KNOWN_AFTER else 0.0)
 
   def _merge(self) -> None:
     """Two remembered things of one kind on the same spot are one thing seen twice. Fixed things merge on distance;
@@ -198,10 +221,13 @@ class ObjectMemory:
         if a.cls in MOVERS and (abs(a.y - b.y) > MERGE_LATERAL_M or math.hypot(a.vx - b.vx, a.vy - b.vy) > MERGE_SPEED_DIFF):
           continue
         keep, drop = (a, b) if (a.sightings, a.last_seen) >= (b.sightings, b.last_seen) else (b, a)
+        simultaneous = drop.last_seen == keep.last_seen
         if drop.last_seen > keep.last_seen:
+          keep.age_s = drop.age_s
           keep.gx, keep.gy = keep.x + keep.gx - drop.x, keep.y + keep.gy - drop.y
           keep.x, keep.y, keep.rx, keep.ry, keep.last_seen = drop.x, drop.y, drop.rx, drop.ry, drop.last_seen
-        keep.sightings += drop.sightings
+        if not simultaneous:
+          keep.sightings += drop.sightings
         keep.score = max(keep.score, drop.score)
         keep.first_seen = min(keep.first_seen, drop.first_seen)
         gone.add(id(drop))
@@ -218,11 +244,13 @@ class ObjectMemory:
     if self._feed_shed or o.x < -BEHIND_M:
       return True
     unseen = now - o.last_seen
+    if o.cls == VEHICLE and o.moving and o.x >= REAR_BUMPER_M:
+      return unseen >= CAR_COAST_S
     if self._stopped_since is not None and now - self._stopped_since >= STOPPED_AFTER_S:
       return unseen >= UNSEEN_STOPPED_S
     if self._stopped_since is not None:
       return False
-    if unseen >= IN_VIEW_UNSEEN_S and in_view(o.x, o.y):
+    if unseen >= (4.0 if o.cls in FIXED else IN_VIEW_UNSEEN_S) and in_view(o.x, o.y):
       return True
     if unseen >= UNSEEN_MOVING_S:
       fixed_ahead = (o.cls in FIXED or not o.moving) and o.x > 0 and unseen < STATIC_AHEAD_MAX_S
@@ -238,7 +266,7 @@ class ObjectMemory:
       if alpha <= 0.0:
         continue
       kept.append(o)
-      if o.sightings < CONFIRM_SIGHTINGS and o.score < CONFIRM_SCORE:
+      if o.sightings < CONFIRM_SIGHTINGS:
         continue
       out.append(Shown(o.cls, o.x + o.gx, o.y + o.gy, max(0.0, min(1.0, alpha)), o.moving))
     self.objects = kept

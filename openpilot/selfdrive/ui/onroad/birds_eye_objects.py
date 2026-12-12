@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import time
 
-from openpilot.starpilot.render_objects.channel import Reader
+from openpilot.starpilot.render_objects.channel import MAX_CAPTURE_AGE_S, Reader
 from openpilot.starpilot.render_objects.memory import ObjectMemory, Shown
 
 
@@ -45,9 +45,12 @@ class ObjectLayer:
         self.shown = []
         return self.shown
       now = self.clock()
-      self.memory.advance(now, v_ego, self._yaw_rate())
+      yaw = self._yaw_rate()
+      self.memory.advance(now, v_ego, yaw)
       if frame is not None:
-        self.memory.observe(now, frame.frame_id, frame.objects, frame.shed)
+        delay = max(0.0, now - frame.stamp_ns * 1e-9) if frame.stamp_ns else 0.0
+        if frame.shed or frame.age_s + delay <= MAX_CAPTURE_AGE_S:
+          self.memory.observe(now, frame.frame_id, frame.objects, frame.shed, age_s=frame.age_s + delay, delay=delay, yaw_rate=yaw)
       self.shown = self.memory.visible(now)
     except Exception:
       self.failed = True

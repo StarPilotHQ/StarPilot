@@ -1,6 +1,6 @@
 """The 3D Live View's own log: one JSON line per event from every process behind the view, in one size-capped file.
 
-The renderer, render_objectsd, navtilesd and StarPort all append here, so a drive's 3D view can be read in one place
+The renderer, object detector, navtilesd and StarPort all append here, so a drive's 3D view can be read in one place
 (Galaxy, Send logs & get help, 3D Live View log; it also rides along in the StarPort logs ZIP). Each write opens,
 appends one short line and closes, so writers in different processes never hold the file and a rotation by one is
 seen by the next write of every other. Past MAX_BYTES the file becomes view3d.1.jsonl, so at most twice that is kept.
