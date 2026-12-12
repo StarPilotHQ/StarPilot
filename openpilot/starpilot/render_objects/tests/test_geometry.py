@@ -75,3 +75,30 @@ def test_vehicle_range_fallback(distance, width, height, left):
   box = Box(VEHICLE, 0.9, left, bottom - height, right, bottom)
   assert cam.place(box)[0] == pytest.approx(distance)
   assert cam.place(box._replace(cls=PERSON))[0] == pytest.approx(distance)
+
+
+def test_signal_height_sets_distance_across_box_sizes():
+  cam = geometry.Camera(1344, 760)
+  v = cam.cy - (5.6 - cam.height_m) * cam.f / 40
+  for height in (28, 54):
+    head = Box(TRAFFIC_LIGHT, 0.65, 760, v - height / 2, 780, v + height / 2)
+    assert cam.display_point(head) == pytest.approx((40, 98 * 40 / cam.f))
+  assert cam.display_point(Box(TRAFFIC_LIGHT, 0.8, 760, 410, 780, 460)) is None
+  assert cam.display_point(Box(TRAFFIC_LIGHT, 0.4, 760, v - 15, 780, v + 15)) is None
+
+
+def test_only_complete_broadside_cars_off_the_lane_get_size_correction():
+  cam = geometry.Camera(1344, 760)
+  box = Box(VEHICLE, 0.8, 935, 375, 1065, 425)
+  assert cam.side_view(box, (60, 17)) is not None
+  assert cam.side_view(box, (24, 3)) is None
+  assert cam.side_view(Box(VEHICLE, 0.8, 0, 375, 130, 425), (35, -16)) is None
+
+
+def test_crossing_on_a_rise_can_be_ranged_even_without_ground_contact():
+  cam = geometry.Camera(1344, 760)
+  box = Box(VEHICLE, 0.9, 128, 341, 334, 421)
+  x, y = cam.side_view(box, None, stopped=True)
+  assert 22.0 < x < 26.0 and y < 0
+  assert cam.side_view(box, None) is None
+  assert cam.side_view(Box(VEHICLE, 0.9, 128, 341, 226, 421), None, stopped=True) is None

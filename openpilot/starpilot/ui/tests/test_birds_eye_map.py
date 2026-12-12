@@ -243,8 +243,9 @@ def test_traffic_controls_show_only_on_the_cars_own_road_one_per_intersection():
   side = np.array([(40.0, 3.0), (40.0, 60.0)])          # a side street off to the right
   anchor = bm.Anchor(0.0, 0.0, 1.0, ((STREET, road), (STREET, side)), bm.segments_of([(STREET, road), (STREET, side)]))
   controls = np.array([
-    (TRAFFIC_SIGNALS, 60.0, 0.5),    # on the road
-    (TRAFFIC_SIGNALS, 75.0, 1.0),    # the same intersection's other approach: one light
+    (TRAFFIC_SIGNALS, 45.0, 0.5),    # never draw a signal from map data
+    (STOP_SIGN, 60.0, 0.5),
+    (STOP_SIGN, 75.0, 1.0),         # one stop sign for the intersection
     (STOP_SIGN, 40.0, 12.0),         # the side street's stop sign: not for this car
     (YIELD_SIGN, 90.0, -1.0),
     (STOP_SIGN, -10.0, 0.0),         # behind
@@ -260,7 +261,7 @@ def test_traffic_controls_show_only_on_the_cars_own_road_one_per_intersection():
   view._map_alignment(view.scene, [(anchor, (0.0, 0.0, 0.0))])
   view.map_underlay, view._map_vis, view._map_shift = Underlay(), 1.0, (0.0, 0.0)
   places = view._control_places(view.scene, view.view_config())
-  assert [cls for cls, _, _, _ in places] == [TRAFFIC_SIGNALS, YIELD_SIGN]
+  assert [cls for cls, _, _, _ in places] == [STOP_SIGN, YIELD_SIGN]
   assert places[0][1] == pytest.approx(60.0, abs=0.1) and len(places) == ber.CONTROL_MAX
   view.scene.stop_d = 52.0
   assert view._control_places(view.scene, view.view_config())[0][1] == 60.0, 'the mapped post stays put when the planned stop moves'
@@ -295,7 +296,7 @@ def test_mapd_lanes_beyond_the_models_are_added_on_the_side_with_room():
   assert ber.BirdsEyeRenderer._map_lane_lines(scene, 5) == [], 'no edges: nowhere to put them'
 
 
-def test_mapped_signal_is_unlit_without_a_green_notice(monkeypatch):
+def test_mapped_signal_is_never_drawn_even_with_a_green_notice(monkeypatch):
   from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
   from openpilot.selfdrive.ui.tests.test_birds_eye_data import _nav_view
   from openpilot.selfdrive.ui.tests.test_birds_eye_math import RECT
@@ -310,14 +311,14 @@ def test_mapped_signal_is_unlit_without_a_green_notice(monkeypatch):
   lamps = []
   monkeypatch.setattr(ber.rl, 'draw_circle_v', lambda pos, r, color: lamps.append((color.r, color.g, color.b)))
   renderer._traffic_controls(renderer.scene, RECT, reference.view)
-  assert tuple(lamps) == ber.OBJECT_LAMPS
+  assert not lamps
   renderer.clock_ns = lambda: 100
   renderer._green_notice_until_ns = 101
   renderer._traffic_controls(renderer.scene, RECT, reference.view)
-  assert lamps[-1][1] == 220
+  assert not lamps
   renderer.clock_ns = lambda: 101
   renderer._traffic_controls(renderer.scene, RECT, reference.view)
-  assert max(lamps[-1]) < 64
+  assert not lamps
 
 
 def test_sparse_navigation_route_crossing_the_car_is_preserved():

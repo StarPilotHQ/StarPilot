@@ -12,7 +12,7 @@ import tempfile
 import time
 from typing import NamedTuple
 
-from openpilot.starpilot.render_objects.classes import CLASSES
+from openpilot.starpilot.render_objects.classes import CLASSES, VEHICLE
 
 from openpilot.starpilot.system.starport.projection_stream_lease import StreamLeaseReader, StreamLeaseWriter
 
@@ -36,6 +36,8 @@ class Seen(NamedTuple):
   score: float
   x: float
   y: float
+  side: bool = False
+  hint: bool = False
 
 
 class Frame(NamedTuple):
@@ -47,9 +49,12 @@ class Frame(NamedTuple):
 
 
 def publish(objects, *, stamp_ns: int, frame_id: int, shed: bool = False, path: str | None = None, age_s: float = 0.0) -> None:
+  objects = sorted(objects, key=lambda o: o.hint)
   path = path or default_path()
   body = {"v": VERSION, "t": int(stamp_ns), "f": int(frame_id), "shed": bool(shed), "age": round(age_s, 4),
-          "o": [[int(o.cls), round(float(o.score), 3), round(float(o.x), 2), round(float(o.y), 2)] for o in objects[:MAX_OBJECTS]]}
+          "side": [i for i, o in enumerate(objects[:MAX_OBJECTS]) if o.side],
+          "hints": [[round(float(o.score), 3), round(float(o.x), 2), round(float(o.y), 2)] for o in objects[:MAX_OBJECTS] if o.hint],
+          "o": [[int(o.cls), round(float(o.score), 3), round(float(o.x), 2), round(float(o.y), 2)] for o in objects[:MAX_OBJECTS] if not o.hint]}
   tmp = f"{path}.{os.getpid()}.tmp"
   with open(tmp, "w") as f:
     json.dump(body, f, separators=(",", ":"))
@@ -72,13 +77,19 @@ def _parse(raw: bytes) -> Frame | None:
     if type(stamp) is not int or type(frame) is not int or type(shed) is not bool or type(items) is not list:
       return None
     objects = []
-    for item in items[:MAX_OBJECTS]:
+    indices = body.get("side", [])
+    side = {i for i in indices[:MAX_OBJECTS] if type(i) is int} if isinstance(indices, list) else set()
+    for i, item in enumerate(items[:MAX_OBJECTS]):
       cls, score, x, y = item
       if type(cls) is not int or not 0 <= cls < len(CLASSES):
         continue
       values = (float(score), float(x), float(y))
       if all(math.isfinite(v) for v in values):
-        objects.append(Seen(cls, *values))
+        objects.append(Seen(cls, *values, side=i in side))
+    for hint in body.get("hints", [])[:MAX_OBJECTS - len(objects)]:
+      score, x, y = map(float, hint)
+      if 0.4 <= score <= 1.0 and math.isfinite(x) and math.isfinite(y):
+        objects.append(Seen(VEHICLE, score, x, y, hint=True))
     age = body.get("age", 0.0)
     if type(age) not in (float, int) or not 0 <= age <= 1.0:
       return None

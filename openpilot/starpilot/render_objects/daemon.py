@@ -570,9 +570,14 @@ def main() -> None:
       ego.advance(time.monotonic(), sm["carState"].vEgo if sm.seen["carState"] else None, _yaw_rate(sm))
       seen = []
       for box in decode(cls, reg, lb, frame_h):
-        place = frame_camera.place(box)
-        if place is not None:
-          seen.append(channel.Seen(box.cls, box.score, *ego.apply(*place)))
+        place = frame_camera.display_point(box)
+        side = frame_camera.side_view(box, place, stopped=sm.seen["carState"] and abs(sm["carState"].vEgo) < 0.5)
+        if side is None and sm.seen["carState"] and abs(sm["carState"].vEgo) < 0.5:
+          hint = frame_camera.turn_hint(box, place)
+          if hint is not None:
+            seen.append(channel.Seen(box.cls, box.score, *ego.apply(*hint), hint=True))
+        if place is not None or side is not None:
+          seen.append(channel.Seen(box.cls, box.score, *ego.apply(*(side or place)), side=side is not None))
       age_s = max(0.0, ego.clock - ego.start)
       stats.run(gpu_s, len(seen), age_s)
       if age_s > channel.MAX_CAPTURE_AGE_S:

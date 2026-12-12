@@ -154,3 +154,27 @@ def test_poll_feeds_the_layer_with_the_car_speed(monkeypatch):
               'selfdriveState': SimpleNamespace(enabled=True, experimentalMode=False), 'longitudinalPlan': SimpleNamespace(allowThrottle=True)}
   view.poll(_SM(services, frame=12, updated=True), started_frame=10)
   assert seen == [(12.0, True)]
+
+
+def test_no_mapped_signal_even_when_detector_is_empty(monkeypatch):
+  from openpilot.starpilot.navigation.building_tiles import TRAFFIC_SIGNALS
+  view, _ = _renderer_with_scene()
+  calls = []
+  monkeypatch.setattr(view, '_control_places', lambda *_: [(TRAFFIC_SIGNALS, 35., 0., 1)])
+  monkeypatch.setattr(view, '_post', lambda *args: calls.append(args))
+  view.objects.shown = []
+  view._traffic_controls(view.scene, RECT, bem.view_params(RECT, view.config))
+  assert calls == [] and view._control_xy == []
+
+
+def test_overhead_signal_has_no_invented_support_in_the_lane(monkeypatch):
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  view, _ = _renderer_with_scene()
+  pv = bem.view_params(RECT, view.config)
+  poles = []
+  monkeypatch.setattr(ber.rl, 'draw_rectangle', lambda *args: poles.append(args))
+  cx, cy, _ = view._post(RECT, pv, 35., 0., True, 18., 1.)
+  ground = bem.car_to_widget([[35., 0., 0.]], RECT, view=pv)[0]
+  assert cy < ground[1] and abs(cx - ground[0]) < 1 and not poles
+  view._post(RECT, pv, 35., 4., False, 18., 1.)
+  assert len(poles) == 1

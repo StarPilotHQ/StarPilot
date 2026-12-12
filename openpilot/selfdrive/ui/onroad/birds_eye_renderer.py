@@ -1148,7 +1148,6 @@ class BirdsEyeRenderer(Widget):
     self._map_gpu: dict = {}      # id(Anchor) -> (anchor, its uploaded MapMesh)
     self._car_gpu: dict = {}      # 'ego' / 'lead' -> uploaded car mesh
     self._gpu_route: list = []    # this frame's route ops, for the GPU pass's ground strip
-    self._green_notice_until_ns = 0
     self._nav_sample = None
     self._sign_positions: dict = {}
     self._route_approximate = False
@@ -1328,13 +1327,6 @@ class BirdsEyeRenderer(Widget):
     car = sm['carState'] if fresh('carState') else None
     self._car_fresh = car is not None
     engaged = experimental = allow = None
-    self._green_notice_until_ns = 0
-    if getattr(car, 'standstill', False):
-      from openpilot.starpilot.audio.departure_alert import DURATION_NS, departure_observation
-      now = self.clock_ns()
-      observation = departure_observation(sm, car, now_ns=now, car_ns=sm.logMonoTime['carState'], car_valid=True)
-      if observation is not None and observation[0] == 1:
-        self._green_notice_until_ns = min(now + 150_000_000, observation[1] + DURATION_NS)
     if fresh('selfdriveState'):
       engaged = sm['selfdriveState'].enabled
       experimental = sm['selfdriveState'].experimentalMode
@@ -1498,7 +1490,11 @@ class BirdsEyeRenderer(Widget):
     self._camera_yaw += (target - self._camera_yaw) * -math.expm1(-dt / 1.0)
     yaw = round(self._camera_yaw, 3)
     key = (float(rect.x), float(rect.y), float(rect.width), float(rect.height), x_max, self.config, yaw)
-    view = self._cached('view', key, lambda: bem.view_params(rect, bem.zoomed_config(self.config, x_max), yaw=yaw))
+    # In full screen leave room below the central speed readout for suspended signal heads.
+    camera = self.config
+    if not self.panel and camera == bem.DEFAULT_CONFIG:
+      camera = bem.BirdsEyeConfig(pitch=25.0)
+    view = self._cached('view', (key, self.panel), lambda: bem.view_params(rect, bem.zoomed_config(camera, x_max), yaw=yaw))
     return view, self._reference(rect.height, x_max)
 
   def _reference(self, height: float, x_max: float) -> Reference:
@@ -2523,8 +2519,9 @@ class BirdsEyeRenderer(Widget):
     self.text.draw(text, size, round(box.x + pad), round(box.y + pad), _color((255, 255, 255), 255 * a))
 
   def _control_places(self, scene, view) -> list:
-    """[(class, x)] of the map's stop signs, traffic lights and yield signs on the car's own road ahead, one per
+    """[(class, x)] of the map's stop signs and yield signs on the car's own road ahead, one per
     intersection, nearest first. Placed with the map's alignment, like the buildings."""
+    from openpilot.starpilot.navigation.building_tiles import TRAFFIC_SIGNALS
     underlay = self.map_underlay
     if underlay is None or self._map_vis <= 0.0 or getattr(underlay, 'buildings', None) is None:
       return []
@@ -2557,7 +2554,7 @@ class BirdsEyeRenderer(Widget):
       on_road = held[2]
       xy = to_car(controls[:, 1:3], *pose, lateral, turn)
       for index, (cls, (x, y), ok) in enumerate(zip(controls[:, 0].astype(int), xy, on_road, strict=True)):
-        if ok and CONTROL_RANGE[0] + EGO_FRONT < x < far and abs(y - self._lateral_at(scene, x)) <= CONTROL_PATH_Y:
+        if cls != TRAFFIC_SIGNALS and ok and CONTROL_RANGE[0] + EGO_FRONT < x < far and abs(y - self._lateral_at(scene, x)) <= CONTROL_PATH_Y:
           found.append((float(x), int(cls), float(y), (id(mesh), index)))
     out: list = []
     for x, cls, y, key in sorted(found):
@@ -2670,18 +2667,17 @@ class BirdsEyeRenderer(Widget):
   @staticmethod
   def _post(rect, view, x, y, signal, font, alpha):
     height = 5.6 if signal else 2.2
-    base_y = math.copysign(6.2, y) if signal and abs(y) < 6.2 else y
-    base, head = bem.car_to_widget(np.array([[x, base_y, 0.0], [x, y, height]]), rect, view=view)
+    base, head = bem.car_to_widget(np.array([[x, y, 0.0], [x, y, height]]), rect, view=view)
     cx, cy = map(float, head)
     px = float(np.clip(CONTROL_SIGN_M / float(bem.meters_per_pixel(x, view)), 0.8 * font, 1.6 * font))
     if cy - px * 0.65 < rect.y or not rect.x < cx < rect.x + rect.width:
       return None
-    color = _color((185, 193, 205), 230 * alpha)
-    bx, by = map(float, base)
-    thick = max(2, round(px * 0.09))
-    rl.draw_rectangle(round(bx) - thick // 2, round(cy), thick, max(1, round(by - cy)), color)
-    if signal:
-      rl.draw_rectangle(round(min(bx, cx)), round(cy), round(abs(bx - cx)) + 1, thick, color)
+    # Only the signal head was measured. A guessed support can land in a traffic lane.
+    if not signal:
+      color = _color((185, 193, 205), 230 * alpha)
+      bx, by = map(float, base)
+      thick = max(2, round(px * 0.09))
+      rl.draw_rectangle(round(bx) - thick // 2, round(cy), thick, max(1, round(by - cy)), color)
     return cx, cy, px
 
   def _stop_face(self, cx, cy, px, alpha):
@@ -2698,36 +2694,23 @@ class BirdsEyeRenderer(Widget):
       self.text.draw("STOP", size, round(cx - w / 2), round(cy - h / 2), _color((255, 255, 255), 255 * alpha))
 
   def _traffic_controls(self, scene, rect, view) -> None:
-    """Draw mapped controls. The nearest signal can reflect the active green-light departure notice."""
-    from openpilot.starpilot.navigation.building_tiles import STOP_SIGN, TRAFFIC_SIGNALS
+    """Only stop and yield signs come from the map. Signal heads require camera observations."""
+    from openpilot.starpilot.navigation.building_tiles import STOP_SIGN, YIELD_SIGN
     a = self.opacity * self._map_vis
     font = self._font_size(rect)
-    places = self._control_places(scene, view)
     self._control_xy = []
-    for cls, x, y, key in reversed(places):
-      if x > view.x_max:
+    for cls, x, y, _ in reversed(self._control_places(scene, view)):
+      if cls not in (STOP_SIGN, YIELD_SIGN) or x > view.x_max:
         continue
-      signal = cls == TRAFFIC_SIGNALS
-      if not signal and abs(y - self._lateral_at(scene, x)) < 2.0:
+      if abs(y - self._lateral_at(scene, x)) < 2.0:
         y = self._lateral_at(scene, x) + 3.5
-      marker = self._post(rect, view, x, y, signal, font, a)
+      marker = self._post(rect, view, x, y, False, font, a)
       if marker is None:
         continue
       cx, cy, px = marker
-      if signal or cls == STOP_SIGN:
-        self._control_xy.append((signal, x, y))
       if cls == STOP_SIGN:
+        self._control_xy.append((False, x, y))
         self._stop_face(cx, cy, px, a)
-      elif cls == TRAFFIC_SIGNALS:
-        w, h = px * 0.46, px * 1.1
-        box = rl.Rectangle(cx - w / 2, cy - h / 2, w, h)
-        rl.draw_rectangle_rounded(rl.Rectangle(box.x - 2, box.y - 2, w + 4, h + 4), 0.4, 6, _color((200, 204, 212), 230 * a))
-        rl.draw_rectangle_rounded(box, 0.4, 6, _color(LIGHT_HOUSING, 255 * a))
-        lamps = OBJECT_LAMPS
-        if key == places[0][3] and x - EGO_FRONT <= 45.0 and self.clock_ns() < self._green_notice_until_ns:
-          lamps = (OBJECT_LAMPS[0], OBJECT_LAMPS[1], (40, 220, 110))
-        for i, rgb in enumerate(lamps):
-          rl.draw_circle_v(rl.Vector2(cx, box.y + h * (0.2 + 0.3 * i)), w * 0.32, _color(rgb, 255 * a))
       else:  # yield: a red-rimmed triangle, point down
         r = px * 0.6
         top, left, right = (cx - r, cy - r * 0.5), (cx + r, cy - r * 0.5), (cx, cy + r * 0.9)
@@ -2745,13 +2728,18 @@ class BirdsEyeRenderer(Widget):
     for o in self.objects.shown:
       if o.cls != VEHICLE:
         continue
-      cx = o.x + LEAD_LENGTH / 2  # the box's bottom edge is the car's near end
+      # Side profiles already measure the centre. Other boxes measure the near bumper.
+      cx = o.x if o.side or o.crossing else o.x + LEAD_LENGTH / 2
       if not -OBJECT_BEHIND <= cx <= view.x_max:
         continue
       if any(abs(cx - lx) < OBJECT_LEAD_GAP[0] + OBJECT_LEAD_GAP_PER_M * max(lx, 0.0) and abs(o.y - ly) < OBJECT_LEAD_GAP[1]
              for lx, ly in taken):
         continue
       heading = self._road_heading(scene, cx) if scene.valid and cx > 0 else 0.0
+      if o.crossing:
+        heading = o.crossing * math.pi / 2
+      elif o.side:
+        heading += math.pi / 2
       if any(abs(cx - x) < LEAD_LENGTH * 0.8 and abs(o.y - y) < LEAD_WIDTH * 0.8 for _, (x, y, _) in out):
         continue
       out.append((o.alpha, (cx, o.y, heading)))
@@ -2778,13 +2766,12 @@ class BirdsEyeRenderer(Widget):
       return
     font = self._font_size(rect)
     signals = []
-    for o in sorted((o for o in shown if o.cls == TRAFFIC_LIGHT), key=lambda o: (-o.alpha, o.x)):
+    for o in sorted((o for o in shown if o.cls == TRAFFIC_LIGHT and o.x > 0), key=lambda o: (-o.alpha, o.x)):
       if not any(abs(o.x - other.x) < CONTROL_MERGE and abs(o.y - other.y) < 4.0 for other in signals):
         signals.append(o)
     markers = [o for o in shown if o.cls != TRAFFIC_LIGHT] + signals
     for o in sorted(markers, key=lambda o: -o.x):
-      if o.cls in (STOP_SIGN, TRAFFIC_LIGHT) and any(
-          signal == (o.cls == TRAFFIC_LIGHT) and abs(o.x - x) < 12 and abs(o.y - y) < 8 for signal, x, y in self._control_xy):
+      if o.cls == STOP_SIGN and any(abs(o.x - x) < 12 and abs(o.y - y) < 8 for _, x, y in self._control_xy):
         continue  # the map already draws this one
       foot = bem.car_to_widget(np.array([[o.x, o.y, 0.0]]), rect, view=view)[0]
       fx, fy = float(foot[0]), float(foot[1])
@@ -3344,6 +3331,10 @@ class BirdsEyeRenderer(Widget):
     if x + box_w + pad > rect.x + rect.width - 8:
       x = float(screen[:, 0].min()) - 10 - pad - box_w
     y = min(max(float(screen[:, 1].mean()) - box_h / 2, rect.y + 4 + pad), rect.y + rect.height - box_h - 4 - pad)
+    if not self.panel and lead.d_rel < 20.0:
+      # Keep the gap label clear of a car stopped alongside the lead.
+      x = min(rect.x + rect.width - box_w - pad, max(rect.x + pad, float(screen[:, 0].mean()) - box_w * 0.5))
+      y = max(rect.y + pad, float(screen[:, 1].min()) - box_h - pad)
     x, y = self._label_position(previous, x, y)
     if hard_brake:  # modelV2.meta.hardBrakePredicted: the nearest lead's distance pulses red
       pulse = 0.5 + 0.5 * math.sin(2 * math.pi * HARD_BRAKE_HZ * self.clock())

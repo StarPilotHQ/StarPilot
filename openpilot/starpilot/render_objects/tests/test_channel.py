@@ -52,3 +52,18 @@ def test_only_a_live_view_requests_work(tmp_path, monkeypatch):
   assert reader.latest() is None
   assert not channel.view_demand()()  # no filesystem write for every frame
   assert not os.path.exists(path)
+
+
+def test_side_hint_roundtrip(tmp_path):
+  path = str(tmp_path / 'side.json')
+  cars = [channel.Seen(0, 0.8, 30., 12., True), channel.Seen(0, 0.7, 20., 2.)]
+  channel.publish(cars, stamp_ns=channel.time.monotonic_ns(), frame_id=1, path=path)
+  assert channel.Reader(path).latest().objects == tuple(cars)
+
+
+def test_turn_hint_kept_separate_from_new_objects(tmp_path):
+  path = str(tmp_path / 'objects.json')
+  hint = channel.Seen(0, 0.8, 39., 8., hint=True)
+  car = channel.Seen(0, 0.9, 20., -8., side=True)
+  channel.publish([hint, car], stamp_ns=5, frame_id=7, path=path)
+  assert channel.Reader(path, clock=lambda: 5).latest().objects == (car, hint)

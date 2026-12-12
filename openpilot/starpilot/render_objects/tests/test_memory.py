@@ -287,3 +287,144 @@ def test_distant_vehicle_prefers_the_closest_range_at_city_speed():
   shown, = m.visible(0.6)
   assert shown.x == pytest.approx(47.2)
   assert not shown.moving
+
+
+@pytest.mark.parametrize("step", [4, 12])
+def test_stopped_vehicle_holds_ground_through_range_noise(step):
+  m = mem.ObjectMemory()
+  positions = []
+  for i in range(121):
+    t = i / 20
+    m.advance(t, 0.0, 0.0)
+    if i % step == 0:
+      noise = 0.8 if (i // step) % 2 else -0.8
+      m.observe(t, i, [Seen(VEHICLE, 0.9, 32.0 + noise, 3.5 + noise * 0.1)], age_s=step / 20)
+    if i >= step:
+      car, = m.visible(t)
+      assert not car.moving
+      positions.append(car.x)
+  assert max(positions) - min(positions) < 0.35
+
+
+def test_stopped_vehicle_follows_ego_then_pulls_away():
+  m = mem.ObjectMemory()
+  for i in range(81):
+    t = i / 20
+    m.advance(t, 3.0, 0.0)
+    if i % 4 == 0:
+      x = 30.0 - 3.0 * t + 4.0 * max(0.0, t - 2.2)
+      m.observe(t, i, [Seen(VEHICLE, 0.9, x, 3.5)], age_s=0.2)
+    shown = m.visible(t)
+    if 4 <= i <= 40:
+      assert len(shown) == 1 and not shown[0].moving
+      assert shown[0].x == pytest.approx(30.0 - 3.0 * t, abs=0.05)
+  car, = shown
+  assert car.moving and car.x == pytest.approx(26.0, abs=1.0)
+
+
+def test_broadside_requires_confirmation_and_does_not_lock_crossing_traffic():
+  m = mem.ObjectMemory()
+  for i in range(8):
+    t = 0.2 * i
+    m.advance(t, 0.0, 0.0)
+    m.observe(t, i, [Seen(VEHICLE, 0.85, 32., 12. - max(i - 2, 0) * 1.2, True)])
+    cars = m.visible(t)
+    if i == 0:
+      assert not cars
+    if i == 2:
+      assert len(cars) == 1 and cars[0].side
+  assert len(cars) == 1 and cars[0].moving and not cars[0].side
+
+
+def test_weak_stationary_background_cannot_start_a_car_but_can_follow_one():
+  m = mem.ObjectMemory()
+  for i in range(9):
+    t = i * 0.6
+    m.advance(t, 0., 0.)
+    m.observe(t, i, [Seen(VEHICLE, 0.8 if i == 5 else 0.41, 32., -5.)])
+    assert len(m.visible(t)) == int(i >= 6)
+
+
+def test_distant_stale_car_at_a_light_fades_after_missed_updates():
+  m = mem.ObjectMemory()
+  for i in range(8):
+    t = i * 0.6
+    m.advance(t, 0., 0.)
+    m.observe(t, i, [Seen(VEHICLE, 0.8, 26., 4.)] if i < 4 else [])
+    if i in (3, 4):
+      assert len(m.visible(t)) == 1
+    if i >= 6:
+      assert m.visible(t) == []
+
+  m.advance(4.8, 0., 0.)
+  m.observe(4.8, 8, [Seen(VEHICLE, 0.38, 26., 4.)])
+  assert m.visible(4.8) == []
+
+
+def test_signal_fades_after_actual_misses_while_stopped():
+  m = mem.ObjectMemory()
+  for i in range(7):
+    t = i * 0.6
+    m.advance(t, 0., 0.)
+    m.observe(t, i, [Seen(TRAFFIC_LIGHT, 0.8, 35., 2.)] if i < 3 else [])
+    if i in (2, 3):
+      assert len(m.visible(t)) == 1
+    if i >= 5:
+      assert not m.visible(t)
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_crossing_car_advances_through_short_occlusion(direction):
+  m = mem.ObjectMemory()
+  points = []
+  for i in range(45):
+    t = i * 0.05
+    m.advance(t, 0., 0.)
+    if i % 4 == 0:
+      y = direction * (12. * (t - 0.2) - 8.)
+      m.observe(t, i, [Seen(VEHICLE, 0.9, 24., y, True)] if i <= 20 and i != 12 else [], age_s=0.2)
+    shown = m.visible(t)
+    if 4 <= i <= 20:
+      car, = shown
+      assert car.crossing == direction
+      points.append(direction * car.y)
+  assert all(0.3 < b - a < 0.9 for a, b in zip(points, points[1:], strict=False))
+  assert not shown
+
+
+def test_height_hint_only_continues_confirmed_crossing():
+  m = mem.ObjectMemory()
+  for i in range(76):
+    t = i * 0.05
+    m.advance(t, 0., 0.)
+    if i % 4 == 0:
+      seen = [Seen(VEHICLE, 0.8, 33., -12., hint=True)]
+      if i <= 16:
+        seen.append(Seen(VEHICLE, 0.9, 32., 10. - t * 4., True))
+      elif i <= 48:
+        seen.append(Seen(VEHICLE, 0.8, 32. + 5. * (t - 0.8), 6.6, hint=True))
+      m.observe(t, i, seen, age_s=0.2)
+    shown = m.visible(t)
+    if 12 <= i <= 48:
+      car, = shown
+      assert car.y > 0 and car.alpha > 0.9
+    if i == 48:
+      assert car.x > 37 and -0.25 < car.crossing < 0
+  assert not shown
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_oncoming_car_exiting_stopped_camera_does_not_coast_inward(side):
+  m = mem.ObjectMemory()
+  points = []
+  for i in range(45):
+    t = i * 0.05
+    m.advance(t, 0., 0.)
+    if i % 4 == 0:
+      seen = [Seen(VEHICLE, 0.9, 14. - 8. * t, side * (4.8 - 2.0 * t))] if i <= 20 else []
+      m.observe(t, i, seen, age_s=0.2)
+    shown = m.visible(t)
+    if i >= 20 and shown:
+      points.append(side * shown[0].y)
+  assert len(points) >= 6 and min(points) >= 2.5
+  assert not shown
