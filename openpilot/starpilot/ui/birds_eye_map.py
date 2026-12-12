@@ -400,6 +400,8 @@ class MapUnderlay:
     if now - self._read_at >= FEED_PERIOD_S:
       self._read_at, self._fix = now, self._feed.read().fix
     fix = self._fix
+    self.pose_error_m = None
+    self.fix_age_ms = max(0.0, now - fix.monotonic) * 1000 if fix is not None else None
     if fix is None:
       self._car = None
       return None
@@ -446,6 +448,7 @@ class MapUnderlay:
       north = (wy - py) * scale + pn + distance * math.cos(mid)
       east = (px - wx) * scale + pe + distance * math.sin(mid)
       error = math.hypot(north_step - north, east_step - east)
+      self.pose_error_m = error
       if 0.0 < error < 15.0:
         weight = min(-math.expm1(-dt / 0.6), 2.4 * dt / error)
         north_step = north + weight * (north_step - north)

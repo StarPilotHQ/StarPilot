@@ -276,6 +276,13 @@ class Shedder:
     """What check() looked at, for the log line that says why it paused."""
     out = {"model_ms": _ms(self.model.mean()), "model_base_ms": _ms(self.model.baseline),
            "dm_ms": _ms(self.dm.mean()), "dm_base_ms": _ms(self.dm.baseline)}
+    if self.dm.recent:
+      times = sorted(self.dm.recent)
+      out.update(dm_samples=len(times), dm_p50_ms=_ms(times[len(times) // 2]), dm_p95_ms=_ms(times[int(0.95 * len(times))]),
+                 dm_peak_ms=_ms(self.dm.peak))
+      if self.dm.baseline is not None:
+        limit = max(self.dm.baseline * EXEC_RISE, self.dm.baseline + EXEC_RISE_FLOOR_S)
+        out.update(dm_limit_ms=_ms(limit), dm_over=sum(t > limit for t in times))
     if self.model.peak:
       out["model_peak_ms"] = _ms(self.model.peak)
     if device_state is not None:
@@ -402,6 +409,7 @@ def main() -> None:
   stats = RunStats(time.monotonic())
   demand = channel.view_demand()
   viewing = None
+  next_wait_log = 0.0
   was_ok = None
   was_paused = False
   last_loop = time.monotonic()
@@ -455,22 +463,27 @@ def main() -> None:
     active = demand()
     if active != viewing:
       viewing = active
-      view3d_log.write("detector_view", active=active)
+      view3d_log.write("detector_view", active=active, loaded=runner is not None, **shedder.readings(
+        sm["deviceState"] if sm.seen["deviceState"] else None, sm["drivingModelData"] if sm.seen["drivingModelData"] else None))
+      next_wait_log = now + 10.0
       if not active:
         channel.clear()
         pending = None
         dm_done = False
         if runner is not None:
           runner.next = len(runner.pieces)
-    if runner is None and not active:
-      continue
     device_state = sm["deviceState"] if sm.seen["deviceState"] else None
     model_data = sm["drivingModelData"] if sm.seen["drivingModelData"] else None
+    if runner is None and not active:
+      if now >= next_wait_log:
+        view3d_log.write("detector_wait", **shedder.readings(device_state, model_data))
+        next_wait_log = now + (10.0 if now - stats.started < 60.0 else 60.0)
+      continue
     reason = shedder.check(device_state, model_data)
     if reason and not shedder.paused():
       readings = shedder.readings(device_state, model_data)
       shedder.shed(reason)
-      paused_info = {"reason": reason, "off_for_drive": shedder.off_for_drive, "pauses_10min": len(shedder.history), **readings}
+      paused_info = {"reason": reason, "loaded": runner is not None, "view_active": active, "off_for_drive": shedder.off_for_drive, "pauses_10min": len(shedder.history), **readings}
       cloudlog.warning({"event": "render_objectsd_paused", **paused_info})
       view3d_log.write("detector_paused", **paused_info)
     paused = shedder.paused()
@@ -497,10 +510,15 @@ def main() -> None:
       attempts += 1
       try:
         load_t0 = time.monotonic()
-        runner = Runner(verified_pieces())
+        view3d_log.write("detector_loading", **shedder.readings(device_state, model_data))
+        load_cpu = time.thread_time()
+        pieces = verified_pieces()
+        verified = time.monotonic()
+        runner = Runner(pieces)
         _pin_threads()
         cloudlog.warning("render_objectsd: detector loaded in %.1f s", time.monotonic() - load_t0)
-        view3d_log.write("detector_loaded", load_s=round(time.monotonic() - load_t0, 1))
+        view3d_log.write("detector_loaded", load_s=round(time.monotonic() - load_t0, 1),
+                         verify_ms=_ms(verified - load_t0), thread_cpu_ms=_ms(time.thread_time() - load_cpu))
         stats.reset(time.monotonic())
         dm_done = False
         continue

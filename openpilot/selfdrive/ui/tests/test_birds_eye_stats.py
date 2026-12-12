@@ -38,3 +38,22 @@ def test_frame_list_is_bounded():
   for _ in range(10_000):
     _frame(stats, 1.0)
   assert len(stats.ms) == 4096 and stats.frames == 10_000
+
+
+def test_draw_timings_and_map_errors_reset_each_window(monkeypatch):
+  from openpilot.selfdrive.ui.onroad import birds_eye_stats
+  clock = Clock()
+  stats = ViewStats(interval=1.0, clock=clock)
+  monkeypatch.setattr(birds_eye_stats.time, "perf_counter", clock)
+  for cost in (0.01, 0.02):
+    stats.start_draw()
+    clock.now += cost
+    stats.mark("map")
+    stats.maximum("pose_error_max_m", cost * 100)
+  clock.now += 1
+  report = _frame(stats, 25)
+  assert report["draw_mean_ms"] == {"map": 15} and report["draw_max_ms"] == {"map": 20}
+  assert report["pose_error_max_m"] == 2
+  clock.now += 1
+  report = _frame(stats, 25)
+  assert "draw_mean_ms" not in report and "pose_error_max_m" not in report

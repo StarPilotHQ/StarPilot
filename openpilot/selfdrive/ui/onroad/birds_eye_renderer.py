@@ -1420,6 +1420,11 @@ class BirdsEyeRenderer(Widget):
       underlay = self.map_underlay
       held = getattr(self, '_tiles_held', None)
       fix = getattr(underlay, '_car', None) is not None
+      if fix:
+        for key, attr in (("fix_age_max_ms", "fix_age_ms"), ("pose_error_max_m", "pose_error_m")):
+          value = getattr(underlay, attr, None)
+          if value is not None and math.isfinite(value):
+            self.stats.maximum(key, value)
       fused = self._fuse_amount > 0.0
       scene = self.scene
       report = self.stats.frame(ms, map_fix=fix, map_locked=self._map_locked, map_fused=fused,
@@ -1507,6 +1512,7 @@ class BirdsEyeRenderer(Widget):
 
   def draw(self, rect: rl.Rectangle) -> None:
     from openpilot.starpilot.ui import clip
+    self.stats.start_draw()
     view, reference = self._views(rect, self.view_config())
     self._background(rect)
     clip.begin_scissor_mode(rect.x, rect.y, rect.width, rect.height)
@@ -1517,20 +1523,24 @@ class BirdsEyeRenderer(Widget):
       self._object_cars = self._object_car_poses(scene, view, leads)
       self._control_xy = []
       gp = _gpu_pass() if self.gpu_render else None
+      self.stats.mark("setup")
       if gp is not None:
         self._draw_gpu(gp, scene, rect, view, reference, leads)
+        self.stats.mark("gpu_pass")
         self._route_status(rect)
         return
       self._scenery_layer(view, 'ground')
       saved = _begin_ground(view)
       try:
         route = self._map(scene, view.x_max, tiles=True)
+        self.stats.mark("map")
         if scene.valid:
           self._update_throttle(scene)
           road = self._road_draw(scene, reference)
           _run(road.road)
         if scene.valid:
           _run(road.lines)
+        self.stats.mark("road")
         _run(route)
         if scene.valid:
           path = self._path_draw(scene, reference)
@@ -1545,18 +1555,22 @@ class BirdsEyeRenderer(Widget):
         self._ego_ground()
       finally:
         _end_ground(saved)
+      self.stats.mark("path")
       self._buildings(view)
+      self.stats.mark("buildings")
       self._places(scene, rect, view)
       if scene.valid:
         self._traffic_controls(scene, rect, view)
         self._curve_label(scene, rect, view)
       self._exit_sign(scene, rect, view)
+      self.stats.mark("signs")
       self._object_cars_cpu(view)
       self._leads(scene, rect, view, leads)
       self._object_markers(rect, view)
       self._ego(scene, view)
       self._route_status(rect)
       self._speed_limit_sign(scene, rect)
+      self.stats.mark("cars")
     finally:
       rl.rl_draw_render_batch_active()
       _raw.rlEnableBackfaceCulling()
@@ -1564,6 +1578,7 @@ class BirdsEyeRenderer(Widget):
         clip.begin_scissor_mode(self.parent_clip.x, self.parent_clip.y, self.parent_clip.width, self.parent_clip.height)
       else:
         clip.end_scissor_mode()
+      self.stats.mark("flush")
 
   def _update_throttle(self, scene) -> None:
     if scene.path is not None:
@@ -3208,6 +3223,8 @@ class BirdsEyeRenderer(Widget):
         target = (-offset - y, 0.0 if self.gpu_render else -angle)  # the road's centre half a lane to the car's left (under it, on the GPU map)
     now = self.clock()
     if target is not None:
+      if self._map_locked:
+        self.stats.maximum("match_delta_max_m", abs(target[0] - self._map_shift[0]))
       if not self._map_locked:
         self._map_shift = target
       else:

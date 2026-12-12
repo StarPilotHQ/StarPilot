@@ -208,3 +208,18 @@ def test_detector_waits_for_both_clean_baselines():
   assert s.ready()
   s.model_sample(1000, 0.056, True)
   assert s.check(None, None) == "model_spike"
+
+
+def test_driver_monitoring_readings_are_bounded_and_do_not_reset_guard():
+  s = daemon.Shedder()
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.dm_sample(frame, 0.015, False)
+  for frame in range(1000, 1100):
+    s.dm_sample(frame, 0.027 if frame % 3 == 0 else 0.015, False)
+  assert s.check(None, None) == "dm_slower"
+  row = s.readings(None, None)
+  assert row["dm_samples"] == 100 and row["dm_over"] == 33
+  assert row["dm_p50_ms"] == 15 and row["dm_p95_ms"] == row["dm_peak_ms"] == 27
+  assert s.check(None, None) == "dm_slower"
+  s.shed("dm_slower")
+  assert "dm_samples" not in s.readings(None, None)
