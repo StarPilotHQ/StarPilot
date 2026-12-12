@@ -16,6 +16,7 @@ DISTANCE_MARGIN = 3.
 MIN_BRAKE = .16
 MAX_BRAKE = .26
 HOLD_MARGIN = 6.5  # m
+HOLD_RELEASE_LEAD_SPEED = .8  # creeping leads hover at .3-.7 m/s
 
 
 def owner_for(cp, stop_distance):
@@ -38,6 +39,7 @@ class RollingStoppedLead:
   def reset(self):
     self.drive_id = 0
     self.rolling = False
+    self.holding = False
 
   def cap(self, lead, speed, accel_min):
     if not lead.present or not lead.radar and lead.modelProb < MIN_MODEL_PROB or abs(lead.yRel) > MAX_LATERAL_OFFSET:
@@ -73,7 +75,7 @@ class RollingStoppedLead:
       speed = float(car.vEgo)
       leads = (sm['radarState'].leadOne, sm['radarState'].leadTwo)
       if (not all(math.isfinite(float(v)) for v in (speed, target, accel_min, self.stop_distance)) or
-          speed < 0. or self.stop_distance < 0. or accel_min > 0. or any(
+          speed < -MAX_EGO_SPEED or self.stop_distance < 0. or accel_min > 0. or any(
             not all(math.isfinite(float(getattr(lead, field))) for field in ('dRel', 'vLead', 'yRel', 'modelProb')) or
             lead.dRel < 0. or not 0. <= lead.modelProb <= 1. for lead in leads if lead.present)):
         self.reset()
@@ -82,7 +84,8 @@ class RollingStoppedLead:
         self.rolling = False
       elif speed > MAX_EGO_SPEED:
         self.rolling = True
-      if not self.rolling and speed <= MAX_EGO_SPEED and any(self.hold(lead) for lead in leads):
+      self.holding = not self.rolling and speed <= MAX_EGO_SPEED and any(self.hold(lead) for lead in leads)
+      if self.holding:
         return min(target, 0.), True
       # The original stopped-car departure owner remains responsible after an
       # actual standstill. Missing history cannot invent a new rolling approach.
@@ -99,4 +102,4 @@ class RollingStoppedLead:
 class StandstillStoppedLead(RollingStoppedLead):
   def hold(self, lead):
     return bool(lead.present and (lead.radar or lead.modelProb >= MIN_MODEL_PROB) and abs(lead.yRel) <= MAX_LATERAL_OFFSET and
-                max(float(lead.vLead), 0.) <= MAX_LEAD_SPEED and lead.dRel <= self.stop_distance + HOLD_MARGIN)
+                max(float(lead.vLead), 0.) <= (HOLD_RELEASE_LEAD_SPEED if self.holding else MAX_LEAD_SPEED) and lead.dRel <= self.stop_distance + HOLD_MARGIN)

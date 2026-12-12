@@ -2,7 +2,8 @@ import pytest
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR
-from openpilot.starpilot.car.ford.stopped_lead import HOLD_MARGIN, RollingStoppedLead, StandstillStoppedLead, owner_for
+from openpilot.starpilot.car.ford.stopped_lead import (HOLD_MARGIN, HOLD_RELEASE_LEAD_SPEED, RollingStoppedLead,
+                                                       StandstillStoppedLead, owner_for)
 from openpilot.starpilot.tests.test_ford_release_long_preferences import StopApproachFrame, stopped_sample
 
 STOP_DISTANCE = 5.5
@@ -53,6 +54,25 @@ def test_hold_releases_for_departing_far_or_unqualified_leads_and_the_driver(def
   else:
     setattr(sm['carState'], defect + 'Pressed', True)
   assert stopped_sample(owner, sm, target=.3) == (.3, False)
+
+
+def test_standstill_speed_noise_below_zero_keeps_the_hold():
+  owner, sm = stopped_behind_lead()
+  sm['carState'].vEgo = -1.1e-11
+  assert stopped_sample(owner, sm, target=.1) == (0., True)
+
+
+def test_held_stop_waits_for_a_creeping_lead_to_really_leave():
+  owner, sm = stopped_behind_lead(d_rel=6.1)
+  lead = sm['radarState'].leadOne
+  lead.vLead = .3
+  assert stopped_sample(owner, sm, target=.1) == (0., True)
+  lead.vLead = HOLD_RELEASE_LEAD_SPEED
+  assert stopped_sample(owner, sm, target=.1) == (0., True)
+  lead.vLead = HOLD_RELEASE_LEAD_SPEED + 1e-6
+  assert stopped_sample(owner, sm, target=.1) == (.1, False)
+  lead.vLead = .5
+  assert stopped_sample(owner, sm, target=.1) == (.1, False)
 
 
 def test_mache_standstill_behavior_is_unchanged():
