@@ -16,6 +16,7 @@ from opendbc.car.vehicle_model import VehicleModel
 MAX_STEER_RATE = 25  # deg/s
 MAX_STEER_RATE_FRAMES = 7  # tx control frames needed before torque can be cut
 CROSSTREK_ALPHA_ACCEL_RISE_PER_COMMAND = 1.0 * 5 * DT_CTRL
+CROSSTREK_ALPHA_ENGINE_BRAKE_PRESSURE = 70
 GEN2_ANGLE_PORTS = frozenset((CAR.SUBARU_CROSSTREK_2025, CAR.SUBARU_IMPREZA_2025, CAR.SUBARU_LEGACY_2025,
                                CAR.SUBARU_ASCENT_2023, CAR.SUBARU_FORESTER_2022, CAR.SUBARU_OUTBACK_2023))
 
@@ -315,6 +316,10 @@ class CarController(CarControllerBase):
       cruise_throttle = np.clip(apply_throttle, CarControllerParams.THROTTLE_MIN, CarControllerParams.THROTTLE_MAX)
       cruise_rpm = np.clip(apply_rpm, CarControllerParams.RPM_MIN, CarControllerParams.RPM_MAX)
       cruise_brake = np.clip(apply_brake, CarControllerParams.BRAKE_MIN, CarControllerParams.BRAKE_MAX)
+      # Pair service braking with EyeSight's engine-braking request at the brake-light threshold.
+      if (self.crosstrek_alpha and cruise_brake >= CROSSTREK_ALPHA_ENGINE_BRAKE_PRESSURE and
+          not (CS.out.standstill or CS.out.gasPressed or CS.out.brakePressed)):
+        cruise_throttle = CarControllerParams.THROTTLE_ENGINE_BRAKE
     else:
       cruise_throttle = CarControllerParams.THROTTLE_INACTIVE
       cruise_rpm = CarControllerParams.RPM_MIN
