@@ -167,7 +167,9 @@ def test_manual_gm_pairing_scope_and_exact_rule_priority():
   assert pick({**config, "head_unit_experiments": False}, labels, "wireless") is None
   assert pick(config, labels, "wired") is None
   assert pick(config, POLESTAR, "wireless") is None
-  assert pick(config, labels, "wireless", car_type="adapter") is None
+  assert pick(config, labels, "wireless", car_type="adapter").rule is hf.GM_PAIRING
+  assert pick(config, labels, "wireless", profile="unofficial").rule is hf.GM_PAIRING
+  assert pick(config, BOLT, "wireless", car_type="adapter").rule is hf.GM_PAIRING
 
 
 def test_manual_ford_pairing_runs_only_for_opted_in_wireless_fords():
@@ -181,6 +183,6 @@ def test_manual_ford_pairing_runs_only_for_opted_in_wireless_fords():
   assert pick({**config, "head_unit_experiments": False}, f150, "wireless") is None
   assert pick(config, f150, "wired") is None
   assert pick(config, {"car_make": "GMC"}, "wireless") is None
-  assert pick(config, f150, "wireless", car_type="adapter") is None
+  assert pick(config, f150, "wireless", car_type="adapter").rule is hf.FORD_PAIRING
   gm_only = {"head_unit_experiments": True, "head_unit_experiment_rules": [hf.GM_PAIRING.id]}
   assert pick(gm_only, f150, "wireless") is None

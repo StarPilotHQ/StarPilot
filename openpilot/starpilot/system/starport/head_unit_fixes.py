@@ -203,9 +203,7 @@ def eligible(car_type: str, profile: str) -> bool:
 def select(config: dict, labels: dict[str, str], transport: str, quirks: QuirkState, key: str, *, car_type: str,
            profile: str) -> Selection | None:
   """The fix to run for this session, or None. Starts a trial the first time a rule applies to a car."""
-  if not eligible(car_type, profile):
-    return None
-  for rule in RULES:
+  for rule in RULES if eligible(car_type, profile) else ():
     if not matches(rule, labels) or transport not in rule.transports or not _enabled(config, rule):
       continue
     if rule.status == VALIDATED:
