@@ -50,10 +50,15 @@ class PIDController:
     if not freeze_integrator:
       i = self.i + self.k_i * self.i_dt * error
 
-      # Don't allow windup if already clipping
+      # Don't allow windup if already clipping; also track shrinking limits so
+      # a dynamically lowered pos_limit / raised neg_limit never traps stale windup.
       test_control = self.p + i + self.d + self.f
-      i_upperbound = self.i if test_control > self.pos_limit else self.pos_limit
-      i_lowerbound = self.i if test_control < self.neg_limit else self.neg_limit
+      if self.neg_limit <= self.pos_limit:
+        i_upperbound = max(self.neg_limit, min(self.i, self.pos_limit)) if test_control > self.pos_limit else self.pos_limit
+        i_lowerbound = min(self.pos_limit, max(self.i, self.neg_limit)) if test_control < self.neg_limit else self.neg_limit
+      else:
+        i_upperbound = self.i if test_control > self.pos_limit else self.pos_limit
+        i_lowerbound = self.i if test_control < self.neg_limit else self.neg_limit
       self.i = clip_float64(i, i_lowerbound, i_upperbound)
 
     control = self.p + self.i + self.d + self.f

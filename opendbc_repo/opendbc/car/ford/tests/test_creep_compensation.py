@@ -3,7 +3,7 @@ import unittest
 
 from opendbc.can import CANParser
 from opendbc.car import Bus, gen_empty_fingerprint, structs
-from opendbc.car.ford.carcontroller import CarController, apply_creep_compensation
+from opendbc.car.ford.carcontroller import CarController, FORD_10SPEED_ICE_CARS, apply_creep_compensation
 from opendbc.car.ford.carstate import CarState
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR, DBC
@@ -12,15 +12,31 @@ from opendbc.car.ford.values import CAR, DBC
 class TestCreepCompensation(unittest.TestCase):
   def test_evs_only_compensate_while_holding_a_stop(self):
     evs = (CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_LIGHTNING_MK1)
-    for candidate in evs:
+    for ev_car in evs:
       for standstill, stopping in ((False, False), (True, False), (False, True)):
         for accel in (-1., -.1, 0., .1, .2, 1.):
           for speed in (0., .5, 1., 2., 3., 10.):
-            self.assertEqual(apply_creep_compensation(accel, speed, candidate,
+            self.assertEqual(apply_creep_compensation(accel, speed, ev_car,
                                                      standstill=standstill, stopping=stopping), accel)
     for candidate in CAR:
       for standstill, stopping in ((False, False), (True, False), (False, True), (True, True)):
         if candidate in evs and not (standstill and stopping):
+          continue
+        if candidate in FORD_10SPEED_ICE_CARS:
+          if stopping and standstill:
+            self.assertAlmostEqual(apply_creep_compensation(0., .5, candidate,
+                                                           standstill=True, stopping=True), -.6)
+            self.assertAlmostEqual(apply_creep_compensation(.1, 2., candidate,
+                                                           standstill=True, stopping=True), -.2)
+            self.assertAlmostEqual(apply_creep_compensation(.2, 3., candidate,
+                                                           standstill=True, stopping=True), .2)
+          else:
+            self.assertAlmostEqual(apply_creep_compensation(0., .5, candidate,
+                                                           standstill=standstill, stopping=stopping), -.2)
+            self.assertAlmostEqual(apply_creep_compensation(.1, 2., candidate,
+                                                           standstill=standstill, stopping=stopping), .1)
+            self.assertAlmostEqual(apply_creep_compensation(.2, 3., candidate,
+                                                           standstill=standstill, stopping=stopping), .2)
           continue
         self.assertAlmostEqual(apply_creep_compensation(0., .5, candidate,
                                                        standstill=standstill, stopping=stopping), -.6)
@@ -46,8 +62,8 @@ class TestCreepCompensation(unittest.TestCase):
       output = structs.CarState()
       for index, (standstill, stopping, active, target, expected, brake_request) in enumerate((
         (True, True, True, 0., -.6, True),
-        (False, False, True, 0., 0. if candidate == CAR.FORD_MUSTANG_MACH_E_MK1 else -.6, True),
-        (True, False, True, 0., 0. if candidate == CAR.FORD_MUSTANG_MACH_E_MK1 else -.6, True),
+        (False, False, True, 0., 0. if candidate == CAR.FORD_MUSTANG_MACH_E_MK1 else -.2, False if candidate == CAR.FORD_MUSTANG_MACH_E_MK1 else True),
+        (True, False, True, 0., 0. if candidate == CAR.FORD_MUSTANG_MACH_E_MK1 else -.27, False if candidate == CAR.FORD_MUSTANG_MACH_E_MK1 else True),
         (False, False, True, .4, .4, False),
         (True, True, False, 0., 0., False),
       )):
@@ -67,7 +83,7 @@ class TestCreepCompensation(unittest.TestCase):
         self.assertAlmostEqual(decoded['AccBrkTot_A_Rq'], expected, delta=.0039)
         self.assertAlmostEqual(applied.accel, expected, places=5)
         self.assertEqual(decoded['Cmbb_B_Enbl'], int(active))
-        self.assertEqual(decoded['AccStopStat_B_Rq'], int(stopping))
+        self.assertEqual(decoded['AccStopStat_B_Rq'], int(stopping and (standstill or output.vEgo < 0.3)))
         self.assertEqual(decoded['AccBrkDecel_B_Rq'], int(brake_request))
 
   def test_mach_e_releases_light_braking_only_with_clear_road_evidence(self):
@@ -97,6 +113,38 @@ class TestCreepCompensation(unittest.TestCase):
         decoded = parser.vl['ACCDATA']
         self.assertEqual(decoded['AccBrkPrchg_B_Rq'], int(case != 'clear'))
         self.assertEqual(decoded['AccBrkDecel_B_Rq'], int(case != 'clear'))
+
+  def test_ev_uses_full_motor_regen_band_before_hydraulic_brakes(self):
+    for candidate in (CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_MUSTANG_MACH_E_MK1):
+      fingerprint = gen_empty_fingerprint()
+      fingerprint[0][0x5A] = 8
+      fingerprint[2].update({0x3D6: 8, 0x186: 8})
+      cp = CarInterface.get_params(candidate, fingerprint, [], True, False, False)
+      state = CarState(cp)
+      state.update(state.get_can_parsers(cp))
+      controller = CarController(DBC[candidate], cp)
+      parser = CANParser(DBC[candidate][Bus.pt], [('ACCDATA', 50)], controller.CAN.main)
+
+      # Pure motor regen at -0.35 m/s^2: no hydraulic precharge or friction brake
+      controller.frame = 0
+      controller.accel = -0.35
+      command = structs.CarControl(longActive=True, orientationNED=[0., 0., 0.])
+      command.actuators.accel = -0.35
+      command.actuators.longControlState = 'pid'
+      state.out = structs.CarState(canValid=True, vEgo=15., vEgoRaw=15.).as_reader()
+      _, messages = controller.update(command.as_reader(), state, 20_000_000)
+      parser.update([(20_000_000, [msg for msg in messages if msg[0] == 0x186])])
+      self.assertEqual(parser.vl['ACCDATA']['AccBrkPrchg_B_Rq'], 0)
+      self.assertEqual(parser.vl['ACCDATA']['AccBrkDecel_B_Rq'], 0)
+
+      # Stronger braking (-0.60 m/s^2) blends hydraulic precharge and brake decel
+      controller.frame = 2
+      controller.accel = -0.60
+      command.actuators.accel = -0.60
+      _, messages = controller.update(command.as_reader(), state, 40_000_000)
+      parser.update([(40_000_000, [msg for msg in messages if msg[0] == 0x186])])
+      self.assertEqual(parser.vl['ACCDATA']['AccBrkPrchg_B_Rq'], 1)
+      self.assertEqual(parser.vl['ACCDATA']['AccBrkDecel_B_Rq'], 1)
 
 
 if __name__ == '__main__':
