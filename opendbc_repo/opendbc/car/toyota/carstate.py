@@ -40,6 +40,7 @@ def has_optional_prius_gap_button(CP):
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
+    self.pcs_fcw_cnt = 0
     can_define = CANDefine(DBC[CP.carFingerprint][Bus.pt])
     original_prius = prius_sdsu.configured(CP) or prius_advert_filter.configured(CP)
     self.eps_torque_scale = ((CP.safetyConfigs[0].safetyParam & 0xFF) / 100. if prius_advert_filter.configured(CP) else
@@ -216,10 +217,16 @@ class CarState(CarStateBase):
         self.acc_type = cp_acc.vl["ACC_CONTROL"]["ACC_TYPE"]
       ret.stockFcw = bool(cp_acc.vl["PCS_HUD"]["FCW"])
 
-    # ARS510 radar-ACC cars: the radar also reports its PCS alarm on its own bus, which keeps running when openpilot disables the radar
-    if Bus.radar in can_parsers and self.CP.flags & ToyotaFlags.ARS510_RADAR:
-      pcs = can_parsers[Bus.radar].vl["PCS_STATE"]
-      ret.stockFcw = ret.stockFcw or bool(pcs["PCS_ALARM"] and pcs["POWER_UP"] == 0)
+    # ARS510 radar-ACC cars with the radar disabled: read its PCS alarm on bus 1 since 0x411 is silenced
+    if Bus.radar in can_parsers and self.CP.flags & ToyotaFlags.ARS510_RADAR and self.CP.flags & ToyotaFlags.DISABLE_RADAR.value:
+      cp_radar = can_parsers[Bus.radar]
+      # PCS_STATE comes at 10 Hz and is not required, so a held alarm expires 0.5 s (50 updates) after the message stops
+      if cp_radar.vl_all["PCS_STATE"]["PCS_ALARM"]:
+        pcs = cp_radar.vl["PCS_STATE"]
+        self.pcs_fcw_cnt = 50 if (pcs["PCS_ALARM"] and pcs["POWER_UP"] == 0) else 0
+      else:
+        self.pcs_fcw_cnt = max(self.pcs_fcw_cnt - 1, 0)
+      ret.stockFcw = self.pcs_fcw_cnt > 0
 
     # some TSS2 cars have low speed lockout permanently set, so ignore on those cars
     # these cars are identified by an ACC_TYPE value of 2.
@@ -430,7 +437,7 @@ class CarState(CarStateBase):
         {"alternate_main": alternate_sdsu_main} if legacy_advert else {})),
       Bus.cam: CANParser(dbc_name, cam_messages, 2),
     }
-    if CP.flags & ToyotaFlags.ARS510_RADAR:
+    if CP.flags & ToyotaFlags.ARS510_RADAR and CP.flags & ToyotaFlags.DISABLE_RADAR.value:
       # not required (nan), so a quiet radar bus never makes CAN invalid
       parsers[Bus.radar] = CANParser("toyota_tss2_ars510", [("PCS_STATE", math.nan)], 1)
     return parsers

@@ -176,7 +176,7 @@ class CarInterface(CarInterfaceBase):
         ret.flags |= int(ToyotaFlags.FILTER_BUTTONS)
       ret.safetyConfigs[0].safetyParam |= int(ToyotaSafetyFlags.LONG_FILTER)
 
-    # since we don't yet parse radar on TSS2 radar-based ACC cars, gate longitudinal behind alpha toggle
+    # TSS2 radar-based ACC cars require disabling the radar (or a CAN filter) for openpilot longitudinal
     if ret.flags & ToyotaFlags.RADAR_ACC or radar_filter:
       ret.alphaLongitudinalAvailable = True
 
