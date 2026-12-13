@@ -42,7 +42,8 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
                                                                route2c_start=False, startup_block_until=0, startup_expect_expiry=False,
                                                                startup_probe_denials=False, startup_stall=None, startup_stall_mode='frozen',
                                                                startup_floor_dip=False, cancel_delivery_delay=0, brake_delivery_delay=0, rushed_start=False,
-                                                               heartbeat_after_can=False, brake_in_reverse=False, startup_brake=False):
+                                                               heartbeat_after_can=False, brake_in_reverse=False, startup_brake=False,
+                                                               startup_pcm_refresh=False, forward_camera=False):
   pq = candidate == CAR.VOLKSWAGEN_SHARAN_MK2
   with ExitStack() as cleanup:
     cleanup.enter_context(OpenpilotPrefix())
@@ -55,7 +56,8 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
     fp = {bus: {} for bus in range(8)}
     if gearbox != 'manual':
       fp[offset][0x440 if pq else 0xAD if gearbox == 'automatic' else 0x187] = 8
-    fp[offset + 1][0x1A0 if pq else 0xFD] = 8
+    if not forward_camera:
+      fp[offset + 1][0x1A0 if pq else 0xFD] = 8
     if stop_and_resume or brake_held_engagement:
       fp[offset + 2][0x126] = 8
       fp[offset][0x6B8] = 8
@@ -197,10 +199,11 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       if route2c_start:
         reverse = 20 <= tick < 35 or 85 <= tick < 95
       ordinary = engage_on_set and 21 <= tick < (55 if cruise_cancel else 65)
+      startup_steering = (route2c_start and 30 <= tick < 40) or (startup_pcm_refresh and 33 <= tick < 39)
       overrides = {
         'TSK_06': {'TSK_Status': 0 if main_cycle and 45 <= tick < 50 else 3 if ordinary and not alpha else 2},
         'LH_EPS_03': {'EPS_HCA_Status': 3, 'EPS_Lenkmoment':
-          100 if route2c_start and 30 <= tick < 40 or (early_brake or cancel_override and cancel_steering) and 52 <= tick <= 61 else 0},
+          100 if startup_steering or (early_brake or cancel_override and cancel_steering) and 52 <= tick <= 61 else 0},
         'Motor_20': {'MO_Fahrpedalrohwert_01': 20 if cancel_override and 48 <= tick < 65 else 0},
         'Motor_14': {'MO_Fahrer_bremst': int(brake), 'MO_Kuppl_schalter': 0},
         'ESP_05': {'ESP_Fahrer_bremst': int(brake)},
@@ -292,6 +295,10 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         if waiting():
           assert feedback is not None and owner is not None
           anchor = owner.startup_arm_ns
+          if startup_pcm_refresh and card.sm.logMonoTime['onroadEvents'] > anchor:
+            cruise_was_active = copy(owner)
+            cruise_was_active.stock_startup_cruise_seen = True
+            assert not waiting(request_owner=cruise_was_active)
           for field, value in (('canValid', False), ('canTimeout', True), ('steerFaultPermanent', True),
                                ('steerFaultTemporary', True), ('accFaulted', True), ('vehicleSensorsInvalid', True),
                                ('steeringDisengage', True), ('brakePressed', True), ('doorOpen', True)):
@@ -805,6 +812,28 @@ def test_mqb_atlas_stock_cruise_off_waits_for_initial_native_lateral():
   assert any(row['host_request'] == 1 and row['permission_mask'] == 0
              for row in receipt[:first_active['tick']])
   assert all(not row['control'].get('longActive') for row in receipt)
+
+
+@pytest.mark.parametrize('gearbox,candidate,offset,forward_camera', (
+  ('automatic', CAR.VOLKSWAGEN_GOLF_MK7, 0, False),
+  ('automatic', CAR.VOLKSWAGEN_ATLAS_MK1, 4, False),
+  ('manual', CAR.VOLKSWAGEN_GOLF_MK7, 0, False),
+  ('direct', CAR.VOLKSWAGEN_GOLF_MK7, 4, False),
+  ('automatic', CAR.SEAT_ATECA_MK1, 0, True),
+))
+def test_mqb_stock_main_waits_while_pcm_off(gearbox, candidate, offset, forward_camera):
+  receipts = []
+  test_mqb_full_engagement_brake_reverse_drive_actual_callers(
+    gearbox, False, offset, False, False, candidate=candidate, parked_boot=True, delayed_heartbeat=True,
+    native_phase=5, startup_block_until=40, heartbeat_after_can=True, startup_pcm_refresh=True, receipt_sink=receipts,
+    forward_camera=forward_camera)
+  first_active = next(row for row in receipts if row['control'].get('latActive'))
+  arm_ns = first_active['card_intent']['startup_arm_ns']
+  assert 0 < arm_ns < first_active['now_ns'] <= arm_ns + 200_000_000
+  assert first_active['permission_mask'] == 1
+  assert any(row['card_source_stamps']['onroadEvents'] > arm_ns and row['host_request'] == 1 and row['permission_mask'] == 0 and
+             any(event['name'] == 'pcmDisable' for event in row['card_received_events']) for row in receipts[:first_active['tick']])
+  assert all(not row['control'].get('longActive') for row in receipts)
 
 
 @pytest.mark.parametrize('gearbox', ('automatic', 'manual', 'direct'))

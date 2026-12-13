@@ -89,7 +89,7 @@ class VolkswagenStockCardIntent(AolCardIntent):
     self.main_neutral = False
     self.main_pulse = False
     self.stock_main_rearm_ns = 0
-    self.stock_main_rearm_cruise_seen = False
+    self.stock_startup_cruise_seen = False
     self.startup_arm_ns = 0
     self.startup_deferred = False
     self.startup_release_ns = 0
@@ -140,8 +140,8 @@ class VolkswagenStockCardIntent(AolCardIntent):
     if self.stock_main_rearm_ns and now_ns > self.stock_main_rearm_ns + SAFETY_MAX_AGE_NS:
       self.allowed_latch = False
       self.stock_main_rearm_ns = 0
-    if self.stock_main_rearm_ns and state.cruiseState.enabled:
-      self.stock_main_rearm_cruise_seen = True
+    if (self.stock_main_rearm_ns or self.startup_arm_ns) and state.cruiseState.enabled:
+      self.stock_startup_cruise_seen = True
     stock_main_rearm = self.main_neutral and not self.main_available and stock_qualified(self.cp, marked_only=True)
     if (not self.settings.enabled or self.settings.main_action == AOL_TOGGLE or self.settings.lkas_action == AOL_TOGGLE or
         (state.canValid and not state.canTimeout and (state.steerFaultPermanent or state.accFaulted)) or
@@ -214,9 +214,10 @@ class VolkswagenStockCardIntent(AolCardIntent):
       self.allowed_latch = True
       if stock_main_rearm:
         self.stock_main_rearm_ns = self._last_latch_edge_ns = now_ns
-        self.stock_main_rearm_cruise_seen = bool(state.cruiseState.enabled)
+        self.stock_startup_cruise_seen = bool(state.cruiseState.enabled)
       if self.main_startup_pending and not self.startup_arm_ns:
         self.startup_arm_ns = now_ns
+        self.stock_startup_cruise_seen = bool(state.cruiseState.enabled)
       self.main_startup_pending = False
       self.main_neutral = False
     if not available:
@@ -500,9 +501,9 @@ def awaiting_initial_request(cp, cs, sm, native, feedback, intent, *, now_ns, pr
       event_ns < axis.faultEventMonoTime <= axis.observedMonoTime and
       any(event.name == log.OnroadEvent.EventName.reverseGear and event.userDisable for event in sm['onroadEvents']))
     joined_event = axis is not None and 0 < event_ns == axis.faultEventMonoTime
-    # MAIN can republish the factory cruise-off event before this re-arm gets a native grant.
+    # Factory cruise can keep publishing its idle state while an independent MAIN arm awaits Panda.
     stock_cruise_already_off = bool(stock_qualified(cp, marked_only=True) and not cs.cruiseState.enabled and joined_event and
-      (not intent.stock_main_rearm_cruise_seen if stock_rearm else event_ns < arm))
+      not intent.stock_startup_cruise_seen)
     main_off_event_pending = stock_rearm and joined_event and event_ns < arm
     drive_identity = getattr(intent, 'startup_drive_identity', None)
     identity = None if drive_identity is None or axis is None or native is None else (
