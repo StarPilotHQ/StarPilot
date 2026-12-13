@@ -5,6 +5,7 @@ import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 import { SnapshotFeed } from "./snapshot-feed.js"
 import { RecordingActions } from "./recording-actions.js"
 import { GalaxySelect } from "./galaxy-select.js"
+import { relayUsageLabel } from "./live-camera.js"
 import { RouteWorkspace } from "./route-workspace.js"
 import { ReplayExportClient } from "./replay-export.js"
 import { replayableSegment } from "./replay.js"
@@ -25,9 +26,13 @@ export const LocalRecordingsPage = {
   name: "LocalRecordingsPage",
   components: { WikiHelp, GxState, GxNotice, BluetoothNotice, RecordingActions, GalaxySelect, RouteWorkspace },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
-    routePath: { type: String, default: "/recordings" }, go: { type: Function, default: () => {} } },
-  data: () => ({ bluetooth: bluetoothConnection(), sortOrder: "newest", query: "", preservedOnly: false, status: "idle", data: null, error: "", entryMode: "footage", exports: null }),
+    routePath: { type: String, default: "/recordings" }, go: { type: Function, default: () => {} }, remote: { type: Boolean, default: false } },
+  data: () => ({ bluetooth: bluetoothConnection(), sortOrder: "newest", query: "", preservedOnly: false, status: "idle", data: null, error: "", entryMode: "footage", exports: null, relay: null }),
   computed: {
+    relayUsage() {
+      const usage = this.relay?.usage
+      return usage ? { used: usage.cap > 0 && usage.bytes >= usage.cap, label: relayUsageLabel(usage) } : null
+    },
     selectedRouteId() { const id = this.routePath.startsWith("/recordings/") ? this.routePath.slice(12) : null; return id },
     selectedSummary() { return this.data?.routes.find(route => route.routeId === this.selectedRouteId) || null },
     stats() { const routes = this.data?.routes || []; return { count: routes.length, minutes: routes.reduce((sum, route) => sum + route.segmentCount, 0), preserved: routes.filter(route => route.preserved).length } },
@@ -51,6 +56,7 @@ export const LocalRecordingsPage = {
     }
     document.addEventListener("visibilitychange", this.visibility)
     if (this.mode === "local" && !document.hidden) { this.feed.start(); this.openExports() }
+    if (this.mode === "local" && !this.bluetooth) this.readRelay()
   },
   beforeUnmount() { document.removeEventListener("visibilitychange", this.visibility); this.feed.stop(); this.exports.close() },
   watch: {
@@ -63,6 +69,13 @@ export const LocalRecordingsPage = {
     mode(value) { if (value !== "local") { this.feed.stop(); this.exports.close() } },
   },
   methods: {
+    async readRelay() {
+      try {
+        const response = await fetch("./api/cameras/live", { credentials: "same-origin", cache: "no-store" })
+        if (response.status === 401) { this.unauthorized(); return }
+        if (response.ok) this.relay = await response.json()
+      } catch {}  // The setup hint is optional; replay still tries a direct connection.
+    },
     openExports() { if (bluetoothConnection()) this.exports.close(); else this.exports.open() },
     hasVideo, replayableSegment, formatDuration,
     openRoute(route, view = "footage") {
@@ -76,14 +89,21 @@ export const LocalRecordingsPage = {
   template: `
     <div class="gx-view gx-recordings">
       <BluetoothNotice v-if="bluetooth" feature="Local recordings and replay" />
-      <RouteWorkspace v-else-if="selectedRouteId && mode === 'local'" :key="selectedRouteId" :route-id="selectedRouteId" :summary="selectedSummary" :initial-mode="entryMode" :unauthorized="unauthorized" :exports="exports" @back="go('/recordings')" @changed="refresh" />
+      <RouteWorkspace v-else-if="selectedRouteId && mode === 'local'" :key="selectedRouteId" :remote="remote" :route-id="selectedRouteId" :summary="selectedSummary" :initial-mode="entryMode" :unauthorized="unauthorized" :exports="exports" @back="go('/recordings')" @changed="refresh" />
       <div v-else ref="routeList" class="gx-recordings__browse">
       <header class="gx-settings__header gx-page-header"><div class="gx-recordings__heading"><h2>Routes</h2><span v-if="mode === 'local' && data" class="gx-note">{{ stats.count }} drives · ~{{ formatDuration(stats.minutes) }}</span></div><WikiHelp /></header>
       <GxState v-if="mode !== 'local'">Local recordings are unavailable in the offline preview.</GxState>
       <template v-else>
+        <template v-if="relay">
+          <GxNotice v-if="!relay.relay" tone="info">{{ remote ? "Away from the comma's network, footage and replays stream through your Cloudflare relay. Set it up to watch them here." : "Set up your free Cloudflare relay to watch footage and replays when you're away from the comma." }}
+            <template #actions><button class="gx-btn gx-btn--tonal" type="button" @click="go('/cameras/live')"><i class="bi bi-cloud" aria-hidden="true"></i>Set up relay</button></template></GxNotice>
+          <GxNotice v-else-if="relay.relayError || relayUsage?.used" tone="warn">{{ relay.relayError || "This month's free relay allowance is used. Footage and replays work on the comma's network until the 1st." }}
+            <template #actions><button class="gx-btn gx-btn--tonal" type="button" @click="go('/cameras/live')">Relay settings</button></template></GxNotice>
+          <p v-else class="gx-note"><i class="bi bi-cloud-check" aria-hidden="true"></i> Away from home, footage and replays use your Cloudflare relay · {{ relayUsage?.label }} relayed this month, shared with Live Camera.</p>
+        </template>
         <GxNotice v-if="exports?.job?.owned" tone="info">
           <span>{{ exports.running ? 'Exporting replay' : exports.job.state === 'ready' ? 'Replay export ready' : 'Replay export ' + exports.job.state }} · {{ exports.job.segment == null ? 'Saved route' : 'Segment ' + exports.job.segment }}<template v-if="exports.running"> · {{ Math.round(exports.job.progress * 100) }}%</template></span>
-          <template #actions><a v-if="exports.job.state === 'ready'" class="gx-btn gx-btn--tonal" :href="exports.downloadUrl" :download="exports.job.filename">Download replay {{ exports.job.segment == null ? 'route' : 'segment' }} (.mp4)</a>
+          <template #actions><a v-if="exports.job.state === 'ready' && !remote" class="gx-btn gx-btn--tonal" :href="exports.downloadUrl" :download="exports.job.filename">Download replay {{ exports.job.segment == null ? 'route' : 'segment' }} (.mp4)</a>
           <button v-if="exports.running" class="gx-btn gx-btn--tonal" :disabled="exports.busy" @click="exports.cancel()">Cancel export</button>
           <button class="gx-btn gx-btn--tonal" @click="openRoute({routeId: exports.job.routeId}, 'replay')">Open route</button>
           </template>
@@ -112,10 +132,10 @@ export const LocalRecordingsPage = {
               <span class="gx-note">{{ route.segmentCount }} {{ route.segmentCount === 1 ? "segment" : "segments" }}</span>
               <div class="gx-route-workspace__shortcuts"><button class="gx-btn gx-btn--tonal" :disabled="!route.segments.some(segment => hasVideo(segment.files))" @click="openRoute(route, 'footage')"><i class="bi bi-camera-video" aria-hidden="true"></i>Footage</button>
               <button class="gx-btn gx-btn--tonal" :disabled="!route.segments.some(replayableSegment)" @click="openRoute(route, 'replay')"><i class="bi bi-play-circle" aria-hidden="true"></i>Replay with UI</button></div>
-              <RecordingActions :recording="route" compact :unauthorized="unauthorized" @changed="refresh" />
+              <RecordingActions v-if="!remote" :recording="route" compact :unauthorized="unauthorized" @changed="refresh" />
             </article>
           </section>
-          <details v-if="data.routes.length" class="gx-card gx-recordings__delete"><summary>Manage local storage</summary><RecordingActions :recording="{displayName: 'local driving recordings'}" all :unauthorized="unauthorized" @changed="refresh" /></details>
+          <details v-if="data.routes.length && !remote" class="gx-card gx-recordings__delete"><summary>Manage local storage</summary><RecordingActions :recording="{displayName: 'local driving recordings'}" all :unauthorized="unauthorized" @changed="refresh" /></details>
           <p class="gx-note">Duration is approximate from saved one-minute segments. Older footage may have been removed to free space.</p>
         </template>
       </template>

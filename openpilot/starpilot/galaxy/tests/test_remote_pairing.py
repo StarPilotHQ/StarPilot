@@ -94,10 +94,9 @@ class RemotePairingTest(unittest.TestCase):
     self.assertTrue(json.loads(body)['authenticated'])
     self.assertFalse(json.loads(body)['localAccess'])
     route = '00000042--abcdef1234'
-    paths = ['/api/replay/catalog', '/api/replay/status?clientId=' + '1' * 32,
-             f'/api/replay/detail?routeId={route}',
-             '/api/replay/media?sessionId=' + '1' * 32 + '&clientId=' + '2' * 32 + '&epoch=1&sequence=0',
-             '/api/recordings/local', f'/api/recordings/segment-summary?segmentName={route}--0',
+    # Route lists and replay controls are allowed through the tunnel; video and files never are.
+    paths = ['/api/replay/media?sessionId=' + '1' * 32 + '&clientId=' + '2' * 32 + '&epoch=1&sequence=0',
+             '/api/replay/export-download?exportId=' + '1' * 32 + '&clientId=' + '2' * 32,
              f'/api/recordings/logs/{route}', f'/api/recordings/files/{route}--0/rlog.zst',
              f'/api/recordings/media/{route}--0']
     for camera in ('qcamera', 'fcamera', 'dcamera', 'ecamera'):
@@ -110,7 +109,7 @@ class RemotePairingTest(unittest.TestCase):
             self.assertEqual(status, 403)
             if method == 'GET':
               self.assertEqual(json.loads(body)['code'], 'local_only')
-      for path in ('/api/replay/start', '/api/replay/control', '/api/replay/stop', '/api/recordings/action', '/api/recordings/delete-videos'):
+      for path in ('/api/replay/export-start', '/api/recordings/action', '/api/recordings/delete-videos'):
         status, body, _ = self.request(self.remote, prefix + path, method='POST',
                                        payload={'clientId': '1' * 32}, host=host, cookie=cookie, origin='https://galaxy.firestar.link')
         self.assertEqual(status, 403)

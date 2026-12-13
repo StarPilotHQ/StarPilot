@@ -67,7 +67,19 @@ class ReplayHTTPTest(unittest.TestCase):
                                     'state': self.replay_state if self.media_ready else 'seeking', 'mediaReady': self.media_ready,
                                     'epoch': 1, 'offroad': True, 'owned': True, 'framePath': '/private/frame'}}
 
-    self.server = make_server(port=0, owner=self.access, parked=lambda: True, replay_client=replay, replay_root=self.root)
+    test = self
+
+    class Channels:
+      opened = []
+
+      def open(self, sdp, identity, current, relay=False):
+        test.assertTrue(current())
+        self.opened.append((sdp, current, relay))
+        return {'sdp': 'v=0\r\nanswer', 'type': 'answer'}
+
+    self.channels = Channels()
+    self.server = make_server(port=0, owner=self.access, parked=lambda: True, replay_client=replay, replay_root=self.root,
+                              replay_channel=self.channels)
     self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
     self.thread.start()
 
@@ -98,17 +110,13 @@ class ReplayHTTPTest(unittest.TestCase):
   def login(self):
     return self.request('/api/auth/login', {'password': 'password123'})[2]['Set-Cookie'].split(';', 1)[0]
 
-  def test_forwarded_session_cannot_access_routes(self):
+  def test_forwarded_session_gets_route_lists_and_controls_but_no_video_or_files(self):
     cookie = self.login()
     _, body, _ = self.request('/api/auth/session', cookie=cookie, local=False)
     self.assertTrue(json.loads(body)['authenticated'])
     self.assertFalse(json.loads(body)['localAccess'])
-    for path in ('/api/replay/catalog', f'/api/replay/status?clientId={CLIENT}',
-                 '/api/replay/detail?routeId=00000042--abcdef1234',
-                 f'/api/replay/media?sessionId={SESSION}&clientId={CLIENT}&epoch=1&sequence=0',
+    for path in (f'/api/replay/media?sessionId={SESSION}&clientId={CLIENT}&epoch=1&sequence=0',
                  f'/api/replay/export-download?exportId={SESSION}&clientId={CLIENT}',
-                 '/api/recordings/detail?routeId=00000042--abcdef1234',
-                 '/api/recordings/local', '/api/recordings/segment-summary?segmentName=00000042--abcdef1234--0',
                  '/api/recordings/logs/00000042--abcdef1234', '/api/recordings/files/00000042--abcdef1234--0/rlog.zst',
                  '/api/recordings/media/00000042--abcdef1234--0',
                  '/api/recordings/route/00000042--abcdef1234/fcamera'):
@@ -116,14 +124,16 @@ class ReplayHTTPTest(unittest.TestCase):
         status, body, _ = self.request(path, cookie=cookie, local=False)
         self.assertEqual(status, 403)
         self.assertEqual(json.loads(body)['code'], 'local_only')
-    for path in ('/api/replay/start', '/api/replay/control', '/api/replay/stop', '/api/replay/export-start',
-                 '/api/recordings/action', '/api/recordings/delete-videos'):
+    for path in ('/api/replay/export-start', '/api/recordings/action', '/api/recordings/delete-videos'):
       with self.subTest(path=path):
         status, body, _ = self.request(path, {'clientId': CLIENT}, cookie, local=False)
         self.assertEqual(status, 403)
         self.assertEqual(json.loads(body)['code'], 'local_only')
-    self.assertEqual(self.calls, [], 'forwarded playback never reaches the replay owner')
+    self.assertEqual(self.calls, [], 'forwarded video and exports never reach the replay owner')
     self.assertIsNone(getattr(self.server, 'recording_media_source', None), 'forwarded video cannot prepare a media source')
+    status, body, _ = self.request(f'/api/replay/status?clientId={CLIENT}', cookie=cookie, local=False)
+    self.assertNotEqual(json.loads(body).get('code'), 'local_only')
+    self.assertEqual([call['op'] for call in self.calls], ['status'], 'replay controls work from away; video goes over its own channel')
 
   def test_auth_origin_and_actor_binding(self):
     self.assertEqual(self.request('/api/replay/catalog')[0], 401)
@@ -148,6 +158,22 @@ class ReplayHTTPTest(unittest.TestCase):
     self.assertEqual(self.request('/api/replay/start', {**payload, 'op': 'shell'}, first)[0], 400)
     self.assertEqual(self.request('/api/replay/media?sessionId=../x&clientId=' + CLIENT + '&epoch=1&sequence=0', cookie=first)[0], 400)
 
+  def test_replay_channel_answers_signed_in_viewers_from_away(self):
+    offer = {'sdp': 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n'}
+    self.assertEqual(self.request('/api/replay/channel', offer)[0], 401)
+    cookie = self.login()
+    for payload in ({}, {'sdp': offer['sdp'], 'camera': 'driver'}):
+      self.assertEqual(self.request('/api/replay/channel', payload, cookie, local=False)[0], 400)
+    status, body, _ = self.request('/api/replay/channel', offer, cookie, local=False)
+    self.assertEqual(status, 200)
+    self.assertEqual(json.loads(body), {'sdp': 'v=0\r\nanswer', 'type': 'answer'})
+    (sdp, current, relay), = self.channels.opened
+    self.assertTrue(relay)
+    self.assertEqual(sdp, offer['sdp'])
+    self.assertTrue(current(), 'the channel keeps checking the session after the request ends')
+    self.request('/api/auth/logout', {}, cookie)
+    self.assertFalse(current(), 'signing out ends the channel')
+
   def test_timeline_uses_authenticated_actor_and_bounded_cursor(self):
     path = f'/api/replay/timeline?sessionId={SESSION}&clientId={CLIENT}&cursor=0'
     self.assertEqual(self.request(path)[0], 401)
@@ -161,8 +187,8 @@ class ReplayHTTPTest(unittest.TestCase):
     count = len(self.calls)
     for suffix in ('-1', 'true', '1.5', '999999999'):
       self.assertEqual(self.request(path[:-1] + suffix, cookie=cookie)[0], 400)
-    self.assertEqual(self.request(path, cookie=cookie, local=False)[0], 403)
     self.assertEqual(len(self.calls), count)
+    self.assertEqual(self.request(path, cookie=cookie, local=False)[0], 200, 'the timeline is JSON, so it works from away')
 
   def test_export_scope_and_authenticated_private_download(self):
     folder = self.root / 'exports' / SESSION

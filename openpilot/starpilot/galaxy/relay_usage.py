@@ -50,3 +50,15 @@ def add(count, root=None, now=None):
 
 def exhausted(root=None, now=None):
   return used(root, now) >= CAP_BYTES
+
+
+def meter(connection, counted, root=None):
+  """Count what a libdatachannel peer sent since counted while its selected pair is relayed; returns (sent, exhausted)."""
+  from libdatachannel import Candidate
+  sent = connection.bytes_sent()
+  delta = max(sent - counted, 0)
+  local, remote = Candidate(), Candidate()
+  relayed = connection.get_selected_candidate_pair(local, remote) and Candidate.Type.Relayed in (local.type(), remote.type())
+  if relayed and delta:
+    return sent, add(delta, root) >= CAP_BYTES
+  return sent, bool(relayed) and exhausted(root)

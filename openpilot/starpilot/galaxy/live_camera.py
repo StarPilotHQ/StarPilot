@@ -1,5 +1,6 @@
-"""Live driver camera over WebRTC. Galaxy carries only the offer and answer; video goes peer to peer or through the owner's Cloudflare TURN relay."""
+"""Live camera over WebRTC: video stays on the comma's network or goes through the owner's Cloudflare TURN relay."""
 
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -13,19 +14,45 @@ from openpilot.starpilot.galaxy import relay_usage
 RELAY_FILE = 'live-relay-v1.json'
 CLOUDFLARE_ICE = 'https://rtc.live.cloudflare.com/v1/turn/keys/{}/credentials/generate-ice-servers'
 STUN = ({'urls': ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']},)
-# longer than a webrtcd session (300 s)
-CREDENTIAL_TTL = 900
+# long enough for a route replay
+CREDENTIAL_TTL = 4 * 3600
 MAX_SDP = 30000
 CAMERAS = ('driver', 'road', 'wideRoad')
 SDP = re.compile(r'v=0\r?\n[\x20-\x7e\r\n]*')
 KEY_ID = re.compile(r'[A-Za-z0-9_-]{16,128}')
 TOKEN = re.compile(r'[A-Za-z0-9_.~+/=-]{16,512}')
 UNREADABLE = 'The saved relay key is unreadable. Save it again.'
+CANDIDATE = re.compile(r'a=candidate:\S+ \d+ \S+ \d+ (?P<address>\S+) \d+ typ (?P<type>\S+)')
+NO_RELAY = "Away from the comma's network, video goes through your Cloudflare relay. Set it up on the Live Camera page."
+REMOTE_DIRECT = "Away from the comma's network, video needs your Cloudflare relay."
 ICE_URL = re.compile(r'(stun|turns?):[A-Za-z0-9.:\[\]-]{1,200}(\?transport=(udp|tcp))?')
 
 
 class LiveRejected(Exception):
   pass
+
+
+def _lan_address(address):
+  if address.endswith('.local'):
+    return True
+  try:
+    return ipaddress.ip_address(address).is_private
+  except ValueError:
+    return False
+
+
+def lan_or_relay(sdp):
+  """Drop candidates that could connect across the public internet, keeping the relay and private network addresses."""
+  kept = []
+  for line in sdp.splitlines(keepends=True):
+    candidate = CANDIDATE.match(line)
+    if candidate is None or candidate['type'] == 'relay' or candidate['type'] == 'host' and _lan_address(candidate['address']):
+      kept.append(line)
+  return ''.join(kept)
+
+
+def has_relay(sdp):
+  return any(candidate['type'] == 'relay' for candidate in map(CANDIDATE.match, sdp.splitlines()) if candidate)
 
 
 class LiveUnavailable(Exception):
@@ -167,27 +194,41 @@ class LiveCamera:
     return self.status()
 
   def ice(self, direct_local, force_relay=False):
-    """STUN always; the relay when the viewer is away from the comma's network or asks for it."""
+    """STUN on the comma's network; viewers away from it get only the relay, or a refusal when it can't be used."""
     servers = [dict(server) for server in STUN]
-    try:
-      record = None if direct_local and not force_relay else self._read()
-    except (OSError, ValueError):
-      return {'iceServers': servers, 'relay': False, 'relayError': UNREADABLE}
-    if record is None:
+    if direct_local and not force_relay:
       return {'iceServers': servers, 'relay': False}
-    if relay_usage.exhausted(self.path.parent):
-      return {'iceServers': servers, 'relay': False,
-              'relayError': "This month's free relay allowance is used. The relay is off until the 1st."}
     try:
-      return {'iceServers': servers + self._generate(record['keyId'], record['token'], CREDENTIAL_TTL), 'relay': True}
-    except (LiveRejected, LiveUnavailable) as error:
-      return {'iceServers': servers, 'relay': False, 'relayError': str(error)}
+      record = self._read()
+    except (OSError, ValueError):
+      error = UNREADABLE
+    else:
+      if record is None:
+        error = NO_RELAY
+      elif relay_usage.exhausted(self.path.parent):
+        error = "This month's free relay allowance is used. Away from the comma's network, video is off until the 1st."
+      else:
+        try:
+          return {'iceServers': servers + self._generate(record['keyId'], record['token'], CREDENTIAL_TTL), 'relay': True}
+        except (LiveRejected, LiveUnavailable) as failure:
+          error = str(failure)
+    if direct_local:
+      return {'iceServers': servers, 'relay': False, 'relayError': error}
+    raise LiveRejected(error)
 
-  def offer(self, sdp, camera='driver'):
+  def offer(self, sdp, camera='driver', relay=False):
     if camera not in CAMERAS:
       raise LiveRejected('Choose a supported camera')
     if type(sdp) is not str or not 0 < len(sdp) <= MAX_SDP or not SDP.fullmatch(sdp) or 'm=video' not in sdp:
       raise LiveRejected('The browser sent an invalid video offer')
+    if relay:
+      if not has_relay(sdp):
+        raise LiveRejected(REMOTE_DIRECT)
+      sdp = lan_or_relay(sdp)
+    answer = self._stream(sdp, camera)
+    return {**answer, 'sdp': lan_or_relay(answer['sdp'])} if relay and type(answer.get('sdp')) is str else answer
+
+  def _stream(self, sdp, camera):
     if self._start_stream is not None:
       return self._start_stream(sdp, camera)
     from openpilot.system.webrtc.helpers import StreamRequestBody, post_stream_request, wait_for_webrtcd

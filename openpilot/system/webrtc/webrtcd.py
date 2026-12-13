@@ -202,16 +202,9 @@ class StreamSession:
 
   def meter_once(self) -> bool:
     """Count bytes sent while the browser receives through a relay; True once the monthly allowance is used."""
-    from libdatachannel import Candidate
     from openpilot.starpilot.galaxy import relay_usage
-    connection = self.stream.peer_connection
-    sent = connection.bytes_sent()
-    delta, self.metered_bytes = max(sent - self.metered_bytes, 0), sent
-    local, remote = Candidate(), Candidate()
-    relayed = connection.get_selected_candidate_pair(local, remote) and Candidate.Type.Relayed in (local.type(), remote.type())
-    if relayed and delta:
-      return relay_usage.add(delta) >= relay_usage.CAP_BYTES
-    return relayed and relay_usage.exhausted()
+    self.metered_bytes, exhausted = relay_usage.meter(self.stream.peer_connection, self.metered_bytes)
+    return exhausted
 
   async def relay_meter(self):
     failing = False

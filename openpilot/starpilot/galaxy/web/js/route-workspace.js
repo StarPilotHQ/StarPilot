@@ -16,9 +16,11 @@ import { LOCAL, VIDEOS, hasVideo, availableFiles, validRouteDetail, routeDate, c
 export const RouteWorkspace = {
   components: { GxState, GxNotice, GxIconButton, GxDialog, GalaxySelect, RecordingActions, CameraViewer, ReplayViewer, DrivingHelp },
   props: { routeId: { type: String, required: true }, summary: { type: Object, default: null },
-    initialMode: { type: String, default: "footage" }, exports: { type: Object, required: true }, unauthorized: { type: Function, required: true } },
+    initialMode: { type: String, default: "footage" }, exports: { type: Object, required: true }, unauthorized: { type: Function, required: true },
+    remote: { type: Boolean, default: false } },
   emits: ["back", "changed"],
-  data() { return { route: null, status: "loading", error: "", viewMode: this.initialMode, segmentNumber: null, camera: "fcamera",
+  // Away from the comma, footage and replay video come over their own WebRTC channel; files would need the Galaxy tunnel.
+  data() { return { route: null, status: "loading", error: "", viewMode: this.initialMode, segmentNumber: null, camera: this.remote ? "qcamera" : "fcamera",
     replayMounted: false, replayBusy: false, changingMode: false, infoMode: "files", generation: 0,
     details: null, detailsName: null, detailsStatus: "idle", detailsError: "", detailsGeneration: 0,
     deleting: null, deleteSelection: null, deleteError: "", flmReview: null, flmError: "", flmBusy: false } },
@@ -104,7 +106,8 @@ export const RouteWorkspace = {
         }
         if (!this.cameras.includes(this.camera)) this.camera = this.cameras[0] || "fcamera"
         this.status = "ready"
-        if (initial) this.replayMounted = this.viewMode === "replay" && this.replayable && !this.exports.running && !document.hidden
+        // Away from home a replay streams over the relay, so it starts only when asked for, not when a route is opened.
+        if (initial) this.replayMounted = this.viewMode === "replay" && (!this.remote || this.initialMode === "replay") && this.replayable && !this.exports.running && !document.hidden
       } catch (error) {
         if (controller.signal.aborted || generation !== this.generation) return
         if (error.status === 401 || ["setup_required", "access_unavailable"].includes(error.code)) this.unauthorized()
@@ -242,7 +245,7 @@ export const RouteWorkspace = {
     <header class="gx-route-workspace__header">
       <GxIconButton class="gx-route-workspace__back" label="Back to Routes" icon="bi-arrow-left" @click="$emit('back')" />
       <div class="gx-route-workspace__identity"><h2>{{ title }}</h2><p class="gx-note"><template v-if="title !== date.label">{{ date.label }} · </template><template v-if="date.source">{{ date.source }} · </template><template v-if="route">{{ route.segments.length }} saved segments</template></p></div>
-      <RecordingActions v-if="route" :recording="route" collapsed :unauthorized="unauthorized" @changed="managed" />
+      <RecordingActions v-if="route && !remote" :recording="route" collapsed :unauthorized="unauthorized" @changed="managed" />
     </header>
     <GxState v-if="status === 'loading'" loading>Reading saved route…</GxState>
     <GxNotice v-if="error" tone="danger">{{ error }}<template #actions v-if="status === 'unavailable'"><button class="gx-btn gx-btn--tonal" @click="load">Retry route</button></template></GxNotice>
@@ -266,10 +269,11 @@ export const RouteWorkspace = {
         </div>
         <template v-if="segment">
           <GxState v-if="viewMode === 'footage' && !cameras.length" class="gx-route-workspace__empty">This route contains logs only. Download or inspect them below.</GxState>
-          <CameraViewer v-else-if="viewMode === 'footage'" ref="footage" :segment="segment" :camera="camera" :unauthorized="unauthorized" @ended="nextFootage" />
-          <ReplayViewer v-else-if="replayMounted && !exports.running" ref="replay" :client-id="exports.clientId" :route-id="routeId" :start-segment="segment.number" :unauthorized="unauthorized" @segment="chooseSegment" @busy="replayBusy=$event" />
+          <CameraViewer v-else-if="viewMode === 'footage'" ref="footage" :remote="remote" :segment="segment" :camera="camera" :unauthorized="unauthorized" @ended="nextFootage" />
+          <ReplayViewer v-else-if="replayMounted && !exports.running" ref="replay" :remote="remote" :client-id="exports.clientId" :route-id="routeId" :start-segment="segment.number" :unauthorized="unauthorized" @segment="chooseSegment" @busy="replayBusy=$event" />
           <GxState v-else class="gx-route-workspace__empty">{{ exports.running ? 'Replay is rendering an export. You can watch camera footage while it finishes.' : !replayable ? 'This segment needs saved driving logs and road video for replay. Choose another segment.' : 'Replay is stopped.' }}<button v-if="!exports.running && replayable" class="gx-btn gx-btn--tonal" @click="replayMounted=true">Play replay</button></GxState>
-          <div v-if="viewMode === 'replay' || cameras.length" class="gx-route-workspace__downloads">
+          <p v-if="remote" class="gx-note">Exports and downloads are done on the local network. Footage and replay stream through your Cloudflare relay.</p>
+          <div v-else-if="viewMode === 'replay' || cameras.length" class="gx-route-workspace__downloads">
             <div class="gx-route-workspace__download-row">
               <div class="gx-route-workspace__download-context"><strong>{{ viewMode === 'footage' ? 'Download footage' : 'Export replay' }}</strong><span class="gx-note">{{ viewMode === 'footage' ? cameraLabel(camera) + ' camera · MP4' : 'Camera + driving UI · MP4' }}</span></div>
               <div v-if="viewMode === 'footage'" class="gx-actions gx-route-workspace__download-actions">
@@ -320,7 +324,8 @@ export const RouteWorkspace = {
       </section>
       <section v-if="segment" class="gx-card gx-route-workspace__files" aria-label="Route files and details">
         <header class="gx-route-workspace__file-head"><div class="gx-tabs" aria-label="Segment information"><button class="gx-btn gx-btn--tonal" :aria-pressed="infoMode === 'files'" @click="infoMode='files'; closeDetails()">Logs &amp; files</button><button class="gx-btn gx-btn--tonal" :aria-pressed="infoMode === 'details'" @click="infoMode='details'; openDetails(segment)">Details</button></div></header>
-        <template v-if="infoMode === 'files'">
+        <template v-if="infoMode === 'files' && remote"><p class="gx-note">Log downloads and segment actions are on the comma's network.</p></template>
+        <template v-else-if="infoMode === 'files'">
           <div class="gx-route-workspace__file-group"><h3>Segment {{ segment.number }}</h3><div class="gx-actions"><a v-for="filename in segment.logFiles || []" :key="filename" class="gx-btn gx-btn--tonal" :href="logUrl(segment.segmentName, filename)" :download="segment.segmentName + '-' + filename"><i class="bi bi-download" aria-hidden="true"></i>{{ filename }}<span v-if="segment.logBytes?.[filename]"> · {{ formatBytes(segment.logBytes[filename]) }}</span></a><span v-if="!segment.logFiles?.length" class="gx-note">No logs saved for this segment.</span></div>
             <p class="gx-note">{{ availableFiles(segment.files).join(' · ') }}</p>
             <details v-if="hasVideo(segment.files)" class="gx-route-workspace__help"><summary>Segment actions</summary><button class="gx-btn gx-btn--tonal gx-recordings__danger" :disabled="deleting !== null || exports.running" @click="confirmDeleteVideos(segment)">Delete segment videos</button></details>

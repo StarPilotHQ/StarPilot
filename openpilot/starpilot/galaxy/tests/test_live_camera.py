@@ -9,7 +9,7 @@ from unittest import mock
 
 from openpilot.starpilot.galaxy import relay_usage
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
-from openpilot.starpilot.galaxy.live_camera import LiveCamera, LiveRejected, LiveUnavailable
+from openpilot.starpilot.galaxy.live_camera import CREDENTIAL_TTL, LiveCamera, LiveRejected, LiveUnavailable
 from openpilot.starpilot.galaxy.server import make_server
 
 KEY_ID = 'a' * 32
@@ -20,6 +20,12 @@ CLOUDFLARE = {'iceServers': [
    'username': 'user', 'credential': 'secret'},
 ]}
 OFFER = 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\n'
+RELAY = 'a=candidate:2 1 udp 41885439 104.30.1.1 3478 typ relay raddr 0.0.0.0 rport 0\r\n'
+RELAYED = OFFER + RELAY
+LAN_HOST = 'a=candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host\r\n'
+MDNS_HOST = 'a=candidate:4 1 udp 2122260223 4f1c2d3e-aaaa-bbbb-cccc-0123456789ab.local 50002 typ host\r\n'
+PUBLIC_HOST = 'a=candidate:5 1 udp 2122262783 2600:1700:abcd::5 50003 typ host\r\n'
+SRFLX = 'a=candidate:3 1 udp 1686052607 8.8.8.8 50001 typ srflx raddr 192.168.1.5 rport 50000\r\n'
 
 
 class Response:
@@ -72,16 +78,32 @@ class LiveCameraTest(unittest.TestCase):
     url, kwargs = http.calls[-1]
     self.assertIn(KEY_ID, url)
     self.assertEqual(kwargs['headers'], {'Authorization': f'Bearer {TOKEN}'})
-    self.assertEqual(kwargs['json'], {'ttl': 900})
+    self.assertEqual(kwargs['json'], {'ttl': CREDENTIAL_TTL})
 
-  def test_relay_failure_falls_back_to_direct(self):
+  def test_remote_viewers_never_fall_back_to_direct(self):
     http = Http()
     live = LiveCamera(self.root, http=http)
+    with self.assertRaisesRegex(LiveRejected, 'Set it up'):
+      live.ice(direct_local=False)
     live.save(KEY_ID, TOKEN, lambda: True)
     http.status = None
-    result = live.ice(direct_local=False)
+    with self.assertRaisesRegex(LiveRejected, 'Cloudflare'):
+      live.ice(direct_local=False)
+    result = live.ice(direct_local=True, force_relay=True)
     self.assertFalse(result['relay'])
     self.assertIn('Cloudflare', result['relayError'])
+
+  def test_remote_offers_keep_only_lan_and_relay_paths(self):
+    seen = []
+    answer = OFFER + PUBLIC_HOST + LAN_HOST + SRFLX
+    live = LiveCamera(self.root, start_stream=lambda sdp, camera: seen.append(sdp) or {'sdp': answer, 'type': 'answer'})
+    for sdp in (OFFER, OFFER + LAN_HOST):
+      with self.assertRaisesRegex(LiveRejected, 'Cloudflare relay'):
+        live.offer(sdp, relay=True)
+    result = live.offer(OFFER + LAN_HOST + MDNS_HOST + PUBLIC_HOST + SRFLX + RELAY, relay=True)
+    self.assertEqual(seen[-1], OFFER + LAN_HOST + MDNS_HOST + RELAY)
+    self.assertEqual(result['sdp'], OFFER + LAN_HOST)
+    self.assertEqual(live.offer(OFFER + SRFLX)['sdp'], answer, 'viewers on the comma network are unchanged')
 
   def test_save_checks_with_cloudflare_and_keeps_token_private(self):
     for status, error in ((401, LiveRejected), (404, LiveRejected), (500, LiveUnavailable), (None, LiveUnavailable)):
@@ -116,9 +138,9 @@ class LiveCameraTest(unittest.TestCase):
     live.path.write_text('{not json')
     self.assertEqual(live.status()['relay'], False)
     self.assertIn('unreadable', live.status()['relayError'])
-    result = live.ice(direct_local=False)
-    self.assertEqual((result['relay'], result['relayError']), (False, live.status()['relayError']))
-    self.assertTrue(result['iceServers'])
+    with self.assertRaisesRegex(LiveRejected, 'unreadable'):
+      live.ice(direct_local=False)
+    self.assertFalse(live.ice(direct_local=True)['relay'])
 
   def test_used_up_allowance_turns_the_relay_off(self):
     calls = []
@@ -126,10 +148,9 @@ class LiveCameraTest(unittest.TestCase):
     live.path.write_text(json.dumps({'keyId': 'k' * 32, 'token': 't' * 40}))
     with mock.patch.object(relay_usage, 'month', lambda now=None: '2026-12'):
       relay_usage.add(relay_usage.CAP_BYTES, self.root)
-      result = live.ice(False)
+      with self.assertRaisesRegex(LiveRejected, 'allowance'):
+        live.ice(False)
       self.assertEqual(live.status()['usage']['bytes'], relay_usage.used(self.root))
-    self.assertFalse(result['relay'])
-    self.assertIn('allowance', result['relayError'])
     self.assertEqual(calls, [])
 
 
@@ -173,16 +194,19 @@ class LiveCameraHTTPTest(unittest.TestCase):
         self.assertEqual((status, body['relay']), (200, True))
         status, body, _ = request('/api/cameras/live/ice', {}, cookie)
         self.assertEqual((status, body['relay']), (200, True))
-        self.assertEqual(request('/api/cameras/live/offer', {'sdp': OFFER}, cookie)[1]['camera'], 'driver')
-        self.assertEqual(request('/api/cameras/live/offer', {'sdp': OFFER, 'camera': 'road'}, cookie)[1]['camera'], 'road')
-        self.assertEqual(request('/api/cameras/live/offer', {'sdp': OFFER, 'camera': 'rear'}, cookie)[0], 409)
-        self.assertEqual(request('/api/cameras/live/offer', {'sdp': OFFER + 'a=x\r\n' * 600}, cookie)[0], 200)
+        status, body, _ = request('/api/cameras/live/offer', {'sdp': OFFER}, cookie)
+        self.assertEqual(status, 409, 'away from home, an offer with direct candidates is refused')
+        self.assertIn('Cloudflare relay', body['error'])
+        self.assertEqual(request('/api/cameras/live/offer', {'sdp': RELAYED}, cookie)[1]['camera'], 'driver')
+        self.assertEqual(request('/api/cameras/live/offer', {'sdp': RELAYED, 'camera': 'road'}, cookie)[1]['camera'], 'road')
+        self.assertEqual(request('/api/cameras/live/offer', {'sdp': RELAYED, 'camera': 'rear'}, cookie)[0], 409)
+        self.assertEqual(request('/api/cameras/live/offer', {'sdp': RELAYED + 'a=x\r\n' * 600}, cookie)[0], 200)
         with mock.patch('openpilot.starpilot.galaxy.server.cloudlog') as log:
-          status, body, _ = request('/api/cameras/live/offer', {'sdp': OFFER, 'camera': 'wideRoad'}, cookie)
+          status, body, _ = request('/api/cameras/live/offer', {'sdp': RELAYED, 'camera': 'wideRoad'}, cookie)
         self.assertEqual((status, body['error']), (503, 'Live camera is unavailable'))
         log.exception.assert_called_once()
         parked = False
-        status, body, _ = request('/api/cameras/live/offer', {'sdp': OFFER}, cookie)
+        status, body, _ = request('/api/cameras/live/offer', {'sdp': RELAYED}, cookie)
         self.assertEqual(status, 409)
         self.assertIn('vehicle off', body['error'])
         self.assertEqual(request('/api/cameras/live/relay', {'remove': True}, cookie)[1]['relay'], False)

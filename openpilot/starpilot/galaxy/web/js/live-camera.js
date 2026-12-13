@@ -5,6 +5,11 @@ import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 const PRIVATE = [/^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^169\.254\./, /^f[cd][0-9a-f]{2}:/i, /^fe80:/i]
 export const privateAddress = (address) => PRIVATE.some((pattern) => pattern.test(address || ""))
 
+export const relayUsageLabel = ({ bytes, cap }) => {
+  const gb = bytes / 1e9
+  return `${gb < 10 ? gb.toFixed(2) : Math.round(gb)} of ${Math.round(cap / 1e9)} GB`
+}
+
 export const PATH_LABELS = { lan: "On your network", direct: "Direct over the internet", relay: "Through your Cloudflare relay" }
 
 export async function connectionPath(peer) {
@@ -18,7 +23,7 @@ export async function connectionPath(peer) {
   return privateAddress(remote?.address || remote?.ip) ? "lan" : "direct"
 }
 
-async function post(fetcher, path, body, timeout) {
+export async function post(fetcher, path, body, timeout) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeout)
   try {
@@ -88,8 +93,8 @@ export class LiveCameraStream {
         } else if (state === "failed" && this.wasLive) {
           this.stop({ status: "ended", path: "", error: "" })
         } else if (state === "failed") {
-          fail(relay ? "The video couldn't connect, even through the relay. Check that the comma has internet and try again." :
-            "The video couldn't connect directly. Join the comma's Wi-Fi or Galaxy hotspot, or add a Cloudflare relay below.")
+          fail(relay ? "The video couldn't connect through the relay. Check that the comma has internet and try again." :
+            "The video couldn't connect on the comma's network. Try again.")
         } else if (state === "closed") {
           this.stop({ status: "ended", path: "", error: "" })
         }
@@ -120,12 +125,9 @@ export const LiveCameraPage = {
     relayOnly: false, replacing: false, keyId: "", token: "", relayBusy: "", relayMessage: "", relayTone: "success" }),
   computed: {
     usage() { return this.info?.usage || { bytes: 0, cap: 0 } },
-    usageLabel() {
-      const gb = this.usage.bytes / 1e9
-      return `${gb < 10 ? gb.toFixed(2) : Math.round(gb)} of ${Math.round(this.usage.cap / 1e9)} GB`
-    },
+    usageLabel() { return relayUsageLabel(this.usage) },
     usageNote() {
-      return this.usage.cap && this.usage.bytes >= this.usage.cap ? "Free allowance used. The relay is off until the 1st; direct viewing still works." : "Resets on the 1st. The relay stops before Cloudflare would bill."
+      return this.usage.cap && this.usage.bytes >= this.usage.cap ? "Free allowance used. Viewing away from home is off until the 1st; the comma's network still works." : "Resets on the 1st. The relay stops before Cloudflare would bill."
     },
     statusLabel() { return this.path ? "Live · " + PATH_LABELS[this.path] : "Live" },
     busy() { return this.status === "starting" || this.status === "connecting" },
@@ -225,15 +227,15 @@ export const LiveCameraPage = {
             <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Always use the relay" v-model="relayOnly" :disabled="active"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label>
           </div>
           <details class="gx-starport-wiki"><summary>Where the video goes</summary>
-            <p>Galaxy's remote link only carries the small setup message. The video itself goes straight between the comma and this browser, encrypted end to end.</p>
-            <p>On the same Wi-Fi or the Galaxy hotspot it stays on your network. Away from home it connects directly when your networks allow it. If they don't, it can pass through your own Cloudflare relay, which only sees encrypted video.</p>
+            <p>Galaxy's remote link only carries the small setup message. The video itself is encrypted end to end between the comma and this browser.</p>
+            <p>On the same Wi-Fi or the Galaxy hotspot it stays on your network. Away from home it never connects directly over the internet: it stays on the comma's network when this browser is on it, and otherwise passes through your own Cloudflare relay, which only sees encrypted video. The comma and this browser never see each other's internet address.</p>
             <p>The relay runs on your own Cloudflare account, never through the Galaxy tunnel or a StarPilot server. Nobody else, including StarPilot, can watch or reach your cameras through it.</p>
           </details>
         </section>
 
         <section class="gx-card gx-panel gx-stack">
           <div class="gx-section__header"><i class="bi bi-cloud" aria-hidden="true"></i><span class="gx-section__title">Cloudflare relay</span>
-            <span class="gx-starport-pill gx-live__pill" :class="info?.relay ? 'gx-starport-pill--ready' : ''" role="status">{{ info?.relay ? 'Saved' : 'Optional' }}</span></div>
+            <span class="gx-starport-pill gx-live__pill" :class="info?.relay ? 'gx-starport-pill--ready' : ''" role="status">{{ info?.relay ? 'Saved' : 'Needed away from home' }}</span></div>
           <p>The comma stops at 99.8% of Cloudflare's free allowance.</p>
           <GxNotice v-if="info?.relayError" tone="warn">{{ info.relayError }}</GxNotice>
           <template v-if="info?.relay && !replacing">
@@ -273,8 +275,8 @@ export const LiveCameraPage = {
             <a v-if="relayTone !== 'success'" href="https://dash.cloudflare.com/?to=/:account/realtime/turn" target="_blank" rel="noopener noreferrer">Open TURN Server in Cloudflare</a></GxNotice>
           <details class="gx-starport-wiki"><summary>About the relay and its cost</summary>
             <p>Galaxy keeps the API token on your comma and never shows it again. Each stream gets its own short-lived relay login.</p>
-            <p>The relay is only used when you're away from the comma's network and a direct connection fails. Cloudflare's Realtime plan costs $0 and includes 1,000 GB of relayed data each month. Only data past that is billed, at about $0.05 per GB.</p>
-            <p>Galaxy counts what this comma sends through the relay, with a little extra for Cloudflare's overhead, and stops relaying at 998 GB until the 1st of next month (UTC). Direct and home-network viewing keep working and never count. An hour of live video is roughly 1 GB.</p>
+            <p>Everything you watch away from the comma's network goes through the relay: live video, route footage and replays. Cloudflare's Realtime plan costs $0 and includes 1,000 GB of relayed data each month. Only data past that is billed, at about $0.05 per GB.</p>
+            <p>Galaxy counts what this comma sends through the relay, with a little extra for Cloudflare's overhead, and stops relaying at 998 GB until the 1st of next month (UTC). Live video, route footage and replays share this count. Viewing on the comma's network never counts. An hour of live video is roughly 1 GB; replays use a little more, and a minute of full-quality footage is about 37 MB.</p>
             <p>The count is for this comma only. If you use the same Cloudflare account for anything else, give this comma its own account or watch Cloudflare's usage page.</p>
           </details>
         </section>

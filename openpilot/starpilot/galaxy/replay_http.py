@@ -21,6 +21,25 @@ class ReplayHTTPError(Exception):
     self.code, self.message, self.status = code, message, status
 
 
+def media_args(args):
+  """The sessionId, clientId, epoch and sequence of one media request, checked; the clientId is still the browser's."""
+  if type(args) is not dict or set(args) != {'sessionId', 'clientId', 'epoch', 'sequence'}:
+    raise ValueError('Invalid replay query')
+  result = dict(args)
+  for key in ('epoch', 'sequence'):
+    value = result[key]
+    if type(value) is str and re.fullmatch(r'0|[1-9][0-9]{0,9}', value):
+      value = int(value)
+    if type(value) is not int or not 0 <= value < 10**10:
+      raise ValueError('Invalid replay media identity')
+    result[key] = value
+  if type(result['sessionId']) is not str or ID.fullmatch(result['sessionId']) is None:
+    raise ValueError('Invalid replay session')
+  if type(result['clientId']) is not str:
+    raise ValueError('Invalid replay client')
+  return result
+
+
 def default_request(payload):
   from openpilot.starpilot.replay.client import ReplayUnavailable, request_operation
   try:
@@ -42,10 +61,13 @@ class ReplayHTTP:
     return hmac.new(self.secret, token.encode() + generation + client_id.encode(), hashlib.sha256).hexdigest()[:32]
 
   def call(self, handler, identity, payload):
-    if handler.settings_session() != identity:
+    return self.owner_call(lambda: handler.settings_session() == identity, payload)
+
+  def owner_call(self, current, payload):
+    if not current():
       raise ReplayHTTPError('session_expired', 'Sign in to Galaxy', 401)
     result = self.request(payload)
-    if handler.settings_session() != identity:
+    if not current():
       raise ReplayHTTPError('session_expired', 'Sign in to Galaxy', 401)
     if type(result) is not dict or type(result.get('ok')) is not bool:
       raise ReplayHTTPError('owner_unavailable', 'Replay returned an unsupported response', 503)
@@ -90,13 +112,7 @@ class ReplayHTTP:
       if operation == 'export-download':
         self.download(handler, identity, args)
       elif operation == 'media':
-        for key in ('epoch', 'sequence'):
-          if not re.fullmatch(r'0|[1-9][0-9]{0,9}', args[key]):
-            raise ValueError('Invalid replay media identity')
-          args[key] = int(args[key])
-        if ID.fullmatch(args['sessionId']) is None:
-          raise ValueError('Invalid replay session')
-        self.media(handler, identity, args)
+        self.media(handler, identity, media_args(args))
       else:
         result = self.call(handler, identity, {'op': operation, **args})
         handler.json(200, result)
@@ -194,15 +210,15 @@ class ReplayHTTP:
       for fd in reversed(fds):
         os.close(fd)
 
-  def media(self, handler, identity, args):
+  def collect_media(self, current, args):
+    """Up to 1 MB of replay media from args' sequence as (bytes, next sequence); None while none is ready yet."""
     chunks, total, selected = [], 0, args['sequence']
     count = 1 if selected == 0 else 8
-    result = self.call(handler, identity, {'op': 'media', **args, 'count': count})
+    result = self.owner_call(current, {'op': 'media', **args, 'count': count})
     if result.get('available') is False:
       if result.get('code') in {'media_evicted', 'epoch_changed', 'media_epoch_changed'}:
         raise ReplayHTTPError(result['code'], 'Replay video changed; reconnect the video')
-      handler.json(202, {'available': False})
-      return
+      return None
     rows = [result] if selected == 0 else result.get('fragments')
     if type(rows) is not list or not 1 <= len(rows) <= count or any(type(row) is not dict for row in rows):
       raise ReplayHTTPError('invalid_media', 'Replay media batch is invalid', 503)
@@ -216,12 +232,29 @@ class ReplayHTTP:
       total += length
       selected += 1
     if not chunks:
-      handler.json(202, {'available': False})
-      return
+      return None
     # Recheck physical authority/session after file reads, before any video escapes.
-    confirmed = self.call(handler, identity, {'op': 'media', **args})
+    confirmed = self.owner_call(current, {'op': 'media', **args})
     if confirmed.get('available') is False:
       raise ReplayHTTPError(confirmed.get('code', 'media_evicted'), 'Replay video changed; reconnect the video')
+    return b''.join(chunks), selected
+
+  def media_live(self, current, args):
+    """True while args' session still owns offroad playback, checked before each part of a response is sent."""
+    status = self.owner_call(current, {'op': 'status', 'clientId': args['clientId']})
+    return bool(status.get('owned') and status.get('offroad') and status.get('mediaReady') is True and
+                status.get('state') in {'playing', 'paused', 'ended', 'buffering'} and
+                status.get('sessionId') == args['sessionId'] and status.get('epoch') == args['epoch'])
+
+  def media(self, handler, identity, args):
+    def current():
+      return handler.settings_session() == identity
+    batch = self.collect_media(current, args)
+    if batch is None:
+      handler.json(202, {'available': False})
+      return
+    data, selected = batch
+    total = len(data)
     handler.send_response(200)
     for key, value in {'Content-Type': 'video/mp4', 'Content-Length': str(total), 'Cache-Control': 'no-store',
                        'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
@@ -230,16 +263,13 @@ class ReplayHTTP:
     handler.end_headers()
     if handler.command == 'HEAD':
       return
-    data = b''.join(chunks)
     for offset in range(0, total, 64 * 1024):
       try:
-        status = self.call(handler, identity, {'op': 'status', 'clientId': args['clientId']})
+        live = self.media_live(current, args)
       except ReplayHTTPError:
         handler.close_connection = True
         return  # Headers were sent; retire the response instead of exposing stale bytes.
-      if (not status.get('owned') or not status.get('offroad') or status.get('mediaReady') is not True or
-          status.get('state') not in {'playing', 'paused', 'ended', 'buffering'} or
-          status.get('sessionId') != args['sessionId'] or status.get('epoch') != args['epoch']):
+      if not live:
         handler.close_connection = True
         return
       try:

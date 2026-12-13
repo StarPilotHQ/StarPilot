@@ -47,7 +47,7 @@ assert.equal(states.at(-1).path, "")
 live.wasLive = false
 peers[0].connectionState = "failed"
 peers[0].onconnectionstatechange()
-assert.match(states.at(-1).error, /add a Cloudflare relay/)
+assert.match(states.at(-1).error, /on the comma's network/)
 assert.ok(peers[0].closed)
 
 requests.length = 0
