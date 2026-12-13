@@ -39,7 +39,7 @@ def install_home():
       rl.draw_rectangle(0,0,536,240,rl.BLACK)
       if logo:
         drift=12*(1-logo/255)
-        image(skin('flash-eclipse'),267.5+drift,-87.5,455,227.5,rl.Color(255,255,255,round(153*logo/255)))
+        image(skin('flash-eclipse'),267.5+drift,-87.5,455,227.5,rl.Color(255,255,255,logo))
     def fit_size(text, size, width, role=FontRole.MEDIUM):
       while size>15 and self._measure(text,role,size).width>width:size-=1
       if self._measure(text,role,size).width>width:
