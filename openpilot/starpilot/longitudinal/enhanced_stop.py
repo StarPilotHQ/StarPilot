@@ -39,9 +39,12 @@ class StopTune:
   low_speed_hold_mps: float | None = None
   distance_control: bool = False
   distance_handoff: bool = False
+  model_approach_decel: float = MODEL_APPROACH_DECEL
 
 
 def vehicle_tune(fingerprint: str) -> StopTune:
+  if fingerprint == 'FORD_F_150_LIGHTNING_MK1':
+    return StopTune(model_approach_decel=1.0)
   if fingerprint in ('HYUNDAI_IONIQ_6', 'HYUNDAI_IONIQ_5_PE'):
     return StopTune(distance_control=True)
   if fingerprint == 'TOYOTA_CAMRY_TSS2':
@@ -434,7 +437,7 @@ class EnhancedStop:
         if tune.distance_control and self.stop_requested:
           self.distance = min(self.distance, terminal_distance)
         effective = self.distance + offset + tune.distance_bias_m
-        decel = SIGN_APPROACH_DECEL if frame.sign else MODEL_APPROACH_DECEL
+        decel = SIGN_APPROACH_DECEL if frame.sign else tune.model_approach_decel
         ceiling = math.sqrt(2 * decel * max(0, effective - tune.handoff_m))
         native_stop = ceiling <= .5
         if tune.distance_control:
@@ -452,7 +455,7 @@ class EnhancedStop:
         approach = horizon
         effective = approach + offset + tune.distance_bias_m
         if effective > tune.handoff_m:
-          ceiling = math.sqrt(2 * MODEL_APPROACH_DECEL * (effective - tune.handoff_m))
+          ceiling = math.sqrt(2 * tune.model_approach_decel * (effective - tune.handoff_m))
     self.previously_enabled = frame.enabled
     self.stop_requested = bool(self.forcing and (self.stop_requested or native_stop))
     if self.forcing and not self.episode_ns:

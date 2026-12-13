@@ -516,6 +516,15 @@ class ForceStopTests(unittest.TestCase):
         assert plan.speed_ceiling_mps is not None
         self.assertEqual(plan.should_stop, plan.speed_ceiling_mps <= .5)
 
+  def test_lightning_model_approach_ceiling_uses_its_own_decel(self):
+    for vehicle, decel in (('FORD_F_150_LIGHTNING_MK1', 1.0), ('OTHER', .65)):
+      with self.subTest(vehicle=vehicle):
+        self.owner.reset()
+        for tick in range(15):
+          plan = self.owner.step(frame(tick, horizon_m=60.), vehicle_tune(vehicle))
+        assert plan.speed_ceiling_mps is not None
+        self.assertAlmostEqual(plan.speed_ceiling_mps, math.sqrt(2 * decel * max(0., plan.tracked_distance_m - 6)))
+
   def test_current_platform_rules(self):
     self.assertEqual(vehicle_tune('TOYOTA_CAMRY_TSS2').handoff_m, 4.5)
     self.assertEqual(vehicle_tune('TOYOTA_CAMRY_TSS2').distance_bias_m, 6.)
