@@ -591,6 +591,7 @@ class CarController(CarControllerBase):
     self.bp = BluePilotLateral(CP, self.packer, self.CAN)  # BluePilot
     # StarPilot's openpilot side attaches the per-frame BluePilot inputs and settings (controller_extensions.py)
     self.bluepilot_inputs = None
+    self.ford_radar_inputs = None
     self.stock_cruise_button = FordStockCruiseButton()
     self.lat_ui_owned = False
     self.hands_free_cluster_input = None
@@ -620,6 +621,8 @@ class CarController(CarControllerBase):
   def update(self, CC, CS, now_nanos):
     can_sends = []
     frame_inputs = self.bluepilot_inputs.update() if self.bluepilot_inputs is not None else FrameInputs()
+    if self.ford_radar_inputs is not None:
+      self.ford_radar_inputs.update()
     bp_active = self.bp.update(frame_inputs, self.frame)  # BluePilot
     if self.hands_free_cluster_input is not None:
       self.hands_free_cluster_input.update()
@@ -756,9 +759,8 @@ class CarController(CarControllerBase):
           fcw=fcw_alert or CS.out.stockFcw or CS.out.stockAeb,
         )
 
-      accel_max = ACCEL_MAX_TAKEOFF if self.CP.carFingerprint in FORD_EV_CARS else CarControllerParams.ACCEL_MAX
-      accel = float(np.clip(accel, CarControllerParams.ACCEL_MIN, accel_max))
-      gas = float(np.clip(gas, CarControllerParams.ACCEL_MIN, accel_max))
+      accel = float(np.clip(accel, CarControllerParams.ACCEL_MIN, ACCEL_MAX_TAKEOFF))
+      gas = float(np.clip(gas, CarControllerParams.ACCEL_MIN, ACCEL_MAX_TAKEOFF))
       manual_turn_coast = False
       if CC.longActive:
         gas = self.rpm_shift_guard.update(
@@ -793,15 +795,16 @@ class CarController(CarControllerBase):
             long_active=bool(CC.longActive), stopping=stopping, standstill=bool(CS.out.standstill),
             gas_pressed=bool(CS.out.gasPressed), brake_pressed=bool(CS.out.brakePressed),
           )
-        radar_valid = bool(getattr(self.bluepilot_inputs, "radar_valid", False)) if self.bluepilot_inputs is not None else False
-        lead_one = getattr(self.bluepilot_inputs, "lead_one", None) if radar_valid else None
-        lead_two = getattr(self.bluepilot_inputs, "lead_two", None) if radar_valid else None
+        radar_src = self.ford_radar_inputs if self.ford_radar_inputs is not None else self.bluepilot_inputs
+        radar_valid = bool(getattr(radar_src, "radar_valid", False)) if radar_src is not None else False
+        lead_one = getattr(radar_src, "lead_one", None) if radar_valid else None
+        lead_two = getattr(radar_src, "lead_two", None) if radar_valid else None
         gas, accel = apply_ford_standstill_breakaway_gas(
           gas, accel, float(actuators.accel), self.CP.carFingerprint,
           long_active=bool(CC.longActive), stopping=stopping, standstill=bool(CS.out.standstill),
           brake_pressed=bool(CS.out.brakePressed), gas_pressed=bool(CS.out.gasPressed),
           fcw_active=bool(fcw_alert or CS.out.stockFcw or CS.out.stockAeb),
-          lead_one=lead_one, lead_two=lead_two, radar_valid=radar_valid, accel_max=accel_max,
+          lead_one=lead_one, lead_two=lead_two, radar_valid=radar_valid, accel_max=ACCEL_MAX_TAKEOFF,
         )
 
       else:
@@ -830,7 +833,9 @@ class CarController(CarControllerBase):
           self.bp_speed_allow = True
         elif v_mph < 24.0:
           self.bp_speed_allow = False
-        lead = getattr(self.bluepilot_inputs, "lead_one", None) if self.bluepilot_inputs is not None else None
+        radar_src = self.ford_radar_inputs if self.ford_radar_inputs is not None else self.bluepilot_inputs
+        lead = (getattr(radar_src, "lead_one", None)
+                if radar_src is not None and getattr(radar_src, "radar_valid", False) else None)
         fcw_active = bool(fcw_alert or CS.out.stockFcw or CS.out.stockAeb)
         if (not CC.longActive or CS.out.gasPressed or CS.out.brakePressed or
             CS.out.leftBlinker or CS.out.rightBlinker or stopping or fcw_active):

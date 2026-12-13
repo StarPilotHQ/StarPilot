@@ -146,6 +146,67 @@ class TestCreepCompensation(unittest.TestCase):
       self.assertEqual(parser.vl['ACCDATA']['AccBrkPrchg_B_Rq'], 1)
       self.assertEqual(parser.vl['ACCDATA']['AccBrkDecel_B_Rq'], 1)
 
+  def test_ford_ice_preserves_opt_in_takeoff_accel_and_wired_guards(self):
+    from opendbc.can import CANPacker
+    candidate = CAR.FORD_F_150_MK14
+    fingerprint = gen_empty_fingerprint()
+    fingerprint[0][0x5A] = 8
+    fingerprint[2].update({0x3D6: 8, 0x186: 8})
+    cp = CarInterface.get_params(candidate, fingerprint, [], True, False, False)
+    state = CarState(cp)
+    parsers = state.get_can_parsers(cp)
+    state.update(parsers)  # register lazy CANParser messages (matches card startup)
+    packer = CANPacker(DBC[candidate][Bus.pt])
+    # Feed real CAN frames for EngVehicleSpThrottle (RPM=3600) and Lane_Assist_Data3_FD1 (LatCtlLim_D_Stat=2)
+    eng_msg = packer.make_can_msg("EngVehicleSpThrottle", 0, {"EngAout_N_Actl": 3600.0, "ApedPos_Pc_ActlArb": 0.0})
+    lka3_msg = packer.make_can_msg("Lane_Assist_Data3_FD1", 0, {"LatCtlLim_D_Stat": 2, "LatCtlSte_D_Stat": 2})
+    parsers[Bus.pt].update([(20_000_000, [eng_msg, lka3_msg])])
+    state.update(parsers)
+    self.assertAlmostEqual(state.engine_rpm, 3600.0, delta=4.0)
+    self.assertEqual(state.lat_ctl_lim_stat, 2)
+
+    controller = CarController(DBC[candidate], cp)
+    parser = CANParser(DBC[candidate][Bus.pt], [('ACCDATA', 50)], controller.CAN.main)
+    # Above 6 m/s with normal RPM and no EPS limit: opt-in takeoff request (3.0 m/s^2) is preserved (not clipped to 2.0)
+    state.engine_rpm = 1800.0
+    state.lat_ctl_lim_stat = 0
+    command = structs.CarControl(longActive=True, latActive=True, orientationNED=[0., 0., 0.])
+    command.actuators.accel = 3.0
+    command.actuators.curvature = 0.0
+    command.actuators.longControlState = 'pid'
+    state.out = structs.CarState(canValid=True, vEgo=10., vEgoRaw=10.).as_reader()
+    controller.frame = 0
+    _, messages = controller.update(command.as_reader(), state, 20_000_000)
+    parser.update([(20_000_000, [msg for msg in messages if msg[0] == 0x186])])
+    self.assertGreater(parser.vl['ACCDATA']['AccPrpl_A_Rq'], 2.5)
+
+    # With EPS LimitReached (lat_ctl_lim_stat == 2) in a curve, coast guard drops propulsion to INACTIVE_GAS (-5.0)
+    state.lat_ctl_lim_stat = 2
+    command.actuators.accel = 1.2
+    command.actuators.curvature = 0.005
+    controller.frame = 2
+    _, messages = controller.update(command.as_reader(), state, 40_000_000)
+    parser.update([(40_000_000, [msg for msg in messages if msg[0] == 0x186])])
+    self.assertLess(parser.vl['ACCDATA']['AccPrpl_A_Rq'], -4.0)
+
+    # Standstill breakaway activates when wired radar reports clear road, and bails out with close stopped lead
+    state.lat_ctl_lim_stat = 0
+    controller.eps_turn_coast_guard.reset()
+    controller.ford_radar_inputs = SimpleNamespace(update=lambda: None, radar_valid=True, lead_one=None, lead_two=None)
+    command.actuators.accel = 0.5
+    command.actuators.curvature = 0.0
+    state.out = structs.CarState(canValid=True, vEgo=0., vEgoRaw=0., standstill=True).as_reader()
+    controller.frame = 4
+    _, messages = controller.update(command.as_reader(), state, 60_000_000)
+    parser.update([(60_000_000, [msg for msg in messages if msg[0] == 0x186])])
+    self.assertGreater(parser.vl['ACCDATA']['AccPrpl_A_Rq'], 0.70)
+
+    controller.ford_radar_inputs = SimpleNamespace(update=lambda: None, radar_valid=True, lead_one=(4.0, 0.0, 0.0), lead_two=None)
+    controller.frame = 6
+    _, messages = controller.update(command.as_reader(), state, 80_000_000)
+    parser.update([(80_000_000, [msg for msg in messages if msg[0] == 0x186])])
+    self.assertLess(parser.vl['ACCDATA']['AccPrpl_A_Rq'], 0.60)
+
 
 if __name__ == '__main__':
   unittest.main()

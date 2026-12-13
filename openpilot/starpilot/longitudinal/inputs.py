@@ -92,6 +92,10 @@ class LongitudinalInputs:
     self.toyota_pedal_resume = supports_standstill_resume(self.CP)
     self.toyota_sienna_production = toyota_production and str(self.CP.carFingerprint) == SIENNA_4G
     self.ioniq6_start_enabled = ioniq6_start_eligible(self.CP)
+    self.ford_pcm_resume = bool(
+      self.CP.brand == "ford" and self.CP.openpilotLongitudinalControl and self.CP.autoResumeSng and
+      not (self.CP.passive or self.CP.dashcamOnly or self.CP.notCar)
+    )
     self.force_stop_distance_braking = distance_braking_eligible(self.CP)
     gm_policy = gm_pedal_policy_for(self.CP)
     self.gm_start_enabled = gm_policy is not None and gm_policy.friction_variant
@@ -134,6 +138,9 @@ class LongitudinalInputs:
     if self.ioniq6_start_enabled:
       self.ioniq6_boot_offset_ns: int | None = None
       self.ioniq6_source_floor_ns = 0
+    if self.ford_pcm_resume:
+      self.ford_boot_offset_ns: int | None = None
+      self.ford_source_floor_ns = 0
 
   @property
   def sm(self):
@@ -144,7 +151,8 @@ class LongitudinalInputs:
     if self.force_stop_distance_braking:
       return ['radarState', 'deviceState', 'starpilotLongitudinalPlan'] + (['slcState'] if self.ev9_long_enabled else [])
     if (self.toyota_sienna_replay or self.toyota_sienna_production or self.toyota_corolla_stop or
-        self.ioniq6_start_enabled or self.gm_start_enabled or self.gm_volt_enabled or self.gm_euv_enabled or
+        self.ioniq6_start_enabled or getattr(self, 'ford_pcm_resume', False) or
+        self.gm_start_enabled or self.gm_volt_enabled or self.gm_euv_enabled or
         self.gm_cc_enabled or self.gm_cc_stop_enabled or self.gm_ascm_enabled or self.gm_suburban_enabled or self.bolt_cruise_settle):
       return ['radarState', 'deviceState'] + (['slcState'] if self.gm_start_enabled or self.ev9_long_enabled else [])
     if self.ev9_long_enabled:
@@ -193,7 +201,13 @@ class LongitudinalInputs:
     cc_evidence = (self.gm_cc_evidence if self.gm_cc_enabled else self._gm_cc_evidence()
                    if self.gm_cc_stop_enabled and active else None)
     volt_observation = self._gm_volt_observation() if self.gm_volt_enabled and active else None
+    ford_leads = None
+    if getattr(self, 'ford_pcm_resume', False) and active:
+      cs = self.sm['carState']
+      if cs.standstill and cs.cruiseState.standstill:
+        ford_leads = self._ford_leads()
     return LongitudinalContext(
+      leads=ford_leads,
       experimental_mode=bool(self.sm['selfdriveState'].experimentalMode) if self.sm.all_checks(['selfdriveState']) else None,
       start_evidence=self._ioniq6_start_evidence() if self.ioniq6_start_enabled else None,
       gm_start_evidence=self._gm_start_evidence() if self.gm_start_enabled and active else None,
@@ -294,6 +308,12 @@ class LongitudinalInputs:
     if not (self.toyota_sienna_replay or self.toyota_sienna_production or self.toyota_corolla_stop):
       return None
     result = self._qualified_radar_leads('toyota_boot_offset_ns', 'toyota_source_floor_ns')
+    return result[0] if result is not None else None
+
+  def _ford_leads(self):
+    if not getattr(self, 'ford_pcm_resume', False):
+      return None
+    result = self._qualified_radar_leads('ford_boot_offset_ns', 'ford_source_floor_ns')
     return result[0] if result is not None else None
 
   def _qualified_radar_leads(self, offset_name: str, floor_name: str):

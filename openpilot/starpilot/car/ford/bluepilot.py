@@ -81,6 +81,44 @@ def encode(value) -> bytes:
   return (b"1" if value else b"0") if isinstance(value, bool) else str(value).encode()
 
 
+def _extract_radar_leads(sm) -> tuple[bool, tuple[float, float, float] | None, tuple[float, float, float] | None]:
+  """Read fresh, fault-free radarState leadOne/leadTwo tuples; fails closed when unavailable."""
+  seen = getattr(sm, "seen", None)
+  radar_seen = bool(seen.get("radarState", False)) if isinstance(seen, dict) else False
+  alive = getattr(sm, "alive", None)
+  radar_alive = bool(alive.get("radarState", True)) if isinstance(alive, dict) else True
+  valid = getattr(sm, "valid", None)
+  radar_valid_map = bool(valid.get("radarState", True)) if isinstance(valid, dict) else True
+  if not (radar_seen and radar_alive and radar_valid_map):
+    return False, None, None
+  rs = sm["radarState"]
+  errors = getattr(rs, "radarErrors", None)
+  if errors is not None and (
+    getattr(errors, "canError", False) or getattr(errors, "radarFault", False) or
+    getattr(errors, "wrongConfig", False) or getattr(errors, "radarUnavailableTemporary", False)
+  ):
+    return False, None, None
+  lead = getattr(rs, "leadOne", None)
+  lead_one = (float(lead.dRel), float(lead.vRel), float(lead.vLead)) if (lead is not None and lead.present) else None
+  lead2 = getattr(rs, "leadTwo", None)
+  lead_two = (float(lead2.dRel), float(lead2.vRel), float(lead2.vLead)) if (lead2 is not None and lead2.present) else None
+  return True, lead_one, lead_two
+
+
+class FordRadarInputs:
+  """Card-owned radarState lead feed for Ford openpilot longitudinal launch and following guards."""
+
+  def __init__(self):
+    self.sm = messaging.SubMaster(["radarState"])
+    self.radar_valid = False
+    self.lead_one: tuple[float, float, float] | None = None
+    self.lead_two: tuple[float, float, float] | None = None
+
+  def update(self) -> None:
+    self.sm.update(0)
+    self.radar_valid, self.lead_one, self.lead_two = _extract_radar_leads(self.sm)
+
+
 class BluePilotInputs:
   """Card-owned: this frame's model and vehicle-parameter inputs, and the per-frame settings (BP_LATERAL_PARAMS)."""
 
@@ -89,9 +127,12 @@ class BluePilotInputs:
     self.cp = cp
     self.controller_choice = FordController.BLUEPILOT_CURVATURE
     self.current_inputs_valid = False
+    self.radar_valid = False
+    self.lead_one: tuple[float, float, float] | None = None
+    self.lead_two: tuple[float, float, float] | None = None
     self._model_packet = None
     self._model_arrays: dict[str, list[float]] = {}
-    self.sm = messaging.SubMaster(["modelV2", "vehicleParameters", "lateralDelay"])
+    self.sm = messaging.SubMaster(["modelV2", "vehicleParameters", "lateralDelay", "radarState"])
     self.frames = 0
     self.settings = []
     self.unknown_keys = set()
@@ -130,6 +171,7 @@ class BluePilotInputs:
     if self.frames % SETTINGS_REFRESH_FRAMES == 0:
       self.controller_choice, self.settings = self.pending_settings
     self.frames += 1
+    self.radar_valid, self.lead_one, self.lead_two = _extract_radar_leads(self.sm)
 
     frame = FrameInputs(params=self.settings)
     li, md, vp = frame.lateralInputs, self.sm["modelV2"], self.sm["vehicleParameters"]
