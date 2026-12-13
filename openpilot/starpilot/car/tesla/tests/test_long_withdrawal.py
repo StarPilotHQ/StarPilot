@@ -29,7 +29,8 @@ def snapshot(cp, stamp, native, *, combined, names=(), controls_allowed=True, se
   events = message('onroadEvents', stamp, len(names))
   for event, name in zip(events.onroadEvents, names, strict=True):
     event.name = name
-    event.userDisable = name != 'controlsMismatch'
+    event.userDisable = name not in ('controlsMismatch', 'steerTempUnavailable')
+    event.softDisable = name == 'steerTempUnavailable'
     event.immediateDisable = name == 'controlsMismatch'
   return Peers([wire.as_reader(), axis.as_reader(), pandas.as_reader(), events.as_reader()])
 
@@ -70,7 +71,7 @@ def test_cruise_withdrawal_retains_only_the_live_tesla_lateral_grant(screen, bra
     assert decision.lateral_active and not decision.longitudinal_active
 
 
-@pytest.mark.parametrize('fault', [None, 'no_brake', 'brake_disarm', 'steering_override', 'controlsMismatch', 'wrong_panda', 'expired', 'native_first'])
+@pytest.mark.parametrize('fault', [None, 'no_brake', 'brake_disarm', 'steering_override', 'controlsMismatch', 'wrong_panda', 'expired', 'native_first', 'eps_pause'])
 def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault):
   cp = screen_params(CAR.TESLA_MODEL_3, harness=False, long=True)
   apply_modern_aol(cp, True, False, fault == 'brake_disarm')
@@ -112,7 +113,7 @@ def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault)
     native_stamp += 10_000_000
     peers = snapshot(cp, native_stamp, denied, combined=False, controls_allowed=False, sequence=4,
                      names=names, lateral_active=False)
-  rejected = fault not in (None, 'expired', 'native_first')
+  rejected = fault not in (None, 'expired', 'native_first', 'eps_pause')
   assert feedback.observe(peers, cp, cs, native_stamp, intent_producer_session='card') is rejected
   if rejected:
     assert not feedback.tesla_brake_native_ns
@@ -122,6 +123,17 @@ def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault)
   decision = decide_axes(standard_lateral=False, standard_longitudinal=False, intent=intent, native=denied, car_state=cs,
     initialized=True, model_ready=True, no_entry=False, immediate_disable=False, dm_lockout=False, pause_brake_mps=0.)
   assert decision.desired_lateral and not decision.lateral_active and not decision.longitudinal_active
+
+  if fault == 'eps_pause':
+    inhibited = native_stamp + 20_000_000
+    cs.steerFaultTemporary = True
+    eps = replace(denied, observedMonoTime=inhibited, validUntilMonoTime=inhibited+200_000_000,
+                  sourcePandaStatesMonoTime=inhibited)
+    peers = snapshot(cp, inhibited, eps, combined=False, controls_allowed=False,
+                     names=names+('steerTempUnavailable',), sequence=4, lateral_active=False)
+    assert not feedback.observe(peers, cp, cs, inhibited, intent_producer_session='card')
+    assert feedback.tesla_brake_native_ns == inhibited
+    cs.steerFaultTemporary = False
 
   cs.brakePressed = False
   if fault == 'expired':

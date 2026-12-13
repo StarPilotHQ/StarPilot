@@ -57,6 +57,20 @@ def test_brake_choice_frozen_and_live_settings_optout(brake_disengage):
   assert not owner.allowed_latch
 
 
+def test_braked_cruise_off_keeps_only_existing_intent():
+  owner = intent()
+  owner.update(state(available=False, brake=True).as_reader())
+  assert not owner.allowed_latch
+  owner.update(state().as_reader())
+  assert owner.allowed_latch
+  owner.update(state(available=False, brake=True).as_reader())
+  assert owner.allowed_latch
+  owner.update(state(available=False).as_reader())
+  assert not owner.allowed_latch
+  owner.update(state().as_reader())
+  assert not owner.allowed_latch
+
+
 def test_expired_native_permission_and_cancel_require_new_intent():
   owner = intent()
   owner.update(state(available=False).as_reader(), now_ns=1)

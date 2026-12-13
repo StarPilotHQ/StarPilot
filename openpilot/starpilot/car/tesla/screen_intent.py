@@ -16,12 +16,15 @@ class TeslaScreenCardIntent(AolCardIntent):
     self.screen_held = False
 
   def update(self, CS, **kwargs):
+    was_armed = self.allowed_latch
     filtered = structs.CarState(**CS.to_dict())
     filtered.buttonEvents = [structs.CarState.ButtonEvent(**event.to_dict()) for event in CS.buttonEvents
                              if event.type != ButtonType.lkas]
     super().update(filtered.as_reader(), **kwargs)
     engaged = bool(CS.cruiseState.enabled)
-    available = bool(CS.cruiseState.available)
+    available = bool(CS.cruiseState.available or
+                     (CS.brakePressed and not self.brake_disengage and was_armed and self.previous_available and
+                      CS.gearShifter == structs.CarState.GearShifter.drive))
     # Stock cruise availability does not revoke an explicit screen selection.
     if (engaged and not self.previous_enabled) or (self.previous_available and not available and not CS.brakePressed and
                                                   (not self.screen_enabled or self.screen_override is not True)):

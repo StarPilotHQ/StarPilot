@@ -46,9 +46,9 @@ def ordinary_axis_request_allowed(cp, state):
               state.canValid and not state.canTimeout and not state.steerFaultPermanent)
 
 
-def _long_withdrawal_ready(cp, state, *, allow_gas=False):
+def _long_withdrawal_ready(cp, state, *, allow_gas=False, allow_temporary_steering=False):
   return bool(modern_aol_qualified(cp, marked_only=True) and cp.openpilotLongitudinalControl and
-    state.canValid and not state.canTimeout and not (state.steerFaultTemporary or state.steerFaultPermanent or state.steeringDisengage or
+    state.canValid and not state.canTimeout and not (state.steerFaultTemporary and not allow_temporary_steering or state.steerFaultPermanent or state.steeringDisengage or
       state.accFaulted or state.doorOpen or state.seatbeltUnlatched or state.vehicleSensorsInvalid or state.regenBraking) and
     (not state.gasPressed or allow_gas and not state.brakePressed) and
     state.gearShifter == structs.CarState.GearShifter.drive and
@@ -64,11 +64,13 @@ def brake_availability_pause(feedback, sm, cp, state, axis, now_ns, *, latched, 
   from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS
   from openpilot.starpilot.aol.transport_pause import _configured_transport_native
 
-  # Retain only the established driver latch. Panda still grants or denies steering.
+  # Keep an established brake transition armed during a recoverable EPS inhibit.
+  eps_pause = bool(feedback.tesla_brake_pause_ns and state.brakePressed and
+                   not state.cruiseState.available and state.steerFaultTemporary)
   if (not latched or feedback.failed or feedback.paused or feedback.pending_event or not feedback.session or
       str(axis.sessionId) != feedback.session or not producer or producer != feedback.availability_producer or
       axis.intentProducerSessionId != producer or axis.intentIntegrityEpoch != feedback.availability_epoch or
-      not feedback.lateral_inventory or not _long_withdrawal_ready(cp, state) or state.cruiseState.enabled or
+      not feedback.lateral_inventory or not _long_withdrawal_ready(cp, state, allow_temporary_steering=eps_pause) or state.cruiseState.enabled or
       int(cp.safetyConfigs[0].safetyParam) & TeslaSafetyFlags.AOL_SCREEN_DISENGAGE_ON_BRAKE or
       any(event.pressed for event in state.buttonEvents) or
       str(axis.faultReason) != 'none' or not axis.nativeAcknowledged or not axis.desiredLateral or
@@ -79,8 +81,10 @@ def brake_availability_pause(feedback, sm, cp, state, axis, now_ns, *, latched, 
   events = log.OnroadEvent.EventName
   event_ns = int(sm.logMonoTime['onroadEvents'])
   if (not all(status['onroadEvents'] for status in (sm.seen, sm.valid, sm.alive)) or not 0 < event_ns <= now_ns or now_ns - event_ns > 1_500_000_000 or
-      any(e.immediateDisable or e.softDisable or e.userDisable and
-          e.name not in (events.pedalPressed, events.pcmDisable, events.wrongCarMode) for e in sm['onroadEvents'])):
+      any(e.immediateDisable or (e.softDisable or e.userDisable) and
+          not (eps_pause and e.name == events.steerTempUnavailable) and
+          (e.softDisable or e.name not in (events.pedalPressed, events.pcmDisable, events.wrongCarMode))
+          for e in sm['onroadEvents'])):
     return False
   native = _configured_transport_native(sm, cp, feedback.session, now_ns, require_longitudinal=False,
                                         allow_restricted_lateral=True)
