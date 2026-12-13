@@ -96,8 +96,10 @@ def _curv_bin_name(abs_k: float) -> str | None:
 class PlantSysIdAccumulator:
   """Single-pass streaming plant system-ID collector for rlog/qlog routes."""
 
-  def __init__(self) -> None:
+  def __init__(self, *, main_bus: int | None = None) -> None:
     # Ford CAN command & telemetry counters
+    self._main_bus: int | None = int(main_bus) if main_bus is not None else None
+    self._detected_main_bus: int | None = self._main_bus
     self._steer_addr: int | None = None
     self._is_canfd: bool = False
     self._last_tx_t: float | None = None
@@ -139,13 +141,13 @@ class PlantSysIdAccumulator:
     self._last_fopdt_t: float = -1e9
     n_grid = len(FOPDT_L_MS) * len(FOPDT_TAU_MS)
     self._fopdt_c1_states: list[float] = [0.0] * n_grid
-    # [n, sum_f2, sum_fk, sum_k2]
-    self._fopdt_c1_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
-    self._fopdt_subhwy_str_c1_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
-    self._fopdt_hwy_str_c1_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
+    # [n, sum_st, sum_k, sum_st2, sum_stk, sum_k2]
+    self._fopdt_c1_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
+    self._fopdt_subhwy_str_c1_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
+    self._fopdt_hwy_str_c1_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
     self._fopdt_des_states: list[float] = [0.0] * n_grid
-    self._fopdt_des_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
-    self._fopdt_subhwy_str_des_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
+    self._fopdt_des_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
+    self._fopdt_subhwy_str_des_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
     self._delay_subhwy_samples: list[float] = []
     self._delay_hwy_samples: list[float] = []
 
@@ -181,9 +183,9 @@ class PlantSysIdAccumulator:
     self._min_neg_a_ego: float = 0.0
 
     # Lane-centering bias & road-roll profile: suburban (11-21 m/s) vs highway (>=22 m/s)
-    # [n, sum_c_cm, sum_c2_cm2, sum_roll_deg, sum_lc_mrad]
-    self._lc_suburban: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
-    self._lc_highway: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    # [n, sum_c_cm, sum_c2_cm2, n_roll, sum_roll_deg, n_lc, sum_lc_mrad]
+    self._lc_suburban: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    self._lc_highway: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
     # Per-segment latest carState kinematics
     self._v_ego: float = 0.0
@@ -193,6 +195,23 @@ class PlantSysIdAccumulator:
     self._a_ego: float = 0.0
     self._gas_pressed: bool = False
     self._brake_pressed: bool = False
+
+  def set_main_bus(self, main_bus: int) -> None:
+    """Explicitly bind the Ford main powertrain CAN bus (e.g. CanBus(CP).main = 0 or 4)."""
+    bus = int(main_bus)
+    self._main_bus = bus
+    self._detected_main_bus = bus
+
+  def _accept_main_bus(self, src: int) -> bool:
+    if self._main_bus is not None:
+      return src == self._main_bus
+    if self._detected_main_bus is not None:
+      return src == self._detected_main_bus
+    # Ford CanBus.main is always offset by a multiple of 4 (0, 4, 8, ...); radar=+1, camera=+2.
+    if src >= 0 and (src % 4) == 0:
+      self._detected_main_bus = src
+      return True
+    return False
 
   def start_segment(self) -> None:
     self._last_tx_t = None
@@ -319,13 +338,15 @@ class PlantSysIdAccumulator:
     if acc is None:
       return
     c_cm = center_m * 100.0
-    roll_deg = math.degrees(roll_rad) if (roll_rad is not None and math.isfinite(roll_rad) and abs(roll_rad) < 0.5) else 0.0
-    lc_mrad = (lc_curv * 1000.0) if (lc_curv is not None and math.isfinite(lc_curv) and abs(lc_curv) < 0.02) else 0.0
     acc[0] += 1.0
     acc[1] += c_cm
     acc[2] += c_cm * c_cm
-    acc[3] += roll_deg
-    acc[4] += lc_mrad
+    if roll_rad is not None and math.isfinite(roll_rad) and abs(roll_rad) < 0.5:
+      acc[3] += 1.0
+      acc[4] += math.degrees(roll_rad)
+    if lc_curv is not None and math.isfinite(lc_curv) and abs(lc_curv) < 0.02:
+      acc[5] += 1.0
+      acc[6] += lc_curv * 1000.0
 
   def observe_sendcan(self, t_s: float, can_msgs: Any) -> None:
     for msg in can_msgs:
@@ -333,7 +354,7 @@ class PlantSysIdAccumulator:
       if addr not in (FORD_LMC_ADDR, FORD_LMC2_ADDR):
         continue
       src = int(getattr(msg, "src", 0))
-      if src != 0:
+      if not self._accept_main_bus(src):
         continue
       dat = bytes(getattr(msg, "dat", b""))
       decoded = decode_ford_steer_cmd(addr, dat)
@@ -367,7 +388,7 @@ class PlantSysIdAccumulator:
       addr = int(getattr(msg, "address", 0))
       if addr not in self._can_presence:
         continue
-      if int(getattr(msg, "src", 0)) != 0:
+      if not self._accept_main_bus(int(getattr(msg, "src", 0))):
         continue
       dat = bytes(getattr(msg, "dat", b""))
       if len(dat) < 8:
@@ -616,37 +637,55 @@ class PlantSysIdAccumulator:
         if acc_curve and abs_st >= 0.0002:
           acc = accs[idx]
           acc[0] += 1.0
-          acc[1] += st * st
-          acc[2] += st * actual_curv
-          acc[3] += k2
+          acc[1] += st
+          acc[2] += actual_curv
+          acc[3] += st * st
+          acc[4] += st * actual_curv
+          acc[5] += k2
         if acc_subhwy_str and abs_st >= 0.00008:
           acc_s = subhwy_str_accs[idx]  # type: ignore[index]
           acc_s[0] += 1.0
-          acc_s[1] += st * st
-          acc_s[2] += st * actual_curv
-          acc_s[3] += k2
+          acc_s[1] += st
+          acc_s[2] += actual_curv
+          acc_s[3] += st * st
+          acc_s[4] += st * actual_curv
+          acc_s[5] += k2
         if acc_hwy_str and abs_st >= 0.00006:
           acc_h = hwy_str_accs[idx]  # type: ignore[index]
           acc_h[0] += 1.0
-          acc_h[1] += st * st
-          acc_h[2] += st * actual_curv
-          acc_h[3] += k2
+          acc_h[1] += st
+          acc_h[2] += actual_curv
+          acc_h[3] += st * st
+          acc_h[4] += st * actual_curv
+          acc_h[5] += k2
 
   @staticmethod
-  def _best_fopdt(accs: list[list[float]], signal_name: str) -> dict[str, Any] | None:
+  def _best_fopdt(
+    accs: list[list[float]],
+    signal_name: str,
+    *,
+    min_std_k: float = 0.00025,
+    min_std_st: float = 0.00015,
+  ) -> dict[str, Any] | None:
     n_tau = len(FOPDT_TAU_MS)
     scored: list[tuple[float, int, int, float, int]] = []
     for li, l_ms in enumerate(FOPDT_L_MS):
       for ti, tau_ms in enumerate(FOPDT_TAU_MS):
         acc = accs[li * n_tau + ti]
         n = int(acc[0])
-        if n < 30 or acc[1] <= 1e-12 or acc[3] <= 1e-12:
+        if n < 30:
           continue
-        r = acc[2] / math.sqrt(acc[1] * acc[3])
-        if r <= 0.0:
+        mean_st = acc[1] / n
+        mean_k = acc[2] / n
+        var_st = acc[3] - acc[1] * mean_st
+        var_k = acc[5] - acc[2] * mean_k
+        cov = acc[4] - acc[1] * mean_k
+        if var_st <= 1e-12 or var_k <= 1e-12 or cov <= 0.0:
           continue
-        r2 = min(1.0, r * r)
-        gain = acc[2] / acc[1]
+        if math.sqrt(var_st / n) < min_std_st or math.sqrt(var_k / n) < min_std_k:
+          continue
+        r2 = min(1.0, (cov * cov) / (var_st * var_k))
+        gain = cov / var_st
         scored.append((r2, l_ms, tau_ms, gain, n))
     if not scored:
       return None
@@ -740,9 +779,15 @@ class PlantSysIdAccumulator:
     # 3. FOPDT (L, tau) fit: curve open/closed-loop + straightaway sub-highway & highway splits
     fopdt_c1 = self._best_fopdt(self._fopdt_c1_acc, "ford_c1_over_v")
     fopdt_des = self._best_fopdt(self._fopdt_des_acc, "desired_curv")
-    fopdt_subhwy_str_c1 = self._best_fopdt(self._fopdt_subhwy_str_c1_acc, "ford_c1_over_v_subhwy_straight")
-    fopdt_hwy_str_c1 = self._best_fopdt(self._fopdt_hwy_str_c1_acc, "ford_c1_over_v_hwy_straight")
-    fopdt_subhwy_str_des = self._best_fopdt(self._fopdt_subhwy_str_des_acc, "desired_curv_subhwy_straight")
+    fopdt_subhwy_str_c1 = self._best_fopdt(
+      self._fopdt_subhwy_str_c1_acc, "ford_c1_over_v_subhwy_straight", min_std_k=0.00005, min_std_st=0.00004,
+    )
+    fopdt_hwy_str_c1 = self._best_fopdt(
+      self._fopdt_hwy_str_c1_acc, "ford_c1_over_v_hwy_straight", min_std_k=0.00004, min_std_st=0.00003,
+    )
+    fopdt_subhwy_str_des = self._best_fopdt(
+      self._fopdt_subhwy_str_des_acc, "desired_curv_subhwy_straight", min_std_k=0.00005, min_std_st=0.00004,
+    )
     if fopdt_c1 is not None:
       out["fopdtOpenLoop"] = fopdt_c1
     if fopdt_des is not None:
@@ -794,13 +839,18 @@ class PlantSysIdAccumulator:
       if n >= 20:
         mean_c = acc[1] / n
         var_c = max(0.0, (acc[2] / n) - mean_c * mean_c)
-        lc_prof[label] = {
+        entry: dict[str, Any] = {
           "n": n,
           "centerMeanCm": round(mean_c, 2),
           "centerStdCm": round(math.sqrt(var_c), 2),
-          "rollMeanDeg": round(acc[3] / n, 2),
-          "lcMeanMrad": round(acc[4] / n, 4),
         }
+        n_roll = int(acc[3])
+        if n_roll > 0:
+          entry["rollMeanDeg"] = round(acc[4] / n_roll, 2)
+        n_lc = int(acc[5])
+        if n_lc > 0:
+          entry["lcMeanMrad"] = round(acc[6] / n_lc, 4)
+        lc_prof[label] = entry
     if lc_prof:
       out["laneCenteringProfile"] = lc_prof
 

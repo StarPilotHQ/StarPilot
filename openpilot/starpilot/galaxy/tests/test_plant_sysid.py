@@ -150,6 +150,83 @@ class TestPlantSysId(unittest.TestCase):
     summary2 = acc.finalize()
     self.assertEqual(summary2["canControl"]["epsDeniedCount"], 1)
 
+  def test_configured_and_auto_detected_offset_main_bus(self):
+    lmc2_dat = _pack_lmc2(mode=1, c1=0.04, c2=0.0, c3=0.0)
+    lka3_active = bytes([0, 0, 2, 0, 1, 0, 0, 0])  # ste=2, lim=1
+
+    # Explicit main_bus=4 accepts bus 4 and rejects bus 0 & bus 6 (camera)
+    acc = PlantSysIdAccumulator(main_bus=4)
+    acc.start_segment()
+    for i in range(30):
+      t = i * 0.05
+      acc.observe_car_state(t, v_ego=20.0, yaw_rate=-0.04, steering_angle_deg=-15.0,
+                            standstill=False, a_ego=0.0, gas_pressed=False, brake_pressed=False)
+      acc.observe_sendcan(t, [
+        SimpleNamespace(address=FORD_LMC_ADDR, src=0, dat=_pack_lmc(mode=1, c1=0.09, c2=0.0, c3=0.0)),
+        SimpleNamespace(address=FORD_LMC2_ADDR, src=4, dat=lmc2_dat),
+      ])
+      acc.observe_can([
+        SimpleNamespace(address=FORD_LKA3_ADDR, src=0, dat=bytes([0, 0, 4, 0, 2, 0, 0, 0])),
+        SimpleNamespace(address=FORD_LKA3_ADDR, src=6, dat=bytes([0, 0, 4, 0, 2, 0, 0, 0])),
+        SimpleNamespace(address=FORD_LKA3_ADDR, src=4, dat=lka3_active),
+      ], lat_active=True, t_s=t)
+      acc.observe_controls(t, desired_curv=0.002, actual_curv=0.002, v_ego=20.0, clean_settled=True, live_delay_s=0.20)
+    summary = acc.finalize()
+    self.assertEqual(summary["canControl"]["steerAddr"], "0x3D6")
+    self.assertTrue(summary["canControl"]["canfd"])
+    self.assertEqual(summary["canControl"]["epsLimCounts"]["close"], 30)
+    self.assertEqual(summary["canControl"]["epsDeniedCount"], 0)
+    self.assertIn("fordPlantLookaheadM", summary)
+
+    # Auto-detected offset bus (main_bus=None) locks to src=4 and ignores camera bus 6
+    acc_auto = PlantSysIdAccumulator()
+    acc_auto.start_segment()
+    acc_auto.observe_can([SimpleNamespace(address=FORD_LKA3_ADDR, src=6, dat=bytes([0x40, 0, 0, 0, 0, 0, 0, 0]))],
+                         lat_active=True, t_s=0.0)
+    acc_auto.observe_sendcan(0.05, [SimpleNamespace(address=FORD_LMC2_ADDR, src=4, dat=lmc2_dat)])
+    acc_auto.observe_can([SimpleNamespace(address=FORD_LKA3_ADDR, src=4, dat=lka3_active)], lat_active=True, t_s=0.05)
+    summary_auto = acc_auto.finalize()
+    self.assertEqual(summary_auto["canControl"]["steerAddr"], "0x3D6")
+    self.assertEqual(summary_auto["canControl"]["epsLimCounts"]["close"], 1)
+
+  def test_constant_turn_without_excitation_omits_fopdt_fit(self):
+    acc = PlantSysIdAccumulator()
+    acc.start_segment()
+    lmc = _pack_lmc(mode=1, c1=0.04, c2=0.0, c3=0.0)
+    for i in range(80):
+      t = i * 0.05
+      acc.observe_car_state(t, v_ego=20.0, yaw_rate=-0.04, steering_angle_deg=-15.0,
+                            standstill=False, a_ego=0.0, gas_pressed=False, brake_pressed=False)
+      acc.observe_sendcan(t, [SimpleNamespace(address=FORD_LMC_ADDR, src=0, dat=lmc)])
+      acc.observe_controls(t, desired_curv=0.002, actual_curv=0.002, v_ego=20.0, clean_settled=True, live_delay_s=0.20)
+    summary = acc.finalize()
+    self.assertIn("fordPlantLookaheadM", summary)
+    self.assertNotIn("fopdtOpenLoop", summary)
+    self.assertNotIn("fopdtClosedLoop", summary)
+
+  def test_lane_centering_omits_unavailable_roll_and_lc_channels(self):
+    acc = PlantSysIdAccumulator()
+    for _ in range(25):
+      acc.observe_lane_centering(v_ego=15.0, center_m=0.10, roll_rad=None, lc_curv=float("nan"), clean_both_lines=True)
+    for i in range(25):
+      valid = i < 10
+      acc.observe_lane_centering(
+        v_ego=28.0, center_m=-0.05,
+        roll_rad=math.radians(2.0) if valid else 1.0,
+        lc_curv=0.001 if valid else None,
+        clean_both_lines=True,
+      )
+    summary = acc.finalize()
+    sub = summary["laneCenteringProfile"]["suburban"]
+    self.assertAlmostEqual(sub["centerMeanCm"], 10.0, places=2)
+    self.assertNotIn("rollMeanDeg", sub)
+    self.assertNotIn("lcMeanMrad", sub)
+
+    hwy = summary["laneCenteringProfile"]["highway"]
+    self.assertAlmostEqual(hwy["centerMeanCm"], -5.0, places=2)
+    self.assertAlmostEqual(hwy["rollMeanDeg"], 2.0, places=2)
+    self.assertAlmostEqual(hwy["lcMeanMrad"], 1.0, places=4)
+
 
 if __name__ == "__main__":
   unittest.main()
