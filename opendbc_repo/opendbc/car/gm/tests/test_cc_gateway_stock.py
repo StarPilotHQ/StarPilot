@@ -5,6 +5,7 @@ from opendbc.car import Bus, gen_empty_fingerprint
 from opendbc.car.gm.carstate import CarState
 from opendbc.car.gm.fingerprints import FINGERPRINTS, FW_VERSIONS
 from opendbc.car.gm.interface import CarInterface
+from opendbc.car.gm.startup_preferences import prepare_disable_longitudinal
 from opendbc.car.gm.values import CAR, CC_GATEWAY_STOCK_CAR, ORDINARY_CC_CAR, XT5_CC_WORD, DBC, GMSafetyFlags, is_silverado_cc_stock_profile
 from opendbc.car.fw_versions import match_fw_to_car
 from opendbc.car.structs import CarParams
@@ -39,7 +40,9 @@ def silverado_stock_params(*, alpha=False, release=False):
   packer = CANPacker(DBC[CAR.CHEVROLET_SILVERADO_CC][Bus.pt])
   fingerprint = gen_empty_fingerprint()
   fingerprint[0] = {address: len(data) for address, data, _ in pt_frames(packer)}
-  return CarInterface.get_params(CAR.CHEVROLET_SILVERADO_CC, fingerprint, [], alpha, release, False)
+  cp = CarInterface.get_params(CAR.CHEVROLET_SILVERADO_CC, fingerprint, [], alpha, release, False)
+  prepare_disable_longitudinal(cp, True)
+  return cp
 
 
 class TestCcGatewayStock(unittest.TestCase):

@@ -639,18 +639,21 @@ class CarInterface(CarInterfaceBase):
       if candidate == CAR.CHEVROLET_SILVERADO_CC:
         pt = fingerprint.get(CanBus.POWERTRAIN, {})
         cam = fingerprint.get(CanBus.CAMERA, {})
-        cc_long = (all(pt.get(address) == (8 if address == 0x17D else length)
-                       for address, length in SILVERADO_CC_STOCK_SOURCES.items()) and
-                   pt.get(0xBE) == 6 and 0x201 not in pt and
-                   all(cam.get(address) == length for address, length in ((0x180, 4), (0x320, 6), (0x370, 6))) and
-                   RADAR_HEADER_MSG not in fingerprint.get(CanBus.OBSTACLE, {}) and
-                   CAMERA_DATA_HEADER_MSG not in fingerprint.get(CanBus.OBSTACLE, {}) and not docs)
-        ret.dashcamOnly = not (cc_long or (
-          all(pt.get(address) == length for address, length in SILVERADO_CC_STOCK_SOURCES.items()) and
-          pt.get(0xBE) in (6, 7, 8) and 0x201 not in pt and
-          0x320 not in fingerprint.get(CanBus.CAMERA, {}) and
-          RADAR_HEADER_MSG not in fingerprint.get(CanBus.OBSTACLE, {}) and
-          CAMERA_DATA_HEADER_MSG not in fingerprint.get(CanBus.OBSTACLE, {}) and not docs))
+        radar = fingerprint.get(CanBus.OBSTACLE, {})
+        no_acc_sources = (0x201 not in pt and RADAR_HEADER_MSG not in radar and CAMERA_DATA_HEADER_MSG not in radar and
+                          not docs)
+        stock_layout = (no_acc_sources and 0x320 not in cam and pt.get(0xBE) in (6, 7, 8) and
+                        all(pt.get(address) == length for address, length in SILVERADO_CC_STOCK_SOURCES.items()))
+        camera_sources = ((0x180, 4), (0x320, 6), (0x370, 6))
+        camera_layout = (no_acc_sources and
+                         all(pt.get(address) == (8 if address == 0x17D else length)
+                             for address, length in SILVERADO_CC_STOCK_SOURCES.items()) and
+                         all(cam.get(address) == length for address, length in camera_sources))
+        # C160 requires a six-byte analog brake source. Keep stock cruise on
+        # other brake layouts and incomplete camera configurations.
+        cc_long = pt.get(0xBE) == 6 and (camera_layout or (
+          stock_layout and not any(address in cam for address, _ in camera_sources)))
+        ret.dashcamOnly = not (cc_long or stock_layout)
         if cc_long:
           # Retain StarPilot's conventional-cruise button owner for this complete source layout.
           ret.openpilotLongitudinalControl, ret.pcmCruise = True, False
