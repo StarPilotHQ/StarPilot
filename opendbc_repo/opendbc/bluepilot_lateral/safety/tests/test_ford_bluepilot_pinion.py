@@ -161,9 +161,14 @@ class BPPinionMixin:
     self.assertTrue(self._tx(self._lat_ctl_msg(True, 0, 0, inverted, 0)))
 
 
-class FordExplorerPinionGeometry:  # GEOMETRY_INDEX only; BPPinionMixin.__init_subclass__ fills in the rest
-  """FORD_EXPLORER_MK6, the on-road-validated primary platform."""
-  GEOMETRY_INDEX = 5
+class FordEscapePinionGeometry:  # GEOMETRY_INDEX only; BPPinionMixin.__init_subclass__ fills in the rest
+  """FORD_ESCAPE_MK4, Classic CAN 20 Hz pinion platform."""
+  GEOMETRY_INDEX = 2
+
+
+class FordMachEPinionGeometry:  # GEOMETRY_INDEX only; BPPinionMixin.__init_subclass__ fills in the rest
+  """FORD_MUSTANG_MACH_E_MK1, CAN-FD 20 Hz pinion platform."""
+  GEOMETRY_INDEX = 11
 
 
 class FordBroncoSportPinionGeometry:  # GEOMETRY_INDEX only; BPPinionMixin.__init_subclass__ fills in the rest
@@ -176,15 +181,15 @@ class FordF150PinionGeometry:  # GEOMETRY_INDEX only; BPPinionMixin.__init_subcl
   GEOMETRY_INDEX = 8
 
 
-class TestFordBPPinionLongitudinalSafety(FordExplorerPinionGeometry, BPPinionMixin, matrix.TestFordBPLongitudinalSafety):
+class TestFordBPPinionLongitudinalSafety(FordEscapePinionGeometry, BPPinionMixin, matrix.TestFordBPLongitudinalSafety):
   pass
 
 
-class TestFordBPPinionCANFDStockSafety(FordExplorerPinionGeometry, BPPinionMixin, matrix.TestFordBPCANFDStockSafety):
+class TestFordBPPinionCANFDStockSafety(FordMachEPinionGeometry, BPPinionMixin, matrix.TestFordBPCANFDStockSafety):
   pass
 
 
-class TestFordBPPinionCANFDLongitudinalSafety(FordExplorerPinionGeometry, BPPinionMixin, matrix.TestFordBPCANFDLongitudinalSafety):
+class TestFordBPPinionCANFDLongitudinalSafety(FordMachEPinionGeometry, BPPinionMixin, matrix.TestFordBPCANFDLongitudinalSafety):
   pass
 
 
