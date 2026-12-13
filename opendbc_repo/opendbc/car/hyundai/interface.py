@@ -363,7 +363,10 @@ class CarInterface(CarInterfaceBase):
     if candidate == CAR.KIA_CARNIVAL_2025 and any(fw.ecu == Ecu.fwdCamera and fw.fwVersion == CARNIVAL_2027_CAMERA_FW for fw in car_fw):
       ret.alphaLongitudinalAvailable = False
     if candidate == CAR.KIA_CARNIVAL_HEV_4TH_GEN and lka_steering and ret.flags & HyundaiFlags.CANFD_ALT_BUTTONS:
-      ret.alphaLongitudinalAvailable = False
+      ret.alphaLongitudinalAvailable &= (
+        (CAN.ECAN, CAN.CAM) == (1, 2) and fingerprint[CAN.CAM].get(0x110) == 32 and
+        fingerprint[CAN.ECAN].get(0x1AA) == 16 and fingerprint[CAN.ECAN].get(0x105) == 32
+      )
     from opendbc.car.hyundai.generic_hda2_startup import niro_requires_factory_cruise
     if niro_requires_factory_cruise(ret, car_fw):
       ret.alphaLongitudinalAvailable = not is_release

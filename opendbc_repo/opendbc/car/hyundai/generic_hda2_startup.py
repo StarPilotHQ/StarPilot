@@ -35,8 +35,8 @@ def niro_requires_factory_cruise(cp, car_fw):
 
 
 def carnival_long(cp):
-  return (cp.carFingerprint == CAR.KIA_CARNIVAL_2025 and qualified_long(cp) and
-          cp.safetyConfigs[0].safetyParam in (0x20B4, 0x28B4))
+  return (cp.carFingerprint in (CAR.KIA_CARNIVAL_2025, CAR.KIA_CARNIVAL_HEV_4TH_GEN) and qualified_long(cp) and
+          cp.safetyConfigs[0].safetyParam in (0x20B4, 0x28B4, 0x20B6, 0x28B6))
 
 
 def deferred_long(cp):
@@ -94,7 +94,7 @@ class GenericHDA2Startup(RadarHDA2Startup):
       raise RuntimeError('Ordinary HDA-II startup does not admit this AOL configuration')
     expected: Any = deepcopy(self.prepared_cp)
     configs = expected.get('safetyConfigs', [])
-    allowed_words = (*tuple(word | 4 for word in STOCK_WORDS), 0x20B4) if long_aol else (*STOCK_WORDS, 0x20B0)
+    allowed_words = (*tuple(word | 4 for word in STOCK_WORDS), 0x20B4, 0x20B6) if long_aol else (*STOCK_WORDS, 0x20B0, 0x20B2)
     if (len(configs) != 1 or configs[0]['safetyModel'] != 'hyundaiCanfd' or
         configs[0]['safetyParam'] not in allowed_words or expected['alternativeExperience'] != 0):
       raise RuntimeError('Ordinary HDA-II prepared stock profile cannot be finalized')

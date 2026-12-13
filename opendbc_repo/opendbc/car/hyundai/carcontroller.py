@@ -723,7 +723,8 @@ class CarController(CarControllerBase):
       self.stock_angle_lka_active = stock_angle_handoff and angle_active
     else:
       steering_status_active = CC.enabled
-      if ((self.CP.carFingerprint == CAR.KIA_CARNIVAL_2025 and self.CP.safetyConfigs[-1].safetyParam == 0x28B4) or
+      if ((self.CP.carFingerprint in (CAR.KIA_CARNIVAL_2025, CAR.KIA_CARNIVAL_HEV_4TH_GEN) and
+           self.CP.safetyConfigs[-1].safetyParam in (0x28B4, 0x28B6)) or
           self.ioniq6_stock_aol_status or self.canfd_torque_aol_status or (self.ioniq6_longitudinal is not None and
                                  self.CP.safetyConfigs[-1].safetyParam in (0x8815, 0x8895))):
         # AOL may steer while ordinary cruise engagement remains off.

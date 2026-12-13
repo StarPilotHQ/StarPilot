@@ -1909,7 +1909,8 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
   // under torque LKA + LONG. Other uses of the bit retain their original meaning.
   const uint16_t damping_profile_mask = HYUNDAI_PARAM_CANFD_ANGLE | 16U | HYUNDAI_PARAM_LONGITUDINAL | 8192U;
   hyundai_canfd_lkas_damping_100 = (param & damping_profile_mask) == (16U | HYUNDAI_PARAM_LONGITUDINAL | 8192U);
-  const bool carnival_long_requested = (param == 0x20B4U) || (param == 0x28B4U);
+  const bool carnival_hybrid_long_requested = (param == 0x20B6U) || (param == 0x28B6U);
+  const bool carnival_long_requested = (param == 0x20B4U) || (param == 0x28B4U) || carnival_hybrid_long_requested;
 
   if (hyundai_canfd_lkas_damping_100) {
     param &= (uint16_t)~8192U;
@@ -2393,7 +2394,12 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
         HYUNDAI_CANFD_BANKED_ANGLE_ALT_RX_CHECKS(1, 0x100)
       };
       ret = BUILD_SAFETY_CFG(hyundai_canfd_lka_steer_msg_long_rx_checks, HYUNDAI_CANFD_LKA_STEER_MSG_LONG_TX_MSGS);
-      if (carnival_long_requested) {
+      static const RxCheck carnival_hybrid_long_rx_checks[] = {
+        HYUNDAI_CANFD_BANKED_ANGLE_ALT_RX_CHECKS(1, 0x105)
+      };
+      if (carnival_hybrid_long_requested) {
+        SET_RX_CHECKS(carnival_hybrid_long_rx_checks, ret);
+      } else if (carnival_long_requested) {
         SET_RX_CHECKS(carnival_long_rx_checks, ret);
       } else if (hyundai_canfd_alt_buttons) {
         SET_RX_CHECKS(hyundai_canfd_lka_alt_buttons_long_rx_checks, ret);
