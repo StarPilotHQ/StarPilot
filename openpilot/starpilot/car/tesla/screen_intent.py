@@ -52,15 +52,29 @@ class TeslaScreenCardIntent(AolCardIntent):
           CS.gearShifter == structs.CarState.GearShifter.drive and not CS.steerFaultTemporary and
           not fault and not cancel and self.settings.enabled and
           not (self.brake_disengage and CS.brakePressed)):
-        current = (available if self.screen_override is None else self.screen_override)
-        current = not self.pause_lateral and bool(current or kwargs.get('standard_enabled'))
-        self.screen_override = not current
-        self.brake_blocked = False
-        self.pause_lateral = current
-        self._last_latch_edge_ns = kwargs.get('now_ns', 0)
+        self._toggle_aol(available, kwargs.get('standard_enabled', False), kwargs.get('now_ns', 0))
     self.allowed_latch = bool((available if self.screen_override is None else self.screen_override) and
                               not self.brake_blocked and not fault and not cancel and self.settings.enabled)
     self.previous_enabled, self.previous_available = engaged, available
+
+  def _toggle_aol(self, available: bool, standard_enabled: bool, now_ns: int) -> None:
+    current = available if self.screen_override is None else self.screen_override
+    current = not self.pause_lateral and bool(current or standard_enabled)
+    self.screen_override = not current
+    self.brake_blocked = False
+    self.pause_lateral = current
+    self._last_latch_edge_ns = now_ns
+
+  def toggle_aol_from_controller(self, CS, *, standard_enabled: bool, now_ns: int,
+                                 fault_active: bool, native_rejection_ns: int) -> bool:
+    if (not self._controller_aol_ready(CS, fault_active=fault_active, native_rejection_ns=native_rejection_ns) or
+        CS.gearShifter != structs.CarState.GearShifter.drive or self.brake_disengage and CS.brakePressed):
+      return False
+    self._toggle_aol(CS.cruiseState.available, standard_enabled, now_ns)
+    self.allowed_latch = self.screen_override is True
+    if not self.allowed_latch:
+      self._withdraw_full_engagement()
+    return True
 
   def _arm_from_full_engagement(self, CS, *, source_ns):
     if not (self.brake_blocked or self.brake_disengage and CS.brakePressed or

@@ -518,11 +518,16 @@ class StarShellSession(TeslaSpeedActions):
                              (DISENGAGE, "Disengage Openpilot", "disengage"),
                              (TOGGLE_AOL, "Toggle AOL", "toggle_aol")):
       now_ns = time.monotonic_ns()
-      allowed = (self._favorite_authority() and mode_action_authority(ui_state.sm, ui_state.CP, now_ns, mode) and
+      def command_context(mode=mode):
+        if mode == "toggle_aol":
+          return bool(ui_state.started and getattr(ui_state, "replay_clock", None) is None and
+                      not getattr(ui_state, "projection_read_only", False) and not getattr(self, "_projection_tap", False))
+        return self._favorite_authority()
+      allowed = (command_context() and mode_action_authority(ui_state.sm, ui_state.CP, now_ns, mode) and
                  (mode == "disengage" or not ui_state.params.get_bool("SafeMode") and
                   (mode == "toggle_aol" or producer_available(ui_state.sm, now_ns=now_ns))))
-      def apply_mode(mode=mode):
-        return bool(self._favorite_authority() and (mode == "disengage" or not ui_state.params.get_bool("SafeMode")) and
+      def apply_mode(mode=mode, context=command_context):
+        return bool(context() and (mode == "disengage" or not ui_state.params.get_bool("SafeMode")) and
                     self.mode_actions.dispatch(mode, ui_state.sm, ui_state.CP, _slc_action_publisher(), now_ns=time.monotonic_ns()))
       actions[key] = FavoriteAction(key, label, available=allowed, token=repr((drive, mode, allowed)),
                                    reason="Fresh onroad control required", invoke=apply_mode)

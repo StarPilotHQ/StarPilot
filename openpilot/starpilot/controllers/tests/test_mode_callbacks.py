@@ -72,8 +72,10 @@ def test_actual_native_callbacks_recheck_safety_and_current_producer(monkeypatch
     assert [call.args[0] for call in session.mode_actions.dispatch.call_args_list] == ['traffic', 'switchback', 'toggle_aol']
     session._favorite_authority.return_value = False
     assert not actions[SWITCHBACK].invoke()
+    assert actions[TOGGLE_AOL].invoke()
+    ui.started = False
     assert not actions[TOGGLE_AOL].invoke()
-    assert session.mode_actions.dispatch.call_count == 3
+    assert session.mode_actions.dispatch.call_count == 4
     bookmark.assert_called_once()
     device.toggle_screen_off.assert_called_once()
 

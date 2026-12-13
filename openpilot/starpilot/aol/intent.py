@@ -239,6 +239,29 @@ class AolCardIntent:
     self._engagement_consumed = True
     self._engagement_withdrawal_ns = max(self._engagement_withdrawal_ns, self._engagement_observed_ns)
 
+  def _controller_aol_ready(self, CS, *, fault_active: bool, native_rejection_ns: int) -> bool:
+    return bool(self.settings.enabled and not fault_active and not native_rejection_ns and not self._fault_inhibit and
+                not self._calibration_inhibit and CS.canValid and not CS.canTimeout and not CS.accFaulted and
+                not CS.steerFaultPermanent and not CS.steerFaultTemporary and not CS.steeringDisengage and
+                not CS.vehicleSensorsInvalid and not CS.doorOpen and not CS.buttonEvents and
+                CS.gearShifter in (GearShifter.drive, GearShifter.sport, GearShifter.low, GearShifter.brake))
+
+  def toggle_aol_from_controller(self, CS, *, standard_enabled: bool, now_ns: int,
+                                 fault_active: bool, native_rejection_ns: int) -> bool:
+    if not self._controller_aol_ready(CS, fault_active=fault_active, native_rejection_ns=native_rejection_ns):
+      return False
+    if not self.pause_lateral and (self.allowed_latch or standard_enabled):
+      self.pause_lateral = True
+      self._withdraw_full_engagement()
+    else:
+      if not self.allowed_latch:
+        # A controller cannot stand in for a vehicle-specific stalk or MAIN authorization.
+        if self.explicit_latch or not CS.cruiseState.available:
+          return False
+        self._perform(AOL_TOGGLE)
+      self.pause_lateral = False
+    return True
+
   def observe_full_engagement(self, CS, *, enabled: bool, active: bool, source_ns: int,
                               observation_valid: bool, now_ns: int, fault_active: bool, native_rejection_ns: int = 0) -> None:
     """Consume one successful activation per freshly observed enabled epoch.

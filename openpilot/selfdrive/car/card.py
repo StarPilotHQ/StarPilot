@@ -545,11 +545,6 @@ class Car:
         tracker.claim(gesture, now_ns, key)
 
 
-  def controller_aol_paused(self) -> bool:
-    owner = getattr(self, 'controller_aol_owner', None)
-    return bool(owner is not None and owner.requested['toggle_aol'] and self.sm['deviceState'].started and
-                owner.drive == self.sm['deviceState'].startedMonoTime)
-
   def state_update(self, *, defer_radar=False) -> tuple[car.CarState, structs.RadarDataT | None]:
     """carState update loop, driven by can"""
 
@@ -648,6 +643,7 @@ class Car:
     stop = slc_physical.accepted_target(self.sm, now_ns, after_ns=floor_ns) if self.slc_replay else None
     cruise_helper.slc_stop_kph = slc_target_kph(stop, self.is_metric) if stop is not None else None
     self.update_cruise_speed(CS, pending, wheel_context=wheel_context)
+    controller_aol_toggle = False
     if self.controller_cruise_sock is not None:
       for _ in range(8):
         request = messaging.recv_one_or_none(self.controller_cruise_sock)
@@ -656,7 +652,8 @@ class Car:
         if str(request.slcAction.kind) == TOGGLE_AOL_KIND:
           if (self.controller_aol_owner is not None and can_rcv_valid and
               self.aol_card_intent.settings.enabled and not self.params.get_bool("SafeMode")):
-            self.controller_aol_owner.update(request, self.sm, self.CP, now_ns=now_ns, car_state=CS)
+            controller_aol_toggle |= self.controller_aol_owner.update(
+              request, self.sm, self.CP, now_ns=time.monotonic_ns() if not REPLAY else now_ns, car_state=CS)
           continue
         self.controller_cruise_consumer.apply(request, self.CP, CS, self.sm, self.v_cruise_helper,
                                              now_ns=now_ns, is_metric=self.is_metric,
@@ -821,20 +818,23 @@ class Car:
         now_ns=now_ns, fault_active=fault_active, native_rejection_ns=rejection_ns,
         observation_valid=bool(engagement_seen and self.sm.valid['selfdriveState'] and self.sm.alive['selfdriveState'] and
           0 < engagement_ns <= now_ns and now_ns - engagement_ns <= AXIS_MAX_AGE_NS))
-    if self.aol_card_intent is not None and preap_aol:
-      self.CI.CS.preap_lateral_authorized = bool(
-        native is not None and native.lateralAllowed and self.aol_card_intent.allowed_latch and
-        not self.controller_aol_paused() and not self.aol_card_intent.pause_lateral and CS.canValid and not CS.canTimeout and
-        CS.gearShifter == structs.CarState.GearShifter.drive and not CS.doorOpen and
-        not CS.steerFaultPermanent and not CS.steeringDisengage)
     if self.aol_card_intent is not None:
       self.aol_card_intent.update_auxiliary(CS, media=media_observation,
         media_eligible=ioniq6_media_eligible(self.CP), fault_active=fault_active)
       self.observe_aol_calibration(CS, now_ns,
         host_enabled if getattr(self.aol_card_intent, 'observe_stock_engagement', False) else host_control_enabled)
+      if controller_aol_toggle:
+        self.aol_card_intent.toggle_aol_from_controller(CS, standard_enabled=host_enabled, now_ns=now_ns,
+                                                        fault_active=fault_active, native_rejection_ns=rejection_ns)
+      if preap_aol:
+        self.CI.CS.preap_lateral_authorized = bool(
+          native is not None and native.lateralAllowed and self.aol_card_intent.allowed_latch and
+          not self.aol_card_intent.pause_lateral and CS.canValid and not CS.canTimeout and
+          CS.gearShifter == structs.CarState.GearShifter.drive and not CS.doorOpen and
+          not CS.steerFaultPermanent and not CS.steeringDisengage)
     if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_KONA_2ND_GEN:
       self.CI.CS.kona_lateral_armed = bool(self.aol_qualified and self.aol_card_intent is not None and
-                                           not fault_active and not self.controller_aol_paused() and self.aol_card_intent.output(CS)[0])
+                                           not fault_active and self.aol_card_intent.output(CS)[0])
     self.observe_distance_personality(CS, now_ns)
     gm_claim = getattr(self, 'gm_distance_claim_tracker', None)
     if gm_claim is not None:
@@ -1190,8 +1190,6 @@ class Car:
       publication = (getattr(self.aol_card_intent, 'intent_publication', None) if self.CP.brand == 'volkswagen' else None)
       if publication is not None:
         allowed_latch, pause_lateral, pause_longitudinal, lateral_armed, intent_deadline_ns = publication(CS, int(cs_send.logMonoTime))
-      # The controller can withhold steering, but cannot grant a vehicle's latch or physical arm.
-      pause_lateral |= self.controller_aol_paused()
       intent_msg.aolIntentWire = encode_intent(IntentState(
         self.slc_producer_session, self.aol_sequence, int(cs_send.logMonoTime), int(cs_send.logMonoTime),
         intent_deadline_ns, allowed_latch, pause_lateral, pause_longitudinal, self.aol_qualified, lateral_armed,

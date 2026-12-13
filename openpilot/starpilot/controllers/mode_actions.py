@@ -87,7 +87,7 @@ class ModeActionOwner:
   def reset(self, drive: int = 0) -> None:
     self.drive = drive
     self.sequences.clear()
-    self.requested = dict.fromkeys((*KINDS.values(), 'toggle_aol'), False)
+    self.requested = dict.fromkeys(KINDS.values(), False)
     self.last_apply_ns = 0
 
   def update(self, event, sm, cp, *, now_ns: int, car_state=None) -> bool:
@@ -119,7 +119,8 @@ class ModeActionOwner:
         return False
       self.sequences[session] = sequence
       self.last_apply_ns = now_ns
-      self.requested[mode] = not self.requested[mode]
+      if mode != 'toggle_aol':
+        self.requested[mode] = not self.requested[mode]
       return True
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
       return False
