@@ -66,7 +66,6 @@
 extern bool ford_bp_lateral;
 extern bool ford_bp_pinion_curvature;
 extern bool ford_bp_100hz;
-extern bool ford_bp_pinion_cs;
 extern const AngleSteeringParams *ford_bp_pinion_params;
 extern const AngleSteeringParams ford_pinion_geometry[FORD_PINION_GEOMETRY_ROWS];
 

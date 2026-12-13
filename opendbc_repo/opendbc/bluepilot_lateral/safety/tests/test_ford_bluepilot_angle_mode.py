@@ -100,30 +100,10 @@ class TestFordBPAviator100HzC3ClothoidSafety(BPFordTestCase):
   CANFD = False
   # BP_LATERAL (32) | STEER_ANGLE_CURVATURE (1) | (13 << 1) = 59
   PARAM_SP = 32 | 1 | (13 << 1)
-  EXPECT_PINION_CHECKSUM = True
 
   def _c3_msg(self, enabled: bool, c3_can: int, path_angle: float = 0.005, curvature: float = 0.0):
     c3_phys = c3_can / 4000000.0
     return self.lat(enabled, 0.0, path_angle if enabled else 0.0, curvature, c3_phys)
-
-  def _pinion_msg(self, cnt: int, *, valid_cs: bool = True):
-    msg = self.stock.packer.make_can_msg_safety("SteeringPinion_Data", 0, {
-      "StePinComp_An_Est": 0.0,
-      "StePinCompAnEst_D_Qf": 3,
-      "StePinAn_No_Cnt": cnt % 16,
-    })
-    d = msg[0].data
-    cs = (0xFF - ((d[0] + d[1] + ((d[5] >> 4) & 0xF)) & 0xFF)) & 0xFF
-    d[4] = cs if valid_cs else ((cs + 1) & 0xFF)
-    return msg
-
-  def test_pinion_checksum_aviator_only(self):
-    # Valid checksum passes on both Aviator and Explorer
-    for cnt in range(6):
-      self.assertTrue(self.rx(self._pinion_msg(cnt, valid_cs=True)))
-    # Corrupted checksum byte fails strictly on Lincoln Aviator MK2 (ford_bp_pinion_cs),
-    # while Explorer MK6 retains counter + quality-flag validation without requiring Aviator's checksum.
-    self.assertEqual(not self.EXPECT_PINION_CHECKSUM, self.rx(self._pinion_msg(6, valid_cs=False)))
 
   def test_aviator_100hz_c3_magnitude_roc_and_inactive_checks(self):
     self.tx(self.lka_bp_status_msg(True, 0.0))
@@ -176,7 +156,6 @@ class TestFordBPExplorer100HzC3ClothoidSafety(TestFordBPAviator100HzC3ClothoidSa
   """AviatorPilot CD6 parity: compiled-C libsafety tests for 100 Hz Ford Explorer MK6 (index 5) c3."""
   # BP_LATERAL (32) | STEER_ANGLE_CURVATURE (1) | (5 << 1) = 43
   PARAM_SP = 32 | 1 | (5 << 1)
-  EXPECT_PINION_CHECKSUM = False
 
 
 if __name__ == "__main__":
