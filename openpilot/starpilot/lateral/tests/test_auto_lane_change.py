@@ -371,6 +371,11 @@ class TestAutoLaneChange(unittest.TestCase):
     self.assertTrue(adjacent_lane_available(weak, -1, 2.7432))
     weak.roadEdges[0] = line(-4.0)  # 2.20 m close curb -> must stay False!
     self.assertFalse(adjacent_lane_available(weak, -1, 2.7432))
+    # 3. Configured minimum_width_m is an exact hard bound (no 0.20 m relaxation below minimum).
+    exact = model()
+    exact.laneLines[1], exact.laneLines[0] = line(-1.8), line(-4.40)  # 2.60 m < 2.7432 m
+    exact.roadEdges[0] = line(-6.0)
+    self.assertFalse(adjacent_lane_available(exact, -1, 2.7432))
 
 
 def replace_status_model(frame, frame_id):

@@ -27,11 +27,10 @@ def _at(points, x):
   return ys[index - 1] + ratio * (ys[index] - ys[index - 1])
 
 
-def adjacent_lane_available(model, direction: int, minimum_width_m: float, *, hysteresis_m: float = 0.0) -> bool:
+def adjacent_lane_available(model, direction: int, minimum_width_m: float) -> bool:
   """Compare median adjacent width with the saved minimum."""
   try:
-    if (not math.isfinite(minimum_width_m) or not 0 <= minimum_width_m <= 4.572 or
-        not math.isfinite(hysteresis_m) or not 0.0 <= hysteresis_m <= 0.25 or direction not in (-1, 1)):
+    if not math.isfinite(minimum_width_m) or not 0 <= minimum_width_m <= 4.572 or direction not in (-1, 1):
       return False
     inner, outer, edge = ((1, 0, 0) if direction == -1 else (2, 3, 1))
     if (len(model.laneLines) != 4 or len(model.roadEdges) != 2 or len(model.laneLineProbs) != 4 or
@@ -68,6 +67,6 @@ def adjacent_lane_available(model, direction: int, minimum_width_m: float, *, hy
     # occluded paint) stays an upper bound via min(lane_width, edge_width) so a road edge beyond a shoulder
     # cannot bypass minimum_width_m.
     width = edge_width if outer_prob <= 0.10 else min(lane_width, edge_width)
-    return width >= max(0.0, minimum_width_m - hysteresis_m)
+    return width >= minimum_width_m
   except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
     return False

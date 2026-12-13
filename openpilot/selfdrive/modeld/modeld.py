@@ -773,18 +773,11 @@ def main(demo=False):
       direction = -1 if car_state.leftBlinker and not car_state.rightBlinker else (1 if car_state.rightBlinker and not car_state.leftBlinker else 0)
       mono_now_ns, boot_now_ns, clock_skew_ns = paired_clocks_ns()
       runtime_lane_policy = refresh_lane_change_policy(lane_preferences, DH, car_state, mono_now_ns, auto_vehicle_capable)
-      same_dir_confirmed = (
-        DH.lane_change_state == log.LaneChangeState.preLaneChange and
-        DH.auto_status == "waitingForDelay" and
-        ((direction == -1 and DH.lane_change_direction == log.LaneChangeDirection.left) or
-         (direction == 1 and DH.lane_change_direction == log.LaneChangeDirection.right))
-      )
       auto_ready = (runtime_lane_policy.auto_lane_change and direction != 0 and
                     lane_clock_guard.ready(sm, mono_now_ns, boot_now_ns, clock_skew_ns) and
                     auto_evidence(sm, modelv2_send.modelV2, direction, runtime_lane_policy.minimum_lane_width_m,
                                   now_mono_ns=mono_now_ns, now_boot_ns=boot_now_ns,
-                                  model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable,
-                                  hysteresis_m=0.20 if same_dir_confirmed else 0.0))
+                                  model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable))
       signal_turn = navigation_turn.signal_model.observe(
         sm, modelv2_send.modelV2, model_ns=int(modelv2_send.logMonoTime), now_ns=mono_now_ns, now_boot_ns=boot_now_ns,
         valid=bool(modelv2_send.valid), enabled=bool(turn_supported and navigation_turn.steering_capable and

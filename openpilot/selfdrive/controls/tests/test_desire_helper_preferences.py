@@ -177,6 +177,40 @@ class DesireHelperPreferencesTests(unittest.TestCase):
     observed(helper, car())
     self.assertEqual(observed(helper, car(rightBlinker=True))[0], log.LaneChangeState.preLaneChange)
 
+  def test_issue34_sharp_left_turn_aborts_and_disarms_lane_change_and_opposing_torque_cancels(self):
+    """Issue #34 regression: making a 90-deg left turn with left blinker and autoLaneChange (5 mph min)
+    must never leave Desire.laneChangeLeft latched or trigger a post-turn lane change into the curb."""
+    policy = LaneChangePolicy(True, 5 * CV.MPH_TO_MS, True, True, 0.10, 2.7432, turn_signal_guidance=False)
+    helper = DesireHelper(policy)
+    helper.update(car(vEgo=15 * CV.MPH_TO_MS, leftBlinker=True, steeringAngleDeg=5.0), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+    helper.update(car(vEgo=12 * CV.MPH_TO_MS, leftBlinker=True, steeringPressed=True, steeringTorque=2.0, steeringAngleDeg=20.0),
+                  True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.laneChangeStarting)
+    helper.update(car(vEgo=10 * CV.MPH_TO_MS, leftBlinker=True, steeringPressed=True, steeringTorque=2.5, steeringAngleDeg=85.0),
+                  True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual((helper.lane_change_state, helper.desire), (log.LaneChangeState.off, log.Desire.none))
+    for _ in range(10):
+      helper.update(car(vEgo=25 * CV.MPH_TO_MS, leftBlinker=True, steeringAngleDeg=8.0), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual((helper.lane_change_state, helper.desire), (log.LaneChangeState.off, log.Desire.none))
+    helper.update(car(vEgo=30 * CV.MPH_TO_MS, leftBlinker=False, steeringAngleDeg=0.0), True, 0.0, auto_evidence=True, engaged=True)
+    helper.update(car(vEgo=30 * CV.MPH_TO_MS, leftBlinker=True, steeringAngleDeg=0.0), True, 0.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+
+    helper_tsg = DesireHelper(LaneChangePolicy(True, 5 * CV.MPH_TO_MS, True, True, 0.10, 2.7432, turn_signal_guidance=True))
+    helper_tsg.update(car(vEgo=10 * CV.MPH_TO_MS, leftBlinker=True, steeringPressed=True, steeringTorque=2.5, steeringAngleDeg=110.0),
+                      True, 1.0, auto_evidence=True, engaged=True)
+    for _ in range(10):
+      helper_tsg.update(car(vEgo=25 * CV.MPH_TO_MS, leftBlinker=True, steeringAngleDeg=5.0), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual((helper_tsg.lane_change_state, helper_tsg.desire), (log.LaneChangeState.off, log.Desire.none))
+
+    helper2 = DesireHelper(policy)
+    helper2.update(car(leftBlinker=True, steeringAngleDeg=0.0), True, 1.0, auto_evidence=True, engaged=True)
+    helper2.update(car(leftBlinker=True, steeringPressed=True, steeringTorque=1.0, steeringAngleDeg=10.0), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper2.lane_change_state, log.LaneChangeState.laneChangeStarting)
+    helper2.update(car(leftBlinker=False, steeringPressed=True, steeringTorque=-1.5, steeringAngleDeg=12.0), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual((helper2.lane_change_state, helper2.desire), (log.LaneChangeState.off, log.Desire.none))
+
 
 if __name__ == "__main__":
   unittest.main()
