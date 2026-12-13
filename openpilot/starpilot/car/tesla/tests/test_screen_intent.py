@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from dataclasses import replace
 import pytest
 from opendbc.car import structs
@@ -255,3 +256,29 @@ def test_availability_loss_cannot_hide_fault_cancel_or_configured_brake(fault):
   for index, available in enumerate((False, True, False, True)):
     owner.update(state(available=available).as_reader(), now_ns=50 + index)
     assert not owner.allowed_latch
+
+
+@pytest.mark.parametrize('next_sample', ['standby', 'still_off', 'missing', 'cancel', 'fault', 'native_rejected'])
+def test_brake_release_waits_for_new_di_state_while_keeping_prior_latch(next_sample):
+  owner = intent()
+  owner.update(state(enabled=True).as_reader(), now_ns=1_000_000_000)
+  owner.observe_vehicle_state(SimpleNamespace(cruise_state_source_ns=1_300_000_000))
+  owner.update(state(available=False, brake=True).as_reader(), now_ns=1_398_000_000)
+  assert owner.allowed_latch
+
+  released = state(available=False)
+  owner.update(released.as_reader(), now_ns=1_409_000_000)
+  assert owner.allowed_latch
+
+  now = 1_421_000_000
+  if next_sample in ('standby', 'still_off'):
+    owner.observe_vehicle_state(SimpleNamespace(cruise_state_source_ns=1_418_000_000))
+  if next_sample == 'standby':
+    released.cruiseState.available = True
+  if next_sample == 'missing':
+    now = 1_498_000_001
+  if next_sample == 'cancel':
+    released.buttonEvents = [structs.CarState.ButtonEvent(type=ButtonType.cancel, pressed=True)]
+  owner.update(released.as_reader(), now_ns=now, fault_active=next_sample == 'fault',
+               native_rejection_ns=now if next_sample == 'native_rejected' else 0)
+  assert owner.allowed_latch is (next_sample == 'standby')

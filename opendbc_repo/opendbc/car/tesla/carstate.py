@@ -47,6 +47,7 @@ class CarState(CarStateBase):
     self.autopark = False
     self.autopark_prev = False
     self.cruise_enabled_prev = False
+    self.cruise_state_source_ns = 0
     self.cruise_override = False
 
     self.hands_on_level = 0
@@ -129,6 +130,7 @@ class CarState(CarStateBase):
 
     # Cruise state
     cruise_state = self.can_define.dv["DI_state"]["DI_cruiseState"].get(int(cp_party.vl["DI_state"]["DI_cruiseState"]), None)
+    self.cruise_state_source_ns = cp_party.ts_nanos["DI_state"]["DI_cruiseState"]
     speed_units = self.can_define.dv["DI_state"]["DI_speedUnits"].get(int(cp_party.vl["DI_state"]["DI_speedUnits"]), None)
 
     self.cruise_override = cruise_state == "OVERRIDE"
