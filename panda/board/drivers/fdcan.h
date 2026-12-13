@@ -67,6 +67,9 @@ void update_can_health_pkt(uint8_t can_number, uint32_t ir_reg) {
 
   can_health[can_number].receive_error_cnt = ((ecr_reg & FDCAN_ECR_REC) >> FDCAN_ECR_REC_Pos);
   can_health[can_number].transmit_error_cnt = ((ecr_reg & FDCAN_ECR_TEC) >> FDCAN_ECR_TEC_Pos);
+  // Safety yields its own transmit on a degraded bus at the first error interrupt, long before userspace polls.
+  safety_can_health_update(BUS_NUM_FROM_CAN_NUM(can_number), can_health[can_number].transmit_error_cnt,
+                           can_health[can_number].error_passive != 0U, can_health[can_number].bus_off != 0U);
 
   can_health[can_number].irq0_call_rate = interrupts[can_irq_number[can_number][0]].call_rate;
   can_health[can_number].irq1_call_rate = interrupts[can_irq_number[can_number][1]].call_rate;

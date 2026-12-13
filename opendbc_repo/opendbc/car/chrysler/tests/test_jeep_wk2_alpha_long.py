@@ -11,6 +11,7 @@ from opendbc.car.chrysler.brake_hold import brake_hold_supported
 from opendbc.car.chrysler.carcontroller import CarController
 from opendbc.car.chrysler.carstate import CarState
 from opendbc.car.chrysler.interface import CarInterface
+from opendbc.car.chrysler.wk2_das3_tx import Das3TxMode
 from opendbc.car.chrysler.values import CAR, DBC, ChryslerFlags, ChryslerSafetyFlags
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -137,6 +138,8 @@ class TestJeepWk2LongController(unittest.TestCase):
     self.CP = CarInterface.get_params(CAR.JEEP_GRAND_CHEROKEE_2019, gen_empty_fingerprint(), [], True, False, False)
     self.controller = CarController(DBC[self.CP.carFingerprint], self.CP)
     self.controller.jeep_hold_replay = True  # use the passed clock; CLOCK_BOOTTIME is Linux-only
+    # Shipped default is yield (no DAS_3 TX at all). These cases decode our DAS_3, so they run the bench-only legacy mode.
+    self.controller.das3_tx_mode = Das3TxMode.LEGACY
     self.parser = CANParser(DBC[self.CP.carFingerprint][Bus.pt], [('DAS_3', math.nan), ('CRUISE_BUTTONS', math.nan)], 0)
     self.stock = {
       'ACC_AVAILABLE': 1, 'ACC_ACTIVE': 1, 'ACC_DECEL_REQ': 0, 'ACC_DECEL': 4.0,
@@ -331,6 +334,79 @@ class TestJeepWk2LongController(unittest.TestCase):
     self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
     self.assertEqual(sum(frame[0] == 0x1F4 for frame in sends), 1)
     self.assertTrue(CS.brake_hold)
+
+  def test_default_mode_is_yield_and_never_sends_das_3(self):
+    controller = CarController(DBC[self.CP.carFingerprint], self.CP)
+    controller.jeep_hold_replay = True
+    self.assertEqual(controller.das3_tx_mode, Das3TxMode.YIELD)
+    # Healthy bus, fresh stock frames, engaged, every long state: stock keeps 0x1F4, we send no DAS_3 and no resume pulse.
+    for state, v_ego, accel in ((LongCtrlState.pid, 5.0, 0.5), (LongCtrlState.pid, 5.0, -1.5),
+                                (LongCtrlState.stopping, 0.0, -0.5), (LongCtrlState.starting, 0.0, 0.5)):
+      CS = SimpleNamespace(
+        das_3=dict(self.stock), das_3_timestamp=NOW_NS, button_counter=0, brake_hold=False, jeep_driver_cancel=False,
+        out=structs.CarState(canValid=True, vEgo=v_ego, standstill=v_ego < 1e-3),
+      )
+      CC = structs.CarControl(enabled=True, longActive=True)
+      CC.actuators.accel = accel
+      CC.actuators.longControlState = state
+      controller.accel_last = accel
+      sends = []
+      for frame in range(10):
+        controller.frame = frame
+        controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+      self.assertEqual(sends, [], state)
+      self.assertEqual(controller.accel_last, 0.0)
+    self.assertEqual(controller.jeep_long_state, "yield to stock (DAS_3 TX mode)")
+
+  def test_default_mode_also_stops_the_disengaged_standstill_hold(self):
+    controller = CarController(DBC[self.CP.carFingerprint], self.CP)
+    controller.jeep_hold_replay = True
+    self.stock.update(ACC_ACTIVE=1, ACC_DECEL_REQ=1, ACC_DECEL=-2.0)
+    out = structs.CarState(canValid=True, vEgo=0.0, standstill=True, gearShifter=structs.CarState.GearShifter.drive)
+    CS = SimpleNamespace(
+      das_3=dict(self.stock), das_3_timestamp=NOW_NS, button_counter=0, brake_hold=False, jeep_driver_cancel=False, out=out,
+    )
+    CC = structs.CarControl(enabled=False, longActive=False)
+    CS.das_3 = dict(self.stock, ACC_ACTIVE=0, COUNTER=6)
+    sends = []
+    controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.assertEqual(sends, [])
+    self.assertFalse(CS.brake_hold)
+    self.assertFalse(controller.jeep_long_standstill_hold)
+
+  def test_can_health_yield_stops_das_3_and_never_resumes(self):
+    # 2026-12-13 15:06:02: our second 0x1F4 transmitter drove bus 0 into bus-off. Stock owns DAS_3 from the trip on.
+    self.assertIsNotNone(self.step(0.5, accel_last=0.5)[0])
+    self.controller.can_health_yield = True
+    out, sends = self.step(-1.0, accel_last=-1.0)
+    self.assertIsNone(out)
+    self.assertFalse(any(frame[0] == 0x1F4 for frame in sends))
+    self.assertEqual(self.controller.accel_last, 0.0)
+    self.assertFalse(self.controller.jeep_long_braking)
+    self.assertEqual(self.controller.jeep_long_state, "yield to stock (CAN bus errors)")
+    # Alpha long asked for again, healthy-looking stock frames, standstill start: still nothing.
+    for state, v_ego in ((LongCtrlState.pid, 5.0), (LongCtrlState.stopping, 0.0), (LongCtrlState.starting, 0.0)):
+      out, sends = self.step(0.5, v_ego=v_ego, state=state)
+      self.assertIsNone(out)
+      self.assertFalse(any(frame[0] in (0x1F4, 0x23B) for frame in sends))
+
+  def test_can_health_yield_also_stops_the_disengaged_standstill_hold(self):
+    self.stock.update(ACC_ACTIVE=1, ACC_DECEL_REQ=1, ACC_DECEL=-2.0)
+    out = structs.CarState(canValid=True, vEgo=0.0, standstill=True, gearShifter=structs.CarState.GearShifter.drive)
+    CS = SimpleNamespace(
+      das_3=dict(self.stock), das_3_timestamp=NOW_NS, button_counter=0, brake_hold=False, jeep_driver_cancel=False, out=out,
+    )
+    CC = structs.CarControl(enabled=False, longActive=False)
+    sends = []
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.assertTrue(self.controller.jeep_long_standstill_hold)
+    CS.das_3 = dict(self.stock, ACC_ACTIVE=0, COUNTER=6)
+    self.controller.can_health_yield = True
+    sends = []
+    self.controller.update_jeep_wk2_2019_long(CC, CS, NOW_NS, sends)
+    self.assertFalse(any(frame[0] == 0x1F4 for frame in sends))
+    self.assertFalse(self.controller.jeep_long_standstill_hold)
+    self.assertFalse(CS.brake_hold)
 
 
 class TestWk2EngageButtons(unittest.TestCase):

@@ -36,10 +36,23 @@ static bool chrysler_camera_handoff;
 static bool chrysler_lkas_tx_seen;
 static uint32_t chrysler_lkas_tx_time;
 
+// Wk2Das3TxMode (CAP-F2 / P2). The WK2 radar transmits DAS_3 on bus 0 and cannot be blocked, so any DAS_3 we send is a
+// second 0x1F4 transmitter: that is what drives bus 0 into error-passive and bus-off.
+//   default (yield): stock owns DAS_3 always. We never transmit it, healthy bus or not. Not selectable at runtime.
+//   WK2_DAS3_TX_LEGACY_BENCH: pre-P2 dual-TX, bench firmware only (panda/SConscript BENCH_BUILD_WK2_DAS3_LEGACY=1).
+//   gap_timed: not implemented. It needs a separate bench-cited commit that replaces this switch.
+#ifdef WK2_DAS3_TX_LEGACY_BENCH
+static const bool chrysler_das3_yield_always = false;
+#else
+static const bool chrysler_das3_yield_always = true;
+#endif
+
+// Stock owns DAS_3 in yield mode, whenever OEM collision handling or a fault asks for it, and whenever bus 0 has
+// degraded (P1 latch, which composes with the always-yield default in a bench legacy build).
 static bool chrysler_long_stock_owns(void) {
   const unsigned int stock_decel_req = (chrysler_hold_stock[4] >> 4) & 0x7U;
   const unsigned int stock_raw_decel = ((chrysler_hold_stock[2] & 0xFU) << 8) | chrysler_hold_stock[3];
-  return chrysler_oem_fcw || ((chrysler_hold_stock[6] & 1U) != 0U) ||
+  return chrysler_das3_yield_always || can_bus0_degraded || chrysler_oem_fcw || ((chrysler_hold_stock[6] & 1U) != 0U) ||
          ((chrysler_hold_stock[5] & 0xC0U) != 0U) || (stock_decel_req > 1U) ||
          ((stock_decel_req == 1U) && (stock_raw_decel < CHRYSLER_LONG_DECEL_MIN));
 }
