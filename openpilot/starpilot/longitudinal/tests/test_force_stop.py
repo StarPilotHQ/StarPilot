@@ -2,7 +2,7 @@ from dataclasses import replace
 import math
 import unittest
 
-from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFrame, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop import LIGHTNING_APPROACH, EnhancedStop, StopFrame, approach_ceiling, vehicle_tune
 
 
 BASE = 100_000_000_000
@@ -516,14 +516,30 @@ class ForceStopTests(unittest.TestCase):
         assert plan.speed_ceiling_mps is not None
         self.assertEqual(plan.should_stop, plan.speed_ceiling_mps <= .5)
 
-  def test_lightning_model_approach_ceiling_uses_its_own_decel(self):
-    for vehicle, decel in (('FORD_F_150_LIGHTNING_MK1', 1.0), ('OTHER', .65)):
-      with self.subTest(vehicle=vehicle):
-        self.owner.reset()
-        for tick in range(15):
-          plan = self.owner.step(frame(tick, horizon_m=60.), vehicle_tune(vehicle))
-        assert plan.speed_ceiling_mps is not None
-        self.assertAlmostEqual(plan.speed_ceiling_mps, math.sqrt(2 * decel * max(0., plan.tracked_distance_m - 6)))
+  def test_lightning_approach_follows_the_driver_profile_with_a_faded_model_bias(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+    distances, speeds = LIGHTNING_APPROACH
+    for effective, model, expected in ((100., False, speeds[distances.index(100.)]), (108., True, speeds[distances.index(100.)]),
+                                       (20., True, speeds[distances.index(20.)]), (6., True, 0.)):
+      with self.subTest(effective=effective, model=model):
+        self.assertAlmostEqual(approach_ceiling(tune, effective, .65, model), expected)
+    self.assertGreater(approach_ceiling(tune, 200., .65, False), speeds[-1])
+    self.assertAlmostEqual(approach_ceiling(vehicle_tune('OTHER'), 60., .65, True), math.sqrt(1.3 * 54))
+
+  def test_lightning_ceiling_drops_gradually_but_never_above_a_safe_stop(self):
+    tune = vehicle_tune('FORD_F_150_LIGHTNING_MK1')
+    for tick in range(15):
+      plan = self.owner.step(frame(tick, speed_mps=12., horizon_m=80.), tune)
+    before = plan.speed_ceiling_mps
+    plan = self.owner.step(frame(15, speed_mps=12., horizon_m=60.), tune)
+    assert before is not None and plan.speed_ceiling_mps is not None
+    self.assertAlmostEqual(plan.speed_ceiling_mps, before - 1.2 * .05, delta=1e-6)
+    for tick in range(16, 40):
+      plan = self.owner.step(frame(tick, speed_mps=12., horizon_m=25.), tune)
+      assert plan.speed_ceiling_mps is not None
+      self.assertLessEqual(plan.speed_ceiling_mps,
+                           max(approach_ceiling(tune, plan.tracked_distance_m, .65, True),
+                               math.sqrt(2 * 2. * max(0., plan.tracked_distance_m - 6))) + 1e-6)
 
   def test_current_platform_rules(self):
     self.assertEqual(vehicle_tune('TOYOTA_CAMRY_TSS2').handoff_m, 4.5)
