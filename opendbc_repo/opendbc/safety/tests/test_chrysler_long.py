@@ -1,6 +1,12 @@
-"""Chrysler WK2 alpha-long DAS_3 TX envelopes and button engage (safetyParam LONG_CONTROL=32)."""
+"""Chrysler WK2 alpha-long DAS_3 TX envelopes and button engage (safetyParam LONG_CONTROL=32).
+
+Wk2Das3TxMode (CAP-F2 / P2): the shipped firmware yields DAS_3 to stock always (`TestChryslerLongYieldDefault`, default
+libsafety). The envelope/FCW/health tests below exercise the pre-P2 dual-TX code and therefore run against a libsafety built
+with the bench-only WK2_DAS3_TX_LEGACY_BENCH define, exactly as BENCH_BUILD_WK2_DAS3_LEGACY=1 builds panda.
+"""
 
 import unittest
+from pathlib import Path
 
 from opendbc.can import CANPacker
 from opendbc.car import structs
@@ -9,11 +15,30 @@ from opendbc.car.chrysler.values import WK2_2019_TORQUE_MIN, ChryslerSafetyFlags
 from opendbc.safety.tests.libsafety import libsafety_py
 
 
-class TestChryslerLongSafety(unittest.TestCase):
+_legacy_libsafety = None
+
+
+def legacy_libsafety():
+  """libsafety built like the bench-only legacy panda firmware. Shared by every test that needs our DAS_3 on the wire."""
+  global _legacy_libsafety
+  if _legacy_libsafety is None:
+    path = libsafety_py._build_libsafety(defines=('WK2_DAS3_TX_LEGACY_BENCH',))
+    try:
+      _legacy_libsafety = libsafety_py.ffi.dlopen(path)
+    finally:
+      Path(path).unlink(missing_ok=True)
+  return _legacy_libsafety
+
+
+class ChryslerLongHarness:
   SAFETY_PARAM = int(ChryslerSafetyFlags.LONG_CONTROL)
 
+  @staticmethod
+  def library():
+    return libsafety_py.libsafety
+
   def setUp(self):
-    self.safety = libsafety_py.libsafety
+    self.safety = self.library()
     self.safety.init_tests()
     self.safety.set_alternative_experience(0)
     self.assertEqual(self.safety.set_safety_hooks(structs.CarParams.SafetyModel.chrysler, self.SAFETY_PARAM), 0)
@@ -81,6 +106,74 @@ class TestChryslerLongSafety(unittest.TestCase):
   def send_fcw(self, active):
     msg = self.packer.make_can_msg('DAS_ALERTS', 0, {'FCW_ALERT': int(active)})
     self.safety.safety_rx_hook(self.packet(msg))
+
+
+
+class TestChryslerLongYieldDefault(ChryslerLongHarness, unittest.TestCase):
+  """Default firmware: stock owns DAS_3 always. We are never a second 0x1F4 transmitter, even on a healthy bus."""
+
+  def test_never_transmits_das_3_on_a_healthy_bus(self):
+    tick = self.engage()
+    self.feed_stock(tick)
+    self.assertTrue(self.safety.get_controls_allowed())
+    # Torque frames, braking frames, the whole stock-measured envelope, and the disengaged standstill hold.
+    for accel in (0.5, 0.0, -0.5, -1.0, -3.5):
+      self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(accel))), accel)
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(-2.0, stopping=True))), 'standstill hold')
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5, offset=3))), 'counter offset 3')
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(-2.0, stopping=True))), 'disengaged hold')
+
+  def test_never_transmits_das_3_across_ticks_and_wrong_modes(self):
+    tick = self.engage()
+    sent = 0
+    for _ in range(200):
+      self.feed_stock(tick)
+      tick += 1
+      for offset in (2, 3):
+        sent += self.safety.safety_tx_hook(self.packet(self.long_cmd(0.3, offset=offset)))
+    self.assertEqual(sent, 0)
+
+  def test_stock_das_3_and_camera_path_are_never_blocked(self):
+    tick = self.engage()
+    self.feed_stock(tick)
+    self.assertEqual(self.safety.safety_fwd_hook(2, 0x1F4), 0)
+
+  def test_lateral_and_buttons_are_unchanged(self):
+    tick = self.engage()
+    self.feed_stock(tick)
+    lkas = self.packet(self.packer.make_can_msg('LKAS_COMMAND', 0, {'STEERING_TORQUE': 0, 'LKAS_CONTROL_BIT': 0}))
+    self.assertTrue(self.safety.safety_tx_hook(lkas))
+    cancel = self.packet(self.packer.make_can_msg('CRUISE_BUTTONS', 0, {'ACC_Cancel': 1}))
+    self.assertTrue(self.safety.safety_tx_hook(cancel))
+    self.assertTrue(self.safety.get_controls_allowed())
+
+  def test_engage_and_cancel_still_follow_stock_acc_main(self):
+    self.warm()
+    self.safety.safety_rx_hook(self.packet(self.packer.make_can_msg('CRUISE_BUTTONS', 0, {'ACC_Accel': 1})))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.safety.safety_rx_hook(self.packet(self.packer.make_can_msg('CRUISE_BUTTONS', 0, {'ACC_Cancel': 1})))
+    self.assertFalse(self.safety.get_controls_allowed())
+
+  def test_bus_health_latch_composes_with_yield(self):
+    tick = self.engage()
+    self.safety.safety_can_health_update(0, 200, True, True)
+    self.feed_stock(tick)
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
+    # Re-setting the safety mode clears the latch, and the default stays yield.
+    self.safety.init_tests()
+    self.assertEqual(self.safety.set_safety_hooks(structs.CarParams.SafetyModel.chrysler, self.SAFETY_PARAM), 0)
+    tick = self.engage()
+    self.feed_stock(tick)
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
+
+
+class TestChryslerLongSafety(ChryslerLongHarness, unittest.TestCase):
+  """Pre-P2 dual-TX envelope, bench-only build (WK2_DAS3_TX_LEGACY_BENCH)."""
+
+  @staticmethod
+  def library():
+    return legacy_libsafety()
 
   def test_button_engage_and_cancel(self):
     self.warm()
@@ -194,6 +287,79 @@ class TestChryslerLongSafety(unittest.TestCase):
     self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
     self.safety.set_timer(last_us + 100_001)
     self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
+
+  def degrade_bus_0(self, tec=0, error_passive=False, bus_off=False, bus=0):
+    self.safety.safety_can_health_update(bus, tec, error_passive, bus_off)
+
+  def test_can_bus_degradation_blocks_our_das_3_and_hands_the_camera_frame_back(self):
+    tick = self.engage()
+    self.feed_stock(tick)
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
+    self.assertEqual(self.safety.safety_fwd_hook(2, 0x1F4), -1)
+    # 2026-12-13 15:06:02: each of TEC, error-passive and bus-off alone stops our second 0x1F4 transmitter.
+    for name, kwargs in (('tec', {'tec': 96}), ('error passive', {'error_passive': True}), ('bus off', {'bus_off': True})):
+      self.safety.init_tests()
+      self.safety.set_safety_hooks(structs.CarParams.SafetyModel.chrysler, self.SAFETY_PARAM)
+      tick = self.engage()
+      self.feed_stock(tick)
+      self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))), name)
+      self.degrade_bus_0(**kwargs)
+      tick += 1
+      self.feed_stock(tick)
+      self.assertTrue(self.safety.get_controls_allowed(), name)
+      for accel in (0.5, -1.0, -3.0):
+        self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(accel))), (name, accel))
+      self.assertEqual(self.safety.safety_fwd_hook(2, 0x1F4), 0, name)
+
+  def test_healthy_or_foreign_bus_health_does_not_block_das_3(self):
+    tick = self.engage()
+    self.feed_stock(tick)
+    self.degrade_bus_0(tec=95)
+    self.degrade_bus_0(tec=255, error_passive=True, bus_off=True, bus=1)
+    self.degrade_bus_0(tec=255, error_passive=True, bus_off=True, bus=2)
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
+    self.assertEqual(self.safety.safety_fwd_hook(2, 0x1F4), -1)
+
+  def test_can_bus_degradation_latches_until_the_safety_mode_is_set_again(self):
+    tick = self.engage()
+    self.degrade_bus_0(tec=120)
+    self.degrade_bus_0(tec=0)  # a healthy later reading does not clear it
+    tick = self.engage(tick)
+    self.feed_stock(tick)
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
+    self.assertFalse(self.safety.safety_tx_hook(self.packet(self.long_cmd(-2.0, stopping=True))), 'standstill hold')
+    self.safety.init_tests()
+    self.assertEqual(self.safety.set_safety_hooks(structs.CarParams.SafetyModel.chrysler, self.SAFETY_PARAM), 0)
+    tick = self.engage()
+    self.feed_stock(tick)
+    self.assertTrue(self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))))
+
+  def test_can_bus_degradation_keeps_lateral(self):
+    tick = self.engage()
+    self.feed_stock(tick)
+    lkas = self.packet(self.packer.make_can_msg('LKAS_COMMAND', 0, {'STEERING_TORQUE': 0, 'LKAS_CONTROL_BIT': 0}))
+    self.assertTrue(self.safety.safety_tx_hook(lkas))
+    self.degrade_bus_0(tec=140, error_passive=True)
+    self.assertTrue(self.safety.safety_tx_hook(lkas))
+    self.assertTrue(self.safety.get_controls_allowed())
+
+  def test_trip_precedes_bus_off_by_more_than_half(self):
+    # CAN fault confinement: +8 TEC per transmit error, error-passive above 127, bus-off above 255.
+    # The 15:06:02 storm went from first error to bus-off in seconds; our DAS_3 must stop well before that (< 0.5x).
+    tick = self.engage()
+    self.feed_stock(tick)
+    tec = 0
+    trip_error = bus_off_error = None
+    for error in range(1, 64):
+      tec += 8
+      self.safety.safety_can_health_update(0, min(tec, 255), tec > 127, tec > 255)
+      if trip_error is None and not self.safety.safety_tx_hook(self.packet(self.long_cmd(0.5))):
+        trip_error = error
+      if tec > 255:
+        bus_off_error = error
+        break
+    self.assertIsNotNone(trip_error)
+    self.assertLess(trip_error, 0.5 * bus_off_error)
 
   def test_hold_word_still_isolated(self):
     self.safety.init_tests()

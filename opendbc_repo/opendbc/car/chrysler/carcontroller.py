@@ -11,6 +11,7 @@ from opendbc.car.chrysler import chryslercan
 from opendbc.car.chrysler.aol_contract import qualified as aol_qualified
 from opendbc.car.chrysler.brake_hold import brake_hold_supported, create_das_3_command
 from opendbc.car.chrysler.pacifica_eco import PacificaHybridEcoPacer, pacifica_hybrid_eco_mph
+from opendbc.car.chrysler.wk2_das3_tx import Das3TxMode, effective_das3_tx_mode
 from opendbc.car.chrysler.values import (
   CUSW_CARS, RAM_CARS, RAM_DT, WK2_2019, CarControllerParams, ChryslerFlags,
   WK2_2019_BRAKE_ENTER, WK2_2019_BRAKE_EXIT, WK2_2019_STANDSTILL_DECEL,
@@ -42,6 +43,10 @@ class CarController(CarControllerBase):
     self.jeep_long_standstill_hold = False
     self.jeep_long_state = "normal"
     self.wk2_long = CP.carFingerprint in WK2_2019 and CP.openpilotLongitudinalControl
+    # Set (never cleared) by card's bus-0 CAN health watchdog: our DAS_3 stays off the bus, even the standstill hold.
+    self.can_health_yield = False
+    # Build-time DAS_3 TX mode (Wk2Das3TxMode). Default yield: stock owns DAS_3 always, so we never become a second 0x1F4 transmitter.
+    self.das3_tx_mode = effective_das3_tx_mode()
     self.last_update_nanos = 0
 
     self.packer = CANPacker(dbc_names[Bus.pt])
@@ -196,6 +201,16 @@ class CarController(CarControllerBase):
     else:
       clock = getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)
       now_boot_ns = time.clock_gettime_ns(clock)
+    if self.das3_tx_mode != Das3TxMode.LEGACY or self.can_health_yield:
+      # A second 0x1F4 transmitter is what drives bus 0 into error-passive and bus-off. Default mode is yield: stock owns
+      # DAS_3 always (P2), and the bus-error latch (P1) yields the same way in a bench legacy build. Panda safety enforces
+      # both. Resetting the state also keeps a later hand-back free of stale braking.
+      self.accel_last = 0.0
+      self.jeep_long_braking = False
+      self.jeep_long_standstill_hold = False
+      CS.brake_hold = False
+      self._log_long_state("yield to stock (CAN bus errors)" if self.can_health_yield else "yield to stock (DAS_3 TX mode)")
+      return
     if (not CS.das_3 or not CS.out.canValid or CS.out.canTimeout or
         not 0 <= now_boot_ns - CS.das_3_timestamp <= 100_000_000):
       self.accel_last = 0.0

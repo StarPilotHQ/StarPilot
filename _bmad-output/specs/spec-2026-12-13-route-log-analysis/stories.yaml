@@ -1,0 +1,122 @@
+# Execution order = list order. Wave 0 first (approved with P11).
+- id: "1"
+  title: "P1 — CAN bus-health watchdog + stock yield + correct alert"
+  description: >-
+    CAP-F1 / T03+T11-X1/X2: panda-level-first containment when TEC/error-passive/bus-off
+    rises on WK2 alpha long; stop DAS_3 TX; long-only or immediateDisable per bus state;
+    fix misleading Faulty Cable alert. Fold FIX-PLAN review amendments ADV-01..04, ADV-05 watchdog.
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Wave 0. Read FIX-PLAN.md Review amendments and topics T03+T11 findings.
+    Primary containment in panda/chrysler.h (or TX hook), userspace secondary.
+    Default fail-closed; no user kill switch to legacy dual-TX.
+    Escalate alert if yielding mid-decel/close lead. No CAN-core re-init at speed.
+    Tests + flag Wk2CanHealthWatchdog default ON. Do not implement gap_timed.
+
+- id: "2"
+  title: "P2 — DAS_3 TX discipline defaulting to yield"
+  description: >-
+    CAP-F2 / T03+T11 root cause: eliminate dual 0x1F4 collision or permanently yield
+    to stock. Ship default Wk2Das3TxMode=yield until a separate bench-cited commit
+    flips to gap_timed. Fold ADV-05..07, ADV-20 gate.
+  spec_checkpoint: false
+  done_checkpoint: true
+  invoke_dev_with: >-
+    Wave 0. Depends on story 1. Default mode=yield only. legacy only behind BENCH_BUILD.
+    Bench pass must include ECM brake obedience with interleaved stock frames, not just busOff=0.
+    Code-level gate: later CAP flags remain off until this road/bench gate recorded.
+    Pause after done for Alexey road/bench check before stories 4+.
+
+- id: "3"
+  title: "P11 — Auto-dismiss belowSteerSpeed orange banner (~2 s)"
+  description: >-
+    CAP-F11: keep once-per-drive LowSpeedAdvisory latch; clear showing after ~2 s
+    while still under minSteerSpeed so city HUD is not permanently blocked.
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Wave 0 (parallel-safe with 1–2). Edit low_speed_advisory.py + tests.
+    Param LowSpeedAdvisoryDurationS default 2.0; 0 = sticky-until-above.
+    Do not change minSteerSpeed or engagement rules.
+
+- id: "4"
+  title: "P3 — Stock ACC set-speed SoT + speedometer population"
+  description: >-
+    CAP-F3 / T01: adopt DAS_4 stock set on WK2 alpha long; populate vEgoCluster from
+    0x340 SPEED_DIGITAL; unit bridge fail-down only (ADV-08..10).
+  spec_checkpoint: false
+  done_checkpoint: true
+  invoke_dev_with: >-
+    Wave 1. Requires stories 1–2 road gate. Flag default OFF until gate.
+    No seed from wheel-speed vEgo; no stale set across ACC-main-off; domain-consistent SLC min().
+
+- id: "5"
+  title: "P4 — Alpha-long engagement visibility (no policy change yet)"
+  description: >-
+    CAP-F4 / T02: HUD/Galaxy when SP long active and stock ACC not set; re-measure
+    stock drop rate after Wave 0 before any pcmDisable sync policy.
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Visibility only. Do not change engage/disengage semantics in this story.
+
+- id: "6"
+  title: "P5 — CEM cem_stop no-lead brake-step debounce"
+  description: >-
+    CAP-F5 / T08 brake half: ignore or debounce cem_stop experimental flips with no
+    lead and no stop evidence so aTarget does not step to ~−0.5.
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Flag default OFF until Wave 0 gate. Replay tests on routes listed in T08 findings.
+
+- id: "7"
+  title: "P6 — Follow policy pack (gap curve + personalities + decel)"
+  description: >-
+    CAP-F6 / T05+T06+T07: selectable rising time-gap curves; selectedDecelerationProfile
+    dom_default/explicit (eco question dropped); no STOP_DISTANCE cut; no car-length control.
+  spec_checkpoint: true
+  done_checkpoint: true
+  invoke_dev_with: >-
+    Wave 3. Human reviews numbers before implement. Flag/preset selectable, not forced.
+    Highway re-measure still thin — do not claim 100+ km/h validation without new drive.
+
+- id: "8"
+  title: "P7 — WK2 accel closed loop / grade (flagged off)"
+  description: >-
+    CAP-F7 / T08 accel half: small ki/pitch feed-forward or extended torque map;
+    ships default OFF until road-tuned.
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Default OFF. Cap integrator; never exceed stock ACC set.
+
+- id: "9"
+  title: "P8 — SLC vision observability + recover ru_smoke source"
+  description: >-
+    CAP-F8 / T10: recover device branch code; log vision health; map remains source;
+    no blind model swap.
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Prerequisite: obtain local/wk2-smoke-71-2026-12-09 / ru_smoke.py. Observability first.
+
+- id: "10"
+  title: "P9 — Optional T04 hardening + T09 regression logging/tests"
+  description: >-
+    CAP-F9: minor stationary-cap/handoff hardening; planner logging/tests that v_cruise
+    never exceeds SET except downhill-coast (T09 stays no logic change).
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Optional. No phantom-radar redesign. No assert that can crash the control path.
+
+- id: "11"
+  title: "P10 — Housekeeping tickets (GPS almanac, VASM, FLM, UI FPS)"
+  description: >-
+    CAP-F10 / T11 X3–X6 as separate low-priority tickets; not blocking alpha long.
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Optional/backlog. Do not block Wave 0–2.
