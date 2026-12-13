@@ -54,6 +54,10 @@ static uint32_t ford_get_checksum(const CANPacket_t *msg) {
     // Signal: VehRollYawW_No_Cs
     chksum = msg->data[4];
   }
+  if (msg->addr == FORD_SteeringPinion_Data) {
+    // Signal: StePinAn_No_Cs (Nexteer T3T6 MM531A)
+    chksum = msg->data[4];
+  }
   return chksum;
 }
 
@@ -71,6 +75,11 @@ static uint32_t ford_compute_checksum(const CANPacket_t *msg) {
     chksum += msg->data[5];                         // VehRollYaw_No_Cnt
     chksum += msg->data[6] >> 6;                    // VehRolWActl_D_Qf
     chksum += (msg->data[6] >> 4) & 0x3U;           // VehYawWActl_D_Qf
+    chksum = 0xFFU - chksum;
+  }
+  if (msg->addr == FORD_SteeringPinion_Data) {
+    chksum += msg->data[0] + msg->data[1];          // StePinRelInit_An_Sns
+    chksum += (msg->data[5] >> 4) & 0xFU;           // StePinAn_No_Cnt
     chksum = 0xFFU - chksum;
   }
   return chksum;
@@ -426,8 +435,8 @@ static void ford_bp_append_pinion_rx(safety_config *config, RxCheck workspace[11
     for (int i = 0; i < count; i++) {
       workspace[i] = config->rx_checks[i];
     }
-    // StePinAn_No_Cs matches no Ford checksum pattern on real frames: integrity via counter (0-15) + quality flag + 100 Hz
-    workspace[count] = (RxCheck){.msg = {{FORD_SteeringPinion_Data, 0, 8, 100U, .max_counter = 15U, .ignore_checksum = true}, {0}, {0}}};
+    // Lincoln Aviator MK2 (Nexteer T3T6 MM531A) enforces StePinAn_No_Cs; other Fords use counter + quality flag + 100 Hz
+    workspace[count] = (RxCheck){.msg = {{FORD_SteeringPinion_Data, 0, 8, 100U, .max_counter = 15U, .ignore_checksum = !ford_bp_100hz}, {0}, {0}}};
     config->rx_checks = workspace;
     config->rx_checks_len = count + 1;
   } else {

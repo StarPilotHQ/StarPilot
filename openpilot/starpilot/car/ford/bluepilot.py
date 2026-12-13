@@ -13,7 +13,7 @@ from openpilot.starpilot.saved_source import read_saved
 from opendbc.bluepilot_lateral.core.values_ext import BP_LATERAL_PARAMS
 from opendbc.bluepilot_lateral.hosts.starpilot.lateral import BluePilotLateral, FrameInputs
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl, MAX_LATERAL_ACCEL
-from opendbc.bluepilot_lateral.core.values_ext import BP_ANGLE_LIMITS
+from opendbc.bluepilot_lateral.core.values_ext import BP_ANGLE_LIMITS, BP_ANGLE_LIMITS_100HZ, FORD_CD6_CARS
 from opendbc.bluepilot_lateral.core.lateral_angle_ext import LateralAngleExt
 from opendbc.bluepilot_lateral.core.lateral_inputs import lateral_inputs_complete
 from opendbc.bluepilot_lateral.can.fordcan_ext import BP_LKA_SHADOW_CURVATURE_SCALE, lat_ctl2_checksum, create_lat_ctl2_msg
@@ -282,8 +282,9 @@ class FordBluePilotController(BluePilotLateral):
     if not self.CP.flags & (FordFlags.CANFD | FordFlags.NEW_PORT) and qualified_aol(self.CP, marked_only=True) and not self.lateral_active:
       # Inactive classic steering returns display ownership to the camera.
       frames = [(a, d, b) for a, d, b in frames if b != self.CAN.main or not quiet_cluster_display(a, d)]
+    steer_step = 1 if getattr(self.CP, "carFingerprint", "") in FORD_CD6_CARS else CarControllerParams.STEER_STEP
     if (not self.starpilot_selected or self.curv.primary_lateral_control != PrimaryLateralControl.angle or
-        self.frame % CarControllerParams.STEER_STEP or self.frame % CarControllerParams.LKA_STEP):
+        self.frame % steer_step or self.frame % CarControllerParams.LKA_STEP):
       return frames
     lka, lmc = [], []
     steering_address = 0x3D6 if self.CP.flags & FordFlags.CANFD else 0x3D3
@@ -328,7 +329,8 @@ class FordBluePilotController(BluePilotLateral):
           packets[index] = create_lat_ctl2_msg(self.packer, self.CAN, 1, 3, 1, 0., 0., 0., 0., (data[7] >> 1) & 0xF)
           return packets, 0.
       return packets, applied
-    delta = float(np.interp(state.vEgoRaw, *BP_ANGLE_LIMITS.ANGLE_RATE_LIMIT_DOWN))
+    angle_limits = BP_ANGLE_LIMITS_100HZ if getattr(self.CP, "carFingerprint", "") in FORD_CD6_CARS else BP_ANGLE_LIMITS
+    delta = float(np.interp(state.vEgoRaw, *angle_limits.ANGLE_RATE_LIMIT_DOWN))
     # Rejoin the measured band with the library's existing unwind rate.
     target = float(np.clip(applied, low, high))
     corrected = float(np.clip(target, apply_curvature_last - delta, apply_curvature_last + delta))
