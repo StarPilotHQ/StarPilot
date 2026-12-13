@@ -100,9 +100,6 @@ class CarState(CarStateBase):
       lka3 = cp.vl["Lane_Assist_Data3_FD1"]
       self.lat_ctl_lim_stat = int(lka3["LatCtlLim_D_Stat"])
       ret.steerFaultTemporary |= lka3["LatCtlSte_D_Stat"] not in (1, 2, 3)
-    elif "TrailerAid_Data2" in cp.ts_nanos and "LatCtlLim_D_Stat" in cp.ts_nanos["TrailerAid_Data2"]:
-      if cp.ts_nanos["TrailerAid_Data2"]["LatCtlLim_D_Stat"] > 0:
-        self.lat_ctl_lim_stat = int(cp.vl["TrailerAid_Data2"]["LatCtlLim_D_Stat"])
     if self.CP.flags & FordFlags.LKA_STEERING:
       self.lkas_available_ts_nanos = cp.ts_nanos["Lane_Assist_Data3_FD1"]["LaActAvail_D_Actl"]
       self.lkas_available = (self.lkas_available_ts_nanos > 0 and

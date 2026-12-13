@@ -141,13 +141,19 @@ class LongitudinalExtension:
       # AccStopStat_B_Rq and commands positive propulsion; require 0.12 s confirmation and no close
       # stopped lead (< 5.2 m) so 1-3 frame E2E/radar blips never drop Auto-Hold while real departures
       # and red-light queue crawl-ups stay crisp (Issues #26, #27, Drive 3b Seg 48).
-      leads_fresh = context.leads is not None
-      stopped_close_lead = any(
-        getattr(ld, 'present', False) and
-        math.isfinite(getattr(ld, 'dRel', float('inf'))) and getattr(ld, 'dRel', float('inf')) < 5.2 and
-        math.isfinite(getattr(ld, 'vLead', 0.0)) and getattr(ld, 'vLead', 0.0) < 0.45
-        for ld in (context.leads or ())
-      )
+      leads_fresh = bool(context.leads)
+      stopped_close_lead = False
+      for ld in (context.leads or ()):
+        if not getattr(ld, 'present', False):
+          continue
+        d_rel = getattr(ld, 'distance_m', getattr(ld, 'dRel', None))
+        v_lead = getattr(ld, 'speed_mps', getattr(ld, 'vLead', None))
+        if d_rel is None or v_lead is None or not math.isfinite(d_rel) or not math.isfinite(v_lead):
+          stopped_close_lead = True
+          break
+        if d_rel < 5.2 and v_lead < 0.45:
+          stopped_close_lead = True
+          break
       can_resume_now = (leads_fresh and not should_stop and not context.force_stop_braking and not stopped_close_lead and
                         math.isfinite(a_target) and a_target >= 0.12 and
                         CS.canValid and not CS.canTimeout and

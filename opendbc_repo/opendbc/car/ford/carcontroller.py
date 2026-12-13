@@ -9,7 +9,7 @@ from opendbc.car.ford.aol import qualified as qualified_aol
 from opendbc.car.ford.stock_cruise import FordStockCruiseButton, qualified as stock_switch_qualified
 from opendbc.car.ford.aol import profile_word
 from opendbc.car.ford.values import (
-  CarControllerParams, FordFlags, CAR, FORD_ANGLE_CARS, FORD_CD6_CARS, FORD_EV_CARS,
+  CarControllerParams, FordFlags, CAR, FORD_ANGLE_CARS, FORD_CANFD_CARS, FORD_CD6_CARS, FORD_EV_CARS,
 )
 
 FORD_10SPEED_ICE_CARS = FORD_CD6_CARS | frozenset({
@@ -365,12 +365,12 @@ class FordIceRpmShiftGuard:
 
 
 class FordEpsTurnCoastGuard:
-  """Zero-braking propulsion coast guard when Ford's EPS reports approaching/reached turning limit.
+  """Zero-braking propulsion coast guard when CAN-FD Ford EPS reports approaching/reached turning limit.
 
-  Route 2d telemetry (Seg 7, 9, 10, 39, 44) showed the car applying +0.20..+1.65 m/s^2 AccPrpl_A_Rq
-  right through corners while 0x417 LatCtlLim_D_Stat reported 1 (ApproachingLimit) or 2 (LimitReached).
-  Dropping propulsion to INACTIVE_GAS (pure coast, zero braking) on genuine hands-free EPS limits
-  lets speed bleed slightly so lateral demand (kappa * v^2) falls back inside EPS authority.
+  Active on CAN-FD angle-steering Ford platforms where `Lane_Assist_Data3_FD1` (`0x3CC`) populates
+  `LatCtlLim_D_Stat` (1 = LimitClose, 2 = LimitReached). Dropping propulsion to INACTIVE_GAS
+  (pure coast, zero braking) on genuine hands-free EPS limits lets speed bleed slightly so lateral
+  demand (kappa * v^2) falls back inside EPS authority.
   """
 
   APPROACH_CONFIRM_S = 0.12
@@ -407,9 +407,11 @@ class FordEpsTurnCoastGuard:
     gas_pressed: bool,
     brake_pressed: bool,
     steering_pressed: bool,
+    canfd: bool | None = None,
     dt: float = CarControllerParams.ACC_CONTROL_STEP * DT_CTRL,
   ) -> float:
-    if (car_fingerprint not in FORD_ANGLE_CARS or not lat_active or not long_active or stopping or
+    is_canfd = (car_fingerprint in FORD_CANFD_CARS) if canfd is None else bool(canfd)
+    if (not is_canfd or car_fingerprint not in FORD_ANGLE_CARS or not lat_active or not long_active or stopping or
         gas_pressed or brake_pressed or steering_pressed or not math.isfinite(gas) or
         not math.isfinite(v_ego) or not math.isfinite(desired_curvature)):
       self.reset()
@@ -774,6 +776,7 @@ class CarController(CarControllerBase):
           lat_active=bool(CC.latActive), long_active=bool(CC.longActive), stopping=stopping,
           gas_pressed=bool(CS.out.gasPressed), brake_pressed=bool(CS.out.brakePressed),
           steering_pressed=bool(CS.out.steeringPressed),
+          canfd=bool(self.CP.flags & FordFlags.CANFD),
         )
         gas, manual_turn_coast = self.manual_turn_coast_guard.update(
           gas, CS.out.vEgo, float(CS.out.steeringAngleDeg), self.CP.carFingerprint,
@@ -795,17 +798,18 @@ class CarController(CarControllerBase):
             long_active=bool(CC.longActive), stopping=stopping, standstill=bool(CS.out.standstill),
             gas_pressed=bool(CS.out.gasPressed), brake_pressed=bool(CS.out.brakePressed),
           )
-        radar_src = self.ford_radar_inputs if self.ford_radar_inputs is not None else self.bluepilot_inputs
-        radar_valid = bool(getattr(radar_src, "radar_valid", False)) if radar_src is not None else False
-        lead_one = getattr(radar_src, "lead_one", None) if radar_valid else None
-        lead_two = getattr(radar_src, "lead_two", None) if radar_valid else None
-        gas, accel = apply_ford_standstill_breakaway_gas(
-          gas, accel, float(actuators.accel), self.CP.carFingerprint,
-          long_active=bool(CC.longActive), stopping=stopping, standstill=bool(CS.out.standstill),
-          brake_pressed=bool(CS.out.brakePressed), gas_pressed=bool(CS.out.gasPressed),
-          fcw_active=bool(fcw_alert or CS.out.stockFcw or CS.out.stockAeb),
-          lead_one=lead_one, lead_two=lead_two, radar_valid=radar_valid, accel_max=ACCEL_MAX_TAKEOFF,
-        )
+        if not manual_turn_coast:
+          radar_src = self.ford_radar_inputs if self.ford_radar_inputs is not None else self.bluepilot_inputs
+          radar_valid = bool(getattr(radar_src, "radar_valid", False)) if radar_src is not None else False
+          lead_one = getattr(radar_src, "lead_one", None) if radar_valid else None
+          lead_two = getattr(radar_src, "lead_two", None) if radar_valid else None
+          gas, accel = apply_ford_standstill_breakaway_gas(
+            gas, accel, float(actuators.accel), self.CP.carFingerprint,
+            long_active=bool(CC.longActive), stopping=stopping, standstill=bool(CS.out.standstill),
+            brake_pressed=bool(CS.out.brakePressed), gas_pressed=bool(CS.out.gasPressed),
+            fcw_active=bool(fcw_alert or CS.out.stockFcw or CS.out.stockAeb),
+            lead_one=lead_one, lead_two=lead_two, radar_valid=radar_valid, accel_max=ACCEL_MAX_TAKEOFF,
+          )
 
       else:
         self.rpm_shift_guard.reset()
