@@ -10,6 +10,7 @@ from openpilot.starpilot.galaxy.plant_sysid import (
   FORD_LKA3_ADDR,
   FORD_LMC2_ADDR,
   FORD_LMC_ADDR,
+  FORD_TRAILER_AID_ADDR,
   PlantSysIdAccumulator,
   decode_ford_steer_cmd,
 )
@@ -127,6 +128,27 @@ class TestPlantSysId(unittest.TestCase):
     self.assertAlmostEqual(summary["fopdtOpenLoop"]["bestLMs"], 160, delta=40)
     self.assertAlmostEqual(summary["fopdtOpenLoop"]["bestTauMs"], 120, delta=60)
     self.assertAlmostEqual(summary["kinematics"]["standstillYawBiasRadS"], 0.0012, places=4)
+
+  def test_classic_0x417_trailer_aid_does_not_inflate_eps_status(self):
+    acc = PlantSysIdAccumulator()
+    acc.start_segment()
+    lmc = _pack_lmc(mode=1, c1=0.04, c2=0.0, c3=0.0)
+    acc.observe_sendcan(0.05, [SimpleNamespace(address=FORD_LMC_ADDR, src=0, dat=lmc)])
+    # Classic 0x417 TrailerAid_Data2 with non-zero byte 2 must only increment canPresence,
+    # never inflating EPS limit/state/rampout/denied counters.
+    acc.observe_can([SimpleNamespace(address=FORD_TRAILER_AID_ADDR, src=0, dat=bytes([0, 0, 0xFF, 0, 0, 0, 0, 0]))],
+                    lat_active=True, t_s=0.05)
+    summary = acc.finalize()
+    self.assertEqual(summary["canDiscovery"]["canPresence"]["0x417"], 1)
+    self.assertEqual(summary["canControl"]["epsDeniedCount"], 0)
+    self.assertNotIn("epsLimCounts", summary["canControl"])
+    self.assertNotIn("epsSteCounts", summary["canControl"])
+
+    # Classic 0x3CC LaActDeny_B_Actl (bit 6 of byte 0) IS a valid DBC denial source.
+    acc.observe_can([SimpleNamespace(address=FORD_LKA3_ADDR, src=0, dat=bytes([0x40, 0, 0, 0, 0, 0, 0, 0]))],
+                    lat_active=True, t_s=0.10)
+    summary2 = acc.finalize()
+    self.assertEqual(summary2["canControl"]["epsDeniedCount"], 1)
 
 
 if __name__ == "__main__":
