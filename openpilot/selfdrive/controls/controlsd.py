@@ -245,6 +245,10 @@ class Controls:
     self.lane_centering_inactive_reason = 'inactive'
 
     self.pose_calibrator = PoseCalibrator()
+    self.crosstrek_grade = None
+    if self.CP.carFingerprint == SUBARU_CAR.SUBARU_CROSSTREK_2018 and self.CP.openpilotLongitudinalControl:
+      from openpilot.starpilot.car.subaru.crosstrek_grade import CrosstrekGrade
+      self.crosstrek_grade = CrosstrekGrade(DT_CTRL)
     self.calibrated_pose: Pose | None = None
 
     from openpilot.starpilot.longitudinal.developer_tuning import read_tuning
@@ -368,6 +372,13 @@ class Controls:
     # controller/authority gate remain owned by their existing callers.
     for name in ('automatic_flm_stages', 'automatic_flm_centre', 'automatic_flm_observation', 'automatic_flm_adapter'):
       self.LaC.__dict__.pop(name, None)
+
+  def _crosstrek_longitudinal_output(self, accel, CS, plan, active, now_ns):
+    limits = (self.LoC.pid.neg_limit, self.LoC.pid.pos_limit)
+    return self.crosstrek_grade.apply(
+      accel, limits, CS, plan, self.sm, self.calibrated_pose, self.pose_calibrator.calib_valid, now_ns,
+      active=active and self.LoC.long_control_state == car.CarControl.Actuators.LongControlState.pid,
+    )
 
   def state_control(self, *, lane_centering: LaneCenteringRequest | None = None):
     cycle_timing = getattr(self, 'control_cycle_timing', None)
@@ -634,6 +645,10 @@ class Controls:
       CC.longActive or software_cruise_active or tesla_pedal_long, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits,
       context=longitudinal_context, freeze_integrator=tesla_pedal_long
     )
+    if getattr(self, 'crosstrek_grade', None) is not None:
+      longitudinal_output = self._crosstrek_longitudinal_output(
+        longitudinal_output, CS, long_plan, CC.longActive, pause_now_ns,
+      )
     actuators.accel = final_output(longitudinal_output)
     if self.longitudinal_inputs.publish_state or publish_takeoff_state:
       # Publish the selected launch state to the vehicle controller in this same frame.
