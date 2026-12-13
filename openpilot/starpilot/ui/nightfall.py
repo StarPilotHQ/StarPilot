@@ -98,14 +98,14 @@ def _journal_card(view, state):
     _text(view, "Drive history unavailable", FontRole.MEDIUM, 34, r.x + 40, r.y + 131, MUTED)
     return
   weekly = state.stats.this_week
-  qty = _text(view, _format_decimal(weekly.distance), FontRole.BOLD, 79, r.x + 43, r.y + 89, width=238)
-  _text(view, "km" if weekly.unit == "kilometers" else "mi", FontRole.SEMI_BOLD, 34, r.x + 59 + qty, r.y + 129, MUTED)
-  _text(view, "THIS WEEK", FontRole.SEMI_BOLD, 25, r.x + 43, r.y + 190, MUTED)
+  qty = _text(view, _format_decimal(weekly.distance), FontRole.BOLD, 100, r.x + 38, r.y + 71, width=268)
+  _text(view, "km" if weekly.unit == "kilometers" else "mi", FontRole.SEMI_BOLD, 34, r.x + 54 + qty, r.y + 130, MUTED)
+  _text(view, f"THIS WEEK   ·   {weekly.hours:.1f} h", FontRole.SEMI_BOLD, 25, r.x + 43, r.y + 190, MUTED)
 
   daily = state.stats.daily_distance
   if not daily:
     return
-  separator = r.x + 346
+  separator = r.x + 396
   baseline = r.y + 182
   rl.draw_line(int(separator), int(r.y + 108), int(separator), int(r.y + 214), LINE)
   start = separator + 49
@@ -115,9 +115,9 @@ def _journal_card(view, state):
   peak = max(1., *(day.distance for day in daily))
   for index, day in enumerate(daily):
     cx = start + (index + .5) * slot
-    height = max(3, 68 * day.distance / peak)
+    height = max(3, 109 * day.distance / peak)
     color = LINE if day.is_future or not day.distance else TEAL if day.is_today else LILAC
-    rl.draw_rectangle_rounded(rl.Rectangle(cx - 14, baseline - height, 28, height), .35, 8, color)
+    rl.draw_rectangle_rounded(rl.Rectangle(cx - 18, baseline - height, 36, height), .35, 8, color)
     label = day.label[:3]
     width = view._measure(label, FontRole.MEDIUM, 22).width
     _text(view, label, FontRole.MEDIUM, 22, cx - width / 2, baseline + 17, INK if day.is_today else MUTED)
@@ -130,7 +130,7 @@ def _status_strip(view, state):
              "cell2G": "2G", "cell3G": "3G", "cell4G": "LTE", "cell5G": "5G"}.get(state.network, "Unknown")
   temperature = format_temperature(state.temperature_c, state.temperature_metric)
   statuses = (("NETWORK", network, LILAC),
-              ("VEHICLE", "Online" if state.vehicle_online else "No Panda", TEAL if state.vehicle_online else ALERT),
+              ("PANDA", "Connected" if state.vehicle_online else "Disconnected", TEAL if state.vehicle_online else ALERT),
               ("COMMA CONNECT", state.connection.title() if state.paired else "Pair device",
                (TEAL if state.connection == "ONLINE" else AMBER) if state.paired else LILAC),
               ("TEMPERATURE", temperature, ALERT if state.temperature_high else LILAC))
@@ -176,7 +176,7 @@ def render_nightfall(view: HomeView, state: HomeState) -> None:
   _panel(rl.Rectangle(84, 206, badge_width, 68))
   rl.draw_circle(119, 239, 7, TEAL if badge == "Parked" else MUTED)
   _text(view, badge, FontRole.SEMI_BOLD, 29, 140, 223)
-  model, model_size = _fit(view, state.model_label or "Driving model unavailable", FontRole.BOLD, 125, 1180, min_size=76)
+  model, model_size = _fit(view, state.model_label or "Driving model unavailable", FontRole.BOLD, 105, 1180, min_size=76)
   model_rect = _rect(Action.OPEN_MODELS)
   measured = view._measure(model, FontRole.BOLD, model_size)
   view._label(model, FontRole.BOLD, model_size, model_rect, INK)
