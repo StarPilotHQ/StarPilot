@@ -118,15 +118,19 @@ def test_pcs_alarm_sets_stock_fcw_on_ars510_cars(candidate):
   from opendbc.car import Bus
   from opendbc.car.toyota.carstate import CarState
   cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], True, False, False)
-  radar = CarState.get_can_parsers(cp)[Bus.radar]
+  cs = CarState(cp)
+  parsers = CarState.get_can_parsers(cp)
+  radar = parsers[Bus.radar]
   assert isinstance(radar, CANParser) and radar.bus == 1
   packer = CANPacker(RADAR_DBC)
   seen = []
   for i, values in enumerate(({"PCS_ALARM": 1, "POWER_UP": 255}, {"PCS_ALARM": 0}, {"PCS_ALARM": 1})):
     radar.update([(1_000_000_000 + i * 100_000_000, [packer.make_can_msg("PCS_STATE", 1, values)])])
-    pcs = radar.vl["PCS_STATE"]
-    seen.append(bool(pcs["PCS_ALARM"] and pcs["POWER_UP"] == 0))
+    seen.append(cs.update(parsers).stockFcw)
   assert seen == [False, False, True] and radar.can_valid and not radar.bus_timeout
+  for tick in range(1, 51):
+    radar.update([(1_200_000_000 + tick * 10_000_000, [])])
+    assert cs.update(parsers).stockFcw == (tick < 50)
 
 
 def test_acc_target_track_ids_are_not_reused():
@@ -148,8 +152,11 @@ def test_acc_target_waits_for_the_cycles_own_position_frame():
   # the clock advances but this cycle's ACC_TARGET_2 is missing: no report pairing the new target with the old position
   radar = AccRadarInterface(structs.CarParams())
   packer = CANPacker(RADAR_DBC)
-  for i in range(6):
+  for i in range(5):
     radar.update([(1_000_000_000 + i * 20_000_000, acc_frames(packer, i, 60000 * (1 + i // 3), distance=40))])
+  # A leftover position from the preceding repeat cannot satisfy the new cycle.
+  previous_position = [f for f in acc_frames(packer, 5, 120000, distance=40) if f[0] == 0x237]
+  assert radar.update([(1_100_000_000, previous_position)]) is None
   frames = [f for f in acc_frames(packer, 6, 180000, distance=20, target_id=9) if f[0] != 0x237]
   first = radar.update([(1_120_000_000, frames)])
   assert first is None or not first.points

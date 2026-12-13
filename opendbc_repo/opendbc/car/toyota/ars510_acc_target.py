@@ -36,8 +36,13 @@ class RadarInterface(RadarInterfaceBase):
     t = can_strings[-1][0] * 1e-9 if can_strings else None
     cycle = self.rcp.vl["ACC_TARGET_3"]["TIMESTAMP"]
     clock_seen = bool(self.rcp.ts_nanos["ACC_TARGET_3"]["TIMESTAMP"])
-    # publish a cycle only from its own ACC_TARGET_1 / 2 / 3: they repeat every 20 ms
-    fresh = TARGET_ADDRS <= self.updated_messages
+    target, position, clock = (self.rcp.vl[name] for name in ("ACC_TARGET_1", "ACC_TARGET_2", "ACC_TARGET_3"))
+    # The three frames share a counter per 20 ms repeat and can arrive in separate batches.
+    # Bound the receive-time spread so a lost frame cannot match after the counter wraps.
+    timestamps = [self.rcp.ts_nanos[addr]["COUNTER"] for addr in TARGET_ADDRS]
+    fresh = (TARGET_ADDRS <= self.updated_messages and
+             target["COUNTER"] == position["COUNTER"] == clock["COUNTER"] and
+             max(timestamps) - min(timestamps) < 100_000_000)
     if fresh and clock_seen and cycle == self.cycle:
       self.updated_messages.clear()  # a repeat of the published cycle
     if not fresh or not clock_seen or cycle == self.cycle:
@@ -60,7 +65,6 @@ class RadarInterface(RadarInterfaceBase):
       ret.errors.radarUnavailableTemporary = True
       self.pts.clear()
     else:
-      target, position = self.rcp.vl["ACC_TARGET_1"], self.rcp.vl["ACC_TARGET_2"]
       if target["STATE"] == 5 and position["PRESENT"]:
         # a new track for a new target or after a cycle without one; the radar's 6-bit TARGET_ID is reused
         target_id = int(target["TARGET_ID"])
