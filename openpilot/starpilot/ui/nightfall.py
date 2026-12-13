@@ -68,7 +68,7 @@ def _eclipse():
   # The compact UI uses the same artwork; crop its transparent padding for the larger hero.
   source = rl.Rectangle(tex.width * .24, tex.height * .07, tex.width * .52, tex.height * .90)
   rl.draw_texture_pro(tex, source, rl.Rectangle(1356, -280, 1000, 860), rl.Vector2(0, 0), 0,
-                      rl.Color(255, 255, 255, 240))
+                      rl.WHITE)
 
 
 def _action(view, action, label, icon=None, primary=False):
