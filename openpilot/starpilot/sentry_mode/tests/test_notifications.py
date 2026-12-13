@@ -423,3 +423,59 @@ def test_battery_job_survives_restart_and_reaches_every_channel_with_voltage(tmp
     assert 'detail' not in posts[4]['json']
   finally:
     owner.close()
+
+
+def test_saved_alert_preferences_survive_restart(tmp_path):
+  root = tmp_path / 'notifications'
+  owner = NotificationOwner(root, store(), clock=lambda: 100.)
+  try:
+    configure(owner, 'ntfy')
+  finally:
+    owner.close()
+  path = root / 'state.json'
+  saved = json.loads(path.read_bytes())
+  saved['alerts'] = {'motion': {'enabled': False, 'since': 0}, 'battery': {'enabled': True, 'since': 102}}
+  path.write_text(json.dumps(saved))
+  events = [{'eventId': str(i) * 32, 'kind': kind, 'wallTimeNs': int((100 + i) * 1e9), 'voltage': 120, 'cutoff': 118}
+            for i, kind in enumerate(('warning', 'battery', 'alarm', 'battery'), 1)]
+  sent = []
+  owner = NotificationOwner(root, store(events), clock=lambda: 105., transport=lambda *args: sent.append(args[3]['eventId']) or 200)
+  try:
+    assert owner.snapshot()['channels']['ntfy']['enabled']
+    owner.tick()
+    assert sent == ['4' * 32]
+    assert owner.snapshot()['channels']['ntfy']['pending'] == 0
+    assert json.loads(path.read_bytes())['alerts'] == saved['alerts']
+  finally:
+    owner.close()
+
+
+def test_alert_toggles_mute_only_their_kind_and_cancel_pending_jobs(tmp_path):
+  clock = [100.]
+  sent = []
+  events = []
+  owner = NotificationOwner(tmp_path / 'notifications', store(events), clock=lambda: clock[0],
+                            transport=lambda *args: sent.append(args[3]['kind']) or 200)
+  try:
+    configure(owner, 'ntfy')
+    assert owner.snapshot()['alerts'] == {'motion': True, 'battery': True}
+    assert owner.action({'action': 'setAlert', 'alert': 'motion', 'enabled': False})['alerts'] == {'motion': False, 'battery': True}
+    events.extend([{'eventId': '1' * 32, 'kind': 'warning', 'wallTimeNs': int(101e9)},
+                   {'eventId': '2' * 32, 'kind': 'battery', 'wallTimeNs': int(102e9), 'voltage': 120, 'cutoff': 118}])
+    clock[0] = 103.
+    owner.tick()
+    assert sent == ['battery']
+
+    clock[0] = 110.
+    owner.action({'action': 'setAlert', 'alert': 'motion', 'enabled': True})
+    owner.tick()
+    assert sent == ['battery']
+
+    owner._enqueue({'eventId': '3' * 32, 'kind': 'alarm', 'wallTimeNs': int(111e9)})
+    assert owner.snapshot()['channels']['ntfy']['pending'] == 1
+    owner.action({'action': 'setAlert', 'alert': 'motion', 'enabled': False})
+    assert owner.snapshot()['channels']['ntfy']['pending'] == 0
+    with pytest.raises(ValueError):
+      owner.action({'action': 'setAlert', 'alert': 'selfie', 'enabled': False})
+  finally:
+    owner.close()

@@ -3,9 +3,17 @@ import { GxNotice } from "./notice.js"
 import { reportSave } from "./save-feedback.js"
 export const channels = ["webPush", "discord", "webhook", "ntfy"]
 export const labels = { webPush: "Browser push", discord: "Discord", webhook: "General webhook", ntfy: "ntfy" }
+export const alertTypes = [
+  { key: "motion", label: "Motion & alarm notifications",
+    description: "Notify when parked motion or an alarm is detected. Events and photos are still saved when off." },
+  { key: "battery", label: "Low battery notifications",
+    description: "Notify before the car battery reaches the power cutoff. Low-battery events are still saved when off." },
+]
 
 export function validNotifications(value) {
   return value?.schemaVersion === 1 && typeof value.queueFull === "boolean" &&
+    (value.alerts === undefined || (value.alerts !== null && typeof value.alerts === "object" &&
+      Object.keys(value.alerts).length === alertTypes.length && alertTypes.every(({ key }) => typeof value.alerts[key] === "boolean"))) &&
     Number.isInteger(value.subscriptionCount) && value.subscriptionCount >= 0 && value.subscriptionCount <= 16 &&
     Array.isArray(value.subscriptions) && value.subscriptions.length === value.subscriptionCount &&
     value.subscriptions.every(s => typeof s?.id === "string" && /^[0-9a-f]{32}$/.test(s.id) && Object.keys(s).length === 1) &&
@@ -22,20 +30,24 @@ export function validNotifications(value) {
 export class NotificationClient {
   constructor({ publish, unauthorized, fetcher = (...args) => fetch(...args) }) {
     this.publish = publish; this.unauthorized = unauthorized; this.fetcher = fetcher
-    this.revision = 0; this.controller = null; this.pending = false; this.hasStatus = false; this.timer = null
+    this.revision = 0; this.controller = null; this.pending = false; this.hasResult = false; this.timer = null
   }
   stop() { this.revision++; this.controller?.abort(); this.controller = null; this.pending = false; clearTimeout(this.timer); this.timer = null }
+  fail(message) {
+    this.hasResult = true
+    this.publish({ notificationBusy: false, notificationError: message })
+  }
   async run(payload = null) {
     this.stop()
     const revision = this.revision
     this.controller = new AbortController()
     this.pending = true
-    const foreground = payload !== null || !this.hasStatus
+    const foreground = payload !== null || !this.hasResult
     if (foreground) this.publish({ notificationBusy: true, notificationError: "", notificationTesting: payload?.action === "test" })
     this.timer = setTimeout(() => {
       if (revision !== this.revision) return
       this.stop()
-      this.publish({ notificationBusy: false, notificationError: "Notification request timed out. Refresh status before repeating a test." })
+      this.fail("Notification request timed out. Refresh status before repeating a test.")
     }, payload?.action === "test" ? 25000 : 4000)
     try {
       const response = await this.fetcher("./api/sentry/notifications", { credentials: "same-origin", cache: "no-store",
@@ -46,11 +58,11 @@ export class NotificationClient {
       if (revision !== this.revision) return false
       if (!response.ok) throw new Error(value?.error || "Sentry notifications are unavailable.")
       if (!validNotifications(value)) throw new Error("Notification status is unavailable.")
-      this.hasStatus = true
+      this.hasResult = true
       this.publish({ notifications: value, notificationBusy: false, notificationError: "" })
       return true
     } catch (error) {
-      if (revision === this.revision && error.name !== "AbortError") this.publish({ notificationBusy: false, notificationError: error.message || "Notification request failed." })
+      if (revision === this.revision && error.name !== "AbortError") this.fail(error.message || "Notification request failed.")
       return false
     } finally {
       if (revision === this.revision) { clearTimeout(this.timer); this.timer = null; this.pending = false; if (foreground) this.publish({ notificationBusy: false }) }
@@ -62,7 +74,7 @@ export const SentryNotifications = {
   components: { GxCollapse, GxNotice },
   name: "SentryNotifications",
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
-  data: () => ({ nativePush: !!window.StarPilotApp?.sentryPush, pushState: {}, testingId: '', testPoll: null, relayUrl: '', enrollmentCode: '', relayConfirmed: false, channels, labels, notifications: null, notificationBusy: false, notificationTesting: false, notificationError: "",
+  data: () => ({ nativePush: !!window.StarPilotApp?.sentryPush, pushState: {}, testingId: '', testPoll: null, relayUrl: '', enrollmentCode: '', relayConfirmed: false, channels, labels, alertTypes, notifications: null, notificationBusy: false, notificationTesting: false, notificationError: "",
     channelSetup: {},
     drafts: Object.fromEntries(channels.map(name => [name, { url: "", token: "" }])) }),
   created() { this.client = new NotificationClient({ publish: update => Object.assign(this.$data, update), unauthorized: this.unauthorized }) },
@@ -122,6 +134,8 @@ export const SentryNotifications = {
       this.client.run()
       this.poll = setInterval(() => { this.refreshPush(); if (!this.notificationBusy && !this.client.pending) this.client.run() }, 5000)
     },
+    alertEnabled(alert) { return this.notifications?.alerts?.[alert] !== false },
+    toggleAlert(alert) { return this.reportSave(() => this.client.run({ action: "setAlert", alert, enabled: !this.alertEnabled(alert) })) },
     channelExpanded(name) { return this.notifications.channels[name].enabled || !!this.channelSetup[name] },
     toggleChannel(name) {
       if (!this.notifications.channels[name].configured) {
@@ -165,7 +179,7 @@ export const SentryNotifications = {
   template: `
     <section class="gx-card" aria-label="Sentry notifications" :inert="notificationBusy" :aria-busy="notificationBusy || undefined">
       <div class="gx-section__header"><i class="bi bi-bell" aria-hidden="true"></i><span class="gx-section__title">Notifications</span></div><div class="gx-panel gx-stack">
-      <p class="gx-note">Receive new locally recorded motion events. Notification channels work independently.</p>
+      <p class="gx-note">Receive new locally recorded Sentry events. Notification settings never stop events from being saved.</p>
       <p v-if="mode !== 'local'">Notification configuration is available on your connected device.</p>
       <template v-else>
         <GxNotice tone="danger" v-if="notificationError">{{ notificationError }}</GxNotice>
@@ -173,6 +187,16 @@ export const SentryNotifications = {
         <GxNotice tone="danger" v-if="notifications?.queueFull">The notification queue is full. Some events could not be queued.</GxNotice>
         <template v-if="notifications">
           <p class="gx-note">{{ notifications.deliverySemantics }}</p>
+          <section class="gx-card" aria-label="Notification alert types">
+            <div class="gx-section__header"><i class="bi bi-sliders" aria-hidden="true"></i><span class="gx-section__title">Alert types</span></div>
+            <div class="gx-panel gx-stack">
+              <div v-for="(alert, index) in alertTypes" :key="alert.key" class="gx-row" :class="{'gx-row--borderless': index === 0}">
+                <div class="gx-row__info gx-row__info--wide"><span class="gx-row__label">{{ alert.label }}</span><span class="gx-row__desc">{{ alert.description }}</span></div>
+                <label class="gx-switch"><input type="checkbox" role="switch" :aria-label="alert.label" :checked="alertEnabled(alert.key)" :disabled="notificationBusy"
+                  @change="$event.target.checked = alertEnabled(alert.key); toggleAlert(alert.key)"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label>
+              </div>
+            </div>
+          </section>
           <section class="gx-card" aria-label="Galaxy App Alerts">
             <div class="gx-section__header"><i class="bi bi-phone" aria-hidden="true"></i><span class="gx-section__title">Galaxy App Alerts</span><span v-if="relay" class="gx-chip">{{ relayChip() }}</span></div>
             <div class="gx-panel gx-stack">
