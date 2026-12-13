@@ -2,7 +2,7 @@ import unittest
 
 from opendbc.car import structs
 from opendbc.car.ford.values import CAR
-from opendbc.car.fw_versions import match_fw_to_car
+from opendbc.car.fw_versions import FW_VERSION_GROUPS, match_fw_to_car
 
 Ecu = structs.CarParams.Ecu
 
@@ -126,7 +126,16 @@ class TestAddedFordFirmwareIdentity(unittest.TestCase):
       ]
       for allow_exact in (True, False):
         with self.subTest(candidate=candidate, ecu=ecu_key, version=version, allow_exact=allow_exact):
-          self.assertEqual(match_fw_to_car(firmware, "", allow_exact=allow_exact, log=False)[1], {candidate})
+          matches = match_fw_to_car(firmware, "", allow_exact=allow_exact, log=False)[1]
+          if candidate == CAR.FORD_EXPLORER_MK6 and matches == {CAR.FORD_EXPLORER_MK6, CAR.LINCOLN_AVIATOR_MK2}:
+            # CD6 Explorer MK6 and Lincoln Aviator MK2 share identical EPS/ABS/radar/LB5T camera FW
+            # and disambiguate via VIN WMI (1FM -> Explorer, 5LM -> Aviator).
+            self.assertEqual(match_fw_to_car(firmware, "1FM5K8GC0LGA00001", allow_exact=allow_exact, log=False)[1],
+                             {CAR.FORD_EXPLORER_MK6})
+            self.assertEqual(match_fw_to_car(firmware, "5LM5J7XC0LGL00001", allow_exact=allow_exact, log=False)[1],
+                             {CAR.LINCOLN_AVIATOR_MK2})
+          else:
+            self.assertEqual(matches, {candidate})
 
   def test_missing_required_ecu_never_falls_back_to_vin(self):
     for candidate, cohort in SOURCE_BASELINES.items():
@@ -152,3 +161,43 @@ class TestAddedFordFirmwareIdentity(unittest.TestCase):
         for allow_exact in (True, False):
           with self.subTest(candidate=candidate, changed=changed, allow_exact=allow_exact):
             self.assertEqual(match_fw_to_car(firmware, "", allow_exact=allow_exact, log=False)[1], set())
+
+  def test_expedition_vs_navigator_firmware_groups_vinless(self):
+    self.assertIn(CAR.LINCOLN_NAVIGATOR_MK4, FW_VERSION_GROUPS)
+    # 2023 Expedition shares all 4 individual ECU FWs with Navigator's independent lists,
+    # but (NL14-14D003-AE, ML3T-14H102-ABT) is not an observed Navigator group.
+    expedition_fw = [
+      structs.CarParams.CarFw(ecu=Ecu.eps, address=0x730, subAddress=0,
+                              fwVersion=b'NL14-14D003-AE'.ljust(24, b'\x00'), brand="ford"),
+      structs.CarParams.CarFw(ecu=Ecu.abs, address=0x760, subAddress=0,
+                              fwVersion=b'PL14-2D053-AB'.ljust(24, b'\x00'), brand="ford"),
+      structs.CarParams.CarFw(ecu=Ecu.fwdRadar, address=0x764, subAddress=0,
+                              fwVersion=b'ML3T-14D049-AL'.ljust(24, b'\x00'), brand="ford"),
+      structs.CarParams.CarFw(ecu=Ecu.fwdCamera, address=0x706, subAddress=0,
+                              fwVersion=b'ML3T-14H102-ABT'.ljust(24, b'\x00'), brand="ford"),
+    ]
+    self.assertEqual(match_fw_to_car(expedition_fw, "", allow_exact=True, log=False)[1], {CAR.FORD_EXPEDITION_MK4})
+    # Observed 2023 Navigator pair (NL14-14D003-AE + RJ6T-14H102-BAH) matches Navigator uniquely.
+    nav_2023_fw = [
+      structs.CarParams.CarFw(ecu=Ecu.eps, address=0x730, subAddress=0,
+                              fwVersion=b'NL14-14D003-AE'.ljust(24, b'\x00'), brand="ford"),
+      structs.CarParams.CarFw(ecu=Ecu.abs, address=0x760, subAddress=0,
+                              fwVersion=b'PL14-2D053-AB'.ljust(24, b'\x00'), brand="ford"),
+      structs.CarParams.CarFw(ecu=Ecu.fwdRadar, address=0x764, subAddress=0,
+                              fwVersion=b'ML3T-14D049-AL'.ljust(24, b'\x00'), brand="ford"),
+      structs.CarParams.CarFw(ecu=Ecu.fwdCamera, address=0x706, subAddress=0,
+                              fwVersion=b'RJ6T-14H102-BAH'.ljust(24, b'\x00'), brand="ford"),
+    ]
+    self.assertEqual(match_fw_to_car(nav_2023_fw, "", allow_exact=True, log=False)[1], {CAR.LINCOLN_NAVIGATOR_MK4})
+    # Observed 2022 Navigator pair (NL14-14D003-AC + ML3T-14H102-ABT) matches Navigator uniquely.
+    nav_2022_fw = [
+      structs.CarParams.CarFw(ecu=Ecu.eps, address=0x730, subAddress=0,
+                              fwVersion=b'NL14-14D003-AC'.ljust(24, b'\x00'), brand="ford"),
+      structs.CarParams.CarFw(ecu=Ecu.abs, address=0x760, subAddress=0,
+                              fwVersion=b'NL14-2D053-AE'.ljust(24, b'\x00'), brand="ford"),
+      structs.CarParams.CarFw(ecu=Ecu.fwdRadar, address=0x764, subAddress=0,
+                              fwVersion=b'ML3T-14D049-AL'.ljust(24, b'\x00'), brand="ford"),
+      structs.CarParams.CarFw(ecu=Ecu.fwdCamera, address=0x706, subAddress=0,
+                              fwVersion=b'ML3T-14H102-ABT'.ljust(24, b'\x00'), brand="ford"),
+    ]
+    self.assertEqual(match_fw_to_car(nav_2022_fw, "", allow_exact=True, log=False)[1], {CAR.LINCOLN_NAVIGATOR_MK4})
