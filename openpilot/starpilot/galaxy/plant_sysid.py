@@ -8,8 +8,12 @@ limits, standstill yaw bias, and standstill launch lag) for offline diagnostics.
 """
 from __future__ import annotations
 
+import argparse
 from collections import deque
+from collections.abc import Callable, Iterable
+import json
 import math
+from pathlib import Path
 import statistics
 from typing import Any
 
@@ -875,3 +879,162 @@ class PlantSysIdAccumulator:
       }
     out["longitudinalPlant"] = long_info
     return out
+
+
+SYSID_RETAIN_SERVICES: frozenset[str] = frozenset((
+  "carParams", "carState", "carControl", "controlsState", "longitudinalPlan",
+  "modelV2", "liveParameters", "lateralDelay", "can", "sendcan",
+))
+
+
+def _ford_main_bus_from_car_params(cp: Any) -> int | None:
+  if getattr(cp, "brand", "") != "ford":
+    return None
+  try:
+    from opendbc.car.ford.fordcan import CanBus
+    return int(CanBus(cp).main)
+  except Exception:
+    return None
+
+
+def analyze_segment_events(acc: PlantSysIdAccumulator, events: Iterable[Any], *, settle_s: float = 0.8) -> None:
+  """Stream decoded cereal segment events into a PlantSysIdAccumulator."""
+  acc.start_segment()
+  lat_active = False
+  long_active = False
+  v_ego = 0.0
+  steering_pressed = False
+  brake_pressed = False
+  gas_pressed = False
+  live_delay_s = 0.25
+  roll_rad: float | None = None
+  desired_curv = 0.0
+  model_des_curv: float | None = None
+  clean_since_t: float | None = None
+
+  for event in events:
+    which = event.which()
+    t_s = int(getattr(event, "logMonoTime", 0)) * 1e-9
+    if which == "carParams":
+      if acc._main_bus is None:
+        bus = _ford_main_bus_from_car_params(event.carParams)
+        if bus is not None:
+          acc.set_main_bus(bus)
+    elif which == "sendcan":
+      acc.observe_sendcan(t_s, event.sendcan)
+    elif which == "can":
+      acc.observe_can(event.can, lat_active=lat_active, t_s=t_s)
+    elif which == "carControl":
+      cc = event.carControl
+      lat_active = bool(getattr(cc, "latActive", False))
+      long_active = bool(getattr(cc, "longActive", False))
+    elif which == "carState":
+      cs = event.carState
+      v_ego = float(getattr(cs, "vEgo", 0.0))
+      steering_pressed = bool(getattr(cs, "steeringPressed", False))
+      brake_pressed = bool(getattr(cs, "brakePressed", False))
+      gas_pressed = bool(getattr(cs, "gasPressed", False))
+      acc.observe_car_state(
+        t_s,
+        v_ego=v_ego,
+        yaw_rate=float(getattr(cs, "yawRate", 0.0)),
+        steering_angle_deg=float(getattr(cs, "steeringAngleDeg", 0.0)),
+        standstill=bool(getattr(cs, "standstill", False)),
+        a_ego=float(getattr(cs, "aEgo", 0.0)),
+        gas_pressed=gas_pressed,
+        brake_pressed=brake_pressed,
+      )
+    elif which == "longitudinalPlan":
+      lp = event.longitudinalPlan
+      acc.observe_long_plan(
+        t_s,
+        long_active=long_active,
+        a_target=float(getattr(lp, "aTarget", 0.0)),
+        should_stop=bool(getattr(lp, "shouldStop", False)),
+      )
+    elif which == "liveParameters":
+      r = float(getattr(event.liveParameters, "roll", float("nan")))
+      roll_rad = r if math.isfinite(r) else None
+    elif which == "lateralDelay":
+      d = float(getattr(event.lateralDelay, "lateralDelay", float("nan")))
+      if math.isfinite(d) and 0.05 <= d <= 0.80:
+        live_delay_s = d
+    elif which == "controlsState":
+      st = event.controlsState
+      desired_curv = float(getattr(st, "desiredCurvature", 0.0))
+      actual_curv = float(getattr(st, "curvature", 0.0))
+      clean_now = lat_active and v_ego >= 6.0 and not (steering_pressed or brake_pressed or gas_pressed)
+      if clean_now:
+        if clean_since_t is None:
+          clean_since_t = t_s
+      else:
+        clean_since_t = None
+      settled = clean_since_t is not None and (t_s - clean_since_t) >= settle_s
+      acc.observe_controls(
+        t_s,
+        desired_curv=desired_curv,
+        actual_curv=actual_curv,
+        v_ego=v_ego,
+        clean_settled=settled,
+        live_delay_s=live_delay_s,
+      )
+    elif which == "modelV2":
+      md = event.modelV2
+      action = getattr(md, "action", None)
+      if action is not None:
+        mc = float(getattr(action, "desiredCurvature", float("nan")))
+        model_des_curv = mc if math.isfinite(mc) else None
+      lines = getattr(md, "laneLines", None)
+      probs = getattr(md, "laneLineProbs", None)
+      if lines is not None and probs is not None and len(lines) >= 3 and len(probs) >= 3:
+        if float(probs[1]) >= 0.5 and float(probs[2]) >= 0.5 and len(lines[1].y) > 0 and len(lines[2].y) > 0:
+          ly0 = float(lines[1].y[0])
+          ry0 = float(lines[2].y[0])
+          width = ry0 - ly0
+          if 2.4 <= width <= 4.6:
+            lc_delta = (desired_curv - model_des_curv) if model_des_curv is not None else None
+            acc.observe_lane_centering(
+              v_ego=v_ego,
+              center_m=0.5 * (ly0 + ry0),
+              roll_rad=roll_rad,
+              lc_curv=lc_delta,
+              clean_both_lines=lat_active and not (steering_pressed or brake_pressed),
+            )
+
+
+def _default_events_loader(path: Path) -> Iterable[Any]:
+  suffix = path.suffix.lower()
+  if suffix in (".zst", ".bz2"):
+    from openpilot.starpilot.flm.log_decode import decode_segment
+    return decode_segment(path.read_bytes(), suffix[1:], retain=SYSID_RETAIN_SERVICES)
+  from openpilot.tools.lib.logreader import LogReader
+  return LogReader(str(path))
+
+
+def extract_route_plant_sysid(
+  log_paths: Iterable[str | Path],
+  *,
+  events_loader: Callable[[Path], Iterable[Any]] | None = None,
+  main_bus: int | None = None,
+) -> dict[str, Any]:
+  """Extract offline plant system-ID diagnostics across one or more rlog/qlog segment files."""
+  loader = events_loader if events_loader is not None else _default_events_loader
+  acc = PlantSysIdAccumulator(main_bus=main_bus)
+  for seg in log_paths:
+    analyze_segment_events(acc, loader(Path(seg)))
+  return acc.finalize()
+
+
+def main(argv: list[str] | None = None) -> int:
+  parser = argparse.ArgumentParser(description="Extract offline Vehicle Plant System-ID diagnostics from route segments.")
+  parser.add_argument("logs", nargs="+", help="Paths to rlog/qlog segment files (.zst, .bz2, or raw)")
+  parser.add_argument("--main-bus", type=int, default=None, help="Explicit Ford main CAN bus index (auto-detected if omitted)")
+  parser.add_argument("--indent", type=int, default=2, help="JSON indentation level")
+  args = parser.parse_args(argv)
+  summary = extract_route_plant_sysid(args.logs, main_bus=args.main_bus)
+  print(json.dumps(summary, indent=args.indent))
+  return 0
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())

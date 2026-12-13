@@ -13,6 +13,7 @@ from openpilot.starpilot.galaxy.plant_sysid import (
   FORD_TRAILER_AID_ADDR,
   PlantSysIdAccumulator,
   decode_ford_steer_cmd,
+  extract_route_plant_sysid,
 )
 
 
@@ -227,6 +228,42 @@ class TestPlantSysId(unittest.TestCase):
     self.assertAlmostEqual(hwy["centerMeanCm"], -5.0, places=2)
     self.assertAlmostEqual(hwy["rollMeanDeg"], 2.0, places=2)
     self.assertAlmostEqual(hwy["lcMeanMrad"], 1.0, places=4)
+
+  def test_extract_route_plant_sysid_streams_segments_and_car_params_bus(self):
+    def _ev(kind: str, t_s: float, payload):
+      ns = SimpleNamespace(logMonoTime=int(round(t_s * 1e9)), which=lambda k=kind: k)
+      setattr(ns, kind, payload)
+      return ns
+
+    lmc2_dat = _pack_lmc2(mode=1, c1=0.04, c2=0.0, c3=0.0)
+    lka3_active = bytes([0, 0, 2, 0, 1, 0, 0, 0])
+    events = [
+      _ev("carParams", 0.0, SimpleNamespace(brand="ford", busLookup={"pt": 4})),
+      _ev("carControl", 0.0, SimpleNamespace(latActive=True, longActive=True)),
+      _ev("liveParameters", 0.0, SimpleNamespace(roll=math.radians(1.5))),
+      _ev("lateralDelay", 0.0, SimpleNamespace(lateralDelay=0.20)),
+    ]
+    for i in range(45):
+      t = i * 0.05
+      events.append(_ev("carState", t, SimpleNamespace(
+        vEgo=20.0, yawRate=-0.04, steeringAngleDeg=-15.0, standstill=False,
+        aEgo=0.0, gasPressed=False, brakePressed=False, steeringPressed=False,
+      )))
+      events.append(_ev("sendcan", t, [SimpleNamespace(address=FORD_LMC2_ADDR, src=4, dat=lmc2_dat)]))
+      events.append(_ev("can", t, [SimpleNamespace(address=FORD_LKA3_ADDR, src=4, dat=lka3_active)]))
+      events.append(_ev("controlsState", t, SimpleNamespace(desiredCurvature=0.002, curvature=0.002)))
+      events.append(_ev("modelV2", t, SimpleNamespace(
+        action=SimpleNamespace(desiredCurvature=0.0015),
+        laneLines=[SimpleNamespace(y=[]), SimpleNamespace(y=[-1.7]), SimpleNamespace(y=[1.9])],
+        laneLineProbs=[0.0, 0.9, 0.9, 0.0],
+      )))
+
+    summary = extract_route_plant_sysid(["seg0.rlog.zst"], events_loader=lambda _p: events)
+    self.assertEqual(summary["canControl"]["steerAddr"], "0x3D6")
+    self.assertEqual(summary["canControl"]["epsLimCounts"]["close"], 45)
+    self.assertIn("fordPlantLookaheadM", summary)
+    self.assertAlmostEqual(summary["laneCenteringProfile"]["suburban"]["centerMeanCm"], 10.0, places=2)
+    self.assertAlmostEqual(summary["laneCenteringProfile"]["suburban"]["rollMeanDeg"], 1.5, places=2)
 
 
 if __name__ == "__main__":
