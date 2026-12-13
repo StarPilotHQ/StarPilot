@@ -5,6 +5,7 @@ from opendbc.car.toyota import enhanced_bsm
 from opendbc.car import Bus, make_tester_present_msg, rate_limit, structs, ACCELERATION_DUE_TO_GRAVITY, DT_CTRL
 from opendbc.car.lateral import apply_meas_steer_torque_limits, apply_std_steer_angle_limits, common_fault_avoidance
 from opendbc.car.carlog import carlog
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.common.filter_simple import FirstOrderFilter, HighPassFilter
 from opendbc.car.common.pid import PIDController
 from opendbc.car.secoc import add_mac, build_sync_mac
@@ -492,6 +493,11 @@ class CarController(CarControllerBase):
           if self.prius_longitudinal:
             pcm_accel_cmd = prius_longitudinal.limit_prius_stopping_accel(
               pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, lead)
+        if self.avalon_pedal_ramp and long_active and not stopping and net_acceleration_request_min > 0. and pcm_accel_cmd > 0.:
+          # Trim positive demand when the car overshoots during the pedal-to-PCM handoff.
+          handoff_weight = float(np.interp(CS.out.vEgo * CV.MS_TO_MPH, [17., 21., 29., 35.], [0., 1., 1., 0.]))
+          overshoot = max(0., self.aego.x - actuators.accel - .10)
+          pcm_accel_cmd -= handoff_weight * min(.45, .65 * overshoot, .5 * pcm_accel_cmd)
         pcm_accel_cmd = float(np.clip(pcm_accel_cmd, self.params.ACCEL_MIN, accel_max))
         if flat_hold and not (bypass_long or self.prius_longitudinal or rav4h_long or advert_long or pedal_owner):
           pcm_accel_cmd = max(pcm_accel_cmd, COROLLA_FLAT_HOLD_ACCEL)
