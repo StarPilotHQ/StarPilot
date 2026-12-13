@@ -317,6 +317,57 @@ class TestAutoLaneChange(unittest.TestCase):
     self.assertIsNone(alert_wording(decode(subscriber["laneChangeAssistWire"]), subscriber["modelV2"],
                                     time.monotonic_ns(), int(subscriber.recv_time["laneChangeAssistWire"] * 1e9)))
 
+  def test_issue21a_curb_slightly_inside_outer_line_clamps_width_not_zero(self):
+    """Issue #21a regression: a city curb slightly inside the painted outer lane line must
+    clamp usable width to min(lane_width, edge_width) instead of zeroing out a wide lane."""
+    # Right adjacent lane: inner=+1.8, outer=+5.3 (3.5 m), curb=+4.95 (3.15 m usable > 9 ft = 2.7432 m)
+    frame = model()
+    frame.laneLines[2] = line(1.8)
+    frame.laneLines[3] = line(5.3)
+    frame.roadEdges[1] = line(4.95)
+    self.assertTrue(adjacent_lane_available(frame, 1, 2.7432))
+    self.assertFalse(adjacent_lane_available(frame, 1, 3.25))
+    # Left adjacent lane symmetrically: inner=-1.8, outer=-5.3, curb=-4.95 (3.15 m usable)
+    frame.laneLines[1] = line(-1.8)
+    frame.laneLines[0] = line(-5.3)
+    frame.roadEdges[0] = line(-4.95)
+    self.assertTrue(adjacent_lane_available(frame, -1, 2.7432))
+    self.assertFalse(adjacent_lane_available(frame, -1, 3.25))
+    # Road edge inside ego's lane (wrong side of inner line) must produce 0.0 usable width -> False
+    frame.roadEdges[1] = line(1.4)
+    self.assertFalse(adjacent_lane_available(frame, 1, 0.5))
+    frame.roadEdges[0] = line(-1.4)
+    self.assertFalse(adjacent_lane_available(frame, -1, 0.5))
+    # Unpainted curbed city street (outer lane prob < 0.25 with narrow 2.45 m prior, wide 3.70 m road edge)
+    # must use paved edge_width, while a close curb (0.50 m road edge) remains strictly blocked.
+    city = model()
+    city.laneLineProbs = [0.01, 0.70, 0.70, 0.01]
+    city.laneLines[1], city.laneLines[0] = line(-1.8), line(-4.25)  # 2.45 m phantom prior
+    city.roadEdges[0] = line(-5.5)  # 3.70 m wide paved adjacent lane
+    self.assertTrue(adjacent_lane_available(city, -1, 2.7432))
+    city.roadEdges[0] = line(-2.3)  # 0.50 m close curb -> must stay False!
+    self.assertFalse(adjacent_lane_available(city, -1, 2.7432))
+
+  def test_cycle17_near_field_adjacent_width_and_weak_outer_prior(self):
+    """Issue #25b: far-field (>45 m) narrowing and weak (<0.50) outer-line priors must not block open lanes."""
+    # 1. Adjacent lane wide beside the car (0..40 m = 3.5 m) but tapers far ahead (> 48 m = 1.8 m)
+    frame = model()
+    xs = list(frame.laneLines[1].x)
+    frame.laneLines[1] = SimpleNamespace(x=xs, y=[-1.8] * len(xs))
+    far_y = [-5.3 if x <= 42.0 else -3.6 for x in xs]
+    frame.laneLines[0] = SimpleNamespace(x=xs, y=far_y)
+    frame.roadEdges[0] = SimpleNamespace(x=xs, y=far_y)
+    self.assertTrue(adjacent_lane_available(frame, -1, 2.7432))
+    # 2. Weak outer-line prior (prob=0.35 < 0.50) at 2.45 m must not clamp a 3.6 m paved road edge
+    weak = model()
+    weak.laneLineProbs = [0.35, 0.80, 0.80, 0.35]
+    weak.laneLines[1], weak.laneLines[0] = line(-1.8), line(-4.25)
+    weak.roadEdges[0] = line(-5.4)
+    self.assertTrue(adjacent_lane_available(weak, -1, 2.7432))
+    # Real close curb (2.2 m edge) still strictly blocked!
+    weak.roadEdges[0] = line(-4.0)
+    self.assertFalse(adjacent_lane_available(weak, -1, 2.7432))
+
 
 def replace_status_model(frame, frame_id):
   return SimpleNamespace(frameId=frame_id, timestampEof=frame.timestampEof, meta=frame.meta)

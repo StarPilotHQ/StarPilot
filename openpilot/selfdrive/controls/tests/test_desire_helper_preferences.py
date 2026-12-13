@@ -119,6 +119,37 @@ class DesireHelperPreferencesTests(unittest.TestCase):
     observed(helper, car())
     self.assertEqual(observed(helper, car(leftBlinker=True, vEgo=minimum))[0], log.LaneChangeState.preLaneChange)
 
+  def test_issue21a_transient_evidence_flicker_does_not_wipe_auto_delay_while_blindspot_resets(self):
+    """Issue #21a regression: a single-frame auto_evidence flicker during a 1.0 s delay decays by 1 tick
+    instead of resetting to 0.0 (preserving 3-blink comfort taps), while blindspot still hard-resets."""
+    policy = LaneChangePolicy(True, 0.0, False, True, 1.0, 2.7432)
+    helper = DesireHelper(policy)
+    left = car(leftBlinker=True)
+    helper.update(left, True, 1.0, auto_evidence=True, engaged=True)  # off -> preLaneChange
+    for _ in range(14):  # 0.70 s accumulated
+      helper.update(left, True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+    self.assertAlmostEqual(helper.pre_lane_change_timer, 0.70, places=5)
+    # 1-frame transient evidence flicker decays to 0.65 s instead of wiping to 0.0
+    helper.update(left, True, 1.0, auto_evidence=False, engaged=True)
+    self.assertAlmostEqual(helper.pre_lane_change_timer, 0.65, places=5)
+    for _ in range(6):  # 0.95 s
+      helper.update(left, True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.preLaneChange)
+    # Even at 0.95 s, auto_evidence=False cannot trigger; next True tick hits 1.00 s and triggers cleanly!
+    helper.update(left, True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(helper.lane_change_state, log.LaneChangeState.laneChangeStarting)
+
+    # Blindspot still immediately hard-resets timer to 0.0
+    bs_helper = DesireHelper(policy)
+    bs_helper.update(left, True, 1.0, auto_evidence=True, engaged=True)
+    for _ in range(10):
+      bs_helper.update(left, True, 1.0, auto_evidence=True, engaged=True)
+    self.assertAlmostEqual(bs_helper.pre_lane_change_timer, 0.50, places=5)
+    bs_helper.update(car(leftBlinker=True, leftBlindspot=True), True, 1.0, auto_evidence=True, engaged=True)
+    self.assertEqual(bs_helper.pre_lane_change_timer, 0.0)
+    self.assertEqual(bs_helper.lane_change_state, log.LaneChangeState.preLaneChange)
+
   def test_once_requires_both_blinkers_off_after_completion_and_interruption(self):
     helper = DesireHelper(LaneChangePolicy(True, 0.0, True))
     left = car(leftBlinker=True)

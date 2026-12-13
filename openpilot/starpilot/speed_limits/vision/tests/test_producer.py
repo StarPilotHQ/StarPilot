@@ -730,6 +730,39 @@ class TestVisionProducer(unittest.TestCase):
     self.assertEqual(len(messages[-1].stopSigns.detections), 1)
     self.assertEqual(messages[-1].stopSigns.frameId, 12)
 
+  def test_stop_candidate_caps_cooldown_inside_stop_max_age(self):
+    # Reproduces comma four Route 23 seg 10-12: 650 ms CPU inference with 2.5x cooldown (1.625 s)
+    # exceeded STOP_MAX_AGE_NS (1.5 s) and prevented consecutive stop sign detections from confirming.
+    from openpilot.starpilot.speed_limits.vision.stop_signs import StopDetection
+    from openpilot.starpilot.speed_limits.vision.stop_observation import STOP_MAX_AGE_NS
+    self.assertLess(producer.STOP_FOLLOWUP_MAX_INTERVAL_NS, STOP_MAX_AGE_NS)
+    road = {VisionStreamType.VISION_STREAM_NARROW_ROAD}
+    for stops, expect_calls in (((StopDetection(.8, (100, 100, 150, 150)),), 2), ((), 1)):
+      with self.subTest(has_stop=bool(stops)):
+        core = Mock(last_published_support_at=1., last_detection_at=0., stop_detections=stops)
+        core.observe.return_value = None
+        client = Mock()
+        client.is_connected.return_value = True
+        camera = Mock(return_value=client)
+        # Frame 0 @ 1.00s takes 650ms (finishes 1.65s); Frame 1 @ 2.30s (1.30s < 1.50s STOP_MAX_AGE_NS,
+        # but < 1.625s uncapped 2.5x) MUST run when a stop sign candidate was seen and stay throttled otherwise.
+        camera.available_streams.side_effect = [road, road, EndProducer()]
+        buffers = iter(((object(), 5_000_000_000, 12), (object(), 6_300_000_000, 38)))
+        clocks = [(1_000_000_000, 5_000_000_000), (1_000_000_000, 5_000_000_000), (1_650_000_000, 5_650_000_000),
+                  (2_300_000_000, 6_300_000_000), (2_300_000_000, 6_300_000_000), (2_950_000_000, 6_950_000_000)]
+        messages = []
+        with patch('msgq.visionipc.VisionIpcClient', camera), \
+             patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: False)), \
+             patch.object(messaging, 'PubMaster', return_value=SimpleNamespace(send=lambda _, e: messages.append(e))), \
+             patch.object(producer, 'VisionModelCore', return_value=core), \
+             patch.object(producer, '_camera_buffer', side_effect=lambda _: next(buffers)), \
+             patch.object(producer, '_convert_camera_buffer', side_effect=lambda b: (np.zeros((2, 2, 3)), *b[1:])), \
+             patch.object(producer, 'clock_pair_ns', side_effect=self.clock_pairs(clocks)), \
+             patch.object(producer.time, 'sleep'), \
+             self.assertRaises(EndProducer):
+          producer.main()
+        self.assertEqual(core.observe.call_count, expect_calls)
+
   def test_disabling_speed_in_the_live_producer_clears_retained_numbers(self):
     reader = Mock()
     reader.getLayerId.return_value = 0

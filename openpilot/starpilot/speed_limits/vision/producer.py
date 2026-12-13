@@ -30,6 +30,9 @@ COEXISTENCE_FOLLOWUP_INTERVAL_NS = 400_000_000
 BUSY_INFERENCE_INTERVAL_NS = MAX_RESULT_AGE_NS * 3 // 2
 DSP_RETRY_MIN_PROCESSING_NS = 550_000_000
 DSP_RETRY_TARGET_NS = 1_350_000_000
+# When a STOP sign candidate is actively in view, cap cooldown inside STOP_MAX_AGE_NS (1.5 s)
+# so slower little-core passes (e.g. ~0.65 s on comma four, where 2.5x = 1.625 s) still confirm in time.
+STOP_FOLLOWUP_MAX_INTERVAL_NS = 1_250_000_000
 
 
 def _requested_tasks(params) -> tuple[bool, bool]:
@@ -476,6 +479,10 @@ def _run(cleanup: ExitStack) -> None:
           # Original Dom processing-cost cooldown: keep slow CPU inference from
           # immediately starting another pass, including after stale rejection.
           processing_interval_ns, repay_at_ns = _processing_cooldown_ns(processing_ns, last_inference_ns, repay)
+          # When a STOP sign candidate was just seen, cap cooldown inside STOP_MAX_AGE_NS
+          # so the second confirmation frame arrives before the first detection expires.
+          if isinstance(core.stop_detections, (tuple, list)) and core.stop_detections:
+            processing_interval_ns = min(processing_interval_ns, STOP_FOLLOWUP_MAX_INTERVAL_NS)
       if params.get_bool('IsMetric') != is_metric:
         continue
       if (observed_pair is None or
@@ -507,6 +514,8 @@ def _run(cleanup: ExitStack) -> None:
           (result is None or sign_observed_ns + 1_000 < source_observed_ns)):
         processing_interval_ns, repay_at_ns = _processing_cooldown_ns(
           processing_ns, last_inference_ns, repay, dsp_followup=True)
+        if isinstance(core.stop_detections, (tuple, list)) and core.stop_detections:
+          processing_interval_ns = min(processing_interval_ns, STOP_FOLLOWUP_MAX_INTERVAL_NS)
       _send(pm, session=session, status='valid' if result is not None else 'unknown', stream=stream,
             observed_ns=sign_observed_ns, eof_boot_ns=eof_boot_ns, frame_id=frame_id, result=result,
             valid_until_ns=source_observed_ns + MAX_RESULT_AGE_NS, is_metric=is_metric, stop_sample=last_stop_sample)

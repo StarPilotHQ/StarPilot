@@ -9,6 +9,7 @@ LaneChangeDirection = log.LaneChangeDirection
 LANE_CHANGE_SPEED_MIN = 20 * CV.MPH_TO_MS
 LANE_CHANGE_TIME_MAX = 10.
 LANE_CHANGE_START_TIME = 0.5
+AUTO_EVIDENCE_UI_HOLD_TICKS = 6  # 0.30 s @ 20 Hz UI status hold against transient lane-width/prob flickers (Issue #28)
 
 class DesireHelper:
   def __init__(self, policy: LaneChangePolicy | None = None):
@@ -17,12 +18,16 @@ class DesireHelper:
     self.lane_change_direction = LaneChangeDirection.none
     self.lane_change_timer = 0.0
     self.prev_one_blinker = False
+    self.prev_steering_pressed = False
+    self.steering_pressed = False
     self.lane_change_performed = False
     self.desire = log.Desire.none
     self.pre_lane_change_timer = 0.0
     self.auto_signal_blocked = False
     self.last_signal_direction = LaneChangeDirection.none
     self.auto_status = "manualRequired"
+    self._evidence_confirmed = False
+    self._evidence_drop_ticks = 0
 
   @staticmethod
   def get_lane_change_direction(CS):
@@ -53,55 +58,86 @@ class DesireHelper:
     self.auto_status = "manualRequired"
     below_lane_change_speed = v_ego < self.lane_change_speed()
 
+    # only count steering presses that start after engaging
+    self.steering_pressed = lateral_active and carstate.steeringPressed and (self.steering_pressed or not self.prev_steering_pressed)
+    self.prev_steering_pressed = carstate.steeringPressed
+
     if not self.policy.enabled or not lateral_active or below_lane_change_speed or self.lane_change_timer > LANE_CHANGE_TIME_MAX:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
       self.lane_change_timer = 0.0
       self.pre_lane_change_timer = 0.0
+      self._evidence_confirmed = False
+      self._evidence_drop_ticks = 0
     else:
       if navigation_turn and not route_turn and self.lane_change_state == LaneChangeState.preLaneChange:
         self.lane_change_state = LaneChangeState.off
         self.lane_change_direction = LaneChangeDirection.none
         self.pre_lane_change_timer = 0.0
+        self._evidence_confirmed = False
+        self._evidence_drop_ticks = 0
       if (self.lane_change_state == LaneChangeState.off and one_blinker and not self.prev_one_blinker and
           not below_lane_change_speed and (route_turn or not navigation_turn) and not (self.policy.one_per_signal and self.lane_change_performed)):
         self.lane_change_state = LaneChangeState.preLaneChange
         self.lane_change_timer = 0.0
         self.pre_lane_change_timer = 0.0
+        self._evidence_confirmed = False
+        self._evidence_drop_ticks = 0
         # Initialize lane change direction to prevent UI alert flicker
         self.lane_change_direction = self.get_lane_change_direction(carstate)
 
       elif self.lane_change_state == LaneChangeState.preLaneChange:
         # Update lane change direction
+        prev_dir = self.lane_change_direction
         self.lane_change_direction = self.get_lane_change_direction(carstate)
+        if self.lane_change_direction != prev_dir:
+          self._evidence_confirmed = False
+          self._evidence_drop_ticks = 0
 
-        torque_applied = carstate.steeringPressed and \
+        torque_applied = self.steering_pressed and \
                          ((carstate.steeringTorque > 0 and self.lane_change_direction == LaneChangeDirection.left) or
                           (carstate.steeringTorque < 0 and self.lane_change_direction == LaneChangeDirection.right))
 
         blindspot_detected = ((carstate.leftBlindspot and self.lane_change_direction == LaneChangeDirection.left) or
                               (carstate.rightBlindspot and self.lane_change_direction == LaneChangeDirection.right))
-        if not (self.policy.auto_lane_change and engaged and auto_evidence and not blindspot_detected and
+        if not (self.policy.auto_lane_change and engaged and not blindspot_detected and
                 not self.auto_signal_blocked):
           self.pre_lane_change_timer = 0.0
+          self._evidence_confirmed = False
+          self._evidence_drop_ticks = 0
+        elif not auto_evidence:
+          # Tolerate brief single-frame model edge/lane flickers without resetting a 1.0 s delay
+          # back to zero (Issue #21a); auto_ready still requires live auto_evidence=True on trigger.
+          self.pre_lane_change_timer = max(0.0, self.pre_lane_change_timer - DT_MDL)
+          if self._evidence_confirmed:
+            self._evidence_drop_ticks += 1
+            if self._evidence_drop_ticks > AUTO_EVIDENCE_UI_HOLD_TICKS:
+              self._evidence_confirmed = False
         else:
           self.pre_lane_change_timer += DT_MDL
+          self._evidence_confirmed = True
+          self._evidence_drop_ticks = 0
         auto_ready = (self.policy.auto_lane_change and engaged and auto_evidence and not self.auto_signal_blocked and
                       self.pre_lane_change_timer >= self.policy.auto_delay_s)
         if blindspot_detected:
           self.auto_status = "blindspotBlocked"
         elif self.policy.auto_lane_change and engaged:
-          self.auto_status = "waitingForDelay" if auto_evidence and not self.auto_signal_blocked else "laneUnavailable"
+          ui_available = (auto_evidence or self._evidence_confirmed) and not self.auto_signal_blocked
+          self.auto_status = "waitingForDelay" if ui_available else "laneUnavailable"
 
         if not one_blinker or below_lane_change_speed:
           self.lane_change_state = LaneChangeState.off
           self.lane_change_direction = LaneChangeDirection.none
           self.lane_change_timer = 0.0
           self.pre_lane_change_timer = 0.0
+          self._evidence_confirmed = False
+          self._evidence_drop_ticks = 0
         elif (torque_applied or auto_ready) and not blindspot_detected and not (self.policy.one_per_signal and self.lane_change_performed):
           self.lane_change_state = LaneChangeState.laneChangeStarting
           self.lane_change_timer = 0.0
           self.pre_lane_change_timer = 0.0
+          self._evidence_confirmed = False
+          self._evidence_drop_ticks = 0
           if self.policy.one_per_signal:
             self.lane_change_performed = True
 
