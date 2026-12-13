@@ -177,3 +177,15 @@ def test_near_broadside_while_creeping_needs_a_straight_approach():
   assert not cam.locate(car, 2.8, yaw_rate=.27)[1]
   assert not cam.locate(car, 2.8)[1]
   assert not cam.locate(car, 10., yaw_rate=.03)[1]
+
+
+def test_hood_return_spanning_lower_corners_does_not_create_another_car(monkeypatch):
+  cam = geometry.Camera(1344, 760)
+  hood = Box(VEHICLE, .47, -43., 474., 1450., 790.)
+  assert cam.locate(hood, 14.) == (None, False, None)
+  observed = []
+  monkeypatch.setattr(geometry.Camera, "display_point", lambda self, box, **kw: observed.append(box))
+  for other in (hood._replace(x0=450.), hood._replace(x1=950.), hood._replace(y0=145.),
+                hood._replace(y1=700.), hood._replace(score=.92), hood._replace(cls=PERSON)):
+    cam.locate(other, 14.)
+    assert observed[-1] is other

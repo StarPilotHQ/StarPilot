@@ -403,6 +403,7 @@ class BirdsEyeLead:
   radar: bool = True
   braking: bool = False                       # radarState aLeadK below LEAD_BRAKE_ACCEL: its tail lights light
   vision_only: bool = False  # radarState can also publish a model estimate with no associated radar return
+  model_probability: float = 1.
 
 
 @dataclass(frozen=True)
@@ -589,6 +590,7 @@ def scene_leads(radar_state, model, tracks=None) -> list[BirdsEyeLead]:
         braking = isinstance(a_lead, (int, float)) and math.isfinite(a_lead) and a_lead < LEAD_BRAKE_ACCEL
         leads.append(BirdsEyeLead(float(lead.dRel), y, v_rel if math.isfinite(v_rel) else 0.0, radar=True,
                                   braking=braking,
+                                  model_probability=getattr(lead, "modelProb", 1.),
                                   vision_only=getattr(lead, "radar", None) is False and getattr(lead, "radarTrackId", -1) == -1))
   for x, y in tracks:
     if (x, y) in fused:
@@ -3827,7 +3829,8 @@ class BirdsEyeRenderer(Widget):
       at, x, y, old = previous
       dt = now - at
       if (0. < dt <= .25 and abs(cx - x) < 3. + dt * 40. and abs(cy - y) < 2. + dt * 12. and
-          math.cos(heading - old) < -.70 and abs(o.vx) < 4.5 and abs(o.vy) < 2.):
+          math.cos(heading - old) < -.70 and abs(o.vx) < 4.5 and
+          (abs(o.vy) < 2. or (o.side and not o.moving and abs(o.vy) < 3.))):
         # Side boxes identify the long axis but not which bumper is in front.
         heading += math.pi
     self._body_angles[o.track_id] = now, cx, cy, heading
@@ -3855,6 +3858,27 @@ class BirdsEyeRenderer(Widget):
     # Allow for the full half-length of a perpendicular car, range error
     # and an edge that cuts inward at a parked car.
     return 1.8 < edge < 7. and min(y * sign, o.y * sign) - edge > LEAD_LENGTH / 2 + .9 + std
+
+  @staticmethod
+  def _coasting_clearance(o, x, y, heading):
+    """Limit inward drift beside the car after a track leaves the camera."""
+    dx = abs(x - (EGO_FRONT - EGO_LENGTH * .5))
+    if dx > 7. or abs(y) > 3. or o.crossing or o.side or o.unseen <= .30:
+      return y, 1.
+    c, s = abs(math.cos(heading)), abs(math.sin(heading))
+    if c < .94:
+      return y, 1.
+    length = (EGO_LENGTH + c * LEAD_LENGTH + s * LEAD_WIDTH) * .5
+    width = (EGO_WIDTH + c * LEAD_WIDTH + s * LEAD_LENGTH) * .5
+    if dx >= length + 2. or abs(y) >= width:
+      return y, 1.
+    # Only correct an unambiguous side. An unsupported centre return
+    # should fade without inventing a lane or appearing through the rear.
+    age = min(1., (o.unseen - .30) / .35)
+    side = min(1., max(0., (abs(y) - .75) / .5))
+    blend = age * min(1., (length + 2. - dx) * .5)
+    fade = age * min(1., max(0., (length + 1.5 - dx) / 2.))
+    return y + math.copysign((width - abs(y)) * blend * side, y), 1. - fade * (1. - side)
 
   def _object_car_poses(self, scene, view, leads) -> list[tuple[float, tuple]]:
     """(alpha, (x, y, heading)) of each remembered detected car that is not a drawn lead, far to near."""
@@ -3919,6 +3943,8 @@ class BirdsEyeRenderer(Widget):
           continue
         cx, cy, heading = end_poses[o.track_id]
         self._vehicle_history[o.track_id] = now, cx - LEAD_LENGTH * .5, heading
+      elif o.track_id < 0 and o.crossing:
+        heading = self._crossing_angle(cx, cy, o.crossing)
       elif o.crossing and cross_roads and (scene.v_ego or 0.) > 1.:
         cx, cy, heading = self._cross_street(o, cross_roads, (cx, cy, heading))
       elif (profile := self._profile_pose(o, now, scene.v_ego or 0.)) is not None:
@@ -3951,15 +3977,18 @@ class BirdsEyeRenderer(Widget):
       # A clipped passing car may briefly split into nose and tail.
       # Do not paint two overlapping bodies as it exits behind us.
       heading = self._stable_facing(o, now, cx, cy, heading)
+      cy, confidence = self._coasting_clearance(o, cx, cy, heading)
+      if confidence <= .01:
+        continue
       if cx < 3. and math.cos(heading) < -.9 and any(
           math.cos(pose[2]) < -.9 and self._row_overlap((cx, cy, heading), pose) for _, pose in out):
         continue
-      if parked or o.track_id in self._profiles:
+      if parked or o.track_id in self._profiles or (o.track_id < 0 and o.crossing):
         if any(self._row_overlap((cx, cy, heading), pose) for _, pose in out):
           continue
       elif any(abs(cx - x) < LEAD_LENGTH * 0.8 and abs(cy - y) < LEAD_WIDTH * 0.8 for _, (x, y, _) in out):
         continue
-      alpha = min(self._vehicle_opacity(o, now), self._parking_alpha(o, now, cx, cy, heading, scene.v_ego or 0.),
+      alpha = confidence * min(self._vehicle_opacity(o, now), self._parking_alpha(o, now, cx, cy, heading, scene.v_ego or 0.),
                   self._lot_visibility(o, now, cx))
       if alpha > .01:
         out.append((alpha, (cx, cy, heading)))
@@ -4979,6 +5008,38 @@ class BirdsEyeRenderer(Widget):
     self._vehicle_history[obj.track_id] = now, x, heading
     return x + LEAD_LENGTH / 2, y, heading
 
+  def _crossing_angle(self, x, y, direction):
+    """Use agreement between nearby, aligned transverse roads for orientation only."""
+    angle = direction * math.pi / 2
+    if not self._map_locked or self._map_vis < .9 or not len(self._map_segments):
+      return angle
+    shift, turn = self._map_shift
+    c, s = math.cos(turn), math.sin(turn)
+    a, b = (self._map_segments @ np.array([[c, s], [-s, c]]) + [0., shift]).transpose(1, 0, 2)
+    dx, dy = (b - a).T
+    ok = (np.abs(dy) > 12.) & (np.abs(dx) <= .42 * np.abs(dy))
+    ok &= (np.minimum(a[:, 1], b[:, 1]) - 2. < y) & (np.maximum(a[:, 1], b[:, 1]) + 2. > y)
+    slope = dx[ok] / dy[ok]
+    at = a[ok, 0] + (y - a[ok, 1]) * slope
+    slope = slope[np.abs(x - at) <= 8.]
+    if not len(slope) or np.ptp(slope) > .14:
+      return angle
+    return angle - math.atan(float(slope.mean()))
+
+  @staticmethod
+  def _crossing_lead(scene, lead, profiles):
+    """The reflection can be on the front bumper of a car crossing sideways."""
+    if (scene.hard_brake or lead.braking or scene.v_ego is None or not -.2 < scene.v_ego < 6. or
+        abs(lead.v_rel + scene.v_ego) > 3. or not 6. < lead.d_rel < 32.):
+      return None
+    matches = []
+    for o in profiles:
+      if (o.unseen > .46 or o.score < .60 or o.alpha < .55 or abs(o.vy) > 5. or
+          abs(o.y - lead.y) > 2.35 or abs(o.x - lead.d_rel - EGO_FRONT) > max(3.2, .24 * lead.d_rel)):
+        continue
+      matches.append(o)
+    return matches[0] if len(matches) == 1 else None
+
   def _lead_poses(self, scene, view) -> list[tuple]:
     """Resolve the lead and camera track before either layer draws it. Never change the driving messages."""
     leads = [lead for lead in sorted(scene.leads, key=lambda lead: -lead.d_rel) if lead.d_rel + EGO_FRONT <= view.x_max]
@@ -4989,6 +5050,7 @@ class BirdsEyeRenderer(Widget):
     candidates = [o for o in self.objects.shown if o.cls == VEHICLE and o.track_id and not o.side and not o.crossing
                   and o.score >= 0.65 and o.unseen <= 0.32 and o.x > 3.0 and o.alpha > 0.8] if leads else []
     poses = []
+    profiles = [o for o in self.objects.shown if o.cls == VEHICLE and o.track_id < 0 and o.crossing] if len(leads) == 1 else []
     for lead in leads:
       x, y = lead.d_rel + EGO_FRONT, lead.y
       cx = x + LEAD_LENGTH / 2
@@ -5014,6 +5076,11 @@ class BirdsEyeRenderer(Widget):
           if (o.y - y) * scene.steering_deg <= 0. and (now - t > 0.35 or abs(o.y - y) > 2.25):
             continue
         matches.append((abs(y - o.y) + abs(o.x - x) * 0.35, o, direct))
+      if not matches and profiles and (profile := self._crossing_lead(scene, lead, profiles)) is not None:
+        self._lead_cars.add(profile.track_id)
+        cx = x + LEAD_WIDTH * .5
+        y = profile.y * cx / profile.x
+        heading = self._crossing_angle(cx, y, profile.crossing)
       if matches:
         _, o, direct = min(matches, key=lambda m: m[0])
         if direct:
@@ -5023,12 +5090,41 @@ class BirdsEyeRenderer(Widget):
       poses.append((lead, (cx, y, heading)))
     return poses
 
+  def _uncertain_approach(self, scene, lead):
+    """Retain the range but avoid a second car in front of a signed dead end."""
+    if not (lead.vision_only and not lead.braking and 0. < lead.model_probability < .60 and
+            3. <= scene.v_ego < 9. and 10. < lead.d_rel < 25. and abs(lead.y) < 2. and
+            lead.v_rel < -2. and abs(scene.v_ego + lead.v_rel) < 2.5 and len(self._map_segments) >= 2):
+      return False
+    # Require two different roadside poles plus a farther, fresh camera vehicle.
+    left = right = far = False
+    x = lead.d_rel + EGO_FRONT
+    for o in self.objects.shown:
+      if o.cls == STOP_SIGN and o.alpha > .7 and o.unseen < 1.1 and 3. < o.x < x and 2. < abs(o.y) < 11.:
+        left |= o.y < 0.
+        right |= o.y > 0.
+      if o.cls != VEHICLE or o.alpha < .15 or o.x < 1.:
+        continue
+      if o.x < x + 7. and abs(o.y - lead.y) < 5.:
+        return False
+      if x + 9. < o.x < 50. and abs(o.y) < 4. and o.score >= .6 and o.unseen < .35 and not o.crossing:
+        far = True
+    if not (left and right and far):
+      return False
+    shift, turn = self._map_shift
+    c, s = math.cos(turn), math.sin(turn)
+    roads = self._map_segments @ np.array([[c, s], [-s, c]]) + [0., shift]
+    end = self._street_end(roads.tolist(), limit=35.)
+    return end is not None and 3. < end - x < 10.
+
   def _unconfirmed_at_junction(self, scene, leads):
     """A model range across a T junction may disagree with the only visible parked car."""
     if (len(leads) != 1 or self._lead_cars or scene.hard_brake or scene.v_ego is None or
-        not -.15 <= scene.v_ego < 3. or not self._map_locked or self._map_vis < .9):
+        not -.15 <= scene.v_ego < 9. or not self._map_locked or self._map_vis < .9):
       return None
     lead = leads[0][0]
+    if scene.v_ego >= 3.:
+      return lead if self._uncertain_approach(scene, lead) else None
     if not (lead.vision_only and not lead.braking and 6. < lead.d_rel < 16. and
             abs(lead.y) < 3. and abs(lead.v_rel) < 2.):
       return None

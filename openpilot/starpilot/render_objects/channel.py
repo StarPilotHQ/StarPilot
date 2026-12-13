@@ -41,15 +41,27 @@ class Seen(NamedTuple):
   lamp: int = 0
 
 
+class Silhouette(NamedTuple):
+  score: float
+  x: float
+  y: float
+  u: float
+  v: float
+  w: float
+  h: float
+  edge: int = 0
+
+
 class Frame(NamedTuple):
   stamp_ns: int
   frame_id: int
   shed: bool
   objects: tuple[Seen, ...]
   age_s: float = 0.0
+  profiles: tuple[Silhouette, ...] = ()
 
 
-def publish(objects, *, stamp_ns: int, frame_id: int, shed: bool = False, path: str | None = None, age_s: float = 0.0) -> None:
+def publish(objects, *, stamp_ns: int, frame_id: int, shed: bool = False, path: str | None = None, age_s: float = 0.0, profiles=()) -> None:
   objects = sorted(objects, key=lambda o: o.hint)
   path = path or default_path()
   body = {"v": VERSION, "t": int(stamp_ns), "f": int(frame_id), "shed": bool(shed), "age": round(age_s, 4),
@@ -57,6 +69,8 @@ def publish(objects, *, stamp_ns: int, frame_id: int, shed: bool = False, path: 
           "lamps": [o.lamp for o in objects[:MAX_OBJECTS] if not o.hint],
           "hints": [[round(float(o.score), 3), round(float(o.x), 2), round(float(o.y), 2)] for o in objects[:MAX_OBJECTS] if o.hint],
           "o": [[int(o.cls), round(float(o.score), 3), round(float(o.x), 2), round(float(o.y), 2)] for o in objects[:MAX_OBJECTS] if not o.hint]}
+  if profiles:
+    body["profiles"] = [[round(float(x), 4) for x in item] for item in profiles[:MAX_OBJECTS]]
   tmp = f"{path}.{os.getpid()}.tmp"
   with open(tmp, "w") as f:
     json.dump(body, f, separators=(",", ":"))
@@ -99,7 +113,16 @@ def _parse(raw: bytes) -> Frame | None:
     age = body.get("age", 0.0)
     if type(age) not in (float, int) or not 0 <= age <= 1.0:
       return None
-    return Frame(stamp, frame, shed, tuple(objects), age)
+    profiles = []
+    extra = body.get("profiles")
+    if not shed and isinstance(extra, list):
+      for entry in extra[:MAX_OBJECTS]:
+        if (isinstance(entry, list) and len(entry) in (7, 8) and
+            all(type(n) in (int, float) and -65536 < n < 65536 for n in entry)):
+          box = Silhouette(*entry)
+          if box.edge in (-1, 0, 1) and .4 <= box.score <= 1. and 4. <= box.x <= 45. and abs(box.y) < 32. and 2. < box.h < box.w < 4. * box.h:
+            profiles.append(box)
+    return Frame(stamp, frame, shed, tuple(objects), age, tuple(profiles))
   except (ValueError, KeyError, TypeError):
     return None
 

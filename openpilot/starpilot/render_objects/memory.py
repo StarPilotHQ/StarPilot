@@ -74,6 +74,7 @@ class Remembered:
   gy: float = 0.0
   age_s: float = 0.0
   short_coast: bool = False
+  fade_on_miss: bool = False
   rolling_crossing: bool = False
   crossing: float = 0
   side_hits: int = 0
@@ -462,6 +463,7 @@ class ObjectMemory:
       o.missed_frames = 0
       o.last_seen = now
       o.short_coast = False
+      o.fade_on_miss = False
       o.sightings = 1 if stale_first else o.sightings + 1
       if o.cls != item.cls and item.cls == CYCLIST:
         o.cls = CYCLIST
@@ -480,6 +482,11 @@ class ObjectMemory:
         # Latch until reacquired so an extrapolated car cannot reappear as it gets closer.
         # While stopped, a distant departing car can leave an old copy at its last position.
         # Preserve a close queue through occlusion and shorten only after an actual missed observation.
+        # A slower car still in the middle of the image should remain observable.
+        # Limit its glide only on a fresh detector miss. Keep its track for reacquisition.
+        if (self._v > 12. and not turning and not o.crossing and 3. < o.vx < self._v - 2.5 and
+            10. < o.x < 32. and abs(o.y) < .32 * o.x and now - o.last_seen > .55):
+          o.fade_on_miss = True
         if self._stopped_since is not None and o.x > 18.0 and in_view(o.x, o.y):
           o.short_coast = True
         o.short_coast |= o.sightings < SPEED_KNOWN_AFTER or o.rx > 30.0 or abs(o.ry) > 8.0 or o.x < REAR_BUMPER_M
@@ -592,6 +599,7 @@ class ObjectMemory:
         if drop.last_seen > keep.last_seen:
           keep.age_s = drop.age_s
           keep.short_coast = drop.short_coast
+          keep.fade_on_miss = drop.fade_on_miss
           keep.missed_frames, keep.superseded = drop.missed_frames, drop.superseded
           keep.gx, keep.gy = keep.x + keep.gx - drop.x, keep.y + keep.gy - drop.y
           keep.x, keep.y, keep.rx, keep.ry, keep.last_seen = drop.x, drop.y, drop.rx, drop.ry, drop.last_seen
@@ -679,7 +687,7 @@ class ObjectMemory:
           and abs(o.y - p.y * o.x / p.x) < 1.6 for p in self.objects):
           o.superseded = True
           continue
-      if o.short_coast:
+      if o.short_coast or o.fade_on_miss:
         # Keep association through gaps, but fade weak guesses after a missed update.
         alpha = min(alpha, (SHORT_COAST_S - (now - o.last_seen)) / 0.65)
         if alpha <= 0.0:

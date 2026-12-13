@@ -1033,3 +1033,91 @@ def test_setback_requires_stationary_profile_and_an_independent_clear_edge():
   s.edge_stds[0] = .3
   view._car_visibility[42] = (0., 0., 1.)
   assert not hidden(car)
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_lost_vehicle_beside_ego_preserves_the_side_of_the_pass(side):
+  from dataclasses import replace
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer as Renderer
+  coast = Renderer._coasting_clearance
+  car = Shown(VEHICLE, 1., side * 1.35, 1., True, unseen=1.)
+  assert coast(car, .1, car.y, 0.) == pytest.approx((side * 1.9, 1.))
+  assert coast(car, .1, side * .1, 0.) == pytest.approx((side * .1, 0.))
+  for unchanged in (replace(car, unseen=.1), replace(car, crossing=1.), replace(car, side=True)):
+    assert coast(unchanged, .1, car.y, 0.) == (car.y, 1.)
+  assert coast(car, 12., car.y, 0.) == (car.y, 1.)
+  assert coast(car, .1, car.y, math.pi / 2.) == (car.y, 1.)
+  assert coast(car, .1, side * 3.5, 0.) == (side * 3.5, 1.)
+
+
+def test_approaching_signed_t_requires_two_sides_far_vehicle_and_weak_vision_lead():
+  import numpy as np
+  from dataclasses import replace
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  view = _parking_test()
+  view._map_locked, view._map_vis, view._map_shift = True, 1., (0., 0.)
+  view._lead_cars.clear()
+  scene = SimpleNamespace(hard_brake=False, v_ego=6.)
+  view._map_segments = np.array([[[-15., 0.], [24., 0.]], [[24., -18.], [24., 16.]]])
+  left = Shown(STOP_SIGN, 12., -6., 1., False, unseen=.5)
+  right = replace(left, y=4.)
+  far = Shown(VEHICLE, 36., -1., 1., False, score=.78, unseen=.2)
+  lead = ber.BirdsEyeLead(16., .8, -4.3, vision_only=True, model_probability=.53)
+  def hint(current, shown):
+    view.objects.shown = shown
+    return view._unconfirmed_at_junction(scene, [(current, (20., .8, 0.))])
+  shown = [left, right, far]
+  assert hint(lead, shown) is lead
+  for other in (replace(lead, vision_only=False), replace(lead, braking=True), replace(lead, model_probability=.9),
+                replace(lead, v_rel=0.)):
+    assert hint(other, shown) is None
+  for incomplete in ([left, right], [left, left, far], [right, far], [left, right, replace(far, unseen=.5)],
+                     [left, right, replace(far, crossing=1.)], [*shown, replace(far, x=16.)]):
+    assert hint(lead, incomplete) is None
+  scene.hard_brake = True
+  assert hint(lead, shown) is None
+  scene.hard_brake = False
+  view._map_segments = np.concatenate([view._map_segments, [[[24., 0.], [50., .1]]]])
+  assert hint(lead, shown) is None
+
+
+def test_crossing_profiles_never_replace_a_braking_ambiguous_or_moving_lead():
+  from dataclasses import replace
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  lead = ber.BirdsEyeLead(16., 1., -.2)
+  a = Shown(VEHICLE, 17., 2., 1., True, crossing=-1, track_id=-1, score=.8, vy=-1.)
+  scene = SimpleNamespace(hard_brake=False, v_ego=.3)
+  match = ber.BirdsEyeRenderer._crossing_lead
+  assert match(scene, lead, [a]) is a
+  assert match(scene, lead, [a, replace(a, track_id=-2)]) is None
+  for other in (replace(lead, braking=True), replace(lead, v_rel=5.), replace(lead, d_rel=7.), replace(lead, y=-3.)):
+    assert match(scene, other, [a]) is None
+  for weak in (replace(a, unseen=.7), replace(a, score=.45), replace(a, vy=8.)):
+    assert match(scene, lead, [weak]) is None
+  scene.hard_brake = True
+  assert match(scene, lead, [a]) is None
+
+
+def test_transverse_heading_requires_nearby_consistent_aligned_map_geometry():
+  import numpy as np
+  view = _parking_test()
+  view._map_locked, view._map_vis, view._map_shift = True, 1., (0., 0.)
+  view._map_segments = np.array([[[8., -20.], [20., 20.]], [[40., -20.], [28., 20.]]])
+  assert math.isclose(view._crossing_angle(15., 0., 1.), math.pi / 2 - math.atan(.3))
+  view._map_segments[1, :, 0] -= 18.
+  assert view._crossing_angle(15., 0., 1.) == math.pi / 2
+  view._map_locked = False
+  assert view._crossing_angle(15., 0., -1.) == -math.pi / 2
+
+
+def test_stationary_broadside_cannot_flip_from_a_brief_crossing_estimate():
+  from dataclasses import replace
+  view = _parking_test()
+  view._body_angles = {}
+  car = Shown(VEHICLE, 20., -6., 1., False, side=True, track_id=4)
+  angle = math.pi / 2
+  assert view._stable_facing(car, 10., car.x, car.y, angle) == angle
+  confused = replace(car, crossing=-1., vy=-2.27)
+  assert view._stable_facing(confused, 10.05, car.x, car.y, -angle) == angle
+  moving = replace(confused, side=False, moving=True, vy=-6.)
+  assert view._stable_facing(moving, 10.1, car.x, car.y, -angle) == -angle

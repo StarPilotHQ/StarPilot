@@ -105,6 +105,13 @@ class Camera:
 
   def locate(self, box, speed, *, yaw_rate=None):
     """Use the same depth cues while braking, stopped and pulling away."""
+    # The hood or its shadow can cover both bottom corners of a road image.
+    # A partial car at either edge still has a useful bearing.
+    if (box.cls == VEHICLE and box.score < .75 and box.x0 < .10 * self.width and box.x1 > .90 * self.width and
+        box.x1 - box.x0 > .90 * self.width and box.y1 > self.height and
+        ((box.y0 > .55 * self.height and box.x1 - box.x0 > 3. * (box.y1 - box.y0)) or
+         (speed is not None and speed > 5. and box.y0 > .25 * self.height and box.y1 > 1.025 * self.height and box.x1 - box.x0 > .97 * self.width))):
+      return None, False, None
     point = self.display_point(box, candidate=True)
     if box.cls == PERSON and point is not None:
       # Near the horizon, foot contact can put a standing person tens of

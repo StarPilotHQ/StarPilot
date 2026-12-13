@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.starpilot.render_objects import channel
+from openpilot.starpilot.render_objects.crossing import silhouettes
 from openpilot.starpilot.render_objects.detect import INPUT_H, INPUT_W, decode, nv12_input, observed_lamp
 from openpilot.starpilot.render_objects.geometry import Camera
 
@@ -571,7 +572,8 @@ def main() -> None:
       seen = []
       speed = sm["carState"].vEgo if sm.seen["carState"] else None
       rate = _yaw_rate(sm)
-      for box in decode(cls, reg, lb, frame_h):
+      boxes = decode(cls, reg, lb, frame_h)
+      for box in boxes:
         place, side, hint = frame_camera.locate(box, speed, yaw_rate=rate)
         if hint is not None:
           seen.append(channel.Seen(box.cls, box.score, *ego.apply(*hint), hint=True))
@@ -583,7 +585,8 @@ def main() -> None:
       if age_s > channel.MAX_CAPTURE_AGE_S:
         stats.stale += 1
       else:
-        channel.publish(seen, stamp_ns=int(ego.clock * 1e9), frame_id=frame_id, age_s=age_s)
+        channel.publish(seen, stamp_ns=int(ego.clock * 1e9), frame_id=frame_id, age_s=age_s,
+                        profiles=silhouettes(frame_camera, boxes, speed))
       pending = None
     except Exception:
       cloudlog.exception("render_objectsd: detection failed")

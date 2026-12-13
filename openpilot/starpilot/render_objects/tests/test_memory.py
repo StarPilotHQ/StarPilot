@@ -660,3 +660,25 @@ def test_dark_ambiguous_and_small_lenses_are_unlit():
   assert lamp_evidence(pixels) == 2
   assert lamp_evidence(pixels[::-1]) == 0
   assert lamp_evidence(pixels[::2]) == 0
+
+
+@pytest.mark.parametrize("speed,x,y,vx,turn,short", [
+  (26., 21., 3.3, 17., 0., True),
+  (26., 21., 3.3, 26., 0., False),
+  (26., 10., 4., 17., 0., False),
+  (26., 21., 3.3, -12., 0., False),
+  (26., 21., 2.5, 17., .22, False),
+  (11., 21., 3.3, 7., 0., False),
+])
+def test_missed_slower_vehicle_in_the_image(speed, x, y, vx, turn, short):
+  memory = mem.ObjectMemory()
+  memory.advance(1., speed, 0.)
+  car = mem.Remembered(VEHICLE, x, y, .8, 0., .3, vx=vx, sightings=6, rx=x, ry=y)
+  memory.objects.append(car)
+  memory.observe(1., 2, [], yaw_rate=turn)
+  assert car.fade_on_miss is short
+  assert not car.short_coast
+  assert car in memory.objects
+  memory.observe(1.75, 3, [Seen(VEHICLE, .9, x, y)], yaw_rate=turn)
+  assert memory.objects == [car]
+  assert not car.fade_on_miss and car.last_seen == 1.75

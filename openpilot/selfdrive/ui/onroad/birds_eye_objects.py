@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 
 from openpilot.starpilot.render_objects.channel import MAX_CAPTURE_AGE_S, Reader
+from openpilot.starpilot.render_objects.crossing import CrossTraffic
 from openpilot.starpilot.render_objects.memory import ObjectMemory, Shown
 
 
@@ -20,6 +21,7 @@ class ObjectLayer:
   def __init__(self, reader=None, gyro=_gyro, clock=time.monotonic):
     self.reader = reader if reader is not None else Reader()
     self.memory = ObjectMemory()
+    self.cross_traffic = CrossTraffic()
     self.clock = clock
     self._gyro_factory = gyro
     self._gyro = None
@@ -36,12 +38,13 @@ class ObjectLayer:
       return []
     try:
       if not active:
+        self.cross_traffic.clear()
         if self.memory.objects:
           self.memory.clear()
         self.shown = []
         return self.shown
       frame = self.reader.latest()
-      if frame is None and not self.memory.objects:
+      if frame is None and not self.memory.objects and not self.cross_traffic.live:
         self.shown = []
         return self.shown
       now = self.clock()
@@ -51,7 +54,7 @@ class ObjectLayer:
         delay = max(0.0, now - frame.stamp_ns * 1e-9) if frame.stamp_ns else 0.0
         if frame.shed or frame.age_s + delay <= MAX_CAPTURE_AGE_S:
           self.memory.observe(now, frame.frame_id, frame.objects, frame.shed, age_s=frame.age_s + delay, delay=delay, yaw_rate=yaw)
-      self.shown = self.memory.visible(now)
+      self.shown = self.cross_traffic.update(self.memory.visible(now), frame, now, v_ego, yaw, self.memory.objects)
     except Exception:
       self.failed = True
       self.shown = []
