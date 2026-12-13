@@ -76,8 +76,9 @@ class TestPlantSysId(unittest.TestCase):
                             standstill=False, a_ego=0.0, gas_pressed=False, brake_pressed=False)
       acc.observe_sendcan(t, [SimpleNamespace(address=FORD_LMC2_ADDR, src=0, dat=lmc2_dat)])
       acc.observe_can([SimpleNamespace(address=FORD_LKA3_ADDR, src=0, dat=lka3_standby)], lat_active=True, t_s=t)
-      acc.observe_controls(t, desired_curv=0.002, actual_curv=0.002, v_ego=20.0, clean_settled=True, live_delay_s=0.20)
+      acc.observe_controls(t, desired_curv=0.002, actual_curv=0.0, v_ego=20.0, clean_settled=True, live_delay_s=0.20)
     self.assertEqual(len(acc._m_cells), 0)
+    self.assertEqual(acc._silent_atten_episodes, 0)
 
     for i in range(25, 55):
       t = i * 0.05

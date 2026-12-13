@@ -528,7 +528,7 @@ class PlantSysIdAccumulator:
       self._pinion_vs_yaw[1] += actual_curv * yaw_k
       self._pinion_vs_yaw[2] += yaw_k * yaw_k
       self._pinion_vs_yaw[3] += actual_curv * actual_curv
-    if (clean_settled and v_ego > 9.0 and abs(desired_curv) >= 0.0008
+    if (clean_sysid and v_ego > 9.0 and abs(desired_curv) >= 0.0008
         and abs(desired_curv - actual_curv) >= 0.0006
         and (actual_curv * desired_curv <= 0.0 or abs(actual_curv) < 0.35 * abs(desired_curv))):
       self._silent_atten_s += dt_f
