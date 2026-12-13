@@ -71,10 +71,10 @@ def install_home():
       chevron(30+round(width),68)
     width=fit(state.drive_label,23,172,23,94)
     if state.drive_menu_available:chevron(32+round(width),107)
-    build = f'Build {state.commit[:7]}' if state.commit else ''
-    metadata = ' · '.join(value for value in (state.commit_date, build) if value)
+    short_commit = state.commit[:7] if state.commit else ''
+    metadata = ' · '.join(value for value in (state.commit_date, short_commit) if value)
     if metadata:
-      metadata, size = fit_size(metadata, 18, 185)
+      metadata, size = fit_size(metadata, 22, 185)
       parked_baseline = 94 + self.fonts.vertical_ink('P', FontRole.MEDIUM, 23)[1]
       y = parked_baseline - self.fonts.vertical_ink('D12', FontRole.MEDIUM, size)[1]
       top, bottom = self.fonts.vertical_ink(metadata, FontRole.MEDIUM, size)
