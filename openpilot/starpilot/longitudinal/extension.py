@@ -158,7 +158,7 @@ class LongitudinalExtension:
                         math.isfinite(a_target) and a_target >= 0.12 and
                         CS.canValid and not CS.canTimeout and
                         CS.cruiseState.available and CS.cruiseState.enabled and
-                        not CS.stockAeb and not CS.accFaulted and
+                        not CS.stockAeb and not CS.stockFcw and not CS.accFaulted and
                         not CS.brakePressed and not CS.gasPressed and
                         not CS.doorOpen and not CS.seatbeltUnlatched and
                         not CS.steerFaultPermanent and

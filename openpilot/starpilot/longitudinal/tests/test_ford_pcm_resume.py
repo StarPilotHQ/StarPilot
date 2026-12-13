@@ -49,8 +49,16 @@ class TestFordPcmResumeGuard(unittest.TestCase):
                              (-3.5, 2.0), context=LongitudinalContext(leads=(malformed, clear_lead)))
       self.assertEqual(state, LongCtrlState.stopping)
 
-    # Fresh clear projected radar leads release cleanly on tick 12 (0.12 s confirmation).
+    # Active stock FCW must keep standstill hold latched even with clear radar and positive a_target.
     ctx_clear = LongitudinalContext(leads=(clear_lead, clear_lead))
+    cs_fcw = self._standstill_cs()
+    cs_fcw.stockFcw = True
+    for _ in range(20):
+      state = ext.transition(LongCtrlState.stopping, LongCtrlState.stopping, True, cs_fcw, 0.5, False,
+                             (-3.5, 2.0), context=ctx_clear)
+      self.assertEqual(state, LongCtrlState.stopping)
+
+    # Fresh clear projected radar leads release cleanly on tick 12 (0.12 s confirmation).
     for _ in range(11):
       state = ext.transition(LongCtrlState.stopping, LongCtrlState.stopping, True, cs, 0.5, False,
                              (-3.5, 2.0), context=ctx_clear)
