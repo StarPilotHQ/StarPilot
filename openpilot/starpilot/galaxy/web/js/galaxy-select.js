@@ -133,6 +133,7 @@ export const GalaxySelect = {
         <span class="gx-grow gx-wrap"><span>{{ label }}</span><small v-if="showDescription && selectedDescription" class="gx-note gx-select__description">{{ selectedDescription }}</small></span><i class="bi bi-chevron-down" aria-hidden="true"></i>
       </button>
       <dialog ref="menu" class="gx-select-menu" @cancel.prevent="close" @click.self="close" @keydown="menuKey">
+        <p v-if="$slots.note" class="gx-select-menu__note"><slot name="note" /></p>
         <div :id="uid + '-list'" role="listbox" :aria-label="name">
           <template v-for="(item, index) in items" :key="item.index">
             <div v-if="item.group && item.group !== items[index - 1]?.group" class="gx-select-menu__group">{{ item.group }}</div>

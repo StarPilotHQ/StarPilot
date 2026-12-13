@@ -645,9 +645,10 @@ export const OnroadLayoutPage = {
       return this.scenes.filter(scene => !scene.hiddenOn?.includes(screen))
     },
     sceneGroups() {
-      return [["Editing", scene => scene.id === "general"], ["Driving", scene => scene.id !== "general" && !/^(cem|slc)_/.test(scene.id)], ["Automatic End to End", scene => scene.id.startsWith("cem_")],
-        ["Speed limit", scene => scene.id.startsWith("slc_")]].map(([label, test]) => ({ label, scenes: this.availableScenes.filter(test) }))
+      return [["Edit everything", scene => scene.id === "general"], ["Preview driving scenario", scene => scene.id !== "general" && !/^(cem|slc)_/.test(scene.id)],
+        ["Preview Automatic End to End scenario", scene => scene.id.startsWith("cem_")], ["Preview speed limit scenario", scene => scene.id.startsWith("slc_")]].map(([label, test]) => ({ label, scenes: this.availableScenes.filter(test) }))
     },
+    layoutName() { return this.projection ? "StarPort layout" : this.state.profile === "compact" ? "Small layout" : "Big layout" },
     sceneBorder() { return previewScene(this.state.scene).border },
     fallbackBorderStops() {
       if (this.projection) return null
@@ -950,7 +951,7 @@ export const OnroadLayoutPage = {
       return hidden?.[this.state.profile]?.[id] === true
     },
     visibilityTitle(id, label) {
-      return this.sceneHidden(id) ? label + ' is hidden in this scene. Choose General edit to arrange it.' :
+      return this.sceneHidden(id) ? label + ' is hidden in this scenario. Choose General preview to arrange it.' :
         (this.previewHidden(id) ? 'Show ' : 'Hide ') + label + ' in this preview only'
     },
     togglePreviewVisibility(id) {

@@ -643,7 +643,7 @@ assert.doesNotMatch(OnroadLayoutPage.template, /data-preview-source="cem-hint"/)
 assert.match(OnroadLayoutPage.template, /state\.profile !== 'compact'" class="gx-layout__stage-chip" aria-hidden="true"><i class="bi bi-grid-3x3-gap"><\/i>Tap areas/)
 assert.match(OnroadLayoutPage.template, /state\.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below"/)
 // One scene dropdown, grouped, with every scene exactly once.
-assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Editing", "Driving", "Automatic End to End", "Speed limit"])
+assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Edit everything", "Preview driving scenario", "Preview Automatic End to End scenario", "Preview speed limit scenario"])
 assert.deepEqual(vm.sceneGroups.flatMap(group => group.scenes.map(scene => scene.id)).sort(), vm.scenes.map(scene => scene.id).sort())
 // Compact exposes its pedal and display-only states just like the large screen.
 vm.state.scene = "slc_display"
@@ -654,6 +654,12 @@ for (const id of ["slc_pedal", "slc_display", "slc_retained"]) assert.ok(smallSc
 assert.ok(smallScenes.includes("slc_unavailable") && smallScenes.includes("slc_disengaged"))
 vm.selectProfile("large")
 assert.equal(vm.sceneGroups.flatMap(group => group.scenes).length, vm.scenes.length)
+// The preview names the one saved layout; scenarios only preview it.
+const layoutName = (projection, profile) => OnroadLayoutPage.computed.layoutName.call({ projection, state: { profile } })
+assert.deepEqual([layoutName(false, "large"), layoutName(false, "compact"), layoutName(true, "large")], ["Big layout", "Small layout", "StarPort layout"])
+assert.match(OnroadLayoutPage.template, /:data-collapsed-label="scene\.shortLabel \|\| scene\.label"/)
+assert.match(OnroadLayoutPage.template, /<template #note>Scenarios only preview your one <strong>\{\{ layoutName \}\}<\/strong>/)
+assert.match(OnroadLayoutPage.template, /<p v-else class="gx-note gx-layout__scenario-note">One scenario · Edits your whole layout<\/p>/)
 assert.match(OnroadLayoutPage.template, /<GalaxySelect class="gx-field gx-field--full" aria-label="Preview scene"/)
 // The widget open in Edit glows; the sources panel is a layout setting, not an on-screen toggle.
 assert.match(OnroadLayoutPage.template, /'is-editing': state\.showEditingAids && state\.inspectorPanel === 'edit' && state\.selected === widget\.id/)

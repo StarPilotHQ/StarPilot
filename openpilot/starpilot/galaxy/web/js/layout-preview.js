@@ -1,25 +1,25 @@
 import { widgetArtMetadata } from "./widget-art.js"
 import { speedDisplay, widgetSize } from "./onroad-layout-document.js"
 export const PREVIEW_SCENES = [
-  { id: "general", label: "General edit" },
+  { id: "general", shortLabel: "General preview", label: "General preview (all widgets)" },
   { id: "engaged", label: "Engaged" },
   { id: "aol", label: "Lateral only" },
   { id: "long_only", label: "Longitudinal only" },
   { id: "experimental", label: "End to End" },
   { id: "braking", label: "Braking" },
   { id: "stopped", label: "Stopped timer" },
-  { id: "cem_stop_light", label: "CEM · Traffic light" },
-  { id: "cem_lead", label: "CEM · Stopped lead" },
+  { id: "cem_stop_light", shortLabel: "Traffic light", label: "CEM · Traffic light" },
+  { id: "cem_lead", shortLabel: "Stopped lead", label: "CEM · Stopped lead" },
   { id: "cem_curve", label: "CEM · Curve" },
-  { id: "slc_notice", label: "New Limit notice" },
-  { id: "slc_pending", label: "Confirmation choices" },
+  { id: "slc_notice", shortLabel: "New limit", label: "New Limit notice" },
+  { id: "slc_pending", shortLabel: "Confirm limit", label: "Confirmation choices" },
   { id: "slc_max", label: "Using set speed" },
-  { id: "slc_equal", label: "Equal speed limits" },
-  { id: "slc_pedal", label: "Using accelerator" },
-  { id: "slc_retained", label: "Set-speed override" },
+  { id: "slc_equal", shortLabel: "Equal limits", label: "Equal speed limits" },
+  { id: "slc_pedal", shortLabel: "Accelerator", label: "Using accelerator" },
+  { id: "slc_retained", shortLabel: "Speed override", label: "Set-speed override" },
   { id: "slc_disengaged", label: "Cruise off" },
-  { id: "slc_unavailable", label: "Unavailable speed limit" },
-  { id: "slc_display", label: "Display-only speed limit" },
+  { id: "slc_unavailable", shortLabel: "Limit unavailable", label: "Unavailable speed limit" },
+  { id: "slc_display", shortLabel: "Display only", label: "Display-only speed limit" },
 ]
 const SCENES = PREVIEW_SCENES.map(({ id }) => id)
 const E2E_PREVIEW_REASONS = { cem_stop_light: "Stopping", cem_lead: "Lead vehicle", cem_curve: "Curve" }
