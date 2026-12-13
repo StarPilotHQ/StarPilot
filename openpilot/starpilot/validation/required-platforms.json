@@ -962,6 +962,11 @@
       "source_declaration": "declaration_changed"
     },
     {
+      "family": "chrysler",
+      "id": "JEEP_GRAND_CHEROKEE_2019_EU_CRD",
+      "source_declaration": "source_only"
+    },
+    {
       "family": "hyundai",
       "id": "KIA_CARNIVAL_2025",
       "source_declaration": "source_only"

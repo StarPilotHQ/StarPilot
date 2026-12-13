@@ -309,6 +309,12 @@ extern bool acc_main_on; // referred to as "ACC off" in ISO 15622:2018
 extern int cruise_button_prev;
 extern bool safety_rx_checks_invalid;
 
+// Board CAN-core health of bus 0, reported by the CAN driver on each error interrupt (see safety_can_health_update).
+// A mode that transmits onto a shared bus yields while it is set. Latched until the safety mode is set again.
+#define CAN_HEALTH_TEC_TRIP 96U  // CAN error-warning level; healthy drives never reach it
+extern bool can_bus0_degraded;
+void safety_can_health_update(uint8_t bus, uint8_t tec, bool error_passive, bool bus_off);
+
 // for safety modes with torque steering control
 extern int desired_torque_last;       // last desired steer torque
 extern int rt_torque_last;            // last desired torque for real time check

@@ -2111,8 +2111,8 @@ msgid "Changes require confirmation"
 msgstr "更改需要确认"
 
 #: openpilot/starpilot/galaxy/web/js/vehicle-controls.js
-msgid "Changes require fresh parked vehicle evidence."
-msgstr "更改前需要最新的驻车状态确认。"
+msgid "Locked while the car is on. Turn the ignition off and wait for the device to go offroad to change the vehicle."
+msgstr "车辆通电时已锁定。请关闭点火开关，等待设备进入离线状态后再更换车辆。"
 
 #: openpilot/starpilot/ui/feature_settings_state.py
 msgid "Changes save automatically"

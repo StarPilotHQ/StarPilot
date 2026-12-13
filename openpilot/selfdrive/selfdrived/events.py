@@ -373,6 +373,23 @@ def wrong_car_mode_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubM
   return NoEntryAlert(text)
 
 
+def wk2_can_long_yield_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  # Persistent: longitudinal stays off until the car restarts. Urgent when the driver is already being asked to brake.
+  from opendbc.car.chrysler.can_health import yield_urgent
+  lead = sm['radarState'].leadOne
+  urgent = yield_urgent(CS.vEgo, CS.aEgo, sm['longitudinalPlan'].aTarget,
+                        float(lead.dRel) if lead.status else None, float(lead.vRel) if lead.status else 0.0)
+  if urgent:
+    return Alert("BRAKE: ALPHA LONG OFF",
+                 "CAN bus errors: you control speed now",
+                 AlertStatus.critical, AlertSize.full,
+                 Priority.HIGHEST, VisualAlert.steerRequired, AudibleAlert.warningImmediate, 1.)
+  return Alert("Alpha Long Off: CAN Bus Errors",
+               "Stock ACC or pedals control speed. Restart to re-enable",
+               AlertStatus.userPrompt, AlertSize.mid,
+               Priority.HIGH, VisualAlert.none, AudibleAlert.prompt, 1.)
+
+
 def joystick_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   gb = sm['carControl'].actuators.accel / 4.
   steer = sm['carControl'].actuators.torque
@@ -982,6 +999,28 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.normal, AlertSize.small,
       Priority.LOW, VisualAlert.none, AudibleAlert.none, 1., creation_delay=1.),
     ET.NO_ENTRY: NoEntryAlert("CAN Bus Disconnected: Check Connections"),
+  },
+
+  # The bus errors are our own second DAS_3 transmitter, not wiring. Longitudinal is yielded to stock for the
+  # rest of the drive (overrideLongitudinal), lateral continues while the bus is alive.
+  EventName.wk2CanLongYield: {
+    ET.OVERRIDE_LONGITUDINAL: Alert(
+      "",
+      "",
+      AlertStatus.normal, AlertSize.none,
+      Priority.LOWEST, VisualAlert.none, AudibleAlert.none, .1),
+    ET.PERMANENT: wk2_can_long_yield_alert,
+  },
+
+  # Bus-off or frozen RX after an error storm: immediate disable, never a soft-disable countdown.
+  EventName.wk2CanBusLost: {
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("CAN bus lost after errors"),
+    ET.PERMANENT: Alert(
+      "CAN Bus Lost After Errors: Not a Cable Fault",
+      "Brake as needed. Restart the car to recover",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.HIGH, VisualAlert.none, AudibleAlert.none, 1.),
+    ET.NO_ENTRY: NoEntryAlert("CAN Bus Lost After Errors: Restart the Car"),
   },
 
   EventName.steerUnavailable: {

@@ -476,9 +476,15 @@ class Car:
     self.params.put("CarParams", cp_bytes, block=True)
     put_cache(self.params, "CarParamsCache", self.CP)
     put_cache(self.params, "CarParamsPersistent", self.CP)
+    from openpilot.starpilot.car.chrysler.wk2_defaults import apply_saved_defaults
+    apply_saved_defaults(self.params, self.CP)
 
     self.controller_cruise_consumer = CruiseActionConsumer()
     self.controller_cruise_sock = messaging.sub_sock('slcAction', conflate=False) if cruise_action_eligible(self.CP) else None
+    self.wk2_can_health = None
+    if self.CP.brand == 'chrysler':
+      from opendbc.car.chrysler.can_health import for_car_params
+      self.wk2_can_health = for_car_params(self.CP)
     self.v_cruise_helper = VCruiseHelper(self.CP)
     self.slc_set_speed = tesla_set_speed_card.attach(self)
     self.v_cruise_helper.intervals = read_cruise_intervals(self.params, self.CP)
@@ -580,6 +586,7 @@ class Car:
     self.sm.update(0)
 
     self.update_vehicle_state_context(CS)
+    self.update_wk2_can_health(CS)
 
     can_rcv_valid = len(can_strs) > 0
 
@@ -1426,6 +1433,17 @@ class Car:
     )
 
   ioniq6_panda_diagnostic_ready = ioniq6_panda_diagnostic_ready
+
+  def update_wk2_can_health(self, CS):
+    """WK2 alpha long: stop our DAS_3 when bus 0 degrades. Secondary to panda safety, which blocks it first."""
+    watchdog = getattr(self, 'wk2_can_health', None)
+    if watchdog is None or not len(self.sm['pandaStates']):
+      return
+    from opendbc.car.chrysler.can_health import sample_from_panda_state
+    watchdog.update(sample_from_panda_state(self.sm['pandaStates'][0]), rx_alive=bool(CS.canValid and not CS.canTimeout))
+    if watchdog.long_latched and not self.CI.CC.can_health_yield:
+      cloudlog.error("wk2 CAN bus-0 errors: alpha long DAS_3 TX stopped until restart")
+      self.CI.CC.can_health_yield = True
 
   def update_vehicle_state_context(self, state):
     update_startup_state_context(self, state, clock_pair_ns)

@@ -5,7 +5,8 @@ from openpilot.starpilot.lateral.low_speed_advisory import LowSpeedAdvisory
 
 class TestLowSpeedAdvisory(unittest.TestCase):
   def test_startup_first_crossing_episode_and_later_crossings(self):
-    owner = LowSpeedAdvisory()
+    # duration_s=0 keeps sticky-until-above (legacy) for this contract.
+    owner = LowSpeedAdvisory(duration_s=0)
     minimum = 10 / 3.6
     for speed in (0., 1., minimum - .001):
       self.assertFalse(owner.update(speed, minimum, drive_id=10))
@@ -16,18 +17,28 @@ class TestLowSpeedAdvisory(unittest.TestCase):
     for speed in (0., minimum + 1., 0.):
       self.assertFalse(owner.update(speed, minimum, drive_id=10))
 
+  def test_timed_dismiss_clears_while_still_under(self):
+    owner = LowSpeedAdvisory(duration_s=2.0)
+    owner.update(4., 3., drive_id=10, now=100.0)
+    self.assertTrue(owner.update(2., 3., drive_id=10, now=100.0))
+    self.assertTrue(owner.update(2., 3., drive_id=10, now=101.9))
+    self.assertFalse(owner.update(2., 3., drive_id=10, now=102.0))
+    self.assertFalse(owner.update(1., 3., drive_id=10, now=110.0))
+    self.assertFalse(owner.update(4., 3., drive_id=10, now=111.0))
+    self.assertFalse(owner.update(2., 3., drive_id=10, now=112.0))
+
   def test_confirmed_new_drive_and_process_reset(self):
-    owner = LowSpeedAdvisory()
+    owner = LowSpeedAdvisory(duration_s=0)
     owner.update(4., 3., drive_id=10)
     self.assertTrue(owner.update(2., 3., drive_id=10))
     self.assertTrue(owner.update(2., 3., drive_id=0))
     self.assertFalse(owner.update(2., 3., drive_id=20))
     self.assertFalse(owner.update(3., 3., drive_id=20))
     self.assertTrue(owner.update(2., 3., drive_id=20))
-    self.assertFalse(LowSpeedAdvisory().update(2., 3., drive_id=20))
+    self.assertFalse(LowSpeedAdvisory(duration_s=0).update(2., 3., drive_id=20))
 
   def test_invalid_sample_cannot_create_or_erase_crossing(self):
-    owner = LowSpeedAdvisory()
+    owner = LowSpeedAdvisory(duration_s=0)
     for speed in (float('nan'), float('inf'), -float('inf')):
       self.assertFalse(owner.update(speed, 3., drive_id=10))
     self.assertFalse(owner.update(2., 3., drive_id=10))
@@ -101,7 +112,7 @@ class TestLowSpeedAdvisory(unittest.TestCase):
       self.assertIn(EventName.belowSteerSpeed, sample(1.))
 
   def test_disarmed_crossings_do_not_spend_the_advisory(self):
-    owner = LowSpeedAdvisory()
+    owner = LowSpeedAdvisory(duration_s=0)
     for speed in (4., 2., 4., 0.):
       self.assertFalse(owner.update(speed, 3., drive_id=10, eligible=False))
     self.assertFalse(owner.update(4., 3., drive_id=10, eligible=True))

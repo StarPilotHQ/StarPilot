@@ -20,7 +20,10 @@ class SingleLineTracker:
   MAX_PATH_DISAGREEMENT = 0.8
   MIN_CLEARANCE = 1.1
 
-  def __init__(self):
+  def __init__(self, *, spacing=None, min_clearance=None):
+    self._fixed_spacing = None if spacing is None else float(spacing)
+    if min_clearance is not None:
+      self.MIN_CLEARANCE = float(min_clearance)
     self.reset()
 
   def reset(self):
@@ -158,6 +161,9 @@ class SingleLineTracker:
         # Confirm the line on a second distinct model frame. Its spacing target
         # is already known, so model-path drift must not restart acquisition.
         self.spacing = self.DEFAULT_SPACING
+      if self._fixed_spacing is not None:
+        # Fingerprint anchor: do not split the lane with a guessed line or a stale width.
+        self.spacing = max(self.MIN_CLEARANCE, self._fixed_spacing)
       self.last_good_at, self.last_near, self.last_slope = self.clock, near, slope
       self.blocked = jump
       if self.spacing is None:
