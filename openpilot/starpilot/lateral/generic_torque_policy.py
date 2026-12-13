@@ -38,10 +38,10 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     self.sienna_ramp = (FirstOrderFilter(0.0, .08, self.dt) if cp.carFingerprint == TOYOTA.TOYOTA_SIENNA
                         and legacy_advert_filter.enabled(cp) else None)
     self.sienna_demand = None
-    self.prius_ramp = (FirstOrderFilter(0., .11, self.dt, initialized=False)
+    self.prius_path = (FirstOrderFilter(0., .48, self.dt, initialized=False)
                        if cp.carFingerprint == TOYOTA.TOYOTA_PRIUS_TSS2 else None)
     self.prius_demand = None
-    self.prius_previous_output = 0.
+    self.prius_center_weight = 0.
 
   def update(self, active, cs, vm, params, safety_limited, curvature, curvature_limited, delay):
     if self.ram_1500:
@@ -64,18 +64,22 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
         self.sienna_demand = abs(curvature) * cs.vEgo ** 2
       else:
         self.sienna_ramp.x = 0.0
-    if self.prius_ramp is not None:
+    if self.prius_path is not None:
       hands_off = not (cs.steeringPressed or self.previous_pressed or cs.leftBlinker or cs.rightBlinker)
-      if active and hands_off and not (safety_limited or curvature_limited):
-        self.prius_demand = abs(curvature) * cs.vEgo ** 2
+      self.prius_center_weight = 0.
+      if active and hands_off and not curvature_limited:
+        self.prius_demand = curvature * cs.vEgo ** 2
       else:
         self.prius_demand = None
-        self.prius_ramp.initialized = False
+        self.prius_path.initialized = False
     return super().update(active, cs, vm, params, safety_limited, curvature, curvature_limited, delay)
 
   def friction_context(self, setpoint, jerk, measurement, speed):
     threshold, scale = self.friction(setpoint, jerk, speed)
     self.feedback_scale = 1.0
+    if self.prius_demand is not None:
+      self.feedback_scale = 1. - .35 * self.prius_center_weight
+      return threshold, scale * (1. - .45 * self.prius_center_weight)
     if self.ram_demand is not None:
       demand = max(self.ram_demand, abs(setpoint))
       center = interp(speed, (8., 12.), (0., 1.)) * interp(demand, (.20, .85), (1., 0.))
@@ -95,6 +99,23 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
 
   def pid_error_context(self, error, setpoint, speed):
     return error * self.feedback_scale
+
+  def feedforward_context(self, value, setpoint, jerk, measurement, speed):
+    demand = self.prius_demand
+    if demand is None:
+      return super().feedforward_context(value, setpoint, jerk, measurement, speed)
+    weight = interp(speed, (3., 7.), (0., 1.)) * interp(max(abs(demand), abs(setpoint)), (.23, .65), (1., 0.))
+    weight *= interp(abs(setpoint - measurement), (.20, .45), (1., 0.))
+    self.prius_center_weight = weight
+    path = self.prius_path
+    if weight == 0.:
+      path.initialized = False
+      return value
+    # Smooth the path component while leaving static bank and steering-offset compensation intact.
+    smoothed = path.update(demand)
+    if demand * smoothed <= 0.:
+      smoothed = 0.
+    return float(value + weight * clip_scalar(smoothed - demand, -.14, .14))
 
   def feedforward(self, value, setpoint, jerk, speed):
     if not self.sportage_shallow_highway:
@@ -117,8 +138,6 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     value = clip_scalar(value, -self.parent.steer_max, self.parent.steer_max)
     if self.sienna_ramp is not None:
       return self._sienna_output(value, setpoint, speed)
-    if self.prius_demand is not None:
-      return self._prius_output(value, setpoint, measurement, speed)
     excess_time, self.sportage_excess_time = self.sportage_excess_time, 0.0
     if (self.sportage_hda1 and not self.sportage_driver_steering and 5.0 < speed < 17.0 and
         value * setpoint > 0.0 and self.sportage_demand * setpoint > 0.0):
@@ -148,17 +167,3 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
       ramp.x = value
       return value
     return float(value + clip_scalar(ramp.update(value) - value, -.06, .06) * speed_weight * center_weight)
-
-  def _prius_output(self, value, setpoint, measurement, speed):
-    ramp = self.prius_ramp
-    demand = max(self.prius_demand, abs(setpoint))
-    weight = interp(speed, (3., 6.), (0., 1.)) * interp(demand, (.20, .60), (1., 0.))
-    weight *= interp(abs(setpoint - measurement), (.20, .45), (1., 0.))
-    # Keep torque release and sign changes immediate. Fade out as the car needs more correction.
-    previous = self.prius_previous_output
-    self.prius_previous_output = value
-    if not ramp.initialized or weight == 0. or previous * value <= 0. or abs(value) <= abs(previous):
-      ramp.x = value
-      ramp.initialized = True
-      return value
-    return float(value + clip_scalar(ramp.update(value) - value, -.045, .045) * weight)
