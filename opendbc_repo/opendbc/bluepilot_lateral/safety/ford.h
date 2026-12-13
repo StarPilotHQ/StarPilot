@@ -71,7 +71,9 @@ static inline bool path_angle_cmd_checks(int desired_path_angle, bool steer_cont
     FORD_BP_DBG("path_angle_cmd_checks 1: desired_path_angle: %d desired_path_angle_last: %d highest_desired_path_angle: %d lowest_desired_path_angle: %d violation: %d \n",
                 desired_path_angle, desired_path_angle_last, highest_desired_path_angle, lowest_desired_path_angle, (int)violation);
   }
-  desired_path_angle_last = desired_path_angle;
+  if (!ford_bp_100hz) {
+    desired_path_angle_last = desired_path_angle;
+  }
 
   if (!steer_control_enabled) {
     violation |= (desired_path_angle != 0);
@@ -97,7 +99,9 @@ static inline bool path_offset_cmd_checks(int desired_path_offset, bool steer_co
                 desired_path_offset, desired_path_offset_last, highest_desired_path_offset, lowest_desired_path_offset, (int)violation);
 
   }
-  desired_path_offset_last = desired_path_offset;
+  if (!ford_bp_100hz) {
+    desired_path_offset_last = desired_path_offset;
+  }
 
   if (!steer_control_enabled) {
     violation |= (desired_path_offset != 0);
@@ -308,9 +312,13 @@ static inline bool ford_lmc_checks(int desired_curvature, int desired_curvature_
   violation |= path_offset_cmd_checks(desired_path_offset, steer_control_enabled, path_offset_limits);
   FORD_BP_DBG("%s: 3. desired_path_offset violation: %d\n", dbg_prefix, (int)violation);
 
-  // Commit c3 history only after the entire LMC frame passes all checks so a rejected
-  // packet cannot advance desired_curvature_rate_last and bypass the per-tick ROC bound.
+  // Commit 100 Hz CD6 path_angle, path_offset, and c3 history only after the entire LMC frame
+  // passes all checks so a rejected packet cannot advance any slew baseline and bypass ROC bounds.
   if (!violation) {
+    if (ford_bp_100hz) {
+      desired_path_angle_last = desired_path_angle;
+      desired_path_offset_last = desired_path_offset;
+    }
     desired_curvature_rate_last = next_curvature_rate;
   }
 
