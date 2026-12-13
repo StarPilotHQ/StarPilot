@@ -98,6 +98,13 @@ class TestApplicationFonts(unittest.TestCase):
       self.assertEqual(flush.call_count, 2)
       self.assertEqual(unload.call_args.args[0], uk_font)
 
+      # Text the startup atlas draws (numbers, units, untranslated English) keeps its own weight in CJK;
+      # only text with characters outside it uses the fallback atlas.
+      self.assertIs(application.font_fallback(bold, "35 m"), bold)
+      self.assertIs(application.font_fallback(bold, "Galaxy\nStable"), bold)
+      self.assertIs(application.font_fallback(bold, "35 メートル"), ja_font)
+      self.assertIs(application.font_fallback(bold), ja_font)
+
       # Switching back to startup locale returns immediately to the original 200px Inter weight.
       fake_lang.language = "en"
       self.assertIs(application.font_fallback(bold), bold)

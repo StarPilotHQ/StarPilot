@@ -26,7 +26,7 @@ def test_measure_cache_hits_and_is_bounded(monkeypatch):
     calls.append((font.texture.id, text, font_size, spacing))
     return SimpleNamespace(x=float(len(text)), y=1.0)
 
-  monkeypatch.setattr(text_measure, "font_fallback", lambda font: font)
+  monkeypatch.setattr(text_measure, "font_fallback", lambda font, text=None: font)
   monkeypatch.setattr(text_measure.rl, "measure_text_ex", fake_measure)
 
   font = _fake_font()
