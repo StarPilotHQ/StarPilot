@@ -442,6 +442,36 @@ class TestOnroadAxes(unittest.TestCase):
     companion.sourcePlanMonoTime -= 1
     self.assertEqual(self.state(True, True).e2e_slowdown, 'Slowing')
 
+  def test_end_to_end_pedal_override_keeps_lead_cue_between_model_and_plan(self):
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
+    sm = self.ui.sm
+    sm['selfdriveState'].experimentalMode = True
+    sm['selfdriveState'].state = 'overriding'
+    sm['carState'].gasPressed = True
+    action = NS(shouldStop=False, desiredAcceleration=-0.3)
+    plan = NS(aTarget=-0.5, hasLead=True, shouldStop=False, longitudinalPlanSource='lead0', modelMonoTime=NOW - 50_000_000)
+    sm.put('modelV2', NS(action=action))
+    sm.put('longitudinalPlan', plan)
+    sidebar = MiciSidebarWidgets(Mock())
+
+    for age, expected in ((24_000_000, 'lead'), (101_000_000, 'slowdown')):
+      sm.logMonoTime['longitudinalPlan'] = NOW - age
+      state = self.state(True, False)
+      self.assertTrue(state.longitudinal_overridden)
+      self.assertFalse(state.longitudinal_active)
+      self.assertIsNone(state.e2e_slowdown)
+      self.assertEqual(sidebar._cue_name(state), expected)
+
+    sm.logMonoTime['longitudinalPlan'] = NOW - 24_000_000
+    action.shouldStop = True
+    self.assertEqual(sidebar._cue_name(self.state(True, False)), 'stop')
+    action.shouldStop = False
+    plan.longitudinalPlanSource = 'e2e'
+    self.assertEqual(sidebar._cue_name(self.state(True, False)), 'slowdown')
+    plan.longitudinalPlanSource = 'lead0'
+    sm['carState'].gasPressed = False
+    self.assertEqual(sidebar._cue_name(self.state(True, False)), 'slowdown')
+
   def test_end_to_end_sidebar_previews_slowdown_without_longitudinal_engagement(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     sm = self.ui.sm

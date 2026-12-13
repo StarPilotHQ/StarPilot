@@ -885,7 +885,14 @@ class RuntimeSnapshotAdapter:
         plan_target = getattr(display_plan, 'aTarget', 0.0) if paired_plan else 0.0
         source = getattr(display_plan, 'longitudinalPlanSource', None) if paired_plan else None
         model_target = getattr(model_action, 'desiredAcceleration', 0.0)
-        if math.isfinite(plan_target) and plan_target < -0.15 and source in ('lead0', 'lead1') and display_lead:
+        # During pedal override, the fresh plan already identifies the lead.
+        # Keep that cue while the next model frame is waiting for its plan.
+        lead_plan = display_plan if paired_plan else (
+          current_message(sm, 'longitudinalPlan', now_ns, after_frame=after)
+          if longitudinal_overridden and display_model is not None and display_lead else None)
+        lead_target = getattr(lead_plan, 'aTarget', 0.0)
+        if (display_lead and math.isfinite(lead_target) and lead_target < -0.15 and
+            getattr(lead_plan, 'longitudinalPlanSource', None) in ('lead0', 'lead1')):
           e2e_preview_slowdown = "Lead vehicle"
         elif curve is not None and (
             (math.isfinite(plan_target) and plan_target < -0.15 and source == 'cruise' and curve.applied and curve.controlling)
