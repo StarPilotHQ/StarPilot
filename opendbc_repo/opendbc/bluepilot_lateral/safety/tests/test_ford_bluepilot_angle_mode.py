@@ -151,6 +151,15 @@ class TestFordBPAviator100HzC3ClothoidSafety(BPFordTestCase):
     # While c3=+80 (+40 from committed 40) passes cleanly.
     self.assertTrue(self.tx(self._c3_msg(True, 80, path_angle=0.0)))
 
+  def test_100hz_path_offset_slew_scaled(self):
+    self.set_meas(0.0, 5.0)
+    self.tx(self.lka_bp_status_msg(True, 0.0))
+    self.assertTrue(self.tx(self.lat(True, 0.0, 0.0, 0.0, 0.0)))
+    # At 5 m/s on 100 Hz CD6, delta_path_offset_roc = int(0.01 * 100 + 1) = 2 CAN (0.02 m)
+    self.assertTrue(self.tx(self.lat(True, 0.02, 0.0, 0.0, 0.0)))
+    # A 20 Hz-sized +0.05 m (+5 CAN) step in one 10 ms tick must be blocked.
+    self.assertFalse(self.tx(self.lat(True, 0.07, 0.0, 0.0, 0.0)))
+
 
 class TestFordBPExplorer100HzC3ClothoidSafety(TestFordBPAviator100HzC3ClothoidSafety):
   """AviatorPilot CD6 parity: compiled-C libsafety tests for 100 Hz Ford Explorer MK6 (index 5) c3."""
