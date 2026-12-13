@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { ReplayChannel, RELAY_ALLOWANCE_USED, loadFootage } from "../web/js/replay-channel.js"
 import { CameraViewer } from "../web/js/camera-viewer.js"
-import { ReplayClient } from "../web/js/replay.js"
+import { ReplayClient, ReplayViewer } from "../web/js/replay.js"
 import { RouteWorkspace } from "../web/js/route-workspace.js"
 import { LocalRecordingsPage } from "../web/js/record-history.js"
 
@@ -38,7 +38,7 @@ await until(() => peers[0]?.channel?.sent.length === 1)
 assert.deepEqual(requests.map(([path]) => path), ["./api/cameras/live/ice", "./api/replay/channel"])
 assert.deepEqual(requests[1][1], { sdp: "v=0 offer" })
 assert.equal(peers[0].config.iceServers.length, 2)
-assert.equal(peers[0].config.iceTransportPolicy, undefined, "the comma keeps only LAN and relay paths, so the browser may try both")
+assert.equal(peers[0].config.iceTransportPolicy, "relay")
 assert.deepEqual(requests[0][1], { relay: true })
 assert.deepEqual([peers[0].channel.label, peers[0].channel.options], ["replay", { ordered: true }])
 assert.deepEqual(peers[0].channel.sent, [{ id: 1, sessionId: "a".repeat(32), clientId: "b".repeat(32), epoch: 3, sequence: 5 }])
@@ -93,6 +93,10 @@ client.bufferAhead = () => 0
 await client.loadMedia(1, "a".repeat(32), 3)
 assert.equal(media.calls.length, 1)
 assert.match(media.calls[0], /^\.\/api\/replay\/media\?sessionId=a{32}&clientId=[a-f0-9]{32}&epoch=3&sequence=0$/)
+
+for (const viewer of [CameraViewer, ReplayViewer]) {
+  for (const videoPath of ["lan", "direct"]) assert.equal(viewer.computed.pathLabel.call({ videoPath }), "Direct over the network")
+}
 
 // Away from home: footage and replay, no file downloads, and a link to set up the relay.
 assert.equal(RouteWorkspace.data.call({ remote: true, initialMode: "footage" }).viewMode, "footage")
@@ -153,6 +157,7 @@ assert.equal(LocalRecordingsPage.computed.relayUsage.call(page).used, true)
 // Away from home, footage waits for a tap and shows which path the video takes.
 assert.ok(CameraViewer.template.includes("Footage loads from the comma"))
 assert.match(CameraViewer.template, /gx-live__badge gx-video-path/)
+assert.match(ReplayViewer.template, /gx-live__badge gx-video-path/)
 assert.doesNotMatch(RouteWorkspace.template, /remote \|\| changingMode/)
 
 // Hiding the page pauses remote footage but keeps the loaded file, so returning doesn't spend relay data again.
@@ -162,12 +167,74 @@ assert.doesNotMatch(RouteWorkspace.template, /remote \|\| changingMode/)
   assert.equal(CameraViewer.computed.source.call({ ...viewer, remote: false }), null)
 }
 
-// Away from home with no relay saved, the player says so and links to relay settings instead of trying direct.
+// The hosted page can still reach a nearby comma without TURN credentials.
 {
   const published = []
-  const noRelay = new ReplayChannel({ publish: state => published.push(state), createPeer: () => { throw new Error("must not connect without the relay") },
-    fetcher: async () => ({ status: 409, ok: false, json: async () => ({ error: "Away from the comma's network, video goes through your Cloudflare relay. Set it up on the Live Camera page." }) }) })
-  await assert.rejects(noRelay.connect(), /couldn't connect/)
-  assert.match(published.at(-1).relayError, /Set it up on the Live Camera page/)
+  const noRelay = new ReplayChannel({ publish: state => published.push(state), createPeer: config => new Peer(config),
+    fetcher: async (url, options) => url.endsWith("/ice") ? { status: 409, ok: false, json: async () => ({ error: "Set up relay" }) } : fetcher(url, options) })
+  await noRelay.connect()
+  assert.deepEqual(noRelay.peer.config.iceServers, [])
+  assert.equal(published[0].relayError, "")
+  noRelay.close()
+  noRelay.fetcher = async () => ({ status: 409, ok: false, json: async () => ({ error: "Set up relay" }) })
+  await assert.rejects(noRelay.connect(), /Set up relay/)
+  assert.equal(published.at(-1).relayError, "Set up relay")
+  noRelay.close()
   assert.ok(CameraViewer.template.includes('href="#/cameras/live">Relay settings'))
+}
+
+{
+  const originalFetch = globalThis.fetch, originalPeer = globalThis.RTCPeerConnection
+  const workspace = { ...RouteWorkspace.data.call({ remote: true }), ...RouteWorkspace.methods }
+  const paths = []
+  let relay = true, reachable = false
+  globalThis.fetch = async path => {
+    paths.push(path)
+    if (path === "./api/cameras/live") return Response.json({ relay })
+    assert.equal(path, "./api/replay/channel")
+    return reachable ? Response.json(replies[path]) : Response.json({ error: "No LAN" }, { status: 409 })
+  }
+  globalThis.RTCPeerConnection = Peer
+  try {
+    assert.equal(workspace.videoAccess, "checking")
+    await workspace.checkVideoAccess()
+    assert.equal(workspace.videoAccess, "ready")
+    assert.deepEqual(paths, ["./api/cameras/live", "./api/replay/channel"])
+    assert.equal(workspace.videoLan, false)
+    relay = false
+    await workspace.checkVideoAccess()
+    assert.equal(workspace.videoAccess, "unreachable")
+    assert.ok(peers.at(-1).closed)
+    reachable = true
+    await workspace.checkVideoAccess()
+    assert.equal(workspace.videoAccess, "ready")
+    assert.equal(workspace.videoLan, true)
+    assert.deepEqual(peers.at(-1).config.iceServers, [])
+    assert.deepEqual(peers.at(-1).channel.sent, [])
+    assert.ok(peers.at(-1).closed)
+    assert.equal(RouteWorkspace.data.call({ remote: false }).videoAccess, "ready")
+  } finally {
+    globalThis.fetch = originalFetch
+    globalThis.RTCPeerConnection = originalPeer
+  }
+}
+
+{
+  class SilentPeer extends Peer {
+    async setRemoteDescription() {}
+  }
+  const probe = new ReplayChannel({ fetcher, createPeer: config => new SilentPeer(config),
+    later: (fn, delay) => { assert.equal(delay, 1500); queueMicrotask(fn) } })
+  await assert.rejects(probe.openPeer([], { probe: true }), /couldn't connect/)
+  assert.deepEqual(probe.channel.sent, [])
+  probe.close()
+}
+
+{
+  const direct = new ReplayChannel({ lan: true, fetcher, createPeer: config => new Peer(config) })
+  requests.length = 0
+  await direct.connect()
+  assert.deepEqual(requests.map(([path]) => path), ["./api/replay/channel"])
+  assert.deepEqual(peers.at(-1).config.iceServers, [])
+  direct.close()
 }

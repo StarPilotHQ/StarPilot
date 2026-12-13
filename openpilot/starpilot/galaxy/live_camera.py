@@ -51,8 +51,12 @@ def lan_or_relay(sdp):
   return ''.join(kept)
 
 
-def has_relay(sdp):
-  return any(candidate['type'] == 'relay' for candidate in map(CANDIDATE.match, sdp.splitlines()) if candidate)
+def lan_or_relay_offer(sdp):
+  filtered = lan_or_relay(sdp)
+  if not any(map(CANDIDATE.match, filtered.splitlines())):
+    raise LiveRejected(REMOTE_DIRECT)
+  relay_only = all(candidate['type'] == 'relay' for candidate in map(CANDIDATE.match, sdp.splitlines()) if candidate)
+  return filtered, relay_only
 
 
 class LiveUnavailable(Exception):
@@ -221,12 +225,14 @@ class LiveCamera:
       raise LiveRejected('Choose a supported camera')
     if type(sdp) is not str or not 0 < len(sdp) <= MAX_SDP or not SDP.fullmatch(sdp) or 'm=video' not in sdp:
       raise LiveRejected('The browser sent an invalid video offer')
-    if relay:
-      if not has_relay(sdp):
-        raise LiveRejected(REMOTE_DIRECT)
-      sdp = lan_or_relay(sdp)
-    answer = self._stream(sdp, camera)
-    return {**answer, 'sdp': lan_or_relay(answer['sdp'])} if relay and type(answer.get('sdp')) is str else answer
+    if not relay:
+      return self._stream(sdp, camera)
+    filtered, relay_only = lan_or_relay_offer(sdp)
+    answer = self._stream(filtered, camera)
+    # TURN needs the comma's mapped address to permit its packets.
+    if relay_only:
+      return answer
+    return {**answer, 'sdp': lan_or_relay(answer['sdp'])}
 
   def _stream(self, sdp, camera):
     if self._start_stream is not None:

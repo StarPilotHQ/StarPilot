@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner
+from openpilot.starpilot.galaxy.replay_http import ReplayHTTP
 from openpilot.starpilot.galaxy.server import make_server
 
 
@@ -77,6 +78,7 @@ class ReplayHTTPTest(unittest.TestCase):
         self.opened.append((sdp, current, relay))
         return {'sdp': 'v=0\r\nanswer', 'type': 'answer'}
 
+    self.replay = ReplayHTTP(replay, self.root)
     self.channels = Channels()
     self.server = make_server(port=0, owner=self.access, parked=lambda: True, replay_client=replay, replay_root=self.root,
                               replay_channel=self.channels)
@@ -243,6 +245,12 @@ class ReplayHTTPTest(unittest.TestCase):
       self.assertEqual(self.request('/api/replay/start', payload, cookie)[0], 200)
       self.assertEqual(self.calls[-1]['segment'], segment)
       self.assertEqual(self.calls[-1]['target'], 'web')
+
+  def test_relay_can_read_more_than_eight_available_fragments(self):
+    args = {'sessionId': SESSION, 'clientId': CLIENT, 'epoch': 1, 'sequence': 1}
+    batch = self.replay.collect_media(lambda: True, args, relayed=True)
+    self.assertEqual(batch, (b''.join(f'fragment-{number}'.encode() for number in range(1, 10)), 10))
+    self.assertEqual([call.get('count', 1) for call in self.calls if call['op'] == 'media'], [24, 1])
 
   def test_media_batch_budget_and_no_path_disclosure(self):
     cookie = self.login()

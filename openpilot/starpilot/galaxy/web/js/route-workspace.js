@@ -6,6 +6,7 @@ import { GxDialog } from "./dialog.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { RecordingActions } from "./recording-actions.js"
 import { CameraViewer } from "./camera-viewer.js"
+import { ReplayChannel } from "./replay-channel.js"
 import { ReplayViewer, replayableSegment } from "./replay.js"
 import { PollTimer } from "./polling.js"
 import { recommendationText, learningReason } from "./flm-training-results.js"
@@ -21,7 +22,7 @@ export const RouteWorkspace = {
   emits: ["back", "changed"],
   // Away from the comma, footage and replay video come over their own WebRTC channel; files would need the Galaxy tunnel.
   data() { return { route: null, status: "loading", error: "", viewMode: this.initialMode, segmentNumber: null, camera: this.remote ? "qcamera" : "fcamera",
-    replayMounted: false, replayBusy: false, changingMode: false, infoMode: "files", generation: 0,
+    videoLan: false, videoAccess: this.remote ? "checking" : "ready", replayMounted: false, replayBusy: false, changingMode: false, infoMode: "files", generation: 0,
     details: null, detailsName: null, detailsStatus: "idle", detailsError: "", detailsGeneration: 0,
     deleting: null, deleteSelection: null, deleteError: "", flmReview: null, flmError: "", flmBusy: false } },
   computed: {
@@ -44,9 +45,10 @@ export const RouteWorkspace = {
     document.addEventListener("visibilitychange", this.visibility)
     this.flmPoller = new PollTimer({ read: () => this.readSegmentReview(), interval: 2500 })
     this.load()
+    if (this.remote) this.checkVideoAccess()
     if (/^[a-f0-9]{8}--[a-f0-9]{10}$/.test(this.routeId)) this.readSegmentReview()
   },
-  beforeUnmount() { this.flmPoller.stop(); this.flmRead?.abort(); this.flmWrite?.abort(); this.generation++; this.inventoryRequest?.abort(); this.deleteRequest?.abort(); this.closeDetails(); document.removeEventListener("visibilitychange", this.visibility) },
+  beforeUnmount() { this.videoProbe?.close(); this.videoProbe = null; this.flmPoller.stop(); this.flmRead?.abort(); this.flmWrite?.abort(); this.generation++; this.inventoryRequest?.abort(); this.deleteRequest?.abort(); this.closeDetails(); document.removeEventListener("visibilitychange", this.visibility) },
   methods: {
     cameraLabel, recordingUrl, driveVideoUrl, availableFiles, logUrl, logArchiveUrl, formatBytes, detailMetric, hasVideo,
     recommendationText, learningReason,
@@ -112,6 +114,28 @@ export const RouteWorkspace = {
         if (controller.signal.aborted || generation !== this.generation) return
         if (error.status === 401 || ["setup_required", "access_unavailable"].includes(error.code)) this.unauthorized()
         else { this.status = "unavailable"; this.error = error.message || "This route is unavailable. Return to Routes and refresh." }
+      }
+    },
+    async checkVideoAccess() {
+      this.videoAccess = "checking"
+      this.videoLan = false
+      const probe = this.videoProbe = new ReplayChannel()
+      let status
+      try {
+        status = await requestJson("./api/cameras/live", { timeout: 4000 })
+        if (this.videoProbe !== probe) return
+        await probe.openPeer([], { probe: true })
+        if (this.videoProbe === probe) {
+          this.videoLan = true
+          this.videoAccess = "ready"
+        }
+      } catch (error) {
+        if (this.videoProbe !== probe) return
+        if (error.status === 401) this.unauthorized()
+        else this.videoAccess = !status ? "unknown" : status.relay ? "ready" : "unreachable"
+      } finally {
+        probe.close()
+        if (this.videoProbe === probe) this.videoProbe = null
       }
     },
     async stopReplay() { if (this.$refs.replay) await this.$refs.replay.stopAndWait(); this.replayMounted = false; this.replayBusy = false },
@@ -269,10 +293,20 @@ export const RouteWorkspace = {
         </div>
         <template v-if="segment">
           <GxState v-if="viewMode === 'footage' && !cameras.length" class="gx-route-workspace__empty">This route contains logs only. Download or inspect them below.</GxState>
-          <CameraViewer v-else-if="viewMode === 'footage'" ref="footage" :remote="remote" :segment="segment" :camera="camera" :unauthorized="unauthorized" @ended="nextFootage" />
-          <ReplayViewer v-else-if="replayMounted && !exports.running" ref="replay" :remote="remote" :client-id="exports.clientId" :route-id="routeId" :start-segment="segment.number" :unauthorized="unauthorized" @segment="chooseSegment" @busy="replayBusy=$event" />
+          <GxState v-else-if="videoAccess === 'checking'" class="gx-route-workspace__empty" loading>Checking video connection…</GxState>
+          <GxState v-else-if="videoAccess === 'unreachable' || videoAccess === 'unknown'" class="gx-route-workspace__empty">
+            {{ videoAccess === 'unreachable' ? "Join your comma's network or set up a Cloudflare relay to watch remotely." : "Couldn't check the video connection." }}
+            <template #actions>
+              <button type="button" class="gx-btn gx-btn--tonal" @click="checkVideoAccess">Check again</button>
+              <a v-if="videoAccess === 'unreachable'" class="gx-btn gx-btn--tonal" href="#/cameras/live">Set up relay</a>
+            </template>
+          </GxState>
+          <CameraViewer v-else-if="viewMode === 'footage'" ref="footage" :remote="remote" :lan="videoLan" :segment="segment" :camera="camera" :unauthorized="unauthorized" @ended="nextFootage" />
+          <ReplayViewer v-else-if="replayMounted && !exports.running" ref="replay" :remote="remote" :lan="videoLan" :client-id="exports.clientId" :route-id="routeId" :start-segment="segment.number" :unauthorized="unauthorized" @segment="chooseSegment" @busy="replayBusy=$event" />
           <GxState v-else class="gx-route-workspace__empty">{{ exports.running ? 'Replay is rendering an export. You can watch camera footage while it finishes.' : !replayable ? 'This segment needs saved driving logs and road video for replay. Choose another segment.' : 'Replay is stopped.' }}<button v-if="!exports.running && replayable" class="gx-btn gx-btn--tonal" @click="replayMounted=true">Play replay</button></GxState>
-          <p v-if="remote" class="gx-note">Exports and downloads are done on the local network. Footage and replay stream through your Cloudflare relay.</p>
+          <template v-if="remote">
+            <p v-if="videoAccess === 'ready'" class="gx-note gx-route-workspace__download-note">For exports and downloads, open Galaxy on your comma’s local network.</p>
+          </template>
           <div v-else-if="viewMode === 'replay' || cameras.length" class="gx-route-workspace__downloads">
             <div class="gx-route-workspace__download-row">
               <div class="gx-route-workspace__download-context"><strong>{{ viewMode === 'footage' ? 'Download footage' : 'Export replay' }}</strong><span class="gx-note">{{ viewMode === 'footage' ? cameraLabel(camera) + ' camera · MP4' : 'Camera + driving UI · MP4' }}</span></div>

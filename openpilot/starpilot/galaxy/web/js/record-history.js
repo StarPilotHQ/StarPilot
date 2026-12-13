@@ -95,7 +95,7 @@ export const LocalRecordingsPage = {
       <GxState v-if="mode !== 'local'">Local recordings are unavailable in the offline preview.</GxState>
       <template v-else>
         <template v-if="relay">
-          <GxNotice v-if="!relay.relay" tone="info">{{ remote ? "Away from the comma's network, footage and replays stream through your Cloudflare relay. Set it up to watch them here." : "Set up your free Cloudflare relay to watch footage and replays when you're away from the comma." }}
+          <GxNotice v-if="!relay.relay" tone="info">{{ remote ? "Footage and replays work on the comma's network. Set up a Cloudflare relay to watch from elsewhere." : "Set up your free Cloudflare relay to watch footage and replays when you're away from the comma." }}
             <template #actions><button class="gx-btn gx-btn--tonal" type="button" @click="go('/cameras/live')"><i class="bi bi-cloud" aria-hidden="true"></i>Set up relay</button></template></GxNotice>
           <GxNotice v-else-if="relay.relayError || relayUsage?.used" tone="warn">{{ relay.relayError || "This month's free relay allowance is used. Footage and replays work on the comma's network until the 1st." }}
             <template #actions><button class="gx-btn gx-btn--tonal" type="button" @click="go('/cameras/live')">Relay settings</button></template></GxNotice>

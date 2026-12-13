@@ -97,12 +97,17 @@ class LiveCameraTest(unittest.TestCase):
     seen = []
     answer = OFFER + PUBLIC_HOST + LAN_HOST + SRFLX
     live = LiveCamera(self.root, start_stream=lambda sdp, camera: seen.append(sdp) or {'sdp': answer, 'type': 'answer'})
-    for sdp in (OFFER, OFFER + LAN_HOST):
+    for sdp in (OFFER, OFFER + PUBLIC_HOST + SRFLX):
       with self.assertRaisesRegex(LiveRejected, 'Cloudflare relay'):
         live.offer(sdp, relay=True)
+    self.assertEqual(live.offer(OFFER + LAN_HOST + SRFLX, relay=True)['sdp'], OFFER + LAN_HOST)
+    self.assertEqual(seen[-1], OFFER + LAN_HOST)
     result = live.offer(OFFER + LAN_HOST + MDNS_HOST + PUBLIC_HOST + SRFLX + RELAY, relay=True)
     self.assertEqual(seen[-1], OFFER + LAN_HOST + MDNS_HOST + RELAY)
     self.assertEqual(result['sdp'], OFFER + LAN_HOST)
+    self.assertEqual(live.offer(RELAYED, relay=True)['sdp'], answer)
+    self.assertEqual(seen[-1], RELAYED)
+    self.assertEqual(live.offer(RELAYED + SRFLX, relay=True)['sdp'], OFFER + LAN_HOST)
     self.assertEqual(live.offer(OFFER + SRFLX)['sdp'], answer, 'viewers on the comma network are unchanged')
 
   def test_save_checks_with_cloudflare_and_keeps_token_private(self):
@@ -210,6 +215,8 @@ class LiveCameraHTTPTest(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertIn('vehicle off', body['error'])
         self.assertEqual(request('/api/cameras/live/relay', {'remove': True}, cookie)[1]['relay'], False)
+        parked = True
+        self.assertEqual(request('/api/cameras/live/offer', {'sdp': OFFER + LAN_HOST}, cookie)[0], 200)
         self.assertEqual(request('/api/cameras/live/relay', {'bogus': 1}, cookie)[0], 400)
       finally:
         server.shutdown()

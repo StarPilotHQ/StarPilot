@@ -1279,6 +1279,8 @@ mask: radial-gradient(farthest-side, transparent calc(100% - 18px), #000 calc(10
 .gx-route-workspace__camera-select { flex: 0 1 8rem; width: 8rem; min-width: 0; }
 .gx-route-workspace__shortcuts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .gx-route-workspace__camera { position: relative; }
+.gx-route-workspace__download-note { margin: 0; padding: var(--sp-3) var(--sp-4); text-align: center; text-wrap: balance; }
+.gx-route-workspace__empty .gx-message__body { max-width: 48ch; text-wrap: balance; }
 .gx-live__badge.gx-video-path { top: var(--sp-2); bottom: auto; pointer-events: none; }
 .gx-route-workspace__camera video { width: 100%; display: block; max-height: 65dvh; aspect-ratio: 16/9; object-fit: contain; background: #000; }
 .gx-route-workspace__empty { min-height: clamp(9rem, 25cqi, 20rem); margin: 0; border: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-3); text-align: center; padding: var(--sp-4); border-radius: 0; background: var(--surface-container-high); }

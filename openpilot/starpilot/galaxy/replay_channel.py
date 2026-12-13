@@ -8,7 +8,7 @@ import time
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.galaxy import relay_usage
-from openpilot.starpilot.galaxy.live_camera import MAX_SDP, REMOTE_DIRECT, SDP, STUN, LiveRejected, LiveUnavailable, has_relay, lan_or_relay
+from openpilot.starpilot.galaxy.live_camera import MAX_SDP, SDP, STUN, LiveRejected, LiveUnavailable, lan_or_relay, lan_or_relay_offer
 from openpilot.starpilot.galaxy.recording_media import (CAMERA_SOURCES, RecordingMediaBusy, RecordingMediaChanged, RecordingMediaMissing,
                                                         RecordingMediaUnavailable, RecordingMediaUnsupported)
 from openpilot.starpilot.galaxy.replay_http import ReplayHTTPError, media_args
@@ -29,7 +29,8 @@ _retained = []
 
 
 class ReplayPeer:
-  def __init__(self, channels, identity, current, connection):
+  def __init__(self, channels, identity, current, connection, *, relayed=False):
+    self.relayed = relayed
     self.channels, self.identity, self.current, self.pc = channels, identity, current, connection
     self.channel = None
     self.requests: queue.Queue = queue.Queue(maxsize=4)
@@ -102,7 +103,7 @@ class ReplayPeer:
       if not self.current():
         raise ReplayHTTPError('session_expired', 'Sign in to Galaxy', 401)
       args['clientId'] = replay.actor(self.identity, args['clientId'])
-      batch = replay.collect_media(self.current, args)
+      batch = replay.collect_media(self.current, args, relayed=self.relayed)
       if batch is None:
         self.reply(request_id, status=202)
         return
@@ -207,13 +208,14 @@ class ReplayChannels:
     self.lock = threading.Lock()
     self.peers = []
 
-  def connect(self):
+  def connect(self, relay_only=False):
     if self._connect is not None:
       return self._connect()
     from libdatachannel import Configuration, IceServer, PeerConnection
     config = Configuration()
     config.disable_auto_negotiation = True
-    config.ice_servers = [IceServer(url) for server in STUN for url in server['urls']]
+    if relay_only:
+      config.ice_servers = [IceServer(url) for server in STUN for url in server['urls']]
     return PeerConnection(config)
 
   def forget(self, peer):
@@ -226,11 +228,10 @@ class ReplayChannels:
   def open(self, sdp, identity, current, relay=False):
     if type(sdp) is not str or not 0 < len(sdp) <= MAX_SDP or not SDP.fullmatch(sdp) or 'm=application' not in sdp:
       raise LiveRejected('The browser sent an invalid replay offer')
+    relay_only = False
     if relay:
-      if not has_relay(sdp):
-        raise LiveRejected(REMOTE_DIRECT)
-      sdp = lan_or_relay(sdp)
-    peer = ReplayPeer(self, identity, current, self.connect())
+      sdp, relay_only = lan_or_relay_offer(sdp)
+    peer = ReplayPeer(self, identity, current, self.connect(relay_only), relayed=relay_only)
     with self.lock:
       self.peers.append(peer)
       retired = self.peers[:-MAX_PEERS]
@@ -242,7 +243,7 @@ class ReplayChannels:
       peer.close()
       raise
     peer.thread.start()
-    return {'sdp': lan_or_relay(answer) if relay else answer, 'type': 'answer'}
+    return {'sdp': lan_or_relay(answer) if relay and not relay_only else answer, 'type': 'answer'}
 
   def close(self, timeout=2.):
     with self.lock:

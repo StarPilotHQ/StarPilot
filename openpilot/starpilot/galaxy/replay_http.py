@@ -9,6 +9,8 @@ import secrets
 import stat
 from urllib.parse import parse_qs, urlsplit
 
+from openpilot.starpilot.replay.media import MAX_BATCH_FRAGMENTS
+
 
 ID = re.compile(r'[a-f0-9]{32}\Z')
 MAX_MEDIA_BYTES = 1024 * 1024
@@ -210,10 +212,10 @@ class ReplayHTTP:
       for fd in reversed(fds):
         os.close(fd)
 
-  def collect_media(self, current, args):
+  def collect_media(self, current, args, *, relayed=False):
     """Up to 1 MB of replay media from args' sequence as (bytes, next sequence); None while none is ready yet."""
     chunks, total, selected = [], 0, args['sequence']
-    count = 1 if selected == 0 else 8
+    count = 1 if selected == 0 else (MAX_BATCH_FRAGMENTS if relayed else 8)
     result = self.owner_call(current, {'op': 'media', **args, 'count': count})
     if result.get('available') is False:
       if result.get('code') in {'media_evicted', 'epoch_changed', 'media_epoch_changed'}:

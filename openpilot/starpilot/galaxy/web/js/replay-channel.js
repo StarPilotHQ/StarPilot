@@ -1,4 +1,4 @@
-import { connectionPath, post } from "./live-camera.js"
+import { connectionPath, gathered, post } from "./live-camera.js"
 
 // Replay and footage video for viewers away from the comma, over a WebRTC data channel instead of the Galaxy tunnel.
 const NO_RELAY = "Away from the comma's network, video goes through your Cloudflare relay. Set it up on the Live Camera page."
@@ -43,13 +43,14 @@ export async function loadFootage(channel, segment, camera, { signal, progress =
   return new Blob(parts, { type: "video/mp4" })
 }
 const CONNECT_TIMEOUT = 15000
+const PROBE_TIMEOUT = 1500
 
 const jsonResponse = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
 
 export class ReplayChannel {
-  constructor({ publish = () => {}, fetcher = (...args) => fetch(...args), createPeer = (config) => new RTCPeerConnection(config),
+  constructor({ lan = false, publish = () => {}, fetcher = (...args) => fetch(...args), createPeer = (config) => new RTCPeerConnection(config),
     later = (fn, ms) => setTimeout(fn, ms), cancelTimer = id => clearTimeout(id) } = {}) {
-    Object.assign(this, { publish, fetcher, createPeer, later, cancelTimer })
+    Object.assign(this, { lan, publish, fetcher, createPeer, later, cancelTimer })
     this.peer = this.channel = this.opening = null
     this.nextId = 1
     this.waiting = []
@@ -62,33 +63,44 @@ export class ReplayChannel {
   }
   async open() {
     this.close()
+    if (this.lan) {
+      try { return await this.openPeer([]) }
+      catch (error) { this.close(); throw error }
+    }
     const ice = await post(this.fetcher, "./api/cameras/live/ice", { relay: true }, 15000)
     if (ice.status === 401) throw Object.assign(new Error("Sign in to Galaxy"), { status: 401 })
-    const relayError = !ice.ok && ice.status === 409 ? ice.data.error : ice.ok && !ice.data.relay ? ice.data.relayError || NO_RELAY : ""
-    this.publish({ relayError })
-    if (relayError) throw new Error("Video couldn't connect.")
-    if (!ice.ok) throw new Error(ice.data.error || "Video is unavailable.")
-    const peer = this.peer = this.createPeer({ iceServers: ice.data.iceServers })
+    if (!ice.ok && ice.status !== 409) throw new Error(ice.data.error || "Video is unavailable.")
+    const relayError = ice.ok && ice.data.relay ? "" : ice.data.relayError || ice.data.error || NO_RELAY
+    this.publish({ relayError: "" })
+    try {
+      return await this.openPeer(relayError ? [] : ice.data.iceServers)
+    } catch (error) {
+      this.close()
+      if (relayError && error.status !== 401) this.publish({ relayError })
+      throw error
+    }
+  }
+  async openPeer(iceServers, { probe = false } = {}) {
+    const relay = iceServers.length > 0
+    const peer = this.peer = this.createPeer({ iceServers, iceTransportPolicy: relay ? "relay" : "all" })
     const channel = this.channel = peer.createDataChannel("replay", { ordered: true })
     channel.binaryType = "arraybuffer"
     channel.onmessage = event => this.receive(event.data)
     channel.onclose = () => { if (this.channel === channel) this.close(new Error("Replay video disconnected. Retry the video.")) }
     await peer.setLocalDescription(await peer.createOffer())
-    await new Promise(resolve => {
-      if (peer.iceGatheringState === "complete") return resolve()
-      const timer = this.later(resolve, 5000)
-      peer.addEventListener("icegatheringstatechange", () => { if (peer.iceGatheringState === "complete") { this.cancelTimer(timer); resolve() } })
-    })
+    await gathered(peer, 5000, relay)
     if (this.peer !== peer) throw new Error("Replay video disconnected. Retry the video.")
-    const answer = await post(this.fetcher, "./api/replay/channel", { sdp: peer.localDescription.sdp }, 45000)
+    const answer = await post(this.fetcher, "./api/replay/channel", { sdp: peer.localDescription.sdp }, probe ? 4000 : 45000)
     if (answer.status === 401) throw Object.assign(new Error("Sign in to Galaxy"), { status: 401 })
     if (!answer.ok) throw new Error(answer.data.error || "Replay video could not connect. Try again.")
-    const opened = new Promise((resolve, reject) => {
-      const timer = this.later(() => reject(new Error("Video couldn't connect through the relay. Check that the comma has internet and try again.")), CONNECT_TIMEOUT)
+    if (this.peer !== peer) throw new Error("Replay video disconnected. Retry the video.")
+    await peer.setRemoteDescription({ type: "answer", sdp: answer.data.sdp })
+    if (channel.readyState !== "open") await new Promise((resolve, reject) => {
+      const timer = this.later(() => reject(new Error("Video couldn't connect. Join the comma's network or check your relay settings.")), probe ? PROBE_TIMEOUT : CONNECT_TIMEOUT)
       channel.addEventListener("open", () => { this.cancelTimer(timer); resolve() }, { once: true })
     })
-    await peer.setRemoteDescription({ type: "answer", sdp: answer.data.sdp })
-    await opened
+    if (this.peer !== peer) throw new Error("Replay video disconnected. Retry the video.")
+    if (probe) return
     const update = () => connectionPath(peer).then(path => { if (this.peer === peer) this.publish({ videoPath: path }) }, () => {})
     update()
     this.pathTimer = setInterval(update, 5000)

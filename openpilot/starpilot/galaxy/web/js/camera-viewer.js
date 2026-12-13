@@ -8,7 +8,7 @@ import { ReplayChannel, loadFootage } from "./replay-channel.js"
 export const CameraViewer = {
   components: { GxNotice, GxState },
   props: { segment: { type: Object, required: true }, camera: { type: String, required: true },
-    unauthorized: { type: Function, required: true }, remote: { type: Boolean, default: false } },
+    unauthorized: { type: Function, required: true }, remote: { type: Boolean, default: false }, lan: Boolean },
   emits: ["ended"],
   data: () => ({ generation: 0, error: "", hidden: globalThis.document?.hidden === true,
     started: false, blobUrl: null, loading: null, videoPath: "", relayError: "" }),
@@ -36,14 +36,14 @@ export const CameraViewer = {
       this.pause(); this.$refs.video?.removeAttribute("src"); this.$refs.video?.load()
       if (this.blobUrl) URL.revokeObjectURL(this.blobUrl)
       this.blobUrl = this.loading = null
-      this.error = ""
+      this.error = this.relayError = ""
     },
     async loadRemote() {
       this.retire()
       this.started = true
       const generation = this.generation, segment = this.segment.segmentName, camera = this.camera
       const controller = this.remoteLoad = new AbortController()
-      this.channel ||= markRaw(new ReplayChannel({ publish: update => Object.assign(this.$data, update) }))
+      this.channel ||= markRaw(new ReplayChannel({ lan: this.lan, publish: update => Object.assign(this.$data, update) }))
       this.loading = { received: 0, size: 0 }
       try {
         const blob = await loadFootage(this.channel, segment, camera, { signal: controller.signal,
@@ -80,10 +80,15 @@ export const CameraViewer = {
   template: `<div class="gx-route-workspace__camera">
     <video v-if="url" :key="generation" ref="video" :data-player-generation="generation" controls playsinline autoplay preload="metadata" :src="url" aria-label="Recorded camera footage" @error="videoError($event)" @ended="$emit('ended')"></video>
     <GxState v-else-if="remote && source && loading" class="gx-route-workspace__empty" loading>{{ loadingLabel }}</GxState>
-    <GxState v-else-if="remote && source" class="gx-route-workspace__empty">Footage loads from the comma, directly or through your Cloudflare relay.<button class="gx-btn gx-btn--tonal" type="button" @click="loadRemote">Play footage</button></GxState>
+    <GxState v-else-if="remote && source" class="gx-route-workspace__empty" :tone="error && !relayError ? 'danger' : 'info'">
+      {{ relayError || error || "Footage loads from the comma, directly or through your Cloudflare relay." }}
+      <template #actions>
+        <button class="gx-btn gx-btn--tonal" type="button" @click="loadRemote">{{ error || relayError ? 'Try again' : 'Play footage' }}</button>
+        <a v-if="relayError" class="gx-btn gx-btn--tonal" href="#/cameras/live">Relay settings</a>
+      </template>
+    </GxState>
     <GxState v-else class="gx-route-workspace__empty">{{ hidden ? 'Playback paused while Galaxy is in the background.' : 'This camera is not saved for this segment. Choose another camera or segment.' }}</GxState>
     <span v-if="remote && pathLabel && (url || loading)" class="gx-starport-pill gx-starport-pill--ready gx-live__badge gx-video-path" role="status">{{ pathLabel }}</span>
-    <GxNotice v-if="error" tone="danger">{{ error }}<template v-if="remote && !url" #actions><button class="gx-btn gx-btn--tonal" type="button" @click="loadRemote">Try again</button></template></GxNotice>
-    <GxNotice v-if="remote && relayError" tone="warn">{{ relayError }}<template #actions><a class="gx-btn gx-btn--tonal" href="#/cameras/live">Relay settings</a></template></GxNotice>
+    <GxNotice v-if="error && (!remote || url)" tone="danger">{{ error }}</GxNotice>
   </div>`,
 }

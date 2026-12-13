@@ -16,7 +16,7 @@ const integer = value => Number.isSafeInteger(value) && value >= 0
 export const replayToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("")
 const mediaSources = () => [globalThis.MediaSource, globalThis.ManagedMediaSource].filter(Source => typeof Source === "function")
 const STREAMING_UNAVAILABLE = "Replay video streaming is unavailable in this browser. Update your browser or try another browser."
-const PLAY_BUFFER = .5, MAX_BUFFER_AHEAD = 1, MEDIA_INTERVAL = 50
+const MEDIA_INTERVAL = 50
 export const replayableSegment = segment => !!((segment.files.rlog || segment.files.qlog) && (segment.files.fcamera || segment.files.qcamera))
 export function validReplayStatus(value) {
   const ranges = value?.seekRanges, segments = value?.segmentRanges
@@ -59,6 +59,9 @@ export class ReplayClient {
     mediaSource = Source => new Source(), createURL = value => URL.createObjectURL(value), revokeURL = value => URL.revokeObjectURL(value),
     later = (fn, ms) => setTimeout(fn, ms), cancelTimer = id => clearTimeout(id), clientId = replayToken(), media = null, mediaTimeout = 4000 }) {
     Object.assign(this, { publish, unauthorized, video, fetcher, mediaSource, createURL, revokeURL, later, cancelTimer, clientId, media, mediaTimeout })
+    this.relayed = !!media && !media.lan
+    this.playBuffer = this.relayed ? 1.5 : .5
+    this.maxBufferAhead = this.relayed ? 3 : 1
     this.active = false
     this.generation = this.mediaGeneration = 0
     this.requests = new Set()
@@ -201,7 +204,7 @@ export class ReplayClient {
     return 0
   }
   needsBuffer() {
-    return !!this.source && !this.status?.paused && this.status?.state !== "ended" && !!this.video()?.paused && this.bufferAhead() < PLAY_BUFFER
+    return !!this.source && !this.status?.paused && this.status?.state !== "ended" && !!this.video()?.paused && this.bufferAhead() < this.playBuffer
   }
   videoWaiting() {
     if (!this.active || !this.source || this.status?.paused || this.status?.state === "ended") return
@@ -358,7 +361,7 @@ export class ReplayClient {
       this.source?.readyState === "ended" || this.mediaDemand === false && this.buffer.buffered.length && !this.needsBuffer()) return
     const load = () => this.loadMedia(generation, sessionId, epoch)
     this.cancelTimer(this.mediaTimer)
-    if (this.bufferAhead() >= MAX_BUFFER_AHEAD) { this.mediaTimer = this.later(load, MEDIA_INTERVAL); return }
+    if (this.bufferAhead() >= this.maxBufferAhead) { this.mediaTimer = this.later(load, MEDIA_INTERVAL); return }
     const request = this.mediaRequest = new AbortController()
     const timeout = this.later(() => request.abort(), this.mediaTimeout)
     try {
@@ -403,7 +406,7 @@ export class ReplayClient {
       }
       this.playVideo()
       this.emit()
-      if (this.source?.readyState !== "ended") this.mediaTimer = this.later(load, !this.buffer.buffered.length || this.needsBuffer() ? 0 : MEDIA_INTERVAL)
+      if (this.source?.readyState !== "ended") this.mediaTimer = this.later(load, this.relayed || !this.buffer.buffered.length || this.needsBuffer() ? 0 : MEDIA_INTERVAL)
     } catch (error) { this.mediaFailed(error, generation) }
     finally { this.cancelTimer(timeout); if (this.mediaRequest === request) this.mediaRequest = null }
   }
@@ -429,7 +432,7 @@ export class ReplayClient {
 export const ReplayViewer = {
   components: { GxNotice, BluetoothNotice, GxState, GxIconButton },
   props: { clientId: { type: String, required: true }, routeId: { type: String, required: true }, startSegment: { type: Number, default: null }, unauthorized: { type: Function, required: true },
-    remote: { type: Boolean, default: false } },
+    remote: { type: Boolean, default: false }, lan: Boolean },
   emits: ["segment", "busy"],
   data: () => ({ bluetooth: bluetoothConnection(), client: null, videoPath: "", relayError: "", replay: null, replayBusy: false, replayError: "", replayDetail: null, replayVideoReady: false, replayBuffering: false, seekPosition: null, seekGesture: null, replayTimeline: null, replayHistoryNotice: "" }),
   computed: {
@@ -451,7 +454,7 @@ export const ReplayViewer = {
   },
   mounted() {
     if (this.bluetooth) return
-    this.channel = this.remote ? markRaw(new ReplayChannel({ publish: update => Object.assign(this.$data, update) })) : null
+    this.channel = this.remote ? markRaw(new ReplayChannel({ lan: this.lan, publish: update => Object.assign(this.$data, update) })) : null
     this.client = markRaw(new ReplayClient({ clientId: this.clientId, video: () => this.$refs.video, unauthorized: this.unauthorized,
       media: this.channel, mediaTimeout: this.remote ? 20000 : 4000, publish: update => {
       Object.assign(this.$data, update)
@@ -525,7 +528,7 @@ export const ReplayViewer = {
     <div ref="player" class="gx-replay__player">
     <div class="gx-replay__screen">
     <video ref="video" class="gx-replay__video" playsinline muted aria-label="Recorded route with driving interface" @waiting="client?.videoWaiting()" @error="client?.videoError()"></video>
-    <GxState class="gx-replay__loading" v-if="!replayError && (!replay || replayBuffering || !replayVideoReady && (playing || replayBusy || !replayDetail) || ['preparing', 'seeking'].includes(replay.state))" loading>{{ replay?.state === 'seeking' ? 'Seeking recorded route…' : replayBuffering ? 'Buffering replay…' : 'Loading replay…' }}</GxState>
+    <GxState class="gx-replay__loading" v-if="!relayError && !replayError && (!replay || replayBuffering || !replayVideoReady && (playing || replayBusy || !replayDetail) || ['preparing', 'seeking'].includes(replay.state))" loading>{{ replay?.state === 'seeking' ? 'Seeking recorded route…' : replayBuffering ? 'Buffering replay…' : 'Loading replay…' }}</GxState>
     <GxIconButton v-if="playing" class="gx-replay__fullscreen" label="Fullscreen video" icon="bi-fullscreen" @click="fullscreen" />
     <span v-if="remote && playing && pathLabel" class="gx-starport-pill gx-starport-pill--ready gx-live__badge gx-video-path" role="status">{{ pathLabel }}</span>
     </div>
@@ -550,15 +553,21 @@ export const ReplayViewer = {
       </div>
     </div>
     </div>
-    <GxNotice v-if="replayError" tone="danger">{{ replayError }}<template #actions><button v-if="!playing" class="gx-btn gx-btn--tonal" :disabled="replayBusy" @click="client.open(routeId, startSegment)">Retry replay</button><button v-else class="gx-btn gx-btn--tonal" :disabled="controlsBusy || !replay.codec || replay.mediaReady === false" @click="client.beginMedia(replay)">Retry video</button></template></GxNotice>
-    <GxNotice v-if="remote && relayError" tone="warn">{{ relayError }}<template #actions><a class="gx-btn gx-btn--tonal" href="#/cameras/live">Relay settings</a></template></GxNotice>
+    <GxNotice v-if="replayError || relayError" :tone="relayError ? 'warn' : 'danger'">
+      {{ relayError || replayError }}
+      <template #actions>
+        <button v-if="!playing" class="gx-btn gx-btn--tonal" :disabled="replayBusy" @click="client.open(routeId, startSegment)">Retry replay</button>
+        <button v-else class="gx-btn gx-btn--tonal" :disabled="controlsBusy || !replay.codec || replay.mediaReady === false" @click="client.beginMedia(replay)">Retry video</button>
+        <a v-if="relayError" class="gx-btn gx-btn--tonal" href="#/cameras/live">Relay settings</a>
+      </template>
+    </GxNotice>
     <GxNotice v-if="replay && !replay.offroad" tone="warn">Turn off the vehicle before replaying a drive.</GxNotice>
     <GxNotice v-if="replay?.errorCode" tone="warn">Replay stopped: {{ replay.errorCode.replaceAll('_', ' ') }}</GxNotice>
     <GxNotice v-if="replay?.sessionId && !playing && !canStart" tone="info">Another replay is active. Close it in its viewer before starting this route.</GxNotice>
     <p v-if="replayDetail?.reason" class="gx-note">{{ replayDetail.reason }}</p>
     <details v-if="replayTimeline" class="gx-route-workspace__help"><summary>Timeline colors</summary><p class="gx-replay__legend"><span v-for="(item, kind) in replayTimeline.legend" :key="kind"><i :style="{backgroundColor: 'rgb(' + item.rgb.join(' ') + ')'}" aria-hidden="true"></i>{{ item.label }}</span></p><p v-if="replayTimeline.source !== 'rlog'" class="gx-note">Sampled history; brief events may be missing.</p></details>
     <details v-if="playing && seekGaps.length" class="gx-route-workspace__help gx-replay__gaps"><summary>{{ seekGaps.length }} missing recording {{ seekGaps.length === 1 ? 'range' : 'ranges' }}</summary><p class="gx-note">Missing recordings: <span v-for="(gap, i) in seekGaps" :key="i">{{ i ? ", " : "" }}{{ replayTime(gap[0]-replay.start) }}–{{ replayTime(gap[1]-replay.start) }}</span>. Seeks move to the nearest recorded position.</p></details>
-    <button v-if="canStart && !replayError" class="gx-btn gx-btn--tonal" @click="client.open(routeId, startSegment)">Play replay</button>
+    <button v-if="canStart && !replayError && !relayError" class="gx-btn gx-btn--tonal" @click="client.open(routeId, startSegment)">Play replay</button>
     </template>
   </div>`,
 }

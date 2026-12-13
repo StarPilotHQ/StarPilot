@@ -25,7 +25,7 @@ class FakeReplay:
   def actor(self, identity, client_id):
     return 'actor-' + client_id
 
-  def collect_media(self, current, args):
+  def collect_media(self, current, args, *, relayed=False):
     self.requests.append(args)
     if self.error:
       raise self.error
@@ -78,15 +78,16 @@ class ReplayChannelTest(unittest.TestCase):
     self.addCleanup(directory.cleanup)
     self.root = directory.name
 
-  def connect(self, replay, current=lambda: True, footage=None):
+  def connect(self, replay, current=lambda: True, footage=None, *, remote=False):
     from libdatachannel import Description
     channels = ReplayChannels(replay, self.root, footage=footage)
     pc, channel, opened, messages, offer = browser()
-    answer = channels.open(offer, ('token', b'g'), current)
+    answer = channels.open(offer, ('token', b'g'), current, relay=remote)
     self.assertEqual(answer['type'], 'answer')
     pc.set_remote_description(Description(answer['sdp'], Description.Type.Answer))
     self.assertTrue(opened.wait(10), 'data channel opened')
-    self.addCleanup(lambda: (pc.close(), [peer.closed.set() for peer in list(channels.peers)]))
+    self.addCleanup(pc.close)
+    self.addCleanup(channels.close)
     return channels, channel, messages
 
   def request(self, channel, messages, request_id=7):
@@ -123,7 +124,7 @@ class ReplayChannelTest(unittest.TestCase):
 
   def test_footage_crosses_the_channel_in_batches(self):
     source, footage = self.footage()
-    _, channel, messages = self.connect(FakeReplay(), footage=footage)
+    _, channel, messages = self.connect(FakeReplay(), footage=footage, remote=True)
     header, first = self.ask_footage(channel, messages, 0)
     self.assertEqual(header, {'id': 11, 'status': 200, 'size': len(FOOTAGE), 'length': FOOTAGE_BATCH})
     header, rest = self.ask_footage(channel, messages, FOOTAGE_BATCH)
@@ -145,7 +146,9 @@ class ReplayChannelTest(unittest.TestCase):
     _, channel, messages = self.connect(FakeReplay(), footage=footage)
     self.assertEqual(self.ask_footage(channel, messages, len(FOOTAGE))[0]['status'], 416)
     _, footage = self.footage()
-    _, channel, messages = self.connect(FakeReplay(), current=lambda: False, footage=footage)
+    signed_in = True
+    _, channel, messages = self.connect(FakeReplay(), current=lambda: signed_in, footage=footage)
+    signed_in = False
     self.assertEqual(self.ask_footage(channel, messages, 0)[0]['status'], 401)
 
   def test_invalid_footage_request_closes_the_channel(self):
@@ -165,7 +168,9 @@ class ReplayChannelTest(unittest.TestCase):
 
   def test_signed_out_viewer_gets_no_media(self):
     replay = FakeReplay()
-    _, channel, messages = self.connect(replay, current=lambda: False)
+    signed_in = True
+    _, channel, messages = self.connect(replay, current=lambda: signed_in)
+    signed_in = False
     self.assertEqual(self.request(channel, messages)[0]['status'], 401)
     self.assertEqual(replay.requests, [])
 
@@ -176,9 +181,23 @@ class ReplayChannelTest(unittest.TestCase):
     self.assertFalse(peer.thread.is_alive())
     self.assertEqual(channels.peers, [])
 
-  def test_remote_offers_need_a_relay_candidate(self):
+  def test_hosted_page_can_stream_over_lan_without_relay(self):
+    _, channel, messages = self.connect(FakeReplay(), remote=True)
+    self.assertEqual(self.request(channel, messages)[1], DATA)
+
+  def test_relay_only_viewer_gets_mapped_address(self):
     channels = ReplayChannels(FakeReplay(), self.root)
-    _, _, _, _, offer = browser()
+    offer = 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:1 1 UDP 1 104.30.1.1 3478 typ relay\r\n'
+    mapped = 'a=candidate:2 1 UDP 1 8.8.8.8 1234 typ srflx raddr 192.168.1.2 rport 1234\r\n'
+    with mock.patch.object(channels, 'connect') as connect, mock.patch('openpilot.starpilot.galaxy.replay_channel.ReplayPeer') as peer:
+      peer.return_value.answer.return_value = mapped
+      self.assertEqual(channels.open(offer, ('token', b'g'), lambda: True, relay=True)['sdp'], mapped)
+      connect.assert_called_once_with(True)
+      self.assertTrue(peer.call_args.kwargs['relayed'])
+
+  def test_remote_offers_reject_public_only_candidates(self):
+    channels = ReplayChannels(FakeReplay(), self.root)
+    offer = 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:1 1 UDP 1 8.8.8.8 1234 typ host\r\n'
     with self.assertRaisesRegex(LiveRejected, 'Cloudflare relay'):
       channels.open(offer, ('token', b'g'), lambda: True, relay=True)
     self.assertEqual(channels.peers, [])
