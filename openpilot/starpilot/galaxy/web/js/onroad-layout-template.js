@@ -80,12 +80,18 @@ export const ONROAD_LAYOUT_TEMPLATE = `
               </template>
               <span v-if="state.showEditingAids && state.snapGuides.length && !snapInBar" class="gx-layout__stage-chip gx-layout__stage-chip--start" :class="{'gx-layout__stage-chip--with-tap-areas': !projection && state.showFavoriteZones && state.profile !== 'compact'}" aria-hidden="true">{{ snapSummary }}</span>
               <span v-if="!projection && state.showFavoriteZones && state.showEditingAids && state.profile !== 'compact'" class="gx-layout__stage-chip" aria-hidden="true"><i class="bi bi-grid-3x3-gap"></i>Tap areas</span>
-              <svg ref="preview" class="gx-layout__preview" :style="{'--layout-glow': state.profile === 'compact' ? '4px' : '14px'}" :viewBox="'0 0 ' + profile.width + ' ' + profile.height" :width="profile.width" :height="profile.height"
+              <svg ref="preview" class="gx-layout__preview" :style="{border: projection ? undefined : 'none', '--layout-glow': state.profile === 'compact' ? '4px' : '14px'}" :viewBox="'0 0 ' + profile.width + ' ' + profile.height" :width="profile.width" :height="profile.height"
                 @pointerdown="previewPointerDown" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="cancelDrag" @lostpointercapture="cancelDrag"
                 role="group" :aria-label="projection ? 'StarPort layout preview' : (state.profile === 'large' ? 'Big' : 'Small') + ' layout preview'">
                 <g id="gx-layout-stage">
                 <image v-if="nativeBackdropReady" :href="layers.backdrop.url" :width="profile.width" :height="profile.height" preserveAspectRatio="none" data-preview-source="device-backdrop" />
                 <template v-else>
+                <defs v-if="!projection"><clipPath id="gx-road-corners">
+                  <rect :width="borderFrame.width" :height="borderFrame.height" :rx="borderFrame.radius" />
+                  <rect :x="borderFrame.width" :width="profile.width - borderFrame.width" :height="profile.height" />
+                </clipPath></defs>
+                <rect v-if="!projection" width="100%" height="100%" fill="black" />
+                <g :clip-path="projection ? undefined : 'url(#gx-road-corners)'">
                 <rect width="100%" height="100%" fill="#252b32" />
                 <polygon :points="roadPoints([[0,1],[.4,.45],[.55,.45],[.83,1]])" fill="#303943" />
                 <defs><linearGradient id="layout-road-gradient" gradientUnits="userSpaceOnUse" x1="0" :y1="profile.bounds.y" x2="0" :y2="profile.bounds.y + profile.bounds.height">
@@ -112,23 +118,24 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                     <text v-if="sample.value" x="137" y="91" text-anchor="middle" font-size="30" font-weight="600" fill="#ffffff">{{ sample.value }}</text>
                   </g>
                 </g>
+                </g>
                 </template>
                 <defs v-if="!nativeBackdropReady && fallbackBorderStops"><linearGradient id="gx-fallback-border" x2="100%" y2="100%">
                   <stop v-for="(color, index) in fallbackBorderStops" :key="color" :offset="index / 3" :stop-color="color" />
                 </linearGradient></defs>
                 <rect v-if="!nativeBackdropReady" data-preview-source="scene-border"
                   :x="projection ? profile.bounds.x : borderInset" :y="projection ? profile.bounds.y : borderInset"
-                  :width="state.profile === 'compact' ? 476 - borderStroke : roadBounds.width + (projection ? 0 : 60 - 2 * borderInset)"
+                  :width="projection ? roadBounds.width : borderFrame.width - borderStroke"
                   :height="projection ? profile.bounds.height : profile.height - 2 * borderInset"
-                  :rx="state.profile === 'compact' ? 14 : 61" fill="none" :stroke="fallbackBorderStops ? 'url(#gx-fallback-border)' : sceneBorder" :stroke-width="borderStroke" />
+                  :rx="projection ? 61 : borderFrame.radius - borderInset" fill="none" :stroke="fallbackBorderStops ? 'url(#gx-fallback-border)' : sceneBorder" :stroke-width="borderStroke" />
                 <rect v-if="!projection" class="gx-layout__widget" role="button" tabindex="0" style="cursor: pointer"
                   :class="{'is-editing': state.inspectorPanel === 'border'}" aria-label="Edit Screen Border"
                   :aria-pressed="state.inspectorPanel === 'border'" :x="borderInset" :y="borderInset"
-                  :width="state.profile === 'compact' ? 476 - borderStroke : roadBounds.width + 60 - 2 * borderInset"
-                  :height="profile.height - 2 * borderInset" :rx="state.profile === 'compact' ? 14 : 61"
+                  :width="borderFrame.width - borderStroke"
+                  :height="profile.height - 2 * borderInset" :rx="projection ? 61 : borderFrame.radius - borderInset"
                   fill="none" stroke="transparent" :stroke-width="state.profile === 'compact' ? 16 : 48"
                   @pointerdown.stop @click="openBorderEditor" @keydown.enter.prevent="openBorderEditor" @keydown.space.prevent="openBorderEditor" />
-                <rect v-if="state.showEditingAids" :x="roadBounds.x" :y="roadBounds.y" :width="roadBounds.width" :height="roadBounds.height" fill="none" stroke="#8495a855" stroke-width="2" stroke-dasharray="8 8" />
+                <rect v-if="state.showEditingAids && (projection || state.inspectorPanel !== 'border')" :rx="projection ? 0 : borderFrame.radius - roadBounds.x" pointer-events="none" :x="roadBounds.x" :y="roadBounds.y" :width="roadBounds.width" :height="roadBounds.height" fill="none" stroke="#8495a855" stroke-width="2" stroke-dasharray="8 8" />
                 <g v-if="!projection && state.showFavoriteZones && state.showEditingAids" aria-hidden="true" pointer-events="none">
                   <g v-if="state.profile === 'large'">
                     <g v-for="zone in quickSelectShelves" :key="zone.id">

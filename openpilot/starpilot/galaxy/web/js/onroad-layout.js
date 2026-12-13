@@ -656,7 +656,14 @@ export const OnroadLayoutPage = {
     },
     borderWidth() { return this.projection ? this.state.data?.colors?.borderWidth ?? 100 : this.state.draft?.borderWidth ?? (this.state.profile === "compact" ? 80 : 100) },
     borderStroke() { return Math.round((this.state.profile === "compact" ? 7 : 30) * this.borderWidth / 100) },
-    borderInset() { return this.state.profile === "compact" ? this.borderStroke / 2 : this.borderStroke },
+    borderInset() { return this.borderStroke / 2 },
+    borderFrame() {
+      const compact = this.state.profile === "compact"
+      const width = compact ? 476 : this.roadBounds.width + 60
+      const height = this.profile.height
+      const radius = compact ? 36.53333333333333 : (height - 2 * this.borderStroke) * .06 + this.borderStroke
+      return {width, height, radius}
+    },
     expandedRoad() { return !this.projection && this.state.profile === "large" && this.displayValue("DeveloperSidebar") !== "On" },
     roadBounds() { return this.expandedRoad ? { ...this.profile.bounds, width: this.profile.bounds.width + 300 } : this.profile.bounds },
     favoriteZones() {
