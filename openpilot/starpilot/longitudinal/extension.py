@@ -181,8 +181,14 @@ class LongitudinalExtension:
   def prepare_pid(self, pid, a_target, error, CS, last_output, accel_limits, should_stop, context):
     if self.bolt_mode is not None:
       self.bolt_mode.update(context.experimental_mode, DT_CTRL)
-    feedforward = (self.vehicle_policy.feedforward(a_target, CS.vEgo, last_output)
-                   if self.vehicle_policy is not None else a_target)
+    feedforward = a_target
+    if self.vehicle_policy is not None:
+      evidence = context.gm_start_evidence
+      if self.gm_start is not None and evidence is not None:
+        feedforward = self.vehicle_policy.feedforward(a_target, CS.vEgo, last_output,
+                                                      stopped_lead_approach=evidence.stopped_lead_approach)
+      else:
+        feedforward = self.vehicle_policy.feedforward(a_target, CS.vEgo, last_output)
     freeze_integrator = False
     if context.bolt_cruise_settle and isinstance(self.vehicle_policy, GMPedalLongitudinalPolicy):
       freeze_integrator = self.vehicle_policy.prepare_pid(pid, a_target, error, CS.vEgo, last_output, accel_limits,
