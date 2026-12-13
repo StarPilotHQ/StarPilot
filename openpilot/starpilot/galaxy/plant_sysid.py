@@ -1,0 +1,835 @@
+"""Compact on-device Vehicle Plant System-ID extractor for Galaxy offline diagnostics.
+
+Extracts PII-free, GPS-free open-loop and closed-loop steering & longitudinal plant
+identification metrics in a single O(1)-memory pass over rlog/qlog route segments so
+drivers on ANY Ford/Lincoln (or other make) can extract exact plant calibration data
+(M_plant(v, |kappa|), FOPDT (L, tau), steer-ratio/understeer gradient, CAN cadence & EPS
+limits, standstill yaw bias, and standstill launch lag) for offline diagnostics.
+"""
+from __future__ import annotations
+
+from collections import deque
+import math
+import statistics
+from typing import Any
+
+# Speed bands (m/s) and curvature magnitude bands (rad/m) for M_plant(v, |kappa|) grid
+SPEED_BINS: tuple[tuple[str, float, float], ...] = (
+  ("6_11", 6.0, 11.0),
+  ("11_16", 11.0, 16.0),
+  ("16_22", 16.0, 22.0),
+  ("22_27", 22.0, 27.0),
+  ("27_35", 27.0, 35.0),
+)
+CURV_BINS: tuple[tuple[str, float, float], ...] = (
+  ("low", 0.00015, 0.00060),
+  ("mid", 0.00060, 0.00180),
+  ("high", 0.00180, 0.02500),
+)
+
+# Compact causal FOPDT (dead-time L, first-order rack lag tau) identification grid
+FOPDT_L_MS: tuple[int, ...] = (40, 80, 120, 160, 200, 240, 280, 320)
+FOPDT_TAU_MS: tuple[int, ...] = (60, 120, 180, 240, 300, 360)
+
+FORD_LMC_ADDR = 0x3D3
+FORD_LMC2_ADDR = 0x3D6
+FORD_TRAILER_AID_ADDR = 0x417
+FORD_LKA3_ADDR = 0x3CC
+FORD_EPAS_INFO_ADDR = 0x082
+FORD_BRAKE_SYS3_ADDR = 0x41E
+FORD_PINION_ADDR = 0x07E
+FORD_ENG_THROTTLE_ADDR = 0x204
+
+_DISCOVERY_ADDRS: tuple[int, ...] = (
+  FORD_EPAS_INFO_ADDR,
+  FORD_TRAILER_AID_ADDR,
+  FORD_LKA3_ADDR,
+  FORD_BRAKE_SYS3_ADDR,
+  FORD_PINION_ADDR,
+  FORD_ENG_THROTTLE_ADDR,
+)
+
+
+def decode_ford_steer_cmd(addr: int, data: bytes) -> tuple[int, float, float, float] | None:
+  """Bit-exact decoder matching opendbc/safety/modes/ford.h & carcontroller_ext.py for 0x3D3 & 0x3D6.
+
+  Returns (mode, c1_path_angle_rad, c2_curv, c3_curv_rate) in openpilot curvature sign convention
+  (carcontroller_ext packs negated -path_angle, -apply_curvature, -curvature_rate onto CAN).
+  """
+  if len(data) < 8:
+    return None
+  if addr == FORD_LMC_ADDR:
+    mode = (data[4] >> 2) & 0x7
+    raw_curv = (data[0] << 3) | (data[1] >> 5)
+    raw_rate = ((data[1] & 0x1F) << 8) | data[2]
+    raw_angle = (data[3] << 3) | (data[4] >> 5)
+    c1 = -(raw_angle - 1000) * 0.0005
+    c2 = -(raw_curv - 1000) * 0.00002
+    c3 = -(raw_rate - 4096) * 0.00000025
+    return mode, c1, c2, c3
+  if addr == FORD_LMC2_ADDR:
+    mode = (data[0] >> 4) & 0x7
+    raw_curv = (data[2] << 3) | (data[3] >> 5)
+    raw_rate = (data[6] << 3) | (data[7] >> 5)
+    raw_angle = ((data[3] & 0x1F) << 6) | (data[4] >> 2)
+    c1 = -(raw_angle - 1000) * 0.0005
+    c2 = -(raw_curv - 1000) * 0.00002
+    c3 = -(raw_rate - 1024) * 0.000001
+    return mode, c1, c2, c3
+  return None
+
+
+def _speed_bin_name(v_ego: float) -> str | None:
+  for name, lo, hi in SPEED_BINS:
+    if lo <= v_ego < hi:
+      return name
+  return None
+
+
+def _curv_bin_name(abs_k: float) -> str | None:
+  for name, lo, hi in CURV_BINS:
+    if lo <= abs_k < hi:
+      return name
+  return None
+
+
+class PlantSysIdAccumulator:
+  """Single-pass streaming plant system-ID collector for rlog/qlog routes."""
+
+  def __init__(self) -> None:
+    # Ford CAN command & telemetry counters
+    self._steer_addr: int | None = None
+    self._is_canfd: bool = False
+    self._last_tx_t: float | None = None
+    self._tx_dts: list[float] = []
+    self._c1_active_frames: int = 0
+    self._c2_active_frames: int = 0
+    self._c3_active_frames: int = 0
+    self._max_abs_c1: float = 0.0
+    self._max_abs_curv: float = 0.0
+    self._max_abs_lat_accel: float = 0.0
+    self._eps_lim_counts: list[int] = [0, 0, 0, 0]  # 0=none, 1=close, 2=reached, 3=driver
+    self._eps_ste_counts: list[int] = [0, 0, 0, 0, 0]  # 0=unavail, 1=avail, 2=active, 3=rampout, 4=denied
+    self._eps_unavail_while_active: int = 0
+    self._eps_rampout_count: int = 0
+    self._eps_denied_count: int = 0
+    self._eps_derated_frames: int = 0
+    self._last_canfd_ste: int | None = None
+    self._peak_eps_amps: float = 0.0
+    self._min_eps_voltage_v: float | None = None
+    self._can_presence: dict[int, int] = {addr: 0 for addr in _DISCOVERY_ADDRS}
+    self._drive_modes_seen: set[int] = set()
+    self._silent_atten_s: float = 0.0
+    self._silent_atten_episodes: int = 0
+    self._silent_atten_last_t: float = -1e9
+
+    # Rolling command buffers (reset per segment)
+    self._c1_buf: deque[tuple[float, float, float, bool]] = deque(maxlen=200)  # (t, c1, v, clean)
+    self._cmd_k_buf: deque[tuple[float, float, float, bool]] = deque(maxlen=200)  # (t, des_k, v, clean)
+    self._last_c1_cmd: float = 0.0
+    self._last_c1_active: bool = False
+
+    # Open-loop Ford M_plant(v, |kappa|) table:
+    # key -> [n, sum_v, sum_absk, sum_c1_k, sum_k2, sum_c1_2, sum_c1_yk, sum_yk2]
+    self._m_cells: dict[tuple[str, str], list[float]] = {}
+
+    # Causal FOPDT (L, tau) streaming filter bank (updated at 20 Hz):
+    # Curve banks (0.5..12 /km) + straightaway sub-highway (8..21 m/s) & highway (>=22 m/s) banks
+    # so any Ford feedback bundle reveals straightaway rack-pole lag & sub-highway lagd residuals.
+    self._last_fopdt_t: float = -1e9
+    n_grid = len(FOPDT_L_MS) * len(FOPDT_TAU_MS)
+    self._fopdt_c1_states: list[float] = [0.0] * n_grid
+    # [n, sum_f2, sum_fk, sum_k2]
+    self._fopdt_c1_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
+    self._fopdt_subhwy_str_c1_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
+    self._fopdt_hwy_str_c1_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
+    self._fopdt_des_states: list[float] = [0.0] * n_grid
+    self._fopdt_des_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
+    self._fopdt_subhwy_str_des_acc: list[list[float]] = [[0.0, 0.0, 0.0, 0.0] for _ in range(n_grid)]
+    self._delay_subhwy_samples: list[float] = []
+    self._delay_hwy_samples: list[float] = []
+
+    # Universal steer-angle vs curvature (effective steerRatio * wheelbase & understeer gradient)
+    # low speed (6-15 m/s) vs highway (22-34 m/s): [n, sum_ang_k, sum_k2, sum_ang2, sum_v]
+    self._steer_ratio_low: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    self._steer_ratio_hwy: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    # Actual curvature (pinion/VM) vs RCM yaw curvature agreement: [n, sum_a_y, sum_y2, sum_a2]
+    self._pinion_vs_yaw: list[float] = [0.0, 0.0, 0.0, 0.0]
+
+    # Standstill RCM yaw bias samples
+    self._standstill_yaws: list[float] = []
+
+    # Longitudinal standstill breakaway lag, 1st-gear takeoff profiles, & engine RPM telemetry
+    self._launch_cmd_t: float | None = None
+    self._launch_lags_ms: list[float] = []
+    self._takeoff_t0: float | None = None
+    self._takeoff_t10: float | None = None
+    self._takeoff_t15: float | None = None
+    self._takeoff_v2: float | None = None
+    self._takeoff_peak_a: float = 0.0
+    self._takeoffs: list[dict[str, Any]] = []
+    self._rpm_seen: bool = False
+    self._max_rpm_sub49: float = 0.0
+    self._rpm_hang_s: float = 0.0
+    self._rpm_hang_episodes: int = 0
+    self._rpm_hang_last_t: float = -1e9
+    self._last_rpm: float = 0.0
+    self._last_rpm_t: float = -1e9
+    self._long_active: bool = False
+    self._a_target: float = 0.0
+    self._max_pos_a_ego: float = 0.0
+    self._min_neg_a_ego: float = 0.0
+
+    # Lane-centering bias & road-roll profile: suburban (11-21 m/s) vs highway (>=22 m/s)
+    # [n, sum_c_cm, sum_c2_cm2, sum_roll_deg, sum_lc_mrad]
+    self._lc_suburban: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    self._lc_highway: list[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
+
+    # Per-segment latest carState kinematics
+    self._v_ego: float = 0.0
+    self._yaw_rate: float = 0.0
+    self._steer_angle_deg: float = 0.0
+    self._standstill: bool = False
+    self._a_ego: float = 0.0
+    self._gas_pressed: bool = False
+    self._brake_pressed: bool = False
+
+  def start_segment(self) -> None:
+    self._last_tx_t = None
+    self._c1_buf.clear()
+    self._cmd_k_buf.clear()
+    self._last_c1_cmd = 0.0
+    self._last_c1_active = False
+    self._last_canfd_ste = None
+    self._last_fopdt_t = -1e9
+    self._fopdt_c1_states = [0.0] * len(self._fopdt_c1_states)
+    self._fopdt_des_states = [0.0] * len(self._fopdt_des_states)
+    self._launch_cmd_t = None
+    self._takeoff_t0 = None
+    self._takeoff_t10 = None
+    self._takeoff_t15 = None
+    self._takeoff_v2 = None
+    self._takeoff_peak_a = 0.0
+    self._silent_atten_s = 0.0
+    self._rpm_hang_s = 0.0
+    self._last_rpm_t = -1e9
+
+  def observe_car_state(
+    self,
+    t_s: float,
+    *,
+    v_ego: float,
+    yaw_rate: float,
+    steering_angle_deg: float,
+    standstill: bool,
+    a_ego: float,
+    gas_pressed: bool,
+    brake_pressed: bool,
+  ) -> None:
+    if math.isfinite(v_ego) and 0.0 <= v_ego < 90.0:
+      self._v_ego = v_ego
+    if math.isfinite(yaw_rate) and abs(yaw_rate) < 3.0:
+      self._yaw_rate = yaw_rate
+    if math.isfinite(steering_angle_deg) and abs(steering_angle_deg) < 900.0:
+      self._steer_angle_deg = steering_angle_deg
+    self._standstill = bool(standstill)
+    self._gas_pressed = bool(gas_pressed)
+    self._brake_pressed = bool(brake_pressed)
+    if math.isfinite(a_ego) and abs(a_ego) < 12.0:
+      self._a_ego = a_ego
+      if a_ego > self._max_pos_a_ego:
+        self._max_pos_a_ego = a_ego
+      if a_ego < self._min_neg_a_ego:
+        self._min_neg_a_ego = a_ego
+
+    # Collect standstill yaw-rate bias samples (detects permanent RCM zero-offsets like -0.010 rad/s)
+    if self._standstill and self._v_ego < 0.05 and abs(self._yaw_rate) < 0.05 and len(self._standstill_yaws) < 400:
+      self._standstill_yaws.append(self._yaw_rate)
+
+    # Measure standstill-to-rollout breakaway delay & 1st-gear takeoff profile (0 -> 10 / 15 mph)
+    if self._launch_cmd_t is not None:
+      if self._gas_pressed or self._brake_pressed:
+        self._launch_cmd_t = None
+      elif not self._standstill and self._v_ego >= 0.25:
+        lag_ms = (t_s - self._launch_cmd_t) * 1000.0
+        if 20.0 <= lag_ms <= 4000.0 and len(self._launch_lags_ms) < 40:
+          self._launch_lags_ms.append(lag_ms)
+        if self._takeoff_t0 is None and len(self._takeoffs) < 8:
+          self._takeoff_t0 = self._launch_cmd_t
+          self._takeoff_t10 = None
+          self._takeoff_t15 = None
+          self._takeoff_v2 = None
+          self._takeoff_peak_a = max(0.0, self._a_ego)
+        self._launch_cmd_t = None
+      elif (t_s - self._launch_cmd_t) > 4.5:
+        self._launch_cmd_t = None
+
+    if self._takeoff_t0 is not None:
+      elapsed = t_s - self._takeoff_t0
+      if not self._long_active or self._gas_pressed or self._brake_pressed or elapsed < 0.0:
+        self._takeoff_t0 = None
+      else:
+        if self._a_ego > self._takeoff_peak_a:
+          self._takeoff_peak_a = self._a_ego
+        v_mph = self._v_ego * 2.23693629
+        if self._takeoff_v2 is None and elapsed >= 2.0:
+          self._takeoff_v2 = v_mph
+        if self._takeoff_t10 is None and v_mph >= 10.0:
+          self._takeoff_t10 = elapsed
+        if self._takeoff_t15 is None and v_mph >= 15.0:
+          self._takeoff_t15 = elapsed
+        if self._takeoff_t15 is not None or elapsed >= 8.0:
+          if self._takeoff_t10 is not None or self._takeoff_v2 is not None:
+            self._takeoffs.append({
+              "vAt2sMph": round(self._takeoff_v2, 1) if self._takeoff_v2 is not None else None,
+              "t10MphS": round(self._takeoff_t10, 2) if self._takeoff_t10 is not None else None,
+              "t15MphS": round(self._takeoff_t15, 2) if self._takeoff_t15 is not None else None,
+              "peakAEgo": round(self._takeoff_peak_a, 2),
+            })
+          self._takeoff_t0 = None
+
+  def observe_long_plan(self, t_s: float, *, long_active: bool, a_target: float, should_stop: bool) -> None:
+    self._long_active = bool(long_active)
+    if math.isfinite(a_target):
+      self._a_target = a_target
+    if (long_active and self._standstill and not should_stop and
+        not self._gas_pressed and not self._brake_pressed and
+        math.isfinite(a_target) and a_target >= 0.40):
+      if self._launch_cmd_t is None:
+        self._launch_cmd_t = t_s
+    elif not long_active or should_stop or (math.isfinite(a_target) and a_target < 0.15):
+      self._launch_cmd_t = None
+
+  def observe_lane_centering(
+    self,
+    *,
+    v_ego: float,
+    center_m: float,
+    roll_rad: float | None,
+    lc_curv: float | None,
+    clean_both_lines: bool,
+  ) -> None:
+    if not clean_both_lines or not (math.isfinite(v_ego) and math.isfinite(center_m)) or abs(center_m) > 2.0:
+      return
+    acc = None
+    if 11.0 <= v_ego < 21.0:
+      acc = self._lc_suburban
+    elif v_ego >= 22.0:
+      acc = self._lc_highway
+    if acc is None:
+      return
+    c_cm = center_m * 100.0
+    roll_deg = math.degrees(roll_rad) if (roll_rad is not None and math.isfinite(roll_rad) and abs(roll_rad) < 0.5) else 0.0
+    lc_mrad = (lc_curv * 1000.0) if (lc_curv is not None and math.isfinite(lc_curv) and abs(lc_curv) < 0.02) else 0.0
+    acc[0] += 1.0
+    acc[1] += c_cm
+    acc[2] += c_cm * c_cm
+    acc[3] += roll_deg
+    acc[4] += lc_mrad
+
+  def observe_sendcan(self, t_s: float, can_msgs: Any) -> None:
+    for msg in can_msgs:
+      addr = int(getattr(msg, "address", 0))
+      if addr not in (FORD_LMC_ADDR, FORD_LMC2_ADDR):
+        continue
+      src = int(getattr(msg, "src", 0))
+      if src != 0:
+        continue
+      dat = bytes(getattr(msg, "dat", b""))
+      decoded = decode_ford_steer_cmd(addr, dat)
+      if decoded is None:
+        continue
+      mode, c1, c2, c3 = decoded
+      if self._steer_addr is None:
+        self._steer_addr = addr
+        self._is_canfd = (addr == FORD_LMC2_ADDR)
+      if self._last_tx_t is not None:
+        dt = t_s - self._last_tx_t
+        if 0.004 <= dt <= 0.20 and len(self._tx_dts) < 600:
+          self._tx_dts.append(dt)
+      self._last_tx_t = t_s
+      active = mode in (1, 2)
+      self._last_c1_active = active
+      self._last_c1_cmd = c1 if active else 0.0
+      if active:
+        if abs(c1) > 1e-4:
+          self._c1_active_frames += 1
+        if abs(c2) > 1e-5:
+          self._c2_active_frames += 1
+        if abs(c3) > 1e-6:
+          self._c3_active_frames += 1
+        if abs(c1) > self._max_abs_c1:
+          self._max_abs_c1 = abs(c1)
+
+  def observe_can(self, can_msgs: Any, *, lat_active: bool = False, t_s: float | None = None) -> None:
+    active_now = bool(lat_active or self._last_c1_active)
+    for msg in can_msgs:
+      addr = int(getattr(msg, "address", 0))
+      if addr not in self._can_presence:
+        continue
+      if int(getattr(msg, "src", 0)) != 0:
+        continue
+      dat = bytes(getattr(msg, "dat", b""))
+      if len(dat) < 8:
+        continue
+      self._can_presence[addr] += 1
+      if addr == FORD_BRAKE_SYS3_ADDR:
+        mode = (dat[5] >> 1) & 0x1F
+        if mode < 31 and len(self._drive_modes_seen) < 16:
+          self._drive_modes_seen.add(mode)
+        continue
+      if addr == FORD_ENG_THROTTLE_ADDR:
+        raw_rpm = ((dat[3] & 0x1F) << 8) | dat[4]
+        if raw_rpm != 0x1FFF:
+          rpm = raw_rpm * 2.0
+          if 300.0 <= rpm <= 8500.0:
+            self._rpm_seen = True
+            self._last_rpm = rpm
+            if self._v_ego < 22.0 and rpm > self._max_rpm_sub49:
+              self._max_rpm_sub49 = rpm
+            if t_s is not None and math.isfinite(t_s):
+              dt_r = (t_s - self._last_rpm_t) if (0.0 < (t_s - self._last_rpm_t) <= 0.2) else 0.01
+              self._last_rpm_t = t_s
+              if (self._long_active and not self._gas_pressed and not self._brake_pressed
+                  and self._v_ego < 22.0 and self._a_target > 0.2 and rpm >= 3400.0):
+                self._rpm_hang_s += dt_r
+                if self._rpm_hang_s >= 0.50 and (t_s - self._rpm_hang_last_t) >= 4.0:
+                  self._rpm_hang_episodes += 1
+                  self._rpm_hang_last_t = t_s
+                  self._rpm_hang_s = 0.0
+              else:
+                self._rpm_hang_s = max(0.0, self._rpm_hang_s - 2.0 * dt_r)
+        continue
+      if addr == FORD_EPAS_INFO_ADDR:
+        mod_stat = (dat[6] >> 5) & 0x7
+        if mod_stat == 1:
+          self._eps_derated_frames += 1
+        raw_i = ((dat[2] & 0x3F) << 6) | (dat[3] >> 2)
+        if raw_i != 4095:
+          amps = abs(raw_i * 0.05 - 64.0)
+          if amps < 135.0 and amps > self._peak_eps_amps:
+            self._peak_eps_amps = amps
+        raw_u = dat[4]
+        if raw_u != 255:
+          volts = raw_u * 0.05 + 6.0
+          if 6.5 <= volts <= 18.0 and (self._min_eps_voltage_v is None or volts < self._min_eps_voltage_v):
+            self._min_eps_voltage_v = volts
+        continue
+      if addr == FORD_PINION_ADDR or self._steer_addr is None:
+        continue
+      if addr == FORD_TRAILER_AID_ADDR and not self._is_canfd:
+        lim = (dat[2] >> 5) & 0x3
+        ste = (dat[2] >> 2) & 0x7
+        self._eps_lim_counts[lim] += 1
+        if 0 <= ste < len(self._eps_ste_counts):
+          self._eps_ste_counts[ste] += 1
+        if ste == 0 and active_now:
+          self._eps_unavail_while_active += 1
+        elif ste == 3:
+          self._eps_rampout_count += 1
+        elif ste == 4:
+          self._eps_denied_count += 1
+      elif addr == FORD_LKA3_ADDR:
+        if self._is_canfd:
+          ste = dat[2] & 0x7
+          lim = dat[4] & 0x3
+          self._last_canfd_ste = ste
+          self._eps_lim_counts[lim] += 1
+          if 0 <= ste < len(self._eps_ste_counts):
+            self._eps_ste_counts[ste] += 1
+          if ste == 0 and active_now:
+            self._eps_unavail_while_active += 1
+          elif ste == 3:
+            self._eps_rampout_count += 1
+          elif ste == 4:
+            self._eps_denied_count += 1
+        elif (dat[0] >> 6) & 0x1:
+          self._eps_denied_count += 1
+
+  def observe_controls(
+    self,
+    t_s: float,
+    *,
+    desired_curv: float,
+    actual_curv: float,
+    v_ego: float,
+    clean_settled: bool,
+    live_delay_s: float,
+  ) -> None:
+    if not (math.isfinite(desired_curv) and math.isfinite(actual_curv) and math.isfinite(v_ego)):
+      return
+    abs_k = abs(actual_curv)
+    if abs_k < 0.05:
+      if abs_k > self._max_abs_curv:
+        self._max_abs_curv = abs_k
+      lat_a = abs_k * v_ego * v_ego
+      if lat_a < 10.0 and lat_a > self._max_abs_lat_accel:
+        self._max_abs_lat_accel = lat_a
+
+    # Multi-vehicle CAN-FD System-ID proved 0x3D6 LatCtl_D2_Rq can read active while 0x3CC
+    # LatCtlSte_D_Stat is still 0/1/3/4 (standby/ramp-out). Gate plant-ID accumulators strictly on
+    # PSCM-confirmed ContLatCtrl (ste == 2) when CAN-FD 0x3CC telemetry is present.
+    canfd_pscm_unconfirmed = (
+      self._is_canfd and self._last_canfd_ste is not None and self._last_canfd_ste != 2
+    )
+    clean_sysid = bool(clean_settled and not canfd_pscm_unconfirmed)
+
+    # Record command history for delay-aligned plant ID
+    self._cmd_k_buf.append((t_s, desired_curv, v_ego, clean_sysid))
+    if self._steer_addr is not None:
+      c1_now = self._last_c1_cmd if self._last_c1_active else 0.0
+      self._c1_buf.append((t_s, c1_now, v_ego, clean_sysid and self._last_c1_active))
+
+    # 1. Universal effective steerAngleRad / curvature ratio (identifies steerRatio & understeer gradient)
+    if clean_sysid and abs_k >= 0.0008 and abs(self._steer_angle_deg) > 1.0:
+      ang_rad = -math.radians(self._steer_angle_deg)  # +right matching openpilot curvature
+      target_acc = None
+      if 6.0 <= v_ego < 15.0:
+        target_acc = self._steer_ratio_low
+      elif 22.0 <= v_ego < 34.0:
+        target_acc = self._steer_ratio_hwy
+      if target_acc is not None:
+        target_acc[0] += 1.0
+        target_acc[1] += ang_rad * actual_curv
+        target_acc[2] += actual_curv * actual_curv
+        target_acc[3] += ang_rad * ang_rad
+        target_acc[4] += v_ego
+
+    # 2. Subsampled 20 Hz updates for Ford M_plant(v, |kappa|) table & FOPDT (L, tau) grid
+    dt_f = t_s - self._last_fopdt_t
+    if dt_f < 0.048:
+      return
+    if dt_f > 0.25:
+      dt_f = 0.05
+    self._last_fopdt_t = t_s
+
+    yaw_k = (-self._yaw_rate / v_ego) if v_ego >= 6.0 else 0.0
+    align_delay = max(0.10, min(0.50, float(live_delay_s) if math.isfinite(live_delay_s) else 0.28))
+
+    # Track speed-split live lagd samples, pinion-vs-yaw agreement, & silent PSCM attenuation episodes
+    if clean_sysid and math.isfinite(live_delay_s) and 0.05 <= live_delay_s <= 0.80:
+      if 8.0 <= v_ego < 21.0 and len(self._delay_subhwy_samples) < 400:
+        self._delay_subhwy_samples.append(live_delay_s)
+      elif v_ego >= 22.0 and len(self._delay_hwy_samples) < 400:
+        self._delay_hwy_samples.append(live_delay_s)
+    if clean_sysid and v_ego >= 8.0 and abs_k >= 0.0008 and abs(yaw_k) >= 0.0005:
+      self._pinion_vs_yaw[0] += 1.0
+      self._pinion_vs_yaw[1] += actual_curv * yaw_k
+      self._pinion_vs_yaw[2] += yaw_k * yaw_k
+      self._pinion_vs_yaw[3] += actual_curv * actual_curv
+    if (clean_settled and v_ego > 9.0 and abs(desired_curv) >= 0.0008
+        and abs(desired_curv - actual_curv) >= 0.0006
+        and (actual_curv * desired_curv <= 0.0 or abs(actual_curv) < 0.35 * abs(desired_curv))):
+      self._silent_atten_s += dt_f
+      if self._silent_atten_s >= 0.70 and (t_s - self._silent_atten_last_t) >= 5.0:
+        self._silent_atten_episodes += 1
+        self._silent_atten_last_t = t_s
+        self._silent_atten_s = 0.0
+    else:
+      self._silent_atten_s = 0.0
+
+    # 2a. Ford open-loop c1 -> measured curvature M_plant(v, |kappa|) cells
+    if self._steer_addr is not None and len(self._c1_buf) >= 3 and clean_sysid and v_ego >= 6.0:
+      want_t = t_s - align_delay
+      # Find closest entry in _c1_buf
+      best = None
+      best_err = 0.08
+      for entry in self._c1_buf:
+        err = abs(entry[0] - want_t)
+        if err < best_err:
+          best_err = err
+          best = entry
+      if best is not None and best[3] and abs(best[1]) >= 0.002:
+        c1_al = best[1]
+        v_al = best[2]
+        sb = _speed_bin_name(v_al)
+        cb = _curv_bin_name(abs_k)
+        if sb is not None and cb is not None and (abs_k * v_al * v_al) <= 2.4:
+          key = (sb, cb)
+          cell = self._m_cells.get(key)
+          if cell is None:
+            cell = [0.0] * 8
+            self._m_cells[key] = cell
+          cell[0] += 1.0
+          cell[1] += v_al
+          cell[2] += abs_k
+          cell[3] += c1_al * actual_curv
+          cell[4] += actual_curv * actual_curv
+          cell[5] += c1_al * c1_al
+          cell[6] += c1_al * yaw_k
+          cell[7] += yaw_k * yaw_k
+
+    # 2b. Causal FOPDT (L, tau) grid update (curves + straightaway sub-highway & highway splits)
+    self._update_fopdt_bank(
+      t_s, dt_f, self._c1_buf, self._fopdt_c1_states, self._fopdt_c1_acc,
+      actual_curv, clean_sysid, v_ego, normalize_by_v=True,
+      subhwy_str_accs=self._fopdt_subhwy_str_c1_acc,
+      hwy_str_accs=self._fopdt_hwy_str_c1_acc,
+    )
+    self._update_fopdt_bank(
+      t_s, dt_f, self._cmd_k_buf, self._fopdt_des_states, self._fopdt_des_acc,
+      actual_curv, clean_sysid, v_ego, normalize_by_v=False,
+      subhwy_str_accs=self._fopdt_subhwy_str_des_acc,
+    )
+
+  def _update_fopdt_bank(
+    self,
+    t_s: float,
+    dt_f: float,
+    buf: deque[tuple[float, float, float, bool]],
+    states: list[float],
+    accs: list[list[float]],
+    actual_curv: float,
+    clean_settled: bool,
+    v_ego: float,
+    *,
+    normalize_by_v: bool,
+    subhwy_str_accs: list[list[float]] | None = None,
+    hwy_str_accs: list[list[float]] | None = None,
+  ) -> None:
+    if len(buf) < 4:
+      return
+    # Pre-fetch delayed inputs for each L_ms in O(len(buf))
+    n_tau = len(FOPDT_TAU_MS)
+    delayed_u: list[tuple[float, bool] | None] = [None] * len(FOPDT_L_MS)
+    for li, l_ms in enumerate(FOPDT_L_MS):
+      want_t = t_s - (l_ms * 1e-3)
+      best = None
+      best_err = 0.07
+      for entry in buf:
+        err = abs(entry[0] - want_t)
+        if err < best_err:
+          best_err = err
+          best = entry
+      if best is not None:
+        u = (best[1] / max(best[2], 6.0)) if normalize_by_v else best[1]
+        delayed_u[li] = (u, best[3])
+
+    abs_k = abs(actual_curv)
+    acc_curve = clean_settled and v_ego >= 8.0 and 0.0005 <= abs_k <= 0.012 and (abs_k * v_ego * v_ego) <= 2.2
+    acc_subhwy_str = (subhwy_str_accs is not None and clean_settled and 8.0 <= v_ego < 21.0 and 0.00008 <= abs_k <= 0.00075)
+    acc_hwy_str = (hwy_str_accs is not None and clean_settled and v_ego >= 22.0 and 0.00006 <= abs_k <= 0.00060)
+    k2 = actual_curv * actual_curv
+    for li, item in enumerate(delayed_u):
+      if item is None:
+        continue
+      u_val, u_clean = item
+      base_idx = li * n_tau
+      for ti, tau_ms in enumerate(FOPDT_TAU_MS):
+        idx = base_idx + ti
+        alpha = 1.0 - math.exp(-dt_f / (tau_ms * 1e-3))
+        st = states[idx] + alpha * (u_val - states[idx])
+        states[idx] = st
+        if not u_clean:
+          continue
+        abs_st = abs(st)
+        if acc_curve and abs_st >= 0.0002:
+          acc = accs[idx]
+          acc[0] += 1.0
+          acc[1] += st * st
+          acc[2] += st * actual_curv
+          acc[3] += k2
+        if acc_subhwy_str and abs_st >= 0.00008:
+          acc_s = subhwy_str_accs[idx]  # type: ignore[index]
+          acc_s[0] += 1.0
+          acc_s[1] += st * st
+          acc_s[2] += st * actual_curv
+          acc_s[3] += k2
+        if acc_hwy_str and abs_st >= 0.00006:
+          acc_h = hwy_str_accs[idx]  # type: ignore[index]
+          acc_h[0] += 1.0
+          acc_h[1] += st * st
+          acc_h[2] += st * actual_curv
+          acc_h[3] += k2
+
+  @staticmethod
+  def _best_fopdt(accs: list[list[float]], signal_name: str) -> dict[str, Any] | None:
+    n_tau = len(FOPDT_TAU_MS)
+    scored: list[tuple[float, int, int, float, int]] = []
+    for li, l_ms in enumerate(FOPDT_L_MS):
+      for ti, tau_ms in enumerate(FOPDT_TAU_MS):
+        acc = accs[li * n_tau + ti]
+        n = int(acc[0])
+        if n < 30 or acc[1] <= 1e-12 or acc[3] <= 1e-12:
+          continue
+        r = acc[2] / math.sqrt(acc[1] * acc[3])
+        if r <= 0.0:
+          continue
+        r2 = min(1.0, r * r)
+        gain = acc[2] / acc[1]
+        scored.append((r2, l_ms, tau_ms, gain, n))
+    if not scored:
+      return None
+    scored.sort(key=lambda row: row[0], reverse=True)
+    best_r2, best_l, best_tau, best_gain, best_n = scored[0]
+    return {
+      "signal": signal_name,
+      "samples": best_n,
+      "bestLMs": best_l,
+      "bestTauMs": best_tau,
+      "bestR2": round(best_r2, 4),
+      "gainAtBest": round(best_gain, 4),
+      "topGrid": [
+        {"lMs": r[1], "tauMs": r[2], "r2": round(r[0], 4), "gain": round(r[3], 4)}
+        for r in scored[:5]
+      ],
+    }
+
+  def finalize(self) -> dict[str, Any]:
+    out: dict[str, Any] = {"version": 2}
+
+    # 1. Ford CAN control, EPS telemetry, & optional CAN capability discovery
+    if self._steer_addr is not None:
+      cadence_hz = None
+      if len(self._tx_dts) >= 5:
+        med_dt = statistics.median(self._tx_dts)
+        if med_dt > 1e-4:
+          cadence_hz = round(1.0 / med_dt, 1)
+      out["canControl"] = {
+        "steerAddr": f"0x{self._steer_addr:03X}",
+        "canfd": self._is_canfd,
+        "cadenceHz": cadence_hz,
+        "c1ActiveFrames": self._c1_active_frames,
+        "c2ActiveFrames": self._c2_active_frames,
+        "c3ActiveFrames": self._c3_active_frames,
+        "maxAbsC1Rad": round(self._max_abs_c1, 4),
+        "epsLimCounts": {
+          "none": self._eps_lim_counts[0],
+          "close": self._eps_lim_counts[1],
+          "reached": self._eps_lim_counts[2],
+          "driver": self._eps_lim_counts[3],
+        },
+        "epsSteCounts": {
+          "unavail": self._eps_ste_counts[0],
+          "avail": self._eps_ste_counts[1],
+          "active": self._eps_ste_counts[2],
+          "rampout": self._eps_ste_counts[3],
+          "denied": self._eps_ste_counts[4],
+        },
+        "epsUnavailWhileActive": self._eps_unavail_while_active,
+        "epsRampOutCount": self._eps_rampout_count,
+        "epsDeniedCount": self._eps_denied_count,
+        "epsDeratedFrames": self._eps_derated_frames,
+        "peakEpsAmps": round(self._peak_eps_amps, 1) if self._peak_eps_amps > 0.0 else None,
+        "minEpsVoltageV": round(self._min_eps_voltage_v, 2) if self._min_eps_voltage_v is not None else None,
+        "silentAttenEpisodes": self._silent_atten_episodes,
+      }
+    present_map = {f"0x{addr:03X}": cnt for addr, cnt in self._can_presence.items() if cnt > 0}
+    if present_map or self._drive_modes_seen:
+      disc: dict[str, Any] = {"canPresence": present_map}
+      if self._drive_modes_seen:
+        disc["driveModesSeen"] = sorted(self._drive_modes_seen)
+      out["canDiscovery"] = disc
+
+    # 2. Empirical Ford open-loop lookahead matrix M_plant(v, |kappa|)
+    m_table: dict[str, dict[str, Any]] = {}
+    for (sb, cb), cell in sorted(self._m_cells.items()):
+      n = int(cell[0])
+      if n < 15 or cell[4] <= 1e-12 or cell[5] <= 1e-12:
+        continue
+      v_mean = cell[1] / n
+      k_mean = cell[2] / n
+      m_plant = cell[3] / cell[4]  # meters: c1 / kappa_meas
+      r = cell[3] / math.sqrt(cell[4] * cell[5])
+      row: dict[str, Any] = {
+        "n": n,
+        "vMean": round(v_mean, 2),
+        "kMeanMrad": round(k_mean * 1000.0, 2),
+        "mPlantM": round(m_plant, 3),
+        "mOverV": round(m_plant / max(v_mean, 0.5), 4),
+        "r2": round(min(1.0, max(0.0, r * r)), 4),
+      }
+      if cell[7] > 1e-12:
+        row["yawMPlantM"] = round(cell[6] / cell[7], 3)
+      m_table.setdefault(sb, {})[cb] = row
+    if m_table:
+      out["fordPlantLookaheadM"] = m_table
+
+    # 3. FOPDT (L, tau) fit: curve open/closed-loop + straightaway sub-highway & highway splits
+    fopdt_c1 = self._best_fopdt(self._fopdt_c1_acc, "ford_c1_over_v")
+    fopdt_des = self._best_fopdt(self._fopdt_des_acc, "desired_curv")
+    fopdt_subhwy_str_c1 = self._best_fopdt(self._fopdt_subhwy_str_c1_acc, "ford_c1_over_v_subhwy_straight")
+    fopdt_hwy_str_c1 = self._best_fopdt(self._fopdt_hwy_str_c1_acc, "ford_c1_over_v_hwy_straight")
+    fopdt_subhwy_str_des = self._best_fopdt(self._fopdt_subhwy_str_des_acc, "desired_curv_subhwy_straight")
+    if fopdt_c1 is not None:
+      out["fopdtOpenLoop"] = fopdt_c1
+    if fopdt_des is not None:
+      out["fopdtClosedLoop"] = fopdt_des
+    if fopdt_subhwy_str_c1 is not None:
+      out["fopdtSubhwyStraightOpenLoop"] = fopdt_subhwy_str_c1
+    if fopdt_hwy_str_c1 is not None:
+      out["fopdtHwyStraightOpenLoop"] = fopdt_hwy_str_c1
+    if fopdt_subhwy_str_des is not None:
+      out["fopdtSubhwyStraightClosedLoop"] = fopdt_subhwy_str_des
+
+    delay_by_speed: dict[str, Any] = {}
+    subhwy_med = None
+    if len(self._delay_subhwy_samples) >= 10:
+      subhwy_med = float(statistics.median(self._delay_subhwy_samples))
+      delay_by_speed["subhwyMedianS"] = round(subhwy_med, 3)
+    if len(self._delay_hwy_samples) >= 10:
+      delay_by_speed["hwyMedianS"] = round(float(statistics.median(self._delay_hwy_samples)), 3)
+    if (subhwy_med is not None and fopdt_subhwy_str_c1 is not None
+        and fopdt_subhwy_str_c1["bestR2"] >= 0.65):
+      total_str_s = (fopdt_subhwy_str_c1["bestLMs"] + fopdt_subhwy_str_c1["bestTauMs"]) * 1e-3
+      delay_by_speed["subhwyStraightTotalLagS"] = round(total_str_s, 3)
+      delay_by_speed["subhwyDelayGapS"] = round(total_str_s - subhwy_med, 3)
+    if delay_by_speed:
+      out["liveDelayBySpeed"] = delay_by_speed
+
+    # 4. Universal effective steering kinematics & understeer gradient (steerAngleRad / curvature)
+    kin: dict[str, Any] = {
+      "maxAbsCurvMrad": round(self._max_abs_curv * 1000.0, 2),
+      "maxAbsLatAccelMps2": round(self._max_abs_lat_accel, 2),
+    }
+    for label, acc in (("steerRadPerCurvLowV", self._steer_ratio_low), ("steerRadPerCurvHwyV", self._steer_ratio_hwy)):
+      n = int(acc[0])
+      if n >= 20 and acc[2] > 1e-12:
+        kin[label] = round(acc[1] / acc[2], 2)
+        kin[f"{label}MeanV"] = round(acc[4] / n, 1)
+    if int(self._pinion_vs_yaw[0]) >= 20 and self._pinion_vs_yaw[2] > 1e-12 and self._pinion_vs_yaw[3] > 1e-12:
+      kin["pinionVsYawRatio"] = round(self._pinion_vs_yaw[1] / self._pinion_vs_yaw[2], 3)
+      r_py = self._pinion_vs_yaw[1] / math.sqrt(self._pinion_vs_yaw[2] * self._pinion_vs_yaw[3])
+      kin["pinionVsYawR2"] = round(min(1.0, max(0.0, r_py * r_py)), 4)
+    if len(self._standstill_yaws) >= 20:
+      kin["standstillYawBiasRadS"] = round(float(statistics.median(self._standstill_yaws)), 5)
+    out["kinematics"] = kin
+
+    # 5. Lane-centering bias & road-roll profile (suburban vs highway)
+    lc_prof: dict[str, Any] = {}
+    for label, acc in (("suburban", self._lc_suburban), ("highway", self._lc_highway)):
+      n = int(acc[0])
+      if n >= 20:
+        mean_c = acc[1] / n
+        var_c = max(0.0, (acc[2] / n) - mean_c * mean_c)
+        lc_prof[label] = {
+          "n": n,
+          "centerMeanCm": round(mean_c, 2),
+          "centerStdCm": round(math.sqrt(var_c), 2),
+          "rollMeanDeg": round(acc[3] / n, 2),
+          "lcMeanMrad": round(acc[4] / n, 4),
+        }
+    if lc_prof:
+      out["laneCenteringProfile"] = lc_prof
+
+    # 6. Longitudinal plant summary (standstill launch lag, 1st-gear takeoffs, RPM profile, & accel envelope)
+    long_info: dict[str, Any] = {
+      "maxPosAEgo": round(self._max_pos_a_ego, 2),
+      "minNegAEgo": round(self._min_neg_a_ego, 2),
+    }
+    if self._launch_lags_ms:
+      long_info["standstillLaunchLagMs"] = {
+        "count": len(self._launch_lags_ms),
+        "median": round(float(statistics.median(self._launch_lags_ms)), 0),
+        "p90": round(float(sorted(self._launch_lags_ms)[int(0.9 * (len(self._launch_lags_ms) - 1))]), 0),
+      }
+    if self._takeoffs:
+      long_info["takeoffs"] = self._takeoffs
+    if self._rpm_seen:
+      long_info["rpmProfile"] = {
+        "rpmSeen": True,
+        "maxRpmSub49Mph": round(self._max_rpm_sub49, 0),
+        "rpmHangEpisodes": self._rpm_hang_episodes,
+      }
+    out["longitudinalPlant"] = long_info
+    return out
