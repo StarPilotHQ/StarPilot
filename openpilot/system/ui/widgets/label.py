@@ -92,11 +92,12 @@ class Label(Widget):
                icon: Union[rl.Texture, None] = None,
                elide_right: bool = False,
                line_scale=1.0,
+               font: rl.Font | None = None,
                ):
 
     super().__init__()
     self._font_weight = font_weight
-    self._font = gui_app.font(self._font_weight)
+    self._font = font if font is not None else gui_app.font(self._font_weight)
     self._font_size = font_size
     self._text_alignment = text_alignment
     self._text_alignment_vertical = text_alignment_vertical
