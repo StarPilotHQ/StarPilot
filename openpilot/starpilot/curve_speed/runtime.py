@@ -1,9 +1,10 @@
 """Session-local curve-speed decisions; no Params, bus, or actuator access."""
 
 from dataclasses import dataclass
+import math
 
 from openpilot.starpilot.curve_speed.learning import LearnedCurve, finite_number
-from openpilot.starpilot.curve_speed.target import CurveProfile, TargetFilter, evaluate, MAX_STEP_SECONDS
+from openpilot.starpilot.curve_speed.target import CurveProfile, Envelope, MIN_SPEED, TargetFilter, evaluate, MAX_STEP_SECONDS
 
 MODEL_MAX_AGE_NS = 150_000_000
 INPUT_MAX_AGE_NS = 150_000_000
@@ -41,6 +42,10 @@ class Frame:
   brake_pressed: bool
   drive_id: int = 0
   following_lead: bool | None = None
+  map_profile: CurveProfile | None = None
+  map_speed_cap_mps: float | None = None
+  map_speed_cap_scaled: bool = False
+  weather_reduction: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -68,13 +73,18 @@ class Result:
 class Runtime:
   """The candidate is diagnostic; only ceiling_mps may later reach a planner."""
 
-  def __init__(self, document: object = None, *, enabled: bool = False, no_lead: bool = False):
-    loaded = LearnedCurve.load(document)
+  def __init__(self, document: object = None, *, enabled: bool = False, no_lead: bool = False,
+               prior_scale: float = 1.0, comfort_scale: float = 1.0, weather_reduction: float = 0.0,
+               map_ahead_enabled: bool = True):
+    loaded = LearnedCurve.load(document, prior_scale=prior_scale)
     self.curve: LearnedCurve = loaded.curve
     self.document_valid = loaded.valid
     self.document_reason = loaded.reason
     self.enabled = enabled
     self.no_lead = no_lead
+    self.comfort_scale = comfort_scale
+    self.weather_reduction = weather_reduction
+    self.map_ahead_enabled = map_ahead_enabled
     self.filter = TargetFilter()
     self.last_ns = 0
     self.last_model_ns = 0
@@ -289,9 +299,31 @@ class Runtime:
       self.was_controlling = False
       self.glow = False
       self.was_long_active = frame.long_active
+      self.was_gas = frame.gas_pressed
+      self.was_brake = frame.brake_pressed
       return self._result(None, None, 0.0, 'invalid_numeric_input', False, now)
     try:
-      envelope = evaluate(frame.profile, self.curve, frame.cruise_mps)
+      weather = self.weather_reduction if finite_number(self.weather_reduction) and 0 <= self.weather_reduction <= 0.5 else 0.0
+      if finite_number(frame.weather_reduction) and 0 <= frame.weather_reduction <= 0.5:
+        weather = max(weather, float(frame.weather_reduction))
+      comfort_scale = self.comfort_scale if finite_number(self.comfort_scale) and 0.5 <= self.comfort_scale <= 1.5 else 1.0
+      envelope = evaluate(frame.profile, self.curve, frame.cruise_mps,
+                          weather_reduction=weather, comfort_scale=comfort_scale)
+      if self.map_ahead_enabled:
+        if frame.map_profile is not None:
+          try:
+            map_envelope = evaluate(frame.map_profile, self.curve, frame.cruise_mps,
+                                    weather_reduction=weather, comfort_scale=comfort_scale)
+            if map_envelope.speed_mps < envelope.speed_mps:
+              envelope = map_envelope
+          except (ValueError, OverflowError):
+            pass
+        if frame.map_speed_cap_mps is not None and finite_number(frame.map_speed_cap_mps) and frame.map_speed_cap_mps > 0:
+          scaled_cap = (float(frame.map_speed_cap_mps) if frame.map_speed_cap_scaled
+                        else float(frame.map_speed_cap_mps) * math.sqrt(comfort_scale * (1.0 - weather)))
+          cap_mps = min(float(frame.cruise_mps), max(MIN_SPEED, scaled_cap))
+          if cap_mps < envelope.speed_mps:
+            envelope = Envelope(cap_mps, 0.0)
     except (ValueError, OverflowError):
       self.filter.reset()
       self.clear_ns = 0
@@ -302,13 +334,15 @@ class Runtime:
       self.was_controlling = False
       self.glow = False
       self.was_long_active = frame.long_active
+      self.was_gas = frame.gas_pressed
+      self.was_brake = frame.brake_pressed
       return self._result(None, None, 0.0, 'invalid_profile', False, now)
     candidate = envelope.speed_mps
     measured_accel = abs(frame.measured_curvature) * frame.ego_mps**2
     in_curve = measured_accel >= IN_CURVE_ACCEL
     accel_press = self._event(event, frame)
     gas_edge = frame.gas_pressed and not self.was_gas
-    gas_override = gas_edge and previous_target is not None and previous_target < frame.ego_mps - 0.5
+    gas_override = gas_edge and (self.was_controlling or (previous_target is not None and previous_target < frame.ego_mps - 0.5))
     brake_edge = frame.brake_pressed and not self.was_brake
     long_drop = self.was_long_active and not frame.long_active
     feedback_allowed = self.enabled and self.document_valid and frame.system_longitudinal

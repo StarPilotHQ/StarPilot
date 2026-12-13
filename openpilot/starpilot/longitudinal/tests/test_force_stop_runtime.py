@@ -270,15 +270,24 @@ class ForceStopRuntimeTests(ForceStopRuntimeFixture):
     pe_stock = pe_params()
     pe_admitted = pe_candidate(pe_stock, enabled=True, is_release=False)
     pe_stock.openpilotLongitudinalControl = True
-    stock.openpilotLongitudinalControl = True  # An incomplete profile must still refuse the new tune.
-    for cp, expected in [(self.cp, False), (stock, False), (admitted, True), (pe_stock, False), (pe_admitted, True)]:
+    stock.openpilotLongitudinalControl = True  # Sealed Hyundai profiles must still refuse incomplete configs.
+    # Sealed Hyundai profiles retain full-approach distance_control; standard openpilot-longitudinal
+    # vehicles (like Civic, Ford, Kona) use smooth distance_handoff so MPC owns the far approach.
+    for cp, exp_ctrl, exp_handoff in [
+      (self.cp, False, True),
+      (stock, False, False),
+      (admitted, True, False),
+      (pe_stock, False, False),
+      (pe_admitted, True, False),
+    ]:
       self.cp = cp
       self.owner = EnhancedStopRuntime(self.params)
       with patch.object(self.owner.policy, 'step', wraps=self.owner.policy.step) as step:
         for tick in range(12):
           self.sample(Frame(tick))
         self.assertTrue(step.called)
-        self.assertEqual(step.call_args.args[1].distance_control, expected)
+        self.assertEqual(step.call_args.args[1].distance_control, exp_ctrl)
+        self.assertEqual(step.call_args.args[1].distance_handoff, exp_handoff)
 
   def test_committed_stop_survives_valid_mode_settings_and_traffic_changes(self):
     import json
@@ -673,3 +682,41 @@ if __name__ == '__main__':
         planner.update(sm, now_ns=sm.stamp + 1_000_000, drive_id=DRIVE,
                        force_stop_provider=lambda _, source=stamp: replace(resumed, model_ns=source))
         self.assertTrue(planner.output_should_stop)
+
+  def test_gas_override_cooldown_survives_pedal_lift_before_long_reengages(self):
+    # 1. Commit a ForceStop on an approaching light
+    plan = StopPlan()
+    for tick in range(15):
+      plan = self.sample(Frame(tick, speed=10., horizon=28.))
+    self.assertTrue(plan.forcing)
+
+    # 2. Driver presses gas pedal -> longActive drops while cruise remains enabled
+    sm_gas = Frame(15, speed=10., horizon=26.)
+    sm_gas['carState'].gasPressed = True
+    sm_gas['carControl'].longActive = False
+    plan_gas = self.sample(sm_gas)
+    self.assertFalse(plan_gas.forcing)
+    override_deadline = self.owner.policy.override_until_ns
+    self.assertGreater(override_deadline, sm_gas.stamp)
+
+    # 3. Pedal-lift transition frame: gasPressed clears 1-2 frames BEFORE longActive returns True.
+    # Cooldown must survive instead of getting wiped by policy.reset().
+    sm_gap = Frame(16, speed=10., horizon=24.)
+    sm_gap['carState'].gasPressed = False
+    sm_gap['carControl'].longActive = False
+    plan_gap = self.sample(sm_gap)
+    self.assertFalse(plan_gap.forcing)
+    self.assertEqual(self.owner.policy.override_until_ns, override_deadline)
+
+    # 4. Longitudinal control re-engages: ForceStop must stay suppressed for the cooldown window
+    for tick in range(17, 32):
+      plan_after = self.sample(Frame(tick, speed=10., horizon=22.))
+      self.assertFalse(plan_after.forcing)
+      self.assertEqual(self.owner.policy.override_until_ns, override_deadline)
+
+    # 5. Brake press or cruise cancel still clears the cooldown immediately
+    sm_brake = Frame(32, speed=10., horizon=20.)
+    sm_brake['carState'].brakePressed = True
+    sm_brake['carControl'].longActive = False
+    self.sample(sm_brake)
+    self.assertEqual(self.owner.policy.override_until_ns, 0)

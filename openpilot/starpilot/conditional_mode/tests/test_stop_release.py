@@ -229,3 +229,65 @@ def test_shorter_turn_path_can_release_only_with_matching_lead_and_no_stop(case)
     results.append(owner.sample(sm, cp, planner, detector, now_ns=now, drive_id=green.MONO-1_000_000_000))
   assert not any(results[:10])
   assert results[10:] == [case in ('matched-turn', 'duplicate', 'prefix-noise')] * 3
+
+
+def test_radar_departure_handles_short_horizon_far_lead_two_and_single_frame_flicker():
+  cp = CarParams(openpilotLongitudinalControl=True, carFingerprint='LINCOLN_AVIATOR_MK2')
+  detector = SimpleNamespace(committed=True, standstill_committed=True, standstill_reason='light', commit_distance_m=3.)
+  planner = SimpleNamespace(mpc=SimpleNamespace(solution_status=0), output_should_stop=False, output_a_target=.5,
+                            force_stop_plan=SimpleNamespace(forcing=False, should_stop=False))
+
+  # 1. Reproduces 0000001d--2 & 0000001d--5: radar lead departing with 26 m horizon, 1 single-frame
+  #    modelV2 flicker (ext=19 m, vEnd=4.6 m/s, modelProb=0.90) at tick 4, and farther moving vision
+  #    leadTwo + 1-frame vision mismatch (leadOne.modelProb=0.0) at tick 7.
+  owner = StoppedLeadRelease()
+  results = []
+  for tick in range(13):
+    now = green.MONO + 1_000_000_000 + tick * 50_000_000
+    sm = scene(now, False)
+    model = sm['modelV2']
+    path = list(model.position.x)
+    target_ext = 19.0 if tick == 4 else 26.0
+    model.position.x = [x * target_ext / path[-1] for x in path]
+    if tick == 4:
+      vels = list(model.velocity.x)
+      vels[-1] = 4.6
+      model.velocity.x = [min(v, 4.6) for v in vels]
+      sm['radarState'].leadOne.modelProb = 0.90
+    if tick == 7:
+      sm['radarState'].leadOne.modelProb = 0.0
+      l2 = sm['radarState'].leadTwo
+      l2.radar = False
+      l2.radarTrackId = -1
+      l2.dRel = sm['radarState'].leadOne.dRel + 5.0
+      l2.vLead = 1.2
+      l2.aLeadK = 0.5
+    results.append(owner.sample(sm, cp, planner, detector, now_ns=now, drive_id=green.MONO - 1_000_000_000))
+  assert not any(results[:10])
+  assert all(results[10:])
+
+  # 2. Two consecutive flicker frames (extent OR modelProb drop) MUST still reset dwell (fail-closed)
+  for mode in ('extent', 'prob'):
+    owner.reset()
+    results_two = []
+    for tick in range(13):
+      now = green.MONO + 1_000_000_000 + tick * 50_000_000
+      sm = scene(now, False)
+      if tick in (4, 5):
+        if mode == 'extent':
+          path = list(sm['modelV2'].position.x)
+          sm['modelV2'].position.x = [x * 19.0 / path[-1] for x in path]
+        else:
+          sm['radarState'].leadOne.modelProb = 0.0
+      results_two.append(owner.sample(sm, cp, planner, detector, now_ns=now, drive_id=green.MONO - 1_000_000_000))
+    assert not any(results_two), mode
+
+  # 3. Stopped leadTwo MUST still veto radar release unconditionally
+  owner.reset()
+  results_stopped = []
+  for tick in range(13):
+    now = green.MONO + 1_000_000_000 + tick * 50_000_000
+    sm = scene(now, False)
+    sm['radarState'].leadTwo.vLead = 0.0
+    results_stopped.append(owner.sample(sm, cp, planner, detector, now_ns=now, drive_id=green.MONO - 1_000_000_000))
+  assert not any(results_stopped)

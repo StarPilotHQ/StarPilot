@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 import math
 
+from opendbc.car.ford.values import FORD_ANGLE_CARS
 from openpilot.common.realtime import DT_MDL
 from openpilot.starpilot.speed_limits.vision.stop_observation import CONTROL_STOP_MAX_AGE_NS
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import STOP_RESERVE_M, distance_target
@@ -18,8 +19,8 @@ SIGN_ESTIMATE_HOLD_NS = 2_000_000_000
 SIGN_BRAKING_PROOF_NS = 250_000_000
 # Over a long model path a sign is only believed if stopping at its estimate would be a normal stop.
 SIGN_LONG_PATH_MAX_DECEL = 2.5
-SIGN_APPROACH_DECEL = 1.0
-MODEL_APPROACH_DECEL = .65
+SIGN_APPROACH_DECEL = 1.75
+MODEL_APPROACH_DECEL = 1.65
 # Stopped behind a car at a sign: the line is assumed one car length past that car's rear.
 QUEUE_LEAD_MAX_M = 8.0
 QUEUE_LEAD_LENGTH_M = 4.5
@@ -27,6 +28,13 @@ QUEUE_LEAD_LENGTH_M = 4.5
 QUEUE_CLEAR_M = 5.0
 QUEUE_SIGN_RECENT_NS = 10_000_000_000
 QUEUE_MAX_SPEED_MPS = 6.0
+# Default stop-line margin for smooth_handoff vehicles:
+# modelV2's stop horizon is already trained on human camera-view stops behind the stop line, and
+# obstacle = distance * 0.93 + STOP_RESERVE_M (0.50 m) already provides ~0.8-1.0 m of stop-bar
+# margin at handoff. Adding only a light 0.15 m camera-to-bumper backoff keeps the front bumper
+# cleanly behind the stop bar without triple-stacking margins and stopping 10 ft early.
+SMOOTH_HANDOFF_BUMPER_BACKOFF_M = 0.15
+SMOOTH_HANDOFF_RESERVE_M = STOP_RESERVE_M + SMOOTH_HANDOFF_BUMPER_BACKOFF_M
 
 
 @dataclass(frozen=True)
@@ -39,12 +47,20 @@ class StopTune:
   low_speed_hold_mps: float | None = None
   distance_control: bool = False
   distance_handoff: bool = False
+  smooth_handoff: bool = False
+  stop_reserve_m: float = STOP_RESERVE_M
   model_dashboard_sign_distance: bool = False
 
 
 def vehicle_tune(fingerprint: str) -> StopTune:
   if fingerprint in ('HYUNDAI_IONIQ_6', 'HYUNDAI_IONIQ_5_PE'):
     return StopTune(distance_control=True)
+  if fingerprint in FORD_ANGLE_CARS:
+    # Use smooth_handoff across all 15 angle-steering Ford/Lincoln models: preview tracking +
+    # camera-to-bumper stop reserve place the front bumper cleanly at the stop bar (never inside
+    # the crosswalk or 6 m early) while distance_target finishes the last 4.5 m smoothly.
+    return StopTune(handoff_m=4.5, distance_handoff=True, smooth_handoff=True,
+                    stop_reserve_m=SMOOTH_HANDOFF_RESERVE_M)
   if fingerprint == 'KIA_CARNIVAL_HEV_4TH_GEN':
     return StopTune(model_dashboard_sign_distance=True)
   if fingerprint == 'TOYOTA_CAMRY_TSS2':
@@ -137,6 +153,7 @@ class EnhancedStop:
     self.episode_ns = 0
     self.stop_requested = False
     self.preview_tracking = False
+    self.lead_yield_s = 0.0
     self.queue_sign_ns = 0
     self.queue_line = None
     self.rolling_queue_track = None
@@ -260,7 +277,19 @@ class EnhancedStop:
     lead = frame.tracking_lead or (frame.lead_present and 0.0 < frame.lead_distance_m < tune.lead_veto_m)
     self._queue_step(frame, now, max(0.0, speed) * dt, lead)
     rolling_queue_clear = self._rolling_queue_clear(frame, now, tune)
-    if lead and not rolling_queue_clear and self.standstill_reason not in ('sign', 'manual'):
+    # Give lead following priority before committing or when arriving at standstill behind a lead
+    # on a non-sign light; once actively braking for a committed red light or confirmed stop sign,
+    # never let a fast red-light runner, far-side lead, or 1-tick blip wipe the stop (moving light
+    # stops yield cleanly via the 0.5 s stopped/crawling in-lane queue guard below).
+    close_standstill_lead = (
+      frame.standstill and not self.sign_confirmed and
+      frame.lead_present and 0.0 < frame.lead_distance_m < QUEUE_LEAD_MAX_M
+    )
+    early_lead_reset = (
+      lead and not rolling_queue_clear and self.standstill_reason not in ('sign', 'manual') and
+      (not self.forcing or close_standstill_lead)
+    )
+    if early_lead_reset:
       queue_sign_ns, queue_line = self.queue_sign_ns, self.queue_line
       rolling_queue_track, rolling_queue_source_ns = self.rolling_queue_track, self.rolling_queue_source_ns
       override_until_ns = self.override_until_ns
@@ -320,11 +349,13 @@ class EnhancedStop:
     go_scene = available and horizon >= 50.0 and not frame.raw_model_stopped and not frame.model_should_stop
     held_before = self.previously_enabled and self.standstill_reason is not None
     engaged_stopped = not self.previously_enabled and frame.standstill
+    close_lead_stop = (not frame.always_hold and not self.sign_confirmed and
+                       frame.lead_present and frame.lead_distance_m < QUEUE_LEAD_MAX_M)
     if frame.standstill and self.sign_confirmed and self.standstill_reason != 'sign':
       self.standstill_since_ns = now
       self.standstill_reason = 'sign'
       self.distance = 0
-    elif frame.standstill and (self.forcing or engaged_stopped and stop_scene) and self.standstill_reason is None:
+    elif frame.standstill and (self.forcing or engaged_stopped and stop_scene) and self.standstill_reason is None and not close_lead_stop:
       self.standstill_since_ns = now
       self.standstill_reason = 'manual' if frame.always_hold else 'unclassified'
       self.distance = 0
@@ -333,9 +364,12 @@ class EnhancedStop:
         self.standstill_clear_ns = 0
       elif not self.standstill_clear_ns:
         self.standstill_clear_ns = now
+    lead_departing = (frame.lead_present and frame.lead_distance_m >= 3.75 and
+                      frame.lead_speed_mps >= 0.45 and not frame.model_should_stop)
     hold_expired = self.standstill_reason not in (None, 'sign', 'manual') and (
       now - self.standstill_since_ns >= STANDSTILL_HOLD_NS or
-      self.standstill_clear_ns > 0 and now - self.standstill_clear_ns >= STANDSTILL_CLEAR_NS)
+      self.standstill_clear_ns > 0 and now - self.standstill_clear_ns >= STANDSTILL_CLEAR_NS or
+      lead_departing)
     if held_before and frame.standstill and frame.resume_requested:
       self.resume_until_ns = now + 6_000_000_000
     if abs(speed) >= 2.0 or frame.lead_present or frame.tracking_lead:
@@ -353,7 +387,7 @@ class EnhancedStop:
       self.timer = 0
     elif held:
       self.timer = max(self.timer, STOP_COMMIT_TIME_S)
-    elif self.forcing and frame.standstill and not frame.sign and not frame.light and not frame.raw_model_stopped:
+    elif self.forcing and frame.standstill and (close_lead_stop or (not frame.sign and not frame.light and not frame.raw_model_stopped)):
       self.timer = 0
     else:
       self.timer = max(0, self.timer - DT_MDL * .25)
@@ -371,6 +405,21 @@ class EnhancedStop:
         self.light_clear_ns = 0
     else:
       self.light_clear_ns = 0
+    # Yield a light-only ForceStop to MPC lead0 ONLY if a stopped/crawling in-lane queue
+    # near our stop bar persists >= 0.5 s (never yields to moving red-light runners or far-side queues).
+    lead_yield_ok = (not held and self.forcing and self.from_light and not self.sign_confirmed and
+                     not frame.standstill and not frame.sign and lead and
+                     frame.lead_speed_mps <= 2.5 and
+                     frame.lead_distance_m <= self.distance + 8.0)
+    if lead_yield_ok:
+      self.lead_yield_s += dt
+      if self.lead_yield_s >= 0.5:
+        self.forcing = self.from_light = force = False
+        self.timer = 0
+        self.light_clear_ns = 0
+        self.lead_yield_s = 0.0
+    else:
+      self.lead_yield_s = 0.0
     if self.forcing and frame.standstill and not force:
       self.override_until_ns = now + 10_000_000_000
     if driver_release and force:
@@ -380,11 +429,23 @@ class EnhancedStop:
     approach = 0.0
     ceiling = None
     native_stop = False
+    preview_mode = tune.distance_control or tune.smooth_handoff
+    bumper_backoff = (max(0.0, tune.stop_reserve_m - STOP_RESERVE_M)
+                      if (tune.smooth_handoff and self.queue_line is None) else 0.0)
+    approach_reserve = (STOP_RESERVE_M + bumper_backoff) if preview_mode else tune.handoff_m
     was_model_approach = self.forcing and self.from_light
     if force and not overridden:
       if self.entry_speed is None and not frame.standstill:
         self.entry_speed = speed
-        self.preview_tracking = tune.distance_control and frame.moving_preview
+        # Sealed distance_control profiles (Ioniq 6 / Ioniq 5 PE) keep full moving_preview tracking.
+        # smooth_handoff profiles track moving_preview ONLY on far red lights (horizon > 45 m, not sign_confirmed)
+        # so premature 90 m previews refine cleanly to the true stop bar, while close stops (<= 45 m) and
+        # stop signs keep fixed-world odometry countdown so hesitating E2E horizons never push a stop back out.
+        self.preview_tracking = (
+          (tune.distance_control or
+           (tune.smooth_handoff and self.from_light and not self.sign_confirmed and available and horizon > 45.0))
+          and frame.moving_preview
+        )
       self.forcing |= not frame.standstill or held
       if held:
         self.distance = 0
@@ -393,17 +454,32 @@ class EnhancedStop:
       else:
         self.distance -= speed * dt
         if not tune.distance_control:
-          self.distance = max(0.0,self.distance)
+          # Allow distance to count down far enough that effective = distance + offset + distance_bias_m
+          # always reaches 0.0 (fixes positive ForceStopDistanceOffset / Camry distance_bias_m blow-through).
+          self.distance = max(-max(0.0, offset + tune.distance_bias_m), self.distance)
         if (not tune.distance_control and available and not frame.sign and self.distance > max(tune.handoff_m, 40) and not frame.model_should_stop and
             horizon > self.distance + 3 and (tune.reanchor_speed_tolerance is None or self.entry_speed is None or
                                             speed >= self.entry_speed - tune.reanchor_speed_tolerance)):
           self.distance = horizon
         elif available:
-          self.distance = min(self.distance, horizon)
+          if (tune.smooth_handoff and self.from_light and not self.sign_confirmed and
+              not frame.sign and not self.stop_requested and not frame.model_should_stop):
+            if horizon < self.distance:
+              # Smooth downward depth jitter on red-light approaches instead of latching 1-frame -3 m dips forever.
+              self.distance += 0.25 * (horizon - self.distance)
+            elif (frame.raw_model_stopped and horizon <= 45.0 and
+                  horizon <= self.distance_cap and (horizon - self.distance) <= 5.0):
+              # Unbiased bounded recovery when a transient downward horizon dip resolves back toward the
+              # true stop bar, strictly capped by odometry `distance_cap` so a hesitating model can never
+              # push the stop line outward.
+              self.distance += 0.35 * (horizon - self.distance)
+          else:
+            self.distance = min(self.distance, horizon)
         self.distance_cap = max(0.0, self.distance_cap - speed * dt)
         cap = self.distance_cap + 15 * min(self.distance_cap / 60, 1)
         self.distance = min(self.distance, cap)
-        if available and (not frame.moving_preview or frame.model_should_stop or self.sign_confirmed):
+        if available and (not frame.moving_preview or frame.model_should_stop or self.sign_confirmed or
+                          (tune.smooth_handoff and horizon <= 22.0)):
           self.preview_tracking = False
         if (self.preview_tracking and available and frame.moving_preview and not self.stop_requested and
             not self.sign_confirmed and not frame.model_should_stop):
@@ -424,7 +500,11 @@ class EnhancedStop:
           # A sign can confirm the hold without replacing a moving model approach with an abrupt braking target.
           if (not vision_handoff or distance_target(speed, frame.acceleration_mps2, sign_distance * .93,
                                                     frame.actuator_delay_s + DT_MDL) >= -SIGN_LONG_PATH_MAX_DECEL):
-            self.distance = sign_distance
+            if tune.smooth_handoff and self.sign_distance_committed and not self.stop_requested and self.distance > 0.:
+              # Smooth subsequent pinhole vision range updates into odometry countdown (prevents stop-sign brake sawtooth).
+              self.distance += 0.25 * (sign_distance - self.distance)
+            else:
+              self.distance = sign_distance
             self.sign_distance_committed = True
           elif (vision_handoff and permitted and not frame.lead_present and frame.sign and self.sign_confirmed and self.vision_samples >= 2 and
                 0. < speed <= 5. and frame.acceleration_mps2 < 0. and self.braking_samples and
@@ -439,18 +519,19 @@ class EnhancedStop:
             self.sign_approach_decel = frame.acceleration_mps2
         if self.queue_line is not None and self.sign_confirmed:
           self.distance = self.queue_line
-        if tune.distance_control and self.stop_requested:
+        if preview_mode and self.stop_requested:
           self.distance = min(self.distance, terminal_distance)
         effective = self.distance + offset + tune.distance_bias_m
         decel = SIGN_APPROACH_DECEL if frame.sign else MODEL_APPROACH_DECEL
         ceiling = math.sqrt(2 * decel * max(0, effective - tune.handoff_m))
         native_stop = ceiling <= .5
-        if tune.distance_control:
-          ceiling = math.sqrt(2 * decel * max(0, effective - STOP_RESERVE_M))
+        if preview_mode:
+          ceiling = math.sqrt(2 * decel * max(0, effective - approach_reserve))
     else:
       self.forcing = False
       self.entry_speed = None
       self.preview_tracking = False
+      self.lead_yield_s = 0.0
       self.sign_confirmed = False
       self.sign_distance_committed = False
       self.sign_approach_decel = None
@@ -459,8 +540,8 @@ class EnhancedStop:
       if frame.light and permitted and not curved and not overridden:
         approach = horizon
         effective = approach + offset + tune.distance_bias_m
-        if effective > tune.handoff_m:
-          ceiling = math.sqrt(2 * MODEL_APPROACH_DECEL * (effective - tune.handoff_m))
+        if effective > approach_reserve:
+          ceiling = math.sqrt(2 * MODEL_APPROACH_DECEL * (effective - approach_reserve))
     self.previously_enabled = frame.enabled
     self.stop_requested = bool(self.forcing and (self.stop_requested or native_stop))
     if self.forcing and not self.episode_ns:
@@ -470,14 +551,14 @@ class EnhancedStop:
     stop_length = self.distance if self.forcing else approach
     # The MPC obstacle includes its standing-distance term; adding it at the
     # native boundary avoids moving the actual stop line by that buffer.
-    obstacle = (stop_length * .93 + offset + tune.distance_bias_m
+    obstacle = (max(0.0, stop_length * .93 - bumper_backoff + offset + tune.distance_bias_m)
                 if stop_length > 0 and stop_length + max(0.0, offset) > tune.handoff_m else None)
     if tune.distance_control and self.forcing:
       obstacle = max(0.0,min(self.distance * .93 + offset + tune.distance_bias_m,
                              (self.distance + offset + tune.distance_bias_m) * .93))
-    should_stop = self.stop_requested if tune.distance_control else bool(self.forcing and ceiling is not None and ceiling <= .5)
+    should_stop = self.stop_requested if preview_mode else bool(self.forcing and ceiling is not None and ceiling <= .5)
     if tune.distance_handoff and should_stop and not frame.standstill:
-      obstacle = max(0.0, self.distance * .93 + offset + tune.distance_bias_m)
+      obstacle = max(0.0, self.distance * .93 - bumper_backoff + offset + tune.distance_bias_m)
     model_approach = (tune.distance_control and self.forcing and model_path and not should_stop and
                       not frame.model_should_stop and not frame.sign and not self.sign_confirmed and
                       not frame.lead_present and self.queue_line is None and offset == 0. and tune.distance_bias_m == 0.)

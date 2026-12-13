@@ -26,12 +26,13 @@ def current_leads(sm, cp, now_ns, key):
     return None
 
 
-def inside_gap_cap(lead, speed, follow_seconds, accel_min):
+def inside_gap_cap(lead, speed, follow_seconds, accel_min, *, stopped_gap_trim_m: float = 0.0):
   """Dom's modest closing-speed response once inside the selected following gap."""
   if (speed < 8.0 or lead.vLead < 5.0 or abs(lead.yRel) > 1.75 or
       not lead.radar and lead.modelProb < .95 or speed - lead.vLead < .5):
     return None
-  desired_gap = speed * follow_seconds + 6.0 + (speed ** 2 - max(lead.vLead, 0.) ** 2) / 5.0
+  trim = max(0.0, min(float(stopped_gap_trim_m), 1.8)) * max(0.0, min(1.0, 1.0 - max(lead.vLead, 0.0) / 20.0))
+  desired_gap = speed * follow_seconds + (6.0 - trim) + (speed ** 2 - max(lead.vLead, 0.) ** 2) / 5.0
   deficit = desired_gap - lead.dRel
   if deficit <= max(3.0, .15 * desired_gap):
     return None
@@ -54,7 +55,7 @@ def departure_floor(lead, speed, model_accel):
 
 
 def adjust(*, target, sm, cp, now_ns, key, follow_seconds, mpc_target, cruise_target, model_target,
-           stopping, force_stop, traffic_mode, accel_min):
+           stopping, force_stop, traffic_mode, accel_min, stopped_gap_trim_m: float = 0.0):
   leads = current_leads(sm, cp, now_ns, key)
   if not leads or traffic_mode is not False or force_stop or stopping or not .5 <= follow_seconds <= 3.:
     return target
@@ -69,5 +70,6 @@ def adjust(*, target, sm, cp, now_ns, key, follow_seconds, mpc_target, cruise_ta
     floors = [floor for lead in leads if (floor := departure_floor(lead, speed, model_target)) is not None]
     if floors:
       target = max(target, min(min(floors), mpc_target, cruise_target))
-  caps = [cap for lead in leads if (cap := inside_gap_cap(lead, speed, follow_seconds, accel_min)) is not None]
+  caps = [cap for lead in leads if (cap := inside_gap_cap(lead, speed, follow_seconds, accel_min,
+                                                          stopped_gap_trim_m=stopped_gap_trim_m)) is not None]
   return min(target, min(caps)) if caps else target

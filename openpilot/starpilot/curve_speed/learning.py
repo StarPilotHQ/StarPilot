@@ -15,6 +15,9 @@ CURVATURES = tuple(float(key) for key in KEYS)
 LOG_GRID = tuple(math.log(k) for k in GRID)
 PRIOR_X = (0.001, 0.003, 0.01, 0.03, 0.1)
 PRIOR_Y = (1.5, 1.8, 2.2, 2.6, 2.9)
+PRIOR_MASS_MIN_KG = 1650.0
+PRIOR_MASS_MAX_KG = 2350.0
+PRIOR_MASS_MIN_SCALE = 0.92
 MIN_COMFORT = 1.2
 MAX_COMFORT = 3.2
 HISTORY_WEIGHT = 600
@@ -32,6 +35,16 @@ def finite_number(value: object) -> TypeGuard[int | float]:
     return math.isfinite(cast(int | float, value))
   except OverflowError:
     return False
+
+
+def prior_scale_for_mass(mass_kg: float) -> float:
+  """Scale cold-start lateral comfort prior smoothly for heavier SUVs and trucks."""
+  if not finite_number(mass_kg) or mass_kg <= PRIOR_MASS_MIN_KG:
+    return 1.0
+  if mass_kg >= PRIOR_MASS_MAX_KG:
+    return PRIOR_MASS_MIN_SCALE
+  fraction = (mass_kg - PRIOR_MASS_MIN_KG) / (PRIOR_MASS_MAX_KG - PRIOR_MASS_MIN_KG)
+  return 1.0 - fraction * (1.0 - PRIOR_MASS_MIN_SCALE)
 
 
 def interpolate(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
@@ -83,15 +96,19 @@ class LoadResult:
 class LearnedCurve:
   """No Params or vehicle access. A successful write acknowledges a revision."""
 
-  def __init__(self):
+  def __init__(self, *, prior_scale: float = 1.0):
+    if not finite_number(prior_scale) or not 0.5 <= prior_scale <= 1.5:
+      raise ValueError("prior_scale must be finite and within [0.5, 1.5]")
+    self._prior_scale = float(prior_scale)
     self._buckets: dict[int, Bucket] = {}
     self.revision = 0
     self._saved_revision = 0
-    self._fit = tuple(interpolate(k, PRIOR_X, PRIOR_Y) for k in CURVATURES)
+    self._fit = tuple(min(max(interpolate(k, PRIOR_X, PRIOR_Y) * self._prior_scale, MIN_COMFORT), MAX_COMFORT)
+                      for k in CURVATURES)
 
   @classmethod
-  def load(cls, document: object) -> LoadResult:
-    curve = cls()
+  def load(cls, document: object, *, prior_scale: float = 1.0) -> LoadResult:
+    curve = cls(prior_scale=prior_scale)
     if document is None:
       return LoadResult(curve, True, "empty")
     if type(document) is not dict:
@@ -176,7 +193,7 @@ class LearnedCurve:
   def _rebuild(self) -> None:
     values, weights = [], []
     for i, curvature in enumerate(CURVATURES):
-      prior = interpolate(curvature, PRIOR_X, PRIOR_Y)
+      prior = min(max(interpolate(curvature, PRIOR_X, PRIOR_Y) * self._prior_scale, MIN_COMFORT), MAX_COMFORT)
       sample = self._buckets.get(i, Bucket(prior, 0))
       confidence = sample.count / (sample.count + PRIOR_WEIGHT)
       values.append(min(max(confidence * sample.average + (1 - confidence) * prior, MIN_COMFORT), MAX_COMFORT))

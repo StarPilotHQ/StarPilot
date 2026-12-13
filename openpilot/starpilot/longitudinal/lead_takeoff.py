@@ -6,8 +6,10 @@ This does not modify MPC costs, obstacles, trajectories or ordinary following.
 from dataclasses import dataclass
 import math
 
+from opendbc.car.ford.values import FORD_EV_CARS
 from opendbc.car.toyota.values import CAR as TOYOTA, ToyotaFlags
 from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
+from openpilot.starpilot.model_geometry import STANDSTILL_RELEASE_SPEED_MPS
 
 BREAKAWAY_MIN_DISTANCE = 3.75
 BREAKAWAY_MIN_LEAD_SPEED = .6
@@ -54,7 +56,7 @@ class Frame:
 
 
 def confident(lead, speed):
-  return (lead.credible() and 3.75 <= lead.distance <= 5.25 and lead.speed >= .3 and
+  return (lead.credible() and 3.75 <= lead.distance <= 6.5 and lead.speed >= .3 and
           lead.speed - speed >= .25 and lead.acceleration >= .2)
 
 
@@ -197,12 +199,18 @@ def project(sm, cp, *, now_ns, drive_id, stop_plan, acceleration_max, mpc_accel,
                    any(radar.radar and radar.distance <= 18 and abs(radar.lateral) >= 1.5 and
                        abs(radar.distance - float(lead.x[0])) <= 4. for radar in leads)
                    for lead in model.leadsV3)
+    ego_speed = float(car.vEgo)
+    if car.standstill and getattr(car, 'vEgoRaw', 0.0) == 0.0 and -STANDSTILL_RELEASE_SPEED_MPS <= ego_speed < 0.0:
+      ego_speed = 0.0
+    fp = getattr(cp, "carFingerprint", "")
+    ford_ice = getattr(cp, "brand", "") == "ford" and fp not in FORD_EV_CARS
     return Frame(now_ns, int(sm.logMonoTime['modelV2']), drive_id, bool(eligible), bool(car.standstill),
-                 float(car.vEgo), float(model.action.desiredAcceleration), float(mpc_accel), float(acceleration_max),
+                 ego_speed, float(model.action.desiredAcceleration), float(mpc_accel), float(acceleration_max),
                  float(follow_seconds), leads, bool(blocked or not light_current or stop_plan.takeoff_light or
                                                   stop_plan.forcing or stop_plan.should_stop or conflict),
-                 maximum_breakaway=(getattr(cp, "carFingerprint", "") != TOYOTA.TOYOTA_HIGHLANDER_TSS2 or
-                                    bool(getattr(cp, "flags", 0) & ToyotaFlags.HYBRID)),
+                 maximum_breakaway=(not ford_ice and
+                                    (fp != TOYOTA.TOYOTA_HIGHLANDER_TSS2 or
+                                     bool(getattr(cp, "flags", 0) & ToyotaFlags.HYBRID))),
                  track_swap_tolerant=corolla_eligible(cp))
   except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError, RuntimeError):
     return None
