@@ -584,8 +584,9 @@ class CarController(CarControllerBase):
                            CS.out.cruiseState.available and volt_cc_forward_gear(CS.out.gearShifter) and
                            (aol_lateral or CS.out.cruiseState.enabled and not
                             (CS.out.brakePressed or CS.out.gasPressed or CS.out.regenBraking)))
+    hybrid_sources_ready = self.hybrid_profile is not None and hybrid_lateral_ready(CS, now_nanos)
     if self.hybrid_profile is not None:
-      stock_steer_ready = hybrid_lateral_ready(CS, now_nanos) and (aol_lateral or
+      stock_steer_ready = hybrid_sources_ready and (aol_lateral or
                            CS.out.cruiseState.enabled and not CS.out.brakePressed and not CS.out.gasPressed)
     if (is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP)):
       sources = CS.silverado_stock_sources
@@ -725,19 +726,18 @@ class CarController(CarControllerBase):
 
     status_bolt = self.CP.carFingerprint in NO_ACC_BOLT_CAR and (
       is_bolt_present_no_acc_pedal_profile(self.CP) or is_bolt_pedal_removed_profile(self.CP))
-    status_hybrid = (self.hybrid_profile is not None and self.hybrid_profile.pedal and self.hybrid_profile.longitudinal and
-                     hybrid_status_ready(CS, now_nanos))
-    if (status_bolt or status_hybrid) and self.frame % 4 == 0:
+    hybrid_drive_ready = (self.hybrid_profile is not None and hybrid_rearm_ready(CS, now_nanos, lateral_current=hybrid_sources_ready))
+    if self.frame % 4 == 0 and (status_bolt or self.hybrid_profile is not None and
+                               hybrid_status_ready(CS, now_nanos, rearm_current=hybrid_drive_ready)):
       can_sends.append(gmcan.create_ecm_cruise_control_command(
         self.packer_pt, CanBus.POWERTRAIN, True, hud_v_cruise * CV.MS_TO_KPH))
 
     if self.hybrid_profile is not None:
       profile = self.hybrid_profile
-      ready = hybrid_rearm_ready(CS, now_nanos)
       sensor_ready = (not profile.pedal or CS.pedal_sensor_healthy and
                       0 < CS.pedal_sensor_ts_nanos <= now_nanos <= CS.pedal_sensor_ts_nanos + 100_000_000)
       if profile.pedal and profile.longitudinal and self.frame % 4 == 0:
-        if ready and sensor_ready and not CS.out.cruiseState.enabled:
+        if hybrid_drive_ready and sensor_ready and not CS.out.cruiseState.enabled:
           pedal = self.hybrid_command.update(
             actuators.accel, CC.enabled and CC.longActive, CS.out,
             stopping=actuators.longControlState == LongCtrlState.stopping, resume=CC.cruiseControl.resume,
@@ -757,10 +757,10 @@ class CarController(CarControllerBase):
         slot.credit_ns = 0
       action = None
       interval_ns = 40_000_001
-      authorized = hybrid_lateral_ready(CS, now_nanos)
+      authorized = hybrid_sources_ready
       if cancel:
         action = "cancel"
-      elif (profile.longitudinal and not profile.pedal and CC.longActive and ready and
+      elif (profile.longitudinal and not profile.pedal and CC.longActive and hybrid_drive_ready and
             CS.out.vEgo >= self.CP.minEnableSpeed and self.frame % 4 == 0):
         button, rate, self.apply_speed = ordinary_button_request(
           CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, self.CP.minEnableSpeed, self.volt_cc_metric)
@@ -768,7 +768,7 @@ class CarController(CarControllerBase):
         interval_ns = int(rate * 1e9) + 1
       elif (profile.longitudinal and not profile.pedal and CC.enabled and CS.out.gasPressed and
             self.frame % 52 == 0 and CC.hudControl.setSpeed > CS.out.vEgo > CS.out.cruiseState.speed and
-            hybrid_lateral_ready(CS, now_nanos) and not CS.out.brakePressed and not CS.out.regenBraking):
+            hybrid_sources_ready and not CS.out.brakePressed and not CS.out.regenBraking):
         action, interval_ns = "gas_set", 520_000_000
       if action in ("cancel", "gas_set"):
         authorized = authorized and CS.out.cruiseState.enabled
