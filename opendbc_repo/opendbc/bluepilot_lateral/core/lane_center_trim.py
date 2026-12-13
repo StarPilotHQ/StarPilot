@@ -88,7 +88,7 @@ class LaneCenterTrim:
     self._correction = 0.0
 
   def update(self, kappa_cmd: float, model, v_ego: float, enabled: bool, offset: float,
-             gain: float, lat_active: bool, lane_change: bool) -> float:
+             gain: float, lat_active: bool, lane_change: bool, dt: float = 0.05) -> float:
     """Returns ``kappa_cmd``, nudged toward (lane-blend target + ``offset``) when active.
 
     ``offset`` (m): positive shifts the target right, negative left (same sign convention as
@@ -123,13 +123,14 @@ class LaneCenterTrim:
       return kappa_cmd
 
     target = float(np.clip(raw, -_MAX_RAW_CORRECTION, _MAX_RAW_CORRECTION)) * float(np.clip(gain, 0.0, 1.0)) * speed_factor
-    alpha = 1.0 - np.exp(-0.05 / _SMOOTH_TAU_S)  # BluePilot lateral tick is 20 Hz (dt=0.05s)
+    alpha = 1.0 - np.exp(-dt / _SMOOTH_TAU_S)  # 20 Hz default (dt=0.05s); scales cleanly to 100 Hz (dt=0.01s)
     filtered = float(alpha * target + (1.0 - alpha) * self._correction)
     # Rate-of-change limit -- see _CORRECTION_ROC_PER_TICK. Bounds the correction's own per-tick
     # delta on top of the exponential filter above, so a lane-line-confidence transition can't
     # snap the trim toward its new target in one or two frames.
-    self._correction = float(np.clip(filtered, self._correction - _CORRECTION_ROC_PER_TICK,
-                                      self._correction + _CORRECTION_ROC_PER_TICK))
+    roc_per_tick = _CORRECTION_ROC_PER_TICK * (dt / 0.05)
+    self._correction = float(np.clip(filtered, self._correction - roc_per_tick,
+                                      self._correction + roc_per_tick))
     return kappa_cmd + self._correction
 
   @property

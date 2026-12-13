@@ -84,7 +84,7 @@ class CurvatureConditioner:
   def reset(self):
     self.curvature = None
 
-  def update(self, target, speed, bypass=False):
+  def update(self, target, speed, bypass=False, dt=_STEER_DT):
     previous = self.curvature
     speed_squared = max(speed, 1.0) ** 2
     magnitude = max(abs(target), abs(previous or 0.0)) * speed_squared
@@ -93,8 +93,9 @@ class CurvatureConditioner:
       self.curvature = target
     else:
       # A constant coefficient avoids treating each downward ripple as a curve exit.
-      # At 20 Hz, alpha=0.5 gives 50 ms low-frequency group delay before bounding.
-      filtered = previous + 0.5 * (target - previous)
+      # At 20 Hz, alpha=0.5 gives 50 ms low-frequency group delay before bounding; match across cadences.
+      alpha = 0.5 if dt == _STEER_DT else (1.0 - 0.5 ** (dt / _STEER_DT))
+      filtered = previous + alpha * (target - previous)
       max_lag = 0.04 / speed_squared  # curvature * speed² request-error budget, not measured acceleration
       self.curvature = float(clip(filtered, target - max_lag, target + max_lag))
     return self.curvature
@@ -337,7 +338,9 @@ class StarPilotFordController:
     kappa_cmd = float(requested_curvature)
 
     kappa_cmd = self.conditioner.update(
-      kappa_cmd, v_ego, bypass=bool(CS.out.steeringPressed or self.lane_change or _pscm_lim >= 1 or _in_hard_sat))
+      kappa_cmd, v_ego,
+      bypass=bool(CS.out.steeringPressed or self.lane_change or _pscm_lim >= 1 or _in_hard_sat),
+      dt=self._steer_dt)
 
     # BluePilot: clip kappa_cmd to current_curvature (measured, from yaw rate) +- CURVATURE_ERROR,
     # mirroring lateral_curv_ext.py's apply_ford_curvature_limits_ext exactly (same formula, same
