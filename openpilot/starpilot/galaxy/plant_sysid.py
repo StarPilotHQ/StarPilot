@@ -417,19 +417,7 @@ class PlantSysIdAccumulator:
         continue
       if addr == FORD_PINION_ADDR or self._steer_addr is None:
         continue
-      if addr == FORD_TRAILER_AID_ADDR and not self._is_canfd:
-        lim = (dat[2] >> 5) & 0x3
-        ste = (dat[2] >> 2) & 0x7
-        self._eps_lim_counts[lim] += 1
-        if 0 <= ste < len(self._eps_ste_counts):
-          self._eps_ste_counts[ste] += 1
-        if ste == 0 and active_now:
-          self._eps_unavail_while_active += 1
-        elif ste == 3:
-          self._eps_rampout_count += 1
-        elif ste == 4:
-          self._eps_denied_count += 1
-      elif addr == FORD_LKA3_ADDR:
+      if addr == FORD_LKA3_ADDR:
         if self._is_canfd:
           ste = dat[2] & 0x7
           lim = dat[4] & 0x3
@@ -444,6 +432,8 @@ class PlantSysIdAccumulator:
           elif ste == 4:
             self._eps_denied_count += 1
         elif (dat[0] >> 6) & 0x1:
+          # Classic CAN 0x3CC (Lane_Assist_Data3_FD1) carries LaActDeny_B_Actl; LatCtlLim_D_Stat
+          # and LatCtlSte_D_Stat are CAN-FD only in ford_lincoln_base_pt.dbc.
           self._eps_denied_count += 1
 
   def observe_controls(
@@ -685,7 +675,7 @@ class PlantSysIdAccumulator:
         med_dt = statistics.median(self._tx_dts)
         if med_dt > 1e-4:
           cadence_hz = round(1.0 / med_dt, 1)
-      out["canControl"] = {
+      can_ctrl: dict[str, Any] = {
         "steerAddr": f"0x{self._steer_addr:03X}",
         "canfd": self._is_canfd,
         "cadenceHz": cadence_hz,
@@ -693,27 +683,29 @@ class PlantSysIdAccumulator:
         "c2ActiveFrames": self._c2_active_frames,
         "c3ActiveFrames": self._c3_active_frames,
         "maxAbsC1Rad": round(self._max_abs_c1, 4),
-        "epsLimCounts": {
-          "none": self._eps_lim_counts[0],
-          "close": self._eps_lim_counts[1],
-          "reached": self._eps_lim_counts[2],
-          "driver": self._eps_lim_counts[3],
-        },
-        "epsSteCounts": {
-          "unavail": self._eps_ste_counts[0],
-          "avail": self._eps_ste_counts[1],
-          "active": self._eps_ste_counts[2],
-          "rampout": self._eps_ste_counts[3],
-          "denied": self._eps_ste_counts[4],
-        },
-        "epsUnavailWhileActive": self._eps_unavail_while_active,
-        "epsRampOutCount": self._eps_rampout_count,
         "epsDeniedCount": self._eps_denied_count,
         "epsDeratedFrames": self._eps_derated_frames,
         "peakEpsAmps": round(self._peak_eps_amps, 1) if self._peak_eps_amps > 0.0 else None,
         "minEpsVoltageV": round(self._min_eps_voltage_v, 2) if self._min_eps_voltage_v is not None else None,
         "silentAttenEpisodes": self._silent_atten_episodes,
       }
+      if self._is_canfd:
+        can_ctrl["epsLimCounts"] = {
+          "none": self._eps_lim_counts[0],
+          "close": self._eps_lim_counts[1],
+          "reached": self._eps_lim_counts[2],
+          "driver": self._eps_lim_counts[3],
+        }
+        can_ctrl["epsSteCounts"] = {
+          "unavail": self._eps_ste_counts[0],
+          "avail": self._eps_ste_counts[1],
+          "active": self._eps_ste_counts[2],
+          "rampout": self._eps_ste_counts[3],
+          "denied": self._eps_ste_counts[4],
+        }
+        can_ctrl["epsUnavailWhileActive"] = self._eps_unavail_while_active
+        can_ctrl["epsRampOutCount"] = self._eps_rampout_count
+      out["canControl"] = can_ctrl
     present_map = {f"0x{addr:03X}": cnt for addr, cnt in self._can_presence.items() if cnt > 0}
     if present_map or self._drive_modes_seen:
       disc: dict[str, Any] = {"canPresence": present_map}
