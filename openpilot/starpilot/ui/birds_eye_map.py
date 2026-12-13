@@ -359,6 +359,8 @@ class MapUnderlay:
     self.decorate = None
     self.geometry: dict = {}
     self._bearing_at = -math.inf
+    self._course_known = False
+    self._course_sample = None
     self._bearing: float | None = None
     self._fix = None
     self._read_at = -math.inf
@@ -413,6 +415,20 @@ class MapUnderlay:
     if fix.bearing is not None and math.isfinite(fix.bearing) and (speed >= MIN_BEARING_SPEED or self._bearing is None):
       target = math.radians(fix.bearing)
       delta = math.remainder(target - (self._bearing or 0.0), math.tau)
+      # A stationary startup course is a placeholder. Two distinct moving fixes
+      # must agree after subtracting the intervening gyro turn before reseeding it.
+      if not self._course_known and speed >= MIN_BEARING_SPEED:
+        if self._bearing is None or abs(delta) < .45:
+          self._course_known = True
+        elif self._course_sample is not None:
+          stamp, previous = self._course_sample
+          if 0. < fix.monotonic - stamp <= 1.5 and abs(math.remainder(delta - previous, math.tau)) < .28:
+            self._bearing = target
+            self._car = None
+            self._course_known = True
+            delta = 0.
+        if self._course_sample is None or self._course_sample[0] != fix.monotonic:
+          self._course_sample = fix.monotonic, delta
       if self.vehicle_speed is not None and self._bearing is not None and yaw_rate is not None and abs(yaw_rate) > 0.06:
         delta = max(-0.1, min(0.1, delta))
       tau = GYRO_BEARING_TAU_S if yaw_rate is not None else GPS_BEARING_TAU_S

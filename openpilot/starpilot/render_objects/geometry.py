@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from openpilot.starpilot.render_objects.classes import HYDRANT, ON_GROUND, STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
+from openpilot.starpilot.render_objects.classes import HYDRANT, ON_GROUND, PERSON, STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
 
 CAMERA_HEIGHT = 1.22  # m, the height openpilot's calibration assumes
 # Real sizes for things that are not standing on the road where the box ends: height in m of the box.
@@ -86,12 +86,12 @@ class Camera:
           x, y = x * scale, y * scale
     return x, y
 
-  def display_point(self, box):
+  def display_point(self, box, *, candidate=False):
     """Range overhead heads along the calibrated ray at the renderer's mounting height."""
     point = self.place(box)
     if point is None or box.cls != TRAFFIC_LIGHT:
       return point
-    if box.score < 0.50 or box.y0 <= 3 or box.y1 >= self.height - 3:
+    if box.score < (0.39 if candidate else 0.50) or box.y0 <= 3 or box.y1 >= self.height - 3:
       return None
     # Reject incompatible sizes (including low reflections) before intersecting the height plane.
     rx, ry, rz = self.ray((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
@@ -102,6 +102,75 @@ class Camera:
     if MIN_X <= x <= MAX_X and abs(y) <= MAX_Y:
       return x, y
     return None
+
+  def locate(self, box, speed, *, yaw_rate=None):
+    """Use the same depth cues while braking, stopped and pulling away."""
+    point = self.display_point(box, candidate=True)
+    if box.cls == PERSON and point is not None:
+      # Near the horizon, foot contact can put a standing person tens of
+      # metres beyond their crossing. Bound that estimate by visible height.
+      w, h = box.x1 - box.x0, box.y1 - box.y0
+      if h >= self.f * .035 and .18 * h < w < .80 * h and box.y0 > 3. and box.y1 < self.height - 3.:
+        size = self.f * 1.72 / h
+        if point[0] > size:
+          x = size + min(.10 * size, .15 * (point[0] - size))
+          point = (x, x * point[1] / point[0])
+    stopped = speed is not None and abs(speed) < .5
+    straight = speed is not None and 1. < speed < 5.5 and yaw_rate is not None and abs(yaw_rate) < .09
+    side = self.side_view(box, point, stopped=stopped, approaching=speed is not None and 1. < speed < 14.,
+                          straight=straight)
+    if side is not None:
+      return side, True, None
+    hint = self.turn_hint(box, point) if stopped else None
+    if stopped and (box.x0 <= 5. or box.x1 >= self.width - 5.):
+      return point, False, hint
+    return self.vehicle_point(box, point), False, hint
+
+  def vehicle_point(self, box, point):
+    """Use the full silhouette on a slope. Ground contact alone can compress multiple lanes into one."""
+    if box.cls != VEHICLE or point is None:
+      return point
+    x, y = point
+    h = box.y1 - box.y0
+    w = box.x1 - box.x0
+    if h < 2 or box.y0 <= 6 or box.y1 >= self.height - 6:
+      return point
+    ratio = w / h
+    clipped = box.x0 <= 5 or box.x1 >= self.width - 5
+    # Large clipped facades can be stronger than distant cars. Require
+    # clearer visual evidence before placing a tall partial box beside us.
+    if clipped and box.score < .60 and w > .20 * self.f and h > .17 * self.f and x * h > 1.75 * self.f:
+      return None
+    if clipped and x <= 10. and h >= 0.18 * self.f and box.score >= 0.60:
+      # A vehicle pacing us can stay partly outside the lens for seconds.
+      # The visible inner edge and half a body width give a lower bound.
+      inset = (w / 2) * x / self.f
+      return x, y + math.copysign(max(0., 0.95 - inset), y)
+    if clipped and (ratio < 0.85 or (x > 12. and ratio < 1.20)):
+      return None
+    if not 0.8 <= ratio <= 2.25:
+      return point
+    size = self.f * 1.68 / h
+    if size > MAX_X and size > x * 1.8:
+      return None
+    # A level ground intersection is unstable at the horizon. A complete silhouette
+    # gives a second depth that works on crests, with its own vehicle-size uncertainty.
+    # An elevated driveway can place the contact point near the horizon.
+    # Trust a large, complete silhouette over that unstable intersection.
+    if (not clipped and box.score >= .75 and h >= 48. and 1. <= ratio < 2.1 and
+        12. <= size < 40. and x > 1.8 * size and abs(y / x) < .58):
+      return size, y * (size + 2.) / x
+    if size / x < 0.45 or (clipped and size < x * 1.35 and x < 12.):
+      return point
+    confidence = min(1., (2.25 - ratio) / 0.30, max(0., (x - 9.) / 10.),
+                     max(0., (abs(size / x - 1.) - 0.05) / 0.25))
+    confidence = max(confidence, min(1., max(0., (size / x - 1.25) / 0.20)))
+    depth = min(MAX_X, x + 0.95 * confidence * (size - x))
+    # A complete off-axis car spans the near face and part of its side.
+    lateral = y * (depth + 2.0 * confidence) / x
+    if abs(lateral) > MAX_Y:
+      return None
+    return depth, lateral
 
   def turn_hint(self, box, point):
     """Height-only fallback for an existing crossing track on a rise."""
@@ -114,13 +183,20 @@ class Camera:
       return None
     return pos
 
-  def side_view(self, box, point, *, stopped=False):
+  def side_view(self, box, point, *, stopped=False, approaching=False, straight=False):
     """Return a size-based centre for a complete broadside vehicle away from the travel lane."""
-    crossing = stopped and box.score >= 0.70
+    # A driver can still be approaching the line while another car
+    # crosses it. Keep complete, wide silhouettes through the lane centre.
+    near = (straight and point is not None and 8. < point[0] <= 22. and
+            box.score >= .78 and box.y1 - box.y0 > self.f * .066 and
+            box.x1 - box.x0 >= 2.4 * (box.y1 - box.y0))
+    lateral = near or (approaching and point is not None and 22. < point[0] < 85. and
+               box.score >= .60 and box.x1 - box.x0 >= 1.94 * (box.y1 - box.y0))
+    crossing = (stopped and box.score >= 0.70) or lateral
     if box.cls != VEHICLE or box.score < 0.5 or (not crossing and (point is None or abs(point[1]) < 6.0)):
       return None
     w, h = box.x1 - box.x0, box.y1 - box.y0
-    ratio_min = 1.75 if crossing and point is not None and point[0] > 1.6 * self.f / max(h, 1.) * 1.5 else 2.1
+    ratio_min = 1.75 if lateral or crossing and point is not None and point[0] > 1.6 * self.f / max(h, 1.) * 1.5 else 2.1
     # A nearly complete broadside at the frame boundary can seed a track. Confirmation
     # still requires the next observation. Require a full height and a wide silhouette.
     margin = 0 if crossing and w >= 2.4 * h and box.score >= 0.8 else 6
@@ -136,8 +212,11 @@ class Camera:
       return None
     x, y = centre
     # A car crossing on a rise can have a contact point close to or above our horizon.
-    if crossing and 12.0 <= x <= 55.0 and abs(y) <= 24.0 and box.y1 > self.cy:
+    if crossing and (8. if near else 12.) <= x <= 55.0 and abs(y) <= 24.0 and box.y1 > self.cy:
       return x, y
     if point is not None and 10 <= x <= 80 and 6 <= abs(y) <= MAX_Y and 0.45 * point[0] <= x <= 1.6 * point[0]:
+      return x, y
+    if (not stopped and point is not None and box.score >= 0.55 and w >= 2.25 * h and
+        10 <= x <= 75 and 6. <= abs(y) <= MAX_Y and 1.6 * point[0] < x <= 3.5 * point[0]):
       return x, y
     return None

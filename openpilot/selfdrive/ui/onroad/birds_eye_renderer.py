@@ -38,7 +38,7 @@ from openpilot.selfdrive.ui.onroad import birds_eye_math as bem
 from openpilot.selfdrive.ui.onroad.birds_eye_objects import ObjectLayer
 from openpilot.selfdrive.ui.onroad.birds_eye_stats import ViewStats
 from openpilot.starpilot.navigation import scenery as _scenery
-from openpilot.starpilot.render_objects.classes import CYCLIST, HYDRANT, PERSON, STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
+from openpilot.starpilot.render_objects.classes import CYCLIST, PERSON, STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
 from openpilot.starpilot.ui.raylib import native_library_path, rl
 from openpilot.system.ui.lib.shader_polygon import Gradient
 from openpilot.system.ui.widgets import Widget
@@ -282,14 +282,13 @@ EXIT_SIGN_RANGE = (12.0, 400.0)  # m ahead the exit sign is shown
 MAP_LANE_ALPHA = 0.6          # lane lines added from mapd's lane count, beside the model's: fainter, as inferred
 MAP_LANE_PROB = 0.3           # a model lane line this likely counts as a lane the model already shows
 MAP_LANE_AT = 20.0            # m ahead where the room between the model's outer lines and the road edges is measured
-CONTROL_RANGE = (4.0, 190.0)  # m ahead a stop sign, traffic light or yield sign from the map is shown
+CONTROL_RANGE = (4.0, 190.0)  # m ahead a yield sign from the map is shown
 CONTROL_ON_ROAD = 3.0         # m: only those this near a map line heading the car's way (MAP_MATCH_ANGLE): a side
-                              # street's stop sign sits on the side street, before the crossing
+                              # street's yield sign sits on the side street, before the crossing
 CONTROL_PATH_Y = 10.0         # m: and only this near the driving path at that distance (not a cross street or parallel road)
 CONTROL_MERGE = 25.0          # m: points of one kind this close are one intersection (signals on each approach)
 CONTROL_MAX = 2               # at most this many, nearest first
 CONTROL_RECHECK_S = 0.5       # s: which controls are on the car's road is worked out again this often (it barely changes)
-CONTROL_STOP_SNAP = 20.0      # m: a stop sign or light this near the planned stop is drawn at the stop line
 CONTROL_SIGN_M = 2.2          # m: a marker's width on the ground scale, kept between the pixel limits below
 STOP_SIGN_RED = (200, 24, 32)
 YIELD_RED = (210, 30, 40)
@@ -303,8 +302,6 @@ GPU_MAP_ALIGN_RATE = 0.3      # per frame: the GPU map's road catches up with th
 MAP_CELL = 100.0              # m: map lines are drawn in cells this size, only those in front of the car
 MAP_NEAR, MAP_NEAR_STEP = 80.0, 20.0  # m: segments considered when lining the map up, and how often they're re-picked
 MAP_BEHIND = 25.0             # m of map kept behind the camera
-PREVIEW_S = 2.0           # s: the lead preview's horizon (leadsV3 points are at t = 0, 2 .. 10 s)
-PREVIEW_MIN = (1.5, 0.5)  # m: the preview is drawn only once the lead moves this far ahead/behind or across
 # Lines narrower than this many pixels are widened to it: what the far end of the view shows. Near the car the
 # metre widths are wider anyway.
 LANE_MIN_PX = 3.0
@@ -377,13 +374,11 @@ OBJECT_CAR = (164, 173, 186)
 OBJECT_CAR_ALPHA = 0.94
 OBJECT_PERSON = (255, 168, 64)
 OBJECT_CYCLIST = (214, 120, 255)
-OBJECT_HYDRANT = (214, 44, 40)
 OBJECT_LAMPS = ((70, 34, 32), (62, 54, 34), (32, 54, 40))  # unlit: the detector does not know the light's colour yet
 OBJECT_LEAD_GAP = (4.0, 1.6)   # m: a detected car this close to a drawn lead is that lead ...
 OBJECT_LEAD_GAP_PER_M = 0.1    # ... and the camera's range error grows with distance
 OBJECT_BEHIND = 30.0
 PERSON_HEIGHT = 1.7
-PREVIEW_ALPHA = 160
 UNDERGLOW = (0.55, 0.45, 0.9, 85)  # m beyond the ego's body, its blur, its corner rounding, alpha: the path colour, engaged
 BRAKE_GLOW = (0.9, 0.8, 1.1, 70)   # m half length and half width of the red light a braking car throws behind it, blur, alpha
 # The GPU pass's map, styled like a navigation map on black: (fill, edge or None, width scale) by road class. The road
@@ -407,7 +402,7 @@ class BirdsEyeLead:
   v_rel: float
   radar: bool = True
   braking: bool = False                       # radarState aLeadK below LEAD_BRAKE_ACCEL: its tail lights light
-  ahead: tuple[float, float] | None = None    # (dx, dy) m: where the model puts it in PREVIEW_S, relative to now
+  vision_only: bool = False  # radarState can also publish a model estimate with no associated radar return
 
 
 @dataclass(frozen=True)
@@ -436,7 +431,7 @@ class BirdsEyeScene:
   lane_ystds: list = field(default_factory=list)
   edge_ystds: list = field(default_factory=list)
   leads: list[BirdsEyeLead] = field(default_factory=list)
-  model_leads: list = field(default_factory=list)  # bem.model_lead_tracks: (x, y) at t = 0, 2 .. 10 s
+  model_leads: list = field(default_factory=list)  # current (x, y) of qualifying model leads
   steering_deg: float = 0.0
   left_blinker: bool = False
   right_blinker: bool = False
@@ -525,7 +520,7 @@ def model_extras(model, grid) -> ModelExtras:
   action = getattr(model, 'action', None)
   lane_ystds = [_line_ystd(line, grid) for line in list(model.laneLines)[:4]]
   edge_ystds = [_line_ystd(edge, grid) for edge in list(model.roadEdges)[:2]]
-  return ModelExtras(stds, lane_ystds, edge_ystds, curvature, bem.model_lead_tracks(getattr(model, 'leadsV3', []), MODEL_LEAD_PROB),
+  return ModelExtras(stds, lane_ystds, edge_ystds, curvature, _lead_positions(model),
                      bem.lane_change_code(getattr(meta, 'laneChangeState', 0)),
                      bem.lane_change_side(getattr(meta, 'laneChangeDirection', 0)),
                      bool(getattr(meta, 'hardBrakePredicted', False)), bool(getattr(action, 'shouldStop', False)))
@@ -546,38 +541,62 @@ def camera_path_end(lead_d_rel: float | None, draw_distance: float) -> float:
   return float(np.clip(lead_d - min(lead_d * 0.35, 10.0), 0.0, draw_distance))
 
 
+def _lead_positions(model) -> list[tuple[float, float]]:
+  """The display only consumes the current point of the first three hypotheses."""
+  starts = []
+  for i, lead in enumerate(getattr(model, 'leadsV3', ())):
+    if i == 3:
+      break
+    try:
+      if float(lead.prob) >= MODEL_LEAD_PROB:
+        x, y = float(lead.x[0]), float(lead.y[0])
+        if math.isfinite(x) and math.isfinite(y):
+          starts.append((x, y))
+    except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
+      continue
+  return starts
+
+
 def scene_leads(radar_state, model, tracks=None) -> list[BirdsEyeLead]:
-  """Radar leads first, then each confident model lead (leadsV3 prob >= MODEL_LEAD_PROB) where no drawn lead is
-  within 6 m / 2 m of it (the three entries are the lead at three probability horizons, usually one car).
-
-  A radar (radard-fused) lead's lateral position is -yRel and nothing else: it is drawn where radard puts it,
-  unclamped, so a lead changing lanes moves across the lane lines."""
+  """One body per lead. radarState can already contain the first two model hypotheses."""
   if tracks is None:
-    tracks = bem.model_lead_tracks(getattr(model, 'leadsV3', []), MODEL_LEAD_PROB) if model is not None else []
-
-  def ahead(d, y):
-    """The PREVIEW_S step of the model track that starts at this lead, if one does."""
-    for xs, ys in tracks:
-      if xs.size >= 2 and abs(float(xs[0]) - EGO_FRONT - d) < 6.0 and abs(float(ys[0]) - y) < 2.0:
-        step = (float(xs[1] - xs[0]), float(ys[1] - ys[0]))
-        return step if all(math.isfinite(v) for v in step) else None
-    return None
+    tracks = _lead_positions(model) if model is not None else []
 
   leads: list[BirdsEyeLead] = []
+  fused = set()
+  radar_ids = set()
   if radar_state is not None:
-    for lead in (radar_state.leadOne, radar_state.leadTwo):
+    hypotheses = getattr(model, 'leadsV3', ())
+    for slot, lead in enumerate((radar_state.leadOne, radar_state.leadTwo)):
       if lead.present and math.isfinite(lead.dRel) and lead.dRel > 0 and math.isfinite(lead.yRel):
         # radarState yRel is left-positive.
         v_rel, y = float(lead.vRel), -float(lead.yRel)
+        # radard associates each slot independently. Both horizons may select one vehicle.
+        if slot < len(hypotheses) and getattr(lead, 'modelProb', 0.) >= MODEL_LEAD_PROB:
+          hyp = hypotheses[slot]
+          if len(hyp.x) and len(hyp.y) and hyp.prob >= MODEL_LEAD_PROB:
+            dx = abs(float(hyp.x[0]) - EGO_FRONT - lead.dRel)
+            if dx < max(5., 0.25 * lead.dRel) and abs(float(hyp.y[0]) - y) < max(3., 0.08 * lead.dRel):
+              fused.add((float(hyp.x[0]), float(hyp.y[0])))
+        identifier = getattr(lead, 'radarTrackId', -1) if getattr(lead, 'radar', False) else -1
+        if identifier >= 0 and identifier in radar_ids:
+          continue
+        if identifier >= 0:
+          radar_ids.add(identifier)
+        if any(abs(l.d_rel - lead.dRel) < LEAD_LENGTH * 0.8 and abs(l.y - y) < LEAD_WIDTH * 0.8 for l in leads):
+          continue
         a_lead = getattr(lead, 'aLeadK', math.nan)
         braking = isinstance(a_lead, (int, float)) and math.isfinite(a_lead) and a_lead < LEAD_BRAKE_ACCEL
         leads.append(BirdsEyeLead(float(lead.dRel), y, v_rel if math.isfinite(v_rel) else 0.0, radar=True,
-                                  braking=braking, ahead=ahead(float(lead.dRel), y)))
-  for xs, ys in tracks:
-    d, y = float(xs[0]) - EGO_FRONT, float(ys[0])
+                                  braking=braking,
+                                  vision_only=getattr(lead, "radar", None) is False and getattr(lead, "radarTrackId", -1) == -1))
+  for x, y in tracks:
+    if (x, y) in fused:
+      continue
+    d = x - EGO_FRONT
     if d > 0 and not any(abs(o.d_rel - d) < 6.0 and abs(o.y - y) < 2.0 for o in leads):
       # leadsV3 speed is absolute; without ego speed here the closing rate is unknown.
-      leads.append(BirdsEyeLead(d, y, math.nan, radar=False, ahead=ahead(d, y)))
+      leads.append(BirdsEyeLead(d, y, math.nan, radar=False))
   return leads
 
 
@@ -629,6 +648,18 @@ def _arrow(x: float, y: float, heading: float, bend: float, length: float, rgba)
                       (ex - nx * head / 2, ey - ny * head / 2)]), rgba)]
 
 
+@dataclass
+class _Approach:
+  anchor: object
+  points: np.ndarray
+  correction: tuple[float, float]
+  since: float
+  seen: float
+  checked: float
+  opacity: float = 0.
+  distance: float = 0.
+
+
 class MapCells(NamedTuple):
   centres: np.ndarray       # (K, 2) north/east of each cell's centre
   radii: np.ndarray         # (K,) reach of each cell's lines from its centre
@@ -636,6 +667,51 @@ class MapCells(NamedTuple):
   keep: list                # the vertex buffers the ops point into
   cell_of: np.ndarray       # (N,) the cell of each entry of calls
   calls: list               # every layer's (draw call, vertices, count, layer key) flattened, in draw order
+  minor: np.ndarray | None = None
+
+
+def _street_returns(lines):
+  """Round inside curbs at unambiguous residential T junctions, once per tile."""
+  from openpilot.starpilot.ui.birds_eye_map import STREET, WIDTHS
+  streets = [np.asarray(line, dtype=np.float64) for cls, line in lines if cls == STREET and len(line) >= 2]
+  if len(streets) < 2:
+    return
+  half = WIDTHS[STREET] / 2
+  radius = 3. * half  # class-based estimate, like the road width
+  a = np.concatenate([line[:-1] for line in streets])
+  b = np.concatenate([line[1:] for line in streets])
+  span = np.linalg.norm(b - a, axis=1)
+  long = span > 2. * (half + radius)
+  if not long.any():
+    return
+  start, unit, length = a[long], (b - a)[long] / span[long, None], span[long]
+  mix = np.linspace(0., 1., 13)[:, None]
+  for line in streets:
+    for tip, end in ((line[0], line[1]), (line[-1], line[-2])):
+      reach = math.hypot(*(end - tip))
+      if reach < half + radius:
+        continue
+      u = (end - tip) / reach
+      rel = tip - start
+      along = np.einsum('ij,ij->i', rel, unit)
+      across = rel[:, 0] * unit[:, 1] - rel[:, 1] * unit[:, 0]
+      candidates = np.flatnonzero((np.abs(across) <= 1.25) & (np.abs(unit @ u) < .20)
+                                  & (along > half + radius) & (length - along > half + radius))
+      if len(candidates) != 1:
+        continue
+      i = candidates[0]
+      axis = unit[i]
+      distance = -across[i] / (u[0] * axis[1] - u[1] * axis[0])
+      joint = tip + u * distance
+      for v in (axis, -axis):
+        dot = float(u @ v)
+        tangent = (half + radius) * math.sqrt((1. + dot) / (1. - dot))
+        if tangent > min(reach - distance, along[i], length[i] - along[i]) - 1.5:
+          continue
+        centre = joint + (half + radius) * (u + v) / math.sqrt(1. - dot * dot)
+        normals = joint + tangent * (u + mix * (v - u)) - centre
+        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+        yield STREET, joint, centre + normals * radius, centre + normals * (radius - MAP_EDGE_WIDTH)
 
 
 def _map_cells(anchor) -> MapCells:
@@ -653,6 +729,12 @@ def _map_cells(anchor) -> MapCells:
       cell = tuple(np.floor(dense[lo:hi].mean(axis=0) / MAP_CELL).astype(int).tolist())
       pieces.setdefault(cell, {}).setdefault(road_class, []).append((dense[lo:hi], left[lo:hi], right[lo:hi]))
       pieces[cell].setdefault(MAP_EDGE_KEY + road_class, []).append((dense[lo:hi], edge_left[lo:hi], edge_right[lo:hi]))
+  for cls, joint, arc, curb in _street_returns(anchor.lines):
+    cell = tuple(np.floor(joint / MAP_CELL).astype(int).tolist())
+    fan = np.broadcast_to(joint, arc.shape)
+    group = pieces.setdefault(cell, {})
+    group.setdefault(cls, []).append((arc, fan, arc))
+    group.setdefault(MAP_EDGE_KEY + cls, []).append((curb, fan, curb))
   cells = sorted(pieces)
   centres = (np.array(cells, dtype=np.float64).reshape(-1, 2) + 0.5) * MAP_CELL
   radii = np.array([max(float(np.abs(np.concatenate([p[0] for ps in pieces[c].values() for p in ps]) - centre).max()) * math.sqrt(2), 1.0)
@@ -676,7 +758,9 @@ def _map_cells(anchor) -> MapCells:
     layers.append((road_class, layer))
   cell_of = np.array([i for _, layer in layers for i, _ in layer], dtype=np.int32)
   calls = [(func, ptr, n, key) for key, layer in layers for _, (func, ptr, n) in layer]
-  return MapCells(centres, radii, layers, keep, cell_of, calls)
+  from openpilot.starpilot.ui.birds_eye_map import MINOR, segments_of
+  minor = segments_of([(cls, line) for cls, line in anchor.lines if cls == MINOR])
+  return MapCells(centres, radii, layers, keep, cell_of, calls, minor)
 
 
 class MapMesh(NamedTuple):
@@ -699,6 +783,12 @@ def _map_mesh(anchor) -> MapMesh:
       curbs.setdefault(road_class, []).append(beg.ribbon(bem.strip_points(*_ribbon(dense, half + MAP_EDGE_WIDTH)), _rgba(edge, 255)))
     fills.setdefault(road_class, []).append(beg.ribbon(bem.strip_points(*_ribbon(dense, half)), _rgba(fill, 255)))
   # Every curb first (minor first), then every asphalt fill, so crossings join cleanly.
+  for cls, joint, arc, curb in _street_returns(anchor.lines):
+    fill, edge, _ = GPU_MAP_STYLE[cls]
+    fan = np.broadcast_to(joint, arc.shape)
+    if edge is not None:
+      curbs.setdefault(cls, []).append(beg.ribbon(bem.strip_points(fan, curb), _rgba(edge, 255)))
+    fills.setdefault(cls, []).append(beg.ribbon(bem.strip_points(fan, arc), _rgba(fill, 255)))
   ordered = [p for c in sorted(curbs, reverse=True) for p in curbs[c]] + [p for c in sorted(fills, reverse=True) for p in fills[c]]
   return MapMesh(beg.join(ordered))
 
@@ -1177,8 +1267,42 @@ class BirdsEyeRenderer(Widget):
     self._blended: tuple = (None, None, None)
     self._map_placed: list = []
     self.objects = ObjectLayer()
+    self._lead_matches = {}
+    self._lead_cars = set()
+    self._vehicle_history = {}
+    self._range_scale = {}
+    self._closing_since = {}
+    self._turn_offsets = {}
+    self._body_angles = {}
+    self._parked_bodies = {}
+    self._lot_until = -math.inf
+    self._aisle_until = -math.inf
+    self._lot_yaw = 0.
+    self._driveways = {}
+    self._profiles = {}
+    self._end_cars = {}
+    self._end_distance = None
+    self._parking_visibility = {}
+    self._street_span = None
+    self._shoulder_sample = None
+    self._road_shoulder = bef.SHOULDER
+    self._fill_state = None
+    self._fill_amount = 0.
+    self._fill_width = 0.
+    self._display_ranges = {}
+    self._divider = None
+    self._curb_cars = {}
+    self._car_visibility = {}
+
+    self._aisle = None
+    self._stalls = {}
+    self._lead_hint = None
+    self._approach = None
+    self._exit_width = None
+    self._exit_at = -math.inf
+    self._along = (0., 0.)
+    self._street_fit = None
     self._object_cars: list = []
-    self._control_xy: list = []
     self._profile_file = os.getenv('BIRDS_EYE_PROFILE')
     self._frame_times = []
     self.stats = ViewStats()
@@ -1487,6 +1611,10 @@ class BirdsEyeRenderer(Widget):
     dt = 0.0 if self._camera_time is None else min(0.1, max(0.0, now - self._camera_time))
     self._camera_time = now
     target = max(-0.03, min(0.03, 0.18 * self._heading_at(self.scene, min(35.0, 0.4 * x_max)))) if self.scene.valid else 0.0
+    # At a stop, the distant path changes with each prediction. Looking into
+    # those bends while stationary rocks the car on screen.
+    weight = min(1., max(0., ((self.scene.v_ego or 0.) - 3.) / 7.))
+    target *= weight * weight * (3. - 2. * weight)
     self._camera_yaw += (target - self._camera_yaw) * -math.expm1(-dt / 1.0)
     yaw = round(self._camera_yaw, 3)
     key = (float(rect.x), float(rect.y), float(rect.width), float(rect.height), x_max, self.config, yaw)
@@ -1516,8 +1644,6 @@ class BirdsEyeRenderer(Widget):
     try:
       scene = self.scene
       leads = self._lead_poses(scene, view)
-      self._object_cars = self._object_car_poses(scene, view, leads)
-      self._control_xy = []
       gp = _gpu_pass() if self.gpu_render else None
       self.stats.mark("setup")
       if gp is not None:
@@ -1529,6 +1655,8 @@ class BirdsEyeRenderer(Widget):
       saved = _begin_ground(view)
       try:
         route = self._map(scene, view.x_max, tiles=True)
+        self._lead_hint = self._unconfirmed_at_junction(scene, leads)
+        self._object_cars = self._object_car_poses(scene, view, leads)
         self.stats.mark("map")
         if scene.valid:
           self._update_throttle(scene)
@@ -1545,9 +1673,9 @@ class BirdsEyeRenderer(Widget):
           _run(path.curve_edge)
           _run(self._marks(scene, reference, path))
         _run(self._lane_change_ghost(scene))
-        _run(self._under_cars(leads))
-        _run(self._lead_previews(scene, leads))
-        _run(self._shadows([pose for _, pose in leads]))
+        bodies = leads if self._lead_hint is None else []
+        _run(self._under_cars(bodies))
+        _run(self._shadows([pose for _, pose in bodies]))
         self._ego_ground()
       finally:
         _end_ground(saved)
@@ -1587,7 +1715,9 @@ class BirdsEyeRenderer(Widget):
 
   def _draw_gpu(self, gp: beg.GpuPass, scene, rect, view, reference, leads) -> None:
     """Draw the model road, navigation guidance and cars, then the screen-space signs."""
+    self._lead_hint = None
     self._gpu_route = self._map(scene, view.x_max)
+    self._object_cars = self._object_car_poses(scene, view, leads)
     modelview, outer = _matrix_array(_raw.rlGetMatrixModelview()), _matrix_array(_raw.rlGetMatrixTransform())
     if np.allclose(outer, modelview):
       outer = np.eye(4)
@@ -1754,7 +1884,7 @@ class BirdsEyeRenderer(Widget):
 
   def _gpu_ground(self, gp: beg.GpuPass, scene, reference, leads):
     """Everything on the road as one strip in the stream buffer, in painter's order: the route, the road, its
-    lines, the path's halo and the path, the marks on it, the lane-change ghost, lead previews, shadows, tyres."""
+    lines, the path's halo and the path, the marks on it, the lane-change ghost, shadows, tyres."""
     parts = [self._gpu_road(scene, reference)] if scene.valid else []
     parts.append(self._gpu_part('route', self._gpu_route, _op_vertices))
     if scene.valid:
@@ -1765,10 +1895,6 @@ class BirdsEyeRenderer(Widget):
       parts.append(beg.join(_op_vertices(self._marks(scene, reference, SimpleNamespace(end=path[3] if path else None)))))
     parts.append(self._gpu_part('ghost', self._lane_change_ghost(scene), _op_vertices))
     a = self.opacity
-    body = (LEAD_LENGTH / 2, LEAD_WIDTH / 2, SHADOW_RADIUS)
-    for x, y, px, py, heading, rgb in self._preview_places(scene, leads):
-      parts += [beg.fan(self._preview_link(x, y, px, py), _rgba(rgb, 90 * a)),
-                beg.shape_quad(px, py, heading, body, _rgba(rgb, PREVIEW_ALPHA * a), beg.OUTLINE, reach=0.2)]
     ego = (EGO_FRONT - EGO_LENGTH / 2, 0.0, 0.0)
     if scene.engaged:  # the car floats on a glow of the path's colour
       grow, blur, radius, alpha = UNDERGLOW
@@ -1923,7 +2049,9 @@ class BirdsEyeRenderer(Widget):
       self._eased.pop('map_fuse', None)
       return scene
     arrays = (scene.grid, *scene.lanes, *scene.edges)
-    key = tuple(map(id, arrays))
+    # Map odometry advances between model frames. Use the same pose as the tiles.
+    pose_key = tuple((id(anchor), tuple(pose)) for anchor, pose in self._map_placed)
+    key = tuple(map(id, arrays)), self._map_shift, pose_key
     if self._fused[0] != key:
       self._fused = key, self._fuse_geometry(scene), arrays
     geometry = self._fused[1]
@@ -1963,6 +2091,24 @@ class BirdsEyeRenderer(Widget):
         parts.append(segments[(x.max(axis=1) > -20.0) & (x.min(axis=1) < reach) & (np.abs(y).min(axis=1) < reach)])
     return np.concatenate(parts)
 
+  def _road_handoff(self, reach, share):
+    """End the straight camera overlay at a confirmed T. Keep the mapped junction underneath."""
+    if (self.gpu_render or not self._map_locked or self._map_vis < .9 or self._divider is not None or
+        len(self._map_segments) < 2):
+      return reach, share
+    shift, turn = self._map_shift
+    c, s = math.cos(turn), math.sin(turn)
+    roads = self._map_segments @ np.array([[c, s], [-s, c]]) + [0., shift]
+    end = self._street_end(roads.tolist(), limit=140.)
+    if end is None:
+      return reach, share
+    # The minimum model draw distance can carry the fill and markings
+    # through the far curb. Fade them into the tile before the junction.
+    stop = math.floor((end - 2.5) * 4.) / 4.
+    if stop >= reach:
+      return reach, share
+    return stop, min(share, 4. / stop)
+
   def _road_draw(self, scene, reference: Reference) -> RoadDraw:
     """Road, edges and lane lines; rebuilt only when the geometry, the draw distance, the width reference or a
     setting changes. The camera is not part of the key: the ops are in meters."""
@@ -1971,19 +2117,91 @@ class BirdsEyeRenderer(Widget):
     share = 0.0
     if ROAD_SOFT_ENDS:
       reach, share = self._road_fade(scene, reach)
+    reach, share = self._road_handoff(reach, share)
     self._map_lane_count = self._map_lanes()
     style = self.road_style
     arrays = (scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds,
               *scene.lane_ystds, *scene.edge_ystds)
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
-           scene.lat_active, scene.lane_centering_direction, self._map_lane_count, share)
+           scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None, self._road_shoulder, self._fill_width, self._fill_amount, share)
     return self._cached('road', key, lambda: self._build_road(scene, reference, reach, share), keep=arrays)
+
+  def _measured_street(self, scene):
+    """Keep the observed parking width on a stable, straight two-way street."""
+    if (self.gpu_render or not self._map_locked or self._map_vis < .9 or self._divider is not None
+        or not scene.valid or (scene.v_ego or 0.) >= 15. or scene.draw_distance < 18. or
+        len(scene.edges) != 2 or len(scene.edge_stds) != 2 or not all(0. <= v < 1.25 for v in scene.edge_stds)):
+      return None
+    left, right = (np.interp([2., 10., 18.], scene.grid, a) for a in scene.edges)
+    span = right - left
+    if not (np.all(left < -1.) and np.all(right > 1.) and np.all((7.5 < span) & (span < 12.)) and np.ptp(span) < 1.6):
+      return None
+    mid = .5 * (left + right)
+    heading = math.atan2(mid[2] - mid[0], 16.)
+    if abs(heading) > .18 or not self._supports_exit(mid[1], heading):
+      return None
+    return float(np.mean(span))
+
+  def _shoulder(self):
+    """Ease a short narrowing of the pavement. The measured edge lines stay visible."""
+    span = self._street_span
+    now = self.clock()
+    if span is None:
+      self._shoulder_sample = None
+      return bef.SHOULDER
+    stamp, width = self._shoulder_sample or (now, span)
+    if 0. < now - stamp <= .25:
+      width = max(span, width - .2 * (now - stamp))
+    else:
+      width = span
+    self._shoulder_sample = now, width
+    return bef.SHOULDER + min(.6, .5 * (width - span))
+
+  def _update_fill(self, scene):
+    """Ease only the extra surface over the map. Markings keep their own confidence."""
+    self._fill_amount = self._fill_width = 0.
+    if (self.gpu_render or not self._map_locked or self._map_vis < .9 or not scene.valid or
+        len(scene.edges) != 2 or len(scene.edge_stds) != 2 or (scene.v_ego or 0.) > 18.):
+      self._fill_state = None
+      return
+    now = self.clock()
+    a, b = (float(np.interp(9., scene.grid, e)) for e in scene.edges)
+    span = b - a
+    if not (a < -.5 and b > .5 and 4. < span < 15.):
+      self._fill_state = None
+      return
+    good = self._street_span is not None or max(scene.edge_stds) < .6
+    if self._fill_state is None and not good:
+      return
+    stamp, last, width, amount = self._fill_state or (now, now, span, 0.)
+    dt = now - stamp
+    if dt < 0. or dt > .30:
+      self._fill_state = None
+      return
+    if good:
+      last = now
+      width += max(-1.35 * dt, min(1.35 * dt, (span - width) * -math.expm1(-dt / .48)))
+    delta = dt / .52
+    amount = min(1., amount + delta) if now - last <= .33 else max(0., amount - delta)
+    self._fill_state = (now, last, width, amount) if good or amount > 0. else None
+    self._fill_amount = amount
+    self._fill_width = width
 
   def _road_pair(self, scene) -> list:
     """Fill the span between the outermost confident lane markings, or the road edges while the map is shown."""
-    if self._map_vis > 0.0 and len(scene.edges) == 2 and len(scene.edge_stds) >= 2 and max(scene.edge_stds[:2]) < 0.6:
+    if self._fill_state is not None and self._fill_width > 0. and len(scene.edges) == 2:
+      left, right = scene.edges
+      mid = (left + right) * .5
+      # Absorb short width changes from an occluded curb. Leave openings
+      # and the lane lines themselves alone.
+      half = .5 * np.clip(right - left, self._fill_width - .35, self._fill_width + .35) + self._road_shoulder
       stds = self._ystds(scene.edge_ystds, 2)
-      return [(scene.edges[0] - bef.SHOULDER, stds[0]), (scene.edges[1] + bef.SHOULDER, stds[1])]
+      return [(mid - half, stds[0]), (mid + half, stds[1])]
+    if (self._map_vis > 0.0 and len(scene.edges) == 2 and len(scene.edge_stds) >= 2
+        and (max(scene.edge_stds[:2]) < 0.6 or self._street_span is not None)):
+      stds = self._ystds(scene.edge_ystds, 2)
+      shoulder = self._road_shoulder if self._street_span is not None else bef.SHOULDER
+      return [(scene.edges[0] - shoulder, stds[0]), (scene.edges[1] + shoulder, stds[1])]
     visible = [i for i, prob in enumerate(scene.lane_probs[:len(scene.lanes)]) if prob >= LANE_HEADING_PROB]
     if len(visible) < 2:
       return []
@@ -2104,7 +2322,8 @@ class BirdsEyeRenderer(Widget):
         yb = np.interp(xs, grid[ok_b], b[ok_b]) if np.count_nonzero(ok_b) >= 2 else np.full(xs.shape, np.nan)
         road_ops = self._faded_strips(np.stack((xs, ya), axis=1), np.stack((xs, yb), axis=1), ok & np.isfinite(yb),
                                       bem.alpha_groups(bem.taper(xs, end, fade), LINE_ALPHA_STEP), ROAD,
-                                      (255 if self._map_vis >= 1.0 else 215) * self.opacity)
+                                      (255 if self._map_vis >= 1.0 else 215) * self.opacity *
+                                      (self._fill_amount if self._fill_width > 0. else 1.))
     # Lines with the same rows (the usual case: one model frame, one end) share one ribbon pass.
     styles = self._line_styles(scene)
     rows = [bem.line_rows(grid, line[0], min(reach, bem.std_end(grid, line[5])), start, TAIL_STEP, top, share) for line in styles]
@@ -2135,6 +2354,18 @@ class BirdsEyeRenderer(Widget):
   def _faded_strips(left, right, valid, groups, rgb, alpha) -> list:
     """Strip ops for one ribbon: rows in the constant-alpha groups of its soft end (bem.alpha_groups), each split
     at gaps."""
+    # Continuous ribbons need one validity check for the whole line. Keep
+    # the points alive alongside the draw calls, just as _strips does.
+    if valid.all():
+      points = np.ascontiguousarray(bem.strip_points(left, right), dtype=np.float32)
+      base = points.ctypes.data
+      stride = 4 * points.itemsize
+      draw = _raw.DrawTriangleStrip
+      ops = [(draw, base + stride * lo, 2 * (hi - lo), _ccolor((*rgb, f * alpha)))
+             for lo, hi, f in groups if hi - lo >= 2 and f * alpha >= 1.0]
+      if ops:
+        ops.append((_keep, points))
+      return ops
     runs, colors = [], []
     for s, e, f in groups:
       if f * alpha < 1.0:
@@ -2519,9 +2750,8 @@ class BirdsEyeRenderer(Widget):
     self.text.draw(text, size, round(box.x + pad), round(box.y + pad), _color((255, 255, 255), 255 * a))
 
   def _control_places(self, scene, view) -> list:
-    """[(class, x)] of the map's stop signs and yield signs on the car's own road ahead, one per
-    intersection, nearest first. Placed with the map's alignment, like the buildings."""
-    from openpilot.starpilot.navigation.building_tiles import TRAFFIC_SIGNALS
+    """Mapped yields on this road, nearest first. Stops and signals come only from the camera."""
+    from openpilot.starpilot.navigation.building_tiles import YIELD_SIGN
     underlay = self.map_underlay
     if underlay is None or self._map_vis <= 0.0 or getattr(underlay, 'buildings', None) is None:
       return []
@@ -2549,13 +2779,18 @@ class BirdsEyeRenderer(Widget):
       held = self._control_masks.get(id(mesh))
       now = self.clock()
       if held is None or held[0] is not mesh or now - held[1] > CONTROL_RECHECK_S:
-        raw = to_car(controls[:, 1:3], *pose)  # the frame the map segments are in
-        held = self._control_masks[id(mesh)] = (mesh, now, point_segment_distance(raw, roads) <= CONTROL_ON_ROAD)
-      on_road = held[2]
-      xy = to_car(controls[:, 1:3], *pose, lateral, turn)
-      for index, (cls, (x, y), ok) in enumerate(zip(controls[:, 0].astype(int), xy, on_road, strict=True)):
-        if cls != TRAFFIC_SIGNALS and ok and CONTROL_RANGE[0] + EGO_FRONT < x < far and abs(y - self._lateral_at(scene, x)) <= CONTROL_PATH_Y:
-          found.append((float(x), int(cls), float(y), (id(mesh), index)))
+        indices = np.flatnonzero(controls[:, 0] == YIELD_SIGN)
+        if len(indices):
+          raw = to_car(controls[indices, 1:3], *pose)
+          indices = indices[point_segment_distance(raw, roads) <= CONTROL_ON_ROAD]
+        held = self._control_masks[id(mesh)] = (mesh, now, indices)
+      indices = held[2]
+      if not len(indices):
+        continue
+      xy = to_car(controls[indices, 1:3], *pose, lateral, turn)
+      for index, (x, y) in zip(indices, xy, strict=True):
+        if CONTROL_RANGE[0] + EGO_FRONT < x < far and abs(y - self._lateral_at(scene, x)) <= CONTROL_PATH_Y:
+          found.append((float(x), YIELD_SIGN, float(y), (id(mesh), int(index))))
     out: list = []
     for x, cls, y, key in sorted(found):
       if not any(c == cls and abs(x - px) < CONTROL_MERGE for c, px, _, _ in out):
@@ -2580,6 +2815,8 @@ class BirdsEyeRenderer(Widget):
     held = getattr(self, '_tiles_held', None)
     if held is None or held[0] != now or held[1] is not underlay:
       held = self._tiles_held = (now, underlay, underlay.buildings())
+    if self._along != (0., 0.):
+      return [(mesh, self._aligned_pose(pose)) for mesh, pose in held[2]]
     return held[2]
 
   def _place_list(self, view) -> list:
@@ -2694,13 +2931,12 @@ class BirdsEyeRenderer(Widget):
       self.text.draw("STOP", size, round(cx - w / 2), round(cy - h / 2), _color((255, 255, 255), 255 * alpha))
 
   def _traffic_controls(self, scene, rect, view) -> None:
-    """Only stop and yield signs come from the map. Signal heads require camera observations."""
-    from openpilot.starpilot.navigation.building_tiles import STOP_SIGN, YIELD_SIGN
+    """Only draw yield signs from the map, including when the detector is offline."""
+    from openpilot.starpilot.navigation.building_tiles import YIELD_SIGN
     a = self.opacity * self._map_vis
     font = self._font_size(rect)
-    self._control_xy = []
     for cls, x, y, _ in reversed(self._control_places(scene, view)):
-      if cls not in (STOP_SIGN, YIELD_SIGN) or x > view.x_max:
+      if cls != YIELD_SIGN or x > view.x_max:
         continue
       if abs(y - self._lateral_at(scene, x)) < 2.0:
         y = self._lateral_at(scene, x) + 3.5
@@ -2708,28 +2944,963 @@ class BirdsEyeRenderer(Widget):
       if marker is None:
         continue
       cx, cy, px = marker
-      if cls == STOP_SIGN:
-        self._control_xy.append((False, x, y))
-        self._stop_face(cx, cy, px, a)
-      else:  # yield: a red-rimmed triangle, point down
-        r = px * 0.6
-        top, left, right = (cx - r, cy - r * 0.5), (cx + r, cy - r * 0.5), (cx, cy + r * 0.9)
-        rl.draw_triangle(rl.Vector2(*left), rl.Vector2(*top), rl.Vector2(*right), _color(YIELD_RED, 255 * a))
-        k, mid = 0.55, (cx, cy - r * 0.03)
-        inner = [rl.Vector2(mid[0] + (p[0] - mid[0]) * k, mid[1] + (p[1] - mid[1]) * k) for p in (left, top, right)]
-        rl.draw_triangle(*inner, _color((255, 255, 255), 255 * a))
+      r = px * 0.6
+      top, left, right = (cx - r, cy - r * 0.5), (cx + r, cy - r * 0.5), (cx, cy + r * 0.9)
+      rl.draw_triangle(rl.Vector2(*left), rl.Vector2(*top), rl.Vector2(*right), _color(YIELD_RED, 255 * a))
+      k, mid = 0.55, (cx, cy - r * 0.03)
+      inner = [rl.Vector2(mid[0] + (p[0] - mid[0]) * k, mid[1] + (p[1] - mid[1]) * k) for p in (left, top, right)]
+      rl.draw_triangle(*inner, _color((255, 255, 255), 255 * a))
 
   # ---- detected objects -------------------------------------------------------------------------
 
+  @staticmethod
+  def _divided_exit(segments, shift, turn):
+    """Find two long, adjacent carriageways sharing a junction, in the tile drawing frame."""
+    if len(segments) < 2:
+      return None
+    c, s = math.cos(turn), math.sin(turn)
+    pair = segments @ np.array([[c, s], [-s, c]]) + [0., shift]
+    pair = pair[np.abs(pair[:, 0, 0] - pair[:, 1, 0]) > 65.]
+    lines = []
+    for (x, y), (u, v) in pair.tolist():
+      if u < x:
+        x, y, u, v = u, v, x, y
+      if x > 6. or u < 40.:
+        continue
+      slope = (v - y) / (u - x)
+      if abs(slope) < 1.15:
+        lines.append((y - slope * x, slope, x, u))
+    matches = []
+    for near, angle, start, end in lines:
+      if abs(near) > 5.:
+        continue
+      for far, slope, lo, hi in lines:
+        if not 10. <= (near - far) / math.hypot(1., angle) <= 16. or abs(angle - slope) > .045:
+          continue
+        # Do not join two unrelated streets. Both roads must begin on
+        # the same cross street and remain separated down their length.
+        if abs(start + angle * (near + angle * start) - lo - angle * (far + slope * lo)) > 9.:
+          continue
+        if not 9.5 < (near - far + (angle - slope) * 60.) / math.hypot(1., angle) < 18.:
+          continue
+        matches.append((near, angle, far, slope, max(start, lo) + 7., min(end, hi) - 7.))
+    return matches[0] if len(matches) == 1 else None
+
+  def _median_ops(self, x_max):
+    """Edge the existing map gap. Leave the junction open and the travel surfaces unchanged."""
+    if self._divider is None:
+      return []
+    near, angle, far, slope, lo, hi = self._divider
+    start, end = max(-5., lo), min(x_max, hi)
+    if end - start < 6.:
+      return []
+    x = np.array([start, start + .35, start + 1., end - 1., end - .35, end])
+    taper = np.minimum(1., np.sqrt(np.clip(np.minimum(x - lo, hi - x), 0., 1.)))
+    top = near + x * angle - 3.8 * math.hypot(1., angle)
+    bottom = far + x * slope + 3.8 * math.hypot(1., slope)
+    centre = .5 * (top + bottom)
+    half = np.clip(.5 * (top - bottom), 0., 2.3) * taper
+    strength = min(1., max(0., (1.15 - abs(angle)) * 3.)) * self.opacity * self._map_vis
+    def band(w, color):
+      strip = np.stack((np.column_stack((x, centre - w)), np.column_stack((x, centre + w))), axis=1)
+      return _strip(strip.reshape(-1, 2), _rgba(color, 255. * strength))
+    return [band(half, (104, 107, 116)), band(np.maximum(0., half - .22), (42, 46, 50))]
+
+  @staticmethod
+  def _cross_street(o, roads, pose):
+    """Intersect a moving car's bearing with a unique transverse street in the drawing frame."""
+    if not (abs(o.crossing) == 1. and 4. < abs(o.vy) < 23. and o.score >= .55
+            and 15. < o.x < 80. and abs(o.vx) < 3. and o.vy * o.crossing > 0.):
+      return pose
+    ray = o.y / o.x
+    if abs(ray) > 1.8:
+      return pose
+    matches = []
+    for (x, y), (u, v) in roads:
+      if abs(v - y) < 15. or abs(x - u) > .32 * abs(v - y):
+        continue
+      slope = (u - x) / (v - y)
+      # Right hand traffic. Leave room for both curbs and avoid extrapolating through a T.
+      intercept = x - slope * y - o.crossing * 1.35 * math.hypot(1., slope)
+      depth = intercept / (1. - slope * ray)
+      if (abs(depth - o.x) < min(14., .26 * o.x) and
+          min(y, v) - 2. < depth * ray < max(y, v) + 2.):
+        matches.append((depth, depth * ray, math.atan2(o.crossing, slope * o.crossing)))
+    if not matches or any(abs(p[0] - matches[0][0]) > 2. for p in matches):
+      return pose
+    return min(matches, key=lambda p: abs(p[0] - o.x))
+
+  def _opposite_pose(self, o, x, y, heading):
+    """Use a supported group across a mapped median during the exit from a turn."""
+    if (self._divider is None or o.side or o.crossing or o.ray is None or o.score < .56 or o.unseen > .55
+        or not 1. < x < 90. or o.vx > 4. or abs(o.vy) > 4.):
+      return x, y, heading
+    near, angle, far, slope, lo, hi = self._divider
+    if abs(angle) > .35 or not lo < x < hi or y > -5. or o.ray > -.12:
+      return x, y, heading
+    offset = y - (far + slope * x)
+    if not -3.4 < offset < 5. + .075 * x:
+      return x, y, heading
+    # A single parked vehicle on the far shoulder is insufficient.
+    group = any(p.cls == VEHICLE and p.track_id != o.track_id and p.score >= .6 and p.unseen < .36
+                and not p.side and not p.crossing and p.vx < 3. and 5. < abs(o.x - p.x) < 38.
+                and p.y < -5. and abs(p.y - y - slope * (p.x - x)) < 5. for p in self.objects.shown)
+    if not group and math.cos(heading) > -.90 and o.vx > -3.:
+      return x, y, heading
+    # Depth already incorporates the angular range correction. Do not
+    # apply it a second time. Bound corrections in road coordinates.
+    now = self.clock()
+    along = x * math.hypot(1., slope)
+    stamp, old = self._display_ranges.get(o.track_id, (now, along))
+    if 0. < now - stamp <= .25 and abs(along - old) < 10.:
+      along = min(along, old)
+      x = along / math.hypot(1., slope)
+    self._display_ranges[o.track_id] = now, along
+    edge = max(-1.9, min(1.9, offset))
+    return x, far + slope * x + edge, math.atan(slope) + math.pi
+
+  def _flow_supported(self, obj, segments):
+    """Resolve a new ambiguous nose from established oncoming traffic on a divided road."""
+    if (obj.track_id in self._lead_cars or obj.vx > 4. or obj.unseen > .25 or obj.score < .7 or
+        not 20. < obj.x < 65. or abs(obj.y) < 5. or obj.side or obj.crossing):
+      return False
+    for (x0, y0), (x1, y1) in segments:
+      if abs(x1 - x0) < 1. or (obj.x - x0) * (obj.x - x1) > 0.:
+        continue
+      slope = (y1 - y0) / (x1 - x0)
+      centre = y0 + slope * (obj.x - x0)
+      # A bad size estimate changes both components along the same camera ray.
+      # Remove that radial term. A parked car has no independent angular motion.
+      ray = obj.y / obj.x
+      if abs(slope - ray) < 0.10 or (obj.vy - ray * obj.vx) / (slope - ray) > -3.:
+        continue
+      if (abs(slope) > 0.30 or abs(centre - obj.y) > 4.4 or abs(centre) < 7.
+          or not any(p.cls == VEHICLE and p.track_id != obj.track_id and p.vx < -5. and abs(p.vy - slope * p.vx) < 3.
+                     and p.score > .7 and p.unseen < .25 and 5. < obj.x - p.x < 40.
+                     and abs(p.y - centre - slope * (p.x - obj.x)) < 4. for p in self.objects.shown)):
+        continue
+      for (a, b), (c, d) in segments:
+        if abs(c - a) < 1. or (obj.x - a) * (obj.x - c) > 0.:
+          continue
+        dy = (d - b) / (c - a)
+        y = b + dy * (obj.x - a)
+        if abs(y) < 4. and 8. < abs(y - centre) < 22. and abs(dy - slope) < .08:
+          return True
+    return False
+
+  def _parallel_range(self, obj, x, y, heading, segments, *, supported=False):
+    """Refine uncertain monocular range along the bearing. Never change lanes or turn a track from map data."""
+    if len(segments) == 0 or (obj.vx >= -2.8 and not supported) or abs(y) < 4. or obj.score < 0.65 or not 6. < x < 65.:
+      return 1.
+    roads = []
+    for (x0, y0), (x1, y1) in segments:
+      if (x0 - x) * (x1 - x) > 0. or abs(x1 - x0) < 1.:
+        continue
+      slope = (y1 - y0) / (x1 - x0)
+      if abs(slope) <= 0.35:
+        roads.append((y0 + slope * (x - x0), slope))
+    if len(roads) < 2:
+      return 1.
+    centre, slope = min(roads, key=lambda p: abs(p[0] - y))
+    if (abs(centre - y) > 5. or y * centre <= 0. or
+        math.cos(heading - math.atan(slope)) > -0.95):
+      return 1.
+    if not any(abs(a) < 4. and 8. < abs(a - centre) < 22. and abs(b - slope) < 0.08 for a, b in roads):
+      return 1.
+    # Adjust only the range when a ray can intersect this road. Reject nearly
+    # parallel rays and projections that would cross the camera centreline.
+    gap = abs(centre - y)
+    leverage = y - slope * x
+    if y * leverage <= 0. or abs(leverage) < 3. or gap < 1.6:
+      return 1.
+    weight = min(1., (5. - gap) / 0.8, max(0., (x - 6.) / 5.))
+    limit = 0.26 if abs(y) < abs(centre) else -0.14
+    return 1. + weight * math.copysign(min(abs(limit), 0.88 * (gap - 1.55) / abs(leverage)), limit)
+
+  def _turn_pass(self, o, x, y, heading, now, speed):
+    """Keep a passing vehicle on its measured line through a turn while its box expands."""
+    if (self._street_fit is None or not self._map_locked or self._map_vis < .90 or o.ray is None or
+        o.vx >= -3. or abs(o.vy) < 2. or o.unseen >= .3 or o.score < .75 or not 5. < x < 24.):
+      return x, y, heading
+    street, intercept = self._street_fit
+    c, s = math.cos(street), math.sin(street)
+    offset = (intercept + self._map_shift[0]) * c
+    distance = c * y - s * x - offset
+    if (abs(distance) > 4. or math.cos(heading - street) > -.86 or
+        abs(o.vy * c - o.vx * s) > 4. or o.vx * c + o.vy * s > -5.):
+      return x, y, heading
+    stamp, previous, old_x, old_y, theta = self._turn_offsets.get(o.track_id, (now, distance, x, y, street))
+    dt = max(0., now - stamp)
+    track = previous + (distance - previous) * (1. - math.exp(-dt / .6))
+    # Measure the line from this vehicle. Never choose a lane by sign.
+    bearing = y / x
+    if abs(o.ray) < .6 and dt and (o.ray - bearing) * s < 0.:
+      bearing += .65 * max(-.1, min(.1, o.ray - bearing))
+    denom = c * bearing - s
+    if abs(denom) < .25:
+      return x, y, heading
+    near = max(0., min(1., (x - 5.) / 2.))
+    shift = max(-1.5, min(1.5, (track + offset) / denom - x))
+    close = min(1., 1.2 * abs(denom))
+    cx = x + shift * near * close
+    if dt > 0. and abs(theta - street) < .15:
+      # Rotate the previous position into the new view before applying
+      # relative velocity. Bound corrections to the observed range.
+      yaw = theta - street
+      predicted = old_x * math.cos(yaw) + old_y * math.sin(yaw) + (o.vx - speed) * dt
+      limit = 2.5 * dt
+      cx = max(x - 1.5, min(old_x, predicted + max(-limit, min(limit, cx - predicted))))
+    cy = y + near * max(-1.5, min(1.5, (track + offset + s * cx) / c - y))
+    self._turn_offsets[o.track_id] = now, track, cx, cy, street
+    heading += near * .85 * math.remainder(street + math.pi - heading, math.tau)
+    return cx, cy, heading
+
+  def _beyond_street(self, x, y):
+    """Return the driveway axis only if the track is clearly beyond a mapped street."""
+    if len(self._map_segments) < 2:
+      return None
+    shift, turn = self._map_shift
+    c, s = math.cos(turn), math.sin(turn)
+    point = np.array([x * c + (y - shift) * s, (y - shift) * c - x * s])
+    a, b = self._map_segments.transpose(1, 0, 2)
+    d = b - a
+    t = np.sum((point - a) * d, axis=1) / np.maximum(.01, np.sum(d * d, axis=1))
+    delta = point - a - d * np.clip(t, 0., 1.)[:, None]
+    d2 = np.sum(delta * delta, axis=1)
+    i = d2.argmin()
+    if not (7. < math.sqrt(d2[i]) < 19. and 0. < t[i] < 1.):
+      return None
+    u, v = delta[i]
+    theta = math.atan2(v, u) + turn
+    if abs(theta) > .68 or x - math.sqrt(d2[i]) * math.cos(theta) < 4.:
+      return None
+    return theta
+
+  def _driveway_pose(self, o, now, x, y, heading):
+    """Remember cars beyond the road in tile coordinates through the turn."""
+    key = o.track_id
+    if (not self._map_locked or self._map_vis < .9 or not self._map_placed or self.gpu_render or
+        o.score < .65 or o.ray is None or o.unseen > .6 or abs(o.vy) > 2. or abs(o.vx) > 4.5):
+      self._driveways.pop(key, None)
+      return None
+    prev = self._driveways.get(key)
+    if prev:
+      _, first, anchor, px, py, yaw = prev
+      pose = next((p for a, p in self._map_placed if a is anchor), None)
+      if pose is None:
+        self._driveways.pop(key)
+        return None
+    else:
+      if not (14. < x < 65. and o.unseen < .32 and not o.moving and abs(o.vx) < 1.8 and abs(o.vy) < 1.):
+        return None
+      axis = self._beyond_street(x, y)
+      if axis is None:
+        return None
+      anchor, pose = self._map_placed[0]
+    n, e, b = pose
+    lateral, turn = self._map_shift
+    angle = b - turn
+    c, s = math.cos(angle), math.sin(angle)
+    if prev:
+      dt = now - prev[0]
+      cx = c * (px - n) + s * (py - e)
+      dx = x + LEAD_LENGTH * .5 - cx
+      # Vehicle range is to the bumper. The corrected lateral measurement
+      # already includes most of the centre offset for a complete silhouette.
+      cy = c * (py - e) - s * (px - n) + lateral
+      ray = o.ray * x / (x + 2.) if x > 0. else 0.
+      dy = ray * cx - cy
+      if abs(dy) > 5. or abs(dx) > max(6., .16 * x) or (o.moving and abs(dy) > 3. and abs(dx) > 2.5):
+        self._driveways.pop(key)
+        return None
+      # Limit drift between GPS fixes, while respecting the current camera ray.
+      weight = -math.expm1(-dt / .85)
+      limit = .35 + 1.3 * max(0., 1. - (now - first) / 2.)
+      dx = max(-limit * dt, min(limit * dt, dx * weight))
+      # Correct angular disagreement at the closest point on the ray.
+      # Avoid pushing a stationary vehicle along its driveway.
+      err = (dy + ray * dx) / (1. + ray * ray)
+      # Reject sub-pixel jitter. Let stronger angular evidence catch up as
+      # the vehicle moves towards the edge of the lens.
+      rate = .55 + 1.8 * min(1., abs(err) / 1.5)
+      dy = max(-rate * dt, min(rate * dt, err * -math.expm1(-dt / .21)))
+      dx -= ray * dy
+      px += c * dx - s * dy
+      py += s * dx + c * dy
+    else:
+      dt = 0.
+      first = now - o.unseen
+      x += LEAD_LENGTH * .5
+      y += max(-1., min(1., o.ray * (x - 2.) - y))
+      px, py = n + c * x - s * (y - lateral), e + s * x + c * (y - lateral)
+      yaw = angle + axis + (math.pi if math.cos(heading - axis) < 0. else 0.)
+    self._driveways[key] = now, first, anchor, px, py, yaw
+    if now - o.unseen - first < .18:
+      return None
+    # Ease out the old road tangent rather than snapping on confirmation.
+    target = math.remainder(yaw - angle, math.tau)
+    previous = self._vehicle_history.get(key)
+    if previous and 0. < dt <= .25:
+      heading = previous[2]
+    heading += max(-1.5 * dt, min(1.5 * dt, math.remainder(target - heading, math.tau)))
+    cx = c * (px - n) + s * (py - e)
+    cy = c * (py - e) - s * (px - n) + lateral
+    return cx, cy, heading
+
+  def _curb_measurement(self, o, x, y):
+    """A car tucked against a measured curb should agree with its camera bearing."""
+    scene = self.scene
+    if not (self._street_span is not None and scene.valid and len(scene.edges) == 2 and len(scene.edge_stds) == 2 and
+            all(0. <= v < 1. for v in scene.edge_stds) and 5. < x < 52. and abs(y) > 1.8):
+      return x, y
+    edge = float(np.interp(x, scene.grid, scene.edges[int(y > 0.)]))
+    curb = edge - math.copysign(LEAD_WIDTH * .5 + .15, y)
+    if not (math.isfinite(curb) and curb * y > 0. and 1.9 < abs(curb) < 6. and abs(curb - y) < 1.4):
+      return x, y
+    # An edge can follow an obstacle. Support an outward correction only.
+    y += math.copysign(min(.75, max(0., abs(curb) - abs(y))), y)
+    if o.ray and .035 < abs(o.ray) < .3 and o.ray * y > 0. and o.unseen < .3:
+      # A weak perspective cue: bound the correction, taper it off close in.
+      x += min(.14 * x, max(0., y / o.ray - x)) * min(1., max(0., (x - 18.) / 18.))
+    return x, y
+
+  def _curb_pose(self, o, now, speed, pose):
+    """Use ego travel to pass a stationary car when its silhouette leaves the lens."""
+    key = o.track_id
+    prev = self._curb_cars.get(key)
+    if (not key or o.crossing or o.side or not self._map_placed or not self._map_locked or not 3. < speed < 14.
+        or key in self._driveways or abs(o.vy) > 2. or abs(o.vx) > 6. or math.cos(pose[2]) < .96):
+      self._curb_cars.pop(key, None)
+      return pose
+    bearing = self._map_placed[0][1][2]
+    x, y, h = pose
+    if prev is None:
+      if (o.score >= .75 and not o.moving and o.unseen < .24 and 9. < x < 52. and 1.9 < abs(o.y) < 6.
+          and abs(o.vx) < 1.8 and abs(o.vy) < 1.):
+        x, y = self._curb_measurement(o, x, y)
+        self._curb_cars[key] = now, now, now, bearing, x, y, h
+        return x, y, h
+      return pose
+    stamp, since, quiet, last, px, py, ph = prev
+    dt, yaw = now - stamp, math.remainder(bearing - last, math.tau)
+    if not (0. < dt <= .25 and abs(yaw) <= .16 * dt and py * o.y > 0.):
+      self._curb_cars.pop(key)
+      return pose
+    c, s = math.cos(yaw), math.sin(yaw)
+    px -= speed * dt
+    px, py = px * c + py * s, py * c - px * s
+    ph -= yaw
+    # Once the bumper reaches the edge, a clipped box can only locate the
+    # visible end. Repeated estimates of that end must not pull the car back.
+    clipped = px - LEAD_LENGTH / 2 < 1.65 * abs(py) and now - since > .55
+    if not o.moving:
+      quiet = now
+    if not clipped:
+      x, y = self._curb_measurement(o, x, y)
+    if (not clipped and (abs(px - x) > 5.5 or abs(py - y) > 2. or now - quiet > .58)
+        or (clipped and o.unseen < .23 and x > 8. and x > px + 3.)):
+      self._curb_cars.pop(key)
+      return pose
+    if not clipped:
+      dx, dy = x - px, y - py
+      rate = min(-math.expm1(-dt / .78), 1.1 * dt / max(.01, math.hypot(dx, dy)))
+      px, py = px + rate * dx, py + rate * dy
+      ph += min(.25 * dt, max(-.25 * dt, math.remainder(h - ph, math.tau)))
+    self._curb_cars[key] = now, since, quiet, bearing, px, py, ph
+    return px, py, ph
+
+  @staticmethod
+  def _street_end(roads, limit=75.):
+    """Unique end of our street with both transverse arms and no road continuing ahead."""
+    ends = []
+    for (x, y), (u, v) in roads:
+      if x > u:
+        x, y, u, v = u, v, x, y
+      if x > 0. or not 6. < u < limit or abs(v) > 4. or abs(y - v) > .22 * (u - x):
+        continue
+      left = right = continuation = False
+      for (a, b), (c, d) in roads:
+        if abs(c - a) < .32 * abs(d - b):
+          if min(b, d) - 2. <= v <= max(b, d) + 2. and abs(a + (v - b) * (c - a) / (d - b) - u) < 2.:
+            left |= min(b, d) < v - 7.
+            right |= max(b, d) > v + 7.
+        elif max(a, c) > u + 4. and min(a, c) < u + 3. and min(b, d) < v + 5. and max(b, d) > v - 5.:
+          continuation = True
+      if left and right and not continuation:
+        ends.append(u)
+    return ends[0] if len(ends) == 1 else None
+
+  def _end_poses(self, now):
+    """Link reacquired driveway cars beyond a T by bearing. Never produce an unobserved car."""
+    if (not self._map_locked or self._map_vis < .9 or self.gpu_render or not self._map_placed or
+        len(self._map_segments) < 2 or not self.objects.shown):
+      self._end_cars.clear()
+      return {}
+    shift, turn = self._map_shift
+    c, s = math.cos(turn), math.sin(turn)
+    end = self._street_end((self._map_segments @ np.array([[c, s], [-s, c]]) + [0., shift]).tolist())
+    self._end_distance = end
+    if end is None:
+      self._end_cars.clear()
+      return {}
+    self._end_cars = {k: p for k, p in self._end_cars.items() if 0. <= now - p[0] <= .65}
+    used, poses = set(), {}
+    for o in sorted(self.objects.shown, key=lambda p: (p.unseen, -p.score)):
+      if (o.cls != VEHICLE or not o.track_id or o.track_id in self._lead_cars or o.crossing or o.side
+          or o.score < .58 or abs(o.vy) > 1.7 or abs(o.vx) > 11. or abs(o.y) > 16. or o.x < 15.):
+        continue
+      x = o.x + LEAD_LENGTH * .5
+      depth = x - end
+      key = o.track_id
+      if not (3. if key in self._end_cars else 5.5) < depth < 21.:
+        continue
+      ray = o.y / x
+      # Occlusions often create a new identifier and a second range on
+      # the same camera ray. Only accept a single plausible continuation.
+      matches = [k for k, (_, d, y, _) in self._end_cars.items() if abs(ray * (end + d) - y) < 1.25]
+      if len(matches) > 1:
+        continue
+      if matches and matches[0] in used:
+        if o.unseen >= .2:
+          poses[key] = None
+        continue
+      old = matches[0] if matches else key
+      if old in used:
+        continue
+      if old in self._end_cars:
+        at, d, y, heading = self._end_cars[old]
+        if abs(ray * (end + d) - y) > 2.:
+          continue
+        dt = now - at
+        if old != key:
+          self._end_cars.pop(old)
+          if old in self._car_visibility:
+            self._car_visibility[key] = self._car_visibility.pop(old)
+          if old in self._parking_visibility:
+            self._parking_visibility[key] = self._parking_visibility.pop(old)
+        if o.unseen < .21:
+          weight = -math.expm1(-dt / .75)
+          d += max(-2. * dt, min(2. * dt, weight * (depth - d)))
+          y += max(-1.5 * dt, min(1.5 * dt, (ray * (end + d) - y) * weight))
+      elif o.unseen < .21 and depth >= 7. and abs(o.vx) < 6. and key not in self._vehicle_history:
+        d, y, heading = depth, o.y, 0.
+      else:
+        continue
+      used.add(key)
+      self._end_cars[key] = now, d, y, heading
+      # Hand the same pose to the existing tile anchor before the turn.
+      # Otherwise the road ending leaves the forward view mid-manoeuvre.
+      axis = self._beyond_street(end + d, y)
+      if axis is not None and end + d < 36.:
+        anchor, (n, e, b) = self._map_placed[0]
+        angle = b - turn
+        ca, sa = math.cos(angle), math.sin(angle)
+        px = n + ca * (end + d) - sa * (y - shift)
+        py = e + sa * (end + d) + ca * (y - shift)
+        first = self._driveways[key][1] if key in self._driveways else now
+        self._driveways[key] = now, first, anchor, px, py, angle + axis
+        heading = axis
+      poses[key] = (end + d, y, heading)
+    return poses
+
+  def _parking_alpha(self, o, now, x, y, heading, speed):
+    """Ease in nearby parked cars. Never apply a distance cutoff to a lead or a crossing."""
+    key = o.track_id
+    if (not key or o.crossing or key in self._lead_cars or speed >= 15. or self.gpu_render or
+        not self._map_locked or self._map_vis < .9 or x < 20.):
+      return 1.
+    end = self._end_distance
+    beyond = end is not None and x > end + 4. and abs(y) < 18.
+    weak = end is not None and x > .60 * end and o.score < .65 and abs(y) < 9.
+    parked = key in self._profiles or key in self._driveways or key in self._end_cars or key in self._curb_cars
+    if not parked and (self._divider is not None or math.cos(heading) < -.7):
+      return 1.
+    last, old, since, sign, prior = self._parking_visibility.get(key, (now, None, now, 0, None))
+    # Limit new candidates to the measured street. A car outside it can
+    # be on a cross street. Leave it alone without specific parking evidence.
+    roadside = self._street_span is not None and abs(y) < self._street_span * .5 + 1.5
+    uncertain = (self._street_span is not None or self._exit_width is not None) and o.score < .55 and abs(o.vy) < 1. and abs(o.vx) < 6.
+    candidate = parked or beyond or weak or uncertain or (roadside and (abs(y) > 1.75 or o.score < .65))
+    if old is None and not candidate:
+      return 1.
+    # Require sustained movement across camera observations. Never let a
+    # flickering score interrupt a vehicle already travelling alongside us.
+    observed = now - o.unseen
+    motion = o.moving and abs(o.vx) > 3. and (o.score > .65 or abs(o.vx) > 10.)
+    direction = (1 if o.vx > 0. else -1) if motion else 0
+    if not direction or direction != sign:
+      since = observed
+    travelling = direction and observed - since >= .38 and not parked and not beyond
+    if old is None and not parked and not beyond and motion and abs(o.vx) > 10.:
+      return 1.
+    distance = math.hypot(x, y)
+    if weak:
+      distance = max(distance, end + 6.)
+    # Let the car come closer immediately. Ignore small excursions back
+    # across the fade until range actually increases by more than a metre.
+    if prior is not None:
+      distance = min(distance, max(prior, distance - 1.5))
+    t = min(1., max(0., (45. - distance) / 10.))
+    level = t * t * (3. - 2. * t)
+    if travelling or (not candidate and roadside and abs(y) < 1.4):
+      level = 1.
+    if old is not None:
+      level = max(old - 1.8 * (now - last), min(level, old + 2.2 * (now - last)))
+    self._parking_visibility[key] = now, level, since, direction, distance
+    return level
+
+  def _vehicle_opacity(self, o, now):
+    """Accumulate evidence from separate observations, not renderer frames."""
+    key = o.track_id
+    if not key or o.crossing or (o.moving and o.x < 16. and (o.score >= .55 or abs(o.y) < 7.)):
+      return o.alpha
+    observed = now - o.unseen
+    start, last, old = self._car_visibility.get(key, (observed, now, None))
+    age = max(0., observed - start)
+    weak_exit = (o.score < .55 and (o.x > 16. or abs(o.y) > 7.) and self._map_locked and not self.gpu_render and
+                 now < getattr(self, '_turn_hold_until', -math.inf) + 2.)
+    uncertain = o.x > 32. or abs(o.y) > 6. or weak_exit
+    if weak_exit or (uncertain and not (o.score >= .8 or o.vx < -5. and abs(o.y) < 6.)):
+      # Two-box flashes in the distance should never reach full brightness.
+      duration = .4 if o.score >= .66 else .75
+      level = min(1., (.08 + age) / duration)
+      ramp = level * level * (3. - 2. * level)
+    else:
+      ramp = 1. if o.score > .82 and o.x < 22. else min(1., .23 + (now - start) * 3.5)
+    if uncertain:
+      ramp *= max(.1, 1. - max(0., o.unseen - .26) * 2.5)
+    level = min(o.alpha, ramp)
+    if old is not None and 0. < now - last < .25 and uncertain and o.x > 15.:
+      rate = 4. if o.score >= .78 else 2.3
+      level = max(old - 3.5 * (now - last), min(level, old + rate * (now - last)))
+      level = min(o.alpha, level)
+    self._car_visibility[key] = start, now, level
+    return level
+
+  def _reconnect_profiles(self, now):
+    """A new track may recover a recent driveway pose, but never produce a car on its own."""
+    if not self._profiles or not self._map_locked or self._map_vis < .9 or not self._map_placed:
+      return
+    visible = {o.track_id for o in self.objects.shown}
+    shift, turn = self._map_shift
+    choices = []
+    for key, (at, quiet, anchor, px, py, yaw) in self._profiles.items():
+      if key in visible or now - quiet > .8 or not 0. < now - at <= .65:
+        continue
+      pose = next((p for a, p in self._map_placed if a is anchor), None)
+      if pose is None:
+        continue
+      n, e, b = pose
+      c, s = math.cos(b - turn), math.sin(b - turn)
+      x, y = c * (px - n) + s * (py - e), c * (py - e) - s * (px - n) + shift
+      if x < 10.:
+        continue
+      for o in self.objects.shown:
+        if (o.cls != VEHICLE or o.track_id in self._profiles or o.track_id in self._lead_cars or
+            not o.track_id or o.crossing or o.moving or o.unseen > .2 or o.score < .55 or abs(o.y) < 7.):
+          continue
+        if abs(o.x - x) < min(6., .12 * x) and abs(o.y - y) < 2. and abs(o.y - y * o.x / x) < 1.1:
+          choices.append((key, o.track_id))
+    for old, new in choices:
+      if sum(a == old or b == new for a, b in choices) != 1:
+        continue
+      self._profiles[new] = (now, *self._profiles.pop(old)[1:])
+      if old in self._car_visibility:
+        self._car_visibility[new] = self._car_visibility.pop(old)
+      if old in self._parking_visibility:
+        self._parking_visibility[new] = self._parking_visibility.pop(old)
+
+  def _profile_pose(self, o, now, speed):
+    """Resolve a parked vehicle beside a straight street in the same frame as its driveway."""
+    key = o.track_id
+    held = self._profiles.get(key)
+    if held is not None and now - held[0] > .26:
+      # Resolve the new observation in this frame. Returning the generic
+      # forward pose for one tick would introduce a quarter-turn flash.
+      self._profiles.pop(key)
+      self._car_visibility.pop(key, None)
+      self._vehicle_history.pop(key, None)
+      held = None
+    # During a turn, lateral offset from the camera can be almost zero
+    # for a car well inside a driveway beside the street we are entering.
+    exiting = (self._divider is None and 1.5 < speed < 12. and not self.gpu_render and
+               now < getattr(self, '_turn_hold_until', -math.inf) + 4.5 and key not in self._lead_cars)
+    outside = False
+    if self._divider is not None:
+      near, angle, far, slope, lo, hi = self._divider
+      outside = (lo < o.x < hi and abs(angle) < .28 and
+                 (o.y > near + angle * o.x + 8. or o.y < far + slope * o.x - 8.))
+    if (not self._map_locked or self._map_vis < .9 or not self._map_placed or o.crossing or
+        not key or o.unseen > .65 or (not exiting and abs(o.y) < 6.) or abs(o.vy) > (5. if outside else 3.5) or
+        (not ((outside or exiting) and held) and abs(o.vx) > (12. if outside or held or exiting else 6.))):
+      self._profiles.pop(key, None)
+      return None
+    shift, turn = self._map_shift
+    if held is None:
+      # Establish orientation at low opacity. On a turn, map separation
+      # is more reliable than speed estimated from changing box size.
+      if (not 1.5 < speed < (19. if outside else 13.) or (o.moving and not (outside or exiting)) or o.unseen > .23 or not 10. < o.x < 80. or
+          not (0. if exiting else 7.) < abs(o.y) < (29. if self._divider is not None else 20.) or not len(self._map_segments) or
+          (key in self._vehicle_history and (not exiting or self._car_visibility.get(key, (0., 0., 0.))[2] > .24)) or key in self._driveways):
+        return None
+      c, s = math.cos(turn), math.sin(turn)
+      point = [o.x * c + (o.y - shift) * s, (o.y - shift) * c - o.x * s]
+      a, b = self._map_segments.transpose(1, 0, 2)
+      d = b - a
+      fraction = np.sum((point - a) * d, axis=1) / np.maximum(.01, np.sum(d * d, axis=1))
+      delta = point - a - d * np.clip(fraction, 0., 1.)[:, None]
+      d2 = np.sum(delta * delta, axis=1)
+      i = d2.argmin()
+      if not (8. ** 2 < d2[i] < (19. if outside or exiting else 17.) ** 2 and 0. < fraction[i] < 1.):
+        return None
+      road = math.remainder(math.atan2(d[i, 1], d[i, 0]) + turn, math.pi)
+      if abs(road) > (.62 if exiting else .36):
+        return None
+      # Only use the perpendicular parking prior on a single street.
+      # Reject a road beyond a junction or another carriageway beside it.
+      tang = d[i] / math.sqrt(d[i] @ d[i])
+      normal = np.array([-tang[1], tang[0]])
+      along = self._map_segments @ tang
+      across = self._map_segments @ normal
+      offset = across[i, 0]
+      # Never apply the parking prior to the median or the other carriageway.
+      if not outside and (abs(offset) > 6. or not along[i].min() - 4. < 0. < along[i].max() + 4.):
+        return None
+      start, end = sorted((0., float(point @ tang)))
+      relevant = (along.max(1) > start - 6.) & (along.min(1) < end + 8.)
+      nearby = (across.max(1) > offset - 22.) & (across.min(1) < offset + 22.)
+      different = np.max(np.abs(across - offset), axis=1) > 5.
+      if exiting:
+        # The cross street behind us is expected. Reject any possible
+        # crossing, junction or parallel road near the car itself.
+        along_car = float(point @ tang)
+        relevant = (along.max(1) > along_car - 9.) & (along.min(1) < along_car + 9.)
+      if not outside and np.any(relevant & nearby & different):
+        return None
+      anchor, pose = self._map_placed[0]
+    else:
+      at, last_static, anchor, px, py, yaw = held
+      pose = next((p for a, p in self._map_placed if a is anchor), None)
+      if pose is None:
+        self._car_visibility.pop(key, None)
+        self._profiles.pop(key)
+        return None
+    n, e, b = pose
+    angle = b - turn
+    c, s = math.cos(angle), math.sin(angle)
+    if held is None:
+      px = n + c * o.x - s * (o.y - shift)
+      py = e + s * o.x + c * (o.y - shift)
+      yaw = angle + road + math.pi / 2
+      last_static = now
+    else:
+      x = c * (px - n) + s * (py - e)
+      y = c * (py - e) - s * (px - n) + shift
+      # Side and end views have different range references. Treat a single
+      # switch as noisy depth, never as an instantaneous quarter turn.
+      dx, dy = o.x - x, o.y - y
+      # Coast only as long as the underlying camera track is visible.
+      # Extrapolated depth is not new evidence that a parked car moved.
+      drift = o.moving and now - o.unseen - last_static > .60
+      if o.unseen > .16 or (exiting and now - o.unseen <= at + 1e-3):
+        dx = dy = 0.
+      elif outside or exiting:
+        # Outside the measured roadway, size noise mainly changes range.
+        # Reject a new silhouette if both bearing and range disagree.
+        error = abs(dy - dx * o.y / max(o.x, 1.))
+        if abs(dx) > max(7., .24 * x) and error > 4.:
+          self._car_visibility.pop(key, None)
+          self._profiles.pop(key)
+          return None
+      elif ((drift and (abs(dy) > 2.8 or abs(o.vy) > 2.)) or abs(dx) > 8. + .15 * o.x or
+            (abs(dy) > 2.5 and abs(dy - dx * o.y / max(o.x, 1.)) > 4.5)):
+        self._profiles.pop(key)
+        return None
+      dt = max(0., now - at)
+      weight = min(-math.expm1(-dt / 1.2), .40 * dt / max(.01, math.hypot(dx, dy)))
+      px += weight * (c * dx - s * dy)
+      py += weight * (s * dx + c * dy)
+      if not o.moving:
+        last_static = now - o.unseen
+    self._profiles[key] = now, last_static, anchor, px, py, yaw
+    return c * (px - n) + s * (py - e), c * (py - e) - s * (px - n) + shift, math.remainder(yaw - angle, math.tau)
+
+  def _parking_rows(self, scene, now):
+    """Identify tight rows beside a slow, unmarked aisle. Only adjust existing camera tracks."""
+    speed = scene.v_ego
+    if (not scene.valid or speed is None or not 0. <= speed < 5.5 or len(scene.edges) != 2 or
+        len(scene.lane_probs) != 4 or not all(prob < .22 for prob in scene.lane_probs) or
+        scene.path is None or not self.objects.shown):
+      self._aisle, self._stalls = None, {}
+      return {}
+    left, right, path = [np.interp((4., 13.), scene.grid, a) for a in (*scene.edges, scene.path)]
+    h = math.atan2(.15 * (path[1] - path[0]) + .425 * (left[1] + right[1] - left[0] - right[0]), 9.)
+    if not (abs(h) < .45 and 6.5 < right[0] - left[0] < 14. and abs(right[1] - left[1] - right[0] + left[0]) < 1.5):
+      self._aisle, self._stalls = None, {}
+      return {}
+    stamp, start, hit, theta = self._aisle or (now, now, -math.inf, h)
+    dt = now - stamp
+    if not 0. <= dt <= .3 or abs(theta - h) > .23:
+      self._stalls = {}
+      dt, start, hit, theta = 0., now, -math.inf, h
+    theta += (h - theta) * -math.expm1(-dt / .14)
+    c, s = math.cos(theta), math.sin(theta)
+    rows = ([], [])
+    confirmed = hit - start >= .18 and now - hit < 1.5
+    for o in self.objects.shown:
+      if (o.cls != VEHICLE or not o.track_id or o.track_id in self._lead_cars or o.crossing or o.side or
+          abs(o.vy) > 1.9 or abs(o.vx) > 6. or ((o.moving or abs(o.vx) >= 3.) and o.score > .65) or
+          (o.ray is None and o.track_id not in self._stalls)):
+        continue
+      u, v = c * o.x + s * o.y, c * o.y - s * o.x
+      if (2.55 < abs(v) < 7.2 or o.track_id in self._stalls) and -5. < u < 24.:
+        rows[int(v > 0)].append((o, u, v))
+    fresh = [[(x, y) for o, x, y in row if not o.moving and abs(o.vx) <= 3. and x > 1. and o.alpha > .3 and o.unseen < .6] for row in rows]
+
+    def close(a, b):
+      return 1.75 < abs(a[0] - b[0]) < 4.65 and abs(a[1] - b[1]) < 1.35
+
+    # Confirmation is measured on detections, not redraws of a single frame.
+    sample = max((now - o.unseen for row in rows for o, x, _ in row if not o.moving and x > 1. and o.alpha > .3), default=-math.inf)
+    if (min(map(len, fresh)) >= 2 and sum(map(len, fresh)) >= 5 and
+        any(close(a, b) for group in fresh for i, a in enumerate(group) for b in group[:i])):
+      if not confirmed and now - hit > .4:
+        start = sample
+      hit = sample
+    elif confirmed and any(close(a, b) for group in fresh for i, a in enumerate(group) for b in group[:i]):
+      hit = max(sample, hit)
+    self._aisle = now, start, hit, theta
+    active = hit - start >= .18 and now - hit <= 1.5
+    poses, stalls = {}, {}
+    for row, edge in zip(rows, (left, right), strict=True):
+      centre = c * edge[0] - s * 4.
+      for o, x, y in row:
+        previous = self._stalls.get(o.track_id)
+        if previous is None:
+          if (not active or abs(y - centre) > 1.85 or
+              not any(1.6 < abs(x - u) < 8. and abs(y - v) < 1.65 and not b.moving for b, u, v in row)):
+            continue
+          if o.moving and (o.score >= .65 or abs(y - centre) > 1.3):
+            continue
+        else:
+          old_x, old_y = previous
+          predicted = old_x - speed * c * dt
+          if abs(x - predicted) > 5. or abs(y - old_y) > 1.9:
+            continue
+          x = predicted + max(-1.35 * dt, min(.65 * dt, x - predicted))
+          y = old_y + max(-1.1 * dt, min(1.1 * dt, y - old_y))
+        stalls[o.track_id] = x, y
+        # Detector depth refers to the near corner. Move the centre into the row.
+        x += LEAD_WIDTH * .5
+        y += max(-1., min(1., .65 * (centre - y))) + math.copysign(.85, y)
+        poses[o.track_id] = c * x - s * y, s * x + c * y, theta - math.copysign(math.pi / 2, y)
+    self._stalls = stalls
+    return poses
+
+  @staticmethod
+  def _row_overlap(a, b):
+    """Test the two actual footprints when one car is parked across the aisle."""
+    x, y, h = a
+    dx, dy = b[0] - x, b[1] - y
+    if abs(dx) > 5. or abs(dy) > 5.:
+      return False
+    c, s = abs(math.cos(h - b[2])), abs(math.sin(h - b[2]))
+    length = ((1. + c) * LEAD_LENGTH + s * LEAD_WIDTH) * .5
+    width = ((1. + c) * LEAD_WIDTH + s * LEAD_LENGTH) * .5
+    for angle in (h, b[2]):
+      c, s = math.cos(angle), math.sin(angle)
+      if abs(c * dx + s * dy) >= length or abs(c * dy - s * dx) >= width:
+        return False
+    return True
+
+  def _entry_row(self, scene, now, parked):
+    """Resolve the first row while turning into a mapped service aisle."""
+    if (self.gpu_render or not self._map_locked or self._map_vis < .9 or not scene.valid or
+        not 1. < (scene.v_ego or 0.) < 5.5 or self._lead_cars or len(scene.lane_probs) != 4 or
+        max(scene.lane_probs) > .18 or abs(scene.steering_deg or 0.) < 45. or
+        len(self.objects.shown) < 2):
+      return parked
+    from openpilot.starpilot.ui.birds_eye_map import to_car
+    # Do not search the entire tile on every drawing tick.
+    stamp, road, yaw = getattr(self, '_entry_axis', (-math.inf, None, 0.))
+    yaw += self._lot_yaw
+    if not 0. <= now - stamp < .20:
+      angle = []
+      for anchor, pose in self._map_placed:
+        lines = getattr(getattr(anchor, 'drawn', None), 'minor', None)
+        if lines is None or not len(lines):
+          continue
+        x0, y0 = pose[:2]
+        keep = (np.minimum(lines[:, 0], lines[:, 1]) < [x0 + 22., y0 + 22.]).all(axis=1)
+        keep &= (np.maximum(lines[:, 0], lines[:, 1]) > [x0 - 22., y0 - 22.]).all(axis=1)
+        for (a, b), (x, y) in to_car(lines[keep].reshape(-1, 2), *pose, *self._map_shift).reshape(-1, 2, 2):
+          if x < a:
+            a, b, x, y = x, y, a, b
+          if a > 3. or x < 17. or x - a < 22.:
+            continue
+          h = math.atan2(y - b, x - a)
+          if abs(h) < 1.05 and abs(b * math.cos(h) - a * math.sin(h)) < 4.:
+            angle.append(h)
+      road = angle[0] if len(angle) == 1 else None
+      stamp, yaw = now, 0.
+    self._entry_axis = stamp, road, yaw
+    if road is None:
+      return parked
+    h = road - yaw
+    c, s = math.cos(h), math.sin(h)
+    candidates = []
+    for o in self.objects.shown:
+      if o.cls != VEHICLE or o.moving or o.crossing or o.side or not o.track_id or o.unseen > .42 or o.score < .47:
+        continue
+      u, v = c * o.x + s * o.y, c * o.y - s * o.x
+      if 1. < u < 20. and 2.8 < abs(v) < 6.8:
+        candidates.append((o, u, v))
+    for o, x, y in candidates:
+      if o.track_id in parked:
+        continue
+      if (o.track_id not in self._parked_bodies and
+          not any(1.75 < abs(x - u) < 5.9 and abs(y - v) < 1.5 for _, u, v in candidates)):
+        continue
+      x += LEAD_WIDTH * .5
+      y += math.copysign(.85, y)
+      parked[o.track_id] = c * x - s * y, s * x + c * y, h - math.copysign(math.pi / 2, y)
+    return parked
+
+  def _keep_stalls(self, scene, now, measured):
+    """Transport previously seen stalls through short losses of the aisle edges."""
+    speed = scene.v_ego
+    if (not scene.valid or speed is None or not 0. <= speed < 6. or
+        any(prob > .5 for prob in scene.lane_probs)):
+      self._parked_bodies.clear()
+      return measured
+    if measured:
+      self._aisle_until, self._lot_until = now + .40, now + 3.
+    if not self._parked_bodies and not measured:
+      return measured
+    updated = {}
+    c, s = math.cos(self._lot_yaw), math.sin(self._lot_yaw)
+    for o in self.objects.shown:
+      key = o.track_id
+      if o.cls != VEHICLE or key in self._lead_cars or o.crossing or o.side:
+        continue
+      pose = measured.get(key)
+      prior = self._parked_bodies.get(key)
+      if prior is not None:
+        stamp, seen, x, y, angle = prior
+        dt = now - stamp
+        if 0. < dt <= .25:
+          x -= speed * dt
+          x, y, angle = x * c + y * s, y * c - x * s, angle - self._lot_yaw
+          if pose is not None and math.dist(pose[:2], (x, y)) < 3. and math.cos(angle - pose[2]) > .8:
+            u, v, h = pose
+            # Only correct an anchored stall on fresh observations.
+            weight = -math.expm1(-dt / .65) if o.unseen < .2 else 0.
+            pose = (x + (u - x) * weight, y + (v - y) * weight,
+                    angle + math.remainder(h - angle, math.tau) * -math.expm1(-dt / .45))
+          elif (pose is None and now - seen < .95 and abs(o.vy) < 2. and abs(o.vx) < 4. and
+                not (o.moving and o.score > .75) and abs(o.x - x) < 5. and abs(o.y - y) < 2.8):
+            updated[key] = now, seen, x, y, angle
+            measured[key] = x, y, angle
+            continue
+      if pose is not None:
+        measured[key] = pose
+        updated[key] = now, now, *pose
+    self._parked_bodies = updated
+    return measured
+
+  def _lot_visibility(self, o, now, x):
+    """Stop extrapolating stale nearby side returns after leaving a row."""
+    if now > self._lot_until or o.crossing or o.track_id in self._lead_cars:
+      return 1.
+    if o.track_id in self._parked_bodies:
+      return max(0., min(1., (x + 4.) / 2., (2.3 - o.unseen) / .5))
+    if abs(o.y) > 2.5 and x < 32.:
+      return max(0., min(1., (1.1 - o.unseen) / .45))
+    return 1.
+
+  def _stable_facing(self, o, now, cx, cy, heading):
+    """A noisy longitudinal velocity sign does not turn a parked car around."""
+    if not o.track_id or not (o.side or o.crossing):
+      return heading
+    previous = self._body_angles.get(o.track_id)
+    if previous is not None:
+      at, x, y, old = previous
+      dt = now - at
+      if (0. < dt <= .25 and abs(cx - x) < 3. + dt * 40. and abs(cy - y) < 2. + dt * 12. and
+          math.cos(heading - old) < -.70 and abs(o.vx) < 4.5 and abs(o.vy) < 2.):
+        # Side boxes identify the long axis but not which bumper is in front.
+        heading += math.pi
+    self._body_angles[o.track_id] = now, cx, cy, heading
+    return heading
+
+  def _set_back(self, scene, o, x, y):
+    """Skip only new stationary profiles clearly past the camera road edge.
+
+    _profile_pose already required separation from mapped roads. Do not
+    apply this to an established visible track, a curb, a lot or a median.
+    """
+    key = o.track_id
+    if (not scene.valid or not self._map_locked or self._map_vis < .9 or self._divider is not None or
+        not key or key not in self._profiles or key in self._curb_cars or key in self._car_visibility or
+        key in self._lead_cars or o.moving or o.crossing or abs(o.vx) > 1.8 or abs(o.vy) > .85 or
+        self._aisle is not None or abs(scene.steering_deg or 0.) > 25. or
+        len(scene.edge_stds) != 2 or len(scene.edges) != 2 or not 4. < x < min(65., scene.draw_distance)):
+      return False
+    side = int(y > 0.)
+    sign = 1. if side else -1.
+    std = scene.edge_stds[side]
+    if not (0. <= std < 1. and min(y * sign, o.y * sign) > 7.):
+      return False
+    edge = float(np.interp(x, scene.grid, scene.edges[side])) * sign
+    # Allow for the full half-length of a perpendicular car, range error
+    # and an edge that cuts inward at a parked car.
+    return 1.8 < edge < 7. and min(y * sign, o.y * sign) - edge > LEAD_LENGTH / 2 + .9 + std
+
   def _object_car_poses(self, scene, view, leads) -> list[tuple[float, tuple]]:
     """(alpha, (x, y, heading)) of each remembered detected car that is not a drawn lead, far to near."""
-    taken = [(x, y) for _, (x, y, _) in leads]
+    taken = [(x, y) for lead, (x, y, _) in leads if lead is not self._lead_hint]
+    now = self.clock()
+    if self._turn_offsets:
+      self._turn_offsets = {k: v for k, v in self._turn_offsets.items() if 0. <= now - v[0] <= .25}
+    self._range_scale = {k: p for k, p in self._range_scale.items() if 0. <= now - p[0] < 0.35}
+    cross_roads = []
+    if (self._map_locked and self._map_vis >= .9 and not self.gpu_render and
+        any(o.cls == VEHICLE and o.crossing for o in self.objects.shown)):
+      shift, turn = self._map_shift
+      c, s = math.cos(turn), math.sin(turn)
+      cross_roads = (self._map_segments @ np.array([[c, s], [-s, c]]) + [0., shift]).tolist()
+    segments = []
+    if (self._map_locked and self._map_vis >= 0.9 and now - getattr(self, '_camera_match_at', -math.inf) < 0.4
+        and any(o.cls == VEHICLE and o.vx < -2.8 for o in self.objects.shown)):
+      shift, turn = self._map_shift
+      c, s = math.cos(turn), math.sin(turn)
+      segments = (self._map_segments @ np.array([[c, s], [-s, c]]) + [0., shift]).tolist()
     out = []
-    for o in self.objects.shown:
-      if o.cls != VEHICLE:
+    self._body_angles = {k: p for k, p in self._body_angles.items() if 0. <= now - p[0] <= .25 and k not in self._lead_cars}
+    if self._driveways:
+      self._driveways = {k: p for k, p in self._driveways.items() if 0. <= now - p[0] <= .25}
+    self._curb_cars = {k: p for k, p in self._curb_cars.items() if 0. <= now - p[0] <= .25 and k not in self._lead_cars}
+    self._car_visibility = {k: p for k, p in self._car_visibility.items() if 0. <= now - p[1] <= .65}
+    self._display_ranges = {k: p for k, p in self._display_ranges.items() if 0. <= now - p[0] <= .25}
+    if self._profiles:
+      self._profiles = {k: p for k, p in self._profiles.items() if 0. <= now - p[0] <= .65 and k not in self._lead_cars}
+      self._reconnect_profiles(now)
+    self._end_distance = None
+    self._parking_visibility = {k: v for k, v in self._parking_visibility.items() if 0. <= now - v[0] < .65}
+    parked = self._entry_row(scene, now, self._parking_rows(scene, now))
+    parked = self._keep_stalls(scene, now, parked)
+    end_poses = self._end_poses(now) if not parked else {}
+    if self._closing_since:
+      self._closing_since = {k: p for k, p in self._closing_since.items() if 0. <= now - p[0] <= .3}
+    for o in sorted(self.objects.shown, key=lambda o: (o.track_id not in parked, -o.alpha)):
+      if o.cls != VEHICLE or o.track_id in self._lead_cars:
         continue
       # Side profiles already measure the centre. Other boxes measure the near bumper.
       cx = o.x if o.side or o.crossing else o.x + LEAD_LENGTH / 2
+      if abs(o.crossing) > 1.:
+        # A turn toward us reveals the front bumper. Rotate the centre
+        # offset in as the car straightens rather than jumping half a length.
+        cx -= math.cos(o.crossing * math.pi / 2) * LEAD_LENGTH / 2
       if not -OBJECT_BEHIND <= cx <= view.x_max:
         continue
       if any(abs(cx - lx) < OBJECT_LEAD_GAP[0] + OBJECT_LEAD_GAP_PER_M * max(lx, 0.0) and abs(o.y - ly) < OBJECT_LEAD_GAP[1]
@@ -2740,9 +3911,58 @@ class BirdsEyeRenderer(Widget):
         heading = o.crossing * math.pi / 2
       elif o.side:
         heading += math.pi / 2
-      if any(abs(cx - x) < LEAD_LENGTH * 0.8 and abs(o.y - y) < LEAD_WIDTH * 0.8 for _, (x, y, _) in out):
+      cy = o.y
+      if o.track_id in parked:
+        cx, cy, heading = parked[o.track_id]
+      elif o.track_id in end_poses:
+        if end_poses[o.track_id] is None:
+          continue
+        cx, cy, heading = end_poses[o.track_id]
+        self._vehicle_history[o.track_id] = now, cx - LEAD_LENGTH * .5, heading
+      elif o.crossing and cross_roads and (scene.v_ego or 0.) > 1.:
+        cx, cy, heading = self._cross_street(o, cross_roads, (cx, cy, heading))
+      elif (profile := self._profile_pose(o, now, scene.v_ego or 0.)) is not None:
+        cx, cy, heading = profile
+        if self._set_back(scene, o, cx, cy):
+          continue
+      elif o.track_id and not o.crossing and not o.side:
+        cx, cy, heading = self._vehicle_pose(scene, o, o.x, o.y, heading)
+        supported = bool(segments) and math.cos(heading) > 0.95 and self._flow_supported(o, segments)
+        if supported:
+          heading += math.pi
+        closing = math.cos(heading) < -0.9 and (o.vx < -2.8 or supported)
+        if closing and o.ray is not None and o.unseen < 0.32 and cx > 10. and o.score >= 0.65 and abs(cy) >= 4.:
+          weight = min(0.85, max(0., (cx - 14.) / 32.)) * min(1., abs(o.ray * cx - cy) / 1.35)
+          cy += weight * max(-1.8, min(1.8, o.ray * cx - cy))
+        if self._street_fit is not None:
+          cx, cy, heading = self._turn_pass(o, cx, cy, heading, now, scene.v_ego or 0.)
+        if segments or o.track_id in self._range_scale:
+          target = self._parallel_range(o, cx, cy, heading, segments, supported=supported)
+          stamp, previous, old_x = self._range_scale.get(o.track_id, (now, target, cx))
+          scale = previous + (target - previous) * (1. - math.exp(-max(0., now - stamp) / 0.18))
+          if closing and 0. < now - stamp <= .25 and cx > 8. and old_x >= cx and o.unseen < .3:
+            scale = min(scale, old_x / cx)
+          cx, cy = cx * scale, cy * scale
+          self._range_scale[o.track_id] = now, scale, cx
+        cx, cy, heading = self._curb_pose(o, now, scene.v_ego or 0., (cx, cy, heading))
+        cx, cy, heading = self._opposite_pose(o, cx, cy, heading)
+        if cx < -OBJECT_BEHIND:
+          continue
+      # A clipped passing car may briefly split into nose and tail.
+      # Do not paint two overlapping bodies as it exits behind us.
+      heading = self._stable_facing(o, now, cx, cy, heading)
+      if cx < 3. and math.cos(heading) < -.9 and any(
+          math.cos(pose[2]) < -.9 and self._row_overlap((cx, cy, heading), pose) for _, pose in out):
         continue
-      out.append((o.alpha, (cx, o.y, heading)))
+      if parked or o.track_id in self._profiles:
+        if any(self._row_overlap((cx, cy, heading), pose) for _, pose in out):
+          continue
+      elif any(abs(cx - x) < LEAD_LENGTH * 0.8 and abs(cy - y) < LEAD_WIDTH * 0.8 for _, (x, y, _) in out):
+        continue
+      alpha = min(self._vehicle_opacity(o, now), self._parking_alpha(o, now, cx, cy, heading, scene.v_ego or 0.),
+                  self._lot_visibility(o, now, cx))
+      if alpha > .01:
+        out.append((alpha, (cx, cy, heading)))
     out.sort(key=lambda item: -item[1][0])
     return out
 
@@ -2760,34 +3980,35 @@ class BirdsEyeRenderer(Widget):
       _run(ops)
 
   def _object_markers(self, rect, view) -> None:
-    """People, cyclists, hydrants, traffic lights and stop signs the detector found, standing where it put them."""
-    shown = [o for o in self.objects.shown if o.cls != VEHICLE and -10.0 <= o.x <= view.x_max]
+    """People, cyclists, traffic lights and stop signs the detector found, standing where it put them."""
+    shown = [o for o in self.objects.shown if o.cls in (PERSON, CYCLIST, STOP_SIGN, TRAFFIC_LIGHT) and -10.0 <= o.x <= view.x_max]
     if not shown:
       return
     font = self._font_size(rect)
     signals = []
     for o in sorted((o for o in shown if o.cls == TRAFFIC_LIGHT and o.x > 0), key=lambda o: (-o.alpha, o.x)):
-      if not any(abs(o.x - other.x) < CONTROL_MERGE and abs(o.y - other.y) < 4.0 for other in signals):
+      if not any(abs(o.x - other.x) < CONTROL_MERGE and abs(o.y - other.y) < 4.0
+                 and abs(math.atan2(o.y, o.x) - math.atan2(other.y, other.x)) < 0.065 for other in signals):
         signals.append(o)
     markers = [o for o in shown if o.cls != TRAFFIC_LIGHT] + signals
+    # Two ranges for the same camera stop sign can survive association near a turn.
+    stops = []
+    for o in sorted((m for m in markers if m.cls == STOP_SIGN), key=lambda m: (-m.alpha, -m.x)):
+      # The panel and the striped post below it can give different depths.
+      # Combine close same-side returns without merging the opposite pole.
+      if not any((abs(o.x - p.x) < 5. and abs(o.y - p.y) < 2.) or
+                 (o.y * p.y > 0. and abs(o.x - p.x) < 7.5 and abs(o.y - p.y) < 2.8) for p in stops):
+        stops.append(o)
+    markers = [m for m in markers if m.cls != STOP_SIGN] + stops
     for o in sorted(markers, key=lambda o: -o.x):
-      if o.cls == STOP_SIGN and any(abs(o.x - x) < 12 and abs(o.y - y) < 8 for _, x, y in self._control_xy):
-        continue  # the map already draws this one
       foot = bem.car_to_widget(np.array([[o.x, o.y, 0.0]]), rect, view=view)[0]
       fx, fy = float(foot[0]), float(foot[1])
       if not (rect.x - 20 < fx < rect.x + rect.width + 20 and rect.y < fy < rect.y + rect.height + 40):
         continue
       a = o.alpha * self.opacity
-      metres = float(bem.meters_per_pixel(max(o.x, 1.0), view))
       if o.cls in (PERSON, CYCLIST):
         head = bem.car_to_widget(np.array([[o.x, o.y, PERSON_HEIGHT]]), rect, view=view)[0]
         self._figure(fx, fy, float(np.clip(fy - float(head[1]), 0.7 * font, 2.2 * font)), o.cls == CYCLIST, a)
-      elif o.cls == HYDRANT:
-        h = float(np.clip(0.8 / metres, 0.45 * font, 0.9 * font))
-        w = h * 0.5
-        rl.draw_rectangle_rounded(rl.Rectangle(fx - w / 2 - 1, fy - h - 1, w + 2, h + 2), 0.4, 6, _color((20, 20, 24), 200 * a))
-        rl.draw_rectangle_rounded(rl.Rectangle(fx - w / 2, fy - h, w, h), 0.4, 6, _color(OBJECT_HYDRANT, 255 * a))
-        rl.draw_rectangle(int(fx - w * 0.8), int(fy - h * 0.62), int(w * 1.6), max(2, int(h * 0.14)), _color(OBJECT_HYDRANT, 255 * a))
       else:
         marker = self._post(rect, view, o.x, o.y, o.cls == TRAFFIC_LIGHT, font, a)
         if marker is None:
@@ -2801,7 +4022,10 @@ class BirdsEyeRenderer(Widget):
           rl.draw_rectangle_rounded(rl.Rectangle(box.x - 2, box.y - 2, w + 4, h + 4), 0.4, 6, _color((200, 204, 212), 230 * a))
           rl.draw_rectangle_rounded(box, 0.4, 6, _color(LIGHT_HOUSING, 255 * a))
           for i, rgb in enumerate(OBJECT_LAMPS):
-            rl.draw_circle_v(rl.Vector2(cx, box.y + h * (0.2 + 0.3 * i)), w * 0.32, _color(rgb, 255 * a))
+            lit = (i == 0 and o.lamp == 1) or (i == 2 and o.lamp == 2)
+            if lit:
+              rgb = (255, 59, 48) if i == 0 else (23, 229, 155)
+            rl.draw_circle_v(rl.Vector2(cx, box.y + h * (0.2 + 0.3 * i)), w * (.41 if lit else .32), _color(rgb, 255 * a))
 
   def _figure(self, fx: float, fy: float, height: float, cyclist: bool, a: float) -> None:
     """A standing person (or a person on a bike) height pixels tall with their feet at (fx, fy)."""
@@ -2888,6 +4112,10 @@ class BirdsEyeRenderer(Widget):
     """Match the map to the model's road and return the route's ground ops. With tiles (inside the raylib ground
     pass), the road network from the map tiles is drawn first, under everything else."""
     self._route_approximate = False
+    self._fill_amount = self._fill_width = 0.
+    self._street_span = None
+    self._divider = None
+    self._street_fit = None
     if self.clock() < self._map_retry_at:
       return []
     try:
@@ -2920,22 +4148,39 @@ class BirdsEyeRenderer(Widget):
       self._map_locked = False
       self._map_vis = 0.0
       self._map_segments = np.empty((0, 2, 2))
+      self._map_placed = []
+      self._approach = None
+      self._exit_width = None
+      self._exit_at = -math.inf
+      self._along = (0., 0.)
       return []
     lateral, turn = self._map_alignment(scene, placed)
+    placed = self._map_placed
     now = self.clock()
     dt = 0.0 if self._map_clock is None else min(max(now - self._map_clock, 0.0), 0.5)
     self._map_clock = now
     step = dt / MAP_FADE_S
     self._map_vis = min(1.0, self._map_vis + step) if self._map_locked else max(0.0, self._map_vis - step)
+    if self._map_locked and self._map_vis > .9 and not self.gpu_render:
+      self._divider = self._divided_exit(self._map_segments, lateral, turn)
+    self._street_span = self._measured_street(scene)
+    self._road_shoulder = self._shoulder()
+    self._update_fill(scene)
     if tiles and self._map_vis > 0.0:
       self._map_tiles(placed, lateral, turn, x_max)
+      _run(self._median_ops(x_max))
+      for section in (self._approach_strip(), self._exit_strip()):
+        if section is not None:
+          points, weight = section
+          from openpilot.starpilot.ui.birds_eye_map import STREET
+          _run([_strip(points, _rgba(MAP_FILL[STREET], MAP_ALPHA * weight * self._map_vis * self.opacity))])
     nav = self.navigation
     if nav is None or getattr(nav, 'arrived', False) or not getattr(nav, 'route', ()):
       return []
     route = underlay.route(nav.route)
     if route is None:
       return []
-    return self._route_ops(scene, *route, lateral if self._map_vis else 0.0, turn if self._map_vis else 0.0, x_max, placed)
+    return self._route_ops(scene, route[0], self._aligned_pose(route[1]), lateral if self._map_vis else 0.0, turn if self._map_vis else 0.0, x_max, placed)
 
   def _buildings(self, view) -> None:
     """3D buildings from the map, extruded from their footprints and placed like the road lines, with the fences,
@@ -3171,12 +4416,357 @@ class BirdsEyeRenderer(Widget):
       held = self._map_near[id(anchor)] = (anchor, pose[0], pose[1], near)
     return held[3]
 
-  def _map_alignment(self, scene, placed) -> tuple[float, float]:
-    """The map's (lateral, turn) correction: map matching, so the car sits on its road in the map.
+  @staticmethod
+  def _exit_road(scene, segments, x, left, right):
+    """Acquire the outgoing carriageway while the gyro is still turning.
+    Require two consistent edges around the predicted path, and either a parallel divided
+    road or enough width for the path to sit on the right half of one two-way road.
+    """
+    from openpilot.starpilot.ui.birds_eye_map import road_at
+    if not (5.0 < right - left < 12.5 and x >= 10. and scene.draw_distance >= x + 10.
+            and len(scene.edge_stds) == 2 and all(0. <= v < 1.65 for v in scene.edge_stds)):
+      return None
+    road = road_at(segments, x=x, max_y=6., max_angle=MAP_MATCH_ANGLE)
+    if road is None:
+      return None
+    y, angle = road
+    u, v = (bem.lateral_at(scene.grid, edge, x + 10., math.nan) for edge in scene.edges)
+    if not 5. < v - u < 12.5 or abs((v - u) - (right - left)) > 1.55:
+      return None
+    centre = (left + right) / 2
+    heading = math.atan2((u + v) / 2 - centre, 10.)
+    path = bem.lateral_at(scene.grid, scene.path, x, math.nan)
+    ahead = bem.lateral_at(scene.grid, scene.path, x + 10., math.nan)
+    if not (left + 0.8 < path < right - 0.8 and u + 0.8 < ahead < v - 0.8 and
+            abs(math.atan2(ahead - path, 10.) - heading) < 0.10 and abs(heading - angle) < 0.20):
+      return None
+    # Nearby parallel segments support a divided road. Do not lock to a cross street.
+    a, b = segments[:, 0], segments[:, 1]
+    dx, dy = (b - a).T
+    spans = (abs(dx) > 1.) & ((a[:, 0] - x) * (b[:, 0] - x) <= 0.)
+    slope = dy[spans] / dx[spans]
+    gap = np.abs(a[spans, 1] + (x - a[spans, 0]) * slope - y)
+    divided = np.any((gap > 8.) & (gap < 22.) & (np.abs(np.arctan(slope) - angle) < 0.08))
+    if not divided:
+      # Wide two-way streets have one map line. The path must stay on the right at both samples.
+      if not (right - left > 8. and v - u > 8. and 0.65 < path - centre < 3.0 and
+              0.65 < ahead - (u + v) / 2 < 3.0 and max(scene.edge_stds) < 1.4):
+        return None
+    elif right - left >= 10. or v - u >= 10.:
+      return None
+    turn = heading - angle
+    shift = centre - y * math.cos(turn) - x * math.sin(turn)
+    return (shift, turn) if abs(shift) < 6. else None
 
-    The car is snapped onto the nearest map road heading its way (within MAP_MATCH_Y, MAP_MATCH_ANGLE), turned to
-    that road's heading. Where the model sees the road's edges, its centre picks the lane; otherwise the car is
-    put half a lane right of the road's centre line. The first match snaps; later ones ease."""
+  def _left_exit_fit(self, scene, segments):
+    """Register a divided exit in its own tangent frame before it faces the camera."""
+    if (len(segments) < 2 or scene.path is None or (scene.v_ego or 0.) < 2. or not self._map_locked):
+      return None
+    a, b, c = np.interp([18., 24., 30.], scene.grid, scene.path, left=np.nan, right=np.nan)
+    heading = math.atan2(c - a, 12.)
+    if not (-1.12 < heading < -.11 and math.isfinite(b) and
+            abs(math.atan2(c - b, 6.) - math.atan2(b - a, 6.)) < .065):
+      return None
+    # The inside lane of a two-lane left exit is to the left of its
+    # carriageway centre. Match both carriageways, never a single bend.
+    cross = b * math.cos(heading) - 24. * math.sin(heading)
+    desired = cross + 1.85
+    previous, yaw = self._map_shift
+    pair = self._divided_exit(segments, -desired, yaw - heading)
+    if pair is None:
+      return None
+    near, slope, _, _, start, end = pair
+    if abs(slope) > .15 or start > 12. or end < 40.:
+      return None
+    turn = yaw - math.atan(slope)
+    shift = (desired - (near + desired) / math.hypot(1., slope)) / math.cos(heading)
+    if abs(turn) > .2 or abs(shift - previous) > 9.:
+      return None
+    return max(-4., min(4., shift)), turn
+
+  def _turning_street(self, scene, segments, yaw):
+    """Use the outgoing road when the turn has started but edge estimates still span the junction."""
+    if not (scene.draw_distance >= 20. and abs(yaw) > .16 and len(segments)):
+      return None
+    path = np.interp([10., 15., 20.], scene.grid, scene.path, left=np.nan, right=np.nan)
+    heading = math.atan2(path[2] - path[0], 10.)
+    if not (.25 < abs(heading) < 1.05 and heading * yaw > 0. and
+            abs(path[0] + path[2] - 2. * path[1]) < .9):
+      return None
+    # Require a single unambiguous line spanning both samples. Freeze the gyro heading.
+    lateral, turn = self._map_shift
+    c, s = math.cos(turn), math.sin(turn)
+    a, b = (segments @ np.array([[c, s], [-s, c]])).transpose(1, 0, 2)
+    dx, dy = (b - a).T
+    ix = (abs(dx) > 1.) & (np.minimum(a[:, 0], b[:, 0]) <= 10.) & (np.maximum(a[:, 0], b[:, 0]) >= 20.)
+    slopes = dy[ix] / dx[ix]
+    ys = a[ix, 1] + (15. - a[ix, 0]) * slopes
+    close = (np.abs(np.arctan(slopes) - heading) < .10) & (np.abs(ys + lateral - path[1]) < 22.)
+    if np.count_nonzero(close) != 1:
+      return None
+    slope, y = float(slopes[close][0]), float(ys[close][0])
+    normal = math.hypot(1., slope)
+    # The projected distance across the road shrinks in a turn. Only use
+    # near edges that actually bracket the outgoing path on the correct half.
+    offset = MAP_LANE_OFFSET
+    if len(scene.edges) == 2 and len(scene.edge_stds) == 2 and max(scene.edge_stds) < 2.5:
+      left, right = (bem.lateral_at(scene.grid, edge, 10., math.nan) for edge in scene.edges)
+      width = (right - left) / normal
+      measured = (path[0] - (left + right) * .5) / normal
+      if 6.5 < width < 12. and 1. < measured < 3.5 and (right - path[0]) / normal > .65:
+        offset = min(2.7, max(offset, measured))
+    target = float(path[1]) - y - offset * normal
+    if abs(target) > 5. or abs(target - lateral) > 3.5 * normal:
+      return None
+    self._street_fit = (math.atan(slope), y - 15. * slope)
+    return (target, turn)
+
+  def _queue_street(self, scene, segments):
+    """Measure a stopped multi-lane approach, independent of the predicted path length."""
+    if (len(scene.edges) != 2 or len(scene.edge_stds) != 2 or len(scene.lanes) != 4 or
+        not all(0. <= v <= 3.75 for v in scene.edge_stds) or len(segments) < 2):
+      return None
+    # Require two distinct stopped queues, not a single car on a driveway
+    # or a moving car crossing in front. Depth comes from the detector.
+    near = [o for o in self.objects.shown if o.cls == VEHICLE and 2.5 < o.x < 16. and
+            o.alpha > .8 and o.score > .75 and o.unseen < .35 and not (o.side or o.moving or o.crossing)]
+    if not any(abs(a.y) < 1.2 and 2.3 < abs(b.y) < 4.5 and abs(b.y - a.y) > 2.1
+               and abs(a.x - b.x) < 5. for a in near for b in near):
+      return None
+    # A broad, nearly parallel edge pair can support pavement when the
+    # paint is obscured. Never infer a visible marking from these estimates.
+    at = (0., 6., 12.)
+    left, right, inner_l, inner_r = [np.interp(at, scene.grid, a) for a in (*scene.edges, *scene.lanes[1:3])]
+    widths = right - left
+    centre = (left + right) * .5
+    lane = (inner_l + inner_r) * .5
+    if not (np.all(left < -4.) and np.all(right > 4.) and np.all(np.abs(lane) < 1.)
+            and 11. < np.min(widths) and np.max(widths) < 16.5 and np.ptp(widths) < 1.5
+            and abs(centre[0]) < 2. and abs(centre[2] - centre[0]) < 1.):
+      return None
+    heading = math.atan2(lane[2] - lane[0], 12.)
+    if abs(heading) > .10 or abs(math.atan2(centre[2] - centre[0], 12.) - heading) > .07:
+      return None
+    # Do not fill a median. Require one through street under us and a
+    # distinct side road crossing it just beyond the queued vehicles.
+    a, b = segments.transpose(1, 0, 2)
+    dx, dy = (b - a).T
+    forward = (np.minimum(a[:, 0], b[:, 0]) <= 6.) & (np.maximum(a[:, 0], b[:, 0]) >= 6.) & (np.abs(dy) < .4 * np.abs(dx))
+    slope = dy[forward] / dx[forward]
+    intercept = a[forward, 1] - a[forward, 0] * slope
+    close = np.abs(intercept) < 14.
+    if np.count_nonzero(close) != 1 or abs(dx[forward][close][0]) < 12.:
+      return None
+    beta = math.atan(float(slope[close][0]))
+    offset = float(intercept[close][0]) * math.cos(beta)
+    if abs(offset) > 5. or abs(beta - heading) > .21:
+      return None
+    c, s = math.cos(beta), math.sin(beta)
+    ax, ay = a @ [c, s], a @ [-s, c] - offset
+    bx, by = b @ [c, s], b @ [-s, c] - offset
+    cross = (np.abs(by - ay) > np.maximum(6., 2. * np.abs(bx - ax))) & (np.minimum(ay, by) < .8) & (np.maximum(ay, by) > -.8)
+    joints = ax[cross] - ay[cross] * (bx[cross] - ax[cross]) / (by[cross] - ay[cross])
+    if not len(joints) or not 12. <= np.min(joints) <= 36.:
+      return None
+    slopes = (bx[cross] - ax[cross]) / (by[cross] - ay[cross])
+    joint = float(np.min(joints))
+    at_joint = np.abs(joints - joint) < 1.5
+    if (np.min(np.minimum(ay[cross], by[cross])[at_joint]) > -14. or
+        np.max(np.maximum(ay[cross], by[cross])[at_joint]) < 14.):
+      return None
+    fit = (float(centre[0]) - offset / math.cos(heading), heading - beta)
+    return fit, beta, offset, min(7.5, float(np.mean(widths)) / 2.), joint, float(np.mean(slopes[at_joint]))
+
+  @staticmethod
+  def _queue_pavement(pose, beta, offset, half, joint, slope):
+    """Connect the observed edges to the crossing street, in the map tile's frame."""
+    from openpilot.starpilot.ui.birds_eye_map import STREET, WIDTHS
+    normal = math.hypot(1., slope)
+    radius = min(half, .35 * joint)
+    north, east, bearing = pose
+    c, s = math.cos(beta + bearing), math.sin(beta + bearing)
+    sides = []
+    for sign in (-1., 1.):
+      # A tangent arc between the two curbs, ending inside the cross street.
+      y0 = sign * (half + radius)
+      x0 = joint + slope * y0 - (WIDTHS[STREET] / 2. + radius) * normal
+      theta = np.linspace(0., math.acos(sign * slope / normal), 10)
+      arc_x = x0 + radius * np.sin(theta)
+      arc_y = y0 - sign * radius * np.cos(theta)
+      x = np.r_[-14., -7., arc_x, joint + slope * arc_y[-1]]
+      y = np.r_[sign * 2., sign * half, arc_y, arc_y[-1]] + offset
+      sides.append(np.column_stack((north + c * x - s * y, east + s * x + c * y)))
+    return np.stack(sides, axis=1).reshape(-1, 2)
+
+  def _queue_alignment(self, scene, segments, dt, turning, weak, target):
+    now = self.clock()
+    held = self._approach
+    if (self.gpu_render or not scene.valid or not self._map_locked or not self._map_placed or
+        scene.v_ego is None or not 0. < dt <= .25 or not math.isfinite(scene.v_ego) or
+        (held is not None and not any(a is held.anchor for a, _ in self._map_placed))):
+      self._approach = None
+      return target
+    stopped = abs(scene.v_ego) < .5
+    if (not turning and weak and stopped and target is not None and
+        (held is None or now - held.checked >= .2)):
+      if held is not None:
+        held.checked = now
+      measured = self._queue_street(scene, segments)
+      if measured is not None:
+        fit, *geometry = measured
+        if held is None:
+          anchor, pose = self._map_placed[0]
+          self._approach = _Approach(anchor, self._queue_pavement(pose, *geometry), fit, now, now, now)
+          return target
+        if abs(held.correction[0] - fit[0]) < 1.25 and abs(held.correction[1] - fit[1]) < .05:
+          held.seen = now
+    if held is None:
+      return target
+    held.distance += max(0., scene.v_ego) * dt
+    # Keep the measured pavement fixed in world space as the queue moves.
+    # Do not reattach it to the new street when the car turns.
+    if held.distance > 38. or (now - held.seen > 3. and held.distance < 1.) or now - held.seen > 35.:
+      held.opacity -= dt / .7
+    elif held.seen - held.since >= .45:
+      held.opacity = min(1., held.opacity + dt / .60)
+    elif now - held.seen > .4:
+      self._approach = None
+      return target
+    if held.opacity < 0.:
+      self._approach = None
+      return target
+    if target is None or not weak or turning:
+      return target
+    weight = held.opacity * max(0., min(1., (17. - held.distance) / 10.))
+    return tuple(a + weight * (b - a) for a, b in zip(target, held.correction, strict=True))
+
+  def _approach_strip(self):
+    held = self._approach
+    if held is not None and held.opacity > 0.:
+      from openpilot.starpilot.ui.birds_eye_map import to_car
+      for anchor, pose in self._map_placed:
+        if anchor is held.anchor:
+          return to_car(held.points, *pose, *self._map_shift), held.opacity
+    return None
+
+  def _supports_exit(self, centre, heading):
+    """The matched street must still run between both measured edges."""
+    if not len(self._map_segments):
+      return False
+    lateral, turn = self._map_shift
+    c, s = math.cos(turn), math.sin(turn)
+    a, b = (self._map_segments @ np.array([[c, s], [-s, c]])).transpose(1, 0, 2)
+    dx, dy = (b - a).T
+    ix = (np.minimum(a[:, 0], b[:, 0]) <= 5.) & (np.maximum(a[:, 0], b[:, 0]) >= 15.)
+    slope = dy[ix] / dx[ix]
+    y = a[ix, 1] + (10. - a[ix, 0]) * slope + lateral
+    return np.count_nonzero((np.abs(y - centre) < 2.) & (np.abs(np.arctan(slope) - heading) < .22)) == 1
+
+  def _exit_surface(self, scene, dt):
+    """Use nearby observed pavement where nominal map widths miss a turning apron."""
+    now = self.clock()
+    if not self._map_locked or not scene.valid or dt > .25 or dt < 0.:
+      self._exit_at = -math.inf
+    elif self._street_fit is not None:
+      self._exit_at = now
+    if (not self._map_locked or self.gpu_render or not scene.valid or not 0. < dt <= .25 or
+        not 0. <= now - self._exit_at <= 3. or scene.draw_distance < 16.):
+      self._exit_width = None
+      return
+    # Don't follow one noisy edge through the junction. Both must bracket
+    # the path, give a consistent width and agree with the outgoing heading.
+    measured = None
+    if len(scene.edges) == len(scene.edge_stds) == 2 and all(0. <= v <= 1.8 for v in scene.edge_stds):
+      left, right, path = [np.interp([0., 5., 10., 15.], scene.grid, a) for a in (*scene.edges, scene.path)]
+      span = right - left
+      mid = (right + left) * .5
+      angle = math.atan2(mid[3] - mid[1], 10.)
+      along = math.atan2(path[3] - path[1], 10.)
+      if (abs(angle) < .4 and abs(angle - along) < .18 and 7.5 < min(span) and max(span) < 12.
+          and np.ptp(span) < 1.6 and (right[1:] - path[1:] > .7).all() and (path[1:] - left[1:] > 2.).all()
+          and left[0] < -2. and right[0] > 1. and self._supports_exit(mid[2], angle)):
+        measured = np.stack((left, right))
+    if self._exit_width is None:
+      if measured is not None and np.isfinite(measured).all():
+        self._exit_width = (now, measured, 0.)
+      return
+    stamp, edges, weight = self._exit_width
+    if measured is not None and np.isfinite(measured).all():
+      edges = edges + (measured - edges) * -math.expm1(-dt / .15)
+      self._exit_width = now, edges, min(1., weight + dt / .30)
+    elif 0. <= now - stamp <= .25:
+      self._exit_width = stamp, edges, max(0., weight - dt / .25)
+    else:
+      self._exit_width = None
+
+  def _exit_strip(self):
+    if self._exit_width is None:
+      return None
+    _, (left, right), weight = self._exit_width
+    if weight <= 0.:
+      return None
+    # Restrict the fill to the supported central span and taper at the ends.
+    x = np.array([-6., -3., 0., 5., 10., 15.])
+    a = np.r_[left[0], left[0], left]
+    b = np.r_[right[0], right[0], right]
+    mid = (a + b) * .5
+    half = (b - a) * .5 * np.array([.45, .75, .85, .85, .75, .45])
+    return bem.strip_points(np.column_stack((x, mid - half)), np.column_stack((x, mid + half))), weight
+
+  def _aligned_pose(self, pose):
+    if pose is None or self._along == (0., 0.):
+      return pose
+    north, east, bearing = pose
+    x, y = self._along
+    theta = bearing - self._map_shift[1]
+    c, s = math.cos(theta), math.sin(theta)
+    return north - c * x + s * y, east - s * x - c * y, bearing
+
+  def _hold_tangent(self, old, dt, yaw):
+    """A street constrains translation across it. Carry the other component with the gyro."""
+    if not self._map_locked or self.gpu_render or not 0. < dt <= .25 or not math.isfinite(yaw):
+      self._along = (0., 0.)
+      return
+    x, y = self._along
+    if self._street_fit is None:
+      if x or y:
+        decay = math.exp(-dt / .7)
+        c, s = math.cos(yaw), math.sin(yaw)
+        self._along = (decay * (c * x + s * y), decay * (c * y - s * x)) if math.hypot(x, y) > .01 else (0., 0.)
+      return
+    h = self._street_fit[0]
+    along = x * math.cos(h + yaw) + (y + old) * math.sin(h + yaw) - self._map_shift[0] * math.sin(h)
+    along = min(3., max(-3., along))
+    self._along = along * math.cos(h), along * math.sin(h)
+
+  @staticmethod
+  def _parallel_match(segments, road, x, centre, heading, previous):
+    """Keep the registered carriageway when raw GPS crosses a median."""
+    y, angle = road
+    offset, turn = previous
+    c, s = math.cos(turn), math.sin(turn)
+    error = y * c + x * s + offset - centre
+    # No extra geometry search for small updates or ambiguous junctions.
+    if not (8. < abs(error) < 21. and abs(turn) < .18 and abs(angle + turn - heading) < .16):
+      return road
+    a, b = segments.transpose(1, 0, 2)
+    dx, dy = (b - a).T
+    spans = (np.minimum(a[:, 0], b[:, 0]) <= x) & (np.maximum(a[:, 0], b[:, 0]) >= x) & (abs(dx) > 14.)
+    slopes = dy[spans] / dx[spans]
+    ys = a[spans, 1] + (x - a[spans, 0]) * slopes
+    angles = np.arctan(slopes)
+    gap = np.abs(ys - y)
+    aligned = (np.abs(angles - angle) < .105) & (np.abs(angles + turn - heading) < .13)
+    possible = aligned & (gap > 8.) & (gap < 21.) & (np.abs(ys) < MAP_MATCH_Y)
+    possible &= np.abs(ys * c + x * s + offset - centre) < 2.4
+    idx = np.flatnonzero(possible)
+    if len(idx) != 1:
+      return road
+    i = idx[0]
+    return float(ys[i]), float(angles[i])
+
+  def _map_alignment(self, scene, placed) -> tuple[float, float]:
+    """Register the whole underlay once per frame, keeping camera tracks in car coordinates."""
     from openpilot.starpilot.ui.birds_eye_map import ALIGN_X, road_at, to_car
     self._map_near = {key: held for key, held in self._map_near.items() if any(held[0] is a for a, _ in placed)}
     parts = [to_car(near.reshape(-1, 2), *pose).reshape(-1, 2, 2)
@@ -3185,30 +4775,81 @@ class BirdsEyeRenderer(Widget):
     self._map_segments = segments
     self._map_placed = placed
     target = None
+    old = self._map_shift[0]
     model_x = min(ALIGN_X, scene.draw_distance - 1.0)
     left = right = math.nan
     if scene.valid and len(scene.edges) == 2 and model_x >= 3.0:
       left, right = (bem.lateral_at(scene.grid, edge, model_x, math.nan) for edge in scene.edges)
-    if not self.gpu_render and math.isfinite(left) and math.isfinite(right) and 4.0 < right - left < 40.0:
+    now = self.clock()
+    # Keep the measured gyro turn through junctions. The nearest map line can be a side street.
+    bearing = placed[0][1][2] if placed else None
+    previous, stamp = getattr(self, '_alignment_sample', (None, now))
+    self._alignment_sample = bearing, now
+    dt = now - stamp
+    if bearing is not None and previous is not None and 0.0 < dt <= 0.5:
+      if abs(math.remainder(bearing - previous, math.tau)) > 0.10 * dt:
+        self._turn_hold_until = now + 0.35
+    turning = now < getattr(self, '_turn_hold_until', -math.inf)
+    uncertain = len(scene.edge_stds) >= 2 and not all(0.0 <= std <= 1.0 for std in scene.edge_stds[:2])
+    weak = uncertain and (len(scene.lane_probs) < 3 or not all(p >= 0.5 for p in scene.lane_probs[1:3]))
+    exiting = (turning and self._map_locked and not self.gpu_render and scene.valid and math.isfinite(left))
+    if exiting:
+      target = self._exit_road(scene, segments, model_x, left, right)
+      if bearing is not None and previous is not None and math.remainder(bearing - previous, math.tau) < 0.:
+        tangent = self._left_exit_fit(scene, segments)
+        if tangent is not None:
+          lateral, turn = tangent
+          target = old + max(-18. * dt, min(18. * dt, lateral - old)), turn
+      if target is None and bearing is not None and previous is not None and 0. < dt <= .25:
+        target = self._turning_street(scene, segments, math.remainder(bearing - previous, math.tau) / dt)
+    if target is not None:
+      self._camera_match_at = now
+    elif not self.gpu_render and not uncertain and not turning and math.isfinite(left) and math.isfinite(right) and 4.0 < right - left < 40.0:
       centre = 0.0 if self.gpu_render else (left + right) / 2  # the GPU map: the road's centre line under the car
       road = road_at(segments, x=model_x, max_y=MAP_MATCH_Y, max_angle=MAP_MATCH_ANGLE)
       if road is not None:
+        heading = self._road_heading(scene, model_x)
+        if (self._map_locked and 0. < dt <= .25 and now - getattr(self, '_camera_match_at', -math.inf) < .5
+            and right - left < 12.5):
+          road = self._parallel_match(segments, road, model_x, centre, heading, self._map_shift)
         y, angle = road
-        turn = self._road_heading(scene, model_x) - angle
-        target = (centre - (y + model_x * math.tan(turn)), turn)
+        turn = heading - angle
+        # Rotate around the car, using the same matrix as the tile renderer.
+        target = (centre - y * math.cos(turn) - model_x * math.sin(turn), turn)
         self._camera_match_at = self.clock()
     else:  # the GPU map, or no model road: the road at the car itself, nearest to its GPS position (curves can't
       # swap it for a neighbour the way a match 12 m ahead can)
       road = road_at(segments, x=0.0, max_y=MAP_MATCH_Y, max_angle=MAP_MATCH_ANGLE)
       held = not self.gpu_render and self._map_locked and \
         self.clock() - getattr(self, '_camera_match_at', -math.inf) < MAP_CAMERA_HOLD_S
-      if road is not None and held:
+      if not self.gpu_render and turning and self._map_locked:
+        target = self._map_shift if road is not None else None
+      elif road is not None and held:
         target = self._map_shift
       elif road is not None:
         y, angle = road
         offset = 0.0 if self.gpu_render else MAP_LANE_OFFSET
-        target = (-offset - y, 0.0 if self.gpu_render else -angle)  # the road's centre half a lane to the car's left (under it, on the GPU map)
-    now = self.clock()
+        turn = 0.0 if self.gpu_render or turning or weak else -angle
+        if not self.gpu_render and uncertain and not weak and not turning and model_x >= 3.0:
+          turn = self._road_heading(scene, model_x) - angle
+        target = (-offset - y, turn)
+    # An unmapped parking aisle is not the next parallel street. Keep the
+    # measured GPS pose when there's no plausible road under the camera.
+    if (not self.gpu_render and target is not None and weak and (scene.v_ego or 0.) < 6.
+        and abs(target[0]) > 6.):
+      target = (0., 0.)
+    if (not self.gpu_render and now <= self._aisle_until and self._aisle is not None and
+        scene.valid and weak and (scene.v_ego or 0.) < 5.5 and math.isfinite(left) and math.isfinite(right)):
+      # The minor road here runs down a central aisle. The street lane
+      # offset would place the ego vehicle in the left row of parked cars.
+      road = road_at(segments, x=7., max_y=4.5, max_angle=.32)
+      if road is not None:
+        y, angle = road
+        turn = self._aisle[3] - angle
+        centre = max(-1., min(1., (left + right) / 2.))
+        if abs(turn) < .2:
+          target = (centre - y * math.cos(turn) - 7. * math.sin(turn), turn)
+    target = self._queue_alignment(scene, segments, dt, turning, weak, target)
     if target is not None:
       if self._map_locked:
         self.stats.maximum("match_delta_max_m", abs(target[0] - self._map_shift[0]))
@@ -3216,42 +4857,33 @@ class BirdsEyeRenderer(Widget):
         self._map_shift = target
       else:
         rate = GPU_MAP_ALIGN_RATE if self.gpu_render else MAP_ALIGN_RATE  # the GPU map centres the road under the car: keep up
-        self._map_shift = tuple(old + (new - old) * rate for old, new in zip(self._map_shift, target, strict=True))
+        if exiting and target != self._map_shift:
+          rate = 0.21
+        if not self.gpu_render and dt > 0.0:
+          rate = 1.0 - (1.0 - rate) ** (20 * min(dt, 0.25))
+        lateral, angle = self._map_shift
+        delta = (target[1] - angle) * rate
+        if exiting and 0. < dt <= .25:
+          # A small turn error can put distant cars across a median.
+          # Reduce lag for small corrections when both edges and path agree.
+          faster = (target[1] - angle) * (1. - 0.55 ** (20 * dt))
+          delta = math.copysign(max(abs(delta), min(abs(faster), .20 * dt)), delta)
+        self._map_shift = lateral + (target[0] - lateral) * rate, angle + delta
       self._map_locked, self._map_lock_at = True, now
     moving = scene.v_ego is not None and scene.v_ego > 2.0
     if self._map_locked and moving and now - self._map_lock_at > MAP_LOCK_LOST_S:
       self._map_locked = False
+    yaw = math.remainder(bearing - previous, math.tau) if bearing is not None and previous is not None else math.nan
+    self._lot_yaw = yaw if math.isfinite(yaw) and 0. < dt <= .25 and abs(yaw) < .2 else 0.
+    self._hold_tangent(old, dt, yaw)
+
+    if self._along != (0., 0.):
+      self._map_placed = [(tile, self._aligned_pose(pose)) for tile, pose in placed]
+      c, s = math.cos(self._map_shift[1]), math.sin(self._map_shift[1])
+      x, y = self._along
+      self._map_segments = segments + [c * x + s * y, c * y - s * x]
+    self._exit_surface(scene, dt)
     return self._map_shift
-
-  def _preview_places(self, scene, leads) -> list[tuple]:
-    """(lead x, y, preview x, y, heading, rgb) of each lead whose PREVIEW_S position is worth showing."""
-    out = []
-    for lead, (x, y, _) in leads:
-      if lead.ahead is None:
-        continue
-      dx, dy = lead.ahead
-      if abs(dx) < PREVIEW_MIN[0] and abs(dy) < PREVIEW_MIN[1]:
-        continue
-      px, py = x + dx, y + dy
-      if px - LEAD_LENGTH / 2 <= EGO_FRONT:
-        continue  # behind the ego's bumper: nothing useful to show
-      rgb = bem.lead_color(lead.d_rel, lead.v_rel if math.isfinite(lead.v_rel) else 0.0)
-      out.append((x, y, px, py, self._road_heading(scene, px), rgb))
-    return out
-
-  @staticmethod
-  def _preview_link(x, y, px, py) -> np.ndarray:
-    return bem.segment_quad((x + px) / 2, (y + py) / 2, math.atan2(py - y, px - x), math.hypot(px - x, py - y), 0.12)
-
-  def _lead_previews(self, scene, leads) -> list:
-    """Ground ops: a faint outline where the model puts each lead in PREVIEW_S, joined to it by a thin line."""
-    ops = []
-    a = self.opacity
-    for x, y, px, py, heading, rgb in self._preview_places(scene, leads):
-      outline = car_plan(px, py, heading, LEAD_LENGTH, LEAD_WIDTH)
-      ops += [_fan(self._preview_link(x, y, px, py), _rgba(rgb, 90 * a)), _fan(outline, _rgba(rgb, 30 * a)),
-              _strip(bem.ring_strip(outline, GHOST_OUTLINE), _rgba(rgb, 150 * a))]
-    return ops
 
   def _ego_ground(self) -> None:
     """The ego's shadow and front tyres, drawn on the road during the ground pass (meters)."""
@@ -3286,15 +4918,160 @@ class BirdsEyeRenderer(Widget):
               _strip(bem.ring_strip(outline, GHOST_OUTLINE), _rgba(rgb, 255 * alpha * self.opacity))]
     return self._cached('ghost', (self.opacity, side, width, rgb, alpha), build)
 
+  def _vehicle_pose(self, scene, obj, x: float, y: float, heading: float, *, lead=False) -> tuple[float, float, float]:
+    """Keep a single display pose across changes of lead source. x is the rear bumper."""
+    if not obj.track_id or obj.side or obj.crossing:
+      return x + LEAD_LENGTH / 2, y, heading
+    now = self.clock()
+    previous = self._vehicle_history.get(obj.track_id)
+    # A new range from a different source can be several metres away. Ease the correction
+    # in the track's direction of motion. Never delay a closer lead while braking.
+    speed = scene.v_ego or 0.
+    # Use measured ground motion. Parked cars and neighbouring lanes can be on either side.
+    approaching = (not lead and obj.vx < -2.8 and abs(obj.vy) < abs(obj.vx) and obj.score >= 0.65)
+    if approaching and ((now < getattr(self, '_turn_hold_until', -math.inf) and obj.vx > -6.) or
+                        (self._aisle is not None and x > 16. and obj.vx > -6.) or
+                        (x > 40. and speed < 13. and obj.vx > -8. and abs(y) < 5.)):
+      # Range noise can mimic one oncoming observation for a parked car.
+      # A weak reversal needs sustained motion before we flip the body.
+      _, since = self._closing_since.get(obj.track_id, (now, now))
+      self._closing_since[obj.track_id] = now, since
+      approaching = now - since >= .45
+    else:
+      self._closing_since.pop(obj.track_id, None)
+    if approaching:
+      # A truncated silhouette can appear to move sideways just as it leaves the image.
+      # Use the local road tangent for a weak longitudinal velocity estimate.
+      heading = math.atan2(obj.vy, obj.vx) if obj.vx <= -5. or abs(obj.vy) < 1. else heading + math.pi
+    elif obj.vx > 3. and obj.score >= 0.8 and obj.unseen <= 0.32:
+      heading = math.atan2(obj.vy, obj.vx)
+    if previous is not None:
+      at, old_x, old_heading = previous
+      dt = now - at
+      if 0. < dt <= 0.25 and abs(old_x - x) < 7.:
+        predicted = old_x + (obj.vx - speed) * dt
+        if approaching and x > 8.:
+          bound = max(0.35, 9.0 * dt)
+          x = predicted + max(-bound, min(bound, x - predicted))
+        elif obj.moving and x > 8. and not (scene.braking or scene.hard_brake):
+          bound = max(0.2, 5.0 * dt)
+          x = predicted + max(-bound, min(bound, x - predicted))
+        if approaching and obj.unseen > 0.1 and math.cos(old_heading) < 0.:
+          heading = old_heading
+        if not lead and math.cos(old_heading) < 0. and not approaching:
+          if obj.vx < (4.5 if speed < 10. and x > 15. else 1.):
+            heading = old_heading
+          elif obj.vx < 4.5 and abs(obj.vy) < 2. and math.cos(heading - old_heading) < -.7:
+            # Follow the road tangent through the bend without interpolating
+            # between opposite directions as the range estimate settles.
+            heading += math.pi
+        if approaching and math.cos(old_heading) > 0.:
+          old_heading += math.pi
+        heading = old_heading + max(-2.2 * dt, min(2.2 * dt, math.remainder(heading - old_heading, math.tau)))
+    if not approaching and obj.ray is not None and obj.score >= 0.8 and obj.unseen <= 0.32 and speed > 1.5 and 3. < x < 35.:
+      weight = min(1., (35. - x) / 8.)
+      y += max(-5., min(5., obj.ray * x - y)) * weight
+    if not lead and self._map_locked:
+      parked = self._driveway_pose(obj, now, x, y, heading)
+      if parked is not None:
+        self._vehicle_history[obj.track_id] = now, x, parked[2]
+        return parked
+    self._vehicle_history[obj.track_id] = now, x, heading
+    return x + LEAD_LENGTH / 2, y, heading
+
   def _lead_poses(self, scene, view) -> list[tuple]:
-    """(lead, (x, y, heading) of its centre), far to near, for the leads whose rear bumper is inside the view."""
+    """Resolve the lead and camera track before either layer draws it. Never change the driving messages."""
     leads = [lead for lead in sorted(scene.leads, key=lambda lead: -lead.d_rel) if lead.d_rel + EGO_FRONT <= view.x_max]
+    now = self.clock()
+    self._lead_cars.clear()
+    self._vehicle_history = {k: p for k, p in self._vehicle_history.items() if 0. <= now - p[0] <= 0.25}
+    self._lead_matches = {k: v for k, v in self._lead_matches.items() if 0 <= now - v[0] <= 0.85}
+    candidates = [o for o in self.objects.shown if o.cls == VEHICLE and o.track_id and not o.side and not o.crossing
+                  and o.score >= 0.65 and o.unseen <= 0.32 and o.x > 3.0 and o.alpha > 0.8] if leads else []
     poses = []
     for lead in leads:
-      # The body's rear bumper is at dRel ahead of the ego front bumper: exactly the gap the label prints.
-      cx = lead.d_rel + EGO_FRONT + LEAD_LENGTH / 2
-      poses.append((lead, (cx, lead.y, self._road_heading(scene, cx))))
+      x, y = lead.d_rel + EGO_FRONT, lead.y
+      cx = x + LEAD_LENGTH / 2
+      heading = self._road_heading(scene, cx)
+      matches = []
+      for o in candidates:
+        if o.track_id in self._lead_cars or (o.vx < -4. and o.y * y <= 0.) or abs(x - o.x) > 3.5 + 0.17 * x:
+          continue
+        direct = abs(y - o.y) < OBJECT_LEAD_GAP[1]
+        if not direct:
+          # During a turn the same vehicle sweeps across the frame before the fused lead catches up.
+          # Require a recent direct match and plausible motion along the observed camera trajectory.
+          last = self._lead_matches.get(o.track_id)
+          if last is None or not o.moving or o.score < 0.8 or o.vx < -2.:
+            continue
+          if abs(scene.steering_deg) < 25 and (now - last[0] > 0.25 or abs(o.y - y) > 2.05):
+            continue
+          t, old_x, old_y = last
+          if not 0. < now - t <= 0.85 or abs(old_y - y) > 3.0 or abs(old_x - x) > 7.0:
+            continue
+          if abs(o.y - old_y) > OBJECT_LEAD_GAP[1] + 8.0 * (now - t):
+            continue
+          if (o.y - y) * scene.steering_deg <= 0. and (now - t > 0.35 or abs(o.y - y) > 2.25):
+            continue
+        matches.append((abs(y - o.y) + abs(o.x - x) * 0.35, o, direct))
+      if matches:
+        _, o, direct = min(matches, key=lambda m: m[0])
+        if direct:
+          self._lead_matches[o.track_id] = now, x, y
+        self._lead_cars.add(o.track_id)
+        cx, y, heading = self._vehicle_pose(scene, o, x, y, heading, lead=True)
+      poses.append((lead, (cx, y, heading)))
     return poses
+
+  def _unconfirmed_at_junction(self, scene, leads):
+    """A model range across a T junction may disagree with the only visible parked car."""
+    if (len(leads) != 1 or self._lead_cars or scene.hard_brake or scene.v_ego is None or
+        not -.15 <= scene.v_ego < 3. or not self._map_locked or self._map_vis < .9):
+      return None
+    lead = leads[0][0]
+    if not (lead.vision_only and not lead.braking and 6. < lead.d_rel < 16. and
+            abs(lead.y) < 3. and abs(lead.v_rel) < 2.):
+      return None
+    # A broadside crossing can also produce a short vision-only range.
+    # Show its moving body and retain the range cue at the measured position.
+    # Do not apply this to radar, braking or a second forward vehicle.
+    lx, ly, _ = leads[0][1]
+    nearby = [o for o in self.objects.shown if o.cls == VEHICLE and o.alpha > .15 and
+              abs(o.x - lx) < 6. and abs(o.y - ly) < 4.]
+    if len(nearby) == 1:
+      o = nearby[0]
+      if (o.track_id and o.moving and .9 < abs(o.crossing) < 1.1 and abs(o.vy) > 6. and o.vy * o.crossing > 0.
+          and o.score >= .78 and o.unseen < .25 and o.alpha > .8 and abs(o.x - lx) < 3.5 and abs(o.y - ly) < 3.):
+        return lead
+    x = lead.d_rel + EGO_FRONT
+    # Missing detections alone prove nothing. Require a fresh, conflicting car farther
+    # down the approach, and never substitute a marker when a near return agrees.
+    far = False
+    for o in self.objects.shown:
+      if o.cls != VEHICLE or o.alpha < .2 or o.x < 2.:
+        continue
+      if o.x < x + 5. and abs(o.y - lead.y) < 4.:
+        return None
+      if x + 6. < o.x < 40. and abs(o.y) < 4. and o.score >= .75 and o.unseen <= .35 and not o.crossing:
+        far = True
+    if not far or len(self._map_segments) < 2:
+      return None
+    shift, turn = self._map_shift
+    c, s = math.cos(turn), math.sin(turn)
+    a, b = (self._map_segments @ np.array([[c, s], [-s, c]]) + [0., shift]).transpose(1, 0, 2)
+    dx, dy = (b - a).T
+    # Our street must end at a cross street. Reject continuations and ambiguous forks.
+    across = (np.minimum(a[:, 1], b[:, 1]) < -5.) & (np.maximum(a[:, 1], b[:, 1]) > 5.) & (abs(dx) < .35 * abs(dy))
+    cross = a[across, 0] - a[across, 1] * dx[across] / dy[across]
+    cross = cross[(cross > 4.) & (cross < 17.) & (abs(cross - x) < 7.)]
+    if len(cross) != 1:
+      return None
+    lo, hi = np.minimum(a[:, 0], b[:, 0]), np.maximum(a[:, 0], b[:, 0])
+    aligned = (abs(dy) < .35 * abs(dx)) & (np.minimum(abs(a[:, 1]), abs(b[:, 1])) < 4.)
+    if (np.count_nonzero(aligned & (lo < 0.) & (abs(hi - cross[0]) < 2.)) == 1 and
+        not np.any(aligned & (lo < cross[0] + 2.) & (hi > cross[0] + 3.))):
+      return lead
+    return None
 
   def _leads(self, scene, rect, view, leads=None) -> None:
     """Lead bodies, far to near so a nearer car covers a farther one, and the closest lead's distance label."""
@@ -3319,7 +5096,16 @@ class BirdsEyeRenderer(Widget):
       view, poses, _car_mesh(LEAD_LENGTH, LEAD_WIDTH, fine=False), palettes), keep=(view,))
     previous, self._labels = self._labels, []
     for (lead, _), rgb, ops, screen in zip(leads, rgbs, cars, screens, strict=True):
-      _run(ops)
+      if lead is self._lead_hint:
+        # Keep the lead cue and exact range label at the model position.
+        x, y = float(screen[:, 0].mean()), float(screen[:, 1].mean())
+        w = min(size, max(.6 * size, .45 * float(np.ptp(screen[:, 0]))))
+        tip = rl.Vector2(x, y + .35 * w)
+        for thickness, colour in ((.36, (0, 0, 0)), (.20, rgb)):
+          for side in (-1, 1):
+            rl.draw_line_ex(rl.Vector2(x + side * w, y - .35 * w), tip, w * thickness, _color(colour, 255 * self.opacity))
+      else:
+        _run(ops)
       if lead is leads[-1][0]:  # only the closest lead carries a distance
         self._lead_label(lead, rgb, screen, rect, size, previous, scene.hard_brake)
 

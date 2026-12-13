@@ -437,15 +437,23 @@ def test_a_braking_radar_lead_lights_its_brake_lights():
   assert hard[0].braking and not soft[0].braking and not unknown[0].braking
 
 
-def test_a_lead_carries_the_model_step_two_seconds_on_and_keeps_it_through_smoothing():
+def test_lead_display_only_needs_the_current_point_and_keeps_range_smoothing():
   from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
   idle = SimpleNamespace(present=False, dRel=0.0, yRel=0.0, vRel=0.0, aLeadK=0.0)
   model = SimpleNamespace(leadsV3=[_lead_v3(0.9, 30.0 + ber.EGO_FRONT, 0.0, dx=(0.0, -6.0, -12.0, -18.0, -24.0, -30.0),
                                             dy=(0.0, 1.0, 2.0, 3.0, 4.0, 5.0))])
   leads = ber.scene_leads(SimpleNamespace(leadOne=_radar_lead(30.0), leadTwo=idle), model)
-  assert len(leads) == 1 and leads[0].ahead == pytest.approx((-6.0, 1.0))
+  assert len(leads) == 1 and leads[0].d_rel == pytest.approx(30.)
+  class Current:
+    def __getitem__(self, i):
+      assert i == 0
+      return 17.
+  cases = [SimpleNamespace(x=Current(), y=Current(), prob=.96), SimpleNamespace(x=[], y=[], prob=.98),
+           SimpleNamespace(x=[math.nan], y=[0.], prob=1.), SimpleNamespace(x=[1.], y=[2.], prob=.99)]
+  assert ber._lead_positions(SimpleNamespace(leadsV3=cases)) == [(17., 17.)]
+  assert ber._lead_positions(SimpleNamespace(leadsV3=cases[1:2])) == []
   smoothed = ber.BirdsEyeRenderer._smooth_leads(leads, [replace_lead(leads[0], d_rel=31.0)])
-  assert smoothed[0].ahead == pytest.approx((-6.0, 1.0)) and smoothed[0].d_rel == pytest.approx(30.5)
+  assert smoothed[0].d_rel == pytest.approx(30.5)
 
 
 def replace_lead(lead, **changes):
@@ -453,20 +461,24 @@ def replace_lead(lead, **changes):
   return replace(lead, **changes)
 
 
-def test_lead_preview_draws_only_when_the_lead_will_move():
+def test_lead_prediction_does_not_add_an_outline_to_the_road():
+  import numpy as np
   from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
   view, _ = _renderer_with_scene()
-  moving = ber.BirdsEyeLead(30.0, 0.0, -2.0, ahead=(-8.0, 1.5))
-  still = ber.BirdsEyeLead(30.0, 0.0, 0.0, ahead=(0.5, 0.1))
-  unknown = ber.BirdsEyeLead(30.0, 0.0, 0.0)
-  passing = ber.BirdsEyeLead(4.0, 0.0, -9.0, ahead=(-20.0, 0.0))
-  pose = (30.0 + ber.EGO_FRONT + ber.LEAD_LENGTH / 2, 0.0, 0.0)
-  ops = view._lead_previews(view.scene, [(moving, pose)])
-  assert len(ops) == 3
-  outline = _op_points(ops[1])
-  assert outline[:, 0].mean() == pytest.approx(pose[0] - 8.0, abs=0.3) and outline[:, 1].mean() == pytest.approx(1.5, abs=0.2)
-  assert view._lead_previews(view.scene, [(still, pose), (unknown, pose)]) == []
-  assert view._lead_previews(view.scene, [(passing, (4.0 + ber.EGO_FRONT + 2.3, 0.0, 0.0))]) == [], 'not drawn over your own car'
+  view.scene.valid = False
+  view.scene.engaged = False
+  view._gpu_route = []
+  view._object_cars = []
+  gp = SimpleNamespace(stream_upload=lambda vertices: vertices.copy())
+  lead = ber.BirdsEyeLead(30., 0., -2.)
+  pose = (30. + ber.EGO_FRONT + ber.LEAD_LENGTH / 2, 0., 0.)
+  def vertices(car):
+    return view._gpu_ground(gp, view.scene, None, [(car, pose)])
+  current = vertices(lead)
+  assert len(current) > 0
+  for delta in ((8., 1.5), (-12., 0.)):
+    np.testing.assert_array_equal(vertices(SimpleNamespace(ahead=delta, braking=False, d_rel=30., v_rel=-2.)), current)
+  assert len(vertices(replace_lead(lead, braking=True))) > len(current)
 
 
 def test_planned_stop_and_plan_distances():
@@ -722,3 +734,59 @@ def test_navigation_distance_bridges_one_second_and_holds_when_stopped():
   now[0] = 3
   assert view._maneuver_distance(view.scene, nav) == 185
   assert view._maneuver_distance(view.scene, _nav(160.0)) == 160
+
+
+@pytest.mark.parametrize('gap', [False, True])
+def test_lane_fade_preserves_vertices_and_skips_missing_rows(gap):
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  left = np.column_stack((np.arange(10), np.zeros(10)))
+  right = left + [0, 2]
+  valid = np.ones(10, dtype=bool)
+  if gap:
+    valid[2] = False
+  groups = [(0, 5, 1.), (4, 8, .5), (7, 10, .001)]
+  ops = ber.BirdsEyeRenderer._faded_strips(left, right, valid, groups, (10, 20, 30), 200)
+  draws = _draw_ops(ops)
+  expected = [(0, 2, 200), (3, 5, 200), (4, 8, 100)] if gap else [(0, 5, 200), (4, 8, 100)]
+  assert len(draws) == len(expected)
+  assert ops[-1][0] is ber._keep
+  for draw, (lo, hi, alpha) in zip(draws, expected, strict=True):
+    np.testing.assert_array_equal(_op_points(draw), bem.strip_points(left[lo:hi], right[lo:hi]))
+    assert draw[3].a == alpha
+
+
+def test_shared_radar_and_model_lead_get_one_body_but_the_next_lane_is_separate():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import scene_leads
+  first = SimpleNamespace(present=True, radar=True, radarTrackId=4, dRel=28., yRel=1.0, vRel=-1., modelProb=0.91)
+  second = SimpleNamespace(**vars(first))
+  radar = SimpleNamespace(leadOne=first, leadTwo=second)
+  model = SimpleNamespace(leadsV3=[_lead_v3(0.91, 30., 1.5), _lead_v3(0.91, 30., 1.5)])
+  assert len(scene_leads(radar, model)) == 1
+  second.radarTrackId, second.yRel = 8, -2.6
+  assert sorted(l.y for l in scene_leads(radar, model)) == [-1., 2.6]
+
+
+def test_divided_road_exit_needs_two_edges_a_path_and_a_parallel_road():
+  view, _ = _renderer_with_scene()
+  lines = np.array([[[0., -13.], [40., -13.]], [[0., -1.], [40., -1.]]])
+  grid = np.arange(41.)
+  scene = SimpleNamespace(grid=grid, edges=[grid * 0 - 2., grid * 0 + 5.], path=grid * 0,
+                          draw_distance=40., edge_stds=[1.2, 1.3])
+  assert view._exit_road(scene, lines, 12., -2., 5.) == pytest.approx((2.5, 0.))
+  assert view._exit_road(scene, lines[1:], 12., -2., 5.) is None
+  scene.path = grid * 0.32
+  assert view._exit_road(scene, lines, 12., -2., 5.) is None
+  scene.path = grid * 0
+  scene.edge_stds[1] = 2.5
+  assert view._exit_road(scene, lines, 12., -2., 5.) is None
+
+
+def test_single_road_exit_needs_a_wide_street_and_path_on_the_right():
+  view, _ = _renderer_with_scene()
+  lines = np.array([[[0., -1.], [40., -1.]]])
+  grid = np.arange(41.)
+  scene = SimpleNamespace(grid=grid, edges=[grid * 0 - 6., grid * 0 + 4.], path=grid * 0 + 0.7,
+                          draw_distance=40., edge_stds=[1.2, 1.1])
+  assert view._exit_road(scene, lines, 12., -6., 4.) == pytest.approx((0., 0.))
+  scene.path = grid * 0 - 2.7
+  assert view._exit_road(scene, lines, 12., -6., 4.) is None

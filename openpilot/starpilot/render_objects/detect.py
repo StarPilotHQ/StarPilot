@@ -15,7 +15,7 @@ try:
 except ImportError:  # the numpy path below is slower but gives the same layout
   cv2 = None
 
-from openpilot.starpilot.render_objects.classes import CLASSES, ON_GROUND
+from openpilot.starpilot.render_objects.classes import CLASSES, ON_GROUND, PERSON, VEHICLE
 INPUT_W, INPUT_H = 544, 320
 STRIDES = (8, 16, 32)
 PAD = 114
@@ -129,4 +129,96 @@ def decode(cls_logits: np.ndarray, reg: np.ndarray, lb: Letterbox, frame_h: int,
       b = boxes[idx[i]]
       out.append(Box(int(c), float(scores[idx[i]]), float(b[0]), float(b[1]), float(b[2]), float(b[3])))
   out.sort(key=lambda b: -b.score)
-  return out[:MAX_BOXES]
+  return resolve_people(out[:MAX_BOXES])
+
+
+def resolve_people(boxes: list[Box]) -> list[Box]:
+  """Resolve conflicting labels before combining nested pedestrian boxes."""
+  # The cab of a passing pickup can also fire as a smaller rear view.
+  # Do this before ground projection. Size-based depth separates the two.
+  wide = [b for b in boxes if b.cls == VEHICLE and b.score >= .78 and
+          b.x1 - b.x0 >= 2.4 * (b.y1 - b.y0) and b.y1 - b.y0 > 40.]
+  if wide:
+    def fragment(b):
+      if b.cls != VEHICLE or b.score >= .5:
+        return False
+      w, h = b.x1 - b.x0, b.y1 - b.y0
+      for parent in wide:
+        if not (.65 * (parent.y1 - parent.y0) < h < 1.05 * (parent.y1 - parent.y0)
+                and 0. < w < .55 * (parent.x1 - parent.x0)):
+          continue
+        dx = min(b.x1, parent.x1) - max(b.x0, parent.x0)
+        dy = min(b.y1, parent.y1) - max(b.y0, parent.y0)
+        if dx > .85 * w and dy > .9 * h and dx * dy > .84 * w * h:
+          return True
+      return False
+    boxes = [b for b in boxes if not fragment(b)]
+  people = [b for b in boxes if b.cls == PERSON and b.score >= .48]
+  if not people:
+    return individual_people(boxes)
+
+  def walker(b):
+    # Only discard weak, tall vehicle labels contained by a clearer silhouette.
+    if b.cls != VEHICLE or b.score >= .5:
+      return False
+    w, h = b.x1 - b.x0, b.y1 - b.y0
+    return (w < .8 * h and h > 40. and
+            any(p.score > b.score and min(p.x1, b.x1) - max(p.x0, b.x0) > .55 * w and
+                min(p.y1, b.y1) - max(p.y0, b.y0) > .80 * h for p in people))
+
+  return individual_people([b for b in boxes if not walker(b)])
+
+
+def individual_people(boxes: list[Box]) -> list[Box]:
+  """Remove person boxes nested in stronger silhouettes before ground projection."""
+  people = []
+  result = []
+  for box in boxes:  # decoder already sorts by descending score
+    if box.cls == PERSON:
+      for other in people:
+        overlap_y = min(box.y1, other.y1) - max(box.y0, other.y0)
+        if overlap_y < .7 * min(box.y1 - box.y0, other.y1 - other.y0):
+          continue
+        overlap_x = min(box.x1, other.x1) - max(box.x0, other.x0)
+        if overlap_x > .62 * min(box.x1 - box.x0, other.x1 - other.x0):
+          break
+      else:
+        people.append(box)
+        result.append(box)
+      continue
+    result.append(box)
+  return result
+
+
+
+def lamp_evidence(patch):
+  """Colour of a bright lens on a vertical head, or 0 for uncertain / unlit."""
+  h, w = patch.shape[:2]
+  if not (6 <= w <= 42 and 12 <= h <= 82 and 1.45 * w <= h <= 3.2 * w):
+    return 0
+  band = patch[:, w // 5:w - w // 5].astype(np.int16)
+  blue, green, red = band.transpose(2, 0, 1)
+  upper = slice(0, int(.47 * h))
+  lower = slice(int(.57 * h), h)
+  r = red - np.maximum(green, blue)
+  g = np.minimum(green, blue) - red
+  hot = ((red[upper] > 184) & (r[upper] > 45)).sum() >= 2 and red[upper].max() >= 220
+  cool = ((green[lower] > 155) & (g[lower] > 54)).sum() >= 2 and green[lower].max() >= 181
+  if hot == cool:
+    return 0
+  if hot and g.max() < 54 and int(red[upper].max()) - int(red[lower].max()) > 42:
+    return 1
+  if cool and r.max() < 65 and int(green[lower].max()) - int(green[upper].max()) > 42:
+    return 2
+  return 0
+
+
+def observed_lamp(host, lb, box):
+  """Read only the detected region of the same, already resized detector input."""
+  from openpilot.starpilot.render_objects.classes import TRAFFIC_LIGHT
+  if box.cls != TRAFFIC_LIGHT or box.score < .39:
+    return 0
+  x, y, r, b = round(box.x0 * lb.sx), round(box.y0 * lb.sy), round(box.x1 * lb.sx), round(box.y1 * lb.sy)
+  if not (0 < x < r < lb.width and 0 < y < b < lb.height):
+    return 0
+  return lamp_evidence(host[0, :, y:b, x:r].transpose(1, 2, 0))

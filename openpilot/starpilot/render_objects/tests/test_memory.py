@@ -428,3 +428,235 @@ def test_oncoming_car_exiting_stopped_camera_does_not_coast_inward(side):
       points.append(side * shown[0].y)
   assert len(points) >= 6 and min(points) >= 2.5
   assert not shown
+
+
+def test_faint_light_requires_repeat_and_independent_recent_head():
+  d = Drive()
+  weak = Seen(TRAFFIC_LIGHT, 0.42, 32., 3.)
+  strong = Seen(TRAFFIC_LIGHT, 0.8, 30., -5.)
+  for _ in range(6):
+    assert not d.step(0., [weak], seconds=0.2)
+  d = Drive()
+  for _ in range(3):
+    assert len(d.step(0., [weak, strong], seconds=0.2)) <= 1
+  assert len(d.step(0., [weak, strong], seconds=0.2)) == 2
+  for _ in range(3):
+    shown = d.step(0., [weak], seconds=0.2)
+  assert all(o.y < 0 for o in shown)
+
+
+def test_missed_roadside_tracks_do_not_accumulate_during_a_drive():
+  d = Drive()
+  for i in range(24):
+    shown = d.step(6., [Seen(VEHICLE, 0.85, 50. - (i % 2) * 1.2, 8. + 4. * (i // 2))], seconds=0.2)
+    assert len(shown) <= 2
+  for _ in range(3):
+    shown = d.step(6., [], seconds=0.2)
+  assert not shown
+
+
+def test_faded_roadside_car_cannot_return_on_ego_motion_alone():
+  d = Drive()
+  for i in range(3):
+    shown = d.step(8., [Seen(VEHICLE, 0.86, 36. - i * 1.6, 3.)], seconds=0.2)
+  assert len(shown) == 1
+  d.step(8., [], seconds=0.2)
+  assert d.step(8., None, seconds=0.2)
+  assert 0.0 < d.step(8., [], seconds=0.2)[0].alpha < 1.0
+  for _ in range(12):
+    assert not d.step(8., [], seconds=0.2)
+
+
+def test_two_weak_sightings_cannot_launch_an_approaching_car():
+  d = Drive()
+  d.step(4., [Seen(VEHICLE, .46, 31., 4.)], seconds=.2)
+  assert not d.step(4., [Seen(VEHICLE, .37, 27., 4.)], seconds=.2)
+  assert not d.step(4., [], seconds=.2)
+  d = Drive()
+  for i in range(3):
+    shown = d.step(4., [Seen(VEHICLE, .53, 31. - i * 0.8, 4.)], seconds=.2)
+  assert len(shown) == 1 and not shown[0].moving
+
+
+def test_three_faint_boxes_while_turning_cannot_drive_at_us():
+  d = Drive()
+  for i in range(3):
+    shown = d.step(4., [Seen(VEHICLE, .4, 30. - i * 4., 0.)], seconds=.2)
+    assert not shown
+  assert not d.step(4., [], seconds=.2)
+
+
+def test_a_shared_box_does_not_claim_the_adjacent_oncoming_car():
+  d = Drive()
+  for k in range(4):
+    shown = d.step(12., [Seen(VEHICLE, .9, 43. - 5. * k, -8.), Seen(VEHICLE, .9, 45. - 5. * k, -11.)], seconds=.2)
+  assert len(shown) == 2 and all(o.vx < -5. for o in shown)
+  by_id = {o.track_id: o.y for o in shown}
+  d.step(12., [Seen(VEHICLE, .7, 23., -8.), Seen(VEHICLE, .55, 24., -8.2), Seen(VEHICLE, .8, 25., -11.)], seconds=.2)
+  assert len(d.m.objects) == 2
+  shown = d.step(12., [Seen(VEHICLE, .8, 19., -8.9, side=True), Seen(VEHICLE, .8, 20., -11.)], seconds=.2)
+  assert len(shown) == 2
+  far = min(d.m.objects, key=lambda o: o.y)
+  assert far.ry == pytest.approx(-11.)
+  assert far.track_id == min(by_id, key=by_id.get)
+
+
+def test_yaw_compensated_closing_motion_can_be_confirmed_outside_our_lane():
+  m = mem.ObjectMemory()
+  for frame, point in enumerate([(16., 7.7), (14., 5.4)]):
+    now = 1. + frame * .2
+    m.advance(now, 4., .35)
+    m.observe(now, frame, [Seen(VEHICLE, .9, *point)], yaw_rate=.35)
+  shown = m.visible(now)
+  assert len(shown) == 1
+  assert shown[0].vx < -4. and shown[0].vy < -2.
+
+
+def test_braking_past_a_driveway_does_not_rotate_a_parked_car():
+  d = Drive()
+  x = 26.
+  for v, side in [(1., False)] * 6 + [(.4, True), (.1, True)] + [(0., True)] * 5 + [(.6, False), (1., False)] * 3:
+    x -= .2 * v
+    shown = d.step(v, [Seen(VEHICLE, .9, x, 10., side=side)], seconds=.2)
+    if d.frame >= 2:
+      assert len(shown) == 1 and not shown[0].side and not shown[0].crossing
+
+
+def test_turning_away_does_not_snap_to_straight_when_the_box_narrows():
+  d = Drive()
+  for x, y in [(23., -5.), (23., -4.), (24., -3.), (25., -2.)]:
+    shown = d.step(0., [Seen(VEHICLE, .93, x, y, side=True)], seconds=.2)
+  assert len(shown) == 1 and shown[0].crossing > .9
+  track = shown[0].track_id
+  for x, y in [(26., -1.), (27.5, -.3)]:
+    shown = d.step(0., [Seen(VEHICLE, .93, x, y)], seconds=.2)
+    assert len(shown) == 1 and shown[0].track_id == track and shown[0].crossing > .4
+
+
+def test_crossing_increases_range_as_its_path_curves_away():
+  d = Drive()
+  identity = None
+  samples = [(20., -6.), (20., -5.), (21., -4.), (22., -3.), (23.5, -2.), (25., -1.), (26., 0.),
+             (27., .8), (29., 1.4), (31., 2.), (33., 2.4), (35., 2.8)]
+  for i, (x, y) in enumerate(samples):
+    shown = d.step(0., [Seen(VEHICLE, .91, x, y, side=i < 7)], seconds=.20)
+    if i > 0:
+      assert len(shown) == 1
+      identity = identity or shown[0].track_id
+      assert shown[0].track_id == identity
+  assert shown[0].x > 30. and shown[0].vx > 3. and abs(shown[0].crossing) < .5
+
+
+def test_stopped_expired_mover_cannot_steal_the_next_vehicle():
+  d = Drive()
+  for x in (19., 20.5, 22., 23.5):
+    shown = d.step(0., [Seen(VEHICLE, .91, x, .2)], seconds=.2)
+  old = shown[0]
+  assert old.moving
+  for _ in range(9):
+    shown = d.step(0., [], seconds=.2)
+  assert not shown
+  x = d.m.objects[0].x if d.m.objects else 35.
+  shown = d.step(0., [Seen(VEHICLE, .92, x, .2)], seconds=.2)
+  assert not shown
+  shown = d.step(0., [Seen(VEHICLE, .92, x, .2)], seconds=.2)
+  assert len(shown) == 1 and shown[0].track_id != old.track_id
+
+
+@pytest.mark.parametrize("side", (-1., 1.))
+def test_turn_toward_stopped_camera_keeps_the_same_track(side):
+  d = Drive()
+  identity = None
+  for i in range(13):
+    x, y = 20. - i, side * (9. - .5 * i)
+    shown = d.step(0., [Seen(VEHICLE, .9, x, y, side=i < 2)], seconds=.20)
+    if i:
+      assert len(shown) == 1
+      car = shown[0]
+      identity = identity or car.track_id
+      assert car.track_id == identity and car.y * side > 2.
+  assert car.vx < -3. and car.crossing * side < -1.5
+
+
+def test_walking_in_step_preserves_two_people_even_during_an_occlusion():
+  d = Drive()
+  tracks = set()
+  for i in range(14):
+    y = -2. + .2 * i
+    pair = [Seen(PERSON, .71, 20., y), Seen(PERSON, .63, 20.1, y + .75)]
+    shown = d.step(0., pair[:1] if i == 6 else pair, seconds=.2)
+    if i > 0:
+      assert len(shown) == 2
+      tracks = tracks or {o.track_id for o in shown}
+      assert {o.track_id for o in shown} == tracks
+
+
+def test_one_walker_keeps_the_same_bearing_despite_height_noise():
+  d = Drive()
+  identity = None
+  for i, x in enumerate((22., 26., 20., 24., 21., 25., 20., 24.)):
+    ray = -.4 + i * .013
+    shown = d.step(0., [Seen(PERSON, .7, x, ray * x)], seconds=.2)
+    if i:
+      assert len(shown) == 1
+      person = shown[0]
+      identity = identity or person.track_id
+      assert person.track_id == identity and abs(person.vx) <= 2.5
+      assert abs(person.y / person.x - ray) < .03
+  for _ in range(6):
+    shown = d.step(0., [], seconds=.2)
+  assert not shown
+  assert not d.step(0., [Seen(PERSON, .8, 22., -6.)], seconds=.2)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_crossing_while_approaching_keeps_a_single_bearing_track(sign):
+  d = Drive()
+  rows = []
+  for i, depth in enumerate((60., 54., 58., 50., 45., 48., 47., 43.)):
+    y = sign * (-11. + 2.4 * i) * depth / (60. - 1.6 * i)
+    rows.extend(d.step(8., [Seen(VEHICLE, .79, depth, y, side=True)], seconds=.2))
+  assert len(rows) == 7
+  assert len({o.track_id for o in rows}) == 1
+  assert all(o.crossing == sign and abs(o.vx) < 2. for o in rows)
+  assert all(b.y * sign > a.y * sign for a, b in zip(rows, rows[1:]))
+
+
+def test_bearing_stationary_after_ego_motion_does_not_start_a_crossing():
+  d = Drive()
+  for i in range(5):
+    seen = d.step(8., [Seen(VEHICLE, .9, 40. - 1.6 * i, 10., side=True)], seconds=.2)
+    assert all(not o.crossing for o in seen)
+
+
+def test_lamp_is_local_to_the_head_and_needs_two_fresh_frames(tmp_path):
+  from openpilot.starpilot.render_objects import channel
+  path = str(tmp_path / 'objects')
+  m = mem.ObjectMemory()
+  for i, color in enumerate((1, 1, 2, 2, 0, 0, 1, 1)):
+    t = 2. + i * .2
+    m.advance(t, 0., 0.)
+    observed = [Seen(TRAFFIC_LIGHT, .9, 30., 2., lamp=color), Seen(TRAFFIC_LIGHT, .9, 30., -7.)]
+    channel.publish(observed, stamp_ns=int(t * 1e9), frame_id=i, age_s=.2, path=path)
+    frame = channel.Reader(path=path, clock=lambda: int(t * 1e9)).latest()
+    assert list(frame.objects) == observed
+    m.observe(t, i, frame.objects, age_s=frame.age_s)
+    if i > 1:
+      signals = sorted(m.visible(t), key=lambda o: o.y)
+      assert [o.lamp for o in signals] == [0, color if i in (3, 7) else 0]
+  assert all(o.lamp == 0 for o in m.visible(t + .28))
+
+
+def test_dark_ambiguous_and_small_lenses_are_unlit():
+  import numpy as np
+  from openpilot.starpilot.render_objects.detect import lamp_evidence
+  pixels = np.zeros((16, 8, 3), dtype=np.float32)
+  assert lamp_evidence(pixels) == 0
+  pixels[3:5, 3:6, 2] = 245.
+  assert lamp_evidence(pixels) == 1
+  pixels[11:13, 3:6, :2] = 232.
+  assert lamp_evidence(pixels) == 0
+  pixels[:6] = 0.
+  assert lamp_evidence(pixels) == 2
+  assert lamp_evidence(pixels[::-1]) == 0
+  assert lamp_evidence(pixels[::2]) == 0

@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.starpilot.render_objects import channel
-from openpilot.starpilot.render_objects.detect import INPUT_H, INPUT_W, decode, nv12_input
+from openpilot.starpilot.render_objects.detect import INPUT_H, INPUT_W, decode, nv12_input, observed_lamp
 from openpilot.starpilot.render_objects.geometry import Camera
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -569,15 +569,15 @@ def main() -> None:
       cls, reg = runner.result()
       ego.advance(time.monotonic(), sm["carState"].vEgo if sm.seen["carState"] else None, _yaw_rate(sm))
       seen = []
+      speed = sm["carState"].vEgo if sm.seen["carState"] else None
+      rate = _yaw_rate(sm)
       for box in decode(cls, reg, lb, frame_h):
-        place = frame_camera.display_point(box)
-        side = frame_camera.side_view(box, place, stopped=sm.seen["carState"] and abs(sm["carState"].vEgo) < 0.5)
-        if side is None and sm.seen["carState"] and abs(sm["carState"].vEgo) < 0.5:
-          hint = frame_camera.turn_hint(box, place)
-          if hint is not None:
-            seen.append(channel.Seen(box.cls, box.score, *ego.apply(*hint), hint=True))
-        if place is not None or side is not None:
-          seen.append(channel.Seen(box.cls, box.score, *ego.apply(*(side or place)), side=side is not None))
+        place, side, hint = frame_camera.locate(box, speed, yaw_rate=rate)
+        if hint is not None:
+          seen.append(channel.Seen(box.cls, box.score, *ego.apply(*hint), hint=True))
+        if place is not None:
+          lamp = observed_lamp(runner.host, lb, box) if ego.clock - ego.start < .30 else 0
+          seen.append(channel.Seen(box.cls, box.score, *ego.apply(*place), side=side, lamp=lamp))
       age_s = max(0.0, ego.clock - ego.start)
       stats.run(gpu_s, len(seen), age_s)
       if age_s > channel.MAX_CAPTURE_AGE_S:

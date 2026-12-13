@@ -102,3 +102,78 @@ def test_crossing_on_a_rise_can_be_ranged_even_without_ground_contact():
   assert 22.0 < x < 26.0 and y < 0
   assert cam.side_view(box, None) is None
   assert cam.side_view(Box(VEHICLE, 0.9, 128, 341, 226, 421), None, stopped=True) is None
+
+
+def test_small_car_on_a_crest_does_not_land_in_the_near_lane():
+  cam = geometry.Camera(1344, 760)
+  box = Box(VEHICLE, .82, 531., 419., 561., 436.)
+  ground = cam.place(box)
+  assert ground[0] < 30 and abs(ground[1]) < 4.
+  x, y = cam.vehicle_point(box, ground)
+  assert 85 < x < 115 and y < -8.
+
+
+def test_truncated_car_does_not_return_as_a_new_inward_sighting():
+  cam = geometry.Camera(1344, 760)
+  box = Box(VEHICLE, .89, 0., 370., 75., 510.)
+  assert cam.vehicle_point(box, cam.place(box)) is None
+
+
+@pytest.mark.parametrize("left", [True, False])
+def test_close_pacing_car_can_stay_clipped_at_the_side_of_the_camera(left):
+  cam = geometry.Camera(1344, 760)
+  l, r = (0., 205.) if left else (1139., 1344.)
+  box = Box(VEHICLE, .9, l, 290., r, 640.)
+  ground = cam.place(box)
+  x, y = cam.vehicle_point(box, ground)
+  assert x == ground[0] and abs(y) >= abs(ground[1])
+  assert (y < 0) == left
+
+
+@pytest.mark.parametrize("box", [
+  Box(VEHICLE, .91, 1118., 347., 1280., 438.),
+  Box(VEHICLE, .86, 725., 362., 819., 445.),
+])
+def test_driveway_bearing_and_range_stay_consistent_at_a_stop(box):
+  cam = geometry.Camera(1344, 760, (0., -.025, 0.))
+  observed = [cam.locate(box, speed)[0] for speed in (.51, .49, 0., .52)]
+  assert all(16. < x < 30. for x, _ in observed)
+  assert np.ptp([x for x, _ in observed]) < 1.5
+  assert np.ptp([y / x for x, y in observed]) < .06
+
+
+def test_stopped_cross_traffic_still_uses_side_and_turn_hints():
+  cam = geometry.Camera(1344, 760)
+  position, side, hint = cam.locate(Box(VEHICLE, .9, 128, 341, 334, 421), 0.)
+  assert position is not None and side and hint is None
+  _, side, hint = cam.locate(Box(VEHICLE, .9, 425, 330, 515, 395), 0.)
+  assert not side and hint is not None
+
+
+def test_person_on_rise_uses_visible_height_without_rotating_the_camera_ray():
+  cam = geometry.Camera(1344, 760)
+  person = Box(PERSON, .74, 350., 326., 390., 411.)
+  raw_x, raw_y = cam.place(person)
+  (x, y), side, hint = cam.locate(person, 0.)
+  assert not side and hint is None
+  assert 22. < x < 26. and raw_x > 40.
+  assert y / x == pytest.approx(raw_y / raw_x)
+  clipped = person._replace(y0=0.)
+  assert cam.locate(clipped, 0.)[0] == cam.place(clipped)
+  short = person._replace(y0=371., y1=452.)
+  assert cam.locate(short, 4.)[0] == cam.place(short)
+
+
+def test_weak_tall_clipped_silhouette_is_not_a_vehicle_next_to_us():
+  cam = geometry.Camera(1344, 760)
+  assert cam.vehicle_point(Box(VEHICLE, .48, 0., 150., 380., 495.), (8., -4.)) is None
+  assert cam.vehicle_point(Box(VEHICLE, .85, 0., 150., 380., 495.), (8., -4.)) is not None
+
+
+def test_near_broadside_while_creeping_needs_a_straight_approach():
+  cam = geometry.Camera(1344, 760)
+  car = Box(VEHICLE, .93, 510, 340, 904, 476)
+  assert cam.locate(car, 2.8, yaw_rate=.03)[1]
+  assert not cam.locate(car, 2.8, yaw_rate=.27)[1]
+  assert not cam.locate(car, 2.8)[1]
+  assert not cam.locate(car, 10., yaw_rate=.03)[1]

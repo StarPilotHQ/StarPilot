@@ -244,11 +244,13 @@ def test_traffic_controls_show_only_on_the_cars_own_road_one_per_intersection():
   anchor = bm.Anchor(0.0, 0.0, 1.0, ((STREET, road), (STREET, side)), bm.segments_of([(STREET, road), (STREET, side)]))
   controls = np.array([
     (TRAFFIC_SIGNALS, 45.0, 0.5),    # never draw a signal from map data
-    (STOP_SIGN, 60.0, 0.5),
-    (STOP_SIGN, 75.0, 1.0),         # one stop sign for the intersection
-    (STOP_SIGN, 40.0, 12.0),         # the side street's stop sign: not for this car
+    (STOP_SIGN, 15.0, 0.5),          # never draw a stop sign from map data
+    (STOP_SIGN, 45.0, 0.5),          # skipped stops cannot exhaust the marker budget
+    (YIELD_SIGN, 60.0, 0.5),
+    (YIELD_SIGN, 75.0, 1.0),         # one yield sign for the intersection
+    (YIELD_SIGN, 40.0, 12.0),        # on a side street
     (YIELD_SIGN, 90.0, -1.0),
-    (STOP_SIGN, -10.0, 0.0),         # behind
+    (YIELD_SIGN, -10.0, 0.0),        # behind
   ], dtype=np.float32)
   mesh = SimpleNamespace(controls=controls)
 
@@ -261,7 +263,7 @@ def test_traffic_controls_show_only_on_the_cars_own_road_one_per_intersection():
   view._map_alignment(view.scene, [(anchor, (0.0, 0.0, 0.0))])
   view.map_underlay, view._map_vis, view._map_shift = Underlay(), 1.0, (0.0, 0.0)
   places = view._control_places(view.scene, view.view_config())
-  assert [cls for cls, _, _, _ in places] == [STOP_SIGN, YIELD_SIGN]
+  assert [cls for cls, _, _, _ in places] == [YIELD_SIGN, YIELD_SIGN]
   assert places[0][1] == pytest.approx(60.0, abs=0.1) and len(places) == ber.CONTROL_MAX
   view.scene.stop_d = 52.0
   assert view._control_places(view.scene, view.view_config())[0][1] == 60.0, 'the mapped post stays put when the planned stop moves'
@@ -410,3 +412,46 @@ def test_vehicle_motion_softens_small_gps_jumps_and_reacquires_after_gaps():
   assert underlay.place(anchor) == pytest.approx(pose)
   clock.t = 101.0
   assert underlay.update()[0][1][0] - start[0] == pytest.approx(8.0, abs=0.1)
+
+
+def test_weak_edges_preserve_bearing_and_turn_does_not_snap_to_cross_street():
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  view, _ = _renderer_with_scene()
+  scene = view.scene
+  scene.edge_stds = np.array([2., 3.])
+  scene.lane_probs = np.full(4, 0.12)
+  line = np.array([(-20., -2.), (60., 6.)])
+  anchor = bm.Anchor(0., 0., 1., ((MOTORWAY, line),), bm.segments_of([(MOTORWAY, line)]))
+  view.clock = lambda: 1.
+  shift = view._map_alignment(scene, [(anchor, (0., 0., 0.))])
+  assert view._map_locked and shift[1] == 0.
+  scene.edge_stds = np.array([0.1, 0.1])
+  view.clock = lambda: 1.1
+  assert view._map_alignment(scene, [(anchor, (0., 2., 0.03))]) == shift
+
+
+def test_stationary_seed_needs_two_distinct_moving_courses_then_keeps_gyro():
+  from openpilot.starpilot.ui.birds_eye_map import MapUnderlay
+  import pytest
+  now = 100.
+  feed = _Feed(_fix(bearing=0., speed=0.))
+  reader = SimpleNamespace(want=lambda keys: None, snapshot=lambda keys: {})
+  u = MapUnderlay(reader=reader, feed=feed, clock=lambda: now, gyro=lambda: .18)
+  u.vehicle_speed = 0.
+  u.update()
+  u.vehicle_speed = 2.
+  now = 100.2
+  feed.fix = _fix(bearing=140., speed=2., at=now)
+  u.update()
+  now = 100.4
+  u.update()
+  assert abs(u._bearing) < .2
+  now = 100.6
+  feed.fix = _fix(bearing=144., speed=2., at=now)
+  u.update()
+  assert math.degrees(u._bearing) == pytest.approx(144.)
+  for i in range(3):
+    now += .2
+    feed.fix = _fix(bearing=0., speed=2., at=now)
+    u.update()
+  assert abs(math.degrees(u._bearing) - 144.) < 9.
