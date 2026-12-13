@@ -31,6 +31,12 @@ SOURCE_BASELINES = {
     (Ecu.fwdRadar, 1892, None): b'LB5T-14D049-AB\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
     (Ecu.fwdCamera, 1798, None): b'LB5T-14F397-AD\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
   },
+  CAR.LINCOLN_AVIATOR_MK2: {
+    (Ecu.eps, 1840, None): b'L1MC-14D003-AJ\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
+    (Ecu.abs, 1888, None): b'L1MC-2D053-AJ\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
+    (Ecu.fwdRadar, 1892, None): b'LB5T-14D049-AB\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
+    (Ecu.fwdCamera, 1798, None): b'LC5T-14F397-AE\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
+  },
   CAR.FORD_FOCUS_MK4: {
     (Ecu.eps, 1840, None): b'JX6C-14D003-AH\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
     (Ecu.abs, 1888, None): b'JX61-2D053-CJ\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00',

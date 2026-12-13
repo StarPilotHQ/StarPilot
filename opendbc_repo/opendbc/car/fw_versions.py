@@ -22,6 +22,7 @@ STRICT_FORD_FUZZY_CANDIDATES = frozenset((FORD.FORD_EDGE_MK2, FORD.FORD_MONDEO_M
 
 FW_QUERY_CONFIGS: dict[str, FwQueryConfig] = get_interface_attr('FW_QUERY_CONFIG', ignore_none=True)
 VERSIONS = get_interface_attr('FW_VERSIONS', ignore_none=True)
+FW_VERSION_GROUPS = get_interface_attr('FW_VERSION_GROUPS', combine_brands=True, ignore_none=True)
 
 MODEL_TO_BRAND = {c: b for b, e in VERSIONS.items() for c in e}
 REQUESTS = [(brand, config, r) for brand, config in FW_QUERY_CONFIGS.items() for r in config.requests]
@@ -128,6 +129,11 @@ def match_fw_to_car_exact(live_fw_versions: LiveFwVersions, match_brand: str | N
 
   for candidate, fws in candidates.items():
     config = FW_QUERY_CONFIGS[MODEL_TO_BRAND[candidate]]
+    groups = FW_VERSION_GROUPS.get(candidate)
+    if groups and not any(all(version in live_fw_versions.get(ecu[1:], ()) for ecu, version in group.items())
+                          for group in groups):
+      invalid.add(candidate)
+      continue
     for ecu, expected_versions in fws.items():
       expected_versions = expected_versions + extra_fw_versions.get(candidate, {}).get(ecu, [])
       ecu_type = ecu[0]
@@ -179,6 +185,10 @@ def match_fw_to_car(fw_versions: list[CarParams.CarFw], vin: str, allow_exact: b
       if config.validate_fw_match is not None:
         matches = {candidate for candidate in matches if MODEL_TO_BRAND[candidate] != brand or
                    config.validate_fw_match(candidate, fw_versions_dict, VERSIONS[brand])}
+
+    # Platforms with required firmware groups must pass exact matching.
+    if not exact_match:
+      matches.difference_update(FW_VERSION_GROUPS)
 
     if exact_match and allow_fuzzy and len(matches) > 1 and is_valid_vin(vin):
       # A shared ECU firmware version may identify a family but not a chassis.
