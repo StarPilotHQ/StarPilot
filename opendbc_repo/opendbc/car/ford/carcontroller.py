@@ -1,4 +1,5 @@
 import math
+from collections import deque
 import numpy as np
 from opendbc.car import ACCEL_MAX_TAKEOFF
 from opendbc.can import CANPacker
@@ -98,6 +99,45 @@ class LightningStopProfile:
     return self.last
 
 
+# Manual one-pedal stops: regen alone held 2.0 (95th pct) from 2 to 45 mph and fades below ~1 mph
+LIGHTNING_REGEN_MAX_DECEL = 2.
+LIGHTNING_REGEN_MIN_SPEED = .45  # m/s
+LIGHTNING_REGEN_SHORTFALL = .4  # m/s^2
+LIGHTNING_REGEN_RESPONSE_S = .3
+LIGHTNING_REGEN_FALLBACK_S = .4
+LIGHTNING_REGEN_LAMP_DECEL = .7  # m/s^2
+
+
+class LightningRegenBraking:
+  """Brakes through the propulsion request like one-pedal driving, falling back to the brake request if the truck doesn't follow."""
+
+  def __init__(self, dt: float):
+    self.dt = dt
+    self.requests: deque[float] = deque(maxlen=max(1, round(LIGHTNING_REGEN_RESPONSE_S / dt)))
+    self.reset()
+
+  def reset(self):
+    self.fallback = False
+    self.short_s = 0.
+    self.dark_s = 0.
+    self.requests.clear()
+
+  def update(self, accel: float, v_ego: float, a_ego: float, stop_lamp: bool, eligible: bool) -> bool:
+    if not eligible or accel > -.05:
+      self.reset()
+      return False
+    self.requests.append(accel)
+    if self.fallback or v_ego < LIGHTNING_REGEN_MIN_SPEED or accel < -LIGHTNING_REGEN_MAX_DECEL:
+      return False
+    asked = self.requests[0]
+    self.short_s = self.short_s + self.dt if a_ego > asked + LIGHTNING_REGEN_SHORTFALL else 0.
+    self.dark_s = self.dark_s + self.dt if a_ego < -LIGHTNING_REGEN_LAMP_DECEL and not stop_lamp else 0.
+    if self.short_s > LIGHTNING_REGEN_FALLBACK_S or self.dark_s > LIGHTNING_REGEN_RESPONSE_S:
+      self.fallback = True
+      return False
+    return True
+
+
 def apply_creep_compensation(accel: float, v_ego: float, car_fingerprint: str, *, standstill: bool, stopping: bool) -> float:
   if car_fingerprint in (CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_LIGHTNING_MK1) and not (standstill and stopping):
     return accel
@@ -147,6 +187,8 @@ class CarController(CarControllerBase):
     self.apply_lka_angle_last = 0.
     self.apply_lka_curvature_last = 0.
     self.stop_profile = LightningStopProfile() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
+    self.regen = (LightningRegenBraking(CarControllerParams.ACC_CONTROL_STEP * DT_CTRL)
+                  if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None)
 
   def update(self, CC, CS, now_nanos):
     can_sends = []
@@ -309,8 +351,17 @@ class CarController(CarControllerBase):
       elif accel_pitch_compensated < brake_on:
         self.brake_request = True
 
+      stop_request = stopping
+      if self.regen is not None:
+        eligible = (CC.longActive and not (CS.out.standstill or CS.out.cruiseState.standstill) and CS.out.canValid and
+                    not (CS.out.canTimeout or CS.out.accFaulted or CS.out.brakePressed or CS.out.gasPressed) and
+                    not (fcw_alert or CS.out.stockFcw or CS.out.stockAeb or CC.driverMonitoringEscalation))
+        if self.regen.update(accel, CS.out.vEgo, CS.out.aEgo, getattr(CS, 'stop_lamp', False), eligible):
+          gas, stop_request = accel, False
+          self.brake_request = False
+
       # TODO: look into using the actuators packet to send the desired speed
-      can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stopping, self.brake_request, v_ego_kph=V_CRUISE_MAX))
+      can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stop_request, self.brake_request, v_ego_kph=V_CRUISE_MAX))
 
       self.accel = accel
       self.gas = gas

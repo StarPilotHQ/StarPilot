@@ -37,6 +37,7 @@ class CarState(CarStateBase):
     self.cancel_resume_button = FordStockCruiseButton()
     self.cruise_buttons = {ButtonType.accelCruise: False, ButtonType.decelCruise: False}
     self.steering_angle_offset_deg = 0.0
+    self.stop_lamp = False
     self.lkas_available = False
     self.lkas_available_ts_nanos = 0
     self.lateral_motion_control = None
@@ -73,6 +74,8 @@ class CarState(CarStateBase):
     # brake pedal
     ret.brakePressed = cp.vl["EngBrakeData"]["BpedDrvAppl_D_Actl"] == 2
     ret.parkingBrake = cp.vl["DesiredTorqBrk"]["PrkBrkStatus"] in (1, 2)
+    if self.CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1:
+      self.stop_lamp = bool(cp.vl["BrakeSnData_5"]["StopLamp_B_RqBrk"])
 
     # steering wheel
     if self.CP.flags & FordFlags.ALT_STEER_ANGLE:
@@ -219,6 +222,8 @@ class CarState(CarStateBase):
         pt_messages.append((gear, 10))
     if CP.transmissionType == TransmissionType.manual:
       pt_messages.append(("BCM_Lamp_Stat_FD1", 10))
+    if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1:
+      pt_messages.append(("BrakeSnData_5", float("nan")))
     if CP.flags & FordFlags.LKA_STEERING:
       pt_messages.append(("Lane_Assist_Data3_FD1", 30))
       cam_messages.append(("LateralMotionControl", 20))

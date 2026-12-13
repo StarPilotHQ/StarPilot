@@ -448,7 +448,7 @@ class TestFordLongitudinalSafetyBase(TestFordSafetyBase):
   INACTIVE_ACCEL = 0.0
 
   MAX_GAS = 3.5
-  MIN_GAS = -0.5
+  MIN_GAS = -2.0
   INACTIVE_GAS = -5.0
 
   # ACC command
