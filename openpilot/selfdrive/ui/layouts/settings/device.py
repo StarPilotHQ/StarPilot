@@ -12,7 +12,7 @@ from openpilot.selfdrive.ui.onroad.cabin_camera_dialog import CabinCameraDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.layouts.training_guide import TrainingGuide
 from openpilot.selfdrive.ui.widgets.pairing_dialog import PairingDialog
-from openpilot.system.ui.lib.application import FontWeight, gui_app
+from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import multilang, tr, tr_noop
 from openpilot.system.ui.widgets import Widget, DialogResult
 from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
@@ -98,8 +98,10 @@ class DeviceLayout(Widget):
         self._update_calib_description()
       self._select_language_dialog = None
 
+    # each name in its own script, whatever the current language
     self._select_language_dialog = MultiOptionDialog(tr("Select a language"), multilang.languages, multilang.codes[multilang.language],
-                                                     option_font_weight=FontWeight.UNIFONT, callback=handle_language_selection)
+                                                     callback=handle_language_selection,
+                                                     option_font=lambda name: gui_app.language_name_font(multilang.languages[name]))
     gui_app.push_widget(self._select_language_dialog)
 
   def _reset_calibration_prompt(self, action_guard: Callable[[], bool] | None = None):

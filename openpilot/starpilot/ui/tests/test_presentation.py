@@ -183,7 +183,8 @@ class TestBitmapFonts(unittest.TestCase):
   def test_loaded_font_covers_non_ascii_and_falls_back_when_uncovered_or_explicit(self):
     borrowed = SimpleNamespace(texture=SimpleNamespace(id=5), glyphCount=4,
                                glyphs=[SimpleNamespace(value=ord(c)) for c in "Café"])
-    fallback_atlas = SimpleNamespace(texture=SimpleNamespace(id=6), glyphCount=100)
+    fallback_atlas = SimpleNamespace(texture=SimpleNamespace(id=6), glyphCount=7,
+                                     glyphs=[SimpleNamespace(value=ord(c)) for c in "Caféホーム"])
     fonts = object.__new__(BitmapFonts)
     fonts.profile = Profile.LARGE
     fonts._fonts = {"Inter-SemiBold.fnt": cast("rl.Font", borrowed)}
@@ -265,7 +266,7 @@ class TestLocalizedPresentation(unittest.TestCase):
   def test_native_language_font_uses_bundled_noto_and_releases_previous(self):
     fonts = object.__new__(BitmapFonts)
     old = SimpleNamespace(texture=SimpleNamespace(id=22), glyphCount=1)
-    new = SimpleNamespace(texture=SimpleNamespace(id=23), glyphCount=100)
+    new = SimpleNamespace(texture=SimpleNamespace(id=23), glyphCount=5, glyphs=[SimpleNamespace(value=ord(c)) for c in 'ホーム保存'])
     fonts.profile = Profile.LARGE
     fonts._fonts = {}
     fonts._borrowed_fonts = set()
@@ -293,7 +294,8 @@ class TestLocalizedPresentation(unittest.TestCase):
 
   def test_language_font_grows_when_later_text_has_new_characters(self):
     fonts = object.__new__(BitmapFonts)
-    first, grown = (SimpleNamespace(texture=SimpleNamespace(id=i), glyphCount=100) for i in (30, 31))
+    first, grown = (SimpleNamespace(texture=SimpleNamespace(id=i), glyphCount=len(chars), glyphs=[SimpleNamespace(value=ord(c)) for c in chars])
+                    for i, chars in ((30, '72°F'), (31, 'Lead—72°F m/s²')))
     fonts.profile = Profile.LARGE
     fonts._fonts, fonts._borrowed_fonts = {}, set()
     fonts._language_fonts, fonts._language_chars, fonts._headless_context = {}, set(), False
@@ -318,6 +320,68 @@ class TestLocalizedPresentation(unittest.TestCase):
       unload.assert_called_once_with(first)
       assert fonts._text_font('— 72°F', FontRole.NORMAL) is grown
       assert load.call_count == 2
+
+  def test_language_names_outside_the_language_font_use_their_own_font(self):
+    def atlas(texture_id, chars):
+      return SimpleNamespace(texture=SimpleNamespace(id=texture_id), glyphCount=len(chars),
+                             glyphs=[SimpleNamespace(value=ord(c)) for c in chars])
+    ascii_chars = ''.join(map(chr, range(32, 127)))
+    inter, unifont = atlas(40, ascii_chars), atlas(41, ascii_chars + 'ภาษา')
+    fonts = object.__new__(BitmapFonts)
+    fonts.profile = Profile.LARGE
+    fonts._fonts = {'Inter-Regular.fnt': inter, 'Inter-SemiBold.fnt': inter, 'unifont.fnt': unifont}
+    fonts._borrowed_fonts, fonts._codepoints = set(), {}
+    fonts._language_fonts, fonts._language_chars, fonts._headless_context = {}, set(), False
+    fonts._language_name_fonts = {}
+    fonts._measurements, fonts._vertical_ink, fonts._horizontal_ink, fonts._resolved = {}, {}, {}, {}
+    # Raylib leaves codepoints the file lacks out of the atlas: Inter has no CJK/Thai, Noto JP no Thai or Cyrillic.
+    files = {'Inter-Regular.ttf': ascii_chars + 'Українська', 'NotoSansCJKjp-Regular.otf': ascii_chars + 'ї日本語',
+             'NotoSansCJKkr-Regular.otf': ascii_chars + '한국어', 'NotoSansThai-Regular.ttf': ascii_chars + 'ไทยภาษ',
+             'NotoSansCJKtc-Regular.otf': ascii_chars + '中文（繁體）', 'NotoSansCJKsc-Regular.otf': ascii_chars + '中文（简体）'}
+    loaded = iter(range(42, 99))
+    file_of = {}
+
+    def load_font_ex(path, size, codepoints, count):
+      filename = path.rsplit('/', 1)[-1]
+      font = atlas(next(loaded), ''.join(chr(c) for c in codepoints.tolist() if chr(c) in files[filename]))
+      file_of[font.texture.id] = filename
+      return font
+
+    with patch('openpilot.starpilot.ui.presentation.multilang') as language, \
+         patch('openpilot.starpilot.ui.presentation.rl.load_font_ex', side_effect=load_font_ex) as load, \
+         patch('openpilot.starpilot.ui.presentation.rl.get_font_default', return_value=SimpleNamespace(texture=SimpleNamespace(id=99))), \
+         patch('openpilot.starpilot.ui.presentation.rl.is_window_ready', return_value=False), \
+         patch('openpilot.starpilot.ui.presentation.rl.unload_font'), \
+         patch('openpilot.starpilot.ui.presentation.rl.gen_texture_mipmaps'), \
+         patch('openpilot.starpilot.ui.presentation.rl.set_texture_filter'), \
+         patch('openpilot.starpilot.ui.presentation.rl.release_font_glyph_images'):
+      language.languages = {'English': 'en', 'Українська': 'uk', 'ไทย': 'th', '中文（繁體）': 'zh-CHT',
+                            '中文（简体）': 'zh-CHS', '한국어': 'ko', '日本語': 'ja'}
+
+      def drawn_with(text):
+        font = fonts._text_font(text, FontRole.SEMI_BOLD)
+        assert font is not unifont, text
+        assert font.glyphCount and {g.value for g in font.glyphs} >= set(map(ord, text)), text
+        return file_of[font.texture.id]
+
+      language.language = 'en'
+      assert drawn_with('日本語') == 'NotoSansCJKjp-Regular.otf'
+      assert drawn_with('한국어') == 'NotoSansCJKkr-Regular.otf'
+      assert drawn_with('ไทย') == 'NotoSansThai-Regular.ttf'
+      assert drawn_with('中文（繁體）') == 'NotoSansCJKtc-Regular.otf'
+      assert drawn_with('中文（简体）') == 'NotoSansCJKsc-Regular.otf'
+      assert drawn_with('Українська') == 'Inter-Regular.ttf'
+      loads = load.call_count
+      assert drawn_with('日本語') == 'NotoSansCJKjp-Regular.otf'
+      assert load.call_count == loads  # loaded once
+      # text that is not a language name still falls back to unifont
+      assert fonts._text_font('ภาษา', FontRole.NORMAL) is unifont
+
+      language.language = 'ja'
+      assert drawn_with('日本語') == 'NotoSansCJKjp-Regular.otf'
+      assert fonts._text_font('日本語', FontRole.NORMAL) is fonts._language_fonts['ja']
+      assert drawn_with('ไทย') == 'NotoSansThai-Regular.ttf'
+      assert drawn_with('Українська') == 'Inter-Regular.ttf'
 
   def test_home_statistics_use_shared_localized_measurement_and_drawing(self):
     from unittest.mock import Mock
