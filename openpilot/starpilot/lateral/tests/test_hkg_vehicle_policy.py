@@ -149,7 +149,7 @@ def test_ev6_highway_center_damping_preserves_controller_and_curve_response(monk
 
   cp = interfaces[CAR.KIA_EV6].get_non_essential_params(CAR.KIA_EV6)
   cp.openpilotLongitudinalControl, cp.pcmCruise = alpha, not alpha
-  cs = SimpleNamespace(vEgo=26., steeringAngleDeg=0., steeringPressed=False)
+  cs = SimpleNamespace(vEgo=26., steeringAngleDeg=0., steeringPressed=False, leftBlinker=False, rightBlinker=False)
   params = log.VehicleParameters.new_message(angleOffsetDeg=0., roll=0.)
   selected = shaping.KIA_EV6_HIGHWAY_CENTER_DAMPING
   assert selected == .08
