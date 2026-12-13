@@ -134,9 +134,15 @@ class TextAlignmentVertical(IntEnum):
   BOTTOM = 2
 
 
-def font_fallback(font: rl.Font) -> rl.Font:
-  """Use a fallback atlas for CJK/Thai or languages switched past startup."""
+def font_fallback(font: rl.Font, text: str | None = None) -> rl.Font:
+  """Use a fallback atlas for CJK/Thai or languages switched past startup.
+
+  Given the text, keep the requested font when its atlas already draws every character, so
+  numbers, units and untranslated English keep their weight and design in a CJK/Thai UI,
+  as the StarPilot bitmap fonts already do for ASCII text."""
   if multilang.requires_font_fallback() or gui_app.needs_language_fallback():
+    if text is not None and gui_app.covers(text):
+      return font
     return gui_app.fallback_font()
   return font
 
@@ -864,6 +870,11 @@ class GuiApplication:
   def font_chars(self) -> set[str]:
     return self._font_chars
 
+  def covers(self, text: str) -> bool:
+    """Whether the startup atlases draw every character of text (line breaks are not drawn)."""
+    chars = self._font_chars
+    return bool(chars) and all(char in chars or char == "\n" for char in text)
+
   def fallback_font(self) -> rl.Font:
     language = multilang.language
     if language not in self._fallback_fonts:
@@ -919,7 +930,7 @@ class GuiApplication:
       rl._orig_draw_text_ex = rl.draw_text_ex
 
     def _draw_text_ex_scaled(font, text, position, font_size, spacing, tint):
-      font = font_fallback(font)
+      font = font_fallback(font, text)
       return rl._orig_draw_text_ex(font, text, position, font_size * FONT_SCALE, spacing, tint)
 
     vars(rl).update(draw_text_ex=_draw_text_ex_scaled)

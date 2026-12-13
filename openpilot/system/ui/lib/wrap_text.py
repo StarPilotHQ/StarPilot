@@ -46,9 +46,9 @@ _cache: LRUCache[int, list[str]] = LRUCache(_CACHE_MAXSIZE)
 
 def wrap_text(font: rl.Font, text: str, font_size: int, max_width: float, spacing: float = 0) -> list[str]:
   text = native_text(tr_display(text))
-  font = font_fallback(font)
+  # Measure with the requested font: measure_text_cached picks the atlas per string, as drawing does.
   spacing = round(spacing, 4)
-  key = hash((font.texture.id, text, font_size, max_width, spacing))
+  key = hash((font_fallback(font).texture.id, font.texture.id, text, font_size, max_width, spacing))
   cached = _cache.get(key)
   if cached is not None:
     return cached
