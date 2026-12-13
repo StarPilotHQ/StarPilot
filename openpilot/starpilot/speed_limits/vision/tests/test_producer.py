@@ -733,9 +733,10 @@ class TestVisionProducer(unittest.TestCase):
   def test_stop_candidate_caps_cooldown_inside_stop_max_age(self):
     # Reproduces comma four Route 23 seg 10-12: 650 ms CPU inference with 2.5x cooldown (1.625 s)
     # exceeded STOP_MAX_AGE_NS (1.5 s) and prevented consecutive stop sign detections from confirming.
+    from openpilot.starpilot.speed_limits.vision.observation import MAX_FRAME_AGE_NS
     from openpilot.starpilot.speed_limits.vision.stop_signs import StopDetection
     from openpilot.starpilot.speed_limits.vision.stop_observation import STOP_MAX_AGE_NS
-    self.assertLess(producer.STOP_FOLLOWUP_MAX_INTERVAL_NS, STOP_MAX_AGE_NS)
+    self.assertLess(producer.STOP_FOLLOWUP_MAX_INTERVAL_NS + MAX_FRAME_AGE_NS, STOP_MAX_AGE_NS)
     road = {VisionStreamType.VISION_STREAM_NARROW_ROAD}
     for stops, expect_calls in (((StopDetection(.8, (100, 100, 150, 150)),), 2), ((), 1)):
       with self.subTest(has_stop=bool(stops)):
@@ -744,12 +745,13 @@ class TestVisionProducer(unittest.TestCase):
         client = Mock()
         client.is_connected.return_value = True
         camera = Mock(return_value=client)
-        # Frame 0 @ 1.00s takes 650ms (finishes 1.65s); Frame 1 @ 2.30s (1.30s < 1.50s STOP_MAX_AGE_NS,
-        # but < 1.625s uncapped 2.5x) MUST run when a stop sign candidate was seen and stay throttled otherwise.
+        # Frame 0 @ 1.00s is at the full 250 ms MAX_FRAME_AGE_NS limit (eof 4.75s) and takes 650 ms;
+        # Frame 1 @ 2.15s is fresh (eof 6.15s, source gap 1.40s < 1.50s STOP_MAX_AGE_NS, admission gap
+        # 1.15s >= 1.10s cap < 1.625s uncapped 2.5x) -> MUST confirm when a STOP candidate was seen.
         camera.available_streams.side_effect = [road, road, EndProducer()]
-        buffers = iter(((object(), 5_000_000_000, 12), (object(), 6_300_000_000, 38)))
+        buffers = iter(((object(), 4_750_000_000, 12), (object(), 6_150_000_000, 38)))
         clocks = [(1_000_000_000, 5_000_000_000), (1_000_000_000, 5_000_000_000), (1_650_000_000, 5_650_000_000),
-                  (2_300_000_000, 6_300_000_000), (2_300_000_000, 6_300_000_000), (2_950_000_000, 6_950_000_000)]
+                  (2_150_000_000, 6_150_000_000), (2_150_000_000, 6_150_000_000), (2_800_000_000, 6_800_000_000)]
         messages = []
         with patch('msgq.visionipc.VisionIpcClient', camera), \
              patch('openpilot.common.params.Params', return_value=SimpleNamespace(get_bool=lambda _: False)), \

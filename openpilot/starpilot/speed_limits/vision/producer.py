@@ -30,9 +30,11 @@ COEXISTENCE_FOLLOWUP_INTERVAL_NS = 400_000_000
 BUSY_INFERENCE_INTERVAL_NS = MAX_RESULT_AGE_NS * 3 // 2
 DSP_RETRY_MIN_PROCESSING_NS = 550_000_000
 DSP_RETRY_TARGET_NS = 1_350_000_000
-# When a STOP sign candidate is actively in view, cap cooldown inside STOP_MAX_AGE_NS (1.5 s)
-# so slower little-core passes (e.g. ~0.65 s on comma four, where 2.5x = 1.625 s) still confirm in time.
-STOP_FOLLOWUP_MAX_INTERVAL_NS = 1_250_000_000
+# When a STOP sign candidate is actively in view, cap cooldown with full MAX_FRAME_AGE_NS (250 ms)
+# plus 150 ms scheduling margin below STOP_MAX_AGE_NS (1.5 s -> 1.10 s cap) so even a 250 ms-old
+# first frame followed by a fresh retry stays strictly inside StopConfirmation's < 1.5 s window.
+STOP_FOLLOWUP_MARGIN_NS = 150_000_000
+STOP_FOLLOWUP_MAX_INTERVAL_NS = STOP_MAX_AGE_NS - MAX_FRAME_AGE_NS - STOP_FOLLOWUP_MARGIN_NS
 
 
 def _requested_tasks(params) -> tuple[bool, bool]:
