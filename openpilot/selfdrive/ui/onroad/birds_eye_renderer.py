@@ -1268,7 +1268,11 @@ class BirdsEyeRenderer(Widget):
     self._fused: tuple = (None, None, None)
     self._blended: tuple = (None, None, None)
     self._map_placed: list = []
+    from openpilot.starpilot.render_objects.timings import Receiver
     self.objects = ObjectLayer()
+    self._receiver = Receiver()
+    self._model_big = None
+    self._tile_pass = None
     self._lead_matches = {}
     self._lead_cars = set()
     self._vehicle_history = {}
@@ -1437,12 +1441,14 @@ class BirdsEyeRenderer(Widget):
     model = None
     if fresh('modelV2') and sm.updated['modelV2'] and sm.recv_frame['modelV2'] != self._last_model_frame:
       model = sm['modelV2']
+      self._model_big = getattr(model, 'big', None)
       self._last_model_frame = sm.recv_frame['modelV2']
     alive, received = getattr(sm, 'alive', None), sm.recv_frame
     model_frame = received.get('modelV2', started_frame) if hasattr(received, 'get') else received['modelV2']
     if model_frame < started_frame or (hasattr(alive, 'get') and alive.get('modelV2') is False):
       # The model is from an earlier drive or has stopped: its road and leads are not drawn as if they were live.
       self.scene.valid = False
+      self._model_big = None
       self.scene.model_leads, self._lead_model = [], None
       self.scene.leads = [lead for lead in self.scene.leads if lead.radar]
     radar = sm['radarState'] if fresh('radarState') else None
@@ -1545,6 +1551,9 @@ class BirdsEyeRenderer(Widget):
             self.stats.maximum(key, value)
       fused = self._fuse_amount > 0.0
       scene = self.scene
+      from openpilot.starpilot.render_objects.crossing import PROFILE_MAX_AGE_S
+      self._receiver.frame(*self.objects.sample, self._model_big, self._object_cars,
+                           any(o.track_id < 0 and o.crossing for o in self.objects.shown), PROFILE_MAX_AGE_S)
       report = self.stats.frame(ms, map_fix=fix, map_locked=self._map_locked, map_fused=fused,
                                 tiles=len(self._map_placed) if fix else 0,
                                 buildings=len(held[2]) if held is not None and held[1] is underlay else 0,
@@ -1560,9 +1569,12 @@ class BirdsEyeRenderer(Widget):
       if report is not None:
         from openpilot.common.swaglog import cloudlog
         gpu = bool(self.gpu_render and _gpu_pass_state)
+        report.update(self._receiver.summary())
+        self._receiver.reset()
         cloudlog.event("birds_eye_stats", gpu=gpu, **report)
         view3d_log.write("view_stats", gpu=gpu, **report)
     except Exception:
+      self._receiver.reset()
       self.stats.reset(self.clock())
 
   def _log_start(self, view3d_log) -> None:
@@ -1682,6 +1694,8 @@ class BirdsEyeRenderer(Widget):
       finally:
         _end_ground(saved)
       self.stats.mark("path")
+      # Freeze one building snapshot for all layers after the map pose has updated.
+      self._tile_pass = object()
       self._buildings(view)
       self.stats.mark("buildings")
       self._places(scene, rect, view)
@@ -1698,6 +1712,7 @@ class BirdsEyeRenderer(Widget):
       self._speed_limit_sign(scene, rect)
       self.stats.mark("cars")
     finally:
+      self._tile_pass = None
       rl.rl_draw_render_batch_active()
       _raw.rlEnableBackfaceCulling()
       if self.parent_clip is not None:
@@ -2813,7 +2828,7 @@ class BirdsEyeRenderer(Widget):
 
   def _tile_meshes(self, underlay) -> list:
     """underlay.buildings(), asked once a frame: the ground, marks, buildings, signs and places all read it."""
-    now = self.clock()
+    now = self._tile_pass or self.clock()
     held = getattr(self, '_tiles_held', None)
     if held is None or held[0] != now or held[1] is not underlay:
       held = self._tiles_held = (now, underlay, underlay.buildings())

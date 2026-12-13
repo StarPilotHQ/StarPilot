@@ -27,6 +27,7 @@ class ObjectLayer:
     self._gyro = None
     self.shown: list[Shown] = []
     self.failed = False
+    self.sample = None, 0.
 
   def _yaw_rate(self) -> float | None:
     if self._gyro is None and self._gyro_factory is not None:
@@ -34,6 +35,7 @@ class ObjectLayer:
     return self._gyro() if self._gyro is not None else None
 
   def update(self, v_ego: float | None, active: bool) -> list[Shown]:
+    self.sample = None, 0.
     if self.failed:
       return []
     try:
@@ -51,6 +53,7 @@ class ObjectLayer:
       yaw = self._yaw_rate()
       self.memory.advance(now, v_ego, yaw)
       if frame is not None:
+        self.sample = frame, now
         delay = max(0.0, now - frame.stamp_ns * 1e-9) if frame.stamp_ns else 0.0
         if frame.shed or frame.age_s + delay <= MAX_CAPTURE_AGE_S:
           self.memory.observe(now, frame.frame_id, frame.objects, frame.shed, age_s=frame.age_s + delay, delay=delay, yaw_rate=yaw)

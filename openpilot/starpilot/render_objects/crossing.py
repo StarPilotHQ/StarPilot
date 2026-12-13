@@ -9,6 +9,9 @@ from openpilot.starpilot.render_objects.classes import VEHICLE, TRAFFIC_LIGHT
 from openpilot.starpilot.render_objects.memory import Shown
 
 
+PROFILE_MAX_AGE_S = .55
+
+
 def silhouettes(camera, boxes, speed):
   """Camera-relative observations at exposure time. Edge observations only seed a match with a full view."""
   if speed is None or not -.2 < speed < 7.:
@@ -235,7 +238,7 @@ class CrossTraffic:
       self.stamp = stamp
       if sum(o.cls == TRAFFIC_LIGHT and o.score >= .5 for o in frame.objects) >= 2:
         self.lit = stamp
-      if -.01 <= now - stamp <= .55 and stamp - self.lit <= .6:
+      if -.01 <= now - stamp <= PROFILE_MAX_AGE_S and stamp - self.lit <= .6:
         self._observe(stamp, frame.profiles, speed, yaw)
         if stamp - self.active < 1.:
           self._resolve(tracks, now)

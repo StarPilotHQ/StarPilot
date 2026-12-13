@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.starpilot.render_objects import channel
+from openpilot.starpilot.render_objects.timings import Pipeline
 from openpilot.starpilot.render_objects.crossing import silhouettes
 from openpilot.starpilot.render_objects.detect import INPUT_H, INPUT_W, decode, nv12_input, observed_lamp
 from openpilot.starpilot.render_objects.geometry import Camera
@@ -106,6 +107,7 @@ class Runner:
     from tinygrad import Context, Device, Tensor
     from tinygrad_repo.examples.openpilot.helpers import load_pickle
     self._device = Device["QCOM"]
+    self.backend = str(getattr(self._device, "device", "QCOM"))
     self.pieces = []
     self.values = {}
     for i, (path, names) in enumerate(pieces):
@@ -320,6 +322,7 @@ class RunStats:
 
   def reset(self, now: float) -> None:
     self.started = now
+    self.pipeline = Pipeline()
     self.runs: list[float] = []
     self.ages: list[float] = []
     self.objects = 0
@@ -343,6 +346,8 @@ class RunStats:
            "objects_mean": round(self.objects / len(runs), 1) if runs else None,
            "age_ms_p50": _ms(ages[len(ages) // 2]) if ages else None, "age_ms_max": _ms(ages[-1]) if ages else None,
            "run_ms_p50": _ms(runs[len(runs) // 2]) if runs else None, "run_ms_max": _ms(runs[-1]) if runs else None}
+    if self.pipeline.samples or self.pipeline.late_slots or self.pipeline.accepted_slots or self.pipeline.stale_input:
+      out.update(self.pipeline.summary())
     self.reset(now)
     return out
 
@@ -383,7 +388,7 @@ def main() -> None:
   from openpilot.starpilot.ui import view3d_log
 
   view3d_log.set_process("render_objectsd")
-  view3d_log.write("detector_start", **view3d_log.versions(), pieces_per_frame=PIECES_PER_FRAME, gpu_window_ms=GPU_WINDOW_S * 1000, gpu_priority=GPU_PRIORITY,
+  view3d_log.write("detector_start", **view3d_log.versions(), detector_target="QCOM", pieces_per_frame=PIECES_PER_FRAME, gpu_window_ms=GPU_WINDOW_S * 1000, gpu_priority=GPU_PRIORITY,
                    shed_s=SHED_S, shed_limit=SHED_LIMIT, memory_limit=MEMORY_LIMIT, cpu_limit=CPU_LIMIT, cpu_hold_s=CPU_HOLD_S,
                    frame_drop_limit=FRAME_DROP_LIMIT, exec_rise=EXEC_RISE, exec_spike_ms=EXEC_SPIKE_S * 1000)
   _configure_process()
@@ -449,7 +454,7 @@ def main() -> None:
       if ok != was_ok:
         was_ok = ok
         cloudlog.warning("render_objectsd: %s", "allowed" if ok else "off (toggle off or not on the Chestnut model)")
-        view3d_log.write("detector_allowed" if ok else "detector_off", why="" if ok else "toggle off or not on the Chestnut model")
+        view3d_log.write("detector_allowed" if ok else "detector_off", chestnut_active=True if ok else None, why="" if ok else "toggle off or not on the Chestnut model")
         stats.reset(now)
     if not ok or shedder.off_for_drive:
       pending = None
@@ -486,7 +491,7 @@ def main() -> None:
       shedder.shed(reason)
       paused_info = {"reason": reason, "loaded": runner is not None, "view_active": active, "off_for_drive": shedder.off_for_drive, "pauses_10min": len(shedder.history), **readings}
       cloudlog.warning({"event": "render_objectsd_paused", **paused_info})
-      view3d_log.write("detector_paused", **paused_info)
+      view3d_log.write("detector_paused", **paused_info, **stats.pipeline.summary())
     paused = shedder.paused()
     if was_paused and not paused:
       cloudlog.warning("render_objectsd: resumed after %s pause", shedder.reason)
@@ -518,7 +523,8 @@ def main() -> None:
         runner = Runner(pieces)
         _pin_threads()
         cloudlog.warning("render_objectsd: detector loaded in %.1f s", time.monotonic() - load_t0)
-        view3d_log.write("detector_loaded", load_s=round(time.monotonic() - load_t0, 1),
+        view3d_log.write("detector_loaded", detector_device=runner.backend, pieces=len(pieces), input_wh=[INPUT_W, INPUT_H],
+                         load_s=round(time.monotonic() - load_t0, 1),
                          verify_ms=_ms(verified - load_t0), thread_cpu_ms=_ms(time.thread_time() - load_cpu))
         stats.reset(time.monotonic())
         dm_done = False
@@ -540,14 +546,18 @@ def main() -> None:
         got = _frame(client)
         if got is None:
           continue
+        received = time.monotonic()
         y, uv, frame_id, eof_ns = got
         if eof_ns > 0 and time.monotonic_ns() - eof_ns > MAX_FRAME_AGE_NS:
           stats.stale += 1
+          stats.pipeline.stale_input += 1
           continue
         if camera is None or (camera.width, camera.height) != (y.shape[1], y.shape[0]):
           camera = Camera(y.shape[1], y.shape[0], rpy)
         lb = nv12_input(y, uv, runner.host)
         start = eof_ns / 1e9 if eof_ns > 0 else time.monotonic()
+        prepared = time.monotonic()
+        upload_s = 0.
         pending = (lb, frame_id, y.shape[0], camera, EgoMotion(start))
         continue
       lb, frame_id, frame_h, frame_camera, ego = pending
@@ -556,15 +566,21 @@ def main() -> None:
         continue
       dm_done = False
       if time.monotonic_ns() - sm.logMonoTime["driverStateV2"] > GPU_WINDOW_S * 1e9:
+        stats.pipeline.late_slots += 1
         continue
       if not runner.busy:
+        upload_start = time.monotonic()
         runner.start()
+        upload_s = time.monotonic() - upload_start
         gpu_s = 0.0
+      first = runner.next
       step_t0 = time.monotonic()
       for _ in range(PIECES_PER_FRAME):
         if time.monotonic_ns() - sm.logMonoTime["driverStateV2"] > GPU_WINDOW_S * 1e9 or runner.step():
           break
-      gpu_s += time.monotonic() - step_t0
+      step_end = time.monotonic()
+      gpu_s += step_end - step_t0
+      stats.pipeline.slot(step_end - step_t0, runner.next - first)
       if runner.busy:
         continue
       cls, reg = runner.result()
@@ -581,6 +597,8 @@ def main() -> None:
           lamp = observed_lamp(runner.host, lb, box) if ego.clock - ego.start < .30 else 0
           seen.append(channel.Seen(box.cls, box.score, *ego.apply(*place), side=side, lamp=lamp))
       age_s = max(0.0, ego.clock - ego.start)
+      stats.pipeline.result(ego.start, received, prepared, upload_s, gpu_s, step_end, ego.clock, time.monotonic(),
+                            age_s <= channel.MAX_CAPTURE_AGE_S)
       stats.run(gpu_s, len(seen), age_s)
       if age_s > channel.MAX_CAPTURE_AGE_S:
         stats.stale += 1
