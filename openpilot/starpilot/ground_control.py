@@ -25,7 +25,7 @@ def launch() -> None:
     # Runs after any exit, and "fail" lets a pending shutdown or reboot win. OnSuccess= or OnFailure= would
     # leave the finished unit loaded through comma.service, and the next launch could not reuse its name.
     # Restore the session even after repeated fast installer failures hit the normal service start limit.
-    "--property=ExecStopPost=-/bin/sh -c '/usr/bin/systemctl reset-failed comma.service; "
-    "exec /usr/bin/systemctl --no-block --job-mode=fail start comma.service'",
+    ("--property=ExecStopPost=-/bin/sh -c '/usr/bin/systemctl reset-failed comma.service; "
+     + "exec /usr/bin/systemctl --no-block --job-mode=fail start comma.service'"),
     str(INSTALLER),
   ])
