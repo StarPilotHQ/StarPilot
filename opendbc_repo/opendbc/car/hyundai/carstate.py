@@ -93,6 +93,7 @@ class CarState(CarStateBase):
                          if long_buttons_qualified(CP) else None)
     self.pe_long = pe_long_qualified(CP)
     self.wind_long = wind_long(CP)
+    self.optional_rear_bsm = self.wind_long or (CP.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN and carnival_long(CP))
     self.pe_ready = PEReadySource() if self.pe_long or ev9_long_qualified(CP) else None
     self.ev9_long = ev9_long_qualified(CP) or self.pe_long
     self.ev9_camera_lead = (CANFDCameraLead(CP, CanBus(CP).ECAN) if self.pe_long else
@@ -524,7 +525,7 @@ class CarState(CarStateBase):
         ret.leftBlindspot, ret.rightBlindspot = decode_ioniq_6_corner_bsm(self.niro_mirror_side_bits)
     elif self.CP.deprecated.enableBsm:
       rear = cp.vl["ADAS_CMD_50_50ms"]
-      rear_current = not self.wind_long or ioniq_6_bsm_source_fresh(
+      rear_current = not self.optional_rear_bsm or ioniq_6_bsm_source_fresh(
         cp._last_update_nanos, cp.ts_nanos["ADAS_CMD_50_50ms"]["ADAS_CMD_Crc50Val"])
       ret.leftBlindspot = rear_current and rear["BCW_LtIndSta"] in (1, 2)
       ret.rightBlindspot = rear_current and rear["BCW_RtIndSta"] in (1, 2)
@@ -674,7 +675,7 @@ class CarState(CarStateBase):
       # The separately gated exact-long controller may use a fresh source for
       # paired dashboard status; parsing alone never authorizes TX.
       msgs.extend((("ADAS_CMD_50_50ms", math.nan), ("BLINDSPOTS_FRONT_CORNER_2", math.nan)))
-    if CP.deprecated.enableBsm and self.wind_long:
+    if CP.deprecated.enableBsm and self.optional_rear_bsm:
       msgs.append(("ADAS_CMD_50_50ms", math.nan))
     if CP.deprecated.enableBsm and niro_hda2_alpha_disables_bsm(CP):
       msgs.append(("BLINDSPOTS_FRONT_CORNER_2", math.nan))
