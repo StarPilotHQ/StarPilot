@@ -136,6 +136,21 @@ class TestFordBPAviator100HzC3ClothoidSafety(BPFordTestCase):
     self.tx(self.lka_bp_status_msg(True, 0.0))
     self.assertFalse(self.tx(self._c3_msg(True, 20, path_angle=0.0, curvature=0.001)))
 
+  def test_rejected_c3_frame_does_not_advance_history(self):
+    self.tx(self.lka_bp_status_msg(True, 0.0))
+    # Rejected out-of-range + out-of-ROC frame (1601 from baseline 0) must NOT move the baseline.
+    self.assertFalse(self.tx(self._c3_msg(True, 1601, path_angle=0.0)))
+    # Immediately sending 1600 must still be blocked against the unchanged baseline of 0.
+    self.assertFalse(self.tx(self._c3_msg(True, 1600, path_angle=0.0)))
+    # A valid +40 step from baseline 0 passes and commits baseline=40.
+    self.assertTrue(self.tx(self._c3_msg(True, 40, path_angle=0.0)))
+    # A frame with valid c3=+80 that fails another check (path_angle ROC jump) must also NOT commit 80.
+    self.assertFalse(self.tx(self._c3_msg(True, 80, path_angle=0.4)))
+    # Therefore c3=+120 (which is +40 from 80, but +80 from committed 40) must still block.
+    self.assertFalse(self.tx(self._c3_msg(True, 120, path_angle=0.0)))
+    # While c3=+80 (+40 from committed 40) passes cleanly.
+    self.assertTrue(self.tx(self._c3_msg(True, 80, path_angle=0.0)))
+
 
 class TestFordBPExplorer100HzC3ClothoidSafety(TestFordBPAviator100HzC3ClothoidSafety):
   """AviatorPilot CD6 parity: compiled-C libsafety tests for 100 Hz Ford Explorer MK6 (index 5) c3."""

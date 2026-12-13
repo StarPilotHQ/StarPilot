@@ -402,7 +402,7 @@ class LateralAngleExt:
     # that same real-world trigger rate on this branch's actual 20Hz cadence; unscaled it fired at
     # 0.04 (1/m)/s, collapsing the model blend on mild straightening instead of genuine exits.
     # Same bug class and fix as _PSCM_SAT_UNWIND_RATE and _soft_roc above.
-    _desired_falling = abs(desired_curvature) < abs(self._desired_curvature_last) - 0.010
+    _desired_falling = abs(desired_curvature) < abs(self._desired_curvature_last) - (0.010 * self._cadence_scale)
     _on_exit_near_limit = not _kappa_entering and (_pscm_lim >= 1 or _in_hard_sat or _desired_falling)
     b_blend = float(clip(b * 0.25, 0.0, 1.0)) if _on_exit_near_limit else b
     requested_curvature = predicted_curvature * b_blend + desired_curvature * (1.0 - b_blend)
@@ -436,7 +436,7 @@ class LateralAngleExt:
     kappa_cmd = self.lane_center_trim.update(
       kappa_cmd, self.inputs.model, v_ego, self.enable_lane_positioning_ang,
       self.custom_path_offset_ang, self.lane_centering_strength_ang,
-      CC.latActive, self.lane_change)
+      CC.latActive, self.lane_change, dt=self._steer_dt)
 
     # BluePilot: clip kappa_cmd to current_curvature (measured, from yaw rate) +- CURVATURE_ERROR,
     # mirroring lateral_curv_ext.py's apply_ford_curvature_limits_ext exactly (same formula, same

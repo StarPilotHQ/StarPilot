@@ -25,7 +25,10 @@ from ...car.common.pid import PIDController
 from ...car import ACCELERATION_DUE_TO_GRAVITY
 from ...car.lateral import ISO_LATERAL_ACCEL, apply_std_steer_angle_limits
 from ...car.ford.values import CarControllerParams, FordFlags
-from .values_ext import BP_ANGLE_LIMITS, CURVATURE_MAX, LANE_CHANGE_FACTOR_BP, LANE_CHANGE_FACTOR_LOW
+from .values_ext import (
+  BP_ANGLE_LIMITS, BP_ANGLE_LIMITS_100HZ, CURVATURE_MAX, FORD_CD6_CARS,
+  LANE_CHANGE_FACTOR_BP, LANE_CHANGE_FACTOR_LOW,
+)
 from .values_ext import MODEL_T_IDXS
 from ..params.manifest import default, value
 
@@ -83,14 +86,15 @@ def apply_ford_curvature_limits_ext(apply_curvature, apply_curvature_last, curre
     max_curvature = abs(current_curvature) + CarControllerParams.CURVATURE_ERROR
 
   # Curvature rate limit after driver torque limit (same inputs/order as apply_ford_curvature_limits)
+  angle_limits = BP_ANGLE_LIMITS_100HZ if getattr(CP, 'carFingerprint', '') in FORD_CD6_CARS else BP_ANGLE_LIMITS
   apply_curvature_before_std = apply_curvature
   apply_curvature = apply_std_steer_angle_limits(apply_curvature_before_std, apply_curvature_last, v_ego_raw,
-                                                  steering_angle, lat_active, BP_ANGLE_LIMITS)
+                                                  steering_angle, lat_active, angle_limits)
 
   # Max one-step envelope for UI: steer_up must use pre-limit curvature (see apply_std_steer_angle_limits)
   steer_up = (apply_curvature_last * apply_curvature_before_std >= 0.0
               and abs(apply_curvature_before_std) > abs(apply_curvature_last))
-  rate_limits = BP_ANGLE_LIMITS.ANGLE_RATE_LIMIT_UP if steer_up else BP_ANGLE_LIMITS.ANGLE_RATE_LIMIT_DOWN
+  rate_limits = angle_limits.ANGLE_RATE_LIMIT_UP if steer_up else angle_limits.ANGLE_RATE_LIMIT_DOWN
   std_steer_angle_rate_limit = np.interp(v_ego_raw, rate_limits[0], rate_limits[1])
   std_steer_angle_limit = abs(apply_curvature_last) + abs(std_steer_angle_rate_limit)
   max_curvature = np.minimum(max_curvature, std_steer_angle_limit)
@@ -211,6 +215,10 @@ class LateralCurvExt:
     ramp_type = 2
     lateralUncertainty = 0.0
     curvature_deviation_limited = False
+    is_cd6 = getattr(CP, 'carFingerprint', '') in FORD_CD6_CARS
+    steer_dt = 0.01 if is_cd6 else 0.05
+    cadence_scale = 0.2 if is_cd6 else 1.0
+    angle_limits = BP_ANGLE_LIMITS_100HZ if is_cd6 else BP_ANGLE_LIMITS
 
     if CC.latActive:
       self.shared.precision_type = 1
@@ -259,7 +267,7 @@ class LateralCurvExt:
 
       # Human turn: sustained hands-on + large angle (not just a nudge) — see HumanTurnDetector
       self.human_turn = self.shared.human_turn_detector.update(
-        self.enable_human_turn_detection_curv, steeringPressed, steeringAngleDeg_PV)
+        self.enable_human_turn_detection_curv, steeringPressed, steeringAngleDeg_PV, dt=steer_dt)
 
       # Steering reset logic
       if self.human_turn or (CS.out.vEgoRaw < 0.1):
@@ -292,7 +300,7 @@ class LateralCurvExt:
       if self.post_reset_ramp_active:
         apply_curvature = apply_std_steer_angle_limits(
           requested_curvature, apply_curvature_last,
-          CS.out.vEgoRaw, 0, CC.latActive, BP_ANGLE_LIMITS)
+          CS.out.vEgoRaw, 0, CC.latActive, angle_limits)
 
         curvature_error = abs(requested_curvature - apply_curvature)
         curvature_threshold = max(abs(requested_curvature) * 0.1, 0.001)
@@ -331,6 +339,8 @@ class LateralCurvExt:
       if not self.enable_lane_positioning_curv:
         path_offset_error_adj = 0.0
 
+      self.LC_PID_controller.i_rate = steer_dt
+      self.LC_PID_controller.i_unwind_rate = 0.3 * steer_dt
       path_angle_low_c = self.LC_PID_controller.update(path_offset_error_adj)
 
       if not self.enable_lane_positioning_curv:
@@ -339,7 +349,7 @@ class LateralCurvExt:
         path_angle_low_c = 0.0
 
       # Rate limit path angle for comfort
-      path_angle_roc = interp(abs(CS.out.vEgoRaw), self.LC_path_angle_ROC_bp, self.LC_path_angle_ROC_v)
+      path_angle_roc = interp(abs(CS.out.vEgoRaw), self.LC_path_angle_ROC_bp, self.LC_path_angle_ROC_v) * cadence_scale
       path_angle_low_c = clip(path_angle_low_c, self.shared.path_angle_last - path_angle_roc, self.shared.path_angle_last + path_angle_roc)
 
       # Reset PID if driver applies consistent steering pressure
@@ -347,13 +357,13 @@ class LateralCurvExt:
         self.LC_path_angle_reset_counter += 1
       else:
         self.LC_path_angle_reset_counter = 0
-      if self.LC_path_angle_reset_counter > self.LC_path_angle_reset_duration * 20:
+      if self.LC_path_angle_reset_counter > self.LC_path_angle_reset_duration / steer_dt:
         self.LC_PID_controller.reset()
 
       path_angle = path_angle_low_c  # path_angle_high_c not used currently
 
       # Post lane change transition smoothing
-      path_angle, path_offset = self._handle_post_lane_change_transition(path_angle, path_offset)
+      path_angle, path_offset = self._handle_post_lane_change_transition(path_angle, path_offset, cadence_scale=cadence_scale)
 
       # Final reset handling
       if reset_steering == 1:
@@ -406,11 +416,11 @@ class LateralCurvExt:
       lateralUncertainty=lateralUncertainty,
     )
 
-  def _handle_post_lane_change_transition(self, path_angle, path_offset):
+  def _handle_post_lane_change_transition(self, path_angle, path_offset, cadence_scale: float = 1.0):
     """Smooth transition of control variables after lane change completes.
 
     Rate-limits path_angle and path_offset back to target values
-    over 160 frames (~8 seconds at 20Hz).
+    over ~8 seconds (160 frames at 20Hz, 800 frames at 100Hz).
     """
     # Detect lane change completion (True → False transition)
     if self.lane_change_last and not self.lane_change:
@@ -422,20 +432,22 @@ class LateralCurvExt:
 
     if self.post_lane_change_active:
       self.post_lane_change_timer += 1
+      max_pa = self.max_path_angle_change * cadence_scale
+      max_po = self.max_path_offset_change * cadence_scale
 
       new_path_angle = clip(path_angle,
-                            self.pre_lane_change_values['path_angle'] - self.max_path_angle_change,
-                            self.pre_lane_change_values['path_angle'] + self.max_path_angle_change)
+                            self.pre_lane_change_values['path_angle'] - max_pa,
+                            self.pre_lane_change_values['path_angle'] + max_pa)
       new_path_offset = clip(path_offset,
-                             self.pre_lane_change_values['path_offset'] - self.max_path_offset_change,
-                             self.pre_lane_change_values['path_offset'] + self.max_path_offset_change)
+                             self.pre_lane_change_values['path_offset'] - max_po,
+                             self.pre_lane_change_values['path_offset'] + max_po)
 
       self.pre_lane_change_values = {
         'path_angle': new_path_angle,
         'path_offset': new_path_offset,
       }
 
-      if self.post_lane_change_timer >= 160:
+      if self.post_lane_change_timer >= int(round(160 / cadence_scale)):
         self.post_lane_change_active = False
 
       return (new_path_angle, new_path_offset)

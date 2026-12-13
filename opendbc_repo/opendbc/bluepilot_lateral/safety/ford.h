@@ -120,7 +120,6 @@ static inline bool aviator_curvature_rate_cmd_checks(int desired_curvature_rate,
   } else {
     violation |= (desired_curvature_rate != 0);
   }
-  desired_curvature_rate_last = desired_curvature_rate;
   return violation;
 }
 
@@ -234,13 +233,14 @@ static inline bool ford_lmc_checks(int desired_curvature, int desired_curvature_
   FORD_BP_DBG("%s: desired_curvature: %d, curvature_min_can: %d, curvature_max_can: %d, violation: %d\n",
               dbg_prefix, desired_curvature, curvature_min_can, curvature_max_can, (int)violation);
 
-  // Curvature rate must be 0 on all stock/other Fords; on 100 Hz Lincoln Aviator angle mode,
+  // Curvature rate must be 0 on all stock/other Fords; on 100 Hz CD6 angle mode,
   // allow strictly bounded c3 clothoid hardware feedforward (magnitude + 100 Hz ROC + zero-when-inactive).
+  int next_curvature_rate = 0;
   if (ford_bp_100hz && ford_bp_angle_mode_engaged && (desired_curvature == 0)) {
     violation |= aviator_curvature_rate_cmd_checks(desired_curvature_rate, steer_control_enabled);
+    next_curvature_rate = desired_curvature_rate;
   } else {
     violation |= (desired_curvature_rate != 0);
-    desired_curvature_rate_last = 0;
   }
   FORD_BP_DBG("%s: desired_curvature_rate: %d, violation: %d\n", dbg_prefix, desired_curvature_rate, (int)violation);
 
@@ -292,6 +292,11 @@ static inline bool ford_lmc_checks(int desired_curvature, int desired_curvature_
   violation |= path_offset_cmd_checks(desired_path_offset, steer_control_enabled, FORD_PATH_OFFSET_LIMITS);
   FORD_BP_DBG("%s: 3. desired_path_offset violation: %d\n", dbg_prefix, (int)violation);
 
+  // Commit c3 history only after the entire LMC frame passes all checks so a rejected
+  // packet cannot advance desired_curvature_rate_last and bypass the per-tick ROC bound.
+  if (!violation) {
+    desired_curvature_rate_last = next_curvature_rate;
+  }
 
   return violation;
 }
