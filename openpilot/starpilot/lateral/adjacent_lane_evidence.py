@@ -49,8 +49,6 @@ def adjacent_lane_available(model, direction: int, minimum_width_m: float, *, hy
     # Signed outward distance from ego's side lane line: direction=-1 (left) uses -y, direction=+1 (right) uses +y.
     # Evaluate over the near/mid maneuver horizon (x <= 40 m) instead of all 0..192 m (whose median sits at 48 m)
     # so far-field bends, intersections, or outer-line taper do not block open city/suburban lane changes (Issue #25b).
-    # Smoothly blend from edge_width (prob <= 0.45) to min(lane_width, edge_width) (prob >= 0.70) instead of a
-    # discontinuous 0.50 cliff so marginal city outer-line probabilities do not flicker available/unavailable (Issue #28).
     raw_lane_distances = [direction * (_at(outer_points, x) - y) for x, y in zip(xs, ys, strict=True)]
     raw_edge_distances = [direction * (_at(edge_points, x) - y) for x, y in zip(xs, ys, strict=True)]
     if not all(math.isfinite(value) for value in raw_lane_distances + raw_edge_distances):
@@ -65,13 +63,11 @@ def adjacent_lane_available(model, direction: int, minimum_width_m: float, *, hy
     lane_width = max(0.0, median(lane_samples))
     edge_width = max(0.0, median(edge_samples))
     outer_prob = float(model.laneLineProbs[outer])
-    if outer_prob <= 0.45:
-      width = edge_width
-    elif outer_prob >= 0.70:
-      width = min(lane_width, edge_width)
-    else:
-      w_blend = (outer_prob - 0.45) / 0.25
-      width = edge_width + w_blend * (min(lane_width, edge_width) - edge_width)
+    # Only fall back to edge_width when the outer line is genuinely absent (<= 0.10, e.g. unpainted curbed
+    # city streets where the outer lane line is an ungrounded prior). Any credible outer line (even worn or
+    # occluded paint) stays an upper bound via min(lane_width, edge_width) so a road edge beyond a shoulder
+    # cannot bypass minimum_width_m.
+    width = edge_width if outer_prob <= 0.10 else min(lane_width, edge_width)
     return width >= max(0.0, minimum_width_m - hysteresis_m)
   except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
     return False

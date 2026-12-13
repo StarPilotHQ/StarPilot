@@ -338,8 +338,8 @@ class TestAutoLaneChange(unittest.TestCase):
     self.assertFalse(adjacent_lane_available(frame, 1, 0.5))
     frame.roadEdges[0] = line(-1.4)
     self.assertFalse(adjacent_lane_available(frame, -1, 0.5))
-    # Unpainted curbed city street (outer lane prob < 0.25 with narrow 2.45 m prior, wide 3.70 m road edge)
-    # must use paved edge_width, while a close curb (0.50 m road edge) remains strictly blocked.
+    # Unpainted curbed city street (absent outer line prob <= 0.10 with narrow 2.45 m prior, wide 3.70 m road edge)
+    # falls back to paved edge_width, while a close curb (0.50 m road edge) remains strictly blocked.
     city = model()
     city.laneLineProbs = [0.01, 0.70, 0.70, 0.01]
     city.laneLines[1], city.laneLines[0] = line(-1.8), line(-4.25)  # 2.45 m phantom prior
@@ -348,8 +348,8 @@ class TestAutoLaneChange(unittest.TestCase):
     city.roadEdges[0] = line(-2.3)  # 0.50 m close curb -> must stay False!
     self.assertFalse(adjacent_lane_available(city, -1, 2.7432))
 
-  def test_cycle17_near_field_adjacent_width_and_weak_outer_prior(self):
-    """Issue #25b: far-field (>45 m) narrowing and weak (<0.50) outer-line priors must not block open lanes."""
+  def test_cycle17_near_field_adjacent_width_and_weak_outer_line_bound(self):
+    """Near-field horizon (<=40 m) ignores far-field taper while any credible weak outer line still bounds width."""
     # 1. Adjacent lane wide beside the car (0..40 m = 3.5 m) but tapers far ahead (> 48 m = 1.8 m)
     frame = model()
     xs = list(frame.laneLines[1].x)
@@ -358,14 +358,18 @@ class TestAutoLaneChange(unittest.TestCase):
     frame.laneLines[0] = SimpleNamespace(x=xs, y=far_y)
     frame.roadEdges[0] = SimpleNamespace(x=xs, y=far_y)
     self.assertTrue(adjacent_lane_available(frame, -1, 2.7432))
-    # 2. Weak outer-line prior (prob=0.35 < 0.50) at 2.45 m must not clamp a 3.6 m paved road edge
+    # 2. Weak but real/worn painted outer line (prob=0.35) at 2.45 m MUST stay an upper bound even if
+    # the road edge lies beyond a shoulder at 3.7 m (must reject 2.7432 m minimum).
     weak = model()
     weak.laneLineProbs = [0.35, 0.80, 0.80, 0.35]
-    weak.laneLines[1], weak.laneLines[0] = line(-1.8), line(-4.25)
-    weak.roadEdges[0] = line(-5.4)
+    weak.laneLines[1], weak.laneLines[0] = line(-1.8), line(-4.25)  # 2.45 m narrow painted lane
+    weak.roadEdges[0] = line(-5.5)  # 3.70 m road edge beyond shoulder
+    self.assertFalse(adjacent_lane_available(weak, -1, 2.7432))
+    # When the outer line is genuinely absent (prob <= 0.10), road edge fallback still allows wide lanes
+    # while blocking narrow curbs.
+    weak.laneLineProbs[0] = 0.08
     self.assertTrue(adjacent_lane_available(weak, -1, 2.7432))
-    # Real close curb (2.2 m edge) still strictly blocked!
-    weak.roadEdges[0] = line(-4.0)
+    weak.roadEdges[0] = line(-4.0)  # 2.20 m close curb -> must stay False!
     self.assertFalse(adjacent_lane_available(weak, -1, 2.7432))
 
 
