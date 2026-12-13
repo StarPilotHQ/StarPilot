@@ -113,6 +113,8 @@ class NissanCardIntent(AolCardIntent):
     else:
       super()._perform(action)
 
+  controller_aol_action = _perform
+
   def _arm_from_full_engagement(self, CS, *, source_ns):
     super()._arm_from_full_engagement(CS, source_ns=source_ns)
     self.needs_rearm = False

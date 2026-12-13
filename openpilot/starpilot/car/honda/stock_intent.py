@@ -36,6 +36,8 @@ class HondaStockCardIntent(AolCardIntent):
     else:
       self._perform(action)
 
+  controller_aol_action = cancel_action
+
   def update(self, CS, **kwargs):
     state = CS
     events = []

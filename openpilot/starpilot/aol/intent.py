@@ -168,6 +168,7 @@ def disarming_fault(events, CS, *, temporary_ui_process_failure: bool = False,
 
 class AolCardIntent:
   default_main_toggle = True
+  controller_aol_action = None
 
   def __init__(self, settings: AolSettings, *, explicit_latch: bool = False, lkas_button_supported: bool = True,
                independent_cruise_buttons: bool = False, preserve_unassigned_cancel: bool = False,
@@ -250,6 +251,13 @@ class AolCardIntent:
                                  fault_active: bool, native_rejection_ns: int) -> bool:
     if not self._controller_aol_ready(CS, fault_active=fault_active, native_rejection_ns=native_rejection_ns):
       return False
+    if self.controller_aol_action is not None and (CS.cruiseState.available or self.allowed_latch):
+      was_latched = self.allowed_latch
+      self.controller_aol_action(AOL_TOGGLE)
+      if was_latched and not self.allowed_latch:
+        self.pause_lateral = True
+        self._withdraw_full_engagement()
+      return was_latched != self.allowed_latch
     if not self.pause_lateral and (self.allowed_latch or standard_enabled):
       self.pause_lateral = True
       self._withdraw_full_engagement()
