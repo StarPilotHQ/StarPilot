@@ -283,3 +283,23 @@ def test_tucson_reduces_shallow_turn_friction_in_both_cruise_modes():
           setattr(policy, field, True)
           assert policy.friction_context(side * demand, 0., 0., speed) == (threshold, 1.)
           setattr(policy, field, False)
+
+
+def test_tucson_damps_small_rapid_torque_corrections_without_reversing_request():
+  for alpha_long in (False, True):
+    _, controller = controller_for(CAR.HYUNDAI_TUCSON_4TH_GEN, ControllerMode.STARPILOT,
+                                   openpilotLongitudinalControl=alpha_long, pcmCruise=not alpha_long)
+    policy = controller.starpilot_extension.policy
+    speed = 33.
+    unfiltered = policy.output_context(.3, .1, 0., .1, speed)
+    policy.tucson_output_active = True
+    assert policy.output_context(.3, .1, 0., .1, speed) == unfiltered
+    small_reverse = policy.output_context(-.1, .1, 0., .1, speed)
+    assert -.1 <= small_reverse <= 0.
+    assert policy.output_context(0., .1, 0., .1, speed) == 0.
+    for _ in range(100):
+      settled = policy.output_context(.3, .1, 0., .1, speed)
+    assert math.isclose(settled, unfiltered, abs_tol=1e-4)
+    expected_in_curve = policy.output_context(.4, 2., 0., 2., speed)
+    assert expected_in_curve == .4
+    assert not policy.tucson_output.initialized
