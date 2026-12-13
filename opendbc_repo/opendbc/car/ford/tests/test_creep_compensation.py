@@ -207,6 +207,13 @@ class TestCreepCompensation(unittest.TestCase):
     parser.update([(80_000_000, [msg for msg in messages if msg[0] == 0x186])])
     self.assertLess(parser.vl['ACCDATA']['AccPrpl_A_Rq'], 0.60)
 
+    # Non-finite vLead with lead inside 3.5..8 m must fail closed and withhold breakaway
+    controller.ford_radar_inputs = SimpleNamespace(update=lambda: None, radar_valid=True, lead_one=(5.0, 0.0, float('nan')), lead_two=None)
+    controller.frame = 8
+    _, messages = controller.update(command.as_reader(), state, 100_000_000)
+    parser.update([(100_000_000, [msg for msg in messages if msg[0] == 0x186])])
+    self.assertLess(parser.vl['ACCDATA']['AccPrpl_A_Rq'], 0.60)
+
   def test_mach_e_releases_hydraulic_brakes_on_standstill_launch_and_downhill(self):
     candidate = CAR.FORD_MUSTANG_MACH_E_MK1
     fingerprint = gen_empty_fingerprint()

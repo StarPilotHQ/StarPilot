@@ -131,11 +131,12 @@ def apply_ford_standstill_breakaway_gas(
   if lead_one is not None:
     d_rel = float(lead_one[0])
     v_lead = float(lead_one[2]) if len(lead_one) >= 3 else 0.0
-    if not math.isfinite(d_rel) or d_rel < 3.5 or (math.isfinite(v_lead) and v_lead < 0.45 and d_rel < 8.0):
+    if not math.isfinite(d_rel) or not math.isfinite(v_lead) or d_rel < 3.5 or (v_lead < 0.45 and d_rel < 8.0):
       return float(gas), float(accel)
   if lead_two is not None:
     d_rel2 = float(lead_two[0])
-    if not math.isfinite(d_rel2) or d_rel2 < 3.5:
+    v_lead2 = float(lead_two[2]) if len(lead_two) >= 3 else 0.0
+    if not math.isfinite(d_rel2) or not math.isfinite(v_lead2) or d_rel2 < 3.5 or (v_lead2 < 0.45 and d_rel2 < 8.0):
       return float(gas), float(accel)
   # Gentle standstill-only nudge releases ABS/BECM Auto-Hold without pre-loading 10-speed ICE torque
   # converter or lunging Ford EVs when VehStop_D_Stat / AccStopMde_D_Rq clears.
