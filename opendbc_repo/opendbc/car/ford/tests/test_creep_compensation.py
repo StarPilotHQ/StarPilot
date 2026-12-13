@@ -207,6 +207,58 @@ class TestCreepCompensation(unittest.TestCase):
     parser.update([(80_000_000, [msg for msg in messages if msg[0] == 0x186])])
     self.assertLess(parser.vl['ACCDATA']['AccPrpl_A_Rq'], 0.60)
 
+  def test_mach_e_releases_hydraulic_brakes_on_standstill_launch_and_downhill(self):
+    candidate = CAR.FORD_MUSTANG_MACH_E_MK1
+    fingerprint = gen_empty_fingerprint()
+    fingerprint[0][0x5A] = 8
+    fingerprint[2].update({0x3D6: 8, 0x186: 8})
+    cp = CarInterface.get_params(candidate, fingerprint, [], True, False, False)
+    state = CarState(cp)
+    state.update(state.get_can_parsers(cp))
+    controller = CarController(DBC[candidate], cp)
+    parser = CANParser(DBC[candidate][Bus.pt], [('ACCDATA', 50)], controller.CAN.main)
+    controller.brake_release_inputs = SimpleNamespace(clear_road=lambda *_: False)
+    controller.ford_radar_inputs = SimpleNamespace(update=lambda: None, radar_valid=True, lead_one=(9.0, 2.0, 2.0), lead_two=None)
+
+    controller.frame = 0
+    controller.brake_request = True
+    controller.precharge_request = True
+    controller.accel = 0.0
+    command = structs.CarControl(longActive=True, orientationNED=[0., -0.025, 0.])
+    command.actuators.accel = 0.25
+    command.actuators.longControlState = 'pid'
+    state.out = structs.CarState(canValid=True, vEgo=0., vEgoRaw=0., standstill=True).as_reader()
+    _, messages = controller.update(command.as_reader(), state, 20_000_000)
+    parser.update([(20_000_000, [msg for msg in messages if msg[0] == 0x186])])
+    self.assertEqual(parser.vl['ACCDATA']['AccBrkPrchg_B_Rq'], 0)
+    self.assertEqual(parser.vl['ACCDATA']['AccBrkDecel_B_Rq'], 0)
+
+    controller.frame = 2
+    controller.brake_request = True
+    controller.precharge_request = True
+    controller.accel = -0.60
+    command.actuators.accel = 0.40
+    _, messages = controller.update(command.as_reader(), state, 40_000_000)
+    parser.update([(40_000_000, [msg for msg in messages if msg[0] == 0x186])])
+    self.assertEqual(parser.vl['ACCDATA']['AccBrkPrchg_B_Rq'], 0)
+    self.assertEqual(parser.vl['ACCDATA']['AccBrkDecel_B_Rq'], 0)
+
+    for blocked in ('stock_fcw', 'driver_brake', 'invalid_can'):
+      with self.subTest(blocked=blocked):
+        controller.frame = 4
+        controller.brake_request = True
+        controller.precharge_request = True
+        controller.accel = 0.0
+        command.actuators.accel = 0.25
+        state.out = structs.CarState(
+          canValid=blocked != 'invalid_can', vEgo=0., vEgoRaw=0., standstill=True,
+          stockFcw=blocked == 'stock_fcw', brakePressed=blocked == 'driver_brake',
+        ).as_reader()
+        _, messages = controller.update(command.as_reader(), state, 60_000_000)
+        parser.update([(60_000_000, [msg for msg in messages if msg[0] == 0x186])])
+        self.assertEqual(parser.vl['ACCDATA']['AccBrkPrchg_B_Rq'], 1)
+        self.assertEqual(parser.vl['ACCDATA']['AccBrkDecel_B_Rq'], 1)
+
 
 if __name__ == '__main__':
   unittest.main()

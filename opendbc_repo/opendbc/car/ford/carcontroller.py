@@ -891,8 +891,15 @@ class CarController(CarControllerBase):
           precharge_thresh = -0.14
           brake_thresh = -0.18
         standstill_hold = stopping and (CS.out.standstill or CS.out.vEgo < 0.3)
+        standstill_launch_safe = (
+          not standstill_hold and not stopping and CS.out.standstill and
+          not CS.out.brakePressed and
+          not (fcw_alert or CS.out.stockFcw or CS.out.stockAeb or CC.driverMonitoringEscalation) and
+          not (self.brake_release_inputs is not None and (not CS.out.canValid or CS.out.canTimeout or CS.out.accFaulted))
+        )
         downhill_launch_release = (
-          not standstill_hold and not stopping and CS.out.standstill and accel > 0.15 and gas > 0.15
+          standstill_launch_safe and
+          ((accel > 0.15 and gas > 0.15) or (accel >= 0.05 and gas >= 0.40 and CS.out.vEgo < 0.5))
         )
         ev_mid_stop_hold = is_ev and stopping and self.brake_request
         clear_road_release = (
@@ -906,7 +913,7 @@ class CarController(CarControllerBase):
         )
         guarded_brake_hold = (
           self.brake_release_inputs is not None and self.brake_request and
-          not clear_road_release and accel_pitch_compensated <= 0.3
+          not clear_road_release and not downhill_launch_release and accel_pitch_compensated <= 0.3
         )
         if not CC.longActive:
           self.precharge_request = False
