@@ -14,7 +14,8 @@
 
 bool ford_bp_lateral = false;  // SP safety-param bit 5: BP 4-signal lateral checks instead of stock
 bool ford_bp_pinion_curvature = false;
-bool ford_bp_100hz = false;    // CD6 (Explorer idx 5 & Aviator idx 13): 100 Hz 0x3D3 cadence & 0x07E checksum
+bool ford_bp_100hz = false;    // CD6 (Explorer idx 5 & Aviator idx 13): 100 Hz 0x3D3 cadence
+bool ford_bp_pinion_cs = false;  // Lincoln Aviator MK2 (idx 13) Nexteer MM531A 0x07E StePinAn_No_Cs checksum
 const AngleSteeringParams *ford_bp_pinion_params = &ford_pinion_geometry[0];
 
 // BluePilot: per-platform geometry for pinion-angle -> curvature conversion (the optional
@@ -409,8 +410,8 @@ static inline void ford_bp_lka_tx(const CANPacket_t *msg) {
 static inline void ford_bp_rx_hook(const CANPacket_t *msg) {
   // addr and bus compared directly, not with upstream's msg_matches, which not every host has
   if ((msg->addr == FORD_SteeringPinion_Data) && (msg->bus == FORD_MAIN_BUS) && ford_bp_pinion_curvature) {
-    // Nexteer T3T6 MM531A 0x07E StePinAn_No_Cs verification (Lincoln Aviator MK2)
-    if (ford_bp_100hz) {
+    // Nexteer T3T6 MM531A 0x07E StePinAn_No_Cs verification (Lincoln Aviator MK2 only)
+    if (ford_bp_pinion_cs) {
       const uint8_t expected_cs = (uint8_t)(0xFFU - (uint8_t)(msg->data[0] + msg->data[1] + ((msg->data[5] >> 4U) & 0xFU)));
       if (msg->data[4] != expected_cs) {
         return;
@@ -454,6 +455,7 @@ static inline bool ford_bp_init(uint16_t param_sp) {
   ford_bp_pinion_params = pinion_enabled ? &ford_pinion_geometry[pinion_geometry_index] : &ford_pinion_geometry[0];
   ford_bp_100hz = ford_bp_lateral && ((pinion_geometry_index == FORD_PINION_GEOMETRY_AVIATOR_IDX) ||
                                       (pinion_geometry_index == FORD_PINION_GEOMETRY_EXPLORER_IDX));
+  ford_bp_pinion_cs = ford_bp_lateral && (pinion_geometry_index == FORD_PINION_GEOMETRY_AVIATOR_IDX);
 
   // start from a clean BP lateral state, as set_safety_hooks does for upstream's (desired_angle_last
   // etc.), so a re-init never checks against a previous session's commands. The angle-mode flag is

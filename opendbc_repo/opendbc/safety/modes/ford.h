@@ -435,8 +435,8 @@ static void ford_bp_append_pinion_rx(safety_config *config, RxCheck workspace[11
     for (int i = 0; i < count; i++) {
       workspace[i] = config->rx_checks[i];
     }
-    // Lincoln Aviator MK2 (Nexteer T3T6 MM531A) enforces StePinAn_No_Cs; other Fords use counter + quality flag + 100 Hz
-    workspace[count] = (RxCheck){.msg = {{FORD_SteeringPinion_Data, 0, 8, 100U, .max_counter = 15U, .ignore_checksum = !ford_bp_100hz}, {0}, {0}}};
+    // Lincoln Aviator MK2 (Nexteer T3T6 MM531A) enforces StePinAn_No_Cs; other Fords (including Explorer MK6) use counter + quality flag + 100 Hz
+    workspace[count] = (RxCheck){.msg = {{FORD_SteeringPinion_Data, 0, 8, 100U, .max_counter = 15U, .ignore_checksum = !ford_bp_pinion_cs}, {0}, {0}}};
     config->rx_checks = workspace;
     config->rx_checks_len = count + 1;
   } else {
