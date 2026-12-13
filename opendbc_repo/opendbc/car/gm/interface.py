@@ -20,7 +20,8 @@ from opendbc.car.gm.values import (volt_cc_pedal_profile, CAR, CarControllerPara
                                        VOLT_BSM_CAR, VOLT_CC_F1_WORD, BOLT_CC_WORDS, is_bolt_cc_profile, BOLT_PEDAL_REMOVED_WORDS,
                                    is_bolt_pedal_removed_profile, is_bolt_present_no_acc_pedal_profile)
 from opendbc.car.gm.values import (malibu_hybrid_profile, MALIBU_HYBRID_SOURCES,
-                                   is_volt_sdgm_accepted_envelope, volt_sdgm_accepted_accel_max)
+                                   is_volt_sdgm_accepted_envelope, volt_sdgm_accepted_accel_max,
+                                   GM_NEXTEER_T1XX_CARS)
 from opendbc.car.interfaces import CarInterfaceBase, TorqueFromLateralAccelCallbackType, LateralAccelFromTorqueCallbackType
 from opendbc.car.vin import VIN_UNKNOWN, is_valid_vin
 from opendbc.car.gm.discovery import volt_camera_cc_layout
@@ -44,6 +45,14 @@ class CarInterface(CarInterfaceBase):
 
   DRIVABLE_GEARS = (structs.CarState.GearShifter.sport, structs.CarState.GearShifter.low,
                     structs.CarState.GearShifter.eco, structs.CarState.GearShifter.manumatic)
+
+  @staticmethod
+  def get_lateral_body_dimensions(cp):
+    # Official exterior body dimensions (width excl. mirrors, length, height) in meters
+    # for verified Nexteer GM T1XX trucks (2020-21 Silverado 1500 / Sierra 1500).
+    if cp.carFingerprint in GM_NEXTEER_T1XX_CARS:
+      return 2.063, 5.885, 1.918
+    return None
 
   @classmethod
   def get_params(cls, candidate, fingerprint, car_fw, alpha_long, is_release, docs, *, auto_pedal=True, vin=VIN_UNKNOWN):
@@ -580,6 +589,7 @@ class CarInterface(CarInterfaceBase):
       # TODO: check if this is split by EV/ICE with more platforms in the future
       if ret.openpilotLongitudinalControl:
         ret.minEnableSpeed = -1.
+      ret.steerActuatorDelay = 0.2
       CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
 
     elif candidate == CAR.CHEVROLET_EQUINOX:
@@ -632,7 +642,7 @@ class CarInterface(CarInterfaceBase):
     elif candidate in CC_GATEWAY_STOCK_CAR:
       if candidate == CAR.CADILLAC_XT4_CC:
         ret.minSteerSpeed = 30 * CV.MPH_TO_MS
-      if candidate not in (CAR.CADILLAC_CT6_CC, CAR.CHEVROLET_EQUINOX_CC, CAR.CHEVROLET_SILVERADO_CC):
+      if candidate not in (CAR.CADILLAC_CT6_CC, CAR.CHEVROLET_EQUINOX_CC):
         ret.steerActuatorDelay = 0.2
       CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
       ret.dashcamOnly = candidate not in ORDINARY_CC_CAR

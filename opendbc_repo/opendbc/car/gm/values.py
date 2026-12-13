@@ -1380,3 +1380,12 @@ def malibu_hybrid_profile(cp):
   except (AttributeError, IndexError, TypeError, ValueError):
     pass
   return None
+
+
+# Forensically verified Nexteer GM T1XX RH850 EPS platforms (EPS_T1XX_Nexteer_19.0.4_60.cdd + GlobalA_HS.dbc).
+# Excludes K2XX SUVs (2016-2020 Escalade/Suburban/Yukon), D2XX (Equinox), E2XX (LaCrosse),
+# and GM_G2KCA (which is dual-ECU Autonomous/Cruise hardware, not retail single-ECU GM cars).
+GM_NEXTEER_T1XX_CARS = frozenset({
+  CAR.CHEVROLET_SILVERADO,
+  CAR.CHEVROLET_SILVERADO_CC,
+})

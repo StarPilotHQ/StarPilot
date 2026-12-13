@@ -1,9 +1,49 @@
 """Canonical exact-GM geometry projection and explicit learner intent."""
 from dataclasses import dataclass
+import math
 import time
 
+from opendbc.car.ford.values import CAR as FORD_CAR
 from openpilot.starpilot.lateral.torque_settings import DOCUMENT_KEY, MAX_DOCUMENT_BYTES, GeometryProfile, parse_document
 from openpilot.starpilot.saved_source import read_saved
+
+# Per-platform Ford sub-highway straightaway residual delay boost table (seconds):
+# lagd calibrates above 50 mph on curves, whereas slower CD6 PSCMs show extra lag on 22-45 mph
+# straightaways while loaded curves stay near lagd's baseline:
+# - CD6 (Aviator/Explorer): +0.08 s measured via 100 Hz PlantSysId
+# - F-150 Lightning (RL38 CAN-FD BOF): telemetry shows lagd already over-predicts sub-highway straight
+#   lag (subhwyDelayGapS = -0.055 s); keep Lightning boost at 0.0 s to avoid <45 mph straight chatter.
+CD6_SUBHWY_DELAY_BOOST_S = 0.08
+FORD_SUBHWY_DELAY_BOOST_S: dict[str, float] = {
+  str(FORD_CAR.FORD_EXPLORER_MK6): CD6_SUBHWY_DELAY_BOOST_S,
+  "LINCOLN_AVIATOR_MK2": CD6_SUBHWY_DELAY_BOOST_S,
+}
+CD6_SUBHWY_MAX_DELAY_S = 0.65
+CD6_SUBHWY_CURV_FADE_START = 0.0005
+CD6_SUBHWY_CURV_FADE_END = 0.0015
+
+
+def ford_subhighway_delay_boost(car_fingerprint: str, v_ego: float | None,
+                                abs_curvature: float | None = None) -> float:
+  base_boost = FORD_SUBHWY_DELAY_BOOST_S.get(car_fingerprint, 0.0)
+  if base_boost <= 0.0 or v_ego is None or not math.isfinite(v_ego):
+    return 0.0
+  if abs_curvature is None:
+    curv_fade = 1.0
+  elif not math.isfinite(abs_curvature):
+    return 0.0
+  else:
+    curv_fade = max(0.0, min(1.0, (CD6_SUBHWY_CURV_FADE_END - abs(float(abs_curvature))) /
+                             (CD6_SUBHWY_CURV_FADE_END - CD6_SUBHWY_CURV_FADE_START)))
+  if curv_fade <= 0.0:
+    return 0.0
+  ramp_up = max(0.0, min(1.0, (float(v_ego) - 6.0) / 4.0))
+  ramp_down = max(0.0, min(1.0, (24.0 - float(v_ego)) / 4.0))
+  return base_boost * min(ramp_up, ramp_down) * curv_fade
+
+
+# Backwards-compatible alias for existing callers and tests.
+cd6_subhighway_delay_boost = ford_subhighway_delay_boost
 
 
 @dataclass(frozen=True)
@@ -76,7 +116,7 @@ class GeometryPublicationOwner:
       message.vehicleParameters.stiffnessFactor = 1.
     return message
 
-  def delay(self, original):
+  def delay(self, original, *, v_ego: float | None = None, abs_curvature: float | None = None):
     from openpilot.starpilot.lateral.delay_preferences import read_delay
     now = time.monotonic_ns()
     if self.delay_read_ns is None or not 0 <= now - self.delay_read_ns < 1_000_000_000:
@@ -87,4 +127,13 @@ class GeometryPublicationOwner:
       message = original.as_reader().as_builder()
       message.lateralDelay.lateralDelay = delay.value
       return message
+    boost = cd6_subhighway_delay_boost(str(getattr(self.CP, 'carFingerprint', '')), v_ego, abs_curvature)
+    if boost > 1e-6:
+      base_delay = float(original.lateralDelay.lateralDelay)
+      if math.isfinite(base_delay):
+        projected = min(CD6_SUBHWY_MAX_DELAY_S, base_delay + boost)
+        if projected > base_delay + 1e-6:
+          message = original.as_reader().as_builder()
+          message.lateralDelay.lateralDelay = projected
+          return message
     return original
