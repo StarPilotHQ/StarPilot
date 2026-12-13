@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import socket
 import sys
 import time
 
@@ -39,6 +40,16 @@ def update_frame(preview=None, controllers=None, star=None, game_mode=None, arab
     gui_app.measure_frame_phase("controllers", controllers.poll)
   if preview is not None:
     preview.poll()
+
+
+def notify_ground_control(path, token):
+  try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+      channel.setblocking(False)
+      channel.sendto(bytes.fromhex(token), path)
+  except (OSError, ValueError):
+    return False
+  return True
 
 
 def main():
@@ -96,9 +107,22 @@ def main():
   try:
     poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None
     home_ignition = layout.poll_home_ignition if star_ui and not BIG_UI else None
+    trial_socket = os.environ.get("GROUND_CONTROL_TRIAL_SOCKET")
+    trial_token = os.environ.get("GROUND_CONTROL_TRIAL_TOKEN")
+    trial_notified = False
+    finish_wake = device.finish_display_wake if device.defer_ignition_wake else None
+
+    def after_trial_frame():
+      nonlocal trial_notified
+      if finish_wake is not None:
+        finish_wake()
+      sm = ui_state.sm
+      if not trial_notified and sm.seen["deviceState"] and sm.all_alive(["deviceState"]) and sm.all_valid(["deviceState"]) and ui_state.is_offroad():
+        trial_notified = notify_ground_control(trial_socket, trial_token)
+
     for should_render, frame_time, cpu_time in gui_app.render(
       before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque, home_ignition=home_ignition),
-      after_present=device.finish_display_wake if device.defer_ignition_wake else None,
+      after_present=after_trial_frame if trial_socket and trial_token else finish_wake,
     ):
       if should_render:
         if camera_core_ui and not main_thread_configured:

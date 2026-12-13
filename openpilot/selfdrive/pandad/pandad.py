@@ -13,6 +13,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
+from openpilot.starpilot.ground_control_trial import trial_updates_allowed
 from openpilot.starpilot.panda_wake import FirmwareChoice, firmware_path, startup_choice
 
 
@@ -157,6 +158,10 @@ def wait_for_internal_panda(timeout: int = 15) -> bool:
 
 
 def main() -> None:
+  if not trial_updates_allowed():
+    cloudlog.info("Holding Panda startup until Ground Control finishes the trial")
+    return
+
   # signal pandad to close the relay and exit
   def signal_handler(signum, frame):
     cloudlog.info(f"Caught signal {signum}, exiting")
