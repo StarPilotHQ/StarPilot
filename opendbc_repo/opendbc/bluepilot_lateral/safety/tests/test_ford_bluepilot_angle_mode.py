@@ -157,8 +157,21 @@ class TestFordBPAviator100HzC3ClothoidSafety(BPFordTestCase):
     self.assertTrue(self.tx(self.lat(True, 0.0, 0.0, 0.0, 0.0)))
     # At 5 m/s on 100 Hz CD6, delta_path_offset_roc = int(0.01 * 100 + 1) = 2 CAN (0.02 m)
     self.assertTrue(self.tx(self.lat(True, 0.02, 0.0, 0.0, 0.0)))
-    # A 20 Hz-sized +0.05 m (+5 CAN) step in one 10 ms tick must be blocked.
+    # A 20 Hz-sized +0.05 m (+5 CAN) step in one 10 ms tick must be blocked and MUST NOT advance history.
     self.assertFalse(self.tx(self.lat(True, 0.07, 0.0, 0.0, 0.0)))
+    self.assertFalse(self.tx(self.lat(True, 0.06, 0.0, 0.0, 0.0)))
+    # Valid +0.02 m step from committed 0.02 m still passes cleanly.
+    self.assertTrue(self.tx(self.lat(True, 0.04, 0.0, 0.0, 0.0)))
+
+  def test_100hz_rejected_path_angle_does_not_advance_history(self):
+    self.set_meas(0.0, 15.0)
+    self.tx(self.lka_bp_status_msg(True, 0.0))
+    self.assertTrue(self.tx(self.lat(True, 0.0, 0.0, 0.0, 0.0)))
+    # Out-of-ROC jump (0.0 -> 0.20 rad) must block and leave desired_path_angle_last at 0.0.
+    self.assertFalse(self.tx(self.lat(True, 0.0, 0.20, 0.0, 0.0)))
+    self.assertFalse(self.tx(self.lat(True, 0.0, 0.195, 0.0, 0.0)))
+    # Valid 100 Hz step from committed 0.0 passes cleanly.
+    self.assertTrue(self.tx(self.lat(True, 0.0, 0.005, 0.0, 0.0)))
 
 
 class TestFordBPExplorer100HzC3ClothoidSafety(TestFordBPAviator100HzC3ClothoidSafety):
