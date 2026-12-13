@@ -10,7 +10,7 @@ from opendbc.can.parser import MAX_BAD_COUNTER
 from opendbc.car.hyundai.ioniq5pe_long_profile import qualified
 from opendbc.car.hyundai.ccnc_ev_stock import qualified as stock_qualified
 from opendbc.car.hyundai.ev9_longitudinal import copy_cp
-from opendbc.car.hyundai.ioniq5pe_ready import PEReadySource
+from opendbc.car.hyundai.ioniq5pe_ready import PEReadySource, WindReadySource
 from opendbc.car.hyundai.ioniq6_handoff import query_ioniq6_adas
 from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
 from opendbc.car.hyundai.torque_ev_scc import clock_boot_ns
@@ -70,6 +70,7 @@ def _configuration_bytes(cp):
 
 
 class PEPendingStartup:
+  ready_source = PEReadySource
   first_replacement_ids = ((0x1A0, 1, 32), (0x100, 0, 24), (0xCB, 1, 24))
 
   @staticmethod
@@ -106,7 +107,7 @@ class PEPendingStartup:
     self.quiet_failure = None
 
   def _ready_probe(self):
-    observer = PEReadySource()
+    observer = self.ready_source()
     start = self.boot_clock()
     deadline = self.clock() + .5
     while self.clock() < deadline:
@@ -458,7 +459,13 @@ class PEPendingStartup:
 
 
 class WindPendingStartup(PEPendingStartup):
+  ready_source = WindReadySource
   first_replacement_ids = ((0x1A0, 1, 32), (0xCB, 1, 24))
+
+  def sources_current(self, ci, now_ns, *, floor_ns=None):
+    if self.pending_target and ci.CS.out.accFaulted:
+      return False
+    return super().sources_current(ci, now_ns, floor_ns=floor_ns)
 
   def commit_pending(self, ci, **kwargs):
     from opendbc.car import structs
@@ -466,6 +473,8 @@ class WindPendingStartup(PEPendingStartup):
     state = ci.CS.out
     if state.gearShifter != structs.CarState.GearShifter.park or not state.standstill or state.brakePressed:
       raise RuntimeError('Wind takeover requires Park and standstill')
+    if state.accFaulted:
+      raise RuntimeError('Wind factory cruise unavailable before takeover')
     return super().commit_pending(ci, **kwargs)
 
   def _restore(self):
