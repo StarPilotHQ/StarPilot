@@ -737,7 +737,8 @@ input[type="range"].gx-slider:active::-moz-range-thumb {
 }
 @container (max-width: 560px) {
   .gx-layout__long { display: none; }
-  .gx-layout__switcher .gx-btn { padding-inline: 8px; }
+  .gx-layout__switcher { gap: 4px; }
+  .gx-layout .gx-layout__switcher .gx-btn, .gx-layout.is-shrunk .gx-layout__sections .gx-btn { padding-inline: 4px; white-space: nowrap; overflow-wrap: normal; font-size: clamp(0.75rem, 3.6cqi, var(--fs-sm)); }
 }
 
 /* Landscape phones: preview and controls side by side, preview sized to the short screen. */
