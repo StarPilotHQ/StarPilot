@@ -3,7 +3,8 @@ name: PR Discord reminder
 # Only trusted workflow code runs. Never check out or execute PR contents here.
 on:
   pull_request_target:
-    types: [opened]
+    types: [opened, reopened, edited]
+    branches: [stable]
   push:
     branches: [stable, testing]
     paths: [.github/workflows/pr_discord_reminder.yaml]
@@ -24,7 +25,7 @@ jobs:
       issues: read
       pull-requests: write
     steps:
-      - name: Validate and send one reminder for a newly opened PR
+      - name: Validate and send one reminder per Stable PR
         env:
           GH_TOKEN: ${{ github.token }}
         shell: python
@@ -41,11 +42,17 @@ jobs:
                   "[ticket instructions](https://firestar.link/logs).\n\n" + MARKER)
 
           def remind(event, request):
-              if event.get("action") != "opened" or "pull_request" not in event:
-                  return "not a newly opened PR"
+              action = event.get("action")
+              pr = event.get("pull_request")
+              if action not in ("opened", "reopened", "edited") or pr is None:
+                  return "not an eligible PR event"
+              if action == "edited" and "base" not in event.get("changes", {}):
+                  return "not an eligible PR event"
+              if pr.get("base", {}).get("ref") != "stable" or pr.get("state") != "open":
+                  return "not an open Stable PR"
               if event.get("repository", {}).get("full_name") != REPO:
                   raise ValueError("Unexpected repository")
-              number = event["pull_request"].get("number")
+              number = pr.get("number")
               if type(number) is not int or number <= 0:
                   raise ValueError("Invalid PR number")
               path = f"/repos/{REPO}/issues/{number}/comments"
@@ -58,39 +65,54 @@ jobs:
                   if len(comments) < 100:
                       break
                   page += 1
+              current = request("GET", f"/repos/{REPO}/pulls/{number}")
+              if current.get("base", {}).get("ref") != "stable" or current.get("state") != "open":
+                  return "not an open Stable PR"
               request("POST", path, {"body": BODY})
               return "reminder posted"
 
           def self_test():
-              event = {"action": "opened", "repository": {"full_name": REPO},
-                       "pull_request": {"number": 123, "head": {"repo": {"fork": True}}}}
-              def check(payload, pages, expected, posts):
+              stable = {"number": 123, "base": {"ref": "stable"}, "state": "open", "head": {"repo": {"fork": True}}}
+              event = {"action": "opened", "repository": {"full_name": REPO}, "pull_request": stable}
+              testing = dict(stable, base={"ref": "testing"})
+              closed = dict(stable, state="closed")
+
+              def check(payload, pages, expected, posts, current=stable):
                   calls = []
                   def request(method, path, body=None):
                       calls.append((method, path, body))
-                      return pages.pop(0) if method == "GET" else {}
+                      if method == "GET":
+                          return current if path == f"/repos/{REPO}/pulls/123" else pages.pop(0)
+                      assert path == f"/repos/{REPO}/issues/123/comments"
+                      assert body == {"body": BODY}
+                      return {}
                   assert remind(payload, request) == expected
-                  assert sum(c[0] == "POST" for c in calls) == posts
-                  for method, path, body in calls:
-                      if method == "POST":
-                          assert body == {"body": BODY}
+                  assert sum(method == "POST" for method, _, _ in calls) == posts
+                  assert not pages
+
               check(event, [[]], "reminder posted", 1)
+              check(dict(event, action="reopened"), [[]], "reminder posted", 1)
+              retarget = dict(event, action="edited", changes={"base": {"ref": {"from": "testing"}}})
+              check(retarget, [[]], "reminder posted", 1)
+              check(dict(retarget, pull_request=closed), [], "not an open Stable PR", 0)
+              check(dict(event, pull_request=testing), [], "not an open Stable PR", 0)
+              check(event, [[]], "not an open Stable PR", 0, current=testing)
+              check(event, [[]], "not an open Stable PR", 0, current=closed)
               bot = {"user": {"login": "github-actions[bot]"}, "body": MARKER}
-              check(event, [[bot]], "reminder already present", 0)
+              check(dict(event, action="reopened"), [[bot]], "reminder already present", 0)
               check(event, [[{}] * 100, [bot]], "reminder already present", 0)
-              check(event, [[{"user": {"login": "someone"}, "body": MARKER}]],
-                    "reminder posted", 1)
-              for action in ("reopened", "synchronize", "closed", "edited"):
-                  check(dict(event, action=action), [], "not a newly opened PR", 0)
-              check({}, [], "not a newly opened PR", 0)
+              check(event, [[{"user": {"login": "someone"}, "body": MARKER}]], "reminder posted", 1)
+              for action in ("synchronize", "closed", "edited"):
+                  check(dict(event, action=action), [], "not an eligible PR event", 0)
+              check({}, [], "not an eligible PR event", 0)
               for bad in ("123; echo unsafe", 0, -1, True):
                   try:
-                      remind(dict(event, pull_request={"number": bad}), None)
+                      remind(dict(event, pull_request=dict(stable, number=bad)), None)
                   except ValueError:
                       pass
                   else:
                       raise AssertionError("Invalid PR number accepted")
-              print("Self-tests passed: fork PR, rerun deduplication, pagination, spoofed marker, event guards, invalid input")
+              print("Self-tests passed: Stable fork PR, retarget, reopen, Testing rejection, current base/state, deduplication, pagination and input guards")
 
           self_test()
           if os.environ["GITHUB_EVENT_NAME"] == "pull_request_target":
