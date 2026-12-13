@@ -1909,3 +1909,20 @@ progress { max-width: 100%; accent-color: var(--primary); }
 .gx-tuner__diagnostics dd { margin-bottom: 12px; }
 }
 .gx-tuner__manual .gx-row { padding-inline: 0; }
+
+/* Live camera */
+.gx-tabs.gx-model-mode.gx-live__cameras { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gx-live__frame { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1928 / 1208; max-height: 60dvh;
+  border-radius: var(--radius-sm); overflow: hidden; background: #000; }
+.gx-live__frame video { width: 100%; height: 100%; object-fit: contain; }
+.gx-live__placeholder { display: grid; justify-items: center; gap: var(--sp-2); padding: var(--sp-4); color: var(--text-muted); text-align: center; }
+.gx-live__placeholder .bi { font-size: 2rem; }
+.gx-live__badge { position: absolute; left: var(--sp-2); bottom: var(--sp-2); background: rgb(0 0 0 / .6); }
+.gx-live__actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--sp-2); }
+.gx-live__actions .gx-btn { width: 100%; justify-content: center; padding-inline: var(--sp-2); white-space: nowrap; }
+.gx-live__pill { margin-left: auto; }
+.gx-live__field { display: grid; gap: var(--sp-1); font-weight: var(--fw-bold); }
+.gx-live .gx-row { padding-inline: 0; }
+.gx-live__usage { display: grid; gap: var(--sp-1); }
+.gx-live__usage-label { display: flex; justify-content: space-between; gap: var(--sp-2); }
+.gx-live__usage progress { width: 100%; height: .5rem; }

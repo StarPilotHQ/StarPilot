@@ -1,6 +1,9 @@
 import asyncio
 import json
+from pathlib import Path
+import tempfile
 import time
+from unittest import mock
 
 import capnp
 from openpilot.common.test import OpenpilotTestCase
@@ -8,8 +11,41 @@ from openpilot.cereal import messaging, log
 from teleoprtc.tracks import VIDEO_CLOCK_RATE
 
 from openpilot.system.webrtc.device.messaging import CerealOutgoingMessageProxy, CerealIncomingMessageProxy
-from openpilot.system.webrtc.webrtcd import ServerState, handle_get_stream
+from openpilot.starpilot.galaxy import relay_usage
+from openpilot.system.webrtc.webrtcd import ServerState, StreamSession, handle_get_stream
 from openpilot.system.webrtc.device.video import LiveStreamVideoStreamTrack
+
+
+class FakeCandidate:
+  class Type:
+    Host, Relayed = 'host', 'relay'
+
+  def type(self):
+    return self.kind
+
+
+class FakeConnection:
+  sent, kind = 0, 'host'
+
+  def bytes_sent(self):
+    return self.sent
+
+  def get_selected_candidate_pair(self, local, remote):
+    local.kind, remote.kind = 'host', self.kind
+    return True
+
+
+def metered_session(test, mocker):
+  directory = tempfile.TemporaryDirectory()
+  test.addCleanup(directory.cleanup)
+  root = Path(directory.name)
+  mocker.patch('libdatachannel.Candidate', FakeCandidate)
+  mocker.patch('openpilot.starpilot.storage.galaxy_storage_root', lambda: root)
+  mocker.patch.object(relay_usage, 'month', lambda now=None: '2026-12')
+  session = StreamSession.__new__(StreamSession)
+  session.metered_bytes = 0
+  session.stream = mocker.Mock(peer_connection=FakeConnection())
+  return session, root
 
 
 class TestStreamSession(OpenpilotTestCase):
@@ -104,3 +140,30 @@ class TestStreamSession(OpenpilotTestCase):
     response = self.loop.run_until_complete(handle_get_stream(ServerState(), b"{}", "text/plain"))
 
     assert response == (415, b'{"error": "unsupported media type"}', "application/json; charset=utf-8")
+
+  def test_relay_meter_counts_only_relayed_video_and_stops_at_the_cap(self, mocker):
+    session, root = metered_session(self, mocker)
+    connection = session.stream.peer_connection
+    connection.sent = 5000
+    assert not session.meter_once()
+    assert relay_usage.used(root) == 0
+    connection.kind, connection.sent = 'relay', 7000
+    assert not session.meter_once()
+    assert relay_usage.used(root) == 2100
+    connection.sent = 7000 + relay_usage.CAP_BYTES
+    assert session.meter_once()
+
+  def test_relay_meter_logs_a_failure_once_per_streak(self, mocker):
+    session, _ = metered_session(self, mocker)
+    session.logger = mocker.Mock()
+    session.stop = mock.AsyncMock()
+    mocker.patch.object(session, 'meter_once', side_effect=[OSError(), OSError(), False, RuntimeError(), True])
+    real_sleep = asyncio.sleep
+    mocker.patch('asyncio.sleep', mock.AsyncMock())
+
+    async def run():
+      await session.relay_meter()
+      await real_sleep(0)
+    self.loop.run_until_complete(run())
+    assert session.logger.exception.call_count == 2
+    session.stop.assert_awaited_once()

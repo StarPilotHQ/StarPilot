@@ -1,0 +1,206 @@
+"""Live driver camera over WebRTC. Galaxy carries only the offer and answer; video goes peer to peer or through the owner's Cloudflare TURN relay."""
+
+import json
+import os
+from pathlib import Path
+import re
+import threading
+
+from openpilot.common.swaglog import cloudlog
+from openpilot.common.utils import atomic_write
+from openpilot.starpilot.galaxy import relay_usage
+
+RELAY_FILE = 'live-relay-v1.json'
+CLOUDFLARE_ICE = 'https://rtc.live.cloudflare.com/v1/turn/keys/{}/credentials/generate-ice-servers'
+STUN = ({'urls': ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']},)
+# longer than a webrtcd session (300 s)
+CREDENTIAL_TTL = 900
+MAX_SDP = 30000
+CAMERAS = ('driver', 'road', 'wideRoad')
+SDP = re.compile(r'v=0\r?\n[\x20-\x7e\r\n]*')
+KEY_ID = re.compile(r'[A-Za-z0-9_-]{16,128}')
+TOKEN = re.compile(r'[A-Za-z0-9_.~+/=-]{16,512}')
+UNREADABLE = 'The saved relay key is unreadable. Save it again.'
+ICE_URL = re.compile(r'(stun|turns?):[A-Za-z0-9.:\[\]-]{1,200}(\?transport=(udp|tcp))?')
+
+
+class LiveRejected(Exception):
+  pass
+
+
+class LiveUnavailable(Exception):
+  pass
+
+
+def _ice_servers(payload):
+  servers = payload.get('iceServers') if type(payload) is dict else None
+  if type(servers) is dict:
+    servers = [servers]
+  if type(servers) is not list or not 0 < len(servers) <= 8:
+    raise LiveUnavailable('Cloudflare returned no relay servers')
+  result = []
+  for server in servers:
+    if type(server) is not dict:
+      continue
+    urls = server.get('urls')
+    urls = [urls] if type(urls) is str else urls
+    if type(urls) is not list:
+      continue
+    urls = [url for url in urls[:8] if type(url) is str and ICE_URL.fullmatch(url)]
+    if not urls:
+      continue
+    entry = {'urls': urls}
+    if any(url.startswith('turn') for url in urls):
+      username, credential = server.get('username'), server.get('credential')
+      if type(username) is not str or type(credential) is not str or not username or not credential or \
+         len(username) > 512 or len(credential) > 512:
+        continue
+      entry.update(username=username, credential=credential)
+    result.append(entry)
+  if not any('credential' in entry for entry in result):
+    raise LiveUnavailable('Cloudflare returned no relay servers')
+  return result
+
+
+class LiveCamera:
+  def __init__(self, root, *, http=None, params=None, start_stream=None):
+    self.path = Path(root) / RELAY_FILE
+    self.lock = threading.Lock()
+    self._http, self._params, self._start_stream = http, params, start_stream
+
+  def http(self):
+    if self._http is None:
+      import requests
+      self._http = requests.Session()
+    return self._http
+
+  def params(self):
+    if self._params is None:
+      from openpilot.common.params import Params
+      self._params = Params()
+    return self._params
+
+  def _read(self):
+    try:
+      with self.path.open('rb') as stream:
+        raw = stream.read(2049)
+    except FileNotFoundError:
+      return None
+    if len(raw) > 2048:
+      raise ValueError('Relay configuration is too large')
+    record = json.loads(raw)
+    if type(record) is not dict or set(record) != {'keyId', 'token'} or \
+       type(record['keyId']) is not str or type(record['token']) is not str:
+      raise ValueError('Invalid relay configuration')
+    return record
+
+  def status(self):
+    result = {'relay': False, 'keyId': '', 'usage': {'bytes': relay_usage.used(self.path.parent), 'cap': relay_usage.CAP_BYTES}}
+    try:
+      record = self._read()
+    except (OSError, ValueError):
+      return {**result, 'relayError': UNREADABLE}
+    if record is not None:
+      result.update(relay=True, keyId=record['keyId'][:4] + '…' + record['keyId'][-4:])
+    return result
+
+  def _generate(self, key_id, token, ttl):
+    try:
+      response = self.http().post(CLOUDFLARE_ICE.format(key_id), json={'ttl': ttl}, timeout=8,
+                                  headers={'Authorization': f'Bearer {token}'})
+    except OSError as error:
+      raise LiveUnavailable("Couldn't reach Cloudflare. Check the comma's internet connection.") from error
+    if response.status_code in (401, 403):
+      raise LiveRejected('Cloudflare refused the API token. Copy it again from your TURN key.')
+    if response.status_code == 404:
+      raise LiveRejected('Cloudflare has no TURN key with that ID. Check the TURN key ID.')
+    if not 200 <= response.status_code < 300:
+      raise LiveUnavailable(f'Cloudflare answered {response.status_code}. Try again shortly.')
+    try:
+      return _ice_servers(response.json())
+    except ValueError as error:
+      raise LiveUnavailable('Cloudflare returned no relay servers') from error
+
+  @staticmethod
+  def _validated(key_id, token):
+    if type(key_id) is not str or type(token) is not str:
+      raise LiveRejected('Enter the TURN key ID and API token')
+    key_id, token = key_id.strip(), token.strip()
+    if not KEY_ID.fullmatch(key_id):
+      raise LiveRejected('That TURN key ID looks wrong. It is the long ID shown for your TURN key.')
+    if not TOKEN.fullmatch(token):
+      raise LiveRejected('That API token looks wrong. Paste the whole token shown when you created the key.')
+    return key_id, token
+
+  def test(self, key_id=None, token=None):
+    if key_id is None and token is None:
+      record = self._read()
+      if record is None:
+        raise LiveRejected('Save a TURN key first')
+      key_id, token = record['keyId'], record['token']
+    else:
+      key_id, token = self._validated(key_id, token)
+    self._generate(key_id, token, 60)
+    return {'ok': True}
+
+  def save(self, key_id, token, authorized):
+    key_id, token = self._validated(key_id, token)
+    self._generate(key_id, token, 60)
+    with self.lock:
+      if not authorized():
+        raise PermissionError('Sign in to Galaxy')
+      self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+      with atomic_write(str(self.path), 'wb', overwrite=True) as stream:
+        stream.write(json.dumps({'keyId': key_id, 'token': token}).encode())
+        stream.flush()
+        os.fsync(stream.fileno())
+    return self.status()
+
+  def remove(self, authorized):
+    with self.lock:
+      if not authorized():
+        raise PermissionError('Sign in to Galaxy')
+      try:
+        self.path.unlink()
+      except FileNotFoundError:
+        pass
+    return self.status()
+
+  def ice(self, direct_local, force_relay=False):
+    """STUN always; the relay when the viewer is away from the comma's network or asks for it."""
+    servers = [dict(server) for server in STUN]
+    try:
+      record = None if direct_local and not force_relay else self._read()
+    except (OSError, ValueError):
+      return {'iceServers': servers, 'relay': False, 'relayError': UNREADABLE}
+    if record is None:
+      return {'iceServers': servers, 'relay': False}
+    if relay_usage.exhausted(self.path.parent):
+      return {'iceServers': servers, 'relay': False,
+              'relayError': "This month's free relay allowance is used. The relay is off until the 1st."}
+    try:
+      return {'iceServers': servers + self._generate(record['keyId'], record['token'], CREDENTIAL_TTL), 'relay': True}
+    except (LiveRejected, LiveUnavailable) as error:
+      return {'iceServers': servers, 'relay': False, 'relayError': str(error)}
+
+  def offer(self, sdp, camera='driver'):
+    if camera not in CAMERAS:
+      raise LiveRejected('Choose a supported camera')
+    if type(sdp) is not str or not 0 < len(sdp) <= MAX_SDP or not SDP.fullmatch(sdp) or 'm=video' not in sdp:
+      raise LiveRejected('The browser sent an invalid video offer')
+    if self._start_stream is not None:
+      return self._start_stream(sdp, camera)
+    from openpilot.system.webrtc.helpers import StreamRequestBody, post_stream_request, wait_for_webrtcd
+    params = self.params()
+    if not params.get_bool('IsLiveStreaming'):
+      params.put_bool('IsLiveStreaming', True)
+    try:
+      wait_for_webrtcd()
+      answer = post_stream_request(StreamRequestBody(sdp, [camera], True, all_interfaces=True, meter_relay=True))
+    except Exception as error:  # post_stream_request raises plain Exception
+      cloudlog.exception('live camera stream request failed')
+      raise LiveUnavailable('The camera stream could not start. Try again.') from error
+    if type(answer) is not dict or answer.get('error') or type(answer.get('sdp')) is not str:
+      raise LiveUnavailable(answer.get('message') if type(answer) is dict and type(answer.get('message')) is str
+                            else 'The camera stream could not start. Try again.')
+    return {'sdp': answer['sdp'], 'type': answer.get('type', 'answer')}

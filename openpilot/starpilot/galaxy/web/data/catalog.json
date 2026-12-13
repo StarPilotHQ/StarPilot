@@ -9,6 +9,13 @@
       "availability": "local-only",
       "children": [
         {
+          "name": "Live Camera",
+          "path": "/cameras/live",
+          "icon": "bi-person-video",
+          "description": "Watch the cabin or road cameras live from anywhere while the vehicle is off.",
+          "availability": "local-only"
+        },
+        {
           "name": "Blind Spot Camera & Preview",
           "path": "/cameras/pip",
           "icon": "bi-camera-video",
