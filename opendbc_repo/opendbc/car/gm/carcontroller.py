@@ -371,6 +371,7 @@ class CarController(CarControllerBase):
     self.volt_cc_last_cancel_frame = 0
     self.volt_cc_metric = False
     self.volt_cc_speed_ceiling_mps = None
+    self.volt_cc_adjustment_active = False
     self.volt_cc_last_button_frame = 0
     self.volt_cc_last_direction_frame = None
     self.volt_cc_consumed_source_ns = 0
@@ -1447,7 +1448,7 @@ class CarController(CarControllerBase):
         if self.volt_cc_speed_ceiling_mps is not None:
           cruise_kph = min(cruise_kph, self.volt_cc_speed_ceiling_mps * CV.MS_TO_KPH)
         button, rate = button_request(CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, cruise_kph,
-                                      bool(CC.hudControl.leadVisible), self.volt_cc_metric)
+                                      bool(CC.hudControl.leadVisible or self.volt_cc_adjustment_active), self.volt_cc_metric)
         source_ns = physical.button_credit_ns
         if ((self.frame - self.volt_cc_last_button_frame) * DT_CTRL > rate and
             source_ns > 0 and source_ns != self.volt_cc_consumed_source_ns):

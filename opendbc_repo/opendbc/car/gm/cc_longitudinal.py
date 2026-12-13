@@ -7,6 +7,10 @@ from opendbc.car.gm.values import CruiseButtons, is_volt_cc_longitudinal
 from opendbc.car.gm.longitudinal import GMVoltLongitudinalPolicy
 from opendbc.car.structs import car
 
+VOLT_CC_EARLY_NEUTRAL = tuple(bytes.fromhex(raw) for raw in (
+  '000000000010f0', '000000000114e0', '000000000218d0', '00000000031cc0',
+))
+
 
 def volt_cc_forward_gear(gear) -> bool:
   return gear in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low)
@@ -38,7 +42,7 @@ class VoltCcPhysical:
 
 
 def button_request(speed: float, stock_speed: float, target: float, cruise_kph: float,
-                   has_lead: bool, metric: bool) -> tuple[int, float]:
+                   adjustment_active: bool, metric: bool) -> tuple[int, float]:
   """Original Volt request law, equal physical acceleration, no raw gas conversion."""
   if not all(math.isfinite(value) for value in (speed, stock_speed, target, cruise_kph)):
     return CruiseButtons.INIT, math.inf
@@ -46,10 +50,10 @@ def button_request(speed: float, stock_speed: float, target: float, cruise_kph: 
   stock = int(round(stock_speed * convert))
   ego = speed * convert
   requested = (speed * 1.01 + 3 * target) * convert
-  deadband = (2. if has_lead else 5.) * (CV.MPH_TO_KPH if metric else 1.)
+  deadband = (2. if adjustment_active else 5.) * (CV.MPH_TO_KPH if metric else 1.)
   cap = int(round(cruise_kph if metric else cruise_kph * CV.KPH_TO_MPH)) if 0. < cruise_kph < 255. else None
   toward = cap is not None and ((target > 0 and stock < cap) or (target < 0 and stock > cap))
-  if cap is not None and ((target > 0 and stock >= cap) or (target < 0 and stock <= cap and not has_lead)):
+  if cap is not None and ((target > 0 and stock >= cap) or (target < 0 and stock <= cap and not adjustment_active)):
     return CruiseButtons.INIT, math.inf
   if target == 0 or (not toward and abs(requested - stock) <= deadband):
     return CruiseButtons.INIT, math.inf

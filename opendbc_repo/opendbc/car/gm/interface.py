@@ -69,6 +69,11 @@ class CarInterface(CarInterfaceBase):
       self.CC.observe_steering_receipts(can_packets)
       self.CS.bolt_steering_pending = self.CC.bolt_steering_pending
     self.CS.steering_authority.observe(can_packets)
+    if self.CS.volt_cc_early_buttons:
+      raw_button = next(((stamp, raw) for stamp, packets in reversed(can_packets)
+                         for address, raw, bus in reversed(packets) if bus == 0 and address == 0x1E1), None)
+      if raw_button is not None:
+        self.CS.volt_cc_raw_button = raw_button
     if malibu_hybrid_profile(self.CP) is not None:
       self.CS.hybrid_buttons.observe_packets(can_packets)
     if (is_bolt_pedal_removed_profile(self.CP) or is_bolt_pedal_removed_profile(self.CP, stock_only=True)):

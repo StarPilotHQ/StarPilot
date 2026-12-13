@@ -10,7 +10,7 @@ from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.gm.gmcan import pedal_crc
-from opendbc.car.gm.cc_longitudinal import VoltCcPhysical
+from opendbc.car.gm.cc_longitudinal import VoltCcPhysical, VOLT_CC_EARLY_NEUTRAL
 from opendbc.car.gm.ordinary_cc import PhysicalObservation
 from opendbc.car.gm.hybrid_cc import HybridButtons, HybridStatusPhysical
 from opendbc.car.gm.values import malibu_hybrid_profile
@@ -98,6 +98,8 @@ class CarState(CarStateBase):
     self.volt_cc_physical = None
     self.volt_cc_button_counter = None
     self.volt_cc_button_source_ns = self.volt_cc_button_credit_ns = 0
+    self.volt_cc_early_buttons = is_volt_cc_profile(CP) and not is_volt_cc_f1_profile(CP)
+    self.volt_cc_raw_button = (0, b'')
     self.volt_gateway_source_ns = ()
     self.volt_sng_sources = ()
     self.gm_auto_hold_sources = ()
@@ -275,6 +277,8 @@ class CarState(CarStateBase):
       counter = int(button["RollingCounter"])
       neutral = bool(button["ACCButtons"] == CruiseButtons.UNPRESS and button["ACCAlwaysOne"] == 1 and
                      button["DistanceButton"] == 0 and button["LKAButton"] == 0 and button["DriveModeButton"] == 0)
+      if self.volt_cc_early_buttons and not neutral:
+        neutral = self.volt_cc_raw_button == (button_ns, VOLT_CC_EARLY_NEUTRAL[counter])
       if button_ns != self.volt_cc_button_source_ns:
         first = self.volt_cc_button_counter is None
         timely = 0 < button_ns - self.volt_cc_button_source_ns <= 100_000_000

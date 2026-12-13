@@ -81,6 +81,7 @@ static bool gm_volt_camera_cc = false;
 // Exact EV|NO_ACC word20 was rejected previously; it is a DEBUG-only Volt CC owner.
 static bool gm_volt_cc_long = false;
 static bool gm_volt_cc_f1 = false;
+static bool gm_volt_cc_early_buttons = false;
 static bool gm_ordinary_cc_long = false;
 static bool gm_xt5_cc = false;
 static bool gm_malibu_cc_f1 = false;
@@ -292,9 +293,15 @@ static void gm_rx_hook(const CANPacket_t *msg) {
         source = 1;
         const uint8_t counter = msg->data[4] & 0x3U;
         const uint16_t checksum = 0xFFU + (counter * 0x4EFU);
+        const uint16_t early_checksum = 0xF0U + (counter * 0x3F0U);
+        // Early gateway Volt wheels use a zero ACCAlwaysOne bit and a different OEM checksum.
+        const bool early_neutral = gm_volt_cc_early_buttons && (msg->data[3] == 0U) &&
+                                   (msg->data[5] == (0x10U | (early_checksum >> 8))) &&
+                                   (msg->data[6] == (uint8_t)early_checksum);
+        const bool standard_neutral = (msg->data[3] == 1U) && (msg->data[5] == (0x10U | (checksum >> 8))) &&
+                                      (msg->data[6] == (uint8_t)checksum);
         gm_volt_cc_neutral = (msg->data[0] == 0U) && (msg->data[1] == 0U) && (msg->data[2] == 0U) &&
-                             (msg->data[3] == 1U) && (msg->data[4] == counter) &&
-                             (msg->data[5] == (0x10U | (checksum >> 8))) && (msg->data[6] == (uint8_t)checksum);
+                             (msg->data[4] == counter) && (standard_neutral || early_neutral);
         const bool first = !gm_volt_cc_seen[1];
         const bool timely = gm_volt_cc_seen[1] && (safety_get_ts_elapsed(microsecond_timer_get(), gm_volt_cc_last_us[1]) <= 100000U);
         const bool forward = counter == ((gm_volt_cc_counter + 1U) % 4U);
@@ -1403,6 +1410,7 @@ static safety_config gm_init(uint16_t safety_param) {
 #ifdef ALLOW_DEBUG
   gm_volt_cc_long = param == (GM_PARAM_EV | GM_PARAM_NO_ACC);
 #endif
+  gm_volt_cc_early_buttons = gm_volt_cc_long && (safety_param == (GM_PARAM_EV | GM_PARAM_NO_ACC));
   for (uint8_t i = 0U; i < 8U; i++) {
     gm_volt_cc_seen[i] = false;
     gm_volt_cc_last_us[i] = 0U;
