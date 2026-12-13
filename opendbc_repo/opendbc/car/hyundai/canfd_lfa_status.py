@@ -62,6 +62,8 @@ class CANFDLfaStatus:
     self.sportage_transition_ns = 0
     self.sportage_host_active_ns = 0
     self.sportage_fault_ns = 0
+    self.sportage_recovered_warning = None
+    self.sportage_retry_ns = 0
     self.sportage_popup_sample_ns = 0
     self.sportage_popup_sample = None
     self.last_packet_ns = 0
@@ -105,12 +107,16 @@ class CANFDLfaStatus:
           if len(data) != 24 or int.from_bytes(data[:2], 'little') != hkg_can_fd_checksum(address, None, bytearray(data)):
             self.eps_healthy = False
             self.sportage_transition_ns = self.sportage_host_active_ns = self.sportage_fault_ns = 0
+            self.sportage_recovered_warning = None
+            self.sportage_retry_ns = 0
             continue
           advancing = self.eps_counter is None or data[2] == (self.eps_counter + 1) % 256
           self.eps_counter = data[2]
           if not advancing:
             self.eps_healthy = False
             self.sportage_transition_ns = self.sportage_host_active_ns = self.sportage_fault_ns = 0
+            self.sportage_recovered_warning = None
+            self.sportage_retry_ns = 0
             continue
           active = data[6] & 3
           if active == 1 and not self.eps_active:
@@ -128,6 +134,8 @@ class CANFDLfaStatus:
         if address == self.ADDRESS and bus == self.bus and len(data) != self.LENGTH:
           self.camera_integrity = False
           self.sportage_transition_ns = self.sportage_host_active_ns = self.sportage_fault_ns = 0
+          self.sportage_recovered_warning = None
+          self.sportage_retry_ns = 0
           if self.track_camera_release:
             self.camera_healthy_ns = 0
         if address != self.ADDRESS or bus != self.bus or len(data) != self.LENGTH:
@@ -136,6 +144,8 @@ class CANFDLfaStatus:
         if int.from_bytes(data[:2], 'little') != hkg_can_fd_checksum(address, None, bytearray(data)):
           self.camera_integrity = False
           self.sportage_transition_ns = self.sportage_host_active_ns = self.sportage_fault_ns = 0
+          self.sportage_recovered_warning = None
+          self.sportage_retry_ns = 0
           if self.track_camera_release:
             self.camera_healthy_ns = 0
           continue
@@ -145,6 +155,8 @@ class CANFDLfaStatus:
         if not advancing:
           self.camera_integrity = False
           self.sportage_transition_ns = self.sportage_host_active_ns = self.sportage_fault_ns = 0
+          self.sportage_recovered_warning = None
+          self.sportage_retry_ns = 0
           if self.track_camera_release:
             self.camera_healthy_ns = 0
           continue
@@ -157,6 +169,8 @@ class CANFDLfaStatus:
             self.current(stamp) is not None and self.body[6] & 0xf0 == 0x10 and self._healthy_display(self.body) and
             not body[5] & 0xfe and body[6] == 8 and self._healthy_display(body)):
           self.sportage_transition_ns = stamp
+        if self.sportage_hybrid_handoff:
+          self._observe_sportage_recovery(body, stamp, camera_request)
         if self._ownership_warning(body) or (self.track_camera_release and camera_warning and camera_request == 1):
           if not self.camera_fault_since_ns:
             self.camera_fault_same_batch_healthy = (self.camera_healthy_ns == stamp and self.observed_ns == stamp and
@@ -176,6 +190,33 @@ class CANFDLfaStatus:
           elif not (self.track_camera_release and normal and camera_request == 1):
             self.camera_healthy_ns = 0
         self.body, self.observed_ns = body, stamp
+
+  @staticmethod
+  def _sportage_warning_signature(body):
+    return body[3:5], body[7:]
+
+  def _observe_sportage_recovery(self, body, stamp, camera_request):
+    previous = self.current(stamp)
+    if self.request_active or self.eps_active or not self.steering_feedback_current(stamp) or previous is None:
+      self.sportage_recovered_warning = None
+      self.sportage_retry_ns = 0
+      return
+    if (camera_request == 0 and body[6] == 8 and self._healthy_display(body) and self._ownership_warning(previous) and
+        0 < self.display_last_active_ns <= stamp <= self.display_last_active_ns + DISPLAY_RELEASE_NS):
+      self.sportage_recovered_warning = (stamp, self._sportage_warning_signature(previous))
+      self.sportage_retry_ns = 0
+    elif (camera_request == 1 and not previous[6] & 0x30 and self._healthy_display(previous) and
+          self._healthy_display(body) and self.sportage_recovered_warning is not None):
+      recovery_ns, _ = self.sportage_recovered_warning
+      if 0 < stamp - recovery_ns <= DISPLAY_RELEASE_NS:
+        self.sportage_retry_ns = stamp
+    elif self.sportage_recovered_warning is not None and not self._healthy_display(body):
+      _, signature = self.sportage_recovered_warning
+      if not self._system_fail(body) or self._sportage_warning_signature(body) != signature:
+        if self.sportage_retry_ns:
+          self.sportage_fault_ns = 0
+        self.sportage_recovered_warning = None
+        self.sportage_retry_ns = 0
 
   def current(self, now_ns):
     if type(now_ns) is int and 0 < self.observed_ns <= now_ns and now_ns - self.observed_ns <= self.MAX_AGE_NS:
@@ -224,6 +265,8 @@ class CANFDLfaStatus:
     if not healthy or body is None or not self.camera_integrity or not eps_fresh or not self.eps_healthy:
       self.request_since_ns = self.display_fault_since_ns = self.display_last_active_ns = 0
       self.sportage_transition_ns = self.sportage_host_active_ns = self.sportage_fault_ns = 0
+      self.sportage_recovered_warning = None
+      self.sportage_retry_ns = 0
       return False
     if self.sportage_hybrid_handoff:
       if active and self.eps_active:
@@ -236,6 +279,12 @@ class CANFDLfaStatus:
         delay = self.camera_fault_since_ns - self.sportage_transition_ns
         if (self.sportage_transition_ns and 120_000_000 <= delay <= OWNERSHIP_RESPONSE_NS + self.eps_response_margin_ns):
           self.sportage_fault_ns = self.camera_fault_since_ns
+        if not active and not self.eps_active and self.sportage_retry_ns and self.sportage_recovered_warning is not None:
+          _, signature = self.sportage_recovered_warning
+          retry_delay = self.camera_fault_since_ns - self.sportage_retry_ns
+          if (120_000_000 <= retry_delay <= OWNERSHIP_RESPONSE_NS + self.eps_response_margin_ns and
+              self._sportage_warning_signature(body) == signature):
+            self.sportage_fault_ns = self.camera_fault_since_ns
       released = not active and not self.eps_active and neutral_camera
       if warning and 0 < self.sportage_fault_ns == self.camera_fault_since_ns:
         if active and mismatch:
@@ -244,6 +293,9 @@ class CANFDLfaStatus:
         if not active and ((mismatch or released) and now_ns <= self.sportage_fault_ns + DISPLAY_FAULT_HOLD_NS or
                            neutral_camera and 0 < self.display_last_active_ns <= now_ns <= self.display_last_active_ns + DISPLAY_RELEASE_NS):
           return True
+      if self.sportage_fault_ns and not warning:
+        self.sportage_recovered_warning = None
+        self.sportage_retry_ns = 0
       if not mismatch:
         self.sportage_transition_ns = self.sportage_fault_ns = 0
     release_delay = self.camera_release_ns - self.camera_fault_since_ns

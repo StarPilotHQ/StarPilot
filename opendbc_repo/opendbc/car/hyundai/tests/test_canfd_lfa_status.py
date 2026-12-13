@@ -1237,3 +1237,46 @@ def test_sportage_recovery_owns_one_contiguous_identical_popup(clock, delta, cou
     sample.body = b'\x00\x00\x63\x07\x03' + bytes(11)
     source.eps_observed_ns = source.observed_ns = clock[0]
     assert not source.owns_disengage_popup(False, clock[0], healthy=True, cluster_source=sample)
+
+
+@pytest.mark.parametrize('case', ('repeat', 'no_prior_ownership', 'late_request', 'new_warning', 'eps_fault', 'bad_crc'))
+def test_sportage_standby_retry_requires_a_recent_identical_owned_warning(clock, case):
+  source = CANFDLfaStatus(2, eps_response_margin_ns=10_000_000, track_camera_release=True, sportage_hybrid_handoff=True)
+  packer = CANPacker(DBC[CAR.KIA_SPORTAGE_5TH_GEN][Bus.pt])
+  counter = 0
+
+  def observe(active, eps, request=0, warning=0, *, mode=0, eps_failed=False, bad_crc=False):
+    nonlocal counter
+    clock[0] += 10_000_000
+    counter += 1
+    addr, data, bus = packer.make_can_msg('LFA', 2, {
+      'COUNTER': counter, 'ActToiSta': request, 'StrTqReqVal': 0,
+      'LKA_SysIndReq': 4 if warning else 1, 'LKA_SysWrn': warning, 'LKA_UsmMod': mode,
+    })
+    if bad_crc:
+      data = bytes([data[0] ^ 1]) + data[1:]
+    mdps = packer.make_can_msg('MDPS', 0, {
+      'COUNTER': counter, 'MDPS_LkaToiActvSta': int(eps), 'MDPS_LkaFailSta': int(eps_failed),
+    })
+    source.update([(clock[0], [mdps, (addr, data, bus)])])
+    return source.owns_display_status(active, clock[0], healthy=True)
+
+  if case != 'no_prior_ownership':
+    assert not observe(True, False)
+    assert not observe(True, True)
+    assert observe(True, True, warning=15)
+    assert observe(False, False, warning=15)
+    assert not observe(False, False)
+  else:
+    assert not observe(False, False)
+
+  for _ in range(16 if case == 'late_request' else 7):
+    assert not observe(False, False)
+  for _ in range(13):
+    assert not observe(False, False, request=1)
+  owned = observe(False, False, request=1, warning=15, mode=int(case == 'new_warning'),
+                  eps_failed=case == 'eps_fault', bad_crc=case == 'bad_crc')
+  assert owned == (case == 'repeat')
+  if owned:
+    assert observe(False, False, warning=15)
+    assert not observe(False, False, warning=15, mode=1)
