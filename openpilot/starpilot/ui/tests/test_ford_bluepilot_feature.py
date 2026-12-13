@@ -56,7 +56,7 @@ def test_compact_menu_has_three_controllers_and_versioned_options_page(tmp_path)
   o = owner(tmp_path)
   primary, options = FordBluePilotFeature(o).rows(True)
   assert primary.key == MODE and primary.label == "Ford Controller"
-  assert primary.choices == ("BluePilot Curvature", "BluePilot Angle", "StarPilot Controller")
+  assert primary.choices == ("BluePilot Curvature", "BluePilot Angle", "StarPilot Controller", "Stratosphere Controller")
   assert primary.value == primary.default_value == "BluePilot Angle"
   assert options.label == "BluePilot Controller Options" and options.value == BLUEPILOT_VERSION
   assert options.page == FeaturePage.BLUEPILOT and options.available
@@ -246,6 +246,7 @@ def test_vehicle_defaults_and_explicit_controller_choices(tmp_path, car, default
     ('BluePilot Curvature', b'2', FordController.BLUEPILOT_CURVATURE, b'0'),
     ('BluePilot Angle', b'1', FordController.BLUEPILOT_ANGLE, b'1'),
     ('StarPilot Controller', b'3', FordController.STARPILOT, b'1'),
+    ('Stratosphere Controller', b'4', FordController.STRATOSPHERE, b'1'),
   ):
     assert change(o, MODE, label)
     assert saved(o, MODE) == raw and rows(o)[MODE].value == label
@@ -255,10 +256,12 @@ def test_vehicle_defaults_and_explicit_controller_choices(tmp_path, car, default
     settings = reader.read_settings()
     assert reader.controller_choice == choice
     assert next(p.value for p in settings if p.key == MODE) == vendor_mode
+  # StarPilot Controller hides BluePilot tuning knobs while Stratosphere exposes the angle tuning factors.
+  assert change(o, MODE, 'StarPilot Controller')
   assert not any(k.endswith(('_curv', '_ang')) for k in rows(o))
 
 
-@pytest.mark.parametrize('raw', [b'4', b'-1', b'1.0', b'bad', b'\xff'])
+@pytest.mark.parametrize('raw', [b'5', b'-1', b'1.0', b'bad', b'\xff'])
 def test_invalid_controller_cannot_silently_enable_library(tmp_path, raw):
   from openpilot.starpilot.car.ford.bluepilot import startup_params
   o = owner(tmp_path)
