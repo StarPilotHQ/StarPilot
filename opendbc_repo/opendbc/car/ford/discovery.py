@@ -6,6 +6,7 @@ from opendbc.car.structs import CarParams
 
 LIGHTNING_EPS_ADDRESS = 0x730
 ESSENTIAL_ECU_ADDRESSES = frozenset({0x706, 0x730, 0x760, 0x764})
+FORD_ESSENTIAL_ECU_ADDRESSES = ESSENTIAL_ECU_ADDRESSES
 
 
 def normal_bus_layout_present(finger):
@@ -19,6 +20,10 @@ def normal_bus_layout_present(finger):
 def essential_ecu_count(car_fw):
   return len({fw.address for fw in car_fw if fw.brand == 'ford' and not fw.logging and
               fw.bus in (0, 4) and fw.address in ESSENTIAL_ECU_ADDRESSES})
+
+
+ford_normal_bus_layout_present = normal_bus_layout_present
+ford_essential_ecu_count = essential_ecu_count
 
 
 def normal_bus0_queries():

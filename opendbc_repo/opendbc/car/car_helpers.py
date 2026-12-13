@@ -156,6 +156,9 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
     return packets
 
   start_time = time.monotonic()
+  full_scan = False
+  normal_brand = None
+  retried_lightning_eps = False
   if not skip_fw_query:
     if cached_params is not None and cached_params.brand != "mock" and len(cached_params.carFw) > 0 and \
        ((is_valid_vin(cached_params.carVin) and cached_params.carVin != VIN_UNKNOWN) or os.environ.get("REPLAY")) and not disable_fw_cache:
@@ -311,7 +314,6 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
       vin_rx_addr, vin_rx_bus, retry_vin = get_vin(can_recv, can_send, (0,))
       if is_valid_vin(retry_vin):
         vin = retry_vin
-
     def fw_key(fw):
       return (str(fw.brand), int(fw.bus), int(fw.address), int(fw.subAddress), tuple(bytes(r) for r in fw.request), bytes(fw.fwVersion))
 
