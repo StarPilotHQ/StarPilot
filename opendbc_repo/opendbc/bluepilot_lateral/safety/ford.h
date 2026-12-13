@@ -221,6 +221,22 @@ static inline bool ford_lmc_checks(int desired_curvature, int desired_curvature_
     .frequency = 20U,               // Hz - 20Hz message rate
   };
 
+  // CD6 100 Hz 0x3D3 cadence (exact 1/5 per-call mirror of 20 Hz path-offset limits)
+  static const AngleSteeringLimits FORD_PATH_OFFSET_LIMITS_100HZ = {
+    .max_angle = 100,               // 1.0 meter in CAN units (100 * 0.01)
+    .angle_deg_to_can = 100,        // 1 / (0.01) meter to can
+    .angle_rate_up_lookup = {
+      .x = {5., 15., 25.},
+      .y = {0.01, 0.005, 0.002}
+    },
+    .angle_rate_down_lookup = {
+      .x = {5., 15., 25.},
+      .y = {0.01, 0.005, 0.002}
+    },
+    .frequency = 100U,
+  };
+  const AngleSteeringLimits path_offset_limits = ford_bp_100hz ? FORD_PATH_OFFSET_LIMITS_100HZ : FORD_PATH_OFFSET_LIMITS;
+
   const BP_HOST_CURVATURE_LIMITS *base = &limits->base;
   bool violation = false;
 
@@ -289,7 +305,7 @@ static inline bool ford_lmc_checks(int desired_curvature, int desired_curvature_
   FORD_BP_DBG("%s: 2. desired_path_angle violation: %d\n", dbg_prefix, (int)violation);
 
   // Check path offset rate of change limits
-  violation |= path_offset_cmd_checks(desired_path_offset, steer_control_enabled, FORD_PATH_OFFSET_LIMITS);
+  violation |= path_offset_cmd_checks(desired_path_offset, steer_control_enabled, path_offset_limits);
   FORD_BP_DBG("%s: 3. desired_path_offset violation: %d\n", dbg_prefix, (int)violation);
 
   // Commit c3 history only after the entire LMC frame passes all checks so a rejected
