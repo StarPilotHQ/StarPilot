@@ -1,0 +1,237 @@
+/* Whitelabel theme selector (StarPilot Galaxy <-> AviatorPilot Stratosphere) */
+.gx-brand-switch {
+display: inline-grid;
+grid-template-columns: repeat(2, minmax(0, 1fr));
+gap: 4px;
+padding: 4px;
+border-radius: var(--radius-full);
+background: var(--surface-container);
+border: 1px solid var(--outline);
+}
+.gx-nav-footer .gx-brand-switch {
+width: 100%;
+margin-bottom: var(--sp-2);
+}
+.gx-brand-switch__btn {
+appearance: none;
+border: 0;
+background: transparent;
+color: var(--on-surface-variant);
+font: inherit;
+font-size: var(--fs-xs);
+font-weight: var(--fw-medium);
+padding: 7px 12px;
+border-radius: var(--radius-full);
+cursor: pointer;
+transition: background-color var(--motion-fast), color var(--motion-fast);
+white-space: nowrap;
+}
+.gx-brand-switch__btn:hover { color: var(--on-surface); }
+.gx-brand-switch__btn.active {
+background: var(--primary-container);
+color: var(--on-primary-container);
+font-weight: var(--fw-bold);
+}
+.gx-brand-row { gap: var(--sp-3); flex-wrap: wrap; }
+
+/* AviatorPilot / Stratosphere Whitelabel Theme — Night (Midnight Thunderstorm) */
+:root[data-brand="aviator"] {
+--primary: #38bdf8;
+--primary-hover: #7dd3fc;
+--primary-glow: rgba(56, 189, 248, 0.35);
+--on-primary: #061325;
+--primary-container: rgba(56, 189, 248, 0.18);
+--on-primary-container: #e0f2fe;
+--secondary: #818cf8;
+--secondary-glow: rgba(129, 140, 248, 0.30);
+--warning: #fbbf24;
+--success: #34d399;
+--background: #050a15;
+--surface: rgba(11, 20, 38, 0.72);
+--surface-container: rgba(15, 27, 50, 0.62);
+--surface-container-high: rgba(22, 37, 66, 0.78);
+--on-surface: #f0f6ff;
+--on-surface-variant: #98b0cf;
+--text-muted: #7f98b8;
+--glass-bg: rgba(12, 22, 42, 0.74);
+--glass-bg-hover: rgba(20, 35, 64, 0.84);
+--glass-active-bg: rgba(56, 189, 248, 0.22);
+--glass-border: rgba(148, 197, 255, 0.16);
+--glass-shadow: 0 8px 26px 0 rgba(0, 6, 18, 0.45);
+--glass-blur: blur(6px);
+--glass-text: #f0f6ff;
+--outline: rgba(148, 197, 255, 0.12);
+--outline-variant: rgba(148, 197, 255, 0.06);
+--elev-1: 0 4px 12px rgba(0, 0, 0, 0.24);
+--elev-2: 0 6px 18px rgba(0, 0, 0, 0.32);
+--elev-3: 0 12px 32px rgba(0, 0, 0, 0.46);
+--scrollbar-thumb: rgba(56, 189, 248, 0.42);
+--scrollbar-thumb-hover: rgba(56, 189, 248, 0.72);
+--scrollbar-border: rgba(56, 189, 248, 0.30);
+}
+/* AviatorPilot / Stratosphere Whitelabel Theme — Day (Sunlit Cumulus Clouds) */
+:root[data-brand="aviator"][data-theme="light"] {
+--primary: #0284c7;
+--primary-hover: #0369a1;
+--primary-glow: rgba(2, 132, 199, 0.26);
+--on-primary: #ffffff;
+--primary-container: rgba(2, 132, 199, 0.13);
+--on-primary-container: #0c4a6e;
+--secondary: #2563eb;
+--secondary-glow: rgba(37, 99, 235, 0.24);
+--error: #dc264c;
+--success: #0d9488;
+--background: #cbe8fc;
+--surface: rgba(255, 255, 255, 0.84);
+--surface-container: rgba(255, 255, 255, 0.74);
+--surface-container-high: rgba(255, 255, 255, 0.94);
+--on-surface: #0f1f38;
+--on-surface-variant: #466282;
+--text-muted: #587494;
+--glass-bg: rgba(255, 255, 255, 0.80);
+--glass-bg-hover: rgba(255, 255, 255, 0.94);
+--glass-active-bg: rgba(2, 132, 199, 0.16);
+--glass-border: rgba(14, 116, 196, 0.22);
+--glass-shadow: 0 8px 26px 0 rgba(12, 74, 110, 0.10);
+--glass-text: #0f1f38;
+--outline: rgba(14, 116, 196, 0.16);
+--outline-variant: rgba(14, 116, 196, 0.08);
+--scrollbar-track: rgba(12, 74, 110, 0.05);
+--scrollbar-thumb: #0284c7;
+--scrollbar-thumb-hover: #0369a1;
+--scrollbar-border: #0c4a6e;
+}
+[data-brand="aviator"] #galaxy-bg {
+background-image:
+radial-gradient(ellipse 58% 36% at 18% 18%, rgba(56, 189, 248, 0.14) 0%, transparent 62%),
+radial-gradient(ellipse 62% 38% at 82% 24%, rgba(99, 102, 241, 0.16) 0%, transparent 64%),
+radial-gradient(ellipse 70% 34% at 48% 88%, rgba(30, 58, 102, 0.36) 0%, transparent 68%),
+linear-gradient(180deg, #040812 0%, #091326 48%, #101e38 100%);
+}
+[data-brand="aviator"] #galaxy-bg::before {
+inset: -8% -24%;
+background-image:
+radial-gradient(ellipse 30% 19% at 18% 24%, rgba(28, 46, 78, 0.72) 0%, rgba(16, 28, 52, 0.38) 52%, transparent 74%),
+radial-gradient(ellipse 36% 22% at 44% 18%, rgba(34, 53, 88, 0.68) 0%, rgba(15, 26, 48, 0.32) 55%, transparent 76%),
+radial-gradient(ellipse 32% 20% at 74% 26%, rgba(26, 42, 74, 0.74) 0%, rgba(14, 24, 44, 0.34) 52%, transparent 75%),
+radial-gradient(ellipse 40% 24% at 28% 84%, rgba(22, 38, 68, 0.64) 0%, transparent 72%),
+radial-gradient(ellipse 42% 25% at 76% 88%, rgba(24, 42, 74, 0.68) 0%, transparent 74%);
+background-size: auto;
+animation: stratosphere-drift 68s ease-in-out infinite alternate;
+opacity: 0.92;
+}
+[data-brand="aviator"] #galaxy-bg::after {
+background-image:
+radial-gradient(ellipse 42% 28% at 74% 18%, rgba(186, 230, 253, 0.42) 0%, rgba(56, 189, 248, 0.16) 40%, transparent 72%),
+radial-gradient(ellipse 34% 24% at 26% 24%, rgba(165, 180, 252, 0.32) 0%, rgba(99, 102, 241, 0.12) 42%, transparent 70%);
+background-size: auto;
+animation: stratosphere-lightning 13s ease-in-out infinite;
+opacity: 0;
+}
+[data-brand="aviator"] #galaxy-bg .galaxy-hero {
+width: 1.5px;
+height: 24px;
+margin: 0;
+border-radius: 999px;
+background: linear-gradient(180deg, transparent 0%, rgba(186, 230, 253, 0.42) 55%, rgba(224, 242, 254, 0.12) 100%);
+transform: rotate(14deg);
+animation: stratosphere-rain 3.8s linear infinite;
+}
+@keyframes stratosphere-drift {
+0% { transform: translate3d(-3.5%, 0, 0); }
+100% { transform: translate3d(3.5%, 1.2%, 0); }
+}
+@keyframes stratosphere-lightning {
+0%, 58%, 71%, 100% { opacity: 0; }
+60% { opacity: 0.55; }
+62% { opacity: 0.08; }
+64.5% { opacity: 0.85; }
+68% { opacity: 0.12; }
+}
+@keyframes stratosphere-rain {
+0% { opacity: 0; transform: translate3d(0, -18px, 0) rotate(14deg); }
+18% { opacity: 0.55; }
+82% { opacity: 0.42; }
+100% { opacity: 0; transform: translate3d(-14px, 56px, 0) rotate(14deg); }
+}
+[data-brand="aviator"] #galaxy-bg.galaxy-stars-paused::before,
+[data-brand="aviator"] #galaxy-bg.galaxy-stars-paused::after { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+[data-brand="aviator"] #galaxy-bg::before,
+[data-brand="aviator"] #galaxy-bg::after { animation: none !important; }
+[data-brand="aviator"] #galaxy-bg::after { opacity: 0; }
+}
+[data-brand="aviator"] body:has(.gx-dialog[open], .gx-underlay, .gx-drawer.open, .gx-route-workspace) #galaxy-bg::after {
+display: none;
+}
+[data-brand="aviator"][data-theme="light"] #galaxy-bg {
+background-color: #cbe8fc;
+background-image:
+radial-gradient(circle at 86% 12%, rgba(255, 250, 224, 0.88) 0%, rgba(254, 243, 199, 0.36) 18%, transparent 46%),
+radial-gradient(ellipse 65% 32% at 22% 94%, rgba(255, 255, 255, 0.92) 0%, transparent 66%),
+radial-gradient(ellipse 68% 36% at 78% 92%, rgba(255, 255, 255, 0.90) 0%, transparent 68%),
+linear-gradient(180deg, #4ba3e6 0%, #83caf8 38%, #c5e8ff 72%, #eef8ff 100%);
+}
+[data-brand="aviator"][data-theme="light"] #galaxy-bg::before {
+inset: -6% -22%;
+background-image:
+radial-gradient(ellipse 26% 14% at 16% 24%, rgba(255, 255, 255, 0.90) 0%, rgba(240, 249, 255, 0.56) 54%, transparent 74%),
+radial-gradient(ellipse 18% 12% at 24% 20%, rgba(255, 255, 255, 0.94) 0%, rgba(240, 249, 255, 0.45) 56%, transparent 76%),
+radial-gradient(ellipse 30% 15% at 54% 16%, rgba(255, 255, 255, 0.84) 0%, rgba(224, 242, 254, 0.44) 55%, transparent 76%),
+radial-gradient(ellipse 24% 13% at 62% 20%, rgba(255, 255, 255, 0.88) 0%, transparent 72%),
+radial-gradient(ellipse 32% 17% at 84% 34%, rgba(255, 255, 255, 0.82) 0%, rgba(224, 242, 254, 0.42) 55%, transparent 75%),
+radial-gradient(ellipse 38% 20% at 32% 78%, rgba(255, 255, 255, 0.78) 0%, transparent 74%);
+animation: stratosphere-drift 78s ease-in-out infinite alternate;
+opacity: 0.96;
+}
+[data-brand="aviator"][data-theme="light"] #galaxy-bg::after {
+inset: -6% -22%;
+background-image:
+radial-gradient(ellipse 28% 13% at 36% 42%, rgba(255, 255, 255, 0.68) 0%, rgba(224, 242, 254, 0.28) 56%, transparent 76%),
+radial-gradient(ellipse 34% 16% at 72% 68%, rgba(255, 255, 255, 0.76) 0%, rgba(224, 242, 254, 0.32) 54%, transparent 76%),
+radial-gradient(ellipse 26% 12% at 14% 64%, rgba(255, 255, 255, 0.70) 0%, transparent 74%);
+animation: stratosphere-drift 108s ease-in-out infinite alternate-reverse;
+opacity: 0.88;
+}
+[data-brand="aviator"][data-theme="light"] #galaxy-bg .galaxy-hero {
+width: 56px;
+height: 20px;
+border-radius: 999px;
+background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0.16) 52%, transparent 75%);
+transform: none;
+animation: stratosphere-drift 42s ease-in-out infinite alternate;
+opacity: 0.52;
+}
+[data-brand="aviator"] .gx-link { color: #60a5fa; }
+[data-brand="aviator"][data-theme="light"] .gx-link { color: #2563eb; }
+[data-brand="aviator"] .gx-appbar__title {
+background: linear-gradient(135deg, #7dd3fc 0%, #e0f2fe 52%, #818cf8 100%);
+-webkit-background-clip: text;
+background-clip: text;
+-webkit-text-fill-color: transparent;
+}
+[data-brand="aviator"][data-theme="light"] .gx-appbar__title {
+background: linear-gradient(135deg, #0c4a6e 0%, #0284c7 55%, #2563eb 100%);
+-webkit-background-clip: text;
+background-clip: text;
+-webkit-text-fill-color: transparent;
+}
+[data-brand="aviator"] .gx-brand {
+width: 42px;
+height: 22px;
+mask: url("../assets/aviator-logo.svg") center / contain no-repeat;
+-webkit-mask: url("../assets/aviator-logo.svg") center / contain no-repeat;
+color: #bae6fd;
+}
+[data-brand="aviator"][data-theme="light"] .gx-brand { color: #0284c7; }
+[data-brand="aviator"] .gx-drawer__header .gx-brand { width: 52px; height: 28px; }
+[data-brand="aviator"] .gx-boot {
+background: linear-gradient(180deg, #040915 0%, #0b1b36 55%, #102a52 100%);
+color: #eef7ff;
+}
+[data-brand="aviator"] .gx-boot::before {
+background: radial-gradient(ellipse at 50% 42%, rgba(56, 189, 248, 0.24) 0%, rgba(11, 27, 54, 0.65) 60%, rgba(4, 9, 21, 0.94) 100%);
+}
+[data-brand="aviator"] .gx-boot p { color: #9ec5e6; }
+[data-brand="aviator"] .gx-boot__logo { filter: drop-shadow(0 0 36px rgba(56, 189, 248, 0.45)); }
+[data-brand="aviator"] .gx-boot__orbit { border-color: rgba(125, 211, 252, 0.24); border-top-color: #7dd3fc; }

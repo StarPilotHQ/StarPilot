@@ -9,6 +9,7 @@ import { GalaxySettingRow, settingControl } from "./galaxy-setting-row.js"
 import { closeAlphaWhy } from "./alpha-why.js"
 import { ReverseProxySettings } from "./reverse-proxy.js"
 import { AppReminderSettings } from "./app-reminder.js"
+import { BrandThemeCard } from "./brand.js"
 import { OnroadLayoutPage } from "./onroad-layout.js"
 import { FavoritesPage } from "./favorites.js"
 import { SoundPacks } from "./sound-packs.js"
@@ -343,7 +344,7 @@ const SettingsMode = {
 
 export const SettingsPage = {
   emits: ["nested"],
-  components: { SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage },
+  components: { SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, BrandThemeCard, GxDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage },
   props: {
     mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     initialPage: { type: String, default: "hub" }, title: { type: String, default: "Toggles" },
@@ -626,6 +627,7 @@ export const SettingsPage = {
             <CloudProviderPage ref="cloudProvider" v-if="state.data?.page === 'data'" :mode="mode" :unauthorized="unauthorized" />
             <ReverseProxySettings v-if="state.data?.page === 'data'" :mode="mode" :unauthorized="unauthorized" />
             <AppReminderSettings v-if="state.data?.page === 'browser_preferences'" />
+            <BrandThemeCard v-if="state.data?.page === 'browser_preferences'" />
             </div></GxCollapse>
             <template v-if="!vehicleSection && state.data && state.data.page !== 'browser_preferences'">
             <div v-if="state.data.page === 'pip'" class="gx-settings__actions gx-actions">

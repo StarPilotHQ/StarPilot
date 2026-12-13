@@ -49,6 +49,7 @@ const NetworksPage = page(() => import("./networks.js").then((module) => module.
 import { DevicePicker } from "./device-picker.js"
 import { DeviceState } from "./device-state.js"
 import { spawnAmbientStars, pauseStarsOnSlowFirefoxScroll } from "./ambient-stars.js"
+import { brandPreference, applyBrandDocument, BrandThemeSwitch } from "./brand.js"
 
 function page(loader) {
   return defineAsyncComponent({
@@ -94,9 +95,10 @@ const auth = new LocalAuth({ publish: (update) => {
 
 
 createApp({
-  components: { AppDownloadReminder, BottomNav, Home, Tools, Logs, SoftwarePage, NavigationPage, ModelsPage, SettingsPage, SettingsRecoveryPage, ToggleSearch, SaveFeedback, RestartNeeds, FlmPage, LocalRecordingsPage, CamerasPage, SentryEventsPage, VasmPage, PipPage, LiveCameraPage, DrivingPage, DevicePreferencesPage, BluetoothPage, ControllersPage, StarPortPage, SpotifyPage, LongitudinalCurvesPage, OnroadLayoutPage, GalaxyPage, NetworksPage, DevicePicker, DeviceState, MenuTile },
+  components: { AppDownloadReminder, BottomNav, Home, Tools, Logs, SoftwarePage, NavigationPage, ModelsPage, SettingsPage, SettingsRecoveryPage, ToggleSearch, SaveFeedback, RestartNeeds, FlmPage, LocalRecordingsPage, CamerasPage, SentryEventsPage, VasmPage, PipPage, LiveCameraPage, DrivingPage, DevicePreferencesPage, BluetoothPage, ControllersPage, StarPortPage, SpotifyPage, LongitudinalCurvesPage, OnroadLayoutPage, GalaxyPage, NetworksPage, DevicePicker, DeviceState, MenuTile, BrandThemeSwitch },
   data: () => ({ state, authState, authForm, route, NAV, routeDirection: 1, updateRestart, deviceRestart, nextLayoutLeavePresentation: "inline" }),
   computed: {
+    brand() { return brandPreference },
     visibleTools() { return state.tools.filter(tool => tool.visibility !== "authenticated" ||
       (state.monitorMode === "local" && authState.status === "authenticated")).sort((a, b) =>
         Number(a.path === "/galaxy") - Number(b.path === "/galaxy")) },
@@ -155,6 +157,7 @@ createApp({
       state.theme = this.isLight ? "dark" : "light"
       document.documentElement.dataset.theme = state.theme
       save(THEME_KEY, state.theme)
+      applyBrandDocument(brandPreference.id, state.theme)
     },
     togglePin() {
       state.navPinned = !state.navPinned
@@ -177,6 +180,7 @@ createApp({
   mounted() {
     this.stopLocalization = startLocalization()
     document.documentElement.dataset.theme = state.theme
+    applyBrandDocument(brandPreference.id, state.theme)
     document.documentElement.classList.toggle("gx-ios-safari", appDownloadPlatform() === "ios" && navigator.standalone !== true)
     this.visibility = () => {
       if (!document.hidden) deviceRestart.wake()
@@ -212,7 +216,7 @@ createApp({
       <header class="gx-appbar">
         <button type="button" class="gx-icon-btn gx-appbar__back gx-back-btn" aria-label="Back" @click="routeBack"><i class="bi bi-arrow-left"></i></button>
         <div class="gx-appbar__pill">
-          <button type="button" class="gx-appbar__home" aria-label="Galaxy Home" @click="go('/')"><span class="gx-brand" aria-hidden="true"></span><span class="gx-appbar__title">Galaxy</span></button>
+          <button type="button" class="gx-appbar__home" :aria-label="brand.current.appName + ' Home'" @click="go('/')"><span class="gx-brand" aria-hidden="true"></span><span class="gx-appbar__title">{{ brand.current.appName }}</span></button>
           <ToggleSearch :enabled="!state.loading" :settings-enabled="state.monitorMode === 'local' && authState.status === 'authenticated'"
             :tools="visibleTools" :unauthorized="sessionExpired" :open-page="openSearchHit" />
           <div class="gx-appbar__right">
@@ -220,12 +224,12 @@ createApp({
             <span v-else class="gx-status-pill"><span class="gx-status-dot offline"></span>{{ connectionLabel }}</span>
             <button v-if="state.monitorMode === 'local' && authState.status === 'authenticated' && !authState.localAccess && !authState.gatewayAccess" type="button" class="gx-btn gx-btn--tonal" @click="signOut">Sign out</button></div>
         </div>
-        <button type="button" class="gx-icon-btn gx-theme-toggle" :aria-label="isLight ? 'Switch to dark mode' : 'Switch to light mode'" @click="toggleTheme"><i class="bi" :class="isLight ? 'bi-moon-stars-fill' : 'bi-sun-fill'"></i></button>
+        <button type="button" class="gx-icon-btn gx-theme-toggle" :aria-label="isLight ? brand.current.darkAria : brand.current.lightAria" @click="toggleTheme"><i class="bi" :class="isLight ? brand.current.darkIcon : brand.current.lightIcon"></i></button>
         <button type="button" class="gx-icon-btn gx-appbar__menu" aria-label="Menu" @click="state.drawerOpen=true"><i class="bi bi-list"></i></button>
       </header>
       <div v-if="state.drawerOpen && !state.navPinned" class="gx-underlay" @click="state.drawerOpen=false"></div>
-      <aside class="gx-drawer" :class="{open:state.drawerOpen || state.navPinned}" aria-label="Galaxy navigation">
-        <div class="gx-drawer__header"><span class="gx-brand" aria-hidden="true"></span><span class="gx-drawer-title">Galaxy</span><button type="button" class="gx-icon-btn gx-drawer__pin" :aria-pressed="state.navPinned" :aria-label="state.navPinned ? 'Unpin navigation' : 'Pin navigation'" @click="togglePin"><i class="bi" :class="state.navPinned ? 'bi-pin-angle-fill' : 'bi-pin-angle'"></i></button></div>
+      <aside class="gx-drawer" :class="{open:state.drawerOpen || state.navPinned}" :aria-label="brand.current.appName + ' navigation'">
+        <div class="gx-drawer__header"><span class="gx-brand" aria-hidden="true"></span><span class="gx-drawer-title">{{ brand.current.appName }}</span><button type="button" class="gx-icon-btn gx-drawer__pin" :aria-pressed="state.navPinned" :aria-label="state.navPinned ? 'Unpin navigation' : 'Pin navigation'" @click="togglePin"><i class="bi" :class="state.navPinned ? 'bi-pin-angle-fill' : 'bi-pin-angle'"></i></button></div>
         <div class="gx-nav-section"><div class="gx-nav-section__title">Main</div>
           <button v-for="item in NAV.slice(0,3)" :key="item.path" type="button" class="gx-nav-item" :class="{active:isActive(item.path)}" @click="goFromMenu(item.path)"><i class="bi" :class="item.icon"></i><span>{{ item.name }}</span></button>
         </div>
@@ -234,8 +238,8 @@ createApp({
           <button v-for="tool in visibleTools.filter(tool => tool.path !== '/galaxy')" :key="tool.path" type="button" class="gx-nav-item" :class="{active:isActive(tool.path)}" @click="goFromMenu(tool.path)"><i class="bi" :class="tool.icon"></i><span>{{ tool.name }}</span></button>
 
         </div>
-        <div class="gx-nav-footer"><DevicePicker />
-          <button type="button" class="gx-nav-item" :class="{active:isActive('/galaxy')}" @click="goFromMenu('/galaxy')"><i class="bi bi-globe"></i><span>Galaxy Access &amp; Connections</span></button>
+        <div class="gx-nav-footer"><BrandThemeSwitch /><DevicePicker />
+          <button type="button" class="gx-nav-item" :class="{active:isActive('/galaxy')}" @click="goFromMenu('/galaxy')"><i class="bi" :class="brand.current.navIcon"></i><span>{{ brand.current.appName }} Access &amp; Connections</span></button>
         </div>
       </aside>
       <main class="gx-content" :style="{'--route-direction': routeDirection}">
@@ -244,12 +248,12 @@ createApp({
         <Transition name="gx-route" @before-enter="setPageActive($event, true)" @before-leave="setPageActive($event, false)"><div class="gx-route" :key="isActive('/recordings') ? '/recordings' : route.path.startsWith('/navigation') ? '/navigation' : route.path">
         <template v-if="state.loading && !state.error"></template>
         <GxNotice v-else-if="state.error" tone="danger">{{ state.error }}</GxNotice>
-        <section v-else-if="state.monitorMode === 'local' && authState.status !== 'authenticated'" class="gx-card gx-auth" aria-label="Galaxy sign in">
-          <div class="gx-section__header"><i class="bi bi-shield-lock"></i><h2 class="gx-section__title">Galaxy access</h2></div>
-          <p v-if="authState.status === 'checking'">Checking Galaxy access…</p>
-          <p v-else-if="authState.status === 'setup_required'">Remote Galaxy access is not configured.</p>
-          <p v-else-if="authState.status === 'unavailable'">Galaxy access is unavailable.</p>
-          <p v-else-if="authState.status === 'gateway_login'"><a class="gx-btn" href="/">Reconnect to Galaxy</a></p>
+        <section v-else-if="state.monitorMode === 'local' && authState.status !== 'authenticated'" class="gx-card gx-auth" :aria-label="brand.current.appName + ' sign in'">
+          <div class="gx-section__header"><i class="bi bi-shield-lock"></i><h2 class="gx-section__title">{{ brand.current.appName }} access</h2></div>
+          <p v-if="authState.status === 'checking'">Checking {{ brand.current.appName }} access…</p>
+          <p v-else-if="authState.status === 'setup_required'">Remote {{ brand.current.appName }} access is not configured.</p>
+          <p v-else-if="authState.status === 'unavailable'">{{ brand.current.appName }} access is unavailable.</p>
+          <p v-else-if="authState.status === 'gateway_login'"><a class="gx-btn" href="/">Reconnect to {{ brand.current.appName }}</a></p>
           <form v-else @submit.prevent="signIn"><label for="galaxy-password">Password</label><input id="galaxy-password" class="gx-field" type="password" v-model="authForm.password" minlength="8" maxlength="255" autocomplete="current-password" required><button class="gx-btn" type="submit">Sign in</button></form>
           <GxNotice v-if="authState.error" tone="danger">{{ authState.error }}</GxNotice>
 
