@@ -1,5 +1,5 @@
 import { widgetArtMetadata } from "./widget-art.js"
-import { widgetSize } from "./onroad-layout-document.js"
+import { speedDisplay, widgetSize } from "./onroad-layout-document.js"
 export const PREVIEW_SCENES = [
   { id: "general", label: "General edit" },
   { id: "engaged", label: "Engaged" },
@@ -58,7 +58,7 @@ export function sceneHidesWidget(scene, profile, id, layout = {}, widgets = {}, 
 }
 
 // The device renders one preview at a time and answers a second request with 429.
-// Feeds sharing a queue take turns instead, widget art before the backdrop.
+// Feeds sharing a queue take turns instead, the backdrop before widget art.
 // Allow for Galaxy tunnel latency.
 const PREVIEW_TIMEOUT_MS = 20000
 
@@ -169,7 +169,7 @@ export class LayoutPreviewFeed {
     if (inputKey === this.inputKey) return
     this.inputKey = inputKey
     // Picking a scene or screen is one discrete change, so only document edits are debounced.
-    const debounce = this.documentKey && documentKey !== this.documentKey ? 200 : 0
+    const debounce = this.documentKey && documentKey !== this.documentKey ? (this.art ? 50 : 200) : 0
     this.documentKey = documentKey
     this.version++
     if (this.timer !== null) this.cancelTimer(this.timer)
@@ -221,62 +221,71 @@ export class LayoutPreviewFeed {
       const cacheKey = item.profile + "\n" + item.scene
       const slot = this.store && (typeof location !== "undefined" ? location.pathname : "") + (item.profile === "large" ? "\nhorizon-v2" : "") + (this.art ? "\nwidget-art-v2" : "") + "\n" + cacheKey
       let saved = null
-      if (slot) {
+      if (slot && !this.artCache.has(cacheKey)) {
         try {
-          const record = await Promise.race([this.store.load(slot), new Promise(resolve => setTimeout(resolve, 500))])
+          const record = await Promise.race([this.store.load(slot), new Promise(resolve => setTimeout(resolve, 80))])
           if (record?.digest && record.png instanceof ArrayBuffer) saved = { ...record, blob: new Blob([record.png], { type: "image/png" }) }
         } catch { /* Browser storage is optional in private sessions. */ }
         if (stale()) return
         // Show the last saved sheet at once; the device confirms or replaces it below.
-        if (saved && !this.artCache.has(cacheKey)) {
+        if (saved) {
           const sprites = await widgetArtMetadata(saved.blob, saved.art).catch(() => null)
           if (stale()) return
           if (sprites) {
+            if (sprites.sprites.current_speed && saved.displayMode) sprites.sprites.current_speed.displayMode = saved.displayMode
             const url = this.urls.createObjectURL(saved.blob)
-            this.artCache.set(cacheKey, { key: null, url, sprites, scene: item.scene })
+            this.artCache.set(cacheKey, { key: null, digest: saved.digest, url, sprites, scene: item.scene })
             this.latestArt.set(item.profile, cacheKey)
             this.currentUrl = url
             this.publish({ url, sprites, scene: item.scene, profile: item.profile })
           } else {
-            saved = null
             this.store.remove(slot).catch(() => {})
           }
         }
       }
-      const held = !!this.queue && await this.queue.acquire(this.art ? 0 : 1, request.signal).then(() => true)
+      const held = !!this.queue && await this.queue.acquire(this.art ? 1 : 0, request.signal).then(() => true)
       try {
+        if (stale()) return
         timeout = this.later(() => request.abort(), PREVIEW_TIMEOUT_MS)
-        const digest = saved?.digest
+        const cachedSheet = this.artCache.get(cacheKey)
+        const digest = cachedSheet?.digest
         const response = await this.fetcher("./api/ui/layout/preview", { method: "POST", credentials: "same-origin",
           cache: "no-store", headers: { "Content-Type": "application/json", ...(digest ? {"X-Widget-Digest": digest} : {}) },
           body: JSON.stringify({ document: item.document, profile: item.profile, scene: item.scene, ...(this.art ? {art: true} : this.backdrop ? {art: "backdrop"} : {}) }), signal: request.signal })
         if (stale()) return
         if (response.status === 401) { this.stop(); this.unauthorized(); return }
         if (response.status === 429) { busy = true; failure = "Preview is busy. Retrying automatically…"; throw new Error() }
-        const reuse = response.status === 204 && !!saved
-        if (!reuse && !response.ok) {
+        if (response.status === 204 && digest) {
+          cachedSheet.key = item.renderKey
+          this.failures = 0
+          this.publish({ status: "ready", error: "", denied: false, url: cachedSheet.url, sprites: cachedSheet.sprites,
+            scene: item.scene, profile: item.profile })
+          return
+        }
+        if (!response.ok) {
           forbidden = response.status === 403
           const detail = await response.json().catch(() => null)
           denied = forbidden && detail?.code === "park_required"
           if (typeof detail?.error === "string" && detail.error) failure = detail.error
           throw new Error()
         }
-        if (!reuse && !response.headers.get("Content-Type")?.toLowerCase().startsWith("image/png")) throw new Error("Preview is unavailable. Reconnecting automatically…")
-        const blob = reuse ? saved.blob : await response.blob()
+        if (!response.headers.get("Content-Type")?.toLowerCase().startsWith("image/png")) throw new Error("Preview is unavailable. Reconnecting automatically…")
+        const blob = await response.blob()
         if (stale()) return
         if (!blob.size || blob.size > 4 * 1024 * 1024) throw new Error("Preview is unavailable. Reconnecting automatically…")
-        const art = reuse ? saved.art : response.headers.get("X-Widget-Art")
+        const art = response.headers.get("X-Widget-Art")
         const sprites = this.art ? await widgetArtMetadata(blob, art) : null
+        if (sprites?.sprites.current_speed) sprites.sprites.current_speed.displayMode = speedDisplay(item.document)
         if (stale()) return
-        const newDigest = !reuse && slot && response.headers.get("X-Widget-Digest")
+        const newDigest = slot && response.headers.get("X-Widget-Digest")
         if (newDigest) {
-          blob.arrayBuffer().then(png => this.store.save(slot, { digest: newDigest, art, png })).catch(() => {})
+          blob.arrayBuffer().then(png => this.store.save(slot, { digest: newDigest, art, png, displayMode: sprites?.sprites.current_speed?.displayMode })).catch(() => {})
         }
         const cached = this.art || this.backdrop
         const previousUrl = cached ? this.artCache.get(cacheKey)?.url : this.currentUrl
         this.currentUrl = this.urls.createObjectURL(blob)
         if (cached) {
-          this.artCache.set(cacheKey, { key: item.renderKey, url: this.currentUrl, sprites, scene: item.scene })
+          this.artCache.set(cacheKey, { key: item.renderKey, digest: newDigest, url: this.currentUrl, sprites, scene: item.scene })
           this.latestArt.set(item.profile, cacheKey)
         }
         this.failures = 0

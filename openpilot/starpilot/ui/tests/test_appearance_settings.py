@@ -19,7 +19,7 @@ from openpilot.starpilot.ui.onroad_customization import default_document
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeatureInput, FeatureSettingsRequest, FeatureSettingsState, row_change
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadInput, OnroadState, SpeedLimitObservation
-from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
 from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
 from openpilot.starpilot.ui.settings_state import Destination, SettingsInput, SettingsState, tile_rects
 from openpilot.starpilot.ui.shell import ShellInput, ShellMode
@@ -634,7 +634,7 @@ class AppearanceSettingsTests(unittest.TestCase):
     with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card") as card, \
          patch.object(rl, "draw_line_ex"), patch.object(rl, "draw_rectangle"), \
          patch("openpilot.starpilot.ui.horizon.label") as hlabel:
-      UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), base)
+      CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 1800, 1020), base)
       card.assert_not_called()
       self.assertEqual([c.args[0] for c in hlabel.call_args_list[:2]], ['MAX', '37'])
     for profile in (Profile.LARGE, Profile.COMPACT):

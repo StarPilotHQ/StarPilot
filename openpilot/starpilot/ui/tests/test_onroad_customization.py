@@ -13,7 +13,7 @@ import pytest
 from openpilot.starpilot.ui.appearance_preferences import OnroadAppearance
 from openpilot.starpilot.ui.onroad_customization import (
   CLOCK_WIDGET, DEFAULT_WIDGET_ORDER, MAX_BYTES, STOPPED_TIMER_WIDGET, customization_metadata, default_document, offset, read_customization,
-  validate_document, camera_widgets, decode_document, widget_palette, rgba, widget_size)
+  validate_document, camera_widgets, decode_document, widget_bounds, widget_palette, rgba, set_show_max_speed, widget_size)
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer
 from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget, SteeringWheelWidget
 from openpilot.starpilot.ui.onroad_state import (
@@ -21,6 +21,7 @@ from openpilot.starpilot.ui.onroad_state import (
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.road_colors import lead_marker_color
 from openpilot.starpilot.ui.tests.test_unified_speed_native import foreground_calls
+from openpilot.starpilot.ui.large_speed_geometry import moved_speed_box
 
 
 def test_lead_marker_color_is_optional_and_kept_per_profile():
@@ -558,9 +559,10 @@ def test_large_draw_origins_and_wheel_input_move_together():
        patch("openpilot.starpilot.ui.horizon.label") as hlabel:
     UnifiedSpeedWidget(Mock(spec=BitmapFonts, **vars(fonts))).render(content, state)
     card.assert_not_called()
-    assert [c.args[:3] for c in hlabel.call_args_list[:2]] == [('MAX', 1001, 175), ('50', 999, 213)]
-  with patch("openpilot.starpilot.ui.horizon.label") as hlabel:
+    assert 'MAX' not in [c.args[0] for c in hlabel.call_args_list]
+  with patch("openpilot.starpilot.ui.horizon.label") as hlabel, patch.object(rl, "draw_rectangle"):
     CurrentSpeedHud(Mock(spec=BitmapFonts, **vars(fonts))).render(content, state)
+    assert [(c.args[0], round(c.args[1], 2), c.args[2]) for c in hlabel.call_args_list[:2]] == [('MAX', 1002.89, 175), ('50', 999, 213)]
   assert foreground_calls(fonts.draw)[-1].args[3:5] == (923, 153)
   assert hlabel.call_args.args[:3] == ('MPH', pytest.approx(893.25), 306)
   wheel = SteeringWheelWidget(Path('/unused'))
@@ -596,9 +598,10 @@ def test_frozen_default_draw_geometry_and_neutral_colors():
        patch("openpilot.starpilot.ui.horizon.label") as hlabel:
     UnifiedSpeedWidget(Mock(spec=BitmapFonts, **vars(fonts))).render(content, state)
     card.assert_not_called()
-    assert [c.args[:3] for c in hlabel.call_args_list[:2]] == [('MAX', 961, 135), ('50', 959, 173)]
-  with patch("openpilot.starpilot.ui.horizon.label") as hlabel:
+    assert 'MAX' not in [c.args[0] for c in hlabel.call_args_list]
+  with patch("openpilot.starpilot.ui.horizon.label") as hlabel, patch.object(rl, "draw_rectangle"):
     CurrentSpeedHud(Mock(spec=BitmapFonts, **vars(fonts))).render(content, state)
+    assert [(c.args[0], round(c.args[1], 2), c.args[2]) for c in hlabel.call_args_list[:2]] == [('MAX', 962.89, 135), ('50', 959, 173)]
   assert foreground_calls(fonts.draw)[-1].args[3:5] == (883, 113)
   assert hlabel.call_args.args[:3] == ('MPH', pytest.approx(853.25), 266)
   wheel = SteeringWheelWidget(Path('/unused'))
@@ -749,7 +752,7 @@ def test_widget_color_isolation_and_native_text_resolution():
   assert widget_palette(validated, 'compact', 'conditional_mode')['cardFill'] == '#00000000'
   fonts = NS(profile=Profile.LARGE, measure=lambda *a, **k: NS(width=10, height=20), vertical_ink=lambda text, role, size: (0., size * .7),
              horizontal_ink=lambda text, role, size: (0., 10.), draw=Mock())
-  with patch("openpilot.starpilot.ui.horizon.label"):
+  with patch("openpilot.starpilot.ui.horizon.label"), patch.object(rl, "draw_rectangle"):
     CurrentSpeedHud(Mock(spec=BitmapFonts, **vars(fonts))).render(rl.Rectangle(30, 30, 1800, 1020), road(validated))
   actual = foreground_calls(fonts.draw)[-1].args[-1]
   assert (actual.r, actual.g, actual.b, actual.a) == (170, 187, 204, 221)
@@ -1173,7 +1176,7 @@ def test_v19_horizon_defaults_move_to_visible_coordinates(centered):
   large["current_speed"].update(x=640, y=30, enabled=True)
   large["cruise_limits"].update(x=88, y=75, scale=150, opacity=35)
   migrated = validate_document(document)
-  assert migrated["layouts"]["large"]["current_speed"] == {"x": 640 if centered else 88, "y": 85, "enabled": True}
+  assert migrated["layouts"]["large"]["current_speed"] == {"x": 640 if centered else 88, "y": 85, "enabled": True, "scale": 100, "opacity": 0}
   assert migrated["layouts"]["large"]["cruise_limits"] == {"x": 1770, "y": 52, "enabled": True, "scale": 150, "opacity": 35}
   assert migrated["layouts"]["compact"] == document["layouts"]["compact"]
   assert validate_document(migrated) == migrated
@@ -1200,3 +1203,53 @@ def test_uniden_widget_is_opt_in_and_keeps_saved_settings():
   saved = {**default_document()["layouts"]["large"]["uniden_alerts"], "enabled": True, "x": 440, "scale": 80, "transparency": 35}
   widgets["uniden_alerts"] = saved
   assert validate_document(document)["layouts"]["large"]["uniden_alerts"] == saved
+
+
+def test_big_speed_widget_takes_size_and_background():
+  document = default_document()
+  speed = document["layouts"]["large"]["current_speed"]
+  for field in ("scale", "opacity"):
+    speed.pop(field)
+  migrated = validate_document(document)["layouts"]["large"]["current_speed"]
+  assert (migrated["scale"], migrated["opacity"]) == (100, 0)
+  speed.update(scale=150, opacity=40)
+  assert widget_size(validate_document(document), "large", "current_speed") == (870, 330)
+  speed["scale"] = 160
+  with pytest.raises(ValueError):
+    validate_document(document)
+
+
+@pytest.mark.parametrize("scale", [50, 55, 100, 150])
+@pytest.mark.parametrize("centered", [False, True])
+def test_big_speed_widget_show_round_trip_returns_to_its_spot(centered, scale):
+  document = default_document()
+  document["centerSpeedDisplay"] = centered
+  speed = document["layouts"]["large"]["current_speed"]
+  speed.update(x=640 if centered else 88, scale=scale)
+  start = (speed["x"], speed["y"])
+  for show_max, hide_speed in ((True, True), (True, False), (False, False), (True, False), (True, True), (True, False)):
+    before = dict(document)
+    document.update(showMaxSpeed=show_max, hideCurrentSpeed=hide_speed)
+    speed["x"], speed["y"] = moved_speed_box(before, document, speed)
+  assert (speed["x"], speed["y"]) == start
+
+
+@pytest.mark.parametrize(("centered", "x", "hidden_x"), [(False, 88, 88), (True, 640, 750)])
+def test_big_speed_widget_box_follows_its_show_choice(centered, x, hidden_x):
+  document = default_document()
+  document["centerSpeedDisplay"] = centered
+  document["layouts"]["large"]["current_speed"]["x"] = x
+  assert widget_size(document, "large", "current_speed") == (580, 220)
+  set_show_max_speed(document, False)
+  speed = validate_document(document)["layouts"]["large"]["current_speed"]
+  assert (speed["x"], speed["y"], widget_size(document, "large", "current_speed")) == (hidden_x, 85, (360, 220))
+  document["hideCurrentSpeed"] = True
+  assert widget_size(document, "large", "current_speed") == (180, 110)
+  del document["hideCurrentSpeed"]
+  set_show_max_speed(document, True)
+  assert document["layouts"]["large"]["current_speed"]["x"] == x
+  bounds = widget_bounds("large", "current_speed")
+  right = bounds["x"] + bounds["width"] if centered else 2130
+  document["showMaxSpeed"] = False
+  document["layouts"]["large"]["current_speed"]["x"] = right - 360
+  assert validate_document(document)["layouts"]["large"]["current_speed"]["x"] == right - 360

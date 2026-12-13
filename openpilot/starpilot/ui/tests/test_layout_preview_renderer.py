@@ -15,6 +15,7 @@ from openpilot.starpilot.ui.onroad_customization import default_document, fit_to
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.raylib import rl
+from openpilot.starpilot.ui.status_edge import StatusEdge
 
 
 class LayoutPreviewRendererTests(unittest.TestCase):
@@ -253,9 +254,12 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     canvas.viewport = None
     self.enterContext(patch.object(canvas, 'view', NS(personality=PersonalityWidget(), compact_hud=NS(_was_cruise_active=False, _set_speed_alpha=NS(x=0.0),
                                    _wheel_alpha=NS(x=0.0), _wheel_y=NS(x=25.0)),
-                     torque_bar=NS(_torque_filter=NS(x=0.0), _alpha_filter=NS(x=0.0))), create=True))
+                     torque_bar=NS(_torque_filter=NS(x=0.0), _alpha_filter=NS(x=0.0)), status_edge=StatusEdge()), create=True))
+    canvas.view.status_edge.sweep.role, canvas.view.status_edge.sweep.started = (22, 127, 64), 1.0
     braking = sample_state("braking", default_document())
     canvas._settle(braking)
+    self.assertIsNone(canvas.view.status_edge.sweep.started)
+    self.assertIsNone(canvas.view.status_edge.sweep.role)
     assert canvas.view is not None
     self.assertTrue(canvas.view.compact_hud._was_cruise_active)
     assert canvas.view is not None

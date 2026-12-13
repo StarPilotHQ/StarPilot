@@ -13,7 +13,8 @@ from openpilot.starpilot.ui.onroad_torque_geometry import maximum_footprint
 from openpilot.starpilot.ui.large_speed_geometry import (
   CARD_HEIGHT, CRUISE_OPACITY_RANGE, CRUISE_SCALE_RANGE, HORIZON_CARD_PAD_Y, HORIZON_CENTER_SPEED_X, HORIZON_SIGN_X, HORIZON_SIGN_Y,
   HORIZON_SPEED_X, HORIZON_SPEED_Y, LEGACY_WIDTH, LIMIT_RECTS, WIDTH, confirmation_footprint,
-  cruise_scale, cruise_size, migrate_legacy_cruise, scaled_dim, sources_extent, valid_cruise_scale,
+  SPEED_CARD_WIDGETS, SPEED_DISPLAY_RECTS, cruise_scale, cruise_size, migrate_legacy_cruise, moved_speed_box, scaled_dim, sources_extent,
+  speed_size, valid_cruise_scale,
 )
 from openpilot.starpilot.ui.onroad_stopped_timer import timer_size
 from openpilot.starpilot.ui.onroad_favorites_geometry import shelf_metadata
@@ -68,6 +69,7 @@ class Widget(TypedDict):
   colors: NotRequired[dict[str, str | None]]
   resizable: NotRequired[dict[str, int]]
   sourcesExtent: NotRequired[dict[str, float]]
+  speedRects: NotRequired[dict[str, dict[str, tuple[int, int, int, int]]]]
   confirmation: NotRequired[Bounds]
   confirmationObstacle: NotRequired[Bounds]
   box: NotRequired[dict[str, int]]
@@ -126,10 +128,10 @@ for _profile in PROFILES:
   _owner = 'cruise_limits' if _profile == 'large' else 'speed_limit'
   PROFILES[_profile]['widgets'][_owner]['confirmation'] = confirmation_footprint(_profile)
 
-_cruise = PROFILES['large']['widgets']['cruise_limits']
-_cruise['default'] = {**_cruise['default'], 'scale': CRUISE_SCALE_RANGE[2], 'opacity': CRUISE_OPACITY_RANGE[2]}
-_cruise['scale'] = dict(zip(('min', 'max', 'default'), CRUISE_SCALE_RANGE, strict=True))
-_cruise['opacity'] = dict(zip(('min', 'max', 'default'), CRUISE_OPACITY_RANGE, strict=True))
+for _speed in (PROFILES['large']['widgets'][key] for key in SPEED_CARD_WIDGETS):
+  _speed['default'] = {**_speed['default'], 'scale': CRUISE_SCALE_RANGE[2], 'opacity': CRUISE_OPACITY_RANGE[2]}
+  _speed['scale'] = dict(zip(('min', 'max', 'default'), CRUISE_SCALE_RANGE, strict=True))
+  _speed['opacity'] = dict(zip(('min', 'max', 'default'), CRUISE_OPACITY_RANGE, strict=True))
 
 SPEED_LAYOUT_V7 = {
   'large': {'cruise_limits': (320, 210, 88, 75)},
@@ -410,6 +412,20 @@ def widget_bounds(profile, widget):
   return PROFILES[profile]["widgets"][widget].get("bounds", PROFILES[profile]["bounds"])
 
 
+def set_show_max_speed(document, value):
+  """Big speed widget MAX choice, with its box moved so the speed stays put."""
+  before = dict(document)
+  document["showMaxSpeed"] = value
+  speed = document["layouts"]["large"]["current_speed"]
+  bounds = widget_bounds("large", "current_speed")
+  if not document.get("centerSpeedDisplay"):
+    bounds = cast(Bounds, {**bounds, "x": PROFILES["large"]["bounds"]["x"]})
+  x, y = moved_speed_box(before, document, speed)
+  width, height = speed_size(document, speed)
+  speed["x"] = max(bounds["x"], min(x, bounds["x"] + bounds["width"] - width))
+  speed["y"] = max(bounds["y"], min(y, bounds["y"] + bounds["height"] - height))
+
+
 def customization_metadata():
   profiles = copy.deepcopy(PROFILES)
   profiles["large"]["widgets"]["driver_monitor"]["note"] = "The default position stays on the left for either driving side."
@@ -417,6 +433,8 @@ def customization_metadata():
   # The editor grows the cruise box by these while speed-limit sources are shown.
   profiles["large"]["widgets"]["cruise_limits"]["sourcesExtent"] = {
     "inline": sources_extent({'speedSources': True}), "card": sources_extent({'speedSources': True, 'speedSourcesCard': True})}
+  # The editor sizes the speed box by its Show choice and keeps the drawing still when that changes.
+  profiles["large"]["widgets"]["current_speed"]["speedRects"] = {layout: dict(SPEED_DISPLAY_RECTS[layout]) for layout in ('left', 'centered')}
   profiles["large"]["inputZones"] = [{"id": "favorites_drawer", "label": "Quick Select drawer",
                                     "x": 30, "y": 900, "width": 340, "height": 150,
                                     "excludes": [key for key in profiles["large"]["widgets"]
@@ -775,6 +793,8 @@ def validate_document(value):
         if placement.get('size') in ('horizontal', 'vertical') or any(field not in placement for field in ('scale', 'opacity')):
           placement = layout[key] = dict(placement)
           migrate_legacy_cruise(placement)
+      if profile == 'large' and key == 'current_speed' and type(placement) is dict and any(field not in placement for field in ('scale', 'opacity')):
+        placement = layout[key] = {'scale': CRUISE_SCALE_RANGE[2], 'opacity': CRUISE_OPACITY_RANGE[2], **placement}
       if (key == JETLINK_WIDGET and type(placement) is dict and type(placement.get('y')) in (int, float) and
           math.isfinite(placement['y']) and
           bounds['y'] + bounds['height'] - JETLINK_SIZE[1] < placement['y'] <= bounds['y'] + bounds['height'] - 84):
@@ -812,7 +832,7 @@ def validate_document(value):
         raise ValueError("Invalid widget style")
       if key == SIGNAL_WIDGET and not valid_signal_scale(placement):
         raise ValueError("Invalid widget scale")
-      if key == "cruise_limits" and not valid_cruise_scale(placement):
+      if key in SPEED_CARD_WIDGETS and profile == 'large' and not valid_cruise_scale(placement):
         raise ValueError("Invalid widget scale")
       if key == SIGNAL_WIDGET and type(placement["bluetooth"]) is not bool:
         raise ValueError("Invalid widget bluetooth setting")
@@ -846,6 +866,7 @@ def validate_document(value):
                      size if key in WIDGET_SIZES else placement[extent] if widget.get("box") else
                      signal_size(placement)[0 if axis == 'x' else 1] if key == SIGNAL_WIDGET else
                      cruise_size(placement)[0 if axis == 'x' else 1] if key == "cruise_limits" else
+                     speed_size(value, placement)[0 if axis == 'x' else 1] if key == "current_speed" and profile == 'large' else
                      widget["sizes"][str(placement["size"])][0 if axis == 'x' else 1] if widget.get("sizes") else widget[extent])
         if old_gauge:
           dimension = CEM_GAUGE_FRAME[0 if axis == 'x' else 1]
@@ -1025,6 +1046,8 @@ def widget_size(document, profile, widget):
   position = placement(document, profile, widget)
   if widget == "cruise_limits":
     return cruise_size(position, document)
+  if widget == "current_speed" and str(profile) == "large":
+    return speed_size(document, position)
   if widget == UNIDEN_WIDGET and type(position.get("scale")) is int:
     return scaled_size(default["width"], default["height"], position["scale"])
   if default.get("box"):

@@ -62,17 +62,53 @@ assert.equal(vm.quickSelectBlocked, true)
 vm.state.draft = structuredClone(data.document)
 assert.equal(vm.state.draft.centerSpeedDisplay ?? false, false)
 assert.equal(vm.state.draft.hideCurrentSpeed ?? false, false)
-assert.match(OnroadLayoutPage.template, /!projection && state.profile === 'large'" :row="switchRow\('Hide Current speed'/)
+assert.doesNotMatch(OnroadLayoutPage.template, /Hide Current speed/)
+assert.match(OnroadLayoutPage.template, /v-if="selectedWidget\.kind === 'current_speed'" class="gx-layout__favorite-display"/)
 const layoutsBeforeHide = JSON.parse(JSON.stringify(vm.layout))
-vm.setBigDisplayPreference('hideCurrentSpeed', true)
+vm.state.selected = 'current_speed'
+const oldSpeed = { horizon: true, visible: true, displayMode: 'both', offsetX: 4, offsetY: 7, width: 400, height: 190, ink: [0, 0, 400, 190] }
+const speedArt = { url: 'preview', sprites: { sprites: { current_speed: oldSpeed } } }
+const previousArt = vm.state.art
+vm.state.art = speedArt
+assert.deepEqual(vm.speedOutline(), { x: 2, y: 5, width: 404, height: 194 })
+vm.setSpeedDisplay('max')
+const maxWidget = vm.renderWidgets.find(widget => widget.id === 'current_speed')
+assert.deepEqual(maxWidget.outline, { x: 2 - 296, y: 5 - 23, width: 404, height: 194 })
+assert.deepEqual(maxWidget.hitBands, [maxWidget.outline])
+const pendingSpeed = LayoutWidgetPreview.computed.sprite.call({ widget: maxWidget, art: speedArt })
+assert.equal(vm.layout.current_speed.x + pendingSpeed.offsetX, layoutsBeforeHide.current_speed.x + 4)
+assert.equal(vm.layout.current_speed.y + pendingSpeed.offsetY, layoutsBeforeHide.current_speed.y + 7)
+vm.state.art = previousArt
 assert.equal(vm.state.draft.hideCurrentSpeed, true)
-assert.deepEqual(vm.layout, layoutsBeforeHide)
+const { current_speed: speedBeforeHide, ...othersBeforeHide } = layoutsBeforeHide
+const { current_speed: speedAfterHide, ...othersAfterHide } = vm.layout
+assert.deepEqual(othersAfterHide, othersBeforeHide)
+assert.deepEqual([speedAfterHide.x, speedAfterHide.y, ...vm.selectedSize], [speedBeforeHide.x + 296, speedBeforeHide.y + 23, 180, 110])
 assert.equal(validDocument(vm.state.draft, data.metadata), true)
+vm.setSpeedDisplay('speed')
+assert.deepEqual([vm.layout.current_speed.x, vm.layout.current_speed.y, ...vm.selectedSize], [speedBeforeHide.x, speedBeforeHide.y, 360, 220])
+vm.setSpeedDisplay('both')
+assert.deepEqual(vm.layout, layoutsBeforeHide)
+vm.layout.current_speed.scale = 150
+const scaledStart = [vm.layout.current_speed.x, vm.layout.current_speed.y]
+for (const choice of ['max', 'both', 'speed', 'both', 'max', 'both']) {
+  const before = { ...vm.layout.current_speed }
+  const sprite = { ...oldSpeed, displayMode: vm.speedDisplay }
+  vm.setSpeedDisplay(choice)
+  const widget = vm.renderWidgets.find(item => item.id === 'current_speed')
+  const art = { url: 'preview', sprites: { sprites: { current_speed: sprite } } }
+  const pending = LayoutWidgetPreview.computed.sprite.call({ widget, art })
+  assert.equal(vm.layout.current_speed.x + pending.offsetX, before.x + sprite.offsetX)
+  assert.equal(vm.layout.current_speed.y + pending.offsetY, before.y + sprite.offsetY)
+}
+assert.deepEqual([vm.layout.current_speed.x, vm.layout.current_speed.y], scaledStart)
+while (vm.canUndo) vm.undo()
+vm.setSpeedDisplay('max')
 assert.equal(validDocument({ ...vm.state.draft, hideCurrentSpeed: 1 }, data.metadata), false)
 vm.undo()
 assert.equal(vm.state.draft.hideCurrentSpeed ?? false, false)
 vm.state.profile = 'compact'
-vm.setBigDisplayPreference('hideCurrentSpeed', true)
+vm.setSpeedDisplay('max')
 assert.equal(vm.state.draft.hideCurrentSpeed ?? false, false)
 vm.state.profile = 'large'
 const savedLayouts = JSON.parse(JSON.stringify(vm.state.draft.layouts))

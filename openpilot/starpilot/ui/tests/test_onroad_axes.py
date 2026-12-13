@@ -17,7 +17,7 @@ from openpilot.starpilot.ui import onroad
 from openpilot.starpilot.ui.onroad import axis_status_color, clock_text, driving_mode_description
 from openpilot.starpilot.ui.onroad_customization import MODE_WIDGET
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets
-from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadInput
 from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
 from openpilot.starpilot.ui.presentation import Profile
@@ -202,7 +202,7 @@ class TestOnroadAxes(unittest.TestCase):
         fonts.horizontal_ink.return_value = (0, 20)
         with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card"), patch.object(rl, "draw_line_ex"), \
              patch.object(rl, "draw_rectangle"), patch("openpilot.starpilot.ui.horizon.label") as hlabel:
-          UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), state)
+          CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 1800, 1020), state)
         label_color = hlabel.call_args_list[0].args[-1]
         self.assertEqual(rgba(label_color), (255, 255, 255, 255))
         fonts.profile = Profile.COMPACT
@@ -835,7 +835,7 @@ class TestOnroadAxes(unittest.TestCase):
     fonts.horizontal_ink.return_value = (0, 20)
     with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card"), patch.object(rl, "draw_line_ex"), \
          patch.object(rl, "draw_rectangle"), patch("openpilot.starpilot.ui.horizon.label") as hlabel:
-      UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), state)
+      CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 1800, 1020), state)
     self.assertEqual(rgba(hlabel.call_args_list[0].args[-1]), (255, 255, 255, 255))
     fonts.profile = Profile.COMPACT
     compact = CompactHudRenderer(fonts, Path("/unused"))

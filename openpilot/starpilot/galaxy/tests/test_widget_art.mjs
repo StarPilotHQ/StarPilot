@@ -139,7 +139,7 @@ stalled.feed.update(document,'compact','engaged');stalled.tick();await stalled.a
 assert.equal(stalled.feed.currentUrl,'blob:2','Malformed replacement art cannot displace the last good sheet')
 stalled.feed.stop()
 
-// Art and backdrop share the device renderer: one request at a time, art first.
+// Art and backdrop share the device renderer: one request at a time, backdrop first.
 {
   const queue=new PreviewQueue(),requests=[],timers=new Map();let next=0
   const options=extra=>({...extra,queue,publish(){},fetcher:(address,options)=>new Promise(resolve=>requests.push({options,resolve})),
@@ -155,12 +155,38 @@ stalled.feed.stop()
   backdrop.update(document,'compact','aol');run()
   await flush();assert.equal(requests.length,1,'Cancelling a request does not release the renderer before it answers')
   requests[0].resolve({status:200,ok:true,headers:{get:()=>'image/png'},blob:async()=>image()});await flush()
-  assert.equal(requests.length,2);assert.equal(JSON.parse(requests[1].options.body).art,true,'Widget art goes before the backdrop')
-  requests[1].resolve({status:200,ok:true,headers:{get:()=>'image/png'},blob:async()=>image()});await flush()
-  assert.equal(requests.length,3);assert.equal(JSON.parse(requests[2].options.body).scene,'aol')
-  requests[2].resolve({status:429,ok:false,headers:{get:()=>null},json:async()=>null});await flush()
+  assert.equal(requests.length,2);assert.equal(JSON.parse(requests[1].options.body).scene,'aol','The backdrop goes before widget art')
+  requests[1].resolve({status:429,ok:false,headers:{get:()=>null},json:async()=>null});await flush()
   assert.equal([...timers.values()].at(-1).delay,600,'A busy renderer is retried promptly by the backdrop too')
+  assert.equal(requests.length,3);assert.equal(JSON.parse(requests[2].options.body).art,true)
   backdrop.stop();art.stop()
+}
+
+{
+  const page = fixture(), queue = new PreviewQueue()
+  let reads = 0, finishRead
+  const store = {load: () => { reads++; return new Promise(resolve => { finishRead = resolve }) }, save: async () => {}}
+  const art = new LayoutPreviewFeed({...page.options, store, queue})
+  const backdrop = new LayoutPreviewFeed({...page.options, art:false, backdrop:true, queue})
+  art.start(); backdrop.start()
+  art.update(document, 'large', 'general'); page.tick()
+  backdrop.update(document, 'large', 'general'); page.tick()
+  await flush()
+  assert.equal(JSON.parse(page.requests[0].options.body).art, 'backdrop', 'The backdrop does not wait while widget art checks storage')
+  finishRead(null); await page.answer(0)
+  assert.equal(JSON.parse(page.requests[1].options.body).art, true)
+  page.requests[1].resolve({status:200, ok:true, headers:new Headers({'Content-Type':'image/png','X-Widget-Digest':'first'}), blob:async()=>image()})
+  await flush()
+  const url = art.currentUrl
+  art.update(edited, 'large', 'general')
+  assert.equal([...page.timers.values()].at(-1).delay, 50)
+  page.tick(); await flush()
+  assert.equal(reads, 1, 'Edits use the mounted sheet without reading storage again')
+  assert.equal(page.requests[2].options.headers['X-Widget-Digest'], 'first')
+  page.requests[2].resolve(new Response(null, {status:204})); await flush()
+  assert.equal(art.currentUrl, url)
+  assert.equal(page.updates.at(-1).status, 'ready')
+  art.stop(); backdrop.stop()
 }
 
 // Exercise the real page watchers when changing preview modes and parked authority.

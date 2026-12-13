@@ -390,7 +390,7 @@ class TestProjectionLayout(unittest.TestCase):
     document = default_layout(SCREEN)
     converted = projection_customization(document, base)
     own = (*PROJECTION_WIDGETS, 'jetlink_status', 'pip_left', 'pip_right', 'current_speed', 'cruise_limits')
-    self.assertEqual(converted['layouts']['large']['current_speed'], {'x': 640, 'y': 30, 'enabled': True})
+    self.assertEqual(converted['layouts']['large']['current_speed'], {'x': 640, 'y': 30, 'enabled': True, 'scale': 100, 'opacity': 0})
     self.assertEqual(converted['layouts']['large']['cruise_limits'], {'x': 88, 'y': 75, 'enabled': True, 'scale': 100, 'opacity': 0})
     native = {key: value for key, value in converted['layouts']['large'].items() if key not in own}
     self.assertEqual(native, {key: value for key, value in base['layouts']['large'].items() if key not in own})
@@ -401,6 +401,28 @@ class TestProjectionLayout(unittest.TestCase):
     self.assertEqual(converted['layouts']['large']['current_speed']['x'], 740)
     self.assertEqual(converted['layouts']['compact'], base['layouts']['compact'])
     self.assertEqual(base, before)
+
+  def test_speed_widget_takes_size_background_and_display_choice(self):
+    document = default_layout(SCREEN)
+    legacy = copy.deepcopy(document)
+    for field in ('scale', 'opacity'):
+      del legacy['widgets']['current_speed'][field]
+    del legacy['hideCurrentSpeed']
+    restored = validate_layout(legacy, SCREEN)
+    self.assertEqual((restored['widgets']['current_speed']['scale'], restored['widgets']['current_speed']['opacity']), (100, 0))
+    self.assertFalse(restored['hideCurrentSpeed'])
+    document['widgets']['current_speed'].update(scale=60, opacity=40)
+    document.update(hideCurrentSpeed=True, showMaxSpeed=True)
+    metadata = layout_metadata(SCREEN)['widgets']['current_speed']
+    self.assertEqual(placement_size('current_speed', metadata, document['widgets']['current_speed']), (348, 180))
+    converted = projection_customization(validate_layout(document, SCREEN), default_document())
+    self.assertTrue(converted['hideCurrentSpeed'])
+    self.assertEqual(converted['layouts']['large']['current_speed']['scale'], 60)
+    for field, bad in (('scale', 40), ('scale', 151), ('opacity', 101), ('opacity', '50')):
+      broken = copy.deepcopy(document)
+      broken['widgets']['current_speed'][field] = bad
+      with self.assertRaises(ValueError):
+        validate_layout(broken, SCREEN)
 
   def test_projection_clock_format_is_independent_and_migrates(self):
     document = default_layout(SCREEN)

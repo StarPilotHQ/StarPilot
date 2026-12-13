@@ -12,7 +12,7 @@ from openpilot.starpilot.favorites.state import FavoriteAction
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.ui.onroad_customization import (
-  MAX_BYTES, PARAM_KEY, STOPPED_TIMER_WIDGET, decode_document, default_document, validate_document,
+  MAX_BYTES, PARAM_KEY, STOPPED_TIMER_WIDGET, decode_document, default_document, set_show_max_speed, validate_document,
 )
 
 
@@ -30,7 +30,7 @@ def _max_speed():
     return document.get("showMaxSpeed", True) if profile == "large" else document["layouts"][profile]["max_speed"]["enabled"]
   def put(document, profile, value):
     if profile == "large":
-      document["showMaxSpeed"] = value
+      set_show_max_speed(document, value)
     else:
       document["layouts"][profile]["max_speed"]["enabled"] = value
   return get, put
