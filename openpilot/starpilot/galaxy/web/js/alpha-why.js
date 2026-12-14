@@ -1,4 +1,4 @@
-// One explanation for every lock mark (a lock or a greyed setting), on any page that shows setting
+// One explanation for every lock mark (a lock or a dimmed setting), on any page that shows setting
 // rows: what the setting needs first, Alpha Longitudinal or the Tesla CAN add-on cable. It sits in the top layer, like
 // the dropdown menus, so page animations cannot move it.
 // The router reads the page address when it loads, so it is loaded only when needed (as settings.js does).
@@ -8,7 +8,8 @@ const KINDS = {
   alpha: {
     title: "Alpha Long Required",
     text: page => (page ? "These settings require" : "This setting requires") +
-      " Alpha Longitudinal. If you’ve already turned it on, it takes effect at the next car start.",
+      " Alpha Longitudinal. If you’ve already turned it on, it takes effect at the next car start. If " + (page ? "they stay" : "it stays") +
+      " locked after that, StarPilot can’t control speed on this car with its current setup.",
     go: "Go to Alpha Longitudinal", target: "AlphaLongitudinalEnabled", advanced: true,
   },
   cable: {

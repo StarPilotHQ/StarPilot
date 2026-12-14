@@ -110,7 +110,7 @@ input[type="range"].gx-slider:disabled { cursor: default; opacity: .4; }
 }
 
 .gx-row.disabled .gx-row__label, .gx-row.disabled .gx-row__desc { opacity: 0.45; }
-/* Alpha Long Required: the lock stays at full strength on a greyed row. */
+/* Alpha Long Required: the lock stays at full strength on a locked row. */
 .gx-row.disabled .gx-row__label--alpha { opacity: 1; }
 .gx-row.disabled .gx-row__label--alpha > :not(.gx-alpha-lock) { opacity: 0.45; }
 .gx-alpha-lock { color: var(--on-surface); font-size: .95em; }
@@ -118,7 +118,7 @@ input[type="range"].gx-slider:disabled { cursor: default; opacity: .4; }
 .gx-alpha-lock--button:hover { background: var(--surface-container-high); }
 .gx-alpha-lock--button:focus-visible, .gx-alpha-cover:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .gx-row--alpha { position: relative; }
-/* A greyed Alpha Long row is one button: tapping the setting or its control shows the reason. */
+/* A locked Alpha Long row is one button: tapping the setting or its control shows the reason. */
 .gx-alpha-cover { position: absolute; inset: 0; z-index: 1; width: 100%; padding: 0; border: 0; background: none; cursor: help; }
 .gx-alpha-why { position: fixed; inset: auto; margin: 0; z-index: 1000; box-sizing: border-box; padding: 14px 16px; border: 1px solid var(--outline-variant, var(--glass-border)); border-radius: var(--radius-md); color: var(--on-surface); background: linear-gradient(var(--surface-container-high), var(--surface-container-high)), #141020; box-shadow: 0 12px 36px #0006; }
 [data-theme="light"] .gx-alpha-why { background: linear-gradient(var(--surface-container-high), var(--surface-container-high)), #fff; }
@@ -136,7 +136,7 @@ input[type="range"].gx-slider:disabled { cursor: default; opacity: .4; }
 .gx-row.disabled .gx-field, .gx-row.disabled .gx-slider-row,
 .gx-row.disabled .gx-btn, .gx-row.disabled .bi { opacity: 0.45; }
 .gx-row.disabled .gx-switch { cursor: not-allowed; }
-/* Alpha Long: the lock stays bright on a greyed row. A wheel button set to a speed action looks greyed the same way
+/* Alpha Long: the lock stays bright on a locked row. A wheel button set to a speed action is dimmed the same way
    but stays usable, so it can be changed to something that works. */
 .gx-row.disabled .gx-alpha-lock, .gx-row--alpha-set .gx-alpha-lock { opacity: 1; }
 .gx-row--alpha-set .gx-row__label > :not(.gx-alpha-lock), .gx-row--alpha-set .gx-row__desc,

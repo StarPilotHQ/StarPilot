@@ -4,6 +4,7 @@ import { GxDialog } from "./dialog.js"
 
 const ENDPOINT = "./api/settings/restart-needs"
 const POLL_MS = 15000
+const RESTART_WAIT_MS = 90000
 const KINDS = new Set(["car", "comma"])
 
 export const restartNeeds = reactive({ items: [], carOn: null })
@@ -58,6 +59,19 @@ function schedule() {
   timer = users > 0 ? setTimeout(async () => { if (!document.hidden) await refreshRestartNeeds(); schedule() }, POLL_MS) : null
 }
 
+// The comma reports the same waiting changes after the request: it never restarted, so offer the button again. While it
+// cannot be reached it may still be restarting (or installing an update), so keep waiting.
+function checkRestart(view, wait = RESTART_WAIT_MS) {
+  clearTimeout(view.restartTimer)
+  view.restartTimer = setTimeout(async () => {
+    await refreshRestartNeeds()
+    if (view.restartState !== "requested" || !view.hasComma) return
+    if (restartNeeds.carOn === null) return checkRestart(view, POLL_MS)
+    view.restartState = ""
+    view.error = "The comma has not restarted. Try again."
+  }, wait)
+}
+
 // Shown at the top of every page while saved changes wait for a restart; it clears itself once the restart happened.
 export const RestartNeeds = {
   components: { GxDialog },
@@ -71,6 +85,7 @@ export const RestartNeeds = {
     canRestart(allowed) { if (!allowed) this.confirming = false },
     hasComma(waiting) {
       if (!waiting) {
+        clearTimeout(this.restartTimer)
         this.restartState = ""
         this.error = ""
       }
@@ -88,6 +103,8 @@ export const RestartNeeds = {
   },
   beforeUnmount() {
     users--
+    clearTimeout(this.restartTimer)
+    this.restartState = ""
     if (!users) {
       restartNeeds.items = []
       restartNeeds.carOn = null
@@ -108,6 +125,7 @@ export const RestartNeeds = {
         if (!this.hasComma || this.restartState !== "sending") return
         if (result?.restartRequested !== true) throw new Error()
         this.restartState = "requested"
+        checkRestart(this)
       } catch (error) {
         if (!this.hasComma || this.restartState !== "sending") return
         this.restartState = ""

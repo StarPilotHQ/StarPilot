@@ -148,6 +148,7 @@ const server = createServer(async (req, res) => {
     if (pathname === '/api/flm/training-results') return json(reportError ? { error: 'Declared connection error' } : report(), reportError ? 503 : 200)
     if (pathname === '/api/flm/backup') return json(tuneBackup)
     if (pathname === '/api/settings/pages/tuning') return json(settings())
+    if (pathname === '/api/settings/restart-needs') return json({ items: [], carOn: !parked })
     if (pathname.startsWith('/api/settings/')) {
       let raw = ''; for await (const chunk of req) raw += chunk
       const body = JSON.parse(raw); requests.push({ path: pathname, body })

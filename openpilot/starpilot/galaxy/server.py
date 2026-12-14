@@ -541,7 +541,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     if not isinstance(result, dict) or 'turnSlowdownPercent' not in result:
       return result
     try:
-      if feature_settings().alpha_long_off():
+      if feature_settings().alpha_long_off_recent():
         return {**result, 'slowdownAlphaLong': True}
     except (AttributeError, OSError, RuntimeError, ValueError):
       # Status and route guidance must remain available if settings are offline.
@@ -2650,17 +2650,19 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             else:
               model_action = path.rsplit('/', 1)[-1]
               owner = model_owner()
-              model_before = None
-              if model_action == 'active' and isinstance(payload, dict) and payload.get('profile') in ('small', 'big'):
+              def selected_model():
+                # The manager resolves "no choice" and its default alias to the model that will run.
                 from openpilot.starpilot.models.manager import preferences as model_preferences
                 try:
-                  model_before = model_preferences(owner.root).get(payload['profile'])
+                  return model_preferences(owner.root).get(payload['profile'])
                 except (OSError, ValueError, AttributeError):
-                  model_before = None
+                  return None
+              choosing = model_action == 'active' and isinstance(payload, dict) and payload.get('profile') in ('small', 'big')
+              model_before = selected_model() if choosing else None
               result = owner.action(model_action, payload)
               if model_action == 'active' and isinstance(result, dict) and result.get('message') == 'Model selected for the next drive':
                 record_restart(f"model:{payload['profile']}", 'Driving model' if payload['profile'] == 'small' else 'Driving model (external GPU)',
-                               model_before, payload.get('model'))
+                               model_before, selected_model())
         except ValueError as error:
           self.json(409, {'error': str(error)})
         except (OSError, RuntimeError):

@@ -57,6 +57,7 @@ CONFIRM_ACTIONS = (FEATURE_CONFIRM_ACTIONS - {SETUP_ACTION}) | {DRIVER_MONITORIN
 MAX_VIEWS = 64
 MAX_INTENTS = 64
 TTL = 60.0
+ALPHA_STATUS_TTL = 5.0
 
 # Android Auto lists binary controls only.
 CAR_CONTROL_SECTIONS = (
@@ -469,10 +470,11 @@ def _alpha_long_rows(page: str, cp, source: tuple[FeatureRow, ...], *, slc_avail
       return False
     if key == SYNC:
       return (row.reason or "").startswith(LONG_MISSING)
-    if key in (CLOSE, GAP, VOACC_KEY, HOLD_KEY, "conditional:mode") or key.startswith("conditional:cem:"):
+    if (key in (CLOSE, GAP, VOACC_KEY, HOLD_KEY, "conditional:mode", "CustomCruise", "CustomCruiseLong") or
+        key.startswith(("conditional:cem:", "long_reset:"))):
       return True
     if group == "slc":
-      return not slc_available and key != "ShowSpeedLimits" and key not in SOURCE_PRIORITY_KEYS
+      return not slc_available and key not in ("ShowSpeedLimits", "slc_reset") and key not in SOURCE_PRIORITY_KEYS
     if group in ("curve", "profiles", "traffic", "aggressive", "standard", "relaxed"):
       return key not in ("DisengageOnAccelerator", "reset_profiles", "curve_reset") and bool(row.choices or row.step)
     return False
@@ -623,6 +625,7 @@ class SettingsGateway:
     self._plain = threading.local()  # see plain_settings
     self.intents: dict[str, _Intent] = {}
     self.restarts = PendingRestarts(params)
+    self._alpha_off_recent, self._alpha_off_until = False, float("-inf")
 
   def restart_needs(self) -> dict:
     return self.restarts.status()
@@ -779,7 +782,7 @@ class SettingsGateway:
   @contextmanager
   def plain_settings(self):
     """Within this thread, show and save every setting as the live car setup has it, with no Alpha Longitudinal or
-    CAN cable locks. A toggle backup restore uses it: a greyed setting still keeps a value, which acts once the
+    CAN cable locks. A toggle backup restore uses it: a locked setting still keeps a value, which acts once the
     switch is on or the cable is fitted."""
     previous = getattr(self._plain, "on", False)
     self._plain.on = True
@@ -797,11 +800,20 @@ class SettingsGateway:
     cp = ctx.cp
     # Offroad editing permission does not mean the car started with longitudinal control.
     if (ctx.editing_saved_vehicle or ctx.configuration_only or cp is None or
-        not getattr(cp, "alphaLongitudinalAvailable", False) or getattr(cp, "openpilotLongitudinalControl", None) is not False):
+        getattr(cp, "openpilotLongitudinalControl", None) is not False):
       return False
-    # The existing switch owner handles vehicle, build and saved-value validity.
+    # The switch owner decides which vehicles and builds offer Alpha Longitudinal, and checks the saved value.
     switch = self._owner(ctx)._alpha_long_rows(ctx.parked)
     return bool(switch and switch[0].choices)
+
+  def alpha_long_off_recent(self) -> bool:
+    """alpha_long_off for status polls: it only changes at a car start, and a fresh sample can wait for messages.
+    Saves must call alpha_long_off."""
+    now = self.clock()
+    if now >= self._alpha_off_until:
+      self._alpha_off_recent = self.alpha_long_off()
+      self._alpha_off_until = self.clock() + ALPHA_STATUS_TTL
+    return self._alpha_off_recent
 
   def _alpha_marks(self, page: str, ctx: AuthorityContext):
     from openpilot.starpilot.car.hyundai import software_cruise_settings, stock_slc_settings

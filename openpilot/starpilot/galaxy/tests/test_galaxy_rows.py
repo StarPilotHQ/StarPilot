@@ -16,9 +16,10 @@ GALAXY = Path(__file__).resolve().parents[1]
 def functions(path, names, **context):
   # As in test_vehicle_navigation, isolate the production functions from native UI imports.
   tree = ast.parse(path.read_text(encoding="utf-8"))
-  body = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in names]
+  body: list[ast.stmt] = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in names]
   assert len(body) == len(names)
   for node in body:
+    assert isinstance(node, ast.FunctionDef)
     node.body = [line for line in node.body if not isinstance(line, ast.ImportFrom)]
   exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec", flags=__future__.annotations.compiler_flag), context)
   return SimpleNamespace(**context)
@@ -64,6 +65,15 @@ def test_one_real_page_until_car_restarts(projection, loaded, saved, model, offr
   assert page.rows == steering + (switch, sync)
 
 
+def test_locks_follow_the_switch_on_cars_without_the_generic_flag(projection):
+  # Ioniq 6 can offer the switch while the cached CarParams say alphaLongitudinalAvailable is False.
+  cp = SimpleNamespace(alphaLongitudinalAvailable=False, openpilotLongitudinalControl=False)
+  ctx = SimpleNamespace(cp=cp, parked=True, editing_saved_vehicle=False, configuration_only=False)
+  switch = FeatureRow("AlphaLongitudinalEnabled", "Alpha", "Off", choices=("Off", "On"))
+  gateway = SimpleNamespace(_plain=threading.local(), _owner=lambda _: SimpleNamespace(_alpha_long_rows=lambda parked: (switch,)))
+  assert projection.alpha_long_off(gateway, ctx)
+
+
 @pytest.mark.parametrize("condition", ("no_switch", "invalid", "editing", "configuration_only", "missing_cp"))
 def test_unavailable_switch_has_no_shortcut(projection, condition):
   cp = SimpleNamespace(alphaLongitudinalAvailable=True, openpilotLongitudinalControl=False)
@@ -95,6 +105,8 @@ def test_offroad_speed_limit_control_needs_an_independent_cruise_path(independen
 @pytest.mark.parametrize("page,key,blocked", [
   ("profiles", "ForceStops", True), ("profiles", "DisengageOnAccelerator", False),
   ("curve", "CurveSpeedController", True), ("slc", "SpeedLimitController", True),
+  ("slc", "slc_reset", False), ("wheel", "CustomCruise", True), ("wheel", "CustomCruiseLong", True),
+  ("relaxed", "long_reset:relaxed", True), ("curve", "curve_reset", False),
   ("slc", "ShowSpeedLimits", False), ("slc", "SLCPriority1", False),
   ("lane_change", "lane_change:close_gap", True), ("lane_change", "lane_change:auto", False),
   ("developer", "UseVOACC", True), ("conditional", "conditional:mode", True),
@@ -113,24 +125,34 @@ def test_speed_locks_preserve_values_and_independent_controls(projection, page, 
 def test_new_shortcuts_blocked_existing_shortcuts_preserved():
   can_assign = functions(GALAXY / "favorites.py", {"_can_assign"}, ALPHA_LONG_NOTICE="Alpha Long Required")._can_assign
   option = SimpleNamespace(reason="Alpha Long Required")
-  slot = dict(key="speed", enabled=False, show_onroad=False, value=30)
+  slot = {"key": "speed", "enabled": False, "show_onroad": False, "value": 30}
   assert can_assign(option, slot, slot)
-  assert not can_assign(option, dict(slot, key=None), slot)
+  assert not can_assign(option, {**slot, "key": None}, slot)
   for change in ({"enabled": True}, {"show_onroad": True}, {"value": 45}):
     assert not can_assign(option, slot, {**slot, **change})
     if 'value' not in change:
       assert can_assign(option, {**slot, **change}, slot)
-  assert can_assign(SimpleNamespace(reason="Use this control on the device"), dict(slot, key=None), slot)
+  assert can_assign(SimpleNamespace(reason="Use this control on the device"), {**slot, "key": None}, slot)
 
 
 def test_navigation_marks_only_the_slowdown_setting():
-  settings = SimpleNamespace(alpha_long_off=lambda: True)
+  settings = SimpleNamespace(alpha_long_off_recent=lambda: True)
   status = functions(GALAXY / "server.py", {"navigation_settings"}, feature_settings=lambda: settings).navigation_settings
   assert status({"enabled": True}) == {"enabled": True}
   nav = {"turnSlowdownPercent": 50, "enabled": True}
   assert status(nav) == {**nav, "slowdownAlphaLong": True}
-  settings.alpha_long_off = lambda: False
+  settings.alpha_long_off_recent = lambda: False
   assert status(nav) == nav
+
+
+def test_status_polls_reuse_a_recent_answer_and_saves_do_not():
+  recent = functions(GALAXY / "settings.py", {"alpha_long_off_recent"}, ALPHA_STATUS_TTL=5.0).alpha_long_off_recent
+  now, answers = [100.0], [True, False]
+  gateway = SimpleNamespace(clock=lambda: now[0], alpha_long_off=lambda: answers.pop(0),
+                            _alpha_off_recent=False, _alpha_off_until=float("-inf"))
+  assert recent(gateway) and recent(gateway) and answers == [False]
+  now[0] += 5
+  assert not recent(gateway) and not answers
 
 
 def test_cooling_telemetry_cannot_change_controller_input():
