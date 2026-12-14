@@ -5,12 +5,15 @@ import { GxNotice } from "./notice.js"
 import { connectionError } from "./polling.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
+import { bluetoothConnection } from "./bluetooth-notice.js"
 
 // Read-only model identity; a saved label never proves what modeld loaded.
 export class ModelStatusFeed {
   constructor({ publish, unauthorized = () => {}, fetcher = (...args) => fetch(...args),
-                later = (fn, ms) => setTimeout(fn, ms), cancel = (id) => clearTimeout(id) }) {
+                later = (fn, ms) => setTimeout(fn, ms), cancel = (id) => clearTimeout(id), bluetooth = bluetoothConnection() }) {
     Object.assign(this, { publish, unauthorized, fetcher, later, cancel })
+    // Bluetooth shares one slow link with the Home monitor.
+    this.timing = bluetooth ? { timeout: 10000, stale: 15000, interval: 4000 } : { timeout: 2500, stale: 1500, interval: 1000 }
     this.active = false
     this.generation = 0
     this.displayGeneration = 0
@@ -45,7 +48,7 @@ export class ModelStatusFeed {
     this.poll = null
     const request = new AbortController()
     this.request = request
-    const timeout = this.later(() => request.abort(), 2500)
+    const timeout = this.later(() => request.abort(), this.timing.timeout)
     try {
       const response = await this.fetcher("./api/models/status", { signal: request.signal, cache: "no-store" })
       if (!this.active || generation !== this.generation || request.signal.aborted) return
@@ -79,7 +82,7 @@ export class ModelStatusFeed {
         if (this.active && displayGeneration === this.displayGeneration) {
           this.publish({ status: "stale", data: null, error: "" })
         }
-      }, 1500)
+      }, this.timing.stale)
     } catch (error) {
       if (this.active && generation === this.generation) {
         this.displayGeneration++
@@ -90,7 +93,7 @@ export class ModelStatusFeed {
     } finally {
       this.cancel(timeout)
       if (generation === this.generation) this.request = null
-      if (this.active && generation === this.generation) this.poll = this.later(() => this.load(), 1000)
+      if (this.active && generation === this.generation) this.poll = this.later(() => this.load(), this.timing.interval)
     }
   }
 }

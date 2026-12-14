@@ -6,10 +6,10 @@ const sample = JSON.parse(await readFile(new URL("../web/data/system-monitor.sam
 const local = { ...sample, mode: "local-runtime" }
 const flush = async () => { for (let n = 0; n < 10; n++) await Promise.resolve() }
 
-function fixture(mode = "local", ignoresAbort = false) {
+function fixture(mode = "local", ignoresAbort = false, bluetooth = false) {
   let now = 0, id = 0
   const timers = new Map(), requests = [], states = []
-  const feed = new MonitorFeed({ mode, publish: (state) => states.push(state), clock: () => now,
+  const feed = new MonitorFeed({ mode, bluetooth, publish: (state) => states.push(state), clock: () => now,
     schedule: (fn, delay) => { const key = ++id; timers.set(key, { fn, time: now + delay }); return key },
     cancel: (key) => timers.delete(key),
     fetcher: (url, options) => new Promise((resolve, reject) => {
@@ -19,6 +19,11 @@ function fixture(mode = "local", ignoresAbort = false) {
   })
   return { feed, requests, states, timers,
     reply: async (raw = local, ok = true) => { requests.at(-1).resolve({ ok, json: async () => raw }); await flush() },
+    replyAfter: async (ms, raw = local) => {
+      now += ms
+      requests.at(-1).resolve({ ok: true, json: async () => raw })
+      await flush()
+    },
     advance: async (ms) => {
       now += ms
       for (const [key, timer] of [...timers]) if (timer.time <= now && timers.delete(key)) timer.fn()
@@ -50,6 +55,27 @@ assert.equal(live.requests.at(-1).signal.aborted, true)
 assert.equal(live.states.at(-1).status, "unavailable")
 live.feed.stop()
 assert.equal(live.timers.size, 0)
+
+// 1.5 s Bluetooth replies stay current; the Wi-Fi lease expires between them.
+for (const bluetooth of [false, true]) {
+  const link = fixture("local", false, bluetooth)
+  link.feed.start()
+  await link.replyAfter(1500)
+  await link.advance(bluetooth ? 3000 : 2000)
+  assert.equal(link.requests.length, 2)
+  await link.advance(1000)
+  if (bluetooth) assert.equal(link.states.at(-1).status, "current")
+  else assert.equal(link.states.at(-1).error, "System activity is out of date.")
+  link.feed.stop()
+}
+const ble = fixture("local", false, true)
+ble.feed.start()
+await ble.advance(11999)
+assert.equal(ble.requests[0].signal.aborted, false)
+await ble.advance(1)
+assert.equal(ble.requests[0].signal.aborted, true)
+assert.equal(ble.states.at(-1).error, "System activity could not be refreshed.")
+ble.feed.stop()
 
 // A local source must never turn a synthetic sample into live state.
 const wrong = fixture()
