@@ -58,6 +58,7 @@ try:
 except ImportError:
   fill_glow = None
 
+NO_SETTLE = np.zeros(SAMPLES)
 START_WEIGHT = smooth(PHASE / .024)
 RETURN_WEIGHT = smooth((PHASE - .90) / .10)
 
@@ -105,6 +106,11 @@ class Sweep:
     dock = np.clip((head - 2.55) / 0.45, 0., 1.)
     head += 0.45 * dock**2 * (1 - dock) * (3 - 2 * dock)
     age = head - PHASE
+    if head < 1:
+      # Before the first wrap, untouched samples have zero alpha and none have settled.
+      heat = smooth(age / .036) * (1 - smooth(age / TAIL))
+      self._paint(heat, NO_SETTLE, smooth(age / .018) * START_WEIGHT, background)
+      return
     last = age >= 2
     behind = np.where(last, age - 2, age % 1)
     incoming = (age >= 1) * RETURN_WEIGHT
@@ -488,7 +494,8 @@ class StatusEdge:
         for dest, solid_idx, partial_idx, solid_phase, partial_phase, coverage, pixels in tiles:
           flat = pixels.reshape(-1, 4)
           if tint is None:
-            flat[solid_idx, :3] = self.sweep.pixels[solid_phase, :3]
+            # Opaque samples can be gathered as whole RGBA words without scattering three channels.
+            flat.view(np.uint32).ravel()[solid_idx] = self.sweep.pixels.view(np.uint32).ravel()[solid_phase]
             flat[partial_idx, :3] = np.rint(self.sweep.pixels[partial_phase, :3] * coverage)
           else:
             flat[solid_idx, :3] = tint.r, tint.g, tint.b

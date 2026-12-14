@@ -201,6 +201,9 @@ class OnroadView:
       self.uniden = UnidenWidget(fonts)
     else:
       self.compact_hud = CompactHudRenderer(fonts, asset_directory)
+      # The live software framebuffer can skip the transparent interior on each sign pass.
+      if camera_layer is not None and getattr(getattr(rl, "cpu", None), "software", False):
+        self.compact_hud._speed_limit_widget.shapes.split_outline = True
       self.compact_sidebar = MiciSidebarWidgets(fonts)
       self.personality = self.compact_sidebar.personality
       self._fade_path = asset_directory / "icons_mici/onroad/onroad_fade.png"
