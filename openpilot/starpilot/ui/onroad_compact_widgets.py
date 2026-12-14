@@ -215,24 +215,48 @@ class MiciSidebarWidgets:
     self._confidence_filter = FirstOrderFilter(-0.5, 0.5, 1 / gui_app.target_fps)
     self._cue = self._cue_start = self._moon = self._curve_texture = self._lead_texture = None
     self._ball_key = self._ball_start = self._ball_bottom = None
+    self._ball_texture = self._ball_colors = None
     self._confidence_drive_frame: int | None = None
     self._confidence_stamp_ns: int | None = None
 
-  def render(self, rect: rl.Rectangle, state: OnroadState, *, widget=None) -> None:
-    sidebar = rl.Rectangle(rect.x + rect.width - 60, rect.y, 60, rect.height)
-    if widget is None:
-      rl.draw_rectangle(int(sidebar.x), int(sidebar.y), int(sidebar.width), int(sidebar.height), rl.BLACK)
+  # Operation Redshift places art independently of the original 60 × 80 touch cells.
+  @staticmethod
+  def background(state):
+    if state.alert.critical or state.alert.size == AlertSize.FULL:
+      return
+    if not any(placement(state.customization, "compact", k)["enabled"] and placement(state.customization, "compact", k)["x"] == 476
+               for k in ("model_confidence", "conditional_mode", "following_distance")):
+      return
+    rl.draw_rectangle_rounded(rl.Rectangle(474, 15, 46, 210), .92, 14, rl.Color(6, 10, 18, 186))
+    for y in (82, 153):
+      rl.draw_line(484, y, 510, y, rl.Color(244, 248, 255, 73))
+
+  def render(self, rect: rl.Rectangle, state: OnroadState, *, widget=None, sprite=False) -> None:
+    if state.alert.critical or state.alert.size == AlertSize.FULL:
+      return
     for key, render in (("model_confidence", self._confidence_ball), ("conditional_mode", self._conditional),
                         ("following_distance", self._personality)):
       if widget is not None and key != widget:
         continue
       position = placement(state.customization, "compact", key)
-      if not position["enabled"] or (position["x"] < sidebar.x and state.alert.size != AlertSize.NONE and not is_lane_change_notice(state.alert)):
+      if not position["enabled"] or (position["x"] < 476 and state.alert.size != AlertSize.NONE and not is_lane_change_notice(state.alert)):
         continue
       bounds = rl.Rectangle(position["x"], position["y"], 60, 80)
-      if key != "following_distance":
-        draw_widget_frame(bounds, state.customization, "compact", key)
-      render(bounds, state)
+      floated = not sprite and rl.is_window_ready() and position["x"] == 476 and position["y"] in (0, 80, 160)
+      if floated:
+        y = {0: 51, 80: 117, 160: 191}[position["y"]]
+        scale = .78 if key == "conditional_mode" and self._cue_name(state) == "lead" else .89
+        rl.rl_push_matrix()
+        rl.rl_translatef(497, y, 0)
+        rl.rl_scalef(scale, scale, 1)
+        rl.rl_translatef(-506, -position["y"] - 40, 0)
+      try:
+        if key != "following_distance":
+          draw_widget_frame(bounds, state.customization, "compact", key)
+        render(bounds, state)
+      finally:
+        if floated:
+          rl.rl_pop_matrix()
 
   def render_personality(self, rect: rl.Rectangle, state: OnroadState) -> None:
     position = placement(state.customization, "compact", "following_distance")
@@ -331,6 +355,9 @@ class MiciSidebarWidgets:
     rl.draw_texture_ex(self._moon, rl.Vector2(int(rect.x + rect.width/2 - 20), int(rect.y + rect.height/2 - 20)), 0., 1., rl.WHITE)
 
   def close(self):
+    if self._ball_texture is not None and rl.is_window_ready():
+      rl.unload_texture(self._ball_texture)
+    self._ball_texture = self._ball_colors = None
     if self._moon is not None and rl.is_window_ready():
       rl.unload_texture(self._moon)
     self._moon = None
@@ -372,9 +399,19 @@ class MiciSidebarWidgets:
         t = t*t*(3-2*t)
         bottom = rl.color_lerp(self._ball_origin, bottom, t)
     self._ball_bottom = bottom
-    rl.draw_rectangle_gradient_v(int(center_x - radius), int(center_y - radius), 2 * radius, 2 * radius, top, bottom)
-    outer = math.ceil(radius * math.sqrt(2)) + 1
-    rl.draw_ring(rl.Vector2(int(center_x), int(center_y)), radius, outer, 0, 360, 20, rl.BLACK)
+    colors = (top.r, top.g, top.b), (bottom.r, bottom.g, bottom.b)
+    if self._ball_texture is None:
+      size = 2 * radius
+      self._ball_texture = rl.load_texture_from_image(rl.Image(None, size, size, 1, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8))
+      rl.set_texture_filter(self._ball_texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+      self._ball_pixels = np.empty((size, size, 4), dtype=np.uint8)
+      axis = np.arange(size) + .5 - radius
+      self._ball_pixels[:, :, 3] = np.rint(255 * np.clip(radius + .5 - np.hypot(axis, axis[:, None]), 0, 1))
+    if colors != self._ball_colors:
+      self._ball_pixels[:, :, :3] = np.linspace(*colors, 2 * radius)[:, None, :]
+      rl.update_texture(self._ball_texture, self._ball_pixels)
+      self._ball_colors = colors
+    rl.draw_texture(self._ball_texture, int(center_x - radius), int(center_y - radius), rl.WHITE)
 
   def _chill_icon(self, rect: rl.Rectangle) -> None:
     draw_moon(rl.Rectangle(rect.x + rect.width / 2 - 21, rect.y + rect.height / 2 - 21, 42, 42))

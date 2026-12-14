@@ -62,11 +62,12 @@ class TestOnroadBorder(unittest.TestCase):
          patch.object(clip, 'end_scissor_mode') as end, \
          patch.object(onroad_border.rl, 'is_window_ready', return_value=True), patch.object(edge, 'draw_solid') as draw:
       edge.draw(rect, 16, stroke, base, False, halves=halves)
-    self.assertEqual([call.args for call in begin.call_args_list], [(0, 0, 238, 240), (238, 0, 238, 240)])
+    self.assertEqual([call.args for call in begin.call_args_list], [(0, 0, 268, 240), (268, 0, 268, 240)])
     self.assertEqual(end.call_count, 2)
     self.assertEqual([call.args[-1] for call in draw.call_args_list], [onroad_border.BLINDSPOT_RED, base])
     self.assertTrue(all(call.args[0] is rect and call.args[3] == stroke for call in draw.call_args_list))
 
+  # Operation Redshift keeps the outside arc fixed at every stroke width.
   def test_compact_outer_arc_fits_the_road_at_every_galaxy_width(self):
     for doc, expected in (({}, 6), ({"borderWidth": 80}, 6), ({"borderWidth": 100}, 7)):
       self.assertEqual(onroad_border.compact_border(doc)[1], expected)
@@ -75,7 +76,7 @@ class TestOnroadBorder(unittest.TestCase):
       outer_radius = min(rect.width, rect.height) * onroad_border.compact_roundness(stroke) / 2 + stroke
       self.assertAlmostEqual(outer_radius, 36.5333333, places=5)
       self.assertEqual((rect.x - stroke, rect.y - stroke, rect.x + rect.width + stroke, rect.y + rect.height + stroke),
-                       (0, 0, 476, 240))
+                       (0, 0, 536, 240))
 
   def test_stale_or_invalid_car_clears_visual_signal(self):
     ui = vehicle_ui(self.enterContext(TemporaryDirectory()),

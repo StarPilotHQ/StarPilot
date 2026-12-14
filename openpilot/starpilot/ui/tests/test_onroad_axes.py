@@ -739,7 +739,8 @@ class TestOnroadAxes(unittest.TestCase):
           view.background_layer = None
           view.projection_viewport = None
           view._corner_cache = Mock()
-          view._fade = Mock()
+          # Operation Redshift stretches the existing fade over the new camera rectangle.
+          view._fade = Mock(width=476, height=240)
           view.current_speed = Mock()
           view.steering_wheel = Mock()
           view.compact_hud = Mock()
@@ -747,7 +748,7 @@ class TestOnroadAxes(unittest.TestCase):
           with patch.object(onroad.clip, "begin_scissor_mode"), patch.object(onroad.clip, "end_scissor_mode"), \
                patch.object(onroad.rl, "draw_rectangle_rec"), patch.object(onroad.rl, "draw_rectangle_gradient_v"), \
                patch.object(onroad.rl, "draw_rectangle_lines_ex"), patch.object(onroad.rl, "draw_rectangle"), \
-               patch.object(onroad.rl, "draw_texture_ex"), patch.object(onroad.StatusEdge, "draw") as border, \
+               patch.object(onroad.rl, "draw_texture_pro"), patch.object(onroad.StatusEdge, "draw") as border, \
                patch.object(onroad, "render_corner_hint"), patch.object(onroad, "draw_top_scrim") as top_scrim, \
                patch.object(onroad.horizon, "draw_art") as horizon_art, \
                patch.object(view, "_slc_actions"):

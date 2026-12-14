@@ -396,7 +396,7 @@ class OnroadView:
           submit("following_distance", lambda: self.compact_sidebar.render_personality(rl.Rectangle(0, 0, 536, 240), state))
         else:
           for key in RAIL_WIDGETS:
-            submit(key, lambda key=key: self.compact_sidebar.render(rl.Rectangle(0, 0, 536, 240), state, widget=key))
+            submit(key, lambda key=key: self.compact_sidebar.render(rl.Rectangle(0, 0, 536, 240), state, widget=key, sprite=only_widget is not None))
     if monitor := getattr(self, "driver_monitor_layer", None):
       submit("driver_monitor", lambda: monitor(content, state))
     submit(MODE_WIDGET, lambda: self._driving_mode(state, (width - 1860) / 2 if large else 0))
@@ -541,7 +541,9 @@ class OnroadView:
   def _compact(self, state: OnroadState) -> None:
     state = self._boost_state(state, compact_edge_state(state))
     edge_state = compact_edge_state(state) if self.boost_display is not None else state
-    frame = rl.Rectangle(0, 0, 476, 240)
+    # Operation Redshift keeps the camera and path together while preserving saved HUD positions.
+    frame = rl.Rectangle(0, 0, 536, 240)
+    hud = rl.Rectangle(0, 0, 476, 240)
     driver_camera = state.appearance.camera_view == CameraViewChoice.DRIVER or state.reverse_driver_camera
     stock_layer = getattr(self, "stock_confidence_layer", None)
     source_ns = state.stock_confidence_source_stamp_ns if state.stock_confidence_source_fresh else None
@@ -562,38 +564,34 @@ class OnroadView:
       self._stock_confidence_last_source_ns = None
     color = displayed_edge_color(edge_state)
     rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
-    clip.begin_scissor_mode(0, 0, 476, 240)
+    clip.begin_scissor_mode(0, 0, 536, 240)
     try:
       if self.camera_layer is not None and state.camera_available:
         self.camera_layer(frame, state)
       elif self.background_layer is not None:
         self.background_layer(frame, state)
-      ordered = bool(state.customization.get("widgetOrder", {}).get("compact"))
+      ordered = state.customization.get("widgetOrder", {}).get("compact")
+      fade = self._prepare_compact_fade()
+      rl.draw_texture_pro(fade, rl.Rectangle(0, 0, fade.width, fade.height), frame, rl.Vector2(0, 0), 0, rl.WHITE)
+      if not driver_camera and not use_stock and ordered != ["backdrop"]:
+        self.compact_sidebar.background(state)
       if ordered:
-        fade = self._prepare_compact_fade()
-        rl.draw_texture_ex(fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
-        clip.end_scissor_mode()
-        clip.begin_scissor_mode(0, 0, 536, 240)
-        self._ordered_widgets(frame, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None)
-        clip.end_scissor_mode()
-        clip.begin_scissor_mode(0, 0, 476, 240)
+        self._ordered_widgets(hud, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None)
         if self.extra_overlays is not None:
-          self.extra_overlays(frame, state)
+          self.extra_overlays(hud, state)
       else:
-        fade = self._prepare_compact_fade()
-        rl.draw_texture_ex(fade, rl.Vector2(0, 0), 0, 1, rl.WHITE)
         if state.alert.size == AlertSize.NONE and not driver_camera:
           self.compact_hud.render(state)
           if placement(state.customization, "compact", "torque_bar")["enabled"]:
-            self.torque_bar.render(frame, state, 536)
+            self.torque_bar.render(hud, state, 536)
           if state.stopped_duration_s is not None:
             self._stopped_timer(state, state.stopped_duration_s)
         elif not driver_camera and compact_wheel_warning(state):
           self.compact_hud.render_steering_wheel(state)
         if self.extra_overlays is not None:
-          self.extra_overlays(frame, state)
+          self.extra_overlays(hud, state)
         if monitor_layer := getattr(self, "driver_monitor_layer", None):
-          monitor_layer(frame, state)
+          monitor_layer(hud, state)
       if not ordered:
         self.navigation.render(state)
         self.navigation.render_chip(state)
@@ -608,19 +606,19 @@ class OnroadView:
         render_rear_fog(state, "compact")
       if not ordered and not driver_camera and state.appearance.camera_view != CameraViewChoice.NONE and \
          (pip_layer := self._legacy_pip_layer(state)) is not None:
-        pip_layer(frame, state)
-      self.alert.render(frame, state.alert, signal_direction=direction)
+        pip_layer(hud, state)
+      self.alert.render(frame if state.alert.critical or state.alert.size == AlertSize.FULL else hud, state.alert, signal_direction=direction)
     finally:
       clip.end_scissor_mode()
     self._preview_badge(state)
-    if not driver_camera and not state.customization.get("widgetOrder", {}).get("compact"):
+    if not driver_camera and not ordered and not state.alert.critical and state.alert.size != AlertSize.FULL:
       rail = rl.Rectangle(0, 0, 536, 240)
       if use_stock:
         stock_layer(rail, state)
         self.compact_sidebar.render_personality(rail, state)
       else:
         self.compact_sidebar.render(rail, state)
-    clip.begin_scissor_mode(0, 0, 476, 240)
+    clip.begin_scissor_mode(0, 0, 536, 240)
     try:
       border, stroke = compact_border(state.customization)
       rl.draw_rectangle_lines_ex(frame, stroke, rl.BLACK)

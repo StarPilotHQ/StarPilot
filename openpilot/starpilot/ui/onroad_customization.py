@@ -145,9 +145,13 @@ for profile, sizes in DM_SIZES.items():
 LEGACY_WIDGETS = {"large": {"current_speed", "cruise_limits", "steering_wheel", "following_distance"},
                   "compact": {"max_speed", "speed_limit", "steering_wheel"}}
 DM_WIDGETS = {profile: keys | {"driver_monitor"} for profile, keys in LEGACY_WIDGETS.items()}
+# Operation Redshift moves the default center by half the former rail without resizing the arc.
+COMPACT_TORQUE_SHIFT = (PROFILES["compact"]["width"] - PROFILES["compact"]["bounds"]["width"]) // 2
 for _profile, _data in PROFILES.items():
   _bounds = _data["bounds"]
   _x, _y, _width, _height = maximum_footprint(_bounds["x"], _bounds["y"], _bounds["width"], _bounds["height"], _data["width"])
+  if _profile == "compact":
+    _x += COMPACT_TORQUE_SHIFT
   _data["widgets"]["torque_bar"] = {
     **_widget("Torque bar", "torque_bar", _width, _height, _x, _y), "layer": "underlay",
     "note": "Torque command or lateral-acceleration demand. Full width reflects the configured display scale."}

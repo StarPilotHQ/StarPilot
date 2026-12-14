@@ -92,10 +92,10 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                 </clipPath></defs>
                 <rect v-if="!projection" width="100%" height="100%" fill="black" />
                 <g :clip-path="projection ? undefined : 'url(#gx-road-corners)'">
-                <rect width="100%" height="100%" fill="#252b32" />
+                <rect width="100%" height="100%" :fill="state.profile === 'compact' ? '#000' : '#252b32'" />
                 <polygon :points="roadPoints([[0,1],[.4,.45],[.55,.45],[.83,1]])" fill="#303943" />
                 <defs><linearGradient id="layout-road-gradient" gradientUnits="userSpaceOnUse" x1="0" :y1="profile.bounds.y" x2="0" :y2="profile.bounds.y + profile.bounds.height">
-                  <stop v-for="stop in roadGradient" :key="stop.offset" :offset="stop.offset" :stop-color="stop.color" :stop-opacity="stop.alpha" />
+                  <stop v-for="stop in (state.profile === 'compact' && roadMode === 'color' ? [...roadGradient].reverse() : roadGradient)" :key="stop.offset" :offset="stop.offset" :stop-color="stop.color" :stop-opacity="stop.alpha" />
                 </linearGradient></defs>
                 <defs><linearGradient id="layout-edge-gradient" gradientUnits="userSpaceOnUse" x1="0" :y1="profile.bounds.y" x2="0" :y2="profile.bounds.y + profile.bounds.height">
                   <stop offset="0" :stop-color="roadColors.pathEdge.slice(0,7)" stop-opacity="0" />
@@ -108,8 +108,9 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                 <path v-for="(line,index) in [[[.16,1],[.43,.45]],[[.71,1],[.52,.45]],[[.02,1],[.38,.45]],[[.85,1],[.57,.45]]]" :key="'road-line-'+index"
                   :d="'M'+roadPoints(line).replace(' ', ' L')"
                   :stroke="state.profile === 'compact' && index < 2 ? (roadStyle.pathEdge || '#00ff40ff') : roadColors.laneLines"
-                  opacity=".7" :stroke-width="state.profile === 'compact' ? 2 : 5" />
-                <rect v-if="!projection && !expandedRoad" :x="state.profile === 'large' ? 1860 : 476" y="0" :width="state.profile === 'large' ? 300 : 60" :height="profile.height" fill="#090c10" />
+                  opacity=".7" :stroke-width="state.profile === 'compact' ? 1 : 5" />
+                <image v-if="state.profile === 'compact'" href="./assets/onroad_fade.png" width="536" height="240" preserveAspectRatio="none" />
+                <rect v-if="!projection && !expandedRoad && state.profile === 'large'" x="1860" y="0" width="300" :height="profile.height" fill="#090c10" />
                 <g v-if="!projection && state.profile === 'large' && !expandedRoad" aria-hidden="true" pointer-events="none">
                   <g v-for="(sample, index) in [{label:'ACCEL',value:'1.08 ft/s²',accent:'#ffffff'}, {label:'STEER DELAY',value:'0.15000',accent:'#3b82f6'}, {label:'FRICTION',value:'0.12000',accent:'#22c55e'}, {label:'LAT ACCEL',value:'2.50000',accent:'#3b82f6'}, {label:'LATERAL %',value:'78.00%',accent:'#ffffff'}, {label:'TORQUE %',value:'42%',accent:'#ffffff'}, {label:'CHESTNUT',value:'',accent:'#ffffff'}]" :key="sample.label" :transform="'translate(1873 ' + (24 + index * 150) + ')'">
                     <rect width="275" height="126" rx="16" fill="#000000" stroke="#ffffff55" stroke-width="2" />
@@ -128,6 +129,11 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   :width="projection ? roadBounds.width : borderFrame.width - borderStroke"
                   :height="projection ? profile.bounds.height : profile.height - 2 * borderInset"
                   :rx="projection ? 61 : borderFrame.radius - borderInset" fill="none" :stroke="fallbackBorderStops ? 'url(#gx-fallback-border)' : sceneBorder" :stroke-width="borderStroke" />
+                <!-- Operation Redshift shares a rail between native and fallback previews. -->
+                <g v-if="state.profile === 'compact' && renderWidgets.some(w => railTransform(w.id))" pointer-events="none">
+                  <rect x="474" y="15" width="46" height="210" rx="21" fill="#060a12" fill-opacity=".73" />
+                  <path d="M484 82.5H510 M484 153.5H510" stroke="#f4f8ff" stroke-opacity=".29" />
+                </g>
                 <rect v-if="!projection" class="gx-layout__widget" role="button" tabindex="0" style="cursor: pointer"
                   :class="{'is-editing': state.inspectorPanel === 'border'}" aria-label="Edit Screen Border"
                   :aria-pressed="state.inspectorPanel === 'border'" :x="borderInset" :y="borderInset"
@@ -135,7 +141,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   :height="profile.height - 2 * borderInset" :rx="projection ? 61 : borderFrame.radius - borderInset"
                   fill="none" stroke="transparent" :stroke-width="state.profile === 'compact' ? 16 : 48"
                   @pointerdown.stop @click="openBorderEditor" @keydown.enter.prevent="openBorderEditor" @keydown.space.prevent="openBorderEditor" />
-                <rect v-if="state.showEditingAids && (projection || state.inspectorPanel !== 'border')" :rx="projection ? 0 : borderFrame.radius - roadBounds.x" pointer-events="none" :x="roadBounds.x" :y="roadBounds.y" :width="roadBounds.width" :height="roadBounds.height" fill="none" stroke="#8495a855" stroke-width="2" stroke-dasharray="8 8" />
+                <rect v-if="state.showEditingAids && (projection || state.inspectorPanel !== 'border')" :rx="projection ? 0 : borderFrame.radius - roadBounds.x" pointer-events="none" :x="roadBounds.x" :y="roadBounds.y" :width="state.profile === 'compact' ? profile.width : roadBounds.width" :height="roadBounds.height" fill="none" stroke="#8495a855" stroke-width="2" stroke-dasharray="8 8" />
                 <g v-if="!projection && state.showFavoriteZones && state.showEditingAids" aria-hidden="true" pointer-events="none">
                   <g v-if="state.profile === 'large'">
                     <g v-for="zone in quickSelectShelves" :key="zone.id">
@@ -183,7 +189,7 @@ export const ONROAD_LAYOUT_TEMPLATE = `
                   @pointerdown="startDrag(widget.id, $event)">
                   <template v-if="widget.hitBands"><rect v-for="band in widget.hitBands" :key="band.x" class="gx-layout__hit" v-bind="band" fill="transparent" /></template>
                   <rect v-else class="gx-layout__hit" :y="-(widget.visualInsetTop || 0)" :width="widget.width" :height="widget.height + (widget.visualInsetTop || 0) + (widget.visualInsetBottom || 0)" fill="transparent" />
-                  <LayoutWidgetPreview :widget="widget" pointer-events="none" :palette="widgetColors(widget.id)" :profile="state.profile" :scene="state.scene" :clock24-hour="!!state.draft.clock24Hour" :native="profile.runtimePreviewWidgets?.includes(widget.id)" :art="layers.art" />
+                  <LayoutWidgetPreview :widget="widget" pointer-events="none" :palette="widgetColors(widget.id)" :profile="state.profile" :scene="state.scene" :clock24-hour="!!state.draft.clock24Hour" :native="profile.runtimePreviewWidgets?.includes(widget.id)" :art="layers.art" :transform="railTransform(widget.id)" />
                   <rect class="gx-layout__selection" v-bind="widget.outline" fill="none" stroke="#b799ff" :stroke-width="state.profile === 'large' ? 5 : 1.5" stroke-dasharray="6 4" />
                   <g v-if="widget.box && state.selected === widget.id && editable" class="gx-layout__resize" role="button" :aria-label="'Resize ' + widget.label"
                     :transform="'translate(' + widget.width + ' ' + widget.height + ')'" @pointerdown="startResize(widget.id, $event)">

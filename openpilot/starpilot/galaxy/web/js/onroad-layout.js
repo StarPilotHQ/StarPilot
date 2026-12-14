@@ -1,3 +1,4 @@
+import { sheets } from './compact-sheets.js'
 import { WikiHelp } from './wiki-help.js'
 import { GxCollapse } from './disclosure.js'
 import { ONROAD_LAYOUT_TEMPLATE } from "./onroad-layout-template.js"
@@ -202,7 +203,11 @@ export const LayoutWidgetPreview = {
     googleMap() { return navLook.map === "google" },
     googleRoutes() { return navLook.routes === "google" },
     roadNameSize() { return Math.max(18, Math.min(this.widget.width, this.widget.height) * .075) },
-    sprite() { return this.art?.url && previewSprite(this.widget, this.art.sprites?.sprites?.[this.widget.id]) },
+    sheet() {
+      if (this.art?.url || this.profile !== 'compact') return this.art
+      return sheets[this.scene] || (this.scene === 'general' ? sheets.engaged : undefined)
+    },
+    sprite() { return this.sheet?.url && previewSprite(this.widget, this.sheet.sprites?.sprites?.[this.widget.id]) },
   },
   methods: {
     unidenSignal: signalColor,
@@ -221,7 +226,7 @@ export const LayoutWidgetPreview = {
         :width="widget.aspectRatio ? widget.width : sprite.width" :height="widget.aspectRatio ? widget.height : sprite.height"
         :viewBox="[sprite.x, sprite.y, sprite.width, sprite.height].join(' ')"
         preserveAspectRatio="xMinYMin meet" data-preview-source="runtime">
-        <image :href="art.url" :width="art.sprites.width" :height="art.sprites.height" />
+        <image :href="sheet.url" :width="sheet.sprites.width" :height="sheet.sprites.height" />
       </svg>
       <g v-else-if="!native" data-preview-source="sketch">
       <template v-if="widget.kind === 'driving_mode_descriptions'">
@@ -660,7 +665,7 @@ export const OnroadLayoutPage = {
     borderInset() { return this.borderStroke / 2 },
     borderFrame() {
       const compact = this.state.profile === "compact"
-      const width = compact ? 476 : this.roadBounds.width + 60
+      const width = compact ? this.profile.width : this.roadBounds.width + 60
       const height = this.profile.height
       const radius = compact ? 36.53333333333333 : (height - 2 * this.borderStroke) * .06 + this.borderStroke
       return {width, height, radius}
@@ -1838,8 +1843,16 @@ export const OnroadLayoutPage = {
       this.state.colorError = ""
       this.state.notice = "This widget’s colors are reset in your draft. Save to apply them."
     },
+    // Operation Redshift uses the same icon centers as the compact renderer.
+    railTransform(id) {
+      if (this.state.profile !== 'compact' || !['model_confidence','conditional_mode','following_distance'].includes(id)) return
+      const {x,y} = this.layout[id]
+      if (x !== 476 || ![0,80,160].includes(y)) return
+      const scale = id === 'conditional_mode' && this.state.scene === 'cem_lead' ? .78 : .89
+      return 'translate(21 ' + ({0:51,80:37,160:31})[y] + ') scale(' + scale + ') translate(-30 -40)'
+    },
     roadPoints(points) {
-      const r = this.roadBounds
+      const r = this.state.profile === 'compact' ? {...this.roadBounds,width:this.profile.width} : this.roadBounds
       return points.map(([x, y]) => (r.x + x * r.width) + ',' + (r.y + y * r.height)).join(' ')
     },
     roadLabel(id) {
