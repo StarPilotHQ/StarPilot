@@ -1034,6 +1034,45 @@ def _matrix_array(matrix: _CMatrix) -> np.ndarray:
   return np.frombuffer(matrix, dtype=np.float32).reshape(4, 4).astype(np.float64)
 
 
+@lru_cache(maxsize=8)
+def _fan_triangles(starts: tuple) -> tuple[np.ndarray, np.ndarray]:
+  """Each convex face's fan as triangles: (T, 3) vertex indices and (T,) the face each came from, in face order."""
+  corners, faces = [], []
+  for f, (a, b) in enumerate(zip(starts, starts[1:], strict=False)):
+    for v in range(a + 1, b - 1):
+      corners.append((a, v, v + 1))
+      faces.append(f)
+  return np.array(corners, dtype=np.intp).reshape(-1, 3), np.array(faces, dtype=np.intp)
+
+
+def _draw_triangles(gpu, positions: np.ndarray, colors: np.ndarray) -> None:
+  """A triangle list in screen pixels, in one draw call, in order over what is already drawn."""
+  if not len(positions):
+    return
+  _raw.rlDrawRenderBatchActive()
+  modelview, outer = _matrix_array(_raw.rlGetMatrixModelview()), _matrix_array(_raw.rlGetMatrixTransform())
+  if np.allclose(outer, modelview):
+    outer = np.eye(4)
+  mvp = np.ascontiguousarray(_matrix_array(gpu.projection()) @ modelview @ outer, dtype=np.float32)
+  buffers = gpu.upload(positions, colors)
+  gpu.enable_shader(gpu.shader_id())
+  gpu.texture_slot(0)
+  gpu.enable_texture(gpu.default_texture())
+  slot = ctypes.c_int(0)
+  gpu.uniform(gpu.loc_texture, ctypes.byref(slot), gpu.UNIFORM_INT, 1)
+  gpu.uniform(gpu.loc_color, (ctypes.c_float * 4)(1.0, 1.0, 1.0, 1.0), gpu.UNIFORM_VEC4, 1)
+  try:
+    gpu.uniform_matrix(gpu.loc_mvp, _CMatrix.from_buffer_copy(mvp))
+    gpu.bind(buffers)
+    gpu.draw_arrays(0, buffers[3])
+    gpu.disable_vao()
+    gpu.disable_vbo()
+  finally:
+    gpu.disable_texture()
+    gpu.disable_shader()
+    gpu.release(buffers)
+
+
 def _begin_ground(view: bem.ViewParams) -> _CMatrix:
   """Make raylib project the ground plane: until _end_ground, every 2D shape drawn (in meters, x forward, y right)
   lands on the road as the camera sees it. Returns the modelview to restore.
@@ -4164,9 +4203,33 @@ class BirdsEyeRenderer(Widget):
     for alpha, _ in self._object_cars:
       a = int(round(255 * OBJECT_CAR_ALPHA * alpha * self.opacity / 16) * 16)
       palettes.append(((OBJECT_CAR, a), (LEAD_GLASS, a), (LEAD_LIGHT, a)))
-    cars, _ = self._cars(view, poses, _car_mesh(LEAD_LENGTH, LEAD_WIDTH, fine=False), palettes)
+    mesh = _car_mesh(LEAD_LENGTH, LEAD_WIDTH, fine=False)
+    gpu = _gpu()
+    if gpu is not None:
+      positions, colors = self._car_triangles(view, poses, mesh, palettes)
+      _draw_triangles(gpu, positions, colors)
+      return
+    cars, _ = self._cars(view, poses, mesh, palettes)
     for ops in cars:
       _run(ops)
+
+  @staticmethod
+  def _car_triangles(view, poses, mesh: CarMesh, palettes) -> tuple[np.ndarray, np.ndarray]:
+    """The faces _cars would draw, as one triangle list in the same order: (N, 3) pixel positions and (N, 4) colours."""
+    screen, visible, shade = BirdsEyeRenderer._car_frames(view, poses, mesh)
+    corners, faces = _fan_triangles(mesh.starts)
+    parts = np.asarray(mesh.parts)
+    table = np.array([[(*rgb, a) for rgb, a in palette] for palette in palettes], dtype=np.float64)  # (C, 3, 4)
+    face_rgba = table[:, parts]
+    k = np.where(parts == LIGHT, 1.0, np.round(shade * 64) / 64)
+    rgb = np.floor(np.minimum(255.0, face_rgba[:, :, :3] * k[:, :, None]))
+    alpha = np.clip(np.round(face_rgba[:, :, 3]), 0, 255)
+    shown = (visible & (face_rgba[:, :, 3] > 0))[:, faces]
+    cars, triangles = np.nonzero(shown)
+    positions = np.zeros((cars.size, 3, 3), dtype=np.float32)
+    positions[:, :, :2] = screen[cars[:, None], corners[triangles]]
+    colors = np.concatenate((rgb, alpha[:, :, None]), axis=2)[cars, faces[triangles]].astype(np.uint8)
+    return positions.reshape(-1, 3), np.repeat(colors, 3, axis=0)
 
   def _object_markers(self, rect, view) -> None:
     """People, cyclists, traffic lights and stop signs the detector found, standing where it put them."""

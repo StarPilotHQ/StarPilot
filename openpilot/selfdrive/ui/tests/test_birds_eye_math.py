@@ -927,3 +927,26 @@ def test_map_tiles_reuse_their_ops_and_place_each_tile_by_cpu_transform(monkeypa
   assert ran[2] is not ran[0] and ran[2][0][3] is not ran[0][0][3], 'a new alpha rebuilds it'
   view._map_tiles([], 1.5, 0.1, 300.0)
   assert view._tile_ops == {}, 'tiles no longer placed are let go'
+
+
+def test_object_cars_batch_matches_the_per_face_fans():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  view, _ = _renderer_with_scene()
+  params, _ = view._views(RECT, view.view_config())
+  mesh = ber._car_mesh(ber.LEAD_LENGTH, ber.LEAD_WIDTH, fine=False)
+  poses = [(12.0, -3.5, 0.1), (25.0, 3.5, math.pi), (40.0, 0.0, 1.2)]
+  palettes = [((ber.OBJECT_CAR, a), (ber.LEAD_GLASS, a), (ber.LEAD_LIGHT, a)) for a in (240, 128, 0)]
+  cars, _ = view._cars(params, poses, mesh, palettes)
+  want_points, want_colors = [], []
+  for ops in cars:
+    for op in _draw_ops(ops):
+      fan = _op_points(op)
+      color = op[3]
+      for v in range(1, len(fan) - 1):
+        want_points.extend((fan[0], fan[v], fan[v + 1]))
+        want_colors.extend([(color.r, color.g, color.b, color.a)] * 3)
+  positions, colors = view._car_triangles(params, poses, mesh, palettes)
+  assert len(want_points) > 0 and positions.shape == (len(want_points), 3)
+  np.testing.assert_allclose(positions[:, :2], np.array(want_points), atol=1e-4)
+  assert not positions[:, 2].any()
+  np.testing.assert_array_equal(colors, np.array(want_colors, dtype=np.uint8))
