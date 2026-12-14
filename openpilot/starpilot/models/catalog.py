@@ -37,7 +37,7 @@ class ModelEntry:
 BUNDLED = (
   ModelEntry(
     model_id=BUNDLED_CURRENT,
-    name="Crumbly Cheddar",
+    name="Scarab",
     source_sha256=DEFAULT_SMALL_SHA256,
     source_path="openpilot/selfdrive/modeld/models/ch3_driving_tinygrad.pkl",
     compiler_revision="9d0446a4ba8a532c8b674fb6ad795af015cd9dcf",

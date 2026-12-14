@@ -208,6 +208,7 @@ def catalog(root: Path = ROOT) -> dict[str, dict]:
     base.update(validate_manifest(read_json(root / "catalog.json")))
   except (OSError, ValueError, TypeError):
     pass
+  base[DEFAULT_SMALL]["name"] = BY_ID[DEFAULT_SMALL].name
   for mid, artifact in dom_laboratory_catalog().items():
     if mid in base and 'amd' not in base[mid].get('accelerator_artifacts', {}):
       base[mid] = {**base[mid], 'model_lab_eligible': True,
@@ -357,7 +358,7 @@ def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: b
     shipped = True
     small_path = shipped_default()
   if small_path is None:
-    raise ModelError("Shipped Crumbly Cheddar is missing or corrupt; reinstall the validated model package")
+    raise ModelError("Shipped Scarab is missing or corrupt; reinstall the validated model package")
   big_path = verified_artifact(big, entries, root) if big not in ("", BUNDLED_CURRENT) and chestnut_available else None
   allow_big = chestnut_available and big_path is not None
   return RuntimeSelection(small, small_path, entries[small]["version"], big, big_path,

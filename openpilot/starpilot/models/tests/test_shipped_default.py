@@ -32,7 +32,7 @@ def test_legacy_alias_and_missing_selected_artifact_use_cheddar_only(tmp_path, m
 
 def test_missing_or_corrupt_only_shipped_model_refuses_startup(tmp_path, monkeypatch):
   monkeypatch.setattr(manager, "shipped_default", lambda: None)
-  with pytest.raises(manager.ModelError, match="Shipped Crumbly Cheddar is missing or corrupt"):
+  with pytest.raises(manager.ModelError, match="Shipped Scarab is missing or corrupt"):
     manager.resolve_runtime(False, root=tmp_path)
 
 
