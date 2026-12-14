@@ -15,24 +15,26 @@ def _device(thermal="ok", memory=40, cpu=(20, 20, 20, 20)):
   return SimpleNamespace(thermalStatus=thermal, memoryUsagePercent=memory, cpuUsagePercent=list(cpu))
 
 
-def test_heat_memory_busy_cores_and_frame_drops_pause_it():
+def test_heat_memory_busy_cores_and_frame_drops_pause_it(monkeypatch):
+  monkeypatch.setattr(daemon, "_detector_cores", lambda: (4, 5))
   s = daemon.Shedder()
   assert s.check(_device(), SimpleNamespace(frameDropPerc=0.0)) == ""
   assert s.check(_device(thermal="overheated"), None) == "thermal"
   assert s.check(_device(memory=90), None) == "memory"
-  assert s.check(_device(cpu=(10, 10, 10, 100, 100, 100, 100, 100)), None) == "", 'only the little cores it runs on count'
+  assert s.check(_device(cpu=(100, 100, 100, 100, 10, 10, 100, 100)), None) == "", 'only the cores it runs on count'
   assert s.check(None, SimpleNamespace(frameDropPerc=2.0)) == "frame_drops"
 
 
-def test_only_little_cores_held_over_95_for_10_s_pause_it():
+def test_its_own_cores_held_over_95_for_10_s_pause_it(monkeypatch):
+  monkeypatch.setattr(daemon, "_detector_cores", lambda: (1, 2))
   now = [0.0]
   s = daemon.Shedder(clock=lambda: now[0])
-  busy = _device(cpu=(97, 98, 96, 10))
-  assert s.check(_device(cpu=(92, 93, 94, 10)), None) == "", 'the 92% the 3d view keeps them at'
+  busy = _device(cpu=(10, 98, 96, 10))
+  assert s.check(_device(cpu=(99, 93, 94, 10)), None) == "", 'the 92% the 3d view keeps them at'
   assert s.check(busy, None) == ""
   now[0] += 9.0
   assert s.check(busy, None) == ""
-  assert s.check(_device(cpu=(90, 90, 90, 10)), None) == "", 'a dip starts the hold again'
+  assert s.check(_device(cpu=(99, 90, 90, 10)), None) == "", 'a dip starts the hold again'
   now[0] += 1.0
   assert s.check(busy, None) == ""
   now[0] += daemon.CPU_HOLD_S
@@ -52,8 +54,9 @@ def test_a_slower_driving_model_pauses_it():
   assert s.check(None, None) == "model_slower"
 
 
-def test_one_slow_driving_model_frame_turns_it_off_for_the_drive():
-  s = daemon.Shedder()
+def test_slow_driving_model_frames_pause_it_and_repeats_end_the_drive():
+  now = [0.0]
+  s = daemon.Shedder(clock=lambda: now[0])
   for frame in range(daemon.EXEC_BASELINE_SAMPLES):
     s.model_sample(frame, 0.038, inferring=False)
   for frame in range(1000, 1100):
@@ -64,7 +67,24 @@ def test_one_slow_driving_model_frame_turns_it_off_for_the_drive():
   assert s.check(None, None) == "model_spike"
   assert s.readings(None, None)["model_peak_ms"] == 61.0
   s.shed("model_spike")
+  assert s.paused() and not s.off_for_drive, 'the car spikes past 50 ms with the detector off too'
+  now[0] += 60
+  s.shed("model_spike")
+  assert not s.off_for_drive
+  now[0] += 100
+  s.shed("model_spike")
   assert s.off_for_drive and s.paused()
+
+
+def test_spikes_with_the_detector_off_are_counted():
+  s = daemon.Shedder()
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.model_sample(frame, 0.038, inferring=False)
+  s.model_sample(500, 0.0565, inferring=False)
+  s.model_sample(500, 0.0565, inferring=False)
+  s.model_sample(501, 0.040, inferring=False)
+  assert s.check(None, None) == ""
+  assert s.readings(None, None)["model_spikes_detector_off"] == 1
 
 
 def test_a_slower_driver_monitoring_model_pauses_it():
@@ -185,7 +205,8 @@ def test_nothing_that_drives_the_car_reads_the_detector():
   }, users
 
 
-def test_pause_readings_name_what_was_measured():
+def test_pause_readings_name_what_was_measured(monkeypatch):
+  monkeypatch.setattr(daemon, "_detector_cores", lambda: (1, 2))
   s = daemon.Shedder()
   for frame in range(daemon.EXEC_BASELINE_SAMPLES):
     s.model_sample(frame, 0.020, False)
@@ -193,7 +214,7 @@ def test_pause_readings_name_what_was_measured():
     s.model_sample(frame, 0.030, True)
   out = s.readings(_device(thermal="overheated", memory=70, cpu=(30, 60, 90, 0)), SimpleNamespace(frameDropPerc=1.234))
   assert out == {"model_ms": 30.0, "model_peak_ms": 30.0, "model_base_ms": 20.0, "dm_ms": None, "dm_base_ms": None, "thermal": "overheated",
-                 "memory_pct": 70, "little_cpu_pct": 60, "frame_drop_pct": 1.23}
+                 "memory_pct": 70, "little_cpu_pct": 60, "detector_cpu_pct": 75, "frame_drop_pct": 1.23}
   assert daemon.Shedder().readings(None, None) == {"model_ms": None, "model_base_ms": None, "dm_ms": None, "dm_base_ms": None}
 
 
@@ -735,16 +756,6 @@ def test_a_car_like_tail_in_clear_phase_frames_does_not_pause_it():
   for frame in range(1000, 1050):
     s.dm_sample(frame, 0.0267 if frame % 5 == 0 else 0.0155, True, False)
   assert s.check(None, None) == "", 'the car at 15:20 with the detector loaded: 11 of 50 slow, median unchanged'
-
-
-def test_busy_little_cores_slow_the_detector_down():
-  assert daemon._little_cpu(None) == 0.0
-  assert daemon._little_cpu(_device(cpu=(90, 90, 84, 10))) == pytest.approx(88.0)
-  assert daemon.BUSY_LITTLE_PCT < daemon.CPU_LIMIT
-  stats = daemon.RunStats(0.0, interval=60.0)
-  stats.cpu_holds = 3
-  assert stats.report(60.0)["busy_cpu_slots"] == 3
-  assert stats.cpu_holds == 0
 
 
 def test_detector_prefers_online_big_cores():

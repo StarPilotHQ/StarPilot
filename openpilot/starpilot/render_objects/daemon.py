@@ -44,9 +44,7 @@ SHED_WINDOW_S = 600.0
 MAX_FRAME_AGE_NS = 250_000_000
 MEMORY_LIMIT = 85
 CPU_LIMIT = 95
-CPU_HOLD_S = 10.0           # the little cores must stay over CPU_LIMIT this long
-BUSY_LITTLE_PCT = 85        # over this the detector takes at most one camera frame each BUSY_FRAME_S
-BUSY_FRAME_S = 1.0
+CPU_HOLD_S = 10.0           # the detector's own cores must stay over CPU_LIMIT this long
 FRAME_DROP_LIMIT = 1.0      # drivingModelData.frameDropPerc, percent
 EXEC_BASELINE_SAMPLES = 60
 EXEC_WINDOW = 100           # about 5 s of model frames
@@ -402,13 +400,6 @@ class ExecWatch:
     return self.baseline is not None and self.peak > self.baseline + EXEC_SPIKE_S
 
 
-def _little_cpu(device_state) -> float:
-  if device_state is None:
-    return 0.0
-  little = [c for i, c in enumerate(device_state.cpuUsagePercent) if i in LITTLE_CORES]
-  return sum(little) / len(little) if little else 0.0
-
-
 def _ms(seconds: float | None) -> float | None:
   return round(seconds * 1000, 1) if seconds is not None else None
 
@@ -428,6 +419,7 @@ class Shedder:
     self.dm_all = ExecWatch(baseline=0.0)
     self.reason = ""
     self.cpu_since: float | None = None
+    self.idle_spikes: deque[float] = deque()
 
   @property
   def baseline(self) -> float | None:
@@ -437,6 +429,12 @@ class Shedder:
     return self.model.baseline is not None and (self.dm.baseline is not None or self.dm_early.baseline is not None)
 
   def model_sample(self, frame: int, exec_time: float, inferring: bool) -> None:
+    base = self.model.baseline
+    if not inferring and base is not None and frame != self.model._last_frame and exec_time > base + EXEC_SPIKE_S:
+      now = self.clock()
+      self.idle_spikes.append(now)
+      while now - self.idle_spikes[0] > SHED_WINDOW_S:
+        self.idle_spikes.popleft()
     self.model.sample(frame, exec_time, inferring)
 
   def dm_sample(self, frame: int, exec_time: float, inferring: bool, early: bool | None = False) -> None:
@@ -457,8 +455,8 @@ class Shedder:
         return "thermal"
       if device_state.memoryUsagePercent > MEMORY_LIMIT:
         return "memory"
-      little = [c for i, c in enumerate(device_state.cpuUsagePercent) if i in LITTLE_CORES]
-      if little and sum(little) / len(little) > CPU_LIMIT:
+      own = [c for i, c in enumerate(device_state.cpuUsagePercent) if i in _detector_cores()]
+      if own and sum(own) / len(own) > CPU_LIMIT:
         if self.cpu_since is None:
           self.cpu_since = self.clock()
         if self.clock() - self.cpu_since >= CPU_HOLD_S:
@@ -493,10 +491,15 @@ class Shedder:
                  dm_all_over_40=sum(t > 0.040 for t in self.dm_all.recent))
     if self.model.peak:
       out["model_peak_ms"] = _ms(self.model.peak)
+    if self.idle_spikes:
+      out["model_spikes_detector_off"] = len(self.idle_spikes)
     if device_state is not None:
       little = [c for i, c in enumerate(device_state.cpuUsagePercent) if i in LITTLE_CORES]
       out.update(thermal=str(device_state.thermalStatus), memory_pct=int(device_state.memoryUsagePercent),
                  little_cpu_pct=round(sum(little) / len(little)) if little else None)
+      own = [c for i, c in enumerate(device_state.cpuUsagePercent) if i in _detector_cores()]
+      if own:
+        out["detector_cpu_pct"] = round(sum(own) / len(own))
     if model_data is not None:
       out["frame_drop_pct"] = round(float(model_data.frameDropPerc), 2)
     return out
@@ -515,7 +518,9 @@ class Shedder:
       self.history.popleft()
     self.pause_s = min(SHED_S * 2 ** (len(self.history) - 1), SHED_MAX_S)
     self.until = now + self.pause_s
-    if reason == "model_spike" or sum(r == "dm_late" for _, r in self.history) >= SHED_LIMIT:
+    while self.idle_spikes and now - self.idle_spikes[0] > SHED_WINDOW_S:
+      self.idle_spikes.popleft()
+    if any(sum(r == limit for _, r in self.history) >= SHED_LIMIT for limit in ("model_spike", "dm_late")):
       self.off_for_drive = True
 
 
@@ -537,7 +542,6 @@ class RunStats:
     self.drive_holds = 0
     self.health_holds = {}
     self.upload_holds = 0
-    self.cpu_holds = 0
     self.paused_s = 0.0
 
   def run(self, run_s: float, objects: int, age_s: float) -> None:
@@ -558,8 +562,6 @@ class RunStats:
            "run_ms_p50": _ms(runs[len(runs) // 2]) if runs else None, "run_ms_max": _ms(runs[-1]) if runs else None}
     if self.upload_holds:
       out["upload_expired_slots"] = self.upload_holds
-    if self.cpu_holds:
-      out["busy_cpu_slots"] = self.cpu_holds
     if self.health_holds:
       out["health_holds"] = self.health_holds
     if self.drive_holds:
@@ -763,7 +765,6 @@ def _run_detector(pauses) -> None:
   drive_confirmed = False
   was_paused = False
   last_loop = time.monotonic()
-  last_take = 0.0
   channel.clear()
   while True:
     # Wait for the next monitor sample before selecting a new student input.
@@ -922,9 +923,6 @@ def _run_detector(pauses) -> None:
           if not cadence.permits(time.monotonic_ns()):
             stats.pipeline.deferred += 1
             continue
-        if now - last_take < BUSY_FRAME_S and _little_cpu(device_state) > BUSY_LITTLE_PCT:
-          stats.cpu_holds += 1
-          continue
         if client is None:
           client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
         if not client.is_connected() and not client.connect(False):
@@ -940,7 +938,6 @@ def _run_detector(pauses) -> None:
           stats.pipeline.pickup(pickup - pickup_dm, pickup, got, probe)
         if got is None:
           continue
-        last_take = now
         if runner.student:
           width, height, frame_id, eof_ns, received = got
         else:
