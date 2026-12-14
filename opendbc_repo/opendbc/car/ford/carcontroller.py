@@ -51,7 +51,7 @@ LIGHTNING_STOP_TAPER_SPEED = .45  # m/s
 # At 1 mph, decel of 1.73 or less never tripped the ABS soft-stop release; 2.4 always did
 LIGHTNING_STOP_HANDOVER_MAX_DECEL = 1.3
 LIGHTNING_STOP_MAX_DECEL = 2.
-LIGHTNING_PRPL_MIN = -2.  # panda min_gas
+EV_PRPL_MIN = -2.  # panda min_gas
 
 
 def _handover_distance() -> float:
@@ -105,11 +105,12 @@ class LightningStopProfile:
     return self.last
 
 
-# Stock ACC drive 161: the decel bit came on near a -0.44 raw request and released near -0.36, with pre-charge leading
-LIGHTNING_DECEL_ON, LIGHTNING_DECEL_OFF = -.45, -.35
+# Lightning stock ACC: on near -0.44, off near -0.36
+EV_DECEL_ON, EV_DECEL_OFF = -.45, -.35
+FORD_EV_CARS = frozenset({CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_MUSTANG_MACH_E_MK1})
 
 
-class LightningDecelRequest:
+class EvDecelRequest:
   def __init__(self):
     self.active = False
 
@@ -118,9 +119,9 @@ class LightningDecelRequest:
       self.active = False
     elif not coast_allowed:
       self.active = brake_request
-    elif accel_pitch_compensated > LIGHTNING_DECEL_OFF:
+    elif accel_pitch_compensated > EV_DECEL_OFF:
       self.active = False
-    elif accel_pitch_compensated < LIGHTNING_DECEL_ON:
+    elif accel_pitch_compensated < EV_DECEL_ON:
       self.active = True
     return self.active
 
@@ -187,7 +188,7 @@ class CarController(CarControllerBase):
     self.apply_lka_angle_last = 0.
     self.apply_lka_curvature_last = 0.
     self.stop_profile = LightningStopProfile() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
-    self.decel_request = LightningDecelRequest() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
+    self.decel_request = EvDecelRequest() if CP.carFingerprint in FORD_EV_CARS else None
     self.stop_bit = StopBit()
 
   def update(self, CC, CS, now_nanos):
@@ -356,7 +357,7 @@ class CarController(CarControllerBase):
         decel_request = self.decel_request.update(accel_pitch_compensated, coast_allowed=coast_allowed,
                                                   brake_request=self.brake_request, long_active=CC.longActive)
         if CC.longActive and coast_allowed:
-          gas = CarControllerParams.INACTIVE_GAS if decel_request else float(np.clip(accel, LIGHTNING_PRPL_MIN, ACCEL_MAX_TAKEOFF))
+          gas = CarControllerParams.INACTIVE_GAS if decel_request else float(np.clip(accel, EV_PRPL_MIN, ACCEL_MAX_TAKEOFF))
 
       stop_bit = self.stop_bit.update(stopping, CS.out.vEgo, CS.out.standstill)
 

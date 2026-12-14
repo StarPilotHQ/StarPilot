@@ -3,7 +3,7 @@ import unittest
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.ford import fordcan
-from opendbc.car.ford.carcontroller import LIGHTNING_DECEL_OFF, LIGHTNING_DECEL_ON, CarController, LightningDecelRequest
+from opendbc.car.ford.carcontroller import EV_DECEL_OFF, EV_DECEL_ON, FORD_EV_CARS, CarController, EvDecelRequest
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR, DBC
 from opendbc.car import Bus
@@ -16,17 +16,17 @@ def params(candidate):
   return CarInterface.get_params(candidate, fp, [], True, False, False)
 
 
-class TestLightningDecelRequest(unittest.TestCase):
+class TestEvDecelRequest(unittest.TestCase):
   def test_decel_bit_waits_for_stock_like_braking_and_releases_with_hysteresis(self):
-    req = LightningDecelRequest()
+    req = EvDecelRequest()
     step = lambda a: req.update(a, coast_allowed=True, brake_request=True, long_active=True)  # noqa: E731
-    self.assertFalse(step(LIGHTNING_DECEL_ON + .01))
-    self.assertTrue(step(LIGHTNING_DECEL_ON - .01))
-    self.assertTrue(step(LIGHTNING_DECEL_OFF - .01))
-    self.assertFalse(step(LIGHTNING_DECEL_OFF + .01))
+    self.assertFalse(step(EV_DECEL_ON + .01))
+    self.assertTrue(step(EV_DECEL_ON - .01))
+    self.assertTrue(step(EV_DECEL_OFF - .01))
+    self.assertFalse(step(EV_DECEL_OFF + .01))
 
   def test_outside_coasting_the_decel_bit_follows_the_brake_request(self):
-    req = LightningDecelRequest()
+    req = EvDecelRequest()
     self.assertTrue(req.update(-.05, coast_allowed=False, brake_request=True, long_active=True))
     self.assertFalse(req.update(-1., coast_allowed=False, brake_request=False, long_active=True))
     self.assertFalse(req.update(-1., coast_allowed=True, brake_request=True, long_active=False))
@@ -41,10 +41,10 @@ class TestLightningDecelRequest(unittest.TestCase):
       self.assertEqual(parser.vl["ACCDATA"]["AccBrkPrchg_B_Rq"], int(precharge))
       self.assertEqual(parser.vl["ACCDATA"]["AccBrkDecel_B_Rq"], int(decel))
 
-  def test_only_the_lightning_splits_the_bits(self):
+  def test_only_the_ford_evs_split_the_bits(self):
     for candidate in (CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_MK14):
       cp = params(candidate)
-      self.assertEqual(CarController(DBC[candidate], cp).decel_request is not None, candidate == CAR.FORD_F_150_LIGHTNING_MK1)
+      self.assertEqual(CarController(DBC[candidate], cp).decel_request is not None, candidate in FORD_EV_CARS)
 
 
 if __name__ == "__main__":
