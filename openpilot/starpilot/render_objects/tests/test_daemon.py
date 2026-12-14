@@ -81,20 +81,25 @@ def test_a_slower_driver_monitoring_model_pauses_it():
   assert s.check(None, None) == "", 'a pause starts a fresh window'
 
 
-def test_three_pauses_in_ten_minutes_turn_it_off_for_the_drive():
+def test_pauses_back_off_and_only_repeated_late_monitoring_ends_the_drive():
   now = [0.0]
   s = daemon.Shedder(clock=lambda: now[0])
-  s.shed("cpu")
-  assert s.paused() and not s.off_for_drive
-  now[0] += daemon.SHED_S + 1
-  assert not s.paused()
-  now[0] += daemon.SHED_WINDOW_S
-  s.shed("cpu")
+  waits = []
+  for reason in ("cpu", "dm_slower", "thermal", "cpu", "memory"):
+    s.shed(reason)
+    waits.append(s.pause_s)
+    assert s.paused() and not s.off_for_drive
+    now[0] += s.pause_s + 1
+    assert not s.paused()
+  assert waits == [30, 60, 120, 240, 300]
+  now[0] += daemon.SHED_WINDOW_S + 1
+  s.shed("dm_late")
+  assert s.pause_s == daemon.SHED_S, 'old pauses age out'
   now[0] += 40
-  s.shed("cpu")
-  assert not s.off_for_drive, 'the first pause is outside the window'
-  now[0] += 40
-  s.shed("thermal")
+  s.shed("dm_late")
+  now[0] += 70
+  assert not s.off_for_drive
+  s.shed("dm_late")
   assert s.off_for_drive and s.paused()
 
 

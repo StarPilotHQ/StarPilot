@@ -37,8 +37,9 @@ GPU_PRIORITY = 15           # lowest KGSL context priority, so driver monitoring
 PIECES_PER_FRAME = 3        # detector pieces run after each driver monitoring frame
 GPU_WINDOW_S = 0.012        # and only this soon after it finished, well before the next camera frame
 CHECK_S = 2.0
-SHED_S = 30.0
-SHED_LIMIT = 3              # this many sheds inside SHED_WINDOW_S and it stays off for the drive
+SHED_S = 30.0               # first pause; each further pause inside SHED_WINDOW_S doubles it
+SHED_MAX_S = 300.0
+SHED_LIMIT = 3              # this many dm_late pauses inside SHED_WINDOW_S and it stays off for the drive
 SHED_WINDOW_S = 600.0
 MAX_FRAME_AGE_NS = 250_000_000
 MEMORY_LIMIT = 85
@@ -388,6 +389,7 @@ class Shedder:
     self.until = 0.0
     self.history: deque[float] = deque()
     self.off_for_drive = False
+    self.pause_s = 0.0
     self.model = ExecWatch()
     self.dm = ExecWatch(typical=np.median)
     self.dm_early = ExecWatch(typical=np.median)
@@ -473,14 +475,15 @@ class Shedder:
   def shed(self, reason: str) -> None:
     now = self.clock()
     self.reason = reason
-    self.until = now + SHED_S
     for watch in (self.model, self.dm, self.dm_early, self.dm_all):
       watch.recent.clear()
       watch.peak = 0.0
-    self.history.append(now)
-    while self.history and now - self.history[0] > SHED_WINDOW_S:
+    self.history.append((now, reason))
+    while self.history and now - self.history[0][0] > SHED_WINDOW_S:
       self.history.popleft()
-    if len(self.history) >= SHED_LIMIT or reason == "model_spike":
+    self.pause_s = min(SHED_S * 2 ** (len(self.history) - 1), SHED_MAX_S)
+    self.until = now + self.pause_s
+    if reason == "model_spike" or sum(r == "dm_late" for _, r in self.history) >= SHED_LIMIT:
       self.off_for_drive = True
 
 
@@ -692,7 +695,7 @@ def _run_detector(pauses) -> None:
 
   view3d_log.set_process("render_objectsd")
   view3d_log.write("detector_start", **view3d_log.versions(), detector_target="QCOM", pieces_per_frame=PIECES_PER_FRAME, gpu_window_ms=GPU_WINDOW_S * 1000, gpu_priority=GPU_PRIORITY,
-                   shed_s=SHED_S, shed_limit=SHED_LIMIT, memory_limit=MEMORY_LIMIT, cpu_limit=CPU_LIMIT, cpu_hold_s=CPU_HOLD_S,
+                   shed_s=SHED_S, shed_max_s=SHED_MAX_S, shed_limit=SHED_LIMIT, memory_limit=MEMORY_LIMIT, cpu_limit=CPU_LIMIT, cpu_hold_s=CPU_HOLD_S,
                    frame_drop_limit=FRAME_DROP_LIMIT, exec_rise=EXEC_RISE, exec_spike_ms=EXEC_SPIKE_S * 1000)
   _configure_process()
   try:
@@ -803,7 +806,8 @@ def _run_detector(pauses) -> None:
     if reason and not shedder.paused():
       readings = shedder.readings(device_state, model_data)
       shedder.shed(reason)
-      paused_info = {"reason": reason, "loaded": runner is not None, "view_active": active, "off_for_drive": shedder.off_for_drive, "pauses_10min": len(shedder.history), **readings}
+      paused_info = {"reason": reason, "loaded": runner is not None, "view_active": active, "off_for_drive": shedder.off_for_drive, "pauses_10min": len(shedder.history),
+                    "pause_s": shedder.pause_s, **readings}
       cloudlog.warning({"event": "render_objectsd_paused", **paused_info})
       view3d_log.write("detector_paused", **pairs.summary(), **paused_info, **stats.pipeline.summary())
     paused = shedder.paused()
