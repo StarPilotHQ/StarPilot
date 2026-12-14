@@ -275,6 +275,10 @@ class StarShellSession(TeslaSpeedActions):
                             native_panels=NATIVE_SETTINGS_PANELS if profile == Profile.LARGE and settings_layer is not None else ())
     if profile == Profile.LARGE:
       self.view.onroad.pressed_action = lambda: self.input.onroad.pressed_action
+    else:
+      from openpilot.starpilot.ui.onroad_compact_widgets import RailMotion
+      self.view.onroad.rail_motion = RailMotion()
+      self.input.onroad.rail_target = self.view.onroad.rail_motion.personality_target
     self.selected = Destination.STAR
     self.sidebar_expanded = True
     self._onroad_page_width = 2160.0

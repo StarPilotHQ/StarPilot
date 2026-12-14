@@ -467,6 +467,7 @@ class OnroadInput:
     self._sign_press: tuple[tuple, tuple] | None = None
     self._personality_press: tuple[float, float, int | None, tuple] | None = None
     self._prompt: tuple | None = None
+    self.rail_target: Callable | None = None
 
   def _pending_context(self, state: OnroadState) -> tuple | None:
     obs = state.speed_limit
@@ -480,7 +481,8 @@ class OnroadInput:
         self.profile == Profile.COMPACT and (state.stock_cruise_active or state.stock_cruise_configured or
                                             state.reversing and state.appearance.camera_view != CameraViewChoice.NONE)):
       return None
-    return personality_bounds(self.profile, state)
+    bounds = personality_bounds(self.profile, state)
+    return self.rail_target(bounds) if self.rail_target else bounds
 
   def present(self, state: OnroadState) -> OnroadState:
     if self._prompt is not None and self._prompt != self._pending_context(state):

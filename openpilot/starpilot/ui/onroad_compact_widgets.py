@@ -205,8 +205,73 @@ class CompactHudRenderer:
     self._speed_limit_widget.render(state, defer_confirmation=True)
 
 
+class RailMotion:
+  """Operation Redshift. Only the live Small UI moves. Galaxy keeps the expanded editing geometry."""
+
+  def __init__(self):
+    self.drive = self.mode = self.personality = self.speed = None
+    self.holding = self.open = False
+    self.until = self.started = -math.inf
+    self.rail = self.pair = self.from_rail = self.from_pair = 64.
+    self.floating = False
+    self.last_set = -math.inf
+
+  def update(self, state, mode, cue, now, *, pinned=False):
+    if self.drive != state.drive_frame:
+      floating = self.floating
+      self.__init__()
+      self.floating = floating
+      self.drive = state.drive_frame
+    speed = round(state.cruise_kph if state.metric else state.cruise_kph * .621371) if (
+      state.cruise_active and state.cruise_kph is not None) else None
+    if speed is not None:
+      self.last_set = now
+    elif now - self.last_set <= .15:
+      speed = self.speed  # Same dropout tolerance as the MAX display.
+    hold = cue in ('lead', 'stop', 'curve', 'slowdown', 'boost', 'speed', 'turn') or pinned
+    if ((speed is not None and speed != self.speed) or (self.mode is not None and mode != self.mode) or
+        (self.personality is not None and state.personality != self.personality) or (self.holding and not hold)):
+      self.until = now + 5.
+    self.mode, self.speed, self.personality, self.holding = mode, speed, state.personality, hold
+    show = hold or now < self.until
+    if show != self.open:
+      self.open, self.started = show, now if show else self.until
+      self.from_rail, self.from_pair = self.rail, self.pair
+    elapsed = now - self.started
+    if pinned or state.customization.get('reduceMotion') or elapsed >= (.43 if show else .25):
+      self.rail = self.pair = 0. if show else 64.
+      self.started = -math.inf
+      return
+    # The sign and GPU never overshoot. Reverse a partial exit from its last painted position.
+    t = min(1., elapsed / .25)
+    ease = t*t*(3 - 2*t)
+    if show:
+      self.pair = self.from_pair * (1 - ease)
+      if self.from_rail < 64:
+        self.rail = self.from_rail * (1 - ease)
+      elif elapsed <= .25:
+        self.rail = 64 - 70 * ease
+      else:
+        t = (elapsed - .25) / .18
+        self.rail = -6 * (1 - t*t*(3 - 2*t))
+    else:
+      self.pair = self.from_pair + (64 - self.from_pair) * ease
+      self.rail = self.from_rail + (64 - self.from_rail) * ease
+
+  def personality_target(self, bounds):
+    if not self.floating or bounds is None:
+      return bounds
+    if self.rail >= 54:
+      return None
+    x = 467 + round(self.rail)
+    return x, 151, min(536, x + 60), 231
+
+
 class MiciSidebarWidgets:
-  """The frozen compact confidence/CEM/personality rail, supplied externally."""
+  """Compact confidence, slowdown and personality rail."""
+
+  slide_x = 0
+  frame_cue: str | None = None
 
   def __init__(self, fonts: BitmapFonts | None = None):
     self.fonts = fonts
@@ -220,19 +285,22 @@ class MiciSidebarWidgets:
     self._confidence_stamp_ns: int | None = None
 
   # Operation Redshift places art independently of the original 60 × 80 touch cells.
-  @staticmethod
-  def background(state):
+  def background(self, state):
+    if self.slide_x >= 62:
+      return
     if state.alert.critical or state.alert.size == AlertSize.FULL:
       return
     if not any(placement(state.customization, "compact", k)["enabled"] and placement(state.customization, "compact", k)["x"] == 476
                for k in ("model_confidence", "conditional_mode", "following_distance")):
       return
-    rl.draw_rectangle_rounded(rl.Rectangle(474, 15, 46, 210), .92, 14, rl.Color(6, 10, 18, 186))
+    rl.draw_rectangle_rounded(rl.Rectangle(474 + self.slide_x, 15, 46, 210), .92, 14, rl.Color(6, 10, 18, 186))
     for y in (82, 153):
-      rl.draw_line(484, y, 510, y, rl.Color(244, 248, 255, 73))
+      rl.draw_line(484 + self.slide_x, y, 510 + self.slide_x, y, rl.Color(244, 248, 255, 73))
 
   def render(self, rect: rl.Rectangle, state: OnroadState, *, widget=None, sprite=False) -> None:
     if state.alert.critical or state.alert.size == AlertSize.FULL:
+      return
+    if self.slide_x >= 62 and not sprite:
       return
     for key, render in (("model_confidence", self._confidence_ball), ("conditional_mode", self._conditional),
                         ("following_distance", self._personality)):
@@ -245,9 +313,9 @@ class MiciSidebarWidgets:
       floated = not sprite and rl.is_window_ready() and position["x"] == 476 and position["y"] in (0, 80, 160)
       if floated:
         y = {0: 51, 80: 117, 160: 191}[position["y"]]
-        scale = .78 if key == "conditional_mode" and self._cue_name(state) == "lead" else .89
+        scale = .78 if key == "conditional_mode" and (self.frame_cue or self._cue_name(state)) == "lead" else .89
         rl.rl_push_matrix()
-        rl.rl_translatef(497, y, 0)
+        rl.rl_translatef(497 + self.slide_x, y, 0)
         rl.rl_scalef(scale, scale, 1)
         rl.rl_translatef(-506, -position["y"] - 40, 0)
       try:
@@ -304,7 +372,7 @@ class MiciSidebarWidgets:
     return resting
 
   def _conditional(self, center: rl.Rectangle, state: OnroadState) -> None:
-    name = self._cue_name(state)
+    name = self.frame_cue or self._cue_name(state)
     key = name
     if name == 'turn':
       signals = state.border_signals
@@ -317,6 +385,8 @@ class MiciSidebarWidgets:
       self._cue_start = rl.get_time()
     self._cue = key
     moving = False
+    if state.customization.get('reduceMotion'):
+      self._cue_start = None
     if self._cue_start is not None:
       t = min(1., (rl.get_time() - self._cue_start) / .36)
       if t >= 1:
@@ -411,7 +481,7 @@ class MiciSidebarWidgets:
       self._ball_pixels[:, :, :3] = np.linspace(*colors, 2 * radius)[:, None, :]
       rl.update_texture(self._ball_texture, self._ball_pixels)
       self._ball_colors = colors
-    rl.draw_texture(self._ball_texture, int(center_x - radius), int(center_y - radius), rl.WHITE)
+    rl.draw_texture_ex(self._ball_texture, rl.Vector2(center_x - radius, center_y - radius), 0., 1., rl.WHITE)
 
   def _chill_icon(self, rect: rl.Rectangle) -> None:
     draw_moon(rl.Rectangle(rect.x + rect.width / 2 - 21, rect.y + rect.height / 2 - 21, 42, 42))

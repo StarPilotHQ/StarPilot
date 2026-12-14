@@ -126,6 +126,8 @@ def set_speed_visible(state, profile):
 
 
 class SpeedLimitWidget:
+  compact_shift = 0
+
   def __init__(self, fonts: BitmapFonts, profile: Profile):
     self.fonts = fonts
     self.profile = profile
@@ -519,7 +521,7 @@ class SpeedLimitWidget:
       return
     shown, obs = resolve_unified_speed(state), state.speed_limit
     heading = SOURCE_LABELS.get(shown.source, 'SPEED')
-    x, top = bounds[0] + 12, bounds[1] + SIGN_PADDING[self.profile][0]
+    x, top = bounds[0] + 12 + self.compact_shift, bounds[1] + SIGN_PADDING[self.profile][0]
     scale, text_scale = self.scale, self.text_scale
     center_x = SIGN_WIDTH / 2
     pending = shown.pending and not obs.automatic_adoption_pending

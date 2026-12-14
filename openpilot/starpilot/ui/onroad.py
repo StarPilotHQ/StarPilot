@@ -11,6 +11,7 @@ from dataclasses import replace
 from functools import cached_property
 from datetime import datetime
 from pathlib import Path
+import time
 import hashlib
 import json
 from typing import Protocol
@@ -24,10 +25,10 @@ from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDG
                                                          widget_order, widget_size)
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 
-from openpilot.starpilot.ui.status_edge import StatusEdge
+from openpilot.starpilot.ui.status_edge import CRUISE, EXPERIMENTAL, StatusEdge
 from openpilot.starpilot.ui.onroad_alerts import AlertRenderer
 from openpilot.starpilot.ui.onroad_border import compact_border, compact_roundness, half_colors
-from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, compact_wheel_warning
+from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets, RailMotion, compact_wheel_warning
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
 from openpilot.starpilot.ui.onroad_curve import (GlowPhase, active_curve_curvature, controlling as curve_controlling,
                                                 glow_color, intensity, render_glow, status_label)
@@ -150,6 +151,7 @@ class JetlinkRenderLayer(Protocol):
 
 class OnroadView:
   boost_display: BoostDisplay | None = None
+  rail_motion: RailMotion | None = None
 
   preview_pip_layer: PipLayer | None
   jetlink_status: JetlinkRenderLayer
@@ -538,6 +540,21 @@ class OnroadView:
     visible = self.boost_display.update(now, sample if sample is not None and allowed else 0.)
     return replace(state, extra_boost_active=visible) if sample is not None and visible != state.extra_boost_active else state
 
+  def _compact_model_source(self, rect, state, scale):
+    if self.extra_overlays is None or state.alert.critical or state.alert.size == AlertSize.FULL:
+      return
+    if not scale:
+      self.extra_overlays(rect, state)
+      return
+    # Keep the widest source badge clear of the expanded torque arc, anchored at its right edge.
+    rl.rl_push_matrix()
+    try:
+      rl.rl_translatef((rect.width - 10) * .32, 201 * .32, 0)
+      rl.rl_scalef(.68, .68, 1)
+      self.extra_overlays(rect, state)
+    finally:
+      rl.rl_pop_matrix()
+
   def _compact(self, state: OnroadState) -> None:
     state = self._boost_state(state, compact_edge_state(state))
     edge_state = compact_edge_state(state) if self.boost_display is not None else state
@@ -563,6 +580,30 @@ class OnroadView:
     else:
       self._stock_confidence_last_source_ns = None
     color = displayed_edge_color(edge_state)
+    source_rect = hud
+    if motion := self.rail_motion:
+      layout = state.customization["layouts"]["compact"]
+      # Custom widget coordinates and the optional stock renderer stay absolute.
+      motion.floating = not driver_camera and not use_stock and all(
+        layout[k]["x"] == 476 and layout[k]["y"] == i * 80 for i, k in enumerate(RAIL_WIDGETS))
+      sign = layout["speed_limit"]
+      move_pair = motion.floating and (sign["x"], sign["y"]) == (314, 10)
+      self.compact_sidebar.frame_cue = None
+      confirming = manual_slc_confirmation(Profile.COMPACT, state)
+      if motion.floating:
+        mode = (color.r, color.g, color.b) if edge_state.alert.size == AlertSize.NONE else motion.mode
+        if mode == CRUISE and self.status_edge.cruise_mode == EXPERIMENTAL:
+          mode = EXPERIMENTAL  # Respect the existing orange-to-green dwell.
+        cue = self.compact_sidebar._cue_name(state)
+        self.compact_sidebar.frame_cue = cue
+        motion.update(state, mode, cue, time.monotonic(), pinned=confirming)
+      self.compact_sidebar.slide_x = round(motion.rail) if motion.floating else 0
+      travel = round(motion.pair * .875)
+      shift = 22 + travel if move_pair and not confirming else 0
+      self.compact_hud._speed_limit_widget.compact_shift = shift
+      if move_pair:
+        # HUDRenderer insets the source icon 10 px. Align its right edge with the US sign.
+        source_rect = rl.Rectangle(0, 0, 470 + travel, 240)
     rl.draw_rectangle(0, 0, 536, 240, rl.BLACK)
     clip.begin_scissor_mode(0, 0, 536, 240)
     try:
@@ -577,8 +618,7 @@ class OnroadView:
         self.compact_sidebar.background(state)
       if ordered:
         self._ordered_widgets(hud, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None)
-        if self.extra_overlays is not None:
-          self.extra_overlays(hud, state)
+        self._compact_model_source(source_rect, state, source_rect is not hud)
       else:
         if state.alert.size == AlertSize.NONE and not driver_camera:
           self.compact_hud.render(state)
@@ -588,8 +628,7 @@ class OnroadView:
             self._stopped_timer(state, state.stopped_duration_s)
         elif not driver_camera and compact_wheel_warning(state):
           self.compact_hud.render_steering_wheel(state)
-        if self.extra_overlays is not None:
-          self.extra_overlays(hud, state)
+        self._compact_model_source(source_rect, state, source_rect is not hud)
         if monitor_layer := getattr(self, "driver_monitor_layer", None):
           monitor_layer(hud, state)
       if not ordered:
