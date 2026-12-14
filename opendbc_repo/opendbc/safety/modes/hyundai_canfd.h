@@ -121,8 +121,12 @@ static bool hyundai_interceptor_emergency(void) {
 #define HYUNDAI_EV9_STOCK_PARAM 0x5C91U
 #define HYUNDAI_EV9_LONG_PARAM 0x5C95U
 #define HYUNDAI_IONIQ5_PE_LONG_PARAM 0x5495U
+// 2026 EV6 HDA II (LKAS_ALT, stock 0x7891): PE-shaped ADAS-ECU takeover with EV6 angle model 9.
+#define HYUNDAI_EV6_HDA2_LONG_PARAM 0x7895U
 static bool hyundai_canfd_ccnc_ev_long = false;
 static bool hyundai_canfd_pe_long = false;
+// Subset of hyundai_canfd_pe_long: EV6 HDA II generated-frame contents.
+static bool hyundai_canfd_ev6_long = false;
 static uint8_t hyundai_ev9_inactive_accel_count = 0U;
 static bool hyundai_angle_aol_enabled = false;
 static bool hyundai_ev9_long_aol = false;
@@ -166,6 +170,7 @@ static void hyundai_ordinary_angle_reset(void) {
   hyundai_santa_fe_stock_angle = false;
   hyundai_canfd_ccnc_ev_long = false;
   hyundai_canfd_pe_long = false;
+  hyundai_canfd_ev6_long = false;
   hyundai_ev9_inactive_accel_count = 0U;
   hyundai_ordinary_angle_drive = false;
   hyundai_ordinary_angle_eps_fault = false;
@@ -1159,7 +1164,14 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
       // Even a rejected replacement invalidates an older unpaired command.
       hyundai_canfd_ioniq6_lfa_unpaired = false;
     }
-    if (hyundai_canfd_ccnc_ev_long && (msg->addr == 0x12AU)) {
+    if (hyundai_canfd_ev6_long && (msg->addr == 0x12AU)) {
+      // EV6 HDA II ADAS ECU sends 0x12A as status only in every gear: byte 4 LKA_SysIndReq
+      // standby (0x40) or active (0x80), byte 11 ELK_SymbDisp 1; no torque, enable or damping.
+      tx &= (msg->data[3] == 0U) && ((msg->data[4] == 0x40U) || (msg->data[4] == 0x80U));
+      for (int i = 5; i < 16; i++) {
+        tx &= msg->data[i] == ((i == 11) ? 0x04U : 0U);
+      }
+    } else if (hyundai_canfd_ccnc_ev_long && (msg->addr == 0x12AU)) {
       // Reached original caller emits only neutral LFA outside Drive.
       const unsigned int torque_unsigned = (((unsigned int)msg->data[6] & 0xFU) << 7U) | ((unsigned int)msg->data[5] >> 1U);
       const int torque = (int)torque_unsigned - 1024;
@@ -1499,7 +1511,30 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
       const uint32_t xor_out = (len == 16U) ? (uint32_t)0x041DU : ((len == 8U) ? (uint32_t)0x5F29U : (uint32_t)0U);
       tx &= hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ xor_out);
     }
-    if (msg->addr == 0x100U) {
+    if (hyundai_canfd_ev6_long && (msg->addr == 0x100U)) {
+      // Bytes 4-9 and 14-15 are filtered yaw rate, steering angle, speed and a yaw term
+      // consumed only by the front radar. Byte 20 0xA0 marks engaged cruise.
+      static const uint8_t ev6_fixed[24] = {
+        0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+        0xFFU, 0x1FU, 0U, 0U, 0x55U, 0xFFU, 0xFFU, 0U, 0U, 0U, 0U, 0U,
+      };
+      for (int i = 3; i < 24; i++) {
+        const bool motion = ((i >= 4) && (i <= 9)) || (i == 14) || (i == 15);
+        if (i == 20) {
+          // Radar-only status; not gated on controls_allowed so a disengage never blocks the in-flight frame.
+          tx &= (msg->data[i] == 0U) || (msg->data[i] == 0xA0U);
+        } else if (!motion) {
+          tx &= msg->data[i] == ev6_fixed[i];
+        } else {
+          // Motion fields are free-form sensor copies.
+        }
+      }
+    } else if (hyundai_canfd_ev6_long && (msg->addr == 0x500U)) {
+      // Byte 3 is vehicle speed in m/s; everything else is zero.
+      for (int i = 4; i < 16; i++) {
+        tx &= msg->data[i] == 0U;
+      }
+    } else if (msg->addr == 0x100U) {
       static const uint8_t ev9_heartbeat[24] = {
         0U, 0U, 0U, 0U, 0xFFU, 0U, 0x6FU, 0U, 0xE8U, 4U, 0U, 0U,
         0x12U, 1U, 3U, 0U, 0x55U, 0xFFU, 0xFFU, 0U, 0U, 0U, 0U, 0U,
@@ -1518,6 +1553,8 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
         }
         tx &= msg->data[i] == expected;
       }
+    } else {
+      // Other generated frames are checked below.
     }
     if (tx && (msg->addr == 0x1A0U)) {
       const unsigned int raw_unsigned = (((unsigned int)msg->data[17] & 0x7U) << 8U) | (unsigned int)msg->data[16];
@@ -1929,12 +1966,15 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
                                   (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U));
   const bool pe_long_requested = (param == HYUNDAI_IONIQ5_PE_LONG_PARAM) &&
     (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U));
+  // No always-on lateral for the EV6 HDA II long profile.
+  const bool ev6_long_requested = (param == HYUNDAI_EV6_HDA2_LONG_PARAM) && ((unsigned int)alternative_experience == 0U);
 #else
   const bool ev9_long_requested = false;
   const bool pe_long_requested = false;
+  const bool ev6_long_requested = false;
 #endif
 #ifdef ALLOW_DEBUG
-  const bool ccnc_long_requested = ev9_long_requested || pe_long_requested;
+  const bool ccnc_long_requested = ev9_long_requested || pe_long_requested || ev6_long_requested;
 #else
   const bool ccnc_long_requested = false;
 #endif
@@ -2158,7 +2198,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
     if (valid_angle || ccnc_long_requested) {
     hyundai_canfd_angle_steering = true;
     hyundai_canfd_angle_observed_adas = observed_adas;
-    hyundai_canfd_angle_model = (pe_requested || pe_long_requested) ? 10U : (ev9_requested || ev9_long_requested) ? 11U : ccnc_bank ? (uint8_t)(7U + model) : (ev6_stock_profile ? 9U : model);
+    hyundai_canfd_angle_model = ev6_long_requested ? 9U : (pe_requested || pe_long_requested) ? 10U : (ev9_requested || ev9_long_requested) ? 11U : ccnc_bank ? (uint8_t)(7U + model) : (ev6_stock_profile ? 9U : model);
     static RxCheck hyundai_canfd_angle_lka_rx_checks[] = {
       HYUNDAI_CANFD_STD_BUTTONS_RX_CHECKS(1)
       HYUNDAI_CANFD_SCC_ADDR_CHECK(1)
@@ -2293,11 +2333,41 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
         {0x38C, 1, 32, .check_relay = true, .check_relay_immediately = true},
         {0x1DA, 1, 32, .check_relay = true, .check_relay_immediately = true},
       };
+      static const CanMsg ev6_long_tx_msgs[] = {
+        {0x110, 0, 32, .check_relay = true, .disable_static_blocking = true},
+        {0x362, 0, 32, .check_relay = true, .disable_static_blocking = true},
+        {0x1CF, 1, 8, .check_relay = false},
+        {0xCB, 1, 24, .check_relay = true, .check_relay_immediately = true},
+        {0x12A, 1, 16, .check_relay = true, .check_relay_immediately = true},
+        {0x1E0, 1, 16, .check_relay = true, .check_relay_immediately = true},
+        {0x1A0, 1, 32, .check_relay = true, .check_relay_immediately = true},
+        {0x1BA, 1, 24, .check_relay = true, .check_relay_immediately = true},
+        {0x1E5, 1, 16, .check_relay = true, .check_relay_immediately = true},
+        {0x100, 0, 24, .check_relay = true, .check_relay_immediately = true},
+        {0x500, 0, 16, .check_relay = true, .check_relay_immediately = true},
+        {0x730, 1, 8, .check_relay = false},
+        {0x160, 1, 16, .check_relay = true, .check_relay_immediately = true},
+        {0x161, 1, 32, .check_relay = true, .check_relay_immediately = true},
+        {0x162, 1, 32, .check_relay = true, .check_relay_immediately = true},
+        {0x1EA, 1, 32, .check_relay = true, .check_relay_immediately = true},
+        {0x200, 1, 8, .check_relay = true, .check_relay_immediately = true},
+        {0x345, 1, 8, .check_relay = true, .check_relay_immediately = true},
+        {0x38C, 1, 32, .check_relay = true, .check_relay_immediately = true},
+        {0x1DA, 1, 32, .check_relay = true, .check_relay_immediately = true},
+      };
       if (pe_long_requested) {
         SET_TX_MSGS(pe_long_tx_msgs, ret);
       }
+      if (ev6_long_requested) {
+        SET_TX_MSGS(ev6_long_tx_msgs, ret);
+      }
       hyundai_canfd_ccnc_ev_long = true;
+      // EV6 HDA II reuses every PE long policy except the frame contents below.
       hyundai_canfd_pe_long = pe_long_requested;
+      hyundai_canfd_ev6_long = ev6_long_requested;
+      if (ev6_long_requested) {
+        hyundai_canfd_pe_long = true;
+      }
     }
     if (ordinary_angle_requested) {
       static RxCheck ordinary_angle_rx_checks[] = {

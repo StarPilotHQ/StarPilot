@@ -446,6 +446,9 @@ class CarInterface(CarInterfaceBase):
                   all(fingerprint[CAN.CAM].get(address) == 32 for address in (0x110, 0x362)) and
                   all(fingerprint[CAN.ECAN].get(address) == length for address, length in
                       ((0x35, 32), (0xa0, 24), (0xea, 24), (0x175, 24), (0x1a0, 32), (0x1cf, 8))))
+      if ev6_hda2:
+        # radar_dbc() selects MRR35 for this profile; the MRR30 check above cannot see its bank.
+        ret.radarUnavailable = fingerprint[radar_bus(ret)].get(MRR35_RADAR_START_ADDR) != 24
       if not ev6_hda2 and (ev6_wind_firmware_seen or
                            (candidate == CAR.KIA_EV6_2025 and ret.flags & (HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.HYBRID))):
         ret.dashcamOnly = True
@@ -459,6 +462,10 @@ class CarInterface(CarInterfaceBase):
     if candidate in (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE):
       from opendbc.car.hyundai.ccnc_ev_stock import qualified as ev9_stock_qualified
       ret.alphaLongitudinalAvailable = not is_release and ev9_stock_qualified(ret)
+    if candidate == CAR.KIA_EV6_2025 and ret.flags & HyundaiFlags.CANFD_LKA_STEER_MSG_ALT:
+      # HDA II EV6 shares the PE ADAS-ECU takeover; startup promotes the saved developer choice.
+      from opendbc.car.hyundai.ioniq5pe_long_profile import ev6_stock_qualified
+      ret.alphaLongitudinalAvailable = not is_release and ev6_stock_qualified(ret)
 
     from opendbc.car.hyundai.legacy_long_aol import CARS as legacy_long_cars, topology_owned
     if candidate in legacy_long_cars:

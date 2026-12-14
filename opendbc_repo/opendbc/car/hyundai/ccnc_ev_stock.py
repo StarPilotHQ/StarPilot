@@ -12,6 +12,16 @@ _REQUIRED = (HyundaiFlags.CANFD | HyundaiFlags.EV | HyundaiFlags.CCNC | HyundaiF
 _IGNORED_EV_GEAR_FLAGS = HyundaiFlags.CANFD_ALT_GEARS | HyundaiFlags.CANFD_ALT_GEARS_2
 
 
+EV6_HDA2_LONG_PARAM = 0x7895
+
+
+def is_ev6_hda2(cp):
+  """2026 EV6 HDA II in either its stock (0x7891) or developer long (0x7895) safety mode."""
+  return (cp.carFingerprint == CAR.KIA_EV6_2025 and len(cp.safetyConfigs) == 1 and
+          cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hyundaiCanfd and
+          cp.safetyConfigs[0].safetyParam in (EV6_HDA2_STOCK_PARAM, EV6_HDA2_LONG_PARAM))
+
+
 def ev6_hda2_profile(cp):
   return (cp.carFingerprint == CAR.KIA_EV6_2025 and len(cp.safetyConfigs) == 1 and
           cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hyundaiCanfd and
