@@ -79,3 +79,23 @@ def test_parser_keeps_signed_conversion_and_scaling(little):
   state = MessageState(address=0x123, name="TEST", size=8, signals=[signal])
   assert state.parse(1_000_000, dat)
   assert state.vals == [-1.25]
+
+
+@pytest.mark.parametrize("length", [5, 8, 10])
+def test_mixed_endian_message_matches_individual_signal_decoder(length):
+  signals = [
+    make_signal(3, 13, True, signed=True),
+    make_signal(5, 13, False, signed=True),
+    make_signal(29, 28, True),
+    make_signal(41, 11, False),
+  ]
+  data = bytes(range(length, 2 * length))
+  state = MessageState(address=0x123, name="TEST", size=8, signals=signals)
+  assert state.parse(1_000_000, data)
+  expected = []
+  for sig in signals:
+    value = sig.get_raw_value(data)
+    if sig.is_signed and value & (1 << (sig.size - 1)):
+      value -= 1 << sig.size
+    expected.append(value * sig.factor + sig.offset)
+  assert state.vals == expected

@@ -31,21 +31,54 @@ class MessageState:
   first_seen_nanos: int = 0
   last_warning_log_nanos: int = 0
 
+  _raw_fields: tuple[tuple[int, int, int], ...] = field(init=False, default=())
+  _raw_little: bool = field(init=False, default=False)
+  _raw_big: bool = field(init=False, default=False)
+
+  def __post_init__(self) -> None:
+    fields = []
+    for sig in self.signals:
+      if type(sig) is not Signal:
+        return
+      first, last = sig.lsb // 8, sig.msb // 8
+      if sig.is_little_endian:
+        word, shift = 0, sig.lsb
+        contiguous = sig.size == sig.msb - sig.lsb + 1
+      else:
+        first, last = last, first
+        word, shift = 1, 8 * (self.size - 1 - last) + sig.lsb % 8
+        contiguous = sig.size == 8 * (last - first) + sig.msb % 8 - sig.lsb % 8 + 1
+      if not contiguous or not 0 <= first <= last < self.size or sig.size <= 0:
+        return
+      fields.append((word, shift, (1 << sig.size) - 1))
+      self._raw_little |= sig.is_little_endian
+      self._raw_big |= not sig.is_little_endian
+    self._raw_fields = tuple(fields)
+
   def rate_limited_log(self, last_update_nanos: int, msg: str) -> None:
     if (last_update_nanos - self.last_warning_log_nanos) >= 1_000_000_000:
       carlog.warning(f"CANParser: {hex(self.address)} {self.name} {msg}")
       self.last_warning_log_nanos = last_update_nanos
 
   def parse(self, nanos: int, dat: bytes) -> bool:
-    tmp_vals: list[float] = [0.0] * len(self.signals)
     checksum_failed = False
     counter_failed = False
 
     if self.first_seen_nanos == 0:
       self.first_seen_nanos = nanos
 
+    # Decode each byte order once for full, contiguous DBC messages.
+    # Keep the existing decoder for short or irregular frames.
+    if self._raw_fields and len(dat) == self.size:
+      words = (int.from_bytes(dat, "little") if self._raw_little else 0,
+               int.from_bytes(dat, "big") if self._raw_big else 0)
+      raw_values = [(words[word] >> shift) & mask for word, shift, mask in self._raw_fields]
+    else:
+      raw_values = None
+
+    tmp_vals: list[float] = [0.0] * len(self.signals)
     for i, sig in enumerate(self.signals):
-      tmp = sig.get_raw_value(dat)
+      tmp = sig.get_raw_value(dat) if raw_values is None else raw_values[i]
       if sig.is_signed:
         tmp -= ((tmp >> (sig.size - 1)) & 0x1) * (1 << sig.size)
 
@@ -130,6 +163,7 @@ class CANParser:
     self.ts_nanos: dict[int | str, dict[str, int]] = {}
     self.addresses: set[int] = set()
     self.message_states: dict[int, MessageState] = {}
+    self._signal_names: dict[int, list[str]] = {}
 
     for name_or_addr, freq in messages:
       if isinstance(name_or_addr, numbers.Number):
@@ -187,6 +221,7 @@ class CANParser:
     state.timeout_threshold = (1_000_000_000 / freq) * 10
 
     self.message_states[msg.address] = state
+    self._signal_names[msg.address] = signal_names
 
   @property
   def bus_timeout(self) -> bool:
@@ -247,10 +282,11 @@ class CANParser:
           vl_all_addr = self.vl_all[address]
           ts_addr = self.ts_nanos[address]
 
-          for i, sig in enumerate(state.signals):
-            vl_addr[sig.name] = state.vals[i]
-            vl_all_addr[sig.name] = state.all_vals[i]
-            ts_addr[sig.name] = state.timestamps[-1]
+          stamp = state.timestamps[-1]
+          for name, value, series in zip(self._signal_names[address], state.vals, state.all_vals):
+            vl_addr[name] = value
+            vl_all_addr[name] = series
+            ts_addr[name] = stamp
 
       if not bus_empty:
         self.last_nonempty_nanos = t
