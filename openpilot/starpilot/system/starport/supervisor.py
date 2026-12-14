@@ -20,7 +20,7 @@ from openpilot.starpilot.system.starport import (car_profiles, device_health, he
                                                  reachability, setup_ladder)
 from openpilot.starpilot.system.starport import reconnect_notice
 from openpilot.starpilot.system.starport.adapter_syslog import AdapterSyslog
-from openpilot.starpilot.system.starport.auto_connect import AutoConnectPolicy
+from openpilot.starpilot.system.starport.auto_connect import TABLET_STOP_HOLD, AutoConnectPolicy
 from openpilot.starpilot.system.starport.bootstrap import MODERN_MAJOR, NAMES, BootstrapError, BootstrapTimeout, WirelessBootstrap
 from openpilot.starpilot.system.starport.bugsink_report import PairingAttempt
 from openpilot.starpilot.system.starport.event_log import EventLog
@@ -282,7 +282,8 @@ class Supervisor:
 
   def user_stop(self) -> None:
     """Stop pressed: also holds auto-connect off until the next drive."""
-    self.auto.manual_stop(self._session_alive())
+    tablet = self.config["connection"] in ("headunitpad", "openheadunit")
+    self.auto.manual_stop(self._session_alive(), time.monotonic(), TABLET_STOP_HOLD if tablet else None)
     self.stop()
 
   def set_auto_connect(self, enabled: bool) -> None:
@@ -590,6 +591,8 @@ class Supervisor:
       if self._thread is not None and self._thread.is_alive():
         raise RuntimeError("Stop Android Auto before changing the connection")
       self.config["connection"] = connection
+      if connection in ("headunitpad", "openheadunit"):
+        self.config["auto_connect"] = True
       identity_store.save_config(self.config)
     self.log("connection_selected", connection=connection)
 
@@ -869,11 +872,19 @@ class Supervisor:
       action = self.auto.decide(now, enabled=True, onroad=onroad, car_link=False, ready=True, running=self._session_alive())
       self._apply_auto_action(now, action, onroad)
       return
-    if config["connection"] in ("headunitpad", "openheadunit") and self._projection_enabled() and config["auto_connect"]:
+    if config["connection"] in ("headunitpad", "openheadunit") and self._projection_enabled():
+      if not config["auto_connect"]:
+        self._auto_note("auto_connect_off")
+        return
       if self._bluez is not None and not self._session_alive():
         self._release_phone()
       onroad = self._onroad()
-      action = self.auto.decide(now, enabled=True, onroad=onroad, car_link=True, ready=True, running=self._session_alive())
+      running = self._session_alive()
+      action = self.auto.decide(now, enabled=True, onroad=onroad, car_link=True, ready=True, running=running)
+      if action is None and not running:
+        self._auto_note("held_after_stop" if self.auto.suppressed else "waiting_after_refusal")
+      else:
+        self._auto_note("")
       self._apply_auto_action(now, action, onroad)
       return
     if not (self._projection_enabled() and config["auto_connect"] and config["connection"] == "wireless" and address):
@@ -909,6 +920,12 @@ class Supervisor:
     action = self.auto.decide(now, enabled=True, onroad=onroad, car_link=car_link, linked=linked,
                               ready=adapter_ready and bool(device and device["paired"]) and (not companion or car_link), running=running)
     self._apply_auto_action(now, action, onroad)
+
+  def _auto_note(self, reason: str) -> None:
+    if reason != getattr(self, "_auto_reason", ""):
+      self._auto_reason = reason
+      if reason:
+        self.log("auto_connect_skipped", reason=reason, connection=self.config["connection"])
 
   def _apply_auto_action(self, now: float, action: str | None, onroad: bool) -> None:
     if action == "start":
@@ -1134,7 +1151,8 @@ class Supervisor:
       raise BluetoothRejected('Galaxy session expired', code='session_expired')
     if lease is not None and not lease.released and lease.session is not None:
       raise BluetoothRejected('Finish Android Auto pairing first', code='busy')
-    self.auto.manual_stop(self._session_alive())
+    tablet = self.config["connection"] in ("headunitpad", "openheadunit")
+    self.auto.manual_stop(self._session_alive(), time.monotonic(), TABLET_STOP_HOLD if tablet else None)
     self.stop()
     if self._session_alive():
       raise BluetoothRejected('Android Auto is still stopping', code='busy')

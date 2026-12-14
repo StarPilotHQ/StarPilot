@@ -460,7 +460,7 @@ def test_tablet_modes_listen_without_pressing_connect(identity, tmp_path, monkey
   assert starts == ["car_connected"]
   sup.user_stop()
   alive["value"] = False
-  sup.maintain(200)
+  sup.maintain(time.monotonic() + 1)
   assert starts == ["car_connected"] and sup.status()["auto_paused"]
 
 
@@ -471,3 +471,37 @@ def test_tablet_mode_auto_connect_off_stays_manual(identity, tmp_path, monkeypat
   sup.set_auto_connect(False)
   sup.maintain(0)
   assert starts == []
+
+
+def test_tablet_stop_hold_expires_while_parked(identity, tmp_path, monkeypatch):
+  onroad = {"value": False}
+  sup, starts, alive = auto_supervisor(identity, tmp_path, monkeypatch, onroad)
+  sup.config["connection"] = "headunitpad"
+  sup.maintain(0)
+  assert starts == ["car_connected"]
+  sup.user_stop()
+  alive["value"] = False
+  sup.maintain(time.monotonic() + 1)
+  assert starts == ["car_connected"] and sup.status()["auto_paused"]
+  sup.maintain(time.monotonic() + auto_connect.TABLET_STOP_HOLD + 5)
+  assert starts == ["car_connected", "car_connected"]
+
+
+def test_tablet_mode_logs_why_auto_connect_is_skipped(identity, tmp_path, monkeypatch):
+  onroad = {"value": False}
+  sup, starts, _ = auto_supervisor(identity, tmp_path, monkeypatch, onroad)
+  sup.config["connection"] = "headunitpad"
+  notes = []
+  monkeypatch.setattr(sup, "log", lambda event, **fields: notes.append((event, fields.get("reason"))))
+  sup.set_auto_connect(False)
+  sup.maintain(0)
+  sup.maintain(2)
+  assert starts == [] and notes.count(("auto_connect_skipped", "auto_connect_off")) == 1
+
+
+def test_choosing_a_tablet_mode_turns_auto_connect_on(identity, tmp_path, monkeypatch):
+  onroad = {"value": False}
+  sup, _, _ = auto_supervisor(identity, tmp_path, monkeypatch, onroad)
+  sup.set_auto_connect(False)
+  sup.set_connection("headunitpad")
+  assert sup.config["auto_connect"] is True
