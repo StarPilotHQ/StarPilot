@@ -2965,8 +2965,9 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           return
         try:
           # Door locks and the active security key are read when the car starts.
+          action = payload.get('action') if isinstance(payload, dict) else None
           restart = {'lock': ('LockDoors', 'Lock doors'), 'unlock': ('UnlockDoors', 'Unlock doors'),
-                     'use_key': ('SecOCKey', 'Security key')}.get(payload.get('action')) if isinstance(payload, dict) else None
+                     'use_key': ('SecOCKey', 'Security key')}.get(action) if isinstance(action, str) else None
           with effect_lock:
             toyota_before = saved_text(restart[0]) if restart else None
             result = toyota_owner().action(payload, *identity, session_valid=lambda: self.settings_session() == identity)
