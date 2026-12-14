@@ -15,7 +15,7 @@ try:
 except ImportError:  # the numpy path below is slower but gives the same layout
   cv2 = None
 
-from openpilot.starpilot.render_objects.classes import CLASSES, ON_GROUND, PERSON, VEHICLE
+from openpilot.starpilot.render_objects.classes import CLASSES, HEADLIGHTS, ON_GROUND, PERSON, TAILLIGHTS, VEHICLE
 INPUT_W, INPUT_H = 544, 320
 STRIDES = (8, 16, 32)
 PAD = 114
@@ -245,12 +245,37 @@ def _red_glare(patch):
   return bool(core.sum() >= 4 and red[lower].mean() < 180 and red[:h // 2].mean() > red[lower].mean() + 40)
 
 
+
+
+
+def vehicle_lights(patch):
+  """HEADLIGHTS or TAILLIGHTS when a dark car shows only lit lamps of one kind, else 0 (daylight, side views, mixed)."""
+  h, w = patch.shape[:2]
+  if h < 6 or w < 8 or patch.mean() > 95:
+    return 0
+  blue, green, red = patch[int(.3 * h):].astype(np.int16).transpose(2, 0, 1)
+  white = int((np.minimum(np.minimum(blue, green), red) >= 225).sum())
+  lit = int(((red >= 150) & (red - np.maximum(green, blue) >= 60)).sum())
+  if white > .15 * blue.size:
+    return 0
+  if white >= 3 and 3 * lit <= white:
+    return HEADLIGHTS
+  if lit >= 4 and 3 * white <= lit:
+    return TAILLIGHTS
+  return 0
+
+
 def observed_lamp(host, lb, box):
   """Read only the detected region of the same, already resized detector input."""
   from openpilot.starpilot.render_objects.classes import TRAFFIC_LIGHT
-  if box.cls != TRAFFIC_LIGHT or box.score < .39:
+  if box.cls not in (TRAFFIC_LIGHT, VEHICLE) or box.score < .39:
     return 0
   x, y, r, b = round(box.x0 * lb.sx), round(box.y0 * lb.sy), round(box.x1 * lb.sx), round(box.y1 * lb.sy)
+  if box.cls == VEHICLE:
+    x, y, r, b = max(x, 0), max(y, 0), min(r, lb.width), min(b, lb.height)
+    if not (x < r and y < b) or x == 0 or r == lb.width:
+      return 0
+    return vehicle_lights(host[0, :, y:b, x:r].transpose(1, 2, 0))
   if not (0 < x < r < lb.width and 0 < y < b < lb.height):
     return 0
   patch = host[0, :, y:b, x:r].transpose(1, 2, 0)

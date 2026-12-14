@@ -1,0 +1,314 @@
+"""Steady detected cars on screen: one body per physical car, facing the way it moves, without blinking.
+
+The tracker and pose rules propose (alpha, (x, y, heading)) for each track every frame. Proposals are noisy: range noise
+reads as motion, a broadside guess toggles between frames, and a car that drops out for one detector frame comes back
+as a new track. This keeps a display body per car in a ground frame carried by our own motion and only lets it change
+when the camera keeps saying so.
+"""
+from __future__ import annotations
+
+import math
+from collections import deque
+from dataclasses import dataclass, field
+
+from openpilot.starpilot.render_objects.memory import in_view
+
+HISTORY_S = 1.0          # camera sightings kept for the motion fit
+FIT_MIN_SPAN_S = 0.45
+FIT_MIN_POINTS = 3
+MOVING_MPS = 3.0         # fitted ground speed that counts as driving
+RANGE_NOISE = 0.05       # share of the distance a single range can be off
+BEARING_NOISE_M = 0.3
+BEARING_NOISE = 0.025     # boxes of cars in a queue wander sideways as they overlap
+MOTION_SIGMA = 3.0       # the motion must stand this far clear of that noise
+WEAK_SIGMA = 1.0
+WEAK_MPS = 1.5
+WEAK_PERSIST_S = 0.3
+FACE_MIN_VOTES = 2        # lamp sightings needed before they turn a car
+FACE_MIN_COS = 0.4        # and only when the camera sees its front or back, not its side
+TRACKED_MPS = 4.5
+SUPPORT_MPS = 2.8        # a facing the tracker's speed backs on two updates running turns at once        # the tracker's speed alone must be this clear
+LEANING_MPS = 2.0        # weaker evidence only picks which way a new car faces
+LEANING_SIGMA = 1.5
+TURN_PERSIST_S = 0.8     # a new facing must hold this long before the body turns ...
+REVERSE_PERSIST_S = 1.6  # ... and longer to turn a still car around
+TURN_RATE = 2.5          # rad/s the body may turn
+HANDOVER_S = 1.0         # a new track this soon after another vanished nearby is the same car
+HANDOVER_M = 2.2
+HANDOVER_PER_M = 0.07
+HOLD_S = 0.45            # a shown car missing from the proposals coasts this long while fading
+MIN_SHOWN_S = 0.5        # ... once it has been shown this long
+SHOW_AFTER_S = 0.25      # a new car waits this long before it is drawn ...
+KNOWN_AFTER_S = 0.6      # ... and, beyond NEAR_M, until its motion is known or this long
+NEAR_M = 20.0
+CLEAR_SCORE = 0.7        # ... unless the camera is sure of it
+FADE_IN_S = 0.25
+POSITION_K = 0.55
+MAX_STEP_M = 2.5
+STALE_IN_VIEW_S = 1.0    # unseen this long right in front of the camera, and nothing in the way, it fades
+STALE_FADE_S = 0.3
+OCCLUDER_HALF_M = 1.3
+LEAD_CLEAR = (5.5, 1.8)  # a coasting body never covers a drawn lead
+
+
+def _wrap(a: float) -> float:
+  return math.remainder(a, math.tau)
+
+
+@dataclass
+class _Body:
+  key: int
+  track_id: int
+  wx: float
+  wy: float
+  heading: float           # world frame
+  first: float
+  seen: float
+  shown_since: float | None = None
+  alpha: float = 0.0
+  score: float = 0.0
+  history: deque = field(default_factory=lambda: deque(maxlen=48))
+  pending: float | None = None
+  pending_since: float = 0.0
+  vx: float = 0.0          # fitted world velocity
+  vy: float = 0.0
+  moving: bool = False
+  moved: bool = False
+  leaning: bool = False
+  sighted: float = -1.0
+  tracked: float | None = None
+  agreed: bool = False
+  fast: bool = False
+  sigma: float = 0.0
+
+
+class DisplayTracks:
+  def __init__(self):
+    self.bodies: dict[int, _Body] = {}
+    self._by_track: dict[int, int] = {}
+    self._next = 1
+    self._pose = [0.0, 0.0, 0.0]  # our own x, y, heading in the ground frame
+    self._clock: float | None = None
+
+  def clear(self) -> None:
+    self.bodies.clear()
+    self._by_track.clear()
+    self._clock = None
+    self._pose = [0.0, 0.0, 0.0]
+
+  def _to_world(self, x: float, y: float) -> tuple[float, float]:
+    px, py, ph = self._pose
+    c, s = math.cos(ph), math.sin(ph)
+    return px + c * x - s * y, py + s * x + c * y
+
+  def _to_car(self, wx: float, wy: float) -> tuple[float, float]:
+    px, py, ph = self._pose
+    c, s = math.cos(ph), math.sin(ph)
+    dx, dy = wx - px, wy - py
+    return c * dx + s * dy, -s * dx + c * dy
+
+  def _advance(self, now: float, v_ego: float | None, yaw_rate: float | None) -> None:
+    dt = 0.0 if self._clock is None else min(max(now - self._clock, 0.0), 0.5)
+    self._clock = now
+    v = v_ego if v_ego is not None and math.isfinite(v_ego) else 0.0
+    r = yaw_rate if yaw_rate is not None and math.isfinite(yaw_rate) else 0.0
+    h = self._pose[2] + 0.5 * r * dt
+    self._pose[0] += v * dt * math.cos(h)
+    self._pose[1] += v * dt * math.sin(h)
+    self._pose[2] += r * dt
+
+  def _fit(self, b: _Body, now: float) -> None:
+    pts = [p for p in b.history if now - p[0] <= HISTORY_S]
+    b.moving = b.leaning = False
+    b.sigma = 0.0
+    if len(pts) < FIT_MIN_POINTS or pts[-1][0] - pts[0][0] < FIT_MIN_SPAN_S:
+      b.vx = b.vy = 0.0
+      return
+    n = len(pts)
+    mt = sum(p[0] for p in pts) / n
+    mx = sum(p[1] for p in pts) / n
+    my = sum(p[2] for p in pts) / n
+    stt = sum((p[0] - mt) ** 2 for p in pts)
+    vx = sum((p[0] - mt) * (p[1] - mx) for p in pts) / stt
+    vy = sum((p[0] - mt) * (p[2] - my) for p in pts) / stt
+    b.vx, b.vy = vx, vy
+    # Range from one camera is far noisier along the line of sight than across it.
+    ux, uy = mx - self._pose[0], my - self._pose[1]
+    dist = max(math.hypot(ux, uy), 1.0)
+    ux, uy = ux / dist, uy / dist
+    rr = sum(((p[1] - mx - vx * (p[0] - mt)) * ux + (p[2] - my - vy * (p[0] - mt)) * uy) ** 2 for p in pts) / n
+    rt = sum(((p[2] - my - vy * (p[0] - mt)) * ux - (p[1] - mx - vx * (p[0] - mt)) * uy) ** 2 for p in pts) / n
+    sr = max(math.sqrt(rr), RANGE_NOISE * dist) / math.sqrt(stt)
+    st = max(math.sqrt(rt), BEARING_NOISE_M, BEARING_NOISE * dist) / math.sqrt(stt)
+    vr, vt = vx * ux + vy * uy, vy * ux - vx * uy
+    sigma = math.sqrt((vr / sr) ** 2 + (vt / st) ** 2)
+    b.sigma = sigma
+    b.moving = math.hypot(vx, vy) >= MOVING_MPS and sigma >= MOTION_SIGMA
+    b.leaning = math.hypot(vx, vy) >= LEANING_MPS and sigma >= LEANING_SIGMA
+
+  def _steer(self, b: _Body, proposal: float, now: float, dt: float, tracked=None, support=None, facing=None) -> None:
+    target = proposal
+    motion = None
+    if b.moving or (b.leaning and b.shown_since is None):
+      motion = math.atan2(b.vy, b.vx)
+    elif facing is not None and abs(math.cos(proposal - facing)) >= FACE_MIN_COS:
+      # Lit headlights face the camera, lit taillights face away.
+      motion = facing
+    elif tracked is not None:
+      motion = tracked
+    if motion is not None:
+      # Keep the road-aligned proposal, pointed the way the car is going. Only a clear fit may leave that line.
+      if abs(math.sin(proposal - motion)) < math.sin(math.radians(40)):
+        target = proposal if math.cos(proposal - motion) > 0 else proposal + math.pi
+      elif b.moving:
+        target = motion
+      else:
+        motion = None
+    change = abs(_wrap(target - b.heading))
+    if motion is not None:
+      b.moved = True
+    if change > math.radians(25) and motion is None:
+      # A car seen driving keeps the way it was going when it stops.
+      backed = support is not None and math.cos(target - support) > 0.5
+      if b.moved and change > math.radians(120) and not backed:
+        b.pending = None
+        return
+      need = REVERSE_PERSIST_S if change > math.radians(120) else TURN_PERSIST_S
+      # Weak motion the same way as the new facing is enough to turn sooner.
+      if b.sigma >= WEAK_SIGMA and b.vx * math.cos(target) + b.vy * math.sin(target) >= WEAK_MPS:
+        need = WEAK_PERSIST_S
+      if backed:
+        need = 0.0
+      if b.pending is None or abs(_wrap(target - b.pending)) > math.radians(25):
+        b.pending, b.pending_since = target, now
+        if need:
+          return
+      b.pending = target
+      if need and now - b.pending_since < need:
+        return
+    b.pending = None
+    # Turning a body around through sideways looks worse than one clean reversal.
+    step = TURN_RATE * dt if b.shown_since is not None and change <= math.radians(120) else math.pi
+    b.heading += max(-step, min(step, _wrap(target - b.heading)))
+
+  @staticmethod
+  def _occluded(x: float, y: float, blockers) -> bool:
+    bearing = math.atan2(y, x)
+    for bx, by in blockers:
+      near = math.hypot(bx, by)
+      if 1.0 < near < math.hypot(x, y) - 3.0 and abs(_wrap(math.atan2(by, bx) - bearing)) < math.atan2(OCCLUDER_HALF_M, near):
+        return True
+    return False
+
+  def update(self, proposals, shown, now: float, v_ego: float | None, yaw_rate: float | None, leads=(), tracks=()):
+    """proposals: [(alpha, (x, y, heading), track_id)] this frame. shown: the tracker's Shown list. tracks: its
+    remembered objects, whose last raw sightings feed the motion fit. Returns [(alpha, (x, y, heading), key)]."""
+    last = self._clock
+    self._advance(now, v_ego, yaw_rate)
+    dt = 0.0 if last is None else min(max(now - last, 0.0), 0.5)
+    ph = self._pose[2]
+    info = {o.track_id: o for o in shown}
+    raw = {o.track_id: o for o in tracks}
+    live = {}
+    unclaimed = []
+    for alpha, (x, y, h), tid in proposals:
+      key = self._by_track.get(tid) if tid else None
+      if key is not None and key in self.bodies and key not in live:
+        live[key] = (alpha, x, y, h, tid)
+      else:
+        unclaimed.append((alpha, x, y, h, tid))
+    # A car that dropped out and came back as a new track keeps its body.
+    for alpha, x, y, h, tid in unclaimed:
+      wx, wy = self._to_world(x, y)
+      best, best_d = None, HANDOVER_M + HANDOVER_PER_M * max(x, 0.0)
+      for key, b in self.bodies.items():
+        if key in live or now - b.seen > HANDOVER_S:
+          continue
+        px, py = b.wx + b.vx * (now - b.seen), b.wy + b.vy * (now - b.seen)
+        d = math.hypot(wx - px, wy - py)
+        if d < best_d:
+          best, best_d = key, d
+      if best is None:
+        best = self._next
+        self._next += 1
+        self.bodies[best] = _Body(best, tid, wx, wy, h + ph, now, now)
+      if tid:
+        self._by_track[tid] = best
+      live[best] = (alpha, x, y, h, tid)
+
+    blockers = [(x, y) for _, (x, y, _), _ in proposals] + [(x, y) for x, y, _ in leads]
+    out = []
+    for key in list(self.bodies):
+      b = self.bodies[key]
+      if key in live:
+        alpha, x, y, h, tid = live[key]
+        o = info.get(tid)
+        b.track_id = tid
+        wx, wy = self._to_world(x, y)
+        r = raw.get(tid)
+        fresh = r is not None and r.last_seen != b.sighted
+        if fresh:
+          b.sighted = r.last_seen
+          b.history.append((r.last_seen - r.age_s, *self._to_world(r.rx, r.ry)))
+        elif r is None and o is not None and o.unseen < 0.01 and (not b.history or now - b.history[-1][0] > 0.1):
+          b.history.append((now, *self._to_world(o.x, o.y)))
+        if o is not None:
+          b.score = max(b.score * 0.9, o.score)
+        self._fit(b, now)
+        px, py = b.wx + b.vx * dt, b.wy + b.vy * dt
+        if b.shown_since is None or math.hypot(wx - px, wy - py) > MAX_STEP_M * 3:
+          b.wx, b.wy = wx, wy
+        else:
+          ex, ey = wx - px, wy - py
+          k = POSITION_K if not b.moving else 0.8
+          b.wx, b.wy = px + k * ex, py + k * ey
+        if fresh or (r is None and o is not None and o.unseen < 0.01):
+          # The tracker's own speed counts when it is clearly fast on two updates running and they agree.
+          speed = math.hypot(o.vx, o.vy) if o is not None else 0.0
+          direction = math.atan2(o.vy, o.vx) + ph if speed >= SUPPORT_MPS else None
+          b.agreed = direction is not None and b.tracked is not None and math.cos(direction - b.tracked) > 0.7
+          b.fast = b.agreed and speed >= TRACKED_MPS and o.moving
+          b.tracked = direction
+        tracked = b.tracked if b.fast else None
+        support = b.tracked if b.agreed else None
+        facing = None
+        if o is not None and abs(getattr(o, 'face', 0)) >= FACE_MIN_VOTES:
+          toward = math.atan2(-y, -x) + ph
+          facing = toward if o.face > 0 else toward + math.pi
+        self._steer(b, h + ph, now, dt, tracked, support, facing)
+        b.seen = now
+        clear = b.score >= CLEAR_SCORE
+        age = now - b.first
+        known = b.moving or b.leaning or facing is not None or (v_ego is not None and v_ego < 1.0 and len(b.history) >= FIT_MIN_POINTS)
+        if b.shown_since is None and ((age >= SHOW_AFTER_S and (known or x < NEAR_M)) or age >= KNOWN_AFTER_S or (clear and x < NEAR_M)):
+          b.shown_since = now
+        if b.shown_since is None:
+          continue
+        fade = min(1.0, (now - b.shown_since) / FADE_IN_S) if not clear else 1.0
+        # The camera is looking straight at where it was and no longer sees it: it was a false box or has gone.
+        if o is not None and o.unseen > STALE_IN_VIEW_S:
+          cx, cy = self._to_car(b.wx, b.wy)
+          if in_view(cx, cy) and not self._occluded(cx, cy, blockers):
+            fade *= max(0.0, 1.0 - (o.unseen - STALE_IN_VIEW_S) / STALE_FADE_S)
+        b.alpha = alpha * fade
+        if b.alpha <= 0.01:
+          continue
+      else:
+        gone = now - b.seen
+        if b.shown_since is None or b.seen - b.shown_since < MIN_SHOWN_S or gone >= HOLD_S:
+          if gone > HANDOVER_S:
+            del self.bodies[key]
+            self._by_track = {t: k for t, k in self._by_track.items() if k != key}
+          continue
+        if b.moving:
+          b.wx += b.vx * dt
+          b.wy += b.vy * dt
+        x, y = self._to_car(b.wx, b.wy)
+        if x < -5.0 or any(abs(x - lx) < LEAD_CLEAR[0] and abs(y - ly) < LEAD_CLEAR[1] for lx, ly, _ in leads):
+          continue
+        out.append((b.alpha * (1.0 - gone / HOLD_S), (x, y, _wrap(b.heading - ph)), key))
+        continue
+      x, y = self._to_car(b.wx, b.wy)
+      out.append((b.alpha, (x, y, _wrap(b.heading - ph)), key))
+    out.sort(key=lambda item: -item[1][0])
+    return out

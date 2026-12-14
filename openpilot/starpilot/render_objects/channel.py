@@ -104,8 +104,9 @@ def _parse(raw: bytes) -> Frame | None:
         continue
       values = (float(score), float(x), float(y))
       if all(math.isfinite(v) for v in values):
-        lamp = lamps[i] if cls == TRAFFIC_LIGHT and i < len(lamps) else 0
-        objects.append(Seen(cls, *values, side=i in side, lamp=lamp if type(lamp) is int and lamp in (1, 2) else 0))
+        lamp = lamps[i] if cls in (TRAFFIC_LIGHT, VEHICLE) and i < len(lamps) else 0
+        allowed = (1, 2) if cls == TRAFFIC_LIGHT else (3, 4)
+        objects.append(Seen(cls, *values, side=i in side, lamp=lamp if type(lamp) is int and lamp in allowed else 0))
     for hint in body.get("hints", [])[:MAX_OBJECTS - len(objects)]:
       score, x, y = map(float, hint)
       if 0.4 <= score <= 1.0 and math.isfinite(x) and math.isfinite(y):

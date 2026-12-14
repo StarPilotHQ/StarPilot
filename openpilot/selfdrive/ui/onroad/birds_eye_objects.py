@@ -9,6 +9,7 @@ import time
 
 from openpilot.starpilot.render_objects.channel import MAX_CAPTURE_AGE_S, Reader
 from openpilot.starpilot.render_objects.crossing import CrossTraffic
+from openpilot.starpilot.render_objects.display_tracks import DisplayTracks
 from openpilot.starpilot.render_objects.memory import ObjectMemory, Shown
 
 
@@ -22,6 +23,9 @@ class ObjectLayer:
     self.reader = reader if reader is not None else Reader()
     self.memory = ObjectMemory()
     self.cross_traffic = CrossTraffic()
+    self.display = DisplayTracks()
+    self._steady = True
+    self._motion = (None, None)
     self.clock = clock
     self._gyro_factory = gyro
     self._gyro = None
@@ -44,6 +48,7 @@ class ObjectLayer:
       if not active:
         self.cross_traffic.clear()
         self.memory.clear()
+        self.display.clear()
         self._resuming = True
         self.shown = []
         return self.shown
@@ -60,6 +65,7 @@ class ObjectLayer:
         return self.shown
       now = self.clock()
       yaw = self._yaw_rate()
+      self._motion = (v_ego, yaw)
       self.memory.advance(now, v_ego, yaw)
       if frame is not None:
         self.sample = frame, now
@@ -78,3 +84,21 @@ class ObjectLayer:
       except Exception:
         pass
     return self.shown
+
+  def steady(self, poses, track_ids, leads):
+    """The renderer's car poses, held to one steady body per car (see DisplayTracks). Falls back to the poses as given."""
+    if not self._steady or self.failed:
+      return poses
+    try:
+      proposals = [(alpha, pose, tid) for (alpha, pose), tid in zip(poses, track_ids, strict=True)]
+      v_ego, yaw = self._motion
+      return [(alpha, pose) for alpha, pose, _ in self.display.update(proposals, self.shown, self.clock(), v_ego, yaw, leads,
+                                                                       self.memory.objects)]
+    except Exception:
+      self._steady = False
+      try:
+        from openpilot.common.swaglog import cloudlog
+        cloudlog.exception("3D view car steadying failed; drawing without it")
+      except Exception:
+        pass
+      return poses

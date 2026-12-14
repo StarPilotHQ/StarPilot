@@ -4143,6 +4143,7 @@ class BirdsEyeRenderer(Widget):
       c, s = math.cos(turn), math.sin(turn)
       segments = (self._map_segments @ np.array([[c, s], [-s, c]]) + [0., shift]).tolist()
     out = []
+    ids = []
     self._body_angles = {k: p for k, p in self._body_angles.items() if 0. <= now - p[0] <= .25 and k not in self._lead_cars}
     self._profile_samples = {k: t for k, t in self._profile_samples.items() if k in self._body_angles and 0. <= now - t < .65}
     if self._driveways:
@@ -4246,8 +4247,8 @@ class BirdsEyeRenderer(Widget):
                   self._lot_visibility(o, now, cx))
       if alpha > .01:
         out.append((alpha, (cx, cy, heading)))
-    out.sort(key=lambda item: -item[1][0])
-    return out
+        ids.append(o.track_id)
+    return self.objects.steady(out, ids, [pose for _, pose in leads])
 
   def _object_cars_cpu(self, view) -> None:
     if not self._object_cars:

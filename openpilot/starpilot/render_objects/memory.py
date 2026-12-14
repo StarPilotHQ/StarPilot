@@ -10,7 +10,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from openpilot.starpilot.render_objects.classes import CYCLIST, HYDRANT, PERSON, STOP_SIGN, TRAFFIC_LIGHT, VEHICLE
+from openpilot.starpilot.render_objects.classes import CYCLIST, HEADLIGHTS, HYDRANT, PERSON, STOP_SIGN, TAILLIGHTS, TRAFFIC_LIGHT, VEHICLE
+
 
 FADE_S = 1.0
 BEHIND_M = 30.0
@@ -51,6 +52,7 @@ CONFIRM_SIGHTINGS = 2
 CAR_COAST_S = 3.0
 REAR_BUMPER_M = -4.0
 MAX_PREDICTION_S = 0.75
+FACE_VOTES = 4
 GLIDE_TAU_S = 0.15         # a new sighting moves the drawn object there over a few render frames, not in one jump
 
 
@@ -86,6 +88,7 @@ class Remembered:
   last_lamp: int = 0
   lamp: int = 0
   missed_lateral: bool = False
+  face: int = 0  # lit headlights count up, lit taillights down
 
   @property
   def moving(self) -> bool:
@@ -110,6 +113,7 @@ class Shown:
   vy: float = 0.
   ray: float | None = None
   lamp: int = 0
+  face: int = 0
 
 
 def _gate(cls: int, x: float) -> float:
@@ -455,6 +459,8 @@ class ObjectMemory:
       o.rx, o.ry = item.x, item.y
       if o.cls == VEHICLE:
         o.side_hits = min(3, o.side_hits + 1) if item.side or item.hint else max(0, o.side_hits - 1)
+      if o.cls == VEHICLE and item.lamp in (HEADLIGHTS, TAILLIGHTS):
+        o.face = max(-FACE_VOTES, min(FACE_VOTES, o.face + (1 if item.lamp == HEADLIGHTS else -1)))
       if o.cls == TRAFFIC_LIGHT:
         # Never infer a change of phase from silence. Require successive captures.
         o.lamp = item.lamp if item.lamp == o.last_lamp and 0. < now - o.last_seen < .33 and age_s < .30 else 0
@@ -712,6 +718,6 @@ class ObjectMemory:
           ray = (o.ry + age * o.vy) / depth
       out.append(Shown(o.cls, o.x + o.gx, o.y + o.gy, max(0.0, min(1.0, alpha)), o.moving, side, crossing,
                        o.track_id, o.score, now - o.last_seen, o.vx, o.vy, ray,
-                       o.lamp if now - o.last_seen + o.age_s < .46 else 0))
+                       o.lamp if now - o.last_seen + o.age_s < .46 else 0, o.face))
     self.objects = kept
     return out

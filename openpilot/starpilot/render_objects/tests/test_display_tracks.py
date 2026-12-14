@@ -1,0 +1,147 @@
+import math
+from types import SimpleNamespace
+
+import numpy as np
+
+from openpilot.starpilot.render_objects import channel
+from openpilot.starpilot.render_objects.classes import HEADLIGHTS, TAILLIGHTS, TRAFFIC_LIGHT, VEHICLE
+from openpilot.starpilot.render_objects.detect import Box, Letterbox, observed_lamp, vehicle_lights
+from openpilot.starpilot.render_objects.display_tracks import DisplayTracks
+from openpilot.starpilot.render_objects.memory import ObjectMemory
+
+DT = 0.05
+
+
+def _shown(tid, x, y, vx=0., vy=0., moving=False, score=0.9, unseen=0., face=0):
+  return SimpleNamespace(track_id=tid, x=x, y=y, vx=vx, vy=vy, moving=moving, score=score, unseen=unseen, face=face)
+
+
+def _track(tid, t, x, y):
+  return SimpleNamespace(track_id=tid, last_seen=t, age_s=0., rx=x, ry=y)
+
+
+def _drive(frames, v_ego=0., yaw=0.):
+  """frames: [(t, [(tid, x, y, heading, vx, vy, face)])] with a fresh camera sighting every third frame."""
+  d = DisplayTracks()
+  out = []
+  for k, (t, cars) in enumerate(frames):
+    fresh = k % 3 == 0
+    shown = [_shown(tid, x, y, vx, vy, math.hypot(vx, vy) >= 3., unseen=0. if fresh else DT * (k % 3), face=face)
+             for tid, x, y, h, vx, vy, face in cars]
+    tracks = [_track(tid, t if fresh else t - DT * (k % 3), x, y) for tid, x, y, h, vx, vy, face in cars]
+    proposals = [(1., (x, y, h), tid) for tid, x, y, h, vx, vy, face in cars]
+    out.append(d.update(proposals, shown, t, v_ego, yaw, (), tracks))
+  return out
+
+
+def _headings(out):
+  return [[h for _, (_, _, h), _ in frame] for frame in out]
+
+
+def test_a_parked_car_does_not_flip_when_its_proposal_toggles():
+  frames = []
+  for k in range(60):
+    h = 0. if (k // 3) % 2 == 0 else -math.pi / 2
+    frames.append((k * DT, [(7, 20., 4., h, 0., 0., 0)]))
+  hs = [f[0] for f in _headings(_drive(frames)) if f]
+  assert hs and all(abs(h) < 0.05 for h in hs)
+
+
+def test_an_oncoming_car_faces_us_once_its_motion_is_clear():
+  frames = [(k * DT, [(3, 40. - 20. * k * DT, -3.5, 0., -10., 0., 0)]) for k in range(40)]
+  out = _drive(frames, v_ego=10.)
+  shown = [f for f in _headings(out) if f]
+  assert shown, 'the car is drawn'
+  assert abs(abs(shown[-1][0]) - math.pi) < 0.1
+  flips = sum(abs(math.remainder(b[0] - a[0], math.tau)) > 1. for a, b in zip(shown, shown[1:], strict=False))
+  assert flips == 0, 'it is not drawn the wrong way first'
+
+
+def test_headlights_turn_a_stopped_car_towards_us():
+  frames = [(k * DT, [(4, 30., -4., 0., 0., 0., 3)]) for k in range(30)]
+  shown = [f for f in _headings(_drive(frames)) if f]
+  assert shown and all(abs(abs(h[0]) - math.pi) < 0.1 for h in shown)
+
+
+def test_taillights_keep_a_stopped_car_facing_away():
+  frames = [(k * DT, [(4, 30., 4., math.pi, 0., 0., -3)]) for k in range(30)]
+  shown = [f for f in _headings(_drive(frames)) if f]
+  assert shown and all(abs(h[0]) < 0.1 for h in shown)
+
+
+def test_a_car_that_returns_as_a_new_track_keeps_its_body():
+  frames = [(k * DT, [(1, 25., 3., 0., 0., 0., 0)]) for k in range(30)]
+  frames += [(k * DT, []) for k in range(30, 33)]
+  frames += [(k * DT, [(2, 25.3, 3.1, 0., 0., 0., 0)]) for k in range(33, 45)]
+  out = _drive(frames)
+  keys = {key for frame in out for _, _, key in frame}
+  assert len(keys) == 1
+  assert all(frame for frame in out[10:]), 'no gap while the track is replaced'
+
+
+def test_a_one_frame_box_is_never_drawn():
+  frames = [(0., [(9, 30., 2., 0., 0., 0., 0)])] + [(k * DT, []) for k in range(1, 30)]
+  assert not any(_drive(frames))
+
+
+def test_a_car_unseen_right_in_front_of_the_camera_fades():
+  d = DisplayTracks()
+  for k in range(80):
+    t = k * DT
+    unseen = max(0., t - 1.)
+    shown = [_shown(5, 20., 0.5, unseen=unseen)]
+    out = d.update([(1., (20., 0.5, 0.), 5)], shown, t, 0., 0., (), [_track(5, min(t, 1.), 20., 0.5)])
+  assert not out
+
+
+def test_a_held_car_never_covers_a_lead():
+  d = DisplayTracks()
+  for k in range(30):
+    d.update([(1., (20., 0., 0.), 5)], [_shown(5, 20., 0.)], k * DT, 0., 0., (), [_track(5, k * DT, 20., 0.)])
+  out = d.update([], [], 30 * DT, 0., 0., [(19., 0.2, 0.)], [])
+  assert not out
+
+
+def _night(lamps, body=20):
+  patch = np.full((20, 40, 3), body, np.uint8)
+  for (r, c), colour in lamps:
+    patch[r:r + 2, c:c + 2] = colour
+  return patch
+
+
+def test_vehicle_lights_reads_lit_lamps_only_on_dark_cars():
+  white, red = (255, 255, 255), (30, 30, 220)
+  assert vehicle_lights(_night([((14, 4), white), ((14, 34), white)])) == HEADLIGHTS
+  assert vehicle_lights(_night([((14, 4), red), ((14, 34), red)])) == TAILLIGHTS
+  assert vehicle_lights(_night([((14, 4), white), ((14, 34), red)])) == 0
+  assert vehicle_lights(_night([((14, 4), white), ((14, 34), white)], body=150)) == 0, 'daylight'
+  assert vehicle_lights(np.full((20, 40, 3), 255, np.uint8)) == 0, 'a white car is not a lamp'
+
+
+def test_observed_lamp_skips_cars_cut_by_the_image_edge():
+  host = np.zeros((1, 3, 40, 80), np.uint8)
+  host[0, :, 30:32, 10:12] = 255
+  host[0, :, 30:32, 40:42] = 255
+  lb = Letterbox(80, 40, 1., 1.)
+  assert observed_lamp(host, lb, Box(VEHICLE, .8, 5, 15, 50, 38)) == HEADLIGHTS
+  assert observed_lamp(host, lb, Box(VEHICLE, .8, 0, 15, 50, 38)) == 0
+
+
+def test_the_channel_keeps_vehicle_lamps_apart_from_signal_colours(tmp_path):
+  path = str(tmp_path / 'ch')
+  seen = [channel.Seen(VEHICLE, .9, 20., 1., lamp=HEADLIGHTS), channel.Seen(VEHICLE, .9, 30., 1., lamp=1),
+          channel.Seen(TRAFFIC_LIGHT, .9, 30., 1., lamp=HEADLIGHTS), channel.Seen(TRAFFIC_LIGHT, .9, 30., 3., lamp=2)]
+  channel.publish(seen, stamp_ns=1, frame_id=1, path=path)
+  with open(path, 'rb') as f:
+    frame = channel._parse(f.read())
+  assert [o.lamp for o in frame.objects] == [HEADLIGHTS, 0, 0, 2]
+
+
+def test_memory_counts_lamp_votes_on_a_car():
+  m = ObjectMemory()
+  for k in range(6):
+    t = k * 0.15
+    m.advance(t, 0., 0.)
+    m.observe(t, k, [channel.Seen(VEHICLE, .9, 20., 1., lamp=HEADLIGHTS if k < 5 else TAILLIGHTS)])
+  shown = m.visible(0.9)
+  assert shown and shown[0].face == 3
