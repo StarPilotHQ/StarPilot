@@ -229,6 +229,15 @@ export class SoftwareStatusFeed {
         error.connectionLost = payload === null
         throw error
       }
+      if (body === null && payload.operations?.updaterAvailable === false &&
+          payload.operations.progress?.stage === "unavailable" &&
+          !["complete", "failed"].includes(payload.operations.request?.state) &&
+          payload.installed.commit === this.data?.installed.commit && payload.installed.branch === this.data?.installed.branch &&
+          this.deferUpdateStatus()) {
+        this.blocked = true
+        if (this.installBaseline && this.updateStatusMisses > 1) this.restarting(this.installBaseline)
+        return null
+      }
       const previous = this.data
       this.data = payload.operations === undefined ? { ...payload, operations: unavailableOperations() } : payload
       if (this.data.operations.history === undefined && previous?.operations?.history &&
@@ -413,16 +422,15 @@ export const SoftwarePage = {
     },
     updateProgress() {
       if (this.error || this.operations?.request?.state === "failed") return null
-      if (this.refreshingStatus) return { active: true, percent: this.reportedProgress?.percent ?? null,
-        label: "Waiting for update status", detail: "Galaxy will check again automatically." }
       if (this.metadataProgress) return this.metadataProgress
       const progress = this.reportedProgress
       if (this.backgroundProgress) return null
       if (progress?.active) return progress
       if (progress?.failed) return null
-      if (this.initialChecking || this.busy || this.pending || this.uncertain) return {
+      if (this.initialChecking || this.busy || this.pending || this.uncertain || this.refreshingStatus) return {
         active: true, percent: null, label: this.initialChecking || this.operations?.request?.action === "check" ?
-          "Checking for updates" : this.requestMessage(this.operations?.request) || "Reading update status", detail: "" }
+          "Checking for updates" : this.requestMessage(this.operations?.request) ||
+          (this.refreshingStatus ? "Updating software" : "Reading update status"), detail: "" }
       return null
     },
     updateAvailable() { return this.data?.updater.targetChangeFound === true || this.data?.updater?.finalizedUpdateReady === true },

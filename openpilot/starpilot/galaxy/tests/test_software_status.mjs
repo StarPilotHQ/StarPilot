@@ -93,13 +93,31 @@ restartingUpdate.feed.start()
 await restartingUpdate.reply(0, snapshot({ operations: { ...operations, canFastUpdate: true } }))
 restartingUpdate.feed.action("update", "Dom")
 assert.equal(preparedUpdates.length, 1, "update intent is saved before the request can disconnect")
-await restartingUpdate.reply(1, snapshot({ operations: { ...operations, canFastUpdate: true, request: request("update", "pending", "Dom") } }))
+const updating = snapshot({ updater: { ...updater, state: "updating..." },
+  operations: { ...operations, canFastUpdate: true, progress: { stage: "applying", detail: "", percent: 42 },
+    request: request("update", "pending", "Dom") } })
+await restartingUpdate.reply(1, updating)
 assert.deepEqual(restartScreens, [], "accepted updates keep their progress page visible")
 restartingUpdate.fire(1000)
-await restartingUpdate.reply(2, snapshot({ updater: { ...updater, state: "updating..." },
+const updaterGap = snapshot({ updater: { ...updater, state: "updating..." },
   operations: { ...operations, updaterAvailable: false, progress: { stage: "unavailable", detail: "Waiting for the device updater service…", percent: null },
-    request: request("update", "pending", "Dom") } }))
-assert.equal(restartScreens.at(-1).target, "Dom", "loss of the updater service during an update starts reconnecting immediately")
+    request: request("update", "pending", "Dom") } })
+await restartingUpdate.reply(2, updaterGap)
+assert.deepEqual(restartScreens, [], "one unavailable updater sample does not replace the progress bar")
+const gapView = restartingUpdate.states.at(-1)
+const progress = softwareProgress(gapView.data.updater, gapView.data.operations)
+assert.equal(gapView.refreshingStatus, true)
+assert.equal(progress.percent, 42)
+assert.deepEqual(SoftwarePage.computed.updateProgress.call({ ...gapView, operations: gapView.data.operations, reportedProgress: progress }), progress)
+restartingUpdate.fire(2000)
+await restartingUpdate.reply(3, updating)
+assert.equal(restartingUpdate.states.at(-1).refreshingStatus, false)
+assert.deepEqual(restartScreens, [])
+restartingUpdate.fire(1000)
+await restartingUpdate.reply(4, updaterGap)
+restartingUpdate.fire(2000)
+await restartingUpdate.reply(5, updaterGap)
+assert.equal(restartScreens.at(-1).target, "Dom", "a sustained loss of the updater service still starts reconnecting")
 restartingUpdate.feed.stop()
 
 const delayedRestarts = []
