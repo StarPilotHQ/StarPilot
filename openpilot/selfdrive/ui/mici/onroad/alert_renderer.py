@@ -73,6 +73,8 @@ ALERT_CRITICAL_REBOOT = Alert(
 
 
 class AlertRenderer(Widget):
+  background_width: int | None = None
+
   def __init__(self):
     super().__init__()
 
@@ -263,8 +265,9 @@ class AlertRenderer(Widget):
       bg_height = int(self._rect.height)
 
     solid_height = round(bg_height * 0.2)
-    rl.draw_rectangle(int(self._rect.x), int(self._rect.y), int(self._rect.width), solid_height, color)
-    rl.draw_rectangle_gradient_v(int(self._rect.x), int(self._rect.y + solid_height), int(self._rect.width),
+    width = self.background_width or int(self._rect.width)
+    rl.draw_rectangle(int(self._rect.x), int(self._rect.y), width, solid_height, color)
+    rl.draw_rectangle_gradient_v(int(self._rect.x), int(self._rect.y + solid_height), width,
                                  int(bg_height - solid_height),
                                  color, translucent_color)
 

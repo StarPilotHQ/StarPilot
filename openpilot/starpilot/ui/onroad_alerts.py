@@ -33,6 +33,7 @@ def _wrap_display(text, measure, width):
 class AlertRenderer:
   def __init__(self, fonts: BitmapFonts):
     self.fonts = fonts
+    self.background_width: int | None = None
     self._position = BounceFilter(0, 0.1, 1 / 60, initialized=fonts.profile == Profile.COMPACT)
     self._alpha = FirstOrderFilter(0, 0.05, 1 / 60)
     self._lane_renderer: NativeAlertRenderer | None = None
@@ -42,6 +43,10 @@ class AlertRenderer:
     self._page_started = 0.
     self._previous: OnroadAlert | None = None
     self.text_only_alert_names: frozenset[str] = frozenset()
+
+  @property
+  def fading(self) -> bool:
+    return self._lane_visible or self._previous is not None
 
   def _fit_size(self, text, role, size, width, letter_spacing=0):
     while size > 26 and self.fonts.measure(text, role, size, spacing=size * letter_spacing).width > width:
@@ -75,6 +80,7 @@ class AlertRenderer:
       if lane_event or (self._lane_visible and alert.size == AlertSize.NONE):
         if self._lane_renderer is None:
           self._lane_renderer = NativeAlertRenderer()
+          self._lane_renderer.background_width = self.background_width
         native = NativeAlert(alert.text1, alert.text2, size=list(AlertSize).index(alert.size),
                              status=2 if alert.critical else 1 if alert.user_prompt else 0,
                              visual_alert=alert.visual_alert, alert_type=alert.alert_type) if lane_event else None
@@ -163,8 +169,9 @@ class AlertRenderer:
     event_name = alert.alert_type.split('/', 1)[0]
     height = rect.height
     solid_height = round(height * 0.2)
-    rl.draw_rectangle(int(rect.x), int(rect.y), int(rect.width), solid_height, color)
-    rl.draw_rectangle_gradient_v(int(rect.x), int(rect.y + solid_height), int(rect.width), int(height - solid_height),
+    shade_width = self.background_width or int(rect.width)
+    rl.draw_rectangle(int(rect.x), int(rect.y), shade_width, solid_height, color)
+    rl.draw_rectangle_gradient_v(int(rect.x), int(rect.y + solid_height), shade_width, int(height - solid_height),
                                  color, rl.Color(color.r, color.g, color.b, 0))
     text = tr(alert.text1).lower()
     subtitle = tr(alert.text2).lower()

@@ -135,6 +135,7 @@ def test_native_guidance_icon_text_shadow_share_entrance_and_exit(event, directi
     return NS(path=path, width=width, height=height, flipped=kwargs.get('flip_x', False))
   renderer = onroad_alerts.AlertRenderer(Mock(profile=Profile.COMPACT))
   bounds = rl.Rectangle(0, 0, 476, 240)
+  renderer.background_width = 536
   notice = OnroadAlert(AlertSize.SMALL, 'Steer Left', 'Once Safe', alert_type=event + '/warning')
   with patch.object(native, 'UnifiedLabel', side_effect=label), patch.object(native.gui_app, 'texture', side_effect=texture), \
        patch.object(rl, 'draw_rectangle') as solid, patch.object(rl, 'draw_rectangle_gradient_v') as shadow, \
@@ -156,6 +157,7 @@ def test_native_guidance_icon_text_shadow_share_entrance_and_exit(event, directi
         labels[1].render.assert_called_once()
         solid.assert_called_once()
         shadow.assert_called_once()
+        assert solid.call_args.args[2] == shadow.call_args.args[2] == 536
         assert draw.call_args.args[1].x == ((8 if icon.startswith('blind') else 2) if direction < 0 else 370)
       else:
         assert frame > 60
@@ -308,3 +310,18 @@ def test_subtitle_longer_than_a_screen_retains_every_line_at_reading_size():
       assert 0 <= y <= 210 - size
       if role == FontRole.ROMAN:
         assert size == 36
+
+
+def test_bookmark_shades_full_camera_without_widening_the_text_area():
+  fonts = Mock(profile=Profile.COMPACT)
+  fonts.measure.side_effect = lambda line, role, size, **kw: NS(width=len(line)*size*.5, height=size)
+  renderer = onroad_alerts.AlertRenderer(fonts)
+  renderer.background_width = 536
+  bounds = rl.Rectangle(0, 0, 476, 240)
+  with patch.object(rl, 'draw_rectangle') as solid, patch.object(rl, 'draw_rectangle_gradient_v') as shadow:
+    for notice in (OnroadAlert(AlertSize.SMALL, 'Bookmark saved', alert_type='userBookmark/permanent'), OnroadAlert()):
+      renderer.render(bounds, notice)
+      assert solid.call_args.args[2] == shadow.call_args.args[2] == 536
+      assert renderer._compact_layout_key[2] == 428
+      solid.reset_mock()
+      shadow.reset_mock()

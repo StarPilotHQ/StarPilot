@@ -204,6 +204,8 @@ class OnroadView:
       # The live software framebuffer can skip the transparent interior on each sign pass.
       if camera_layer is not None and getattr(getattr(rl, "cpu", None), "software", False):
         self.compact_hud._speed_limit_widget.shapes.split_outline = True
+      # Operation Redshift: shade the full camera, keeping text and arrows inside the HUD.
+      self.alert.background_width = 536
       self.compact_sidebar = MiciSidebarWidgets(fonts)
       self.personality = self.compact_sidebar.personality
       self._fade_path = asset_directory / "icons_mici/onroad/onroad_fade.png"
@@ -332,7 +334,7 @@ class OnroadView:
       self._weather_client = WeatherClient()
     render_weather(self.fonts, state, self._weather_client, center_shift)
 
-  def _ordered_widgets(self, content, state, *, driver_camera=False, stock_layer=None, only_widget=None):
+  def _ordered_widgets(self, content, state, *, driver_camera=False, stock_layer=None, only_widget=None, late_rail=None):
     profile = str(self.fonts.profile)
     large = profile == "large"
     width = self.projection_viewport[0] if self.projection_viewport else state.viewport_width
@@ -414,7 +416,10 @@ class OnroadView:
       if only_widget is not None and key != only_widget:
         continue
       if draw := callbacks.get(key):
-        draw()
+        if late_rail is not None and key in RAIL_WIDGETS:
+          late_rail.append(draw)
+        else:
+          draw()
     if pending and (only_widget is None or only_widget == ('cruise_limits' if large else 'speed_limit')) and not driver_camera:
       self._slc_actions(state)
 
@@ -606,10 +611,13 @@ class OnroadView:
       ordered = state.customization.get("widgetOrder", {}).get("compact")
       fade = self._prepare_compact_fade()
       rl.draw_texture_pro(fade, rl.Rectangle(0, 0, fade.width, fade.height), frame, rl.Vector2(0, 0), 0, rl.WHITE)
-      if not driver_camera and not use_stock and ordered != ["backdrop"]:
+      # Keep the floating rail above ordinary notices throughout their fade.
+      late_rail = [] if (ordered and motion and motion.floating and not state.alert.critical and state.alert.size != AlertSize.FULL
+                         and (state.alert.size != AlertSize.NONE or self.alert.fading)) else None
+      if late_rail is None and not driver_camera and not use_stock and ordered != ["backdrop"]:
         self.compact_sidebar.background(state)
       if ordered:
-        self._ordered_widgets(hud, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None)
+        self._ordered_widgets(hud, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None, late_rail=late_rail)
         self._compact_model_source(source_rect, state)
       else:
         if state.alert.size == AlertSize.NONE and not driver_camera:
@@ -639,6 +647,10 @@ class OnroadView:
          (pip_layer := self._legacy_pip_layer(state)) is not None:
         pip_layer(hud, state)
       self.alert.render(frame if state.alert.critical or state.alert.size == AlertSize.FULL else hud, state.alert, signal_direction=direction)
+      if late_rail:
+        self.compact_sidebar.background(state)
+        for draw in late_rail:
+          draw()
     finally:
       clip.end_scissor_mode()
     self._preview_badge(state)
