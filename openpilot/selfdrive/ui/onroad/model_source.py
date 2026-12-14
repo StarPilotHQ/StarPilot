@@ -16,10 +16,14 @@ class ModelSource(Widget):
     self._fade_time = 0.0
     self._icon: rl.Texture | None = None
     self._alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
-    self._loading = gui_app.texture('icons_mici/chestnut.png', 60 * scale, 44 * scale)
-    self._active = gui_app.texture('icons_mici/chestnut_green.png', 60 * scale, 44 * scale)
-    self._failed = gui_app.texture('icons_mici/chestnut_orange.png', 75 * scale, 44 * scale)
-    self._fallback = gui_app.texture('icons_mici/egpu_crossed.png', 60 * scale, 52 * scale)
+    # Operation Redshift keeps all Small UI badges in a 48 px slot throughout the slide.
+    normal = (48, 36) if scale == 1 else (60 * scale, 44 * scale)
+    failed = (48, 29) if scale == 1 else (75 * scale, 44 * scale)
+    fallback = (48, 42) if scale == 1 else (60 * scale, 52 * scale)
+    self._loading = gui_app.texture('icons_mici/chestnut.png', *normal)
+    self._active = gui_app.texture('icons_mici/chestnut_green.png', *normal)
+    self._failed = gui_app.texture('icons_mici/chestnut_orange.png', *failed)
+    self._fallback = gui_app.texture('icons_mici/egpu_crossed.png', *fallback)
 
   def _update_state(self) -> None:
     sm = ui_state.sm

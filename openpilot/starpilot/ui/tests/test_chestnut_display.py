@@ -143,8 +143,12 @@ def test_shared_gpu_icons_and_alignment(source, state, small_engaged, texture):
   assert icon is getattr(source.widget, texture)
   assert pos.x + icon.width == rect.x + rect.width
   assert pos.y + icon.height / 2 == rect.y + rect.height / 2
-  assert icon.width == (75 if texture == '_failed' else 60) * source.scale
-  assert icon.height == (52 if texture == '_fallback' else 44) * source.scale
+  if source.scale == 1:
+    assert icon.width == 48
+    assert icon.height == {'_failed': 29, '_fallback': 42}.get(texture, 36)
+  else:
+    assert icon.width == (75 if texture == '_failed' else 60) * source.scale
+    assert icon.height == (52 if texture == '_fallback' else 44) * source.scale
 
 
 @pytest.mark.parametrize('state', [ChestnutState.DISCONNECTED, ChestnutState.READY])
