@@ -86,7 +86,7 @@ def test_the_owner_builds_the_two_tesla_subclasses_in_place_of_the_features_it_h
   assert type(owner.wheel.tesla) is TeslaControlsFeature
   assert not hasattr(owner, 'tesla_set_speed') and not hasattr(owner, 'tesla_controls')
   assert KEYS == SCREEN_KEYS | SET_SPEED_KEYS | CONTROL_KEYS == feature_settings_owner.TESLA_SCREEN_KEYS
-  assert SET_SPEED_KEYS == {'TeslaSpeedSync'} and SCREEN_KEYS == {'TeslaAOLDisengageOnBrake'}
+  assert SET_SPEED_KEYS == {'TeslaSpeedSync'} and SCREEN_KEYS == {'TeslaAOLDisengageOnBrake', 'TeslaParkOffroad'}
   assert not SCREEN_KEYS & SET_SPEED_KEYS and not SCREEN_KEYS & CONTROL_KEYS and not SET_SPEED_KEYS & CONTROL_KEYS
 
 
@@ -100,7 +100,9 @@ def test_vehicle_wheel_and_speed_limit_pages_are_unchanged_for_other_cars_and_fo
   assert now == before
   assert repr(now).encode() == repr(before).encode(), 'byte for byte'
   for state in now.values():
-    assert not any(row.status or row.links or row.key in KEYS or row.key.startswith('tesla_input:') for row in state.rows)
+    expected = {'TeslaParkOffroad'} if platform == 'TESLA_MODEL_X' and state.page == 'vehicle' else set()
+    assert {row.key for row in state.rows if row.key in KEYS} == expected
+    assert not any(row.status or row.links or row.key.startswith('tesla_input:') for row in state.rows)
     assert CABLE_LABEL not in [row.label for row in state.rows] and SYNC_LABEL not in [row.label for row in state.rows]
   assert not build_owner(params, other(platform)).tesla_screen.set_speed.active()
 
@@ -204,7 +206,7 @@ def request_for(row, value):
 
 ROUTES = [('TeslaSpeedSync', 'set_speed'), ('tesla_input:right_wheel_left', 'controls'), ('tesla_input:right_wheel_left_hold', 'controls'),
           ('tesla_input:right_wheel_left:speed', 'controls'), ('tesla_input:right_stalk_down_tap_engaged', 'controls'),
-          ('tesla_input:screen_three_finger_tap', 'controls'), ('TeslaAOLDisengageOnBrake', 'screen')]
+          ('tesla_input:screen_three_finger_tap', 'controls'), ('TeslaAOLDisengageOnBrake', 'screen'), ('TeslaParkOffroad', 'screen')]
 
 
 @pytest.mark.parametrize('key,target', ROUTES)

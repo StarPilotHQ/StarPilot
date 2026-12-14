@@ -95,6 +95,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"VolkswagenMuteClusterTakeover", {PERSISTENT, BOOL, "0"}},
     {"TeslaCoopSteering", {PERSISTENT, BOOL, "0"}},
     {"TeslaAOLScreenTap", {PERSISTENT, BOOL, "1"}},
+    {"TeslaParkOffroad", {PERSISTENT, BOOL, "0"}},
     {"TeslaAOLDisengageOnBrake", {PERSISTENT, BOOL, "0"}},
     {"TeslaSpeedSync", {PERSISTENT, BOOL, "0"}},
     {"CarControlAssignments", {PERSISTENT | DONT_LOG, JSON}},
