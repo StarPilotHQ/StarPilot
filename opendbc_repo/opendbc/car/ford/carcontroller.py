@@ -49,7 +49,7 @@ LIGHTNING_STOP_TAPER_SPEED = .45  # m/s
 # At 1 mph, decel of 1.73 or less never tripped the ABS soft-stop release; 2.4 always did
 LIGHTNING_STOP_HANDOVER_MAX_DECEL = 1.3
 LIGHTNING_STOP_MAX_DECEL = 2.
-LIGHTNING_ACCEL_PRED_MIN = -2.
+LIGHTNING_PRPL_MIN = -2.  # panda min_gas
 
 
 def _handover_distance() -> float:
@@ -350,12 +350,7 @@ class CarController(CarControllerBase):
         decel_request = self.decel_request.update(accel_pitch_compensated, coast_allowed=coast_allowed,
                                                   brake_request=self.brake_request, long_active=CC.longActive)
         if CC.longActive and coast_allowed:
-          gas = CarControllerParams.INACTIVE_GAS if decel_request else float(np.clip(accel, LIGHTNING_ACCEL_PRED_MIN, ACCEL_MAX_TAKEOFF))
-
-      accel_pred = CarControllerParams.INACTIVE_GAS
-      if CC.longActive and self.CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1:
-        # Stock ACC sends the raw request here; panda accepts only -2.0..3.5 or the -5.0 inactive value.
-        accel_pred = float(np.clip(gas if gas > 0. else accel, LIGHTNING_ACCEL_PRED_MIN, ACCEL_MAX_TAKEOFF))
+          gas = CarControllerParams.INACTIVE_GAS if decel_request else float(np.clip(accel, LIGHTNING_PRPL_MIN, ACCEL_MAX_TAKEOFF))
 
       stop_bit = stopping
       if self.stop_bit is not None:
@@ -363,7 +358,7 @@ class CarController(CarControllerBase):
 
       # TODO: look into using the actuators packet to send the desired speed
       can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stop_bit, self.brake_request,
-                                              v_ego_kph=V_CRUISE_MAX, accel_pred=accel_pred, decel_request=decel_request))
+                                              v_ego_kph=V_CRUISE_MAX, decel_request=decel_request))
 
       self.accel = accel
       self.gas = gas
