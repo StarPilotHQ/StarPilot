@@ -49,6 +49,7 @@ class ViewStats:
     self.queue_count = self.queue_sum = self.sample_cpu = self.sample_wall = 0
     self.cpu_sum = self.cpu_count = 0
     self.maxima: dict[str, float] = {}
+    self.align: dict[str, int] = {}
     self.ms: deque[float] = deque(maxlen=MAX_SAMPLES)
     self.frames = self.slow = 0
     self.map_fix = self.map_locked = self.map_fused = self.with_objects = self.scene_valid = self.car_fresh = 0
@@ -111,6 +112,10 @@ class ViewStats:
     values[2] += used * 1000
     return result
 
+  def count(self, source: str) -> None:
+    """One locked frame's map alignment source: camera, held, gps, turn, exit, lot, aisle or none."""
+    self.align[source] = self.align.get(source, 0) + 1
+
   def maximum(self, key: str, value: float) -> None:
     self.maxima[key] = max(self.maxima.get(key, 0.0), value)
 
@@ -158,6 +163,8 @@ class ViewStats:
       "model_road_pct": _pct(self.scene_valid, n), "car_fresh_pct": _pct(self.car_fresh, n), "leads_max": self.leads_max,
     }
     report["frame_ms_mean"] = round(self.frame_total / n, 2)
+    if self.align:
+      report["map_align_pct"] = {k: _pct(v, n) for k, v in sorted(self.align.items())}
     if self.cadence:
       def summary(samples):
         seq = sorted(samples)

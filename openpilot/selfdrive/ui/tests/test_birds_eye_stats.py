@@ -170,3 +170,17 @@ def test_pacing_bounded_and_missing_timestamp_breaks_the_pair():
   assert report['render_interval_samples'] == MAX_SAMPLES
   assert report['outside_view_ms_p50_p95_max'] == [27.] * 3
   assert 'render_interval_samples' not in _frame(stats, 8., render_start=500.)
+
+
+def test_map_alignment_source_is_reported_as_a_share_of_frames():
+  from openpilot.selfdrive.ui.onroad.birds_eye_stats import ViewStats
+  clock = [0.0]
+  stats = ViewStats(interval=1.0, clock=lambda: clock[0])
+  for source in ('camera', 'camera', 'gps'):
+    stats.count(source)
+  for _ in range(3):
+    stats.frame(10.0, map_fix=True, map_locked=True, map_fused=False, tiles=1, buildings=0, objects=0)
+  clock[0] = 1.5
+  report = stats.frame(10.0, map_fix=True, map_locked=True, map_fused=False, tiles=1, buildings=0, objects=0)
+  assert report["map_align_pct"] == {"camera": 50.0, "gps": 25.0}
+

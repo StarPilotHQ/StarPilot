@@ -5074,6 +5074,7 @@ class BirdsEyeRenderer(Widget):
           target = old + max(-18. * dt, min(18. * dt, lateral - old)), turn
       if target is None and bearing is not None and previous is not None and 0. < dt <= .25:
         target = self._turning_street(scene, segments, math.remainder(bearing - previous, math.tau) / dt)
+    source = 'exit' if target is not None else 'none'
     if target is not None:
       self._camera_match_at = now
     elif not self.gpu_render and not uncertain and not turning and math.isfinite(left) and math.isfinite(right) and 4.0 < right - left < 40.0:
@@ -5089,6 +5090,7 @@ class BirdsEyeRenderer(Widget):
         # Rotate around the car, using the same matrix as the tile renderer.
         target = (centre - y * math.cos(turn) - model_x * math.sin(turn), turn)
         self._camera_match_at = self.clock()
+        source = 'camera'
     else:  # the GPU map, or no model road: the road at the car itself, nearest to its GPS position (curves can't
       # swap it for a neighbour the way a match 12 m ahead can)
       road = road_at(segments, x=0.0, max_y=MAP_MATCH_Y, max_angle=MAP_MATCH_ANGLE)
@@ -5096,9 +5098,12 @@ class BirdsEyeRenderer(Widget):
         self.clock() - getattr(self, '_camera_match_at', -math.inf) < MAP_CAMERA_HOLD_S
       if not self.gpu_render and turning and self._map_locked:
         target = self._map_shift if road is not None else None
+        source = 'turn' if road is not None else 'none'
       elif road is not None and held:
         target = self._map_shift
+        source = 'held'
       elif road is not None:
+        source = 'gps'
         y, angle = road
         offset = 0.0 if self.gpu_render else MAP_LANE_OFFSET
         turn = 0.0 if self.gpu_render or turning or weak else -angle
@@ -5110,6 +5115,7 @@ class BirdsEyeRenderer(Widget):
     if (not self.gpu_render and target is not None and weak and (scene.v_ego or 0.) < 6.
         and abs(target[0]) > 6.):
       target = (0., 0.)
+      source = 'lot'
     if (not self.gpu_render and now <= self._aisle_until and self._aisle is not None and
         scene.valid and weak and (scene.v_ego or 0.) < 5.5 and math.isfinite(left) and math.isfinite(right)):
       # The minor road here runs down a central aisle. The street lane
@@ -5121,6 +5127,7 @@ class BirdsEyeRenderer(Widget):
         centre = max(-1., min(1., (left + right) / 2.))
         if abs(turn) < .2:
           target = (centre - y * math.cos(turn) - 7. * math.sin(turn), turn)
+          source = 'aisle'
     target = self._queue_alignment(scene, segments, dt, turning, weak, target)
     if target is not None:
       if self._map_locked:
@@ -5145,6 +5152,8 @@ class BirdsEyeRenderer(Widget):
     moving = scene.v_ego is not None and scene.v_ego > 2.0
     if self._map_locked and moving and now - self._map_lock_at > MAP_LOCK_LOST_S:
       self._map_locked = False
+    if self._map_locked:
+      self.stats.count(source)
     yaw = math.remainder(bearing - previous, math.tau) if bearing is not None and previous is not None else math.nan
     self._lot_yaw = yaw if math.isfinite(yaw) and 0. < dt <= .25 and abs(yaw) < .2 else 0.
     self._hold_tangent(old, dt, yaw)
