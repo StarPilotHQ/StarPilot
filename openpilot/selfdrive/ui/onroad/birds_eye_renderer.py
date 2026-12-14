@@ -701,6 +701,9 @@ class MapCells(NamedTuple):
   cell_of: np.ndarray       # (N,) the cell of each entry of calls
   calls: list               # every layer's (draw call, vertices, count, layer key) flattened, in draw order
   minor: np.ndarray | None = None
+  triangles: np.ndarray | None = None  # (V, 3) every call as a triangle list, in draw order, for one GPU upload
+  colours: np.ndarray | None = None    # (V, 4) each vertex's layer colour at full alpha
+  firsts: np.ndarray | None = None     # (N + 1,) where each call's triangles start in triangles
 
 
 def _street_returns(lines):
@@ -793,7 +796,34 @@ def _map_cells(anchor) -> MapCells:
   calls = [(func, ptr, n, key) for key, layer in layers for _, (func, ptr, n) in layer]
   from openpilot.starpilot.ui.birds_eye_map import MINOR, segments_of
   minor = segments_of([(cls, line) for cls, line in anchor.lines if cls == MINOR])
-  return MapCells(centres, radii, layers, keep, cell_of, calls, minor)
+  counts = np.array([max(n - 2, 0) * 3 for _, _, n, _ in calls], dtype=np.int64)
+  firsts = np.concatenate(([0], np.cumsum(counts)))
+  triangles = np.zeros((int(firsts[-1]), 3), dtype=np.float32)
+  for arr, first, count in zip(keep, firsts[:-1].tolist(), counts.tolist(), strict=True):
+    if count:
+      k = np.arange(count // 3)
+      triangles[first:first + count, :2] = arr[np.stack((k, k + 1, k + 2), axis=1).ravel()]
+  palette = _tile_palette()
+  colours = np.repeat(np.array([palette.get(key, palette[4]) for *_, key in calls], dtype=np.uint8).reshape(-1, 4), counts, axis=0)
+  return MapCells(centres, radii, layers, keep, cell_of, calls, minor, triangles, colours, firsts)
+
+
+@lru_cache(maxsize=1)
+def _tile_palette() -> dict:
+  """Each map layer's colour at full alpha; the tiles' alpha is applied when they are drawn."""
+  palette = {c: _rgba(MAP_FILL[c], 255) for c in MAP_EDGE}
+  palette.update({MAP_EDGE_KEY + c: _rgba(rgb, 255) for c, rgb in MAP_EDGE.items()})
+  return palette
+
+
+def _cell_runs(firsts: np.ndarray, picked: np.ndarray) -> list:
+  """The vertex runs (first, count) that draw the picked calls, neighbouring calls merged."""
+  if not len(picked):
+    return []
+  breaks = np.flatnonzero(np.diff(picked) != 1) + 1
+  lo, hi = picked[np.r_[0, breaks]], picked[np.r_[breaks - 1, len(picked) - 1]]
+  first = firsts[lo]
+  return list(zip(first.tolist(), (firsts[hi + 1] - first).tolist(), strict=True))
 
 
 class MapMesh(NamedTuple):
@@ -1071,9 +1101,9 @@ def _op_triangles(ops) -> tuple[np.ndarray, np.ndarray] | None:
   return positions, (np.concatenate(colours) if colours else np.zeros((0, 4), dtype=np.uint8))
 
 
-def _draw_buffers(gpu, items) -> None:
-  """Uploaded triangle lists [(buffers, model matrix or None)], each in one draw call, in order over what is already
-  drawn, through the current rlgl projection and modelview."""
+def _draw_buffers(gpu, items, alpha: float = 1.0) -> None:
+  """Uploaded triangle lists [(buffers, model matrix or None[, vertex runs])], each whole or by its runs, in order over
+  what is already drawn, through the current rlgl projection and modelview, faded by alpha."""
   if not items:
     return
   _raw.rlDrawRenderBatchActive()
@@ -1086,15 +1116,16 @@ def _draw_buffers(gpu, items) -> None:
   gpu.enable_texture(gpu.default_texture())
   slot = ctypes.c_int(0)
   gpu.uniform(gpu.loc_texture, ctypes.byref(slot), gpu.UNIFORM_INT, 1)
-  gpu.uniform(gpu.loc_color, (ctypes.c_float * 4)(1.0, 1.0, 1.0, 1.0), gpu.UNIFORM_VEC4, 1)
+  gpu.uniform(gpu.loc_color, (ctypes.c_float * 4)(1.0, 1.0, 1.0, alpha), gpu.UNIFORM_VEC4, 1)
   try:
-    for buffers, model in items:
+    for buffers, model, *runs in items:
       if not buffers[3]:
         continue
       mvp = np.ascontiguousarray(camera if model is None else camera @ model, dtype=np.float32)
       gpu.uniform_matrix(gpu.loc_mvp, _CMatrix.from_buffer_copy(mvp))
       gpu.bind(buffers)
-      gpu.draw_arrays(0, buffers[3])
+      for first, count in (runs[0] if runs else ((0, buffers[3]),)):
+        gpu.draw_arrays(first, count)
       gpu.disable_vao()
       gpu.disable_vbo()
   finally:
@@ -4604,7 +4635,7 @@ class BirdsEyeRenderer(Widget):
       self._map_colours = a, colours
     colours = self._map_colours[1]
     fallback = colours[4]
-    held, kept = dict(self._tile_ops), {}
+    held, kept = self._tile_ops, {}
     gpu = _gpu()
     batched: list = []
     for anchor, pose in placed:
@@ -4620,19 +4651,21 @@ class BirdsEyeRenderer(Widget):
         continue
       picked = np.flatnonzero(shown[cells.cell_of])
       entry = held.get(id(cells))
-      if entry is None or entry[0] is not cells or entry[1] != a or not np.array_equal(entry[2], picked):
+      if entry is not None and entry[0] is not cells:
+        entry = None
+      if gpu is not None and cells.triangles is not None:
+        if entry is None or entry[4] is None:
+          entry = [cells, None, None, None, gpu.upload(cells.triangles, cells.colours)]
+        kept[id(cells)] = entry
+        batched.append((entry[4], transform, _cell_runs(cells.firsts, picked)))
+        continue
+      if entry is None or entry[1] != a or not np.array_equal(entry[2], picked):
         calls = cells.calls
         ops = [(func, ptr, n, colours.get(key, fallback)) for func, ptr, n, key in map(calls.__getitem__, picked.tolist())]
-        triangles = _op_triangles(ops) if gpu is not None else None
-        entry = [cells, a, picked, ops, None if triangles is None else gpu.upload(*triangles)]
-      elif entry[4] is not None:
-        del held[id(cells)]  # kept, so its buffers stay alive
+        entry = [cells, a, picked, ops, None]
       kept[id(cells)] = entry
-      if entry[4] is not None:
-        batched.append((entry[4], transform))
-        continue
       if batched:
-        _draw_buffers(gpu, batched)
+        _draw_buffers(gpu, batched, a / 255)
         batched = []
       _raw.rlPushMatrix()
       try:
@@ -4641,9 +4674,10 @@ class BirdsEyeRenderer(Widget):
         _run(entry[3])
       finally:
         _raw.rlPopMatrix()
-    _draw_buffers(gpu, batched)
-    for gone in held.values():
-      if gone[4] is not None and kept.get(id(gone[0])) is not gone:
+    if a > 0:
+      _draw_buffers(gpu, batched, a / 255)
+    for key, gone in held.items():
+      if gone[4] is not None and kept.get(key) is not gone:
         gpu.release(gone[4])
     self._tile_ops = kept
 

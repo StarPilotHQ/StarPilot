@@ -986,29 +986,51 @@ def test_op_triangles_match_the_strips_and_fans_they_replace():
   assert ber._op_triangles([(ber._raw.rlEnd,)]) is None
 
 
-def test_map_tiles_upload_each_tile_once_and_draw_it_with_its_pose(monkeypatch):
+def test_map_tiles_upload_each_tile_once_and_draw_the_cells_in_view(monkeypatch):
   from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
   from openpilot.starpilot.ui.birds_eye_map import pose_matrix
   view, _ = _renderer_with_scene()
   view._map_vis = 1.0
-  calls = [(ber._raw.DrawTriangleStrip, 0, 4, 4), (ber._raw.DrawTriangleStrip, 0, 4, 4)]
-  cells = ber.MapCells(np.array([[10.0, 0.0], [5000.0, 0.0]]), np.array([5.0, 5.0]), [], [], np.array([0, 1]), calls)
+  calls = [(ber._raw.DrawTriangleStrip, 0, 4, 4)] * 3
+  triangles, colours = np.zeros((18, 3), np.float32), np.zeros((18, 4), np.uint8)
+  cells = ber.MapCells(np.array([[10.0, 0.0], [5000.0, 0.0]]), np.array([5.0, 5.0]), [], [], np.array([0, 1, 0]), calls,
+                       None, triangles, colours, np.array([0, 6, 12, 18]))
   placed = [(SimpleNamespace(drawn=cells), (0.0, 0.0, 0.0))]
   uploads, released, drawn = [], [], []
   gpu = SimpleNamespace(upload=lambda p, c: uploads.append(len(p)) or ('buffers', len(uploads)), release=released.append)
   monkeypatch.setattr(ber, '_gpu', lambda: gpu)
-  monkeypatch.setattr(ber, '_op_triangles', lambda ops: (np.zeros((3 * len(ops), 3), np.float32), np.zeros((3 * len(ops), 4), np.uint8)))
-  monkeypatch.setattr(ber, '_draw_buffers', lambda g, items: drawn.append(list(items)))
+  monkeypatch.setattr(ber, '_draw_buffers', lambda g, items, alpha: drawn.append((list(items), alpha)))
   monkeypatch.setattr(ber, '_run', lambda ops: pytest.fail('a tile with buffers is not drawn op by op'))
   view._map_tiles(placed, 1.5, 0.1, 300.0)
-  view._map_tiles(placed, 1.5, 0.1, 300.0)
-  assert uploads == [3] and released == [], 'only the cell in view, uploaded once'
-  (buffers, transform), = drawn[-1]
-  assert buffers == ('buffers', 1)
-  np.testing.assert_allclose(transform, pose_matrix(0.0, 0.0, 0.0, lateral=1.5, turn=0.1))
   view.opacity = 0.5
   view._map_tiles(placed, 1.5, 0.1, 300.0)
-  assert len(uploads) == 2 and released == [('buffers', 1)], 'a new alpha replaces the buffers'
+  assert uploads == [18] and released == [], 'the whole tile, uploaded once, whatever its alpha'
+  ((buffers, transform, runs),), alpha = drawn[-1]
+  assert buffers == ('buffers', 1) and runs == [(0, 6), (12, 6)], 'only the calls of the cell in view'
+  assert alpha == pytest.approx(int(ber.MAP_ALPHA * 0.5) / 255)
+  np.testing.assert_allclose(transform, pose_matrix(0.0, 0.0, 0.0, lateral=1.5, turn=0.1))
   view._map_tiles([], 1.5, 0.1, 300.0)
-  assert released == [('buffers', 1), ('buffers', 2)] and view._tile_ops == {}, 'tiles no longer placed are let go'
+  assert released == [('buffers', 1)] and view._tile_ops == {}, 'tiles no longer placed are let go'
+
+
+def test_cell_runs_merge_neighbouring_calls():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  firsts = np.array([0, 3, 9, 12, 18])
+  assert ber._cell_runs(firsts, np.array([0, 1, 3])) == [(0, 9), (12, 6)]
+  assert ber._cell_runs(firsts, np.array([], dtype=int)) == []
+
+
+def test_map_cells_triangles_match_the_ops_they_replace():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.starpilot.ui.birds_eye_map import MAJOR, STREET
+  anchor = SimpleNamespace(lines=[(STREET, np.array([[0.0, 0.0], [90.0, 5.0], [140.0, 60.0]])),
+                                  (MAJOR, np.array([[-20.0, 30.0], [120.0, 30.0]]))])
+  cells = ber._map_cells(anchor)
+  palette = ber._tile_palette()
+  for i, (func, ptr, n, key) in enumerate(cells.calls):
+    positions, colours = ber._op_triangles([(func, ptr, n, ber._ccolor(palette.get(key, palette[4])))])
+    lo, hi = cells.firsts[i], cells.firsts[i + 1]
+    np.testing.assert_array_equal(cells.triangles[lo:hi], positions)
+    np.testing.assert_array_equal(cells.colours[lo:hi], colours)
+  assert cells.firsts[-1] == len(cells.triangles) == len(cells.colours)
 
