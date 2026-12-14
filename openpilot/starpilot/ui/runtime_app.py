@@ -87,7 +87,8 @@ from openpilot.starpilot.system.starport.projection_bookmark import BookmarkRece
 from openpilot.starpilot.system.starport.projection_slc_action import SlcActionReceiver
 from openpilot.starpilot.controllers.mode_actions import ModeActionPublisher, producer_available, authority as mode_action_authority
 from openpilot.starpilot.favorites.actions import (BOOKMARK, CYCLE_PERSONALITY, EXPERIMENTAL, INCREASE_SPEED, DECREASE_SPEED, SET_SPEED,
-                                                  FORCE_COAST, PULSE_GLIDE, DISENGAGE, TOGGLE_AOL, TRAFFIC, SWITCHBACK, SCREEN_OFF, mapped_actions)
+                                                  FORCE_COAST, PULSE_GLIDE, DISENGAGE, TOGGLE_AOL, TRAFFIC, SWITCHBACK, SCREEN_OFF,
+                                                  END_NAVIGATION, end_navigation_action, mapped_actions)
 from openpilot.starpilot.favorites.state import FavoriteAction
 from openpilot.starpilot.ui.tesla_speed_actions import TeslaSpeedActions
 from openpilot.starpilot.favorites.layout_actions import layout_actions
@@ -477,6 +478,15 @@ class StarShellSession(TeslaSpeedActions):
                                   token=repr((drive, state.experimental_enabled, exp_available, conditional,
                                               context.token if context is not None else None)), invoke=toggle_experimental),
     }
+
+    def navigation_authorized():
+      return self._favorite_authority() and not getattr(ui_state, "projection_read_only", False)
+
+    if available and not getattr(ui_state, "projection_read_only", False):
+      if not hasattr(self, "_quick_select_navigation"):
+        from openpilot.starpilot.navigation.owner import NavigationOwner
+        self._quick_select_navigation = NavigationOwner()
+      actions[END_NAVIGATION] = end_navigation_action(self._quick_select_navigation, navigation_authorized)
 
     from openpilot.starpilot.controllers.selfie import SelfieCapture, authority as selfie_authority
     from openpilot.starpilot.controllers.wheel_actions import cp_fingerprint, eligible

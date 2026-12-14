@@ -16,6 +16,7 @@ SET_SPEED = "__starpilot_controller_action__:set_speed"
 SELFIE = "__starpilot_controller_action__:selfie"
 EXPERIMENTAL = "ExperimentalMode"
 SCREEN_OFF = "__starpilot_controller_action__:toggle_screen_off"
+END_NAVIGATION = "__starpilot_controller_action__:end_navigation"
 TRAFFIC = "__starpilot_controller_action__:traffic_mode"
 SWITCHBACK = "__starpilot_controller_action__:switchback_mode"
 CYCLE_PERSONALITY = "__starpilot_controller_action__:cycle_driving_personality"
@@ -58,6 +59,7 @@ def mapped_actions(feature_snapshot, feature_apply, appearance_snapshot, appeara
       if row.key in APPEARANCE_KEYS and (requested_keys is None or row.key in requested_keys):
         actions[row.key] = _row_action(row, appearance_apply, "Visual")
   actions[BOOKMARK] = FavoriteAction(BOOKMARK, "Bookmark", reason="Use this control on the device")
+  actions[END_NAVIGATION] = FavoriteAction(END_NAVIGATION, "End Navigation", reason="No active navigation route", section="Navigation")
   actions[EXPERIMENTAL] = FavoriteAction(EXPERIMENTAL, "End to End", kind="toggle", state_label="On device",
                                         reason="Use this control on the device")
   actions[CYCLE_PERSONALITY] = FavoriteAction(CYCLE_PERSONALITY, "Cycle Driving Personality", kind="enum", state_label="On device",
@@ -70,3 +72,26 @@ def mapped_actions(feature_snapshot, feature_apply, appearance_snapshot, appeara
     actions[key] = FavoriteAction(key, label, kind="toggle" if key in (TRAFFIC, SWITCHBACK, SCREEN_OFF) else "action",
                                   reason="Use the qualified control on the device", section="Driving")
   return actions if requested_keys is None else {key: action for key, action in actions.items() if key in requested_keys}
+
+
+def end_navigation_action(owner, authorized):
+  action = FavoriteAction(END_NAVIGATION, "End Navigation", reason="No active navigation route", section="Navigation")
+  try:
+    route = owner.read_routing()
+    if route["destination"] is None:
+      return action
+  except (OSError, ValueError):
+    return FavoriteAction(END_NAVIGATION, action.label, reason="Navigation is unavailable", section=action.section)
+  revision = route["revision"]
+
+  def end_navigation():
+    if not authorized():
+      return False
+    try:
+      owner.clear(revision, authorized)
+    except (OSError, ValueError):
+      return False
+    return True
+
+  return FavoriteAction(END_NAVIGATION, action.label, available=True, reason="", token=revision,
+                        invoke=end_navigation, section=action.section)
