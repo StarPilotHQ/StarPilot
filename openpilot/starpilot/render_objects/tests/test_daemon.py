@@ -735,3 +735,13 @@ def test_a_car_like_tail_in_clear_phase_frames_does_not_pause_it():
   for frame in range(1000, 1050):
     s.dm_sample(frame, 0.0267 if frame % 5 == 0 else 0.0155, True, False)
   assert s.check(None, None) == "", 'the car at 15:20 with the detector loaded: 11 of 50 slow, median unchanged'
+
+
+def test_busy_little_cores_slow_the_detector_down():
+  assert daemon._little_cpu(None) == 0.0
+  assert daemon._little_cpu(_device(cpu=(90, 90, 84, 10))) == pytest.approx(88.0)
+  assert daemon.BUSY_LITTLE_PCT < daemon.CPU_LIMIT
+  stats = daemon.RunStats(0.0, interval=60.0)
+  stats.cpu_holds = 3
+  assert stats.report(60.0)["busy_cpu_slots"] == 3
+  assert stats.cpu_holds == 0

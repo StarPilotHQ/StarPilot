@@ -45,6 +45,8 @@ MAX_FRAME_AGE_NS = 250_000_000
 MEMORY_LIMIT = 85
 CPU_LIMIT = 95
 CPU_HOLD_S = 10.0           # the little cores must stay over CPU_LIMIT this long
+BUSY_LITTLE_PCT = 85        # over this the detector takes at most one camera frame each BUSY_FRAME_S
+BUSY_FRAME_S = 1.0
 FRAME_DROP_LIMIT = 1.0      # drivingModelData.frameDropPerc, percent
 EXEC_BASELINE_SAMPLES = 60
 EXEC_WINDOW = 100           # about 5 s of model frames
@@ -377,6 +379,13 @@ class ExecWatch:
     return self.baseline is not None and self.peak > self.baseline + EXEC_SPIKE_S
 
 
+def _little_cpu(device_state) -> float:
+  if device_state is None:
+    return 0.0
+  little = [c for i, c in enumerate(device_state.cpuUsagePercent) if i in LITTLE_CORES]
+  return sum(little) / len(little) if little else 0.0
+
+
 def _ms(seconds: float | None) -> float | None:
   return round(seconds * 1000, 1) if seconds is not None else None
 
@@ -505,6 +514,7 @@ class RunStats:
     self.drive_holds = 0
     self.health_holds = {}
     self.upload_holds = 0
+    self.cpu_holds = 0
     self.paused_s = 0.0
 
   def run(self, run_s: float, objects: int, age_s: float) -> None:
@@ -525,6 +535,8 @@ class RunStats:
            "run_ms_p50": _ms(runs[len(runs) // 2]) if runs else None, "run_ms_max": _ms(runs[-1]) if runs else None}
     if self.upload_holds:
       out["upload_expired_slots"] = self.upload_holds
+    if self.cpu_holds:
+      out["busy_cpu_slots"] = self.cpu_holds
     if self.health_holds:
       out["health_holds"] = self.health_holds
     if self.drive_holds:
@@ -728,6 +740,7 @@ def _run_detector(pauses) -> None:
   drive_confirmed = False
   was_paused = False
   last_loop = time.monotonic()
+  last_take = 0.0
   channel.clear()
   while True:
     # Wait for the next monitor sample before selecting a new student input.
@@ -885,6 +898,9 @@ def _run_detector(pauses) -> None:
           if not cadence.permits(time.monotonic_ns()):
             stats.pipeline.deferred += 1
             continue
+        if now - last_take < BUSY_FRAME_S and _little_cpu(device_state) > BUSY_LITTLE_PCT:
+          stats.cpu_holds += 1
+          continue
         if client is None:
           client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
         if not client.is_connected() and not client.connect(False):
@@ -900,6 +916,7 @@ def _run_detector(pauses) -> None:
           stats.pipeline.pickup(pickup - pickup_dm, pickup, got, probe)
         if got is None:
           continue
+        last_take = now
         if runner.student:
           width, height, frame_id, eof_ns, received = got
         else:
