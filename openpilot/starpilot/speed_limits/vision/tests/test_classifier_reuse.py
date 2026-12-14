@@ -25,7 +25,7 @@ def uncached_reference():
       return node
   calls = Calls()
   tree = calls.visit(tree)
-  assert calls.replaced == 2
+  assert calls.replaced == 3
   namespace = dict(vars(model))
   exec(compile(ast.fix_missing_locations(tree), '<uncached numeric oracle>', 'exec'), namespace)
   return namespace['_detect_sign_from_detector_classifier']
