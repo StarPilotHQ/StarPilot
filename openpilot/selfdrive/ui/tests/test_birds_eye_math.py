@@ -899,3 +899,31 @@ def test_continuous_ribbon_matches_independent_segments(length):
   mixed = bem.ribbon_sides(np.stack([xy, xy]), widths, valid)
   for a, b in zip(continuous, mixed, strict=True):
     np.testing.assert_array_equal(a, b[0])
+
+
+def test_map_tiles_reuse_their_ops_and_place_each_tile_by_cpu_transform(monkeypatch):
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.starpilot.ui.birds_eye_map import pose_matrix
+  view, _ = _renderer_with_scene()
+  view._map_vis = 1.0
+  calls = [(ber._raw.DrawTriangleStrip, 0, 4, 4), (ber._raw.DrawTriangleStrip, 0, 4, 4)]
+  cells = ber.MapCells(np.array([[10.0, 0.0], [5000.0, 0.0]]), np.array([5.0, 5.0]), [], [], np.array([0, 1]), calls)
+  placed = [(SimpleNamespace(drawn=cells), (0.0, 0.0, 0.0))]
+  log, ran = [], []
+  monkeypatch.setattr(ber._raw, 'rlPushMatrix', lambda: log.append('push'))
+  monkeypatch.setattr(ber._raw, 'rlPopMatrix', lambda: log.append('pop'))
+  monkeypatch.setattr(ber._raw, 'rlLoadIdentity', lambda: log.append('identity'))
+  monkeypatch.setattr(ber._raw, 'rlMultMatrixf', lambda m: log.append(list(m)))
+  monkeypatch.setattr(ber._raw, 'rlDrawRenderBatchActive', lambda: log.append('flush'))
+  monkeypatch.setattr(ber, '_run', ran.append)
+  view._map_tiles(placed, 1.5, 0.1, 300.0)
+  assert len(ran[0]) == 1, 'only the cell in view'
+  assert log[:2] == ['push', 'identity'] and log[-1] == 'pop' and 'flush' not in log, 'no batch flush per tile'
+  assert log[2] == pytest.approx(pose_matrix(0.0, 0.0, 0.0, lateral=1.5, turn=0.1).T.ravel().tolist())
+  view._map_tiles(placed, 1.5, 0.1, 300.0)
+  assert ran[1] is ran[0], 'the same cells in view reuse the op list'
+  view.opacity = 0.5
+  view._map_tiles(placed, 1.5, 0.1, 300.0)
+  assert ran[2] is not ran[0] and ran[2][0][3] is not ran[0][0][3], 'a new alpha rebuilds it'
+  view._map_tiles([], 1.5, 0.1, 300.0)
+  assert view._tile_ops == {}, 'tiles no longer placed are let go'

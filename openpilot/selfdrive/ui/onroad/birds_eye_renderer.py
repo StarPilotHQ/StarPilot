@@ -86,6 +86,7 @@ class _Raw:
     self.rlPushMatrix = bind("rlPushMatrix")
     self.rlPopMatrix = bind("rlPopMatrix")
     self.rlLoadIdentity = bind("rlLoadIdentity")
+    self.rlMultMatrixf = bind("rlMultMatrixf", ctypes.POINTER(ctypes.c_float))
 
 
 _raw = _Raw(native_library_path)
@@ -1296,6 +1297,7 @@ class BirdsEyeRenderer(Widget):
     self._car_fresh = False  # the last poll read a current carState (the rainbow path scrolls with its speed)
     self._lead_model = None
     self._cache: dict[str, tuple] = {}
+    self._tile_ops: dict[int, tuple] = {}  # id(cells) -> (cells, alpha, picked calls, ops) of the last frame
     self._settled_arrays: dict[str, tuple] = {}  # name -> (arrays, eased values, when, extent) of the last build
     self._zoom = bem.ZoomFilter(self.config)
     self._zoom_clock: float | None = None
@@ -4473,7 +4475,8 @@ class BirdsEyeRenderer(Widget):
 
   def _map_tiles(self, placed, lateral: float, turn: float, x_max: float) -> None:
     """The road network (every street, so the cross streets show) as asphalt ribbons with curbs. Each tile's strips
-    were built once off the render thread; a frame only picks the cells in view and sets one matrix per tile."""
+    were built once off the render thread; a frame only picks the cells in view, reusing the tile's op list while
+    they stay the same, and places the tile with rlgl's CPU transform so all tiles share one draw batch."""
     from openpilot.starpilot.ui.birds_eye_map import pose_matrix
     a = int(MAP_ALPHA * self.opacity * self._map_vis)
     if self._map_colours[0] != a:
@@ -4482,30 +4485,33 @@ class BirdsEyeRenderer(Widget):
       self._map_colours = a, colours
     colours = self._map_colours[1]
     fallback = colours[4]
-    _raw.rlDrawRenderBatchActive()
-    camera = _raw.rlGetMatrixModelview()
-    outer = _matrix_array(camera)
-    try:
-      for anchor, pose in placed:
-        cells = anchor.drawn
-        if not isinstance(cells, MapCells) or not len(cells.centres):
-          continue
-        # Use the same world-to-car matrix for culling and drawing.
-        transform = pose_matrix(*pose, lateral=lateral, turn=turn)
-        x, y = (cells.centres @ transform[:2, :2].T + transform[:2, 3]).T
-        r = cells.radii
-        shown = (x > -MAP_BEHIND - r) & (x < x_max + r) & (np.abs(y) < MAP_BEHIND + x_max * 0.9 + r)
-        if not shown.any():
-          continue
+    held, kept = self._tile_ops, {}
+    for anchor, pose in placed:
+      cells = anchor.drawn
+      if not isinstance(cells, MapCells) or not len(cells.centres):
+        continue
+      # Use the same world-to-car matrix for culling and drawing.
+      transform = pose_matrix(*pose, lateral=lateral, turn=turn)
+      x, y = (cells.centres @ transform[:2, :2].T + transform[:2, 3]).T
+      r = cells.radii
+      shown = (x > -MAP_BEHIND - r) & (x < x_max + r) & (np.abs(y) < MAP_BEHIND + x_max * 0.9 + r)
+      if not shown.any():
+        continue
+      picked = np.flatnonzero(shown[cells.cell_of])
+      entry = held.get(id(cells))
+      if entry is None or entry[0] is not cells or entry[1] != a or not np.array_equal(entry[2], picked):
         calls = cells.calls
-        ops = [(func, ptr, n, colours.get(key, fallback))
-               for func, ptr, n, key in map(calls.__getitem__, np.flatnonzero(shown[cells.cell_of]).tolist())]
-        placed_camera = outer @ transform
-        _raw.rlSetMatrixModelview(_CMatrix(*placed_camera.astype(np.float32).ravel().tolist()))
-        _run(ops)
-        _raw.rlDrawRenderBatchActive()
-    finally:
-      _raw.rlSetMatrixModelview(camera)
+        entry = cells, a, picked, [(func, ptr, n, colours.get(key, fallback))
+                                   for func, ptr, n, key in map(calls.__getitem__, picked.tolist())]
+      kept[id(cells)] = entry
+      _raw.rlPushMatrix()
+      try:
+        _raw.rlLoadIdentity()
+        _raw.rlMultMatrixf((ctypes.c_float * 16)(*transform.T.ravel().tolist()))
+        _run(entry[3])
+      finally:
+        _raw.rlPopMatrix()
+    self._tile_ops = kept
 
   @staticmethod
   def _match_route(lines, parts):
