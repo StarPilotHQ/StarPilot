@@ -459,8 +459,17 @@ class PEPendingStartup:
 
 
 class WindPendingStartup(PEPendingStartup):
-  ready_source = WindReadySource
   first_replacement_ids = ((0x1A0, 1, 32), (0xCB, 1, 24))
+
+  def ready_source(self):
+    self.wind_ready_observer = WindReadySource()
+    return self.wind_ready_observer
+
+  def prepare(self, *, admission):
+    prepared = super().prepare(admission=admission)
+    observer = getattr(self, 'wind_ready_observer', None)
+    self.wind_precheck_reason = observer.reason if observer is not None else 'diagnostic_admission_unavailable'
+    return prepared
 
   def sources_current(self, ci, now_ns, *, floor_ns=None):
     if self.pending_target and ci.CS.out.accFaulted:

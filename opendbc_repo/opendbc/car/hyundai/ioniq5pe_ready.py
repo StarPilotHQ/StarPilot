@@ -64,6 +64,7 @@ class WindReadySource(PEReadySource):
   def __init__(self):
     super().__init__()
     self.cruise = WindCruiseAvailability()
+    self.reason = "ready_state_unverified"
 
   def update(self, packets, now_boot_ns):
     super().update(packets, now_boot_ns)
@@ -71,6 +72,18 @@ class WindReadySource(PEReadySource):
 
   def current(self, now_boot_ns, floor_ns, max_age_ns):
     ready = super().current(now_boot_ns, floor_ns, max_age_ns)
-    if ready is False and self.cruise.current(now_boot_ns, floor_ns, min(max_age_ns, 60_000_000)) is not False:
+    if ready is None:
+      self.reason = "ready_state_unverified"
       return None
-    return ready
+    if ready:
+      self.reason = "vehicle_already_ready"
+      return True
+    cruise_blocked = self.cruise.current(now_boot_ns, floor_ns, min(max_age_ns, 60_000_000))
+    if cruise_blocked is None:
+      self.reason = "cruise_state_unverified"
+      return None
+    if cruise_blocked:
+      self.reason = "factory_cruise_unavailable"
+      return None
+    self.reason = "pre_ready_cruise_available"
+    return False
