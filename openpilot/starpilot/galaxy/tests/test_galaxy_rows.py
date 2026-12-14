@@ -31,51 +31,65 @@ class Page:
 
 @pytest.fixture
 def projection():
-  return functions(GALAXY / "settings.py",
-                   {"_compare_longitudinal", "_alpha_long_compare", "_alpha_long_only", "_alpha_marks", "_shown_context"},
-                   FeatureRow=FeatureRow, is_heading=is_heading, replace=replace,
-                   SYNC="TeslaSpeedSync", SYNC_HELP="Sync help", LONG_MISSING="Needs Alpha Longitudinal", RESTART_NEEDED="Available after",
-                   VOACC_KEY="UseVOACC", HOLD_KEY="AlwaysHoldEnhancedStops", PLANNER_KEY="UseStarPilotLongitudinalPlanner",
-                   APPROACH_KEY="LeadApproachBuffer", TAKEOFF_KEY="FasterLeadTakeoff",
-                   BOOST_KEY="ConvergeToSetSpeed", LOW_SPEED_CRUISE_ON_SET="LowSpeedCruiseOnSet")
+  return functions(GALAXY / "settings.py", {"_alpha_long_rows", "_alpha_marks", "alpha_long_off"},
+                   FeatureRow=FeatureRow, is_heading=is_heading, replace=replace, SOURCE_PRIORITY_KEYS=("SLCPriority1",),
+                   SYNC="TeslaSpeedSync", LONG_MISSING="Needs Alpha Longitudinal", CLOSE="lane_change:close_gap",
+                   GAP="lane_change:close_gap_seconds", VOACC_KEY="UseVOACC", HOLD_KEY="AlwaysHoldEnhancedStops")
 
 
-@pytest.mark.parametrize("last_long", (False, True))
+@pytest.mark.parametrize("loaded", (False, True))
+@pytest.mark.parametrize("saved", ("Off", "On"))
 @pytest.mark.parametrize("model", ("TESLA_MODEL_3", "TESLA_MODEL_Y"))
-def test_speed_preview_preserves_real_vehicle_capabilities(projection, last_long, model):
-  cp = SimpleNamespace(brand="tesla", carFingerprint=model, openpilotLongitudinalControl=last_long)
-  ctx = SimpleNamespace(cp=cp)
-  keys = ("TeslaCoopSteering", "TeslaAOLDisengageOnBrake", "AlphaLongitudinalEnabled")
-  rows = tuple(FeatureRow(k, k, "Off", available=True) for k in keys)
-  sync = FeatureRow("TeslaSpeedSync", "Sync", "Off", available=last_long, reason="" if last_long else "Needs Alpha Longitudinal")
+def test_one_real_page_until_car_restarts(projection, loaded, saved, model):
+  cp = SimpleNamespace(brand="tesla", carFingerprint=model, alphaLongitudinalAvailable=True, openpilotLongitudinalControl=loaded)
+  ctx = SimpleNamespace(cp=cp, parked=True, editing_saved_vehicle=False, configuration_longitudinal=False)
+  switch = FeatureRow("AlphaLongitudinalEnabled", "Alpha", saved, choices=("Off", "On"), available=True)
+  steering = tuple(FeatureRow(k, k, "Off", available=True) for k in ("TeslaCoopSteering", "TeslaAOLDisengageOnBrake"))
+  sync = FeatureRow("TeslaSpeedSync", "Sync", "Off", available=loaded, reason="" if loaded else "Needs Alpha Longitudinal")
+  calls = []
 
   def page_state(page, context):
-    assert context.cp is cp
-    return Page(rows + (sync,))
+    assert context is ctx and context.cp is cp
+    calls.append(page)
+    return Page(steering + (switch, sync))
 
-  gateway = SimpleNamespace(_shown_off=lambda _: True, _page_state=page_state,
-                            _as_shown=lambda context, off: None if off else context)
+  gateway = SimpleNamespace(_plain=threading.local(), _page_state=page_state,
+                            _owner=lambda _: SimpleNamespace(_alpha_long_rows=lambda parked: (switch,)))
+  gateway.alpha_long_off = lambda context: projection.alpha_long_off(gateway, context)
   page, locks, _, off = projection._alpha_marks(gateway, "vehicle", ctx)
-  assert off and locks == {"TeslaSpeedSync"}
-  assert page.rows[:-1] == rows and not page.rows[-1].available
-  for name in ("vehicle", "wheel", "aol", "lane"):
-    assert projection._shown_context(gateway, ctx, name) is ctx
+  assert calls == ["vehicle"]
+  assert off == (not loaded)
+  assert locks == (set() if loaded else {"TeslaSpeedSync"})
+  assert page.rows == steering + (switch, sync)
 
 
-@pytest.mark.parametrize("reason,expected", (("Sync help", True), ("Invalid saved choice", False), ("Needs a cable", False)))
-def test_sync_respects_other_restrictions(projection, reason, expected):
-  row = FeatureRow("TeslaSpeedSync", "Sync", "Off", available=False, reason=reason)
-  rows, locks, _ = projection._alpha_long_compare("vehicle", None, (row,), (row,))
-  assert ("TeslaSpeedSync" in locks) is expected
-  if not expected:
-    assert rows[0] == row
+@pytest.mark.parametrize("condition", ("no_switch", "invalid", "editing", "configurable", "missing_cp"))
+def test_unavailable_switch_has_no_shortcut(projection, condition):
+  cp = SimpleNamespace(alphaLongitudinalAvailable=True, openpilotLongitudinalControl=False)
+  ctx = SimpleNamespace(cp=None if condition == "missing_cp" else cp, parked=True, editing_saved_vehicle=condition == "editing",
+                        configuration_longitudinal=condition == "configurable")
+  switch = FeatureRow("AlphaLongitudinalEnabled", "Alpha", "Off", choices=() if condition == "invalid" else ("Off", "On"))
+  rows = () if condition == "no_switch" else (switch,)
+  gateway = SimpleNamespace(_plain=threading.local(), _owner=lambda _: SimpleNamespace(_alpha_long_rows=lambda parked: rows))
+  assert not projection.alpha_long_off(gateway, ctx)
 
 
+@pytest.mark.parametrize("page,key,blocked", [
+  ("profiles", "ForceStops", True), ("profiles", "DisengageOnAccelerator", False),
+  ("curve", "CurveSpeedController", True), ("slc", "SpeedLimitController", True),
+  ("slc", "ShowSpeedLimits", False), ("slc", "SLCPriority1", False),
+  ("lane_change", "lane_change:close_gap", True), ("lane_change", "lane_change:auto", False),
+  ("developer", "UseVOACC", True), ("conditional", "conditional:mode", True),
+  ("traffic", "profile:traffic", True), ("vehicle", "TeslaCoopSteering", False),
+])
 @pytest.mark.parametrize("enabled", (True, False))
-def test_enhanced_stops_is_locked_in_both_saved_states(projection, enabled):
-  row = FeatureRow("ForceStops", "Enhanced Stops", "On" if enabled else "Off", available=enabled)
-  rows, locked, _ = projection._alpha_long_compare("profiles", None, (row,), (replace(row, available=True),))
-  assert locked == {"ForceStops"} and not rows[0].available and rows[0].value == row.value
+def test_speed_locks_preserve_values_and_independent_controls(projection, page, key, blocked, enabled):
+  row = FeatureRow(key, key, "On" if enabled else "Off", choices=("Off", "On"), available=True)
+  rows, locks, _ = projection._alpha_long_rows(page, None, (row,), slc_available=False)
+  assert (key in locks) == blocked and rows[0].available != blocked
+  assert rows[0].value == row.value
+  if page == "slc":
+    assert projection._alpha_long_rows(page, None, (row,), slc_available=True)[0] == (row,)
 
 
 def test_new_shortcuts_blocked_existing_shortcuts_preserved():
@@ -114,14 +128,14 @@ def test_cooling_telemetry_cannot_change_controller_input():
   assert module.read_aggressive_cooling(Params()) is True
 
 
-def test_stale_preview_rejected_if_alpha_is_switched_off():
+def test_confirmation_rechecks_loaded_locks():
   module = functions(GALAXY / "settings.py", {"_confirm"}, SettingsChanged=ValueError, ALPHA_LONG_NOTICE="Alpha Long Required",
                      _session_key=lambda token: token)
   intent = SimpleNamespace(row_key="ForceStops", session="s", generation=b"1", page="profiles", cp_raw=b"cp",
                            request=SimpleNamespace(key="ForceStops", value="On"), reset_row=None)
   ctx = SimpleNamespace(parked=True, cp_raw=b"cp")
   owner = SimpleNamespace(lock=threading.Lock(), intents={"intent": intent}, _clean=lambda: None,
-                          _context=lambda page: ctx, _shown_context=lambda *_: ctx, _shown_off=lambda _: True,
+                          _context=lambda page: ctx, alpha_long_off=lambda _: True,
                           _state_marks=lambda *_: (None, {"ForceStops"}, {}, True, set()))
   with pytest.raises(ValueError, match="Alpha Long Required"):
     module._confirm(owner, "intent", "s", b"1")

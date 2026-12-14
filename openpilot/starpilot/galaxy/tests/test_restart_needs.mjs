@@ -7,6 +7,14 @@ const both = [comma, car]
 assert.deepEqual(restartLines(both, true).map(line => line.kind), ["car", "comma"])
 assert.deepEqual(restartLines(both, false).map(line => line.kind), ["comma"])
 
+const alpha = { key: "AlphaLongitudinalEnabled", kind: "car", label: "Alpha Longitudinal" }
+assert.deepEqual(restartLines([car, alpha], true)[0].items, [car, alpha])
+for (const state of [false, null]) {
+  const lines = restartLines([car, alpha, comma], state)
+  assert.deepEqual(lines[0], { kind: "car", title: "Applies at the next car start", items: [alpha] })
+  assert.deepEqual(lines[1].items, [comma])
+}
+
 const requests = []
 const reply = data => ({ ok: true, json: async () => data })
 globalThis.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }))

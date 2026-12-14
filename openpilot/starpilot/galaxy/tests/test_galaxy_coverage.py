@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.starpilot.galaxy.restart_needs import CAR, PendingRestarts, cooling_matches, need, with_cloud_restart
-from openpilot.starpilot.longitudinal import alpha_switch
 
 
 def test_startup_settings():
@@ -51,16 +50,3 @@ def test_cloud_tracks_provider_and_preserves_other_reminders():
     raise OSError
 
   assert with_cloud_restart(pending, failed) == pending
-
-
-@pytest.mark.parametrize("brand,release,offered,dependent,locked", [
-  ("ford", b"1", True, True, True), ("ford", b"1", False, True, False), ("tesla", b"1", True, True, False),
-  ("hyundai", b"0", True, True, True), ("honda", b"0", True, False, False), ("honda", b"0", False, True, False),
-])
-def test_only_switch_dependent_platforms(monkeypatch, brand, release, offered, dependent, locked):
-  cp = SimpleNamespace(brand=brand, carFingerprint="example", alphaLongitudinalAvailable=True)
-  monkeypatch.setattr(alpha_switch, "read_saved", lambda _, key, limit: (release if key == "IsReleaseBranch" else b"0", True))
-  monkeypatch.setattr(alpha_switch, "_switch_dependent", lambda _: dependent)
-  assert alpha_switch.alpha_long_switch_off(None, cp, switch_offered=offered) is locked
-  cp.passive = True
-  assert not alpha_switch.alpha_long_switch_off(None, cp, switch_offered=offered)

@@ -28,8 +28,7 @@ STARTUP_ACTION_LABELS = frozenset(("Pause steering", "Pause longitudinal", "Togg
 # Action rows save the same word every time; each press is a change.
 ACTION_VALUES = frozenset(("Reset", "confirm"))
 
-# Galaxy row keys that need a manual restart. AlphaLongitudinalEnabled and calibration resets
-# already request their own driving-process cycle.
+# Galaxy row keys that take effect on a new drive or a comma reboot.
 NEEDS: dict[str, tuple[str, str]] = {
   # Steering: read once when controlsd, card or the panda safety setting start.
   "LateralControllerSelection": (CAR, ALWAYS),
@@ -47,6 +46,8 @@ NEEDS: dict[str, tuple[str, str]] = {
   "DeveloperUI": (CAR, ALWAYS),               # Subaru smoothing controls switch, same snapshot
   "AlwaysOnLateral": (CAR, TURNING_ON),
   "tesla_input:screen_three_finger_tap": (CAR, STARTUP_ACTIONS),
+  # Alpha requests an onroad cycle itself. Keep the reminder until a new drive or reboot is observed.
+  "AlphaLongitudinalEnabled": (CAR, ALWAYS),
   # Speed control: plannerd, radard or card fix these at startup.
   "UseStarPilotLongitudinalPlanner": (CAR, ALWAYS),
   "UseVOACC": (CAR, ALWAYS),
@@ -293,7 +294,7 @@ class PendingRestarts:
         if matched is not None:
           kind = None if matched else CAR
           changed = not matched
-      elif kind == CAR and car_on is False:
+      elif kind == CAR and car_on is False and key != "AlphaLongitudinalEnabled":
         kind = None  # Saved with the car off: the next start picks it up, nothing to wait for.
       keep = kind or (QUIET if changed and car_on is not False and rule[0] == CAR and str(after) not in ACTION_VALUES else None)
       if keep is not None:

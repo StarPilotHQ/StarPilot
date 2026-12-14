@@ -37,7 +37,7 @@ class FavoritesGateway:
       return state
     actions = mapped_actions(feature_state, lambda _request: False,
                              lambda: self.settings._state("appearance", context), lambda _request: False)
-    # With Alpha Longitudinal saved Off on a car that needs it, say so on the settings and driving actions it blocks.
+    # When the loaded vehicle configuration lacks Alpha Longitudinal, say so on the settings and driving actions it blocks.
     if alpha_off:
       speed = {favorite_actions.EXPERIMENTAL, favorite_actions.CYCLE_PERSONALITY, favorite_actions.INCREASE_SPEED,
                favorite_actions.DECREASE_SPEED, favorite_actions.SET_SPEED, favorite_actions.FORCE_COAST,

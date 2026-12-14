@@ -9,12 +9,13 @@ const KINDS = new Set(["car", "comma"])
 export const restartNeeds = reactive({ items: [], carOn: null })
 
 
-// One alert per restart kind. A car change only needs action while the car is on: once it is off, the next start applies it.
+// Alpha changes remain visible while parked because the controls still reflect the last car start.
 export function restartLines(items, carOn) {
   const of = kind => items.filter(item => item.kind === kind)
   const lines = []
   const comma = of("comma"), car = of("car")
-  if (car.length && carOn) lines.push({ kind: "car", title: "Restart car to apply settings:", items: car })
+  const pending = carOn === true ? car : car.filter(item => item.key === "AlphaLongitudinalEnabled")
+  if (pending.length) lines.push({ kind: "car", title: carOn === true ? "Restart car to apply settings:" : "Applies at the next car start", items: pending })
   if (comma.length) lines.push({ kind: "comma", title: "Restart comma to apply settings:", items: comma })
   return lines
 }

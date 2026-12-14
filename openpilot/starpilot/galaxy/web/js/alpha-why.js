@@ -7,8 +7,8 @@ import { route } from "./route-state.js"
 const KINDS = {
   alpha: {
     title: "Alpha Long Required",
-    text: page => "Alpha Longitudinal is saved as Off. To use " + (page ? "these settings" : "this setting") +
-      ", turn it on while parked. It applies at the next start.",
+    text: page => (page ? "These settings require" : "This setting requires") +
+      " Alpha Longitudinal. If you’ve already turned it on, it takes effect at the next car start.",
     go: "Go to Alpha Longitudinal", target: "AlphaLongitudinalEnabled", advanced: true,
   },
   cable: {

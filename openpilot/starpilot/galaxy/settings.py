@@ -423,13 +423,6 @@ def _session_key(token: str) -> bytes:
 ALPHA_LONG_NOTICE = "Alpha Long Required"
 
 
-def _compare_longitudinal(page: str) -> bool:
-  # A synthetic speed-control flag is meaningful only for speed-related settings. Using it on
-  # steering or vehicle pages conflicts with the actual startup configuration on a Tesla.
-  return page.split("/", 1)[0] in ("slc", "curve", "profiles", "personalities", "traffic", "aggressive",
-                                    "standard", "relaxed", "conditional", "lane_change", "developer")
-
-
 def _cable_missing(cp) -> bool:
   """Use the same startup cable detection as Vehicle Settings."""
   try:
@@ -461,60 +454,31 @@ def _alpha_long_wheel_labels() -> frozenset[str]:
   return frozenset(label for label, value in wheel.OPTIONS.items() if value in values)
 
 
-def _alpha_long_only(key: str) -> bool:
-  """Settings whose own rules do not check for speed control although they only act through it: the End to End
-  driving mode and its conditions (End to End needs StarPilot speed control on every car), VOACC, Always Hold
-  Enhanced Stops, and the Long Planner settings (planner choice, stop distance, approach buffer, takeoffs,
-  boost, low-speed cruise start). Disengage on Accelerator acts on steering, so it stays usable."""
-  from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET
-  from openpilot.starpilot.longitudinal.encouragement import KEY as BOOST_KEY
-  from openpilot.starpilot.longitudinal.enhanced_stop_hold import KEY as HOLD_KEY
-  from openpilot.starpilot.longitudinal.lead_approach_runtime import KEY as APPROACH_KEY
-  from openpilot.starpilot.longitudinal.lead_takeoff_preferences import KEY as TAKEOFF_KEY
-  from openpilot.starpilot.longitudinal.planner_selection import KEY as PLANNER_KEY
-  from openpilot.starpilot.longitudinal.voacc import KEY as VOACC_KEY
-  return key in ("conditional:mode", VOACC_KEY, HOLD_KEY, PLANNER_KEY, "ForceStops", "ForceStopDistanceOffset", APPROACH_KEY, TAKEOFF_KEY,
-                 BOOST_KEY, LOW_SPEED_CRUISE_ON_SET) or key.startswith("conditional:cem:")
+def _alpha_long_rows(page: str, cp, source: tuple[FeatureRow, ...], *, slc_available: bool):
+  """Mark only rows supplied by the vehicle's actual settings page."""
+  from openpilot.starpilot.speed_limits.runtime_settings import SOURCE_PRIORITY_KEYS
+  from openpilot.starpilot.ui.lane_change_feature import CLOSE, GAP
+  from openpilot.starpilot.ui.tesla_set_speed_feature import LONG_MISSING, SYNC
 
+  group = page.split("/", 1)[0]
 
-def _alpha_long_compare(page: str, cp, off_rows: tuple[FeatureRow, ...], on_rows: tuple[FeatureRow, ...]):
-  """Rows as they are with the switch Off, greyed where the switch blocks them; with the rows to lock and the choices
-  to list greyed. A greyed row keeps the description it has with the switch on; a setting the switch would hide is
-  shown greyed in its place."""
-  from openpilot.starpilot.ui.tesla_set_speed_feature import LONG_MISSING, RESTART_NEEDED, SYNC, SYNC_HELP
-  on_by_key = {row.key: row for row in on_rows if row.key}
-  rows, locked, choices = [], set(), {}
-  for row in off_rows:
-    on = on_by_key.get(row.key) if row.key and not is_heading(row.key) and not row.status else None
-    if row.key == SYNC and (row.available or row.reason == SYNC_HELP or (row.reason or "").startswith((LONG_MISSING, RESTART_NEEDED))):
-      rows.append(replace(row, available=False, reason=LONG_MISSING + ". " + SYNC_HELP))
-      locked.add(row.key)
-      continue
-    if on is not None and row.available and not row.page and _alpha_long_only(row.key):
-      rows.append(replace(row, available=False))
-      locked.add(row.key)
-      continue
-    if on is not None and on.available and not row.available:
-      rows.append(replace(row, reason=on.reason))
-      locked.add(row.key)
-      continue
-    if on is not None and row.available and on.choices and row.choices:
-      extra = [choice for choice in on.choices if choice not in row.choices]
-      if extra:
-        choices[row.key] = extra
-        if row.value not in row.choices and row.value in extra:
-          locked.add(row.key)
-    rows.append(row)
-  present = {row.key for row in rows if row.key}
-  previous = None
-  for on in on_rows:
-    if on.key and on.key not in present and not is_heading(on.key) and not on.status and on.available:
-      at = next((i + 1 for i, row in enumerate(rows) if row.key == previous), 0) if previous else 0
-      rows.insert(at, replace(on, available=False))
-      locked.add(on.key)
-      present.add(on.key)
-    if on.key in present:
-      previous = on.key
+  def needs_speed(row):
+    key = row.key
+    if not key or row.page or row.status or is_heading(key) or row.repair_value or key.startswith("long_repair:"):
+      return False
+    if key == SYNC:
+      return (row.reason or "").startswith(LONG_MISSING)
+    if key in (CLOSE, GAP, VOACC_KEY, HOLD_KEY, "conditional:mode") or key.startswith("conditional:cem:"):
+      return True
+    if group == "slc":
+      return not slc_available and key != "ShowSpeedLimits" and key not in SOURCE_PRIORITY_KEYS
+    if group in ("curve", "profiles", "traffic", "aggressive", "standard", "relaxed"):
+      return key not in ("DisengageOnAccelerator", "reset_profiles", "curve_reset") and bool(row.choices or row.step)
+    return False
+
+  locked = {row.key for row in source if needs_speed(row)}
+  rows = [replace(row, available=False) if row.key in locked and row.available else row for row in source]
+  choices = {}
   if page == "wheel" and str(getattr(cp, "brand", "")) == "tesla":
     from openpilot.starpilot.ui.tesla_controls_feature import PREFIX
     labels = _alpha_long_wheel_labels()
@@ -655,10 +619,7 @@ class SettingsGateway:
     self.starport = starport
     self.lock = threading.Lock()
     self.views: dict[str, _View] = {}
-    # Pages built as if Alpha Longitudinal were on, kept until a saved setting or the car changes (see _alpha_on_state).
-    self.alpha_lock = threading.Lock()
     self._plain = threading.local()  # see plain_settings
-    self.alpha_on: dict[tuple, tuple[float, object]] = {}
     self.intents: dict[str, _Intent] = {}
     self.restarts = PendingRestarts(params)
 
@@ -694,20 +655,17 @@ class SettingsGateway:
   def _context(self, page: str) -> AuthorityContext:
     return self.context.sample()
 
-  def _owner(self, ctx: AuthorityContext, *, live: bool = False, page: str = "",
+  def _owner(self, ctx: AuthorityContext, *, live: bool = False,
              session_valid: Callable[[], bool] = lambda: True) -> FeatureSettingsOwner:
-    # Which setup the page was shown with is decided once, before a save: saving the Alpha Longitudinal switch
-    # changes it, and the checks after that save (the restart request) must still see the setup it was shown with.
-    shown_off = live and _compare_longitudinal(page) and self._shown_off(ctx)
     def current() -> AuthorityContext:
       if not session_valid():
         return AuthorityContext(False, None, None)
-      fresh = self._as_shown(self.context.sample(), shown_off) if live else ctx
+      fresh = self.context.sample() if live else ctx
       return fresh if fresh.cp_raw == ctx.cp_raw else AuthorityContext(False, None, fresh.cp_raw)
     def authorized(group: str) -> bool:
       if not session_valid():
         return False
-      fresh = self._as_shown(self.context.sample(), shown_off) if live else ctx
+      fresh = self.context.sample() if live else ctx
       return fresh.cp_raw == ctx.cp_raw and _qualified(fresh, group, params=self.params)
     return FeatureSettingsOwner(self.params, authorized,
                                 learning_messages=lambda: self.context._messages() if isinstance(self.context, LiveContextSource) else None,
@@ -803,7 +761,7 @@ class SettingsGateway:
     return self._state_marks(page, ctx)[0]
 
   def _state_marks(self, page: str, ctx: AuthorityContext):
-    """The page, the rows Alpha Longitudinal blocks, the choices it removes, whether it is saved Off, and the rows
+    """The page, the rows Alpha Longitudinal blocks, the choices it removes, whether it is inactive, and the rows
     that need the Tesla CAN add-on cable. A row the cable blocks shows only the cable lock: fitting the cable comes
     first."""
     if getattr(self._plain, "on", False):
@@ -817,40 +775,6 @@ class SettingsGateway:
       choices = {key: value for key, value in choices.items() if key not in cable}
     return state, locked, choices, alpha_off, cable
 
-  ALPHA_ON_TTL = 60.
-  ALPHA_ON_MAX = 64
-
-  def _params_stamp(self):
-    """Changes whenever a setting is saved or removed: params land in their folder by rename, which updates the
-    folder's modification time. None when it cannot be read (then nothing is cached)."""
-    try:
-      info = os.stat(self.params.get_param_path())
-      return info.st_ino, info.st_mtime_ns
-    except (AttributeError, OSError, TypeError, ValueError):
-      return None
-
-  def _alpha_on_state(self, page: str, ctx: AuthorityContext, on_cp):
-    """The page as if Alpha Longitudinal were on. Only its availability, descriptions and choices are used, so it is
-    kept for the same page, car and parked state until a saved setting changes, and for at most ALPHA_ON_TTL seconds
-    in case something outside the saved settings changes."""
-    stamp = self._params_stamp()
-    key = (page, ctx.parked, ctx.cp_raw, ctx.metric, ctx.configuration_vehicle, stamp)
-    cacheable = stamp is not None and ctx.cp_raw is not None
-    now = self.clock()
-    if cacheable:
-      with self.alpha_lock:
-        hit = self.alpha_on.get(key)
-        if hit is not None and hit[0] > now:
-          return hit[1]
-    state = self._page_state(page, replace(ctx, cp=on_cp, configuration_longitudinal=True))
-    if cacheable and self._params_stamp() == stamp:  # nothing was saved while it was built
-      with self.alpha_lock:
-        self.alpha_on = {k: v for k, v in self.alpha_on.items() if v[0] > now and k[-1] == stamp}
-        if len(self.alpha_on) >= self.ALPHA_ON_MAX:
-          self.alpha_on.pop(next(iter(self.alpha_on)))
-        self.alpha_on[key] = (now + self.ALPHA_ON_TTL, state)
-    return state
-
   @contextmanager
   def plain_settings(self):
     """Within this thread, show and save every setting as the live car setup has it, with no Alpha Longitudinal or
@@ -863,55 +787,27 @@ class SettingsGateway:
     finally:
       self._plain.on = previous
 
-  def _shown_off(self, ctx: AuthorityContext) -> bool:
-    """True when pages are shown as the car will start with StarPilot speed control off: Alpha Longitudinal saved Off
-    on a car that needs it."""
-    from openpilot.starpilot.longitudinal.alpha_switch import alpha_long_switch_off
+  def alpha_long_off(self, ctx: AuthorityContext | None = None) -> bool:
+    """Follow the loaded speed-control capability until the next car start, even after a switch edit."""
     if getattr(self._plain, "on", False):
       return False
-    if ctx.editing_saved_vehicle or ctx.cp is None:
+    if ctx is None:
+      ctx = self.context.sample()
+    cp = ctx.cp
+    if (ctx.editing_saved_vehicle or ctx.configuration_longitudinal or cp is None or
+        not getattr(cp, "alphaLongitudinalAvailable", False) or getattr(cp, "openpilotLongitudinalControl", None) is not False):
       return False
-    # Reuse the switch owner's capability, including build and platform exclusions. Creating
-    # a snapshot owner does not sample live state or call this method recursively.
-    return (alpha_long_switch_off(self.params, ctx.cp, switch_offered=True) and
-            self._owner(ctx)._alpha_long_capability() is not None)
-
-  def alpha_long_off(self) -> bool:
-    """Shared lock for Galaxy controls outside the normal settings pages."""
-    if read_saved(self.params, "AlphaLongitudinalEnabled", 8) == (b"1", True):
-      return False
-    return self._shown_off(self.context.sample())
-
-  def _as_shown(self, ctx: AuthorityContext, off: bool) -> AuthorityContext:
-    from openpilot.starpilot.longitudinal.alpha_switch import with_longitudinal
-    off_cp = with_longitudinal(ctx.cp, False) if off else None
-    return replace(ctx, cp=off_cp, configuration_longitudinal=False) if off_cp is not None else ctx
-
-  def _shown_context(self, ctx: AuthorityContext, page: str) -> AuthorityContext:
-    """The car setup pages are shown with (see _shown_off). Saves are checked against the same setup, so a row shown
-    from it (the switch itself included) matches."""
-    return self._as_shown(ctx, _compare_longitudinal(page) and self._shown_off(ctx))
+    # The existing switch owner handles vehicle, build and saved-value validity.
+    switch = self._owner(ctx)._alpha_long_rows(ctx.parked)
+    return bool(switch and switch[0].choices)
 
   def _alpha_marks(self, page: str, ctx: AuthorityContext):
-    """The page, and with Alpha Longitudinal saved Off on a car that needs it, the rows it blocks and the choices it
-    removes. Both builds see the same car with StarPilot speed control set off and on, so every setting answers for
-    itself."""
-    from openpilot.starpilot.longitudinal.alpha_switch import with_longitudinal
-    if self._shown_off(ctx):
-      if not _compare_longitudinal(page):
-        state = self._page_state(page, ctx)
-        if page in ("vehicle", "wheel") and ctx.cp.brand == "tesla":
-          # Keep real steering, brake, tap and cable capabilities on both reads and saves.
-          rows, locked, choices = _alpha_long_compare(page, ctx.cp, state.rows, state.rows)
-          return replace(state, rows=rows), locked, choices, True
-        return state, frozenset(), {}, True
-      off_cp, on_cp = with_longitudinal(ctx.cp, False), with_longitudinal(ctx.cp, True)
-      if off_cp is not None and on_cp is not None:
-        state = self._page_state(page, replace(ctx, cp=off_cp, configuration_longitudinal=False))
-        on = self._alpha_on_state(page, ctx, on_cp)
-        rows, locked, choices = _alpha_long_compare(page, ctx.cp, state.rows, on.rows)
-        return replace(state, rows=rows), locked, choices, True
-    return self._page_state(page, ctx), frozenset(), {}, False
+    state = self._page_state(page, ctx)
+    if not self.alpha_long_off(ctx):
+      return state, frozenset(), {}, False
+    slc = page == "slc" and _qualified(ctx, "slc", params=self.params)
+    rows, locked, choices = _alpha_long_rows(page, ctx.cp, state.rows, slc_available=slc)
+    return replace(state, rows=rows), locked, choices, True
 
   def _page_state(self, page: str, ctx: AuthorityContext):
     if page == "localization":
@@ -1162,7 +1058,7 @@ class SettingsGateway:
     # Resetting to a default stays allowed: it only puts back the saved default, which acts once the switch is on.
     if (view.page == "wheel" and not reset_default and str(getattr(ctx.cp, "brand", "")) == "tesla" and
         request.value != row.value and request.value in _alpha_long_wheel_labels() and not ctx.editing_saved_vehicle):
-      if self._shown_off(ctx):
+      if self.alpha_long_off(ctx):
         raise SettingsChanged(ALPHA_LONG_NOTICE)
     with self.lock:
       self._clean()
@@ -1200,10 +1096,7 @@ class SettingsGateway:
     ctx = self._context(intent.page)
     if not session_valid() or not (ctx.parked or _onroad_preference(intent.page, intent.request.key)) or ctx.cp_raw != intent.cp_raw:
       raise SettingsChanged("Vehicle changed or this operation requires offroad mode")
-    # Check and save against the car setup the page was shown with (see _shown_context).
-    shown = self._shown_context(ctx, intent.page)
-    # A lock can appear after preview while the same vehicle is still running.
-    if intent.reset_row is None and self._shown_off(ctx):
+    if intent.reset_row is None and self.alpha_long_off(ctx):
       _, locked, choices, _, _ = self._state_marks(intent.page, ctx)
       key = intent.row_key
       if ((key in locked and key not in choices) or intent.request.value in choices.get(key, ()) or
@@ -1214,24 +1107,24 @@ class SettingsGateway:
       if intent.reset_row not in fresh_rows or row_default(intent.reset_row, allow_inactive=intent.recovery_default) != intent.request:
         raise SettingsChanged("Default or saved settings changed")
     if intent.page == "pip":
-      return self._pip_owner(shown, live=True, session_valid=session_valid).apply(intent.request)
+      return self._pip_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "developer" and intent.request.key in (VOACC_KEY, HOLD_KEY, DRIVER_MONITORING_RESET, CALIBRATION_RESET):
-      return self._device_settings_owner(shown, live=True, session_valid=session_valid).apply(intent.request)
+      return self._device_settings_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page in ("appearance", "developer"):
-      return self._appearance_owner(shown, live=True, session_valid=session_valid).apply(intent.request)
+      return self._appearance_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "sounds":
-      return self._sounds_owner(shown, live=True, session_valid=session_valid).apply(intent.request)
+      return self._sounds_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "power" and intent.request.key != AGGRESSIVE_COOLING_KEY:
-      return self._power_owner(shown, live=True, session_valid=session_valid).apply(_power_request(intent.request))
+      return self._power_owner(ctx, live=True, session_valid=session_valid).apply(_power_request(intent.request))
     if intent.page == "display":
-      return self._display_owner(shown, live=True, session_valid=session_valid).apply(intent.request)
+      return self._display_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "sentry":
-      return self._sentry_owner(shown, live=True, session_valid=session_valid).apply(intent.request)
+      return self._sentry_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "vasm":
-      return self._vasm_owner(shown, live=True, session_valid=session_valid).apply(intent.request)
+      return self._vasm_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "localization":
-      return self._localization_owner(shown, live=True, session_valid=session_valid).apply(intent.request)
+      return self._localization_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
     if intent.page == "starport_options":
-      return self._device_settings_owner(shown, live=True, session_valid=session_valid).apply(intent.request)
-    owner = self._owner(shown, live=True, page=intent.page, session_valid=session_valid)
+      return self._device_settings_owner(ctx, live=True, session_valid=session_valid).apply(intent.request)
+    owner = self._owner(ctx, live=True, session_valid=session_valid)
     return owner.apply(intent.request, reset_default=True) if intent.recovery_default else owner.apply(intent.request)

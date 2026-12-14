@@ -1,11 +1,10 @@
-"""Restart evidence, reverts and saved Alpha Longitudinal status, independent of vehicle hardware."""
+"""Restart evidence, reverts and pending Alpha Longitudinal changes, independent of vehicle hardware."""
 import json
 from types import SimpleNamespace
 
 import pytest
 
 from openpilot.starpilot.galaxy.restart_needs import PendingRestarts, read_car_on
-from openpilot.starpilot.longitudinal import alpha_switch
 
 
 @pytest.fixture
@@ -67,14 +66,20 @@ def test_unknown_offroad_flag(monkeypatch, raw, expected):
   assert read_car_on(None) is expected
 
 
-@pytest.mark.parametrize(("release", "switch", "locked"), [
-  (b"0", b"0", True), (None, None, True), (b"0", b"1", False), (b"1", b"0", False),
-  (b"?", b"0", False), (b"0", b"?", False),
-])
-def test_only_valid_saved_off_sets_the_lock(monkeypatch, release, switch, locked):
-  cp = SimpleNamespace(brand="tesla", carFingerprint="test", alphaLongitudinalAvailable=True)
-  monkeypatch.setattr(alpha_switch, "_switch_dependent", lambda _: True)
-  monkeypatch.setattr(alpha_switch, "read_saved", lambda _, key, limit: (release if key == "IsReleaseBranch" else switch, True))
-  assert alpha_switch.alpha_long_switch_off(None, cp) is locked
-  cp.brand = "other"
-  assert not alpha_switch.alpha_long_switch_off(None, cp)
+@pytest.mark.parametrize("car_on", (True, False, None))
+@pytest.mark.parametrize("before,after", (("Off", "On"), ("On", "Off")))
+def test_alpha_pending_until_reverted_or_restarted(state, car_on, before, after):
+  state.on = car_on
+  key = "AlphaLongitudinalEnabled"
+  def change(old, new):
+    return state.tracker.record(key, "Alpha Longitudinal", old, new)
+  assert change(before, after) == "car"
+  assert state.tracker.status()["items"] == [{"key": key, "label": "Alpha Longitudinal", "kind": "car"}]
+  assert change(after, before) is None
+  assert state.tracker.status()["items"] == []
+  assert change(before, after) == "car"
+  state.routes += 1
+  assert state.tracker.status()["items"] == []
+  assert change(after, before) == "car"
+  state.boot = "boot2"
+  assert state.tracker.status()["items"] == []
