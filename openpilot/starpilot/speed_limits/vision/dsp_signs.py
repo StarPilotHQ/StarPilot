@@ -88,6 +88,8 @@ class SelectiveSignals:
       self._stop_screen.net.net = load(configs['stop_detector'], configs['stop_decoder'])
       self._stop_cpu = TrafficSignModelCore(is_metric=False, speed_enabled=False)
       self._speed_cpu = ProjectedDetector(projection)
+      self._speed_cpu.temporal_tracking_enabled = True
+      self._plate_contrast = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(12, 8))
     except BaseException:
       self.close()
       raise
@@ -134,7 +136,36 @@ class SelectiveSignals:
       self._speed_cpu.set_coexistence(coexistence)
       self._speed_cpu.reset()
       result = self._speed_cpu.infer(image)
+    if result is None:
+      result = self._recover_stacked_plate(image, advisories)
     return result, stops
+
+  def _recover_stacked_plate(self, image, advisories):
+    for score, kind, box in self._joint.last_speed_proposals:
+      x1, y1, x2, y2 = box
+      width, height = x2 - x1, y2 - y1
+      if (kind == 0 and score >= .65 and width >= 38 and 1.8 * width <= height <= 2.8 * width and
+          not any(pan96.overlap_iou(box, advisory) >= .6 for advisory, _ in advisories)):
+        break
+    else:
+      return None
+
+    # Improve the panel edges so the detector can separate the speed plate from the placard below it.
+    contrast = cv2.cvtColor(image, cv2.COLOR_BGR2YCrCb)
+    contrast[:, :, 0] = self._plate_contrast.apply(contrast[:, :, 0])
+    self._speed_cpu.reset()
+    self._speed_cpu.set_coexistence(False)
+    result = self._speed_cpu.infer(cv2.cvtColor(contrast, cv2.COLOR_YCrCb2BGR))
+    plate = self._speed_cpu.latest_detector_proposal
+    if (result is None or result.confidence < CHANGE_SINGLE_READ_MIN_CONFIDENCE or
+        plate is None or plate.class_id != 0 or plate.speed_limit_mph != result.speed_limit_mph):
+      return None
+    left, top, right, bottom = plate.bbox
+    if (abs(left - x1) <= .2 * width and abs(right - x2) <= .2 * width and abs(top - y1) <= .35 * width and
+        .8 * width <= bottom - top <= 1.65 * width and bottom <= y1 + .78 * height and
+        not self._speed_cpu._is_yellow_advisory(image[top:bottom, left:right], include_dim=True)):
+      return result
+    return None
 
 
 class Startup:
@@ -161,6 +192,7 @@ class AcceleratedSignCore(TrafficSignModelCore):
     self._startup: Startup | None = None
     self._disabled = not supported(is_metric)
     self._coexistence = False
+    self.last_inference_used_dsp = False
 
   def set_coexistence(self, enabled: bool) -> None:
     super().set_coexistence(enabled)
@@ -177,6 +209,7 @@ class AcceleratedSignCore(TrafficSignModelCore):
     super().set_speed_enabled(enabled)
 
   def infer(self, frame_bgr):
+    self.last_inference_used_dsp = False
     if self._disabled or self.is_metric or not self.speed_enabled:
       self.close()
       return super().infer(frame_bgr)
@@ -209,4 +242,5 @@ class AcceleratedSignCore(TrafficSignModelCore):
         self._stop_ready_callback = original_callback
 
     self.stop_detections = stops
+    self.last_inference_used_dsp = True
     return result

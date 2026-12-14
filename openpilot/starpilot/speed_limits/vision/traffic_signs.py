@@ -147,6 +147,7 @@ class TrafficSignModelCore(model.VisionModelCore):
   def reset(self) -> None:
     super().reset()
     self.stop_detections = ()
+    self.last_speed_proposals = ()
     self._tiny_candidate = None
     self._tiny_recovery = False
     if self._speed_face_filter is not None:
@@ -184,6 +185,7 @@ class TrafficSignModelCore(model.VisionModelCore):
   def _collect_detector_classifier_proposals(self, frame_bgr):
     self._tiny_candidate = None
     proposals = super()._collect_detector_classifier_proposals(frame_bgr)
+    self.last_speed_proposals = proposals
     callback = getattr(self, '_stop_ready_callback', None)
     if callback is not None and self.net is not None:
       callback(tuple(self.stop_detections))
