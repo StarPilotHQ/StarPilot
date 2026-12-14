@@ -1,3 +1,18 @@
+const BOOT_RETRY_KEY = "galaxy-boot-retried"
+
+export function claimBootRetry(storage) {
+  try {
+    storage ??= globalThis.sessionStorage
+    if (storage.getItem(BOOT_RETRY_KEY)) return false
+    storage.setItem(BOOT_RETRY_KEY, "1")
+    return true
+  } catch { return false }
+}
+
+export function clearBootRetry(storage) {
+  try { (storage ?? globalThis.sessionStorage).removeItem(BOOT_RETRY_KEY) } catch {}
+}
+
 export async function requestJson(url, { fetcher = (...args) => fetch(...args), timeout = 8000,
   later = (fn, ms) => setTimeout(fn, ms), cancel = id => clearTimeout(id), request = {}, withResponse = false } = {}) {
   if (globalThis.StarPilotApp?.bluetooth?.()) timeout = Math.max(timeout, 120000)

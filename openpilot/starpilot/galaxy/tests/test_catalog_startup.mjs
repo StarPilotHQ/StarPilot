@@ -2,7 +2,19 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { LocalAuth } from "../web/js/auth-client.js"
 import { SnapshotFeed } from "../web/js/snapshot-feed.js"
-import { loadCatalog, requestJson } from "../web/js/startup.js"
+import { claimBootRetry, clearBootRetry, loadCatalog, requestJson } from "../web/js/startup.js"
+
+const retryState = new Map()
+const storage = {
+  getItem: key => retryState.get(key),
+  setItem: (key, value) => retryState.set(key, value),
+  removeItem: key => retryState.delete(key),
+}
+assert.equal(claimBootRetry(storage), true)
+assert.equal(claimBootRetry(storage), false, "a persistent error must not loop")
+clearBootRetry(storage)
+assert.equal(claimBootRetry(storage), true, "successful boot resets the retry budget")
+assert.equal(claimBootRetry({ getItem() { throw new Error("Storage unavailable") } }), false)
 
 const app = readFileSync(new URL("../web/js/app.js", import.meta.url), "utf8")
 const catalog = JSON.parse(readFileSync(new URL("../web/data/catalog.json", import.meta.url), "utf8"))

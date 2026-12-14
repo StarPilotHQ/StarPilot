@@ -1,9 +1,10 @@
 import { savedUpdateRestart } from "./update-restart.js"
-import { requestJson } from "./startup.js"
+import { claimBootRetry, clearBootRetry, requestJson } from "./startup.js"
 import { bootScreenMode, dismissBootScreen, showBootScreen, showRestartScreen } from "./boot-screen.js"
 
 if (savedUpdateRestart()) showRestartScreen()
-let probe = null, sawOffline = false, opened = false
+const FAILURE = "Galaxy could not finish opening. Check your connection and try again."
+let probe = null, sawOffline = false, opened = false, importFailed = false
 function reloadWhenBack() {
   if (probe !== null || opened) return
   probe = setTimeout(() => requestJson("./data/runtime.json")
@@ -11,16 +12,19 @@ function reloadWhenBack() {
     .then(online => {
       probe = null
       if (opened) return
-      if (online && sawOffline) location.reload()
-      else { sawOffline ||= !online; reloadWhenBack() }
+      if (online && (sawOffline || (importFailed && claimBootRetry()))) location.reload()
+      else if (!online || !importFailed) { sawOffline ||= !online; reloadWhenBack() }
+      else showBootScreen("failed", FAILURE, true)
     }), 3000)
 }
-function failed(force = false) {
+function failed() {
   reloadWhenBack()
-  if (!force && bootScreenMode() !== "opening") return
-  showBootScreen("failed", "Galaxy could not finish opening. Check your connection and try again.", true)
+  if (bootScreenMode() === "opening") showBootScreen("failed", FAILURE, true)
 }
-const timer = setTimeout(failed, 10000)
+const slow = setTimeout(() => {
+  if (bootScreenMode() === "opening") showBootScreen("opening", "Still opening Galaxy…", true)
+}, 10000)
+const timer = setTimeout(failed, globalThis.StarPilotApp?.bluetooth?.() ? 120000 : 30000)
 // Local pages use their local origin; public pages use the authenticated tunnel.
 // Do not intercept fetch or ask a public page to probe private network addresses.
 const migration = Promise.race([
@@ -28,10 +32,15 @@ const migration = Promise.race([
   new Promise(resolve => setTimeout(resolve, 1500)),
 ]).catch(() => {})
 migration.then(() => import("./app.js")).then(() => {
-    clearTimeout(timer)
     if (document.querySelector("#galaxy-app .gx-app")) {
       opened = true; clearTimeout(probe); probe = null
+      clearBootRetry()
       if (bootScreenMode() === "opening" || bootScreenMode() === "failed") dismissBootScreen()
     }
-    else failed(true)
-  }).catch(() => { clearTimeout(timer); failed(true) })
+    else throw new Error("Galaxy did not mount")
+  }).catch(error => {
+    importFailed = true
+    console.error("Galaxy startup failed", error)
+    if (bootScreenMode() === "opening" || bootScreenMode() === "failed") showBootScreen("opening", "Retrying Galaxy…", true)
+    reloadWhenBack()
+  }).finally(() => { clearTimeout(slow); clearTimeout(timer) })
