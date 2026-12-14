@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from openpilot.starpilot.ui.onroad_compact_widgets import RailMotion
+from openpilot.starpilot.ui.onroad_customization import validate_document
 from openpilot.starpilot.ui.onroad_state import OnroadInput, OnroadRequest, OnroadState, SpeedLimitObservation
 from openpilot.starpilot.ui.presentation import Profile
 
@@ -84,3 +85,23 @@ def test_hidden_personality_cannot_intercept_a_tap():
   assert events == [OnroadRequest('cycle_personality')]
   m.floating = False
   assert m.personality_target((1, 2, 3, 4)) == (1, 2, 3, 4)
+
+
+def test_auto_hide_defaults_on_and_opt_out_pins_rail_and_sign():
+  state = replace(drive(), longitudinal_active=False)
+  m = RailMotion()
+  m.update(state, 'cyan', 'gibbous', 0)
+  assert not m.open
+  state.customization['autoHideWidgetBar'] = False
+  state = replace(state, customization=validate_document(state.customization))
+  for now, cue in [(1, 'gibbous'), (10, 'lead'), (11, 'gibbous'), (30, 'gibbous')]:
+    m.update(state, 'cyan', cue, now)
+    assert m.open and m.rail == m.pair == 0
+  state.customization['autoHideWidgetBar'] = True
+  state = replace(state, customization=validate_document(state.customization))
+  m.update(state, 'cyan', 'gibbous', 31)
+  m.update(state, 'cyan', 'gibbous', 37)
+  assert not m.open and m.rail == m.pair == 64
+  state.customization['autoHideWidgetBar'] = 0
+  with pytest.raises(ValueError, match='widget bar'):
+    validate_document(state.customization)

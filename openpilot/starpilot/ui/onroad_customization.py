@@ -642,6 +642,10 @@ def validate_document(value):
     fields.add('reduceMotion')
     if type(value['reduceMotion']) is not bool:
       raise ValueError('Invalid motion preference')
+  if 'autoHideWidgetBar' in value:
+    fields.add('autoHideWidgetBar')
+    if type(value['autoHideWidgetBar']) is not bool:
+      raise ValueError('Invalid widget bar auto-hide preference')
   if 'navAutoHide' in value:
     fields.add('navAutoHide')
     if type(value['navAutoHide']) is not bool:
@@ -914,6 +918,8 @@ def validate_document(value):
     result['blindSpotLaneShading'] = True
   if value.get('mapNorthUp') is True:
     result['mapNorthUp'] = True
+  if value.get('autoHideWidgetBar') is False:
+    result['autoHideWidgetBar'] = False
   if value.get('navAutoHide') is True:
     result['navAutoHide'] = True
   if value.get('navPopout') == 'pill':
