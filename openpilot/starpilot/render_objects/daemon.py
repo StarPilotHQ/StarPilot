@@ -50,7 +50,7 @@ EXEC_WINDOW = 100           # about 5 s of model frames
 EXEC_RISE = 1.15
 EXEC_RISE_FLOOR_S = 0.002
 EXEC_SPIKE_S = 0.015        # one driving model frame this much over its baseline and it stays off for the drive
-DM_LATE_S = 0.045           # one driver monitoring frame this long leaves under 5 ms of its 50 ms period
+DM_LATE_S = 0.050           # one driver monitoring frame longer than its 50 ms period misses a camera frame
 DM_MEAN_LIMIT_S = 0.030     # driver monitoring mean while detecting, whatever its phase against the driving model
 LOAD_RETRY_S = 60.0
 LOAD_ATTEMPTS = 3
@@ -454,6 +454,9 @@ class Shedder:
         out.update(dm_limit_ms=_ms(limit), dm_over=sum(t > limit for t in times))
     if self.dm_early.baseline is not None or self.dm_early.recent:
       out.update(dm_early_ms=_ms(self.dm_early.mean()), dm_early_base_ms=_ms(self.dm_early.baseline))
+    if self.dm_all.recent:
+      out.update(dm_all_ms=_ms(self.dm_all.mean()), dm_all_peak_ms=_ms(self.dm_all.peak),
+                 dm_all_over_40=sum(t > 0.040 for t in self.dm_all.recent))
     if self.model.peak:
       out["model_peak_ms"] = _ms(self.model.peak)
     if device_state is not None:

@@ -705,6 +705,9 @@ def test_driver_monitoring_near_its_frame_period_pauses_it_whatever_the_phase():
   assert s.check(None, None) == "dm_late"
   s.shed("dm_late")
   s.dm_sample(2000, 0.046, True, None)
+  assert s.check(None, None) == "", 'still inside its 50 ms period'
+  assert s.readings(None, None)["dm_all_peak_ms"] == 46.0
+  s.dm_sample(2001, 0.051, True, None)
   assert s.check(None, None) == "dm_late"
 
 
