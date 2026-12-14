@@ -71,7 +71,8 @@ def test_cruise_withdrawal_retains_only_the_live_tesla_lateral_grant(screen, bra
     assert decision.lateral_active and not decision.longitudinal_active
 
 
-@pytest.mark.parametrize('fault', [None, 'no_brake', 'brake_disarm', 'steering_override', 'controlsMismatch', 'wrong_panda', 'expired', 'native_first', 'eps_pause'])
+@pytest.mark.parametrize('fault', [None, 'no_brake', 'brake_disarm', 'steering_override', 'controlsMismatch',
+                                   'wrong_panda', 'expired', 'native_first', 'eps_pause'])
 def test_brake_unavailability_preserves_intent_until_a_fresh_native_grant(fault):
   cp = screen_params(CAR.TESLA_MODEL_3, harness=False, long=True)
   apply_modern_aol(cp, True, False, fault == 'brake_disarm')
@@ -176,3 +177,27 @@ def test_brake_health_can_arrive_before_the_tesla_lateral_only_reply():
   cs.brakePressed = True
   peers = snapshot(cp, stamp, full, combined=False, names=('pedalPressed', 'pcmDisable'), controls_allowed=False)
   assert not feedback.observe(peers, cp, cs, stamp, intent_producer_session='card')
+
+
+@pytest.mark.parametrize('axis_first', [False, True])
+@pytest.mark.parametrize('fault', [None, 'cruise_still_enabled', 'steering_override', 'controlsMismatch', 'expired'])
+def test_cancel_health_can_arrive_before_tesla_long_withdrawal_ack(axis_first, fault):
+  cp = screen_params(CAR.TESLA_MODEL_Y, harness=False, long=True)
+  apply_modern_aol(cp, True, False, True)
+  cp.alternativeExperience = 32
+  cs = structs.CarState(canValid=True, gearShifter='drive', vEgo=8.)
+  cs.cruiseState.available = cs.cruiseState.enabled = True
+  param = cp.safetyConfigs[0].safetyParam
+  slot = PandaSlot(0, 'panda', 10, param, 32, True)
+  full = SafetyState(1, True, STAMP, STAMP+200_000_000, 10, param, True, True, True, True,
+    'panda', 'axis', sourcePandaStatesMonoTime=STAMP, pandaInventory=(slot,))
+  feedback = TransportPauseFeedback(cp)
+  assert not feedback.observe(snapshot(cp, STAMP, full, combined=True), cp, cs, STAMP, intent_producer_session='card')
+
+  stamp = STAMP+20_000_000
+  cs.cruiseState.enabled = fault == 'cruise_still_enabled'
+  cs.steeringDisengage = fault == 'steering_override'
+  names = ('controlsMismatch',) if fault == 'controlsMismatch' else ('pcmDisable',) if axis_first else ()
+  peers = snapshot(cp, stamp, full, combined=not axis_first, names=names, controls_allowed=False, sequence=2)
+  now = stamp + (31_000_000 if fault == 'expired' else 0)
+  assert feedback.observe(peers, cp, cs, now, intent_producer_session='card') is (fault is not None)

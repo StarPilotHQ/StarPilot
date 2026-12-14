@@ -257,10 +257,14 @@ class TransportPauseFeedback:
       (ford_cancel_event or ford_cancel_receipt) and
       0 < int(sm.logMonoTime['pandaStates']) <= now_ns and
       now_ns - int(sm.logMonoTime['pandaStates']) <= SAFETY_MAX_AGE_NS)
-    tesla_brake_health = bool(tesla_withdrawal and
+    tesla_health_current = bool(tesla_withdrawal and
       0 <= now_ns - int(sm.logMonoTime['pandaStates']) <= AXIS_MAX_AGE_NS)
-    brake_health = bool(((ford_withdrawal or classic_brake or tesla_brake_health) and cs.brakePressed or volkswagen_withdrawal or
-      ford_cancel_health) and (not cs.gasPressed or volkswagen_withdrawal) and
+    # On a Tesla cancel, Panda can publish the longitudinal withdrawal before the new axis reply.
+    tesla_cancel_health = bool(tesla_health_current and not cs.cruiseState.enabled and not cs.brakePressed and not cs.gasPressed and
+      native is not None and native.observedMonoTime == self.lateral_native_ns and
+      0 <= now_ns - self.healthy_feedback_ns <= AXIS_MAX_AGE_NS)
+    health_before_grant = bool(((ford_withdrawal or classic_brake or tesla_health_current) and cs.brakePressed or volkswagen_withdrawal or
+      ford_cancel_health or tesla_cancel_health) and (not cs.gasPressed or volkswagen_withdrawal) and
       native is not None and native.sourcePandaStatesMonoTime > 0 and
       native.sourcePandaStatesMonoTime < int(sm.logMonoTime['pandaStates']) and
       all(not slot.controlsAllowed for slot, config in zip(sm['pandaStates'], cp.safetyConfigs, strict=True)
@@ -275,7 +279,7 @@ class TransportPauseFeedback:
     if not (len(owners) == 1 and (early_long or not native.pandaInventory[owners[0]].controlsAllowed and
       not sm['pandaStates'][owners[0]].controlsAllowed)):
       return None
-    if native.longitudinalAllowed and not (brake_health or raw_longitudinal_withdrawal(
+    if native.longitudinalAllowed and not (health_before_grant or raw_longitudinal_withdrawal(
         cp, cs, sm, native, session=self.session, now_ns=now_ns)):
       if not (gm and bolt_brake_health_precedes_grant(sm, cp, cs, native, owners[0], now_ns,
                                                      self.lateral_native_ns, self.healthy_feedback_ns)):
