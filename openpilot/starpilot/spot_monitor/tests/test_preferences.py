@@ -40,8 +40,8 @@ def test_absent_disabled_and_valid_exact_document(tmp_path):
 
 def test_explicit_disabled_unconfigured_reset_roundtrip_and_enable_refusal():
   raw = encode(Preferences())
-  assert json.loads(raw) == {"annotation": None, "confidence": 0.94, "enabled": False,
-                             "smoothSeconds": 0.2, "version": 1}
+  assert json.loads(raw) == {"annotation": None, "confidence": 0.85, "enabled": False,
+                             "smoothSeconds": 0.3, "version": 1}
   assert decode(raw) == Preferences()
   assert decode(raw.replace(b'"enabled":false', b'"enabled":true')) is None
   with pytest.raises(ValueError):
@@ -84,3 +84,14 @@ def test_manager_predicate_requires_saved_doc_and_model(tmp_path, monkeypatch):
   assert not vasm_monitor(False, params, None)
   path.write_bytes(b"bad")
   assert not vasm_monitor(True, params, None)
+
+
+def test_a_rewritten_setting_is_decoded_again(tmp_path):
+  path = tmp_path / "VASMPreferences"
+  params = FakeParams(path)
+  annotation = decode_annotation(json.dumps(ANNOTATION))
+  path.write_bytes(encode(Preferences(True, annotation, 0.9, 0.3)))
+  first = read_preferences(params)
+  assert read_preferences(params).preferences is first.preferences  # same bytes: decoded once
+  path.write_bytes(encode(Preferences(False, annotation, 0.9, 0.3)))
+  assert not read_preferences(params).preferences.enabled

@@ -52,13 +52,13 @@ class VASMOwner:
                 "Fresh parked evidence required to edit")
       rows.extend((FeatureRow(ENABLED, "Use visual spot monitoring", "On" if preferences.enabled else "Off",
                               saved.raw, ("Off", "On"), available=allowed and configured,
-                              reason=reason if configured else "Annotate at least one camera side first"),
+                              reason=reason if configured else "Annotate at least one window area first"),
                    FeatureRow(CONFIDENCE, "Detection confidence", f"{preferences.confidence:.2f}", saved.raw,
                               step=0.01, minimum=0.8, maximum=1.0, available=allowed and configured,
-                              reason="Higher values require stronger model evidence" if allowed else reason),
-                   FeatureRow(SMOOTH, "Warning smoothing", f"{preferences.smooth_seconds:.2f}", saved.raw,
+                              reason="Higher values may reduce false warnings but can miss vehicles" if allowed else reason),
+                   FeatureRow(SMOOTH, "Warning delay", f"{preferences.smooth_seconds:.2f}", saved.raw,
                               step=0.01, minimum=0.01, maximum=0.5, unit="s", available=allowed and configured,
-                              reason="Higher values make warnings change more slowly" if allowed else reason),
+                              reason="How long a vehicle must be detected before a warning appears" if allowed else reason),
                    FeatureRow(ANNOTATION, "Camera window regions", "Configured" if configured else "Not configured",
                               saved.raw, available=allowed,
                               reason="Draw on a local still or an empty camera-sized canvas; image stays on this device browser"),))
