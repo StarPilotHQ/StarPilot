@@ -99,6 +99,7 @@ class AuthorityContext:
   editing_saved_vehicle: bool = False
   configuration_longitudinal: bool = False
   configuration_vehicle: bool = False
+  configuration_only: bool = False  # No active or cached vehicle matching the Offroad editor.
 
 
 class ContextSource(Protocol):
@@ -379,16 +380,16 @@ class LiveContextSource:
   def sample(self) -> AuthorityContext:
     parked = self.configuration_allowed()
     cp, cp_raw = self.runtime_vehicle()
-    readable = True
-    editing_saved = configurable_long = configuration_vehicle = False
+    editing_saved = configurable_long = configuration_vehicle = configuration_only = False
     if parked and self.offroad():
       from openpilot.starpilot.galaxy.vehicle_configuration import settings_configuration
-      cp, cp_raw, editing_saved, configurable_long = settings_configuration(self.params, cp, cp_raw if readable else None)
+      physical = cp
+      cp, cp_raw, editing_saved, configurable_long = settings_configuration(self.params, physical, cp_raw)
       configuration_vehicle = cp is not None
-      readable = True
+      configuration_only = cp is not None and (physical is None or physical.passive or physical.carFingerprint != cp.carFingerprint)
     units, unit_readable = read_saved(self.params, "IsMetric", 8)
-    return AuthorityContext(parked, cp, cp_raw if readable else None, bool(unit_readable and units == b"1"),
-                            editing_saved, configurable_long, configuration_vehicle)
+    return AuthorityContext(parked, cp, cp_raw, bool(unit_readable and units == b"1"),
+                            editing_saved, configurable_long, configuration_vehicle, configuration_only)
 
 
 @dataclass(frozen=True)
@@ -794,7 +795,8 @@ class SettingsGateway:
     if ctx is None:
       ctx = self.context.sample()
     cp = ctx.cp
-    if (ctx.editing_saved_vehicle or ctx.configuration_longitudinal or cp is None or
+    # Offroad editing permission does not mean the car started with longitudinal control.
+    if (ctx.editing_saved_vehicle or ctx.configuration_only or cp is None or
         not getattr(cp, "alphaLongitudinalAvailable", False) or getattr(cp, "openpilotLongitudinalControl", None) is not False):
       return False
     # The existing switch owner handles vehicle, build and saved-value validity.
@@ -802,10 +804,13 @@ class SettingsGateway:
     return bool(switch and switch[0].choices)
 
   def _alpha_marks(self, page: str, ctx: AuthorityContext):
+    from openpilot.starpilot.car.hyundai import software_cruise_settings, stock_slc_settings
     state = self._page_state(page, ctx)
     if not self.alpha_long_off(ctx):
       return state, frozenset(), {}, False
-    slc = page == "slc" and _qualified(ctx, "slc", params=self.params)
+    # Only an independent cruise path can provide speed-limit control while Alpha is inactive.
+    slc = page == "slc" and (software_cruise_settings.slc_configurable(ctx.cp, self.params) or
+                             stock_slc_settings.slc_configurable(ctx.cp, self.params))
     rows, locked, choices = _alpha_long_rows(page, ctx.cp, state.rows, slc_available=slc)
     return replace(state, rows=rows), locked, choices, True
 

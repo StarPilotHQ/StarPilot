@@ -37,12 +37,13 @@ def projection():
                    GAP="lane_change:close_gap_seconds", VOACC_KEY="UseVOACC", HOLD_KEY="AlwaysHoldEnhancedStops")
 
 
+@pytest.mark.parametrize("offroad", (False, True))
 @pytest.mark.parametrize("loaded", (False, True))
 @pytest.mark.parametrize("saved", ("Off", "On"))
 @pytest.mark.parametrize("model", ("TESLA_MODEL_3", "TESLA_MODEL_Y"))
-def test_one_real_page_until_car_restarts(projection, loaded, saved, model):
+def test_one_real_page_until_car_restarts(projection, loaded, saved, model, offroad):
   cp = SimpleNamespace(brand="tesla", carFingerprint=model, alphaLongitudinalAvailable=True, openpilotLongitudinalControl=loaded)
-  ctx = SimpleNamespace(cp=cp, parked=True, editing_saved_vehicle=False, configuration_longitudinal=False)
+  ctx = SimpleNamespace(cp=cp, parked=True, editing_saved_vehicle=False, configuration_longitudinal=offroad, configuration_only=False)
   switch = FeatureRow("AlphaLongitudinalEnabled", "Alpha", saved, choices=("Off", "On"), available=True)
   steering = tuple(FeatureRow(k, k, "Off", available=True) for k in ("TeslaCoopSteering", "TeslaAOLDisengageOnBrake"))
   sync = FeatureRow("TeslaSpeedSync", "Sync", "Off", available=loaded, reason="" if loaded else "Needs Alpha Longitudinal")
@@ -63,15 +64,32 @@ def test_one_real_page_until_car_restarts(projection, loaded, saved, model):
   assert page.rows == steering + (switch, sync)
 
 
-@pytest.mark.parametrize("condition", ("no_switch", "invalid", "editing", "configurable", "missing_cp"))
+@pytest.mark.parametrize("condition", ("no_switch", "invalid", "editing", "configuration_only", "missing_cp"))
 def test_unavailable_switch_has_no_shortcut(projection, condition):
   cp = SimpleNamespace(alphaLongitudinalAvailable=True, openpilotLongitudinalControl=False)
   ctx = SimpleNamespace(cp=None if condition == "missing_cp" else cp, parked=True, editing_saved_vehicle=condition == "editing",
-                        configuration_longitudinal=condition == "configurable")
+                        configuration_longitudinal=True, configuration_only=condition == "configuration_only")
   switch = FeatureRow("AlphaLongitudinalEnabled", "Alpha", "Off", choices=() if condition == "invalid" else ("Off", "On"))
   rows = () if condition == "no_switch" else (switch,)
   gateway = SimpleNamespace(_plain=threading.local(), _owner=lambda _: SimpleNamespace(_alpha_long_rows=lambda parked: rows))
   assert not projection.alpha_long_off(gateway, ctx)
+
+
+@pytest.mark.parametrize("independent", ("none", "software", "stock"))
+def test_offroad_speed_limit_control_needs_an_independent_cruise_path(independent):
+  module = functions(GALAXY / "settings.py", {"_alpha_long_rows", "_alpha_marks"},
+                     replace=replace, is_heading=is_heading, SOURCE_PRIORITY_KEYS=("SLCPriority1",),
+                     SYNC="TeslaSpeedSync", CLOSE="close", GAP="gap", VOACC_KEY="voacc", HOLD_KEY="hold",
+                     software_cruise_settings=SimpleNamespace(slc_configurable=lambda *_: independent == "software"),
+                     stock_slc_settings=SimpleNamespace(slc_configurable=lambda *_: independent == "stock"))
+  ctx = SimpleNamespace(configuration_longitudinal=True, cp=object())
+  rows = tuple(FeatureRow(key, key, "Off", choices=("Off", "On"), available=True)
+               for key in ("SpeedLimitController", "ShowSpeedLimits", "SLCPriority1"))
+  gateway = SimpleNamespace(params=None, alpha_long_off=lambda _: True, _page_state=lambda *_: Page(rows))
+  state, locks, _, _ = module._alpha_marks(gateway, "slc", ctx)
+  assert locks == ({"SpeedLimitController"} if independent == "none" else set())
+  assert state.rows[0].available == (independent != "none")
+  assert state.rows[1:] == rows[1:]
 
 
 @pytest.mark.parametrize("page,key,blocked", [
