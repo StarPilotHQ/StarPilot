@@ -472,3 +472,29 @@ def test_stationary_seed_needs_two_distinct_moving_courses_then_keeps_gyro():
     feed.fix = _fix(bearing=0., speed=2., at=now)
     u.update()
   assert abs(math.degrees(u._bearing) - 144.) < 9.
+
+
+def test_map_glides_onto_a_new_match_and_ignores_match_noise():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  view, _ = _renderer_with_scene()
+  now = [0.0]
+  view.clock = lambda: now[0]
+  view.scene.v_ego = 10.0
+  edge = np.ones_like(view.scene.grid)
+  view.scene.edges = [edge * -5.0, edge * 5.0]
+  def align(y):
+    anchor = bm.Anchor(0.0, 0.0, 1.0, ((MOTORWAY, np.array([(-50.0, y), (60.0, y)])),),
+                       bm.segments_of([(MOTORWAY, np.array([(-50.0, y), (60.0, y)]))]))
+    now[0] += 0.05
+    return view._map_alignment(view.scene, [(anchor, (0.0, 0.0, 0.0))])
+  for _ in range(200):
+    lateral, _ = align(4.0)
+  assert lateral == pytest.approx(-4.0, abs=0.05)
+  assert align(4.1)[0] == lateral, 'match noise leaves the map still'
+  steps = [lateral]
+  for _ in range(100):
+    steps.append(align(8.0)[0])
+  assert max(abs(b - a) for a, b in zip(steps, steps[1:], strict=False)) <= ber.MAP_SHIFT_SPEED * 0.05 + 1e-9, 'no snap'
+  assert steps[-1] == pytest.approx(-8.0, abs=0.05), 'a real correction is followed all the way'
+

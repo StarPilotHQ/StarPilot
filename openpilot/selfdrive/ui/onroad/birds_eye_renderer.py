@@ -321,6 +321,12 @@ MAP_MATCH_Y = 25.0            # m: the car is snapped onto a map road at most th
 MAP_MATCH_ANGLE = math.radians(30.0)  # and only onto one heading within this of the car's
 MAP_LANE_OFFSET = 1.8         # m: with no model road, the car is put this far right of the map road's centre line
 MAP_ALIGN_RATE = 0.08
+MAP_SHIFT_SPEED = 1.5         # m/s: most the map slides sideways onto a new match, so the two roads move together
+MAP_EXIT_SHIFT_SPEED = 4.0    # m/s: and while following an exit
+MAP_TURN_SPEED = math.radians(6.0)  # rad/s: most the map turns onto a new match
+MAP_EXIT_TURN_SPEED = math.radians(20.0)
+MAP_SHIFT_DEADBAND = 0.15     # m: match noise smaller than this leaves the map still
+MAP_TURN_DEADBAND = math.radians(0.4)
 MAP_CAMERA_HOLD_S = 8.0       # s: after a camera match, keep its correction instead of the GPS-only guess
 GPU_MAP_ALIGN_RATE = 0.3      # per frame: the GPU map's road catches up with the car within a few frames
 MAP_CELL = 100.0              # m: map lines are drawn in cells this size, only those in front of the car
@@ -897,6 +903,10 @@ class _DefaultText:
     rl.draw_text_ex(gui_app.font(FontWeight.SEMI_BOLD), text, rl.Vector2(x, y), size, 0, color)
 
 
+def _settling(error: float, band: float, settling: bool) -> bool:
+  return abs(error) > band or (settling and abs(error) > band / 8)
+
+
 def _rgba(rgb, alpha) -> tuple[int, int, int, int]:
   return int(rgb[0]), int(rgb[1]), int(rgb[2]), int(max(0, min(255, alpha)))
 
@@ -1377,6 +1387,7 @@ class BirdsEyeRenderer(Widget):
     self.navigation = None        # the screen's NavigationDisplay, set by the caller each frame
     self.map_underlay = None      # starpilot.ui.birds_eye_map.MapUnderlay, from the screen that owns one
     self._map_shift = (0.0, 0.0)  # (lateral m, turn rad) that lays the GPS map on the model's road
+    self._shift_settling = self._turn_settling = False
     self._map_near: dict = {}
     self._map_locked = False      # the map has been lined up with the model's road: only then is it shown
     self._map_segments = np.empty((0, 2, 2))
@@ -5252,7 +5263,16 @@ class BirdsEyeRenderer(Widget):
           # Reduce lag for small corrections when both edges and path agree.
           faster = (target[1] - angle) * (1. - 0.55 ** (20 * dt))
           delta = math.copysign(max(abs(delta), min(abs(faster), .20 * dt)), delta)
-        self._map_shift = lateral + (target[0] - lateral) * rate, angle + delta
+        step = (target[0] - lateral) * rate
+        if not self.gpu_render and 0. < dt <= .5:
+          speed, spin = (MAP_EXIT_SHIFT_SPEED, MAP_EXIT_TURN_SPEED) if exiting else (MAP_SHIFT_SPEED, MAP_TURN_SPEED)
+          # Small match noise leaves the map still; a real correction is followed all the way.
+          self._shift_settling = _settling(target[0] - lateral, MAP_SHIFT_DEADBAND, self._shift_settling)
+          self._turn_settling = exiting or _settling(target[1] - angle, MAP_TURN_DEADBAND, self._turn_settling)
+          step = max(-speed * dt, min(speed * dt, step)) if self._shift_settling else 0.
+          delta = delta if self._turn_settling else 0.
+          delta = max(-spin * dt, min(spin * dt, delta))
+        self._map_shift = lateral + step, angle + delta
       self._map_locked, self._map_lock_at = True, now
     moving = scene.v_ego is not None and scene.v_ego > 2.0
     if self._map_locked and moving and now - self._map_lock_at > MAP_LOCK_LOST_S:
