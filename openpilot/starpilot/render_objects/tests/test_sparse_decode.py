@@ -15,3 +15,15 @@ def test_sparse_decode_matches_strided_reference():
   boxes = student.decode(packed, lb, 760)
   assert [b.cls for b in boxes] == [student.TRAFFIC_LIGHT, 0]
   assert boxes == student.decode(ref, lb, 760)
+
+
+def test_signal_classes_keep_their_colour():
+  lb = student.detect.Letterbox(640, 362, 640/1344, 362/760)
+  packed = np.full(student.OUTPUT, -20., dtype=np.float32)
+  packed[0, :, 12:] = 3.
+  packed[0, 950, student.GREEN] = 4.
+  packed[0, 1200, student.RED] = 4.
+  packed[0, 1400, student.TRAFFIC_LIGHT] = 4.
+  packed[0, 3000, 0] = 2.
+  boxes = student.decode(packed, lb, 760)
+  assert sorted((b.cls, b.lamp) for b in boxes) == [(0, 0), (student.TRAFFIC_LIGHT, 0), (student.TRAFFIC_LIGHT, 1), (student.TRAFFIC_LIGHT, 2)]

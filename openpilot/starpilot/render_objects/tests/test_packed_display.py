@@ -19,7 +19,8 @@ def test_classes_and_mapping(c):
   else:
     assert len(out) == 1
     assert out[0].cls == (3 if c >= 10 else c)
-    assert tuple(out[0][2:]) == (312, 192, 328, 208)
+    assert tuple(out[0][2:6]) == (312, 192, 328, 208)
+    assert out[0].lamp == {10: 1, 11: 2}.get(c, 0)
 
 def test_signals_merge_before_nms():
   p = head()

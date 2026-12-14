@@ -8,6 +8,7 @@ from openpilot.starpilot.render_objects.detect import cv2
 WIDTH, HEIGHT = 640, 384
 INPUT = (1, 6, HEIGHT // 2, WIDTH // 2)
 OUTPUT = (1, 5040, 16)
+RED, GREEN = 10, 11  # light_red, light_green after pole, street_light, traffic_sign, construction
 
 
 def encode(y, uv, dst):
@@ -38,8 +39,9 @@ def decode(packed, lb, frame_h):
     candidates = np.arange(len(logits))
   best = logits.argmax(1)
   top = logits[np.arange(len(best)), best]
-  # Signal classes merge before NMS. Only image evidence supplies a displayed color.
-  best[(best == 10) | (best == 11)] = TRAFFIC_LIGHT
+  # Signal classes merge before NMS and keep their colour on the box.
+  lamps = np.where(best == RED, 1, np.where(best == GREEN, 2, 0)).astype(np.int8)
+  best[lamps > 0] = TRAFFIC_LIGHT
   keep = np.isfinite(top) & (top >= threshold) & (best < len(CLASSES))
   if not keep.any():
     return []
@@ -47,7 +49,7 @@ def decode(packed, lb, frame_h):
   ids = candidates[keep]
   pts = detect.priors(WIDTH, HEIGHT)[ids]
   dist = packed[0, ids, 12:] * strides()[0, ids]
-  return detect._boxes(best[keep], top[keep], slice(None), pts, dist, lb, frame_h)
+  return detect._boxes(best[keep], top[keep], slice(None), pts, dist, lb, frame_h, lamps[keep])
 
 
 @lru_cache(maxsize=1)

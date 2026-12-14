@@ -32,6 +32,7 @@ class Box(NamedTuple):
   y0: float
   x1: float
   y1: float
+  lamp: int = 0  # the detector's own signal class: 1 red, 2 green, 0 none
 
 
 class Letterbox(NamedTuple):
@@ -121,8 +122,9 @@ def decode(cls_logits: np.ndarray, reg: np.ndarray, lb: Letterbox, frame_h: int,
   return _boxes(best, top, keep, pts, dist, lb, frame_h)
 
 
-def _boxes(best, top, keep, pts, dist, lb, frame_h):
+def _boxes(best, top, keep, pts, dist, lb, frame_h, lamps=None):
   classes, scores = best[keep], 1 / (1 + np.exp(-top[keep]))
+  lamps = np.zeros(len(classes), np.int8) if lamps is None else np.asarray(lamps)[keep]
   p, d = pts[keep], dist[keep]
   boxes = np.concatenate((p - d[:, :2], p + d[:, 2:]), 1)
   boxes[:, ::2] /= lb.sx
@@ -132,13 +134,13 @@ def _boxes(best, top, keep, pts, dist, lb, frame_h):
     ground |= classes == cls
   sky = ground & (boxes[:, 3] < SKY_LINE * frame_h)
   valid = ~sky & np.isfinite(boxes).all(1) & (boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])
-  classes, scores, boxes = classes[valid], scores[valid], boxes[valid]
+  classes, scores, boxes, lamps = classes[valid], scores[valid], boxes[valid], lamps[valid]
   out: list[Box] = []
   for c in np.unique(classes):
     idx = np.nonzero(classes == c)[0]
     for i in _nms(boxes[idx], scores[idx], NMS_IOU):
       b = boxes[idx[i]]
-      out.append(Box(int(c), float(scores[idx[i]]), float(b[0]), float(b[1]), float(b[2]), float(b[3])))
+      out.append(Box(int(c), float(scores[idx[i]]), float(b[0]), float(b[1]), float(b[2]), float(b[3]), int(lamps[idx[i]])))
   out.sort(key=lambda b: -b.score)
   return resolve_people(out[:MAX_BOXES])
 
@@ -254,7 +256,10 @@ def observed_lamp(host, lb, box):
   patch = host[0, :, y:b, x:r].transpose(1, 2, 0)
   lamp = lamp_evidence(patch)
   if lamp == 0 and b < .45 * lb.height and _red_glare(patch):
-    return 1
+    lamp = 1
+  if lamp and box.lamp and lamp != box.lamp:
+    return 0
+  lamp = lamp or box.lamp
   # A dim off-axis green can be a side view of a different approach.
   # Keep the housing visible and leave the phase unknown.
   if lamp == 2 and abs((x + r) / lb.width - 1.) > .60:

@@ -36,3 +36,20 @@ def test_dim_outer_head_does_not_show_a_round_green():
   patch[22, 7:9] = [245, 255, 193]
   assert detect.lamp_evidence(patch) == 2
   assert _light(patch, x=550) == 2
+
+
+def test_detector_colour_fills_in_and_disagreement_stays_unknown():
+  dark = np.full((30, 12, 3), 20, np.uint8)
+  image = np.zeros((1, 3, 384, 640), dtype=np.uint8)
+  image[0, :, 60:90, 300:312] = dark.transpose(2, 0, 1)
+  lb = detect.Letterbox(640, 362, 1., 1.)
+  assert detect.observed_lamp(image, lb, detect.Box(3, .6, 300, 60, 312, 90)) == 0
+  assert detect.observed_lamp(image, lb, detect.Box(3, .6, 300, 60, 312, 90, 1)) == 1
+  assert detect.observed_lamp(image, lb, detect.Box(3, .6, 300, 60, 312, 90, 2)) == 2
+  assert detect.observed_lamp(image, lb, detect.Box(3, .3, 300, 60, 312, 90, 2)) == 0, 'too unsure to be a signal'
+  patch = np.full((30, 12, 3), 20, np.uint8)
+  patch[:12, :, 2] = 240
+  patch[:12, :, :2] = 40
+  image[0, :, 60:90, 300:312] = patch.transpose(2, 0, 1)
+  assert detect.observed_lamp(image, lb, detect.Box(3, .6, 300, 60, 312, 90)) == 1
+  assert detect.observed_lamp(image, lb, detect.Box(3, .6, 300, 60, 312, 90, 2)) == 0
