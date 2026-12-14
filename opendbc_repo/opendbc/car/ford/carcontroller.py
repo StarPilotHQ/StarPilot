@@ -125,16 +125,16 @@ class LightningDecelRequest:
     return self.active
 
 
-# Stock ACC drive set AccStopStat_B_Rq at 0.31-0.38 m/s; sending it from ~3 m/s on sign stops coincided with the worst friction re-bites
-LIGHTNING_STOP_BIT_SPEED = .4  # m/s
+# Lightning stock ACC sets it at 0.31-0.38 m/s
+STOP_BIT_SPEED = .4
 
 
-class LightningStopBit:
+class StopBit:
   def __init__(self):
     self.active = False
 
   def update(self, stopping: bool, v_ego: float, standstill: bool) -> bool:
-    self.active = stopping and (self.active or standstill or v_ego < LIGHTNING_STOP_BIT_SPEED)
+    self.active = stopping and (self.active or standstill or v_ego < STOP_BIT_SPEED)
     return self.active
 
 
@@ -188,7 +188,7 @@ class CarController(CarControllerBase):
     self.apply_lka_curvature_last = 0.
     self.stop_profile = LightningStopProfile() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
     self.decel_request = LightningDecelRequest() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
-    self.stop_bit = LightningStopBit() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
+    self.stop_bit = StopBit()
 
   def update(self, CC, CS, now_nanos):
     can_sends = []
@@ -358,9 +358,7 @@ class CarController(CarControllerBase):
         if CC.longActive and coast_allowed:
           gas = CarControllerParams.INACTIVE_GAS if decel_request else float(np.clip(accel, LIGHTNING_PRPL_MIN, ACCEL_MAX_TAKEOFF))
 
-      stop_bit = stopping
-      if self.stop_bit is not None:
-        stop_bit = self.stop_bit.update(stopping, CS.out.vEgo, CS.out.standstill)
+      stop_bit = self.stop_bit.update(stopping, CS.out.vEgo, CS.out.standstill)
 
       # TODO: look into using the actuators packet to send the desired speed
       can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stop_bit, self.brake_request,
