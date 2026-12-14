@@ -540,20 +540,9 @@ class OnroadView:
     visible = self.boost_display.update(now, sample if sample is not None and allowed else 0.)
     return replace(state, extra_boost_active=visible) if sample is not None and visible != state.extra_boost_active else state
 
-  def _compact_model_source(self, rect, state, scale):
-    if self.extra_overlays is None or state.alert.critical or state.alert.size == AlertSize.FULL:
-      return
-    if not scale:
+  def _compact_model_source(self, rect, state):
+    if self.extra_overlays is not None and not state.alert.critical and state.alert.size != AlertSize.FULL:
       self.extra_overlays(rect, state)
-      return
-    # Keep the widest source badge clear of the expanded torque arc, anchored at its right edge.
-    rl.rl_push_matrix()
-    try:
-      rl.rl_translatef((rect.width - 10) * .32, 201 * .32, 0)
-      rl.rl_scalef(.68, .68, 1)
-      self.extra_overlays(rect, state)
-    finally:
-      rl.rl_pop_matrix()
 
   def _compact(self, state: OnroadState) -> None:
     state = self._boost_state(state, compact_edge_state(state))
@@ -618,7 +607,7 @@ class OnroadView:
         self.compact_sidebar.background(state)
       if ordered:
         self._ordered_widgets(hud, state, driver_camera=driver_camera, stock_layer=stock_layer if use_stock else None)
-        self._compact_model_source(source_rect, state, source_rect is not hud)
+        self._compact_model_source(source_rect, state)
       else:
         if state.alert.size == AlertSize.NONE and not driver_camera:
           self.compact_hud.render(state)
@@ -628,7 +617,7 @@ class OnroadView:
             self._stopped_timer(state, state.stopped_duration_s)
         elif not driver_camera and compact_wheel_warning(state):
           self.compact_hud.render_steering_wheel(state)
-        self._compact_model_source(source_rect, state, source_rect is not hud)
+        self._compact_model_source(source_rect, state)
         if monitor_layer := getattr(self, "driver_monitor_layer", None):
           monitor_layer(hud, state)
       if not ordered:
