@@ -341,8 +341,9 @@ class EgoMotion:
 class ExecWatch:
   """A model's execution time: a baseline taken before the detector runs, then a rolling mean against it."""
 
-  def __init__(self, baseline: float | None = None):
+  def __init__(self, baseline: float | None = None, typical=np.mean):
     self.baseline = baseline
+    self.typical = typical
     self._baseline_samples: list[float] = []
     self.recent: deque[float] = deque(maxlen=EXEC_WINDOW)
     self.peak = 0.0
@@ -369,7 +370,7 @@ class ExecWatch:
   def slowed(self) -> bool:
     if self.baseline is None or len(self.recent) < EXEC_WINDOW // 2:
       return False
-    return float(np.mean(self.recent)) > max(self.baseline * EXEC_RISE, self.baseline + EXEC_RISE_FLOOR_S)
+    return float(self.typical(self.recent)) > max(self.baseline * EXEC_RISE, self.baseline + EXEC_RISE_FLOOR_S)
 
   def spiked(self) -> bool:
     return self.baseline is not None and self.peak > self.baseline + EXEC_SPIKE_S
@@ -388,8 +389,8 @@ class Shedder:
     self.history: deque[float] = deque()
     self.off_for_drive = False
     self.model = ExecWatch()
-    self.dm = ExecWatch()
-    self.dm_early = ExecWatch()
+    self.dm = ExecWatch(typical=np.median)
+    self.dm_early = ExecWatch(typical=np.median)
     self.dm_all = ExecWatch(baseline=0.0)
     self.reason = ""
     self.cpu_since: float | None = None

@@ -222,10 +222,13 @@ def test_driver_monitoring_readings_are_bounded_and_do_not_reset_guard():
     s.dm_sample(frame, 0.015, False)
   for frame in range(1000, 1100):
     s.dm_sample(frame, 0.027 if frame % 3 == 0 else 0.015, True)
+  assert s.check(None, None) == "", 'a slow third with the usual frames unchanged'
+  for frame in range(1100, 1200):
+    s.dm_sample(frame, 0.027 if frame % 3 == 0 else 0.018, True)
   assert s.check(None, None) == "dm_slower"
   row = s.readings(None, None)
-  assert row["dm_samples"] == 100 and row["dm_over"] == 33
-  assert row["dm_p50_ms"] == 15 and row["dm_p95_ms"] == row["dm_peak_ms"] == 27
+  assert row["dm_samples"] == 100 and row["dm_over"] == 100
+  assert row["dm_p50_ms"] == 18 and row["dm_p95_ms"] == row["dm_peak_ms"] == 27
   assert s.check(None, None) == "dm_slower"
   s.shed("dm_slower")
   assert "dm_samples" not in s.readings(None, None)
@@ -714,3 +717,13 @@ def test_driver_monitoring_always_near_the_driving_model_still_gets_a_baseline()
   for frame in range(1000, 1100):
     s.dm_sample(frame, 0.021, True, True)
   assert s.check(None, None) == "dm_slower"
+
+
+def test_a_car_like_tail_in_clear_phase_frames_does_not_pause_it():
+  s = daemon.Shedder()
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.model_sample(frame, 0.038, False)
+    s.dm_sample(frame, 0.0152, False, False)
+  for frame in range(1000, 1050):
+    s.dm_sample(frame, 0.0267 if frame % 5 == 0 else 0.0155, True, False)
+  assert s.check(None, None) == "", 'the car at 15:20 with the detector loaded: 11 of 50 slow, median unchanged'
