@@ -66,6 +66,7 @@ from openpilot.starpilot.conditional_mode.projection import paired_clocks_ns
 from openpilot.starpilot.conditional_mode.runtime_settings import (ConditionalSettingsOwner, experimental_requested, read_mode_sources)
 from openpilot.starpilot.conditional_mode.status import settings_fingerprint
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
+from openpilot.starpilot.car.volkswagen.aol import mqb_esc_off_lateral_only, mqb_esc_state_current
 from openpilot.starpilot.nostalgia import LONGITUDINAL_ONLY_EVENTS, aol_no_entry, paddle_cancel, physical_cancel, saved_enabled as nostalgia_saved_enabled
 from openpilot.starpilot.lateral.low_speed_advisory import LowSpeedAdvisory, advisory_eligible
 from openpilot.starpilot.lateral.lane_change_status_wire import alert_wording, decode as decode_lane_status, fresh_for_model
@@ -1304,7 +1305,8 @@ class SelfdriveD:
       # Select the existing fault's takeover warning without starting LONG or
       # changing its event classification, threshold, or output decision.
       alerts.extend(alert for alert in self.events.create_alerts(
-        [ET.SOFT_DISABLE], [self.CP, CS, self.sm, self.is_metric, 0, pers]) if alert.alert_type != 'doorOpen/softDisable')
+        [ET.SOFT_DISABLE], [self.CP, CS, self.sm, self.is_metric, 0, pers]) if alert.alert_type != 'doorOpen/softDisable' and
+        not (getattr(self, 'aol_traction_driver_override', False) and alert.alert_type == 'espActive/softDisable'))
     alerts.extend(alert for alert in getattr(self, 'tesla_stock_alerts', [])
                   if alert.event_type in self.state_machine.current_alert_types)
     shift_alert_type = 'boltPedalShiftToLow/permanent'
@@ -2105,6 +2107,9 @@ class SelfdriveD:
     reverse_pause = known_reverse_pause(CS, getattr(self, 'car_state_samples', ()))
     gear_pause = reverse_pause or known_paddle_pause(self.CP, CS, getattr(self, 'car_state_samples', ()))
     pause_brake_mps = self.aol_settings.pause_brake_mps if self.aol_settings is not None else 0.0
+    esc_off_lateral_only = mqb_esc_off_lateral_only(self.CP, CS, intent)
+    if esc_off_lateral_only:
+      lateral_events = [event for event in lateral_events if event != EventName.espDisabled]
     if gear_pause:
       lateral_events = [event for event in lateral_events if event not in (EventName.wrongGear, EventName.reverseGear)]
     speed_limited = EventName.speedTooHigh in lateral_events
@@ -2124,7 +2129,7 @@ class SelfdriveD:
        (self.CP.carFingerprint in (GM_CAR.BUICK_LACROSSE, GM_CAR.CHEVROLET_SUBURBAN) and qualified_gm(self.CP))))
     decision = decide_axes(
       standard_lateral=self.active, standard_longitudinal=bool(self.enabled and self.CP.openpilotLongitudinalControl and
-        not honda_below_entry_speed and
+        not honda_below_entry_speed and not esc_off_lateral_only and
         not raw_longitudinal_withdrawal(self.CP, CS, self.sm, native, session=self.aol_session_id, now_ns=now_ns) and
         not any(event in LONGITUDINAL_ONLY_EVENTS for event in self.events.names) and
         not any(sample.seatbeltUnlatched or sample.doorOpen for sample, _ in getattr(self, 'car_state_samples', ()))),
@@ -2377,6 +2382,8 @@ class SelfdriveD:
   def step(self):
     self.aol_lag_takeover_alert = False
     self.aol_soft_takeover_alert = False
+    self.aol_traction_driver_override = False
+    esc_off_lateral_only = False
     initial_state = (self.state_machine.state, self.state_machine.soft_disable_timer, self.enabled, self.active)
     previous_deferred = getattr(self, 'aol_axis_publication_deferred', False)
     self.aol_axis_publication_deferred = False
@@ -2462,6 +2469,7 @@ class SelfdriveD:
       requested = self._decide_aol_axes(CS, intent, native, now_ns=now_ns)
       source_current = bool(intent is not None and getattr(self, 'conditional_car_state_valid', False) and
                             CS.canValid and not CS.canTimeout)
+      esc_off_lateral_only = source_current and mqb_esc_off_lateral_only(self.CP, CS, intent)
       driver_override = bool(CS.brakePressed or CS.regenBraking or CS.gasPressed or
                              self.events.contains(ET.USER_DISABLE))
       lost_companion = bool((previous.lateral_active or previous.longitudinal_active) and
@@ -2497,7 +2505,8 @@ class SelfdriveD:
         expired_healthy_source=getattr(self, 'aol_expired_healthy_source', False),
         previously_active=previous.lateral_active, hard_fault=bool(
           self.aol_selected_pair_future or self.aol_authority_lost or lost_active_aol or lost_permission or aol_immediate_disable or
-          any(event.softDisable and event.name not in LONGITUDINAL_ONLY_EVENTS for event in self.events.to_msg())),
+          any(event.softDisable and event.name not in LONGITUDINAL_ONLY_EVENTS and
+              not (esc_off_lateral_only and event.name == EventName.espDisabled) for event in self.events.to_msg())),
         model_ready=model_ready,
         user_disable=self.events.contains(ET.USER_DISABLE))
       if source_current:
@@ -2571,6 +2580,7 @@ class SelfdriveD:
       gear_pause = reverse_pause or known_paddle_pause(self.CP, CS, getattr(self, 'car_state_samples', ()))
       aol_hard_soft_fault = any(event.softDisable and not (
         event.name == EventName.doorOpen or event.name in LONGITUDINAL_ONLY_EVENTS or
+        esc_off_lateral_only and event.name == EventName.espDisabled or
         event.name == EventName.wrongGear and gear_pause or
         event.name == EventName.steerTempUnavailable and CS.steerFaultTemporary and not CS.steerFaultPermanent or
         seatbelt_lateral_soft_event_allowed(self.CP, CS, intent, native, event,
@@ -2590,7 +2600,7 @@ class SelfdriveD:
         lost_active_aol |= pause
     was_enabled = self.enabled
     if self.aol_replay and source_current and was_enabled and (
-        CS.doorOpen or any(event in LONGITUDINAL_ONLY_EVENTS for event in self.events.names)):
+        CS.doorOpen or esc_off_lateral_only or any(event in LONGITUDINAL_ONLY_EVENTS for event in self.events.names)):
       # Ordinary cruise is withdrawn; its legacy permission is no longer expected.
       self.aol_availability_long_inhibit = True
     if not self.CP.passive and self.initialized:
@@ -2669,6 +2679,8 @@ class SelfdriveD:
         not self.events.contains(ET.IMMEDIATE_DISABLE)):
       # Lateral-only operation keeps ordinary longitudinal faults visible.
       self.aol_soft_takeover_alert = True
+      self.aol_traction_driver_override = bool(CS.espActive and CS.steeringPressed and CS.gasPressed and
+        not previous.longitudinal_active and mqb_esc_state_current(self.CP, CS))
     if (self.aol_replay and intent is not None and intent.lateralArmed and
         CS.steerFaultTemporary and not CS.steerFaultPermanent and (not CS.steeringPressed or self.CP.brand == 'hyundai')):
       # An armed AOL session still needs the ordinary temporary-steering warning

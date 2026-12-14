@@ -13,6 +13,16 @@ def qualified(cp, *, marked_only=False):
 
 
 
+def mqb_esc_state_current(cp, cs):
+  return (cs.canValid and not cs.canTimeout and
+          (stock_qualified(cp, marked_only=True) or long_qualified(cp, marked_only=True)))
+
+
+def mqb_esc_off_lateral_only(cp, cs, intent):
+  return bool(cs.espDisabled and not cs.espActive and intent is not None and intent.allowedLatch and intent.lateralArmed and
+              mqb_esc_state_current(cp, cs))
+
+
 def lateral_output_inhibited(cp, state):
   from openpilot.starpilot.aol.runtime import ordinary_lateral_requested
   return bool(qualified(cp, marked_only=True) and
