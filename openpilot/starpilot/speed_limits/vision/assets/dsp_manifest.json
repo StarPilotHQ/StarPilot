@@ -1,0 +1,73 @@
+{
+  "runtime": {
+    "libSNPE.so": "161a5d0bf7347465b53ae49690a38fbacf03d606ef204147b3b148a5f59188da",
+    "libcdsp_default_listener.so": "9388de84cd804e3c74de51b911e52f5533c313c8b40502caf99a82759f7a5be2",
+    "libcdsprpc.so": "0b8494d6dc3423c0af53377b902c927e52a924f23e64e8ff21baee63c4a335a9",
+    "libhta.so": "784f2e80fa3534cf7934c5ecbbda37db633104380f2b41d896b4721ad6006eb2",
+    "libsnpe_dsp_domains_v2.so": "33afe465e74bbe2c409350d2ca8e86cfadf050ceb8feac75a86adc19ff1f9c48",
+    "libsnpe_dsp_v65_domains_v2_skel.so": "4e040c87072aa915c47859c8c7f74076b98c6919b83ddd5dc4bb555870d586a7",
+    "vision_runner": "8d60ee27d59dc0f7a060f8247e1360749602dd6cfb9b06ffda8bfc0084b80d49"
+  },
+  "bundled_signs_sha256": "5964001f70faebd5fbbbb36be5614fddf43f415993bd1316d3b6dbc02cc6cb85",
+  "pan": {
+    "dlc": "pan96.dlc",
+    "digest": "0cda19944e749232e6acbbf4dad8d99ddbf8dc378dcb3e97b7b1a45b501c8ee7",
+    "image": [
+      1,
+      3,
+      256,
+      416
+    ],
+    "outputs": {
+      "cls_0": [
+        1,
+        4,
+        64,
+        104
+      ],
+      "box_0": [
+        1,
+        4,
+        64,
+        104
+      ],
+      "cls_1": [
+        1,
+        4,
+        32,
+        52
+      ],
+      "box_1": [
+        1,
+        4,
+        32,
+        52
+      ],
+      "cls_2": [
+        1,
+        4,
+        16,
+        26
+      ],
+      "box_2": [
+        1,
+        4,
+        16,
+        26
+      ],
+      "cls_3": [
+        1,
+        4,
+        8,
+        13
+      ],
+      "box_3": [
+        1,
+        4,
+        8,
+        13
+      ]
+    }
+  },
+  "speed_projection_sha256": "71af111725ce95ff127b42cce66b1c5bed104f886a7750ec1b3590fc0acd53c1"
+}

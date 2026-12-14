@@ -90,7 +90,9 @@ class TrafficSignModelCore(model.VisionModelCore):
   PUBLISHED_SCORE_MARGIN = .001
   STOP_PROJECTION_SHA256 = "f1740735f21c43cd51b7fdd18d33ac2ad8398d45f4d5a1469879878f8e76f270"
   ASSET_MANIFEST = (DETECTOR_SHA256, model.VisionModelCore.CLASSIFIER_SHA256, MODEL_SHA256, STOP_PROJECTION_SHA256)
-  MODEL_ID = (hashlib.sha256(("vision_joint_stop_projection_identity_v1\n" + "\n".join(ASSET_MANIFEST) + "\n").encode()).hexdigest() +
+  DSP_MANIFEST_SHA256 = "731a0795b7c3f29edb47f6e95f1f1c4f1a57bcdd95c67753dafd4af4265c3b33"
+  MODEL_ID = (hashlib.sha256(("vision_joint_stop_projection_identity_v2\n" + "\n".join(ASSET_MANIFEST) +
+                             "\n" + DSP_MANIFEST_SHA256 + "\n").encode()).hexdigest() +
               ":" + model.VisionModelCore.CLASSIFIER_SHA256)
   STOP_THRESHOLD = .6
   _speed_face_filter: SpeedFaceVerifier | None = None
