@@ -43,6 +43,7 @@ from openpilot.starpilot.system.starport.session import (CAR_CERT_ALERTS, CODEC_
                                                          ProjectionSession, SharedRadioStall, next_tls_style)
 
 BACKOFF_SECONDS = (2.0, 4.0, 8.0, 15.0, 30.0)
+TABLET_RETRY_SECONDS = 1.0   # tablet modes: the tablet redials us, so the listener must be back almost at once
 STABLE_SESSION_SECONDS = 30.0
 WIFI_RECOVER_RETRY_S = 30.0
 DEDICATED_STRIKES = 2         # sessions where aa0 failed but wlan0 joined, before a car stays on wlan0
@@ -1482,6 +1483,8 @@ class Supervisor:
         delay = reachability.retry_delay(reach, attempt, delay)
         if peer_stopped:
           delay = max(delay, PEER_STOP_RETRY_SECONDS)  # the car ended projection itself; do not bounce straight back
+        if connection in ("headunitpad", "openheadunit"):
+          delay = TABLET_RETRY_SECONDS
         self._set(state="backoff", attempt=attempt, retry_in=delay, mode=None, handshake_step="")
         try:
           self._wait_backoff(delay, car_can_wake=wireless and not peer_stopped)

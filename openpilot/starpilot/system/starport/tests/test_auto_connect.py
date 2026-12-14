@@ -505,3 +505,12 @@ def test_choosing_a_tablet_mode_turns_auto_connect_on(identity, tmp_path, monkey
   sup.set_auto_connect(False)
   sup.set_connection("headunitpad")
   assert sup.config["auto_connect"] is True
+
+
+def test_tablet_listener_returns_within_a_second_after_a_drop(identity, tmp_path, monkeypatch):
+  sup, _ = make_supervisor(identity, tmp_path, monkeypatch, lambda *a, **k: socket.socketpair()[0])
+  starts, _ = _wireless_backoff_harness(sup, monkeypatch, EOFError("Head unit disconnected after 0/4 bytes"))
+  sup.config["connection"] = "headunitpad"
+  sup._run(1)
+  assert len(starts) == 2
+  assert starts[1] - starts[0] <= 1.5
