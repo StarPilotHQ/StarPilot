@@ -916,6 +916,7 @@ def test_map_tiles_reuse_their_ops_and_place_each_tile_by_cpu_transform(monkeypa
   monkeypatch.setattr(ber._raw, 'rlMultMatrixf', lambda m: log.append(list(m)))
   monkeypatch.setattr(ber._raw, 'rlDrawRenderBatchActive', lambda: log.append('flush'))
   monkeypatch.setattr(ber, '_run', ran.append)
+  monkeypatch.setattr(ber, '_gpu', lambda: None)
   view._map_tiles(placed, 1.5, 0.1, 300.0)
   assert len(ran[0]) == 1, 'only the cell in view'
   assert log[:2] == ['push', 'identity'] and log[-1] == 'pop' and 'flush' not in log, 'no batch flush per tile'
@@ -970,4 +971,44 @@ def test_fusion_road_segments_only_transform_the_tile_lines_near_the_car():
   view._map_placed = [(anchor, (5.0, 0.0, 0.0))]
   view._road_segments(150.0)
   assert view._map_reach[id(anchor)][4] is held, 'a 5 m move keeps the selection'
+
+
+def test_op_triangles_match_the_strips_and_fans_they_replace():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  strip = np.array([[0, 0], [0, 1], [1, 0], [1, 1], [2, 0]], dtype=np.float32)
+  fan = np.array([[5, 5], [6, 5], [6, 6], [5, 6]], dtype=np.float32)
+  ops = [ber._strip(strip, (10, 20, 30, 255)), ber._fan(fan, (1, 2, 3, 128)), (ber._keep, strip)]
+  positions, colours = ber._op_triangles(ops)
+  want = [strip[[0, 1, 2]], strip[[1, 2, 3]], strip[[2, 3, 4]], fan[[0, 1, 2]], fan[[0, 2, 3]]]
+  np.testing.assert_array_equal(positions[:, :2], np.concatenate(want))
+  assert not positions[:, 2].any()
+  np.testing.assert_array_equal(colours, [[10, 20, 30, 255]] * 9 + [[1, 2, 3, 128]] * 6)
+  assert ber._op_triangles([(ber._raw.rlEnd,)]) is None
+
+
+def test_map_tiles_upload_each_tile_once_and_draw_it_with_its_pose(monkeypatch):
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.starpilot.ui.birds_eye_map import pose_matrix
+  view, _ = _renderer_with_scene()
+  view._map_vis = 1.0
+  calls = [(ber._raw.DrawTriangleStrip, 0, 4, 4), (ber._raw.DrawTriangleStrip, 0, 4, 4)]
+  cells = ber.MapCells(np.array([[10.0, 0.0], [5000.0, 0.0]]), np.array([5.0, 5.0]), [], [], np.array([0, 1]), calls)
+  placed = [(SimpleNamespace(drawn=cells), (0.0, 0.0, 0.0))]
+  uploads, released, drawn = [], [], []
+  gpu = SimpleNamespace(upload=lambda p, c: uploads.append(len(p)) or ('buffers', len(uploads)), release=released.append)
+  monkeypatch.setattr(ber, '_gpu', lambda: gpu)
+  monkeypatch.setattr(ber, '_op_triangles', lambda ops: (np.zeros((3 * len(ops), 3), np.float32), np.zeros((3 * len(ops), 4), np.uint8)))
+  monkeypatch.setattr(ber, '_draw_buffers', lambda g, items: drawn.append(list(items)))
+  monkeypatch.setattr(ber, '_run', lambda ops: pytest.fail('a tile with buffers is not drawn op by op'))
+  view._map_tiles(placed, 1.5, 0.1, 300.0)
+  view._map_tiles(placed, 1.5, 0.1, 300.0)
+  assert uploads == [3] and released == [], 'only the cell in view, uploaded once'
+  (buffers, transform), = drawn[-1]
+  assert buffers == ('buffers', 1)
+  np.testing.assert_allclose(transform, pose_matrix(0.0, 0.0, 0.0, lateral=1.5, turn=0.1))
+  view.opacity = 0.5
+  view._map_tiles(placed, 1.5, 0.1, 300.0)
+  assert len(uploads) == 2 and released == [('buffers', 1)], 'a new alpha replaces the buffers'
+  view._map_tiles([], 1.5, 0.1, 300.0)
+  assert released == [('buffers', 1), ('buffers', 2)] and view._tile_ops == {}, 'tiles no longer placed are let go'
 

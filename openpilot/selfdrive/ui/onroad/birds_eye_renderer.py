@@ -259,7 +259,7 @@ LANE_WIDTH = 0.14
 EDGE_WIDTH = 0.28
 MODEL_LEAD_PROB = 0.5
 SMOOTHING = 0.55     # blend toward each new model frame
-GEOMETRY_INTERVAL = 0.1  # s: the road and path are rebuilt at most this often; model frames between reuse the last build
+GEOMETRY_INTERVAL = 0.2  # s: the road and path are rebuilt at most this often; model frames between reuse the last build
 GEOMETRY_JUMP = 1.0      # m: a path end moving further (a lead cutting in or leaving) rebuilds at once
 LEAD_SMOOTHING = 0.5
 LEAD_POSE_STEP = 0.04     # m: lead bodies are drawn on this grid (well under a pixel at their distance)
@@ -1045,16 +1045,42 @@ def _fan_triangles(starts: tuple) -> tuple[np.ndarray, np.ndarray]:
   return np.array(corners, dtype=np.intp).reshape(-1, 3), np.array(faces, dtype=np.intp)
 
 
-def _draw_triangles(gpu, positions: np.ndarray, colors: np.ndarray) -> None:
-  """A triangle list in screen pixels, in one draw call, in order over what is already drawn."""
-  if not len(positions):
+def _op_triangles(ops) -> tuple[np.ndarray, np.ndarray] | None:
+  """The triangles a list of DrawTriangleStrip/Fan ops draws, in order: (N, 3) positions and (N, 4) colours, or None
+  when the list holds any other call."""
+  points, colours = [], []
+  strip, fan = _raw.DrawTriangleStrip, _raw.DrawTriangleFan
+  for op in ops:
+    func = op[0]
+    if func is _keep:
+      continue
+    if func is not strip and func is not fan:
+      return None
+    pointer, n, colour = op[1], op[2], op[3]
+    if n < 3:
+      continue
+    address = pointer if isinstance(pointer, int) else ctypes.addressof(pointer)
+    pts = np.ctypeslib.as_array((ctypes.c_float * (2 * n)).from_address(address)).reshape(n, 2)
+    k = np.arange(n - 2)
+    first = k if func is strip else np.zeros_like(k)
+    points.append(pts[np.stack((first, k + 1, k + 2), axis=1).ravel()])
+    colours.append(np.broadcast_to(np.array((colour.r, colour.g, colour.b, colour.a), dtype=np.uint8), (3 * (n - 2), 4)))
+  positions = np.zeros((sum(map(len, points)), 3), dtype=np.float32)
+  if points:
+    positions[:, :2] = np.concatenate(points)
+  return positions, (np.concatenate(colours) if colours else np.zeros((0, 4), dtype=np.uint8))
+
+
+def _draw_buffers(gpu, items) -> None:
+  """Uploaded triangle lists [(buffers, model matrix or None)], each in one draw call, in order over what is already
+  drawn, through the current rlgl projection and modelview."""
+  if not items:
     return
   _raw.rlDrawRenderBatchActive()
   modelview, outer = _matrix_array(_raw.rlGetMatrixModelview()), _matrix_array(_raw.rlGetMatrixTransform())
   if np.allclose(outer, modelview):
     outer = np.eye(4)
-  mvp = np.ascontiguousarray(_matrix_array(gpu.projection()) @ modelview @ outer, dtype=np.float32)
-  buffers = gpu.upload(positions, colors)
+  camera = _matrix_array(gpu.projection()) @ modelview @ outer
   gpu.enable_shader(gpu.shader_id())
   gpu.texture_slot(0)
   gpu.enable_texture(gpu.default_texture())
@@ -1062,14 +1088,28 @@ def _draw_triangles(gpu, positions: np.ndarray, colors: np.ndarray) -> None:
   gpu.uniform(gpu.loc_texture, ctypes.byref(slot), gpu.UNIFORM_INT, 1)
   gpu.uniform(gpu.loc_color, (ctypes.c_float * 4)(1.0, 1.0, 1.0, 1.0), gpu.UNIFORM_VEC4, 1)
   try:
-    gpu.uniform_matrix(gpu.loc_mvp, _CMatrix.from_buffer_copy(mvp))
-    gpu.bind(buffers)
-    gpu.draw_arrays(0, buffers[3])
-    gpu.disable_vao()
-    gpu.disable_vbo()
+    for buffers, model in items:
+      if not buffers[3]:
+        continue
+      mvp = np.ascontiguousarray(camera if model is None else camera @ model, dtype=np.float32)
+      gpu.uniform_matrix(gpu.loc_mvp, _CMatrix.from_buffer_copy(mvp))
+      gpu.bind(buffers)
+      gpu.draw_arrays(0, buffers[3])
+      gpu.disable_vao()
+      gpu.disable_vbo()
   finally:
     gpu.disable_texture()
     gpu.disable_shader()
+
+
+def _draw_triangles(gpu, positions: np.ndarray, colors: np.ndarray) -> None:
+  """A triangle list in screen pixels, in one draw call, in order over what is already drawn."""
+  if not len(positions):
+    return
+  buffers = gpu.upload(positions, colors)
+  try:
+    _draw_buffers(gpu, [(buffers, None)])
+  finally:
     gpu.release(buffers)
 
 
@@ -4563,7 +4603,9 @@ class BirdsEyeRenderer(Widget):
       self._map_colours = a, colours
     colours = self._map_colours[1]
     fallback = colours[4]
-    held, kept = self._tile_ops, {}
+    held, kept = dict(self._tile_ops), {}
+    gpu = _gpu()
+    batched: list = []
     for anchor, pose in placed:
       cells = anchor.drawn
       if not isinstance(cells, MapCells) or not len(cells.centres):
@@ -4579,9 +4621,18 @@ class BirdsEyeRenderer(Widget):
       entry = held.get(id(cells))
       if entry is None or entry[0] is not cells or entry[1] != a or not np.array_equal(entry[2], picked):
         calls = cells.calls
-        entry = cells, a, picked, [(func, ptr, n, colours.get(key, fallback))
-                                   for func, ptr, n, key in map(calls.__getitem__, picked.tolist())]
+        ops = [(func, ptr, n, colours.get(key, fallback)) for func, ptr, n, key in map(calls.__getitem__, picked.tolist())]
+        triangles = _op_triangles(ops) if gpu is not None else None
+        entry = [cells, a, picked, ops, None if triangles is None else gpu.upload(*triangles)]
+      elif entry[4] is not None:
+        del held[id(cells)]  # kept, so its buffers stay alive
       kept[id(cells)] = entry
+      if entry[4] is not None:
+        batched.append((entry[4], transform))
+        continue
+      if batched:
+        _draw_buffers(gpu, batched)
+        batched = []
       _raw.rlPushMatrix()
       try:
         _raw.rlLoadIdentity()
@@ -4589,6 +4640,10 @@ class BirdsEyeRenderer(Widget):
         _run(entry[3])
       finally:
         _raw.rlPopMatrix()
+    _draw_buffers(gpu, batched)
+    for gone in held.values():
+      if gone[4] is not None and kept.get(id(gone[0])) is not gone:
+        gpu.release(gone[4])
     self._tile_ops = kept
 
   @staticmethod
