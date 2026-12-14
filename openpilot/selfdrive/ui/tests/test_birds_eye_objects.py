@@ -150,6 +150,7 @@ def test_poll_feeds_the_layer_with_the_car_speed(monkeypatch):
   services = {'modelV2': _model(), 'radarState': radar,
               'carState': SimpleNamespace(steeringAngleDeg=0.0, leftBlinker=False, rightBlinker=False, vEgo=12.0),
               'selfdriveState': SimpleNamespace(enabled=True, experimentalMode=False), 'longitudinalPlan': SimpleNamespace(allowThrottle=True)}
+  services['modelV2'].big = True
   view.poll(_SM(services, frame=12, updated=True), started_frame=10)
   assert seen == [(12.0, True)]
 
@@ -1121,3 +1122,118 @@ def test_stationary_broadside_cannot_flip_from_a_brief_crossing_estimate():
   assert view._stable_facing(confused, 10.05, car.x, car.y, -angle) == angle
   moving = replace(confused, side=False, moving=True, vy=-6.)
   assert view._stable_facing(moving, 10.1, car.x, car.y, -angle) == -angle
+
+
+@pytest.mark.parametrize('dt', [.05, .1, .15])
+def test_weak_reversal_requires_new_motion_evidence(dt):
+  from dataclasses import replace
+  view, _ = _renderer_with_scene()
+  view.clock = lambda: now
+  scene = SimpleNamespace(v_ego=7., braking=False, hard_brake=False)
+  view._turn_hold_until = .27
+  car = Shown(VEHICLE, 20., 9., 1., True, track_id=8, score=.83, vx=-3.4, vy=.3)
+  for i in range(round(.6 / dt) + 1):
+    now = i * dt
+    o = replace(car, unseen=now, x=20. - 10.*now)
+    assert math.cos(view._vehicle_pose(scene, o, o.x, o.y, 0.)[2]) > .9
+  now += dt
+  o = replace(car, x=13., vx=-8.)
+  assert math.cos(view._vehicle_pose(scene, o, o.x, o.y, 0.)[2]) < -.9
+
+
+def test_profile_gap_expires_without_refresh_and_yields_to_motion():
+  from dataclasses import replace
+  view, _ = _renderer_with_scene()
+  car = Shown(VEHICLE, 20., 6., 1., True, track_id=7, score=.91, vx=3.4, vy=.2, ray=.3)
+  view._body_angles[7] = 0., 21., 6.2, math.pi / 2
+  assert view._brief_profile(car, .05)
+  assert view._brief_profile(car, .2)
+  assert not view._brief_profile(car, .26)
+  for change in (dict(vx=6.), dict(vy=-4.), dict(crossing=1.), dict(y=2.), dict(x=25.), dict(track_id=8), dict(score=.65), dict(ray=.6)):
+    assert not view._brief_profile(replace(car, **change), .1)
+
+
+def test_turn_coasting_keeps_profile_until_new_observation():
+  from dataclasses import replace
+  view, _ = _renderer_with_scene()
+  view._body_angles[5] = 0., 46.1, -5.57, 1.37
+  o = Shown(VEHICLE, 45.92, -4.53, 1., False, track_id=5, unseen=.20)
+  assert view._brief_profile(o, .05)
+  assert view._brief_profile(replace(o, y=-3.5, unseen=.25), .1)
+  for fields in [dict(unseen=0.), dict(unseen=.3), dict(track_id=9), dict(crossing=1.), dict(y=2.), dict(x=20.)]:
+    assert not view._brief_profile(replace(o, **fields), .05)
+
+
+def test_stationary_profile_keeps_centre_only_for_same_observation_through_turn():
+  from dataclasses import replace
+  view, _ = _renderer_with_scene()
+  car = Shown(VEHICLE, 46., -5.6, 1., False, side=True, track_id=5, unseen=.15)
+  assert not view._coasting_profile(car, 1.15)
+  view._stable_facing(car, 1.15, car.x, car.y, 1.37)
+  for i in range(1, 9):
+    o = replace(car, side=False, unseen=.15 + .05 * i, y=car.y + i)
+    assert view._coasting_profile(o, 1.15 + .05 * i)
+  for change in (dict(unseen=.3), dict(unseen=0.), dict(moving=True), dict(crossing=1.), dict(x=12.), dict(track_id=6)):
+    assert not view._coasting_profile(replace(replace(o, unseen=.60), **change), 1.60)
+  assert not view._coasting_profile(replace(o, unseen=.66), 1.66)
+  view._lead_cars.add(5)
+  assert not view._coasting_profile(replace(o, unseen=.60), 1.60)
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_opposing_profile_in_a_separate_lane_is_not_the_lead(side):
+  view, _ = _renderer_with_scene()
+  pv = bem.view_params(RECT, view.config)
+  view.objects.shown = [Shown(VEHICLE, 13., 3., 1., True, track_id=-7, crossing=side, score=.89, vy=side * 13.)]
+  def placed(x, angle):
+    return view._object_car_poses(view.scene, pv, [(object(), (x, 3., angle))])
+  assert placed(18.3, -side * math.pi / 2)
+  assert not placed(18.3, side * math.pi / 2)
+  assert not placed(18.3, 0.)
+  assert not placed(14., -side * math.pi / 2)
+
+
+@pytest.mark.parametrize("reason", ["fallback", "dead", "invalid", "previous", "unknown"])
+def test_detector_session_ends_without_removing_radar(reason):
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _SM, _model
+  view, radar = _renderer_with_scene()
+  layer, reader, t = _layer()
+  view.objects = layer
+  view.clock = lambda: t[0]
+  def poll(i, status=None):
+    t[0] = i * .1
+    model = _model()
+    if status != "unknown":
+      model.big = status != "fallback"
+    sm = _SM({"modelV2": model, "radarState": radar, "carState": SimpleNamespace(steeringAngleDeg=0., leftBlinker=False, rightBlinker=False)},
+             frame=i, updated=True)
+    if status == "dead":
+      sm.alive = {"modelV2": False}
+    elif status == "invalid":
+      sm.valid["modelV2"] = False
+    elif status == "previous":
+      sm.recv_frame["modelV2"] = 0
+    view.poll(sm, started_frame=1)
+    assert any(lead.radar for lead in view.scene.leads)
+  def packet(i, age=0.):
+    reader.frame = Frame(i*100000000, i, False, (Seen(VEHICLE, .95, 20., 3.5),), age)
+  for i in (1, 2):
+    packet(i)
+    poll(i)
+  assert layer.shown and not layer.failed
+  view._parked_bodies[1] = object()
+  view._lead_matches[1] = object()
+  poll(3, reason)
+  assert not layer.shown and not layer.memory.objects and not layer.cross_traffic.live
+  assert not view._lead_matches and not view._parked_bodies and layer.sample[0] is None
+  if reason == "fallback":
+    assert view.scene.valid
+  poll(4)
+  assert layer.sample[0] is None and not layer.shown
+  packet(5, .2)
+  poll(5)
+  assert layer.sample[0] is None and not layer.memory.objects
+  for i in (6, 7):
+    packet(i)
+    poll(i)
+  assert layer.shown and not layer.failed

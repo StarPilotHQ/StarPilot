@@ -118,3 +118,79 @@ def test_stopped_profile_never_draws_a_departed_vehicle_or_claims_an_unrelated_i
   other = replace(parked, track_id=17, side=False)
   assert tr.update([other], None, 20.45, 0., 0.) == [other]
   assert not tr.fixed and not tr.update([], None, 20.5, 0., 0.)
+
+
+@pytest.mark.parametrize('direction', [-1, 1])
+def test_split_profile_cannot_launch_a_closing_car(direction):
+  from openpilot.starpilot.render_objects.memory import Remembered
+  tr = CrossTraffic()
+  activate(tr)
+  y = -3.88 if direction == -1 else 3.12
+  car = Remembered(VEHICLE, 9., y, .82, 20.8, 21., vx=-12., sightings=2, rx=12.2, ry=y, age_s=.2, track_id=20)
+  shown = Shown(VEHICLE, 9., y, 1., True, track_id=20, vx=-12.)
+  tr.claimed[20] = car.first_seen
+  assert shown not in tr.update([shown], frame(4, pair(4)), 21., 0., 0., [car])
+  assert tr.fragments == {20}
+  edge = Silhouette(.8, 12., direction * 6., 95. if direction < 0 else 1249., 466., 388., 141., direction)
+  car.rx, car.ry, car.sightings, car.last_seen = 11., direction * 5.5, 3, 21.2
+  assert shown not in tr.update([shown], frame(5, pair(5) + (edge,)), 21.2, 0., 0., [car])
+  assert not tr.fragments
+  car.sightings, car.last_seen = 4, 21.4
+  assert shown in tr.update([shown], frame(6, pair(6)), 21.4, 0., 0., [car])
+
+
+@pytest.mark.parametrize('claimed, y, speed', [(False, -3.9, 0.), (True, -1., 0.), (True, -3.9, 2.)])
+def test_independent_approach_keeps_its_measurement(claimed, y, speed):
+  from openpilot.starpilot.render_objects.memory import Remembered
+  tr = CrossTraffic()
+  activate(tr)
+  if claimed:
+    tr.claimed[20] = 20.8
+  car = Remembered(VEHICLE, 9., y, .82, 20.8, 21., vx=-12., sightings=2, rx=12.2, ry=y, age_s=.2, track_id=20)
+  shown = Shown(VEHICLE, 9., y, 1., True, track_id=20, vx=-12.)
+  assert shown in tr.update([shown], frame(4, pair(4)), 21., speed, 0., [car])
+
+
+def test_covering_car_keeps_its_entrance_track():
+  tr = CrossTraffic()
+  for i in range(6):
+    still = Silhouette(.9, 16., -4., 340., 460., 345., 116.)
+    tr._observe(10. + i * .2, [still], 0., 0.)
+  background, = tr.live
+  partial = Silhouette(.85, 15.7, -4.2, 360., 459., 257., 125.)
+  edge = Silhouette(.8, 13.3, -6.7, 95., 466., 390., 142., -1)
+  tr._observe(11.2, [partial, edge], 0., 0.)
+  entering = tr.live[-1]
+  full = Silhouette(.89, 13., -3.8, 338., 464., 467., 141.)
+  tr._observe(11.35, [full], 0., 0.)
+  assert background.box == partial and entering.box == full and entering.direction == 1
+  tr._observe(11.55, [still], 0., 0.)
+  assert background.box == still and background.count == 8
+
+
+def test_motion_blur_allowance_needs_large_confident_profile():
+  cam = Camera(1344, 760)
+  def visible(score, height, ratio):
+    return silhouettes(cam, [Box(VEHICLE, score, 180., 390., 180. + height * ratio, 390. + height)], 0.)
+  assert visible(.86, 145., 3.7)
+  assert not visible(.6, 145., 3.7)
+  assert not visible(.9, 95., 3.7)
+  assert not visible(.9, 145., 3.9)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_nearly_static_first_pair_does_not_lock_opposite_heading(sign):
+  from openpilot.starpilot.render_objects.crossing import _Track
+  def profile(y, u):
+    return Silhouette(.91, 20., sign*y, 672. + sign*u, 390., 268., 104.)
+  box = profile(-3.3, -182.)
+  track = _Track(-1, box, 10., box.x, box.y)
+  track.observe(profile(-3.3, -181.7), 10.15, 3., sign*.096)
+  assert track.progress == 0. and track.direction == 0
+  track.observe(profile(-4.3, -240.), 10.45, 3., sign*.035)
+  assert track.direction == -sign
+  track.observe(profile(-5.0, -279.), 10.65, 3., sign*.035)
+  assert track.direction == -sign
+  fast = _Track(-2, box, 10., box.x, box.y)
+  fast.observe(profile(-1.5, -80.), 10.15, 3., 0.)
+  assert fast.direction == sign

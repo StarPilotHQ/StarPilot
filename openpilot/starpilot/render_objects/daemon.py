@@ -10,6 +10,7 @@ driving model's warp is already done, so the GPU never holds one long detector b
 """
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import math
@@ -21,8 +22,9 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.starpilot.render_objects import channel
-from openpilot.starpilot.render_objects.timings import Pipeline
+from openpilot.starpilot.render_objects import channel, student
+from openpilot.starpilot.render_objects.timings import Pipeline, MonitorPairs
+from openpilot.starpilot.render_objects.cadence import MonitorCadence
 from openpilot.starpilot.render_objects.crossing import silhouettes
 from openpilot.starpilot.render_objects.detect import INPUT_H, INPUT_W, decode, nv12_input, observed_lamp
 from openpilot.starpilot.render_objects.geometry import Camera
@@ -81,9 +83,20 @@ def _pin_threads() -> None:
     pass
 
 
+def _poll_timeout(pending, dm_done: bool, viewing: bool | None, ready: bool) -> int:
+  # A monitoring sample can arrive in the same iteration that prepares the camera frame.
+  # Poll once without waiting, then recheck all guards and the original timestamp before upload.
+  if not viewing or not ready:
+    return 20
+  return 0 if pending is None or dm_done else 20
+
+
 def verified_pieces() -> list[tuple[Path, list[str]]]:
   """The detector's pieces in order, each with the names it reads, after checking every file against the receipt."""
-  receipt = json.loads(RECEIPT.read_text())
+  raw = RECEIPT.read_bytes()
+  if hashlib.sha256(raw).hexdigest() != "b1486bfc4febea284d279bcbfa178c271a57c4841dc74ce03b8fe3c4f98072eb":
+    raise ValueError("unrecognized display detector receipt")
+  receipt = json.loads(raw)
   pieces = []
   for piece in receipt["pieces"]:
     path = ASSETS / piece["file"]
@@ -93,6 +106,116 @@ def verified_pieces() -> list[tuple[Path, list[str]]]:
   if not pieces:
     raise ValueError("render objects receipt lists no pieces")
   return pieces
+
+
+def _prepare_host(capture):
+  """Resolve the launcher's host program without submitting GPU work."""
+  from tinygrad.engine import realize
+  for node in capture.linear.src:
+    call = node.without_after
+    if call.op is not realize.Ops.CALL or call.body.op is not realize.Ops.PROGRAM:
+      continue
+    info = call.arg.aux
+    if isinstance(info, realize.HCQInfo) and info.device and info.device[0] == "QCOM":
+      host = realize.Device[info.device[0]].host
+      realize.get_runtime(host, call.body)
+
+
+class _SlotExpired(Exception):
+  pass
+
+
+class _Submission:
+  deadline_ns = 0
+
+  def check(self):
+    if time.monotonic_ns() > self.deadline_ns:
+      raise _SlotExpired
+
+
+def _bind_piece(run, initial, outputs, submission=None):
+  """Reuse one validated static argument layout. Never store image bytes or skip a GPU call."""
+  from threading import get_ident
+  from tinygrad import Tensor
+  from tinygrad.engine import jit
+
+  # Unsupported or changed layouts still need a deadline check immediately
+  # before handing the piece to the ordinary JIT.
+  def checked(*, output_buffers, **inputs):
+    submission.check()
+    return run(output_buffers=output_buffers, **inputs)
+
+  standard = run if submission is None else checked
+  prepare = getattr(jit, "_prepare_jit_inputs", None)
+  if (type(run) is not getattr(jit, "_TinyJit", None) or not callable(prepare) or run.cnt < 2
+      or run.captured is None or not callable(getattr(jit, "disable_gc", None))):
+    return standard
+
+  capture = run.captured
+  owner = get_ident()
+  # Resolve static metadata at load time, only for buffers already materialized.
+  if not jit.JIT or jit.capturing or type(outputs) is not dict or not outputs:
+    return standard
+  tensors = (*initial.values(), *outputs.values())
+  if any(type(t) is not Tensor or not t.uop.is_realized for t in tensors):
+    return standard
+  args = prepare((), dict(output_buffers=outputs, **initial))
+  if args[1] or len(args[0]) != len(tensors):
+    return standard
+  if args[2] != capture.expected_names or args[3] != capture.expected_input_info:
+    raise jit.JitError("detector argument layout changed")
+  _ = capture._written_uops
+  _prepare_host(capture)
+  old_keys = (tuple(initial), tuple(outputs))
+  binding = tuple((t, t.uop, t.uop.base) for t in tensors)
+  hits = 0
+
+  @jit.disable_gc()
+  def invoke(*, output_buffers, **inputs):
+    nonlocal hits
+    if get_ident() != owner or run.captured is not capture or run.cnt < 2:
+      raise RuntimeError("detector GPU binding owner or capture changed")
+    if not jit.JIT or jit.capturing or prepare is not jit._prepare_jit_inputs or type(output_buffers) is not dict or not output_buffers:
+      return standard(output_buffers=output_buffers, **inputs)
+    tensors = (*inputs.values(), *output_buffers.values())
+    keys = (tuple(inputs), tuple(output_buffers))
+    if not tensors or any(type(t) is not Tensor or not t.uop.is_realized for t in tensors):
+      return standard(output_buffers=output_buffers, **inputs)
+    if keys != old_keys or not all(t is old and t.uop is u and u.base is base
+                                  for t, (old, u, base) in zip(tensors, binding, strict=True)):
+      return standard(output_buffers=output_buffers, **inputs)
+    if (hits + 1) % 101 == 0 and prepare((), dict(output_buffers=output_buffers, **inputs)) != args:
+      raise RuntimeError("detector GPU binding drift")
+    buffers, values, names, info = args
+    if names != capture.expected_names or info != capture.expected_input_info:
+      raise jit.JitError("detector argument layout changed")
+    # Argument verification may itself consume the remaining launch budget.
+    if submission is not None:
+      submission.check()
+    hits += 1
+    result = capture(buffers, values)
+    run.cnt += 1
+    return result
+
+  return invoke
+
+
+def _upload(dest, src, submission=None):
+  """Specialize the pinned runtime's synchronized host copy for the packed input only."""
+  if (dest.device == 'QCOM' and src.device == 'NPY' and dest.nbytes == src.nbytes == 6 * 192 * 320
+      and dest.is_allocated() and src.is_allocated() and dest.get_storage().host is not None
+      and src.get_storage().host is not None):
+    for buf in (dest, src):
+      buf.allocator.dev.synchronize()
+    # A buffer fence can consume the rest of the launch window.
+    if submission is not None:
+      submission.check()
+    dest.host[:] = src.host[:]
+    return True
+  if submission is not None:
+    submission.check()
+  dest.copy_from(src)
+  return False
 
 
 class Runner:
@@ -108,6 +231,7 @@ class Runner:
     from tinygrad_repo.examples.openpilot.helpers import load_pickle
     self._device = Device["QCOM"]
     self.backend = str(getattr(self._device, "device", "QCOM"))
+    self.submission = _Submission()
     self.pieces = []
     self.values = {}
     for i, (path, names) in enumerate(pieces):
@@ -122,17 +246,30 @@ class Runner:
         raise ValueError("detector piece inputs differ from the receipt")
       if i == 0:
         (name, (shape, dtype, device)), = specs.items()
-        if tuple(shape) != (1, 3, INPUT_H, INPUT_W) or dtype != "float32":
+        self.student = tuple(shape) == student.INPUT and dtype == "uint8"
+        if not self.student and (tuple(shape) != (1, 3, INPUT_H, INPUT_W) or dtype != "float32"):
           raise ValueError("unexpected detector input")
         self.name = name
-        self.host = np.zeros(shape, dtype=np.float32)
+        self.host = np.zeros(shape, dtype=dtype)
         self._host_buffer = Tensor(self.host, device="NPY")._buffer()
         self.values[name] = Tensor(self.host, device=device).realize()
       outputs = {k: Tensor(np.zeros(s, dtype=d), device=dev).realize() for k, (s, d, dev) in artifact["output_specs"].items()}
       for k, tensor in outputs.items():
         self.values.setdefault(k, tensor)  # a piece that only passes a value on never replaces where it was made
       self.pieces.append((artifact["run"], names, outputs))
-    if not {"cls", "reg"} <= set(self.pieces[-1][2]):
+    if self.student:
+      if len(pieces) != 5 or set(self.pieces[-1][2]) != {"packed"} or self.name != "images":
+        raise ValueError("unexpected student graph")
+      shape, dtype, _ = artifact["output_specs"]["packed"]
+      if tuple(shape) != student.OUTPUT or dtype != "float32":
+        raise ValueError("unexpected student output")
+      from openpilot.starpilot.render_objects.encoder import Encoder
+      lib = ROOT / "starpilot/assets/render_encoder/nv12_area.so"
+      if hashlib.sha256(lib.read_bytes()).hexdigest() != "9aae817e4841b61fb4c5d3ab7d4eded26617f3c6fc9949ef6ca995fb1c475383":
+        raise ValueError("unrecognized camera encoder")
+      self.encoder = Encoder(lib)
+      self.pieces = [(_bind_piece(run, {k: self.values[k] for k in names}, outputs, self.submission), names, outputs) for run, names, outputs in self.pieces]
+    elif not {"cls", "reg"} <= set(self.pieces[-1][2]):
       raise ValueError("unexpected detector outputs")
     self.next = len(self.pieces)
 
@@ -140,20 +277,37 @@ class Runner:
   def busy(self) -> bool:
     return self.next < len(self.pieces)
 
-  def start(self) -> None:
+  def start(self, submission=None) -> None:
     """Upload runner.host as the next detection's input."""
-    self.values[self.name]._buffer().copy_from(self._host_buffer)
+    dest = self.values[self.name]._buffer()
+    if submission is not None:
+      submission.check()
+    if self.student:
+      _upload(dest, self._host_buffer, submission)
+    else:
+      dest.copy_from(self._host_buffer)
     self.next = 0
 
   def step(self) -> bool:
     """Run the next piece to completion on the GPU. True once the last piece has run."""
-    run, names, outputs = self.pieces[self.next]
-    run(output_buffers=outputs, **{k: self.values[k] for k in names})
-    self._device.synchronize()
-    self.next += 1
+    # The JIT suppresses cyclic collection during submission. Keep the same
+    # scope through synchronization, then restore it before any next stage.
+    enabled = gc.isenabled()
+    if enabled:
+      gc.disable()
+    try:
+      run, names, outputs = self.pieces[self.next]
+      run(output_buffers=outputs, **{k: self.values[k] for k in names})
+      self._device.synchronize()
+      self.next += 1
+    finally:
+      if enabled:
+        gc.enable()
     return not self.busy
 
-  def result(self) -> tuple[np.ndarray, np.ndarray]:
+  def result(self) -> tuple[np.ndarray, np.ndarray | None]:
+    if self.student:
+      return self.values["packed"].numpy(), None
     return self.values["cls"].numpy(), self.values["reg"].numpy()
 
 
@@ -328,6 +482,9 @@ class RunStats:
     self.objects = 0
     self.objects_max = 0
     self.stale = 0
+    self.drive_holds = 0
+    self.health_holds = {}
+    self.upload_holds = 0
     self.paused_s = 0.0
 
   def run(self, run_s: float, objects: int, age_s: float) -> None:
@@ -346,25 +503,73 @@ class RunStats:
            "objects_mean": round(self.objects / len(runs), 1) if runs else None,
            "age_ms_p50": _ms(ages[len(ages) // 2]) if ages else None, "age_ms_max": _ms(ages[-1]) if ages else None,
            "run_ms_p50": _ms(runs[len(runs) // 2]) if runs else None, "run_ms_max": _ms(runs[-1]) if runs else None}
-    if self.pipeline.samples or self.pipeline.late_slots or self.pipeline.accepted_slots or self.pipeline.stale_input:
+    if self.upload_holds:
+      out["upload_expired_slots"] = self.upload_holds
+    if self.health_holds:
+      out["health_holds"] = self.health_holds
+    if self.drive_holds:
+      out["drive_unconfirmed_slots"] = self.drive_holds
+    if self.pipeline.samples or self.pipeline.deferred or self.pipeline.late_slots or self.pipeline.accepted_slots or self.pipeline.stale_input or self.pipeline.stale_pending or self.pipeline.pickups:
       out.update(self.pipeline.summary())
     self.reset(now)
     return out
 
 
-def _frame(client):
-  buf = client.recv(100)
+def _frame(client, *, immediate=False, deadline_ns=0, probe=None, pack=None):
+  buf = client.recv(0 if immediate else 100)
   if buf is None:
     return None
+  if immediate and deadline_ns:
+    # A queued prior frame can arrive one tick before the new narrow camera packet.
+    # Leave at least 7 ms budgeted for copy, encode, health checks and upload.
+    now = time.monotonic_ns()
+    old = int(client.timestamp_eof)
+    if 0 < old < now - 48_000_000 and deadline_ns - now >= 9_000_000:
+      old_id = int(client.frame_id)
+      before = time.monotonic_ns()
+      newer = client.recv(2)
+      if probe is not None:
+        probe[0] = (time.monotonic_ns() - before) / 1e6
+        probe[1] = (int(client.timestamp_eof) - old) / 1e6 if newer is not None else 0.
+      if newer is not None:
+        if int(client.timestamp_eof) <= old:
+          return None
+        buf = newer
+      elif not client.is_connected() or int(client.frame_id) != old_id or int(client.timestamp_eof) != old:
+        return None
   w, h, stride, uv_offset = int(client.width), int(client.height), int(client.stride), int(client.uv_offset)
   if w <= 0 or h <= 0 or w % 2 or h % 2 or stride < w or uv_offset < stride * h:
+    return None
+  frame_id = int(client.frame_id)
+  if int(buf.frame_id) != frame_id:
     return None
   raw = np.frombuffer(buf.data, dtype=np.uint8)
   if raw.size < uv_offset + stride * (h // 2):
     return None
-  y = raw[:stride * h].reshape(h, stride)[:, :w].copy()
-  uv = raw[uv_offset:uv_offset + stride * (h // 2)].reshape(h // 2, stride)[:, :w].copy().reshape(h // 2, w // 2, 2)
-  return y, uv, int(client.frame_id), int(client.timestamp_eof)
+  y = raw[:stride * h].reshape(h, stride)[:, :w]
+  uv = raw[uv_offset:uv_offset + stride * (h // 2)].reshape(h // 2, stride)[:, :w].reshape(h // 2, w // 2, 2)
+  eof = int(client.timestamp_eof)
+  if pack is None:
+    y, uv = y.copy(), uv.copy()
+    return (y, uv, frame_id, eof) if int(buf.frame_id) == frame_id else None
+
+  # Keep the IPC owner alive through the synchronous native read. Only the
+  # runner's private tensor and scalar metadata may survive this call.
+  received = time.monotonic()
+  age_ns = time.monotonic_ns() - eof
+  if eof <= 0 or age_ns <= MAX_FRAME_AGE_NS:
+    # Spectra cycles 18 buffers. The writer can touch pixels before it sets
+    # the new frame ID, so retain the snapshot path for short or unknown rings.
+    if (getattr(client, "num_buffers", 0) or 0) < 18 or stride > 16384 or eof <= 0 or age_ns < 0:
+      y, uv = y.copy(), uv.copy()
+      if int(buf.frame_id) != frame_id:
+        return None
+    pack.encoder.encode(y, uv, pack.host)
+  else:
+    received = None
+  if int(buf.frame_id) != frame_id or int(client.frame_id) != frame_id or int(client.timestamp_eof) != eof:
+    return None
+  return w, h, frame_id, eof, received
 
 
 def _yaw_rate(sm) -> float | None:
@@ -379,7 +584,88 @@ def allowed(params) -> bool:
   return saved(params) and params.get_bool("ChestnutActive")
 
 
+def _expired_pending(runner, stats, exposure, now):
+  if now - exposure <= channel.MAX_CAPTURE_AGE_S:
+    return False
+  # Each step is synchronous. Discard partial results before accepting another upload.
+  runner.next = len(runner.pieces)
+  stats.stale += 1
+  stats.pipeline.stale_pending += 1
+  return True
+
+
+def _publish_fresh(seen, ego, frame_id, frame_camera, boxes, speed, *, drive_deadline=None):
+  if time.monotonic() - ego.start > channel.MAX_CAPTURE_AGE_S:
+    return False
+  profiles = silhouettes(frame_camera, boxes, speed)
+  if time.monotonic() - ego.start > channel.MAX_CAPTURE_AGE_S:
+    return False
+  if drive_deadline is not None and time.monotonic_ns() > drive_deadline:
+    return False
+  # Positions are compensated to ego.clock. Preserve that time reference for consumers.
+  channel.publish(seen, stamp_ns=int(ego.clock * 1e9), frame_id=frame_id,
+                  age_s=max(0., ego.clock - ego.start), profiles=profiles)
+  return True
+
+
+def _driving_deadline(sm, now_ns: int) -> int:
+  """A display slot also needs recent confirmation that the driving GPU is external."""
+  key = "drivingModelData"
+  if not sm.seen[key] or not sm.valid[key] or not sm[key].big:
+    return 0
+  stamp = int(sm.logMonoTime[key])
+  if stamp <= 0 or not 0 <= now_ns - stamp < 75_000_000:
+    return 0
+  return stamp + 74_999_999
+
+
+def _health_deadline(sm, now_ns: int) -> tuple[int, str]:
+  """Only shorten the driving deadline. Neither a late nor a missing report grants GPU time."""
+  deadline = _driving_deadline(sm, now_ns)
+  if not deadline:
+    return 0, "driving"
+  # Two nominal periods. The much shorter monitoring launch window still applies.
+  for key, limit in (("driverStateV2", 100_000_000), ("deviceState", 1_000_000_000)):
+    stamp = int(sm.logMonoTime[key])
+    if not sm.seen[key] or not sm.valid[key] or stamp <= 0 or not 0 <= now_ns - stamp < limit:
+      return 0, key
+    deadline = min(deadline, stamp + limit - 1)
+  return deadline, ""
+
+
+class _FullCollections:
+  """Track generation 2 pauses only. No allocation samples or collection policy changes."""
+  def __init__(self):
+    self.start = None
+    self.count = self.peak = 0
+
+  def observe(self, phase, info):
+    if info.get("generation") != 2:
+      return
+    if phase == "start":
+      self.start = time.monotonic_ns()
+    elif phase == "stop" and self.start is not None:
+      self.peak = max(self.peak, time.monotonic_ns() - self.start)
+      self.count += 1
+      self.start = None
+
+  def take(self):
+    count, peak = self.count, self.peak
+    self.count = self.peak = 0
+    return {"gc_full_count": count, "gc_full_peak_ms": round(peak / 1e6, 1) if count else None}
+
+
 def main() -> None:
+  pauses = _FullCollections()
+  callback = pauses.observe
+  gc.callbacks.append(callback)
+  try:
+    _run_detector(pauses)
+  finally:
+    gc.callbacks.remove(callback)
+
+
+def _run_detector(pauses) -> None:
   import openpilot.cereal.messaging as messaging
   from openpilot.cereal.visionipc import VisionStreamType
   from msgq.visionipc import VisionIpcClient
@@ -400,6 +686,8 @@ def main() -> None:
   params = Params()
   sm = messaging.SubMaster(["deviceState", "drivingModelData", "driverStateV2", "extrinsicsCalibration", "carState", "deviceMotion"])
   shedder = Shedder()
+  cadence = MonitorCadence()
+  pairs = MonitorPairs()
   runner = None
   attempts = 0
   next_load = 0.0
@@ -417,20 +705,24 @@ def main() -> None:
   viewing = None
   next_wait_log = 0.0
   was_ok = None
+  drive_confirmed = False
   was_paused = False
   last_loop = time.monotonic()
   channel.clear()
   while True:
-    sm.update(20 if pending is not None or not viewing or not shedder.ready() else 0)
+    # Wait for the next monitor sample before selecting a new student input.
+    wait_camera = pending is None and runner is not None and runner.student and not dm_done
+    sm.update(20 if wait_camera else _poll_timeout(pending, dm_done, viewing, shedder.ready()))
     now = time.monotonic()
     if was_paused:
       stats.paused_s += now - last_loop
     last_loop = now
     if ok and runner is not None and (report := stats.report(now)) is not None:
+      report.update(pauses.take())
       report.update(off_for_drive=shedder.off_for_drive, **shedder.readings(
         sm["deviceState"] if sm.seen["deviceState"] else None, sm["drivingModelData"] if sm.seen["drivingModelData"] else None))
       cloudlog.event("render_objectsd_stats", **report)
-      view3d_log.write("detector_stats", **report)
+      view3d_log.write("detector_stats", **pairs.summary(), **report)
     if sm.updated["extrinsicsCalibration"]:
       calib = list(sm["extrinsicsCalibration"].rpyCalib)
       if len(calib) == 3 and all(math.isfinite(a) for a in calib):
@@ -442,6 +734,10 @@ def main() -> None:
     if sm.updated["driverStateV2"]:
       ds = sm["driverStateV2"]
       shedder.dm_sample(int(ds.frameId), float(ds.modelExecutionTime), runner is not None and ok and shedder.ready())
+      cadence.observe(int(ds.frameId), int(sm.logMonoTime["driverStateV2"]), float(ds.modelExecutionTime))
+      pairs.observe(int(ds.frameId), int(sm.logMonoTime["driverStateV2"]),
+                    float(ds.modelExecutionTime) if sm.valid["driverStateV2"] else 0.,
+                    int(sm.logMonoTime["drivingModelData"]) if sm.valid["drivingModelData"] else 0)
       dm_done = True
     if now >= next_check:
       next_check = now + CHECK_S
@@ -469,7 +765,7 @@ def main() -> None:
     active = demand()
     if active != viewing:
       viewing = active
-      view3d_log.write("detector_view", active=active, loaded=runner is not None, **shedder.readings(
+      view3d_log.write("detector_view", **pairs.summary(), active=active, loaded=runner is not None, **shedder.readings(
         sm["deviceState"] if sm.seen["deviceState"] else None, sm["drivingModelData"] if sm.seen["drivingModelData"] else None))
       next_wait_log = now + 10.0
       if not active:
@@ -482,7 +778,7 @@ def main() -> None:
     model_data = sm["drivingModelData"] if sm.seen["drivingModelData"] else None
     if runner is None and not active:
       if now >= next_wait_log:
-        view3d_log.write("detector_wait", **shedder.readings(device_state, model_data))
+        view3d_log.write("detector_wait", **pairs.summary(), **shedder.readings(device_state, model_data))
         next_wait_log = now + (10.0 if now - stats.started < 60.0 else 60.0)
       continue
     reason = shedder.check(device_state, model_data)
@@ -491,7 +787,7 @@ def main() -> None:
       shedder.shed(reason)
       paused_info = {"reason": reason, "loaded": runner is not None, "view_active": active, "off_for_drive": shedder.off_for_drive, "pauses_10min": len(shedder.history), **readings}
       cloudlog.warning({"event": "render_objectsd_paused", **paused_info})
-      view3d_log.write("detector_paused", **paused_info, **stats.pipeline.summary())
+      view3d_log.write("detector_paused", **pairs.summary(), **paused_info, **stats.pipeline.summary())
     paused = shedder.paused()
     if was_paused and not paused:
       cloudlog.warning("render_objectsd: resumed after %s pause", shedder.reason)
@@ -509,6 +805,24 @@ def main() -> None:
     if not active:
       dm_done = False
       continue
+    drive_deadline, hold = _health_deadline(sm, time.monotonic_ns())
+    if not drive_deadline:
+      if drive_confirmed:
+        channel.clear()
+        drive_confirmed = False
+      if dm_done:
+        if hold == "driving":
+          stats.drive_holds += 1
+        else:
+          stats.health_holds[hold] = stats.health_holds.get(hold, 0) + 1
+      pending = None
+      dm_done = False
+      if runner is not None:
+        runner.next = len(runner.pieces)
+      else:
+        time.sleep(.02)
+      continue
+    drive_confirmed = True
     if runner is None:
       if attempts >= LOAD_ATTEMPTS or now < next_load:
         time.sleep(0.5)
@@ -516,16 +830,18 @@ def main() -> None:
       attempts += 1
       try:
         load_t0 = time.monotonic()
-        view3d_log.write("detector_loading", **shedder.readings(device_state, model_data))
+        view3d_log.write("detector_loading", **pairs.summary(), **shedder.readings(device_state, model_data))
         load_cpu = time.thread_time()
         pieces = verified_pieces()
         verified = time.monotonic()
         runner = Runner(pieces)
         _pin_threads()
         cloudlog.warning("render_objectsd: detector loaded in %.1f s", time.monotonic() - load_t0)
-        view3d_log.write("detector_loaded", detector_device=runner.backend, pieces=len(pieces), input_wh=[INPUT_W, INPUT_H],
+        view3d_log.write("detector_loaded", detector_device=runner.backend, pieces=len(pieces), input_wh=[student.WIDTH, student.HEIGHT] if runner.student else [INPUT_W, INPUT_H],
+                         input_layout="nv12_6" if runner.student else "bgr",
                          load_s=round(time.monotonic() - load_t0, 1),
                          verify_ms=_ms(verified - load_t0), thread_cpu_ms=_ms(time.thread_time() - load_cpu))
+        pauses.take()
         stats.reset(time.monotonic())
         dm_done = False
         continue
@@ -537,30 +853,59 @@ def main() -> None:
         continue
     try:
       if pending is None:
+        if runner.student:
+          if not dm_done:
+            continue
+          dm_done = False
+          if time.monotonic_ns() - sm.logMonoTime["driverStateV2"] > GPU_WINDOW_S * 1e9:
+            stats.pipeline.late_slots += 1
+            continue
+          if not cadence.permits(time.monotonic_ns()):
+            stats.pipeline.deferred += 1
+            continue
         if client is None:
           client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
         if not client.is_connected() and not client.connect(False):
           client = None
           time.sleep(0.5)
           continue
-        got = _frame(client)
+        limit = min(drive_deadline, cadence.deadline, sm.logMonoTime["driverStateV2"] + int(GPU_WINDOW_S * 1e9)) if runner.student else 0
+        probe = [None, 0.] if runner.student else None
+        pickup_dm = sm.logMonoTime["driverStateV2"]
+        pickup = time.monotonic_ns()
+        got = _frame(client, immediate=runner.student, deadline_ns=limit, probe=probe, pack=runner if runner.student else None)
+        if probe is not None:
+          stats.pipeline.pickup(pickup - pickup_dm, pickup, got, probe)
         if got is None:
           continue
-        received = time.monotonic()
-        y, uv, frame_id, eof_ns = got
-        if eof_ns > 0 and time.monotonic_ns() - eof_ns > MAX_FRAME_AGE_NS:
+        if runner.student:
+          width, height, frame_id, eof_ns, received = got
+        else:
+          received = time.monotonic()
+          y, uv, frame_id, eof_ns = got
+          height, width = y.shape
+        if received is None or (eof_ns > 0 and time.monotonic_ns() - eof_ns > MAX_FRAME_AGE_NS):
           stats.stale += 1
           stats.pipeline.stale_input += 1
           continue
-        if camera is None or (camera.width, camera.height) != (y.shape[1], y.shape[0]):
-          camera = Camera(y.shape[1], y.shape[0], rpy)
-        lb = nv12_input(y, uv, runner.host)
+        if camera is None or (camera.width, camera.height) != (width, height):
+          camera = Camera(width, height, rpy)
+        if runner.student:
+          lb = student.detect.Letterbox(640, 362, 640/1344, 362/760)
+        else:
+          lb = nv12_input(y, uv, runner.host)
         start = eof_ns / 1e9 if eof_ns > 0 else time.monotonic()
         prepared = time.monotonic()
         upload_s = 0.
-        pending = (lb, frame_id, y.shape[0], camera, EgoMotion(start))
+        pending = (lb, frame_id, height, camera, EgoMotion(start))
+        if runner.student:
+          # Force an immediate re-poll of all health signals before the unchanged GPU checks.
+          dm_done = True
         continue
       lb, frame_id, frame_h, frame_camera, ego = pending
+      if _expired_pending(runner, stats, ego.start, time.monotonic()):
+        pending = None
+        continue
       ego.advance(time.monotonic(), sm["carState"].vEgo if sm.seen["carState"] else None, _yaw_rate(sm))
       if not dm_done:
         continue
@@ -568,43 +913,76 @@ def main() -> None:
       if time.monotonic_ns() - sm.logMonoTime["driverStateV2"] > GPU_WINDOW_S * 1e9:
         stats.pipeline.late_slots += 1
         continue
-      if not runner.busy:
+      if not cadence.permits(time.monotonic_ns()):
+        stats.pipeline.deferred += 1
+        continue
+      starting = not runner.busy
+      if starting:
+        if time.monotonic_ns() > drive_deadline:
+          stats.drive_holds += 1
+          continue
         upload_start = time.monotonic()
-        runner.start()
+        runner.submission.deadline_ns = min(drive_deadline, cadence.deadline, sm.logMonoTime["driverStateV2"] + int(GPU_WINDOW_S * 1e9))
+        try:
+          runner.start(runner.submission)
+        except _SlotExpired:
+          stats.pipeline.deferred += 1
+          stats.upload_holds += 1
+          continue
         upload_s = time.monotonic() - upload_start
         gpu_s = 0.0
       first = runner.next
       step_t0 = time.monotonic()
       for _ in range(PIECES_PER_FRAME):
-        if time.monotonic_ns() - sm.logMonoTime["driverStateV2"] > GPU_WINDOW_S * 1e9 or runner.step():
+        if time.monotonic_ns() - sm.logMonoTime["driverStateV2"] > GPU_WINDOW_S * 1e9:
+          break
+        if not cadence.permits(time.monotonic_ns()):
+          stats.pipeline.deferred += 1
+          break
+        runner.submission.deadline_ns = min(drive_deadline, cadence.deadline, sm.logMonoTime["driverStateV2"] + int(GPU_WINDOW_S * 1e9))
+        try:
+          if runner.step():
+            break
+        except _SlotExpired:
+          stats.pipeline.deferred += 1
+          stats.pipeline.submit_expired += 1
           break
       step_end = time.monotonic()
       gpu_s += step_end - step_t0
-      stats.pipeline.slot(step_end - step_t0, runner.next - first)
+      if starting:
+        dm_at = sm.logMonoTime["driverStateV2"] * 1e-9
+        deadline = min(dm_at + GPU_WINDOW_S, cadence.deadline * 1e-9, drive_deadline * 1e-9)
+        stats.pipeline.start_slot(ego.start, prepared, dm_at, step_t0, deadline, runner.next - first)
+      stats.pipeline.slot(step_end - step_t0, runner.next - first, step_end - sm.logMonoTime["driverStateV2"] * 1e-9)
+      if runner.next > first and cadence.deadline:
+        stats.pipeline.monitor_gap((cadence.deadline + cadence.RESERVE) * 1e-9 - step_end, first, runner.next)
+      if starting and probe is not None:
+        stats.pipeline.launch(probe, pickup_dm == sm.logMonoTime["driverStateV2"] and runner.next > first)
       if runner.busy:
+        continue
+      if _expired_pending(runner, stats, ego.start, step_end):
+        pending = None
         continue
       cls, reg = runner.result()
       ego.advance(time.monotonic(), sm["carState"].vEgo if sm.seen["carState"] else None, _yaw_rate(sm))
       seen = []
       speed = sm["carState"].vEgo if sm.seen["carState"] else None
       rate = _yaw_rate(sm)
-      boxes = decode(cls, reg, lb, frame_h)
+      boxes = student.decode(cls, lb, frame_h) if runner.student else decode(cls, reg, lb, frame_h)
+      pixels = student.Regions(runner.host, lb) if runner.student else runner.host
       for box in boxes:
         place, side, hint = frame_camera.locate(box, speed, yaw_rate=rate)
         if hint is not None:
           seen.append(channel.Seen(box.cls, box.score, *ego.apply(*hint), hint=True))
         if place is not None:
-          lamp = observed_lamp(runner.host, lb, box) if ego.clock - ego.start < .30 else 0
+          lamp = observed_lamp(pixels, lb, box) if ego.clock - ego.start < .30 else 0
           seen.append(channel.Seen(box.cls, box.score, *ego.apply(*place), side=side, lamp=lamp))
-      age_s = max(0.0, ego.clock - ego.start)
-      stats.pipeline.result(ego.start, received, prepared, upload_s, gpu_s, step_end, ego.clock, time.monotonic(),
-                            age_s <= channel.MAX_CAPTURE_AGE_S)
-      stats.run(gpu_s, len(seen), age_s)
-      if age_s > channel.MAX_CAPTURE_AGE_S:
+      decoded = time.monotonic()
+      published = _publish_fresh(seen, ego, frame_id, frame_camera, boxes, speed, drive_deadline=drive_deadline)
+      stats.pipeline.result(ego.start, received, prepared, upload_s, gpu_s, step_end, ego.clock, decoded, published)
+      stats.run(gpu_s, len(seen), max(0., decoded - ego.start))
+      if not published:
         stats.stale += 1
-      else:
-        channel.publish(seen, stamp_ns=int(ego.clock * 1e9), frame_id=frame_id, age_s=age_s,
-                        profiles=silhouettes(frame_camera, boxes, speed))
       pending = None
     except Exception:
       cloudlog.exception("render_objectsd: detection failed")

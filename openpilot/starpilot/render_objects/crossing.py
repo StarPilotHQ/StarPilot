@@ -21,7 +21,9 @@ def silhouettes(camera, boxes, speed):
     if box.cls != VEHICLE or box.score < .46:
       continue
     w, h = box.x1 - box.x0, box.y1 - box.y0
-    if not (h > .04 * camera.f and w < 3.6 * h and box.y0 > 2. and camera.cy < box.y1 < camera.height - 3.):
+    # Motion blur can stretch a large passing car for a single exposure.
+    wide = box.score >= .80 and h > .10 * camera.f
+    if not (h > .04 * camera.f and w < (3.8 if wide else 3.6) * h and box.y0 > 2. and camera.cy < box.y1 < camera.height - 3.):
       continue
     left, right = box.x0 <= 2., box.x1 >= camera.width - 2.
     edge = int(right) - int(left)
@@ -37,7 +39,10 @@ def silhouettes(camera, boxes, speed):
     point = camera.by_size(u, v, .85 * h / 1.65 + .15 * w / 4.6, 1.)
     if point is not None and 5. < point[0] < 42.:
       points.append(Silhouette(box.score, *point, u, v, w, h, edge))
-  return tuple(points)
+  # Keep the original width bound in crowded, ambiguous overlapping boxes.
+  return tuple(p for p in points if p.w < 3.6 * p.h or not any(
+    q is not p and abs(q.u - p.u) < .4 * p.w and abs(q.v - p.v) < .3 * p.h
+    and .7 * p.h < q.h < 1.4 * p.h for q in points))
 
 
 @dataclass
@@ -72,8 +77,13 @@ class _Track:
     error = abs(step - self.image_rate * dt)
     if abs(step) > 12. * dt or (self.count > 1 and error > .24 + 1.15 * dt):
       return None
-    if self.count >= 5 and abs(self.image_rate) < 1.5 and (scale > .185 or (step * self.image_rate < 0. and abs(step) > .27)):
-      return None
+    if self.count >= 5 and abs(self.image_rate) < 1.5:
+      # A foreground vehicle can fill the same bearing while growing in
+      # both dimensions. The previous height survives a partial occlusion.
+      base_h = min(old.h, self.previous.h) if self.previous else old.h
+      covering = box.w > 1.25 * old.w and box.h > 1.16 * base_h
+      if covering or scale > .185 or (step * self.image_rate < 0. and abs(step) > .27):
+        return None
     # A stable background vehicle retains its identity while a closer one crosses it.
     penalty = (.45 if abs(step) <= 1. else .9) if self.count == 1 else 0.
     return .78 * error + 3. * scale + 1.5 * height + .35 * abs(box.w / old.w - 1.) + .25 * (1. - box.score) + penalty
@@ -101,7 +111,12 @@ class _Track:
     self.previous, self.last_stamp = old, self.stamp
     self.box, self.stamp = box, stamp
     self.count += 1
-    if not self.direction and (abs(self.progress) > .22 or abs(self.vy) > 3.):
+    # A nearly stationary bearing on the first pair can pick up ego yaw.
+    # A slow pair is not drawable yet. Let the third observation decide.
+    tentative = self.count == 2 and abs(self.vy) < 3. and abs(self.image_rate) < .35
+    if tentative:
+      self.progress = 0.
+    if not self.direction and not tentative and (abs(self.progress) > .22 or abs(self.vy) > 3.):
       self.direction = 1 if self.progress > 0. else -1
     elif self.direction and self.vy * self.direction < -4. and self.progress * self.direction < -.9:
       self.direction = -self.direction
@@ -117,6 +132,7 @@ class CrossTraffic:
     self.seen = None
     self.stamp = self.lit = self.active = -math.inf
     self.claimed = {}
+    self.fragments = set()
     self.fixed = {}
     self.side_ids = set()
 
@@ -225,6 +241,28 @@ class CrossTraffic:
           if abs(o.rx - box.x) < .26 * box.x and abs(o.ry * box.x / o.rx - box.y) < (1.55 if box.edge else .94):
             self.claimed[o.track_id] = o.last_seen
 
+  def _fragments(self, tracks):
+    # One profile can split into a full car and a nearer fragment.
+    # A two-sample speed across that split is not a closing measurement.
+    prior, self.fragments = self.fragments, set()
+    for o in tracks:
+      if (o.cls != VEHICLE or o.track_id not in self.claimed or o.rx <= 3. or
+          abs(o.last_seen - o.age_s - self.stamp) > .045 or o.vx >= -5. or abs(o.ry) < 3.):
+        continue
+      for t in self.live:
+        if t.stamp != self.stamp or abs(o.rx - t.box.x) > .25 * t.box.x:
+          continue
+        offset = abs(o.ry * t.box.x / o.rx - t.box.y)
+        if (o.sightings == 2 and self.claimed[o.track_id] == o.first_seen and
+            t.direction and t.count >= 3 and offset < 1.55 and abs(o.ry - t.box.y) < .75):
+          self.fragments.add(o.track_id)
+          self.claimed[o.track_id] = o.last_seen
+        # A clipped entrance can refresh the fragment once before a full
+        # view confirms the crossing. Release any independent new return.
+        elif (o.track_id in prior and o.sightings == 3 and t.box.edge * o.ry > 0. and
+              offset < 1. and o.last_seen - o.first_seen < .6):
+          self.claimed[o.track_id] = o.last_seen
+
   def update(self, shown, frame, now, speed, yaw, tracks=()):
     if speed is None or not -.2 < speed < 7. or yaw is None or not abs(yaw) < .10 or (frame is not None and frame.shed):
       if self.live or self.seen is not None:
@@ -242,6 +280,10 @@ class CrossTraffic:
         self._observe(stamp, frame.profiles, speed, yaw)
         if stamp - self.active < 1.:
           self._resolve(tracks, now)
+          if abs(speed) <= .15 and abs(yaw) <= .012:
+            self._fragments(tracks)
+          else:
+            self.fragments.clear()
     if self.live or self.fixed or self.side_ids:
       shown = self._stopped(shown, now, speed, yaw, tracks)
     if now - self.active > 1.45 or now - self.lit > 1. or now - self.stamp > .75:

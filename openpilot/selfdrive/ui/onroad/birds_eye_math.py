@@ -257,19 +257,23 @@ def resample_line(xs, ys, grid: np.ndarray, *, extend_back: bool = True) -> np.n
   xs = np.asarray(xs, dtype=np.float64)
   ys = np.asarray(ys, dtype=np.float64)
   n = min(xs.size, ys.size)
-  out = np.full(grid.shape, np.nan)
   if n < 2:
-    return out
+    return np.full(grid.shape, np.nan)
   xs, ys = xs[:n], ys[:n]
   finite = np.isfinite(xs) & np.isfinite(ys)
   xs, ys = xs[finite], ys[finite]
   if xs.size < 2:
-    return out
+    return np.full(grid.shape, np.nan)
   xs = np.maximum.accumulate(xs)  # tolerate a non-monotonic tail (stopped car); interp needs increasing xp
-  keep = np.concatenate(([True], np.diff(xs) > 1e-4))
+  keep = np.empty(xs.size, dtype=bool)
+  keep[0] = True
+  keep[1:] = xs[1:] - xs[:-1] > 1e-4
   xs, ys = xs[keep], ys[keep]
   if xs.size < 2:
-    return out
+    return np.full(grid.shape, np.nan)
+  if grid.dtype == np.float64 and grid.ndim == 1:
+    return np.interp(grid, xs, ys, left=ys[0] if extend_back else np.nan, right=np.nan)
+  out = np.full(grid.shape, np.nan)
   inside = (grid >= xs[0]) & (grid <= xs[-1])
   out[inside] = np.interp(grid[inside], xs, ys)
   if extend_back:
@@ -307,15 +311,24 @@ def ribbon_sides(centre: np.ndarray, half_widths, valid: np.ndarray) -> tuple[np
   to (central inside a run, one-sided at its ends), so lines split by gaps need no per-run loop."""
   c = np.asarray(centre, dtype=np.float64)
   ok = np.asarray(valid, dtype=bool)
-  fwd = np.zeros_like(c)
-  fwd[..., :-1, :] = c[..., 1:, :] - c[..., :-1, :]
-  has_fwd = np.zeros_like(ok)
-  has_fwd[..., :-1] = ok[..., 1:] & ok[..., :-1]
-  bwd = np.zeros_like(c)
-  bwd[..., 1:, :] = fwd[..., :-1, :]
-  has_bwd = np.zeros_like(ok)
-  has_bwd[..., 1:] = has_fwd[..., :-1]
-  tangent = np.where((has_fwd & has_bwd)[..., None], (fwd + bwd) / 2, np.where(has_fwd[..., None], fwd, bwd))
+  if c.shape[-2] >= 2 and ok.all():
+    # Preserve the same subtraction order at each segment, including
+    # one-sided tangents at both ends of a continuous line.
+    delta = c[..., 1:, :] - c[..., :-1, :]
+    tangent = np.empty_like(c)
+    tangent[..., 0, :] = delta[..., 0, :]
+    tangent[..., -1, :] = delta[..., -1, :]
+    tangent[..., 1:-1, :] = (delta[..., 1:, :] + delta[..., :-1, :]) / 2
+  else:
+    fwd = np.zeros_like(c)
+    fwd[..., :-1, :] = c[..., 1:, :] - c[..., :-1, :]
+    has_fwd = np.zeros_like(ok)
+    has_fwd[..., :-1] = ok[..., 1:] & ok[..., :-1]
+    bwd = np.zeros_like(c)
+    bwd[..., 1:, :] = fwd[..., :-1, :]
+    has_bwd = np.zeros_like(ok)
+    has_bwd[..., 1:] = has_fwd[..., :-1]
+    tangent = np.where((has_fwd & has_bwd)[..., None], (fwd + bwd) / 2, np.where(has_fwd[..., None], fwd, bwd))
   norm = np.sqrt(tangent[..., 0] ** 2 + tangent[..., 1] ** 2)
   norm[norm < 1e-6] = 1.0
   half = np.broadcast_to(np.asarray(half_widths, dtype=np.float64), ok.shape) / norm
@@ -483,7 +496,7 @@ def std_end(grid: np.ndarray, y_std: np.ndarray | None, limit: float = LINE_STD_
 
 
 def line_rows(grid: np.ndarray, ys: np.ndarray, end: float, start: float, step: float = 0.75, top: float = math.inf,
-              share: float = 0.0):
+              share: float = 0.0, *, samples=None):
   """Rows to draw a resampled line up to `end` with a soft end: its grid rows before the fade, then every `step`
   metres over the fade (bem.end_fade_length from `start`, the view's bottom), the last row exactly at the end.
 
@@ -491,9 +504,18 @@ def line_rows(grid: np.ndarray, ys: np.ndarray, end: float, start: float, step: 
   own data (no fade when that is the grid's end, or when the whole fade is beyond `top`, the view's top edge);
   rows inside a gap of the line are invalid."""
   ok = np.isfinite(ys)
-  if np.count_nonzero(ok) < 2:
+  # Within one road build, matching cutoffs and gaps use identical rows.
+  # The y values themselves must always come from the current prediction.
+  if samples is not None:
+    key = (end, start, step, top, share, ok.tobytes())
+    found = samples.get(key)
+    if found is not None:
+      xs, gx, mask, valid, end, fade = found
+      return xs, np.interp(xs, gx, ys if mask is None else ys[mask]), valid, end, fade
+  n = np.count_nonzero(ok)
+  if n < 2:
     return None
-  gx = grid[ok]
+  gx = grid if n == ok.size else grid[ok]
   end = min(end, float(gx[-1]))
   first = float(gx[0])
   if end - first < 1e-3:
@@ -507,9 +529,11 @@ def line_rows(grid: np.ndarray, ys: np.ndarray, end: float, start: float, step: 
     fade = 0.0
   body = grid[(grid >= first) & (grid < end - fade)]
   xs = np.concatenate((body, np.arange(end - fade, end, step), [end]))
-  lateral = np.interp(xs, gx, ys[ok])
-  valid = np.interp(xs, grid, ok.astype(np.float64)) > 0.999
-  return xs, lateral, valid, end, fade
+  mask = None if n == ok.size else ok
+  valid = np.ones(xs.shape, dtype=bool) if mask is None else np.interp(xs, grid, ok.astype(np.float64)) > 0.999
+  if samples is not None:
+    samples[key] = xs, gx, mask, valid, end, fade
+  return xs, np.interp(xs, gx, ys if mask is None else ys[mask]), valid, end, fade
 
 
 def taper(xs, end: float, length: float) -> np.ndarray:

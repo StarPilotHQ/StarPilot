@@ -80,23 +80,27 @@ def nv12_input(y: np.ndarray, uv: np.ndarray, out: np.ndarray) -> Letterbox:
   return lb
 
 
-@lru_cache(maxsize=1)
-def priors() -> np.ndarray:
+@lru_cache(maxsize=2)
+def priors(width=INPUT_W, height=INPUT_H) -> np.ndarray:
   points = []
   for stride in STRIDES:
-    ys, xs = np.meshgrid(np.arange(INPUT_H // stride), np.arange(INPUT_W // stride), indexing="ij")
+    ys, xs = np.meshgrid(np.arange(height // stride), np.arange(width // stride), indexing="ij")
     points.append(np.stack((xs.ravel() * stride, ys.ravel() * stride), 1))
   return np.concatenate(points).astype(np.float32)
 
 
 def _nms(boxes: np.ndarray, scores: np.ndarray, iou: float) -> list[int]:
   keep, order = [], scores.argsort()[::-1]
+  if len(order) <= 1:
+    return order.tolist()
   area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
   while order.size:
     i, rest = order[0], order[1:]
     keep.append(int(i))
-    w = np.clip(np.minimum(boxes[i, 2], boxes[rest, 2]) - np.maximum(boxes[i, 0], boxes[rest, 0]), 0, None)
-    h = np.clip(np.minimum(boxes[i, 3], boxes[rest, 3]) - np.maximum(boxes[i, 1], boxes[rest, 1]), 0, None)
+    if not rest.size:
+      break
+    w = np.maximum(np.minimum(boxes[i, 2], boxes[rest, 2]) - np.maximum(boxes[i, 0], boxes[rest, 0]), 0)
+    h = np.maximum(np.minimum(boxes[i, 3], boxes[rest, 3]) - np.maximum(boxes[i, 1], boxes[rest, 1]), 0)
     inter = w * h
     order = rest[inter / (area[i] + area[rest] - inter + 1e-9) < iou]
   return keep
@@ -114,12 +118,19 @@ def decode(cls_logits: np.ndarray, reg: np.ndarray, lb: Letterbox, frame_h: int,
   keep = np.isfinite(top) & (top >= np.log(score / (1 - score)))
   if not keep.any():
     return []
+  return _boxes(best, top, keep, pts, dist, lb, frame_h)
+
+
+def _boxes(best, top, keep, pts, dist, lb, frame_h):
   classes, scores = best[keep], 1 / (1 + np.exp(-top[keep]))
   p, d = pts[keep], dist[keep]
   boxes = np.concatenate((p - d[:, :2], p + d[:, 2:]), 1)
-  boxes[:, (0, 2)] /= lb.sx
-  boxes[:, (1, 3)] /= lb.sy
-  sky = np.isin(classes, ON_GROUND) & (boxes[:, 3] < SKY_LINE * frame_h)
+  boxes[:, ::2] /= lb.sx
+  boxes[:, 1::2] /= lb.sy
+  ground = classes == ON_GROUND[0]
+  for cls in ON_GROUND[1:]:
+    ground |= classes == cls
+  sky = ground & (boxes[:, 3] < SKY_LINE * frame_h)
   valid = ~sky & np.isfinite(boxes).all(1) & (boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])
   classes, scores, boxes = classes[valid], scores[valid], boxes[valid]
   out: list[Box] = []
@@ -213,6 +224,25 @@ def lamp_evidence(patch):
   return 0
 
 
+def _red_glare(patch):
+  """A saturated lens near the top of a signal with a red halo and dark lower housing."""
+  h, w = patch.shape[:2]
+  if not (8 <= w <= 36 and 14 <= h <= 62 and 1.15 * w <= h <= 3.2 * w):
+    return False
+  blue, green, red = patch.astype(np.int16).transpose(2, 0, 1)
+  white = (red >= 247) & (np.minimum(blue, green) >= 150)
+  halo = red - np.maximum(blue, green) > 60
+  lower = slice(int(.60 * h), h)
+  if (green > red + 45).any() or white[lower].any() or halo.mean() < .55:
+    return False
+  # Exclude orange glare. The core can be clipped white, so measure the halo.
+  ring = halo & (red > 150)
+  if ring.sum() < 6 or ((green - blue > 20) & ring).sum() * 2 >= ring.sum():
+    return False
+  core = white[:h // 2, w // 4:w - w // 4]
+  return bool(core.sum() >= 4 and red[lower].mean() < 180 and red[:h // 2].mean() > red[lower].mean() + 40)
+
+
 def observed_lamp(host, lb, box):
   """Read only the detected region of the same, already resized detector input."""
   from openpilot.starpilot.render_objects.classes import TRAFFIC_LIGHT
@@ -221,4 +251,14 @@ def observed_lamp(host, lb, box):
   x, y, r, b = round(box.x0 * lb.sx), round(box.y0 * lb.sy), round(box.x1 * lb.sx), round(box.y1 * lb.sy)
   if not (0 < x < r < lb.width and 0 < y < b < lb.height):
     return 0
-  return lamp_evidence(host[0, :, y:b, x:r].transpose(1, 2, 0))
+  patch = host[0, :, y:b, x:r].transpose(1, 2, 0)
+  lamp = lamp_evidence(patch)
+  if lamp == 0 and b < .45 * lb.height and _red_glare(patch):
+    return 1
+  # A dim off-axis green can be a side view of a different approach.
+  # Keep the housing visible and leave the phase unknown.
+  if lamp == 2 and abs((x + r) / lb.width - 1.) > .60:
+    lower = patch[int(.57 * (b-y)):]
+    if patch.mean() < 70 and not ((lower[:, :, 1] >= 181) & (lower[:, :, 2] >= 180)).any():
+      return 0
+  return lamp

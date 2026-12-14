@@ -27,6 +27,8 @@ class ObjectLayer:
     self._gyro = None
     self.shown: list[Shown] = []
     self.failed = False
+    self._resuming = False
+    self._capture_floor = None
     self.sample = None, 0.
 
   def _yaw_rate(self) -> float | None:
@@ -41,11 +43,18 @@ class ObjectLayer:
     try:
       if not active:
         self.cross_traffic.clear()
-        if self.memory.objects:
-          self.memory.clear()
+        self.memory.clear()
+        self._resuming = True
         self.shown = []
         return self.shown
+      # A file left by the previous session may still be inside Reader's age limit.
+      if self._resuming:
+        self._capture_floor = round(self.clock() * 1e9)
+        self._resuming = False
       frame = self.reader.latest()
+      if frame is not None and not frame.shed and self._capture_floor is not None:
+        if frame.stamp_ns - round(frame.age_s * 1e9) < self._capture_floor:
+          frame = None
       if frame is None and not self.memory.objects and not self.cross_traffic.live:
         self.shown = []
         return self.shown

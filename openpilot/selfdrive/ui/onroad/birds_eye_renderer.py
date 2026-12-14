@@ -91,6 +91,27 @@ class _Raw:
 _raw = _Raw(native_library_path)
 
 
+def _mesh_bounds(positions: np.ndarray) -> np.ndarray:
+  """Eight homogeneous corners enclosing every vertex in a tile, including roof heights."""
+  lo, hi = positions.min(axis=0), positions.max(axis=0)
+  return np.array([[x, y, z, 1.] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+
+
+def _outside_view(matrices, bounds) -> np.ndarray:
+  """Skip a whole mesh only when all corners are beyond the same side of the viewport."""
+  # Use the float32 uniforms sent to GL. Test before dividing by w so a tile
+  # straddling the eye plane cannot disappear as its centre passes the camera.
+  m = np.asarray(matrices, dtype=np.float32).astype(np.float64).transpose(0, 2, 1)
+  corners = np.asarray(bounds, dtype=np.float64)
+  clip = corners @ m
+  xy, w = clip[:, :, :2], clip[:, :, 3:]
+  # Allow a screen fringe and a margin for large cancelling matrix terms.
+  error = 0.01 + 2e-5 * np.max(np.abs(corners) @ np.abs(m), axis=(1, 2))
+  limit = w + 0.03 * np.abs(w) + error[:, None, None]
+  outside = np.all(xy > limit, axis=1) | np.all(-xy > limit, axis=1)
+  return np.any(outside, axis=1) & np.isfinite(clip).all(axis=(1, 2))
+
+
 class _Gpu3d:
   """rlgl's vertex-buffer, shader and depth calls, for the building meshes (uploaded once, drawn in one call per
   tile with depth testing). Bound on first use; a library without them leaves the buildings out."""
@@ -155,7 +176,7 @@ class _Gpu3d:
     return value.value
 
   def upload(self, positions: np.ndarray, colors: np.ndarray) -> tuple:
-    """(vao, position vbo, colour vbo, vertex count) for a triangle list."""
+    """(vao, position vbo, colour vbo, vertex count, bounds) for a triangle list."""
     positions = np.ascontiguousarray(positions, dtype=np.float32)
     colors = np.ascontiguousarray(colors, dtype=np.uint8)
     vao = self.load_vao()
@@ -167,10 +188,10 @@ class _Gpu3d:
     self.attribute(3, 4, self.RL_UNSIGNED_BYTE, True, 0, 0)
     self.enable_attribute(3)
     self.disable_vao()
-    return vao, pos, col, len(positions)
+    return vao, pos, col, len(positions), _mesh_bounds(positions)
 
   def bind(self, gpu) -> None:
-    vao, pos, col, _ = gpu
+    vao, pos, col, _, _ = gpu
     if vao and self.enable_vao(vao):
       return
     self.enable_vbo(pos)
@@ -181,7 +202,7 @@ class _Gpu3d:
     self.enable_attribute(3)
 
   def release(self, gpu) -> None:
-    vao, pos, col, _ = gpu
+    vao, pos, col, _, _ = gpu
     if vao:
       self.unload_vao(vao)
     self.unload_vbo(pos)
@@ -465,11 +486,11 @@ def _floats(value) -> np.ndarray:
 def model_lines(model, grid):
   """Resampled path, lane lines and road edges from a modelV2 message (or a duck-typed stand-in)."""
   pos = model.position
-  path = bem.resample_line(_floats(pos.x), _floats(pos.y), grid, extend_back=False)
+  px = _floats(pos.x)
+  path = bem.resample_line(px, _floats(pos.y), grid, extend_back=False)
   path[grid < 0] = np.nan
   accel_src = _floats(model.acceleration.x) if hasattr(model, 'acceleration') else np.empty(0)
   path_accel = None
-  px = _floats(pos.x)
   if accel_src.size and px.size:
     n = min(accel_src.size, px.size)
     path_accel = bem.resample_line(px[:n], accel_src[:n], grid, extend_back=False)
@@ -477,7 +498,11 @@ def model_lines(model, grid):
   edges = [bem.resample_line(_floats(edge.x), _floats(edge.y), grid) for edge in list(model.roadEdges)[:2]]
   probs = np.nan_to_num(_floats(model.laneLineProbs)[:4])
   stds = _floats(model.roadEdgeStds)[:2]
-  return path, path_accel, lanes, np.pad(probs, (0, 4 - probs.size)), edges, np.pad(stds, (0, 2 - stds.size), constant_values=1.0)
+  if probs.size < 4:
+    probs = np.pad(probs, (0, 4 - probs.size))
+  if stds.size < 2:
+    stds = np.pad(stds, (0, 2 - stds.size), constant_values=1.0)
+  return path, path_accel, lanes, probs, edges, stds
 
 
 def _line_ystd(line, grid) -> np.ndarray | None:
@@ -485,6 +510,8 @@ def _line_ystd(line, grid) -> np.ndarray | None:
   laneLines/roadEdges without stds: fill_model_msg.py fill_xyzt(..) for them passes no y_std)."""
   try:
     std = _floats(line.yStd)
+    if std.size < 2:
+      return None
     xs = _floats(line.x)
   except (AttributeError, TypeError, ValueError):
     return None
@@ -514,7 +541,8 @@ def model_extras(model, grid) -> ModelExtras:
     stds = _floats(model.laneLineStds)[:4]
   except (AttributeError, TypeError, ValueError):
     stds = np.zeros(0)
-  stds = np.pad(stds, (0, 4 - stds.size))
+  if stds.size < 4:
+    stds = np.pad(stds, (0, 4 - stds.size))
   profile = bem.path_curvature(model)
   curvature = bem.resample_line(*profile, grid, extend_back=False) if profile is not None else None
   meta = getattr(model, 'meta', None)
@@ -1270,6 +1298,7 @@ class BirdsEyeRenderer(Widget):
     self._map_placed: list = []
     from openpilot.starpilot.render_objects.timings import Receiver
     self.objects = ObjectLayer()
+    self._detector_active = False
     self._receiver = Receiver()
     self._model_big = None
     self._tile_pass = None
@@ -1280,6 +1309,7 @@ class BirdsEyeRenderer(Widget):
     self._closing_since = {}
     self._turn_offsets = {}
     self._body_angles = {}
+    self._profile_samples = {}
     self._parked_bodies = {}
     self._lot_until = -math.inf
     self._aisle_until = -math.inf
@@ -1475,11 +1505,24 @@ class BirdsEyeRenderer(Widget):
     lane_dir = self._lane_centering_direction(sm, started_frame) if lat_active else 0
     now_ns = self.clock_ns()
     # Between modelV2 messages the road keeps its last good frame; leads, wheel and blinkers still follow.
+    self.stats.mark_input("messages")
     self.ingest(model, radar, car, engaged=engaged, experimental=experimental, allow_throttle=allow,
                 lat_active=lat_active, lane_centering_direction=lane_dir,
                 curve=read_curve(sm, now_ns, started_frame), speed_limit=self._read_speed_limit(sm, now_ns, started_frame),
                 plan=plan, op_accel=op_accel)
-    self.objects.update(self.scene.v_ego, self._car_fresh)
+    self.stats.mark_input("scene")
+    # Drop only the detector layer when driving falls back to the onboard GPU.
+    enabled = self._car_fresh and fresh('modelV2') and self._model_big is True
+    if self._detector_active and not enabled:
+      for cache in (self._lead_matches, self._lead_cars, self._vehicle_history, self._range_scale, self._closing_since,
+                    self._turn_offsets, self._body_angles, self._profile_samples, self._parked_bodies, self._driveways,
+                    self._profiles, self._end_cars, self._parking_visibility, self._display_ranges, self._curb_cars,
+                    self._car_visibility, self._stalls):
+        cache.clear()
+      self._lead_hint = self._end_distance = None
+      self._object_cars = []
+    self._detector_active = enabled
+    self.objects.update(self.scene.v_ego, enabled)
 
   def _lane_centering_direction(self, sm, started_frame: int) -> int:
     try:
@@ -1513,7 +1556,10 @@ class BirdsEyeRenderer(Widget):
     hit = self._cache.get(name)
     if hit is not None and hit[0] == key:
       return hit[1]
-    value = build()
+    if name in ('road', 'path'):
+      value = self.stats.build(name, build)
+    else:
+      value = build()
     self._cache[name] = (key, value, keep)
     return value
 
@@ -1534,9 +1580,9 @@ class BirdsEyeRenderer(Widget):
     else:
       start = time.perf_counter()
       self._render_frame(rect)
-      self._count_frame((time.perf_counter() - start) * 1000)
+      self._count_frame((time.perf_counter() - start) * 1000, start)
 
-  def _count_frame(self, ms: float) -> None:
+  def _count_frame(self, ms: float, start: float) -> None:
     from openpilot.starpilot.ui import view3d_log
     try:
       if self._log_state is None:
@@ -1553,8 +1599,8 @@ class BirdsEyeRenderer(Widget):
       scene = self.scene
       from openpilot.starpilot.render_objects.crossing import PROFILE_MAX_AGE_S
       self._receiver.frame(*self.objects.sample, self._model_big, self._object_cars,
-                           any(o.track_id < 0 and o.crossing for o in self.objects.shown), PROFILE_MAX_AGE_S)
-      report = self.stats.frame(ms, map_fix=fix, map_locked=self._map_locked, map_fused=fused,
+                           any(o.track_id < 0 and o.crossing for o in self.objects.shown), PROFILE_MAX_AGE_S, drawn_at=self.clock())
+      report = self.stats.frame(ms, render_start=start, map_fix=fix, map_locked=self._map_locked, map_fused=fused,
                                 tiles=len(self._map_placed) if fix else 0,
                                 buildings=len(held[2]) if held is not None and held[1] is underlay else 0,
                                 objects=len(self.objects.shown), scene_valid=bool(scene.valid), car_fresh=self._car_fresh,
@@ -1596,8 +1642,13 @@ class BirdsEyeRenderer(Widget):
   def _render_frame(self, rect):
     self._fuse_amount = 0.0
     if self.source is not None:
-      sm, started_frame = self.source()
-      self.poll(sm, started_frame)
+      self.stats.begin_input()
+      try:
+        sm, started_frame = self.source()
+        self.poll(sm, started_frame)
+        self.stats.mark_input("objects")
+      finally:
+        self.stats.input_start = None
     self.draw(rect)
 
   def view_config(self) -> bem.BirdsEyeConfig:
@@ -1669,9 +1720,10 @@ class BirdsEyeRenderer(Widget):
       saved = _begin_ground(view)
       try:
         route = self._map(scene, view.x_max, tiles=True)
+        self.stats.mark("map")
         self._lead_hint = self._unconfirmed_at_junction(scene, leads)
         self._object_cars = self._object_car_poses(scene, view, leads)
-        self.stats.mark("map")
+        self.stats.mark("poses")
         if scene.valid:
           self._update_throttle(scene)
           road = self._road_draw(scene, reference)
@@ -2250,13 +2302,13 @@ class BirdsEyeRenderer(Widget):
     edge_ystds, lane_ystds = self._ystds(scene.edge_ystds, len(scene.edges)), self._ystds(scene.lane_ystds, len(scene.lanes))
     for i, edge in enumerate(scene.edges):
       std = scene.edge_stds[i] if i < len(scene.edge_stds) else 1.0
-      alpha = float(np.clip(1.0 - std, 0.0, 1.0))
+      alpha = float(min(max(1.0 - std, 0.0), 1.0))
       if alpha >= 0.05:
         lines.append((edge, EDGE_WIDTH, EDGE_MIN_PX, (150, 158, 176), 230 * alpha * self.opacity, edge_ystds[i]))
     for i, lane in enumerate(scene.lanes):
       prob = float(scene.lane_probs[i]) if i < len(scene.lane_probs) else 0.0
       certainty = bem.std_alpha(float(scene.lane_stds[i])) if i < len(scene.lane_stds) else 1.0
-      alpha = float(np.clip(prob, 0.0, 0.7)) / 0.7
+      alpha = min(max(prob, 0.0), 0.7) / 0.7
       if alpha < 0.05:
         continue
       lateral = self._lateral_rgb(scene, i)
@@ -2318,6 +2370,12 @@ class BirdsEyeRenderer(Widget):
         out.append((np.where(inside, line, np.nan), outer))
     return out
 
+  def _fade_groups(self, name, values, step):
+    # The fade often repeats even as lateral predictions change. Only
+    # reuse segment boundaries and alphas; rebuild the ribbon every time.
+    key = (step, values.dtype.str, values.tobytes())
+    return self._cached(name, key, lambda: bem.alpha_groups(values, step))
+
   def _build_road(self, scene, reference: Reference, reach=MAX_DRAW_DISTANCE, share=0.0) -> RoadDraw:
     """The road fill, edges and lane lines as ground-plane strips in meters, each ending at its own distance
     (with SOFT_ENDS off, a hard cut there: one strip per unbroken line).
@@ -2338,12 +2396,14 @@ class BirdsEyeRenderer(Widget):
         ok_b = np.isfinite(b)
         yb = np.interp(xs, grid[ok_b], b[ok_b]) if np.count_nonzero(ok_b) >= 2 else np.full(xs.shape, np.nan)
         road_ops = self._faded_strips(np.stack((xs, ya), axis=1), np.stack((xs, yb), axis=1), ok & np.isfinite(yb),
-                                      bem.alpha_groups(bem.taper(xs, end, fade), LINE_ALPHA_STEP), ROAD,
+                                      self._fade_groups('line_fade', bem.taper(xs, end, fade), LINE_ALPHA_STEP), ROAD,
                                       (255 if self._map_vis >= 1.0 else 215) * self.opacity *
                                       (self._fill_amount if self._fill_width > 0. else 1.))
     # Lines with the same rows (the usual case: one model frame, one end) share one ribbon pass.
     styles = self._line_styles(scene)
-    rows = [bem.line_rows(grid, line[0], min(reach, bem.std_end(grid, line[5])), start, TAIL_STEP, top, share) for line in styles]
+    samples = {}  # private to this grid and frame
+    rows = [bem.line_rows(grid, line[0], min(reach, bem.std_end(grid, line[5])), start, TAIL_STEP, top, share,
+                          samples=samples) for line in styles]
     batches: dict = {}
     for i, r in enumerate(rows):
       if r is not None:
@@ -2357,7 +2417,7 @@ class BirdsEyeRenderer(Widget):
       width_m, min_px = np.array([(styles[i][1], styles[i][2]) for i in members]).T
       half = np.maximum(width_m[:, None], min_px[:, None] * bem.meters_per_pixel(xs, reference.view)[None, :]) / 2
       left, right = bem.ribbon_sides(centre, half, ok)
-      groups = bem.alpha_groups(bem.taper(xs, end, fade), LINE_ALPHA_STEP)
+      groups = self._fade_groups('line_fade', bem.taper(xs, end, fade), LINE_ALPHA_STEP)
       for k, i in enumerate(members):
         sides[i] = (left[k], right[k], ok[k], groups)
     line_ops: list = []
@@ -2421,7 +2481,7 @@ class BirdsEyeRenderer(Widget):
     mode = path_mode(style)
     build = lambda: self._build_path(scene, reference, end, share)  # noqa: E731
     if scene.engaged and mode == 'rainbow':  # animated: rebuilt every frame
-      return build()
+      return self.stats.build('path', build)
     arrays = (scene.grid, scene.path, self._accel(scene), scene.path_curvature)
     key = (reference.key, self.opacity, tuple(map(id, arrays)), end, self._throttle_blend, scene.engaged, scene.experimental,
            mode, style.get('path'), share)
@@ -2491,7 +2551,7 @@ class BirdsEyeRenderer(Widget):
     else:
       rgb, alpha = self._path_rgb_alpha(scene)
       factor = taper * alpha / 255
-      groups = [(s, e, a) for s, e, a in bem.alpha_groups(factor, PATH_ALPHA_STEP) if a * 255 >= 1.0]
+      groups = [(s, e, a) for s, e, a in self._fade_groups('path_fade', factor, PATH_ALPHA_STEP) if a * 255 >= 1.0]
       strips = _strips(bem.strip_points(left, right), [(s, e) for s, e, _ in groups], [(*rgb, 255 * a) for _, _, a in groups])
     edge = self._curve_edge(scene, xs, left, right, factor)
     heading = math.atan2(ys[-1] - ys[-2], xs[-1] - xs[-2])
@@ -3835,6 +3895,51 @@ class BirdsEyeRenderer(Widget):
       return max(0., min(1., (1.1 - o.unseen) / .45))
     return 1.
 
+  def _coasting_profile(self, o, now):
+    """Keep the centre reference while ego rotation moves a broadside track across the lateral cutoff."""
+    if not o.track_id or o.moving or o.crossing or o.track_id in self._lead_cars:
+      return False
+    sample = now - o.unseen
+    if o.side:
+      self._profile_samples[o.track_id] = sample
+      return False
+    if not (0. < o.unseen < .65 and abs(o.y) < 5.):
+      return False
+    last = self._body_angles.get(o.track_id)
+    if last is None or abs(sample - self._profile_samples.get(o.track_id, -math.inf)) > .005:
+      return False
+    at, x, y, angle = last
+    dt = now - at
+    if (0. < dt <= .25 and abs(math.sin(angle)) > .9 and
+        abs(x - o.x) <= 1. + 30. * dt and abs(y - o.y) <= 1. + 30. * dt):
+      self._body_angles[o.track_id] = now, o.x, o.y, angle
+      return True
+    return False
+
+  def _brief_profile(self, o, now):
+    # Ego rotation alone can carry the last broadside box inside the lateral
+    # cutoff while coasting. Keep its centre until the next observation.
+    if not (o.moving or o.side or o.crossing) and 0. < o.unseen <= .26 and abs(o.y) < 5.:
+      last = self._body_angles.get(o.track_id)
+      if last is not None:
+        at, x, y, angle = last
+        dt = now - at
+        return (0. < dt <= min(.25, o.unseen + .001) and abs(math.sin(angle)) > .9 and
+                abs(y) >= 5. and y * o.y > 0. and abs(x - o.x) <= 1. + 30. * dt and abs(y - o.y) <= 1. + 30. * dt)
+
+    # A single weak longitudinal estimate can drop the broadside flag.
+    # Retain its centre reference only until the last real profile expires.
+    if o.side or o.crossing or not o.moving or abs(o.vx) >= 4.5 or abs(o.vy) >= 2. or abs(o.y) < 5.:
+      return False
+    if o.score < .8 or o.ray is None or abs(o.ray) >= .5:
+      return False
+    previous = self._body_angles.get(o.track_id)
+    if previous is None:
+      return False
+    at, x, y, angle = previous
+    return (0. < now - at <= .25 and abs(math.sin(angle)) > .9 and
+            abs(x - o.x) < 2. and abs(y - o.y) < 1.)
+
   def _stable_facing(self, o, now, cx, cy, heading):
     """A noisy longitudinal velocity sign does not turn a parked car around."""
     if not o.track_id or not (o.side or o.crossing):
@@ -3897,7 +4002,7 @@ class BirdsEyeRenderer(Widget):
 
   def _object_car_poses(self, scene, view, leads) -> list[tuple[float, tuple]]:
     """(alpha, (x, y, heading)) of each remembered detected car that is not a drawn lead, far to near."""
-    taken = [(x, y) for lead, (x, y, _) in leads if lead is not self._lead_hint]
+    taken = [pose for lead, pose in leads if lead is not self._lead_hint]
     now = self.clock()
     if self._turn_offsets:
       self._turn_offsets = {k: v for k, v in self._turn_offsets.items() if 0. <= now - v[0] <= .25}
@@ -3916,6 +4021,7 @@ class BirdsEyeRenderer(Widget):
       segments = (self._map_segments @ np.array([[c, s], [-s, c]]) + [0., shift]).tolist()
     out = []
     self._body_angles = {k: p for k, p in self._body_angles.items() if 0. <= now - p[0] <= .25 and k not in self._lead_cars}
+    self._profile_samples = {k: t for k, t in self._profile_samples.items() if k in self._body_angles and 0. <= now - t < .65}
     if self._driveways:
       self._driveways = {k: p for k, p in self._driveways.items() if 0. <= now - p[0] <= .25}
     self._curb_cars = {k: p for k, p in self._curb_cars.items() if 0. <= now - p[0] <= .25 and k not in self._lead_cars}
@@ -3934,6 +4040,9 @@ class BirdsEyeRenderer(Widget):
     for o in sorted(self.objects.shown, key=lambda o: (o.track_id not in parked, -o.alpha)):
       if o.cls != VEHICLE or o.track_id in self._lead_cars:
         continue
+      profile_gap = self._coasting_profile(o, now) or self._brief_profile(o, now)
+      if profile_gap:
+        o = replace(o, side=True)
       # Side profiles already measure the centre. Other boxes measure the near bumper.
       cx = o.x if o.side or o.crossing else o.x + LEAD_LENGTH / 2
       if abs(o.crossing) > 1.:
@@ -3943,7 +4052,9 @@ class BirdsEyeRenderer(Widget):
       if not -OBJECT_BEHIND <= cx <= view.x_max:
         continue
       if any(abs(cx - lx) < OBJECT_LEAD_GAP[0] + OBJECT_LEAD_GAP_PER_M * max(lx, 0.0) and abs(o.y - ly) < OBJECT_LEAD_GAP[1]
-             for lx, ly in taken):
+             and not (o.track_id < 0 and o.crossing and o.crossing * math.sin(lh) < -.85 and
+                      abs(cx - lx) > LEAD_LENGTH)
+             for lx, ly, lh in taken):
         continue
       heading = self._road_heading(scene, cx) if scene.valid and cx > 0 else 0.0
       if o.crossing:
@@ -3991,12 +4102,17 @@ class BirdsEyeRenderer(Widget):
           continue
       # A clipped passing car may briefly split into nose and tail.
       # Do not paint two overlapping bodies as it exits behind us.
-      heading = self._stable_facing(o, now, cx, cy, heading)
+      heading = self._body_angles[o.track_id][3] if profile_gap else self._stable_facing(o, now, cx, cy, heading)
       cy, confidence = self._coasting_clearance(o, cx, cy, heading)
       if confidence <= .01:
         continue
       if cx < 3. and math.cos(heading) < -.9 and any(
           math.cos(pose[2]) < -.9 and self._row_overlap((cx, cy, heading), pose) for _, pose in out):
+        continue
+      # Opposing cross traffic can share the lead bearing in separate
+      # lanes. Check the final rotated bodies before drawing either pair.
+      if o.track_id < 0 and o.crossing and any(
+          o.crossing * math.sin(pose[2]) < -.85 and self._row_overlap((cx, cy, heading), pose) for pose in taken):
         continue
       if parked or o.track_id in self._profiles or (o.track_id < 0 and o.crossing):
         if any(self._row_overlap((cx, cy, heading), pose) for _, pose in out):
@@ -4245,6 +4361,8 @@ class BirdsEyeRenderer(Widget):
 
   def _draw_tile_meshes(self, view, gpu, drawn, depth: bool) -> None:
     from openpilot.starpilot.ui.birds_eye_map import pose_matrix
+    if not drawn:
+      return
     lateral, turn = self._map_shift
     _raw.rlDrawRenderBatchActive()
     if depth and gpu.depth_bits() == 0:
@@ -4265,9 +4383,21 @@ class BirdsEyeRenderer(Widget):
     tint = (ctypes.c_float * 4)(1.0, 1.0, 1.0, self.opacity * self._map_vis)
     gpu.uniform(gpu.loc_color, tint, gpu.UNIFORM_VEC4, 1)
     try:
-      for buffers, pose in drawn:
-        mvp = camera @ pose_matrix(*pose, lateral=lateral, turn=turn)
-        gpu.uniform_matrix(gpu.loc_mvp, _CMatrix(*mvp.astype(np.float32).ravel().tolist()))
+      # Buildings and solid scenery can share a tile pose. Reuse only within this camera and layer pass.
+      transforms = {}
+      matrices = []
+      for _, pose in drawn:
+        key = tuple(pose)
+        matrix = transforms.get(key)
+        if matrix is None:
+          matrix = np.ascontiguousarray(camera @ pose_matrix(*key, lateral=lateral, turn=turn), dtype=np.float32)
+          transforms[key] = matrix
+        matrices.append(matrix)
+      outside = _outside_view(matrices, [buffers[4] for buffers, _ in drawn])
+      for (buffers, _), mvp, hidden in zip(drawn, matrices, outside, strict=True):
+        if hidden:
+          continue
+        gpu.uniform_matrix(gpu.loc_mvp, _CMatrix.from_buffer_copy(mvp))
         gpu.bind(buffers)
         gpu.draw_arrays(0, buffers[3])
         gpu.disable_vao()
@@ -4317,7 +4447,7 @@ class BirdsEyeRenderer(Widget):
   def _map_tiles(self, placed, lateral: float, turn: float, x_max: float) -> None:
     """The road network (every street, so the cross streets show) as asphalt ribbons with curbs. Each tile's strips
     were built once off the render thread; a frame only picks the cells in view and sets one matrix per tile."""
-    from openpilot.starpilot.ui.birds_eye_map import pose_matrix, to_car
+    from openpilot.starpilot.ui.birds_eye_map import pose_matrix
     a = int(MAP_ALPHA * self.opacity * self._map_vis)
     if self._map_colours[0] != a:
       colours = {c: _ccolor(_rgba(MAP_FILL[c], a)) for c in MAP_EDGE}
@@ -4333,7 +4463,9 @@ class BirdsEyeRenderer(Widget):
         cells = anchor.drawn
         if not isinstance(cells, MapCells) or not len(cells.centres):
           continue
-        x, y = to_car(cells.centres, *pose, lateral, turn).T
+        # Use the same world-to-car matrix for culling and drawing.
+        transform = pose_matrix(*pose, lateral=lateral, turn=turn)
+        x, y = (cells.centres @ transform[:2, :2].T + transform[:2, 3]).T
         r = cells.radii
         shown = (x > -MAP_BEHIND - r) & (x < x_max + r) & (np.abs(y) < MAP_BEHIND + x_max * 0.9 + r)
         if not shown.any():
@@ -4341,7 +4473,7 @@ class BirdsEyeRenderer(Widget):
         calls = cells.calls
         ops = [(func, ptr, n, colours.get(key, fallback))
                for func, ptr, n, key in map(calls.__getitem__, np.flatnonzero(shown[cells.cell_of]).tolist())]
-        placed_camera = outer @ pose_matrix(*pose, lateral=lateral, turn=turn)
+        placed_camera = outer @ transform
         _raw.rlSetMatrixModelview(_CMatrix(*placed_camera.astype(np.float32).ravel().tolist()))
         _run(ops)
         _raw.rlDrawRenderBatchActive()
@@ -4980,9 +5112,14 @@ class BirdsEyeRenderer(Widget):
       # A weak reversal needs sustained motion before we flip the body.
       _, since = self._closing_since.get(obj.track_id, (now, now))
       self._closing_since[obj.track_id] = now, since
-      approaching = now - since >= .45
+      approaching = now - obj.unseen - since >= .45
     else:
       self._closing_since.pop(obj.track_id, None)
+    # Crossing a range or timeout boundary while coasting is not a new motion measurement.
+    if approaching and obj.unseen > .01 and previous is not None:
+      at, old_x, old_heading = previous
+      if 0. < now - at <= .25 and abs(old_x - x) < 7. and math.cos(old_heading) > 0.:
+        approaching = False
     if approaching:
       # A truncated silhouette can appear to move sideways just as it leaves the image.
       # Use the local road tangent for a weak longitudinal velocity estimate.

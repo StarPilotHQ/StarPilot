@@ -67,3 +67,80 @@ def test_one_building_snapshot_per_pass():
   assert v._tile_meshes(u) != a
   v._tile_pass = None
   assert v._tile_meshes(u) != v._tile_meshes(u)
+
+
+def test_upload_window_preserves_signs_and_only_counts_first_slot():
+  p = daemon.RunStats(0.).pipeline
+  p.start_slot(1., 1.033, 1.065, 1.079, 1.077, 0)
+  p.slot(.001, 0, .015)
+  p.slot(.012, 1, .018)
+  report = p.summary()
+  assert report["detector_starts_sampled"] == report["detector_empty_starts"] == 1
+  assert report["detector_start_ms_p50_p95_max"] == {
+    "age_at_upload_end": [79.] * 3, "prepared_minus_dm": [-32.] * 3,
+    "uploaded_minus_dm": [14.] * 3, "remaining": [-2.] * 3}
+  for _ in range(CAP):
+    p.start_slot(2., 2.03, 2.028, 2.035, 2.04, 1)
+  assert p.summary()["detector_start_ms_p50_p95_max"]["remaining"] == [5.] * 3
+  assert len(p.starts) == CAP and p.empty_starts == 1
+
+
+def test_monitor_to_gpu_finish_includes_upload_and_empty_slots():
+  p = daemon.RunStats(0.).pipeline
+  p.slot(.004, 1, .025)
+  p.slot(.002, 0, .026)
+  assert p.summary()["dm_ends_over_25ms"] == 1
+  for _ in range(CAP):
+    p.slot(.009, 2, .017)
+  report = p.summary()
+  assert report["dm_to_step_end_ms"] == [17.] * 3
+  assert report["dm_slots_empty"] == report["dm_ends_over_25ms"] == 1
+  assert report["detector_slot_peak_ms"] == 9.
+  assert len(p.slot_ends) == CAP
+
+
+def test_first_draw_ages_ignore_repeat_frames_even_across_windows():
+  r = Receiver()
+  packet = channel.Frame(1000000000, 4, False, (), .15)
+  def sample(p, t):
+    r.frame(p, 1., True, [], False, PROFILE_MAX_AGE_S, drawn_at=t)
+
+  for p, t in [(None, .9), (packet, .99), (packet, None), (packet, 1.1), (packet, 1.2)]:
+    sample(p, t)
+  report = r.summary()
+  assert report["object_first_draw_ms_p50_p95_max"] == [250.]*3
+  assert report["object_draw_samples"] == 2 and report["object_fresh_updates_250"] == 1
+  r.reset()
+  sample(packet, 1.3)
+  sample(channel.Frame(1400000000, 5, True, ()), 1.4)
+  assert r.summary()["object_first_draw_ms_p50_p95_max"] is None
+  sample(channel.Frame(1500000000, 4, False, (), .25), 1.500000001)
+  assert r.summary()["object_first_draw_samples"] == 1 and r.summary()["object_fresh_updates_250"] == 0
+  for i in range(CAP + 1):
+    sample(channel.Frame(2000000000, i, False, (), .1), 2.1)
+  assert r.summary()["object_first_draw_samples"] == CAP and r.summary()["object_fresh_updates_250"] == CAP + 1
+
+
+def test_full_collection_report_and_cleanup(monkeypatch):
+  import gc
+  import pytest
+  before = list(gc.callbacks)
+  enabled = gc.isenabled()
+  def stop(pauses):
+    assert gc.callbacks == before + [pauses.observe]
+    assert gc.isenabled() == enabled
+    raise RuntimeError("test exit")
+
+  monkeypatch.setattr(daemon, "_run_detector", stop)
+  with pytest.raises(RuntimeError, match="test exit"):
+    daemon.main()
+  assert gc.callbacks == before and gc.isenabled() == enabled
+
+  ticks = iter((1, 217690001, 230000000, 239000000))
+  monkeypatch.setattr(daemon, "time", SimpleNamespace(monotonic_ns=lambda: next(ticks)))
+  pauses = daemon._FullCollections()
+  for generation in (0, 2, 1, 2):
+    for phase in ("start", "stop"):
+      pauses.observe(phase, {"generation": generation})
+  assert pauses.take() == {"gc_full_count": 2, "gc_full_peak_ms": 217.7}
+  assert pauses.take() == {"gc_full_count": 0, "gc_full_peak_ms": None}

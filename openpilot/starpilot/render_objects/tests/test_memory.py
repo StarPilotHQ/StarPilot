@@ -682,3 +682,30 @@ def test_missed_slower_vehicle_in_the_image(speed, x, y, vx, turn, short):
   memory.observe(1.75, 3, [Seen(VEHICLE, .9, x, y)], yaw_rate=turn)
   assert memory.objects == [car]
   assert not car.fade_on_miss and car.last_seen == 1.75
+
+
+@pytest.mark.parametrize("speed,vy,x,fade", [(0.,3.5,11.,True),(0.,-3.5,11.,True),(0.,0.,11.,False),
+                                           (3.,3.5,11.,False),(0.,3.5,22.,False)])
+def test_near_lateral_miss_while_stopped(speed,vy,x,fade):
+  memory = mem.ObjectMemory()
+  memory.advance(1.,speed,0.)
+  car = mem.Remembered(VEHICLE,x,0.,.9,0.,.5,vx=3.,vy=vy,sightings=6,rx=x,ry=0.)
+  memory.objects.append(car)
+  memory.observe(1.,1,[],shed=True)
+  assert not car.missed_lateral
+  memory.observe(1.,2,[])
+  assert car.missed_lateral is fade
+  if fade:
+    assert memory.visible(1.)[0].alpha == pytest.approx(.5)
+    assert not memory.visible(1.16)
+    assert car in memory.objects
+    memory.observe(1.17,3,[Seen(VEHICLE,.9,x,0.)])
+    assert not car.missed_lateral and memory.visible(1.17)
+
+def test_merged_lateral_track_uses_newest_miss_state():
+  memory = mem.ObjectMemory()
+  old = mem.Remembered(VEHICLE,11.,1.,.9,0.,.2,vy=3.5,sightings=5,rx=11.,ry=1.,missed_lateral=True)
+  fresh = mem.Remembered(VEHICLE,11.,1.,.9,0.,.6,vy=3.5,sightings=2,rx=11.,ry=1.)
+  memory.objects.extend([old,fresh])
+  memory._merge()
+  assert memory.objects == [old] and old.last_seen == .6 and not old.missed_lateral

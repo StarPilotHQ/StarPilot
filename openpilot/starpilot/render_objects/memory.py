@@ -85,6 +85,7 @@ class Remembered:
   track_id: int = 0
   last_lamp: int = 0
   lamp: int = 0
+  missed_lateral: bool = False
 
   @property
   def moving(self) -> bool:
@@ -464,6 +465,7 @@ class ObjectMemory:
       o.last_seen = now
       o.short_coast = False
       o.fade_on_miss = False
+      o.missed_lateral = False
       o.sightings = 1 if stale_first else o.sightings + 1
       if o.cls != item.cls and item.cls == CYCLIST:
         o.cls = CYCLIST
@@ -475,6 +477,11 @@ class ObjectMemory:
       if o.crossing and now - o.last_seen > 0.65 and o.fade_from is None:
         o.fade_from = now
       if o.cls == VEHICLE and o.last_seen < now:
+        # A car crossing close to a stopped camera can split into several
+        # partial boxes. Limit sideways coasting only after a new frame misses
+        # it. Keep the association available if the next image recovers it.
+        if self._stopped_since is not None and not o.crossing and 0. < o.rx < 18. and abs(o.vy) >= 3.:
+          o.missed_lateral = True
         # Latch a roadside miss until a measurement arrives. A turn changes rx/ry every frame.
         turning = self._v > 2.0 and yaw_rate is not None and abs(yaw_rate) > 0.12
         if not o.crossing and (o.missed_frames or o.rx > 30.0 or abs(o.ry) > 6.0 or (turning and (not o.moving or abs(o.ry) > 3.0))):
@@ -600,6 +607,7 @@ class ObjectMemory:
           keep.age_s = drop.age_s
           keep.short_coast = drop.short_coast
           keep.fade_on_miss = drop.fade_on_miss
+          keep.missed_lateral = drop.missed_lateral
           keep.missed_frames, keep.superseded = drop.missed_frames, drop.superseded
           keep.gx, keep.gy = keep.x + keep.gx - drop.x, keep.y + keep.gy - drop.y
           keep.x, keep.y, keep.rx, keep.ry, keep.last_seen = drop.x, drop.y, drop.rx, drop.ry, drop.last_seen
@@ -668,7 +676,7 @@ class ObjectMemory:
           and now - p.last_seen <= 0.4 and p.fade_from is None and abs(p.x - o.x) < 24.0
           and abs(p.y - o.y) > 2.0 for p in self.objects):
           continue
-      if o.crossing:
+      if o.crossing or o.missed_lateral:
         alpha = min(alpha, (0.65 - (now - o.last_seen)) / 0.3)
         if alpha <= 0.0:
           continue

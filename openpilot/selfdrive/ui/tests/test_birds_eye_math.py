@@ -842,3 +842,31 @@ def test_view_releases_each_owned_buffer_once(monkeypatch):
   view.close()
   view.close()
   assert sorted(released) == ['building', 'ego', 'tile']
+
+
+def test_one_grid_reuses_rows_but_never_lateral_observations():
+  grid = np.arange(80, dtype=np.float64)
+  samples = {}
+  for gap, end, offset in [(0, 40., 1.), (0, 40., -3.), (9, 40., 7.), (9, 40., 4.), (12, 40., 2.), (0, 51., 1.)]:
+    values = .003 * grid ** 2 + offset
+    if gap:
+      values[gap:gap + 3] = np.nan
+    expected = bem.line_rows(grid, values, end, -4.)
+    actual = bem.line_rows(grid, values, end, -4., samples=samples)
+    for a, b in zip(actual, expected, strict=True):
+      np.testing.assert_array_equal(a, b)
+  assert len(samples) == 4
+
+
+@pytest.mark.parametrize("length", [2, 3, 41])
+def test_continuous_ribbon_matches_independent_segments(length):
+  x = np.arange(length, dtype=float)
+  xy = np.stack((x, np.sin(x)), axis=-1)
+  widths = np.linspace(.05, .4, length)
+  continuous = bem.ribbon_sides(xy, widths, np.ones(length, dtype=bool))
+  # Force the general gap-aware calculation with a second broken lane.
+  valid = np.ones((2, length), dtype=bool)
+  valid[1, 0] = False
+  mixed = bem.ribbon_sides(np.stack([xy, xy]), widths, valid)
+  for a, b in zip(continuous, mixed, strict=True):
+    np.testing.assert_array_equal(a, b[0])
