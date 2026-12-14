@@ -119,6 +119,19 @@ class LightningDecelRequest:
     return self.active
 
 
+# Stock ACC drive set AccStopStat_B_Rq at 0.31-0.38 m/s; sending it from ~3 m/s on sign stops coincided with the worst friction re-bites
+LIGHTNING_STOP_BIT_SPEED = .4  # m/s
+
+
+class LightningStopBit:
+  def __init__(self):
+    self.active = False
+
+  def update(self, stopping: bool, v_ego: float, standstill: bool) -> bool:
+    self.active = stopping and (self.active or standstill or v_ego < LIGHTNING_STOP_BIT_SPEED)
+    return self.active
+
+
 def apply_creep_compensation(accel: float, v_ego: float, car_fingerprint: str, *, standstill: bool, stopping: bool) -> float:
   if car_fingerprint in (CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_LIGHTNING_MK1) and not (standstill and stopping):
     return accel
@@ -169,6 +182,7 @@ class CarController(CarControllerBase):
     self.apply_lka_curvature_last = 0.
     self.stop_profile = LightningStopProfile() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
     self.decel_request = LightningDecelRequest() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
+    self.stop_bit = LightningStopBit() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
 
   def update(self, CC, CS, now_nanos):
     can_sends = []
@@ -343,8 +357,12 @@ class CarController(CarControllerBase):
         # Stock ACC sends the raw request here; panda accepts only -2.0..3.5 or the -5.0 inactive value.
         accel_pred = float(np.clip(gas if gas > 0. else accel, LIGHTNING_ACCEL_PRED_MIN, ACCEL_MAX_TAKEOFF))
 
+      stop_bit = stopping
+      if self.stop_bit is not None:
+        stop_bit = self.stop_bit.update(stopping, CS.out.vEgo, CS.out.standstill)
+
       # TODO: look into using the actuators packet to send the desired speed
-      can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stopping, self.brake_request,
+      can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stop_bit, self.brake_request,
                                               v_ego_kph=V_CRUISE_MAX, accel_pred=accel_pred, decel_request=decel_request))
 
       self.accel = accel
