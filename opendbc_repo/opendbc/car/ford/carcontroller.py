@@ -43,11 +43,11 @@ LIGHTNING_STOP_RELEASE_JERK = 1.5  # m/s^3
 LIGHTNING_STOP_APPLY_JERK = 3.  # m/s^3
 # Below ~4 mph regen hands over to friction; easing the request there makes friction let go as creep torque comes in.
 LIGHTNING_STOP_HANDOVER_SPEED = 1.8  # m/s
-# Minimum decel by speed: the driver's manual finish holds ~1.65 to 2 mph and eases below 1 mph
-LIGHTNING_STOP_FINISH = ((0., .45, .9, LIGHTNING_STOP_HANDOVER_SPEED), (1., 1.2, 1.3, 1.3))
+# Minimum decel by speed. Friction takes over below ~4.5 mph (stock ACC too, finishing at 0.3-0.5)
+LIGHTNING_STOP_FINISH = ((0., .45, .9, LIGHTNING_STOP_HANDOVER_SPEED), (.7, .9, 1., 1.))
 LIGHTNING_STOP_TAPER_SPEED = .45  # m/s
 # At 1 mph, decel of 1.73 or less never tripped the ABS soft-stop release; 2.4 always did
-LIGHTNING_STOP_HANDOVER_MAX_DECEL = 1.65
+LIGHTNING_STOP_HANDOVER_MAX_DECEL = 1.3
 LIGHTNING_STOP_MAX_DECEL = 2.
 LIGHTNING_ACCEL_PRED_MIN = -2.
 

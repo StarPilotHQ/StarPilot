@@ -28,7 +28,7 @@ QUEUE_CLEAR_M = 5.0
 QUEUE_SIGN_RECENT_NS = 10_000_000_000
 QUEUE_MAX_SPEED_MPS = 6.0
 # Median speed (m/s) by distance to the stop (m) over 14 of the Lightning driver's manual sign and light stops
-LIGHTNING_APPROACH = ((6., 10., 20., 30., 50., 75., 100., 150.), (4.4, 5.85, 8.1, 9.9, 12.3, 14.0, 15.2, 19.0))
+LIGHTNING_APPROACH = ((6., 10., 20., 30., 50., 75., 100., 150.), (4.0, 5.5, 8.1, 9.9, 12.3, 14.0, 15.2, 19.0))
 PROFILE_TAIL_DECEL = .76
 # The model's stop reads 7-21 m long at signs and 0-10 m long at lights on the Lightning
 LIGHTNING_HORIZON_BIAS_M = 8.

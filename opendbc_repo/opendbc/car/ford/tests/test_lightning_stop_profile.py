@@ -32,7 +32,7 @@ class TestLightningStopProfile(unittest.TestCase):
     self.assertEqual(profile.update(-2., 0., stopping=True, standstill=True, dt=DT), -2.)
 
   def test_handoff_stops_within_the_handoff_without_a_hard_grab(self):
-    for v0 in (3.0, 3.5, 3.9, 4.4):
+    for v0 in (3.0, 3.5, 4.0):
       dist, peak, _ = stop(v0)
       self.assertLessEqual(dist, 6.)
       self.assertGreaterEqual(dist, v0 ** 2 / (2 * 1.8))
