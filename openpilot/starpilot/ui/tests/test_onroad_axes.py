@@ -510,6 +510,37 @@ class TestOnroadAxes(unittest.TestCase):
     sm['selfdriveState'].experimentalMode = False
     self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
 
+  def test_aol_lead_preview_bridges_plan_gaps_without_renewing_on_generic_slowdown(self):
+    sm = self.ui.sm
+    sm['selfdriveState'].experimentalMode = True
+    sm['selfdriveState'].enabled = False
+    sm['carControl'].latActive = True
+    sidebar = MiciSidebarWidgets(Mock())
+
+    def cue(ms, source, lag=0, stop=False, stale=False):
+      now = NOW + ms * 1_000_000
+      sm.put('modelV2', NS(action=NS(shouldStop=stop, desiredAcceleration=-0.4)))
+      sm.put('longitudinalPlan', NS(aTarget=-0.5, hasLead=source == 'lead0', shouldStop=False,
+                                   longitudinalPlanSource=source, modelMonoTime=now - lag * 1_000_000))
+      for service in sm.logMonoTime:
+        sm.logMonoTime[service] = now
+        sm.recv_time[service] = now / 1e9
+      if stale:
+        sm.logMonoTime["longitudinalPlan"] -= 101_000_000
+      return sidebar._cue_name(self.adapter.build(ShellMode.ONROAD, now_ns=now).onroad)
+
+    self.assertEqual(cue(0, 'lead0', 50), 'slowdown')
+    self.assertEqual(cue(20, 'lead0'), 'lead')
+    self.assertEqual(cue(70, 'lead0', 50), 'lead')
+    self.assertEqual(cue(120, 'e2e'), 'lead')
+    self.assertEqual(cue(270, 'e2e'), 'slowdown')
+    self.assertEqual(cue(300, 'lead0'), 'lead')
+    self.assertEqual(cue(310, 'lead0', stop=True), 'stop')
+    self.assertEqual(cue(320, 'e2e'), 'slowdown')
+    self.assertEqual(cue(330, 'lead0'), 'lead')
+    self.assertEqual(cue(440, 'e2e', stale=True), 'slowdown')
+    self.assertEqual(cue(450, 'e2e'), 'slowdown')
+
   def test_end_to_end_sidebar_previews_curve_candidate_in_aol(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     sm = self.ui.sm

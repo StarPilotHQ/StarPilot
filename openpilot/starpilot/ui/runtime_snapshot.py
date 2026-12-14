@@ -371,6 +371,7 @@ class RuntimeSnapshotAdapter:
     self._curve_curvature = CurvatureDisplay()
     self._manual_curve_stamp: tuple[int, int] | None = None
     self._manual_curve_ahead = False
+    self._preview_lead = None
     self._traffic_settings = ConditionalSettingsOwner(ui_state.params)
     self._traffic_context_ns: int | None = None
     self._traffic_map_fingerprint: str | None = None
@@ -915,6 +916,18 @@ class RuntimeSnapshotAdapter:
         self._manual_curve_stamp = stamp
       if self._manual_curve_ahead:
         e2e_preview_slowdown = 'Curve'
+    # In AOL the model can advance before its plan, or briefly switch sources.
+    # Only a confirmed lead can start or renew this display-only grace period.
+    previous_lead, self._preview_lead = self._preview_lead, None
+    if (e2e_preview_slowdown in ("Lead vehicle", "Slowing") and known_axes and aol_active
+        and not getattr(display_selfdrive, 'enabled', True) and alert.size != AlertSize.FULL
+        and current_message(sm, 'longitudinalPlan', now_ns, after_frame=after) is not None):
+      if e2e_preview_slowdown == "Lead vehicle":
+        self._preview_lead = drive_key, now_ns
+      elif (previous_lead is not None and previous_lead[0] == drive_key
+            and 0 <= now_ns - previous_lead[1] < 250_000_000):
+        e2e_preview_slowdown = "Lead vehicle"
+        self._preview_lead = previous_lead
     e2e_slowdown = None
     if (e2e_mode and
         display_long_active and not longitudinal_overridden and display_plan is not None):
