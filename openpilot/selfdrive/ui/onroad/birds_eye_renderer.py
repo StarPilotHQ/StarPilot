@@ -1348,6 +1348,7 @@ class BirdsEyeRenderer(Widget):
     self._camera_time = None
     self._eased: dict[str, tuple[float, float]] = {}
     self._fused: tuple = (None, None, None)
+    self._map_reach: dict = {}
     self._blended: tuple = (None, None, None)
     self._map_placed: list = []
     from openpilot.starpilot.render_objects.timings import Receiver
@@ -2220,11 +2221,25 @@ class BirdsEyeRenderer(Widget):
     from openpilot.starpilot.ui.birds_eye_map import to_car
     parts = [np.empty((0, 2, 2))]
     for anchor, pose in self._map_placed:
-      if len(anchor.segments):
-        segments = to_car(anchor.segments.reshape(-1, 2), *pose, *self._map_shift).reshape(-1, 2, 2)
+      if len(near := self._reach_segments(anchor, pose, reach)):
+        segments = to_car(near.reshape(-1, 2), *pose, *self._map_shift).reshape(-1, 2, 2)
         x, y = segments[..., 0], segments[..., 1]
         parts.append(segments[(x.max(axis=1) > -20.0) & (x.min(axis=1) < reach) & (np.abs(y).min(axis=1) < reach)])
     return np.concatenate(parts)
+
+  def _reach_segments(self, anchor, pose, reach: float) -> np.ndarray:
+    """A tile's segments that can lie within reach of the car, re-selected only after it moves MAP_NEAR_STEP."""
+    held = self._map_reach.get(id(anchor))
+    if (held is None or held[0] is not anchor or held[3] < reach or
+        abs(held[1] - pose[0]) + abs(held[2] - pose[1]) > MAP_NEAR_STEP):
+      segments = anchor.segments
+      span = max(reach, 20.0) + 2 * MAP_NEAR_STEP + MAP_MATCH_Y
+      lo, hi = segments.min(axis=1), segments.max(axis=1)
+      car = np.array(pose[:2])
+      held = (anchor, pose[0], pose[1], span - MAP_NEAR_STEP - MAP_MATCH_Y, segments[np.all((lo - span < car) & (car < hi + span), axis=1)])
+      self._map_reach = {k: v for k, v in self._map_reach.items() if any(v[0] is a for a, _ in self._map_placed)}
+      self._map_reach[id(anchor)] = held
+    return held[4]
 
   def _road_handoff(self, reach, share):
     """End the straight camera overlay at a confirmed T. Keep the mapped junction underneath."""

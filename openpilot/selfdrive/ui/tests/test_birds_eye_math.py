@@ -950,3 +950,24 @@ def test_object_cars_batch_matches_the_per_face_fans():
   np.testing.assert_allclose(positions[:, :2], np.array(want_points), atol=1e-4)
   assert not positions[:, 2].any()
   np.testing.assert_array_equal(colors, np.array(want_colors, dtype=np.uint8))
+
+
+def test_fusion_road_segments_only_transform_the_tile_lines_near_the_car():
+  view, _ = _renderer_with_scene()
+  ys = np.arange(-2000.0, 2000.0, 10.0)
+  segments = np.stack([np.stack([ys, np.full_like(ys, 3.0)], axis=1), np.stack([ys + 10.0, np.full_like(ys, 3.0)], axis=1)], axis=1)
+  anchor = SimpleNamespace(segments=segments)
+  view._map_placed = [(anchor, (0.0, 0.0, 0.0))]
+  view._map_shift = (1.5, 0.02)
+  near = view._road_segments(150.0)
+  held = view._map_reach[id(anchor)][4]
+  assert len(held) < len(segments) / 5
+  from openpilot.starpilot.ui.birds_eye_map import to_car
+  every = to_car(segments.reshape(-1, 2), 0.0, 0.0, 0.0, *view._map_shift).reshape(-1, 2, 2)
+  x, y = every[..., 0], every[..., 1]
+  want = every[(x.max(axis=1) > -20.0) & (x.min(axis=1) < 150.0) & (np.abs(y).min(axis=1) < 150.0)]
+  np.testing.assert_allclose(near, want)
+  view._map_placed = [(anchor, (5.0, 0.0, 0.0))]
+  view._road_segments(150.0)
+  assert view._map_reach[id(anchor)][4] is held, 'a 5 m move keeps the selection'
+
