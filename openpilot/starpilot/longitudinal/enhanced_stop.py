@@ -39,11 +39,14 @@ class StopTune:
   low_speed_hold_mps: float | None = None
   distance_control: bool = False
   distance_handoff: bool = False
+  model_dashboard_sign_distance: bool = False
 
 
 def vehicle_tune(fingerprint: str) -> StopTune:
   if fingerprint in ('HYUNDAI_IONIQ_6', 'HYUNDAI_IONIQ_5_PE'):
     return StopTune(distance_control=True)
+  if fingerprint == 'KIA_CARNIVAL_HEV_4TH_GEN':
+    return StopTune(model_dashboard_sign_distance=True)
   if fingerprint == 'TOYOTA_CAMRY_TSS2':
     return StopTune(handoff_m=4.5, distance_bias_m=6.0)
   if fingerprint == 'HYUNDAI_ELANTRA_2021':
@@ -163,8 +166,8 @@ class EnhancedStop:
       self.vision_samples += 1
       self.vision_distance = vision if self.vision_distance is None else (
         self.vision_distance + (vision - self.vision_distance) / self.vision_samples)
-    if frame.dashboard_sign or frame.sign and self.vision_distance is None:
-      self.dash_distance = SIGN_SEED_M if self.dash_distance is None else min(self.dash_distance, SIGN_SEED_M)
+    if self.dash_distance is None and (frame.dashboard_sign or frame.sign and self.vision_distance is None):
+      self.dash_distance = SIGN_SEED_M
     if frame.sign or vision is not None:
       self.sign_evidence_ns = now
     estimates = [value for value in (self.dash_distance, self.vision_distance) if value is not None]
@@ -409,6 +412,11 @@ class EnhancedStop:
         terminal_distance = self.distance
         if sign_estimate is not None and (self.sign_confirmed or frame.sign and available and horizon < SIGN_MODEL_AGREE_M):
           sign_distance = min(sign_estimate, cap)
+          if (tune.model_dashboard_sign_distance and frame.dashboard_sign and self.vision_distance is None and
+              self.queue_line is None and (sign_path or model_path) and
+              not (self.sign_distance_committed or self.stop_requested or frame.model_should_stop)):
+            # The dashboard flag carries no range. Preserve the qualified model approach at sign handoff.
+            self.dash_distance = sign_distance = max(sign_distance, min(terminal_distance, SIGN_MODEL_AGREE_M))
           vision_handoff = (tune.distance_control and was_model_approach and not self.sign_distance_committed and
                             self.vision_distance is not None and self.dash_distance is None and self.queue_line is None and
                             offset_ft == 0 and tune.distance_bias_m == 0. and

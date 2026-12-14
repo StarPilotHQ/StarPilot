@@ -15,6 +15,35 @@ def frame(tick, **changes):
 
 
 class ForceStopTests(unittest.TestCase):
+  def test_carnival_dashboard_sign_preserves_model_approach(self):
+    tune = vehicle_tune('KIA_CARNIVAL_HEV_4TH_GEN')
+    carnival, stock = EnhancedStop(), EnhancedStop()
+    for tick in range(11):
+      sample = frame(tick, horizon_m=55.)
+      self.assertEqual(carnival.step(sample, tune), stock.step(sample, vehicle_tune('OTHER')))
+
+    sample = frame(11, horizon_m=48., sign=True, dashboard_sign=True)
+    plan = carnival.step(sample, tune)
+    self.assertGreater(plan.tracked_distance_m, stock.step(sample, vehicle_tune('OTHER')).tracked_distance_m)
+    self.assertLessEqual(plan.tracked_distance_m, sample.horizon_m)
+
+    farther = carnival.step(frame(12, horizon_m=49., sign=True, dashboard_sign=True), tune)
+    self.assertLess(farther.tracked_distance_m, plan.tracked_distance_m)
+    held = carnival.step(frame(13, speed_mps=0., standstill=True, sign=True, dashboard_sign=True), tune)
+    self.assertTrue(held.should_stop and held.manual_hold)
+    self.assertFalse(carnival.step(frame(14, pedal_override=True), tune).forcing)
+
+  def test_carnival_dashboard_sign_preserves_urgent_and_ranged_stops(self):
+    tune = vehicle_tune('KIA_CARNIVAL_HEV_4TH_GEN')
+    standard = vehicle_tune('OTHER')
+    for changes in ({'model_should_stop': True}, {'vision_distance_m': 13.},
+                    {'lead_present': True, 'lead_distance_m': 18.}):
+      with self.subTest(changes=changes):
+        carnival, stock = EnhancedStop(), EnhancedStop()
+        for tick in range(20):
+          sample = frame(tick, horizon_m=48., sign=True, dashboard_sign=True, **changes)
+          self.assertEqual(carnival.step(sample, tune), stock.step(sample, standard))
+
   def test_negative_offset_keeps_the_cold_approach_obstacle(self):
     for vehicle in ['OTHER','HYUNDAI_IONIQ_6']:
       plan = EnhancedStop().step(frame(0,speed_mps=8.,horizon_m=10.),vehicle_tune(vehicle),-20)
