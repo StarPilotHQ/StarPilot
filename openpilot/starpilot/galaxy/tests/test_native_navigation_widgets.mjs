@@ -27,8 +27,8 @@ print(json.dumps(documents))
 `], { encoding: "utf8" }))
 for (const document of signalEdges) assert.equal(validDocument(document, data.metadata), true)
 assert.equal(validSnapshot(data), true)
-assert.equal(data.document.version, 20)
-for (const version of [9, 10, 15, 16, 17, 18, 19]) {
+assert.equal(data.document.version, 21)
+for (const version of [9, 10, 15, 16, 17, 18, 19, 20]) {
   assert.equal(validSnapshot({ ...data, document: { ...data.document, version } }), false)
   assert.equal(validSnapshot({ ...data, defaults: { ...data.defaults, version } }), false)
 }
@@ -75,7 +75,7 @@ vm.setSpeedDisplay('max')
 const maxWidget = vm.renderWidgets.find(widget => widget.id === 'current_speed')
 assert.deepEqual(maxWidget.outline, { x: 2 - 296, y: 5 - 23, width: 404, height: 194 })
 assert.deepEqual(maxWidget.hitBands, [maxWidget.outline])
-const pendingSpeed = LayoutWidgetPreview.computed.sprite.call({ widget: maxWidget, art: speedArt })
+const pendingSpeed = LayoutWidgetPreview.computed.sprite.call({ widget: maxWidget, sheet: LayoutWidgetPreview.computed.sheet.call({ art: speedArt }) })
 assert.equal(vm.layout.current_speed.x + pendingSpeed.offsetX, layoutsBeforeHide.current_speed.x + 4)
 assert.equal(vm.layout.current_speed.y + pendingSpeed.offsetY, layoutsBeforeHide.current_speed.y + 7)
 vm.state.art = previousArt
@@ -97,7 +97,7 @@ for (const choice of ['max', 'both', 'speed', 'both', 'max', 'both']) {
   vm.setSpeedDisplay(choice)
   const widget = vm.renderWidgets.find(item => item.id === 'current_speed')
   const art = { url: 'preview', sprites: { sprites: { current_speed: sprite } } }
-  const pending = LayoutWidgetPreview.computed.sprite.call({ widget, art })
+  const pending = LayoutWidgetPreview.computed.sprite.call({ widget, sheet: LayoutWidgetPreview.computed.sheet.call({ art }) })
   assert.equal(vm.layout.current_speed.x + pending.offsetX, before.x + sprite.offsetX)
   assert.equal(vm.layout.current_speed.y + pending.offsetY, before.y + sprite.offsetY)
 }

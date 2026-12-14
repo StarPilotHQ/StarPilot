@@ -81,7 +81,7 @@ def test_v12_portrait_upgrade_preserves_preferences_and_is_idempotent():
   before = copy.deepcopy(old)
   updated = validate_document(old)
   expected = copy.deepcopy(old)
-  expected['version'] = 20
+  expected['version'] = 21
   expected['layouts']['large']['cruise_limits'] = default_document()['layouts']['large']['cruise_limits']
   expected['layouts']['compact']['speed_limit'].update(x=314, y=10)
   assert old == before and updated == expected
@@ -133,7 +133,7 @@ def test_v13_notice_upgrade_preserves_preferences_and_only_moves_a_conflicting_s
   before = copy.deepcopy(old)
   updated = validate_document(old)
   expected = copy.deepcopy(old)
-  expected['version'] = 20
+  expected['version'] = 21
   expected['layouts']['compact']['speed_limit']['y'] = min(sign_y, 10)
   assert old == before and updated == expected
   assert validate_document(updated) == updated
@@ -220,7 +220,7 @@ def test_v7_speed_layout_migration_is_bounded_non_mutating_and_idempotent():
   original = copy.deepcopy(document)
   migrated = validate_document(document)
   assert document == original
-  assert migrated['version'] == 20 and validate_document(migrated) == migrated
+  assert migrated['version'] == 21 and validate_document(migrated) == migrated
   assert migrated['layouts']['large']['cruise_limits']['x'] == 1510
   assert migrated['layouts']['large']['current_speed'] == original['layouts']['large']['current_speed']
   assert migrated['layouts']['large']['cem_gauge'] == {'x': 56, 'y': 536, 'enabled': True}
@@ -249,7 +249,7 @@ def test_v8_restores_only_compact_speed_defaults_and_preserves_customizations(cu
   original = copy.deepcopy(document)
   migrated = validate_document(document)
   assert document == original
-  assert migrated['version'] == 20 and validate_document(migrated) == migrated
+  assert migrated['version'] == 21 and validate_document(migrated) == migrated
   assert migrated['layouts']['large'] == document['layouts']['large']
   assert migrated['widgetColors'] == document['widgetColors']
   assert migrated['widgetOrder'] == document['widgetOrder']
@@ -290,7 +290,7 @@ def test_v8_layout_without_rails_preserves_customizations():
   original = copy.deepcopy(document)
   migrated = validate_document(document)
   assert document == original
-  assert migrated['version'] == 20 and validate_document(migrated) == migrated
+  assert migrated['version'] == 21 and validate_document(migrated) == migrated
   assert migrated['layouts']['large'] == original['layouts']['large']
   assert migrated['layouts']['compact']['speed_limit'] == default_document()['layouts']['compact']['speed_limit']
   assert migrated['palette'] == original['palette']
@@ -404,7 +404,7 @@ def test_v3_layout_migrates_wheel_size_without_changing_saved_placement_or_color
   for profile in ("large", "compact"):
     del document["layouts"][profile]["steering_wheel"]["size"]
   migrated = validate_document(document)
-  assert migrated["version"] == 20
+  assert migrated["version"] == 21
   assert migrated["palette"] == document["palette"]
   assert migrated["layouts"]["large"]["steering_wheel"] == {"x": 1300, "y": 100, "enabled": False, "size": 192}
   assert migrated["layouts"]["compact"]["steering_wheel"] == {"x": 90, "y": 130, "enabled": True, "size": 50}
@@ -442,7 +442,7 @@ def test_pre_action_saved_layout_migrates_without_losing_positions_or_palette(re
 def test_duplicate_key_cannot_apply_otherwise_valid_placement():
   document = default_document()
   document["layouts"]["large"]["current_speed"]["x"] = 100
-  raw = json.dumps(document).replace('"version": 20', '"version": 11, "version": 11').encode()
+  raw = json.dumps(document).replace('"version": 21', '"version": 11, "version": 11').encode()
   with patch("openpilot.starpilot.ui.onroad_customization.read_saved", return_value=(raw, True)):
     assert read_customization(Mock()) == default_document()
 
@@ -459,7 +459,7 @@ def test_v9_large_sign_migration_preserves_customizations_and_clamps_bottom_edge
   before = deepcopy(old)
   updated = validate_document(old)
   assert old == before
-  assert updated['version'] == 20
+  assert updated['version'] == 21
   assert updated['layouts']['large']['cruise_limits']['y'] == 1050 - CARD_HEIGHT - (SOURCE_ROW_HEIGHT if sources else 0)
   assert updated['layouts']['compact'] == before['layouts']['compact']
   assert validate_document(updated) == updated
@@ -710,7 +710,7 @@ def test_v1_palette_positions_and_visibility_migrate_without_mutating_source():
   original = copy.deepcopy(old)
   result = decode_document(json.dumps(old).encode())
   assert old == original
-  assert result['version'] == 20
+  assert result['version'] == 21
   assert result['palette'] == old['palette']
   for profile, layout in old['layouts'].items():
     for key, position in layout.items():
@@ -1253,3 +1253,36 @@ def test_big_speed_widget_box_follows_its_show_choice(centered, x, hidden_x):
   document["showMaxSpeed"] = False
   document["layouts"]["large"]["current_speed"]["x"] = right - 360
   assert validate_document(document)["layouts"]["large"]["current_speed"]["x"] == right - 360
+
+
+@pytest.mark.parametrize('x,y,expected_x', [(116, 161, 146), (115, 161, 115), (116, 162, 116), (75, 168, 75)])
+def test_redshift_saved_torque_default_moves_once(x, y, expected_x):
+  old = default_document()
+  old['version'] = 20
+  old['layouts']['compact']['torque_bar'].update(x=x, y=y, enabled=False)
+  migrated = decode_document(json.dumps(old).encode())
+  assert migrated['layouts']['large'] == old['layouts']['large']
+  torque = migrated['layouts']['compact']['torque_bar']
+  assert torque == {'x': expected_x, 'y': y, 'enabled': False}
+  torque.update(x=116, y=161)
+  assert decode_document(json.dumps(migrated)) == migrated
+
+
+@pytest.mark.parametrize('x,y,centered,expected', [
+  (640, 30, False, (88, 85)), (641, 30, False, (641, 30)), (640, 31, False, (640, 31)),
+  (640, 30, True, (640, 30)), (640, 85, True, (640, 85)),
+])
+def test_redshift_saved_speed_default_moves_once(x, y, centered, expected):
+  old = default_document()
+  old['version'] = 20
+  if centered:
+    old['centerSpeedDisplay'] = True
+  old['reduceMotion'] = True
+  old['layouts']['large']['current_speed'].update(x=x, y=y, enabled=False, scale=110, opacity=37)
+  old['widgetColors']['large']['current_speed'] = {'text': '#ABCDEF80'}
+  migrated = decode_document(json.dumps(old))
+  old['version'] = 21
+  old['layouts']['large']['current_speed'].update(x=expected[0], y=expected[1])
+  assert migrated == old
+  migrated['layouts']['large']['current_speed'].update(x=640, y=30)
+  assert decode_document(json.dumps(migrated)) == migrated
