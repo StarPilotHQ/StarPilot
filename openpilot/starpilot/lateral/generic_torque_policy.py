@@ -40,7 +40,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     self.sienna_ramp = (FirstOrderFilter(0.0, .08, self.dt) if cp.carFingerprint == TOYOTA.TOYOTA_SIENNA
                         and legacy_advert_filter.enabled(cp) else None)
     self.sienna_demand = None
-    self.prius_path = (FirstOrderFilter(0., .48, self.dt, initialized=False)
+    self.prius_path = (FirstOrderFilter(0., .18, self.dt, initialized=False)
                        if cp.carFingerprint == TOYOTA.TOYOTA_PRIUS_TSS2 else None)
     self.prius_demand = None
     self.prius_center_weight = 0.
@@ -89,8 +89,8 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
       self.feedback_scale = 1. - .55 * crawl - .28 * highway
       return threshold, scale * (1. - .64 * crawl - .52 * highway)
     if self.prius_demand is not None:
-      self.feedback_scale = 1. - .35 * self.prius_center_weight
-      return threshold, scale * (1. - .45 * self.prius_center_weight)
+      self.feedback_scale = 1. - .45 * self.prius_center_weight
+      return threshold, scale * (1. - .55 * self.prius_center_weight)
     if self.ram_demand is not None:
       demand = max(self.ram_demand, abs(setpoint))
       center = interp(speed, (8., 12.), (0., 1.)) * interp(demand, (.20, .85), (1., 0.))
@@ -126,7 +126,9 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     smoothed = path.update(demand)
     if demand * smoothed <= 0.:
       smoothed = 0.
-    return float(value + weight * clip_scalar(smoothed - demand, -.14, .14))
+    # Anticipate path changes and damp measured rack motion without further delaying the path.
+    motion_correction = clip_scalar(.25 * jerk - .32 * self.measurement_filter.x, -.12, .12)
+    return float(value + weight * (clip_scalar(smoothed - demand, -.14, .14) + motion_correction))
 
   def feedforward(self, value, setpoint, jerk, speed):
     if not self.sportage_shallow_highway:
