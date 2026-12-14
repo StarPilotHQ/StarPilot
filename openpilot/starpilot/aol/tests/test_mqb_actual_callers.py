@@ -43,7 +43,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
                                                                startup_probe_denials=False, startup_stall=None, startup_stall_mode='frozen',
                                                                startup_floor_dip=False, cancel_delivery_delay=0, brake_delivery_delay=0, rushed_start=False,
                                                                heartbeat_after_can=False, brake_in_reverse=False, startup_brake=False,
-                                                               startup_pcm_refresh=False, forward_camera=False, esc_case=None):
+                                                               startup_pcm_refresh=False, forward_camera=False, esc_case=None, selector_case=None):
   pq = candidate == CAR.VOLKSWAGEN_SHARAN_MK2
   with ExitStack() as cleanup:
     cleanup.enter_context(OpenpilotPrefix())
@@ -184,6 +184,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
     floor_vetoes_checked = False
     reverse_event_vetoes_checked = False
     cancel_join_vetoes_checked = False
+    selector_recovered = False
     startup_brake_tick = None
     startup_brake_ticks = 27
     for tick in range(120):
@@ -204,10 +205,16 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       startup_braking = startup_brake_tick is not None and tick < startup_brake_tick + startup_brake_ticks
       brake = (startup_braking or ((60 if early_brake else 65) <= tick < 75 and not (startup_floor_dip or startup_brake)) or
                (brake_held_engagement and tick < 29) or (reverse_boot and not reverse_unbraked and tick < 40) or
-               (brake_in_reverse and 91 <= tick < 94))
+               (brake_in_reverse and 91 <= tick < 94) or (selector_case == 'transition_belt' and 44 <= tick < 81))
       reverse = 85 <= tick < 95 or (reverse_boot and tick < 35)
       if route2c_start:
         reverse = 20 <= tick < 35 or 85 <= tick < 95
+      raw_selector = 6 if reverse else 8
+      if selector_case is not None and tick >= 44:
+        raw_selector = (0 if selector_case == 'unpreceded' else 7 if tick < 46 else 6 if tick < 51 else
+                        15 if selector_case == 'fault' else 0 if selector_case == 'persistent' or tick < 55 else
+                        5 if tick < 70 else 6 if tick < 81 else 8)
+
       ordinary = engage_on_set and 21 <= tick < (55 if cruise_cancel else 65)
       startup_steering = (route2c_start and 30 <= tick < 40) or (startup_pcm_refresh and 33 <= tick < 39)
       traction_override = esc_case in ('active_override', 'active_override_fault') and 42 <= tick < 51
@@ -221,14 +228,14 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
         'Motor_20': {'MO_Fahrpedalrohwert_01': 20 if traction_override or cancel_override and 48 <= tick < 65 else 0},
         'Motor_14': {'MO_Fahrer_bremst': int(brake), 'MO_Kuppl_schalter': 0},
         'ESP_05': {'ESP_Fahrer_bremst': int(brake)},
-        'Gateway_73': {'GE_Fahrstufe': 6 if reverse else 8},
+        'Gateway_73': {'GE_Fahrstufe': raw_selector},
         'Gateway_72': {'BCM1_Rueckfahrlicht_Schalter': int(reverse)},
         'Motor_EV_01': {'MO_Waehlpos': 3 if reverse else 5},
         'ESP_19': dict.fromkeys(('ESP_VL_Radgeschw_02', 'ESP_VR_Radgeschw_02', 'ESP_HL_Radgeschw_02', 'ESP_HR_Radgeschw_02'),
                                       (72 if tick < 12 else 0 if tick < 20 else 1 if tick < 24 else 2 if tick < 46 else 72) if creep_start else
                                       0 if (stop_and_resume and 45 <= tick < 56) or (brake_held_engagement and tick < 30) else
                                       0 if parked_boot and tick < 30 else 2 if cold_creep else 16 if manual_speed_withdrawal and 45 <= tick < 65 else 72),
-        'Airbag_02': {'AB_Gurtschloss_FA': 0 if 105 <= tick < 111 else 3},
+        'Airbag_02': {'AB_Gurtschloss_FA': 0 if 105 <= tick < 111 or selector_case == 'transition_belt' and 40 <= tick < 81 else 3},
         'GRA_ACC_01': {'GRA_Abbrechen': int(cruise_cancel and tick == 55), 'GRA_Hauptschalter': int(not main_cycle or not 45 <= tick < 50),
                        'GRA_Tip_Setzen': int(esc_case == 'disabled' and tick == 48 or
                                             engage_on_set and (tick in (20, 50) if creep_start else tick == 20))},
@@ -384,6 +391,26 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
             'authority_message': card.pm.messages['starpilotCarState'].as_builder() if 'starpilotCarState' in card.pm.messages else None,
             'companion': 'starpilotCarState' in card.pm.messages,
             'timeout': stalled and startup_stall_mode == 'frozen-timeout'} if startup_stall is not None else {}))
+      if selector_case is not None:
+        if tick == 43:
+          assert command.latActive and permission == 1
+        if 44 <= tick < 81:
+          assert not command.latActive and not command.longActive and not axis.desiredLateral and not axis.desiredLongitudinal
+        if selector_case in ('transition', 'transition_belt'):
+          if 51 <= tick < 55:
+            assert state.gearShifter == structs.CarState.GearShifter.neutral
+          if 44 <= tick <= 80:
+            assert require_value(card.aol_card_intent).allowed_latch, (tick, state.gearShifter, card.aol_card_intent.latch_clear_reason)
+          if 81 <= tick <= 101:
+            assert not command.longActive
+            selector_recovered |= command.latActive and permission == 1
+          if tick == 101:
+            assert selector_recovered
+            return
+        elif tick == (47 if selector_case == 'unpreceded' else 54 if selector_case == 'fault' else 66):
+          assert state.gearShifter == structs.CarState.GearShifter.unknown
+          assert not require_value(card.aol_card_intent).allowed_latch
+          return
       if esc_case is not None:
         if tick == 44:
           assert command.latActive and permission & 1
@@ -663,6 +690,15 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
       assert any(long_commands[50:65] if creep_start else long_commands[35:60])
     else:
       assert not any(long_commands)
+
+
+@pytest.mark.parametrize('alpha,offset,selector_case', (
+  (False, 0, 'transition'), (True, 4, 'transition'), (False, 0, 'transition_belt'),
+  (False, 0, 'persistent'), (True, 0, 'fault'), (False, 0, 'unpreceded'),
+))
+def test_mqb_selector_never_commands_in_non_drive(alpha, offset, selector_case):
+  test_mqb_full_engagement_brake_reverse_drive_actual_callers(
+    'automatic', alpha, offset, False, False, selector_case=selector_case)
 
 
 @pytest.mark.parametrize('gearbox,alpha,esc_case', (

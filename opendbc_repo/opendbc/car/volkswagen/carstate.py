@@ -3,10 +3,13 @@ from opendbc.can import CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.volkswagen.stock_aol import qualified as stock_mqb_qualified
+from opendbc.car.volkswagen.long_aol import qualified as long_mqb_qualified
 from opendbc.car.volkswagen.values import DBC, CanBus, NetworkLocation, TransmissionType, GearShifter, \
                                                       CarControllerParams, VolkswagenFlags
 
 ButtonType = structs.CarState.ButtonEvent.Type
+MQB_SELECTOR_TRANSITION_NS = 120_000_000
 
 
 class CarState(CarStateBase):
@@ -26,6 +29,8 @@ class CarState(CarStateBase):
     self.acc_type = 0
     self.travel_assist_available = False
     self.curvature_meas = 0.
+    self.mqb_non_drive_selector_ns = 0
+    self.mqb_selector_transition_ns = 0
 
   def update_button_enable(self, buttonEvents: list[structs.CarState.ButtonEvent]):
     if not self.CP.pcmCruise:
@@ -68,6 +73,26 @@ class CarState(CarStateBase):
     else:
       return self.update_mqb(pt_cp, cam_cp, ext_cp)
 
+  def mqb_automatic_gear(self, parser):
+    raw = parser.vl["Gateway_73"]["GE_Fahrstufe"]
+    stamp = parser.ts_nanos["Gateway_73"]["GE_Fahrstufe"]
+    now = parser.last_nonempty_nanos
+    if parser.bus_timeout or not 0 < stamp <= now < stamp + MQB_SELECTOR_TRANSITION_NS:
+      self.mqb_non_drive_selector_ns = self.mqb_selector_transition_ns = 0
+    else:
+      for gear in parser.vl_all["Gateway_73"]["GE_Fahrstufe"]:
+        if gear != 0:
+          self.mqb_non_drive_selector_ns = stamp if gear in (5, 6, 7) else 0
+          self.mqb_selector_transition_ns = 0
+        elif not self.mqb_selector_transition_ns and 0 < self.mqb_non_drive_selector_ns <= stamp < self.mqb_non_drive_selector_ns + MQB_SELECTOR_TRANSITION_NS:
+          self.mqb_selector_transition_ns = stamp
+
+    if (raw == 0 and 0 < self.mqb_selector_transition_ns <= now < self.mqb_selector_transition_ns + MQB_SELECTOR_TRANSITION_NS and
+        (stock_mqb_qualified(self.CP, marked_only=True) or long_mqb_qualified(self.CP, marked_only=True))):
+      # Zwischenstellung after P/R/N has no drive authority. Code 15 remains a fault.
+      return GearShifter.neutral
+    return self.parse_gear_shifter(self.CCP.shifter_values.get(raw))
+
   def update_mqb(self, pt_cp, cam_cp, ext_cp) -> structs.CarState:
     ret = structs.CarState()
 
@@ -79,7 +104,7 @@ class CarState(CarStateBase):
       else:
         ret.gearShifter = GearShifter.drive
     else:
-      ret.gearShifter = self.parse_gear_shifter(self.CCP.shifter_values.get(pt_cp.vl["Gateway_73"]["GE_Fahrstufe"], None))
+      ret.gearShifter = self.mqb_automatic_gear(pt_cp)
 
     if self.CP.flags & VolkswagenFlags.KOMBI_PRESENT:
       self.upscale_lead_car_signal = bool(pt_cp.vl["Kombi_03"]["KBI_Variante"])  # Analog vs digital instrument cluster

@@ -66,7 +66,7 @@ from openpilot.starpilot.conditional_mode.projection import paired_clocks_ns
 from openpilot.starpilot.conditional_mode.runtime_settings import (ConditionalSettingsOwner, experimental_requested, read_mode_sources)
 from openpilot.starpilot.conditional_mode.status import settings_fingerprint
 from openpilot.starpilot.feature_runtime import enabled as feature_enabled
-from openpilot.starpilot.car.volkswagen.aol import mqb_esc_off_lateral_only, mqb_esc_state_current
+from openpilot.starpilot.car.volkswagen.aol import known_mqb_park_pause, mqb_esc_off_lateral_only, mqb_esc_state_current
 from openpilot.starpilot.nostalgia import LONGITUDINAL_ONLY_EVENTS, aol_no_entry, paddle_cancel, physical_cancel, saved_enabled as nostalgia_saved_enabled
 from openpilot.starpilot.lateral.low_speed_advisory import LowSpeedAdvisory, advisory_eligible
 from openpilot.starpilot.lateral.lane_change_status_wire import alert_wording, decode as decode_lane_status, fresh_for_model
@@ -2105,7 +2105,8 @@ class SelfdriveD:
     from openpilot.starpilot.car.volkswagen.aol import lateral_immediate_disable
     retained_dm_lateral, lateral_events = lateral_event_context(self, CS, intent, native, now_ns, ordinary_lag)
     reverse_pause = known_reverse_pause(CS, getattr(self, 'car_state_samples', ()))
-    gear_pause = reverse_pause or known_paddle_pause(self.CP, CS, getattr(self, 'car_state_samples', ()))
+    gear_pause = (reverse_pause or known_mqb_park_pause(self.CP, CS, getattr(self, 'car_state_samples', ())) or
+                    known_paddle_pause(self.CP, CS, getattr(self, 'car_state_samples', ())))
     pause_brake_mps = self.aol_settings.pause_brake_mps if self.aol_settings is not None else 0.0
     esc_off_lateral_only = mqb_esc_off_lateral_only(self.CP, CS, intent)
     if esc_off_lateral_only:
@@ -2577,7 +2578,8 @@ class SelfdriveD:
       from openpilot.starpilot.aol.seatbelt import seatbelt_lateral_soft_event_allowed
       from openpilot.starpilot.car.subaru.aol import known_paddle_pause
       reverse_pause = known_reverse_pause(CS, getattr(self, 'car_state_samples', ()))
-      gear_pause = reverse_pause or known_paddle_pause(self.CP, CS, getattr(self, 'car_state_samples', ()))
+      gear_pause = (reverse_pause or known_mqb_park_pause(self.CP, CS, getattr(self, 'car_state_samples', ())) or
+                    known_paddle_pause(self.CP, CS, getattr(self, 'car_state_samples', ())))
       aol_hard_soft_fault = any(event.softDisable and not (
         event.name == EventName.doorOpen or event.name in LONGITUDINAL_ONLY_EVENTS or
         esc_off_lateral_only and event.name == EventName.espDisabled or

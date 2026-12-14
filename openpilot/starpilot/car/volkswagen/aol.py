@@ -23,6 +23,18 @@ def mqb_esc_off_lateral_only(cp, cs, intent):
               mqb_esc_state_current(cp, cs))
 
 
+def known_mqb_park_pause(cp, state, samples=()):
+  gears = structs.CarState.GearShifter
+  states = (state, *(sample for sample, _ in samples))
+  return bool(cp.transmissionType == structs.CarParams.TransmissionType.automatic and
+    any(sample.gearShifter == gears.park for sample in states) and
+    (stock_qualified(cp, marked_only=True) or long_qualified(cp, marked_only=True)) and
+    all(valid for _, valid in samples) and all(
+      sample.canValid and not sample.canTimeout and not sample.doorOpen and
+      sample.gearShifter in (gears.park, gears.reverse, gears.neutral, gears.drive, gears.eco, gears.sport, gears.manumatic)
+      for sample in states))
+
+
 def lateral_output_inhibited(cp, state):
   from openpilot.starpilot.aol.runtime import ordinary_lateral_requested
   return bool(qualified(cp, marked_only=True) and
