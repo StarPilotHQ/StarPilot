@@ -23,6 +23,13 @@ if TYPE_CHECKING:
 MAGIC = b"SPTGPLN1"
 METADATA_TYPES = ("slice", "tuple", "list", "dict", "set", "frozenset", "complex")
 CHRONOS_FORMAT = "sunny_chronos_qcom_v1"
+ROAD_CONTEXT_FORMAT = "sunny_road_context_qcom_v1"
+STANDARD_WARP_SHA256 = (
+  "d776c72125156b5dd3eb59768409401e28c8a52a3a619cd3b9f02c10a156fda6",
+  "580fadf61ded34b4b19f0ba1f5e4b61c0ea489ca34a0952ccf2878593e3f68c4",
+  "a3f13ed12e087817a86afd48b2496c66c4f61a1925065b676b2945e81fabaacd",
+  "44700f3533abb3e65232c8aca46b48384a59218545ed6bb505c5d4762204359b",
+)
 WARP_PART_SIZES = (3699072, 1851239, 7924864, 3964263)
 
 
@@ -48,6 +55,14 @@ class _MetadataUnpickler(pickle.Unpickler):
     if module == "builtins" and name in METADATA_TYPES:
       return getattr(builtins, name)
     raise pickle.UnpicklingError(f"{module}.{name} is not allowed in model metadata")
+
+
+def road_context_release(row: dict) -> ChronosRelease:
+  size = row["artifact_size"]
+  model_size = size - sum(WARP_PART_SIZES)
+  if not 0 < model_size <= 512 * 1024**2:
+    raise ValueError("Invalid road-context plan size")
+  return ChronosRelease(row["artifact_sha256"], size, (model_size, *WARP_PART_SIZES), row["artifact_chunk_count"])
 
 
 def read_part(data):

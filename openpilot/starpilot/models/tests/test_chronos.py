@@ -82,5 +82,7 @@ def test_a_catalog_cached_by_the_previous_build_still_loads_offline():
   with pytest.raises(ModelError):
     validate_manifest(document, online=True)
   document["manifest_version"] = MANIFEST_VERSION - 2
+  assert validate_manifest(document)["chronos"]["artifact_format"] == CHRONOS_FORMAT
+  document["manifest_version"] = MANIFEST_VERSION - 3
   with pytest.raises(ModelError):
     validate_manifest(document)
