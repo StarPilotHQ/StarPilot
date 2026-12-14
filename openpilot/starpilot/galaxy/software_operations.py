@@ -338,7 +338,7 @@ class SoftwareOperations:
     except (OSError, subprocess.SubprocessError):
       return False
 
-  def snapshot(self, *, include_history: bool = True) -> dict:
+  def snapshot(self, *, include_history: bool = True, refresh_vehicle: bool = True) -> dict:
     with self.lock:
       try:
         status = self.status.snapshot()
@@ -348,11 +348,11 @@ class SoftwareOperations:
       current_owner = identity_reader() if callable(identity_reader) else None
       process = current_owner is not None if callable(identity_reader) else self.process.available()
       try:
-        fresh = self.refresh is None or self.refresh() is True
+        fresh = not refresh_vehicle or self.refresh is None or self.refresh() is True
       except (OSError, RuntimeError, ValueError, TypeError):
         fresh = False
       if not fresh:
-        admission = {'allowed': False, 'reason': 'Current vehicle status refresh failed'}
+        admission = {'allowed': False, 'reason': 'Waiting for fresh vehicle status. Update controls are paused.'}
       elif self.context is not None:
         admission = self.context.update_status(self._flag('IsOffroad') is True)
       else:
@@ -396,7 +396,7 @@ class SoftwareOperations:
       if stage == "idle":
         stage = None
       detail = fast["detail"] if fast and active else ""
-      if not active and (status['updater']['failedCount'] or 0) > 0:
+      if not active and not pending and (status['updater']['failedCount'] or 0) > 0:
         stage = 'error'
         detail = (self._param('LastUpdateException', 4096) or 'Updater reported a failure')[:512]
       if not process and not updater_idle:
@@ -649,7 +649,8 @@ class SoftwareOperations:
       self._baseline = baseline if action != "install" else None
       self._request_owner = accepted_owner
       self._started = request_started
-      return self.snapshot(include_history=not metadata_action)
+      # The request has already passed fresh parked admission; don't wait for another sample to acknowledge it.
+      return self.snapshot(include_history=not metadata_action, refresh_vehicle=False)
 
   def close(self) -> None:
     if self.context is not None:

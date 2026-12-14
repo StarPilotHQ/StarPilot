@@ -110,12 +110,14 @@ export class SoftwareStatusFeed {
     this.error = ""
     this.startupFailures = 0
     this.waitingForStatus = false
+    this.updateStatusMisses = 0
   }
 
   emit(status) {
     if (this.installBaseline && this.connectionLost) this.restarting(this.installBaseline)
     this.publish({ status, data: this.data, busy: this.busy, uncertain: this.uncertain,
-    notice: this.notice, error: this.error, submittingAction: this.mutating ? this.submittingAction : null }) }
+    notice: this.notice, error: this.error, refreshingStatus: this.updateStatusMisses > 0,
+    submittingAction: this.mutating ? this.submittingAction : null }) }
 
   stop() {
     this.active = false
@@ -130,6 +132,7 @@ export class SoftwareStatusFeed {
     this.notice = this.error = ""
     this.startupFailures = 0
     this.waitingForStatus = false
+    this.updateStatusMisses = 0
     this.emit("idle")
   }
 
@@ -147,6 +150,19 @@ export class SoftwareStatusFeed {
       this.pollTimer = null
       if (this.active && generation === this.generation) this.load()
     }, delay ?? (this.needsRapidPoll() ? 1000 : 5000))
+  }
+
+  deferUpdateStatus() {
+    if (!this.data || !(this.installBaseline || this.uncertain || this.data.operations?.request?.state === "pending" ||
+                        UPDATER_ACTIVE.has(this.data.updater?.state))) return false
+    this.updateStatusMisses++
+    this.error = ""
+    return true
+  }
+
+  retryDelay() {
+    if (this.updateStatusMisses) return 2000 * 2 ** Math.min(this.updateStatusMisses - 1, 2)
+    return this.error ? 2000 : null
   }
 
   async run(body = null) {
@@ -173,10 +189,10 @@ export class SoftwareStatusFeed {
       this.blocked = true
       this.connectionLost = true
       if (body !== null) { this.uncertain = true; this.uncertainAction = body }
-      this.error = body !== null ? "The request timed out. Its result is unknown; wait for a fresh status before trying another action." :
-        "Software status timed out. Refresh to try again."
+      if (body !== null) this.error = "The request timed out. Its result is unknown; wait for a fresh status before trying another action."
+      else if (!this.deferUpdateStatus()) this.error = "Software status timed out. Refresh to try again."
       this.emit(this.data ? "ready" : "unavailable")
-      this.schedulePoll(2000)
+      this.schedulePoll(this.retryDelay())
     }, 5000)
     let reachedServer = false
     try {
@@ -230,6 +246,7 @@ export class SoftwareStatusFeed {
       this.blocked = false
       this.startupFailures = 0
       this.waitingForStatus = false
+      this.updateStatusMisses = 0
       if (body !== null) {
         this.uncertain = false
         this.uncertainAction = null
@@ -301,7 +318,10 @@ export class SoftwareStatusFeed {
             this.cancelPreparation()
           }
         }
-        this.error = error?.message || "Software request failed. Refresh to try again."
+        if (!(body === null && (this.connectionLost || error?.startupUnavailable) && this.deferUpdateStatus())) {
+          this.updateStatusMisses = 0
+          this.error = error?.message || "Software request failed. Refresh to try again."
+        }
         this.emit(this.data ? "ready" : this.attempted ? "unavailable" : "loading")
       }
       return null
@@ -311,7 +331,7 @@ export class SoftwareStatusFeed {
         this.controller = this.timeout = null
         this.busy = this.mutating = false
         this.emit(this.data ? "ready" : this.waitingForStatus ? "loading" : "unavailable")
-        this.schedulePoll(this.error ? 2000 : null)
+        this.schedulePoll(this.retryDelay())
       }
     }
   }
@@ -360,7 +380,7 @@ export const SoftwarePage = {
   name: "SoftwarePage",
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true }, restarting: { type: Function, default: () => {} },
     preparing: { type: Function, default: () => {} }, cancelPreparation: { type: Function, default: () => {} } },
-  data: () => ({ status: "idle", data: null, busy: false, uncertain: false, notice: "", error: "", submittingAction: null,
+  data: () => ({ status: "idle", data: null, busy: false, uncertain: false, notice: "", error: "", refreshingStatus: false, submittingAction: null,
     restartState: "", restartError: "",
     initialChecking: true, draftBranch: "", primaryChoice: "", draftTouched: false, dialog: null, newerVersionLimit: 2, olderVersionLimit: 1, collapsedOlderLimit: 0, version: "" }),
   created() {
@@ -393,6 +413,8 @@ export const SoftwarePage = {
     },
     updateProgress() {
       if (this.error || this.operations?.request?.state === "failed") return null
+      if (this.refreshingStatus) return { active: true, percent: this.reportedProgress?.percent ?? null,
+        label: "Waiting for update status", detail: "Galaxy will check again automatically." }
       if (this.metadataProgress) return this.metadataProgress
       const progress = this.reportedProgress
       if (this.backgroundProgress) return null
@@ -443,9 +465,9 @@ export const SoftwarePage = {
     },
     commitUrl() { return this.repositoryUrl && /^[0-9a-f]{7,40}$/.test(this.data?.installed.commit || "") ? `${this.repositoryUrl}/commit/${this.data.installed.commit}` : "" },
     pending() { return this.operations?.request?.state === "pending" },
-    actionUnavailable() { return this.uncertain || this.pending || !!this.error || !this.operations?.parked },
+    actionUnavailable() { return this.uncertain || this.pending || this.refreshingStatus || !!this.error || !this.operations?.parked },
     actionDisabled() { return this.busy || !!this.restartState || this.actionUnavailable },
-    metadataActionDisabled() { return this.busy || this.uncertain || !!this.error || !this.operations?.parked },
+    metadataActionDisabled() { return this.busy || this.uncertain || this.refreshingStatus || !!this.error || !this.operations?.parked },
     branchOptions() {
       const available = this.operations?.availableBranches || []
       return [...new Set([this.operations?.selectedTarget, this.data?.installed.branch, this.previousVersion?.branch, ...available].filter(branch => branch && branch !== "other:"))]

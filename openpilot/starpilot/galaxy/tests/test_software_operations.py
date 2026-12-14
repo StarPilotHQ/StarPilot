@@ -184,6 +184,27 @@ class SoftwareOperationsTest(unittest.TestCase):
     self.assertIsNone(view["progress"]["stage"])
     self.assertEqual(view["progress"]["detail"], "")
 
+  def test_update_receipt_does_not_wait_for_a_second_vehicle_sample(self):
+    self.owner.refresh = mock.Mock(side_effect=[True, False, False])
+    view = self.act("download", "main")
+    self.assertEqual(view["request"]["state"], "pending")
+    self.owner.refresh.assert_called_once_with()
+    self.assertFalse(self.owner.snapshot(include_history=False)["parked"])
+    self.denied("update", 409, "main")
+    self.assertEqual(self.process.sent, ["download"])
+
+  def test_pending_update_does_not_show_a_previous_failure(self):
+    self.params.put("UpdateFailedCount", 1, block=True)
+    self.params.put("LastUpdateException", "Previous failure", block=True)
+    view = self.act("download", "main")
+    self.assertEqual(view["request"]["state"], "pending")
+    self.assertNotEqual(view["progress"]["stage"], "error")
+    self.params.put("UpdateFailedCount", 2, block=True)
+    self.params.put("LastUpdateException", "New failure", block=True)
+    view = self.owner.snapshot(include_history=False)
+    self.assertEqual(view["request"]["state"], "failed")
+    self.assertEqual(view["progress"]["detail"], "New failure")
+
   def test_normal_finalization_completes_only_after_idle_success(self):
     for failed in (False, True):
       with self.subTest(failed=failed):
