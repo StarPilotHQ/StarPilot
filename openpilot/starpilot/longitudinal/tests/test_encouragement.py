@@ -840,3 +840,38 @@ def test_uncapped_clear_road_keeps_the_timer_but_yields_braking_through_a_short_
       assert target == -.08
       assert owner.boost == 0.
   assert owner.clear_seconds > 3.
+
+
+@pytest.mark.parametrize('restriction', [None, 'off', 'closing', 'braking', 'close_second'])
+def test_manual_boost_recovers_before_distant_lead_cutoff(restriction):
+  owner, params = Encouragement(), cp()
+  speed = 11.9
+  for tick in range(90):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = speed
+    sm['carState'].aEgo = .08
+    sm['modelV2'].velocity.x = [speed] * 33
+    sm['modelV2'].orientationRate.z = [0.] * 33
+    lead = sm['radarState'].leadOne
+    lead.present, lead.dRel = True, 47.
+    lead.vRel = -.2 if restriction == 'closing' else (.46 if tick % 2 else .54)
+    lead.vLead, lead.vLeadK = speed + lead.vRel, speed + lead.vRel
+    lead.aLeadK = -.3 if restriction == 'braking' else 0.
+    if restriction == 'close_second':
+      second = sm['radarState'].leadTwo
+      second.present, second.dRel = True, 19.
+      second.vLead, second.vLeadK, second.vRel = 10., 10., -1.9
+    output = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=15.6,
+                          model_accel=.10, mpc_accel=.35, cruise_accel=.5, lateral_accel=0.,
+                          blocked=False, converge=restriction != 'off', follow_seconds=1.4, uncapped=True)
+    assert output <= .35
+  assert output == pytest.approx(.35 if restriction is None else .10)
+
+
+def test_distant_opening_threshold_does_not_switch_recovery_target():
+  sm, _ = frame(0)
+  lead = sm['radarState'].leadOne
+  lead.present, lead.dRel, lead.aLeadK = True, 80., 0.
+  for relative_speed in (.49, .51):
+    lead.vRel, lead.vLead, lead.vLeadK = relative_speed, 13.2 + relative_speed, 13.2 + relative_speed
+    assert lead_recovery_speed(lead, 13.2, 15.6, 1.4) == pytest.approx(15.6)

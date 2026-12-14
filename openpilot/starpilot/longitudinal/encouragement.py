@@ -68,23 +68,26 @@ def distant_lead(lead, target_speed, follow_seconds):
   return lead_speed >= 4.5 and lead.aLeadK > -.25 and lead.dRel > max(DISTANT_LEAD_MIN_GAP, room_needed)
 
 
-def lead_recovery_speed(lead, speed, target_speed, follow_seconds):
-  # A clearly opening lead can support recovery to its own speed without closing the gap.
-  opening_speed = min(target_speed, lead.vLead, lead.vLeadK)
-  if opening_lead(lead, opening_speed, follow_seconds):
-    return opening_speed
+def lead_recovery_speed(lead, speed, target_speed, follow_seconds, *, allow_near_opening=False):
   if distant_lead(lead, target_speed, follow_seconds):
     return target_speed
+  opening_speed = min(target_speed, lead.vLead, lead.vLeadK)
+  opening_recovery = opening_speed if opening_lead(lead, opening_speed, follow_seconds) else speed
   if (follow_seconds is None or not math.isfinite(follow_seconds) or follow_seconds <= 0.0 or
       not all(math.isfinite(x) for x in (lead.dRel, lead.vLead, lead.vLeadK, lead.aLeadK))):
-    return speed
+    return opening_recovery
   lead_speed = min(lead.vLead, lead.vLeadK)
-  if lead.dRel <= DISTANT_LEAD_MIN_GAP or lead.aLeadK <= -.25 or lead_speed < max(4.5, speed - .9):
-    return speed
-  # Keep one meter of extra room when recovering toward a lower speed than set speed.
+  # On uncapped roads, a nearer lead must still be pulling away with room above the configured gap.
+  near_opening = (allow_near_opening and math.isfinite(lead.vRel) and lead.vRel > 0. and lead_speed > speed and
+                  lead.dRel > max(20., 12. + speed * follow_seconds))
+  if ((not near_opening and lead.dRel <= DISTANT_LEAD_MIN_GAP) or
+      lead.aLeadK <= -.25 or lead_speed < max(4.5, speed - .9)):
+    return opening_recovery
+  # Leave a meter of extra room and preserve the configured gap for the full lookahead.
   room = lead.dRel - 12.
-  return min(target_speed, room / follow_seconds,
-             (room + lead_speed * DISTANT_LEAD_LOOKAHEAD) / (follow_seconds + DISTANT_LEAD_LOOKAHEAD))
+  projected_speed = min(target_speed, room / follow_seconds,
+                        (room + lead_speed * DISTANT_LEAD_LOOKAHEAD) / (follow_seconds + DISTANT_LEAD_LOOKAHEAD))
+  return max(opening_recovery, projected_speed)
 
 
 def steady_road_forecast(model, speed, lateral_limit=MAX_STEADY_LATERAL_ACCEL, *, speed_drop=MAX_STEADY_SPEED_DROP):
@@ -132,7 +135,8 @@ class Encouragement:
                              steady_road_forecast(model, car.vEgo, speed_drop=forecast_speed_drop))
       recovery_speed = target_speed
       if allow_lead_recovery:
-        recovery_speed = min(lead_recovery_speed(lead, car.vEgo, target_speed, follow_seconds) for lead in leads)
+        recovery_speed = min(lead_recovery_speed(lead, car.vEgo, target_speed, follow_seconds, allow_near_opening=uncapped)
+                             for lead in leads)
       unimpeded = not leads or (allow_lead_recovery and recovery_speed > car.vEgo + .2)
       if unimpeded:
         target_speed = recovery_speed
