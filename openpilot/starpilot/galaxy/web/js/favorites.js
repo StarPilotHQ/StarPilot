@@ -1,3 +1,4 @@
+import { showAlphaWhy, closeAlphaWhy } from "./alpha-why.js"
 import { GxState } from "./state.js"
 import { PollTimer, connectionError } from "./polling.js"
 import { GxNotice } from "./notice.js"
@@ -45,11 +46,14 @@ export class FavoritesFeed {
     const slots = this.data.slots.map((slot) => ({ ...slot }))
     if (Object.hasOwn(patch, "key")) {
       const option = this.data.options.find((entry) => entry.key === patch.key)
-      if (patch.key !== null && !option) return
+      if (patch.key !== null && (!option || option.alphaLong)) return
       delete slots[index].value
       slots[index].label = option?.label.slice(0, 32) || ""
       if (!option) Object.assign(slots[index], { enabled: false, show_onroad: false })
     }
+    const old = this.data.slots[index]
+    if (!Object.hasOwn(patch, "key") && this.data.options.some(o => o.key === old.key && o.alphaLong) &&
+        (Object.hasOwn(patch, "value") || patch.enabled === true || patch.show_onroad === true)) return
     Object.assign(slots[index], patch)
     if (Object.hasOwn(patch, "value") && (slots[index].key !== "__starpilot_controller_action__:set_speed" || !validSpeedValue(patch.value))) return
     return this.run({ revision: this.data.revision, slots })
@@ -117,9 +121,10 @@ export const FavoritesPage = {
     groups() { return [...new Set((this.state.data?.options || []).map((option) => option.section || "Controls"))] },
   },
   mounted() { if (this.mode === "local") this.feed.start() },
-  beforeUnmount() { this.feed.stop() },
+  beforeUnmount() { closeAlphaWhy(false); this.feed.stop() },
   methods: {
     reportSave,
+    showAlphaWhy,
     select(index, event) { return this.feed.update(index, { key: event.target.value || null }) },
     toggle(index, field, event) {
       const checked = event.target.checked
@@ -154,16 +159,18 @@ export const FavoritesPage = {
             <div class="gx-section__header"><i class="bi bi-star" aria-hidden="true"></i><span class="gx-section__title">Favorite {{ index + 1 }} <small>{{ ['Left', 'Middle', 'Right'][index] }}</small></span></div>
             <div class="gx-panel gx-stack">
             <div class="gx-row gx-row--borderless"><div class="gx-row__info"><span class="gx-row__label">Enabled</span></div>
-              <label class="gx-switch"><input type="checkbox" role="switch" :aria-label="'Enable favorite ' + (index + 1)" :checked="slot.enabled" :disabled="disabled || !slot.key" @change="toggle(index, 'enabled', $event)"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
+              <label class="gx-switch"><input type="checkbox" role="switch" :aria-label="'Enable favorite ' + (index + 1)" :checked="slot.enabled" :disabled="disabled || !slot.key || (!slot.enabled && byKey.get(slot.key)?.alphaLong)" @change="toggle(index, 'enabled', $event)"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
             <label>Control<GalaxySelect class="gx-field gx-field--full" :aria-label="'Quick Select ' + (index + 1) + ' control'" :value="slot.key || ''" :disabled="disabled" @change="select(index, $event)">
               <option value="">Not assigned</option>
               <option v-if="slot.key && !byKey.has(slot.key)" :value="slot.key">{{ slot.label || slot.key }} · Unavailable in this build</option>
-              <optgroup v-for="group in groups" :key="group" :label="group"><option v-for="option in state.data.options.filter(item => (item.section || 'Controls') === group)" :key="option.key" :value="option.key">{{ option.label }}</option></optgroup>
+              <optgroup v-for="group in groups" :key="group" :label="group"><option v-for="option in state.data.options.filter(item => (item.section || 'Controls') === group)" :key="option.key" :value="option.key" :disabled="option.alphaLong">{{ option.label }}{{ option.alphaLong ? ' · Alpha Long Required' : '' }}</option></optgroup>
             </GalaxySelect></label>
-            <label v-if="slot.key === '__starpilot_controller_action__:set_speed'">Set speed (device units)<input class="gx-field" type="number" min="5" max="145" step="1" :value="slot.value ?? 30" :disabled="disabled" @change="speed(index, $event)"></label>
+            <button v-if="byKey.get(slot.key)?.alphaLong" type="button" class="gx-btn gx-btn--tonal"
+              aria-haspopup="dialog" @click="showAlphaWhy($event.currentTarget)"><i class="bi bi-lock-fill" aria-hidden="true"></i> Alpha Long Required</button>
+            <label v-if="slot.key === '__starpilot_controller_action__:set_speed'">Set speed (device units)<input class="gx-field" type="number" min="5" max="145" step="1" :value="slot.value ?? 30" :disabled="disabled || byKey.get(slot.key)?.alphaLong" @change="speed(index, $event)"></label>
             <label>Label<input class="gx-field" type="text" maxlength="32" :aria-label="'Quick Select ' + (index + 1) + ' label'" :value="slot.label" :disabled="disabled || !slot.key" @change="label(index, $event)"></label>
             <div class="gx-row"><div class="gx-row__info"><span class="gx-row__label">Show onroad · Big & Small UI</span></div>
-              <label class="gx-switch"><input type="checkbox" role="switch" :aria-label="'Show favorite ' + (index + 1) + ' onroad'" :checked="slot.show_onroad" :disabled="disabled || !slot.enabled || !slot.key" @change="toggle(index, 'show_onroad', $event)"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
+              <label class="gx-switch"><input type="checkbox" role="switch" :aria-label="'Show favorite ' + (index + 1) + ' onroad'" :checked="slot.show_onroad" :disabled="disabled || !slot.enabled || !slot.key || (!slot.show_onroad && byKey.get(slot.key)?.alphaLong)" @change="toggle(index, 'show_onroad', $event)"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
             <p v-if="slot.key" class="gx-note">{{ state.data.states[index].stateLabel }}<template v-if="state.data.states[index].reason"> · {{ state.data.states[index].reason }}</template></p>
             <button class="gx-btn gx-btn--tonal" type="button" :disabled="disabled || !slot.key" @click="feed.update(index, {key:null})">Clear slot</button>
             </div>

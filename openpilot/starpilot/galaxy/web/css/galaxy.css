@@ -1911,3 +1911,9 @@ progress { max-width: 100%; accent-color: var(--primary); }
 .gx-tuner__diagnostics dd { margin-bottom: 12px; }
 }
 .gx-tuner__manual .gx-row { padding-inline: 0; }
+.gx-restart-needs { display: grid; gap: var(--sp-3); margin: 0 0 var(--sp-4); }
+.gx-restart-needs > .gx-alert { margin: 0; align-items: flex-start; }
+.gx-restart-needs .gx-alert__body { gap: var(--sp-1); }
+.gx-restart-needs__list { margin: 0; padding: 0; list-style: none; line-height: 1.5; }
+.gx-restart-needs__note { margin: var(--sp-1) 0 0; color: var(--on-surface-variant); font-size: var(--fs-sm); line-height: 1.5; }
+.gx-restart-needs__button { margin-top: var(--sp-2); width: auto; max-width: 100%; white-space: normal; align-self: flex-start; justify-self: start; }

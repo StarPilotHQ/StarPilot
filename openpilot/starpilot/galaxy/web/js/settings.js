@@ -6,6 +6,7 @@ import { GxState } from "./state.js"
 import { connectionError } from "./polling.js"
 import { reactive, nextTick, defineAsyncComponent } from "../vendor/vue/vue.esm-browser.js"
 import { GalaxySettingRow, settingControl } from "./galaxy-setting-row.js"
+import { closeAlphaWhy } from "./alpha-why.js"
 import { ReverseProxySettings } from "./reverse-proxy.js"
 import { AppReminderSettings } from "./app-reminder.js"
 import { OnroadLayoutPage } from "./onroad-layout.js"
@@ -13,6 +14,7 @@ import { FavoritesPage } from "./favorites.js"
 import { SoundPacks } from "./sound-packs.js"
 import { CloudProviderPage } from "./cloud-provider.js"
 import { GxNotice } from "./notice.js"
+import { refreshRestartNeeds } from "./restart-needs.js"
 import { route } from "./route-state.js"
 import { settingLevel, settingVisible, saveSettingsMode } from "./settings-levels.js"
 
@@ -58,6 +60,30 @@ const SECTION_LINKS = {
 
 const activeSettings = new Set()
 const settingsPreference = reactive({ mode: "simple", saving: false, revision: 0 })
+
+// The Alpha Longitudinal switch is an Advanced setting. The lock explanation can be opened from any page (the
+// Longitudinal Curves page too, before any settings page has loaded the saved mode), so it switches here.
+// The lock explanation's "Go to" opens Vehicle Settings. When the address already is Vehicle Settings but another
+// tab is showing, the open settings page switches to the asked section.
+const sectionRequest = reactive({ id: "", count: 0 })
+export function showSettingsSection(id) { sectionRequest.id = id; sectionRequest.count++ }
+
+export function advancedSettingsShown() { return settingsPreference.mode === "advanced" }
+export async function showAdvancedSettings() {
+  if (settingsPreference.mode === "advanced") return true
+  if (settingsPreference.saving) return false
+  settingsPreference.saving = true
+  settingsPreference.revision++
+  try {
+    settingsPreference.mode = await saveSettingsMode("advanced")
+  } catch {
+    return false
+  } finally {
+    settingsPreference.saving = false
+    settingsPreference.revision++
+  }
+  return settingsPreference.mode === "advanced"
+}
 
 export const settingsBusy = state => ["updating", "saving"].includes(state.status) || !!state.pending || !!state.reviewing
 
@@ -278,6 +304,7 @@ export class SettingsFeed {
     const attempt = this.generation
     const result = await operation
     if (result?.saved === true) {
+      refreshRestartNeeds()
       if (page === "localization") globalThis.dispatchEvent?.(new Event("galaxy-language-changed"))
       if (page === "conditional") globalThis.dispatchEvent?.(new Event("galaxy-driving-mode-changed"))
       for (const feed of activeSettings) {
@@ -340,6 +367,7 @@ export const SettingsPage = {
     },
     categoryVisible() { return settingVisible({ level: this.state.data?.level }, this.advancedMode) },
     advancedMode() { return this.state.settingsPreference?.mode === "advanced" },
+    sectionRequestCount() { return sectionRequest.count },
     sentryStatus() { return sentryMonitorStatus(this.state.data, this.state.error) },
     busy() { return this.state.settingsPreference?.saving || settingsBusy(this.state) || !!this.state.testingSound || !!this.$refs?.vehicleEditor?.busy },
     vehicleSection() { return this.initialPage === "hub" && this.activeSection.id === "vehicle" },
@@ -403,7 +431,14 @@ export const SettingsPage = {
     },
   },
   watch: {
-    "state.data.page"() { this.state.jerkOpen = false },
+    "state.data.page"() { this.state.jerkOpen = false; closeAlphaWhy(false) },
+    sectionRequestCount() {
+      const section = this.mode === "local" && this.initialPage === "hub" && this.visibleSections?.find(item => item.id === sectionRequest.id)
+      if (section && this.state.favoritesOpen && !this.$refs.favoritesEditor?.busy) {
+        this.state.favoritesOpen = false
+        this.selectSection(section)
+      } else if (section && section.id !== this.activeSection?.id) this.selectSection(section)
+    },
     "state.data"(data) {
       if (data) {
         Object.assign(this.state.pageLevels, data.pageLevels || {})
@@ -426,6 +461,7 @@ export const SettingsPage = {
     if (this.feed.active && this.navigation.scroll) window.scrollTo(this.navigation.scroll.x, this.navigation.scroll.y)
   },
   beforeUnmount() {
+    closeAlphaWhy(false)
     const { data, section, parents } = this.state
     this.navigation.settings = {
       key: this.navigationKey, page: data?.page || this.restoredPage || this.initialPage, section, parents: parents.slice(),
@@ -597,7 +633,7 @@ export const SettingsPage = {
             <div v-if="state.jerkOpen" class="gx-settings__actions gx-actions">
               <button type="button" class="gx-btn gx-btn--tonal" @click="state.jerkOpen = false"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ state.data.title }}</button>
             </div>
-            <GxCollapse v-for="(card, cardIndex) in rowCards" :key="card.key"><section v-show="!card.entries.length || card.entries.some(entry => entry.visible)" class="gx-card gx-settings__section">
+            <GxCollapse v-for="(card, cardIndex) in rowCards" :key="card.key"><section :data-setting="card.key || undefined" v-show="!card.entries.length || card.entries.some(entry => entry.visible)" class="gx-card gx-settings__section">
               <button v-if="card.collapsible" type="button" class="gx-section__header gx-section__header--toggle" :aria-expanded="card.open" @click="toggleCard(card.key)"><i class="bi bi-car-front" aria-hidden="true"></i><span class="gx-section__title">{{ card.title }}</span><i class="bi" :class="card.open ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i></button>
               <div v-else-if="cardIndex" class="gx-section__header"><i class="bi bi-car-front" aria-hidden="true"></i><span class="gx-section__title">{{ card.title }}</span></div>
               <div v-else class="gx-section__header"><i class="bi" :class="activeSection.icon" aria-hidden="true"></i><span class="gx-section__title">{{ state.jerkOpen ? card.title : state.data.page === 'hub' ? activeSection.label : state.data.title }}</span>

@@ -55,6 +55,11 @@ class ToggleBackup:
         self.settings.views.pop(view['view'], None)
 
   def restore(self, payload, identity, *, authorized):
+    # Greyed settings (Alpha Longitudinal Off, no CAN cable) still take their saved values back.
+    with self.settings.plain_settings():
+      return self._restore(payload, identity, authorized=authorized)
+
+  def _restore(self, payload, identity, *, authorized):
     if (type(payload) is not dict or set(payload) != {'format', 'version', 'createdAt', 'metric', 'vehicle', 'settings', 'layout'} or
         payload['format'] != FORMAT or type(payload['version']) is not int or payload['version'] != 1 or
         type(payload['metric']) is not bool or type(payload['createdAt']) is not str or len(payload['createdAt']) > 64 or

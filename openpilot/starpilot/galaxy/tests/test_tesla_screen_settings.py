@@ -55,6 +55,9 @@ class TestTeslaScreenSettings(unittest.TestCase):
     cable, sync = (next(row for row in page['rows'] if row['label'] == label) for label in sorted(set_speed, reverse=True))
     self.assertEqual((cable['value'], cable['status'], [link['label'] for link in cable['links']]),
                      ('Detected', True, ['Buy the cable', 'Install guide']))
+    self.assertEqual(cable['id'], 'tesla-cable-status')
+    self.assertFalse(cable['action'])
+    self.assertIs(sync.get('alphaLong'), True)
     # Alpha Longitudinal is off on this car, so the switch shows grayed with the reason.
     self.assertEqual((sync['value'], sync['available'], sync['defaultValue']), ('Off', False, 'Off'))
     self.assertIn('Vehicle Settings', {row['label'] for row in self.page('hub')['rows']})
@@ -70,6 +73,15 @@ class TestTeslaScreenSettings(unittest.TestCase):
     self.gateway = SettingsGateway(self.params, self, clock=lambda: 100.0)
     self.assertTrue(self.confirm(self.intent(reset=True)))
     self.assertFalse(self.params.get_bool('TeslaAOLDisengageOnBrake'))
+
+  def test_missing_cable_takes_priority_over_alpha_long(self):
+    cp = vehicle(harness=False)
+    self.context = AuthorityContext(True, cp, cp.to_bytes())
+    sync = next(row for row in self.page()['rows'] if row['id'] == 'TeslaSpeedSync')
+    for row in (sync, self.tap()):
+      self.assertTrue(row.get('cableRequired'))
+      self.assertNotIn('alphaLong', row)
+      self.assertNotIn('alphaLongChoices', row)
 
   def test_absent_wrong_bus_or_unqualified_car_hides_screen_controls(self):
     for options in ({'harness': False}, {'marker': False}, {'bus': 0}, {'length': 7}):

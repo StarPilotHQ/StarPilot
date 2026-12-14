@@ -1,3 +1,4 @@
+import { refreshRestartNeeds } from "./restart-needs.js"
 import { GxState } from "./state.js"
 import { PollTimer, connectionError } from "./polling.js"
 import { requestJson } from "./startup.js"
@@ -35,6 +36,7 @@ export const CloudProviderPage = {
         if (!validProviderStatus(value)) throw new Error("Cloud provider status is unavailable")
         this.error = ""
         this.status = value
+        if (body) refreshRestartNeeds()
       } finally {
         if (this.request === controller) this.request = null
       }

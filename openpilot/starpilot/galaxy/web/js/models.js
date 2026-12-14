@@ -5,6 +5,7 @@ import { GxNotice } from "./notice.js"
 import { connectionError } from "./polling.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
+import { refreshRestartNeeds } from "./restart-needs.js"
 
 // Read-only model identity; a saved label never proves what modeld loaded.
 export class ModelStatusFeed {
@@ -367,6 +368,7 @@ export class ModelManagerFeed {
     if (typeof data.view === "string") payload.view = data.view
     this.saving = true
     const result = await this.requestJson(actionPaths[action], payload)
+    if (actionPaths[action] === "active") refreshRestartNeeds()
     if (!this.active) return null
     this.saving = false
     const error = this.lastError

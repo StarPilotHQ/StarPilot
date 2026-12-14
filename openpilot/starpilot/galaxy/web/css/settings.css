@@ -110,10 +110,37 @@ input[type="range"].gx-slider:disabled { cursor: default; opacity: .4; }
 }
 
 .gx-row.disabled .gx-row__label, .gx-row.disabled .gx-row__desc { opacity: 0.45; }
+/* Alpha Long Required: the lock stays at full strength on a greyed row. */
+.gx-row.disabled .gx-row__label--alpha { opacity: 1; }
+.gx-row.disabled .gx-row__label--alpha > :not(.gx-alpha-lock) { opacity: 0.45; }
+.gx-alpha-lock { color: var(--on-surface); font-size: .95em; }
+.gx-alpha-lock--button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; margin: -6px 0; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.gx-alpha-lock--button:hover { background: var(--surface-container-high); }
+.gx-alpha-lock--button:focus-visible, .gx-alpha-cover:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.gx-row--alpha { position: relative; }
+/* A greyed Alpha Long row is one button: tapping the setting or its control shows the reason. */
+.gx-alpha-cover { position: absolute; inset: 0; z-index: 1; width: 100%; padding: 0; border: 0; background: none; cursor: help; }
+.gx-alpha-why { position: fixed; inset: auto; margin: 0; z-index: 1000; box-sizing: border-box; padding: 14px 16px; border: 1px solid var(--outline-variant, var(--glass-border)); border-radius: var(--radius-md); color: var(--on-surface); background: linear-gradient(var(--surface-container-high), var(--surface-container-high)), #141020; box-shadow: 0 12px 36px #0006; }
+[data-theme="light"] .gx-alpha-why { background: linear-gradient(var(--surface-container-high), var(--surface-container-high)), #fff; }
+.gx-alpha-why { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.gx-alpha-why:focus { outline: none; }
+.gx-alpha-why__title { display: flex; align-items: center; gap: 8px; }
+.gx-alpha-why p { margin: 6px 0 12px; color: var(--on-surface-variant); font-size: var(--fs-sm); line-height: 1.5; }
+.gx-alpha-why__actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.gx-alpha-why__actions .gx-btn { max-width: 100%; white-space: normal; padding-inline: 12px; }
+.gx-alpha-why p.gx-alpha-why__error { color: var(--error, #ffb4ab); }
+/* "Go to Alpha Longitudinal" lands on the switch and outlines it for a moment. */
+.gx-row--found { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-sm, 8px); transition: outline-color 1.5s ease 0.5s; }
+@media (prefers-reduced-motion: reduce) { .gx-row--found { transition: none; } }
 .gx-row.disabled .gx-switch, .gx-row.disabled .gx-row__value,
 .gx-row.disabled .gx-field, .gx-row.disabled .gx-slider-row,
 .gx-row.disabled .gx-btn, .gx-row.disabled .bi { opacity: 0.45; }
 .gx-row.disabled .gx-switch { cursor: not-allowed; }
+/* Alpha Long: the lock stays bright on a greyed row. A wheel button set to a speed action looks greyed the same way
+   but stays usable, so it can be changed to something that works. */
+.gx-row.disabled .gx-alpha-lock, .gx-row--alpha-set .gx-alpha-lock { opacity: 1; }
+.gx-row--alpha-set .gx-row__label > :not(.gx-alpha-lock), .gx-row--alpha-set .gx-row__desc,
+.gx-row--alpha-set .gx-field, .gx-row--alpha-set .gx-btn { opacity: 0.45; }
 .gx-row--stack { align-items: stretch; flex-direction: column; }
 .gx-row--stack .gx-row__info { flex: none; }
 .gx-row--stack .gx-field,

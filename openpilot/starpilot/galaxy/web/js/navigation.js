@@ -9,6 +9,8 @@ import { MapOperationsPanel } from "./map-operations.js"
 import { OfflineRoadMapsPanel } from "./offline-road-maps.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
+import { showAlphaWhy, closeAlphaWhy } from "./alpha-why.js"
+import { refreshRestartNeeds } from "./restart-needs.js"
 import { ChoiceGroup, SourceCompare } from "./navigation-setup.js"
 
 export function searchUuid() {
@@ -50,6 +52,8 @@ export function validNavigation(value) {
       !Number.isInteger(value.selectedRoute) || value.selectedRoute < 0 || value.selectedRoute > 2)) return false
   return !!value && typeof value.enabled === "boolean" && typeof value.isMetric === "boolean" && typeof value.hasKey === "boolean" && STATUS.has(value.status) &&
     ROUTE_AVOIDANCES.every(({ key }) => value[key] === undefined || typeof value[key] === "boolean") &&
+    (value.slowdownAlphaLong === undefined || typeof value.slowdownAlphaLong === "boolean") &&
+    (value.slowdownUnavailable === undefined || typeof value.slowdownUnavailable === "boolean") &&
     (value.turnSlowdownPercent === undefined || Number.isInteger(value.turnSlowdownPercent) &&
       value.turnSlowdownPercent >= 0 && value.turnSlowdownPercent <= 100) &&
     (value.gpsSource === undefined || GPS_MODES.some((mode) => mode.value === value.gpsSource)) &&
@@ -317,7 +321,10 @@ export const NavigationPage = {
   data() { return { bluetooth: bluetoothConnection(), data: null, results: [], busy: false, error: "", stale: false, tab: this.initialTab, gpsGuide: "android", query: "", token: "", googleKey: "", googleTest: null, mapboxOpen: false, googleOpen: false, searched: false,
     suggestions: [], suggestOpen: false, savedSuggestionPlaces: {}, favoritePicker: null, searchPending: false, resultsProvider: null,
     suggestionsProvider: null, slowdownDraft: null } },
-  watch: { initialTab(value) { this.tab = value } },
+  watch: {
+    initialTab(value) { this.tab = value },
+    "data.slowdownAlphaLong"(locked) { if (locked) this.slowdownDraft = null },
+  },
   computed: {
     routeAvoidances() { return ROUTE_AVOIDANCES },
     gpsModes() { return GPS_MODES },
@@ -430,14 +437,16 @@ export const NavigationPage = {
       })
     }
   },
-  beforeUnmount() { document.removeEventListener("visibilitychange", this.visibilityHandler); clearTimeout(this.suggestTimer); this.client.stop(); this.token = ""; this.googleKey = "" },
+  beforeUnmount() { closeAlphaWhy(false); document.removeEventListener("visibilitychange", this.visibilityHandler); clearTimeout(this.suggestTimer); this.client.stop(); this.token = ""; this.googleKey = "" },
   methods: {
     reportSave,
+    showAlphaWhy,
     async saveSlowdown() {
       const percent = this.slowdownDraft
-      if (!this.available || percent === null) return
+      if (!this.available || this.data?.slowdownAlphaLong || this.data?.slowdownUnavailable || percent === null) return
       const saved = await this.reportSave(() => this.client.action('configure', { patch: { turnSlowdownPercent: percent } }))
       if (saved) this.slowdownDraft = null
+      refreshRestartNeeds()
     },
     async openGpsSetup() {
       this.selectTab('setup')
@@ -582,6 +591,13 @@ export const NavigationPage = {
             </div>
           </div>
           <div v-if="data?.turnSlowdownPercent !== undefined" class="gx-navigation__prefs">
+            <button v-if="data.slowdownAlphaLong" type="button" class="gx-btn gx-btn--tonal" aria-haspopup="dialog"
+              aria-label="Turn slowdown distance. Alpha Long Required. Show why" @click="showAlphaWhy($event.currentTarget)">
+              <i class="bi bi-lock-fill" aria-hidden="true"></i> Turn slowdown distance
+            </button>
+            <p v-if="data.slowdownAlphaLong" class="gx-note">Alpha Long Required · Saved at {{ data.turnSlowdownPercent }}%</p>
+            <p v-else-if="data.slowdownUnavailable" class="gx-note">Turn slowdown distance is unavailable. Reconnecting…</p>
+            <template v-else>
             <label for="navigation-slowdown" class="gx-row__label">Turn slowdown distance</label>
             <strong>{{ slowdownDraft ?? data.turnSlowdownPercent }}%</strong>
             <input id="navigation-slowdown" type="range" class="gx-slider" min="0" max="100" step="1"
@@ -595,6 +611,7 @@ export const NavigationPage = {
                 @click="saveSlowdown">Save</button>
             </div>
             <small class="gx-note">Lower starts later; higher starts earlier. Save while parked. Applies next drive.</small>
+            </template>
           </div>
         </section>
 
