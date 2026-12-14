@@ -81,8 +81,7 @@ def commands(sends):
 @pytest.mark.parametrize('candidate', MODERN)
 @pytest.mark.parametrize('selected', [False, True])
 def test_the_real_controller_sends_the_stock_command_through_a_pedal_press_and_release(candidate, selected):
-  # Apart from the jerk limits, which are 0 while the pedal is down and full again as soon as it is up
-  # (test_jerk_limits.py), the command is the stock one.
+  # The positive request keeps zero jerk briefly across light-pedal chatter.
   unit, cs = controller(candidate, selected=selected)
   seen, jerks = [], []
   for frame in range(400):
@@ -99,8 +98,23 @@ def test_the_real_controller_sends_the_stock_command_through_a_pedal_press_and_r
       jerks.append((frame, jerk))
   assert seen == list(range(0, 400, 4)), 'every fourth frame, pedal or not'
   assert all(jerk == pytest.approx(CarControllerParams.JERK_LIMIT_MAX) for frame, jerk in jerks if frame < 100), 'full before the press'
-  after = [jerk for frame, jerk in jerks if frame >= 180]
-  assert all(jerk == pytest.approx(CarControllerParams.JERK_LIMIT_MAX) for jerk in after), 'full again at the release'
+  assert all(jerk == 0. for frame, jerk in jerks if 180 <= frame < 204)
+  assert all(jerk == pytest.approx(CarControllerParams.JERK_LIMIT_MAX) for frame, jerk in jerks if frame >= 204)
+
+
+@pytest.mark.parametrize('path', ['deceleration', 'cancel'])
+def test_pedal_handoff_does_not_delay_deceleration_or_cancel(path):
+  unit, cs = controller(CAR.TESLA_MODEL_3, selected=False)
+  cc = car.CarControl.new_message(enabled=True, longActive=True, actuators={'accel': .8})
+  for frame in range(8):
+    cs.out.gasPressed = frame < 4
+    if frame == 4:
+      cc.actuators.accel = -.8 if path == 'deceleration' else 0.
+      cc.cruiseControl.cancel = path == 'cancel'
+    _, sends = unit.update(cc.as_reader(), cs, 1_000_000_000 + frame * 10_000_000)
+    for values in commands(sends):
+      assert values['DAS_jerkMax'] == (0. if frame == 0 else CarControllerParams.JERK_LIMIT_MAX)
+      assert values['DAS_accState'] == (13 if frame == 4 and path == 'cancel' else 4)
 
 
 @pytest.mark.parametrize('candidate', MODERN)
