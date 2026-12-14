@@ -5,6 +5,20 @@ from opendbc.car.ford.values import CAR, FordFlags
 from opendbc.car.structs import CarParams
 
 LIGHTNING_EPS_ADDRESS = 0x730
+ESSENTIAL_ECU_ADDRESSES = frozenset({0x706, 0x730, 0x760, 0x764})
+
+
+def normal_bus_layout_present(finger):
+  if not finger:
+    return False
+  if any(finger.get(bus, {}).get(addr) != length for (bus, addr), length in NORMAL_BUS0_LAYOUT.items()):
+    return False
+  return any(finger.get(bus, {}).get(addr) == length for (bus, addr), length in CAMERA_STEERING_LAYOUT.items())
+
+
+def essential_ecu_count(car_fw):
+  return len({fw.address for fw in car_fw if fw.brand == 'ford' and not fw.logging and
+              fw.bus in (0, 4) and fw.address in ESSENTIAL_ECU_ADDRESSES})
 
 
 def normal_bus0_queries():
