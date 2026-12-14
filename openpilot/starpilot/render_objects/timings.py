@@ -179,7 +179,7 @@ class Receiver:
 
 
 class MonitorPairs:
-  """Diagnostic only. Compare driving message timing against the preceding ten monitoring frames."""
+  """Whether each monitoring frame started just before the driving model published, which slows it on its own."""
 
   def __init__(self):
     self.phase = deque(maxlen=10)
@@ -194,13 +194,14 @@ class MonitorPairs:
     if stamp <= 0 or frame < 0 or not 0 < seconds < .05:
       self.phase.clear()
     else:
-      # Exclude the current duration from the start estimate. Neither split is a launch threshold.
+      # Exclude the current duration from the start estimate.
       if len(self.phase) == 10 and 0 < driving_stamp < stamp:
         delta = driving_stamp - (min(self.phase) + frame * 50_000_000)
         if -10_000_000 <= delta <= 15_000_000:
           item = (delta < 6_800_000, seconds > .022)
       self.phase.append(stamp - round(seconds * 1e9) - frame * 50_000_000)
     self.recent.append(item)
+    return item
 
   def summary(self):
     valid = [x for x in self.recent if x is not None]

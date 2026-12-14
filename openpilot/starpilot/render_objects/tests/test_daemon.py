@@ -221,7 +221,7 @@ def test_driver_monitoring_readings_are_bounded_and_do_not_reset_guard():
   for frame in range(daemon.EXEC_BASELINE_SAMPLES):
     s.dm_sample(frame, 0.015, False)
   for frame in range(1000, 1100):
-    s.dm_sample(frame, 0.027 if frame % 3 == 0 else 0.015, False)
+    s.dm_sample(frame, 0.027 if frame % 3 == 0 else 0.015, True)
   assert s.check(None, None) == "dm_slower"
   row = s.readings(None, None)
   assert row["dm_samples"] == 100 and row["dm_over"] == 33
@@ -661,3 +661,56 @@ def test_packed_input_upload_honours_slot_through_synchronization(monkeypatch, e
     slot.deadline_ns = 200
   runner.start(slot)
   assert runner.next == 0 and dest.host[0] == 42
+
+
+def _car_dm(s, frames, inferring, extra=0.0, early_every=3):
+  for frame in frames:
+    early = frame % early_every == 0
+    s.dm_sample(frame, (0.027 if early else 0.0155) + extra, inferring, early)
+
+
+def test_driver_monitoring_slowed_by_the_driving_model_alone_does_not_pause_it():
+  s = daemon.Shedder()
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.model_sample(frame, 0.038, False)
+    s.dm_sample(frame, 0.0154, False, False)
+  _car_dm(s, range(1000, 1300), False)
+  assert s.check(None, None) == "", 'the detector is not running'
+  _car_dm(s, range(2000, 2300), True)
+  assert s.check(None, None) == "", 'the same phase mix with the detector running'
+  _car_dm(s, range(3000, 3300), True, extra=0.003)
+  assert s.check(None, None) == "dm_slower"
+
+
+def test_driver_monitoring_frames_near_the_driving_model_are_compared_with_their_own_baseline():
+  s = daemon.Shedder()
+  _car_dm(s, range(0, 400), False)
+  assert s.dm_early.baseline == pytest.approx(0.027) and s.dm.baseline == pytest.approx(0.0155)
+  for frame in range(1000, 1200):
+    s.dm_sample(frame, 0.0155, True, False if frame % 3 else None)
+  assert s.check(None, None) == ""
+  for frame in range(2000, 2300):
+    s.dm_sample(frame, 0.034 if frame % 2 else 0.0155, True, frame % 2 == 1)
+  assert s.check(None, None) == "dm_slower"
+
+
+def test_driver_monitoring_near_its_frame_period_pauses_it_whatever_the_phase():
+  s = daemon.Shedder()
+  _car_dm(s, range(0, 200), False)
+  for frame in range(1000, 1060):
+    s.dm_sample(frame, 0.031, True, None)
+  assert s.check(None, None) == "dm_late"
+  s.shed("dm_late")
+  s.dm_sample(2000, 0.046, True, None)
+  assert s.check(None, None) == "dm_late"
+
+
+def test_driver_monitoring_always_near_the_driving_model_still_gets_a_baseline():
+  s = daemon.Shedder()
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.model_sample(frame, 0.038, False)
+    s.dm_sample(frame, 0.0155, False, True)
+  assert s.ready()
+  for frame in range(1000, 1100):
+    s.dm_sample(frame, 0.021, True, True)
+  assert s.check(None, None) == "dm_slower"

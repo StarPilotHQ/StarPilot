@@ -50,6 +50,8 @@ EXEC_WINDOW = 100           # about 5 s of model frames
 EXEC_RISE = 1.15
 EXEC_RISE_FLOOR_S = 0.002
 EXEC_SPIKE_S = 0.015        # one driving model frame this much over its baseline and it stays off for the drive
+DM_LATE_S = 0.045           # one driver monitoring frame this long leaves under 5 ms of its 50 ms period
+DM_MEAN_LIMIT_S = 0.030     # driver monitoring mean while detecting, whatever its phase against the driving model
 LOAD_RETRY_S = 60.0
 LOAD_ATTEMPTS = 3
 LITTLE_CORES = (0, 1, 2)
@@ -339,8 +341,8 @@ class EgoMotion:
 class ExecWatch:
   """A model's execution time: a baseline taken before the detector runs, then a rolling mean against it."""
 
-  def __init__(self):
-    self.baseline: float | None = None
+  def __init__(self, baseline: float | None = None):
+    self.baseline = baseline
     self._baseline_samples: list[float] = []
     self.recent: deque[float] = deque(maxlen=EXEC_WINDOW)
     self.peak = 0.0
@@ -355,6 +357,8 @@ class ExecWatch:
         self._baseline_samples.append(exec_time)
         if len(self._baseline_samples) >= EXEC_BASELINE_SAMPLES:
           self.baseline = float(np.median(self._baseline_samples))
+      return
+    if not inferring:
       return
     self.recent.append(exec_time)
     self.peak = max(self.peak, exec_time)
@@ -385,6 +389,8 @@ class Shedder:
     self.off_for_drive = False
     self.model = ExecWatch()
     self.dm = ExecWatch()
+    self.dm_early = ExecWatch()
+    self.dm_all = ExecWatch(baseline=0.0)
     self.reason = ""
     self.cpu_since: float | None = None
 
@@ -393,13 +399,16 @@ class Shedder:
     return self.model.baseline
 
   def ready(self) -> bool:
-    return self.model.baseline is not None and self.dm.baseline is not None
+    return self.model.baseline is not None and (self.dm.baseline is not None or self.dm_early.baseline is not None)
 
   def model_sample(self, frame: int, exec_time: float, inferring: bool) -> None:
     self.model.sample(frame, exec_time, inferring)
 
-  def dm_sample(self, frame: int, exec_time: float, inferring: bool) -> None:
-    self.dm.sample(frame, exec_time, inferring)
+  def dm_sample(self, frame: int, exec_time: float, inferring: bool, early: bool | None = False) -> None:
+    """early: the driving model published within 6.8 ms of this frame starting, which slows it without the detector."""
+    self.dm_all.sample(frame, exec_time, inferring)
+    if early is not None:
+      (self.dm_early if early else self.dm).sample(frame, exec_time, inferring)
 
   def model_slowed(self) -> bool:
     return self.model.slowed()
@@ -425,8 +434,10 @@ class Shedder:
       return "frame_drops"
     if self.model.slowed():
       return "model_slower"
-    if self.dm.slowed():
+    if self.dm.slowed() or self.dm_early.slowed():
       return "dm_slower"
+    if self.dm_all.peak > DM_LATE_S or (len(self.dm_all.recent) >= EXEC_WINDOW // 2 and self.dm_all.mean() > DM_MEAN_LIMIT_S):
+      return "dm_late"
     return ""
 
   def readings(self, device_state, model_data) -> dict:
@@ -440,6 +451,8 @@ class Shedder:
       if self.dm.baseline is not None:
         limit = max(self.dm.baseline * EXEC_RISE, self.dm.baseline + EXEC_RISE_FLOOR_S)
         out.update(dm_limit_ms=_ms(limit), dm_over=sum(t > limit for t in times))
+    if self.dm_early.baseline is not None or self.dm_early.recent:
+      out.update(dm_early_ms=_ms(self.dm_early.mean()), dm_early_base_ms=_ms(self.dm_early.baseline))
     if self.model.peak:
       out["model_peak_ms"] = _ms(self.model.peak)
     if device_state is not None:
@@ -457,9 +470,9 @@ class Shedder:
     now = self.clock()
     self.reason = reason
     self.until = now + SHED_S
-    self.model.recent.clear()
-    self.dm.recent.clear()
-    self.model.peak = self.dm.peak = 0.0
+    for watch in (self.model, self.dm, self.dm_early, self.dm_all):
+      watch.recent.clear()
+      watch.peak = 0.0
     self.history.append(now)
     while self.history and now - self.history[0] > SHED_WINDOW_S:
       self.history.popleft()
@@ -714,6 +727,7 @@ def _run_detector(pauses) -> None:
     wait_camera = pending is None and runner is not None and runner.student and not dm_done
     sm.update(20 if wait_camera else _poll_timeout(pending, dm_done, viewing, shedder.ready()))
     now = time.monotonic()
+    detecting = runner is not None and ok and bool(viewing) and shedder.ready() and not was_paused
     if was_paused:
       stats.paused_s += now - last_loop
     last_loop = now
@@ -730,14 +744,14 @@ def _run_detector(pauses) -> None:
         camera = None
     if sm.updated["drivingModelData"]:
       data = sm["drivingModelData"]
-      shedder.model_sample(sm.recv_frame["drivingModelData"], float(data.modelExecutionTime), runner is not None and ok and shedder.ready())
+      shedder.model_sample(sm.recv_frame["drivingModelData"], float(data.modelExecutionTime), detecting)
     if sm.updated["driverStateV2"]:
       ds = sm["driverStateV2"]
-      shedder.dm_sample(int(ds.frameId), float(ds.modelExecutionTime), runner is not None and ok and shedder.ready())
       cadence.observe(int(ds.frameId), int(sm.logMonoTime["driverStateV2"]), float(ds.modelExecutionTime))
-      pairs.observe(int(ds.frameId), int(sm.logMonoTime["driverStateV2"]),
-                    float(ds.modelExecutionTime) if sm.valid["driverStateV2"] else 0.,
-                    int(sm.logMonoTime["drivingModelData"]) if sm.valid["drivingModelData"] else 0)
+      pair = pairs.observe(int(ds.frameId), int(sm.logMonoTime["driverStateV2"]),
+                           float(ds.modelExecutionTime) if sm.valid["driverStateV2"] else 0.,
+                           int(sm.logMonoTime["drivingModelData"]) if sm.valid["drivingModelData"] else 0)
+      shedder.dm_sample(int(ds.frameId), float(ds.modelExecutionTime), detecting, pair[0] if pair is not None else None)
       dm_done = True
     if now >= next_check:
       next_check = now + CHECK_S
