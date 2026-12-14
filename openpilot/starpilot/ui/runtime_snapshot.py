@@ -55,7 +55,7 @@ from openpilot.starpilot.ui.unified_speed_presentation import (displayed_adjuste
                                                               positive, retaining_limit)
 from openpilot.starpilot.ui.onroad_stopped_timer import StoppedTimer
 from openpilot.starpilot.speed_limits.vision.stop_observation import StopConfirmation
-from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert
+from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert, turn_notice
 from openpilot.starpilot.ui.onroad_camera import ReverseDriverCamera
 from openpilot.starpilot.ui.navigation_state import navigation_display, official_navigation_display
 from openpilot.starpilot.ui.settings_state import Destination, DestinationAvailability, SettingsState
@@ -382,6 +382,7 @@ class RuntimeSnapshotAdapter:
     self._slowdown_since = None
     self._slowdown_last = None
     self._drive_mode_notice = DriveModeNotice(ui_state.params)
+    self._turn_notice = None
     self._stopped_timer = StoppedTimer()
     self._replay_stopped_history = False
     self._developer_metrics = DeveloperMetrics()
@@ -874,6 +875,14 @@ class RuntimeSnapshotAdapter:
       drive_mode_source, display_car, cp=cp, drive_frame=after,
       event_ns=int(sm.logMonoTime['starpilotCarState']) if drive_mode_source is not None else 0, now_ns=now_ns,
       native_alert=alert, traffic_active=bool(traffic is not None and traffic.state == 'active'))
+    previous_turn, self._turn_notice = self._turn_notice, None
+    if (stopped_timer_profile == "compact" and known_axes and aol_active and not display_long_active
+        and not getattr(display_selfdrive, 'enabled', True) and alert.size == AlertSize.NONE
+        and (getattr(display_car, 'leftBlinker', False) or getattr(display_car, 'rightBlinker', False))):
+      previous = previous_turn[1] if previous_turn and previous_turn[0] == drive_key else ''
+      alert = turn_notice(display_car, display_model, previous)
+      if alert.size != AlertSize.NONE:
+        self._turn_notice = drive_key, alert.alert_type
     display_choice = conditional.choice if replay is not None and self._conditional_choice is None and conditional else self._conditional_choice
     e2e_mode = observed_experimental and display_choice in (None, ModeChoice.STOCK)
     e2e_preview_slowdown = None

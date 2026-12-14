@@ -75,12 +75,13 @@ class AlertRenderer:
     if text1 or text2:
       alert = replace(alert, text1=DisplayText(tr(text1)), text2=DisplayText(tr(text2)))
     if self.fonts.profile == Profile.COMPACT:
-      lane_event = event_name in ('preLaneChangeLeft', 'preLaneChangeRight', 'laneChangeBlocked', 'laneChange',
+      lane_event = event_name in ('preLaneChangeLeft', 'preLaneChangeRight', 'laneChangeBlocked', 'laneChange', 'turnLeft', 'turnRight',
                                                                     'steerTempUnavailable', 'steerTempUnavailableSilent')
       if lane_event or (self._lane_visible and alert.size == AlertSize.NONE):
         if self._lane_renderer is None:
           self._lane_renderer = NativeAlertRenderer()
           self._lane_renderer.background_width = self.background_width
+          self._lane_renderer.content_inset = 8
         native = NativeAlert(alert.text1, alert.text2, size=list(AlertSize).index(alert.size),
                              status=2 if alert.critical else 1 if alert.user_prompt else 0,
                              visual_alert=alert.visual_alert, alert_type=alert.alert_type) if lane_event else None
@@ -178,7 +179,7 @@ class AlertRenderer:
     if event_name == 'personalityChanged' and text.startswith('driving personality: '):
       text = text.removeprefix('driving personality: ')
       subtitle = 'driving personality'
-    top = 2 if alert.size == AlertSize.FULL else 18
+    top = 2 if alert.size == AlertSize.FULL else 24
     width, height = rect.width - 48, rect.height - top - 12
     key = text, subtitle, width, height
     if key != self._compact_layout_key:

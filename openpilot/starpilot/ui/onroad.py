@@ -135,7 +135,7 @@ def displayed_edge_color(state: OnroadState) -> rl.Color:
 def compact_edge_state(state: OnroadState) -> OnroadState:
   """Keep transient profile notices from resetting the native C4 border."""
   alert = state.alert
-  info_notice = (alert.alert_type in ("driveModeChanged/warning", "userBookmark/permanent") and
+  info_notice = (alert.alert_type in ("driveModeChanged/warning", "userBookmark/permanent", "turnLeft/info", "turnRight/info") and
                  alert.size in (AlertSize.SMALL, AlertSize.MID) and not alert.critical and
                  not alert.user_prompt and alert.visual_alert == 0)
   if is_personality_notice(alert) or info_notice:

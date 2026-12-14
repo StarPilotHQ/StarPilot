@@ -135,7 +135,8 @@ class OnroadAlert:
 
 
 def is_lane_change_notice(alert: OnroadAlert) -> bool:
-  return (alert.alert_type in ("preLaneChangeLeft/warning", "preLaneChangeRight/warning", "laneChange/warning") and
+  return (alert.alert_type in ("preLaneChangeLeft/warning", "preLaneChangeRight/warning", "laneChange/warning",
+                               "turnLeft/info", "turnRight/info") and
           alert.size in (AlertSize.SMALL, AlertSize.MID) and not alert.critical and not alert.user_prompt and alert.visual_alert == 0)
 
 
