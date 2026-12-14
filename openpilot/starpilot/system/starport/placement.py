@@ -15,6 +15,7 @@ from typing import Any
 
 RENDER_CORE = 6  # existing transport/default placement
 BACKGROUND_RENDER_CORES = (0, 1, 2)
+NICE_RENDER_CORES = (1, 2)  # core 0 takes the USB and GPU interrupts, which only SCHED_IDLE never competes with
 PLACEMENT_CHECK_INTERVAL = 1.0  # s
 FALLBACK_NICE = 10  # if SCHED_IDLE is unavailable
 RENDER_NICE_ENV = "STARPORT_RENDER_NICE"

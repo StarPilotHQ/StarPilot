@@ -74,10 +74,11 @@ def test_start_uses_sched_idle_and_pins_every_thread_to_core_6(monkeypatch, even
 
 def test_render_nice_replaces_sched_idle_on_the_same_cores(monkeypatch, events):
   kernel = FakeKernel(monkeypatch, threads=(100, 101))
-  kernel.make(events, core=(0, 1, 2), idle=False, nice=12).start()
+  kernel.make(events, core=placement.NICE_RENDER_CORES, idle=False, nice=12).start()
 
   assert kernel.policy is None and kernel.niced == 12
-  assert all(mask == {0, 1, 2} for mask in kernel.masks.values())
+  assert all(mask == {1, 2} for mask in kernel.masks.values()), 'off core 0 and its interrupts'
+  assert 0 in placement.BACKGROUND_RENDER_CORES and 0 not in placement.NICE_RENDER_CORES
   assert events[0]["policy"] == "nice12"
 
 
