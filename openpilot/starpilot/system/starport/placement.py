@@ -17,6 +17,24 @@ RENDER_CORE = 6  # existing transport/default placement
 BACKGROUND_RENDER_CORES = (0, 1, 2)
 PLACEMENT_CHECK_INTERVAL = 1.0  # s
 FALLBACK_NICE = 10  # if SCHED_IDLE is unavailable
+RENDER_NICE_ENV = "STARPORT_RENDER_NICE"
+RENDER_NICE_FILE = ("starport", "render_nice")
+
+
+def render_nice() -> int | None:
+  """A nice value (0-19) to render with instead of SCHED_IDLE, from the environment or the storage flag file, else None."""
+  value = os.environ.get(RENDER_NICE_ENV)
+  if value is None:
+    try:
+      from openpilot.starpilot.storage import starpilot_storage_root
+      value = (starpilot_storage_root().joinpath(*RENDER_NICE_FILE)).read_text()
+    except (OSError, ImportError):
+      return None
+  try:
+    nice = int(value.strip())
+  except ValueError:
+    return None
+  return nice if 0 <= nice <= 19 else None
 
 
 def _thread_ids() -> list[int]:
@@ -44,12 +62,13 @@ class RendererPlacement:
 
   def __init__(self, core: int | tuple[int, ...] = RENDER_CORE, report: Callable[[dict[str, Any]], None] | None = None,
                thread_ids: Callable[[], list[int]] = _thread_ids, core_online: Callable[[int], bool] = _core_online,
-               idle: bool = True):
+               idle: bool = True, nice: int | None = None):
     self.core = core
     self.cores = (core,) if isinstance(core, int) else core
     if not self.cores or any(cpu < 0 for cpu in self.cores):
       raise ValueError("Expected a nonempty pool of CPU indices")
     self.idle = idle
+    self.nice = nice
     self.report = report or (lambda _event: None)
     self.thread_ids = thread_ids
     self.core_online = core_online
@@ -67,6 +86,9 @@ class RendererPlacement:
     try:
       if self.idle:
         os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+      elif self.nice:
+        os.nice(self.nice)
+        policy = f"nice{self.nice}"
     except (AttributeError, OSError):
       policy = f"nice{FALLBACK_NICE}"
       try:

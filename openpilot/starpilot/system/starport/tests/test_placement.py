@@ -72,6 +72,30 @@ def test_start_uses_sched_idle_and_pins_every_thread_to_core_6(monkeypatch, even
   assert events[1] == {"event": "cpu_placement", "pinned": True, "cores": [6]}
 
 
+def test_render_nice_replaces_sched_idle_on_the_same_cores(monkeypatch, events):
+  kernel = FakeKernel(monkeypatch, threads=(100, 101))
+  kernel.make(events, core=(0, 1, 2), idle=False, nice=12).start()
+
+  assert kernel.policy is None and kernel.niced == 12
+  assert all(mask == {0, 1, 2} for mask in kernel.masks.values())
+  assert events[0]["policy"] == "nice12"
+
+
+@pytest.mark.parametrize("value, expected", [(None, None), ("12", 12), (" 0\n", 0), ("20", None), ("-5", None), ("x", None)])
+def test_render_nice_comes_from_the_environment_or_the_flag_file(monkeypatch, tmp_path, value, expected):
+  import openpilot.starpilot.storage as storage
+  monkeypatch.delenv(placement.RENDER_NICE_ENV, raising=False)
+  monkeypatch.setattr(storage, "starpilot_storage_root", lambda: tmp_path)
+  assert placement.render_nice() is None
+  if value is not None:
+    monkeypatch.setenv(placement.RENDER_NICE_ENV, value)
+  assert placement.render_nice() == expected
+  monkeypatch.delenv(placement.RENDER_NICE_ENV, raising=False)
+  (tmp_path / "starport").mkdir()
+  (tmp_path / "starport" / "render_nice").write_text(value or "")
+  assert placement.render_nice() == expected
+
+
 def test_falls_back_to_nice_without_sched_idle(monkeypatch, events):
   kernel = FakeKernel(monkeypatch, idle_allowed=False)
   kernel.make(events).start()

@@ -154,8 +154,10 @@ def run(frames_path: str, touch_path: str | None = None, control_path: str | Non
   parent = os.getppid()
   # SCHED_IDLE placement, set before any thread starts so they all inherit it:
   # never compete with openpilot's own processes (see placement.py).
-  from openpilot.starpilot.system.starport.placement import BACKGROUND_RENDER_CORES, RendererPlacement
-  placement = RendererPlacement(core=BACKGROUND_RENDER_CORES, report=lambda event: print(json.dumps(event), flush=True))
+  from openpilot.starpilot.system.starport.placement import BACKGROUND_RENDER_CORES, RendererPlacement, render_nice
+  nice = render_nice()
+  placement = RendererPlacement(core=BACKGROUND_RENDER_CORES, report=lambda event: print(json.dumps(event), flush=True),
+                                idle=nice is None, nice=nice)
   placement.start()
 
   from openpilot.starpilot.ui import view3d_log
