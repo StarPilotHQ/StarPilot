@@ -58,6 +58,7 @@ from openpilot.starpilot.lateral.lane_centering import (
   LaneCenteringRequest,
   LaneCenteringResult,
 )
+from openpilot.starpilot.car.toyota.prius_path import reconcile_prius_path
 from openpilot.starpilot.lateral.lane_feedback import feedback_message
 from openpilot.starpilot.lateral.lane_clearance import current_delay, interface_dimensions
 from openpilot.starpilot.lateral.lane_change_preferences import LiveLaneChangePolicy
@@ -662,6 +663,11 @@ class Controls:
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
+      if (CC.latActive and self.CP.carFingerprint == TOYOTA_CAR.TOYOTA_PRIUS_TSS2 and
+          self.lateral_controller_selection.mode == ControllerMode.STARPILOT and self.sm.all_checks(['modelV2']) and
+          CS.canValid and not (CS.canTimeout or CS.steeringPressed or CS.steeringDisengage or CS.steerFaultTemporary or
+                               CS.steerFaultPermanent or CS.leftBlinker or CS.rightBlinker or CS.brakePressed)):
+        new_desired_curvature = reconcile_prius_path(model_v2, new_desired_curvature, CS.vEgo)
     assist = self.turn_assist_enabled()
     lane_policy_now_ns = int(self.sm.logMonoTime['carState']) if os.getenv('REPLAY') == '1' else time.monotonic_ns()
     self.refresh_lane_change_policy(CS, model_v2, lane_policy_now_ns)
