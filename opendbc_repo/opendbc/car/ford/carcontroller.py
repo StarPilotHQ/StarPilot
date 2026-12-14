@@ -99,6 +99,26 @@ class LightningStopProfile:
     return self.last
 
 
+# Stock ACC drive 161: the decel bit came on near a -0.44 raw request and released near -0.36, with pre-charge leading
+LIGHTNING_DECEL_ON, LIGHTNING_DECEL_OFF = -.45, -.35
+
+
+class LightningDecelRequest:
+  def __init__(self):
+    self.active = False
+
+  def update(self, accel_pitch_compensated: float, *, coast_allowed: bool, brake_request: bool, long_active: bool) -> bool:
+    if not long_active:
+      self.active = False
+    elif not coast_allowed:
+      self.active = brake_request
+    elif accel_pitch_compensated > LIGHTNING_DECEL_OFF:
+      self.active = False
+    elif accel_pitch_compensated < LIGHTNING_DECEL_ON:
+      self.active = True
+    return self.active
+
+
 def apply_creep_compensation(accel: float, v_ego: float, car_fingerprint: str, *, standstill: bool, stopping: bool) -> float:
   if car_fingerprint in (CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_LIGHTNING_MK1) and not (standstill and stopping):
     return accel
@@ -148,6 +168,7 @@ class CarController(CarControllerBase):
     self.apply_lka_angle_last = 0.
     self.apply_lka_curvature_last = 0.
     self.stop_profile = LightningStopProfile() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
+    self.decel_request = LightningDecelRequest() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
 
   def update(self, CC, CS, now_nanos):
     can_sends = []
@@ -310,6 +331,13 @@ class CarController(CarControllerBase):
       elif accel_pitch_compensated < brake_on:
         self.brake_request = True
 
+      decel_request = self.brake_request
+      if self.decel_request is not None:
+        decel_request = self.decel_request.update(accel_pitch_compensated, coast_allowed=coast_allowed,
+                                                  brake_request=self.brake_request, long_active=CC.longActive)
+        if CC.longActive and coast_allowed:
+          gas = CarControllerParams.INACTIVE_GAS if decel_request else float(np.clip(accel, LIGHTNING_ACCEL_PRED_MIN, ACCEL_MAX_TAKEOFF))
+
       accel_pred = CarControllerParams.INACTIVE_GAS
       if CC.longActive and self.CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1:
         # Stock ACC sends the raw request here; panda accepts only -2.0..3.5 or the -5.0 inactive value.
@@ -317,7 +345,7 @@ class CarController(CarControllerBase):
 
       # TODO: look into using the actuators packet to send the desired speed
       can_sends.append(fordcan.create_acc_msg(self.packer, self.CAN, CC.longActive, gas, accel, stopping, self.brake_request,
-                                              v_ego_kph=V_CRUISE_MAX, accel_pred=accel_pred))
+                                              v_ego_kph=V_CRUISE_MAX, accel_pred=accel_pred, decel_request=decel_request))
 
       self.accel = accel
       self.gas = gas
