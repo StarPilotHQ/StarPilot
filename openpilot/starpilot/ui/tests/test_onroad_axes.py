@@ -510,6 +510,40 @@ class TestOnroadAxes(unittest.TestCase):
     sm['selfdriveState'].experimentalMode = False
     self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
 
+  def test_disengaged_lead_preview_rejects_spikes_and_bridges_interleaved_frames(self):
+    sm = self.ui.sm
+    sm['selfdriveState'].experimentalMode = True
+    sm['selfdriveState'].enabled = False
+    sm['carControl'].latActive = sm['carControl'].longActive = False
+    sidebar = MiciSidebarWidgets(Mock())
+
+    def cue(ms, plan_ms, target=-0.2, stop=False):
+      now = NOW + ms * 1_000_000
+      stamp = NOW + plan_ms * 1_000_000
+      sm.put('modelV2', NS(action=NS(shouldStop=stop, desiredAcceleration=0.2)))
+      sm.put('longitudinalPlan', NS(aTarget=target, hasLead=True, shouldStop=False,
+                                   longitudinalPlanSource='lead0', modelMonoTime=stamp))
+      for service in sm.logMonoTime:
+        sm.logMonoTime[service] = stamp if service == 'longitudinalPlan' else now
+        sm.recv_time[service] = sm.logMonoTime[service] / 1e9
+      return sidebar._cue_name(self.adapter.build(ShellMode.ONROAD, now_ns=now).onroad)
+
+    self.assertEqual(cue(0, 0), 'gibbous')
+    self.assertEqual(cue(25, 0), 'gibbous')
+    self.assertEqual(cue(50, 50, target=0.1), 'gibbous')
+    self.assertEqual(cue(100, 100), 'gibbous')
+    self.assertEqual(cue(150, 150), 'lead')
+    self.assertEqual(cue(200, 150), 'lead')
+    self.assertEqual(cue(215, 200), 'lead')
+    self.assertEqual(cue(250, 250), 'lead')
+    self.assertEqual(cue(300, 300, target=0.1), 'gibbous')
+    self.assertEqual(cue(350, 350), 'gibbous')
+    self.assertEqual(cue(400, 400), 'lead')
+    self.assertEqual(cue(450, 400, stop=True), 'stop')
+    self.assertEqual(cue(500, 450), 'gibbous')
+    self.assertEqual(cue(550, 550), 'lead')
+    self.assertEqual(cue(660, 550), 'gibbous')
+
   def test_aol_lead_preview_bridges_plan_gaps_without_renewing_on_generic_slowdown(self):
     sm = self.ui.sm
     sm['selfdriveState'].experimentalMode = True

@@ -372,6 +372,7 @@ class RuntimeSnapshotAdapter:
     self._manual_curve_stamp: tuple[int, int] | None = None
     self._manual_curve_ahead = False
     self._preview_lead = None
+    self._lead_candidate = None
     self._traffic_settings = ConditionalSettingsOwner(ui_state.params)
     self._traffic_context_ns: int | None = None
     self._traffic_map_fingerprint: str | None = None
@@ -876,6 +877,8 @@ class RuntimeSnapshotAdapter:
     display_choice = conditional.choice if replay is not None and self._conditional_choice is None and conditional else self._conditional_choice
     e2e_mode = observed_experimental and display_choice in (None, ModeChoice.STOCK)
     e2e_preview_slowdown = None
+    candidate, self._lead_candidate = self._lead_candidate, None
+    waiting_for_plan = False
     if e2e_mode and not display_long_active and ui.has_longitudinal_control and display_car_valid:
       model_action = getattr(display_model, 'action', None)
       if getattr(model_action, 'shouldStop', False):
@@ -886,14 +889,28 @@ class RuntimeSnapshotAdapter:
         plan_target = getattr(display_plan, 'aTarget', 0.0) if paired_plan else 0.0
         source = getattr(display_plan, 'longitudinalPlanSource', None) if paired_plan else None
         model_target = getattr(model_action, 'desiredAcceleration', 0.0)
-        # During pedal override, the fresh plan already identifies the lead.
-        # Keep that cue while the next model frame is waiting for its plan.
-        lead_plan = display_plan if paired_plan else (
-          current_message(sm, 'longitudinalPlan', now_ns, after_frame=after)
-          if longitudinal_overridden and display_model is not None and display_lead else None)
-        lead_target = getattr(lead_plan, 'aTarget', 0.0)
-        if (display_lead and math.isfinite(lead_target) and lead_target < -0.15 and
-            getattr(lead_plan, 'longitudinalPlanSource', None) in ('lead0', 'lead1')):
+        lead_target = getattr(display_plan, 'aTarget', 0.0)
+        braking_for_lead = (display_lead and math.isfinite(lead_target) and lead_target < -0.15 and
+                            getattr(display_plan, 'longitudinalPlanSource', None) in ('lead0', 'lead1'))
+        # A new model sample can arrive one frame ahead of the matching plan.
+        waiting_for_plan = (braking_for_lead and display_model is not None and
+                            0 < sm.logMonoTime['modelV2'] - getattr(display_plan, 'modelMonoTime', 0) <= 100_000_000)
+        # While fully disengaged, reject isolated one-plan lead spikes. Rendering
+        # the same plan twice is not confirmation. AOL and override stay immediate.
+        confirmed = True
+        if (braking_for_lead and known_axes and not display_lat_active and not getattr(display_selfdrive, 'enabled', True)
+            and (paired_plan or waiting_for_plan) and alert.size != AlertSize.FULL):
+          stamp = sm.logMonoTime['longitudinalPlan']
+          confirmed = (candidate is not None and candidate[0] == drive_key and 0 < stamp - candidate[1] <= 100_000_000
+                       or self._preview_lead is not None and self._preview_lead[0] == drive_key
+                       and 0 <= now_ns - self._preview_lead[1] < 100_000_000)
+          if current_message(sm, 'longitudinalPlan', now_ns, after_frame=after) is not None:
+            self._lead_candidate = drive_key, stamp
+          else:
+            confirmed = False
+        override_plan = (longitudinal_overridden and display_model is not None and display_lead
+                         and current_message(sm, 'longitudinalPlan', now_ns, after_frame=after) is not None)
+        if braking_for_lead and confirmed and (paired_plan or override_plan):
           e2e_preview_slowdown = "Lead vehicle"
         elif curve is not None and (
             (math.isfinite(plan_target) and plan_target < -0.15 and source == 'cruise' and curve.applied and curve.controlling)
@@ -916,16 +933,17 @@ class RuntimeSnapshotAdapter:
         self._manual_curve_stamp = stamp
       if self._manual_curve_ahead:
         e2e_preview_slowdown = 'Curve'
-    # In AOL the model can advance before its plan, or briefly switch sources.
-    # Only a confirmed lead can start or renew this display-only grace period.
+    # Only confirmed preview leads start or renew the hold. A fresh, still-braking
+    # plan can bridge the gap to the next model/plan pair even with cruise and AOL off.
     previous_lead, self._preview_lead = self._preview_lead, None
-    if (e2e_preview_slowdown in ("Lead vehicle", "Slowing") and known_axes and aol_active
-        and not getattr(display_selfdrive, 'enabled', True) and alert.size != AlertSize.FULL
+    if (known_axes and not getattr(display_selfdrive, 'enabled', True) and alert.size != AlertSize.FULL
+        and (e2e_preview_slowdown in ("Lead vehicle", "Slowing") or (waiting_for_plan and e2e_preview_slowdown is None))
         and current_message(sm, 'longitudinalPlan', now_ns, after_frame=after) is not None):
       if e2e_preview_slowdown == "Lead vehicle":
         self._preview_lead = drive_key, now_ns
       elif (previous_lead is not None and previous_lead[0] == drive_key
-            and 0 <= now_ns - previous_lead[1] < 250_000_000):
+            and 0 <= now_ns - previous_lead[1] < 250_000_000
+            and (e2e_preview_slowdown == "Slowing" or now_ns > previous_lead[1])):
         e2e_preview_slowdown = "Lead vehicle"
         self._preview_lead = previous_lead
     e2e_slowdown = None
