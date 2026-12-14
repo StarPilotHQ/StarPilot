@@ -55,9 +55,16 @@ def test_host_wind_only_sends_supported_frames(brake, cancel):
   control.cruiseControl.cancel = cancel
   control.actuators.accel = .5
   control.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
-  for frame in range(14):
+  for frame in range(16):
     _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
-    assert all(bus == 1 and address in (0xCB, 0x1A0, 0x730) for address, _, bus in sends)
+    assert all(bus == 1 and address in (0xCB, 0x1A0, 0x1E0, 0x730) for address, _, bus in sends)
+    cluster = [data for address, data, _ in sends if address == 0x1E0]
+    if frame % 5 == 0:
+      assert len(cluster) == 1
+      assert cluster[0][2:] == bytes((frame // 5, 2)) + bytes(12)
+      assert int.from_bytes(cluster[0][:2], "little") == hkg_can_fd_checksum(0x1E0, None, bytearray(cluster[0]))
+    else:
+      assert not cluster
     if frame % 2 == 0:
       acc = next(data for address, data, _ in sends if address == 0x1a0)
       assert bool((acc[8] >> 4) & 7) == (not brake and not cancel)

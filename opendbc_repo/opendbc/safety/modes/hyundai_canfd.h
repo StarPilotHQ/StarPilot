@@ -123,6 +123,7 @@ static bool hyundai_interceptor_emergency(void) {
 #define HYUNDAI_EV9_LONG_PARAM 0x5C95U
 #define HYUNDAI_IONIQ5_PE_LONG_PARAM 0x5495U
 static bool hyundai_canfd_ccnc_ev_long = false;
+static bool hyundai_canfd_wind_long = false;
 static bool hyundai_canfd_pe_long = false;
 static uint8_t hyundai_ev9_inactive_accel_count = 0U;
 static bool hyundai_angle_aol_enabled = false;
@@ -166,6 +167,7 @@ static void hyundai_ordinary_angle_reset(void) {
   hyundai_ev6_hda2_stock = false;
   hyundai_santa_fe_stock_angle = false;
   hyundai_canfd_ccnc_ev_long = false;
+  hyundai_canfd_wind_long = false;
   hyundai_canfd_pe_long = false;
   hyundai_ev9_inactive_accel_count = 0U;
   hyundai_ordinary_angle_drive = false;
@@ -1501,6 +1503,12 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
       const uint32_t xor_out = (len == 16U) ? (uint32_t)0x041DU : ((len == 8U) ? (uint32_t)0x5F29U : (uint32_t)0U);
       tx &= hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ xor_out);
     }
+    if (hyundai_canfd_wind_long && (msg->addr == 0x1E0U)) {
+      tx &= !safety_rx_checks_invalid && aol_rx_healthy() && (msg->data[3] == 0x02U);
+      for (unsigned int i = 4U; i < 16U; i++) {
+        tx &= msg->data[i] == 0U;
+      }
+    }
     if (msg->addr == 0x100U) {
       static const uint8_t ev9_heartbeat[24] = {
         0U, 0U, 0U, 0U, 0xFFU, 0U, 0x6FU, 0U, 0xE8U, 4U, 0U, 0U,
@@ -2304,6 +2312,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
       if (wind_long_requested) {
         static const CanMsg wind_long_tx_msgs[] = {
           {0xCB, 1, 24, .check_relay = true, .check_relay_immediately = true},
+          {0x1E0, 1, 16, .check_relay = true, .check_relay_immediately = true},
           {0x1A0, 1, 32, .check_relay = true, .check_relay_immediately = true},
           {0x730, 1, 8, .check_relay = false},
         };
@@ -2311,6 +2320,7 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
       }
       hyundai_canfd_ccnc_ev_long = true;
       hyundai_canfd_pe_long = pe_long_requested || wind_long_requested;
+      hyundai_canfd_wind_long = wind_long_requested;
     }
     if (ordinary_angle_requested) {
       static RxCheck ordinary_angle_rx_checks[] = {
