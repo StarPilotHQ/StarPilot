@@ -258,6 +258,8 @@ LANE_WIDTH = 0.14
 EDGE_WIDTH = 0.28
 MODEL_LEAD_PROB = 0.5
 SMOOTHING = 0.55     # blend toward each new model frame
+GEOMETRY_INTERVAL = 0.1  # s: the road and path are rebuilt at most this often; model frames between reuse the last build
+GEOMETRY_JUMP = 1.0      # m: a path end moving further (a lead cutting in or leaving) rebuilds at once
 LEAD_SMOOTHING = 0.5
 LEAD_POSE_STEP = 0.04     # m: lead bodies are drawn on this grid (well under a pixel at their distance)
 LEAD_BRAKE_ACCEL = -1.5   # m/s^2: a radar lead decelerating harder than this lights its brake lights
@@ -1220,6 +1222,16 @@ _UNSET = object()
 
 
 
+def _same_layout(old, new) -> bool:
+  """True when new has the arrays old has, in the same shapes (the same lines present)."""
+  if len(old) != len(new):
+    return False
+  for a, b in zip(old, new, strict=True):
+    if (a is None) != (b is None) or (a is not None and np.shape(a) != np.shape(b)):
+      return False
+  return True
+
+
 def point_segment_distance(points: np.ndarray, segments: np.ndarray) -> np.ndarray:
   """(P,) distance from each point (P, 2) to the nearest of the segments (S, 2, 2)."""
   a, b = segments[None, :, 0], segments[None, :, 1]
@@ -1284,6 +1296,7 @@ class BirdsEyeRenderer(Widget):
     self._car_fresh = False  # the last poll read a current carState (the rainbow path scrolls with its speed)
     self._lead_model = None
     self._cache: dict[str, tuple] = {}
+    self._settled_arrays: dict[str, tuple] = {}  # name -> (arrays, eased values, when, extent) of the last build
     self._zoom = bem.ZoomFilter(self.config)
     self._zoom_clock: float | None = None
     self.speed_zoom = False       # fixed camera by default; True restores the speed/lead zoom
@@ -1550,6 +1563,18 @@ class BirdsEyeRenderer(Widget):
     return self._limit_frame[1]
 
   # ---- caching ----------------------------------------------------------------------------------
+
+  def _settled(self, name: str, arrays: tuple, eased: tuple = (), extent: float = 0.0) -> tuple[tuple, tuple]:
+    """The arrays and eased values the named geometry was last built from, for GEOMETRY_INTERVAL after that build
+    while the same lines are present and extent stays within GEOMETRY_JUMP of its value then; else the new ones.
+    They key the cache, so model frames in between reuse the geometry."""
+    now = self.clock()
+    held = self._settled_arrays.get(name)
+    if (held is not None and 0.0 <= now - held[2] < GEOMETRY_INTERVAL and abs(extent - held[3]) <= GEOMETRY_JUMP
+        and _same_layout(held[0], arrays)):
+      return held[0], held[1]
+    self._settled_arrays[name] = (arrays, eased, now, extent)
+    return arrays, eased
 
   def _cached(self, name: str, key, build, keep=None):
     """build() once per key. keep holds the objects whose ids are in the key, so those ids stay unique."""
@@ -2189,10 +2214,11 @@ class BirdsEyeRenderer(Widget):
     reach, share = self._road_handoff(reach, share)
     self._map_lane_count = self._map_lanes()
     style = self.road_style
-    arrays = (scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds,
-              *scene.lane_ystds, *scene.edge_ystds)
+    arrays, (reach, share, *eased) = self._settled(
+      'road', (scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds,
+               *scene.lane_ystds, *scene.edge_ystds), (reach, share, self._road_shoulder, self._fill_width, self._fill_amount))
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
-           scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None, self._road_shoulder, self._fill_width, self._fill_amount, share)
+           scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None, *eased, share)
     return self._cached('road', key, lambda: self._build_road(scene, reference, reach, share), keep=arrays)
 
   def _measured_street(self, scene):
@@ -2479,11 +2505,12 @@ class BirdsEyeRenderer(Widget):
     share = round(self._ease('path_share', LEAD_PATH_FADE_SHARE if scene.leads else FADE_SHARE), 2)
     style = self.road_style
     mode = path_mode(style)
-    build = lambda: self._build_path(scene, reference, end, share)  # noqa: E731
     if scene.engaged and mode == 'rainbow':  # animated: rebuilt every frame
-      return self.stats.build('path', build)
-    arrays = (scene.grid, scene.path, self._accel(scene), scene.path_curvature)
-    key = (reference.key, self.opacity, tuple(map(id, arrays)), end, self._throttle_blend, scene.engaged, scene.experimental,
+      return self.stats.build('path', lambda: self._build_path(scene, reference, end, share))
+    arrays, (end, share, blend) = self._settled('path', (scene.grid, scene.path, self._accel(scene), scene.path_curvature),
+                                                (end, share, self._throttle_blend), extent=end)
+    build = lambda: self._build_path(scene, reference, end, share)  # noqa: E731
+    key = (reference.key, self.opacity, tuple(map(id, arrays)), end, blend, scene.engaged, scene.experimental,
            mode, style.get('path'), share)
     return self._cached('path', key, build, keep=arrays)
 

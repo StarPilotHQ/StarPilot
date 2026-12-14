@@ -290,11 +290,40 @@ def test_scene_geometry_is_cached_until_an_input_changes(monkeypatch):
   again = _layers(view)[0]
   assert _layers(view, SimpleNamespace(x=0.0, y=0.0, width=300.0, height=400.0))[0] is not again, 'so is the height (minimum widths)'
   again = _layers(view)
+  now = [100.0]
+  view.clock = lambda: now[0]
+  view._settled_arrays.clear()
+  again = _layers(view)
   view.ingest(_model(path_y=0.5), radar, None)
-  assert _layers(view)[0] is not again[0] and _layers(view)[1] is not again[1], 'a new model frame rebuilds'
+  now[0] += ber.GEOMETRY_INTERVAL / 2
+  assert _layers(view)[0] is again[0] and _layers(view)[1] is again[1], 'a model frame within the rebuild interval reuses'
+  now[0] += ber.GEOMETRY_INTERVAL
+  assert _layers(view)[0] is not again[0] and _layers(view)[1] is not again[1], 'a new model frame after it rebuilds'
   again = _layers(view)[0]
   view.road_style = {'laneLines': '#FF8800C0'}
   assert _layers(view)[0] is not again, 'so does a lane color setting'
+
+
+def test_rebuild_interval_gives_way_when_lines_appear_or_vanish():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  view, radar = _renderer_with_scene()
+  now = [100.0]
+  view.clock = lambda: now[0]
+  view._settled_arrays.clear()
+  reference = view._reference(RECT.height, view.config.x_max)
+  first = view._road_draw(view.scene, reference)
+  view.scene.lanes = view.scene.lanes[:2]
+  now[0] += ber.GEOMETRY_INTERVAL / 4
+  assert view._road_draw(view.scene, reference) is not first, 'a different set of lines rebuilds at once'
+  assert ber._same_layout((np.zeros(3), None), (np.ones(3), None))
+  assert not ber._same_layout((np.zeros(3), None), (np.zeros(4), None))
+  assert not ber._same_layout((np.zeros(3),), (None,))
+  held = (np.zeros(3),)
+  assert view._settled('p', held, (10.,), extent=10.) == (held, (10.,))
+  now[0] += ber.GEOMETRY_INTERVAL / 4
+  assert view._settled('p', (np.ones(3),), (10.5,), extent=10.5) == (held, (10.,)), 'a small change waits for the interval'
+  cut = (np.ones(3),)
+  assert view._settled('p', cut, (8.,), extent=8.) == (cut, (8.,)), 'a path cut short by a lead rebuilds at once'
 
 
 def test_one_strip_per_ribbon_run_and_per_vertex_only_for_row_colour_modes(monkeypatch):
