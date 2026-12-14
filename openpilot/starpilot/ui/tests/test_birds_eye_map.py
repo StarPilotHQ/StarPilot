@@ -414,6 +414,23 @@ def test_vehicle_motion_softens_small_gps_jumps_and_reacquires_after_gaps():
   assert underlay.update()[0][1][0] - start[0] == pytest.approx(8.0, abs=0.1)
 
 
+def test_a_late_fix_does_not_hold_the_car_back():
+  clock = _Clock()
+  feed = _Feed(_fix(bearing=0.0, speed=10.0))
+  underlay = bm.MapUnderlay(reader=_Reader([_north_south_tile()]), feed=feed, clock=clock, gyro=lambda: 0.0)
+  underlay.vehicle_speed = 10.0
+  _, start = underlay.update()[0]
+  norths = []
+  for step in range(1, 81):
+    clock.t = 100.0 + step * 0.05
+    norths.append(underlay.update()[0][1][0] - start[0])
+  assert all(0.45 < b - a < 0.55 for a, b in zip(norths, norths[1:], strict=False)), 'no freeze or pull-back while the fix is late'
+  assert norths[-1] == pytest.approx(40.0, abs=0.5)
+  feed.fix = _fix(lat=LAT + 40.0 / 111_000, bearing=0.0, speed=10.0, at=104.0)
+  clock.t = 104.05
+  assert underlay.update()[0][1][0] - start[0] == pytest.approx(40.5, abs=0.6), 'the next fix lands where the car already is'
+
+
 def test_weak_edges_preserve_bearing_and_turn_does_not_snap_to_cross_street():
   from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
   view, _ = _renderer_with_scene()

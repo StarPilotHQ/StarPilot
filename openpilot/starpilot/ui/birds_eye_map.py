@@ -449,6 +449,7 @@ class MapUnderlay:
         self._building = True
         reader.submit(lambda: self._build(missing))
     b = self._bearing
+    stale = now - fix.monotonic > MAX_DEAD_RECKON_S
     ahead = speed * min(max(now - fix.monotonic, 0.0), MAX_DEAD_RECKON_S)
     if yaw_rate is not None and self._fix_bearing is not None:
       b = self._fix_bearing + math.remainder(self._bearing - self._fix_bearing, math.tau) / 2  # along the arc since the fix
@@ -465,7 +466,9 @@ class MapUnderlay:
       east = (px - wx) * scale + pe + distance * math.sin(mid)
       error = math.hypot(north_step - north, east_step - east)
       self.pose_error_m = error
-      if 0.0 < error < 15.0:
+      if stale:
+        north_step, east_step = north, east
+      elif 0.0 < error < 15.0:
         weight = min(-math.expm1(-dt / 0.6), 2.4 * dt / error)
         north_step = north + weight * (north_step - north)
         east_step = east + weight * (east_step - east)
