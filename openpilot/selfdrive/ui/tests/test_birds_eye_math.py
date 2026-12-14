@@ -1034,3 +1034,25 @@ def test_map_cells_triangles_match_the_ops_they_replace():
     np.testing.assert_array_equal(cells.colours[lo:hi], colours)
   assert cells.firsts[-1] == len(cells.triangles) == len(cells.colours)
 
+
+def test_depth_bits_are_asked_at_most_once_a_second(monkeypatch):
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  asked = []
+  def query(name, out):
+    asked.append(name)
+    out._obj.value = 24
+  gpu = object.__new__(ber._Gpu3d)
+  gpu.gl_get_integer, gpu._depth, gpu._depth_at = query, -1, -math.inf
+  now = [100.0]
+  monkeypatch.setattr(ber.time, 'monotonic', lambda: now[0])
+  assert gpu.depth_bits() == 24 and gpu.depth_bits() == 24 and len(asked) == 1
+  now[0] += ber.DEPTH_QUERY_S
+  assert gpu.depth_bits() == 24 and len(asked) == 2
+
+
+def test_same_matrix_matches_allclose():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  a = np.arange(16.0).reshape(4, 4)
+  assert ber._same_matrix(a, a + 1e-9)
+  assert not ber._same_matrix(a, a + 1e-3)
+

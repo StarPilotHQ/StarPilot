@@ -498,3 +498,10 @@ def test_map_glides_onto_a_new_match_and_ignores_match_noise():
   assert max(abs(b - a) for a, b in zip(steps, steps[1:], strict=False)) <= ber.MAP_SHIFT_SPEED * 0.05 + 1e-9, 'no snap'
   assert steps[-1] == pytest.approx(-8.0, abs=0.05), 'a real correction is followed all the way'
 
+
+def test_pose_matrices_match_pose_matrix():
+  poses = [(10.0, -5.0, 0.3), (-200.0, 40.0, -2.5), (0.0, 0.0, 0.0)]
+  got = bm.pose_matrices(poses, lateral=1.5, turn=0.1)
+  for pose, m in zip(poses, got, strict=True):
+    np.testing.assert_allclose(m, bm.pose_matrix(*pose, lateral=1.5, turn=0.1), atol=1e-12)
+

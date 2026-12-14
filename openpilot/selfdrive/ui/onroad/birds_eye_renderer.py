@@ -98,6 +98,14 @@ def _mesh_bounds(positions: np.ndarray) -> np.ndarray:
   return np.array([[x, y, z, 1.] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
 
 
+DEPTH_QUERY_S = 1.0
+
+
+def _same_matrix(a: np.ndarray, b: np.ndarray) -> bool:
+  """np.allclose for two 4x4 matrices, without its overhead."""
+  return bool((np.abs(a - b) <= 1e-8 + 1e-5 * np.abs(b)).all())
+
+
 def _outside_view(matrices, bounds) -> np.ndarray:
   """Skip a whole mesh only when all corners are beyond the same side of the viewport."""
   # Use the float32 uniforms sent to GL. Test before dividing by w so a tile
@@ -165,16 +173,21 @@ class _Gpu3d:
       break
     if self.gl_clear is None:
       raise OSError(f"no glClear on {sys.platform}")
+    self._depth, self._depth_at = -1, -math.inf
     shader = self.shader_id()
     self.loc_mvp = self.uniform_location(shader, b"mvp")
     self.loc_color = self.uniform_location(shader, b"colDiffuse")
     self.loc_texture = self.uniform_location(shader, b"texture0")
 
   def depth_bits(self) -> int:
-    """The bound framebuffer's depth bits, or -1 where the query is not supported (a desktop core profile)."""
-    value = ctypes.c_int(-1)
-    self.gl_get_integer(0x0D56, ctypes.byref(value))  # GL_DEPTH_BITS
-    return value.value
+    """The bound framebuffer's depth bits, or -1 where the query is not supported (a desktop core profile). Asked
+    once a second: a GL query can stall a threaded driver until it has run everything queued."""
+    now = time.monotonic()
+    if now - self._depth_at >= DEPTH_QUERY_S:
+      value = ctypes.c_int(-1)
+      self.gl_get_integer(0x0D56, ctypes.byref(value))  # GL_DEPTH_BITS
+      self._depth, self._depth_at = value.value, now
+    return self._depth
 
   def upload(self, positions: np.ndarray, colors: np.ndarray) -> tuple:
     """(vao, position vbo, colour vbo, vertex count, bounds) for a triangle list."""
@@ -1118,7 +1131,7 @@ def _draw_buffers(gpu, items, alpha: float = 1.0) -> None:
     return
   _raw.rlDrawRenderBatchActive()
   modelview, outer = _matrix_array(_raw.rlGetMatrixModelview()), _matrix_array(_raw.rlGetMatrixTransform())
-  if np.allclose(outer, modelview):
+  if _same_matrix(outer, modelview):
     outer = np.eye(4)
   camera = _matrix_array(gpu.projection()) @ modelview @ outer
   gpu.enable_shader(gpu.shader_id())
@@ -1165,7 +1178,7 @@ def _begin_ground(view: bem.ViewParams) -> _CMatrix:
   _raw.rlDrawRenderBatchActive()
   saved = _raw.rlGetMatrixModelview()
   modelview, outer = _matrix_array(saved), _matrix_array(_raw.rlGetMatrixTransform())
-  if np.allclose(outer, modelview):
+  if _same_matrix(outer, modelview):
     outer = np.eye(4)
   _raw.rlPushMatrix()
   _raw.rlLoadIdentity()
@@ -1937,7 +1950,7 @@ class BirdsEyeRenderer(Widget):
     self._gpu_route = self._map(scene, view.x_max)
     self._object_cars = self._object_car_poses(scene, view, leads)
     modelview, outer = _matrix_array(_raw.rlGetMatrixModelview()), _matrix_array(_raw.rlGetMatrixTransform())
-    if np.allclose(outer, modelview):
+    if _same_matrix(outer, modelview):
       outer = np.eye(4)
     camera = _matrix_array(gp.projection()) @ modelview @ outer @ bem.depth_matrix(view)
     speed = scene.v_ego if math.isfinite(scene.v_ego) else 0.0
@@ -4550,7 +4563,7 @@ class BirdsEyeRenderer(Widget):
     return True
 
   def _draw_tile_meshes(self, view, gpu, drawn, depth: bool) -> None:
-    from openpilot.starpilot.ui.birds_eye_map import pose_matrix
+    from openpilot.starpilot.ui.birds_eye_map import pose_matrices
     if not drawn:
       return
     lateral, turn = self._map_shift
@@ -4558,7 +4571,7 @@ class BirdsEyeRenderer(Widget):
     if depth and gpu.depth_bits() == 0:
       return  # no depth buffer on this target: buildings would overlap wrongly, so they are left out
     modelview, outer = _matrix_array(_raw.rlGetMatrixModelview()), _matrix_array(_raw.rlGetMatrixTransform())
-    if np.allclose(outer, modelview):
+    if _same_matrix(outer, modelview):
       outer = np.eye(4)
     camera = _matrix_array(gpu.projection()) @ modelview @ outer @ bem.depth_matrix(view)
     shader = gpu.shader_id()
@@ -4573,16 +4586,7 @@ class BirdsEyeRenderer(Widget):
     tint = (ctypes.c_float * 4)(1.0, 1.0, 1.0, self.opacity * self._map_vis)
     gpu.uniform(gpu.loc_color, tint, gpu.UNIFORM_VEC4, 1)
     try:
-      # Buildings and solid scenery can share a tile pose. Reuse only within this camera and layer pass.
-      transforms = {}
-      matrices = []
-      for _, pose in drawn:
-        key = tuple(pose)
-        matrix = transforms.get(key)
-        if matrix is None:
-          matrix = np.ascontiguousarray(camera @ pose_matrix(*key, lateral=lateral, turn=turn), dtype=np.float32)
-          transforms[key] = matrix
-        matrices.append(matrix)
+      matrices = (camera @ pose_matrices([pose for _, pose in drawn], lateral, turn)).astype(np.float32)
       outside = _outside_view(matrices, [buffers[4] for buffers, _ in drawn])
       for (buffers, _), mvp, hidden in zip(drawn, matrices, outside, strict=True):
         if hidden:

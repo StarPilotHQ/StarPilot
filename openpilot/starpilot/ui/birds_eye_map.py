@@ -125,6 +125,19 @@ def pose_matrix(north: float, east: float, bearing: float, lateral: float = 0.0,
   return m
 
 
+def pose_matrices(poses, lateral: float = 0.0, turn: float = 0.0) -> np.ndarray:
+  """pose_matrix of each (north, east, bearing), as one (K, 4, 4) array."""
+  north, east, bearing = np.asarray(poses, dtype=np.float64).reshape(-1, 3).T
+  theta = turn - bearing
+  c, s = np.cos(theta), np.sin(theta)
+  m = np.zeros((len(theta), 4, 4))
+  m[:, 0, 0], m[:, 0, 1], m[:, 1, 0], m[:, 1, 1] = c, -s, s, c
+  m[:, 2, 2] = m[:, 3, 3] = 1.0
+  m[:, 0, 3] = -(c * north - s * east)
+  m[:, 1, 3] = -(s * north + c * east) + lateral
+  return m
+
+
 def road_at(segments: np.ndarray, x: float = ALIGN_X, max_y: float = ALIGN_MAX_Y, max_angle: float = ALIGN_MAX_ANGLE):
   """(y, heading) where the nearest roughly forward map line crosses x ahead, from car-frame segments, or None."""
   if not len(segments):
