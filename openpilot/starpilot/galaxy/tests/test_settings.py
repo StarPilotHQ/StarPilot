@@ -55,7 +55,7 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     ), level=SettingLevel.ADVANCED)
     states = {"hub": FeatureSettingsState("hub", rows=(FeatureRow("", "Developer", "", page="developer"),)),
               "developer": developer}
-    with mock.patch.object(self.gateway, "_state", side_effect=lambda name, ctx: states.get(name, FeatureSettingsState(name))):
+    with mock.patch.object(self.gateway, "_page_state", side_effect=lambda name, ctx: states.get(name, FeatureSettingsState(name))):
       page = self.page("developer")
       self.assertEqual([row["level"] for row in page["rows"]], ["advanced", "simple"])
       hub = self.page("hub")

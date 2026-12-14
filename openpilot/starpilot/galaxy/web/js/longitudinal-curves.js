@@ -5,6 +5,7 @@ import { GxNotice } from "./notice.js"
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
 import { SettingsFeed, settingsBusy } from "./settings.js"
 import { GalaxySettingRow } from "./galaxy-setting-row.js"
+import { closeAlphaWhy } from "./alpha-why.js"
 
 export const PROFILES = Object.freeze(["aggressive", "standard", "relaxed"])
 export const CATEGORIES = Object.freeze(["acceleration", "braking", "following"])
@@ -54,7 +55,7 @@ export const LongitudinalCurvesPage = {
     preset() { return this.state.data?.rows?.[0] },
   },
   mounted() { if (this.mode === "local") this.feed.start(this.page) },
-  beforeUnmount() { this.feed.stop() },
+  beforeUnmount() { this.feed.stop(); closeAlphaWhy(false) },
   methods: {
     selectProfile(profile) { if (PROFILES.includes(profile) && !this.busy && !this.feed.saving) { this.state.profile = profile; this.feed.load(this.page) } },
     selectCategory(category) { if (CATEGORIES.includes(category) && !this.busy && !this.feed.saving) { this.state.category = category; this.feed.load(this.page) } },

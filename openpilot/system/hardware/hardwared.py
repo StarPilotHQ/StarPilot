@@ -147,9 +147,16 @@ def update_jetlink_alert() -> None:
 
 def read_aggressive_cooling(params) -> bool:
   try:
-    return params.get_bool("AggressiveCoolingEnabled")
+    enabled = params.get_bool("AggressiveCoolingEnabled")
   except (UnknownKeyName, OSError, ValueError):
-    return False
+    enabled = False
+  # Report the loaded value for Galaxy only at startup and physical ignition.
+  # Telemetry failure must never change the fan controller's input.
+  try:
+    params.put_bool("AggressiveCoolingActive", enabled)
+  except (UnknownKeyName, OSError, RuntimeError, ValueError):
+    pass
+  return enabled
 
 def touch_thread(end_event):
   count = 0

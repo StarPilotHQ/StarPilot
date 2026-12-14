@@ -17,7 +17,7 @@ from openpilot.starpilot.galaxy.settings import AuthorityContext, SettingsChange
 from openpilot.starpilot.tests.tesla_set_speed_fixture import tesla
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureRow, FeatureSettingsRequest, FeatureUiAction, value_request
-from openpilot.starpilot.ui.tesla_set_speed_feature import (CABLE_HELP, CABLE_LINKS, CABLE_MISSING, KEYS, LONG_MISSING, RESTART_NEEDED,
+from openpilot.starpilot.ui.tesla_set_speed_feature import (CABLE_HELP, CABLE_LINKS, KEYS, LONG_MISSING, RESTART_NEEDED,
                                                             SYNC, SYNC_HELP, SYNC_LABEL, TeslaSetSpeedFeature, addon_cable)
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question
 from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
@@ -176,7 +176,8 @@ class TeslaSettings(unittest.TestCase):
     assert rows[CABLE_LABEL]['value'] == 'Not detected' and rows[CABLE_LABEL]['status'] is True
     sync = rows[SYNC_LABEL]
     assert not sync['available'] and sync['value'] == 'Off'
-    assert sync['reason'] == CABLE_MISSING + '.\n' + SYNC_HELP
+    # Galaxy's cable lock says why, so the description does not repeat it.
+    assert sync['cableRequired'] and sync['reason'] == SYNC_HELP
     with self.assertRaises(SettingsChanged):
       self.intent(SYNC_LABEL, 'On')
     assert not self.params.get_bool(SYNC)
@@ -205,7 +206,8 @@ class TeslaSettings(unittest.TestCase):
   def test_the_first_missing_thing_is_the_reason_shown(self):
     self.params.put_bool('IsReleaseBranch', True, block=True)
     self.use(tesla(cable=False, long=False))
-    assert self.rows()[SYNC_LABEL]['reason'].startswith(CABLE_MISSING + '.')
+    sync = self.rows()[SYNC_LABEL]
+    assert sync['cableRequired'] and 'alphaLong' not in sync
     self.use(tesla(long=False))
     assert self.rows()[SYNC_LABEL]['reason'].startswith(LONG_MISSING + '.')
     self.use(tesla())
@@ -219,7 +221,7 @@ class TeslaSettings(unittest.TestCase):
     assert self.save(SYNC_LABEL, 'On')
     self.use(started(cable=False))
     sync = self.rows()[SYNC_LABEL]
-    assert sync['value'] == 'On' and not sync['available'] and sync['reason'].startswith(CABLE_MISSING)
+    assert sync['value'] == 'On' and not sync['available'] and sync['cableRequired']
     assert not set_speed.active(self.params, self.context.cp)
 
   def test_an_invalid_saved_choice_is_shown_cannot_be_changed_and_is_off(self):

@@ -33,7 +33,12 @@ feed.stop()
 assert.ok(GalaxySettingRow.emits.includes("reset-default"))
 
 const renderTemplate = compile(GalaxySettingRow.template, { decodeEntities: raw => raw })
-const rowContext = context => ({ ...context, presentedRow: GalaxySettingRow.computed.presentedRow.call(context) })
+const rowContext = context => {
+  // The computed values the row template reads; a lock shows only for a row marked as needing Alpha Long or the cable.
+  const lockKind = GalaxySettingRow.computed.lockKind.call(context)
+  return { ...context, lockKind, lockText: GalaxySettingRow.computed.lockText.call({ ...context, lockKind }),
+           presentedRow: GalaxySettingRow.computed.presentedRow.call(context) }
+}
 const render = (context, cache) => renderTemplate(rowContext(context), cache)
 function buttons(node) {
   if (!node || typeof node !== "object") return []

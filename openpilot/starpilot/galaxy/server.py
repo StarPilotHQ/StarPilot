@@ -547,6 +547,32 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         server.settings_source = settings_gateway
       return settings_gateway
 
+  def navigation_settings(result):
+    if not isinstance(result, dict) or 'turnSlowdownPercent' not in result:
+      return result
+    try:
+      if feature_settings().alpha_long_off_recent():
+        return {**result, 'slowdownAlphaLong': True}
+    except (AttributeError, OSError, RuntimeError, ValueError):
+      # Status and route guidance must remain available if settings are offline.
+      return {**result, 'slowdownUnavailable': True}
+    return result
+
+  def record_restart(key, label, before, after):
+    # Saves made outside the settings gateway; a reminder must never turn a save into an error.
+    try:
+      feature_settings().restarts.record(key, label, before, after)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+      pass
+
+  def saved_text(key):
+    from openpilot.starpilot.saved_source import read_saved
+    try:
+      raw, readable = read_saved(feature_settings().params, key, 4096)
+    except (OSError, ValueError, TypeError, AttributeError):
+      return None
+    return raw.decode('utf-8', 'replace') if readable and raw is not None else None
+
   def settings_recovery():
     nonlocal recovery_gateway
     gateway = feature_settings()
@@ -1155,7 +1181,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         except ValueError:
           route_key = ''
         try:
-          result = navigation_owner().snapshot(route_key if re.fullmatch(r'[0-9a-f]{16}', route_key) else None)
+          result = navigation_settings(navigation_owner().snapshot(route_key if re.fullmatch(r'[0-9a-f]{16}', route_key) else None))
         except (OSError, ValueError, RuntimeError):
           self.json(503, {'error': 'Navigation status is unavailable'})
         else:
@@ -1688,6 +1714,17 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(401, {'error': 'Sign in to Galaxy'})
       elif path == '/api/settings/non-defaults':
         non_default_settings(self, settings_recovery)
+      elif path == '/api/settings/restart-needs':
+        if not self.require_session():
+          return
+        try:
+          from openpilot.starpilot.galaxy.restart_needs import with_cloud_restart
+          result = with_cloud_restart(feature_settings().restart_needs(), cloud_status)
+        except (OSError, RuntimeError, ValueError):
+          self.json(503, {'error': 'Restart reminders are unavailable'})
+        else:
+          if self.require_session():
+            self.json(200, result)
       elif path == '/api/settings/mode':
         if not self.require_session():
           return
@@ -2282,7 +2319,13 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
               nav = navigation_owner()
               keywords = {'expected_revision': payload['revision'], 'authorized': authorized}
               if action == 'configure':
+                if slowdown_change and feature_settings().alpha_long_off():
+                  raise PermissionError('Turn on Alpha Longitudinal before changing turn slowdown distance.')
+                slowdown_before = nav.snapshot().get('turnSlowdownPercent') if slowdown_change else None
                 result = nav.configure(payload['patch'], **keywords)
+                if slowdown_change:
+                  record_restart('navigation:turnSlowdownPercent', 'Turn slowdown distance', slowdown_before,
+                                 payload['patch']['turnSlowdownPercent'])
               elif action == 'testGoogleKey':
                 result = dict(nav.snapshot(), googleKeyTest=nav.test_google_key(payload.get('key')))
               elif action == 'resolveShare':
@@ -2326,6 +2369,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         except (OSError, RuntimeError):
           self.json(503, {'error': 'Navigation is unavailable. Try again shortly.'})
         else:
+          result = navigation_settings(result)
           if self.settings_session() == identity:
             self.json(200, result)
           else:
@@ -2718,7 +2762,21 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
               action = 'configure' if path.endswith('/laboratory') else path.rsplit('/', 1)[-1]
               result = model_laboratory().action(action, payload)
             else:
-              result = model_owner().action(path.rsplit('/', 1)[-1], payload)
+              model_action = path.rsplit('/', 1)[-1]
+              owner = model_owner()
+              def selected_model():
+                # The manager resolves "no choice" and its default alias to the model that will run.
+                from openpilot.starpilot.models.manager import preferences as model_preferences
+                try:
+                  return model_preferences(owner.root).get(payload['profile'])
+                except (OSError, ValueError, AttributeError):
+                  return None
+              choosing = model_action == 'active' and isinstance(payload, dict) and payload.get('profile') in ('small', 'big')
+              model_before = selected_model() if choosing else None
+              result = owner.action(model_action, payload)
+              if model_action == 'active' and isinstance(result, dict) and result.get('message') == 'Model selected for the next drive':
+                record_restart(f"model:{payload['profile']}", 'Driving model' if payload['profile'] == 'small' else 'Driving model (external GPU)',
+                               model_before, selected_model())
         except ValueError as error:
           self.json(409, {'error': str(error)})
         except (OSError, RuntimeError):
@@ -3020,8 +3078,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(401, {'error': 'Sign in to Galaxy'})
           return
         try:
+          # Door locks and the active security key are read when the car starts.
+          action = payload.get('action') if isinstance(payload, dict) else None
+          restart = {'lock': ('LockDoors', 'Lock doors'), 'unlock': ('UnlockDoors', 'Unlock doors'),
+                     'use_key': ('SecOCKey', 'Security key')}.get(action) if isinstance(action, str) else None
           with effect_lock:
+            toyota_before = saved_text(restart[0]) if restart else None
             result = toyota_owner().action(payload, *identity, session_valid=lambda: self.settings_session() == identity)
+            if restart:
+              record_restart(restart[0], restart[1], toyota_before, saved_text(restart[0]))
         except ValueError:
           self.json(400, {'error': 'Invalid Toyota request'})
         except ToyotaToolsChanged:
