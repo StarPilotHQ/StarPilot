@@ -58,34 +58,57 @@ DM_MEAN_LIMIT_S = 0.030     # driver monitoring mean while detecting, whatever i
 LOAD_RETRY_S = 60.0
 LOAD_ATTEMPTS = 3
 LITTLE_CORES = (0, 1, 2)
+DETECTOR_CORES = (4, 5)
+FALLBACK_CORES = (1, 2)
 STATS_S = 30.0
 
 
-def _configure_process() -> None:
+def _core_online(core: int) -> bool:
+  try:
+    return Path(f"/sys/devices/system/cpu/cpu{core}/online").read_text().strip() == "1"
+  except OSError:
+    return False
+
+
+def _detector_cores(online=_core_online) -> tuple[int, ...]:
+  cores = tuple(c for c in DETECTOR_CORES if online(c))
+  return cores or FALLBACK_CORES
+
+
+def _configure_process() -> str:
   from openpilot.common.hardware import PC
   if PC:
-    return
-  from openpilot.common.realtime import drop_realtime, set_core_affinity
-  for configure in (drop_realtime, lambda: set_core_affinity(list(LITTLE_CORES))):
-    try:
-      configure()
-    except OSError:
-      pass
+    return "pc"
+  from openpilot.common.realtime import drop_realtime
   try:
-    os.nice(max(0, 19 - os.getpriority(os.PRIO_PROCESS, 0)))
-  except (AttributeError, OSError):
+    drop_realtime()
+  except OSError:
     pass
+  try:
+    os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+    policy = "idle"
+  except (AttributeError, OSError):
+    policy = "nice19"
+    try:
+      os.nice(max(0, 19 - os.getpriority(os.PRIO_PROCESS, 0)))
+    except (AttributeError, OSError):
+      policy = "default"
+  _pin_threads()
+  return policy
 
 
-def _pin_threads() -> None:
+def _pin_threads() -> tuple[int, ...]:
+  cores = _detector_cores()
   try:
     for tid in os.listdir("/proc/self/task"):
       try:
-        os.sched_setaffinity(int(tid), LITTLE_CORES)
+        if os.sched_getaffinity(int(tid)) != set(cores):
+          os.sched_setaffinity(int(tid), cores)
       except (ProcessLookupError, OSError):
         continue
   except OSError:
     pass
+  return cores
 
 
 def _poll_timeout(pending, dm_done: bool, viewing: bool | None, ready: bool) -> int:
@@ -709,7 +732,7 @@ def _run_detector(pauses) -> None:
   view3d_log.write("detector_start", **view3d_log.versions(), detector_target="QCOM", pieces_per_frame=PIECES_PER_FRAME, gpu_window_ms=GPU_WINDOW_S * 1000, gpu_priority=GPU_PRIORITY,
                    shed_s=SHED_S, shed_max_s=SHED_MAX_S, shed_limit=SHED_LIMIT, memory_limit=MEMORY_LIMIT, cpu_limit=CPU_LIMIT, cpu_hold_s=CPU_HOLD_S,
                    frame_drop_limit=FRAME_DROP_LIMIT, exec_rise=EXEC_RISE, exec_spike_ms=EXEC_SPIKE_S * 1000)
-  _configure_process()
+  view3d_log.write("detector_placement", policy=_configure_process(), cores=list(_detector_cores()))
   try:
     import cv2
     cv2.setNumThreads(1)
@@ -753,6 +776,7 @@ def _run_detector(pauses) -> None:
     last_loop = now
     if ok and runner is not None and (report := stats.report(now)) is not None:
       report.update(pauses.take())
+      report.update(cores=list(_pin_threads()))
       report.update(off_for_drive=shedder.off_for_drive, **shedder.readings(
         sm["deviceState"] if sm.seen["deviceState"] else None, sm["drivingModelData"] if sm.seen["drivingModelData"] else None))
       cloudlog.event("render_objectsd_stats", **report)

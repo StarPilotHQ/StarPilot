@@ -745,3 +745,11 @@ def test_busy_little_cores_slow_the_detector_down():
   stats.cpu_holds = 3
   assert stats.report(60.0)["busy_cpu_slots"] == 3
   assert stats.cpu_holds == 0
+
+
+def test_detector_prefers_online_big_cores():
+  from openpilot.starpilot.render_objects import daemon
+  assert daemon._detector_cores(lambda c: True) == (4, 5)
+  assert daemon._detector_cores(lambda c: c == 5) == (5,)
+  assert daemon._detector_cores(lambda c: False) == (1, 2)
+  assert 0 not in daemon.FALLBACK_CORES and 7 not in daemon.DETECTOR_CORES
