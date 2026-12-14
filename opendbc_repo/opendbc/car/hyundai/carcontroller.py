@@ -823,8 +823,10 @@ class CarController(CarControllerBase):
           left_warning_lamp=left_warning.mirror_lamp_active, right_warning_lamp=right_warning.mirror_lamp_active,
           left_sound_active=left_warning.sound_active, right_sound_active=right_warning.sound_active))
         can_sends.append(long_sender.create_radar_heartbeat(self.frame, CS.out.brakePressed, CS.out.gasPressed))
-      elif ev9_long and self.CP.carFingerprint == CAR.KIA_EV6_2025 and self.frame % 5 == 0:
-        can_sends.append(long_sender.create_wind_cluster_keepalive(self.CAN, self.frame // 5))
+      elif ev9_long and self.CP.carFingerprint == CAR.KIA_EV6_2025:
+        if self.frame % 5 == 0:
+          can_sends.append(long_sender.create_wind_cluster_keepalive(self.CAN, self.frame // 5))
+        can_sends.extend(long_sender.create_wind_adrv_keepalives(self.CAN, self.frame))
       elif lka_steering and not ev9_long:
         can_sends.extend(hyundaicanfd.create_adrv_messages(
           self.packer, self.CAN, self.frame, template=self.adrv_template,

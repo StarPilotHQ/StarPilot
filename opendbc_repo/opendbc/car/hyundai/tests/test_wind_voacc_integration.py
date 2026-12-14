@@ -55,9 +55,9 @@ def test_host_wind_only_sends_supported_frames(brake, cancel):
   control.cruiseControl.cancel = cancel
   control.actuators.accel = .5
   control.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
-  for frame in range(16):
+  for frame in range(41):
     _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
-    assert all(bus == 1 and address in (0xCB, 0x1A0, 0x1E0, 0x730) for address, _, bus in sends)
+    assert all(bus == 1 and address in (0xCB, 0x1A0, 0x1E0, 0x730, 0x345, 0x38C) for address, _, bus in sends)
     cluster = [data for address, data, _ in sends if address == 0x1E0]
     if frame % 5 == 0:
       assert len(cluster) == 1
@@ -65,6 +65,16 @@ def test_host_wind_only_sends_supported_frames(brake, cancel):
       assert int.from_bytes(cluster[0][:2], "little") == hkg_can_fd_checksum(0x1E0, None, bytearray(cluster[0]))
     else:
       assert not cluster
+    keepalives = {address: data for address, data, _ in sends if address in (0x345, 0x38C)}
+    if frame % 20 == 0:
+      assert {address: data[2:] for address, data in keepalives.items()} == {
+        0x345: bytes((frame // 20,)) + bytes.fromhex("1500560000"),
+        0x38C: bytes((frame // 20, 0xF7, 0x9F)) + bytes(27),
+      }
+      for address, data in keepalives.items():
+        assert int.from_bytes(data[:2], "little") == hkg_can_fd_checksum(address, None, bytearray(data))
+    else:
+      assert not keepalives
     if frame % 2 == 0:
       acc = next(data for address, data, _ in sends if address == 0x1a0)
       assert bool((acc[8] >> 4) & 7) == (not brake and not cancel)

@@ -1503,10 +1503,23 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
       const uint32_t xor_out = (len == 16U) ? (uint32_t)0x041DU : ((len == 8U) ? (uint32_t)0x5F29U : (uint32_t)0U);
       tx &= hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ xor_out);
     }
-    if (hyundai_canfd_wind_long && (msg->addr == 0x1E0U)) {
-      tx &= !safety_rx_checks_invalid && aol_rx_healthy() && (msg->data[3] == 0x02U);
-      for (unsigned int i = 4U; i < 16U; i++) {
-        tx &= msg->data[i] == 0U;
+    if (hyundai_canfd_wind_long && ((msg->addr == 0x1E0U) || (msg->addr == 0x345U) || (msg->addr == 0x38CU))) {
+      static const uint8_t cluster[13] = {0x02U};
+      static const uint8_t adrv_345[5] = {0x15U, 0U, 0x56U};
+      static const uint8_t adrv_38c[29] = {0xF7U, 0x9FU};
+      const uint8_t *expected = cluster;
+      unsigned int body_len = sizeof(cluster);
+      if (msg->addr == 0x345U) {
+        expected = adrv_345;
+        body_len = sizeof(adrv_345);
+      } else if (msg->addr == 0x38CU) {
+        expected = adrv_38c;
+        body_len = sizeof(adrv_38c);
+      } else {
+      }
+      tx &= !safety_rx_checks_invalid && aol_rx_healthy() && (GET_LEN(msg) == body_len + 3U);
+      for (unsigned int i = 0U; i < body_len; i++) {
+        tx &= msg->data[i + 3U] == expected[i];
       }
     }
     if (msg->addr == 0x100U) {
@@ -2314,6 +2327,8 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
           {0xCB, 1, 24, .check_relay = true, .check_relay_immediately = true},
           {0x1E0, 1, 16, .check_relay = true, .check_relay_immediately = true},
           {0x1A0, 1, 32, .check_relay = true, .check_relay_immediately = true},
+          {0x345, 1, 8, .check_relay = true, .check_relay_immediately = true},
+          {0x38C, 1, 32, .check_relay = true, .check_relay_immediately = true},
           {0x730, 1, 8, .check_relay = false},
         };
         SET_TX_MSGS(wind_long_tx_msgs, ret);
