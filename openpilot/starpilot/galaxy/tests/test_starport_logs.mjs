@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { StarPortLogsFeed, BUNDLE_URL, fileUrl, outcomeLabel } from "../web/js/starport-logs.js"
+import { StarPortLogsFeed, BUNDLE_URL, fileUrl, outcomeLabel, view3dTitle } from "../web/js/starport-logs.js"
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 function fixture() {
@@ -19,9 +19,13 @@ assert.equal(fileUrl("session-000002-20261005-094551.jsonl"), "./api/starport/lo
 assert.equal(fileUrl("a b/c"), "./api/starport/logs/file/a%20b%2Fc")
 assert.equal(outcomeLabel("failed: RFCOMM: timed out"), "Failed: RFCOMM: timed out")
 assert.equal(outcomeLabel(""), "Unknown")
+const started = new Date(Date.UTC(2026, 11, 14, 9, 35, 12)).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })
+assert.equal(view3dTitle("view3d-2026-12-14-093512.jsonl", "en-US"), `Started ${started}`)
+assert.equal(view3dTitle("view3d-2026-12-14-093512-2.jsonl", "en-US"), `Started ${started}`)
+assert.equal(view3dTitle("view3d.1.jsonl"), "view3d.1.jsonl")
 
 const listing = { schemaVersion: 1, sessions: [{ name: "session-000002-x.jsonl", size: 10, modifiedAt: 100, outcome: "projected", car: "Honda Civic" }],
-  others: [{ name: "car_ui.log", size: 5, modifiedAt: 90 }], view3d: [{ name: "view3d.jsonl", size: 7, modifiedAt: 95 }] }
+  others: [{ name: "car_ui.log", size: 5, modifiedAt: 90 }], view3d: [{ name: "view3d-2026-12-14-093512.jsonl", size: 7, modifiedAt: 95 }] }
 
 const normal = fixture()
 normal.feed.start()

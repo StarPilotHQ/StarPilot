@@ -13,8 +13,8 @@ from pathlib import Path
 
 from openpilot.starpilot.system.starport import compat_report
 from openpilot.starpilot.system.starport import identity as identity_store
+from openpilot.starpilot.ui import view3d_log
 
-VIEW3D_LOGS = ("view3d.jsonl", "view3d.1.jsonl")
 MAX_FILE_BYTES = 8 << 20  # a session log is normally well under 1 MiB; the renderer logs rotate at 256 KiB
 
 
@@ -42,7 +42,8 @@ class StarPortLogs:
     if not self.directory.is_dir():
       return []
     extras = [self.directory / name for name in compat_report.EXTRA_LOGS]
-    return compat_report.session_logs(self.directory) + [path for path in extras if path.is_file() and not path.is_symlink()]
+    return (compat_report.session_logs(self.directory) + [path for path in extras if path.is_file() and not path.is_symlink()]
+            + view3d_log.files(self.directory))
 
   def list(self) -> dict:
     try:
@@ -55,7 +56,7 @@ class StarPortLogs:
           item.update(outcome=report.get("outcome") or "", started=report.get("started") or "",
                       transport=report.get("transport") or "", trigger=report.get("trigger") or "", car=_car(report))
           sessions.append(item)
-        elif path.name in VIEW3D_LOGS:
+        elif view3d_log.FILE_NAME.fullmatch(path.name):
           view3d.append(item)
         else:
           others.append(item)

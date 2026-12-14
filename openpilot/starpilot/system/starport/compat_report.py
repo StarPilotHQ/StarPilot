@@ -24,6 +24,7 @@ from pathlib import Path
 from openpilot.starpilot.system.starport import identity as identity_store, reachability
 from openpilot.starpilot.system.starport import system_slice, system_snapshot
 from openpilot.starpilot.system.starport.session import describe_video_config
+from openpilot.starpilot.ui import view3d_log
 
 SESSION_GLOB = "session-*.jsonl"
 SESSION_NAME = re.compile(r"session-(?:\d{6}-)?[\w.-]+\.jsonl")
@@ -31,8 +32,8 @@ MAX_LOG_BYTES = 8 << 20
 MAX_BUNDLE_BYTES = 64 << 20
 MAX_SESSION_LOGS = 20
 MAX_EVENTS = 200_000         # a day of 30 s stats is ~3000 lines; this only stops a runaway file
-EXTRA_LOGS = ("render_profile.txt", "render_profile.1.txt", "car_ui.log", "car_ui.1.log", "adapter_syslog.txt", "view3d.jsonl",
-              "view3d.1.jsonl")
+EXTRA_LOGS = ("render_profile.txt", "render_profile.1.txt", "car_ui.log", "car_ui.1.log", "adapter_syslog.txt")
+BUNDLE_VIEW3D_LOGS = 3
 EXTRA_LOG_BYTES = 1 << 20    # the tail of each extra log kept in a bundle
 
 # Connection stages in the order a session passes them, for "how far did it get".
@@ -470,10 +471,10 @@ def bundle(log_dir: Path | None = None, config_path: Path | None = None, *,
                                         config.get("receiver_address", ""))
     if setup_state is not None:
       add("setup_state.json", json.dumps(setup_state, indent=2, default=str).encode())
-    for name in EXTRA_LOGS:
-      data = _tail(directory / name, EXTRA_LOG_BYTES)
+    for path in [directory / name for name in EXTRA_LOGS] + view3d_log.files(directory)[:BUNDLE_VIEW3D_LOGS]:
+      data = _tail(path, EXTRA_LOG_BYTES)
       if data is not None:
-        add(f"logs/{name}", data)
+        add(f"logs/{path.name}", data)
     if snapshot is not None:
       # Optional context: whatever does not fit the size budget is left out rather than failing the download.
       for name, data in snapshot(system_snapshot.window_start(starts)).items():
