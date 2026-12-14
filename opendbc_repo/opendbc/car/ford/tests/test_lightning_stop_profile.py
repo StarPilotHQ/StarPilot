@@ -2,8 +2,7 @@ import unittest
 
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.ford.carcontroller import (LIGHTNING_STOP_FINISH, LIGHTNING_STOP_HANDOVER_MAX_DECEL, LIGHTNING_STOP_HANDOVER_SPEED,
-                                           LIGHTNING_STOP_BIT_SPEED, LIGHTNING_STOP_TAPER_SPEED, CarController, LightningStopBit,
-                                           LightningStopProfile)
+                                           LIGHTNING_STOP_TAPER_SPEED, CarController, LightningStopProfile)
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR, DBC
 
@@ -81,19 +80,6 @@ class TestLightningStopProfile(unittest.TestCase):
       cp = CarInterface.get_params(candidate, fp, [], True, False, False)
       controller = CarController(DBC[candidate], cp)
       self.assertEqual(controller.stop_profile is not None, candidate == CAR.FORD_F_150_LIGHTNING_MK1)
-      self.assertEqual(controller.stop_bit is not None, candidate == CAR.FORD_F_150_LIGHTNING_MK1)
-
-
-class TestLightningStopBit(unittest.TestCase):
-  def test_waits_for_walking_pace_then_latches_until_stopping_ends(self):
-    bit = LightningStopBit()
-    self.assertFalse(bit.update(True, 3., False))
-    self.assertFalse(bit.update(True, LIGHTNING_STOP_BIT_SPEED + .01, False))
-    self.assertTrue(bit.update(True, LIGHTNING_STOP_BIT_SPEED - .01, False))
-    self.assertTrue(bit.update(True, LIGHTNING_STOP_BIT_SPEED + .2, False))
-    self.assertFalse(bit.update(False, 0., True))
-    self.assertTrue(bit.update(True, 0., True))
-    self.assertFalse(LightningStopBit().update(False, 0., True))
 
 
 if __name__ == "__main__":
