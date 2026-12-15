@@ -61,9 +61,8 @@ from openpilot.starpilot.ui.feature_settings_state import (
 )
 from openpilot.starpilot.ui.lane_change_feature import KEYS as LANE_CHANGE_KEYS, RESET as LANE_CHANGE_RESET
 from openpilot.starpilot.models.runtime import ModelStatusSource
-from openpilot.starpilot.models.status import project_status
-from openpilot.common.swaglog import cloudlog
-from openpilot.starpilot.ui.models_state import model_needs_gpu, model_toolbar, model_page, model_request, model_row_intent
+from openpilot.common.swaglog import cloudlog as cloudlog
+from openpilot.starpilot.ui.runtime_models import ModelSettingsRuntime
 from openpilot.starpilot.ui.maps_state import MapStatusSource
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner, default_owner
 from openpilot.starpilot.ui.galaxy_access import GalaxyAccessFlow
@@ -73,6 +72,7 @@ from openpilot.starpilot.ui.startup import slc_action_transport_enabled, validat
 from openpilot.starpilot.speed_limits.vision_gate import diagnostic_choice_enabled
 from openpilot.starpilot.ui.bluetooth_status import BluetoothStatusSource
 from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter, current_message, display_message, input_message
+from openpilot.starpilot.ui import preap_actions
 from openpilot.starpilot.ui.runtime_software import deliver_software
 from openpilot.starpilot.ui.network_panel import NetworkPanelBridge
 from openpilot.starpilot.ui.slc_action_dispatch import SlcActionDispatcher
@@ -159,7 +159,7 @@ def visual_border_state(state: OnroadState, signals: Signals) -> OnroadState:
     border.left_blindspot or signals.vasm_left, border.right_blindspot or signals.vasm_right))
 
 
-class StarShellSession(TeslaSpeedActions):
+class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
   """Own native shell resources and one request/router boundary per app."""
   uniden = None
   detector_feed = None
@@ -238,6 +238,7 @@ class StarShellSession(TeslaSpeedActions):
                                                vehicle_fingerprint=lambda: getattr(ui_state.CP, "carFingerprint", None),
                                                vehicle_params=lambda: ui_state.CP,
                                                vision_development=lambda: diagnostic_choice_enabled(os.environ, ui_state.CP))
+    self.feature_owner.preap_radar.started = lambda: bool(ui_state.started)
     self.sounds_owner = SoundsOwner(ui_state.params, self._settings_preference_authority)
     self.appearance_owner = AppearanceOwner(ui_state.params, lambda: self._settings_preference_authority() or self._favorite_authority())
     self.pip_owner = PiPOwner(ui_state.params, self._settings_preference_authority,
@@ -1019,176 +1020,6 @@ class StarShellSession(TeslaSpeedActions):
       source = self.map_source = MapStatusSource()
     return source.snapshot()
 
-  def model_snapshot(self):
-    try:
-      if self.model_source is None:
-        self.model_source = ModelStatusSource(self.adapter.ui_state.params)
-      status = self.model_source.snapshot()
-    except Exception as error:
-      if getattr(self, "_model_status_error", None) != repr(error):
-        self._model_status_error = repr(error)
-        cloudlog.exception("Driving model runtime status unavailable")
-      status = project_status(None, None, None, None, time.monotonic_ns())
-    try:
-      data = self.model_manager_snapshot()
-      if data is None:
-        from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsState
-        return FeatureSettingsState(page="models", title="Model library", subtitle="Reading catalog…")
-      return model_page(status, data, getattr(self, "model_page", "models"),
-                        getattr(self, "model_filter", "installed"), getattr(self, "model_sort", "date"),
-                        getattr(self, "model_size", "all"))
-    except Exception as error:
-      # Model status is optional diagnostics; UI remains usable without IPC. Log each new failure once, not per frame.
-      if getattr(self, "_model_error", None) != repr(error):
-        self._model_error = repr(error)
-        cloudlog.exception("Driving Model page unavailable")
-      fallback = model_page(status)
-      if isinstance(error, PermissionError):
-        return replace(fallback, title="Model storage unavailable", subtitle="Permission denied · Check model folder access")
-      return fallback
-
-  def _model_manager(self):
-    if getattr(self, 'model_manager', None) is None:
-      from openpilot.starpilot.models.manager import ModelManager
-      self.model_manager = ModelManager(parked=self.confirmed_offroad, download_allowed=self.adapter.model_download_allowed, refresh_catalog=True)
-    return self.model_manager
-
-  def model_read_ready(self) -> bool:
-    return getattr(self, "_model_read", None) is not None and self._model_read.done()
-
-  def model_manager_snapshot(self, fresh: bool = False):
-    # The manager reads files and takes a lock; twice a second keeps download progress current.
-    cached = getattr(self, "_model_data", None)
-    now = time.monotonic()
-    if not fresh and cached is not None and now - cached[0] < 0.5:
-      return cached[1]
-    manager = self._model_manager()
-    if not fresh and self.profile == Profile.COMPACT:
-      # Keep one read in flight. Repaints reuse the last complete catalog until it finishes.
-      if getattr(self, "_model_read", None) is None:
-        from concurrent.futures import ThreadPoolExecutor
-        if getattr(self, "_model_reader", None) is None:
-          self._model_reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model-list")
-        self._model_read = self._model_reader.submit(manager.read_snapshot, *manager.prepare_snapshot())
-      if not self._model_read.done():
-        return cached[1] if cached else None
-      read, self._model_read = self._model_read, None
-      try:
-        snapshot = read.result()
-      except Exception:
-        self._model_data = None
-        raise
-    else:
-      self._model_read = None
-      snapshot = manager.snapshot()
-    self._model_data = (time.monotonic(), snapshot)
-    return snapshot
-
-  def model_manager_action(self, action, payload):
-    try:
-      return self._model_manager().action(action, payload)
-    finally:
-      self._model_read = self._model_data = None
-
-  def _model_open(self, page: str) -> None:
-    self.model_stack.append((self.model_page, self.model_scroll))
-    self.model_page, self.model_scroll = page, 0
-    if page.startswith("models:pick:"):
-      self.model_filter = "installed"
-    elif page == "models:catalog":
-      self.model_filter = "all"
-    self.input.cancel()
-
-  def _models_ui(self, action: FeatureUiAction) -> None:
-    if self._mode != ShellMode.SETTINGS or self.selected != Destination.DRIVING_MODEL:
-      return
-    state = self.model_snapshot()
-    row = action.row
-    if action.kind == "back":
-      if getattr(self, "model_stack", None):
-        self.model_page, self.model_scroll = self.model_stack.pop()
-      else:
-        self.selected = Destination.STAR
-        self.model_scroll = 0
-      self.input.cancel()
-    elif action.kind == "scroll":
-      self.model_scroll = feature_scroll(self.model_scroll, action.direction, len(state.rows), feature_page_rows(state))
-    elif action.kind == "toolbar":
-      self._model_option(action.direction)
-    elif action.kind == "action" and row is not None:
-      index = action.direction
-      current = next((candidate for candidate in state.rows if candidate.key == row.key), None)
-      # Catalog metadata can refresh during a tap. Recheck the model and pressed button, not its descriptive text.
-      if (current is None or not current.available or not 0 <= index < min(len(row.actions), len(current.actions)) or
-          not row.actions[index][1] or current.actions[index] != row.actions[index]):
-        self._unavailable("model list changed; try again")
-      elif row.key == "models:active" and index in (0, 1):
-        self._model_open(("models:pick:small", "models:pick:big")[index])
-      else:
-        intent = model_row_intent(self.model_manager_snapshot(fresh=True), self.model_page, row.key, index)
-        if intent is None or intent[0] != row.actions[index][0]:
-          self._unavailable("model list changed; try again")
-        else:
-          self._model_do(*intent[1:])
-    elif row is None or row not in state.rows:
-      if action.kind == "details" and row is None:
-        self._feature_details("models", action)
-    elif action.kind == "open" and row.page.startswith("models:"):
-      self._model_open(row.page)
-    elif action.kind == "details":
-      self._feature_details("models", action)
-    elif row.key == "models:randomizer" and action.kind == "change":
-      self._model_do("randomizer")
-    self._snapshot_cache = None
-
-  def _model_option(self, index: int) -> None:
-    from openpilot.system.ui.lib.application import gui_app
-    from openpilot.system.ui.widgets import DialogResult
-    from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
-    settings = model_toolbar(self.model_page)
-    if not 0 <= index < len(settings):
-      return
-    key, title, options = settings[index]
-    page = self.model_page
-
-    def chosen(result):
-      if (result == DialogResult.CONFIRM and self._mode == ShellMode.SETTINGS and self.selected == Destination.DRIVING_MODEL and
-          self.model_page == page):
-        setattr(self, f"model_{key}", next(mode for mode, label in options if label == dialog.selection))
-        self.model_scroll = 0
-        self._snapshot_cache = None
-
-    dialog = MultiOptionDialog(title, [label for _, label in options], dict(options)[getattr(self, f"model_{key}")], callback=chosen)
-    self.input.cancel()
-    gui_app.push_widget(dialog)
-
-  def _model_do(self, action: str, model_id: str = "", profile: str = "", confirmed: bool = False) -> None:
-    from openpilot.system.ui.lib.application import gui_app
-    from openpilot.system.ui.widgets import DialogResult
-    from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
-    data = self.model_manager_snapshot(fresh=True)
-    model = next((m for m in data.get("models", ()) if m.get("value") == model_id), None)
-    needs_gpu = model_needs_gpu(data, action, model)
-    if not confirmed and (action == "delete" or needs_gpu):
-      def done(result):
-        if result == DialogResult.CONFIRM and self._mode == ShellMode.SETTINGS and self.selected == Destination.DRIVING_MODEL:
-          self._model_do(action, model_id, profile, True)
-      name = model.get("label", model_id) if model else model_id
-      question = (f"Delete {name}? Its downloaded files are removed." if action == "delete" else
-                  "Download Chestnut models? They need an external GPU to run.")
-      gui_app.push_widget(ConfirmDialog(question, "Delete" if action == "delete" else "Download", callback=done))
-      return
-    request = model_request(data, action, model_id, profile, allow_gpu=needs_gpu)
-    if request is None:
-      self._unavailable("model action; turn the vehicle off and try again")
-      return
-    try:
-      result = self.model_manager_action(*request)
-      self.notice, self.notice_until = result.get("message", "Saved"), time.monotonic() + 3.0
-    except (OSError, ValueError, RuntimeError) as error:
-      self._unavailable(str(error))
-    self._snapshot_cache = None
-
   def power_request(self, request: FeatureSettingsRequest) -> bool:
     ok = self.power_owner.apply(request)
     self._snapshot_cache = None
@@ -1400,6 +1231,9 @@ class StarShellSession(TeslaSpeedActions):
         self.feature_page = action.row.page
         self.feature_scroll = 0
       self.input.cancel()
+    elif action.kind == "action" and action.row is not None and action.row in state.rows and \
+         action.row.key in preap_actions.ACTIONS:
+      preap_actions.handle(self, action.row)
     elif action.kind in ("change", "action") and action.row is not None and action.row in state.rows:
       request = value_request(state, action)
       if request is not None:

@@ -161,7 +161,8 @@ class TestResumeInitialization(OpenpilotTestCase):
     for stored in (92.8, 65 * CV.MPH_TO_KPH):
       for explicit in (None, False, True):
         owner = cast(Any, Car.__new__(Car))
-        owner.v_cruise_helper = VCruiseHelper(car.CarParams(pcmCruise=False))
+        owner.CP = car.CarParams(pcmCruise=False)
+        owner.v_cruise_helper = VCruiseHelper(owner.CP)
         owner.v_cruise_helper.v_cruise_kph = stored
         owner.sm = {'carControl': SimpleNamespace(enabled=False)}
         owner.CC_prev = SimpleNamespace(enabled=False)

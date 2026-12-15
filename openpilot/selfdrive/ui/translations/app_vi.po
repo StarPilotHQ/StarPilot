@@ -23515,3 +23515,179 @@ msgstr "Bộ nhớ và tài khoản"
 
 msgid "End to End"
 msgstr "Đầu cuối toàn trình"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor Type"
+msgstr "Loại xe cho radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S pre-facelift"
+msgstr "Model S trước nâng cấp"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S facelift"
+msgstr "Model S nâng cấp"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model X"
+msgstr "Model X"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor EPAS Type"
+msgstr "Loại EPAS của xe cho radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor VIN"
+msgstr "VIN của xe cho radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read Radar VIN"
+msgstr "Đọc VIN của radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "READ"
+msgstr "ĐỌC"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Ignore Radar Hardware Fault"
+msgstr "Bỏ qua lỗi phần cứng radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Reading"
+msgstr "Đang đọc"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Saved: applies after restart"
+msgstr "Đã lưu: áp dụng sau khi khởi động lại"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Disengage first"
+msgstr "Hãy ngắt trước"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Shift to Park to read"
+msgstr "Chuyển sang số P để đọc"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No answer from the radar"
+msgstr "Radar không phản hồi"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read failed"
+msgstr "Đọc thất bại"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for the next car start"
+msgstr "Đang chờ lần khởi động xe tiếp theo"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Requested"
+msgstr "Đã yêu cầu"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "17 letters and digits. Leave empty for a radar from this car."
+msgstr "17 chữ cái và chữ số. Để trống nếu radar là của xe này."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "That is not a VIN. Enter 17 letters and digits, or leave it empty."
+msgstr "Đây không phải là VIN. Nhập 17 chữ cái và chữ số, hoặc để trống."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Turn the car off to change the donor VIN."
+msgstr "Tắt xe để thay đổi VIN của xe cho."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read the VIN stored in the radar? Keep the car on and parked; engaging stops the read."
+msgstr "Đọc VIN lưu trong radar? Giữ xe bật và đỗ; kích hoạt sẽ dừng việc đọc."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read"
+msgstr "Đọc"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for gateway"
+msgstr "Đang chờ gateway"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Fault"
+msgstr "Lỗi"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Frozen"
+msgstr "Bị đứng"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "CAN error"
+msgstr "Lỗi CAN"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejected"
+msgstr "Bị từ chối"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "SGU fault"
+msgstr "Lỗi SGU"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks"
+msgstr "Không có mục tiêu"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Live Radar"
+msgstr "Radar trực tiếp"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read-only. openpilot keeps running."
+msgstr "Chỉ đọc. openpilot vẫn tiếp tục chạy."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Align"
+msgstr "Căn chỉnh"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "All tracks"
+msgstr "Tất cả mục tiêu"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Alignment area"
+msgstr "Vùng căn chỉnh"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No radar tracks"
+msgstr "Không có mục tiêu radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks in the alignment area"
+msgstr "Không có mục tiêu trong vùng căn chỉnh"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejects"
+msgstr "Từ chối"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Car config"
+msgstr "Cấu hình xe"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Lamps"
+msgstr "Đèn báo"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Data"
+msgstr "Dữ liệu"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "HW fault"
+msgstr "Lỗi phần cứng"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Sensor dirty"
+msgstr "Cảm biến bẩn"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Tracks"
+msgstr "Mục tiêu"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Age"
+msgstr "Độ trễ"

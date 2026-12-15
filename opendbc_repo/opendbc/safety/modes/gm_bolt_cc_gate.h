@@ -66,6 +66,8 @@ static bool gm_bolt_cc_receive(GmBoltCcGate *gate, uint32_t addr, unsigned int b
         gate->paddle_pressed_ns = now;
       } else if (paddle != 0U) {
         gate->paddle_pressed_ns = 0ULL;
+      } else {
+        // Keep the last physical-paddle timestamp on release.
       }
       if (gate->regen) {
         gate->credit = false;
@@ -119,6 +121,8 @@ static bool gm_bolt_cc_receive(GmBoltCcGate *gate, uint32_t addr, unsigned int b
             gate->paddle_pressed_ns = 0ULL;
           } else if (gate->paddle_pressed && ((now - gate->regen_ts) <= 100000000ULL)) {
             gate->paddle_pressed_ns = gate->regen_ts;
+          } else {
+            // A gear report alone cannot renew the physical-paddle timestamp.
           }
           if (!gate->drive) {
             gate->credit = false;

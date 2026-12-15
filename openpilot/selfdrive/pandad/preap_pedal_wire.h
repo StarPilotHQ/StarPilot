@@ -55,7 +55,7 @@ inline std::optional<PreapPedalWords> preap_pedal_words(const std::string &raw,
   if (raw.size() < 16 || raw.size() > 512 || raw.size() % 8 || cp_bytes.empty() || cp_bytes.size() > 1024 * 1024 ||
       !preap_long_startup_identity(cp)) return std::nullopt;
   const uint16_t word = cp.getSafetyConfigs()[0].getSafetyParam();
-  if ((word != 1 && word != 3 && word != 7) || cp.getRadarUnavailable() != (word == 1)) return std::nullopt;
+  if ((word != 1 && word != 3 && word != 7 && word != 19) || cp.getRadarUnavailable() != (word == 1)) return std::nullopt;
   uint32_t segments = 0, words = 0;
   memcpy(&segments, raw.data(), 4);
   memcpy(&words, raw.data() + 4, 4);

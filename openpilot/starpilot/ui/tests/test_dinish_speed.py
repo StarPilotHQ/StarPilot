@@ -2,6 +2,7 @@
 from dataclasses import replace
 from itertools import product
 import io
+import json
 from pathlib import Path
 import re
 from types import SimpleNamespace
@@ -69,7 +70,7 @@ def test_approved_limit_and_offset_sizes_fit_actual_fonts():
 
 def test_large_set_and_limit_share_typography_at_the_saved_position():
   from unittest.mock import patch
-  from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+  from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget
   from openpilot.starpilot.ui.layout_preview_renderer import sample_state
   owns_context = not rl.is_window_ready()
   if owns_context:
@@ -86,7 +87,7 @@ def test_large_set_and_limit_share_typography_at_the_saved_position():
         observation = replace(current.speed_limit, speed_limit_mps=120 / factor, accepted_speed_limit_mps=120 / factor,
                               accepted_adjusted_limit_mps=130 / factor, presentation_adjusted_limit_mps=130 / factor,
                               effective_cluster_target_mps=130 / factor)
-        current = replace(current, metric=metric, cruise_kph=value / factor * 3.6 if value else None,
+        current = replace(current, metric=metric, speed_mps=None, cruise_kph=value / factor * 3.6 if value else None,
                           speed_limit=observation)
         from openpilot.starpilot.ui.large_speed_geometry import HORIZON_CARD_PAD_Y, HORIZON_SIGN_SCALE, HORIZON_US_OUTLINE
         calls = []
@@ -94,7 +95,9 @@ def test_large_set_and_limit_share_typography_at_the_saved_position():
         with patch.object(fonts, 'draw', lambda *args, calls=calls: calls.append(args)), \
              patch('openpilot.starpilot.ui.horizon.label', lambda *args, sink=hlabels: sink.append(args)), \
              patch.object(rl, 'draw_line_ex') as lines, patch.object(rl, 'draw_rectangle'):
-          UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), current)
+          content = rl.Rectangle(30, 30, 1800, 1020)
+          UnifiedSpeedWidget(fonts).render(content, current)
+          CurrentSpeedHud(fonts).render(content, current)
         calls = [call for call in calls if call[-1].a == 255]
         sign_cx = 188 + 120
         posted = next(call for call in calls if call[0] == '120' and call[1] == FontRole.SET_SPEED)
@@ -121,7 +124,7 @@ def test_large_set_and_limit_share_typography_at_the_saved_position():
 def test_set_and_slc_keep_their_profile_specific_typography(pending):
   from unittest.mock import patch
   from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer
-  from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+  from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget
   from openpilot.starpilot.ui.tests.test_unified_speed_native import state
   owns_context = not rl.is_window_ready()
   if owns_context:
@@ -146,7 +149,9 @@ def test_set_and_slc_keep_their_profile_specific_typography(pending):
                  patch('openpilot.starpilot.ui.horizon.label', lambda *args, sink=hlabels: sink.append(args)), \
                  patch.object(rl, 'draw_rectangle'):
               if isinstance(widget, UnifiedSpeedWidget):
-                widget.render(rl.Rectangle(0, 0, 2160, 1080), current)
+                content = rl.Rectangle(0, 0, 2160, 1080)
+                widget.render(content, current)
+                CurrentSpeedHud(fonts).render(content, replace(current, speed_mps=None))
               else:
                 with patch.object(widget, '_set_speed_opacity', return_value=1.):
                   widget.render_max_speed(current)
@@ -203,7 +208,7 @@ def test_pending_confirmation_keeps_three_digit_set_speed_clear():
 def test_status_below_set_has_real_ink_clearance_and_fits_its_widget():
   from unittest.mock import patch
   from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer
-  from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+  from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget
   from openpilot.starpilot.ui.tests.test_unified_speed_native import state
   owns_context = not rl.is_window_ready()
   if owns_context:
@@ -226,7 +231,7 @@ def test_status_below_set_has_real_ink_clearance_and_fits_its_widget():
              patch.object(rl, 'draw_rectangle'), \
              patch('openpilot.starpilot.ui.speed_limit_widget.speed_limit_bounds', return_value=None):
           if isinstance(widget, UnifiedSpeedWidget):
-            widget.render(rl.Rectangle(30,30,1800,1020), current)
+            CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 1800, 1020), replace(current, speed_mps=None))
           else:
             widget.render_max_speed(current)
         rows = [row for row in calls if row[-1].a > 0 and (row[-1].r, row[-1].g, row[-1].b) not in ((0, 0, 0), (6, 14, 10), (7, 16, 12))]
@@ -298,12 +303,12 @@ def test_every_slc_state_draws_the_plain_sign_with_real_fonts():
 def test_galaxy_card_pixels_align_without_reading_font_textures():
   from unittest.mock import patch
   from openpilot.starpilot.ui.layout_preview_renderer import _Canvas, sample_state
-  from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+  from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget
   from openpilot.starpilot.system.starport.projection_layout import (
     default_layout_for_viewport, projection_customization, validate_layout_for_viewport)
 
   from openpilot.starpilot.ui import layout_preview_renderer
-  original_readback = layout_preview_renderer.load_render_target
+  original_readback = layout_preview_renderer.load_native_target
 
   def mobile_readback(texture):
     image = original_readback(texture)
@@ -332,27 +337,35 @@ def test_galaxy_card_pixels_align_without_reading_font_textures():
           document['widgetColors']['large']['cruise_limits'] = {'cardFill': '#10191F80'}
           document = validate_document(document)
         state = sample_state('engaged', document)  # MAX 55 / Your ceiling, SLC 49.
-        widget = UnifiedSpeedWidget(fonts)
+        widgets = {'current_speed': CurrentSpeedHud(fonts), 'cruise_limits': UnifiedSpeedWidget(fonts)}
         canvas = _Canvas.__new__(_Canvas)
         canvas.profile, canvas.viewport, canvas.fonts, canvas.target = Profile.LARGE, viewport, fonts, target
-        with patch.object(canvas, 'view',
-                          SimpleNamespace(_ordered_widgets=lambda content, state, widget=widget, **kw: widget.render(content, state)), create=True), \
+        def render(content, state, only_widget, widgets=widgets):
+          widgets[only_widget].render(content, state)
+
+        with patch.object(canvas, 'view', SimpleNamespace(_ordered_widgets=render), create=True), \
              patch.object(canvas, '_settle', lambda state: None), \
-             patch.dict('openpilot.starpilot.ui.layout_preview_renderer.RUNTIME_PREVIEW_WIDGETS', large=('cruise_limits',)), \
+             patch.dict('openpilot.starpilot.ui.layout_preview_renderer.RUNTIME_PREVIEW_WIDGETS', large=('current_speed', 'cruise_limits')), \
              patch('openpilot.starpilot.system.starport.projection_layout.SPRITE_WIDGETS', ()), \
-             patch.object(layout_preview_renderer, 'load_render_target', side_effect=mobile_readback) as readback:
+             patch.object(layout_preview_renderer, 'load_native_target', side_effect=mobile_readback) as readback:
           png = canvas.render_widget_art(state, document['layouts']['large'])
           # A saved 50% background must show on the first frame, without a slider
           # edit triggering another render after the font metrics are warm.
           assert png == canvas.render_widget_art(state, document['layouts']['large'])
           # Only the completed preview is read; measuring glyphs must never change its framebuffer.
-          assert readback.call_count == 2
-          assert readback.call_args.args[0] is target
+          assert readback.call_count == 4
+          assert all(call.args[0] is target for call in readback.call_args_list)
         with Image.open(io.BytesIO(png)) as image:
           pixels = np.asarray(image.convert('RGBA'))
-        assert pixels[100, 10, 3] == (round(255 * .5) if projection else 0)
-        ink = pixels[..., 3] > 200
-        assert ink.any() and ink[:, 24:180].any() and ink[:, 216:].any()
+          sprites = json.loads(image.info['starpilot-widget-art'])['sprites']
+        assert set(sprites) == set(widgets)
+        for key, slot in sprites.items():
+          x, y, w, h = (slot[field] for field in ('x', 'y', 'width', 'height'))
+          sprite = pixels[y:y + h, x:x + w]
+          assert slot['visible'] and (sprite[..., 3] > 200).any(), key
+          if key == 'cruise_limits':
+            background = (sprite[..., 3] == round(255 * .5)) & (sprite[..., :3] == 0).all(axis=2)
+            assert (np.count_nonzero(background) > 1000) == projection
 
   finally:
     rl.unload_render_texture(target)

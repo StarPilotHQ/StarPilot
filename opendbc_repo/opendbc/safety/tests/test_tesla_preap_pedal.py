@@ -42,7 +42,7 @@ def transmit(safety, frame):
 
 
 @pytest.mark.parametrize('bus', [0, 2])
-@pytest.mark.parametrize('word', [1, 3, 7])
+@pytest.mark.parametrize('word', [1, 3, 7, 19])
 def test_actual_registered_priming_rate_absolute_bus_and_counter_bounds(bus, word):
   safety, calibration, now = warm(bus, word)
   codec = PedalCodec(calibration)

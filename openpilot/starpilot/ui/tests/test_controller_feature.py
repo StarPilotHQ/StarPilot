@@ -100,7 +100,9 @@ class TestControllerFeature(unittest.TestCase):
         self.assertEqual(self.cp.lateralTuning.which(), 'torque')
         self.assertIsNone(self.row('ForceAutoTuneOff'))
         self.assertTrue(self.require_row().available)
-        context = Mock(spec=ContextSource, sample=lambda: AuthorityContext(False, self.cp, self.cp.to_bytes()))
+        cp = self.cp
+        assert cp is not None
+        context = Mock(spec=ContextSource, sample=lambda cp=cp: AuthorityContext(False, cp, cp.to_bytes()))
         gateway = SettingsGateway(self.params, context, clock=lambda: 10)
         try:
           page = gateway.page('torque', 'session', b'generation')

@@ -359,7 +359,7 @@ class TestOnroadFavorites(unittest.TestCase):
     session._conditional_favorite_active = Mock(return_value=False)
     self.enterContext(patch.object(session, 'conditional_actions', NS(context=Mock(return_value=None)), create=True))
     bookmark, personality, experimental = Mock(return_value=True), Mock(return_value=True), Mock(return_value=True)
-    native = NS(CP=NS(carFingerprint='car', flags=0, pcmCruise=True), has_longitudinal_control=True, started_frame=42, personality=1,
+    native = NS(CP=NS(carFingerprint='car', flags=0, pcmCruise=True), has_longitudinal_control=True, started=True, started_frame=42, personality=1,
                 sm={"deviceState": NS(startedMonoTime=42)},
                 params=NS(get_bool=lambda key: False))
     with patch.object(runtime_app, 'ui_state', native), patch.object(runtime_app, 'read_saved', return_value=(b'1', True)):
@@ -501,7 +501,7 @@ class TestOnroadFavorites(unittest.TestCase):
     context = NS(token='drive-settings-planner-effective-manual')
     self.enterContext(patch.object(session, 'conditional_actions', NS(context=Mock(return_value=context), dispatch=Mock(return_value=True)), create=True))
     experimental = Mock(return_value=True)
-    native = NS(CP=NS(carFingerprint='car', flags=0, pcmCruise=True), has_longitudinal_control=True, started_frame=42,
+    native = NS(CP=NS(carFingerprint='car', flags=0, pcmCruise=True), has_longitudinal_control=True, started=True, started_frame=42,
                 personality=1, sm={"deviceState": NS(startedMonoTime=42)}, params=NS(get_bool=lambda key: False))
     with patch.object(runtime_app, 'ui_state', native), patch.object(runtime_app, '_slc_action_publisher') as publisher:
       action = session.native_favorite_actions(Mock(), Mock(), experimental)[EXPERIMENTAL]

@@ -24,16 +24,27 @@ with patch.object(Params, "__init__", lambda self, d="": _original_params_init(s
 
 
 class TestCompactSettingsNavigation(unittest.TestCase):
-  def test_nav_widget_constructs_and_dispatches_one_press(self):
+  def test_nav_widget_dispatches_one_network_destination(self):
     from openpilot.starpilot.ui.runtime_app import StarCompactSettings
+    from openpilot.starpilot.ui.settings_state import DestinationAvailability
+    from openpilot.starpilot.ui.umbra.settings import install
     from openpilot.system.ui.lib.application import MousePos
+
+    install()
+    network = DestinationAvailability(Destination.NETWORK, available=True, reason="")
+    state = SettingsState(availability=(network,))
+    snapshot = NS(settings=state)
     session = Mock()
+    session.snapshot.return_value = snapshot
+    session._settings_press_snapshot.return_value = snapshot
+    session._settings_gesture_snapshot.return_value = snapshot
     page = StarCompactSettings(session)
     page.set_rect(rl.Rectangle(0, 0, 536, 240))
+    page.folder = 'Connections'
     page._handle_mouse_press(MousePos(45, 75))
     page._handle_mouse_release(MousePos(45, 75))
-    session.press.assert_called_once()
-    session.release.assert_called_once()
+    session._emit.assert_called_once()
+    self.assertEqual(session._emit.call_args.args[0].action.destination, network)
 
   def test_scrolled_device_and_developer_cards_emit_distinct_destinations(self):
     emitted = []

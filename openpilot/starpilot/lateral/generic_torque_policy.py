@@ -60,6 +60,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
       self.sportage_shallow_highway = (active and not curvature_limited and
                                       not (self.sportage_driver_steering or cs.leftBlinker or cs.rightBlinker) and cs.vEgo > 27.5)
       if not self.sportage_shallow_highway:
+        assert self.sportage_feedforward is not None
         self.sportage_feedforward.initialized = False
       if not active or safety_limited or curvature_limited:
         self.sportage_excess_time = 0.0
@@ -119,6 +120,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     weight *= interp(abs(setpoint - measurement), (.20, .45), (1., 0.))
     self.prius_center_weight = weight
     path = self.prius_path
+    assert path is not None
     if weight == 0.:
       path.initialized = False
       return value
@@ -136,6 +138,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     speed_weight = interp(speed, (27.5, 30.), (0., 1.))
     curve_weight = interp(max(abs(setpoint), abs(self.sportage_demand)), (.35, .65), (1., 0.))
     smoother = self.sportage_feedforward
+    assert smoother is not None
     if curve_weight == 0:
       smoother.initialized = False
       return value

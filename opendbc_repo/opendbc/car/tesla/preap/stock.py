@@ -4,7 +4,7 @@ from opendbc.can import CANDefine, CANParser, CANPacker
 from opendbc.car import Bus, get_safety_config, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase, CarControllerBase
-from opendbc.car.lateral import apply_steer_angle_limits_vm
+from opendbc.car.lateral import apply_steer_angle_limits_vm, get_max_angle_vm
 from opendbc.car.tesla.values import DBC, GEAR_MAP, STEER_THRESHOLD, CarControllerParams
 from opendbc.car.tesla.preap.buttons import CruiseButtons
 from opendbc.car.tesla.preap.engagement import PreAPEngagement
@@ -16,10 +16,55 @@ from opendbc.car.vehicle_model import VehicleModel
 _DOORS = ("DOOR_STATE_FL", "DOOR_STATE_FR", "DOOR_STATE_RL", "DOOR_STATE_RR", "DOOR_STATE_FrontTrunk", "BOOT_STATE")
 
 
+# BogPilot's per-frame steering table and cap, enforced by the panda at (speed - 1 m/s); here at the actual speed,
+# so a command that passes this always passes there.
+_RATE_BP = (2., 7., 17.)
+_RATE_UP = (8., 4., 2.5)
+_RATE_DOWN = (9., 5., 4.5)
+_MAX_ANGLE = 360.
+
+
+def _interp(x, xs, ys):
+  if x <= xs[0]:
+    return ys[0]
+  for i in range(1, len(xs)):
+    if x <= xs[i]:
+      return ys[i - 1] + (x - xs[i - 1]) * (ys[i] - ys[i - 1]) / (xs[i] - xs[i - 1])
+  return ys[-1]
+
+
+# Comfort limit, BogPilot's tesla_ap1 CarControllerParams (the build the owner drove as smooth): the wheel winds up
+# (away from center) by at most 0.3 deg per 50 Hz frame from 15 m/s, and unwinds by at most 0.8. Applied from the
+# same previous angle as the table above and the vehicle-model limits, so the command meets all of them: it is only
+# ever tighter than what the panda enforces.
+_SMOOTH_BP = (0., 5., 15.)
+_SMOOTH_UP = (10., 1.6, .3)
+_SMOOTH_DOWN = (10., 7., .8)
+
+
+def _rate_limit(angle, previous, up, down):
+  highest = previous + (up if previous > 0 else down)
+  lowest = previous - (down if previous >= 0 else up)
+  return max(-_MAX_ANGLE, min(_MAX_ANGLE, max(lowest, min(highest, angle))))
+
+
+def apply_rate_table(angle, previous, speed):
+  return _rate_limit(angle, previous, _interp(speed, _RATE_BP, _RATE_UP), _interp(speed, _RATE_BP, _RATE_DOWN))
+
+
+def apply_comfort_limit(angle, previous, speed):
+  # BogPilot's apply_std_steer_angle_limits convention: moving away from center, including from exactly 0, is a wind-up.
+  steer_up = previous * angle >= 0. and abs(angle) > abs(previous)
+  rate = _interp(speed, _SMOOTH_BP, _SMOOTH_UP if steer_up else _SMOOTH_DOWN)
+  return max(previous - rate, min(previous + rate, angle))
+
+
 def get_stock_params(ret):
   ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.teslaPreap, 0)]
   ret.steerLimitTimer = 0.4
-  ret.steerActuatorDelay = 0.1
+  # lagd starts from this + 0.2 s; it learns 0.39 s on this car (routes 0000002b-0000002f), so start there
+  # instead of re-learning for ~20 min of engaged driving after every reset.
+  ret.steerActuatorDelay = 0.2
   ret.steerAtStandstill = True
   ret.steerControlType = structs.CarParams.SteerControlType.angle
   ret.radarUnavailable = True
@@ -33,7 +78,7 @@ class PreAPStockCarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
     self.can_define = CANDefine(DBC[CP.carFingerprint][Bus.party])
-    self.engagement = PreAPEngagement(True, 500)
+    self.engagement = PreAPEngagement(True, 400)  # NAP double-pull window
     self.engagement.no_pedal_acc = no_pedal_acc_qualified(CP)
     self.v_cruise_actual_kph = 0.0
     self.no_pedal_brake_handoff = False
@@ -47,7 +92,11 @@ class PreAPStockCarState(CarStateBase):
     self.di_cruise_state = "OFF"
     self.pccEvent = None
     self.pedal_feedback = None
+    self.pedal_command_failed = False
     self.pedal_personality = 1
+    # Cruise-stalk distance dial: 1..7 once stable, 0 = not reported (SNA or not yet read).
+    self.follow_dial = self.follow_dial_candidate = 0
+    self.follow_dial_since_ns = 0
     self.preap_accel_max = .3
     self.preap_lateral_authorized = False
     self.das_control = {}
@@ -61,6 +110,25 @@ class PreAPStockCarState(CarStateBase):
     return update_stock(self, can_parsers)
 
 
+FOLLOW_DIAL_SETTLE_NS = 300_000_000
+
+
+def follow_dial_position(raw) -> int:
+  """DTR_Dist_Rq: 0, 33, 66, 100, 133, 166, 200 = dial positions 1..7; 255 (SNA) or anything else = 0."""
+  raw = int(raw)
+  return raw // 33 + 1 if 0 <= raw <= 200 and raw % 33 in (0, 1, 2) else 0
+
+
+def update_follow_dial(cs, raw, now_ns) -> None:
+  """Take a dial position only once it has held for FOLLOW_DIAL_SETTLE_NS, so a fast turn does not
+  step the follow time through every detent on its way (the dial is sampled at 10 Hz)."""
+  position = follow_dial_position(raw)
+  if position != cs.follow_dial_candidate:
+    cs.follow_dial_candidate, cs.follow_dial_since_ns = position, now_ns
+  elif now_ns - cs.follow_dial_since_ns >= FOLLOW_DIAL_SETTLE_NS:
+    cs.follow_dial = position
+
+
 def update_stock(cs, can_parsers):
   cp_pt = can_parsers[Bus.pt]
   cp_chassis = can_parsers[Bus.chassis]
@@ -68,8 +136,10 @@ def update_stock(cs, can_parsers):
   ret.vEgoRaw = cp_chassis.vl["ESP_B"]["ESP_vehicleSpeed"] * CV.KPH_TO_MS
   ret.vEgo, ret.aEgo = cs.update_speed_kf(ret.vEgoRaw)
   ret.gasPressed = cp_pt.vl["DI_torque1"]["DI_pedalPos"] > 2.0
-  real_brake_pressed = cp_chassis.vl["BrakeMessage"]["driverBrakeStatus"] == 2
-  ret.brakePressed = cp_chassis.vl["BrakeMessage"]["driverBrakeStatus"] != 1
+  # Two brake sources, as both references and the panda: the brake switch message and the drive inverter's bit.
+  di_brake = cp_chassis.vl["DI_torque2"]["DI_brakePedal"] == 1
+  di_brake or cp_chassis.vl["BrakeMessage"]["driverBrakeStatus"] == 2
+  ret.brakePressed = di_brake or cp_chassis.vl["BrakeMessage"]["driverBrakeStatus"] != 1
 
   epas_status = cp_chassis.vl["EPAS_sysStatus"]
   cs.hands_on_level = epas_status["EPAS_handsOnLevel"]
@@ -83,7 +153,7 @@ def update_stock(cs, can_parsers):
   ret.steerFaultTemporary = eac_status == "EAC_INHIBITED"
 
   eac_error_code = cs.can_define.dv["EPAS_sysStatus"]["EPAS_eacErrorCode"].get(int(epas_status["EPAS_eacErrorCode"]), None)
-  ret.steeringDisengage = cs.hands_on_level >= 3 or (eac_status == "EAC_INHIBITED" and eac_error_code in (
+  ret.steeringDisengage = cs.hands_on_level >= 2 or (eac_status == "EAC_INHIBITED" and eac_error_code in (
     "EAC_ERROR_HIGH_ANGLE_REQ", "EAC_ERROR_HIGH_ANGLE_RATE_REQ", "EAC_ERROR_HIGH_ANGLE_SAFETY", "EAC_ERROR_HIGH_ANGLE_RATE_SAFETY",
   ))
   if eac_error_code is None or eac_error_code == "SNA":
@@ -99,7 +169,9 @@ def update_stock(cs, can_parsers):
   from opendbc.car.tesla.preap.pedal_profile import qualified as pedal_qualified, accel_max
   use_pedal = pedal_qualified(cs.CP)
   feedback = cs.pedal_feedback
-  feedback_ready = use_pedal and feedback is not None and feedback.ready(cp_chassis._last_update_nanos)
+  # A latched pedal command failure counts as lost feedback: longitudinal fault, engagement reset, new pull needed.
+  feedback_ready = (use_pedal and feedback is not None and feedback.ready(cp_chassis._last_update_nanos) and
+                    not cs.pedal_command_failed)
   if use_pedal:
     ret.gasPressed = bool(feedback is not None and feedback.gas_pressed())
     if feedback is not None:
@@ -110,9 +182,11 @@ def update_stock(cs, can_parsers):
 
   ret.cruiseState.available = use_pedal or cruise_state in ("STANDBY", "ENABLED", "STANDSTILL", "OVERRIDE", "PRE_FAULT", "PRE_CANCEL")
   if speed_units == "KPH":
-    ret.cruiseState.speed = max(cp_chassis.vl["DI_state"]["DI_digitalSpeed"] * CV.KPH_TO_MS, 1e-3)
+    ret.vEgoCluster = cp_chassis.vl["DI_state"]["DI_digitalSpeed"] * CV.KPH_TO_MS
+    ret.cruiseState.speed = max(ret.vEgoCluster, 1e-3)
   elif speed_units == "MPH":
-    ret.cruiseState.speed = max(cp_chassis.vl["DI_state"]["DI_digitalSpeed"] * CV.MPH_TO_MS, 1e-3)
+    ret.vEgoCluster = cp_chassis.vl["DI_state"]["DI_digitalSpeed"] * CV.MPH_TO_MS
+    ret.cruiseState.speed = max(ret.vEgoCluster, 1e-3)
   cs.v_cruise_actual_kph = ret.cruiseState.speed * CV.MS_TO_KPH if speed_units in ("MPH", "KPH") else 0.0
   ret.cruiseState.standstill = False
   ret.standstill = ret.vEgoRaw < 0.1
@@ -149,11 +223,12 @@ def update_stock(cs, can_parsers):
     cs.cruise_buttons = int(current_stw["SpdCtrlLvr_Stat"])
     cs.msg_stw_actn_req = current_stw
     cs.physical_stw_stamp_ns = stamp
+    update_follow_dial(cs, current_stw["DTR_Dist_Rq"], cs.can_now_ns)
 
   curr_time_ms = cp_chassis._last_update_nanos // 1_000_000
   ret.buttonEvents = cs.engagement.process_buttons(
     cs.cruise_buttons, cs.prev_cruise_buttons, curr_time_ms, ret.vEgo, cs.speed_units,
-    use_pedal, pedal_long_allowed, long_control_allowed, real_brake_pressed, cs.di_cruise_state,
+    use_pedal, pedal_long_allowed, long_control_allowed, ret.brakePressed, cs.di_cruise_state,
   )
 
   can_engage = cs.engagement.check_can_engage(ret.doorOpen, ret.gearShifter, ret.seatbeltUnlatched)
@@ -211,7 +286,7 @@ class PreAPStockCarController(CarControllerBase):
       actuators.steeringAngleDeg = 0.0
       self.frame += 1
       return actuators, sends
-    lat_active = CC.latActive and CS.hands_on_level < 3 and CS.preap_lateral_authorized
+    lat_active = CC.latActive and CS.hands_on_level < 2 and CS.preap_lateral_authorized
     # Pedal ownership requires cancelling OEM cruise on every active cycle.
     # Its physical cancel edge is handled by PreAPEngagement instead.
     if self.pedal_control is None and CC.cruiseControl.cancel and CS.cruiseEnabled:
@@ -223,8 +298,15 @@ class PreAPStockCarController(CarControllerBase):
       CS.engagement.pedal_speed_kph = 0.0
     if self.frame % 2 == 0:
       requested = max(CS.out.steeringAngleDeg - 20.0, min(CS.out.steeringAngleDeg + 20.0, CC.actuators.steeringAngleDeg))
+      previous_angle = self.apply_angle_last
       self.apply_angle_last = apply_steer_angle_limits_vm(requested, self.apply_angle_last, CS.out.vEgoRaw,
         CS.out.steeringAngleDeg, lat_active, CarControllerParams, self.VM)
+      if lat_active:
+        self.apply_angle_last = apply_rate_table(self.apply_angle_last, previous_angle, CS.out.vEgoRaw)
+        # Outside the lateral-accel envelope (engaging while the driver holds a large angle) the panda rejects every
+        # frame until the command is back inside, so return at the table's rate there, as without the comfort limit.
+        if abs(previous_angle) <= get_max_angle_vm(max(CS.out.vEgoRaw, 1.), self.VM, CarControllerParams):
+          self.apply_angle_last = apply_comfort_limit(self.apply_angle_last, previous_angle, CS.out.vEgoRaw)
       sends.append(self.codec.create_steering_control((self.frame // 2) % 16, self.apply_angle_last, lat_active))
       sends.append(self.codec.create_epas_control((self.frame // 2) % 16, 1))
     CS.pccEvent = None

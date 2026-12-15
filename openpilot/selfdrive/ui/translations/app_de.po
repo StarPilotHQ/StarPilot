@@ -23519,3 +23519,179 @@ msgstr "Speicher und Konto"
 
 msgid "End to End"
 msgstr "End-to-End"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor Type"
+msgstr "Radar-Spendertyp"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S pre-facelift"
+msgstr "Model S vor Facelift"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S facelift"
+msgstr "Model S Facelift"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model X"
+msgstr "Model X"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor EPAS Type"
+msgstr "EPAS-Typ des Radar-Spenders"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor VIN"
+msgstr "VIN des Radar-Spenders"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read Radar VIN"
+msgstr "Radar-VIN auslesen"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "READ"
+msgstr "AUSLESEN"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Ignore Radar Hardware Fault"
+msgstr "Radar-Hardwarefehler ignorieren"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Reading"
+msgstr "Wird ausgelesen"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Saved: applies after restart"
+msgstr "Gespeichert: gilt nach Neustart"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Disengage first"
+msgstr "Zuerst deaktivieren"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Shift to Park to read"
+msgstr "Zum Lesen auf P schalten"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No answer from the radar"
+msgstr "Keine Antwort vom Radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read failed"
+msgstr "Auslesen fehlgeschlagen"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for the next car start"
+msgstr "Wartet auf den nächsten Fahrzeugstart"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Requested"
+msgstr "Angefordert"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "17 letters and digits. Leave empty for a radar from this car."
+msgstr "17 Buchstaben und Ziffern. Leer lassen für ein Radar aus diesem Fahrzeug."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "That is not a VIN. Enter 17 letters and digits, or leave it empty."
+msgstr "Das ist keine VIN. Gib 17 Buchstaben und Ziffern ein oder lass das Feld leer."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Turn the car off to change the donor VIN."
+msgstr "Schalte das Fahrzeug aus, um die Spender-VIN zu ändern."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read the VIN stored in the radar? Keep the car on and parked; engaging stops the read."
+msgstr "Die im Radar gespeicherte VIN auslesen? Lass das Fahrzeug eingeschaltet und geparkt; Aktivieren bricht das Auslesen ab."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read"
+msgstr "Auslesen"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for gateway"
+msgstr "Warte auf Gateway"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Fault"
+msgstr "Fehler"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Frozen"
+msgstr "Eingefroren"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "CAN error"
+msgstr "CAN-Fehler"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejected"
+msgstr "Abgelehnt"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "SGU fault"
+msgstr "SGU-Fehler"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks"
+msgstr "Keine Ziele"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Live Radar"
+msgstr "Live-Radar"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read-only. openpilot keeps running."
+msgstr "Nur Anzeige. openpilot läuft weiter."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Align"
+msgstr "Ausrichten"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "All tracks"
+msgstr "Alle Ziele"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Alignment area"
+msgstr "Ausrichtbereich"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No radar tracks"
+msgstr "Keine Radarziele"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks in the alignment area"
+msgstr "Keine Ziele im Ausrichtbereich"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejects"
+msgstr "Ablehnungen"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Car config"
+msgstr "Fahrzeugkonfiguration"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Lamps"
+msgstr "Warnlampen"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Data"
+msgstr "Daten"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "HW fault"
+msgstr "HW-Fehler"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Sensor dirty"
+msgstr "Sensor verschmutzt"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Tracks"
+msgstr "Ziele"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Age"
+msgstr "Alter"

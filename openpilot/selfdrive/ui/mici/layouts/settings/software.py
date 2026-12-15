@@ -4,7 +4,6 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle
 from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION
 from openpilot.system.ui.lib.application import gui_app, MousePos
-from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.software_options import SoftwareOptions
 
@@ -180,12 +179,13 @@ class SoftwareLayoutMici(PagedActions):
       SoftwareActionButton(direct_update, 'restart device', options.restart, lambda: direct_update.available('restart')),
       uninstall_openpilot_btn,
     ])
-    self.update_tile=check_update_btn if single else None
+    self.update_tile = check_update_btn if isinstance(check_update_btn, UpdateTile) else None
     if single:
-      automatic._render=lambda rect: paint_automatic(automatic,rect)
+      automatic._render = lambda _: paint_automatic(automatic, _)
 
   def set_enabled(self,enabled):
     super().set_enabled(enabled)
-    if enabled is False and getattr(self,'update_tile',None) is not None:
-      self.update_tile.wait_until=None
-      self.update_tile.pressed_action=None
+    tile = getattr(self, 'update_tile', None)
+    if enabled is False and tile is not None:
+      tile.wait_until = None
+      tile.pressed_action = None

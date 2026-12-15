@@ -102,9 +102,6 @@ class CarState(CarStateBase):
     else:
       ret.vEgoCluster = ret.vEgo
 
-    # Gas pedal
-    ret.gasPressed = cp_party.vl["DI_speed"]["DI_accelPedalPressed"] == 1
-
     # Brake pedal
     ret.brakePressed = cp_party.vl["ESP_status"]["ESP_driverBrakeApply"] == 2
 
@@ -134,6 +131,18 @@ class CarState(CarStateBase):
     speed_units = self.can_define.dv["DI_state"]["DI_speedUnits"].get(int(cp_party.vl["DI_state"]["DI_speedUnits"]), None)
 
     self.cruise_override = cruise_state == "OVERRIDE"
+
+    pedal_bit = cp_party.vl["DI_speed"]["DI_accelPedalPressed"] == 1
+    ret.gasPressed = pedal_bit
+    if self.CP.openpilotLongitudinalControl:
+      pedal_position = cp_party.vl["DI_systemStatus"]["DI_accelPedalPos"]
+      now = cp_party.last_nonempty_nanos
+      pedal_ts = cp_party.ts_nanos["DI_systemStatus"]["DI_accelPedalPos"]
+      # The pressed bit can chatter at 0%. Require fresh pedal position and normal cruise before discounting it.
+      pedal_fresh = 0 < pedal_ts <= now <= pedal_ts + 30_000_000
+      cruise_fresh = 0 < self.cruise_state_source_ns <= now <= self.cruise_state_source_ns + 200_000_000
+      released = pedal_fresh and pedal_position == 0 and cruise_fresh and cruise_state in ("ENABLED", "STANDSTILL")
+      ret.gasPressed = pedal_position > 0 or (pedal_bit and not released)
     autopark_state = self.can_define.dv["DI_state"]["DI_autoparkState"].get(int(cp_party.vl["DI_state"]["DI_autoparkState"]), None)
     cruise_enabled = cruise_state in ("ENABLED", "STANDSTILL", "OVERRIDE", "PRE_FAULT", "PRE_CANCEL")
     self.update_autopark_state(autopark_state, cruise_enabled)

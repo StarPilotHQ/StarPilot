@@ -4,7 +4,10 @@ from openpilot.starpilot.navigation.owner import NavigationOwner
 
 def test_end_navigation_clears_only_the_route_shown(tmp_path):
   owner = NavigationOwner(tmp_path / 'settings', transient_root=tmp_path / 'session', runtime_source=lambda: None)
-  allowed = lambda: True
+
+  def allowed():
+    return True
+
   assert not end_navigation_action(owner, allowed).available
   first = {'name': 'First', 'longitude': .01, 'latitude': 0.}
   second = {'name': 'Second', 'longitude': .02, 'latitude': 0.}

@@ -198,6 +198,10 @@ class BigCircleToggle(BigCircleButton):
 
 
 class BigButton(BaseButton):
+  deck_valid: Callable[[], bool] | None
+  umbra_bt_status: str
+  umbra_bt_role: str
+
   LABEL_HORIZONTAL_PADDING = 40
   LABEL_VERTICAL_PADDING = 23  # visually matches 30 in figma
 

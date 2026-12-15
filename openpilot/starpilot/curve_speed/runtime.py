@@ -11,6 +11,7 @@ OVERRIDE_WATCH_NS = 6_000_000_000
 TRAINING_QUIET_NS = 5_000_000_000
 TRAINING_SETTLE_NS = 2_000_000_000
 LEAD_CLEAR_NS = 1_000_000_000
+CRUISE_LAG_CLEAR_NS = 1_000_000_000
 GLOW_RELEASE_NS = 3_000_000_000
 GLOW_OUTBID_NS = 500_000_000
 PERSIST_INTERVAL_NS = 30_000_000_000
@@ -98,6 +99,9 @@ class Runtime:
     self.pending_cap = False
     self.pending_hold = False
     self.pending_cruise = 0.0
+    self.last_cap = False
+    self.cruise_lag = False
+    self.clear_ns = 0
     self.pending_ego = 0.0
     self.glow = False
     self.glow_release_since_ns = 0
@@ -133,6 +137,9 @@ class Runtime:
     self.pending_cap = False
     self.pending_hold = False
     self.pending_cruise = 0.0
+    self.last_cap = False
+    self.cruise_lag = False
+    self.clear_ns = 0
     self.pending_ego = 0.0
     self.glow = False
     self.glow_release_since_ns = 0
@@ -249,6 +256,8 @@ class Runtime:
                      frame.profile.observed_ns == frame.model_ns and
                      frame.model_ns > self.last_model_ns)
     if not valid_profile:
+      self.clear_ns = 0
+      self.cruise_lag = False
       self.watch_until_ns = 0
       self.last_training_ns = 0
       self.pending_hold = (self.filter.target is not None and
@@ -272,6 +281,8 @@ class Runtime:
         frame.ego_mps > 100.0 or not finite_number(frame.measured_curvature) or
         abs(frame.measured_curvature) > 0.1):
       self.filter.reset()
+      self.clear_ns = 0
+      self.cruise_lag = False
       self.watch_until_ns = 0
       self.last_training_ns = 0
       self.override = False
@@ -283,6 +294,8 @@ class Runtime:
       envelope = evaluate(frame.profile, self.curve, frame.cruise_mps)
     except (ValueError, OverflowError):
       self.filter.reset()
+      self.clear_ns = 0
+      self.cruise_lag = False
       self.watch_until_ns = 0
       self.last_training_ns = 0
       self.override = False
@@ -320,6 +333,15 @@ class Runtime:
     except ValueError:
       target = None
     ceiling = target if target is not None and target < frame.cruise_mps - ACTIVE_ON_DELTA else None
+    clear = target is not None and candidate >= frame.cruise_mps and not in_curve
+    self.clear_ns = (self.clear_ns or now) if clear else 0
+    # Filter lag behind a raised cruise on a clear road is not a curve. Any binding frame ends this.
+    self.cruise_lag = (ceiling is not None and clear and ceiling >= frame.ego_mps and
+                       (self.cruise_lag or (frame.cruise_mps > self.pending_cruise > 0 and not self.last_cap and
+                                            now - self.clear_ns >= CRUISE_LAG_CLEAR_NS)))
+    if self.cruise_lag:
+      ceiling = None
+    self.last_cap = ceiling is not None
     controlling = ceiling is not None
     self.pending_target = target
     self.pending_cap = ceiling is not None

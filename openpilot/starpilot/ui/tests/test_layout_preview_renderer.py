@@ -255,13 +255,16 @@ class LayoutPreviewRendererTests(unittest.TestCase):
     self.enterContext(patch.object(canvas, 'view', NS(personality=PersonalityWidget(), compact_hud=NS(_was_cruise_active=False, _set_speed_alpha=NS(x=0.0),
                                    _wheel_alpha=NS(x=0.0), _wheel_y=NS(x=25.0)),
                      torque_bar=NS(_torque_filter=NS(x=0.0), _alpha_filter=NS(x=0.0)), status_edge=StatusEdge()), create=True))
-    canvas.view.status_edge.sweep.role, canvas.view.status_edge.sweep.started = (22, 127, 64), 1.0
+    view = canvas.view
+    assert view is not None
+    view.status_edge.sweep.role, view.status_edge.sweep.started = (22, 127, 64), 1.0
     braking = sample_state("braking", default_document())
     canvas._settle(braking)
-    self.assertIsNone(canvas.view.status_edge.sweep.started)
-    self.assertIsNone(canvas.view.status_edge.sweep.role)
-    assert canvas.view is not None
-    self.assertTrue(canvas.view.compact_hud._was_cruise_active)
+    view = canvas.view
+    assert view is not None
+    self.assertIsNone(view.status_edge.sweep.started)
+    self.assertIsNone(view.status_edge.sweep.role)
+    self.assertTrue(view.compact_hud._was_cruise_active)
     assert canvas.view is not None
     self.assertEqual(canvas.view.compact_hud._set_speed_alpha.x, 1.0)
     assert canvas.view is not None

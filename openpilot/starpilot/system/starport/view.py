@@ -123,7 +123,7 @@ class ViewSource:
   def reconfigure(self, request: FrameRequest) -> None:
     """The car moved the visible area: restart the car view for it, not counted as a failure."""
     self.request = request
-    if self.view == "car" or isinstance(self.source, SyntheticFrames):
+    if not isinstance(self.source, UnavailableFrames):
       self.source.configure(request)  # the renderer sees the new size and exits 3; check() starts the next one
     self.log("car_view_reconfigured", margin_w=request.margin_w, content_left=request.content_left)
 

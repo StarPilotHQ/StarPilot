@@ -23515,3 +23515,179 @@ msgstr "저장 공간 및 계정"
 
 msgid "End to End"
 msgstr "엔드투엔드"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor Type"
+msgstr "레이더 기증 차종"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S pre-facelift"
+msgstr "Model S (페이스리프트 전)"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S facelift"
+msgstr "Model S (페이스리프트)"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model X"
+msgstr "Model X"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor EPAS Type"
+msgstr "레이더 기증 차량 EPAS 유형"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor VIN"
+msgstr "레이더 기증 차량 VIN"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read Radar VIN"
+msgstr "레이더 VIN 읽기"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "READ"
+msgstr "읽기"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Ignore Radar Hardware Fault"
+msgstr "레이더 하드웨어 오류 무시"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Reading"
+msgstr "읽는 중"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Saved: applies after restart"
+msgstr "저장됨: 다시 시작하면 적용"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Disengage first"
+msgstr "먼저 해제하세요"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Shift to Park to read"
+msgstr "읽으려면 P로 변속하세요"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No answer from the radar"
+msgstr "레이더 응답 없음"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read failed"
+msgstr "읽기 실패"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for the next car start"
+msgstr "다음 차량 시동을 기다리는 중"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Requested"
+msgstr "요청됨"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "17 letters and digits. Leave empty for a radar from this car."
+msgstr "영문자와 숫자 17자. 이 차량의 레이더라면 비워 두세요."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "That is not a VIN. Enter 17 letters and digits, or leave it empty."
+msgstr "VIN이 아닙니다. 영문자와 숫자 17자를 입력하거나 비워 두세요."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Turn the car off to change the donor VIN."
+msgstr "기증 차량 VIN을 변경하려면 차량을 끄세요."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read the VIN stored in the radar? Keep the car on and parked; engaging stops the read."
+msgstr "레이더에 저장된 VIN을 읽을까요? 차량을 켠 채로 주차해 두세요. 작동시키면 읽기가 중지됩니다."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read"
+msgstr "읽기"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for gateway"
+msgstr "게이트웨이 대기 중"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Fault"
+msgstr "고장"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Frozen"
+msgstr "멈춤"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "CAN error"
+msgstr "CAN 오류"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejected"
+msgstr "거부됨"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "SGU fault"
+msgstr "SGU 고장"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks"
+msgstr "타깃 없음"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Live Radar"
+msgstr "실시간 레이더"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read-only. openpilot keeps running."
+msgstr "읽기 전용. openpilot은 계속 작동합니다."
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Align"
+msgstr "정렬"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "All tracks"
+msgstr "모든 타깃"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Alignment area"
+msgstr "정렬 영역"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No radar tracks"
+msgstr "레이더 타깃 없음"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks in the alignment area"
+msgstr "정렬 영역에 타깃 없음"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejects"
+msgstr "거부 사유"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Car config"
+msgstr "차량 구성"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Lamps"
+msgstr "경고등"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Data"
+msgstr "데이터"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "HW fault"
+msgstr "HW 고장"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Sensor dirty"
+msgstr "센서 오염"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Tracks"
+msgstr "타깃"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Age"
+msgstr "경과"

@@ -154,8 +154,9 @@ class ModelsCompact:
       callback = (lambda m=mid: self._action(page, "active", m, profile)) if profile else lambda m=mid: self.open("details", model_id=m)
       return self._button(model.get("label", mid), " · ".join(tags), callback,
                                 not profile or model_action_allowed(data, "active", model, profile))
-    if hasattr(page, 'prepare_catalog') and rows:
-      page.prepare_catalog(rows, make_card)
+    prepare_catalog = getattr(page, 'prepare_catalog', None)
+    if callable(prepare_catalog) and rows:
+      prepare_catalog(rows, make_card)
     else:
       cards.extend(make_card(model) for model in rows)
     if not rows:

@@ -209,7 +209,7 @@ def test_selected_bosch_a_direct_update_uses_its_actual_protocol(candidate):
 @pytest.mark.parametrize("alpha", (False, True))
 def test_consumed_signal_projection_matches_full_decoder_and_reduces_decode_work(identity, alpha, monkeypatch):
   from opendbc.can import CANParser
-  from opendbc.can.dbc import Signal
+  from opendbc.can.parser import MessageState
   from opendbc.car import Bus
   from opendbc.car.honda.bosch_a_radar import BOSCH_A_ALL_IDS, BOSCH_A_FREQ_HZ
   from opendbc.car.honda.values import DBC
@@ -225,15 +225,16 @@ def test_consumed_signal_projection_matches_full_decoder_and_reduces_decode_work
   batches += [sweep(bus, index, 1_700_000_000 + index * 70_000_000) for index in range(4, 7)]
   batches.append(sweep(bus + 1, 7, 2_300_000_000))
   batches.append(sweep(bus, 8, 2_400_000_000, with_aux=False))
-  original = Signal.get_raw_value
+  original = MessageState.parse
   counts = []
   outputs = []
+  inputs = []
   for receiver in (projected, full):
     calls = []
-    def decode(signal, data, _calls=calls):
-      _calls.append(1)
-      return original(signal, data)
-    monkeypatch.setattr(Signal, "get_raw_value", decode)
+    def decode(state, nanos, data, _calls=calls):
+      _calls.append((state.address, nanos, len(state.signals)))
+      return original(state, nanos, data)
+    monkeypatch.setattr(MessageState, "parse", decode)
     result = []
     for batch in batches:
       value = receiver.update(batch)
@@ -241,7 +242,9 @@ def test_consumed_signal_projection_matches_full_decoder_and_reduces_decode_work
                      receiver.rcp.last_nonempty_nanos, receiver.rcp._last_update_nanos,
                      {address: (state.counter, state.counter_fail, tuple(state.timestamps))
                       for address, state in receiver.rcp.message_states.items()}))
-    counts.append(len(calls))
+    inputs.append([(address, nanos) for address, nanos, _ in calls])
+    counts.append(sum(fields for _, _, fields in calls))
     outputs.append(result)
   assert outputs[0] == outputs[1]
+  assert inputs[0] and inputs[0] == inputs[1]
   assert counts[0] < counts[1]

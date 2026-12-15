@@ -173,11 +173,12 @@ def prepare_image(nv12: np.ndarray, *, width: int, height: int, annotation: Anno
   else:
     image = out
     image.fill(0)
-  native = _native_prepare() if geometry.native is not None else None
-  if native is not None and nv12.flags.c_contiguous and image.flags.c_contiguous and image.shape == (128, 192, 3) and \
+  kernel_geometry = geometry.native
+  native = _native_prepare() if kernel_geometry is not None else None
+  if kernel_geometry is not None and native is not None and nv12.flags.c_contiguous and image.flags.c_contiguous and image.shape == (128, 192, 3) and \
      image.dtype == np.uint8:
     # The same bytes as the OpenCV steps below in one pass, converting only the polygon's pixels.
-    xsrc, xw, terms, ysrc, ydst, yw = geometry.native
+    xsrc, xw, terms, ysrc, ydst, yw = kernel_geometry
     rows, columns = geometry.rows, geometry.columns
     if native(nv12.ctypes.data, geometry.width, geometry.height, rows.start, columns.start, rows.stop - rows.start,
               columns.stop - columns.start, geometry.mask.ctypes.data, xsrc.ctypes.data, xw.ctypes.data, terms, nw,

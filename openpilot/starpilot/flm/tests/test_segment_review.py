@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import zstandard as zstd
@@ -37,7 +38,7 @@ def test_damaged_selection_does_not_substitute_other_segment(tmp_path):
   source.write_bytes(b'damaged')
   inventory = partial_inventory(tmp_path, route_id, permitted=lambda: True, selected_segment=1)
   with pytest.raises(RouteInputError):
-    walk_partial_route(tmp_path, inventory, permitted=lambda: True, consume=lambda *_: pytest.fail('Unexpected segment'))
+    walk_partial_route(tmp_path, inventory, permitted=lambda: True, consume=Mock(side_effect=AssertionError('Unexpected segment')))
 
 
 def test_parked_queue_runs_once_and_keeps_result(tmp_path):
@@ -50,7 +51,7 @@ def test_parked_queue_runs_once_and_keeps_result(tmp_path):
   request(payload, lambda: PREFERENCE, lambda: True, path=path)
   with pytest.raises(ValueError, match='already queued'):
     request(payload, lambda: PREFERENCE, lambda: True, path=path)
-  run_pending(worker, path=path, review=lambda *_: pytest.fail('Review ran without parked permission'))
+  run_pending(worker, path=path, review=Mock(side_effect=AssertionError('Review ran without parked permission')))
   assert snapshot(path)['state'] == 'queued'
   permitted = True
 
@@ -61,7 +62,7 @@ def test_parked_queue_runs_once_and_keeps_result(tmp_path):
 
   run_pending(worker, path=path, review=review)
   assert snapshot(path)['state'] == 'complete' and snapshot(path)['findings'] == []
-  run_pending(worker, path=path, review=lambda *_: pytest.fail('Completed review repeated'))
+  run_pending(worker, path=path, review=Mock(side_effect=AssertionError('Completed review repeated')))
 
 
 @pytest.mark.parametrize('segment', [True, -1, '1', [1, 2], 2048])

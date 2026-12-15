@@ -16,6 +16,13 @@ try:
 except ImportError:  # Keep inference unavailable when OpenCV is absent.
   cv2 = None
 
+
+def require_cv2():
+  if cv2 is None:
+    raise RuntimeError('OpenCV is required for vision inference')
+  return cv2
+
+
 MIN_DETECTION_CONFIDENCE = 0.2
 PUBLISHED_CHANGE_COOLDOWN_SECONDS = 1.4
 PUBLISHED_REVERT_CONFIDENCE = 0.97
@@ -260,7 +267,7 @@ class DetectorProposal:
   confidence: float
   class_id: int
   bbox: tuple[int, int, int, int]
-  speed_limit_mph: int = 0
+  speed_limit_mph: int | None = 0
 
 @dataclass(frozen=True)
 class HistoryEntry:
@@ -677,11 +684,11 @@ class VisionModelCore:
     cache = getattr(self, '_frame_detector_regions', None)
     key = None if cache is None else (frame_bgr.__array_interface__['data'][0], frame_bgr.shape,
                                       frame_bgr.strides, frame_bgr.dtype, detector_shape)
-    item = cache.get(key) if key is not None else None
+    item = cache.get(key) if cache is not None and key is not None else None
     if item is None:
       letterboxed, ratio, pad_width, pad_height = self._letterbox(frame_bgr, shape=detector_shape)
       blob = cv2.dnn.blobFromImage(letterboxed, scalefactor=1 / 255.0, size=detector_shape, swapRB=True, crop=False)
-      if key is not None and len(cache) < 8:
+      if cache is not None and key is not None and len(cache) < 8:
         # Hold the view until the frame finishes so temporary ROIs cannot reuse its address.
         cache[key] = (frame_bgr, blob, ratio, pad_width, pad_height)
     else:
@@ -808,12 +815,12 @@ class VisionModelCore:
     cache_key = None
     if cache is not None and sign_crop.dtype == np.uint8 and sign_crop.nbytes <= 32768:
       cache_key = (input_size, sign_crop.shape, sign_crop.tobytes())
-    blob = cache.get(cache_key) if cache_key is not None else None
+    blob = cache.get(cache_key) if cache is not None and cache_key is not None else None
     if blob is None:
       sign_crop = _primary_regulatory_panel(sign_crop)
       padded_crop = self._square_resize(sign_crop, size=input_size)
       blob = cv2.dnn.blobFromImage(padded_crop, scalefactor=1 / 255.0, size=(input_size, input_size), swapRB=True, crop=False)
-      if cache_key is not None and len(cache) < 28:
+      if cache is not None and cache_key is not None and len(cache) < 28:
         cache[cache_key] = blob
     self.classifier_net.setInput(blob)
 

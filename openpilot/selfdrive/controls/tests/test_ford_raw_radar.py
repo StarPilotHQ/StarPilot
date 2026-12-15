@@ -1,4 +1,7 @@
 from types import SimpleNamespace as NS
+from typing import cast
+
+from openpilot.cereal.messaging import SubMaster
 
 from opendbc.car.ford.radar_interface import RAW_RADAR_TRACK_ID_BASE
 from opendbc.car.structs import car
@@ -42,7 +45,7 @@ def run(points, lead=None, v_ego=20., frames=RAW_TRACK_MIN_CNT + 1, ford_raw=Tru
   rr = radar_data(points)
   for _ in range(frames):
     sm.recv_frame['carState'] += 1
-    rd.update(sm, rr)
+    rd.update(cast(SubMaster, sm), rr)
   return rd
 
 

@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 import numpy as np
 
-from openpilot.starpilot.speed_limits.vision.model import DetectorProposal, VisionModelCore, cv2
+from openpilot.starpilot.speed_limits.vision.model import DetectorProposal, VisionModelCore, require_cv2
 
 DETECTOR_STRIDES = (4, 8, 16, 32)
 DETECTOR_INPUT_HW = (256, 416)
@@ -28,6 +28,7 @@ def letterbox_hw(image: np.ndarray, target_hw: tuple[int, int] = DETECTOR_INPUT_
   ih, iw = image.shape[:2]
   ratio = min(th / ih, tw / iw)
   rw, rh = (max(int(round(iw * ratio)), 1), max(int(round(ih * ratio)), 1))
+  cv2 = require_cv2()
   resized = cv2.resize(image, (rw, rh), interpolation=cv2.INTER_LINEAR)
   pad_w, pad_h = ((tw - rw) / 2.0, (th - rh) / 2.0)
   top, bottom = (int(round(pad_h - 0.1)), int(round(pad_h + 0.1)))
@@ -38,6 +39,7 @@ def letterbox_hw(image: np.ndarray, target_hw: tuple[int, int] = DETECTOR_INPUT_
 
 def preprocess_nchw(image_bgr: np.ndarray, target_hw: tuple[int, int]) -> tuple[np.ndarray, float, int, int]:
   bordered, ratio, pad_x, pad_y = letterbox_hw(image_bgr, target_hw)
+  cv2 = require_cv2()
   rgb = cv2.cvtColor(bordered, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
   norm = ((rgb - np.asarray(IMAGENET_MEAN, np.float32)) / np.asarray(IMAGENET_STD, np.float32)).transpose(2, 0, 1)[None, ...]
   return (np.ascontiguousarray(norm, dtype=np.float32), ratio, pad_x, pad_y)
@@ -129,6 +131,7 @@ def verify_proposals(reader, image, proposals):
     return None, None
 
   letterboxed, ratio, px, py = reader._letterbox(image, shape=(256, 256))
+  cv2 = require_cv2()
   blob = cv2.dnn.blobFromImage(letterboxed, scalefactor=1 / 255.0, size=(256, 256), swapRB=True)
   face = reader._speed_face_filter
   assert face is not None
@@ -164,6 +167,7 @@ def needs_panel_confirmation(image, box):
   h, w = patch.shape[:2]
   context = crop(image, box, 0.24)
   height, width = context.shape[:2]
+  cv2 = require_cv2()
   hsv = cv2.cvtColor(context[: height * 2 // 5], cv2.COLOR_BGR2HSV)
   hue, sat, value = cv2.split(hsv)
   amber = (hue >= 14) & (hue <= 39) & (sat >= 95) & (value >= 55)
@@ -214,7 +218,7 @@ def read(net, reader, image, *, boxes=None):
 
   raw_guess = max(choices.values(), key=lambda readout: readout[1])[0] if choices else None
   result, verified = verify_proposals(reader, image, list(choices))
-  seed = DetectorProposal(*verified, choices[verified][0]) if verified in choices else None
+  seed = DetectorProposal(*verified, choices[verified][0]) if verified is not None and verified in choices else None
   if result is None or result.speed_limit_mph != raw_guess:
     return None, raw_guess, advisories, False, seed or unresolved
   needs_cpu = any(needs_panel_confirmation(image, proposal[2]) for proposal in choices)

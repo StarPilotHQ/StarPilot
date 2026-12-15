@@ -112,6 +112,8 @@ struct StarPilotCarControl @0x81c2f05a394cf4af {
     safetyModel @3 :UInt16;
     safetyParam @4 :UInt16;
     lateralOffset @5 :Float32;
+    upsideDown @6 :Bool;  # NAPRadarUpsideDown; absent in older records = false
+    ignoreHwFail @7 :Bool;  # Ignore Radar Hardware Fault; absent in older records = false
   }
 
   struct PreapPedalStartup {
@@ -230,6 +232,8 @@ struct StarPilotCarState @0xf35cc4560bbf6ec2 {
   gmRegenGear @40 :Bool;
   toyotaDashGap @41 :UInt8;  # 0 unavailable, 1 far, 2 medium, 3 close
   toyotaRadarBrakeHold @42 :Bool;  # paired carState is in the brake-only Prius radar hold
+  preapRadarStatus @43 :UInt8;  # Tesla pre-AP radar: 0 = leads available, 1 = points withheld, 2 = radar silent
+  preapFollowDial @44 :UInt8;  # Tesla pre-AP cruise-stalk distance dial: 1..7, 0 = not reported
 
   struct ToyotaCruise {
     version @0 :UInt16;

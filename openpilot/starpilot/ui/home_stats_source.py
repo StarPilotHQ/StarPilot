@@ -14,13 +14,16 @@ from openpilot.starpilot.ui.home_state import DailyDistance, DriveStatsData, Dri
 
 
 def read_home_stats(metric: bool, *, store: Path | None = None, clock: Callable[[], float] = lambda: datetime.now(UTC).timestamp(),
-                    timezone: str = 'UTC') -> DriveStatsData | None:
+                    timezone: str | None = None) -> DriveStatsData | None:
   from openpilot.starpilot.galaxy.drive_stats import DriveStatsOwner
   from openpilot.starpilot.storage import starpilot_storage_root
+  from openpilot.system.timed import current_timezone
 
   path = store if store is not None else starpilot_storage_root() / 'galaxy/drive-stats.json'
   if not path.is_file():
     return None
+  # Days are the driver's local days: timed sets this zone from GPS. UTC until it has one.
+  timezone = timezone or current_timezone() or 'UTC'
   owner = DriveStatsOwner(store=path, permitted=lambda: False, clock=clock, metric=lambda: metric)
   try:
     data = owner.snapshot(timezone)

@@ -82,8 +82,8 @@ class TestSettingsActions(unittest.TestCase):
     router = PreviewRouter(Profile.LARGE)
     inputs = SettingsPreviewInput(Profile.LARGE, router)
     self.assertTrue(router.settings.destination(Destination.SOFTWARE).available)
-    inputs.step(100, 100, 1.0, pressed=True)
-    inputs.step(100, 100, 1.1, released=True)
+    inputs.step(281, 733, 1.0, pressed=True)
+    inputs.step(281, 733, 1.1, released=True)
     self.assertTrue(router.in_settings)
     inputs.step(200, 905, 1.2, pressed=True)
     inputs.step(200, 905, 1.3, released=True)
@@ -136,12 +136,13 @@ class TestSettingsActions(unittest.TestCase):
     self.assertEqual(len(router.requests), 1)
 
   def test_actual_home_input_routes_to_settings_and_back_for_both_profiles(self):
-    for profile, point in ((Profile.LARGE, (100, 100)), (Profile.COMPACT, (20, 210))):
+    for profile, point in ((Profile.LARGE, (281, 733)), (Profile.COMPACT, (20, 150))):
       with self.subTest(profile=profile):
         router = PreviewRouter()
         handler = HomeInput(profile, router.home_action)
-        handler.press(*point, 1)
-        handler.release(*point, 1.1, reference_state())
+        state = reference_state()
+        handler.press(*point, 1, state)
+        handler.release(*point, 1.1, state)
         self.assertTrue(router.in_settings)
         router.settings_action(SettingsAction(SettingsActionKind.CLOSE))
         self.assertFalse(router.in_settings)

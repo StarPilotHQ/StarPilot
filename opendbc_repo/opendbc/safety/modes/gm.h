@@ -1406,11 +1406,13 @@ static safety_config gm_init(uint16_t safety_param) {
 
   gm_pcm_cruise = (gm_hw == GM_CAM);
   const bool gm_no_acc = (gm_hw == GM_CAM) && GET_FLAG(param, GM_PARAM_NO_ACC);
-  gm_volt_cc_long = false;
 #ifdef ALLOW_DEBUG
   gm_volt_cc_long = param == (GM_PARAM_EV | GM_PARAM_NO_ACC);
-#endif
   gm_volt_cc_early_buttons = gm_volt_cc_long && (safety_param == (GM_PARAM_EV | GM_PARAM_NO_ACC));
+#else
+  gm_volt_cc_long = false;
+  gm_volt_cc_early_buttons = false;
+#endif
   for (uint8_t i = 0U; i < 8U; i++) {
     gm_volt_cc_seen[i] = false;
     gm_volt_cc_last_us[i] = 0U;

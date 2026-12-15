@@ -256,10 +256,11 @@ class TestVoltCc(unittest.TestCase):
     card.is_metric, card.slc_control_enabled, card.slc_source_floor_ns = metric, source == 'slc', 0
     state = messaging.new_message('slcState').slcState
     state.enabled, state.sessionId, state.hasCeiling, state.effectiveCap = True, 'drive', True, 45 * .44704
-    if source == 'curve':
-      state.curve = dict(version=1, sessionId='curve', sequence=1, configured=True, documentValid=True,
-                         hasCeiling=True, ceilingMps=45 * .44704, applied=True, controlling=True,
-                         plannerStatus='selected', comfortAccel=2.)
+    curve = state.init('curve') if source == 'curve' else None
+    if curve is not None:
+      curve.from_dict({'version': 1, 'sessionId': 'curve', 'sequence': 1, 'configured': True, 'documentValid': True,
+                     'hasCeiling': True, 'ceilingMps': 45 * .44704, 'applied': True, 'controlling': True,
+                     'plannerStatus': 'selected', 'comfortAccel': 2.})
     if source == 'e2e':
       controls.sm['longitudinalPlan'].longitudinalPlanSource = 'e2e'
     controls.sm.data['slcState'] = state
@@ -286,9 +287,9 @@ class TestVoltCc(unittest.TestCase):
           controls.sm.recv_time[name] = (now - 1_000_000) / 1e9
         source_ns = now - (2_000_000 if phase == 'active' else 200_000_000)
         controls.sm.logMonoTime['slcState'] = state.frameMonoTime = source_ns
-        if source == 'curve':
-          state.curve.observedMonoTime = state.curve.modelMonoTime = source_ns
-          state.curve.validUntilMonoTime = source_ns + 100_000_000
+        if curve is not None:
+          curve.observedMonoTime = curve.modelMonoTime = source_ns
+          curve.validUntilMonoTime = source_ns + 100_000_000
         if source == 'e2e':
           controls.sm.logMonoTime['longitudinalPlan'] = source_ns
         with patch('openpilot.selfdrive.car.card.clock_pair_ns', return_value=(now, now + offset)), \

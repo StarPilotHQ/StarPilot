@@ -135,7 +135,7 @@ def test_renderer_dispatches_each_widget_in_saved_order(profile, viewport):
   view.compact_hud = NS(_speed_limit_sign=lambda state: seen.append('speed_limit'),
                         render_max_speed=lambda state: seen.append('max_speed'),
                         render_steering_wheel=lambda state: seen.append('steering_wheel'))
-  view.compact_sidebar = NS(render=lambda *args, widget: seen.append(widget))
+  view.compact_sidebar = NS(render=lambda *args, widget, sprite: seen.append(widget))
   view.compact_cluster = NS()
   document = default_document()
   order = list(reversed(DEFAULT_WIDGET_ORDER[profile]))

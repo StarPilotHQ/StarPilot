@@ -237,10 +237,13 @@ class NativeSettingsTests(unittest.TestCase):
     from openpilot.selfdrive.ui.mici.layouts.settings import software as compact
     with patch.object(compact, 'ui_state', self.ui), patch.object(gui_app, 'texture', return_value=rl.Texture()):
       panel = compact.SoftwareLayoutMici(self.update)
-    self.assertTrue(all(item.rect.height == 180 for item in panel._scroller._items))
-    self.assertEqual(sum(isinstance(item, compact.DownloadUpdateButton) for item in panel._scroller._items), 1)
-    self.assertEqual(next(item for item in panel._scroller._items if isinstance(item, compact.DownloadUpdateButton)).get_text(), 'update')
-    self.assertEqual(next(item for item in panel._scroller._items if isinstance(item, compact.SoftwarePreferenceToggle)).get_text(), 'automatic updates')
+    from openpilot.starpilot.ui.umbra.menu_update import UpdateTile
+    self.assertEqual(len(panel.controls), 8)
+    self.assertEqual([item for item in panel.controls if isinstance(item, UpdateTile)], [panel.update_tile])
+    assert panel.update_tile is not None
+    self.assertEqual(panel.update_tile.get_text(), 'Check for updates')
+    self.assertFalse(any(isinstance(item, compact.DownloadUpdateButton) for item in panel.controls))
+    self.assertEqual(next(item for item in panel.controls if isinstance(item, compact.SoftwarePreferenceToggle)).get_text(), 'automatic updates')
 
   def test_small_branch_picker_marks_current_custom_branch_and_removes_it_after_switching(self):
     self.update.operations['availableBranches'] = ['stable', 'testing', 'feature/example']

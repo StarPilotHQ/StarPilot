@@ -232,8 +232,12 @@ def test_registered_configuration_paths_disabled_and_insufficient_confidence():
         assert type(baseline.LaC) is type(candidate.LaC)
         actual_torque = isinstance(candidate.LaC, LatControlTorque)
         actual_pid_torque = type(candidate.LaC) is LatControlPID and str(cp.steerControlType) == 'torque' and cp.lateralTuning.which() == 'pid'
-        eligible = (actual_torque or actual_pid_torque) and not (cp.notCar or cp.passive or cp.dashcamOnly)
-        assert (candidate.global_learning.descriptor is not None) is eligible
+        supports_learning = str(cp.brand) != 'subaru'
+        eligible = supports_learning and (actual_torque or actual_pid_torque) and not (cp.notCar or cp.passive or cp.dashcamOnly)
+        runtime = candidate.global_learning
+        assert baseline.global_learning is None
+        assert (runtime is not None) is supports_learning, (row, mode)
+        assert (runtime is not None and runtime.descriptor is not None) is eligible, (row, mode)
         original = candidate.LaC.torque_params.to_dict() if actual_torque else None
         updates = 0
         real_update = candidate.LaC.update

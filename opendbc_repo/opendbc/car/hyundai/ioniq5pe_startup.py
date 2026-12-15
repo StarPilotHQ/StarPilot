@@ -459,8 +459,6 @@ class PEPendingStartup:
 
 
 class WindPendingStartup(PEPendingStartup):
-  first_replacement_ids = ((0x1A0, 1, 32), (0xCB, 1, 24))
-
   def ready_source(self):
     self.wind_ready_observer = WindReadySource()
     return self.wind_ready_observer

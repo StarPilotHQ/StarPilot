@@ -25,7 +25,7 @@ class NativeMapLayer:
     # Android Auto's own map takes precedence, so only one tile worker runs.
     state, self.pending = self.pending, None
     placed = self.placement(state) if state is not None and self.ui.started and not projection_map_active() else None
-    if placed is None:
+    if state is None or placed is None:
       self._release()
       return
     if self.map is None:

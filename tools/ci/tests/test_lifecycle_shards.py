@@ -207,6 +207,17 @@ class LifecycleShardTests(unittest.TestCase):
       with self.subTest(targets=bad_targets), self.assertRaises(ValueError):
         helper.release_partition(bad_targets, bad_ids, 4)
 
+  def test_release_distributes_every_independent_tesla_pedal_case_exactly_once(self):
+    target = helper.TESLA_PEDAL_CALLERS
+    prefix = target.removesuffix('.py').replace('/', '.')
+    name = 'test_real_selected_pedal_fault_withdrawal_and_physical_reengagement'
+    identities = [f'{prefix}.{name}[{case}]' for case in range(636)]
+    shards = helper.release_partition([target], identities, 16)
+    self.assertEqual(max(map(len, shards)), 40)
+    for identity in identities:
+      self.assertEqual(sum(helper.release_matches(identity, selector) for shard in shards for selector in shard), 1)
+    self.assertEqual(helper.release_partition([target], identities, 1), [[target]])
+
   def test_release_aggregate_retains_all_outcome_and_native_guards(self):
     docs = self.documents('safety-release')
     self.assertEqual(self.check(copy.deepcopy(docs))['cases_passed'], 12)

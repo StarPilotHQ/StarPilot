@@ -1,11 +1,19 @@
 """Compact Device child for the shared saved display preferences."""
 
-from typing import Protocol
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Protocol
 
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest, FeatureSettingsState, row_change, boolean_value
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
+
+
+if TYPE_CHECKING:
+  from openpilot.starpilot.ui.umbra.umbra_deep_settings import DeepSection
+
+NavScroller: type[ReadingPage] | type[DeepSection] = ReadingPage
 
 
 class DisplaySession(Protocol):
@@ -27,7 +35,7 @@ class DisplayCompact:
     self._populate(page)
     gui_app.push_widget(page)
 
-  def _populate(self, page: NavScroller) -> None:
+  def _populate(self, page: ReadingPage | DeepSection) -> None:
     state = self.session.display_snapshot()
     cards = [GreyBigButton("display", "saved brightness and screen timing")]
     for row in state.rows:

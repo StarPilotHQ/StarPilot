@@ -119,7 +119,7 @@ class CardIntentTests(unittest.TestCase):
         retained = step(pressed=pressed)
         self.assertTrue(retained.desired_lateral and retained.lateral_active)
         self.assertFalse(sd.enabled or sd.active or retained.desired_longitudinal or retained.longitudinal_active)
-        self.assertTrue(veto.call_args.kwargs['allow_lateral_cancel'])
+        self.assertEqual(veto.call_args.kwargs['allow_lateral_cancel'], pressed is not None)
         if pressed is not None:
           self.assertIn(cancel, sd.events.names)
       self.assertTrue(aol_no_entry([cancel], state, paddle_only_cancel=False))

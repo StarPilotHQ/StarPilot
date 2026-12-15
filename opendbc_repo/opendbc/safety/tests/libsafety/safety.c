@@ -558,3 +558,26 @@ int safety_test_honda_configuration_bounds(unsigned int count, unsigned int pt_b
   set_safety_hooks(SAFETY_NOOUTPUT, 0U);
   return result;
 }
+
+
+#ifdef ALLOW_DEBUG
+bool safety_test_subaru_long_limits_without_wheel_source(bool early) {
+  if (current_safety_mode != SAFETY_NOOUTPUT) { return false; }
+  const bool previous = subaru_early_global_torque;
+  subaru_early_global_torque = early;
+  struct SubaruLongCommandLimits out = {0};
+  const bool accepted = subaru_long_current_limits(&out);
+  subaru_early_global_torque = previous;
+  return accepted;
+}
+
+bool safety_test_subaru_speed_intersection(uint16_t upper, uint16_t throttle_min, uint16_t throttle_max) {
+  const struct SubaruLongSpeedBand bands[] = {
+    {1000U, {1000U, 2000U, 400U, 3000U}},
+    {upper, {throttle_min, throttle_max, 500U, 3200U}},
+  };
+  struct SubaruLongCommandLimits out = {0};
+  return subaru_long_speed_limits(bands, 2U, 500U, 1200U, true, 0U, SUBARU_ALPHA_SPEED_FRESHNESS_US, &out) &&
+    out.throttle_min == 1200U && out.throttle_max == 1600U && out.brake_max == 400U && out.rpm_max == 3000U;
+}
+#endif

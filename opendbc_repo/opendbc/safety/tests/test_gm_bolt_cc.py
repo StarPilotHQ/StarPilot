@@ -58,6 +58,8 @@ class TestGmBoltCcSafety(unittest.TestCase):
           self.assertTrue(packet(0x180, steer, 1_002_000, transmit=True))
           packet(0xBD, bytes((paddle << 4, 0, 0, 0, 0, 0, 0)), 1_003_000)
           packet(0x1F5, bytes((0, 0, 0, gear, 0, 2 * int(manual), 0, 0)), 1_004_000)
+          if gear == expected and manual and paddle == 2:
+            packet(0xBD, bytes((paddle << 4, 0, 0, 0, 0, 0, 0)), 1_004_000)
           safety.set_timer(1_004_000 + age)
           safety.aol_set_host_request(3)
           self.assertFalse(safety.get_controls_allowed())
@@ -67,7 +69,8 @@ class TestGmBoltCcSafety(unittest.TestCase):
           if gear == expected and manual and paddle == 2 and age < 100_000:
             packet(0xBD, bytes(7), 1_055_000)
             self.assertTrue(packet(0x180, steer, 1_056_000, transmit=True))
-            self.assertFalse(packet(0x180, steer, 1_104_000, transmit=True))
+            self.assertTrue(packet(0x180, steer, 1_104_000, transmit=True))
+            self.assertFalse(packet(0x180, steer, 1_104_001, transmit=True))
 
   def test_forward_gear_transitions_retain_permission_but_revocation_requires_button_edge(self):
     for word in (*WORDS, 0xC140, 0xC141):

@@ -78,10 +78,15 @@ for (const mode of ["import-hangs", "cleanup-hangs", "import-rejects", "success"
     appLoads++
     return makeModule({})
   } })
-  await boot.link(() => makeModule({
-    savedUpdateRestart: () => false, requestJson: async () => ({}), bootScreenMode: () => "opening",
-    dismissBootScreen: () => {}, showBootScreen: () => {}, showRestartScreen: () => {},
-  }))
+  await boot.link(name => {
+    if (name === "./startup.js") return new vm.SourceTextModule(fs.readFileSync("./web/js/startup.js", "utf8"), { context })
+    if (name === "./update-restart.js") return makeModule({ savedUpdateRestart: () => false })
+    assert.equal(name, "./boot-screen.js")
+    return makeModule({
+      bootScreenMode: () => "opening", dismissBootScreen: () => {},
+      showBootScreen: () => {}, showRestartScreen: () => {},
+    })
+  })
   await boot.evaluate()
   await new Promise(setImmediate)
   if (mode.endsWith("hangs")) {

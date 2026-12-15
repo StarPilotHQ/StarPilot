@@ -1027,6 +1027,10 @@ class FeatureSettingsOwner:
       title = "BluePilot Controller Options"
       rows.extend(FordBluePilotFeature(self).rows(parked, options=True))
       rows.extend(FordClusterFeature(self).rows(parked))
+    elif page in (FeaturePage.VEHICLE_PEDAL, FeaturePage.VEHICLE_RADAR):
+      from openpilot.starpilot.ui.preap_radar_feature import PAGE_TITLES
+      title = PAGE_TITLES[page]
+      rows.extend(self.preap_radar.page_rows(page))
     elif page == FeaturePage.TUNING:
       level = SettingLevel.ADVANCED
       title = "Manual steering tune"
@@ -1376,7 +1380,7 @@ class FeatureSettingsOwner:
         "Parked changes apply after the next drive starts. These are explicit manual overrides, separate from Auto Learn."
         if page == FeaturePage.TUNING else
         "Configure features supported by this vehicle. Restart requirements are shown with each setting."
-        if page == FeaturePage.VEHICLE else
+        if page in (FeaturePage.VEHICLE, FeaturePage.VEHICLE_PEDAL, FeaturePage.VEHICLE_RADAR) else
         "Configure automatic Chill and End to End switching."
         if page in (
             FeaturePage.CONDITIONAL,
