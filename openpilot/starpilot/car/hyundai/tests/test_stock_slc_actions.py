@@ -141,3 +141,25 @@ def test_cancel_adoption_receipt_respects_stock_acc_mode(tmp_path, marked):
   event = messaging.log_from_bytes(sink.events[0][1])
   accepted = wheel_actions.WheelConsumer().accept(event, params, cp, services(cp), now_ns=NOW)
   assert (accepted is not None) == (not marked)
+
+
+@pytest.mark.parametrize(('target', 'button'), ((64, Buttons.RES_ACCEL), (56, Buttons.SET_DECEL)))
+def test_ioniq_5_retries_one_missed_step_with_fresh_evidence(target, button):
+  adjustment = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  identity = ('accepted', target)
+  assert adjustment.step(start, identity, start, 60, target) == button
+  assert adjustment.step(start + 450_000_000, identity, 0, 60, target) is None
+  assert adjustment.step(start + 460_000_000, identity, 0, 60, target, send_window=False) is None
+  assert adjustment.step(start + 470_000_000, identity, 0, 60, target) == button
+  assert adjustment.step(start + 930_000_000, identity, 0, 60, target) is None
+
+
+@pytest.mark.parametrize(('identity', 'target', 'speed'), ((None, 64, 60), (('accepted',), 61, 60),
+                                                         (('accepted',), 64, 61)))
+def test_ioniq_5_missed_step_does_not_retry_after_ownership_loss_or_near_target(identity, target, speed):
+  adjustment = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  assert adjustment.step(start, ('accepted',), start, 60, target) == Buttons.RES_ACCEL
+  assert adjustment.step(start + 460_000_000, identity, 0, speed, target) is None
+  assert adjustment.step(start + 500_000_000, ('accepted',), 0, 60, target) is None
