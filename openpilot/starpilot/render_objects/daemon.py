@@ -40,6 +40,8 @@ CHECK_S = 2.0
 SHED_S = 30.0               # first pause; each further pause inside SHED_WINDOW_S doubles it
 SHED_MAX_S = 300.0
 SHED_LIMIT = 3              # this many dm_late pauses inside SHED_WINDOW_S and it stays off for the drive
+SPIKE_SHED_S = 10.0         # model_spike pauses start shorter and never end the drive
+SPIKE_SHED_MAX_S = 60.0
 SHED_WINDOW_S = 600.0
 MAX_FRAME_AGE_NS = 250_000_000
 MEMORY_LIMIT = 85
@@ -50,7 +52,10 @@ EXEC_BASELINE_SAMPLES = 60
 EXEC_WINDOW = 100           # about 5 s of model frames
 EXEC_RISE = 1.15
 EXEC_RISE_FLOOR_S = 0.002
-EXEC_SPIKE_S = 0.015        # one driving model frame this much over its baseline and it stays off for the drive
+EXEC_SPIKE_S = 0.015        # a driving model frame this much over its baseline counts as a spike
+SPIKE_COUNT = 3             # this many spikes inside SPIKE_FRAMES detecting frames pause it
+SPIKE_FRAMES = 200          # about 10 s of model frames
+EXEC_HARD_S = 0.030         # one frame this much over its baseline pauses it at once
 DM_LATE_S = 0.050           # one driver monitoring frame longer than its 50 ms period misses a camera frame
 DM_MEAN_LIMIT_S = 0.030     # driver monitoring mean while detecting, whatever its phase against the driving model
 LOAD_RETRY_S = 60.0
@@ -371,6 +376,8 @@ class ExecWatch:
     self._baseline_samples: list[float] = []
     self.recent: deque[float] = deque(maxlen=EXEC_WINDOW)
     self.peak = 0.0
+    self.spikes: deque[int] = deque()
+    self.seen = 0
     self._last_frame = -1
 
   def sample(self, frame: int, exec_time: float, inferring: bool) -> None:
@@ -387,6 +394,11 @@ class ExecWatch:
       return
     self.recent.append(exec_time)
     self.peak = max(self.peak, exec_time)
+    self.seen += 1
+    if exec_time > self.baseline + EXEC_SPIKE_S:
+      self.spikes.append(self.seen)
+    while self.spikes and self.seen - self.spikes[0] >= SPIKE_FRAMES:
+      self.spikes.popleft()
 
   def mean(self) -> float | None:
     return float(np.mean(self.recent)) if self.recent else None
@@ -397,7 +409,9 @@ class ExecWatch:
     return float(self.typical(self.recent)) > max(self.baseline * EXEC_RISE, self.baseline + EXEC_RISE_FLOOR_S)
 
   def spiked(self) -> bool:
-    return self.baseline is not None and self.peak > self.baseline + EXEC_SPIKE_S
+    if self.baseline is None:
+      return False
+    return self.peak > self.baseline + EXEC_HARD_S or len(self.spikes) >= SPIKE_COUNT
 
 
 def _ms(seconds: float | None) -> float | None:
@@ -449,7 +463,7 @@ class Shedder:
   def check(self, device_state, model_data) -> str:
     """A reason to pause now, or ''."""
     if self.model.spiked():
-      return "model_spike"
+      return "dm_late" if self.dm_late() else "model_spike"
     if device_state is not None:
       if str(device_state.thermalStatus) != "ok":
         return "thermal"
@@ -469,9 +483,12 @@ class Shedder:
       return "model_slower"
     if self.dm.slowed() or self.dm_early.slowed():
       return "dm_slower"
-    if self.dm_all.peak > DM_LATE_S or (len(self.dm_all.recent) >= EXEC_WINDOW // 2 and self.dm_all.mean() > DM_MEAN_LIMIT_S):
+    if self.dm_late():
       return "dm_late"
     return ""
+
+  def dm_late(self) -> bool:
+    return self.dm_all.peak > DM_LATE_S or (len(self.dm_all.recent) >= EXEC_WINDOW // 2 and self.dm_all.mean() > DM_MEAN_LIMIT_S)
 
   def readings(self, device_state, model_data) -> dict:
     """What check() looked at, for the log line that says why it paused."""
@@ -491,6 +508,8 @@ class Shedder:
                  dm_all_over_40=sum(t > 0.040 for t in self.dm_all.recent))
     if self.model.peak:
       out["model_peak_ms"] = _ms(self.model.peak)
+    if self.model.spikes:
+      out["model_spikes"] = len(self.model.spikes)
     if self.idle_spikes:
       out["model_spikes_detector_off"] = len(self.idle_spikes)
     if device_state is not None:
@@ -513,14 +532,19 @@ class Shedder:
     for watch in (self.model, self.dm, self.dm_early, self.dm_all):
       watch.recent.clear()
       watch.peak = 0.0
+      watch.spikes.clear()
     self.history.append((now, reason))
     while self.history and now - self.history[0][0] > SHED_WINDOW_S:
       self.history.popleft()
-    self.pause_s = min(SHED_S * 2 ** (len(self.history) - 1), SHED_MAX_S)
+    if reason == "model_spike":
+      n = sum(r == reason for _, r in self.history)
+      self.pause_s = min(SPIKE_SHED_S * 2 ** (n - 1), SPIKE_SHED_MAX_S)
+    else:
+      self.pause_s = min(SHED_S * 2 ** (sum(r != "model_spike" for _, r in self.history) - 1), SHED_MAX_S)
     self.until = now + self.pause_s
     while self.idle_spikes and now - self.idle_spikes[0] > SHED_WINDOW_S:
       self.idle_spikes.popleft()
-    if any(sum(r == limit for _, r in self.history) >= SHED_LIMIT for limit in ("model_spike", "dm_late")):
+    if sum(r == "dm_late" for _, r in self.history) >= SHED_LIMIT:
       self.off_for_drive = True
 
 
@@ -733,7 +757,8 @@ def _run_detector(pauses) -> None:
   view3d_log.set_process("render_objectsd")
   view3d_log.write("detector_start", **view3d_log.versions(), detector_target="QCOM", pieces_per_frame=PIECES_PER_FRAME, gpu_window_ms=GPU_WINDOW_S * 1000, gpu_priority=GPU_PRIORITY,
                    shed_s=SHED_S, shed_max_s=SHED_MAX_S, shed_limit=SHED_LIMIT, memory_limit=MEMORY_LIMIT, cpu_limit=CPU_LIMIT, cpu_hold_s=CPU_HOLD_S,
-                   frame_drop_limit=FRAME_DROP_LIMIT, exec_rise=EXEC_RISE, exec_spike_ms=EXEC_SPIKE_S * 1000)
+                   frame_drop_limit=FRAME_DROP_LIMIT, exec_rise=EXEC_RISE, exec_spike_ms=EXEC_SPIKE_S * 1000,
+                   spike_count=SPIKE_COUNT, spike_frames=SPIKE_FRAMES, exec_hard_ms=EXEC_HARD_S * 1000, spike_shed_s=SPIKE_SHED_S)
   view3d_log.write("detector_placement", policy=_configure_process(), cores=list(_detector_cores()))
   try:
     import cv2
@@ -835,12 +860,10 @@ def _run_detector(pauses) -> None:
           runner.next = len(runner.pieces)
     device_state = sm["deviceState"] if sm.seen["deviceState"] else None
     model_data = sm["drivingModelData"] if sm.seen["drivingModelData"] else None
-    if runner is None and not active:
-      if now >= next_wait_log:
-        view3d_log.write("detector_wait", **pairs.summary(), **shedder.readings(device_state, model_data))
-        next_wait_log = now + (10.0 if now - stats.started < 60.0 else 60.0)
-      continue
-    reason = shedder.check(device_state, model_data)
+    if runner is None and not active and now >= next_wait_log:
+      view3d_log.write("detector_wait", **pairs.summary(), **shedder.readings(device_state, model_data))
+      next_wait_log = now + (10.0 if now - stats.started < 60.0 else 60.0)
+    reason = shedder.check(device_state, model_data) if runner is not None or active else ""
     if reason and not shedder.paused():
       readings = shedder.readings(device_state, model_data)
       shedder.shed(reason)
@@ -848,7 +871,7 @@ def _run_detector(pauses) -> None:
                     "pause_s": shedder.pause_s, **readings}
       cloudlog.warning({"event": "render_objectsd_paused", **paused_info})
       view3d_log.write("detector_paused", **pairs.summary(), **paused_info, **stats.pipeline.summary())
-    paused = shedder.paused()
+    paused = shedder.paused() and (runner is not None or active)
     if was_paused and not paused:
       cloudlog.warning("render_objectsd: resumed after %s pause", shedder.reason)
       view3d_log.write("detector_resumed", after=shedder.reason)
@@ -862,7 +885,8 @@ def _run_detector(pauses) -> None:
         channel.publish([], stamp_ns=time.monotonic_ns(), frame_id=-1, shed=True)
       time.sleep(0.5)
       continue
-    if not active:
+    # Load during the drive even before the view opens, so it is ready when it does.
+    if not active and runner is not None:
       dm_done = False
       continue
     drive_deadline, hold = _health_deadline(sm, time.monotonic_ns())
