@@ -14,6 +14,11 @@ def confirmation_question(request):
     raise ValueError("Unsupported vehicle preference value")
   verb = "Enable" if request.value == "On" else "Disable"
   from openpilot.starpilot.ui.panda_wake_feature import LABELS
+  from openpilot.starpilot.ui import tesla_vehicle_text as tesla
+  if request.key == "TeslaWakeOnCAN":
+    return tesla.wake_question(request.value)
+  if request.key == "AlphaLongitudinalEnabled" and tesla.is_tesla(request.vehicle_fingerprint):
+    return tesla.alpha_long_question(request.value)
   if request.key in LABELS:
     return f"{verb} {LABELS[request.key][0].lower()}? This changes Panda firmware after the next device restart."
   if request.key == "KonaRadarTesting":
@@ -61,10 +66,11 @@ def confirmation_question(request):
   if request.key == "LongPitch":
     return f"{verb} compensation for road grade? This refreshes during the drive."
   if request.key == "TeslaCoopSteering":
-    return f"{verb} Tesla cooperative steering after the next startup? Light steering input adjusts the assisted steering angle within its limits."
+    return f"{verb} Tesla Co-op Steering the next time the car starts?"
   if request.key == "TeslaAOLDisengageOnBrake":
-    return f"{verb} disarming Always On Lateral with the brake after the next startup? This applies with either Tesla harness."
+    return ("Stop Always On Lateral when braking from the next car start?" if request.value == "On" else
+            "Allow Always On Lateral to keep steering during braking from the next car start?")
   if request.key == "TeslaSpeedSync":
-    return (f"{verb} Comma can set speed on Tesla dashboard? While it is on, StarPilot keeps its own set speed and scrolls the " +
-            "Tesla's set speed to match it.")
+    return ("Use StarPilot's set speed for Tesla cruise control?" if request.value == "On" else
+            "Use the Tesla's cruise speed as StarPilot's set speed?")
   raise ValueError("Unsupported vehicle preference")

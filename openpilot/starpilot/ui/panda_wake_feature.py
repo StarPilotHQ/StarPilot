@@ -3,6 +3,7 @@ from openpilot.common.hardware import HARDWARE
 from openpilot.starpilot.panda_wake import firmware_ready, resolve, snapshot, supported_keys
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow
+from openpilot.starpilot.ui.tesla_vehicle_text import WAKE_DESCRIPTION
 from openpilot.starpilot.vehicle_selection import read_selection
 
 
@@ -10,7 +11,7 @@ LABELS = {
   'RemoteStartBootsComma': ('Remote Start Boots Comma', 'Wake comma during GM remote start.'),
   'HKGRemoteStartBootsComma': ('Remote Climate Boots Comma', 'Wake comma during Hyundai, Kia or Genesis remote climate.'),
   'IgnoreIgnitionLine': ('Use CAN Ignition Only', 'Use GM CAN ignition instead of the harness ignition signal.'),
-  'TeslaWakeOnCAN': ('Wake Comma with Tesla', 'Wake comma when your Tesla wakes up, before you press the brake.'),
+  'TeslaWakeOnCAN': ('Wake comma with Tesla', WAKE_DESCRIPTION),
 }
 
 

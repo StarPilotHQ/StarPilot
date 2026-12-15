@@ -206,4 +206,5 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
                                    if valid and nostalgia in ("0", "1") else
                                    "Choose Off to repair the saved preference"),
                            capability=capability, repair_value="Off" if nostalgia not in ("0", "1") else ""))
+  rows.extend(self.tesla_screen.cable_rows())  # a card of its own, so it comes last
   return rows

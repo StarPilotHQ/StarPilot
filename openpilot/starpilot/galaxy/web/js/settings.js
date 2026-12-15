@@ -378,10 +378,10 @@ export const SettingsPage = {
     rowCards() {
       const heads = []
       const owner = (this.state.data?.rows || []).map((row) => {
-        if (row.heading) heads.push({ title: row.label, key: row.id || row.key, collapsible: !!row.collapsed })
+        if (row.heading) heads.push({ title: row.label, key: row.id || row.key, collapsible: !!row.collapsed, desc: row.reason || "" })
         return heads.length
       })
-      const cards = [{ title: "", key: "main", entries: [], collapsible: false, open: true }, ...heads.map(({ title, key, collapsible }) => ({ title, key, entries: [], collapsible, open: !collapsible }))]
+      const cards = [{ title: "", key: "main", entries: [], collapsible: false, open: true }, ...heads.map(({ title, key, collapsible, desc }) => ({ title, key, desc, entries: [], collapsible, open: !collapsible }))]
       for (const entry of this.visibleRows) if (!entry.row.heading) cards[owner[entry.index] || 0].entries.push(entry)
       for (const card of cards) if (card.collapsible) card.open = this.state.openCards.includes(card.key)
       const page = this.state.data?.page
@@ -399,7 +399,11 @@ export const SettingsPage = {
         if (this.state.jerkOpen) return [{ title: "Jerk settings", key: "jerk", entries: jerk, open: true }]
         main.jerkLink = jerk.some(entry => entry.visible)
       }
-      return cards.filter((card, index) => !index || card.entries.length)
+      const kept = cards.filter((card, index) => !index || card.entries.length)
+      // On the Tesla Wheel Controls page every control sits under its own card, so the page's empty first card goes.
+      // Other pages keep it: on a nested page its header holds the title, Simple/Advanced and help.
+      const teslaWheel = this.state.data?.page === "wheel" && (this.state.data.rows || []).some(row => String(row.id || "").startsWith("tesla_input:"))
+      return teslaWheel && !cards[0].entries.length && kept.length > 1 ? kept.slice(1) : kept
     },
   },
   watch: {
@@ -572,7 +576,7 @@ export const SettingsPage = {
       <p class="gx-page-description" v-else-if="state.data?.page === 'lane'">Choose lane-centering behavior and alerts.</p>
       <p class="gx-page-description" v-else-if="state.data?.page === 'curve'">Set how the vehicle slows for curves ahead.</p>
       <p class="gx-page-description" v-else-if="state.data?.page === 'slc'">Control how speed limits change your set speed.</p>
-      <p class="gx-page-description" v-else-if="state.data?.page === 'wheel'">Assign what the steering-wheel controls do.</p>
+      <p class="gx-page-description" v-else-if="state.data?.page === 'wheel' && !state.data.rows?.some(row => row.id?.startsWith('heading:tesla_'))">Assign what the steering-wheel controls do.</p>
       <p class="gx-page-description" v-else-if="['aggressive','standard','relaxed'].includes(state.data?.page)">Adjust acceleration, braking and following for this driving style.</p>
       <GxState v-if="mode !== 'local'">Local settings are unavailable in preview.</GxState>
       <template v-else>
@@ -599,7 +603,7 @@ export const SettingsPage = {
             </div>
             <GxCollapse v-for="(card, cardIndex) in rowCards" :key="card.key"><section v-show="!card.entries.length || card.entries.some(entry => entry.visible)" class="gx-card gx-settings__section">
               <button v-if="card.collapsible" type="button" class="gx-section__header gx-section__header--toggle" :aria-expanded="card.open" @click="toggleCard(card.key)"><i class="bi bi-car-front" aria-hidden="true"></i><span class="gx-section__title">{{ card.title }}</span><i class="bi" :class="card.open ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i></button>
-              <div v-else-if="cardIndex" class="gx-section__header"><i class="bi bi-car-front" aria-hidden="true"></i><span class="gx-section__title">{{ card.title }}</span></div>
+              <div v-else-if="!['main', 'jerk'].includes(card.key)" class="gx-section__header" :class="{ 'gx-section__header--about': card.desc }"><i class="bi bi-car-front" aria-hidden="true"></i><span class="gx-section__heading"><span class="gx-section__title">{{ card.title }}</span><span v-if="card.desc" class="gx-section__about">{{ card.desc }}</span></span></div>
               <div v-else class="gx-section__header"><i class="bi" :class="activeSection.icon" aria-hidden="true"></i><span class="gx-section__title">{{ state.jerkOpen ? card.title : state.data.page === 'hub' ? activeSection.label : state.data.title }}</span>
                 <div v-if="state.data.page === 'sentry'" class="gx-sentry-status" :class="'gx-sentry-status--' + sentryStatus.tone" role="status">
                   <strong class="gx-sentry-status__label"><span class="gx-status-dot" aria-hidden="true"></span>{{ sentryStatus.label }}</strong>

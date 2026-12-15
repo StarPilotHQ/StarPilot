@@ -12,7 +12,7 @@ eases braking after an overshoot past the cap; the upstream planner keeps its na
 
 ## Tesla set-speed rule
 
-One car is different. On a Tesla Model 3 or Model Y where **Comma can set speed on Tesla dashboard**
+One car is different. On a Tesla Model 3 or Model Y where **Sync dashboard set speed**
 is on (`openpilot/starpilot/car/tesla/set_speed.py`, followed within a second of a change), StarPilot
 owns a software SET that is mirrored to the car, and SLC writes that SET instead of capping beneath it:
 

@@ -1,6 +1,6 @@
 """Vehicle input assignments shared by native settings and Galaxy."""
 import json
-from openpilot.starpilot.common.car_control_config import (PARAM, MAX_ASSIGNMENT_BYTES, INPUTS, MODELS, SPEED_SET, SPEED_RESUME, STALK_HOLD, STALK_TAP,
+from openpilot.starpilot.common.car_control_config import (PARAM, MAX_ASSIGNMENT_BYTES, MODELS, SPEED_SET, SPEED_RESUME, STALK_TAP,
   STALK_TAP_FULL, WHEEL_HOLDS, DEFAULT_BINDINGS, FIXED_BINDINGS, NO_ACTION, comma_speed, effective_bindings, parse_assignments,
   vehicle_supported, screen_reserved)
 from openpilot.starpilot.favorites.actions import (BOOKMARK, CYCLE_PERSONALITY, EXPERIMENTAL, FORCE_COAST, PULSE_GLIDE, DISENGAGE, SELFIE,
@@ -15,29 +15,53 @@ SCREEN = 'screen_three_finger_tap'
 # choice is set up when the car starts (TeslaAOLScreenTap, saved on by default). This row is the only place it is chosen.
 AOL_ACTION = 'Always On Lateral on/off'
 AOL_KEY = 'TeslaAOLScreenTap'
-# The Wheel Controls rows carry no description: the title says what the control is. A row only says what stops it
-# acting as shown, and a scroll row how far it moves the set speed.
-AOL_NOTE = 'Always On Lateral on/off applies after the next startup'
-AOL_PENDING = 'Always On Lateral on/off stays on this tap until the next startup'
-# A Tesla shows only the controls StarPilot can use: the rest steer, signal, light, wipe or shift the car. The right
-# scroll wheel's scroll always changes the set speed and the right stalk's plain down and up engage and disengage, so
-# they show grayed; the stalk's hold is fixed (FIXED_BINDINGS).
-TESLA_INPUTS = ('right_wheel_left', WHEEL_HOLDS['right_wheel_left'], 'right_wheel_right', WHEEL_HOLDS['right_wheel_right'],
-                STALK_TAP, STALK_TAP_FULL, STALK_HOLD, SCREEN)
-# What each scroll does to the set speed, and by how much in the units shown: one unit, or on to the next multiple of
-# five for a fast scroll, as the Tesla's own cruise steps (cruise_action.TESLA_STEPS).
-SCROLL_INFO = (('Scroll up', 'Increase set speed', 'By 1 {unit}'), ('Fast scroll up', 'Increase set speed', 'To the next 5 {unit}'),
-  ('Scroll down', 'Decrease set speed', 'By 1 {unit}'), ('Fast scroll down', 'Decrease set speed', 'To the next 5 {unit}'))
-STALK_INFO = (('Down', 'Engage StarPilot'), ('Up', 'Disengage StarPilot'))
-SET_SPEED_NEEDS = 'Set Speed To needs Comma can set speed on Tesla dashboard turned on in Vehicle Settings'
+AOL_NOTE = 'Always On Lateral on/off pauses or resumes steering for this drive. Assigning or removing it takes effect at the next car start.'
+AOL_PENDING = 'The tap still controls steering for this drive. Your new choice applies at the next car start.'
+# A Tesla shows only the controls StarPilot can use: the rest steer, signal, light, wipe or shift the car. The scroll and
+# the right stalk's plain down and up stay the Tesla's own, and its hold is fixed (FIXED_BINDINGS), so none has a row.
+TESLA_INPUTS = ('right_wheel_left', 'right_wheel_right', WHEEL_HOLDS['right_wheel_left'], WHEEL_HOLDS['right_wheel_right'],
+                STALK_TAP, STALK_TAP_FULL, SCREEN)
+ASSIGNABLE = tuple(name for name in TESLA_INPUTS if name not in FIXED_BINDINGS)
+LABELS = {'right_wheel_left': 'Nudge left', WHEEL_HOLDS['right_wheel_left']: 'Hold left',
+          'right_wheel_right': 'Nudge right', WHEEL_HOLDS['right_wheel_right']: 'Hold right',
+          STALK_TAP: 'Half press', STALK_TAP_FULL: 'Full press', SCREEN: 'Three-finger tap'}
+# One description at the top of each card says how its controls work; a row adds only what stops it acting as shown.
+SCREEN_HELP = "Tap the Tesla's touchscreen with three fingers."
+WHEEL_SECTION = ("The Tesla uses these to set its following distance. StarPilot sets its own following distance, so the 1 to 7 " +
+                 "distance the Tesla's screen shows when you use them has no effect.")
+# Without StarPilot speed control (Alpha Longitudinal off) the Tesla's own cruise uses that distance.
+WHEEL_SECTION_STOCK = "The Tesla uses these to set its following distance."
+STALK_SECTION_STOCK = ("These only work while cruise control is already on. With cruise off, a short pull starts cruise control " +
+                       "instead. Holding the stalk down selects the dashboard speed limit.")
+# With StarPilot speed control and the cable, the hold also runs Resume Speed Limit + Offset (car_control_config.FIXED_BINDINGS),
+# which acts only while Speed Limit Controller has a limit. The Tesla still sets its own speed to its limit; only with Sync
+# dashboard set speed on does the comma own the set speed, so SLC's limit plus offset replaces it (speed sync puts the Tesla
+# back on the comma's number). With sync off the Tesla's number stays the set speed and SLC only caps beneath it.
+STALK_SECTION = ("These only work while cruise control is already on. With cruise off, a short pull starts cruise control " +
+                 "instead. Holding the stalk down sets the Tesla's cruise speed to the limit the Tesla detects. With Speed " +
+                 "Limit Controller and Sync dashboard set speed on, StarPilot's limit plus offset replaces it.")
+SET_SPEED_NEEDS = 'Turn on Sync dashboard set speed in Vehicle Settings to use this action.'
 # Every settings key these rows use (each control, and its speed when it is on Set Speed To).
 KEYS = frozenset(PREFIX + name + suffix for name in TESLA_INPUTS for suffix in ('', ':speed'))
 OPTIONS = {'Unassigned': '', 'Set Speed To': SPEED_SET, 'Resume Speed Limit + Offset': SPEED_RESUME, 'Cycle Driving Personality': CYCLE_PERSONALITY,
  'Bookmark': BOOKMARK, 'End to End': EXPERIMENTAL, 'Force Coasting': FORCE_COAST, 'Pulse and Glide': PULSE_GLIDE,
- 'Disengage Openpilot': DISENGAGE, 'Take Comma Selfie': SELFIE, 'Toggle Screen Off': SCREEN_OFF, 'Traffic Mode': TRAFFIC, 'Switchback Mode': SWITCHBACK}
-for key in (*[k for keys in FEATURE_KEYS.values() for k in keys], *APPEARANCE_KEYS):
+ 'Disengage StarPilot': DISENGAGE, 'Take Comma Selfie': SELFIE, 'Toggle Screen Off': SCREEN_OFF, 'Traffic Mode': TRAFFIC, 'Switchback Mode': SWITCHBACK}
+# The other saved settings a control can switch, under their names on their own pages. A two-way setting turns on and
+# off; one with more choices steps to the next.
+SETTING_OPTIONS = (('SpeedLimitController', 'Speed Limit Controller on/off'), ('ShowSpeedLimits', 'Show speed limit signs on/off'),
+  ('SLCConfirmation', 'Confirm limits: next choice'), ('LaneCentering', 'Lane Centering on/off'),
+  ('LaneCenteringPauseOnSignal', 'Lane Centering pause on signal on/off'), ('CurveSpeedController', 'Curve Speed Controller on/off'),
+  ('CurveSpeedControllerNoLead', 'Curve Speed Controller pause while following on/off'), ('ShowCSCStatus', 'Show Curve status on/off'),
+  ('AlwaysOnLateral', 'Enable Always On Lateral setting on/off'),
+  ('CustomPersonalities', 'Custom Following and Jerk on/off'), ('DriverCamera', 'Driver Camera on Reverse on/off'),
+  ('StockConfidenceBallWidget', 'Use StarPilot Widgets on/off'), ('HideLeadMarker', 'Lead Indicator on/off'),
+  ('LeadInfo', 'Lead Info: next choice'), ('SignalMetrics', 'C4 amber signal border on/off'),
+  ('BlindSpotMetrics', 'C4 red blind-spot border on/off'), ('CameraView', 'Camera View: next choice'))
+SETTING_LABELS = dict(SETTING_OPTIONS)
+# NostalgiaMode is the Ioniq left paddle's pause: it does nothing on a Tesla.
+for key in (*[k for keys in FEATURE_KEYS.values() for k in keys if k != 'NostalgiaMode'], *APPEARANCE_KEYS):
   if key not in OPTIONS.values():
-    OPTIONS['Toggle ' + key] = key
+    OPTIONS[SETTING_LABELS.get(key, 'Toggle ' + key)] = key
 
 
 class TeslaControlsFeature:
@@ -65,43 +89,47 @@ class TeslaControlsFeature:
     if cp is None or cp.carFingerprint not in MODELS:
       return []
     from openpilot.starpilot.ui.tesla_set_speed_feature import CABLE_MISSING, addon_cable
-    missing = [] if addon_cable(cp) is not False else [CABLE_MISSING]
+    # Without the cable the same controls show, grayed: they act only on the vehicle bus the cable taps.
+    missing = [CABLE_MISSING + '.'] if addon_cable(cp) is False else []
     rows = []
     metric, ok = read_saved(self.owner.params, 'IsMetric', 8)
     units_valid = ok and metric in (None, b'0', b'1')
     metric_on = metric == b'1'
-    bindings = effective_bindings(doc) if valid else {}
+    unit = 'km/h' if metric_on else 'mph'
     owned = comma_speed(self.owner.params, cp)
-    for control, value, amount in SCROLL_INFO:
-      amount = amount.format(unit='km/h' if metric_on else 'mph')
-      rows.append(FeatureRow('', 'Right scroll wheel / ' + control, value, reason='.\n'.join((*missing, amount))))
-    for name in TESLA_INPUTS:
-      group, label = INPUTS[name]
-      if name == STALK_TAP:
-        for control, value in STALK_INFO:
-          rows.append(FeatureRow('', 'Right stalk / ' + control, value, reason='.\n'.join(missing)))
+    own_speed = cp.openpilotLongitudinalControl
+    sections = {'right_wheel_left': ('wheel', 'Right Scroll Wheel', WHEEL_SECTION if own_speed else WHEEL_SECTION_STOCK),
+                STALK_TAP: ('stalk', 'Right stalk', STALK_SECTION if own_speed and not missing else STALK_SECTION_STOCK),
+                SCREEN: ('screen', 'Tesla touchscreen', '')}
+    bindings = effective_bindings(doc) if valid else {}
+    for name in ASSIGNABLE:
+      if name in sections:
+        section, title, about = sections[name]
+        rows.append(FeatureRow('heading:tesla_assign_' + section, title, '', reason=about))
       reserved = name == SCREEN and screen_reserved(cp)
       aol = name == SCREEN and self.aol_supported(cp)
       aol_on = aol and read_saved(self.owner.params, AOL_KEY, 8) == (b'1', True)
-      fixed = name in FIXED_BINDINGS
       binding = bindings.get(name, {})
       key = binding.get('key', '')
-      choice = next((name for name, value in OPTIONS.items() if value == key), 'Unavailable saved action')
+      choice = next((name for name, value in OPTIONS.items() if value == key), 'Saved action no longer available')
       if aol_on:
         choice = AOL_ACTION
-      notes = [*missing, *([SET_SPEED_NEEDS] if key == SPEED_SET and not owned else []),
+      notes = [*missing, *([SCREEN_HELP] if name == SCREEN else []), *([SET_SPEED_NEEDS] if key == SPEED_SET and not owned else []),
                *([AOL_PENDING] if reserved and not aol_on else [AOL_NOTE] if aol else [])]
-      help_text = '.\n'.join(notes)
-      rows.append(FeatureRow(PREFIX + name, group + ' / ' + label, choice if valid else 'Invalid saved assignments', raw,
-        tuple(OPTIONS) + ((AOL_ACTION,) if aol else ()), available=self.allowed() and valid and not fixed, reason=help_text,
-        vehicle_fingerprint=self.owner.vehicle_fingerprint()))
+      label = LABELS[name]
+      # The Default button, as elsewhere in Galaxy: the tap starts on Always On Lateral on/off where the car offers it,
+      # the controls in DEFAULT_BINDINGS on their action, the rest Unassigned.
+      default_key = DEFAULT_BINDINGS.get(name, {}).get('key', '')
+      default = AOL_ACTION if aol else next((option for option, value in OPTIONS.items() if value == default_key), 'Unassigned')
+      rows.append(FeatureRow(PREFIX + name, label, choice if valid else "Saved choices can't be read", raw,
+        tuple(OPTIONS) + ((AOL_ACTION,) if aol else ()), available=self.allowed() and valid, reason=' '.join(notes),
+        default_value=default, vehicle_fingerprint=self.owner.vehicle_fingerprint()))
       if key == SPEED_SET:
         value = binding.get('value')
         low, high = (8, 145) if metric_on else (5, 90)
-        rows.append(FeatureRow(PREFIX + name + ':speed', group + ' / ' + label + ': set speed', str(value), raw, step=1., minimum=low, maximum=high,
-          unit='km/h' if metric_on else 'mph', display_unit='km/h' if metric_on else 'mph',
-          dependencies=(('IsMetric', metric),), available=self.allowed() and units_valid and not reserved,
-          vehicle_fingerprint=self.owner.vehicle_fingerprint()))
+        rows.append(FeatureRow(PREFIX + name + ':speed', label + ': set speed', str(value), raw, step=1., minimum=low, maximum=high,
+          unit=unit, display_unit=unit, dependencies=(('IsMetric', metric),), available=self.allowed() and units_valid and not reserved,
+          default_value='30', vehicle_fingerprint=self.owner.vehicle_fingerprint()))
     return rows
 
   def apply(self, request):

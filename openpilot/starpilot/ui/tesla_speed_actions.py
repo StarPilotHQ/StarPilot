@@ -34,7 +34,7 @@ class TeslaSpeedActions:
     return actions
 
   def _tesla_set_speed(self, cp):
-    """Comma can set speed on Tesla dashboard is on for this car (read at most once a second)."""
+    """Sync dashboard set speed is on for this car (read at most once a second)."""
     from openpilot.starpilot.ui.runtime_app import ui_state
     from openpilot.starpilot.car.tesla.set_speed import Polled
     polled = getattr(self, '_tesla_set_speed_polled', None)

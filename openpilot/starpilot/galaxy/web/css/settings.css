@@ -1110,3 +1110,9 @@ button.gx-chip.gx-uniden__choice[aria-pressed="true"] { background: var(--primar
 .gx-settings .gx-wiki-help > i { display: block; line-height: 1; }
 .gx-settings .gx-wiki-help > i::before { display: block; vertical-align: 0; }
 .gx-setting-level { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); margin-inline: 4px; vertical-align: middle; }
+/* A settings card heading with a line about the card under its title. */
+.gx-section__header--about { align-items: flex-start; padding-block: 14px; }
+.gx-section__header--about > .bi:first-child { margin-top: 2px; }
+.gx-section__heading { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.gx-section__heading > .gx-section__title { flex: none; }
+.gx-section__about { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 400; line-height: 1.45; max-width: 92ch; }

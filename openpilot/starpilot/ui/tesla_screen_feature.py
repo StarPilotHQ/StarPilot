@@ -7,9 +7,9 @@ from openpilot.starpilot.ui.feature_settings_state import FeatureRow
 # The three-finger tap's Always On Lateral on/off is chosen on the tap's own row in Wheel Controls (tesla_controls_feature.py).
 KEYS = frozenset(('TeslaAOLDisengageOnBrake',))
 ROWS = (
-  ('TeslaAOLDisengageOnBrake', 'Disengage AOL on Brake',
-   'Pressing the brake disarms Always On Lateral. ' +
-   'Turn off to keep steering armed during braking. Applies after the next startup.'),
+  ('TeslaAOLDisengageOnBrake', 'Stop Always On Lateral when braking',
+   'The brake always cancels cruise control. Turn this on to stop steering assistance as well. ' +
+   'With it off, Always On Lateral can keep steering.'),
 )
 
 
