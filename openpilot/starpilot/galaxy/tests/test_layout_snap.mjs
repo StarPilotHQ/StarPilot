@@ -72,4 +72,16 @@ for (const [pointer, expected] of [["touch", 60], ["mouse", 36], ["pen", 36]])
   assert.equal(pure(snapThreshold, { width: 2160 }, { width: 360 }, pointer), expected)
 assert.equal(pure(snapThreshold, profile, { width: 0 }, "touch"), 0)
 assert.equal(pure(snapThreshold, profile, { width: -1 }, "touch"), 0)
+{
+  const outline = { x: 32, y: 80, width: 400, height: 176 }
+  const box = { x: 100, y: 50, width: 580, height: 300 }
+  const profile = { bounds: { x: 0, y: 0, width: 1920, height: 720 }, widgets: {
+    clock: {}, current_speed: { width: 580, height: 300, label: "Speed" }
+  } }
+  const targets = pure(snapTargets, profile, { current_speed: { ...box, enabled: true } }, "clock", () => true, outline)
+  assert.deepEqual(targets.filter(t => t.label === "Speed").map(t => t.value), [132, 332, 532, 130, 218, 306])
+  const moved = pure(snapMove, box, [{ axis: "x", line: "end", value: 535 }, { axis: "y", line: "center", value: 216 }], 6, outline)
+  assert.deepEqual([moved.x, moved.y], [103, 48])
+}
+
 console.log("Layout snapping: targets, matching, priority, guides, resize, scaling and purity passed")

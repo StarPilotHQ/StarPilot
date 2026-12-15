@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
+
 from openpilot.starpilot.ui.lane_change_feature import confirm_question as lane_change_question
 
 from collections.abc import Callable
 from dataclasses import replace
+from openpilot.starpilot.ui.feature_settings_state import boolean_value
 from typing import Protocol
 
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question as vehicle_question
@@ -18,9 +21,8 @@ from openpilot.starpilot.ui.long_profile_feature import long_confirm_question
 from openpilot.starpilot.ui.conditional_feature import confirmation_question as conditional_question
 from openpilot.starpilot.ui.controller_feature import SETUP_ACTION, SETUP_QUESTION
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.widgets.scroller import NavScroller
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigStepper, BigToggle, GreyBigButton
-from openpilot.starpilot.ui import board
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigConfirmationCircleButton, SettingDescriptionDialog
 
 class FeatureSession(Protocol):
@@ -38,7 +40,12 @@ class FeatureSettingsCompact:
     return button
 
   def open(self, page_name: str) -> None:
-    page = NavScroller()
+    from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
+    if page_name==FeaturePage.LANE:
+      from openpilot.starpilot.ui.umbra.umbra_lane import LaneSection
+      page=LaneSection()
+    else:
+      page = PagedActions() if page_name==FeaturePage.HUB and getattr(self,"hub_filter",None) else NavScroller()
     self._populate(page, page_name)
     gui_app.push_widget(page)
 
@@ -47,9 +54,16 @@ class FeatureSettingsCompact:
     def refresh() -> None:
       self._populate(page, page_name)
     cards = [GreyBigButton(state.title.lower(), state.subtitle.lower())]
+    hub_filter=getattr(self,'hub_filter',None) if page_name==FeaturePage.HUB else None
+    if hub_filter:cards=[]
     for row in state.rows:
+      if hub_filter and not hub_filter(row):continue
       if row.page and row.available:
-        button = BigButton(row.label.lower(), row.value.lower())
+        if hub_filter:
+          title={"torque/developer":"Advanced steering","profiles/developer":"Advanced acceleration"}.get(row.page,row.label)
+          button=BigButton(title,"",description=row.value)
+        else:
+          button = BigButton(row.label.lower(), row.value.lower())
         button.set_click_callback(lambda name=row.page: self.open(name))
         cards.append(button)
       elif (row.key in FEATURE_CONFIRM_ACTIONS or
@@ -65,23 +79,30 @@ class FeatureSettingsCompact:
         detail = value_text(row) if row.key == "LaneCenteringStrength" else (row.value + " " + row.unit).strip()
         if value_reason(row):
           detail += " · " + value_reason(row)
-        cards.append(GreyBigButton(row.label.lower(), detail.lower()))
+        button=GreyBigButton(row.label.lower(), detail.lower())
+        button.umbra_binary=boolean_value(row) if not row.page else None
+        cards.append(button)
+    if (page_name == FeaturePage.TORQUE and len(state.rows) == 1 and
+        not state.rows[0].vehicle_fingerprint and state.rows[0].capability is None):
+      cards.append(GreyBigButton("Vehicle-specific controls", "Waiting for vehicle data · More settings appear when StarPilot recognizes a supported vehicle."))
     page._scroller.items.clear()
     page._scroller.add_widgets(cards)
 
   def _editable(self, row: FeatureRow, refresh: Callable[[], None], page: NavScroller) -> list[BigButton]:
     result: list[BigButton] = []
     directions = (1,) if row.repair_value else (-1, 1) if row.step else (1,)
-    stepper = board.enabled() and len(directions) == 2
-    for direction in (0,) if stepper else directions:
-      label = row.label.lower() + (" set " + row.repair_value.lower() if row.repair_value else "" if stepper else
+    for direction in directions:
+      label = row.label.lower() + (" set " + row.repair_value.lower() if row.repair_value else
                                    " −" if direction < 0 else " +" if row.step else "")
-      detail = short = value_text(row) if row.key == "LaneCenteringStrength" else (row.value + " " + row.unit).strip()
+      detail = value_text(row) if row.key == "LaneCenteringStrength" else (row.value + " " + row.unit).strip()
       if row.learned_value:
         detail += " · " + row.learned_value
       elif value_reason(row):
         detail += " · " + value_reason(row)
-      def clicked(direction=direction, source=row) -> None:
+      button = BigButton(label, detail)
+      button.umbra_binary=boolean_value(row) if not row.page else None
+
+      def clicked(source=row, direction=direction) -> None:
         request = row_change(source, direction)
         if request is None:
           return
@@ -92,19 +113,7 @@ class FeatureSettingsCompact:
         elif self.session.feature_request(request):
           refresh()
 
-      switch = (board.enabled() and not row.step and not row.repair_value and tuple(row.choices) == ("Off", "On") and
-                row.value in row.choices)
-      if stepper:
-        button = BigStepper(label, short, clicked)
-      elif switch:
-        button = BigToggle(label, (row.learned_value or value_reason(row)).lower(), row.value == "On")
-        def toggled(_checked, button=button, saved=row.value == "On", clicked=clicked) -> None:
-          button.set_checked(saved)
-          clicked()
-        button._toggle_callback = toggled
-      else:
-        button = BigButton(label, detail)
-        button.set_click_callback(clicked)
+      button.set_click_callback(clicked)
       result.append(button)
     if row.key == 'steering_delay':
       button = BigButton('actuator delay — automatic', 'restore automatic delay learning')

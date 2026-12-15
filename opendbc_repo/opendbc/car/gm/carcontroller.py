@@ -371,6 +371,7 @@ class CarController(CarControllerBase):
     self.volt_cc_last_cancel_frame = 0
     self.volt_cc_metric = False
     self.volt_cc_speed_ceiling_mps = None
+    self.volt_cc_adjustment_active = False
     self.volt_cc_last_button_frame = 0
     self.volt_cc_last_direction_frame = None
     self.volt_cc_consumed_source_ns = 0
@@ -411,7 +412,7 @@ class CarController(CarControllerBase):
               (not stock_acc or CS.out.cruiseState.available))
     return active, owner_clear, in_regen_gear
 
-  def update_bolt_paddle(self, commanded_accel, measured_accel, speed, active):
+  def update_bolt_paddle(self, commanded_accel, measured_accel, speed, active, *, open_road_stop=False):
     self.bolt_paddle_switched = False
     if not active:
       self.bolt_regen_hold = False
@@ -438,21 +439,27 @@ class CarController(CarControllerBase):
     # Existing deceleration during a gentle low-speed approach is not a request for more regen.
     gentle_pedal_stop = (2.68 < speed <= 4.0 and commanded_accel > -0.40 and self.maneuver_paddle_mode == "auto" and
                          self.CP.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(self.CP))
-    if self.bolt_regen_hold or commanded_accel <= press_cmd or (measured_accel <= press_measured and not gentle_pedal_stop):
+    # Ease automatic paddle regen when the car is already slowing faster than requested.
+    ease_paddle = (open_road_stop and 2.68 < speed <= 4.5 and commanded_accel >= -0.75 and
+                   measured_accel <= commanded_accel - 0.6 and self.maneuver_paddle_mode == "auto" and
+                   self.CP.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(self.CP))
+    if ease_paddle:
+      self.regen_press_count = 0
+    elif self.bolt_regen_hold or commanded_accel <= press_cmd or (measured_accel <= press_measured and not gentle_pedal_stop):
       self.regen_press_count += 1
     else:
       self.regen_press_count = max(self.regen_press_count - 1, 0)
-    if not self.bolt_regen_hold and commanded_accel >= release_cmd and measured_accel >= release_measured:
+    if ease_paddle or (not self.bolt_regen_hold and commanded_accel >= release_cmd and measured_accel >= release_measured):
       self.regen_release_count += 1
     else:
       self.regen_release_count = max(self.regen_release_count - 1, 0)
-    if self.bolt_regen_hold and commanded_accel <= press_cmd - 0.30:
+    if not ease_paddle and self.bolt_regen_hold and commanded_accel <= press_cmd - 0.30:
       self.regen_press_count = max(self.regen_press_count, press_frames)
     self.regen_min_on_frames = max(self.regen_min_on_frames - 1, 0)
     self.regen_min_off_frames = max(self.regen_min_off_frames - 1, 0)
     selected_before = self.regen_paddle_pressed
     if self.regen_paddle_pressed:
-      if self.regen_min_on_frames == 0 and self.regen_release_count >= release_frames:
+      if self.regen_min_on_frames == 0 and self.regen_release_count >= (press_frames if ease_paddle else release_frames):
         self.regen_paddle_pressed = False
         self.regen_min_off_frames = min_off
         self.regen_release_count = 0
@@ -584,8 +591,9 @@ class CarController(CarControllerBase):
                            CS.out.cruiseState.available and volt_cc_forward_gear(CS.out.gearShifter) and
                            (aol_lateral or CS.out.cruiseState.enabled and not
                             (CS.out.brakePressed or CS.out.gasPressed or CS.out.regenBraking)))
+    hybrid_sources_ready = self.hybrid_profile is not None and hybrid_lateral_ready(CS, now_nanos)
     if self.hybrid_profile is not None:
-      stock_steer_ready = hybrid_lateral_ready(CS, now_nanos) and (aol_lateral or
+      stock_steer_ready = hybrid_sources_ready and (aol_lateral or
                            CS.out.cruiseState.enabled and not CS.out.brakePressed and not CS.out.gasPressed)
     if (is_silverado_cc_stock_profile(self.CP) or is_ordinary_cc_stock_profile(self.CP)):
       sources = CS.silverado_stock_sources
@@ -626,9 +634,10 @@ class CarController(CarControllerBase):
     bolt_sources_fresh = (len(bolt_sources) == 7 and all(stamp > 0 and 0 <= now_nanos - stamp <= 300_000_000
                                                      for stamp, raw in bolt_sources))
     if self.bolt_cc_profile:
+      paddle_steer = aol_lateral and getattr(CS, "bolt_cc_paddle", False)
       stock_steer_ready = (bolt_sources_fresh and CS.out.canValid and not CS.out.canTimeout and
                           CS.out.cruiseState.available and (aol_lateral or bool(bolt_sources[1][1][4] & 128)) and
-                          CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.low) and
+                          (paddle_steer or CS.out.gearShifter in (structs.CarState.GearShifter.drive, structs.CarState.GearShifter.low)) and
                           (aol_lateral or not CS.out.brakePressed and not CS.out.regenBraking))
     if self.ordinary_camera_removed and self.camera_pedal_profile is None:
       stock_steer_ready = (CS.out.canValid and not CS.out.canTimeout and len(CS.ordinary_removed_sources) == 6 and
@@ -724,19 +733,18 @@ class CarController(CarControllerBase):
 
     status_bolt = self.CP.carFingerprint in NO_ACC_BOLT_CAR and (
       is_bolt_present_no_acc_pedal_profile(self.CP) or is_bolt_pedal_removed_profile(self.CP))
-    status_hybrid = (self.hybrid_profile is not None and self.hybrid_profile.pedal and self.hybrid_profile.longitudinal and
-                     hybrid_status_ready(CS, now_nanos))
-    if (status_bolt or status_hybrid) and self.frame % 4 == 0:
+    hybrid_drive_ready = (self.hybrid_profile is not None and hybrid_rearm_ready(CS, now_nanos, lateral_current=hybrid_sources_ready))
+    if self.frame % 4 == 0 and (status_bolt or self.hybrid_profile is not None and
+                               hybrid_status_ready(CS, now_nanos, rearm_current=hybrid_drive_ready)):
       can_sends.append(gmcan.create_ecm_cruise_control_command(
         self.packer_pt, CanBus.POWERTRAIN, True, hud_v_cruise * CV.MS_TO_KPH))
 
     if self.hybrid_profile is not None:
       profile = self.hybrid_profile
-      ready = hybrid_rearm_ready(CS, now_nanos)
       sensor_ready = (not profile.pedal or CS.pedal_sensor_healthy and
                       0 < CS.pedal_sensor_ts_nanos <= now_nanos <= CS.pedal_sensor_ts_nanos + 100_000_000)
       if profile.pedal and profile.longitudinal and self.frame % 4 == 0:
-        if ready and sensor_ready and not CS.out.cruiseState.enabled:
+        if hybrid_drive_ready and sensor_ready and not CS.out.cruiseState.enabled:
           pedal = self.hybrid_command.update(
             actuators.accel, CC.enabled and CC.longActive, CS.out,
             stopping=actuators.longControlState == LongCtrlState.stopping, resume=CC.cruiseControl.resume,
@@ -756,10 +764,10 @@ class CarController(CarControllerBase):
         slot.credit_ns = 0
       action = None
       interval_ns = 40_000_001
-      authorized = hybrid_lateral_ready(CS, now_nanos)
+      authorized = hybrid_sources_ready
       if cancel:
         action = "cancel"
-      elif (profile.longitudinal and not profile.pedal and CC.longActive and ready and
+      elif (profile.longitudinal and not profile.pedal and CC.longActive and hybrid_drive_ready and
             CS.out.vEgo >= self.CP.minEnableSpeed and self.frame % 4 == 0):
         button, rate, self.apply_speed = ordinary_button_request(
           CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, self.CP.minEnableSpeed, self.volt_cc_metric)
@@ -767,7 +775,7 @@ class CarController(CarControllerBase):
         interval_ns = int(rate * 1e9) + 1
       elif (profile.longitudinal and not profile.pedal and CC.enabled and CS.out.gasPressed and
             self.frame % 52 == 0 and CC.hudControl.setSpeed > CS.out.vEgo > CS.out.cruiseState.speed and
-            hybrid_lateral_ready(CS, now_nanos) and not CS.out.brakePressed and not CS.out.regenBraking):
+            hybrid_sources_ready and not CS.out.brakePressed and not CS.out.regenBraking):
         action, interval_ns = "gas_set", 520_000_000
       if action in ("cancel", "gas_set"):
         authorized = authorized and CS.out.cruiseState.enabled
@@ -896,7 +904,8 @@ class CarController(CarControllerBase):
                       CS.out.vEgo < .25 and actuators.longControlState == LongCtrlState.stopping and
                       not CC.cruiseControl.resume)
         paddle_pressed = False if fixed_stop else self.update_bolt_paddle(
-          actuators.accel, CS.out.aEgo, CS.out.vEgo, active and in_regen_gear)
+          actuators.accel, CS.out.aEgo, CS.out.vEgo, active and in_regen_gear,
+          open_road_stop=actuators.longControlState == LongCtrlState.stopping and not CC.hudControl.leadVisible)
         paddle_switched = False if fixed_stop else self.bolt_paddle_switched
         if fixed_stop:
           pass
@@ -1446,7 +1455,7 @@ class CarController(CarControllerBase):
         if self.volt_cc_speed_ceiling_mps is not None:
           cruise_kph = min(cruise_kph, self.volt_cc_speed_ceiling_mps * CV.MS_TO_KPH)
         button, rate = button_request(CS.out.vEgo, CS.out.cruiseState.speed, actuators.accel, cruise_kph,
-                                      bool(CC.hudControl.leadVisible), self.volt_cc_metric)
+                                      bool(CC.hudControl.leadVisible or self.volt_cc_adjustment_active), self.volt_cc_metric)
         source_ns = physical.button_credit_ns
         if ((self.frame - self.volt_cc_last_button_frame) * DT_CTRL > rate and
             source_ns > 0 and source_ns != self.volt_cc_consumed_source_ns):

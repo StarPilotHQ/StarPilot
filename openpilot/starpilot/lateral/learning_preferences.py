@@ -60,19 +60,25 @@ def _decode(raw):
   return document
 
 
+def automatic_learning_supported(CP) -> bool:
+  # Subaru's upstream torque estimates are telemetry only.
+  return str(CP.brand) != 'subaru'
+
+
 def read_preference(params, CP, *, legacy_snapshot=None, preference_snapshot=None) -> LearningPreference:
   raw, readable = read_saved(params, KEY, MAX_BYTES) if preference_snapshot is None else preference_snapshot
   try:
     if not readable:
       raise ValueError('Unreadable preferences')
     brand, fingerprint = _identity(CP)
+    supported = automatic_learning_supported(CP)
     vehicles = _decode(raw)['vehicles']
     if fingerprint in vehicles.get(brand, {}):
-      return LearningPreference(vehicles[brand][fingerprint], True, 'scope', raw)
+      return LearningPreference(supported and vehicles[brand][fingerprint], True, 'scope', raw)
     legacy, readable = read_saved(params, LEGACY_KEY, 1) if legacy_snapshot is None else legacy_snapshot
     if not readable or legacy not in (None, b'0', b'1'):
       raise ValueError('Invalid legacy preference')
-    return LearningPreference(legacy != b'1', True, 'default' if legacy is None else 'legacy', raw)
+    return LearningPreference(supported and legacy != b'1', True, 'default' if legacy is None else 'legacy', raw)
   except (AttributeError, TypeError, ValueError, UnicodeError):
     return LearningPreference(False, False, 'invalid', raw)
 

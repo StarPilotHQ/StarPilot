@@ -19,7 +19,7 @@ from openpilot.starpilot.ui.onroad_customization import default_document
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeatureInput, FeatureSettingsRequest, FeatureSettingsState, row_change
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadInput, OnroadState, SpeedLimitObservation
-from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
 from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
 from openpilot.starpilot.ui.settings_state import Destination, SettingsInput, SettingsState, tile_rects
 from openpilot.starpilot.ui.shell import ShellInput, ShellMode
@@ -331,7 +331,7 @@ class AppearanceSettingsTests(unittest.TestCase):
   def test_stock_confidence_rail_requires_fresh_source_and_road_camera(self):
     from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
     view = onroad.OnroadView.__new__(onroad.OnroadView)
-    view._fade = Mock()
+    view._fade = Mock(width=536, height=240)
     view.personality = Mock()
     view.navigation = Mock()
     view.background_layer = None
@@ -357,7 +357,7 @@ class AppearanceSettingsTests(unittest.TestCase):
                        stock_confidence_drive_frame=3)
     with patch.object(onroad.clip, "begin_scissor_mode"), patch.object(onroad.clip, "end_scissor_mode"), \
          patch.object(onroad.rl, "draw_rectangle_rec"), patch.object(onroad.rl, "draw_rectangle_gradient_v"), \
-         patch.object(onroad.rl, "draw_rectangle"), patch.object(onroad.rl, "draw_texture_ex"), \
+         patch.object(onroad.rl, "draw_rectangle"), patch.object(onroad.rl, "draw_texture_pro"), \
          patch.object(onroad.rl, "draw_rectangle_lines_ex"), patch.object(onroad.StatusEdge, "draw"), \
          patch.object(view, "_slc_actions"):
       view.render(base)
@@ -387,6 +387,11 @@ class AppearanceSettingsTests(unittest.TestCase):
                     replace(base, reverse_driver_camera=True)):
         view.render(state)
       self.assertEqual(view.compact_sidebar.render.call_count, 3)
+      view.stock_confidence_layer.assert_not_called()
+
+      view.compact_sidebar.render.reset_mock()
+      view.render(replace(base, engaged=False, e2e_preview_slowdown='Curve'))
+      view.compact_sidebar.render.assert_called_once()
       view.stock_confidence_layer.assert_not_called()
 
   def test_native_stock_confidence_reset_clears_previous_drive_filter(self):
@@ -629,12 +634,12 @@ class AppearanceSettingsTests(unittest.TestCase):
     with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card") as card, \
          patch.object(rl, "draw_line_ex"), patch.object(rl, "draw_rectangle"), \
          patch("openpilot.starpilot.ui.horizon.label") as hlabel:
-      UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), base)
+      CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 1800, 1020), base)
       card.assert_not_called()
       self.assertEqual([c.args[0] for c in hlabel.call_args_list[:2]], ['MAX', '37'])
     for profile in (Profile.LARGE, Profile.COMPACT):
       view = onroad.OnroadView.__new__(onroad.OnroadView)
-      view._fade = Mock()
+      view._fade = Mock(width=536, height=240)
       view.status_edge = Mock()
       view.personality = Mock()
       view.navigation = Mock()
@@ -657,7 +662,7 @@ class AppearanceSettingsTests(unittest.TestCase):
       with patch.object(onroad.clip, "begin_scissor_mode"), patch.object(onroad.clip, "end_scissor_mode"), \
            patch.object(onroad.rl, "draw_rectangle_rec"), patch.object(onroad.rl, "draw_rectangle_gradient_v"), \
            patch.object(onroad.rl, "draw_rectangle_lines_ex"), patch.object(onroad.rl, "draw_rectangle"), \
-           patch.object(onroad.rl, "draw_texture_ex"), patch.object(onroad.rl, "draw_rectangle_rounded_lines_ex"), \
+           patch.object(onroad.rl, "draw_texture_pro"), patch.object(onroad.rl, "draw_rectangle_rounded_lines_ex"), \
            patch.object(onroad, "render_corner_hint"), \
            patch.object(view, "_slc_actions") as slc:
         view.render(base)

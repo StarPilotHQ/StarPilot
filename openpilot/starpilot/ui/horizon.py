@@ -11,6 +11,15 @@ GLYPHS = {
   '0': (453, 104, 114), '1': (561, 77, 114), '2': (642, 96, 114), '3': (742, 99, 114), '4': (845, 104, 114),
   '5': (953, 100, 114), '6': (1057, 100, 114), '7': (1161, 92, 114), '8': (1257, 100, 114), '9': (1361, 101, 114),
 }
+# Blank atlas columns before each glyph's visible ink, so stacked labels can share a left edge.
+INK_LEFT = {'MAX': 3, '–': 0, '5': 10, '7': 6}
+
+
+def ink_left(text, height):
+  if not text:
+    return 0.
+  token = text if text in GLYPHS else text[0]
+  return INK_LEFT.get(token, 8) * height / GLYPHS[token][2]
 
 
 def draw_art(name, rect, *, rotation=0., color=rl.WHITE):

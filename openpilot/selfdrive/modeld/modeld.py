@@ -55,6 +55,7 @@ from openpilot.starpilot.lateral.lane_change_status_wire import (
 )
 from openpilot.starpilot.lateral.model_turn_assist import _plan_circle_curvature
 from openpilot.starpilot.models.receipt import ModelReceiptOwner
+from openpilot.starpilot.models.road_context import model_road_context
 from openpilot.starpilot.car.volkswagen.model_smoothing import seconds as volkswagen_smoothing
 from openpilot.starpilot.car.hyundai.model_smoothing import seconds as kona_smoothing
 from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
@@ -538,8 +539,11 @@ def main(demo=False):
   # messaging
   pub_socks = ["modelIdentity", "modelV2", "drivingModelData", "cameraOdometry", "laneChangeAssistWire"] + (["chestnutGpuState"] if CHESTNUT else [])
   pm = PubMaster(pub_socks)
+  road_context_services = ["slcState", "radarTracks"] if any(
+    isinstance(running, ChronosModelState) and running.has_road_context for running in (model, small_model)
+  ) else []
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan"])
+                  "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan", *road_context_services])
 
   publish_state = PublishState()
   params = Params()
@@ -688,6 +692,9 @@ def main(demo=False):
       inputs['prev_action'] = np.array([prev_action.desiredCurvature * max(1.0, v_ego) ** 2,
                                         prev_action.desiredAcceleration], dtype=np.float32)
       inputs['lateral_control_params'] = np.array([v_ego, lat_delay], dtype=np.float32)
+
+    if isinstance(model, ChronosModelState) and model.has_road_context:
+      inputs["speed_limit"] = model_road_context(sm, time.monotonic_ns(), SERVICE_LIST)
 
     model.lat_delay = lat_delay
     model.frame_drop_ratio = frame_drop_ratio

@@ -8,9 +8,10 @@ from opendbc.safety.tests.libsafety import libsafety_py
 WORDS = (0xC110, 0xC111, 0xC120, 0xC121, 0xC130, 0xC131)
 
 
-def setup(word):
+def setup(word, alternative=0):
   safety = libsafety_py.libsafety
   safety.init_tests()
+  safety.set_alternative_experience(alternative)
   assert safety.set_safety_hooks(int(CarParams.SafetyModel.gm), word) == 0
 
 
@@ -21,8 +22,8 @@ def packet(address, data, us=1_000_000, *, transmit=False, bus=0):
   return safety.safety_tx_hook(msg) if transmit else safety.safety_rx_hook(msg)
 
 
-def ready(word, *, gas=False, gear=4, manual=False):
-  setup(word)
+def ready(word, *, gas=False, gear=4, manual=False, alternative=0):
+  setup(word, alternative)
   wheel = int(20 * 3.6 / 0.0311)
   frames = [
     (0x1F5, bytes((0, 0, 0, gear, 0, 2 * int(manual), 0, 0))),
@@ -40,6 +41,34 @@ def ready(word, *, gas=False, gear=4, manual=False):
 
 
 class TestGmBoltCcSafety(unittest.TestCase):
+  def test_forward_paddle_allows_only_lateral_with_current_evidence(self):
+    safety = libsafety_py.libsafety
+    steer = bytes((8, 1, 0, 0))
+    for word in WORDS:
+      expected = 5 if word >= 0xC130 else 7
+      for gear, manual, paddle, age in ((expected, True, 2, 50_000), (expected, True, 2, 110_000),
+                                         (expected, True, 1, 50_000), (expected, False, 2, 50_000),
+                                         (3, True, 2, 50_000), (12 - expected, True, 2, 50_000)):
+        with self.subTest(word=word, gear=gear, manual=manual, paddle=paddle, age=age):
+          ready(word, alternative=32)
+          packet(0xC9, bytes((0, 0, 0, 32, 0, 0, 0, 0)), 1_001_000)
+          safety.set_aol_test_heartbeat(True)
+          safety.set_timer(1_001_000)
+          safety.aol_set_host_request(3)
+          self.assertTrue(packet(0x180, steer, 1_002_000, transmit=True))
+          packet(0xBD, bytes((paddle << 4, 0, 0, 0, 0, 0, 0)), 1_003_000)
+          packet(0x1F5, bytes((0, 0, 0, gear, 0, 2 * int(manual), 0, 0)), 1_004_000)
+          safety.set_timer(1_004_000 + age)
+          safety.aol_set_host_request(3)
+          self.assertFalse(safety.get_controls_allowed())
+          self.assertFalse(packet(0x1E1, button_bytes(2, 0), 1_004_000 + age, transmit=True))
+          self.assertEqual(packet(0x180, steer, 1_004_000 + age, transmit=True),
+                           gear == expected and manual and paddle == 2 and age < 100_000)
+          if gear == expected and manual and paddle == 2 and age < 100_000:
+            packet(0xBD, bytes(7), 1_055_000)
+            self.assertTrue(packet(0x180, steer, 1_056_000, transmit=True))
+            self.assertFalse(packet(0x180, steer, 1_104_000, transmit=True))
+
   def test_forward_gear_transitions_retain_permission_but_revocation_requires_button_edge(self):
     for word in (*WORDS, 0xC140, 0xC141):
       for denied_gear, manual in ((0, False), (1, False), (2, False), (3, False),

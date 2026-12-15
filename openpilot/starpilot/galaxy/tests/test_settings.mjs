@@ -457,6 +457,17 @@ const vehicleSection = SettingsPage.computed.activeSection.call({
   sections: SETTINGS_SECTIONS, state: { developerOpen: false, data: { page: "vehicle" } },
 })
 assert.equal(vehicleSection.id, "vehicle", "Vehicle Settings belongs to the dedicated Toggles tab")
+for (const advancedMode of [false, true]) {
+  const noFingerprint = {
+    sections: SETTINGS_SECTIONS, activeSection: vehicleSection, vehicleSection: true, advancedMode,
+    state: { pageLevels: { vehicle: [] }, data: { page: "vehicle", levels: [], rows: [], vehicleIdentified: false } },
+    selectSection() { assert.fail("Vehicle selection must not navigate away") },
+    feed: { load() { assert.fail("Vehicle selection must not return to the hub") } },
+  }
+  noFingerprint.visibleSections = SettingsPage.computed.visibleSections.call(noFingerprint)
+  assert.ok(noFingerprint.visibleSections.includes(vehicleSection))
+  SettingsPage.methods.ensureVisibleSelection.call(noFingerprint)
+}
 const brakeRows = SettingsPage.computed.visibleRows.call({
   initialPage: "hub", activeSection: vehicleSection,
   state: { query: "", data: { page: "vehicle", rows: [

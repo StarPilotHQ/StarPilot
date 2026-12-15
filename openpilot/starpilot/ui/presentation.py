@@ -124,6 +124,16 @@ def shared_gui_fonts(directory: Path | None = None) -> dict[str, rl.Font]:
   }
 
 
+# Each language's own script; the rest use Inter.
+LANGUAGE_FONTS = {"ja": "NotoSansCJKjp-Regular.otf", "ko": "NotoSansCJKkr-Regular.otf",
+                  "zh-CHS": "NotoSansCJKsc-Regular.otf", "zh-CHT": "NotoSansCJKtc-Regular.otf",
+                  "th": "NotoSansThai-Regular.ttf"}
+
+
+def language_font_file(code: str) -> str:
+  return LANGUAGE_FONTS.get(code, "Inter-Regular.ttf")
+
+
 class BitmapFonts:
   """Own font textures without changing global text APIs or loading device services.
 
@@ -144,6 +154,8 @@ class BitmapFonts:
     self._borrowed_fonts: set[str] = set()
     self._language_fonts: dict[str, rl.Font] = {}
     self._language_chars: set[str] = set()
+    self._language_glyphs: frozenset[int] = frozenset()
+    self._language_name_fonts: dict[str, rl.Font] = {}
     self._resolved: dict[tuple, tuple[str, rl.Font, float, float]] = {}
     self._measurements: dict[tuple, TextSize] = {}
     self._vertical_ink: dict[tuple, tuple[float, float]] = {}
@@ -194,9 +206,7 @@ class BitmapFonts:
     fonts = self._language_fonts
     # Rebuild when text has characters outside the atlas, else Raylib draws them as "?".
     if language not in fonts or not self._language_chars.issuperset(text):
-      filename = {"ja": "NotoSansCJKjp-Regular.otf", "ko": "NotoSansCJKkr-Regular.otf",
-                  "zh-CHS": "NotoSansCJKsc-Regular.otf", "zh-CHT": "NotoSansCJKtc-Regular.otf",
-                  "th": "NotoSansThai-Regular.ttf"}.get(language, "Inter-Regular.ttf")
+      filename = language_font_file(language)
       directory = Path(__file__).parents[2] / "selfdrive/assets/fonts"
       chars = set(map(chr, range(32, 127))) | set(text) | (self._language_chars if language in fonts else set())
       chars.update(TRANSLATIONS_DIR.joinpath(f"app_{language}.po").read_text(encoding="utf-8"))
@@ -216,10 +226,35 @@ class BitmapFonts:
       self._vertical_ink.clear()
       self._horizontal_ink.clear()
       fonts[language] = font
+      # Raylib drops codepoints the font file lacks, so the atlas lists what this font can draw.
+      self._language_glyphs = frozenset(font.glyphs[index].value for index in range(font.glyphCount))
       rl.gen_texture_mipmaps(font.texture)
       rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
       rl.release_font_glyph_images(font)
+    if not self._language_glyphs.issuperset(map(ord, text)):
+      # Another language's name, such as 日本語 in an English UI, is outside this font's script.
+      # Draw it with its own language's font instead of as "?".
+      if text in multilang.languages:
+        return self._language_name_font(multilang.languages[text])
+      if self._fonts and self.covers(text, FontRole.FALLBACK):
+        return self.font(FontRole.FALLBACK)
     return fonts[language]
+
+  def _language_name_font(self, code: str) -> rl.Font:
+    """One atlas per font file with every language name it draws, loaded the first time a name needs it."""
+    filename = language_font_file(code)
+    if filename not in self._language_name_fonts:
+      names = "".join(name for name, other in multilang.languages.items() if language_font_file(other) == filename)
+      points = sorted(map(ord, set(names) | set(" .")))  # "." for an elided name
+      directory = Path(__file__).parents[2] / "selfdrive/assets/fonts"
+      font = rl.load_font_ex(str(directory / filename), 64, np.array(points, dtype=np.int32), len(points))
+      if not _is_valid_font(font, rl.get_font_default().texture.id):
+        raise RuntimeError(f"Unable to load language name font {filename}")
+      rl.gen_texture_mipmaps(font.texture)
+      rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+      rl.release_font_glyph_images(font)
+      self._language_name_fonts[filename] = font
+    return self._language_name_fonts[filename]
 
   def _resolve(self, text: str, role: FontRole, fallback: bool = False) -> tuple[str, rl.Font, float, float]:
     """The drawn text, its font and optical style, cached per language until the atlas is rebuilt."""
@@ -350,9 +385,12 @@ class BitmapFonts:
           rl.unload_font(font)
       for font in self._language_fonts.values():
         rl.unload_font(font)
+      for font in self._language_name_fonts.values():
+        rl.unload_font(font)
     self._fonts.clear()
     self._borrowed_fonts.clear()
     self._language_fonts.clear()
+    self._language_name_fonts.clear()
     self._vertical_ink.clear()
     self._horizontal_ink.clear()
     self._glyph_ink.clear()

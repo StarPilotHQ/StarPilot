@@ -234,6 +234,28 @@ class TestAscmIntercept(unittest.TestCase):
             self.assertTrue(cs.steerFaultTemporary, tick)
           self.assertTrue(ci.CS.steering_authority.latched)
 
+  def test_volt_ascm_delayed_neutral_echo_after_resume(self):
+    for recovered in (True, False):
+      with self.subTest(recovered=recovered):
+        cp = params(CAR.CHEVROLET_VOLT_ASCM, sascm=True, alpha=True, radar=True)
+        ci, packer = CarInterface(cp), CANPacker(DBC[cp.carFingerprint][Bus.pt])
+        for tick in range(30):
+          self.authority_frame(ci, packer, tick)
+        for tick in range(30, 46):
+          self.authority_frame(ci, packer, tick, active=False, status=1)
+        for tick in range(46, 56):
+          # The last sample at resume still says active, and inactive arrives next.
+          cs = self.authority_frame(ci, packer, tick, status=0)
+          self.assertFalse(cs.steerFaultTemporary, tick)
+        monitor = ci.CS.steering_authority
+        deadline = monitor.command_edge_ns + 300_000_000
+        self.assertEqual(monitor.acquire_since_ns, monitor.command_edge_ns)
+        for tick in range(56, 81):
+          now = 1_000_000_000 + tick * 10_000_000
+          cs = self.authority_frame(ci, packer, tick, status=int(recovered and tick >= 60))
+          self.assertEqual(cs.steerFaultTemporary, not recovered and now >= deadline, tick)
+        self.assertEqual(monitor.latched, not recovered)
+
   def test_volt_route24_eps_sample_before_resumed_command(self):
     # Route 24: 163.588 ms between active sends, 131.971 ms of emitted neutral.
     # Exercise the actual interface/parser/controller path; do not assign monitor history.

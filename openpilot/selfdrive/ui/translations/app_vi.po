@@ -2236,9 +2236,9 @@ msgstr "Gán thao tác do {} thực hiện."
 msgid "Assists automatic resume from a cruise-controlled stop when fresh lead and stopping information allow it."
 msgstr "Hỗ trợ tự động tiếp tục từ trạng thái dừng do điều khiển hành trình khi thông tin mới về xe trước và trạng thái dừng cho phép."
 
-#: openpilot/starpilot/ui/feature_settings_owner.py
-msgid "Assists lead departure and standstill hold with factory ACC. Applies after the next startup."
-msgstr "Hỗ trợ khởi hành theo xe trước và giữ khi đứng yên với ACC nguyên bản. Áp dụng sau lần khởi động tiếp theo."
+#: openpilot/starpilot/ui/vehicle_feature_rows.py
+msgid "Helps factory ACC hold at a standstill. Factory ACC handles resuming. Applies after the next startup."
+msgstr "Hỗ trợ hệ thống ga tự động thích ứng nguyên bản giữ xe đứng yên. Hệ thống nguyên bản điều khiển việc khởi hành lại. Có hiệu lực sau lần khởi động tiếp theo."
 
 #: openpilot/starpilot/galaxy/web/js/logs.js
 #: openpilot/starpilot/galaxy/web/js/sentry.js

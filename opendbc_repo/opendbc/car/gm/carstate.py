@@ -10,7 +10,7 @@ from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.gm.gmcan import pedal_crc
-from opendbc.car.gm.cc_longitudinal import VoltCcPhysical
+from opendbc.car.gm.cc_longitudinal import VoltCcPhysical, VOLT_CC_EARLY_NEUTRAL
 from opendbc.car.gm.ordinary_cc import PhysicalObservation
 from opendbc.car.gm.hybrid_cc import HybridButtons, HybridStatusPhysical
 from opendbc.car.gm.values import malibu_hybrid_profile
@@ -48,6 +48,7 @@ class CarState(CarStateBase):
     self.hybrid_status = None
     self.gm_auto_hold_config = auto_hold_config_for(CP)
     self.camera_pedal_profile = camera_acc_pedal_profile(CP)
+    self.bolt_cc_paddle_ns = 0
     self.camera_pedal_sources = ()
     self.camera_pedal_rear = (0., 0.)
     self.camera_pedal_forward = False
@@ -97,6 +98,8 @@ class CarState(CarStateBase):
     self.volt_cc_physical = None
     self.volt_cc_button_counter = None
     self.volt_cc_button_source_ns = self.volt_cc_button_credit_ns = 0
+    self.volt_cc_early_buttons = is_volt_cc_profile(CP) and not is_volt_cc_f1_profile(CP)
+    self.volt_cc_raw_button = (0, b'')
     self.volt_gateway_source_ns = ()
     self.volt_sng_sources = ()
     self.gm_auto_hold_sources = ()
@@ -265,7 +268,7 @@ class CarState(CarStateBase):
         if first or counter != self.volt_removed_counter:
           self.volt_removed_observed_ns = stamp
         self.volt_removed_counter, self.volt_removed_button_ns = counter, stamp
-    if requires_camera_state_sources(self.CP) and not pedal_stock_no_acc and not is_ordinary_camera_removed(self.CP):
+    if self.hybrid_profile is None and requires_camera_state_sources(self.CP) and not pedal_stock_no_acc and not is_ordinary_camera_removed(self.CP):
       self.camera_stock_status_ts_nanos = cam_cp.ts_nanos["ASCMActiveCruiseControlStatus"]["ACCCruiseState"]
       self.camera_stock_sources_valid = pt_cp.can_valid and cam_cp.can_valid
     if is_volt_cc_profile(self.CP) or is_ordinary_cc_profile(self.CP):
@@ -274,6 +277,8 @@ class CarState(CarStateBase):
       counter = int(button["RollingCounter"])
       neutral = bool(button["ACCButtons"] == CruiseButtons.UNPRESS and button["ACCAlwaysOne"] == 1 and
                      button["DistanceButton"] == 0 and button["LKAButton"] == 0 and button["DriveModeButton"] == 0)
+      if self.volt_cc_early_buttons and not neutral:
+        neutral = self.volt_cc_raw_button == (button_ns, VOLT_CC_EARLY_NEUTRAL[counter])
       if button_ns != self.volt_cc_button_source_ns:
         first = self.volt_cc_button_counter is None
         timely = 0 < button_ns - self.volt_cc_button_source_ns <= 100_000_000
@@ -295,10 +300,12 @@ class CarState(CarStateBase):
          pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"])
       if is_volt_cc_profile(self.CP):
         source_ns += (pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"],)
+      wheels = pt_cp.vl["EBCMWheelSpdRear"]
+      forward = wheels["RLWheelDir"] == 1 and wheels["RRWheelDir"] == 1
+      if self.CP.carFingerprint == CAR.CADILLAC_XT5_CC and wheels["RLWheelDir"] == 3 and wheels["RRWheelDir"] == 3:
+        forward = pt_cp.vl["ECMPRDNL2"]["TransmissionState"] == 9  # Forward, with fresh PRNDL required by the sender.
       self.volt_cc_physical = physical_type(
-        pt_cp.ts_nanos["EBCMWheelSpdRear"]["RLWheelSpd"], source_ns, neutral,
-        bool(pt_cp.vl["EBCMWheelSpdRear"]["RLWheelDir"] == 1 and pt_cp.vl["EBCMWheelSpdRear"]["RRWheelDir"] == 1),
-        self.volt_cc_button_credit_ns)
+        pt_cp.ts_nanos["EBCMWheelSpdRear"]["RLWheelSpd"], source_ns, neutral, forward, self.volt_cc_button_credit_ns)
     if is_volt_gateway_profile(self.CP) and not self.CP.openpilotLongitudinalControl:
       brake_name, brake_signal = (("EBCMBrakePedalPosition", "BrakePedalPosition")
                                   if is_volt_gateway_alternate_brake(self.CP) else ("ECMAcceleratorPos", "BrakePedalPos"))
@@ -403,24 +410,29 @@ class CarState(CarStateBase):
 
     # This is to avoid a fault where you engage while still moving backwards after shifting to D.
     # An Equinox has been seen with an unsupported status (3), so only check if either wheel is in reverse (2)
-    left_whl_sign = -1 if pt_cp.vl["EBCMWheelSpdRear"]["RLWheelDir"] == 2 else 1
-    right_whl_sign = -1 if pt_cp.vl["EBCMWheelSpdRear"]["RRWheelDir"] == 2 else 1
+    rear_wheels = pt_cp.vl["EBCMWheelSpdRear"]
+    front_wheels = pt_cp.vl["EBCMWheelSpdFront"]
+    gear = pt_cp.vl["ECMPRDNL2"]
+    left_whl_sign = -1 if rear_wheels["RLWheelDir"] == 2 else 1
+    right_whl_sign = -1 if rear_wheels["RRWheelDir"] == 2 else 1
+    fl, fr = front_wheels["FLWheelSpd"], front_wheels["FRWheelSpd"]
+    rl, rr = rear_wheels["RLWheelSpd"], rear_wheels["RRWheelSpd"]
+    # An isolated rear direction flip can cancel the four-wheel average during forward travel.
+    if (self.CP.carFingerprint == CAR.CHEVROLET_SILVERADO and self.CP.pcmCruise and not self.CP.openpilotLongitudinalControl and
+        {rear_wheels["RLWheelDir"], rear_wheels["RRWheelDir"]} == {1, 2} and
+        self.out.gearShifter == structs.CarState.GearShifter.drive and self.out.vEgo > 10. and
+        gear["PRNDL2"] == 4 and not gear["ManualMode"] and
+        all(abs(speed * CV.KPH_TO_MS * self.CP.wheelSpeedFactor - self.out.vEgo) < 2. for speed in (fl, fr, rl, rr))):
+      left_whl_sign = right_whl_sign = 1
     if self.gm_auto_hold_config.continued_stop_speed > .02:
       # Publish unscaled physical rear speeds for the exact SDGM retained-hold bound.
-      ret.wheelSpeeds.rl = pt_cp.vl["EBCMWheelSpdRear"]["RLWheelSpd"] * CV.KPH_TO_MS
-      ret.wheelSpeeds.rr = pt_cp.vl["EBCMWheelSpdRear"]["RRWheelSpd"] * CV.KPH_TO_MS
-    self.parse_wheel_speeds(ret,
-      left_whl_sign * pt_cp.vl["EBCMWheelSpdFront"]["FLWheelSpd"],
-      right_whl_sign * pt_cp.vl["EBCMWheelSpdFront"]["FRWheelSpd"],
-      left_whl_sign * pt_cp.vl["EBCMWheelSpdRear"]["RLWheelSpd"],
-      right_whl_sign * pt_cp.vl["EBCMWheelSpdRear"]["RRWheelSpd"],
-    )
+      ret.wheelSpeeds.rl = rl * CV.KPH_TO_MS
+      ret.wheelSpeeds.rr = rr * CV.KPH_TO_MS
+    self.parse_wheel_speeds(ret, left_whl_sign * fl, right_whl_sign * fr, left_whl_sign * rl, right_whl_sign * rr)
     # sample rear wheel speeds to match the safety which only uses the rear CAN message
     # standstill=True if ECM allows engagement with brake
-    ret.standstill = abs(pt_cp.vl["EBCMWheelSpdRear"]["RLWheelSpd"]) <= STANDSTILL_THRESHOLD and \
-                     abs(pt_cp.vl["EBCMWheelSpdRear"]["RRWheelSpd"]) <= STANDSTILL_THRESHOLD
+    ret.standstill = abs(rl) <= STANDSTILL_THRESHOLD and abs(rr) <= STANDSTILL_THRESHOLD
 
-    gear = pt_cp.vl["ECMPRDNL2"]
     self.gm_regen_gear = self.bolt_cc_profile and self.CP.carFingerprint in NO_ACC_BOLT_CAR and gear["PRNDL2"] in (5, 7)
     if gear["ManualMode"] == 1:
       ret.gearShifter = self.parse_gear_shifter("T")
@@ -458,6 +470,24 @@ class CarState(CarStateBase):
     # Regen braking is braking
     if self.CP.transmissionType == TransmissionType.direct:
       ret.regenBraking = pt_cp.vl["EBCMRegenPaddle"]["RegenPaddle"] != 0
+    self.bolt_cc_paddle = False
+    if self.gm_regen_gear and gear["ManualMode"] == 1:
+      regen_gear = 5 if self.CP.carFingerprint == CAR.CHEVROLET_BOLT_CC_2022_2023 else 7
+      now = pt_cp._last_update_nanos
+      paddle = pt_cp.vl["EBCMRegenPaddle"]["RegenPaddle"]
+      paddle_ns = pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"]
+      gear_ns = pt_cp.ts_nanos["ECMPRDNL2"]["PRNDL2"]
+      if (gear["PRNDL2"] == regen_gear and paddle in (0, 2) and
+          all(0 < stamp <= now and now - stamp <= 100_000_000 for stamp in (paddle_ns, gear_ns))):
+        if paddle == 2:
+          self.bolt_cc_paddle_ns = paddle_ns
+        # A release can lead the ECM's return to D or L by a few frames.
+        self.bolt_cc_paddle = 0 < self.bolt_cc_paddle_ns <= now <= self.bolt_cc_paddle_ns + 100_000_000
+        ret.regenBraking |= self.bolt_cc_paddle
+    if not self.bolt_cc_paddle:
+      self.bolt_cc_paddle_ns = 0
+    if self.bolt_cc_profile and self.CP.carFingerprint in NO_ACC_BOLT_CAR and gear["ManualMode"] == 1 and ret.regenBraking and not self.bolt_cc_paddle:
+      ret.gearShifter = structs.CarState.GearShifter.unknown
 
     ret.gasPressed = pt_cp.vl["AcceleratorPedal2"]["AcceleratorPedal2"] / 254. > 1e-5
 
@@ -684,7 +714,7 @@ class CarState(CarStateBase):
       ret.rightBlindspot = pt_cp.vl["BCMBlindSpotMonitor"]["RightBSM"] == 1
 
     # Don't add event if transitioning from INIT, unless it's to an actual button
-    if self.cruise_buttons != CruiseButtons.UNPRESS or prev_cruise_buttons != CruiseButtons.INIT:
+    if self.hybrid_profile is None and (self.cruise_buttons != CruiseButtons.UNPRESS or prev_cruise_buttons != CruiseButtons.INIT):
       ret.buttonEvents = [
         *create_button_events(self.cruise_buttons, prev_cruise_buttons, BUTTONS_DICT,
                               unpressed_btn=CruiseButtons.UNPRESS),

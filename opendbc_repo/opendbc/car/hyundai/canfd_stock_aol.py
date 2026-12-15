@@ -135,7 +135,8 @@ def stock_slc_selected(cp):
 
 SPORTAGE_LONG_AOL_WORDS = frozenset(0x0804 | fuel | topology for fuel in (0, 2) for topology in (0, 8, 16, 144, 32, 40))
 CARNIVAL_LONG_AOL_WORD = 0x28B4
-LONG_AOL_WORDS = frozenset((CARNIVAL_LONG_AOL_WORD, 0x080D, 0x0815, 0x0895, 0x2815, 0x2895)) | SPORTAGE_LONG_AOL_WORDS
+CARNIVAL_HEV_LONG_AOL_WORD = 0x28B6
+LONG_AOL_WORDS = frozenset((CARNIVAL_LONG_AOL_WORD, CARNIVAL_HEV_LONG_AOL_WORD, 0x080D, 0x0815, 0x0895, 0x2815, 0x2895)) | SPORTAGE_LONG_AOL_WORDS
 CCNC_LONG_AOL_WORDS = frozenset((0x0C0C, 0x0C0E, 0x0C2C, 0x0C2E))
 LONG_EV_CARS = frozenset((CAR.HYUNDAI_IONIQ_5, CAR.HYUNDAI_KONA_EV_2ND_GEN))
 KONA_IDLE_AOL_WORD = 0x1C0C
@@ -198,7 +199,8 @@ def qualified_long(cp, *, marked_only=False):
     if word != 0x20B0:
       return False
   elif cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN:
-    return False
+    if word != 0x20B2 or not cp.alphaLongitudinalAvailable:
+      return False
   elif cp.carFingerprint in GENERIC_HDA2_CARS:
     if word is None or not cp.alphaLongitudinalAvailable:
       return False

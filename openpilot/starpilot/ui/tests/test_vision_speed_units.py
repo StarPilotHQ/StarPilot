@@ -15,7 +15,7 @@ from openpilot.starpilot.speed_limits.runtime_settings import parse
 from openpilot.starpilot.speed_limits.tests.test_runtime_replay import ReplaySM
 from openpilot.starpilot.speed_limits.vision import producer
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer
-from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget
 from openpilot.starpilot.ui.onroad_state import OnroadState, speed_limit_from_message
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.tests.test_unified_speed_native import drawing as drawing, fonts, foreground_calls
@@ -61,6 +61,7 @@ def test_vision_sign_and_slc_cap_use_configured_units_without_rewriting_set(prof
     if profile == Profile.LARGE:
       widget = UnifiedSpeedWidget(font)
       widget.render(rl.Rectangle(30, 30, 1800, 1020), current)
+      CurrentSpeedHud(font).render(rl.Rectangle(30, 30, 1800, 1020), current)
       widget.sign.render_confirmation(current)
     else:
       widget = CompactHudRenderer(font, Mock())

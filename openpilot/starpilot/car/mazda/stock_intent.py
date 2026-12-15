@@ -75,6 +75,8 @@ class MazdaStockCardIntent(AolCardIntent):
     else:
       self._perform(action)
 
+  controller_aol_action = cancel_action
+
   def update(self, CS, **kwargs):
     state = structs.CarState(**CS.to_dict())
     events = []

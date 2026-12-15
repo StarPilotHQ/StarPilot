@@ -2,11 +2,10 @@
 
 from typing import Protocol
 
-from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest, FeatureSettingsState, row_change
+from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest, FeatureSettingsState, row_change, boolean_value
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.system.ui.widgets.scroller import NavScroller
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigStepper, GreyBigButton
-from openpilot.starpilot.ui import board
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 
 
 class DisplaySession(Protocol):
@@ -34,23 +33,22 @@ class DisplayCompact:
     for row in state.rows:
       description = row.value + (" " + row.unit if row.unit and row.value != "Auto" else "") + (". " + row.reason if row.reason else "")
       if not row.available:
-        cards.append(GreyBigButton(row.label.lower(), description.lower()))
+        button=GreyBigButton(row.label.lower(), description.lower())
+        button.umbra_binary=boolean_value(row)
+        cards.append(button)
         continue
       numeric = row.step > 0 and row.value != "Auto" and not row.repair_value
-      stepper = board.enabled() and numeric
-      for direction in ((0,) if stepper else (-1, 1) if numeric else (1,)):
-        label = row.label.lower() + (" set " + row.repair_value.lower() if row.repair_value else "" if stepper else
+      for direction in ((-1, 1) if numeric else (1,)):
+        label = row.label.lower() + (" set " + row.repair_value.lower() if row.repair_value else
                                     " -" if numeric and direction < 0 else " +" if numeric else "")
-        def clicked(step=direction, source=row) -> None:
+        button = BigButton(label, description.lower())
+        button.umbra_binary=boolean_value(row)
+        button.set_enabled(row_change(row, direction) is not None)
+        def clicked(source=row, step=direction) -> None:
           request = row_change(source, step)
           if request is not None and self.session.display_request(request):
             self._populate(page)
-        if stepper:
-          button = BigStepper(label, (row.value + (" " + row.unit if row.unit else "")).lower(), clicked)
-        else:
-          button = BigButton(label, description.lower())
-          button.set_enabled(row_change(row, direction) is not None)
-          button.set_click_callback(clicked)
+        button.set_click_callback(clicked)
         cards.append(button)
     page._scroller.items.clear()
     page._scroller.add_widgets(cards)

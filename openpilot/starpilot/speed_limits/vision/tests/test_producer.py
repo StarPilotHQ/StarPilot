@@ -394,6 +394,19 @@ class TestVisionProducer(unittest.TestCase):
                               coexistence=True), producer.BUSY_INFERENCE_INTERVAL_NS)
     self.assertEqual(interval(0, 0, 2_000_000_000, coexistence=False), producer.INFERENCE_INTERVAL_NS)
 
+  def test_slow_dsp_retry_pays_back_shortened_wait(self):
+    cooldown = producer._processing_cooldown_ns
+    start = 5_000_000_000
+    self.assertEqual(cooldown(1_000_000_000, start, 0), (2_500_000_000, 0))
+    self.assertEqual(cooldown(500_000_000, start, 0, dsp_followup=True), (1_250_000_000, 0))
+    self.assertEqual(cooldown(600_000_000, start, 0, dsp_followup=True), (960_000_000, 6_500_000_000))
+    retry, repay = cooldown(1_000_000_000, start, 0, dsp_followup=True)
+    self.assertEqual(retry, 1_350_000_000)
+    self.assertEqual(repay, 7_500_000_000)
+    self.assertEqual(cooldown(300_000_000, start + retry, repay, dsp_followup=True), (1_900_000_000, 0))
+    self.assertEqual(cooldown(1_700_000_000, start, 0, dsp_followup=True), (1_800_000_000, 8_000_000_000))
+    self.assertEqual(cooldown(1_700_000_000, start + retry, repay), (producer.BUSY_INFERENCE_INTERVAL_NS, 0))
+
   def test_coexistence_followup_confirms_with_static_floor(self):
     core = VisionModelCore.__new__(VisionModelCore)
     core.history = deque()

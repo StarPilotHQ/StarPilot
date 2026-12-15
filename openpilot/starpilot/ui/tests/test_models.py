@@ -247,6 +247,46 @@ class TestModelManager(unittest.TestCase):
       callback(DialogResult.CONFIRM)
     self.assertEqual((session.model_size, session.model_scroll), ("big", 0))
 
+  def test_compact_catalog_does_not_wait_or_queue_duplicate_reads(self):
+    from concurrent.futures import Future
+    from openpilot.starpilot.ui.runtime_app import StarShellSession
+
+    session = StarShellSession.__new__(StarShellSession)
+    session.profile = Profile.COMPACT
+    session.model_manager = manager = mock.Mock()
+    manager.prepare_snapshot.return_value = (True, True)
+    session._model_reader = executor = mock.Mock()
+    pending = executor.submit.return_value = Future()
+    self.assertIsNone(session.model_manager_snapshot())
+    self.assertFalse(session.model_read_ready())
+    self.assertIsNone(session.model_manager_snapshot())
+    executor.submit.assert_called_once_with(manager.read_snapshot, True, True)
+    pending.set_result(self.data)
+    self.assertTrue(session.model_read_ready())
+    self.assertIs(session.model_manager_snapshot(), self.data)
+    self.assertFalse(session.model_read_ready())
+    session._model_data = (0, self.data)
+    pending = executor.submit.return_value = Future()
+    self.assertIs(session.model_manager_snapshot(), self.data)
+    manager.snapshot.return_value = self.data | {"isOnroad": True}
+    self.assertTrue(session.model_manager_snapshot(fresh=True)["isOnroad"])
+    pending.set_result(self.data)
+    self.assertTrue(session.model_manager_snapshot()["isOnroad"])
+    manager.snapshot.assert_called_once_with()
+
+  def test_model_storage_permission_error_recovers_without_changing_selection(self):
+    from openpilot.starpilot.ui import runtime_app
+
+    session = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
+    session.model_source = mock.Mock()
+    session.model_source.snapshot.return_value = ModelStatus(BUNDLED_CURRENT, None, None, ModelHealth.UNAVAILABLE, False, None, None)
+    session.model_manager_snapshot = mock.Mock(side_effect=[PermissionError("model storage"), self.data])
+    with mock.patch.object(runtime_app.cloudlog, "exception"):
+      blocked = session.model_snapshot()
+    self.assertEqual(blocked.title, "Model storage unavailable")
+    self.assertFalse(any(row.actions for row in blocked.rows))
+    self.assertEqual(session.model_snapshot().rows[0].key, "models:active")
+
   def test_large_picker_keeps_working_when_runtime_receipt_is_unavailable(self):
     from openpilot.starpilot.ui import runtime_app
 

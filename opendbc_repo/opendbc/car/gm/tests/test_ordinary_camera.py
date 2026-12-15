@@ -3,7 +3,7 @@ import unittest
 from opendbc.can import CANPacker
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.gm.interface import CarInterface
-from opendbc.car.gm.values import DBC, ORDINARY_CAMERA_CAR, ORDINARY_CAMERA_ALPHA_CAR, is_ordinary_camera_profile
+from opendbc.car.gm.values import CAR, DBC, ORDINARY_CAMERA_CAR, ORDINARY_CAMERA_ALPHA_CAR, is_ordinary_camera_profile
 
 
 def params(identity, *, alpha=False, release=False, camera=True, be=True):
@@ -18,7 +18,8 @@ def params(identity, *, alpha=False, release=False, camera=True, be=True):
   return CarInterface.get_params(identity, fp, [], alpha, release, False)
 
 
-def feed(ci, packer, now, *, cruise=True, gas=False, brake=False, fcw=0, counter=0, camera=True, speed=None):
+def feed(ci, packer, now, *, cruise=True, gas=False, brake=False, fcw=0, counter=0, camera=True, speed=None,
+         wheel_directions=(1, 1), gear=4):
   from opendbc.car.gm.tests.test_cc_gateway_stock import pt_frames
   frames = pt_frames(packer, gas=gas, counter=counter, acc_cruise=2 if cruise else 0)
   frames = [frame for frame in frames if frame[0] != 0xC9]
@@ -31,13 +32,33 @@ def feed(ci, packer, now, *, cruise=True, gas=False, brake=False, fcw=0, counter
   if not camera:
     frames = [frame for frame in frames if frame[2] != 2]
   if speed is not None:
-    frames = [frame for frame in frames if frame[0] not in (0x348, 0x34A)]
+    frames = [frame for frame in frames if frame[0] not in (0x348, 0x34A, 0x1F5)]
     frames += [packer.make_can_msg('EBCMWheelSpdFront', 0, {'FLWheelSpd': speed, 'FRWheelSpd': speed}),
-               packer.make_can_msg('EBCMWheelSpdRear', 0, {'RLWheelSpd': speed, 'RRWheelSpd': speed})]
+               packer.make_can_msg('EBCMWheelSpdRear', 0, {'RLWheelSpd': speed, 'RRWheelSpd': speed,
+                                                           'RLWheelDir': wheel_directions[0], 'RRWheelDir': wheel_directions[1]}),
+               packer.make_can_msg('ECMPRDNL2', 0, {'PRNDL2': gear})]
   return ci.update([(now, frames)]), frames
 
 
 class TestOrdinaryCamera(unittest.TestCase):
+  def test_silverado_keeps_road_speed_on_a_single_rear_direction_flip(self):
+    for alpha, gear, speed, directions, expected in (
+      (False, 4, 50, (2, 1), 50),
+      (False, 4, 50, (1, 2), 50),
+      (False, 4, 50, (2, 2), -50),
+      (False, 2, 50, (2, 1), 0),
+      (False, 4, 5, (2, 1), 0),
+      (True, 4, 50, (2, 1), 0),
+    ):
+      with self.subTest(alpha=alpha, gear=gear, speed=speed, directions=directions):
+        cp = params(CAR.CHEVROLET_SILVERADO, alpha=alpha)
+        ci, packer = CarInterface(cp), CANPacker(DBC[cp.carFingerprint][Bus.pt])
+        now = 1_000_000_000
+        feed(ci, packer, now, speed=50)
+        for tick in range(1, 130):
+          out, _ = feed(ci, packer, now + tick * 10_000_000, speed=speed, wheel_directions=directions, gear=gear, counter=tick % 4)
+        self.assertAlmostEqual(out.vEgoRaw * 3.6, expected, delta=.04)
+
   def test_final_modes_do_not_require_removed_camera_after_lazy_reads(self):
     from opendbc.car.gm.startup_preferences import prepare_disable_longitudinal
     for identity in ORDINARY_CAMERA_CAR:

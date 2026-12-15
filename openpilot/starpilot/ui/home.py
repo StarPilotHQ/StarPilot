@@ -10,15 +10,9 @@ import math
 from pathlib import Path
 
 from openpilot.starpilot.ui.raylib import rl
-from openpilot.starpilot.ui.temperature import format_temperature
-
-from openpilot.starpilot.ui import board, clip
-
-from openpilot.starpilot.ui.home_colors import draw_mode_banner_gradient, mode_atom_color
-from openpilot.starpilot.ui.home_geometry import outside_rounded_border
-from openpilot.starpilot.ui.home_state import HomeMode, HomeState, board_tile, board_tiles
+from openpilot.starpilot.ui.home_colors import mode_atom_color
+from openpilot.starpilot.ui.home_state import HomeMode, HomeState
 from openpilot.starpilot.ui.moon import draw_moon
-from openpilot.starpilot.ui.home_stats import DriveStatsDashboard
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 
 
@@ -109,97 +103,15 @@ class HomeView:
   def render(self, state: HomeState) -> None:
     if self.fonts.profile == Profile.LARGE:
       self._large(state)
-    elif state.board:
-      self._compact_board(state)
     else:
       self._compact(state)
 
   def _large(self, state: HomeState) -> None:
-    self._sidebar(state)
-    header = rl.Rectangle(340, 40, 1780, 80)
-    description = state.description
-    if state.branch in ("StarPilot", "stable"):
-      parts = description.split(" / ")
-      if len(parts) > 1 and parts[1] in ("StarPilot", "stable"):
-        parts[1] = "Stable"
-      description = " / ".join(parts)
-    detail = (" " + description if description else "") + (" - " + state.model_label if state.model_label else "")
-    size = 48
-    brand = self._measure("StarPilot", FontRole.BRAND, size + 2)
-    model = self._measure(detail, FontRole.MEDIUM, size)
-    if brand.width + model.width > header.width:
-      size = max(32, int(size * header.width / (brand.width + model.width)))
-      brand = self._measure("StarPilot", FontRole.BRAND, size + 2)
-      model = self._measure(detail, FontRole.MEDIUM, size)
-    rendered_width = min(brand.width + model.width, header.width)
-    x = header.x + header.width - rendered_width
-    self._label("StarPilot", FontRole.BRAND, size + 2, rl.Rectangle(x, header.y, brand.width, header.height))
-    self._label(detail, FontRole.MEDIUM, size, rl.Rectangle(x + brand.width, header.y, model.width, header.height))
-    if state.stats is None:
-      for rect in (rl.Rectangle(340, 145, 1005, 895), rl.Rectangle(1370, 295, 750, 745)):
-        rl.draw_rectangle_rounded(rect, 0.04, 12, rl.Color(18, 20, 29, 255))
-        self._label("Drive history unavailable", FontRole.MEDIUM, 36,
-                    rl.Rectangle(rect.x + 30, rect.y + 30, rect.width - 60, 70), rl.GRAY)
-    else:
-      dashboard = DriveStatsDashboard(self.fonts, state.stats)
-      dashboard.render_overview(rl.Rectangle(340, 145, 1005, 895))
-      dashboard.render_records(rl.Rectangle(1370, 295, 750, 745))
-    self._mode_banner(state, rl.Rectangle(1370, 145, 750, 125))
-    if not state.paired:
-      pair = rl.Rectangle(1370, 300, 750, 130)
-      rl.draw_rectangle_rounded(pair, 0.16, 10, rl.Color(24, 47, 67, 255))
-      rl.draw_rectangle_rounded_lines_ex(pair, 0.16, 10, 4, rl.Color(87, 176, 229, 255))
-      self._label("PAIR DEVICE", FontRole.SEMI_BOLD, 43,
-                  rl.Rectangle(pair.x + 35, pair.y + 10, pair.width - 70, pair.height - 20))
+    from openpilot.starpilot.ui.nightfall import render_nightfall
 
-  def _sidebar(self, state: HomeState):
-    self._icon("images/button_settings.png", 200, 117, 50, 35)
-    self._icon("images/button_home.png", 180, 180, 60, 860)
-    for index in range(5):
-      color = rl.WHITE if index < state.network_strength else rl.Color(84, 84, 84, 255)
-      rl.draw_circle(71 + index * 37, 209, 13, color)
-    network_labels = {"none": "--", "wifi": "Wi-Fi", "ethernet": "ETH", "cell2G": "2G", "cell3G": "3G", "cell4G": "LTE", "cell5G": "5G"}
-    self._text(network_labels.get(state.network, "Unknown"), FontRole.NORMAL, 35, 58, 247)
-    temperature = format_temperature(state.temperature_c, state.temperature_metric)
-    metrics = [("TEMP", temperature, rl.Color(201, 34, 49, 255) if state.temperature_high else rl.WHITE, 338),
-               ("VEHICLE" if state.vehicle_online else "NO", "ONLINE" if state.vehicle_online else "PANDA",
-                rl.WHITE if state.vehicle_online else rl.Color(201, 34, 49, 255), 496),
-               ("CONNECT", state.connection, rl.WHITE if state.connection == "ONLINE" else rl.Color(218, 202, 37, 255), 654)]
-    for label, value, color, y in metrics:
-      rect = rl.Rectangle(30, y, 240, 126)
-      clip.begin_scissor_mode(34, y, 18, 126)
-      rl.draw_rectangle_rounded(rl.Rectangle(34, y + 4, 100, 118), 0.3, 10, color)
-      clip.end_scissor_mode()
-      outside_rounded_border(rect, 0.3, 10, 2, rl.Color(255, 255, 255, 85))
-      line = self._measure(label, FontRole.SEMI_BOLD, 35).height
-      for text, top in ((label, y + 63 - line), (value, y + 63)):  # two lines centered on the 126 px card
-        width = self._measure(text, FontRole.SEMI_BOLD, 35).width
-        self._text(text, FontRole.SEMI_BOLD, 35, 52 + (218 - width) / 2, top)
-    if state.recording_audio:
-      rl.draw_rectangle_rounded(rl.Rectangle(170, 245, 75, 40), 1, 10, rl.Color(201, 34, 49, 255))
-      self._icon("icons/microphone.png", 30, 30, 192.5, 250)
+    render_nightfall(self, state)
 
-  def _mode_banner(self, state: HomeState, rect: rl.Rectangle):
-    clip.begin_scissor_mode(int(rect.x), int(rect.y), int(rect.width), int(rect.height))
-    draw_mode_banner_gradient(rect, state.mode)
-    outside_rounded_border(rect, 0.19, 10, 5, rl.BLACK)
-    clip.end_scissor_mode()
-    line_x = rect.x + rect.width - 130
-    rl.draw_line_ex(rl.Vector2(line_x, rect.y), rl.Vector2(line_x, rect.y + rect.height), 3, rl.Color(0, 0, 0, 77))
-    text = {HomeMode.CONDITIONAL_EXPERIMENTAL: "AUTOMATIC END TO END", HomeMode.CONDITIONAL_CHILL: "CONDITIONAL CHILL",
-            HomeMode.EXPERIMENTAL: "END TO END ON", HomeMode.CHILL: "CHILL MODE ON"}[state.mode]
-    size = 45
-    width = self._measure(text, FontRole.NORMAL, size).width
-    if width > line_x - rect.x - 50:
-      size = max(32, int(size * (line_x - rect.x - 50) / width))
-    height = self._measure(text, FontRole.NORMAL, size).height
-    self._text(text, FontRole.NORMAL, size, int(rect.x + 25), int(rect.y + rect.height / 2 - height // 2), rl.BLACK)
-    if state.experimental_enabled:
-      self._icon("icons/experimental_grey.png", 80, 80, rect.x + rect.width - 105, rect.y + (rect.height - 80) / 2)
-    else:
-      draw_moon(rl.Rectangle(rect.x + rect.width - 97, rect.y + (rect.height - 64) / 2, 64, 64))
-
-  def _mode_atom(self, mode: HomeMode, x: float, y: float, size: float = 48):
+  def _mode_atom(self, mode: HomeMode, x: float, y: float):
     if mode not in self._mode_textures:
       path = validate_home_asset(self.assets, "icons_mici/experimental_mode.png")
       image = rl.load_image(str(path))
@@ -207,16 +119,13 @@ class HomeView:
         if image.data is None or not 0 < image.width <= 4096 or not 0 < image.height <= 4096:
           raise ValueError("Invalid mode atom image")
         rl.image_format(image, rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
-        pixels = bytearray(image.data[:image.width * image.height * 4])
-        for row in range(image.height):
-          for column in range(image.width):
-            offset = (row * image.width + column) * 4
-            if pixels[offset + 3] == 0:
-              continue
-            shade = 0.65 + max(pixels[offset:offset + 3]) / 255.0 * 0.35
-            color = mode_atom_color(mode, column / max(image.width - 1, 1))
-            pixels[offset:offset + 3] = bytes(round(value * shade) for value in (color.r, color.g, color.b))
-        image.data[:len(pixels)][:] = bytes(pixels)
+        import numpy as np
+        pixels = np.frombuffer(image.data, dtype=np.uint8, count=image.width * image.height * 4).reshape(image.height, image.width, 4)
+        colors = [mode_atom_color(mode, x / max(image.width - 1, 1)) for x in range(image.width)]
+        gradient = np.array([(c.r, c.g, c.b) for c in colors], dtype=np.float64)
+        shade = 0.65 + pixels[:, :, :3].max(axis=2) / 255.0 * 0.35
+        shaded = np.rint(shade[:, :, None] * gradient).astype(np.uint8)
+        np.copyto(pixels[:, :, :3], shaded, where=pixels[:, :, 3:4] != 0)
         texture = rl.load_texture_from_image(image)
         if texture.id == 0:
           raise RuntimeError("Unable to load mode atom texture")
@@ -227,66 +136,7 @@ class HomeView:
         if image.data is not None:
           rl.unload_image(image)
     texture = self._mode_textures[mode]
-    rl.draw_texture_pro(texture, rl.Rectangle(0, 0, texture.width, texture.height), rl.Rectangle(x, y, size, size), rl.Vector2(0, 0), 0, rl.WHITE)
-
-  def _fit(self, text, role, size, width, minimum=13):
-    while size > minimum and self._measure(text, role, size).width > width:
-      size -= 1
-    while text and self._measure(text, role, size).width > width:
-      text = text[:-2].rstrip('…') + '…'
-    return text, size
-
-  def _board_icon(self, kind: str, state: HomeState, x: float, y: float):
-    if kind == "network":
-      if state.network == "wifi":
-        suffix = "none" if state.network_strength == 0 else "medium" if state.network_strength == 3 else "full" if state.network_strength >= 4 else "low"
-        self._icon(f"icons_mici/settings/network/wifi_strength_{suffix}.png", 68, 50, x - 34, y - 25)
-      elif state.network.startswith("cell"):
-        suffix = {0: "none", 2: "low", 3: "medium", 4: "high", 5: "full"}.get(state.network_strength, "none")
-        self._icon(f"icons_mici/settings/network/cell_strength_{suffix}.png", 72, 48, x - 36, y - 24)
-      else:
-        self._icon("icons_mici/settings/network/wifi_strength_slash.png", 68, 60, x - 34, y - 30, 0.6)
-    elif kind == "mode":
-      if state.mode == HomeMode.CHILL:
-        draw_moon(rl.Rectangle(x - 28, y - 28, 56, 56))
-      else:
-        self._mode_atom(state.mode, x - 32, y - 32, 64)
-    elif kind == "bluetooth":
-      texture = self._texture("icons_mici/settings/bluetooth.png", 60, 60)
-      color = BLUETOOTH_COLORS.get(state.bluetooth, BLUETOOTH_COLORS["off"])
-      rl.draw_texture_ex(texture, rl.Vector2(x - 30, y - 30), 0.0, 1.0, color)
-      if state.bluetooth == "off":
-        rl.draw_line_ex(rl.Vector2(x - 24, y - 24), rl.Vector2(x + 24, y + 24), 5.0, color)
-    elif kind == "chestnut":
-      failed, loading = state.gpu_state in ("failed", "uncompiled"), state.gpu_state == "loading"
-      icon = "chestnut_orange.png" if failed else "chestnut.png" if loading else "chestnut_green.png"
-      opacity = 0.35 + 0.65 * (0.5 - 0.5 * math.cos(rl.get_time() * 6)) if loading else 1.0
-      width = 84 if failed else 70
-      self._icon("icons_mici/" + icon, width, 52, x - width / 2, y - 26, opacity)
-    elif kind == "jetlink":
-      draw_jetlink(rl.Rectangle(x - 26, y - 28, 52, 56), state.jetlink)
-    elif kind == "microphone":
-      self._icon("icons_mici/microphone.png", 40, 56, x - 20, y - 28)
-    else:
-      self._icon("icons_mici/settings.png", 56, 56, x - 28, y - 28, 0.9)
-
-  def _compact_board(self, state: HomeState):
-    rl.draw_rectangle_rec(rl.Rectangle(0, 0, 536, 240), board.BACKGROUND)
-    board.tile(rl.Rectangle(10, 12, 300, 216))
-    self._text("StarPilot", FontRole.BRAND, 50, 24, 28, board.TEXT)
-    branch = "Stable" if state.branch in ("StarPilot", "stable") else state.branch
-    detail, size = self._fit(" · ".join(part for part in (state.version, branch) if part), FontRole.ROMAN, 26, 272, 20)
-    self._text(detail, FontRole.ROMAN, size, 26, 100, board.MUTED)
-    models = [part.strip() for part in state.model_label.split("/", 1)] if state.model_label else ["Unavailable"]
-    name, size = self._fit(models[0], FontRole.SEMI_BOLD, 34, 272, 24)
-    self._text(name, FontRole.SEMI_BOLD, size, 26, 140 + (34 - size) / 2, board.TEXT)
-    if len(models) > 1:
-      name, size = self._fit(models[1], FontRole.ROMAN, 26, 272, 20)
-      self._text(name, FontRole.ROMAN, size, 26, 184, board.MUTED)
-    for index, kind in enumerate(board_tiles(state)):
-      x, y, width, height = board_tile(index)
-      board.tile(rl.Rectangle(x, y, width, height))
-      self._board_icon(kind, state, x + width / 2, y + height / 2)
+    rl.draw_texture_pro(texture, rl.Rectangle(0, 0, texture.width, texture.height), rl.Rectangle(x, y, 48, 48), rl.Vector2(0, 0), 0, rl.WHITE)
 
   def _compact(self, state: HomeState):
     white = rl.Color(255, 255, 255, 229)
@@ -314,6 +164,9 @@ class HomeView:
         date_x = 6 + self._measure(text, FontRole.ROMAN, size).width + 16
         self._text(state.commit_date, FontRole.ROMAN, 30, date_x, y, rl.GRAY)
     self._icon("icons_mici/settings.png", 48, 48, 8, 192, 0.9)
+    self._compact_status_icons(state)
+
+  def _compact_status_icons(self, state):
     if state.network == "wifi":
       suffix = "none" if state.network_strength == 0 else "medium" if state.network_strength == 3 else "full" if state.network_strength >= 4 else "low"
       self._icon(f"icons_mici/settings/network/wifi_strength_{suffix}.png", 50, 37, 76, 197.5, 0.9)
@@ -334,7 +187,8 @@ class HomeView:
     if state.gpu_present or state.gpu_state in ("loading", "active", "failed", "uncompiled"):
       failed = state.gpu_state in ("failed", "uncompiled")
       loading = state.gpu_state == "loading"
-      icon = "chestnut_orange.png" if failed else "chestnut.png" if loading else "chestnut_green.png"
+      icon = ("egpu_crossed.png" if state.gpu_state == "idle" else "chestnut_orange.png" if failed else
+              "chestnut.png" if loading else "chestnut_green.png")
       opacity = 0.35 + 0.65 * (0.5 - 0.5 * math.cos(rl.get_time() * 6)) if loading else 1.0
       self._icon("icons_mici/" + icon, 68 if failed else 54, 40, x, 197, opacity)
       x += 76

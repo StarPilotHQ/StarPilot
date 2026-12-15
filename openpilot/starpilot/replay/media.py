@@ -11,6 +11,7 @@ from typing import TypedDict
 MAX_FRAGMENT_BYTES = 1024 * 1024
 MAX_MEDIA_BYTES = 8 * 1024 * 1024
 MAX_FRAGMENTS = 40
+MAX_BATCH_FRAGMENTS = 24
 START_CODE = re.compile(b'\x00\x00(?:\x00)?\x01')
 
 
@@ -188,7 +189,7 @@ def media_descriptor(session_dir: Path, epoch: int, sequence: int, count: int = 
   """Read renderer metadata; never accept a client-supplied path or create resources."""
   import stat
   if (type(epoch) is not int or epoch <= 0 or type(sequence) is not int or sequence < 0 or
-      type(count) is not int or not 1 <= count <= 8):
+      type(count) is not int or not 1 <= count <= MAX_BATCH_FRAGMENTS):
     raise ValueError('Invalid replay media identity')
   session_dir = Path(session_dir)
   path = session_dir / 'media.json'

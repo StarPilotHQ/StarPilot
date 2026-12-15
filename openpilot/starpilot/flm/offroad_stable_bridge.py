@@ -207,9 +207,14 @@ class StableRouteSelector:
     for segment, spans in sorted(by_segment.items()):
       if not self.permitted():
         raise ValueError('Parked Stable analysis cancelled')
-      name, digest, size = receipt.segments[segment]
+      index = segment
+      if 'selectedSegment' in inventory:
+        if segment != inventory['selectedSegment']:
+          raise ValueError('Stable observations must match the selected segment')
+        index = 0
+      name, digest, size = receipt.segments[index]
       companions = {}
-      with _closed_source(self.root, name, inventory['segments'][segment]['files'], self.permitted, prefer_rlog=True) as (raw, codec, current, _):
+      with _closed_source(self.root, name, inventory['segments'][index]['files'], self.permitted, prefer_rlog=True) as (raw, codec, current, _):
         if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
           raise ValueError('Original Stable input changed')
         events = decode_full_rlog_segment(raw, codec, cancelled=lambda: not self.permitted(), retain=RETAIN)

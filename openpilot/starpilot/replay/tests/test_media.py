@@ -213,7 +213,7 @@ def test_batch_uses_one_manifest_snapshot_and_obeys_byte_budget(tmp_path, monkey
       opens.append(path)
     return original_open(path, *args, **kwargs)
   monkeypatch.setattr(os, 'open', observed_open)
-  batch = media_descriptor(media.manifest.parent, 1, 1, 8)
+  batch = media_descriptor(media.manifest.parent, 1, 1, 24)
   assert len(opens) == 1
   assert [row['sequence'] for row in batch['fragments']] == [1, 2, 3, 4, 5]
   assert sum(row['length'] for row in batch['fragments']) == 1000000
@@ -227,7 +227,16 @@ def test_batch_uses_one_manifest_snapshot_and_obeys_byte_budget(tmp_path, monkey
     media_descriptor(media.manifest.parent, 1, 1, 8)
 
 
-@pytest.mark.parametrize('count', [0, 9, True, 1.5])
+def test_relay_batch_can_catch_up_after_a_slow_round_trip(tmp_path):
+  media = store(tmp_path)
+  media.begin(1, 'avc1.42c01f', b'init')
+  for index in range(25):
+    media.publish(b'x', position=index / 20, keyframe=index % 10 == 0)
+  batch = media_descriptor(media.manifest.parent, 1, 1, 24)
+  assert [row['sequence'] for row in batch['fragments']] == list(range(1, 25))
+
+
+@pytest.mark.parametrize('count', [0, 25, True, 1.5])
 def test_descriptor_rejects_invalid_batch_count(tmp_path, count):
   media = store(tmp_path)
   with pytest.raises(ValueError):

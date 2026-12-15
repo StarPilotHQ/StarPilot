@@ -79,6 +79,22 @@ class TestFastUpdate(unittest.TestCase):
     arguments.update(kwargs)
     return owner.fast_update(self.repo, 'Dom', **arguments)
 
+  def test_selected_downloaded_version_installs_without_contacting_origin(self):
+    self.git(self.repo, 'fetch', 'origin', 'Dom')
+    self.git(self.repo, 'update-ref', 'refs/starpilot/recent/Dom', self.target)
+    self.git(self.repo, 'update-ref', f'refs/starpilot/downloaded/Dom/{self.target}', self.target)
+    self.git(self.repo, 'remote', 'set-url', 'origin', str(Path(self.temp.name) / 'offline-missing-remote'))
+    self.assertEqual(self.update(selected_commit=self.target), 'reboot-requested')
+    self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.target)
+
+  def test_selected_downloaded_version_can_be_installed_from_a_separate_cache_offline(self):
+    cache = Path(self.temp.name) / 'downloaded'
+    self.git(Path(self.temp.name), 'clone', '--no-local', str(self.remote), str(cache))
+    self.git(cache, 'update-ref', f'refs/starpilot/downloaded/Dom/{self.target}', self.target)
+    self.git(self.repo, 'remote', 'set-url', 'origin', str(Path(self.temp.name) / 'offline-missing-remote'))
+    self.assertEqual(self.update(selected_commit=self.target, cache_paths=(cache,)), 'reboot-requested')
+    self.assertEqual(self.git(self.repo, 'rev-parse', 'HEAD'), self.target)
+
   def legacy_release(self, branch='Dom', version='6.7.9'):
     self.git(self.repo, 'checkout', '-b', 'SecretGoodStarPilot')
     self.git(self.remote, 'rm', 'upstream-sync.json')
@@ -365,6 +381,7 @@ class TestFastUpdate(unittest.TestCase):
       'update_ready': lambda self, manager_offroad: manager_offroad and self.allowed() and self.effective() is False,
       'close': lambda self: None})()
     updater = updated.Updater.__new__(updated.Updater)
+    updater._physical_source = None
     updater.params = params
     finalized = Path(self.temp.name) / 'finalized'
     finalized.mkdir()

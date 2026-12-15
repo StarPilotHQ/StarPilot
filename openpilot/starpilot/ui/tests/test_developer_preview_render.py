@@ -72,7 +72,7 @@ class DeveloperPreviewRenderTests(unittest.TestCase):
     for profile in (Profile.LARGE, Profile.COMPACT):
       with self.subTest(profile=profile):
         view = OnroadView.__new__(OnroadView)
-        view._fade = Mock()
+        view._fade = Mock(width=536, height=240)
         view.status_edge = Mock()
         view.personality = Mock()
         fonts = Mock()
@@ -101,7 +101,7 @@ class DeveloperPreviewRenderTests(unittest.TestCase):
              patch('openpilot.starpilot.ui.onroad.rl.draw_rectangle_gradient_v'), \
              patch('openpilot.starpilot.ui.onroad.rl.draw_rectangle_lines_ex'), \
              patch('openpilot.starpilot.ui.onroad.rl.draw_rectangle'), \
-             patch('openpilot.starpilot.ui.onroad.rl.draw_texture_ex'), \
+             patch('openpilot.starpilot.ui.onroad.rl.draw_texture_pro'), \
              patch('openpilot.starpilot.ui.onroad.rl.draw_rectangle_rounded'), \
              patch('openpilot.starpilot.ui.onroad.rl.draw_rectangle_rounded_lines_ex'), \
              patch('openpilot.starpilot.ui.onroad.render_corner_hint'), \

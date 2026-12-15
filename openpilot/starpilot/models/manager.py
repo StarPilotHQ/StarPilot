@@ -21,10 +21,10 @@ import uuid
 from collections.abc import Callable
 from urllib.request import urlopen
 
-from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_ID, CHRONOS_SHA256, CHRONOS_SIZE
+from openpilot.starpilot.models.chronos_plan import CHRONOS_FORMAT, CHRONOS_RELEASES, ROAD_CONTEXT_FORMAT, WARP_PART_SIZES
 from openpilot.starpilot.models.catalog import (
   ARTIFACT_ABI, BUNDLED_CURRENT, BY_ID, CATALOG_PATH, COMPILER_REVISION, DEFAULT_SMALL, DEFAULT_SMALL_SHA256,
-  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, model_entries,
+  DEFAULT_SMALL_SIZE, GENERATION, MANIFEST_VERSION, RETIRED_CRUMBLY_SHA256, _document_identity, model_entries,
 )
 
 RESOURCE_URL = "https://huggingface.co/buckets/StarPilot-Driving/StarPilot-Resources/resolve"
@@ -38,6 +38,8 @@ MAX_ARTIFACT = 2 * 1024 * 1024 * 1024
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 SUPPORTED_VERSIONS = {f"v{version}" for version in range(8, 17)}
 SHA = re.compile(r"[0-9a-f]{64}\Z")
+# The catalog only refreshes from a Models view, so a cache written by the previous build must keep loading offline after an update.
+CACHED_MANIFEST_VERSIONS = (MANIFEST_VERSION - 2, MANIFEST_VERSION - 1, MANIFEST_VERSION)
 SHIPPED_MODELS = Path(__file__).resolve().parents[2] / "selfdrive/modeld/models"
 DOM_CATALOG_PATH = Path(__file__).with_name("catalog-dom-v25.json")
 DOM_CATALOG_SHA256 = "363dd6d29182186bdaf6a32f0cd6f0bbf7d7720ee77cfd1538e3b82b874d2821"
@@ -88,8 +90,9 @@ def state_lock(root: Path):
 def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
   if (not isinstance(data, dict) or data.get("generation") != GENERATION or data.get("compiler_revision") != COMPILER_REVISION or
       data.get("artifact_abi") != ARTIFACT_ABI or not isinstance(data.get("models"), list) or
-      data.get("manifest_version") not in ((MANIFEST_VERSION,) if online else (None, MANIFEST_VERSION))):
+      data.get("manifest_version") not in ((MANIFEST_VERSION,) if online else (None, *CACHED_MANIFEST_VERSIONS))):
     raise ModelError("The model catalog targets a different runtime")
+  chronos_versions = (MANIFEST_VERSION,) if online else CACHED_MANIFEST_VERSIONS
   rows = {}
   for entry in data["models"]:
     if not isinstance(entry, dict):
@@ -137,14 +140,20 @@ def validate_manifest(data: object, *, online: bool = False) -> dict[str, dict]:
       if "artifact_sha256" not in artifact:
         continue
       size, chunks = artifact.get("artifact_size"), artifact.get("artifact_chunk_count")
-      chronos = (model_id == CHRONOS_ID and data.get("manifest_version") == MANIFEST_VERSION and
+      release = CHRONOS_RELEASES.get(model_id)
+      chronos = (release is not None and data.get("manifest_version") in chronos_versions and
                  artifact is entry and not variants and not runtime_artifacts and
                  entry.get("version") == "v16" and not entry.get("uses_external_gpu") and
-                 not entry.get("model_lab_eligible") and artifact["artifact_sha256"] == CHRONOS_SHA256 and
-                 size == CHRONOS_SIZE and chunks == 3 and artifact.get("artifact_format") == CHRONOS_FORMAT)
+                 not entry.get("model_lab_eligible") and artifact["artifact_sha256"] == release.sha256 and
+                 size == release.size and chunks == release.chunk_count and artifact.get("artifact_format") == CHRONOS_FORMAT)
+      road_context = (release is None and known is None and artifact is entry and not variants and not runtime_artifacts and
+                      data.get("manifest_version") in range(29, MANIFEST_VERSION + 1) and entry["version"] == "v16" and
+                      not entry.get("uses_external_gpu") and not entry.get("model_lab_eligible") and
+                      artifact.get("artifact_format") == ROAD_CONTEXT_FORMAT and type(size) is int and
+                      sum(WARP_PART_SIZES) < size <= sum(WARP_PART_SIZES) + 512 * 1024**2)
       if (not isinstance(artifact["artifact_sha256"], str) or not SHA.fullmatch(artifact["artifact_sha256"]) or
           type(size) is not int or not 0 < size <= MAX_ARTIFACT or type(chunks) is not int or not 0 <= chunks <= 99 or
-          (not chronos and (model_id == CHRONOS_ID or artifact.get("artifact_format") != ARTIFACT_ABI))):
+          (not (chronos or road_context) and (release is not None or artifact.get("artifact_format") != ARTIFACT_ABI))):
         raise ModelError("Invalid compiled artifact metadata")
     row = dict(entry)
     compatible = [artifact for artifact in runtime_artifacts if artifact["min_runner_revision"] <= MODEL_RUNNER_REVISION]
@@ -204,6 +213,7 @@ def catalog(root: Path = ROOT) -> dict[str, dict]:
     base.update(validate_manifest(read_json(root / "catalog.json")))
   except (OSError, ValueError, TypeError):
     pass
+  base[DEFAULT_SMALL]["name"] = BY_ID[DEFAULT_SMALL].name
   for mid, artifact in dom_laboratory_catalog().items():
     if mid in base and 'amd' not in base[mid].get('accelerator_artifacts', {}):
       base[mid] = {**base[mid], 'model_lab_eligible': True,
@@ -341,7 +351,10 @@ def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: b
   prefs = randomize_next_start(chestnut_available, root=root) if randomize else preferences(root)
   entries = catalog(root)
   small, big = prefs["small"], prefs["big"]
-  small_path = verified_artifact(small, entries, root)
+  # An older cached catalog and download must not take precedence over the
+  # bundled rebuild of the same Crumbly model.
+  retired_crumbly = small == DEFAULT_SMALL and entries[small].get("artifact_sha256") in RETIRED_CRUMBLY_SHA256
+  small_path = None if retired_crumbly else verified_artifact(small, entries, root)
   shipped = small == DEFAULT_SMALL and small_path is None
   if shipped:
     small_path = shipped_default()
@@ -350,7 +363,7 @@ def resolve_runtime(chestnut_available: bool, *, root: Path = ROOT, randomize: b
     shipped = True
     small_path = shipped_default()
   if small_path is None:
-    raise ModelError("Shipped Crumbly Cheddar is missing or corrupt; reinstall the validated model package")
+    raise ModelError("Shipped Scarab is missing or corrupt; reinstall the validated model package")
   big_path = verified_artifact(big, entries, root) if big not in ("", BUNDLED_CURRENT) and chestnut_available else None
   allow_big = chestnut_available and big_path is not None
   return RuntimeSelection(small, small_path, entries[small]["version"], big, big_path,
@@ -406,7 +419,7 @@ class ModelManager:
       job = read_json(self.root / ".download-job.json", 16384)
       if (job.get("schemaVersion") == 1 and isinstance(job.get("jobId"), str) and
           re.fullmatch(r"[0-9a-f]{32}", job["jobId"]) and job.get("state") in ("running", "completed", "failed", "interrupted") and
-          job.get("model") in ("", *catalog(self.root)) and isinstance(job.get("progress"), str) and
+          (job.get("model") == "" or job.get("model") in catalog(self.root)) and isinstance(job.get("progress"), str) and
           type(job.get("downloadAll")) is bool and type(job.get("cancelRequested")) is bool and
           job.get("variant", "standard") in ("standard", "amd")):
         return job
@@ -617,13 +630,27 @@ class ModelManager:
     return {"phase": phase, "model": model if model in catalog(self.root) else "", "received": whole("received"), "total": whole("total"),
             "rate": rate, "index": whole("index"), "count": whole("count"), "error": error}
 
-  def snapshot(self) -> dict:
+  def prepare_snapshot(self) -> tuple[bool, bool]:
+    # Read live transport state on its owning thread. These flags are display-only.
     with self.lock:
       self._refresh_if_needed()
+      parked = self.parked()
+      return parked, parked or (self.download_allowed is not None and self.download_allowed())
+
+  def snapshot(self) -> dict:
+    with self.lock:
+      return self.read_snapshot(*self.prepare_snapshot())
+
+  def read_snapshot(self, parked: bool, downloads: bool) -> dict:
+    with self.lock:
       from openpilot.starpilot.models.laboratory import configuration
-      entries, prefs = catalog(self.root), preferences(self.root)
-      parked, gpu = self.parked(), self.gpu_present()
-      downloads = parked or (self.download_allowed is not None and self.download_allowed())
+      # Reuse only the display metadata. Actions and artifact checks still read live state.
+      identities = MODEL_RUNNER_REVISION, tuple(_document_identity(path) for path in (CATALOG_PATH, self.root / "catalog.json", DOM_CATALOG_PATH))
+      if identities != getattr(self, "_display_identities", None):
+        self._display_entries = catalog(self.root)
+        self._display_identities = identities
+      entries, prefs = self._display_entries, preferences(self.root)
+      gpu = self.gpu_present()
       job = self._job_status()
       owner = self.jetlink_owner()
       jetlink = owner.snapshot()
@@ -638,6 +665,7 @@ class ModelManager:
         published = "artifact_sha256" in row
         models.append({"value": mid, "label": row["name"], "version": row["version"], "series": row.get("series", ""),
                        "released": row.get("released", ""), "communityFavorite": bool(row.get("community_favorite")),
+                       "upstreamMaster": row.get("op_master") is True,
                        "userFavorite": mid in prefs["userFavorites"], "blacklisted": mid in prefs["blacklistedModels"],
                        "installed": installed, "checking": checking,
                        "builtin": mid == DEFAULT_SMALL,
@@ -829,7 +857,15 @@ class ModelManager:
       raise ModelError("Model catalog is too large")
     data = json.loads(raw)
     validate_manifest(data, online=True)
-    atomic_json(self.root / "catalog.json", data)
+    path = self.root / "catalog.json"
+    # Replacing an identical file invalidates catalog and model-name caches in every process.
+    try:
+      if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_MANIFEST and path.read_bytes() == json.dumps(
+          data, ensure_ascii=False, allow_nan=False, sort_keys=True).encode():
+        return
+    except OSError:
+      pass
+    atomic_json(path, data)
 
   def _work(self, action: str, payload: dict, lock) -> None:
     failed = True

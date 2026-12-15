@@ -307,7 +307,7 @@ def test_sng_actual_stock_callers(candidate, software, aol, subaru_native_pair, 
           assert not safety.aol_get_permission_mask() if aol else True
         if tick < 50 or 110 <= tick < 140 or brake or reverse or temporary or not main:
           assert not any(address == 0x40 and bytes.fromhex(data)[4] == 5 for address, data, _bus, _accepted in emitted), (tick, emitted)
-      assert any(row['throttle'] == 5 for row in rows[80:100]), rows[75:100]
+      assert not any(row['throttle'] == 5 for row in rows), rows[75:100]
       assert any(row['speed'] > 0 for row in rows[100:110]), rows[98:110]
       assert all(not row['long'] for row in rows)
     finally:

@@ -135,7 +135,8 @@ class OnroadAlert:
 
 
 def is_lane_change_notice(alert: OnroadAlert) -> bool:
-  return (alert.alert_type in ("preLaneChangeLeft/warning", "preLaneChangeRight/warning", "laneChange/warning") and
+  return (alert.alert_type in ("preLaneChangeLeft/warning", "preLaneChangeRight/warning", "laneChange/warning",
+                               "turnLeft/info", "turnRight/info") and
           alert.size in (AlertSize.SMALL, AlertSize.MID) and not alert.critical and not alert.user_prompt and alert.visual_alert == 0)
 
 
@@ -261,6 +262,7 @@ class OnroadState:
   slc_offset_schedule: OffsetSchedule | None = None
   speed_display_offset_percent: float = 0.0
   horizon_layout: bool = False
+  resume_kph: float | None = None
 
   @property
   def display_speed_mps(self) -> float | None:
@@ -475,6 +477,7 @@ class OnroadInput:
 
   def _widgets_hidden(self, state: OnroadState) -> bool:
     return self.widgets_hidden is not None and self.widgets_hidden(state) is True
+    self.rail_target: Callable | None = None
 
   def _pending_context(self, state: OnroadState) -> tuple | None:
     obs = state.speed_limit
@@ -488,7 +491,8 @@ class OnroadInput:
         self.profile == Profile.COMPACT and (state.stock_cruise_active or state.stock_cruise_configured or
                                             state.reversing and state.appearance.camera_view != CameraViewChoice.NONE)):
       return None
-    return personality_bounds(self.profile, state)
+    bounds = personality_bounds(self.profile, state)
+    return self.rail_target(bounds) if self.rail_target else bounds
 
   def present(self, state: OnroadState) -> OnroadState:
     if self._prompt is not None and self._prompt != self._pending_context(state):

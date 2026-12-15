@@ -6,7 +6,7 @@ from openpilot.starpilot.ui.calibration_reset import calibration_reset
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.system.starport import head_unit_fixes
-from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsState, SettingLevel
+from openpilot.starpilot.ui.feature_settings_state import HEADING_PREFIX, FeatureRow, FeatureSettingsState, SettingLevel
 
 
 STARPORT_WIFI_KEY = "StarPortDedicatedWifi"
@@ -69,52 +69,46 @@ class DeviceSettingsOwner:
     held = "Park the vehicle to change this setting."
     rows = []
     status = self._starport_status()
-    if status is not None:
-      enabled, hevc = bool(status.get("dedicated_wifi_interface")), bool(status.get("allow_hevc"))
-      rows.append(FeatureRow(STARPORT_WIFI_KEY, "Stay on Wi-Fi", "On" if enabled else "Off", b"1" if enabled else b"0",
-                             ("Off", "On"), available=parked, reason=STARPORT_WIFI_DESCRIPTION if parked else held, default_value="On"))
-      rows.append(FeatureRow(STARPORT_HEVC_KEY, "Allow H.265 video", "On" if hevc else "Off", b"1" if hevc else b"0",
-                             ("Off", "On"), available=parked, reason=STARPORT_HEVC_DESCRIPTION if parked else held, default_value="Off"))
-      keyframe_test = bool(status.get("keyframe_test"))
-      rows.append(FeatureRow(STARPORT_KEYFRAME_TEST_KEY, "Keyframe-only video test", "On" if keyframe_test else "Off",
-                             b"1" if keyframe_test else b"0",
-                             ("Off", "On"), available=parked, reason=STARPORT_KEYFRAME_TEST_DESCRIPTION if parked else held,
-                             default_value="Off"))
-      tall_hevc = bool(status.get("tall_hevc"))
-      rows.append(FeatureRow(STARPORT_TALL_HEVC_KEY, "H.265 at 1080x1920", "On" if tall_hevc else "Off", b"1" if tall_hevc else b"0",
-                             ("Off", "On"), available=parked, reason=STARPORT_TALL_HEVC_DESCRIPTION if parked else held,
-                             default_value="Off"))
-      unacked_video = bool(status.get("unacked_video"))
-      rows.append(FeatureRow(STARPORT_UNACKED_VIDEO_KEY, "Unacknowledged video", "On" if unacked_video else "Off",
-                             b"1" if unacked_video else b"0",
-                             ("Off", "On"), available=parked, reason=STARPORT_UNACKED_VIDEO_DESCRIPTION if parked else held,
-                             default_value="Off"))
-      patient_tcp = bool(status.get("patient_tcp"))
-      rows.append(FeatureRow(STARPORT_PATIENT_TCP_KEY, "Wait longer for the adapter", "On" if patient_tcp else "Off",
-                             b"1" if patient_tcp else b"0",
-                             ("Off", "On"), available=parked, reason=STARPORT_PATIENT_TCP_DESCRIPTION if parked else held,
-                             default_value="Off"))
-      wired_handsfree = bool(status.get("wired_handsfree"))
-      rows.append(FeatureRow(STARPORT_WIRED_HANDSFREE_KEY, "Wired hands-free", "On" if wired_handsfree else "Off",
-                             b"1" if wired_handsfree else b"0",
-                             ("Off", "On"), available=parked, reason=STARPORT_WIRED_HANDSFREE_DESCRIPTION if parked else held,
-                             default_value="Off"))
-      usb_phone = bool(status.get("usb_phone"))
-      rows.append(FeatureRow(STARPORT_USB_PHONE_KEY, "Present as a phone over USB", "On" if usb_phone else "Off",
-                             b"1" if usb_phone else b"0",
-                             ("Off", "On"), available=parked, reason=STARPORT_USB_PHONE_DESCRIPTION if parked else held,
-                             default_value="Off"))
-      experiments = bool(status.get("head_unit_experiments"))
-      chosen = set(status.get("head_unit_experiment_rules") or ())
-      rows.append(FeatureRow(STARPORT_EXPERIMENTS_KEY, "Try experimental fixes", "On" if experiments else "Off",
-                             b"1" if experiments else b"0", ("Off", "On"), available=parked,
-                             reason=STARPORT_EXPERIMENTS_DESCRIPTION if parked else held, default_value="Off"))
-      for entry in head_unit_fixes.experimental_entries() if experiments else ():
-        on = entry["id"] in chosen
-        rows.append(FeatureRow(STARPORT_EXPERIMENT_PREFIX + entry["id"], entry["label"], "On" if on else "Off", b"1" if on else b"0",
-                               ("Off", "On"), available=parked, default_value="Off",
-                               reason=f"Experimental. {entry['evidence']} Applies from the next StarPort connection." if parked else held))
-    return tuple(rows) if status is not None else ()
+    if status is None:
+      return ()
+
+    def toggle(key, label, field, description, default="Off"):
+      on = bool(status.get(field))
+      rows.append(FeatureRow(key, label, "On" if on else "Off", b"1" if on else b"0", ("Off", "On"), available=parked,
+                             reason=description if parked else held, default_value=default))
+
+    def heading(key, label):
+      rows.append(FeatureRow(HEADING_PREFIX + key, label, ""))
+
+    fixes = head_unit_fixes.experimental_entries() if status.get("head_unit_experiments") else ()
+    chosen = set(status.get("head_unit_experiment_rules") or ())
+
+    def fix_rows(group):
+      for entry in fixes:
+        if entry["group"] == group:
+          on = entry["id"] in chosen
+          rows.append(FeatureRow(STARPORT_EXPERIMENT_PREFIX + entry["id"], entry["label"], "On" if on else "Off", b"1" if on else b"0",
+                                 ("Off", "On"), available=parked, default_value="Off",
+                                 reason=f"Experimental. {entry['evidence']} Applies from the next StarPort connection." if parked else held))
+
+    toggle(STARPORT_EXPERIMENTS_KEY, "Try experimental fixes", "head_unit_experiments", STARPORT_EXPERIMENTS_DESCRIPTION)
+    toggle(STARPORT_WIFI_KEY, "Stay on Wi-Fi", "dedicated_wifi_interface", STARPORT_WIFI_DESCRIPTION, default="On")
+    for group in ("GM", "Ford"):
+      if any(entry["group"] == group for entry in fixes):
+        heading("starport_experiments_" + group.lower(), group)
+        fix_rows(group)
+    heading("starport_polestar", "Polestar 2")
+    toggle(STARPORT_HEVC_KEY, "Allow H.265 video", "allow_hevc", STARPORT_HEVC_DESCRIPTION)
+    toggle(STARPORT_KEYFRAME_TEST_KEY, "Keyframe-only video test", "keyframe_test", STARPORT_KEYFRAME_TEST_DESCRIPTION)
+    toggle(STARPORT_TALL_HEVC_KEY, "H.265 at 1080x1920", "tall_hevc", STARPORT_TALL_HEVC_DESCRIPTION)
+    toggle(STARPORT_UNACKED_VIDEO_KEY, "Unacknowledged video", "unacked_video", STARPORT_UNACKED_VIDEO_DESCRIPTION)
+    heading("starport_usb", "Wired (USB) cars")
+    toggle(STARPORT_WIRED_HANDSFREE_KEY, "Wired hands-free", "wired_handsfree", STARPORT_WIRED_HANDSFREE_DESCRIPTION)
+    toggle(STARPORT_USB_PHONE_KEY, "Present as a phone over USB", "usb_phone", STARPORT_USB_PHONE_DESCRIPTION)
+    heading("starport_adapter", "Wireless adapters")
+    toggle(STARPORT_PATIENT_TCP_KEY, "Wait longer for the adapter", "patient_tcp", STARPORT_PATIENT_TCP_DESCRIPTION)
+    fix_rows("Adapters")
+    return tuple(rows)
 
   def _driver_monitoring_reset_allowed(self):
     return self.authorized() and not self.params.get_bool("IsDriverViewEnabled")

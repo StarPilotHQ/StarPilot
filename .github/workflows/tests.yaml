@@ -8,7 +8,6 @@ on:
       - Dom
       - StarPilot
       - stable
-      - testing
       - testingupstreamsync
       - dev
   pull_request:
@@ -47,7 +46,10 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - name: Validate published device build receipt
-      if: github.event_name == 'push' && (github.ref == 'refs/heads/Dom' || github.ref == 'refs/heads/StarPilot' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/dev')
+      if: >-
+        (github.event_name == 'push' && (github.ref == 'refs/heads/Dom' || github.ref == 'refs/heads/StarPilot' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/dev')) ||
+        (github.event_name == 'pull_request' && github.base_ref == 'stable') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/testing')
       run: python3 tools/ci/check_prebuilt_receipt.py --revision HEAD
     - name: Check shipped device runtime dependencies
       run: |

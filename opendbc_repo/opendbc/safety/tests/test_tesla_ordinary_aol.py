@@ -80,6 +80,29 @@ class TestTeslaOrdinaryAol(unittest.TestCase):
         self.feed(state=2, brake=True)
         self.assertFalse(self.lib.safety_tx_hook(positive))
 
+  def test_braking_keeps_only_existing_lateral_during_cruise_off(self):
+    for word in (2048, 2304, 3072, 3328):
+      with self.subTest(word=word):
+        self.start(word)
+        self.feed(state=0, brake=True)
+        self.assertEqual(self.permission(3), 0)
+        self.feed(state=2)
+        self.assertEqual(self.permission(3), 1)
+        self.feed(state=1, brake=True)
+        self.feed(state=0, brake=True)
+        self.assertEqual(self.permission(3), 0 if word & 1024 else 1)
+        self.feed(state=0, brake=True, eps=0)
+        self.assertEqual(self.permission(3), 0)
+        self.feed(state=0, brake=True)
+        self.assertEqual(self.permission(3), 0 if word & 1024 else 1)
+        self.feed(state=1)
+        self.assertEqual(self.permission(3), 0 if word & 1024 else 1)
+        self.feed(state=0, brake=True)
+        self.feed(state=0)
+        self.assertEqual(self.permission(3), 0)
+        self.feed(state=1)
+        self.assertEqual(self.permission(3), 0)
+
   def test_profile_must_be_exact_and_saved_aol_opt_in_is_required(self):
     for word in (2048 | 512, 2048 | 16, 2048 | 2, 2048 | 4096, 3072 | 512):
       self.assertEqual(self.lib.set_safety_hooks(10, word), -1)

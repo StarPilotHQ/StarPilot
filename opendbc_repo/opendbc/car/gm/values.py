@@ -1080,6 +1080,7 @@ def is_silverado_cc_stock_profile(cp):
 ORDINARY_CC_CAR = CC_GATEWAY_STOCK_CAR - {CAR.CHEVROLET_SILVERADO_CC}
 ORDINARY_CC_WORD = 0xC160
 VOLT_CAMERA_CC_WORD = 0xC164
+XT5_CC_WORD = 0xC165
 
 def is_ordinary_cc_stock_profile(cp):
   """Conventional cruise retains the stock owner when speed control is disabled."""
@@ -1126,7 +1127,8 @@ def is_ordinary_cc_profile(cp):
             cp.networkLocation == CarParams.NetworkLocation.gateway and cp.radarUnavailable and not cp.pcmCruise and
             not cp.alphaLongitudinalAvailable and not cp.passive and not cp.dashcamOnly and not cp.notCar and
             control_flags(cp) == int(GMFlags.CC_LONG) and len(configs) == 1 and
-            configs[0].safetyModel == CarParams.SafetyModel.gm and int(configs[0].safetyParam) == ORDINARY_CC_WORD)
+            configs[0].safetyModel == CarParams.SafetyModel.gm and
+            int(configs[0].safetyParam) == (XT5_CC_WORD if cp.carFingerprint == CAR.CADILLAC_XT5_CC else ORDINARY_CC_WORD))
   except (AttributeError, IndexError, TypeError, ValueError):
     return False
 

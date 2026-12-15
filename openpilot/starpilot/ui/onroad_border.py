@@ -35,10 +35,11 @@ def half_colors(state: OnroadState, time_s: float) -> tuple[rl.Color | None, rl.
   return color(signals.left_blindspot, signals.left_blinker), color(signals.right_blindspot, signals.right_blinker)
 
 
-def compact_border(document, road_width: int = 476) -> tuple[rl.Rectangle, int]:
+def compact_border(document) -> tuple[rl.Rectangle, int]:
   width = round(7 * document.get("borderWidth", 80) / 100)
   # Raylib extends the outline outward from this rectangle. Keep the entire arc inside the road viewport.
-  return rl.Rectangle(width, width, road_width - 2 * width, 240 - 2 * width), width
+  # Operation Redshift wraps the entire panel, including the floating rail.
+  return rl.Rectangle(width, width, 536 - 2 * width, 240 - 2 * width), width
 
 
 def compact_roundness(stroke: int) -> float:

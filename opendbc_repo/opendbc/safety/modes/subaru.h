@@ -179,8 +179,73 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
 }
 
 static bool subaru_early_global_torque = false;
+static bool subaru_alpha_long = false;
+#define MSG_SUBARU_ES_Brake 0x220U
+#define SUBARU_EARLY_TORQUE_WORD 8192U
+#define SUBARU_ALPHA_LONG_WORD (SUBARU_EARLY_TORQUE_WORD | 2U)
+
+#ifdef ALLOW_DEBUG
+#include "opendbc/safety/modes/subaru_alpha_limits.h"
+
+// Use the existing Gen1 wheel-speed RX check and sample owned by this mode.
+static bool subaru_long_current_limits(const struct SubaruLongSpeedBand *bands, size_t count,
+                                       uint32_t freshness_budget_us, struct SubaruLongCommandLimits *limits) {
+  if (!subaru_early_global_torque || vehicle_speed.min < 0 || vehicle_speed.max > UINT16_MAX) {
+    return false;
+  }
+  for (int i = 0; i < current_safety_config.rx_checks_len; ++i) {
+    const RxStatus *status = &rx_status[i];
+    const CanMsgCheck *check = &current_safety_config.rx_checks[i].msg[status->index];
+    if (check->addr == MSG_SUBARU_Wheel_Speeds && check->bus == SUBARU_MAIN_BUS) {
+      bool valid = status->msg_seen && status->valid_checksum && status->valid_quality_flag &&
+                   !status->lagging && status->wrong_counters == 0;
+      uint32_t age = safety_get_ts_elapsed(microsecond_timer_get(), status->last_timestamp);
+      return subaru_long_speed_limits(bands, count, (uint16_t)vehicle_speed.min, (uint16_t)vehicle_speed.max,
+                                      valid, age, freshness_budget_us, limits);
+    }
+  }
+  return false;
+}
+
+static const struct SubaruLongSpeedBand subaru_alpha_speed_bands[] = {
+  {UINT16_MAX, {808U, 3400U, 600U, 3600U}},
+};
+#define SUBARU_ALPHA_SPEED_FRESHNESS_US 60000U
+#endif
+
+static bool subaru_alpha_long_tx(const CANPacket_t *msg) {
+  bool allowed = false;
+#ifdef ALLOW_DEBUG
+  struct SubaruLongCommandLimits limits;
+  const bool active_allowed = aol_rx_healthy() && get_longitudinal_allowed() && !brake_pressed &&
+    subaru_long_current_limits(subaru_alpha_speed_bands, sizeof(subaru_alpha_speed_bands) / sizeof(subaru_alpha_speed_bands[0]),
+                              SUBARU_ALPHA_SPEED_FRESHNESS_US, &limits);
+  const unsigned int raw = GET_BYTES_LE(msg, 2, 2);
+  if (subaru_get_checksum(msg) == subaru_compute_checksum(msg)) {
+    if (msg->addr == MSG_SUBARU_ES_Brake) {
+      allowed = (raw == 0U) || (active_allowed && raw <= limits.brake_max);
+    } else if (msg->addr == MSG_SUBARU_ES_Distance) {
+      const unsigned int throttle = raw & 0x1FFFU;
+      const bool cancel = GET_BIT(msg, 56U);
+      allowed = (throttle == 1818U) ||
+                (!cancel && active_allowed && throttle >= limits.throttle_min && throttle <= limits.throttle_max);
+    } else if (msg->addr == MSG_SUBARU_ES_Status) {
+      const unsigned int rpm = raw & 0x1FFFU;
+      allowed = (rpm == 0U) || (active_allowed && rpm <= limits.rpm_max);
+    }
+  }
+#else
+  (void)msg;
+#endif
+  return allowed;
+}
 
 static bool subaru_tx_hook(const CANPacket_t *msg) {
+  if (subaru_alpha_long && (msg->addr == MSG_SUBARU_ES_Brake || msg->addr == MSG_SUBARU_ES_Distance ||
+                            msg->addr == MSG_SUBARU_ES_Status)) {
+    return subaru_alpha_long_tx(msg);
+  }
+
   const TorqueSteeringLimits SUBARU_STEERING_LIMITS      = SUBARU_STEERING_LIMITS_GENERATOR(2047, 50, 70);
   const TorqueSteeringLimits SUBARU_EARLY_GLOBAL_STEERING_LIMITS = SUBARU_STEERING_LIMITS_GENERATOR(3071, 50, 70);
   const TorqueSteeringLimits SUBARU_GEN2_STEERING_LIMITS = SUBARU_STEERING_LIMITS_GENERATOR(1000, 40, 40);
@@ -292,10 +357,15 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
 }
 
 static safety_config subaru_init(uint16_t raw_param) {
-  const bool early_global_bit = GET_FLAG(raw_param, 8192U);
-  subaru_early_global_torque = ((raw_param == 8192U) || (raw_param == 8200U)) &&
-    (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U));
-  uint16_t param = subaru_early_global_torque ? (raw_param & ~8192U) : raw_param;
+  const bool early_global_bit = GET_FLAG(raw_param, SUBARU_EARLY_TORQUE_WORD);
+#ifdef ALLOW_DEBUG
+  subaru_alpha_long = (raw_param == SUBARU_ALPHA_LONG_WORD) && ((unsigned int)alternative_experience == 0U);
+#else
+  subaru_alpha_long = false;
+#endif
+  subaru_early_global_torque = subaru_alpha_long || (((raw_param == 8192U) || (raw_param == 8200U)) &&
+    (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U)));
+  uint16_t param = subaru_alpha_long ? 0U : (subaru_early_global_torque ? (raw_param & ~SUBARU_EARLY_TORQUE_WORD) : raw_param);
   const bool impreza_main = (param == 4096U) || (param == 4104U) || (param == 4608U) || (param == 4616U);
   if (impreza_main) {
     param &= ~4096U;
@@ -493,7 +563,14 @@ static safety_config subaru_init(uint16_t raw_param) {
     if (!subaru_aol_main_arm) {
       rx_count--;
     }
-    ret = subaru_sng_enabled ? (subaru_software_enabled ?
+    static const CanMsg SUBARU_ALPHA_TX_MSGS[] = {
+      SUBARU_BASE_TX_MSGS(SUBARU_MAIN_BUS, MSG_SUBARU_ES_LKAS)
+      {MSG_SUBARU_ES_Distance, SUBARU_MAIN_BUS, 8, .check_relay = true},
+      {MSG_SUBARU_ES_Brake, SUBARU_MAIN_BUS, 8, .check_relay = true},
+      {MSG_SUBARU_ES_Status, SUBARU_MAIN_BUS, 8, .check_relay = true},
+    };
+    ret = subaru_alpha_long ? BUILD_SAFETY_CFG(subaru_rx_workspace, SUBARU_ALPHA_TX_MSGS) :
+      subaru_sng_enabled ? (subaru_software_enabled ?
       BUILD_SAFETY_CFG(subaru_rx_workspace, SUBARU_SNG_SOFTWARE_TX_MSGS) : BUILD_SAFETY_CFG(subaru_rx_workspace, SUBARU_SNG_TX_MSGS)) :
       subaru_software_enabled ? BUILD_SAFETY_CFG(subaru_rx_workspace, SUBARU_SOFTWARE_TX_MSGS) :
                                    BUILD_SAFETY_CFG(subaru_rx_workspace, SUBARU_TX_MSGS);

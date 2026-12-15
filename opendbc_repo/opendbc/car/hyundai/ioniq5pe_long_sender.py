@@ -115,6 +115,16 @@ def _create_ccnc_adrv_message(car_fingerprint, address: int, bus: int, counter: 
   d[1] = (crc >> 8) & 0xFF
   return CanData(address, bytes(d), bus)
 
+def create_wind_cluster_keepalive(CAN, counter: int) -> CanData:
+  # Factory Wind standby matches the Ioniq 5 PE cluster packet exactly.
+  return _create_ccnc_adrv_message(CAR.HYUNDAI_IONIQ_5_PE, 0x1E0, CAN.ECAN, counter)
+
+
+def create_wind_adrv_keepalives(CAN, frame: int) -> list[CanData]:
+  return [_create_ccnc_adrv_message(CAR.HYUNDAI_IONIQ_5_PE, address, CAN.ECAN, frame // 20)
+          for address in (0x345, 0x38C)] if frame % 20 == 0 else []
+
+
 def _set_ccnc_message_signals(packer, message_name: str, dat: bytearray, values: dict) -> None:
   dbc_msg = packer.dbc.name_to_msg[message_name]
   for name, value in values.items():

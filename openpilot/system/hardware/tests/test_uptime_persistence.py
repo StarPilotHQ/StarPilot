@@ -41,7 +41,7 @@ def test_uptime_disk_persistence_cannot_hold_temperature_updates(monkeypatch, te
                    "selfdriveState": SimpleNamespace(enabled=False), "chestnutState": None}
       self.updated = dict.fromkeys(self.data, True)
       self.alive = {"chestnutState": False, "gpsLocationExternal": False}
-      self.valid = {"chestnutState": False}
+      self.valid = {"chestnutState": False, "pandaStates": True}
       self.recv_time = {"pandaStates": 100.}
 
     def __getitem__(self, key):
@@ -64,7 +64,7 @@ def test_uptime_disk_persistence_cannot_hold_temperature_updates(monkeypatch, te
     return SimpleNamespace(deviceState=None, to_dict=dict)
   monkeypatch.setattr(hardwared, "Params", SavedParams)
   monkeypatch.setattr(hardwared, "HARDWARE", hardware)
-  monkeypatch.setattr(hardwared, "PC", True)
+  monkeypatch.setattr(hardwared, "COMMA_HARDWARE", False)
   monkeypatch.setattr(hardwared, "DriveStateOwner", lambda *args: SimpleNamespace(snapshot=lambda: SimpleNamespace(mode=hardwared.Mode.AUTO)))
   monkeypatch.setattr(hardwared, "starpilot_storage_root", lambda: Path("/unused"))
   monkeypatch.setattr(hardwared, "LinuxSystemStats", lambda: SimpleNamespace(memory_usage_percent=lambda: 50., cpu_usage_percent=lambda: [10.]))

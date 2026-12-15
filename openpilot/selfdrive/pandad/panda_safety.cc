@@ -75,7 +75,7 @@ bool PandaSafety::setSafetyMode(const std::string &params_string) {
   auto safety_configs = car_params.getSafetyConfigs();
   uint16_t alternative_experience = car_params.getAlternativeExperience();
   const bool pedal = car_params.getBrand() == "tesla" && car_params.getCarFingerprint() == "TESLA_MODEL_S_PREAP" &&
-    car_params.getOpenpilotLongitudinalControl();
+    car_params.getOpenpilotLongitudinalControl() && !preap_no_pedal_startup(car_params);
   std::optional<PreapPedalWords> pedal_words;
   std::string pedal_capsule;
   if (pedal) {

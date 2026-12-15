@@ -18,6 +18,8 @@ from capnp.lib.capnp import _DynamicStructReader
 from openpilot.starpilot.galaxy.access import AccessStatus, GalaxyAccessOwner
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice, OnroadAppearance, onroad_appearance
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION, home_description
+from openpilot.starpilot.conditional_mode.curve import CRUISING_SPEED_MPS
+from openpilot.starpilot.model_geometry import road_curvature
 from openpilot.starpilot.curve_speed.status import CurvatureDisplay, observation as curve_observation
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.conditional_mode.manual import TRAFFIC_MODE_ACTION, read_button_map
@@ -53,12 +55,12 @@ from openpilot.starpilot.ui.unified_speed_presentation import (displayed_adjuste
                                                               positive, retaining_limit)
 from openpilot.starpilot.ui.onroad_stopped_timer import StoppedTimer
 from openpilot.starpilot.speed_limits.vision.stop_observation import StopConfirmation
-from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert
+from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert, turn_notice
 from openpilot.starpilot.ui.onroad_camera import ReverseDriverCamera
 from openpilot.starpilot.ui.navigation_state import navigation_display, official_navigation_display
 from openpilot.starpilot.ui.settings_state import Destination, DestinationAvailability, SettingsState
 from openpilot.starpilot.ui.shell import ShellMode, ShellSnapshot
-from openpilot.starpilot.ui.software_state import DownloadLabel, SoftwareRequest, SoftwareState
+from openpilot.starpilot.ui.software_state import SoftwareRequest, SoftwareState
 from openpilot.starpilot.ui.toggles_state import Personality, ToggleKey, TogglesState
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.speed_limits import offset_document
@@ -336,6 +338,7 @@ class RuntimeSnapshotAdapter:
                mono_clock: Callable[[], int] = time.monotonic_ns,
                boot_clock: Callable[[], int] = _boot_time_ns):
     self.ui_state = ui_state
+    self.software_update = None
     self.galaxy_access = galaxy_access
     self.bluetooth_powered = bluetooth_powered
     self.home_stats = home_stats
@@ -354,6 +357,8 @@ class RuntimeSnapshotAdapter:
     self._last_aol = None
     self._initial_steering = False
     self._last_cruise = None
+    self._stock_resume_drive: tuple[int, int] | None = None
+    self._stock_resume_kph: float | None = None
     self._initial_gas = False
     self._conditional_choice: ModeChoice | None = None
     self._saved_e2e: bool | None = None
@@ -364,6 +369,10 @@ class RuntimeSnapshotAdapter:
     self._traffic = TrafficDisplayProjector()
     self._switchback = SwitchbackStatusOwner()
     self._curve_curvature = CurvatureDisplay()
+    self._manual_curve_stamp: tuple[int, int] | None = None
+    self._manual_curve_ahead = False
+    self._preview_lead = None
+    self._lead_candidate = None
     self._traffic_settings = ConditionalSettingsOwner(ui_state.params)
     self._traffic_context_ns: int | None = None
     self._traffic_map_fingerprint: str | None = None
@@ -373,6 +382,7 @@ class RuntimeSnapshotAdapter:
     self._slowdown_since = None
     self._slowdown_last = None
     self._drive_mode_notice = DriveModeNotice(ui_state.params)
+    self._turn_notice = None
     self._stopped_timer = StoppedTimer()
     self._replay_stopped_history = False
     self._developer_metrics = DeveloperMetrics()
@@ -681,6 +691,16 @@ class RuntimeSnapshotAdapter:
     stock_cruise = bool(display_car_valid and
                         bool(getattr(getattr(display_car, "cruiseState", None), "enabled", False)) and
                         cp is not None and not cp.openpilotLongitudinalControl)
+    # Some factory cruise systems publish 255 on CANCEL, then restore the same SET on RES.
+    factory_ready = (display_car_valid and cp is not None and cp.pcmCruise and not cp.openpilotLongitudinalControl
+                     and getattr(display_car.cruiseState, 'available', False)
+                     and str(getattr(display_car, 'gearShifter', '')) not in ('park', 'reverse'))
+    if drive_key != self._stock_resume_drive or not factory_ready:
+      self._stock_resume_kph = None
+    self._stock_resume_drive = drive_key
+    if factory_ready and stock_cruise and cruise is not None:
+      self._stock_resume_kph = cruise
+    resume_kph = self._stock_resume_kph if factory_ready and not stock_cruise and cluster_cruise == 255 else None
     show_slc = slc is not None and (slc.enabled or slc.displayOnly)
     observation = speed_limit_from_message(slc) if show_slc else SpeedLimitObservation()
     if slc is None and started:
@@ -861,9 +881,19 @@ class RuntimeSnapshotAdapter:
       drive_mode_source, display_car, cp=cp, drive_frame=after,
       event_ns=int(sm.logMonoTime['starpilotCarState']) if drive_mode_source is not None else 0, now_ns=now_ns,
       native_alert=alert, traffic_active=bool(traffic is not None and traffic.state == 'active'))
+    previous_turn, self._turn_notice = self._turn_notice, None
+    if (stopped_timer_profile == "compact" and known_axes and aol_active and not display_long_active
+        and not getattr(display_selfdrive, 'enabled', True) and alert.size == AlertSize.NONE
+        and (getattr(display_car, 'leftBlinker', False) or getattr(display_car, 'rightBlinker', False))):
+      previous = previous_turn[1] if previous_turn and previous_turn[0] == drive_key else ''
+      alert = turn_notice(display_car, display_model, previous)
+      if alert.size != AlertSize.NONE:
+        self._turn_notice = drive_key, alert.alert_type
     display_choice = conditional.choice if replay is not None and self._conditional_choice is None and conditional else self._conditional_choice
     e2e_mode = observed_experimental and display_choice in (None, ModeChoice.STOCK)
     e2e_preview_slowdown = None
+    candidate, self._lead_candidate = self._lead_candidate, None
+    waiting_for_plan = False
     if e2e_mode and not display_long_active and ui.has_longitudinal_control and display_car_valid:
       model_action = getattr(display_model, 'action', None)
       if getattr(model_action, 'shouldStop', False):
@@ -874,13 +904,63 @@ class RuntimeSnapshotAdapter:
         plan_target = getattr(display_plan, 'aTarget', 0.0) if paired_plan else 0.0
         source = getattr(display_plan, 'longitudinalPlanSource', None) if paired_plan else None
         model_target = getattr(model_action, 'desiredAcceleration', 0.0)
-        if math.isfinite(plan_target) and plan_target < -0.15 and source in ('lead0', 'lead1') and display_lead:
+        lead_target = getattr(display_plan, 'aTarget', 0.0)
+        braking_for_lead = (display_lead and math.isfinite(lead_target) and lead_target < -0.15 and
+                            getattr(display_plan, 'longitudinalPlanSource', None) in ('lead0', 'lead1'))
+        # A new model sample can arrive one frame ahead of the matching plan.
+        waiting_for_plan = (braking_for_lead and display_model is not None and
+                            0 < sm.logMonoTime['modelV2'] - getattr(display_plan, 'modelMonoTime', 0) <= 100_000_000)
+        # While fully disengaged, reject isolated one-plan lead spikes. Rendering
+        # the same plan twice is not confirmation. AOL and override stay immediate.
+        confirmed = True
+        if (braking_for_lead and known_axes and not display_lat_active and not getattr(display_selfdrive, 'enabled', True)
+            and (paired_plan or waiting_for_plan) and alert.size != AlertSize.FULL):
+          stamp = sm.logMonoTime['longitudinalPlan']
+          confirmed = (candidate is not None and candidate[0] == drive_key and 0 < stamp - candidate[1] <= 100_000_000
+                       or self._preview_lead is not None and self._preview_lead[0] == drive_key
+                       and 0 <= now_ns - self._preview_lead[1] < 100_000_000)
+          if current_message(sm, 'longitudinalPlan', now_ns, after_frame=after) is not None:
+            self._lead_candidate = drive_key, stamp
+          else:
+            confirmed = False
+        override_plan = (longitudinal_overridden and display_model is not None and display_lead
+                         and current_message(sm, 'longitudinalPlan', now_ns, after_frame=after) is not None)
+        if braking_for_lead and confirmed and (paired_plan or override_plan):
           e2e_preview_slowdown = "Lead vehicle"
-        elif (math.isfinite(plan_target) and plan_target < -0.15 and source == 'cruise' and
-              curve is not None and curve.applied and curve.controlling):
+        elif curve is not None and (
+            (math.isfinite(plan_target) and plan_target < -0.15 and source == 'cruise' and curve.applied and curve.controlling)
+            or (curve.configured and curve.candidate_mps is not None and raw_speed is not None
+                and curve.candidate_mps + 0.5 < min(raw_speed, cruise / 3.6 if cruise is not None else math.inf))
+        ):
           e2e_preview_slowdown = "Curve"
         elif math.isfinite(model_target) and model_target < -0.15:
           e2e_preview_slowdown = "Slowing"
+    # SET speed and controller selection can both be absent before first engagement.
+    if (known_axes and not display_lat_active and not display_long_active and not display_selfdrive.enabled
+        and not timer_reverse and display_model is not None and raw_speed is not None and raw_speed > CRUISING_SPEED_MPS
+        and not getattr(display_car, 'leftBlinker', False) and not getattr(display_car, 'rightBlinker', False)
+        and not getattr(getattr(display_model, 'action', None), 'shouldStop', False)
+        and e2e_preview_slowdown in (None, 'Slowing')):
+      stamp = (after, int(sm.logMonoTime['modelV2']))
+      if stamp != self._manual_curve_stamp:
+        geometry = road_curvature(display_model, raw_speed)
+        self._manual_curve_ahead = geometry is not None and abs(geometry[0]) * raw_speed**2 > 1.0
+        self._manual_curve_stamp = stamp
+      if self._manual_curve_ahead:
+        e2e_preview_slowdown = 'Curve'
+    # Only confirmed preview leads start or renew the hold. A fresh, still-braking
+    # plan can bridge the gap to the next model/plan pair even with cruise and AOL off.
+    previous_lead, self._preview_lead = self._preview_lead, None
+    if (known_axes and not getattr(display_selfdrive, 'enabled', True) and alert.size != AlertSize.FULL
+        and (e2e_preview_slowdown in ("Lead vehicle", "Slowing") or (waiting_for_plan and e2e_preview_slowdown is None))
+        and current_message(sm, 'longitudinalPlan', now_ns, after_frame=after) is not None):
+      if e2e_preview_slowdown == "Lead vehicle":
+        self._preview_lead = drive_key, now_ns
+      elif (previous_lead is not None and previous_lead[0] == drive_key
+            and 0 <= now_ns - previous_lead[1] < 250_000_000
+            and (e2e_preview_slowdown == "Slowing" or now_ns > previous_lead[1])):
+        e2e_preview_slowdown = "Lead vehicle"
+        self._preview_lead = previous_lead
     e2e_slowdown = None
     if (e2e_mode and
         display_long_active and not longitudinal_overridden and display_plan is not None):
@@ -920,7 +1000,7 @@ class RuntimeSnapshotAdapter:
       sm.logMonoTime['longitudinalPlan'] == sm.logMonoTime['starpilotLongitudinalPlan'])
     onroad = OnroadState(weather_location=weather_location, developer_metrics=developer_metrics, stop_sign_observed_ns=stop_observed_ns,
                          engaged=display_lat_active or display_long_active or longitudinal_overridden, camera_available=started,
-                         speed_mps=raw_speed, cruise_kph=cruise, speed_limit=observation,
+                         speed_mps=raw_speed, cruise_kph=cruise, resume_kph=resume_kph, speed_limit=observation,
                          speed_display_offset_percent=self._customization_value.get("speedDisplayOffset", 0.),
                          appearance=self._appearance_value, customization=self._customization_value,
                          alert=alert, metric=bool(ui.is_metric), slc_offset_schedule=self._slc_offset_schedule,
@@ -1067,37 +1147,14 @@ class RuntimeSnapshotAdapter:
                                galaxy_status=galaxy_status, galaxy_local_only=self.galaxy_access is not None,
                                offroad=confirmed_offroad,
                                available_actions=frozenset(device_actions))
-    updater_state = _text(params, "UpdaterState")
-    fast = params.get('UpdaterFastState')
-    fast = fast if isinstance(fast, dict) else {}
-    checking_metadata = fast.get('check', {}).get('state') == 'checking'
-    background = fast.get('background') and updater_state in ('downloading...', 'finalizing update...')
-    available = _flag(params, "UpdaterFetchAvailable")
-    status = "updater status unavailable" if not updater_state else updater_state if updater_state != "idle" else (
-      "update available" if available else "up to date, last checked " + ("previously" if _text(params, "LastUpdateTime") else "never"))
-    if updater_state == "idle" and _text(params, "UpdateFailedCount", "0") not in ("", "0"):
-      error = _text(params, "LastUpdateException", "Updater reported a failure")[:4096]
-      status = "Update failed: " + " ".join(error.split())
-    software_actions: set[SoftwareRequest] = set()
-    if confirmed_offroad:
-      software_actions.update((SoftwareRequest.OPEN_UNINSTALL_CONFIRMATION, SoftwareRequest.OPEN_ERROR_LOG))
-      if updater_state == "idle":
-        software_actions.update((SoftwareRequest.FAST_UPDATE, SoftwareRequest.ROLLBACK))
-        software_actions.add(SoftwareRequest.DOWNLOAD_UPDATE if available else SoftwareRequest.CHECK_FOR_UPDATES)
-      elif background and not checking_metadata:
-        software_actions.add(SoftwareRequest.CHECK_FOR_UPDATES)
-      if checking_metadata:
-        software_actions.discard(SoftwareRequest.CHECK_FOR_UPDATES)
-        software_actions.discard(SoftwareRequest.DOWNLOAD_UPDATE)
-      if not _flag(params, "IsTestedBranch") and _text(params, "UpdaterAvailableBranches"):
-        software_actions.add(SoftwareRequest.OPEN_BRANCH_CHOOSER)
-    software = SoftwareState(current_version=home_description(_text(params, "UpdaterCurrentDescription")),
-                             automatic_updates=(None if _text(params, "DisableUpdates") == "" else
-                                                not _flag(params, "DisableUpdates")),
-                             download_status=status,
-                             download_label=DownloadLabel.DOWNLOAD if available and updater_state == "idle" else DownloadLabel.CHECK,
-                             target_branch=_text(params, "UpdaterTargetBranch"),
-                             available_actions=frozenset(software_actions))
+    software = SoftwareState(current_version=home_description(_text(params, 'UpdaterCurrentDescription')),
+                             automatic_updates=None, download_status='Updater status unavailable',
+                             available_actions=frozenset((SoftwareRequest.OPEN_UNINSTALL_CONFIRMATION, SoftwareRequest.OPEN_ERROR_LOG))
+                             if confirmed_offroad else frozenset())
+    if mode == ShellMode.SETTINGS and selected == Destination.SOFTWARE and self.software_update is not None:
+      self.software_update.refresh()
+      software = self.software_update.view_state(software.current_version, offroad=confirmed_offroad,
+                                                 branch_locked=_flag(params, 'IsTestedBranch'))
     toggles = TogglesState(enabled=_flag(params, "OpenpilotEnabledToggle"),
                            experimental=experimental, disengage_accelerator=_flag(params, "DisengageOnAccelerator"),
                            lane_departure=_flag(params, "IsLdwEnabled"),

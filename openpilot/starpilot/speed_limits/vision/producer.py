@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from functools import partial
 
 import math
@@ -13,7 +14,7 @@ import numpy as np
 
 from openpilot.common.constants import CV
 from openpilot.starpilot.speed_limits.vision.model import cv2
-from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignModelCore as VisionModelCore
+from openpilot.starpilot.speed_limits.vision.dsp_signs import AcceleratedSignCore as VisionModelCore
 from openpilot.starpilot.speed_limits.vision.stop_observation import StopEvidence, StopBox, STOP_MAX_AGE_NS
 from openpilot.starpilot.speed_limits.vision.observation import MODEL_ID, MAX_FRAME_AGE_NS, MAX_RESULT_AGE_NS, MAX_PAIR_SKEW_NS, clock_pair_ns
 from openpilot.starpilot.spot_monitor.preferences import enabled as vasm_enabled
@@ -27,6 +28,8 @@ COEXISTENCE_INTERVAL_NS = 800_000_000
 COEXISTENCE_FOLLOWUP_INTERVAL_NS = 400_000_000
 # Retain a cooldown even when processing reaches the result-age budget.
 BUSY_INFERENCE_INTERVAL_NS = MAX_RESULT_AGE_NS * 3 // 2
+DSP_RETRY_MIN_PROCESSING_NS = 550_000_000
+DSP_RETRY_TARGET_NS = 1_350_000_000
 
 
 def _requested_tasks(params) -> tuple[bool, bool]:
@@ -47,6 +50,18 @@ def _inference_interval_ns(processing_interval_ns: int, last_detection_ns: int, 
     floor = COEXISTENCE_FOLLOWUP_INTERVAL_NS if followup else COEXISTENCE_INTERVAL_NS
     return max(interval, floor)
   return interval
+
+
+def _processing_cooldown_ns(processing_ns: int, admission_ns: int, repay_at_ns: int,
+                            *, dsp_followup: bool = False) -> tuple[int, int]:
+  interval = min(BUSY_INFERENCE_INTERVAL_NS, processing_ns * 5 // 2)
+  if repay_at_ns:
+    return min(BUSY_INFERENCE_INTERVAL_NS, interval + max(0, repay_at_ns - admission_ns)), 0
+  retry = max(min(DSP_RETRY_TARGET_NS, processing_ns * 8 // 5), processing_ns + FOLLOWUP_INFERENCE_INTERVAL_NS)
+  if dsp_followup and processing_ns >= DSP_RETRY_MIN_PROCESSING_NS and retry < interval:
+    # Take a second look while the sign is visible and pay back the saved wait after it.
+    return retry, admission_ns + interval
+  return interval, 0
 
 
 def _configure_process() -> None:
@@ -111,9 +126,9 @@ def _convert_camera_buffer(info) -> tuple[np.ndarray, int, int] | None:
   if cv2 is None:
     return None
   buffer, eof_boot_ns, frame_id, stride, width, height, uv_offset = info
-  # VisionBuf borrows client-owned shared memory. Copy before another receive
-  # or reconnect; only the owned array is used for conversion and inference.
-  raw = np.frombuffer(buffer.data, dtype=np.uint8).copy()
+  # VisionBuf borrows client-owned shared memory, valid until the next receive or reconnect. The conversion reads
+  # it straight from there into an owned frame, the only array inference sees, so no copy of the buffer is made.
+  raw = np.frombuffer(buffer.data, dtype=np.uint8)
   required = uv_offset + stride * (height // 2)
   if raw.size < required:
     return None
@@ -190,6 +205,11 @@ def _publish_ready_stop(pm, sm, params, stops, *, session, stream, is_metric, of
 
 
 def main() -> None:
+  with ExitStack() as cleanup:
+    _run(cleanup)
+
+
+def _run(cleanup: ExitStack) -> None:
   import openpilot.cereal.messaging as messaging
   from openpilot.cereal.visionipc import VisionStreamType
   from msgq.visionipc import VisionIpcClient
@@ -212,6 +232,8 @@ def main() -> None:
       cv2.setNumThreads(1)
     is_metric = params.get_bool('IsMetric')
     core = VisionModelCore(is_metric=is_metric, speed_enabled=tasks[0])
+    if (close := getattr(core, 'close', None)) is not None:
+      cleanup.callback(close)
     core.set_coexistence(coexistence)
   except Exception as error:
     cloudlog.error('vision SLC model unavailable: %s', error)
@@ -223,6 +245,7 @@ def main() -> None:
   last_result_observed_ns = 0
   last_result_valid_until_ns = 0
   processing_interval_ns = 0
+  repay_at_ns = 0
   last_placement_check = -2.0
   last_clock_offset_ns = None
   model_paused = False
@@ -241,6 +264,8 @@ def main() -> None:
             core.set_speed_enabled(tasks[0])
           except Exception as error:
             cloudlog.error('vision SLC model unavailable: %s', error)
+            if (close := getattr(core, 'close', None)) is not None:
+              close()
             core = None
           else:
             core.reset()
@@ -250,7 +275,7 @@ def main() -> None:
         last_result = last_stop_sample = None
         last_result_session = ''
         last_result_observed_ns = last_result_valid_until_ns = 0
-        last_inference_ns = processing_interval_ns = 0
+        last_inference_ns = processing_interval_ns = repay_at_ns = 0
         last_clock_offset_ns = None
         _send(pm, session=session, status='unknown', stream=stream)
     if core is None:
@@ -308,7 +333,7 @@ def main() -> None:
         cloudlog.event('vision.session_reset', reason='camera_reconnect',
                        session=session, stream=stream)
         last_inference_ns = 0
-        processing_interval_ns = 0
+        processing_interval_ns = repay_at_ns = 0
         last_clock_offset_ns = None
         client.connect(False)
         if not client.is_connected():
@@ -412,7 +437,7 @@ def main() -> None:
         cloudlog.event('vision.session_reset', reason='clock_offset_changed',
                        session=session, stream=stream)
         last_inference_ns = 0
-        processing_interval_ns = 0
+        processing_interval_ns = repay_at_ns = 0
       last_clock_offset_ns = offset_ns
       inference_interval_ns = _inference_interval_ns(processing_interval_ns, int(core.last_detection_at * 1e9), pair[0],
                                                    coexistence=coexistence)
@@ -438,16 +463,19 @@ def main() -> None:
         cloudlog.error('vision SLC inference unavailable: %s', error)
         _send(pm, session=session, status='unavailable', stream=stream)
         client = None
+        if (close := getattr(core, 'close', None)) is not None:
+          close()
         core = None
         continue
       sm.update(0)
       observed_pair = clock_pair_ns()
+      repay = repay_at_ns
       if observed_pair is not None:
         processing_ns = observed_pair[0] - last_inference_ns
         if processing_ns >= 0:
           # Original Dom processing-cost cooldown: keep slow CPU inference from
           # immediately starting another pass, including after stale rejection.
-          processing_interval_ns = min(BUSY_INFERENCE_INTERVAL_NS, processing_ns * 5 // 2)
+          processing_interval_ns, repay_at_ns = _processing_cooldown_ns(processing_ns, last_inference_ns, repay)
       if params.get_bool('IsMetric') != is_metric:
         continue
       if (observed_pair is None or
@@ -475,6 +503,10 @@ def main() -> None:
       # A confirmed sign remains the known road limit after it leaves view.
       # Keep its actual support time separate from this fresh camera heartbeat.
       sign_observed_ns = int(core.last_published_support_at * 1e9) if result is not None else source_observed_ns
+      if (not repay and processing_ns >= 0 and getattr(core, 'last_inference_used_dsp', False) is True and
+          (result is None or sign_observed_ns + 1_000 < source_observed_ns)):
+        processing_interval_ns, repay_at_ns = _processing_cooldown_ns(
+          processing_ns, last_inference_ns, repay, dsp_followup=True)
       _send(pm, session=session, status='valid' if result is not None else 'unknown', stream=stream,
             observed_ns=sign_observed_ns, eof_boot_ns=eof_boot_ns, frame_id=frame_id, result=result,
             valid_until_ns=source_observed_ns + MAX_RESULT_AGE_NS, is_metric=is_metric, stop_sample=last_stop_sample)

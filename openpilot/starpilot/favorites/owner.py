@@ -112,7 +112,7 @@ class FavoritesOwner:
     return FavoriteSnapshot(tuple(slots), tuple(sorted(options.values(), key=lambda item: (item.label.casefold(), item.key))),
                             token, readable and self.configurable(), valid)
 
-  def save(self, slots, expected_revision, *, authorized=lambda: True):
+  def save(self, slots, expected_revision, *, authorized=lambda: True, can_assign=None):
     if type(expected_revision) is not str:
       raise ValueError("Invalid Quick Select revision")
     normalized = validate_slots(slots)
@@ -123,6 +123,9 @@ class FavoritesOwner:
       raise FavoritesChanged("Quick Select changed. Reload before saving.")
     options = self.actions()
     for index, slot in enumerate(normalized):
+      option = options.get(slot["key"])
+      if option is not None and can_assign is not None and not can_assign(option, existing[index], slot):
+        raise FavoritesChanged("This shortcut requires Alpha Longitudinal. Reload Quick Select.")
       if slot["key"] is not None and slot["key"] not in options:
         previous = existing[index]
         if slot["key"] != previous["key"] or slot.get("value") != previous.get("value"):

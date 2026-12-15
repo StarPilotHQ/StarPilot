@@ -87,6 +87,28 @@ def control(long_active=True, enabled=True, gas=False):
 
 
 class Production(unittest.TestCase):
+  def test_verified_paddle_keeps_aol_steering_without_cruise_button_output(self):
+    cp, ci, packer = fixture(CAR.CHEVROLET_BOLT_CC_2018_2021)
+    cp.alternativeExperience = 32
+    now = 1_000_000_000
+    _, frames = feed(ci, packer, now)
+    frames = [frame for frame in frames if frame[0] not in (0x1F5, 0xBD)]
+    frames.extend((
+      packer.make_can_msg('ECMPRDNL2', 0, {'PRNDL2': 7, 'ManualMode': 1}),
+      packer.make_can_msg('EBCMRegenPaddle', 0, {'RegenPaddle': 2}),
+    ))
+    now += 25_000_000
+    state = ci.update([(now, frames)])
+    self.assertTrue(state.canValid and state.regenBraking)
+    for tick in range(10):
+      ci.CC.frame = 100 + tick
+      _, commands = ci.apply(control(False, enabled=False).as_reader(), now + tick * 1_000_000)
+      self.assertFalse(any(addr == 0x1E1 for addr, _, _ in commands))
+      if any(addr == 0x180 and raw[0] & 8 for addr, raw, _ in commands):
+        break
+    else:
+      self.fail("Verified paddle did not retain the steering request")
+
   def test_removed_camera_never_becomes_lazy_required_source(self):
     for identity in BOLT_CC_WORDS:
       for removed in (False, True):

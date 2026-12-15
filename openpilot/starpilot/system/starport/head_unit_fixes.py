@@ -43,13 +43,15 @@ class Rule:
   validated_level: int = 0        # for a validated rule: how many ladder steps the tested sequence uses
   summary: str = ""               # one sentence for the setup suggestion
   setting_path: str = "Settings → Developer → StarPort → Try experimental fixes"
+  group: str = ""                 # the settings card it is listed under
 
 
 GM_W28E = {"car_make": "Chevrolet", "car_model": "myChevrolet", "car_year": "2021", "head_unit_make": "Chevrolet",
            "head_unit_model": "myChevrolet", "head_unit_software_version": "W28E-V155.3.8-MIHS21A-107"}
 
-GM_MAKES = {"gm", "general motors", "chevrolet", "gmc", "buick", "cadillac"}
-GM_PAIRING_ACTIONS = (OPEN_SENSORS, OPEN_BLUETOOTH, REQUEST_BT_PAIRING)
+GM_MAKES = frozenset({"gm", "general motors", "chevrolet", "gmc", "buick", "cadillac"})
+FORD_MAKES = frozenset({"ford"})
+PAIRING_ACTIONS = (OPEN_SENSORS, OPEN_BLUETOOTH, REQUEST_BT_PAIRING)
 
 
 @dataclass(frozen=True)
@@ -58,10 +60,16 @@ class ManualFix:
   label: str
   description: str
   ladder: tuple[str, ...]
+  makes: frozenset[str]           # wireless sessions from these car makes only
+  group: str = ""
 
 
 GM_PAIRING = ManualFix("gm_wireless_pairing", "GM wireless Bluetooth pairing",
-                       "Try this if your GM head unit disconnects shortly after wireless projection starts.", GM_PAIRING_ACTIONS)
+                       "Try this if your GM head unit disconnects shortly after wireless projection starts.", PAIRING_ACTIONS, GM_MAKES, "GM")
+FORD_PAIRING = ManualFix("ford_wireless_pairing", "Ford wireless Bluetooth pairing",
+                         "Try this if your Ford SYNC screen goes back to its own screen about 20 seconds after wireless projection starts.",
+                         PAIRING_ACTIONS, FORD_MAKES, "Ford")
+MANUAL_FIXES = (GM_PAIRING, FORD_PAIRING)
 
 
 RULES: tuple[Rule, ...] = (
@@ -70,22 +78,13 @@ RULES: tuple[Rule, ...] = (
        evidence=Evidence("The car ends every session 10-25 s after video starts (shutdown reason 1), wired and wireless.",
                          ("2026-10-12 sessions 5-8", "2026-11-08 sessions 1, 2, 4")),
        ladder=(OPEN_BLUETOOTH, OPEN_PHONE_STATUS, OPEN_SENSORS, OPEN_VENDOR, REQUEST_BT_PAIRING),
-       summary="This car's screen keeps ending after about 25 seconds."),
+       summary="This car's screen keeps ending after about 25 seconds.", group="GM"),
   Rule(id="gm_mychevrolet_w28e_pairing", label="2021 Chevrolet myChevrolet (W28E build), wireless",
        match=GM_W28E, transports=(WIRELESS,), status=VALIDATED,
        evidence=Evidence("The AAWireless profile sent the comma’s Bluetooth address and streamed for five minutes.",
                          ("2026-12-01 session 9",)),
-       ladder=GM_PAIRING_ACTIONS, validated_level=3,
-       summary="This car's screen keeps ending after about 25 seconds."),
-  Rule(id="polestar_ps2_aar_301433653", label="2022 Polestar 2 (AAR.301433653 build)",
-       match={"car_make": "Polestar", "car_model": "PS2", "car_year": "2022", "head_unit_make": "VolvoCars",
-              "head_unit_model": "Polestar [AAR]",
-              "head_unit_software_version": "AAR.301433653 (6.1 (aareceiver_20260609.02_RC11 RELEASE PROD 1004961323)) 1"},
-       transports=(WIRELESS, WIRED), status=EXPERIMENTAL,
-       evidence=Evidence("The car shows every frame but never acknowledges one, so the comma gives up after 2.5 s; unacked it ran 100 s.",
-                         ("2026-11-16 sessions 1-15",)),
-       ladder=(UNACKED_VIDEO,),
-       summary="This car shows a still picture for a few seconds, then reconnects, over and over."),
+       ladder=PAIRING_ACTIONS, validated_level=3,
+       summary="This car's screen keeps ending after about 25 seconds.", group="GM"),
 )
 
 
@@ -97,6 +96,7 @@ class BootstrapFix:
   experiment: str                 # the bootstrap experiment it switches on
   evidence: Evidence
   status: str = EXPERIMENTAL
+  group: str = "Adapters"
 
 
 BOOTSTRAP_FIXES: tuple[BootstrapFix, ...] = (
@@ -111,14 +111,16 @@ def rule_ids() -> tuple[str, ...]:
 
 
 def experiment_ids() -> tuple[str, ...]:
-  return rule_ids() + (GM_PAIRING.id,) + tuple(fix.id for fix in BOOTSTRAP_FIXES)
+  return rule_ids() + tuple(fix.id for fix in MANUAL_FIXES) + tuple(fix.id for fix in BOOTSTRAP_FIXES)
 
 
 def experimental_entries() -> list[dict]:
-  """Every experimental fix the settings page lists: the car rules, then the device tweaks."""
-  return ([{"id": rule.id, "label": rule.label, "evidence": rule.evidence.failure} for rule in RULES if rule.status == EXPERIMENTAL] +
-          [{"id": GM_PAIRING.id, "label": GM_PAIRING.label, "evidence": GM_PAIRING.description}] +
-          [{"id": fix.id, "label": fix.label, "evidence": fix.evidence.failure} for fix in BOOTSTRAP_FIXES if fix.status == EXPERIMENTAL])
+  """Every experimental fix the settings page lists, each with the settings card it goes under."""
+  return ([{"id": rule.id, "label": rule.label, "evidence": rule.evidence.failure, "group": rule.group}
+           for rule in RULES if rule.status == EXPERIMENTAL] +
+          [{"id": fix.id, "label": fix.label, "evidence": fix.description, "group": fix.group} for fix in MANUAL_FIXES] +
+          [{"id": fix.id, "label": fix.label, "evidence": fix.evidence.failure, "group": fix.group}
+           for fix in BOOTSTRAP_FIXES if fix.status == EXPERIMENTAL])
 
 
 def bootstrap_experiment(config: dict) -> str:
@@ -201,9 +203,7 @@ def eligible(car_type: str, profile: str) -> bool:
 def select(config: dict, labels: dict[str, str], transport: str, quirks: QuirkState, key: str, *, car_type: str,
            profile: str) -> Selection | None:
   """The fix to run for this session, or None. Starts a trial the first time a rule applies to a car."""
-  if not eligible(car_type, profile):
-    return None
-  for rule in RULES:
+  for rule in RULES if eligible(car_type, profile) else ():
     if not matches(rule, labels) or transport not in rule.transports or not _enabled(config, rule):
       continue
     if rule.status == VALIDATED:
@@ -217,10 +217,11 @@ def select(config: dict, labels: dict[str, str], transport: str, quirks: QuirkSt
     if not 1 <= level <= len(rule.ladder):
       return None
     return Selection(rule, level, rule.ladder[:level], trial["generation"])
-  if (transport == WIRELESS and labels.get("car_make", "").strip().casefold() in GM_MAKES and
-      _opted_in(config, GM_PAIRING.id)):
-    return Selection(GM_PAIRING, len(GM_PAIRING.ladder), GM_PAIRING.ladder, quirks.generation)
-  return None
+  if transport != WIRELESS:
+    return None
+  make = labels.get("car_make", "").strip().casefold()
+  fix = next((fix for fix in MANUAL_FIXES if make in fix.makes and _opted_in(config, fix.id)), None)
+  return Selection(fix, len(fix.ladder), fix.ladder, quirks.generation) if fix is not None else None
 
 
 def suggestion(config: dict, labels: dict[str, str], transport: str, quirks: QuirkState, key: str, *, car_type: str,

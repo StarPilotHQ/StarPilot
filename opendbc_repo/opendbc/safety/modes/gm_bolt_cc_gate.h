@@ -17,6 +17,9 @@ typedef struct {
   bool brake;
   bool gas;
   bool drive;
+  bool paddle_gear;
+  bool paddle_pressed;
+  uint64_t paddle_pressed_ns;
   bool armed;
   bool regen;
   float speed;
@@ -56,7 +59,14 @@ static bool gm_bolt_cc_receive(GmBoltCcGate *gate, uint32_t addr, unsigned int b
   if ((gate->generation != 0U) && (bus == 0U) && (now != 0ULL)) {
     if ((addr == 0xBDU) && (len == 7U) && (now > gate->regen_ts)) {
       gate->regen_ts = now;
-      gate->regen = ((unsigned int)data[0] >> 4U) != 0U;
+      const unsigned int paddle = (unsigned int)data[0] >> 4U;
+      gate->regen = paddle != 0U;
+      gate->paddle_pressed = paddle == 2U;
+      if (gate->paddle_pressed && gate->paddle_gear) {
+        gate->paddle_pressed_ns = now;
+      } else if (paddle != 0U) {
+        gate->paddle_pressed_ns = 0ULL;
+      }
       if (gate->regen) {
         gate->credit = false;
         gate->armed = false;
@@ -102,7 +112,14 @@ static bool gm_bolt_cc_receive(GmBoltCcGate *gate, uint32_t addr, unsigned int b
         }
         if (addr == 0x1F5U) {
           const unsigned int gear = data[3] & 15U;
-          gate->drive = ((gear == 4U) || (gear == 6U)) && ((data[5] & 2U) == 0U);
+          const bool manual = (data[5] & 2U) != 0U;
+          gate->drive = ((gear == 4U) || (gear == 6U)) && !manual;
+          gate->paddle_gear = manual && (gear == ((gate->generation == 3U) ? 5U : 7U));
+          if (!gate->paddle_gear) {
+            gate->paddle_pressed_ns = 0ULL;
+          } else if (gate->paddle_pressed && ((now - gate->regen_ts) <= 100000000ULL)) {
+            gate->paddle_pressed_ns = gate->regen_ts;
+          }
           if (!gate->drive) {
             gate->credit = false;
             gate->armed = false;

@@ -4,7 +4,7 @@ from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.starpilot.ui.onroad_state import OnroadState
-from openpilot.starpilot.ui.onroad_customization import offset as widget_offset, placement
+from openpilot.starpilot.ui.onroad_customization import COMPACT_TORQUE_SHIFT, offset as widget_offset, placement
 from openpilot.starpilot.ui.onroad_torque_draw import TorqueBarPainter
 from openpilot.starpilot.ui.onroad_torque_geometry import CAP_RADIUS, LARGE_CAP_RADIUS
 
@@ -40,6 +40,9 @@ class TorqueBarWidget:
       return
     cap_radius = LARGE_CAP_RADIUS if screen_width == 2160 else CAP_RADIUS
     dx, dy = widget_offset(state.customization, profile, 'torque_bar')
+    if profile == 'compact':
+      # Operation Redshift keeps the original painter bounds. Saved placements are absolute.
+      dx += COMPACT_TORQUE_SHIFT
     if state.horizon_layout and profile == 'large' and not (dx or dy):
       if self._painter.software_renderer:
         scale = .82

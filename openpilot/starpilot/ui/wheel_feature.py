@@ -1,6 +1,7 @@
 import hashlib
 
 from openpilot.starpilot.aol.vehicle import policy_for
+from openpilot.starpilot.car.honda.stock_intent import default_lkas_toggle as honda_default_lkas_toggle
 from openpilot.starpilot.car.hyundai.stock_slc_settings import slc_configurable
 from openpilot.starpilot.conditional_mode.manual import ioniq6_media_eligible
 from openpilot.starpilot.feature_capabilities import lateral_supported
@@ -136,7 +137,8 @@ class WheelFeature:
         ordinary_actions = (None, *(str(code).encode() for code in ACTIONS.values() if code != 9))
         implicit_toggle = independent_cruise_buttons_supported(cp) and all(ok and value in ordinary_actions
                                                                           for value, ok in sources)
-      lkas_default = key == KEYS[0] and policy.explicit_latch and policy.runtime_supported and cp.brand in ('ford', 'tesla')
+      lkas_default = (key == KEYS[0] and policy.explicit_latch and policy.runtime_supported and
+                      (cp.brand in ('ford', 'tesla') or cp.brand == 'honda' and honda_default_lkas_toggle(cp)))
       if raw is None and key == KEYS[0] and cp.brand == 'hyundai' and policy.explicit_latch:
         from opendbc.car.hyundai.blended_stock_aol import qualified, qualified_alpha
         lkas_default |= qualified(cp) or qualified_alpha(cp)

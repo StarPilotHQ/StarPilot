@@ -97,6 +97,16 @@ class ModelManagerTest(unittest.TestCase):
   def model_status(self):
     return next(x for x in self.manager.snapshot()['models'] if x['value'] == 'gwm8223')
 
+  def test_upstream_master_badge_is_optional_and_only_a_literal_true(self):
+    self.assertFalse(self.model_status()['upstreamMaster'])
+    for value, expected in ((True, True), (False, False), ("true", False), (1, False)):
+      with self.subTest(value=value):
+        self.row["op_master"] = value
+        self.manager._refresh()
+        status = self.model_status()
+        self.assertIs(status['upstreamMaster'], expected)
+        self.assertTrue(status['downloadAvailable'])
+
   def test_bench_can_download_without_unlocking_parked_changes(self):
     self.parked = False
     self.manager.download_allowed = lambda: True

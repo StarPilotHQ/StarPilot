@@ -1,0 +1,5 @@
+Import('env', 'arch')
+
+# V-ASM image preparation in one pass (inference.prepare_image), loaded with ctypes by inference.py.
+if arch == "comma_arm64":
+  env.SharedLibrary('vasm_prep', ['vasm_prep.cc'], CCFLAGS=env['CCFLAGS'] + ['-O3'])

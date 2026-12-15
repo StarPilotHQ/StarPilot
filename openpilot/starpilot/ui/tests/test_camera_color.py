@@ -7,7 +7,7 @@ import pytest
 
 from openpilot.selfdrive.ui.onroad import cameraview as large
 from openpilot.selfdrive.ui.mici.onroad import cameraview as compact
-from openpilot.starpilot.ui.camera_color import road_color_strength
+from openpilot.starpilot.ui.camera_color import camera_color_curve, road_color_strength
 from openpilot.starpilot.ui.tests.test_runtime_snapshot import NOW, ui_fake
 
 
@@ -29,6 +29,7 @@ def camera_ui(lateral=False, longitudinal=False, enabled=False):
 def test_off_lateral_only_longitudinal_and_enabled_modes(lateral, longitudinal, enabled, expected):
   # Enabled covers stock longitudinal control and temporary overrides, too.
   assert road_color_strength(camera_ui(lateral, longitudinal, enabled)) == expected
+  assert road_color_strength(camera_ui(lateral, longitudinal, enabled), retain_saturation=True) == 1.0
 
 
 @pytest.mark.parametrize('failure', ['offroad', 'stale', 'future', 'invalid', 'dead', 'previous_drive', 'unseen'])
@@ -74,9 +75,12 @@ def test_replay_uses_recorded_clock_and_rejects_invalid_seek_sample():
                                    large.VisionStreamType.VISION_STREAM_WIDE_ROAD,
                                    large.VisionStreamType.VISION_STREAM_CABIN])
 @pytest.mark.parametrize('lateral,longitudinal,expected', [(False, False, 0.2), (True, False, 0.45), (True, True, 1.0)])
-def test_both_native_renderers_send_float_blend_and_current_stream_flags(module, stream, lateral, longitudinal, expected, monkeypatch):
+@pytest.mark.parametrize('retain_saturation', [False, True])
+def test_both_native_renderers_send_float_blend_and_current_stream_flags(module, stream, lateral, longitudinal,
+                                                                        expected, retain_saturation, monkeypatch):
   ui = camera_ui(lateral, longitudinal)
   monkeypatch.setattr(module, 'ui_state', ui)
+  monkeypatch.setattr(module, 'device', NS(retain_camera_saturation=retain_saturation))
   camera = object.__new__(module.CameraView)
   camera.close = Mock()
   camera.shader = object()
@@ -90,7 +94,14 @@ def test_both_native_renderers_send_float_blend_and_current_stream_flags(module,
   calls = {}
   monkeypatch.setattr(module.rl, 'set_shader_value', lambda _shader, location, value, kind: calls.update({location: (value[0], kind)}))
   camera._update_texture_color_filtering()
-  assert calls[10] == (pytest.approx(expected), module.rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
+  road = stream in large.ROAD_STREAMS
+  strength = 1.0 if road and retain_saturation else expected
+  assert calls[10] == (pytest.approx(strength), module.rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
+  if road:
+    curve, saturation = camera._frame_color()
+    expected_curve, expected_saturation = camera_color_curve(strength)
+    np.testing.assert_array_equal(curve, expected_curve)
+    assert saturation == expected_saturation
   if module is large:
     assert calls[11][0] == int(stream in large.ROAD_STREAMS)
   else:

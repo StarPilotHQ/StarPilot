@@ -324,9 +324,9 @@ class GalaxyConnectionPage:
     from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
     from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigInputDialog
     from openpilot.selfdrive.ui.mici.widgets.qr import QR
-    from openpilot.system.ui.widgets.scroller import NavScroller
+    from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage
 
-    class Page(NavScroller):
+    class Page(ReadingPage):
       def __init__(self):
         super().__init__()
         self._url: str | None = None
@@ -343,6 +343,19 @@ class GalaxyConnectionPage:
         self._unpair.set_click_callback(self._confirm_unpair)
         self._scroller.add_widgets([self._pair, self._remote_qr, self._remote_address, self._remote_state,
                                     self._unpair, self._name, self._qr, self._address])
+
+      def _render(self,rect):
+        if hasattr(self,'connection_scope'):
+          from openpilot.starpilot.ui.umbra.umbra_galaxy import paint
+          paint(self,rect,self.connection_scope)
+        else:
+          super()._render(rect)
+
+      def select_connection(self, local):
+        self.connection_scope=local
+        local_rows=(self._qr,self._address,self._name)
+        if local:self._scroller.items[:]=local_rows
+        else:self._scroller.items[:]=[w for w in self._scroller.items if w not in local_rows]
 
       def _submit_password(self, password: str) -> None:
         flow.pair(password)

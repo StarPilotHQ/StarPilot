@@ -19,10 +19,10 @@ def event_rules(cp) -> dict:
   return {}
 
 
-def unsupported_gear(cp, gear) -> bool:
+def unsupported_gear(cp, gear, *, regen_braking=False) -> bool:
   if cp.brand == "gm":
     from openpilot.starpilot.car.gm.events import unsupported_gear as gm_unsupported
-    return gm_unsupported(cp, gear)
+    return gm_unsupported(cp, gear, regen_braking=regen_braking)
   if cp.brand == "subaru":
     from opendbc.car.structs import car
     from opendbc.car.subaru.values import CAR, FROGGER_ANGLE_SIBLINGS

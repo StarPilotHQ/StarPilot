@@ -21,7 +21,7 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
-from openpilot.starpilot.system.starport import identity as identity_store, reachability
+from openpilot.starpilot.system.starport import bluetooth_state, identity as identity_store, reachability
 from openpilot.starpilot.system.starport import system_slice, system_snapshot
 from openpilot.starpilot.system.starport.session import describe_video_config
 from openpilot.starpilot.ui import view3d_log
@@ -433,7 +433,8 @@ def _captures(path: Path) -> list[tuple[str, bytes]]:
 
 
 def bundle(log_dir: Path | None = None, config_path: Path | None = None, *,
-           snapshot: Callable[[float], dict[str, bytes]] | None = system_snapshot.collect) -> bytes:
+           snapshot: Callable[[float], dict[str, bytes]] | None = system_snapshot.collect,
+           bluetooth: Callable[[dict], dict] | None = bluetooth_state.collect) -> bytes:
   """A zip for a bug report: every session log with its report, the settings, the renderer logs and a snapshot of the
   device (system journals, kernel log, build, load) under system/; never the identity or a full hardware address."""
   directory = log_dir or identity_store.LOG_DIR
@@ -471,6 +472,8 @@ def bundle(log_dir: Path | None = None, config_path: Path | None = None, *,
                                         config.get("receiver_address", ""))
     if setup_state is not None:
       add("setup_state.json", json.dumps(setup_state, indent=2, default=str).encode())
+    if bluetooth is not None:
+      add("bluetooth.json", json.dumps(bluetooth(config), indent=1, default=str).encode())
     for path in [directory / name for name in EXTRA_LOGS] + view3d_log.files(directory)[:BUNDLE_VIEW3D_LOGS]:
       data = _tail(path, EXTRA_LOG_BYTES)
       if data is not None:

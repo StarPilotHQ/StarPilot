@@ -162,7 +162,7 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
   subaru_sng_capability = self._subaru_sng_capability()
   if subaru_sng_capability is not None:
     row = self._bool_row("SubaruSNG", "Stop-and-Go Assistance", parked and self.authority("parked_preferences"),
-                         "Assists lead departure and standstill hold with factory ACC. Applies after the next startup.")
+                         "Helps factory ACC hold at a standstill. Factory ACC handles resuming. Applies after the next startup.")
     rows.append(replace(row, available=row.available and self._readable("SubaruSNG"), capability=subaru_sng_capability))
   rows.extend(hyundai_software_cruise.rows(self, parked))
   rows.extend(stock_slc_settings.rows(self, parked))

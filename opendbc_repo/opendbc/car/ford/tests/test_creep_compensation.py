@@ -10,15 +10,17 @@ from opendbc.car.ford.values import CAR, DBC
 
 
 class TestCreepCompensation(unittest.TestCase):
-  def test_mach_e_only_compensates_while_holding_a_stop(self):
-    for standstill, stopping in ((False, False), (True, False), (False, True)):
-      for accel in (-1., -.1, 0., .1, .2, 1.):
-        for speed in (0., .5, 1., 2., 3., 10.):
-          self.assertEqual(apply_creep_compensation(accel, speed, CAR.FORD_MUSTANG_MACH_E_MK1,
-                                                   standstill=standstill, stopping=stopping), accel)
+  def test_evs_only_compensate_while_holding_a_stop(self):
+    evs = (CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_LIGHTNING_MK1)
+    for candidate in evs:
+      for standstill, stopping in ((False, False), (True, False), (False, True)):
+        for accel in (-1., -.1, 0., .1, .2, 1.):
+          for speed in (0., .5, 1., 2., 3., 10.):
+            self.assertEqual(apply_creep_compensation(accel, speed, candidate,
+                                                     standstill=standstill, stopping=stopping), accel)
     for candidate in CAR:
       for standstill, stopping in ((False, False), (True, False), (False, True), (True, True)):
-        if candidate == CAR.FORD_MUSTANG_MACH_E_MK1 and not (standstill and stopping):
+        if candidate in evs and not (standstill and stopping):
           continue
         self.assertAlmostEqual(apply_creep_compensation(0., .5, candidate,
                                                        standstill=standstill, stopping=stopping), -.6)

@@ -2,13 +2,13 @@
 import math
 
 from opendbc.car import structs
-from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as long_qualified, LONG_PARAM
+from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as long_qualified, LONG_PARAM, wind_long
 
 WORDS = frozenset((LONG_PARAM,))
 
 
 def qualified(cp, *, marked_only=False):
-  return bool(cp.steerControlType == structs.CarParams.SteerControlType.angle and long_qualified(cp) and
+  return bool(not wind_long(cp) and cp.steerControlType == structs.CarParams.SteerControlType.angle and long_qualified(cp) and
               cp.alternativeExperience in ((32,) if marked_only else (0, 32)))
 
 

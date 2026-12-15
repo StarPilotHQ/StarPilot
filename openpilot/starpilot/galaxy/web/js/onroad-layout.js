@@ -1,3 +1,4 @@
+import { sheets } from './compact-sheets.js'
 import { WikiHelp } from './wiki-help.js'
 import { GxCollapse } from './disclosure.js'
 import { ONROAD_LAYOUT_TEMPLATE } from "./onroad-layout-template.js"
@@ -14,8 +15,10 @@ import { signalColor } from "./uniden-preview.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
 import { showDraftChange } from "./save-feedback.js"
 import { snapTargets, snapMove, snapResize, snapThreshold } from "./layout-snap.js"
+import { downloadText } from "./download.js"
+import { LAYOUT_SCREENS, MAX_LAYOUT_BACKUP_BYTES, decodeLayoutBackup, encodeLayoutBackup, exportLayout, importLayout, importWarning, layoutFileName } from "./layout-backup.js"
 
-import { PROFILES, ROAD_COLORS, PATH_MODES, HEX, PROJECTION_DISPLAY_SWITCHES, DEVELOPER_FIELDS, layoutDocument, previewDocument, withDisplay, orderedWidgetIds, widgetPalette, withAlpha, widgetSize, placementLimits, clampBox, clampPlacement, overlapsReserved, previewPoint, validDocument, validSnapshot, wheelRotationAvailable } from "./onroad-layout-document.js"
+import { PROFILES, ROAD_COLORS, PATH_MODES, HEX, PROJECTION_DISPLAY_SWITCHES, DEVELOPER_FIELDS, layoutDocument, previewDocument, withDisplay, orderedWidgetIds, widgetPalette, withAlpha, widgetSize, placementLimits, clampBox, clampPlacement, overlapsReserved, previewPoint, speedDisplay, speedDisplayRect, validDocument, validSnapshot, wheelRotationAvailable, withSpeedDisplay } from "./onroad-layout-document.js"
 export { layoutDocument, previewDocument, withDisplay, orderedWidgetIds, widgetPalette, withAlpha, widgetSize, placementLimits, clampBox, clampPlacement, overlapsReserved, previewPoint, validDocument, validSnapshot } from "./onroad-layout-document.js"
 
 const previewVisibilityKey = projection => "gx-layout-preview-visibility-v2:" + (projection ? "starport" : "comma")
@@ -75,6 +78,7 @@ let makerPagesOpen = 0
 // Screen pixels a pointer may wobble before a press on a preview widget becomes a drag.
 const DRAG_SLOP = 6
 const CAMERA_IDS = ["pip_left", "pip_right"]
+const SPEED_DISPLAY_CHOICES = [{ id: "speed", label: "Current speed" }, { id: "both", label: "Both" }, { id: "max", label: "Set speed" }]
 // Let swipes scroll before an unarmed widget grabs.
 const HOLD_MS = 220
 
@@ -184,6 +188,14 @@ export async function loadNavLook(fetcher = (...args) => fetch(...args)) {
   } catch { /* The Mapbox look stays when navigation is unreachable. */ }
 }
 
+function previewSprite(widget, sprite) {
+  const from = widget.speedLayouts?.[sprite?.displayMode], to = widget.speedRect
+  if (!from || from === to) return sprite
+  const scale = (widget.scale ?? 100) / 100
+  const shift = axis => Math.round(from[axis] * scale) - Math.round(to[axis] * scale)
+  return { ...sprite, offsetX: (sprite.offsetX || 0) + shift(0), offsetY: (sprite.offsetY || 0) + shift(1) }
+}
+
 export const LayoutWidgetPreview = {
   props: ["widget", "palette", "profile", "scene", "clock24Hour", "art", "native"],
   computed: {
@@ -191,7 +203,11 @@ export const LayoutWidgetPreview = {
     googleMap() { return navLook.map === "google" },
     googleRoutes() { return navLook.routes === "google" },
     roadNameSize() { return Math.max(18, Math.min(this.widget.width, this.widget.height) * .075) },
-    sprite() { return this.art?.url && this.art.sprites?.sprites?.[this.widget.id] },
+    sheet() {
+      if (this.art?.url || this.profile !== 'compact') return this.art
+      return sheets[this.scene] || (this.scene === 'general' ? sheets.engaged : undefined)
+    },
+    sprite() { return this.sheet?.url && previewSprite(this.widget, this.sheet.sprites?.sprites?.[this.widget.id]) },
   },
   methods: {
     unidenSignal: signalColor,
@@ -210,7 +226,7 @@ export const LayoutWidgetPreview = {
         :width="widget.aspectRatio ? widget.width : sprite.width" :height="widget.aspectRatio ? widget.height : sprite.height"
         :viewBox="[sprite.x, sprite.y, sprite.width, sprite.height].join(' ')"
         preserveAspectRatio="xMinYMin meet" data-preview-source="runtime">
-        <image :href="art.url" :width="art.sprites.width" :height="art.sprites.height" />
+        <image :href="sheet.url" :width="sheet.sprites.width" :height="sheet.sprites.height" />
       </svg>
       <g v-else-if="!native" data-preview-source="sketch">
       <template v-if="widget.kind === 'driving_mode_descriptions'">
@@ -520,7 +536,7 @@ export const OnroadLayoutPage = {
   setup(props) {
     const state = reactive({
       status: "idle", data: null, draft: null, needsReload: false, error: "", notice: "",
-      profile: "large", scene: "general", selected: null, layerDrag: null, drag: null, discard: null, leavePresentation: null, removeConfirm: null, pipUnlocked: {}, pipUnlockConfirm: null, colorError: "", placementError: "",
+      profile: "large", scene: "general", selected: null, layerDrag: null, drag: null, discard: null, leavePresentation: null, removeConfirm: null, pipUnlocked: {}, pipUnlockConfirm: null, colorError: "", placementError: "", fileError: "", fileWarning: "",
       inspectorPanel: ["widgets", "edit", "road", "display"].includes(props.initialPanel) && !props.projection ? props.initialPanel : "widgets", showFavoriteZones: false, showEditingAids: loadAidsPreference(),
       aboutOpen: false, tipsOpen: false, moreOpen: false, widgetsHelpOpen: false, stuck: { leaveBar: false, pinned: false, sections: false }, shrunk: false, touchArmed: null, openColor: null, art: { status: "idle", error: "", denied: false, url: null, sprites: null }, backdrop: { status: "idle", error: "", denied: false, url: null },
       hiddenPreviewWidgets: loadPreviewVisibility(props.projection), sceneHiddenPreviewWidgets: {}, snapEnabled: loadSnapPreference(), snapGuides: [], history: { undo: [], redo: [], group: null }
@@ -559,6 +575,7 @@ export const OnroadLayoutPage = {
           state.selected = Object.keys(update.data.metadata.profiles[state.profile].widgets)[0] || null
         state.colorError = ""
         state.placementError = ""
+        state.fileError = state.fileWarning = ""
       }
       const draftChanged = Object.hasOwn(update, "draft") && JSON.stringify(state.draft) !== JSON.stringify(update.draft)
       for (const [key, value] of Object.entries(update)) {
@@ -612,7 +629,7 @@ export const OnroadLayoutPage = {
         nextTick(() => window.scrollTo(0, y))
       }
     }, { flush: "sync" })
-    return { state, feed, backdropFeed, artFeed, scenes: PREVIEW_SCENES, projectionWordmark: PROJECTION_WORDMARK }
+    return { state, feed, backdropFeed, artFeed, scenes: PREVIEW_SCENES, projectionWordmark: PROJECTION_WORDMARK, speedDisplayChoices: SPEED_DISPLAY_CHOICES }
   },
   computed: {
     busy() { return ["loading", "saving"].includes(this.state.status) },
@@ -627,6 +644,7 @@ export const OnroadLayoutPage = {
     },
     canUndo() { return this.state.history.undo.length > 0 },
     canRedo() { return this.state.history.redo.length > 0 },
+    speedDisplay() { return speedDisplay(this.state.draft) },
     pendingLeave() { return typeof this.state.discard === "function" || ["back", "device", "projection"].includes(this.state.discard) },
     inlineLeavePrompt() { return (this.pendingLeave || this.state.discard === "reload") && this.state.leavePresentation !== "modal" },
     modalLeavePrompt() { return this.pendingLeave && this.state.leavePresentation === "modal" },
@@ -635,13 +653,13 @@ export const OnroadLayoutPage = {
     profile() {
       const profile = this.state.data?.metadata.profiles[this.state.profile], cruise = profile?.widgets?.cruise_limits
       // Speed-limit sources draw inside the cruise card or as a small card under it, so its box grows to match.
-      if (!cruise?.sourcesExtent || this.state.draft?.speedSources !== true) return profile
+      if (!cruise?.sourcesExtent || this.state.draft?.speedSources !== true) return withSpeedDisplay(profile, this.state.draft)
       const grow = this.state.draft.speedSourcesCard === true ? cruise.sourcesExtent.card : cruise.sourcesExtent.inline
       const sizes = cruise.sizes && Object.fromEntries(Object.entries(cruise.sizes).map(([key, [w, h]]) => [key, [w, h + grow]]))
-      return {
+      return withSpeedDisplay({
         ...profile,
         widgets: { ...profile.widgets, cruise_limits: { ...cruise, height: cruise.height + grow, ...(sizes ? { sizes } : {}) } }
-      }
+      }, this.state.draft)
     },
     // Only the scenes that look different on this screen.
     availableScenes() {
@@ -649,9 +667,10 @@ export const OnroadLayoutPage = {
       return this.scenes.filter(scene => !scene.hiddenOn?.includes(screen))
     },
     sceneGroups() {
-      return [["Editing", scene => scene.id === "general"], ["Driving", scene => scene.id !== "general" && !/^(cem|slc)_/.test(scene.id)], ["Automatic End to End", scene => scene.id.startsWith("cem_")],
-        ["Speed limit", scene => scene.id.startsWith("slc_")]].map(([label, test]) => ({ label, scenes: this.availableScenes.filter(test) }))
+      return [["Edit everything", scene => scene.id === "general"], ["Preview driving scenario", scene => scene.id !== "general" && !/^(cem|slc)_/.test(scene.id)],
+        ["Preview Automatic End to End scenario", scene => scene.id.startsWith("cem_")], ["Preview speed limit scenario", scene => scene.id.startsWith("slc_")]].map(([label, test]) => ({ label, scenes: this.availableScenes.filter(test) }))
     },
+    layoutName() { return this.projection ? "StarPort layout" : this.state.profile === "compact" ? "Small layout" : "Big layout" },
     sceneBorder() { return previewScene(this.state.scene).border },
     fallbackBorderStops() {
       if (this.projection) return null
@@ -660,7 +679,14 @@ export const OnroadLayoutPage = {
     },
     borderWidth() { return this.projection ? this.state.data?.colors?.borderWidth ?? 100 : this.state.draft?.borderWidth ?? (this.state.profile === "compact" ? 80 : 100) },
     borderStroke() { return Math.round((this.state.profile === "compact" ? 7 : 30) * this.borderWidth / 100) },
-    borderInset() { return this.state.profile === "compact" ? this.borderStroke / 2 : this.borderStroke },
+    borderInset() { return this.borderStroke / 2 },
+    borderFrame() {
+      const compact = this.state.profile === "compact"
+      const width = compact ? this.profile.width : this.roadBounds.width + 60
+      const height = this.profile.height
+      const radius = compact ? 36.53333333333333 : (height - 2 * this.borderStroke) * .06 + this.borderStroke
+      return {width, height, radius}
+    },
     expandedRoad() { return !this.projection && this.state.profile === "large" && this.displayValue("DeveloperSidebar") !== "On" },
     roadBounds() { return this.expandedRoad ? { ...this.profile.bounds, width: this.profile.bounds.width + 300 } : this.profile.bounds },
     favoriteZones() {
@@ -787,16 +813,20 @@ export const OnroadLayoutPage = {
           visualInsetBottom: below ? item.visualInsetTop : 0, visualHeaderY: below ? item.height + 8 : -(item.visualInsetTop || 0)
         }
         const [width, height] = widgetSize(widget, this.layout[widget.id])
-        const sprite = this.layers?.art?.sprites?.sprites?.[item.id]
+        if (item.speedRects) {
+          widget.speedLayouts = item.speedRects[this.state.draft.centerSpeedDisplay ? "centered" : "left"]
+          widget.speedRect = speedDisplayRect(item, this.state.draft)
+          widget.scale = this.layout[item.id].scale
+        }
+        const sprite = previewSprite(widget, this.layers?.art?.sprites?.sprites?.[item.id])
         const ink = sprite?.ink
-        const speedFootprint = this.limitProfile?.speedPair && item.id === "current_speed"
-        const outline = !speedFootprint && Array.isArray(ink) && ink.length === 4 && ink.every(Number.isInteger) &&
+        const outline = Array.isArray(ink) && ink.length === 4 && ink.every(Number.isInteger) &&
           ink[0] >= 0 && ink[1] >= 0 && ink[2] > 0 && ink[3] > 0 && ink[0] + ink[2] <= sprite.width && ink[1] + ink[3] <= sprite.height
           ? { x: (sprite.offsetX || 0) + ink[0] - 2, y: (sprite.offsetY || 0) + ink[1] - 2, width: ink[2] + 4, height: ink[3] + 4 }
           : { x: 0, y: -widget.visualInsetTop, width, height: height + widget.visualInsetTop + widget.visualInsetBottom }
         return {
           ...widget, width, height, outline,
-          hitBands: sprite?.horizon && sprite.visible ? (sprite.hitBands || [[0, sprite.width]]).map(([x, width]) =>
+          hitBands: item.speedRects && sprite?.visible ? [outline] : sprite?.horizon && sprite.visible ? (sprite.hitBands || [[0, sprite.width]]).map(([x, width]) =>
             ({ x: sprite.offsetX + x, y: sprite.offsetY, width, height: sprite.height })) : null, ...(widget.iconSize || widget.displayModes ? { display: this.layout[widget.id].display } : {}),
           ...(widget.kind === "uniden_alerts" ? { transparency: this.layout[widget.id].transparency, scale: this.layout[widget.id].scale } : {}),
           ...(widget.opacity ? { opacity: this.layout[widget.id].opacity } : {}),
@@ -811,6 +841,7 @@ export const OnroadLayoutPage = {
     },
     inactiveWidgets() { return this.widgets.filter(({ id, available }) => available !== false &&
       (!this.layout[id].enabled || (this.state.drag?.fromTray && this.state.drag.id === id))) },
+    layoutScreen() { return this.projection ? "projection" : this.state.profile },
     availableProfiles() { return this.state.data?.supportedProfiles || (this.state.data?.activeProfile ? [this.state.data.activeProfile] : []) },
     selectedWidget() { return this.profile?.widgets[this.state.selected] },
     canRotateWheel() {
@@ -907,12 +938,16 @@ export const OnroadLayoutPage = {
       const road = this.roadBounds
       return Math.max(road.x, Math.min(x, road.x + road.width - widgetSize(widget, this.layout[id])[0]))
     },
+    speedOutline() {
+      return this.renderWidgets.find(widget => widget.speedRects)?.outline
+    },
     previewSnapTargets(id) {
-      if (!this.expandedRoad) return snapTargets(this.limitProfile, this.layout, id, key => !this.previewHidden(key))
+      const speed = this.speedOutline()
+      if (!this.expandedRoad) return snapTargets(this.limitProfile, this.layout, id, key => !this.previewHidden(key), speed)
       const widget = this.profile.widgets[id], bounds = widget.bounds || this.profile.bounds, shift = this.previewShift(id)
       const profile = { ...this.profile, widgets: { ...this.profile.widgets, [id]: { ...widget, bounds: { ...bounds, x: bounds.x + shift } } } }
       const layout = Object.fromEntries(Object.entries(this.layout).map(([key, at]) => [key, { ...at, x: this.previewX(key) }]))
-      return snapTargets(profile, layout, id, key => !this.previewHidden(key))
+      return snapTargets(profile, layout, id, key => !this.previewHidden(key), speed)
         .map(target => ({ ...target, value: target.value - (target.axis === "x" ? shift : 0) }))
     },
     switchRow,
@@ -938,7 +973,7 @@ export const OnroadLayoutPage = {
       return hidden?.[this.state.profile]?.[id] === true
     },
     visibilityTitle(id, label) {
-      return this.sceneHidden(id) ? label + ' is hidden in this scene. Choose General edit to arrange it.' :
+      return this.sceneHidden(id) ? label + ' is hidden in this scenario. Choose General preview to arrange it.' :
         (this.previewHidden(id) ? 'Show ' : 'Hide ') + label + ' in this preview only'
     },
     togglePreviewVisibility(id) {
@@ -1246,7 +1281,7 @@ export const OnroadLayoutPage = {
       const history = this.state.history
       history.redo.push(clone(this.state.draft))
       this.state.draft = history.undo.pop()
-      this.state.colorError = this.state.placementError = this.state.notice = ""
+      this.state.colorError = this.state.placementError = this.state.notice = this.state.fileWarning = ""
     },
     redo() {
       if (!this.editable || this.state.drag || !this.canRedo) return
@@ -1254,7 +1289,7 @@ export const OnroadLayoutPage = {
       const history = this.state.history
       history.undo.push(clone(this.state.draft))
       this.state.draft = history.redo.pop()
-      this.state.colorError = this.state.placementError = this.state.notice = ""
+      this.state.colorError = this.state.placementError = this.state.notice = this.state.fileWarning = ""
     },
     resetToStock() {
       if (!this.editable || this.state.drag || !this.stockChanged) return
@@ -1266,11 +1301,39 @@ export const OnroadLayoutPage = {
       this.state.colorError = this.state.placementError = ""
       this.state.notice = "Stock StarPilot colors and both layouts are restored in your draft. Save to apply them."
     },
+    async exportLayoutFile() {
+      if (!this.state.draft || this.state.drag || this.state.layerDrag) return
+      this.state.fileError = this.state.fileWarning = ""
+      try {
+        const screen = this.layoutScreen
+        downloadText(layoutFileName(screen), await encodeLayoutBackup(screen, exportLayout(this.state.draft, screen, this.state.data.metadata)))
+        this.state.notice = LAYOUT_SCREENS[screen] + " layout exported."
+      } catch (error) { this.state.fileError = error.message || "Could not export the layout." }
+    },
+    async importLayoutFile(event) {
+      const file = event.target.files?.[0]
+      event.target.value = ""
+      if (!file || !this.editable || this.state.drag || this.state.layerDrag) return
+      this.state.fileError = this.state.fileWarning = ""
+      try {
+        if (file.size > MAX_LAYOUT_BACKUP_BYTES) throw new Error("Layout file is too large.")
+        const screen = this.layoutScreen, imported = await decodeLayoutBackup(await file.text())
+        const result = importLayout(this.state.draft, this.state.data.defaults, screen, this.state.data.metadata, imported)
+        if (!this.editable || this.layoutScreen !== screen) return
+        const before = clone(this.state.draft)
+        this.state.draft = result.document
+        this.recordChange(before)
+        this.state.fileWarning = importWarning(result)
+        this.state.colorError = this.state.placementError = ""
+        this.state.notice = LAYOUT_SCREENS[screen] + " layout imported into your draft. Save to apply it."
+      } catch (error) { this.state.fileError = error.message || "Could not import the layout." }
+    },
     selectProfile(profile) {
       if (!this.availableProfiles.includes(profile) || this.state.drag) return
       this.state.snapGuides = []
       this.finishColorEdit()
       this.state.profile = profile
+      this.state.fileError = this.state.fileWarning = ""
       this.state.pipUnlocked = {}
       this.state.touchArmed = null
       this.state.selected = Object.keys(this.profile.widgets)[0] || null
@@ -1337,29 +1400,20 @@ export const OnroadLayoutPage = {
       this.state.notice = ""
       showDraftChange()
     },
-    setCompactCluster(enabled) {
-      if (this.state.profile !== 'compact' || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
-      const before = clone(this.state.draft)
-      if (enabled) this.state.draft.compactCluster = true
-      else delete this.state.draft.compactCluster
-      this.recordChange(before)
-      this.state.notice = ''
-      showDraftChange()
-    },
-    setCompactBoard(enabled) {
-      if (this.state.profile !== 'compact' || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
-      const before = clone(this.state.draft)
-      if (enabled) this.state.draft.compactBoard = true
-      else delete this.state.draft.compactBoard
-      this.recordChange(before)
-      this.state.notice = ''
-      showDraftChange()
-    },
     setDeskMode(enabled) {
       if (this.state.profile !== 'compact' || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
       const before = clone(this.state.draft)
       if (enabled) this.state.draft.deskMode = true
       else delete this.state.draft.deskMode
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
+    setWidgetBarAutoHide(enabled) {
+      if (typeof enabled !== 'boolean' || this.state.profile !== 'compact' || !this.editable || this.projection || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (!enabled) this.state.draft.autoHideWidgetBar = false
+      else delete this.state.draft.autoHideWidgetBar
       this.recordChange(before)
       this.state.notice = ''
       showDraftChange()
@@ -1382,6 +1436,16 @@ export const OnroadLayoutPage = {
       this.state.notice = ''
       showDraftChange()
     },
+    setMapNorthUp(enabled) {
+      if (this.projection) return this.setProjectionDisplay('mapNorthUp', enabled ? 'On' : 'Off')
+      if (!this.editable || this.state.drag || this.state.layerDrag) return
+      const before = clone(this.state.draft)
+      if (enabled) this.state.draft.mapNorthUp = true
+      else delete this.state.draft.mapNorthUp
+      this.recordChange(before)
+      this.state.notice = ''
+      showDraftChange()
+    },
     setBlindSpotLaneShading(enabled) {
       if (!this.editable || this.projection || this.state.drag || this.state.layerDrag) return
       const before = clone(this.state.draft)
@@ -1392,14 +1456,14 @@ export const OnroadLayoutPage = {
       showDraftChange()
     },
     setBigDisplayPreference(key, value) {
-      if (!['reduceMotion', 'centerSpeedDisplay', 'hideCurrentSpeed'].includes(key)) return
+      if (!['reduceMotion', 'centerSpeedDisplay'].includes(key)) return
       if (this.state.profile !== 'large' || !this.editable || this.projection || this.state.drag || this.state.layerDrag || typeof value !== 'boolean') return
       const before = clone(this.state.draft)
       this.state.draft[key] = value
       if (key === 'centerSpeedDisplay') {
         const widget = this.profile.widgets.current_speed
-        const centered = this.profile.bounds.x + (this.profile.bounds.width - widget.width) / 2
         const speed = this.layout.current_speed
+        const centered = this.profile.bounds.x + (this.profile.bounds.width - widgetSize(widget, speed)[0]) / 2
         speed.x = value ? centered : widget.default.x
       }
       this.recordChange(before)
@@ -1425,10 +1489,21 @@ export const OnroadLayoutPage = {
       this.recordChange(before)
       this.state.notice = ""
     },
-    setShowMaxSpeed(event) {
-      if (!this.editable || this.state.drag || this.state.layerDrag || this.selectedWidget?.kind !== (this.projection ? "cruise_limits" : "current_speed")) return
-      const before = clone(this.state.draft)
-      this.state.draft.showMaxSpeed = event.target.checked
+    setSpeedDisplay(choice) {
+      if (!this.editable || this.state.drag || this.state.layerDrag || this.selectedWidget?.kind !== "current_speed" ||
+        !SPEED_DISPLAY_CHOICES.some(item => item.id === choice)) return
+      const before = clone(this.state.draft), speed = this.layout.current_speed
+      const widget = this.state.data.metadata.profiles[this.state.profile].widgets.current_speed
+      this.state.draft.showMaxSpeed = choice !== "speed"
+      this.state.draft.hideCurrentSpeed = choice === "max"
+      // Move the box with the new choice so what is drawn stays put.
+      const [from, to] = [speedDisplayRect(widget, before), speedDisplayRect(widget, this.state.draft)]
+      if (from && to) {
+        const scale = Number.isInteger(speed.scale) ? speed.scale / 100 : 1
+        speed.x += Math.round(to[0] * scale) - Math.round(from[0] * scale)
+        speed.y += Math.round(to[1] * scale) - Math.round(from[1] * scale)
+      }
+      if (!fitChangedPlacement(this, "current_speed", before)) return
       this.recordChange(before)
       this.state.notice = ""
       showDraftChange()
@@ -1741,7 +1816,8 @@ export const OnroadLayoutPage = {
           // Pushing past an edge parks the widget on it, so snap from where the clamp will leave it.
           const { minX, maxX, minY, maxY } = placementLimits(this.limitProfile, drag.id, this.layout)
           const inside = { x: Math.max(minX, Math.min(maxX, raw.x)), y: Math.max(minY, Math.min(maxY, raw.y)) }
-          const snapped = snapMove({ ...inside, width, height }, drag.targets, snapThreshold(this.profile, rect, event.pointerType))
+          const snapped = snapMove({ ...inside, width, height }, drag.targets, snapThreshold(this.profile, rect, event.pointerType),
+            drag.id === "current_speed" ? this.speedOutline() : null)
           const clamped = clampPlacement(this.limitProfile, drag.id, snapped.x, snapped.y, this.layout)
           if (clamped) {
             next = snapped
@@ -1812,8 +1888,16 @@ export const OnroadLayoutPage = {
       this.state.colorError = ""
       this.state.notice = "This widget’s colors are reset in your draft. Save to apply them."
     },
+    // Operation Redshift uses the same icon centers as the compact renderer.
+    railTransform(id) {
+      if (this.state.profile !== 'compact' || !['model_confidence','conditional_mode','following_distance'].includes(id)) return
+      const {x,y} = this.layout[id]
+      if (x !== 476 || ![0,80,160].includes(y)) return
+      const scale = id === 'conditional_mode' && this.state.scene === 'cem_lead' ? .78 : .89
+      return 'translate(21 ' + ({0:51,80:37,160:31})[y] + ') scale(' + scale + ') translate(-30 -40)'
+    },
     roadPoints(points) {
-      const r = this.roadBounds
+      const r = this.state.profile === 'compact' ? {...this.roadBounds,width:this.profile.width} : this.roadBounds
       return points.map(([x, y]) => (r.x + x * r.width) + ',' + (r.y + y * r.height)).join(' ')
     },
     roadLabel(id) {

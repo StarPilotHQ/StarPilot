@@ -1,5 +1,5 @@
 import {issueSummary} from './issue-summary.mjs';
-import {botPost,ticketTitle,ticketStates,messageText,privateCard,supportCard} from './bot-delivery.mjs';
+import {botPost,ticketTitle,ticketStates,messageText,privateCard,supportCard,ticketEmbed} from './bot-delivery.mjs';
 import {caseButtons} from './case-actions.mjs';
 import {openTicketDefinition} from './open-ticket.mjs';
 import {discordTags,galaxyReportTags,supportForum,supportTags} from './thread-tags.mjs';
@@ -65,7 +65,10 @@ export function reportDetails(message,bot){
   const reporter=/^<@!?(\d{17,20})>/.exec(by||message.content||'')?.[1];
   if(!reporter)return null;
   const metadata=/wiki|related article|assigned|route (?:link|tracker|id)|donation|reported by|^by$|^reporter$|^submitted by$|^requested by$/i;
-  const body=text=>clean(String(text||'').split(/(?:potentially related wiki articles|mods route tracker|starpilot is free)/i)[0]);
+  const body=text=>{
+    const kept=String(text||'').split(/(?:potentially related wiki articles|mods route tracker|starpilot is free)/i)[0].replace(/[\s\[(\p{Extended_Pictographic}\uFE0F\u200D*_-]+$/u,'');
+    return /[\p{L}\p{N}]/u.test(kept)?clean(kept):'';
+  };
   const parts=[...embeds.flatMap(embed=>[body(embed.title),body(embed.description)]),
     ...fields.filter(f=>!metadata.test(f.name)).map(f=>body(f.value))].filter(Boolean);
   const observed=body(fields.find(f=>/^observed behavio[u]?r$/i.test(f.name.trim()))?.value)||parts[0];
@@ -288,12 +291,11 @@ export async function referralStore(path,request,store,env){
     ? [supportTags.Open,supportTags[platform==='ios'?'iOS':'Android'],...(record.category==='Galaxy'?[supportTags.Galaxy]:[])]
     : galaxyReportTags(env,reportKind,platform);
   const recipients=[...new Set([record.reporter,env.REPORT_MAINTAINER_ID,env.ANDROID_REPORT_MAINTAINER_ID].filter(id))];
-  const mentions=recipients.map(user=>'<@'+user+'>').join(' ');
   const original=record.reportText||record.summary||record.observed;
-  const excerpt=original.length>3200?original.slice(0,3199)+'…':original;
-  const content=mentions+'\n\n**'+record.category+' support**\nWe moved your report here from driving feedback so the Companion support team can help. We copied your report below. You can reply in this thread with updates.\n\n'+excerpt+'\n\n[Original driving report]('+urlFor(source)+')';
+  const assignee=reportKind==='controller'?env.CONTROLLER_REPORT_MAINTAINER_ID:platform==='android'?env.ANDROID_REPORT_MAINTAINER_ID??env.REPORT_MAINTAINER_ID:env.REPORT_MAINTAINER_ID;
+  const embed=ticketEmbed({title:record.category+' support',text:original,by:record.reporter,assignee,fields:[{name:'Moved from',value:'[Original driving report]('+urlFor(source)+')'}]});
   let receipt;
-  try{receipt=await botPost(env,supportForum,{content,components:caseButtons(record.reporter,platform),thread_name:title,applied_tags:tags,allowed_mentions:{parse:[],users:recipients}});}
+  try{receipt=await botPost(env,supportForum,{content:recipients.map(user=>'<@'+user+'>').join(' '),embeds:[embed],components:caseButtons(record.reporter,platform),thread_name:title,applied_tags:tags,allowed_mentions:{parse:[],users:recipients}});}
   catch{return Response.json({message:'Ticket delivery is uncertain. Choose Move again in a minute to check Discord.'});}
   if(!receipt.ok){
     if(receipt.status>=400&&receipt.status<500)await store.put(key,record);
@@ -314,7 +316,7 @@ async function recoverMove(store,env,key,record){
     for(const thread of threads){
       if(thread.parent_id!==supportForum||thread.owner_id!==bot.id||!(thread.name===title||thread.name===ticketTitle(title,ticketStates.new)))continue;
       const opener=await discordTags(env,'/channels/'+thread.id+'/messages/'+thread.id);
-      if(opener.author?.id===bot.id&&messageText(opener).endsWith('[Original driving report]('+urlFor(record.source)+')'))return thread.id;
+      if(opener.author?.id===bot.id&&messageText(opener).includes('[Original driving report]('+urlFor(record.source)+')'))return thread.id;
     }
   }
   let destination=await find(active.threads);

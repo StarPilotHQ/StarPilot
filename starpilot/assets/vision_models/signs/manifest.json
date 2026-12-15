@@ -1,0 +1,100 @@
+{
+  "detector": {
+    "dlc": "traffic_signs_us_detector-feat.dlc",
+    "digest": "763df941807419507fe68c93de2037016bd86243373e457736ac7705110686b1",
+    "image": [
+      1,
+      3,
+      256,
+      256
+    ],
+    "outputs": {
+      "/model.23/cv2.0/cv2.0.1/act/Mul_output_0": [
+        1,
+        16,
+        32,
+        32
+      ],
+      "/model.23/cv2.1/cv2.1.1/act/Mul_output_0": [
+        1,
+        16,
+        16,
+        16
+      ],
+      "/model.23/cv2.2/cv2.2.1/act/Mul_output_0": [
+        1,
+        16,
+        8,
+        8
+      ],
+      "/model.23/cv3.0/cv3.0.1/cv3.0.1.1/act/Mul_output_0": [
+        1,
+        64,
+        32,
+        32
+      ],
+      "/model.23/cv3.1/cv3.1.1/cv3.1.1.1/act/Mul_output_0": [
+        1,
+        64,
+        16,
+        16
+      ],
+      "/model.23/cv3.2/cv3.2.1/cv3.2.1.1/act/Mul_output_0": [
+        1,
+        64,
+        8,
+        8
+      ],
+      "stop//head/detect/cv2.0/cv2.0.2/act/Mul_output_0": [
+        1,
+        8,
+        64,
+        64
+      ],
+      "stop//head/detect/cv3.0/cv3.0.3/act/Mul_output_0": [
+        1,
+        16,
+        64,
+        64
+      ],
+      "tiny/activated": [
+        1,
+        64,
+        32,
+        32
+      ]
+    }
+  },
+  "decoder": {
+    "file": "traffic_signs_us_detector-featdecoder.onnx",
+    "digest": "5d1f9a3e5283c136a67aa268afbc5c2bdbe0ff3c16e70054a667ef72c1459212"
+  },
+  "stop_detector": {
+    "dlc": "traffic_signs_us_stop_detector-feat.dlc",
+    "digest": "73aa3627769b30da72c4565aa0bd2de960d588dd838966ee1863ae9d21ec7006",
+    "image": [
+      1,
+      3,
+      256,
+      256
+    ],
+    "outputs": {
+      "stop//head/detect/cv2.0/cv2.0.2/act/Mul_output_0": [
+        1,
+        8,
+        64,
+        64
+      ],
+      "stop//head/detect/cv3.0/cv3.0.3/act/Mul_output_0": [
+        1,
+        16,
+        64,
+        64
+      ]
+    }
+  },
+  "stop_decoder": {
+    "file": "traffic_signs_us_stop_detector-featdecoder.onnx",
+    "digest": "3a12da426cbe25b12265e952c6e305edc3d176c02ea5785ed39a5426acca768f"
+  }
+}

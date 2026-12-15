@@ -14,6 +14,7 @@ from openpilot.common.hardware import PC
 from openpilot.common.hardware.hw import Paths
 from openpilot.common.params import Params
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION
+from openpilot.starpilot.software.operation import operation
 
 
 MAX_FIELD_BYTES = 256
@@ -45,6 +46,9 @@ def _fast_state(raw):
       completed = check.get('completedAt')
       if completed is None or type(completed) in (int, float) and 0 <= completed < float('inf'):
         result['check'] = {key: check[key] for key in ('state', 'branch', 'detail', 'completedAt') if key in check}
+    request = operation(value.get('operation'))
+    if request is not None:
+      result['operation'] = request
     return result
   except (TypeError, ValueError):
     return None

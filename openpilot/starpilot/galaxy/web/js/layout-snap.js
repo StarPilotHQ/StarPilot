@@ -10,7 +10,11 @@ function lines(box, axis) {
   return { start, center: start + size / 2, end: start + size }
 }
 
-export function snapTargets(profile, layout, id, visible) {
+function outlined(box, outline) {
+  return outline ? { ...outline, x: box.x + outline.x, y: box.y + outline.y } : box
+}
+
+export function snapTargets(profile, layout, id, visible, speedOutline = null) {
   if (!Object.hasOwn(profile.widgets, id)) return []
   const targets = []
   const add = (box, kind, label, names) => {
@@ -28,7 +32,7 @@ export function snapTargets(profile, layout, id, visible) {
     if (key === id || !at?.enabled || !Number.isFinite(at.x) || !Number.isFinite(at.y) ||
       !visible(key) || NON_TARGET_KINDS.includes(widget.kind)) continue
     const [width, height] = widgetSize(widget, at)
-    add({ x: at.x, y: at.y, width, height }, "widget", widget.label, ["start", "center", "end"])
+    add(outlined({ x: at.x, y: at.y, width, height }, key === "current_speed" && speedOutline), "widget", widget.label, ["start", "center", "end"])
   }
   for (const zone of profile.reservedZones || []) add(zone, "zone", "a reserved area", ["start", "end"])
   return targets
@@ -60,8 +64,9 @@ function snapAxis(box, targets, threshold, axis, resize) {
   return { delta: best.delta, guides }
 }
 
-export function snapMove(box, targets, threshold) {
-  const x = snapAxis(box, targets, threshold, "x", false), y = snapAxis(box, targets, threshold, "y", false)
+export function snapMove(box, targets, threshold, outline = null) {
+  const visible = outlined(box, outline)
+  const x = snapAxis(visible, targets, threshold, "x", false), y = snapAxis(visible, targets, threshold, "y", false)
   return { x: box.x + x.delta, y: box.y + y.delta, guides: [...x.guides, ...y.guides] }
 }
 

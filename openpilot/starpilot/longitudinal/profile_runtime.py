@@ -13,7 +13,7 @@ from openpilot.starpilot.longitudinal import drive_mode as drive_mode_profiles
 from openpilot.starpilot.longitudinal.accel_profile import A_CRUISE_MAX_VALS_TRAFFIC_ALL, interpolate_accel_profile
 from openpilot.starpilot.longitudinal.profile_document import (
   DEFAULT_DECELERATION_PROFILE, active_personality_id, default_personality_profiles, interpolate_category_curve,
-  is_truck_fingerprint, profile_document,
+  is_ev_fingerprint, is_truck_fingerprint, profile_document,
 )
 from openpilot.starpilot.longitudinal.profile_preferences import (
   FOLLOW_MIN_SECONDS, FOLLOW_MAX_SECONDS, NAMES, SCALARS, TRAFFIC_JERK_SUFFIXES,
@@ -217,7 +217,7 @@ def resolve(settings: ProfileSettings | TrafficSettings | None, personality, v_e
     document = settings.document
     if document is not None and document['enabled'] and settings.profile_enabled:
       categories = document['profiles']['traffic']
-      ev_tuning = CP.transmissionType == car.CarParams.TransmissionType.direct
+      ev_tuning = CP.transmissionType == car.CarParams.TransmissionType.direct or is_ev_fingerprint(str(CP.carFingerprint))
       truck_tuning = is_truck_fingerprint(str(CP.carFingerprint)) and not ev_tuning
       for category in ('following', 'acceleration', 'braking'):
         config = categories[category]
@@ -254,7 +254,7 @@ def resolve(settings: ProfileSettings | TrafficSettings | None, personality, v_e
   document = settings.document
   if document is not None and document['enabled'] and settings.profile_enabled[personality_id]:
     categories = document['profiles'][personality_id]
-    ev_tuning = CP.transmissionType == car.CarParams.TransmissionType.direct
+    ev_tuning = CP.transmissionType == car.CarParams.TransmissionType.direct or is_ev_fingerprint(str(CP.carFingerprint))
     truck_tuning = is_truck_fingerprint(str(CP.carFingerprint)) and not ev_tuning
     for category in ('following', 'acceleration', 'braking'):
       config = categories[category]
@@ -333,7 +333,7 @@ def resolve_selected_profiles(document: dict | None, personality, v_ego: float, 
   identity = active_personality_id(traffic_mode, personality)
   if document is None or identity is None or not math.isfinite(v_ego) or v_ego < 0:
     return None
-  ev = CP.transmissionType == car.CarParams.TransmissionType.direct
+  ev = CP.transmissionType == car.CarParams.TransmissionType.direct or is_ev_fingerprint(str(CP.carFingerprint))
   truck = is_truck_fingerprint(str(CP.carFingerprint)) and not ev
   acceleration = braking = None
   style = 'standard'

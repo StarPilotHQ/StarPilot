@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LAUNCH_UI=1
+WATCH_UI=0
+case "${1:-}" in
+  init|publish|state|screenshot|tap|drag|quit|-h|--help) LAUNCH_UI=0 ;;
+esac
+for ARG in "$@"; do
+  case "${ARG}" in
+    --publish|--publish=*|-h|--help) LAUNCH_UI=0 ;;
+    --watch) WATCH_UI=1 ;;
+  esac
+done
+export SP_SOFTWARE_UI_SOURCE="${ROOT_DIR}"
+if [[ "${LAUNCH_UI}" == "1" && "${WATCH_UI}" == "0" ]]; then
+  exec "${ROOT_DIR}/tools/host" python -m tools.software_ui "$@"
+fi
+SYSTEM_NAME="$(uname -s | tr '[:upper:]' '[:lower:]')"
+HOST_PYTHON="${ROOT_DIR}/.host_runtime/${SYSTEM_NAME}-$(uname -m)/shared/venv/bin/python"
+if [[ ! -x "${HOST_PYTHON}" ]]; then
+  if [[ "${WATCH_UI}" == "1" ]]; then
+    "${ROOT_DIR}/tools/host" sync shared
+  else
+    exec "${ROOT_DIR}/tools/host" python -m tools.software_ui "$@"
+  fi
+fi
+export PYTHONPATH="${ROOT_DIR}"
+exec "${HOST_PYTHON}" -m tools.software_ui "$@"

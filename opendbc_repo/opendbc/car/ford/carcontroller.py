@@ -30,8 +30,43 @@ def anti_overshoot(apply_curvature, apply_curvature_last, v_ego):
   return float(np.interp(v_ego, [5, 10], [apply_curvature, output_curvature]))
 
 
+LIGHTNING_STOP_BUDGET_M = 4.8  # 80% of Enhanced Stop's 6 m handoff
+LIGHTNING_STOP_ENTRY_SPEED = .5  # m/s
+LIGHTNING_STOP_MIN_DECEL = .5  # m/s^2
+LIGHTNING_STOP_RELEASE_JERK = 1.5  # m/s^3
+LIGHTNING_STOP_APPLY_JERK = 3.  # m/s^3
+
+
+class LightningStopProfile:
+  """Replaces longcontrol's ramp to stopAccel on a rolling stopping handoff."""
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.distance: float | None = None
+    self.last = 0.
+
+  def update(self, accel: float, v_ego: float, *, stopping: bool, standstill: bool, dt: float) -> float:
+    if not stopping:
+      self.reset()
+      return accel
+    if self.distance is None:
+      if standstill or v_ego <= LIGHTNING_STOP_ENTRY_SPEED:
+        return accel
+      self.distance, self.last = 0., min(accel, 0.)
+    self.distance += max(v_ego, 0.) * dt
+    if standstill or v_ego < .05:
+      target = accel
+    else:
+      remaining = max(LIGHTNING_STOP_BUDGET_M - self.distance, .5)
+      target = -max(v_ego ** 2 / (2 * remaining), LIGHTNING_STOP_MIN_DECEL)
+    self.last = float(np.clip(target, self.last - LIGHTNING_STOP_APPLY_JERK * dt, self.last + LIGHTNING_STOP_RELEASE_JERK * dt))
+    return self.last
+
+
 def apply_creep_compensation(accel: float, v_ego: float, car_fingerprint: str, *, standstill: bool, stopping: bool) -> float:
-  if car_fingerprint == CAR.FORD_MUSTANG_MACH_E_MK1 and not (standstill and stopping):
+  if car_fingerprint in (CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_F_150_LIGHTNING_MK1) and not (standstill and stopping):
     return accel
   creep_accel = np.interp(v_ego, [1., 3.], [0.6, 0.])
   creep_accel = np.interp(accel, [0., 0.2], [creep_accel, 0.])
@@ -79,6 +114,7 @@ class CarController(CarControllerBase):
     self.distance_bar_frame = 0
     self.apply_lka_angle_last = 0.
     self.apply_lka_curvature_last = 0.
+    self.stop_profile = LightningStopProfile() if CP.carFingerprint == CAR.FORD_F_150_LIGHTNING_MK1 else None
 
   def update(self, CC, CS, now_nanos):
     can_sends = []
@@ -199,8 +235,14 @@ class CarController(CarControllerBase):
     # send acc msg at 50Hz
     if self.CP.openpilotLongitudinalControl and (self.frame % CarControllerParams.ACC_CONTROL_STEP) == 0:
       accel = actuators.accel
-      gas = accel
       stopping = actuators.longControlState == LongCtrlState.stopping
+      if self.stop_profile is not None:
+        if CC.longActive:
+          accel = self.stop_profile.update(accel, CS.out.vEgo, stopping=stopping, standstill=CS.out.standstill,
+                                           dt=CarControllerParams.ACC_CONTROL_STEP * DT_CTRL)
+        else:
+          self.stop_profile.reset()
+      gas = accel
 
       if CC.longActive:
         accel = apply_creep_compensation(accel, CS.out.vEgo, self.CP.carFingerprint,

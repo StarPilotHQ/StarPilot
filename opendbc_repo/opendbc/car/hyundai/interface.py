@@ -75,10 +75,11 @@ class CarInterface(CarInterfaceBase):
     from opendbc.car.hyundai.adas_drv_interceptor import qualified as interceptor_qualified
     if interceptor_qualified(cp):
       return None
-    from opendbc.car.hyundai.ioniq5pe_startup import PEPendingStartup
+    from opendbc.car.hyundai.ioniq5pe_startup import PEPendingStartup, WindPendingStartup
     pe_cp = pe_long_candidate(cp, enabled=requested, is_release=False)
     if pe_cp is not None:
-      return PEPendingStartup(pe_cp, callbacks, stock_cp=cp)
+      owner = WindPendingStartup if pe_cp.carFingerprint == CAR.KIA_EV6_2025 else PEPendingStartup
+      return owner(pe_cp, callbacks, stock_cp=cp)
     from opendbc.car.hyundai.legacy_long_aol import candidate as legacy_candidate
     from opendbc.car.hyundai.legacy_long_startup import LegacyLongStartup
     legacy_cp = legacy_candidate(cp, requested=requested)
@@ -361,6 +362,11 @@ class CarInterface(CarInterfaceBase):
     from opendbc.car.hyundai.legacy_long_aol import CARS as legacy_long_cars
     if candidate == CAR.KIA_CARNIVAL_2025 and any(fw.ecu == Ecu.fwdCamera and fw.fwVersion == CARNIVAL_2027_CAMERA_FW for fw in car_fw):
       ret.alphaLongitudinalAvailable = False
+    if candidate == CAR.KIA_CARNIVAL_HEV_4TH_GEN and lka_steering and ret.flags & HyundaiFlags.CANFD_ALT_BUTTONS:
+      ret.alphaLongitudinalAvailable &= (
+        (CAN.ECAN, CAN.CAM) == (1, 2) and fingerprint[CAN.CAM].get(0x110) == 32 and
+        fingerprint[CAN.ECAN].get(0x1AA) == 16 and fingerprint[CAN.ECAN].get(0x105) == 32
+      )
     from opendbc.car.hyundai.generic_hda2_startup import niro_requires_factory_cruise
     if niro_requires_factory_cruise(ret, car_fw):
       ret.alphaLongitudinalAvailable = not is_release

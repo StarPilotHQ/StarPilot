@@ -7,6 +7,7 @@ static bool tesla_screen_longitudinal = false;
 static bool tesla_screen_initialized = false;
 static bool tesla_screen_pressed = false;
 static bool tesla_screen_main = false;
+static bool tesla_screen_braked_main = false;
 static bool tesla_screen_cruise = false;
 static bool tesla_screen_drive = false;
 static bool tesla_screen_occupant_ready = false;
@@ -19,6 +20,7 @@ static int tesla_screen_override = 0;
 
 static void tesla_screen_clear(void) {
   tesla_screen_override = -1;
+  tesla_screen_braked_main = false;
   tesla_screen_initialized = false;
   tesla_screen_pressed = false;
 }
@@ -64,7 +66,7 @@ static uint8_t tesla_screen_permission(void) {
   const uint8_t request = tesla_screen_request();
   uint8_t permission = 0U;
   if (tesla_screen_physical_ready()) {
-    const bool lateral = (tesla_screen_override == 1) || ((tesla_screen_override == 0) && tesla_screen_main);
+    const bool lateral = (tesla_screen_override == 1) || ((tesla_screen_override == 0) && (tesla_screen_main || (tesla_screen_braked_main && brake_pressed)));
     if (lateral && !(tesla_screen_brake_disengage && brake_pressed)) {
       permission = request & 1U;
     }
@@ -80,7 +82,7 @@ static void tesla_screen_optional_rx(const CANPacket_t *msg) {
     const bool pressed = msg->data[3] == 3U;
     if (tesla_screen_initialized && pressed && !tesla_screen_pressed && aol_rx_healthy() &&
         tesla_screen_physical_ready() && !(tesla_screen_brake_disengage && brake_pressed)) {
-      const bool lateral = (tesla_screen_override == 1) || ((tesla_screen_override == 0) && tesla_screen_main);
+      const bool lateral = (tesla_screen_override == 1) || ((tesla_screen_override == 0) && (tesla_screen_main || (tesla_screen_braked_main && brake_pressed)));
       tesla_screen_override = lateral ? -1 : 1;
     }
     tesla_screen_initialized = true;
@@ -117,8 +119,14 @@ static void tesla_screen_rx(const CANPacket_t *msg, bool autopark) {
       if (cruise && !tesla_screen_cruise) {
         tesla_screen_override = 0;
       }
+      // DI can report OFF during a driver brake press while EPS remains ready.
+      // Keep only a live, previously granted lateral request through that transition.
+      const bool had_main = tesla_screen_main || tesla_screen_braked_main;
+      tesla_screen_braked_main = (state == 0U) && brake_pressed && !tesla_screen_brake_disengage &&
+        (tesla_screen_override == 0) && had_main && (tesla_screen_braked_main || tesla_screen_physical_ready()) &&
+        ((tesla_screen_request() & 1U) != 0U);
       // Stock availability cannot revoke an explicit screen selection.
-      if (tesla_screen_main && !main_available && !brake_pressed && (tesla_screen_override != 1)) {
+      if (had_main && !main_available && !tesla_screen_braked_main && (tesla_screen_override != 1)) {
         tesla_screen_override = -1;
       }
       if (tesla_screen_acc_fault) { tesla_screen_clear(); }

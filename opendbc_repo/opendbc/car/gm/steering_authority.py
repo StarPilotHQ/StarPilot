@@ -20,6 +20,7 @@ def monitored_profile(CP: structs.CarParams) -> bool:
 class SteeringAuthority:
   def __init__(self, CP: structs.CarParams):
     self.enabled = monitored_profile(CP)
+    self.ascm_longitudinal = self.enabled and is_volt_ascm_longitudinal(CP)
     self.min_speed = CP.minSteerSpeed
     self.latched = False
     self.command_active = False
@@ -76,11 +77,14 @@ class SteeringAuthority:
     if active:
       if not self.command_active:
         self.command_edge_ns = now_ns
-        # A measured inactive response to emitted neutral requires active acquisition.
-        # Retain episode/feed history, and never renew an acquisition on brief edges.
+        # After a full EPS status period of ASCM neutral output, the inactive
+        # response can arrive just after the active command resumes.
+        # Retain episode/feed history and the original acquisition deadline.
         if (not self.acquire_since_ns and self.neutral_since_ns and
             self.neutral_since_ns < self.status_ns <= now_ns and
-            now_ns - self.status_ns <= EPS_STATUS_TIMEOUT_NS and self.status == 0):
+            now_ns - self.status_ns <= EPS_STATUS_TIMEOUT_NS and
+            (self.status == 0 or self.ascm_longitudinal and self.seen_active and self.status == 1 and
+             now_ns - self.neutral_since_ns >= STEERING_COMMAND_TIMEOUT_NS)):
           self.acquire_since_ns = now_ns
       # A sustained emitted neutral with healthy inactive feedback is a new acquisition.
       # Brief withdrawals retain the confirmed episode; a fault latch never clears here.

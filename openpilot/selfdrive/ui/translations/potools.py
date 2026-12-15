@@ -274,7 +274,7 @@ def _build_po_header(language: str) -> POEntry:
   )
 
 
-def generate_pot(entries: list[POEntry], pot_path: str | Path) -> None:
+def generate_pot(entries: list[POEntry], pot_path: str | Path, *, keep_translated_extras: bool = False) -> None:
   """Generate a .pot template file from extracted entries."""
   write_po(pot_path, _build_pot_header(), entries)
 
@@ -314,7 +314,7 @@ def init_po(pot_path: str | Path, po_path: str | Path, language: str) -> None:
 
 # ──── PO merge (replaces msgmerge) ────
 
-def merge_po(po_path: str | Path, pot_path: str | Path) -> None:
+def merge_po(po_path: str | Path, pot_path: str | Path, *, keep_translated_extras: bool = False) -> None:
   """Update a .po file with entries from a .pot template (replaces msgmerge --update)."""
   _, po_entries = parse_po(po_path)
   _, pot_entries = parse_po(pot_path)
@@ -334,6 +334,10 @@ def merge_po(po_path: str | Path, pot_path: str | Path) -> None:
       merged.append(old)
     else:
       merged.append(pot_e)
+
+  if keep_translated_extras:
+    template_ids = {e.msgid for e in pot_entries}
+    merged.extend(e for e in po_entries if e.msgid not in template_ids and (e.msgstr or any(e.msgstr_plural.values())))
 
   merged.sort(key=lambda e: e.msgid)
   write_po(po_path, _build_po_header(language), merged)

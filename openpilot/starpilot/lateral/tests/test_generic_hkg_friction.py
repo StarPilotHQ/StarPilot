@@ -159,3 +159,24 @@ def test_sportage_hda1_reduces_sustained_steady_curve_oversteer(alpha, direction
     assert result == pytest.approx(.5 * value)
     assert policy.output_context(value, setpoint, jerk, .85 * direction, 13.) == value
     assert policy.output_context(value, setpoint, jerk, actual, 13.) == baseline
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+def test_sportage_hda1_smooths_shallow_highway_feedforward_only(alpha):
+  with ExitStack() as stack:
+    cp = factory(CAR.KIA_SPORTAGE_5TH_GEN, alpha, stack)
+    control = LatControlTorque(cp, CarInterface(cp), .01, controller_mode=ControllerMode.STARPILOT)
+    policy = selected_policy(control)
+    state = structs.CarState(vEgo=34.)
+    with patch('openpilot.starpilot.lateral.hkg_torque_policy.HKGShapedTorquePolicy.update'):
+      policy.update(True, state, None, None, False, .0001, False, .1)
+      assert policy.feedforward_context(.1, .1, 0., 0., 34.) == .1
+      assert .1 < policy.feedforward_context(.3, .1, 0., 0., 34.) < .3
+      assert policy.feedforward_context(.5, .8, 0., 0., 34.) == .5
+      state.rightBlinker = True
+      policy.update(True, state, None, None, False, .0001, False, .1)
+      assert policy.feedforward_context(.3, .1, 0., 0., 34.) == .3
+      state.rightBlinker = False
+      state.vEgo = 15.
+      policy.update(True, state, None, None, False, .0001, False, .1)
+      assert policy.feedforward_context(.3, .1, 0., 0., 15.) == .3

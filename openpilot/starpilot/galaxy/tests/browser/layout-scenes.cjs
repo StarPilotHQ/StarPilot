@@ -71,7 +71,7 @@ print(json.dumps(dict(native=native,projection=projection)))
         for (const id of state.hidden) {
           assert(!state.visible.includes(id), `${target}/${scene.id}/${id}: hidden widgets have no hit box`)
           const name = await page.evaluate(id => window.editor.profile.widgets[id].label, id)
-          assert.equal(await page.getByRole('button', { name: `${name} is hidden in this scene. Choose General edit to arrange it.`, exact: true }).isDisabled(), true)
+          assert.equal(await page.getByRole('button', { name: `${name} is hidden in this scenario. Choose General preview to arrange it.`, exact: true }).isDisabled(), true)
         }
         if (target !== 'large') assert.equal(state.visible.includes('stopped_timer'), ['general', 'stopped'].includes(scene.id))
         if (output) await page.locator('svg.gx-layout__preview').screenshot({ path: path.join(output, `${target}-${scene.id}.png`) })

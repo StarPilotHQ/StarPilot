@@ -55,7 +55,7 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     ), level=SettingLevel.ADVANCED)
     states = {"hub": FeatureSettingsState("hub", rows=(FeatureRow("", "Developer", "", page="developer"),)),
               "developer": developer}
-    with mock.patch.object(self.gateway, "_state", side_effect=lambda name, ctx: states.get(name, FeatureSettingsState(name))):
+    with mock.patch.object(self.gateway, "_page_state", side_effect=lambda name, ctx: states.get(name, FeatureSettingsState(name))):
       page = self.page("developer")
       self.assertEqual([row["level"] for row in page["rows"]], ["advanced", "simple"])
       hub = self.page("hub")
@@ -543,6 +543,10 @@ class SettingsGatewayTest(SettingsGatewayFixture):
       display = self.page("display")
       timeout = next(row for row in display["rows"] if row["label"] == "Driving Interaction Timeout")
       self.assertEqual(timeout["value"], "5")
+      timer = next(row for row in display["rows"] if row["id"] == "OnroadScreenOffMinutes")
+      self.assertEqual((timer["value"], timer["minimum"], timer["maximum"], timer["unit"]), ("0", 0, 30, "min"))
+      color = next(row for row in display["rows"] if row["id"] == "RetainCameraSaturation")
+      self.assertEqual((color["value"], color["choices"]), ("Off", ["Off", "On"]))
       master = next(i for i, row in enumerate(display["rows"]) if row["label"] == "Custom Display Settings")
       preview = self.gateway.preview(display["view"], master, 1, self.session, self.generation)
       self.assertEqual(preview["proposed"], "On")

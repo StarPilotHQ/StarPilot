@@ -1,7 +1,10 @@
 """Optional projection cannot acquire driving health authority."""
+from unittest.mock import patch
+
 import pytest
 
 from openpilot.cereal import log, messaging
+from openpilot.selfdrive.selfdrived import selfdrived
 from openpilot.selfdrive.selfdrived.events import ET, EventName, Events
 from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
 from openpilot.selfdrive.selfdrived.state import StateMachine
@@ -77,6 +80,34 @@ def test_ui_restart_does_not_hide_driving_failure(critical):
   assert drive.update_process_health()
   assert drive.not_running_prev == {critical}
   assert drive.events.contains(ET.SOFT_DISABLE)
+
+
+def test_process_health_reuses_only_the_current_manager_snapshot():
+  def snapshot(*failed):
+    message = messaging.new_message('managerState', logMonoTime=1)
+    message.managerState.processes = [{'name': name, 'shouldBeRunning': True, 'running': False} for name in failed]
+    return messaging.log_from_bytes(message.to_bytes()).managerState
+
+  drive = process_health([])
+  class Sources(dict):
+    recv_frame = {'managerState': 1}
+
+  sources = Sources(managerState=snapshot())
+  vars(drive)['sm'] = sources
+  with patch.object(selfdrived, 'driving_process_failures', wraps=selfdrived.driving_process_failures) as check:
+    assert not drive.update_process_health()
+    assert not drive.update_process_health()
+    assert check.call_count == 1
+    sources['managerState'] = snapshot('ui', 'radard')
+    assert drive.update_process_health()
+    assert drive.manager_process_failures() == {'ui', 'radard'}
+    assert EventName.radarFault in drive.events.names
+    assert check.call_count == 2
+    sources['managerState'] = snapshot('ui')
+    drive.events.clear()
+    assert not drive.update_process_health()
+    assert not drive.events.contains(ET.SOFT_DISABLE)
+    assert check.call_count == 3
 
 
 def test_ui_restart_preserves_enabled_state_without_warning():

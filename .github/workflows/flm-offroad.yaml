@@ -2,7 +2,7 @@ name: FLM offroad contracts
 
 on:
   push:
-    branches: [Dom, StarPilot, stable, testing, dev]
+    branches: [Dom, StarPilot, stable, dev]
     paths:
       - 'openpilot/starpilot/flm/**'
       - 'openpilot/starpilot/lateral/**'

@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from openpilot.common.test import require_value
 from openpilot.cereal import messaging
-from openpilot.starpilot.controllers.mode_actions import ModeActionOwner, SwitchbackCooldown
+from openpilot.starpilot.controllers.mode_actions import ModeActionOwner, ModeActionPublisher, SwitchbackCooldown
 
 NOW = 10_000_000_000
 DRIVE = 1_000_000_000
@@ -53,6 +53,97 @@ def test_request_replay_expiry_wrong_vehicle_and_drive_never_toggle():
     sm['deviceState'].startedMonoTime = DRIVE + 1
     assert not owner.update(msg, sm, cp, now_ns=NOW + 100_000_000)
     assert not owner.requested['traffic']
+
+
+def test_aol_toggle_requires_live_axis_and_card_owns_both_edges():
+  sm, cp = fixture()
+  sm['aolAxisState'] = NS(qualified=True, sessionId='axis', observedMonoTime=NOW - 10_000_000,
+                         validUntilMonoTime=NOW + 50_000_000)
+  for status in (sm.seen, sm.valid, sm.alive):
+    status['aolAxisState'] = True
+  sm.logMonoTime['aolAxisState'] = NOW - 10_000_000
+  sm['selfdriveState'].enabled = False  # independent AOL need not also have ACC engaged
+  sent = []
+  publisher = ModeActionPublisher()
+  transport = NS(send=lambda service, message: sent.append(message))
+  assert publisher.dispatch('toggle_aol', sm, cp, transport, now_ns=NOW)
+  event, = sent
+  assert str(event.slcAction.kind) == 'controllerAolToggle'
+  assert not ModeActionOwner().update(event, sm, cp, now_ns=NOW)
+  car_state = sm.pop('carState')
+  owner = ModeActionOwner()
+  assert owner.update(event, sm, cp, now_ns=NOW, car_state=car_state)
+  assert not owner.update(event, sm, cp, now_ns=NOW + 100_000_000, car_state=car_state)
+  sm['carControl'].latActive = False
+  resume = request(sm, cp, 'controllerAolToggle', sequence=2, now=NOW + 100_000_000)
+  assert owner.update(resume, sm, cp, now_ns=NOW + 100_000_000, car_state=car_state)
+  assert not ModeActionOwner().update(event, sm, cp, now_ns=NOW + 251_000_000, car_state=car_state)
+  full_cancel = request(sm, cp, 'disengageRequest')
+  assert not ModeActionOwner().update(full_cancel, sm, cp, now_ns=NOW, car_state=car_state)
+  old_disengage = request(sm, cp, 'disengageLateral')
+  assert not ModeActionOwner().update(old_disengage, sm, cp, now_ns=NOW, car_state=car_state)
+  car_state.canValid = False
+  assert not ModeActionOwner().update(event, sm, cp, now_ns=NOW, car_state=car_state)
+  sm['carState'] = car_state
+  car_state.canValid = True
+  sm['aolAxisState'].qualified = False
+  assert not ModeActionPublisher().dispatch('toggle_aol', sm, cp, transport, now_ns=NOW)
+
+
+def test_aol_button_arms_tesla_from_off_and_leaves_cruise_alone():
+  from opendbc.car import structs
+  from openpilot.starpilot.aol.intent import AolSettings
+  from openpilot.starpilot.aol.runtime import decide_axes
+  from openpilot.starpilot.car.tesla.screen_intent import TeslaScreenCardIntent
+
+  sm, cp = fixture()
+  sm['carControl'].latActive = False
+  sm['aolAxisState'] = NS(qualified=True, sessionId='axis', observedMonoTime=0, validUntilMonoTime=0)
+  for status in (sm.seen, sm.valid, sm.alive):
+    status['aolAxisState'] = True
+  sent = []
+  publisher = ModeActionPublisher()
+  owner = ModeActionOwner()
+  settings = AolSettings(True, 0., 0, 0, (0, 0, 0), (0, 0, 0))
+  intent = TeslaScreenCardIntent(NS(safetyConfigs=[NS(safetyParam=512)]), settings)
+  cs = structs.CarState(canValid=True, gearShifter='drive').as_reader()
+  intent.update(cs, now_ns=NOW - 1)
+  assert not intent.allowed_latch and not cs.cruiseState.available
+  for i, expected in enumerate((True, False, True)):
+    now = NOW + 100_000_000 * i
+    sm.logMonoTime['carControl'] = now - 10_000_000
+    sm.recv_time['carControl'] = (now - 5_000_000) / 1e9
+    sm.logMonoTime['carState'] = sm.logMonoTime['aolAxisState'] = now - 10_000_000
+    sm.recv_time['carState'] = (now - 5_000_000) / 1e9
+    sm['aolAxisState'].observedMonoTime, sm['aolAxisState'].validUntilMonoTime = now - 10_000_000, now + 50_000_000
+    assert publisher.dispatch('toggle_aol', sm, cp, NS(send=lambda _, msg: sent.append(msg)), now_ns=now)
+    assert owner.update(sent.pop(), sm, cp, now_ns=now, car_state=cs)
+    assert intent.toggle_aol_from_controller(cs, standard_enabled=False, now_ns=now, fault_active=False, native_rejection_ns=0)
+    intent.update(cs, now_ns=now + 1)
+    allowed, pause, pause_long = intent.output(cs)
+    decision = decide_axes(standard_lateral=False, standard_longitudinal=True,
+                           intent=NS(allowedLatch=allowed, pauseLateral=pause, pauseLongitudinal=pause_long),
+                           native=NS(requestedLateral=expected, requestedLongitudinal=True,
+                                     lateralAllowed=expected, longitudinalAllowed=True),
+                           car_state=cs, initialized=True, model_ready=True,
+                           no_entry=False, immediate_disable=False, dm_lockout=False, pause_brake_mps=0.)
+    assert decision.desired_lateral == expected and decision.lateral_active == expected
+    assert decision.desired_longitudinal and decision.longitudinal_active
+    assert intent.physical_arm_ns == 0
+
+
+def test_generic_aol_button_does_not_fake_an_explicit_hardware_latch():
+  from opendbc.car import structs
+  from openpilot.starpilot.aol.intent import AolCardIntent, AolSettings
+
+  settings = AolSettings(True, 0., 9, 0, (0, 0, 0), (0, 0, 0))
+  cs = structs.CarState(canValid=True, gearShifter='drive', cruiseState={'available': True}).as_reader()
+  for explicit in (False, True):
+    intent = AolCardIntent(settings, explicit_latch=explicit)
+    assert intent.toggle_aol_from_controller(cs, standard_enabled=False, now_ns=NOW,
+                                             fault_active=False, native_rejection_ns=0) == (not explicit)
+    assert intent.allowed_latch == (not explicit)
+    assert intent.physical_arm_ns == 0
 
 
 def test_temporary_authority_loss_pauses_effective_intent_without_stale_display():

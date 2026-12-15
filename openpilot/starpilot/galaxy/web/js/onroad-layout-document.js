@@ -57,6 +57,19 @@ export function widgetSize(widget, position) {
   return [widget.width, widget.height]
 }
 
+export const speedDisplay = (document) => document?.hideCurrentSpeed === true ? "max" : document?.showMaxSpeed !== false ? "both" : "speed"
+
+export function speedDisplayRect(widget, document) {
+  return widget?.speedRects?.[document?.centerSpeedDisplay === true ? "centered" : "left"]?.[speedDisplay(document)] ?? null
+}
+
+// The speed widget's box is only as big as its Show choice draws.
+export function withSpeedDisplay(profile, document) {
+  const speed = profile?.widgets?.current_speed, rect = speedDisplayRect(speed, document)
+  if (!rect) return profile
+  return { ...profile, widgets: { ...profile.widgets, current_speed: { ...speed, width: rect[2], height: rect[3] } } }
+}
+
 export function placementLimits(profile, id, layout = null) {
   const widget = profile.widgets[id], bounds = widget.bounds || profile.bounds
   const [width, height] = widgetSize(widget, layout?.[id])
@@ -164,13 +177,14 @@ export const SPEED_ALIGNMENTS = ["left", "center", "right"]
 // Fields the Developer page owns: the layout editor carries them through a save and "Reset to stock" keeps them.
 export const DEVELOPER_FIELDS = ["driveRender", "blackWhileStreaming", "renderObjects"]
 // Android Auto display switches, independent of the comma screen's preferences.
-export const PROJECTION_DISPLAY_SWITCHES = ["blindSpotBorder", "signalBorder", "blindSpotCamera", "hidePersonalityAlerts", "wheelPedalFeedback", "leadIndicator"]
+export const PROJECTION_DISPLAY_SWITCHES = ["blindSpotBorder", "signalBorder", "blindSpotCamera", "hidePersonalityAlerts", "wheelPedalFeedback", "leadIndicator", "mapNorthUp"]
 
 export function validDocument(document, metadata) {
   if (!object(document)) return false
   const profiles = metadata?.projection === true ? ["large"] : PROFILES
-  if (!keysEqual(document, ["version", "palette", "layouts", "widgetColors", "roadColors", ...(Object.hasOwn(document, "widgetOrder") ? ["widgetOrder"] : []), ...(metadata?.projection !== true ? ["centerSpeedDisplay", "hideCurrentSpeed"].filter(key => Object.hasOwn(document, key)) : []), ...(Object.hasOwn(document, "speedSources") ? ["speedSources"] : []), ...(Object.hasOwn(document, "speedSourcesCard") ? ["speedSourcesCard"] : []), ...(Object.hasOwn(document, "speedAlign") ? ["speedAlign"] : []), ...(Object.hasOwn(document, "clock24Hour") ? ["clock24Hour"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "blindSpotLaneShading") ? ["blindSpotLaneShading"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "navAutoHide") ? ["navAutoHide"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "compactCluster") ? ["compactCluster"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "compactBoard") ? ["compactBoard"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "deskMode") ? ["deskMode"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "navPopout") ? ["navPopout"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "reduceMotion") ? ["reduceMotion"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "borderWidth") ? ["borderWidth"] : []), ...(Object.hasOwn(document, "showMaxSpeed") ? ["showMaxSpeed"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "speedDisplayOffset") ? ["speedDisplayOffset"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "driveRender") ? ["driveRender"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "blackWhileStreaming") ? ["blackWhileStreaming"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "renderObjects") ? ["renderObjects"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "display") ? ["display"] : []), ...(metadata?.projection === true && Object.hasOwn(document, "largeUiGammaTrial") ? ["largeUiGammaTrial"] : []), ...(metadata?.projection === true ? PROJECTION_DISPLAY_SWITCHES.filter(key => Object.hasOwn(document, key)) : []), ...(metadata?.projection === true && Object.hasOwn(document, "leadInfo") ? ["leadInfo"] : [])]) || (metadata?.projection === true ? document.version !== 8 : document.version !== 20) ||
+  if (!keysEqual(document, ["version", "palette", "layouts", "widgetColors", "roadColors", ...(Object.hasOwn(document, "widgetOrder") ? ["widgetOrder"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "centerSpeedDisplay") ? ["centerSpeedDisplay"] : []), ...(Object.hasOwn(document, "hideCurrentSpeed") ? ["hideCurrentSpeed"] : []), ...(Object.hasOwn(document, "speedSources") ? ["speedSources"] : []), ...(Object.hasOwn(document, "speedSourcesCard") ? ["speedSourcesCard"] : []), ...(Object.hasOwn(document, "speedAlign") ? ["speedAlign"] : []), ...(Object.hasOwn(document, "clock24Hour") ? ["clock24Hour"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "blindSpotLaneShading") ? ["blindSpotLaneShading"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "mapNorthUp") ? ["mapNorthUp"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "autoHideWidgetBar") ? ["autoHideWidgetBar"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "navAutoHide") ? ["navAutoHide"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "navPopout") ? ["navPopout"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "reduceMotion") ? ["reduceMotion"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "borderWidth") ? ["borderWidth"] : []), ...(Object.hasOwn(document, "showMaxSpeed") ? ["showMaxSpeed"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "speedDisplayOffset") ? ["speedDisplayOffset"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "compactCluster") ? ["compactCluster"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "compactBoard") ? ["compactBoard"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "deskMode") ? ["deskMode"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "driveRender") ? ["driveRender"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "blackWhileStreaming") ? ["blackWhileStreaming"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "renderObjects") ? ["renderObjects"] : []), ...(metadata?.projection !== true && Object.hasOwn(document, "display") ? ["display"] : []), ...(metadata?.projection === true && Object.hasOwn(document, "largeUiGammaTrial") ? ["largeUiGammaTrial"] : []), ...(metadata?.projection === true ? PROJECTION_DISPLAY_SWITCHES.filter(key => Object.hasOwn(document, key)) : []), ...(metadata?.projection === true && Object.hasOwn(document, "leadInfo") ? ["leadInfo"] : [])]) || (metadata?.projection === true ? document.version !== 8 : document.version !== 21) ||
     (Object.hasOwn(document, "centerSpeedDisplay") && typeof document.centerSpeedDisplay !== "boolean") ||
+    (Object.hasOwn(document, "mapNorthUp") && typeof document.mapNorthUp !== "boolean") ||
     (Object.hasOwn(document, "hideCurrentSpeed") && typeof document.hideCurrentSpeed !== "boolean") ||
     (Object.hasOwn(document, "speedSources") && typeof document.speedSources !== "boolean") ||
     (Object.hasOwn(document, "speedSourcesCard") && typeof document.speedSourcesCard !== "boolean") ||
@@ -179,6 +193,7 @@ export function validDocument(document, metadata) {
     (Object.hasOwn(document, "borderWidth") && (!Number.isInteger(document.borderWidth) || document.borderWidth < 50 ||
       document.borderWidth > 100 || document.borderWidth % 5 !== 0)) ||
     (Object.hasOwn(document, "blindSpotLaneShading") && typeof document.blindSpotLaneShading !== "boolean") ||
+    (Object.hasOwn(document, "autoHideWidgetBar") && typeof document.autoHideWidgetBar !== "boolean") ||
     (Object.hasOwn(document, "navAutoHide") && typeof document.navAutoHide !== "boolean") ||
     (Object.hasOwn(document, "compactCluster") && typeof document.compactCluster !== "boolean") ||
     (Object.hasOwn(document, "compactBoard") && typeof document.compactBoard !== "boolean") ||
@@ -202,7 +217,7 @@ export function validDocument(document, metadata) {
       order.every(id => typeof id === "string" && Object.hasOwn(metadata.profiles[name].widgets, id)) &&
       frontmostOrder(order, metadata.profiles[name])))) return false
   return profiles.every((name) => {
-    const profile = metadata.profiles[name], layout = document.layouts[name]
+    const profile = withSpeedDisplay(metadata.profiles[name], document), layout = document.layouts[name]
     const road = document.roadColors[name]
     if (!object(road) || !Object.entries(road).every(([key, value]) => key === "pathMode" ? PATH_MODES.includes(value) :
       (ROAD_COLORS.includes(key) || key === "leadMarker") &&
@@ -218,7 +233,7 @@ export function validDocument(document, metadata) {
       if (name === 'large' && id === 'current_speed' && metadata?.projection !== true &&
           widget.anchorShift && !document.centerSpeedDisplay) {
         limits.minX = profile.bounds.x
-        limits.maxX = profile.bounds.x + (widget.bounds || profile.bounds).width - widget.width
+        limits.maxX = profile.bounds.x + (widget.bounds || profile.bounds).width - widgetSize(widget, position)[0]
       }
       const resizable = widget.resizable, box = widget.box, opacity = widget.opacity
       const rotate = wheelRotationAvailable(widget, name, metadata?.projection === true) && object(position) && Object.hasOwn(position, "rotate")
@@ -312,7 +327,7 @@ export function validSnapshot(data) {
         widget.box.minHeight > widget.box.maxHeight || widget.box.maxWidth > area.width || widget.box.maxHeight > area.height)) return false
       if (widget.aspectRatio != null && (!projection || !widget.box || !["nav_card", "pip_camera"].includes(widget.kind) ||
         !positive(widget.aspectRatio) || widget.aspectRatio !== widget.width / widget.height)) return false
-      if (widget.opacity && (!(["nav_map", "jetlink_status", "network_signal", "cruise_limits"].includes(widget.kind) || projection && widget.kind === "birds_eye" || projection && ["nav_home", "nav_work", "bookmark", "car_exit", "now_playing"].includes(widget.kind)) ||
+      if (widget.opacity && (!(["nav_map", "jetlink_status", "network_signal", "cruise_limits"].includes(widget.kind) || projection && widget.kind === "birds_eye" || projection && ["nav_home", "nav_work", "bookmark", "car_exit", "now_playing"].includes(widget.kind) || widget.kind === "current_speed" && name === "large") ||
         !object(widget.opacity) || ![widget.opacity.min, widget.opacity.max, widget.opacity.default].every(Number.isInteger) ||
         widget.opacity.min < 0 || widget.opacity.max > 100 || widget.opacity.min > widget.opacity.default ||
         widget.opacity.default > widget.opacity.max)) return false
@@ -326,9 +341,9 @@ export function validSnapshot(data) {
       if (widget.sizes != null && (!(projection && widget.kind === "now_playing" || widget.kind === "network_signal") || !object(widget.sizes) ||
         !Object.values(widget.sizes).every(size => Array.isArray(size) && size.length === 2 && size.every(positive) &&
           size[0] <= area.width && size[1] <= area.height))) return false
-      if (widget.scale != null && (!["network_signal", "cruise_limits"].includes(widget.kind) || (widget.kind === "network_signal" && !widget.sizes) || !object(widget.scale) ||
+      if (widget.scale != null && (!(["network_signal", "cruise_limits"].includes(widget.kind) || widget.kind === "current_speed" && name === "large") || (widget.kind === "network_signal" && !widget.sizes) || !object(widget.scale) ||
         ![widget.scale.min, widget.scale.max, widget.scale.default].every(Number.isInteger) || widget.scale.min < 10 ||
-        widget.scale.max > (widget.kind === "cruise_limits" ? 150 : 100) || widget.scale.min > widget.scale.default || widget.scale.default > widget.scale.max)) return false
+        widget.scale.max > (["cruise_limits", "current_speed"].includes(widget.kind) ? 150 : 100) || widget.scale.min > widget.scale.default || widget.scale.default > widget.scale.max)) return false
       if (widget.backgroundToggle != null && (!projection || !["nav_home", "nav_work", "bookmark", "car_exit"].includes(widget.kind) ||
         widget.backgroundToggle !== true || !widget.opacity)) return false
       if (widget.resizable && (!["steering_wheel", "driver_monitor"].includes(widget.kind) || !Number.isInteger(widget.resizable.min) ||

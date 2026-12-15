@@ -55,3 +55,20 @@ def test_galaxy_vehicle_page_uses_same_radar_setup_owner(tmp_path):
   assert gateway.confirm(intent["intent"], "session", b"generation")
   settings = read_radar_settings(saved)
   assert settings.valid and settings.enabled and not settings.behind_nosecone
+
+
+def test_galaxy_preap_acc_is_visible_in_simple_mode_and_off_by_default(tmp_path):
+  saved, cp = Params(str(tmp_path)), params()
+
+  class Context:
+    def sample(self):
+      return AuthorityContext(True, cp, b"preap-cp")
+
+  gateway = SettingsGateway(saved, Context(), clock=lambda: 10.0)
+  page = gateway.page("vehicle", "session", b"generation")
+  index, row = next((i, row) for i, row in enumerate(page["rows"]) if row["id"] == "NAPNoPedalACCEnabled")
+  assert row["level"] == "simple"
+  assert row["value"] == "Off"
+  intent = gateway.preview(page["view"], index, 1, "session", b"generation")
+  assert gateway.confirm(intent["intent"], "session", b"generation")
+  assert saved.get_bool("NAPNoPedalACCEnabled")

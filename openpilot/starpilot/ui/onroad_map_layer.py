@@ -34,6 +34,7 @@ class NativeMapLayer:
       self.feed = MapFeed()
     if self.feed is None:
       return
+    self.map.north_up = state.customization.get("mapNorthUp") is True
     self.map.prepare(self.feed.read(self.ui.sm), placed["width"], placed["height"])
     self.prepared_size = (placed["width"], placed["height"])
 

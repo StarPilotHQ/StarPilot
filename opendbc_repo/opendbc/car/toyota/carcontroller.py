@@ -5,6 +5,7 @@ from opendbc.car.toyota import enhanced_bsm
 from opendbc.car import Bus, make_tester_present_msg, rate_limit, structs, ACCELERATION_DUE_TO_GRAVITY, DT_CTRL
 from opendbc.car.lateral import apply_meas_steer_torque_limits, apply_std_steer_angle_limits, common_fault_avoidance
 from opendbc.car.carlog import carlog
+from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.common.filter_simple import FirstOrderFilter, HighPassFilter
 from opendbc.car.common.pid import PIDController
 from opendbc.car.secoc import add_mac, build_sync_mac
@@ -29,6 +30,7 @@ VisualAlert = structs.CarControl.HUDControl.VisualAlert
 # the down limit roughly matches the rate of ACCEL_NET, reducing PCM compensation windup
 ACCEL_WINDUP_LIMIT = 4.0 * DT_CTRL * 3  # m/s^2 / frame
 ACCEL_WINDDOWN_LIMIT = -4.0 * DT_CTRL * 3  # m/s^2 / frame
+AVALON_PEDAL_RISE_PER_FRAME = 0.12 * DT_CTRL * 2
 ACCEL_PID_UNWIND = 0.03 * DT_CTRL * 3  # m/s^2 / frame
 
 MAX_PITCH_COMPENSATION = 1.5  # m/s^2
@@ -86,6 +88,8 @@ class CarController(CarControllerBase):
     self.original_prius_sdsu = prius_sdsu.configured(CP) or prius_longitudinal.eps73_status_configured(CP)
     self.original_prius_filter = self.original_prius_sdsu or prius_advert_filter.configured(CP)
     self.pedal_input = None
+    self.avalon_pedal_ramp = CP.carFingerprint == CAR.TOYOTA_AVALON and pedal.supports_standstill_resume(CP)
+    self.last_pedal_value = 0.
     self.rav4h_filter_input = None
     self.advert_filter_input = None
     self.params = CarControllerParams(self.CP)
@@ -489,6 +493,11 @@ class CarController(CarControllerBase):
           if self.prius_longitudinal:
             pcm_accel_cmd = prius_longitudinal.limit_prius_stopping_accel(
               pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, lead)
+        if self.avalon_pedal_ramp and long_active and not stopping and net_acceleration_request_min > 0. and pcm_accel_cmd > 0.:
+          # Trim positive demand when the car overshoots during the pedal-to-PCM handoff.
+          handoff_weight = float(np.interp(CS.out.vEgo * CV.MS_TO_MPH, [17., 21., 29., 35.], [0., 1., 1., 0.]))
+          overshoot = max(0., self.aego.x - actuators.accel - .10)
+          pcm_accel_cmd -= handoff_weight * min(.45, .65 * overshoot, .5 * pcm_accel_cmd)
         pcm_accel_cmd = float(np.clip(pcm_accel_cmd, self.params.ACCEL_MIN, accel_max))
         if flat_hold and not (bypass_long or self.prius_longitudinal or rav4h_long or advert_long or pedal_owner):
           pcm_accel_cmd = max(pcm_accel_cmd, COROLLA_FLAT_HOLD_ACCEL)
@@ -583,6 +592,10 @@ class CarController(CarControllerBase):
 
     if pedal_owner and self.frame % 2 == 0:
       pedal_value = pedal.amount(self.CP, CC, CS, self.accel) if filter_allowed and not self.brake_hold_active else 0.
+      if self.avalon_pedal_ramp:
+        # Ease into throttle and keep pedal withdrawal immediate on braking or source loss.
+        pedal_value = min(pedal_value, self.last_pedal_value + AVALON_PEDAL_RISE_PER_FRAME)
+        self.last_pedal_value = pedal_value
       can_sends.append(pedal.command(self.packer, pedal_value, self.frame // 2))
     self.frame += 1
     if _projection is not None:

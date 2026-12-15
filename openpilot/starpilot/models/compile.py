@@ -182,7 +182,7 @@ def make_frame_prepare(nv12: NV12Frame, model_w, model_h):
   return frame_prepare
 
 
-def make_warp_input_queues(vision_input_shapes, frame_skip, device):
+def make_warp_input_queues(vision_input_shapes, frame_skip, device, *, mapped_transforms=False):
   road_key, _ = _detect_vision_keys(vision_input_shapes)
   image_shape = vision_input_shapes[road_key]
   frame_count = image_shape[1] // 6
@@ -195,8 +195,19 @@ def make_warp_input_queues(vision_input_shapes, frame_skip, device):
   queues = {
     "img_q": Tensor(np.zeros(image_buffer_shape, dtype=np.uint8), device=device).contiguous().realize(),
     "big_img_q": Tensor(np.zeros(image_buffer_shape, dtype=np.uint8), device=device).contiguous().realize(),
-    **{key: Tensor(value, device="NPY").realize() for key, value in npy.items()},
   }
+  if mapped_transforms:
+    from openpilot.starpilot.models.runtime_bridge.runtime import selected_legacy
+    if device != 'QCOM' or not selected_legacy():
+      raise ValueError('Mapped camera transforms require native QCOM on the legacy runtime')
+    for key, value in npy.items():
+      buffer = cast("LegacyBufferFactory", Buffer)(device, value.size, dtypes.float32,
+                                                   options=BufferSpec(cpu_access=True), preallocate=True)
+      npy[key] = np.ndarray(value.shape, dtype=value.dtype, buffer=buffer.as_memoryview(allow_zero_copy=True))
+      npy[key].fill(0)
+      queues[key] = Tensor(cast("LegacyUOpFactory", UOp).from_buffer(buffer)).reshape(value.shape)
+  else:
+    queues.update({key: Tensor(value, device="NPY").realize() for key, value in npy.items()})
   return queues, npy
 
 
@@ -440,7 +451,8 @@ def stateful_host_shapes(metadata):
 
 
 def make_stateful_input_queues(metadata, device):
-  queues, npy = make_warp_input_queues(stateful_image_shapes(metadata), 1, device)
+  queues, npy = make_warp_input_queues(stateful_image_shapes(metadata), 1, device,
+                                      mapped_transforms=metadata.get('mapped_camera_transforms', False))
   shapes = stateful_host_shapes(metadata)
   sizes = [math.prod(shape) for shape in shapes.values()]
   packed = np.zeros(sum(sizes), dtype=np.float32)
@@ -476,7 +488,8 @@ def make_run_stateful_supercombo(model_runner, metadata):
     if metadata.get('mapped_image_input', False):
       if mapped_gpu_image is None:
         raise ValueError('Mapped stateful image queue is missing')
-      image = warped.to('CPU').realize().to(Device.DEFAULT)
+      # Keep the warped image on-device when the warp and policy share a device.
+      image = warped if warped.device == Device.DEFAULT else warped.to('CPU').realize().to(Device.DEFAULT)
       image = mapped_gpu_image.assign(image).realize()
     else:
       image = warped.to(Device.DEFAULT)
@@ -575,6 +588,7 @@ def main():
   parser.add_argument("--off-policy-onnx")
   parser.add_argument("--on-policy-onnx")
   parser.add_argument("--supercombo-onnx")
+  parser.add_argument("--map-camera-transforms", action="store_true", help="Use mapped matrices for native QCOM stateful supercombos.")
   parser.add_argument(
     "--image-history-pipeline",
     choices=IMAGE_HISTORY_PIPELINES,
@@ -681,6 +695,11 @@ def main():
     policy_input_keys = FAST_POLICY_INPUTS if args.image_history_pipeline == IMAGE_HISTORY_IN_POLICY else SPLIT_POLICY_INPUTS
 
   output["frame_skip"] = frame_skip
+  if args.map_camera_transforms:
+    model_metadata = output["metadata"].get("model")
+    if not model_metadata or not model_metadata.get("state_pairs") or output["execution_device"] != "QCOM" or output["warp_device"] != "QCOM":
+      parser.error("--map-camera-transforms requires a stateful native QCOM supercombo")
+    model_metadata["mapped_camera_transforms"] = True
   output["policy_input_keys"] = policy_input_keys
   warp_input_keys = FAST_WARP_INPUTS if args.image_history_pipeline == IMAGE_HISTORY_IN_POLICY else LEGACY_WARP_INPUTS
   output["warp_input_keys"] = warp_input_keys
@@ -714,7 +733,7 @@ def main():
     make_random_warp_inputs = make_random_blob_images(
       keys=["frame", "big_frame"], size=nv12.size, device=WARP_DEV,
     )
-    make_warp_queues = partial(make_warp_input_queues, image_shapes, frame_skip)
+    make_warp_queues = partial(make_warp_input_queues, image_shapes, frame_skip, mapped_transforms=args.map_camera_transforms)
     output[(cam_w, cam_h)] = compile_jit(
       warp_enqueue, make_random_warp_inputs, warp_input_keys, make_warp_queues,
     )

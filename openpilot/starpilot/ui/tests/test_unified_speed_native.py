@@ -10,7 +10,7 @@ from openpilot.common.constants import CV
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.onroad_customization import default_document
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer
-from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud, UnifiedSpeedWidget
 from openpilot.starpilot.ui.onroad import OnroadView
 from openpilot.starpilot.ui.onroad_state import ObservationKind, OnroadState, SpeedLimitObservation, slc_controls, speed_limit_bounds
 from openpilot.starpilot.ui.presentation import FontRole, Profile
@@ -125,6 +125,7 @@ def test_set_and_binding_slc_stay_visible_beside_sign_or_prompt(profile, stage, 
   view = slc_view(font)
   if profile == Profile.LARGE:
     view.unified_speed.render(rl.Rectangle(0, 0, 2160, 1080), current)
+    CurrentSpeedHud(font).render(rl.Rectangle(0, 0, 2160, 1080), current)
   else:
     for now in range(current.observed_ns, current.observed_ns + 4_000_000_000, 100_000_000):
       view.compact_hud.render_max_speed(replace(current, observed_ns=now))
@@ -220,6 +221,7 @@ def test_both_renderers_show_small_latest_sign_and_offset(profile, drawing):
   if profile == Profile.LARGE:
     widget = UnifiedSpeedWidget(font)
     widget.render(rl.Rectangle(30, 30, 1800, 1020), current)
+    CurrentSpeedHud(font).render(rl.Rectangle(30, 30, 1800, 1020), current)
     widget.sign.render_confirmation(current)
     max_texts = [call.args[0] for call in drawing['horizon_label'].call_args_list]
     assert max_texts.count('100') == 1 and 'MAX' in max_texts
@@ -714,6 +716,15 @@ def test_followed_limit_keeps_the_source_sign_and_only_turns_its_outline_green(p
       assert rgba_tuple(drawing['thick_outline'].call_args.args[2]) == rgba_tuple(IN_USE)
 
 
+def test_starport_speed_widget_scales_with_its_background(drawing):
+  custom = default_document()
+  custom['layouts']['large']['current_speed'].update(scale=50, opacity=60)
+  CurrentSpeedHud(fonts(Profile.LARGE)).render(rl.Rectangle(0, 0, 1860, 1080), state(customization=custom))
+  assert drawing['draw_rectangle_rounded'].call_args.args[-1].a == round(255 * .6)
+  sizes = {call.args[0]: call.args[3] for call in drawing['horizon_label'].call_args_list}
+  assert sizes['MAX'] == pytest.approx(23 * .5) and sizes['KM/H'] == pytest.approx(22 * .5)
+
+
 def test_first_limit_confirmation_sizes_card_and_keeps_max_separate(drawing):
   custom = default_document()
   custom['layouts']['large']['cruise_limits'].update(opacity=70)
@@ -734,5 +745,7 @@ def test_first_limit_confirmation_sizes_card_and_keeps_max_separate(drawing):
     widget.render(content, current)
     card = drawing['draw_rectangle_rounded'].call_args.args[0]
     assert (card.width, card.height) == pytest.approx((240, 252))
+    assert 'MAX' not in [call.args[0] for call in drawing['horizon_label'].call_args_list]
+    CurrentSpeedHud(font).render(content, current)
     assert ('MAX' in [call.args[0] for call in drawing['horizon_label'].call_args_list]) is show_max
     assert 'SET' not in [call.args[0] for call in foreground_calls(font.draw)]

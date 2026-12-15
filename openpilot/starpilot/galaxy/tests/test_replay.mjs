@@ -287,3 +287,28 @@ for (const [files, expected] of [[{ rlog: true, fcamera: true }, true], [{ qlog:
   [{ rlog: true, ecamera: true }, false], [{ rlog: true }, false], [{ fcamera: true }, false]]) {
   assert.equal(replayableSegment({ files }), expected)
 }
+
+for (const lan of [true, false]) {
+  const player = { paused: true, currentTime: 0, play() { this.paused = false } }
+  let end = .6, delay, fetches = 0
+  const media = { lan, async fetch() {
+    fetches++
+    return new Response(new Uint8Array([1]), { headers: { 'Content-Type': 'video/mp4', 'Content-Length': '1',
+      'X-Replay-Epoch': '2', 'X-Replay-Next-Sequence': '2' } })
+  } }
+  const viewer = new ReplayClient({ clientId, video: () => player, publish() {}, media,
+    later: (_, ms) => { delay = ms }, cancelTimer() {} })
+  Object.assign(viewer, { status, active: true, source: { readyState: 'open' }, sequence: 1,
+    buffer: { buffered: { length: 1, start: () => 0, end: () => end } }, append: async () => {} })
+  viewer.playVideo()
+  assert.equal(player.paused, !lan, 'only relay playback waits for a larger reserve')
+  end = 1.6
+  viewer.playVideo()
+  assert.equal(player.paused, false)
+  await viewer.loadMedia(viewer.mediaGeneration, sessionId, status.epoch)
+  assert.equal(fetches, lan ? 0 : 1)
+  assert.equal(delay, lan ? 50 : 0)
+  end = 3.1
+  await viewer.loadMedia(viewer.mediaGeneration, sessionId, status.epoch)
+  assert.equal(fetches, lan ? 0 : 1, 'a full buffer stops fetching')
+}

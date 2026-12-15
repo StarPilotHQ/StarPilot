@@ -17,7 +17,7 @@ from openpilot.starpilot.ui import onroad
 from openpilot.starpilot.ui.onroad import axis_status_color, clock_text, driving_mode_description
 from openpilot.starpilot.ui.onroad_customization import MODE_WIDGET
 from openpilot.starpilot.ui.onroad_compact_widgets import CompactHudRenderer, MiciSidebarWidgets
-from openpilot.starpilot.ui.onroad_large_widgets import UnifiedSpeedWidget
+from openpilot.starpilot.ui.onroad_large_widgets import CurrentSpeedHud
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadInput
 from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
 from openpilot.starpilot.ui.presentation import Profile
@@ -202,7 +202,7 @@ class TestOnroadAxes(unittest.TestCase):
         fonts.horizontal_ink.return_value = (0, 20)
         with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card"), patch.object(rl, "draw_line_ex"), \
              patch.object(rl, "draw_rectangle"), patch("openpilot.starpilot.ui.horizon.label") as hlabel:
-          UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), state)
+          CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 1800, 1020), state)
         label_color = hlabel.call_args_list[0].args[-1]
         self.assertEqual(rgba(label_color), (255, 255, 255, 255))
         fonts.profile = Profile.COMPACT
@@ -442,6 +442,36 @@ class TestOnroadAxes(unittest.TestCase):
     companion.sourcePlanMonoTime -= 1
     self.assertEqual(self.state(True, True).e2e_slowdown, 'Slowing')
 
+  def test_end_to_end_pedal_override_keeps_lead_cue_between_model_and_plan(self):
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
+    sm = self.ui.sm
+    sm['selfdriveState'].experimentalMode = True
+    sm['selfdriveState'].state = 'overriding'
+    sm['carState'].gasPressed = True
+    action = NS(shouldStop=False, desiredAcceleration=-0.3)
+    plan = NS(aTarget=-0.5, hasLead=True, shouldStop=False, longitudinalPlanSource='lead0', modelMonoTime=NOW - 50_000_000)
+    sm.put('modelV2', NS(action=action))
+    sm.put('longitudinalPlan', plan)
+    sidebar = MiciSidebarWidgets(Mock())
+
+    for age, expected in ((24_000_000, 'lead'), (101_000_000, 'slowdown')):
+      sm.logMonoTime['longitudinalPlan'] = NOW - age
+      state = self.state(True, False)
+      self.assertTrue(state.longitudinal_overridden)
+      self.assertFalse(state.longitudinal_active)
+      self.assertIsNone(state.e2e_slowdown)
+      self.assertEqual(sidebar._cue_name(state), expected)
+
+    sm.logMonoTime['longitudinalPlan'] = NOW - 24_000_000
+    action.shouldStop = True
+    self.assertEqual(sidebar._cue_name(self.state(True, False)), 'stop')
+    action.shouldStop = False
+    plan.longitudinalPlanSource = 'e2e'
+    self.assertEqual(sidebar._cue_name(self.state(True, False)), 'slowdown')
+    plan.longitudinalPlanSource = 'lead0'
+    sm['carState'].gasPressed = False
+    self.assertEqual(sidebar._cue_name(self.state(True, False)), 'slowdown')
+
   def test_end_to_end_sidebar_previews_slowdown_without_longitudinal_engagement(self):
     self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
     sm = self.ui.sm
@@ -479,6 +509,129 @@ class TestOnroadAxes(unittest.TestCase):
     sm.valid['modelV2'] = True
     sm['selfdriveState'].experimentalMode = False
     self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
+
+  def test_disengaged_lead_preview_rejects_spikes_and_bridges_interleaved_frames(self):
+    sm = self.ui.sm
+    sm['selfdriveState'].experimentalMode = True
+    sm['selfdriveState'].enabled = False
+    sm['carControl'].latActive = sm['carControl'].longActive = False
+    sidebar = MiciSidebarWidgets(Mock())
+
+    def cue(ms, plan_ms, target=-0.2, stop=False):
+      now = NOW + ms * 1_000_000
+      stamp = NOW + plan_ms * 1_000_000
+      sm.put('modelV2', NS(action=NS(shouldStop=stop, desiredAcceleration=0.2)))
+      sm.put('longitudinalPlan', NS(aTarget=target, hasLead=True, shouldStop=False,
+                                   longitudinalPlanSource='lead0', modelMonoTime=stamp))
+      for service in sm.logMonoTime:
+        sm.logMonoTime[service] = stamp if service == 'longitudinalPlan' else now
+        sm.recv_time[service] = sm.logMonoTime[service] / 1e9
+      return sidebar._cue_name(self.adapter.build(ShellMode.ONROAD, now_ns=now).onroad)
+
+    self.assertEqual(cue(0, 0), 'gibbous')
+    self.assertEqual(cue(25, 0), 'gibbous')
+    self.assertEqual(cue(50, 50, target=0.1), 'gibbous')
+    self.assertEqual(cue(100, 100), 'gibbous')
+    self.assertEqual(cue(150, 150), 'lead')
+    self.assertEqual(cue(200, 150), 'lead')
+    self.assertEqual(cue(215, 200), 'lead')
+    self.assertEqual(cue(250, 250), 'lead')
+    self.assertEqual(cue(300, 300, target=0.1), 'gibbous')
+    self.assertEqual(cue(350, 350), 'gibbous')
+    self.assertEqual(cue(400, 400), 'lead')
+    self.assertEqual(cue(450, 400, stop=True), 'stop')
+    self.assertEqual(cue(500, 450), 'gibbous')
+    self.assertEqual(cue(550, 550), 'lead')
+    self.assertEqual(cue(660, 550), 'gibbous')
+
+  def test_aol_lead_preview_bridges_plan_gaps_without_renewing_on_generic_slowdown(self):
+    sm = self.ui.sm
+    sm['selfdriveState'].experimentalMode = True
+    sm['selfdriveState'].enabled = False
+    sm['carControl'].latActive = True
+    sidebar = MiciSidebarWidgets(Mock())
+
+    def cue(ms, source, lag=0, stop=False, stale=False):
+      now = NOW + ms * 1_000_000
+      sm.put('modelV2', NS(action=NS(shouldStop=stop, desiredAcceleration=-0.4)))
+      sm.put('longitudinalPlan', NS(aTarget=-0.5, hasLead=source == 'lead0', shouldStop=False,
+                                   longitudinalPlanSource=source, modelMonoTime=now - lag * 1_000_000))
+      for service in sm.logMonoTime:
+        sm.logMonoTime[service] = now
+        sm.recv_time[service] = now / 1e9
+      if stale:
+        sm.logMonoTime["longitudinalPlan"] -= 101_000_000
+      return sidebar._cue_name(self.adapter.build(ShellMode.ONROAD, now_ns=now).onroad)
+
+    self.assertEqual(cue(0, 'lead0', 50), 'slowdown')
+    self.assertEqual(cue(20, 'lead0'), 'lead')
+    self.assertEqual(cue(70, 'lead0', 50), 'lead')
+    self.assertEqual(cue(120, 'e2e'), 'lead')
+    self.assertEqual(cue(270, 'e2e'), 'slowdown')
+    self.assertEqual(cue(300, 'lead0'), 'lead')
+    self.assertEqual(cue(310, 'lead0', stop=True), 'stop')
+    self.assertEqual(cue(320, 'e2e'), 'slowdown')
+    self.assertEqual(cue(330, 'lead0'), 'lead')
+    self.assertEqual(cue(440, 'e2e', stale=True), 'slowdown')
+    self.assertEqual(cue(450, 'e2e'), 'slowdown')
+
+  def test_end_to_end_sidebar_previews_curve_candidate_in_aol(self):
+    self.ui.params.put('ConditionalModeConfig', json.loads(encode_preferences(SavedPreferences(mode=ModeChoice.STOCK))), block=True)
+    sm = self.ui.sm
+    sm['selfdriveState'].experimentalMode = True
+    sm['selfdriveState'].enabled = False
+    sm['carState'].vEgoCluster = 28.0
+    sm['carState'].vCruiseCluster = 90.0
+    action = NS(shouldStop=False, desiredAcceleration=0.0)
+    sm.put('modelV2', NS(action=action))
+    curve = NS(version=1, sessionId="preview", sequence=1, observedMonoTime=NOW,
+               validUntilMonoTime=NOW + 100_000_000, modelMonoTime=NOW, configured=True,
+               documentValid=True, hasCandidate=True, candidateMps=18.0, hasCeiling=False,
+               applied=False, controlling=False, training=False, calibrationProgress=0.0,
+               comfortAccel=2.0, bindingDistance=30.0, reason="not_eligible",
+               plannerStatus="not_selected", persistenceStatus="saved", glow=False, curveOnly=True,
+               hasRoadCurvature=True, roadCurvature=0.01)
+    sm['slcState'].curve = curve
+    sidebar = MiciSidebarWidgets(Mock())
+    state = self.state(True, False)
+    self.assertEqual(state.e2e_preview_slowdown, 'Curve')
+    self.assertEqual(sidebar._cue_name(state), 'curve')
+    self.assertIsNone(state.e2e_slowdown)
+    self.assertFalse(state.longitudinal_active)
+    self.assertEqual(rgba(axis_status_color(state)), (10, 186, 181, 255))
+    self.assertIsNone(onroad.active_curve_curvature(state))
+
+    action.shouldStop = True
+    self.assertEqual(self.state(True, False).e2e_preview_slowdown, 'Stopping')
+    action.shouldStop = False
+    curve.candidateMps = 25.0
+    self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
+    curve.candidateMps = 18.0
+    curve.validUntilMonoTime = NOW - 1
+    self.assertIsNone(self.state(True, False).e2e_preview_slowdown)
+
+  def test_manual_curve_before_first_engagement(self):
+    sm = self.ui.sm
+    sm['selfdriveState'].enabled = sm['selfdriveState'].experimentalMode = False
+    sm['carState'].vCruiseCluster = 255
+    model = NS(action=NS(shouldStop=False, desiredAcceleration=0.0),
+               orientationRate=NS(z=[0.12] * 33, t=[i / 5 for i in range(33)]),
+               velocity=NS(x=[15.0] * 33))
+    sm.put('modelV2', model)
+    state = self.state(False, False)
+    self.assertFalse(state.engaged or state.longitudinal_active or state.lateral_active)
+    self.assertEqual(MiciSidebarWidgets(Mock())._cue_name(state), 'curve')
+    self.assertEqual(rgba(axis_status_color(state)), (18, 40, 57, 255))
+    self.assertIsNone(onroad.active_curve_curvature(state))
+    sm['carState'].leftBlinker = True
+    self.assertIsNone(self.state(False, False).e2e_preview_slowdown)
+    sm['carState'].leftBlinker = False
+    sm.valid['modelV2'] = False
+    self.assertIsNone(self.state(False, False).e2e_preview_slowdown)
+    sm.valid['modelV2'] = True
+    sm.logMonoTime['modelV2'] = NOW - 1
+    model.orientationRate.z = [0.0] * 33
+    self.assertIsNone(self.state(False, False).e2e_preview_slowdown)
 
   def test_generic_slowdown_requires_continuous_deceleration(self):
     show = self.adapter._show_generic_slowdown
@@ -651,7 +804,8 @@ class TestOnroadAxes(unittest.TestCase):
           view.background_layer = None
           view.projection_viewport = None
           view._corner_cache = Mock()
-          view._fade = Mock()
+          # Operation Redshift stretches the existing fade over the new camera rectangle.
+          view._fade = Mock(width=476, height=240)
           view.current_speed = Mock()
           view.steering_wheel = Mock()
           view.compact_hud = Mock()
@@ -659,14 +813,26 @@ class TestOnroadAxes(unittest.TestCase):
           with patch.object(onroad.clip, "begin_scissor_mode"), patch.object(onroad.clip, "end_scissor_mode"), \
                patch.object(onroad.rl, "draw_rectangle_rec"), patch.object(onroad.rl, "draw_rectangle_gradient_v"), \
                patch.object(onroad.rl, "draw_rectangle_lines_ex"), patch.object(onroad.rl, "draw_rectangle"), \
-               patch.object(onroad.rl, "draw_texture_ex"), patch.object(onroad.StatusEdge, "draw") as border, \
-               patch.object(onroad, "render_corner_hint"), \
+               patch.object(onroad.rl, "draw_texture_pro"), patch.object(onroad.StatusEdge, "draw") as border, \
+               patch.object(onroad, "render_corner_hint"), patch.object(onroad, "draw_top_scrim") as top_scrim, \
+               patch.object(onroad.horizon, "draw_art") as horizon_art, \
                patch.object(view, "_slc_actions"):
             view.render(state)
             stock_width = 30 if profile == Profile.LARGE else 6
             self.assertEqual(border.call_args.args[2], stock_width)
-            view.render(replace(state, customization={**state.customization, "borderWidth": 50}))
+            view.render(replace(state, customization={**state.customization, "borderWidth": 50},
+                                camera_available=True, horizon_layout=profile == Profile.LARGE))
             self.assertEqual(border.call_args.args[2], 15 if profile == Profile.LARGE else 4)
+            if profile == Profile.LARGE:
+              road = view.camera_layer.call_args.args[0]
+              shade = top_scrim.call_args.args[0]
+              feather = next(call.args[1] for call in horizon_art.call_args_list if call.args[0] == 'bottom-feather.png')
+              self.assertEqual((road.x, road.y), (15, 15))
+              self.assertEqual((shade.x, shade.y, shade.width, shade.height), (road.x, road.y, road.width, road.height))
+              self.assertEqual((feather.x, feather.width), (road.x, road.width))
+              self.assertAlmostEqual(feather.y + feather.height, road.y + road.height, places=3)
+              hud = view.alert.render.call_args.args[0]
+              self.assertEqual((hud.x, hud.y), (30, 30))
           expected = compact_color
           self.assertEqual(rgba(border.call_args.args[3]), expected)
           if alert.size == AlertSize.NONE:
@@ -714,6 +880,42 @@ class TestOnroadAxes(unittest.TestCase):
         view._driving_mode(replace(state, alert=OnroadAlert(size=size)))
         view.fonts.draw.assert_not_called()
 
+  def test_factory_resume_max_after_cancel(self):
+    from openpilot.starpilot.ui.unified_speed_presentation import resolve_unified_speed
+
+    self.ui.CP.openpilotLongitudinalControl = False
+    self.ui.CP.pcmCruise = True
+    car = self.ui.sm["carState"]
+    car.cruiseState = NS(enabled=False, available=True)
+    car.gearShifter = 'drive'
+
+    def shown():
+      return resolve_unified_speed(replace(self.state(False, False), metric=False)).max_text
+
+    car.vCruiseCluster = 255.
+    self.assertEqual(shown(), '–')
+    for mph in (22, 30):
+      car.cruiseState.enabled = True
+      car.vCruiseCluster = mph * 1.609344
+      self.assertEqual(shown(), str(mph))
+    car.cruiseState.enabled = False
+    car.vCruiseCluster = 255.
+    self.assertEqual(shown(), '30')
+    state = self.state(False, False)
+    self.assertFalse(state.cruise_active)
+    self.assertIsNone(state.cruise_kph)
+    self.assertEqual(resolve_unified_speed(replace(state, metric=True)).max_text, '48')
+    self.ui.started_frame += 1
+    self.assertEqual(shown(), '–')
+    car.cruiseState.enabled = True
+    car.vCruiseCluster = 40.
+    self.state(False, False)
+    car.cruiseState.enabled = car.cruiseState.available = False
+    car.vCruiseCluster = 255.
+    self.assertEqual(shown(), '–')
+    car.cruiseState.available = True
+    self.assertEqual(shown(), '–')
+
   def test_stock_cruise_is_distinct_from_system_long_and_lateral(self):
     self.ui.CP.openpilotLongitudinalControl = False
     self.ui.CP.pcmCruise = True
@@ -729,7 +931,7 @@ class TestOnroadAxes(unittest.TestCase):
     fonts.horizontal_ink.return_value = (0, 20)
     with patch("openpilot.starpilot.ui.onroad_large_widgets.draw_control_card"), patch.object(rl, "draw_line_ex"), \
          patch.object(rl, "draw_rectangle"), patch("openpilot.starpilot.ui.horizon.label") as hlabel:
-      UnifiedSpeedWidget(fonts).render(rl.Rectangle(30, 30, 1800, 1020), state)
+      CurrentSpeedHud(fonts).render(rl.Rectangle(30, 30, 1800, 1020), state)
     self.assertEqual(rgba(hlabel.call_args_list[0].args[-1]), (255, 255, 255, 255))
     fonts.profile = Profile.COMPACT
     compact = CompactHudRenderer(fonts, Path("/unused"))

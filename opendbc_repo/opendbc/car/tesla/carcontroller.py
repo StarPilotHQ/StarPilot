@@ -32,6 +32,7 @@ class CarController(CarControllerBase):
       self.hw1 = HW1CarController(dbc_names, CP)
       return
     self.apply_angle_last = 0
+    self.last_accelerator_pressed_ns = 0
     self.coop_steer = CooperativeSteeringController()
     self.coop_enabled = (CP.carFingerprint in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y) and
                                 bool(CP.safetyConfigs[0].safetyParam & TeslaSafetyFlags.COOP_STEERING))
@@ -82,11 +83,22 @@ class CarController(CarControllerBase):
 
     # Longitudinal control
     if self.CP.openpilotLongitudinalControl:
+      gas_pressed = bool(CS.out.gasPressed)
+      if not (CC.enabled and CS.out.canValid and not CS.out.canTimeout and not CS.out.brakePressed):
+        self.last_accelerator_pressed_ns = 0
+      elif gas_pressed:
+        self.last_accelerator_pressed_ns = now_nanos
       if self.frame % 4 == 0:
         state = 13 if CC.cruiseControl.cancel else 4  # 4=ACC_ON, 13=ACC_CANCEL_GENERIC_SILENT
         accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, ACCEL_MAX_TAKEOFF))
         cntr = (self.frame // 4) % 8
-        can_sends.append(self.tesla_can.create_longitudinal_command(state, accel, cntr, CS.out.vEgo, CC.longActive))
+        # A light pedal can flicker before a queued command reaches Panda.
+        # Keep zero jerk briefly for acceleration only, leaving brake requests immediate.
+        pedal_handoff = (state == 4 and accel > 0 and
+                         0 < self.last_accelerator_pressed_ns <= now_nanos < self.last_accelerator_pressed_ns + 250_000_000)
+        can_sends.append(self.tesla_can.create_longitudinal_command(state, accel, cntr, CS.out.vEgo, CC.longActive,
+                                                                    gas_pressed=gas_pressed or pedal_handoff,
+                                                                    cruise_override=getattr(CS, "cruise_override", False)))
 
     else:
       # Increment counter so cancel is prioritized even without openpilot longitudinal

@@ -2,7 +2,7 @@ import unittest
 import numpy as np
 
 from opendbc.car.gm.tests.test_ascm_intercept import params
-from opendbc.car.gm.values import CAR, ORDINARY_CC_CAR, is_ordinary_cc_profile, CruiseButtons, GMFlags
+from opendbc.car.gm.values import CAR, ORDINARY_CC_CAR, XT5_CC_WORD, is_ordinary_cc_profile, CruiseButtons, GMFlags
 from opendbc.car.gm.ordinary_cc import button_request, ButtonCadence, policy_for
 from opendbc.car.gm.feature_capabilities import longitudinal_supported
 from opendbc.car.gm.lateral import lane_centering_supported
@@ -94,7 +94,7 @@ class TestOrdinaryCc(unittest.TestCase):
       for release in (False, True):
         for alpha in (False, True):
           cp = params(identity, alpha=alpha, release=release)
-          self.assertEqual(cp.safetyConfigs[0].safetyParam, 0xC160)
+          self.assertEqual(cp.safetyConfigs[0].safetyParam, XT5_CC_WORD if identity == CAR.CADILLAC_XT5_CC else 0xC160)
           self.assertTrue(cp.openpilotLongitudinalControl)
           self.assertFalse(cp.pcmCruise)
           self.assertFalse(cp.alphaLongitudinalAvailable)
@@ -161,6 +161,36 @@ class TestOrdinaryCc(unittest.TestCase):
     self.assertFalse(cadence.ready(32, 0, CruiseButtons.RES_ACCEL, .2))
     self.assertFalse(cadence.ready(33, 1, CruiseButtons.RES_ACCEL, .2))
     self.assertTrue(cadence.ready(34, 1, CruiseButtons.RES_ACCEL, .2))
+
+  def test_xt5_sends_speed_buttons_with_forward_transmission_and_unsupported_wheel_directions(self):
+    from opendbc.can import CANPacker
+    from opendbc.car import Bus, structs
+    from opendbc.car.gm.interface import CarInterface
+    from opendbc.car.gm.values import DBC
+    cp = params(CAR.CADILLAC_XT5_CC)
+    packer = CANPacker(DBC[cp.carFingerprint][Bus.pt])
+    command = structs.CarControl(enabled=True, latActive=True, longActive=True)
+    for accel, expected in ((.5, CruiseButtons.RES_ACCEL), (-.5, CruiseButtons.DECEL_SET)):
+      command.actuators.accel = accel
+      ci = CarInterface(cp)
+      seen = False
+      for tick in range(120):
+        now = 1_000_000_000 + tick * 10_000_000
+        # Keep the selector in D while the transmission briefly reports Shifting.
+        transmission = 9 if 30 <= tick < 80 else 11
+        frames = [f for f in qualified_frames(packer, tick % 4) if f[0] not in (0x1F5, 0x34A, 0x3D1)]
+        frames += [packer.make_can_msg('ECMPRDNL2', 0, {'PRNDL2': 4, 'TransmissionState': transmission}),
+                   packer.make_can_msg('EBCMWheelSpdRear', 0, {'RLWheelSpd': 60, 'RRWheelSpd': 60, 'RLWheelDir': 3, 'RRWheelDir': 3}),
+                   packer.make_can_msg('ECMCruiseControl', 0, {'CruiseActive': 1, 'CruiseSetSpeed': 60})]
+        ci.update([(now, frames)])
+        _, sends = ci.apply(command.as_reader(), now)
+        buttons = [(data[5] >> 4) & 7 for addr, data, bus in sends if addr == 0x1E1 and bus == 0]
+        self.assertTrue(all(button == expected for button in buttons), (tick, buttons))
+        if transmission != 9:
+          self.assertFalse(buttons, tick)
+        if transmission == 9:
+          seen |= bool(buttons)
+      self.assertTrue(seen, expected)
 
   def test_xt4_burst_strict_native_interval_and_nominal_cadence(self):
     from opendbc.can import CANPacker

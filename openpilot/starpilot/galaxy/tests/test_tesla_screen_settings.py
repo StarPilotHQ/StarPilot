@@ -1,21 +1,22 @@
 from dataclasses import replace
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.tesla.interface import CarInterface
 from opendbc.car.tesla.values import CAR, CANBUS
 from openpilot.common.params import Params
-from openpilot.starpilot.galaxy.settings import AuthorityContext, SettingsChanged, SettingsGateway
+from openpilot.starpilot.galaxy.settings import AuthorityContext, LiveContextSource, SettingsChanged, SettingsGateway
 
 
-def vehicle(*, harness=True, marker=True, bus=1, length=8):
+def vehicle(*, harness=True, marker=True, bus=1, length=8, alpha=False):
   fingerprint = gen_empty_fingerprint()
   if marker:
     fingerprint[CANBUS.autopilot_party][0x489] = 8
   if harness:
     fingerprint[bus][0x3DF] = length
-  return CarInterface.get_params(CAR.TESLA_MODEL_3, fingerprint, [], False, False, False)
+  return CarInterface.get_params(CAR.TESLA_MODEL_3, fingerprint, [], alpha, False, False)
 
 
 class TestTeslaScreenSettings(unittest.TestCase):
@@ -49,12 +50,15 @@ class TestTeslaScreenSettings(unittest.TestCase):
     page = self.page()
     set_speed = {'Tesla CAN add-on cable', 'Comma can set speed on Tesla dashboard'}
     self.assertEqual({row['label'] for row in page['rows']},
-                     {'Disengage AOL on Brake', 'Alpha Longitudinal', 'Tesla Co-op Steering'} | set_speed)
+                     {'Disengage AOL on Brake', 'Alpha Longitudinal', 'Tesla Co-op Steering', 'Go Offroad in Park'} | set_speed)
     self.assertTrue(all(row['available'] and row['value'] == 'Off' and row['defaultValue'] == 'Off'
                         for row in page['rows'] if row['label'] not in set_speed))
     cable, sync = (next(row for row in page['rows'] if row['label'] == label) for label in sorted(set_speed, reverse=True))
     self.assertEqual((cable['value'], cable['status'], [link['label'] for link in cable['links']]),
                      ('Detected', True, ['Buy the cable', 'Install guide']))
+    self.assertEqual(cable['id'], 'tesla-cable-status')
+    self.assertFalse(cable['action'])
+    self.assertIs(sync.get('alphaLong'), True)
     # Alpha Longitudinal is off on this car, so the switch shows grayed with the reason.
     self.assertEqual((sync['value'], sync['available'], sync['defaultValue']), ('Off', False, 'Off'))
     self.assertIn('Vehicle Settings', {row['label'] for row in self.page('hub')['rows']})
@@ -70,6 +74,38 @@ class TestTeslaScreenSettings(unittest.TestCase):
     self.gateway = SettingsGateway(self.params, self, clock=lambda: 100.0)
     self.assertTrue(self.confirm(self.intent(reset=True)))
     self.assertFalse(self.params.get_bool('TeslaAOLDisengageOnBrake'))
+
+  def test_offroad_editor_keeps_loaded_alpha_locks_until_next_start(self):
+    source = LiveContextSource(self.params)
+    gateway = SettingsGateway(self.params, source)
+    self.addCleanup(gateway.close)
+    with patch.object(source, 'offroad', return_value=True), patch.object(source, 'runtime_vehicle') as runtime:
+      for loaded in (False, True):
+        cp = vehicle(alpha=loaded)
+        runtime.return_value = cp, cp.to_bytes()
+        for saved in (False, True):
+          with self.subTest(loaded=loaded, saved=saved):
+            self.params.put_bool('AlphaLongitudinalEnabled', saved, block=True)
+            self.assertTrue(source.sample().configuration_longitudinal)
+            self.assertEqual(gateway.alpha_long_off(), not loaded)
+            for page, key in (('profiles', 'ForceStops'), ('slc', 'SpeedLimitController'), ('curve', 'CurveSpeedController')):
+              view = gateway.page(page, 'session', b'generation')
+              index = next(i for i, row in enumerate(view['rows']) if row['id'] == key)
+              row = view['rows'][index]
+              self.assertEqual(row.get('alphaLong', False), not loaded)
+              if not loaded:
+                self.assertFalse(row['available'])
+                with self.assertRaises(SettingsChanged):
+                  gateway.preview(view['view'], index, 1, 'session', b'generation')
+
+  def test_missing_cable_takes_priority_over_alpha_long(self):
+    cp = vehicle(harness=False)
+    self.context = AuthorityContext(True, cp, cp.to_bytes())
+    sync = next(row for row in self.page()['rows'] if row['id'] == 'TeslaSpeedSync')
+    for row in (sync, self.tap()):
+      self.assertTrue(row.get('cableRequired'))
+      self.assertNotIn('alphaLong', row)
+      self.assertNotIn('alphaLongChoices', row)
 
   def test_absent_wrong_bus_or_unqualified_car_hides_screen_controls(self):
     for options in ({'harness': False}, {'marker': False}, {'bus': 0}, {'length': 7}):

@@ -98,6 +98,21 @@ class TestApplicationFonts(unittest.TestCase):
       self.assertEqual(flush.call_count, 2)
       self.assertEqual(unload.call_args.args[0], uk_font)
 
+      # Text the startup atlas draws (numbers, units, untranslated English) keeps its own weight in CJK;
+      # only text with characters outside it uses the fallback atlas.
+      self.assertIs(application.font_fallback(bold, "35 m"), bold)
+      self.assertIs(application.font_fallback(bold, "Galaxy\nStable"), bold)
+      self.assertIs(application.font_fallback(bold, "35 メートル"), ja_font)
+      self.assertIs(application.font_fallback(bold), ja_font)
+      # The language picker draws each name with its own language's font, one atlas per file, never swapped.
+      loads = len(calls)
+      names = {name: app.language_name_font(code) for name, code in fake_lang.languages.items()}
+      self.assertEqual(calls[loads:], [(application.FontWeight.MEDIUM, 200), (application.NOTO_FONTS["ja"], 200)])
+      self.assertIs(names["English"], names["Українська"])
+      for name, font in names.items():
+        self.assertIs(application.font_fallback(font, name), font, name)
+        self.assertIs(application.font_fallback(font), font, name)
+
       # Switching back to startup locale returns immediately to the original 200px Inter weight.
       fake_lang.language = "en"
       self.assertIs(application.font_fallback(bold), bold)
@@ -111,6 +126,8 @@ class TestApplicationFonts(unittest.TestCase):
       unloaded_fonts = [call.args[0] for call in unload.call_args_list]
       self.assertIn(bold, unloaded_fonts)
       self.assertIn(ja_font, unloaded_fonts)
+      self.assertIn(names["日本語"], unloaded_fonts)
+      self.assertFalse(app.is_language_name_font(names["日本語"]))
       self.assertEqual(app.loaded_fonts, {})
       self.assertEqual(app.font_chars, set())
       self.assertFalse(app.needs_language_fallback())

@@ -22,6 +22,8 @@ TRUCK_FINGERPRINT_TOKENS = (
   " RIDGELINE ",
   " SANTA CRUZ ",
 )
+# Ford reports these as automatic, never direct.
+EV_FINGERPRINTS = frozenset({"FORD_F_150_LIGHTNING_MK1", "FORD_MUSTANG_MACH_E_MK1"})
 
 ACCELERATION_SPEEDS_MPH = tuple(range(0, 91, 10))
 BRAKING_SPEEDS_MPH = ACCELERATION_SPEEDS_MPH
@@ -30,8 +32,12 @@ _NATIVE_ACCELERATION_SPEEDS_MS = (0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 40.0)
 _V1_ACCELERATION_SPEEDS_MPH = (0.0, 11.184681, 22.369363, 33.554044, 44.738726, 55.923407, 89.477452)
 
 
+def is_ev_fingerprint(fingerprint: object) -> bool:
+  return isinstance(fingerprint, str) and fingerprint.strip().upper() in EV_FINGERPRINTS
+
+
 def is_truck_fingerprint(fingerprint: object) -> bool:
-  if not isinstance(fingerprint, str) or not fingerprint.strip():
+  if not isinstance(fingerprint, str) or not fingerprint.strip() or is_ev_fingerprint(fingerprint):
     return False
   normalized = f" {fingerprint.strip().upper().replace('_', ' ').replace('-', ' ')} "
   return any(token in normalized for token in TRUCK_FINGERPRINT_TOKENS)

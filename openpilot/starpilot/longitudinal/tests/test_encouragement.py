@@ -797,6 +797,34 @@ def test_bolt_manual_set_speed_recovers_through_a_gentle_bend(restriction):
   assert target == pytest.approx(.5 if restriction is None else -.06)
 
 
+@pytest.mark.parametrize('restriction', [None, 'off', 'sharp_bend', 'steering', 'slowing', 'stop', 'lead'])
+@pytest.mark.parametrize('target_source', ['manual', 'slc', 'navigation'])
+@pytest.mark.parametrize('interface, car', [(HondaInterface, HONDA.HONDA_CIVIC), (HyundaiInterface, HYUNDAI.HYUNDAI_IONIQ_6),
+                                           (ToyotaInterface, TOYOTA.TOYOTA_RAV4_TSS2)])
+def test_extra_boost_recovers_mild_coast_on_a_gentle_bend(interface, car, target_source, restriction):
+  params = interface.get_non_essential_params(car)
+  params.openpilotLongitudinalControl = True
+  owner = Encouragement()
+  for tick in range(80):
+    sm, now = frame(tick)
+    speed = 14.2
+    sm['carState'].vEgo = speed
+    sm['carState'].aEgo = -.1
+    model = sm['modelV2']
+    model.velocity.x = [speed - (i * .05 if restriction == 'slowing' else 0.) for i in range(33)]
+    model.orientationRate.z = [.075 if restriction != 'sharp_bend' else .09] * 33
+    model.action.shouldStop = restriction == 'stop'
+    if restriction == 'lead':
+      lead = sm['radarState'].leadOne
+      lead.present, lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = True, 17., 12., 12., -2.2
+    target = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=17.,
+                          model_accel=-.21, mpc_accel=.35, cruise_accel=.5, lateral_accel=1.16 if restriction == 'steering' else 1.1,
+                          blocked=False, converge=restriction != 'off', uncapped=target_source == 'manual',
+                          slc_limited=target_source == 'slc')
+    assert target <= .35
+  assert target == pytest.approx(.35 if restriction is None and target_source != 'navigation' else -.21)
+
+
 def test_uncapped_clear_road_keeps_the_timer_but_yields_braking_through_a_short_forecast_dip():
   owner = Encouragement()
   for tick in range(88):
@@ -812,3 +840,58 @@ def test_uncapped_clear_road_keeps_the_timer_but_yields_braking_through_a_short_
       assert target == -.08
       assert owner.boost == 0.
   assert owner.clear_seconds > 3.
+
+
+@pytest.mark.parametrize('restriction', [None, 'off', 'closing', 'braking', 'close_second'])
+def test_manual_boost_recovers_before_distant_lead_cutoff(restriction):
+  owner, params = Encouragement(), cp()
+  speed = 11.9
+  for tick in range(90):
+    sm, now = frame(tick)
+    sm['carState'].vEgo = speed
+    sm['carState'].aEgo = .08
+    sm['modelV2'].velocity.x = [speed] * 33
+    sm['modelV2'].orientationRate.z = [0.] * 33
+    lead = sm['radarState'].leadOne
+    lead.present, lead.dRel = True, 47.
+    lead.vRel = -.2 if restriction == 'closing' else (.46 if tick % 2 else .54)
+    lead.vLead, lead.vLeadK = speed + lead.vRel, speed + lead.vRel
+    lead.aLeadK = -.3 if restriction == 'braking' else 0.
+    if restriction == 'close_second':
+      second = sm['radarState'].leadTwo
+      second.present, second.dRel = True, 19.
+      second.vLead, second.vLeadK, second.vRel = 10., 10., -1.9
+    output = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=15.6,
+                          model_accel=.10, mpc_accel=.35, cruise_accel=.5, lateral_accel=0.,
+                          blocked=False, converge=restriction != 'off', follow_seconds=1.4, uncapped=True)
+    assert output <= .35
+  assert output == pytest.approx(.35 if restriction is None else .10)
+
+
+def test_distant_opening_threshold_does_not_switch_recovery_target():
+  sm, _ = frame(0)
+  lead = sm['radarState'].leadOne
+  lead.present, lead.dRel, lead.aLeadK = True, 80., 0.
+  for relative_speed in (.49, .51):
+    lead.vRel, lead.vLead, lead.vLeadK = relative_speed, 13.2 + relative_speed, 13.2 + relative_speed
+    assert lead_recovery_speed(lead, 13.2, 15.6, 1.4) == pytest.approx(15.6)
+
+
+@pytest.mark.parametrize('restriction', [None, 'lead', 'forecast', 'braking', 'navigation', 'off'])
+def test_extra_boost_recovers_verified_clear_road_drift(restriction):
+  owner, params = Encouragement(), cp()
+  coast = -.30 if restriction == 'braking' else -.20
+  for tick in range(100):
+    sm, now = frame(tick)
+    sm['carState'].vEgo, sm['carState'].aEgo = 20., -.12
+    model = sm['modelV2']
+    model.velocity.x = [20. - (min(i, 20) * .02 if restriction == 'forecast' else 0.) for i in range(33)]
+    model.orientationRate.z = [0.] * 33
+    if restriction == 'lead':
+      lead = sm['radarState'].leadOne
+      lead.present, lead.dRel, lead.vRel, lead.vLead, lead.vLeadK, lead.aLeadK = True, 100., 0., 20., 20., 0.
+    output = owner.update(sm, params, now_ns=now, drive_id=1, dt=.05, target_speed=21.1,
+                          model_accel=coast, mpc_accel=.18, cruise_accel=.3, lateral_accel=.1,
+                          blocked=False, converge=restriction != 'off', uncapped=restriction != 'navigation')
+    assert output <= .18
+  assert output == pytest.approx(.18 if restriction is None else coast)

@@ -264,3 +264,44 @@ def test_palisade_ramp_friction_is_limited_to_shallow_mid_speed_corrections(topo
     setattr(policy, attr, True)
     assert policy.friction_context(.1, .4, 0., 15.) == policy.friction(.1, .4, 15.)
     setattr(policy, attr, False)
+
+
+def test_only_palisade_hda2_damps_shallow_city_friction_without_signal_or_override():
+  cp = topology_params('hdaii')
+  policy = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01).starpilot_extension.policy
+  speed, jerk = 6.7, .10
+  original = policy.friction(.20, jerk, speed)
+  threshold, scale = policy.friction_context(.20, jerk, 0., speed)
+  assert threshold == original[0]
+  assert scale < .50 * original[1]
+
+  policy.feedforward_demand = .90
+  assert policy.friction_context(.20, jerk, 0., speed) == original
+  policy.feedforward_demand = 0.
+  policy.signaling = True
+  assert policy.friction_context(.20, jerk, 0., speed) == original
+  policy.signaling = False
+  policy.driver_steering = True
+  assert policy.friction_context(.20, jerk, 0., speed) == original
+
+  cp = topology_params('hdai')
+  policy = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01).starpilot_extension.policy
+  assert policy.friction_context(.20, jerk, 0., speed) == policy.friction(.20, jerk, speed)
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+def test_classic_palisade_damps_shallow_highway_friction(alpha):
+  cp = interfaces[CAR.HYUNDAI_PALISADE].get_non_essential_params(CAR.HYUNDAI_PALISADE)
+  cp.openpilotLongitudinalControl, cp.pcmCruise = alpha, not alpha
+  policy = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01).starpilot_extension.policy
+
+  for demand in (-.25, .25):
+    original, scale = policy.friction(demand, .35, 34.)
+    assert policy.friction_context(demand, .35, 0., 34.) == pytest.approx((original + .65, scale))
+
+  assert policy.friction_context(.25, .35, 0., 28.) == policy.friction(.25, .35, 28.)
+  assert policy.friction_context(.90, .35, 0., 34.) == policy.friction(.90, .35, 34.)
+  for attr in ('driver_steering', 'previous_pressed', 'signaling'):
+    setattr(policy, attr, True)
+    assert policy.friction_context(.25, .35, 0., 34.) == policy.friction(.25, .35, 34.)
+    setattr(policy, attr, False)

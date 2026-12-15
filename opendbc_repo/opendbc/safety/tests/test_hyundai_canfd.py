@@ -455,10 +455,13 @@ def test_stock_slc_decrement_requires_fresh_factory_buttons_and_authority():
   def rx(name, fields):
     assert safety.safety_rx_hook(packer.make_can_msg_safety(name, 1, fields)), name
 
-  def decrement(counter):
-    return packer.make_can_msg_safety("CRUISE_BUTTONS", 1, {
+  def decrement(counter, *, valid_crc=True):
+    frame = packer.make_can_msg_safety("CRUISE_BUTTONS", 1, {
       "COUNTER": counter, "CRUISE_BUTTONS": Buttons.SET_DECEL, "SET_ME_1": 1,
     })
+    if valid_crc:
+      frame.data[0] = {3: 0x0C, 4: 0x04}[counter]
+    return frame
 
   safety.set_alternative_experience(0)
   for word in (0x0811, 0x1811):
@@ -479,6 +482,7 @@ def test_stock_slc_decrement_requires_fresh_factory_buttons_and_authority():
     assert not safety.safety_tx_hook(decrement(3))
     safety.set_controls_allowed(True)
     assert not safety.safety_tx_hook(decrement(4))
+    assert not safety.safety_tx_hook(decrement(3, valid_crc=False))
     assert bool(safety.safety_tx_hook(decrement(3))) == (word == 0x1811)
     assert not safety.safety_tx_hook(decrement(3))
     safety.set_timer(1_250_000)

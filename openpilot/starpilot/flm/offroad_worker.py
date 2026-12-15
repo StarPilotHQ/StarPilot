@@ -382,6 +382,44 @@ def neutral_native_review(outcome, checks):
   )
 
 
+def observed_profile_reports(assessment, root, current, scope, params, *, selector, raw_observed, permitted):
+  from openpilot.starpilot.flm.offroad_stable_bridge import StableRouteSelector
+
+  reports = []
+
+  for context, source in raw_observed:
+    # A diagnostic identity uses a different context key from the native
+    # windows, even when their source times overlap. Keep its reread and
+    # caches separate; diagnostics cannot invalidate native input roles.
+    observed_selector = StableRouteSelector(assessment, root, current, scope, permitted=permitted)
+    observed_selector.spans, observed_selector.contexts = {}, {}
+    observed_selector.include_observations(context, source['windows'])
+    proof = observed_selector.observe(tuple(w['identity'] for w in source['windows']))
+    proof['coordinate_candidates'] = [
+      candidate for candidate in proof['coordinate_candidates']
+      if all(source['coordinate_baselines'].get(name) == current[name] for name, target in candidate['values'].items() if target != current[name])
+    ]
+    reports.append(dict(
+      proof, source_coordinate_baselines=source['coordinate_baselines'],
+      original_metadata_missing_rows=source['missing_metadata_rows'], diagnostic_tracking_only=True,
+    ))
+  for group in assessment.groups:
+    metadata = group['original_metadata']
+    baseline = _recorded_values(metadata)
+    if baseline is None or recorded_source_contract(assessment.cp, metadata, scope, params) is None:
+      continue
+    observed = group.get('observed_original_windows', ())
+    source_selector = selector
+    if baseline != current:
+      source_selector = StableRouteSelector(assessment, root, baseline, scope, permitted=permitted)
+      source_selector.rows = selector.rows
+    if observed:
+      proof = source_selector.observe(tuple(w['identity'] for w in observed))
+      selector.rows = source_selector.rows
+      reports.append(dict(proof, source_baseline=baseline))
+  return reports
+
+
 def recorded_recommendations(assessment, previous, report):
   """Publish original candidates independently of automatic qualification.
 
@@ -1110,37 +1148,9 @@ class OffroadWorker:
       from openpilot.starpilot.flm.offroad_stable_bridge import StableRouteSelector
 
       selector = StableRouteSelector(assessment, self.root, current, scope, permitted=self.permitted)
-      report['observed_profile_reports'] = []
-      for context, source in raw_observed:
-        # A diagnostic identity uses a different context key from the native
-        # windows, even when their source times overlap. Keep its reread and
-        # caches separate; diagnostics cannot invalidate native input roles.
-        observed_selector = StableRouteSelector(assessment, self.root, current, scope, permitted=self.permitted)
-        observed_selector.spans, observed_selector.contexts = {}, {}
-        observed_selector.include_observations(context, source['windows'])
-        proof = observed_selector.observe(tuple(w['identity'] for w in source['windows']))
-        proof['coordinate_candidates'] = [
-          candidate for candidate in proof['coordinate_candidates']
-          if all(source['coordinate_baselines'].get(name) == current[name] for name, target in candidate['values'].items() if target != current[name])
-        ]
-        report['observed_profile_reports'].append(dict(
-          proof, source_coordinate_baselines=source['coordinate_baselines'],
-          original_metadata_missing_rows=source['missing_metadata_rows'], diagnostic_tracking_only=True,
-        ))
-      for group in assessment.groups:
-        metadata = group['original_metadata']
-        baseline = _recorded_values(metadata)
-        if baseline is None or recorded_source_contract(assessment.cp, metadata, scope, self.params) is None:
-          continue
-        observed = group.get('observed_original_windows', ())
-        source_selector = selector
-        if baseline != current:
-          source_selector = StableRouteSelector(assessment, self.root, baseline, scope, permitted=self.permitted)
-          source_selector.rows = selector.rows
-        if observed:
-          proof = source_selector.observe(tuple(w['identity'] for w in observed))
-          selector.rows = source_selector.rows
-          report['observed_profile_reports'].append(dict(proof, source_baseline=baseline))
+      report['observed_profile_reports'] = observed_profile_reports(
+        assessment, self.root, current, scope, self.params, selector=selector, raw_observed=raw_observed, permitted=self.permitted,
+      )
       report['stable_profile_reports'] = []
       for group in assessment.stable_groups:
         metadata = group['original_metadata']

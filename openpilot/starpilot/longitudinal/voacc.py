@@ -11,5 +11,9 @@ def selected(params, cp) -> bool:
   if (cp is None or not getattr(cp, "openpilotLongitudinalControl", False) or
       getattr(cp, "notCar", True) or getattr(cp, "dashcamOnly", True) or getattr(cp, "passive", True)):
     return False
+  if getattr(cp, "carFingerprint", None) == "KIA_EV6_2025":
+    from opendbc.car.hyundai.ioniq5pe_long_profile import qualified, wind_long
+    if wind_long(cp) and qualified(cp):
+      return True
   raw, readable = read_saved(params, KEY, 8)
   return readable and raw == b"1"

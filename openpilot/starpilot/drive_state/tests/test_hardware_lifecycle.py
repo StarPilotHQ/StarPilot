@@ -37,6 +37,8 @@ def test_forced_modes_poll_at_nominal_cadence_without_repeated_edges_and_observe
     values: dict[str, Any] = {
       'Mode': Mode,
       'drive_mode': mode,
+      'requested_mode': mode,
+      'tesla_park': NS(refresh_preference=lambda: None, effective_mode=lambda mode, **kwargs: mode),
       'drive_state': owner,
       'physical_ignition_prev': None,
       'requested_onroad_prev': None,
@@ -46,7 +48,8 @@ def test_forced_modes_poll_at_nominal_cadence_without_repeated_edges_and_observe
       'effective_onroad': effective_onroad,
     }
     for frame in range(1, 101):
-      values.update(sm=NS(frame=frame, updated={'pandaStates': True}), pandaStates=[object()], onroad_conditions={'ignition': False, 'not_onroad_cycle': True})
+      values.update(sm=NS(frame=frame, updated={'pandaStates': True}, valid={'pandaStates': True}),
+                    pandaStates=[object()], onroad_conditions={'ignition': False, 'not_onroad_cycle': True})
       exec(code, values)
       assert not values['ign_edge']
     assert len(reads) == 20
@@ -59,7 +62,8 @@ def test_forced_modes_poll_at_nominal_cadence_without_repeated_edges_and_observe
       (106, True, True, True),
     ):
       values.update(
-        sm=NS(frame=frame, updated={'pandaStates': updated}), pandaStates=[object()], onroad_conditions={'ignition': ignition, 'not_onroad_cycle': True}
+        sm=NS(frame=frame, updated={'pandaStates': updated}, valid={'pandaStates': True}),
+                    pandaStates=[object()], onroad_conditions={'ignition': ignition, 'not_onroad_cycle': True}
       )
       exec(code, values)
       assert values['physical_edge'] == expected
@@ -248,7 +252,8 @@ def test_forced_onroad_startup_blocked_uses_nominal_hardware_cadence_and_keeps_e
   code = executable(body[start:end + 1])
   reads = []
   values: dict[str, Any] = {
-    'Mode': Mode, 'drive_mode': Mode.ONROAD,
+    'Mode': Mode, 'drive_mode': Mode.ONROAD, 'requested_mode': Mode.ONROAD,
+    'tesla_park': NS(refresh_preference=lambda: None, effective_mode=lambda mode, **kwargs: mode),
     'drive_state': NS(snapshot=lambda: reads.append(True) or NS(mode=Mode.ONROAD)),
     'physical_ignition_prev': None, 'requested_onroad_prev': None,
     'started_ts': None, 'DT_HW': 0.5,
@@ -257,7 +262,8 @@ def test_forced_onroad_startup_blocked_uses_nominal_hardware_cadence_and_keeps_e
   full_frames = []
   for frame in range(1, 101):
     conditions = {'ignition': False, 'not_onroad_cycle': True, 'device_temp_good': True}
-    values.update(sm=NS(frame=frame, updated={'pandaStates': True}), pandaStates=[object()], onroad_conditions=conditions)
+    values.update(sm=NS(frame=frame, updated={'pandaStates': True}, valid={'pandaStates': True}),
+                    pandaStates=[object()], onroad_conditions=conditions)
     exec(code, values)
     if frame % 5 == 0 or values['ign_edge']:
       full_frames.append(frame)
@@ -271,7 +277,7 @@ def test_forced_onroad_startup_blocked_uses_nominal_hardware_cadence_and_keeps_e
     (106, True, True, True), (107, True, True, False),
     (108, False, True, True), (109, False, True, False),
   ):
-    values.update(sm=NS(frame=frame, updated={'pandaStates': True}), pandaStates=[object()],
+    values.update(sm=NS(frame=frame, updated={'pandaStates': True}, valid={'pandaStates': True}), pandaStates=[object()],
                   onroad_conditions={'ignition': ignition, 'not_onroad_cycle': ready, 'device_temp_good': True})
     exec(code, values)
     assert values['ign_edge'] == expected

@@ -81,7 +81,9 @@ static bool gm_volt_camera_cc = false;
 // Exact EV|NO_ACC word20 was rejected previously; it is a DEBUG-only Volt CC owner.
 static bool gm_volt_cc_long = false;
 static bool gm_volt_cc_f1 = false;
+static bool gm_volt_cc_early_buttons = false;
 static bool gm_ordinary_cc_long = false;
+static bool gm_xt5_cc = false;
 static bool gm_malibu_cc_f1 = false;
 static bool gm_malibu_cc_stock = false;
 static bool gm_malibu_f1_brake = false;
@@ -92,6 +94,8 @@ static bool gm_volt_cc_main = false;
 static bool gm_volt_cc_active = false;
 static bool gm_volt_cc_forward_gear = false;
 static bool gm_volt_cc_speed = false;
+static bool gm_xt5_cc_transmission_forward = false;
+static bool gm_xt5_cc_wheels_unsupported = false;
 static bool gm_volt_cc_neutral = false;
 static bool gm_volt_cc_credit = false;
 static uint8_t gm_volt_cc_counter = 0U;
@@ -114,8 +118,12 @@ static bool gm_volt_cc_sources_current(void) {
   return current;
 }
 
+static bool gm_volt_cc_speed_ready(void) {
+  return gm_volt_cc_speed && (!gm_xt5_cc_wheels_unsupported || gm_xt5_cc_transmission_forward);
+}
+
 static bool gm_volt_cc_current(void) {
-  return gm_volt_cc_sources_current() && gm_volt_cc_main && gm_volt_cc_active && gm_volt_cc_forward_gear && gm_volt_cc_speed &&
+  return gm_volt_cc_sources_current() && gm_volt_cc_main && gm_volt_cc_active && gm_volt_cc_forward_gear && gm_volt_cc_speed_ready() &&
          !brake_pressed && !gas_pressed && !regen_braking;
 }
 
@@ -285,9 +293,15 @@ static void gm_rx_hook(const CANPacket_t *msg) {
         source = 1;
         const uint8_t counter = msg->data[4] & 0x3U;
         const uint16_t checksum = 0xFFU + (counter * 0x4EFU);
+        const uint16_t early_checksum = 0xF0U + (counter * 0x3F0U);
+        // Early gateway Volt wheels use a zero ACCAlwaysOne bit and a different OEM checksum.
+        const bool early_neutral = gm_volt_cc_early_buttons && (msg->data[3] == 0U) &&
+                                   (msg->data[5] == (0x10U | (early_checksum >> 8))) &&
+                                   (msg->data[6] == (uint8_t)early_checksum);
+        const bool standard_neutral = (msg->data[3] == 1U) && (msg->data[5] == (0x10U | (checksum >> 8))) &&
+                                      (msg->data[6] == (uint8_t)checksum);
         gm_volt_cc_neutral = (msg->data[0] == 0U) && (msg->data[1] == 0U) && (msg->data[2] == 0U) &&
-                             (msg->data[3] == 1U) && (msg->data[4] == counter) &&
-                             (msg->data[5] == (0x10U | (checksum >> 8))) && (msg->data[6] == (uint8_t)checksum);
+                             (msg->data[4] == counter) && (standard_neutral || early_neutral);
         const bool first = !gm_volt_cc_seen[1];
         const bool timely = gm_volt_cc_seen[1] && (safety_get_ts_elapsed(microsecond_timer_get(), gm_volt_cc_last_us[1]) <= 100000U);
         const bool forward = counter == ((gm_volt_cc_counter + 1U) % 4U);
@@ -309,6 +323,7 @@ static void gm_rx_hook(const CANPacket_t *msg) {
         source = 4;
         const uint8_t gear = msg->data[3] & 0xFU;
         gm_volt_cc_forward_gear = ((gear == 4U) || (gear == 6U)) && !GET_BIT(msg, 41U);
+        gm_xt5_cc_transmission_forward = (msg->data[6] & 0xFU) == 9U;
       } else if ((msg->addr == 0x1C4U) && (GET_LEN(msg) == 8U)) {
         source = 5;
       } else if ((msg->addr == 0xBDU) && (GET_LEN(msg) == 7U)) {
@@ -324,11 +339,13 @@ static void gm_rx_hook(const CANPacket_t *msg) {
         gm_volt_cc_last_us[source] = microsecond_timer_get();
       }
       if ((msg->addr == 0x34AU) && (GET_LEN(msg) == 5U)) {
+        const uint8_t wheel_directions = msg->data[4] & 0x3FU;
+        gm_xt5_cc_wheels_unsupported = gm_xt5_cc && (wheel_directions == 0x1BU);
         gm_volt_cc_wheel_speed_sum = (((uint32_t)msg->data[0] << 8) | msg->data[1]) +
                                      (((uint32_t)msg->data[2] << 8) | msg->data[3]);
         gm_volt_cc_speed = ((((uint32_t)msg->data[0] << 8) | msg->data[1]) >= 1242U) &&
                            ((((uint32_t)msg->data[2] << 8) | msg->data[3]) >= 1242U) &&
-                           (((msg->data[4] >> 3) & 0x7U) == 1U) && ((msg->data[4] & 0x7U) == 1U);
+                           ((wheel_directions == 0x09U) || gm_xt5_cc_wheels_unsupported);
       }
       if (!gm_volt_cc_main || !gm_volt_cc_active) { controls_allowed = false; }
     }
@@ -811,7 +828,7 @@ static bool gm_vehicle_tx_hook(const CANPacket_t *msg) {
     // Cruise set speed is 0.0625 km/h; each rear wheel count is 0.0311 km/h.
     const bool gas_set = (button == GM_BTN_SET) && gas_pressed && longitudinal_controls_allowed() &&
                          gm_volt_cc_sources_current() && gm_volt_cc_main && gm_volt_cc_active &&
-                         gm_volt_cc_forward_gear && gm_volt_cc_speed && !brake_pressed && !regen_braking &&
+                         gm_volt_cc_forward_gear && gm_volt_cc_speed_ready() && !brake_pressed && !regen_braking &&
                          ((gm_volt_cc_stock_speed * 1250U) < (gm_volt_cc_wheel_speed_sum * 311U)) &&
                          (!gm_volt_cc_gas_set_seen || (safety_get_ts_elapsed(microsecond_timer_get(), gm_volt_cc_gas_set_us) >= 520000U));
     const uint32_t direction_interval = gm_ordinary_cc_long ? 20000U : 200000U;
@@ -1040,7 +1057,8 @@ static safety_config gm_init(uint16_t safety_param) {
   gm_malibu_cc_stock = safety_param == 0xC162U;
   gm_malibu_f1_brake = false;
   gm_malibu_c9_brake = false;
-  gm_ordinary_cc_long = (safety_param == 0xC160U) || gm_malibu_cc_f1;
+  gm_xt5_cc = safety_param == 0xC165U;
+  gm_ordinary_cc_long = (safety_param == 0xC160U) || gm_malibu_cc_f1 || gm_xt5_cc;
   if (gm_ordinary_cc_long) { param = GM_PARAM_NO_ACC; }
   gm_ordinary_camera_removed = camera_param == 0xC172U;
   gm_ordinary_camera_removed_long = false;
@@ -1392,6 +1410,7 @@ static safety_config gm_init(uint16_t safety_param) {
 #ifdef ALLOW_DEBUG
   gm_volt_cc_long = param == (GM_PARAM_EV | GM_PARAM_NO_ACC);
 #endif
+  gm_volt_cc_early_buttons = gm_volt_cc_long && (safety_param == (GM_PARAM_EV | GM_PARAM_NO_ACC));
   for (uint8_t i = 0U; i < 8U; i++) {
     gm_volt_cc_seen[i] = false;
     gm_volt_cc_last_us[i] = 0U;
@@ -1400,6 +1419,8 @@ static safety_config gm_init(uint16_t safety_param) {
   gm_volt_cc_active = false;
   gm_volt_cc_forward_gear = false;
   gm_volt_cc_speed = false;
+  gm_xt5_cc_transmission_forward = false;
+  gm_xt5_cc_wheels_unsupported = false;
   gm_volt_cc_neutral = false;
   gm_volt_cc_credit = false;
   gm_volt_cc_tx_seen = false;

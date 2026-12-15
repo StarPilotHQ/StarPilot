@@ -21,7 +21,6 @@ from unittest.mock import Mock, patch
 
 
 from openpilot.common.vendor_manifest import DEPENDENCIES
-from openpilot.starpilot.software.auto_install import InstallSettings
 
 BRANCH = "test-vendored"
 
@@ -131,7 +130,7 @@ class TestVendoredUpdate(unittest.TestCase):
       return real_run(command, cwd, **kwargs)
 
     self.updated.run = bounded_run
-    self.updater = self.updated.Updater(install_settings=InstallSettings(self.root / 'install-settings'))
+    self.updater = self.updated.Updater()
     self.addCleanup(self.updater.close)
 
   @staticmethod
@@ -297,10 +296,9 @@ class TestVendoredUpdate(unittest.TestCase):
       self.updated.validate_update_revision(str(self.finalized), 'HEAD', 'StarPilot')
     self.updater.params.put('UpdaterState', 'idle')
     self.updater.params.put_bool('IsOffroad', True)
-    settings = self.updater.install_settings
-    settings.save(True, '* * * * *', settings.read()['revision'], lambda: True)
-    with patch.object(self.updated, 'system_time_valid', return_value=True):
-      self.assertFalse(self.updater.maybe_install())
+    self.updater.begin_operation('download-version', 'StarPilot', target)
+    self.updater.finish_operation()
+    self.assertFalse(self.updater.maybe_restart())
     self.assertFalse(self.updater.params.get_bool('DoReboot'))
 
   def test_legacy_wrong_os_or_incomplete_release_rejected_before_checkout(self):
@@ -393,6 +391,48 @@ class TestVendoredUpdate(unittest.TestCase):
     self.assertFalse(ready.exists())
     self.assertFalse(ready.is_symlink())
 
+  def test_manual_check_updates_available_commits_without_downloading(self):
+    (self.source / 'new.txt').write_text('available')
+    latest = self.commit_source('New update')
+    self.updater.wake_automatic = Mock()
+    helper = self.updated.WaitTimeHelper.__new__(self.updated.WaitTimeHelper)
+    helper.metadata = self.updater.request_check
+    helper._control_request('check')
+    worker = self.updater._check_thread
+    if worker is not None:
+      worker.join(timeout=5)
+    self.assertEqual(self.updater.branches[BRANCH], latest)
+    self.assertTrue(self.updater.params.get_bool('UpdaterFetchAvailable'))
+    self.updater.wake_automatic.assert_not_called()
+    self.updated.init_overlay.assert_not_called()
+
+  def test_download_refreshes_metadata_even_when_recent_check_is_cached(self):
+    installed = self.root / 'installed'
+    self.git(self.root, 'clone', '--no-local', str(self.merged), str(installed))
+    self.git(installed, 'remote', 'set-url', 'origin', str(self.source))
+    self.updated.BASEDIR = str(installed)
+    (self.source / 'version.txt').write_text('first')
+    stale = self.commit_source('Previously checked version')
+    self.updater.check_for_update()
+    self.assertEqual(self.updater.branches[BRANCH], stale)
+    (self.source / 'version.txt').write_text('latest')
+    latest = self.commit_source('New version after metadata check')
+    self.updated.LOCK_FILE = str(self.root / 'lock')
+    self.updated.STAGING_ROOT = str(self.root / 'staging')
+    self.updated.OVERLAY_INIT = self.root / 'overlay-init'
+    helper = Mock()
+    helper.current_request.return_value = (self.updated.UserRequest.FETCH, 1, None)
+    helper.finish_request.return_value = True
+    helper.sleep.side_effect = RuntimeError('test loop finished')
+    with patch.object(self.updated, 'Updater', return_value=self.updater), \
+         patch.object(self.updated, 'Params', return_value=self.updater.params), \
+         patch.object(self.updated, 'WaitTimeHelper', return_value=helper), \
+         patch.object(self.updater, 'set_params'), self.assertRaisesRegex(RuntimeError, 'test loop finished'):
+      self.updated.main()
+    self.assertEqual(self.git(self.finalized, 'rev-parse', 'HEAD'), latest)
+    self.assertEqual(self.git(installed, 'rev-parse', 'HEAD'), self.initial_commit)
+    self.assertFalse(self.updater.params.get_bool('DoReboot'))
+
   def test_metadata_refresh_does_not_wake_background_but_check_does(self):
     (self.source / 'new.txt').write_text('available')
     self.commit_source('New update')
@@ -410,35 +450,27 @@ class TestVendoredUpdate(unittest.TestCase):
         worker.join(timeout=5)
     self.updater.wake_automatic.assert_called_once_with()
 
-  def test_scheduled_install_requires_clock_idle_and_fresh_offroad_evidence(self):
+  def test_completed_download_restarts_without_schedule_but_requires_fresh_offroad_evidence(self):
     installed = self.root / 'installed'
     self.git(self.root, 'clone', '--no-local', str(self.merged), str(installed))
     self.updated.BASEDIR = str(installed)
     self.git(installed, 'remote', 'set-url', 'origin', str(self.source))
-    (self.source / 'scheduled.txt').write_text('prepared')
-    self.commit_source('Prepared update for scheduling')
+    (self.source / 'ready.txt').write_text('prepared')
+    self.commit_source('Prepared update for automatic restart')
+    self.updater.begin_operation('download', BRANCH, None)
     self.assertTrue(self.updater.fetch_update())
+    self.updater.finish_operation()
     self.updater.params.put('UpdaterState', 'idle')
     self.updater.params.put_bool('IsOffroad', True)
-    settings = self.updater.install_settings
-    current = settings.read()
-    assert current is not None
-    settings.save(True, '* * * * *', current['revision'], lambda: True)
     physical = Mock(update_ready=Mock(return_value=True))
-    with patch('openpilot.starpilot.drive_state.evidence.PhysicalSource', return_value=physical), \
-         patch.object(self.updated, 'system_time_valid', return_value=False):
-      self.assertFalse(self.updater.maybe_install())
-    with patch('openpilot.starpilot.drive_state.evidence.PhysicalSource', return_value=physical), \
-         patch.object(self.updated, 'system_time_valid', return_value=True):
-      self.assertFalse(self.updater.maybe_install(lambda: False))
+    with patch('openpilot.starpilot.drive_state.evidence.PhysicalSource', return_value=physical):
+      self.assertFalse(self.updater.maybe_restart(lambda: False))
       self.updater.params.put_bool('IsOffroad', False)
-      self.assertFalse(self.updater.maybe_install())
-      self.assertFalse(self.updater.params.get_bool('DoReboot'))
+      self.assertFalse(self.updater.maybe_restart())
       physical.update_ready.assert_not_called()
       self.updater.params.put_bool('IsOffroad', True)
-      self.assertTrue(self.updater.maybe_install())
+      self.assertTrue(self.updater.maybe_restart())
     self.assertTrue(self.updater.params.get_bool('DoReboot'))
-    self.assertEqual(self.git(installed, 'rev-parse', 'HEAD'), self.initial_commit)
     self.assertEqual(physical.update_ready.call_count, 2)
 
   def test_normal_fallback_stages_flashes_and_requests_reboot_with_fresh_parked_state(self):

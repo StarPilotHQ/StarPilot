@@ -89,3 +89,19 @@ def test_alpha_parked_authority_revocation_rejects_pending_save():
       assert not page['rows'][index]['available']
     finally:
       gateway.close()
+
+
+def test_early_crosstrek_explains_factory_cruise_without_offering_alpha_control():
+  with OpenpilotPrefix():
+    params, state, gateway = fixture('SUBARU_CROSSTREK_2018')
+    try:
+      assert state.cp.pcmCruise and not state.cp.alphaLongitudinalAvailable and not state.cp.openpilotLongitudinalControl
+      page, index = alpha_row(gateway)
+      row = page['rows'][index]
+      assert row['value'] == 'Unavailable'
+      assert not row['available'] and not row['action']
+      assert 'factory EyeSight cruise' in row['reason']
+      assert all(feature in row['reason'] for feature in ('End to End', 'Enhanced Stops', 'Curve Speed Controller'))
+      assert not params.get_bool(KEY)
+    finally:
+      gateway.close()

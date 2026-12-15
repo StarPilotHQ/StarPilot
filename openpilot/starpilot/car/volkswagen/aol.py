@@ -13,6 +13,28 @@ def qualified(cp, *, marked_only=False):
 
 
 
+def mqb_esc_state_current(cp, cs):
+  return (cs.canValid and not cs.canTimeout and
+          (stock_qualified(cp, marked_only=True) or long_qualified(cp, marked_only=True)))
+
+
+def mqb_esc_off_lateral_only(cp, cs, intent):
+  return bool(cs.espDisabled and not cs.espActive and intent is not None and intent.allowedLatch and intent.lateralArmed and
+              mqb_esc_state_current(cp, cs))
+
+
+def known_mqb_park_pause(cp, state, samples=()):
+  gears = structs.CarState.GearShifter
+  states = (state, *(sample for sample, _ in samples))
+  return bool(cp.transmissionType == structs.CarParams.TransmissionType.automatic and
+    any(sample.gearShifter == gears.park for sample in states) and
+    (stock_qualified(cp, marked_only=True) or long_qualified(cp, marked_only=True)) and
+    all(valid for _, valid in samples) and all(
+      sample.canValid and not sample.canTimeout and not sample.doorOpen and
+      sample.gearShifter in (gears.park, gears.reverse, gears.neutral, gears.drive, gears.eco, gears.sport, gears.manumatic)
+      for sample in states))
+
+
 def lateral_output_inhibited(cp, state):
   from openpilot.starpilot.aol.runtime import ordinary_lateral_requested
   return bool(qualified(cp, marked_only=True) and
@@ -89,7 +111,7 @@ class VolkswagenStockCardIntent(AolCardIntent):
     self.main_neutral = False
     self.main_pulse = False
     self.stock_main_rearm_ns = 0
-    self.stock_main_rearm_cruise_seen = False
+    self.stock_startup_cruise_seen = False
     self.startup_arm_ns = 0
     self.startup_deferred = False
     self.startup_release_ns = 0
@@ -140,8 +162,8 @@ class VolkswagenStockCardIntent(AolCardIntent):
     if self.stock_main_rearm_ns and now_ns > self.stock_main_rearm_ns + SAFETY_MAX_AGE_NS:
       self.allowed_latch = False
       self.stock_main_rearm_ns = 0
-    if self.stock_main_rearm_ns and state.cruiseState.enabled:
-      self.stock_main_rearm_cruise_seen = True
+    if (self.stock_main_rearm_ns or self.startup_arm_ns) and state.cruiseState.enabled:
+      self.stock_startup_cruise_seen = True
     stock_main_rearm = self.main_neutral and not self.main_available and stock_qualified(self.cp, marked_only=True)
     if (not self.settings.enabled or self.settings.main_action == AOL_TOGGLE or self.settings.lkas_action == AOL_TOGGLE or
         (state.canValid and not state.canTimeout and (state.steerFaultPermanent or state.accFaulted)) or
@@ -214,9 +236,10 @@ class VolkswagenStockCardIntent(AolCardIntent):
       self.allowed_latch = True
       if stock_main_rearm:
         self.stock_main_rearm_ns = self._last_latch_edge_ns = now_ns
-        self.stock_main_rearm_cruise_seen = bool(state.cruiseState.enabled)
+        self.stock_startup_cruise_seen = bool(state.cruiseState.enabled)
       if self.main_startup_pending and not self.startup_arm_ns:
         self.startup_arm_ns = now_ns
+        self.stock_startup_cruise_seen = bool(state.cruiseState.enabled)
       self.main_startup_pending = False
       self.main_neutral = False
     if not available:
@@ -226,6 +249,7 @@ class VolkswagenStockCardIntent(AolCardIntent):
 
 
   def observe_startup_readiness(self, sm, cs, *, native, panda_ready, now_ns, producer):
+    from openpilot.cereal import log
     from openpilot.starpilot.aol.runtime import AXIS_MAX_AGE_NS, SAFETY_MAX_AGE_NS, current_axis
     from openpilot.starpilot.aol.transport_pause import _configured_transport_native, cp_identity
     if (self.stock_main_rearm_ns and panda_ready and native is not None and native.requestedLateral and native.lateralAllowed and
@@ -275,6 +299,9 @@ class VolkswagenStockCardIntent(AolCardIntent):
         return
       event_ns = int(sm.logMonoTime['onroadEvents'])
       deadline = self.startup_arm_ns + SAFETY_MAX_AGE_NS
+      unconfirmed = (self.allowed_latch and self.startup_release_ns and not self.startup_aborted and now_ns <= deadline)
+      brake_before_grant = cs.brakePressed and unconfirmed and not (axis.lateralActive or proof.lateralAllowed)
+      pedal_event = log.OnroadEvent.EventName.pedalPressed
       if (not panda_ready or axis is None or not axis.qualified or not producer or
           axis.intentProducerSessionId != producer or not axis.sessionId or axis.faultSessionId != axis.sessionId or
           axis.faultReason != 'none' or axis.sequence <= 0 or
@@ -286,7 +313,9 @@ class VolkswagenStockCardIntent(AolCardIntent):
           not (0 < event_ns == axis.faultEventMonoTime <= axis.observedMonoTime and
                (self.startup_arm_ns <= event_ns or event_ns == self.startup_floor_event_ns)) or
           now_ns - event_ns > 1_500_000_000 or
-          any(e.immediateDisable or e.softDisable or e.userDisable for e in sm['onroadEvents']) or
+          any(e.immediateDisable or e.softDisable or
+              e.userDisable and not (e.name == pedal_event and (brake_before_grant or floor_pending))
+              for e in sm['onroadEvents']) or
           not cs.canValid or cs.canTimeout or not cs.cruiseState.available or
           cs.steerFaultTemporary or cs.steerFaultPermanent or cs.accFaulted or cs.vehicleSensorsInvalid or
           cs.doorOpen or cs.seatbeltUnlatched or cs.steeringDisengage or cs.buttonEvents or
@@ -298,9 +327,9 @@ class VolkswagenStockCardIntent(AolCardIntent):
       if floor_pending and not 0 <= now_ns - self.startup_floor_seen_ns <= AXIS_MAX_AGE_NS:
         return
       at_floor = min(abs(cs.vEgo), abs(cs.vEgoRaw)) <= max(self.cp.minSteerSpeed, .3) or cs.standstill
-      if at_floor:
-        if floor_pending or (self.allowed_latch and self.startup_release_ns and not self.startup_aborted and now_ns <= deadline):
-          # A physical floor withdrawal ends this attempt; no armed lease survives it.
+      if at_floor or brake_before_grant or (floor_pending and cs.brakePressed):
+        if floor_pending or unconfirmed:
+          # A physical floor or brake withdrawal ends this attempt and its armed lease.
           self.startup_floor_pending = True
           self.startup_floor_source_ns = self.startup_floor_seen_ns = now_ns
           self.allowed_latch = self.main_startup_pending = False
@@ -310,7 +339,8 @@ class VolkswagenStockCardIntent(AolCardIntent):
         self.startup_floor_pending = True
         self.startup_floor_seen_ns = now_ns
         if (axis.sourceCarStateMonoTime > self.startup_floor_source_ns and not cs.brakePressed and not cs.regenBraking and
-            not axis.desiredLateral and not axis.lateralActive and not proof.requestedLateral and not proof.lateralAllowed):
+            not axis.desiredLateral and not axis.lateralActive and not proof.requestedLateral and not proof.lateralAllowed and
+            not any(e.name == pedal_event and e.userDisable for e in sm['onroadEvents'])):
           self.startup_floor_pending = False
           self.startup_aborted = False
           self.main_startup_pending = self.startup_ready = True
@@ -493,9 +523,9 @@ def awaiting_initial_request(cp, cs, sm, native, feedback, intent, *, now_ns, pr
       event_ns < axis.faultEventMonoTime <= axis.observedMonoTime and
       any(event.name == log.OnroadEvent.EventName.reverseGear and event.userDisable for event in sm['onroadEvents']))
     joined_event = axis is not None and 0 < event_ns == axis.faultEventMonoTime
-    # MAIN can republish the factory cruise-off event before this re-arm gets a native grant.
+    # Factory cruise can keep publishing its idle state while an independent MAIN arm awaits Panda.
     stock_cruise_already_off = bool(stock_qualified(cp, marked_only=True) and not cs.cruiseState.enabled and joined_event and
-      (not intent.stock_main_rearm_cruise_seen if stock_rearm else event_ns < arm))
+      not intent.stock_startup_cruise_seen)
     main_off_event_pending = stock_rearm and joined_event and event_ns < arm
     drive_identity = getattr(intent, 'startup_drive_identity', None)
     identity = None if drive_identity is None or axis is None or native is None else (

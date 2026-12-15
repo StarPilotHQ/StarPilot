@@ -1,8 +1,10 @@
+from opendbc.car.hyundai.generic_hda2_startup import carnival_long
 from opendbc.car.hyundai.discovery import kona_ev_non_scc_firmware
 from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
                                                   preserves_stock_lfa, preserves_stock_lkas_damping, sportage_hybrid_handoff_profile)
 from opendbc.car.hyundai.left_paddle import has_left_paddle
 from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as pe_long_qualified
+from opendbc.car.hyundai.ioniq5pe_long_profile import wind_long
 from opendbc.car.hyundai.ioniq5pe_ready import PEReadySource
 from opendbc.car.hyundai.blended_stock_aol import qualified as qualified_blended_stock, qualified_alpha as qualified_blended_alpha, MixedStockLkasSources
 from opendbc.car.hyundai.classic_long_aol import qualified as qualified_classic_long
@@ -90,6 +92,8 @@ class CarState(CarStateBase):
     self.long_buttons = (LongCruiseButtons(track_main=CP.carFingerprint != CAR.HYUNDAI_IONIQ_5_PE)
                          if long_buttons_qualified(CP) else None)
     self.pe_long = pe_long_qualified(CP)
+    self.wind_long = wind_long(CP)
+    self.optional_rear_bsm = self.wind_long or (CP.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN and carnival_long(CP))
     self.pe_ready = PEReadySource() if self.pe_long or ev9_long_qualified(CP) else None
     self.ev9_long = ev9_long_qualified(CP) or self.pe_long
     self.ev9_camera_lead = (CANFDCameraLead(CP, CanBus(CP).ECAN) if self.pe_long else
@@ -98,6 +102,7 @@ class CarState(CarStateBase):
                                if CP.carFingerprint == CAR.HYUNDAI_IONIQ_6 and CP.openpilotLongitudinalControl else None)
     self.torque_ev_camera_lead = CANFDCameraLead(CP, CanBus(CP).ECAN) if torque_ev_scc_eligible(CP) else None
     self.angle_steering_angle = 0.0
+    self.angle_reference = None
     self.ev6_hda2_angle = ev6_hda2_profile(CP)
     self.angle_steering_fault = False
     self.hba_icon = 0
@@ -486,8 +491,13 @@ class CarState(CarStateBase):
     ret.steerFaultTemporary = cp.vl["MDPS"]["MDPS_LkaFailSta"] != 0
     if self.CP.flags & HyundaiFlags.CANFD_ANGLE_STEERING.value:
       angle_fault = int(cp.vl["MDPS"]["MDPS_ADAS_AciFltSig_Lv2"])
+      eps_angle = cp.vl["MDPS"]["MDPS_EstStrAnglVal"]
+      wheel_ns = cp.ts_nanos["STEERING_SENSORS"]["STEERING_ANGLE"]
+      eps_ns = cp.ts_nanos["MDPS"]["MDPS_EstStrAnglVal"]
+      self.angle_reference = (min(wheel_ns, eps_ns), eps_angle, ret.steeringAngleDeg - eps_angle) if (
+        not angle_fault and wheel_ns and eps_ns and abs(wheel_ns - eps_ns) <= 20_000_000 and abs(eps_angle) <= 360.) else None
       if self.ev9_long or self.ev6_hda2_angle:
-        self.angle_steering_angle = cp.vl["MDPS"]["MDPS_EstStrAnglVal"]
+        self.angle_steering_angle = eps_angle
         self.angle_steering_fault = bool(angle_fault) if self.pe_long or self.ev6_hda2_angle else bool(angle_fault & 2)
         ret.steerFaultTemporary |= self.angle_steering_fault
       else:
@@ -515,8 +525,10 @@ class CarState(CarStateBase):
         ret.leftBlindspot, ret.rightBlindspot = decode_ioniq_6_corner_bsm(self.niro_mirror_side_bits)
     elif self.CP.deprecated.enableBsm:
       rear = cp.vl["ADAS_CMD_50_50ms"]
-      ret.leftBlindspot = rear["BCW_LtIndSta"] in (1, 2)
-      ret.rightBlindspot = rear["BCW_RtIndSta"] in (1, 2)
+      rear_current = not self.optional_rear_bsm or ioniq_6_bsm_source_fresh(
+        cp._last_update_nanos, cp.ts_nanos["ADAS_CMD_50_50ms"]["ADAS_CMD_Crc50Val"])
+      ret.leftBlindspot = rear_current and rear["BCW_LtIndSta"] in (1, 2)
+      ret.rightBlindspot = rear_current and rear["BCW_RtIndSta"] in (1, 2)
       if self.CP.carFingerprint == CAR.KIA_EV9:
         corner_left, corner_right = decode_ioniq_6_corner_bsm(int(cp.vl["BLINDSPOTS_FRONT_CORNER_2"]["SIDE_DETECT_STATE"]))
         if self.ev9_long:
@@ -663,6 +675,8 @@ class CarState(CarStateBase):
       # The separately gated exact-long controller may use a fresh source for
       # paired dashboard status; parsing alone never authorizes TX.
       msgs.extend((("ADAS_CMD_50_50ms", math.nan), ("BLINDSPOTS_FRONT_CORNER_2", math.nan)))
+    if CP.deprecated.enableBsm and self.optional_rear_bsm:
+      msgs.append(("ADAS_CMD_50_50ms", math.nan))
     if CP.deprecated.enableBsm and niro_hda2_alpha_disables_bsm(CP):
       msgs.append(("BLINDSPOTS_FRONT_CORNER_2", math.nan))
     if CP.flags & HyundaiFlags.EV:
@@ -714,9 +728,9 @@ class CarState(CarStateBase):
         msgs.append(("CRUISE_BUTTONS_ALT", math.nan))
       if not (ev9_long_qualified(CP) or pe_long_qualified(CP)):
         (cam_msgs if CP.flags & HyundaiFlags.CANFD_CAMERA_SCC else msgs).append(("SCC_CONTROL", 50))
-    elif CP.carFingerprint == CAR.KIA_CARNIVAL_2025 and CP.openpilotLongitudinalControl and CP.safetyConfigs[-1].safetyParam in (0x20B4, 0x28B4):
+    elif carnival_long(CP):
       msgs = [(name, frequency) for name, frequency in msgs if name != "CRUISE_BUTTONS_ALT"]
-      msgs.extend((("CRUISE_BUTTONS_ALT", 50), ("ACCELERATOR_BRAKE_ALT", 100), ("TCS", 50),
+      msgs.extend((("CRUISE_BUTTONS_ALT", 50), (self.accelerator_msg_canfd, 100), ("TCS", 50),
                    ("WHEEL_SPEEDS", 100), ("MDPS", 100), (self.gear_msg_canfd, 100),
                    ("STEERING_SENSORS", 100), ("DOORS_SEATBELTS", 10), ("BLINKERS", 10), ("SCC_CONTROL", math.nan)))
       cam_msgs.append(("CAM_0x362", 20))

@@ -170,10 +170,10 @@ class FordCardIntent(AolCardIntent):
       super()._arm_from_full_engagement(CS, source_ns=source_ns)
 
   def update(self, CS, **kwargs):
-    state = structs.CarState(**CS.to_dict())
-    events = [structs.CarState.ButtonEvent(**event.to_dict()) for event in CS.buttonEvents]
-    available = bool(state.cruiseState.available)
-    healthy = state.canValid and not state.canTimeout
+    events = list(CS.buttonEvents)
+    original_count = len(events)
+    available = bool(CS.cruiseState.available)
+    healthy = CS.canValid and not CS.canTimeout
     now_ns = kwargs.get('now_ns', 0)
     pending_ns, self.main_pending_ns = self.main_pending_ns, 0
     prior_idle_ok, self.main_idle_transition_qualified = self.main_idle_transition_qualified, False
@@ -183,14 +183,14 @@ class FordCardIntent(AolCardIntent):
         events.append(structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.mainCruise, pressed=False))
         self.main_pulse = False
       if (pending_ns and 0 < now_ns - pending_ns <= 30_000_000 and available and
-          self.settings.enabled and not cancelled and not state.steerFaultPermanent and not state.accFaulted):
+          self.settings.enabled and not cancelled and not CS.steerFaultPermanent and not CS.accFaulted):
         events.append(structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.mainCruise, pressed=True))
         self.main_pulse = True
       if not self.main_seen or available != self.main_available:
         if not available:
           self.main_neutral = True
         elif (self.main_neutral and not cancelled and self.settings.enabled and
-              not state.steerFaultPermanent and not state.accFaulted and
+              not CS.steerFaultPermanent and not CS.accFaulted and
               (kwargs.get('fault_active') is not True or prior_idle_ok)):
           if now_ns > 0:
             # Let the prior MAIN-off response clear before this synthetic pulse.
@@ -204,15 +204,17 @@ class FordCardIntent(AolCardIntent):
       self.main_available = available
     if self.auto_main and not available:
       self.allowed_latch = False
-    if not any(self.settings.cancel_actions):
-      # Unassigned CANCEL belongs to cruise. Keep it in the published CarState
-      # and ordinary event path, but it is not a separate lateral toggle.
-      events = [event for event in events if event.type != structs.CarState.ButtonEvent.Type.cancel]
-    state.buttonEvents = events
+    remove_cancel = cancelled and not any(self.settings.cancel_actions)
+    if remove_cancel or len(events) != original_count:
+      # Only this intent consumer sees synthesized MAIN and unassigned Cancel filtering.
+      state = structs.CarState(**CS.to_dict())
+      state.buttonEvents = [structs.CarState.ButtonEvent(**event.to_dict()) for event in events
+                            if not remove_cancel or event.type != structs.CarState.ButtonEvent.Type.cancel]
+      CS = state.as_reader()
     if self.auto_main and self.main_pulse:
       # Automatic MAIN-on arms AOL even if ordinary cruise engaged first.
       kwargs['standard_enabled'] = False
-    super().update(state.as_reader(), **kwargs)
+    super().update(CS, **kwargs)
 
 
 def create_intent(cp, settings):

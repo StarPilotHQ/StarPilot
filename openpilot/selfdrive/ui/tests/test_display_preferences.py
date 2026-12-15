@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui import ui_state as module
 from openpilot.system.ui.lib.application import MouseEvent, MousePos
-from openpilot.starpilot.ui.display_preferences import SCREEN_OFF, read_preferences
+from openpilot.starpilot.ui.display_preferences import SCREEN_OFF, SCREEN_OFF_MINUTES, read_preferences
 
 
 class DisplayDeviceTests(unittest.TestCase):
@@ -232,6 +232,60 @@ class DisplayDeviceTests(unittest.TestCase):
       self.device.update()
       self.assertTrue(self.device.awake)
       clock.return_value = 200.
+      self.device.update()
+      self.assertTrue(self.device.awake)
+
+  def test_separate_minutes_timer_wakes_on_actions_without_delaying_interaction_timeout(self):
+    self.params.put_bool(SCREEN_OFF, True, block=True)
+    self.params.put(SCREEN_OFF_MINUTES, 1, block=True)
+    self.state.started = self.state.ignition = True
+    status = module.log.SelfdriveState.AlertStatus
+    state = NS(state=NS(raw=0), active=False, alertType="", alertStatus=status.normal)
+    axis = NS(lateralActive=False, longitudinalActive=False)
+
+    class Messages(dict):
+      valid = {"selfdriveState": True, "aolAxisState": True}
+      alive = {"selfdriveState": True}
+
+    self.state.sm = Messages(selfdriveState=state)
+    callback = Mock()
+    self.device.add_interactive_timeout_callback(callback)
+    with (patch.object(self.device, "_start_brightness_thread"),
+          patch.object(module.gui_app, "_mouse_events", []),
+          patch.object(module.gui_app, "set_should_render"),
+          patch.object(module, "current_axis", return_value=axis),
+          patch.object(module.time, "monotonic", return_value=100.) as clock):
+      self.device.update()
+      clock.return_value = 111.
+      self.device.update()
+      callback.assert_called_once()
+      self.assertTrue(self.device.awake)
+      clock.return_value = 160.
+      self.device.update()
+      self.assertFalse(self.device.awake)
+      state.state.raw = 1
+      clock.return_value = 161.
+      self.device.update()
+      self.assertTrue(self.device.awake)
+      clock.return_value = 221.
+      self.device.update()
+      self.assertFalse(self.device.awake)
+      axis.lateralActive = True
+      clock.return_value = 222.
+      self.device.update()
+      self.assertTrue(self.device.awake)
+      clock.return_value = 282.
+      self.device.update()
+      self.assertFalse(self.device.awake)
+      state.alertType = "newAlert"
+      clock.return_value = 283.
+      self.device.update()
+      self.assertTrue(self.device.awake)
+      self.assertTrue(self.device.toggle_screen_off())
+      state.state.raw = 0
+      self.device.update()
+      self.assertFalse(self.device.awake)
+      state.alertStatus = status.critical
       self.device.update()
       self.assertTrue(self.device.awake)
 

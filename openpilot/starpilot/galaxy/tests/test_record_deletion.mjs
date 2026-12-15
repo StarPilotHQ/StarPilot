@@ -44,7 +44,7 @@ assert.equal(storedSize(2048), '2.0 KB')
 for (const file of ['sentry.js', 'logs.js']) {
   const source = readFileSync(new URL('../web/js/' + file, import.meta.url), 'utf8')
   assert.match(source, /Delete All/)
-  assert.match(source, />Delete<\/button>/)
+  assert.match(source, file === 'sentry.js' ? /:aria-label="'Delete ' [^>]*><i class="bi bi-trash3" aria-hidden="true"><\/i><\/button>/ : />Delete<\/button>/)
   assert.match(source, /storageBytes/)
   assert.match(source, /:disabled="(?:deleting|crashes.deleting)"/)
   assert.doesNotMatch(source, /v-html/)

@@ -6,8 +6,9 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase, CarControllerBase
 from opendbc.car.lateral import apply_steer_angle_limits_vm
 from opendbc.car.tesla.values import DBC, GEAR_MAP, STEER_THRESHOLD, CarControllerParams
+from opendbc.car.tesla.preap.buttons import CruiseButtons
 from opendbc.car.tesla.preap.engagement import PreAPEngagement
-from opendbc.car.tesla.preap.aol import qualified
+from opendbc.car.tesla.preap.aol import qualified, no_pedal_acc_qualified
 from opendbc.car.tesla.preap.can import TeslaCANPreAP
 from opendbc.car.tesla.preap.stock_cc import StockCCSpoofer
 from opendbc.car.vehicle_model import VehicleModel
@@ -33,6 +34,10 @@ class PreAPStockCarState(CarStateBase):
     super().__init__(CP)
     self.can_define = CANDefine(DBC[CP.carFingerprint][Bus.party])
     self.engagement = PreAPEngagement(True, 500)
+    self.engagement.no_pedal_acc = no_pedal_acc_qualified(CP)
+    self.v_cruise_actual_kph = 0.0
+    self.no_pedal_brake_handoff = False
+    self.no_pedal_stock_active = False
     self.hands_on_level = 0
     self.cruise_buttons = self.prev_cruise_buttons = 0
     self.speed_units = "MPH"
@@ -108,6 +113,7 @@ def update_stock(cs, can_parsers):
     ret.cruiseState.speed = max(cp_chassis.vl["DI_state"]["DI_digitalSpeed"] * CV.KPH_TO_MS, 1e-3)
   elif speed_units == "MPH":
     ret.cruiseState.speed = max(cp_chassis.vl["DI_state"]["DI_digitalSpeed"] * CV.MPH_TO_MS, 1e-3)
+  cs.v_cruise_actual_kph = ret.cruiseState.speed * CV.MS_TO_KPH if speed_units in ("MPH", "KPH") else 0.0
   ret.cruiseState.standstill = False
   ret.standstill = ret.vEgoRaw < 0.1
   ret.accFaulted = cruise_state == "FAULT" or (use_pedal and not feedback_ready)
@@ -156,7 +162,13 @@ def update_stock(cs, can_parsers):
     cs.engagement.pending_enable = False
   ret.cruiseState.enabled = can_engage and (cs.engagement.cruiseEnabled if use_pedal else
     cruise_state in ("ENABLED", "STANDSTILL", "OVERRIDE", "PRE_FAULT", "PRE_CANCEL"))
-  if use_pedal and cs.engagement.enableLongControl:
+  if cs.engagement.no_pedal_acc:
+    stock_active = cruise_state in ("ENABLED", "OVERRIDE")
+    if (cs.no_pedal_stock_active and not stock_active) or ret.brakePressed:
+      cs.engagement.enableLongControl = False
+    cs.no_pedal_stock_active = stock_active
+    ret.cruiseState.enabled = can_engage and cs.engagement.enableLongControl and stock_active
+  if (use_pedal or cs.engagement.no_pedal_acc) and cs.engagement.enableLongControl:
     ret.cruiseState.speed = cs.engagement.pedal_speed_kph * CV.KPH_TO_MS
 
   cs.cruiseEnabled = cs.engagement.cruiseEnabled
@@ -186,7 +198,9 @@ class PreAPStockCarController(CarControllerBase):
     self.admitted = qualified(CP)
     self.pedal_control = None
     self.codec = TeslaCANPreAP(CANPacker(dbc_names[Bus.party]))
-    self.stock_cc = StockCCSpoofer()
+    from opendbc.car.tesla.preap.no_pedal_acc import NoPedalACCController
+    self.no_pedal_acc = NoPedalACCController() if no_pedal_acc_qualified(CP) else None
+    self.stock_cc = StockCCSpoofer(no_pedal_acc=self.no_pedal_acc is not None)
     self.apply_angle_last = 0.0
     self.VM = VehicleModel(CP)
 
@@ -216,7 +230,15 @@ class PreAPStockCarController(CarControllerBase):
     CS.pccEvent = None
     if self.pedal_control is not None:
       sends.extend(self.pedal_control.update(CC, CS, self.frame, now_nanos))
-    sends.extend(self.stock_cc.update(CS, self.frame, self.codec, 0))
+    stalk_action = None
+    if self.no_pedal_acc is not None and CS.out.canValid and not CS.out.canTimeout:
+      stalk_action = self.no_pedal_acc.update(CC, CS, self.frame)
+      CS.no_pedal_brake_handoff = self.no_pedal_acc.brake_handoff_edge
+      if stalk_action == CruiseButtons.CANCEL:
+        CS.preap_cc_cancel_needed = True
+        CS.enableLongControl = CS.engagement.enableLongControl = False
+        stalk_action = None
+    sends.extend(self.stock_cc.update(CS, self.frame, self.codec, 0, stalk_action=stalk_action))
     if self.stock_cc.pcc_event:
       CS.pccEvent = self.stock_cc.pcc_event
     actuators = CC.actuators.as_builder()

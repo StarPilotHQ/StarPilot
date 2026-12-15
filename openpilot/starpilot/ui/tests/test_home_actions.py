@@ -78,27 +78,61 @@ class TestHomeActions(unittest.TestCase):
 
   def test_large_settings_and_mode_actions_respect_distinct_targets(self):
     handler = HomeInput(Profile.LARGE, self.actions.append)
-    handler.press(100, 200, 10)  # Sidebar owns this press, even outside its settings icon.
-    handler.release(100, 100, 10.1, self.state)
-    handler.press(1500, 200, 11)
+    handler.press(140, 700, 10, self.state)
+    handler.release(140, 700, 10.1, self.state)
+    handler.press(520, 500, 11, self.state)
     handler.tick(15, self.state)
-    handler.release(1500, 200, 16, self.state)
-    handler.press(800, 800, 20)
-    handler.release(100, 100, 20.1, self.state)
-    handler.press(1500, 200, 21)
-    handler.release(1500, 400, 21.1, self.state)
+    handler.release(520, 500, 16, self.state)
+    handler.press(520, 500, 21, self.state)
+    handler.release(520, 682, 21.1, self.state)
+    handler.press(100, 640, 22, self.state)
+    handler.release(100, 690, 22.1, self.state)
     self.assertEqual(self.actions, [HomeAction(HomeActionKind.OPEN_SETTINGS), HomeAction(HomeActionKind.OPEN_TOGGLES)])
 
-  def test_unpaired_large_home_opens_pairing_only_from_its_button(self):
+  def test_large_model_updates_and_week_card_only_activate_on_pointer_release(self):
     handler = HomeInput(Profile.LARGE, self.actions.append)
-    unpaired = replace(self.state, paired=False)
-    handler.press(1500, 350, 10)
-    handler.release(1500, 350, 10.1, unpaired)
-    self.assertEqual(self.actions, [HomeAction(HomeActionKind.OPEN_PAIRING)])
-    self.actions.clear()
-    handler.press(1500, 350, 11)
-    handler.release(1500, 350, 11.1, self.state)
-    self.assertEqual(self.actions, [])
+    for x, y, action in ((300, 390, HomeActionKind.OPEN_MODELS), (620, 700, HomeActionKind.OPEN_SOFTWARE),
+                         (1500, 700, HomeActionKind.OPEN_JOURNAL)):
+      with self.subTest(action=action):
+        self.actions.clear()
+        handler.press(x, y, 5, self.state)
+        self.assertEqual(self.actions, [])
+        handler.release(x, y, 5.1, self.state)
+        self.assertEqual(self.actions, [HomeAction(action)])
+
+  def test_journal_only_accepts_home_action_and_checks_current_view(self):
+    handler = HomeInput(Profile.LARGE, self.actions.append)
+    journal = replace(self.state, journal_open=True)
+    handler.press(1500, 700, 1, self.state)
+    handler.release(1500, 700, 1.1, journal)
+    handler.press(140, 700, 2, journal)
+    handler.release(140, 700, 2.1, journal)
+    handler.press(140, 160, 3, journal)
+    handler.release(140, 160, 3.1, journal)
+    self.assertEqual(self.actions, [HomeAction(HomeActionKind.CLOSE_JOURNAL)])
+
+  def test_big_home_connect_cell_is_the_only_pairing_entry_for_both_account_states(self):
+    handler = HomeInput(Profile.LARGE, self.actions.append)
+    for paired in (False, True):
+      state = replace(self.state, paired=paired)
+      handler.press(150, 830, 10, state)  # former standalone pairing button
+      handler.release(150, 830, 10.1, state)
+      handler.press(1330, 950, 11, state)
+      self.assertEqual(self.actions, [])
+      handler.release(1330, 950, 11.1, state)
+      self.assertEqual(self.actions, [HomeAction(HomeActionKind.OPEN_CONNECT)])
+      self.actions.clear()
+      handler.press(1570, 950, 12, state)
+      handler.release(1587, 950, 12.1, state)
+      self.assertEqual(self.actions, [])
+
+  def test_large_privacy_shortcut_only_exists_while_recording(self):
+    handler = HomeInput(Profile.LARGE, self.actions.append)
+    for recording in (False, True):
+      state = replace(self.state, recording_audio=recording)
+      handler.press(1060, 483, 1, state)
+      handler.release(1060, 483, 1.1, state)
+    self.assertEqual(self.actions, [HomeAction(HomeActionKind.OPEN_PRIVACY)])
 
   def test_nested_view_data_is_immutable(self):
     with self.assertRaises(FrozenInstanceError):

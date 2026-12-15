@@ -82,6 +82,19 @@ def test_renderer_restarts_are_bounded_then_fall_back(tmp_path):
     source.close()
 
 
+def test_resize_restarts_do_not_spend_the_restart_budget(tmp_path):
+  from openpilot.starpilot.system.starport import view
+  events = []
+  source = crashing_view(tmp_path, events, script=f"import sys; sys.exit({view.RESIZE_EXIT})")
+  try:
+    for attempt in range(view.MAX_RESTARTS + 2):
+      source.process.wait(timeout=10)
+      source.check(100.0 + attempt)
+    assert source.view == 'car' and not source.fallback_reason and source.restarts == []
+  finally:
+    source.close()
+
+
 def test_restart_budget_recovers_after_the_window(tmp_path):
   from openpilot.starpilot.system.starport import view
   events = []

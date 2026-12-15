@@ -18,10 +18,13 @@ from openpilot.starpilot.ui.wheel_input import poll_screen_off_wheel
 BIG_UI = gui_app.big_ui()
 
 
-def update_frame(preview=None, controllers=None, star=None, game_mode=None, arabesque=None, desk=None):
+def update_frame(preview=None, controllers=None, star=None, game_mode=None, arabesque=None, desk=None, *, home_ignition=None):
   gui_app.measure_frame_phase("ui_state", ui_state.update)
   if desk is not None:
     desk()
+  # Navigation ticks stop when the screen sleeps, but ignition can still change.
+  if home_ignition is not None:
+    home_ignition(ui_state.ignition)
   refresh_local_timezone()
   if arabesque is not None:
     arabesque()
@@ -102,8 +105,9 @@ def main():
   close_layout = getattr(layout, "close", None)
   try:
     poll_arabesque = getattr(layout, "poll_arabesque", None) if BIG_UI else None
+    home_ignition = layout.poll_home_ignition if star_ui and not BIG_UI else None
     for should_render, frame_time, cpu_time in gui_app.render(
-      before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque, poll_desk),
+      before_frame=lambda: update_frame(preview, controllers, star, poll_game_mode, poll_arabesque, poll_desk, home_ignition=home_ignition),
       after_present=device.finish_display_wake if device.defer_ignition_wake else None,
     ):
       if should_render:
