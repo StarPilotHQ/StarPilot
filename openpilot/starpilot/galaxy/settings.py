@@ -13,6 +13,8 @@ import threading
 import time
 from typing import Protocol, cast
 
+from openpilot.starpilot.galaxy import tesla_vehicle_text
+from openpilot.starpilot.galaxy.tesla_controls import GalaxyTeslaControls
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner, AGGRESSIVE_COOLING_KEY
 from openpilot.starpilot.galaxy.setting_descriptions import description
 from openpilot.starpilot.galaxy.settings_mode import read_mode, save_mode
@@ -515,7 +517,7 @@ def _question(row: FeatureRow, request: FeatureSettingsRequest) -> str:
   if key.startswith("lane_change:"):
     return lane_change_question(request)
   if key in VEHICLE_BOOL_KEYS:
-    return vehicle_question(request)
+    return tesla_vehicle_text.question(request) or vehicle_question(request)
   if key == "ToyotaAutoHold":
     return f"Set automatic brake hold to {request.value}? The next startup configures the required brake-hold safety permissions."
   value = f"{request.value} {row.unit}".rstrip()
@@ -573,7 +575,7 @@ class SettingsGateway:
         return False
       fresh = self.context.sample() if live else ctx
       return fresh.cp_raw == ctx.cp_raw and _qualified(fresh, group, params=self.params)
-    return FeatureSettingsOwner(self.params, authorized,
+    owner = FeatureSettingsOwner(self.params, authorized,
                                 learning_messages=lambda: self.context._messages() if isinstance(self.context, LiveContextSource) else None,
                                 vehicle_fingerprint=lambda: getattr(current().cp, "carFingerprint", None),
                                 vehicle_params=lambda: current().cp,
@@ -582,6 +584,9 @@ class SettingsGateway:
                                 configuration_longitudinal=lambda: current().configuration_longitudinal,
                                 configuration_vehicle=lambda: current().configuration_vehicle,
                                 galaxy=lambda: not current().editing_saved_vehicle)
+    if tesla_vehicle_text.is_tesla(getattr(ctx.cp, 'carFingerprint', None)):
+      owner.wheel.tesla = owner.tesla_screen.controls = GalaxyTeslaControls(owner)
+    return owner
 
   def _pip_owner(self, ctx: AuthorityContext, *, live: bool = False,
                  session_valid: Callable[[], bool] = lambda: True) -> PiPOwner:
@@ -698,6 +703,8 @@ class SettingsGateway:
                                       system_long=_qualified(ctx, "long"),
                                       lateral_context=_qualified(ctx, "lane") or (page == "lane" and _qualified(ctx, "lane_live")),
                                       metric=ctx.metric, configure_while_driving=True)
+    if page == "vehicle":
+      state = replace(state, rows=tuple(tesla_vehicle_text.vehicle_rows(state.rows, self.params)))
     if page == "conditional/cem":
       (document, readable), (experimental, experimental_readable), _ = read_mode_sources(self.params)
       if readable and experimental_readable and experimental == b"1":

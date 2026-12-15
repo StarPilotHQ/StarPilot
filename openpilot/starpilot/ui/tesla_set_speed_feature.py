@@ -1,4 +1,4 @@
-"""Tesla Model 3/Y vehicle settings: the CAN add-on cable status and Sync dashboard set speed (TeslaSpeedSync).
+"""Tesla Model 3/Y vehicle settings: the CAN add-on cable status and Comma can set speed on Tesla dashboard.
 
 Shared by native settings and Galaxy. The cable (Vehicle CAN) is detected when the car starts; the switch takes effect
 within a second of being changed (openpilot/starpilot/car/tesla/set_speed.py).
@@ -13,18 +13,14 @@ KEYS = frozenset((SYNC,))
 MODELS = ('TESLA_MODEL_3', 'TESLA_MODEL_Y')
 CABLE_MISSING = 'Needs the Tesla CAN add-on cable'
 LONG_MISSING = 'Needs Alpha Longitudinal turned on'
-RESTART_NEEDED = 'Available after the next car start'
+RESTART_NEEDED = 'Available after the next startup'
 CABLE_LINKS = (('Buy the cable', 'https://xnor.shop/products/model-3-y-hw3-hw4-vehicle-can-addon-cable'),
                ('Install guide', 'https://wiki.xnor.shop/docs/tesla/hw3-hw4/vehicle-can-bus-addon/'))
-CABLE_HELP = ("An optional cable that is not an official comma part. It lets you assign actions to the right scroll wheel, " +
-              "the right stalk and a three-finger tap on the Tesla's screen. With Alpha Longitudinal on, the comma can also set " +
-              "the speed on the Tesla's dashboard, so Speed Limit Controller can change your set speed.")
-CABLE_INSTALL = ("The seller supports left-hand-drive Model 3 and Model Y with HW3 or HW4 only. " +
-                 "See the install guide for the harness and right A-pillar connections. Detection runs at car startup.")
-SYNC_LABEL = 'Sync dashboard set speed'
-# Speed sync acts only while the Tesla's units match the comma's (opendbc tesla speed_sync), so the driver is told.
-SYNC_HELP = ("StarPilot sets the Tesla's cruise speed to match its own. The dashboard can take a second or two to catch up. " +
-             "Use the same speed units on the Tesla and the comma.")
+CABLE_HELP = ('Adds the right scroll wheel, right stalk and three-finger screen tap as controls, and lets the comma set the ' +
+              "speed on the Tesla's dashboard. Model 3 and Model Y, HW3 or HW4. Checked when the car starts.")
+SYNC_LABEL = 'Comma can set speed on Tesla dashboard'
+SYNC_HELP = ("StarPilot keeps its own set speed and scrolls the Tesla's set speed to match, so the dashboard shows the same " +
+             "speed. The Tesla's can lag a second or two behind. The comma and the Tesla must use the same units. Experimental.")
 
 
 def addon_cable(cp) -> bool | None:
@@ -36,19 +32,6 @@ def addon_cable(cp) -> bool | None:
     return bool(cp.flags & TeslaFlags.HAS_VEHICLE_BUS)
   except (AttributeError, TypeError, ImportError):
     return None
-
-
-def cable_rows(cp) -> list[FeatureRow]:
-  """The cable's own card on the Vehicle page, with where to buy it and how to fit it while it is not detected; none for
-  other cars."""
-  detected = addon_cable(cp)
-  if detected is None:
-    return []
-  heading = FeatureRow('heading:tesla_cable', 'Hardware', '')
-  if detected:
-    return [heading, FeatureRow('', 'Tesla CAN add-on cable', 'Detected', reason=CABLE_HELP, status=True)]
-  return [heading, FeatureRow('', 'Tesla CAN add-on cable', 'Not detected', reason=CABLE_HELP, status=True, links=CABLE_LINKS),
-          FeatureRow('', 'Fitting the cable', '', reason=CABLE_INSTALL, status=True)]
 
 
 class TeslaSetSpeedFeature:
@@ -73,8 +56,6 @@ class TeslaSetSpeedFeature:
     """Why the switch cannot be used on this car as it started, or ''."""
     if not addon_cable(cp):
       return CABLE_MISSING
-    if not cp.openpilotLongitudinalControl and read_saved(self.params, 'AlphaLongitudinalEnabled', 8) == (b'1', True):
-      return 'Alpha Longitudinal is saved on but inactive. Check again at the next car start'
     if not cp.openpilotLongitudinalControl or not cp.pcmCruise:
       return LONG_MISSING
     if read_saved(self.params, 'IsReleaseBranch', 8) not in ((None, True), (b'0', True)):
@@ -88,10 +69,13 @@ class TeslaSetSpeedFeature:
     if capability is None:
       return ()
     cp = self.vehicle_params()
+    cable = addon_cable(cp)
     raw, readable = read_saved(self.params, SYNC, 8)
     valid = readable and raw in (None, b'0', b'1')
     grayed = self.unavailable(cp)
     return (
+      FeatureRow('', 'Tesla CAN add-on cable', 'Detected' if cable else 'Not detected', reason=CABLE_HELP, status=True,
+                 links=CABLE_LINKS),
       FeatureRow(SYNC, SYNC_LABEL, ('On' if raw == b'1' else 'Off') if valid else 'Invalid saved choice', source=raw,
                  choices=('Off', 'On') if valid else (), default_value='Off',
                  available=parked and self.authority('parked_preferences') and valid and not grayed,

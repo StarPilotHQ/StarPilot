@@ -1,4 +1,6 @@
 from dataclasses import replace
+import json
+from pathlib import Path
 import tempfile
 import unittest
 
@@ -8,6 +10,7 @@ from opendbc.car.tesla.values import CAR, CANBUS
 from openpilot.common.params import Params
 from openpilot.starpilot.galaxy.defaults_recovery import DefaultsRecovery
 from openpilot.starpilot.galaxy.settings import AuthorityContext, SettingsChanged, SettingsGateway
+from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 
 
 def vehicle(*, harness=True, marker=True, bus=1, length=8):
@@ -45,6 +48,54 @@ class TestTeslaScreenSettings(unittest.TestCase):
 
   def confirm(self, intent):
     return self.gateway.confirm(intent['intent'], 'session', b'generation')
+
+  def wheel_intent(self, label, value=None):
+    page = self.page('wheel')
+    index = next(i for i, row in enumerate(page['rows']) if row['label'] == label)
+    return self.gateway.preview(page['view'], index, 1 if value is None else 0, 'session', b'generation', value=value)
+
+  def test_galaxy_names_round_trip_through_unchanged_native_settings(self):
+    native = FeatureSettingsOwner(self.params, lambda _: True, vehicle_params=lambda: self.context.cp,
+                                  vehicle_fingerprint=lambda: self.context.cp.carFingerprint)
+    assignments = Path(self.params.get_param_path('CarControlAssignments'))
+    for galaxy, original in [('Disengage StarPilot', 'Disengage Openpilot'), ('Speed Limit Controller on/off', 'Toggle SpeedLimitController')]:
+      self.assertTrue(self.confirm(self.wheel_intent('Nudge left', galaxy)))
+      saved = json.loads(assignments.read_bytes())['bindings']['right_wheel_left']
+      self.assertEqual(saved['label'], original)
+      rows = {row.key: row for row in native.wheel.tesla.rows()}
+      self.assertEqual(rows['tesla_input:right_wheel_left'].value, original)
+      self.assertIn('Toggle NostalgiaMode', rows['tesla_input:right_wheel_left'].choices)
+      self.assertEqual(rows['tesla_input:screen_three_finger_tap'].label, 'Tesla screen / Three-finger tap')
+      self.assertEqual(next(row for row in self.page('wheel')['rows'] if row['label'] == 'Nudge left')['value'], galaxy)
+    self.assertEqual([row.label for row in native.tesla_screen.set_speed.rows(True)],
+                     ['Tesla CAN add-on cable', 'Comma can set speed on Tesla dashboard'])
+
+  def test_galaxy_can_clear_a_retired_assignment(self):
+    old = {'key': 'NostalgiaMode', 'value': None, 'label': 'Toggle NostalgiaMode'}
+    saved = {'version': 1, 'vehicle': 'TESLA_MODEL_3', 'bindings': {'right_wheel_right': old}}
+    path = Path(self.params.get_param_path('CarControlAssignments'))
+    path.write_text(json.dumps(saved))
+    row = next(row for row in self.page('wheel')['rows'] if row['label'] == 'Nudge right')
+    self.assertNotIn(old['label'], row['choices'])
+    self.assertEqual(row['repairValue'], 'Unassigned')
+    self.assertEqual(json.loads(path.read_bytes()), saved)
+    self.assertTrue(self.confirm(self.wheel_intent('Nudge right')))
+    self.assertEqual(next(row for row in self.page('wheel')['rows'] if row['label'] == 'Nudge right')['value'], 'Unassigned')
+
+  def test_tap_switch_changes_invalidate_pending_speed_and_assignment(self):
+    self.assertTrue(self.confirm(self.wheel_intent('Three-finger tap', 'Set Speed To')))
+    pending = [self.wheel_intent('Three-finger tap: set speed', '45'), self.wheel_intent('Three-finger tap', 'Bookmark')]
+    path = Path(self.params.get_param_path('CarControlAssignments'))
+    saved = path.read_bytes()
+    self.params.put_bool('TeslaAOLScreenTap', True, block=True)
+    for intent in pending:
+      self.assertFalse(self.confirm(intent))
+    self.assertEqual(path.read_bytes(), saved)
+    self.assertEqual(self.tap()['value'], 'Always On Lateral on/off')
+    self.assertNotIn('Three-finger tap: set speed', {row['label'] for row in self.page('wheel')['rows']})
+    Path(self.params.get_param_path('TeslaAOLScreenTap')).write_bytes(b'bad')
+    self.assertFalse(self.tap()['available'])
+    self.assertTrue(self.confirm(self.wheel_intent('Nudge left', 'Bookmark')))
 
   def test_detected_harness_exposes_preferences_without_granting_native_permission(self):
     page = self.page()

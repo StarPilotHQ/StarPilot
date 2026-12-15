@@ -16,7 +16,7 @@ from openpilot.starpilot.speed_limits.runtime_settings import ADVANCE_KEYS, PEDA
 from openpilot.starpilot.tests.tesla_set_speed_fixture import tesla
 from openpilot.starpilot.ui import feature_settings_owner
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
-from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureSettingsRequest, row_request
+from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureSettingsRequest
 from openpilot.starpilot.ui.tesla_controls_feature import KEYS as CONTROL_KEYS, TeslaControlsFeature
 from openpilot.starpilot.ui.tesla_rows import KEYS, TeslaVehicleRows, TeslaWheelRows
 from openpilot.starpilot.ui.tesla_screen_feature import KEYS as SCREEN_KEYS, TeslaScreenFeature
@@ -36,9 +36,7 @@ RULE_KEYS = (*ADVANCE_KEYS, PEDAL_OVERRIDE_KEY)
 
 
 class ScreenRowsBefore(TeslaScreenFeature):
-  """The Tesla screen rows as the owner built them before the set-speed rows and the cable's card joined."""
-  def cable_rows(self):
-    return []
+  """The Tesla screen rows as the owner built them before the set-speed rows joined."""
 
 
 class WheelBefore(WheelFeature):
@@ -132,16 +130,17 @@ def test_a_tesla_gets_its_rows_above_the_screen_rows_and_below_the_wheel_buttons
   for key, state in now.items():
     labels, old = [row.label for row in state.rows], [row.label for row in before[key].rows]
     if key[0] == FeaturePage.VEHICLE:
-      at = labels.index(SYNC_LABEL)
-      assert labels[at + 1] == 'Disengage AOL on Brake'
-      assert labels[-2:] == ['Hardware', CABLE_LABEL], "the cable's own card comes last"
-      assert labels[:at] + labels[at + 1:-2] == old, 'the switch and the cable card added, nothing else moved'
+      at = labels.index(CABLE_LABEL)
+      assert labels[at:at + 2] == [CABLE_LABEL, SYNC_LABEL] and labels[at + 2] == 'Disengage AOL on Brake'
+      assert labels[:at] + labels[at + 2:] == old, 'two rows added, nothing else moved'
     elif key[0] == FeaturePage.WHEEL:
-      assert labels[:len(old)] == old and labels[len(old):] == WHEEL_LABELS
+      added = labels[len(old):]
+      assert labels[:len(old)] == old and len(added) == 14
+      assert added[0] == 'Right scroll wheel / Scroll up' and added[-1] == 'Tesla screen / Three-finger tap'
     else:
       assert labels == old, 'the Speed Limit Controller page has the same rows'
-    kept = [row for row in state.rows if not (row.key in SET_SPEED_KEYS or row.label == CABLE_LABEL or
-                                              row.key.startswith(('tesla_input:', 'heading:tesla_')))]
+    kept = [row for row in state.rows if row.label not in (CABLE_LABEL, SYNC_LABEL) and
+            not row.label.startswith(('Right scroll wheel /', 'Right stalk /', 'Tesla screen /'))]
     assert kept == list(before[key].rows), 'the rows it had are the same rows, whatever the switch says'
 
 
@@ -202,7 +201,8 @@ def page_row(owner, page, key):
 
 
 def request_for(row, value):
-  return replace(row_request(row, value), confirmation=True)
+  return FeatureSettingsRequest(row.key, row.source, value, confirmation=True, vehicle_fingerprint=row.vehicle_fingerprint,
+                                capability=row.capability, dependencies=row.dependencies, display_unit=row.display_unit)
 
 
 ROUTES = [('TeslaSpeedSync', 'set_speed'), ('tesla_input:right_wheel_left', 'controls'), ('tesla_input:right_wheel_left_hold', 'controls'),

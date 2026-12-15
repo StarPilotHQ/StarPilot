@@ -1,6 +1,6 @@
-"""Tesla Model 3/Y Vehicle Settings: the CAN add-on cable's card and the one switch, Sync dashboard set speed. The switch
-takes effect within a second, without a restart, and is shown grayed with the reason when the car as it started cannot
-use it."""
+"""Tesla Model 3/Y Vehicle Settings: the CAN add-on cable status and the one switch, Comma can set speed on Tesla
+dashboard. The switch takes effect within a second, without a restart, and is shown grayed with the reason when the car
+as it started cannot use it."""
 from dataclasses import replace
 from pathlib import Path
 import tempfile
@@ -18,14 +18,14 @@ from openpilot.starpilot.galaxy.settings import AuthorityContext, SettingsChange
 from openpilot.starpilot.tests.tesla_set_speed_fixture import tesla
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
 from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureRow, FeatureSettingsRequest, FeatureUiAction, value_request
-from openpilot.starpilot.ui.tesla_set_speed_feature import (CABLE_HELP, CABLE_INSTALL, CABLE_LINKS, CABLE_MISSING, KEYS, LONG_MISSING,
-                                                            RESTART_NEEDED, SYNC, SYNC_HELP, SYNC_LABEL, TeslaSetSpeedFeature, addon_cable,
-                                                            cable_rows)
+from openpilot.starpilot.galaxy.tesla_vehicle_text import CABLE_HELP, CABLE_INSTALL, RESTART_NEEDED, SYNC_HELP, SYNC_LABEL
+from openpilot.starpilot.ui.tesla_set_speed_feature import (CABLE_LINKS, CABLE_MISSING, KEYS, LONG_MISSING,
+                                                            SYNC, SYNC_LABEL as NATIVE_SYNC_LABEL, TeslaSetSpeedFeature, addon_cable)
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question
 from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
 
-CABLE_LABEL = 'Tesla CAN add-on cable'
 FITTING_LABEL = 'Fitting the cable'
+CABLE_LABEL = 'Tesla CAN add-on cable'
 RELEASE = 'Not available on release builds'
 REMOVED_ROWS = ('Independent set speed', 'Override Tesla set-speed changes', "Match the Tesla's set speed", 'Gentle slowing',
                 'Short scroll', 'Fast scroll')
@@ -59,7 +59,7 @@ def test_other_cars_have_no_cable_status_and_no_rows(tmp_path, make):
   feature = TeslaSetSpeedFeature(owner)
   assert feature.capability() is None and feature.rows(True) == () and not feature.active()
   labels = [row.label for row in owner.snapshot(FeaturePage.VEHICLE, parked=True, system_long=True, lateral_context=False, metric=False).rows]
-  assert CABLE_LABEL not in labels and SYNC_LABEL not in labels
+  assert CABLE_LABEL not in labels and NATIVE_SYNC_LABEL not in labels
 
 
 def test_something_that_is_not_car_parameters_has_no_cable_status():
@@ -67,6 +67,7 @@ def test_something_that_is_not_car_parameters_has_no_cable_status():
 
 
 class TeslaSettings(unittest.TestCase):
+  """Galaxy presentation and saves through the settings gateway."""
   def setUp(self):
     temporary = tempfile.TemporaryDirectory()
     self.addCleanup(temporary.cleanup)
@@ -313,22 +314,13 @@ def sync_request(feature, value='On', **changes):
   return replace(request, **changes)
 
 
-def test_feature_rows_are_the_switch(tmp_path):
+def test_feature_rows_are_the_cable_status_then_the_switch(tmp_path):
   feature = TeslaSetSpeedFeature(Owner(tmp_path, started()))
-  (sync,) = feature.rows(True)
-  assert (sync.key, sync.label, sync.value, sync.choices, sync.default_value, sync.available) == (SYNC, SYNC_LABEL, 'Off', ('Off', 'On'), 'Off', True)
+  cable, sync = feature.rows(True)
+  assert (cable.key, cable.label, cable.value, cable.status, cable.links, cable.available) == ('', CABLE_LABEL, 'Detected', True, CABLE_LINKS, False)
+  assert (sync.key, sync.label, sync.value, sync.choices, sync.default_value, sync.available) == (SYNC, NATIVE_SYNC_LABEL, 'Off', ('Off', 'On'), 'Off', True)
   assert sync.capability == ('TESLA_MODEL_3', 'tesla', int(started().flags), True, True, (4097,)) and not sync.status and not sync.links
-  assert not feature.rows(False)[0].available, 'not parked'
-
-
-def test_the_cable_card_is_a_heading_the_status_and_how_to_fit_it():
-  heading, cable = cable_rows(started())
-  assert (heading.key, heading.label) == ('heading:tesla_cable', 'Hardware')
-  assert (cable.key, cable.label, cable.value, cable.status, cable.links, cable.available) == ('', CABLE_LABEL, 'Detected', True, (), False)
-  heading, cable, fitting = cable_rows(started(cable=False))
-  assert (cable.value, cable.links) == ('Not detected', CABLE_LINKS)
-  assert (fitting.label, fitting.status, fitting.reason) == (FITTING_LABEL, True, CABLE_INSTALL)
-  assert cable_rows(other_car('toyota', 'TOYOTA_RAV4_TSS2')) == [] and cable_rows(None) == []
+  assert not feature.rows(False)[1].available, 'not parked'
 
 
 def test_the_feature_says_when_the_comma_owns_the_set_speed(tmp_path):
@@ -384,7 +376,7 @@ def test_apply_still_lets_a_saved_on_be_turned_off_when_grayed(tmp_path, reason)
     owner.params.put_bool('IsReleaseBranch', True, block=True)
   else:
     owner.cp = {'cable': lambda: started(cable=False), 'longitudinal': lambda: started(long=False), 'restart needed': tesla}[reason]()
-  row = next(row for row in feature.rows(True) if row.key == SYNC)
+  row = feature.rows(True)[1]
   assert row.value == 'On' and not row.available
   request = FeatureSettingsRequest(SYNC, row.source, 'Off', confirmation=True, vehicle_fingerprint=feature.vehicle_fingerprint(),
                                    capability=row.capability)

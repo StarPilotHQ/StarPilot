@@ -8,8 +8,8 @@ from openpilot.starpilot.ui.feature_settings_state import FeatureRow
 KEYS = frozenset(('TeslaAOLDisengageOnBrake',))
 ROWS = (
   ('TeslaAOLDisengageOnBrake', 'Disengage AOL on Brake',
-   'From the next car start, braking also stops steering assistance.\n' +
-   'With this off, Always On Lateral can keep steering when you brake.'),
+   'Pressing the brake disarms Always On Lateral. ' +
+   'Turn off to keep steering armed during braking. Applies after the next startup.'),
 )
 
 
