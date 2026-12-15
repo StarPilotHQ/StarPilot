@@ -237,6 +237,18 @@ class ControllerOwner:
           self._learning = None
     return self.snapshot()
 
+  def observe_bluetooth_button(self, device_id, code, outcome, age_ms):
+    document, _, readable, valid = _read_document(self.params)
+    if not readable or not valid:
+      return
+    binding = next((item for item in document["bindings"] if (item["deviceId"], item["code"]) == (device_id, code)), None)
+    if binding is not None:
+      # Do not include the device identity or raw input code in route logs.
+      try:
+        cloudlog.event("bluetooth_wheel_button", slot=binding["slot"], outcome=outcome, age_ms=age_ms)
+      except (OSError, RuntimeError, ValueError):
+        pass
+
   def _press_status(self, device_id, code, slot, executed, message, *, action=None):
     with self._lock:
       self._last_press = {"deviceId": device_id, "code": code, "slot": slot, "executed": executed, "message": message}

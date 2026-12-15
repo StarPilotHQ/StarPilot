@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from dataclasses import dataclass
+from unittest.mock import patch
 
 from openpilot.starpilot.controllers.owner import CONTROLLER_BINDINGS_PARAM, ControllerOwner
 from openpilot.starpilot.favorites.state import FavoriteAction, FavoriteRequest, FavoriteResult, FavoriteSlot, FavoriteSnapshot
@@ -83,6 +84,15 @@ class TestControllerOwner(unittest.TestCase):
                                                            "slots": ["safe.action"] + [None] * 9, "bindings": []})
     with self.assertRaises(RuntimeError):
       self.owner.action({"operation": "save", "revision": before["revision"], "enabled": False, "slots": [None] * 10})
+
+  def test_route_log_identifies_only_mapped_bluetooth_buttons_without_raw_ids(self):
+    self.configure()
+    self.learn(3, code=42)
+    with patch("openpilot.starpilot.controllers.owner.cloudlog.event") as logged:
+      self.owner.observe_bluetooth_button(self.device["id"], 72, "press", 10)
+      self.owner.observe_bluetooth_button("unbound-device", 42, "press", 10)
+      self.owner.observe_bluetooth_button(self.device["id"], 42, "stale", 300)
+    logged.assert_called_once_with("bluetooth_wheel_button", slot=3, outcome="stale", age_ms=300)
 
   def test_learning_only_trusted_new_press_then_fresh_execution(self):
     self.configure()
