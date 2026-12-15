@@ -130,7 +130,7 @@ def qualified_gm(cp) -> bool:
 
 def lateral_request(cp, cc) -> bool:
   """Only a finalized independent-axis owner may relax its cruise-active lateral gate."""
-  return (qualified_gm(cp) and aol_enabled(cp) and cc.latActive)
+  return cc.latActive and qualified_gm(cp) and aol_enabled(cp)
 
 
 def native_bootstrap_supported(cp) -> bool:

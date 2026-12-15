@@ -596,9 +596,9 @@ class Car(VehicleKeepalive):
                       if (getattr(self.CI.CS, 'ev6_aol_source_healthy', False) or
                           qualified_honda_stock_aol(self.CP, marked_only=True) or
                           self.CP.brand == 'volkswagen' and self.CP.openpilotLongitudinalControl or
-                          qualified_gm(self.CP) and (is_bolt_present_no_acc_pedal_profile(self.CP) or
-                                                     f1_conventional_lateral_owner(self.CP)) and
-                          int(self.CP.alternativeExperience) in (32, 96)) else 0)
+                          self.CP.brand == 'gm' and int(self.CP.alternativeExperience) in (32, 96) and
+                          (is_bolt_present_no_acc_pedal_profile(self.CP) and qualified_gm(self.CP) or
+                           f1_conventional_lateral_owner(self.CP))) else 0)
     self.observe_ioniq6_long_authority(can_list, CS)
     media_owner = getattr(self, 'ioniq6_media', None)
     media_observation = media_owner.update(can_list) if media_owner is not None else None

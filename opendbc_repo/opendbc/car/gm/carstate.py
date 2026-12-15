@@ -34,6 +34,7 @@ PEDAL_SENSOR_TIMEOUT_NS = 100_000_000  # Five expected 50 Hz frames.
 
 BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.DECEL_SET: ButtonType.decelCruise,
                 CruiseButtons.MAIN: ButtonType.mainCruise, CruiseButtons.CANCEL: ButtonType.cancel}
+HYBRID_PEDAL_BUTTONS = {button: event for button, event in BUTTONS_DICT.items() if button != CruiseButtons.CANCEL}
 
 
 class CarState(CarStateBase):
@@ -744,7 +745,7 @@ class CarState(CarStateBase):
       self.cruise_buttons = CruiseButtons.INIT if semantic is None else semantic
       # Physical Cancel stops stock cruise while this exact pedal owner stays enabled.
       cancel_passthrough = self.hybrid_profile.pedal and self.hybrid_profile.longitudinal
-      button_map = {k: v for k, v in BUTTONS_DICT.items() if k != CruiseButtons.CANCEL} if cancel_passthrough else BUTTONS_DICT
+      button_map = HYBRID_PEDAL_BUTTONS if cancel_passthrough else BUTTONS_DICT
       side_buttons = (previous_semantic, semantic, *(value for edge in edges for value in edge))
       suppress_side_buttons = cancel_passthrough and any(b in (CruiseButtons.CANCEL, CruiseButtons.MAIN) for b in side_buttons)
       distance_events = [] if suppress_side_buttons else create_button_events(
@@ -1002,8 +1003,10 @@ class CarState(CarStateBase):
     if hybrid is not None:
       # Keep message validation and timestamps for the inputs used by the hybrid.
       pt_signals = {
+        "BCMGeneralPlatformStatus": ("ParkBrakeSwActive",),
         "ECMEngineStatus": ("CruiseMainOn", "BrakePressed"),
         "ECMAcceleratorPos": ("BrakePedalPos",),
+        "ESPStatus": ("TractionControlOn",),
       }
 
     return {
