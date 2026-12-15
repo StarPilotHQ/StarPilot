@@ -89,7 +89,8 @@ class TestStockModelErrorState(unittest.TestCase):
       events.append('upload')
 
     model.input_device = SimpleNamespace(copy_from=copy_from)
-    model.input_queues = {}
+    model.state_pairs = {'history': 'next_history'}
+    model.input_queues = {'history': object()}
     model.warp_inputs = {'fixture': object()}
     warped = object()
 
@@ -101,10 +102,11 @@ class TestStockModelErrorState(unittest.TestCase):
     def run_model(*, output_buffers, **queues):
       self.assertIs(output_buffers, model.outputs)
       self.assertIs(queues['new_img'], warped)
+      self.assertIsNot(queues['history'], output_buffers['next_history'])
       events.append('model')
 
     model.run_warp, model.run_model = run_warp, run_model
-    model.outputs = {'outputs': Output()}
+    model.outputs = {'outputs': Output(), 'next_history': object()}
     model.copy_inputs = lambda: model.input_device.copy_from(model.input_host)
     model.copy_outputs = lambda: model.outputs['outputs']
     model.output_slices = {'fixture': slice(0, 2)}
@@ -137,10 +139,23 @@ class TestStockModelErrorState(unittest.TestCase):
 
   def test_global_chestnut_fault_precedes_callback_and_output_read(self):
     fixture = self.fixture(legacy=False, chestnut=True, flag=7)
+    history = fixture.model.input_queues['history']
     with self.assertRaisesRegex(RuntimeError, '^chestnut failed with 7$'):
       self.invoke(fixture)
+    self.assertIs(fixture.model.input_queues['history'], history)
     self.assertEqual(fixture.events, ['upload', 'warp', 'model', 'output_device', 'device_get', 'host_view', 'flag_read'])
     self.assert_preprocessing(fixture)
+
+  def test_successive_frames_alternate_history_buffers(self):
+    for legacy in (True, False):
+      fixture = self.fixture(legacy=legacy, chestnut=True, flag=0)
+      model = fixture.model
+      current, following = model.input_queues['history'], model.outputs['next_history']
+      for _ in range(3):
+        self.invoke(fixture)
+        self.assertIs(model.input_queues['history'], following)
+        self.assertIs(model.outputs['next_history'], current)
+        current, following = following, current
 
   def test_global_chestnut_zero_flag_completes_in_order(self):
     fixture = self.fixture(legacy=False, chestnut=True, flag=0)

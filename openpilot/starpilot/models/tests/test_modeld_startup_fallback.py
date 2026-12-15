@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from jetlink.openpilot.testing import FakeJoinedModel
+from openpilot.starpilot.models.laboratory_runner import LaboratoryPair
 from openpilot.starpilot.models.status import ModelVariant
 
 
@@ -126,7 +127,6 @@ def execute(statements, env):
   env.setdefault("recovery_small_only", False)
   env.setdefault("coherent_warp", None)
   env.setdefault("laboratory_request", None)
-  from openpilot.starpilot.models.laboratory_runner import LaboratoryPair
   env.setdefault("LaboratoryPair", LaboratoryPair)
   env.setdefault("set_core_affinity", Mock())
   from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
@@ -240,7 +240,6 @@ def test_big_worker_waits_before_load_and_failure_requests_fresh_small_process(c
          "jetlink_adapter": SimpleNamespace(hooks=lambda: hooks, coherent_warp=lambda: None), "drop_chestnut": Mock(),
          "release_compile_pool": Mock(), "gc": Mock()}
   if laboratory:
-    from openpilot.starpilot.models.laboratory_runner import LaboratoryPair
     pair = object.__new__(LaboratoryPair)
     pair.chestnut, pair.model_id = True, 'lateral+longitudinal'
     def load_pair(width, height, config, *, root):
