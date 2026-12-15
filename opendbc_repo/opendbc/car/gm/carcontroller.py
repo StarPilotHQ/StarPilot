@@ -733,7 +733,8 @@ class CarController(CarControllerBase):
 
     status_bolt = self.CP.carFingerprint in NO_ACC_BOLT_CAR and (
       is_bolt_present_no_acc_pedal_profile(self.CP) or is_bolt_pedal_removed_profile(self.CP))
-    hybrid_drive_ready = (self.hybrid_profile is not None and hybrid_rearm_ready(CS, now_nanos, lateral_current=hybrid_sources_ready))
+    hybrid_drive_ready = (self.frame % 4 == 0 and self.hybrid_profile is not None and
+                          hybrid_rearm_ready(CS, now_nanos, lateral_current=hybrid_sources_ready))
     if self.frame % 4 == 0 and (status_bolt or self.hybrid_profile is not None and
                                hybrid_status_ready(CS, now_nanos, rearm_current=hybrid_drive_ready)):
       can_sends.append(gmcan.create_ecm_cruise_control_command(
@@ -741,9 +742,9 @@ class CarController(CarControllerBase):
 
     if self.hybrid_profile is not None:
       profile = self.hybrid_profile
-      sensor_ready = (not profile.pedal or CS.pedal_sensor_healthy and
-                      0 < CS.pedal_sensor_ts_nanos <= now_nanos <= CS.pedal_sensor_ts_nanos + 100_000_000)
       if profile.pedal and profile.longitudinal and self.frame % 4 == 0:
+        sensor_ready = (CS.pedal_sensor_healthy and
+                        0 < CS.pedal_sensor_ts_nanos <= now_nanos <= CS.pedal_sensor_ts_nanos + 100_000_000)
         if hybrid_drive_ready and sensor_ready and not CS.out.cruiseState.enabled:
           pedal = self.hybrid_command.update(
             actuators.accel, CC.enabled and CC.longActive, CS.out,

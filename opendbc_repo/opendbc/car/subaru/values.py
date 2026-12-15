@@ -338,3 +338,9 @@ FW_QUERY_CONFIG = FwQueryConfig(
 )
 
 DBC = CAR.create_dbc_map()
+
+
+def crosstrek_oscillation_eps(fingerprint, car_fw):
+  if fingerprint != CAR.SUBARU_IMPREZA_2020:
+    return False
+  return {fw.fwVersion for fw in car_fw if fw.ecu == Ecu.eps and fw.address == 0x746 and fw.subAddress == 0} == {b"\x0a\xc0\x04\x01"}

@@ -34,6 +34,7 @@ PEDAL_SENSOR_TIMEOUT_NS = 100_000_000  # Five expected 50 Hz frames.
 
 BUTTONS_DICT = {CruiseButtons.RES_ACCEL: ButtonType.accelCruise, CruiseButtons.DECEL_SET: ButtonType.decelCruise,
                 CruiseButtons.MAIN: ButtonType.mainCruise, CruiseButtons.CANCEL: ButtonType.cancel}
+HYBRID_PEDAL_BUTTONS = {button: event for button, event in BUTTONS_DICT.items() if button != CruiseButtons.CANCEL}
 
 
 class CarState(CarStateBase):
@@ -43,6 +44,7 @@ class CarState(CarStateBase):
     self.car_gps_tracker = CarGpsTracker(CP)
     self.car_gps_supported = self.car_gps_tracker.config is not None
     self.hybrid_profile = malibu_hybrid_profile(CP)
+    self.hybrid_control_word = gm_control_word(CP) if self.hybrid_profile is not None else None
     self.hybrid_buttons = HybridButtons()
     self.hybrid_sources = ()
     self.hybrid_status = None
@@ -322,7 +324,7 @@ class CarState(CarStateBase):
         pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"],
         pt_cp.ts_nanos["ECMEngineStatus"]["CruiseMainOn"],
         pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"])
-    control_word = gm_control_word(self.CP)
+    control_word = self.hybrid_control_word if self.hybrid_control_word is not None else gm_control_word(self.CP)
     if is_volt_longitudinal(self.CP):
       # Observe only actual resume/driver sources, using the finalized brake owner.
       alternate = is_volt_gateway_alternate_brake(self.CP) or (
@@ -743,7 +745,7 @@ class CarState(CarStateBase):
       self.cruise_buttons = CruiseButtons.INIT if semantic is None else semantic
       # Physical Cancel stops stock cruise while this exact pedal owner stays enabled.
       cancel_passthrough = self.hybrid_profile.pedal and self.hybrid_profile.longitudinal
-      button_map = {k: v for k, v in BUTTONS_DICT.items() if k != CruiseButtons.CANCEL} if cancel_passthrough else BUTTONS_DICT
+      button_map = HYBRID_PEDAL_BUTTONS if cancel_passthrough else BUTTONS_DICT
       side_buttons = (previous_semantic, semantic, *(value for edge in edges for value in edge))
       suppress_side_buttons = cancel_passthrough and any(b in (CruiseButtons.CANCEL, CruiseButtons.MAIN) for b in side_buttons)
       distance_events = [] if suppress_side_buttons else create_button_events(
@@ -997,8 +999,21 @@ class CarState(CarStateBase):
     if gps is not None:
       pt_messages += [(name, float("nan")) for name in gps.messages]
 
+    pt_options = {}
+    cam_options = {}
+    if hybrid is not None:
+      # Keep message validation and timestamps for the inputs used by the hybrid.
+      pt_options["signals"] = {
+        "BCMGeneralPlatformStatus": ("ParkBrakeSwActive",),
+        "ECMEngineStatus": ("CruiseMainOn", "BrakePressed"),
+        "ECMAcceleratorPos": ("BrakePedalPos",),
+        "ESPStatus": ("TractionControlOn",),
+      }
+      # Hybrid button edges come from raw CAN. Steering receipts still use loopback history.
+      pt_options["store_history"] = cam_options["store_history"] = False
+
     return {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0),
-      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, 2),
+      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0, **pt_options),
+      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, 2, **cam_options),
       Bus.loopback: CANParser(DBC[CP.carFingerprint][Bus.pt], loopback_messages, 128),
     }

@@ -524,6 +524,8 @@ class CarInterface(CarInterfaceBase):
       if self.CS.stock_lfa_status is not None:
         self.CS.stock_lfa_status.update(can_packets)
         self.CS.stock_cluster_status.update(can_packets)
+    if self.CP.carFingerprint == CAR.HYUNDAI_ELANTRA_HEV_2024:
+      self.CS.update_refresh_dashboard_limit(can_packets)
     ret = super().update(can_packets)
     self.CS.finalize_blended_cancel(ret)
     return ret

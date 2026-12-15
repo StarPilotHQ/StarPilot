@@ -138,7 +138,8 @@ def _hat_code(axis: int, value: int) -> int:
 
 
 class InputReader:
-  def __init__(self):
+  def __init__(self, *, observe_button=None):
+    self._observe_button = observe_button
     self._opened: dict[Path, _Open] = {}
     self._next_scan_ns = 0
     self._closed = False
@@ -148,6 +149,12 @@ class InputReader:
 
   def _note(self, path: Path, kind: str, code: int | None = None, value: int | None = None, outcome: str = "",
             age_ns: int | None = None) -> None:
+    if self._observe_button is not None and code is not None and (
+        (kind == "key" and value == 1) or (kind == "hat" and value in (-1, 1))):
+      identity = self._opened[path].identity
+      if identity.bus == 0x0005:
+        button = code if kind == "key" else _hat_code(code, value)
+        self._observe_button(identity.device_id, button, outcome, None if age_ns is None else age_ns // 1_000_000)
     if kind == "key" and code in TYPING_KEYS:
       code = None
     self._history.append({"event": path.name, "kind": kind, "code": code, "value": value, "outcome": outcome,

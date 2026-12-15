@@ -784,6 +784,9 @@ static safety_config hyundai_init(uint16_t safety_param) {
     hyundai_long_main_policy = HYUNDAI_MAIN_TRACK;
   }
   classic_non_scc_aol_configure(param, false);
+  if (classic_long_aol_enabled && ((param == 0x840EU) || (param == 0x8C0EU))) {
+    hyundai_long_main_policy = HYUNDAI_MAIN_TRACK;
+  }
   const bool kona_ev_label_main = (param == 0x1051U) || (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL_MAIN);
   hyundai_kona_ev_label_cruise = kona_ev_label_main || (param == 0x1851U) || (param == HYUNDAI_KONA_EV_LABEL_CRUISE_AOL);
   blended_aol_configure(param);

@@ -563,8 +563,12 @@ class Car(VehicleKeepalive):
 
     can_strs = messaging.drain_sock_raw(self.can_sock, wait_for_one=True)
     can_received_ns = time.monotonic_ns()
-    if (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_SONATA_HYBRID and self.CP.pcmCruise and
-        not self.CP.openpilotLongitudinalControl):
+    sonata_stock = (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_SONATA_HYBRID and self.CP.pcmCruise and
+                    not self.CP.openpilotLongitudinalControl)
+    tucson_hybrid_long = (self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_TUCSON_HEV_2025 and
+                          self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and
+                          len(self.CP.safetyConfigs) == 1 and self.CP.safetyConfigs[0].safetyParam == 0x0C0E)
+    if sonata_stock or tucson_hybrid_long:
       can_list = can_capnp_to_list(can_strs, include_tx_receipts=False)
     else:
       can_list = can_capnp_to_list(can_strs)
@@ -592,9 +596,9 @@ class Car(VehicleKeepalive):
                       if (getattr(self.CI.CS, 'ev6_aol_source_healthy', False) or
                           qualified_honda_stock_aol(self.CP, marked_only=True) or
                           self.CP.brand == 'volkswagen' and self.CP.openpilotLongitudinalControl or
-                          qualified_gm(self.CP) and (is_bolt_present_no_acc_pedal_profile(self.CP) or
-                                                     f1_conventional_lateral_owner(self.CP)) and
-                          int(self.CP.alternativeExperience) in (32, 96)) else 0)
+                          self.CP.brand == 'gm' and int(self.CP.alternativeExperience) in (32, 96) and
+                          (is_bolt_present_no_acc_pedal_profile(self.CP) and qualified_gm(self.CP) or
+                           f1_conventional_lateral_owner(self.CP))) else 0)
     self.observe_ioniq6_long_authority(can_list, CS)
     media_owner = getattr(self, 'ioniq6_media', None)
     media_observation = media_owner.update(can_list) if media_owner is not None else None
@@ -849,8 +853,9 @@ class Car(VehicleKeepalive):
       self.observe_aol_calibration(CS, now_ns,
         host_enabled if getattr(self.aol_card_intent, 'observe_stock_engagement', False) else host_control_enabled)
       if controller_aol_toggle:
-        self.aol_card_intent.toggle_aol_from_controller(CS, standard_enabled=host_enabled, now_ns=now_ns,
-                                                        fault_active=fault_active, native_rejection_ns=rejection_ns)
+        applied = self.aol_card_intent.toggle_aol_from_controller(CS, standard_enabled=host_enabled, now_ns=now_ns,
+                                                                  fault_active=fault_active, native_rejection_ns=rejection_ns)
+        cloudlog.event('controller_aol_intent', applied=applied)
       if preap_aol:
         self.CI.CS.preap_lateral_authorized = bool(
           native is not None and native.lateralAllowed and self.aol_card_intent.allowed_latch and
