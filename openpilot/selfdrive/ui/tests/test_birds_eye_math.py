@@ -1220,3 +1220,23 @@ def test_a_lane_beside_a_confident_road_edge_is_filled_as_road():
   scene.edge_stds = np.array([0.8, 0.8])
   (left, _), (right, _) = view._road_pair(scene)
   assert np.allclose(left, -1.9) and np.allclose(right, 1.9), 'an unsure edge changes nothing'
+
+
+def test_a_turn_outlasts_one_odd_model_frame():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer
+  t = np.linspace(0, 1, 33)
+  a = np.minimum(np.pi * t, np.pi / 2)
+  turning = _model()
+  turning.position = _xyz(14.1 * np.sin(a), 14.1 * (1 - np.cos(a)) + 40 * np.maximum(t - 0.5, 0))
+  straight = _model()
+  straight.position = _xyz(t * 100, np.zeros(33))
+  view = BirdsEyeRenderer(text=SimpleNamespace(measure=lambda text, size: (10.0, 10.0), draw=lambda *args: None))
+  view.clock = lambda: 100.0
+  view.ingest(turning, None, None)
+  assert view.scene.path_turn
+  view.clock = lambda: 100.1
+  view.ingest(straight, None, None)
+  assert view.scene.path_turn, 'held for TURN_HOLD_S'
+  view.clock = lambda: 105.0
+  view.ingest(straight, None, None)
+  assert not view.scene.path_turn

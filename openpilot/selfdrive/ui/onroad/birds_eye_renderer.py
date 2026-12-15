@@ -566,13 +566,15 @@ def path_turns(xy: np.ndarray | None, x0: float = 1.0) -> bool:
   return bool(np.count_nonzero(sideways) >= 2 and 1.0 < step.sum() < 600.0 and (xy[:, 0] >= x0).any())
 
 
-def turning_path(xy: np.ndarray | None, x0: float, end: float):
+def turning_path(xy: np.ndarray | None, x0: float, end: float, force: bool = False):
   """(forward, right, along) of a path that turns too far for lateral-at-distance (path_turns), resampled every
   TURN_STEP and smoothed, from forward x0 to the first point whose forward distance passes `end`; None when the path
   stays within about 60 deg of straight ahead, where the ordinary ribbon is exact."""
-  if not path_turns(xy, x0):
+  if xy is None or not (force or path_turns(xy, x0)):
     return None
   step = np.hypot(*np.diff(xy, axis=0).T)
+  if not 1.0 < step.sum() < 600.0:
+    return None
   s = np.concatenate(([0.0], np.cumsum(step)))
   over = np.flatnonzero(xy[:, 0] > end)
   length = s[-1]
@@ -617,20 +619,22 @@ def _line_ystd(line, grid) -> np.ndarray | None:
   return bem.resample_line(xs[:n], std[:n], grid)
 
 
+TURN_HOLD_S = 0.6       # s a turn mode outlasts the frame that set it, so one odd model frame does not flip the drawing
 TURN_STEP = 1.5        # m between the samples of a turning path
 TURN_ROAD_WIDTH = 3.9   # m: the pavement drawn under a path that turns, so the turn has a road even where the map has none
 TURN_SLOPE = 0.4      # path slope (rad, about 22 deg) past which the car is turning, not changing lanes
 TURN_DIVERGE = 1.6    # m: how far a line may wander from where it started relative to the path before it is dropped
 
 
-def follow_path(grid: np.ndarray, path: np.ndarray | None, lines: list, xy: np.ndarray | None = None) -> list | None:
+def follow_path(grid: np.ndarray, path: np.ndarray | None, lines: list, xy: np.ndarray | None = None,
+                turning: bool = False) -> list | None:
   """While the path turns away (an intersection turn), each line ends where it stops following the path, so a lane
   line or edge that runs straight on never crosses the turn. None when nothing changes."""
   if path is None:
     return None
   ok = np.isfinite(path)
   sideways = None
-  if path_turns(xy):  # the grid path ends where the turn runs sideways: the lines end there too
+  if xy is not None and (turning or path_turns(xy)):  # the grid path ends where the turn runs sideways: the lines end there too
     steep = np.flatnonzero(np.abs(np.diff(xy[:, 1])) > 1.7 * np.maximum(np.diff(xy[:, 0]), 1e-6))
     sideways = float(xy[steep[0], 0]) if steep.size else None
   if sideways is None and (np.count_nonzero(ok) < 8 or (np.abs(np.diff(path[ok])) / np.diff(grid[ok])).max() < TURN_SLOPE):
@@ -1568,6 +1572,7 @@ class BirdsEyeRenderer(Widget):
     self._shift_settling = self._turn_settling = False
     self._align_source = 'none'
     self._switch = -math.inf
+    self._turn_until = -math.inf  # a turning path stays one for TURN_HOLD_S after the model last turned it
     self._acquiring = False
     self._road_shown = None  # the model road last drawn, so the map is matched to what is on screen
     self._map_near: dict = {}
@@ -1720,7 +1725,10 @@ class BirdsEyeRenderer(Widget):
       scene.path_curvature = extras.curvature
       xy = model_path_xy(model)
       scene.path_xy = bem.smooth(scene.path_xy, xy, SMOOTHING) if was_valid and xy is not None and scene.path_xy is not None else xy
-      scene.path_turn = path_turns(scene.path_xy)
+      now = self.clock()
+      if path_turns(scene.path_xy):
+        self._turn_until = now + TURN_HOLD_S
+      scene.path_turn = now < self._turn_until
       ok = np.isfinite(scene.path)
       scene.path_slope = float((np.abs(np.diff(scene.path[ok])) / np.diff(scene.grid[ok])).max()) if np.count_nonzero(ok) >= 8 else 0.0
       scene.lane_ystds, scene.edge_ystds = extras.lane_ystds, extras.edge_ystds
@@ -2541,7 +2549,7 @@ class BirdsEyeRenderer(Widget):
     """The scene with its lines cut where they leave the turning path: only what the road is built from."""
     if not scene.path_turn and scene.path_slope < TURN_SLOPE:
       return scene
-    cut = follow_path(scene.grid, scene.path, [*scene.lanes, *scene.edges], scene.path_xy)
+    cut = follow_path(scene.grid, scene.path, [*scene.lanes, *scene.edges], scene.path_xy, scene.path_turn)
     return scene if cut is None else replace(scene, lanes=cut[:len(scene.lanes)], edges=cut[len(scene.lanes):])
 
   def _road_draw(self, scene, reference: Reference) -> RoadDraw:
@@ -2917,7 +2925,7 @@ class BirdsEyeRenderer(Widget):
     strip is within PATH_ALPHA_STEP / 2 of the smooth alpha); per-row colour modes keep per-vertex quads."""
     grid, ys_all = scene.grid, scene.path
     x0 = EGO_FRONT - 0.5
-    turn = turning_path(scene.path_xy, x0, turn_end) if turn_end is not None else None
+    turn = turning_path(scene.path_xy, x0, turn_end, True) if turn_end is not None else None
     if turn is not None:
       xs, ys, along = turn
       fade = share * along[-1] if SOFT_ENDS else 0.0
