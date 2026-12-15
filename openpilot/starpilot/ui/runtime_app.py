@@ -1035,7 +1035,8 @@ class StarShellSession(TeslaSpeedActions):
     return self.model_manager
 
   def model_read_ready(self) -> bool:
-    return getattr(self, "_model_read", None) is not None and self._model_read.done()
+    read = getattr(self, "_model_read", None)
+    return read is not None and read.done()
 
   def model_manager_snapshot(self, fresh: bool = False):
     # The manager reads files and takes a lock; twice a second keeps download progress current.
@@ -1046,14 +1047,15 @@ class StarShellSession(TeslaSpeedActions):
     manager = self._model_manager()
     if not fresh and self.profile == Profile.COMPACT:
       # Keep one read in flight. Repaints reuse the last complete catalog until it finishes.
-      if getattr(self, "_model_read", None) is None:
+      read = getattr(self, "_model_read", None)
+      if read is None:
         from concurrent.futures import ThreadPoolExecutor
         if getattr(self, "_model_reader", None) is None:
           self._model_reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model-list")
-        self._model_read = self._model_reader.submit(manager.read_snapshot, *manager.prepare_snapshot())
-      if not self._model_read.done():
+        read = self._model_read = self._model_reader.submit(manager.read_snapshot, *manager.prepare_snapshot())
+      if not read.done():
         return cached[1] if cached else None
-      read, self._model_read = self._model_read, None
+      self._model_read = None
       try:
         snapshot = read.result()
       except Exception:

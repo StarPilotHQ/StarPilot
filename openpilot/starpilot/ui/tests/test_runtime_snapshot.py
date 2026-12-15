@@ -253,20 +253,13 @@ class TestRuntimeSnapshot(unittest.TestCase):
     self.assertFalse(state.lead_detected or state.gas_pressed_override)
 
   def test_home_temperature_uses_live_units_and_warning_status(self):
-    from openpilot.starpilot.ui.home import HomeView
-    from openpilot.starpilot.ui.presentation import Profile
+    from openpilot.starpilot.ui import nightfall
 
     ui = ui_fake()
     ui.started = False
     adapter = RuntimeSnapshotAdapter(ui)
-    view = HomeView.__new__(HomeView)
-    view.fonts = Mock(spec=BitmapFonts, profile=Profile.LARGE)
-    with patch.object(view, '_icon'), patch.object(view, '_text') as text, \
-         patch.object(view, '_measure', return_value=NS(width=80, height=35)), \
-         patch('openpilot.starpilot.ui.home.rl.draw_circle'), \
-         patch('openpilot.starpilot.ui.home.clip.begin_scissor_mode'), patch('openpilot.starpilot.ui.home.clip.end_scissor_mode'), \
-         patch('openpilot.starpilot.ui.home.outside_rounded_border'), \
-         patch('openpilot.starpilot.ui.home.rl.draw_rectangle_rounded') as edge:
+    with (patch.object(nightfall, '_text') as text, patch.object(nightfall, '_panel'),
+          patch.object(nightfall, '_chevron'), patch.object(rl, 'draw_circle'), patch.object(rl, 'draw_line')):
       for temperature, high, celsius, fahrenheit in ((0., False, '0°C', '32°F'), (65.6, False, '66°C', '150°F'),
                                                     (107., True, '107°C', '225°F'), (None, False, '--', '--')):
         ui.sm['deviceState'].maxTempC = temperature
@@ -279,11 +272,10 @@ class TestRuntimeSnapshot(unittest.TestCase):
             self.assertEqual(home.temperature_c, temperature)
             self.assertEqual(home.temperature_metric, metric)
             text.reset_mock()
-            edge.reset_mock()
-            view._sidebar(home)
-            self.assertEqual(text.call_args_list[2].args[0], expected)
-            expected_color = (201, 34, 49, 255) if high else (255, 255, 255, 255)
-            self.assertEqual(rl.color_to_int(edge.call_args_list[0].args[-1]), rl.color_to_int(expected_color))
+            nightfall._status_strip(Mock(), home)
+            self.assertEqual(text.call_args_list[-2].args[1], 'TEMPERATURE')
+            self.assertEqual(text.call_args.args[1], expected)
+            self.assertEqual(text.call_args.args[6], nightfall.ALERT if high else nightfall.INK)
 
   # Temporary old-route replay compatibility: remove this entire test when support is removed.
   # Cleanup instructions: openpilot/starpilot/ui/old_starpilot_route_shim.py.

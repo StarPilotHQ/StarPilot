@@ -682,12 +682,12 @@ class RuntimeSnapshotAdapter:
       cruise = _finite(getattr(display_controls, "vCruiseDEPRECATED", None), positive=True)
     if cruise is not None and cruise >= 255:
       cruise = None
-    stock_cruise = bool(display_car_valid and
-                        bool(getattr(getattr(display_car, "cruiseState", None), "enabled", False)) and
+    display_cruise = getattr(display_car, 'cruiseState', None)
+    stock_cruise = bool(display_car_valid and getattr(display_cruise, 'enabled', False) and
                         cp is not None and not cp.openpilotLongitudinalControl)
     # Some factory cruise systems publish 255 on CANCEL, then restore the same SET on RES.
     factory_ready = (display_car_valid and cp is not None and cp.pcmCruise and not cp.openpilotLongitudinalControl
-                     and getattr(display_car.cruiseState, 'available', False)
+                     and getattr(display_cruise, 'available', False)
                      and str(getattr(display_car, 'gearShifter', '')) not in ('park', 'reverse'))
     if drive_key != self._stock_resume_drive or not factory_ready:
       self._stock_resume_kph = None

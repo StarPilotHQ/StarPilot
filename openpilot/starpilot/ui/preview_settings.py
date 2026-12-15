@@ -159,7 +159,7 @@ class SettingsPreviewInput:
             self.toggles_input.release(x, y, router.toggles)
     else:
       if pressed:
-        self.home_input.press(x, y, now)
+        self.home_input.press(x, y, now, self.home_state)
       if down:
         self.home_input.move(x, y, now)
         self.home_input.tick(now, self.home_state)

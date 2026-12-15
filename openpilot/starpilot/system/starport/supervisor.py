@@ -2235,9 +2235,9 @@ class Supervisor:
           self.log("nav_status_failed", error=f"{type(error).__name__}: {error}")
           nav.close()
           nav = session.nav = None
-      if session.layout_changed:
+      mode = session.mode
+      if session.layout_changed and mode is not None:
         session.layout_changed = False
-        mode = session.mode
         source.reconfigure(dataclasses.replace(source.request, margin_w=mode.margin_width, margin_h=mode.margin_height,
                                                content_left=mode.content_left, content_top=mode.content_top))
         unavailable.clear()

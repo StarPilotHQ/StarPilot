@@ -667,7 +667,7 @@ class Car:
         if request is None:
           break
         if str(request.slcAction.kind) == TOGGLE_AOL_KIND:
-          if (self.controller_aol_owner is not None and can_rcv_valid and
+          if (self.controller_aol_owner is not None and self.aol_card_intent is not None and can_rcv_valid and
               self.aol_card_intent.settings.enabled and not self.params.get_bool("SafeMode")):
             controller_aol_toggle |= self.controller_aol_owner.update(
               request, self.sm, self.CP, now_ns=time.monotonic_ns() if not REPLAY else now_ns, car_state=CS)
