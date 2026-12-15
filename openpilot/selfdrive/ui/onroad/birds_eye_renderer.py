@@ -2539,7 +2539,7 @@ class BirdsEyeRenderer(Widget):
     if lanes < 2 or len(scene.lanes) != 4 or len(scene.edges) != 2 or len(scene.lane_probs) < 4:
       return []
     probs = scene.lane_probs
-    if probs[1] < 0.5 or probs[2] < 0.5:
+    if not (probs[1] >= 0.5 and probs[2] >= 0.5):
       return []
     width = scene.lanes[2] - scene.lanes[1]
     at = int(np.argmin(np.abs(scene.grid - MAP_LANE_AT)))
@@ -2920,6 +2920,29 @@ class BirdsEyeRenderer(Widget):
   def _cue_range(scene, seconds, minimum, maximum):
     return min(maximum, max(minimum, (scene.v_ego or 0.0) * seconds))
 
+  @staticmethod
+  def _vision_lane_span(scene, x, left, width, count) -> bool:
+    if (not scene.valid or len(scene.lanes) != 4 or len(scene.lane_probs) != 4 or
+        not all(.5 <= p <= 1. for p in scene.lane_probs[1:3]) or len(scene.edge_stds) != 2 or
+        not all(0. <= std < .6 for std in scene.edge_stds) or not 2.5 < width < 5.):
+      return False
+    if not all(math.isfinite(np.interp(x, scene.grid, edge)) for edge in scene.edges):
+      return False
+    for std in (*scene.lane_ystds[1:3], *scene.edge_ystds):
+      if bem.std_end(scene.grid, std) <= x:
+        return False
+    lines = [float(np.interp(x, scene.grid, line, left=np.nan, right=np.nan)) for line in scene.lanes]
+    if not 2.5 < lines[2] - lines[1] < 5.:
+      return False
+    ego = round((lines[1] - left) / width)
+    for i, (line, prob) in enumerate(zip(lines, scene.lane_probs, strict=True)):
+      if prob < MAP_LANE_PROB:
+        continue
+      boundary = ego + i - 1
+      if not (0 <= boundary <= count and abs(line - (left + boundary * width)) <= .5):
+        return False
+    return True
+
   def _nav_arrows(self, scene, reference: Reference) -> list:
     """Ground ops from navigation: a turn arrow on the path at the maneuver, and before it one arrow per lane
     spread across the road, the lanes to be in bright."""
@@ -2936,12 +2959,31 @@ class BirdsEyeRenderer(Widget):
                     NAV_ARROW_LENGTH, _rgba(NAV_ARROW, 215 * a))
     lanes = list(getattr(nav, 'lanes', ()) or ())
     lane_x = x - NAV_LANES_AHEAD
-    if 2 <= len(lanes) <= 6 and len(scene.edges) == 2 and NAV_LANES_RANGE[0] < lane_x < min(NAV_LANES_RANGE[1], far):
+    if len(scene.edges) != 2 or not NAV_LANES_RANGE[0] < lane_x < min(NAV_LANES_RANGE[1], far):
+      return ops
+    mapped = not lanes
+    if mapped:
+      turns = getattr(self.map_underlay, 'turn_lanes', None)
+      if (turns is None or not bend or not getattr(nav, 'distance_known', False) or
+          nav.maneuver_type not in ('turn', 'fork', 'off ramp', 'on ramp')):
+        return ops
+      try:
+        slots = turns(x - EGO_FRONT)
+      except Exception:
+        return ops
+      if not slots or len(slots) != self._map_lanes() or bend not in map(nav_bend, slots):
+        return ops
+      lanes = [(False, (direction,), '') for direction in slots]
+    if 2 <= len(lanes) <= 6:
       left, right = (bem.lateral_at(scene.grid, edge, lane_x, math.nan) for edge in scene.edges)
       width = (right - left) / len(lanes) if math.isfinite(left) and math.isfinite(right) else math.nan
+      if mapped and not self._vision_lane_span(scene, lane_x, left, width, len(lanes)):
+        return ops
       if 2.5 <= width <= 5.0:
         heading = self._road_heading(scene, lane_x)
         for i, (active, directions, active_direction) in enumerate(lanes):
+          if mapped and not directions[0]:
+            continue
           names = [active_direction] if active and active_direction else list(directions)
           lane_bend = next((b for b in map(nav_bend, names) if b is not None), 0.0)
           ops += _arrow(lane_x - NAV_LANE_LENGTH / 2, left + (i + 0.5) * width, heading, lane_bend,

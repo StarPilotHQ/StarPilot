@@ -103,3 +103,50 @@ func TestSignedExitSurvivesOfflineGeneration(t *testing.T) {
 		}
 	}
 }
+
+func TestOfflineLaneTags(t *testing.T) {
+	for _, tc := range []struct {
+		oneway, forward, backward string
+		wantForward, wantBackward uint8
+		wantTurns                 []string
+	}{
+		{"no", "3", "2", 3, 2, []string{"left||through", "through|right"}},
+		{"-1", "3", "2", 2, 3, []string{"through|right", "left||through"}},
+		{"yes", "256", "2;3", 0, 0, nil},
+	} {
+		tags := []string{"highway", "primary", "oneway", tc.oneway, "lanes", "5",
+			"lanes:forward", tc.forward, "lanes:backward", tc.backward}
+		if tc.wantTurns != nil {
+			tags = append(tags, "turn:lanes", "|right", "turn:lanes:forward", "left||through", "turn:lanes:backward", "through|right")
+		}
+		root := t.TempDir()
+		pbf := filepath.Join(root, "road.osm.pbf")
+		if err := os.WriteFile(pbf, syntheticPBF(tags...), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := GenerateOffline(OfflineSettings{InputFile: pbf, OutputDirectory: root, Overlap: .001,
+			Box: m.Box{MinPos: m.NewPosition(35, -98), MaxPos: m.NewPosition(35.25, -97.75)}}); err != nil {
+			t.Fatal(err)
+		}
+		tile, err := FindWaysAroundPositionIn(m.NewPosition(35.15, -97.9), root)
+		if err != nil || tile.Ways.Len() != 1 {
+			t.Fatalf("missing road: %v", err)
+		}
+		w := tile.Ways.At(0).Way
+		if w.Lanes() != 5 || w.LanesForward() != tc.wantForward || w.LanesBackward() != tc.wantBackward || w.HasTurnLanes() != (tc.wantTurns != nil) {
+			t.Fatalf("%+v: unexpected lanes: %v", tc, w)
+		}
+		if tc.wantTurns != nil {
+			turns, err := w.TurnLanes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, _ := turns.Generic()
+			f, _ := turns.Forward()
+			b, _ := turns.Backward()
+			if g != "|right" || f != tc.wantTurns[0] || b != tc.wantTurns[1] {
+				t.Fatalf("%+v: unexpected turns: %v", tc, turns)
+			}
+		}
+	}
+}

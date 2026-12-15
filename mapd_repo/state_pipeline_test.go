@@ -474,3 +474,55 @@ func TestCarGpsUnknownDirectionCannotPublishRoadLimit(t *testing.T) {
 		t.Fatal("hardware behavior changed")
 	}
 }
+
+func TestLaneHintsFollowMatchedWay(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		oneWay, reverse          bool
+		total, forward, backward uint8
+		generic, fwd, back       string
+		count                    uint8
+		want                     string
+	}{
+		{"forward", false, false, 5, 3, 2, "", "left||through", "through|right", 3, "left||through"},
+		{"backward", false, true, 5, 3, 2, "", "left||through", "through|right", 2, "through|right"},
+		{"one way", true, false, 2, 0, 0, "|right", "", "", 0, "|right"},
+		{"one way conflict", true, false, 2, 2, 0, "|right", "left|", "", 2, ""},
+		{"two way generic", false, false, 4, 2, 2, "|right", "", "", 2, ""},
+		{"wrong slots", false, false, 5, 3, 2, "", "left|", "", 3, ""},
+		{"wrong total", false, false, 4, 3, 2, "", "left||through", "", 0, ""},
+		{"missing direction", false, true, 5, 3, 0, "", "", "|right", 0, ""},
+		{"opposing one way", true, false, 2, 0, 2, "|right", "", "", 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			road := syntheticWay{1, 8, 35.14, -97.9, 35.1506, -97.9, tc.oneWay, tc.total}
+			if tc.reverse {
+				road.lat1, road.lat2 = road.lat2, road.lat1
+			}
+			s := navigationState(t, []syntheticWay{road, {2, 8, 35.1506, -97.9, 35.1506, -97.898, false, 2}}, 0)
+			w := s.CurrentWay.Way.Way
+			w.SetLanesForward(tc.forward)
+			w.SetLanesBackward(tc.backward)
+			turns, err := w.NewTurnLanes()
+			if err != nil || turns.SetGeneric(tc.generic) != nil || turns.SetForward(tc.fwd) != nil || turns.SetBackward(tc.back) != nil {
+				t.Fatal("could not set turns")
+			}
+			event, out := decodedOutput(t, s)
+			got, err := out.TurnLanes()
+			if err != nil || !event.Valid() || out.WayId() != 1 || out.Lanes() != tc.total || out.DirectionalLanes() != tc.count ||
+				got != tc.want || out.TurnLanesAtNextJunction() != (tc.want != "") {
+				t.Fatalf("unexpected output: %v (%v)", out, err)
+			}
+			s.NavigationBranches[0].junction = m.NewPosition(35.151, -97.9)
+			_, out = decodedOutput(t, s)
+			if out.TurnLanesAtNextJunction() {
+				t.Fatal("turns carried to another junction")
+			}
+			s.bootNow = func() uint64 { return 11_000_000_000 }
+			event, out = decodedOutput(t, s)
+			if event.Valid() || out.DirectionalLanes() != 0 || out.HasTurnLanes() || out.TurnLanesAtNextJunction() {
+				t.Fatal("expired lanes survived")
+			}
+		})
+	}
+}

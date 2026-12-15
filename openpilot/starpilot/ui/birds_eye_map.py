@@ -527,6 +527,10 @@ class MapUnderlay:
     lanes = getattr(self._feed, 'lanes', None)
     return int(lanes()) if lanes is not None else 0
 
+  def turn_lanes(self, distance: float) -> tuple[str, ...]:
+    turns = getattr(self._feed, 'turn_lanes', None)
+    return turns(distance) if turns is not None else ()
+
   def buildings(self) -> list:
     """[(BuildingMesh, (north, east, bearing))] for the building tiles around the car."""
     if self._car is None:

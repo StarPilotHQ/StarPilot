@@ -172,7 +172,12 @@ func TestOfflineRejectsNestedInvalidValues(t *testing.T) {
 		"one node":              func(w offline.Way) { _, _ = w.NewNodes(1) },
 		"missing nodes":         func(w offline.Way) { _ = capnp.Struct(w).SetPtr(2, capnp.Ptr{}) },
 		"wrong node pointer":    func(w offline.Way) { _ = capnp.Struct(w).SetPtr(2, capnp.Struct(w).ToPtr()) },
-		"wrong text pointer":    func(w offline.Way) { _ = capnp.Struct(w).SetPtr(0, capnp.Struct(w).ToPtr()) },
+		"wrong turn pointer":    func(w offline.Way) { _ = capnp.Struct(w).SetPtr(8, capnp.Struct(w).ToPtr()) },
+		"wrong turn text": func(w offline.Way) {
+			turns, _ := w.NewTurnLanes()
+			_ = capnp.Struct(turns).SetPtr(1, capnp.Struct(w).ToPtr())
+		},
+		"wrong text pointer": func(w offline.Way) { _ = capnp.Struct(w).SetPtr(0, capnp.Struct(w).ToPtr()) },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

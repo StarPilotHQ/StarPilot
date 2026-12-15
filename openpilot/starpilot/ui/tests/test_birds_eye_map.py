@@ -551,3 +551,157 @@ def test_map_is_matched_to_the_road_as_drawn():
   view.clock = lambda: 5.0
   assert view._shown_road(scene) is scene, 'an old drawing is not used'
 
+
+def _lane_feed(monkeypatch, **changes):
+  from openpilot.cereal import custom
+  from openpilot.starpilot.ui import onroad_map
+  from openpilot.starpilot.ui.tests.test_onroad_map import FakeGpsMaster
+
+  boot = [100_000_000_000]
+  monkeypatch.setattr(onroad_map, 'boot_time_ns', lambda: boot[0])
+  road = custom.MapdOut.new_message(sampleVersion=2, roadStatus='matchedNoLimit', gpsSource='external',
+                                    gpsMonoTime=boot[0] - 100_000_000, computedMonoTime=boot[0] - 10_000_000,
+                                    sourceGeneration=1, producerSession=1, wayId=42, waySelectionType='current',
+                                    tileLoaded=True, lanes=5, directionalLanes=3, turnLanes='left||right', turnLanesAtNextJunction=True)
+  for i, branch in enumerate(road.init('navigationBranches', 3)):
+    branch.wayId, branch.angleDegrees, branch.distanceMeters = 50 + i, (i - 1) * 90, 65.
+    branch.junctionLatitude, branch.junctionLongitude = LAT, LON
+  for key, value in changes.items():
+    setattr(road, key, value)
+  sm = FakeGpsMaster()
+  sm.put('gpsLocationExternal', onroad_map.time.monotonic_ns())
+  sm.alive = {'mapdOut': True}
+  sm.updated['mapdOut'] = sm.valid['mapdOut'] = True
+  sm.logMonoTime['mapdOut'] = boot[0]
+  sm.messages['mapdOut'] = road
+  feed = onroad_map.MapFeed(sm)
+  feed.read()
+  return feed, boot, road
+
+
+def test_lane_hints_use_the_same_fresh_match_and_fall_back_to_total(monkeypatch):
+  from openpilot.selfdrive.ui.tests.test_birds_eye_data import _nav_view
+  feed, boot, road = _lane_feed(monkeypatch, lanes=6, directionalLanes=4, turnLanes='left||none|right')
+  view, _ = _nav_view()
+  view.map_underlay = bm.MapUnderlay(feed=feed)
+  scene = view.scene
+  scene.edges[1][:] = 10.
+  assert view._map_lanes() == 4
+  assert len(view._map_lane_lines(scene, view._map_lanes())) == 1
+  assert view.map_underlay.turn_lanes(65.) == ('left', '', '', 'right')
+  assert view.map_underlay.turn_lanes(45.) == ()
+  boot[0] += 251_000_000
+  assert view._map_lanes() == 3
+  assert view._map_lane_lines(scene, view._map_lanes()) == []
+  assert view.map_underlay.turn_lanes(65.) == ()
+  road.gpsMonoTime = road.computedMonoTime = feed.sm.logMonoTime['mapdOut'] = boot[0]
+  road.wayId, road.directionalLanes, road.turnLanes = 43, 0, ''
+  feed.read()
+  assert (feed.lanes(), feed.turn_lanes(65.)) == (3, ())
+  feed.sm.valid['mapdOut'] = False
+  feed.read()
+  assert feed.lanes() == 0
+
+
+@pytest.mark.parametrize('changes, count', [
+  ({'directionalLanes': 0}, 2), ({'directionalLanes': 5}, 2), ({'directionalLanes': 255}, 2),
+  ({'tileLoaded': False}, 0), ({'wayId': 0}, 2), ({'roadStatus': 'noMatch'}, 2), ({'waySelectionType': 'extended'}, 2),
+  ({'gpsMonoTime': 99_000_000_000}, 2), ({'sampleVersion': 1}, 2), ({'producerSession': 0}, 2),
+  ({'turnLanesAtNextJunction': False}, 3), ({'waySelectionType': 'possible'}, 3), ({'turnLanes': 'left|right'}, 3),
+  ({'turnLanes': 'left|bogus|right'}, 3), ({'turnLanes': 'right||left'}, 3), ({'turnLanes': 'left|through;right|'}, 3),
+  ({'turnLanes': '||'}, 3), ({'navigationBranches': []}, 3), ({'oneWay': True, 'lanes': 3, 'directionalLanes': 2}, 3),
+])
+def test_lane_hints_reject_missing_or_conflicting_evidence(monkeypatch, changes, count):
+  feed, _, _ = _lane_feed(monkeypatch, **changes)
+  assert (feed.lanes(), feed.turn_lanes(65.)) == (count, ())
+
+
+@pytest.mark.parametrize('key, value', [('junctionLatitude', LAT + .001), ('angleDegrees', 85.), ('distanceMeters', math.nan),
+                                        ('wayId', 0), ('angleDegrees', -120.)])
+def test_turn_lanes_require_one_matching_junction(monkeypatch, key, value):
+  feed, boot, road = _lane_feed(monkeypatch, oneWay=True, lanes=3, directionalLanes=0, turnLanes='left|through|right')
+  assert feed.turn_lanes(65.) == ('left', 'straight', 'right')
+  setattr(road.navigationBranches[1], key, value)
+  boot[0] += 1
+  feed.sm.logMonoTime['mapdOut'] = boot[0]
+  feed.read()
+  assert feed.turn_lanes(65.) == ()
+
+
+def test_turn_lane_arrows_preserve_slots_and_navigation_priority(monkeypatch):
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_data import _nav, _nav_view
+  feed, _, _ = _lane_feed(monkeypatch)
+  view, reference = _nav_view()
+  view.map_underlay = bm.MapUnderlay(feed=feed)
+  scene = view.scene
+  scene.edges = [np.full_like(scene.grid, y) for y in (-5.4, 5.4)]
+  view.navigation = _nav(65.)
+  monkeypatch.setattr(ber, '_arrow', lambda x, y, heading, bend, length, rgba: [(x, y, bend, rgba[-1])])
+  main, left, right = view._nav_arrows(scene, reference)
+  assert main[2:] == (ber.nav_bend('right'), 215)
+  x = 65. + ber.EGO_FRONT - 30. - ber.NAV_LANE_LENGTH / 2
+  assert left == pytest.approx((x, -3.6, ber.nav_bend('left'), 60))
+  assert right == pytest.approx((x, 3.6, ber.nav_bend('right'), 60))
+  view.navigation = _nav(65., lanes=((False, ('straight',), ''), (True, ('right',), 'right'), (False, ('right',), '')))
+  assert [op[-1] for op in view._nav_arrows(scene, reference)] == [215, 60, 215, 60]
+  view.navigation = _nav(65., lanes=((True, ('right',), ''),))
+  assert view._nav_arrows(scene, reference) == [main]
+
+
+def test_turn_lane_arrows_require_vision_and_navigation_agreement(monkeypatch):
+  from dataclasses import replace
+  from openpilot.selfdrive.ui.tests.test_birds_eye_data import _nav, _nav_view
+  feed, boot, _ = _lane_feed(monkeypatch, turnLanes='left|none|none')
+  view, reference = _nav_view()
+  view.map_underlay = bm.MapUnderlay(feed=feed)
+  scene = view.scene
+  scene.edges = [np.full_like(scene.grid, y) for y in (-5.4, 5.4)]
+  nav = _nav(65., 'left')
+
+  def faint(scene, nav):
+    view.navigation = nav
+    return [op for op in view._nav_arrows(scene, reference) if op[-1].a < 100]
+
+  assert faint(scene, nav)
+  for other in (_nav(65.), _nav(45., 'left'), _nav(65., 'left', 'continue'), _nav(65., 'left', arrived=True),
+                replace(nav, distance_known=False), None):
+    assert not faint(scene, other)
+  for weak in (replace(scene, valid=False), replace(scene, lane_probs=[.5, .49, .9, .5]),
+               replace(scene, lane_probs=[.5, .9, math.nan, .5]), replace(scene, edge_stds=[.2, .9]),
+               replace(scene, edges=[]), replace(scene, lanes=[]), replace(scene, draw_distance=40.),
+               replace(scene, lanes=[line * .65 for line in scene.lanes]), replace(scene, edges=[edge * 1.3 for edge in scene.edges]),
+               replace(scene, lane_ystds=[np.full_like(scene.grid, 1.5)] * 4)):
+    assert not faint(weak, nav)
+  boot[0] += 300_000_000
+  assert not faint(scene, nav)
+
+
+def test_lane_hints_drop_on_transport_loss_and_reordered_way(monkeypatch):
+  feed, _, road = _lane_feed(monkeypatch)
+  assert feed.turn_lanes(65.)
+  feed.sm.alive['mapdOut'] = False
+  assert (feed.lanes(), feed.turn_lanes(65.)) == (2, ())
+  feed.sm.alive['mapdOut'] = True
+  feed.sm.logMonoTime['mapdOut'] -= 1
+  road.wayId = 71
+  feed.read()
+  assert (feed.lanes(), feed.turn_lanes(65.)) == (2, ())
+
+
+def test_directional_lines_require_confident_inner_lines_and_clip_at_edges():
+  from openpilot.selfdrive.ui.tests.test_birds_eye_data import _nav_view
+  view, _ = _nav_view()
+  scene = view.scene
+  scene.edges[1][:] = np.where(scene.grid < 30., 11., 9.)
+  scene.lane_probs[1:3] = .5
+  [(line, outer)] = view._map_lane_lines(scene, 4)
+  assert outer == 3 and np.isnan(line[scene.grid >= 30.]).all()
+  assert np.isfinite(line[(scene.grid > 0.) & (scene.grid < 30.)]).all()
+  for prob in (.49, math.nan):
+    scene.lane_probs[1] = prob
+    assert not view._map_lane_lines(scene, 4)
+  scene.lane_probs[1] = .5
+  for width in (2.5, 5.):
+    scene.lanes[1][:], scene.lanes[2][:] = -width / 2, width / 2
+    assert not view._map_lane_lines(scene, 4)

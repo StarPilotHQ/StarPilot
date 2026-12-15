@@ -87,6 +87,24 @@ func validSpeed(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= math.MaxFloat32
 }
 
+func validTextFields(s capnp.Struct, indices ...uint16) bool {
+	for _, index := range indices {
+		ptr, err := s.Ptr(index)
+		if err != nil {
+			return false
+		}
+		if !ptr.IsValid() {
+			continue
+		}
+		list := ptr.List()
+		if !list.IsValid() || list.Len() == 0 || ptr.TextBytes() == nil ||
+			capnp.UInt8List(list).At(list.Len()-1) != 0 || !utf8.Valid(ptr.TextBytes()) {
+			return false
+		}
+	}
+	return true
+}
+
 func validOfflineWays(ways offline.Way_List) bool {
 	for i := 0; i < ways.Len(); i++ {
 		way := ways.At(i)
@@ -104,17 +122,12 @@ func validOfflineWays(ways offline.Way_List) bool {
 		if !validCoordinate(minLat, minLon) || !validCoordinate(maxLat, maxLon) || minLat > maxLat || minLon > maxLon {
 			return false
 		}
-		for _, index := range []uint16{0, 1, 3, 4, 5, 6, 7} {
-			ptr, err := capnp.Struct(way).Ptr(index)
-			if err != nil {
-				return false
-			}
-			if !ptr.IsValid() { // Optional missing text is the generator default.
-				continue
-			}
-			list := ptr.List()
-			if !list.IsValid() || list.Len() == 0 || ptr.TextBytes() == nil ||
-				capnp.UInt8List(list).At(list.Len()-1) != 0 || !utf8.Valid(ptr.TextBytes()) {
+		if !validTextFields(capnp.Struct(way), 0, 1, 3, 4, 5, 6, 7) {
+			return false
+		}
+		if way.HasTurnLanes() {
+			turns, err := way.TurnLanes()
+			if err != nil || !turns.IsValid() || capnp.Struct(turns).Size().PointerCount < 3 || !validTextFields(capnp.Struct(turns), 0, 1, 2) {
 				return false
 			}
 		}

@@ -45,6 +45,11 @@ type TmpWay struct {
 	MaxSpeedBackward float64
 	MaxSpeedAdvisory float64
 	Lanes            uint8
+	LanesForward     uint8
+	LanesBackward    uint8
+	TurnLanes        string
+	TurnForward      string
+	TurnBackward     string
 	Box              m.Box
 	OneWay           bool
 	HighwayClass     offline.HighwayClass
@@ -54,6 +59,33 @@ type TmpWay struct {
 	MaxSpeedConditional         string
 	MaxSpeedForwardConditional  string
 	MaxSpeedBackwardConditional string
+}
+
+func laneCount(tag string) uint8 {
+	n, err := strconv.ParseUint(tag, 10, 8)
+	if err != nil {
+		return 0
+	}
+	return uint8(n)
+}
+
+func (way *TmpWay) writeLaneHints(w offline.Way) error {
+	w.SetLanesForward(way.LanesForward)
+	w.SetLanesBackward(way.LanesBackward)
+	if way.TurnLanes == "" && way.TurnForward == "" && way.TurnBackward == "" {
+		return nil
+	}
+	turns, err := w.NewTurnLanes()
+	if err != nil {
+		return err
+	}
+	if err := turns.SetGeneric(way.TurnLanes); err != nil {
+		return err
+	}
+	if err := turns.SetForward(way.TurnForward); err != nil {
+		return err
+	}
+	return turns.SetBackward(way.TurnBackward)
 }
 
 type Area struct {
@@ -175,6 +207,11 @@ func GenerateOffline(s OfflineSettings) error {
 				MaxSpeedBackward: ParseMaxSpeed(tags["maxspeed:backward"]),
 				MaxSpeedAdvisory: ParseMaxSpeed(tags["maxspeed:advisory"]),
 				Lanes:            uint8(lanes),
+				LanesForward:     laneCount(tags["lanes:forward"]),
+				LanesBackward:    laneCount(tags["lanes:backward"]),
+				TurnLanes:        tags["turn:lanes"],
+				TurnForward:      tags["turn:lanes:forward"],
+				TurnBackward:     tags["turn:lanes:backward"],
 				Id:               int64(way.ID),
 				HighwayClass:     HighwayClassFromTag(tags["highway"]),
 
@@ -209,6 +246,8 @@ func GenerateOffline(s OfflineSettings) error {
 			case "-1":
 				tmpWay.OneWay = true
 				slices.Reverse(tmpWay.Nodes)
+				tmpWay.LanesForward, tmpWay.LanesBackward = tmpWay.LanesBackward, tmpWay.LanesForward
+				tmpWay.TurnForward, tmpWay.TurnBackward = tmpWay.TurnBackward, tmpWay.TurnForward
 				tmpWay.MaxSpeedForward, tmpWay.MaxSpeedBackward = tmpWay.MaxSpeedBackward, tmpWay.MaxSpeedForward
 				tmpWay.MaxSpeedForwardConditional, tmpWay.MaxSpeedBackwardConditional = tmpWay.MaxSpeedBackwardConditional, tmpWay.MaxSpeedForwardConditional
 			case "":
@@ -327,6 +366,9 @@ func GenerateOffline(s OfflineSettings) error {
 				}
 				w.SetAdvisorySpeed(way.MaxSpeedAdvisory)
 				w.SetLanes(way.Lanes)
+				if err := way.writeLaneHints(w); err != nil {
+					return err
+				}
 				w.SetOneWay(way.OneWay)
 				w.SetHighwayClass(way.HighwayClass)
 				nodes, err := w.NewNodes(int32(len(way.Nodes)))

@@ -35,6 +35,8 @@ from openpilot.starpilot.navigation.road_tiles import (
   DATA_ZOOM, EXTENT, LINK, MAJOR, MINOR, MOTORWAY, STREET, RoadTile, TileFormatError, TileKey, decode_road_tile,
   encode_road_tile, lat_lon, meters_per_tile, world_xy,
 )
+from openpilot.starpilot.navigation.status import boot_time_ns
+from openpilot.starpilot.speed_limits.map_source import MapTracker, copy_frame
 from openpilot.system.ui.lib.application import GL_VERSION
 
 SUPERSAMPLE = 1.5            # canvas pixels per screen pixel: edges are smoothed when it is scaled down
@@ -1189,6 +1191,58 @@ def fix_hold_seconds(source: str) -> float:
   return (PHONE_MAX_AGE_NS if source == "phone" else GPS_MAX_AGE_NS) / 1e9
 
 
+@dataclass(frozen=True)
+class TurnLanes:
+  directions: tuple[str, ...]
+  distance: float
+
+
+TURN_ANGLES = {'sharp_left': (-170, -110), 'left': (-135, -40), 'slight_left': (-65, -10), 'through': (-20, 20),
+               'slight_right': (10, 65), 'right': (40, 135), 'sharp_right': (110, 170)}
+JUNCTION_TOLERANCE_M = 10.
+
+
+def _turn_lanes(out, count: int) -> TurnLanes | None:
+  if (not 2 <= count <= 6 or not out.turnLanesAtNextJunction or str(out.waySelectionType) != 'current' or
+      (not out.oneWay and out.directionalLanes != count) or (out.oneWay and out.directionalLanes not in (0, count))):
+    return None
+  slots = tuple(slot.strip() for slot in out.turnLanes.split('|'))
+  if len(slots) != count:
+    return None
+  rows = out.navigationBranches
+  if not 0 < len(rows) <= 32:
+    return None
+  first = rows[0]
+  distance = first.distanceMeters
+  junction = first.junctionLatitude, first.junctionLongitude
+  if junction == (0., 0.) or not (0 < distance <= 1500 and -90 <= junction[0] <= 90 and -180 <= junction[1] <= 180):
+    return None
+  angles = []
+  for row in rows:
+    if row.wayId <= 0 or not distance <= row.distanceMeters <= 1500 or not -180 <= row.angleDegrees <= 180:
+      return None
+    if row.distanceMeters > distance + 2 * JUNCTION_TOLERANCE_M:
+      continue
+    if row.wayId == out.wayId or (row.junctionLatitude, row.junctionLongitude) != junction or row.distanceMeters != distance:
+      return None
+    angles.append(row.angleDegrees)
+  directions = []
+  previous, previous_slot = -180., ''
+  for slot in slots:
+    if slot in ('', 'none'):
+      directions.append('')
+      continue
+    if slot not in TURN_ANGLES:
+      return None
+    low, high = TURN_ANGLES[slot]
+    matches = [angle for angle in angles if low <= angle <= high]
+    if len(matches) != 1 or matches[0] < previous or (matches[0] == previous and slot != previous_slot):
+      return None
+    previous, previous_slot = matches[0], slot
+    directions.append('straight' if slot == 'through' else slot)
+  return TurnLanes(tuple(directions), distance) if any(directions) else None
+
+
 class MapFeed:
   """The same GPS choice as navigation (either receiver, then the car's own), and the active route."""
 
@@ -1209,6 +1263,10 @@ class MapFeed:
     self._road = ''
     self._road_at = -math.inf
     self._lanes = 0
+    self._lane_tracker = MapTracker()
+    self._lane_frame = None
+    self._directional_lanes = 0
+    self._turn_lanes = None
     self._acquisition = acquisition if acquisition is not None else GpsAcquisition()
     self._acquisition_polled = -math.inf
 
@@ -1291,7 +1349,8 @@ class MapFeed:
     if self.sm.updated.get("mapdOut", False):
       out = self.sm["mapdOut"]
       self._road = (out.roadName or out.wayName) if self.sm.valid["mapdOut"] else ''
-      self._lanes = lanes_each_way(out) if self.sm.valid["mapdOut"] else 0
+      self._lanes = lanes_each_way(out, directional=False) if self.sm.valid["mapdOut"] else 0
+      self._read_lane_hints(out)
       self._road_at = now
     return self._road if 0 <= now - self._road_at <= ROAD_NAME_MAX_AGE_S else ''
 
@@ -1300,19 +1359,50 @@ class MapFeed:
     now = time.monotonic() if now is None else now
     return self._road if 0 <= now - self._road_at <= ROAD_NAME_MAX_AGE_S else ''
 
+  def _read_lane_hints(self, out) -> None:
+    self._lane_frame, self._turn_lanes = None, None
+    try:
+      now = boot_time_ns()
+      frame = copy_frame(out, event_valid=self.sm.valid['mapdOut'], event_boot_ns=self.sm.logMonoTime['mapdOut'])
+      self._lane_tracker.step(frame, received=True, now_boot_ns=now, transport_alive=self.sm.alive['mapdOut'])
+      if (frame.way_selection == 'extended' or not frame.event_valid or
+          self._lane_tracker.diagnostic(now_boot_ns=now).frame is not frame):
+        return
+      self._directional_lanes = lanes_each_way(out)
+      self._lane_frame = frame
+      self._turn_lanes = _turn_lanes(out, self._directional_lanes)
+    except Exception:
+      self._lane_frame = None
+
+  def _lane_hints_fresh(self) -> bool:
+    try:
+      return (self._lane_frame is not None and self.sm.alive['mapdOut'] and self.sm.valid['mapdOut'] and
+              self._lane_tracker.diagnostic(now_boot_ns=boot_time_ns()).frame is self._lane_frame)
+    except (KeyError, OSError, ValueError):
+      return False
+
   def lanes(self, now: float | None = None) -> int:
     """Lanes in the car's direction on the road mapd has the car on (OpenStreetMap's lanes tag), 0 when unknown."""
     now = time.monotonic() if now is None else now
-    return self._lanes if 0 <= now - self._road_at <= ROAD_NAME_MAX_AGE_S else 0
+    if not 0 <= now - self._road_at <= ROAD_NAME_MAX_AGE_S:
+      return 0
+    return self._directional_lanes if self._lane_hints_fresh() else self._lanes
+
+  def turn_lanes(self, distance: float) -> tuple[str, ...]:
+    turns = self._turn_lanes
+    if turns is not None and abs(turns.distance - distance) <= JUNCTION_TOLERANCE_M and self._lane_hints_fresh():
+      return turns.directions
+    return ()
 
 
-def lanes_each_way(out) -> int:
-  """mapdOut's lane count for one direction: a one-way road's lanes are all the car's; a two-way road's are split
-  (a centre turn lane in an odd count goes to neither side). 0 when the road has no lanes tag."""
+def lanes_each_way(out, *, directional=True) -> int:
   lanes = int(getattr(out, 'lanes', 0) or 0)
   if not getattr(out, 'tileLoaded', True):
     return 0
-  return lanes if getattr(out, 'oneWay', False) else lanes // 2
+  if getattr(out, 'oneWay', False):
+    return lanes
+  count = getattr(out, 'directionalLanes', 0) if directional else 0
+  return count if type(count) is int and 0 < count < lanes else lanes // 2
 
 
 

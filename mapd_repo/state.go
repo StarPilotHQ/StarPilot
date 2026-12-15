@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"strings"
 	"time"
 
 	"capnproto.org/go/capnp/v3"
@@ -417,6 +418,9 @@ func (s *State) buildMessageAt(now uint64) (*capnp.Message, error) {
 
 	lanes := s.CurrentWay.Way.Lanes()
 	output.SetLanes(uint8(lanes))
+	if err := s.setLaneHints(output); err != nil {
+		return nil, err
+	}
 
 	output.SetTileLoaded(s.Data.Loaded)
 
@@ -440,4 +444,56 @@ func (s *State) buildMessageAt(now uint64) (*capnp.Message, error) {
 		output.SetSpeedLimitAccepted(false)
 	}
 	return msg, nil
+}
+
+func (s *State) setLaneHints(out custom.MapdOut) error {
+	current := &s.CurrentWay
+	w := current.Way.Way
+	forward := current.OnWay.IsForward
+	total := int(w.Lanes())
+	count, opposite := int(w.LanesForward()), int(w.LanesBackward())
+	if !forward {
+		count, opposite = opposite, count
+	}
+	if w.Id() <= 0 || total == 0 {
+		return nil
+	}
+	if w.OneWay() {
+		if !forward || opposite != 0 || (count != 0 && count != total) {
+			return nil
+		}
+	} else if count == 0 || count >= total || (opposite != 0 && count+opposite != total) {
+		return nil
+	}
+	out.SetDirectionalLanes(uint8(count))
+	if !w.HasTurnLanes() {
+		return nil
+	}
+	turns, err := w.TurnLanes()
+	if err != nil {
+		return nil
+	}
+	read := turns.Forward
+	if !forward {
+		read = turns.Backward
+	}
+	tag, err := read()
+	if err != nil {
+		return nil
+	}
+	if w.OneWay() {
+		generic, err := turns.Generic()
+		if err != nil || turns.HasBackward() || (generic != "" && tag != "" && generic != tag) {
+			return nil
+		}
+		if tag == "" {
+			tag = generic
+		}
+		count = total
+	}
+	if tag == "" || strings.Count(tag, "|")+1 != count {
+		return nil
+	}
+	out.SetTurnLanesAtNextJunction(len(s.NavigationBranches) > 0 && current.EndPosition.Equals(s.NavigationBranches[0].junction))
+	return out.SetTurnLanes(tag)
 }
