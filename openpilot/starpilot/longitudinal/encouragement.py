@@ -27,6 +27,7 @@ MIN_STEADY_MODEL_ACCEL = -.15
 MIN_CLEAR_ROAD_COAST_ACCEL = -.25
 STEADY_FORECAST_SAMPLES = 21
 MAX_STEADY_SPEED_DROP = .4
+MAX_DRIFT_SPEED_DROP = .25
 MAX_GRADE_SPEED_DROP = .8
 RECOVERY_GRADE_RAD = .025
 MAX_STEADY_LATERAL_ACCEL = .8
@@ -154,8 +155,11 @@ class Encouragement:
                   abs(lateral_accel) < (CONVERGENCE_MAX_LATERAL_ACCEL if converge else .5) and
                   min(mpc_accel, cruise_accel) > max(0., model_accel))
       speed_gap = target_speed - car.vEgo
-      deeper_coast = (recovery_allowed and not leads and speed_gap >= LARGE_STEADY_SPEED_GAP and
-                      MIN_CLEAR_ROAD_COAST_ACCEL < model_accel < MIN_STEADY_MODEL_ACCEL)
+      deeper_coast = (recovery_allowed and not leads and MIN_CLEAR_ROAD_COAST_ACCEL < model_accel < MIN_STEADY_MODEL_ACCEL and
+                      (speed_gap >= LARGE_STEADY_SPEED_GAP or
+                       ((speed_gap >= MIN_STEADY_HESITATION_GAP or self.boost > 0.) and
+                        abs(lateral_accel) < MAX_STEADY_LATERAL_ACCEL and
+                        steady_road_forecast(model, car.vEgo, speed_drop=MAX_DRIFT_SPEED_DROP))))
       gentle_bend = not leads and (slc_limited or deeper_coast or
                                   uncapped and cp.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(cp))
       steering_limit = GENTLE_BEND_LATERAL_ACCEL if gentle_bend else MAX_STEADY_STEERING_ACCEL
