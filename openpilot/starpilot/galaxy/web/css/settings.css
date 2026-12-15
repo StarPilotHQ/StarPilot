@@ -103,6 +103,8 @@ input[type="range"].gx-slider:disabled { cursor: default; opacity: .4; }
   line-height: 1.45;
 }
 
+.gx-row__desc--paragraphs { white-space: pre-line; }
+
 .gx-row__value {
   color: var(--primary);
   font-weight: var(--fw-bold);

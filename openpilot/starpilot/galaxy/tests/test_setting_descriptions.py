@@ -184,13 +184,14 @@ def test_a_tesla_says_what_alpha_longitudinal_does_on_it_and_other_cars_keep_the
   assert alpha() == alpha('HYUNDAI_IONIQ_5', 'hyundai') == shared
   for model in ('TESLA_MODEL_3', 'TESLA_MODEL_Y', 'TESLA_MODEL_S_HW1'):
     text = alpha(model, 'tesla')
-    assert 'Traffic-Aware Cruise Control' in text and 'automatic emergency braking takes priority if it activates' in text
-    assert 'accelerate or brake unexpectedly' in text and 'brake too late' in text
-    assert 'fail to stop for traffic, red lights or stop signs' in text
-    warning = text.index('accelerate or brake unexpectedly')
-    assert text.index('adjusts your speed to follow traffic') < text.index('slow for bends') < text.index('Driving Modes') < warning
-    assert text.index('next car start') < warning < text.index('be ready to brake immediately')
-    assert 'Never rely on it to prevent a collision' in text
+    purpose_text, features, warning, safety = text.split('\n\n')
+    assert purpose_text.startswith('With Alpha Longitudinal enabled, StarPilot takes over acceleration and braking from Traffic-Aware Cruise Control.')
+    assert 'slow for bends and try to stop at red lights and stop signs' in purpose_text
+    assert features.startswith('This enables Driving Modes, Driving Personalities')
+    assert 'accelerate or brake unexpectedly' in warning and 'brake too late' in warning
+    assert 'fail to stop for traffic, red lights or stop signs' in warning
+    assert "Tesla's automatic emergency braking should still work" in safety
+    assert 'Do not rely on it or other safety features to prevent a collision' in safety
     assert ('Sync dashboard set speed' in text) is (model != 'TESLA_MODEL_S_HW1'), 'only a Model 3 or Model Y has the switch'
     assert ('CAN add-on cable' in text) is (model != 'TESLA_MODEL_S_HW1')
 

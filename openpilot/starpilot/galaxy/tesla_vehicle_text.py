@@ -19,12 +19,11 @@ from openpilot.starpilot.ui import tesla_set_speed_feature as speed
 
 ALPHA_LONG_GAINS = ('Driving Modes', 'Driving Personalities', 'Speed Limit Controller', 'Curve Speed Controller')
 WAKE_DESCRIPTION = 'Starts the comma when the Tesla powers up, including for climate control or accessory power.'
-ALPHA_LONG_PURPOSE = ('StarPilot takes over acceleration and braking from Traffic-Aware Cruise Control. ' +
-                      'It adjusts your speed to follow traffic. In End to End, it can also slow for bends ' +
-                      'and try to stop at red lights and stop signs.')
+ALPHA_LONG_PURPOSE = ('With Alpha Longitudinal enabled, StarPilot takes over acceleration and braking from Traffic-Aware Cruise Control. ' +
+                      'In End to End, it can also slow for bends and try to stop at red lights and stop signs.')
 ALPHA_LONG_WARNING = ('StarPilot may accelerate or brake unexpectedly. It may brake too late for a bend ' +
-                      'or fail to stop for traffic, red lights or stop signs.\n\nWatch the road and be ready to brake immediately. ' +
-                      "Tesla's automatic emergency braking takes priority if it activates. Never rely on it to prevent a collision.")
+                      'or fail to stop for traffic, red lights or stop signs.\n\n' +
+                      "Tesla's automatic emergency braking should still work. Do not rely on it or other safety features to prevent a collision.")
 
 
 def is_tesla(fingerprint) -> bool:
@@ -37,12 +36,12 @@ def alpha_long_description(fingerprint) -> str:
   if str(fingerprint) in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y):
     gains.append('Sync dashboard set speed (with the CAN add-on cable)')
   features = ', '.join(gains[:-1]) + ' and ' + gains[-1]
-  return f'{ALPHA_LONG_PURPOSE}\n\nThis enables {features}. Changes apply from the next car start.\n\n{ALPHA_LONG_WARNING}'
+  return f'{ALPHA_LONG_PURPOSE}\n\nThis enables {features}.\n\n{ALPHA_LONG_WARNING}'
 
 
 def alpha_long_question(value, fingerprint) -> str:
   if value == 'On':
-    return 'Turn on Alpha Longitudinal?\n\n' + alpha_long_description(fingerprint)
+    return 'Turn on Alpha Longitudinal from the next car start?\n\n' + alpha_long_description(fingerprint)
   return 'Turn off Alpha Longitudinal from the next car start? Traffic-Aware Cruise Control will control the speed again.'
 
 

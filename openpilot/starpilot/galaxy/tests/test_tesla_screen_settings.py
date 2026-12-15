@@ -125,13 +125,14 @@ class TestTeslaScreenSettings(unittest.TestCase):
 
   def test_galaxy_switches_show_when_the_saved_choice_takes_effect(self):
     rows = {row['id']: row for row in self.page()['rows']}
-    for key in ('AlphaLongitudinalEnabled', 'TeslaAOLDisengageOnBrake', 'TeslaCoopSteering'):
+    for key in ('TeslaAOLDisengageOnBrake', 'TeslaCoopSteering'):
       self.assertIn('next car start', rows[key]['reason'])
     self.assertNotIn('next car start', rows['TeslaSpeedSync']['reason'])
     intent = self.intent(key='Alpha Longitudinal')
+    self.assertIn('next car start', intent['question'])
     self.assertIn(rows['AlphaLongitudinalEnabled']['reason'], intent['question'])
     self.assertLess(intent['question'].index('Sync dashboard set speed'), intent['question'].index('accelerate or brake unexpectedly'))
-    for warning in ('accelerate or brake unexpectedly', 'fail to stop', 'be ready to brake immediately', 'Never rely on it'):
+    for warning in ('accelerate or brake unexpectedly', 'fail to stop', 'automatic emergency braking', 'Do not rely on it'):
       self.assertIn(warning, rows['AlphaLongitudinalEnabled']['reason'])
       self.assertIn(warning, intent['question'])
     self.assertTrue(self.confirm(intent))
