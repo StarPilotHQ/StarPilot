@@ -273,6 +273,7 @@ EGO_WIDTH = 1.9
 LEAD_LENGTH = 4.6
 LEAD_WIDTH = 1.9
 PATH_WIDTH = 1.7
+PATH_TAIL_WIDTH = 0.58  # share of its width the path keeps at its faded end
 LANE_WIDTH = 0.14
 EDGE_WIDTH = 0.20
 MODEL_LEAD_PROB = 0.5
@@ -397,12 +398,13 @@ ROAD = (54, 57, 66)                   # the road surface between the edges
 PANEL_FILL = (20, 21, 22, 235)
 PANEL_RADIUS = 28                     # px, the overlay panel's corner radius
 LINE_ALPHA_STEP = 0.1                 # each line's soft end: strips within +/-5 % of a linear fade
+FILL_EASE_GAIN = 0.85  # how much sooner the model's extra road fill shows while it fades in
 ROAD_ALPHA_STEP = 0.1                # the road fill's: finer, a wide surface shows the steps
 PATH_ALPHA_STEP = 0.04                # the path's stepped fade: each strip within +/-2 % of the smooth alpha
 LEAD_LATERAL_GATE = 1.6               # a lead within this of the path (m) ends it 1 m short of its rear bumper
 LEAD_PATH_GAP = 1.0
 
-GHOST_PRE = (190, 198, 212)           # lane-change ghost: preLaneChange
+GHOST_PRE = (188, 184, 218)           # lane-change ghost: preLaneChange
 GHOST_GO = (52, 216, 104)            # laneChangeStarting / laneChangeFinishing
 GHOST_BLOCKED = (240, 84, 72)         # the blind spot on that side is set
 CURVE_CANDIDATE = (138, 156, 184)     # curve tag: a candidate only
@@ -2706,10 +2708,14 @@ class BirdsEyeRenderer(Widget):
         xs, ya, ok, end, fade = rows
         ok_b = np.isfinite(b)
         yb = np.interp(xs, grid[ok_b], b[ok_b]) if np.count_nonzero(ok_b) >= 2 else np.full(xs.shape, np.nan)
-        road_ops = self._faded_strips(np.stack((xs, ya), axis=1), np.stack((xs, yb), axis=1), ok & np.isfinite(yb),
-                                      self._fade_groups('road_fade', bem.taper(xs, end, fade), ROAD_ALPHA_STEP), ROAD,
-                                      255 * self.opacity *
-                                      (self._fill_amount if self._fill_width > 0. else 1.))
+        groups = self._fade_groups('road_fade', bem.taper(xs, end, fade), ROAD_ALPHA_STEP)
+        weight = self._fill_amount if self._fill_width > 0. else 1.
+        alpha = 255 * self.opacity * weight
+        if 0. < weight < 1.:  # over the map the same paint barely shows, so a half-faded fill carries more of its weight
+          gain = 1. + FILL_EASE_GAIN * (1. - weight)
+          groups = [(s, e, f * gain) for s, e, f in groups if f * alpha >= 1.]
+        road_ops = self._faded_strips(np.stack((xs, ya), axis=1), np.stack((xs, yb), axis=1), ok & np.isfinite(yb), groups,
+                                      ROAD, alpha)
     # Lines with the same rows (the usual case: one model frame, one end) share one ribbon pass.
     styles = self._line_styles(scene)
     samples = {}  # private to this grid and frame
@@ -2861,8 +2867,11 @@ class BirdsEyeRenderer(Widget):
       ys = np.interp(xs, gx, gy)
       along = xs
     ok = np.ones(xs.size, dtype=bool)
-    left, right = bem.ribbon_sides(np.stack((xs, ys), axis=1), self._half_width(PATH_WIDTH, PATH_MIN_PX, xs, reference), ok)
     taper = bem.taper(along, along[-1], fade)
+    width = self._half_width(PATH_WIDTH, PATH_MIN_PX, xs, reference)
+    if not self._per_vertex_path(scene):
+      width = width * (PATH_TAIL_WIDTH + (1.0 - PATH_TAIL_WIDTH) * np.minimum(1.0, 2.0 * taper))  # the ribbon narrows as it fades
+    left, right = bem.ribbon_sides(np.stack((xs, ys), axis=1), width, ok)
     strips: list = []
     pavement: list = []
     quads: Layer = EMPTY
@@ -5550,11 +5559,12 @@ class BirdsEyeRenderer(Widget):
       return []
     width = round(bem.lane_width(scene.lanes, scene.grid, EGO_FRONT, side), 1)
     blocked = scene.left_blindspot if side < 0 else scene.right_blindspot
-    rgb, alpha = (GHOST_BLOCKED, 0.6) if blocked else (GHOST_GO, 0.5) if state >= 2 else (GHOST_PRE, 0.35)
+    rgb, alpha = (GHOST_BLOCKED, 0.6) if blocked else (GHOST_GO, 0.5) if state >= 2 else (GHOST_PRE, 0.24)
 
     def build():
       outline = car_plan(EGO_FRONT - EGO_LENGTH / 2, side * width, 0.0, EGO_LENGTH, EGO_WIDTH)
-      return [_fan(outline, _rgba(rgb, 40 * alpha * self.opacity)),
+      fill = 60 if rgb == GHOST_PRE else 40
+      return [_fan(outline, _rgba(rgb, fill * alpha * self.opacity)),
               _strip(bem.ring_strip(outline, GHOST_OUTLINE), _rgba(rgb, 255 * alpha * self.opacity))]
     return self._cached('ghost', (self.opacity, side, width, rgb, alpha), build)
 
