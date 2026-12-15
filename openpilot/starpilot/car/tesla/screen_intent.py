@@ -15,7 +15,7 @@ class TeslaScreenCardIntent(AolCardIntent):
     self.brake_blocked = False
     self.screen_held = False
     self.cruise_state_source_ns = 0
-    self.braked_off_sample = (0, 0)
+    self.braked_off_ns = 0
 
   def observe_vehicle_state(self, car_state):
     self.cruise_state_source_ns = car_state.cruise_state_source_ns
@@ -28,19 +28,18 @@ class TeslaScreenCardIntent(AolCardIntent):
     super().update(filtered.as_reader(), **kwargs)
     engaged = bool(CS.cruiseState.enabled)
     now_ns = kwargs.get('now_ns', 0)
-    braked_source_ns, braked_seen_ns = self.braked_off_sample
     retained_main = False
     if (not CS.cruiseState.available and not self.brake_disengage and was_armed and self.previous_available and
         CS.gearShifter == structs.CarState.GearShifter.drive):
       if CS.brakePressed:
-        self.braked_off_sample = (self.cruise_state_source_ns, now_ns)
+        self.braked_off_ns = now_ns
         retained_main = True
       else:
-        # Brake release can arrive before the next 10 Hz DI cruise frame.
-        retained_main = (0 < braked_source_ns == self.cruise_state_source_ns and
-                         0 < braked_seen_ns <= now_ns <= braked_seen_ns + 100_000_000)
+        # DI can continue reporting OFF after brake release. Keep intent pending while DI is fresh.
+        retained_main = (0 < self.braked_off_ns <= now_ns <= self.braked_off_ns + 500_000_000 and
+                         0 < self.cruise_state_source_ns <= now_ns <= self.cruise_state_source_ns + 120_000_000)
     if not retained_main:
-      self.braked_off_sample = (0, 0)
+      self.braked_off_ns = 0
     available = bool(CS.cruiseState.available or retained_main)
     # Stock cruise availability does not revoke an explicit screen selection.
     if (engaged and not self.previous_enabled) or (self.previous_available and not available and not CS.brakePressed and
@@ -73,7 +72,7 @@ class TeslaScreenCardIntent(AolCardIntent):
     self.allowed_latch = bool((available if self.screen_override is None else self.screen_override) and
                               not self.brake_blocked and not fault and not cancel and self.settings.enabled)
     if not self.allowed_latch:
-      self.braked_off_sample = (0, 0)
+      self.braked_off_ns = 0
     self.previous_enabled, self.previous_available = engaged, available
 
   def _toggle_aol(self, available: bool, standard_enabled: bool, now_ns: int) -> None:

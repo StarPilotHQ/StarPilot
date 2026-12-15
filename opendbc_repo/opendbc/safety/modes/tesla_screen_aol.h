@@ -8,6 +8,7 @@ static bool tesla_screen_initialized = false;
 static bool tesla_screen_pressed = false;
 static bool tesla_screen_main = false;
 static bool tesla_screen_braked_main = false;
+static uint32_t tesla_screen_brake_release_ts = 0U;
 static bool tesla_screen_cruise = false;
 static bool tesla_screen_drive = false;
 static bool tesla_screen_occupant_ready = false;
@@ -21,6 +22,7 @@ static int tesla_screen_override = 0;
 static void tesla_screen_clear(void) {
   tesla_screen_override = -1;
   tesla_screen_braked_main = false;
+  tesla_screen_brake_release_ts = 0U;
   tesla_screen_initialized = false;
   tesla_screen_pressed = false;
 }
@@ -111,6 +113,9 @@ static void tesla_screen_rx(const CANPacket_t *msg, bool autopark) {
       // Permanent faults and a physical steering disengage still clear intent.
       if ((status > 2U) || steering_disengage) { tesla_screen_clear(); }
     }
+    if (msg_matches(msg, 0x145U, 0U, 8U) && tesla_screen_braked_main && brake_pressed_prev && !brake_pressed) {
+      tesla_screen_brake_release_ts = microsecond_timer_get();
+    }
     if (msg_matches(msg, 0x286U, 0U, 8U)) {
       const unsigned int state = (msg->data[1] >> 4U) & 7U;
       tesla_screen_acc_fault = state == 5U;
@@ -119,14 +124,18 @@ static void tesla_screen_rx(const CANPacket_t *msg, bool autopark) {
       if (cruise && !tesla_screen_cruise) {
         tesla_screen_override = 0;
       }
-      // DI can report OFF during a driver brake press while EPS remains ready.
-      // Keep only a live, previously granted lateral request through that transition.
+      // Hold the existing brake-related selection briefly after release. OFF without brake grants no steering.
       const bool had_main = tesla_screen_main || tesla_screen_braked_main;
-      tesla_screen_braked_main = (state == 0U) && brake_pressed && !tesla_screen_brake_disengage &&
+      const bool expired_release = !brake_pressed &&
+        (safety_get_ts_elapsed(microsecond_timer_get(), tesla_screen_brake_release_ts) > 500000U);
+      const bool lost_brake = tesla_screen_braked_main && (expired_release || ((tesla_screen_request() & 1U) == 0U));
+      const bool brake_continuity = brake_pressed || (tesla_screen_braked_main && !lost_brake);
+      tesla_screen_braked_main = (state == 0U) && brake_continuity && !tesla_screen_brake_disengage &&
         (tesla_screen_override == 0) && had_main && (tesla_screen_braked_main || tesla_screen_physical_ready()) &&
         ((tesla_screen_request() & 1U) != 0U);
       // Stock availability cannot revoke an explicit screen selection.
-      if (had_main && !main_available && !tesla_screen_braked_main && (tesla_screen_override != 1)) {
+      if (had_main && ((!main_available && !tesla_screen_braked_main) || (lost_brake && !cruise)) &&
+          (tesla_screen_override != 1)) {
         tesla_screen_override = -1;
       }
       if (tesla_screen_acc_fault) { tesla_screen_clear(); }
