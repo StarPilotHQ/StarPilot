@@ -1,0 +1,281 @@
+from types import SimpleNamespace as NS
+
+import pytest
+
+from opendbc.car.toyota.interface import CarInterface
+from opendbc.car.toyota.values import CAR, ToyotaFlags
+from openpilot.cereal import log
+from openpilot.common.params import Params
+from openpilot.starpilot.navigation.intent import TurnIntent
+from openpilot.starpilot.navigation.tests.test_intent import NOW, sm as sm_fixture
+
+sm = sm_fixture
+D = log.Desire
+
+
+@pytest.fixture
+def route(sm, tmp_path):
+  params = Params(str(tmp_path))
+  assert params.get_default_value('NavAutoDrive') is False
+  params.put_bool('NavAutoDrive', True, block=True)
+  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
+  cp.openpilotLongitudinalControl = True
+  cp.flags |= int(ToyotaFlags.HAS_BSM)
+  cs = sm['carState']
+  cs.rightBlinker = cs.steeringPressed = cs.steeringDisengage = False
+  sm['longitudinalPlan'] = NS(modelMonoTime=NOW, shouldStop=False)
+  sm.logMonoTime['longitudinalPlan'] = NOW
+  sm.valid['longitudinalPlan'] = sm.alive['longitudinalPlan'] = True
+  nav = sm['starpilotNavigation'].navigation
+  return NS(params=params, cp=cp, owner=TurnIntent(params, cp), sm=sm, cs=cs, nav=nav, step=nav.instruction)
+
+
+def select(r, now=NOW, desire=D.none, supported=True, model_stop=False, **kwargs):
+  return r.owner.select(r.sm, now, desire, supported=supported, model_stop=model_stop, **kwargs)
+
+
+@pytest.mark.parametrize('gate', ['off', 'hybrid', 'other', 'passive'])
+def test_opt_in_and_vehicle(route, gate):
+  if gate == 'off':
+    route.params.put_bool('NavAutoDrive', False, block=True)
+  elif gate == 'hybrid':
+    route.cp.flags |= int(ToyotaFlags.HYBRID)
+  elif gate == 'passive':
+    route.cp.passive = True
+  else:
+    route.cp = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
+  route.owner = TurnIntent(route.params, route.cp.as_reader())
+  assert select(route) == D.none
+  route.step.maneuverType = 'fork'
+  assert select(route) == D.none
+
+
+@pytest.mark.parametrize('side,expected', [('left', D.turnLeft), ('sharpLeft', D.turnLeft), ('right', D.turnRight),
+  ('sharpRight', D.turnRight), ('slightLeft', D.none), ('straight', D.none), ('uturn', D.none), ('', D.none)])
+def test_explicit_turns_only(route, side, expected):
+  route.step.maneuverModifier = side
+  assert select(route) == expected
+  assert select(route, desire=D.laneChangeLeft) == D.laneChangeLeft
+  route.cs.leftBlinker = side in ('left', 'sharpLeft')
+  route.cs.rightBlinker = not route.cs.leftBlinker
+  assert select(route) == expected
+
+
+@pytest.mark.parametrize('field,value', [('standstill', True), ('rightBlindspot', True), ('vEgo', 14.), ('vEgo', 0.),
+  ('vEgo', float('nan')), ('canValid', False), ('canTimeout', True), ('gearShifter', 'reverse')])
+def test_turn_gates(route, field, value):
+  setattr(route.cs, field, value)
+  assert select(route) == D.none
+
+
+def test_window_and_freshness(route):
+  route.cs.vEgo = 13.
+  route.step.distanceMeters = 79.
+  assert select(route) == D.none
+  route.nav.frameMonoTime -= 100_000_000
+  assert select(route) == D.turnRight
+  assert select(route, supported=False) == D.none
+  assert select(route, stop_ahead=True) == D.none
+  route.sm['carControl'].latActive = False
+  assert select(route) == D.none
+  route.sm['carControl'].latActive = True
+  route.sm.logMonoTime['longitudinalPlan'] -= 150_000_001
+  assert select(route) == D.none
+
+
+@pytest.mark.parametrize('veto', ['steeringPressed', 'brakePressed', 'leftBlinker'])
+def test_cancel_survives_countdown_refresh_and_dropout(route, veto):
+  route.step.remainingDistanceMeters = 400.
+  assert select(route) == D.turnRight
+  setattr(route.cs, veto, True)
+  assert select(route) == D.none
+  setattr(route.cs, veto, False)
+  route.nav.controlValid = False
+  assert select(route) == D.none
+  route.nav.controlValid = True
+  route.nav.revision = 'updated'
+  route.step.distanceMeters, route.step.remainingDistanceMeters = 5., 375.
+  assert select(route) == D.none
+  route.step.distanceMeters = 30.
+  assert select(route) == D.turnRight
+  setattr(route.cs, veto, True)
+  assert select(route) == D.none
+  setattr(route.cs, veto, False)
+  route.nav.sessionId = 'new'
+  assert select(route) == D.turnRight
+
+
+@pytest.mark.parametrize('model', [True, False])
+def test_stop_until_standstill_and_clear(route, model):
+  plan = route.sm['longitudinalPlan']
+  plan.shouldStop = not model
+  assert select(route, model_stop=model) == D.none
+  plan.shouldStop = False
+  assert select(route) == D.none
+  route.cs.standstill = True
+  assert select(route) == D.none
+  route.cs.standstill = False
+  assert select(route, model_stop=True) == D.none
+  assert select(route) == D.turnRight
+
+
+def test_phone_requires_admission_and_side(route):
+  route.nav.source = 'phone:iphoneGoogleMaps'
+  route.nav.controlValid = False
+  assert select(route) == D.none
+  route.nav.controlValid = True
+  route.step.maneuverModifier = ''
+  assert select(route) == D.none
+  route.step.maneuverModifier = 'left'
+  assert select(route) == D.turnLeft
+  route.cs.leftBlindspot = True
+  assert select(route) == D.none
+
+
+@pytest.mark.parametrize('kind', ['fork', 'off ramp', 'on ramp', 'ramp', 'exit'])
+@pytest.mark.parametrize('side,expected', [('slightLeft', D.keepLeft), ('right', D.keepRight), ('straight', D.none)])
+def test_keep_window(route, kind, side, expected):
+  route.step.maneuverType, route.step.maneuverModifier = kind, side
+  route.cs.vEgo = 30.
+  for distance, desire in [(301., D.none), (300., expected), (1., expected), (0., D.none)]:
+    route.step.distanceMeters = distance
+    assert select(route) == desire
+
+
+def test_live_disable(route):
+  assert select(route) == D.turnRight
+  route.params.put_bool('NavAutoDrive', False, block=True)
+  now = NOW + 1_000_000_000
+  route.sm.logMonoTime = dict.fromkeys(route.sm, now)
+  route.nav.frameMonoTime = route.nav.locationMonoTime = now
+  assert select(route, now) == D.none
+
+
+def test_override_during_missing_route_sample(route):
+  assert select(route) == D.turnRight
+  route.cs.leftBlinker = True
+  route.nav.controlValid = False
+  assert select(route) == D.none
+  route.cs.leftBlinker = False
+  route.nav.controlValid = True
+  assert select(route) == D.none
+
+
+@pytest.mark.parametrize('side,cue', [('left', 'autoLeft'), ('right', 'autoRight')])
+def test_cue_shows_route_turn(route, side, cue):
+  from openpilot.starpilot.navigation.intent import turn_cue
+  route.step.maneuverModifier = side
+  route.sm['selfdriveState'] = NS(enabled=False)
+  assert turn_cue(route.sm, route.cp, NOW, auto_drive=True) == cue
+  assert turn_cue(route.sm, route.cp, NOW) != cue
+  setattr(route.cs, 'leftBlindspot' if side == 'left' else 'rightBlindspot', True)
+  assert turn_cue(route.sm, route.cp, NOW, auto_drive=True) != cue
+
+
+@pytest.mark.parametrize('kind,speed,distance,expected', [
+  ('turn', 12., 250., 1), ('turn', 12., 251., 0), ('turn', 12., 72., 0),
+  ('exit', 25., 1500., 1), ('off ramp', 25., 1501., 0), ('fork', 30., 300., 0), ('on ramp', 25., 350., 1),
+  ('continue', 30., 600., 0), ('exit', 12., 350., 0),
+])
+def test_lane_approach(route, kind, speed, distance, expected):
+  route.cs.vEgo = speed
+  route.step.maneuverType, route.step.distanceMeters = kind, distance
+  select(route)
+  assert route.owner.lane_request == expected
+
+
+@pytest.mark.parametrize('gate', ['bsm', 'off', 'brakePressed', 'steeringPressed', 'steeringDisengage', 'leftBlindspot', 'rightBlinker',
+                                  'stop', 'stale', 'lat', 'noSide'])
+def test_lane_request_gates(route, gate):
+  route.cs.vEgo = 27.
+  route.step.maneuverType, route.step.maneuverModifier, route.step.distanceMeters = 'fork', 'slightLeft', 600.
+  if gate == 'bsm':
+    route.cp.flags &= ~int(ToyotaFlags.HAS_BSM)
+    route.owner = TurnIntent(route.params, route.cp.as_reader())
+  elif gate == 'off':
+    route.params.put_bool('NavAutoDrive', False, block=True)
+  elif gate == 'stop':
+    route.sm['longitudinalPlan'].shouldStop = True
+  elif gate == 'stale':
+    route.nav.frameMonoTime = 1
+  elif gate == 'lat':
+    route.sm['carControl'].latActive = False
+  elif gate == 'noSide':
+    route.nav.source = 'phone:googleMaps'
+    route.step.maneuverModifier = ''
+  else:
+    select(route)
+    assert route.owner.lane_request == -1
+    setattr(route.cs, gate, True)
+  assert select(route) == D.none
+  assert route.owner.lane_request == 0
+  if gate in ('brakePressed', 'steeringPressed', 'rightBlinker'):
+    setattr(route.cs, gate, False)
+    select(route)
+    assert route.owner.lane_request == 0
+
+
+@pytest.mark.parametrize('gate', ['clear', 'steeringPressed', 'brakePressed', 'rightBlindspot', 'leftBlinker', 'stale', 'stop',
+                                  'session', 'map', 'cruise', 'disabled'])
+def test_recheck_before_model_pulse(route, gate, monkeypatch):
+  from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+  from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
+  from openpilot.starpilot.navigation.lane_change import select_desire
+  from openpilot.starpilot.navigation.tests.test_notification_map import BOOT, packet
+  helper = DesireHelper(LaneChangePolicy(auto_requires_cruise=True))
+  route.step.maneuverType, route.step.distanceMeters = 'off ramp', 800.
+  route.cs.vEgo = 25.
+  sm = route.sm
+  sm['carControl'].enabled = True
+  sm['mapdOut'] = packet(oneWay=True, lanes=3, directionalLanes=3).mapdOut
+  sm.alive['mapdOut'] = sm.valid['mapdOut'] = True
+  sm.seen = dict.fromkeys(sm, True)
+  monkeypatch.setattr('openpilot.starpilot.navigation.lane_change.boottime_ns', lambda: BOOT)
+
+  def frame(tick):
+    now = NOW + tick * 50_000_000
+    sm.logMonoTime = dict.fromkeys(sm, now)
+    sm.logMonoTime['mapdOut'] = BOOT
+    route.nav.frameMonoTime = route.nav.locationMonoTime = now
+    desire = select_desire(sm, route.owner, helper, now, supported=True, model_stop=False, side_turn=False, stop_ahead=False)
+    helper.update(route.cs, True, 1., nav_request=route.owner.lane_request, now_ns=now, auto_evidence=True, engaged=True)
+    return desire
+
+  route.owner.auto_drive.sample(NOW - 950_000_000)  # Next refresh falls on the queued pulse.
+  for i in range(21):
+    assert frame(i) == D.none
+  assert helper.desire == D.laneChangeRight
+  if gate == 'stale':
+    route.nav.controlValid = False
+  elif gate == 'session':
+    route.nav.sessionId = 'other'
+  elif gate == 'stop':
+    sm['longitudinalPlan'].shouldStop = True
+  elif gate == 'map':
+    sm['mapdOut'].oneWay = False
+  elif gate == 'cruise':
+    sm['carControl'].enabled = False
+  elif gate == 'disabled':
+    route.params.put_bool('NavAutoDrive', False, block=True)
+  elif gate != 'clear':
+    setattr(route.cs, gate, True)
+  assert frame(21) == (D.laneChangeRight if gate == 'clear' else D.none)
+
+
+@pytest.mark.parametrize('side,expected', [('left', D.turnLeft), ('right', D.turnRight), ('straight', D.none)])
+def test_end_of_road_is_a_route_turn(route, side, expected):
+  route.step.maneuverType, route.step.maneuverModifier = 'end of road', side
+  assert select(route) == expected
+
+
+def test_cancel_survives_highway_horizon_crossing(route):
+  route.step.maneuverType, route.step.maneuverModifier = 'fork', 'right'
+  route.step.distanceMeters = 600.
+  route.cs.vEgo = 20.1
+  select(route)
+  assert route.owner.lane_request == 1
+  route.cs.vEgo, route.cs.brakePressed = 19.9, True
+  select(route)
+  route.cs.vEgo, route.cs.brakePressed = 20.1, False
+  select(route)
+  assert route.owner.lane_request == 0

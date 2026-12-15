@@ -542,3 +542,17 @@ def test_the_display_carries_the_route_once_and_the_exit():
   nav.status = 'arrived'
   arrived = navigation_display(nav, now_ns=NOW, drive_id=DRIVE)
   assert arrived.route == () and arrived.exit == ''
+
+
+@pytest.mark.parametrize('profile', [Profile.COMPACT, Profile.LARGE])
+def test_automatic_turn_signal_reminder_preserves_instruction(profile):
+  fonts = Mock(profile=profile)
+  fonts.measure.side_effect = lambda text, role, size: NS(width=len(text) * size * .48)
+  card = NavigationCard(fonts)
+  display = replace(state(), navigation=replace(require_value(state().navigation), cue='autoLeft'))
+  with patch.object(card, '_icon', return_value=NS(width=100, height=100)), \
+       patch.object(rl, 'draw_rectangle_rounded'), patch.object(rl, 'draw_rectangle_rounded_lines_ex'), patch.object(rl, 'draw_texture_pro'):
+    card.render(display)
+  text = ' '.join(call.args[0] for call in fonts.draw.call_args_list)
+  assert 'Turning left on route - signal' in text
+  assert 'Turn left onto Main Street' in text

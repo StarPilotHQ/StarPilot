@@ -549,3 +549,32 @@ def test_other_cars_hold_the_turn_through_a_stop_request_after_pulling_away(sm):
   assert sample() == log.Desire.none
   plan.shouldStop = False
   assert sample() == log.Desire.none
+
+
+@pytest.mark.parametrize('kind,modifier,mph', [('arrive', 'straight', 10.), ('arrive', '', 10.), ('end of road', 'left', 14.),
+                                               ('end of road', 'right', 14.)])
+def test_auto_drive_slows_for_arrival_and_end_of_road(sm, corolla, kind, modifier, mph):
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction = NS(maneuverType=kind, maneuverModifier=modifier, distanceMeters=150.)
+  nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  assert cruise_ceiling(sm, CP, NOW, 30.) is None
+  target = cruise_ceiling(sm, CP, NOW, 30., auto_drive=True)
+  assert target is not None and target < 30.
+  assert target == pytest.approx(turn_speed(nav.instruction, 0., auto_drive=True))
+  nav.instruction.distanceMeters = 5.
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(mph * CV.MPH_TO_MS)
+
+
+def test_auto_drive_arrival_is_corolla_only(sm):
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction = NS(maneuverType='arrive', maneuverModifier='straight', distanceMeters=5.)
+  nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) is None
+
+
+def test_auto_drive_arrival_as_next_maneuver(sm, corolla):
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction = NS(maneuverType='turn', maneuverModifier='slightRight', distanceMeters=20.)
+  nav.nextManeuver = NS(maneuverType='arrive', maneuverModifier='', distanceMeters=40.)
+  assert cruise_ceiling(sm, CP, NOW, 30.) is None
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(turn_speed(nav.nextManeuver, 0., auto_drive=True))

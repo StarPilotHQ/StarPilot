@@ -20,6 +20,7 @@ NEEDED_SECONDS = 20.
 NEEDED_RANGE_M = (300., 1000.)
 PILL_SIZE = (236, 72)
 CHIP_SIZE = 72
+AUTO_TURNS = {'autoLeft': 'left', 'autoRight': 'right'}
 OPEN_S, CLOSE_S = .32, .45
 GLASS = rl.Color(12, 10, 22, 236)
 CHIP = rl.Color(12, 10, 22, 200)
@@ -284,7 +285,8 @@ class NavigationCard:
     x, room = pill.x + 68, pill.x + pill.width - 22 - (pill.x + 68)
     distance = 'Arrived' if nav.arrived else distance_text(nav.distance_m, state.metric)
     self.fonts.draw(distance, FontRole.BOLD, 28, x, pill.y + 9, self._fade(rl.WHITE))
-    line = self._lines(nav.text, room, 16, max_lines=1)[0]
+    side = AUTO_TURNS.get(nav.cue)
+    line = f'Signal {side}' if side else self._lines(nav.text, room, 16, max_lines=1)[0]
     self.fonts.draw(line, FontRole.SEMI_BOLD, 16, x, pill.y + 42, self._fade(rl.Color(222, 214, 244, 255)))
     self._alpha = alpha
 
@@ -372,7 +374,11 @@ class NavigationCard:
     bar_center = rect.y + rect.height - (11 if compact else 21)
     eta_size = 19 if compact else 32
     bar_right = right
-    if eta:
+    side = AUTO_TURNS.get(nav.cue)
+    if side:
+      self.fonts.draw(f'Turning {side} on route - signal', FontRole.SEMI_BOLD, eta_size, rect.x + padding,
+                      bar_center - eta_size * .6, self._fade(rl.WHITE))
+    elif eta:
       eta_width = self.fonts.measure(eta, FontRole.SEMI_BOLD, eta_size).width
       self.fonts.draw(eta, FontRole.SEMI_BOLD, eta_size, right - eta_width, bar_center - eta_size * (.55 if compact else .6),
                       self._fade(rl.Color(235, 225, 255, 255)))
@@ -388,7 +394,7 @@ class NavigationCard:
         trip_size = 32
         trip_width = self.fonts.measure(trip, FontRole.MEDIUM, trip_size).width
         self.fonts.draw(trip, FontRole.MEDIUM, trip_size, right - trip_width, top, self._fade(rl.Color(214, 210, 226, 255)))
-    if self._total > 0:
+    if self._total > 0 and not side:
       thick = 5 if compact else 6
       bar = rl.Rectangle(rect.x + padding, bar_center - thick / 2, bar_right - (rect.x + padding), thick)
       rl.draw_rectangle_rounded(bar, 1., 4, self._fade(rl.Color(160, 126, 220, 60)))

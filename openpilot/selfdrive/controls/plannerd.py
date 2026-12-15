@@ -335,8 +335,13 @@ def starpilot_main():
     except (OSError, ValueError):
       pass
   downhill_available = CP.openpilotLongitudinalControl and not (CP.passive or CP.dashcamOnly or CP.notCar)
+  try:
+    auto_drive = params.get_bool("NavAutoDrive")
+  except Exception:
+    auto_drive = False
   longitudinal_planner = LongitudinalPlanner(CP, developer_tuning=read_tuning(params, CP),
-                                             navigation_slowdown_percent=navigation_slowdown_percent)
+                                             navigation_slowdown_percent=navigation_slowdown_percent,
+                                             navigation_auto_drive=auto_drive)
   downhill_request_ns = -1_000_000_000
   if downhill_available and 'REPLAY' in os.environ:
     longitudinal_planner.downhill_surplus_mps = read_surplus(params)
