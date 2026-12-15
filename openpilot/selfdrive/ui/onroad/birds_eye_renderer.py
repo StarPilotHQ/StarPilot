@@ -173,7 +173,11 @@ class _Gpu3d:
       break
     if self.gl_clear is None:
       raise OSError(f"no glClear on {sys.platform}")
-    self._depth, self._depth_at = -1, -math.inf
+    self._depth, self._depth_at, self._depth_target = -1, -math.inf, None
+    try:
+      self.target_size = (bind("rlGetFramebufferWidth", restype=i), bind("rlGetFramebufferHeight", restype=i))
+    except AttributeError:
+      self.target_size = None
     shader = self.shader_id()
     self.loc_mvp = self.uniform_location(shader, b"mvp")
     self.loc_color = self.uniform_location(shader, b"colDiffuse")
@@ -183,10 +187,11 @@ class _Gpu3d:
     """The bound framebuffer's depth bits, or -1 where the query is not supported (a desktop core profile). Asked
     once a second: a GL query can stall a threaded driver until it has run everything queued."""
     now = time.monotonic()
-    if now - self._depth_at >= DEPTH_QUERY_S:
+    target = None if self.target_size is None else (self.target_size[0](), self.target_size[1]())
+    if now - self._depth_at >= DEPTH_QUERY_S or target != self._depth_target:
       value = ctypes.c_int(-1)
       self.gl_get_integer(0x0D56, ctypes.byref(value))  # GL_DEPTH_BITS
-      self._depth, self._depth_at = value.value, now
+      self._depth, self._depth_at, self._depth_target = value.value, now, target
     return self._depth
 
   def upload(self, positions: np.ndarray, colors: np.ndarray) -> tuple:
@@ -340,6 +345,13 @@ MAP_TURN_SPEED = math.radians(6.0)  # rad/s: most the map turns onto a new match
 MAP_EXIT_TURN_SPEED = math.radians(20.0)
 MAP_SHIFT_DEADBAND = 0.15     # m: match noise smaller than this leaves the map still
 MAP_TURN_DEADBAND = math.radians(0.4)
+MAP_TRACK_RATE = 0.34         # per 50 ms: an established camera match is followed in about 0.12 s, as the road is drawn
+MAP_TRACK_SHIFT_SPEED = 5.0
+MAP_TRACK_TURN_SPEED = math.radians(20.0)
+MAP_TRACK_SHIFT_DEADBAND = 0.05
+MAP_TRACK_TURN_DEADBAND = math.radians(0.15)
+MAP_TRACK_LATERAL = 2.0       # m: a bigger camera correction is a new road, taken at the slow rates
+MAP_TRACK_TURN = math.radians(4.0)
 MAP_CAMERA_HOLD_S = 8.0       # s: after a camera match, keep its correction instead of the GPS-only guess
 GPU_MAP_ALIGN_RATE = 0.3      # per frame: the GPU map's road catches up with the car within a few frames
 MAP_CELL = 100.0              # m: map lines are drawn in cells this size, only those in front of the car
@@ -1401,6 +1413,9 @@ class BirdsEyeRenderer(Widget):
     self.map_underlay = None      # starpilot.ui.birds_eye_map.MapUnderlay, from the screen that owns one
     self._map_shift = (0.0, 0.0)  # (lateral m, turn rad) that lays the GPS map on the model's road
     self._shift_settling = self._turn_settling = False
+    self._align_source = 'none'
+    self._acquiring = False
+    self._road_shown = None  # the model road last drawn, so the map is matched to what is on screen
     self._map_near: dict = {}
     self._map_locked = False      # the map has been lined up with the model's road: only then is it shown
     self._map_segments = np.empty((0, 2, 2))
@@ -1509,11 +1524,15 @@ class BirdsEyeRenderer(Widget):
         gp.release(mesh)
       self._map_gpu.clear()
       self._car_gpu.clear()
-    if self._building_gpu:
+    if self._building_gpu or self._tile_ops:
       gpu = _gpu()
       for buffers in self._building_gpu.values():
         gpu.release(buffers)
+      for entry in self._tile_ops.values():
+        if entry[4] is not None:
+          gpu.release(entry[4])
       self._building_gpu.clear()
+      self._tile_ops.clear()
     self._cache.clear()
     self._gpu_parts.clear()
 
@@ -2370,7 +2389,11 @@ class BirdsEyeRenderer(Widget):
                *scene.lane_ystds, *scene.edge_ystds), (reach, share, self._road_shoulder, self._fill_width, self._fill_amount))
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
            scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None, *eased, share)
-    return self._cached('road', key, lambda: self._build_road(scene, reference, reach, share), keep=arrays)
+    def build():
+      self._road_shown = ((scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds),
+                          len(scene.lanes), len(scene.edges), len(scene.lane_ystds), self.clock())
+      return self._build_road(scene, reference, reach, share)
+    return self._cached('road', key, build, keep=arrays)
 
   def _measured_street(self, scene):
     """Keep the observed parking width on a stable, straight two-way street."""
@@ -5157,9 +5180,23 @@ class BirdsEyeRenderer(Widget):
     i = idx[0]
     return float(ys[i]), float(angles[i])
 
+  def _shown_road(self, scene):
+    """The scene with the road lines as last drawn: the road is rebuilt at most every GEOMETRY_INTERVAL, and the map
+    must follow that road, not newer lines not yet on screen."""
+    shown = self._road_shown
+    if shown is None or not 0. <= self.clock() - shown[4] <= 2 * GEOMETRY_INTERVAL:
+      return scene
+    arrays, lanes, edges, ystds = shown[:4]
+    if lanes != len(scene.lanes) or edges != len(scene.edges) or ystds != len(scene.lane_ystds):
+      return scene
+    probs, lane_stds, edge_stds = arrays[1 + lanes + edges:4 + lanes + edges]
+    return replace(scene, grid=arrays[0], lanes=list(arrays[1:1 + lanes]), edges=list(arrays[1 + lanes:1 + lanes + edges]),
+                   lane_probs=probs, lane_stds=lane_stds, edge_stds=edge_stds)
+
   def _map_alignment(self, scene, placed) -> tuple[float, float]:
     """Register the whole underlay once per frame, keeping camera tracks in car coordinates."""
     from openpilot.starpilot.ui.birds_eye_map import ALIGN_X, road_at, to_car
+    scene = self._shown_road(scene)
     self._map_near = {key: held for key, held in self._map_near.items() if any(held[0] is a for a, _ in placed)}
     parts = [to_car(near.reshape(-1, 2), *pose).reshape(-1, 2, 2)
              for anchor, pose in placed if len(near := self._near_segments(anchor, pose))]
@@ -5254,13 +5291,20 @@ class BirdsEyeRenderer(Widget):
         self.stats.maximum("match_delta_max_m", abs(target[0] - self._map_shift[0]))
       if not self._map_locked:
         self._map_shift = target
+        self._shift_settling = self._turn_settling = self._acquiring = False
       else:
-        rate = GPU_MAP_ALIGN_RATE if self.gpu_render else MAP_ALIGN_RATE  # the GPU map centres the road under the car: keep up
+        lateral, angle = self._map_shift
+        # A big correction is a new road: glide onto it, then track it.
+        miss, twist = abs(target[0] - lateral), abs(target[1] - angle)
+        if source not in ('held', 'turn'):
+          self._acquiring = miss >= MAP_TRACK_LATERAL or twist >= MAP_TRACK_TURN or (
+            self._acquiring and (miss > MAP_SHIFT_DEADBAND or twist > MAP_TURN_DEADBAND))
+        tracking = source == 'camera' and self._align_source == 'camera' and not self._acquiring
+        rate = GPU_MAP_ALIGN_RATE if self.gpu_render else MAP_TRACK_RATE if tracking else MAP_ALIGN_RATE
         if exiting and target != self._map_shift:
           rate = 0.21
         if not self.gpu_render and dt > 0.0:
           rate = 1.0 - (1.0 - rate) ** (20 * min(dt, 0.25))
-        lateral, angle = self._map_shift
         delta = (target[1] - angle) * rate
         if exiting and 0. < dt <= .25:
           # A small turn error can put distant cars across a median.
@@ -5268,14 +5312,20 @@ class BirdsEyeRenderer(Widget):
           faster = (target[1] - angle) * (1. - 0.55 ** (20 * dt))
           delta = math.copysign(max(abs(delta), min(abs(faster), .20 * dt)), delta)
         step = (target[0] - lateral) * rate
-        if not self.gpu_render and 0. < dt <= .5:
-          speed, spin = (MAP_EXIT_SHIFT_SPEED, MAP_EXIT_TURN_SPEED) if exiting else (MAP_SHIFT_SPEED, MAP_TURN_SPEED)
+        if not self.gpu_render and dt > 0.:
+          held = min(dt, .25)
+          if source == 'exit':
+            speed, spin, band, turn_band = MAP_EXIT_SHIFT_SPEED, MAP_EXIT_TURN_SPEED, MAP_SHIFT_DEADBAND, 0.
+          elif tracking:
+            speed, spin, band, turn_band = MAP_TRACK_SHIFT_SPEED, MAP_TRACK_TURN_SPEED, MAP_TRACK_SHIFT_DEADBAND, MAP_TRACK_TURN_DEADBAND
+          else:
+            speed, spin, band, turn_band = MAP_SHIFT_SPEED, MAP_TURN_SPEED, MAP_SHIFT_DEADBAND, MAP_TURN_DEADBAND
           # Small match noise leaves the map still; a real correction is followed all the way.
-          self._shift_settling = _settling(target[0] - lateral, MAP_SHIFT_DEADBAND, self._shift_settling)
-          self._turn_settling = exiting or _settling(target[1] - angle, MAP_TURN_DEADBAND, self._turn_settling)
-          step = max(-speed * dt, min(speed * dt, step)) if self._shift_settling else 0.
+          self._shift_settling = _settling(target[0] - lateral, band, self._shift_settling)
+          self._turn_settling = _settling(target[1] - angle, turn_band, self._turn_settling)
+          step = max(-speed * held, min(speed * held, step)) if self._shift_settling else 0.
           delta = delta if self._turn_settling else 0.
-          delta = max(-spin * dt, min(spin * dt, delta))
+          delta = max(-spin * held, min(spin * held, delta))
         self._map_shift = lateral + step, angle + delta
       self._map_locked, self._map_lock_at = True, now
     moving = scene.v_ego is not None and scene.v_ego > 2.0
@@ -5283,6 +5333,7 @@ class BirdsEyeRenderer(Widget):
       self._map_locked = False
     if self._map_locked:
       self.stats.count(source)
+    self._align_source = source
     yaw = math.remainder(bearing - previous, math.tau) if bearing is not None and previous is not None else math.nan
     self._lot_yaw = yaw if math.isfinite(yaw) and 0. < dt <= .25 and abs(yaw) < .2 else 0.
     self._hold_tangent(old, dt, yaw)

@@ -491,7 +491,7 @@ def test_map_glides_onto_a_new_match_and_ignores_match_noise():
   for _ in range(200):
     lateral, _ = align(4.0)
   assert lateral == pytest.approx(-4.0, abs=0.05)
-  assert align(4.1)[0] == lateral, 'match noise leaves the map still'
+  assert align(4.03)[0] == lateral, 'match noise leaves the map still'
   steps = [lateral]
   for _ in range(100):
     steps.append(align(8.0)[0])
@@ -504,4 +504,50 @@ def test_pose_matrices_match_pose_matrix():
   got = bm.pose_matrices(poses, lateral=1.5, turn=0.1)
   for pose, m in zip(poses, got, strict=True):
     np.testing.assert_allclose(m, bm.pose_matrix(*pose, lateral=1.5, turn=0.1), atol=1e-12)
+
+
+def test_map_follows_an_established_camera_road_quickly_and_survives_a_stall():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  view, _ = _renderer_with_scene()
+  now = [0.0]
+  view.clock = lambda: now[0]
+  view.scene.v_ego = 10.0
+  edge = np.ones_like(view.scene.grid)
+  view.scene.edges = [edge * -5.0, edge * 5.0]
+  def align(y, dt=0.05):
+    line = np.array([(-50.0, y), (60.0, y)])
+    anchor = bm.Anchor(0.0, 0.0, 1.0, ((MOTORWAY, line),), bm.segments_of([(MOTORWAY, line)]))
+    now[0] += dt
+    return view._map_alignment(view.scene, [(anchor, (0.0, 0.0, 0.0))])[0]
+  for _ in range(200):
+    align(4.0)
+  for _ in range(6):
+    lateral = align(5.0)
+  assert lateral == pytest.approx(-5.0, abs=0.1), 'a 1 m camera correction is followed within 0.3 s'
+  before = align(15.0, dt=0.65)
+  assert abs(before - lateral) <= ber.MAP_SHIFT_SPEED * 0.25 + 1e-9, 'a stalled frame does not let the map jump'
+  view._camera_match_at = now[0]
+  view.scene.edges = [edge * 50.0, edge * 60.0]
+  held = align(15.0)
+  view.scene.edges = [edge * -5.0, edge * 5.0]
+  assert view._acquiring and abs(align(15.0) - held) <= ber.MAP_SHIFT_SPEED * 0.05 + 1e-9, 'a held frame keeps acquiring'
+  for _ in range(400):
+    lateral = align(15.0)
+  assert not view._acquiring and lateral == pytest.approx(-15.0, abs=0.06), 'acquiring ends once settled'
+
+
+def test_map_is_matched_to_the_road_as_drawn():
+  from openpilot.selfdrive.ui.tests.test_birds_eye_math import _renderer_with_scene
+  view, _ = _renderer_with_scene()
+  view.clock = lambda: 1.0
+  scene = view.scene
+  edges = [np.full_like(scene.grid, -3.0), np.full_like(scene.grid, 3.0)]
+  arrays = (scene.grid, *scene.lanes, *edges, scene.lane_probs, scene.lane_stds, scene.edge_stds)
+  view._road_shown = arrays, len(scene.lanes), len(edges), len(scene.lane_ystds), 0.95
+  scene.edges = [np.full_like(scene.grid, -9.0), np.full_like(scene.grid, 9.0)]
+  shown = view._shown_road(scene)
+  np.testing.assert_array_equal(shown.edges[1], edges[1])
+  view.clock = lambda: 5.0
+  assert view._shown_road(scene) is scene, 'an old drawing is not used'
 
