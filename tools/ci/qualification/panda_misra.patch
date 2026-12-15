@@ -73,7 +73,7 @@
 
  #define SUBARU_STEERING_LIMITS_GENERATOR(steer_max, rate_up, rate_down)               \
    {                                                                                   \
-@@ -185,32 +188,34 @@
+@@ -185,53 +188,56 @@
  #define SUBARU_ALPHA_LONG_WORD (SUBARU_EARLY_TORQUE_WORD | 2U)
 
  #ifdef ALLOW_DEBUG
@@ -132,9 +132,10 @@
  #endif
 
  static bool subaru_alpha_long_tx(const CANPacket_t *msg) {
-@@ -218,20 +223,21 @@
+   bool allowed = false;
  #ifdef ALLOW_DEBUG
-   struct SubaruLongCommandLimits limits;
+-  struct SubaruLongCommandLimits limits;
++  struct SubaruLongCommandLimits limits = {0U, 0U, 0U, 0U};
    const bool active_allowed = aol_rx_healthy() && get_longitudinal_allowed() && !brake_pressed &&
 -    subaru_long_current_limits(subaru_alpha_speed_bands, sizeof(subaru_alpha_speed_bands) / sizeof(subaru_alpha_speed_bands[0]),
 -                              SUBARU_ALPHA_SPEED_FRESHNESS_US, &limits);

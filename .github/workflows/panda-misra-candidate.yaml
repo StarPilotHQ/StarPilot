@@ -25,7 +25,7 @@ jobs:
     - run: ./tools/op.sh setup
     - name: Verify and apply candidate in the runner only
       run: |
-        echo '822af97f30fa76a92a627a0a0a4c031be725ad6fb74d159c7470ecf93a6d4e72  tools/ci/qualification/panda_misra.patch' | sha256sum --check
+        echo '82914cf2c342abd8bf7a0dc2ee42b53b1f27c5976f6340fd87a73921f11000ec  tools/ci/qualification/panda_misra.patch' | sha256sum --check
         git apply --check tools/ci/qualification/panda_misra.patch
         git apply tools/ci/qualification/panda_misra.patch
     - name: Run unchanged safety qualification gate
@@ -50,7 +50,7 @@ jobs:
     - run: ./tools/op.sh setup
     - name: Verify and apply candidate in the runner only
       run: |
-        echo '822af97f30fa76a92a627a0a0a4c031be725ad6fb74d159c7470ecf93a6d4e72  tools/ci/qualification/panda_misra.patch' | sha256sum --check
+        echo '82914cf2c342abd8bf7a0dc2ee42b53b1f27c5976f6340fd87a73921f11000ec  tools/ci/qualification/panda_misra.patch' | sha256sum --check
         git apply --check tools/ci/qualification/panda_misra.patch
         git apply tools/ci/qualification/panda_misra.patch
     - name: Rebuild the tracked firmware inventory
