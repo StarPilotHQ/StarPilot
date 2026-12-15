@@ -1,6 +1,8 @@
 """Compact Visuals child using the shared onroad visibility owner."""
 
-from typing import Protocol
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Protocol
 
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest, FeatureSettingsState, row_change
 from openpilot.starpilot.ui.appearance_preferences import CAMERA_LABELS, LEAD_INFO_LABELS
@@ -9,6 +11,10 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog
+
+
+if TYPE_CHECKING:
+  from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
 
 
 class AppearanceSession(Protocol):
@@ -41,10 +47,10 @@ class AppearanceCompact:
     self._populate(page, page_name)
     gui_app.push_widget(page)
 
-  def _populate(self, page: NavScroller, page_name: str = "appearance") -> None:
+  def _populate(self, page: NavScroller | PagedActions, page_name: str = "appearance") -> None:
     state = self.session.pip_snapshot() if page_name == "pip" else self.session.appearance_snapshot()
     subtitle = "onroad visuals and speed-limit choices" if page_name == "appearance" else state.subtitle.lower()
-    cards = [GreyBigButton(state.title.lower(), subtitle)]
+    cards: list[BigButton] = [GreyBigButton(state.title.lower(), subtitle)]
 
     def refresh() -> None:
       self._populate(page, page_name)
@@ -131,7 +137,7 @@ class AppearanceCompact:
 
   def _camera_options(self, source, refresh) -> None:
     selector = NavScroller()
-    cards = [GreyBigButton("camera view", "choose the onroad camera")]
+    cards: list[BigButton] = [GreyBigButton("camera view", "choose the onroad camera")]
     for choice in CAMERA_LABELS:
       button = BigButton(choice.lower(), "selected" if choice == source.value else "choose")
       button.set_enabled(source.available)
@@ -150,7 +156,7 @@ class AppearanceCompact:
 
   def _lead_info_options(self, source, refresh) -> None:
     selector = NavScroller()
-    cards = [GreyBigButton("lead info", "shown below the lead line")]
+    cards: list[BigButton] = [GreyBigButton("lead info", "shown below the lead line")]
     for choice in LEAD_INFO_LABELS:
       button = BigButton(choice.lower(), "selected" if choice == source.value else "choose")
 

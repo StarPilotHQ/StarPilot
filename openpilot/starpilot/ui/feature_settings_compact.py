@@ -8,7 +8,7 @@ from openpilot.starpilot.ui.lane_change_feature import confirm_question as lane_
 from collections.abc import Callable
 from dataclasses import replace
 from openpilot.starpilot.ui.feature_settings_state import boolean_value
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question as vehicle_question
 from openpilot.starpilot.ui.feature_settings_state import (
@@ -32,6 +32,11 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigConfirmationCircleButton, SettingDescriptionDialog
+
+
+if TYPE_CHECKING:
+  from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
+  from openpilot.starpilot.ui.umbra.umbra_lane import LaneSection
 
 
 class FeatureSession(Protocol):
@@ -60,13 +65,13 @@ class FeatureSettingsCompact:
     self._populate(page, page_name)
     gui_app.push_widget(page)
 
-  def _populate(self, page: NavScroller, page_name: str) -> None:
+  def _populate(self, page: NavScroller | PagedActions | LaneSection, page_name: str) -> None:
     state = self.session.feature_snapshot(page_name)
 
     def refresh() -> None:
       self._populate(page, page_name)
 
-    cards = [GreyBigButton(state.title.lower(), state.subtitle.lower())]
+    cards: list[BigButton] = [GreyBigButton(state.title.lower(), state.subtitle.lower())]
     hub_filter = getattr(self, 'hub_filter', None) if page_name == FeaturePage.HUB else None
     if hub_filter:
       cards = []
@@ -100,7 +105,7 @@ class FeatureSettingsCompact:
     page._scroller.items.clear()
     page._scroller.add_widgets(cards)
 
-  def _editable(self, row: FeatureRow, refresh: Callable[[], None], page: NavScroller) -> list[BigButton]:
+  def _editable(self, row: FeatureRow, refresh: Callable[[], None], page: NavScroller | PagedActions | LaneSection) -> list[BigButton]:
     result: list[BigButton] = []
     directions = (1,) if row.repair_value else (-1, 1) if row.step else (1,)
     for direction in directions:
@@ -138,7 +143,7 @@ class FeatureSettingsCompact:
       result.append(button)
     return result
 
-  def _confirm_reset(self, row: FeatureRow, refresh: Callable[[], None], page: NavScroller | None = None) -> None:
+  def _confirm_reset(self, row: FeatureRow, refresh: Callable[[], None], page: NavScroller | PagedActions | LaneSection | None = None) -> None:
     request = FeatureSettingsRequest(
       row.key,
       row.source,
@@ -176,7 +181,7 @@ class FeatureSettingsCompact:
     }.get(row.key, long_confirm_question(row))
     gui_app.push_widget(BigConfirmationDialog(question, gui_app.texture("icons_mici/settings/device/uninstall.png", 64, 64), confirmed, red=True))
 
-  def _confirm(self, request: FeatureSettingsRequest, question: str, refresh: Callable[[], None], page: NavScroller) -> None:
+  def _confirm(self, request: FeatureSettingsRequest, question: str, refresh: Callable[[], None], page: NavScroller | PagedActions | LaneSection) -> None:
     if gui_app.get_active_widget() is not page:
       return
 

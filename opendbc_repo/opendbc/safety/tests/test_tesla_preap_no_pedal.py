@@ -71,10 +71,12 @@ def test_preap_stock_resume_requires_a_fresh_double_pull(word):
     fixture.feed()
     fixture.feed(lever=2)
     safety.aol_set_host_request(3)
+    assert safety.aol_get_permission_mask() == 1
     assert resume()
     assert safety.safety_rx_hook(make_msg(0, 0x368, dat=bytes([0, 32, 0, 0, 0, 0, 50, 0])))
     for _ in range(4):
       fixture.time += 100_000
+      safety.set_timer(fixture.time)
       fixture.feed()
     safety.aol_set_host_request(3)
     assert safety.aol_get_permission_mask() == 1

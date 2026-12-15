@@ -38,6 +38,7 @@ from openpilot.starpilot.system.starport.reachability import _open_projection, _
 from openpilot.starpilot.system.starport.radio_watch import (RADIO_CHANGE_WINDOW as RADIO_CHANGE_WINDOW,
                                                            RADIO_CHECK_INTERVAL as RADIO_CHECK_INTERVAL,
                                                            SharedRadioWatch as SharedRadioWatch, watch_shared_radio)
+from openpilot.starpilot.system.starport.supervisor_status import STATE_LABELS, STAGE_STEPS
 from openpilot.starpilot.system.starport.touch import DEFAULT_TOUCH_SOCKET, TouchEvent
 from openpilot.starpilot.system.starport.view import CAR_FRAME_PATH, ViewSource, renderer_available
 from openpilot.starpilot.system.starport.session import (CAR_CERT_ALERTS, CODEC_H265, TLS_STYLES, AuthenticationRejected, PeerRequestedStop,
@@ -89,20 +90,6 @@ def short_uuids(device: dict) -> list[str]:
 
 def encoder_preference(configured: str) -> str:
   return 'hardware' if COMMA_HARDWARE else configured
-
-STATE_LABELS = {
-  "idle": "Off", "connecting_bluetooth": "Connecting to car", "discovering": "Finding Android Auto",
-  "rfcomm": "Starting wireless setup", "wifi_start": "Waiting for car", "wifi_info": "Getting car Wi-Fi",
-  "joining_wifi": "Joining car Wi-Fi", "connecting_tcp": "Connecting", "authenticating": "Authenticating",
-  "negotiating": "Negotiating video", "streaming": "Projecting", "suspended": "Car showing its own screen",
-  "backoff": "Retrying", "stopping": "Stopping", "error": "Error",
-  "waiting_for_usb": "Plug into the car's USB", "usb_accessory": "Starting USB",
-  "waiting_for_ipad": "Open HeadunitPad on the iPad", "waiting_for_tablet": "Open Open Headunit on the tablet",
-  "dongle_restart": "Waiting for the dongle to restart",
-}
-STAGE_STEPS = {"connecting_bluetooth": "Calling it over Bluetooth", "discovering": "Looking up its Android Auto service",
-               "rfcomm": "Opening the Android Auto channel"}
-
 
 def _is_onroad() -> bool:
   try:

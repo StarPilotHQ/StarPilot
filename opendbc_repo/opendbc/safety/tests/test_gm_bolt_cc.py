@@ -69,7 +69,8 @@ class TestGmBoltCcSafety(unittest.TestCase):
           if gear == expected and manual and paddle == 2 and age < 100_000:
             packet(0xBD, bytes(7), 1_055_000)
             self.assertTrue(packet(0x180, steer, 1_056_000, transmit=True))
-            self.assertFalse(packet(0x180, steer, 1_104_000, transmit=True))
+            self.assertTrue(packet(0x180, steer, 1_104_000, transmit=True))
+            self.assertFalse(packet(0x180, steer, 1_104_001, transmit=True))
 
   def test_forward_gear_transitions_retain_permission_but_revocation_requires_button_edge(self):
     for word in (*WORDS, 0xC140, 0xC141):

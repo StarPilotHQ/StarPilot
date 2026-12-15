@@ -1234,6 +1234,48 @@
           "codeOrder": 15
         }
       ]
+    },
+    "0xcc2db5640fb6dc61": {
+      "kind": "struct",
+      "before_name": "TeslaStockCruise",
+      "after_name": "TeslaStockCruise",
+      "old_field_count": 5,
+      "old_storage": {
+        "dataWordCount": 2,
+        "pointerCount": 1,
+        "preferredListEncoding": "inlineComposite",
+        "isGroup": false,
+        "discriminantCount": 0,
+        "discriminantOffset": 0
+      },
+      "new_storage": {
+        "dataWordCount": 2,
+        "pointerCount": 1,
+        "preferredListEncoding": "inlineComposite",
+        "isGroup": false,
+        "discriminantCount": 0,
+        "discriminantOffset": 0
+      },
+      "added_fields": [
+        {
+          "slot": {
+            "offset": 18,
+            "type": {
+              "bool": null
+            },
+            "defaultValue": {
+              "bool": false
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "brakeHandoff",
+          "codeOrder": 5,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 5
+          }
+        }
+      ]
     }
   },
   "published_addition_commits": {
