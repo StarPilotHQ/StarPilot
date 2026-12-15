@@ -12,6 +12,8 @@ DETECTOR_STRIDES = (4, 8, 16, 32)
 DETECTOR_INPUT_HW = (256, 416)
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+BGR_INPUT_LUT = ((np.arange(256, dtype=np.float32)[:, None] / 255.0 - np.asarray(IMAGENET_MEAN, np.float32)) /
+                 np.asarray(IMAGENET_STD, np.float32))
 
 
 @dataclass(frozen=True)
@@ -180,7 +182,10 @@ def needs_panel_confirmation(image, box):
 
 
 def frame_boxes(net, image):
-  tensor, ratio, px, py = preprocess_nchw(image, DETECTOR_INPUT_HW)
+  if getattr(net, 'bgr_input', False):
+    tensor, ratio, px, py = letterbox_hw(image)
+  else:
+    tensor, ratio, px, py = preprocess_nchw(image, DETECTOR_INPUT_HW)
   net.setInput(tensor)
   heads = net.forward(list(net.outputs))
   if not all(np.isfinite(head).all() for head in heads):

@@ -6,7 +6,7 @@
     "libhta.so": "784f2e80fa3534cf7934c5ecbbda37db633104380f2b41d896b4721ad6006eb2",
     "libsnpe_dsp_domains_v2.so": "33afe465e74bbe2c409350d2ca8e86cfadf050ceb8feac75a86adc19ff1f9c48",
     "libsnpe_dsp_v65_domains_v2_skel.so": "4e040c87072aa915c47859c8c7f74076b98c6919b83ddd5dc4bb555870d586a7",
-    "vision_runner": "8d60ee27d59dc0f7a060f8247e1360749602dd6cfb9b06ffda8bfc0084b80d49",
+    "vision_runner": "71c8895cebe074702c5e277bf9871cf0934a585d5102e22f1d701f5a4a0cd548",
     "vision_readers": "da054ed8fd58c01439db89a7919ab358547f9f0906fd9b5b274b7be16a5c580e"
   },
   "bundled_signs_sha256": "5964001f70faebd5fbbbb36be5614fddf43f415993bd1316d3b6dbc02cc6cb85",

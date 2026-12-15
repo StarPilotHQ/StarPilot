@@ -100,13 +100,13 @@ class SelectiveSignals:
       # A V-ASM listener may already be serving FastRPC. Worker handshakes are authoritative.
       self._listener = subprocess.Popen([runner, '--listener'], cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
-      def load(cfg):
+      def load(cfg, *, bgr_lut=None):
         path = checked_file(directory / 'signs' / cfg['dlc'], cfg['digest'])
-        net = ReplayNet(runner, path, cfg['digest'], cfg['image'], cfg['outputs'], driving=True)
+        net = ReplayNet(runner, path, cfg['digest'], cfg['image'], cfg['outputs'], driving=True, bgr_lut=bgr_lut)
         self._workers.append(net)
         return net
 
-      self._pan = load(manifest['pan'])
+      self._pan = load(manifest['pan'], bgr_lut=pan96.BGR_INPUT_LUT)
       networks = manifest['networks']
 
       def load_sign(name):
