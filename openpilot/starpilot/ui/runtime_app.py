@@ -73,6 +73,7 @@ from openpilot.starpilot.ui.startup import slc_action_transport_enabled, validat
 from openpilot.starpilot.speed_limits.vision_gate import diagnostic_choice_enabled
 from openpilot.starpilot.ui.bluetooth_status import BluetoothStatusSource
 from openpilot.starpilot.ui.runtime_snapshot import RuntimeSnapshotAdapter, current_message, display_message, input_message
+from openpilot.starpilot.ui import preap_actions
 from openpilot.starpilot.ui.runtime_software import deliver_software
 from openpilot.starpilot.ui.network_panel import NetworkPanelBridge
 from openpilot.starpilot.ui.slc_action_dispatch import SlcActionDispatcher
@@ -231,6 +232,7 @@ class StarShellSession(TeslaSpeedActions):
                                                vehicle_fingerprint=lambda: getattr(ui_state.CP, "carFingerprint", None),
                                                vehicle_params=lambda: ui_state.CP,
                                                vision_development=lambda: diagnostic_choice_enabled(os.environ, ui_state.CP))
+    self.feature_owner.preap_radar.started = lambda: bool(ui_state.started)
     self.sounds_owner = SoundsOwner(ui_state.params, self._settings_preference_authority)
     self.appearance_owner = AppearanceOwner(ui_state.params, lambda: self._settings_preference_authority() or self._favorite_authority())
     self.pip_owner = PiPOwner(ui_state.params, self._settings_preference_authority,
@@ -1383,6 +1385,9 @@ class StarShellSession(TeslaSpeedActions):
         self.feature_page = action.row.page
         self.feature_scroll = 0
       self.input.cancel()
+    elif action.kind == "action" and action.row is not None and action.row in state.rows and \
+         action.row.key in preap_actions.ACTIONS:
+      preap_actions.handle(self, action.row)
     elif action.kind in ("change", "action") and action.row is not None and action.row in state.rows:
       request = value_request(state, action)
       if request is not None:

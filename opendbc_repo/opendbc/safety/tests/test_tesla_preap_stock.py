@@ -219,7 +219,7 @@ class TestTeslaPreapStock(unittest.TestCase):
     command = self.steering(control_type=0)
     for parameter in range(65536):
       self.safety.set_safety_hooks(39, parameter)
-      self.assertEqual(bool(self.safety.safety_tx_hook(command)), parameter in (0, 2, 6, 8, 10, 14), parameter)
+      self.assertEqual(bool(self.safety.safety_tx_hook(command)), parameter in (0, 2, 6, 8, 10, 14, 18), parameter)
 
   def test_required_sources_loss_wrong_bus_length_and_fresh_rearm(self):
     for address in (0x370, 0x108, 0x118, 0x20A, 0x368, 0x318, 0x45, 0x155, 0x201):

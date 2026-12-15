@@ -45,6 +45,8 @@ class PreAPEngagement:
     self.preap_cc_cancel_needed = False
     self.preap_cc_engage_needed = False
     button_events: list[structs.CarState.ButtonEvent] = []
+    # NAP: a pull with the brake held gives lateral only.
+    long_control_allowed = long_control_allowed and (not use_pedal or not real_brake_pressed)
 
     if cruise_buttons == CruiseButtons.MAIN and prev_cruise_buttons != CruiseButtons.MAIN:
       self.lateralEnabled = True
@@ -67,11 +69,20 @@ class PreAPEngagement:
       self.pending_enable = False
 
     brake_rising_edge = real_brake_pressed and not self.preap_brake_pressed_prev
-    if (use_pedal or self.no_pedal_acc) and brake_rising_edge and self.cruiseEnabled and self.enableLongControl:
+    # NAP: with the pedal, the brake level, not its edge, drops pedal cruise; getting it back needs a new double pull.
+    # No-pedal ACC keeps its rising-edge rule.
+    if (((use_pedal and real_brake_pressed) or (self.no_pedal_acc and brake_rising_edge)) and
+        self.cruiseEnabled and self.enableLongControl):
       self.enableLongControl = False
       self.enableJustCC = True
       self.pending_enable = False
       self.pedal_speed_kph = 0.0
+    # Panda (tesla_preap.h rx hook): brake clears tesla_preap_pedal_pull_seen on every frame, so a pull made with the
+    # brake held is not the first half of a double pull there. Give it no credit here either; otherwise the host asks
+    # for pedal LONG the panda never armed (controlsMismatch after 1 s; route 00000017, 2026-12-09, 31-32 s).
+    if use_pedal and real_brake_pressed:
+      self.stalk_pull_time_ms = min(self.stalk_pull_time_ms, curr_time_ms - self.double_pull_window_ms - 1)
+      self.pending_enable = False
     self.preap_brake_pressed_prev = real_brake_pressed
 
     return button_events
@@ -97,7 +108,8 @@ class PreAPEngagement:
     self.pending_enable = False
     self.enableLongControl = long_control_allowed if double_pull else False
     self.enableJustCC = not self.enableLongControl
-    self.pedal_speed_kph = self._capture_target_speed(v_ego, speed_units) if (pedal_long_allowed or self.no_pedal_acc) and double_pull else 0.0
+    self.pedal_speed_kph = (self._capture_target_speed(v_ego, speed_units)
+                            if (pedal_long_allowed and self.enableLongControl) or (self.no_pedal_acc and double_pull) else 0.0)
 
     if double_pull:
       if not use_pedal:

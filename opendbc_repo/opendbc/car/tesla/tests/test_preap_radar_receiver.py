@@ -20,7 +20,9 @@ def test_bad_receiver_frames_do_not_refresh_bosch_cycle_or_hide_expiry(mount, fa
   bad = [(a, d, 2) if fault == 'wrong_bus' else (a, d[:fault] if fault < 8 else d + bytes(fault - 8), b)
          for a, d, b in frames(packer)]
   for cycle in range(5, 17):
-    assert ri.update([(cycle * 125_000_000, bad)]) is None
+    # Unusable frames are a silent radar: nothing at first, then (after 0.5 s) empty error-free messages.
+    rr = ri.update([(cycle * 125_000_000, bad)])
+    assert rr is None or (cycle * 0.125 - 0.5 > 0.45 and not rr.points and not any(rr.errors.to_dict().values()))
   # Original decoder publishes only on the final B trigger. Do not invent an
   # immediate error publication or immediate cached-point retirement.
   trigger = packer.make_can_msg('RadarPoint31_B', 1, {'Index2': 0})
@@ -75,7 +77,13 @@ def test_current_pair_is_required_before_republishing_a_point(mount, missing):
     batch = [(a, d[:-1] if a in omitted else d, b) for a, d, b in batch]
   else:
     batch = [frame for frame in batch if frame[0] not in omitted]
+  # NAP track lifecycle: one incomplete cycle holds the slot as an estimate under the same ID;
+  # it is retired, and later re-identified, only after more than two missed cycles.
   rr = ri.update([(625_000_000, batch)])
+  assert len(rr.points) == 1 and rr.points[0].trackId == previous_id and not rr.points[0].deprecated.measured
+  rr = ri.update([(750_000_000, batch)])
+  assert len(rr.points) == 1
+  rr = ri.update([(875_000_000, batch)])
   assert not rr.points
-  rr = ri.update([(750_000_000, frames(packer))])
+  rr = ri.update([(1_000_000_000, frames(packer))])
   assert len(rr.points) == 1 and rr.points[0].trackId != previous_id

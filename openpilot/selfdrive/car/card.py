@@ -38,7 +38,7 @@ from openpilot.selfdrive.car.can_callbacks import can_comm_callbacks, obd_callba
 from openpilot.selfdrive.car.startup_panda import (ioniq6_panda_diagnostic_ready, stage_ioniq6_startup_readiness,
                                                   startup_diagnostic_admission, startup_panda_configured,
                                                   update_startup_state_context)
-from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET, SlcWheelContext, VCruiseHelper, slc_target_kph
+from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET, SlcWheelContext, VCruiseHelper, slc_target_kph, V_CRUISE_MIN, V_CRUISE_MAX
 from openpilot.starpilot.speed_limits import physical_actions as slc_physical, tesla_set_speed_card
 from openpilot.starpilot.aol.intent import AolProcessFaultContext, claim_remapped_lkas, independent_axis_requested, read_settings
 from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback, cp_identity
@@ -79,6 +79,7 @@ from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.vehicle_selection import startup_candidate
 from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
 from openpilot.starpilot.controller_extensions import configure_controller, observe_controller_can, order_controller_can
+from openpilot.starpilot.car.tesla import preap_card
 from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
 from openpilot.starpilot.controllers.wheel_actions import LIFETIME_NS as WHEEL_ACTION_MAX_AGE_NS, WheelPublisher, key_for
 from openpilot.starpilot.controllers.cruise_action import CruiseActionConsumer, eligible as cruise_action_eligible
@@ -494,11 +495,7 @@ class Car:
 
     self.vehicle_startup.seal_publication()
     cp_bytes = self.CP.to_bytes()
-    from openpilot.starpilot.car.tesla.pedal_startup import install as install_preap_pedal
-    install_preap_pedal(self.CI, self.CP, cp_bytes, startup_preferences.tesla_preap_pedal, self.params)
-    from openpilot.starpilot.car.tesla.radar_context import install_startup_context
-    self.tesla_preap_radar_context = install_startup_context(
-      self.RI, self.CP, cp_bytes, startup_preferences.tesla_preap_radar)
+    preap_card.install(self, cp_bytes, startup_preferences)
     from openpilot.starpilot.car.subaru.smoothing import install as install_subaru_smoothing
     install_subaru_smoothing(self.CP, cp_bytes, startup_preferences.subaru_smoothing, self.params)
     self.params.put("CarParams", cp_bytes, block=True)
@@ -585,9 +582,11 @@ class Car:
     if (interceptor := getattr(self.CI.CC, 'interceptor', None)) is not None:
       interceptor.observe(can_list)
     observe_controller_can(self.CI, can_list)
+    preap_card.observe_can(self, can_list)
     CS = self.CI.update(can_list)
     if interceptor is not None:
       CS.stockAeb |= interceptor.emergency_active(can_received_ns, braking_only=True)
+    preap_card.observe_state(self, can_list, CS)
     self.RI.v_ego = CS.vEgo   # the Honda Bosch-A decoder bounds a reversing coast with it
     from openpilot.starpilot.car.gm.aol import f1_conventional_lateral_owner
     cancel_boot_ns = (time.clock_gettime_ns(time.CLOCK_BOOTTIME)
@@ -835,6 +834,16 @@ class Car:
         now_ns=now_ns, fault_active=fault_active, native_rejection_ns=rejection_ns,
         observation_valid=bool(engagement_seen and self.sm.valid['selfdriveState'] and self.sm.alive['selfdriveState'] and
           0 < engagement_ns <= now_ns and now_ns - engagement_ns <= AXIS_MAX_AGE_NS))
+    if self.aol_card_intent is not None and preap_aol:
+      # Full engagement (double pull) authorizes lateral on its own: the AOL latch is
+      # cleared at the handover, which left steering pinned to the measured angle while
+      # selfdrived still had latActive (route 00000014, 2026-12-08, 338-352 s).
+      self.CI.CS.preap_lateral_authorized = bool(
+        native is not None and native.lateralAllowed and
+        (self.aol_card_intent.allowed_latch or host_enabled) and
+        not self.aol_card_intent.pause_lateral and CS.canValid and not CS.canTimeout and
+        CS.gearShifter == structs.CarState.GearShifter.drive and not CS.doorOpen and
+        not CS.steerFaultPermanent and not CS.steeringDisengage)
     if self.aol_card_intent is not None:
       self.aol_card_intent.update_auxiliary(CS, media=media_observation,
         media_eligible=ioniq6_media_eligible(self.CP), fault_active=fault_active)
@@ -975,6 +984,17 @@ class Car:
         slc_target_mps=target, is_metric=self.is_metric)
       if adopted and initial is not None:
         self.slc_receipts.append(('engagementAdopt', initial, 0.0, float(self.v_cruise_helper.v_cruise_kph / 3.6), now_ns))
+    # Tesla Pre-AP pedal cruise (as NAP-release card.py): carstate owns the set speed in pedal_speed_kph and steps it on the
+    # stalk press itself, +1 for the first detent and +5 for the second. The generic button path cannot tell the detents
+    # apart and adds 5 only after a half-second hold, so follow the carstate target instead.
+    if (self.CP.brand == 'tesla' and self.CP.carFingerprint == 'TESLA_MODEL_S_PREAP' and
+        self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and CS.cruiseState.available and CS.cruiseState.enabled):
+      preap_kph = float(CS.cruiseState.speed) * 3.6
+      if preap_kph == preap_kph and preap_kph > 0.:
+        helper = self.v_cruise_helper
+        preap_kph = min(max(preap_kph, V_CRUISE_MIN), V_CRUISE_MAX)
+        helper.v_cruise_kph = preap_kph
+        helper.v_cruise_cluster_kph = preap_kph
 
   def aol_cancel_source(self, CS, now_ns: int) -> int:
     """Bind Cancel to this parsed CAN batch and its local monotonic receipt."""
@@ -1230,11 +1250,11 @@ class Car:
       companion.starpilotCarState.sourceCarStateMonoTime = stamp
       companion.starpilotCarState.toyotaDashGap = gap
     if self.CP.brand == 'tesla' and self.CP.openpilotLongitudinalControl and qualified_tesla_preap(self.CP):
-      internal = self.CI.CS.preap
-      companion = messaging.new_message('starpilotCarState', valid=bool(cs_send.valid), logMonoTime=int(cs_send.logMonoTime))
-      companion.starpilotCarState.sourceCarStateMonoTime = int(cs_send.logMonoTime)
-      companion.starpilotCarState.pedalLongActive = bool(internal.enableLongControl)
-      companion.starpilotCarState.pedalMaxRegen = internal.pccEvent == 'pedalMaxRegen'
+      from openpilot.starpilot.car.tesla.pedal_events import pedal_companion
+      companion = pedal_companion(self.CI.CS.preap, getattr(self, 'RI', None), cs_send)
+    elif self.CP.brand == 'tesla':
+      from openpilot.starpilot.car.tesla.pedal_events import stock_radar_companion
+      companion = stock_radar_companion(self.CP, getattr(self, 'RI', None), cs_send)
     if getattr(self, 'prius_radar_stop', None) is not None:
       stamp = int(cs_send.logMonoTime)
       if companion is None:

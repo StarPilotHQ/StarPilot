@@ -440,6 +440,7 @@ RELEASE_TARGETS = (
   "openpilot/starpilot/car/tesla/tests/test_radar_startup.py",
   "openpilot/starpilot/car/tesla/tests/test_radar_pipeline.py",
   "openpilot/starpilot/ui/tests/test_preap_radar_feature.py",
+  "openpilot/starpilot/car/tesla/tests/test_preap_vehicle_setup.py",
   "opendbc_repo/opendbc/car/tesla/tests/test_preap_startup.py",
   "opendbc_repo/opendbc/car/tesla/tests/test_preap_stock.py",
   "openpilot/starpilot/car/tesla/tests/test_preap_intent.py",

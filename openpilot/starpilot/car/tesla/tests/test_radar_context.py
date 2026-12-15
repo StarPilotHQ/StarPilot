@@ -61,15 +61,18 @@ def test_missing_context_reports_errors_and_never_decodes_tracks():
   assert results[-1].errors.canError and results[-1].errors.radarUnavailableTemporary
 
 
-def test_immutable_startup_settings_install_and_mismatched_mount_denial():
+def test_immutable_startup_settings_install_and_mismatched_donor_denial():
   cp = radar_params()
   raw, _ = context(cp)
   ri = RadarInterface(cp)
   settings = RadarSettings(True, False, 0.25, True)
   frozen = install_startup_context(ri, cp, raw, settings)
   assert frozen.offset == ri.preap.radar_offset == 0.25
-  with pytest.raises(ValueError):
-    install_startup_context(ri, cp, raw, replace(settings, behind_nosecone=True))
+  for changed in (replace(settings, donor_type=1), replace(settings, donor_type=2), replace(settings, donor_type=True)):
+    with pytest.raises(ValueError):
+      install_startup_context(ri, cp, raw, changed)
+  # The mounting no longer selects the 0x2A9 position (BogPilot hid it): word 2 is right for a nosecone radar too.
+  assert install_startup_context(ri, cp, raw, replace(settings, behind_nosecone=True)).offset == 0.25
   assert ri.preap.radar_offset == 0.25
 
 

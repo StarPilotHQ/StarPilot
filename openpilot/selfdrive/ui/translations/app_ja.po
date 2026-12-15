@@ -41035,3 +41035,179 @@ msgstr "• 安全基準に適合していない可能性があります。"
 #: openpilot/starpilot/galaxy/web/js/offline-road-maps.js
 msgid "≈ {} tiles · {} to download · {} on the comma"
 msgstr "≈ {}タイル · ダウンロード {} · comma 内 {}"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor Type"
+msgstr "レーダーのドナー車種"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S pre-facelift"
+msgstr "Model S（フェイスリフト前）"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model S facelift"
+msgstr "Model S（フェイスリフト後）"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Model X"
+msgstr "Model X"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor EPAS Type"
+msgstr "レーダードナーのEPASタイプ"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Radar Donor VIN"
+msgstr "レーダードナーのVIN"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read Radar VIN"
+msgstr "レーダーのVINを読み取る"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "READ"
+msgstr "読み取る"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Ignore Radar Hardware Fault"
+msgstr "レーダーのハードウェア故障を無視"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Reading"
+msgstr "読み取り中"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Saved: applies after restart"
+msgstr "保存済み：再起動後に適用"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Disengage first"
+msgstr "先に解除してください"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Shift to Park to read"
+msgstr "読み取るにはPに入れてください"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No answer from the radar"
+msgstr "レーダーから応答がありません"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read failed"
+msgstr "読み取りに失敗しました"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for the next car start"
+msgstr "次回の車両始動を待っています"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Requested"
+msgstr "要求済み"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "17 letters and digits. Leave empty for a radar from this car."
+msgstr "英数字17文字。この車のレーダーなら空欄のままにしてください。"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "That is not a VIN. Enter 17 letters and digits, or leave it empty."
+msgstr "VINではありません。英数字17文字を入力するか、空欄のままにしてください。"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Turn the car off to change the donor VIN."
+msgstr "ドナーVINを変更するには車の電源を切ってください。"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read the VIN stored in the radar? Keep the car on and parked; engaging stops the read."
+msgstr "レーダーに保存されたVINを読み取りますか？車の電源を入れたまま駐車してください。作動させると読み取りは中止されます。"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read"
+msgstr "読み取る"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Waiting for gateway"
+msgstr "ゲートウェイ待ち"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Fault"
+msgstr "故障"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Frozen"
+msgstr "停止中"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "CAN error"
+msgstr "CANエラー"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejected"
+msgstr "拒否"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "SGU fault"
+msgstr "SGU故障"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks"
+msgstr "ターゲットなし"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Live Radar"
+msgstr "ライブレーダー"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Read-only. openpilot keeps running."
+msgstr "読み取り専用。openpilotは動作を続けます。"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Align"
+msgstr "位置合わせ"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "All tracks"
+msgstr "全ターゲット"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Alignment area"
+msgstr "位置合わせ範囲"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No radar tracks"
+msgstr "レーダーのターゲットなし"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "No tracks in the alignment area"
+msgstr "位置合わせ範囲にターゲットなし"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Rejects"
+msgstr "拒否理由"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Car config"
+msgstr "車両設定"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Lamps"
+msgstr "警告灯"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Data"
+msgstr "データ"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "HW fault"
+msgstr "HW故障"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Sensor dirty"
+msgstr "センサー汚れ"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Tracks"
+msgstr "ターゲット"
+
+#: openpilot/starpilot/ui/translation_strings.py
+msgid "Age"
+msgstr "経過"

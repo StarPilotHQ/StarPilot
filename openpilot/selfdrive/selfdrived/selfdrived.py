@@ -54,7 +54,7 @@ from openpilot.starpilot.aol.transport_pause import AvailabilityPause, Transport
 from openpilot.starpilot.aol.source_availability import (
   ordinary_source_availability, fresh_ordinary_lag_continuation, stock_lateral_role, stock_lateral_fault_proof,
 )
-from openpilot.starpilot.aol.runtime import (INTENT_MAX_AGE_NS, SAFETY_MAX_AGE_NS, AxisDecision, current_intent, current_native, decide_axes,
+from openpilot.starpilot.aol.runtime import (AXIS_MAX_AGE_NS, INTENT_MAX_AGE_NS, SAFETY_MAX_AGE_NS, AxisDecision, current_intent, current_native, decide_axes,
                                             ordinary_lateral_requested, decide_ordinary_axis, known_reverse_pause)
 from openpilot.starpilot.aol.vehicle import policy_for as axis_policy_for, ordinary_axis_request_allowed
 from openpilot.starpilot.conditional_mode.consumer import ConsumerResult, ModeConsumer
@@ -163,6 +163,9 @@ class SelfdriveD:
     from openpilot.starpilot.car.tesla.stock_events import StockCruiseConsumer
     self.tesla_stock_consumer = StockCruiseConsumer(self.CP)
     self.tesla_stock_alerts = []
+    from openpilot.starpilot.car.tesla.radar_bus_rate import RadarBusRateMonitor
+    self.preap_bus1_rate = RadarBusRateMonitor(self.CP)
+    self.preap_bus1_tripped = False
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -607,6 +610,14 @@ class SelfdriveD:
     # All events here should at least have NO_ENTRY and SOFT_DISABLE.
     num_events = len(self.events)
 
+    # Monitor the Pre-AP radar bus in addition to the native fault checks.
+    bus1_rate = getattr(self, 'preap_bus1_rate', None)
+    if bus1_rate is not None and bus1_rate.enabled:
+      if self.sm.updated['pandaStates']:
+        self.preap_bus1_tripped = bus1_rate.update(self.sm['pandaStates'], self.sm.logMonoTime['pandaStates'])
+      if self.preap_bus1_tripped:
+        self.events.add(EventName.sensorDataInvalid)
+
     if self.big_model_active and big_failed:
       self.events.add(EventName.bigModelFailed)
 
@@ -618,7 +629,11 @@ class SelfdriveD:
           self.events.add(EventName.cameraFrameRate)
     if not REPLAY and self.rk.lagging:
       self.events.add(EventName.selfdrivedLagging)
-    if self.CP.openpilotLongitudinalControl:
+    # Tesla pre-AP with the radar retrofit: radar errors count with or without pedal longitudinal (NAP), and
+    # invalid radar data disengages at once, as in both of its references.
+    preap_radar = (getattr(self.CP, 'carFingerprint', None) == 'TESLA_MODEL_S_PREAP' and getattr(self.CP, 'brand', None) == 'tesla' and
+                   not getattr(self.CP, 'radarUnavailable', True))
+    if self.CP.openpilotLongitudinalControl or preap_radar:
       errors = self.sm['radarState'].radarErrors
       if getattr(self, 'prius_radar_stop_supported', False):
         source_ns = self.aol_car_state_log_ns
@@ -632,7 +647,7 @@ class SelfdriveD:
       else:
         radar_hold = False
       if errors.canError or radar_hold and (errors.radarFault or errors.wrongConfig):
-        self.events.add(EventName.radarFault)
+        self.events.add(EventName.canError if preap_radar and errors.canError else EventName.radarFault)
       elif errors.radarUnavailableTemporary or radar_hold:
         self.events.add(EventName.radarTempUnavailable)
       elif errors.radarFault or errors.wrongConfig:
@@ -789,7 +804,8 @@ class SelfdriveD:
         self.events.add(EventName.paramsdTemporaryError)
 
     # conservative HW alert. if the data or frequency are off, locationd will throw an error
-    if any((self.sm.frame - self.sm.recv_frame[s])*DT_CTRL > 10. for s in self.sensor_packets):
+    self.sensor_packets_stale = any((self.sm.frame - self.sm.recv_frame[s])*DT_CTRL > 10. for s in self.sensor_packets)
+    if self.sensor_packets_stale:
       self.events.add(EventName.sensorDataInvalid)
 
     if not REPLAY:
@@ -1487,6 +1503,10 @@ class SelfdriveD:
       from openpilot.selfdrive.selfdrived.events import parked_cruise_shutdown
       if parked_cruise_shutdown(CS, self.sm, time.monotonic(), enabled=self.enabled, active=self.active):
         alerts = [alert for alert in alerts if alert.alert_type != shutdown_popup]
+    if getattr(self, 'preap_bus1_tripped', False) and not getattr(self, 'sensor_packets_stale', False):
+      # Tesla pre-AP: the radar-bus bound is the only source of sensorDataInvalid; show its own text (display only).
+      from openpilot.starpilot.car.tesla.radar_bus_rate import relabel
+      alerts = relabel(alerts)
     self.AM.add_many(self.sm.frame, alerts)
     self.AM.process_alerts(self.sm.frame, clear_event_types)
     if self.CP.brand == 'gm' and self.AM.current_alert.alert_type.startswith('wrongGear/') and CS.canValid and not CS.canTimeout:
@@ -1924,7 +1944,7 @@ class SelfdriveD:
       axis.sequence = next_sequence
       axis.sourceCarStateMonoTime = self.aol_car_state_log_ns
       axis.observedMonoTime = now_ns
-      axis.validUntilMonoTime = now_ns + 30_000_000
+      axis.validUntilMonoTime = now_ns + AXIS_MAX_AGE_NS
       axis.mode = self.aol_axis_decision.mode
       axis.lateralActive = self.aol_axis_decision.lateral_active
       axis.longitudinalActive = self.aol_axis_decision.longitudinal_active
@@ -2141,10 +2161,12 @@ class SelfdriveD:
        is_ordinary_ascm_profile(self.CP, longitudinal=True) or
        is_ordinary_sdgm_profile(self.CP, longitudinal=True) or
        (self.CP.carFingerprint in (GM_CAR.BUICK_LACROSSE, GM_CAR.CHEVROLET_SUBURBAN) and qualified_gm(self.CP))))
+    from openpilot.starpilot.car.tesla.aol import pedal_lateral_only
     decision = decide_axes(
       standard_lateral=self.active, standard_longitudinal=bool(self.enabled and self.CP.openpilotLongitudinalControl and
         not honda_below_entry_speed and not esc_off_lateral_only and
         not raw_longitudinal_withdrawal(self.CP, CS, self.sm, native, session=self.aol_session_id, now_ns=now_ns) and
+        not pedal_lateral_only(self.CP, self.sm, CS, getattr(self, 'aol_car_state_log_ns', 0)) and
         not any(event in LONGITUDINAL_ONLY_EVENTS for event in self.events.names) and
         not any(sample.seatbeltUnlatched or sample.doorOpen for sample, _ in getattr(self, 'car_state_samples', ()))),
       intent=intent, native=native, car_state=CS, initialized=self.initialized,
@@ -2288,6 +2310,9 @@ class SelfdriveD:
     from openpilot.starpilot.car.toyota.aol import qualified as toyota_aol_qualified
     toyota_longitudinal = bool(self.CP.brand == 'toyota' and self.CP.openpilotLongitudinalControl and
                               toyota_aol_qualified(self.CP, marked_only=True))
+    # Pre-AP pedal cruise is a full engagement with no independent AOL latch, like ordinary Ford cruise.
+    from openpilot.starpilot.car.tesla.aol import early_native_long_withdrawal_supported as preap_long_withdrawal
+    preap_pedal = preap_long_withdrawal(self.CP)
     steering_override_allowed = (ordinary_ford or toyota_longitudinal or self.CP.brand == 'hyundai' or
                                  volkswagen_long_qualified(self.CP, marked_only=True) or
                                  self.CP.openpilotLongitudinalControl and volkswagen_pq_qualified(self.CP, marked_only=True))
@@ -2311,7 +2336,7 @@ class SelfdriveD:
         now_ns > proof[3] and not (ordinary_ford and proof[1] < self.aol_car_state_log_ns and
           intent is not None and intent.allowedLatch and intent.lateralArmed and not intent.pauseLateral) or
         intent is None or companion is None or proof[4] != intent.producerSessionId or
-        proof[5] != companion.integrity_epoch or not ((intent.allowedLatch and intent.lateralArmed) or ordinary_ford) or
+        proof[5] != companion.integrity_epoch or not ((intent.allowedLatch and intent.lateralArmed) or ordinary_ford or preap_pedal) or
         not ford_long_only and (not native.requestedLateral or not native.lateralAllowed) or
         not native.requestedLongitudinal or native.longitudinalAllowed or not native.pandaInventory or
         CS.brakePressed or CS.regenBraking or CS.gasPressed or CS.steeringPressed and not steering_override_allowed or
@@ -2353,6 +2378,7 @@ class SelfdriveD:
                 self.CP.brand == 'tesla' and tesla_long_withdrawal_supported(self.CP, CS) or
                 gm_native_accepts_cp(self.CP, native.safetyModel, native.safetyParam) or
                 early_native_long_withdrawal_supported(self.CP) or
+                preap_pedal or
                 toyota_longitudinal or
                 not native.pandaInventory[owners[0]].controlsAllowed and
                 not self.sm['pandaStates'][owners[0]].controlsAllowed)
@@ -2507,6 +2533,9 @@ class SelfdriveD:
         previous.longitudinal_active and requested.desired_longitudinal and native.requestedLongitudinal and
         not native.longitudinalAllowed and not ordinary_long_withdrawal and
         not self.events.contains(ET.OVERRIDE_LONGITUDINAL)))
+      from openpilot.starpilot.car.tesla.aol import long_denial_expired as preap_long_denial_expired
+      lost_permission = bool(lost_permission or preap_long_denial_expired(self, self.CP, native, requested, enabled=self.enabled,
+        driver_override=driver_override or self.events.contains(ET.OVERRIDE_LONGITUDINAL), now_ns=now_ns))
       if not hasattr(self, 'aol_transport_pause'):
         self.aol_transport_pause = TransportPause(self.CP, self.aol_session_id)
       current_cp_identity = (self._startup_cp_identity if self.CP is getattr(self, '_startup_cp', None) else cp_identity(self.CP))

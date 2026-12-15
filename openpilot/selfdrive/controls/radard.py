@@ -293,7 +293,7 @@ def model_path(model) -> tuple[np.ndarray, np.ndarray] | None:
 class RadarD:
   def __init__(self, delay: float = 0.0, *, adjacent_enabled: bool = False, radar_available: bool = False,
                clock_pair_fn=None, honda_bosch_a_radar: bool = False, use_voacc: bool = False,
-               path_aware_low_speed: bool = False, ford_raw_radar: bool = False):
+               path_aware_low_speed: bool = False, ford_raw_radar: bool = False, tesla_preap_radar: bool = False):
     self.use_voacc = use_voacc
     self.path_aware_low_speed = path_aware_low_speed
     self.tracks: dict[int, Track] = {}
@@ -302,6 +302,10 @@ class RadarD:
     self.raw_lead_holds = [RawLeadHold(), RawLeadHold()]
     self.ford_lead_memory = [FordLeadMemory(), FordLeadMemory()]
     self.honda_bosch_a = None
+    self.tesla_preap = None
+    if tesla_preap_radar:
+      from openpilot.starpilot.car.tesla.preap_radard import PreAPRadarPolicy
+      self.tesla_preap = PreAPRadarPolicy()
     if honda_bosch_a_radar:
       from openpilot.starpilot.car.honda.radar import BoschALeadPolicy
       self.honda_bosch_a = BoschALeadPolicy()
@@ -426,6 +430,8 @@ class RadarD:
 
     if self.honda_bosch_a is not None:
       self.honda_bosch_a.update_tracks(sm, rr, self)
+    elif self.tesla_preap is not None:
+      self.tesla_preap.update_tracks(sm, rr, self)
     else:
       ar_pts = {pt.trackId: [pt.dRel, pt.yRel, pt.vRel] for pt in rr.points}
       if self.ford_raw_radar:
@@ -434,7 +440,7 @@ class RadarD:
       self._update_tracks(self.tracks, ar_pts)
 
     # *** publish radarState ***
-    self.radar_state_valid = sm.all_checks()
+    self.radar_state_valid = self.tesla_preap.valid(sm) if self.tesla_preap is not None else sm.all_checks()
     self.radar_state = log.RadarState.new_message()
     self.radar_state.mdMonoTime = sm.logMonoTime['modelV2']
     self.radar_state.radarErrors = rr.errors
@@ -460,6 +466,8 @@ class RadarD:
                                           self.lead_prob_filters[1].x, low_speed_override=False)
       elif self.honda_bosch_a is not None:
         self.radar_state.leadOne, self.radar_state.leadTwo = self.honda_bosch_a.leads(sm, self, model_v_ego)
+      elif self.tesla_preap is not None:
+        self.radar_state.leadOne, self.radar_state.leadTwo = self.tesla_preap.leads(sm, self, model_v_ego, get_RadarState_from_vision)
       else:
         lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x,
                             low_speed_override=True,
@@ -530,10 +538,12 @@ def main() -> None:
   pm = messaging.PubMaster(['radarState', 'starpilotRadarState'] if adjacent_enabled else ['radarState'])
 
   from opendbc.car.honda.bosch_a_radar import VERIFIED_BOSCH_A_CARS
+  from openpilot.starpilot.car.tesla.preap_radard import is_preap_radar
   honda_bosch_a = CP.brand == "honda" and CP.carFingerprint in VERIFIED_BOSCH_A_CARS and not CP.radarUnavailable
   RD = RadarD(CP.radarDelay, adjacent_enabled=adjacent_enabled, radar_available=not CP.radarUnavailable,
               honda_bosch_a_radar=honda_bosch_a, use_voacc=voacc_selected(params, CP),
-              path_aware_low_speed=corolla_eligible(CP), ford_raw_radar=CP.brand == "ford" and raw_radar_enabled(CP))
+              path_aware_low_speed=corolla_eligible(CP), ford_raw_radar=CP.brand == "ford" and raw_radar_enabled(CP),
+              tesla_preap_radar=is_preap_radar(CP))
   set_core_affinity([3, 5])
 
   while 1:

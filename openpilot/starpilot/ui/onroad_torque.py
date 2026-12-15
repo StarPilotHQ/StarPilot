@@ -1,5 +1,7 @@
 """Shared StarPilot torque bar with caller-qualified utilization."""
 
+import time
+
 from openpilot.starpilot.ui.raylib import rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -15,6 +17,8 @@ class TorqueBarWidget:
     self._alpha_filter = FirstOrderFilter(0.0, 0.1, 1 / 60)
     self._drive_frame = None
     self._demand_only = False
+    self._last_ok = None
+    self._last_utilization = 0.0
     self._painter = TorqueBarPainter()
 
   def prepare(self) -> None:
@@ -22,18 +26,28 @@ class TorqueBarWidget:
 
   def render(self, rect: rl.Rectangle, state: OnroadState, screen_width: float) -> None:
     drive_frame = getattr(state, 'torque_drive_frame', None)
-    if drive_frame != self._drive_frame or state.torque_is_demand != self._demand_only:
+    available = bool(state.lateral_active and getattr(state, 'torque_source_available', True))
+    # The unavailable placeholder reports torque_is_demand=False, so only compare the source kind while available.
+    if drive_frame != self._drive_frame or (available and state.torque_is_demand != self._demand_only):
       self._torque_filter.x = self._alpha_filter.x = 0.0
       self._drive_frame = drive_frame
-      self._demand_only = state.torque_is_demand
+      self._last_ok = None
+      if available:
+        self._demand_only = state.torque_is_demand
     # Projected canvases use Large UI placements even when their width is 1860.
     profile = 'large' if screen_width >= 1860 else 'compact'
     enabled = placement(state.customization, profile, 'torque_bar')['enabled']
-    if not state.lateral_active or not getattr(state, 'torque_source_available', True):
+    now = time.monotonic()
+    if available:
+      self._last_ok = now
+      self._last_utilization = max(-1.0, min(1.0, state.torque_utilization))
+    elif self._last_ok is None or now - self._last_ok > 0.5:
+      # Display only: hold through a UI frame that saw a stale input (the bar blinked at a stop), hide after 0.5 s.
+      self._last_ok = None
       self._torque_filter.x = 0.0
       self._alpha_filter.x = 0.0
       return
-    utilization = max(-1.0, min(1.0, state.torque_utilization))
+    utilization = self._last_utilization
     torque = self._torque_filter.update(utilization)
     alpha = self._alpha_filter.update(1.0)
     if not enabled:
