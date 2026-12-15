@@ -385,6 +385,8 @@ LABEL_SMOOTHING = 0.5   # per frame, toward the glyph-attached label position
 LABEL_SNAP_PX = 80.0    # a jump larger than this (side flip, a new lead) is taken directly
 SUBLABEL_SCALE = 0.62   # curve tag, relative to the distance label
 
+EDGE_LANE_GAP = (2.6, 4.6)  # m: an edge this far beyond the outermost lane line bounds one more lane
+EDGE_LANE_STD = 0.5
 LANE_HEADING_PROB = 0.3  # an ego lane line needs this probability to steer the lead glyph's heading
 LAT_ACTIVE_LANE = (105, 198, 143)  # ego lane lines while lateral control is active
 LANE_CENTERING_LANE = (0, 176, 220)  # = lane_feedback.BLUE, while the lane-centering correction applies
@@ -2644,7 +2646,20 @@ class BirdsEyeRenderer(Widget):
     if len(visible) < 2:
       return []
     stds = self._ystds(scene.lane_ystds, len(scene.lanes))
-    return [(scene.lanes[i], stds[i]) for i in (visible[0], visible[-1])]
+    left, right = scene.lanes[visible[0]], scene.lanes[visible[-1]]
+    if len(scene.edges) == 2 and len(scene.edge_stds) >= 2:  # a lane the model sees the road edge beside is road too
+      near = self._edge_lane(left - scene.edges[0], scene.edge_stds[0])
+      far = self._edge_lane(scene.edges[1] - right, scene.edge_stds[1])
+      if near.any():
+        left = np.where(near, scene.edges[0], left)
+      if far.any():
+        right = np.where(far, scene.edges[1], right)
+    return [(left, stds[visible[0]]), (right, stds[visible[-1]])]
+
+  @staticmethod
+  def _edge_lane(gap: np.ndarray, std: float) -> np.ndarray:
+    """Where a confident road edge lies one lane's width (EDGE_LANE_GAP) beyond the outermost lane line."""
+    return np.isfinite(gap) & (std < EDGE_LANE_STD) & (gap > EDGE_LANE_GAP[0]) & (gap < EDGE_LANE_GAP[1])
 
   @staticmethod
   def _ystds(ystds, n) -> list:

@@ -1204,3 +1204,19 @@ def test_map_junctions_are_found_where_lines_end_or_share_a_vertex():
                                   (0, np.array([[100.0, 0.0], [0.0, 0.0], [0.0, -100.0]]))))
   keys = _junction_keys(anchor)
   assert (0, 0) in keys and (-400, 0) in keys, 'a vertex two lines share, and a line end'
+
+
+def test_a_lane_beside_a_confident_road_edge_is_filled_as_road():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer
+  view = BirdsEyeRenderer(text=SimpleNamespace(measure=lambda text, size: (10.0, 10.0), draw=lambda *args: None))
+  view.ingest(_model(), None, None)
+  scene = view.scene
+  scene.lane_probs = np.array([0.9, 0.9, 0.9, 0.0])
+  scene.lanes = [np.full_like(scene.grid, y) for y in (-1.9, -1.9, 1.9, 5.4)]
+  scene.edge_stds = np.array([0.3, 0.3])
+  scene.edges = [np.full_like(scene.grid, -6.0), np.full_like(scene.grid, 5.3)]
+  (left, _), (right, _) = view._road_pair(scene)
+  assert np.allclose(left, -6.0) and np.allclose(right, 5.3), 'the road reaches the edges one lane out'
+  scene.edge_stds = np.array([0.8, 0.8])
+  (left, _), (right, _) = view._road_pair(scene)
+  assert np.allclose(left, -1.9) and np.allclose(right, 1.9), 'an unsure edge changes nothing'
