@@ -633,6 +633,7 @@ class SettingsGateway:
     self.intents: dict[str, _Intent] = {}
     self.restarts = PendingRestarts(params)
     self._alpha_off_recent, self._alpha_off_until = False, float("-inf")
+    self._phone_turn_help, self._phone_turn_help_until = False, float("-inf")
 
   def restart_needs(self) -> dict:
     return self.restarts.status()
@@ -821,6 +822,15 @@ class SettingsGateway:
       self._alpha_off_recent = self.alpha_long_off()
       self._alpha_off_until = self.clock() + ALPHA_STATUS_TTL
     return self._alpha_off_recent
+
+  def phone_turn_help_recent(self) -> bool:
+    """Phone routes only slow for and start turns where intent.corolla_routing allows them."""
+    now = self.clock()
+    if now >= self._phone_turn_help_until:
+      from openpilot.starpilot.navigation.intent import corolla_routing
+      self._phone_turn_help = bool(corolla_routing(self.context.sample().cp))
+      self._phone_turn_help_until = self.clock() + ALPHA_STATUS_TTL
+    return self._phone_turn_help
 
   def _alpha_marks(self, page: str, ctx: AuthorityContext):
     from openpilot.starpilot.car.hyundai import software_cruise_settings, stock_slc_settings

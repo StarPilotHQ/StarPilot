@@ -560,6 +560,10 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     if not isinstance(result, dict) or 'turnSlowdownPercent' not in result:
       return result
     try:
+      result = {**result, 'phoneTurnHelp': feature_settings().phone_turn_help_recent()}
+    except (AttributeError, OSError, RuntimeError, ValueError):
+      pass
+    try:
       if feature_settings().alpha_long_off_recent():
         return {**result, 'slowdownAlphaLong': True}
     except (AttributeError, OSError, RuntimeError, ValueError):

@@ -292,6 +292,11 @@ def test_native_navigation_approach_has_braking_capacity_without_changing_cruise
 CP = NS(openpilotLongitudinalControl=True, passive=False, dashcamOnly=False, minSteerSpeed=0., brand='toyota', carFingerprint='X')
 
 
+@pytest.fixture
+def corolla(monkeypatch):
+  monkeypatch.setattr('openpilot.starpilot.navigation.intent.corolla_routing', lambda cp: True)
+
+
 def phone(sm, source='phone:googleMaps', observed=NOW - 1_000_000_000, distance=30.):
   nav = sm['starpilotNavigation'].navigation
   nav.source, nav.locationMonoTime = source, observed
@@ -301,62 +306,62 @@ def phone(sm, source='phone:googleMaps', observed=NOW - 1_000_000_000, distance=
 
 
 @pytest.mark.parametrize('source', ['phone:googleMaps', 'phone:waze'])
-def test_verified_phone_guidance_slows_and_assists_the_turn(sm, source):
+def test_verified_phone_guidance_slows_and_assists_the_turn(sm, corolla, source):
   phone(sm, source)
-  assert current_instruction(sm, NOW) is not None
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.turnRight
+  assert current_instruction(sm, NOW, corolla=True) is not None
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.turnRight
   assert cruise_ceiling(sm, CP, NOW, 20.) is not None
 
 
-def test_phone_distance_is_advanced_by_distance_driven(sm):
+def test_phone_distance_is_advanced_by_distance_driven(sm, corolla):
   phone(sm, distance=60.)
   sm['carState'].vEgo = 8.
   sm['starpilotNavigation'].navigation.instruction.maneuverModifier = 'left'
   sm['carState'].leftBlinker, sm['carState'].rightBlinker = True, False
   # 60 m minus 8 m/s over 5 s leaves 20 m, inside the assist window; 60 m alone would not be.
   phone(sm, observed=NOW - 5_000_000_000, distance=60.)
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.turnLeft
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.turnLeft
   phone(sm, observed=NOW - 1_000_000_000, distance=200.)
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.none
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.none
 
 
-def test_stale_or_unverified_phone_guidance_is_inert(sm):
+def test_stale_or_unverified_phone_guidance_is_inert(sm, corolla):
   nav = phone(sm, observed=NOW - 26_000_000_000)
-  assert current_instruction(sm, NOW) is None
+  assert current_instruction(sm, NOW, corolla=True) is None
   assert cruise_ceiling(sm, CP, NOW, 20.) is None
   phone(sm)
   nav.controlValid = False
-  assert current_instruction(sm, NOW) is None
+  assert current_instruction(sm, NOW, corolla=True) is None
   phone(sm, observed=5_000_000_000)
   nav.controlValid = True
-  assert current_instruction(sm, NOW) is None
+  assert current_instruction(sm, NOW, corolla=True) is None
 
 
 
-def test_phone_guidance_ends_once_the_reported_turn_is_passed(sm):
+def test_phone_guidance_ends_once_the_reported_turn_is_passed(sm, corolla):
   sm['carState'].vEgo = 15.
   phone(sm, observed=NOW - 10_000_000_000, distance=30.)
   # 150 m driven against a 30 m turn with no newer notification.
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.none
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.none
   assert cruise_ceiling(sm, CP, NOW, 20.) is None
 
 
-def test_arrow_only_phone_turn_takes_its_side_from_the_signal(sm):
+def test_arrow_only_phone_turn_takes_its_side_from_the_signal(sm, corolla):
   nav = sm['starpilotNavigation'].navigation
   nav.source, nav.instruction.maneuverModifier = 'phone:googleMaps', ''
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.turnRight
-  assert matching_turn_signal(sm, NOW, supported=True)
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.turnRight
+  assert matching_turn_signal(sm, NOW, supported=True, corolla=True)
   sm['carState'].rightBlinker, sm['carState'].leftBlinker = False, True
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.turnLeft
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.turnLeft
   sm['carState'].leftBlinker = False
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.none
-  assert not matching_turn_signal(sm, NOW, supported=True)
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.none
+  assert not matching_turn_signal(sm, NOW, supported=True, corolla=True)
   cp = NS(openpilotLongitudinalControl=True, passive=False, dashcamOnly=False, minSteerSpeed=0.)
   assert cruise_ceiling(sm, cp, NOW, 20.) == pytest.approx(((14 * CV.MPH_TO_MS) ** 2 + 2 * .45 * (30 - 8)) ** .5)
   # A routed turn always names its side; without one the signal does not choose it.
   nav.source = ''
   sm['carState'].leftBlinker = True
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.none
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.none
 
 
 def engaged(sm, enabled=True, state='pid'):
@@ -364,13 +369,13 @@ def engaged(sm, enabled=True, state='pid'):
   return sm
 
 
-def test_cue_tells_the_driver_what_the_turn_is_waiting_for(sm):
+def test_cue_tells_the_driver_what_the_turn_is_waiting_for(sm, corolla):
   from openpilot.starpilot.navigation.intent import turn_cue
   cs = engaged(sm)['carState']
   assert turn_cue(sm, CP, NOW) == 'assist'
   # Signalled but not yet where the turn desire acts.
   sm['starpilotNavigation'].navigation.instruction.distanceMeters = 70.
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.none
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.none
   assert turn_cue(sm, CP, NOW) == 'ready'
   sm['starpilotNavigation'].navigation.instruction.distanceMeters = 30.
   cs.rightBlindspot = True
@@ -392,7 +397,7 @@ def test_cue_tells_the_driver_what_the_turn_is_waiting_for(sm):
   assert turn_cue(sm, CP, NOW) == ''
 
 
-def test_cue_for_an_arrow_only_phone_turn_asks_for_either_signal(sm):
+def test_cue_for_an_arrow_only_phone_turn_asks_for_either_signal(sm, corolla):
   from openpilot.starpilot.navigation.intent import turn_cue
   phone(engaged(sm)).instruction.maneuverModifier = ''
   sm['carState'].rightBlinker = False
@@ -407,26 +412,26 @@ def test_cue_for_an_arrow_only_phone_turn_asks_for_either_signal(sm):
   assert turn_cue(sm, CP, NOW) == ''
 
 
-def test_routed_turn_distance_is_advanced_between_route_frames(sm):
+def test_routed_turn_distance_is_advanced_between_route_frames(sm, corolla):
   # Routes publish about once a second: a frame 0.9 s old at 6.7 m/s puts a 40 m turn at 46 m, outside the window.
   nav = sm['starpilotNavigation'].navigation
   nav.instruction.distanceMeters, nav.frameMonoTime, nav.locationMonoTime = 45.6, NOW - 900_000_000, NOW - 2_000_000_000
   sm['carState'].vEgo = 6.7
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.turnRight
-  assert matching_turn_signal(sm, NOW, supported=True)
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.turnRight
+  assert matching_turn_signal(sm, NOW, supported=True, corolla=True)
   nav.frameMonoTime = NOW
-  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.none
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.none
   # The routed ceiling advances from the last location fix instead.
   nav.frameMonoTime = NOW - 900_000_000
   assert cruise_ceiling(sm, CP, NOW, 20.) == pytest.approx(turn_speed(nav.instruction, 0., traveled=6.7 * 2.))
 
 
-def test_stop_cleared_one_sample_after_pulling_away_does_not_hold_the_turn(sm):
+def test_stop_cleared_one_sample_after_pulling_away_does_not_hold_the_turn(sm, corolla):
   # c6 Grand Teton: standstill cleared while the planner still said stop, which held the turn for the whole approach.
   from openpilot.starpilot.navigation.intent import TurnIntent
   owner = TurnIntent()
   owner.guidance = NS(sample=lambda *args, **kwargs: True)
-  owner.steering_capable = True
+  owner.steering_capable = owner.corolla = True
   sm['longitudinalPlan'] = NS(modelMonoTime=NOW, shouldStop=True)
   sm.logMonoTime['longitudinalPlan'] = NOW
   sm.valid['longitudinalPlan'] = sm.alive['longitudinalPlan'] = True
@@ -465,7 +470,7 @@ def test_stop_cleared_one_sample_after_pulling_away_does_not_hold_the_turn(sm):
   assert sample() == log.Desire.turnRight
 
 
-def test_ceiling_takes_the_slower_of_the_turn_and_the_next_maneuver(sm):
+def test_ceiling_takes_the_slower_of_the_turn_and_the_next_maneuver(sm, corolla):
   nav = sm['starpilotNavigation'].navigation
   nav.instruction = NS(maneuverType='turn', maneuverModifier='right', distanceMeters=300.)
   nav.nextManeuver = NS(maneuverType='turn', maneuverModifier='uturn', distanceMeters=320.)
@@ -477,11 +482,70 @@ def test_ceiling_takes_the_slower_of_the_turn_and_the_next_maneuver(sm):
 @pytest.mark.parametrize('source', ['', 'phone:googleMaps'])
 @pytest.mark.parametrize('kind,modifier', [('fork', 'slightRight'), ('fork', 'right'), ('off ramp', 'right'), ('on ramp', 'right'),
                                            ('merge', 'right'), ('continue', 'right'), ('turn', 'slightRight')])
-def test_keep_ramp_merge_and_continue_neither_slow_nor_turn(sm, source, kind, modifier):
+def test_keep_ramp_merge_and_continue_neither_slow_nor_turn(sm, corolla, source, kind, modifier):
   nav = sm['starpilotNavigation'].navigation
   nav.source = source
   nav.instruction = NS(maneuverType=kind, maneuverModifier=modifier, distanceMeters=30.)
   nav.nextManeuver = NS(maneuverType=kind, maneuverModifier=modifier, distanceMeters=60.)
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True, corolla=True) == log.Desire.none
+  assert not matching_turn_signal(sm, NOW, supported=True, corolla=True)
+  assert cruise_ceiling(sm, CP, NOW, 30.) is None
+
+
+def test_corolla_routing_is_non_hybrid_corolla_tss2_only():
+  from opendbc.car.toyota.interface import CarInterface
+  from opendbc.car.toyota.values import CAR, ToyotaFlags
+  from openpilot.starpilot.navigation.intent import corolla_routing
+  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
+  cp.openpilotLongitudinalControl = True
+  assert corolla_routing(cp)
+  hybrid = CarInterface.get_non_essential_params(CAR.TOYOTA_COROLLA_TSS2)
+  hybrid.openpilotLongitudinalControl = True
+  hybrid.flags |= int(ToyotaFlags.HYBRID)
+  assert not corolla_routing(hybrid)
+  assert not corolla_routing(CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2))
+  assert not corolla_routing(None)
+
+
+def test_other_cars_ignore_phone_guidance(sm):
+  phone(sm)
+  assert current_instruction(sm, NOW) is None
   assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.none
   assert not matching_turn_signal(sm, NOW, supported=True)
+  assert cruise_ceiling(sm, CP, NOW, 20.) is None
+
+
+def test_other_cars_keep_the_first_ceiling_and_unadvanced_routed_distance(sm):
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction = NS(maneuverType='turn', maneuverModifier='right', distanceMeters=300.)
+  nav.nextManeuver = NS(maneuverType='turn', maneuverModifier='uturn', distanceMeters=320.)
+  assert cruise_ceiling(sm, CP, NOW, 30.) == pytest.approx(turn_speed(nav.instruction, 0.))
+  nav.instruction = NS(maneuverType='turn', maneuverModifier='', distanceMeters=30.)
+  nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
   assert cruise_ceiling(sm, CP, NOW, 30.) is None
+  nav.instruction = NS(maneuverType='turn', maneuverModifier='right', distanceMeters=45.6)
+  nav.frameMonoTime, nav.locationMonoTime = NOW - 900_000_000, NOW - 2_000_000_000
+  sm['carState'].vEgo = 6.7
+  assert turn_desire(sm, NOW, log.Desire.none, supported=True) == log.Desire.none
+  assert not matching_turn_signal(sm, NOW, supported=True)
+
+
+def test_other_cars_hold_the_turn_through_a_stop_request_after_pulling_away(sm):
+  from openpilot.starpilot.navigation.intent import TurnIntent
+  owner = TurnIntent()
+  owner.guidance = NS(sample=lambda *args, **kwargs: True)
+  owner.steering_capable = True
+  assert not owner.corolla
+  sm['longitudinalPlan'] = NS(modelMonoTime=NOW, shouldStop=True)
+  sm.logMonoTime['longitudinalPlan'] = NOW
+  sm.valid['longitudinalPlan'] = sm.alive['longitudinalPlan'] = True
+  cs, plan = sm['carState'], sm['longitudinalPlan']
+  def sample():
+    return owner.select(sm, NOW, log.Desire.none, supported=True, model_stop=False)
+  assert sample() == log.Desire.none
+  cs.standstill, cs.vEgo = True, 0.
+  assert sample() == log.Desire.none
+  cs.standstill, cs.vEgo = False, .1
+  assert sample() == log.Desire.none
+  plan.shouldStop = False
+  assert sample() == log.Desire.none

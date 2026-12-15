@@ -42,6 +42,14 @@ def test_turn_onto_a_mapped_road_is_allowed(tmp_path):
   assert checker.allows(0, 300., 1400.)
 
 
+def test_turn_against_the_instructed_side_blocks_control(tmp_path):
+  route = json.loads(json.dumps(ROUTE))
+  route['legs'][0]['steps'][1]['maneuver'].update(instruction='Turn right', modifier='right')
+  checker = check(tmp_path, write_roads(tmp_path / 'roads', [EAST_WEST, NORTH]), route)
+  assert checker.verdict(0) == ('conflict', 'route turns the other way')
+  assert not checker.allows(0, 300., 1400.)
+
+
 def test_turn_with_no_road_where_the_route_goes_blocks_control(tmp_path):
   checker = check(tmp_path, write_roads(tmp_path / 'roads', [EAST_WEST]))
   assert checker.verdict(0) == ('conflict', 'no road where the route turns')
@@ -93,3 +101,11 @@ def test_phone_route_turn_without_a_mapped_road_shows_but_does_not_drive(tmp_pat
   runtime.phone_check._store = write_roads(tmp_path / 'roads2', [EAST_WEST, NORTH])
   runtime.phone_check.verdicts.clear()
   assert at(14, (.0085, 0.))['controlValid']
+
+
+def test_turn_against_the_instructed_side_blocks_control_without_a_map(tmp_path):
+  route = json.loads(json.dumps(ROUTE))
+  route['legs'][0]['steps'][1]['maneuver'].update(instruction='Turn right', modifier='right')
+  checker = check(tmp_path, TileStore(tmp_path / 'empty', min_free_bytes=0), route)
+  assert checker.verdict(0) == ('conflict', 'route turns the other way')
+  assert not checker.allows(0, 300., 1400.)

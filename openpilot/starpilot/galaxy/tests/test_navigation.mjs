@@ -310,3 +310,8 @@ assert.match(NavigationPage.template, /Follow Waze \/ CarPlay navigation/)
 assert.match(NavigationPage.template, /patch: \{phoneNavigation: !data.phoneNavigation\}/)
 assert.ok(NavigationPage.components.CarPlayKey)
 console.log("Follow Waze / CarPlay toggle and key setup passed")
+
+for (const phoneTurnHelp of [true, false]) assert(validNavigation({ ...snapshot(), phoneTurnHelp }))
+assert(!validNavigation({ ...snapshot(), phoneTurnHelp: "false" }))
+assert.match(NavigationPage.template, /v-if="data.phoneTurnHelp === false">On this car it only shows the turns/)
+console.log("Phone turn help follows the car passed")

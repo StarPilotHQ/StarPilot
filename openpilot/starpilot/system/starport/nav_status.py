@@ -218,13 +218,13 @@ class NavFeed:
       if phone and not state.distanceKnown:
         snapshot['distance'] = None  # ramps and exits the map cannot place: show the turn without a distance
       elif phone:
-        # Phone distances only change when the notification does, so count down between updates.
+        # navigationd already counts unconfirmed distances down to each publish; only the time since then is left.
+        from openpilot.starpilot.ui.navigation_state import iphone_distance
         speed = float(self._sm['carState'].vEgo) if self._sm.alive['carState'] else 0.
-        age = max(0., (time.monotonic_ns() - state.observationMonoTime) * 1e-9)
-        driven = max(0., speed) * age
-        if driven > snapshot['distance'] + 50.:
+        anchor = state.locationMonoTime if state.controlValid and state.locationMonoTime > 0 else state.frameMonoTime
+        if max(0., speed) * max(0., time.monotonic_ns() - anchor) * 1e-9 > snapshot['distance'] + 50.:
           return None
-        snapshot['distance'] = max(0., snapshot['distance'] - driven)
+        snapshot['distance'] = iphone_distance(state, speed, time.monotonic_ns())
     return snapshot
 
   def _run(self) -> None:

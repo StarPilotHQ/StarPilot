@@ -113,6 +113,10 @@ class PhoneRouteCheck:
 
     incoming = _heading(*(-v for v in local(before)))
     outgoing = _heading(*local(after))
+    bend = (outgoing - incoming + 180.) % 360. - 180.
+    if (step.maneuver_type == 'turn' and step.modifier != 'uturn' and abs(bend) >= MIN_BEND_DEG and
+        (bend < 0) != ('left' in step.modifier.lower())):
+      return 'conflict', 'route turns the other way'
     roads = self._roads(latitude, longitude)
     if roads is None:
       return 'unknown', 'no offline map here'

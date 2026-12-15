@@ -54,6 +54,7 @@ export function validNavigation(value) {
   return !!value && typeof value.enabled === "boolean" && typeof value.isMetric === "boolean" && typeof value.hasKey === "boolean" && STATUS.has(value.status) &&
     ROUTE_AVOIDANCES.every(({ key }) => value[key] === undefined || typeof value[key] === "boolean") &&
     (value.phoneNavigation === undefined || typeof value.phoneNavigation === "boolean") &&
+    (value.phoneTurnHelp === undefined || typeof value.phoneTurnHelp === "boolean") &&
     (value.slowdownAlphaLong === undefined || typeof value.slowdownAlphaLong === "boolean") &&
     (value.slowdownUnavailable === undefined || typeof value.slowdownUnavailable === "boolean") &&
     (value.turnSlowdownPercent === undefined || Number.isInteger(value.turnSlowdownPercent) &&
@@ -618,7 +619,7 @@ export const NavigationPage = {
         </section>
         <section v-if="data" class="gx-card gx-navigation__section">
           <div class="gx-row gx-row--borderless"><span class="gx-row__info"><strong class="gx-row__label">Follow Waze / CarPlay navigation</strong>
-            <small class="gx-note">Start a route in Waze or Apple Maps on your iPhone and the comma follows its turns over wireless CarPlay. Turn slowdowns and turn help only act when the offline map finds the same turn ahead. A comma route always comes first.</small></span>
+            <small class="gx-note">Start a route in Waze or Apple Maps on your iPhone and the comma follows its turns over wireless CarPlay. <template v-if="data.phoneTurnHelp === false">On this car it only shows the turns; it does not slow down for them or start them.</template><template v-else>Turn slowdowns and turn help only act when the offline map finds the same turn ahead.</template> A comma route always comes first.</small></span>
             <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Follow Waze / CarPlay navigation" :checked="!!data.phoneNavigation" :disabled="!available"
               @change="$event.target.checked=!!data.phoneNavigation; reportSave(() => client.action('configure', {patch: {phoneNavigation: !data.phoneNavigation}}))"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label></div>
           <template v-if="data.phoneNavigation">

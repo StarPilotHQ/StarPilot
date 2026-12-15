@@ -15,11 +15,23 @@ NAVIGATION_BRAKE_MAGNITUDE = 1.0
 TARGET_MPH = {'uturn': 5., 'sharpLeft': 10., 'sharpRight': 10., 'left': 14., 'right': 14.}
 LEFT, RIGHT = ('left', 'sharpLeft'), ('right', 'sharpRight')
 STOP_LEFT_MPS = 3.  # faster than this after a stop, a new stop request is a new approach
+_corolla_cache: tuple = (None, False)
 
 
-def current_instruction(sm, now_ns: int):
+def corolla_routing(cp) -> bool:
+  """Phone guidance, advancing routed distances, slower-of-two braking and the stop release are Corolla TSS2 only."""
+  global _corolla_cache
+  if _corolla_cache[0] is not cp:
+    from openpilot.starpilot.longitudinal.toyota_output_policy import corolla_eligible
+    _corolla_cache = (cp, cp is not None and corolla_eligible(cp))
+  return _corolla_cache[1]
+
+
+def current_instruction(sm, now_ns: int, *, corolla: bool = False):
   try:
     nav, device = navigation_state(sm[SERVICE]), sm['deviceState']
+    if not corolla and is_phone_navigation(nav):
+      return None
     stamp = sm.logMonoTime[SERVICE]
     device_stamp = sm.logMonoTime['deviceState']
     if (not sm.valid[SERVICE] or not sm.alive[SERVICE] or not nav.enabled or not nav.controlValid or
@@ -67,14 +79,14 @@ def turn_side(nav, instruction, cs) -> str:
   return side if modifier in (LEFT if cs.leftBlinker else RIGHT) or (not modifier and is_phone_navigation(nav)) else ''
 
 
-def turn_desire(sm, now_ns: int, current_desire, *, supported: bool):
+def turn_desire(sm, now_ns: int, current_desire, *, supported: bool, corolla: bool = False):
   if not supported or current_desire != log.Desire.none:
     return current_desire
-  nav = current_instruction(sm, now_ns)
+  nav = current_instruction(sm, now_ns, corolla=corolla)
   if nav is None:
     return current_desire
   cs, cc, instruction = sm['carState'], sm['carControl'], nav.instruction
-  distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=True)
+  distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=corolla)
   if (not cc.latActive or cs.standstill or cs.vEgo >= 14 or not within_turn_window(cs.vEgo, distance) or
       instruction.maneuverType != 'turn'):
     return current_desire
@@ -86,9 +98,9 @@ def turn_desire(sm, now_ns: int, current_desire, *, supported: bool):
   return current_desire
 
 
-def turn_target(maneuver, min_steer_speed: float) -> float | None:
+def turn_target(maneuver, min_steer_speed: float, *, blank_side: bool = False) -> float | None:
   kind, modifier = maneuver.maneuverType, maneuver.maneuverModifier
-  target = TARGET_MPH.get(modifier or 'left') if kind == 'turn' else None
+  target = TARGET_MPH.get(modifier or ('left' if blank_side else '')) if kind == 'turn' else None
   if modifier == 'uturn' or 'uturn' in kind or 'u-turn' in kind:
     target = 5.
   elif 'roundabout' in kind or 'rotary' in kind:
@@ -104,8 +116,8 @@ def approach_profile(maneuver) -> tuple[float, float]:
 
 
 def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, *,
-               traveled: float = 0., distance: float | None = None) -> float | None:
-  target = turn_target(maneuver, min_steer_speed)
+               traveled: float = 0., distance: float | None = None, blank_side: bool = False) -> float | None:
+  target = turn_target(maneuver, min_steer_speed, blank_side=blank_side)
   distance = maneuver.distanceMeters if distance is None else distance
   if target is None or not math.isfinite(distance) or distance < 0:
     return None
@@ -119,7 +131,8 @@ def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT
 
 
 def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT) -> float | None:
-  nav = current_instruction(sm, now_ns)
+  corolla = corolla_routing(CP)
+  nav = current_instruction(sm, now_ns, corolla=corolla)
   if nav is None:
     return None
   cs, cc = sm['carState'], sm['carControl']
@@ -135,18 +148,21 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
   ceiling = None
   for instruction in (nav.instruction, nav.nextManeuver):
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns) if phone else None
-    target = turn_speed(instruction, max(minimum, 0.), slowdown_percent, traveled=traveled, distance=distance)
+    target = turn_speed(instruction, max(minimum, 0.), slowdown_percent, traveled=traveled, distance=distance,
+                        blank_side=corolla)
     if target is not None and target + .25 < cruise_mps and (ceiling is None or target < ceiling):
       ceiling = target
+      if not corolla:
+        break
   return ceiling
 
 
-def matching_turn_signal(sm, now_ns: int, *, supported: bool) -> bool:
-  nav = current_instruction(sm, now_ns) if supported else None
+def matching_turn_signal(sm, now_ns: int, *, supported: bool, corolla: bool = False) -> bool:
+  nav = current_instruction(sm, now_ns, corolla=corolla) if supported else None
   if nav is None:
     return False
   cs, instruction = sm['carState'], nav.instruction
-  distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=True)
+  distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=corolla)
   return bool(turn_side(nav, instruction, cs) and within_turn_window(cs.vEgo, distance))
 
 
@@ -157,18 +173,19 @@ def in_signal_range(distance: float, v_ego: float) -> bool:
 
 def turn_cue(sm, CP, now_ns: int) -> str:
   """Display only: what route advice is doing or waiting for. Model turn support and stop holds are not visible here."""
-  nav = current_instruction(sm, now_ns)
+  corolla = corolla_routing(CP)
+  nav = current_instruction(sm, now_ns, corolla=corolla)
   if nav is None:
     return ''
   try:
     cs, cc, instruction = sm['carState'], sm['carControl'], nav.instruction
-    distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=True)
+    distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=corolla)
     if instruction.maneuverType == 'turn' and cc.latActive and not cs.standstill and in_signal_range(distance, cs.vEgo):
       side = turn_side(nav, instruction, cs)
       if side:
         if cs.leftBlindspot if side == 'left' else cs.rightBlindspot:
           return 'blindspot'
-        return 'assist' if turn_desire(sm, now_ns, log.Desire.none, supported=True) != log.Desire.none else 'ready'
+        return 'assist' if turn_desire(sm, now_ns, log.Desire.none, supported=True, corolla=corolla) != log.Desire.none else 'ready'
       modifier = instruction.maneuverModifier
       if cs.leftBlinker == cs.rightBlinker and (modifier in LEFT + RIGHT or (not modifier and is_phone_navigation(nav))):
         return 'signalLeft' if modifier in LEFT else 'signalRight' if modifier in RIGHT else 'signal'
@@ -187,6 +204,7 @@ class TurnIntent:
     from openpilot.starpilot.lateral.turn_initiation_preferences import TurnInitiationPreference
     self.guidance = TurnInitiationPreference(params) if params is not None else None
     self.steering_capable = steering_capable(cp)
+    self.corolla = corolla_routing(cp)
     self.signal_model = SignalTurnEvidence()
     self.automatic_turn_enabled = False
     self.signal_stop_hold = False
@@ -209,7 +227,7 @@ class TurnIntent:
       self.key = None
       self.stop_hold = self.signal_stop_hold = self.signal_stop_completed = False
       return current_desire
-    nav = current_instruction(sm, now_ns)
+    nav = current_instruction(sm, now_ns, corolla=self.corolla)
     key = (nav.sessionId, nav.startedMonoTime) if nav is not None else None
     if key != self.key:
       self.key, self.stop_hold, self.stop_completed = key, False, False
@@ -225,7 +243,7 @@ class TurnIntent:
     except (KeyError, AttributeError, TypeError):
       plan_valid = False
     if cs.standstill:
-      self.stop_hold, self.stop_completed = False, True
+      self.stop_hold, self.stop_completed = False, self.corolla
     elif cs.leftBlinker == cs.rightBlinker:
       self.stop_hold = False
     elif model_stop or (plan_valid and plan.shouldStop):
@@ -237,9 +255,9 @@ class TurnIntent:
       self.stop_completed = False
     if self.stop_hold or stop_ahead or not plan_valid:
       return current_desire
-    if waiting_for_lane and matching_turn_signal(sm, now_ns, supported=supported):
+    if waiting_for_lane and matching_turn_signal(sm, now_ns, supported=supported, corolla=self.corolla):
       return current_desire
-    selected = turn_desire(sm, now_ns, current_desire, supported=supported)
+    selected = turn_desire(sm, now_ns, current_desire, supported=supported, corolla=self.corolla)
     if selected != log.Desire.none:
       return selected
     return self.signal_desire(sm, now_ns, current_desire, supported=supported, model_stop=model_stop, stop_ahead=stop_ahead,

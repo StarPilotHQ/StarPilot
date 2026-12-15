@@ -331,3 +331,34 @@ def test_honda_descriptor_uses_next_turn_image_without_dimensions():
   session = Session(navigation=options)
   stream = ns.NavStatus.create(session, lambda *a, **k: None, feed=Feed())
   assert stream.image_size is None  # no invented size; semantic guidance is still sent
+
+
+@pytest.mark.parametrize('control', (False, True))
+def test_phone_distance_counts_down_once(monkeypatch, control):
+  from types import SimpleNamespace as NS
+  from openpilot.starpilot.navigation.wire import VERSION
+  now = 100_000_000_000
+  instruction = NS(text='Main Street', maneuverType='turn', maneuverModifier='left', distanceMeters=200.,
+                   remainingDistanceMeters=0., remainingDurationSeconds=0.)
+  nav = NS(version=VERSION, status='guiding', source='phone:iphoneGoogleMaps', totalsKnown=False, distanceKnown=True,
+           controlValid=control, frameMonoTime=now - 200_000_000, observationMonoTime=now - 2_000_000_000,
+           locationMonoTime=now - 1_000_000_000 if control else 0, instruction=instruction)
+
+  class SM:
+    logMonoTime = {'starpilotNavigation': now - 100_000_000}
+    valid = {'starpilotNavigation': True}
+    alive = {'carState': True}
+    def update(self, _): pass
+    def __getitem__(self, key): return NS(navigation=nav) if key == 'starpilotNavigation' else NS(vEgo=10.)
+
+  monkeypatch.setattr(ns.time, 'monotonic_ns', lambda: now)
+  monkeypatch.setattr('openpilot.common.params.Params.get_bool', lambda self, key, *a, **k: False)
+  feed = ns.NavFeed(read=lambda: None)
+  try:
+    feed._sm = SM()
+    assert feed._read_cereal()['distance'] == pytest.approx(190. if control else 198.)
+    instruction.distanceMeters = 10.
+    nav.frameMonoTime = nav.locationMonoTime = now - 6_500_000_000
+    assert feed._read_cereal() is None
+  finally:
+    feed.close()
