@@ -88,7 +88,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ioniq_5_hda1_ff = FirstOrderFilter(0.0, 0.20, self.dt, initialized=False) if hda1_camera else None
     self.ev6_ff = FirstOrderFilter(0., .16, self.dt, initialized=False) if self.ev6_hda2 else None
     self.ev6_ff_active = False
-    self.tucson_output = FirstOrderFilter(0., .12, self.dt, initialized=False) if self.profile == 'tucson_4th_gen' else None
+    self.tucson_output = FirstOrderFilter(0., .23, self.dt, initialized=False) if self.profile == 'tucson_4th_gen' else None
     self.tucson_output_active = False
 
   supported_cp = staticmethod(lambda cp: policy_for(cp) is not None)
@@ -314,9 +314,12 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         value *= 1.0 - .28 * speed_weight * turn_weight * error_weight
       if self.tucson_output_active and self.tucson_output is not None:
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
-        blend = .80 * np.interp(speed, (4., 10.), (0., 1.)) * np.interp(demand, (.8, 1.75), (1., 0.))
+        gradual_curve = np.interp(speed, (12., 18.), (0., .85)) * np.interp(abs(jerk), (.7, 1.5), (1., 0.))
+        blend = .92 * np.interp(speed, (3.5, 9.), (0., 1.)) * np.interp(demand, (.9, 1.75 + gradual_curve), (1., 0.))
         if blend > 0. and np.isfinite(value):
-          adjustment = float(np.clip(blend * (self.tucson_output.update(value) - value), -.16, .16))
+          adjustment = float(np.clip(blend * (self.tucson_output.update(value) - value), -.24, .24))
+          if adjustment * value > 0.:
+            adjustment *= np.interp(demand, (.55, 1.4), (1., 0.))
           output = value + adjustment
           return output if output * value > 0. else 0.
         self.tucson_output.initialized = False
