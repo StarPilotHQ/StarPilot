@@ -999,18 +999,21 @@ class CarState(CarStateBase):
     if gps is not None:
       pt_messages += [(name, float("nan")) for name in gps.messages]
 
-    pt_signals = None
+    pt_options = {}
+    cam_options = {}
     if hybrid is not None:
       # Keep message validation and timestamps for the inputs used by the hybrid.
-      pt_signals = {
+      pt_options["signals"] = {
         "BCMGeneralPlatformStatus": ("ParkBrakeSwActive",),
         "ECMEngineStatus": ("CruiseMainOn", "BrakePressed"),
         "ECMAcceleratorPos": ("BrakePedalPos",),
         "ESPStatus": ("TractionControlOn",),
       }
+      # Hybrid button edges come from raw CAN. Steering receipts still use loopback history.
+      pt_options["store_history"] = cam_options["store_history"] = False
 
     return {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0, signals=pt_signals),
-      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, 2),
+      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0, **pt_options),
+      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, 2, **cam_options),
       Bus.loopback: CANParser(DBC[CP.carFingerprint][Bus.pt], loopback_messages, 128),
     }
