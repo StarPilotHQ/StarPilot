@@ -80,7 +80,7 @@ class NativeDigitReaders:
     try:
       directory = str(runner.resolve().parent)
       env = dict(os.environ, LD_LIBRARY_PATH=directory, ADSP_LIBRARY_PATH=f'{directory};/;/dsp/cdsp')
-      self.process = subprocess.Popen([runner, '--driving', *models], stdin=child, stdout=child, env=env)
+      self.process = subprocess.Popen([runner, '--driving', *models], stdin=child.fileno(), stdout=child.fileno(), env=env)
       child.close()
       header = b'49152 19 1\n'
       received = bytearray(len(header))

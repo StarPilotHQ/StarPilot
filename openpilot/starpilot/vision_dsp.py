@@ -22,7 +22,7 @@ class ReplayNet:
         raise ValueError(f"Unexpected DLC digest for {model.name}")
     self.image_shape = tuple(image_shape)
     self.bgr_input = bgr_lut is not None
-    if self.bgr_input and (decoder is not None or self.image_shape != (1, 3, 256, 416) or
+    if bgr_lut is not None and (decoder is not None or self.image_shape != (1, 3, 256, 416) or
                            bgr_lut.shape != (256, 3) or bgr_lut.dtype != np.float32 or not np.isfinite(bgr_lut).all()):
       raise ValueError("Invalid native BGR input configuration")
     self.outputs = outputs
@@ -40,10 +40,10 @@ class ReplayNet:
         env = dict(os.environ, LD_LIBRARY_PATH=os.pathsep.join(filter(None, (stage, os.getenv("LD_LIBRARY_PATH")))),
                    ADSP_LIBRARY_PATH=f"{stage};/;/dsp/cdsp")
         command.insert(1, "--driving")
-      self.process = subprocess.Popen(command, stdin=child, stdout=child, env=env)
+      self.process = subprocess.Popen(command, stdin=child.fileno(), stdout=child.fileno(), env=env)
       child.close()
       startup_deadline = monotonic() + 10
-      if self.bgr_input:
+      if bgr_lut is not None:
         self._set_remaining_timeout(startup_deadline)
         self.socket.sendall(np.ascontiguousarray(bgr_lut, dtype='<f4'))
       header = bytearray()

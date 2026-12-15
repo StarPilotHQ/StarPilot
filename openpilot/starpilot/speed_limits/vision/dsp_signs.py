@@ -22,7 +22,7 @@ from openpilot.starpilot.speed_limits.vision.model import (
   DetectorProposal,
   VisionModelCore,
   _primary_regulatory_panel,
-  cv2,
+  require_cv2,
 )
 from openpilot.starpilot.speed_limits.vision.speed_face import MODEL_FILE, MODEL_SHA256, SpeedFaceVerifier
 from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignModelCore
@@ -63,16 +63,15 @@ class ProjectedDetector(VisionModelCore):
     self._speed_face_filter = SpeedFaceVerifier(self._verified_model_path(MODEL_FILE, MODEL_SHA256))
 
   def _load_detector_net(self):
+    cv2 = require_cv2()
     return cv2.dnn.readNetFromONNX(str(self._projection))
 
 
 class FrameNetworkCache:
   """Reuse outputs only for exact matching inputs during this frame's independent reads."""
 
-  def __init__(self, network, *, cache_all=False):
+  def __init__(self, network):
     self.network = network
-    self.cache_all = cache_all
-    self.outputs = getattr(network, 'outputs', None)
     self.results = {}
     self.image = None
 
@@ -82,14 +81,10 @@ class FrameNetworkCache:
   def forward(self, requested=None):
     if self.image is None:
       raise ValueError('Missing image for frame network')
-    effective = list(self.outputs) if self.cache_all else requested
-    key = self.image.shape, self.image.dtype, self.image.tobytes(), None if effective is None else tuple(effective)
+    key = self.image.shape, self.image.dtype, self.image.tobytes(), None if requested is None else tuple(requested)
     if key not in self.results:
       self.network.setInput(self.image)
-      self.results[key] = self.network.forward(effective)
-    if self.cache_all:
-      values = dict(zip(effective, self.results[key], strict=True))
-      return [values[name] for name in requested]
+      self.results[key] = self.network.forward(requested)
     return self.results[key]
 
 
@@ -170,8 +165,13 @@ class SelectiveSignals:
       self._speed_cpu.temporal_tracking_enabled = True
       self._joint.classifier_net = self._speed_cpu.classifier_net = reader
       self._joint.classifier_logits_layer = self._speed_cpu.classifier_logits_layer = 'digit_scores'
-      self._joint._speed_face_filter.net = self._speed_cpu._speed_face_filter.net = face
-      self._joint._stop_face_filter.net = self._stop_screen._stop_face_filter.net = self._stop_cpu._stop_face_filter.net = face
+      joint_speed, joint_stop = self._joint._speed_face_filter, self._joint._stop_face_filter
+      stop_screen, stop_cpu = self._stop_screen._stop_face_filter, self._stop_cpu._stop_face_filter
+      if joint_speed is None or joint_stop is None or stop_screen is None or stop_cpu is None:
+        raise RuntimeError('DSP vision requires the speed and stop face filters')
+      joint_speed.net = self._speed_cpu._speed_face_filter.net = face
+      joint_stop.net = stop_screen.net = stop_cpu.net = face
+      cv2 = require_cv2()
       self._plate_contrast = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(12, 8))
     except BaseException:
       self.close()
@@ -444,6 +444,7 @@ class SelectiveSignals:
     panel = _primary_regulatory_panel(crop)
     if min(panel.shape[:2]) < 24:
       return []
+    cv2 = require_cv2()
     gray = cv2.cvtColor(cv2.resize(panel, (96, 112), interpolation=cv2.INTER_LINEAR), cv2.COLOR_BGR2GRAY)[6:106, 6:90]
     low, high = np.quantile(gray, (0.11, 0.88))
     if high - low < 26:
@@ -494,6 +495,7 @@ class SelectiveSignals:
     height, width = crop.shape[:2]
     if width < 24 or height < 32 or not 1.10 * width <= height <= 2.45 * width:
       return False
+    cv2 = require_cv2()
     gray = cv2.cvtColor(cv2.resize(crop, (80, 96), interpolation=cv2.INTER_LINEAR), cv2.COLOR_BGR2GRAY)
     low, high = np.quantile(gray[4:92, 7:73], (0.13, 0.84))
     if high - low < 23:
@@ -548,6 +550,7 @@ class SelectiveSignals:
     core = image[y + dy : bottom - dy, x + dx : right - dx]
     if not core.size:
       return False
+    cv2 = require_cv2()
     hue, saturation, value = cv2.split(cv2.cvtColor(core, cv2.COLOR_BGR2HSV))
     amber = (hue >= 12) & (hue <= 35) & (saturation >= 105) & (value >= 35)
     return amber.mean() >= minimum
@@ -707,6 +710,7 @@ class SelectiveSignals:
     window = image[top:stop_y, left:stop_x]
     if min(window.shape[:2]) < 18:
       return box
+    cv2 = require_cv2()
     gray = cv2.cvtColor(window, cv2.COLOR_BGR2GRAY)
     enlarged = cv2.resize(gray, (0, 0), fx=2, fy=2, interpolation=cv2.INTER_LINEAR)
     blurred = cv2.GaussianBlur(enlarged, (3, 3), 0)
@@ -879,6 +883,7 @@ class SelectiveSignals:
     height, width = crop.shape[:2]
     if min(height, width) < 20:
       return None
+    cv2 = require_cv2()
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8))
@@ -910,6 +915,7 @@ class SelectiveSignals:
 
   @staticmethod
   def _brighten_isolated_panel(crop):
+    cv2 = require_cv2()
     level = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     h, w = level.shape
     low, high = np.quantile(level[h // 5 : 4 * h // 5, w // 5 : 4 * w // 5], [0.12, 0.88])
@@ -992,6 +998,7 @@ class SelectiveSignals:
       x1, y1, x2, y2 = x1 - left, y1 - top, x2 - left, y2 - top
     size = core.detector_input_size
     letterbox, ratio, px, py = core._letterbox(image, shape=(size, size))
+    cv2 = require_cv2()
     rgb = cv2.dnn.blobFromImage(letterbox, scalefactor=1 / 255.0, size=(size, size), swapRB=True)
     detector_box = np.asarray((x1 * ratio + px, y1 * ratio + py, x2 * ratio + px, y2 * ratio + py), dtype=np.float32)
     candidate = (score, 0, bbox)
@@ -1059,6 +1066,7 @@ class SelectiveSignals:
     surround = np.concatenate((image[top:bottom, left:x1], image[top:bottom, x2:right]), axis=1)
     if not face.size or not surround.size:
       return False
+    cv2 = require_cv2()
     hue, sat, val = cv2.split(cv2.cvtColor(face, cv2.COLOR_BGR2HSV))
     amber = (hue >= 12) & (hue <= 35) & (sat >= 105) & (val >= 35)
     if amber.mean() < 0.65:
@@ -1106,8 +1114,11 @@ class SelectiveSignals:
       y2 = y1 + round(0.52 * height)
     patch = image[y1:y2, x1:x2]
     rgb, _, _, _ = self._joint._letterbox(patch, shape=(64, 64))
+    cv2 = require_cv2()
     tensor = cv2.dnn.blobFromImage(rgb, scalefactor=1 / 255.0, size=(64, 64), swapRB=True)
-    net = self._joint._speed_face_filter.net
+    face = self._joint._speed_face_filter
+    if face is None or (net := face.net) is None:
+      raise RuntimeError('DSP vision requires the speed face filter')
     net.setInput(tensor)
     (score,) = net.forward(['header_speed_logit' if header else 'marker_speed_logit'])
     if score.shape != (1, 1) or not np.isfinite(score).all():
@@ -1147,6 +1158,7 @@ class SelectiveSignals:
     surround = np.concatenate((image[top:end, max(0, x - margin) : x], image[top:end, right : right + margin]), axis=1)
     if not surround.size:
       return False
+    cv2 = require_cv2()
     gray = cv2.cvtColor(surround, cv2.COLOR_BGR2GRAY)
     return (gray >= 45).mean() >= minimum
 
@@ -1178,6 +1190,7 @@ class SelectiveSignals:
       if self._joint._is_yellow_advisory(image[y:bottom, x:right], include_dim=True):
         return True
       if proposal.confidence >= 0.72 and regulatory <= 0.74 * proposal.confidence:
+        cv2 = require_cv2()
         hue, saturation, value = cv2.split(cv2.cvtColor(image[y:bottom, x:right], cv2.COLOR_BGR2HSV))
         if ((hue >= 12) & (hue <= 35) & (saturation >= 105) & (value >= 35)).mean() >= 0.34:
           return True
@@ -1337,6 +1350,7 @@ class SelectiveSignals:
     if cache is not None and key in cache:
       contrast = cache[key]
     else:
+      cv2 = require_cv2()
       contrast = cv2.cvtColor(image, cv2.COLOR_BGR2YCrCb)
       contrast[:, :, 0] = self._plate_contrast.apply(contrast[:, :, 0])
       contrast = cv2.cvtColor(contrast, cv2.COLOR_YCrCb2BGR)
