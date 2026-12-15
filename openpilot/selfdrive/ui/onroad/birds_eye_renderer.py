@@ -400,6 +400,7 @@ HORIZON = (22, 26, 34)
 ROAD = (54, 57, 66)                   # the road surface between the edges
 PANEL_FILL = (20, 21, 22, 235)
 PANEL_RADIUS = 28                     # px, the overlay panel's corner radius
+LINE_CAMERA_FLOOR = 24.0  # m: paint on the map street reaches at least this far
 LINE_ALPHA_STEP = 0.1                 # each line's soft end: strips within +/-5 % of a linear fade
 FILL_EASE_GAIN = 0.85  # how much sooner the model's extra road fill shows while it fades in
 ROAD_ALPHA_STEP = 0.1                # the road fill's: finer, a wide surface shows the steps
@@ -2870,6 +2871,12 @@ class BirdsEyeRenderer(Widget):
       half = np.maximum(width_m[:, None], min_px[:, None] * bem.meters_per_pixel(xs, reference.view)[None, :]) / 2
       left, right = bem.ribbon_sides(centre, half, ok)
       groups = self._fade_groups('line_fade', bem.taper(xs, end, fade), LINE_ALPHA_STEP)
+      limit = max(LINE_CAMERA_FLOOR, scene.draw_distance)
+      if self._street_base(scene) and fade > 0. and limit < end and ok.all():
+        # On the map street the paint ends with what the camera can see, not the far end of the road.
+        last = max(0, int(np.searchsorted(xs, limit, side='right')) - 1)
+        index = np.linspace(0, last, xs.size, dtype=np.intp)
+        left, right = left[:, index], right[:, index]
       for k, i in enumerate(members):
         sides[i] = (left[k], right[k], ok[k], groups)
     line_ops: list = []
