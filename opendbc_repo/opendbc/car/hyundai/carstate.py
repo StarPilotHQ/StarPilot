@@ -792,6 +792,7 @@ class CarState(CarStateBase):
       msgs.append(("CRUISE_BUTTONS_ALT", math.nan))
     cam_msgs.append(("ADAS_0x380", math.nan))
     pt_signals = None
+    cam_signals = None
     if ev6_eligible(CP) and CP.openpilotLongitudinalControl and not CP.pcmCruise and CP.safetyConfigs[-1].safetyParam in (0x15, 0x815):
       pt_signals = {
         "ACCELERATOR": ("ACCELERATOR_PEDAL", "GEAR"),
@@ -816,10 +817,21 @@ class CarState(CarStateBase):
         "TCS": ("DriverBraking", "ACCEnable", "ACC_REQ"),
         "WHEEL_SPEEDS": ("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"),
       }
+      if (CP.openpilotLongitudinalControl and not CP.pcmCruise and len(CP.safetyConfigs) == 1 and
+          CP.safetyConfigs[0].safetyParam == 0x0C0E and not CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
+        pt_signals.update({
+          "ACCELERATOR_ALT": ("ACCELERATOR_PEDAL",),
+          "ADAS_CMD_50_50ms": ("BCW_LtIndSta", "BCW_RtIndSta"),
+          "CRUISE_BUTTONS_ALT": ("DISTANCE_UNIT",),
+        })
+        cam_signals = {
+          "ADAS_0x380": ("STOP_SIGN",),
+          "FR_CMR_02_100ms": ("ISLW_SpdCluMainDis", "ISLW_SysSta"),
+        }
     return {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN, signals=pt_signals),
       # Native CANParser accepts NaN to subscribe without a CAN-valid frequency gate.
-      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, CanBus(CP).CAM),
+      Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, CanBus(CP).CAM, signals=cam_signals),
     }
 
   def get_can_parsers(self, CP):
