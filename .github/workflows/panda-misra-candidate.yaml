@@ -6,6 +6,9 @@ on:
     - .github/workflows/panda-misra-candidate.yaml
     - tools/ci/qualification/panda_misra.patch
   workflow_dispatch:
+concurrency:
+  group: panda-misra-candidate-testing
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -25,7 +28,7 @@ jobs:
     - run: ./tools/op.sh setup
     - name: Verify and apply candidate in the runner only
       run: |
-        echo 'f8d3f22e56bbe86979d8b24f439d72059e4abe872b00b05f24a49327796308bd  tools/ci/qualification/panda_misra.patch' | sha256sum --check
+        echo '4fb9c7f66d5774e57360662e4f69afe0ed9f862d7d0b993ec840376ddad493ff  tools/ci/qualification/panda_misra.patch' | sha256sum --check
         git apply --check tools/ci/qualification/panda_misra.patch
         git apply tools/ci/qualification/panda_misra.patch
     - name: Run unchanged safety qualification gate
@@ -50,7 +53,7 @@ jobs:
     - run: ./tools/op.sh setup
     - name: Verify and apply candidate in the runner only
       run: |
-        echo 'f8d3f22e56bbe86979d8b24f439d72059e4abe872b00b05f24a49327796308bd  tools/ci/qualification/panda_misra.patch' | sha256sum --check
+        echo '4fb9c7f66d5774e57360662e4f69afe0ed9f862d7d0b993ec840376ddad493ff  tools/ci/qualification/panda_misra.patch' | sha256sum --check
         git apply --check tools/ci/qualification/panda_misra.patch
         git apply tools/ci/qualification/panda_misra.patch
     - name: Rebuild the tracked firmware inventory

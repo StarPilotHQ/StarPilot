@@ -253,12 +253,16 @@
  #endif
 --- a/opendbc_repo/opendbc/safety/modes/tesla_preap.h
 +++ b/opendbc_repo/opendbc/safety/modes/tesla_preap.h
-@@ -338,7 +338,7 @@
+@@ -336,9 +336,11 @@
+       (!tesla_preap_no_pedal_acc || (!tesla_preap_stock_cruise && !gas_pressed && tesla_preap_stock_acc_armed &&
+         (safety_get_ts_elapsed(microsecond_timer_get(), tesla_preap_stock_pull_ts) <= 500000U)));
      const bool speed_button = (lever == 4) || (lever == 8) || (lever == 16) || (lever == 32);
++    const float vehicle_speed_mps = (float)vehicle_speed.values[0] / VEHICLE_SPEED_FACTOR;
++    const float min_speed_change_mps = 17.1F * 0.44704F;
      const bool speed_change = tesla_preap_no_pedal_acc && tesla_preap_stock_acc_current() && speed_button &&
        !gas_pressed && controls_allowed && longitudinal_controls_allowed() &&
 -      ((float)vehicle_speed.values[0] / VEHICLE_SPEED_FACTOR >= 17.1F * 0.44704F);
-+      ((float)vehicle_speed.values[0] / VEHICLE_SPEED_FACTOR >= (17.1F * 0.44704F));
++      (vehicle_speed_mps >= min_speed_change_mps);
      const uint32_t now = microsecond_timer_get();
      const bool speed_spacing = !tesla_preap_no_pedal_acc || !speed_button || !tesla_preap_speed_tx_seen ||
        (safety_get_ts_elapsed(now, tesla_preap_speed_tx_ts) >= 300000U);
