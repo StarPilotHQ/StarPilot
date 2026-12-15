@@ -2567,7 +2567,8 @@ class BirdsEyeRenderer(Widget):
       'road', (scene.grid, scene.path, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds,
                *scene.lane_ystds, *scene.edge_ystds), (reach, share, self._road_shoulder, self._fill_width, self._fill_amount))
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
-           scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None, *eased, share)
+           scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None,
+           self._map_vis > 0.0, *eased, share)
     def build():
       self._road_shown = ((scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds),
                           len(scene.lanes), len(scene.edges), len(scene.lane_ystds), self.clock())
@@ -2655,7 +2656,7 @@ class BirdsEyeRenderer(Widget):
       return []
     stds = self._ystds(scene.lane_ystds, len(scene.lanes))
     left, right = scene.lanes[visible[0]], scene.lanes[visible[-1]]
-    if len(scene.edges) == 2 and len(scene.edge_stds) >= 2:  # a lane the model sees the road edge beside is road too
+    if self._map_vis <= 0.0 and len(scene.edges) == 2 and len(scene.edge_stds) >= 2:  # a lane the model sees the road edge beside is road too
       near = self._edge_lane(left - scene.edges[0], scene.edge_stds[0])
       far = self._edge_lane(scene.edges[1] - right, scene.edge_stds[1])
       if near.any():

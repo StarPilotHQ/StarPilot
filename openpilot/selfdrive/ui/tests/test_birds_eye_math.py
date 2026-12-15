@@ -1240,3 +1240,17 @@ def test_a_turn_outlasts_one_odd_model_frame():
   view.clock = lambda: 105.0
   view.ingest(straight, None, None)
   assert not view.scene.path_turn
+
+
+def test_the_edge_lane_fill_waits_for_the_map_to_be_hidden():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer
+  view = BirdsEyeRenderer(text=SimpleNamespace(measure=lambda text, size: (10.0, 10.0), draw=lambda *args: None))
+  view.ingest(_model(), None, None)
+  scene = view.scene
+  scene.lane_probs = np.array([0.9, 0.9, 0.9, 0.0])
+  scene.lanes = [np.full_like(scene.grid, y) for y in (-1.9, -1.9, 1.9, 5.4)]
+  scene.edge_stds = np.array([0.3, 0.8])
+  scene.edges = [np.full_like(scene.grid, -6.0), np.full_like(scene.grid, 5.3)]
+  view._map_vis = 1.0
+  (left, _), _ = view._road_pair(scene)
+  assert np.allclose(left, -1.9), 'with the map shown the lane lines still set the fill'
