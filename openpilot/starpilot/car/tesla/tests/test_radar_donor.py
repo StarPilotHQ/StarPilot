@@ -233,7 +233,7 @@ class TestRuntime:
     card, sm = card_for(params, 18)
     runtime.install(card, settings)
     sm._engaged = True
-    sm.panda(10)
+    sm.panda(18)
     assert all(runtime.extend(card.CI, []) == [] for _ in range(50))
     sm._engaged = False
     sm.panda(18, controls_allowed=True)

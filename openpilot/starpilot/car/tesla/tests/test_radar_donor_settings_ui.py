@@ -98,9 +98,9 @@ def test_read_request_and_status(radar_on):
   assert saved.get_bool(READ_VIN_KEY) and saved.get("TeslaPreAPRadarVinReadStatus") is None
   # This start's word has no bit 16: the read waits for the next start, which then has it.
   assert rows(feature)[READ_VIN].value == "Waiting for the next car start"
-  assert radar_word(read_radar_settings(saved)) == 10
+  assert radar_word(read_radar_settings(saved)) == 18
   cp = device_cp()
-  cp.safetyConfigs[0].safetyParam = 10
+  cp.safetyConfigs[0].safetyParam = 18
   assert {r.key: r for r in owner(saved, cp).preap_radar.rows()}[READ_VIN].value == "Requested"
   saved.put("TeslaPreAPRadarVinReadStatus", "reading", block=True)
   assert {r.key: r for r in owner(saved, cp).preap_radar.rows()}[READ_VIN].value == "Reading"

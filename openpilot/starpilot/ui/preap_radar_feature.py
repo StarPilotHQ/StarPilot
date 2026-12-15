@@ -5,7 +5,7 @@ startup (`pedal_preferences.read_pedal_settings`, `radar_settings.read_radar_set
 read live by a controller. Shown for this car whatever the last startup decided (dashcam-only, fixed vehicle selection,
 stock or pedal profile), so a refused setup can be repaired on the device.
 """
-from opendbc.car.tesla.preap.constants import PEDAL_WORDS
+from opendbc.car.tesla.preap.constants import HOST_RADAR_CONFIG, NO_PEDAL_ACC_WORDS, PEDAL_WORDS
 from opendbc.car.tesla.values import CAR
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
@@ -35,7 +35,9 @@ READ_REQUESTED = "Requested"
 MAIN_PAGE, PEDAL_PAGE, RADAR_PAGE = "vehicle", "vehicle/pedal", "vehicle/radar"
 PAGES = (MAIN_PAGE, PEDAL_PAGE, RADAR_PAGE)
 PAGE_TITLES = {PEDAL_PAGE: "Pedal setup", RADAR_PAGE: "Bosch Radar"}
-MAIN_KEYS = (STATUS, PEDAL_STATUS, ENABLED, CALIBRATE)
+# Upstream's pedal-less ACC (stock-cruise regen only, no interceptor): a plain on/off that Galaxy may change too.
+NO_PEDAL_ACC_KEY = "NAPNoPedalACCEnabled"
+MAIN_KEYS = (STATUS, PEDAL_STATUS, ENABLED, CALIBRATE, NO_PEDAL_ACC_KEY)
 PEDAL_KEYS = (BUS, ADAPTIVE, CALIBRATION)
 # The radar page lists its rows in this order; RADAR_SETUP_KEYS are shown only while the radar is on or a saved value
 # needs repair.
@@ -49,7 +51,7 @@ ACTION_KEYS = frozenset((CALIBRATE, DONOR_VIN, READ_VIN, LIVE_RADAR))
 # values and can only clear them ("Not set"). BogPilot's "Calibrate Pedal" row opens its guided calibration
 # (preap_pedal_cal.py, on the device screen only); it is a button, never a settings write.
 KEYS = frozenset(("preap_radar:mode", "preap_radar:offset", UPSIDE_DOWN_KEY, DONOR_KEY, EPAS_KEY, IGNORE_HW_FAIL_KEY, ENABLED, BUS,
-                  CALIBRATION, ADAPTIVE))
+                  CALIBRATION, ADAPTIVE, NO_PEDAL_ACC_KEY))
 # Written only from the device screen, never through the Galaxy network UI (NAP sunnylink write_policy.py: "Local UI
 # remains the only writer for hardware/calibration"). Galaxy shows them read-only and refuses them on confirm.
 DEVICE_ONLY = frozenset(("preap_radar:mode", "preap_radar:offset", UPSIDE_DOWN_KEY, DONOR_KEY, EPAS_KEY, DONOR_VIN, READ_VIN,
@@ -131,7 +133,16 @@ class PreAPRadarFeature:
     rows = [self._status_row(cp, pedal, radar, common)]
     rows += self._radar_rows(radar, allowed, common, cp)
     rows += self._pedal_rows(allowed, common)
+    rows += self._no_pedal_acc_rows(pedal, allowed, common)
     return rows
+
+  def _no_pedal_acc_rows(self, pedal, allowed, common):
+    toggle, readable = self._saved(NO_PEDAL_ACC_KEY, 8)
+    if not (pedal.valid and not pedal.enabled and readable and toggle in (None, b"0", b"1")):
+      return []
+    return [FeatureRow(NO_PEDAL_ACC_KEY, "Pedal-less Adaptive Cruise", "On" if toggle == b"1" else "Off", toggle,
+                       choices=("Off", "On"), available=allowed, level=SettingLevel.SIMPLE,
+                       reason="Pre-AP only. Regen slowing only. Driver handles braking. Applies after restart.", **common)]
 
   def page_rows(self, page):
     """The rows shown on one page (rows() keeps every row, so writes are found whichever page shows them)."""
@@ -168,6 +179,8 @@ class PreAPRadarFeature:
       reason = REASONS.get(code, PEDAL_REASON if not pedal.valid else REASONS["not_admitted"])
     elif len(cp.safetyConfigs) and int(cp.safetyConfigs[0].safetyParam) in PEDAL_WORDS:
       value, reason = "Pedal cruise", "openpilot steers and drives the pedal interceptor."
+    elif len(cp.safetyConfigs) and int(cp.safetyConfigs[0].safetyParam) in NO_PEDAL_ACC_WORDS:
+      value, reason = "Pedal-less ACC", "openpilot steers and slows with regen through the car's cruise; the driver brakes."
     else:
       value, reason = "Steering, stock cruise", "openpilot steers; speed stays with the car's own cruise."
     return FeatureRow(STATUS, "Pre-AP status", value, reason=reason, **common)
@@ -184,7 +197,7 @@ class PreAPRadarFeature:
     text = READ_STATUS.get(status.decode("ascii", "ignore"), "") if status_ok and status is not None else ""
     if saved.read_requested and text not in (READ_STATUS["reading"], READ_STATUS["wait_park"]):
       word = int(cp.safetyConfigs[0].safetyParam) if len(cp.safetyConfigs) else 0
-      text = READ_REQUESTED if word & 8 else READ_WAITING
+      text = READ_REQUESTED if word & HOST_RADAR_CONFIG else READ_WAITING
     return text
 
   def _radar_rows(self, saved, allowed, common, cp):
@@ -313,14 +326,6 @@ class PreAPRadarFeature:
                           authorized=authorized, temp_prefix=".preap-setup-")
     return result.committed and result.verified
 
-    pedal = read_pedal_settings(owner.params)
-    toggle, readable = read_saved(owner.params, NO_PEDAL_ACC_KEY, 8)
-    if pedal.valid and not pedal.enabled and readable and toggle in (None, b"0", b"1"):
-      rows.append(FeatureRow(NO_PEDAL_ACC_KEY, "Pedal-less Adaptive Cruise", "On" if toggle == b"1" else "Off", toggle,
-        choices=("Off", "On"), available=allowed, capability=capable, vehicle_fingerprint=owner.vehicle_fingerprint(),
-        reason="Pre-AP only. Regen slowing only. Driver handles braking. Applies after restart.", level=SettingLevel.SIMPLE))
-    return rows
-
   def apply(self, request):
     if request.key not in KEYS or request.related_source is not None or request.direction or request.display_unit:
       return False
@@ -344,7 +349,7 @@ class PreAPRadarFeature:
         labels = DONOR_TYPES if request.key == DONOR_KEY else EPAS_TYPES
         value = next((k for k, label in labels.items() if label == request.value), None)
         return value is not None and self._write(request.key, str(value).encode(), 8, authorized)
-      if request.key in (UPSIDE_DOWN_KEY, IGNORE_HW_FAIL_KEY, ENABLED, ADAPTIVE):
+      if request.key in (UPSIDE_DOWN_KEY, IGNORE_HW_FAIL_KEY, ENABLED, ADAPTIVE, NO_PEDAL_ACC_KEY):
         if request.value not in ("Off", "On"):
           return False
         return self._write(request.key, b"1" if request.value == "On" else b"0", 8, authorized)
