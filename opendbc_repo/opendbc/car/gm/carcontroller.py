@@ -412,7 +412,7 @@ class CarController(CarControllerBase):
               (not stock_acc or CS.out.cruiseState.available))
     return active, owner_clear, in_regen_gear
 
-  def update_bolt_paddle(self, commanded_accel, measured_accel, speed, active):
+  def update_bolt_paddle(self, commanded_accel, measured_accel, speed, active, *, open_road_stop=False):
     self.bolt_paddle_switched = False
     if not active:
       self.bolt_regen_hold = False
@@ -439,21 +439,27 @@ class CarController(CarControllerBase):
     # Existing deceleration during a gentle low-speed approach is not a request for more regen.
     gentle_pedal_stop = (2.68 < speed <= 4.0 and commanded_accel > -0.40 and self.maneuver_paddle_mode == "auto" and
                          self.CP.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(self.CP))
-    if self.bolt_regen_hold or commanded_accel <= press_cmd or (measured_accel <= press_measured and not gentle_pedal_stop):
+    # Ease automatic paddle regen when the car is already slowing faster than requested.
+    ease_paddle = (open_road_stop and 2.68 < speed <= 4.5 and commanded_accel >= -0.75 and
+                   measured_accel <= commanded_accel - 0.6 and self.maneuver_paddle_mode == "auto" and
+                   self.CP.carFingerprint in NO_ACC_BOLT_CAR and is_bolt_pedal_profile(self.CP))
+    if ease_paddle:
+      self.regen_press_count = 0
+    elif self.bolt_regen_hold or commanded_accel <= press_cmd or (measured_accel <= press_measured and not gentle_pedal_stop):
       self.regen_press_count += 1
     else:
       self.regen_press_count = max(self.regen_press_count - 1, 0)
-    if not self.bolt_regen_hold and commanded_accel >= release_cmd and measured_accel >= release_measured:
+    if ease_paddle or (not self.bolt_regen_hold and commanded_accel >= release_cmd and measured_accel >= release_measured):
       self.regen_release_count += 1
     else:
       self.regen_release_count = max(self.regen_release_count - 1, 0)
-    if self.bolt_regen_hold and commanded_accel <= press_cmd - 0.30:
+    if not ease_paddle and self.bolt_regen_hold and commanded_accel <= press_cmd - 0.30:
       self.regen_press_count = max(self.regen_press_count, press_frames)
     self.regen_min_on_frames = max(self.regen_min_on_frames - 1, 0)
     self.regen_min_off_frames = max(self.regen_min_off_frames - 1, 0)
     selected_before = self.regen_paddle_pressed
     if self.regen_paddle_pressed:
-      if self.regen_min_on_frames == 0 and self.regen_release_count >= release_frames:
+      if self.regen_min_on_frames == 0 and self.regen_release_count >= (press_frames if ease_paddle else release_frames):
         self.regen_paddle_pressed = False
         self.regen_min_off_frames = min_off
         self.regen_release_count = 0
@@ -898,7 +904,8 @@ class CarController(CarControllerBase):
                       CS.out.vEgo < .25 and actuators.longControlState == LongCtrlState.stopping and
                       not CC.cruiseControl.resume)
         paddle_pressed = False if fixed_stop else self.update_bolt_paddle(
-          actuators.accel, CS.out.aEgo, CS.out.vEgo, active and in_regen_gear)
+          actuators.accel, CS.out.aEgo, CS.out.vEgo, active and in_regen_gear,
+          open_road_stop=actuators.longControlState == LongCtrlState.stopping and not CC.hudControl.leadVisible)
         paddle_switched = False if fixed_stop else self.bolt_paddle_switched
         if fixed_stop:
           pass
