@@ -92,6 +92,24 @@ class _Raw:
 _raw = _Raw(native_library_path)
 
 
+def _bind_draw_ops():
+  """The C op replayer, bound to this library's strip, fan, colour and vertex calls; None where it is not built."""
+  try:
+    from openpilot.starpilot.ui.native import _draw_ops
+  except ImportError:
+    return None
+  points, colour = (ctypes.c_float * 2)(), _CColor(1, 2, 3, 4)
+  if _draw_ops.address(points) != ctypes.addressof(points) or _draw_ops.address(colour) != ctypes.addressof(colour):
+    return None
+  at = [ctypes.cast(f, ctypes.c_void_p).value for f in (_raw.DrawTriangleStrip, _raw.DrawTriangleFan, _raw.rlColor4ub, _raw.rlVertex2f)]
+  _draw_ops.bind(_raw.DrawTriangleStrip, at[0], _raw.DrawTriangleFan, at[1], _raw.rlColor4ub, at[2], _raw.rlVertex2f, at[3],
+                 _CColor, ctypes.Array)
+  return _draw_ops
+
+
+_draw_ops = _bind_draw_ops()
+
+
 def _mesh_bounds(positions: np.ndarray) -> np.ndarray:
   """Eight homogeneous corners enclosing every vertex in a tile, including roof heights."""
   lo, hi = positions.min(axis=0), positions.max(axis=0)
@@ -1157,7 +1175,10 @@ def _keep(*_args) -> None:
 
 def _run(ops) -> None:
   if ops:
-    any(starmap(_call, ops))  # every call returns None, so any() just drains the iterator in C
+    if _draw_ops is not None and type(ops) is list:
+      _draw_ops.run(ops)
+    else:
+      any(starmap(_call, ops))  # every call returns None, so any() just drains the iterator in C
 
 
 # Per-vertex quads, kept for the path's per-row colour modes only. Each quad is color0, vertex0, vertex1, color1,
@@ -1194,7 +1215,10 @@ def _emit(*layers: Layer) -> None:
   _raw.rlSetTexture(_raw.rlGetTextureIdDefault())
   _raw.rlBegin(rl.RL_QUADS)
   for layer in layers:
-    any(starmap(_call, layer))
+    if _draw_ops is not None and type(layer) is list:
+      _draw_ops.emit(layer)
+    else:
+      any(starmap(_call, layer))
   _raw.rlEnd()
   _raw.rlSetTexture(0)
 

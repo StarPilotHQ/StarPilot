@@ -24,3 +24,6 @@ native.Program('_raylib_extra.so', ['raylib_extra.cc', combined])
 ribbon = envCython.Clone()
 ribbon.Append(CCFLAGS=['-fno-fast-math', '-ffp-contract=off'])
 ribbon.Program('_ribbon.so', '_ribbon.pyx', LIBS=[])
+
+draw_ops = envCython.Clone()
+draw_ops.Program('_draw_ops.so', '_draw_ops.pyx', LIBS=[])
