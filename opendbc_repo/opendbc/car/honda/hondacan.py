@@ -258,5 +258,5 @@ def honda_checksum(address: int, sig, d: bytearray) -> int:
     s += (x & 0xF) + (x >> 4)
   s = 8 - s
   if extended:
-    s += 3
+    s += 10 if address in (0x6CD5554, 0x6CD5557, 0xF31AA54) else 3
   return s & 0xF
