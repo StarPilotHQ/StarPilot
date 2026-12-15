@@ -13,6 +13,7 @@ from openpilot.starpilot.common.car_control_config import (DEFAULT_BINDINGS, FIX
 from openpilot.starpilot.favorites.actions import BOOKMARK, CYCLE_PERSONALITY
 from openpilot.starpilot.tests.port_settings_fixture import Saved, request
 from openpilot.starpilot.tests.tesla_set_speed_fixture import switch, tesla
+from openpilot.starpilot.ui.feature_settings_state import row_change, row_default, row_request
 from openpilot.starpilot.ui.tesla_controls_feature import (AOL_ACTION, AOL_KEY, AOL_NOTE, AOL_PENDING, KEYS, OPTIONS, PREFIX, SCREEN_HELP,
                                                            SET_SPEED_NEEDS, STALK_SECTION, STALK_SECTION_STOCK, TESLA_INPUTS, WHEEL_SECTION,
                                                            WHEEL_SECTION_STOCK, TeslaControlsFeature)
@@ -46,7 +47,7 @@ class Rig:
     return next(row for row in self.feature.rows() if row.key == key)
 
   def choose(self, key, value):
-    return self.feature.apply(request(self.row(key), value))
+    return self.feature.apply(row_request(self.row(key), value))
 
   def document(self):
     return json.loads((self.params.path / PARAM).read_bytes())
@@ -124,6 +125,21 @@ def test_the_comma_set_speed_steps_are_not_choices(rig):
   for value in ('Increase Comma Set Speed', 'Decrease Comma Set Speed'):
     assert not rig.choose(LEFT, value)
   assert rig.saved(PARAM) is None
+
+
+def test_retired_action_can_be_cleared_from_the_native_controls(rig):
+  old = {'key': 'NostalgiaMode', 'value': None, 'label': 'Toggle NostalgiaMode'}
+  saved = {'version': 1, 'vehicle': 'TESLA_MODEL_3', 'bindings': {'right_wheel_right': old}}
+  rig.params.put(PARAM, json.dumps(saved).encode(), block=True)
+  right = PREFIX + 'right_wheel_right'
+  row = rig.row(right)
+  assert old['label'] not in row.choices and row.value == 'Saved action no longer available'
+  assert rig.document() == saved
+  repair = row_change(row)
+  assert repair is not None and repair.value == 'Unassigned' and rig.feature.apply(repair)
+  assert rig.row(right).value == 'Unassigned'
+  assert rig.feature.apply(row_default(rig.row(right)))
+  assert rig.row(right).value == 'Cycle Driving Personality'
 
 
 @pytest.mark.parametrize('saved', [SPEED_UP, SPEED_DOWN, BOOKMARK])
@@ -243,6 +259,13 @@ def test_set_speed_to_says_when_it_needs_the_switch(tmp_path, selected, comma):
   assert (SET_SPEED_NEEDS in rig.row(LEFT).reason) is (not selected), 'the note follows the switch at once'
 
 
+def test_saved_speed_explains_a_missing_cable_too(rig):
+  assert rig.choose(LEFT, 'Set Speed To')
+  rig.cp = tesla(cable=False)
+  speed = rig.row(LEFT + ':speed')
+  assert not speed.available and CABLE_MISSING in speed.reason
+
+
 def test_a_speed_cannot_be_set_on_a_control_that_is_not_on_set_speed_to(rig):
   assert rig.choose(LEFT, 'Set Speed To')
   speed = request(rig.row(LEFT + ':speed'), '50')
@@ -299,6 +322,33 @@ def test_the_tap_shows_its_saved_switch(rig):
   assert rig.row(SCREEN).value == AOL_ACTION
   rig.params.put(AOL_KEY, b'0', block=True)
   assert rig.row(SCREEN).value == 'Unassigned'
+
+
+def test_invalid_tap_switch_blocks_only_the_tap(rig):
+  rig.params.put(AOL_KEY, b'bad', block=True)
+  assert not rig.row(SCREEN).available and not rig.choose(SCREEN, 'Bookmark')
+  assert rig.saved(PARAM) is None and rig.saved(AOL_KEY) == b'bad'
+  assert rig.choose(LEFT, 'Bookmark')
+
+
+def test_tap_reset_rechecks_the_separate_saved_switch(rig):
+  assert rig.choose(SCREEN, 'Bookmark')
+  reset = row_default(rig.row(SCREEN))
+  saved = rig.saved(PARAM)
+  rig.params.put(AOL_KEY, b'1', block=True)
+  assert not rig.feature.apply(reset)
+  assert rig.saved(PARAM) == saved
+
+
+def test_tap_does_not_offer_a_speed_for_a_dormant_assignment(rig):
+  assert rig.choose(SCREEN, 'Set Speed To')
+  saved = rig.saved(PARAM)
+  speed = row_change(rig.row(SCREEN + ':speed'))
+  rig.params.put(AOL_KEY, b'1', block=True)
+  assert rig.row(SCREEN).value == AOL_ACTION and SET_SPEED_NEEDS not in rig.row(SCREEN).reason
+  assert SCREEN + ':speed' not in [row.key for row in rig.feature.rows()]
+  assert not rig.feature.apply(speed)
+  assert rig.saved(PARAM) == saved
 
 
 def test_without_the_cable_the_same_controls_are_grayed_and_say_why(tmp_path):

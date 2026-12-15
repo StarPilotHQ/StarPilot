@@ -19,9 +19,8 @@ CABLE_LINKS = (('Buy the cable', 'https://xnor.shop/products/model-3-y-hw3-hw4-v
 CABLE_HELP = ("An optional cable that is not an official comma part. It lets you assign actions to the right scroll wheel, " +
               "the right stalk and a three-finger tap on the Tesla's screen. With Alpha Longitudinal on, the comma can also set " +
               "the speed on the Tesla's dashboard, so Speed Limit Controller can change your set speed.")
-CABLE_INSTALL = ("For Model 3 and Model Y with HW3 or HW4. It is easier to fit than the comma. Two wires fit into the comma harness " +
-                 "connector and the other end plugs into X179 behind the right-hand windshield pillar trim. The seller lists " +
-                 "right-hand-drive cars as unsupported, but splicing in extra wire to lengthen it lets the cable reach across the car.")
+CABLE_INSTALL = ("The seller supports left-hand-drive Model 3 and Model Y with HW3 or HW4 only. " +
+                 "See the install guide for the harness and right A-pillar connections. Detection runs at car startup.")
 SYNC_LABEL = 'Sync dashboard set speed'
 # Speed sync acts only while the Tesla's units match the comma's (opendbc tesla speed_sync), so the driver is told.
 SYNC_HELP = ("StarPilot sets the Tesla's cruise speed to match its own. The dashboard can take a second or two to catch up. " +
@@ -74,6 +73,8 @@ class TeslaSetSpeedFeature:
     """Why the switch cannot be used on this car as it started, or ''."""
     if not addon_cable(cp):
       return CABLE_MISSING
+    if not cp.openpilotLongitudinalControl and read_saved(self.params, 'AlphaLongitudinalEnabled', 8) == (b'1', True):
+      return 'Alpha Longitudinal is saved on but inactive. Check again at the next car start'
     if not cp.openpilotLongitudinalControl or not cp.pcmCruise:
       return LONG_MISSING
     if read_saved(self.params, 'IsReleaseBranch', 8) not in ((None, True), (b'0', True)):

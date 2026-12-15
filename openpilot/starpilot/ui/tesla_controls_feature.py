@@ -15,7 +15,8 @@ SCREEN = 'screen_three_finger_tap'
 # choice is set up when the car starts (TeslaAOLScreenTap, saved on by default). This row is the only place it is chosen.
 AOL_ACTION = 'Always On Lateral on/off'
 AOL_KEY = 'TeslaAOLScreenTap'
-AOL_NOTE = 'Always On Lateral on/off pauses or resumes steering for this drive. Assigning or removing it takes effect at the next car start.'
+AOL_NOTE = ('Always On Lateral on/off pauses or resumes steering when Always On Lateral is enabled. ' +
+            'Assigning or removing it takes effect at the next car start.')
 AOL_PENDING = 'The tap still controls steering for this drive. Your new choice applies at the next car start.'
 # A Tesla shows only the controls StarPilot can use: the rest steer, signal, light, wipe or shift the car. The scroll and
 # the right stalk's plain down and up stay the Tesla's own, and its hold is fixed (FIXED_BINDINGS), so none has a row.
@@ -108,28 +109,35 @@ class TeslaControlsFeature:
         rows.append(FeatureRow('heading:tesla_assign_' + section, title, '', reason=about))
       reserved = name == SCREEN and screen_reserved(cp)
       aol = name == SCREEN and self.aol_supported(cp)
-      aol_on = aol and read_saved(self.owner.params, AOL_KEY, 8) == (b'1', True)
+      # The tap may have a saved switch even when there's no assignments document yet.
+      tap, readable = read_saved(self.owner.params, AOL_KEY, 8) if name == SCREEN else (None, True)
+      row_valid = valid and readable and tap in (None, b'0', b'1')
+      aol_on = aol and tap == b'1'
       binding = bindings.get(name, {})
       key = binding.get('key', '')
       choice = next((name for name, value in OPTIONS.items() if value == key), 'Saved action no longer available')
       if aol_on:
         choice = AOL_ACTION
-      notes = [*missing, *([SCREEN_HELP] if name == SCREEN else []), *([SET_SPEED_NEEDS] if key == SPEED_SET and not owned else []),
+      show_speed = row_valid and key == SPEED_SET and not aol_on
+      notes = [*missing, *([SCREEN_HELP] if name == SCREEN else []), *([SET_SPEED_NEEDS] if show_speed and not owned and not missing else []),
                *([AOL_PENDING] if reserved and not aol_on else [AOL_NOTE] if aol else [])]
       label = LABELS[name]
       # The Default button, as elsewhere in Galaxy: the tap starts on Always On Lateral on/off where the car offers it,
       # the controls in DEFAULT_BINDINGS on their action, the rest Unassigned.
       default_key = DEFAULT_BINDINGS.get(name, {}).get('key', '')
       default = AOL_ACTION if aol else next((option for option, value in OPTIONS.items() if value == default_key), 'Unassigned')
-      rows.append(FeatureRow(PREFIX + name, label, choice if valid else "Saved choices can't be read", raw,
-        tuple(OPTIONS) + ((AOL_ACTION,) if aol else ()), available=self.allowed() and valid, reason=' '.join(notes),
+      choices = tuple(OPTIONS) + ((AOL_ACTION,) if aol else ())
+      # An older assignment such as NostalgiaMode is outside the list, so native cycling needs a repair action.
+      repair = 'Unassigned' if row_valid and choice not in choices else ''
+      rows.append(FeatureRow(PREFIX + name, label, choice if row_valid else "Saved choices can't be read", raw,
+        choices, available=self.allowed() and row_valid, reason=' '.join(notes), repair_value=repair, related_source=tap,
         default_value=default, vehicle_fingerprint=self.owner.vehicle_fingerprint()))
-      if key == SPEED_SET:
+      if show_speed:
         value = binding.get('value')
         low, high = (8, 145) if metric_on else (5, 90)
         rows.append(FeatureRow(PREFIX + name + ':speed', label + ': set speed', str(value), raw, step=1., minimum=low, maximum=high,
           unit=unit, display_unit=unit, dependencies=(('IsMetric', metric),), available=self.allowed() and units_valid and not reserved,
-          default_value='30', vehicle_fingerprint=self.owner.vehicle_fingerprint()))
+          reason=' '.join(missing), default_value='30', related_source=tap, vehicle_fingerprint=self.owner.vehicle_fingerprint()))
     return rows
 
   def apply(self, request):
@@ -142,6 +150,9 @@ class TeslaControlsFeature:
       return False
     fingerprint = self.owner.vehicle_fingerprint()
     if not request.vehicle_fingerprint or request.vehicle_fingerprint != fingerprint:
+      return False
+    tap = request.related_source
+    if name == SCREEN and (tap not in (None, b'0', b'1') or numeric and (screen_reserved(cp) or tap == b'1' and self.aol_supported(cp))):
       return False
     updated = {**doc, 'vehicle': str(cp.carFingerprint), 'bindings': dict(doc['bindings'])}
     if numeric:
@@ -174,6 +185,7 @@ class TeslaControlsFeature:
 
     def authorized():
       return (self.allowed() and self.owner.vehicle_fingerprint() == fingerprint and
+        (name != SCREEN or read_saved(self.owner.params, AOL_KEY, 8) == (tap, True)) and
         (not numeric or read_saved(self.owner.params, 'IsMetric', 8) == (metric, True)))
     result = commit_exact(self.owner.params, key=PARAM, max_bytes=MAX_ASSIGNMENT_BYTES, expected=raw,
       raw=json.dumps(updated, separators=(',', ':'), allow_nan=False).encode(), authorized=authorized, temp_prefix='.tesla-input-')
@@ -182,10 +194,9 @@ class TeslaControlsFeature:
     if name == SCREEN and not numeric:
       # The tap's Always On Lateral on/off is its own saved switch, read when the car starts. It is on by default, so
       # another choice always saves it off.
-      current, readable = read_saved(self.owner.params, AOL_KEY, 8)
       wanted = b'1' if request.value == AOL_ACTION else b'0'
-      if readable and current != wanted:
-        aol = commit_exact(self.owner.params, key=AOL_KEY, max_bytes=8, expected=current, raw=wanted, authorized=authorized,
+      if tap != wanted:
+        aol = commit_exact(self.owner.params, key=AOL_KEY, max_bytes=8, expected=tap, raw=wanted, authorized=authorized,
           temp_prefix='.tesla-screen-')
         return aol.committed and aol.verified
     return True

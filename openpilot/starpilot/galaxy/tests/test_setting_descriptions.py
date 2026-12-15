@@ -184,5 +184,12 @@ def test_a_tesla_says_what_alpha_longitudinal_does_on_it_and_other_cars_keep_the
   assert alpha() == alpha('HYUNDAI_IONIQ_5', 'hyundai') == shared
   for model in ('TESLA_MODEL_3', 'TESLA_MODEL_Y', 'TESLA_MODEL_S_HW1'):
     text = alpha(model, 'tesla')
-    assert 'Traffic-Aware Cruise Control' in text and "The Tesla's own emergency braking still works." in text
+    assert 'Traffic-Aware Cruise Control' in text and 'yields to Tesla automatic emergency braking' in text
+    assert 'next car start' in text
     assert ('Sync dashboard set speed' in text) is (model != 'TESLA_MODEL_S_HW1'), 'only a Model 3 or Model Y has the switch'
+    assert ('CAN add-on cable' in text) is (model != 'TESLA_MODEL_S_HW1')
+
+
+def test_tesla_wake_timing_is_visible_without_a_confirmation_dialog():
+  row = FeatureRow('TeslaWakeOnCAN', 'Wake comma with Tesla', 'Off', available=True)
+  assert 'next comma restart' in description(row)

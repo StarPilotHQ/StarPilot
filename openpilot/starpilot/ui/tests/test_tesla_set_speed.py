@@ -13,6 +13,7 @@ from opendbc.car.tesla.speed_sync import selected
 from opendbc.car.tesla.values import CAR
 from openpilot.common.params import Params, UnknownKeyName
 from openpilot.starpilot.car.tesla import set_speed
+from openpilot.starpilot.galaxy.defaults_recovery import DefaultsRecovery
 from openpilot.starpilot.galaxy.settings import AuthorityContext, SettingsChanged, SettingsGateway, _projection
 from openpilot.starpilot.tests.tesla_set_speed_fixture import tesla
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
@@ -95,6 +96,23 @@ class TeslaSettings(unittest.TestCase):
 
   def write_raw(self, key, raw):
     Path(self.params.get_param_path(key)).write_bytes(raw)
+
+  def test_recovery_can_reset_a_speed_alone_or_with_its_assignment(self):
+    assert self.save('Nudge left', 'Set Speed To', 'wheel')
+    recovery = DefaultsRecovery(self.gateway)
+    for labels in (['Nudge left: set speed'], ['Nudge left', 'Nudge left: set speed']):
+      assert self.save('Nudge left: set speed', '55', 'wheel')
+      view = recovery.snapshot('session', b'generation')
+      ids = [row['id'] for row in view['rows'] if row['page'] == 'wheel' and row['label'] in labels]
+      assert len(ids) == len(labels)
+      pending = recovery.preview(view['view'], ids, 'session', b'generation')
+      result = recovery.confirm(pending['intent'], 'session', b'generation')
+      assert result['saved'] and set(result['applied']) == set(labels), result
+      rows = self.rows('wheel')
+      if len(labels) == 1:
+        assert rows['Nudge left']['value'] == 'Set Speed To' and float(rows['Nudge left: set speed']['value']) == 30
+      else:
+        assert rows['Nudge left']['value'] == 'Unassigned' and 'Nudge left: set speed' not in rows
 
   def test_rows_defaults_and_cable_status(self):
     rows = self.rows()

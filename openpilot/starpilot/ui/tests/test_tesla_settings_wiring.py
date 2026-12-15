@@ -16,7 +16,7 @@ from openpilot.starpilot.speed_limits.runtime_settings import ADVANCE_KEYS, PEDA
 from openpilot.starpilot.tests.tesla_set_speed_fixture import tesla
 from openpilot.starpilot.ui import feature_settings_owner
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
-from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureSettingsRequest
+from openpilot.starpilot.ui.feature_settings_state import FeaturePage, FeatureSettingsRequest, row_request
 from openpilot.starpilot.ui.tesla_controls_feature import KEYS as CONTROL_KEYS, TeslaControlsFeature
 from openpilot.starpilot.ui.tesla_rows import KEYS, TeslaVehicleRows, TeslaWheelRows
 from openpilot.starpilot.ui.tesla_screen_feature import KEYS as SCREEN_KEYS, TeslaScreenFeature
@@ -202,8 +202,7 @@ def page_row(owner, page, key):
 
 
 def request_for(row, value):
-  return FeatureSettingsRequest(row.key, row.source, value, confirmation=True, vehicle_fingerprint=row.vehicle_fingerprint,
-                                capability=row.capability, dependencies=row.dependencies, display_unit=row.display_unit)
+  return replace(row_request(row, value), confirmation=True)
 
 
 ROUTES = [('TeslaSpeedSync', 'set_speed'), ('tesla_input:right_wheel_left', 'controls'), ('tesla_input:right_wheel_left_hold', 'controls'),

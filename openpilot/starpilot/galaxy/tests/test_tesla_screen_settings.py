@@ -6,6 +6,7 @@ from opendbc.car import gen_empty_fingerprint
 from opendbc.car.tesla.interface import CarInterface
 from opendbc.car.tesla.values import CAR, CANBUS
 from openpilot.common.params import Params
+from openpilot.starpilot.galaxy.defaults_recovery import DefaultsRecovery
 from openpilot.starpilot.galaxy.settings import AuthorityContext, SettingsChanged, SettingsGateway
 
 
@@ -70,6 +71,27 @@ class TestTeslaScreenSettings(unittest.TestCase):
     self.gateway = SettingsGateway(self.params, self, clock=lambda: 100.0)
     self.assertTrue(self.confirm(self.intent(reset=True)))
     self.assertFalse(self.params.get_bool('TeslaAOLDisengageOnBrake'))
+
+  def test_galaxy_switches_show_when_the_saved_choice_takes_effect(self):
+    rows = {row['id']: row for row in self.page()['rows']}
+    for key in ('AlphaLongitudinalEnabled', 'TeslaAOLDisengageOnBrake', 'TeslaCoopSteering'):
+      self.assertIn('next car start', rows[key]['reason'])
+    self.assertNotIn('next car start', rows['TeslaSpeedSync']['reason'])
+    self.assertTrue(self.confirm(self.intent(key='Alpha Longitudinal')))
+    updated = {row['id']: row for row in self.page()['rows']}
+    self.assertEqual(updated['AlphaLongitudinalEnabled']['value'], 'On')
+    self.assertIn('next car start', updated['TeslaSpeedSync']['reason'])
+
+  def test_recovery_finds_tap_saved_off_before_wheel_assignments_existed(self):
+    self.params.put_bool('TeslaAOLScreenTap', False, block=True)
+    self.assertIsNone(self.params.get('CarControlAssignments'))
+    recovery = DefaultsRecovery(self.gateway)
+    view = recovery.snapshot('session', b'generation')
+    selected = [row['id'] for row in view['rows'] if row['label'] == 'Three-finger tap' and row['resetAvailable']]
+    self.assertEqual(len(selected), 1)
+    pending = recovery.preview(view['view'], selected, 'session', b'generation')
+    self.assertTrue(recovery.confirm(pending['intent'], 'session', b'generation')['saved'])
+    self.assertEqual(self.tap()['value'], 'Always On Lateral on/off')
 
   def test_absent_wrong_bus_or_unqualified_car_hides_screen_controls(self):
     for options in ({'harness': False}, {'marker': False}, {'bus': 0}, {'length': 7}):
