@@ -912,12 +912,12 @@ class MapOverlay:
     # Each target retains its pixels. With no route the supersampled target
     # contains only the fixed-position puck and compass, even as roads scroll.
     visible = self._canvas is not None and self._canvas_request is not None and self._world is not None
-    pose = (self._world, self._latitude, self._m_per_px, self._bearing) if visible else ()
+    pose = (self._world, self._latitude, self._m_per_px, self._bearing, self.north_up) if visible else ()
     base = (width, height, pose)
     if base != self._base_pixels_key:
       self._compose_layer(width, height, False)
       self._base_pixels_key = base
-    guidance = (width, height, visible, self.status if visible else None, self._bearing if visible else None,
+    guidance = (width, height, visible, self.north_up, self.status if visible else None, self._bearing if visible else None,
                 pose if self._route_world is not None else ())
     if guidance != self._guidance_pixels_key:
       self._compose_layer(width, height, True)
