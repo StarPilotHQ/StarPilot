@@ -402,6 +402,7 @@ struct CarControl {
     setSpeed @1: Float32;
     lanesVisible @2: Bool;
     leadVisible @3: Bool;
+    leadRadar @11: Bool;
     visualAlert @4: VisualAlert;
     rightLaneVisible @6: Bool;
     leftLaneVisible @7: Bool;

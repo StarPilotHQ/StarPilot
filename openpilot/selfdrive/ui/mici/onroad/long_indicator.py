@@ -29,6 +29,7 @@ class LongIndicator(Widget):
     self.indicator.draw(
       rect, personality=sm['selfdriveState'].personality.raw,
       has_lead=bool(sm.alive['longitudinalPlan'] and sm['longitudinalPlan'].hasLead),
+      has_radar_lead=bool(sm.alive['longitudinalPlan'] and sm['longitudinalPlan'].hasRadarLead),
       longitudinal_active=bool(sm.alive['carControl'] and sm['carControl'].longActive),
       gas_override=any(e.name == log.OnroadEvent.EventName.gasPressedOverride for e in sm['onroadEvents']),
       visible=self._should_draw and sm['selfdriveState'].alertSize == log.SelfdriveState.AlertSize.none, fit=False)
