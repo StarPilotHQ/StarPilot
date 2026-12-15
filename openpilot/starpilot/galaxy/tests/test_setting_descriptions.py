@@ -187,9 +187,10 @@ def test_a_tesla_says_what_alpha_longitudinal_does_on_it_and_other_cars_keep_the
     assert 'Traffic-Aware Cruise Control' in text and 'automatic emergency braking takes priority if it activates' in text
     assert 'accelerate or brake unexpectedly' in text and 'brake too late' in text
     assert 'fail to stop for traffic, red lights or stop signs' in text
-    assert text.index('be ready to brake immediately') < text.index('Driving Modes')
+    warning = text.index('accelerate or brake unexpectedly')
+    assert text.index('adjusts your speed to follow traffic') < text.index('slow for bends') < text.index('Driving Modes') < warning
+    assert text.index('next car start') < warning < text.index('be ready to brake immediately')
     assert 'Never rely on it to prevent a collision' in text
-    assert 'next car start' in text
     assert ('Sync dashboard set speed' in text) is (model != 'TESLA_MODEL_S_HW1'), 'only a Model 3 or Model Y has the switch'
     assert ('CAN add-on cable' in text) is (model != 'TESLA_MODEL_S_HW1')
 

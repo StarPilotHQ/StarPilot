@@ -19,9 +19,11 @@ from openpilot.starpilot.ui import tesla_set_speed_feature as speed
 
 ALPHA_LONG_GAINS = ('Driving Modes', 'Driving Personalities', 'Speed Limit Controller', 'Curve Speed Controller')
 WAKE_DESCRIPTION = 'Starts the comma when the Tesla powers up, including for climate control or accessory power.'
-ALPHA_LONG_WARNING = ('StarPilot controls acceleration and braking instead of Traffic-Aware Cruise Control. ' +
-                      'It may accelerate or brake unexpectedly. Even in End to End, it may brake too late for a bend ' +
-                      'or fail to stop for traffic, red lights or stop signs. Watch the road and be ready to brake immediately. ' +
+ALPHA_LONG_PURPOSE = ('StarPilot takes over acceleration and braking from Traffic-Aware Cruise Control. ' +
+                      'It adjusts your speed to follow traffic. In End to End, it can also slow for bends ' +
+                      'and try to stop at red lights and stop signs.')
+ALPHA_LONG_WARNING = ('StarPilot may accelerate or brake unexpectedly. It may brake too late for a bend ' +
+                      'or fail to stop for traffic, red lights or stop signs.\n\nWatch the road and be ready to brake immediately. ' +
                       "Tesla's automatic emergency braking takes priority if it activates. Never rely on it to prevent a collision.")
 
 
@@ -34,13 +36,13 @@ def alpha_long_description(fingerprint) -> str:
   gains = list(ALPHA_LONG_GAINS)
   if str(fingerprint) in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y):
     gains.append('Sync dashboard set speed (with the CAN add-on cable)')
-  return (ALPHA_LONG_WARNING + ' Changes apply from the next car start. ' +
-          'Enables ' + ', '.join(gains[:-1]) + ' and ' + gains[-1] + '.')
+  features = ', '.join(gains[:-1]) + ' and ' + gains[-1]
+  return f'{ALPHA_LONG_PURPOSE}\n\nThis enables {features}. Changes apply from the next car start.\n\n{ALPHA_LONG_WARNING}'
 
 
-def alpha_long_question(value) -> str:
+def alpha_long_question(value, fingerprint) -> str:
   if value == 'On':
-    return 'Turn on Alpha Longitudinal from the next car start? ' + ALPHA_LONG_WARNING
+    return 'Turn on Alpha Longitudinal?\n\n' + alpha_long_description(fingerprint)
   return 'Turn off Alpha Longitudinal from the next car start? Traffic-Aware Cruise Control will control the speed again.'
 
 
@@ -98,7 +100,7 @@ def question(request):
   if request.key == 'TeslaWakeOnCAN':
     return wake_question(request.value)
   if request.key == 'AlphaLongitudinalEnabled' and is_tesla(request.vehicle_fingerprint):
-    return alpha_long_question(request.value)
+    return alpha_long_question(request.value, request.vehicle_fingerprint)
   if request.key == 'TeslaCoopSteering':
     verb = 'Enable' if request.value == 'On' else 'Disable'
     return f'{verb} Tesla Co-op Steering the next time the car starts?'

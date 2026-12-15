@@ -129,6 +129,8 @@ class TestTeslaScreenSettings(unittest.TestCase):
       self.assertIn('next car start', rows[key]['reason'])
     self.assertNotIn('next car start', rows['TeslaSpeedSync']['reason'])
     intent = self.intent(key='Alpha Longitudinal')
+    self.assertIn(rows['AlphaLongitudinalEnabled']['reason'], intent['question'])
+    self.assertLess(intent['question'].index('Sync dashboard set speed'), intent['question'].index('accelerate or brake unexpectedly'))
     for warning in ('accelerate or brake unexpectedly', 'fail to stop', 'be ready to brake immediately', 'Never rely on it'):
       self.assertIn(warning, rows['AlphaLongitudinalEnabled']['reason'])
       self.assertIn(warning, intent['question'])
