@@ -15,7 +15,7 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.render_target import load_render_target
 
 from openpilot.starpilot.ui.device_state import DeviceState
-from openpilot.starpilot.ui.display_preferences import MASTER, SCREEN_OFF, SCREEN_OFF_DESCRIPTION
+from openpilot.starpilot.ui.display_preferences import MASTER, TURN_OFF_SCREEN, TURN_OFF_SCREEN_DESCRIPTION, AUTO_SCREEN_OFF, AUTO_SCREEN_OFF_DESCRIPTION
 from openpilot.starpilot.ui.feature_settings_state import FeatureRow, FeatureSettingsState, feature_parent_title
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadState, SpeedLimitObservation
 from openpilot.starpilot.ui.presentation import BitmapFonts, Profile
@@ -102,8 +102,10 @@ def reference_feature_scene(scene: str) -> tuple[Destination, str, FeatureSettin
             FeatureRow("ScreenTimeoutOnroad", "Driving Interaction Timeout", "10 s", page="ScreenTimeoutOnroad", available=display_on,
                        reason=display_reason or "Returns to driving view; turns off screen if Turn Off Comma Screen is on",
                        presets=(("10 s", "10 s"),)),
-            FeatureRow(SCREEN_OFF, "Turn Off Comma Screen", "Off", choices=("Off", "On"), available=True,
-                       reason=SCREEN_OFF_DESCRIPTION),
+            FeatureRow(TURN_OFF_SCREEN, "Turn Off Comma Screen", "Off", choices=("Off", "On"), available=True,
+                       reason=TURN_OFF_SCREEN_DESCRIPTION),
+            FeatureRow(AUTO_SCREEN_OFF, "Automatic Screen Sleep", "Off", choices=("Off", "On"), available=True,
+                       reason=AUTO_SCREEN_OFF_DESCRIPTION),
             FeatureRow("power:enabled", "Parked Power", "Stock", choices=("Stock", "Custom limits"), available=True),
             FeatureRow("power:hours", "Maximum Parked Time", "30 h", page="power:hours", available=True,
                        reason="Saved; stock power policy applies", presets=(("30 h", "30 h"),)),
