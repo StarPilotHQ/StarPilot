@@ -8,6 +8,13 @@
 static bool tesla_longitudinal = false;
 static bool tesla_coop_steering = false;
 static bool tesla_stock_aeb = false;
+static bool tesla_pedal_bit = false;
+static bool tesla_pedal_position_nonzero = false;
+static bool tesla_pedal_position_seen = false;
+static uint32_t tesla_pedal_position_ts = 0U;
+static bool tesla_cruise_normal = false;
+static bool tesla_cruise_override = false;
+static uint32_t tesla_cruise_state_ts = 0U;
 
 // Only rising edges while controls are not allowed are considered for these systems:
 // TODO: Only LKAS (non-emergency) is currently supported since we've only seen it
@@ -98,6 +105,15 @@ static bool tesla_get_quality_flag_valid(const CANPacket_t *msg) {
   return valid;
 }
 
+static bool tesla_gas_pressed(void) {
+  const uint32_t now = microsecond_timer_get();
+  const bool pedal_fresh = tesla_pedal_position_seen && (safety_get_ts_elapsed(now, tesla_pedal_position_ts) <= 30000U);
+  const bool cruise_normal = tesla_cruise_normal && (safety_get_ts_elapsed(now, tesla_cruise_state_ts) <= 200000U);
+  // Match CarState. Discount a chattering pressed bit only with fresh zero position and normal cruise.
+  const bool released = pedal_fresh && !tesla_pedal_position_nonzero && cruise_normal;
+  return tesla_pedal_position_nonzero || (tesla_pedal_bit && !released);
+}
+
 static void tesla_rx_hook(const CANPacket_t *msg) {
   // Steering angle: (0.1 * val) - 819.2 in deg.
   if (msg_matches(msg, 0x370U, 0U)) {
@@ -121,8 +137,16 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
     float speed = ((((msg->data[2] << 4) | (msg->data[1] >> 4)) * 0.08) - 40.) * KPH_TO_MS;
     UPDATE_VEHICLE_SPEED(speed);
 
-    // Signal: DI_accelPedalPressed. The car's own pressed bit: no noise near zero, unlike DI_accelPedalPos
-    gas_pressed = GET_BIT(msg, 34U);
+    tesla_pedal_bit = GET_BIT(msg, 34U);  // DI_accelPedalPressed
+    if (!tesla_longitudinal) {
+      gas_pressed = tesla_pedal_bit;
+    }
+  }
+
+  if (msg_matches(msg, 0x118U, 0U)) {
+    tesla_pedal_position_nonzero = msg->data[4] != 0U;  // DI_accelPedalPos, including invalid values
+    tesla_pedal_position_seen = true;
+    tesla_pedal_position_ts = microsecond_timer_get();
   }
 
   // 2nd vehicle speed (ESP_B)
@@ -156,6 +180,9 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
 
     // Cruise state
     int cruise_state = (msg->data[1] >> 4) & 0x07U;
+    tesla_cruise_normal = (cruise_state == 2) || (cruise_state == 3);  // ENABLED or STANDSTILL
+    tesla_cruise_override = cruise_state == 4;  // OVERRIDE
+    tesla_cruise_state_ts = microsecond_timer_get();
     bool cruise_engaged = (cruise_state == 2) ||  // ENABLED
                           (cruise_state == 3) ||  // STANDSTILL
                           (cruise_state == 4) ||  // OVERRIDE
@@ -164,6 +191,10 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
     cruise_engaged = cruise_engaged && !tesla_autopark;
 
     pcm_cruise_check(cruise_engaged);
+  }
+
+  if (tesla_longitudinal) {
+    gas_pressed = tesla_gas_pressed();
   }
 
   tesla_screen_rx(msg, tesla_autopark);
@@ -289,7 +320,7 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
       // Nonzero limits may wait under the accelerator only with both jerk limits at encoded zero.
       const unsigned int jerk_min = ((msg->data[3] & 7U) << 6U) | (msg->data[2] >> 2U);
       const unsigned int jerk_max = ((msg->data[4] & 7U) << 5U) | (msg->data[3] >> 3U);
-      if (gas_pressed_prev && ((raw_accel_max != TESLA_LONG_LIMITS.inactive_accel) ||
+      if ((tesla_gas_pressed() || tesla_cruise_override) && ((raw_accel_max != TESLA_LONG_LIMITS.inactive_accel) ||
                                (raw_accel_min != TESLA_LONG_LIMITS.inactive_accel)) &&
           ((jerk_min != 506U) || (jerk_max != 0U))) {
         violation = true;
@@ -374,6 +405,13 @@ static safety_config tesla_init(uint16_t param) {
 #endif
   tesla_screen_configure(tesla_sync_base_param(param));
   tesla_sync_configure(param, tesla_longitudinal);
+  tesla_pedal_bit = false;
+  tesla_pedal_position_nonzero = false;
+  tesla_pedal_position_seen = false;
+  tesla_pedal_position_ts = 0U;
+  tesla_cruise_normal = false;
+  tesla_cruise_override = false;
+  tesla_cruise_state_ts = 0U;
   tesla_stock_aeb = false;
   tesla_stock_lkas = false;
   tesla_stock_lkas_prev = false;

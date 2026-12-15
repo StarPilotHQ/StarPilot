@@ -513,6 +513,44 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.assertTrue(self._tx(self._accel_msg(self.INACTIVE_ACCEL)))
 
 
+  def test_pedal_bit_chatter_with_confirmed_release(self):
+    def pedal_pos(percent):
+      return self.packer.make_can_msg_safety("DI_systemStatus", 0, {"DI_accelPedalPos": percent})
+
+    normal_jerk = self._long_control_msg(10, jerk_limits=(-4.9, 4.9), accel_limits=(-2.12, 0))
+    zero_jerk = self._long_control_msg(10, accel_limits=(-2.12, 0))
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._user_gas_msg(1))
+    self.assertFalse(self._tx(normal_jerk))  # No position sample yet
+    self._rx(pedal_pos(0))
+    for pressed in (1, 0, 1, 0, 1):
+      self._rx(self._user_gas_msg(pressed))
+      self.assertFalse(self.safety.get_gas_pressed_prev())
+      self.assertTrue(self._tx(normal_jerk))
+
+    self.safety.set_timer(30_001)
+    self.assertFalse(self._tx(normal_jerk))  # Stale position
+    self._rx(pedal_pos(0.4))
+    self._rx(self._user_gas_msg(0))
+    self.assertTrue(self.safety.get_gas_pressed_prev())
+    self.assertFalse(self._tx(normal_jerk))
+    self.assertTrue(self._tx(zero_jerk))
+
+    self._rx(pedal_pos(0))
+    takeover = self.packer.make_can_msg_safety("DI_state", 0, {"DI_cruiseState": 4})
+    self._rx(takeover)
+    self.assertFalse(self._tx(normal_jerk))
+    self._rx(self._user_gas_msg(1))
+    self.assertTrue(self.safety.get_gas_pressed_prev())
+    self.assertFalse(self._tx(normal_jerk))
+    self._rx(self._pcm_status_msg(True))
+    self.assertTrue(self._tx(normal_jerk))
+    self.safety.set_timer(230_002)
+    self._rx(pedal_pos(0))
+    self._rx(self._user_gas_msg(1))
+    self.assertFalse(self._tx(normal_jerk))  # Stale cruise state
+
+
 class TestTeslaIgnition(common.SafetyTestBase):
   DBC = "tesla_model3_party"
   SAFETY_MODEL = None
