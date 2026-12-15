@@ -6,6 +6,8 @@ import time
 from collections.abc import Callable, Mapping
 from threading import RLock
 
+from openpilot.common.swaglog import cloudlog
+from openpilot.starpilot.favorites.actions import TOGGLE_AOL
 from openpilot.starpilot.favorites.state import FavoriteAction, FavoriteRequest, FavoriteResult, FavoriteSnapshot
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
@@ -235,9 +237,11 @@ class ControllerOwner:
           self._learning = None
     return self.snapshot()
 
-  def _press_status(self, device_id, code, slot, executed, message):
+  def _press_status(self, device_id, code, slot, executed, message, *, action=None):
     with self._lock:
       self._last_press = {"deviceId": device_id, "code": code, "slot": slot, "executed": executed, "message": message}
+    if action == TOGGLE_AOL:
+      cloudlog.event("controller_aol_press", dispatched=executed, result=message)
 
   def feed(self, press, *, capture: Callable[[str | None, int], None] | None = None):
     device_id, code = _field(press, "device_id"), _field(press, "code")
@@ -306,7 +310,7 @@ class ControllerOwner:
       favorite = self.favorites().slots[slot]
       request = favorite.request
       if not favorite.available or request is None:
-        self._press_status(device_id, code, slot, False, "Quick Select unavailable")
+        self._press_status(device_id, code, slot, False, "Quick Select unavailable", action=favorite.key)
         return
       with self._lock:
         if self._learning is not None or self._testing_until:
@@ -314,15 +318,15 @@ class ControllerOwner:
         current, fresh = read_saved(self.params, CONTROLLER_BINDINGS_PARAM, MAX_BYTES)
         renewed = self.favorites().slots[slot]
         if not fresh or current != raw or not renewed.available or renewed.request != request:
-          self._press_status(device_id, code, slot, False, "Control changed")
+          self._press_status(device_id, code, slot, False, "Control changed", action=favorite.key)
           return
         result = self.invoke_favorite(request)
-      self._press_status(device_id, code, slot, result.success, result.message)
+      self._press_status(device_id, code, slot, result.success, result.message, action=favorite.key)
       return
     key = document["slots"][slot - 3]
     first = self.actions().get(key) if key else None
     if first is None or not first.available or first.invoke is None:
-      self._press_status(device_id, code, slot, False, "Control unavailable")
+      self._press_status(device_id, code, slot, False, "Control unavailable", action=key)
       return
     with self._lock:
       if self._learning is not None or self._testing_until:
@@ -331,10 +335,10 @@ class ControllerOwner:
       second = self.actions().get(key)
       if (not fresh or current != raw or second is None or not second.available or second.invoke is None or
           second.key != first.key or second.token != first.token):
-        self._press_status(device_id, code, slot, False, "Control changed")
+        self._press_status(device_id, code, slot, False, "Control changed", action=key)
         return
       try:
         success = bool(second.invoke())
       except (OSError, RuntimeError, ValueError, TypeError):
         success = False
-    self._press_status(device_id, code, slot, success, second.label if success else "Control unavailable")
+    self._press_status(device_id, code, slot, success, second.label if success else "Control unavailable", action=key)

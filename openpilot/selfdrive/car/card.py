@@ -849,8 +849,9 @@ class Car(VehicleKeepalive):
       self.observe_aol_calibration(CS, now_ns,
         host_enabled if getattr(self.aol_card_intent, 'observe_stock_engagement', False) else host_control_enabled)
       if controller_aol_toggle:
-        self.aol_card_intent.toggle_aol_from_controller(CS, standard_enabled=host_enabled, now_ns=now_ns,
-                                                        fault_active=fault_active, native_rejection_ns=rejection_ns)
+        applied = self.aol_card_intent.toggle_aol_from_controller(CS, standard_enabled=host_enabled, now_ns=now_ns,
+                                                                  fault_active=fault_active, native_rejection_ns=rejection_ns)
+        cloudlog.event('controller_aol_intent', applied=applied)
       if preap_aol:
         self.CI.CS.preap_lateral_authorized = bool(
           native is not None and native.lateralAllowed and self.aol_card_intent.allowed_latch and

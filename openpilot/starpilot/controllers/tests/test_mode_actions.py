@@ -57,11 +57,12 @@ def test_request_replay_expiry_wrong_vehicle_and_drive_never_toggle():
 
 def test_aol_toggle_requires_live_axis_and_card_owns_both_edges():
   sm, cp = fixture()
-  sm['aolAxisState'] = NS(qualified=True, sessionId='axis', observedMonoTime=NOW - 10_000_000,
-                         validUntilMonoTime=NOW + 50_000_000)
+  sm['aolAxisState'] = NS(qualified=True, sessionId='axis', observedMonoTime=NOW - 45_000_000,
+                         validUntilMonoTime=NOW - 15_000_000)
   for status in (sm.seen, sm.valid, sm.alive):
     status['aolAxisState'] = True
-  sm.logMonoTime['aolAxisState'] = NOW - 10_000_000
+  sm.logMonoTime['aolAxisState'] = NOW - 45_000_000
+  sm.recv_time['aolAxisState'] = (NOW - 40_000_000) / 1e9
   sm['selfdriveState'].enabled = False  # independent AOL need not also have ACC engaged
   sent = []
   publisher = ModeActionPublisher()
@@ -86,6 +87,9 @@ def test_aol_toggle_requires_live_axis_and_card_owns_both_edges():
   assert not ModeActionOwner().update(event, sm, cp, now_ns=NOW, car_state=car_state)
   sm['carState'] = car_state
   car_state.canValid = True
+  sm.logMonoTime['aolAxisState'] = NOW - 251_000_000
+  assert not ModeActionPublisher().dispatch('toggle_aol', sm, cp, transport, now_ns=NOW)
+  sm.logMonoTime['aolAxisState'] = NOW - 10_000_000
   sm['aolAxisState'].qualified = False
   assert not ModeActionPublisher().dispatch('toggle_aol', sm, cp, transport, now_ns=NOW)
 
@@ -114,7 +118,7 @@ def test_aol_button_arms_tesla_from_off_and_leaves_cruise_alone():
     sm.logMonoTime['carControl'] = now - 10_000_000
     sm.recv_time['carControl'] = (now - 5_000_000) / 1e9
     sm.logMonoTime['carState'] = sm.logMonoTime['aolAxisState'] = now - 10_000_000
-    sm.recv_time['carState'] = (now - 5_000_000) / 1e9
+    sm.recv_time['carState'] = sm.recv_time['aolAxisState'] = (now - 5_000_000) / 1e9
     sm['aolAxisState'].observedMonoTime, sm['aolAxisState'].validUntilMonoTime = now - 10_000_000, now + 50_000_000
     assert publisher.dispatch('toggle_aol', sm, cp, NS(send=lambda _, msg: sent.append(msg)), now_ns=now)
     assert owner.update(sent.pop(), sm, cp, now_ns=now, car_state=cs)

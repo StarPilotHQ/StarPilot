@@ -28,8 +28,8 @@ def authority(sm, cp, now_ns: int, mode: str, *, car_state=None) -> bool:
     if mode == 'coast' and not cp.openpilotLongitudinalControl:
       return False
     if mode == 'toggle_aol' and car_state is None:
-      from openpilot.starpilot.aol.runtime import current_axis
-      if current_axis(sm, now_ns=now_ns) is None:
+      # This is an intent request, not an actuator grant. Card rechecks authority on receipt.
+      if not fresh_service(sm, 'aolAxisState', drive, now_ns) or not sm['aolAxisState'].qualified or not sm['aolAxisState'].sessionId:
         return False
     if car_state is None:
       if not fresh_service(sm, 'carState', drive, now_ns):
