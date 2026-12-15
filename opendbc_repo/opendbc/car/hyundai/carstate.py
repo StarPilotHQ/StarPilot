@@ -792,6 +792,15 @@ class CarState(CarStateBase):
         "TCS": ("DriverBraking", "ACCEnable", "ACC_REQ"),
         "WHEEL_SPEEDS": ("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"),
       }
+    elif CP.carFingerprint == CAR.HYUNDAI_TUCSON_HEV_2025:
+      pt_signals = {
+        "BLINKERS": ("LEFT_LAMP", "RIGHT_LAMP", "USE_ALT_LAMP", "LEFT_LAMP_ALT", "RIGHT_LAMP_ALT"),
+        "DOORS_SEATBELTS": ("DRIVER_DOOR", "DRIVER_SEATBELT"),
+        "MDPS": ("MDPS_StrTqSnsrVal", "MDPS_OutTqVal", "MDPS_LkaFailSta", "MDPS_ADAS_AciFltSig_Lv2", "MDPS_EstStrAnglVal"),
+        "STEERING_SENSORS": ("STEERING_RATE", "STEERING_ANGLE"),
+        "TCS": ("DriverBraking", "ACCEnable", "ACC_REQ"),
+        "WHEEL_SPEEDS": ("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"),
+      }
     return {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN, signals=pt_signals),
       # Native CANParser accepts NaN to subscribe without a CAN-valid frequency gate.
