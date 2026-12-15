@@ -2,7 +2,8 @@ import unittest
 
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.ford.carcontroller import (LIGHTNING_STOP_FINISH, LIGHTNING_STOP_HANDOVER_MAX_DECEL, LIGHTNING_STOP_HANDOVER_SPEED,
-                                           LIGHTNING_STOP_TAPER_SPEED, CarController, LightningStopProfile)
+                                           LIGHTNING_STOP_REAPPLY_JERK, LIGHTNING_STOP_TAPER_SPEED, CarController,
+                                           LightningStopProfile)
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR, DBC
 
@@ -71,6 +72,21 @@ class TestLightningStopProfile(unittest.TestCase):
     held = [profile.update(STOP_ACCEL, 0., stopping=True, standstill=True, dt=DT) for _ in range(100)]
     self.assertEqual(held[-1], STOP_ACCEL)
     self.assertTrue(all(b >= a - 3. * DT - 1e-9 for a, b in zip(held[:-1], held[1:], strict=True)))
+
+  def test_eased_request_below_handover_is_rebuilt_gently(self):
+    dist, _, trace = stop(1.4, cmd_ramp_from=-.45)
+    outs = [out for _, out in trace]
+    steps = [a - b for a, b in zip(outs, outs[1:], strict=False)]
+    reached = next(i for i, out in enumerate(outs) if out <= -LIGHTNING_STOP_FINISH[1][-1] + 1e-9)
+    self.assertTrue(all(step <= LIGHTNING_STOP_REAPPLY_JERK * DT + 1e-9 for step in steps[:reached]))
+    self.assertLess(reached * DT, .7)
+    self.assertLess(dist, 2.)
+
+  def test_entry_above_handover_keeps_the_normal_apply_rate(self):
+    profile = LightningStopProfile()
+    first = profile.update(-.45, 3., stopping=True, standstill=False, dt=DT)
+    second = profile.update(-.45, 3., stopping=True, standstill=False, dt=DT)
+    self.assertGreater(first - second, LIGHTNING_STOP_REAPPLY_JERK * DT + 1e-6)
 
   def test_only_the_lightning_gets_the_profile(self):
     for candidate in (CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_F_150_MK14, CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_ESCAPE_MK4):

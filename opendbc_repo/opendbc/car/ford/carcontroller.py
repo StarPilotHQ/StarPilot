@@ -41,6 +41,8 @@ LIGHTNING_STOP_BUDGET_M = 5.8  # of Enhanced Stop's 6 m handoff
 LIGHTNING_STOP_ENTRY_SPEED = .5  # m/s
 LIGHTNING_STOP_RELEASE_JERK = 1.5  # m/s^3
 LIGHTNING_STOP_APPLY_JERK = 3.  # m/s^3
+# Entering below handover speed with an eased request, 3 m/s^3 back to the floor re-bit the friction brakes (drives 164, 166)
+LIGHTNING_STOP_REAPPLY_JERK = 1.
 # Below ~4 mph regen hands over to friction; easing the request there makes friction let go as creep torque comes in.
 LIGHTNING_STOP_HANDOVER_SPEED = 1.8  # m/s
 # Minimum decel by speed. Friction takes over below ~4.5 mph (stock ACC too, finishing at 0.3-0.5)
@@ -70,6 +72,7 @@ class LightningStopProfile:
   def reset(self):
     self.distance: float | None = None
     self.last = 0.
+    self.reapply = False
 
   def update(self, accel: float, v_ego: float, *, stopping: bool, standstill: bool, dt: float) -> float:
     if not stopping:
@@ -79,6 +82,7 @@ class LightningStopProfile:
       if standstill or v_ego <= LIGHTNING_STOP_ENTRY_SPEED:
         return accel
       self.distance, self.last = 0., min(accel, 0.)
+      self.reapply = v_ego <= LIGHTNING_STOP_HANDOVER_SPEED
     self.distance += max(v_ego, 0.) * dt
     remaining = LIGHTNING_STOP_BUDGET_M - self.distance
     a_start = LIGHTNING_STOP_FINISH[1][-1]
@@ -95,7 +99,9 @@ class LightningStopProfile:
       target = -min(max(scheduled, v_ego ** 2 / (2 * max(remaining, .3))), LIGHTNING_STOP_HANDOVER_MAX_DECEL)
       if v_ego > LIGHTNING_STOP_TAPER_SPEED:
         upper = min(upper, max(self.last, -LIGHTNING_STOP_HANDOVER_MAX_DECEL))
-    self.last = float(np.clip(target, self.last - LIGHTNING_STOP_APPLY_JERK * dt, upper))
+    apply_jerk = LIGHTNING_STOP_REAPPLY_JERK if self.reapply else LIGHTNING_STOP_APPLY_JERK
+    self.last = float(np.clip(target, self.last - apply_jerk * dt, upper))
+    self.reapply = self.reapply and self.last > target
     return self.last
 
 
