@@ -40,7 +40,48 @@ def test_wind_profile_minimal_and_factory_off():
   assert pending.owner.cp.openpilotLongitudinalControl and not pending.owner.cp.pcmCruise
   from opendbc.car.hyundai.pe_long_aol import qualified as pe_aol_qualified
   assert not pe_aol_qualified(pending.owner.cp)
-  assert all(addr != 0x100 for addr, *_ in pending.first_replacement_ids)
+  assert (0x100, 0, 24) in pending.first_replacement_ids
+
+
+WIND_TX = {(1, 0xCB), (1, 0x1A0), (1, 0x1E0), (1, 0x730), (1, 0x345), (1, 0x38C), (0, 0x100), (0, 0x500), (2, 0x100), (2, 0x500),
+           (1, 0x160), (1, 0x161), (1, 0x162), (1, 0x1BA), (1, 0x1E5), (1, 0x1EA), (1, 0x200), (1, 0x1DA)}
+PARKED_ADRV = {
+  0x100: (1, "000000000000210000000000fb02000070ffff0008000000"),
+  0x500: (20, "00000000000000000000000000000000"),
+  0x160: (2, "0000000000000000fffc0100a8001000"),
+  0x161: (5, "000000c000000000c0fff0c003000040000000000000000000ff000000000000"),
+  0x162: (5, "0000002700000000c0ff00000000000000000000000000000000000000000000"),
+  0x1BA: (5, "0000000000000088020000000000000000010000000000ff"),
+  0x1E5: (5, "00000000000000000000220300000080"),
+  0x1EA: (5, "000000080000000000000000000000ff000000000000000000000000000f0f00"),
+  0x200: (5, "0000000c401b0000"),
+  0x1DA: (100, "0000002200310000000000000000000000000000000000000000000000000000"),
+}
+
+
+def check_parked_adrv(sends, frame, *, parked):
+  acan = (0x100, 0x500)
+  got = {(address, bus): data for address, data, bus in sends if address in PARKED_ADRV}
+  want = {(address, bus) for address, (period, _) in PARKED_ADRV.items() if frame % period == 0
+          for bus in ((0, 2) if address in acan else (1,)) if parked or address not in acan}
+  assert set(got) == want and len(got) == len([1 for address, _, _ in sends if address in PARKED_ADRV])
+  for (address, _), data in got.items():
+    period, body = PARKED_ADRV[address]
+    assert data[2] == (frame // period) & 0xFF and data[3:] == bytes.fromhex(body)[3:]
+    assert int.from_bytes(data[:2], "little") == hkg_can_fd_checksum(address, None, bytearray(data))
+
+
+def test_wind_acan_heartbeat_only_while_parked():
+  cp = profile.candidate(stock(), enabled=True, is_release=False)
+  ci = CarInterface(cp)
+  ci.CC.pe_startup = SimpleNamespace(handed_off=True, can_emit=lambda _: True)
+  ci.CS.out = structs.CarState(canValid=True, standstill=True, gearShifter="park",
+                               cruiseState={"available": True}).as_reader()
+  control = structs.CarControl()
+  for frame in range(201):
+    _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
+    assert all((bus, address) in WIND_TX for address, _, bus in sends)
+    check_parked_adrv(sends, frame, parked=True)
 
 
 @pytest.mark.parametrize("brake,cancel", [(False, False), (True, False), (False, True)])
@@ -57,7 +98,8 @@ def test_host_wind_only_sends_supported_frames(brake, cancel):
   control.actuators.longControlState = structs.CarControl.Actuators.LongControlState.pid
   for frame in range(41):
     _, sends = ci.CC.update(control.as_reader(), ci.CS, 1_000_000_000 + 10_000_000*frame)
-    assert all(bus == 1 and address in (0xCB, 0x1A0, 0x1E0, 0x730, 0x345, 0x38C) for address, _, bus in sends)
+    assert all((bus, address) in WIND_TX for address, _, bus in sends)
+    check_parked_adrv(sends, frame, parked=False)
     cluster = [data for address, data, _ in sends if address == 0x1E0]
     if frame % 5 == 0:
       assert len(cluster) == 1

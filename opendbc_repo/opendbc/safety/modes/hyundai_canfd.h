@@ -246,7 +246,7 @@ static bool hyundai_canfd_fwd_hook(int bus, int addr) {
                    !hyundai_ordinary_angle_eps_fault && !brake_pressed && !gas_pressed);
       }
       // Original EV9 LONG replaces ADAS radar-track forwarding onto ECAN.
-      blocked |= (bus == 0) && (addr >= 0x3A5) && (addr <= 0x3C4);
+      blocked |= !hyundai_canfd_wind_long && (bus == 0) && (addr >= 0x3A5) && (addr <= 0x3C4);
     }
   }
   return blocked;
@@ -1503,26 +1503,74 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
       const uint32_t xor_out = (len == 16U) ? (uint32_t)0x041DU : ((len == 8U) ? (uint32_t)0x5F29U : (uint32_t)0U);
       tx &= hyundai_canfd_get_checksum(msg) == (hyundai_common_canfd_compute_checksum(msg) ^ xor_out);
     }
-    if (hyundai_canfd_wind_long && ((msg->addr == 0x1E0U) || (msg->addr == 0x345U) || (msg->addr == 0x38CU))) {
-      static const uint8_t cluster[13] = {0x02U};
-      static const uint8_t adrv_345[5] = {0x15U, 0U, 0x56U};
-      static const uint8_t adrv_38c[29] = {0xF7U, 0x9FU};
-      const uint8_t *expected = cluster;
-      unsigned int body_len = sizeof(cluster);
-      if (msg->addr == 0x345U) {
-        expected = adrv_345;
-        body_len = sizeof(adrv_345);
+    if (hyundai_canfd_wind_long) {
+      static const uint8_t wind_1e0[13] = {0x02U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+      static const uint8_t wind_345[5] = {0x15U, 0x00U, 0x56U, 0x00U, 0x00U};
+      static const uint8_t wind_38c[29] = {0xF7U, 0x9FU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+      static const uint8_t wind_100[21] = {0x00U, 0x00U, 0x00U, 0x21U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xFBU, 0x02U, 0x00U, 0x00U, 0x70U, 0xFFU, 0xFFU, 0x00U, 0x08U, 0x00U, 0x00U, 0x00U};
+      static const uint8_t wind_500[13] = {0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+      static const uint8_t wind_160[13] = {0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xFFU, 0xFCU, 0x01U, 0x00U, 0xA8U, 0x00U, 0x10U, 0x00U};
+      static const uint8_t wind_161[29] = {0xC0U, 0x00U, 0x00U, 0x00U, 0x00U, 0xC0U, 0xFFU, 0xF0U, 0xC0U, 0x03U, 0x00U, 0x00U, 0x40U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xFFU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+      static const uint8_t wind_162[29] = {0x27U, 0x00U, 0x00U, 0x00U, 0x00U, 0xC0U, 0xFFU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+      static const uint8_t wind_1ba[21] = {0x00U, 0x00U, 0x00U, 0x00U, 0x88U, 0x02U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x01U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xFFU};
+      static const uint8_t wind_1e5[13] = {0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x22U, 0x03U, 0x00U, 0x00U, 0x00U, 0x80U};
+      static const uint8_t wind_1ea[29] = {0x08U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0xFFU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x0FU, 0x0FU, 0x00U};
+      static const uint8_t wind_200[5] = {0x0CU, 0x40U, 0x1BU, 0x00U, 0x00U};
+      static const uint8_t wind_1da[29] = {0x22U, 0x00U, 0x31U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U};
+      const uint8_t *expected = NULL;
+      unsigned int body_len = 0U;
+      if (msg->addr == 0x1E0U) {
+        expected = wind_1e0;
+        body_len = sizeof(wind_1e0);
+      } else if (msg->addr == 0x345U) {
+        expected = wind_345;
+        body_len = sizeof(wind_345);
       } else if (msg->addr == 0x38CU) {
-        expected = adrv_38c;
-        body_len = sizeof(adrv_38c);
+        expected = wind_38c;
+        body_len = sizeof(wind_38c);
+      } else if (msg->addr == 0x100U) {
+        expected = wind_100;
+        body_len = sizeof(wind_100);
+      } else if (msg->addr == 0x500U) {
+        expected = wind_500;
+        body_len = sizeof(wind_500);
+      } else if (msg->addr == 0x160U) {
+        expected = wind_160;
+        body_len = sizeof(wind_160);
+      } else if (msg->addr == 0x161U) {
+        expected = wind_161;
+        body_len = sizeof(wind_161);
+      } else if (msg->addr == 0x162U) {
+        expected = wind_162;
+        body_len = sizeof(wind_162);
+      } else if (msg->addr == 0x1BAU) {
+        expected = wind_1ba;
+        body_len = sizeof(wind_1ba);
+      } else if (msg->addr == 0x1E5U) {
+        expected = wind_1e5;
+        body_len = sizeof(wind_1e5);
+      } else if (msg->addr == 0x1EAU) {
+        expected = wind_1ea;
+        body_len = sizeof(wind_1ea);
+      } else if (msg->addr == 0x200U) {
+        expected = wind_200;
+        body_len = sizeof(wind_200);
+      } else if (msg->addr == 0x1DAU) {
+        expected = wind_1da;
+        body_len = sizeof(wind_1da);
       } else {
       }
-      tx &= !safety_rx_checks_invalid && aol_rx_healthy() && (GET_LEN(msg) == body_len + 3U);
-      for (unsigned int i = 0U; i < body_len; i++) {
-        tx &= msg->data[i + 3U] == expected[i];
+      if ((msg->addr == 0x100U) || (msg->addr == 0x500U)) {
+        tx &= !vehicle_moving;
+      }
+      if (expected != NULL) {
+        tx &= !safety_rx_checks_invalid && aol_rx_healthy() && (GET_LEN(msg) == body_len + 3U);
+        for (unsigned int i = 0U; i < body_len; i++) {
+          tx &= msg->data[i + 3U] == expected[i];
+        }
       }
     }
-    if (msg->addr == 0x100U) {
+    if ((msg->addr == 0x100U) && !hyundai_canfd_wind_long) {
       static const uint8_t ev9_heartbeat[24] = {
         0U, 0U, 0U, 0U, 0xFFU, 0U, 0x6FU, 0U, 0xE8U, 4U, 0U, 0U,
         0x12U, 1U, 3U, 0U, 0x55U, 0xFFU, 0xFFU, 0U, 0U, 0U, 0U, 0U,
@@ -2329,6 +2377,18 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
           {0x1A0, 1, 32, .check_relay = true, .check_relay_immediately = true},
           {0x345, 1, 8, .check_relay = true, .check_relay_immediately = true},
           {0x38C, 1, 32, .check_relay = true, .check_relay_immediately = true},
+          {0x100, 0, 24, .check_relay = true, .check_relay_immediately = true},
+          {0x500, 0, 16, .check_relay = true, .check_relay_immediately = true},
+          {0x100, 2, 24, .check_relay = true, .check_relay_immediately = true},
+          {0x500, 2, 16, .check_relay = true, .check_relay_immediately = true},
+          {0x160, 1, 16, .check_relay = true, .check_relay_immediately = true},
+          {0x161, 1, 32, .check_relay = true, .check_relay_immediately = true},
+          {0x162, 1, 32, .check_relay = true, .check_relay_immediately = true},
+          {0x1BA, 1, 24, .check_relay = true, .check_relay_immediately = true},
+          {0x1E5, 1, 16, .check_relay = true, .check_relay_immediately = true},
+          {0x1EA, 1, 32, .check_relay = true, .check_relay_immediately = true},
+          {0x200, 1, 8, .check_relay = true, .check_relay_immediately = true},
+          {0x1DA, 1, 32, .check_relay = true, .check_relay_immediately = true},
           {0x730, 1, 8, .check_relay = false},
         };
         SET_TX_MSGS(wind_long_tx_msgs, ret);

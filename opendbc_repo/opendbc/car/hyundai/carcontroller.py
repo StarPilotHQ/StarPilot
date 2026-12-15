@@ -827,6 +827,8 @@ class CarController(CarControllerBase):
         if self.frame % 5 == 0:
           can_sends.append(long_sender.create_wind_cluster_keepalive(self.CAN, self.frame // 5))
         can_sends.extend(long_sender.create_wind_adrv_keepalives(self.CAN, self.frame))
+        can_sends.extend(long_sender.create_wind_parked_adrv_messages(
+          self.CAN, self.frame, CS.out.gearShifter == structs.CarState.GearShifter.park and CS.out.standstill))
       elif lka_steering and not ev9_long:
         can_sends.extend(hyundaicanfd.create_adrv_messages(
           self.packer, self.CAN, self.frame, template=self.adrv_template,
