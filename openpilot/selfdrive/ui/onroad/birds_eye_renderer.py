@@ -620,7 +620,9 @@ def _line_ystd(line, grid) -> np.ndarray | None:
 
 
 STREET_BASE_MAX_SPEED = 18.0  # m/s: faster than this the model's own road is drawn, not the map street
-STREET_HOLD_S = 0.8      # s the map street stays the road when its match source flickers
+STREET_HOLD_S = 1.6      # s the map street stays the road when its match source flickers
+STREET_CHECK_X = 12.0    # m ahead where the map street is checked against the model's lanes
+STREET_UNDER_M = 5.0     # m: the street's centre must lie this close to the car
 TURN_HOLD_S = 0.6       # s a turn mode outlasts the frame that set it, so one odd model frame does not flip the drawing
 TURN_STEP = 1.5        # m between the samples of a turning path
 TURN_ROAD_WIDTH = 3.9   # m: the pavement drawn under a path that turns, so the turn has a road even where the map has none
@@ -1574,7 +1576,7 @@ class BirdsEyeRenderer(Widget):
     self._shift_settling = self._turn_settling = False
     self._align_source = 'none'
     self._switch = -math.inf
-    self._street_at, self._street_until, self._street_on = None, -math.inf, False
+    self._street_until, self._street_on = -math.inf, False
     self._turn_until = -math.inf  # a turning path stays one for TURN_HOLD_S after the model last turned it
     self._acquiring = False
     self._road_shown = None  # the model road last drawn, so the map is matched to what is on screen
@@ -2073,6 +2075,7 @@ class BirdsEyeRenderer(Widget):
       saved = _begin_ground(view)
       try:
         route = self._map(scene, view.x_max, tiles=True)
+        self._update_street(scene)
         self.stats.mark("map")
         self._lead_hint = self._unconfirmed_at_junction(scene, leads)
         self._object_cars = self._object_car_poses(scene, view, leads)
@@ -2690,17 +2693,38 @@ class BirdsEyeRenderer(Widget):
     return LAT_ACTIVE_LANE
 
   def _street_base(self, scene):
-    """True while the map's street is the one road surface: matched, fully shown, slow and undivided. Held briefly
-    when the match source flickers, so the model's own pavement does not pop in and out."""
-    now = self.clock()
-    if self._street_at != now:
-      held = (not self.gpu_render and self._map_locked and self._map_vis == 1. and self.opacity == 1.
-              and self._divider is None and (scene.v_ego or 0.) <= STREET_BASE_MAX_SPEED and self._map_lane_count <= 1)
-      if held and self._align_source in ('camera', 'held', 'turn', 'exit'):
-        self._street_until = now + STREET_HOLD_S
-      self._street_on = held and (self._align_source in ('camera', 'held', 'turn', 'exit', 'none') or now < self._street_until)
-      self._street_at = now
+    """True while the map's street is the one road surface this frame (decided once per draw: _update_street)."""
     return self._street_on
+
+  def _update_street(self, scene) -> None:
+    """The map street is the road while it is matched, fully shown, slow, undivided and covers the model's confident
+    lane lines; held briefly when the match source flickers, so the model's own pavement does not pop in and out."""
+    now = self.clock()
+    held = (not self.gpu_render and self._map_locked and self._map_vis == 1. and self.opacity == 1.
+            and self._divider is None and (scene.v_ego or 0.) <= STREET_BASE_MAX_SPEED and self._map_lane_count <= 1
+            and self._street_covers(scene))
+    if held and self._align_source in ('camera', 'held', 'turn', 'exit'):
+      self._street_until = now + STREET_HOLD_S
+    self._street_on = held and (self._align_source in ('camera', 'held', 'turn', 'exit') or now < self._street_until)
+
+  def _street_covers(self, scene) -> bool:
+    """A map street lies under the car and reaches every confident model lane line."""
+    from openpilot.starpilot.ui.birds_eye_map import road_at
+    x = STREET_CHECK_X
+    road = road_at(self._map_segments, x=x, max_y=MAP_MATCH_Y, max_angle=MAP_MATCH_ANGLE)
+    if road is None:
+      return False
+    lateral, turn = self._map_shift
+    centre = road[0] * math.cos(turn) + x * math.sin(turn) + lateral
+    if abs(centre) > STREET_UNDER_M:
+      return False
+    half = bef.SHOULDER + 3.25
+    for lane, prob in zip(scene.lanes, scene.lane_probs):
+      if prob >= 0.5:
+        y = bem.lateral_at(scene.grid, lane, x, math.nan)
+        if math.isfinite(y) and abs(y - centre) > half - 0.3:
+          return False
+    return True
 
   def _line_styles(self, scene) -> list[tuple]:
     """(offsets, width m, min width px, rgb, alpha, yStd) of each road edge then lane line worth drawing.

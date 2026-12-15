@@ -1262,16 +1262,28 @@ def test_the_map_street_is_the_road_only_while_it_is_matched_and_the_car_is_slow
   view.ingest(_model(), None, SimpleNamespace(steeringAngleDeg=0.0, leftBlinker=False, rightBlinker=False, vEgo=8.0))
   now = [100.0]
   view.clock = lambda: now[0]
+  view.scene.lanes = [np.full_like(view.scene.grid, y) for y in (-5.4, -1.8, 1.8, 5.4)]
+  view.scene.lane_probs = np.array([0.1, 0.9, 0.9, 0.1])
   view._map_locked, view._map_vis, view._align_source = True, 1.0, 'camera'
-  assert view._street_base(view.scene)
+  view._map_segments = np.array([[[-50.0, 0.0], [100.0, 0.0]]])
+
+  def street():
+    view._update_street(view.scene)
+    return view._street_base(view.scene)
+  assert street()
   now[0] += 0.3
   view._align_source = 'gps'
-  assert view._street_base(view.scene), 'a flicker of the match source is held through'
+  assert street(), 'a flicker of the match source is held through'
   now[0] += 2.0
-  assert not view._street_base(view.scene), 'a guess is not a match'
+  assert not street(), 'a guess is not a match'
   view._align_source, view._map_vis = 'camera', 0.5
-  now[0] += 0.1
-  assert not view._street_base(view.scene), 'still fading in'
-  view._map_vis, view.scene.v_ego = 1.0, 25.0
-  now[0] += 0.1
-  assert not view._street_base(view.scene), 'fast roads keep the model road'
+  assert not street(), 'still fading in'
+  view._map_vis = 1.0
+  view._map_segments = np.empty((0, 2, 2))
+  assert not street(), 'no street under the car'
+  view._map_segments = np.array([[[-50.0, 0.0], [100.0, 0.0]]])
+  view.scene.lane_probs = np.array([0.9, 0.9, 0.9, 0.1])
+  assert not street(), 'a confident lane the street does not reach keeps the model road'
+  view.scene.lane_probs = np.array([0.1, 0.9, 0.9, 0.1])
+  view.scene.v_ego = 25.0
+  assert not street(), 'fast roads keep the model road'
