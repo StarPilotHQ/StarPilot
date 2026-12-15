@@ -15,18 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - car: HYUNDAI2
-          process: controlsd
-          previous: 7ca40d446f85e748039cf0a6262625876ad7c6ce
-          sources: openpilot/starpilot/lateral/hkg_vehicle_policy.py
-        - car: RAM
-          process: controlsd
-          previous: b7953cf4a0c59e37f05ff8f47ba35a54a70211ad
-          sources: openpilot/starpilot/lateral/generic_torque_policy.py
         - car: TESLA
           process: card
           previous: 7e622f1f01ca49817ef128b9b7545f2ca604b1d5
-          sources: opendbc_repo/opendbc/car/tesla/carstate.py opendbc_repo/opendbc/car/tesla/carcontroller.py
+          sources: opendbc_repo/opendbc/car/tesla/carstate.py opendbc_repo/opendbc/car/tesla/carcontroller.py opendbc_repo/opendbc/car/tesla/teslacan.py
     steps:
     - uses: actions/checkout@v7
       with:

@@ -49,14 +49,12 @@
          for (unsigned int i = 0U; i < body_len; i++) {
            tx &= msg->data[i + 3U] == expected[i];
          }
-@@ -2394,7 +2394,11 @@
+@@ -2394,7 +2394,9 @@
          SET_TX_MSGS(wind_long_tx_msgs, ret);
        }
        hyundai_canfd_ccnc_ev_long = true;
 +#ifdef ALLOW_DEBUG
        hyundai_canfd_pe_long = pe_long_requested || wind_long_requested;
-+#else
-+      hyundai_canfd_pe_long = false;
 +#endif
        hyundai_canfd_wind_long = wind_long_requested;
      }
