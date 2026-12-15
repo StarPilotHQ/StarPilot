@@ -286,6 +286,7 @@ class SelfdriveD:
     self.toyota_dashboard_gap = dashboard_gap_enabled(self.CP, self.params)
     self.toyota_dashboard_personality = None
     self.recalibrating_seen = False
+    self.startup_cruise_checked = False
     self.dm_lockout_set = False
     self.dm_uncertain_alerted = False
     self.state_machine = StateMachine()
@@ -724,6 +725,11 @@ class SelfdriveD:
     if any(physical_cancel(sample, self.CP) for sample, _ in samples):
       self.nostalgia_paddle_cancel = False
     if CS.canValid:
+      if not self.startup_cruise_checked and not CS.canTimeout:
+        self.startup_cruise_checked = True
+        if CS.cruiseState.enabled and not self.events.contains(ET.ENABLE) and not REPLAY:
+          self.events.add(EventName.startupCruiseCanceled)
+
       if self.tesla_stock_consumer.binding is not None:
         intent_companion = getattr(self, 'aol_intent_companion', None)
         drained = intent_companion is None or self.drain_axis_intent(intent_companion)

@@ -21,6 +21,7 @@ class Sources:
              'lateralManeuverPlan', 'alertDebug', 'gpsLocationExternal')
     self.data = {name: getattr(messaging.new_message(name), name) for name in names}
     self.data['pandaStates'] = messaging.new_message('pandaStates', 0).pandaStates
+    self.services = list(self.data)
     self.frame = 2000
     self.seen = self.alive = dict.fromkeys(self.data, True)
     self.valid = dict.fromkeys(self.data, True)
@@ -57,6 +58,7 @@ def events_drive():
   drive.aol_replay = drive.axis_transport_required = False
   drive.big_model_loading = False
   drive.startup_event = drive.calibrated_pose = None
+  drive.startup_cruise_checked = False
   drive.dm_lockout_set = drive.dm_uncertain_alerted = drive.recalibrating_seen = False
   drive.is_ldw_enabled = drive.excessive_actuation = False
   drive.mismatch_counter = drive.cruise_mismatch_counter = drive.last_steering_pressed_frame = 0
@@ -97,6 +99,7 @@ def test_real_selfdrived_faults_survive_jetlink_swap(fault, event):
     elif fault == 'radar':
       drive.sm['radarState'].radarErrors.canError = True
     else:
+      drive.sm.data['managerState'] = messaging.new_message('managerState').managerState
       drive.sm['managerState'].processes = [{'name': 'modeld', 'running': False, 'shouldBeRunning': True}]
     drive.update_events(cs)
   assert event in drive.events.names
