@@ -34,9 +34,9 @@ class TestTeslaScreenSettings(unittest.TestCase):
     return self.gateway.page(page, 'session', b'generation')
 
   def tap(self):
-    return next(row for row in self.page('wheel')['rows'] if row['label'] == 'Tesla screen / Three-finger tap')
+    return next(row for row in self.page('wheel')['rows'] if row['label'] == 'Three-finger tap')
 
-  def intent(self, *, key='Disengage AOL on Brake', value='On', reset=False):
+  def intent(self, *, key='Stop Always On Lateral when braking', value='On', reset=False):
     page = self.page()
     index = next(i for i, row in enumerate(page['rows']) if row['label'] == key)
     return self.gateway.preview(page['view'], index, 0, 'session', b'generation',
@@ -47,14 +47,14 @@ class TestTeslaScreenSettings(unittest.TestCase):
 
   def test_detected_harness_exposes_preferences_without_granting_native_permission(self):
     page = self.page()
-    set_speed = {'Tesla CAN add-on cable', 'Comma can set speed on Tesla dashboard'}
+    set_speed = {'Hardware', 'Tesla CAN add-on cable', 'Sync dashboard set speed'}
     self.assertEqual({row['label'] for row in page['rows']},
-                     {'Disengage AOL on Brake', 'Alpha Longitudinal', 'Tesla Co-op Steering'} | set_speed)
+                     {'Stop Always On Lateral when braking', 'Alpha Longitudinal', 'Tesla Co-op Steering'} | set_speed)
     self.assertTrue(all(row['available'] and row['value'] == 'Off' and row['defaultValue'] == 'Off'
                         for row in page['rows'] if row['label'] not in set_speed))
-    cable, sync = (next(row for row in page['rows'] if row['label'] == label) for label in sorted(set_speed, reverse=True))
-    self.assertEqual((cable['value'], cable['status'], [link['label'] for link in cable['links']]),
-                     ('Detected', True, ['Buy the cable', 'Install guide']))
+    cable, sync = (next(row for row in page['rows'] if row['label'] == label) for label in ('Tesla CAN add-on cable', 'Sync dashboard set speed'))
+    # Once the cable is in, the buy and install links are gone.
+    self.assertEqual((cable['value'], cable['status'], 'links' in cable), ('Detected', True, False))
     # Alpha Longitudinal is off on this car, so the switch shows grayed with the reason.
     self.assertEqual((sync['value'], sync['available'], sync['defaultValue']), ('Off', False, 'Off'))
     self.assertIn('Vehicle Settings', {row['label'] for row in self.page('hub')['rows']})
@@ -62,7 +62,7 @@ class TestTeslaScreenSettings(unittest.TestCase):
     self.assertTrue(master['available'], 'The user must be able to enable AOL before requesting screen gestures')
     self.assertIn('Always On Lateral on/off', self.tap()['choices'], 'the three-finger tap is chosen in Wheel Controls')
     intent = self.intent()
-    self.assertIn('next startup', intent['question'])
+    self.assertIn('Stop Always On Lateral when braking from the next car start?', intent['question'])
     self.assertTrue(self.confirm(intent))
     self.assertTrue(self.params.get_bool('TeslaAOLDisengageOnBrake'))
     self.assertIsNone(self.params.get('TeslaAOLScreenTap'), 'the brake preference does not touch the tap')
@@ -78,7 +78,7 @@ class TestTeslaScreenSettings(unittest.TestCase):
         self.context = AuthorityContext(True, cp, cp.to_bytes())
         labels = {row['label'] for row in self.page()['rows']}
         self.assertNotIn('Three-Finger AOL Tap', labels)
-        self.assertEqual('Disengage AOL on Brake' in labels, options != {'marker': False})
+        self.assertEqual('Stop Always On Lateral when braking' in labels, options != {'marker': False})
         self.assertNotIn('Always On Lateral on/off', self.tap()['choices'])
 
   def test_stale_vehicle_or_onroad_change_rejects_saved_intent(self):

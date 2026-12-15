@@ -133,7 +133,6 @@
   "SteerFriction",
   "SteerLatAccel",
   "StockConfidenceBallWidget",
-  "TeslaAOLDisengageOnBrake",
   "TeslaWakeOnCAN",
   "ToyotaAutoHold",
   "TrafficFollow",

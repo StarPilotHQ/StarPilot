@@ -1,5 +1,6 @@
-"""Tesla Model 3/Y controls in Wheel Controls: the scroll shown as fixed information, then the assignable nudges, their
-holds, the right stalk and the three-finger tap, saved as one exact document for one vehicle."""
+"""Tesla Model 3/Y controls in Wheel Controls: cards for the right scroll wheel (nudges and their holds), the right stalk
+and the touchscreen's three-finger tap, saved as one exact document for one vehicle. Without the cable the same cards
+show grayed, each control saying that it needs the cable."""
 from dataclasses import replace
 import json
 from types import SimpleNamespace as NS
@@ -12,18 +13,16 @@ from openpilot.starpilot.common.car_control_config import (DEFAULT_BINDINGS, FIX
 from openpilot.starpilot.favorites.actions import BOOKMARK, CYCLE_PERSONALITY
 from openpilot.starpilot.tests.port_settings_fixture import Saved, request
 from openpilot.starpilot.tests.tesla_set_speed_fixture import switch, tesla
-from openpilot.starpilot.ui.tesla_controls_feature import (AOL_ACTION, AOL_KEY, AOL_NOTE, AOL_PENDING, KEYS, OPTIONS, PREFIX,
-                                                           SET_SPEED_NEEDS, TESLA_INPUTS, TeslaControlsFeature)
+from openpilot.starpilot.ui.tesla_controls_feature import (AOL_ACTION, AOL_KEY, AOL_NOTE, AOL_PENDING, KEYS, OPTIONS, PREFIX, SCREEN_HELP,
+                                                           SET_SPEED_NEEDS, STALK_SECTION, STALK_SECTION_STOCK, TESLA_INPUTS, WHEEL_SECTION,
+                                                           WHEEL_SECTION_STOCK, TeslaControlsFeature)
 from openpilot.starpilot.ui.tesla_set_speed_feature import CABLE_MISSING
 
-SCROLL_LABELS = ['Right scroll wheel / Scroll up', 'Right scroll wheel / Fast scroll up',
-                 'Right scroll wheel / Scroll down', 'Right scroll wheel / Fast scroll down']
-ROW_LABELS = SCROLL_LABELS + [
-  'Right scroll wheel / Nudge left', 'Right scroll wheel / Nudge left — hold',
-  'Right scroll wheel / Nudge right', 'Right scroll wheel / Nudge right — hold',
-  'Right stalk / Down', 'Right stalk / Up',
-  'Right stalk / Down — half press while engaged', 'Right stalk / Down — full press while engaged', 'Right stalk / Down — hold',
-  'Tesla screen / Three-finger tap']
+ROW_LABELS = ['Right Scroll Wheel', 'Nudge left', 'Nudge right', 'Hold left', 'Hold right',
+              'Right stalk', 'Half press', 'Full press', 'Tesla touchscreen', 'Three-finger tap']
+ROW_KEYS = ['heading:tesla_assign_wheel', PREFIX + 'right_wheel_left', PREFIX + 'right_wheel_right', PREFIX + 'right_wheel_left_hold',
+            PREFIX + 'right_wheel_right_hold', 'heading:tesla_assign_stalk', PREFIX + STALK_TAP, PREFIX + STALK_TAP_FULL,
+            'heading:tesla_assign_screen', PREFIX + 'screen_three_finger_tap']
 LEFT = PREFIX + 'right_wheel_left'
 SCREEN = PREFIX + 'screen_three_finger_tap'
 
@@ -70,48 +69,50 @@ def cabled_request(tmp_path, value='Bookmark'):
 
 
 def test_the_keys_are_every_control_and_its_speed():
-  assert TESLA_INPUTS == ('right_wheel_left', 'right_wheel_left_hold', 'right_wheel_right', 'right_wheel_right_hold',
-                          STALK_TAP, STALK_TAP_FULL, STALK_HOLD, 'screen_three_finger_tap')
+  assert TESLA_INPUTS == ('right_wheel_left', 'right_wheel_right', 'right_wheel_left_hold', 'right_wheel_right_hold',
+                          STALK_TAP, STALK_TAP_FULL, 'screen_three_finger_tap')
   assert KEYS == frozenset(PREFIX + name + suffix for name in TESLA_INPUTS for suffix in ('', ':speed'))
   assert PREFIX == 'tesla_input:'
 
 
 @pytest.mark.parametrize('model', ['TESLA_MODEL_3', 'TESLA_MODEL_Y'])
-def test_rows_are_the_scroll_information_then_the_controls_in_order(tmp_path, model):
+def test_rows_are_cards_of_the_controls_in_order(tmp_path, model):
   rig = Rig(tmp_path, tesla(model))
   rows = rig.feature.rows()
   assert [row.label for row in rows] == ROW_LABELS
-  assert [row.key for row in rows] == [''] * 4 + [PREFIX + name for name in TESLA_INPUTS[:4]] + ['', ''] + \
-                                      [PREFIX + name for name in TESLA_INPUTS[4:]]
-  assert [row.value for row in rows[:4]] == ['Increase set speed'] * 2 + ['Decrease set speed'] * 2
-  assert not any(row.available or row.choices for row in rows[:4]), 'the scroll is never assignable'
-  down, up = rows[8], rows[9]
-  assert (down.value, down.available, up.value, up.available) == ('Engage StarPilot', False, 'Disengage StarPilot', False)
-  hold = rig.row(PREFIX + STALK_HOLD)
-  assert (hold.value, hold.available) == ('Resume Speed Limit + Offset', False)
+  assert [row.key for row in rows] == ROW_KEYS
+  # Each card says once how its controls work; the rows are plain.
+  assert [rows[0].reason, rows[5].reason, rows[8].reason] == [WHEEL_SECTION, STALK_SECTION, '']
   half = rig.row(PREFIX + STALK_TAP)
-  assert (half.value, half.available) == ('Resume Speed Limit + Offset', True), 'starts on Resume Speed Limit + Offset'
+  assert (half.value, half.available, half.default_value) == ('Resume Speed Limit + Offset', True, 'Resume Speed Limit + Offset')
   right = rig.row(PREFIX + 'right_wheel_right')
-  assert (right.value, right.available) == ('Cycle Driving Personality', True), 'starts on Cycle Driving Personality'
+  assert (right.value, right.available, right.default_value) == ('Cycle Driving Personality', True, 'Cycle Driving Personality')
   for name in ('right_wheel_left', 'right_wheel_left_hold', 'right_wheel_right_hold', STALK_TAP_FULL, 'screen_three_finger_tap'):
     row = rig.row(PREFIX + name)
     assert (row.value, row.available, row.vehicle_fingerprint) == ('Unassigned', True, model)
-  # No description on any control: the title says what it is. Only the tap says when its choice takes effect.
-  steps = ['By 1 mph', 'To the next 5 mph', 'By 1 mph', 'To the next 5 mph']
-  assert [row.reason for row in rows] == steps + [''] * (len(rows) - 5) + [AOL_NOTE], 'only how far each scroll moves it'
-  assert AOL_NOTE == 'Always On Lateral on/off applies after the next startup'
+  for name in ('right_wheel_left', 'right_wheel_left_hold', 'right_wheel_right_hold', STALK_TAP_FULL):
+    assert rig.row(PREFIX + name).default_value == 'Unassigned'
+  assert [row.reason for row in rows[1:5] + rows[6:8]] == [''] * 6, 'only the tap says more'
+  assert rows[-1].reason == SCREEN_HELP + ' ' + AOL_NOTE
+  assert AOL_NOTE.startswith('Always On Lateral on/off pauses or resumes steering')
 
 
 @pytest.mark.parametrize('selected,comma', [(True, True), (True, False), (False, True), (False, False)])
 def test_the_rows_are_the_same_whoever_owns_the_set_speed(tmp_path, selected, comma):
   rig = Rig(tmp_path, tesla(selected=selected))
   switch(rig.params, comma)
-  assert [(row.value, row.reason) for row in rig.feature.rows()[:4]] == [
-    ('Increase set speed', 'By 1 mph'), ('Increase set speed', 'To the next 5 mph'),
-    ('Decrease set speed', 'By 1 mph'), ('Decrease set speed', 'To the next 5 mph')]
-  rig.params.put('IsMetric', b'1', block=True)
-  assert [row.reason for row in rig.feature.rows()[:4]] == ['By 1 km/h', 'To the next 5 km/h'] * 2, 'in the units shown'
   assert [row.label for row in rig.feature.rows()] == ROW_LABELS, 'the same rows either way'
+  rig.params.put('IsMetric', b'1', block=True)
+  assert [row.label for row in rig.feature.rows()] == ROW_LABELS
+
+
+# Without StarPilot speed control the Tesla's own cruise uses the distance it shows and the limit it detects. Without the
+# cable StarPilot cannot see the stalk held.
+@pytest.mark.parametrize('car,wheel,stalk', [({}, WHEEL_SECTION, STALK_SECTION), ({'long': False}, WHEEL_SECTION_STOCK, STALK_SECTION_STOCK),
+                                             ({'cable': False}, WHEEL_SECTION, STALK_SECTION_STOCK)])
+def test_the_cards_say_who_sets_the_following_distance_and_the_held_speed(tmp_path, car, wheel, stalk):
+  rows = Rig(tmp_path, tesla(**car)).feature.rows()
+  assert (rows[0].reason, rows[5].reason) == (wheel, stalk)
 
 
 def test_the_comma_set_speed_steps_are_not_choices(rig):
@@ -131,7 +132,6 @@ def test_a_saved_scroll_binding_is_not_shown_does_not_act_and_cannot_be_edited(r
     'right_wheel_up': {'key': saved, 'value': None, 'label': 'Saved by an older build'}}}
   rig.params.put(PARAM, json.dumps(document).encode(), block=True)
   assert [row.label for row in rig.feature.rows()] == ROW_LABELS
-  assert rig.feature.rows()[0].value == 'Increase set speed'
   parsed = parse_assignments(rig.saved(PARAM))
   assert 'right_wheel_up' not in effective_bindings(parsed) and effective_bindings(parsed, comma_speed=True)['right_wheel_up']['key'] == SPEED_UP
   stale = request(rig.row(LEFT), 'Bookmark')
@@ -149,7 +149,7 @@ def test_shared_settings_exact_document_and_vehicle_guards(rig):
   assert not rig.feature.apply(request(row, 'End to End')), 'the row shown before the save is stale'
   rig.cp.flags = int(rig.cp.flags) | int(TeslaFlags.AOL_SCREEN_BUTTON)
   # Reserved for screen-tap AOL this drive, but still assignable: the choice applies after the next startup.
-  assert rig.row(SCREEN).available and rig.row(SCREEN).reason == AOL_PENDING
+  assert rig.row(SCREEN).available and rig.row(SCREEN).reason == SCREEN_HELP + ' ' + AOL_PENDING
   current = rig.row(LEFT)
   rig.parked = False
   assert not rig.row(LEFT).available
@@ -189,13 +189,14 @@ def test_nudge_right_starts_on_cycle_driving_personality_and_can_be_changed(rig)
 
 def test_the_stalk_hold_is_fixed(rig):
   assert STALK_HOLD in FIXED_BINDINGS
-  row = rig.row(PREFIX + STALK_HOLD)
+  assert PREFIX + STALK_HOLD not in [row.key for row in rig.feature.rows()], "the stalk's card says what it does"
+  row = replace(rig.row(PREFIX + STALK_TAP), key=PREFIX + STALK_HOLD)
   for value in ('Bookmark', 'Unassigned'):
     assert not rig.feature.apply(request(row, value))
   assert rig.saved(PARAM) is None
   rig.params.put(PARAM, json.dumps({'version': 1, 'vehicle': 'TESLA_MODEL_3', 'bindings': {
     STALK_HOLD: {'key': BOOKMARK, 'value': None, 'label': 'Bookmark'}}}).encode(), block=True)
-  assert rig.row(PREFIX + STALK_HOLD).value == 'Resume Speed Limit + Offset', 'whatever was saved for it'
+  assert effective_bindings(parse_assignments(rig.saved(PARAM)))[STALK_HOLD]['key'] == SPEED_RESUME, 'whatever was saved for it'
 
 
 @pytest.mark.parametrize('value', ['Not a choice', '', AOL_ACTION])
@@ -210,7 +211,8 @@ def test_set_speed_to_adds_its_speed_in_the_device_units(rig):
   speed = rig.row(LEFT + ':speed')
   assert (speed.value, speed.unit, speed.minimum, speed.maximum, speed.step) == ('30', 'mph', 5, 90, 1.)
   assert speed.dependencies == (('IsMetric', None),) and speed.available
-  assert [row.label for row in rig.feature.rows()][4:6] == ['Right scroll wheel / Nudge left', 'Right scroll wheel / Nudge left: set speed']
+  assert [row.label for row in rig.feature.rows()][1:3] == ['Nudge left', 'Nudge left: set speed']
+  assert speed.default_value == '30'
   assert rig.choose(LEFT + ':speed', '65')
   assert rig.document()['bindings']['right_wheel_left']['value'] == 65.
   stale = rig.row(LEFT + ':speed')
@@ -235,7 +237,7 @@ def test_set_speed_to_says_when_it_needs_the_switch(tmp_path, selected, comma):
     assert row.reason == ''
   else:
     assert row.reason == SET_SPEED_NEEDS
-    assert SET_SPEED_NEEDS == 'Set Speed To needs Comma can set speed on Tesla dashboard turned on in Vehicle Settings'
+    assert SET_SPEED_NEEDS == 'Turn on Sync dashboard set speed in Vehicle Settings to use this action.'
   assert rig.row(PREFIX + 'right_wheel_right').reason == ''
   switch(rig.params, True)
   assert (SET_SPEED_NEEDS in rig.row(LEFT).reason) is (not selected), 'the note follows the switch at once'
@@ -256,8 +258,8 @@ def test_invalid_assignments_are_shown_and_never_overwritten(rig, raw):
   rows = rig.feature.rows()
   assert [row.label for row in rows] == ROW_LABELS
   for row in rows:
-    if row.key:
-      assert row.value == 'Invalid saved assignments' and not row.available
+    if row.key.startswith(PREFIX):
+      assert row.value == "Saved choices can't be read" and not row.available
   assert not rig.choose(LEFT, 'Bookmark')
   assert rig.saved(PARAM) == raw
 
@@ -299,14 +301,14 @@ def test_the_tap_shows_its_saved_switch(rig):
   assert rig.row(SCREEN).value == 'Unassigned'
 
 
-def test_without_the_cable_every_row_says_so_and_nothing_can_be_assigned(tmp_path):
+def test_without_the_cable_the_same_controls_are_grayed_and_say_why(tmp_path):
   rig = Rig(tmp_path, tesla(cable=False))
   rows = rig.feature.rows()
   assert [row.label for row in rows] == ROW_LABELS
-  assert all(row.reason.split('.\n')[0] == CABLE_MISSING and not row.available for row in rows)
-  assert [row.reason for row in rows[4:]] == [CABLE_MISSING] * (len(rows) - 4)
-  assert rows[0].reason == CABLE_MISSING + '.\nBy 1 mph'
   assert CABLE_MISSING == 'Needs the Tesla CAN add-on cable'
+  for row in rows:
+    if row.key.startswith(PREFIX):
+      assert not row.available and row.reason.startswith(CABLE_MISSING + '.')
   assert not rig.feature.apply(cabled_request(tmp_path))
   assert rig.saved(PARAM) is None
 

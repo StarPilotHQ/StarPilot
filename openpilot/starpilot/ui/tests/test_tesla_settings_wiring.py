@@ -29,11 +29,16 @@ OTHER_CARS = sorted({str(next(iter(brand))) for brand in BRANDS if str(next(iter
                     {'TESLA_MODEL_X', 'TESLA_MODEL_S_HW1', 'TESLA_MODEL_S_PREAP', 'HYUNDAI_IONIQ_5', 'TOYOTA_RAV4_TSS2'})
 PAGES = (FeaturePage.VEHICLE, FeaturePage.WHEEL, FeaturePage.SLC)
 CABLE_LABEL = 'Tesla CAN add-on cable'
+# The Tesla's Wheel Controls cards: each heading, then its controls.
+WHEEL_LABELS = ['Right Scroll Wheel', 'Nudge left', 'Nudge right', 'Hold left', 'Hold right', 'Right stalk', 'Half press',
+                'Full press', 'Tesla touchscreen', 'Three-finger tap']
 RULE_KEYS = (*ADVANCE_KEYS, PEDAL_OVERRIDE_KEY)
 
 
 class ScreenRowsBefore(TeslaScreenFeature):
-  """The Tesla screen rows as the owner built them before the set-speed rows joined."""
+  """The Tesla screen rows as the owner built them before the set-speed rows and the cable's card joined."""
+  def cable_rows(self):
+    return []
 
 
 class WheelBefore(WheelFeature):
@@ -127,17 +132,16 @@ def test_a_tesla_gets_its_rows_above_the_screen_rows_and_below_the_wheel_buttons
   for key, state in now.items():
     labels, old = [row.label for row in state.rows], [row.label for row in before[key].rows]
     if key[0] == FeaturePage.VEHICLE:
-      at = labels.index(CABLE_LABEL)
-      assert labels[at:at + 2] == [CABLE_LABEL, SYNC_LABEL] and labels[at + 2] == 'Disengage AOL on Brake'
-      assert labels[:at] + labels[at + 2:] == old, 'two rows added, nothing else moved'
+      at = labels.index(SYNC_LABEL)
+      assert labels[at + 1] == 'Stop Always On Lateral when braking'
+      assert labels[-2:] == ['Hardware', CABLE_LABEL], "the cable's own card comes last"
+      assert labels[:at] + labels[at + 1:-2] == old, 'the switch and the cable card added, nothing else moved'
     elif key[0] == FeaturePage.WHEEL:
-      added = labels[len(old):]
-      assert labels[:len(old)] == old and len(added) == 14
-      assert added[0] == 'Right scroll wheel / Scroll up' and added[-1] == 'Tesla screen / Three-finger tap'
+      assert labels[:len(old)] == old and labels[len(old):] == WHEEL_LABELS
     else:
       assert labels == old, 'the Speed Limit Controller page has the same rows'
-    kept = [row for row in state.rows if row.label not in (CABLE_LABEL, SYNC_LABEL) and
-            not row.label.startswith(('Right scroll wheel /', 'Right stalk /', 'Tesla screen /'))]
+    kept = [row for row in state.rows if not (row.key in SET_SPEED_KEYS or row.label == CABLE_LABEL or
+                                              row.key.startswith(('tesla_input:', 'heading:tesla_')))]
     assert kept == list(before[key].rows), 'the rows it had are the same rows, whatever the switch says'
 
 
@@ -174,7 +178,7 @@ def test_galaxy_leaves_the_cruise_step_rows_out_for_a_model_3_or_y(tmp_path, mod
   rows = json.loads(galaxy_rows(Params(str(tmp_path)), tesla(model, cable=cable, selected=cable), 'wheel'))
   labels = [row['label'] for row in rows]
   assert not [label for label in labels if label in STEP_ROWS]
-  assert labels[0] == 'Right scroll wheel / Scroll up' and labels[-1] == 'Tesla screen / Three-finger tap'
+  assert labels[0] == WHEEL_LABELS[0] and labels[-len(WHEEL_LABELS):] == WHEEL_LABELS
   with patch.object(feature_settings_owner, 'TeslaWheelRows', WheelBefore):
     before = [row['label'] for row in json.loads(galaxy_rows(Params(str(tmp_path)), tesla(model, cable=cable, selected=cable), 'wheel'))]
   assert before[:2] == STEP_ROWS, 'they were the first two rows'

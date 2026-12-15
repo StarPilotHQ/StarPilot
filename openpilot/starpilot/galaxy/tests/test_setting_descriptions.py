@@ -175,3 +175,14 @@ def test_alpha_longitudinal_has_one_plain_description(monkeypatch):
               'Takes effect next drive. May disable factory Automatic Emergency Braking.')
   assert description(row) == expected
   assert description(replace(row, available=False, reason='Current vehicle status unavailable')) == expected + ' Current vehicle status unavailable'
+
+
+def test_a_tesla_says_what_alpha_longitudinal_does_on_it_and_other_cars_keep_the_shared_text():
+  def alpha(*capability):
+    return purpose(FeatureRow('AlphaLongitudinalEnabled', 'Alpha Longitudinal', 'Off', capability=capability or None))
+  shared = DESCRIPTIONS['AlphaLongitudinalEnabled']
+  assert alpha() == alpha('HYUNDAI_IONIQ_5', 'hyundai') == shared
+  for model in ('TESLA_MODEL_3', 'TESLA_MODEL_Y', 'TESLA_MODEL_S_HW1'):
+    text = alpha(model, 'tesla')
+    assert 'Traffic-Aware Cruise Control' in text and "The Tesla's own emergency braking still works." in text
+    assert ('Sync dashboard set speed' in text) is (model != 'TESLA_MODEL_S_HW1'), 'only a Model 3 or Model Y has the switch'
