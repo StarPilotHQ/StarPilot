@@ -10,6 +10,7 @@ from openpilot.starpilot.ui.layout_preview_renderer import _png_rgba, _straight_
 from openpilot.starpilot.ui.layout_preview_transport import _payload, validate_png, PreviewInvalid
 from openpilot.starpilot.ui.onroad_customization import RUNTIME_PREVIEW_WIDGETS, customization_metadata, default_document
 from openpilot.starpilot.ui.onroad_personality import PersonalityWidget
+from openpilot.starpilot.ui.status_edge import StatusEdge
 
 
 def test_widget_art_request_uses_same_validated_document_and_scene():
@@ -156,7 +157,8 @@ def test_static_compact_sample_settles_actual_hud_without_changing_live_blink_po
   hud = CompactHudRenderer(Mock(), Path('/unused-assets'))
   canvas = _Canvas.__new__(_Canvas)
   canvas.profile = Profile.COMPACT
-  canvas.view = cast(OnroadView, NS(personality=PersonalityWidget(), compact_hud=hud, torque_bar=NS(_torque_filter=NS(x=0), _alpha_filter=NS(x=0))))
+  canvas.view = cast(OnroadView, NS(personality=PersonalityWidget(), compact_hud=hud, status_edge=StatusEdge(),
+                                      torque_bar=NS(_torque_filter=NS(x=0), _alpha_filter=NS(x=0))))
   sample = sample_state('engaged', default_document())
   for _ in range(2):
     canvas._settle(sample)
@@ -177,7 +179,8 @@ def test_scene_switches_settle_cem_geometry_independently_of_previous_scene():
   gauge = AetherGauge(Mock())
   canvas = _Canvas.__new__(_Canvas)
   canvas.profile = Profile.LARGE
-  canvas.view = cast(OnroadView, NS(personality=PersonalityWidget(), cem_gauge=gauge, torque_bar=NS(_torque_filter=NS(x=0), _alpha_filter=NS(x=0))))
+  canvas.view = cast(OnroadView, NS(personality=PersonalityWidget(), cem_gauge=gauge, status_edge=StatusEdge(),
+                                      torque_bar=NS(_torque_filter=NS(x=0), _alpha_filter=NS(x=0))))
   for scene in ('cem_stop_light', 'cem_curve', 'cem_lead', 'engaged', 'cem_curve'):
     state = sample_state(scene, default_document())
     gauge._road_h_filter.x = -1  # A previous animation must never leak into a static scene.

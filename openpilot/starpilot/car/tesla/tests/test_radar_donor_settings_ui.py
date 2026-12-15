@@ -1,7 +1,7 @@
 """Bosch Radar page rows for the host radar config (donor type, EPAS type, donor VIN, Read Radar VIN, ignore hardware fault),
 and the donor VIN privacy rules. The VINs are synthetic: each contains I, O and Q, which no real VIN may contain."""
 import json
-import os
+from pathlib import Path
 
 import pytest
 
@@ -41,7 +41,7 @@ def save_vin(feature, vin):
 
 
 def test_setup_rows_are_device_only_and_shown_only_while_the_radar_is_on(radar_on):
-  saved, feature = radar_on
+  _, feature = radar_on
   shown = rows(feature)
   assert set(SETUP) <= set(shown) and set(SETUP) <= feature_module.DEVICE_ONLY
   page = [row.key for row in feature.preap_radar.page_rows(RADAR_PAGE)]
@@ -63,7 +63,7 @@ def test_donor_type_epas_and_ignore_rows_write_their_params(radar_on):
   assert (settings.donor_type, settings.epas_type, settings.ignore_hw_fail, radar_word(settings)) == (2, 3, True, 18)
 
 
-def test_donor_vin_is_saved_outside_params_and_never_shown(radar_on, vin_path, tmp_path):
+def test_donor_vin_is_saved_outside_params_and_never_shown(radar_on, vin_path):
   saved, feature = radar_on
   assert rows(feature)[DONOR_VIN].value == NOT_SET
   assert not save_vin(feature, DONOR.lower()) and not save_vin(feature, DONOR[:16]) and not vin_path.exists()
@@ -71,8 +71,8 @@ def test_donor_vin_is_saved_outside_params_and_never_shown(radar_on, vin_path, t
   assert rows(feature)[DONOR_VIN].value == VIN_SET
   assert read_radar_settings(saved).donor_vin == DONOR
   # Nowhere in Params, and nowhere in any row.
-  for name in os.listdir(tmp_path / "params" / "d"):
-    assert DONOR.encode() not in (tmp_path / "params" / "d" / name).read_bytes(), name
+  for param_file in Path(saved.get_param_path()).iterdir():
+    assert DONOR.encode() not in param_file.read_bytes(), param_file.name
   for row in feature.preap_radar.rows():
     assert DONOR not in repr(row)
   assert save_vin(feature, "") and not vin_path.exists()

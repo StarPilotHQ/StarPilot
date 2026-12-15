@@ -331,13 +331,25 @@ def test_compact_offroad_panel_only_draws_dim_static_icons(monkeypatch):
   view._offroad_label = Mock(get_content_height=Mock(return_value=48))
   view._offroad_sublabel = Mock()
   view._switch_stream_if_needed = Mock()
-  icons = Mock()
-  monkeypatch.setattr(native.rl, 'draw_texture_ex', icons)
+  from openpilot.starpilot.ui.umbra import umbra_parked_rail
+
+  icons, texture = Mock(), Mock()
+  upload = Mock(return_value=texture)
+  monkeypatch.setattr(native.rl, 'draw_texture', icons)
   monkeypatch.setattr(native.rl, 'draw_rectangle_rec', Mock())
-  monkeypatch.setattr(native.gui_app, 'texture', Mock())
+  monkeypatch.setattr(umbra_parked_rail, 'upload_image', upload)
   monkeypatch.setattr(native, 'ui_state', NS(ignition=False, panda_type=log.PandaState.PandaType.unknown))
-  native.AugmentedRoadView.render_offroad(view, native.rl.Rectangle(0, 0, 536, 240))
-  assert [call.args[-1].a for call in icons.call_args_list] == [82, 82, 82]
+  umbra_parked_rail.rail.cache_clear()
+  try:
+    native.AugmentedRoadView.render_offroad(view, native.rl.Rectangle(0, 0, 536, 240))
+  finally:
+    umbra_parked_rail.rail.cache_clear()
+  icons.assert_called_once_with(texture, 477, 9, native.rl.WHITE)
+  upload.assert_called_once()
+  bitmap = upload.call_args.args[0]
+  assert bitmap.size == (58, 222)
+  for y in (20, 92, 163):
+    assert 140 < bitmap.crop((12, y, 46, y + 48)).getchannel('R').getextrema()[1] < 245
   view._offroad_label.set_text.assert_called_once_with('StarPilot starting')
   view._offroad_sublabel.set_text.assert_called_once_with('system booting')
   view._switch_stream_if_needed.assert_not_called()
