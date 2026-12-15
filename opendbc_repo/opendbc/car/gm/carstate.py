@@ -43,6 +43,7 @@ class CarState(CarStateBase):
     self.car_gps_tracker = CarGpsTracker(CP)
     self.car_gps_supported = self.car_gps_tracker.config is not None
     self.hybrid_profile = malibu_hybrid_profile(CP)
+    self.hybrid_control_word = gm_control_word(CP) if self.hybrid_profile is not None else None
     self.hybrid_buttons = HybridButtons()
     self.hybrid_sources = ()
     self.hybrid_status = None
@@ -322,7 +323,7 @@ class CarState(CarStateBase):
         pt_cp.ts_nanos["AcceleratorPedal2"]["AcceleratorPedal2"],
         pt_cp.ts_nanos["ECMEngineStatus"]["CruiseMainOn"],
         pt_cp.ts_nanos["EBCMRegenPaddle"]["RegenPaddle"])
-    control_word = gm_control_word(self.CP)
+    control_word = self.hybrid_control_word if self.hybrid_control_word is not None else gm_control_word(self.CP)
     if is_volt_longitudinal(self.CP):
       # Observe only actual resume/driver sources, using the finalized brake owner.
       alternate = is_volt_gateway_alternate_brake(self.CP) or (
@@ -997,8 +998,16 @@ class CarState(CarStateBase):
     if gps is not None:
       pt_messages += [(name, float("nan")) for name in gps.messages]
 
+    pt_signals = None
+    if hybrid is not None:
+      # Keep message validation and timestamps for the inputs used by the hybrid.
+      pt_signals = {
+        "ECMEngineStatus": ("CruiseMainOn", "BrakePressed"),
+        "ECMAcceleratorPos": ("BrakePedalPos",),
+      }
+
     return {
-      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0),
+      Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], pt_messages, 0, signals=pt_signals),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_messages, 2),
       Bus.loopback: CANParser(DBC[CP.carFingerprint][Bus.pt], loopback_messages, 128),
     }
