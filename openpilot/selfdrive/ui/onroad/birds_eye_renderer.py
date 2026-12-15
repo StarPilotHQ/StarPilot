@@ -333,7 +333,7 @@ CONTROL_MERGE = 25.0          # m: points of one kind this close are one interse
 CONTROL_MAX = 2               # at most this many, nearest first
 CONTROL_RECHECK_S = 0.5       # s: which controls are on the car's road is worked out again this often (it barely changes)
 CONTROL_SIGN_M = 2.2          # m: a marker's width on the ground scale, kept between the pixel limits below
-STOP_SIGN_RED = (200, 24, 32)
+STOP_SIGN_RED = (186, 48, 51)
 YIELD_RED = (210, 30, 40)
 LIGHT_HOUSING = (34, 36, 40)
 MAP_MATCH_Y = 25.0            # m: the car is snapped onto a map road at most this far to either side (GPS error)
@@ -434,11 +434,11 @@ PATH_GLOW_SPREAD, PATH_GLOW_ALPHA = 2.4, 0.22  # the path's halo: this many time
 SHADOW_GROW, SHADOW_SOFT, SHADOW_RADIUS = 0.12, 0.35, 0.55  # m: a car's soft shadow beyond its body, its blur, its corners
 GPU_SHADOW_ALPHA = 150
 # Detected objects (render_objectsd, a developer option). Cars are neutral so radar and model leads keep their colours.
-OBJECT_CAR = (164, 173, 186)
+OBJECT_CAR = (174, 178, 183)
 OBJECT_CAR_ALPHA = 0.94
-OBJECT_PERSON = (255, 168, 64)
-OBJECT_CYCLIST = (214, 120, 255)
-OBJECT_LAMPS = ((70, 34, 32), (62, 54, 34), (32, 54, 40))  # unlit: the detector does not know the light's colour yet
+OBJECT_PERSON = (194, 198, 202)
+OBJECT_CYCLIST = (180, 187, 194)
+OBJECT_LAMPS = ((96, 101, 109),) * 3  # unlit: the detector does not know the light's colour yet
 OBJECT_LEAD_GAP = (4.0, 1.6)   # m: a detected car this close to a drawn lead is that lead ...
 OBJECT_LEAD_GAP_PER_M = 0.1    # ... and the camera's range error grows with distance
 OBJECT_BEHIND = 30.0
@@ -3522,7 +3522,7 @@ class BirdsEyeRenderer(Widget):
 
   def _stop_face(self, cx, cy, px, alpha):
     centre = rl.Vector2(cx, cy)
-    for radius, rgb in ((px * 0.5, (255, 255, 255)), (px * 0.43, STOP_SIGN_RED)):
+    for radius, rgb in ((px * 0.5, (229, 231, 234)), (px * 0.43, STOP_SIGN_RED)):
       a, b = radius * 0.924, radius * 0.383
       points = [rl.Vector2(cx + x, cy + y) for x, y in ((a, b), (a, -b), (b, -a), (-b, -a), (-a, -b), (-a, b), (-b, a), (b, a))]
       color = _color(rgb, 255 * alpha)
@@ -4726,7 +4726,7 @@ class BirdsEyeRenderer(Widget):
           continue
         cx, cy, px = marker
         if o.cls == STOP_SIGN:
-          self._stop_face(cx, cy, px, a)
+          self._stop_face(cx, cy, px * 0.82, a)
         else:
           w, h = px * 0.46, px * 1.1
           box = rl.Rectangle(cx - w / 2, cy - h / 2, w, h)
