@@ -54,7 +54,7 @@ from openpilot.starpilot.aol.transport_pause import AvailabilityPause, Transport
 from openpilot.starpilot.aol.source_availability import (
   ordinary_source_availability, fresh_ordinary_lag_continuation, stock_lateral_role, stock_lateral_fault_proof,
 )
-from openpilot.starpilot.aol.runtime import (INTENT_MAX_AGE_NS, SAFETY_MAX_AGE_NS, AxisDecision, current_intent, current_native, decide_axes,
+from openpilot.starpilot.aol.runtime import (AXIS_MAX_AGE_NS, INTENT_MAX_AGE_NS, SAFETY_MAX_AGE_NS, AxisDecision, current_intent, current_native, decide_axes,
                                             ordinary_lateral_requested, decide_ordinary_axis, known_reverse_pause)
 from openpilot.starpilot.aol.vehicle import policy_for as axis_policy_for, ordinary_axis_request_allowed
 from openpilot.starpilot.conditional_mode.consumer import ConsumerResult, ModeConsumer
@@ -1932,7 +1932,7 @@ class SelfdriveD:
       axis.sequence = next_sequence
       axis.sourceCarStateMonoTime = self.aol_car_state_log_ns
       axis.observedMonoTime = now_ns
-      axis.validUntilMonoTime = now_ns + 30_000_000
+      axis.validUntilMonoTime = now_ns + AXIS_MAX_AGE_NS
       axis.mode = self.aol_axis_decision.mode
       axis.lateralActive = self.aol_axis_decision.lateral_active
       axis.longitudinalActive = self.aol_axis_decision.longitudinal_active

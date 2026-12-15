@@ -13,9 +13,11 @@ from openpilot.starpilot.aol.panda_faults import blocking_fault_mask
 from openpilot.starpilot.aol.vehicle import native_admission_key, native_matches_cp, native_profile_supported
 from openpilot.starpilot.aol.wire import INTENT_SERVICE, SAFETY_SERVICE, IntentState, decode_intent, decode_safety
 
-INTENT_MAX_AGE_NS = 30_000_000
+# 60 ms (was 30): a single late carState (one 33.5 ms gap in 6000 on a 2014 Model S drive) must not read as a
+# lost source and raise a critical controlsMismatch. SAFETY_MAX_AGE_NS and the panda checks are unchanged.
+INTENT_MAX_AGE_NS = 60_000_000
 SAFETY_MAX_AGE_NS = 200_000_000
-AXIS_MAX_AGE_NS = 30_000_000
+AXIS_MAX_AGE_NS = 60_000_000
 
 
 @dataclass(frozen=True)

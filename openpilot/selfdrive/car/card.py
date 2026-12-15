@@ -38,7 +38,7 @@ from openpilot.selfdrive.car.can_callbacks import can_comm_callbacks, obd_callba
 from openpilot.selfdrive.car.startup_panda import (ioniq6_panda_diagnostic_ready, stage_ioniq6_startup_readiness,
                                                   startup_diagnostic_admission, startup_panda_configured,
                                                   update_startup_state_context)
-from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET, SlcWheelContext, VCruiseHelper, slc_target_kph
+from openpilot.selfdrive.car.cruise import LOW_SPEED_CRUISE_ON_SET, SlcWheelContext, VCruiseHelper, slc_target_kph, V_CRUISE_MIN, V_CRUISE_MAX
 from openpilot.starpilot.speed_limits import physical_actions as slc_physical, tesla_set_speed_card
 from openpilot.starpilot.aol.intent import AolProcessFaultContext, claim_remapped_lkas, independent_axis_requested, read_settings
 from openpilot.starpilot.aol.transport_pause import TransportPauseFeedback, cp_identity
@@ -976,6 +976,17 @@ class Car:
         slc_target_mps=target, is_metric=self.is_metric)
       if adopted and initial is not None:
         self.slc_receipts.append(('engagementAdopt', initial, 0.0, float(self.v_cruise_helper.v_cruise_kph / 3.6), now_ns))
+    # Tesla Pre-AP pedal cruise (as NAP-release card.py): carstate owns the set speed in pedal_speed_kph and steps it on the
+    # stalk press itself, +1 for the first detent and +5 for the second. The generic button path cannot tell the detents
+    # apart and adds 5 only after a half-second hold, so follow the carstate target instead.
+    if (self.CP.brand == 'tesla' and self.CP.carFingerprint == 'TESLA_MODEL_S_PREAP' and
+        self.CP.openpilotLongitudinalControl and not self.CP.pcmCruise and CS.cruiseState.available and CS.cruiseState.enabled):
+      preap_kph = float(CS.cruiseState.speed) * 3.6
+      if preap_kph == preap_kph and preap_kph > 0.:
+        helper = self.v_cruise_helper
+        preap_kph = min(max(preap_kph, V_CRUISE_MIN), V_CRUISE_MAX)
+        helper.v_cruise_kph = preap_kph
+        helper.v_cruise_cluster_kph = preap_kph
 
   def aol_cancel_source(self, CS, now_ns: int) -> int:
     """Bind Cancel to this parsed CAN batch and its local monotonic receipt."""
