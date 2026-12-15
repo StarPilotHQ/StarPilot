@@ -5,16 +5,19 @@ import numpy as np
 from opendbc.can import CANPacker
 from opendbc.car import Bus
 from opendbc.car.honda import hud_objects, lane_path
-from opendbc.car.honda.cluster_profile import CLUSTER_KEY, CLUSTER_WORD, cluster_supported
+from opendbc.car.honda.cluster_profile import CLUSTER_ADDRESSES, CLUSTER_KEY, cluster_supported, cluster_word
 from opendbc.car.honda.values import DBC
 from openpilot.cereal import messaging
 
 
-def configure(cp, params, is_release):
+def configure(cp, params, is_release, camera_fingerprint=None):
   if is_release or not cluster_supported(cp) or not params.get_bool(CLUSTER_KEY):
     return None
+  word = cluster_word(cp)
+  if word & 1 and not all((camera_fingerprint or {}).get(address) == 8 for address in CLUSTER_ADDRESSES):
+    return None
   cluster = CivicCluster(DBC[cp.carFingerprint][Bus.pt])
-  cp.safetyConfigs[0].safetyParam = CLUSTER_WORD
+  cp.safetyConfigs[0].safetyParam = word
   return cluster
 
 

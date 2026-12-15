@@ -644,7 +644,7 @@ static safety_config honda_bosch_init(uint16_t requested_param) {
     if (honda_bosch_long) {
       SET_TX_MSGS(HONDA_RADARLESS_LONG_TX_MSGS, ret);
 #ifdef ALLOW_DEBUG
-      if (param == (8192U | 10U)) {
+      if ((param == (8192U | 10U)) || (param == (8192U | 11U))) {
         SET_TX_MSGS(HONDA_RADARLESS_LONG_CLUSTER_TX_MSGS, ret);
       }
 #endif

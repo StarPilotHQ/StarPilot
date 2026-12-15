@@ -196,6 +196,7 @@ class Car:
         self.sm = messaging.SubMaster(subscribed_services)
         self.pm.sock['aolIntentWire'] = messaging.pub_sock('aolIntentWire')
 
+    honda_cluster_camera = None
     self.kona_radar_capture = False
     self.adas_interceptor_probe = None
     if CI is None:
@@ -218,6 +219,9 @@ class Car:
         self.kona_radar_capture = kona_radar_test.capture_requested(self.params)
 
       def pre_create_hook(cp, candidate, fingerprints, car_fw):
+        nonlocal honda_cluster_camera
+        if cp.brand == 'honda':
+          honda_cluster_camera = fingerprints.get(2)
         if candidate == HYUNDAI_CAR.KIA_EV6_2025 and not is_release and not REPLAY:
           from openpilot.starpilot.car.hyundai import kona_radar_test, wind_parked_test
           if wind_parked_test.requested(self.params, cp):
@@ -401,7 +405,7 @@ class Car:
     self.civic_cluster = None
     if self.CP.brand == 'honda':
       from openpilot.starpilot.car.honda.cluster import configure as configure_civic_cluster
-      self.civic_cluster = configure_civic_cluster(self.CP, self.params, is_release)
+      self.civic_cluster = configure_civic_cluster(self.CP, self.params, is_release, honda_cluster_camera)
     aol_policy = aol_policy_for(self.CP)
     if aol_policy.full_axis_runtime_required and not self.aol_replay:
       self.aol_replay = True
