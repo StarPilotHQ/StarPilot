@@ -199,7 +199,9 @@ def start_card(saved):
 
 
 @pytest.mark.parametrize("saved,dashcam,source,param", (
-  ({"VehicleSelection": FIXED, DOCUMENT_KEY: DEVICE_DOCUMENT}, True, "fixed", None),            # the device today
+  # car_helpers.get_car confirmed_preap (upstream c8405723c): a fixed TESLA_MODEL_S_PREAP selection that the CAN fingerprint
+  # exactly confirms keeps source=can. The device today still stays dashcam-only: its radar offset is invalid.
+  ({"VehicleSelection": FIXED, DOCUMENT_KEY: DEVICE_DOCUMENT}, True, "can", None),              # the device today
   ({"VehicleSelection": FIXED, DOCUMENT_KEY: {"version": 1, "mode": "nosecone", "offset": 0.0}}, True, "fixed", None),
   ({DOCUMENT_KEY: DEVICE_DOCUMENT}, True, "can", None),                                         # Auto, offset not repaired
   # Behind the nosecone with no donor type (the owner's car after 536e837): position 0, as BogPilot sends (param 2).
@@ -277,10 +279,17 @@ def pedal_cp():
 
 @pytest.mark.parametrize("make", (device_cp, pedal_cp, preap_params), ids=("dashcam_fixed", "pedal_profile", "stock"))
 def test_section_is_shown_in_every_startup_mode(tmp_path, make):
-  shown = rows(owner(Params(str(tmp_path)), make()))
+  saved = Params(str(tmp_path))
+  shown = rows(owner(saved, make()))
+  # Upstream's Pedal-less Adaptive Cruise row follows the saved settings, not the startup mode: it is shown while the
+  # Pedal Interceptor setting is off and valid (_no_pedal_acc_rows), which it is with nothing saved.
   assert {"preap:status", "preap_radar:mode", "preap_radar:offset", "NAPRadarUpsideDown", "TeslaPreAPRadarIgnoreHwFail",
-          "NAPPedalEnabled", "NAPPedalCanBus", "preap_pedal:calibration", "preap_pedal:status", "preap_pedal:calibrate", "NAPAdaptiveAccel"} == set(shown)
+          "NAPPedalEnabled", "NAPPedalCanBus", "preap_pedal:calibration", "preap_pedal:status", "preap_pedal:calibrate", "NAPAdaptiveAccel",
+          "NAPNoPedalACCEnabled"} == set(shown)
   assert not shown["preap:status"].available and not shown["preap_pedal:status"].available
+  with open(saved.get_param_path("NAPPedalEnabled"), "wb") as f:
+    f.write(b"1")
+  assert set(shown) - set(rows(owner(saved, make()))) == {"NAPNoPedalACCEnabled"}, "hidden with the Pedal Interceptor on"
 
 
 def test_hub_offers_vehicle_settings_for_the_dashcam_device(tmp_path):
@@ -497,8 +506,8 @@ def test_a_raising_observer_is_dropped_and_card_continues(env):
 
 
 # ---------------------------------------------------------------- pedal calibration capture (BogPilot driver press)
-from openpilot.starpilot.car.tesla import pedal_capture as capture_module  # noqa: E402
-from opendbc.car.tesla.preap.pedal_contract import AGREE_OFFSET, AGREE_SLOPE, D, M1  # noqa: E402
+from openpilot.starpilot.car.tesla import pedal_capture as capture_module
+from opendbc.car.tesla.preap.pedal_contract import AGREE_OFFSET, AGREE_SLOPE, D, M1
 
 REST_DBC = 6.0
 
@@ -615,10 +624,10 @@ def test_write_order_and_read_back(tmp_path):
   writes = []
   real_put = saved.put
 
-  def put(key, value, block=False):
+  def put(key, dat, block=False):
     if key.startswith("NAPPedal"):
-      writes.append((key, value, block))
-    return real_put(key, value, block)
+      writes.append((key, dat, block))
+    return real_put(key, dat, block)
 
   saved.put = put
   car = Car(saved)
@@ -637,12 +646,12 @@ def test_an_interrupted_save_never_leaves_a_mixed_calibration_marked_done(tmp_pa
     saved.put(key, value, block=True)
   real_put, count = saved.put, [0]
 
-  def put(key, value, block=False):
+  def put(key, dat, block=False):
     if key.startswith("NAPPedalCalib"):
       count[0] += 1
       if count[0] == fail_at:
         raise OSError("power lost")
-    return real_put(key, value, block)
+    return real_put(key, dat, block)
 
   saved.put = put
   car = Car(saved)
@@ -663,10 +672,10 @@ def test_if_every_write_fails_the_previous_complete_calibration_stands(tmp_path)
     saved.put(key, value, block=True)
   real_put = saved.put
 
-  def put(key, value, block=False):
+  def put(key, dat, block=False):
     if key.startswith("NAPPedalCalib"):
       raise OSError("read-only")
-    return real_put(key, value, block)
+    return real_put(key, dat, block)
 
   saved.put = put
   car = Car(saved)
@@ -752,7 +761,7 @@ def test_a_pedal_whose_scale_is_out_of_range_is_refused(tmp_path):
   car.rest()
   # The car reads full throttle after only 20 DBC units of pedal travel: factor 5, outside 0.82 to 3.0.
   dbc = car.approach()
-  for i in range(1, 60):
+  for _ in range(1, 60):
     dbc += 0.5
     car.step(dbc, max(0.0, min(100.0, (dbc - 6.9) * 5)))
   assert status(saved)["stage"] == "failed" and "out of range" in status(saved)["message"]
@@ -915,7 +924,7 @@ def test_a_frame_at_0x106_is_never_read_as_throttle(tmp_path):
   saved = Params(str(tmp_path))
   car = Car(saved)
   car.arm()
-  for i in range(capture_module.COAST_FRAMES * 2):
+  for _ in range(capture_module.COAST_FRAMES * 2):
     car.step(None, None, frames=[pedal_frame(REST_DBC, 2, car.n), (0x106, bytes(8), 0)])
   assert status(saved)["stage"] == "coast", "no DI_torque1 (0x108): no step"
 
@@ -945,10 +954,10 @@ def test_a_stalled_or_sna_di_takes_no_step(tmp_path):
   saved = Params(str(tmp_path))
   car = Car(saved)
   car.arm()
-  for i in range(capture_module.COAST_FRAMES * 2):
+  for _ in range(capture_module.COAST_FRAMES * 2):
     car.step(None, None, frames=[pedal_frame(REST_DBC, 2, car.n), di_frame(0.0, 4)])
   assert status(saved)["stage"] == "coast"
-  for i in range(capture_module.COAST_FRAMES * 2):
+  for _ in range(capture_module.COAST_FRAMES * 2):
     car.step(None, None, frames=[pedal_frame(REST_DBC, 2, car.n), di_frame(None, car.n)])
   assert status(saved)["stage"] == "coast"
 
@@ -982,10 +991,10 @@ def test_a_failed_write_is_reported_and_disarms(tmp_path):
   saved = Params(str(tmp_path))
   real_put = saved.put
 
-  def put(key, value, block=False):
+  def put(key, dat, block=False):
     if key == "NAPPedalCalibZero":
       raise OSError("disk")
-    return real_put(key, value, block)
+    return real_put(key, dat, block)
 
   saved.put = put
   car = Car(saved)
@@ -1099,7 +1108,7 @@ def test_a_silently_failed_first_clear_writes_no_values(tmp_path):
   for key, value in (("NAPPedalCalibDone", True), ("NAPPedalCalibFactor", 1.0095), ("NAPPedalCalibZero", 6.0956)):
     saved.put(key, value, block=True)
   real_put = saved.put
-  saved.put = lambda key, value, block=False: None if key.startswith("NAPPedalCalib") else real_put(key, value, block)
+  saved.put = lambda key, dat, block=False: None if key.startswith("NAPPedalCalib") else real_put(key, dat, block)
   car = Car(saved)
   car.arm()
   car.rest()
@@ -1174,12 +1183,12 @@ def test_a_failed_clear_after_a_failed_save_says_so(tmp_path):
   car.arm()
   car.rest()
   real_put = saved.put
-  def put(key, value, block=False):
+  def put(key, dat, block=False):
     if key == "NAPPedalCalibZero":
       return None   # the save silently fails
-    if key == "NAPPedalCalibDone" and value is False and saved.get_bool("NAPPedalCalibDone"):
+    if key == "NAPPedalCalibDone" and dat is False and saved.get_bool("NAPPedalCalibDone"):
       return None   # and so does the clear
-    return real_put(key, value, block)
+    return real_put(key, dat, block)
   saved.put = put
   car.press()
   # Review pass 5b N4: Done is never set over a value that did not save, so nothing is left to clear.
@@ -1312,7 +1321,8 @@ def test_main_page_has_one_pedal_status_and_one_pedal_interceptor_row(tmp_path):
     "preap:status", "preap_pedal:status", "preap_pedal:calibrate"} or row.page in feature_module.PAGES]
   assert [(row.key, row.label) for row in main] == [
     ("preap:status", "Pre-AP status"), ("preap_pedal:status", "Comma Pedal"), ("NAPPedalEnabled", "Pedal Interceptor"),
-    ("preap_pedal:calibrate", "Calibrate Pedal"), ("", "Pedal setup"), ("", "Bosch Radar")]
+    ("preap_pedal:calibrate", "Calibrate Pedal"), ("NAPNoPedalACCEnabled", "Pedal-less Adaptive Cruise"),  # pedal off: shown
+    ("", "Pedal setup"), ("", "Bosch Radar")]
   every = [row for name in feature_module.PAGES for row in page(feature, name).rows]
   assert sum(row.label == "Pedal Interceptor" for row in every) == 1
   assert sum(row.key == "preap_pedal:status" for row in every) == 1

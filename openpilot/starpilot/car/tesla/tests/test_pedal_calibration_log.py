@@ -24,9 +24,9 @@ class Capture(logging.Handler):
     super().__init__(logging.DEBUG)
     self.records = []
 
-  def emit(self, rec):
-    if isinstance(rec.msg, dict) and rec.msg.get('event') == EVENT:
-      self.records.append(rec)
+  def emit(self, record):
+    if isinstance(record.msg, dict) and record.msg.get('event') == EVENT:
+      self.records.append(record)
 
 
 def captured():
@@ -66,7 +66,7 @@ def env(monkeypatch):
 
 
 # saved strings as the device stores them -> (coast zero, coast raw). owner 0.973 / 6.062; device 1.0095 / 6.0956 (the
-# calibration the harness inferred from BogPilot's behaviour). The owner has not chosen yet: both are tested.
+# calibration the harness inferred from BogPilot's behavior). The owner has not chosen yet: both are tested.
 RECORDED = {'owner': ('0.973', '6.062', 5.0343, 549), 'device': ('1.0095', '6.0956', 5.1050, 550)}
 
 

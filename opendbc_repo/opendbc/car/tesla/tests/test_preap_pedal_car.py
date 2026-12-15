@@ -254,7 +254,13 @@ def test_non_finite_input_latches():
   assert car.step(2) == ['dis'] and car.cs.pedal_command_failed and car.step(20) == []
 
 
-def test_enabled_command_never_exceeds_the_panda_cap_and_first_command_stays_near_the_measured_pedal():
+def patch_coast_point(monkeypatch, value):
+  # The coast point is the feedforward table's a = 0 column (pedal_control.coast_di); it was a per-controller learner.
+  import opendbc.car.tesla.preap.pedal_control as pedal_control
+  monkeypatch.setattr(pedal_control, 'coast_di', lambda v_ego: value)
+
+
+def test_enabled_command_never_exceeds_the_panda_cap_and_first_command_stays_near_the_measured_pedal(monkeypatch):
   from opendbc.car.tesla.preap.pedal_contract import MAX_ENABLED_RAW, PedalCodec
   codec = PedalCodec(PedalCalibration(1., 30., 2))                # 90 DI would be raw 2812
   for di in (0., 50., 80., 90.):
@@ -263,7 +269,7 @@ def test_enabled_command_never_exceeds_the_panda_cap_and_first_command_stays_nea
     assert one <= MAX_ENABLED_RAW and 0 <= one - 2 * two <= 1
   car = Car()
   car.step(20)
-  car.pc.zero_torque.get = lambda v: 30.                          # learned coast point far above the resting pedal
+  patch_coast_point(monkeypatch, 30.)                             # coast point far above the resting pedal
   car.cs.cruiseEnabled = car.cs.enableLongControl = True
   car.long_active = True
   seen = []
@@ -274,11 +280,11 @@ def test_enabled_command_never_exceeds_the_panda_cap_and_first_command_stays_nea
 
 
 @pytest.mark.parametrize('coast,expected', [(0., 0.), (0.8, 0.8), (-3., 0.)])
-def test_first_command_never_exceeds_nap_seed(coast, expected):
-  # NAP: max(measured pedal, coast point). Below 5 mph or before learning, the coast point is 0: the measured pedal.
+def test_first_command_never_exceeds_nap_seed(monkeypatch, coast, expected):
+  # NAP: max(measured pedal, coast point). At a standstill the table's coast point is 0: the measured pedal.
   car = Car()
   car.step(20)
-  car.pc.zero_torque.get = lambda v: coast
+  patch_coast_point(monkeypatch, coast)
   car.cs.cruiseEnabled = car.cs.enableLongControl = True
   car.long_active = True
   seen = []
@@ -286,6 +292,20 @@ def test_first_command_never_exceeds_nap_seed(coast, expected):
   car.pc.codec.command = lambda di=0., *, enabled=False: (seen.append(di) if enabled else None) or real(di, enabled=enabled)
   car.step(8)
   assert seen and seen[0] == pytest.approx(car.fb.value + expected)
+
+
+def test_first_command_with_the_table_coast_point_stays_inside_the_panda_window():
+  # Unpatched: at 20 m/s the table's coast point is far above the resting pedal, so the seed is the capped one.
+  from opendbc.car.tesla.preap.pedal_control import FIRST_COMMAND_ABOVE_FEEDBACK
+  from opendbc.car.tesla.preap.virtual_das import coast_di
+  car = Car()
+  car.step(20)
+  assert coast_di(car.out.vEgo) > car.fb.value + FIRST_COMMAND_ABOVE_FEEDBACK
+  car.cs.cruiseEnabled = car.cs.enableLongControl = True
+  car.long_active = True
+  car.step(8)
+  first = next(di for _, enabled, di in car.commands if enabled)
+  assert first == pytest.approx(car.fb.value + FIRST_COMMAND_ABOVE_FEEDBACK, abs=0.05)
 
 
 def test_non_finite_raw_speed_alone_latches():
@@ -480,10 +500,11 @@ def _release_gas(car, accel):
 
 
 @pytest.mark.parametrize('engage_a_max', (0.8, 0.9, 1.0))
-def test_gas_override_release_has_no_launch_for_1p5_seconds(engage_a_max):
+def test_gas_override_release_has_no_launch_for_1p5_seconds(monkeypatch, engage_a_max):
+  from opendbc.car.tesla.preap.pedal_control import ENGAGE_GRACE_FRAMES
   car = Car()
   car.never_times_out = True                                    # NAP's case: the interceptor is still in STATE 0
-  car.pc.zero_torque.get = lambda v: 0.                         # NAP's fixture: coast point PEDAL_DI_ZERO
+  patch_coast_point(monkeypatch, 0.)                            # NAP's fixture: coast point PEDAL_DI_ZERO
   car.cs.preap_accel_max = engage_a_max
   _hold_gas_override(car)
   _release_gas(car, 0.67)
@@ -491,16 +512,23 @@ def test_gas_override_release_has_no_launch_for_1p5_seconds(engage_a_max):
   limited = {}
   for _ in range(156):
     car.step(1)
-    limited[car.frame_no - 1 - release] = car.pc.vdas.jerk_limiter.a_limited
+    limited[car.frame_no - 1 - release] = car.pc.vdas.last_a_cmd
   assert car.commands[0][1] is False, 'a disabled frame before the first enabled one'
   enabled = [c for c in car.commands if c[1]]
   assert enabled and all(c[1] for c in car.commands[1:])
   assert enabled[0][2] < car.fb.value + 0.1, 'NAP :603: no coast point above the pedal, so the first command is the pedal'
   steps = [b[2] - a[2] for a, b in zip(enabled, enabled[1:])]
   assert max(steps) < 1.0, steps
-  assert limited[48] < 0.4
+  # The acceleration command is no longer jerk limited (it was under 0.4 m/s² 0.48 s after the release); what bounds
+  # it now is the grace cap, a ramp to the engage-speed envelope over ENGAGE_GRACE_FRAMES, with the pedal itself
+  # held to the take-up rate (the step bound above).
+  first_enabled = enabled[0][0] - release
+  for elapsed, a_cmd in limited.items():
+    grace_frames = elapsed - first_enabled
+    if 0 <= grace_frames < ENGAGE_GRACE_FRAMES and grace_frames % 2 == 0:
+      assert 0. <= a_cmd <= grace_frames / ENGAGE_GRACE_FRAMES * engage_a_max + 1e-9, (elapsed, a_cmd)
+  assert limited[first_enabled] == 0.
   assert limited[154] == pytest.approx(0.67, abs=1e-3)
-  assert not car.pc.handoff_slew_active
 
 
 def test_gas_override_release_after_the_interceptor_timed_out_has_no_launch():
@@ -514,8 +542,9 @@ def test_gas_override_release_after_the_interceptor_timed_out_has_no_launch():
   assert sent == ['en'] and car.pc.engage_frame == first[0]
   from opendbc.car.tesla.preap.pedal_dynamics import PEDAL_RAMP_RATE_UP
   assert first[2] < car.fb.value + PEDAL_RAMP_RATE_UP - 1.0
-  assert car.pc.vdas.jerk_limiter.a_limited < 0.2
-  assert car.pc.vdas.grade_estimator.pitch_lp.x > 0.02, 'the grade estimate stayed warm through the override'
+  assert car.pc.vdas.last_a_cmd < 0.2
+  # The steady-grade low-pass is gone; the pitch transient's own filter states are what stays warm.
+  assert car.pc.vdas.grade_estimator.pitch_hp._f2.x > 0.02, 'the grade estimate stayed warm through the override'
 
 
 # *** wire counter (NAP :143, :167) ***

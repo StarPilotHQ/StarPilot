@@ -96,7 +96,8 @@ def test_a_full_attempt_maps_each_stage_to_bogpilots_screen(saved):
   clock.t += 10
   screen = s.tick()
   assert (screen.phase, screen.title) == (cal.PRESS, "Step 2 of 2") and "80 s left" in screen.detail
-  assert screen.instruction == "Press the accelerator pedal fully once, then let go" and screen.steps[0][1] == cal.DONE_STEP and screen.steps[1][1] == cal.ACTIVE
+  assert screen.instruction == "Press the accelerator pedal fully once, then let go"
+  assert screen.steps[0][1] == cal.DONE_STEP and screen.steps[1][1] == cal.ACTIVE
   # The capture saves and disarms.
   save_calibration(saved, factor=1.043)
   capture_status(saved, "saved", "Saved. Used from the next start.")

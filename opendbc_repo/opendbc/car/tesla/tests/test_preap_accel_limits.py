@@ -8,16 +8,6 @@ from opendbc.car.tesla.preap import virtual_das
 
 CAPTURE_SPEED = 31.394  # m/s, mean over 4.7 seconds before the speed step
 CAPTURE_STEADY_OUTER_ACCEL = 0.37296  # m/s², mean over the same window
-CAPTURE_STEADY_PEDAL_DI = 16.651  # median decoded enabled 0x551 command
-# Solving the deployed feedforward mapping at the values above gives 4.997 DI.
-# This is inferred controller zero-torque state, not pedal calibration voltage.
-CAPTURE_INFERRED_ZERO_TORQUE_DI = 5.0
-HIGH_SPEED_FALLBACK_FIELD_SCALE = 0.65
-
-
-class CapturedZeroTorque:
-  def get(self, _v_ego):
-    return CAPTURE_INFERRED_ZERO_TORQUE_DI
 
 
 @pytest.mark.parametrize(
@@ -39,7 +29,8 @@ def test_highway_set_speed_step_uses_comfort_ceiling(personality, maximum_accel)
 def test_highway_speed_step_bounds_pedal_command_rise():
   """Bound the 0x551 rise that produced 1.22 m/s² in the highway capture."""
   accel_max = pedal_profile.accel_max(CAPTURE_SPEED, 1)
-  controller = virtual_das.VirtualDAS(dt=0.02, zero_torque=CapturedZeroTorque())
+  controller = virtual_das.VirtualDAS(dt=0.02)
+  coast_pedal_di = virtual_das.coast_di(CAPTURE_SPEED)
   pedal_di = 0.0
 
   for _ in range(200):
@@ -51,10 +42,13 @@ def test_highway_speed_step_bounds_pedal_command_rise():
       freeze_integrator=True,
     )
   steady_pedal_di = pedal_di
-  calibrated_capture_bound_di = CAPTURE_INFERRED_ZERO_TORQUE_DI + HIGH_SPEED_FALLBACK_FIELD_SCALE * (
-    CAPTURE_STEADY_PEDAL_DI - CAPTURE_INFERRED_ZERO_TORQUE_DI
-  )
-  assert CAPTURE_INFERRED_ZERO_TORQUE_DI < steady_pedal_di <= calibrated_capture_bound_di
+  # The steady command sits above the coast point, which is now the fitted table's a = 0 column at this speed. The
+  # old window (an inferred zero-torque state of 5 DI, and at most 0.65 of the captured command above it) described
+  # the fallback table and its runtime zero-torque shift, both removed. With the integrator frozen and no measured
+  # acceleration the command is the table at the request plus its proportional trim, nothing more.
+  assert coast_pedal_di < steady_pedal_di
+  assert steady_pedal_di == pytest.approx(
+    virtual_das.feedforward_di((1.0 + controller.inner_pid.k_p) * CAPTURE_STEADY_OUTER_ACCEL, CAPTURE_SPEED))
 
   pedal_commands = []
   for _ in range(50):

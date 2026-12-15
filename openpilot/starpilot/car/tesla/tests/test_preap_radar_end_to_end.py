@@ -7,6 +7,7 @@ alive / rate / valid in radarState validity), N8 (stock-cruise pre-AP with the r
 from contextlib import ExitStack
 import os
 from types import SimpleNamespace
+from typing import cast
 from unittest import mock
 
 import pytest
@@ -60,7 +61,7 @@ class Chain:
           packets = [(int(self.t * 1e9), [(0x109, bytes(8), 129)])]
           if not radar:
             self.next_cycle = self.t
-        Car.radar_publish(self.card, self.ri.update(packets))
+        Car.radar_publish(cast(Car, self.card), self.ri.update(packets))
       self.call += 1
       if self.call % 5 == 0:
         msgs = [self._model(), self._car_state()]
@@ -70,7 +71,7 @@ class Chain:
           msgs.append(tracks.as_reader())
         self.sm.update_msgs(self.t, msgs)
         self.rd.update(self.sm, self.sm['radarTracks'])
-        self.rd.publish(self.pm)
+        self.rd.publish(cast(messaging.PubMaster, self.pm))
         self.radar_msg = self.pm.sent['radarState']
       self.t = round(self.t + 0.01, 6)
     return self.radar_msg
@@ -97,6 +98,7 @@ class Chain:
     drive, cs = events_drive()
     drive.CP = cp
     drive.sm.services = list(drive.sm.data)   # the stub has no service list; selfdrived's radarState-invalid path reads it
+    assert self.radar_msg is not None
     drive.sm.data['radarState'] = self.radar_msg.radarState
     drive.sm.valid['radarState'] = self.radar_msg.valid
     with mock.patch('openpilot.selfdrive.selfdrived.helpers.time.monotonic', return_value=100.):

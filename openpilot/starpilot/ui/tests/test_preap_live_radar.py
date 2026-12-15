@@ -1,6 +1,7 @@
 """Live Radar (NAP's RadarMonitorDialog): radar status decoding, the plot math, the read-only feed and a headless render."""
 from contextlib import ExitStack
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import patch
 
 import pytest
@@ -55,9 +56,10 @@ def test_no_vin_is_decoded_or_kept():
 def test_tracks_come_from_card_radar_tracks_with_its_errors():
   m = LiveRadarMonitor()
   s = m.update(1.0, [], radar_tracks([(7, 30.0, -1.5, -2.0, True), (9, 5.0, 0.4, 0.0, False)], unavailable=True))
-  assert s.tracks == (RadarTrack(7, 30.0, -1.5, -2.0, True), RadarTrack(9, 5.0, pytest.approx(0.4), 0.0, False))
+  assert s.tracks == (RadarTrack(7, 30.0, -1.5, -2.0, True), RadarTrack(9, 5.0, pytest.approx(0.4), 0.0, False))  # ty: ignore[invalid-argument-type]
   assert s.radar_unavailable and not s.can_error and s.tracks_age_s == 0.0
-  assert s.closest().track_id == 9 and [t.track_id for t in s.align_tracks()] == [9]
+  closest = s.closest()
+  assert closest is not None and closest.track_id == 9 and [t.track_id for t in s.align_tracks()] == [9]
   # no new radarTracks: the last table stays, and its age grows
   assert m.update(1.5, []).tracks == s.tracks and m.status.tracks_age_s == 0.5
 
@@ -155,7 +157,7 @@ def test_screen_renders_headless_with_only_the_shared_corner():
   from openpilot.system.ui.lib import application
   status = LiveRadarStatus(tracks=(RadarTrack(1, 8.0, 0.3, 0.0, True), RadarTrack(2, 50.0, -3.0, -4.0, False)), gtw_live=True,
                            alerts=("vinValidity",), awd=True, position=0, epas_type=1, tracks_age_s=0.1)
-  feed = SimpleNamespace(open=lambda: None, close=lambda: None, poll=lambda: status)
+  feed = cast(view.LiveRadarFeed, SimpleNamespace(open=lambda: None, close=lambda: None, poll=lambda: status))
   with ExitStack() as stack:
     fill = stack.enter_context(patch.object(rl, "draw_rectangle_rounded"))
     stroke = stack.enter_context(patch.object(rl, "draw_rectangle_rounded_lines_ex"))

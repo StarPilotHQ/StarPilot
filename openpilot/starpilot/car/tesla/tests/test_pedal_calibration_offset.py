@@ -44,14 +44,15 @@ def test_saved_onset_at_the_command_limit_is_refused(monkeypatch):
 
 # (saved factor, saved zero, coast zero, coast raw, rest min bound, rest median range). owner: harness session,
 # models/pedal_calib.json (factor, zero_gp). device: the calibration the device most likely stored, inferred by the
-# harness from BogPilot's behaviour (models/pedal_calib_device.json). Both to be confirmed against /data/params_bogpilot.
+# harness from BogPilot's behavior (models/pedal_calib_device.json). Both to be confirmed against /data/params_bogpilot.
 SAVED = {'owner': (b'0.973', b'6.062', 5.0343, 549, -6.2, (-4.7, -4.4)),
          'device': (b'1.0095', b'6.0956', 5.1050, 550, -6.5, (-4.95, -4.65))}
 
 
 @pytest.mark.parametrize('name', SAVED)
 def test_owner_calibration_coast_zero_and_logged_rest_pedal(monkeypatch, name):
-  import json, os
+  import json
+  import os
   from opendbc.car.tesla.preap.pedal_contract import D, M1
   factor, zero, coast, coast_raw, rest_min, (med_lo, med_hi) = SAVED[name]
   result = settings(monkeypatch, factor, zero)

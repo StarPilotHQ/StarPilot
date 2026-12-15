@@ -59,7 +59,8 @@ def test_donor_type_epas_and_ignore_rows_write_their_params(radar_on):
   assert not ask(feature, EPAS_KEY, "Rack 9")
   assert ask(feature, IGNORE_HW_FAIL_KEY, "On") and saved.get_bool(IGNORE_HW_FAIL_KEY)
   settings = read_radar_settings(saved)
-  assert (settings.donor_type, settings.epas_type, settings.ignore_hw_fail, radar_word(settings)) == (2, 3, True, 10)
+  # 18 = radar (2) | host radar config (16; bit 8 is upstream's no-pedal ACC).
+  assert (settings.donor_type, settings.epas_type, settings.ignore_hw_fail, radar_word(settings)) == (2, 3, True, 18)
 
 
 def test_donor_vin_is_saved_outside_params_and_never_shown(radar_on, vin_path, tmp_path):

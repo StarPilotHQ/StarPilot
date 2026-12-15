@@ -49,8 +49,8 @@ FAULTS = ['gas', 'brake', 'dropout', 'reverse', 'feedback_state', 'counter', 'ch
 def test_real_selected_pedal_fault_withdrawal_and_physical_reengagement(bus, radar_mode, fault, aol, cal, monkeypatch):
   safety = libsafety_py.libsafety
   release = safety.set_safety_hooks(structs.CarParams.SafetyModel.allOutput, 0) != 0
-  modelled = fault in ('gas_wire', 'gas_state5')
-  with actual_pedal_startup(bus, radar_mode, release, monkeypatch, always_on_lateral=aol or modelled,
+  modeled = fault in ('gas_wire', 'gas_state5')
+  with actual_pedal_startup(bus, radar_mode, release, monkeypatch, always_on_lateral=aol or modeled,
                             calibration=cal) as (card, controls, calibration, cp_bytes):
     ci, word = card.CI, int(card.CP.safetyConfigs[0].safetyParam)
     configure_native(safety, calibration, word, cp_bytes)
@@ -67,12 +67,12 @@ def test_real_selected_pedal_fault_withdrawal_and_physical_reengagement(bus, rad
     radar_statuses = set()
     echoes = []
     # The owner's interceptor (logged): STATE 5 from about 200 ms after the last 0x551, and still 5 for 4-45 ms after
-    # the commands resume (40 ms here). Used by the two cases modelled on the replayed drives.
+    # the commands resume (40 ms here). Used by the two cases modeled on the replayed drives.
     last_command, stream_start = None, None
     try:
       for tick in range(800 if fault == 'bus1_runaway' else 310):
         now = 2_000_000_000 + tick * 10_000_000
-        # Fault window; the two cases modelled on the replayed drives are described at BAD_WINDOWS.
+        # Fault window; the two cases modeled on the replayed drives are described at BAD_WINDOWS.
         start, end = BAD_WINDOWS.get(fault, (96 if fault == 'echo_loss' else 120,
                                              180 if fault in ('dropout', 'reverse', 'wrong_bus', 'can_missing') else 140))
         bad = start <= tick < end
@@ -91,7 +91,8 @@ def test_real_selected_pedal_fault_withdrawal_and_physical_reengagement(bus, rad
           counter = 59 if bad and fault == 'counter' else tick // 2
           incoming.append(feedback_frame(calibration, counter, di=8. if bad and gas else CALIBRATIONS[cal][2],
             state=1 if bad and fault == 'feedback_state' else
-                  (0 if last_command is not None and tick - last_command <= 20 and tick - stream_start >= 4 else 5) if modelled else 0,
+                  (0 if last_command is not None and stream_start is not None and tick - last_command <= 20
+                        and tick - stream_start >= 4 else 5) if modeled else 0,
             bad_channel=bad and fault == 'channels', wrong_bus=bad and fault == 'wrong_bus'))
         safety.set_timer(now // 1000)
         safety.set_aol_test_heartbeat(bool(card.aol_card_intent.allowed_latch or sd.enabled))
@@ -219,7 +220,8 @@ def test_real_selected_pedal_fault_withdrawal_and_physical_reengagement(bus, rad
         if EventName.sensorDataInvalid in sd.events.names:
           bus1_ticks.append(tick)
           alerts_seen.update(f'shown:{entry.alert.alert_text_2}' for entry in sd.AM.alerts.values()
-                             if entry.active(sd.sm.frame) and entry.alert.alert_type.startswith('sensorDataInvalid/'))
+                             if entry.alert is not None and entry.active(sd.sm.frame)
+                             and entry.alert.alert_type.startswith('sensorDataInvalid/'))
         if sd.state_machine.state == log.SelfdriveState.OpenpilotState.softDisabling:
           soft_ticks.append(tick)
         if tick in (64, 65, 66, 74, 75, 76, 95, 100, 110, 140, 145, 150, 155, 160, 250):

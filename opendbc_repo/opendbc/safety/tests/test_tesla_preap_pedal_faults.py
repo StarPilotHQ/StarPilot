@@ -416,16 +416,20 @@ def test_absolute_angle_cap_is_360_deg():
 
 class CarOnPanda:
   """PreAPPedalControl and PedalFeedback driven by the same frames as the registered safety hooks, with a model of the
-  interceptor's STATE (0 from the first accepted command until 200 ms after the last, else 5)."""
-  def __init__(self, zero_torque=None, factor=1., zero=0., rest_di=0.):
+  interceptor's STATE (0 from the first accepted command until 200 ms after the last, else 5).
+
+  coast: the zero-acceleration pedal DI the first enabled frame is seeded from. None is the car's own feedforward table
+  (virtual_das.coast_di at vEgo: 13.8 DI at the 80 kph these runs drive at, 0 at standstill). A number replaces the
+  table's coast point for this car's updates only (the seed is the only reader), to put it at or under the measured
+  pedal; the commands after the first frame always come from the real table."""
+  def __init__(self, coast=None, factor=1., zero=0., rest_di=0.):
     from types import SimpleNamespace
     from opendbc.car.tesla.preap.pedal_contract import PedalFeedback
     from opendbc.car.tesla.preap.pedal_control import PreAPPedalControl
     self.rig = Rig(factor=factor, zero=zero).arm()
     self.fb = PedalFeedback(self.rig.cal)
     self.pc = PreAPPedalControl(self.rig.cal)
-    if zero_torque is not None:
-      self.pc.zero_torque.get = lambda v: zero_torque
+    self.coast = coast
     self.out = SimpleNamespace(canValid=True, canTimeout=False, gasPressed=False, brakePressed=False, accFaulted=False,
                                doorOpen=False, steerFaultPermanent=False, steeringDisengage=False, vEgo=80 / 3.6,
                                vEgoRaw=80 / 3.6, aEgo=0.)
@@ -441,6 +445,17 @@ class CarOnPanda:
     self.SimpleNamespace = SimpleNamespace
     self.rest_di = rest_di          # where the released pedal reads; the owner's calibration puts it 4.5 DI under coast
     self.last_accept, self.sent, self.rejected, self.gas_di = None, [], [], rest_di
+
+  def _update(self, cc):
+    from opendbc.car.tesla.preap import pedal_control
+    if self.coast is None:
+      return self.pc.update(cc, self.cs, self.rig.tick, self.rig.now * 1000)
+    table = pedal_control.coast_di
+    pedal_control.coast_di = lambda v_ego: self.coast
+    try:
+      return self.pc.update(cc, self.cs, self.rig.tick, self.rig.now * 1000)
+    finally:
+      pedal_control.coast_di = table
 
   def run(self, ticks):
     rig = self.rig
@@ -477,7 +492,7 @@ class CarOnPanda:
       self.out.gasPressed = self.fb.gas_pressed()
       cc = self.SimpleNamespace(enabled=True, longActive=bool(rig.mask() & 2), orientationNED=[0., 0., 0.],
                                 actuators=self.SimpleNamespace(accel=0.8))
-      for frame in self.pc.update(cc, self.cs, rig.tick, rig.now * 1000):
+      for frame in self._update(cc):
         kind = 'en' if frame[1][4] & 0x80 else 'dis'
         self.sent.append(kind)
         if rig.tx(frame):
@@ -510,9 +525,9 @@ SAVED = {name: cal for name, cal in CALIBRATIONS.items() if cal}        # the sa
 
 
 @pytest.mark.parametrize('calibration', CALIBRATIONS)
-@pytest.mark.parametrize('zero_torque', [None, 30.])
-def test_everything_the_car_controller_sends_is_accepted_by_its_panda(zero_torque, calibration):
-  car = CarOnPanda(zero_torque, **CALIBRATIONS[calibration]).run(300)
+@pytest.mark.parametrize('coast', [None, 0.])   # the table's coast point (far above the pedal), and one at the pedal
+def test_everything_the_car_controller_sends_is_accepted_by_its_panda(coast, calibration):
+  car = CarOnPanda(coast, **CALIBRATIONS[calibration]).run(300)
   assert car.sent[:1] == ['dis'] and car.sent.count('en') > 120
   assert not car.rejected, car.rejected[:3]
   assert not car.cs.pedal_command_failed and car.rig.safety.get_controls_allowed()
@@ -533,7 +548,7 @@ def test_everything_the_car_controller_sends_is_accepted_by_its_panda(zero_torqu
 def test_first_enabled_frame_survives_the_largest_logged_channel1_jump_with_the_panda_one_frame_ahead(phase, calibration):
   # Logged on this interceptor at rest: channel 1 moves up to 67 counts between consecutive frames. Worst case for
   # channel 1: it alternates by 67 counts every frame and the panda judges the first enabled frame against a newer one.
-  car = CarOnPanda(zero_torque=30., **CALIBRATIONS[calibration])
+  car = CarOnPanda(**CALIBRATIONS[calibration])
   car.noise_fn = lambda tick: -33 if (tick // 2 + phase) % 2 else 34
   car.car_frame_lag = True
   for _ in range(8):                         # repeated engagements: run, a short driver press, release
@@ -718,19 +733,20 @@ def test_without_aol_feedback_faults_still_withdraw_control(monkeypatch, fault):
 
 
 
-@pytest.mark.parametrize('factor,coast,zero', [(1., 30., 0.), (1.25, 30., 0.), (1., 0., 0.)] +
-                         [(cal['factor'], coast, cal['zero']) for cal in SAVED.values() for coast in (30., -8.)])
+@pytest.mark.parametrize('factor,coast,zero', [(1., None, 0.), (1.25, None, 0.), (1., 0., 0.)] +
+                         [(cal['factor'], coast, cal['zero']) for cal in SAVED.values() for coast in (None, -8.)])
 def test_first_enabled_frames_over_logged_rest_frames_with_the_panda_one_frame_ahead(factor, coast, zero):
   # 1,790 consecutive logged 0x552 frames at rest (00000021 seg 5, working hardware), replayed in order. About 35
-  # engagements, each judged by the panda against a frame one newer than the car's. Coast 30: first frame at
-  # measured + 1.5 DI; coast 0 at factor 1 / zero 0 and coast -8 at the saved calibrations (the released pedal reads about
-  # -4.5 DI there; -4.65 to -4.95 at the device calibrations): a coast point at or under the pedal, so the first frame is
-  # the measured pedal (NAP's seed).
+  # engagements, each judged by the panda against a frame one newer than the car's. Coast None (the car's feedforward
+  # table, 13.8 DI at 80 kph): first frame at measured + 1.5 DI; coast 0 at factor 1 / zero 0 and coast -8 at the saved
+  # calibrations (the released pedal reads about -4.5 DI there; -4.65 to -4.95 at the device calibrations): a coast point
+  # at or under the pedal, so the first frame is the measured pedal (NAP's seed). The table's coast point is never under
+  # 0 DI, so -8 is not a value the car produces: it pins the measured-pedal branch of the seed at those calibrations.
   import json
   import os
   with open(os.path.join(os.path.dirname(__file__), 'tesla_preap_pedal_rest_frames.json')) as f:
     logged = json.load(f)
-  car = CarOnPanda(zero_torque=coast, factor=factor, zero=zero)
+  car = CarOnPanda(coast=coast, factor=factor, zero=zero)
   car.logged = logged
   car.car_frame_lag = True
   engagements = 0
@@ -752,7 +768,7 @@ def test_first_enabled_frames_over_logged_rest_frames_with_the_panda_one_frame_a
 def test_owner_calibration_pedal_reading_under_minus_6_5_di_starts_at_the_panda_floor(rest_di, calibration):
   # Not logged (lowest -6.08 DI), but possible: the seed (measured + 1.5) is under -5 DI and is clamped to the panda's
   # -5 DI floor, i.e. up to 4 DI above the pedal, inside the panda's +5 DI first-step limit.
-  car = CarOnPanda(zero_torque=30., **dict(SAVED[calibration], rest_di=rest_di)).run(200)
+  car = CarOnPanda(**dict(SAVED[calibration], rest_di=rest_di)).run(200)
   # 80: the car, as the panda, treats the pedal as pressed until 350 ms of ready feedback at rest after start (81 before).
   assert car.sent.count('en') >= 80 and not car.rejected, car.rejected[:3]
   assert not car.cs.pedal_command_failed and car.rig.safety.get_controls_allowed()
@@ -762,7 +778,7 @@ def test_owner_calibration_pedal_reading_under_minus_6_5_di_starts_at_the_panda_
 def test_owner_calibration_rest_spike_over_the_gas_threshold_is_a_driver_press_not_a_fault(calibration):
   # A rest reading above 2 DI (logged max 1.28 at this calibration) is a gas press for both the car and the panda: the
   # stream pauses with a disabled frame and resumes, nothing rejected.
-  car = CarOnPanda(zero_torque=30., **SAVED[calibration]).run(150)
+  car = CarOnPanda(**SAVED[calibration]).run(150)
   car.gas_di = 2.3
   car.run(4)
   car.gas_di = car.rest_di
@@ -814,7 +830,7 @@ def test_owner_calibration_minus_5_di_clamp_with_jitter_and_the_panda_one_frame_
   # channel 1 alternates by 2*jitter+1 counts every frame (0.15 / 0.99 DI) and the panda judges each first frame against
   # a frame one newer than the car's. The clamp is at most 4 DI + one swing above the panda's reading, inside its +5 DI
   # first step: nothing is refused.
-  car = CarOnPanda(zero_torque=30., **dict(SAVED[calibration], rest_di=rest_di))
+  car = CarOnPanda(**dict(SAVED[calibration], rest_di=rest_di))
   car.noise_fn = lambda tick: -jitter if (tick // 2 + phase) % 2 else jitter + 1
   car.car_frame_lag = True
   for _ in range(6):                         # repeated engagements: run, a short driver press, release
@@ -836,7 +852,7 @@ def test_owner_calibration_clamp_beyond_the_first_step_fails_safe(phase, calibra
   # the low one (-10.7 DI), 5.6 DI under the clamp: the panda refuses the first frame and every enabled frame after it,
   # so no throttle is applied; within about 120 ms the car reports the pedal command failed and sends a disabled frame,
   # and the panda withdraws longitudinal (lateral stays).
-  car = CarOnPanda(zero_torque=30., **dict(SAVED[calibration], rest_di=-9.))
+  car = CarOnPanda(**dict(SAVED[calibration], rest_di=-9.))
   car.noise_fn = lambda tick: -34 if (tick // 2 + phase) % 2 else 34
   car.car_frame_lag = True
   car.run(300)

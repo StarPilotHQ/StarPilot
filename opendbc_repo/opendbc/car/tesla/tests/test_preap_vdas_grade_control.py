@@ -1,15 +1,23 @@
-"""Closed-loop grade contracts for the Pre-AP acceleration controller."""
+"""Closed-loop grade contracts for the Pre-AP acceleration controller.
+
+Ported to the simplified VirtualDAS (2D feedforward table + delay-compensated PI, pitch transient only). The
+controller no longer takes a zero-torque object or a pedal profile: the coast point is the table's a = 0 column
+(coast_di), so the simulated plants take their zero-torque pedal from it, and the 50 DI test ceiling and the
+identity feedforward are patched on the module. Plant gains, delays and loads are unchanged.
+
+Removed with the components they exercised: the negative-command handoff (pedal-step and shared jerk budget
+cases), the steady-grade feedforward (grade-effort separation and the 1.5 s preserved-grade handoff), and the
+jerk limiter. Grade is now carried by the inner PI's integral, with the pitch high-pass covering grade onset.
+"""
 
 import math
 from dataclasses import dataclass, replace
-from types import SimpleNamespace
 
 import pytest
 from numpy import interp
 
 from opendbc.car.tesla.preap import virtual_das
-from opendbc.car.tesla.preap.constants import VDAS_ACCEL_JERK_MAX, VDAS_DECEL_JERK_MAX
-from opendbc.car.tesla.preap.virtual_das import FeedforwardModel, GRAVITY, VirtualDAS
+from opendbc.car.tesla.preap.virtual_das import GRAVITY, VirtualDAS, coast_di
 
 
 CONTROL_DT_S = 0.02
@@ -21,9 +29,7 @@ STEADY_HORIZON_S = 15.0
 STEADY_WINDOW_S = 2.0
 GRADE_ACCEL_MPS2 = 0.50
 NET_ACCEL_TOLERANCE_MPS2 = 0.12
-SHORT_HORIZON_SPEED_DRIFT_MPS = 0.10
 EFFORT_TOLERANCE_MPS2 = 0.12
-COAST_PEDAL_DI = 3.0
 STEP_GRADE_ACCEL_MPS2 = 0.40
 MATRIX_GRADE_ACCEL_MPS2 = 0.30
 STEP_RESPONSE_TOLERANCE_MPS2 = 0.30
@@ -49,27 +55,12 @@ ROUTE_POSITIVE_EXCESS_LIMIT_MPS = 0.75
 ROUTE_POSITIVE_JERK_LIMIT_MPS3 = 1.00
 ROUTE_FINAL_TRACKING_ERROR_LIMIT_MPS2 = 0.15
 RESIDUAL_BUILD_LOAD_MPS2 = 0.443
-NEGATIVE_HANDOFF_LOAD_MPS2 = 0.20
-NEGATIVE_HANDOFF_TARGET_MPS2 = -0.20
-RESIDUAL_BUILD_RAMP_S = 0.50
 RESIDUAL_BUILD_HOLD_S = 12.0
-NEGATIVE_HANDOFF_RAMP_S = 0.80
-NEGATIVE_HANDOFF_HOLD_S = 1.0
-NEGATIVE_HANDOFF_SETTLED_WINDOW_S = 1.0
-NEGATIVE_HANDOFF_PEDAL_MARGIN_DI = 0.05
-PEDAL_PLANT_ACCEL_PER_DI_MPS2 = 0.063
-NEGATIVE_HANDOFF_MAX_PEDAL_STEP_DI = 0.50
-NEGATIVE_HANDOFF_MAX_EFFORT_JERK_MPS3 = 0.75
-NEGATIVE_HANDOFF_MAX_UNDERSHOOT_MPS2 = 0.12
-NEGATIVE_HANDOFF_GRADE_SEPARATION_TOLERANCE_MPS2 = 5e-5
+NEAR_ZERO_MAX_EFFORT_JERK_MPS3 = 0.75
 NEAR_ZERO_TARGET_MPS2 = 0.02
 NEAR_ZERO_HALF_CYCLE_S = 0.20
 NEAR_ZERO_CYCLE_COUNT = 6
 NEAR_ZERO_MAX_TRIM_LOSS_MPS2 = 0.05
-FULL_BRAKE_TARGET_MPS2 = -0.30
-STILL_NEGATIVE_RECOVERY_TARGET_MPS2 = -0.04
-FULL_BRAKE_HOLD_S = 0.60
-STILL_NEGATIVE_RECOVERY_HOLD_S = 2.0
 SPEED_RAMP_TARGET_ACCELERATIONS_MPS2 = (0.50, 0.75)
 SPEED_RAMP_WARMUP_S = 10.0
 SPEED_RAMP_TIMEOUT_S = 45.0
@@ -80,6 +71,18 @@ SPEED_RAMP_DROOP_LIMIT_MPS2 = 0.075
 SPEED_RAMP_TRACKING_ERROR_LIMIT_MPS = 0.75
 SPEED_RAMP_JERK_LIMIT_MPS3 = 1.00
 SPEED_RAMP_PEAK_ACCEL_LIMIT_MPS2 = 1.00
+
+
+def plant_coast_di(speed_mps: float) -> float:
+  # The plant's zero-torque pedal at this speed is the controller table's coast point (was a fixed 3 DI given to
+  # both the plant and, through the injected zero-torque object, the controller).
+  return coast_di(max(speed_mps, 0.0))
+
+
+def make_controller(monkeypatch) -> VirtualDAS:
+  # The 50 DI ceiling these plants were written for (was the pedal_max constructor argument).
+  monkeypatch.setattr(virtual_das, "profile_pedal_max", lambda _speed_mps: 50.0)
+  return VirtualDAS(dt=CONTROL_DT_S)
 
 
 @dataclass(frozen=True)
@@ -136,19 +139,16 @@ class SpeedRampPlantSample:
   pedal_di: float
 
 
-@dataclass(frozen=True)
-class ResidualHandoffSample:
-  target_acceleration_mps2: float
-  net_acceleration_mps2: float
-  output: float
-
-
 NOMINAL_ROUTE_PLANT = RoutePlantCase(0.40, 0.25, 1.0)
 UNCERTAIN_ROUTE_PLANTS = (
   RoutePlantCase(0.30, 0.20, 0.9),
   NOMINAL_ROUTE_PLANT,
   RoutePlantCase(0.50, 0.35, 1.1),
 )
+
+
+def route_plant_acceleration(applied_pedal_di: float) -> float:
+  return float(interp(applied_pedal_di, ROUTE_PLANT_PEDAL_DI_BP, ROUTE_PLANT_NET_ACCEL_BP))
 
 
 def route_target_acceleration(elapsed_s: float) -> float:
@@ -170,18 +170,12 @@ def run_route_shaped_acceleration(
     plant: RoutePlantCase,
     monkeypatch,
 ) -> list[RoutePlantSample]:
-  """Exercise the fallback controller against fixed, field-observed plant anchors."""
+  """Exercise the controller against fixed, field-observed plant anchors."""
 
-  controller = VirtualDAS(
-    dt=CONTROL_DT_S,
-    zero_torque=SimpleNamespace(get=lambda _speed_mps: 0.0),
-    pedal_max=lambda _speed_mps: 50.0,
-  )
-  controller.ff_model = FeedforwardModel()
+  controller = make_controller(monkeypatch)
   controller.reset(
     measured_accel=ROUTE_INITIAL_TARGET_MPS2,
     commanded_accel=ROUTE_INITIAL_TARGET_MPS2,
-    pedal_di_init=ROUTE_INITIAL_PEDAL_DI,
   )
 
   pedal_di = ROUTE_INITIAL_PEDAL_DI
@@ -204,11 +198,7 @@ def run_route_shaped_acceleration(
     )
     applied_pedal_di = delayed_pedals_di.pop(0)
     delayed_pedals_di.append(pedal_di)
-    plant_target_acceleration_mps2 = float(interp(
-      applied_pedal_di,
-      ROUTE_PLANT_PEDAL_DI_BP,
-      ROUTE_PLANT_NET_ACCEL_BP,
-    )) * plant.output_scale
+    plant_target_acceleration_mps2 = route_plant_acceleration(applied_pedal_di) * plant.output_scale
     net_acceleration_mps2 += plant_alpha * (
       plant_target_acceleration_mps2 - net_acceleration_mps2
     )
@@ -226,157 +216,14 @@ def peak_delivered_acceleration(samples: list[RoutePlantSample]) -> float:
   return max(sample.net_acceleration_mps2 for sample in samples)
 
 
-def run_residual_trim_handoff(
-    *,
-    grade_acceleration_mps2: float,
-    identity_feedforward: bool,
-    monkeypatch,
-) -> list[ResidualHandoffSample]:
-  """Build residual road-load trim, then cross into a finite-jerk decel request."""
-
-  controller = VirtualDAS(
-    dt=CONTROL_DT_S,
-    zero_torque=SimpleNamespace(get=lambda _speed_mps: COAST_PEDAL_DI),
-    pedal_max=lambda _speed_mps: 50.0,
-  )
-  orientation_ned = [0.0, math.asin(grade_acceleration_mps2 / GRAVITY), 0.0]
-  for _ in range(round(GRADE_ESTIMATOR_SETTLING_S / CONTROL_DT_S)):
-    controller.observe(a_ego=0.0, orientation_ned=orientation_ned)
-
-  initial_output = grade_acceleration_mps2 if identity_feedforward else COAST_PEDAL_DI
-  controller.reset(
-    measured_accel=0.0,
-    commanded_accel=0.0,
-    pedal_di_init=initial_output,
-    preserve_grade=True,
-  )
-  if identity_feedforward:
-    monkeypatch.setattr(
-      controller,
-      "_feedforward",
-      lambda acceleration_effort_mps2, _speed_mps: acceleration_effort_mps2,
-    )
-
-  output = initial_output
-  net_acceleration_mps2 = 0.0
-  delayed_outputs = [output] * round(PLANT_DELAY_S / CONTROL_DT_S)
-  plant_alpha = CONTROL_DT_S / (PLANT_TAU_S + CONTROL_DT_S)
-  phases = (
-    (RESIDUAL_BUILD_RAMP_S, 0.0, RESIDUAL_BUILD_LOAD_MPS2),
-    (RESIDUAL_BUILD_HOLD_S, 0.0, RESIDUAL_BUILD_LOAD_MPS2),
-    (NEGATIVE_HANDOFF_RAMP_S, NEGATIVE_HANDOFF_TARGET_MPS2, NEGATIVE_HANDOFF_LOAD_MPS2),
-    (NEGATIVE_HANDOFF_HOLD_S, NEGATIVE_HANDOFF_TARGET_MPS2, NEGATIVE_HANDOFF_LOAD_MPS2),
-  )
-  target_acceleration_mps2 = 0.0
-  residual_road_load_mps2 = 0.0
-  samples = []
-
-  for duration_s, target_end_mps2, load_end_mps2 in phases:
-    frame_count = round(duration_s / CONTROL_DT_S)
-    target_start_mps2 = target_acceleration_mps2
-    load_start_mps2 = residual_road_load_mps2
-    for frame_index in range(1, frame_count + 1):
-      phase_fraction = frame_index / frame_count
-      target_acceleration_mps2 = target_start_mps2 + (
-        target_end_mps2 - target_start_mps2
-      ) * phase_fraction
-      residual_road_load_mps2 = load_start_mps2 + (
-        load_end_mps2 - load_start_mps2
-      ) * phase_fraction
-      output = controller.update(
-        target_acceleration_mps2,
-        v_ego=25.0,
-        prev_pedal_di=output,
-        a_ego=net_acceleration_mps2,
-        freeze_integrator=False,
-        orientation_ned=orientation_ned,
-      )
-      applied_output = delayed_outputs.pop(0)
-      delayed_outputs.append(output)
-      if identity_feedforward:
-        plant_target_acceleration_mps2 = (
-          applied_output - grade_acceleration_mps2 - residual_road_load_mps2
-        )
-      else:
-        plant_target_acceleration_mps2 = (
-          (applied_output - COAST_PEDAL_DI) * PEDAL_PLANT_ACCEL_PER_DI_MPS2
-          - grade_acceleration_mps2
-          - residual_road_load_mps2
-        )
-      net_acceleration_mps2 += plant_alpha * (
-        plant_target_acceleration_mps2 - net_acceleration_mps2
-      )
-      samples.append(ResidualHandoffSample(
-        target_acceleration_mps2=target_acceleration_mps2,
-        net_acceleration_mps2=net_acceleration_mps2,
-        output=output,
-      ))
-
-  return samples
-
-
-def test_residual_trim_handoff_tracks_negative_command_without_harsh_pedal_step(monkeypatch):
-  samples = run_residual_trim_handoff(
-    grade_acceleration_mps2=0.0,
-    identity_feedforward=False,
-    monkeypatch=monkeypatch,
-  )
-  settled_sample_count = round(NEGATIVE_HANDOFF_SETTLED_WINDOW_S / CONTROL_DT_S)
-  settled_samples = samples[-settled_sample_count:]
-  pedal_steps_di = [
-    current.output - previous.output
-    for previous, current in zip(samples, samples[1:], strict=False)
-  ]
-
-  assert all(sample.target_acceleration_mps2 <= -0.15 for sample in settled_samples)
-  assert max(abs(step_di) for step_di in pedal_steps_di) <= NEGATIVE_HANDOFF_MAX_PEDAL_STEP_DI
-  # This fixture ends with road load equal to the negative target magnitude,
-  # making coast its equilibrium. The regen-side margin is not a universal
-  # rule for negative commands under other road loads.
-  assert max(sample.output for sample in settled_samples) <= (
-    COAST_PEDAL_DI - NEGATIVE_HANDOFF_PEDAL_MARGIN_DI
-  )
-  assert min(
-    sample.net_acceleration_mps2 - sample.target_acceleration_mps2
-    for sample in settled_samples
-  ) >= -NEGATIVE_HANDOFF_MAX_UNDERSHOOT_MPS2
-
-
-def test_negative_command_handoff_keeps_grade_effort_separate(monkeypatch):
-  flat_samples = run_residual_trim_handoff(
-    grade_acceleration_mps2=0.0,
-    identity_feedforward=True,
-    monkeypatch=monkeypatch,
-  )
-  grade_acceleration_mps2 = 0.35
-  uphill_samples = run_residual_trim_handoff(
-    grade_acceleration_mps2=grade_acceleration_mps2,
-    identity_feedforward=True,
-    monkeypatch=monkeypatch,
-  )
-  settled_sample_count = round(NEGATIVE_HANDOFF_SETTLED_WINDOW_S / CONTROL_DT_S)
-  flat_settled_outputs = [sample.output for sample in flat_samples[-settled_sample_count:]]
-  uphill_settled_outputs = [sample.output for sample in uphill_samples[-settled_sample_count:]]
-  flat_effort_jerks_mps3 = [
-    (current.output - previous.output) / CONTROL_DT_S
-    for previous, current in zip(flat_samples, flat_samples[1:], strict=False)
-  ]
-
-  assert max(abs(jerk_mps3) for jerk_mps3 in flat_effort_jerks_mps3) <= NEGATIVE_HANDOFF_MAX_EFFORT_JERK_MPS3
-  assert uphill_settled_outputs == pytest.approx([
-    flat_output + grade_acceleration_mps2
-    for flat_output in flat_settled_outputs
-  ], abs=NEGATIVE_HANDOFF_GRADE_SEPARATION_TOLERANCE_MPS2)
-
-
 def test_repeated_near_zero_crossings_preserve_learned_disturbance_trim(monkeypatch):
-  controller = VirtualDAS(dt=CONTROL_DT_S, pedal_max=lambda _speed_mps: 50.0)
+  controller = make_controller(monkeypatch)
   monkeypatch.setattr(
-    controller,
-    "_feedforward",
+    virtual_das,
+    "feedforward_di",
     lambda acceleration_effort_mps2, _speed_mps: acceleration_effort_mps2,
   )
-  controller.reset(measured_accel=0.0, commanded_accel=0.0, pedal_di_init=0.0)
+  controller.reset(measured_accel=0.0, commanded_accel=0.0)
   output = 0.0
   net_acceleration_mps2 = 0.0
   plant_alpha = CONTROL_DT_S / (PLANT_TAU_S + CONTROL_DT_S)
@@ -429,149 +276,22 @@ def test_repeated_near_zero_crossings_preserve_learned_disturbance_trim(monkeypa
   assert max(
     abs(current - previous)
     for previous, current in zip(crossing_outputs, crossing_outputs[1:], strict=False)
-  ) <= NEGATIVE_HANDOFF_MAX_EFFORT_JERK_MPS3 * CONTROL_DT_S
-
-
-def run_full_brake_and_still_negative_recovery(
-    *,
-    identity_feedforward: bool,
-    monkeypatch,
-) -> tuple[float, list[float], list[float]]:
-  controller = VirtualDAS(
-    dt=CONTROL_DT_S,
-    zero_torque=SimpleNamespace(get=lambda _speed_mps: COAST_PEDAL_DI),
-    pedal_max=lambda _speed_mps: 50.0,
-  )
-  output = 0.0 if identity_feedforward else COAST_PEDAL_DI
-  if identity_feedforward:
-    monkeypatch.setattr(
-      controller,
-      "_feedforward",
-      lambda acceleration_effort_mps2, _speed_mps: acceleration_effort_mps2,
-    )
-  controller.reset(measured_accel=0.0, commanded_accel=0.0, pedal_di_init=output)
-
-  net_acceleration_mps2 = 0.0
-  plant_alpha = CONTROL_DT_S / (PLANT_TAU_S + CONTROL_DT_S)
-  delayed_outputs = [output] * round(PLANT_DELAY_S / CONTROL_DT_S)
-  for _ in range(round(RESIDUAL_BUILD_HOLD_S / CONTROL_DT_S)):
-    output = controller.update(
-      0.0,
-      v_ego=25.0,
-      prev_pedal_di=output,
-      a_ego=net_acceleration_mps2,
-      freeze_integrator=False,
-      orientation_ned=[0.0, 0.0, 0.0],
-    )
-    applied_output = delayed_outputs.pop(0)
-    delayed_outputs.append(output)
-    acceleration_effort_mps2 = (
-      applied_output
-      if identity_feedforward
-      else (applied_output - COAST_PEDAL_DI) * PEDAL_PLANT_ACCEL_PER_DI_MPS2
-    )
-    plant_target_acceleration_mps2 = acceleration_effort_mps2 - RESIDUAL_BUILD_LOAD_MPS2
-    net_acceleration_mps2 += plant_alpha * (
-      plant_target_acceleration_mps2 - net_acceleration_mps2
-    )
-
-  learned_trim_output = output
-  braking_outputs = []
-  for _ in range(round(FULL_BRAKE_HOLD_S / CONTROL_DT_S)):
-    output = controller.update(
-      FULL_BRAKE_TARGET_MPS2,
-      v_ego=25.0,
-      prev_pedal_di=output,
-      a_ego=0.0,
-      freeze_integrator=False,
-      orientation_ned=[0.0, 0.0, 0.0],
-    )
-    braking_outputs.append(output)
-
-  recovery_outputs = []
-  for _ in range(round(STILL_NEGATIVE_RECOVERY_HOLD_S / CONTROL_DT_S)):
-    output = controller.update(
-      STILL_NEGATIVE_RECOVERY_TARGET_MPS2,
-      v_ego=25.0,
-      prev_pedal_di=output,
-      a_ego=0.0,
-      freeze_integrator=False,
-      orientation_ned=[0.0, 0.0, 0.0],
-    )
-    recovery_outputs.append(output)
-
-  return learned_trim_output, braking_outputs, recovery_outputs
-
-
-def test_handoff_shares_command_jerk_budget_in_both_directions(monkeypatch):
-  learned_trim_effort, braking_efforts, recovery_efforts = run_full_brake_and_still_negative_recovery(
-    identity_feedforward=True,
-    monkeypatch=monkeypatch,
-  )
-  braking_jerks_mps3 = [
-    (current - previous) / CONTROL_DT_S
-    for previous, current in zip([learned_trim_effort] + braking_efforts[:-1], braking_efforts, strict=True)
-  ]
-  recovery_jerks_mps3 = [
-    (current - previous) / CONTROL_DT_S
-    for previous, current in zip([braking_efforts[-1]] + recovery_efforts[:-1], recovery_efforts, strict=True)
-  ]
-
-  minimum_braking_jerk_mps3 = min(braking_jerks_mps3)
-  maximum_recovery_jerk_mps3 = max(recovery_jerks_mps3)
-  assert minimum_braking_jerk_mps3 >= -VDAS_DECEL_JERK_MAX or math.isclose(
-    minimum_braking_jerk_mps3,
-    -VDAS_DECEL_JERK_MAX,
-    abs_tol=1e-12,
-  )
-  assert maximum_recovery_jerk_mps3 <= VDAS_ACCEL_JERK_MAX or math.isclose(
-    maximum_recovery_jerk_mps3,
-    VDAS_ACCEL_JERK_MAX,
-    abs_tol=1e-12,
-  )
-
-
-def test_handoff_full_brake_and_recovery_stay_inside_comfort_pedal_step(monkeypatch):
-  learned_trim_pedal_di, braking_pedals_di, recovery_pedals_di = run_full_brake_and_still_negative_recovery(
-    identity_feedforward=False,
-    monkeypatch=monkeypatch,
-  )
-  braking_steps_di = [
-    current - previous
-    for previous, current in zip([learned_trim_pedal_di] + braking_pedals_di[:-1], braking_pedals_di, strict=True)
-  ]
-  recovery_steps_di = [
-    current - previous
-    for previous, current in zip([braking_pedals_di[-1]] + recovery_pedals_di[:-1], recovery_pedals_di, strict=True)
-  ]
-
-  assert min(braking_steps_di) >= -NEGATIVE_HANDOFF_MAX_PEDAL_STEP_DI
-  assert max(recovery_steps_di) <= NEGATIVE_HANDOFF_MAX_PEDAL_STEP_DI
+  ) <= NEAR_ZERO_MAX_EFFORT_JERK_MPS3 * CONTROL_DT_S
 
 
 def run_speed_ramp_acceleration(
     target_acceleration_mps2: float,
     monkeypatch,
 ) -> tuple[float, list[SpeedRampPlantSample]]:
-  """Integrate speed through the fallback transition using observed plant anchors."""
+  """Integrate speed across the table's speed rows using observed plant anchors."""
 
-  controller = VirtualDAS(
-    dt=CONTROL_DT_S,
-    zero_torque=SimpleNamespace(get=lambda _speed_mps: 0.0),
-    pedal_max=lambda _speed_mps: 50.0,
-  )
-  controller.ff_model = FeedforwardModel()
-  pedal_di = float(interp(
-    target_acceleration_mps2,
-    ROUTE_PLANT_NET_ACCEL_BP,
-    ROUTE_PLANT_PEDAL_DI_BP,
-  ))
+  controller = make_controller(monkeypatch)
+  pedal_di = float(interp(target_acceleration_mps2, ROUTE_PLANT_NET_ACCEL_BP, ROUTE_PLANT_PEDAL_DI_BP))
   net_acceleration_mps2 = target_acceleration_mps2
   speed_mps = SPEED_RAMP_INITIAL_MPS
   controller.reset(
     measured_accel=net_acceleration_mps2,
     commanded_accel=target_acceleration_mps2,
-    pedal_di_init=pedal_di,
   )
 
   delayed_pedals_di = [pedal_di] * round(NOMINAL_ROUTE_PLANT.delay_s / CONTROL_DT_S)
@@ -592,11 +312,7 @@ def run_speed_ramp_acceleration(
     )
     applied_pedal_di = delayed_pedals_di.pop(0)
     delayed_pedals_di.append(pedal_di)
-    plant_target_acceleration_mps2 = float(interp(
-      applied_pedal_di,
-      ROUTE_PLANT_PEDAL_DI_BP,
-      ROUTE_PLANT_NET_ACCEL_BP,
-    ))
+    plant_target_acceleration_mps2 = route_plant_acceleration(applied_pedal_di)
     net_acceleration_mps2 += plant_alpha * (
       plant_target_acceleration_mps2 - net_acceleration_mps2
     )
@@ -704,11 +420,11 @@ def test_route_shaped_positive_transition_survives_plant_uncertainty(monkeypatch
 def run_grade_hold(*, speed_mps: float, grade_acceleration_mps2: float,
                    duration_s: float, monkeypatch) -> list[GradePlantSample]:
 
-  controller = VirtualDAS(dt=CONTROL_DT_S, pedal_max=lambda _speed_mps: 50.0)
+  controller = make_controller(monkeypatch)
   acceleration_effort_mps2 = grade_acceleration_mps2
   monkeypatch.setattr(
-    controller,
-    "_feedforward",
+    virtual_das,
+    "feedforward_di",
     lambda requested_effort_mps2, _speed_mps: requested_effort_mps2,
   )
 
@@ -719,7 +435,6 @@ def run_grade_hold(*, speed_mps: float, grade_acceleration_mps2: float,
   controller.reset(
     measured_accel=0.0,
     commanded_accel=0.0,
-    pedal_di_init=acceleration_effort_mps2,
     preserve_grade=True,
   )
 
@@ -757,29 +472,6 @@ def run_grade_hold(*, speed_mps: float, grade_acceleration_mps2: float,
 
 @pytest.mark.parametrize("speed_mps", [0.0, 5.0, 15.0, 30.0])
 @pytest.mark.parametrize("grade_acceleration_mps2", [GRADE_ACCEL_MPS2, -GRADE_ACCEL_MPS2])
-def test_preserved_grade_handoff_holds_net_acceleration_for_1p5_seconds(
-    monkeypatch, speed_mps, grade_acceleration_mps2):
-  samples = run_grade_hold(
-    speed_mps=speed_mps,
-    grade_acceleration_mps2=grade_acceleration_mps2,
-    duration_s=SHORT_HORIZON_S,
-    monkeypatch=monkeypatch,
-  )
-
-  maximum_net_acceleration_mps2 = max(abs(sample.net_acceleration_mps2) for sample in samples)
-  speed_drift_mps = samples[-1].speed_mps - speed_mps
-  final_effort_mps2 = samples[-1].acceleration_effort_mps2
-
-  assert maximum_net_acceleration_mps2 <= NET_ACCEL_TOLERANCE_MPS2
-  assert abs(speed_drift_mps) <= SHORT_HORIZON_SPEED_DRIFT_MPS
-  assert final_effort_mps2 == pytest.approx(
-    grade_acceleration_mps2,
-    abs=EFFORT_TOLERANCE_MPS2,
-  )
-
-
-@pytest.mark.parametrize("speed_mps", [0.0, 5.0, 15.0, 30.0])
-@pytest.mark.parametrize("grade_acceleration_mps2", [GRADE_ACCEL_MPS2, -GRADE_ACCEL_MPS2])
 def test_steady_grade_hold_does_not_double_compensate(
     monkeypatch, speed_mps, grade_acceleration_mps2):
   samples = run_grade_hold(
@@ -796,24 +488,24 @@ def test_steady_grade_hold_does_not_double_compensate(
     abs(sample.acceleration_effort_mps2 - grade_acceleration_mps2)
     for sample in steady_samples
   ) <= EFFORT_TOLERANCE_MPS2
-  assert max(abs(sample.integral_trim_mps2) for sample in steady_samples) <= 0.02
+  # The steady grade is no longer fed forward from pitch: the inner PI's integral carries it, once (it was required
+  # to stay under 0.02 m/s² while the steady-grade term did that job).
+  assert max(
+    abs(sample.integral_trim_mps2 - grade_acceleration_mps2)
+    for sample in steady_samples
+  ) <= EFFORT_TOLERANCE_MPS2
 
 
 def run_grade_step(*, speed_mps: float, uphill_load_mps2: float,
                    duration_s: float, plant: DelayedPedalPlantCase,
                    monkeypatch) -> list[PedalPlantSample]:
 
-  controller = VirtualDAS(
-    dt=CONTROL_DT_S,
-    zero_torque=SimpleNamespace(get=lambda _speed_mps: COAST_PEDAL_DI),
-    pedal_max=lambda _speed_mps: 50.0,
-  )
+  controller = make_controller(monkeypatch)
   controller.reset(
     measured_accel=0.0,
     commanded_accel=0.0,
-    pedal_di_init=COAST_PEDAL_DI,
   )
-  pedal_di = COAST_PEDAL_DI
+  pedal_di = plant_coast_di(speed_mps)
   net_acceleration_mps2 = 0.0
 
   for _ in range(round(2.0 / CONTROL_DT_S)):
@@ -847,7 +539,7 @@ def run_grade_step(*, speed_mps: float, uphill_load_mps2: float,
     applied_pedal_di = delayed_pedals_di.pop(0)
     delayed_pedals_di.append(pedal_di)
     plant_target_acceleration_mps2 = (
-      (applied_pedal_di - COAST_PEDAL_DI) * plant.acceleration_per_di_mps2
+      (applied_pedal_di - plant_coast_di(current_speed_mps)) * plant.acceleration_per_di_mps2
       - uphill_load_mps2
     )
     net_acceleration_mps2 += plant_alpha * (
@@ -894,8 +586,9 @@ def test_flat_to_grade_step_improves_on_no_pitch_baseline_at_1p5_seconds(
     abs(samples[-1].speed_delta_mps) + STEP_RESPONSE_MIN_DRIFT_IMPROVEMENT_MPS
     <= abs(no_pitch_samples[-1].speed_delta_mps)
   )
-  assert abs(samples[-1].pedal_di - COAST_PEDAL_DI) >= STEP_RESPONSE_MIN_PEDAL_DELTA_DI
-  assert math.copysign(1.0, samples[-1].pedal_di - COAST_PEDAL_DI) == math.copysign(
+  final_coast_pedal_di = plant_coast_di(15.0 + samples[-1].speed_delta_mps)
+  assert abs(samples[-1].pedal_di - final_coast_pedal_di) >= STEP_RESPONSE_MIN_PEDAL_DELTA_DI
+  assert math.copysign(1.0, samples[-1].pedal_di - final_coast_pedal_di) == math.copysign(
     1.0,
     uphill_load_mps2,
   )
@@ -923,7 +616,8 @@ def test_grade_hold_survives_speed_and_plant_uncertainty(
   assert abs(samples[-1].speed_delta_mps) <= STEADY_SPEED_DRIFT_MPS
   assert min(sample.pedal_di for sample in steady_samples) >= virtual_das.PEDAL_DI_MIN + PHYSICAL_RAIL_MARGIN_DI
   assert max(sample.pedal_di for sample in steady_samples) <= 50.0 - PHYSICAL_RAIL_MARGIN_DI
-  assert math.copysign(1.0, steady_samples[-1].pedal_di - COAST_PEDAL_DI) == math.copysign(
+  final_coast_pedal_di = plant_coast_di(speed_mps + steady_samples[-1].speed_delta_mps)
+  assert math.copysign(1.0, steady_samples[-1].pedal_di - final_coast_pedal_di) == math.copysign(
     1.0,
     uphill_load_mps2,
   )

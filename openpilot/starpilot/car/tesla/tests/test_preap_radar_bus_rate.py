@@ -10,7 +10,7 @@ import pytest
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.tesla.interface import CarInterface
 from opendbc.car.tesla.values import CAR
-from openpilot.selfdrive.selfdrived.events import EVENTS, ET, EventName
+from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Alert, EventName
 from openpilot.starpilot.aol.transport_pause_conditions import AVAILABILITY_EVENTS, HOST_SOURCE_AVAILABILITY_EVENTS
 from openpilot.starpilot.car.tesla.radar_bus_rate import RATE_LIMIT, SETTLE_NS, SUSTAIN_NS, RadarBusRateMonitor
 from openpilot.starpilot.car.tesla.tests.test_preap_panda_faults import build, PROFILES
@@ -209,7 +209,7 @@ def test_report_jitter_and_missed_reports(cp, seed):
 
 
 def test_a_strong_burst_of_a_third_of_a_second_across_a_boundary_can_trip(cp):
-  # Documented behaviour (safe direction): about 4,350 counts in each of two windows.
+  # Documented behavior (safe direction): about 4,350 counts in each of two windows.
   assert first_trip(run(cp, lambda t: STORM if 5.85 <= t < 6.15 else NORMAL, 20)) is not None
 
 
@@ -218,13 +218,17 @@ def test_a_mode_drop_mid_drive_settles_again_before_counting(cp):
   model, param = int(cp.safetyConfigs[0].safetyModel.raw), int(cp.safetyConfigs[0].safetyParam)
   t = 10 * S
   for _ in range(100):
-    monitor.update([state(NORMAL, model, param)], t); t += S // 10
-  monitor.update([state(NORMAL, 0, 0)], t); t += S // 10            # e.g. the panda reset to silent
+    monitor.update([state(NORMAL, model, param)], t)
+    t += S // 10
+  monitor.update([state(NORMAL, 0, 0)], t)  # e.g. the panda reset to silent
+  t += S // 10
   back = t
   while t < back + SETTLE_NS:                                        # storm-level counts while settling: ignored
-    assert not monitor.update([state(STORM, model, param)], t); t += S // 10
+    assert not monitor.update([state(STORM, model, param)], t)
+    t += S // 10
   while t < back + SETTLE_NS + SUSTAIN_NS - S // 10:
-    assert not monitor.update([state(STORM, model, param)], t); t += S // 10
+    assert not monitor.update([state(STORM, model, param)], t)
+    t += S // 10
   t = back + SETTLE_NS + SUSTAIN_NS
   assert monitor.update([state(STORM, model, param)], t)
 
@@ -243,13 +247,15 @@ def test_relabel_copies_and_only_touches_sensor_data_invalid():
     alerts = events.create_alerts(kinds, [cp, cs, None, False, 300, 1])
     if kinds == [ET.PERMANENT]:                       # created only after its 1 s delay; take the shared object as the AM would
       import copy
-      shown = copy.copy(EVENTS[EventName.sensorDataInvalid][ET.PERMANENT])
+      permanent = EVENTS[EventName.sensorDataInvalid][ET.PERMANENT]
+      assert isinstance(permanent, Alert)
+      shown = copy.copy(permanent)
       shown.alert_type = 'sensorDataInvalid/permanent'
       alerts = [shown]
     before = [(a.alert_type, a.alert_text_1, a.alert_text_2) for a in alerts]
     out = relabel(alerts)
     assert [(a.alert_text_1, a.alert_text_2) for a in alerts] == [b[1:] for b in before]      # originals untouched
-    for a, b in zip(out, before):
+    for a, b in zip(out, before, strict=True):
       source = next(x for x in alerts if x.alert_type == b[0])
       for field in ('alert_type', 'priority', 'audible_alert', 'visual_alert', 'alert_status', 'alert_size', 'duration',
                     'creation_delay', 'event_type'):
@@ -263,7 +269,8 @@ def test_relabel_copies_and_only_touches_sensor_data_invalid():
   assert originals == {'sensorDataInvalid/softDisable': ('TAKE CONTROL IMMEDIATELY', 'Radar Bus Fault'),
                        'sensorDataInvalid/noEntry': ('openpilot Unavailable', 'Radar Bus Fault'),
                        'sensorDataInvalid/permanent': ('Radar Bus Fault', 'Radar CAN Interrupt Rate Too High')}
-  assert EVENTS[EventName.sensorDataInvalid][ET.PERMANENT].alert_text_1 == 'Sensor Data Invalid'          # shared object
+  permanent = EVENTS[EventName.sensorDataInvalid][ET.PERMANENT]
+  assert isinstance(permanent, Alert) and permanent.alert_text_1 == 'Sensor Data Invalid'          # shared object
 
 
 def test_real_selfdrived_keeps_the_generic_text_when_the_imu_check_also_fires():

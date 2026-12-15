@@ -4,12 +4,15 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.selfdrive.selfdrived.events import ET
-from openpilot.starpilot.car.tesla.pedal_events import PedalStatusConsumer
+from openpilot.starpilot.car.tesla.pedal_events import PedalStatusConsumer, RegenDemandCheck
 
 
 def consumer_alerts(radar_status, stamp=1_000):
   consumer = PedalStatusConsumer.__new__(PedalStatusConsumer)
   consumer.enabled, consumer.session, consumer.previous, consumer.stamp = True, None, False, 0
+  # The consumer is built without a CarParams, so give it the rest of what __init__ sets. Without the regen-demand check
+  # (it has no longitudinalPlan here and only resets) update() fails closed to no alerts at all.
+  consumer.radar_only, consumer.regen_demand = False, RegenDemandCheck()
   cs = SimpleNamespace(canValid=True, canTimeout=False, cruiseState=SimpleNamespace(enabled=False))
   status = SimpleNamespace(pedalLongActive=False, pedalMaxRegen=False, preapRadarStatus=radar_status,
                            sourceCarStateMonoTime=stamp)

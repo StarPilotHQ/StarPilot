@@ -26,6 +26,7 @@ class RadarScenario:
     self.sm.update_msgs(time_s, [message.as_reader() for message in messages])
     self.radar.update(self.sm, self.sm["radarTracks"])
     self.frame += 1
+    assert self.radar.radar_state is not None
     return self.radar.radar_state.leadOne
 
   def _model_message(self, time_s, vision_d_rel, vision_v):
@@ -156,6 +157,7 @@ def test_validity_includes_radar_tracks():
   scenario = RadarScenario()
   scenario.sm = messaging.SubMaster(services, ignore_alive=services, ignore_avg_freq=services)
   scenario.step(1.0, vision_d_rel=30.0, radar_points=[(7, 30.0, 0.0, 0.0)])
+  assert scenario.radar.tesla_preap is not None
   assert scenario.radar.tesla_preap.valid(scenario.sm) and scenario.radar.radar_state_valid
   invalid = RadarScenario()
   invalid.sm = messaging.SubMaster(services, ignore_alive=services, ignore_avg_freq=services)
@@ -170,7 +172,7 @@ def test_stuck_track_is_withheld_from_the_lead():
   scenario = RadarScenario(v_ego=10.0)
   lead = None
   seen_radar = False
-  for k in range(0, 161):
+  for k in range(161):
     t = 1.0 + k * 0.05
     scenario.v_ego = 10.0 + 0.05 * k
     lead = scenario.step(t, vision_d_rel=17.25, radar_points=[(3, 17.25, 0.0, 0.0)], vision_v=scenario.v_ego)
@@ -182,7 +184,7 @@ def test_stuck_track_is_withheld_from_the_lead():
 def test_other_cars_keep_the_stock_radard_path():
   scenario = RadarScenario(preap=False)
   assert scenario.radar.tesla_preap is None
-  lead = scenario.step(1.0, vision_d_rel=100.0, radar_points=[(7, 120.0, 0.0, 0.0)])
+  scenario.step(1.0, vision_d_rel=100.0, radar_points=[(7, 120.0, 0.0, 0.0)])
   # The stock association has no hard distance gate, so this is not rejected the pre-AP way.
   assert scenario.radar.tracks
 
@@ -202,6 +204,7 @@ def test_low_speed_radar_only_lead_override_is_on_for_lead_one_only():
   scenario = RadarScenario(v_ego=2.0)
   lead = scenario.step(1.0, vision_d_rel=40.0, radar_points=[(5, 10.0, 0.5, 0.0)], vision_v=2.0)
   assert lead.radar and lead.radarTrackId == 5 and lead.dRel == pytest.approx(10.0)
+  assert scenario.radar.radar_state is not None
   assert not scenario.radar.radar_state.leadTwo.radar
   fast = RadarScenario(v_ego=6.0)
   lead = fast.step(1.0, vision_d_rel=40.0, radar_points=[(5, 10.0, 0.5, 0.0)], vision_v=6.0)

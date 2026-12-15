@@ -98,7 +98,7 @@ def test_logged_foot_on_pedal_holds_one_override_on_the_panda(window):
 
 @pytest.mark.parametrize('window', FOOT_ON)
 def test_logged_foot_on_pedal_on_the_car_and_panda_pauses_once_and_resumes(window):
-  car = CarOnPanda(zero_torque=0., factor=FACTOR, zero=ZERO, rest_di=FACTOR * (REST_RAW * M1 + D - ZERO))
+  car = CarOnPanda(factor=FACTOR, zero=ZERO, rest_di=FACTOR * (REST_RAW * M1 + D - ZERO))
   base = int((car.rig.cal.physical(car.gas_di) - D) / M1)
   car.run(120)
   assert 'en' in car.sent and not car.rejected

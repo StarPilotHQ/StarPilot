@@ -1,5 +1,8 @@
 """NAP test_pedal_authority.py, the zero-torque learner and regen-prompt cases only.
 
+The controller no longer runs a zero-torque learner (the coast point is the feedforward table's a = 0 column), so
+nothing is injected into it here; the PedalZeroTorque cases below exercise the class in pedal_dynamics on its own.
+
 The PedalAuthority FSM, pedal-unavailable handling and wire-counter cases are not ported (StarPilot keeps its own
 gating in PreAPPedalControl; see test_preap_pedal_car.py). Test bodies are NAP's; the fixture builds StarPilot's
 PreAPPedalControl behind NAP's PreAPLongController call shape.
@@ -26,24 +29,11 @@ from opendbc.car.tesla.preap.pedal_profile import accel_max
 GAS_COMMAND_ID = 0x551
 
 
-def _zero_torque():
-  return SimpleNamespace(
-    get=lambda _v_ego: PEDAL_DI_ZERO,
-    update=lambda *_args, **_kwargs: None,
-  )
-
-
 class _Controller:
   """StarPilot's PreAPPedalControl driven through NAP's PreAPLongController.update() call shape."""
 
-  def __init__(self, zero_torque):
+  def __init__(self):
     self.control = PreAPPedalControl(PedalCalibration(1.0, 0.0, 2))
-    self.set_zero_torque(zero_torque)
-
-  def set_zero_torque(self, zero_torque):
-    # NAP patches the module singleton used by both the controller and VirtualDAS.
-    self.control.zero_torque = zero_torque
-    self.control.vdas.zero_torque = zero_torque
 
   @property
   def vdas(self):
@@ -91,7 +81,7 @@ def controller_env():
     longActive=False,
     orientationNED=[],
   )
-  return _Controller(_zero_torque()), cc, cs, None
+  return _Controller(), cc, cs, None
 
 
 def _decode_pedal_command(command):
@@ -211,10 +201,10 @@ def test_zero_torque_anchor_freezes_across_invalid_observations(control_active, 
   assert zero_torque.value == pytest.approx(frozen_value + 0.1)
 
 
-def test_acceleration_trace_cannot_reanchor_zero_torque_or_hit_backstop(controller_env):
+def test_acceleration_trace_cannot_hit_backstop(controller_env):
+  # Was "..._cannot_reanchor_zero_torque_or_hit_backstop": there is no learner left for the torque sample at
+  # update 150 to re-anchor, so only the command-step half remains.
   controller, cc, cs, tesla_can = controller_env
-  zero_torque = PedalZeroTorque()
-  controller.set_zero_torque(zero_torque)
 
   _activate_longitudinal(cc, cs)
   cc.actuators.accel = 0.31
@@ -229,7 +219,7 @@ def test_acceleration_trace_cannot_reanchor_zero_torque_or_hit_backstop(controll
     first >= PEDAL_RAMP_RATE_UP - 0.1 and second >= PEDAL_RAMP_RATE_UP - 0.1
     for first, second in zip(command_steps, command_steps[1:], strict=False)
   )
-  assert zero_torque.value == pytest.approx(PEDAL_DI_ZERO)
+  assert commands
   assert not consecutive_backstop_steps
 
 
@@ -241,14 +231,15 @@ def test_max_regen_does_not_prompt_when_requested_decel_is_delivered(controller_
   max_regen_prompted = False
   for frame in range(0, 400, 2):
     # Model delivered deceleration as a one-update response to the controller's
-    # previous jerk-limited command, beginning from the vehicle's current zero.
-    cs.out.aEgo = controller.vdas.jerk_limiter.a_limited
+    # previous limited command (the one the regen monitor is given), beginning
+    # from the vehicle's current zero.
+    cs.out.aEgo = controller.vdas.last_a_cmd
     # CarController clears edge events before each PreAP controller update.
     cs.pccEvent = None
     controller.update(cc, cs, frame=frame, tesla_can=tesla_can, can_bus_party=0)
     max_regen_prompted |= cs.pccEvent == "pedalMaxRegen"
 
-  assert controller.vdas.jerk_limiter.a_limited == pytest.approx(cc.actuators.accel)
+  assert controller.vdas.last_a_cmd == pytest.approx(cc.actuators.accel)
   assert controller.prev_pedal_di < -4.75
   assert not max_regen_prompted
 

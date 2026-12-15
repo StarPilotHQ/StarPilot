@@ -97,7 +97,7 @@ def test_context_without_the_field_decodes_as_upright():
 def test_non_bool_flag_in_settings_is_refused():
   cp = radar_params()
   with pytest.raises(ValueError):
-    install_startup_context(RadarInterface(cp), cp, cp.to_bytes(), RadarSettings(True, False, 0.25, True, (), 1))
+    install_startup_context(RadarInterface(cp), cp, cp.to_bytes(), RadarSettings(True, False, 0.25, True, (), 1))  # ty: ignore[invalid-argument-type]
 
 
 def test_other_cars_never_install_a_radar_context():

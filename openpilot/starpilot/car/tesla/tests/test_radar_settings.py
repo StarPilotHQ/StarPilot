@@ -99,7 +99,7 @@ def test_unknown_or_ambiguous_document_does_not_admit_radar(tmp_path, raw):
 
 
 # ---------------------------------------------------------------- BogPilot's radar donor type (0x2A9 position)
-import pytest as _pytest  # noqa: E402
+import pytest as _pytest
 
 
 @_pytest.mark.parametrize("raw, donor, valid", ((None, 0, True), (b"0", 0, True), (b"1", 1, True), (b"2", 2, True),
@@ -116,5 +116,6 @@ def test_donor_type_is_read_strictly(tmp_path, raw, donor, valid):
   settings = read_radar_settings(params)
   assert settings.valid == valid
   if valid:
-    assert settings.enabled and settings.donor_type == donor and radar_word(settings) == {0: 2, 1: 6, 2: 10}[donor]
+    # Model X needs the host radar config: 2 | HOST_RADAR_CONFIG (bit 16 since upstream's no-pedal ACC took bit 8).
+    assert settings.enabled and settings.donor_type == donor and radar_word(settings) == {0: 2, 1: 6, 2: 18}[donor]
     assert (DONOR_KEY, raw) in settings.sources
