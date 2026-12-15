@@ -235,7 +235,7 @@ static safety_config gwm_init(uint16_t param) {
     const int FLAG_GWM_LONG_CONTROL = 1;
     gwm_longitudinal = GET_FLAG(param, FLAG_GWM_LONG_CONTROL);
   #else
-    UNUSED(param);
+    SAFETY_UNUSED(param);
   #endif
 
   // Always On Lateral. Qualified on the safety word rather than on
