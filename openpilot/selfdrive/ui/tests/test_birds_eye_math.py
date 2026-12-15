@@ -1071,3 +1071,109 @@ def test_close_releases_the_map_tile_buffers(monkeypatch):
   view.close()
   assert released == ['a'] and view._tile_ops == {}
 
+
+
+def test_lines_end_where_they_leave_a_turning_path():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import follow_path
+  grid = np.linspace(0, 120, 33)
+  straight = np.full(33, 1.8)
+  assert follow_path(grid, np.zeros(33), [straight]) is None, 'a straight path leaves the lines alone'
+  assert follow_path(grid, 0.004 * grid ** 2 * 0.2, [straight]) is None, 'a gentle bend is not a turn'
+  turning = np.where(grid > 10, 0.02 * (grid - 10) ** 2, 0.0)
+  followed = np.where(grid > 10, 1.8 + 0.02 * (grid - 10) ** 2, 1.8)
+  cut, kept = follow_path(grid, turning, [straight, followed])
+  assert np.isfinite(cut[grid <= 14]).all() and np.isnan(cut[-1]), 'the straight line stops where the path leaves it'
+  assert np.array_equal(kept, followed), 'a line that follows the path is kept whole'
+
+
+def test_a_path_that_turns_past_straight_ahead_is_drawn_along_its_length():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import turning_path
+  t = np.linspace(0, 1, 33)
+  straight = np.column_stack((t * 100, t * 3))
+  assert turning_path(straight, 1.0, 60.0) is None, 'a path near straight ahead keeps the ordinary ribbon'
+  angle = t * np.pi / 2
+  radius = 12.0
+  corner = np.column_stack((radius * np.sin(angle) + 20 * t, radius * (1 - np.cos(angle)) + 60 * t ** 4))
+  turn = np.column_stack((np.minimum(corner[:, 0], 14.0), corner[:, 1] * 1.0))
+  turn[:, 0] = np.where(t > .5, 14.0 + 0.2 * (t - .5), corner[:, 0])
+  x, y, along = turning_path(turn, 1.0, 60.0)
+  assert x.size == y.size == along.size >= 4 and np.all(np.diff(along) > 0), 'resampled along its length'
+  assert np.hypot(np.diff(x), np.diff(y)).max() < 2.0, 'no steps where the path runs sideways'
+
+
+def _turn_model(radius, lead=None):
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer
+  t = np.linspace(0, 1, 33)
+  a = np.minimum(np.pi * t, np.pi / 2)
+  model = _model()
+  model.position = _xyz(radius * np.sin(a), radius * (1 - np.cos(a)) + 40 * np.maximum(t - 0.5, 0))
+  view = BirdsEyeRenderer(text=SimpleNamespace(measure=lambda text, size: (10.0, 10.0), draw=lambda *args: None))
+  radar = None
+  if lead is not None:
+    radar = SimpleNamespace(leadOne=SimpleNamespace(present=True, dRel=lead, yRel=0.0, vRel=0.0),
+                            leadTwo=SimpleNamespace(present=False, dRel=0.0, yRel=0.0, vRel=0.0))
+  view.ingest(model, radar, SimpleNamespace(steeringAngleDeg=0.0, leftBlinker=False, rightBlinker=False), engaged=True)
+  return view
+
+
+def _path_end_y(view):
+  return view._path_draw(view.scene, view._reference(RECT.height, view.config.x_max)).end[1]
+
+
+def test_a_turning_path_keeps_its_sideways_leg_whatever_the_model_horizon():
+  assert _path_end_y(_turn_model(14.1)) > 20.0
+  assert _path_end_y(_turn_model(14.2)) > 20.0, 'a 10 cm change must not drop the leg'
+
+
+def test_a_close_lead_with_a_turning_path_still_draws():
+  view = _turn_model(14.1, lead=3.5)
+  draw = view._path_draw(view.scene, view._reference(RECT.height, view.config.x_max))
+  assert draw.end[0] < 5.0, 'the lead still shortens the turn'
+
+
+def test_a_distant_lead_does_not_change_a_turns_length():
+  assert abs(_path_end_y(_turn_model(14.1, lead=50.0)) - _path_end_y(_turn_model(14.2, lead=50.0))) < 1.5
+
+
+def test_the_turn_pavement_is_drawn_before_the_lane_lines():
+  view = _turn_model(14.1)
+  draw = view._path_draw(view.scene, view._reference(RECT.height, view.config.x_max))
+  assert draw.under and draw.strips, 'the pavement is its own layer, under everything but the road fill'
+  straight, _ = _renderer_with_scene()
+  assert not straight._path_draw(straight.scene, straight._reference(RECT.height, straight.config.x_max)).under
+
+
+
+def test_a_lead_closing_on_a_turn_shortens_it_at_once():
+  view = _turn_model(14.2, lead=11.1)
+  reference = view._reference(RECT.height, view.config.x_max)
+  first = view._path_draw(view.scene, reference).end
+  radar = SimpleNamespace(leadOne=SimpleNamespace(present=True, dRel=10.4, yRel=0.0, vRel=0.0),
+                          leadTwo=SimpleNamespace(present=False, dRel=0.0, yRel=0.0, vRel=0.0))
+  view.clock = lambda: 0.05
+  view.ingest(None, radar, None)
+  assert view._path_draw(view.scene, reference).end[0] < first[0] - 0.5
+
+
+def test_a_straight_path_still_follows_a_shorter_model_horizon():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer
+  view = BirdsEyeRenderer(text=SimpleNamespace(measure=lambda text, size: (10.0, 10.0), draw=lambda *args: None))
+  view.ingest(_model(), None, SimpleNamespace(steeringAngleDeg=0.0, leftBlinker=False, rightBlinker=False), engaged=True)
+  reference = view._reference(RECT.height, view.config.x_max)
+  long_end = view._path_draw(view.scene, reference).end[0]
+  short = _model()
+  xs = np.linspace(0, 30, 33)
+  short.position = _xyz(xs, np.zeros(33))
+  view.clock = lambda: 0.05
+  view.ingest(short, None, None)
+  assert view._path_draw(view.scene, reference).end[0] < long_end - 10.0
+
+
+def test_noise_on_a_stopped_path_is_not_a_turn_and_a_zero_limit_does_not_crash():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import path_turns, turning_path
+  t = np.linspace(0, 120, 33)
+  noisy = np.column_stack((t, np.zeros(33)))
+  noisy[1] = (0.00000838, 0.00009994)
+  assert not path_turns(noisy)
+  corner = np.column_stack((np.minimum(np.linspace(0, 40, 33), 14.0), np.maximum(np.linspace(-14, 40, 33), 0)))
+  assert turning_path(corner, 1.0, 0.0) is None
