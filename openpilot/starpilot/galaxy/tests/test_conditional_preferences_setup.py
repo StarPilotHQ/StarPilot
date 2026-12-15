@@ -40,7 +40,7 @@ def test_absent_car_can_save_core_conditional_choice_for_later_drive(tmp_path):
 
 def test_unsupported_car_can_save_core_but_not_use_stale_context(tmp_path):
   params, current, gateway = setup(tmp_path)
-  current.cp = NS(carFingerprint='UNSUPPORTED', openpilotLongitudinalControl=False,
+  current.cp = NS(carFingerprint='UNSUPPORTED', brand='mock', openpilotLongitudinalControl=False,
                   notCar=False, passive=False, dashcamOnly=False)
   current.raw = b'unsupported-car'
   page = gateway.page('conditional', 'session', b'generation')
