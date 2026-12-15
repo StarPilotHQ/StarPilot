@@ -1287,3 +1287,20 @@ def test_the_map_street_is_the_road_only_while_it_is_matched_and_the_car_is_slow
   view.scene.lane_probs = np.array([0.1, 0.9, 0.9, 0.1])
   view.scene.v_ego = 25.0
   assert not street(), 'fast roads keep the model road'
+
+
+def test_a_faint_outer_lane_line_widens_the_fill_by_its_confidence_and_the_map_tiles_sit_on_the_ground_plane():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer, _map_cells
+  view = BirdsEyeRenderer(text=SimpleNamespace(measure=lambda text, size: (10.0, 10.0), draw=lambda *args: None))
+  view.ingest(_model(), None, None)
+  scene = view.scene
+  scene.lanes = [np.full_like(scene.grid, y) for y in (-5.4, -1.8, 1.8, 5.4)]
+  scene.edges = []
+  scene.lane_probs = np.array([0.0, 0.9, 0.9, 0.05])
+  (_, _), (right, _) = view._road_pair(scene)
+  assert np.allclose(right, 1.8), 'too faint to count'
+  scene.lane_probs = np.array([0.0, 0.9, 0.9, 0.2])
+  (_, _), (right, _) = view._road_pair(scene)
+  assert 1.8 < right[0] < 5.4, 'half way there'
+  anchor = SimpleNamespace(lines=((2, np.array([[0.0, 0.0], [0.0, 60.0]])),), segments=np.empty((0, 2, 2)))
+  assert np.allclose(_map_cells(anchor, ground_z=-1.0).triangles[:, 2], -1.0)

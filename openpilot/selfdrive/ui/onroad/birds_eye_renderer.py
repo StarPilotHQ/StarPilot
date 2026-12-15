@@ -387,6 +387,7 @@ SUBLABEL_SCALE = 0.62   # curve tag, relative to the distance label
 
 EDGE_LANE_GAP = (2.6, 4.6)  # m: an edge this far beyond the outermost lane line bounds one more lane
 EDGE_LANE_STD = 0.5
+FILL_FAINT_PROB = 0.10  # below this an outer lane line adds nothing to the road fill
 LANE_HEADING_PROB = 0.3  # an ego lane line needs this probability to steer the lead glyph's heading
 LAT_ACTIVE_LANE = (105, 198, 143)  # ego lane lines while lateral control is active
 LANE_CENTERING_LANE = (0, 176, 220)  # = lane_feedback.BLUE, while the lane-centering correction applies
@@ -901,7 +902,7 @@ def _junction_keys(anchor) -> set:
   return keys
 
 
-def _map_cells(anchor) -> MapCells:
+def _map_cells(anchor, *, ground_z=0.) -> MapCells:
   """Every map line as a ribbon of its class's width, cut into MAP_CELL pieces. Each cell's lines of one class are
   joined by degenerate triangles into one strip, so a cell costs one draw call per class."""
   from openpilot.starpilot.ui.birds_eye_map import STREET, WIDTHS
@@ -950,7 +951,7 @@ def _map_cells(anchor) -> MapCells:
   minor = segments_of([(cls, line) for cls, line in anchor.lines if cls == MINOR])
   counts = np.array([max(n - 2, 0) * 3 for _, _, n, _ in calls], dtype=np.int64)
   firsts = np.concatenate(([0], np.cumsum(counts)))
-  triangles = np.zeros((int(firsts[-1]), 3), dtype=np.float32)
+  triangles = np.full((int(firsts[-1]), 3), ground_z, dtype=np.float32)
   for arr, first, count in zip(keep, firsts[:-1].tolist(), counts.tolist(), strict=True):
     if count:
       k = np.arange(count // 3)
@@ -2669,7 +2670,20 @@ class BirdsEyeRenderer(Widget):
         left = np.where(near, scene.edges[0], left)
       if far.any():
         right = np.where(far, scene.edges[1], right)
+    if self._map_vis <= 0. and len(scene.lanes) == 4 and len(scene.lane_probs) >= 4 and min(scene.lane_probs[1:3]) >= .5:
+      left = self._shoulder_lane(left, scene.lanes[0], scene.lane_probs[0], -1.)
+      right = self._shoulder_lane(right, scene.lanes[3], scene.lane_probs[3], 1.)
     return [(left, stds[visible[0]]), (right, stds[visible[-1]])]
+
+  @staticmethod
+  def _shoulder_lane(inner: np.ndarray, outer: np.ndarray, prob: float, sign: float) -> np.ndarray:
+    """A faint outer lane line (probability FILL_FAINT_PROB up to LANE_HEADING_PROB) carries the fill out a share of
+    the way to it, so the road does not blink as that line's probability wanders."""
+    if not FILL_FAINT_PROB < prob < LANE_HEADING_PROB:
+      return inner
+    gap = (outer - inner) * sign
+    share = min(1., (prob - FILL_FAINT_PROB) / (LANE_HEADING_PROB - FILL_FAINT_PROB))
+    return np.where((gap > EDGE_LANE_GAP[0]) & (gap < EDGE_LANE_GAP[1]), inner + sign * share * gap, inner)
 
   @staticmethod
   def _edge_lane(gap: np.ndarray, std: float) -> np.ndarray:
@@ -4830,7 +4844,7 @@ class BirdsEyeRenderer(Widget):
     if underlay is None:
       return []
     if tiles and getattr(underlay, 'decorate', None) is None:
-      underlay.decorate = _map_cells  # each tile's draw data, built once on the tile reader's thread
+      underlay.decorate = lambda anchor: _map_cells(anchor, ground_z=-1.)  # each tile's draw data, built once on the tile reader's thread; on the ground plane
     if hasattr(underlay, 'vehicle_speed'):
       underlay.vehicle_speed = getattr(scene, 'v_ego', None)
     placed = underlay.update()
