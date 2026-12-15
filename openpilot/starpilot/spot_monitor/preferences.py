@@ -52,12 +52,14 @@ def decode(raw: bytes) -> Preferences | None:
                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite")))
     if type(data) is not dict or set(data) != {"version", "enabled", "annotation", "confidence", "smoothSeconds"}:
       return None
-    if type(data["version"]) is not int or data["version"] != 1 or type(data["enabled"]) is not bool:
+    if type(data["version"]) is not int or data["version"] not in (1, 2) or type(data["enabled"]) is not bool:
       return None
     confidence, smooth = data["confidence"], data["smoothSeconds"]
     if type(confidence) not in (int, float) or type(smooth) not in (int, float) or not math.isfinite(confidence) or \
        not math.isfinite(smooth) or not 0.8 <= confidence <= 1.0 or not 0.01 <= smooth <= 0.5:
       return None
+    if data["version"] == 1:
+      confidence, smooth = Preferences().confidence, Preferences().smooth_seconds
     annotation = data["annotation"]
     if annotation is None:
       return Preferences(False, None, float(confidence), float(smooth)) if not data["enabled"] else None
@@ -77,7 +79,7 @@ def encode(preferences: Preferences) -> bytes:
      not 0.01 <= preferences.smooth_seconds <= 0.5:
     raise ValueError("Invalid V-ASM preferences")
   annotation = json.loads(encode_annotation(preferences.annotation)) if preferences.annotation is not None else None
-  raw = json.dumps({"version": 1, "enabled": preferences.enabled, "annotation": annotation,
+  raw = json.dumps({"version": 2, "enabled": preferences.enabled, "annotation": annotation,
                     "confidence": preferences.confidence, "smoothSeconds": preferences.smooth_seconds},
                    sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
   if len(raw) > MAX_BYTES:
