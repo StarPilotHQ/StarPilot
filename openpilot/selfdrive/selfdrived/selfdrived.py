@@ -1271,6 +1271,18 @@ class SelfdriveD:
         optionalSetRelease=intent.optionalSetRelease and restriction.optionalSetRelease)
     return intent
 
+  def _append_aol_steer_limit_alert(self, CS, alerts):
+    alert_type = 'steerSaturated/warning'
+    eligible = getattr(self, 'aol_replay', False) and self.aol_axis_decision.lateral_active and not CS.steeringPressed
+    if eligible and ET.WARNING not in self.state_machine.current_alert_types:
+      if EventName.steerSaturated in self.events.names:
+        # Keep the standard presentation without enabling unrelated ordinary warnings.
+        alert = copy(cast(Alert, self.events.event_rules[EventName.steerSaturated][ET.WARNING]))
+        alert.alert_type, alert.event_type = alert_type, 'aolSteerSaturated'
+        alerts.append(alert)
+    elif (held := self.AM.alerts.get(alert_type)) is not None and held.alert is not None and held.alert.event_type == 'aolSteerSaturated':
+      self.AM.alerts.pop(alert_type)
+
   def update_alerts(self, CS):
     # Engagement may change after car events; retire only the inactive advisory.
     if (EventName.belowSteerSpeed in self.events.names or 'belowSteerSpeed/warning' in self.AM.alerts) and not advisory_eligible(
@@ -1294,6 +1306,7 @@ class SelfdriveD:
       soft_disable_time = int(SOFT_DISABLE_TIME / DT_CTRL)
     alerts = self.events.create_alerts(self.state_machine.current_alert_types, [self.CP, CS, self.sm, self.is_metric,
                                                                                 soft_disable_time, pers])
+    self._append_aol_steer_limit_alert(CS, alerts)
     if getattr(self, 'aol_lag_takeover_alert', False) and not self.events.contains(ET.IMMEDIATE_DISABLE):
       lag = Events(self.events.event_rules)
       lag.add(EventName.selfdrivedLagging)
@@ -2696,9 +2709,6 @@ class SelfdriveD:
     if (getattr(self, 'aol_fault_reason', 'none') == 'availabilityPause' and
         (self.enabled or intent is not None and intent.allowedLatch) and
         ET.WARNING not in self.state_machine.current_alert_types):
-      self.state_machine.current_alert_types.append(ET.WARNING)
-    if (getattr(self, 'hkg_angle_steering', False) and self.aol_axis_decision.lateral_active and
-        EventName.steerSaturated in self.events.names and ET.WARNING not in self.state_machine.current_alert_types):
       self.state_machine.current_alert_types.append(ET.WARNING)
     axis_published = bool(not REPLAY and self.aol_replay and self.axis_transport_required)
     if axis_published:
