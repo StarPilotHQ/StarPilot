@@ -57,6 +57,7 @@ from openpilot.starpilot.speed_limits.runtime_settings import (
   ADVANCE_BYTES, ADVANCE_KEYS, CONFIRMATION_CHOICES,
   PEDAL_OVERRIDE_BYTES, PEDAL_OVERRIDE_CHOICES, PEDAL_OVERRIDE_KEY, SOURCE_PRIORITY_KEYS, WHEEL_OVERRIDE_KEY, PedalOverride,
 )
+from opendbc.car.honda.cluster_profile import CLUSTER_KEY, cluster_supported
 from openpilot.starpilot.aol.vehicle import policy_for as aol_policy_for
 from openpilot.starpilot.car.hyundai import software_cruise_settings as hyundai_software_cruise, stock_slc_settings
 from openpilot.starpilot.car.subaru import software_cruise_settings as subaru_software_cruise
@@ -421,6 +422,24 @@ class FeatureSettingsOwner:
               self.authority("parked_preferences") and request.expected in (None, b"0", b"1"))
     return commit_exact(self.params, key=request.key, max_bytes=128, raw=b"1" if request.value == "On" else b"0",
                         expected=request.expected, authorized=authorized, temp_prefix=".gm-stop-").verified
+
+  def _honda_cluster_capability(self):
+    cp = self.vehicle_params()
+    if cluster_supported(cp) and not self.params.get_bool("IsReleaseBranch"):
+      return (str(cp.carFingerprint), str(cp.carVin), int(cp.flags), int(cp.safetyConfigs[0].safetyParam))
+    return None
+
+  def _apply_honda_cluster(self, request):
+    if request.value not in ("Off", "On") or request.dependencies or request.expected not in (None, b"0", b"1"):
+      return False
+
+    def authorized():
+      return (bool(request.vehicle_fingerprint) and request.vehicle_fingerprint == self.vehicle_fingerprint() and
+              request.capability is not None and request.capability == self._honda_cluster_capability() and
+              self.authority("vehicle") and self.authority("parked_preferences"))
+
+    return commit_exact(self.params, key=CLUSTER_KEY, max_bytes=8, raw=b"1" if request.value == "On" else b"0",
+                        expected=request.expected, authorized=authorized, temp_prefix=".honda-cluster-").verified
 
   def _mqb_cluster_takeover_capability(self) -> tuple | None:
     cp = self.vehicle_params()
@@ -1474,6 +1493,8 @@ class FeatureSettingsOwner:
       return self._apply_gm_stop(request)
     if key == "LongPitch":
       return self._apply_long_pitch(request)
+    if key == CLUSTER_KEY:
+      return self._apply_honda_cluster(request)
     if key == MUTE_CLUSTER_TAKEOVER:
       return self._apply_mqb_cluster_takeover(request)
     if key == "JeepBrakeHold":
