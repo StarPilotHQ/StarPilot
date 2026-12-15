@@ -398,6 +398,10 @@ class Car:
     from openpilot.starpilot.car.hyundai.button_migration import migrate_lkas_default
     migrate_lkas_default(self.CP, self.params)
     self.is_metric = self.params.get_bool("IsMetric")
+    self.civic_cluster = None
+    if self.CP.brand == 'honda':
+      from openpilot.starpilot.car.honda.cluster import configure as configure_civic_cluster
+      self.civic_cluster = configure_civic_cluster(self.CP, self.params, is_release)
     aol_policy = aol_policy_for(self.CP)
     if aol_policy.full_axis_runtime_required and not self.aol_replay:
       self.aol_replay = True
@@ -1982,6 +1986,8 @@ class Car:
         frame = stock_slc.update(self, CS, CC, now_nanos)
         if frame is not None:
           can_sends.append(frame)
+      if (cluster := getattr(self, "civic_cluster", None)) is not None:
+        can_sends.extend(cluster.update(CS, CC, self.can_log_mono_time if REPLAY else time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
       self.publish_sendcan(can_sends, valid=CS.canValid)
       if learning_snapshot is not None and self.learning_send_committed_mono_ns:
         try:

@@ -10,6 +10,13 @@ from openpilot.starpilot.ui.ford_rear_fog_feature import FordRearFogFeature
 
 def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]:
   rows = list(self._alpha_long_rows(parked))
+  cluster_capability = self._honda_cluster_capability()
+  if cluster_capability is not None:
+    from opendbc.car.honda.cluster_profile import CLUSTER_KEY
+    row = self._bool_row(CLUSTER_KEY, "Civic Instrument Cluster",
+                         configurable and parked and self.authority("vehicle") and self.authority("parked_preferences"),
+                         "Show StarPilot’s lane lines and lead car on the instrument cluster. Applies after restarting.")
+    rows.append(replace(row, available=row.available and self._readable(CLUSTER_KEY), capability=cluster_capability))
   from openpilot.starpilot.longitudinal.drive_mode import capable as drive_mode_capable
   if drive_mode_capable(self.vehicle_params()):
     match_enabled, _, _ = self._value("DriveModeProfiles")

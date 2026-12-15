@@ -231,8 +231,9 @@ export async function driveObject(request,storage,env) {
       if(!privateMeta.ok||!publicMeta.ok)throw Error('Forum metadata unavailable');
       const priv=await privateMeta.json(),pub=await publicMeta.json();
       if(!/^\d+$/.test(priv.channel_id)||pub.channel_id!==supportForum||priv.channel_id===pub.channel_id||priv.guild_id!==pub.guild_id)throw Error('Verify private forum configuration');
+      const threadURL='https://discord.com/channels/'+pub.guild_id+'/'+state.threadID;
       const form=new FormData();
-      const payload={thread_name:('Drive logs · '+state.title).slice(0,100),content:'Drive logs received. Reference: '+state.reference,allowed_mentions:{parse:[]}};
+      const payload={thread_name:('Drive logs · '+state.title).slice(0,100),content:'Drive logs received. Reference: '+state.reference+'\nReport thread: '+threadURL,allowed_mentions:{parse:[]}};
       if(input.file?.size && env.DRIVE_FILES){
         state.fileKey='drive/'+state.reference;
         state.fileName=input.file.name.toLowerCase();
@@ -243,7 +244,7 @@ export async function driveObject(request,storage,env) {
         payload.content+='\nSegment log (7 days): <'+state.origin+'/drive-file/'+state.token+'/'+state.downloadToken+'>';
       }
       form.set('payload_json',JSON.stringify(payload));
-      form.set('files[0]',new Blob([['Reference: '+state.reference,'Support thread: '+state.threadID,'Route: '+input.route,'Time into drive: '+input.time,'Notes: '+input.note].join('\n')]),'drive-details.txt');
+      form.set('files[0]',new Blob([['Reference: '+state.reference,'Support thread: '+threadURL,'Route: '+input.route,'Time into drive: '+input.time,'Notes: '+input.note].join('\n')]),'drive-details.txt');
       if(input.file?.size && !state.fileKey)form.set('files[1]',input.file,input.file.name);
       posting=true;
       const privatePost=env.DISCORD_BOT_TOKEN ? await botPost(env,priv.channel_id,form) : await postWebhook(env.DISCORD_PRIVATE_WEBHOOK_URL,null,form);

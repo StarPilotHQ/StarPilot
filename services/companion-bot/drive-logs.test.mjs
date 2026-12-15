@@ -59,6 +59,8 @@ test('issue a link, deliver private details and attach a segment, publish only a
   const [priv,pub]=f.posts;
   assert.ok(priv.priv);
   assert.match(await priv.body.get('files[0]').text(),/private test note/);
+  assert.match(await priv.body.get('files[0]').text(),/Support thread: https:\/\/discord\.com\/channels\/\d+\/777\n/);
+  assert.match(JSON.parse(priv.body.get('payload_json')).content||JSON.stringify(JSON.parse(priv.body.get('payload_json'))),/Report thread: https:\/\/discord\.com\/channels\/\d+\/777/);
   assert.equal(priv.body.get('files[1]').name,'rlog.zst');
   const state=await f.store.get('drive');
   assert.equal(JSON.parse(pub.body).components[0].components[0].content,'Drive logs received. Reference: '+state.reference);

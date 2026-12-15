@@ -474,10 +474,10 @@ class OnroadInput:
     # Set by the screen that can draw the 3D drive render: True for a state whose layout widgets are not drawn,
     # so their places take no taps.
     self.widgets_hidden: Callable[[OnroadState], bool] | None = None
+    self.rail_target: Callable | None = None
 
   def _widgets_hidden(self, state: OnroadState) -> bool:
     return self.widgets_hidden is not None and self.widgets_hidden(state) is True
-    self.rail_target: Callable | None = None
 
   def _pending_context(self, state: OnroadState) -> tuple | None:
     obs = state.speed_limit

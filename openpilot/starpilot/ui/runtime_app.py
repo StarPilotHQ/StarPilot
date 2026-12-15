@@ -1717,11 +1717,7 @@ class StarShellSession(TeslaSpeedActions):
           self._on_compact_destination(dest,shortcut=action.value)
       elif action.kind == HomeActionKind.OPEN_ALERTS and self._on_alerts is not None and self._on_alerts():
         pass  # on_alerts returns False when no alert is active, so the tap falls through to settings
-      elif (action.destination and action.kind in (HomeActionKind.OPEN_DESTINATION, HomeActionKind.OPEN_ALERTS) and
-            self.profile == Profile.COMPACT and self._on_compact_destination is not None and
-            self.snapshot(ShellMode.HOME).settings.destination(Destination(action.destination)).available):
-        self._on_compact_destination(Destination(action.destination))
-      elif action.kind in (HomeActionKind.OPEN_SETTINGS, HomeActionKind.OPEN_ALERTS, HomeActionKind.OPEN_DESTINATION) and self._on_settings is not None:
+      elif action.kind in (HomeActionKind.OPEN_SETTINGS, HomeActionKind.OPEN_ALERTS) and self._on_settings is not None:
         self.selected = Destination.STAR
         self._on_settings()
       elif action.kind in (HomeActionKind.OPEN_JOURNAL, HomeActionKind.CLOSE_JOURNAL) and self.profile == Profile.LARGE:
