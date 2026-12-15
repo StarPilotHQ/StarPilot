@@ -257,9 +257,9 @@ class TestVoltCc(unittest.TestCase):
     state = messaging.new_message('slcState').slcState
     state.enabled, state.sessionId, state.hasCeiling, state.effectiveCap = True, 'drive', True, 45 * .44704
     if source == 'curve':
-      state.curve = dict(version=1, sessionId='curve', sequence=1, configured=True, documentValid=True,
-                         hasCeiling=True, ceilingMps=45 * .44704, applied=True, controlling=True,
-                         plannerStatus='selected', comfortAccel=2.)
+      state.curve = {'version': 1, 'sessionId': 'curve', 'sequence': 1, 'configured': True, 'documentValid': True,
+                     'hasCeiling': True, 'ceilingMps': 45 * .44704, 'applied': True, 'controlling': True,
+                     'plannerStatus': 'selected', 'comfortAccel': 2.}
     if source == 'e2e':
       controls.sm['longitudinalPlan'].longitudinalPlanSource = 'e2e'
     controls.sm.data['slcState'] = state

@@ -52,8 +52,7 @@ def _local_api(path: str, *, cookie: str = "", payload: dict | None = None, dead
     headers["Content-Type"] = "application/json"
     headers["Origin"] = LOCAL_ORIGIN
   try:
-    connection.request("POST" if payload is not None else "GET", path,
-                       body=json.dumps(payload) if payload is not None else None, headers=headers)
+    connection.request("POST" if payload is not None else "GET", path, body=json.dumps(payload) if payload is not None else None, headers=headers)
     connection.sock.settimeout(remaining())
     response = connection.getresponse()
     response.fp.raw._sock.settimeout(remaining())
@@ -90,8 +89,13 @@ def _remote_operation(action: str, password: str = "") -> RemoteStatus:
   url = result.get("url")
   if paired and (type(url) is not str or REMOTE_URL.fullmatch(url) is None):
     return RemoteStatus(error="Galaxy pairing status is unavailable")
-  return RemoteStatus(paired, url if paired and isinstance(url, str) else "", result.get("tunnelClientAvailable") is True,
-                      result.get("legacyPairingAvailable") is True, name=_local_name(cookie, deadline))
+  return RemoteStatus(
+    paired,
+    url if paired and isinstance(url, str) else "",
+    result.get("tunnelClientAvailable") is True,
+    result.get("legacyPairingAvailable") is True,
+    name=_local_name(cookie, deadline),
+  )
 
 
 def _local_name(cookie: str, deadline: float) -> str:
@@ -147,8 +151,11 @@ class GalaxyAccessFlow:
         updated = future.result()
         self.remote = replace(self.remote, error=updated.error, name="") if updated.error and self._remote_action == "status" else updated
       except (OSError, ValueError, RuntimeError, http.client.HTTPException):
-        self.remote = replace(self.remote, error="Local Galaxy is unavailable", name="") if self._remote_action == "status" else \
-          RemoteStatus(error="Local Galaxy is unavailable")
+        self.remote = (
+          replace(self.remote, error="Local Galaxy is unavailable", name="")
+          if self._remote_action == "status"
+          else RemoteStatus(error="Local Galaxy is unavailable")
+        )
     if self._remote_future is None and time.monotonic() >= self._remote_next_check:
       self._submit("status")
     return self.remote
@@ -193,6 +200,7 @@ class GalaxyAccessFlow:
 
   def compact_button(self):
     from openpilot.selfdrive.ui.mici.widgets.button import BigButton
+
     flow = self
 
     class GalaxyButton(BigButton):
@@ -212,6 +220,7 @@ class GalaxyConnectionView(Widget):
 
   def __init__(self, flow: GalaxyAccessFlow):
     from openpilot.system.ui.widgets.button import Button
+
     super().__init__()
     self.flow = flow
     self._url: str | None = None
@@ -228,6 +237,7 @@ class GalaxyConnectionView(Widget):
       return
     from openpilot.system.ui.widgets import DialogResult
     from openpilot.system.ui.widgets.keyboard import Keyboard
+
     keyboard = Keyboard(min_text_size=6 if self._remote.legacy else 8, password_mode=True, show_password_toggle=False)
     keyboard.set_title("Galaxy password", "Use your existing Galaxy password, or set a new one")
 
@@ -241,6 +251,7 @@ class GalaxyConnectionView(Widget):
 
   def _unpair_result(self, result) -> None:
     from openpilot.system.ui.widgets import DialogResult
+
     if result == DialogResult.CONFIRM:
       self.flow.unpair()
 
@@ -248,8 +259,8 @@ class GalaxyConnectionView(Widget):
     if not self.flow.parked() or self.flow.busy or not self._remote.paired:
       return
     from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
-    gui_app.push_widget(ConfirmDialog("Disconnect remote Galaxy access?", "Unpair",
-                                      callback=self._unpair_result))
+
+    gui_app.push_widget(ConfirmDialog("Disconnect remote Galaxy access?", "Unpair", callback=self._unpair_result))
 
   def _update_state(self):
     url = self.flow._url()
@@ -282,20 +293,30 @@ class GalaxyConnectionView(Widget):
     left = rect.x + 140
     rl.draw_text_ex(font, "Connect to Galaxy", rl.Vector2(left, rect.y + 90), 76, 0, rl.WHITE)
     remote = self._remote
-    status = remote.error or ("Paired. Remote client unavailable." if remote.paired and not remote.available else
-                              "Scan the code to open your Galaxy." if remote.paired else "Choose a password, then pair your comma with Galaxy.")
+    status = remote.error or (
+      "Paired. Remote client unavailable."
+      if remote.paired and not remote.available
+      else "Scan the code to open your Galaxy."
+      if remote.paired
+      else "Choose a password, then pair your comma with Galaxy."
+    )
     rl.draw_text_ex(font, status, rl.Vector2(left, rect.y + 220), 40, 0, rl.LIGHTGRAY)
     if remote.paired:
       rl.draw_text_ex(font, remote.url, rl.Vector2(left, rect.y + 300), 44, 0, rl.WHITE)
       if self._remote_qr is not None:
-        rl.draw_texture_pro(self._remote_qr, rl.Rectangle(0, 0, self._remote_qr.width, self._remote_qr.height),
-                            rl.Rectangle(rect.x + rect.width - 440, rect.y + 180, 260, 260), rl.Vector2(0, 0), 0, rl.WHITE)
+        rl.draw_texture_pro(
+          self._remote_qr,
+          rl.Rectangle(0, 0, self._remote_qr.width, self._remote_qr.height),
+          rl.Rectangle(rect.x + rect.width - 440, rect.y + 180, 260, 260),
+          rl.Vector2(0, 0),
+          0,
+          rl.WHITE,
+        )
       self._unpair.render(rl.Rectangle(left, rect.y + 430, 520, 110))
     else:
       self._pair.render(rl.Rectangle(left, rect.y + 345, 520, 110))
     rl.draw_text_ex(font, "Local network", rl.Vector2(left, rect.y + 605), 50, 0, rl.WHITE)
-    message = ("Or open this address on the same network:" if self._url else
-               "Connect to Wi-Fi to show the local address.")
+    message = "Or open this address on the same network:" if self._url else "Connect to Wi-Fi to show the local address."
     rl.draw_text_ex(font, message, rl.Vector2(left, rect.y + 680), 36, 0, rl.LIGHTGRAY)
     y = rect.y + 745
     if remote.name:
@@ -305,8 +326,14 @@ class GalaxyConnectionView(Widget):
       rl.draw_text_ex(font, self._url, rl.Vector2(left, y), 44, 0, rl.WHITE)
       y += 65
       if self._qr is not None:
-        rl.draw_texture_pro(self._qr, rl.Rectangle(0, 0, self._qr.width, self._qr.height),
-                            rl.Rectangle(rect.x + rect.width - 420, rect.y + 610, 220, 220), rl.Vector2(0, 0), 0, rl.WHITE)
+        rl.draw_texture_pro(
+          self._qr,
+          rl.Rectangle(0, 0, self._qr.width, self._qr.height),
+          rl.Rectangle(rect.x + rect.width - 420, rect.y + 610, 220, 220),
+          rl.Vector2(0, 0),
+          0,
+          rl.WHITE,
+        )
     rl.draw_text_ex(font, "No password is needed on this network.", rl.Vector2(left, max(y, rect.y + 810)), 36, 0, rl.LIGHTGRAY)
     self._close.render(rl.Rectangle(rect.x + rect.width - 430, rect.y + rect.height - 165, 300, 110))
 
@@ -341,21 +368,23 @@ class GalaxyConnectionPage:
         self._pair.set_click_callback(self._enter_password)
         self._unpair = BigButton("unpair remote Galaxy", "", gui_app.texture(GALAXY_ICON, 64, 64))
         self._unpair.set_click_callback(self._confirm_unpair)
-        self._scroller.add_widgets([self._pair, self._remote_qr, self._remote_address, self._remote_state,
-                                    self._unpair, self._name, self._qr, self._address])
+        self._scroller.add_widgets([self._pair, self._remote_qr, self._remote_address, self._remote_state, self._unpair, self._name, self._qr, self._address])
 
-      def _render(self,rect):
-        if hasattr(self,'connection_scope'):
+      def _render(self, rect):
+        if hasattr(self, 'connection_scope'):
           from openpilot.starpilot.ui.umbra.umbra_galaxy import paint
-          paint(self,rect,self.connection_scope)
+
+          paint(self, rect, self.connection_scope)
         else:
           super()._render(rect)
 
       def select_connection(self, local):
-        self.connection_scope=local
-        local_rows=(self._qr,self._address,self._name)
-        if local:self._scroller.items[:]=local_rows
-        else:self._scroller.items[:]=[w for w in self._scroller.items if w not in local_rows]
+        self.connection_scope = local
+        local_rows = (self._qr, self._address, self._name)
+        if local:
+          self._scroller.items[:] = local_rows
+        else:
+          self._scroller.items[:] = [w for w in self._scroller.items if w not in local_rows]
 
       def _submit_password(self, password: str) -> None:
         flow.pair(password)
@@ -365,8 +394,9 @@ class GalaxyConnectionPage:
 
       def _enter_password(self):
         if flow.parked() and not flow.busy and not flow.remote.paired:
-          gui_app.push_widget(BigInputDialog("Galaxy password", minimum_length=6 if flow.remote.legacy else 8, password_mode=True,
-                                             confirm_callback=self._submit_password))
+          gui_app.push_widget(
+            BigInputDialog("Galaxy password", minimum_length=6 if flow.remote.legacy else 8, password_mode=True, confirm_callback=self._submit_password)
+          )
 
       def _confirm_unpair(self):
         if flow.parked() and not flow.busy and flow.remote.paired:

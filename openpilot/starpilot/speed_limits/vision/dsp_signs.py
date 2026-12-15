@@ -14,9 +14,16 @@ import numpy as np
 
 from openpilot.starpilot.speed_limits.vision import pan96
 from openpilot.starpilot.speed_limits.vision.dsp_networks import DigitModel, DigitReader, FaceVerifier, JointDetector, NativeDigitReaders
-from openpilot.starpilot.speed_limits.vision.model import (CHANGE_SINGLE_READ_MIN_CONFIDENCE, DETECTOR_CLASSIFIER_STRONG_RESCUE_MAX_SCORE,
-                                                         DETECTOR_CLASSIFIER_STRONG_RESCUE_MIN_PROPOSAL_CONFIDENCE,
-                                                         Detection, DetectorProposal, VisionModelCore, _primary_regulatory_panel, cv2)
+from openpilot.starpilot.speed_limits.vision.model import (
+  CHANGE_SINGLE_READ_MIN_CONFIDENCE,
+  DETECTOR_CLASSIFIER_STRONG_RESCUE_MAX_SCORE,
+  DETECTOR_CLASSIFIER_STRONG_RESCUE_MIN_PROPOSAL_CONFIDENCE,
+  Detection,
+  DetectorProposal,
+  VisionModelCore,
+  _primary_regulatory_panel,
+  cv2,
+)
 from openpilot.starpilot.speed_limits.vision.speed_face import MODEL_FILE, MODEL_SHA256, SpeedFaceVerifier
 from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignModelCore
 from openpilot.starpilot.vision_dsp import BUNDLED_DIRECTORY, ReplayNet
@@ -244,18 +251,14 @@ class SelectiveSignals:
       for index, reader in enumerate(contest):
         self._joint.classifier_net = self._speed_cpu.classifier_net = reader
         result, panel, from_pan = self._infer_speed(image, read_coexistence and not bounded_read, pan_boxes)
-        if index == 0 and read_coexistence and getattr(self, '_coexistence_confirmation', False) and (
-          result is None or not result.strong_consensus
-        ):
+        if index == 0 and read_coexistence and getattr(self, '_coexistence_confirmation', False) and (result is None or not result.strong_consensus):
           bounded_read = any(
-            kind == 0 and probability >= .80 and 18 <= box[3] - box[1] <= 70 and box[2] - box[0] >= 14
+            kind == 0 and probability >= 0.80 and 18 <= box[3] - box[1] <= 70 and box[2] - box[0] >= 14
             for probability, kind, box in self._joint.last_speed_proposals
           )
           if bounded_read:
             alternate, alternate_panel, alternate_from_pan = self._infer_speed(image, False, pan_boxes)
-            if alternate is not None and (
-              result is None or result.speed_limit_mph == alternate.speed_limit_mph
-            ):
+            if alternate is not None and (result is None or result.speed_limit_mph == alternate.speed_limit_mph):
               result, panel, from_pan = alternate, alternate_panel, alternate_from_pan
         if self._preview_read is not None:
           preview_reads.append((index, *self._preview_read))
@@ -269,7 +272,8 @@ class SelectiveSignals:
         if result is not None:
           readings.append(result)
           selected_panels.extend(
-            p for p in (self._joint.latest_detector_proposal, self._speed_cpu.latest_detector_proposal, panel)
+            p
+            for p in (self._joint.latest_detector_proposal, self._speed_cpu.latest_detector_proposal, panel)
             if p is not None and p.class_id == 0 and p.speed_limit_mph == result.speed_limit_mph
           )
         if index == 0 and (getattr(self, '_selective_ensemble', False)):
@@ -278,18 +282,20 @@ class SelectiveSignals:
             if upper is not None and (lower_only or upper.speed_limit_mph != result.speed_limit_mph):
               return upper, stops
             selected = upper if upper is not None else result
-            return (selected if not lower_only and self._passes_final_marker(image, selected, selected_panels, stack_proposals, verified_pan, pan_boxes) else None), stops
+            return (
+              selected if not lower_only and self._passes_final_marker(image, selected, selected_panels, stack_proposals, verified_pan, pan_boxes) else None
+            ), stops
           if result is None:
-            likely_panel = self._joint.last_speed_proposals or self._joint.last_pan_candidate_confidence > 0.
+            likely_panel = self._joint.last_speed_proposals or self._joint.last_pan_candidate_confidence > 0.0
             if getattr(self, '_restrict_detector_retries', False):
-              likely_panel = self._joint.last_pan_candidate_confidence >= .45 or any(
-                probability >= .48 and kind == 0
-                for probability, kind, _ in stack_proposals
-              ) or any(box.class_id == 1 and box.confidence >= .66 for box in pan_boxes)
+              likely_panel = (
+                self._joint.last_pan_candidate_confidence >= 0.45
+                or any(probability >= 0.48 and kind == 0 for probability, kind, _ in stack_proposals)
+                or any(box.class_id == 1 and box.confidence >= 0.66 for box in pan_boxes)
+              )
             if not likely_panel:
               return None, stops
-            if (getattr(self, '_shorten_negative_retries', False) and
-                self._is_isolated_nonregulatory(image, stack_proposals, pan_boxes)):
+            if getattr(self, '_shorten_negative_retries', False) and self._is_isolated_nonregulatory(image, stack_proposals, pan_boxes):
               return None, stops
     finally:
       self._joint.classifier_net = self._speed_cpu.classifier_net = original_reader
@@ -299,10 +305,13 @@ class SelectiveSignals:
     if readings and getattr(self, '_verify_stack_conflicts', False) and readings[0].confidence >= CHANGE_SINGLE_READ_MIN_CONFIDENCE:
       upper, lower_only = self._confirm_upper_value(image, readings[0], self._last_advisories, stack_proposals, contest, verified_pan)
       if upper is not None:
-        if lower_only or upper.speed_limit_mph != readings[0].speed_limit_mph or self._passes_final_marker(image, upper, selected_panels, stack_proposals, verified_pan, pan_boxes):
+        if (
+          lower_only
+          or upper.speed_limit_mph != readings[0].speed_limit_mph
+          or self._passes_final_marker(image, upper, selected_panels, stack_proposals, verified_pan, pan_boxes)
+        ):
           return upper, stops
-    if getattr(self, '_bind_weak_agreement', False) and (not values or
-        (len(values) > 1 and all(not reading.strong_consensus for reading in readings))):
+    if getattr(self, '_bind_weak_agreement', False) and (not values or (len(values) > 1 and all(not reading.strong_consensus for reading in readings))):
       preview = self._verify_preview_agreement(image, preview_reads, self._last_advisories)
       if preview is not None and (not values or preview.speed_limit_mph in values):
         return preview, stops
@@ -315,8 +324,11 @@ class SelectiveSignals:
     if len(values) == 1:
       value = max(readings, key=lambda reading: (reading.confidence, reading.strong_consensus))
       if len(readings) == 1:
-        if (getattr(self, '_verify_weak_pan_geometry', False) and not value.strong_consensus and
-            not self._confirms_weak_pan_geometry(image, value, verified_pan, detector_proposals)):
+        if (
+          getattr(self, '_verify_weak_pan_geometry', False)
+          and not value.strong_consensus
+          and not self._confirms_weak_pan_geometry(image, value, verified_pan, detector_proposals)
+        ):
           return None, stops
         if first_read is None and value.speed_limit_mph <= 15:
           return None, stops
@@ -326,10 +338,12 @@ class SelectiveSignals:
           if not allowed:
             return None, stops
           if tentative:
-            value = Detection(value.speed_limit_mph, .64)
-        if not value.strong_consensus and not corroborated and not verified_pan and not any(
-          kind == 0 and confidence >= DETECTOR_CLASSIFIER_STRONG_RESCUE_MIN_PROPOSAL_CONFIDENCE
-          for confidence, kind, _ in stack_proposals
+            value = Detection(value.speed_limit_mph, 0.64)
+        if (
+          not value.strong_consensus
+          and not corroborated
+          and not verified_pan
+          and not any(kind == 0 and confidence >= DETECTOR_CLASSIFIER_STRONG_RESCUE_MIN_PROPOSAL_CONFIDENCE for confidence, kind, _ in stack_proposals)
         ):
           return None, stops
       if lower_only or not self._passes_final_marker(image, value, selected_panels, stack_proposals, verified_pan, pan_boxes):
@@ -344,7 +358,11 @@ class SelectiveSignals:
           verified = self._verify_upper_detail(image, readings[0], self._last_advisories, stack_proposals)
       finally:
         self._joint.classifier_net = self._speed_cpu.classifier_net = original_reader
-      if verified is not None and verified.speed_limit_mph in values and self._passes_final_marker(image, verified, selected_panels, stack_proposals, verified_pan, pan_boxes):
+      if (
+        verified is not None
+        and verified.speed_limit_mph in values
+        and self._passes_final_marker(image, verified, selected_panels, stack_proposals, verified_pan, pan_boxes)
+      ):
         return verified, stops
     return None, stops
 
@@ -354,26 +372,26 @@ class SelectiveSignals:
       return True
     pan = max(matching_pan, key=lambda proposal: proposal.confidence)
     box = pan.bbox
-    local = [candidate for score, kind, candidate in proposals if kind == 0 and score >= .45]
-    if any(pan96.overlap_iou(box, other) >= .60 for other in local):
+    local = [candidate for score, kind, candidate in proposals if kind == 0 and score >= 0.45]
+    if any(pan96.overlap_iou(box, other) >= 0.60 for other in local):
       return True
     self._speed_cpu.reset()
     proposals = self._speed_cpu._collect_detector_classifier_proposals(image)
     face = self._speed_cpu._speed_face_filter
     if face is not None:
       face.end_frame()
-    verified = any(kind == 0 and score >= .48 and pan96.overlap_iou(box, other) >= .56
-                   for score, kind, other in proposals)
-    if not verified and pan.confidence >= .76 and getattr(self, '_header_guard', False):
+    verified = any(kind == 0 and score >= 0.48 and pan96.overlap_iou(box, other) >= 0.56 for score, kind, other in proposals)
+    if not verified and pan.confidence >= 0.76 and getattr(self, '_header_guard', False):
       body = self._marker_score(image, box)
       header = self._marker_score(image, box, header=True)
-      verified = (body is not None and body >= -1.3 and header is not None and header >= 2.8 and
-                  self._readable_upper_face(image, box, pan.confidence, local=True))
+      verified = (
+        body is not None and body >= -1.3 and header is not None and header >= 2.8 and self._readable_upper_face(image, box, pan.confidence, local=True)
+      )
     return verified
 
   def _is_isolated_nonregulatory(self, image, proposals, pan_boxes):
-    boxes = [box for confidence, kind, box in proposals if kind == 0 and confidence >= .48]
-    boxes.extend(proposal.bbox for proposal in pan_boxes if proposal.class_id == 0 and proposal.confidence >= .48)
+    boxes = [box for confidence, kind, box in proposals if kind == 0 and confidence >= 0.48]
+    boxes.extend(proposal.bbox for proposal in pan_boxes if proposal.class_id == 0 and proposal.confidence >= 0.48)
     if not self._all_same_sign(boxes):
       return False
     box = boxes[0]
@@ -381,8 +399,7 @@ class SelectiveSignals:
     crop = image[y:bottom, x:right]
     if min(right - x, bottom - y) < 24 or self._has_regulatory_layout(crop):
       return False
-    if (getattr(self, '_route_separator_veto', False) and self._has_lit_sign_surround(image, box, minimum=.20) and
-        self._has_route_separator(crop)):
+    if getattr(self, '_route_separator_veto', False) and self._has_lit_sign_surround(image, box, minimum=0.20) and self._has_route_separator(crop):
       return True
     body = self._marker_score(image, box)
     if body is None or body >= -2.6:
@@ -402,19 +419,25 @@ class SelectiveSignals:
     score = max(p.confidence for _, _, p in hints)
     x, y, right, bottom = box = boxes[0]
     width, height = right - x, bottom - y
-    if (score < .73 or width < 18 or not 23 <= height <= 60 or not .84 * width <= height <= 1.74 * width or
-        any(pan96.overlap_iou(box, advisory) >= .5 for advisory, _ in advisories) or
-        self._joint._is_yellow_advisory(image[y:bottom, x:right]) or self._has_context_advisory_face(image, box)):
+    if (
+      score < 0.73
+      or width < 18
+      or not 23 <= height <= 60
+      or not 0.84 * width <= height <= 1.74 * width
+      or any(pan96.overlap_iou(box, advisory) >= 0.5 for advisory, _ in advisories)
+      or self._joint._is_yellow_advisory(image[y:bottom, x:right])
+      or self._has_context_advisory_face(image, box)
+    ):
       return None
     if not self._readable_upper_face(image, box, score, local=True):
       return None
     if getattr(self, '_marker_guard', False):
       face = self._marker_score(image, box)
       head = self._marker_score(image, box, header=True) if getattr(self, '_header_guard', False) else None
-      if (face is None or face < .7) and (head is None or head < 1.7):
+      if (face is None or face < 0.7) and (head is None or head < 1.7):
         return None
-    limit, = values
-    return Detection(limit, .64)
+    (limit,) = values
+    return Detection(limit, 0.64)
 
   @staticmethod
   def _panel_ink_rows(crop):
@@ -422,14 +445,16 @@ class SelectiveSignals:
     if min(panel.shape[:2]) < 24:
       return []
     gray = cv2.cvtColor(cv2.resize(panel, (96, 112), interpolation=cv2.INTER_LINEAR), cv2.COLOR_BGR2GRAY)[6:106, 6:90]
-    low, high = np.quantile(gray, (.11, .88))
+    low, high = np.quantile(gray, (0.11, 0.88))
     if high - low < 26:
       return []
     _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     _, _, components, _ = cv2.connectedComponentsWithStats(ink, 8)
-    glyphs = [(x, y + h / 2, w, h) for x, y, w, h, area in components[1:]
-              if x >= 2 and y >= 1 and x + w <= 82 and y + h <= 99 and
-              7 <= h <= 55 and 3 <= w <= 41 and .21 * w * h <= area <= .96 * w * h]
+    glyphs = [
+      (x, y + h / 2, w, h)
+      for x, y, w, h, area in components[1:]
+      if x >= 2 and y >= 1 and x + w <= 82 and y + h <= 99 and 7 <= h <= 55 and 3 <= w <= 41 and 0.21 * w * h <= area <= 0.96 * w * h
+    ]
     lines = []
     for glyph in sorted(glyphs, key=lambda item: item[1]):
       row = next((items for items in lines if abs(glyph[1] - np.median([g[1] for g in items])) < 8), None)
@@ -445,22 +470,21 @@ class SelectiveSignals:
       return False
     upper, middle = lines[:2]
     y_top, y_middle = (np.median([g[1] for g in row]) for row in (upper, middle))
-    if (not (7 <= y_top <= 24 and 28 <= y_middle <= 49 and y_middle - y_top >= 18) or
-        not all(3 <= len(row) <= 6 and max(g[3] for g in row) <= 24 for row in (upper, middle))):
+    if not (7 <= y_top <= 24 and 28 <= y_middle <= 49 and y_middle - y_top >= 18) or not all(
+      3 <= len(row) <= 6 and max(g[3] for g in row) <= 24 for row in (upper, middle)
+    ):
       return False
-    return len(lines) == 2 or (
-      1 <= len(lines[2]) <= 3 and np.median([g[1] for g in lines[2]]) >= 60 and
-      max(g[3] for g in lines[2]) >= 25
-    )
+    return len(lines) == 2 or (1 <= len(lines[2]) <= 3 and np.median([g[1] for g in lines[2]]) >= 60 and max(g[3] for g in lines[2]) >= 25)
 
   def _has_non_speed_layout(self, crop):
     lines = self._panel_ink_rows(crop)
     if len(lines) < 2:
       return False
+
     def center(row):
       return np.median([glyph[1] for glyph in row])
-    large_digits = [row for row in lines if center(row) >= 59 and
-                    1 <= len(row) <= 3 and max(glyph[3] for glyph in row) >= 25]
+
+    large_digits = [row for row in lines if center(row) >= 59 and 1 <= len(row) <= 3 and max(glyph[3] for glyph in row) >= 25]
     if large_digits:
       return False
     words = [row for row in lines if len(row) >= 3 and max(glyph[3] for glyph in row) <= 22]
@@ -471,27 +495,27 @@ class SelectiveSignals:
     if width < 24 or height < 32 or not 1.10 * width <= height <= 2.45 * width:
       return False
     gray = cv2.cvtColor(cv2.resize(crop, (80, 96), interpolation=cv2.INTER_LINEAR), cv2.COLOR_BGR2GRAY)
-    low, high = np.quantile(gray[4:92, 7:73], (.13, .84))
+    low, high = np.quantile(gray[4:92, 7:73], (0.13, 0.84))
     if high - low < 23:
       return False
-    bright = gray >= low + .53 * (high - low)
+    bright = gray >= low + 0.53 * (high - low)
     whole = bright[:, 8:72].mean(1)
     left = bright[:, 10:25].mean(1)
     right = bright[:, 55:70].mean(1)
     for row in range(17, 45):
-      if min(whole[row - 10:row - 3].mean(), whole[row + 7:row + 17].mean()) < .42:
+      if min(whole[row - 10 : row - 3].mean(), whole[row + 7 : row + 17].mean()) < 0.42:
         continue
-      if whole[row - 1:row + 2].mean() >= .24 or max(left[row - 1:row + 2].mean(), right[row - 1:row + 2].mean()) >= .40:
+      if whole[row - 1 : row + 2].mean() >= 0.24 or max(left[row - 1 : row + 2].mean(), right[row - 1 : row + 2].mean()) >= 0.40:
         continue
-      before = gray[row - 9:row - 4, 9:71].mean()
-      after = gray[row + 8:row + 14, 9:71].mean()
-      if min(before, after) - gray[row - 1:row + 2, 9:71].mean() < 11.:
+      before = gray[row - 9 : row - 4, 9:71].mean()
+      after = gray[row + 8 : row + 14, 9:71].mean()
+      if min(before, after) - gray[row - 1 : row + 2, 9:71].mean() < 11.0:
         continue
       if row < 31:
         # The first word on a regulatory face can look like a dark band while the side margins stay bright.
-        edges = bright[row - 1:row + 2]
+        edges = bright[row - 1 : row + 2]
         lateral_fill = (edges[:, 3:12].mean(), edges[:, 68:77].mean())
-        if min(lateral_fill) >= .30 or max(lateral_fill) >= .52:
+        if min(lateral_fill) >= 0.30 or max(lateral_fill) >= 0.52:
           continue
       boundary = round(height * row / 96)
       caption = crop[:boundary]
@@ -503,23 +527,25 @@ class SelectiveSignals:
 
   @staticmethod
   def _same_route_face_extent(a, b):
-    if pan96.overlap_iou(a, b) >= .64:
+    if pan96.overlap_iou(a, b) >= 0.64:
       return True
     width_a, height_a = a[2] - a[0], a[3] - a[1]
     width_b, height_b = b[2] - b[0], b[3] - b[1]
     overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
-    return (overlap >= .85 * min(width_a * height_a, width_b * height_b) and
-            abs((a[0] + a[2]) - (b[0] + b[2])) <= .24 * max(width_a, width_b) and
-            abs(a[3] - b[3]) <= .16 * max(height_a, height_b))
+    return (
+      overlap >= 0.85 * min(width_a * height_a, width_b * height_b)
+      and abs((a[0] + a[2]) - (b[0] + b[2])) <= 0.24 * max(width_a, width_b)
+      and abs(a[3] - b[3]) <= 0.16 * max(height_a, height_b)
+    )
 
   @staticmethod
-  def _has_saturated_advisory_face(image, box, *, minimum=.72):
+  def _has_saturated_advisory_face(image, box, *, minimum=0.72):
     x, y, right, bottom = box
     width, height = right - x, bottom - y
     if min(width, height) < 16:
       return False
-    dx, dy = round(.10 * width), round(.08 * height)
-    core = image[y + dy:bottom - dy, x + dx:right - dx]
+    dx, dy = round(0.10 * width), round(0.08 * height)
+    core = image[y + dy : bottom - dy, x + dx : right - dx]
     if not core.size:
       return False
     hue, saturation, value = cv2.split(cv2.cvtColor(core, cv2.COLOR_BGR2HSV))
@@ -534,18 +560,17 @@ class SelectiveSignals:
       box = max(panels, key=lambda p: p.confidence).bbox
       boxes = [panel.bbox for panel in panels]
     else:
-      boxes = [box for score, kind, box in proposals if kind == 0 and score >= .72]
+      boxes = [box for score, kind, box in proposals if kind == 0 and score >= 0.72]
       box = boxes[0] if boxes else None
     if box is None:
       return True
     if getattr(self, '_route_separator_veto', False) and all(self._same_route_face_extent(box, candidate) for candidate in boxes):
-      extents = [box, *(other for confidence, kind, other in proposals if kind == 0 and confidence >= .72 and
-                        self._same_route_face_extent(box, other))]
+      extents = [box, *(other for confidence, kind, other in proposals if kind == 0 and confidence >= 0.72 and self._same_route_face_extent(box, other))]
       if extents:
         extent = max(extents, key=lambda a: (a[2] - a[0]) * (a[3] - a[1]))
         left, top, right, bottom = extent
         if self._has_route_separator(image[top:bottom, left:right]):
-          if self._has_lit_sign_surround(image, extent, minimum=.20):
+          if self._has_lit_sign_surround(image, extent, minimum=0.20):
             return False
           dark_face = self._marker_score(image, box)
           if dark_face is not None and dark_face < -3.7:
@@ -557,52 +582,61 @@ class SelectiveSignals:
       if self._has_regulatory_layout(image[y:bottom, x:right]):
         return True
     if getattr(self, '_semantic_amber_veto', False) and self._has_lit_sign_surround(image, box):
-      regulatory = max((p.confidence for p in pan_boxes if p.class_id == 0 and pan96.overlap_iou(box, p.bbox) >= .56), default=0.)
-      if any(p.class_id == 1 and p.confidence >= max(.83, 1.32 * regulatory) and pan96.overlap_iou(box, p.bbox) >= .55 and
-             self._has_saturated_advisory_face(image, p.bbox, minimum=.41) for p in pan_boxes):
+      regulatory = max((p.confidence for p in pan_boxes if p.class_id == 0 and pan96.overlap_iou(box, p.bbox) >= 0.56), default=0.0)
+      if any(
+        p.class_id == 1
+        and p.confidence >= max(0.83, 1.32 * regulatory)
+        and pan96.overlap_iou(box, p.bbox) >= 0.55
+        and self._has_saturated_advisory_face(image, p.bbox, minimum=0.41)
+        for p in pan_boxes
+      ):
         return False
     body = self._marker_score(image, box)
-    if body is None or body >= 2.:
+    if body is None or body >= 2.0:
       return True
     header = self._marker_score(image, box, header=True)
-    if getattr(self, '_semantic_amber_veto', False) and body < -.6 and (header is None or header < 1.):
+    if getattr(self, '_semantic_amber_veto', False) and body < -0.6 and (header is None or header < 1.0):
       independent_advisory = any(
-        proposal.class_id == 1 and proposal.confidence >= .72 and pan96.overlap_iou(box, proposal.bbox) >= .55 and
-        self._has_lit_sign_surround(image, proposal.bbox) and
-        (self._has_saturated_advisory_face(image, box, minimum=.32) or
-         self._has_saturated_advisory_face(image, proposal.bbox, minimum=.34))
+        proposal.class_id == 1
+        and proposal.confidence >= 0.72
+        and pan96.overlap_iou(box, proposal.bbox) >= 0.55
+        and self._has_lit_sign_surround(image, proposal.bbox)
+        and (self._has_saturated_advisory_face(image, box, minimum=0.32) or self._has_saturated_advisory_face(image, proposal.bbox, minimum=0.34))
         for proposal in pan_boxes
       )
       if independent_advisory or self._has_saturated_advisory_face(image, box):
         return False
     if header is None:
       return body >= -5.6
-    if (not self._has_saturated_advisory_face(image, box) and body > -4. and header > -4. and
-        any(p.confidence >= .90 and p.speed_limit_mph == result.speed_limit_mph and pan96.overlap_iou(box, p.bbox) >= .65
-            for p in confirmed_pan)):
+    if (
+      not self._has_saturated_advisory_face(image, box)
+      and body > -4.0
+      and header > -4.0
+      and any(p.confidence >= 0.90 and p.speed_limit_mph == result.speed_limit_mph and pan96.overlap_iou(box, p.bbox) >= 0.65 for p in confirmed_pan)
+    ):
       return True
-    if result.confidence >= .9 and body > -3.5 and header >= -2. and not self._has_saturated_advisory_face(image, box):
-      pan_confidence = max((candidate.confidence for candidate in pan_boxes if candidate.class_id == 0 and
-                            pan96.overlap_iou(box, candidate.bbox) >= .72), default=0.)
-      if pan_confidence >= .90 and self._readable_upper_face(image, box, pan_confidence, local=True):
+    if result.confidence >= 0.9 and body > -3.5 and header >= -2.0 and not self._has_saturated_advisory_face(image, box):
+      pan_confidence = max(
+        (candidate.confidence for candidate in pan_boxes if candidate.class_id == 0 and pan96.overlap_iou(box, candidate.bbox) >= 0.72), default=0.0
+      )
+      if pan_confidence >= 0.90 and self._readable_upper_face(image, box, pan_confidence, local=True):
         return True
-    if getattr(self, '_veto_non_speed_layout', False) and body < .6 and header < 1.5 and result.speed_limit_mph < 100:
+    if getattr(self, '_veto_non_speed_layout', False) and body < 0.6 and header < 1.5 and result.speed_limit_mph < 100:
       x, y, right, bottom = box
       if self._has_non_speed_layout(image[y:bottom, x:right]):
         return False
-    if header > 1.:
+    if header > 1.0:
       return True
     if result.strong_consensus:
-      if any(p.confidence >= .88 for p in panels):
-        return not (body < -5.5 and header < -4.)
-      return not (body < -3. and header < -1.5)
-    return not ((body < -2.0 and header < -1.5) or (body < -.5 and header < -3.4) or
-                (body < -5.6 and header < .4))
+      if any(p.confidence >= 0.88 for p in panels):
+        return not (body < -5.5 and header < -4.0)
+      return not (body < -3.0 and header < -1.5)
+    return not ((body < -2.0 and header < -1.5) or (body < -0.5 and header < -3.4) or (body < -5.6 and header < 0.4))
 
   def _verify_lone_read(self, image, result, matched, proposals, reader):
     boxes = [p.bbox for p in matched]
     if not boxes:
-      boxes = [box for confidence, kind, box in proposals if kind == 0 and confidence >= .62]
+      boxes = [box for confidence, kind, box in proposals if kind == 0 and confidence >= 0.62]
     if not self._all_same_sign(boxes):
       return False, False, False
     core = self._joint
@@ -617,21 +651,23 @@ class SelectiveSignals:
       if not getattr(self, '_warm_face_corroboration', False) or self._has_lit_sign_surround(image, box):
         return False, False, False
       face = self._marker_score(image, box)
-      bound_confidence = max((p.confidence for p in matched if p.bbox == box),
-                             default=max((score for score, kind, candidate in proposals if kind == 0 and candidate == box), default=0.))
-      if face is None or face < 2.1 or bound_confidence < .72 or not self._readable_upper_face(image, box, bound_confidence, local=True):
+      bound_confidence = max(
+        (p.confidence for p in matched if p.bbox == box),
+        default=max((score for score, kind, candidate in proposals if kind == 0 and candidate == box), default=0.0),
+      )
+      if face is None or face < 2.1 or bound_confidence < 0.72 or not self._readable_upper_face(image, box, bound_confidence, local=True):
         return False, False, False
-      warm_proof = bound_confidence >= .89 and face >= 3.
+      warm_proof = bound_confidence >= 0.89 and face >= 3.0
     if result.strong_consensus and getattr(self, '_header_guard', False):
       marker = self._marker_score(image, box)
       header = self._marker_score(image, box, header=True)
-      if marker is not None and header is not None and marker >= 1.8 and header >= 3.:
+      if marker is not None and header is not None and marker >= 1.8 and header >= 3.0:
         return True, True, False
     previous = core.classifier_net
     core.classifier_net = reader
     checks = []
     try:
-      for margin in (.0, .09):
+      for margin in (0.0, 0.09):
         crop = pan96.crop(image, box, margin)
         digits = core._classify_speed_limit_from_model(crop)
         if digits is None:
@@ -643,15 +679,18 @@ class SelectiveSignals:
     finally:
       core.classifier_net = previous
     agreeing = bool(checks) and {value for value, _ in checks} == {result.speed_limit_mph}
-    threshold = .75 if warm_proof else .84
-    qualified = agreeing and (max(confidence for _, confidence in checks) >= threshold or
-                               (len(checks) == 2 and min(confidence for _, confidence in checks) >= .66))
+    threshold = 0.75 if warm_proof else 0.84
+    qualified = agreeing and (
+      max(confidence for _, confidence in checks) >= threshold or (len(checks) == 2 and min(confidence for _, confidence in checks) >= 0.66)
+    )
     if qualified:
       return True, True, False
-    if agreeing and result.confidence >= .94 and max(confidence for _, confidence in checks) >= .65:
-      score = max((p.confidence for p in matched if p.bbox == box),
-                  default=max((score for score, kind, selected in proposals if kind == 0 and selected == box), default=0.))
-      if score >= .85 and getattr(self, '_header_guard', False) and self._readable_upper_face(image, box, score, local=True):
+    if agreeing and result.confidence >= 0.94 and max(confidence for _, confidence in checks) >= 0.65:
+      score = max(
+        (p.confidence for p in matched if p.bbox == box),
+        default=max((score for score, kind, selected in proposals if kind == 0 and selected == box), default=0.0),
+      )
+      if score >= 0.85 and getattr(self, '_header_guard', False) and self._readable_upper_face(image, box, score, local=True):
         face = self._marker_score(image, box)
         header = self._marker_score(image, box, header=True)
         if (face is not None and face >= 1.5) or (header is not None and header >= 2.2):
@@ -671,28 +710,35 @@ class SelectiveSignals:
     gray = cv2.cvtColor(window, cv2.COLOR_BGR2GRAY)
     enlarged = cv2.resize(gray, (0, 0), fx=2, fy=2, interpolation=cv2.INTER_LINEAR)
     blurred = cv2.GaussianBlur(enlarged, (3, 3), 0)
-    scale = float(np.percentile(blurred, 95.) - np.percentile(blurred, 5.))
+    scale = float(np.percentile(blurred, 95.0) - np.percentile(blurred, 5.0))
     if scale < 14:
       return box
-    edges = cv2.Canny(blurred, max(6., .15 * scale), max(18., .42 * scale))
+    edges = cv2.Canny(blurred, max(6.0, 0.15 * scale), max(18.0, 0.42 * scale))
     contours, _hierarchy = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     choices = []
     for contour in contours:
       perimeter = cv2.arcLength(contour, True)
       if perimeter < 2.5 * (width + height):
         continue
-      polygon = cv2.approxPolyDP(contour, .035 * perimeter, True)
+      polygon = cv2.approxPolyDP(contour, 0.035 * perimeter, True)
       if len(polygon) != 4 or not cv2.isContourConvex(polygon):
         continue
       bx, by, bw, bh = cv2.boundingRect(polygon)
-      if (bx <= 1 or by <= 1 or bx + bw + 1 >= enlarged.shape[1] or by + bh + 1 >= enlarged.shape[0] or
-          bw < 1.25 * width or bh < 1.25 * height or
-          not .85 * bw <= bh <= 1.8 * bw or cv2.contourArea(polygon) < .66 * bw * bh):
+      if (
+        bx <= 1
+        or by <= 1
+        or bx + bw + 1 >= enlarged.shape[1]
+        or by + bh + 1 >= enlarged.shape[0]
+        or bw < 1.25 * width
+        or bh < 1.25 * height
+        or not 0.85 * bw <= bh <= 1.8 * bw
+        or cv2.contourArea(polygon) < 0.66 * bw * bh
+      ):
         continue
       candidate = (left + bx // 2, top + by // 2, left + (bx + bw + 1) // 2, top + (by + bh + 1) // 2)
-      if pan96.overlap_iou(candidate, box) < .55:
+      if pan96.overlap_iou(candidate, box) < 0.55:
         continue
-      if choices and not any(pan96.overlap_iou(candidate, previous) >= .80 for previous in choices):
+      if choices and not any(pan96.overlap_iou(candidate, previous) >= 0.80 for previous in choices):
         return box
       choices.append(candidate)
     return max(choices, key=lambda bound: (bound[2] - bound[0]) * (bound[3] - bound[1])) if choices else box
@@ -702,17 +748,23 @@ class SelectiveSignals:
     for score, kind, bbox in proposals:
       x1, y1, x2, y2 = bbox
       w, h = x2 - x1, y2 - y1
-      if (score >= .80 and kind == 0 and 16 <= w <= 50 and 19 <= h <= 60 and .82 * w <= h <= 1.7 * w and
-          not any(pan96.overlap_iou(bbox, advisory) >= .5 for advisory, _ in advisories) and
-          not self._joint._is_yellow_advisory(image[y1:y2, x1:x2]) and
-          not self._has_context_advisory_face(image, bbox)):
+      if (
+        score >= 0.80
+        and kind == 0
+        and 16 <= w <= 50
+        and 19 <= h <= 60
+        and 0.82 * w <= h <= 1.7 * w
+        and not any(pan96.overlap_iou(bbox, advisory) >= 0.5 for advisory, _ in advisories)
+        and not self._joint._is_yellow_advisory(image[y1:y2, x1:x2])
+        and not self._has_context_advisory_face(image, bbox)
+      ):
         break
     else:
       return None
     if getattr(self, '_refine_unread_panel', False):
       bbox = self._refine_panel_border(image, bbox)
       x1, y1, x2, y2 = bbox
-      w,h=x2-x1,y2-y1
+      w, h = x2 - x1, y2 - y1
     if not self._readable_upper_face(image, bbox, score, local=True):
       return None
     if getattr(self, '_marker_guard', False):
@@ -726,17 +778,17 @@ class SelectiveSignals:
       for reader in readers:
         core.classifier_net = reader
         support = []
-        for pad in ((.17, .23) if conflicting else (0., .14)):
+        for pad in (0.17, 0.23) if conflicting else (0.0, 0.14):
           dx, dy = round(w * pad), round(h * pad)
-          crop = image[max(0, y1 - dy):min(height, y2 + dy), max(0, x1 - dx):min(width, x2 + dx)]
+          crop = image[max(0, y1 - dy) : min(height, y2 + dy), max(0, x1 - dx) : min(width, x2 + dx)]
           digits = core._classify_speed_limit_from_model(crop)
-          if (digits is None or digits[1] < .96) and getattr(self, '_unread_panel_tone', False):
+          if (digits is None or digits[1] < 0.96) and getattr(self, '_unread_panel_tone', False):
             alternate = self._rectified_panel(crop) if getattr(self, '_rectify_unread_panel', False) else None
             if alternate is None:
               alternate = self._brighten_isolated_panel(crop)
             if alternate is not None:
               digits = core._classify_speed_limit_from_model(alternate)
-          if digits is not None and digits[1] >= .96:
+          if digits is not None and digits[1] >= 0.96:
             support.append(digits[0])
         if len(support) == 2 and support[0] == support[1]:
           votes.append(support[0])
@@ -747,16 +799,24 @@ class SelectiveSignals:
     return None
 
   def _verify_optical_panel(self, image, advisories, proposals, readers, conflicting):
-    candidates = [(score, box) for score, kind, box in proposals if kind == 0 and score >= .75 and
-                  18 <= box[2] - box[0] <= 54 and 20 <= box[3] - box[1] <= 65 and
-                  (not any(pan96.overlap_iou(box, advisory) >= .5 for advisory, _ in advisories) or
-                   (getattr(self, '_warm_face_corroboration', False) and not self._has_lit_sign_surround(image, box)))]
+    candidates = [
+      (score, box)
+      for score, kind, box in proposals
+      if kind == 0
+      and score >= 0.75
+      and 18 <= box[2] - box[0] <= 54
+      and 20 <= box[3] - box[1] <= 65
+      and (
+        not any(pan96.overlap_iou(box, advisory) >= 0.5 for advisory, _ in advisories)
+        or (getattr(self, '_warm_face_corroboration', False) and not self._has_lit_sign_surround(image, box))
+      )
+    ]
     if not self._all_same_sign([box for _, box in candidates]):
       return None
     score, box = max(candidates)
     x, y, right, bottom = box
     h, w = bottom - y, right - x
-    if not .85 * w <= h <= 1.7 * w or self._has_context_advisory_face(image, box):
+    if not 0.85 * w <= h <= 1.7 * w or self._has_context_advisory_face(image, box):
       return None
     if not self._readable_upper_face(image, box, score, local=True):
       return None
@@ -766,16 +826,16 @@ class SelectiveSignals:
       if not getattr(self, '_header_guard', False):
         return None
       head = self._marker_score(image, box, header=True)
-      if head is None or head < 2.:
+      if head is None or head < 2.0:
         warm_cast = getattr(self, '_warm_face_corroboration', False) and not self._has_lit_sign_surround(image, box)
-        if not warm_cast or head is None or head < .6:
+        if not warm_cast or head is None or head < 0.6:
           return None
     if getattr(self, '_marker_guard', False):
       face = self._marker_score(image, box)
-      if face is None or face < .8:
+      if face is None or face < 0.8:
         return None
     captures = []
-    for pad in (.08, .16):
+    for pad in (0.08, 0.16):
       crop = pan96.crop(image, box, pad)
       improved = self._brighten_isolated_panel(crop)
       if improved is not None:
@@ -797,17 +857,21 @@ class SelectiveSignals:
     values = {value for _, _, value, _ in votes}
     if len(values) != 1:
       return None
-    limit, = values
+    (limit,) = values
     if conflicting and limit not in conflicting:
       return None
-    if len(votes) == 4 and min(probability for _, _, _, probability in votes) >= .89 and max(
-      probability for _, _, _, probability in votes
-    ) >= .975:
+    if len(votes) == 4 and min(probability for _, _, _, probability in votes) >= 0.89 and max(probability for _, _, _, probability in votes) >= 0.975:
       return Detection(limit, DETECTOR_CLASSIFIER_STRONG_RESCUE_MAX_SCORE, True)
-    qualified = [(reader, crop) for reader, crop, _, probability in votes if probability >= .86]
-    if (len(votes) == 2 and len(qualified) == 2 and score >= .85 and limit in conflicting and
-        qualified[0][0] != qualified[1][0] and qualified[0][1] != qualified[1][1]):
-      return Detection(limit, .64)
+    qualified = [(reader, crop) for reader, crop, _, probability in votes if probability >= 0.86]
+    if (
+      len(votes) == 2
+      and len(qualified) == 2
+      and score >= 0.85
+      and limit in conflicting
+      and qualified[0][0] != qualified[1][0]
+      and qualified[0][1] != qualified[1][1]
+    ):
+      return Detection(limit, 0.64)
     return None
 
   @staticmethod
@@ -820,9 +884,9 @@ class SelectiveSignals:
     binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, np.ones((3, 3), dtype=np.uint8))
     outlines, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     for border in sorted(outlines, key=cv2.contourArea, reverse=True)[:2]:
-      if not .44 * width * height <= cv2.contourArea(border) <= .90 * width * height:
+      if not 0.44 * width * height <= cv2.contourArea(border) <= 0.90 * width * height:
         continue
-      shape = cv2.approxPolyDP(border, .035 * cv2.arcLength(border, True), True)
+      shape = cv2.approxPolyDP(border, 0.035 * cv2.arcLength(border, True), True)
       if len(shape) != 4 or not cv2.isContourConvex(shape):
         continue
       points = shape.reshape(4, 2).astype(np.float32)
@@ -834,12 +898,11 @@ class SelectiveSignals:
       points = points[idx]
       left, top = points.min(0)
       right, bottom = points.max(0)
-      if not (1 <= left <= .22 * width and .78 * width <= right <= width - 2 and
-              1 <= top <= .22 * height and .78 * height <= bottom <= height - 2):
+      if not (1 <= left <= 0.22 * width and 0.78 * width <= right <= width - 2 and 1 <= top <= 0.22 * height and 0.78 * height <= bottom <= height - 2):
         continue
       target_w = max(16, round(float(max(np.linalg.norm(points[0] - points[1]), np.linalg.norm(points[2] - points[3])))))
       target_h = max(16, round(float(max(np.linalg.norm(points[0] - points[3]), np.linalg.norm(points[1] - points[2])))))
-      if not .95 * target_w <= target_h <= 1.8 * target_w:
+      if not 0.95 * target_w <= target_h <= 1.8 * target_w:
         continue
       target = np.asarray(((0, 0), (target_w - 1, 0), (target_w - 1, target_h - 1), (0, target_h - 1)), dtype=np.float32)
       return cv2.warpPerspective(crop, cv2.getPerspectiveTransform(points, target), (target_w, target_h), flags=cv2.INTER_LINEAR)
@@ -849,37 +912,40 @@ class SelectiveSignals:
   def _brighten_isolated_panel(crop):
     level = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     h, w = level.shape
-    low, high = np.quantile(level[h // 5:4 * h // 5, w // 5:4 * w // 5], [.12, .88])
+    low, high = np.quantile(level[h // 5 : 4 * h // 5, w // 5 : 4 * w // 5], [0.12, 0.88])
     if high < 36 or high > 148 or high - low < 27:
       return None
-    gain = min(2., 181. / max(high - .35 * low, 1.))
-    return np.clip((crop.astype(np.float32) - .35 * low) * gain, 0., 255.).astype(np.uint8)
+    gain = min(2.0, 181.0 / max(high - 0.35 * low, 1.0))
+    return np.clip((crop.astype(np.float32) - 0.35 * low) * gain, 0.0, 255.0).astype(np.uint8)
 
   def _confirm_upper_value(self, image, original, advisories, proposals, readers, verified_pan):
     for confidence, kind, bbox in proposals:
       x1, y1, x2, y2 = bbox
       width, height = x2 - x1, y2 - y1
-      if (kind != 0 or width < 34 or not 1.62 * width <= height <= 2.8 * width or
-          any(pan96.overlap_iou(bbox, advisory) >= .5 for advisory, _ in advisories)):
+      if kind != 0 or width < 34 or not 1.62 * width <= height <= 2.8 * width or any(pan96.overlap_iou(bbox, advisory) >= 0.5 for advisory, _ in advisories):
         continue
       lower_only = False
       lower_top = None
       for panel in verified_pan:
         left, top, right, bottom = panel.bbox
-        if (panel.confidence >= .45 and x1 - .12 * width <= left < right <= x2 + .12 * width and
-            .42 * height <= top - y1 <= .72 * height and y1 + .72 * height <= bottom <= y2 + .18 * height and
-            panel.speed_limit_mph == original.speed_limit_mph):
+        if (
+          panel.confidence >= 0.45
+          and x1 - 0.12 * width <= left < right <= x2 + 0.12 * width
+          and 0.42 * height <= top - y1 <= 0.72 * height
+          and y1 + 0.72 * height <= bottom <= y2 + 0.18 * height
+          and panel.speed_limit_mph == original.speed_limit_mph
+        ):
           lower_only = True
           lower_top = top
           break
-      if confidence >= .78 or lower_only:
+      if confidence >= 0.78 or lower_only:
         break
     else:
       return None, False
 
     core = self._joint
     if lower_only:
-      top_end = min(y1 + round(.86 * height), lower_top + round(.22 * width))
+      top_end = min(y1 + round(0.86 * height), lower_top + round(0.22 * width))
       upper_bbox = x1, y1, x2, top_end
       if not self._readable_upper_face(image, upper_bbox, confidence):
         return None, True
@@ -889,15 +955,15 @@ class SelectiveSignals:
       for reader in (readers[0], readers[-1]):
         core.classifier_net = reader
         matching = []
-        ends = ([lower_top + round(extra * width) for extra in (.12, .26, .40)] if lower_only else
-                [y1 + round(extent * width) for extent in (1.25, 1.43, 1.58)])
+        ends = (
+          [lower_top + round(extra * width) for extra in (0.12, 0.26, 0.40)] if lower_only else [y1 + round(extent * width) for extent in (1.25, 1.43, 1.58)]
+        )
         for end in ends:
-          patch = image[y1:min(end, y1 + round(.88 * height)), x1:x2]
-          if ((not lower_only and not core._is_regulatory_speed_sign(patch)) or
-              core._is_yellow_advisory(patch, include_dim=True)):
+          patch = image[y1 : min(end, y1 + round(0.88 * height)), x1:x2]
+          if (not lower_only and not core._is_regulatory_speed_sign(patch)) or core._is_yellow_advisory(patch, include_dim=True):
             continue
           digits = core._classify_speed_limit_from_model(patch)
-          if digits is not None and digits[1] >= .95:
+          if digits is not None and digits[1] >= 0.95:
             matching.append(digits)
         votes.append(matching)
     finally:
@@ -905,9 +971,8 @@ class SelectiveSignals:
     decoded = {vote[0] for group in votes for vote in group}
     if len(decoded) != 1:
       return None, lower_only
-    candidate, = decoded
-    if (candidate == original.speed_limit_mph and not lower_only and
-        sum(value == candidate and probability >= .98 for value, probability in votes[0]) >= 2):
+    (candidate,) = decoded
+    if candidate == original.speed_limit_mph and not lower_only and sum(value == candidate and probability >= 0.98 for value, probability in votes[0]) >= 2:
       return original, False
     if not all(len(group) >= 2 for group in votes):
       return None, lower_only
@@ -923,7 +988,7 @@ class SelectiveSignals:
     if local:
       context = 2 * max(x2 - x1, y2 - y1)
       left, top = max(0, x1 - context), max(0, y1 - context)
-      image = image[top:y2 + context, left:x2 + context]
+      image = image[top : y2 + context, left : x2 + context]
       x1, y1, x2, y2 = x1 - left, y1 - top, x2 - left, y2 - top
     size = core.detector_input_size
     letterbox, ratio, px, py = core._letterbox(image, shape=(size, size))
@@ -934,8 +999,7 @@ class SelectiveSignals:
     try:
       face.capture_blob(rgb)
       face.remember_box(candidate, detector_box)
-      return (not face.reject_once(candidate) and face.last_isolated_face and
-              face.last_identity_logit is not None and face.last_identity_logit >= 0.)
+      return not face.reject_once(candidate) and face.last_isolated_face and face.last_identity_logit is not None and face.last_identity_logit >= 0.0
     finally:
       face.end_frame()
 
@@ -943,23 +1007,32 @@ class SelectiveSignals:
     for confidence, kind, bbox in proposals:
       x1, y1, x2, y2 = bbox
       width, height = x2 - x1, y2 - y1
-      if (kind == 0 and confidence >= .80 and width >= 34 and 1.8 * width <= height <= 2.8 * width and
-          not any(pan96.overlap_iou(bbox, advisory) >= .5 for advisory, _ in advisories)):
+      if (
+        kind == 0
+        and confidence >= 0.80
+        and width >= 34
+        and 1.8 * width <= height <= 2.8 * width
+        and not any(pan96.overlap_iou(bbox, advisory) >= 0.5 for advisory, _ in advisories)
+      ):
         break
     else:
       return None
     core = self._joint
     confirmations = []
     for extent in (1.22, 1.39, 1.56):
-      y_bottom = y1 + min(round(width * extent), round(.8 * height))
+      y_bottom = y1 + min(round(width * extent), round(0.8 * height))
       patch = image[y1:y_bottom, x1:x2]
       if not core._is_regulatory_speed_sign(patch) or core._is_yellow_advisory(patch, include_dim=True):
         continue
       read = core._classify_speed_limit_from_model(patch)
       if read is not None and read[1] >= CHANGE_SINGLE_READ_MIN_CONFIDENCE:
         confirmations.append(read)
-    if (len(confirmations) == 3 and {read[0] for read in confirmations} == {original.speed_limit_mph} and
-        sum(read[1] >= .95 for read in confirmations) >= 2 and max(read[1] for read in confirmations) >= .98):
+    if (
+      len(confirmations) == 3
+      and {read[0] for read in confirmations} == {original.speed_limit_mph}
+      and sum(read[1] >= 0.95 for read in confirmations) >= 2
+      and max(read[1] for read in confirmations) >= 0.98
+    ):
       return original
     return None
 
@@ -978,9 +1051,9 @@ class SelectiveSignals:
     width, height = x2 - x1, y2 - y1
     if min(width, height) < 16:
       return False
-    inset_x, inset_y = round(.10 * width), round(.08 * height)
-    face = image[y1 + inset_y:y2 - inset_y, x1 + inset_x:x2 - inset_x]
-    height_pad, width_pad = round(.20 * height), round(.25 * width)
+    inset_x, inset_y = round(0.10 * width), round(0.08 * height)
+    face = image[y1 + inset_y : y2 - inset_y, x1 + inset_x : x2 - inset_x]
+    height_pad, width_pad = round(0.20 * height), round(0.25 * width)
     top, bottom = max(0, y1 - height_pad), y2 + height_pad
     left, right = max(0, x1 - width_pad), x2 + width_pad
     surround = np.concatenate((image[top:bottom, left:x1], image[top:bottom, x2:right]), axis=1)
@@ -988,28 +1061,30 @@ class SelectiveSignals:
       return False
     hue, sat, val = cv2.split(cv2.cvtColor(face, cv2.COLOR_BGR2HSV))
     amber = (hue >= 12) & (hue <= 35) & (sat >= 105) & (val >= 35)
-    if amber.mean() < .65:
+    if amber.mean() < 0.65:
       return False
     hue, sat, val = cv2.split(cv2.cvtColor(surround, cv2.COLOR_BGR2HSV))
     lit = val >= 35
     warm = (hue >= 12) & (hue <= 35) & (sat >= 105) & lit
-    if lit.mean() >= .50:
-      return warm.sum() <= .25 * lit.sum()
+    if lit.mean() >= 0.50:
+      return warm.sum() <= 0.25 * lit.sum()
     return False
 
   def _is_context_advisory(self, image, result, verified):
-    candidates = [p.bbox for p in (verified, self._joint.latest_detector_proposal, self._speed_cpu.latest_detector_proposal)
-                  if p is not None and p.class_id == 0 and p.speed_limit_mph == result.speed_limit_mph]
+    candidates = [
+      p.bbox
+      for p in (verified, self._joint.latest_detector_proposal, self._speed_cpu.latest_detector_proposal)
+      if p is not None and p.class_id == 0 and p.speed_limit_mph == result.speed_limit_mph
+    ]
     if not candidates:
-      candidates = [box for confidence, kind, box in self._joint.last_speed_proposals
-                    if confidence >= .72 and kind == 0]
-      if not candidates or any(pan96.overlap_iou(candidates[0], box) < .65 for box in candidates[1:]):
+      candidates = [box for confidence, kind, box in self._joint.last_speed_proposals if confidence >= 0.72 and kind == 0]
+      if not candidates or any(pan96.overlap_iou(candidates[0], box) < 0.65 for box in candidates[1:]):
         return False
     return self._all_same_sign(candidates) and any(self._has_context_advisory_face(image, box) for box in candidates)
 
   @staticmethod
   def _all_same_sign(boxes):
-    return bool(boxes) and all(pan96.overlap_iou(boxes[0], box) >= .64 for box in boxes[1:])
+    return bool(boxes) and all(pan96.overlap_iou(boxes[0], box) >= 0.64 for box in boxes[1:])
 
   def _marker_score(self, image, bbox, *, header=False):
     cache = getattr(self, '_frame_facts', None)
@@ -1028,23 +1103,25 @@ class SelectiveSignals:
     if header and (height < 22 or width < 17):
       return None
     if header:
-      y2 = y1 + round(.52 * height)
+      y2 = y1 + round(0.52 * height)
     patch = image[y1:y2, x1:x2]
     rgb, _, _, _ = self._joint._letterbox(patch, shape=(64, 64))
-    tensor = cv2.dnn.blobFromImage(rgb, scalefactor=1 / 255., size=(64, 64), swapRB=True)
+    tensor = cv2.dnn.blobFromImage(rgb, scalefactor=1 / 255.0, size=(64, 64), swapRB=True)
     net = self._joint._speed_face_filter.net
     net.setInput(tensor)
-    score, = net.forward(['header_speed_logit' if header else 'marker_speed_logit'])
+    (score,) = net.forward(['header_speed_logit' if header else 'marker_speed_logit'])
     if score.shape != (1, 1) or not np.isfinite(score).all():
       raise ValueError('Invalid DSP route-marker score')
     return float(score[0, 0])
 
   def _looks_like_route_marker(self, image, result, verified):
-    matches = [p.bbox for p in (self._speed_cpu.latest_detector_proposal, self._joint.latest_detector_proposal, verified)
-               if p is not None and p.class_id == 0 and p.speed_limit_mph == result.speed_limit_mph]
+    matches = [
+      p.bbox
+      for p in (self._speed_cpu.latest_detector_proposal, self._joint.latest_detector_proposal, verified)
+      if p is not None and p.class_id == 0 and p.speed_limit_mph == result.speed_limit_mph
+    ]
     if not matches:
-      matches = [box for confidence, kind, box in self._joint.last_speed_proposals
-                 if kind == 0 and confidence >= .68]
+      matches = [box for confidence, kind, box in self._joint.last_speed_proposals if kind == 0 and confidence >= 0.68]
     if not self._all_same_sign(matches):
       return False
     box = matches[0]
@@ -1053,21 +1130,21 @@ class SelectiveSignals:
     if resolved_only and (x2 - x1 < 24 or y2 - y1 < 29):
       return False
     score = self._marker_score(image, box)
-    if getattr(self, '_header_guard', False) and score is not None and score < 4.:
+    if getattr(self, '_header_guard', False) and score is not None and score < 4.0:
       header_score = self._marker_score(image, box, header=True)
       if header_score is not None:
-        if header_score < -2.5 and (not resolved_only or score < .7):
+        if header_score < -2.5 and (not resolved_only or score < 0.7):
           return True
-        if resolved_only and header_score >= 1. and score >= -6.:
+        if resolved_only and header_score >= 1.0 and score >= -6.0:
           return False
-    return score is not None and score < (-3.2 if resolved_only else -2.)
+    return score is not None and score < (-3.2 if resolved_only else -2.0)
 
   @staticmethod
-  def _has_lit_sign_surround(image, box, *, minimum=.36):
+  def _has_lit_sign_surround(image, box, *, minimum=0.36):
     x, y, right, bottom = box
     margin = max(right - x, bottom - y)
     top, end = max(0, y - margin), bottom + margin
-    surround = np.concatenate((image[top:end, max(0, x - margin):x], image[top:end, right:right + margin]), axis=1)
+    surround = np.concatenate((image[top:end, max(0, x - margin) : x], image[top:end, right : right + margin]), axis=1)
     if not surround.size:
       return False
     gray = cv2.cvtColor(surround, cv2.COLOR_BGR2GRAY)
@@ -1076,20 +1153,21 @@ class SelectiveSignals:
   def _pan_advisory_support(self, image, result, verified, pan_boxes):
     if not pan_boxes:
       return False
-    candidates = [proposal.bbox for proposal in (verified, self._joint.latest_detector_proposal,
-                                                  self._speed_cpu.latest_detector_proposal)
-                  if proposal is not None and proposal.class_id == 0 and
-                  proposal.speed_limit_mph == result.speed_limit_mph]
+    candidates = [
+      proposal.bbox
+      for proposal in (verified, self._joint.latest_detector_proposal, self._speed_cpu.latest_detector_proposal)
+      if proposal is not None and proposal.class_id == 0 and proposal.speed_limit_mph == result.speed_limit_mph
+    ]
     if not candidates:
-      candidates = [box for probability, kind, box in self._joint.last_speed_proposals if kind == 0 and probability >= .74]
+      candidates = [box for probability, kind, box in self._joint.last_speed_proposals if kind == 0 and probability >= 0.74]
     if not self._all_same_sign(candidates):
       return False
     target = candidates[0]
-    regulatory = max((p.confidence for p in pan_boxes if p.class_id == 0 and pan96.overlap_iou(target, p.bbox) >= .64), default=0.)
+    regulatory = max((p.confidence for p in pan_boxes if p.class_id == 0 and pan96.overlap_iou(target, p.bbox) >= 0.64), default=0.0)
     for proposal in pan_boxes:
-      if proposal.class_id != 1 or proposal.confidence < max(.41, .88 * regulatory):
+      if proposal.class_id != 1 or proposal.confidence < max(0.41, 0.88 * regulatory):
         continue
-      overlap = .57 if proposal.confidence >= .72 else .67
+      overlap = 0.57 if proposal.confidence >= 0.72 else 0.67
       if pan96.overlap_iou(target, proposal.bbox) < overlap:
         continue
       x, y, right, bottom = proposal.bbox
@@ -1099,9 +1177,9 @@ class SelectiveSignals:
         continue
       if self._joint._is_yellow_advisory(image[y:bottom, x:right], include_dim=True):
         return True
-      if proposal.confidence >= .72 and regulatory <= .74 * proposal.confidence:
+      if proposal.confidence >= 0.72 and regulatory <= 0.74 * proposal.confidence:
         hue, saturation, value = cv2.split(cv2.cvtColor(image[y:bottom, x:right], cv2.COLOR_BGR2HSV))
-        if ((hue >= 12) & (hue <= 35) & (saturation >= 105) & (value >= 35)).mean() >= .34:
+        if ((hue >= 12) & (hue <= 35) & (saturation >= 105) & (value >= 35)).mean() >= 0.34:
           return True
     return False
 
@@ -1127,24 +1205,35 @@ class SelectiveSignals:
       self._speed_cpu.set_coexistence(coexistence)
       self._speed_cpu.reset()
       result = self._speed_cpu.infer(image)
-      if (getattr(self, '_bind_weak_agreement', False) and result is None and disagreement and
-          provisional is not None and provisional_box is not None and provisional_box.class_id == 0 and
-          provisional.speed_limit_mph == provisional_box.speed_limit_mph):
+      if (
+        getattr(self, '_bind_weak_agreement', False)
+        and result is None
+        and disagreement
+        and provisional is not None
+        and provisional_box is not None
+        and provisional_box.class_id == 0
+        and provisional.speed_limit_mph == provisional_box.speed_limit_mph
+      ):
         self._preview_read = provisional, provisional_box
     if result is None:
       result = self._recover_stacked_plate(image, advisories)
     if result is None or result.confidence < CHANGE_SINGLE_READ_MIN_CONFIDENCE:
       projected = self._speed_cpu.latest_detector_proposal
-      seed = projected if projected is not None and projected.class_id == 0 and projected.confidence >= .80 else verified
+      seed = projected if projected is not None and projected.class_id == 0 and projected.confidence >= 0.80 else verified
       pending_tiny = False
-      if (result is not None and not result.strong_consensus and result.confidence < DETECTOR_CLASSIFIER_STRONG_RESCUE_MAX_SCORE and
-          projected is not None and projected.class_id == 0):
+      if (
+        result is not None
+        and not result.strong_consensus
+        and result.confidence < DETECTOR_CLASSIFIER_STRONG_RESCUE_MAX_SCORE
+        and projected is not None
+        and projected.class_id == 0
+      ):
         x1, y1, x2, y2 = projected.bbox
         tiny = (x2 - x1 < 20 or y2 - y1 < 24) and y2 - y1 <= 32
         strong_geometry = any(
-          kind == 0 and (score >= .80 or
-                         (score >= .78 and box[2] - box[0] >= 18 and box[3] - box[1] >= 22)) and
-          pan96.overlap_iou(box, projected.bbox) >= .65
+          kind == 0
+          and (score >= 0.80 or (score >= 0.78 and box[2] - box[0] >= 18 and box[3] - box[1] >= 22))
+          and pan96.overlap_iou(box, projected.bbox) >= 0.65
           for score, kind, box in self._joint.last_speed_proposals
         )
         pending_tiny = tiny and not strong_geometry
@@ -1152,18 +1241,22 @@ class SelectiveSignals:
           seed = projected
       recovered = self._verify_small_panel(image, advisories, result, seed, coexistence=coexistence)
       if recovered is None and result is None and getattr(self, '_retry_detected_panel', False):
-        proposal = next((candidate for candidate in self._joint.last_speed_proposals
-                         if candidate[1] == 0 and candidate[0] >= .80 and
-                         (seed is None or pan96.overlap_iou(candidate[2], seed.bbox) < .90)), None)
+        proposal = next(
+          (
+            candidate
+            for candidate in self._joint.last_speed_proposals
+            if candidate[1] == 0 and candidate[0] >= 0.80 and (seed is None or pan96.overlap_iou(candidate[2], seed.bbox) < 0.90)
+          ),
+          None,
+        )
         if proposal is not None:
           recovered = self._verify_small_panel(image, advisories, None, DetectorProposal(*proposal), coexistence=coexistence)
       if recovered is not None or pending_tiny:
         result = recovered
     if result is not None and (
-        (getattr(self, '_context_advisory_veto', False) and self._is_context_advisory(image, result, verified)) or
-        (getattr(self, '_pan_advisory_veto', False) and self._pan_advisory_support(image, result, verified, pan_boxes)) or
-        (getattr(self, '_marker_guard', False) and not getattr(self, '_final_marker_check', False) and
-         self._looks_like_route_marker(image, result, verified))
+      (getattr(self, '_context_advisory_veto', False) and self._is_context_advisory(image, result, verified))
+      or (getattr(self, '_pan_advisory_veto', False) and self._pan_advisory_support(image, result, verified, pan_boxes))
+      or (getattr(self, '_marker_guard', False) and not getattr(self, '_final_marker_check', False) and self._looks_like_route_marker(image, result, verified))
     ):
       result = None
     return result, verified, primary is not None
@@ -1175,9 +1268,13 @@ class SelectiveSignals:
     expected = proposal.speed_limit_mph
     x1, y1, x2, y2 = bbox
     width, height = x2 - x1, y2 - y1
-    if (width < 14 or not 18 <= height <= 60 or not .78 * width <= height <= 1.8 * width or
-        any(pan96.overlap_iou(box, bbox) >= .5 for box, _ in advisories) or
-        self._speed_cpu._is_yellow_advisory(image[y1:y2, x1:x2], include_dim=True)):
+    if (
+      width < 14
+      or not 18 <= height <= 60
+      or not 0.78 * width <= height <= 1.8 * width
+      or any(pan96.overlap_iou(box, bbox) >= 0.5 for box, _ in advisories)
+      or self._speed_cpu._is_yellow_advisory(image[y1:y2, x1:x2], include_dim=True)
+    ):
       return None
 
     # A bounded local view resolves plate edges that are only a few cells wide in the road detector input.
@@ -1194,17 +1291,24 @@ class SelectiveSignals:
     face.begin_frame()
     try:
       candidates = detector._collect_detector_classifier_proposals_from_region(
-        image[top:top + side, left:left + side], left, top, frame_width, frame_height, .20,
+        image[top : top + side, left : left + side],
+        left,
+        top,
+        frame_width,
+        frame_height,
+        0.20,
       )
-      same_plate = sorted([candidate for candidate in candidates if candidate[1] == 0 and
-                           pan96.overlap_iou(candidate[2], bbox) >= .65], reverse=True)
+      same_plate = sorted([candidate for candidate in candidates if candidate[1] == 0 and pan96.overlap_iou(candidate[2], bbox) >= 0.65], reverse=True)
       if not same_plate:
         return None
       confirmed = detector._detect_sign_from_detector_classifier(image, proposals=same_plate)
-      if (confirmed is None or not confirmed.strong_consensus or
-          confirmed.confidence < DETECTOR_CLASSIFIER_STRONG_RESCUE_MAX_SCORE or
-          (original is not None and confirmed.speed_limit_mph != original.speed_limit_mph) or
-          (expected and confirmed.speed_limit_mph != expected)):
+      if (
+        confirmed is None
+        or not confirmed.strong_consensus
+        or confirmed.confidence < DETECTOR_CLASSIFIER_STRONG_RESCUE_MAX_SCORE
+        or (original is not None and confirmed.speed_limit_mph != original.speed_limit_mph)
+        or (expected and confirmed.speed_limit_mph != expected)
+      ):
         return None
       return confirmed
     finally:
@@ -1216,8 +1320,13 @@ class SelectiveSignals:
     for score, kind, box in current_proposals:
       x1, y1, x2, y2 = box
       width, height = x2 - x1, y2 - y1
-      if (kind == 0 and score >= .65 and width >= 38 and 1.8 * width <= height <= 2.8 * width and
-          not any(pan96.overlap_iou(box, advisory) >= .6 for advisory, _ in advisories)):
+      if (
+        kind == 0
+        and score >= 0.65
+        and width >= 38
+        and 1.8 * width <= height <= 2.8 * width
+        and not any(pan96.overlap_iou(box, advisory) >= 0.6 for advisory, _ in advisories)
+      ):
         break
     else:
       return None
@@ -1237,13 +1346,23 @@ class SelectiveSignals:
     self._speed_cpu.set_coexistence(False)
     result = self._speed_cpu.infer(contrast)
     plate = self._speed_cpu.latest_detector_proposal
-    if (result is None or result.confidence < CHANGE_SINGLE_READ_MIN_CONFIDENCE or
-        plate is None or plate.class_id != 0 or plate.speed_limit_mph != result.speed_limit_mph):
+    if (
+      result is None
+      or result.confidence < CHANGE_SINGLE_READ_MIN_CONFIDENCE
+      or plate is None
+      or plate.class_id != 0
+      or plate.speed_limit_mph != result.speed_limit_mph
+    ):
       return None
     left, top, right, bottom = plate.bbox
-    if (abs(left - x1) <= .2 * width and abs(right - x2) <= .2 * width and abs(top - y1) <= .35 * width and
-        .8 * width <= bottom - top <= 1.65 * width and bottom <= y1 + .78 * height and
-        not self._speed_cpu._is_yellow_advisory(image[top:bottom, left:right], include_dim=True)):
+    if (
+      abs(left - x1) <= 0.2 * width
+      and abs(right - x2) <= 0.2 * width
+      and abs(top - y1) <= 0.35 * width
+      and 0.8 * width <= bottom - top <= 1.65 * width
+      and bottom <= y1 + 0.78 * height
+      and not self._speed_cpu._is_yellow_advisory(image[top:bottom, left:right], include_dim=True)
+    ):
       return result
     return None
 

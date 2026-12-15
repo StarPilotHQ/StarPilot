@@ -4,7 +4,6 @@ from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigToggle
 from openpilot.selfdrive.ui.ui_state import ui_state, live_params
 from openpilot.starpilot.ui.brand import DISPLAY_VERSION
 from openpilot.system.ui.lib.application import gui_app, MousePos
-from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.software_options import SoftwareOptions
 
