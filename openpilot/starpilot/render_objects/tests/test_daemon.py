@@ -54,26 +54,64 @@ def test_a_slower_driving_model_pauses_it():
   assert s.check(None, None) == "model_slower"
 
 
-def test_slow_driving_model_frames_pause_it_and_repeats_end_the_drive():
+def test_single_driving_model_peaks_do_not_pause_it():
+  now = [0.0]
+  s = daemon.Shedder(clock=lambda: now[0])
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.model_sample(frame, 0.0388, inferring=False)
+  for frame in range(1000, 1100):
+    s.model_sample(frame, 0.0395, inferring=True)
+  for frame in range(1100, 1501):
+    s.model_sample(frame, 0.0609 if frame in (1100, 1300, 1500) else 0.0395, inferring=True)
+  assert s.check(None, None) == "", 'the 12-15 drive: one 54-61 ms frame every two minutes, mean 39.5 vs 38.8'
+  assert s.readings(None, None)["model_peak_ms"] == 60.9
+
+
+def test_clustered_or_large_driving_model_spikes_pause_it_briefly_and_never_end_the_drive():
   now = [0.0]
   s = daemon.Shedder(clock=lambda: now[0])
   for frame in range(daemon.EXEC_BASELINE_SAMPLES):
     s.model_sample(frame, 0.038, inferring=False)
-  for frame in range(1000, 1100):
-    s.model_sample(frame, 0.039, inferring=True)
-  s.model_sample(1100, 0.047, inferring=True)
-  assert s.check(None, None) == "", 'the 47 ms peaks seen while driving without it'
-  s.model_sample(2000, 0.061, inferring=True)
+  frame = 1000
+  for _ in range(daemon.SPIKE_COUNT):
+    s.model_sample(frame, 0.055, inferring=True)
+    frame += 10
   assert s.check(None, None) == "model_spike"
-  assert s.readings(None, None)["model_peak_ms"] == 61.0
-  s.shed("model_spike")
-  assert s.paused() and not s.off_for_drive, 'the car spikes past 50 ms with the detector off too'
-  now[0] += 60
-  s.shed("model_spike")
-  assert not s.off_for_drive
-  now[0] += 100
-  s.shed("model_spike")
-  assert s.off_for_drive and s.paused()
+  waits = []
+  for _ in range(5):
+    s.shed("model_spike")
+    waits.append(s.pause_s)
+    assert s.paused() and not s.off_for_drive
+    assert s.check(None, None) == "", 'a pause starts a fresh window'
+    now[0] += s.pause_s + 1
+    assert not s.paused()
+  assert waits == [10, 20, 40, 60, 60]
+  s.model_sample(frame + 1000, 0.038 + daemon.EXEC_HARD_S + 0.001, inferring=True)
+  assert s.check(None, None) == "model_spike", 'one frame far over the baseline still pauses it at once'
+
+
+def test_late_monitoring_wins_over_a_model_spike():
+  s = daemon.Shedder()
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.model_sample(frame, 0.038, inferring=False)
+    s.dm_sample(frame, 0.015, inferring=False)
+  s.model_sample(1000, 0.038 + daemon.EXEC_HARD_S + 0.001, inferring=True)
+  s.dm_sample(1000, daemon.DM_LATE_S + 0.001, inferring=True)
+  assert s.check(None, None) == "dm_late"
+
+
+def test_spikes_far_apart_age_out_of_the_window():
+  s = daemon.Shedder()
+  for frame in range(daemon.EXEC_BASELINE_SAMPLES):
+    s.model_sample(frame, 0.038, inferring=False)
+  frame = 1000
+  for i in range(daemon.SPIKE_COUNT * 3):
+    s.model_sample(frame, 0.055 if i % 3 == 0 else 0.039, inferring=True)
+    frame += 1
+    for _ in range(daemon.SPIKE_FRAMES // 2):
+      s.model_sample(frame, 0.039, inferring=True)
+      frame += 1
+  assert s.check(None, None) == ""
 
 
 def test_spikes_with_the_detector_off_are_counted():
@@ -238,7 +276,7 @@ def test_detector_waits_for_both_clean_baselines():
     assert not s.ready()
     s.dm_sample(frame, 0.026, False)
   assert s.ready()
-  s.model_sample(1000, 0.056, True)
+  s.model_sample(1000, 0.038 + daemon.EXEC_HARD_S + 0.001, True)
   assert s.check(None, None) == "model_spike"
 
 
