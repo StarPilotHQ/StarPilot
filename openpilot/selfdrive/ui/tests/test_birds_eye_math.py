@@ -1042,12 +1042,16 @@ def test_depth_bits_are_asked_at_most_once_a_second(monkeypatch):
     asked.append(name)
     out._obj.value = 24
   gpu = object.__new__(ber._Gpu3d)
-  gpu.gl_get_integer, gpu._depth, gpu._depth_at = query, -1, -math.inf
+  gpu.gl_get_integer, gpu._depth, gpu._depth_at, gpu._depth_target = query, -1, -math.inf, None
+  size = [(800, 600)]
+  gpu.target_size = (lambda: size[0][0], lambda: size[0][1])
   now = [100.0]
   monkeypatch.setattr(ber.time, 'monotonic', lambda: now[0])
   assert gpu.depth_bits() == 24 and gpu.depth_bits() == 24 and len(asked) == 1
   now[0] += ber.DEPTH_QUERY_S
   assert gpu.depth_bits() == 24 and len(asked) == 2
+  size[0] = (1920, 1080)
+  assert gpu.depth_bits() == 24 and len(asked) == 3, 'a new render target is asked again'
 
 
 def test_same_matrix_matches_allclose():
@@ -1055,4 +1059,15 @@ def test_same_matrix_matches_allclose():
   a = np.arange(16.0).reshape(4, 4)
   assert ber._same_matrix(a, a + 1e-9)
   assert not ber._same_matrix(a, a + 1e-3)
+
+
+def test_close_releases_the_map_tile_buffers(monkeypatch):
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  view, _ = _renderer_with_scene()
+  released = []
+  monkeypatch.setattr(ber, '_gpu', lambda: SimpleNamespace(release=released.append))
+  view._tile_ops = {1: [None, None, None, None, 'a'], 2: [None, 255, None, [], None]}
+  view.close()
+  view.close()
+  assert released == ['a'] and view._tile_ops == {}
 
