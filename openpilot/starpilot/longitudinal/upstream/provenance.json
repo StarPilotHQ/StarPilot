@@ -13,8 +13,8 @@
     "planner.py": {
       "upstream_path": "openpilot/selfdrive/controls/lib/longitudinal_planner.py",
       "upstream_sha256": "d81425700cf7152ef4f617ec1517fb4137fc5af9188047f48b31aff62dc652f4",
-      "adapted_sha256": "476c6e3e943f3121aa9d5c5139599fe87beffda37fafdb218675295b2d7f6b64",
-      "adaptation": "Redirected MPC imports and applied the optional, authority-checked SLC cap to the cruise target; apply optional developer actuator delay, stop-speed threshold and acceleration ceiling; includes predicted-speed cruise acceleration from upstream #39589"
+      "adapted_sha256": "9c2e47a37ab9d3c6ec48219d5be07db8c829356839f1d763f9093da7175f6924",
+      "adaptation": "Redirected MPC imports and applied the optional, authority-checked SLC cap to the cruise target; apply optional developer actuator delay, stop-speed threshold and acceleration ceiling; includes predicted-speed cruise acceleration from upstream #39589. Report delay in seconds (#39210) and either lead (#39525) while preserving GM primary lead agreement."
     },
     "mpc.py": {
       "upstream_path": "openpilot/selfdrive/controls/lib/longitudinal_mpc_lib/long_mpc.py",

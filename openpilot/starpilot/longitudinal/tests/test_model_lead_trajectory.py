@@ -63,6 +63,30 @@ class TestModelLeadTrajectory(unittest.TestCase):
     cp.openpilotLongitudinalControl = True
     return LongitudinalPlanner(cp, init_v=20.)
 
+  def test_plan_reports_either_lead_except_gm_and_toyota(self):
+    from opendbc.car.car_helpers import interfaces
+    from opendbc.car.gm.values import CAR as GM
+    from opendbc.car.toyota.values import CAR as TOYOTA
+    from opendbc.car.hyundai.values import CAR as HYUNDAI
+    from openpilot.starpilot.longitudinal.upstream.planner import LongitudinalPlanner as StockPlanner
+
+    sm, _ = inputs()
+    sm.all_checks = lambda services=None: True
+    for implementation in (LongitudinalPlanner, StockPlanner):
+      for car in (TOYOTA.TOYOTA_COROLLA_TSS2, GM.CHEVROLET_VOLT, HYUNDAI.KIA_EV6):
+        planner = implementation(interfaces[car].get_non_essential_params(car), init_v=20.)
+        published = {}
+        pm = NS(send=published.__setitem__)
+        for primary, secondary in ((False, False), (True, False), (False, True), (True, True)):
+          sm['radarState'].leadOne.present = primary
+          sm['radarState'].leadTwo.present = secondary
+          planner.update(sm)
+          with patch('openpilot.cereal.messaging.time.monotonic', return_value=100.025):
+            planner.publish(sm, pm)
+          msg = published['longitudinalPlan']
+          self.assertEqual(msg.longitudinalPlan.hasLead, primary or (secondary and car == HYUNDAI.KIA_EV6))
+          self.assertAlmostEqual(msg.longitudinalPlan.processingDelay, .025)
+
   def stopped_departure_inputs(self):
     sm, _ = inputs()
     sm['carState'].vEgo = 0.
