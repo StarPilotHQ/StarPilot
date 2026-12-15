@@ -1,0 +1,69 @@
+name: Panda MISRA candidate qualification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  safety:
+    if: github.repository == 'StarPilotHQ/StarPilot' && github.ref == 'refs/heads/testing'
+    name: Candidate ${{ matrix.gate }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [coverage, opendbc-misra, panda-misra, panda-host]
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - run: ./tools/op.sh setup
+    - name: Verify and apply candidate in the runner only
+      run: |
+        echo '822af97f30fa76a92a627a0a0a4c031be725ad6fb74d159c7470ecf93a6d4e72  tools/ci/qualification/panda_misra.patch' | sha256sum --check
+        git apply --check tools/ci/qualification/panda_misra.patch
+        git apply tools/ci/qualification/panda_misra.patch
+    - name: Run unchanged safety qualification gate
+      run: .venv/bin/python tools/ci/run_safety_qualification.py --gate "${{ matrix.gate }}" --output "ci-results/safety-${{ matrix.gate }}"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: candidate-safety-${{ matrix.gate }}
+        path: ci-results/safety-${{ matrix.gate }}/
+        retention-days: 7
+        if-no-files-found: error
+
+  firmware:
+    if: github.repository == 'StarPilotHQ/StarPilot' && github.ref == 'refs/heads/testing'
+    name: Build matching Panda firmware and ARM64 library
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - run: ./tools/op.sh setup
+    - name: Verify and apply candidate in the runner only
+      run: |
+        echo '822af97f30fa76a92a627a0a0a4c031be725ad6fb74d159c7470ecf93a6d4e72  tools/ci/qualification/panda_misra.patch' | sha256sum --check
+        git apply --check tools/ci/qualification/panda_misra.patch
+        git apply tools/ci/qualification/panda_misra.patch
+    - name: Rebuild the tracked firmware inventory
+      run: |
+        set -euo pipefail
+        mkdir -p candidate-artifacts
+        mapfile -t targets < <(git ls-files panda/board/obj | grep -E '/(bootstub\..*\.bin|[^/]+\.bin\.signed|gitversion\.h|version)$')
+        test "${#targets[@]}" -eq 36
+        targets+=(panda/tests/libpanda/libpanda.so)
+        rm -f "${targets[@]}"
+        scons -j4 "${targets[@]}" 2>&1 | tee candidate-artifacts/build.log
+        cp --parents "${targets[@]}" candidate-artifacts
+        sha256sum "${targets[@]}" > candidate-artifacts/SHA256SUMS
+        git rev-parse HEAD > candidate-artifacts/source-head
+        git diff --name-only --relative -- opendbc_repo/opendbc/safety | LC_ALL=C sort | xargs sha256sum > candidate-artifacts/source-SHA256SUMS
+    - uses: actions/upload-artifact@v4
+      with:
+        name: candidate-panda-artifacts
+        path: candidate-artifacts/
+        retention-days: 7
+        if-no-files-found: error
