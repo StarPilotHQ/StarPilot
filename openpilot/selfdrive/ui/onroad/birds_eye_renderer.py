@@ -285,8 +285,8 @@ LEAD_POSE_STEP = 0.04     # m: lead bodies are drawn on this grid (well under a 
 LEAD_BRAKE_ACCEL = -1.5   # m/s^2: a radar lead decelerating harder than this lights its brake lights
 STOP_LINE_RANGE = (8.0, 80.0)  # m: a planned stop shows as a road line between these distances
 STOP_LINE_FRAMES = 3          # model frames a planned stop must persist before its line shows
-STOP_LINE_DEPTH = 1.2         # m, the line's depth along the road
-STOP_LINE_PX = 30             # its least depth on screen, so it reads far away
+STOP_LINE_DEPTH = 0.7         # m, the line's depth along the road
+STOP_LINE_PX = 16             # its least depth on screen, so it reads far away
 STOP_LINE = (240, 242, 248)
 PLAN_TINT_MIN = 0.4           # m/s^2: a plan braking less than this leaves the path one colour
 PLAN_TINT_FULL = 2.0          # m/s^2: braking this hard turns the path fully warm
@@ -3027,7 +3027,7 @@ class BirdsEyeRenderer(Widget):
     a = self.opacity
     ops = []
     if scene.stop_d is not None:
-      ops.append(self._stop_line(scene, scene.stop_d, reference, _rgba(STOP_RED if scene.should_stop else STOP_LINE, 235 * a)))
+      ops.append(self._stop_line(scene, scene.stop_d, reference, _rgba(STOP_RED if scene.should_stop else STOP_LINE, 190 * a)))
     elif scene.should_stop and path.end is not None:
       x, y, heading = path.end
       ops.append(self._bar(x, y, heading, max(0.6, 4.0 * float(bem.meters_per_pixel(x, reference.view))), PATH_WIDTH * 1.5,
