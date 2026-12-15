@@ -14,7 +14,7 @@ from openpilot.starpilot.car.tesla.radar_settings import (DOCUMENT_KEY, DONOR_KE
                                                          UPSIDE_DOWN_KEY, encode, read_radar_settings)
 from openpilot.starpilot.car.tesla.pedal_preferences import check_calibration, read_pedal_settings
 from openpilot.starpilot.car.tesla.pedal_presence import SEEN_LAST, SEEN_NOW, decode_last
-from openpilot.starpilot.ui.feature_settings_state import FeatureRow
+from openpilot.starpilot.ui.feature_settings_state import FeatureRow, SettingLevel
 
 ENABLED, DONE, BUS, FACTOR, ZERO, ADAPTIVE = ("NAPPedalEnabled", "NAPPedalCalibDone", "NAPPedalCanBus",
                                               "NAPPedalCalibFactor", "NAPPedalCalibZero", "NAPAdaptiveAccel")
@@ -196,11 +196,12 @@ class PreAPRadarFeature:
                        repair_value="" if saved.valid else "Off", available=allowed, dependencies=saved.sources,
                        reason="Turn on only if a Tesla Bosch radar is fitted on the radar bus. Radar leads then feed openpilot. " +
                               "If the radar reports a fault or stops answering, openpilot will not engage and shows an " +
-                              "alert. " + APPLIES, **common),
+                              "alert. " + APPLIES, level=SettingLevel.ADVANCED, **common),
             FeatureRow("preap_radar:offset", "Radar lateral offset", str(saved.offset) if saved.valid else "Invalid saved configuration",
                        source, step=0.05 if saved.valid else 0.0, minimum=-OFFSET_LIMIT, maximum=OFFSET_LIMIT, unit="m",
                        repair_value="" if saved.valid else "0.0", available=allowed,
-                       dependencies=saved.sources, reason=APPLIES + " At most 2 m either way.", **common)]
+                       dependencies=saved.sources, reason=APPLIES + " At most 2 m either way.", level=SettingLevel.ADVANCED,
+                       **common)]
     if saved.valid and saved.enabled:
       # NAP's "Live Radar" [Open] (layouts/settings/nap.py): a read-only live view of the radar; nothing is written.
       rows.append(FeatureRow(LIVE_RADAR, "Live Radar", "", actions=((OPEN_BUTTON, True),), available=True,
