@@ -44,25 +44,25 @@ TERMINAL = (SAVED, FAIL, TIMED_OUT, MOVED, BLOCKED)
 STEP_LABELS = ("Feet off both pedals", "Press the accelerator fully", "Saved")
 
 STATUS_TITLE = "Comma Pedal"
-STATUS_DESCRIPTION = ("Not detected: the car has not heard the pedal. Needs calibration: pedal heard, run Calibrate before "
-                      "longitudinal. Recalibrate: the saved pedal scale is out of range, calibrate again. Calibrated: detected "
+STATUS_DESCRIPTION = ("Not detected: the car has not heard the pedal. Needs calibration: pedal heard, run Calibrate before " +
+                      "longitudinal. Recalibrate: the saved pedal scale is out of range, calibrate again. Calibrated: detected " +
                       "and calibrated.")
 CALIBRATE_TITLE = "Calibrate Pedal"
 CALIBRATE_BUTTON = "CALIBRATE"
-CALIBRATE_DESCRIPTION = ("Guided calibration. Put the car in Park with the ignition on. Keep your foot off the accelerator and "
+CALIBRATE_DESCRIPTION = ("Guided calibration. Put the car in Park with the ignition on. Keep your foot off the accelerator and " +
                          "brake pedals, then follow the screen. Cancel leaves the current calibration unchanged.")
 
 INTRO_TITLE = "Calibrate Comma Pedal"
 INTRO_PARAGRAPHS = (
-  "Put the car in Park with the ignition on. Keep your foot off the accelerator and brake pedals. Keep the car stopped for "
+  "Put the car in Park with the ignition on. Keep your foot off the accelerator and brake pedals. Keep the car stopped for " +
   "the whole calibration.",
-  "Step 1: Keep your foot off the accelerator and brake pedals. openpilot waits until the pedal reading is steady and the "
+  "Step 1: Keep your foot off the accelerator and brake pedals. openpilot waits until the pedal reading is steady and the " +
   "car sees no input. This takes about two seconds.",
   "Step 2: Press the accelerator pedal fully once, slowly, all the way down, then let go. A small twitch is ignored.",
-  "openpilot saves the new calibration only if the reading is sensible. If it is not, nothing is changed and you can try "
+  "openpilot saves the new calibration only if the reading is sensible. If it is not, nothing is changed and you can try " +
   "again.",
-  "Cancel, running out of time (%d seconds), the car moving, or leaving the screen all leave your current calibration "
-  "exactly as it was. Pedal longitudinal needs a calibrated pedal." % int(TIMEOUT_S),
+  f"Cancel, running out of time ({int(TIMEOUT_S)} seconds), the car moving, or leaving the screen all leave your current calibration " +
+  "exactly as it was. Pedal longitudinal needs a calibrated pedal.",
 )
 INTRO_BUTTONS = ("Start", "Cancel")
 POPUP_FONT_SIZE = 42   # BogPilot toggle_help.POPUP_FONT_SIZE
@@ -105,7 +105,8 @@ def read_snapshot(params, started: bool) -> Snapshot:
   except (TypeError, ValueError, OverflowError):
     calibration = None
   try:
-    factor = float(value[FACTOR]) if value[FACTOR] is not None else 1.0
+    raw_factor = value[FACTOR]
+    factor = float(raw_factor) if raw_factor is not None else 1.0
   except (TypeError, ValueError):
     factor = 1.0
   armed_raw, armed_ok = read_saved(params, ARMED, 8)
@@ -142,7 +143,7 @@ def blocked_reason(live: bool, moving: bool) -> str:
   if moving:
     return "Put the car in Park first. Calibration only runs while the car is stopped."
   if not live:
-    return ("The Comma Pedal is not being heard. Turn the car on in Park with the pedal connected, "
+    return ("The Comma Pedal is not being heard. Turn the car on in Park with the pedal connected, " +
             "then try again. Pedal CAN bus 2 is the usual install.")
   return ""
 
@@ -194,7 +195,7 @@ def screen_for(snap: Snapshot, *, phase_hint: str = "", elapsed: float = 0.0, re
   if phase_hint == BLOCKED:
     return Screen(BLOCKED, "Cannot calibrate", "Not now", reason, _steps(TODO, TODO, TODO), ("Close",), True)
   if phase_hint == TIMED_OUT:
-    return Screen(TIMED_OUT, "Timed out", "No complete calibration in %d seconds" % int(TIMEOUT_S),
+    return Screen(TIMED_OUT, "Timed out", f"No complete calibration in {int(TIMEOUT_S)} seconds",
                   "Nothing was changed. Your previous calibration is still in use.",
                   _steps(TODO, TODO, TODO), ("Close", "Try again"), True)
   if phase_hint == MOVED:
@@ -203,22 +204,22 @@ def screen_for(snap: Snapshot, *, phase_hint: str = "", elapsed: float = 0.0, re
                   _steps(TODO, TODO, TODO), ("Close", "Try again"), True)
   if phase_hint == SAVED:
     return Screen(SAVED, "Saved", "Calibration saved",
-                  "The Comma Pedal is ready for openpilot to control your speed.\nPedal scale: %.3f (1.000 = no adjustment)"
-                  % snap.factor, _steps(DONE_STEP, DONE_STEP, DONE_STEP), ("Done",), True, factor=snap.factor)
+                  f"The Comma Pedal is ready for openpilot to control your speed.\nPedal scale: {snap.factor:.3f} (1.000 = no adjustment)",
+                  _steps(DONE_STEP, DONE_STEP, DONE_STEP), ("Done",), True, factor=snap.factor)
   if phase_hint == FAIL:
     why = (snap.message or "The calibration check failed").strip().rstrip(".;, ")
     return Screen(FAIL, "Failed", "Calibration was not saved", why + ". Your previous calibration was not changed.",
                   _steps(DONE_STEP, FAILED, TODO), ("Close", "Try again"), True)
   if not snap.live:
     return Screen(PEDAL_LOST, "Calibrate Comma Pedal", "Waiting for the Comma Pedal",
-                  "The pedal is not being heard right now. Check its connection. %d s left." % remaining,
+                  f"The pedal is not being heard right now. Check its connection. {remaining:d} s left.",
                   _steps(ACTIVE, TODO, TODO), ("Cancel",), False)
   if snap.stage == STAGE_COAST_OK:
     return Screen(PRESS, "Step 2 of 2", "Press the accelerator pedal fully once, then let go",
-                  "Press the accelerator pedal slowly all the way down, then let go. %d s left." % remaining,
+                  f"Press the accelerator pedal slowly all the way down, then let go. {remaining:d} s left.",
                   _steps(DONE_STEP, ACTIVE, TODO), ("Cancel",), False)
   return Screen(COAST, "Step 1 of 2", "Keep your foot off the accelerator and brake pedals",
-                "Keep your foot off the accelerator and brake pedals until the check mark appears. %d s left." % remaining,
+                f"Keep your foot off the accelerator and brake pedals until the check mark appears. {remaining:d} s left.",
                 _steps(ACTIVE, TODO, TODO), ("Cancel",), False)
 
 

@@ -74,7 +74,7 @@ NOT_PARKED = "Calibration runs only in Park with the car stopped. Put the car in
 PEDAL_LOST = "The pedal interceptor is not being heard on its CAN bus. Check the bus setting and the wiring, then try again."
 BAD_BUS = "The saved pedal CAN bus setting is invalid. Set it to Bus 2 (or Bus 0) and try again."
 NOT_SAVED = "The calibration could not be saved. Try again."
-NOT_CLEARED = ("The calibration could not be saved and the old one could not be cleared. Set Pedal calibration to Not set "
+NOT_CLEARED = ("The calibration could not be saved and the old one could not be cleared. Set Pedal calibration to Not set " +
                "and keep the pedal off.")
 TIMED_OUT = "Calibration took longer than 90 seconds. Try again."
 CANCELLED = "Cancelled. The saved calibration was not changed."

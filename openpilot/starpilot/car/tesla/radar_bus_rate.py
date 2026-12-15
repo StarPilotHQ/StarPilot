@@ -39,7 +39,7 @@ RELABEL_DETAIL = 'Radar CAN Interrupt Rate Too High'
 
 
 def relabel(alerts):
-  """Presentation only: the trip raises sensorDataInvalid (its no-entry and soft-disable behaviour unchanged). selfdrived
+  """Presentation only: the trip raises sensorDataInvalid (its no-entry and soft-disable behavior unchanged). selfdrived
   calls this only while the bus-1 bound alone raised it, so the driver sees the actual cause. Copies; never edits the
   shared Alert objects in EVENTS."""
   import copy

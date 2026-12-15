@@ -119,6 +119,7 @@ class PersonalityWidget:
       self._draw_label(dial_follow_label(follow_dial), rect, 168, alpha, highlight, fit=fit)
 
   def _draw_label(self, text: str, rect: rl.Rectangle, y: float, alpha: float, highlight: bool, *, fit: bool = True) -> None:
+    assert self.fonts is not None
     padding = rect.width / 15
     scale = min((rect.width - padding) / 76, (rect.height - padding) / 94) if fit else 1.0
     cx = rect.x + rect.width / 2 if fit else rect.x + 46
