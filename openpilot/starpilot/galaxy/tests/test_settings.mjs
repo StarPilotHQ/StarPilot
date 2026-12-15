@@ -472,10 +472,10 @@ assert.equal(vehicleSection.id, "vehicle", "Vehicle Settings belongs to the dedi
 const brakeRows = SettingsPage.computed.visibleRows.call({
   initialPage: "hub", activeSection: vehicleSection,
   state: { query: "", data: { page: "vehicle", rows: [
-    { label: "Stop Always On Lateral when braking", choices: ["Off", "On"], value: "Off", available: true },
+    { label: "Disengage AOL on Brake", choices: ["Off", "On"], value: "Off", available: true },
   ] } },
 })
-assert.equal(brakeRows[0].row.label, "Stop Always On Lateral when braking")
+assert.equal(brakeRows[0].row.label, "Disengage AOL on Brake")
 
 // Browser settings cancel device polling and never require a device request.
 {

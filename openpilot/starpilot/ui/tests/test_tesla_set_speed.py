@@ -151,7 +151,7 @@ class TeslaSettings(unittest.TestCase):
   def test_the_switch_comes_first_of_the_tesla_rows_and_the_cable_card_last(self):
     labels = self.labels()
     start = labels.index(SYNC_LABEL)
-    assert labels[start:start + 3] == [SYNC_LABEL, 'Stop Always On Lateral when braking', 'Tesla Co-op Steering']
+    assert labels[start:start + 3] == [SYNC_LABEL, 'Disengage AOL on Brake', 'Tesla Co-op Steering']
     assert labels[-2:] == ['Hardware', CABLE_LABEL], 'the cable has its own card at the end'
     assert 'Three-Finger AOL Tap' not in labels, 'the tap is chosen on its own row in Wheel Controls'
 

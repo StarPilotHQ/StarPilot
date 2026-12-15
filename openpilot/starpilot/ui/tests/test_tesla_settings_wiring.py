@@ -133,7 +133,7 @@ def test_a_tesla_gets_its_rows_above_the_screen_rows_and_below_the_wheel_buttons
     labels, old = [row.label for row in state.rows], [row.label for row in before[key].rows]
     if key[0] == FeaturePage.VEHICLE:
       at = labels.index(SYNC_LABEL)
-      assert labels[at + 1] == 'Stop Always On Lateral when braking'
+      assert labels[at + 1] == 'Disengage AOL on Brake'
       assert labels[-2:] == ['Hardware', CABLE_LABEL], "the cable's own card comes last"
       assert labels[:at] + labels[at + 1:-2] == old, 'the switch and the cable card added, nothing else moved'
     elif key[0] == FeaturePage.WHEEL:

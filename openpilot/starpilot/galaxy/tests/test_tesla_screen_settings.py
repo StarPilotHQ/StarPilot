@@ -37,7 +37,7 @@ class TestTeslaScreenSettings(unittest.TestCase):
   def tap(self):
     return next(row for row in self.page('wheel')['rows'] if row['label'] == 'Three-finger tap')
 
-  def intent(self, *, key='Stop Always On Lateral when braking', value='On', reset=False):
+  def intent(self, *, key='Disengage AOL on Brake', value='On', reset=False):
     page = self.page()
     index = next(i for i, row in enumerate(page['rows']) if row['label'] == key)
     return self.gateway.preview(page['view'], index, 0, 'session', b'generation',
@@ -50,7 +50,7 @@ class TestTeslaScreenSettings(unittest.TestCase):
     page = self.page()
     set_speed = {'Hardware', 'Tesla CAN add-on cable', 'Sync dashboard set speed'}
     self.assertEqual({row['label'] for row in page['rows']},
-                     {'Stop Always On Lateral when braking', 'Alpha Longitudinal', 'Tesla Co-op Steering'} | set_speed)
+                     {'Disengage AOL on Brake', 'Alpha Longitudinal', 'Tesla Co-op Steering'} | set_speed)
     self.assertTrue(all(row['available'] and row['value'] == 'Off' and row['defaultValue'] == 'Off'
                         for row in page['rows'] if row['label'] not in set_speed))
     cable, sync = (next(row for row in page['rows'] if row['label'] == label) for label in ('Tesla CAN add-on cable', 'Sync dashboard set speed'))
@@ -104,7 +104,7 @@ class TestTeslaScreenSettings(unittest.TestCase):
         self.context = AuthorityContext(True, cp, cp.to_bytes())
         labels = {row['label'] for row in self.page()['rows']}
         self.assertNotIn('Three-Finger AOL Tap', labels)
-        self.assertEqual('Stop Always On Lateral when braking' in labels, options != {'marker': False})
+        self.assertEqual('Disengage AOL on Brake' in labels, options != {'marker': False})
         self.assertNotIn('Always On Lateral on/off', self.tap()['choices'])
 
   def test_stale_vehicle_or_onroad_change_rejects_saved_intent(self):
