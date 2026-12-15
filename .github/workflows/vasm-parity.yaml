@@ -2,7 +2,7 @@ name: Qualify native V-ASM image parity
 on:
   push:
     branches: [testing]
-    paths: [.github/workflows/vasm-parity.yaml]
+    paths: [.github/workflows/vasm-parity.yaml, openpilot/starpilot/spot_monitor/vasm_prep.cc]
 permissions:
   contents: read
 jobs:

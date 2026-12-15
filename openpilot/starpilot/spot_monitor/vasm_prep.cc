@@ -19,12 +19,21 @@ using f4 = float32x4_t;
 inline f4 zero4() { return vdupq_n_f32(0.f); }
 // OpenCV's area resize accumulates with fused multiply-adds on this platform (checked against cv2.resize).
 inline f4 madd(f4 acc, f4 x, float a) { return vfmaq_n_f32(acc, x, a); }
+inline f4 vertical_madd(f4 acc, f4 x, float a) { return madd(acc, x, a); }
 inline f4 load4(const float *p) { return vld1q_f32(p); }
 inline void store4(float *p, f4 v) { vst1q_f32(p, v); }
 #else
 struct f4 { float v[4]; };
 inline f4 zero4() { return f4{{0.f, 0.f, 0.f, 0.f}}; }
 inline f4 madd(f4 acc, f4 x, float a) { for (int i = 0; i < 4; i++) acc.v[i] = std::fma(x.v[i], a, acc.v[i]); return acc; }
+// OpenCV's scalar vertical accumulation rounds the product before adding it.
+inline f4 vertical_madd(f4 acc, f4 x, float a) {
+  for (int i = 0; i < 4; i++) {
+    const volatile float product = x.v[i] * a;
+    acc.v[i] += product;
+  }
+  return acc;
+}
 inline f4 load4(const float *p) { return f4{{p[0], p[1], p[2], p[3]}}; }
 inline void store4(float *p, f4 v) { for (int i = 0; i < 4; i++) p[i] = v.v[i]; }
 #endif
@@ -143,12 +152,12 @@ int vasm_prepare(const uint8_t *nv12, int crop_w, int crop_h, int top, int left,
     const float beta = yw[j];
     if (dy != prev_dy) {
       store(prev_dy);
-      for (int dx = 0; dx < nw; dx++) store4(&sum[static_cast<size_t>(dx) * 4], madd(zero4(), load4(&buf[static_cast<size_t>(dx) * 4]), beta));
+      for (int dx = 0; dx < nw; dx++) store4(&sum[static_cast<size_t>(dx) * 4], vertical_madd(zero4(), load4(&buf[static_cast<size_t>(dx) * 4]), beta));
       prev_dy = dy;
     } else {
       for (int dx = 0; dx < nw; dx++) {
         float *s = &sum[static_cast<size_t>(dx) * 4];
-        store4(s, madd(load4(s), load4(&buf[static_cast<size_t>(dx) * 4]), beta));
+        store4(s, vertical_madd(load4(s), load4(&buf[static_cast<size_t>(dx) * 4]), beta));
       }
     }
   }
