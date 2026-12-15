@@ -2735,7 +2735,7 @@ class BirdsEyeRenderer(Widget):
       centre = road[0] * math.cos(turn) + x * math.sin(turn) + lateral
       if abs(centre) > STREET_UNDER_M:
         return False
-      for lane, prob in zip(scene.lanes, scene.lane_probs):
+      for lane, prob in zip(scene.lanes, scene.lane_probs, strict=False):
         if prob >= 0.5:
           y = bem.lateral_at(scene.grid, lane, x, math.nan)
           if math.isfinite(y) and abs(y - centre) > half - 0.3:
