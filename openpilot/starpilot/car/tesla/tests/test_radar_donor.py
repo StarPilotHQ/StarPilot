@@ -348,7 +348,10 @@ class TestReadVin:
     params.put_bool(READ_VIN_KEY, True)
     runner.update([], 0.0, False, True)
     assert runner.reader is not None
-    monkeypatch.setattr(runner.reader, "update", lambda *_: pytest.fail("updated past the backstop"))
+    def reject_unexpected_update(*_):
+      raise AssertionError("updated past the backstop")
+
+    monkeypatch.setattr(runner.reader, "update", reject_unexpected_update)
     assert runner.update([], 31.0, False, True) == []
     assert params.get(STATUS_KEY) == "timeout" and runner.reader is None and not stored
 
