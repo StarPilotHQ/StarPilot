@@ -2700,6 +2700,7 @@ class BirdsEyeRenderer(Widget):
     """The map street is the road while it is matched, fully shown, slow, undivided and covers the model's confident
     lane lines; held briefly when the match source flickers, so the model's own pavement does not pop in and out."""
     now = self.clock()
+    self._map_lane_count = self._map_lanes()
     held = (not self.gpu_render and self._map_locked and self._map_vis == 1. and self.opacity == 1.
             and self._divider is None and (scene.v_ego or 0.) <= STREET_BASE_MAX_SPEED and self._map_lane_count <= 1
             and self._street_covers(scene))
@@ -2710,20 +2711,20 @@ class BirdsEyeRenderer(Widget):
   def _street_covers(self, scene) -> bool:
     """A map street lies under the car and reaches every confident model lane line."""
     from openpilot.starpilot.ui.birds_eye_map import road_at
-    x = STREET_CHECK_X
-    road = road_at(self._map_segments, x=x, max_y=MAP_MATCH_Y, max_angle=MAP_MATCH_ANGLE)
-    if road is None:
-      return False
     lateral, turn = self._map_shift
-    centre = road[0] * math.cos(turn) + x * math.sin(turn) + lateral
-    if abs(centre) > STREET_UNDER_M:
-      return False
     half = bef.SHOULDER + 3.25
-    for lane, prob in zip(scene.lanes, scene.lane_probs):
-      if prob >= 0.5:
-        y = bem.lateral_at(scene.grid, lane, x, math.nan)
-        if math.isfinite(y) and abs(y - centre) > half - 0.3:
-          return False
+    for x in (0.0, STREET_CHECK_X):  # under the car and a little ahead
+      road = road_at(self._map_segments, x=x, max_y=MAP_MATCH_Y, max_angle=MAP_MATCH_ANGLE)
+      if road is None:
+        return False
+      centre = road[0] * math.cos(turn) + x * math.sin(turn) + lateral
+      if abs(centre) > STREET_UNDER_M:
+        return False
+      for lane, prob in zip(scene.lanes, scene.lane_probs):
+        if prob >= 0.5:
+          y = bem.lateral_at(scene.grid, lane, x, math.nan)
+          if math.isfinite(y) and abs(y - centre) > half - 0.3:
+            return False
     return True
 
   def _line_styles(self, scene) -> list[tuple]:
@@ -3007,17 +3008,13 @@ class BirdsEyeRenderer(Widget):
       factor = taper * alpha / 255
       groups = [(s, e, a) for s, e, a in self._fade_groups('path_fade', factor, PATH_ALPHA_STEP) if a * 255 >= 1.0]
       strips = _strips(bem.strip_points(left, right), [(s, e) for s, e, _ in groups], [(*rgb, 255 * a) for _, _, a in groups])
-    if turn is not None and self._street_base(scene):
-      # Keep pavement under the near bend and let the map take over in the distance.
+    if turn is not None:
+      # One strip: the pavement under the near bend, narrowing to nothing over its last quarter (the map or the dark takes over).
       half = TURN_ROAD_WIDTH / 2 * np.maximum(4. * taper - 3., 0.)
-      a, b = bem.ribbon_sides(np.stack((xs, ys), axis=1), half, ok)
-      a[0, 0] = b[0, 0] = self.config.x_min - 1.
-      pavement = [_strip(bem.strip_points(a, b), (*ROAD, 255))]
-    elif turn is not None:
-      under_left, under_right = bem.ribbon_sides(np.stack((xs, ys), axis=1), np.full(xs.shape, TURN_ROAD_WIDTH / 2), ok)
-      under = [(s, e, a) for s, e, a in self._fade_groups('turn_fade', taper * self.opacity, PATH_ALPHA_STEP) if a * 255 >= 1.0]
-      pavement = _strips(bem.strip_points(under_left, under_right), [(s, e) for s, e, _ in under],
-                         [(*ROAD, 255 * a) for _, _, a in under])
+      under_left, under_right = bem.ribbon_sides(np.stack((xs, ys), axis=1), half, ok)
+      if self._street_base(scene):
+        under_left[0, 0] = under_right[0, 0] = self.config.x_min - 1.
+      pavement = [_strip(bem.strip_points(under_left, under_right), (*ROAD, 255 * self.opacity))]
     edge = self._curve_edge(scene, xs, left, right, factor, along)
     heading = math.atan2(ys[-1] - ys[-2], xs[-1] - xs[-2])
     return PathDraw(strips, quads, edge, (float(xs[-1]), float(ys[-1]), heading), pavement)
