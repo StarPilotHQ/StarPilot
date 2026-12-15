@@ -53,7 +53,7 @@ def test_acc_target_decodes_one_lead_once_per_cycle_and_clears_no_target():
   for result in reports:
     assert not result.errors.canError
     (pt,) = result.points
-    assert pt.trackId == 3
+    assert pt.trackId == reports[0].points[0].trackId
     assert (pt.dRel, pt.yRel, pt.vRel) == pytest.approx((35, 0.25, -2))
     assert pt.deprecated.measured and isfinite(pt.vRel)
     assert isnan(pt.deprecated.aRel) and isnan(pt.deprecated.yvRel)
@@ -64,10 +64,11 @@ def test_acc_target_decodes_one_lead_once_per_cycle_and_clears_no_target():
 def test_acc_target_decodes_captured_rav4_hybrid_frame_bank():
   # Stock RAV4 Hybrid 2022 route 2475fb3eb2ffcc2e/2022-04-29--12-46-23, segment 0.
   frames = [(0x235, bytes.fromhex("af4563802b24040e"), 1), (0x237, bytes.fromhex("ff404cc3c10a9550"), 1), (0x239, bytes.fromhex("2a464008061677c8"), 1)]
-  ret = AccRadarInterface(structs.CarParams()).update([(1_000_000_000, frames)])
+  radar = AccRadarInterface(structs.CarParams())
+  ret = radar.update([(1_000_000_000, frames)])
   (pt,) = ret.points
   assert not ret.errors.canError
-  assert pt.trackId == 14
+  assert radar.rcp.vl["ACC_TARGET_1"]["TARGET_ID"] == 14
   assert (pt.dRel, pt.yRel, pt.vRel) == pytest.approx((3.825, 1.68, 0.125))
 
 
@@ -117,12 +118,48 @@ def test_pcs_alarm_sets_stock_fcw_on_ars510_cars(candidate):
   from opendbc.car import Bus
   from opendbc.car.toyota.carstate import CarState
   cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], True, False, False)
-  radar = CarState.get_can_parsers(cp)[Bus.radar]
+  cs = CarState(cp)
+  parsers = CarState.get_can_parsers(cp)
+  radar = parsers[Bus.radar]
   assert isinstance(radar, CANParser) and radar.bus == 1
   packer = CANPacker(RADAR_DBC)
   seen = []
   for i, values in enumerate(({"PCS_ALARM": 1, "POWER_UP": 255}, {"PCS_ALARM": 0}, {"PCS_ALARM": 1})):
     radar.update([(1_000_000_000 + i * 100_000_000, [packer.make_can_msg("PCS_STATE", 1, values)])])
-    pcs = radar.vl["PCS_STATE"]
-    seen.append(bool(pcs["PCS_ALARM"] and pcs["POWER_UP"] == 0))
+    seen.append(cs.update(parsers).stockFcw)
   assert seen == [False, False, True] and radar.can_valid and not radar.bus_timeout
+  for tick in range(1, 51):
+    radar.update([(1_200_000_000 + tick * 10_000_000, [])])
+    assert cs.update(parsers).stockFcw == (tick < 50)
+
+
+def test_acc_target_track_ids_are_not_reused():
+  # the radar reuses its 6-bit TARGET_ID: 7, no target, 7 again and then 9 are three different tracks
+  radar = AccRadarInterface(structs.CarParams())
+  packer = CANPacker(RADAR_DBC)
+  ids = []
+  for k, (present, target_id) in enumerate([(True, 7)] * 3 + [(False, 7)] * 2 + [(True, 7)] * 3 + [(True, 9)] * 2):
+    for j in range(3):
+      i = 3 * k + j
+      ret = radar.update([(1_000_000_000 + i * 20_000_000, acc_frames(packer, i, 60000 * (k + 1), present=present, target_id=target_id))])
+      if ret is not None and not ret.errors.radarUnavailableTemporary:
+        ids.append(ret.points[0].trackId if ret.points else None)
+  a, b, c = ids[0], ids[5], ids[8]
+  assert ids == [a] * 3 + [None] * 2 + [b] * 3 + [c] * 2 and len({a, b, c}) == 3
+
+
+def test_acc_target_waits_for_the_cycles_own_position_frame():
+  # the clock advances but this cycle's ACC_TARGET_2 is missing: no report pairing the new target with the old position
+  radar = AccRadarInterface(structs.CarParams())
+  packer = CANPacker(RADAR_DBC)
+  for i in range(5):
+    radar.update([(1_000_000_000 + i * 20_000_000, acc_frames(packer, i, 60000 * (1 + i // 3), distance=40))])
+  # A leftover position from the preceding repeat cannot satisfy the new cycle.
+  previous_position = [f for f in acc_frames(packer, 5, 120000, distance=40) if f[0] == 0x237]
+  assert radar.update([(1_100_000_000, previous_position)]) is None
+  frames = [f for f in acc_frames(packer, 6, 180000, distance=20, target_id=9) if f[0] != 0x237]
+  first = radar.update([(1_120_000_000, frames)])
+  assert first is None or not first.points
+  ret = radar.update([(1_140_000_000, acc_frames(packer, 7, 180000, distance=20, target_id=9))])
+  (pt,) = ret.points
+  assert pt.dRel == pytest.approx(20)
