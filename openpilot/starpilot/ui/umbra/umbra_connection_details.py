@@ -81,26 +81,26 @@ def install():
     original_info(self)
     self.set_rect(rl.Rectangle(0, 0, 516, 214))
 
-  def account_paint(self, r):
-    card(rl.Rectangle(r.x, r.y, 253, 214))
-    card(rl.Rectangle(r.x + 261, r.y, 255, 214), secondary=True)
+  def account_paint(self, rect):
+    card(rl.Rectangle(rect.x, rect.y, 253, 214))
+    card(rl.Rectangle(rect.x + 261, rect.y, 255, 214), secondary=True)
     for i, (label, value, mark) in enumerate(
       (
         (self.title1.text, self.subtext1.text, self._provider_icon),
         (self.title2.text, self.subtext2.text, self._commacare_badge if self._show_commacare else None),
       )
     ):
-      x = r.x + 261 * i + 16
+      x = rect.x + 261 * i + 16
       if mark:
         scale = min(1, 40 / max(mark.width, mark.height))
-        rl.draw_texture_ex(mark, rl.Vector2(x, r.y + 17), 0, scale, rl.WHITE)
+        rl.draw_texture_ex(mark, rl.Vector2(x, rect.y + 17), 0, scale, rl.WHITE)
       else:
-        draw_label('account' if i == 0 else 'subscription status', x, r.y + 17, 35, ICON_PURPLE if not i else SECONDARY)
-      txt(label.capitalize(), x, r.y + 72, 21, SECONDARY if i else ICON_PURPLE, FontWeight.MEDIUM)
+        draw_label('account' if i == 0 else 'subscription status', x, rect.y + 17, 35, ICON_PURPLE if not i else SECONDARY)
+      txt(label.capitalize(), x, rect.y + 72, 21, SECONDARY if i else ICON_PURPLE, FontWeight.MEDIUM)
       if i == 0 and '@' in value:
         local, domain = value.rsplit('@', 1)
         value = local + '@\n' + domain
-      title(value, x, r.y + 108, 221, 90, 28, INK)
+      title(value, x, rect.y + 108, 221, 90, 28, INK)
 
   EXACT.update({'account': ('person', 'key'), 'subscription status': ('cloud', 'check')})
   prime.PairingInfoLayout.__init__ = account_info
@@ -125,20 +125,20 @@ def install():
 
   esim_ui.EsimUI.__init__ = init_sim
 
-  def scan(self, r):
+  def scan(self, rect):
     from openpilot.system.ui.lib.multilang import tr
 
-    rl.begin_scissor_mode(round(r.x), round(r.y), round(r.width), round(r.height))
+    rl.begin_scissor_mode(round(rect.x), round(rect.y), round(rect.width), round(rect.height))
     try:
-      self._camera_view._render(r)
+      self._camera_view._render(rect)
       if not self._camera_view.frame:
-        card(rl.Rectangle(r.x + 8, r.y + 9, r.width - 16, r.height - 20))
-        draw_label('read activation code', r.x + 22, r.y + 28, 42, ICON_PURPLE)
-        txt(tr('camera starting'), r.x + 24, r.y + 110, 35, INK)
+        card(rl.Rectangle(rect.x + 8, rect.y + 9, rect.width - 16, rect.height - 20))
+        draw_label('read activation code', rect.x + 22, rect.y + 28, 42, ICON_PURPLE)
+        txt(tr('camera starting'), rect.x + 24, rect.y + 110, 35, INK)
       else:
-        extent = min(145, r.height - 72)
-        left = r.x + (r.width - extent) / 2
-        top = r.y + 12
+        extent = min(145, rect.height - 72)
+        left = rect.x + (rect.width - extent) / 2
+        top = rect.y + 12
         for dx in (0, 1):
           for dy in (0, 1):
             x = left + extent * dx
@@ -146,14 +146,14 @@ def install():
             rl.draw_line_ex(rl.Vector2(x, y), rl.Vector2(x + (1 - 2 * dx) * 19, y), 3, SECONDARY)
             rl.draw_line_ex(rl.Vector2(x, y), rl.Vector2(x, y + (1 - 2 * dy) * 19), 3, SECONDARY)
         text = 'not an LPA code' if rl.get_time() < self._invalid_code_until else 'hold QR code to camera'
-        rl.draw_rectangle_rounded(rl.Rectangle(r.x + 63, r.y + r.height - 61, r.width - 126, 45), 0.55, 8, rl.Color(15, 13, 26, 235))
-        title(tr(text), r.x + 80, r.y + r.height - 51, r.width - 160, 33, 23, INK)
+        rl.draw_rectangle_rounded(rl.Rectangle(rect.x + 63, rect.y + rect.height - 61, rect.width - 126, 45), 0.55, 8, rl.Color(15, 13, 26, 235))
+        title(tr(text), rect.x + 80, rect.y + rect.height - 51, rect.width - 160, 33, 23, INK)
     finally:
       rl.end_scissor_mode()
 
   esim_ui.QRScannerDialog._render = scan
 
-  def installing(self, r):
+  def installing(self, rect, /):
     from .menu_theme import progress_bar
     from math import cos, tau
 

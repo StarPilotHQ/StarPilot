@@ -190,7 +190,8 @@ class UpdateProgress(NavWidget):
     }
     detail = verbs.get(stage, 'Preparing')
     percent = progress.get('percent')
-    percent = percent if type(percent) in (int, float) and 0 <= percent <= 100 else None
+    if not isinstance(percent, (int, float)) or type(percent) not in (int, float) or not 0 <= percent <= 100:
+      percent = None
     return 'Update accepted', detail + (f' · {percent:g}%' if percent is not None else '…'), percent, True
 
   def _render(self, rect):

@@ -115,8 +115,9 @@ def esim_pages():
 
   native = EsimUI.__init__
 
-  def setup(page, *args):
-    native(page, *args)
+  def setup(self, cellular_manager, profiles_enabled):
+    page = self
+    native(page, cellular_manager, profiles_enabled)
     horizontal_touch(page)
     sc = page._scroller
     sc._spacing, sc._pad, sc._snap_items = 20, 10, True
@@ -125,15 +126,15 @@ def esim_pages():
     page._add_profile_btn.set_rect(rl.Rectangle(0, 0, 516, 214))
 
   EsimUI.__init__ = setup
-  profile = EsimProfileButton.__init__
+  profile_init = EsimProfileButton.__init__
 
-  def create(b, *args):
-    profile(b, *args)
-    b.set_rect(rl.Rectangle(0, 0, 516, 214))
+  def create(self, profile, cellular_manager, profiles_enabled):
+    profile_init(self, profile, cellular_manager, profiles_enabled)
+    self.set_rect(rl.Rectangle(0, 0, 516, 214))
 
   EsimProfileButton.__init__ = create
 
-  def paint(b, r):
+  def paint(b, r, /):
     shade = SECONDARY if b.profile.enabled else ICON_PURPLE
     card(r, secondary=b.profile.enabled, pressed=b.is_pressed)
     draw_label('eSIM', r.x + 18, r.y + 17, 32, shade)
@@ -166,34 +167,34 @@ def esim_pages():
     page_lines(r, len(page._scroller.items), page._scroller.scroll_panel.get_offset())
 
   EsimUI._render = render
-  error = EsimErrorDialog.__init__
+  error_init = EsimErrorDialog.__init__
 
-  def prepare(page, message):
-    error(page, message)
-    page.BACK_TOUCH_AREA_PERCENTAGE = 0.13
-    page._scroll_panel = GuiScrollPanel2(horizontal=True)
-    page._scroll_panel.set_enabled(lambda: page.enabled and not page.is_dismissing)
-    page._nav_bar.set_rect(rl.Rectangle(0, 0, 70, 5))
-    page.error_lines = lines(message, 21, False, 473)
+  def prepare(self, error):
+    error_init(self, error)
+    self.BACK_TOUCH_AREA_PERCENTAGE = 0.13
+    self._scroll_panel = GuiScrollPanel2(horizontal=True)
+    self._scroll_panel.set_enabled(lambda: self.enabled and not self.is_dismissing)
+    self._nav_bar.set_rect(rl.Rectangle(0, 0, 70, 5))
+    self.error_lines = lines(error, 21, False, 473)
 
-  def show_error(page, r):
-    count = max(1, (len(page.error_lines) + 4) // 5)
-    offset = page._scroll_panel.update(r, r.width * count, snap_points=[-r.width * i for i in range(count)])
-    offset = max(-(count - 1) * r.width, min(0, offset))
+  def show_error(self, rect):
+    count = max(1, (len(self.error_lines) + 4) // 5)
+    offset = self._scroll_panel.update(rect, rect.width * count, snap_points=[-rect.width * i for i in range(count)])
+    offset = max(-(count - 1) * rect.width, min(0, offset))
     for i in range(count):
-      x = r.x + r.width * i + offset + 9
-      if x + r.width < 0 or x >= r.x + r.width:
+      x = rect.x + rect.width * i + offset + 9
+      if x + rect.width < 0 or x >= rect.x + rect.width:
         continue
-      card(rl.Rectangle(x, r.y + 8, r.width - 18, 215))
-      draw_label('eSIM', x + 17, r.y + 26, 30, ICON_PURPLE)
-      text('eSIM error', x + 61, r.y + 24, 27, INK, FontWeight.BOLD)
-      for n, line in enumerate(page.error_lines[i * 5 : i * 5 + 5]):
-        text(line, x + 18, r.y + 75 + n * 26, 21, MUTED, FontWeight.MEDIUM)
-    page_lines(r, count, offset)
+      card(rl.Rectangle(x, rect.y + 8, rect.width - 18, 215))
+      draw_label('eSIM', x + 17, rect.y + 26, 30, ICON_PURPLE)
+      text('eSIM error', x + 61, rect.y + 24, 27, INK, FontWeight.BOLD)
+      for n, line in enumerate(self.error_lines[i * 5 : i * 5 + 5]):
+        text(line, x + 18, rect.y + 75 + n * 26, 21, MUTED, FontWeight.MEDIUM)
+    page_lines(rect, count, offset)
 
   EsimErrorDialog.__init__ = prepare
   EsimErrorDialog._render = show_error
-  EsimErrorDialog._back_enabled = lambda page: True
+  EsimErrorDialog._back_enabled = lambda self: True
 
 
 def network_settings():
@@ -203,7 +204,8 @@ def network_settings():
 
   old = NetworkLayoutMici.__init__
 
-  def setup(page):
+  def setup(self):
+    page = self
     old(page)
     page._nav_bar.set_rect(rl.Rectangle(0, 0, 70, 5))
     four_quadrants(page)
@@ -277,8 +279,8 @@ def install():
   init = WifiUIMici.__init__
   update = WifiUIMici._update_buttons
 
-  def create(self, manager):
-    init(self, manager)
+  def create(self, wifi_manager):
+    init(self, wifi_manager)
     self._nav_bar.set_rect(rl.Rectangle(0, 0, 70, 5))
     four_quadrants(self)
 

@@ -57,7 +57,7 @@ class TestCurveRuntime(unittest.TestCase):
       cruise = 20.0 + (5 / 3.6 if n >= 26 else 0.0)
       result = rt.step(frame(n, profile=profile, cruise_mps=cruise, ego_mps=20.0, measured_curvature=0.0))
       self.assertFalse(rt.cruise_lag)
-      if n >= 26 and rt.filter.target < cruise - 0.5:
+      if n >= 26 and rt.filter.target is not None and rt.filter.target < cruise - 0.5:
         self.assertEqual(result.ceiling_mps, rt.filter.target)
 
   def test_stale_frames_restart_clear_road_wait(self):

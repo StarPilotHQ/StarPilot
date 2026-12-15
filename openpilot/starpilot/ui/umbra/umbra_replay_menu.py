@@ -74,7 +74,7 @@ def compact_cards(self):
       b.set_enabled(row.available and not self.controller.busy)
       b.set_click_callback(lambda: self._action(FeatureUiAction('action', row=row)))
 
-    def paint(rect):
+    def paint(rect, /):
       x, y = rect.x, rect.y
       card(rect, secondary=False, pressed=b.is_pressed)
       sign('route', x + 13, y + 24, 34, ICON_PURPLE if action else MUTED)

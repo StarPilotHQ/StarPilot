@@ -270,8 +270,8 @@ def install():
   if getattr(VehicleCompact, 'umbra_layout_installed', False):
     return
   VehicleCompact.umbra_layout_installed = True
-  VehicleCompact._render = lambda self, r: deck(self, r)
-  DeveloperLayoutMici._render = lambda self, r: deck(self, r, True)
+  VehicleCompact._render = lambda self, rect: deck(self, rect)
+  DeveloperLayoutMici._render = lambda self, rect: deck(self, rect, True)
   for method in ('_open_makes', '_open_models'):
     original = getattr(VehicleCompact, method)
 

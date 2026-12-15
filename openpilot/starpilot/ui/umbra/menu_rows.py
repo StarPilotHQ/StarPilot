@@ -261,8 +261,8 @@ def install_rows():
 
   overview = model.ModelsCompact._overview
 
-  def overview_cards(owner, page, state, data):
-    cards = overview(owner, page, state, data)
+  def overview_cards(self, page, state, data):
+    cards = overview(self, page, state, data)
     by_title = {c.text: c for c in cards if type(c) is BigButton}
     first = [by_title[k] for k in ('active small', 'active big', 'all models') if k in by_title]
     if len(first) != 3:
@@ -290,8 +290,8 @@ def install_rows():
 
   details = model.ModelsCompact._details
 
-  def detail_cards(owner, page, data):
-    cards = details(owner, page, data)
+  def detail_cards(self, page, data):
+    cards = details(self, page, data)
     current = (data.get('downloadProgress') or {}).get('model') or data.get('modelToDownload')
     selected = next((m for m in data['models'] if m['value'] == page.model_id), None)
     primary = next((c for c in cards if c.text in ('download model', 'set active small', 'set active big')), None)
@@ -312,7 +312,7 @@ def install_rows():
   model.ModelsCompact._details = detail_cards
   catalog = model.ModelsCompact._catalog
 
-  def library(owner, page, data):
+  def library(self, page, data):
     from .model_family import configure
 
     def decorate(cards):
@@ -326,19 +326,19 @@ def install_rows():
       return cards
 
     if page.profile:
-      return decorate(catalog(owner, page, data))
+      return decorate(catalog(self, page, data))
     query = getattr(page, 'search', '')
     filtered = data
     if query:
       filtered = data | {'models': [m for m in data['models'] if query.casefold() in m['label'].casefold() or query.casefold() in m['value'].casefold()]}
-    header, sort, *choices = decorate(catalog(owner, page, filtered))
+    header, sort, *choices = decorate(catalog(self, page, filtered))
     search = BigButton('Find model', query or 'All models')
 
     def apply(text):
       if gui_app.get_active_widget() is not page:
         return
       page.search = text.strip()
-      owner._populate(page, owner.session.model_snapshot(), owner._snapshot())
+      self._populate(page, self.session.model_snapshot(), self._snapshot())
       page._scroller.scroll_panel.set_offset(0)
 
     search.set_click_callback(lambda: gui_app.push_widget(BigInputDialog('Find a model', query, minimum_length=0, confirm_callback=apply)))

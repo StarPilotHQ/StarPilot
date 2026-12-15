@@ -178,7 +178,7 @@ def install():
 
   BigConfirmationDialog.__init__ = confirm
   BigConfirmationDialog._render = draw_confirmation
-  BigDialog._render = lambda self, rect: reading_sheet(self, self._card.text or 'Message', self._card.value, self._card._txt_icon)
+  BigDialog._render = lambda self, rect, /: reading_sheet(self, self._card.text or 'Message', self._card.value, self._card._txt_icon)
   init_description = SettingDescriptionDialog.__init__
 
   def description(self, title, description, icon=None):

@@ -1,5 +1,10 @@
 name: Panda MISRA candidate qualification
 on:
+  push:
+    branches: [testing]
+    paths:
+    - .github/workflows/panda-misra-candidate.yaml
+    - tools/ci/qualification/panda_misra.patch
   workflow_dispatch:
 permissions:
   contents: read

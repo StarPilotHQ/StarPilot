@@ -18,12 +18,12 @@ def install():
   populate = ModelsCompact._populate
   render = _ModelsPage._render
 
-  def setup(owner, page, state, data):
+  def setup(self, page, state, data=None):
     page.catalog_rows = ()
     page.live_cards = {}
     page.make_card = None
     page.library_tools = None
-    populate(owner, page, state, data)
+    populate(self, page, state, data)
     if page.catalog_rows and page.profile:
       build_pages(page)
       return
@@ -42,7 +42,7 @@ def install():
         card(rect, secondary=label == 'Find', pressed=b.is_pressed)
         draw_label(icon, rect.x + 9, rect.y + 8, 23, SECONDARY if label == 'Find' else ICON_PURPLE)
         write(label, rect.x + 42, rect.y + 9, 22, FontWeight.BOLD, INK)
-        desc = (page.search if getattr(page, 'search', '') else 'All models') if label == 'Find' else owner.SORTS[page.sort_mode].capitalize()
+        desc = (page.search if getattr(page, 'search', '') else 'All models') if label == 'Find' else self.SORTS[page.sort_mode].capitalize()
         parts = lines(desc, 16, False, 114)
         write(parts[0], rect.x + 10, rect.y + 41, 16, FontWeight.MEDIUM, INK)
 
@@ -159,18 +159,18 @@ def install():
     deck = page.list._scroller
     page_lines(rect, len(deck.items), deck.scroll_panel.get_offset())
 
-  def draw(page, rect):
-    if getattr(page, "catalog_rows", ()) and page.profile:
-      return results(page, rect)
-    if not getattr(page, 'library_tools', None):
-      return render(page, rect)
+  def draw(self, rect):
+    if getattr(self, "catalog_rows", ()) and self.profile:
+      return results(self, rect)
+    if not getattr(self, 'library_tools', None):
+      return render(self, rect)
     x, y = round(rect.x), round(rect.y)
     write('Library', x + 12, y + 13, 28, FontWeight.BOLD, INK)
-    write((f'{page.library_matches} found' if getattr(page, 'search', '') else f'{page.library_count} models'), x + 13, y + 47, 18, FontWeight.MEDIUM, MUTED)
-    for i, b in enumerate(page.library_tools):
+    write((f'{self.library_matches} found' if getattr(self, 'search', '') else f'{self.library_count} models'), x + 13, y + 47, 18, FontWeight.MEDIUM, MUTED)
+    for i, b in enumerate(self.library_tools):
       b.set_parent_rect(rect)
       b.render(rl.Rectangle(x + 10, y + 77 + i * 78, 132, 72))
-    results(page, rl.Rectangle(x + 147, y, 389, 240))
+    results(self, rl.Rectangle(x + 147, y, 389, 240))
 
   _ModelsPage.prepare_catalog = prepare_catalog
   ModelsCompact._populate = setup

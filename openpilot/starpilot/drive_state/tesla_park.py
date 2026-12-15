@@ -44,7 +44,7 @@ class TeslaParkOffroad:
     self.autopark_stamp = 0
 
   def _entry_ready(self):
-    from capnp import KjException
+    from capnp.lib.capnp import KjException
     from openpilot.cereal import messaging
     from opendbc.car.structs import car
 

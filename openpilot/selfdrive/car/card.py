@@ -61,8 +61,7 @@ from openpilot.starpilot.conditional_mode.manual import Button, ButtonTracker, I
 from openpilot.starpilot.longitudinal.ioniq6_start import eligible as ioniq6_long_eligible
 from opendbc.car.gm.aol import qualified_gm
 from openpilot.starpilot.aol.vehicle import native_bootstrap_supported
-from opendbc.car.gm.values import CAR as GM_CAR, GMFlags, is_volt_ascm_longitudinal, is_volt_sdgm_profile, is_bolt_present_no_acc_pedal_profile
-from opendbc.car.gm.lateral import lane_centering_supported as gm_lane_centering_supported
+from opendbc.car.gm.values import is_bolt_present_no_acc_pedal_profile
 from opendbc.car.gm.ordinary_cc import control_transport_required as gm_cc_transport_required
 from opendbc.car.gm.values import is_volt_cc_longitudinal
 from openpilot.starpilot.curve_speed.status import observation as curve_observation
@@ -80,7 +79,7 @@ from openpilot.starpilot.vehicle_selection import startup_candidate
 from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
 from openpilot.starpilot.controller_extensions import configure_controller, observe_controller_can, order_controller_can
 from openpilot.starpilot.car.tesla import preap_card
-from openpilot.starpilot.vehicle_startup import VehicleStartupOwner
+from openpilot.starpilot.vehicle_startup import VehicleKeepalive, VehicleStartupOwner
 from openpilot.starpilot.controllers.wheel_actions import LIFETIME_NS as WHEEL_ACTION_MAX_AGE_NS, WheelPublisher, key_for
 from openpilot.starpilot.controllers.cruise_action import CruiseActionConsumer, eligible as cruise_action_eligible
 from openpilot.starpilot.controllers.mode_actions import TOGGLE_AOL_KIND, ModeActionOwner
@@ -105,7 +104,7 @@ def alpha_long_requested(params, *, is_release: bool, openpilot_enabled: bool = 
   return openpilot_enabled and not is_release and params.get_bool("AlphaLongitudinalEnabled")
 
 
-class Car:
+class Car(VehicleKeepalive):
   CI: CarInterfaceBase
   RI: RadarInterfaceBase
   CP: car.CarParams
@@ -1442,53 +1441,6 @@ class Car:
       }
       self.pm.send('slcCruiseEvent', event)
 
-  def ioniq6_post_handoff_sources_current(self):
-    """A parser's invalid grace is not proof of post-transaction warmup."""
-    from opendbc.can.parser import MAX_BAD_COUNTER
-    floor = getattr(self, 'ioniq6_handoff_source_floor_ns', 0)
-    if floor <= 0:
-      return False
-    now = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
-    sources = [source for parser in self.CI.can_parsers.values()
-               for source in parser.message_states.values() if not source.ignore_alive]
-    return bool(sources) and all(
-      source.timestamps and floor < source.timestamps[-1] <= now and
-      now - source.timestamps[-1] <= source.timeout_threshold and source.counter_fail < MAX_BAD_COUNTER
-      for source in sources)
-
-  def observe_ioniq6_long_authority(self, can_list, CS):
-    if getattr(self, 'ioniq6_long_selected', False) and self.ioniq6_long_lost:
-      CS.canValid = False
-      return
-    if not self.ioniq6_long_prearmed:
-      return
-    CAN = self.CI.CC.CAN
-    if any((src == CAN.ECAN and address in (0x1A0, 0x1BA, 0x1E5)) or (src == CAN.ACAN and address == 0x100)
-           for _, packet in can_list for address, _, src in packet):
-      self.ioniq6_long_lost = True
-    if self.ioniq6_host_warmed:
-      if not CS.canValid:
-        self.ioniq6_long_lost = True
-    elif CS.canValid and self.ioniq6_post_handoff_sources_current():
-      self.ioniq6_host_warmed = True
-    if self.ioniq6_long_lost:
-      CS.canValid = False
-      if self.ioniq6_keepalive is not None:
-        self.ioniq6_keepalive.stop()
-
-  def ioniq6_startup_keepalive(self):
-    return bool(getattr(self, 'ioniq6_long_prearmed', False) and not self.ioniq6_long_lost)
-
-  def ioniq6_panda_matches(self):
-    panda_states = self.sm['pandaStates']
-    return bool(
-      self.sm.valid['pandaStates'] and self.sm.alive['pandaStates'] and
-      len(panda_states) == len(self.CP.safetyConfigs) and
-      all(ps.safetyModel == config.safetyModel and ps.safetyParam == config.safetyParam and
-          ps.alternativeExperience == self.CP.alternativeExperience and not ps.safetyRxChecksInvalid
-          for ps, config in zip(panda_states, self.CP.safetyConfigs, strict=False))
-    )
-
   ioniq6_panda_diagnostic_ready = ioniq6_panda_diagnostic_ready
 
   def update_vehicle_state_context(self, state):
@@ -1648,75 +1600,6 @@ class Car:
     if curve is not None and curve.applied and curve.controlling and after_ns < state.curve.modelMonoTime:
       return curve.ceiling_mps
     return None
-
-  def gm_startup_keepalive(self):
-    # Every GM EPS needs a continuous neutral stream after the camera relay opens,
-    # including while the host is still initializing and the vehicle is in reverse.
-    return (getattr(getattr(self, 'CP', None), 'brand', None) == 'gm' and not self.CP.passive)
-
-  def volt_sdgm_startup_keepalive(self):
-    if getattr(getattr(self, 'CP', None), 'brand', None) != 'gm':
-      return False
-    return (is_volt_sdgm_profile(self.CP, longitudinal=True) and self.CP.safetyConfigs[0].safetyParam == 0x5007)
-
-  def volt_startup_keepalive(self):
-    if getattr(getattr(self, 'CP', None), 'brand', None) != 'gm':
-      return False
-    return (self.volt_sdgm_startup_keepalive() or
-            self.CP.alternativeExperience == 32 and not self.CP.flags & GMFlags.PEDAL_LONG and
-            (is_volt_ascm_longitudinal(self.CP) or
-             self.CP.carFingerprint == GM_CAR.CHEVROLET_VOLT_ASCM and self.CP.pcmCruise and
-             not self.CP.openpilotLongitudinalControl and gm_lane_centering_supported(self.CP)))
-
-  def ev6_startup_keepalive(self):
-    from opendbc.car.hyundai.ev6_startup import EV6Startup, required
-    from opendbc.car.hyundai.ecu_startup import Outcome
-    owner = getattr(getattr(self, 'vehicle_startup', None), 'owner', None)
-    return (isinstance(owner, EV6Startup) and owner.outcome in (Outcome.PENDING, Outcome.SENT_UNCONFIRMED) and
-            owner.ready and owner.published and owner.ci is self.CI and not owner.closed and
-            required(self.CP))
-
-  def classic_startup_keepalive(self):
-    from opendbc.car.hyundai.g90_startup import G90Startup
-    from opendbc.car.hyundai.classic_long_aol import qualified
-    from opendbc.car.hyundai.legacy_long_aol import qualified as legacy_qualified
-    from opendbc.car.hyundai.ecu_startup import Outcome
-    owner = getattr(getattr(self, 'vehicle_startup', None), 'owner', None)
-    return (isinstance(owner, G90Startup) and owner.outcome in (Outcome.PENDING, Outcome.SENT_UNCONFIRMED) and
-            owner.ready and owner.published and owner.ci is self.CI and not owner.closed and
-            (qualified(self.CP) or legacy_qualified(self.CP)))
-
-  def torque_ev_startup_keepalive(self):
-    from opendbc.car.hyundai.torque_ev_startup import TorqueEVStartup, required
-    from opendbc.car.hyundai.ecu_startup import Outcome
-    owner = getattr(getattr(self, 'vehicle_startup', None), 'owner', None)
-    from opendbc.car.hyundai.generic_hda2_startup import GenericHDA2Startup, deferred_long
-    return (isinstance(owner, (TorqueEVStartup, GenericHDA2Startup)) and owner.outcome in (Outcome.PENDING, Outcome.SENT_UNCONFIRMED) and
-            owner.ready and owner.published and owner.ci is self.CI and not owner.closed and
-            (required(self.CP) or (isinstance(owner, GenericHDA2Startup) and deferred_long(self.CP))))
-
-  def mixed_startup_keepalive(self):
-    from opendbc.car.hyundai.blended_longitudinal import BlendedStartup
-    owner = getattr(getattr(self, 'vehicle_startup', None), 'owner', None)
-    from opendbc.car.hyundai.ioniq5pe_startup import PEPendingStartup
-    return (isinstance(owner, (BlendedStartup, PEPendingStartup)) and owner.owner.published and not owner.closed and
-            (owner.pending_target or owner.owner.active()))
-
-  def prepare_pe_restoration(self):
-    from opendbc.car.hyundai.ioniq5pe_startup import PEPendingStartup
-    owner = getattr(getattr(self, 'vehicle_startup', None), 'owner', None)
-    if not isinstance(owner, PEPendingStartup) or not (owner.session_attempted or owner.takeover_attempted) or owner.restored:
-      return True
-    owner.quiesce()
-
-
-    self.params.put_bool('ControlsReady', False)
-    deadline = time.monotonic() + 1.
-    while time.monotonic() < deadline:
-      if self.startup_diagnostic_admission():
-        return True
-      time.sleep(.01)
-    return False
 
   def controls_update(self, CS: car.CarState, CC: car.CarControl, *, initialize_only=False):
     """control update loop, driven by carControl"""

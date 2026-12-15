@@ -155,8 +155,8 @@ def design(label):
   base = re.sub(r' [−+\-]$', '', key)
   if base in EXACT:
     return EXACT[base]
-  if re.match(r'^\d+.*mph', key):
-    return 'speed', '#' + re.match(r'^\d+', key)[0]
+  if speed := re.match(r'^(\d+).*mph', key):
+    return 'speed', '#' + speed[1]
   words = re.findall(r'[a-z]+|[0-9]+', key)
   noun = shape(key)
   qualifier = next(

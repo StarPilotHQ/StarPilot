@@ -95,7 +95,10 @@ class StarMiciMainLayout(MiciMainLayout):
     )
 
   def poll_home_ignition(self, ignition: bool) -> None:
-    self._home_layout.update_home_ignition(ignition)
+    from openpilot.starpilot.ui.runtime_shell_page import StarShellPage
+
+    if isinstance(self._home_layout, StarShellPage):
+      self._home_layout.update_home_ignition(ignition)
 
   def _handle_transitions(self):
     from openpilot.starpilot.ui import runtime_app as runtime
@@ -193,7 +196,7 @@ class StarMiciMainLayout(MiciMainLayout):
         panel._scroller.add_widgets([DisplayCompact(self.star).entry_button(), replay_entry(self.star)])
       self._compact_panels[destination] = panel
     runtime.gui_app.push_widget(panel)
-    if shortcut == 'wifi':
+    if shortcut == 'wifi' and isinstance(panel, NetworkLayoutMici):
       runtime.gui_app.push_widget(panel._wifi_ui)
     elif shortcut == 'privacy' and hasattr(panel, 'controls'):
       from openpilot.starpilot.ui.umbra.settings import filter_preferences

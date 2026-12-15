@@ -51,7 +51,7 @@ def install():
   install_extra_glyphs()
   native_button = BigButton._render
 
-  def button(self, rect):
+  def button(self, rect, /):
     if isinstance(self, BigPillButton):
       return native_button(self, rect)
     if self.text and type(self)._draw_content is BigButton._draw_content:
@@ -67,7 +67,7 @@ def install():
 
   BigButton._render = button
 
-  def grey(self, rect):
+  def grey(self, rect, /):
     if self.text:
       sync_icon(self)
     rl.draw_rectangle_rounded(self.rect, 0.22, 8, LOW)
@@ -88,7 +88,7 @@ def install():
   for cls in (Key, IconKey):
     original = cls._render
 
-    def key(self, rect, paint=original):
+    def key(self, rect, /, paint=original):
       r = self.rect
       cx, cy = r.x + r.width / 2, r.y + r.height / 2
       size = min(40, max(28, self._get_font_size() + 4))
@@ -110,7 +110,7 @@ def install():
 
   original_wifi = WifiButton._draw_content
 
-  def wifi(self, y):
+  def wifi(self, btn_y):
     from openpilot.system.ui.lib.text_measure import measure_text_cached
     from openpilot.system.ui.lib.application import FontWeight
 
@@ -120,14 +120,14 @@ def install():
         size -= 1
       self._label.set_font_size(size)
       self._fit_ssid = self.text
-    original_wifi(self, y)
+    original_wifi(self, btn_y)
 
   WifiButton._draw_content = wifi
   from openpilot.selfdrive.ui.mici.widgets.button import BigCircleButton
 
   circle = BigCircleButton._render
 
-  def circle_tile(self, rect):
+  def circle_tile(self, rect, /):
     if self._red:
       return circle(self, rect)
     scale = self._scale_filter.update(0.96 if self.is_pressed else 1)
@@ -142,8 +142,8 @@ def install():
   BigCircleButton._render = circle_tile
   wifi_init = WifiButton.__init__
 
-  def init_wifi(self, *args):
-    wifi_init(self, *args)
+  def init_wifi(self, network, wifi_manager):
+    wifi_init(self, network, wifi_manager)
     from openpilot.system.ui.lib.application import FontWeight
     from .menu_rows import lines
 

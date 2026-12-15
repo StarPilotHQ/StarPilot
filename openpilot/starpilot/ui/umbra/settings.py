@@ -73,10 +73,10 @@ def install():
   ICONS.update({'Widgets': 'Visuals', 'Navigation': 'Driving Model', 'Camera': 'Device', 'Border alerts': 'Toggles'})
   open_visual = AppearanceCompact.open
 
-  def visuals(owner, page_name='appearance'):
+  def visuals(self, page_name='appearance'):
     if page_name != 'appearance':
-      return open_visual(owner, page_name)
-    child = cls(owner.session)
+      return open_visual(self, page_name)
+    child = cls(self.session)
     child.folder = 'Visual groups'
     module.gui_app.push_widget(child)
 
@@ -94,10 +94,10 @@ def install():
   cls.__init__ = init_settings
   open_feature = FeatureSettingsCompact.open
 
-  def open_features(owner, page_name):
+  def open_features(self, page_name):
     if page_name != FeaturePage.HUB:
-      return open_feature(owner, page_name)
-    child = cls(owner.session)
+      return open_feature(self, page_name)
+    child = cls(self.session)
     child.folder = 'Control groups'
     module.gui_app.push_widget(child)
 
@@ -244,7 +244,7 @@ def install():
       rl.draw_rectangle(x, y + 191, 536, 49, rl.BLACK)
       self.session.fonts.draw(self.session.notice, FontRole.MEDIUM, 20, x + 10, y + 197)
 
-  def press(self, pos):
+  def press(self, mouse_pos):
     state = self.session._settings_press_snapshot().settings
     self.umbra_press = None
     if state != getattr(self, "displayed", state):
@@ -253,14 +253,14 @@ def install():
     self.drag_anchor = progress_at(self, k)
     self.drag_page = self.drag_anchor if self.drag_anchor != k else None
     self.motion = None
-    self.umbra_press = (pos.x - self.rect.x, pos.y - self.rect.y, state)
+    self.umbra_press = (mouse_pos.x - self.rect.x, mouse_pos.y - self.rect.y, state)
 
-  def release(self, pos):
+  def release(self, mouse_pos):
     start = getattr(self, 'umbra_press', None)
     self.umbra_press = None
     if start is None or getattr(self, "motion", None) or self.is_dismissing:
       return
-    x, y = pos.x - self.rect.x, pos.y - self.rect.y
+    x, y = mouse_pos.x - self.rect.x, mouse_pos.y - self.rect.y
     px, py, state = start
     if self.session._settings_gesture_snapshot() is None or self.is_dismissing or abs(y - py) > max(40, abs(x - px) * 0.7):
       transition(self, location(self)[1])
@@ -315,18 +315,18 @@ def install():
 
   cls._render, cls._handle_mouse_press, cls._handle_mouse_release = render, press, release
 
-  def event(self, e):
-    NavWidget._handle_mouse_event(self, e)
+  def event(self, mouse_event):
+    NavWidget._handle_mouse_event(self, mouse_event)
     start = getattr(self, 'umbra_press', None)
     if start is None:
       return
     px, py, state = start
-    x, y = e.pos.x - self.rect.x, e.pos.y - self.rect.y
+    x, y = mouse_event.pos.x - self.rect.x, mouse_event.pos.y - self.rect.y
     name, k = location(self)
-    if e.left_released and not (0 <= x < 536 and 0 <= y < 240):
+    if mouse_event.left_released and not (0 <= x < 536 and 0 <= y < 240):
       self.umbra_press = None
       transition(self, k)
-    elif e.left_down and not e.left_pressed and not self._dragging_down:
+    elif mouse_event.left_down and not mouse_event.left_pressed and not self._dragging_down:
       dx = x - px
       if abs(dx) > max(8, abs(y - py)) or getattr(self, 'drag_page', None) is not None:
         self.drag_page = max(0, min(pages(name, state) - 1, self.drag_anchor - dx / 536))

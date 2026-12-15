@@ -63,7 +63,11 @@ def browser(label='replay'):
   from libdatachannel import Configuration, PeerConnection
   pc = PeerConnection(Configuration())
   gathered, opened, messages = threading.Event(), threading.Event(), queue.Queue()
-  pc.on_gathering_state_change(lambda state: state == PeerConnection.GatheringState.Complete and gathered.set())
+  def on_gathering(state):
+    if state == PeerConnection.GatheringState.Complete:
+      gathered.set()
+
+  pc.on_gathering_state_change(on_gathering)
   channel = pc.create_data_channel(label)
   channel.on_open(opened.set)
   channel.on_message(messages.put)

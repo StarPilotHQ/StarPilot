@@ -267,7 +267,7 @@ class DetectorProposal:
   confidence: float
   class_id: int
   bbox: tuple[int, int, int, int]
-  speed_limit_mph: int = 0
+  speed_limit_mph: int | None = 0
 
 @dataclass(frozen=True)
 class HistoryEntry:
