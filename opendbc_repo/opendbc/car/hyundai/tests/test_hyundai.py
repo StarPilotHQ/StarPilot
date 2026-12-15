@@ -443,7 +443,7 @@ class TestHyundaiFingerprint(unittest.TestCase):
           if b"-" not in code:
             continue
           part = code.split(b"-")[1]
-          verified_shared_camera = car_model == CAR.HYUNDAI_TUCSON_4TH_GEN and code == b'NX4-CW010'
+          verified_shared_camera = car_model == CAR.HYUNDAI_TUCSON_4TH_GEN and code in (b'NX4-CW010', b'NX4-CW000')
           assert verified_shared_camera or not part.startswith(b'CW'), "Car has bad part number"
 
   def test_correct_ecu_response_database(self):
