@@ -52,7 +52,8 @@ def ordinary_axis_request_allowed(cp, state):
 
 def _long_withdrawal_ready(cp, state, *, allow_gas=False, allow_temporary_steering=False):
   return bool(modern_aol_qualified(cp, marked_only=True) and cp.openpilotLongitudinalControl and
-    state.canValid and not state.canTimeout and not (state.steerFaultTemporary and not allow_temporary_steering or state.steerFaultPermanent or state.steeringDisengage or
+    state.canValid and not state.canTimeout and
+    not (state.steerFaultTemporary and not allow_temporary_steering or state.steerFaultPermanent or state.steeringDisengage or
       state.accFaulted or state.doorOpen or state.seatbeltUnlatched or state.vehicleSensorsInvalid or state.regenBraking) and
     (not state.gasPressed or allow_gas and not state.brakePressed) and
     state.gearShifter == structs.CarState.GearShifter.drive and
@@ -136,19 +137,22 @@ def early_native_long_withdrawal_supported(cp):
 PEDAL_COMPANION_MAX_SKEW_NS = 100_000_000
 
 
-def pedal_lateral_only(cp, sm, car_state):
+def pedal_lateral_only(cp, sm, car_state, car_state_ns=0):
   """Pre-AP pedal: a single stalk pull while engaged gives lateral only (NAP `_handle_double_pull`), and the panda
   disarms pedal LONG on the same pull (`tesla_preap_pedal_long_armed`). card then publishes cruise still on with pedal
   LONG off. That is the driver's choice, not a lost permission: selfdrived must stop wanting LONG and keep lateral,
   instead of seeing the panda's LONG denial as controlsMismatch (route 00000014, 2026-12-08, 352 s).
-  A double pull re-arms both sides and pedalLongActive comes back."""
+  A double pull re-arms both sides and pedalLongActive comes back.
+  car_state_ns is the carState logMonoTime selfdrived tracks itself: carState reaches selfdrived on its own socket,
+  not through the SubMaster, so sm.logMonoTime has no carState entry."""
   try:
     if not early_native_long_withdrawal_supported(cp) or not car_state.cruiseState.enabled:
       return False
     if not (sm.valid['starpilotCarState'] and sm.alive['starpilotCarState']):
       return False
     status = sm['starpilotCarState']
-    if abs(int(status.sourceCarStateMonoTime) - int(sm.logMonoTime['carState'])) > PEDAL_COMPANION_MAX_SKEW_NS:
+    source_ns = int(car_state_ns)
+    if source_ns <= 0 or abs(int(status.sourceCarStateMonoTime) - source_ns) > PEDAL_COMPANION_MAX_SKEW_NS:
       return False
     return not status.pedalLongActive
   except (AttributeError, KeyError, TypeError, ValueError):
