@@ -1254,3 +1254,17 @@ def test_the_edge_lane_fill_waits_for_the_map_to_be_hidden():
   view._map_vis = 1.0
   (left, _), _ = view._road_pair(scene)
   assert np.allclose(left, -1.9), 'with the map shown the lane lines still set the fill'
+
+
+def test_the_map_street_is_the_road_only_while_it_is_matched_and_the_car_is_slow():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer
+  view = BirdsEyeRenderer(text=SimpleNamespace(measure=lambda text, size: (10.0, 10.0), draw=lambda *args: None))
+  view.ingest(_model(), None, SimpleNamespace(steeringAngleDeg=0.0, leftBlinker=False, rightBlinker=False, vEgo=8.0))
+  view._map_locked, view._map_vis, view._align_source = True, 1.0, 'camera'
+  assert view._street_base(view.scene)
+  view._align_source = 'gps'
+  assert not view._street_base(view.scene), 'a guess is not a match'
+  view._align_source, view._map_vis = 'camera', 0.5
+  assert not view._street_base(view.scene), 'still fading in'
+  view._map_vis, view.scene.v_ego = 1.0, 25.0
+  assert not view._street_base(view.scene), 'fast roads keep the model road'

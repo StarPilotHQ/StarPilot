@@ -301,7 +301,7 @@ NAV_BENDS = {'straight': 0.0, 'slightright': 0.6, 'right': 1.35, 'sharpright': 2
              'slightleft': -0.6, 'left': -1.35, 'sharpleft': -2.2}  # rad, right-positive
 NAV_NO_ARROW = {'arrive', 'depart', 'notification', 'new name', 'continue'}
 MAP_FILL = {0: (54, 57, 66), 1: (54, 57, 66), 2: (54, 57, 66), 3: (54, 57, 66), 4: (34, 37, 45)}       # the map's roads: the same asphalt as the model's
-MAP_EDGE = {0: (67, 71, 81), 1: (56, 60, 70), 2: (48, 51, 60), 3: (53, 57, 67), 4: (34, 37, 45)}  # curbs, by class
+MAP_EDGE = {0: (67, 71, 81), 1: (56, 60, 70), 2: MAP_FILL[2], 3: (53, 57, 67), 4: (34, 37, 45)}  # curbs, by class
 MAP_EDGE_WIDTH = 0.22         # m of curb each side of a map road
 MAP_EDGE_KEY = 10             # layer key offset: road class + this is that class's curb layer
 MAP_ALPHA = 255
@@ -900,7 +900,7 @@ def _junction_keys(anchor) -> set:
 def _map_cells(anchor) -> MapCells:
   """Every map line as a ribbon of its class's width, cut into MAP_CELL pieces. Each cell's lines of one class are
   joined by degenerate triangles into one strip, so a cell costs one draw call per class."""
-  from openpilot.starpilot.ui.birds_eye_map import WIDTHS
+  from openpilot.starpilot.ui.birds_eye_map import STREET, WIDTHS
   pins = _junction_keys(anchor)
   pieces: dict[tuple[int, int], dict[int, list]] = {}
   for road_class, line in anchor.lines:
@@ -908,7 +908,7 @@ def _map_cells(anchor) -> MapCells:
     # The ribbon is built on the whole line and then cut, so pieces meet edge to edge on curves.
     half = WIDTHS.get(road_class, 4.0) / 2
     left, right = _ribbon(dense, half)
-    edge_left, edge_right = _ribbon(dense, half + MAP_EDGE_WIDTH)
+    edge_left, edge_right = _ribbon(dense, half + (bef.SHOULDER if road_class == STREET else MAP_EDGE_WIDTH))
     for lo, hi in _cuts(dense, MAP_CELL):
       cell = tuple(np.floor(dense[lo:hi].mean(axis=0) / MAP_CELL).astype(int).tolist())
       pieces.setdefault(cell, {}).setdefault(road_class, []).append((dense[lo:hi], left[lo:hi], right[lo:hi]))
@@ -2568,7 +2568,7 @@ class BirdsEyeRenderer(Widget):
                *scene.lane_ystds, *scene.edge_ystds), (reach, share, self._road_shoulder, self._fill_width, self._fill_amount))
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
            scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None,
-           self._map_vis > 0.0, *eased, share)
+           self._map_vis > 0.0, self._street_base(scene), *eased, share)
     def build():
       self._road_shown = ((scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds),
                           len(scene.lanes), len(scene.edges), len(scene.lane_ystds), self.clock())
@@ -2686,6 +2686,11 @@ class BirdsEyeRenderer(Widget):
       return LANE_CENTERING_LANE
     return LAT_ACTIVE_LANE
 
+  def _street_base(self, scene):
+    return (not self.gpu_render and self._map_locked and self._map_vis == 1. and self.opacity == 1.
+            and self._divider is None and (scene.v_ego or 0.) <= 18. and self._map_lane_count <= 1
+            and self._align_source in ('camera', 'held', 'turn', 'exit'))
+
   def _line_styles(self, scene) -> list[tuple]:
     """(offsets, width m, min width px, rgb, alpha, yStd) of each road edge then lane line worth drawing.
 
@@ -2693,7 +2698,7 @@ class BirdsEyeRenderer(Widget):
     from openpilot.starpilot.ui.road_colors import lane_color
     lines = []
     edge_ystds, lane_ystds = self._ystds(scene.edge_ystds, len(scene.edges)), self._ystds(scene.lane_ystds, len(scene.lanes))
-    for i, edge in enumerate(scene.edges):
+    for i, edge in enumerate(() if self._street_base(scene) else scene.edges):
       std = scene.edge_stds[i] if i < len(scene.edge_stds) else 1.0
       alpha = float(min(max(1.0 - std, 0.0), 1.0))
       if alpha >= 0.05:
@@ -2779,7 +2784,7 @@ class BirdsEyeRenderer(Widget):
     grid = scene.grid
     start, top = self.config.x_min, reference.view.x_max if ROAD_SOFT_ENDS else -math.inf
     road_ops: list = []
-    pair = self._road_pair(scene)
+    pair = [] if self._street_base(scene) else self._road_pair(scene)
     if pair:
       (a, a_std), (b, b_std) = pair
       end = min(reach, bem.std_end(grid, a_std), bem.std_end(grid, b_std))
@@ -2887,7 +2892,7 @@ class BirdsEyeRenderer(Widget):
         (end, share, self._throttle_blend), extent=end)
     build = lambda: self._build_path(scene, reference, end, share, turn_end)  # noqa: E731
     key = (reference.key, self.opacity, tuple(map(id, arrays)), end, blend, scene.engaged, scene.experimental,
-           mode, style.get('path'), share, turn_end)
+           mode, style.get('path'), share, turn_end, turn_end is not None and self._street_base(scene))
     return self._cached('path', key, build, keep=arrays)
 
   def _per_vertex_path(self, scene) -> bool:
@@ -2967,7 +2972,13 @@ class BirdsEyeRenderer(Widget):
       factor = taper * alpha / 255
       groups = [(s, e, a) for s, e, a in self._fade_groups('path_fade', factor, PATH_ALPHA_STEP) if a * 255 >= 1.0]
       strips = _strips(bem.strip_points(left, right), [(s, e) for s, e, _ in groups], [(*rgb, 255 * a) for _, _, a in groups])
-    if turn is not None:
+    if turn is not None and self._street_base(scene):
+      # Keep pavement under the near bend and let the map take over in the distance.
+      half = TURN_ROAD_WIDTH / 2 * np.maximum(4. * taper - 3., 0.)
+      a, b = bem.ribbon_sides(np.stack((xs, ys), axis=1), half, ok)
+      a[0, 0] = b[0, 0] = self.config.x_min - 1.
+      pavement = [_strip(bem.strip_points(a, b), (*ROAD, 255))]
+    elif turn is not None:
       under_left, under_right = bem.ribbon_sides(np.stack((xs, ys), axis=1), np.full(xs.shape, TURN_ROAD_WIDTH / 2), ok)
       under = [(s, e, a) for s, e, a in self._fade_groups('turn_fade', taper * self.opacity, PATH_ALPHA_STEP) if a * 255 >= 1.0]
       pavement = _strips(bem.strip_points(under_left, under_right), [(s, e) for s, e, _ in under],
