@@ -1143,6 +1143,25 @@ def test_the_turn_pavement_is_drawn_before_the_lane_lines():
   assert not straight._path_draw(straight.scene, straight._reference(RECT.height, straight.config.x_max)).under
 
 
+def test_map_corners_are_rounded_but_ends_and_sharp_corners_stay():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import _round_corners
+  bend = np.array([[0.0, 0.0], [50.0, 0.0], [100.0, 10.0]])
+  out = _round_corners(bend)
+  assert np.array_equal(out[0], bend[0]) and np.array_equal(out[-1], bend[-1]), 'ends stay'
+  assert len(out) > len(bend) and np.abs(np.diff(out[:, 0])).min() >= 0, 'a gentle bend gains points'
+  assert np.hypot(*(out - [50.0, 0.0]).T).min() > 1.0, 'the corner vertex is cut back'
+  hairpin = np.array([[0.0, 0.0], [50.0, 0.0], [0.0, 3.0]])
+  assert np.array_equal(_round_corners(hairpin), hairpin), 'a sharp turn is a junction, left as drawn'
+  assert np.array_equal(_round_corners(bend[:2]), bend[:2])
+
+
+def test_rounding_a_map_corner_keeps_the_vertex_another_line_ends_on():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import _round_corners
+  main = np.array([[-100.0, 0.0], [0.0, 0.0], [20.0, 20.0], [20.0, 120.0]])
+  kept = _round_corners(main, pins={(0, 0)})
+  assert np.hypot(*(kept - [0.0, 0.0]).T).min() < 1e-9, 'the junction vertex stays'
+  assert np.hypot(*(_round_corners(main) - [0.0, 0.0]).T).min() > 1.0, 'without a pin it is rounded away'
+
 
 def test_a_lead_closing_on_a_turn_shortens_it_at_once():
   view = _turn_model(14.2, lead=11.1)
@@ -1177,3 +1196,11 @@ def test_noise_on_a_stopped_path_is_not_a_turn_and_a_zero_limit_does_not_crash()
   assert not path_turns(noisy)
   corner = np.column_stack((np.minimum(np.linspace(0, 40, 33), 14.0), np.maximum(np.linspace(-14, 40, 33), 0)))
   assert turning_path(corner, 1.0, 0.0) is None
+
+
+def test_map_junctions_are_found_where_lines_end_or_share_a_vertex():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import _junction_keys
+  anchor = SimpleNamespace(lines=((0, np.array([[-100.0, 0.0], [0.0, 0.0], [0.0, 100.0]])),
+                                  (0, np.array([[100.0, 0.0], [0.0, 0.0], [0.0, -100.0]]))))
+  keys = _junction_keys(anchor)
+  assert (0, 0) in keys and (-400, 0) in keys, 'a vertex two lines share, and a line end'

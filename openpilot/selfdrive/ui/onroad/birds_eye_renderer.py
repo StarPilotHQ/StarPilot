@@ -875,13 +875,30 @@ def _street_returns(lines):
         yield STREET, joint, centre + normals * radius, centre + normals * (radius - MAP_EDGE_WIDTH)
 
 
+def _junction_keys(anchor) -> set:
+  """Vertices of this tile that are a line's end or that two lines share (a junction), on a 0.25 m grid."""
+  seen: dict = {}
+  keys: set = set()
+  for n, (_, line) in enumerate(anchor.lines):
+    points = np.asarray(line, dtype=np.float64)
+    if len(points) < 2:
+      continue
+    cells = np.round(points * 4.0).astype(np.int64)
+    keys.update(map(tuple, cells[[0, -1]].tolist()))
+    for key in map(tuple, cells.tolist()):
+      if seen.setdefault(key, n) != n:
+        keys.add(key)
+  return keys
+
+
 def _map_cells(anchor) -> MapCells:
   """Every map line as a ribbon of its class's width, cut into MAP_CELL pieces. Each cell's lines of one class are
   joined by degenerate triangles into one strip, so a cell costs one draw call per class."""
   from openpilot.starpilot.ui.birds_eye_map import WIDTHS
+  pins = _junction_keys(anchor)
   pieces: dict[tuple[int, int], dict[int, list]] = {}
   for road_class, line in anchor.lines:
-    dense = _densify(np.asarray(line, dtype=np.float64), MAP_CELL / 2)
+    dense = _densify(_round_corners(np.asarray(line, dtype=np.float64), pins), MAP_CELL / 2)
     # The ribbon is built on the whole line and then cut, so pieces meet edge to edge on curves.
     half = WIDTHS.get(road_class, 4.0) / 2
     left, right = _ribbon(dense, half)
@@ -959,10 +976,11 @@ def _map_mesh(anchor) -> MapMesh:
   """Every map line of a tile as two ribbons, its curb and its asphalt, joined into one strip for the GPU pass.
   Built on the tile reader's thread; drawn in one call wherever the tile is."""
   from openpilot.starpilot.ui.birds_eye_map import WIDTHS
+  pins = _junction_keys(anchor)
   curbs: dict[int, list] = {}
   fills: dict[int, list] = {}
   for road_class, line in anchor.lines:
-    dense = _densify(np.asarray(line, dtype=np.float64), MAP_CELL / 2)
+    dense = _densify(_round_corners(np.asarray(line, dtype=np.float64), pins), MAP_CELL / 2)
     if dense.shape[0] < 2:
       continue
     fill, edge, scale = GPU_MAP_STYLE.get(road_class, GPU_MAP_STYLE[4])
@@ -979,6 +997,44 @@ def _map_mesh(anchor) -> MapMesh:
     fills.setdefault(cls, []).append(beg.ribbon(bem.strip_points(fan, arc), _rgba(fill, 255)))
   ordered = [p for c in sorted(curbs, reverse=True) for p in curbs[c]] + [p for c in sorted(fills, reverse=True) for p in fills[c]]
   return MapMesh(beg.join(ordered))
+
+
+MAP_ROUND_MAX = math.radians(100.0)  # corners sharper than this are junctions or hairpins, left as drawn
+MAP_ROUND_MIN_LEG = 8.0              # m: short legs are already dense enough to look smooth, only long simplified ones are cut
+MAP_ROUND_MAX_M = 5.0                # most a corner moves, so a simplified long leg cannot leave a gap at a junction
+MAP_ROUND_CUT = 0.25                 # share of each leg a corner is cut back by, per pass
+
+
+def _round_corners(line: np.ndarray, pins: set | None = None, passes: int = 1) -> np.ndarray:
+  """Chaikin corner cutting on a map polyline: the simplified geometry of a curve becomes a smooth curve, its ends,
+  any sharp corner and any junction vertex (see _junction_keys) stay put, and no corner moves more than
+  MAP_ROUND_MAX_M. Built once per tile on the tile reader's thread."""
+  for _ in range(passes):
+    if line.shape[0] < 3:
+      return line
+    back, here, ahead = line[:-2], line[1:-1], line[2:]
+    u, v = here - back, ahead - here
+    cross = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+    turn = np.abs(np.arctan2(cross, np.einsum('ij,ij->i', u, v)))
+    soft = (turn > 0.02) & (turn < MAP_ROUND_MAX) & (np.maximum(np.hypot(*u.T), np.hypot(*v.T)) > MAP_ROUND_MIN_LEG)
+    if not soft.any():
+      return line
+    if pins:
+      for i in np.flatnonzero(soft):
+        if tuple(np.round(here[i] * 4.0).astype(np.int64).tolist()) in pins:
+          soft[i] = False
+    back_cut = np.minimum(MAP_ROUND_CUT, MAP_ROUND_MAX_M / np.maximum(np.hypot(*u.T), 1e-6))
+    ahead_cut = np.minimum(MAP_ROUND_CUT, MAP_ROUND_MAX_M / np.maximum(np.hypot(*v.T), 1e-6))
+    out = [line[:1]]
+    for i in range(1, line.shape[0] - 1):
+      if soft[i - 1]:
+        out.append(line[i] - u[i - 1] * back_cut[i - 1])
+        out.append(line[i] + v[i - 1] * ahead_cut[i - 1])
+      else:
+        out.append(line[i:i + 1])
+    out.append(line[-1:])
+    line = np.vstack(out)
+  return line
 
 
 def _densify(line: np.ndarray, step: float) -> np.ndarray:
