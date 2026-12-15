@@ -1,6 +1,9 @@
 """Training-geometry parity, binary logits, pinned artifacts and DSP failures."""
 import hashlib
 import json
+from pathlib import Path
+import subprocess
+import sys
 
 import cv2
 import numpy as np
@@ -69,8 +72,18 @@ def test_nv12_roi_matches_full_frame_training_preprocessing(side, width, height)
   np.testing.assert_array_equal(actual, expected)
 
 
-@pytest.mark.skipif(inference._native_prepare() is None, reason='vasm_prep is built on the device')
-def test_one_pass_preparation_gives_the_opencv_bytes(monkeypatch):
+def test_one_pass_preparation_gives_the_opencv_bytes(monkeypatch, tmp_path):
+  native = inference._native_prepare()
+  if native is None:
+    library = tmp_path / 'libvasm_prep.so'
+    source = Path(inference.__file__).with_name('vasm_prep.cc')
+    # OpenCV's macOS wheel uses the portable vertical accumulation.
+    flags = ['-U__aarch64__'] if sys.platform == 'darwin' else []
+    subprocess.run(['c++', '-std=c++17', '-O3', '-fPIC', '-shared', *flags, str(source), '-o', str(library)], check=True)
+    with monkeypatch.context() as patch:
+      patch.setattr(inference, 'NATIVE_PATH', library)
+      native = inference._native_prepare.__wrapped__()
+  assert native is not None
   # Drawn regions with odd corners, shrinks of both table shapes, and a narrow region; images with and without detail.
   rng = np.random.default_rng(11)
   width, height = 1928, 1208
@@ -82,7 +95,6 @@ def test_one_pass_preparation_gives_the_opencv_bytes(monkeypatch):
   frames = [rng.integers(0, 256, (height * 3 // 2, width), np.uint8),
             cv2.GaussianBlur(rng.integers(0, 256, (height * 3 // 2, width), np.uint8), (0, 0), 3),
             np.full((height * 3 // 2, width), 77, np.uint8)]
-  native = inference._native_prepare()
   for regions_ in (regions, narrow):
     for side in ('left', 'right'):
       geometry = inference._geometry(regions_, side, width, height, cv2)
