@@ -488,6 +488,52 @@ class ForceStopTests(unittest.TestCase):
       plan = self.owner.step(frame(tick, speed_mps=1., horizon_m=15., light=False), self.tune)
       self.assertFalse(plan.forcing)
 
+  def roll_up_behind_departing_lead(self, tune):
+    for tick in range(10):
+      plan = self.owner.step(frame(tick, speed_mps=5., horizon_m=40., light=False, sign=True, lead_present=True,
+                                   lead_distance_m=12., lead_speed_mps=.5), tune)
+      self.assertFalse(plan.forcing)
+    for tick in range(10, 30):
+      plan = self.owner.step(frame(tick, speed_mps=2.5, horizon_m=15., light=False, sign=True, lead_present=True,
+                                   lead_distance_m=12. + tick - 10, lead_speed_mps=4.), tune)
+    self.assertTrue(plan.forcing)
+    self.assertTrue(self.owner.sign_confirmed)
+    for tick in range(30, 50):
+      plan = self.owner.step(frame(tick, speed_mps=1., horizon_m=5., light=False, lead_present=True,
+                                   lead_distance_m=30., lead_speed_mps=5.), tune)
+      self.assertTrue(plan.forcing)
+    return plan
+
+  def test_sign_behind_a_lead_that_pulled_through_holds_at_the_line(self):
+    for vehicle in ('HYUNDAI_IONIQ_6', 'FORD_F_150_LIGHTNING_MK1', 'OTHER'):
+      with self.subTest(vehicle=vehicle):
+        self.owner.reset()
+        tune = vehicle_tune(vehicle)
+        self.roll_up_behind_departing_lead(tune)
+        for tick in range(50, 120):
+          plan = self.owner.step(frame(tick, speed_mps=0., horizon_m=5., light=False, standstill=True, lead_present=True,
+                                       lead_distance_m=22., lead_speed_mps=.3), tune)
+          self.assertTrue(plan.manual_hold)
+        released = self.owner.step(frame(120, speed_mps=0., horizon_m=5., light=False, standstill=True,
+                                         pedal_override=True), tune)
+        self.assertFalse(released.manual_hold)
+
+  def test_lead_closing_on_us_still_takes_over_from_a_confirmed_sign(self):
+    self.roll_up_behind_departing_lead(self.tune)
+    plan = self.owner.step(frame(50, speed_mps=1., horizon_m=5., light=False, lead_present=True,
+                                 lead_distance_m=6., lead_speed_mps=0.), self.tune)
+    self.assertFalse(plan.forcing)
+
+  def test_departing_lead_does_not_release_the_veto_without_a_sign_or_at_speed(self):
+    for changes in ({'sign': False}, {'speed_mps': 8.}):
+      with self.subTest(changes=changes):
+        self.owner.reset()
+        for tick in range(30):
+          plan = self.owner.step(frame(tick, **{'speed_mps': 2.5, 'horizon_m': 15., 'light': False, 'sign': True,
+                                                'lead_present': True, 'lead_distance_m': 15., 'lead_speed_mps': 10., **changes}),
+                                 self.tune)
+          self.assertFalse(plan.forcing)
+
   def test_positive_offset_keeps_stop_target_until_native_stop(self):
     for tick in range(40):
       plan = self.owner.step(frame(tick, horizon_m=12.), self.tune, 8)

@@ -27,6 +27,7 @@ QUEUE_LEAD_LENGTH_M = 4.5
 QUEUE_CLEAR_M = 5.0
 QUEUE_SIGN_RECENT_NS = 10_000_000_000
 QUEUE_MAX_SPEED_MPS = 6.0
+SIGN_DEPARTING_LEAD_MPS = 1.0
 # Median speed (m/s) by distance to the stop (m) over 14 of the Lightning driver's manual sign and light stops
 LIGHTNING_APPROACH = ((6., 10., 20., 30., 50., 75., 100., 150.), (4.0, 5.5, 8.1, 9.9, 12.3, 14.0, 15.2, 19.0))
 PROFILE_TAIL_DECEL = .76
@@ -255,6 +256,14 @@ class EnhancedStop:
                              distance_target(frame.speed_mps, frame.acceleration_mps2, self.queue_line * .93,
                                              frame.actuator_delay_s + DT_MDL) >= -SIGN_LONG_PATH_MAX_DECEL)))
 
+  def _sign_outranks_lead(self, frame: StopFrame, speed: float) -> bool:
+    # A car that already pulled through the sign must not take the stop line away from us.
+    if not frame.lead_present or speed > QUEUE_MAX_SPEED_MPS:
+      return False
+    if self.sign_confirmed:
+      return frame.lead_speed_mps >= speed - .5
+    return frame.sign and frame.lead_speed_mps >= max(speed, 0.0) + SIGN_DEPARTING_LEAD_MPS
+
   def _clear_standstill(self):
     self.standstill_since_ns = 0
     self.standstill_clear_ns = 0
@@ -293,6 +302,8 @@ class EnhancedStop:
     lead = frame.tracking_lead or (frame.lead_present and 0.0 < frame.lead_distance_m < tune.lead_veto_m)
     self._queue_step(frame, now, max(0.0, speed) * dt, lead)
     rolling_queue_clear = self._rolling_queue_clear(frame, now, tune)
+    if lead and self._sign_outranks_lead(frame, speed):
+      lead = False
     if lead and not rolling_queue_clear and self.standstill_reason not in ('sign', 'manual'):
       queue_sign_ns, queue_line = self.queue_sign_ns, self.queue_line
       rolling_queue_track, rolling_queue_source_ns = self.rolling_queue_track, self.rolling_queue_source_ns
