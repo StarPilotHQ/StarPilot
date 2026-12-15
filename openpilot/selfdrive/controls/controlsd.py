@@ -375,8 +375,10 @@ class Controls:
       self.LaC.__dict__.pop(name, None)
 
   def _crosstrek_longitudinal_output(self, accel, CS, plan, active, now_ns):
+    if (grade := self.crosstrek_grade) is None:
+      return accel
     limits = (self.LoC.pid.neg_limit, self.LoC.pid.pos_limit)
-    return self.crosstrek_grade.apply(
+    return grade.apply(
       accel, limits, CS, plan, self.sm, self.calibrated_pose, self.pose_calibrator.calib_valid, now_ns,
       active=active and self.LoC.long_control_state == car.CarControl.Actuators.LongControlState.pid,
     )
