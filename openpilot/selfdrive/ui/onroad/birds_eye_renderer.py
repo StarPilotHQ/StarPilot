@@ -3431,18 +3431,26 @@ class BirdsEyeRenderer(Widget):
       tiles = self._tile_meshes(underlay)
     except Exception:
       return []
-    from openpilot.starpilot.ui.birds_eye_map import to_car
+    from openpilot.starpilot.ui.birds_eye_map import pose_matrices
+    placed = [(extras, pose) for mesh, pose in tiles
+              if pose is not None and (extras := getattr(mesh, 'scenery', None)) is not None and len(extras.places)]
+    if not placed:
+      return []
+    key = tuple(id(extras) for extras, _ in placed)
+    cache = getattr(self, '_place_cache', None)
+    if cache is None or cache[0] != key:
+      counts = [len(extras.places) for extras, _ in placed]
+      places = np.concatenate([extras.places for extras, _ in placed])
+      labels = [label for extras, _ in placed for label in extras.labels]
+      cache = self._place_cache = (key, np.repeat(np.arange(len(placed)), counts), places[:, 2:4].astype(np.float64),
+                           places[:, :2].astype(np.int64).tolist(), labels)
+    _, tile, points, kinds, labels = cache
     lateral, turn = self._map_shift
+    m = pose_matrices([pose for _, pose in placed], lateral, turn)[tile]
+    xy = np.einsum('nij,nj->ni', m[:, :2, :2], points) + m[:, :2, 3]
     far = min(PLACE_RANGE[1], view.x_max)
-    found = []
-    for mesh, pose in tiles:
-      extras = getattr(mesh, 'scenery', None)
-      if pose is None or extras is None or not len(extras.places):
-        continue
-      xy = to_car(extras.places[:, 2:4], *pose, lateral, turn)
-      near = np.flatnonzero((xy[:, 0] > PLACE_RANGE[0] + EGO_FRONT) & (xy[:, 0] < far) & (np.abs(xy[:, 1]) < PLACE_SIDE))
-      for i in near.tolist():
-        found.append((float(xy[i, 0]), float(xy[i, 1]), int(extras.places[i, 0]), int(extras.places[i, 1]), extras.labels[i]))
+    near = np.flatnonzero((xy[:, 0] > PLACE_RANGE[0] + EGO_FRONT) & (xy[:, 0] < far) & (np.abs(xy[:, 1]) < PLACE_SIDE))
+    found = [(float(xy[i, 0]), float(xy[i, 1]), kinds[i][0], kinds[i][1], labels[i]) for i in near.tolist()]
     found.sort(key=lambda p: math.hypot(p[0], p[1]))
     return found[:PLACE_SIGNS]
 
@@ -4801,10 +4809,13 @@ class BirdsEyeRenderer(Widget):
       rgb = np.array([entry[0] for entry in palettes[c]], dtype=np.float64)[parts]
       alpha = np.array([entry[1] for entry in palettes[c]], dtype=np.float64)[parts]
       k = np.where(parts == LIGHT, 1.0, np.round(shade[c] * 64) / 64)  # few distinct colours, so the colour cache hits
-      colours = np.concatenate((np.minimum(255.0, rgb * k[:, None]), alpha[:, None]), axis=1).tolist()
+      shown = np.flatnonzero(visible[c] & (alpha > 0))
+      rgba = np.empty((shown.size, 4), dtype=np.int64)
+      rgba[:, :3] = np.minimum(255.0, rgb[shown] * k[shown, None])
+      rgba[:, 3] = np.clip(np.round(alpha[shown]), 0, 255)
       offset = base + c * per_car * vector2
-      ops: list = [(fan, offset + starts[f] * vector2, counts[f], _ccolor(colours[f]))
-                   for f in np.flatnonzero(visible[c] & (alpha > 0)).tolist()]
+      ops: list = [(fan, offset + starts[f] * vector2, counts[f], _ccolor_cached(*colour))
+                   for f, colour in zip(shown.tolist(), rgba.tolist(), strict=True)]
       ops.append((_keep, points))
       cars.append(ops)
     return cars, screen
