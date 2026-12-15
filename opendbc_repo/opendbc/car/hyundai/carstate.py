@@ -30,7 +30,7 @@ from opendbc.car.hyundai.ray_pedal import ray_pedal_enabled
 from opendbc.car.hyundai.ccnc_ev_stock import ev6_hda2_profile
 from opendbc.car.hyundai.values import is_blended, HyundaiFlags, HyundaiSafetyFlags, CAR, DBC, Buttons, CarControllerParams, niro_hda2_alpha_disables_bsm
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.dashboard_speed_limit import Tracker as LimitTracker, hyundai_canfd_sign, parser_expiry
+from opendbc.car.dashboard_speed_limit import Status as LimitStatus, Tracker as LimitTracker, hyundai_canfd_sign, parser_expiry
 
 ButtonType = structs.CarState.ButtonEvent.Type
 
@@ -224,6 +224,21 @@ class CarState(CarStateBase):
     if is_blended(self.CP) and self.CP.openpilotLongitudinalControl:
       # Card's after-state owner can grant one later acknowledged enable credit.
       ret.buttonEnable = False
+
+  def update_refresh_dashboard_limit(self, packets):
+    for sample_ns, frames in packets:
+      for address, data, bus in frames:
+        if bus != 2 or address != 0x53E or len(data) != 8:
+          continue
+        # Refresh Elantra LKAS12 carries the US cluster limit in MPH.
+        speed = data[2]
+        if speed == 0:
+          self.dashboard_limit.update(sample_ns, LimitStatus.ABSENT, valid_until_ns=sample_ns + 1_000_000_000)
+        elif speed <= 150:
+          self.dashboard_limit.update(sample_ns, LimitStatus.VALID, speed * CV.MPH_TO_MS,
+                                      valid_until_ns=sample_ns + 1_000_000_000)
+        else:
+          self.dashboard_limit.update(sample_ns, LimitStatus.UNKNOWN)
 
   def update(self, can_parsers) -> structs.CarState:
     cp = can_parsers[Bus.pt]

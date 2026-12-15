@@ -8,7 +8,7 @@ import pytest
 from openpilot.selfdrive.car.card import alpha_long_requested
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.hyundai.interface import CarInterface
-from opendbc.car.hyundai.classic_long_aol import CLASSIC_LONG_IDS, qualified, aol_word, native_accepts
+from opendbc.car.hyundai.classic_long_aol import CLASSIC_LONG_IDS, REFRESH_LONG_IDS, qualified, aol_word, native_accepts
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from openpilot.starpilot.car.hyundai.aol import policy_for, create_intent
 from openpilot.starpilot.aol.intent import AolSettings, AOL_TOGGLE
@@ -22,7 +22,7 @@ def params(identity=CAR.HYUNDAI_SONATA, *, release=False, lda=False):
   return CarInterface.get_params(identity, fingerprint, [], request, release, False)
 
 
-@pytest.mark.parametrize('identity', sorted(CLASSIC_LONG_IDS, key=str))
+@pytest.mark.parametrize('identity', sorted(CLASSIC_LONG_IDS | REFRESH_LONG_IDS, key=str))
 @pytest.mark.parametrize('lda', (False, True))
 def test_actual_final_factory_state_and_exact_marked_configuration(identity, lda):
   cp = params(identity, lda=lda)
@@ -45,7 +45,7 @@ def test_actual_final_factory_state_and_exact_marked_configuration(identity, lda
   assert not qualified(release)
 
 
-@pytest.mark.parametrize('identity', (CAR.GENESIS_G80, CAR.KIA_XCEED_PHEV, CAR.HYUNDAI_ELANTRA_2024, CAR.HYUNDAI_ELANTRA_HEV_2024))
+@pytest.mark.parametrize('identity', (CAR.GENESIS_G80, CAR.KIA_XCEED_PHEV))
 def test_unqualified_legacy_prepared_owner_and_camera_topologies_excluded(identity):
   assert not qualified(params(identity))
 

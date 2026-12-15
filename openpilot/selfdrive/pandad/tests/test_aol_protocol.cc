@@ -380,7 +380,7 @@ int main() {
     assert(aol_capable(legacy, HYUNDAI_LEGACY_AOL_PROFILE.mode, VEHICLE_REGISTRY) ==
            (word == 0xE902U || word == 0xE903U || word == 0xE912U || word == 0xE913U ||
             (scc_expected && ((word & 8U) == 0U))));
-    bool long_expected = false;
+    bool long_expected = word == 0x840CU || word == 0x840EU || word == 0x8C0CU || word == 0x8C0EU;
     for (const uint16_t gas : {0U, 1U, 2U}) {
       for (const uint16_t limits : {0U, 64U}) {
         for (const uint16_t lda : {0U, 2048U}) {
