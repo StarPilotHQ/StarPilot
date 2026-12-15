@@ -619,6 +619,8 @@ def _line_ystd(line, grid) -> np.ndarray | None:
   return bem.resample_line(xs[:n], std[:n], grid)
 
 
+STREET_BASE_MAX_SPEED = 18.0  # m/s: faster than this the model's own road is drawn, not the map street
+STREET_HOLD_S = 0.8      # s the map street stays the road when its match source flickers
 TURN_HOLD_S = 0.6       # s a turn mode outlasts the frame that set it, so one odd model frame does not flip the drawing
 TURN_STEP = 1.5        # m between the samples of a turning path
 TURN_ROAD_WIDTH = 3.9   # m: the pavement drawn under a path that turns, so the turn has a road even where the map has none
@@ -1572,6 +1574,7 @@ class BirdsEyeRenderer(Widget):
     self._shift_settling = self._turn_settling = False
     self._align_source = 'none'
     self._switch = -math.inf
+    self._street_at, self._street_until, self._street_on = None, -math.inf, False
     self._turn_until = -math.inf  # a turning path stays one for TURN_HOLD_S after the model last turned it
     self._acquiring = False
     self._road_shown = None  # the model road last drawn, so the map is matched to what is on screen
@@ -2687,9 +2690,17 @@ class BirdsEyeRenderer(Widget):
     return LAT_ACTIVE_LANE
 
   def _street_base(self, scene):
-    return (not self.gpu_render and self._map_locked and self._map_vis == 1. and self.opacity == 1.
-            and self._divider is None and (scene.v_ego or 0.) <= 18. and self._map_lane_count <= 1
-            and self._align_source in ('camera', 'held', 'turn', 'exit'))
+    """True while the map's street is the one road surface: matched, fully shown, slow and undivided. Held briefly
+    when the match source flickers, so the model's own pavement does not pop in and out."""
+    now = self.clock()
+    if self._street_at != now:
+      held = (not self.gpu_render and self._map_locked and self._map_vis == 1. and self.opacity == 1.
+              and self._divider is None and (scene.v_ego or 0.) <= STREET_BASE_MAX_SPEED and self._map_lane_count <= 1)
+      if held and self._align_source in ('camera', 'held', 'turn', 'exit'):
+        self._street_until = now + STREET_HOLD_S
+      self._street_on = held and (self._align_source in ('camera', 'held', 'turn', 'exit', 'none') or now < self._street_until)
+      self._street_at = now
+    return self._street_on
 
   def _line_styles(self, scene) -> list[tuple]:
     """(offsets, width m, min width px, rgb, alpha, yStd) of each road edge then lane line worth drawing.

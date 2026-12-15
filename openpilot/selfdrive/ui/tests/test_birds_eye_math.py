@@ -1260,11 +1260,18 @@ def test_the_map_street_is_the_road_only_while_it_is_matched_and_the_car_is_slow
   from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer
   view = BirdsEyeRenderer(text=SimpleNamespace(measure=lambda text, size: (10.0, 10.0), draw=lambda *args: None))
   view.ingest(_model(), None, SimpleNamespace(steeringAngleDeg=0.0, leftBlinker=False, rightBlinker=False, vEgo=8.0))
+  now = [100.0]
+  view.clock = lambda: now[0]
   view._map_locked, view._map_vis, view._align_source = True, 1.0, 'camera'
   assert view._street_base(view.scene)
+  now[0] += 0.3
   view._align_source = 'gps'
+  assert view._street_base(view.scene), 'a flicker of the match source is held through'
+  now[0] += 2.0
   assert not view._street_base(view.scene), 'a guess is not a match'
   view._align_source, view._map_vis = 'camera', 0.5
+  now[0] += 0.1
   assert not view._street_base(view.scene), 'still fading in'
   view._map_vis, view.scene.v_ego = 1.0, 25.0
+  now[0] += 0.1
   assert not view._street_base(view.scene), 'fast roads keep the model road'
