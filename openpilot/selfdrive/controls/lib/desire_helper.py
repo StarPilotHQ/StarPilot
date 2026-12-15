@@ -42,13 +42,17 @@ class DesireHelper:
             (self.lane_change_state == LaneChangeState.preLaneChange or
              (self.lane_change_state == LaneChangeState.off and not self.prev_one_blinker)))
 
-  def nav_allowed(self, cs, direction, now_ns):
+  def nav_allowed(self, cs, direction, now_ns, *, confirmed=True):
     if (direction not in (-1, 1) or not self.policy.enabled or not cs.vEgo > max(LANE_CHANGE_SPEED_MIN, self.lane_change_speed()) or
         cs.steeringPressed or cs.brakePressed or now_ns <= 0 or now_ns < self.nav_resume_ns):
       return False
     if self.nav_direction and (direction != self.nav_direction or not 0 <= now_ns - self.nav_sample_ns <= 150_000_000):
       return False
-    return not (cs.leftBlindspot or cs.rightBlinker) if direction < 0 else not (cs.rightBlindspot or cs.leftBlinker)
+    # The driver's own matching signal confirms a route lane change; the route only suggests it.
+    left, right = cs.leftBlinker and not cs.rightBlinker, cs.rightBlinker and not cs.leftBlinker
+    if direction < 0:
+      return not (cs.leftBlindspot or cs.rightBlinker) and (left or not confirmed)
+    return not (cs.rightBlindspot or cs.leftBlinker) and (right or not confirmed)
 
   def update(self, carstate, lateral_active, lane_change_prob, *, auto_evidence=False, engaged=False, navigation_turn=False,
              route_turn=False, nav_request=0, now_ns=0):
@@ -68,8 +72,9 @@ class DesireHelper:
     below_lane_change_speed = v_ego < self.lane_change_speed()
 
     # Only synthesize the helper's signal. Never mutate carState or take over a driver-initiated change.
-    nav = (engaged and self.nav_allowed(carstate, nav_request, now_ns) and
-           (self.nav_direction or self.lane_change_state == LaneChangeState.off) and (auto_evidence or starting))
+    nav = (engaged and self.nav_allowed(carstate, nav_request, now_ns, confirmed=not starting) and
+           (self.nav_direction or self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange)) and
+           (auto_evidence or starting))
     cancel_nav = self.nav_direction and not nav
     if nav:
       self.nav_direction, self.nav_sample_ns = nav_request, now_ns

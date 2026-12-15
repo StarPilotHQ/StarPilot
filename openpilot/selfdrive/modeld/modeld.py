@@ -792,7 +792,7 @@ def main(demo=False):
       direction = -1 if car_state.leftBlinker and not car_state.rightBlinker else (1 if car_state.rightBlinker and not car_state.leftBlinker else 0)
       mono_now_ns, boot_now_ns, clock_skew_ns = paired_clocks_ns()
       runtime_lane_policy = refresh_lane_change_policy(lane_preferences, DH, car_state, mono_now_ns, auto_vehicle_capable)
-      request = navigation_turn.lane_request if DH.nav_direction or not direction else 0
+      request = navigation_turn.lane_request if DH.nav_direction or direction == navigation_turn.lane_request else 0
       if request and not divided_road(sm, boot_now_ns):
         request = 0
       auto_ready = ((request != 0 or (runtime_lane_policy.auto_lane_change and direction != 0)) and

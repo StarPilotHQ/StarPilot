@@ -241,6 +241,7 @@ def test_recheck_before_model_pulse(route, gate, monkeypatch):
     helper.update(route.cs, True, 1., nav_request=route.owner.lane_request, now_ns=now, auto_evidence=True, engaged=True)
     return desire
 
+  route.cs.rightBlinker = True
   route.owner.auto_drive.sample(NOW - 950_000_000)  # Next refresh falls on the queued pulse.
   for i in range(21):
     assert frame(i) == D.none
@@ -279,3 +280,18 @@ def test_cancel_survives_highway_horizon_crossing(route):
   route.cs.vEgo, route.cs.brakePressed = 20.1, False
   select(route)
   assert route.owner.lane_request == 0
+
+
+def test_lane_suggestion_waits_for_signal(route, monkeypatch):
+  from openpilot.starpilot.navigation.intent import turn_cue
+  monkeypatch.setattr('openpilot.starpilot.navigation.lane_change.marked_lane', lambda model, direction, width: True)
+  route.step.maneuverType, route.step.maneuverModifier, route.step.distanceMeters = 'off ramp', 'right', 800.
+  route.cs.vEgo = 25.
+  route.sm['selfdriveState'] = NS(enabled=False)
+  model = NS()
+  assert turn_cue(route.sm, route.cp, NOW, auto_drive=True, model=model) == 'laneRight'
+  assert turn_cue(route.sm, route.cp, NOW, auto_drive=False, model=model) != 'laneRight'
+  route.cs.rightBlinker = True
+  assert turn_cue(route.sm, route.cp, NOW, auto_drive=True, model=model) != 'laneRight'
+  route.cs.rightBlinker, route.cs.rightBlindspot = False, True
+  assert turn_cue(route.sm, route.cp, NOW, auto_drive=True, model=model) != 'laneRight'

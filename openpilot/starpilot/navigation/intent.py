@@ -204,7 +204,24 @@ def in_signal_range(distance: float, v_ego: float) -> bool:
               0 <= distance <= min(250., max(30., 15. + max(0., v_ego) * 12.)))
 
 
-def turn_cue(sm, CP, now_ns: int, *, auto_drive: bool = False) -> str:
+def lane_suggestion(nav, instruction, cs, cc, distance, model) -> int:
+  """Display only: the route wants a lane on this side and the driver has not signalled yet."""
+  from openpilot.starpilot.lateral.lane_change_preferences import DEFAULT_LANE_WIDTH_M
+  from openpilot.starpilot.navigation.lane_change import marked_lane
+  direction = route_direction(instruction)
+  turn = instruction.maneuverType in TURN_KINDS
+  horizon = 1500. if cs.vEgo >= HIGHWAY_SPEED else (250. if turn else KEEP_DISTANCE_M)
+  if (not direction or model is None or not cc.latActive or cs.leftBlinker or cs.rightBlinker or
+      not cs.vEgo > 20 * CV.MPH_TO_MS or not max(6. * cs.vEgo, 35. if turn else KEEP_DISTANCE_M) < distance <= horizon or
+      (cs.leftBlindspot if direction < 0 else cs.rightBlindspot)):
+    return 0
+  try:
+    return direction if marked_lane(model, direction, DEFAULT_LANE_WIDTH_M) else 0
+  except (AttributeError, IndexError, TypeError):
+    return 0
+
+
+def turn_cue(sm, CP, now_ns: int, *, auto_drive: bool = False, model=None) -> str:
   """Display only: what route advice is doing or waiting for. Model turn support and stop holds are not visible here."""
   corolla = corolla_routing(CP)
   nav = current_instruction(sm, now_ns, corolla=corolla)
@@ -214,6 +231,9 @@ def turn_cue(sm, CP, now_ns: int, *, auto_drive: bool = False) -> str:
     cs, cc, instruction = sm['carState'], sm['carControl'], nav.instruction
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=corolla)
     kind = instruction.maneuverType
+    lane = lane_suggestion(nav, instruction, cs, cc, distance, model) if corolla and auto_drive else 0
+    if lane:
+      return 'laneLeft' if lane < 0 else 'laneRight'
     if (kind == 'turn' or (corolla and auto_drive and kind in TURN_KINDS)) and cc.latActive and not cs.standstill and in_signal_range(distance, cs.vEgo):
       direction = route_direction(instruction) if corolla and auto_drive and kind in TURN_KINDS else 0
       if (direction and not (cs.leftBlinker or cs.rightBlinker) and cs.vEgo < 14 and within_turn_window(cs.vEgo, distance) and
