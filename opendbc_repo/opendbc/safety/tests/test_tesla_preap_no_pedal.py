@@ -53,3 +53,31 @@ def test_preap_no_pedal_stalk_permissions(word):
     assert tx(1)
   finally:
     fixture.tearDown()
+
+
+@pytest.mark.parametrize('word', (8, 10, 14))
+def test_preap_stock_resume_requires_a_fresh_double_pull(word):
+  fixture = stock.TestTeslaPreapStock()
+  fixture.setUp()
+  safety = fixture.safety
+  try:
+    assert safety.set_safety_hooks(39, word) == 0
+    fixture.arm()
+
+    def resume():
+      return safety.safety_tx_hook(fixture.stalk(16, (fixture.counter + 1) % 16))
+
+    assert not resume()
+    fixture.feed()
+    fixture.feed(lever=2)
+    safety.aol_set_host_request(3)
+    assert resume()
+    assert safety.safety_rx_hook(make_msg(0, 0x368, dat=bytes([0, 32, 0, 0, 0, 0, 50, 0])))
+    for _ in range(4):
+      fixture.time += 100_000
+      fixture.feed()
+    safety.aol_set_host_request(3)
+    assert safety.aol_get_permission_mask() == 1
+    assert not resume()
+  finally:
+    fixture.tearDown()

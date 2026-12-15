@@ -237,3 +237,21 @@ def test_early_crosstrek_debug_alpha_long_keeps_native_guards():
       assert not tx('ES_Status', 'Cruise_RPM', 3600)
   finally:
     item.tearDown()
+
+
+def test_early_crosstrek_long_limits_fail_closed_for_invalid_native_sources():
+  safety = libsafety_py.libsafety
+  if safety.set_safety_hooks(structs.CarParams.SafetyModel.allOutput, 0) != 0:
+    pytest.skip('The release build excludes the DEBUG-only Subaru limits')
+  try:
+    safety.init_tests()
+    assert safety.set_safety_hooks(structs.CarParams.SafetyModel.noOutput, 0) == 0
+    assert not safety.safety_test_subaru_long_limits_without_wheel_source(False)
+    assert not safety.safety_test_subaru_long_limits_without_wheel_source(True)
+    assert safety.safety_test_subaru_speed_intersection(1500, 1200, 1600)
+    assert not safety.safety_test_subaru_speed_intersection(500, 1200, 1600)
+    assert not safety.safety_test_subaru_speed_intersection(1500, 1700, 1600)
+    assert not safety.safety_test_subaru_speed_intersection(1500, 2500, 2600)
+  finally:
+    safety.init_tests()
+    safety.set_safety_hooks(structs.CarParams.SafetyModel.noOutput, 0)

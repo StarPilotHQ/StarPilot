@@ -58,6 +58,8 @@ class TestGmBoltCcSafety(unittest.TestCase):
           self.assertTrue(packet(0x180, steer, 1_002_000, transmit=True))
           packet(0xBD, bytes((paddle << 4, 0, 0, 0, 0, 0, 0)), 1_003_000)
           packet(0x1F5, bytes((0, 0, 0, gear, 0, 2 * int(manual), 0, 0)), 1_004_000)
+          if gear == expected and manual and paddle == 2:
+            packet(0xBD, bytes((paddle << 4, 0, 0, 0, 0, 0, 0)), 1_004_000)
           safety.set_timer(1_004_000 + age)
           safety.aol_set_host_request(3)
           self.assertFalse(safety.get_controls_allowed())
