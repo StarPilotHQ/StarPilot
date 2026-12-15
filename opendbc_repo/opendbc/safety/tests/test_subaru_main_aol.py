@@ -180,7 +180,7 @@ def test_early_crosstrek_steering_limit(param, experience, max_torque):
     item.tearDown()
 
 
-@pytest.mark.parametrize('param, experience', [(8193, 32), (8194, 0), (8192, 33), (8200, 33), (8201, 32)])
+@pytest.mark.parametrize('param, experience', [(8193, 32), (8194, 32), (8194, 33), (8192, 33), (8200, 33), (8201, 32)])
 def test_early_crosstrek_rejects_mixed_safety_settings(param, experience):
   item = stock_module.TestSubaruStockAol(methodName='runTest')
   item.setUp()
@@ -189,5 +189,51 @@ def test_early_crosstrek_rejects_mixed_safety_settings(param, experience):
     neutral(item)
     assert item.feed() == 0
     assert not item.safety.safety_tx_hook(item.frame('ES_LKAS', {}))
+  finally:
+    item.tearDown()
+
+
+def test_early_crosstrek_debug_alpha_long_keeps_native_guards():
+  item = stock_module.TestSubaruStockAol(methodName='runTest')
+  item.setUp()
+  try:
+    debug = item.safety.set_safety_hooks(structs.CarParams.SafetyModel.allOutput, 0) == 0
+    item.configure(8194, 0)
+
+    def tx(name, field, value, bus=0):
+      return item.safety.safety_tx_hook(item.frame(name, {field: value}, bus))
+
+    assert not tx('ES_Brake', 'Brake_Pressure', 600)
+    neutral(item)
+    assert item.feed(cruise=True) == 0
+    if not debug:
+      assert not item.safety.safety_tx_hook(item.frame('ES_LKAS', {}))
+      assert not tx('ES_Brake', 'Brake_Pressure', 0)
+      assert not tx('ES_Distance', 'Cruise_Throttle', 808)
+      assert not tx('ES_Status', 'Cruise_RPM', 3600)
+    else:
+      assert item.safety.get_controls_allowed()
+      assert tx('ES_Brake', 'Brake_Pressure', 600)
+      assert not tx('ES_Brake', 'Brake_Pressure', 601)
+      assert not tx('ES_Brake', 'Brake_Pressure', 600, bus=1)
+      assert tx('ES_Distance', 'Cruise_Throttle', 808)
+      assert tx('ES_Distance', 'Cruise_Throttle', 3400)
+      assert not tx('ES_Distance', 'Cruise_Throttle', 807)
+      assert not tx('ES_Distance', 'Cruise_Throttle', 3401)
+      assert tx('ES_Status', 'Cruise_RPM', 3600)
+      assert not tx('ES_Status', 'Cruise_RPM', 3601)
+      frame = item.frame('ES_Brake', {'Brake_Pressure': 600})
+      bad = bytearray(bytes(frame.data)[:8])
+      bad[0] ^= 1
+      assert not item.safety.safety_tx_hook(libsafety_py.make_CANPacket(0x220, 0, bytes(bad)))
+
+      item.now += 60_001
+      item.safety.set_timer(item.now)
+      assert not tx('ES_Brake', 'Brake_Pressure', 600)
+      assert tx('ES_Brake', 'Brake_Pressure', 0)
+      assert item.feed(cruise=True, brake=True) == 0
+      assert not tx('ES_Brake', 'Brake_Pressure', 600)
+      assert not tx('ES_Distance', 'Cruise_Throttle', 808)
+      assert not tx('ES_Status', 'Cruise_RPM', 3600)
   finally:
     item.tearDown()
