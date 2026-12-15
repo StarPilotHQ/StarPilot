@@ -400,7 +400,7 @@ def test_mqb_full_engagement_brake_reverse_drive_actual_callers(gearbox, alpha, 
           if 51 <= tick < 55:
             assert state.gearShifter == structs.CarState.GearShifter.neutral
           if 44 <= tick <= 80:
-            assert require_value(card.aol_card_intent).allowed_latch, (tick, state.gearShifter, card.aol_card_intent.latch_clear_reason)
+            assert require_value(card.aol_card_intent).allowed_latch, (tick, state.gearShifter, getattr(card.aol_card_intent, 'latch_clear_reason', None))
           if 81 <= tick <= 101:
             assert not command.longActive
             selector_recovered |= command.latActive and permission == 1

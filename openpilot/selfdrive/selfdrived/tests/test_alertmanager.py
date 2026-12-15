@@ -1,5 +1,6 @@
 import random
 from types import SimpleNamespace
+from typing import cast
 
 from openpilot.cereal import log
 
@@ -72,29 +73,31 @@ class TestAlertManager(OpenpilotTestCase):
     sd = SimpleNamespace(aol_replay=True, aol_axis_decision=axis, events=Events(), AM=AlertManager(),
                          state_machine=SimpleNamespace(current_alert_types=[]))
     sd.events.add(event)
-    SelfdriveD._append_aol_steer_limit_alert(sd, state, alerts)
+    SelfdriveD._append_aol_steer_limit_alert(cast(SelfdriveD, sd), state, alerts)
     assert not sd.state_machine.current_alert_types
     assert len(alerts) == 1 and alerts[0].alert_type == alert_type
     assert alerts[0].audible_alert == log.SelfdriveState.AudibleAlert.promptRepeat
-    assert alerts[0].visual_alert == EVENTS[event][ET.WARNING].visual_alert
+    expected = EVENTS[event][ET.WARNING]
+    assert isinstance(expected, Alert)
+    assert alerts[0].visual_alert == expected.visual_alert
 
     sd.AM.add_many(0, alerts)
     sd.AM.process_alerts(0, {ET.WARNING})
     assert sd.AM.current_alert.alert_type == alert_type
 
     axis.lateral_active = False
-    SelfdriveD._append_aol_steer_limit_alert(sd, state, [])
+    SelfdriveD._append_aol_steer_limit_alert(cast(SelfdriveD, sd), state, [])
     sd.AM.process_alerts(1, {ET.WARNING})
     assert sd.AM.current_alert == EmptyAlert
 
     axis.lateral_active = True
     state.steeringPressed = True
     alerts.clear()
-    SelfdriveD._append_aol_steer_limit_alert(sd, state, alerts)
+    SelfdriveD._append_aol_steer_limit_alert(cast(SelfdriveD, sd), state, alerts)
     assert not alerts
 
     state.steeringPressed = False
     sd.state_machine.current_alert_types = [ET.WARNING]
     alerts = sd.events.create_alerts([ET.WARNING])
-    SelfdriveD._append_aol_steer_limit_alert(sd, state, alerts)
+    SelfdriveD._append_aol_steer_limit_alert(cast(SelfdriveD, sd), state, alerts)
     assert len(alerts) == 1 and alerts[0].event_type == ET.WARNING

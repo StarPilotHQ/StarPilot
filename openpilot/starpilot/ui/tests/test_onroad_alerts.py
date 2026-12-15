@@ -346,6 +346,7 @@ def test_bookmark_shades_full_camera_without_widening_the_text_area():
     for notice in (OnroadAlert(AlertSize.SMALL, 'Bookmark saved', alert_type='userBookmark/permanent'), OnroadAlert()):
       renderer.render(bounds, notice)
       assert solid.call_args.args[2] == shadow.call_args.args[2] == 536
+      assert renderer._compact_layout_key is not None
       assert renderer._compact_layout_key[2] == 428
       solid.reset_mock()
       shadow.reset_mock()

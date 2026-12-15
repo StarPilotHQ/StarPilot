@@ -69,7 +69,8 @@ class SectionSpread(Widget):
     guard = button._touch_valid_callback
     button.set_touch_valid_callback(lambda: self.enabled and self._touch_valid() and (guard is None or guard()))
 
-  def paint_guide(self, r):
+  def paint_guide(self, _):
+    r = _
     name = 'pressed' if self.guide.is_pressed else 'cyan' if self.page.cool else 'violet'
     rl.draw_texture_ex(sized_card(name, 160, 216), rl.Vector2(round(r.x), round(r.y)), 0, 1, rl.WHITE)
     color = SECONDARY if self.page.cool else ICON_PURPLE
@@ -122,7 +123,10 @@ class SectionSpread(Widget):
       rl.draw_line_ex(rl.Vector2(cx + 2, cy), rl.Vector2(cx - 3, cy + 5), 2, color)
 
   def _render(self, r):
-    self.guide.set_parent_rect(self._parent_rect)
+    if self._parent_rect is None:
+      self.guide._parent_rect = None
+    else:
+      self.guide.set_parent_rect(self._parent_rect)
     self.guide.render(rl.Rectangle(r.x + 8, r.y + 8, 160, 216))
     for i, (title, buttons) in enumerate(self.rows):
       box = rl.Rectangle(r.x + 176, r.y + 8 + i * 112, 352, 104)
@@ -148,7 +152,8 @@ class DeepSection(NavWidget):
     self.controls = []
     self.rows = []
 
-  def set_controls(self, cards):
+  def set_controls(self, items):
+    cards = items
     self.controls = cards
     self.title = heading(cards[0].text)
     self.description = cards[0].value

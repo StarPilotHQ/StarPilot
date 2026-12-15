@@ -133,7 +133,9 @@ class UpdateTile(BigButton):
 
       gui_app.push_widget(BigDialog('Update unavailable', 'Check again before updating.'))
 
-    _engaged_confirmation_click(confirmed, 'update and restart', self._txt_icon, exit_on_confirm=True)
+    icon = self._txt_icon
+    assert icon is not None
+    _engaged_confirmation_click(confirmed, 'update and restart', icon, exit_on_confirm=True)
 
 
 def paint_automatic(button, rect):

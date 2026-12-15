@@ -240,6 +240,7 @@ class NativeSettingsTests(unittest.TestCase):
     from openpilot.starpilot.ui.umbra.menu_update import UpdateTile
     self.assertEqual(len(panel.controls), 8)
     self.assertEqual([item for item in panel.controls if isinstance(item, UpdateTile)], [panel.update_tile])
+    assert panel.update_tile is not None
     self.assertEqual(panel.update_tile.get_text(), 'Check for updates')
     self.assertFalse(any(isinstance(item, compact.DownloadUpdateButton) for item in panel.controls))
     self.assertEqual(next(item for item in panel.controls if isinstance(item, compact.SoftwarePreferenceToggle)).get_text(), 'automatic updates')

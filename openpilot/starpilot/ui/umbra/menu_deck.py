@@ -106,7 +106,8 @@ class PagedActions(NavWidget):
     self.dynamic = []
     self.next_refresh = 0
 
-  def add_controls(self, controls):
+  def add_controls(self, items):
+    controls = items
     if self.controls and not self._scroller.items:
       self.controls.clear()
       self.dynamic.clear()
@@ -120,7 +121,8 @@ class PagedActions(NavWidget):
         item.deck_info = info
       item.deck_valid = item._touch_valid_callback
 
-      def draw(rect, b=item):
+      def draw(_, b=item):
+        rect = _
         title = ' '.join(str(getattr(b, 'trial_title', getattr(b, 'text', ''))).split())
         if not title:
           title = getattr(b, 'deck_title', '')
@@ -133,8 +135,9 @@ class PagedActions(NavWidget):
 
         if title.lower() in EXACT or hasattr(b, 'deck_info'):
           icon = texture(title)
-        if hasattr(b, 'percent') and b.percent is not None:
-          value = b.status_label()
+        status_label = getattr(b, 'status_label', None)
+        if callable(status_label) and getattr(b, 'percent', None) is not None:
+          value = status_label()
         if getattr(b, '_show_commacare', False):
           value = (value + ' · commaCare').strip()
         paint(rect, title, value, icon, b.enabled, b.is_pressed, getattr(b, 'deck_secondary', False))
@@ -161,9 +164,10 @@ class PagedActions(NavWidget):
 
   def show_item(self, item):
     self.rebuild()
-    if item not in self.signature:
+    signature = self.signature
+    if signature is None or item not in signature:
       return
-    target = self.signature.index(item) // 2 * 536
+    target = signature.index(item) // 2 * 536
     self._scroller.scroll_to(target + self._scroller.scroll_panel.get_offset(), smooth=False)
 
   def _render(self, rect):

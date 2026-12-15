@@ -24,7 +24,7 @@ def install():
     page.make_card = None
     page.library_tools = None
     populate(self, page, state, data)
-    if page.catalog_rows and page.profile:
+    if getattr(page, 'catalog_rows', ()) and page.profile:
       build_pages(page)
       return
     if page.kind != 'catalog' or page.profile or data is None:
@@ -50,7 +50,7 @@ def install():
       button.set_touch_valid_callback(lambda: page.enabled and not page.is_dismissing)
     for item in scroller.items:
       prepare_choice(item)
-    if page.catalog_rows:
+    if getattr(page, 'catalog_rows', ()):
       build_pages(page)
 
   def prepare_choice(item):

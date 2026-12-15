@@ -85,7 +85,8 @@ def test_one_pass_preparation_gives_the_opencv_bytes(monkeypatch):
   native = inference._native_prepare()
   for regions_ in (regions, narrow):
     for side in ('left', 'right'):
-      assert inference._geometry(regions_, side, width, height, cv2).native is not None
+      geometry = inference._geometry(regions_, side, width, height, cv2)
+      assert geometry is not None and geometry.native is not None
       for frame in frames:
         monkeypatch.setattr(inference, '_native_prepare', lambda: native)
         fast = inference.prepare_nv12(frame, width=width, height=height, annotation=regions_, side=side, cv2_module=cv2)

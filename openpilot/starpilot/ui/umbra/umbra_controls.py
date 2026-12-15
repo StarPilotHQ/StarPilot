@@ -1,6 +1,11 @@
 """Presentation-only controls for the parked C4 preview."""
 
+from collections.abc import Callable
+
 from .menu_theme import rl, card, ICON_PURPLE, SECONDARY, MUTED, LOW
+
+
+status_indicator: Callable[[bool, int], rl.Texture]
 
 
 def binary_state(button):
@@ -51,7 +56,8 @@ def install():
   install_extra_glyphs()
   native_button = BigButton._render
 
-  def button(self, rect, /):
+  def button(self, _):
+    rect = _
     if isinstance(self, BigPillButton):
       return native_button(self, rect)
     if self.text and type(self)._draw_content is BigButton._draw_content:
@@ -67,7 +73,7 @@ def install():
 
   BigButton._render = button
 
-  def grey(self, rect, /):
+  def grey(self, _):
     if self.text:
       sync_icon(self)
     rl.draw_rectangle_rounded(self.rect, 0.22, 8, LOW)
@@ -88,7 +94,8 @@ def install():
   for cls in (Key, IconKey):
     original = cls._render
 
-    def key(self, rect, /, paint=original):
+    def key(self, _, paint=original):
+      rect = _
       r = self.rect
       cx, cy = r.x + r.width / 2, r.y + r.height / 2
       size = min(40, max(28, self._get_font_size() + 4))
@@ -127,7 +134,8 @@ def install():
 
   circle = BigCircleButton._render
 
-  def circle_tile(self, rect, /):
+  def circle_tile(self, _):
+    rect = _
     if self._red:
       return circle(self, rect)
     scale = self._scale_filter.update(0.96 if self.is_pressed else 1)

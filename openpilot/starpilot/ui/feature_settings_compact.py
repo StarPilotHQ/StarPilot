@@ -29,14 +29,18 @@ from openpilot.starpilot.ui.long_profile_feature import long_confirm_question
 from openpilot.starpilot.ui.conditional_feature import confirmation_question as conditional_question
 from openpilot.starpilot.ui.controller_feature import SETUP_ACTION, SETUP_QUESTION
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigConfirmationCircleButton, SettingDescriptionDialog
 
 
 if TYPE_CHECKING:
+  from openpilot.starpilot.ui.umbra.umbra_deep_settings import DeepSection
   from openpilot.starpilot.ui.umbra.menu_deck import PagedActions
   from openpilot.starpilot.ui.umbra.umbra_lane import LaneSection
+
+
+NavScroller: type[ReadingPage] | type[DeepSection] = ReadingPage
 
 
 class FeatureSession(Protocol):
@@ -65,7 +69,7 @@ class FeatureSettingsCompact:
     self._populate(page, page_name)
     gui_app.push_widget(page)
 
-  def _populate(self, page: NavScroller | PagedActions | LaneSection, page_name: str) -> None:
+  def _populate(self, page: ReadingPage | DeepSection | PagedActions | LaneSection, page_name: str) -> None:
     state = self.session.feature_snapshot(page_name)
 
     def refresh() -> None:
@@ -105,7 +109,7 @@ class FeatureSettingsCompact:
     page._scroller.items.clear()
     page._scroller.add_widgets(cards)
 
-  def _editable(self, row: FeatureRow, refresh: Callable[[], None], page: NavScroller | PagedActions | LaneSection) -> list[BigButton]:
+  def _editable(self, row: FeatureRow, refresh: Callable[[], None], page: ReadingPage | DeepSection | PagedActions | LaneSection) -> list[BigButton]:
     result: list[BigButton] = []
     directions = (1,) if row.repair_value else (-1, 1) if row.step else (1,)
     for direction in directions:
@@ -143,7 +147,7 @@ class FeatureSettingsCompact:
       result.append(button)
     return result
 
-  def _confirm_reset(self, row: FeatureRow, refresh: Callable[[], None], page: NavScroller | PagedActions | LaneSection | None = None) -> None:
+  def _confirm_reset(self, row: FeatureRow, refresh: Callable[[], None], page: ReadingPage | DeepSection | PagedActions | LaneSection | None = None) -> None:
     request = FeatureSettingsRequest(
       row.key,
       row.source,
@@ -181,7 +185,8 @@ class FeatureSettingsCompact:
     }.get(row.key, long_confirm_question(row))
     gui_app.push_widget(BigConfirmationDialog(question, gui_app.texture("icons_mici/settings/device/uninstall.png", 64, 64), confirmed, red=True))
 
-  def _confirm(self, request: FeatureSettingsRequest, question: str, refresh: Callable[[], None], page: NavScroller | PagedActions | LaneSection) -> None:
+  def _confirm(self, request: FeatureSettingsRequest, question: str, refresh: Callable[[], None],
+               page: ReadingPage | DeepSection | PagedActions | LaneSection) -> None:
     if gui_app.get_active_widget() is not page:
       return
 

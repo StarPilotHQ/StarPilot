@@ -134,7 +134,8 @@ def esim_pages():
 
   EsimProfileButton.__init__ = create
 
-  def paint(b, r, /):
+  def paint(self, _):
+    b, r = self, _
     shade = SECONDARY if b.profile.enabled else ICON_PURPLE
     card(r, secondary=b.profile.enabled, pressed=b.is_pressed)
     draw_label('eSIM', r.x + 18, r.y + 17, 32, shade)

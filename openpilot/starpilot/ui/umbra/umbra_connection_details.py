@@ -153,7 +153,8 @@ def install():
 
   esim_ui.QRScannerDialog._render = scan
 
-  def installing(self, rect, /):
+  def installing(self, _):
+    rect = _
     from .menu_theme import progress_bar
     from math import cos, tau
 

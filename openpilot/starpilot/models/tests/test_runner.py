@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
-from tinygrad import Context, Device
+from tinygrad import Context, Device, Tensor
 
 from openpilot.cereal import log
 from openpilot.starpilot.models.runner import (ARTIFACT_ABI, COMPILER_REVISION, CatalogModelState,
@@ -45,7 +45,7 @@ class TestCatalogRunner(unittest.TestCase):
     runner = CatalogModelState.__new__(CatalogModelState)
     runner._mapped_camera_transforms = True
     runner.warp_device = "QCOM"
-    runner._blob_cache = {("img", 1): object(), ("big_img", 2): object()}
+    runner._blob_cache = {("img", 1): Mock(spec=Tensor), ("big_img", 2): Mock(spec=Tensor)}
     runner.npy = {key: np.zeros((3, 3), dtype=np.float32) for key in ("tfm", "big_tfm")}
     runner.warp_input_keys = ("tfm", "big_tfm")
     runner.input_queues = runner.npy

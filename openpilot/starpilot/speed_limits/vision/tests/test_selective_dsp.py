@@ -72,7 +72,7 @@ def test_successful_pass_exposes_dsp_for_producer_cooldown():
 
 def test_stacked_plate_retry_must_read_the_upper_plate():
   backend = SelectiveSignals.__new__(SelectiveSignals)
-  backend._joint = SimpleNamespace(last_speed_proposals=[(.8, 0, (100, 100, 160, 237))])
+  backend._joint = Mock(spec=TrafficSignModelCore, last_speed_proposals=[(.8, 0, (100, 100, 160, 237))])
   backend._plate_contrast = SimpleNamespace(apply=lambda values: values)
   expected = Detection(30, .9)
   reader = backend._speed_cpu = Mock()

@@ -109,7 +109,8 @@ class LaneSection(NavWidget):
       if event.left_released:
         self.start_pos = None
 
-  def populate(self, cards):
+  def populate(self, items):
+    cards = items
     self.controls = cards
     self.title = heading(cards[0].text)
     self.rows = []

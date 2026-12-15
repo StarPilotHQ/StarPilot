@@ -1,15 +1,26 @@
 """Compact Device child for parked-power limits."""
 
-from typing import Protocol
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Protocol
 
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest, FeatureSettingsState
 from openpilot.starpilot.ui.power_owner import ENABLED, confirm_question, power_row_change
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.widgets import DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
-from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog
-from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage as NavScroller
+from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog as NativeConfirmDialog
+from openpilot.system.ui.widgets.option_dialog import MultiOptionDialog as NativeMultiOptionDialog
+from openpilot.starpilot.ui.umbra.menu_rows import ReadingPage
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
+
+
+if TYPE_CHECKING:
+  from openpilot.starpilot.ui.umbra.menu_decisions import Choices, Decision
+  from openpilot.starpilot.ui.umbra.umbra_deep_settings import DeepSection
+
+NavScroller: type[ReadingPage] | type[DeepSection] = ReadingPage
+ConfirmDialog: type[NativeConfirmDialog] | type[Decision] = NativeConfirmDialog
+MultiOptionDialog: type[NativeMultiOptionDialog] | type[Choices] = NativeMultiOptionDialog
 
 
 class PowerSession(Protocol):
@@ -31,7 +42,7 @@ class PowerCompact:
     self._populate(page)
     gui_app.push_widget(page)
 
-  def _populate(self, page: NavScroller) -> None:
+  def _populate(self, page: ReadingPage | DeepSection) -> None:
     state = self.session.power_snapshot()
     cards = [GreyBigButton("parked power", "saved offroad shutdown limits")]
     for row in state.rows:
