@@ -184,7 +184,11 @@ def test_a_tesla_says_what_alpha_longitudinal_does_on_it_and_other_cars_keep_the
   assert alpha() == alpha('HYUNDAI_IONIQ_5', 'hyundai') == shared
   for model in ('TESLA_MODEL_3', 'TESLA_MODEL_Y', 'TESLA_MODEL_S_HW1'):
     text = alpha(model, 'tesla')
-    assert 'Traffic-Aware Cruise Control' in text and 'yields to Tesla automatic emergency braking' in text
+    assert 'Traffic-Aware Cruise Control' in text and 'automatic emergency braking takes priority if it activates' in text
+    assert 'accelerate or brake unexpectedly' in text and 'brake too late' in text
+    assert 'fail to stop for traffic, red lights or stop signs' in text
+    assert text.index('be ready to brake immediately') < text.index('Driving Modes')
+    assert 'Never rely on it to prevent a collision' in text
     assert 'next car start' in text
     assert ('Sync dashboard set speed' in text) is (model != 'TESLA_MODEL_S_HW1'), 'only a Model 3 or Model Y has the switch'
     assert ('CAN add-on cable' in text) is (model != 'TESLA_MODEL_S_HW1')

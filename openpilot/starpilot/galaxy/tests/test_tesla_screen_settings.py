@@ -77,7 +77,11 @@ class TestTeslaScreenSettings(unittest.TestCase):
     for key in ('AlphaLongitudinalEnabled', 'TeslaAOLDisengageOnBrake', 'TeslaCoopSteering'):
       self.assertIn('next car start', rows[key]['reason'])
     self.assertNotIn('next car start', rows['TeslaSpeedSync']['reason'])
-    self.assertTrue(self.confirm(self.intent(key='Alpha Longitudinal')))
+    intent = self.intent(key='Alpha Longitudinal')
+    for warning in ('accelerate or brake unexpectedly', 'fail to stop', 'be ready to brake immediately', 'Never rely on it'):
+      self.assertIn(warning, rows['AlphaLongitudinalEnabled']['reason'])
+      self.assertIn(warning, intent['question'])
+    self.assertTrue(self.confirm(intent))
     updated = {row['id']: row for row in self.page()['rows']}
     self.assertEqual(updated['AlphaLongitudinalEnabled']['value'], 'On')
     self.assertIn('next car start', updated['TeslaSpeedSync']['reason'])

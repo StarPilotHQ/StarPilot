@@ -13,7 +13,10 @@ Accessory), instead of at Drive, which the Tesla enters when the brake is presse
 
 ALPHA_LONG_GAINS = ('Driving Modes', 'Driving Personalities', 'Speed Limit Controller', 'Curve Speed Controller')
 WAKE_DESCRIPTION = 'Starts the comma when the Tesla powers up, including for climate control or accessory power.'
-AEB_NOTE = 'StarPilot yields to Tesla automatic emergency braking when it activates.'
+ALPHA_LONG_WARNING = ('StarPilot controls acceleration and braking instead of Traffic-Aware Cruise Control. ' +
+                      'It may accelerate or brake unexpectedly. Even in End to End, it may brake too late for a bend ' +
+                      'or fail to stop for traffic, red lights or stop signs. Watch the road and be ready to brake immediately. ' +
+                      "Tesla's automatic emergency braking takes priority if it activates. Never rely on it to prevent a collision.")
 
 
 def is_tesla(fingerprint) -> bool:
@@ -25,15 +28,13 @@ def alpha_long_description(fingerprint) -> str:
   gains = list(ALPHA_LONG_GAINS)
   if str(fingerprint) in (CAR.TESLA_MODEL_3, CAR.TESLA_MODEL_Y):
     gains.append('Sync dashboard set speed (with the CAN add-on cable)')
-  return ('Lets StarPilot control acceleration and braking instead of Traffic-Aware Cruise Control. Turn it on to use ' +
-          ', '.join(gains[:-1]) + ' and ' + gains[-1] + ', and to let End to End slow for bends, stop signs and red lights. ' +
-          AEB_NOTE + ' Applies from the next car start.')
+  return (ALPHA_LONG_WARNING + ' Changes apply from the next car start. ' +
+          'Enables ' + ', '.join(gains[:-1]) + ' and ' + gains[-1] + '.')
 
 
 def alpha_long_question(value) -> str:
   if value == 'On':
-    return ('Turn on Alpha Longitudinal from the next car start? StarPilot will control acceleration and braking instead ' +
-            'of Traffic-Aware Cruise Control. ' + AEB_NOTE)
+    return 'Turn on Alpha Longitudinal from the next car start? ' + ALPHA_LONG_WARNING
   return 'Turn off Alpha Longitudinal from the next car start? Traffic-Aware Cruise Control will control the speed again.'
 
 
