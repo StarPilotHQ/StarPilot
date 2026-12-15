@@ -1,0 +1,61 @@
+name: Attribute the current replay changes
+on:
+  push:
+    branches: [testing]
+    paths: [.github/workflows/replay-attribution.yaml]
+permissions:
+  contents: read
+jobs:
+  replay:
+    if: github.repository == 'StarPilotHQ/StarPilot' && github.ref == 'refs/heads/testing'
+    name: Replay attribution (${{ matrix.car }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - car: HYUNDAI2
+          process: controlsd
+          previous: 7ca40d446f85e748039cf0a6262625876ad7c6ce
+          sources: openpilot/starpilot/lateral/hkg_vehicle_policy.py
+        - car: RAM
+          process: controlsd
+          previous: b7953cf4a0c59e37f05ff8f47ba35a54a70211ad
+          sources: openpilot/starpilot/lateral/generic_torque_policy.py
+        - car: TESLA
+          process: card
+          previous: 7e622f1f01ca49817ef128b9b7545f2ca604b1d5
+          sources: opendbc_repo/opendbc/car/tesla/carstate.py opendbc_repo/opendbc/car/tesla/carcontroller.py
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - run: ./tools/op.sh setup
+    - run: scons -j4
+    - name: Compare only the previous vehicle policy against the existing reference
+      env:
+        CAR: ${{ matrix.car }}
+        PROCESS: ${{ matrix.process }}
+        PREVIOUS: ${{ matrix.previous }}
+        SOURCES: ${{ matrix.sources }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        git fetch --filter=blob:none --no-tags --depth=1 origin "$PREVIOUS"
+        test "$(git rev-parse FETCH_HEAD)" = "$PREVIOUS"
+        read -ra paths <<< "$SOURCES"
+        for path in "${paths[@]}"; do
+          git show "$PREVIOUS:$path" > "$path"
+        done
+        git diff --stat
+        openpilot/selfdrive/test/process_replay/test_processes.py --whitelist-cars "$CAR" --whitelist-procs "$PROCESS" -j1
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: replay-attribution-${{ matrix.car }}
+        retention-days: 7
+        path: |
+          openpilot/selfdrive/test/process_replay/diff.txt
+          openpilot/selfdrive/test/process_replay/diff_report.txt
+          openpilot/selfdrive/test/process_replay/coverage.json
