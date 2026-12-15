@@ -1,6 +1,7 @@
 package cereal
 
 import (
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -22,10 +23,18 @@ type Publisher[T any] struct {
 	sendMessage func(*capnp.Message) error
 }
 
+func FitsQueue(messageBytes, queueBytes int64) bool {
+	aligned := (messageBytes + 7) &^ 7
+	return (aligned+8)*3 < queueBytes
+}
+
 func (p *Publisher[T]) Send(msg *capnp.Message) error {
 	b, err := msg.Marshal()
 	if err != nil {
 		return err
+	}
+	if !FitsQueue(int64(len(b)), p.Pub.Msgq.Size) {
+		return fmt.Errorf("message of %d bytes exceeds queue capacity", len(b))
 	}
 	p.Pub.Send(b)
 	return nil

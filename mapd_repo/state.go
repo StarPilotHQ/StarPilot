@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
-	"strings"
 	"time"
 
 	"capnproto.org/go/capnp/v3"
@@ -451,6 +450,7 @@ func (s *State) setLaneHints(out custom.MapdOut) error {
 	w := current.Way.Way
 	forward := current.OnWay.IsForward
 	total := int(w.Lanes())
+	shared := int(w.LanesBothWays())
 	count, opposite := int(w.LanesForward()), int(w.LanesBackward())
 	if !forward {
 		count, opposite = opposite, count
@@ -459,41 +459,42 @@ func (s *State) setLaneHints(out custom.MapdOut) error {
 		return nil
 	}
 	if w.OneWay() {
-		if !forward || opposite != 0 || (count != 0 && count != total) {
+		if !forward || opposite != 0 || shared != 0 || (count != 0 && count != total) {
 			return nil
 		}
-	} else if count == 0 || count >= total || (opposite != 0 && count+opposite != total) {
+	} else if count == 0 || opposite == 0 || count+opposite+shared != total {
 		return nil
 	}
 	out.SetDirectionalLanes(uint8(count))
 	if !w.HasTurnLanes() {
 		return nil
 	}
-	turns, err := w.TurnLanes()
-	if err != nil {
+	turns, ok := maps.ReadTurnLanes(w)
+	if !ok {
 		return nil
 	}
-	read := turns.Forward
+	tag := turns.Forward
 	if !forward {
-		read = turns.Backward
-	}
-	tag, err := read()
-	if err != nil {
-		return nil
+		tag = turns.Backward
 	}
 	if w.OneWay() {
-		generic, err := turns.Generic()
-		if err != nil || turns.HasBackward() || (generic != "" && tag != "" && generic != tag) {
+		if turns.Backward != "" || (turns.Generic != "" && tag != "" && turns.Generic != tag) {
 			return nil
 		}
 		if tag == "" {
-			tag = generic
+			tag = turns.Generic
 		}
-		count = total
 	}
-	if tag == "" || strings.Count(tag, "|")+1 != count {
+	if tag == "" {
 		return nil
 	}
+	size, err := out.Message().TotalSize()
+	if err != nil || !cereal.FitsQueue(int64(size)+int64(len(tag))+1, ms.QUEUE_SIZE_SMALL) {
+		return nil
+	}
+	if err := out.SetTurnLanes(tag); err != nil {
+		return err
+	}
 	out.SetTurnLanesAtNextJunction(len(s.NavigationBranches) > 0 && current.EndPosition.Equals(s.NavigationBranches[0].junction))
-	return out.SetTurnLanes(tag)
+	return nil
 }

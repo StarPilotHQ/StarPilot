@@ -4,8 +4,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
+	"capnproto.org/go/capnp/v3"
+	"pfeifer.dev/mapd/cereal/offline"
 	m "pfeifer.dev/mapd/math"
 )
 
@@ -106,18 +110,24 @@ func TestSignedExitSurvivesOfflineGeneration(t *testing.T) {
 
 func TestOfflineLaneTags(t *testing.T) {
 	for _, tc := range []struct {
-		oneway, forward, backward string
-		wantForward, wantBackward uint8
-		wantTurns                 []string
+		oneway, forward, backward, shared            string
+		total, wantForward, wantBackward, wantShared uint8
+		wantTurns                                    []string
 	}{
-		{"no", "3", "2", 3, 2, []string{"left||through", "through|right"}},
-		{"-1", "3", "2", 2, 3, []string{"through|right", "left||through"}},
-		{"yes", "256", "2;3", 0, 0, nil},
+		{"no", "3", "2", "", 5, 3, 2, 0, []string{"left||through", "through|right"}},
+		{"-1", "3", "2", "", 5, 2, 3, 0, []string{"through|right", "left||through"}},
+		{"yes", "256", "2;3", "", 5, 0, 0, 0, nil},
+		{"no", "2", "4", "1", 7, 2, 4, 1, nil},
+		{"no", "3", "2", "256", 5, 0, 0, 0, nil},
+		{"no", "3", "2", "1;2", 5, 0, 0, 0, nil},
 	} {
-		tags := []string{"highway", "primary", "oneway", tc.oneway, "lanes", "5",
+		tags := []string{"highway", "primary", "oneway", tc.oneway, "lanes", strconv.Itoa(int(tc.total)),
 			"lanes:forward", tc.forward, "lanes:backward", tc.backward}
+		if tc.shared != "" {
+			tags = append(tags, "lanes:both_ways", tc.shared)
+		}
 		if tc.wantTurns != nil {
-			tags = append(tags, "turn:lanes", "|right", "turn:lanes:forward", "left||through", "turn:lanes:backward", "through|right")
+			tags = append(tags, "turn:lanes", "||||right", "turn:lanes:forward", "left||through", "turn:lanes:backward", "through|right")
 		}
 		root := t.TempDir()
 		pbf := filepath.Join(root, "road.osm.pbf")
@@ -133,7 +143,8 @@ func TestOfflineLaneTags(t *testing.T) {
 			t.Fatalf("missing road: %v", err)
 		}
 		w := tile.Ways.At(0).Way
-		if w.Lanes() != 5 || w.LanesForward() != tc.wantForward || w.LanesBackward() != tc.wantBackward || w.HasTurnLanes() != (tc.wantTurns != nil) {
+		if w.Lanes() != tc.total || w.LanesForward() != tc.wantForward || w.LanesBackward() != tc.wantBackward ||
+			w.LanesBothWays() != tc.wantShared || w.HasTurnLanes() != (tc.wantTurns != nil) {
 			t.Fatalf("%+v: unexpected lanes: %v", tc, w)
 		}
 		if tc.wantTurns != nil {
@@ -144,9 +155,34 @@ func TestOfflineLaneTags(t *testing.T) {
 			g, _ := turns.Generic()
 			f, _ := turns.Forward()
 			b, _ := turns.Backward()
-			if g != "|right" || f != tc.wantTurns[0] || b != tc.wantTurns[1] {
+			if g != "||||right" || f != tc.wantTurns[0] || b != tc.wantTurns[1] {
 				t.Fatalf("%+v: unexpected turns: %v", tc, turns)
 			}
 		}
+	}
+}
+
+func TestGeneratorDropsInvalidTurnTagsBeforeWriting(t *testing.T) {
+	slot := "left" + strings.Repeat(" ", maxTurnSlotBytes-4)
+	tag := strings.Repeat(slot+"|", 4)[:maxTurnTagBytes]
+	if !validTurnTag(tag, 4) || validTurnTag(tag+" ", 4) {
+		t.Fatal("turn tag byte limit not enforced at the boundary")
+	}
+	for name, tag := range map[string]string{
+		"oversize":      strings.Repeat("x", 90000) + "|right",
+		"long slot":     strings.Repeat(" ", maxTurnSlotBytes-3) + "left|right",
+		"bad token":     "left;|right",
+		"slot mismatch": "left||right",
+		"invalid text":  "left|\xff",
+	} {
+		t.Run(name, func(t *testing.T) {
+			testOfflineTile(t, func(tile offline.Offline, _ *capnp.Segment) {
+				w := validTestWay(t, tile)
+				way := TmpWay{LanesForward: 2, LanesBackward: 3, TurnForward: tag}
+				if err := way.writeLaneHints(w); err != nil || w.HasTurnLanes() || w.LanesForward() != 2 || w.LanesBackward() != 3 {
+					t.Fatalf("bad turn tag affected generated way: %v", err)
+				}
+			})
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"pfeifer.dev/mapd/cereal/offline"
 	"pfeifer.dev/mapd/maps"
 	m "pfeifer.dev/mapd/math"
+	ms "pfeifer.dev/mapd/settings"
 )
 
 func diskTileBytes(t *testing.T, speed float64) []byte {
@@ -477,22 +479,29 @@ func TestCarGpsUnknownDirectionCannotPublishRoadLimit(t *testing.T) {
 
 func TestLaneHintsFollowMatchedWay(t *testing.T) {
 	for _, tc := range []struct {
-		name                     string
-		oneWay, reverse          bool
-		total, forward, backward uint8
-		generic, fwd, back       string
-		count                    uint8
-		want                     string
+		name                             string
+		oneWay, reverse                  bool
+		total, forward, backward, shared uint8
+		generic, fwd, back               string
+		count                            uint8
+		want                             string
 	}{
-		{"forward", false, false, 5, 3, 2, "", "left||through", "through|right", 3, "left||through"},
-		{"backward", false, true, 5, 3, 2, "", "left||through", "through|right", 2, "through|right"},
-		{"one way", true, false, 2, 0, 0, "|right", "", "", 0, "|right"},
-		{"one way conflict", true, false, 2, 2, 0, "|right", "left|", "", 2, ""},
-		{"two way generic", false, false, 4, 2, 2, "|right", "", "", 2, ""},
-		{"wrong slots", false, false, 5, 3, 2, "", "left|", "", 3, ""},
-		{"wrong total", false, false, 4, 3, 2, "", "left||through", "", 0, ""},
-		{"missing direction", false, true, 5, 3, 0, "", "", "|right", 0, ""},
-		{"opposing one way", true, false, 2, 0, 2, "|right", "", "", 0, ""},
+		{"forward", false, false, 5, 3, 2, 0, "", "left||through", "through|right", 3, "left||through"},
+		{"backward", false, true, 5, 3, 2, 0, "", "left||through", "through|right", 2, "through|right"},
+		{"one way", true, false, 2, 0, 0, 0, "|right", "", "", 0, "|right"},
+		{"one way conflict", true, false, 2, 2, 0, 0, "|right", "left|", "", 2, ""},
+		{"two way generic", false, false, 4, 2, 2, 0, "|right", "", "", 2, ""},
+		{"wrong slots", false, false, 5, 3, 2, 0, "", "left|", "", 3, ""},
+		{"wrong total", false, false, 4, 3, 2, 0, "", "left||through", "", 0, ""},
+		{"missing direction", false, true, 5, 3, 0, 0, "", "", "|right", 0, ""},
+		{"missing opposite", false, false, 5, 3, 0, 0, "", "left||through", "", 0, ""},
+		{"shared forward", false, false, 7, 2, 4, 1, "", "left|through", "left|||right", 2, "left|through"},
+		{"shared backward", false, true, 7, 2, 4, 1, "", "left|through", "left|||right", 4, "left|||right"},
+		{"unexplained gap", false, false, 7, 2, 4, 0, "", "left|through", "", 0, ""},
+		{"extra shared", false, false, 6, 2, 4, 1, "", "left|through", "", 0, ""},
+		{"sum overflow", false, false, 5, 2, 4, 255, "", "left|through", "", 0, ""},
+		{"one way shared", true, false, 2, 2, 0, 1, "|right", "", "", 0, ""},
+		{"opposing one way", true, false, 2, 0, 2, 0, "|right", "", "", 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			road := syntheticWay{1, 8, 35.14, -97.9, 35.1506, -97.9, tc.oneWay, tc.total}
@@ -503,6 +512,7 @@ func TestLaneHintsFollowMatchedWay(t *testing.T) {
 			w := s.CurrentWay.Way.Way
 			w.SetLanesForward(tc.forward)
 			w.SetLanesBackward(tc.backward)
+			w.SetLanesBothWays(tc.shared)
 			turns, err := w.NewTurnLanes()
 			if err != nil || turns.SetGeneric(tc.generic) != nil || turns.SetForward(tc.fwd) != nil || turns.SetBackward(tc.back) != nil {
 				t.Fatal("could not set turns")
@@ -522,6 +532,49 @@ func TestLaneHintsFollowMatchedWay(t *testing.T) {
 			event, out = decodedOutput(t, s)
 			if event.Valid() || out.DirectionalLanes() != 0 || out.HasTurnLanes() || out.TurnLanesAtNextJunction() {
 				t.Fatal("expired lanes survived")
+			}
+		})
+	}
+}
+
+func TestInvalidTurnsPreserveMatchedLimitAndFitQueue(t *testing.T) {
+	for name, tag := range map[string]string{
+		"oversize":   strings.Repeat("x", 90000) + "|right",
+		"long slot":  strings.Repeat(" ", 61) + "left|right",
+		"bad text":   "left|\xff",
+		"bad token":  "left|bogus",
+		"queue full": "left|through",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := navigationState(t, []syntheticWay{
+				{1, 8, 35.14, -97.9, 35.1506, -97.9, false, 7},
+				{2, 8, 35.1506, -97.9, 35.1506, -97.898, false, 2},
+			}, 0)
+			w := s.CurrentWay.Way.Way
+			w.SetLanesForward(2)
+			w.SetLanesBackward(4)
+			w.SetLanesBothWays(1)
+			if name == "queue full" {
+				event, _ := decodedOutput(t, s)
+				base, err := event.Message().TotalSize()
+				if err != nil {
+					t.Fatal(err)
+				}
+				maxPayload := (ms.QUEUE_SIZE_SMALL/3 - 8) &^ 7
+				s.LimitPreview.BoundaryID = strings.Repeat("a", maxPayload-int(base)-1)
+			}
+			turns, err := w.NewTurnLanes()
+			if err != nil || turns.SetForward(tag) != nil {
+				t.Fatal("could not set turns")
+			}
+			event, out := decodedOutput(t, s)
+			raw, err := event.Message().Marshal()
+			if err != nil || (len(raw)+8)*3 >= ms.QUEUE_SIZE_SMALL {
+				t.Fatalf("unsafe event size %d: %v", len(raw), err)
+			}
+			if !event.Valid() || out.WayId() != 1 || out.SpeedLimit() != 8 || !out.TileLoaded() || out.DirectionalLanes() != 2 ||
+				out.HasTurnLanes() || out.TurnLanesAtNextJunction() {
+				t.Fatal("invalid turns affected matched road or survived publication")
 			}
 		})
 	}

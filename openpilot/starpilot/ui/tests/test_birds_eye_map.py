@@ -616,6 +616,32 @@ def test_lane_hints_reject_missing_or_conflicting_evidence(monkeypatch, changes,
   assert (feed.lanes(), feed.turn_lanes(65.)) == (count, ())
 
 
+@pytest.mark.parametrize('count, tag, expected', [
+  (2, 'left|through', ('left', 'straight')),
+  (4, 'left|||right', ('left', '', '', 'right')),
+  (0, 'left||right', ()),
+])
+def test_shared_center_lane_is_excluded_from_both_directions(monkeypatch, count, tag, expected):
+  feed, boot, _ = _lane_feed(monkeypatch, wayId=1287386085, lanes=7, directionalLanes=count, turnLanes=tag)
+  assert (feed.lanes(), feed.turn_lanes(65.)) == (count or 3, expected)
+  boot[0] += 251_000_000
+  assert (feed.lanes(), feed.turn_lanes(65.)) == (3, ())
+
+
+@pytest.mark.parametrize('count, tag', [
+  (2, ' ' * 90_000 + 'left|right'),
+  (2, ' ' * 61 + 'left|right'),
+  (5, (' ' * 64 + '|') * 4 + 'right'),
+  (2, b'left|\xff'),
+  (2, 'left|\x00right'),
+], ids=['oversize', 'long-slot', 'long-tag', 'invalid-utf8', 'nul'])
+def test_bad_turn_text_preserves_road_and_speed_evidence(monkeypatch, count, tag):
+  feed, _, _ = _lane_feed(monkeypatch, lanes=7, directionalLanes=count, turnLanes=tag,
+                          roadName='Main St', roadStatus='matchedLimit', speedLimit=13.)
+  assert (feed.road_name(), feed.lanes(), feed.turn_lanes(65.)) == ('Main St', count, ())
+  assert (feed._lane_frame.way_id, feed._lane_frame.speed_mps) == (42, 13.)
+
+
 @pytest.mark.parametrize('key, value', [('junctionLatitude', LAT + .001), ('angleDegrees', 85.), ('distanceMeters', math.nan),
                                         ('wayId', 0), ('angleDegrees', -120.)])
 def test_turn_lanes_require_one_matching_junction(monkeypatch, key, value):

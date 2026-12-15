@@ -47,6 +47,7 @@ struct Way {
   lanesForward @20 :UInt8;
   lanesBackward @21 :UInt8;
   turnLanes @22 :TurnLanes;
+  lanesBothWays @23 :UInt8;
 }
 
 struct TurnLanes {

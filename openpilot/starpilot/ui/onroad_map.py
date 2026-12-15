@@ -1200,14 +1200,19 @@ class TurnLanes:
 TURN_ANGLES = {'sharp_left': (-170, -110), 'left': (-135, -40), 'slight_left': (-65, -10), 'through': (-20, 20),
                'slight_right': (10, 65), 'right': (40, 135), 'sharp_right': (110, 170)}
 JUNCTION_TOLERANCE_M = 10.
+MAX_TURN_TAG_BYTES = 256
+MAX_TURN_SLOT_BYTES = 64
 
 
 def _turn_lanes(out, count: int) -> TurnLanes | None:
   if (not 2 <= count <= 6 or not out.turnLanesAtNextJunction or str(out.waySelectionType) != 'current' or
       (not out.oneWay and out.directionalLanes != count) or (out.oneWay and out.directionalLanes not in (0, count))):
     return None
-  slots = tuple(slot.strip() for slot in out.turnLanes.split('|'))
-  if len(slots) != count:
+  tag = out.turnLanes
+  if not isinstance(tag, str) or len(tag) > MAX_TURN_TAG_BYTES or not tag.isascii():
+    return None
+  slots = tag.split('|')
+  if len(slots) != count or any(len(slot) > MAX_TURN_SLOT_BYTES for slot in slots):
     return None
   rows = out.navigationBranches
   if not 0 < len(rows) <= 32:
@@ -1229,6 +1234,7 @@ def _turn_lanes(out, count: int) -> TurnLanes | None:
   directions = []
   previous, previous_slot = -180., ''
   for slot in slots:
+    slot = slot.strip(' ')
     if slot in ('', 'none'):
       directions.append('')
       continue
@@ -1372,7 +1378,7 @@ class MapFeed:
       self._lane_frame = frame
       self._turn_lanes = _turn_lanes(out, self._directional_lanes)
     except Exception:
-      self._lane_frame = None
+      return
 
   def _lane_hints_fresh(self) -> bool:
     try:

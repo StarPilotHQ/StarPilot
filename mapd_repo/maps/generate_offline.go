@@ -47,6 +47,7 @@ type TmpWay struct {
 	Lanes            uint8
 	LanesForward     uint8
 	LanesBackward    uint8
+	LanesBothWays    uint8
 	TurnLanes        string
 	TurnForward      string
 	TurnBackward     string
@@ -61,18 +62,36 @@ type TmpWay struct {
 	MaxSpeedBackwardConditional string
 }
 
-func laneCount(tag string) uint8 {
-	n, err := strconv.ParseUint(tag, 10, 8)
-	if err != nil {
-		return 0
+func (way *TmpWay) readLaneHints(tags map[string]string) {
+	lanes, err := strconv.ParseUint(tags["lanes"], 10, 8)
+	if err == nil {
+		way.Lanes = uint8(lanes)
 	}
-	return uint8(n)
+	var counts [3]uint8
+	for i, key := range []string{"lanes:forward", "lanes:backward", "lanes:both_ways"} {
+		if tag, ok := tags[key]; ok {
+			n, err := strconv.ParseUint(tag, 10, 8)
+			if err != nil {
+				return
+			}
+			counts[i] = uint8(n)
+		}
+	}
+	way.LanesForward, way.LanesBackward, way.LanesBothWays = counts[0], counts[1], counts[2]
+	generic, forward, backward := tags["turn:lanes"], tags["turn:lanes:forward"], tags["turn:lanes:backward"]
+	if len(generic) <= maxTurnTagBytes && len(forward) <= maxTurnTagBytes && len(backward) <= maxTurnTagBytes {
+		way.TurnLanes, way.TurnForward, way.TurnBackward = generic, forward, backward
+	}
 }
 
 func (way *TmpWay) writeLaneHints(w offline.Way) error {
 	w.SetLanesForward(way.LanesForward)
 	w.SetLanesBackward(way.LanesBackward)
+	w.SetLanesBothWays(way.LanesBothWays)
 	if way.TurnLanes == "" && way.TurnForward == "" && way.TurnBackward == "" {
+		return nil
+	}
+	if !validTurnTags(w, way.TurnLanes, way.TurnForward, way.TurnBackward) {
 		return nil
 	}
 	turns, err := w.NewTurnLanes()
@@ -196,7 +215,6 @@ func GenerateOffline(s OfflineSettings) error {
 		}
 		if way != nil && len(way.Nodes) > 1 {
 			tags := way.TagMap()
-			lanes, _ := strconv.ParseUint(tags["lanes"], 10, 8)
 			tmpWay := TmpWay{
 				Nodes:            make([]TmpNode, len(way.Nodes)),
 				Name:             tags["name"],
@@ -206,12 +224,6 @@ func GenerateOffline(s OfflineSettings) error {
 				MaxSpeedForward:  ParseMaxSpeed(tags["maxspeed:forward"]),
 				MaxSpeedBackward: ParseMaxSpeed(tags["maxspeed:backward"]),
 				MaxSpeedAdvisory: ParseMaxSpeed(tags["maxspeed:advisory"]),
-				Lanes:            uint8(lanes),
-				LanesForward:     laneCount(tags["lanes:forward"]),
-				LanesBackward:    laneCount(tags["lanes:backward"]),
-				TurnLanes:        tags["turn:lanes"],
-				TurnForward:      tags["turn:lanes:forward"],
-				TurnBackward:     tags["turn:lanes:backward"],
 				Id:               int64(way.ID),
 				HighwayClass:     HighwayClassFromTag(tags["highway"]),
 
@@ -220,6 +232,7 @@ func GenerateOffline(s OfflineSettings) error {
 				MaxSpeedBackwardConditional: tags["maxspeed:backward:conditional"],
 			}
 
+			tmpWay.readLaneHints(tags)
 			minLat := float64(90)
 			minLon := float64(180)
 			maxLat := float64(-90)
@@ -366,10 +379,10 @@ func GenerateOffline(s OfflineSettings) error {
 				}
 				w.SetAdvisorySpeed(way.MaxSpeedAdvisory)
 				w.SetLanes(way.Lanes)
+				w.SetOneWay(way.OneWay)
 				if err := way.writeLaneHints(w); err != nil {
 					return err
 				}
-				w.SetOneWay(way.OneWay)
 				w.SetHighwayClass(way.HighwayClass)
 				nodes, err := w.NewNodes(int32(len(way.Nodes)))
 				if err != nil {
