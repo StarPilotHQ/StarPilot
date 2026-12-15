@@ -1,6 +1,6 @@
 {
-  "source": "student1774.onnx",
-  "source_sha256": "ed8a912b1e1b0fd8b4342df7f4969c3644ac4dd15d84f118f957e53792f554c3",
+  "source": "light1215ft.onnx",
+  "source_sha256": "1fb96542b22573d6934806930a49cdcda99f3b07547fc81cc9d047165d03b412",
   "split": [
     20,
     40,
@@ -20,22 +20,22 @@
   "input": "images",
   "pieces": [
     {
-      "file": "student_384x640_qcom_part00.pkl",
-      "sha256": "f4ad5b9baaa5cfc1b107f72eb5bcf2e1e8281711efdee4b6c7178f704449a730",
+      "file": "light1215_384x640_qcom_part00.pkl",
+      "sha256": "e54df15e704b4711a1e300768d9e881efff2b6df3d40af33a072b1e4acce815d",
       "inputs": [
         "images"
       ],
       "outputs": [
         "/stem/stem.3/Add_output_0"
       ],
-      "median_ms": 8.287,
-      "p95_ms": 10.483,
-      "onnx_sha256": "db6619e4943bb18c6bf9dffaa993ec844c235bbd75c1ad61fa84ff4a9b9e2bdb",
-      "recipe": "DEV=QCOM IMAGE=1 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 QCOM_PRIORITY=15 compile_onnx.py --out-of-band --benchmark-runs 2"
+      "median_ms": 7.32,
+      "p95_ms": 8.72,
+      "onnx_sha256": "473bf2b1f0727cc1602451c395f6bc97d269965a8fdacd4902075d28674035c6",
+      "recipe": "DEV=QCOM IMAGE=1 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 QCOM_PRIORITY=15 compile_onnx.py --out-of-band --benchmark-runs 20"
     },
     {
-      "file": "student_384x640_qcom_part01.pkl",
-      "sha256": "b8ed568838e74f5785b051b18f388e0395e1712d43f47b65a8362783d774d69d",
+      "file": "light1215_384x640_qcom_part01.pkl",
+      "sha256": "0ff03d5b018d789a452a835c4efbf8bc0bc4ec16b5b209a8a3b126406ffa93ae",
       "inputs": [
         "/stem/stem.3/Add_output_0"
       ],
@@ -43,14 +43,14 @@
         "/four/four.2/Add_output_0",
         "/five/five.0/five.0.2/Mul_output_0"
       ],
-      "median_ms": 7.034,
-      "p95_ms": 10.357,
-      "onnx_sha256": "caae097ff35836a45e776ad1a0f575d28a41968c617a3829a73f23091b7f8993",
-      "recipe": "DEV=QCOM IMAGE=1 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 QCOM_PRIORITY=15 compile_onnx.py --out-of-band --benchmark-runs 2 PARALLEL=0 with pack2258/2259 QCOM innermost triple loop unroll"
+      "median_ms": 8.42,
+      "p95_ms": 9.75,
+      "onnx_sha256": "7befafa752463c7134e013866f3c5440bbdb01186223eecb69d1cd245db31432",
+      "recipe": "DEV=QCOM IMAGE=0 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 QCOM_PRIORITY=15 compile_onnx.py --out-of-band --benchmark-runs 20"
     },
     {
-      "file": "student_384x640_qcom_part02.pkl",
-      "sha256": "2ea7fcbab49578b5b2b21440a6b3a6d29a50affedddcb6e4e7aff86c5f05f701",
+      "file": "light1215_384x640_qcom_part02.pkl",
+      "sha256": "94db330c0da60ec79c66f75c39a74ed00d4051dcbd6cbe0bfbfdcc5c8f081720",
       "inputs": [
         "/four/four.2/Add_output_0",
         "/five/five.0/five.0.2/Mul_output_0"
@@ -60,14 +60,14 @@
         "/up4/up4.1/up4.1.2/Mul_output_0",
         "/Resize_1_output_0"
       ],
-      "median_ms": 7.323,
-      "p95_ms": 11.756,
-      "onnx_sha256": "204f3a0f380e873392b50429b763c2b07b10a9ceaa66cd3c6f2124e3e25a1a99",
-      "recipe": "DEV=QCOM IMAGE=1 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 QCOM_PRIORITY=15 compile_onnx.py --out-of-band --benchmark-runs 2 PARALLEL=0 with pack2258/2259 QCOM innermost triple loop unroll"
+      "median_ms": 10.25,
+      "p95_ms": 11.26,
+      "onnx_sha256": "553cd58f6aaed50666c9d0ff5b350491b14f176350ff2fabd3cccf6a5b0084e8",
+      "recipe": "DEV=QCOM IMAGE=0 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 QCOM_PRIORITY=15 compile_onnx.py --out-of-band --benchmark-runs 20"
     },
     {
-      "file": "student_384x640_qcom_part03.pkl",
-      "sha256": "5029ecd38151177d685f79bdeab0ed1a2ea4dbce0c68014c501e22da196fa2f2",
+      "file": "light1215_384x640_qcom_part03.pkl",
+      "sha256": "1f4a3cdc61e71c1ee103f746cdac70ccd74bd04b8fdef159664940e2c7701e0f",
       "inputs": [
         "/stem/stem.3/Add_output_0",
         "/Resize_1_output_0"
@@ -75,14 +75,14 @@
       "outputs": [
         "/up3/up3.0/up3.0.2/Mul_output_0"
       ],
-      "median_ms": 2.796,
-      "p95_ms": 5.826,
-      "onnx_sha256": "fec09186f99ece4b2b4a5026e05b5138042ea682d0aa313b2b9cfd17ec6e4ff9",
-      "recipe": "DEV=QCOM IMAGE=1 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 QCOM_PRIORITY=15 compile_onnx.py --out-of-band --benchmark-runs 2"
+      "median_ms": 2.61,
+      "p95_ms": 2.74,
+      "onnx_sha256": "e413b307a412a5c40553692e3b436113270c5e3f824a172cddeee7f10c4a6bf6",
+      "recipe": "DEV=QCOM IMAGE=1 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 QCOM_PRIORITY=15 compile_onnx.py --out-of-band --benchmark-runs 20"
     },
     {
-      "file": "student_384x640_qcom_part04.pkl",
-      "sha256": "4d3c7dbe4e785b015b36be65cfe2a2fbed026e98bb7639eb20dbedf5d2d6056b",
+      "file": "light1215_384x640_qcom_part04.pkl",
+      "sha256": "a99eaf6e593fbab0ee0714703e76ec97ea0c95d7bf7bdfd9d3bad922bb120d0b",
       "inputs": [
         "/five/five.3/five.3.2/Mul_output_0",
         "/up4/up4.1/up4.1.2/Mul_output_0",
@@ -91,10 +91,10 @@
       "outputs": [
         "packed"
       ],
-      "median_ms": 6.255,
-      "p95_ms": 10.27,
-      "onnx_sha256": "2ba6c16d697e1e04ed974f5d2874c127e3945b67739d9976c2f250b894ce6efd",
-      "recipe": "DEV=QCOM IMAGE=1 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 QCOM_PRIORITY=15 compile_onnx.py --out-of-band --benchmark-runs 2"
+      "median_ms": 6.48,
+      "p95_ms": 6.87,
+      "onnx_sha256": "06b47cecd23dbd3e267000ea5554d6bd720abd8a2a24c778b5903c145fa0e548",
+      "recipe": "DEV=QCOM IMAGE=1 FLOAT16=0 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1 QCOM_PRIORITY=15 compile_onnx.py --out-of-band --benchmark-runs 20"
     }
   ],
   "output": "packed",

@@ -120,7 +120,7 @@ def _poll_timeout(pending, dm_done: bool, viewing: bool | None, ready: bool) -> 
 def verified_pieces() -> list[tuple[Path, list[str]]]:
   """The detector's pieces in order, each with the names it reads, after checking every file against the receipt."""
   raw = RECEIPT.read_bytes()
-  if hashlib.sha256(raw).hexdigest() != "b1486bfc4febea284d279bcbfa178c271a57c4841dc74ce03b8fe3c4f98072eb":
+  if hashlib.sha256(raw).hexdigest() != "87b2ba5bc413acf831e61f5480ff819a5ae9f6932f0bb53c0f1f9b71b9cfeca3":
     raise ValueError("unrecognized display detector receipt")
   receipt = json.loads(raw)
   pieces = []
