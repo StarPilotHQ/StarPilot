@@ -493,6 +493,19 @@ class VisionModelCore:
 
 
   def _is_regulatory_speed_sign(self, sign_crop):
+    cache = getattr(self, '_frame_regulatory_shapes', None)
+    if cache is None or sign_crop.dtype != np.uint8 or sign_crop.nbytes > 32768:
+      return self._detect_regulatory_shape(sign_crop)
+    key = (sign_crop.shape, sign_crop.tobytes())
+    if key not in cache:
+      value = self._detect_regulatory_shape(sign_crop)
+      if len(cache) < 40:
+        cache[key] = value
+      return value
+    return cache[key]
+
+  @staticmethod
+  def _detect_regulatory_shape(sign_crop):
     if cv2 is None:
       raise RuntimeError('OpenCV is required for vision inference')
     if sign_crop.size == 0:
@@ -661,8 +674,18 @@ class VisionModelCore:
     if cv2 is None:
       raise RuntimeError('OpenCV is required for vision inference')
     detector_shape = (self.detector_input_size, self.detector_input_size)
-    letterboxed, ratio, pad_width, pad_height = self._letterbox(frame_bgr, shape=detector_shape)
-    blob = cv2.dnn.blobFromImage(letterboxed, scalefactor=1 / 255.0, size=detector_shape, swapRB=True, crop=False)
+    cache = getattr(self, '_frame_detector_regions', None)
+    key = None if cache is None else (frame_bgr.__array_interface__['data'][0], frame_bgr.shape,
+                                      frame_bgr.strides, frame_bgr.dtype, detector_shape)
+    item = cache.get(key) if key is not None else None
+    if item is None:
+      letterboxed, ratio, pad_width, pad_height = self._letterbox(frame_bgr, shape=detector_shape)
+      blob = cv2.dnn.blobFromImage(letterboxed, scalefactor=1 / 255.0, size=detector_shape, swapRB=True, crop=False)
+      if key is not None and len(cache) < 8:
+        # Hold the view until the frame finishes so temporary ROIs cannot reuse its address.
+        cache[key] = (frame_bgr, blob, ratio, pad_width, pad_height)
+    else:
+      _, blob, ratio, pad_width, pad_height = item
     face_filter = getattr(self, '_speed_face_filter', None)
     if face_filter is not None:
       face_filter.capture_blob(blob)
@@ -781,9 +804,17 @@ class VisionModelCore:
     speed_class_count = len(US_CLASSIFIER_SPEED_VALUES)
 
     input_size = self.classifier_input_size
-    sign_crop = _primary_regulatory_panel(sign_crop)
-    padded_crop = self._square_resize(sign_crop, size=input_size)
-    blob = cv2.dnn.blobFromImage(padded_crop, scalefactor=1 / 255.0, size=(input_size, input_size), swapRB=True, crop=False)
+    cache = getattr(self, '_frame_classifier_crops', None)
+    cache_key = None
+    if cache is not None and sign_crop.dtype == np.uint8 and sign_crop.nbytes <= 32768:
+      cache_key = (input_size, sign_crop.shape, sign_crop.tobytes())
+    blob = cache.get(cache_key) if cache_key is not None else None
+    if blob is None:
+      sign_crop = _primary_regulatory_panel(sign_crop)
+      padded_crop = self._square_resize(sign_crop, size=input_size)
+      blob = cv2.dnn.blobFromImage(padded_crop, scalefactor=1 / 255.0, size=(input_size, input_size), swapRB=True, crop=False)
+      if cache_key is not None and len(cache) < 28:
+        cache[cache_key] = blob
     self.classifier_net.setInput(blob)
 
     forward_started_at = time.monotonic()
