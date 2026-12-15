@@ -25,14 +25,21 @@ inline void store4(float *p, f4 v) { vst1q_f32(p, v); }
 #else
 struct f4 { float v[4]; };
 inline f4 zero4() { return f4{{0.f, 0.f, 0.f, 0.f}}; }
-inline f4 madd(f4 acc, f4 x, float a) { for (int i = 0; i < 4; i++) acc.v[i] = std::fma(x.v[i], a, acc.v[i]); return acc; }
-// OpenCV's scalar vertical accumulation rounds the product before adding it.
+// OpenCV's portable accumulation rounds the product before adding it.
 inline f4 vertical_madd(f4 acc, f4 x, float a) {
   for (int i = 0; i < 4; i++) {
     const volatile float product = x.v[i] * a;
     acc.v[i] += product;
   }
   return acc;
+}
+inline f4 madd(f4 acc, f4 x, float a) {
+#if defined(__APPLE__)
+  for (int i = 0; i < 4; i++) acc.v[i] = std::fma(x.v[i], a, acc.v[i]);
+  return acc;
+#else
+  return vertical_madd(acc, x, a);
+#endif
 }
 inline f4 load4(const float *p) { return f4{{p[0], p[1], p[2], p[3]}}; }
 inline void store4(float *p, f4 v) { for (int i = 0; i < 4; i++) p[i] = v.v[i]; }
