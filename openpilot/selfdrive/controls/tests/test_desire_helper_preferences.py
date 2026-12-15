@@ -22,6 +22,15 @@ def observed(helper, state, active=True, probability=1.0):
 
 
 class DesireHelperPreferencesTests(unittest.TestCase):
+  def test_steering_held_through_engage_requires_a_new_press(self):
+    helper = DesireHelper()
+    held = car(leftBlinker=True, steeringPressed=True, steeringTorque=1)
+    observed(helper, held, active=False)
+    for _ in range(3):
+      self.assertEqual(observed(helper, held)[0], log.LaneChangeState.preLaneChange)
+    observed(helper, car(leftBlinker=True))
+    self.assertEqual(observed(helper, held)[0], log.LaneChangeState.laneChangeStarting)
+
   def test_auto_delay_geometry_and_manual_fallback(self):
     policy = LaneChangePolicy(True, 0.0, False, True, 0.10, 3.0)
     helper = DesireHelper(policy)
