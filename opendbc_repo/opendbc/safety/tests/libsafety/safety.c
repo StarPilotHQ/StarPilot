@@ -566,8 +566,7 @@ bool safety_test_subaru_long_limits_without_wheel_source(bool early) {
   const bool previous = subaru_early_global_torque;
   subaru_early_global_torque = early;
   struct SubaruLongCommandLimits out = {0};
-  const bool accepted = subaru_long_current_limits(subaru_alpha_speed_bands,
-    sizeof(subaru_alpha_speed_bands) / sizeof(subaru_alpha_speed_bands[0]), SUBARU_ALPHA_SPEED_FRESHNESS_US, &out);
+  const bool accepted = subaru_long_current_limits(&out);
   subaru_early_global_torque = previous;
   return accepted;
 }

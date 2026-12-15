@@ -1564,7 +1564,7 @@ static bool hyundai_canfd_tx_hook_valid(const CANPacket_t *msg) {
         tx &= !vehicle_moving;
       }
       if (expected != NULL) {
-        tx &= !safety_rx_checks_invalid && aol_rx_healthy() && (GET_LEN(msg) == body_len + 3U);
+        tx &= !safety_rx_checks_invalid && aol_rx_healthy() && (GET_LEN(msg) == (body_len + 3U));
         for (unsigned int i = 0U; i < body_len; i++) {
           tx &= msg->data[i + 3U] == expected[i];
         }
@@ -2394,7 +2394,9 @@ static safety_config hyundai_canfd_init_validated(uint16_t supplied_param) {
         SET_TX_MSGS(wind_long_tx_msgs, ret);
       }
       hyundai_canfd_ccnc_ev_long = true;
+#ifdef ALLOW_DEBUG
       hyundai_canfd_pe_long = pe_long_requested || wind_long_requested;
+#endif
       hyundai_canfd_wind_long = wind_long_requested;
     }
     if (ordinary_angle_requested) {
