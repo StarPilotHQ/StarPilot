@@ -274,7 +274,7 @@ LEAD_LENGTH = 4.6
 LEAD_WIDTH = 1.9
 PATH_WIDTH = 1.7
 PATH_TAIL_WIDTH = 0.58  # share of its width the path keeps at its faded end
-LANE_WIDTH = 0.14
+LANE_WIDTH = 0.20
 EDGE_WIDTH = 0.20
 MODEL_LEAD_PROB = 0.5
 SMOOTHING = 0.55     # blend toward each new model frame
@@ -361,8 +361,8 @@ MAP_NEAR, MAP_NEAR_STEP = 80.0, 20.0  # m: segments considered when lining the m
 MAP_BEHIND = 25.0             # m of map kept behind the camera
 # Lines narrower than this many pixels are widened to it: what the far end of the view shows. Near the car the
 # metre widths are wider anyway.
-LANE_MIN_PX = 3.0
-EGO_LANE_MIN_PX = 3.5
+LANE_MIN_PX = 3.6
+EGO_LANE_MIN_PX = 4.0
 EDGE_MIN_PX = 3.5
 PATH_MIN_PX = 3.0
 WIDTH_REFERENCE_STEP = 8.0  # m of zoom per width reference: the minimum widths are sized for the zoom rounded up to it

@@ -770,7 +770,7 @@ def test_ego_lane_lines_are_at_least_three_pixels_zoomed_out():
   styles = view._line_styles(view.scene)
   edges, lanes = styles[:len(view.scene.edges)], styles[len(view.scene.edges):]
   assert all(line[2] == ber.EDGE_MIN_PX == 3.5 for line in edges)
-  assert all(line[2] == ber.LANE_MIN_PX == 3.0 for line in lanes)
+  assert all(line[2] == ber.LANE_MIN_PX == 3.6 for line in lanes)
   assert not hasattr(ber, 'TRIANGLE_LAYOUT')
 
 
