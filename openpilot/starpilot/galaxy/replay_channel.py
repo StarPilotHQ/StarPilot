@@ -86,7 +86,9 @@ class ReplayPeer:
     """One media request: a JSON header, then the bytes in CHUNK-sized binary messages."""
     try:
       request = json.loads(raw) if isinstance(raw, str) else None
-      request_id = request.get('id') if type(request) is dict else None
+      if type(request) is not dict:
+        raise ValueError('Invalid replay request')
+      request_id = request.get('id')
       if type(request_id) is not int or not 0 <= request_id < 2**31:
         raise ValueError('Invalid replay request')
       if request.get('type') == 'footage':
