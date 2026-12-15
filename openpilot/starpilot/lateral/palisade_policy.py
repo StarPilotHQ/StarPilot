@@ -20,6 +20,7 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
 
   def __init__(self, parent, cp):
     super().__init__(parent, cp)
+    self.classic = cp.carFingerprint == CAR.HYUNDAI_PALISADE
     self.hda2 = cp.carFingerprint == CAR.HYUNDAI_PALISADE_2023 and bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
     self.center_output_taper = 0.27 if self.hda2 else shaping.PALISADE_CENTER_OUTPUT_TAPER_MAX
     self.driver_steering = False
@@ -62,6 +63,10 @@ class PalisadeTorquePolicy(HKGShapedTorquePolicy):
 
   def friction_context(self, setpoint, jerk, measurement, speed):
     threshold, scale = self.friction(setpoint, jerk, speed)
+    if self.classic and not (self.driver_steering or self.previous_pressed or self.signaling):
+      highway = np.interp(speed, (28., 33.), (0., 1.))
+      shallow = np.interp(abs(setpoint), (.30, .85), (1., 0.))
+      threshold += .65 * highway * shallow
     if self.hda2 and not (self.driver_steering or self.previous_pressed):
       speed_weight = np.interp(speed, (10.5, 17.0), (0., 1.))
       curve_weight = np.interp(abs(setpoint), (.55, 1.65), (1., 0.))

@@ -287,3 +287,21 @@ def test_only_palisade_hda2_damps_shallow_city_friction_without_signal_or_overri
   cp = topology_params('hdai')
   policy = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01).starpilot_extension.policy
   assert policy.friction_context(.20, jerk, 0., speed) == policy.friction(.20, jerk, speed)
+
+
+@pytest.mark.parametrize('alpha', (False, True))
+def test_classic_palisade_damps_shallow_highway_friction(alpha):
+  cp = interfaces[CAR.HYUNDAI_PALISADE].get_non_essential_params(CAR.HYUNDAI_PALISADE)
+  cp.openpilotLongitudinalControl, cp.pcmCruise = alpha, not alpha
+  policy = LatControlTorque(cp.as_reader(), interfaces[cp.carFingerprint](cp), .01).starpilot_extension.policy
+
+  for demand in (-.25, .25):
+    original, scale = policy.friction(demand, .35, 34.)
+    assert policy.friction_context(demand, .35, 0., 34.) == pytest.approx((original + .65, scale))
+
+  assert policy.friction_context(.25, .35, 0., 28.) == policy.friction(.25, .35, 28.)
+  assert policy.friction_context(.90, .35, 0., 34.) == policy.friction(.90, .35, 34.)
+  for attr in ('driver_steering', 'previous_pressed', 'signaling'):
+    setattr(policy, attr, True)
+    assert policy.friction_context(.25, .35, 0., 34.) == policy.friction(.25, .35, 34.)
+    setattr(policy, attr, False)
