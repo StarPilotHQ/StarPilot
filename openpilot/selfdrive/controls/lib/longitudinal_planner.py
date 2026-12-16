@@ -17,8 +17,9 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.personality_accel_boost import PersonalityAccelBoost
-from openpilot.starpilot.longitudinal.encouragement import Encouragement
+from openpilot.starpilot.longitudinal.encouragement import Encouragement, steady_road_forecast
 from openpilot.starpilot.longitudinal.corolla_turn_speed import CorollaTurnSpeed, supported as corolla_turn_supported
+from openpilot.starpilot.longitudinal.corolla_follow import CorollaFollow, supported as corolla_follow_supported
 from openpilot.starpilot.longitudinal.traffic_coast import TrafficCoast, supported as traffic_coast_supported
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (LongitudinalMpc, LongitudinalPlanSource, get_T_FOLLOW, get_jerk_factor,
@@ -201,6 +202,7 @@ class LongitudinalPlanner:
     self.vehicle_cost_owner = planner_cost_owner(CP)
     self.lead_takeoff = LeadTakeoff()
     self.corolla_turn_speed = CorollaTurnSpeed() if corolla_turn_supported(CP) else None
+    self.corolla_follow = CorollaFollow() if corolla_follow_supported(CP) else None
     self.traffic_coast = TrafficCoast(self.dt) if traffic_coast_supported(CP) else None
     self.button_cruise = highlander_cruise_owner(CP, dt)
     self.vehicle_far_follow = far_follow_owner(CP, dt)
@@ -321,6 +323,14 @@ class LongitudinalPlanner:
     follow = approach_follow if approach_follow is not None else gap_follow
     selected_follow = follow if follow is not None else base_follow
     self.force_stop_plan = force_stop_provider(selected_follow) if force_stop_provider is not None else StopPlan()
+    closer_follow = None
+    if self.corolla_follow is not None:
+      if (profile_eligible and not reset_state and follow is None and not self.force_stop_plan.forcing and
+          self.force_stop_plan.obstacle_m is None and self.force_stop_plan.approach_distance_m == 0):
+        closer_follow = self.corolla_follow.step(sm['selfdriveState'].personality, traffic_mode, v_ego, base_follow, self.dt,
+                                                 (sm['radarState'].leadOne, sm['radarState'].leadTwo))
+      else:
+        self.corolla_follow.reset()
     if (reset_state or not profile_eligible or self.force_stop_plan.model_ns != getattr(sm, 'logMonoTime', {}).get('modelV2') or
         sm['carState'].gasPressed or sm['carState'].brakePressed or sm['controlsState'].forceDecel):
       self.force_stop_plan = StopPlan()
@@ -371,7 +381,7 @@ class LongitudinalPlanner:
       if preap_acceleration_cap is not None:
         acceleration_cap = preap_acceleration_cap
     self.mpc.update(sm['radarState'], personality=sm['selfdriveState'].personality,
-                    follow_seconds=follow if follow is not None else profile_follow,
+                    follow_seconds=follow if follow is not None else closer_follow if closer_follow is not None else profile_follow,
                     acceleration_max=acceleration_cap, faster_takeoffs=faster_takeoffs,
                     extra_stopped_gap_m=(selected_profiles.extra_stopped_gap_m if profile_eligible and selected_profiles is not None else 0.0),
                     stop_line_m=self.force_stop_plan.obstacle_m, modelV2=qualified_model_leads(sm, sample_now_ns, self.model_lead_history))
@@ -658,6 +668,14 @@ class LongitudinalPlanner:
           preview_accel = (preview_speed - initial_speed) / ModelConstants.T_IDXS[preview_index]
           regen_target = max(-1.7, personality_model - .4, a_prev - .7 * self.dt, preview_accel)
           output_a_target_e2e = min(output_a_target_e2e, regen_target)
+
+    if closer_follow is not None and e2e_active:
+      output_a_target_e2e = self.corolla_follow.model_target(
+        output_a_target_e2e, sm['modelV2'].action.desiredAcceleration, output_a_target_mpc, v_ego=v_ego,
+        leads=(sm['radarState'].leadOne, sm['radarState'].leadTwo),
+        steady_road=steady_road_forecast(sm['modelV2'], v_ego),
+        blocked=bool(boost_blocked or self.mpc.last_solution_status != 0 or self.force_stop_plan.should_stop or
+                     self.force_stop_plan.approach_distance_m > 0 or self.force_stop_plan.obstacle_m is not None))
 
     candidates = [(output_a_target_mpc, self.mpc.source, output_should_stop_mpc),
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop)]

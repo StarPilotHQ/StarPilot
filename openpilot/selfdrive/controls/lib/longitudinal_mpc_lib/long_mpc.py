@@ -474,6 +474,7 @@ class LongitudinalMpc:
     self.last_cloudlog_t = 0
     self.crash_cnt = 0.0
     self.solution_status = 0
+    self.last_solution_status = 0
     # timers
     self.solve_time = 0.0
     self.x0 = np.zeros(X_DIM)
@@ -648,6 +649,7 @@ class LongitudinalMpc:
         self.last_cloudlog_t = t
         cloudlog.warning(f"Long mpc reset, solution_status: {self.solution_status}")
       self.reset()
+    self.last_solution_status = status
     return status
 
 
