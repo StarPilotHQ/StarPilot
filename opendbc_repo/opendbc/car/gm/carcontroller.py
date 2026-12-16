@@ -669,7 +669,8 @@ class CarController(CarControllerBase):
       steering = CS.steering_authority
       sdgm_brake_pause = (steering.enabled and steering.status == 0 and
                           0 < steering.status_ns <= now_nanos <= steering.status_ns + EPS_STATUS_TIMEOUT_NS)
-    lat_active = CC.latActive and stock_steer_ready and not CS.steering_authority.latched and not sdgm_brake_pause
+    lat_active = (CC.latActive and stock_steer_ready and not CS.steering_authority.latched and
+                  not CS.steering_authority.cancel_pause_ns and not sdgm_brake_pause)
 
     # Steering (Active: 50Hz, inactive: 10Hz)
     steer_step = self.params.STEER_STEP if lat_active else self.params.INACTIVE_STEER_STEP

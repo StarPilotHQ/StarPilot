@@ -72,7 +72,7 @@ def automatic_volt_ascm_candidate(candidate, fingerprint, candidates, vin):
               0x2FF: 4, 0x348: 5, 0x34A: 5, 0x370: 6}
   if (pt != camera or any(pt.get(address) != size for address, size in required.items()) or
       radar.get(0x460) != 8 or radar.get(0x474) != 8 or
-      any(address in pt for address in (0xBE, 0x201)) or pt.get(0x320) not in (None, 3) or
+      0xBE in pt or pt.get(0x201) not in (None, 6) or pt.get(0x320) not in (None, 3) or
       any(messages for bus, messages in fingerprint.items() if bus not in (CanBus.POWERTRAIN, CanBus.OBSTACLE, CanBus.CAMERA))):
     return candidate
   return CAR.CHEVROLET_VOLT_ASCM

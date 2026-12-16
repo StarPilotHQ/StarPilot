@@ -23,6 +23,8 @@ class SteeringAuthority:
   def __init__(self, CP: structs.CarParams):
     self.enabled = monitored_profile(CP)
     self.ascm_longitudinal = self.enabled and is_volt_ascm_longitudinal(CP)
+    self.ascm_cancel_handshake = self.ascm_longitudinal and CP.safetyConfigs[0].safetyParam == 0x4E07
+    self.cancel_pause_ns = 0
     self.min_speed = CP.minSteerSpeed
     self.latched = False
     self.command_active = False
@@ -122,6 +124,11 @@ class SteeringAuthority:
     pedal_fresh = (CS.brakePressed and (main_fresh or fresh(0xBE)) or
                    CS.regenBraking and fresh(0xBD))
     cancel = buttons_fresh and any(b.type == ButtonType.cancel and b.pressed for b in CS.buttonEvents)
+    if self.ascm_cancel_handshake and healthy and cancel and self.command_active and not self.latched:
+      self.cancel_pause_ns = now_ns
+    if self.cancel_pause_ns and (now_ns - self.cancel_pause_ns >= EPS_STATUS_TIMEOUT_NS or
+                                 self.status == 0 and self.cancel_pause_ns < self.status_ns <= now_ns):
+      self.cancel_pause_ns = 0
     if self.latched and healthy:
       if pedal_fresh or cancel or main_fresh and not CS.cruiseState.available:
         if not self.disable_ns:
