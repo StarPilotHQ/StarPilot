@@ -7,6 +7,7 @@ map glides with the car without being rebuilt. Tiles come from disk only; navtil
 from dataclasses import dataclass, field as dataclass_field
 import math
 from pathlib import Path
+import pickle
 import threading
 import time
 
@@ -298,6 +299,7 @@ class BuildingReader:
     self._tried: dict = {}           # key -> file mtime (or -1 missing) when last read
     self.meshes: dict = {}
     self._stopped = False
+    self._mesher = None
     self._thread = threading.Thread(target=self._run, name='birds-eye-buildings', daemon=True)
     self._thread.start()
 
@@ -307,9 +309,27 @@ class BuildingReader:
         self._wanted = keys
         self._lock.notify()
 
+  def _mesh(self, key: tuple, path: Path):
+    from openpilot.starpilot.ui import building_mesher
+    if self._mesher is None:
+      self._mesher, self._mesher_failures = building_mesher.Mesher(), 0
+    if self._mesher_failures < 3:
+      try:
+        return self._mesher(key, path)
+      except (OSError, EOFError, pickle.UnpicklingError):
+        self._mesher_failures += 1
+    return building_mesher.mesh(key, str(path))
+
   def _run(self) -> None:
-    from openpilot.starpilot.navigation.building_tiles import decode_building_tile, tile_path
+    from openpilot.starpilot.navigation.building_tiles import tile_path
     from openpilot.starpilot.navigation.road_tiles import TileKey
+    try:
+      self._loop(tile_path, TileKey)
+    finally:
+      if self._mesher is not None:
+        self._mesher.close()
+
+  def _loop(self, tile_path, TileKey) -> None:
     while True:
       with self._lock:
         self._lock.wait(timeout=2.0)  # files arrive from navtilesd: look again every couple of seconds
@@ -330,7 +350,7 @@ class BuildingReader:
           continue
         started = time.perf_counter()
         try:
-          mesh = building_mesh(decode_building_tile(TileKey(*key), path.read_bytes()))
+          mesh = self._mesh(key, path)
         except Exception as error:
           failed += 1
           _log_warning("3D view building tile %s unreadable: %s: %s", key, type(error).__name__, error)
