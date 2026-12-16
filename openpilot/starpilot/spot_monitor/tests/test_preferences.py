@@ -41,11 +41,27 @@ def test_absent_disabled_and_valid_exact_document(tmp_path):
 def test_explicit_disabled_unconfigured_reset_roundtrip_and_enable_refusal():
   raw = encode(Preferences())
   assert json.loads(raw) == {"annotation": None, "confidence": 0.85, "enabled": False,
-                             "smoothSeconds": 0.3, "version": 1}
+                             "smoothSeconds": 0.3, "version": 2}
   assert decode(raw) == Preferences()
   assert decode(raw.replace(b'"enabled":false', b'"enabled":true')) is None
   with pytest.raises(ValueError):
     encode(Preferences(enabled=True))
+
+
+def test_legacy_thresholds_migrate_once_without_losing_regions_or_enabled_state(tmp_path):
+  annotation = decode_annotation(json.dumps(ANNOTATION))
+  for enabled_value in (False, True):
+    for confidence, smooth in ((0.94, 0.2), (0.91, 0.15), (0.85, 0.3)):
+      document = json.loads(encode(Preferences(enabled_value, annotation, confidence, smooth)))
+      document["version"] = 1
+      raw = json.dumps(document).encode()
+      path = tmp_path / "VASMPreferences"
+      path.write_bytes(raw)
+      saved = read_preferences(FakeParams(path))
+      assert saved.valid and saved.raw == raw and path.read_bytes() == raw
+      assert saved.preferences == Preferences(enabled_value, annotation, 0.85, 0.3)
+      tuned = Preferences(enabled_value, annotation, 0.91, 0.15)
+      assert decode(encode(tuned)) == tuned
 
 
 def test_corrupt_unreadable_and_wrong_types_preserved_disabled(tmp_path):
