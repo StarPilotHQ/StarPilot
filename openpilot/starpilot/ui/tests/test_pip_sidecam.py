@@ -849,3 +849,19 @@ def test_c4_shell_passes_full_panel_placements_and_saved_triggers():
   document["layouts"]["compact"]["pip_left"]["enabled"] = False
   shell._render_pip(pip_render.rl.Rectangle(0, 0, 476, 240), state)
   assert shell.pip_renderer.render.call_args.kwargs["placements"] == {}
+
+
+def test_software_pip_native_matches_reference():
+  import numpy as np
+  import pytest
+  if pip_render.shade_pip is None:
+    pytest.skip("Native PiP shading unavailable on this host")
+  frame = SimpleNamespace(width=128, height=96, stride=144, uv_offset=144*100,
+                          data=np.random.default_rng(42).bytes(144*148))
+  for shape, width, invert in (("curved", 119, True), ("bubble", 60, False)):
+    args = (frame, width, 60, shape, 5, 7, 80, invert, (.6, 1.1, 1.6), .75)
+    native = pip_render._software_pip(*args)
+    with patch.object(pip_render, "shade_pip", None):
+      reference = pip_render._software_pip(*args)
+    np.testing.assert_array_equal(native[:, :, 3], reference[:, :, 3])
+    np.testing.assert_allclose(native, reference, atol=1, rtol=0)
