@@ -251,17 +251,22 @@ def test_rapid_personality_changes_keep_rendering_during_the_notice(display, mon
   assert any(call.args[-1].a >= 229 for call in draw.call_args_list)
 
 
-def test_compact_active_stock_cruise_draws_dial_instead_of_personality(display):
+@pytest.mark.parametrize('profile', list(Profile))
+def test_active_stock_cruise_draws_dial_instead_of_personality(display, profile):
+  display.fonts.profile = profile
   state = road(longitudinal_active=False, stock_cruise_active=True)
   display.render(state)
   display._draw_centered.assert_called_once()
   assert display._draw_centered.call_args.args[0][0].path.endswith('/speed_dial.png')
+  assert display._draw_centered.call_args.args[3] == .9
   display._draw_centered.reset_mock()
   display.render(road())
   assert display._draw_centered.call_count == 8
 
 
-def test_compact_configured_stock_cruise_keeps_the_dim_dial_before_engagement(display):
+@pytest.mark.parametrize('profile', list(Profile))
+def test_configured_stock_cruise_keeps_the_dim_dial_before_engagement(display, profile):
+  display.fonts.profile = profile
   display.render(road(longitudinal_active=False, stock_cruise_configured=True))
   display._draw_centered.assert_called_once()
   args = display._draw_centered.call_args.args

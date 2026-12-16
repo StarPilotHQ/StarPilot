@@ -55,7 +55,7 @@ class PersonalityWidget:
     width, height = right - left, bottom - top
     rect = rl.Rectangle(left, top, width, height)
     draw_widget_frame(rect, state.customization, profile, 'following_distance')
-    if profile == Profile.COMPACT and (state.stock_cruise_active or state.stock_cruise_configured):
+    if state.stock_cruise_active or state.stock_cruise_configured:
       self.reset()
       if routine:
         texture = gui_app.texture('icons_mici/longitudinal/speed_dial.png')
