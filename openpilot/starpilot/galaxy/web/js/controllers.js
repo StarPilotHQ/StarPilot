@@ -5,22 +5,28 @@ import { reportSave } from "./save-feedback.js"
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
 
 const HEX = /^[0-9a-f]{64}$/
+const SET_SPEED = "__starpilot_controller_action__:set_speed"
 const string = (value, limit = 128) => typeof value === "string" && value.length <= limit && !/[\x00-\x1f\x7f]/.test(value)
 const key = (value) => value === null || (string(value) && value.length > 0)
 const integer = (value, max) => Number.isInteger(value) && value >= 0 && value <= max
+const validSpeed = (value) => integer(value, 145) && value >= 5
 const draftFrom = (status) => ({ revision: status.revision, enabled: status.enabled,
-  slots: status.slots.slice(3).map((slot) => slot.key) })
+  slots: status.slots.slice(3).map((slot) => slot.key), speeds: status.slots.slice(3).map((slot) => slot.value ?? null) })
+const matchesDraft = (status, draft) => draft.enabled === status.enabled && status.slots.slice(3).every(
+  (slot, index) => draft.slots[index] === slot.key && draft.speeds[index] === (slot.value ?? null))
 
 export function validControllersStatus(data) {
   if (data?.version !== 1 || typeof data.available !== "boolean" || typeof data.editable !== "boolean" ||
       typeof data.enabled !== "boolean" || typeof data.valid !== "boolean" || !HEX.test(data.revision) ||
+      (data.speedUnit !== undefined && !["mph", "km/h"].includes(data.speedUnit)) ||
       !Array.isArray(data.devices) || data.devices.length > 32 || !Array.isArray(data.slots) || data.slots.length !== 13 ||
       !Array.isArray(data.options) || data.options.length > 128 || !Array.isArray(data.bindings) || data.bindings.length > 128 ||
       typeof data.testing !== "boolean") return false
   if (!data.devices.every((device) => string(device?.id, 256) && device.id && string(device.name, 80) &&
       [3, 5].includes(device.bus))) return false
   if (!data.slots.every((slot, index) => slot?.index === index && string(slot.label, 80) &&
-      key(slot.key) && typeof slot.available === "boolean")) return false
+      key(slot.key) && typeof slot.available === "boolean" &&
+      (slot.value === undefined || index >= 3 && slot.key === SET_SPEED && validSpeed(slot.value)))) return false
   if (!data.options.every((option) => key(option?.key) && option.key !== null &&
       string(option.label, 80) && string(option.section, 80))) return false
   if (new Set(data.options.map((option) => option.key)).size !== data.options.length) return false
@@ -130,21 +136,20 @@ export const ControllersPage = {
       Object.assign(state, update)
       if (update.status === null) state.draft = null
       else if (update.status && (!state.draft || (prior && state.draft.revision === prior.revision &&
-          state.draft.enabled === prior.enabled && state.draft.slots.every((value, index) => value === prior.slots[index + 3].key)))) {
+          matchesDraft(prior, state.draft)))) {
         state.draft = draftFrom(update.status)
       }
     } })
-    return { state, feed }
+    return { state, feed, setSpeedKey: SET_SPEED }
   },
   computed: {
-    dirty() { return !!this.state.status && !!this.state.draft &&
-      (this.state.draft.enabled !== this.state.status.enabled ||
-       this.state.draft.slots.some((value, index) => value !== this.state.status.slots[index + 3].key)) },
+    dirty() { return !!this.state.status && !!this.state.draft && !matchesDraft(this.state.status, this.state.draft) },
     changed() { return !!this.state.status && !!this.state.draft && this.state.draft.revision !== this.state.status.revision },
     editable() { return !!this.state.status?.editable && !this.changed },
     canEdit() { return this.editable && !this.state.busy },
     favorites() { return this.state.status?.slots.slice(0, 3) || [] },
     actions() { return this.state.status?.slots.slice(3) || [] },
+    speedRange() { return this.state.status?.speedUnit === "km/h" ? [8, 145] : [5, 90] },
   },
   mounted() {
     this._stopUnloadGuard = guardUnload(() => this.dirty || this.state.busy)
@@ -156,10 +161,22 @@ export const ControllersPage = {
   watch: { mode() { this.visibility() } },
   methods: {
     reload() { return this.feed.refresh(true) },
+    speed(index, event) {
+      const field = event.target, speed = field.value === "" ? null : field.valueAsNumber
+      if (speed !== null && (!validSpeed(speed) || speed < this.speedRange[0] || speed > this.speedRange[1])) {
+        field.reportValidity()
+        field.value = this.state.draft.speeds[index] ?? ""
+        return
+      }
+      this.state.draft.speeds[index] = speed
+      return this.save()
+    },
     async save() {
       if (!this.canEdit || !this.dirty) return
+      const { speeds, slots } = this.state.draft
+      const speedValues = Object.fromEntries(speeds.flatMap((speed, index) => slots[index] === SET_SPEED && speed !== null ? [[index, speed]] : []))
       const saved = await reportSave(() => this.feed.action({ operation: "save", revision: this.state.draft.revision,
-        enabled: this.state.draft.enabled, slots: this.state.draft.slots.map((value) => value || null) }))
+        enabled: this.state.draft.enabled, slots: slots.map((value) => value || null), speedValues }))
       if (!saved && this.state.status) this.state.draft = draftFrom(this.state.status)
       return saved
     },
@@ -201,10 +218,14 @@ export const ControllersPage = {
             <span class="gx-row__desc">{{ slot.key ? 'Available when its control is ready' : 'Not assigned' }}</span></div>
             <button class="gx-btn gx-btn--tonal" type="button" :disabled="!editable || dirty || !!state.status.learning" @click="learn(slot.index)">Learn Button</button></div>
           <h4>Action Buttons</h4>
-          <div v-for="slot in actions" :key="slot.index" class="gx-row gx-controllers__row"><label class="gx-row__info gx-controllers__selector"><span class="gx-row__label">{{ slot.label }}</span>
+          <div v-for="slot in actions" :key="slot.index" class="gx-row gx-controllers__row"><div class="gx-row__info gx-controllers__selector"><label class="gx-row__label">{{ slot.label }}
               <select class="gx-field" :aria-label="slot.label + ' action'" v-model="state.draft.slots[slot.index - 3]" :disabled="!canEdit" @change="save">
                 <option :value="null">No action</option><option v-for="option in state.status.options" :key="option.key" :value="option.key">{{ option.section }} · {{ option.label }}</option>
               </select></label>
+              <label v-if="state.draft.slots[slot.index - 3] === setSpeedKey">Target speed ({{ state.status.speedUnit || 'mph' }})
+                <input class="gx-field" type="number" :min="speedRange[0]" :max="speedRange[1]" step="1" :aria-label="slot.label + ' target speed'"
+                  :value="state.draft.speeds[slot.index - 3] ?? ''" :disabled="!canEdit" @change="speed(slot.index - 3, $event)">
+              </label></div>
             <button class="gx-btn gx-btn--tonal" type="button" :disabled="!editable || dirty || !!state.status.learning" @click="learn(slot.index)">Learn Button</button></div>
           <p v-if="state.status.learning" role="status">Press a button for {{ state.status.slots[state.status.learning.slot].label }} within {{ Math.ceil(state.status.learning.expiresIn) }} seconds.
             <button class="gx-btn gx-btn--tonal" type="button" @click="cancel">Cancel Learning</button></p>

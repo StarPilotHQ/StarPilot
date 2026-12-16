@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from unittest.mock import patch
 
 from openpilot.starpilot.controllers.owner import CONTROLLER_BINDINGS_PARAM, ControllerOwner
+from openpilot.starpilot.favorites.actions import SET_SPEED
 from openpilot.starpilot.favorites.state import FavoriteAction, FavoriteRequest, FavoriteResult, FavoriteSlot, FavoriteSnapshot
 
 
@@ -37,6 +38,7 @@ class TestControllerOwner(unittest.TestCase):
     self.token = "original"
     self.calls = 0
     self.favorite_calls = []
+    self.speed_calls = []
     self.device: dict = {"id": "stable-device", "name": "Test pad", "bus": 3}
     self.owner = ControllerOwner(self.params, parked=lambda: self.parked, actions=self.actions,
                                  favorites=self.favorites, invoke_favorite=self.invoke_favorite, clock=lambda: self.now)
@@ -44,7 +46,9 @@ class TestControllerOwner(unittest.TestCase):
 
   def actions(self):
     return {"safe.action": FavoriteAction("safe.action", "Safe action", available=self.available,
-                                           token=self.token, invoke=self.invoke, section="Actions")}
+                                           token=self.token, invoke=self.invoke, section="Actions"),
+            SET_SPEED: FavoriteAction(SET_SPEED, "Set Speed To", available=self.available, token=self.token,
+                                      invoke_value=lambda speed: self.speed_calls.append(speed) is None)}
 
   def invoke(self):
     self.calls += 1
@@ -93,6 +97,44 @@ class TestControllerOwner(unittest.TestCase):
       self.owner.observe_bluetooth_button("unbound-device", 42, "press", 10)
       self.owner.observe_bluetooth_button(self.device["id"], 42, "stale", 300)
     logged.assert_called_once_with("bluetooth_wheel_button", slot=3, outcome="stale", age_ms=300)
+
+  def test_action_button_sends_only_its_explicit_saved_speed(self):
+    self.configure(key=SET_SPEED)
+    self.learn(3)
+    self.device["bus"] = 5
+    self.owner.set_devices([self.device])
+
+    def press():
+      self.now += 1_000_000
+      self.owner.feed(Press(self.device["id"], 42, self.now))
+
+    press()
+    self.assertEqual(self.speed_calls, [])
+    payload = {"operation": "save", "revision": self.owner.snapshot()["revision"], "enabled": True,
+               "slots": [SET_SPEED] + [None] * 9}
+    for invalid in ({"0": 146}, {"0": True}, {"1": 45}, {"00": 45}):
+      with self.assertRaises(ValueError):
+        self.owner.action(payload | {"speedValues": invalid})
+    self.parked = False
+    with self.assertRaises(PermissionError):
+      self.owner.action(payload | {"speedValues": {"0": 45}})
+    self.parked = True
+    saved = self.owner.action(payload | {"speedValues": {"0": 45}})
+    self.assertEqual(saved["slots"][3]["value"], 45)
+    self.assertTrue(saved["slots"][3]["available"])
+    self.configure(key=SET_SPEED)  # Older editors do not send speedValues.
+    self.parked = False
+    self.available = False
+    press()
+    self.assertEqual(self.speed_calls, [])
+    self.available = True
+    press()
+    self.assertEqual(self.speed_calls, [45])
+    self.parked = True
+    self.configure()
+    self.configure(key=SET_SPEED)
+    press()
+    self.assertEqual(self.speed_calls, [45])
 
   def test_learning_only_trusted_new_press_then_fresh_execution(self):
     self.configure()
