@@ -40,7 +40,7 @@ def supported(is_metric: bool) -> bool:
     return (
       Path('/AGNOS').is_file()
       and Path('/VERSION').read_text().strip() == '20.8.3'
-      and Path('/sys/firmware/devicetree/base/model').read_text().strip('\x00') == 'comma mici'
+      and Path('/sys/firmware/devicetree/base/model').read_text().strip('\x00') in ('comma tici', 'comma tizi', 'comma mici')
     )
   except OSError:
     return False

@@ -3,7 +3,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
+import pytest
 
+from openpilot.starpilot.speed_limits.vision import dsp_signs
 from openpilot.starpilot.speed_limits.vision.dsp_signs import AcceleratedSignCore, DspSignCore, ProjectedDetector, SelectiveSignals, Startup
 from openpilot.starpilot.speed_limits.vision.model import Detection, DetectorProposal
 from openpilot.starpilot.speed_limits.vision.stop_signs import CapturedSignDetectorOutputs, CapturedStopDetectorOutputs
@@ -117,3 +119,18 @@ def test_dsp_cores_bind_dsp_networks_without_loading_opencv_models():
 
   assert verify.net is joint and verify.classifier_net is reader
   assert verify.classifier_logits_layer == 'digit_scores' and verify._speed_face_filter.net is face
+
+
+@pytest.mark.parametrize('model,expected', [
+  ('comma tici', True), ('comma tizi', True), ('comma mici', True), ('comma tici2', False), ('unknown', False),
+])
+def test_supported_devices(model, expected, monkeypatch):
+  files = {'/VERSION': '20.8.3\n', '/sys/firmware/devicetree/base/model': model + '\x00'}
+
+  def fake(p):
+    return SimpleNamespace(is_file=lambda: p == '/AGNOS', read_text=lambda: files[p])
+
+  monkeypatch.delenv('STARPILOT_SIGNS_DSP', raising=False)
+  with patch.object(dsp_signs, 'Path', side_effect=fake):
+    assert dsp_signs.supported(False) is expected
+    assert not dsp_signs.supported(True)
