@@ -3,6 +3,7 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.cereal import log, messaging
 from opendbc.car.structs import car
 from openpilot.common.params import Params
+from openpilot.starpilot.navigation import nav_head_channel
 from openpilot.starpilot.ui.path_markers import PathMarkers, valid_lead_numbers
 from openpilot.starpilot.ui.rainbow_path import RainbowPath
 from openpilot.starpilot.ui.road_colors import lane_color, path_mode, solid_gradient
@@ -87,6 +88,8 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
     )
     self._disengaged_path_alpha = FirstOrderFilter(0.0, 0.1, 1 / gui_app.target_fps)
     self._rainbow_path = RainbowPath()
+    self._nav_head_drive = None
+    self._nav_head_enabled = False
     self.road_style = {}
 
     # Get longitudinal control setting from car parameters
@@ -158,7 +161,28 @@ class ModelRenderer(PathMarkers, ModelGeometry, Widget):
       self._draw_path(sm)
     else:
       self._draw_disengaged_path(available)
+    if available and not replay and self._paint:
+      self._draw_nav_head()
     self._draw_markers()
+
+  def _draw_nav_head(self):
+    path = self._path.raw_points
+    if len(path) < 2:
+      return
+    if self._nav_head_drive != ui_state.started_frame:
+      self._nav_head_drive = ui_state.started_frame
+      self._nav_head_enabled = nav_head_channel.enabled(ui_state.params)
+    if not self._nav_head_enabled:
+      return
+    frame = nav_head_channel.latest()
+    if frame is None:
+      return
+    line = frame.path.copy()
+    line[:, 1] *= -1  # The head predicts left-positive, the camera frame uses right-positive.
+    line[:, 2] = np.interp(line[:, 0], path[:, 0], path[:, 2])
+    points = self._map_line_to_polygon(line, .15, self._path_offset_z, len(line) - 1)
+    if len(points) >= 4:
+      draw_polygon(self._rect, points + np.array(self._draw_offset(), dtype=np.float32), rl.Color(0, 235, 255, 220))
 
   @staticmethod
   def _can_show_disengaged_path(sm) -> bool:

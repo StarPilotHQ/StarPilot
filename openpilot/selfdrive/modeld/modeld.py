@@ -62,6 +62,7 @@ from openpilot.starpilot.car.gm.model_smoothing import seconds as bolt_smoothing
 from openpilot.starpilot.models.status import ModelVariant
 from openpilot.starpilot.models.startup import report_load_timeout, wait_for_chestnut_power
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
+from openpilot.starpilot.navigation import nav_head_channel
 from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal
 from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
 from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead, supported as signal_stop_supported
@@ -549,6 +550,7 @@ def main(demo=False):
 
   publish_state = PublishState()
   params = Params()
+  nav_features = nav_head_channel.feature_socket(params)
   chestnut_state = ChestnutGpuState(pm, model.chestnut) if CHESTNUT else None
 
   # setup filter to track dropped frames
@@ -844,6 +846,8 @@ def main(demo=False):
         pm.send('laneChangeAssistWire', lane_status_msg)
       pm.send('drivingModelData', drivingdata_send)
       pm.send('cameraOdometry', posenet_send)
+      if nav_features is not None and run_count % 5 == 0:
+        nav_head_channel.send_features(nav_features, model_output, meta_main, v_ego)
     else:
       creep_turn_state = 0.
     loop_timing.observe(meta_main.frame_id, meta_extra.frame_id, meta_main.timestamp_eof, vipc_dropped_frames,

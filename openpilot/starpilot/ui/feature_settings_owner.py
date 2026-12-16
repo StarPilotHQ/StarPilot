@@ -547,6 +547,23 @@ class FeatureSettingsOwner:
                         raw=b"1" if request.value == "On" else b"0", authorized=authorized,
                         temp_prefix=".toyota-sng-").verified
 
+  def _nav_head_capability(self):
+    from openpilot.starpilot.navigation.intent import corolla_routing
+    cp = self.vehicle_params()
+    return (cp.carFingerprint, cp.carVin, int(cp.flags)) if corolla_routing(cp) else None
+
+  def _apply_nav_head(self, request):
+    if not request.confirmation or request.value not in ("Off", "On") or request.dependencies:
+      return False
+
+    def authorized():
+      return (self.authority("parked_preferences") and request.expected in (None, b"0", b"1") and
+              bool(request.vehicle_fingerprint) and request.vehicle_fingerprint == self.vehicle_fingerprint() and
+              request.capability is not None and request.capability == self._nav_head_capability())
+
+    return commit_exact(self.params, key="NavHeadDisplay", max_bytes=8, raw=b"1" if request.value == "On" else b"0",
+                        expected=request.expected, authorized=authorized, temp_prefix=".nav-head-").verified
+
   def _toyota_dash_gap_capability(self):
     from openpilot.starpilot.car.toyota.gap_personality import supported
     cp = self.vehicle_params()
@@ -952,7 +969,7 @@ class FeatureSettingsOwner:
       if (kona_radar_capability(self) is not None or
           self._long_pitch_capability() is not None or self._bolt_disable_capability() is not None or
           self._auto_hold_capability() is not None or self._enhanced_bsm_capability() is not None or
-          self._toyota_dash_gap_capability() is not None or
+          self._toyota_dash_gap_capability() is not None or self._nav_head_capability() is not None or
           self._toyota_sng_capability() is not None or self._jeep_hold_capability() is not None or
           self._pacifica_eco_capability() is not None or
           self._mqb_cluster_takeover_capability() is not None or self._pedal_setup_capability() is not None or
@@ -1511,6 +1528,8 @@ class FeatureSettingsOwner:
       return self._apply_toyota_sng(request)
     if key == "ToyotaDashDistanceSync":
       return self._apply_toyota_dash_gap(request)
+    if key == "NavHeadDisplay":
+      return self._apply_nav_head(request)
     if key == "ToyotaEnhancedBsm":
       return self._apply_enhanced_bsm(request)
     if key == "ToyotaAutoHold":
