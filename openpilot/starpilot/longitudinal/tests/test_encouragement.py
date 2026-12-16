@@ -532,6 +532,31 @@ def test_normalized_boost_preserves_default_and_shares_aggressive_reference(pers
     assert result > .2
 
 
+@pytest.mark.parametrize('v_ego,d_rel,v_lead,a_lead,boosted', [
+  (6.0, 15.7, 7.9, 1.6, False),
+  (6.0, 35.0, 6.0, 0.0, True),
+  (12.0, 36.0, 10.5, 0.0, False),
+  (12.0, 36.0, 12.0, -1.0, False),
+  (12.0, 80.0, 10.5, -1.0, True),
+])
+def test_boost_withheld_behind_a_close_or_slowing_lead(v_ego, d_rel, v_lead, a_lead, boosted):
+  from openpilot.selfdrive.controls.lib.personality_accel_boost import PersonalityAccelBoost
+
+  boost = PersonalityAccelBoost()
+  for tick in range(100):
+    sm, _ = frame(tick)
+    sm['selfdriveState'].personality = 'aggressive'
+    sm['carState'].vEgo = v_ego
+    sm['modelV2'].position.x = [0.0, 10.0 * (v_ego + 2.0)]
+    sm['modelV2'].position.t = [0.0, 10.0]
+    lead = sm['radarState'].leadOne
+    lead.present, lead.dRel, lead.vLead, lead.aLeadK = True, d_rel, v_lead, a_lead
+    result = boost.update(sm, 1.2, 0.0)
+  assert (result > 1.2 + .1) == boosted
+  if not boosted:
+    assert result == pytest.approx(1.2)
+
+
 @pytest.mark.parametrize('field,value', [('vRel', -.01), ('vLead', 26.0), ('aLeadK', -.4), ('dRel', 20.)])
 def test_convergence_withdraws_immediately_when_either_lead_binds(field, value):
   owner = Encouragement()

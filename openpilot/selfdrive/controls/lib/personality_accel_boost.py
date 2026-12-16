@@ -4,6 +4,24 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 
 PLAN_GATE = [-0.5, 1.0]  # m/s the plan runs ahead of holding the current speed: no boost at 0.5 behind, full boost at 1 ahead
+LEAD_HEADWAY_GATE = [2.0, 3.0]  # s
+LEAD_DISTANCE_GATE = [18.0, 30.0]  # m
+LEAD_CLOSING_GATE = [-1.0, 0.0]  # m/s
+LEAD_BRAKING_GATE = [-0.6, -0.2]  # m/s^2
+
+
+def lead_gate(radar_state, v_ego):
+  gate = 1.0
+  for lead in (radar_state.leadOne, radar_state.leadTwo):
+    if not lead.present:
+      continue
+    near = max(LEAD_DISTANCE_GATE[0], LEAD_HEADWAY_GATE[0] * v_ego)
+    far = max(LEAD_DISTANCE_GATE[1], LEAD_HEADWAY_GATE[1] * v_ego)
+    proximity = np.interp(lead.dRel, [near, far], [0.0, 1.0])
+    behaviour = min(np.interp(lead.vLead - v_ego, LEAD_CLOSING_GATE, [0.0, 1.0]),
+                    np.interp(lead.aLeadK, LEAD_BRAKING_GATE, [0.0, 1.0]))
+    gate = min(gate, proximity, max(behaviour, np.interp(lead.dRel, [far, 2.0 * far], [0.0, 1.0])))
+  return float(gate)
 
 
 def get_accel_boost(personality=log.LongitudinalPersonality.standard):
@@ -43,6 +61,7 @@ class PersonalityAccelBoost:
     plan_ahead = pos.x[-1] / pos.t[-1] - max(sm['carState'].vEgo, 1.0)
     self.plan_ahead_filter.update(plan_ahead)
     gate = np.interp(self.plan_ahead_filter.x, PLAN_GATE, [0.0, 1.0]) if curve_offset == 0.0 else 0.0  # clear road ahead, none while slowing for a curve
+    gate *= lead_gate(sm['radarState'], sm['carState'].vEgo)
     self.bias_filter.x = min(self.bias_filter.x, bias * gate)  # drop at once when a slowdown shows up in the plan
     self.bias_filter.update(bias * gate)  # come back slowly once it clears
 
