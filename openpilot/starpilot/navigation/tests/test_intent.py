@@ -578,3 +578,24 @@ def test_auto_drive_arrival_as_next_maneuver(sm, corolla):
   nav.nextManeuver = NS(maneuverType='arrive', maneuverModifier='', distanceMeters=40.)
   assert cruise_ceiling(sm, CP, NOW, 30.) is None
   assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(turn_speed(nav.nextManeuver, 0., auto_drive=True))
+
+
+def test_auto_drive_route_turn_slows_to_holdable_speed(sm, corolla, monkeypatch):
+  from openpilot.selfdrive.modeld.constants import ModelConstants
+  from openpilot.starpilot.longitudinal import corolla_turn_speed
+  speeds = [5.] * ModelConstants.IDX_N
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction = NS(maneuverType='turn', maneuverModifier='right', distanceMeters=5.)
+  nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  sm['modelV2'] = NS(velocity=NS(x=speeds), orientationRate=NS(z=[-.5] * ModelConstants.IDX_N))
+  sm.logMonoTime['modelV2'] = NOW
+  sm.valid['modelV2'] = sm.alive['modelV2'] = True
+  holdable = corolla_turn_speed.holdable_speed(.1, corolla_turn_speed.MAX_LATERAL_ACCEL)
+  assert holdable < 14 * CV.MPH_TO_MS
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(holdable)
+  assert cruise_ceiling(sm, CP, NOW, 30.) == pytest.approx(14 * CV.MPH_TO_MS)
+  sm['modelV2'].orientationRate.z = [.5] * ModelConstants.IDX_N
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(14 * CV.MPH_TO_MS)
+  sm['modelV2'].orientationRate.z = [-.5] * ModelConstants.IDX_N
+  sm.logMonoTime['modelV2'] = NOW - 200_000_000
+  assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(14 * CV.MPH_TO_MS)

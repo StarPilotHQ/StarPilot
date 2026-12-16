@@ -150,13 +150,39 @@ def approach_profile(maneuver) -> tuple[float, float]:
   return (.75, 20.) if ordinary else (.45, 8.)
 
 
+def route_side_curvature(model, direction: int) -> float | None:
+  """Largest planned curvature toward the route side over the next 4 s, held over two model steps."""
+  from openpilot.selfdrive.modeld.constants import ModelConstants
+  try:
+    speeds, rates = list(model.velocity.x), list(model.orientationRate.z)
+    if len(speeds) != ModelConstants.IDX_N or len(rates) != ModelConstants.IDX_N:
+      return None
+    values = []
+    for stamp, speed, rate in zip(ModelConstants.T_IDXS, speeds, rates, strict=True):
+      if stamp > 4.:
+        break
+      if not math.isfinite(speed) or not math.isfinite(rate):
+        return None
+      values.append(max(0., -direction * rate) / max(speed, 2.))
+    held = [min(a, b) for a, b in zip(values, values[1:], strict=False)]
+    return max(held) if held else None
+  except (AttributeError, TypeError, ValueError):
+    return None
+
+
 def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, *,
                traveled: float = 0., distance: float | None = None, blank_side: bool = False,
-               auto_drive: bool = False) -> float | None:
+               auto_drive: bool = False, model=None) -> float | None:
   target = turn_target(maneuver, min_steer_speed, blank_side=blank_side, auto_drive=auto_drive)
   distance = maneuver.distanceMeters if distance is None else distance
   if target is None or not math.isfinite(distance) or distance < 0:
     return None
+  direction = route_direction(maneuver) if auto_drive and model is not None and maneuver.maneuverType in TURN_KINDS else 0
+  if direction:
+    from openpilot.starpilot.longitudinal.corolla_turn_speed import MAX_LATERAL_ACCEL, MIN_CURVATURE, holdable_speed
+    curvature = route_side_curvature(model, direction)
+    if curvature is not None and curvature >= MIN_CURVATURE:
+      target = max(min_steer_speed, min(target, holdable_speed(curvature, MAX_LATERAL_ACCEL)))
   approach_decel, settling_distance = approach_profile(maneuver)
   if valid_slowdown_percent(slowdown_percent) and slowdown_percent != DEFAULT_SLOWDOWN_PERCENT:
     # Distance scale is .25 at 0%, 1 at 50%, and 2 at 100%. Keep the
@@ -184,10 +210,16 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
   # Route distance is measured at the last location fix; phone distances advance (and expire) in instruction_distance.
   traveled = 0. if phone else cs.vEgo * ((now_ns - nav.locationMonoTime) / 1e9)
   ceiling = None
-  for instruction in (nav.instruction, nav.nextManeuver):
+  # Only the current instruction can be associated with the near model path.
+  model = None
+  if auto_drive and within_turn_window(cs.vEgo, instruction_distance(nav, nav.instruction, cs.vEgo, now_ns, advance=True)):
+    stamp = sm.logMonoTime.get('modelV2', 0)
+    if nav.startedMonoTime <= stamp <= now_ns <= stamp + 150_000_000 and sm.valid.get('modelV2') and sm.alive.get('modelV2'):
+      model = sm['modelV2']
+  for instruction, turn_model in ((nav.instruction, model), (nav.nextManeuver, None)):
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns) if phone else None
     target = turn_speed(instruction, max(minimum, 0.), slowdown_percent, traveled=traveled, distance=distance,
-                        blank_side=corolla, auto_drive=auto_drive)
+                        blank_side=corolla, auto_drive=auto_drive, model=turn_model)
     if target is not None and target + .25 < cruise_mps and (ceiling is None or target < ceiling):
       ceiling = target
       if not corolla:
