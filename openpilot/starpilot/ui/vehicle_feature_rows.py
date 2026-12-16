@@ -179,11 +179,6 @@ def vehicle_rows(self, *, parked, configurable, system_long) -> list[FeatureRow]
     row = self._bool_row("VoltSNG", "Volt Stop-and-Go Assistance", parked and self.authority("parked_preferences"),
                          "Assists automatic resume from a cruise-controlled stop. Requires StarPilot speed control; applies after the next startup")
     rows.append(replace(row, available=row.available and self._readable("VoltSNG"), capability=sng_capability))
-  brake_route = self._gm_stop_capability("VoltAscmCameraBrake")
-  if brake_route is not None:
-    row = self._bool_row("VoltAscmCameraBrake", "Volt ASCM Legacy Brake Bus", parked and self.authority("parked_preferences"),
-                         "Uses StarPilot 6 friction-brake routing for the compatible ASCM harness after restart.")
-    rows.append(replace(row, available=row.available and self._readable(row.key), capability=brake_route))
   one_pedal_capability = self._gm_stop_capability("VoltOnePedalMode")
   if one_pedal_capability is not None:
     row = self._bool_row("VoltOnePedalMode", "Volt One-Pedal Driving", parked and self.authority("parked_preferences"),

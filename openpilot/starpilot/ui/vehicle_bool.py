@@ -5,7 +5,6 @@ from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER
 VEHICLE_BOOL_KEYS = frozenset((MUTE_CLUSTER_TAKEOVER, "KonaRadarTesting", "AlphaLongitudinalEnabled", "SubaruAvhStartup", "SubaruStopStartOff", "SubaruSNG",
                               "SubaruRedneckCruise", "RedneckCruise", "SLCCruiseAdjustments", "ToyotaEnhancedBsm", "ToyotaDashDistanceSync",
                               "GMPedalLongitudinal", "DisableOpenpilotLongitudinal", "LongPitch", "VoltSNG", "SNGHack", "GMAutoHold", "VoltOnePedalMode",
-                              "VoltAscmCameraBrake",
                               "TeslaCoopSteering", "TeslaAOLDisengageOnBrake", "TeslaSpeedSync", "TeslaParkOffroad",
                               "RemoteStartBootsComma", "HKGRemoteStartBootsComma", "IgnoreIgnitionLine", "TeslaWakeOnCAN"))
 
@@ -53,8 +52,6 @@ def confirmation_question(request):
     return f"{verb} Toyota stop-and-go assistance after the next startup?"
   if request.key == "VoltSNG":
     return f"{verb} Volt stop-and-go assistance after the next startup?"
-  if request.key == "VoltAscmCameraBrake":
-    return f"{verb} StarPilot 6 friction-brake routing for this Volt ASCM harness after the next startup?"
   if request.key == "GMAutoHold":
     from opendbc.car.gm.values import CAR
     release = "gas" if request.vehicle_fingerprint == CAR.BUICK_LACROSSE else "gas or regen paddle"

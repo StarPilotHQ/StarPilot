@@ -8,6 +8,7 @@ import pytest
 from opendbc.car import car_helpers, structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.gm.values import CAR
+from opendbc.car.gm.discovery import volt_ascm_camera_brake_layout
 
 VIN = '1G1RD6S50JU000001'
 RECORDED = Path(__file__).parent / 'testdata/volt_2018_ascm_fingerprint.json'
@@ -49,6 +50,15 @@ def test_recorded_startup_selects_ascm_and_preserves_manual_override(fingerprint
 @pytest.mark.parametrize('vin', ['0' * 17, '1G1RD6S50KU000001', '1G1FX6S50JU000001'])
 def test_layout_alone_does_not_match(fingerprint, vin):
   assert car_helpers.can_fingerprint(receive(fingerprint), vin=vin)[0] is None
+
+
+@pytest.mark.parametrize('different', [None, 0x315, 0x320, 0xBE])
+def test_legacy_brake_bus_requires_the_recorded_f1_harness(fingerprint, different):
+  for bus in (0, 2):
+    if different is not None:
+      fingerprint[bus][different] = {0x315: 5, 0x320: 3, 0xBE: 6}[different]
+  assert volt_ascm_camera_brake_layout(fingerprint, VIN) == (different is None)
+  assert not volt_ascm_camera_brake_layout(fingerprint, '1G1RD6S50KU000001')
 
 
 @pytest.mark.parametrize('bus,address,size', [(0, 0x2FF, 8), (0, 0x201, 8), (2, 0x201, 6), (0, 0x320, 6),

@@ -394,10 +394,9 @@ def volt_ascm_camera_brake_supported(cp):
   return is_volt_ascm_longitudinal(cp) and volt_ascm_brake_base_word(cp) in VOLT_ASCM_CAMERA_BRAKE_WORDS
 
 
-def apply_volt_ascm_camera_brake(cp, enabled):
+def apply_volt_ascm_camera_brake(cp):
   if volt_ascm_camera_brake_supported(cp):
-    base = volt_ascm_brake_base_word(cp)
-    cp.safetyConfigs[0].safetyParam = VOLT_ASCM_CAMERA_BRAKE_WORDS[base] if enabled else base
+    cp.safetyConfigs[0].safetyParam = VOLT_ASCM_CAMERA_BRAKE_WORDS[volt_ascm_brake_base_word(cp)]
 
 
 def is_volt_ascm_stock(cp: CarParams) -> bool:
