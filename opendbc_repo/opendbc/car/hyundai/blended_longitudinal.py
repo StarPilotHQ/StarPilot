@@ -44,11 +44,7 @@ class TakeoverResult:
 
 
 def alpha_eligible(cp):
-  # Pinned original: classic non-legacy/non-unsupported eligibility plus the
-  # dedicated HDAII allowlist, whose only member is this exact platform.
-  return (is_blended(cp) and
-          not cp.flags & (HyundaiFlags.CANFD | HyundaiFlags.LEGACY | HyundaiFlags.UNSUPPORTED_LONGITUDINAL | HyundaiFlags.NON_SCC) and
-          not (cp.flags & HyundaiFlags.USE_FCA and not cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG))
+  return is_blended(cp) and not cp.flags & (HyundaiFlags.CANFD | HyundaiFlags.LEGACY | HyundaiFlags.UNSUPPORTED_LONGITUDINAL | HyundaiFlags.NON_SCC)
 
 
 def candidate_from_stock(cp, *, alpha_requested, native_qualified=False):
@@ -203,9 +199,9 @@ def _mixed_startup_qualified_uncached(cp, *, is_release=False, allow_marked=Fals
   from opendbc.car.hyundai.hyundaicanfd import CanBus
   declared = int(CAR.HYUNDAI_PALISADE_2023.config.flags)
   hda2 = bool(cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
-  dynamic = int(HyundaiFlags.HAS_LDA_BUTTON | HyundaiFlags.SEND_LFA)
+  dynamic = int(HyundaiFlags.HAS_LDA_BUTTON | HyundaiFlags.SEND_LFA | HyundaiFlags.USE_FCA)
   if hda2:
-    dynamic |= int(HyundaiFlags.CANFD_LKA_STEER_MSG | HyundaiFlags.USE_FCA)
+    dynamic |= int(HyundaiFlags.CANFD_LKA_STEER_MSG)
   if (is_release or int(cp.flags) & ~dynamic != declared or not alpha_eligible(cp) or cp.passive or cp.dashcamOnly or cp.notCar or
       cp.brand != 'hyundai' or cp.steerControlType != structs.CarParams.SteerControlType.torque or
       cp.alternativeExperience not in ((0, 32) if allow_marked else (0,)) or

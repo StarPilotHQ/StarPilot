@@ -82,6 +82,19 @@ class TestHyundaiBlendedAlpha(unittest.TestCase):
       self.assertFalse(self.safety.safety_tx_hook(common.make_msg(self.bus, address,
         dat=b'\x03\x28\x03\x01\x00\x00\x00\x00')))
 
+  def test_hda1_fca_neutral_crc_and_factory_relay_guard(self):
+    self.select(False)
+    neutral = bytes.fromhex("8d000000c03f7f00")
+    self.assertTrue(self.safety.safety_tx_hook(common.make_msg(0, 0x38D, dat=neutral)))
+    self.assertFalse(self.safety.safety_tx_hook(common.make_msg(2, 0x38D, dat=neutral)))
+    for bit in range(64):
+      corrupt = bytearray(neutral)
+      corrupt[bit // 8] ^= 1 << (bit % 8)
+      self.assertFalse(self.safety.safety_tx_hook(common.make_msg(0, 0x38D, dat=bytes(corrupt))))
+    self.safety.safety_rx_hook(common.make_msg(0, 0x38D, dat=neutral))
+    self.assertTrue(self.safety.get_relay_malfunction())
+    self.assertFalse(self.safety.safety_tx_hook(common.make_msg(0, 0x38D, dat=neutral)))
+
   def test_hda2_fca_exact_original_source_pattern_and_request_guards(self):
     self.select(True)
     for counter in range(15):
