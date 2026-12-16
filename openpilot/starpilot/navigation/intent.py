@@ -26,6 +26,7 @@ ARM_ANGLE_DEG = 30.
 TURN_OVERRIDE_RANGE_M = 250.
 TURN_BRAKE_RANGE_M = 90.
 ROUTE_SIGNAL_RANGE_M = 150.
+NO_SPEEDUP_RANGE_M = 100.
 LANE_OVERRIDE_RANGE_M = 1500.
 _corolla_cache: tuple = (None, False)
 
@@ -226,7 +227,22 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
       ceiling = target
       if not corolla:
         break
+  hold = approach_hold(nav, cs, now_ns, minimum) if auto_drive else None
+  if hold is not None and hold + .25 < cruise_mps and (ceiling is None or hold < ceiling):
+    ceiling = hold
   return ceiling
+
+
+def approach_hold(nav, cs, now_ns: int, minimum: float) -> float | None:
+  """Close to a routed turn the car may slow down but not speed up, except up to the turn speed itself."""
+  step = nav.instruction
+  if step.maneuverType not in TURN_KINDS or not route_direction(step):
+    return None
+  distance = instruction_distance(nav, step, cs.vEgo, now_ns, advance=True)
+  floor = turn_target(step, max(minimum, 0.), blank_side=True, auto_drive=True)
+  if floor is None or not math.isfinite(distance) or not 0 <= distance <= NO_SPEEDUP_RANGE_M or not cs.vEgo > floor:
+    return None
+  return float(cs.vEgo)
 
 
 def matching_turn_signal(sm, now_ns: int, *, supported: bool, corolla: bool = False) -> bool:

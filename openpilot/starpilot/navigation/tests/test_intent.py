@@ -634,3 +634,15 @@ def test_turn_signal_needs_a_nudge_to_change_lanes(turn_signal):
     cs.steeringPressed, cs.steeringTorque = True, -100.
     helper.update(cs, True, 0., auto_evidence=True, engaged=True, turn_signal=False)
     assert helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+
+
+@pytest.mark.parametrize('distance,v,expected', [(100., 8., 8.), (60., 10., 10.), (101., 8., None), (60., 5., None)])
+def test_auto_drive_does_not_speed_up_close_to_the_turn(sm, corolla, distance, v, expected):
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction = NS(maneuverType='turn', maneuverModifier='right', distanceMeters=distance)
+  nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  sm['carState'].vEgo = v
+  profile = turn_speed(nav.instruction, 0., auto_drive=True)
+  ceiling = cruise_ceiling(sm, CP, NOW, 30., auto_drive=True)
+  assert ceiling == pytest.approx(min(profile, expected) if expected is not None else profile)
+  assert cruise_ceiling(sm, CP, NOW, 30.) == pytest.approx(turn_speed(nav.instruction, 0.))
