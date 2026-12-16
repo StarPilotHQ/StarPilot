@@ -616,6 +616,7 @@ FW_VERSIONS = {
     (Ecu.eps, 0x18da30f1, None): [
       b'39990-THR-A020\x00\x00',
       b'39990-THR-A030\x00\x00',
+      b'39990-THR,A020\x00\x00',
     ],
     (Ecu.srs, 0x18da53f1, None): [
       b'77959-THR-A010\x00\x00',
