@@ -31,6 +31,8 @@ VisualAlert = structs.CarControl.HUDControl.VisualAlert
 ACCEL_WINDUP_LIMIT = 4.0 * DT_CTRL * 3  # m/s^2 / frame
 ACCEL_WINDDOWN_LIMIT = -4.0 * DT_CTRL * 3  # m/s^2 / frame
 AVALON_PEDAL_RISE_PER_FRAME = 0.12 * DT_CTRL * 2
+AVALON_PEDAL_LAUNCH_RISE_PER_FRAME = 0.36 * DT_CTRL * 2
+AVALON_PEDAL_LAUNCH_LIMIT = 0.045
 ACCEL_PID_UNWIND = 0.03 * DT_CTRL * 3  # m/s^2 / frame
 
 MAX_PITCH_COMPENSATION = 1.5  # m/s^2
@@ -594,7 +596,13 @@ class CarController(CarControllerBase):
       pedal_value = pedal.amount(self.CP, CC, CS, self.accel) if filter_allowed and not self.brake_hold_active else 0.
       if self.avalon_pedal_ramp:
         # Ease into throttle and keep pedal withdrawal immediate on braking or source loss.
-        pedal_value = min(pedal_value, self.last_pedal_value + AVALON_PEDAL_RISE_PER_FRAME)
+        rise_limit = self.last_pedal_value + AVALON_PEDAL_RISE_PER_FRAME
+        if (long_active and CS.out.standstill and not (self.standstill_req or pcm_cancel_cmd or fcw_alert) and
+            actuators.longControlState == LongCtrlState.pid and min(actuators.accel, self.accel) >= .4):
+          # Take up the initial pedal travel only after ACC requests release and positive acceleration.
+          launch_limit = min(AVALON_PEDAL_LAUNCH_LIMIT, self.last_pedal_value + AVALON_PEDAL_LAUNCH_RISE_PER_FRAME)
+          rise_limit = max(rise_limit, launch_limit)
+        pedal_value = min(pedal_value, rise_limit)
         self.last_pedal_value = pedal_value
       can_sends.append(pedal.command(self.packer, pedal_value, self.frame // 2))
     self.frame += 1
