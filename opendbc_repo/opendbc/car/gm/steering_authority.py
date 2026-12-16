@@ -12,8 +12,10 @@ STEERING_SOURCE_LENGTHS = {0xC9: 8, 0xBE: 6, 0xBD: 7, 0x1E1: 7}
 
 @cached_config
 def monitored_profile(CP: structs.CarParams) -> bool:
+  profile = camera_acc_pedal_profile(CP)
+  if profile is not None:
+    return profile.topology == "ascm" and profile.longitudinal and CP.safetyConfigs[0].safetyParam == 0xE403
   return ((is_volt_ascm_longitudinal(CP) or is_volt_ascm_stock(CP) or is_volt_sdgm_accepted_envelope(CP)) and
-          camera_acc_pedal_profile(CP) is None and
           not CP.flags & GMFlags.PEDAL_LONG)
 
 

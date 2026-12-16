@@ -49,7 +49,7 @@ def sdgm_alpha_lateral_owner(cp) -> bool:
 
 
 def steering_raw_projection_owner(cp, *, monitored=None) -> bool:
-  """Qualified non-pedal Volt owners consume their exact raw steering receipt."""
+  """Qualified Volt steering monitors consume their exact raw steering receipt."""
   from opendbc.car.gm.steering_authority import monitored_profile
   return bool((monitored_profile(cp) if monitored is None else monitored) and qualified_gm(cp))
 
@@ -60,7 +60,7 @@ def steering_source_gap_intent_only(owner, cs, companion, now_ns: int, *, raw_pr
   from openpilot.starpilot.aol.runtime import INTENT_MAX_AGE_NS
   service = 'starpilotCarState'
   sdgm = sdgm_alpha_lateral_owner(owner.CP)
-  if (not (is_volt_ascm_longitudinal(owner.CP) or sdgm) or
+  if (not (is_volt_ascm_longitudinal(owner.CP) or sdgm) or owner.CP.flags & GMFlags.PEDAL_LONG or
       not (steering_raw_projection_owner(owner.CP) if raw_projection is None else raw_projection) or
       getattr(owner, 'steering_authority_unavailable', False) or
       getattr(owner, 'car_state_samples', ())):
