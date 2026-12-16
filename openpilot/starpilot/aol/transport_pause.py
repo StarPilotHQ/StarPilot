@@ -86,6 +86,7 @@ class TransportPauseFeedback(HondaTransportPause):
     self.mazda_restriction_native_ns = 0
     self.tesla_brake_native_ns = 0
     self.tesla_brake_pause_ns = 0
+    self.tesla_brake_eps_ns = 0
     self.fit_eps_intent = self.fit_eps_grant = None
     self.subaru_eps_brake_event_ns = 0
     self.hkg_eps_join_until_ns = 0
@@ -1173,6 +1174,7 @@ class TransportPauseFeedback(HondaTransportPause):
           self.sequence, self.signature = int(axis.sequence), signature
           return False
         self.tesla_brake_pause_ns = 0
+        self.tesla_brake_eps_ns = 0
       if cp.brand == 'ford' and latched and current and continuity and cs.buttonEvents and self.ford_cancel is None:
         from opendbc.car import structs
         from openpilot.starpilot.car.ford.aol import qualified as ford_qualified
