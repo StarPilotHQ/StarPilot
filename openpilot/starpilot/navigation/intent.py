@@ -24,6 +24,7 @@ OVERRIDE_ARM_NS = 1_000_000_000
 STEER_OVERRIDE_NS = 300_000_000
 ARM_ANGLE_DEG = 30.
 TURN_OVERRIDE_RANGE_M = 250.
+TURN_BRAKE_RANGE_M = 90.
 LANE_OVERRIDE_RANGE_M = 1500.
 _corolla_cache: tuple = (None, False)
 
@@ -299,9 +300,9 @@ def opposing_steer(cs, direction: int, turn: bool) -> bool:
   return bool(cs.steeringPressed and not (turn and cs.steeringTorque * -direction > 0))
 
 
-def instant_override(cs, direction: int) -> bool:
+def instant_override(cs, direction: int, brake: bool = True) -> bool:
   opposite = cs.rightBlinker if direction < 0 else cs.leftBlinker
-  return bool(opposite or cs.steeringDisengage or (cs.brakePressed and cs.vEgo > 0.5))
+  return bool(opposite or cs.steeringDisengage or (brake and cs.brakePressed and cs.vEgo > 0.5))
 
 
 class RouteOverride:
@@ -333,6 +334,8 @@ class RouteOverride:
       self.steer_since = now_ns
     held = self.steer_since is not None and now_ns - self.steer_since >= STEER_OVERRIDE_NS
     in_range = distance is None or 0 <= distance <= (TURN_OVERRIDE_RANGE_M if turn else LANE_OVERRIDE_RANGE_M)
+    if turn and distance is not None and distance > TURN_BRAKE_RANGE_M:
+      instant = instant_override(cs, direction, brake=False)
     if in_range and (instant or held):
       self.cancelled = True
     return self.cancelled

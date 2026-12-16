@@ -352,6 +352,17 @@ def test_far_input_does_not_cancel_turn(armed, route):
   assert select(route) == D.turnRight
 
 
+@pytest.mark.parametrize('distance,cancels', [(250., False), (91., False), (90., True), (30., True)])
+def test_brake_cancels_turn_only_near_it(armed, route, distance, cancels):
+  route.step.distanceMeters = distance
+  select(route)
+  route.cs.brakePressed = True
+  select(route)
+  route.cs.brakePressed = False
+  route.step.distanceMeters = 30.
+  assert select(route) == (D.none if cancels else D.turnRight)
+
+
 def test_brake_at_standstill_does_not_cancel(armed, route):
   route.cs.vEgo, route.cs.standstill, route.cs.brakePressed = 0., True, True
   assert select(route) == D.none
