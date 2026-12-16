@@ -52,6 +52,7 @@ class VehicleStartupPreferences:
   hyundai_software_cruise: bool = field(default=False, kw_only=True)
   subaru_software_cruise: bool = field(default=False, kw_only=True)
   volt_sng: bool = False
+  volt_ascm_camera_brake: bool = field(default=False, kw_only=True)
   gm_auto_hold: bool = False
   volt_one_pedal: bool = False
   tesla_cooperative: bool = field(default=False, kw_only=True)
@@ -163,6 +164,8 @@ class VehicleStartupPreferences:
                gm_cancel_remap=bool(enabled and not disable_bolt and readable and safe in (None, b"0") and
                                     read_saved(params, "RemapCancelToDistance", 8) == (b"1", True)),
                volt_sng=volt_sng, gm_auto_hold=gm_auto_hold, volt_one_pedal=volt_one_pedal,
+               volt_ascm_camera_brake=bool(enabled and readable and safe in (None, b"0") and
+                                          read_saved(params, "VoltAscmCameraBrake", 8) == (b"1", True)),
                gm_camera_pedal=bool(enabled and not disable_bolt and readable and safe in (None, b"0")),
                toyota_filter=bool(enabled and not disable_bolt and readable and safe in (None, b"0")),
                turn_assist=bool(enabled and assist and readable and safe in (None, b"0")),
@@ -283,7 +286,7 @@ class VehicleStartupPreferences:
   def finalize(self, cp) -> None:
     from opendbc.car.volkswagen.meb_modes import prepare_stock as prepare_meb_stock
     prepare_meb_stock(cp, self.disable_bolt_long or self.vw_stock_long)
-    from opendbc.car.gm.values import apply_gm_auto_hold, is_gm_auto_hold, apply_volt_one_pedal, is_volt_one_pedal
+    from opendbc.car.gm.values import apply_gm_auto_hold, is_gm_auto_hold, apply_volt_one_pedal, is_volt_one_pedal, apply_volt_ascm_camera_brake
     admitted_one_pedal = is_volt_one_pedal(cp)
     admitted_hold = is_gm_auto_hold(cp)
     from openpilot.starpilot.car.tesla.preap_preferences import prepare_stock
@@ -321,6 +324,7 @@ class VehicleStartupPreferences:
     self._prepare_camera_pedal(cp)
     apply_gm_auto_hold(cp, self.gm_auto_hold and admitted_hold)
     apply_volt_one_pedal(cp, self.volt_one_pedal and admitted_one_pedal and not self.disable_bolt_long, self.gm_auto_hold and admitted_hold)
+    apply_volt_ascm_camera_brake(cp, self.volt_ascm_camera_brake)
     from opendbc.car.gm.cancel_remap import prepare as prepare_cancel_remap
     prepare_cancel_remap(cp, self.gm_cancel_remap)
     if cp.brand == "toyota":

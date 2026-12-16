@@ -152,10 +152,17 @@ _CC_PEDAL_ALLOWED_FLAGS = _BOLT_REMOVED_CONTROL_FLAGS | _GM_NO_ACCELERATOR_POS_F
 VOLT_ONE_PEDAL_BASE_WORDS = (0x4084, 0xC084, 0x4287, 0x4687, 0x4A87, 0x4E87, 0x4087, 0x5087, 0x5487, 0xC1D1, 0xC1D3)
 VOLT_ONE_PEDAL_WORDS = {start + index: word for start in (0xD100, 0xD110)
                         for index, word in enumerate(VOLT_ONE_PEDAL_BASE_WORDS)}
+VOLT_ASCM_CAMERA_BRAKE_WORDS = {0x4E07: 0xEA00, 0xE403: 0xEA01}
+VOLT_ASCM_CAMERA_BRAKE_BASE = {word: base for base, word in VOLT_ASCM_CAMERA_BRAKE_WORDS.items()}
+
+
+def volt_ascm_brake_base_word(cp):
+  word = int(cp.safetyConfigs[0].safetyParam)
+  return VOLT_ASCM_CAMERA_BRAKE_BASE.get(word, word) if cp.carFingerprint == CAR.CHEVROLET_VOLT_ASCM else word
 
 
 def gm_control_word(cp: CarParams) -> int:
-  word = int(cp.safetyConfigs[0].safetyParam)
+  word = volt_ascm_brake_base_word(cp)
   if word == 0xE900 and cp.carFingerprint == CAR.BUICK_ENVISION_SDGM:
     return 0x1001
   if word in VOLT_ONE_PEDAL_WORDS:
@@ -381,6 +388,16 @@ def is_volt_ascm_longitudinal(cp: CarParams) -> bool:
             bool(flags & int(GMSafetyFlags.ASCM_RADAR)) is not cp.radarUnavailable)
   except (AttributeError, IndexError, TypeError, ValueError):
     return False
+
+
+def volt_ascm_camera_brake_supported(cp):
+  return is_volt_ascm_longitudinal(cp) and volt_ascm_brake_base_word(cp) in VOLT_ASCM_CAMERA_BRAKE_WORDS
+
+
+def apply_volt_ascm_camera_brake(cp, enabled):
+  if volt_ascm_camera_brake_supported(cp):
+    base = volt_ascm_brake_base_word(cp)
+    cp.safetyConfigs[0].safetyParam = VOLT_ASCM_CAMERA_BRAKE_WORDS[base] if enabled else base
 
 
 def is_volt_ascm_stock(cp: CarParams) -> bool:
@@ -1209,7 +1226,7 @@ def camera_acc_pedal_profile(cp):
       return None
     if len(cp.safetyConfigs) != 1:
       return None
-    profile = CAMERA_ACC_PEDAL_PROFILES.get(int(cp.safetyConfigs[0].safetyParam))
+    profile = CAMERA_ACC_PEDAL_PROFILES.get(volt_ascm_brake_base_word(cp))
     if profile is None:
       return None
     flags = (_GM_PEDAL_LONG_FLAG | (_GM_NO_CAMERA_FLAG if profile.removed else 0) |

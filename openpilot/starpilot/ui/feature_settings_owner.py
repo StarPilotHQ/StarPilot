@@ -397,14 +397,17 @@ class FeatureSettingsOwner:
     return capability(self)
 
   def _gm_stop_capability(self, key: str) -> tuple | None:
-    from opendbc.car.gm.values import CAR
+    from opendbc.car.gm.values import CAR, volt_ascm_camera_brake_supported
     from openpilot.starpilot.vehicle_selection import read_selection
     cp = self.vehicle_params()
     try:
       identities = {CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_ASCM, CAR.CHEVROLET_VOLT_CAMERA, CAR.CHEVROLET_VOLT_2019}
       if key == "GMAutoHold":
         identities.add(CAR.BUICK_LACROSSE)
-      if key not in ("VoltSNG", "GMAutoHold", "VoltOnePedalMode") or cp is None or cp.brand != "gm" or cp.carFingerprint not in identities:
+      if (key not in ("VoltSNG", "GMAutoHold", "VoltOnePedalMode", "VoltAscmCameraBrake") or
+          cp is None or cp.brand != "gm" or cp.carFingerprint not in identities):
+        return None
+      if key == "VoltAscmCameraBrake" and not volt_ascm_camera_brake_supported(cp):
         return None
       selection = read_selection(self.params)
       if not selection.readable or not selection.valid:
@@ -1488,7 +1491,7 @@ class FeatureSettingsOwner:
       return stock_slc_settings.apply(self, request)
     if key == "SubaruRedneckCruise":
       return subaru_software_cruise.apply(self, request)
-    if key in ("VoltSNG", "GMAutoHold", "VoltOnePedalMode"):
+    if key in ("VoltSNG", "GMAutoHold", "VoltOnePedalMode", "VoltAscmCameraBrake"):
       return self._apply_gm_stop(request)
     if key == "LongPitch":
       return self._apply_long_pitch(request)

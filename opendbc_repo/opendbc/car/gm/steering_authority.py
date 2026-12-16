@@ -1,7 +1,7 @@
 from opendbc.car import structs
 from opendbc.car.config_cache import cached_config
 from opendbc.car.gm.values import (GMFlags, camera_acc_pedal_profile, is_volt_ascm_longitudinal,
-                                   is_volt_ascm_stock, is_volt_sdgm_accepted_envelope)
+                                   is_volt_ascm_stock, is_volt_sdgm_accepted_envelope, volt_ascm_brake_base_word)
 
 # PSCMStatus is expected at 10 Hz. Three periods bound first acquisition and missing feedback.
 EPS_STATUS_TIMEOUT_NS = 300_000_000
@@ -14,7 +14,7 @@ STEERING_SOURCE_LENGTHS = {0xC9: 8, 0xBE: 6, 0xBD: 7, 0x1E1: 7}
 def monitored_profile(CP: structs.CarParams) -> bool:
   profile = camera_acc_pedal_profile(CP)
   if profile is not None:
-    return profile.topology == "ascm" and profile.longitudinal and CP.safetyConfigs[0].safetyParam == 0xE403
+    return profile.topology == "ascm" and profile.longitudinal and volt_ascm_brake_base_word(CP) == 0xE403
   return ((is_volt_ascm_longitudinal(CP) or is_volt_ascm_stock(CP) or is_volt_sdgm_accepted_envelope(CP)) and
           not CP.flags & GMFlags.PEDAL_LONG)
 
@@ -23,7 +23,7 @@ class SteeringAuthority:
   def __init__(self, CP: structs.CarParams):
     self.enabled = monitored_profile(CP)
     self.ascm_longitudinal = self.enabled and is_volt_ascm_longitudinal(CP)
-    self.ascm_cancel_handshake = self.ascm_longitudinal and CP.safetyConfigs[0].safetyParam == 0x4E07
+    self.ascm_cancel_handshake = self.ascm_longitudinal and volt_ascm_brake_base_word(CP) == 0x4E07
     self.cancel_pause_ns = 0
     self.min_speed = CP.minSteerSpeed
     self.latched = False
