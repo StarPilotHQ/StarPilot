@@ -175,3 +175,27 @@ def test_alpha_longitudinal_has_one_plain_description(monkeypatch):
               'Takes effect next drive. May disable factory Automatic Emergency Braking.')
   assert description(row) == expected
   assert description(replace(row, available=False, reason='Current vehicle status unavailable')) == expected + ' Current vehicle status unavailable'
+
+
+def test_a_tesla_says_what_alpha_longitudinal_does_on_it_and_other_cars_keep_the_shared_text():
+  def alpha(*capability):
+    return purpose(FeatureRow('AlphaLongitudinalEnabled', 'Alpha Longitudinal', 'Off', capability=capability or None))
+  shared = DESCRIPTIONS['AlphaLongitudinalEnabled']
+  assert alpha() == alpha('HYUNDAI_IONIQ_5', 'hyundai') == shared
+  for model in ('TESLA_MODEL_3', 'TESLA_MODEL_Y', 'TESLA_MODEL_S_HW1'):
+    text = alpha(model, 'tesla')
+    purpose_text, features, warning, safety = text.split('\n\n')
+    assert purpose_text.startswith('With Alpha Longitudinal enabled, StarPilot takes over acceleration and braking from Traffic-Aware Cruise Control.')
+    assert 'slow for bends and try to stop at red lights and stop signs' in purpose_text
+    assert features.startswith('This enables Driving Modes, Driving Personalities')
+    assert 'accelerate or brake unexpectedly' in warning and 'brake too late' in warning
+    assert 'fail to stop for traffic, red lights or stop signs' in warning
+    assert "Tesla's automatic emergency braking should still work" in safety
+    assert 'Do not rely on it or other safety features to prevent a collision' in safety
+    assert ('Sync dashboard set speed' in text) is (model != 'TESLA_MODEL_S_HW1'), 'only a Model 3 or Model Y has the switch'
+    assert ('CAN add-on cable' in text) is (model != 'TESLA_MODEL_S_HW1')
+
+
+def test_tesla_wake_timing_is_visible_without_a_confirmation_dialog():
+  row = FeatureRow('TeslaWakeOnCAN', 'Wake comma with Tesla', 'Off', available=True)
+  assert 'next comma restart' in description(row)

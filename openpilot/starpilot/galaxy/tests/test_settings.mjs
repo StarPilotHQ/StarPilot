@@ -169,6 +169,18 @@ const cardsFor = () => {
 }
 assert.deepEqual(cardsFor(), [["", [0]], ["StarPort", [2, 3]]], "a heading row starts its own card")
 
+// Every Tesla control sits under a heading, so Wheel Controls has no empty first card there. Other pages keep theirs.
+const headedCards = (page, control) => {
+  const rows = [{ id: "heading:tesla_assign_wheel", label: "Right Scroll Wheel", value: "", reason: "How these work.", heading: true },
+    { id: control, label: "Nudge left", value: "Unassigned", reason: "" }]
+  const view = { state: { data: { page, rows } }, initialPage: "hub", activeSection: {} }
+  view.visibleRows = SettingsPage.computed.visibleRows.call(view)
+  return SettingsPage.computed.rowCards.call(view).map(({ title, desc }) => [title, desc || ""])
+}
+assert.deepEqual(headedCards("wheel", "tesla_input:right_wheel_left"), [["Right Scroll Wheel", "How these work."]])
+assert.deepEqual(headedCards("wheel", "wheel:distance"), [["", ""], ["Right Scroll Wheel", "How these work."]])
+assert.deepEqual(headedCards("vehicle", "tesla_input:right_wheel_left").length, 2)
+
 const experimentRows = [{ label: "Stay on Wi-Fi", value: "On", reason: "" }, { key: "heading:experiments", label: "Specific car experiments", value: "", reason: "", heading: true, collapsed: true },
   { label: "Try experimental fixes", value: "Off", reason: "" }]
 const experimentCards = (state) => {
