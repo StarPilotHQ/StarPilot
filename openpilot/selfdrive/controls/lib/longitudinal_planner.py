@@ -660,6 +660,8 @@ class LongitudinalPlanner:
                                             self.force_stop_plan.obstacle_m, action_t,
                                             self.force_stop_plan.model_approach_age_s, self.dt)
       candidates.append((stop_target, LongitudinalPlanSource.cruise, False))
+    if self.force_stop_plan.model_sign_accel is not None:
+      candidates.append((self.force_stop_plan.model_sign_accel, LongitudinalPlanSource.cruise, False))
     if sm['selfdriveState'].experimentalMode:
       candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
 

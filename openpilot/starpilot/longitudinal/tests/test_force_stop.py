@@ -1,8 +1,10 @@
 from dataclasses import replace
 import math
+from types import SimpleNamespace
 import unittest
 
 from openpilot.starpilot.longitudinal.enhanced_stop import LIGHTNING_APPROACH, EnhancedStop, StopFrame, approach_ceiling, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop_runtime import model_slow_point
 
 
 BASE = 100_000_000_000
@@ -12,6 +14,58 @@ TICK = 50_000_000
 def frame(tick, **changes):
   return replace(StopFrame(BASE + tick * TICK, 10., 80., True, False, False, False, True, False,
                            False, False, 200., 30., False, 0., False, 0.), **changes)
+
+
+class ModelSignStopTests(unittest.TestCase):
+  def setUp(self):
+    self.owner = EnhancedStop()
+    self.tune = vehicle_tune('HYUNDAI_IONIQ_6')
+
+  def sample(self, tick, **changes):
+    defaults = {'model_sign_waypoint': True, 'light': False, 'speed_mps': 2., 'horizon_m': 40., 'sign': True,
+                'acceleration_mps2': -.5, 'model_acceleration_mps2': -.5, 'actuator_delay_s': .5}
+    return self.owner.step(frame(tick, **(defaults | changes)), self.tune)
+
+  def test_uses_first_model_slow_point_before_departure(self):
+    model = SimpleNamespace(position=SimpleNamespace(x=[0., 7., 11., 15., 22., 30.]),
+                            velocity=SimpleNamespace(x=[5., 2., 1., 3., 2., .5]))
+    self.assertEqual(model_slow_point(model, 5.), 11.)
+    model.position.x[-1] = math.nan
+    self.assertIsNone(model_slow_point(model, 5.))
+
+  def test_sign_confirms_intent_without_substituting_sign_range(self):
+    pending = self.sample(1, vision_distance_m=3.)
+    self.assertFalse(pending.forcing)
+    plan = self.sample(2, slow_point_m=8., vision_distance_m=3.)
+    self.assertTrue(plan.forcing)
+    self.assertFalse(plan.should_stop)
+    self.assertEqual(plan.tracked_distance_m, 8.)
+    self.assertIsNone(plan.obstacle_m)
+    assert plan.model_sign_accel is not None
+    self.assertGreaterEqual(plan.model_sign_accel, -.6)
+    stopped_short = self.sample(3, speed_mps=0., standstill=True)
+    self.assertFalse(stopped_short.forcing)
+
+  def test_waits_for_queue_then_stops_for_model_waypoint(self):
+    queued = self.sample(1, speed_mps=0., standstill=True, model_should_stop=True, slow_point_m=1.5,
+                         lead_present=True, lead_distance_m=4., lead_speed_mps=0.)
+    self.assertFalse(queued.manual_hold)
+    departing = self.sample(2, speed_mps=.5, lead_present=True, lead_distance_m=12., lead_speed_mps=4.)
+    self.assertFalse(departing.should_stop)
+    own_stop = self.sample(3, slow_point_m=1.5, lead_present=True, lead_distance_m=18., lead_speed_mps=5.)
+    self.assertTrue(own_stop.should_stop)
+    self.assertFalse(own_stop.manual_hold)
+    held = self.sample(4, speed_mps=0., standstill=True, sign=False, tracking_lead=True)
+    self.assertTrue(held.manual_hold)
+    released = self.sample(5, speed_mps=0., standstill=True, resume_requested=True)
+    self.assertFalse(released.should_stop)
+    self.assertTrue(released.resume_override)
+    self.assertFalse(self.sample(6, speed_mps=0., standstill=True, slow_point_m=.5).forcing)
+
+  def test_confirmed_waypoint_cannot_be_resurrected_on_mode_change(self):
+    self.assertTrue(self.sample(1, slow_point_m=1.5).should_stop)
+    self.sample(2, model_sign_waypoint=False, sign=False)
+    self.assertFalse(self.sample(3, sign=False, slow_point_m=1.5).should_stop)
 
 
 class ForceStopTests(unittest.TestCase):
