@@ -17,7 +17,7 @@ import threading
 
 import numpy as np
 
-from opendbc.car import structs
+from opendbc.car import ACCEL_MAX_TAKEOFF, structs
 from openpilot.cereal import log
 from opendbc.car.toyota.values import CAR, EPS_SCALE, ToyotaFlags, ToyotaSafetyFlags
 from openpilot.common.realtime import DT_CTRL
@@ -45,6 +45,8 @@ COROLLA_LAUNCH_SPEED = 15 / 3.6
 COROLLA_LAUNCH_ABORT_TARGET = 0.0
 COROLLA_LAUNCH_CLEAR_DISTANCE = 12.0
 COROLLA_KICK_DECAY = 0.5
+COROLLA_ROLLOUT_ACCEL = 2.0
+COROLLA_ROLLOUT_DECAY = 0.8
 
 
 def clock_pair_ns() -> tuple[int, int] | None:
@@ -206,6 +208,7 @@ class ToyotaOutputPolicy:
     self.go_frames = 0
     self.launching = False
     self.kick = 0.0
+    self.rollout = False
     self.reset()
 
   def reset(self) -> None:
@@ -248,8 +251,9 @@ class ToyotaOutputPolicy:
     if not self.corolla_gas:
       return False
     valid = math.isfinite(a_target) and math.isfinite(speed_mps)
-    if not valid or interrupted:
+    if not valid or interrupted or should_stop:
       self.kick = 0.0
+      self.rollout = False
     if (not valid or interrupted or should_stop or a_target <= COROLLA_LAUNCH_ABORT_TARGET or
         speed_mps >= COROLLA_LAUNCH_SPEED or not self.launch_clear(leads)):
       self.launching = False
@@ -268,13 +272,25 @@ class ToyotaOutputPolicy:
                   key=lambda lead: lead.distance_m, default=None)
     return nearest is not None and nearest.speed_mps > 0.35
 
+  def rollout_clear(self, speed_mps, leads) -> bool:
+    nearest = min((lead for lead in leads if lead.present and lead.distance_m > 0 and abs(lead.lateral_m) <= 1.75),
+                  key=lambda lead: lead.distance_m, default=None)
+    return nearest is not None and (nearest.speed_mps >= speed_mps and nearest.accel_mps2 >= -0.2 and
+                               nearest.distance_m >= 4.0 + speed_mps)
+
   def target(self, a_target: float, v_ego: float, should_stop: bool, last_output_accel: float,
              *, leads: tuple[Lead, ...] | None = None, release_brake: bool = False) -> float | None:
     """Return a shaped target, or None for invalid/missing required evidence."""
+    if (self.corolla_gas and should_stop is False and _finite(a_target, COROLLA_ROLLOUT_ACCEL, ACCEL_MAX_TAKEOFF) and
+        _finite(v_ego, -math.inf, COROLLA_STANDSTILL_SPEED) and self.moving_lead_for_resume(leads) and
+        not self.hold_stopped_lead(v_ego, leads)):
+      self.kick, self.rollout = COROLLA_ROLLOUT_ACCEL, True
+    last_max = ACCEL_MAX_TAKEOFF if self.corolla_gas else _ACCEL_MAX
     if (not _finite(a_target, _ACCEL_MIN, _ACCEL_MAX) or not _finite(v_ego, -math.inf, 70.0) or
-        type(should_stop) is not bool or not _finite(last_output_accel, _ACCEL_MIN, _ACCEL_MAX)):
+        type(should_stop) is not bool or not _finite(last_output_accel, _ACCEL_MIN, last_max)):
       self.reset()
       return None
+    last_output_accel = min(float(last_output_accel), _ACCEL_MAX)
     if self.corolla:
       shaped = self._corolla(float(a_target), float(v_ego), should_stop, float(last_output_accel), release_brake)
       if not self.corolla_gas:
@@ -282,15 +298,22 @@ class ToyotaOutputPolicy:
       if (self.launching and not should_stop and a_target > COROLLA_LAUNCH_ABORT_TARGET and v_ego < COROLLA_LAUNCH_SPEED and
           self.launch_clear(leads)):
         self.kick = COROLLA_LAUNCH_ACCEL
+        self.rollout = False
         return max(shaped, COROLLA_LAUNCH_ACCEL)
       if (not should_stop and v_ego <= COROLLA_STANDSTILL_SPEED and a_target >= COROLLA_BREAKAWAY_TARGET and
           self._leads_valid(leads) and not self.hold_stopped_lead(v_ego, leads) and
           (self.go_frames >= COROLLA_GO_CONFIRM_FRAMES or self.moving_lead_for_resume(leads))):
-        self.kick = COROLLA_BREAKAWAY_ACCEL
+        self.kick = max(COROLLA_BREAKAWAY_ACCEL, min(a_target, COROLLA_ROLLOUT_ACCEL), self.kick if self.rollout else 0.0)
+        self.rollout = self.kick > COROLLA_BREAKAWAY_ACCEL
         return max(shaped, COROLLA_BREAKAWAY_ACCEL)
       if (self.kick > 0.0 and not should_stop and a_target > COROLLA_LAUNCH_ABORT_TARGET and
           COROLLA_STANDSTILL_SPEED < v_ego < 2 * COROLLA_LAUNCH_SPEED and self._leads_valid(leads)):
-        self.kick = max(0.0, self.kick - COROLLA_KICK_DECAY * DT_CTRL)
+        assert leads is not None
+        if self.rollout and self.kick > COROLLA_BREAKAWAY_ACCEL:
+          self.kick = (max(COROLLA_BREAKAWAY_ACCEL, self.kick - COROLLA_ROLLOUT_DECAY * DT_CTRL)
+                       if self.rollout_clear(v_ego, leads) else COROLLA_BREAKAWAY_ACCEL)
+        else:
+          self.kick = max(0.0, self.kick - COROLLA_KICK_DECAY * DT_CTRL)
         return max(shaped, self.kick)
       self.kick = 0.0
       return shaped
