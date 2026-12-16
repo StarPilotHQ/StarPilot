@@ -27,6 +27,13 @@ GYRO_BEARING_TAU_S = 2.5  # with the gyro turning the heading, GPS bearing (late
 GYRO_MAX_AGE_NS = 300_000_000
 TILE_CACHE = 12           # decoded tiles kept: the ring around the car plus a few just left behind
 WIDTHS = {MOTORWAY: 11.0, MAJOR: 8.0, STREET: 6.5, LINK: 5.0, MINOR: 4.0}  # m
+PAIR_CLASSES = (MAJOR, STREET)  # a road split around islands and medians is drawn as one road of steady width
+PAIR_MAX_M = 20.0         # m: carriageways closer than this, running opposite ways, are one road
+PAIR_COS = math.cos(math.radians(60.0))
+PAIR_STEP_M = 4.0
+PAIR_CELL_M = 40.0        # m: grid used to find nearby carriageways
+PAIR_EASE_M = 24.0        # m over which a carriageway is eased onto the shared centre line
+PAIR_TAPER_M = 15.0       # m over which a street joining a moved carriageway follows it
 ALIGN_X = 12.0            # m ahead: where the map's road is matched to the model's
 ALIGN_MAX_Y = 12.0
 ALIGN_MAX_ANGLE = math.radians(25.0)
@@ -63,11 +70,139 @@ def local_lines(tiles, ax: float, ay: float, meters: float, radius: float = math
   return out
 
 
+def _densified(line: np.ndarray, step: float) -> np.ndarray:
+  delta = np.diff(line, axis=0)
+  counts = np.maximum(1, np.ceil(np.linalg.norm(delta, axis=1) / step).astype(np.int64))
+  if not counts.size or counts.max() == 1:
+    return line
+  seg = np.repeat(np.arange(len(delta)), counts)
+  frac = (np.arange(len(seg)) - np.repeat(np.cumsum(counts) - counts, counts) + 1) / np.repeat(counts, counts)
+  return np.concatenate((line[:1], line[seg] + frac[:, None] * delta[seg]))
+
+
+def _codes(points: np.ndarray) -> np.ndarray:
+  grid = np.round(points * 4.0).astype(np.int64)
+  return (grid[:, 0] << 32) ^ (grid[:, 1] & 0xFFFFFFFF)
+
+
+def _directions(line: np.ndarray) -> np.ndarray:
+  d = np.gradient(line, axis=0)
+  return d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+
+
+def _arc(line: np.ndarray) -> np.ndarray:
+  return np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))))
+
+
+def _tidy(line: np.ndarray, moved: np.ndarray) -> np.ndarray:
+  """A moved line without the stubs, folds and sharp jogs the move can leave. Unmoved points stay put."""
+  keep = [0]
+  for k in range(1, len(line) - 1):
+    step = line[k] - line[keep[-1]]
+    if step @ step < 1.0:
+      continue
+    if len(keep) > 1 and step @ (line[keep[-1]] - line[keep[-2]]) <= 0.0:
+      continue
+    keep.append(k)
+  keep.append(len(line) - 1)
+  out = line[keep].copy()
+  free = moved[keep][1:-1, None]
+  for _ in range(3):
+    if len(out) > 2:
+      out[1:-1] += free * 0.5 * (0.5 * (out[:-2] + out[2:]) - out[1:-1])
+  return out
+
+
+def merge_carriageways(lines) -> list:
+  """Opposite carriageways of one road, split around islands and medians, moved onto their shared centre line so
+  the road is drawn at one steady width. Streets joining a moved carriageway follow it."""
+  lines = [(cls, np.asarray(line, dtype=np.float64)) for cls, line in lines]
+  shifts: dict[int, np.ndarray] = {}
+  for cls in PAIR_CLASSES:
+    ids = [i for i, (c, line) in enumerate(lines) if c == cls and len(line) >= 2]
+    if len(ids) < 2:
+      continue
+    for i in ids:
+      lines[i] = (cls, _densified(lines[i][1], PAIR_STEP_M))
+    a = np.concatenate([lines[i][1][:-1] for i in ids])
+    b = np.concatenate([lines[i][1][1:] for i in ids])
+    owner = np.concatenate([np.full(len(lines[i][1]) - 1, i) for i in ids])
+    ab = b - a
+    length2 = np.maximum((ab ** 2).sum(axis=1), 1e-9)
+    unit = ab / np.sqrt(length2)[:, None]
+    cells = np.floor((a + b) * (0.5 / PAIR_CELL_M)).astype(np.int64)
+    order = np.lexsort((cells[:, 1], cells[:, 0]))
+    keys, starts = np.unique(cells[order], axis=0, return_index=True)
+    bucket = {tuple(k): order[lo:hi] for k, lo, hi in zip(keys.tolist(), starts, np.append(starts[1:], len(order)), strict=True)}
+    for i in ids:
+      line = lines[i][1]
+      d = _directions(line)
+      gap = np.full(len(line), np.inf)
+      toward = np.zeros_like(line)
+      for start in range(0, len(line), 16):
+        p, pd = line[start:start + 16], d[start:start + 16]
+        lo = np.floor((p.min(axis=0) - PAIR_MAX_M) / PAIR_CELL_M).astype(int) - 1
+        hi = np.floor((p.max(axis=0) + PAIR_MAX_M) / PAIR_CELL_M).astype(int) + 1
+        found = [bucket[(x, y)] for x in range(lo[0], hi[0] + 1) for y in range(lo[1], hi[1] + 1) if (x, y) in bucket]
+        if not found:
+          continue
+        inside = np.concatenate(found)
+        inside = inside[(owner[inside] != i) & ((unit[inside] @ pd.mean(axis=0)) < -0.5)]
+        if not len(inside):
+          continue
+        sa, sab, su = a[inside], ab[inside], unit[inside]
+        t = np.clip(((p[:, None, :] - sa[None]) * sab[None]).sum(axis=2) / length2[inside][None], 0.0, 1.0)
+        foot = sa[None] + t[..., None] * sab[None]
+        dist = np.linalg.norm(foot - p[:, None, :], axis=2)
+        dist[(pd @ su.T) > -PAIR_COS] = np.inf
+        k = dist.argmin(axis=1)
+        rows = np.arange(len(p))
+        gap[start:start + 16] = dist[rows, k]
+        toward[start:start + 16] = foot[rows, k] - p
+      paired = gap < PAIR_MAX_M
+      if not paired.any():
+        continue
+      normal = np.stack((-d[:, 1], d[:, 0]), axis=1)
+      raw = np.where(paired[:, None], 0.5 * (toward * normal).sum(axis=1, keepdims=True) * normal, 0.0)
+      arc = _arc(line)
+      spacing = max(float(arc[-1]) / max(len(line) - 1, 1), 1e-3)
+      half = max(1, int(round(PAIR_EASE_M / spacing)))
+      kernel = np.exp(-0.5 * (np.arange(-half, half + 1) * spacing / (PAIR_EASE_M / 2)) ** 2)
+      kernel /= kernel.sum()
+      smooth = np.stack([np.convolve(np.pad(raw[:, c], half, mode='edge'), kernel, mode='valid') for c in (0, 1)], axis=1)
+      ends = np.clip(np.minimum(arc, arc[-1] - arc) / PAIR_EASE_M, 0.0, 1.0)[:, None]
+      shifts[i] = ends * smooth + (1.0 - ends) * raw
+  if not shifts:
+    return lines
+  codes = np.concatenate([_codes(lines[i][1]) for i in shifts])
+  deltas = np.concatenate(list(shifts.values()))
+  codes, first = np.unique(codes, return_index=True)
+  deltas = deltas[first]
+  out = []
+  for i, (cls, line) in enumerate(lines):
+    if i in shifts:
+      out.append((cls, _tidy(line + shifts[i], np.linalg.norm(shifts[i], axis=1) > 0.05)))
+      continue
+    mine = _codes(line)
+    at = np.minimum(np.searchsorted(codes, mine), len(codes) - 1)
+    hits = np.flatnonzero(codes[at] == mine)
+    if not len(hits):
+      out.append((cls, line))
+      continue
+    arc = _arc(line)
+    w = np.clip(1.0 - np.abs(arc[:, None] - arc[hits][None]) / PAIR_TAPER_M, 0.0, 1.0)
+    k = w.argmax(axis=1)
+    rows = np.arange(len(line))
+    delta = deltas[at[hits]][k] * w[rows, k][:, None]
+    out.append((cls, _tidy(line + delta, np.linalg.norm(delta, axis=1) > 0.05)))
+  return out
+
+
 def tile_anchor(tile) -> Anchor:
   """One tile's lines in metres from its top-left corner."""
   latitude, _ = lat_lon(tile.key.x + 0.5, tile.key.y + 0.5, tile.key.z)
   meters = meters_per_tile(latitude, tile.key.z)
-  lines = local_lines([tile], tile.key.x, tile.key.y, meters)
+  lines = merge_carriageways(local_lines([tile], tile.key.x, tile.key.y, meters))
   return Anchor(float(tile.key.x), float(tile.key.y), meters, tuple(lines), segments_of(lines))
 
 

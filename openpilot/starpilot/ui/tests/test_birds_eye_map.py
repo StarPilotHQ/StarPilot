@@ -731,3 +731,28 @@ def test_directional_lines_require_confident_inner_lines_and_clip_at_edges():
   for width in (2.5, 5.):
     scene.lanes[1][:], scene.lanes[2][:] = -width / 2, width / 2
     assert not view._map_lane_lines(scene, 4)
+
+
+def test_split_road_is_merged_onto_one_centre_line():
+  from openpilot.starpilot.ui.birds_eye_map import MAJOR, STREET, merge_carriageways
+  north = np.linspace(0.0, 200.0, 21)
+  up = np.stack((north, np.full_like(north, -6.0)), axis=1)
+  down = np.stack((north[::-1], np.full_like(north, 6.0)), axis=1)
+  cross = np.array([[100.0, -60.0], [100.0, -6.0]])
+  far = np.stack((north, np.full_like(north, 300.0)), axis=1)
+  out = merge_carriageways([(MAJOR, up), (MAJOR, down), (STREET, cross), (MAJOR, far)])
+  middle = lambda line: line[(line[:, 0] > 40) & (line[:, 0] < 160)]
+  assert np.all(np.abs(middle(out[0][1])[:, 1]) < 0.5)
+  assert np.all(np.abs(middle(out[1][1])[:, 1]) < 0.5)
+  assert np.allclose(out[2][1][0], cross[0])
+  assert abs(out[2][1][-1][1]) < 0.5
+  assert np.allclose(out[3][1][:, 1], 300.0)
+
+
+def test_one_way_pair_far_apart_is_left_alone():
+  from openpilot.starpilot.ui.birds_eye_map import MAJOR, merge_carriageways
+  north = np.linspace(0.0, 200.0, 21)
+  up = np.stack((north, np.full_like(north, -30.0)), axis=1)
+  down = np.stack((north[::-1], np.full_like(north, 30.0)), axis=1)
+  out = merge_carriageways([(MAJOR, up), (MAJOR, down)])
+  assert np.allclose(out[0][1][:, 1], -30.0) and np.allclose(out[1][1][:, 1], 30.0)
