@@ -29,6 +29,7 @@ from opendbc.car.hyundai.ioniq6_longitudinal import Ioniq6LongitudinalPolicy
 from opendbc.car.hyundai.ioniq6_bsm import BlindspotStatus
 from opendbc.car.hyundai.canfd_dash_icons import CanFDDashIcons
 from opendbc.car.hyundai.canfd_lfa_status import preserves_stock_lfa
+from opendbc.car.hyundai.blended_stock_aol import qualified as qualified_blended_stock_aol
 from opendbc.car.hyundai.classic_scc_aol import qualified as qualified_classic_stock_aol
 from opendbc.car.hyundai.classic_long_aol import AOL_EXPERIENCE, qualified as qualified_classic_long_aol
 from opendbc.car.hyundai.canfd_stock_aol import qualified as qualified_canfd_stock_aol, qualified_long as qualified_canfd_long_aol
@@ -51,6 +52,7 @@ DIRECT_ANGLE_MAX_RATE = 2.2
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
 LongCtrlState = structs.CarControl.Actuators.LongControlState
+ButtonType = structs.CarState.ButtonEvent.Type
 
 # EPS faults if you apply torque while the steering angle is above 90 degrees for more than 1 second
 # All slightly below EPS thresholds to avoid fault
@@ -140,6 +142,8 @@ class CarController(CarControllerBase):
     self.software_cruise_command = 0
     self.software_cruise_command_ns = 0
     self.cancel_counter = 0
+    self.blended_hdai_stock = qualified_blended_stock_aol(CP) and not CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG
+    self.blended_stock_cancel_pending = False
     self.blended_longitudinal = None
     self.blended_previous_lateral = False
     self.blended_disengage_frame = None
@@ -225,6 +229,17 @@ class CarController(CarControllerBase):
       self._ray_lfa_icon = 2 if CC.enabled or CC.latActive else 3 if disengaging else 0
       self._ray_prev_lat_active = CC.latActive
 
+    lat_active = CC.latActive
+    if self.blended_hdai_stock:
+      # Panda withdraws steering on the wheel packet before SCC reports disengagement.
+      cancel_held = CS.cruise_buttons[-1] == Buttons.CANCEL
+      cancel_pressed = any(event.type == ButtonType.cancel and event.pressed for event in CS.out.buttonEvents)
+      if cancel_held or cancel_pressed:
+        self.blended_stock_cancel_pending = True
+      elif not CC.latActive:
+        self.blended_stock_cancel_pending = False
+      lat_active = CC.latActive and not self.blended_stock_cancel_pending
+
     # steering torque
     if self.CP.flags & HyundaiFlags.CANFD and self.angle_vm is None:
       self.params = CarControllerParams(self.CP, CS.out.vEgoRaw)
@@ -235,11 +250,11 @@ class CarController(CarControllerBase):
                     apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.params))
 
     # >90 degree steering fault prevention
-    self.angle_limit_counter, apply_steer_req = common_fault_avoidance(abs(CS.out.steeringAngleDeg) >= MAX_ANGLE, CC.latActive,
+    self.angle_limit_counter, apply_steer_req = common_fault_avoidance(abs(CS.out.steeringAngleDeg) >= MAX_ANGLE, lat_active,
                                                                        self.angle_limit_counter, MAX_ANGLE_FRAMES,
                                                                        MAX_ANGLE_CONSECUTIVE_FRAMES)
 
-    if not CC.latActive:
+    if not lat_active:
       apply_torque = 0
 
     self.apply_torque_last = apply_torque
@@ -309,7 +324,7 @@ class CarController(CarControllerBase):
     else:
       # Hold torque with induced temporary fault when cutting the actuation bit
       # FIXME: we don't use this with CAN FD?
-      torque_fault = CC.latActive and not apply_steer_req
+      torque_fault = lat_active and not apply_steer_req
 
       can_sends.extend(self.create_can_msgs(apply_steer_req, apply_torque, torque_fault, set_speed_in_units, accel,
                                             stopping, hud_control, actuators, CS, CC, lead_data=lead_data))

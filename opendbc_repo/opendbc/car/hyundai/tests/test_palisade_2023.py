@@ -23,7 +23,7 @@ def params(topology='hdai', *, adas=False, alpha=False, release=False):
   return CarInterface.get_params(CAR.HYUNDAI_PALISADE_2023, fp, fw, alpha, release, False)
 
 
-def feed(ci, tick, *, main=True, cruise=1, display=0, gas=False, brake=False, torque=0, camera=True):
+def feed(ci, tick, *, main=True, cruise=1, display=0, gas=False, brake=False, torque=0, camera=True, button=0):
   packer = CANPacker(DBC[ci.CP.carFingerprint][Bus.pt])
   messages = []
   for parser in ci.can_parsers.values():
@@ -36,6 +36,8 @@ def feed(ci, tick, *, main=True, cruise=1, display=0, gas=False, brake=False, to
         values['COUNTER'] = camera
       if message.name == 'SCC12':
         values.update(MainMode_ACC=int(main), ACCMode=cruise, SCCInfoDisplay=display, VSetDis=90)
+      elif message.name == 'CLU11':
+        values['CF_Clu_CruiseSwState'] = button
       elif message.name == 'EMS16':
         values['CF_Ems_AclAct'] = int(gas)
       elif message.name == 'TCS13':
@@ -242,3 +244,31 @@ class TestPalisade2023(unittest.TestCase):
           CarInterface._get_params(stock, CAR.HYUNDAI_PALISADE_2023, fingerprint, [], False, False, False)
           self.assertEqual(bool(stock.flags & HyundaiFlags.MIN_STEER_32_MPH), observation_bus != 0)
           self.assertEqual(stock.minSteerSpeed, 0.0 if observation_bus == 0 else 10.0)
+
+
+def test_hdai_stock_cancel_releases_steering_before_cruise_state_updates():
+  cp = params(release=True)
+  cp.flags |= HyundaiFlags.USE_FCA.value
+  cp.alternativeExperience = 32
+  ci = CarInterface(cp)
+  command = structs.CarControl(enabled=True, latActive=True)
+  command.actuators.torque = .20
+  for tick in range(12):
+    feed(ci, tick)
+  for tick, button, host_lateral, expect_request in (
+    (12, 0, True, True),
+    (13, 4, True, False),
+    (14, 4, True, False),
+    (15, 0, True, False),
+    (16, 0, False, False),
+    (17, 0, True, True),
+  ):
+    result = feed(ci, tick, button=button)
+    assert result.cruiseState.enabled
+    command.latActive = host_lateral
+    actuators, messages = ci.apply(command.as_reader(), 1_000_000_000 + tick * 10_000_000)
+    steer = next(data for address, data, bus in messages if address == 0x340 and bus == 0)
+    assert bool(steer[3] & 8) == expect_request
+    assert bool(actuators.torqueOutputCan) == expect_request
+    assert not steer[4] & 4  # Cancel is a neutral command, with no torque-fault indication.
+    assert not {address for address, _, _ in messages} & {0x420, 0x421, 0x38D}
