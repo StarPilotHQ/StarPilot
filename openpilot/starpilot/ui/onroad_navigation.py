@@ -127,7 +127,10 @@ class NavigationCard:
     self.cancel()
 
   def _auto_hide(self, state):
-    return self.fonts.profile == Profile.COMPACT and state.customization.get('navAutoHide') is True
+    return state.customization.get('navAutoHide') is True
+
+  def _glass_style(self, state):
+    return self.fonts.profile == Profile.COMPACT and self._auto_hide(state)
 
   @staticmethod
   def _maneuver(nav):
@@ -254,7 +257,7 @@ class NavigationCard:
       self._alpha, self._glass = 1., False
 
   def render_chip(self, state):
-    if self._auto_hide(state) and state.navigation is not None:
+    if self._glass_style(state) and state.navigation is not None:
       self._glass_layer(state, True)
 
   def _render_pill(self, state, rect, chip, eased):
@@ -309,7 +312,7 @@ class NavigationCard:
     if rect is None:
       self.cancel()
       return
-    if self._auto_hide(state):
+    if self._glass_style(state):
       self._glass_layer(state, False)
       return
     scale = rect.width / (112 if self.collapsed else NAV_CARD_SIZE[0]) if self.fonts.profile != Profile.COMPACT else 1

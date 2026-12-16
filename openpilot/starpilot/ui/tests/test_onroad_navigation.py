@@ -451,17 +451,30 @@ def test_auto_hide_tap_overrides_only_the_current_maneuver():
   assert not card.collapsed
 
 
-@pytest.mark.parametrize('profile,enabled', [(Profile.COMPACT, False), (Profile.LARGE, True)])
-def test_auto_hide_is_compact_and_opt_in(profile, enabled):
+@pytest.mark.parametrize('profile', [Profile.COMPACT, Profile.LARGE])
+def test_auto_hide_is_opt_in(profile):
   clock = [100.]
   card = NavigationCard(Mock(profile=profile), monotonic=lambda: clock[0])
   observed = auto_hide_state()
-  if not enabled:
-    del observed.customization['navAutoHide']
+  del observed.customization['navAutoHide']
   card.bounds(observed)
   clock[0] += 60.
   card.bounds(observed)
   assert not card.collapsed
+
+
+def test_large_auto_hide_shows_the_turn_icon_until_the_maneuver_is_near():
+  card = NavigationCard(Mock(profile=Profile.LARGE))
+  far = replace(auto_hide_state(), viewport_width=1860)
+  icon = card.bounds(far)
+  assert card.collapsed and icon.width == icon.height == 112
+  near = replace(auto_hide_state(distance_m=500.), viewport_width=1860)
+  assert card.bounds(near).width == NAV_CARD_SIZE[0] and not card.collapsed
+  with patch.object(card, '_glass_layer') as glass, patch.object(card, '_render_card') as draw:
+    card.render(far)
+    card.render_chip(far)
+  glass.assert_not_called()
+  draw.assert_called_once()
 
 
 def test_auto_hide_fades_between_chip_and_card_and_respects_reduce_motion():
