@@ -151,7 +151,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
       path = self.ev6_hda1_path
       if path is not None and self.ev6_hda1_weight:
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
-        self.ev6_hda1_weight = float(np.interp(speed, (19., 25.), (0., 1.)) * np.interp(demand, (.35, .85), (1., 0.)))
+        self.ev6_hda1_weight = float(np.interp(speed, (14.5, 21.), (0., 1.)) * np.interp(demand, (.35, .85), (1., 0.)))
         if self.ev6_hda1_weight > 0.:
           # Smooth the path component while preserving road-bank and steering-offset compensation.
           future = self.future_lateral_accel
