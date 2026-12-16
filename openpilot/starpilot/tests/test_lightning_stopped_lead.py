@@ -2,9 +2,10 @@ import pytest
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR
-from openpilot.starpilot.car.ford.stopped_lead import (HOLD_MARGIN, HOLD_RELEASE_LEAD_SPEED, NUDGE_GAP, NUDGE_MAX_SPEED,
-                                                       NUDGE_MIN_BRAKE, NUDGE_WINDOW_NS, RollingStoppedLead,
-                                                       StandstillStoppedLead, owner_for)
+from openpilot.starpilot.car.ford.stopped_lead import (HANDOVER_APPLY_JERK, HANDOVER_GAP, HANDOVER_MAX_DECEL, HANDOVER_MIN_DECEL,
+                                                       HANDOVER_RELEASE_JERK, HANDOVER_SPEED, HOLD_MARGIN, HOLD_RELEASE_LEAD_SPEED,
+                                                       NUDGE_GAP, NUDGE_MAX_SPEED, NUDGE_MIN_BRAKE, NUDGE_WINDOW_NS, SOURCES,
+                                                       RollingStoppedLead, StandstillStoppedLead, owner_for)
 from openpilot.starpilot.tests.test_ford_release_long_preferences import StopApproachFrame, stopped_sample
 
 STOP_DISTANCE = 5.5
@@ -119,3 +120,61 @@ def test_lightning_keeps_the_rolling_approach_cap():
     sm['carState'].vEgo = .4
     target, stopping = stopped_sample(owner, sm)
     assert target == pytest.approx(-.21272727272727274) and stopping
+
+
+PLAN_DT = .05
+
+
+def roll_to_stop(owner_cls=StandstillStoppedLead, speed=HANDOVER_SPEED, d_rel=6.1, target=-1.28, v_lead=0., change=None):
+  owner, sm = owner_cls(STOP_DISTANCE), StopApproachFrame()
+  lead = sm['radarState'].leadOne
+  lead.vLead = v_lead
+  now, travelled, outs = 1_000_000_000, 0., []
+  sm['carState'].vEgo, lead.dRel = 3., d_rel + 2.
+  stopped_sample(owner, sm, target=target)
+  while speed > .5 and len(outs) < 200:
+    now += int(PLAN_DT * 1e9)
+    sm.logMonoTime = dict.fromkeys(SOURCES, now)
+    sm['carState'].vEgo, lead.dRel = speed, d_rel - travelled
+    if change is not None:
+      change(len(outs), sm)
+    out, stopping = stopped_sample(owner, sm, now_ns=now, target=target)
+    assert not stopping
+    outs.append(out)
+    speed = max(speed + out * PLAN_DT, 0.)
+    travelled += speed * PLAN_DT
+  return outs, d_rel - travelled - speed ** 2 / (2 * -outs[-1])
+
+
+def test_firm_lead_stop_holds_one_decel_through_the_friction_handover():
+  outs, gap = roll_to_stop()
+  steps = [b - a for a, b in zip(outs, outs[1:], strict=False)]
+  assert all(-HANDOVER_APPLY_JERK * PLAN_DT - 1e-9 <= step <= HANDOVER_RELEASE_JERK * PLAN_DT + 1e-9 for step in steps)
+  settled = outs.index(min(outs[1:], key=lambda out: abs(out + 1.)))
+  assert all(b <= a + 1e-9 for a, b in zip(outs[settled:], outs[settled + 1:], strict=False))
+  assert -HANDOVER_MAX_DECEL <= min(outs) and max(outs[settled:]) <= -HANDOVER_MIN_DECEL
+  assert gap == pytest.approx(HANDOVER_GAP, abs=.3)
+
+
+def test_moderate_planner_stop_settles_on_the_minimum_decel():
+  outs, gap = roll_to_stop(d_rel=8.6, target=-.85)
+  assert outs[-1] == pytest.approx(-HANDOVER_MIN_DECEL, abs=.02)
+  assert HANDOVER_GAP - .5 < gap < HANDOVER_GAP + 1.
+
+
+@pytest.mark.parametrize('case', ['gentle', 'fast', 'close', 'moving', 'far', 'emergency', 'mache'])
+def test_handover_leaves_the_planner_alone_outside_a_firm_stopped_lead_stop(case):
+  kwargs = {'gentle': {'d_rel': 9.2, 'target': -.59}, 'fast': {'speed': HANDOVER_SPEED + .1, 'target': -.3},
+            'close': {'d_rel': HANDOVER_GAP + 1.}, 'moving': {'v_lead': .9},
+            'far': {'d_rel': STOP_DISTANCE + HOLD_MARGIN + 1., 'target': -.9},
+            'emergency': {'target': -2.5}, 'mache': {'owner_cls': RollingStoppedLead}}[case]
+  outs, _ = roll_to_stop(**kwargs)
+  assert all(out == kwargs.get('target', -1.28) for out in outs[:3])
+
+
+def test_lead_closing_in_hands_the_stop_back_to_the_planner():
+  def back_up(i, sm):
+    if i == 6:
+      sm['radarState'].leadOne.dRel = 3.5
+  outs, _ = roll_to_stop(change=back_up)
+  assert outs[5] != -1.28 and outs[6] == -1.28

@@ -22,6 +22,18 @@ NUDGE_MAX_SPEED = 3.
 NUDGE_GAP = 2.5
 NUDGE_MARGIN = 1.25
 NUDGE_MIN_BRAKE = .3
+# Lightning regen hands a stop to the friction brakes below ~4 mph; the planner easing off there made them bite, let go and re-bite
+HANDOVER_SPEED = 1.8
+# radar dRel where planner lead stops ended on drive 167
+HANDOVER_GAP = 4.5
+HANDOVER_MIN_GAP = 3.
+HANDOVER_ENGAGE_DECEL = .4
+HANDOVER_ENGAGE_TARGET = -.8
+HANDOVER_MIN_DECEL = .45
+HANDOVER_MAX_DECEL = 1.3
+HANDOVER_APPLY_JERK = 1.
+HANDOVER_RELEASE_JERK = 1.5
+HANDOVER_EMERGENCY = -2.
 
 
 def owner_for(cp, stop_distance):
@@ -64,6 +76,9 @@ class RollingStoppedLead:
 
   def hold(self, lead):
     return False
+
+  def handover_stop(self, leads, speed, target, now_ns):
+    return None
 
   def nudge_brake(self, lead, speed):
     if (not lead.present or not lead.radar and lead.modelProb < MIN_MODEL_PROB or abs(lead.yRel) > MAX_LATERAL_OFFSET or
@@ -110,6 +125,8 @@ class RollingStoppedLead:
         return (min(target, 0.) if floor is None else max(min(target, 0.), floor)), True
       if floor is not None:
         return max(target, floor), stopping
+      if self.rolling and not stopping and (shaped := self.handover_stop(leads, speed, target, now_ns)) is not None:
+        return shaped, stopping
       # The original stopped-car departure owner remains responsible after an
       # actual standstill. Missing history cannot invent a new rolling approach.
       if not self.rolling or speed > MAX_EGO_SPEED:
@@ -123,6 +140,37 @@ class RollingStoppedLead:
 
 # Lightning: creeping toward the planner's gap flips should_stop, restarting the stopping brake ramp from zero
 class StandstillStoppedLead(RollingStoppedLead):
+  def reset(self):
+    super().reset()
+    self.handover = None
+    self.handover_ns = 0
+
+  def handover_stop(self, leads, speed, target, now_ns):
+    dt = (now_ns - self.handover_ns) * 1e-9
+    self.handover_ns = now_ns
+    if not 0. < dt <= .15:
+      self.handover = None
+    gaps = [float(lead.dRel) for lead in leads if self.hold(lead)]
+    if speed <= MAX_EGO_SPEED or target >= 0. or target < HANDOVER_EMERGENCY or not gaps:
+      self.handover = None
+      return None
+    if self.handover is None:
+      room = min(gaps) - HANDOVER_GAP
+      need = speed ** 2 / (2 * room) if room > 0. else math.inf
+      if speed > HANDOVER_SPEED or need > HANDOVER_MAX_DECEL or need < HANDOVER_ENGAGE_DECEL and target > HANDOVER_ENGAGE_TARGET:
+        return None
+      self.handover = [room, -max(need, HANDOVER_MIN_DECEL), target]
+      return target
+    remaining, desired, out = self.handover
+    if speed ** 2 / (2 * max(min(gaps) - HANDOVER_MIN_GAP, .1)) > HANDOVER_MAX_DECEL:
+      self.handover = None
+      return None
+    remaining -= speed * dt
+    desired = min(desired, -min(speed ** 2 / (2 * max(remaining, .3)), HANDOVER_MAX_DECEL))
+    out = min(max(desired, out - HANDOVER_APPLY_JERK * dt), out + HANDOVER_RELEASE_JERK * dt)
+    self.handover = [remaining, desired, out]
+    return out
+
   def hold(self, lead):
     return bool(lead.present and (lead.radar or lead.modelProb >= MIN_MODEL_PROB) and abs(lead.yRel) <= MAX_LATERAL_OFFSET and
                 max(float(lead.vLead), 0.) <= (HOLD_RELEASE_LEAD_SPEED if self.holding else MAX_LEAD_SPEED) and lead.dRel <= self.stop_distance + HOLD_MARGIN)
