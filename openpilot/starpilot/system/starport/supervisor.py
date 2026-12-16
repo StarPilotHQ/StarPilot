@@ -1516,6 +1516,8 @@ class Supervisor:
     self._stage("connecting_bluetooth", config["receiver_name"])
     bluez = self._phone()
     bluez.acquire()
+    if config.get("phone_class", True):
+      bluez.set_phone_class()  # a lease held since standby may have restored it after the last handshake
     device = bluez.device(address)
     if device is None or not device["paired"]:
       raise RuntimeError("The car is not paired with this comma; pair it in Bluetooth settings")
@@ -1722,6 +1724,8 @@ class Supervisor:
       self._wired_car = address
       self._hfp_link.clear()
       bluez.acquire()
+      if self.config.get("phone_class", True):
+        bluez.set_phone_class()
       try:
         bluez.connect_handsfree(address)
       except RuntimeError as error:

@@ -796,6 +796,9 @@ class FakeBluez:
   def restore_class(self):
     self.class_restored += 1
 
+  def set_phone_class(self):
+    self.class_set = getattr(self, "class_set", 0) + 1
+
   def register_hfp(self):
     self.hfp_registrations += 1
 

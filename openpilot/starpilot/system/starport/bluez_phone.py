@@ -17,7 +17,6 @@ This module adds and releases the phone-specific profiles and identity:
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -29,6 +28,7 @@ from jeepney.io.threading import DBusRouter, open_dbus_connection
 from jeepney.low_level import HeaderFields, MessageType
 from jeepney.wrappers import Properties
 
+from openpilot.starpilot.bluetooth.owner import set_device_class
 from openpilot.starpilot.system.starport import hfp
 from openpilot.starpilot.system.starport.sdp import AA_WIRELESS_UUID
 
@@ -301,21 +301,9 @@ class BluezPhone:
       self.log("phone_class_restored", value=f"{original:#08x}")
 
   def _run_btmgmt(self, major: int, minor: int) -> bool:
-    commands = []
-    if shutil.which("btmgmt"):
-      commands.append(["sudo", "-n", "btmgmt", "--index", "0", "class", str(major), str(minor)])
-    if shutil.which("hciconfig"):
-      commands.append(["sudo", "-n", "hciconfig", "hci0", "class", f"{(major << 8) | (minor << 2):#08x}"])
-    for command in commands:
-      try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=5)
-        if result.returncode == 0:
-          return True
-        self.log("class_command_failed", command=command[2], stderr=result.stderr.strip()[-200:])
-      except (OSError, subprocess.TimeoutExpired) as error:
-        self.log("class_command_failed", command=command[2], stderr=str(error))
-    if not commands:
-      self.log("class_command_unavailable")
+    if set_device_class(major, minor):
+      return True
+    self.log("class_command_failed", major=major, minor=minor)
     return False
 
   def disconnect_stray_link(self) -> int | None:
