@@ -79,6 +79,7 @@ from openpilot.starpilot.ui.slc_action_dispatch import SlcActionDispatcher
 from openpilot.starpilot.ui.onroad_state import AlertSize, BorderSignals, OnroadRequest, OnroadState, SlcUiRequest, is_personality_notice
 from openpilot.starpilot.ui.onroad_favorites import OnroadFavorites
 from openpilot.starpilot.ui.onroad_dm import DriverMonitorLayer
+from openpilot.starpilot.ui.onroad_can_errors import CanErrorRate, render_can_errors
 from openpilot.starpilot.favorites.owner import FavoritesOwner
 from openpilot.starpilot.controllers.cruise_action import CruiseActionPublisher, ui_authority as cruise_action_authority
 from openpilot.starpilot.controllers.wheel_actions import SCREEN_OFF_ACTION, WheelConsumer
@@ -210,6 +211,9 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
             camera_owner.render_model_source_layer(rl.Rectangle(-90, -66, 210, 132))
           finally:
             rl.rl_pop_matrix()
+          self.can_errors.update(ui_state.sm.logMonoTime['pandaStates'], ui_state.sm['pandaStates'])
+          render_can_errors(self.fonts, self.can_errors.rate, rect.x + rect.width - 24, rect.y + rect.height - 24)
+        self.can_errors = CanErrorRate()
         self.view.onroad.extra_overlays = gpu_layer
     except Exception:
       self.fonts.close()
