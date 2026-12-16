@@ -191,9 +191,9 @@ DESCRIPTIONS = {
   'sentry:sensitivity': 'Sets how large an acceleration change must be to count as parked motion. Lower values detect smaller changes.',
   'sentry:warning': 'Sets how long detected motion must persist before a warning is recorded.',
   'sentry:reset': 'Turns off parked motion monitoring and restores its sensitivity and warning persistence defaults.',
-  'conditional:mode': 'Chooses Chill, End to End or automatic switching based on the configured driving conditions.',
-  'conditional:reset': 'Restores the default conditional driving-mode settings.',
-  'conditional:manual_reset': 'Returns both remembered manual driving-mode choices to Automatic.',
+  'conditional:reset': 'Restores the saved stop settings to defaults.',
+  'conditional:cem:stop_lights': 'Lets Enhanced Stops use model-predicted stops at traffic lights.',
+  'conditional:cem:model_stop_s': 'Sets how far ahead in time to look for a stop predicted by the driving model.',
   'FordPrefLateralControl': ('Chooses BluePilot Curvature, BluePilot Angle or StarPilot Controller. Mach-E and classic Explorer' +
     ' default to StarPilot; other supported Fords default to BluePilot Curvature. Lane centering and offset use the global' +
     ' StarPilot settings. Change while parked.'),
@@ -239,26 +239,6 @@ INITIALIZATION = {
   'IgnoreIgnitionLine': 'Requires a device restart to load the matching Panda ignition firmware.',
   'TeslaWakeOnCAN': 'Applies after the next comma restart.',
   'FordPrefSteerAngleCurvature': 'Requires the next vehicle startup to configure the pinion measurement in Panda safety.',
-}
-
-CONDITIONS = {
-  'speed_mps': 'Sets the speed threshold for automatic mode switching without a tracked lead vehicle.',
-  'speed_with_lead_mps': 'Sets the speed threshold for automatic mode switching while tracking a lead vehicle.',
-  'signal_speed_mps': 'Requests End to End below this speed while signaling, subject to the configured adjacent-lane check.',
-  'open_road': 'Requests End to End on an open road without a tracked lead vehicle.',
-  'curves': 'Requests End to End for curves without a tracked lead vehicle.',
-  'curves_with_lead': 'Requests End to End for curves while tracking a lead vehicle.',
-  'lead': 'Uses a tracked lead vehicle as a condition for automatic mode switching.',
-  'slower_lead': 'Requests End to End when approaching a slower lead vehicle.',
-  'stopped_lead': 'Requests End to End for a detected stopped lead vehicle.',
-  'stop_lights': 'Requests End to End for detected traffic lights and stop scenes.',
-  'model_stop_s': 'Sets how far ahead in time to look for a stop predicted by the driving model.',
-  'signal_lane_detection': ('Distinguishes a turn from a lane change using the space beside the car. A signal ' +
-    'requests End to End only when no adjacent lane is detected.'),
-  'signal_lane_width_m': 'Sets the minimum adjacent width that counts as a lane when distinguishing a turn from a lane change.',
-  'set_speed_margin_mps': 'Sets the margin below cruise speed required before Conditional Chill selects Chill.',
-  'launch_assist': 'Temporarily selects Chill when a tracked lead moves away from a stop and the launch conditions are met.',
-  'persist_manual': 'Remembers your manual driving-mode choice across drives. Changing this setting resets that choice to Automatic.',
 }
 
 
@@ -392,16 +372,6 @@ def purpose(row):
     return DESCRIPTIONS[key]
   if key.startswith(('wheel:', 'conditional:button:')):
     return f'Assigns the action performed by {row.label.lower()}.'
-  if key.startswith('conditional:'):
-    section, field = key.split(':')[1:]
-    if field in ('speed_mps', 'speed_with_lead_mps'):
-      direction, mode = ('below', 'End to End') if section == 'cem' else ('at or above', 'Chill')
-      lead = 'while following a lead' if field == 'speed_with_lead_mps' else 'without a tracked lead'
-      return f'Requests {mode} {direction} this speed {lead}, when the remaining driving conditions qualify.'
-    if field == 'lead':
-      return ('Requests End to End when a qualified slower lead is detected.' if section == 'cem' else
-              'Allows Chill while following a qualified stable lead above the lead-speed threshold.')
-    return CONDITIONS.get(key.rsplit(':', 1)[-1])
   if key.startswith('profile:'):
     parts = key.split(':')
     category = parts[2] if len(parts) >= 3 else None

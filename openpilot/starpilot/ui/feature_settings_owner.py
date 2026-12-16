@@ -944,7 +944,6 @@ class FeatureSettingsOwner:
               FeatureRow("", "Curve Speed Controller", "Adjust how speed is reduced for curves ahead", page=FeaturePage.CURVE, available=True),
               FeatureRow("", "Speed Limit Controller", "Choose speed-limit sources, offsets, and confirmation behavior", page=FeaturePage.SLC, available=True),
               FeatureRow("", "Long Planner", "Tune acceleration, braking, and following distances", page=FeaturePage.PROFILES, available=True),
-              FeatureRow("", "Driving Modes", "Choose Automatic, Chill or End to End", page=FeaturePage.CONDITIONAL, available=True),
               FeatureRow("", "Developer Parameters", "Advanced acceleration and braking parameters",
                          page=FeaturePage.DEVELOPER_LONGITUDINAL, available=True),
               FeatureRow("", "Wheel Controls", "Assign steering-wheel buttons and cruise behavior", page=FeaturePage.WHEEL, available=True)]
@@ -977,10 +976,6 @@ class FeatureSettingsOwner:
     elif page == FeaturePage.VEHICLE:
       title = "Vehicle Settings"
       rows = vehicle_rows(self, parked=parked, configurable=configurable, system_long=system_long)
-    elif page in (FeaturePage.CONDITIONAL, FeaturePage.CONDITIONAL_CEM):
-      title = "Driving Modes" if page == FeaturePage.CONDITIONAL else \
-              "Automatic Conditions"
-      rows.extend(self.conditional.rows(page, parked))
     elif page == FeaturePage.CURVE:
       title = "Curve Speed Controller"
       allowed = configurable and system_long and self.authority("long")
@@ -1200,7 +1195,6 @@ class FeatureSettingsOwner:
     elif page == FeaturePage.LANE_CHANGE:
       title = "Lane Changes"
       rows.extend(self.lane_changes.rows(parked))
-      rows.extend(self.conditional.rows(page, parked))
     elif page == FeaturePage.PROFILES:
       title = "Long Planner"
       rows.append(self._bool_row(PLANNER_SELECTION_KEY, "Use StarPilot Longitudinal Planner", self.authority("preferences"),
@@ -1213,6 +1207,7 @@ class FeatureSettingsOwner:
         reason=("Improves stopping behavior at traffic lights and enables automatic stopping at detected stop signs. Press the accelerator to continue."
                 if system_long else "Inactive with factory cruise. Enhanced Stops requires StarPilot longitudinal control.")))
       offset_row = self._number_row("ForceStopDistanceOffset", "Stop Distance Adjustment", allowed and force_enabled == "1")
+      rows.extend(self.conditional.rows(page, parked))
       rows.append(replace(offset_row, default_reset_available=allowed and parked and offset_row.step > 0,
                           reason="Positive values stop farther forward; negative values stop earlier"))
       approach_row = self._bool_row(LEAD_APPROACH_KEY, "Approaching lead buffer",

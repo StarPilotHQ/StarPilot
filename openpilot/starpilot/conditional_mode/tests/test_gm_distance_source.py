@@ -123,7 +123,6 @@ def test_gm_traffic_planner_lifecycle_starts_factory_conditional_owner(tmp_path)
   sm.update.side_effect = EndLoop
   with (patch.object(plannerd, 'Params', return_value=params),
         patch('openpilot.common.params.Params', return_value=params), patch.object(plannerd, 'config_realtime_process'),
-        patch.object(plannerd, 'ConditionalPlannerHost') as conditional,
         patch.object(plannerd.messaging, 'sub_sock') as sockets,
         patch.object(plannerd.messaging, 'SubMaster', return_value=sm) as subscriber,
         patch.object(plannerd.messaging, 'PubMaster') as publisher,
@@ -134,7 +133,6 @@ def test_gm_traffic_planner_lifecycle_starts_factory_conditional_owner(tmp_path)
       pass
     else:
       raise AssertionError('planner loop did not start')
-    conditional.assert_called_once()
     assert 'deviceState' in subscriber.call_args.args[0]
     assert 'slcState' in publisher.call_args.args[0]
     assert any(call.args[0] == 'slcCruiseEvent' for call in sockets.call_args_list)

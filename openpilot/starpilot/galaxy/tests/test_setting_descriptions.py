@@ -72,8 +72,8 @@ def test_real_warning_kept_after_purpose_and_false_blanket_next_drive_removed():
   pending = FeatureRow('AlwaysOnLateral', 'Always On Lateral', 'On', reason='Applies after the next startup')
   assert 'pending vehicle configuration' in description(pending)
   assert 'pending vehicle configuration' not in description(replace(pending, reason='Keep steering assistance available'))
-  assert 'below' in purpose(FeatureRow('conditional:cem:speed_mps', 'Speed', '20'))
-  assert 'at or above' in purpose(FeatureRow('conditional:ccm:speed_mps', 'Speed', '20'))
+  assert 'Enhanced Stops' in purpose(FeatureRow('conditional:cem:stop_lights', 'Stop lights', 'On'))
+  assert 'look for a stop' in purpose(FeatureRow('conditional:cem:model_stop_s', 'Model stop time', '3'))
   camera = FeatureRow('SLCPriority1', 'Primary source', 'Vision',
                       reason='Camera signs are unavailable; choose a connected source')
   assert description(camera).startswith(purpose(camera))

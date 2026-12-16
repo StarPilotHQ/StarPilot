@@ -53,7 +53,7 @@ def native_session(tmp_path, monkeypatch):
   session.slc_actions = None
   calls = []
   session._native_favorite_actions = lambda: session.native_favorite_actions(lambda: calls.append('bookmark') or True,
-                                                                           lambda value: calls.append(value), lambda: True)
+                                                                           lambda value: calls.append(value))
   session.favorites_owner = FavoritesOwner(params, session._native_favorite_actions, lambda: True)
   return runtime_app, session, ui, sender, calls
 
@@ -148,7 +148,7 @@ def test_toyota_default_gap_callback_saves_personality_once(native_session, monk
     ui.params.put('LongitudinalPersonality', value, block=True)
     ui.personality = value
     return True
-  session._native_favorite_actions = lambda: session.native_favorite_actions(lambda: True, save_personality, lambda: True)
+  session._native_favorite_actions = lambda: session.native_favorite_actions(lambda: True, save_personality)
   queue = []
   monkeypatch.setattr(runtime.messaging, 'recv_one_or_none', lambda _: queue.pop(0) if queue else None)
   owner, publisher = WheelPublisher(), Publisher()
@@ -211,7 +211,7 @@ def test_hidden_native_personality_owner_completes_three_distance_cycles(persona
   panel = compact.TogglesLayoutMici() if profile == 'c4' else large.TogglesLayout()
   panel.set_visible(False)
   session._native_favorite_actions = lambda: session.native_favorite_actions(
-    lambda: True, panel.request_personality, lambda: True)
+    lambda: True, panel.request_personality)
   queue = []
   monkeypatch.setattr(runtime.messaging, 'recv_one_or_none', lambda _: queue.pop(0) if queue else None)
   source, publisher = WheelPublisher(ui.params), Publisher()
@@ -302,7 +302,7 @@ def test_rapid_personality_cycles_accept_own_notice_and_reject_safety_alert(pers
                                         alert_type='personalityChanged/warning'))]
   vars(session)['snapshot'] = lambda *_: NS(onroad=shown[0])
   session._native_favorite_actions = lambda: session.native_favorite_actions(
-    lambda: True, panel.request_personality, lambda: True)
+    lambda: True, panel.request_personality)
   touch = OnroadInput(lambda action: session._emit(ShellRequest('onroad', action)), session.profile)
   actions = session._native_favorite_actions()
   assert actions[CYCLE_PERSONALITY].available and actions[CYCLE_PERSONALITY].invoke()

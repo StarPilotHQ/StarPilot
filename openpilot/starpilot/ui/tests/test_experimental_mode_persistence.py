@@ -15,7 +15,6 @@ from openpilot.selfdrive.ui.mici.widgets import button
 from openpilot.starpilot.aol.tests.test_ioniq6_stock_repair import stock
 from openpilot.starpilot.conditional_mode.actions import stock_document
 from openpilot.starpilot.ui.feature_settings_owner import FeatureSettingsOwner
-from openpilot.starpilot.ui.feature_settings_state import FeaturePage
 from openpilot.starpilot.ui.raylib import rl
 from openpilot.system.ui.lib.application import gui_app
 
@@ -30,11 +29,6 @@ class TestExperimentalPersistence(unittest.TestCase):
     self.cp = stock(True)
     self.owner = FeatureSettingsOwner(self.params, lambda _group: True,
       vehicle_fingerprint=lambda: self.cp.carFingerprint, vehicle_params=lambda: self.cp)
-
-  def saved_mode(self):
-    rows = self.owner.snapshot(FeaturePage.CONDITIONAL, parked=True, system_long=False,
-                               lateral_context=False, metric=False).rows
-    return next(row.value for row in rows if row.key == "conditional:mode")
 
   def saved_raw(self):
     path = Path(self.params.get_param_path("ExperimentalMode"))
@@ -51,8 +45,7 @@ class TestExperimentalPersistence(unittest.TestCase):
 
   def runtime_mode(self, drive):
     drive.refresh_saved_driving_mode(1_000_000_000)
-    drive.update_conditional_mode(None)
-    return drive.experimental_mode
+    return drive.requested_experimental_mode
 
   def test_stock_startup_preserves_full_time_mode_then_qualified_start_restores_it(self):
     self.params.put_bool("ExperimentalMode", True, block=True)
@@ -61,7 +54,6 @@ class TestExperimentalPersistence(unittest.TestCase):
       drive = self.drive()
       self.assertFalse(self.runtime_mode(drive))
       self.assertEqual(self.saved_raw(), b"1")
-      self.assertEqual(self.saved_mode(), "End to End")
       self.assertTrue(self.params.get_bool("AlphaLongitudinalEnabled"))
       self.assertEqual(self.cp.to_dict(), before)
     self.cp.openpilotLongitudinalControl = True
@@ -83,7 +75,7 @@ class TestExperimentalPersistence(unittest.TestCase):
     self.assertFalse(self.runtime_mode(self.drive()))
     self.assertEqual(self.saved_raw(), b"1")
 
-  def test_absent_or_off_choices_stay_off_across_stock_and_supported_startup(self):
+  def test_end_to_end_uses_capability_with_absent_or_off_legacy_preferences(self):
     for saved in (None, False):
       with self.subTest(saved=saved):
         if saved is not None:
@@ -91,9 +83,8 @@ class TestExperimentalPersistence(unittest.TestCase):
         for available in (False, True):
           self.cp.openpilotLongitudinalControl = available
           self.cp.pcmCruise = not available
-          self.assertFalse(self.runtime_mode(self.drive()))
+          self.assertEqual(self.runtime_mode(self.drive()), available)
           self.assertEqual(self.saved_raw(), None if saved is None else b"0")
-          self.assertEqual(self.saved_mode(), "Chill")
 
   def test_both_settings_layouts_preserve_saved_mode_and_block_unsupported_toggles(self):
     ui = NS(params=self.params, CP=self.cp, has_longitudinal_control=False, engaged=False, started=False,
@@ -107,27 +98,11 @@ class TestExperimentalPersistence(unittest.TestCase):
     self.enterContext(patch.object(gui_app, "texture", return_value=NS(width=64, height=64)))
     self.params.put_bool("ExperimentalMode", True, block=True)
     large_panel, compact_panel = large.TogglesLayout(), compact.TogglesLayoutMici()
-    for _ in range(2):
+    for available in (False, True):
+      self.cp.openpilotLongitudinalControl = ui.has_longitudinal_control = available
       large_panel._update_toggles()
       compact_panel._update_toggles()
       self.assertFalse(large_panel.request_toggle("ExperimentalMode", False))
-      self.assertFalse(compact_panel.request_experimental())
+      self.assertNotIn("ExperimentalMode", large_panel._toggles)
+      self.assertNotIn("ExperimentalMode", dict(compact_panel._refresh_toggles))
       self.assertEqual(self.saved_raw(), b"1")
-      self.assertEqual(self.saved_mode(), "End to End")
-      self.assertFalse(large_panel._toggles["ExperimentalMode"].action_item.enabled)
-    self.cp.openpilotLongitudinalControl = ui.has_longitudinal_control = True
-    self.cp.pcmCruise = False
-    large_panel._update_toggles()
-    compact_panel._update_toggles()
-    from openpilot.system.ui.widgets.list_view import ToggleAction
-
-    action = large_panel._toggles["ExperimentalMode"].action_item
-    assert isinstance(action, ToggleAction)
-    self.assertTrue(action.get_state())
-    self.assertTrue(large_panel._toggles["ExperimentalMode"].action_item.enabled)
-    self.assertTrue(compact_panel._experimental_btn._checked)
-    self.assertTrue(compact_panel._experimental_btn.enabled)
-    # An explicit user selection remains able to turn full-time Experimental off.
-    self.assertTrue(large_panel.request_toggle("ExperimentalMode", False))
-    self.assertEqual(self.saved_raw(), b"0")
-    self.assertEqual(self.saved_mode(), "Chill")

@@ -82,7 +82,7 @@ def driving_mode_description(state: OnroadState) -> str:
       return f"E2E · {state.e2e_slowdown}"
     if boost_displayed(state):
       return "E2E · Boost"
-    return "ACC - End to End" if experimental else "ACC - Chill"
+    return "ACC - End to End" if experimental else "ACC - Chill" if mode is not None else "ACC"
   if state.lateral_active:
     return "Always On Lateral"
   if state.aol_latched and state.aol_armed_at_stop:

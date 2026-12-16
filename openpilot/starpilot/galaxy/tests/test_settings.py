@@ -357,16 +357,18 @@ class SettingsGatewayTest(SettingsGatewayFixture):
                                  cp=ToyotaInterface.get_non_essential_params(ToyotaCar.TOYOTA_COROLLA_TSS2))
     hub = self.page("hub")
     self.assertTrue(hub["sections"])
+    self.assertTrue({"conditional", "conditional/cem", "conditional/ccm"}.isdisjoint(PAGES))
+    self.assertTrue({"Stop lights", "Model stop time"}.issubset({row["label"] for row in self.page("profiles")["rows"]}))
     self.assertTrue(all(section["pages"] and all(page["id"] in PAGES for page in section["pages"])
                         for section in hub["sections"]))
     lateral = next(section for section in hub["sections"] if section["id"] == "lateral")
     self.assertEqual(next(page for page in lateral["pages"] if page["id"] == "aol")["title"], self.page("aol")["title"])
     self.assertEqual([row["page"] for row in hub["rows"]],
-                     ["aol", "lane_change", "lane", "torque", "torque/developer", "curve", "slc", "profiles", "conditional", "profiles/developer", "wheel",
+                     ["aol", "lane_change", "lane", "torque", "torque/developer", "curve", "slc", "profiles", "profiles/developer", "wheel",
                      "vehicle", "personalities", "developer"])
     self.assertEqual([row["page"] for row in self.page("personalities")["rows"]],
                      ["aggressive", "standard", "relaxed", "traffic"])
-    for page in ("slc", "lane", "lane_change", "profiles", "conditional", "conditional/cem",
+    for page in ("slc", "lane", "lane_change", "profiles",
                  "curve", "torque", "aol", "appearance", "display", "sounds", "pip", "sentry", "personalities",
                  "aggressive", "standard", "relaxed", "traffic", "aggressive/following"):
       with self.subTest(page=page):
@@ -506,22 +508,6 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     for value in ("20", "42", "105", "nan"):
       with self.assertRaises(SettingsChanged):
         self.gateway.preview(page["view"], index, 0, self.session, self.generation, value=value)
-
-  def test_moved_signal_lane_preference_keeps_onroad_source_guards(self):
-    from openpilot.starpilot.conditional_mode.preferences import decode_preferences
-    self.context.value = AuthorityContext(False, None, None)
-    page = self.page("lane_change")
-    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Signal lane detection")
-    intent = self.gateway.preview(page["view"], index, 1, self.session, self.generation)
-    self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
-    saved = Path(self.params.get_param_path("ConditionalModeConfig")).read_bytes()
-    self.assertEqual(decode_preferences(saved).cem.signal_lane_detection, intent["proposed"] == "On")
-    page = self.page("lane_change")
-    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Signal lane width")
-    intent = self.gateway.preview(page["view"], index, 1, self.session, self.generation)
-    self.params.put_bool("IsMetric", True, block=True)
-    self.assertFalse(self.gateway.confirm(intent["intent"], self.session, self.generation))
-    self.assertEqual(Path(self.params.get_param_path("ConditionalModeConfig")).read_bytes(), saved)
 
   def test_sounds_and_display_use_actual_native_owners_without_vehicle_cp(self):
     from openpilot.starpilot.audio.alert_volume import AUTO, read_volume
@@ -763,25 +749,6 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     Path(self.params.get_param_path(BLINKER)).write_bytes(b"1")
     self.assertFalse(self.gateway.confirm(intent["intent"], self.session, self.generation))
 
-  def test_conditional_intent_can_save_during_drive_and_rechecks_source(self):
-    from openpilot.starpilot.conditional_mode.preferences import decode_preferences
-    self.context.value.cp.pcmCruise = True  # Nidec still supports native long.
-    self.params.put_bool("ExperimentalMode", True, block=True)
-    page = self.page("conditional")
-    self.assertEqual(page["rows"][0]["value"], "End to End")
-    intent = self.gateway.preview(page["view"], 0, 0, self.session, self.generation, value="Chill")
-    self.assertIn("Chill", intent["question"])
-    self.context.value = AuthorityContext(False, self.context.value.cp, b"verified-cp")
-    self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
-    self.assertEqual(decode_preferences(Path(self.params.get_param_path("ConditionalModeConfig")).read_bytes()).mode.value,
-                     "stock")
-    page = self.page("conditional/cem")
-    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Open road")
-    intent = self.gateway.preview(page["view"], index, 1, self.session, self.generation)
-    self.context.value = AuthorityContext(False, self.context.value.cp, b"different-cp")
-    with self.assertRaises(SettingsChanged):
-      self.gateway.confirm(intent["intent"], self.session, self.generation)
-
   def test_ioniq_media_assignment_uses_shared_confirmed_editor(self):
     from opendbc.car.car_helpers import interfaces
     from opendbc.car.hyundai.values import CAR, HyundaiFlags
@@ -794,7 +761,7 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertEqual(len(media), 6)
     self.assertTrue(all(row["available"] for row in media))
     index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "MODE press")
-    intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation, value="Experimental override")
+    intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation, value="Traffic mode")
     self.assertIn(intent["proposed"], intent["question"])
     Path(self.params.get_param_path("ModeButtonControl")).write_bytes(b"5")
     self.assertFalse(self.gateway.confirm(intent["intent"], self.session, self.generation))
@@ -802,51 +769,28 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     Path(self.params.get_param_path("ModeButtonControl")).write_bytes(b"0")
     page = self.page("wheel")
     index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "MODE press")
-    intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation, value="Experimental override")
+    intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation, value="Traffic mode")
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
-    self.assertEqual(read_saved(self.params, "ModeButtonControl", 8)[0], b"5")
+    self.assertEqual(read_saved(self.params, "ModeButtonControl", 8)[0], b"6")
 
   def test_conditional_corrupt_document_needs_one_use_reset(self):
     from openpilot.starpilot.conditional_mode.preferences import decode_preferences
     source = Path(self.params.get_param_path("ConditionalModeConfig"))
     source.write_bytes(b'{"version":2}')
-    page = self.page("conditional")
+    page = self.page("profiles")
     self.assertFalse(any(row["label"] == "Driving Mode" for row in page["rows"]))
-    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Restore Chill defaults")
+    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Restore stop settings defaults")
     self.assertTrue(page["rows"][index]["confirm"])
     intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation)
     self.assertEqual(source.read_bytes(), b'{"version":2}')
     source.write_bytes(b'{"version":3}')
     self.assertFalse(self.gateway.confirm(intent["intent"], self.session, self.generation))
     self.assertEqual(source.read_bytes(), b'{"version":3}')
-    page = self.page("conditional")
-    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Restore Chill defaults")
+    page = self.page("profiles")
+    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Restore stop settings defaults")
     intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation)
     self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
     self.assertEqual(decode_preferences(source.read_bytes()).mode.value, "stock")
-
-  def test_conditional_manual_persist_clears_only_selected_saved_code(self):
-    from openpilot.starpilot.conditional_mode.manual_saved import SavedCodes, decode, encode
-    from openpilot.starpilot.conditional_mode.preferences import decode_preferences
-    manual = Path(self.params.get_param_path("ConditionalManualState"))
-    manual.write_bytes(encode(SavedCodes(cem=2, ccm=1)))
-    page = self.page("conditional/cem")
-    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Remember manual choice")
-    self.assertTrue(page["rows"][index]["available"])
-    intent = self.gateway.preview(page["view"], index, 1, self.session, self.generation)
-    self.assertIn("Automatic", intent["question"])
-    self.assertEqual(decode(manual.read_bytes()), SavedCodes(cem=2, ccm=1))
-    self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
-    self.assertEqual(decode(manual.read_bytes()), SavedCodes(cem=0, ccm=1))
-    config = Path(self.params.get_param_path("ConditionalModeConfig"))
-    self.assertTrue(decode_preferences(config.read_bytes()).cem.persist_manual)
-    manual.write_bytes(b'{"version":7}')
-    page = self.page("conditional")
-    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Reset remembered manual choices")
-    intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation)
-    self.assertIn("both", intent["question"].lower())
-    self.assertTrue(self.gateway.confirm(intent["intent"], self.session, self.generation))
-    self.assertEqual(decode(manual.read_bytes()), SavedCodes())
 
   def test_gentle_curve_defaults_on_independently_of_the_learned_controller(self):
     page = self.page("curve")
@@ -1790,43 +1734,6 @@ class SettingsHttpTest(SettingsHttpFixture):
       payload={"intent": preview["intent"], "confirmed": True})
     self.assertEqual((status, result), (200, {"saved": True}))
     self.assertTrue(self.params.get_bool("CurveSpeedController"))
-
-  def test_conditional_mode_over_authenticated_loopback_http(self):
-    from openpilot.starpilot.conditional_mode.preferences import decode_preferences
-    self.context.value.cp.pcmCruise = True
-    self.params.put_bool("ExperimentalMode", True, block=True)
-    cookie = self.login()
-    status, page, _ = self.request("/api/settings/pages/conditional", cookie=cookie)
-    self.assertEqual(status, 200)
-    self.assertEqual(page["rows"][0]["value"], "End to End")
-    status, preview, _ = self.request("/api/settings/preview", cookie=cookie,
-      payload={"view": page["view"], "row": 0, "value": "Chill"})
-    self.assertEqual(status, 200)
-    self.assertIsNone(self.params.get("ConditionalModeConfig"))
-    self.context.value = AuthorityContext(False, self.context.value.cp, self.context.value.cp_raw)
-    status, result, _ = self.request("/api/settings/confirm", cookie=cookie,
-      payload={"intent": preview["intent"], "confirmed": True})
-    self.assertEqual((status, result), (200, {"saved": True}))
-    saved = Path(self.params.get_param_path("ConditionalModeConfig")).read_bytes()
-    self.assertEqual(decode_preferences(saved).mode.value, "stock")
-
-  def test_conditional_manual_persist_over_authenticated_loopback_http(self):
-    from openpilot.starpilot.conditional_mode.manual_saved import SavedCodes, decode, encode
-    from openpilot.starpilot.conditional_mode.preferences import decode_preferences
-    manual = Path(self.params.get_param_path("ConditionalManualState"))
-    manual.write_bytes(encode(SavedCodes(cem=2, ccm=1)))
-    cookie = self.login()
-    status, page, _ = self.request("/api/settings/pages/conditional%2Fcem", cookie=cookie)
-    self.assertEqual(status, 200)
-    index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Remember manual choice")
-    status, preview, _ = self.request("/api/settings/preview", cookie=cookie,
-      payload={"view": page["view"], "row": index, "direction": 1})
-    self.assertEqual(status, 200)
-    status, result, _ = self.request("/api/settings/confirm", cookie=cookie,
-      payload={"intent": preview["intent"], "confirmed": True})
-    self.assertEqual((status, result), (200, {"saved": True}))
-    self.assertEqual(decode(manual.read_bytes()), SavedCodes(cem=0, ccm=1))
-    self.assertTrue(decode_preferences(Path(self.params.get_param_path("ConditionalModeConfig")).read_bytes()).cem.persist_manual)
 
   def test_curve_learning_action_over_authenticated_http(self):
     Path(self.params.get_param_path("CurveComfortData")).write_bytes(b"{")

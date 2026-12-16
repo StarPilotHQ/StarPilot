@@ -179,11 +179,12 @@ class HomeView:
     if state.bluetooth:
       self._bluetooth(state.bluetooth, x, 197)
       x += 56
-    if state.mode == HomeMode.CHILL:
-      draw_moon(rl.Rectangle(x + 5, 197, 38, 38))
-    else:
-      self._mode_atom(state.mode, x, 192)
-    x += 66
+    if state.mode is not None:
+      if state.mode == HomeMode.CHILL:
+        draw_moon(rl.Rectangle(x + 5, 197, 38, 38))
+      else:
+        self._mode_atom(state.mode, x, 192)
+      x += 66
     if state.gpu_present or state.gpu_state in ("loading", "active", "failed", "uncompiled"):
       failed = state.gpu_state in ("failed", "uncompiled")
       loading = state.gpu_state == "loading"

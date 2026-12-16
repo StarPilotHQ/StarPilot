@@ -67,7 +67,7 @@ class HomeState:
   commit_date: str
   model_label: str
   description: str
-  mode: HomeMode
+  mode: HomeMode | None
   experimental_enabled: bool
   experimental_available: bool
   stats: DriveStatsData | None

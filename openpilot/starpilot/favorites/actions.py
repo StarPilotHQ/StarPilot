@@ -60,8 +60,6 @@ def mapped_actions(feature_snapshot, feature_apply, appearance_snapshot, appeara
         actions[row.key] = _row_action(row, appearance_apply, "Visual")
   actions[BOOKMARK] = FavoriteAction(BOOKMARK, "Bookmark", reason="Use this control on the device")
   actions[END_NAVIGATION] = FavoriteAction(END_NAVIGATION, "End Navigation", reason="No active navigation route", section="Navigation")
-  actions[EXPERIMENTAL] = FavoriteAction(EXPERIMENTAL, "End to End", kind="toggle", state_label="On device",
-                                        reason="Use this control on the device")
   actions[CYCLE_PERSONALITY] = FavoriteAction(CYCLE_PERSONALITY, "Cycle Driving Personality", kind="enum", state_label="On device",
                                             reason="Use this control on the device")
   for key, label in ((INCREASE_SPEED, "Increase Set Speed"), (DECREASE_SPEED, "Decrease Set Speed"),

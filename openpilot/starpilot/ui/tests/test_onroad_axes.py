@@ -845,10 +845,10 @@ class TestOnroadAxes(unittest.TestCase):
 
     base = self.state(True, True)
     for changes, expected in [
-      ({}, 'ACC - Chill'),
+      ({}, 'ACC'),
       ({'experimental_enabled': True}, 'ACC - End to End'),
       ({'longitudinal_active': False}, 'Always On Lateral'),
-      ({'lateral_active': False}, 'ACC - Chill'),
+      ({'lateral_active': False}, 'ACC'),
       ({'switchback_mode': True, 'traffic_mode': True}, 'Switchback Mode'),
       ({'traffic_mode': True, 'experimental_enabled': True}, 'Traffic Mode'),
       ({'longitudinal_overridden': True}, 'ACC - Override'),

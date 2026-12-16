@@ -120,8 +120,7 @@ def test_pe_experimental_preference_survives_exact_long_stock_long_restart():
            patch.object(selfdrived, 'feature_enabled', return_value=False):
         drive = selfdrived.SelfdriveD(CP=cp.as_reader())
       drive.refresh_saved_driving_mode(1_000_000_000)
-      drive.update_conditional_mode(None)
-      assert drive.experimental_mode == expected
+      assert drive.requested_experimental_mode == expected
       assert Path(saved.get_param_path('ExperimentalMode')).read_bytes() == b'1'
       assert saved.get_bool('AlphaLongitudinalEnabled')
       assert cp.to_dict() == before

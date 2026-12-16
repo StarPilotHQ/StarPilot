@@ -35,7 +35,6 @@ def test_gm_traffic_actual_planner_loop_uses_independent_settings_without_condit
         patch.object(plannerd, 'config_realtime_process'),
         patch.object(plannerd, 'feature_enabled', return_value=False),
         patch.object(plannerd, 'feature_requested', side_effect=lambda p, feature: feature == 'conditional'),
-        patch.object(plannerd, 'ConditionalPlannerHost') as conditional,
         patch.object(plannerd, 'ModeActionOwner') as controller,
         patch.object(plannerd, 'paired_clocks_ns', return_value=(NOW, NOW + 2_000_000_000, 0)),
         patch.object(plannerd.time, 'monotonic_ns', return_value=NOW),
@@ -51,6 +50,5 @@ def test_gm_traffic_actual_planner_loop_uses_independent_settings_without_condit
       pass
     else:
       raise AssertionError('GM Traffic loop did not sample')
-    conditional.assert_not_called()
     controller.assert_called_once_with()
   assert len(called) == 1

@@ -61,7 +61,7 @@ class TogglesInput:
     if not 500 <= x < 2160 or not 50 <= y < 1030:
       return None
     row = int((y - 50 + state.scroll_y) // 171)
-    rows = (ToggleKey.ENABLED, ToggleKey.EXPERIMENTAL, ToggleKey.SAFE_MODE,
+    rows = (ToggleKey.ENABLED, ToggleKey.SAFE_MODE,
             ToggleKey.DISENGAGE_ACCELERATOR, None, ToggleKey.LANE_DEPARTURE,
             ToggleKey.ALWAYS_ON_DM, ToggleKey.RIGHT_HAND_DRIVING, ToggleKey.RECORD_FRONT,
             ToggleKey.RECORD_AUDIO, ToggleKey.METRIC)
@@ -70,7 +70,7 @@ class TogglesInput:
       if key in state.unavailable:
         return None
       return ToggleRequest(key=key, value=not getattr(state, key.value))
-    if row == 4 and 1300 <= x < 2110:
+    if row == 3 and 1300 <= x < 2110:
       index = min(2, int((x - 1300) // 270))
       return ToggleRequest(personality=tuple(Personality)[index])
     return None

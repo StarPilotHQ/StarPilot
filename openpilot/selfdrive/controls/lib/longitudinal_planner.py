@@ -40,13 +40,11 @@ from openpilot.starpilot.conditional_mode.ui_action import current_authority, fr
 from openpilot.starpilot.longitudinal.throttle_gate import ModelThrottleGate
 from openpilot.starpilot.longitudinal.ioniq6_start import eligible as ioniq6_long_eligible
 from openpilot.starpilot.longitudinal.lane_change_gap import LaneChangeGap, project as project_lane_gap
-from openpilot.starpilot.longitudinal.experimental_release import ConditionalHandoff, ExperimentalRelease, project as project_release
 from openpilot.starpilot.longitudinal.enhanced_stop import StopPlan
 from openpilot.starpilot.longitudinal.enhanced_stop_braking import distance_target, eligible as distance_braking_eligible, kona_eligible, model_approach_target
 from openpilot.starpilot.longitudinal.follow_jerk import FollowJerk
 from openpilot.starpilot.longitudinal.highlander_cruise import owner_for as highlander_cruise_owner
 from openpilot.starpilot.longitudinal.lead_takeoff import LeadTakeoff, project as project_takeoff
-from openpilot.starpilot.longitudinal.lead_behavior import adjust as adjust_lead_behavior
 from openpilot.starpilot.longitudinal.hkg_vision_stop import owner_for as vision_stop_owner
 from openpilot.starpilot.car.ford.stopped_lead import owner_for as ford_stop_owner
 from openpilot.starpilot.car.volkswagen.stopped_lead import owner_for as vw_stop_owner
@@ -172,7 +170,6 @@ class LongitudinalPlanner:
     self.force_stop_distance_braking = distance_braking_eligible(CP)
     self.kona_distance_handoff = self.force_stop_distance_braking and kona_eligible(CP)
     self.lane_change_gap = LaneChangeGap()
-    self.experimental_release = ExperimentalRelease()
     self.lead_approach = LeadApproach(dt, CP.longitudinalActuatorDelay)
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
@@ -209,7 +206,6 @@ class LongitudinalPlanner:
              curve_provider: Callable[[float | None], CurveCeiling | None] | None = None,
              traffic_mode: bool | None = False, lane_change_policy: LaneChangePolicy | None = None,
              global_braking_response: str | None = None, selected_profiles: SelectedProfileTuning | None = None,
-             conditional_handoff: ConditionalHandoff | None = None,
              lead_approach_key: LeadApproachKey | None = None,
              force_stop_provider: Callable[[float], StopPlan] | None = None,
              faster_lead_takeoff: bool = False, takeoff_drive_id: int = 0,
@@ -665,7 +661,6 @@ class LongitudinalPlanner:
     if sm['selfdriveState'].experimentalMode:
       candidates.append((output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e))
 
-    mpc_source = self.mpc.source
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     extra_boost_ceiling = min(extra_boost_model, output_a_target)
     without_extra_boost = max(manual_model, personality_model)
@@ -674,22 +669,6 @@ class LongitudinalPlanner:
     self.last_curve_ceiling_applied = (curve.effective_mps is not None and self.a_cruise < output_a_target_mpc and
                                       (not sm['selfdriveState'].experimentalMode or self.a_cruise < output_a_target_e2e))
     self.output_should_stop = self.force_stop_plan.should_stop or any(should_stop for _, _, should_stop in candidates)
-    if conditional_handoff is None:
-      self.experimental_release.reset()
-    else:
-      mpc_lead_index = {LongitudinalPlanSource.lead0: 0, LongitudinalPlanSource.lead1: 1}.get(mpc_source)
-      release_cap = self.experimental_release.step(
-        conditional_handoff, project_release(sm, self.CP, sample_now_ns, lead_index=mpc_lead_index,
-                                             conditional_handoff=conditional_handoff),
-        previous_target=a_prev, target=output_a_target, follow_seconds=float(self.mpc.params[0, 4]),
-        blocked=bool(reset_state or self.output_should_stop or self.fcw))
-      if release_cap is not None:
-        output_a_target = min(output_a_target, release_cap)
-    output_a_target = adjust_lead_behavior(
-      target=output_a_target, sm=sm, cp=self.CP, now_ns=sample_now_ns, key=conditional_handoff,
-      follow_seconds=float(self.mpc.params[0, 4]), mpc_target=output_a_target_mpc,
-      cruise_target=self.a_cruise, model_target=output_a_target_e2e, stopping=self.output_should_stop,
-      force_stop=self.force_stop_plan.forcing, traffic_mode=traffic_mode, accel_min=ACCEL_MIN)
     if faster_lead_takeoff:
       # Dom takeoff bypasses the standstill cruise slew, never its final bounds.
       takeoff_max = accel_ceiling if sm['selfdriveState'].experimentalMode else get_max_accel(v_ego, faster_takeoffs)

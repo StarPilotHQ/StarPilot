@@ -21,9 +21,6 @@ from openpilot.starpilot.galaxy.setting_descriptions import description
 from openpilot.starpilot.galaxy.settings_mode import read_mode, save_mode
 from openpilot.starpilot.galaxy.restart_needs import PendingRestarts, tracked as restart_tracked
 from openpilot.starpilot.galaxy.localization_settings import LocalizationSettingsOwner
-from openpilot.starpilot.conditional_mode.policy import ModeChoice
-from openpilot.starpilot.conditional_mode.preferences import PreferenceError, decode_preferences
-from openpilot.starpilot.conditional_mode.runtime_settings import read_mode_sources
 from openpilot.starpilot.ui.controller_feature import SETUP_ACTION, SETUP_QUESTION
 from openpilot.starpilot.ui.vehicle_bool import VEHICLE_BOOL_KEYS, confirmation_question as vehicle_question
 from openpilot.starpilot.ui.conditional_feature import confirmation_question as conditional_question
@@ -52,7 +49,6 @@ PAGES = frozenset(("hub", "developer", "localization", "starport_options", "vehi
                    "traffic", "aggressive", "standard", "relaxed",
                    "curve", "torque", "torque/developer", "tuning", "torque/bluepilot", "aol", "wheel", "appearance", "display",
                    "data", "power", "sounds", "pip", "sentry", "vasm",
-                   "conditional", "conditional/cem",
                    *(f"{name}/{category}" for name in ("traffic", "aggressive", "standard", "relaxed")
                      for category in ("acceleration", "braking", "following"))))
 CONFIRM_ACTIONS = (FEATURE_CONFIRM_ACTIONS - {SETUP_ACTION}) | {DRIVER_MONITORING_RESET, CALIBRATION_RESET}
@@ -65,7 +61,7 @@ ALPHA_STATUS_TTL = 5.0
 CAR_CONTROL_SECTIONS = (
   ("lateral", "Lateral (Steering)", ("aol", "lane_change", "lane", "torque", "torque/developer")),
   ("longitudinal", "Longitudinal (Speed & Following)",
-   ("profiles", "conditional", "curve", "slc", "aggressive", "standard", "relaxed", "traffic")),
+   ("profiles", "curve", "slc", "aggressive", "standard", "relaxed", "traffic")),
   ("wheel", "Wheel Controls", ("wheel",)),
   ("visual", "Visual (Display & UI)", ("display", "appearance", "pip")),
   ("sounds", "Sounds & Alerts", ("sounds",)),
@@ -161,7 +157,7 @@ def _onroad_preference(page: str, key: str) -> bool:
   return bool(page not in ("starport_options", "power") and key and key != SETUP_ACTION and key not in (
     VOACC_KEY, HOLD_KEY, DRIVER_MONITORING_RESET, CALIBRATION_RESET, "IsRhdDetected", "AlphaLongitudinalEnabled",
     "ToyotaDashDistanceSync", "reset_profiles", "curve_reset", "slc_reset",
-    "conditional:reset", "conditional:manual_reset",
+    "conditional:reset",
   ) and not is_long_confirm_action(key) and not key.startswith("torque_repair:"))
 
 
@@ -472,7 +468,7 @@ def _alpha_long_rows(page: str, cp, source: tuple[FeatureRow, ...], *, slc_avail
       return False
     if key == SYNC:
       return (row.reason or "").startswith(LONG_MISSING)
-    if (key in (CLOSE, GAP, VOACC_KEY, HOLD_KEY, "conditional:mode", "CustomCruise", "CustomCruiseLong") or
+    if (key in (CLOSE, GAP, VOACC_KEY, HOLD_KEY, "CustomCruise", "CustomCruiseLong") or
         key.startswith(("conditional:cem:", "long_reset:"))):
       return True
     if group == "slc":
@@ -643,7 +639,7 @@ class SettingsGateway:
     with self.lock:
       ctx = self.context.sample()
       sections = []
-      for page in ("torque", "torque/developer", "lane", "lane_change", "aol", "conditional", "profiles", "slc", "curve"):
+      for page in ("torque", "torque/developer", "lane", "lane_change", "aol", "profiles", "slc", "curve"):
         state = self._state(page, ctx)
         sections.append({"title": state.title,
                          "rows": [{"label": row.label, "value": row.value} for row in state.rows[:64]]})
@@ -866,17 +862,6 @@ class SettingsGateway:
                                       metric=ctx.metric, configure_while_driving=True)
     if page == "vehicle":
       state = replace(state, rows=tuple(tesla_vehicle_text.vehicle_rows(state.rows, self.params)))
-    if page == "conditional/cem":
-      (document, readable), (experimental, experimental_readable), _ = read_mode_sources(self.params)
-      if readable and experimental_readable and experimental == b"1":
-        try:
-          mode = ModeChoice.STOCK if document is None else decode_preferences(document).mode
-        except PreferenceError:
-          mode = None
-        if mode is ModeChoice.STOCK:
-          # Enhanced Stops also uses these two settings outside Automatic.
-          state = replace(state, rows=tuple(row for row in state.rows if not row.key.startswith("conditional:cem:") or
-                                            row.key in ("conditional:cem:stop_lights", "conditional:cem:model_stop_s")))
     if page == "data":
       state = replace(state, title="Data & Connections")
     if page == "hub":
