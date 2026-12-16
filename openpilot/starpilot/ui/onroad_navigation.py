@@ -26,6 +26,8 @@ CHIP = rl.Color(12, 10, 22, 200)
 SHADOW = rl.Color(0, 0, 0, 80)
 GLASS_EDGE = rl.Color(196, 170, 255, 110)
 GLASS_SHINE = rl.Color(170, 140, 240, 46)
+SIGNAL_ARROW = rl.Color(178, 150, 255, 255)
+SIGNAL_DISTANCE = rl.Color(199, 174, 247, 255)
 
 
 def _overlaps_slc_actions(rect, profile, state) -> bool:
@@ -47,14 +49,24 @@ def maneuver_needed(nav, speed_mps) -> bool:
   return nav.distance_m <= window or (bool(nav.lanes) and nav.distance_m <= LANES_SHOW_M)
 
 
+def _glass_glow(center, radius, shine):
+  try:
+    rl.draw_circle_gradient(center, radius, shine, rl.BLANK)
+  except (RuntimeError, TypeError):
+    draw_circle_gradient_legacy(int(center.x), int(center.y), radius, shine, rl.BLANK)
+
+
 def render_signal_prompt(fonts, nav, metric, width, height):
   """Draw over the entire road view, including the compact sidebar."""
   turn = nav.cue in AUTO_TURNS
   right = nav.signal_side == 'right'
   scale = min(height / 240, width / 480)
   cx, top = width / 2, (height - 240 * scale) / 2
-  amber = rl.Color(255, 204, 46, 255)
-  rl.draw_rectangle_gradient_v(0, 0, int(width), int(height), rl.Color(2, 9, 18, 198), rl.Color(2, 9, 18, 234))
+  rl.draw_rectangle_gradient_v(0, 0, int(width), int(height), rl.Color(28, 19, 52, 222), GLASS)
+  _glass_glow(rl.Vector2(cx, top + 64 * scale), 148 * scale, GLASS_SHINE)
+  inset = 4 * scale
+  frame = rl.Rectangle(inset, inset, width - 2 * inset, height - 2 * inset)
+  rl.draw_rectangle_rounded_lines_ex(frame, .2, 16, 2 * scale, GLASS_EDGE)
 
   def point(x, y):
     return rl.Vector2(cx + (x if right else -x) * scale, top + y * scale)
@@ -62,26 +74,26 @@ def render_signal_prompt(fonts, nav, metric, width, height):
   # Mirror the entire path and keep the arrowhead counterclockwise on both sides.
   if turn:
     tip, a, b = point(104, 58), point(36, 12), point(36, 104)
-    rl.draw_line_ex(point(-83, 128), point(-83, 101), 36 * scale, amber)
+    rl.draw_line_ex(point(-83, 128), point(-83, 101), 36 * scale, SIGNAL_ARROW)
     start = 180 if right else 270
-    rl.draw_ring(point(-40, 101), 25 * scale, 61 * scale, start, start + 90, 24, amber)
-    rl.draw_line_ex(point(-40, 58), point(42, 58), 36 * scale, amber)
+    rl.draw_ring(point(-40, 101), 25 * scale, 61 * scale, start, start + 90, 24, SIGNAL_ARROW)
+    rl.draw_line_ex(point(-40, 58), point(42, 58), 36 * scale, SIGNAL_ARROW)
   else:
     for y in (12, 57, 102):
       rl.draw_line_ex(point(-6, y), point(-6, y + 26), 6 * scale, rl.Color(255, 255, 255, 175))
     tip, a, b = point(84, 13), point(2, 13), point(84, 89)
     bend = point(-68, 109)
-    rl.draw_line_ex(point(-68, 128), bend, 32 * scale, amber)
-    rl.draw_circle_v(bend, 16 * scale, amber)
-    rl.draw_line_ex(bend, point(56, 39), 32 * scale, amber)
-  rl.draw_triangle(tip, a if right else b, b if right else a, amber)
+    rl.draw_line_ex(point(-68, 128), bend, 32 * scale, SIGNAL_ARROW)
+    rl.draw_circle_v(bend, 16 * scale, SIGNAL_ARROW)
+    rl.draw_line_ex(bend, point(56, 39), 32 * scale, SIGNAL_ARROW)
+  rl.draw_triangle(tip, a if right else b, b if right else a, SIGNAL_ARROW)
 
   title = f"{'TURN' if turn else 'MOVE'} {'RIGHT' if right else 'LEFT'} - SIGNAL"
   if nav.distance_m < (1000 if metric else 30):
     distance = f'{max(1, round(nav.distance_m))} m' if metric else f'{max(1, round(nav.distance_m * 3.28084))} ft'
   else:
     distance = distance_text(nav.distance_m, metric)
-  for text, size, y, color in ((title, 42, 160, rl.WHITE), (f'in {distance}', 34, 206, amber)):
+  for text, size, y, color in ((title, 42, 160, rl.WHITE), (f'in {distance}', 34, 206, SIGNAL_DISTANCE)):
     size *= scale
     measured = fonts.measure(text, FontRole.BOLD, size).width
     size *= min(1., (width - 32 * scale) / measured)
@@ -337,11 +349,7 @@ class NavigationCard:
     center = rl.Vector2(rect.x + rect.width / 2, rect.y + rect.height / 2)
     rl.draw_circle_v(rl.Vector2(center.x, center.y + 3), rect.width / 2 + 1, self._fade(SHADOW))
     rl.draw_circle_v(center, rect.width / 2, self._fade(CHIP))
-    shine, clear = self._fade(GLASS_SHINE), self._fade(rl.Color(0, 0, 0, 0))
-    try:
-      rl.draw_circle_gradient(rl.Vector2(center.x, center.y - 8), rect.width / 2 - 4, shine, clear)
-    except (RuntimeError, TypeError):
-      draw_circle_gradient_legacy(int(center.x), int(center.y - 8), rect.width / 2 - 4, shine, clear)
+    _glass_glow(rl.Vector2(center.x, center.y - 8), rect.width / 2 - 4, self._fade(GLASS_SHINE))
     rl.draw_ring(center, rect.width / 2 - 1.5, rect.width / 2, 0, 360, 48, self._fade(GLASS_EDGE))
     icon = self._icon(icon_name('arrive' if nav.arrived else nav.maneuver_type, nav.modifier))
     size = 42
