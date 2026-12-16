@@ -2,7 +2,7 @@ from opendbc.car.gm.steering_authority import SteeringAuthority, STEERING_COMMAN
 from opendbc.car.gm.values import is_volt_flashed_profile
 from opendbc.car.gps import CarGpsTracker, get_car_gps_config
 from opendbc.car.gm.values import gm_control_word, is_volt_one_pedal, camera_acc_pedal_profile, BrakeSource, volt_cc_pedal_profile
-from opendbc.car.gm.values import is_volt_longitudinal, is_gm_auto_hold
+from opendbc.car.gm.values import is_volt_longitudinal, is_gm_auto_hold, volt_ascm_brake_base_word
 from opendbc.car.gm.auto_hold import config_for as auto_hold_config_for, stopped_for_hold
 import copy
 from opendbc.can import CANDefine, CANParser, CANPacker
@@ -778,7 +778,7 @@ class CarState(CarStateBase):
                     not ret.gasPressed and not ret.regenBraking)
     if volt_one_pedal and (
         self.camera_pedal_profile is not None and self.camera_pedal_profile.volt and not self.camera_pedal_profile.auto_hold or
-        self.camera_pedal_profile is None and int(self.CP.safetyConfigs[0].safetyParam) < 0xD110):
+        self.camera_pedal_profile is None and volt_ascm_brake_base_word(self.CP) < 0xD110):
       hold_current = hold_current and self.volt_one_pedal_mode and self.volt_one_pedal_stopped and not ret.brakePressed
     if not hold_current:
       self.gm_auto_hold_engaged = False

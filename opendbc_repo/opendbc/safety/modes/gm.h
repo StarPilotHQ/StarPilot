@@ -942,13 +942,14 @@ static bool gm_fwd_hook(int bus_num, int addr) {
 
 static safety_config gm_init(uint16_t safety_param) {
   const bool envision_sdgm = safety_param == 0xE900U;
-  const bool volt_ascm_camera_brake_word = (safety_param == 0xEA00U) || (safety_param == 0xEA01U);
+  const uint16_t brake_base_word = gm_volt_ascm_brake_base_word(safety_param);
+  const bool volt_ascm_camera_brake_word = brake_base_word != safety_param;
   gm_volt_ascm_camera_brake = false;
   uint16_t bolt_param = envision_sdgm ? 0x1001U : safety_param;
 #ifdef ALLOW_DEBUG
   if (volt_ascm_camera_brake_word) {
     gm_volt_ascm_camera_brake = true;
-    bolt_param = (safety_param == 0xEA00U) ? 0x4E07U : 0xE403U;
+    bolt_param = brake_base_word;
   }
 #endif
   gm_bolt_pedal_removed = false;
@@ -1021,6 +1022,7 @@ static safety_config gm_init(uint16_t safety_param) {
     hold_config.extended_be = (gm_camera_ascm || gm_camera_sdgm) && !gm_camera_pedal_f1;
     if (gm_camera_gateway || gm_camera_ascm) { hold_config.tx_bus = 0U; }
   }
+  if (gm_volt_ascm_camera_brake) { hold_config.tx_bus = 2U; }
 #endif
   gm_hold_reset(&hold_config);
   if (gm_auto_hold) { param &= (uint16_t)(~GM_PARAM_PADDLE_SCHED); }
@@ -1978,7 +1980,7 @@ static safety_config gm_init(uint16_t safety_param) {
 #ifdef ALLOW_DEBUG
   if (gm_volt_ascm_camera_brake) {
     // Keep the PT relay check and stock brake forwarding block. The TX hook
-    // admits only camera-bus brake commands for these two profiles.
+    // admits only camera-bus brake commands for the matched ASCM harness.
     static CanMsg volt_ascm_camera_brake_tx[8];
     if (ret.tx_msgs_len < (int)(sizeof(volt_ascm_camera_brake_tx) / sizeof(volt_ascm_camera_brake_tx[0]))) {
       for (int i = 0; i < ret.tx_msgs_len; i++) {

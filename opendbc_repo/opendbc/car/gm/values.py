@@ -152,7 +152,12 @@ _CC_PEDAL_ALLOWED_FLAGS = _BOLT_REMOVED_CONTROL_FLAGS | _GM_NO_ACCELERATOR_POS_F
 VOLT_ONE_PEDAL_BASE_WORDS = (0x4084, 0xC084, 0x4287, 0x4687, 0x4A87, 0x4E87, 0x4087, 0x5087, 0x5487, 0xC1D1, 0xC1D3)
 VOLT_ONE_PEDAL_WORDS = {start + index: word for start in (0xD100, 0xD110)
                         for index, word in enumerate(VOLT_ONE_PEDAL_BASE_WORDS)}
-VOLT_ASCM_CAMERA_BRAKE_WORDS = {0x4E07: 0xEA00, 0xE403: 0xEA01}
+VOLT_ASCM_CAMERA_BRAKE_WORDS = {
+  0x4E07: 0xEA00, 0xE403: 0xEA01,
+  0x4E87: 0xEA02, 0xE423: 0xEA03,
+  0xD105: 0xEA04, 0xE443: 0xEA05,
+  0xD115: 0xEA06, 0xE463: 0xEA07,
+}
 VOLT_ASCM_CAMERA_BRAKE_BASE = {word: base for base, word in VOLT_ASCM_CAMERA_BRAKE_WORDS.items()}
 
 
@@ -212,7 +217,7 @@ def is_volt_one_pedal(cp: CarParams) -> bool:
     profile = camera_acc_pedal_profile(cp)
     if profile is not None and profile.volt:
       return profile.longitudinal and profile.one_pedal
-    return (int(cp.safetyConfigs[0].safetyParam) in VOLT_ONE_PEDAL_WORDS and
+    return (volt_ascm_brake_base_word(cp) in VOLT_ONE_PEDAL_WORDS and
             cp.transmissionType == CarParams.TransmissionType.direct and is_gm_auto_hold(cp))
   except (AttributeError, IndexError, TypeError, ValueError):
     return False

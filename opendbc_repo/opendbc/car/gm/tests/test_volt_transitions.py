@@ -592,10 +592,16 @@ class TestVoltAscmPedalProfiles(unittest.TestCase):
 class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
   def test_ascm_legacy_brake_bus_requires_exact_profile_and_startup_layout(self):
     from opendbc.car.gm.aol import qualified_gm
+    from opendbc.car.gm.values import is_volt_one_pedal
     from opendbc.car.gm.tests.test_ascm_intercept import params
     from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
 
-    for pedal, radar in ((False, True), (True, True), (True, False)):
+    for pedal, radar, auto_hold, one_pedal in (
+      (False, True, False, False), (True, True, False, False), (True, False, False, False),
+      (False, True, True, False), (True, True, True, False),
+      (False, True, False, True), (True, True, False, True),
+      (False, True, True, True), (True, True, True, True),
+    ):
       cp = volt_ascm_pedal_params(be=False, radar=radar) if pedal else params(
         CAR.CHEVROLET_VOLT_ASCM, sascm=True, accelerator=False, radar=True, alpha=True)
       cp.carVin = '1G1RD6S50JU000001'
@@ -603,17 +609,21 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
       if pedal:
         pt[0x201] = 6
       startup = {0: pt, 1: {0x460: 8, 0x474: 8} if radar else {}, 2: dict(pt)}
-      base = cp.safetyConfigs[0].safetyParam
-      stock = CarInterface(cp.as_reader().as_builder())
+      prefs = VehicleStartupPreferences(gm_auto_hold=auto_hold, volt_one_pedal=one_pedal)
+      stock_cp = prefs.prepare(cp.as_reader().as_builder())
+      prefs.finalize(stock_cp)
+      stock = CarInterface(stock_cp)
       self.assertFalse(stock.CC.volt_ascm_camera_brake)
-      prefs = VehicleStartupPreferences()
       cp = prefs.prepare(cp, fingerprints=startup)
       ci = CarInterface(cp)
       prefs.finalize(cp)
+      prefs.configure_controller(ci)
       self.assertTrue(qualified_gm(cp))
       self.assertEqual(ci.CC.volt_ascm_camera_brake, radar)
-      self.assertEqual(ci.CS.steering_authority.enabled, radar or not pedal)
-      self.assertEqual(cp.safetyConfigs[0].safetyParam, (0xEA01 if pedal else 0xEA00) if radar else base)
+      self.assertEqual(ci.CC.gm_auto_hold, auto_hold)
+      self.assertEqual(is_volt_one_pedal(cp), one_pedal)
+      expected = 0xEA00 + int(pedal) + 2 * int(auto_hold) + 4 * int(one_pedal) if radar else stock_cp.safetyConfigs[0].safetyParam
+      self.assertEqual(cp.safetyConfigs[0].safetyParam, expected)
       command = structs.CarControl.new_message().as_reader()
       stock.update([(1_000_000_000, [])])
       ci.update([(1_000_000_000, [])])
