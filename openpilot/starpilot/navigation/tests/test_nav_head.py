@@ -162,6 +162,30 @@ def test_snapshot_freshness(tmp_path, monkeypatch):
   assert channel.latest(file) is None
 
 
+def test_frame_log_records_every_prediction(tmp_path, monkeypatch):
+  folder = tmp_path / 'log'
+  folder.mkdir()
+  for i in range(3):
+    (folder / f'navhead-old-{i}.bin').write_bytes(b'')
+  monkeypatch.setattr(channel.FrameLog, 'KEEP', 2)
+  log = channel.FrameLog(folder)
+  frames = [channel.Frame(i, NOW + i, np.full((20, 3), i, float), np.array([.25, .5, .25]), 40. + i) for i in range(5)]
+  for frame in frames:
+    log.write(frame)
+  assert len(list(folder.glob('navhead-*.bin'))) == 2
+  read = channel.read_log(log.path)
+  assert [f.frame_id for f in read] == list(range(5))
+  np.testing.assert_array_equal(read[3].path, frames[3].path)
+  assert read[4].ds == 44.
+  monkeypatch.setattr(channel.FrameLog, 'MAX_BYTES', 6 * channel.SNAPSHOT_SIZE)
+  log.write(frames[0])
+  log.write(frames[0])
+  assert len(channel.read_log(log.path)) == 6
+  log.path = tmp_path / 'missing' / 'x.bin'
+  log.size = 0
+  log.write(frames[0])
+
+
 def test_load_guard():
   device = log.DeviceState.new_message(cpuUsagePercent=[30, 40, 50])
   model = log.DrivingModelData.new_message()

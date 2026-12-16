@@ -25,6 +25,7 @@ from openpilot.starpilot.navigation.wire import navigation_state
 ROOT = Path('/data/media/0/starpilot/navhead')
 TILES = ROOT / 'gta_z15.sqlite'
 WEIGHTS = ROOT / 'navhead_w16.npz'
+LOGS = ROOT / 'log'
 FEATURE_AGE_NS = 300_000_000
 GPS_AGE_NS = 1_000_000_000
 
@@ -116,6 +117,7 @@ def main():
 
   with closing(SQLiteArchive(TILES)) as archive:
     predictor = Predictor(MapRenderer(archive), NavHead(WEIGHTS))
+    frame_log = channel.FrameLog(LOGS)
     features = messaging.sub_sock(channel.ENDPOINT, conflate=True, timeout=1000)
     sm = messaging.SubMaster([*GPS_SERVICES, 'deviceState', 'drivingModelData'], frequency=4)
     while True:
@@ -134,6 +136,7 @@ def main():
         frame = predictor.predict(packet, location(sm, time.monotonic_ns()))
         if frame is not None:
           channel.publish(frame)
+          frame_log.write(frame)
       except (OSError, EOFError, ValueError, sqlite3.Error):
         time.sleep(1)
 
