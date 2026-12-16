@@ -261,6 +261,21 @@ class TestCatalogRunner(unittest.TestCase):
       with self.assertRaisesRegex(ValueError, "not finite"):
         runner.run(frames, transforms, inputs)
 
+  def test_behavior_cond_defaults_to_comma_value_and_survives_reset(self):
+    artifact = artifact_fixture()
+    artifact["metadata"]["model"]["input_shapes"]["behavior_cond"] = (1, 1)
+    with Context(DEV="CPU:LLVM"), patch("openpilot.starpilot.models.runner.load_oob", return_value=artifact):
+      runner = CatalogModelState(8, 8, Path("verified.pkl"), "v15", False)
+      np.testing.assert_array_equal(runner.npy["behavior_cond"], [[1.0]])
+      frames = {name: np.zeros(runner.frame_buf_size, dtype=np.uint8) for name in runner.vision_input_names}
+      transforms = dict.fromkeys(runner.vision_input_names, np.eye(3, dtype=np.float32))
+      runner.run(frames, transforms, {"desire_pulse": np.zeros(8, dtype=np.float32)})
+      np.testing.assert_array_equal(runner.npy["behavior_cond"], [[1.0]])
+      runner.warmup()
+      np.testing.assert_array_equal(runner.npy["behavior_cond"], [[1.0]])
+      runner.run(frames, transforms, {"desire_pulse": np.zeros(8, dtype=np.float32), "behavior_cond": np.array([0.5])})
+      np.testing.assert_array_equal(runner.npy["behavior_cond"], [[0.5]])
+
   def test_verified_load_rejects_changed_bytes_before_deserialization(self):
     from openpilot.starpilot.models.receipt import artifact_digest, artifact_identity
 
