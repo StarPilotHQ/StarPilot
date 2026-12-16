@@ -798,7 +798,7 @@ def test_a_car_like_tail_in_clear_phase_frames_does_not_pause_it():
 
 def test_detector_prefers_online_big_cores():
   from openpilot.starpilot.render_objects import daemon
-  assert daemon._detector_cores(lambda c: True) == (4, 5)
-  assert daemon._detector_cores(lambda c: c == 5) == (5,)
+  assert daemon._detector_cores(lambda c: True) == (4, 6)
+  assert daemon._detector_cores(lambda c: c == 6) == (6,)
   assert daemon._detector_cores(lambda c: False) == (1, 2)
   assert 0 not in daemon.FALLBACK_CORES and 7 not in daemon.DETECTOR_CORES

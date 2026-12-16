@@ -61,7 +61,7 @@ DM_MEAN_LIMIT_S = 0.030     # driver monitoring mean while detecting, whatever i
 LOAD_RETRY_S = 60.0
 LOAD_ATTEMPTS = 3
 LITTLE_CORES = (0, 1, 2)
-DETECTOR_CORES = (4, 5)
+DETECTOR_CORES = (4, 6)
 FALLBACK_CORES = (1, 2)
 STATS_S = 30.0
 
