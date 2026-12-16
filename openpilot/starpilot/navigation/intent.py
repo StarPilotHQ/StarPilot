@@ -20,6 +20,11 @@ HIGHWAY_SPEED = 20.
 STOP_LEFT_MPS = 3.  # faster than this after a stop, a new stop request is a new approach
 ARRIVE_MPH = 10.
 TURN_KINDS = ('turn', 'end of road')
+OVERRIDE_ARM_NS = 1_000_000_000
+STEER_OVERRIDE_NS = 300_000_000
+ARM_ANGLE_DEG = 30.
+TURN_OVERRIDE_RANGE_M = 250.
+LANE_OVERRIDE_RANGE_M = 1500.
 _corolla_cache: tuple = (None, False)
 
 
@@ -236,6 +241,8 @@ def turn_cue(sm, CP, now_ns: int, *, auto_drive: bool = False, model=None) -> st
       return 'laneLeft' if lane < 0 else 'laneRight'
     if (kind == 'turn' or (corolla and auto_drive and kind in TURN_KINDS)) and cc.latActive and not cs.standstill and in_signal_range(distance, cs.vEgo):
       direction = route_direction(instruction) if corolla and auto_drive and kind in TURN_KINDS else 0
+      if direction and _cue_override.update(maneuver_key(nav), cs, now_ns, direction, True, distance):
+        direction = 0
       if (direction and not (cs.leftBlinker or cs.rightBlinker) and cs.vEgo < 14 and within_turn_window(cs.vEgo, distance) and
           not (cs.leftBlindspot if direction < 0 else cs.rightBlindspot)):
         return 'autoLeft' if direction < 0 else 'autoRight'
@@ -256,6 +263,52 @@ def turn_cue(sm, CP, now_ns: int, *, auto_drive: bool = False, model=None) -> st
   return ''
 
 
+def opposing_steer(cs, direction: int, turn: bool) -> bool:
+  return bool(cs.steeringPressed and not (turn and cs.steeringTorque * -direction > 0))
+
+
+def instant_override(cs, direction: int) -> bool:
+  opposite = cs.rightBlinker if direction < 0 else cs.leftBlinker
+  return bool(opposite or cs.steeringDisengage or (cs.brakePressed and cs.vEgo > 0.5))
+
+
+class RouteOverride:
+  """Cancels a route maneuver on a fresh driver override near it. Inputs and wheel angle still held
+  from the last maneuver, inputs far before this one, and brief steering touches do not count."""
+
+  def __init__(self):
+    self.key = None
+    self.neutral_since = None
+    self.steer_since = None
+    self.armed = False
+    self.cancelled = False
+
+  def update(self, key, cs, now_ns: int, direction: int, turn: bool, distance: float | None) -> bool:
+    if key != self.key:
+      self.key, self.neutral_since, self.steer_since, self.armed, self.cancelled = key, None, None, False, False
+    instant = instant_override(cs, direction)
+    steering = opposing_steer(cs, direction, turn)
+    if not self.armed:
+      if instant or cs.steeringPressed or not abs(cs.steeringAngleDeg) < ARM_ANGLE_DEG:
+        self.neutral_since = None
+      elif self.neutral_since is None:
+        self.neutral_since = now_ns
+      self.armed = self.neutral_since is not None and now_ns - self.neutral_since >= OVERRIDE_ARM_NS
+      return self.cancelled
+    if not steering:
+      self.steer_since = None
+    elif self.steer_since is None:
+      self.steer_since = now_ns
+    held = self.steer_since is not None and now_ns - self.steer_since >= STEER_OVERRIDE_NS
+    in_range = distance is None or 0 <= distance <= (TURN_OVERRIDE_RANGE_M if turn else LANE_OVERRIDE_RANGE_M)
+    if in_range and (instant or held):
+      self.cancelled = True
+    return self.cancelled
+
+
+_cue_override = RouteOverride()
+
+
 class TurnIntent:
   def __init__(self, params=None, cp=None):
     from opendbc.car.toyota.values import ToyotaFlags
@@ -268,7 +321,8 @@ class TurnIntent:
     self.has_bsm = self.corolla and bool(getattr(cp, 'flags', 0) & ToyotaFlags.HAS_BSM) and getattr(cp, 'enableBsm', True)
     self.lane_request = 0
     self.approach_direction = 0
-    self.cancelled_key = None
+    self.approach_turn = False
+    self.override = RouteOverride()
     self.route_desire = log.Desire.none
     self.signal_model = SignalTurnEvidence()
     self.automatic_turn_enabled = False
@@ -297,7 +351,7 @@ class TurnIntent:
       return current_desire
     nav = current_instruction(sm, now_ns, corolla=self.corolla)
     if auto and nav is None:
-      self.observe_override(sm['carState'])
+      self.observe_override(sm['carState'], now_ns)
       return current_desire
     direction = route_direction(nav.instruction) if auto else 0
     key = (nav.sessionId, nav.startedMonoTime) if nav is not None else None
@@ -352,11 +406,11 @@ class TurnIntent:
     distance = instruction_distance(nav, step, cs.vEgo, now_ns, advance=True)
     turn = step.maneuverType in TURN_KINDS
     horizon = 1500. if cs.vEgo >= HIGHWAY_SPEED else (250. if turn else KEEP_DISTANCE_M)
-    self.approach_direction = direction
-    self.observe_override(cs)
+    self.approach_direction, self.approach_turn = direction, turn
+    self.observe_override(cs, now_ns, distance)
     if not (math.isfinite(cs.vEgo) and cs.vEgo >= 0 and step.distanceMeters >= 0 and 0 <= distance <= horizon):
       return current_desire
-    if (self.held_for_stop(sm, nav, now_ns, model_stop, on_route=True) or stop_ahead or self.cancelled_key == self.key or
+    if (self.held_for_stop(sm, nav, now_ns, model_stop, on_route=True) or stop_ahead or self.override.cancelled or
         not sm['carControl'].latActive or cs.standstill or cs.vEgo <= 0 or (cs.leftBlindspot if direction < 0 else cs.rightBlindspot)):
       return current_desire
     if self.has_bsm and distance > max(6. * cs.vEgo, 35. if turn else KEEP_DISTANCE_M):
@@ -369,11 +423,9 @@ class TurnIntent:
       self.route_desire = log.Desire.keepLeft if direction < 0 else log.Desire.keepRight
     return self.route_desire
 
-  def observe_override(self, cs):
+  def observe_override(self, cs, now_ns, distance=None):
     if self.approach_direction:
-      opposite = cs.rightBlinker if self.approach_direction < 0 else cs.leftBlinker
-      if opposite or cs.steeringPressed or cs.brakePressed or cs.steeringDisengage:
-        self.cancelled_key = self.key
+      self.override.update(self.key, cs, now_ns, self.approach_direction, self.approach_turn, distance)
 
   def signal_desire(self, sm, now_ns, current_desire, *, supported, model_stop, stop_ahead=False, side_turn=False):
     if self.guidance is None:

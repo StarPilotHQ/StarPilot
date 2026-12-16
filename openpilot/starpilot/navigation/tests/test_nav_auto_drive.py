@@ -23,11 +23,18 @@ def route(sm, tmp_path):
   cp.flags |= int(ToyotaFlags.HAS_BSM)
   cs = sm['carState']
   cs.rightBlinker = cs.steeringPressed = cs.steeringDisengage = False
+  cs.steeringTorque = cs.steeringAngleDeg = 0.
   sm['longitudinalPlan'] = NS(modelMonoTime=NOW, shouldStop=False)
   sm.logMonoTime['longitudinalPlan'] = NOW
   sm.valid['longitudinalPlan'] = sm.alive['longitudinalPlan'] = True
   nav = sm['starpilotNavigation'].navigation
   return NS(params=params, cp=cp, owner=TurnIntent(params, cp), sm=sm, cs=cs, nav=nav, step=nav.instruction)
+
+
+@pytest.fixture
+def armed(monkeypatch):
+  monkeypatch.setattr('openpilot.starpilot.navigation.intent.OVERRIDE_ARM_NS', 0)
+  monkeypatch.setattr('openpilot.starpilot.navigation.intent.STEER_OVERRIDE_NS', 0)
 
 
 def select(r, now=NOW, desire=D.none, supported=True, model_stop=False, **kwargs):
@@ -84,7 +91,7 @@ def test_window_and_freshness(route):
 
 
 @pytest.mark.parametrize('veto', ['steeringPressed', 'brakePressed', 'leftBlinker'])
-def test_cancel_survives_countdown_refresh_and_dropout(route, veto):
+def test_cancel_survives_countdown_refresh_and_dropout(armed, route, veto):
   route.step.remainingDistanceMeters = 400.
   assert select(route) == D.turnRight
   setattr(route.cs, veto, True)
@@ -151,7 +158,7 @@ def test_live_disable(route):
   assert select(route, now) == D.none
 
 
-def test_override_during_missing_route_sample(route):
+def test_override_during_missing_route_sample(armed, route):
   assert select(route) == D.turnRight
   route.cs.leftBlinker = True
   route.nav.controlValid = False
@@ -186,7 +193,7 @@ def test_lane_approach(route, kind, speed, distance, expected):
 
 @pytest.mark.parametrize('gate', ['bsm', 'off', 'brakePressed', 'steeringPressed', 'steeringDisengage', 'leftBlindspot', 'rightBlinker',
                                   'stop', 'stale', 'lat', 'noSide'])
-def test_lane_request_gates(route, gate):
+def test_lane_request_gates(armed, route, gate):
   route.cs.vEgo = 27.
   route.step.maneuverType, route.step.maneuverModifier, route.step.distanceMeters = 'fork', 'slightLeft', 600.
   if gate == 'bsm':
@@ -217,7 +224,7 @@ def test_lane_request_gates(route, gate):
 
 @pytest.mark.parametrize('gate', ['clear', 'steeringPressed', 'brakePressed', 'rightBlindspot', 'leftBlinker', 'stale', 'stop',
                                   'session', 'map', 'cruise', 'disabled'])
-def test_recheck_before_model_pulse(route, gate, monkeypatch):
+def test_recheck_before_model_pulse(armed, route, gate, monkeypatch):
   from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
   from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
   from openpilot.starpilot.navigation.lane_change import select_desire
@@ -269,7 +276,7 @@ def test_end_of_road_is_a_route_turn(route, side, expected):
   assert select(route) == expected
 
 
-def test_cancel_survives_highway_horizon_crossing(route):
+def test_cancel_survives_highway_horizon_crossing(armed, route):
   route.step.maneuverType, route.step.maneuverModifier = 'fork', 'right'
   route.step.distanceMeters = 600.
   route.cs.vEgo = 20.1
@@ -295,3 +302,69 @@ def test_lane_suggestion_waits_for_signal(route, monkeypatch):
   assert turn_cue(route.sm, route.cp, NOW, auto_drive=True, model=model) != 'laneRight'
   route.cs.rightBlinker, route.cs.rightBlindspot = False, True
   assert turn_cue(route.sm, route.cp, NOW, auto_drive=True, model=model) != 'laneRight'
+
+
+def at(r, now):
+  r.sm.logMonoTime = dict.fromkeys(r.sm.logMonoTime, now)
+  r.nav.frameMonoTime = r.nav.locationMonoTime = now
+  return select(r, now=now)
+
+
+def test_held_input_from_last_turn_does_not_cancel(route):
+  route.cs.steeringPressed, route.cs.steeringTorque = True, 150.
+  assert at(route, NOW) == D.turnRight
+  route.cs.steeringPressed, route.cs.steeringTorque = False, 0.
+  assert at(route, NOW + 500_000_000) == D.turnRight
+  route.cs.steeringPressed, route.cs.steeringTorque = True, 150.
+  assert at(route, NOW + 600_000_000) == D.turnRight
+  route.cs.steeringPressed, route.cs.steeringTorque = False, 0.
+  assert at(route, NOW + 700_000_000) == D.turnRight
+  assert at(route, NOW + 1_800_000_000) == D.turnRight
+  route.cs.steeringPressed, route.cs.steeringTorque = True, 150.
+  assert at(route, NOW + 1_900_000_000) == D.turnRight
+  assert at(route, NOW + 2_250_000_000) == D.none
+  route.cs.steeringPressed, route.cs.steeringTorque = False, 0.
+  assert at(route, NOW + 2_300_000_000) == D.none
+
+
+def test_unwinding_wheel_does_not_arm(route):
+  route.cs.steeringAngleDeg = 60.
+  assert at(route, NOW) == D.turnRight
+  assert at(route, NOW + 1_500_000_000) == D.turnRight
+  route.cs.steeringPressed, route.cs.steeringTorque = True, 150.
+  assert at(route, NOW + 1_600_000_000) == D.turnRight
+  assert at(route, NOW + 2_000_000_000) == D.turnRight
+
+
+@pytest.mark.parametrize('torque,cancels', [(-150., False), (150., True)])
+def test_steering_toward_turn_does_not_cancel(armed, route, torque, cancels):
+  assert select(route) == D.turnRight
+  route.cs.steeringPressed, route.cs.steeringTorque = True, torque
+  assert select(route) == (D.none if cancels else D.turnRight)
+
+
+def test_far_input_does_not_cancel_turn(armed, route):
+  route.step.distanceMeters = 900.
+  route.cs.brakePressed = True
+  assert select(route) == D.none
+  route.cs.brakePressed = False
+  route.step.distanceMeters = 30.
+  assert select(route) == D.turnRight
+
+
+def test_brake_at_standstill_does_not_cancel(armed, route):
+  route.cs.vEgo, route.cs.standstill, route.cs.brakePressed = 0., True, True
+  assert select(route) == D.none
+  route.cs.vEgo, route.cs.standstill, route.cs.brakePressed = 5., False, False
+  assert select(route) == D.turnRight
+
+
+def test_cue_drops_auto_after_cancel(armed, route):
+  from openpilot.starpilot.navigation import intent
+  intent._cue_override = intent.RouteOverride()
+  route.step.maneuverModifier = 'left'
+  assert intent.turn_cue(route.sm, route.cp, NOW, auto_drive=True) == 'autoLeft'
+  route.cs.steeringPressed, route.cs.steeringTorque = True, -150.
+  intent.turn_cue(route.sm, route.cp, NOW, auto_drive=True)
+  route.cs.steeringPressed, route.cs.steeringTorque = False, 0.
+  assert intent.turn_cue(route.sm, route.cp, NOW, auto_drive=True) != 'autoLeft'
