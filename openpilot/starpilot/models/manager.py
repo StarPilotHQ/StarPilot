@@ -55,6 +55,10 @@ class ModelError(ValueError):
   pass
 
 
+class ModelDownloadOffroadError(ModelError):
+  pass
+
+
 def read_json(path: Path, limit: int = MAX_MANIFEST) -> dict:
   with path.open("rb") as stream:
     raw = stream.read(limit + 1)
@@ -699,7 +703,7 @@ class ModelManager:
 
   def _require_download_allowed(self) -> None:
     if not self._can_download():
-      raise ModelError("Model downloads require confirmed offroad status")
+      raise ModelDownloadOffroadError("Model downloads require confirmed offroad status")
 
   def action(self, action: str, payload: dict) -> dict:
     if not isinstance(payload, dict):
@@ -748,7 +752,10 @@ class ModelManager:
         if action == "download" and (set(payload) - {"model", "allowGpuWithoutGpu", "variant"} or
                                      not isinstance(payload.get("model"), str) or payload["model"] not in catalog(self.root)):
           raise ModelError("Unknown model download")
-        if action != "download" and set(payload) - {"allowGpuWithoutGpu"}:
+        if action == "download_all" and (set(payload) - {"allowGpuWithoutGpu", "smallOnly"} or
+                                         "smallOnly" in payload and type(payload["smallOnly"]) is not bool):
+          raise ModelError("Invalid bulk download request")
+        if action == "refresh_manifest" and set(payload) - {"allowGpuWithoutGpu"}:
           raise ModelError("Invalid download request")
         if "allowGpuWithoutGpu" in payload and type(payload["allowGpuWithoutGpu"]) is not bool:
           raise ModelError("Invalid GPU download preference")
@@ -878,7 +885,8 @@ class ModelManager:
       entries = catalog(self.root)
       variant = payload.get("variant", "standard")
       ids = [payload["model"]] if action == "download" else [mid for mid, row in entries.items()
-            if "artifact_sha256" in row and (not row.get("uses_external_gpu") or self.gpu_present() or payload.get("allowGpuWithoutGpu"))]
+            if "artifact_sha256" in row and (not row.get("uses_external_gpu") or
+              not payload.get("smallOnly") and (self.gpu_present() or payload.get("allowGpuWithoutGpu")))]
       if action != "refresh_manifest":
         variants = {mid: ('standard', 'amd') if variant == 'amd' and 'artifact_sha256' in entries[mid] else (variant,) for mid in ids}
         pending = [mid for mid in ids if any(not self._installed(mid, entries, current) for current in variants[mid])]

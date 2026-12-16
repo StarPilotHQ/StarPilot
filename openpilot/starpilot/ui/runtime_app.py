@@ -1422,6 +1422,8 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
 
   def render(self, mode: ShellMode, rect: rl.Rectangle, parent_clip: rl.Rectangle | None = None) -> None:
     self._poll_aol_save()
+    if self.profile == Profile.LARGE:
+      self._poll_model_download(mode)
     if mode == ShellMode.ONROAD and self.profile == Profile.LARGE:
       if rect.width != self._onroad_page_width:
         self._onroad_page_width = rect.width
