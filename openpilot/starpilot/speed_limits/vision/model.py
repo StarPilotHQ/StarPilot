@@ -312,13 +312,11 @@ class VisionModelCore:
     self.is_metric = is_metric
     self.last_classifier_reject_dominant = False
     self.net = self._load_detector_net()
-    self.classifier_net = (self._load_net("speed_limit_us_value_classifier.onnx", self.CLASSIFIER_SHA256)
-                           if load_classifier else None)
+    self.classifier_net = self._load_classifier_net() if load_classifier else None
     if not load_classifier:
       self._verified_model_path("speed_limit_us_value_classifier.onnx", self.CLASSIFIER_SHA256)
     self._validate_model_abi()
-    self.classifier_logits_layer = ("onnx_node!/model.10/linear/Gemm"
-                                    if self.classifier_net is not None and self.classifier_net.getLayerId("onnx_node!advisory/AddReject") > 0 else None)
+    self.classifier_logits_layer = self._classifier_logits_layer()
     self.detector_input_size = self.DETECTOR_SIZE
     self.classifier_input_size = self.CLASSIFIER_SIZE
     self.last_detector_forward_count = 0
@@ -359,6 +357,14 @@ class VisionModelCore:
 
   def _load_detector_net(self):
     return self._load_net("speed_limit_us_detector.onnx", self.DETECTOR_SHA256)
+
+  def _load_classifier_net(self):
+    return self._load_net("speed_limit_us_value_classifier.onnx", self.CLASSIFIER_SHA256)
+
+  def _classifier_logits_layer(self) -> str | None:
+    if self.classifier_net is not None and self.classifier_net.getLayerId("onnx_node!advisory/AddReject") > 0:
+      return "onnx_node!/model.10/linear/Gemm"
+    return None
 
   @classmethod
   def _verified_model_path(cls, name: str, expected_sha256: str) -> Path:

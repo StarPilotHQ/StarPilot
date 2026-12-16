@@ -106,9 +106,12 @@ class TrafficSignModelCore(model.VisionModelCore):
     self._speed_face_filter = None
     self._stop_face_filter = None
     super().__init__(is_metric=is_metric, load_classifier=speed_enabled)
-    identity = SpeedFaceVerifier(self._verified_model_path(MODEL_FILE, MODEL_SHA256))
+    identity = self._load_identity()
     self._stop_face_filter = StopFaceVerifier(identity.net)
     self._speed_face_filter = identity if speed_enabled else None
+
+  def _load_identity(self) -> SpeedFaceVerifier:
+    return SpeedFaceVerifier(self._verified_model_path(MODEL_FILE, MODEL_SHA256))
 
   def set_speed_enabled(self, enabled):
     if enabled == self.speed_enabled:
