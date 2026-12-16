@@ -252,6 +252,7 @@ class EnhancedStopRuntime:
                         radar_track_id=int(lead.radarTrackId) if lead.present and lead.radar and lead.radarTrackId >= 0 else None,
                         vision_source_ns=int(vision_sign) if vision_fresh else 0,
                         acceleration_ns=int(sm.logMonoTime['carState']), sample_ns=now_ns,
+                        follow_model_stop=bool(state.experimentalMode and self.offset == 0),
                         moving_preview=bool(perception_available and not model.action.shouldStop and
                                             len(model.velocity.x) == len(model.position.x) and
                                             math.isfinite(model.velocity.x[-1])))

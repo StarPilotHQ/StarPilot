@@ -26,6 +26,29 @@ class ModelSignStopTests(unittest.TestCase):
                 'acceleration_mps2': -.5, 'model_acceleration_mps2': -.5, 'actuator_delay_s': .5}
     return self.owner.step(frame(tick, **(defaults | changes)), self.tune)
 
+  def test_model_only_handoff_leaves_final_stop_to_model_on_both_distance_policies(self):
+    for vehicle in ('HYUNDAI_IONIQ_6', 'OTHER'):
+      with self.subTest(vehicle=vehicle):
+        owner = EnhancedStop()
+        tune = vehicle_tune(vehicle)
+        for tick in range(45):
+          plan = owner.step(frame(tick, speed_mps=1.8, horizon_m=5., follow_model_stop=True), tune)
+        self.assertTrue(plan.forcing)
+        self.assertFalse(plan.should_stop)
+        self.assertIsNone(plan.obstacle_m)
+        self.assertIsNone(plan.speed_ceiling_mps)
+        plan = owner.step(frame(45, speed_mps=1.0, horizon_m=4., follow_model_stop=True,
+                                model_should_stop=True), tune)
+        self.assertFalse(plan.should_stop)
+        self.assertIsNone(plan.speed_ceiling_mps)
+        plan = owner.step(frame(46, speed_mps=0., horizon_m=0., standstill=True,
+                                follow_model_stop=True), tune)
+        self.assertTrue(plan.manual_hold)
+        plan = owner.step(frame(47, speed_mps=0., horizon_m=0., standstill=True,
+                                follow_model_stop=True, resume_requested=True), tune)
+        self.assertFalse(plan.should_stop)
+        self.assertTrue(plan.resume_override)
+
   def test_uses_first_model_slow_point_before_departure(self):
     model = SimpleNamespace(position=SimpleNamespace(x=[0., 7., 11., 15., 22., 30.]),
                             velocity=SimpleNamespace(x=[5., 2., 1., 3., 2., .5]))

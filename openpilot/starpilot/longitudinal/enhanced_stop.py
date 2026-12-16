@@ -129,6 +129,7 @@ class StopFrame:
   always_hold: bool = False
   acceleration_ns: int = 0
   sample_ns: int = 0
+  follow_model_stop: bool = False
   model_sign_waypoint: bool = False
   slow_point_m: float | None = None
   model_acceleration_mps2: float = 0.
@@ -642,6 +643,11 @@ class EnhancedStop:
       obstacle = max(0.0,min(self.distance * .93 + offset + tune.distance_bias_m,
                              (self.distance + offset + tune.distance_bias_m) * .93))
     should_stop = self.stop_requested if tune.distance_control else bool(self.forcing and ceiling is not None and ceiling <= .5)
+    if (should_stop and frame.follow_model_stop and self.from_light and not held and not frame.standstill and
+        not frame.sign and not self.sign_confirmed and self.queue_line is None):
+      # A distance handoff must not replace the model's final approach with an early stop.
+      self.stop_requested = should_stop = False
+      self.ceiling_out = ceiling = obstacle = None
     if tune.distance_handoff and should_stop and not frame.standstill:
       obstacle = max(0.0, self.distance * .93 + offset + tune.distance_bias_m)
     model_approach = (tune.distance_control and self.forcing and model_path and not should_stop and
