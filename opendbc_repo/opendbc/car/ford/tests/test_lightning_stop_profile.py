@@ -1,7 +1,9 @@
 import unittest
 
 from opendbc.car import gen_empty_fingerprint
-from opendbc.car.ford.carcontroller import (LIGHTNING_STOP_BUDGET_M, LIGHTNING_STOP_MIN_DECEL, CarController,
+from opendbc.car.ford.carcontroller import (LIGHTNING_STOP_FINISH, LIGHTNING_STOP_HANDOVER_MAX_DECEL, LIGHTNING_STOP_HANDOVER_SPEED,
+                                           LIGHTNING_STOP_BIT_SPEED, LIGHTNING_STOP_REAPPLY_JERK, LIGHTNING_STOP_TAPER_SPEED, CarController,
+                                           LightningStopBit,
                                            LightningStopProfile)
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR, DBC
@@ -11,17 +13,17 @@ STOP_ACCEL = -2.
 
 
 def stop(v0, gain=1., cmd_ramp_from=-1.5):
-  profile, v, dist, cmd, peak, outputs = LightningStopProfile(), v0, 0., cmd_ramp_from, 0., []
+  profile, v, dist, cmd, peak, trace = LightningStopProfile(), v0, 0., cmd_ramp_from, 0., []
   for _ in range(int(10 / DT)):
     cmd = max(STOP_ACCEL, cmd - 1. * DT)
     out = profile.update(cmd, v, stopping=True, standstill=v < .01, dt=DT)
-    outputs.append(out)
+    trace.append((v, out))
     if v <= 0.:
       break
     v = max(v + gain * out * DT, 0.)
     dist += v * DT
     peak = min(peak, gain * out)
-  return dist, peak, outputs
+  return dist, peak, trace
 
 
 class TestLightningStopProfile(unittest.TestCase):
@@ -31,26 +33,61 @@ class TestLightningStopProfile(unittest.TestCase):
     self.assertEqual(profile.update(-2., .3, stopping=True, standstill=False, dt=DT), -2.)
     self.assertEqual(profile.update(-2., 0., stopping=True, standstill=True, dt=DT), -2.)
 
-  def test_handoff_stops_gently_within_the_budget(self):
-    for v0 in (3.0, 3.5, 4.2):
+  def test_handoff_stops_within_the_handoff_without_a_hard_grab(self):
+    for v0 in (3.0, 3.5, 4.0):
       dist, peak, _ = stop(v0)
-      # the 0.5 m remaining-distance floor overruns the budget
-      self.assertLessEqual(dist, 5.5)
-      self.assertGreaterEqual(dist, LIGHTNING_STOP_BUDGET_M - 1.5)
-      self.assertGreater(peak, min(-1.5, -v0 ** 2 / (2 * LIGHTNING_STOP_BUDGET_M)) - .1)
+      self.assertLessEqual(dist, 6.)
+      self.assertGreaterEqual(dist, v0 ** 2 / (2 * 1.8))
+      self.assertGreater(peak, -1.9)
 
-  def test_weaker_than_commanded_braking_still_stops_inside_the_handoff(self):
-    dist, _, _ = stop(4.2, gain=.75)
-    self.assertLess(dist, 6.)
+  def test_arriving_fast_never_grabs_past_the_cap(self):
+    _, peak, _ = stop(5.2)
+    self.assertGreaterEqual(peak, -2. - 1e-9)
+
+  def test_weaker_than_commanded_braking_still_stops(self):
+    dist, _, _ = stop(3.9, gain=.75)
+    self.assertLess(dist, 7.)
+
+  def test_braking_only_builds_through_the_regen_handover(self):
+    for v0 in (3.0, 3.9, 4.5):
+      for gain in (.75, 1., 1.3):
+        _, _, trace = stop(v0, gain)
+        handover = [out for v, out in trace if LIGHTNING_STOP_TAPER_SPEED < v <= LIGHTNING_STOP_HANDOVER_SPEED]
+        self.assertTrue(handover)
+        self.assertTrue(all(b <= a + 1e-9 for a, b in zip(handover[:-1], handover[1:], strict=True)))
+        self.assertGreaterEqual(min(handover), -LIGHTNING_STOP_HANDOVER_MAX_DECEL - 1e-9)
+        self.assertLessEqual(handover[0], -LIGHTNING_STOP_FINISH[1][-1] + 1e-9)
+
+  def test_finish_eases_in_the_last_mph_and_stays_under_the_soft_stop_limit(self):
+    for v0 in (3.0, 4.4):
+      for gain in (.75, 1., 1.3):
+        _, _, trace = stop(v0, gain)
+        last = [out for v, out in trace if .05 < v <= LIGHTNING_STOP_TAPER_SPEED]
+        self.assertTrue(last)
+        self.assertGreaterEqual(min(last), -LIGHTNING_STOP_HANDOVER_MAX_DECEL - 1e-9)
+        self.assertGreater(last[-1], min(last) + .1)
 
   def test_standstill_returns_to_the_stopping_hold(self):
-    _, _, outputs = stop(3.5)
     profile = LightningStopProfile()
     profile.update(-1.5, 3.5, stopping=True, standstill=False, dt=DT)
     held = [profile.update(STOP_ACCEL, 0., stopping=True, standstill=True, dt=DT) for _ in range(100)]
     self.assertEqual(held[-1], STOP_ACCEL)
     self.assertTrue(all(b >= a - 3. * DT - 1e-9 for a, b in zip(held[:-1], held[1:], strict=True)))
-    self.assertLessEqual(max(o for o in outputs if o < 0), -LIGHTNING_STOP_MIN_DECEL + 1e-9)
+
+  def test_eased_request_below_handover_is_rebuilt_gently(self):
+    dist, _, trace = stop(1.4, cmd_ramp_from=-.45)
+    outs = [out for _, out in trace]
+    steps = [a - b for a, b in zip(outs, outs[1:], strict=False)]
+    reached = next(i for i, out in enumerate(outs) if out <= -LIGHTNING_STOP_FINISH[1][-1] + 1e-9)
+    self.assertTrue(all(step <= LIGHTNING_STOP_REAPPLY_JERK * DT + 1e-9 for step in steps[:reached]))
+    self.assertLess(reached * DT, .7)
+    self.assertLess(dist, 2.)
+
+  def test_entry_above_handover_keeps_the_normal_apply_rate(self):
+    profile = LightningStopProfile()
+    first = profile.update(-.45, 3., stopping=True, standstill=False, dt=DT)
+    second = profile.update(-.45, 3., stopping=True, standstill=False, dt=DT)
+    self.assertGreater(first - second, LIGHTNING_STOP_REAPPLY_JERK * DT + 1e-6)
 
   def test_only_the_lightning_gets_the_profile(self):
     for candidate in (CAR.FORD_F_150_LIGHTNING_MK1, CAR.FORD_F_150_MK14, CAR.FORD_MUSTANG_MACH_E_MK1, CAR.FORD_ESCAPE_MK4):
@@ -60,6 +97,19 @@ class TestLightningStopProfile(unittest.TestCase):
       cp = CarInterface.get_params(candidate, fp, [], True, False, False)
       controller = CarController(DBC[candidate], cp)
       self.assertEqual(controller.stop_profile is not None, candidate == CAR.FORD_F_150_LIGHTNING_MK1)
+      self.assertEqual(controller.stop_bit is not None, candidate == CAR.FORD_F_150_LIGHTNING_MK1)
+
+
+class TestLightningStopBit(unittest.TestCase):
+  def test_waits_for_walking_pace_then_latches_until_stopping_ends(self):
+    bit = LightningStopBit()
+    self.assertFalse(bit.update(True, 3., False))
+    self.assertFalse(bit.update(True, LIGHTNING_STOP_BIT_SPEED + .01, False))
+    self.assertTrue(bit.update(True, LIGHTNING_STOP_BIT_SPEED - .01, False))
+    self.assertTrue(bit.update(True, LIGHTNING_STOP_BIT_SPEED + .2, False))
+    self.assertFalse(bit.update(False, 0., True))
+    self.assertTrue(bit.update(True, 0., True))
+    self.assertFalse(LightningStopBit().update(False, 0., True))
 
 
 if __name__ == "__main__":

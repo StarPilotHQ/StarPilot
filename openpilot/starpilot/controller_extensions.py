@@ -1,33 +1,9 @@
-import math
 import time
 
 import openpilot.cereal.messaging as messaging
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.starpilot.controllers.toyota_cruise import ToyotaCruisePreference, capability as toyota_cruise_capability
-
-
-class MachEBrakeReleaseInputs:
-  def __init__(self):
-    self.sm = messaging.SubMaster(["deviceState", "longitudinalPlan", "radarState"])
-
-  def clear_road(self, now_ns, speed):
-    from openpilot.starpilot.conditional_mode.ui_action import fresh_service
-    self.sm.update(0)
-    device = self.sm['deviceState']
-    drive_id = int(device.startedMonoTime)
-    if (not math.isfinite(speed) or not device.started or not 0 < drive_id < now_ns or
-        not fresh_service(self.sm, 'deviceState', drive_id, now_ns, 1_500_000_000) or
-        not all(fresh_service(self.sm, name, drive_id, now_ns, 150_000_000) for name in ('longitudinalPlan', 'radarState'))):
-      return False
-    plan = self.sm['longitudinalPlan']
-    if not math.isfinite(plan.aTarget) or plan.aTarget <= 0. or plan.shouldStop or plan.fcw:
-      return False
-    radar = self.sm['radarState']
-    leads = [lead for lead in (radar.leadOne, radar.leadTwo) if lead.present]
-    return (not plan.hasLead or bool(leads)) and all(
-      math.isfinite(lead.dRel) and math.isfinite(lead.vRel) and
-      lead.dRel > max(35., 4. * speed) and lead.vRel >= -.75 for lead in leads)
 
 
 class ResumePlanInputs:
@@ -48,13 +24,6 @@ class ResumePlanInputs:
 def configure_controller(CI, params):
   cp = CI.CP
   controller = CI.CC
-  if controller is not None and cp.brand == "ford" and cp.openpilotLongitudinalControl:
-    from opendbc.car.ford.values import CAR
-    if cp.carFingerprint == CAR.FORD_MUSTANG_MACH_E_MK1:
-      try:
-        controller.brake_release_inputs = MachEBrakeReleaseInputs()
-      except OSError:
-        cloudlog.exception("Mach-E brake release inputs unavailable")
   if controller is not None and cp.brand == "volkswagen":
     from openpilot.starpilot.car.volkswagen.preferences import MUTE_CLUSTER_TAKEOVER, cluster_takeover_mute_supported
     from openpilot.starpilot.saved_source import read_saved

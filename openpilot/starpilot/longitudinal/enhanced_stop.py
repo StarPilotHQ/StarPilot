@@ -27,6 +27,14 @@ QUEUE_LEAD_LENGTH_M = 4.5
 QUEUE_CLEAR_M = 5.0
 QUEUE_SIGN_RECENT_NS = 10_000_000_000
 QUEUE_MAX_SPEED_MPS = 6.0
+SIGN_DEPARTING_LEAD_MPS = 1.0
+# Median speed (m/s) by distance to the stop (m) over 14 of the Lightning driver's manual sign and light stops
+LIGHTNING_APPROACH = ((6., 10., 20., 30., 50., 75., 100., 150.), (4.0, 5.5, 8.1, 9.9, 12.3, 14.0, 15.2, 19.0))
+PROFILE_TAIL_DECEL = .76
+# The model's stop reads 7-21 m long at signs and 0-10 m long at lights on the Lightning
+LIGHTNING_HORIZON_BIAS_M = 8.
+HORIZON_BIAS_FADE_M = (20., 50.)
+CEILING_SAFETY_DECEL = 2.
 
 
 @dataclass(frozen=True)
@@ -40,9 +48,37 @@ class StopTune:
   distance_control: bool = False
   distance_handoff: bool = False
   model_dashboard_sign_distance: bool = False
+  approach_profile: tuple[tuple[float, ...], tuple[float, ...]] | None = None
+  horizon_bias_m: float = 0.0
+  ceiling_drop_mps2: float | None = None
+
+
+def _interp(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
+  if x <= xs[0]:
+    return ys[0]
+  for x0, x1, y0, y1 in zip(xs, xs[1:], ys, ys[1:], strict=False):
+    if x <= x1:
+      return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+  return ys[-1]
+
+
+def approach_ceiling(tune: StopTune, effective: float, decel: float, model: bool) -> float:
+  if model and tune.horizon_bias_m:
+    near, far = HORIZON_BIAS_FADE_M
+    effective -= tune.horizon_bias_m * min(1., max(0., (effective - near) / (far - near)))
+  if tune.approach_profile is None:
+    return math.sqrt(2 * decel * max(0, effective - tune.handoff_m))
+  if effective <= tune.handoff_m:
+    return 0.
+  distances, speeds = tune.approach_profile
+  if effective >= distances[-1]:
+    return math.sqrt(speeds[-1] ** 2 + 2 * PROFILE_TAIL_DECEL * (effective - distances[-1]))
+  return _interp(effective, distances, speeds)
 
 
 def vehicle_tune(fingerprint: str) -> StopTune:
+  if fingerprint == 'FORD_F_150_LIGHTNING_MK1':
+    return StopTune(approach_profile=LIGHTNING_APPROACH, horizon_bias_m=LIGHTNING_HORIZON_BIAS_M, ceiling_drop_mps2=1.2)
   if fingerprint in ('HYUNDAI_IONIQ_6', 'HYUNDAI_IONIQ_5_PE'):
     return StopTune(distance_control=True)
   if fingerprint == 'KIA_CARNIVAL_HEV_4TH_GEN':
@@ -134,6 +170,7 @@ class EnhancedStop:
     self.previously_enabled = False
     self.distance = 0.0
     self.distance_cap = 0.0
+    self.ceiling_out = None
     self.episode_ns = 0
     self.stop_requested = False
     self.preview_tracking = False
@@ -222,6 +259,14 @@ class EnhancedStop:
                              distance_target(frame.speed_mps, frame.acceleration_mps2, self.queue_line * .93,
                                              frame.actuator_delay_s + DT_MDL) >= -SIGN_LONG_PATH_MAX_DECEL)))
 
+  def _sign_outranks_lead(self, frame: StopFrame, speed: float) -> bool:
+    # A car that already pulled through the sign must not take the stop line away from us.
+    if not frame.lead_present or speed > QUEUE_MAX_SPEED_MPS:
+      return False
+    if self.sign_confirmed:
+      return frame.lead_speed_mps >= speed - .5
+    return frame.sign and frame.lead_speed_mps >= max(speed, 0.0) + SIGN_DEPARTING_LEAD_MPS
+
   def _clear_standstill(self):
     self.standstill_since_ns = 0
     self.standstill_clear_ns = 0
@@ -260,6 +305,8 @@ class EnhancedStop:
     lead = frame.tracking_lead or (frame.lead_present and 0.0 < frame.lead_distance_m < tune.lead_veto_m)
     self._queue_step(frame, now, max(0.0, speed) * dt, lead)
     rolling_queue_clear = self._rolling_queue_clear(frame, now, tune)
+    if lead and self._sign_outranks_lead(frame, speed):
+      lead = False
     if lead and not rolling_queue_clear and self.standstill_reason not in ('sign', 'manual'):
       queue_sign_ns, queue_line = self.queue_sign_ns, self.queue_line
       rolling_queue_track, rolling_queue_source_ns = self.rolling_queue_track, self.rolling_queue_source_ns
@@ -443,7 +490,7 @@ class EnhancedStop:
           self.distance = min(self.distance, terminal_distance)
         effective = self.distance + offset + tune.distance_bias_m
         decel = SIGN_APPROACH_DECEL if frame.sign else MODEL_APPROACH_DECEL
-        ceiling = math.sqrt(2 * decel * max(0, effective - tune.handoff_m))
+        ceiling = approach_ceiling(tune, effective, decel, not self.sign_distance_committed and self.queue_line is None)
         native_stop = ceiling <= .5
         if tune.distance_control:
           ceiling = math.sqrt(2 * decel * max(0, effective - STOP_RESERVE_M))
@@ -460,7 +507,12 @@ class EnhancedStop:
         approach = horizon
         effective = approach + offset + tune.distance_bias_m
         if effective > tune.handoff_m:
-          ceiling = math.sqrt(2 * MODEL_APPROACH_DECEL * (effective - tune.handoff_m))
+          ceiling = approach_ceiling(tune, effective, MODEL_APPROACH_DECEL, True)
+    if tune.ceiling_drop_mps2 is not None and ceiling is not None and not native_stop:
+      previous = self.ceiling_out if self.ceiling_out is not None else max(speed, ceiling)
+      safety = math.sqrt(2 * CEILING_SAFETY_DECEL * max(0., effective - tune.handoff_m))
+      ceiling = max(ceiling, min(previous - tune.ceiling_drop_mps2 * dt, safety))
+    self.ceiling_out = ceiling
     self.previously_enabled = frame.enabled
     self.stop_requested = bool(self.forcing and (self.stop_requested or native_stop))
     if self.forcing and not self.episode_ns:
