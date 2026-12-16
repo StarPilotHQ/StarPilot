@@ -57,7 +57,7 @@ from openpilot.starpilot.ui.onroad_stopped_timer import StoppedTimer
 from openpilot.starpilot.speed_limits.vision.stop_observation import StopConfirmation
 from openpilot.starpilot.ui.onroad_lane_alerts import lateral_lane_alert, turn_notice
 from openpilot.starpilot.ui.onroad_camera import ReverseDriverCamera
-from openpilot.starpilot.ui.navigation_state import navigation_display, official_navigation_display
+from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, navigation_display, official_navigation_display
 from openpilot.starpilot.ui.settings_state import Destination, DestinationAvailability, SettingsState
 from openpilot.starpilot.ui.shell import ShellMode, ShellSnapshot
 from openpilot.starpilot.ui.software_state import SoftwareRequest, SoftwareState
@@ -578,14 +578,19 @@ class RuntimeSnapshotAdapter:
         destination=params.get("NavDestination"), drive_id=drive_id)
       displayed_navigation = official_navigation if params.get('NavDestination') else displayed_navigation
     if displayed_navigation is not None and not displayed_navigation.key[0].startswith('comma:'):
-      from openpilot.starpilot.navigation.intent import turn_cue
+      from openpilot.starpilot.navigation.intent import instruction_distance, maneuver_key, turn_cue
       try:
         auto_drive = bool(params.get_bool('NavAutoDrive'))
       except Exception:
         auto_drive = False
       cue = turn_cue(sm, ui.CP, now_ns, auto_drive=auto_drive, model=display_model) if ui.CP is not None else ''
       displayed_navigation = replace(displayed_navigation, cue=cue) if cue else displayed_navigation
-
+      if displayed_navigation.signal_side:
+        # Use the same fix and speed as turn_cue, including between route updates.
+        speed = sm['carState'].vEgo
+        distance = instruction_distance(navigation, navigation.instruction, speed, now_ns, advance=True)
+        displayed_navigation = replace(displayed_navigation, distance_m=distance, maneuver_key=maneuver_key(navigation),
+                                       turn_imminent=cue in AUTO_TURNS and 0 < distance <= 2 * speed)
 
     long_active = bool(control.longActive) if control is not None else False
     system_long = bool(long_active and controls is not None and str(controls.longControlState) != "off" and

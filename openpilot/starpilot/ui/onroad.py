@@ -21,7 +21,8 @@ from openpilot.starpilot.ui.raylib import rl
 from openpilot.starpilot.ui.onroad_rear_fog import render_rear_fog
 from openpilot.starpilot.ui import clip, drive_render, streaming_blackout
 from openpilot.system.ui.lib.application import gui_app
-from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDGET, NAV_CHIP_WIDGET, RAIL_WIDGETS, STOPPED_TIMER_WIDGET, placement, rgba, widget_order, widget_size)
+from openpilot.starpilot.ui.onroad_customization import (CLOCK_WIDGET, MODE_WIDGET, NAV_CHIP_WIDGET, RAIL_WIDGETS, STOPPED_TIMER_WIDGET,
+                                                       placement, rgba, widget_order, widget_size)
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 
 from openpilot.starpilot.ui.status_edge import CRUISE, EXPERIMENTAL, StatusEdge
@@ -42,7 +43,7 @@ from openpilot.starpilot.ui.layout_preview_sidebar import SIDEBAR_WIDTH
 from openpilot.starpilot.ui.onroad_state import AlertSize, OnroadAlert, OnroadState, is_personality_notice, manual_slc_confirmation, slc_action_occludes
 from openpilot.starpilot.ui.onroad_stopped_timer import duration_color, duration_text, timer_size
 from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
-from openpilot.starpilot.ui.onroad_navigation import NavigationCard
+from openpilot.starpilot.ui.onroad_navigation import NavigationCard, render_signal_prompt
 from openpilot.starpilot.ui.onroad_navigation_favorites import NavigationFavorites
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
 from openpilot.starpilot.conditional_mode.policy import ModeChoice
@@ -238,6 +239,9 @@ class OnroadView:
         uniden.render_border(state, *(self.projection_viewport or (state.viewport_width, 1080)))
     else:
       self._compact(state)
+    if prompt := state.signal_prompt:
+      size = self.fonts.profile.size if self.fonts.profile == Profile.COMPACT else self.projection_viewport or (state.viewport_width, 1080)
+      render_signal_prompt(self.fonts, prompt, state.metric, *size)
 
   def streaming_blackout_active(self, state: OnroadState) -> bool:
     """The comma's own screen is black with alerts only for this frame: the owner turned on "Black screen while

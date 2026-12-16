@@ -78,6 +78,7 @@ from openpilot.starpilot.ui.network_panel import NetworkPanelBridge
 from openpilot.starpilot.ui.slc_action_dispatch import SlcActionDispatcher
 from openpilot.starpilot.ui.onroad_state import AlertSize, BorderSignals, OnroadRequest, OnroadState, SlcUiRequest, is_personality_notice
 from openpilot.starpilot.ui.onroad_favorites import OnroadFavorites
+from openpilot.starpilot.audio.navigation_chime import PromptPublisher
 from openpilot.starpilot.ui.onroad_dm import DriverMonitorLayer
 from openpilot.starpilot.favorites.owner import FavoritesOwner
 from openpilot.starpilot.controllers.cruise_action import CruiseActionPublisher, ui_authority as cruise_action_authority
@@ -339,6 +340,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     self._favorite_claimed = False
     self._projection_bookmarks = None
     self._projection_slc = None
+    self._signal_chime = PromptPublisher()
     if getattr(ui_state, 'replay_clock', None) is None:
       try:
         self._projection_bookmarks = BookmarkReceiver()
@@ -1494,7 +1496,10 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       else:
         self.view.render(replace(snapshot, selected=Destination.NETWORK) if external else snapshot, drag_x=drag_x)
       self._pip_signals_cache = None
-      if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT:
+      prompt = snapshot.onroad.signal_prompt if mode == ShellMode.ONROAD else None
+      if getattr(ui_state, 'replay_clock', None) is None and ui_state.started:
+        self._signal_chime.update(prompt, snapshot.onroad.observed_ns)
+      if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT and prompt is None:
         self.favorites.render(time.monotonic())
     network = (mode == ShellMode.SETTINGS and self.profile == Profile.LARGE and snapshot.selected == Destination.NETWORK and
                snapshot.settings.destination(Destination.NETWORK).available and self.network_layer is not None)
@@ -1739,6 +1744,10 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     self._navigation_claimed = False
     self._onroad_claimed = False
     if mode == ShellMode.ONROAD:
+      if snapshot.onroad.signal_prompt is not None:
+        self.input.cancel()
+        self._onroad_claimed = True
+        return
       self._update_favorites(snapshot.onroad, now)
       if self.favorites.is_open or self.favorites.claims_corner(x, y):
         self._favorite_claimed = self.favorites.press(x, y, now)

@@ -8,7 +8,7 @@ from openpilot.starpilot.ui.raylib import draw_circle_gradient_legacy, rl
 
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice
 from openpilot.starpilot.ui.navigation_icons import ASSETS, MANIFEST, icon_name
-from openpilot.starpilot.ui.navigation_state import distance_text
+from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, distance_text
 from openpilot.starpilot.ui.onroad_customization import NAV_CARD_SIZE
 from openpilot.starpilot.ui.presentation import FontRole, Profile
 
@@ -20,8 +20,6 @@ NEEDED_SECONDS = 20.
 NEEDED_RANGE_M = (300., 1000.)
 PILL_SIZE = (236, 72)
 CHIP_SIZE = 72
-AUTO_TURNS = {'autoLeft': 'left', 'autoRight': 'right'}
-LANE_CUES = {'laneLeft': 'left', 'laneRight': 'right'}
 OPEN_S, CLOSE_S = .32, .45
 GLASS = rl.Color(12, 10, 22, 236)
 CHIP = rl.Color(12, 10, 22, 200)
@@ -47,6 +45,49 @@ def maneuver_needed(nav, speed_mps) -> bool:
   speed = speed_mps if speed_mps is not None and math.isfinite(speed_mps) and speed_mps > 0 else 0.
   window = min(NEEDED_RANGE_M[1], max(NEEDED_RANGE_M[0], speed * NEEDED_SECONDS))
   return nav.distance_m <= window or (bool(nav.lanes) and nav.distance_m <= LANES_SHOW_M)
+
+
+def render_signal_prompt(fonts, nav, metric, width, height):
+  """Draw over the entire road view, including the compact sidebar."""
+  turn = nav.cue in AUTO_TURNS
+  right = nav.signal_side == 'right'
+  scale = min(height / 240, width / 480)
+  cx, top = width / 2, (height - 240 * scale) / 2
+  amber = rl.Color(255, 204, 46, 255)
+  rl.draw_rectangle_gradient_v(0, 0, int(width), int(height), rl.Color(2, 9, 18, 198), rl.Color(2, 9, 18, 234))
+
+  def point(x, y):
+    return rl.Vector2(cx + (x if right else -x) * scale, top + y * scale)
+
+  # Mirror the entire path and keep the arrowhead counterclockwise on both sides.
+  if turn:
+    tip, a, b = point(104, 58), point(36, 12), point(36, 104)
+    rl.draw_line_ex(point(-83, 128), point(-83, 101), 36 * scale, amber)
+    start = 180 if right else 270
+    rl.draw_ring(point(-40, 101), 25 * scale, 61 * scale, start, start + 90, 24, amber)
+    rl.draw_line_ex(point(-40, 58), point(42, 58), 36 * scale, amber)
+  else:
+    for y in (12, 57, 102):
+      rl.draw_line_ex(point(-6, y), point(-6, y + 26), 6 * scale, rl.Color(255, 255, 255, 175))
+    tip, a, b = point(84, 13), point(2, 13), point(84, 89)
+    bend = point(-68, 109)
+    rl.draw_line_ex(point(-68, 128), bend, 32 * scale, amber)
+    rl.draw_circle_v(bend, 16 * scale, amber)
+    rl.draw_line_ex(bend, point(56, 39), 32 * scale, amber)
+  rl.draw_triangle(tip, a if right else b, b if right else a, amber)
+
+  title = f"{'TURN' if turn else 'MOVE'} {'RIGHT' if right else 'LEFT'} - SIGNAL"
+  if nav.distance_m < (1000 if metric else 30):
+    distance = f'{max(1, round(nav.distance_m))} m' if metric else f'{max(1, round(nav.distance_m * 3.28084))} ft'
+  else:
+    distance = distance_text(nav.distance_m, metric)
+  for text, size, y, color in ((title, 42, 160, rl.WHITE), (f'in {distance}', 34, 206, amber)):
+    size *= scale
+    measured = fonts.measure(text, FontRole.BOLD, size).width
+    size *= min(1., (width - 32 * scale) / measured)
+    x = cx - fonts.measure(text, FontRole.BOLD, size).width / 2
+    ink = fonts.vertical_ink(text, FontRole.BOLD, size)
+    fonts.draw(text, FontRole.BOLD, size, x, top + y * scale - sum(ink) / 2, color)
 
 
 class NavigationCard:
@@ -286,7 +327,7 @@ class NavigationCard:
     x, room = pill.x + 68, pill.x + pill.width - 22 - (pill.x + 68)
     distance = 'Arrived' if nav.arrived else distance_text(nav.distance_m, state.metric)
     self.fonts.draw(distance, FontRole.BOLD, 28, x, pill.y + 9, self._fade(rl.WHITE))
-    side = AUTO_TURNS.get(nav.cue) or LANE_CUES.get(nav.cue)
+    side = nav.signal_side
     line = f'Signal {side}' if side else self._lines(nav.text, room, 16, max_lines=1)[0]
     self.fonts.draw(line, FontRole.SEMI_BOLD, 16, x, pill.y + 42, self._fade(rl.Color(222, 214, 244, 255)))
     self._alpha = alpha
@@ -375,7 +416,7 @@ class NavigationCard:
     bar_center = rect.y + rect.height - (11 if compact else 21)
     eta_size = 19 if compact else 32
     bar_right = right
-    side = AUTO_TURNS.get(nav.cue) or LANE_CUES.get(nav.cue)
+    side = nav.signal_side
     if side:
       prompt = f'Turning {side} on route - signal' if nav.cue in AUTO_TURNS else f'Move {side} for route - signal to change lanes'
       self.fonts.draw(prompt, FontRole.SEMI_BOLD, eta_size, rect.x + padding, bar_center - eta_size * .6, self._fade(rl.WHITE))
