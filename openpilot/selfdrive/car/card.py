@@ -439,6 +439,11 @@ class Car(VehicleKeepalive):
         self.sm.update(0)
         if self.sm.valid['pandaStates'] and self.sm.alive['pandaStates']:
           configure_kona_factory_handoff(self.CP, self.sm['pandaStates'])
+      if self.CP.carFingerprint == HYUNDAI_CAR.KIA_SPORTAGE_5TH_GEN and config.safetyParam == 0x82E and not is_release:
+        from openpilot.starpilot.car.hyundai.aol import configure_sportage_standby
+        self.sm.update(0)
+        if self.sm.valid['pandaStates'] and self.sm.alive['pandaStates']:
+          configure_sportage_standby(self.CP, self.sm['pandaStates'])
     self.vehicle_startup.finalize_aol_configuration(self.CI)
     from openpilot.starpilot.car.hyundai.redneck_cruise import configure
     self.redneck_cruise = configure(self, subscribed_services)

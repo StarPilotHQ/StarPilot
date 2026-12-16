@@ -370,8 +370,9 @@ int safety_fwd_packet_hook(const CANPacket_t *msg) {
 #if !defined(STM32F4) && (defined(ALLOW_DEBUG) || !defined(STM32H7))
 bool safety_uses_forward_transform(const CANPacket_t *msg) {
 #ifdef ALLOW_DEBUG
-  return (current_safety_mode == SAFETY_HYUNDAI_CANFD) && hyundai_kona_ccnc_feedback &&
-         ((msg->addr == 0xEAU) || (msg->addr == 0x1CFU)) && (msg->bus == 0U);
+  return (current_safety_mode == SAFETY_HYUNDAI_CANFD) && (msg->bus == 0U) &&
+         ((hyundai_kona_ccnc_feedback && ((msg->addr == 0xEAU) || (msg->addr == 0x1CFU))) ||
+          (hyundai_sportage_standby_feedback && (msg->addr == 0xEAU)));
 #else
   (void)msg;
   return false;

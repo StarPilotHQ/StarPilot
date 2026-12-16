@@ -111,3 +111,32 @@ class TestSportageLongAol(unittest.TestCase):
       frame = self.packer.make_can_msg('TCS', bus, {'COUNTER': 7, 'DriverBraking': True})
       assert self.safety.safety_rx_hook(self.packet(frame))
       assert self.safety.aol_get_permission_mask() == 1
+
+
+  def test_standby_feedback_preserves_faults_and_yields_to_lateral_authority(self):
+    self.mode(0x182E)
+    if self.release:
+      assert not self.safety.safety_config_valid()
+      return
+    self.healthy(0x182E)
+
+    def forward(values):
+      frame = self.packer.make_can_msg('MDPS', 0, values)
+      packet = self.packet(frame)
+      packet[0].fd = 1
+      output = libsafety_py.new_CANPacket()
+      replaced = libsafety_py.ffi.new('bool *')
+      bus = self.safety.safety_fwd_output_hook(packet, output, replaced)
+      assert bytes(packet[0].data[0:24]) == frame[1]
+      return bus, replaced[0], output
+
+    bus, changed, body = forward({'COUNTER': 7})
+    assert bus == 2 and changed and body[0].data[6] == 4
+    for name in ('MDPS_LkaToiFltSta', 'MDPS_LkaFailSta', 'MDPS_LkaToiActvSta'):
+      assert forward({'COUNTER': 7, name: 1})[:2] == (2, False)
+    self.gesture(0x182E)
+    assert self.safety.aol_get_permission_mask() == 1
+    assert forward({'COUNTER': 7})[:2] == (2, False)
+    assert self.safety.safety_fwd_hook(2, 0x12A) == -1
+    self.safety.set_relay_malfunction(True)
+    assert forward({'COUNTER': 7})[:2] == (-1, False)

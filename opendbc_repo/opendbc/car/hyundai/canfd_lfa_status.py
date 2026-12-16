@@ -1,6 +1,7 @@
 import time
 
 from opendbc.car import structs
+from opendbc.car.hyundai.canfd_stock_aol import SPORTAGE_STANDBY_AOL_WORD
 from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 
@@ -16,7 +17,7 @@ def sportage_hybrid_handoff_profile(cp):
           cp.flags == (HyundaiFlags.CANFD | HyundaiFlags.HYBRID | HyundaiFlags.CANFD_CAMERA_SCC | HyundaiFlags.CANFD_ALT_BUTTONS) and
           len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hyundaiCanfd and
           (cp.pcmCruise, cp.openpilotLongitudinalControl, cp.alternativeExperience, cp.safetyConfigs[0].safetyParam) in
-          ((True, False, 0, 0x82A), (False, True, 32, 0x82E)))
+          ((True, False, 0, 0x82A), (False, True, 32, 0x82E), (False, True, 32, SPORTAGE_STANDBY_AOL_WORD)))
 
 
 def preserves_stock_lfa(cp):
