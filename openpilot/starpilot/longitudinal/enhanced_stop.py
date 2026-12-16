@@ -313,9 +313,13 @@ class EnhancedStop:
       self.reset()
       self.last_model_ns = now
       return None
-    if was_holding and speed < MODEL_SIGN_FINISH_SPEED_MPS:
-      return StopPlan(model_ns=now, speed_ceiling_mps=0., forcing=True, should_stop=True,
-                      manual_hold=True, episode_ns=self.waypoint_episode_ns)
+    if was_holding:
+      if speed < MODEL_SIGN_FINISH_SPEED_MPS:
+        return StopPlan(model_ns=now, speed_ceiling_mps=0., forcing=True, should_stop=True,
+                        manual_hold=True, episode_ns=self.waypoint_episode_ns)
+      self.reset()
+      self.last_model_ns = now
+      return StopPlan(model_ns=now)
     distance = self.waypoint_distance
     if distance is not None:
       distance = max(0., distance - speed * dt)
@@ -342,7 +346,8 @@ class EnhancedStop:
     if frame.standstill and frame.model_should_stop and not frame.lead_present:
       distance = 0.
     if distance is None:
-      return StopPlan(model_ns=now)
+      # Preserve the existing fallback until the model supplies a usable waypoint.
+      return None
     self.waypoint_distance = distance
     self.waypoint_episode_ns = self.waypoint_episode_ns or now
     near = distance <= MODEL_SIGN_FINISH_DISTANCE_M

@@ -12,7 +12,9 @@ from openpilot.starpilot.conditional_mode.stop import (
 )
 from openpilot.starpilot.lead_tracking import LeadDetector
 from openpilot.starpilot.longitudinal.enhanced_stop_hold import selected as always_hold_selected
-from openpilot.starpilot.longitudinal.enhanced_stop import EnhancedStop, StopFrame, StopPlan, vehicle_tune
+from openpilot.starpilot.longitudinal.enhanced_stop import (
+  MODEL_SIGN_FINISH_DISTANCE_M, EnhancedStop, StopFrame, StopPlan, vehicle_tune,
+)
 from openpilot.starpilot.model_geometry import road_curvature, standstill_clear_horizon, standstill_release_speed
 from openpilot.starpilot.saved_source import read_saved
 from openpilot.starpilot.longitudinal.stop_resume import StopResume
@@ -257,10 +259,17 @@ class EnhancedStopRuntime:
       kona_handoff = distance_enabled and kona_eligible(cp)
       tune = replace(vehicle_tune(str(cp.carFingerprint)), distance_control=distance_enabled and not kona_handoff,
                      distance_handoff=kona_handoff)
-      if distance_enabled and str(cp.carFingerprint) == 'HYUNDAI_IONIQ_6' and state.experimentalMode and self.offset == 0:
-        slow_point = model_slow_point(model, frame.speed_mps) if frame.sign or self.policy.waypoint_sign_ns else None
+      if self.offset == 0 and (frame.sign or self.policy.waypoint_sign_ns):
+        slow_point = model_slow_point(model, frame.speed_mps)
+        model_accel = float(model.action.desiredAcceleration)
+        # A launch can put a shallow trough immediately in front of the car.
+        # Do not establish a new stop there while the model is asking to go.
+        if (self.policy.waypoint_distance is None and slow_point is not None and
+            slow_point <= MODEL_SIGN_FINISH_DISTANCE_M and not frame.model_should_stop and
+            not model_accel < 0.):
+          slow_point = None
         frame = replace(frame, model_sign_waypoint=True, slow_point_m=slow_point,
-                        model_acceleration_mps2=float(model.action.desiredAcceleration))
+                        model_acceleration_mps2=model_accel if state.experimentalMode else 0.)
       offset_ft = self.offset
       model_stop = frame.light or (self.policy.forcing and self.policy.from_light)
       if (offset_ft == 0 and cp.carFingerprint == GM.CHEVROLET_BOLT_ACC_2022_2023 and is_bolt_euv_longitudinal(cp) and
