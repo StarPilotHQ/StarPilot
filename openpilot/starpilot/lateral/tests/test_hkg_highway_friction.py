@@ -307,3 +307,25 @@ def test_tucson_damps_small_rapid_torque_corrections_without_reversing_request()
     assert not policy.tucson_output.initialized
     assert policy.output_context(.4, 2.6, 0., 2.6, speed) == .4
     assert not policy.tucson_output.initialized
+
+
+def test_tucson_stock_camera_damps_back_and_forth_corrections_on_steady_roads():
+  flags = int(HyundaiFlags.CANFD | HyundaiFlags.CANFD_CAMERA_SCC)
+  for alpha_long in (False, True):
+    _, controller = controller_for(CAR.HYUNDAI_TUCSON_4TH_GEN, ControllerMode.STARPILOT, flags=flags,
+                                   openpilotLongitudinalControl=alpha_long, pcmCruise=not alpha_long)
+    policy = controller.starpilot_extension.policy
+    assert policy.tucson_stock_camera == (not alpha_long)
+    policy.tucson_output_active = True
+    for direction in (-1., 1.):
+      setpoint, speed = direction * .8, 24.
+      policy.future_lateral_accel = setpoint
+      settled = policy.friction_context(setpoint, 0., setpoint, speed)
+      swinging = policy.friction_context(setpoint, 0., setpoint - direction * .4, speed)
+      assert settled[0] == swinging[0]
+      assert math.isclose(swinging[1], settled[1] * (1. if alpha_long else .45))
+      policy.future_lateral_accel = direction * 2.8
+      assert policy.friction_context(setpoint, 0., 0., speed) == settled
+      policy.tucson_output_active = False
+      assert policy.friction_context(setpoint, 0., 0., speed) == settled
+      policy.tucson_output_active = True

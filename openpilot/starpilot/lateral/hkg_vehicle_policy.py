@@ -88,7 +88,11 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ioniq_5_hda1_ff = FirstOrderFilter(0.0, 0.20, self.dt, initialized=False) if hda1_camera else None
     self.ev6_ff = FirstOrderFilter(0., .16, self.dt, initialized=False) if self.ev6_hda2 else None
     self.ev6_ff_active = False
-    self.tucson_output = FirstOrderFilter(0., .23, self.dt, initialized=False) if self.profile == 'tucson_4th_gen' else None
+    self.tucson_stock_camera = (self.profile == 'tucson_4th_gen' and cp.pcmCruise and not cp.openpilotLongitudinalControl and
+                                bool(cp.flags & HyundaiFlags.CANFD_CAMERA_SCC) and not cp.flags & HyundaiFlags.CANFD_LKA_STEER_MSG)
+    tucson_time_constant = .34 if self.tucson_stock_camera else .23
+    self.tucson_output = (FirstOrderFilter(0., tucson_time_constant, self.dt, initialized=False)
+                          if self.profile == 'tucson_4th_gen' else None)
     self.tucson_output_active = False
 
   supported_cp = staticmethod(lambda cp: policy_for(cp) is not None)
@@ -228,7 +232,14 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         return threshold, 1.0
       road_speed = np.interp(speed, (4., 10.), (0., 1.))
       shallow_turn = np.interp(abs(setpoint), (.30, .85), (1., 0.))
-      return threshold, 1.0 - .45 * road_speed * shallow_turn
+      friction_scale = 1.0 - .45 * road_speed * shallow_turn
+      if self.tucson_stock_camera and self.tucson_output_active:
+        speed_weight = np.interp(speed, (13., 20., 28., 32.), (0., 1., 1., 0.))
+        demand = max(abs(setpoint), abs(self.future_lateral_accel))
+        arc_weight = np.interp(demand, (.85, 1.65), (1., 0.))
+        corrections = np.interp(abs(setpoint - measurement), (.08, .35), (0., 1.))
+        friction_scale *= 1.0 - .55 * speed_weight * arc_weight * corrections
+      return threshold, friction_scale
     if self.profile == 'kona_non_scc':
       return shaping.get_kona_non_scc_friction_threshold(speed, setpoint, jerk), 1
     if self.profile == 'kona_ev_2022':
@@ -316,6 +327,10 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
         gradual_curve = np.interp(speed, (12., 18.), (0., .85)) * np.interp(abs(jerk), (.7, 1.5), (1., 0.))
         blend = .92 * np.interp(speed, (3.5, 9.), (0., 1.)) * np.interp(demand, (.9, 1.75 + gradual_curve), (1., 0.))
+        if self.tucson_stock_camera:
+          road_weight = np.interp(speed, (13., 20., 28., 32.), (0., 1., 1., 0.))
+          arc_weight = np.interp(demand, (.85, 1.65), (1., 0.))
+          blend += road_weight * arc_weight * (1.0 - blend)
         if blend > 0. and np.isfinite(value):
           adjustment = float(np.clip(blend * (self.tucson_output.update(value) - value), -.24, .24))
           if adjustment * value > 0.:
