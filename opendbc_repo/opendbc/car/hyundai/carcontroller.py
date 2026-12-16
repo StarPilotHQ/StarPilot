@@ -385,6 +385,8 @@ class CarController(CarControllerBase):
     sys_warning, sys_state, left_lane_warning, right_lane_warning = process_hud_alert(hud_enabled, self.car_fingerprint,
                                                                                       hud_control)
 
+    factory_blended_standby = (self.blended_hdai_stock and bool(self.CP.flags & HyundaiFlags.USE_FCA) and
+                               not CC.enabled and not CC.latActive)
     if is_blended(self.CP):
       if CC.latActive:
         self.blended_disengage_frame = None
@@ -413,7 +415,7 @@ class CarController(CarControllerBase):
             self.blended_camera_sent_counter = camera_counter
         else:
           self.blended_camera_sent_counter = None
-      else:
+      elif not factory_blended_standby:
         _projection_packet_index = len(can_sends) if _projection is not None else 0
         can_sends.extend(hyundaican.create_lkas11_can_canfd_blended(
           self.packer, self.frame, self.CP, apply_torque, apply_steer_req, torque_fault, CS.lkas11,
@@ -473,7 +475,7 @@ class CarController(CarControllerBase):
                                                       legacy_scc14=self.legacy_fca11 and self.CP.carFingerprint == CAR.HYUNDAI_KONA_EV))
 
     # 20 Hz LFA MFA message
-    if self.frame % 5 == 0 and (self.CP.flags & HyundaiFlags.SEND_LFA.value or
+    if not factory_blended_standby and self.frame % 5 == 0 and (self.CP.flags & HyundaiFlags.SEND_LFA.value or
                                self.blended_longitudinal is not None and self.CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG):
       if self._ray_lfa_8byte:
         can_sends.append(hyundaican.create_ray_lfahda_mfc(self._ray_lfa_packer, CC.latActive, self._ray_lfa_icon))

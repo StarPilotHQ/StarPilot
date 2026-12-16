@@ -272,3 +272,20 @@ def test_hdai_stock_cancel_releases_steering_before_cruise_state_updates():
     assert bool(actuators.torqueOutputCan) == expect_request
     assert not steer[4] & 4  # Cancel is a neutral command, with no torque-fault indication.
     assert not {address for address, _, _ in messages} & {0x420, 0x421, 0x38D}
+
+
+def test_hdai_fca_stock_standby_leaves_steering_and_display_to_factory():
+  cp = params(release=True)
+  cp.flags |= HyundaiFlags.USE_FCA.value | HyundaiFlags.SEND_LFA.value
+  cp.alternativeExperience = 32
+  ci = CarInterface(cp)
+  command = structs.CarControl()
+  for tick in range(12):
+    feed(ci, tick)
+  _, standby = ci.apply(command.as_reader(), 1_120_000_000)
+  assert not {address for address, _, _ in standby} & {0x340, 0x364, 0x485}
+  command.latActive = True
+  command.actuators.torque = .2
+  feed(ci, 13)
+  _, steering = ci.apply(command.as_reader(), 1_130_000_000)
+  assert any(address == 0x340 and bool(data[3] & 8) for address, data, _ in steering)
