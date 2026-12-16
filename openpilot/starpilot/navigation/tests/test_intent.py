@@ -599,3 +599,38 @@ def test_auto_drive_route_turn_slows_to_holdable_speed(sm, corolla, monkeypatch)
   sm['modelV2'].orientationRate.z = [-.5] * ModelConstants.IDX_N
   sm.logMonoTime['modelV2'] = NOW - 200_000_000
   assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(14 * CV.MPH_TO_MS)
+
+
+@pytest.mark.parametrize('distance,side,corolla_car,expected', [
+  (150., 'right', True, True), (60., 'right', True, True), (151., 'right', True, False),
+  (100., 'left', True, False), (100., 'right', False, False), (100., 'end of road', True, True),
+])
+def test_signal_for_the_routed_turn_ahead_is_a_turn_signal(sm, distance, side, corolla_car, expected):
+  from openpilot.starpilot.navigation.intent import route_turn_signal
+  if side == 'end of road':
+    sm['starpilotNavigation'].navigation.instruction.maneuverType, side = side, 'right'
+  sm['starpilotNavigation'].navigation.instruction.distanceMeters = distance
+  sm['carState'].leftBlinker, sm['carState'].rightBlinker = side == 'left', side == 'right'
+  assert route_turn_signal(sm, NOW, corolla=corolla_car) == expected
+
+
+@pytest.mark.parametrize('turn_signal', [False, True])
+def test_turn_signal_needs_a_nudge_to_change_lanes(turn_signal):
+  from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+  from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy
+  cs = NS(vEgo=13., leftBlinker=False, rightBlinker=True, leftBlindspot=False, rightBlindspot=False,
+          steeringPressed=False, steeringTorque=0.)
+  helper = DesireHelper(LaneChangePolicy(auto_lane_change=True, auto_delay_s=.1))
+  started = False
+  for _ in range(40):
+    helper.update(cs, True, 0., auto_evidence=True, engaged=True, turn_signal=turn_signal)
+    started |= helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+  assert started != turn_signal
+  if turn_signal:
+    assert helper.lane_change_state == log.LaneChangeState.preLaneChange
+    for _ in range(40):
+      helper.update(cs, True, 0., auto_evidence=True, engaged=True, turn_signal=False)
+    assert helper.lane_change_state == log.LaneChangeState.preLaneChange
+    cs.steeringPressed, cs.steeringTorque = True, -100.
+    helper.update(cs, True, 0., auto_evidence=True, engaged=True, turn_signal=False)
+    assert helper.lane_change_state == log.LaneChangeState.laneChangeStarting

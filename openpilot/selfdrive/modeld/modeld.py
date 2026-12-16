@@ -63,7 +63,7 @@ from openpilot.starpilot.models.status import ModelVariant
 from openpilot.starpilot.models.startup import report_load_timeout, wait_for_chestnut_power
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
 from openpilot.starpilot.navigation import nav_head_channel
-from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal
+from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal, route_turn_signal
 from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
 from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead, supported as signal_stop_supported
 from openpilot.starpilot.navigation.signal_turn_side import SideTurn, supported as side_turn_supported
@@ -817,7 +817,8 @@ def main(demo=False):
                   openpilot_longitudinal=bool(CP.openpilotLongitudinalControl), now_mono_ns=mono_now_ns),
                 navigation_turn=signal_turn or following_route,
                 route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled,
-                                                                       corolla=navigation_turn.corolla))
+                                                                       corolla=navigation_turn.corolla),
+                turn_signal=route_turn_signal(sm, mono_now_ns, corolla=navigation_turn.corolla))
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 

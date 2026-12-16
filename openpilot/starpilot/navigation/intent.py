@@ -25,6 +25,7 @@ STEER_OVERRIDE_NS = 300_000_000
 ARM_ANGLE_DEG = 30.
 TURN_OVERRIDE_RANGE_M = 250.
 TURN_BRAKE_RANGE_M = 90.
+ROUTE_SIGNAL_RANGE_M = 150.
 LANE_OVERRIDE_RANGE_M = 1500.
 _corolla_cache: tuple = (None, False)
 
@@ -235,6 +236,18 @@ def matching_turn_signal(sm, now_ns: int, *, supported: bool, corolla: bool = Fa
   cs, instruction = sm['carState'], nav.instruction
   distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=corolla)
   return bool(turn_side(nav, instruction, cs) and within_turn_window(cs.vEgo, distance))
+
+
+def route_turn_signal(sm, now_ns: int, *, corolla: bool) -> bool:
+  """The driver's signal matches the routed turn just ahead, so it is a turn signal, not a lane change request."""
+  nav = current_instruction(sm, now_ns, corolla=True) if corolla else None
+  if nav is None:
+    return False
+  cs, instruction = sm['carState'], nav.instruction
+  direction = route_direction(instruction) if instruction.maneuverType in TURN_KINDS else 0
+  signal = -1 if cs.leftBlinker and not cs.rightBlinker else (1 if cs.rightBlinker and not cs.leftBlinker else 0)
+  distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=True)
+  return bool(direction and signal == direction and math.isfinite(distance) and 0 <= distance <= ROUTE_SIGNAL_RANGE_M)
 
 
 def in_signal_range(distance: float, v_ego: float) -> bool:

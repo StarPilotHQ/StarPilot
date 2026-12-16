@@ -22,6 +22,7 @@ class DesireHelper:
     self.desire = log.Desire.none
     self.pre_lane_change_timer = 0.0
     self.auto_signal_blocked = False
+    self.turn_signal_held = False
     self.last_signal_direction = LaneChangeDirection.none
     self.auto_status = "manualRequired"
     self.nav_direction = 0
@@ -55,13 +56,16 @@ class DesireHelper:
     return not (cs.rightBlindspot or cs.leftBlinker) and (right or not confirmed)
 
   def update(self, carstate, lateral_active, lane_change_prob, *, auto_evidence=False, engaged=False, navigation_turn=False,
-             route_turn=False, nav_request=0, now_ns=0):
+             route_turn=False, nav_request=0, now_ns=0, turn_signal=False):
     v_ego = carstate.vEgo
     starting = self.lane_change_state == LaneChangeState.laneChangeStarting
     one_blinker = carstate.leftBlinker != carstate.rightBlinker
     if not carstate.leftBlinker and not carstate.rightBlinker:
       self.lane_change_performed = False
       self.auto_signal_blocked = False
+      self.turn_signal_held = False
+    elif turn_signal:
+      self.turn_signal_held = True
     signal_direction = self.get_lane_change_direction(carstate) if one_blinker else LaneChangeDirection.none
     if self.policy.auto_lane_change and (carstate.leftBlinker or carstate.rightBlinker) and (
       not one_blinker or not lateral_active or not engaged or
@@ -82,7 +86,7 @@ class DesireHelper:
       signal_direction = LaneChangeDirection.left if nav_request < 0 else LaneChangeDirection.right
       route_turn = True
       self.auto_status = "waitingForDelay"
-    automatic = self.policy.auto_lane_change or nav
+    automatic = (self.policy.auto_lane_change and not self.turn_signal_held) or nav
 
     if cancel_nav or not self.policy.enabled or not lateral_active or below_lane_change_speed or self.lane_change_timer > LANE_CHANGE_TIME_MAX:
       self.lane_change_state = LaneChangeState.off
