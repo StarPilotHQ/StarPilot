@@ -4,8 +4,9 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from openpilot.starpilot.speed_limits.vision.dsp_signs import AcceleratedSignCore, SelectiveSignals, Startup
+from openpilot.starpilot.speed_limits.vision.dsp_signs import AcceleratedSignCore, DspSignCore, ProjectedDetector, SelectiveSignals, Startup
 from openpilot.starpilot.speed_limits.vision.model import Detection, DetectorProposal
+from openpilot.starpilot.speed_limits.vision.stop_signs import CapturedSignDetectorOutputs, CapturedStopDetectorOutputs
 from openpilot.starpilot.speed_limits.vision.traffic_signs import TrafficSignModelCore
 
 
@@ -96,3 +97,23 @@ def test_startup_retirement_closes_worker_created_after_exit():
   startup.future.set_result(worker)
   worker.close.assert_called_once()
   startup._executor.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
+
+
+def test_dsp_cores_bind_dsp_networks_without_loading_opencv_models():
+  joint, reader, face = object(), object(), object()
+  with patch('cv2.dnn.readNetFromONNX', side_effect=AssertionError('OpenCV model loaded')) as load:
+    speed = DspSignCore(joint, reader, face)
+    stop = DspSignCore(joint, None, face, speed_enabled=False)
+    verify = ProjectedDetector(joint, reader, face)
+  load.assert_not_called()
+
+  assert type(speed.net) is CapturedSignDetectorOutputs and speed.net.net is joint
+  assert speed.classifier_net is reader and speed.classifier_logits_layer == 'digit_scores'
+  assert speed._speed_face_filter.net is face and speed._stop_face_filter.net is face
+
+  assert type(stop.net) is CapturedStopDetectorOutputs and stop.net.net is joint
+  assert stop.classifier_net is None and stop.classifier_logits_layer is None
+  assert stop._speed_face_filter is None and stop._stop_face_filter.net is face
+
+  assert verify.net is joint and verify.classifier_net is reader
+  assert verify.classifier_logits_layer == 'digit_scores' and verify._speed_face_filter.net is face
