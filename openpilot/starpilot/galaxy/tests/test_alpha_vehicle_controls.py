@@ -41,6 +41,7 @@ def test_alpha_current_supported_config_stays_visible_and_can_enable_then_disabl
       for expected in ('On', 'Off'):
         page, index = alpha_row(gateway)
         assert page['rows'][index]['available']
+        assert page['rows'][index]['level'] == 'simple'
         intent = gateway.preview(page['view'], index, 0, 'session', b'generation', value=expected)
         assert intent['proposed'] == expected
         assert 'Emergency Braking' in intent['question']
