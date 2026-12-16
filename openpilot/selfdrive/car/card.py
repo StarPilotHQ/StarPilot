@@ -467,7 +467,7 @@ class Car(VehicleKeepalive):
       aol_configuration(self)
     self.aol_transport_feedback = TransportPauseFeedback(self.CP) if self.aol_replay else None
     if isinstance(self.CI, GMInterface) and self.CI.CC is not None and self.CI.CC.volt_sng_plan_input is not None:
-      self.CI.CC.volt_sng_plan_input.boottime = self.volt_startup_keepalive()
+      self.CI.CC.volt_sng_plan_input.boottime = self.volt_startup_keepalive() or self.CI.CS.steering_authority.enabled
 
     # Reserve optional transport from finalized capability, not saved admission.
     self.slc_transport_available = slc_transport_capable(self.CP, os.environ)

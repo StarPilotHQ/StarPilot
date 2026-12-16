@@ -590,6 +590,27 @@ class TestVoltAscmPedalProfiles(unittest.TestCase):
 
 
 class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
+  def test_ascm_pedal_resume_uses_the_controller_clock(self):
+    from unittest.mock import patch
+    from openpilot.starpilot.controller_extensions import configure_controller
+    from openpilot.starpilot.vehicle_preferences import VehicleStartupPreferences
+
+    for radar in (False, True):
+      ci = CarInterface(volt_ascm_pedal_params(be=False, radar=radar))
+      VehicleStartupPreferences(volt_sng=True).configure_controller(ci)
+      with patch('openpilot.starpilot.controller_extensions.messaging.SubMaster'):
+        configure_controller(ci, None)
+      resume = ci.CC.volt_sng_plan_input
+      self.assertEqual(ci.CS.steering_authority.enabled, radar)
+      self.assertEqual(resume.boottime, radar)
+      resume.sm['longitudinalPlan'].shouldStop = False
+      with patch.object(resume.freshness, 'current', return_value=True), \
+           patch('openpilot.starpilot.controller_extensions.time.CLOCK_BOOTTIME', 7, create=True), \
+           patch('openpilot.starpilot.controller_extensions.time.clock_gettime_ns', return_value=3_000_000_000), \
+           patch('openpilot.starpilot.controller_extensions.time.monotonic_ns', return_value=2_000_000_000):
+        self.assertTrue(resume.update(3_000_000_000 if radar else 2_000_000_000))
+        self.assertFalse(resume.update(2_000_000_000 if radar else 3_000_000_000))
+
   def test_actual_parser_launch_preserves_physical_standstill_bypass(self):
     from opendbc.can import CANPacker
     from opendbc.car import Bus
