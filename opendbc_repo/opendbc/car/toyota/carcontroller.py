@@ -487,8 +487,12 @@ class CarController(CarControllerBase):
           self.permit_braking, net_acceleration_request_min, stopping, long_active, CS.out.vEgo, lead)
         if pedal_owner:
           pcm_accel_cmd = dom_defaults.limit_interceptor_pcm_accel(pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo)
-          pcm_accel_cmd = dom_defaults.limit_interceptor_stopping_accel(
+          stop_accel_cmd = dom_defaults.limit_interceptor_stopping_accel(
             pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, hud_control.leadVisible)
+          if self.avalon_pedal_ramp and long_active and stopping and not CS.out.standstill and actuators.accel < -1.2:
+            # Keep an active low-speed stop request when the comfort floor would release braking early.
+            stop_accel_cmd = min(stop_accel_cmd, max(pcm_accel_cmd, actuators.accel))
+          pcm_accel_cmd = stop_accel_cmd
         else:
           pcm_accel_cmd = prius_longitudinal.limit_no_lead_cruise_sign_flip(
             pcm_accel_cmd, actuators.accel, stopping, CS.out.vEgo, CS.out.cruiseState.speed, hud_control.leadVisible)
