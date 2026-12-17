@@ -8,6 +8,12 @@ presence, pedal calibration capture) and the host radar config runtime can never
 def install(card, cp_bytes, preferences):
   if card.CP.brand == 'tesla' and card.CP.carFingerprint == 'TESLA_MODEL_S_PREAP':
     card._tesla_preap_cp_frozen = False  # frozen at the first frame, once Car.__init__ has finished
+    try:  # no flash reads in the 100 Hz loop: load lazily imported modules now, keep the wheel mapping cached
+      from openpilot.starpilot.car.tesla import preap_card_io
+      preap_card_io.preimport()
+      preap_card_io.start_warmer(card.params)
+    except Exception:
+      pass
   from openpilot.starpilot.car.tesla.pedal_startup import install as install_pedal
   from openpilot.starpilot.car.tesla.radar_context import install_startup_context
   from openpilot.starpilot.car.tesla.radar_donor_runtime import install as install_radar_runtime
