@@ -109,13 +109,15 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                 local_access=None, tmux_live=None, starport_logs=None, starport_log_sender=None, log_relay_stager=None, hotspot=None, toyota_tools=None,
                 replay_client=None, replay_root=None,
                 spotify_setup=None, companion=None, phone_location=None, phone_offload=None, reverse_proxy=None, local_hostnames=None, sound_preview=None,
-                live_camera=None, replay_channel=None):
+                live_camera=None, replay_channel=None, phone_update=None):
   from openpilot.starpilot.galaxy.local_hostnames import LocalHostnames
   hostname_source = local_hostnames if local_hostnames is not None else LocalHostnames(clock=clock)
   from openpilot.starpilot.galaxy.companion import CompanionRegistry, APK_PATH
   from openpilot.starpilot.gps.phone import PhoneGpsPublisher
   from openpilot.starpilot.galaxy.phone_offload import PhoneOffloadSettings
   companion_source = companion if companion is not None else CompanionRegistry()
+  from openpilot.starpilot.software.phone_source import PhoneUpdateSource
+  phone_update_source = phone_update if phone_update is not None else PhoneUpdateSource()
   if training_results is None:
     from openpilot.common.params import Params
     training_results = FlmTrainingResults(params=Params())
@@ -1919,7 +1921,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         if self.require_session():
           self.json(404, {'error': 'Not found'})
         return
-      if path not in ('/api/companion/uplink', '/api/companion/settings', '/api/companion/location', '/api/companion/offload',
+      if path not in ('/api/companion/uplink', '/api/companion/update-source', '/api/companion/settings', '/api/companion/location', '/api/companion/offload',
                       '/api/connect/proxy', '/api/connect/provider', '/api/auth/login', '/api/auth/logout',
                       '/api/settings/preview', '/api/settings/confirm', '/api/settings/mode',
                       '/api/settings/recovery/preview', '/api/settings/recovery/confirm',
@@ -2111,6 +2113,23 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(400, {'error': str(error)})
         except OSError:
           self.json(503, {'error': 'Detector offload unavailable'})
+        return
+      if path == '/api/companion/update-source':
+        if getattr(self.server, 'remote_transport', False) or not self.direct_local():
+          self.json(403, {'error': 'Phone updates require a direct local connection'})
+          return
+        try:
+          result = phone_update_source.heartbeat(payload, self.client_address[0], parked=bool(configuration_allowed()))
+        except PermissionError as error:
+          self.json(409, {'error': str(error)})
+        except FileExistsError as error:
+          self.json(409, {'error': str(error)})
+        except ValueError as error:
+          self.json(400, {'error': str(error)})
+        except OSError:
+          self.json(503, {'error': 'Phone updates unavailable'})
+        else:
+          self.json(200, result)
         return
       if path in ('/api/companion/uplink', '/api/companion/settings'):
         if getattr(self.server, 'remote_transport', False) or not self.direct_local():

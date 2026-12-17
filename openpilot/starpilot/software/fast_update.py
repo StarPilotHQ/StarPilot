@@ -8,6 +8,7 @@ import signal
 import tempfile
 
 from openpilot.starpilot.galaxy.companion import phone_uplink_active
+from openpilot.starpilot.software.phone_source import proxy_environment
 from openpilot.starpilot.software.history import MAX_COMMITS
 from openpilot.starpilot.software.update_sources import official_origin, update_is_forward, update_source
 
@@ -99,6 +100,7 @@ def run(command, cwd, progress=None, *, timeout=None, download=False, cancelled=
   if downloading and phone_uplink_active():
     raise FastUpdateError('Software downloads are disabled on the phone uplink')
   environment = dict(os.environ, GIT_LFS_SKIP_SMUDGE='1', GIT_TERMINAL_PROMPT='0', GIT_ASKPASS='/bin/false', SSH_ASKPASS='/bin/false')
+  environment.update(proxy_environment())
   if timeout is None:
     timeout = 12 if "ls-remote" in command else 120 if "fetch" in command or "reset" in command or "checkout" in command else 30
   output = bytearray()
