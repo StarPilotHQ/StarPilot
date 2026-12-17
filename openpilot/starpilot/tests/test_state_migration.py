@@ -145,6 +145,21 @@ class TestStateMigration(unittest.TestCase):
     prepare_manager_start(self.params, self.storage, auto_migrate=True)
     self.assertEqual(set((self.storage / 'snapshots').iterdir()), set(snapshots))
 
+  def test_initialized_unknown_keys_and_stale_vehicle_cache_retire_together(self):
+    prepare_manager_start(self.params, self.storage)
+    self.params.put('AlwaysOnLateral', True, block=True)
+    self.raw('UnportedFeature', b'0')
+    self.raw('CarParamsPersistent', b'cache from another branch')
+    before = {entry.name: entry.read_bytes() for entry in self.namespace.iterdir()}
+    prepare_manager_start(self.params, self.storage, auto_migrate=True)
+    self.assertEqual({entry.name: entry.read_bytes() for entry in self.namespace.iterdir()}, {'AlwaysOnLateral': b'1'})
+    snapshot, = (self.storage / 'snapshots').iterdir()
+    self.assertEqual(load_snapshot(snapshot), before)
+    receipt = json.loads((snapshot / 'migration.json').read_bytes())
+    self.assertEqual(set(receipt['actions']), {'UnportedFeature', 'CarParamsPersistent'})
+    self.assertEqual(receipt['status'], 'migrated')
+    prepare_manager_start(self.params, self.storage, dry_run=True)
+
   def test_initialized_unknown_retirement_fails_before_deletion(self):
     prepare_manager_start(self.params, self.storage)
     self.params.put('AlwaysOnLateral', True, block=True)
