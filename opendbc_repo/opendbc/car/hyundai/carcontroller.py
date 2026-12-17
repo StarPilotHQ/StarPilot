@@ -30,6 +30,7 @@ from opendbc.car.hyundai.ioniq6_bsm import BlindspotStatus
 from opendbc.car.hyundai.canfd_dash_icons import CanFDDashIcons
 from opendbc.car.hyundai.canfd_lfa_status import preserves_stock_lfa
 from opendbc.car.hyundai.blended_stock_aol import qualified as qualified_blended_stock_aol
+from opendbc.car.hyundai.blended_stock_aol import qualified_alpha as qualified_blended_alpha
 from opendbc.car.hyundai.classic_scc_aol import qualified as qualified_classic_stock_aol
 from opendbc.car.hyundai.classic_long_aol import AOL_EXPERIENCE, qualified as qualified_classic_long_aol
 from opendbc.car.hyundai.canfd_stock_aol import qualified as qualified_canfd_stock_aol, qualified_long as qualified_canfd_long_aol
@@ -143,6 +144,8 @@ class CarController(CarControllerBase):
     self.software_cruise_command_ns = 0
     self.cancel_counter = 0
     self.blended_hdai_stock = qualified_blended_stock_aol(CP) and not CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG
+    self.blended_hdai_alpha_fca = (bool(CP.flags & HyundaiFlags.USE_FCA) and
+                                  not CP.flags & HyundaiFlags.CANFD_LKA_STEER_MSG and qualified_blended_alpha(CP))
     self.blended_stock_cancel_pending = False
     self.blended_longitudinal = None
     self.blended_previous_lateral = False
@@ -385,8 +388,8 @@ class CarController(CarControllerBase):
     sys_warning, sys_state, left_lane_warning, right_lane_warning = process_hud_alert(hud_enabled, self.car_fingerprint,
                                                                                       hud_control)
 
-    factory_blended_standby = (self.blended_hdai_stock and bool(self.CP.flags & HyundaiFlags.USE_FCA) and
-                               not CC.enabled and not CC.latActive)
+    hdai_fca = (self.blended_hdai_stock and bool(self.CP.flags & HyundaiFlags.USE_FCA)) or self.blended_hdai_alpha_fca
+    factory_blended_standby = hdai_fca and not CC.enabled and not CC.latActive
     if is_blended(self.CP):
       if CC.latActive:
         self.blended_disengage_frame = None
