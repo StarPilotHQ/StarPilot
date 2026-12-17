@@ -491,7 +491,7 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.context.value = AuthorityContext(True, None, None)
     self.params.put_bool(MASTER, True, block=True)
     for page_name, label, key, values in (
-      ("sounds", "Immediate Warning", "WarningImmediateVolume", ("40", "Auto")),
+      ("sounds", "Immediate Warning", "WarningImmediateVolume", ("0", "40", "Auto")),
       ("display", "Parked Brightness", "ScreenBrightness", ("42", "Auto")),
     ):
       for value in values:
@@ -505,7 +505,7 @@ class SettingsGatewayTest(SettingsGatewayFixture):
         self.assertEqual(saved.value, AUTO if value == "Auto" else int(value))
     page = self.page("sounds")
     index = next(i for i, row in enumerate(page["rows"]) if row["label"] == "Immediate Warning")
-    for value in ("20", "42", "105", "nan"):
+    for value in ("-5", "42", "105", "nan"):
       with self.assertRaises(SettingsChanged):
         self.gateway.preview(page["view"], index, 0, self.session, self.generation, value=value)
 
@@ -518,10 +518,10 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     warning = next(i for i, row in enumerate(sounds["rows"]) if row["label"] == "Immediate Warning")
     self.assertEqual(sounds["rows"][warning]["value"], "Auto")
     preview = self.gateway.preview(sounds["view"], warning, 1, self.session, self.generation)
-    self.assertEqual(preview["proposed"], "25%")
+    self.assertEqual(preview["proposed"], "0%")
     self.assertEqual(read_volume(self.params, "WarningImmediateVolume").value, AUTO)
     self.assertTrue(self.gateway.confirm(preview["intent"], self.session, self.generation))
-    self.assertEqual(read_volume(self.params, "WarningImmediateVolume").value, 25)
+    self.assertEqual(read_volume(self.params, "WarningImmediateVolume").value, 0)
     with self.assertRaises(SettingsChanged):
       self.gateway.confirm(preview["intent"], self.session, self.generation)
 
@@ -1553,12 +1553,12 @@ class SettingsHttpTest(SettingsHttpFixture):
     status, preview, _ = self.request("/api/settings/preview", cookie=cookie,
       payload={"view": page["view"], "row": warning, "direction": 1})
     self.assertEqual(status, 200)
-    self.assertEqual(preview["proposed"], "25%")
+    self.assertEqual(preview["proposed"], "0%")
     self.assertIsNone(self.params.get("WarningImmediateVolume"))
     self.assertEqual(self.request("/api/settings/confirm", cookie=cookie,
                                   payload={"intent": preview["intent"], "confirmed": True})[:2],
                      (200, {"saved": True}))
-    self.assertEqual(self.params.get("WarningImmediateVolume"), 25)
+    self.assertEqual(self.params.get("WarningImmediateVolume"), 0)
 
     status, page, _ = self.request("/api/settings/pages/display", cookie=cookie)
     self.assertEqual(status, 200)

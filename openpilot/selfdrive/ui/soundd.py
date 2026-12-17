@@ -104,6 +104,7 @@ class Soundd:
     self.ramp_start_time = 0.
 
     self.selfdrive_timeout_alert = False
+    self.warning_mute_allowed = False
     self.pending_stop = False
     self.pending_stream_status = None
     self.stream_status_count = 0
@@ -165,7 +166,11 @@ class Soundd:
   def alert_volume_key(self, alert):
     if alert == AudibleAlert.engage or (alert == AudibleAlert.disengage and self.chime_volume in self.explicit_chime_volumes):
       return self.chime_volume
-    return ALERT_VOLUME_KEYS.get(alert)
+    key = ALERT_VOLUME_KEYS.get(alert)
+    if (alert in (AudibleAlert.warningSoft, AudibleAlert.warningImmediate) and key is not None and
+        self.saved_volumes.get(key) == 0 and not self.warning_mute_allowed):
+      return None
+    return key
 
   def _refresh_car_fingerprint(self) -> None:
     if getattr(self, "_cp_checked", False) or not hasattr(self, "axis_alerts"):
@@ -256,7 +261,11 @@ class Soundd:
 
   def get_audible_alert(self, sm):
     if sm.updated['selfdriveState']:
-      new_alert = sm['selfdriveState'].alertSound.raw
+      self.selfdrive_timeout_alert = False
+      state = sm['selfdriveState']
+      new_alert = state.alertSound.raw
+      if new_alert in (AudibleAlert.warningSoft, AudibleAlert.warningImmediate):
+        self.warning_mute_allowed = state.alertType.endswith('/softDisable')
       now_ns = time.monotonic_ns()
       new_alert = self.axis_alerts.update(sm, new_alert, now_ns)
       if self.axis_alerts.chime_volume != ACC_ENGAGE_VOLUME:
@@ -264,6 +273,7 @@ class Soundd:
       else:
         self.update_alert(new_alert)
     elif check_selfdrive_timeout_alert(sm):
+      self.warning_mute_allowed = False
       self.update_alert(AudibleAlert.warningImmediate)
       self.selfdrive_timeout_alert = True
     elif self.selfdrive_timeout_alert:
@@ -332,7 +342,9 @@ class Soundd:
         if self.native_audio is not None:
           self.native_audio.sync_owner()
           self.native_audio.report_underflow_timing()
-        alert_tap.capture(self)
+        warning_key = (self.alert_volume_key(self.current_alert)
+                       if self.current_alert in (AudibleAlert.warningSoft, AudibleAlert.warningImmediate) else None)
+        alert_tap.capture(self, muted=warning_key is not None and self.saved_volumes.get(warning_key) == 0)
         self.log_pending_stream_status(stream)
         self.refresh_saved_volumes(time.monotonic())
         self.refresh_comma_speaker_mute(time.monotonic(), alert_tap)

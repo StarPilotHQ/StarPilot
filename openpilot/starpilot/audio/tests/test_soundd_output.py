@@ -194,3 +194,47 @@ def test_comma_speaker_mute_silences_output_while_advancing_cursor_and_native_ga
   daemon.update_alert(soundd.AudibleAlert.disengage, chime_volume="AolEngageVolume")
   native.publish_command()
   assert commands[-1][4] == 0.65
+
+  class WarningState:
+    updated = {"selfdriveState": True}
+    logMonoTime = {}
+    valid = {"selfdriveState": True}
+    alive = {"selfdriveState": True}
+
+    def __init__(self, alert, alert_type):
+      self.state = NS(alertSound=NS(raw=alert), alertType=alert_type)
+
+    def __getitem__(self, service):
+      return self.state
+
+  immediate = soundd.AudibleAlert.warningImmediate
+  soft = soundd.AudibleAlert.warningSoft
+  for alert, key in ((immediate, "WarningImmediateVolume"), (soft, "WarningSoftVolume")):
+    daemon.saved_volumes[key] = 0
+    daemon.get_audible_alert(WarningState(alert, "espActive/softDisable"))
+    daemon.update_critical_sound(daemon.ramp_start_time + soundd.ALERT_MAX_TIME)
+    assert daemon.current_volume == soundd.MAX_VOLUME
+    assert not np.any(daemon.get_sound_data(2048))
+    tap.cursor = 0
+    sent.clear()
+    with patch.object(tap, "sock", NS(send=sent.append)):
+      tap.capture(daemon, muted=daemon.saved_volumes.get(daemon.alert_volume_key(alert)) == 0)
+    assert not sent and tap.cursor == daemon.current_sound_frame
+    native.publish_command()
+    assert commands[-1][4] == 0.0
+
+  with patch.object(soundd, "check_selfdrive_timeout_alert", return_value=True):
+    daemon.get_audible_alert(NS(updated={"selfdriveState": False}))
+  assert daemon.current_alert == immediate and daemon.alert_volume_key(immediate) is None
+  assert np.any(daemon.get_sound_data(2048))
+  native.publish_command()
+  assert commands[-1][4] > 0.0
+
+  for alert, alert_type in ((immediate, "controlsMismatch/immediateDisable"),
+                            (immediate, "driverDistracted3/permanent"), (soft, "fcw/permanent")):
+    daemon.get_audible_alert(WarningState(alert, alert_type))
+    assert daemon.alert_volume_key(alert) is None
+    assert np.any(daemon.get_sound_data(2048))
+
+  daemon.get_audible_alert(WarningState(immediate, "espDisabled/softDisable"))
+  assert not np.any(daemon.get_sound_data(2048))
