@@ -325,6 +325,9 @@ def test_pairing_source_is_minted_only_for_authenticated_parked_session_and_revo
   assert code == 200 and result == {'pairing': True, 'seconds': 180}
   source = next(kwargs['source'] for command, kwargs in client.calls if command == 'prepare_pairing')
   assert source not in json.dumps(result) and client.verifier.valid(source)
+  assert request('POST', '/api/starport/pairing', '{"target": "phone"}', cookie=cookie, content_type='application/json')[0] == 400
+  assert request('POST', '/api/starport/pairing', '{"target": "car"}', cookie=cookie, content_type='application/json')[0] == 200
+  assert [kwargs.get('target') for command, kwargs in client.calls if command == 'prepare_pairing'][-1] == 'car'
   assert request('POST', '/api/auth/logout', '{}', cookie=cookie, content_type='application/json')[0] == 200
   assert not client.verifier.valid(source)
 

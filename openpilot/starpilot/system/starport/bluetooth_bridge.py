@@ -271,7 +271,7 @@ class SharedBluetoothOwner(BluetoothOwner):
         raise
       return False
 
-  def acquire_phone_role(self, session: tuple, phone: PhoneProfile, *, seconds: float = 180.0) -> PhoneRoleLease:
+  def acquire_phone_role(self, session: tuple, phone: PhoneProfile, *, seconds: float = 180.0, phone_class: bool = False) -> PhoneRoleLease:
     if not session or not 0 < seconds <= 180:
       raise ValueError('Invalid phone-role session or duration')
     process_lock = self._process_lock()
@@ -300,14 +300,13 @@ class SharedBluetoothOwner(BluetoothOwner):
                                  live=lambda: self.parked() and self.session_valid(session),
                                  clock=self.clock, deadline=deadline)
       try:
-        self._journal(path, sender, pairable, discoverable)
+        self._journal(path, sender, pairable, discoverable, int(props.get('Class', 0)) if phone_class else None)
         changed = True
         close_agent = client.register_incoming_agent(incoming, sender)
         client.set_pairing_visibility(path, pairable=True, discoverable=True)
         if not self.parked() or not self.session_valid(session):
           raise BluetoothRejected('Phone-role pairing admission changed')
-        # Class-of-device requires a separate crash-recovery journal before enabling.
-        phone.acquire(phone_class=False)
+        phone.acquire(phone_class=phone_class)
         if not self.parked() or not self.session_valid(session):
           raise BluetoothRejected('Phone-role pairing admission changed')
         current_path, _, current_sender = client.adapter_identity()
@@ -859,11 +858,11 @@ class LeaseAwarePhone:
       self.lease = self.owner.acquire_projection_role(receiver, self.phone, enabled=self.enabled,
                                                        selected_receiver=self.selected_receiver, phone_class=phone_class)
 
-  def acquire_pairing(self) -> None:
+  def acquire_pairing(self, phone_class: bool = False) -> None:
     if self.lease is None:
       if self.session is None:
         raise BluetoothAdmissionError('Current pairing authorization required')
-      self.lease = self.owner.acquire_phone_role(self.session, self.phone)
+      self.lease = self.owner.acquire_phone_role(self.session, self.phone, phone_class=phone_class)
 
   def _require_lease(self):
     self.owner.maintain_phone_role()

@@ -422,6 +422,22 @@ def test_projection_phone_class_is_journaled_and_restored_after_a_crash(tmp_path
   second.close()
 
 
+def test_pairing_window_phone_class_is_journaled_and_restored_after_a_crash(tmp_path):
+  state = {'parked': True, 'session': ('galaxy', '42')}
+  bluez = FakeBlueZ()
+  bluez.props['Class'] = 0x240414
+  phone = Mock()
+  first = owner(tmp_path, state, bluez)
+  lease = first.acquire_phone_role(state['session'], phone, phone_class=True)
+  phone.acquire.assert_called_once_with(phone_class=True)
+  lease.process_lock.close()
+  second = owner(tmp_path, state, bluez)
+  second.set_class = Mock(return_value=True)
+  assert second.recover_phone_role() is True
+  second.set_class.assert_called_once_with(4, 5)
+  second.close()
+
+
 def test_projection_without_phone_class_keeps_the_old_journal(tmp_path):
   state = {'parked': True, 'session': ('galaxy', '42')}
   bluez = FakeBlueZ()

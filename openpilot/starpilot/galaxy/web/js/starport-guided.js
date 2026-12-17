@@ -7,8 +7,8 @@ export const RESTART_DETAIL = "Unplug it for 10 seconds, plug it back in and kee
 export const HANGUP_NOTICE_AT = 6
 
 // Adapter setup may require connecting the companion car first.
-export const BLUETOOTH_FIRST = /connect your paired car in galaxy bluetooth first/i
-export const BLUETOOTH_HINT = { text: "Connect your car in Bluetooth first, then come back and tap Connect.", href: "#/bluetooth", label: "Open Bluetooth" }
+export const BLUETOOTH_FIRST = /^pair your car too/i
+export const BLUETOOTH_HINT = { text: "Open your car’s Bluetooth pairing screen, then tap Pair car.", label: "Pair car" }
 
 const CHOICES = [
   { key: "builtin", title: "Built-in wireless", detail: "Your car has wireless Android Auto.", icon: "car-front" },
@@ -133,7 +133,7 @@ export function guidedState({ setup = null, runtime = null, selected = null, rec
   }
   if (setupDone && !editing) {
     // A finished setup shows nothing, except a refusal that is the one thing to act on.
-    return hint ? { ...base, show: true, phase: "bluetooth", title: "Your car needs to be connected in Bluetooth first", detail: hint.text, hint } : base
+    return hint ? { ...base, show: true, phase: "bluetooth", title: "Your car needs to be paired too", detail: hint.text, hint } : base
   }
   if (!installed) {
     return { ...base, show: true, phase: "package", title: "Add your Android Auto package",
@@ -159,7 +159,7 @@ export function guidedState({ setup = null, runtime = null, selected = null, rec
 export const StarPortGuidedSetup = {
   props: { state: { type: Object, required: true }, busy: { type: Boolean, default: false },
     choicesDisabled: { type: Boolean, default: false } },
-  emits: ["choose-type", "choose-adapter", "choose-app", "use-car", "reset-handshake", "continue-ladder", "dismiss-suggestion", "done"],
+  emits: ["choose-type", "choose-adapter", "choose-app", "use-car", "reset-handshake", "continue-ladder", "dismiss-suggestion", "pair-car", "done"],
   template: `
     <section class="gx-card gx-guided" :data-phase="state.phase" aria-label="Guided StarPort setup">
       <ol class="gx-guided__steps" aria-label="Setup progress">
@@ -220,7 +220,7 @@ export const StarPortGuidedSetup = {
 
       <div v-if="state.hint" class="gx-guided__callout" role="status">
         <span>{{ state.hint.text }}</span>
-        <a class="gx-btn gx-btn--tonal" :href="state.hint.href">{{ state.hint.label }}</a>
+        <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="$emit('pair-car')">{{ state.hint.label }}</button>
       </div>
 
       <div v-if="state.progress.length" class="gx-guided__section">

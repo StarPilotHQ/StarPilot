@@ -169,7 +169,7 @@ def handle(supervisor: Supervisor, request: dict[str, Any], verifier: StarPortSo
   elif command == "set_car_profile":
     supervisor.set_car_profile(str(request.get("profile", "")))
   elif command == "prepare_pairing":
-    supervisor.prepare_pairing()
+    supervisor.prepare_pairing(target=str(request.get("target", "receiver")))
   elif command == "pairing_status":
     return {"pairing": supervisor.pairing_status()}
   elif command == "pair_device":

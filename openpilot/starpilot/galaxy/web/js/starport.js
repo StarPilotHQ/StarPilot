@@ -99,6 +99,12 @@ const PAIR_UI = `
                 <span class="gx-starport-row__text"><strong>Adapter</strong><small>{{ selected ? selected.name : 'Put it in pairing mode, then tap Find adapter.' }}</small></span>
                 <span class="gx-starport-pill" :class="selected ? 'gx-starport-pill--ready' : ''">{{ selected ? 'Paired' : 'Not paired' }}</span>
               </li>
+              <li v-if="selected" class="gx-starport-row">
+                <i class="bi bi-car-front" aria-hidden="true"></i>
+                <span class="gx-starport-row__text"><strong>Car (optional)</strong><small>{{ runtime?.companion_name || 'Only if your car keeps its own screen: open its Bluetooth pairing screen, then tap Pair car.' }}</small></span>
+                <span v-if="runtime?.companion_name" class="gx-starport-pill gx-starport-pill--ready">Paired</span>
+                <button v-else-if="!pairing?.active" type="button" class="gx-btn gx-btn--tonal" :disabled="!setup.parked || linked || pairWhenReady || !!pairingReason" @click="beginPairing('car')">Pair car</button>
+              </li>
             </ol>
             <GxNotice v-if="!pairing?.active && runtime?.pairing_note" tone="warn">{{ runtime.pairing_note }}</GxNotice>
             <ul v-if="!pairing?.active && receivers.length" class="gx-starport-list" aria-label="Paired cars">
@@ -111,7 +117,7 @@ const PAIR_UI = `
             </ul>
             <p v-else-if="!pairing?.active && selected" class="gx-starport-row"><i class="bi bi-car-front" aria-hidden="true"></i><span class="gx-starport-row__text"><strong>{{ selected.name }}</strong><small>Used for Android Auto</small></span></p>
             <p v-if="!pairing?.active && endReason === 'canceled'" class="gx-note" role="status">Pairing canceled. Start again when your {{ deviceWord }} is ready.</p>
-            <p v-else-if="!pairing?.active && endReason" class="gx-note" role="status">The pairing window ended without choosing a {{ deviceWord }}. Try again when your {{ adapterSetup ? 'adapter is in pairing mode' : 'car’s pairing screen is open' }}.</p>
+            <p v-else-if="!pairing?.active && endReason" class="gx-note" role="status">The pairing window ended without choosing a {{ deviceWord }}. Try again when your {{ deviceWord === 'adapter' ? 'adapter is in pairing mode' : 'car’s pairing screen is open' }}.</p>
             <ol v-if="showPairSteps" class="gx-starport-list" aria-label="Pairing progress">
               <li v-for="step in pairSteps" :key="step.label" class="gx-starport-row" :class="'gx-starport-row--' + step.status" :aria-current="step.status === 'active' ? 'step' : undefined">
                 <i v-if="step.status === 'done'" class="bi bi-check-circle-fill gx-starport-ok" aria-hidden="true"></i>
@@ -127,7 +133,7 @@ const PAIR_UI = `
             <p v-if="['paired', 'connected'].includes(pairing?.state)" role="status"><i class="bi bi-check-circle-fill gx-starport-ok"></i> {{ pairing.receiver?.name || 'Device' }} {{ pairing.state === 'connected' ? 'connected' : 'paired' }}.</p>
             <GxNotice tone="danger" v-if="pairing?.error">{{ pairing.error }}</GxNotice>
             <ul v-if="pairing?.active && !deviceChosen" class="gx-starport-list" aria-label="Nearby devices">
-              <li v-if="!pairing.devices?.length && waitingForCar" class="gx-starport-row gx-note" role="status"><span class="gx-spinner" aria-hidden="true"></span>Nothing found yet. {{ adapterSetup ? 'Keep your adapter in pairing mode.' : 'Keep your car’s pairing screen open.' }}</li>
+              <li v-if="!pairing.devices?.length && waitingForCar" class="gx-starport-row gx-note" role="status"><span class="gx-spinner" aria-hidden="true"></span>Nothing found yet. {{ deviceWord === 'adapter' ? 'Keep your adapter in pairing mode.' : 'Keep your car’s pairing screen open.' }}</li>
               <li v-for="device in pairing.devices || []" :key="device.address" class="gx-starport-row">
                 <i :class="device.starport ? 'bi bi-car-front' : 'bi bi-bluetooth'" aria-hidden="true"></i>
                 <span class="gx-starport-row__text"><strong>{{ device.name }}</strong><small>{{ device.starport ? 'StarPort ready' : 'Bluetooth device' }} · {{ device.connected ? 'Connected' : device.paired ? 'Paired before' : 'Nearby' }}</small></span>
@@ -141,7 +147,7 @@ const PAIR_UI = `
                 pairing.prompt.kind === 'authorization' ? 'Allow this ' + deviceWord + ' to pair?' : 'Enter this code in your ' + deviceWord + '.' }}</p>
               <strong v-if="pairing.prompt.value" class="gx-starport-prompt__code">{{ pairing.prompt.value }}</strong>
               <input v-if="['pin','passkey'].includes(pairing.prompt.kind)" class="gx-field" type="text" maxlength="16" autocomplete="off"
-                :inputmode="pairing.prompt.kind === 'passkey' ? 'numeric' : 'text'" :aria-label="pairing.prompt.kind === 'pin' ? (adapterSetup ? 'Adapter' : 'Car') + ' PIN' : (adapterSetup ? 'Adapter' : 'Car') + ' passkey'" v-model="pairValue" />
+                :inputmode="pairing.prompt.kind === 'passkey' ? 'numeric' : 'text'" :aria-label="(deviceWord === 'adapter' ? 'Adapter' : 'Car') + (pairing.prompt.kind === 'pin' ? ' PIN' : ' passkey')" v-model="pairValue" />
               <div v-if="!pairing.prompt.displayOnly" class="gx-driving__actions gx-actions">
                 <button class="gx-btn gx-btn--tonal" @click="respond(false)">Reject</button>
                 <button class="gx-btn" :disabled="!canRespond" @click="respond(true)">{{ pairing.prompt.kind === 'pin' ? 'Send PIN' : pairing.prompt.kind === 'passkey' ? 'Send Passkey' : 'Confirm' }}</button></div>
@@ -156,7 +162,7 @@ const PAIR_UI = `
               <ul>
                 <li><strong>Keep this page open while pairing</strong> so the car’s PIN or code doesn’t time out.</li>
                 <li><strong>Cars with built-in wireless Android Auto:</strong> open the car’s phone pairing screen, then tap <strong>Find car</strong> above. Choose your car, then confirm the code on both screens.</li>
-                <li><strong>Wireless adapter</strong> (AAWireless or Motorola MA1): choose Wireless adapter above, put the adapter in pairing mode and pair it here Your car doesn’t need to be paired. Adapter names often look like AndroidAuto-XXXX.</li>
+                <li><strong>Wireless adapter</strong> (AAWireless or Motorola MA1): choose Wireless adapter above, put the adapter in pairing mode and pair it here. Adapter names often look like AndroidAuto-XXXX. If the car keeps its own screen, open the car’s Bluetooth pairing screen and tap <strong>Pair car</strong>.</li>
               </ul>
               <p><strong>Start fresh:</strong></p>
               <ol>
@@ -570,7 +576,7 @@ export const StarPortPage = {
     setup: null, pairing: null, selected: null, runtime: null, receivers: [], endReason: "", busy: false, error: "",
     pairValue: "", packageFile: null, uploadProgress: null, installOpen: false, removeOpen: false, installAttempted: false, installBaseline: null,
     downloadStarted: false, packageMagicError: "", packageChecking: false, packageSelection: 0,
-    installFileName: "", pairWhenReady: false, enableOpen: false, showSteps: false, starting: false, supportOpen: false
+    installFileName: "", pairWhenReady: false, pairTarget: "", enableOpen: false, showSteps: false, starting: false, supportOpen: false
   }),
   mounted() {
     this.feed = new StarPortFeed({ publish: (value) => Object.assign(this, value), unauthorized: this.unauthorized })
@@ -639,7 +645,8 @@ export const StarPortPage = {
     },
     carType() { return this.runtime?.car_type || (this.wired ? "usb" : this.app ? "app" : "builtin") },
     adapterSetup() { return this.carType === "adapter" },
-    deviceWord() { return this.adapterSetup ? "adapter" : "car" },
+    pairingCar() { return this.pairTarget === "car" || this.runtime?.pairing_target === "car" },
+    deviceWord() { return this.adapterSetup && !this.pairingCar ? "adapter" : "car" },
     pairsHere() { return this.carType === "builtin" || this.carType === "adapter" },
     findLabel() { return this.adapterSetup ? "adapter" : "car" },
     carTypeLabels() { return { ...CAR_TYPES, app: this.app ? `App (${this.app})` : CAR_TYPES.app } },
@@ -814,7 +821,8 @@ export const StarPortPage = {
       this.finishEnable(enabled)
       return enabled
     },
-    async beginPairing() {
+    async beginPairing(target) {
+      this.pairTarget = target === "car" ? "car" : ""
       this.starting = true
       try { return await this.startPairing() } finally { this.starting = false }
     },
@@ -826,7 +834,11 @@ export const StarPortPage = {
         this.pairWhenReady = enabled
         return this.resumePairing()
       })
-      return this.feed.action("./api/starport/pairing")
+      return this.feed.action("./api/starport/pairing", this.pairTarget ? { target: this.pairTarget } : {})
+    },
+    pairCar() {
+      this.showSteps = true
+      return this.beginPairing("car")
     },
     resumePairing() {
       if (!this.pairWhenReady || !this.setup?.enabled || !this.setup.serviceReady || this.busy) return false
@@ -944,7 +956,7 @@ export const StarPortPage = {
           </div></GxCollapse>
         </section>
       <StarPortGuidedSetup v-if="setup && guided.show" id="gx-starport-guided" :state="guided" :busy="busy" :choices-disabled="appDisabled"
-        @choose-type="chooseType" @choose-adapter="chooseAdapter" @choose-app="chooseApp" @use-car="useCar" @reset-handshake="resetHandshake" @continue-ladder="continueLadder" @dismiss-suggestion="dismissSuggestion" @done="showSteps = false">
+        @choose-type="chooseType" @choose-adapter="chooseAdapter" @choose-app="chooseApp" @use-car="useCar" @reset-handshake="resetHandshake" @continue-ladder="continueLadder" @dismiss-suggestion="dismissSuggestion" @pair-car="pairCar" @done="showSteps = false">
         <template #car>
           <GxNotice v-if="wiredUnavailable" tone="warn">Wired AA is unavailable: {{ runtime.wired_blocked }}.</GxNotice>
           <template v-if="carType === 'usb'">

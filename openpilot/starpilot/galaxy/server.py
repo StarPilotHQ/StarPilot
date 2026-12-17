@@ -2978,7 +2978,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
             self.json(401, {'error': 'Sign in to Galaxy'})
         return
       if path == '/api/starport/pairing':
-        if payload != {}:
+        if payload not in ({}, {'target': 'car'}):
           self.json(400, {'error': 'Invalid Android Auto pairing request'})
           return
         identity = self.settings_session()
@@ -3008,7 +3008,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           source = starport_source_registry().mint(identity)
           if self.settings_session() != identity or not configuration_allowed():
             raise ValueError('Galaxy session or Park state changed')
-          starport_client_owner().call('prepare_pairing', source=source)
+          starport_client_owner().call('prepare_pairing', source=source, **payload)
         except ValueError as error:
           if source is not None:
             starport_source_registry().revoke_source(source)
