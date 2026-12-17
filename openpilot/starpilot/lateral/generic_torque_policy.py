@@ -100,9 +100,9 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     if self.santa_fe_demand is not None:
       demand = max(abs(setpoint), self.santa_fe_demand)
       crawl = interp(speed, (.3, 1., 8., 13.), (0., 1., 1., 0.)) * interp(demand, (.15, .5), (1., 0.))
-      highway = interp(speed, (23., 28.), (0., 1.)) * interp(demand, (.42, .9), (1., 0.))
-      self.feedback_scale = 1. - .55 * crawl - .28 * highway
-      return threshold, scale * (1. - .64 * crawl - .52 * highway)
+      road = interp(speed, (16., 26.), (0., 1.)) * interp(demand, (.42, .9), (1., 0.))
+      self.feedback_scale = 1. - .55 * crawl - .38 * road
+      return threshold, scale * (1. - .64 * crawl - .52 * road)
     if self.prius_demand is not None:
       self.feedback_scale = 1. - .45 * self.prius_center_weight
       return threshold, scale * (1. - .55 * self.prius_center_weight)
