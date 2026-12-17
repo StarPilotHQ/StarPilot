@@ -388,10 +388,12 @@ def create_intent(cp, settings):
 def _eps_physical_state(cp, state):
   try:
     gears = structs.CarState.GearShifter
+    # In MQB standby the accelerator is independent of the existing LAT-only EPS pause.
     return bool(qualified(cp, marked_only=True) and state is not None and state.canValid and not state.canTimeout and
       not state.steerFaultPermanent and state.cruiseState.available and not state.cruiseState.enabled and
       state.gearShifter in (gears.drive, gears.sport, gears.eco, gears.manumatic) and
-      not state.brakePressed and not state.regenBraking and not state.gasPressed and not state.doorOpen and
+      not state.brakePressed and not state.regenBraking and not state.doorOpen and
+      (not state.gasPressed or mqb_esc_state_current(cp, state)) and
       not state.seatbeltUnlatched and not state.accFaulted and not state.vehicleSensorsInvalid and
       not state.steeringDisengage and not state.buttonEvents)
   except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError):
