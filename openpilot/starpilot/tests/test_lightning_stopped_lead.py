@@ -1,11 +1,16 @@
+import math
+from types import SimpleNamespace
+
 import pytest
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.ford.interface import CarInterface
 from opendbc.car.ford.values import CAR
-from openpilot.starpilot.car.ford.stopped_lead import (HANDOVER_APPLY_JERK, HANDOVER_GAP, HANDOVER_MAX_DECEL, HANDOVER_MIN_DECEL,
-                                                       HANDOVER_RELEASE_JERK, HANDOVER_SPEED, HOLD_MARGIN, HOLD_RELEASE_LEAD_SPEED,
+from openpilot.starpilot.car.ford.stopped_lead import (APPROACH_MAX_DECEL, APPROACH_MAX_GAP, APPROACH_RAMP_END, FINISH_DECEL, FINISH_RELEASE_JERK,
+                                                       FINISH_SPEED, FINISH_START, HANDOVER_APPLY_JERK, HANDOVER_BAND_DECEL, HANDOVER_GAP, HANDOVER_HOLD_SPEED, HANDOVER_MAX_DECEL,
+                                                       HANDOVER_MIN_DECEL, HANDOVER_RELEASE_JERK, HANDOVER_SPEED, HOLD_MARGIN,
+                                                       HOLD_RELEASE_LEAD_SPEED,
                                                        NUDGE_GAP, NUDGE_MAX_SPEED, NUDGE_MIN_BRAKE, NUDGE_WINDOW_NS, SOURCES,
-                                                       RollingStoppedLead, StandstillStoppedLead, owner_for)
+                                                       RollingStoppedLead, StandstillStoppedLead, approach_decel, owner_for)
 from openpilot.starpilot.tests.test_ford_release_long_preferences import StopApproachFrame, stopped_sample
 
 STOP_DISTANCE = 5.5
@@ -125,7 +130,7 @@ def test_lightning_keeps_the_rolling_approach_cap():
 PLAN_DT = .05
 
 
-def roll_to_stop(owner_cls=StandstillStoppedLead, speed=HANDOVER_SPEED, d_rel=6.1, target=-1.28, v_lead=0., change=None):
+def roll_to_stop(owner_cls=StandstillStoppedLead, speed=HANDOVER_SPEED, d_rel=8.4, target=-1.28, v_lead=0., change=None, trace=None):
   owner, sm = owner_cls(STOP_DISTANCE), StopApproachFrame()
   lead = sm['radarState'].leadOne
   lead.vLead = v_lead
@@ -141,30 +146,55 @@ def roll_to_stop(owner_cls=StandstillStoppedLead, speed=HANDOVER_SPEED, d_rel=6.
     out, stopping = stopped_sample(owner, sm, now_ns=now, target=target)
     assert not stopping
     outs.append(out)
+    if trace is not None:
+      trace.append(speed)
     speed = max(speed + out * PLAN_DT, 0.)
     travelled += speed * PLAN_DT
   return outs, d_rel - travelled - speed ** 2 / (2 * -outs[-1])
 
 
+def band_of(outs, speeds):
+  return [out for out, speed in zip(outs, speeds, strict=True) if FINISH_START < speed <= HANDOVER_HOLD_SPEED]
+
+
+def held(outs, speeds):
+  band = band_of(outs, speeds)
+  return band and all(b <= a + 1e-9 for a, b in zip(band, band[1:], strict=False))
+
+
+def finished(outs, speeds):
+  finish = [out for out, speed in zip(outs, speeds, strict=True) if speed <= FINISH_START]
+  return finish and all(0. <= b - a <= FINISH_RELEASE_JERK * PLAN_DT + 1e-9 for a, b in zip(finish, finish[1:], strict=False))
+
+
 def test_firm_lead_stop_holds_one_decel_through_the_friction_handover():
-  outs, gap = roll_to_stop()
+  speeds = []
+  outs, gap = roll_to_stop(trace=speeds)
   steps = [b - a for a, b in zip(outs, outs[1:], strict=False)]
   assert all(-HANDOVER_APPLY_JERK * PLAN_DT - 1e-9 <= step <= HANDOVER_RELEASE_JERK * PLAN_DT + 1e-9 for step in steps)
-  settled = outs.index(min(outs[1:], key=lambda out: abs(out + 1.)))
-  assert all(b <= a + 1e-9 for a, b in zip(outs[settled:], outs[settled + 1:], strict=False))
-  assert -HANDOVER_MAX_DECEL <= min(outs) and max(outs[settled:]) <= -HANDOVER_MIN_DECEL
-  assert gap == pytest.approx(HANDOVER_GAP, abs=.3)
+  assert held(outs, speeds) and finished(outs, speeds)
+  assert -HANDOVER_MAX_DECEL <= min(outs) and max(outs[1:]) <= -FINISH_DECEL
+  assert HANDOVER_GAP - .3 < gap < HANDOVER_GAP + 1.
 
 
-def test_moderate_planner_stop_settles_on_the_minimum_decel():
-  outs, gap = roll_to_stop(d_rel=8.6, target=-.85)
-  assert outs[-1] == pytest.approx(-HANDOVER_MIN_DECEL, abs=.02)
+def test_moderate_planner_stop_eases_before_friction_then_holds():
+  speeds = []
+  outs, gap = roll_to_stop(d_rel=11.5, target=-.85, trace=speeds)
+  assert held(outs, speeds) and finished(outs, speeds)
+  assert all(out == pytest.approx(-FINISH_DECEL) for out, speed in zip(outs, speeds, strict=True) if speed <= FINISH_SPEED)
   assert HANDOVER_GAP - .5 < gap < HANDOVER_GAP + 1.
+
+
+def test_a_late_firm_planner_stop_is_held_not_eased():
+  speeds = []
+  outs, gap = roll_to_stop(speed=HANDOVER_HOLD_SPEED - .2, d_rel=8.4, trace=speeds)
+  assert held(outs, speeds) and finished(outs, speeds) and outs[0] == -1.28
+  assert gap > HANDOVER_GAP
 
 
 @pytest.mark.parametrize('case', ['gentle', 'fast', 'close', 'moving', 'far', 'emergency', 'mache'])
 def test_handover_leaves_the_planner_alone_outside_a_firm_stopped_lead_stop(case):
-  kwargs = {'gentle': {'d_rel': 9.2, 'target': -.59}, 'fast': {'speed': HANDOVER_SPEED + .1, 'target': -.3},
+  kwargs = {'gentle': {'speed': 2., 'd_rel': 11., 'target': -.59}, 'fast': {'speed': HANDOVER_SPEED + .1, 'target': -.3},
             'close': {'d_rel': HANDOVER_GAP + 1.}, 'moving': {'v_lead': .9},
             'far': {'d_rel': STOP_DISTANCE + HOLD_MARGIN + 1., 'target': -.9},
             'emergency': {'target': -2.5}, 'mache': {'owner_cls': RollingStoppedLead}}[case]
@@ -176,5 +206,69 @@ def test_lead_closing_in_hands_the_stop_back_to_the_planner():
   def back_up(i, sm):
     if i == 6:
       sm['radarState'].leadOne.dRel = 3.5
-  outs, _ = roll_to_stop(change=back_up)
-  assert outs[5] != -1.28 and outs[6] == -1.28
+  outs, _ = roll_to_stop(target=-1.5, change=back_up)
+  assert outs[5] != -1.5 and outs[6] == -1.5
+
+
+def approach(speed=10., d_rel=40., target=None, lead_one=None, v_lead=0., gain=1.):
+  owner, sm = StandstillStoppedLead(STOP_DISTANCE), StopApproachFrame()
+  lead = sm['radarState'].leadOne
+  lead.vLead = v_lead
+  if lead_one is not None:
+    sm['radarState'].leadOne, sm['radarState'].leadTwo = SimpleNamespace(present=True, radar=True, modelProb=1., yRel=0., **lead_one), lead
+  if target is None:
+    target = -approach_decel(speed, d_rel - HANDOVER_GAP, max(-v_lead, 0.))
+  now, travelled, outs, speeds = 1_000_000_000, 0., [], []
+  while speed > .5 and len(outs) < 400:
+    sm.logMonoTime = dict.fromkeys(SOURCES, now)
+    sm['carState'].vEgo, lead.dRel = speed, d_rel - travelled
+    if lead_one is not None:
+      sm['radarState'].leadOne.dRel = lead_one['dRel'] - travelled
+    out, _ = stopped_sample(owner, sm, now_ns=now, target=target)
+    outs.append(out)
+    speeds.append(speed)
+    speed = max(speed + gain * out * PLAN_DT, 0.)
+    travelled += (speed - v_lead * min(speed, 1.)) * PLAN_DT
+    now += int(PLAN_DT * 1e9)
+  return outs, speeds, d_rel - travelled - (1. - v_lead) * speed ** 2 / (2 * -gain * outs[-1]), target
+
+
+def test_approach_decel_is_constant_when_gentle_and_firmer_above_the_band_when_not():
+  assert approach_decel(2., 10.) == pytest.approx(.2)
+  assert HANDOVER_BAND_DECEL < approach_decel(HANDOVER_HOLD_SPEED, HANDOVER_HOLD_SPEED ** 2 / (2 * HANDOVER_BAND_DECEL)) < HANDOVER_MAX_DECEL
+  firm = approach_decel(10., 27.)
+  assert HANDOVER_BAND_DECEL < 10. ** 2 / 54. < firm <= APPROACH_MAX_DECEL
+  assert approach_decel(10., 35., .4) > approach_decel(10., 35.)
+  assert approach_decel(10., 25.) == math.inf
+
+
+@pytest.mark.parametrize('gain', [1., .9])
+def test_regen_takes_the_stop_so_friction_blends_in_at_the_band_decel(gain):
+  outs, speeds, gap, target = approach(gain=gain)
+  assert outs[0] == target
+  settled = [out for out, speed in zip(outs, speeds, strict=True) if FINISH_START < speed <= APPROACH_RAMP_END]
+  assert max(settled) - min(settled) < 1e-9
+  assert all(out == pytest.approx(-HANDOVER_BAND_DECEL, abs=.06) for out in band_of(outs, speeds))
+  assert held(outs, speeds) and finished(outs, speeds)
+  assert all(out == pytest.approx(-FINISH_DECEL) for out, speed in zip(outs, speeds, strict=True) if speed <= FINISH_SPEED)
+  assert -APPROACH_MAX_DECEL <= min(outs) < -1.
+  steps = [b - a for a, b in zip(outs, outs[1:], strict=False)]
+  assert all(-HANDOVER_APPLY_JERK * PLAN_DT - 1e-9 <= step <= HANDOVER_RELEASE_JERK * PLAN_DT + 1e-9 for step in steps)
+  assert HANDOVER_GAP - .3 < gap < HANDOVER_GAP + 1.
+
+
+def test_radar_closing_on_a_stopped_lead_is_budgeted():
+  outs, speeds, gap, _ = approach(v_lead=-.4)
+  band = band_of(outs, speeds)
+  assert max(band) - min(band) < .1 and finished(outs, speeds)
+  assert gap == pytest.approx(HANDOVER_GAP, abs=.5)
+
+
+@pytest.mark.parametrize('case', ['planner coasting', 'planner firmer', 'far', 'behind a moving lead', 'too much'])
+def test_approach_leaves_the_planner_alone(case):
+  kwargs = {'planner coasting': {'target': -.3}, 'planner firmer': {'target': -2.4},
+            'far': {'speed': 11., 'd_rel': APPROACH_MAX_GAP + 10., 'target': -1.},
+            'behind a moving lead': {'lead_one': {'dRel': 20., 'vLead': 5.}, 'target': -1.2},
+            'too much': {'d_rel': 25., 'target': -2.2}}[case]
+  outs, _, _, target = approach(**kwargs)
+  assert all(out == target for out in outs[:10])

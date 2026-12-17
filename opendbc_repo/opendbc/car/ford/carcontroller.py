@@ -45,9 +45,16 @@ LIGHTNING_STOP_APPLY_JERK = 3.  # m/s^3
 LIGHTNING_STOP_REAPPLY_JERK = 1.
 # Below ~4 mph regen hands over to friction; easing the request there makes friction let go as creep torque comes in.
 LIGHTNING_STOP_HANDOVER_SPEED = 1.8  # m/s
+# friction blends in from ~2.3 m/s; easing below this re-bites
+LIGHTNING_STOP_SETTLE_SPEED = 2.4  # m/s
 # Minimum decel by speed. Friction takes over below ~4.5 mph (stock ACC too, finishing at 0.3-0.5)
 LIGHTNING_STOP_FINISH = ((0., .45, .9, LIGHTNING_STOP_HANDOVER_SPEED), (.7, .9, 1., 1.))
 LIGHTNING_STOP_TAPER_SPEED = .45  # m/s
+# Stopping entered below ENTRY_SPEED: stock ACC holds ~0.3 against creep torque until standstill (drive 175)
+LIGHTNING_STOP_CREEP_DECEL = .3
+LIGHTNING_STOP_CREEP_RELEASE_JERK = .6  # m/s^3
+LIGHTNING_STOP_CREEP_MAX_S = 4.
+LIGHTNING_STOP_CREEP_MAX_M = 1.
 # At 1 mph, decel of 1.73 or less never tripped the ABS soft-stop release; 2.4 always did
 LIGHTNING_STOP_HANDOVER_MAX_DECEL = 1.3
 LIGHTNING_STOP_MAX_DECEL = 2.
@@ -73,14 +80,27 @@ class LightningStopProfile:
     self.distance: float | None = None
     self.last = 0.
     self.reapply = False
+    self.creep: float | None = None
+    self.creep_m = 0.
 
   def update(self, accel: float, v_ego: float, *, stopping: bool, standstill: bool, dt: float) -> float:
     if not stopping:
       self.reset()
       return accel
-    if self.distance is None:
-      if standstill or v_ego <= LIGHTNING_STOP_ENTRY_SPEED:
+    if self.distance is None and self.creep is None:
+      if standstill or v_ego < .05:
         return accel
+      if v_ego <= LIGHTNING_STOP_ENTRY_SPEED:
+        self.creep, self.creep_m, self.last = 0., 0., min(accel, 0.)
+    if self.creep is not None:
+      self.creep += dt
+      self.creep_m += max(v_ego, 0.) * dt
+      rolling = (not standstill and v_ego >= .05 and self.creep <= LIGHTNING_STOP_CREEP_MAX_S and
+                 self.creep_m <= LIGHTNING_STOP_CREEP_MAX_M)
+      target = -LIGHTNING_STOP_CREEP_DECEL if rolling else accel
+      self.last = float(np.clip(target, self.last - LIGHTNING_STOP_APPLY_JERK * dt, self.last + LIGHTNING_STOP_CREEP_RELEASE_JERK * dt))
+      return self.last
+    if self.distance is None:
       self.distance, self.last = 0., min(accel, 0.)
       self.reapply = v_ego <= LIGHTNING_STOP_HANDOVER_SPEED
     self.distance += max(v_ego, 0.) * dt
@@ -91,14 +111,14 @@ class LightningStopProfile:
       target = accel
     elif v_ego > LIGHTNING_STOP_HANDOVER_SPEED:
       decel = (v_ego ** 2 - LIGHTNING_STOP_HANDOVER_SPEED ** 2) / (2 * max(remaining - LIGHTNING_STOP_HANDOVER_M, .5))
-      # brake no harder than can be released to a_start by HANDOVER_SPEED
-      release_cap = math.sqrt(a_start ** 2 + 2 * LIGHTNING_STOP_RELEASE_JERK * (v_ego - LIGHTNING_STOP_HANDOVER_SPEED))
+      release_cap = math.sqrt(LIGHTNING_STOP_HANDOVER_MAX_DECEL ** 2 +
+                              2 * LIGHTNING_STOP_RELEASE_JERK * max(v_ego - LIGHTNING_STOP_SETTLE_SPEED, 0.))
       target = -min(max(decel, a_start), release_cap, LIGHTNING_STOP_MAX_DECEL)
     else:
       scheduled = float(np.interp(v_ego, *LIGHTNING_STOP_FINISH))
       target = -min(max(scheduled, v_ego ** 2 / (2 * max(remaining, .3))), LIGHTNING_STOP_HANDOVER_MAX_DECEL)
-      if v_ego > LIGHTNING_STOP_TAPER_SPEED:
-        upper = min(upper, max(self.last, -LIGHTNING_STOP_HANDOVER_MAX_DECEL))
+    if LIGHTNING_STOP_TAPER_SPEED < v_ego <= LIGHTNING_STOP_SETTLE_SPEED:
+      upper = min(upper, max(self.last, -LIGHTNING_STOP_HANDOVER_MAX_DECEL))
     apply_jerk = LIGHTNING_STOP_REAPPLY_JERK if self.reapply else LIGHTNING_STOP_APPLY_JERK
     self.last = float(np.clip(target, self.last - apply_jerk * dt, upper))
     self.reapply = self.reapply and self.last > target
