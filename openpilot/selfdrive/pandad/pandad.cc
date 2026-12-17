@@ -474,6 +474,7 @@ void pandad_run(std::vector<Panda *> &pandas) {
   const AolProfileRegistry aol_registry{aol_profiles, std::size(aol_profiles)};
   AolAxisNegotiator aol_negotiator(aol_registry);
   VolkswagenManualAolStartupPoll vw_startup_poll;
+  bool retry_lightning_axis = false;
   // Main loop: receive CAN first, then process lower priority panda and peripheral state.
   while (!do_exit) {
     if (!check_all_connected(pandas)) { break; }
@@ -485,7 +486,8 @@ void pandad_run(std::vector<Panda *> &pandas) {
     }
 
     // Process Panda state at 10 Hz, with one midpoint confirmation for pending manual MQB startup.
-    if (rk.frame() % 10 == 0 || vw_startup_poll.due(rk.frame())) {
+    if (rk.frame() % 10 == 0 || vw_startup_poll.due(rk.frame()) || retry_lightning_axis) {
+      const bool retrying_lightning_axis = std::exchange(retry_lightning_axis, false);
       sm.update(0);
       const bool ordinary_engaged = sm.allAliveAndValid({"selfdriveState"}) && sm["selfdriveState"].getSelfdriveState().getEnabled();
       engaged = ordinary_engaged;
@@ -541,6 +543,10 @@ void pandad_run(std::vector<Panda *> &pandas) {
           return !slot.safety_rx_checks_invalid && !slot.heartbeat_lost && slot.faults == 0U;
         });
       vw_startup_poll.observe(is_onroad, ordinary_engaged, healthy_inventory, plan, outcome);
+      // Keep the expired request withdrawn. Sample once on the next CAN tick
+      // so an already-arrived successor can negotiate without the 10 Hz wait.
+      retry_lightning_axis = !retrying_lightning_axis && is_onroad && ordinary_engaged && healthy_inventory &&
+          panda_safety.lightningCombinedAol() && ford_retry_combined_after_expiry(aol_status, axis_input, plan, outcome, now_ns);
       if (aol_runtime) {
         MessageBuilder axis_status_msg;
         auto axis_status_event = axis_status_msg.initEvent();

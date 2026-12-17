@@ -12,6 +12,7 @@ public:
   PandaSafety(const std::vector<Panda *> &pandas) : pandas_(pandas) {}
   void configureSafetyMode(bool is_onroad);
   Panda *aolOwner();
+  bool lightningCombinedAol() const { return safety_configured_ && lightning_combined_aol_; }
   bool aolStatusMatches(Panda *owner, const aol_safety_health_t &status) const;
 
 private:
@@ -22,6 +23,7 @@ private:
   bool initialized_ = false;
   bool log_once_ = false;
   bool safety_configured_ = false;
+  bool lightning_combined_aol_ = false;
   bool prev_obd_multiplexing_ = false;
   std::vector<Panda *> pandas_;
   std::vector<std::pair<cereal::CarParams::SafetyModel, uint16_t>> safety_slots_;
