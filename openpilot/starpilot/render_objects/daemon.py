@@ -604,6 +604,7 @@ class RunStats:
     self.health_holds = {}
     self.upload_holds = 0
     self.phone_frames = 0
+    self.phone_boxes = {False: [], True: []}
     self.paused_s = 0.0
 
   def run(self, run_s: float, objects: int, age_s: float) -> None:
@@ -618,7 +619,9 @@ class RunStats:
     runs = sorted(self.runs)
     ages = sorted(self.ages)
     out = {"window_s": round(now - self.started), "runs": len(runs), "stale_frames": self.stale,
-           "phone_frames": self.phone_frames, "paused_s": round(self.paused_s), "objects_max": self.objects_max,
+           "phone_frames": self.phone_frames,
+           **{f"phone_{'wide' if wide else 'narrow'}_boxes_mean_max": [round(sum(v) / len(v), 2), max(v)] for wide, v in self.phone_boxes.items() if v},
+           "paused_s": round(self.paused_s), "objects_max": self.objects_max,
            "objects_mean": round(self.objects / len(runs), 1) if runs else None,
            "age_ms_p50": _ms(ages[len(ages) // 2]) if ages else None, "age_ms_max": _ms(ages[-1]) if ages else None,
            "run_ms_p50": _ms(runs[len(runs) // 2]) if runs else None, "run_ms_max": _ms(runs[-1]) if runs else None}
@@ -748,7 +751,7 @@ def _shed(now, next_note, cloudlog):
   return now + 1.0
 
 
-def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None):
+def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None, counts=None):
   lb, frame_id, frame_h, frame_camera, ego = pending
   ego.advance(time.monotonic(), sm["carState"].vEgo if sm.seen["carState"] else None, _yaw_rate(sm))
   seen = []
@@ -758,6 +761,8 @@ def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None):
   read_lamps = not frame_camera.wide and ego.clock - ego.start < .30 and (not runner.student or student.cv2 is not None)
   if read_lamps:
     pixels = student.Regions(runner.host if packed is None else packed, lb) if runner.student else runner.host
+  if counts is not None:
+    counts.append(len(boxes))
   for box in boxes:
     if frame_camera.wide and frame_camera.in_narrow_view(box):
       continue
@@ -1107,7 +1112,8 @@ def _run_detector(pauses) -> None:
         packet = (lb, frame.frame_id, frame.height, phone_camera, EgoMotion(frame.eof_ns / 1e9))
         _telemetry.source = "phone"
         _telemetry.phone(dict(phone.health(), phone_rtt_ms=rtt))
-        _, published, _ = _finish(runner, packet, sm, head, None, deadline, packed=frame.packed)
+        boxes = stats.phone_boxes[frame.wide]
+        _, published, _ = _finish(runner, packet, sm, head, None, deadline, packed=frame.packed, counts=boxes if len(boxes) < 2000 else None)
         if published:
           stats.phone_frames += 1
           shed_note = 0.

@@ -319,6 +319,8 @@ class PhoneLink:
     self._win = {"sent": 0, "sent_wide": 0, "replies": 0, "replies_wide": 0, "timeout": 0, "hold": 0, "stale": 0, "send_error": 0, "late": 0, "skipped_stale": 0}
     self._win_rtt = []
     self._win_encode = []
+    self._win_rows = []
+    self._win_logit = None
     self._win_start = time.monotonic_ns()
 
   def window(self):
@@ -329,6 +331,8 @@ class PhoneLink:
       out["phone_win_replies_per_s"] = round(self._win["replies"] / seconds, 2)
       rtt = np.array(self._win_rtt) if self._win_rtt else None
       out["phone_win_rtt_ms_p50_p95_max"] = None if rtt is None else [round(float(np.percentile(rtt, q)), 1) for q in (50, 95, 100)]
+      out["phone_win_rows_mean"] = round(float(np.mean(self._win_rows)), 1) if self._win_rows else None
+      out["phone_win_logit_max"] = None if self._win_logit is None else round(self._win_logit, 2)
       out["phone_win_encode_ms_p50"] = round(float(np.median(self._win_encode)), 1) if self._win_encode else None
       out["phone_sender_sched"] = _thread_sched(getattr(self.sender, "native_id", None))
       out["phone_sender_cpu_ms"] = round(self.thread_cpu_ms - self._cpu_mark, 1)
@@ -384,6 +388,12 @@ class PhoneLink:
       self._wide_replies += frame.wide
       if len(self._win_rtt) < 1000:
         self._win_rtt.append(self._rtt)
+      if isinstance(head, np.ndarray) and head.shape == student.OUTPUT and len(self._win_rows) < 1000:
+        logits = head[0, :, :12].max(1)
+        live = logits > -100.
+        self._win_rows.append(int(live.sum()))
+        if live.any():
+          self._win_logit = max(float(logits[live].max()), -1e9 if self._win_logit is None else self._win_logit)
       if self.mode == "phone":
         self._latest = frame, head, self._rtt
       return True
