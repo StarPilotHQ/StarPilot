@@ -16,7 +16,6 @@ import threading
 import time
 
 PREIMPORT = (
-  'opendbc.can.parser',
   'opendbc.car',
   'opendbc.car.carlog',
   'opendbc.car.chrysler.aol_contract',
@@ -27,7 +26,6 @@ PREIMPORT = (
   'opendbc.car.honda.stock_aol',
   'opendbc.car.honda.values',
   'opendbc.car.hyundai.adas_drv_interceptor',
-  'opendbc.car.hyundai.blended_longitudinal',
   'opendbc.car.hyundai.blended_stock_aol',
   'opendbc.car.hyundai.canfd_angle_aol',
   'opendbc.car.hyundai.canfd_stock_aol',
@@ -37,9 +35,7 @@ PREIMPORT = (
   'opendbc.car.hyundai.ev6_startup',
   'opendbc.car.hyundai.g90_startup',
   'opendbc.car.hyundai.generic_hda2_startup',
-  'opendbc.car.hyundai.ioniq5pe_startup',
   'opendbc.car.hyundai.left_paddle',
-  'opendbc.car.hyundai.legacy_long_aol',
   'opendbc.car.hyundai.torque_ev_startup',
   'opendbc.car.hyundai.values',
   'opendbc.car.mazda.stock_aol',
@@ -81,6 +77,7 @@ PREIMPORT = (
   'openpilot.starpilot.car.ford.physical_pause',
   'openpilot.starpilot.car.ford.reverse_intent',
   'openpilot.starpilot.car.gm.aol',
+  'openpilot.starpilot.car.honda.cluster',
   'openpilot.starpilot.car.hyundai',
   'openpilot.starpilot.car.hyundai.aol',
   'openpilot.starpilot.car.hyundai.button_migration',
@@ -99,6 +96,7 @@ PREIMPORT = (
   'openpilot.starpilot.car.subaru.sng_caller',
   'openpilot.starpilot.car.subaru.software_cruise_caller',
   'openpilot.starpilot.car.subaru.stop_start_caller',
+  'openpilot.starpilot.car.tesla',
   'openpilot.starpilot.car.tesla.aol',
   'openpilot.starpilot.car.tesla.pedal_calibration_log',
   'openpilot.starpilot.car.tesla.pedal_capture',
