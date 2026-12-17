@@ -2119,7 +2119,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           self.json(403, {'error': 'Phone updates require a direct local connection'})
           return
         try:
-          result = phone_update_source.heartbeat(payload, self.client_address[0], parked=bool(configuration_allowed()))
+          result = phone_update_source.heartbeat(payload, self.client_address[0], parked=bool(cloud_allowed()))
         except PermissionError as error:
           self.json(409, {'error': str(error)})
         except FileExistsError as error:

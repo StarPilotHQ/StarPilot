@@ -58,10 +58,14 @@ class PhoneUpdateSource:
     if type(payload) is not dict or set(payload) - {'port', 'protocol', 'user', 'pass', 'release'}:
       raise ValueError('Invalid phone update source')
     if payload.get('release') is True:
-      self.release()
+      previous = self.lease()
+      if previous is None or previous['peer'] == peer:
+        self.release()
       return {'ok': True, 'active': False}
     if not parked:
-      self.release()
+      previous = self.lease()
+      if previous is None or previous['peer'] == peer:
+        self.release()
       raise PermissionError('Phone updates need the vehicle parked and offroad')
     lease = validate({key: value for key, value in payload.items() if key != 'release'} | {'peer': peer})
     with self.lock:

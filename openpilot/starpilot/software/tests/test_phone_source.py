@@ -49,3 +49,13 @@ def test_release(tmp_path):
   source.heartbeat(PAYLOAD, '172.31.254.5', parked=True)
   assert source.heartbeat({'release': True}, '172.31.254.5', parked=False)['active'] is False
   assert source.lease() is None
+
+
+def test_other_phone_cannot_release(tmp_path):
+  source = PhoneUpdateSource(tmp_path / 'lease', Clock())
+  source.heartbeat(PAYLOAD, '172.31.254.5', parked=True)
+  source.heartbeat({'release': True}, '172.31.254.6', parked=False)
+  assert source.lease() is not None
+  with pytest.raises(PermissionError):
+    source.heartbeat(PAYLOAD, '172.31.254.6', parked=False)
+  assert source.lease() is not None

@@ -21,7 +21,7 @@ def companion_http(tmp_path):
   aa = Mock()
   aa.enabled.return_value = False
   parked = Mock(return_value=True)
-  server = make_server(port=0, owner=access, companion=registry, parked=parked, starport_setup=aa)
+  server = make_server(port=0, owner=access, companion=registry, parked=parked, starport_setup=aa, cloud_offroad=lambda: True)
   server.test_parked = parked
   worker = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
   worker.start()
