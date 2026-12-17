@@ -29,18 +29,7 @@ class Subscriptions(dict):
     self.valid = self.alive = self.seen = dict.fromkeys(self, True)
 
 
-@pytest.mark.parametrize(('source', 'action', 'factory_active', 'expected'), (
-  ('map', 'automatic', True, Buttons.RES_ACCEL),
-  ('map', 'old', True, None),
-  ('map', 'restored', True, None),
-  ('map', 'accepted_while_off', True, None),
-  ('map', 'wheel', True, Buttons.RES_ACCEL),
-  ('map', 'wheel', False, None),
-  ('map', 'wheel_wrong_target', True, None),
-  ('online', 'automatic', True, None),
-))
-@pytest.mark.parametrize("below", (False, True))
-def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action, factory_active, expected, below):
+def stock_slc_inputs(source, action, factory_active, below):
   now = 10_000_000_000
   target = 20. if below else 26.
   accepted = 0 if action == 'restored' else now - 50_000_000 if action == 'old' else now
@@ -68,6 +57,22 @@ def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action,
                          slc_producer_session='card', sm=Subscriptions(now, limit),
                          CI=SimpleNamespace(CS=SimpleNamespace(is_metric=True), can_parsers={Bus.pt: parser},
                                             CC=SimpleNamespace(packer=packer, CAN=CanBus(cp))))
+  return card, cs, cc, now
+
+
+@pytest.mark.parametrize(('source', 'action', 'factory_active', 'expected'), (
+  ('map', 'automatic', True, Buttons.RES_ACCEL),
+  ('map', 'old', True, None),
+  ('map', 'restored', True, None),
+  ('map', 'accepted_while_off', True, None),
+  ('map', 'wheel', True, Buttons.RES_ACCEL),
+  ('map', 'wheel', False, None),
+  ('map', 'wheel_wrong_target', True, None),
+  ('online', 'automatic', True, None),
+))
+@pytest.mark.parametrize("below", (False, True))
+def test_stock_slc_starts_only_from_current_qualified_acceptance(source, action, factory_active, expected, below):
+  card, cs, cc, now = stock_slc_inputs(source, action, factory_active, below)
   controller = Adjustment()
   body = bytes.fromhex("7b80022000000000" if below else "b180012000000000")
   expected_frame = (0x1CF, body, 1) if expected is not None else None
@@ -182,3 +187,27 @@ def test_ioniq_5_retry_is_per_confirmed_speed_step(direction, button):
   assert step(1130, 80 + direction) == button
   assert step(1590, 80 + direction) is None
   assert step(1800, 80 + direction) is None
+
+
+@pytest.mark.parametrize('direction', (1, -1))
+@pytest.mark.parametrize('ioniq_5', (True, False))
+def test_stock_slc_button_cadence(direction, ioniq_5):
+  card, cs, cc, start = stock_slc_inputs('map', 'automatic', True, direction < 0)
+  controller = Adjustment(retry_missed_step=ioniq_5)
+  parser = card.CI.can_parsers[Bus.pt]
+  packer = card.CI.CC.packer
+  sent = []
+  for frame in range(101, 260):
+    card.CI.CC.frame = frame
+    now = start + (frame - 101) * 10_000_000
+    limit = card.sm['slcState']
+    limit.frameMonoTime = now
+    card.sm = Subscriptions(now, limit)
+    parser.update([(now, [
+      packer.make_can_msg('SCC_CONTROL', 1, {'ACCMode': 1, 'VSetDis': 80 + direction * len(sent)}),
+      packer.make_can_msg('CRUISE_BUTTONS', 1, {'COUNTER': frame % 15}),
+      packer.make_can_msg('CRUISE_BUTTONS_ALT', 1, {'DISTANCE_UNIT': 0}),
+    ])])
+    if controller.update(card, cs, cc, now) is not None:
+      sent.append(frame)
+  assert sent == ([101, 122, 144, 165, 186, 208, 229, 250] if ioniq_5 else list(range(101, 260, 20)))
