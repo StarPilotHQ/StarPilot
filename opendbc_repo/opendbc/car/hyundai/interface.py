@@ -340,7 +340,11 @@ class CarInterface(CarInterfaceBase):
     # Common longitudinal control setup
 
     radar_start = KONA_NON_SCC_FCA_RADAR_ADDR if candidate == CAR.HYUNDAI_KONA_NON_SCC else RADAR_START_ADDR
-    if DBC[ret.carFingerprint].get(Bus.radar) == HYUNDAI_G90_RADAR_DBC:
+    from opendbc.car.hyundai.radar_interface import camera_radar_track_family
+    ret.hyundaiCameraRadarTracks = camera_radar_track_family(ret, fingerprint, car_fw)
+    if ret.hyundaiCameraRadarTracks:
+      ret.radarUnavailable = False
+    elif DBC[ret.carFingerprint].get(Bus.radar) == HYUNDAI_G90_RADAR_DBC:
       ret.radarUnavailable = not all(fingerprint[1].get(addr) == 8 for addr in range(0x500, 0x520))
     elif blended_track_radar(ret) or DBC[ret.carFingerprint].get(Bus.radar) == HYUNDAI_GV70_RADAR_DBC:
       ret.radarUnavailable = not all(fingerprint[0].get(addr) == 32 for addr in range(0x210, 0x220))
