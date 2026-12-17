@@ -263,7 +263,7 @@ def test_run_stats_summarize_a_window():
   stats.stale = 4
   stats.paused_s = 12.4
   assert stats.report(59.0) is None
-  assert stats.report(60.0) == {"window_s": 60, "runs": 3, "stale_frames": 4, "paused_s": 12, "objects_max": 5,
+  assert stats.report(60.0) == {"window_s": 60, "runs": 3, "stale_frames": 4, "phone_frames": 0, "paused_s": 12, "objects_max": 5,
                                 "objects_mean": 2.3, "run_ms_p50": 60.0, "run_ms_max": 200.0, "age_ms_p50": 310.0, "age_ms_max": 450.0}
   assert stats.runs == [] and stats.started == 60.0
   assert stats.report(120.0)["run_ms_p50"] is None

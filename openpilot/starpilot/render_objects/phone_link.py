@@ -15,8 +15,15 @@ REQUEST = struct.Struct("<4sBBHHIQ")
 REPLY = struct.Struct("<4sBBIQffH")
 ROW = np.dtype([("index", "<u2"), ("values", "<f2", 16)])
 MAX_ROWS = 120
-FRESH_NS = 150_000_000
+FRESH_NS = 300_000_000
 INTERVAL_NS = 66_666_667
+PROBE_NS = 500_000_000
+FAILOVER_NS = 4_000_000_000
+RECOVER_REPLIES = 8
+BURST = 8
+COPIES = 2
+COPY_GAP_S = .003
+JPEG_QUALITY = 75
 
 
 def _encode(packed):
@@ -27,7 +34,7 @@ def _encode(packed):
   parts = []
   for plane in (y, z[4], z[5]):
     data = BytesIO()
-    Image.fromarray(plane).save(data, "JPEG", quality=85)
+    Image.fromarray(plane).save(data, "JPEG", quality=JPEG_QUALITY)
     parts.append(data.getvalue())
   return struct.pack("<III", *map(len, parts)) + b"".join(parts)
 
@@ -57,11 +64,22 @@ def _exchange(address, seq, packed, send_by, expires):
     sock.setblocking(False)
     sock.connect(address)
     sent = time.monotonic_ns()
-    for i in range(count):
-      if time.monotonic_ns() >= send_by:
-        return None
-      header = REQUEST.pack(b"SPO1", 1, 0, i, count, seq, sent)
-      sock.send(header + blob[i * PART:(i + 1) * PART])
+    for copy in range(COPIES):
+      for n in range(count):
+        i = n if copy % 2 == 0 else count - 1 - n
+        if time.monotonic_ns() >= send_by:
+          return None
+        header = REQUEST.pack(b"SPO1", 1, 0, i, count, seq, sent)
+        while True:
+          try:
+            sock.send(header + blob[i * PART:(i + 1) * PART])
+            break
+          except BlockingIOError:
+            if not select.select([], [sock], [], max(0, send_by - time.monotonic_ns()) / 1e9)[1]:
+              return None
+        if n % BURST == BURST - 1:
+          select.select([], [], [], .0005)
+      select.select([], [], [], COPY_GAP_S)
     while (left := expires - time.monotonic_ns()) > 0:
       if not select.select([sock], [], [], left / 1e9)[0]:
         break
@@ -86,25 +104,59 @@ class PhoneLink:
     self._next = self._expires = self._retry = 0
     self._received = self._rtt = None
     self._lost = self._replies = 0
+    now = time.monotonic_ns()
+    self.mode = "phone"
+    self.reason = "starting"
+    self._last_ok = now
+    self._good = 0
+    self._probe_next = 0
+    self._last_try = now
 
   def close(self):
     self._worker.shutdown(wait=False, cancel_futures=True)
 
   def discard(self):
-    self._expires = 0
+    if self.mode == "phone":
+      self._expires = 0
 
   def health(self):
     age = None if self._received is None else (time.monotonic_ns() - self._received) / 1e6
-    return {"phone_age_ms": age, "phone_rtt_ms": self._rtt, "phone_lost": self._lost, "phone_replies": self._replies}
+    return {"phone_age_ms": age, "phone_rtt_ms": self._rtt, "phone_lost": self._lost, "phone_replies": self._replies,
+            "phone_mode": self.mode, "phone_reason": self.reason}
+
+  def _switch(self, mode, reason):
+    self.mode = mode
+    self.reason = reason
+    self._good = 0
+    self._last_ok = time.monotonic_ns()
+
+  def _check(self, now):
+    if self.mode == "phone" and now - self._last_ok > FAILOVER_NS:
+      self._switch("gpu", f"no replies {FAILOVER_NS // 1_000_000_000} s")
+
+  def _answered(self, now, ok):
+    if ok:
+      self._last_ok = now
+      if self.mode == "gpu":
+        self._good += 1
+        if self._good >= RECOVER_REPLIES:
+          self._switch("phone", f"{RECOVER_REPLIES} steady replies")
+    else:
+      self._good = 0
 
   @property
   def throttled(self):
-    return time.monotonic_ns() < self._next
+    return self.mode == "phone" and time.monotonic_ns() < self._next
 
   def submit(self, packed, capture_ns, drive_deadline):
     now = time.monotonic_ns()
     expires = capture_ns + FRESH_NS
-    if now < max(self._next, self._retry) or not capture_ns <= now < min(expires, drive_deadline):
+    if now - self._last_try > FAILOVER_NS:
+      self._last_ok = now
+    self._last_try = now
+    self._check(now)
+    gate = max(self._next, self._retry) if self.mode == "phone" else self._probe_next
+    if now < gate or not capture_ns <= now < min(expires, drive_deadline):
       return False
     if self._expires or (self._job is not None and not self._job.done()):
       return False
@@ -112,26 +164,31 @@ class PhoneLink:
     self._job = self._worker.submit(_exchange, self.address, self._seq, packed.copy(), min(expires, drive_deadline), expires)
     self._expires = expires
     self._next = now + INTERVAL_NS
+    self._probe_next = now + PROBE_NS
     return True
 
   def poll(self):
     """Return (still waiting, packed head). Only the worker may wait for a datagram."""
     now = time.monotonic_ns()
+    self._check(now)
     if not self._expires:
       return False, None
     if now < self._expires and not self._job.done():
-      return True, None
+      return self.mode == "phone", None
     result = None
     try:
       if now < self._expires:
         result = self._job.result()
+    except Exception:
+      result = None
     finally:
       self._expires = 0
       if result is None:
         self._lost += 1
         self._retry = now + 500_000_000
+    self._answered(now, result is not None)
     if result is None:
       return False, None
     head, self._received, self._rtt = result
     self._replies += 1
-    return False, head
+    return False, head if self.mode == "phone" else None

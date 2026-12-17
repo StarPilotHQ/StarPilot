@@ -570,6 +570,7 @@ class RunStats:
     self.drive_holds = 0
     self.health_holds = {}
     self.upload_holds = 0
+    self.phone_frames = 0
     self.paused_s = 0.0
 
   def run(self, run_s: float, objects: int, age_s: float) -> None:
@@ -584,7 +585,7 @@ class RunStats:
     runs = sorted(self.runs)
     ages = sorted(self.ages)
     out = {"window_s": round(now - self.started), "runs": len(runs), "stale_frames": self.stale,
-           "paused_s": round(self.paused_s), "objects_max": self.objects_max,
+           "phone_frames": self.phone_frames, "paused_s": round(self.paused_s), "objects_max": self.objects_max,
            "objects_mean": round(self.objects / len(runs), 1) if runs else None,
            "age_ms_p50": _ms(ages[len(ages) // 2]) if ages else None, "age_ms_max": _ms(ages[-1]) if ages else None,
            "run_ms_p50": _ms(runs[len(runs) // 2]) if runs else None, "run_ms_max": _ms(runs[-1]) if runs else None}
@@ -1066,9 +1067,13 @@ def _run_detector(pauses) -> None:
             _telemetry.phone(phone.health())
             _, published, _ = _finish(runner, pending, sm, head, None, deadline)
             if published:
+              stats.phone_frames += 1
               shed_note = 0.
               pending = None
               continue
+          if phone.mode == "phone" and not try_phone:
+            pending = None
+            continue
         except Exception:
           cloudlog.exception("render_objectsd: phone result failed")
       if not dm_done:
@@ -1088,7 +1093,10 @@ def _run_detector(pauses) -> None:
         if try_phone and phone is not None:
           try_phone = False
           try:
-            if phone.submit(runner.host, eof_ns, drive_deadline):
+            sent = phone.submit(runner.host, eof_ns, drive_deadline)
+            if phone.mode == "phone":
+              if not sent:
+                pending = None
               continue
           except Exception:
             cloudlog.exception("render_objectsd: phone submission failed")
@@ -1137,6 +1145,8 @@ def _run_detector(pauses) -> None:
       cls, reg = runner.result()
       _telemetry.source = "gpu"
       _telemetry.run_ms = gpu_s * 1000.
+      if phone is not None:
+        _telemetry.phone(phone.health())
       decoded, published, object_count = _finish(runner, pending, sm, cls, reg, drive_deadline)
       stats.pipeline.result(ego.start, received, prepared, upload_s, gpu_s, step_end, ego.clock, decoded, published)
       stats.run(gpu_s, object_count, max(0., decoded - ego.start))

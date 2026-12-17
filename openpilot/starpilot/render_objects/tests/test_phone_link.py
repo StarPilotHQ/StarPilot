@@ -110,7 +110,7 @@ def test_expiry_drops_late_results_and_never_queues(monkeypatch):
   now += 100_000_000
   assert not link.submit(frame, now, end)
   assert link.poll() == (True, None)
-  now += 50_000_000
+  now += phone_link.FRESH_NS
   assert link.poll() == (False, None)
   assert link.health()["phone_lost"] == 1
   job.set_result((object(), now, 1.))
@@ -167,6 +167,8 @@ def test_detector_offload_and_fallback(monkeypatch, tmp_path, mode):
   job = Future()
   submit = Mock(return_value=job)
   monkeypatch.setattr(phone_link, "ThreadPoolExecutor", lambda **kw: Mock(submit=submit))
+  if mode in ("lost", "error"):
+    monkeypatch.setattr(phone_link, "FAILOVER_NS", 120_000_000)
 
   class Complete(Exception):
     pass
@@ -231,3 +233,101 @@ def test_detector_offload_and_fallback(monkeypatch, tmp_path, mode):
     assert packet.frame_id == 42 and not packet.shed
     assert len(packet.objects) == int(mode == "fresh")
   assert runner.start.call_count == runner.result.call_count == int(mode in ("off", "lost", "error"))
+
+
+def _clocked(monkeypatch):
+  clock = [1_000_000_000]
+  monkeypatch.setattr(phone_link, "time", SimpleNamespace(monotonic_ns=lambda: clock[0]))
+  link = phone_link.PhoneLink("127.0.0.1")
+  jobs = []
+
+  def submit(*args):
+    jobs.append(Future())
+    return jobs[-1]
+  monkeypatch.setattr(link._worker, "submit", submit)
+  return link, clock, jobs
+
+
+def _attempt(link, clock, jobs, answer):
+  frame = np.zeros(student.INPUT, np.uint8)
+  assert link.submit(frame, clock[0], clock[0] + 2_000_000_000)
+  if answer:
+    jobs[-1].set_result((object(), clock[0], 3.))
+  else:
+    jobs[-1].set_result(None)
+    clock[0] += phone_link.FRESH_NS + 1
+  head = link.poll()[1]
+  clock[0] += phone_link.PROBE_NS
+  return head
+
+
+def test_lost_frames_alone_never_leave_the_phone(monkeypatch):
+  link, clock, jobs = _clocked(monkeypatch)
+  for answered in (True, False, False, True, False, True, False, False):
+    _attempt(link, clock, jobs, answered)
+  assert link.mode == "phone" and link.reason == "starting"
+
+
+def test_four_silent_seconds_fall_back_then_eight_steady_replies_return(monkeypatch):
+  link, clock, jobs = _clocked(monkeypatch)
+  _attempt(link, clock, jobs, True)
+  for _ in range(9):
+    _attempt(link, clock, jobs, False)
+  assert link.mode == "gpu" and link.reason == "no replies 4 s"
+  assert link.health()["phone_mode"] == "gpu"
+  assert link.poll() == (False, None) and not link.throttled
+  for i in range(phone_link.RECOVER_REPLIES - 1):
+    assert _attempt(link, clock, jobs, True) is None
+    assert link.mode == "gpu"
+  _attempt(link, clock, jobs, False)
+  for i in range(phone_link.RECOVER_REPLIES - 1):
+    _attempt(link, clock, jobs, True)
+  assert link.mode == "gpu", "a miss restarts the count"
+  assert _attempt(link, clock, jobs, True) is not None
+  assert link.mode == "phone" and link.reason == "8 steady replies"
+
+
+def test_probes_in_gpu_mode_never_make_the_daemon_wait(monkeypatch):
+  link, clock, jobs = _clocked(monkeypatch)
+  for _ in range(9):
+    _attempt(link, clock, jobs, False)
+  assert link.mode == "gpu"
+  frame = np.zeros(student.INPUT, np.uint8)
+  assert link.submit(frame, clock[0], clock[0] + 2_000_000_000)
+  assert link.poll() == (False, None)
+  assert not link.submit(frame, clock[0], clock[0] + 2_000_000_000), "one probe at a time, twice a second at most"
+
+
+def test_a_long_idle_gap_is_not_silence(monkeypatch):
+  link, clock, jobs = _clocked(monkeypatch)
+  clock[0] += 600_000_000_000
+  frame = np.zeros(student.INPUT, np.uint8)
+  assert link.submit(frame, clock[0], clock[0] + 2_000_000_000)
+  assert link.mode == "phone"
+
+
+def test_every_part_is_sent_twice_and_a_lost_first_copy_still_completes(monkeypatch):
+  try:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+  except PermissionError:
+    pytest.skip("UDP sockets unavailable")
+  with sock:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8_000_000)
+    sock.bind(("127.0.0.1", 0))
+    sock.settimeout(1.)
+    frame = np.zeros(student.INPUT, np.uint8)
+    frame[0, :, :, :] = np.array([40, 80, 120, 160, 100, 180])[:, None, None]
+    now = time.monotonic_ns()
+    job = phone_link._exchange(("127.0.0.1", sock.getsockname()[1]), 7, frame, now + 1_000_000_000, now + 50_000_000)
+    assert job is None
+    order = []
+    count = None
+    while True:
+      try:
+        data, _ = sock.recvfrom(4096)
+      except TimeoutError:
+        break
+      _, _, _, i, count, _, _ = struct.unpack_from("<4sBBHHIQ", data)
+      order.append(i)
+    assert len(order) == 2 * count
+    assert order[:count] == list(range(count)) and order[count:] == list(range(count - 1, -1, -1))

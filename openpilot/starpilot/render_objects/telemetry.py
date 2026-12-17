@@ -18,6 +18,7 @@ class Telemetry:
     self.lost = 0
     self.replies = 0
     self.model = ""
+    self.switch = ""
 
   def published(self, source: str, run_ms=None) -> None:
     now = self.clock()
@@ -33,6 +34,7 @@ class Telemetry:
     self.rtt_ms = health.get("phone_rtt_ms")
     self.lost = health.get("phone_lost", 0)
     self.replies = health.get("phone_replies", 0)
+    self.switch = str(health.get("phone_reason", ""))
 
   def set_model(self, receipt_bytes: bytes) -> None:
     try:
@@ -53,6 +55,8 @@ class Telemetry:
       out["run"] = round(float(self.run_ms), 1)
     if self.model:
       out["model"] = self.model
+    if self.switch:
+      out["sw"] = self.switch[:NAME_MAX]
     return out
 
 
@@ -61,7 +65,7 @@ def clean(raw) -> dict | None:
   if not isinstance(raw, dict):
     return None
   out = {}
-  for key in ("src", "why", "model"):
+  for key in ("src", "why", "model", "sw"):
     value = raw.get(key)
     if isinstance(value, str):
       out[key] = value[:NAME_MAX]
@@ -84,6 +88,8 @@ def lines(stats: dict) -> list[str]:
     out.append(f"Run {stats['run']:.0f} ms")
   if stats.get("model"):
     out.append(f"Model {stats['model']}")
+  if stats.get("sw"):
+    out.append(f"Using {where.lower()}: {stats['sw']}")
   if stats.get("why"):
     out.append(f"Paused: {stats['why'].replace('_', ' ')}")
   return out
