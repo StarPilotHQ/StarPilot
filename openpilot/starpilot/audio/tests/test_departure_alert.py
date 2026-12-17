@@ -3,6 +3,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from opendbc.car.structs import car
+
 from openpilot.cereal import messaging
 from openpilot.common.params import Params
 from openpilot.starpilot.audio.departure_alert import (
@@ -105,14 +107,16 @@ def delivery():
     'departureAlertMonoTime': NOW - 50000000,
   }
   sm = SM(starpilotLongitudinalPlan=message.starpilotLongitudinalPlan, deviceState=NS(started=True, startedMonoTime=DRIVE))
-  cs = NS(canValid=True, canTimeout=False, standstill=True, gasPressed=False, gearShifter='drive')
+  cs = car.CarState.new_message(canValid=True, canTimeout=False, standstill=True, gasPressed=False, gearShifter='drive')
   kwargs = {'enabled': (True, True), 'now_ns': NOW, 'car_ns': NOW - 5000000, 'car_valid': True}
   return sm, cs, kwargs
 
 
+@pytest.mark.parametrize('gear', ['drive', 'low', 'manumatic'])
 @pytest.mark.parametrize('kind', [1, 2])
-def test_both_actual_alert_outputs_and_duration(delivery, kind):
+def test_both_actual_alert_outputs_and_duration(delivery, kind, gear):
   sm, cs, kwargs = delivery
+  cs.gearShifter = gear
   sm['starpilotLongitudinalPlan'].departureAlertKind = kind
   alerts = departure_alerts(sm, cs, **kwargs)
   assert len(alerts) == 1
@@ -184,21 +188,24 @@ def test_defaults_skip_perception_and_never_mutate_settings(tmp_path):
   assert all(not Path(params.get_param_path(k)).exists() for k in KEYS)
 
 
+@pytest.mark.parametrize('gear', ['drive', 'low', 'manumatic', 'park'])
 @pytest.mark.parametrize('kind,prefix_noise', [(1, False), (1, True), (2, False), (2, True)])
-def test_existing_scene_projector_drives_each_notice_without_control_changes(tmp_path, kind, prefix_noise):
+def test_existing_scene_projector_drives_each_notice_without_control_changes(tmp_path, kind, prefix_noise, gear):
   import numpy as np
   from openpilot.starpilot.conditional_mode.tests.test_projection import FakeSubMaster, serialized_scene
 
   params = Params(str(tmp_path))
   Path(params.get_param_path(KEYS[kind - 1])).write_bytes(b'1')
   owner = DepartureNotifications(params)
-  cp = NS(openpilotLongitudinalControl=True, pcmCruise=False, carFingerprint='HYUNDAI_IONIQ_6', passive=False, dashcamOnly=False, notCar=False)
+  cp = NS(openpilotLongitudinalControl=True, pcmCruise=False, carFingerprint='HYUNDAI_IONIQ_6',
+          passive=False, dashcamOnly=False, notCar=False, radarUnavailable=gear in ('low', 'manumatic'))
   planner = NS(mpc=NS(params=np.array([[0.0, 0.0, 0.0, 0.0, 1.45]])))
   before = planner.mpc.params.copy()
   emitted = []
   for tick in range(180):
     now = NOW + tick * 50_000_000
-    stationary = tick >= 60
+    standstill_vision_lead = kind == 2 and cp.radarUnavailable
+    stationary = tick >= 60 or standstill_vision_lead
     departing = tick >= 100
     horizon = 80.0 if kind == 2 or departing else 30.0
     payloads = serialized_scene(
@@ -206,17 +213,18 @@ def test_existing_scene_projector_drives_each_notice_without_control_changes(tmp
       speed=0.0 if stationary else 10.0,
       horizon=horizon,
       lead_present=kind == 2,
-      lead_distance=11.0 if departing else 10.0,
+      lead_distance=11.0 if departing or (standstill_vision_lead and tick < 30) else 10.0,
       lead_speed=1.0 if departing else 0.0,
       standstill=stationary,
     )
     payloads = {k: v.as_builder() for k, v in payloads.items()}
-    payloads['carState'].gearShifter = 'drive'
+    payloads['carState'].gearShifter = gear
     payloads['controlsState'].curvature = 0.0
     payloads['modelV2'].action.shouldStop = not departing if kind == 1 else False
     if prefix_noise and stationary and departing:
       payloads['modelV2'].position.x = [0.0, -0.0001, 0.0002, -0.0004, *[horizon * i / 32 for i in range(4, 33)]]
-    payloads['radarState'].leadOne.radarTrackId = 7
+    payloads['radarState'].leadOne.radar = gear == 'drive'
+    payloads['radarState'].leadOne.radarTrackId = 7 if gear == 'drive' else -1
     payloads['deviceState'] = NS(started=True, startedMonoTime=DRIVE)
     sm = FakeSubMaster(payloads, now)
     for attr in ('valid', 'alive', 'seen'):
@@ -227,8 +235,11 @@ def test_existing_scene_projector_drives_each_notice_without_control_changes(tmp
     notice = owner.sample(sm, cp, planner, clocks=(now, now, 0))
     if notice[0]:
       emitted.append(notice)
-  assert emitted and {x[0] for x in emitted} == {kind}
-  assert len({x[1] for x in emitted}) == 1
+  if gear == 'park':
+    assert not emitted
+  else:
+    assert emitted and {x[0] for x in emitted} == {kind}
+    assert len({x[1] for x in emitted}) == 1
   np.testing.assert_array_equal(planner.mpc.params, before)
 
 

@@ -1,4 +1,4 @@
-"""Vehicle-state admission shared by the onroad camera inference producers."""
+"""Forward gear policy for driver advisories and onroad camera inference."""
 
 from opendbc.car.structs import car
 

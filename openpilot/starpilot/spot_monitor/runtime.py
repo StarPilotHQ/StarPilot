@@ -22,7 +22,7 @@ from openpilot.starpilot.spot_monitor.inference import DEFAULT_MODEL_PATH, VASMI
 from openpilot.starpilot.spot_monitor.policy import Annotation, WarningPolicy, WarningState, crop_for_side
 from openpilot.starpilot.spot_monitor.preferences import SavedPreferences, read_preferences
 from openpilot.starpilot.vision_cpu import LITTLE_CORES, VASM_WITH_VISION
-from openpilot.starpilot.vision_drive import vision_drive_ready
+from openpilot.starpilot.drive_state.forward import vision_drive_ready
 
 
 TICK_SECONDS = 0.05

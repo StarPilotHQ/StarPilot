@@ -19,7 +19,7 @@ from openpilot.starpilot.speed_limits.vision.stop_observation import StopEvidenc
 from openpilot.starpilot.speed_limits.vision.observation import MODEL_ID, MAX_FRAME_AGE_NS, MAX_RESULT_AGE_NS, MAX_PAIR_SKEW_NS, clock_pair_ns
 from openpilot.starpilot.spot_monitor.preferences import enabled as vasm_enabled
 from openpilot.starpilot.vision_cpu import LITTLE_CORES, VISION_WITH_VASM
-from openpilot.starpilot.vision_drive import vision_drive_ready
+from openpilot.starpilot.drive_state.forward import vision_drive_ready
 
 UNAVAILABLE_RETRY_SECONDS = 1.0
 INFERENCE_INTERVAL_NS = 166_666_667
