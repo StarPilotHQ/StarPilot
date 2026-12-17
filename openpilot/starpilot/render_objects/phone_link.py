@@ -252,12 +252,12 @@ class PhoneLink:
 
   def send(self, frame, epoch):
     def allowed():
-      return epoch == self._epoch and time.monotonic_ns() < self._deadline
+      return epoch == self._epoch
 
     expires = frame.eof_ns + FRESH_NS
     with self._ready:
       now = time.monotonic_ns()
-      if not allowed() or not frame.eof_ns <= now < expires or now < self._gate():
+      if not allowed() or now >= self._deadline or not frame.eof_ns <= now < expires or now < self._gate():
         return
       self._seq = (self._seq + 1) & 0xffffffff or 1
       self._next = now + INTERVAL_NS

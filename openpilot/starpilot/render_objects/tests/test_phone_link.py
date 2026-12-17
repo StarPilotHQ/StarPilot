@@ -466,3 +466,21 @@ def test_phone_only_never_leaves_the_phone_and_says_when_it_is_silent(monkeypatc
 
 def test_replies_up_to_the_freshness_window_count(monkeypatch):
   assert phone_link.FRESH_NS == 400_000_000
+
+
+def test_exchange_survives_a_lapsed_deadline_without_a_hold(monkeypatch):
+  link, clock, exchange = _clocked(monkeypatch)
+  end = clock[0] + 1
+  epoch = link.wait_ready()
+  link.update(end)
+  permissions = []
+
+  def slow(address, seq, packed, send_by, expires, allowed):
+    clock[0] += 50_000_000
+    permissions.append(allowed())
+    return "head", clock[0], 50.
+
+  exchange.side_effect = slow
+  link.send(_frame(clock[0]), epoch)
+  assert permissions == [True]
+  assert link.health()["phone_replies"] == 1
