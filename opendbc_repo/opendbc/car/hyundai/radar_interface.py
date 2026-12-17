@@ -6,6 +6,7 @@ from opendbc.car import Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import RadarInterfaceBase
 from opendbc.car.hyundai.hyundaicanfd import CanBus
+from opendbc.car.hyundai.ccnc_ev_stock import ev6_hda2_profile
 from opendbc.car.hyundai.values import (CAR, DBC, HyundaiFlags, HYUNDAI_MRR35_RADAR_DBC, HYUNDAI_MRR30_RADAR_DBC,
                                         HYUNDAI_GV70_RADAR_DBC, HYUNDAI_G90_RADAR_DBC, is_blended)
 
@@ -129,6 +130,9 @@ def blended_track_radar(CP) -> bool:
 
 
 def radar_dbc(CP):
+  if ev6_hda2_profile(CP):
+    # The 2026 EV6 HDA II radar publishes MRR35 objects (0x3A5 x32) on ACAN, not the MRR30 bank the DBC names.
+    return HYUNDAI_MRR35_RADAR_DBC
   return HYUNDAI_GV70_RADAR_DBC if blended_track_radar(CP) else DBC[CP.carFingerprint].get(Bus.radar)
 
 
