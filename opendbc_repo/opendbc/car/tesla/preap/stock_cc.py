@@ -8,6 +8,7 @@ _PHASE_IDLE = 0
 _PHASE_ENGAGING = 1
 CANCEL_DELAY_FRAMES = 10
 CC_ENGAGE_TIMEOUT_FRAMES = 50
+CANCEL_OFF_WINDOW_FRAMES = 30  # three DI_state reports
 
 
 class StockCCSpoofer:
@@ -50,7 +51,14 @@ class StockCCSpoofer:
     if not source_current:
       self.cancel_pending = False
       self.cc_engage_phase = _PHASE_IDLE
-    if source_current and self.cancel_pending and (frame - self.cancel_frame) >= CANCEL_DELAY_FRAMES and frame % 10 == 0:
+    # Nothing to cancel while the DI reports its cruise OFF. The spoofed frame always carries VSL_Enbl_Rq = 1 (the panda
+    # requires it), and on a car whose stalk sends 0 it turns the DI's cruise from OFF to STANDBY: the grey set-speed
+    # marker on the cluster. Keep the request through three DI_state reports (10 Hz), so cruise that the driver's own
+    # press arms or engages is still cancelled, then drop it.
+    if self.cancel_pending and getattr(CS, "di_cruise_state", "OFF") == "OFF":
+      if frame - self.cancel_frame > CANCEL_OFF_WINDOW_FRAMES:
+        self.cancel_pending = False
+    elif source_current and self.cancel_pending and (frame - self.cancel_frame) >= CANCEL_DELAY_FRAMES and frame % 10 == 0:
       sent = self._send(CS, tesla_can, can_bus_party, CruiseButtons.CANCEL)
       if sent is not None:
         can_sends.append(sent)
