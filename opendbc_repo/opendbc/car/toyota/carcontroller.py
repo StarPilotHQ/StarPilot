@@ -602,10 +602,14 @@ class CarController(CarControllerBase):
         # Ease into throttle and keep pedal withdrawal immediate on braking or source loss.
         rise_limit = self.last_pedal_value + AVALON_PEDAL_RISE_PER_FRAME
         if (long_active and CS.out.standstill and not (self.standstill_req or pcm_cancel_cmd or fcw_alert) and
-            actuators.longControlState == LongCtrlState.pid and min(actuators.accel, self.accel) >= .4):
+            actuators.longControlState == LongCtrlState.pid and min(actuators.accel, self.accel) >= .15):
           # Take up the initial pedal travel only after ACC requests release and positive acceleration.
           launch_limit = min(AVALON_PEDAL_LAUNCH_LIMIT, self.last_pedal_value + AVALON_PEDAL_LAUNCH_RISE_PER_FRAME)
           rise_limit = max(rise_limit, launch_limit)
+        if long_active and not stopping and not CS.out.standstill and pedal_value > 0.:
+          # Wheel acceleration can overshoot well before the PCM handoff.
+          overshoot = max(0., self.aego.x - actuators.accel - .10)
+          pedal_value = max(0., pedal_value - .10 * overshoot)
         pedal_value = min(pedal_value, rise_limit)
         self.last_pedal_value = pedal_value
       can_sends.append(pedal.command(self.packer, pedal_value, self.frame // 2))
