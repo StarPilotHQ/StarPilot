@@ -9,13 +9,21 @@ import unittest
 
 from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
-from openpilot.starpilot.lateral.adjacent_lane_evidence import adjacent_lane_available
-from openpilot.starpilot.lateral.auto_lane_change import ClockEpochGuard, auto_evidence, session_policy, steering_capable
+from openpilot.starpilot.lateral.adjacent_lane_evidence import LaneEvidence, adjacent_lane_evidence
+from openpilot.starpilot.lateral.auto_lane_change import ClockEpochGuard, auto_evidence as classify_auto_evidence, session_policy, steering_capable
 from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy, decode as decode_policy
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.starpilot.lateral.lane_change_status_wire import (
   Direction, LaneChangeStatus, Phase, alert_wording, decode, encode, encode_optional, fresh_for_model,
 )
+
+
+def auto_evidence(*args, **kwargs):
+  return classify_auto_evidence(*args, **kwargs) == LaneEvidence.AVAILABLE
+
+
+def adjacent_lane_available(*args):
+  return adjacent_lane_evidence(*args) == LaneEvidence.AVAILABLE
 
 
 def line(y):
@@ -181,6 +189,18 @@ class TestAutoLaneChange(unittest.TestCase):
     self.assertTrue(auto_evidence(sm, frame, -1, 2.9, now_mono_ns=now,
                                   now_boot_ns=frame.timestampEof + 50_000_000, model_valid=True, vehicle_capable=True))
     self.assertFalse(adjacent_lane_available(frame, -1, 3.5))
+
+  def test_width_dip_requires_fresh_valid_geometry_and_clear_road_edge(self):
+    now = 1_000_000_000
+    sm = submaster(now)
+    frame = model()
+    frame.laneLines[0] = line(-4.5)
+    kwargs = {"now_mono_ns": now, "now_boot_ns": 10_050_000_000, "model_valid": True, "vehicle_capable": True}
+    self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, **kwargs), LaneEvidence.WIDTH_DIP)
+    self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, **(kwargs | {"model_valid": False})),
+                     LaneEvidence.UNAVAILABLE)
+    frame.roadEdges[0] = line(-4.4)
+    self.assertEqual(classify_auto_evidence(sm, frame, -1, 2.7432, **kwargs), LaneEvidence.UNAVAILABLE)
 
   def test_nearer_road_edge_and_zero_width_configuration(self):
     frame = model()
