@@ -29,7 +29,7 @@ from openpilot.starpilot.render_objects.cadence import MonitorCadence
 from openpilot.starpilot.render_objects.crossing import silhouettes
 from openpilot.starpilot.render_objects.detect import INPUT_H, INPUT_W, decode, nv12_input, observed_lamp
 from openpilot.starpilot.render_objects.geometry import Camera
-from openpilot.starpilot.render_objects.phone_link import FRESH_NS, SILENT, PhoneLink
+from openpilot.starpilot.render_objects.phone_link import FRESH_NS, SILENT, PhoneFrame, PhoneLink
 
 ROOT = Path(__file__).resolve().parents[3]
 ASSETS = ROOT / "starpilot/assets/render_objects"
@@ -103,13 +103,15 @@ def _configure_process() -> str:
   return policy
 
 
-def _pin_threads() -> tuple[int, ...]:
+def _pin_threads(phone: PhoneLink | None = None) -> tuple[int, ...]:
   cores = _detector_cores()
   try:
-    for tid in os.listdir("/proc/self/task"):
+    for tid in map(int, os.listdir("/proc/self/task")):
+      if phone is not None and tid == phone.sender.native_id:
+        continue
       try:
-        if os.sched_getaffinity(int(tid)) != set(cores):
-          os.sched_setaffinity(int(tid), cores)
+        if os.sched_getaffinity(tid) != set(cores):
+          os.sched_setaffinity(tid, cores)
       except (ProcessLookupError, OSError):
         continue
   except OSError:
@@ -253,6 +255,14 @@ def _upload(dest, src, submission=None):
   return False
 
 
+def _student_encoder():
+  from openpilot.starpilot.render_objects.encoder import Encoder
+  lib = ROOT / "starpilot/assets/render_encoder/nv12_area.so"
+  if hashlib.sha256(lib.read_bytes()).hexdigest() != "9aae817e4841b61fb4c5d3ab7d4eded26617f3c6fc9949ef6ca995fb1c475383":
+    raise ValueError("unrecognized camera encoder")
+  return Encoder(lib)
+
+
 class Runner:
   """The compiled detector on the comma's GPU, through the pinned model runtime's own bundle, one piece at a time."""
 
@@ -298,11 +308,7 @@ class Runner:
       shape, dtype, _ = artifact["output_specs"]["packed"]
       if tuple(shape) != student.OUTPUT or dtype != "float32":
         raise ValueError("unexpected student output")
-      from openpilot.starpilot.render_objects.encoder import Encoder
-      lib = ROOT / "starpilot/assets/render_encoder/nv12_area.so"
-      if hashlib.sha256(lib.read_bytes()).hexdigest() != "9aae817e4841b61fb4c5d3ab7d4eded26617f3c6fc9949ef6ca995fb1c475383":
-        raise ValueError("unrecognized camera encoder")
-      self.encoder = Encoder(lib)
+      self.encoder = _student_encoder()
       self.pieces = [(_bind_piece(run, {k: self.values[k] for k in names}, outputs, self.submission), names, outputs) for run, names, outputs in self.pieces]
     elif not {"cls", "reg"} <= set(self.pieces[-1][2]):
       raise ValueError("unexpected detector outputs")
@@ -601,8 +607,29 @@ class RunStats:
     return out
 
 
-def _frame(client, *, immediate=False, deadline_ns=0, probe=None, pack=None):
-  buf = client.recv(0 if immediate else 100)
+class _PhoneCamera:
+  def __init__(self):
+    from openpilot.cereal.visionipc import VisionStreamType
+    from msgq.visionipc import VisionIpcClient
+    self.client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
+    self.encoder = _student_encoder()
+    self.host = np.empty(student.INPUT, np.uint8)
+
+  def read(self):
+    if not self.client.is_connected() and not self.client.connect(False):
+      time.sleep(.1)
+      return None
+    got = _frame(self.client, timeout_ms=20, pack=self)
+    if got is None or got[-1] is None:
+      return None
+    width, height, frame_id, eof_ns, _ = got
+    frame = PhoneFrame(self.host, width, height, frame_id, eof_ns)
+    self.host = np.empty(student.INPUT, np.uint8)
+    return frame
+
+
+def _frame(client, *, immediate=False, deadline_ns=0, probe=None, pack=None, timeout_ms=100):
+  buf = client.recv(0 if immediate else timeout_ms)
   if buf is None:
     return None
   if immediate and deadline_ns:
@@ -684,14 +711,14 @@ def _shed(now, next_note, cloudlog):
   return now + 1.0
 
 
-def _finish(runner, pending, sm, cls, reg, drive_deadline):
+def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None):
   lb, frame_id, frame_h, frame_camera, ego = pending
   ego.advance(time.monotonic(), sm["carState"].vEgo if sm.seen["carState"] else None, _yaw_rate(sm))
   seen = []
   speed = sm["carState"].vEgo if sm.seen["carState"] else None
   rate = _yaw_rate(sm)
   boxes = student.decode(cls, lb, frame_h) if runner.student else decode(cls, reg, lb, frame_h)
-  pixels = student.Regions(runner.host, lb) if runner.student else runner.host
+  pixels = student.Regions(runner.host if packed is None else packed, lb) if runner.student else runner.host
   read_lamps = ego.clock - ego.start < .30 and (not runner.student or student.cv2 is not None)
   for box in boxes:
     place, side, hint = frame_camera.locate(box, speed, yaw_rate=rate)
@@ -846,7 +873,7 @@ def _run_detector(pauses) -> None:
       report.update(pauses.take())
       if phone is not None:
         report.update(phone.health())
-      report.update(cores=list(_pin_threads()))
+      report.update(cores=list(_pin_threads(phone)))
       report.update(off_for_drive=shedder.off_for_drive, **shedder.readings(
         sm["deviceState"] if sm.seen["deviceState"] else None, sm["drivingModelData"] if sm.seen["drivingModelData"] else None))
       cloudlog.event("render_objectsd_stats", **report)
@@ -879,7 +906,7 @@ def _run_detector(pauses) -> None:
           phone.close()
           phone = None
         if host and phone is None:
-          phone = PhoneLink(host)
+          phone = PhoneLink(host, _PhoneCamera)
         if phone is not None:
           phone.set_only(not params.get_bool("PhoneOffloadFallback"))
       except Exception:
@@ -894,6 +921,8 @@ def _run_detector(pauses) -> None:
         cloudlog.warning("render_objectsd: %s", "allowed" if ok else "off (toggle off or not on the Chestnut model)")
         view3d_log.write("detector_allowed" if ok else "detector_off", chestnut_active=True if ok else None, why="" if ok else "toggle off or not on the Chestnut model")
         stats.reset(now)
+    if phone is not None and (not ok or shedder.off_for_drive or not shedder.ready()):
+      phone.update(0)
     if not ok or shedder.off_for_drive:
       pending = None
       if runner is not None:
@@ -905,6 +934,8 @@ def _run_detector(pauses) -> None:
       continue
     # Keep sampling model timing while idle. Never reset a peak or a drive lockout on reconnect.
     active = demand()
+    if phone is not None and not active:
+      phone.update(0)
     if active != viewing:
       viewing = active
       view3d_log.write("detector_view", **pairs.summary(), active=active, loaded=runner is not None, **shedder.readings(
@@ -936,6 +967,8 @@ def _run_detector(pauses) -> None:
       view3d_log.write("detector_resumed", after=shedder.reason)
     was_paused = paused
     if paused:
+      if phone is not None:
+        phone.update(0)
       pending = None
       if runner is not None:
         runner.next = len(runner.pieces)
@@ -947,6 +980,7 @@ def _run_detector(pauses) -> None:
       dm_done = False
       continue
     drive_deadline, hold = _health_deadline(sm, time.monotonic_ns())
+    mode, result = phone.update(drive_deadline) if phone is not None and runner is not None and runner.student else (None, None)
     if not drive_deadline:
       if phone is not None and active:
         shed_note = _shed(now, shed_note, cloudlog)
@@ -980,7 +1014,7 @@ def _run_detector(pauses) -> None:
         pieces = verified_pieces()
         verified = time.monotonic()
         runner = Runner(pieces)
-        _pin_threads()
+        _pin_threads(phone)
         cloudlog.warning("render_objectsd: detector loaded in %.1f s", time.monotonic() - load_t0)
         view3d_log.write("detector_loaded", detector_device=runner.backend, pieces=len(pieces), input_wh=[student.WIDTH, student.HEIGHT] if runner.student else [INPUT_W, INPUT_H],
                          input_layout="nv12_6" if runner.student else "bgr",
@@ -997,15 +1031,35 @@ def _run_detector(pauses) -> None:
         next_load = now + LOAD_RETRY_S
         continue
     try:
+      if mode == "phone":
+        if pending is not None:
+          pending = None
+          runner.next = len(runner.pieces)
+        dm_done = False
+        if result is None:
+          if phone.reason == SILENT:
+            shed_note = _shed(now, shed_note, cloudlog)
+          continue
+        frame, head, rtt = result
+        deadline = min(drive_deadline, frame.eof_ns + FRESH_NS - 1)
+        if time.monotonic_ns() > deadline:
+          continue
+        if camera is None or (camera.width, camera.height) != (frame.width, frame.height):
+          camera = Camera(frame.width, frame.height, rpy)
+        lb = student.detect.Letterbox(640, 362, 640/1344, 362/760)
+        packet = (lb, frame.frame_id, frame.height, camera, EgoMotion(frame.eof_ns / 1e9))
+        _telemetry.source = "phone"
+        _telemetry.phone(dict(phone.health(), phone_rtt_ms=rtt))
+        _, published, _ = _finish(runner, packet, sm, head, None, deadline, packed=frame.packed)
+        if published:
+          stats.phone_frames += 1
+          shed_note = 0.
+        continue
       if pending is None:
         if runner.student:
           if not dm_done:
             continue
           dm_done = False
-          if phone is not None:
-            phone.discard()
-            if phone.throttled:
-              continue
           if time.monotonic_ns() - sm.logMonoTime["driverStateV2"] > GPU_WINDOW_S * 1e9:
             stats.pipeline.late_slots += 1
             continue
@@ -1047,7 +1101,6 @@ def _run_detector(pauses) -> None:
         prepared = time.monotonic()
         upload_s = 0.
         pending = (lb, frame_id, height, camera, EgoMotion(start))
-        try_phone = runner.student and phone is not None
         if runner.student:
           # Force an immediate re-poll of all health signals before the unchanged GPU checks.
           dm_done = True
@@ -1057,29 +1110,6 @@ def _run_detector(pauses) -> None:
         pending = None
         continue
       ego.advance(time.monotonic(), sm["carState"].vEgo if sm.seen["carState"] else None, _yaw_rate(sm))
-      if phone is not None and runner.student:
-        try:
-          waiting, head = phone.poll()
-          if waiting:
-            dm_done = False
-            continue
-          if head is not None:
-            deadline = min(drive_deadline, eof_ns + FRESH_NS - 1)
-            _telemetry.source = "phone"
-            _telemetry.phone(phone.health())
-            _, published, _ = _finish(runner, pending, sm, head, None, deadline)
-            if published:
-              stats.phone_frames += 1
-              shed_note = 0.
-              pending = None
-              continue
-          if phone.mode == "phone" and not try_phone:
-            if phone.reason == SILENT:
-              shed_note = _shed(now, shed_note, cloudlog)
-            pending = None
-            continue
-        except Exception:
-          cloudlog.exception("render_objectsd: phone result failed")
       if not dm_done:
         continue
       dm_done = False
@@ -1094,18 +1124,6 @@ def _run_detector(pauses) -> None:
         if time.monotonic_ns() > drive_deadline:
           stats.drive_holds += 1
           continue
-        if try_phone and phone is not None:
-          try_phone = False
-          try:
-            sent = phone.submit(runner.host, eof_ns, drive_deadline)
-            if phone.mode == "phone":
-              if not sent:
-                if phone.reason == SILENT:
-                  shed_note = _shed(now, shed_note, cloudlog)
-                pending = None
-              continue
-          except Exception:
-            cloudlog.exception("render_objectsd: phone submission failed")
         upload_start = time.monotonic()
         runner.submission.deadline_ns = min(drive_deadline, cadence.deadline, sm.logMonoTime["driverStateV2"] + int(GPU_WINDOW_S * 1e9))
         try:
@@ -1162,6 +1180,8 @@ def _run_detector(pauses) -> None:
         shed_note = 0.
       pending = None
     except Exception:
+      if phone is not None:
+        phone.update(0)
       cloudlog.exception("render_objectsd: detection failed")
       view3d_log.exception("detector_error")
       channel.clear()

@@ -1,10 +1,12 @@
 """One outstanding SPO1 request for the display detector."""
-from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+import os
 import select
 import socket
 import struct
+import threading
 import time
+from typing import NamedTuple
 
 import numpy as np
 
@@ -59,7 +61,7 @@ def _unpack(data, seq, sent_ns):
   return packed
 
 
-def _exchange(address, seq, packed, send_by, expires):
+def _exchange(address, seq, packed, send_by, expires, allowed=None):
   blob = _encode(packed)
   count = (len(blob) + PART - 1) // PART
   with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -69,10 +71,10 @@ def _exchange(address, seq, packed, send_by, expires):
     for copy in range(COPIES):
       for n in range(count):
         i = n if copy % 2 == 0 else count - 1 - n
-        if time.monotonic_ns() >= send_by:
-          return None
         header = REQUEST.pack(b"SPO1", 1, 0, i, count, seq, sent)
         while True:
+          if time.monotonic_ns() >= send_by or (allowed is not None and not allowed()):
+            return None
           try:
             sock.send(header + blob[i * PART:(i + 1) * PART])
             break
@@ -83,8 +85,10 @@ def _exchange(address, seq, packed, send_by, expires):
           select.select([], [], [], .0005)
       select.select([], [], [], COPY_GAP_S)
     while (left := expires - time.monotonic_ns()) > 0:
-      if not select.select([sock], [], [], left / 1e9)[0]:
-        break
+      if not select.select([sock], [], [], min(left / 1e9, .02))[0]:
+        if allowed is not None and not allowed():
+          break
+        continue
       data = sock.recv(REPLY.size + MAX_ROWS * ROW.itemsize + 1)
       received = time.monotonic_ns()
       head = _unpack(data, seq, sent)
@@ -93,17 +97,61 @@ def _exchange(address, seq, packed, send_by, expires):
   return None
 
 
+class PhoneFrame(NamedTuple):
+  packed: np.ndarray
+  width: int
+  height: int
+  frame_id: int
+  eof_ns: int
+
+
+class PhoneSender(threading.Thread):
+  def __init__(self, link, camera):
+    super().__init__(name="PhoneSender", daemon=True)
+    self.link = link
+    self.camera_factory = camera
+
+  def run(self):
+    try:
+      os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+    except (AttributeError, OSError):
+      pass
+    try:
+      os.setpriority(os.PRIO_PROCESS, 0, 10)
+    except (AttributeError, OSError):
+      pass
+    try:
+      os.sched_setaffinity(0, range(os.sysconf("SC_NPROCESSORS_CONF")))
+    except (AttributeError, OSError):
+      pass
+
+    camera = None
+    while (epoch := self.link.wait_ready()) is not None:
+      try:
+        if camera is None:
+          camera = self.camera_factory()
+        frame = camera.read()
+      except Exception:
+        camera = None
+        time.sleep(.1)
+        continue
+      if frame is not None:
+        self.link.send(frame, epoch)
+
+
 class PhoneLink:
-  def __init__(self, host: str):
+  def __init__(self, host: str, camera):
     name, sep, port = host.partition(":")
     self.host = host
     self.address = (name, int(port) if sep else 5601)
     if not name or not 0 < self.address[1] <= 65535:
       raise ValueError("invalid phone endpoint")
-    self._worker = ThreadPoolExecutor(max_workers=1)
+    self._ready = threading.Condition()
+    self._closed = False
+    self._deadline = self._epoch = 0
+    self._latest = None
     self._seq = time.monotonic_ns() & 0xffffffff
-    self._job = None
-    self._next = self._expires = self._retry = 0
+    self._next = 0
     self._received = self._rtt = None
     self._lost = self._replies = 0
     now = time.monotonic_ns()
@@ -115,17 +163,56 @@ class PhoneLink:
     self._probe_next = 0
     self._last_try = now
 
-  def close(self):
-    self._worker.shutdown(wait=False, cancel_futures=True)
+    self.sender = PhoneSender(self, camera)
+    self.sender.start()
 
-  def discard(self):
-    if self.mode == "phone":
-      self._expires = 0
+  def close(self):
+    with self._ready:
+      self._closed = True
+      self._deadline = 0
+      self._epoch += 1
+      self._ready.notify()
+    self.sender.join(timeout=.5)
+
+  def update(self, deadline):
+    """Refresh permission to send and consume the latest reply, dropping in-flight work on a hold."""
+    with self._ready:
+      now = time.monotonic_ns()
+      if deadline <= now:
+        if self._deadline:
+          self._epoch += 1
+        self._latest = None
+      else:
+        if now - self._last_try > FAILOVER_NS:
+          self._last_ok = now
+        self._last_try = now
+        self._check(now)
+        if self._deadline <= now:
+          self._ready.notify()
+      self._deadline = deadline
+      result, self._latest = self._latest, None
+      return self.mode, result
+
+  def wait_ready(self):
+    with self._ready:
+      while not self._closed:
+        now = time.monotonic_ns()
+        if now >= self._deadline:
+          self._ready.wait()
+        elif now < (gate := self._gate()):
+          self._ready.wait((gate - now) / 1e9)
+        else:
+          return self._epoch
+    return None
+
+  def _gate(self):
+    return self._next if self.mode == "phone" else self._probe_next
 
   def health(self):
-    age = None if self._received is None else (time.monotonic_ns() - self._received) / 1e6
-    return {"phone_age_ms": age, "phone_rtt_ms": self._rtt, "phone_lost": self._lost, "phone_replies": self._replies,
-            "phone_mode": self.mode, "phone_reason": self.reason}
+    with self._ready:
+      age = None if self._received is None else (time.monotonic_ns() - self._received) / 1e6
+      return {"phone_age_ms": age, "phone_rtt_ms": self._rtt, "phone_lost": self._lost, "phone_replies": self._replies,
+              "phone_mode": self.mode, "phone_reason": self.reason}
 
   def _switch(self, mode, reason):
     self.mode = mode
@@ -134,16 +221,15 @@ class PhoneLink:
     self._last_ok = time.monotonic_ns()
 
   def set_only(self, only: bool) -> None:
-    if only == self.only:
-      return
-    self.only = only
-    if only:
-      self.mode = "phone"
-      self._good = 0
-      self._last_ok = time.monotonic_ns()
-      self.reason = ONLY
-    elif self.reason in (ONLY, SILENT):
-      self.reason = "fallback on"
+    with self._ready:
+      if only == self.only:
+        return
+      self.only = only
+      if only:
+        self._switch("phone", ONLY)
+      elif self.reason in (ONLY, SILENT):
+        self.reason = "fallback on"
+      self._ready.notify()
 
   def _check(self, now):
     if self.mode == "phone" and now - self._last_ok > FAILOVER_NS:
@@ -164,51 +250,34 @@ class PhoneLink:
     else:
       self._good = 0
 
-  @property
-  def throttled(self):
-    return self.mode == "phone" and time.monotonic_ns() < self._next
+  def send(self, frame, epoch):
+    def allowed():
+      return epoch == self._epoch and time.monotonic_ns() < self._deadline
 
-  def submit(self, packed, capture_ns, drive_deadline):
-    now = time.monotonic_ns()
-    expires = capture_ns + FRESH_NS
-    if now - self._last_try > FAILOVER_NS:
-      self._last_ok = now
-    self._last_try = now
-    self._check(now)
-    gate = max(self._next, self._retry) if self.mode == "phone" else self._probe_next
-    if now < gate or not capture_ns <= now < min(expires, drive_deadline):
-      return False
-    if self._expires or (self._job is not None and not self._job.done()):
-      return False
-    self._seq = (self._seq + 1) & 0xffffffff or 1
-    self._job = self._worker.submit(_exchange, self.address, self._seq, packed.copy(), min(expires, drive_deadline), expires)
-    self._expires = expires
-    self._next = now + INTERVAL_NS
-    self._probe_next = now + PROBE_NS
-    return True
-
-  def poll(self):
-    """Return (still waiting, packed head). Only the worker may wait for a datagram."""
-    now = time.monotonic_ns()
-    self._check(now)
-    if not self._expires:
-      return False, None
-    if now < self._expires and not self._job.done():
-      return self.mode == "phone", None
-    result = None
+    expires = frame.eof_ns + FRESH_NS
+    with self._ready:
+      now = time.monotonic_ns()
+      if not allowed() or not frame.eof_ns <= now < expires or now < self._gate():
+        return
+      self._seq = (self._seq + 1) & 0xffffffff or 1
+      self._next = now + INTERVAL_NS
+      self._probe_next = now + PROBE_NS
     try:
-      if now < self._expires:
-        result = self._job.result()
+      result = _exchange(self.address, self._seq, frame.packed, expires, expires, allowed)
     except Exception:
       result = None
-    finally:
-      self._expires = 0
+    with self._ready:
+      if epoch != self._epoch:
+        return
+      now = time.monotonic_ns()
+      if now >= expires:
+        result = None
+      self._answered(now, result is not None)
       if result is None:
         self._lost += 1
-        self._retry = now + 500_000_000
-    self._answered(now, result is not None)
-    if result is None:
-      return False, None
-    head, self._received, self._rtt = result
-    self._replies += 1
-    return False, head if self.mode == "phone" else None
+        self._next = now + INTERVAL_NS
+        return
+      head, self._received, self._rtt = result
+      self._replies += 1
+      if self.mode == "phone":
+        self._latest = frame, head, self._rtt

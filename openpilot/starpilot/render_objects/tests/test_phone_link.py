@@ -1,10 +1,11 @@
-from concurrent.futures import Future
 from io import BytesIO
 import socket
 import struct
 import subprocess
+import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 from PIL import Image
@@ -43,20 +44,22 @@ def test_phone_round_trip():
   with sock:
     sock.bind(("127.0.0.1", 0))
     sock.settimeout(1.)
-    link = phone_link.PhoneLink(f"127.0.0.1:{sock.getsockname()[1]}")
     frame = np.zeros(student.INPUT, np.uint8)
     frame[0, :, :, :] = np.array([40, 80, 120, 160, 100, 180])[:, None, None]
+    now = time.monotonic_ns()
+    end = now + phone_link.FRESH_NS
+    camera = Mock()
+    camera.read.side_effect = [phone_link.PhoneFrame(frame, 1344, 760, 42, now)]
+    link = phone_link.PhoneLink(f"127.0.0.1:{sock.getsockname()[1]}", lambda: camera)
     try:
-      now = time.monotonic_ns()
-      assert link.submit(frame, now, now + phone_link.FRESH_NS)
-      assert link.poll() == (True, None)
-      frame.fill(0)
-      assert not link.submit(frame, now, now + phone_link.FRESH_NS)
+      assert link.update(end) == ("phone", None)
       values = [4.2] + [-3.5] * 11 + [1., 1.25, 1.5, 2.]
       blob = serve_one(sock, [(2040, values)])
-      while (result := link.poll())[0]:
+      while (result := link.update(end)[1]) is None:
+        assert time.monotonic_ns() < end
         time.sleep(.001)
-      head = result[1]
+      captured, head, rtt = result
+      assert captured.frame_id == 42 and rtt >= 0
       assert head.shape == student.OUTPUT and head.dtype == np.float32
       np.testing.assert_array_equal(head[0, 2040], np.array(values, np.float16).astype(np.float32))
       assert (np.delete(head[0, :, :12], 2040, axis=0) < -30).all()
@@ -65,7 +68,7 @@ def test_phone_round_trip():
       info = link.health()
       assert info["phone_lost"] == 0 and info["phone_replies"] == 1
       assert info["phone_rtt_ms"] >= 0 and info["phone_age_ms"] >= 0
-      assert link.poll() == (False, None)
+      assert link.update(0) == ("phone", None)
     finally:
       link.close()
   offset = 12
@@ -96,33 +99,136 @@ def test_empty_max_and_malformed_replies():
     assert unpack(data) is None
 
 
-def test_expiry_drops_late_results_and_never_queues(monkeypatch):
-  now = 1_000_000_000
-  monkeypatch.setattr(phone_link, "time", SimpleNamespace(monotonic_ns=lambda: now))
-  link = phone_link.PhoneLink("127.0.0.1")
-  job = Future()
-  monkeypatch.setattr(link._worker, "submit", lambda *args: job)
-  frame = np.zeros(student.INPUT, np.uint8)
-  end = now + 2_000_000_000
-  assert not link.submit(frame, now - phone_link.FRESH_NS, end)
-  assert not link.submit(frame, now, now)
-  assert link.submit(frame, now, end)
-  now += 100_000_000
-  assert not link.submit(frame, now, end)
-  assert link.poll() == (True, None)
-  now += phone_link.FRESH_NS
-  assert link.poll() == (False, None)
+def test_pinning_detector_threads_skips_phone_worker(monkeypatch):
+  os = Mock(SCHED_OTHER=0, PRIO_PROCESS=0)
+  os.sysconf.return_value = 8
+  monkeypatch.setattr(phone_link, "os", os)
+  monkeypatch.setattr(daemon, "os", os)
+  monkeypatch.setattr(daemon, "_detector_cores", lambda: (4, 6))
+  ready = threading.Event()
+  tids = []
+
+  def affinity(*args):
+    tids.append(threading.get_native_id())
+    ready.set()
+
+  os.sched_setaffinity.side_effect = affinity
+  camera = Mock()
+  link = phone_link.PhoneLink("127.0.0.1", camera)
+  try:
+    assert ready.wait(1)
+    tid = link.sender.native_id
+    assert tids == [tid] and tid != threading.get_native_id()
+    camera.assert_not_called()
+    os.sched_param.assert_called_once_with(0)
+    os.sched_setscheduler.assert_called_once_with(0, os.SCHED_OTHER, os.sched_param.return_value)
+    os.setpriority.assert_called_once_with(os.PRIO_PROCESS, 0, 10)
+    os.sched_setaffinity.assert_called_once_with(0, range(8))
+    os.sched_setaffinity.reset_mock()
+    main = threading.get_native_id()
+    os.listdir.return_value = [str(main), str(tid)]
+    os.sched_getaffinity.return_value = set(range(8))
+    daemon._pin_threads(link)
+    os.sched_getaffinity.assert_called_once_with(main)
+    os.sched_setaffinity.assert_called_once_with(main, (4, 6))
+  finally:
+    link.close()
+  assert not link.sender.is_alive()
+
+
+def _frame(now):
+  return phone_link.PhoneFrame(np.zeros(student.INPUT, np.uint8), 1344, 760, 42, now)
+
+
+def test_latest_reply_owns_its_pixels_and_is_consumed_once(monkeypatch):
+  import sys
+  ready = threading.Event()
+  client = Mock(frame_id=0, width=1344, height=760, stride=1344, uv_offset=1344*760, num_buffers=18)
+  data = np.zeros(1344*760*3//2, np.uint8)
+
+  def recv(timeout):
+    if client.frame_id == 2:
+      ready.set()
+      time.sleep(timeout / 1000)
+      return None
+    client.frame_id += 1
+    client.timestamp_eof = time.monotonic_ns()
+    return SimpleNamespace(frame_id=client.frame_id, data=data)
+
+  client.recv.side_effect = recv
+  ipc = Mock(return_value=client)
+  monkeypatch.setitem(sys.modules, "openpilot.cereal.visionipc", SimpleNamespace(VisionStreamType=Mock(VISION_STREAM_NARROW_ROAD=1)))
+  monkeypatch.setitem(sys.modules, "msgq.visionipc", SimpleNamespace(VisionIpcClient=ipc))
+  encoder = Mock()
+  encoder.encode.side_effect = lambda y, uv, out: out.fill(client.frame_id)
+  monkeypatch.setattr(daemon, "_student_encoder", lambda: encoder)
+  monkeypatch.setattr(phone_link, "_exchange", lambda *args: (client.frame_id, time.monotonic_ns(), float(client.frame_id)))
+  link = phone_link.PhoneLink("127.0.0.1", daemon._PhoneCamera)
+  try:
+    end = time.monotonic_ns() + 2_000_000_000
+    assert link.update(end) == ("phone", None)
+    assert ready.wait(1)
+    ipc.assert_called_once_with("camerad", 1, True)
+    assert 0 < client.recv.call_args.args[0] <= 50
+    frame, head, rtt = link.update(end)[1]
+    assert (frame.frame_id, frame.eof_ns, head, rtt) == (2, client.timestamp_eof, 2, 2.)
+    assert np.all(frame.packed == 2) and np.all(encoder.encode.call_args_list[0].args[2] == 1)
+    assert link.update(end) == ("phone", None)
+  finally:
+    link.close()
+
+
+def test_health_hold_cancels_capture_exchange_and_handoff(monkeypatch):
+  link, clock, exchange = _clocked(monkeypatch)
+  end = clock[0] + phone_link.FRESH_NS
+  epoch = link.wait_ready()
+  link.update(0)
+  link.update(end)
+  link.send(_frame(clock[0]), epoch)
+  exchange.assert_not_called()
+  permissions = []
+
+  def pause(address, seq, packed, send_by, expires, allowed):
+    permissions.append(allowed())
+    link.update(0)
+    link.update(end)
+    permissions.append(allowed())
+    return "old", clock[0], 1.
+
+  exchange.side_effect = pause
+  link.send(_frame(clock[0]), link._epoch)
+  exchange.assert_called_once()
+  assert permissions == [True, False]
+  assert link.update(end) == ("phone", None)
+  assert link.health()["phone_replies"] == 0
+
+
+def test_expiry_drops_late_results_and_retries_after_one_interval(monkeypatch):
+  link, clock, exchange = _clocked(monkeypatch)
+  epoch = link.wait_ready()
+  link.send(_frame(clock[0] - phone_link.FRESH_NS), epoch)
+  exchange.assert_not_called()
+
+  def late(*args):
+    clock[0] += phone_link.FRESH_NS
+    return "late", clock[0], 400.
+
+  exchange.side_effect = late
+  link.send(_frame(clock[0]), epoch)
+  end = clock[0] + 2_000_000_000
+  assert link.update(end) == ("phone", None)
   assert link.health()["phone_lost"] == 1
-  job.set_result((object(), now, 1.))
-  assert link.poll() == (False, None)
   assert link.health()["phone_age_ms"] is None
-  now += 600_000_000
-  job = Future()
-  assert link.submit(frame, now, end)
-  job.set_result(("new", now, 2.))
-  assert link.poll() == (False, "new")
-  assert link.throttled and not link.submit(frame, now, end)
-  link.close()
+  clock[0] += phone_link.INTERVAL_NS - 1
+  link.send(_frame(clock[0]), epoch)
+  exchange.assert_called_once()
+  clock[0] += 1
+  exchange.side_effect = None
+  exchange.return_value = ("new", clock[0], 2.)
+  link.send(_frame(clock[0]), epoch)
+  assert link.update(end)[1][1] == "new"
+  link.send(_frame(clock[0]), epoch)
+  assert exchange.call_count == 2
 
 
 def test_params_default_off(tmp_path):
@@ -149,7 +255,6 @@ def test_no_driving_consumers():
 @pytest.mark.parametrize("mode", ["off", "fresh", "lost", "error", "thermal", "driving"])
 def test_detector_offload_and_fallback(monkeypatch, tmp_path, mode):
   import sys
-  from unittest.mock import Mock
   import openpilot.cereal
   from openpilot.starpilot.ui import view3d_log
 
@@ -165,9 +270,12 @@ def test_detector_offload_and_fallback(monkeypatch, tmp_path, mode):
   phone_head = head.copy()
   phone_head[0, 2280, 0] = 4.
   phone_head[0, 2280, 12:] = 3.
-  job = Future()
-  submit = Mock(return_value=job)
-  monkeypatch.setattr(phone_link, "ThreadPoolExecutor", lambda **kw: Mock(submit=submit))
+  monkeypatch.setattr(phone_link, "time", SimpleNamespace(monotonic_ns=lambda: clock))
+  monkeypatch.setattr(phone_link, "PhoneSender", Mock())
+  link = phone_link.PhoneLink("phone:5601", Mock())
+  monkeypatch.setattr(daemon, "PhoneLink", Mock(return_value=link))
+  exchange = Mock(return_value=None)
+  monkeypatch.setattr(phone_link, "_exchange", exchange)
   if mode in ("lost", "error"):
     monkeypatch.setattr(phone_link, "FAILOVER_NS", 120_000_000)
 
@@ -181,15 +289,20 @@ def test_detector_offload_and_fallback(monkeypatch, tmp_path, mode):
         raise Complete
       assert clock < 2_000_000_000
       if timeout:
-        clock += 50_000_000
+        clock += timeout * 1_000_000 if mode == "fresh" else 50_000_000
         self["driverStateV2"].frameId += 1
       self.updated = {"extrinsicsCalibration": False, "drivingModelData": False, "driverStateV2": bool(timeout)}
       self.logMonoTime = dict.fromkeys(self, clock)
-      if submit.called:
+      if mode == "fresh":
+        self.updated["driverStateV2"] = False
+        self.logMonoTime["driverStateV2"] = 1_000_000_000
+      if link._deadline and not exchange.called:
         if mode == "fresh":
-          job.set_result((phone_head, clock, 16.))
+          exchange.return_value = (phone_head, clock, 16.)
         elif mode == "error":
-          job.set_exception(OSError())
+          exchange.side_effect = OSError()
+        link.send(_frame(clock), link._epoch)
+      if exchange.called:
         self["deviceState"].thermalStatus = "hot" if mode == "thermal" else "ok"
         self["drivingModelData"].big = mode != "driving"
 
@@ -216,13 +329,15 @@ def test_detector_offload_and_fallback(monkeypatch, tmp_path, mode):
   monkeypatch.setattr(daemon.Shedder, "ready", lambda _: True)
   monkeypatch.setattr(daemon, "verified_pieces", lambda: [1])
   monkeypatch.setattr(daemon, "Runner", lambda _: runner)
-  monkeypatch.setattr(phone_link, "time", daemon.time)
-  monkeypatch.setattr(daemon, "_frame", lambda *a, **kw: (1344, 760, 42, clock, clock / 1e9))
+  pickup = Mock(side_effect=lambda *a, **kw: (1344, 760, 42, clock, clock / 1e9))
+  monkeypatch.setattr(daemon, "_frame", pickup)
   with pytest.raises(Complete):
     daemon._run_detector(daemon._FullCollections())
-  assert submit.call_count == int(mode != "off")
+  assert exchange.call_count == int(mode != "off")
+  assert pickup.call_count == int(mode in ("off", "lost", "error"))
   packet = reader.latest()
   if mode in ("thermal", "driving"):
+    assert link._deadline == 0
     assert packet.shed and packet.frame_id == -1
     objects = memory.ObjectMemory()
     objects.observe(.95, 0, [channel.Seen(0, .9, 10., 0.)])
@@ -239,27 +354,24 @@ def test_detector_offload_and_fallback(monkeypatch, tmp_path, mode):
 def _clocked(monkeypatch):
   clock = [1_000_000_000]
   monkeypatch.setattr(phone_link, "time", SimpleNamespace(monotonic_ns=lambda: clock[0]))
-  link = phone_link.PhoneLink("127.0.0.1")
-  jobs = []
-
-  def submit(*args):
-    jobs.append(Future())
-    return jobs[-1]
-  monkeypatch.setattr(link._worker, "submit", submit)
-  return link, clock, jobs
+  monkeypatch.setattr(phone_link, "PhoneSender", Mock())
+  exchange = Mock(return_value=None)
+  monkeypatch.setattr(phone_link, "_exchange", exchange)
+  link = phone_link.PhoneLink("127.0.0.1", Mock())
+  link.update(clock[0] + 2_000_000_000)
+  return link, clock, exchange
 
 
 def _attempt(link, clock, jobs, answer):
-  frame = np.zeros(student.INPUT, np.uint8)
-  assert link.submit(frame, clock[0], clock[0] + 2_000_000_000)
-  if answer:
-    jobs[-1].set_result((object(), clock[0], 3.))
-  else:
-    jobs[-1].set_result(None)
-    clock[0] += phone_link.FRESH_NS + 1
-  head = link.poll()[1]
+  end = clock[0] + 2_000_000_000
+  link.update(end)
+  jobs.return_value = (object(), clock[0], 3.) if answer else None
+  calls = jobs.call_count
+  link.send(_frame(clock[0]), link._epoch)
+  assert jobs.call_count == calls + 1
+  result = link.update(end)[1]
   clock[0] += phone_link.PROBE_NS
-  return head
+  return result
 
 
 def test_lost_frames_alone_never_leave_the_phone(monkeypatch):
@@ -276,7 +388,7 @@ def test_four_silent_seconds_fall_back_then_eight_steady_replies_return(monkeypa
     _attempt(link, clock, jobs, False)
   assert link.mode == "gpu" and link.reason == "no replies 4 s"
   assert link.health()["phone_mode"] == "gpu"
-  assert link.poll() == (False, None) and not link.throttled
+  assert link.update(clock[0] + phone_link.FRESH_NS) == ("gpu", None)
   for i in range(phone_link.RECOVER_REPLIES - 1):
     assert _attempt(link, clock, jobs, True) is None
     assert link.mode == "gpu"
@@ -292,19 +404,21 @@ def test_probes_in_gpu_mode_never_make_the_daemon_wait(monkeypatch):
   link, clock, jobs = _clocked(monkeypatch)
   for _ in range(9):
     _attempt(link, clock, jobs, False)
-  assert link.mode == "gpu"
-  frame = np.zeros(student.INPUT, np.uint8)
-  assert link.submit(frame, clock[0], clock[0] + 2_000_000_000)
-  assert link.poll() == (False, None)
-  assert not link.submit(frame, clock[0], clock[0] + 2_000_000_000), "one probe at a time, twice a second at most"
+  assert link.update(clock[0] + 2_000_000_000) == ("gpu", None)
+  epoch = link.wait_ready()
+  link.send(_frame(clock[0]), epoch)
+  count = jobs.call_count
+  clock[0] += phone_link.PROBE_NS - 1
+  link.send(_frame(clock[0]), epoch)
+  assert jobs.call_count == count
+  assert link.update(clock[0] + phone_link.FRESH_NS) == ("gpu", None)
 
 
 def test_a_long_idle_gap_is_not_silence(monkeypatch):
-  link, clock, jobs = _clocked(monkeypatch)
+  link, clock, _ = _clocked(monkeypatch)
+  link.update(0)
   clock[0] += 600_000_000_000
-  frame = np.zeros(student.INPUT, np.uint8)
-  assert link.submit(frame, clock[0], clock[0] + 2_000_000_000)
-  assert link.mode == "phone"
+  assert link.update(clock[0] + 2_000_000_000) == ("phone", None)
 
 
 def test_every_part_is_sent_twice_and_a_lost_first_copy_still_completes(monkeypatch):
