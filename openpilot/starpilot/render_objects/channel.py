@@ -22,6 +22,7 @@ MAX_AGE_NS = 1_000_000_000
 MAX_CAPTURE_AGE_S = 1.0
 MAX_BYTES = 16384
 MAX_OBJECTS = 40
+WIDE_FRAME = 1 << 32  # VisionIPC frame IDs are uint32 and can coincide across cameras.
 
 
 def default_path() -> str:

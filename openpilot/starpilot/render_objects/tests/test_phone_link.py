@@ -140,6 +140,68 @@ def _frame(now):
   return phone_link.PhoneFrame(np.zeros(student.INPUT, np.uint8), 1344, 760, 42, now)
 
 
+@pytest.mark.parametrize("wide", ["ok", "missing", "size", "timeout", "error", "recover"])
+def test_sender_alternates_or_keeps_narrow_cadence(monkeypatch, wide):
+  import sys
+  from openpilot.cereal.visionipc import VisionStreamType
+
+  clock = 1_000_000_000
+  requests = []
+  narrow = Mock(width=1344, height=760)
+  side = Mock(width=1928 if wide == "size" else 1344, height=760)
+  ipc = Mock(side_effect=lambda name, stream, conflate: side if stream == VisionStreamType.VISION_STREAM_WIDE_ROAD else narrow)
+  ipc.available_streams.return_value = set() if wide == "missing" else {VisionStreamType.VISION_STREAM_WIDE_ROAD}
+  monkeypatch.setitem(sys.modules, "msgq.visionipc", SimpleNamespace(VisionIpcClient=ipc))
+  monkeypatch.setattr(daemon, "_student_encoder", Mock())
+
+  def read(client, *, pack, timeout_ms):
+    if client is side:
+      if wide == "error":
+        raise OSError()
+      if wide == "timeout" or (wide == "recover" and len(requests) == 3):
+        return None
+    pack.host.fill(client is side)
+    return 1344, 760, 42, clock, clock / 1e9
+
+  def exchange(address, seq, packed, *args, **kwargs):
+    requests.append((clock, packed.flat[0]))
+    return "head", clock, 8.
+
+  def ready(link):
+    nonlocal clock
+    if len(requests) == (22 if wide == "recover" else 6):
+      return None
+    clock = max(clock, link._gate())
+    link.update(clock + phone_link.FRESH_NS)
+    return link._epoch
+
+  monkeypatch.setattr(daemon, "_frame", Mock(side_effect=read))
+  monkeypatch.setattr(phone_link, "time", SimpleNamespace(monotonic_ns=lambda: clock))
+  monkeypatch.setattr(phone_link, "_exchange", exchange)
+  monkeypatch.setattr(phone_link.PhoneLink, "wait_ready", ready)
+  link = phone_link.PhoneLink("phone", daemon._PhoneCamera, lambda: daemon._PhoneCamera(VisionStreamType.VISION_STREAM_WIDE_ROAD))
+  link.sender.join(1.)
+  assert not link.sender.is_alive()
+  times, cameras = zip(*requests)
+  info = link.health()
+  assert info["phone_lost"] == 0 and info["phone_replies"] == len(requests) and info["phone_rtt_ms"] == 8.
+  if wide == "ok":
+    assert cameras == (0, 1) * 3
+    assert list(np.diff(times)) == [50_000_000] * 5
+    assert info["phone_replies_wide"] == info["phone_replies_narrow"] == 3
+    assert ipc.call_count == 2
+  elif wide == "recover":
+    assert cameras[:3] == (0, 1, 0) and cameras[-3:] == (1, 0, 1)
+    assert list(np.diff(times[2:18])) == [66_666_667] * 15
+  else:
+    assert cameras == (0,) * 6
+    assert list(np.diff(times)) == [66_666_667] * 5
+    assert info["phone_replies_wide"] == 0 and info["phone_replies_narrow"] == 6
+    if wide in ("missing", "size"):
+      assert all(call.args[0] is narrow for call in daemon._frame.call_args_list)
+  link.close()
+
+
 def test_latest_reply_owns_its_pixels_and_is_consumed_once(monkeypatch):
   import sys
   ready = threading.Event()
@@ -176,6 +238,67 @@ def test_latest_reply_owns_its_pixels_and_is_consumed_once(monkeypatch):
     assert link.update(end) == ("phone", None)
   finally:
     link.close()
+
+
+def test_alternating_phone_results_keep_both_display_tracks(monkeypatch, tmp_path):
+  from openpilot.selfdrive.ui.onroad.birds_eye_objects import ObjectLayer
+  from openpilot.starpilot.render_objects.classes import VEHICLE
+  from openpilot.starpilot.render_objects.detect import Box
+
+  clock = 1_000_000_000
+  path = str(tmp_path / "objects")
+  monkeypatch.setenv("STARPILOT_RENDER_OBJECTS_PATH", path)
+  monkeypatch.setattr(daemon, "time", SimpleNamespace(monotonic_ns=lambda: clock, monotonic=lambda: clock / 1e9))
+  monkeypatch.setattr(student, "decode", lambda boxes, *_: boxes)
+  monkeypatch.setattr(student, "cv2", Mock())
+  monkeypatch.setattr(student, "Regions", Mock())
+  monkeypatch.setattr(daemon, "observed_lamp", Mock(return_value=0))
+  reader = channel.Reader(path, clock=lambda: clock)
+  layer = ObjectLayer(reader=reader, gyro=None, clock=lambda: clock / 1e9)
+  sm = SimpleNamespace(seen={"carState": False, "deviceMotion": False})
+  runner = Mock(student=True)
+  narrow = daemon.Camera(1344, 760)
+  wide = daemon.Camera(1344, 760, wide=True)
+
+  def box(cam, x, y):
+    u = cam.cx + cam.f * y / x
+    v = cam.cy + cam.f * cam.height_m / x
+    return Box(VEHICLE, .95, u - cam.f / x, v - 1.6 * cam.f / x, u + cam.f / x, v)
+
+  def finish(cam, frame_id, boxes):
+    nonlocal clock
+    clock += 50_000_000
+    packet = (None, frame_id, 760, cam, daemon.EgoMotion(clock / 1e9))
+    assert daemon._finish(runner, packet, sm, boxes, None, clock + 1_000_000, packed=runner.host)[1]
+    shown = layer.update(0., True)
+    assert not layer.failed
+    return layer.steady([(o.alpha, (o.x, o.y, 0.)) for o in shown], [o.track_id for o in shown], [])
+
+  for i in range(5):
+    finish(narrow, i, [box(narrow, 16., 0.), box(narrow, 16., 8.9)])
+    poses = finish(wide, i, [box(wide, 16., 0.), box(wide, 16., 9.), box(wide, 12., -11.)])
+    assert len(reader.latest().objects) == 2
+    if i:
+      assert len(poses) == 3
+      assert all(alpha == 1. for alpha, _ in poses)
+  assert [o.sightings for o in layer.memory.objects] == [5, 5, 5]
+  assert all(o.missed_frames == 0 for o in layer.memory.objects)
+  assert student.Regions.call_count == 5 and daemon.observed_lamp.call_count == 10
+  for i in range(5, 9):
+    finish(wide, i, [])
+  assert [o.track_id for o in layer.shown] == [1, 2]
+  assert all(o.alpha == 1. for o in layer.shown)
+
+
+def test_vehicle_hands_over_between_cameras_without_a_new_id():
+  objects = memory.ObjectMemory()
+  for i, (wide, y) in enumerate([(False, 8.), (False, 8.7), (True, 9.5), (True, 9.8), (False, 8.7)]):
+    now = i * .2
+    objects.advance(now, 0., 0.)
+    objects.observe(now, i + (channel.WIDE_FRAME if wide else 0), [channel.Seen(0, .95, 16., y)])
+    assert len(objects.objects) == 1 and objects.objects[0].wide == wide
+    if i:
+      assert [o.track_id for o in objects.visible(now)] == [1]
 
 
 def test_health_hold_cancels_capture_exchange_and_handoff(monkeypatch):

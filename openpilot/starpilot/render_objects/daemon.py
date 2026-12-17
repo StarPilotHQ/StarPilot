@@ -608,22 +608,32 @@ class RunStats:
 
 
 class _PhoneCamera:
-  def __init__(self):
+  def __init__(self, stream=None):
     from openpilot.cereal.visionipc import VisionStreamType
-    from msgq.visionipc import VisionIpcClient
-    self.client = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_NARROW_ROAD, True)
+    self.stream = VisionStreamType.VISION_STREAM_NARROW_ROAD if stream is None else stream
+    self.wide = self.stream == VisionStreamType.VISION_STREAM_WIDE_ROAD
+    self.client = None
     self.encoder = _student_encoder()
     self.host = np.empty(student.INPUT, np.uint8)
 
   def read(self):
-    if not self.client.is_connected() and not self.client.connect(False):
-      time.sleep(.1)
-      return None
+    if self.client is None or not self.client.is_connected():
+      from msgq.visionipc import VisionIpcClient
+      if self.wide and self.stream not in VisionIpcClient.available_streams("camerad", block=False):
+        return None
+      client = VisionIpcClient("camerad", self.stream, True)
+      if not client.connect(False):
+        if not self.wide:
+          time.sleep(.1)
+        return None
+      if self.wide and (client.width, client.height) != (1344, 760):
+        return None
+      self.client = client
     got = _frame(self.client, timeout_ms=20, pack=self)
     if got is None or got[-1] is None:
       return None
     width, height, frame_id, eof_ns, _ = got
-    frame = PhoneFrame(self.host, width, height, frame_id, eof_ns)
+    frame = PhoneFrame(self.host, width, height, frame_id, eof_ns, self.wide)
     self.host = np.empty(student.INPUT, np.uint8)
     return frame
 
@@ -718,9 +728,12 @@ def _finish(runner, pending, sm, cls, reg, drive_deadline, *, packed=None):
   speed = sm["carState"].vEgo if sm.seen["carState"] else None
   rate = _yaw_rate(sm)
   boxes = student.decode(cls, lb, frame_h) if runner.student else decode(cls, reg, lb, frame_h)
-  pixels = student.Regions(runner.host if packed is None else packed, lb) if runner.student else runner.host
-  read_lamps = ego.clock - ego.start < .30 and (not runner.student or student.cv2 is not None)
+  read_lamps = not frame_camera.wide and ego.clock - ego.start < .30 and (not runner.student or student.cv2 is not None)
+  if read_lamps:
+    pixels = student.Regions(runner.host if packed is None else packed, lb) if runner.student else runner.host
   for box in boxes:
+    if frame_camera.wide and frame_camera.in_narrow_view(box):
+      continue
     place, side, hint = frame_camera.locate(box, speed, yaw_rate=rate)
     if hint is not None:
       seen.append(channel.Seen(box.cls, box.score, *ego.apply(*hint), hint=True))
@@ -745,7 +758,11 @@ def _expired_pending(runner, stats, exposure, now):
 def _publish_fresh(seen, ego, frame_id, frame_camera, boxes, speed, *, drive_deadline=None):
   if time.monotonic() - ego.start > channel.MAX_CAPTURE_AGE_S:
     return False
-  profiles = silhouettes(frame_camera, boxes, speed)
+  if frame_camera is not None and frame_camera.wide:
+    frame_id |= channel.WIDE_FRAME
+    profiles = ()
+  else:
+    profiles = silhouettes(frame_camera, boxes, speed)
   if time.monotonic() - ego.start > channel.MAX_CAPTURE_AGE_S:
     return False
   if drive_deadline is not None and time.monotonic_ns() > drive_deadline:
@@ -844,7 +861,9 @@ def _run_detector(pauses) -> None:
   next_load = 0.0
   client = None
   camera = None
+  phone_cameras = {}
   rpy = (0.0, 0.0, 0.0)
+  wide_from_device = (0.0, 0.0, 0.0)
   next_check = 0.0
   ok = False
   pending = None
@@ -880,10 +899,16 @@ def _run_detector(pauses) -> None:
       cloudlog.event("render_objectsd_stats", **report)
       view3d_log.write("detector_stats", **pairs.summary(), **report)
     if sm.updated["extrinsicsCalibration"]:
-      calib = list(sm["extrinsicsCalibration"].rpyCalib)
-      if len(calib) == 3 and all(math.isfinite(a) for a in calib):
-        rpy = tuple(calib)
+      extrinsics = sm["extrinsicsCalibration"]
+      calib = tuple(extrinsics.rpyCalib)
+      if calib != rpy and len(calib) == 3 and all(math.isfinite(a) for a in calib):
+        rpy = calib
         camera = None
+        phone_cameras.clear()
+      wide = tuple(getattr(extrinsics, "wideFromDeviceEuler", ()))
+      if wide != wide_from_device and len(wide) == 3 and all(math.isfinite(a) for a in wide):
+        wide_from_device = wide
+        phone_cameras.pop(True, None)
     if sm.updated["drivingModelData"]:
       data = sm["drivingModelData"]
       shedder.model_sample(sm.recv_frame["drivingModelData"], float(data.modelExecutionTime), detecting)
@@ -907,7 +932,7 @@ def _run_detector(pauses) -> None:
           phone.close()
           phone = None
         if host and phone is None:
-          phone = PhoneLink(host, _PhoneCamera)
+          phone = PhoneLink(host, _PhoneCamera, lambda: _PhoneCamera(VisionStreamType.VISION_STREAM_WIDE_ROAD))
         if phone is not None:
           phone.set_only(not params.get_bool("PhoneOffloadFallback"))
       except Exception:
@@ -1045,10 +1070,12 @@ def _run_detector(pauses) -> None:
         deadline = min(drive_deadline, frame.eof_ns + FRESH_NS - 1)
         if time.monotonic_ns() > deadline:
           continue
-        if camera is None or (camera.width, camera.height) != (frame.width, frame.height):
-          camera = Camera(frame.width, frame.height, rpy)
+        phone_camera = phone_cameras.get(frame.wide)
+        if phone_camera is None or (phone_camera.width, phone_camera.height) != (frame.width, frame.height):
+          phone_camera = Camera(frame.width, frame.height, rpy, wide=frame.wide, wide_from_device=wide_from_device)
+          phone_cameras[frame.wide] = phone_camera
         lb = student.detect.Letterbox(640, 362, 640/1344, 362/760)
-        packet = (lb, frame.frame_id, frame.height, camera, EgoMotion(frame.eof_ns / 1e9))
+        packet = (lb, frame.frame_id, frame.height, phone_camera, EgoMotion(frame.eof_ns / 1e9))
         _telemetry.source = "phone"
         _telemetry.phone(dict(phone.health(), phone_rtt_ms=rtt))
         _, published, _ = _finish(runner, packet, sm, head, None, deadline, packed=frame.packed)

@@ -35,6 +35,32 @@ def test_calibration_rotation_matches_openpilot():
   assert np.allclose(geometry.calib_from_device(rpy), orient.rot_from_euler(list(rpy)).T, atol=1e-9)
 
 
+def test_wide_focals_and_width_scaling():
+  assert geometry.Camera(1928, 1208, wide=True).f == 567.
+  assert geometry.Camera(1344, 760, wide=True).f == 425.25
+  assert geometry.Camera(672, 380, wide=True).f == 425.25 / 2
+  assert geometry.Camera(1344, 760).f == 1141.5
+
+
+@pytest.mark.parametrize("pitch,yaw", [(0., 0.), (0., .08), (.06, -.09)])
+def test_wide_straight_ahead_projection(pitch, yaw):
+  cam = geometry.Camera(1344, 760, (0., pitch, 0.), wide=True, wide_from_device=(0., 0., yaw))
+  u = 672 + 425.25 * math.tan(yaw)
+  v = 380 - 425.25 * math.tan(pitch) / math.cos(yaw)
+  ray = cam.ray(u, v)
+  assert ray / ray[0] == pytest.approx([1., 0., 0.])
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_wide_overlap_is_measured_about_the_narrow_optical_axis(sign):
+  yaw = .06
+  cam = geometry.Camera(1344, 760, (0., 0., -.04), wide=True, wide_from_device=(0., 0., yaw))
+  half = math.atan(672 / 1141.5)
+  for margin, inside in [(2.1, True), (1.9, False)]:
+    u = cam.cx + cam.f * math.tan(yaw + sign * (half - math.radians(margin)))
+    assert cam.in_narrow_view(Box(PERSON, .9, u - 10., 360., u + 10., 400.)) is inside
+
+
 def test_lights_and_signs_are_ranged_by_their_size():
   cam = geometry.Camera(1344, 760)
   pixels = cam.f * 1.05 / 30.0

@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from openpilot.starpilot.render_objects.channel import WIDE_FRAME
 from openpilot.starpilot.render_objects.classes import CYCLIST, HEADLIGHTS, HYDRANT, PERSON, STOP_SIGN, TAILLIGHTS, TRAFFIC_LIGHT, VEHICLE
 
 
@@ -89,6 +90,7 @@ class Remembered:
   lamp: int = 0
   missed_lateral: bool = False
   face: int = 0  # lit headlights count up, lit taillights down
+  wide: bool = False
 
   @property
   def moving(self) -> bool:
@@ -181,6 +183,7 @@ class ObjectMemory:
     if shed or frame_id == self._frame_id:
       return
     self._frame_id = frame_id
+    wide = frame_id >= WIDE_FRAME
     # An observation consumes a track once, so its lag is constant for all candidate pairs.
     taken: set[int] = set()
     by_kind = {}
@@ -291,13 +294,14 @@ class ObjectMemory:
             and (self._stopped_since is not None or item.x > 30.0 or abs(item.y) > 6.0)):
           continue
         self.objects.append(Remembered(item.cls, item.x, item.y, item.score, now, now, rx=item.x, ry=item.y, age_s=age_s,
-                                       side_hits=int(item.side), track_id=self._next_id, last_lamp=item.lamp))
+                                       side_hits=int(item.side), track_id=self._next_id, last_lamp=item.lamp, wide=wide))
         self._next_id += 1
         continue
       o = self.objects[best]
       taken.add(best)
       dt = now - o.last_seen + o.age_s - age_s
-      if dt <= 0:
+      # In the overlap, prefer a recent narrow measurement over alternating range estimates.
+      if dt <= 0 or (wide and not o.wide and dt < .15):
         continue
       stale_first = o.sightings == 1 and dt > CONFIRM_WITHIN_S
       can_measure = o.cls in MOVERS and not stale_first and 0.02 < dt < 2.0 and math.isfinite(o.rx)
@@ -469,6 +473,7 @@ class ObjectMemory:
       o.superseded = False
       o.missed_frames = 0
       o.last_seen = now
+      o.wide = wide
       o.short_coast = False
       o.fade_on_miss = False
       o.missed_lateral = False
@@ -477,6 +482,8 @@ class ObjectMemory:
         o.cls = CYCLIST
     self._merge()
     for o in self.objects:
+      if o.wide != wide:
+        continue
       if o.cls == TRAFFIC_LIGHT and o.last_seen < now:
         # A missed head must not drift past the car during a wait or a turn.
         o.short_coast = True
@@ -610,6 +617,7 @@ class ObjectMemory:
         keep, drop = (a, b) if (a.sightings, a.last_seen) >= (b.sightings, b.last_seen) else (b, a)
         simultaneous = drop.last_seen == keep.last_seen
         if drop.last_seen > keep.last_seen:
+          keep.wide = drop.wide
           keep.age_s = drop.age_s
           keep.short_coast = drop.short_coast
           keep.fade_on_miss = drop.fade_on_miss

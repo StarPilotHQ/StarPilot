@@ -6,6 +6,7 @@ import socket
 import struct
 import threading
 import time
+from time import thread_time
 from typing import NamedTuple
 
 import numpy as np
@@ -19,6 +20,8 @@ ROW = np.dtype([("index", "<u2"), ("values", "<f2", 16)])
 MAX_ROWS = 120
 FRESH_NS = 400_000_000
 INTERVAL_NS = 66_666_667
+DUAL_INTERVAL_NS = 50_000_000
+WIDE_RETRY_NS = 1_000_000_000
 PROBE_NS = 500_000_000
 FAILOVER_NS = 4_000_000_000
 RECOVER_REPLIES = 8
@@ -124,13 +127,29 @@ class PhoneFrame(NamedTuple):
   height: int
   frame_id: int
   eof_ns: int
+  wide: bool = False
 
 
 class PhoneSender(threading.Thread):
-  def __init__(self, link, camera):
+  def __init__(self, link, camera, wide_camera):
     super().__init__(name="PhoneSender", daemon=True)
     self.link = link
     self.camera_factory = camera
+    self.wide_factory = wide_camera
+    self.wide = None
+    self.wide_retry = 0
+
+  def _read_wide(self):
+    try:
+      if self.wide is None:
+        self.wide = self.wide_factory()
+      frame = self.wide.read()
+      if frame is not None and 0 <= time.monotonic_ns() - frame.eof_ns < FRESH_NS:
+        return frame
+    except Exception:
+      self.wide = None
+    self.wide_retry = time.monotonic_ns() + WIDE_RETRY_NS
+    return None
 
   def run(self):
     try:
@@ -147,7 +166,18 @@ class PhoneSender(threading.Thread):
       pass
 
     camera = None
+    wide_epoch = None
     while (epoch := self.link.wait_ready()) is not None:
+      self.link.thread_cpu_ms = thread_time() * 1e3
+      dual = self.wide_factory is not None and self.link.mode == "phone" and time.monotonic_ns() >= self.wide_retry
+      if dual and wide_epoch == epoch:
+        wide_epoch = None
+        frame = self._read_wide()
+        if frame is None:
+          self.link.skip_wide()
+        else:
+          self.link.send(frame, epoch, DUAL_INTERVAL_NS)
+        continue
       try:
         if camera is None:
           camera = self.camera_factory()
@@ -157,12 +187,12 @@ class PhoneSender(threading.Thread):
         time.sleep(.1)
         continue
       if frame is not None:
-        self.link.send(frame, epoch)
-      self.link.thread_cpu_ms = time.thread_time() * 1e3
+        sent = self.link.send(frame, epoch, DUAL_INTERVAL_NS if dual else INTERVAL_NS)
+        wide_epoch = epoch if dual and sent else None
 
 
 class PhoneLink:
-  def __init__(self, host: str, camera):
+  def __init__(self, host: str, camera, wide_camera=None):
     name, sep, port = host.partition(":")
     self.host = host
     self.address = (name, int(port) if sep else 5601)
@@ -176,6 +206,7 @@ class PhoneLink:
     self._next = 0
     self._received = self._rtt = None
     self._lost = self._replies = 0
+    self._wide_replies = 0
     now = time.monotonic_ns()
     self.mode = "phone"
     self.reason = "starting"
@@ -188,7 +219,7 @@ class PhoneLink:
     self._cpu_mark = 0.
     self._window_reset()
 
-    self.sender = PhoneSender(self, camera)
+    self.sender = PhoneSender(self, camera, wide_camera)
     self.sender.start()
 
   def close(self):
@@ -233,10 +264,15 @@ class PhoneLink:
   def _gate(self):
     return self._next if self.mode == "phone" else self._probe_next
 
+  def skip_wide(self):
+    with self._ready:
+      self._next += INTERVAL_NS - DUAL_INTERVAL_NS
+
   def health(self):
     with self._ready:
       age = None if self._received is None else (time.monotonic_ns() - self._received) / 1e6
       return {"phone_age_ms": age, "phone_rtt_ms": self._rtt, "phone_lost": self._lost, "phone_replies": self._replies,
+              "phone_replies_narrow": self._replies - self._wide_replies, "phone_replies_wide": self._wide_replies,
               "phone_mode": self.mode, "phone_reason": self.reason}
 
   def _switch(self, mode, reason):
@@ -276,7 +312,7 @@ class PhoneLink:
       self._good = 0
 
   def _window_reset(self):
-    self._win = {"sent": 0, "replies": 0, "timeout": 0, "hold": 0, "stale": 0, "send_error": 0, "late": 0, "skipped_stale": 0}
+    self._win = {"sent": 0, "sent_wide": 0, "replies": 0, "replies_wide": 0, "timeout": 0, "hold": 0, "stale": 0, "send_error": 0, "late": 0, "skipped_stale": 0}
     self._win_rtt = []
     self._win_encode = []
     self._win_start = time.monotonic_ns()
@@ -296,7 +332,8 @@ class PhoneLink:
       self._window_reset()
       return out
 
-  def send(self, frame, epoch):
+  def send(self, frame, epoch, interval_ns=INTERVAL_NS):
+    """Return whether the request ran in this epoch, including a lost reply."""
     def allowed():
       return epoch == self._epoch
 
@@ -304,14 +341,15 @@ class PhoneLink:
     with self._ready:
       now = time.monotonic_ns()
       if not allowed() or now >= self._deadline or now < self._gate():
-        return
+        return False
       if not frame.eof_ns <= now < expires:
         self._win["skipped_stale"] += 1
-        return
+        return False
       self._seq = (self._seq + 1) & 0xffffffff or 1
-      self._next = now + INTERVAL_NS
+      self._next = now + interval_ns
       self._probe_next = now + PROBE_NS
       self._win["sent"] += 1
+      self._win["sent_wide"] += frame.wide
     info = {}
     try:
       result = _exchange(self.address, self._seq, frame.packed, expires, expires, allowed, info=info)
@@ -323,7 +361,7 @@ class PhoneLink:
         self._win_encode.append(info["encode_ms"])
       if epoch != self._epoch:
         self._win["hold"] += 1
-        return
+        return False
       now = time.monotonic_ns()
       if now >= expires and result is not None:
         result = None
@@ -333,12 +371,15 @@ class PhoneLink:
       self._answered(now, result is not None)
       if result is None:
         self._lost += 1
-        self._next = now + INTERVAL_NS
-        return
+        self._next = now + interval_ns
+        return True
       head, self._received, self._rtt = result
       self._replies += 1
       self._win["replies"] += 1
+      self._win["replies_wide"] += frame.wide
+      self._wide_replies += frame.wide
       if len(self._win_rtt) < 1000:
         self._win_rtt.append(self._rtt)
       if self.mode == "phone":
         self._latest = frame, head, self._rtt
+      return True

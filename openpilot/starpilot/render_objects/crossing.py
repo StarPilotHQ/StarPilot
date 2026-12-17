@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 import math
 
-from openpilot.starpilot.render_objects.channel import Silhouette
+from openpilot.starpilot.render_objects.channel import WIDE_FRAME, Silhouette
 from openpilot.starpilot.render_objects.classes import VEHICLE, TRAFFIC_LIGHT
 from openpilot.starpilot.render_objects.memory import Shown
 
@@ -268,7 +268,7 @@ class CrossTraffic:
       if self.live or self.seen is not None:
         self.clear()
       return shown
-    if frame is not None and self.seen != (frame.stamp_ns, frame.frame_id):
+    if frame is not None and frame.frame_id < WIDE_FRAME and self.seen != (frame.stamp_ns, frame.frame_id):
       stamp = frame.stamp_ns * 1e-9 - frame.age_s if frame.stamp_ns else now - frame.age_s
       if not 0. < stamp - self.stamp < .8:
         self.clear()

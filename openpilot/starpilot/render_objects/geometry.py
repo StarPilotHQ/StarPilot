@@ -15,11 +15,14 @@ MIN_X, MAX_X = 2.0, 120.0
 MAX_Y = 40.0
 # Known road cameras by resolution; anything else scales the comma 4 lens.
 FOCALS = {(1928, 1208): 2648.0, (1344, 760): 1522.0 * 3 / 4}
+WIDE_FOCALS = {(1928, 1208): 567.0, (1344, 760): 567.0 * 3 / 4}
+OVERLAP_RAD = math.radians(2.)
 DEVICE_FROM_VIEW = np.array([[0., 0., 1.], [1., 0., 0.], [0., 1., 0.]])
 
 
-def focal_length(width: int, height: int) -> float:
-  return FOCALS.get((width, height), FOCALS[(1344, 760)] * width / 1344)
+def focal_length(width: int, height: int, *, wide=False) -> float:
+  focals = WIDE_FOCALS if wide else FOCALS
+  return focals.get((width, height), focals[(1344, 760)] * width / 1344)
 
 
 def calib_from_device(rpy) -> np.ndarray:
@@ -35,12 +38,23 @@ def calib_from_device(rpy) -> np.ndarray:
 
 
 class Camera:
-  def __init__(self, width: int, height: int, rpy=(0.0, 0.0, 0.0), height_m: float = CAMERA_HEIGHT):
+  def __init__(self, width: int, height: int, rpy=(0.0, 0.0, 0.0), height_m: float = CAMERA_HEIGHT, *,
+               wide=False, wide_from_device=(0.0, 0.0, 0.0)):
     self.width, self.height = width, height
-    self.f = focal_length(width, height)
+    self.wide = wide
+    self.f = focal_length(width, height, wide=wide)
     self.cx, self.cy = width / 2, height / 2
     self.height_m = height_m
-    self.rotation = calib_from_device(rpy) @ DEVICE_FROM_VIEW
+    self.device_from_view = DEVICE_FROM_VIEW
+    if wide:
+      self.device_from_view = calib_from_device(wide_from_device) @ DEVICE_FROM_VIEW
+    self.narrow_limit = math.atan(self.cx / focal_length(width, height)) - OVERLAP_RAD
+    self.rotation = calib_from_device(rpy) @ self.device_from_view
+
+  def in_narrow_view(self, box) -> bool:
+    u, v = (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
+    x, y, _ = self.device_from_view @ np.array([u - self.cx, v - self.cy, self.f])
+    return abs(math.atan2(y, x)) < self.narrow_limit
 
   def ray(self, u: float, v: float) -> np.ndarray:
     return self.rotation @ np.array([(u - self.cx) / self.f, (v - self.cy) / self.f, 1.0])
