@@ -619,3 +619,17 @@ def test_window_counts_reasons_and_resets(monkeypatch):
   assert win["phone_win_rtt_ms_p50_p95_max"] == [3., 3., 3.]
   again = link.window()
   assert (again["phone_win_sent"], again["phone_win_replies"], again["phone_win_rtt_ms_p50_p95_max"]) == (0, 0, None)
+
+
+def test_phone_source_ignores_detector_core_load(monkeypatch):
+  monkeypatch.setattr(daemon, "_detector_cores", lambda: (1, 2))
+  now = [0.0]
+  s = daemon.Shedder(clock=lambda: now[0])
+  busy = SimpleNamespace(thermalStatus="ok", memoryUsagePercent=50, cpuUsagePercent=[10, 99, 99, 10])
+  assert s.check(busy, None, phone=True) == ""
+  now[0] += daemon.CPU_HOLD_S * 2
+  assert s.check(busy, None, phone=True) == ""
+  assert s.check(SimpleNamespace(thermalStatus="overheated", memoryUsagePercent=50, cpuUsagePercent=[10, 99, 99, 10]), None, phone=True) == "thermal"
+  assert s.check(busy, None) == ""
+  now[0] += daemon.CPU_HOLD_S
+  assert s.check(busy, None) == "cpu"

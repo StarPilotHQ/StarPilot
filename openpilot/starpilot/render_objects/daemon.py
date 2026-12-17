@@ -16,6 +16,7 @@ import json
 import math
 import os
 import tempfile
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -29,7 +30,7 @@ from openpilot.starpilot.render_objects.cadence import MonitorCadence
 from openpilot.starpilot.render_objects.crossing import silhouettes
 from openpilot.starpilot.render_objects.detect import INPUT_H, INPUT_W, decode, nv12_input, observed_lamp
 from openpilot.starpilot.render_objects.geometry import Camera
-from openpilot.starpilot.render_objects.phone_link import FRESH_NS, SILENT, PhoneFrame, PhoneLink
+from openpilot.starpilot.render_objects.phone_link import FRESH_NS, SILENT, PhoneFrame, PhoneLink, _thread_sched
 
 ROOT = Path(__file__).resolve().parents[3]
 ASSETS = ROOT / "starpilot/assets/render_objects"
@@ -103,11 +104,37 @@ def _configure_process() -> str:
   return policy
 
 
+_UNPINNED: set[int] = set()
+
+
+def _phone_priority(on: bool) -> None:
+  """While the phone is the source, the main loop only publishes, so it must not starve the sender's lock at SCHED_IDLE."""
+  from openpilot.common.hardware import PC
+  tid = threading.get_native_id()
+  if PC or on == (tid in _UNPINNED):
+    return
+  try:
+    if on:
+      os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
+      os.setpriority(os.PRIO_PROCESS, 0, 10)
+      os.sched_setaffinity(0, range(os.sysconf("SC_NPROCESSORS_CONF")))
+      _UNPINNED.add(tid)
+    else:
+      _UNPINNED.discard(tid)
+      try:
+        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+      except OSError:
+        os.setpriority(os.PRIO_PROCESS, 0, 19)
+      os.sched_setaffinity(0, _detector_cores())
+  except (AttributeError, OSError):
+    pass
+
+
 def _pin_threads(phone: PhoneLink | None = None) -> tuple[int, ...]:
   cores = _detector_cores()
   try:
     for tid in map(int, os.listdir("/proc/self/task")):
-      if phone is not None and tid == phone.sender.native_id:
+      if (phone is not None and tid == phone.sender.native_id) or tid in _UNPINNED:
         continue
       try:
         if os.sched_getaffinity(tid) != set(cores):
@@ -470,8 +497,8 @@ class Shedder:
   def model_slowed(self) -> bool:
     return self.model.slowed()
 
-  def check(self, device_state, model_data) -> str:
-    """A reason to pause now, or ''."""
+  def check(self, device_state, model_data, *, phone=False) -> str:
+    """A reason to pause now, or ''. The phone path does not run on the detector cores, so their load cannot pause it."""
     if self.model.spiked():
       return "dm_late" if self.dm_late() else "model_spike"
     if device_state is not None:
@@ -480,7 +507,7 @@ class Shedder:
       if device_state.memoryUsagePercent > MEMORY_LIMIT:
         return "memory"
       own = [c for i, c in enumerate(device_state.cpuUsagePercent) if i in _detector_cores()]
-      if own and sum(own) / len(own) > CPU_LIMIT:
+      if own and not phone and sum(own) / len(own) > CPU_LIMIT:
         if self.cpu_since is None:
           self.cpu_since = self.clock()
         if self.clock() - self.cpu_since >= CPU_HOLD_S:
@@ -892,7 +919,7 @@ def _run_detector(pauses) -> None:
       report.update(pauses.take())
       if phone is not None:
         report.update(phone.health())
-        report.update(phone.window())
+        report.update(phone.window(), phone_main_sched=_thread_sched(threading.get_native_id()))
       report.update(cores=list(_pin_threads(phone)))
       report.update(off_for_drive=shedder.off_for_drive, **shedder.readings(
         sm["deviceState"] if sm.seen["deviceState"] else None, sm["drivingModelData"] if sm.seen["drivingModelData"] else None))
@@ -978,7 +1005,9 @@ def _run_detector(pauses) -> None:
     if runner is None and not active and now >= next_wait_log:
       view3d_log.write("detector_wait", **pairs.summary(), **shedder.readings(device_state, model_data))
       next_wait_log = now + (10.0 if now - stats.started < 60.0 else 60.0)
-    reason = shedder.check(device_state, model_data) if runner is not None or active else ""
+    phone_source = phone is not None and phone.mode == "phone" and runner is not None and runner.student
+    _phone_priority(phone_source)
+    reason = shedder.check(device_state, model_data, phone=phone_source) if runner is not None or active else ""
     if reason and not shedder.paused():
       readings = shedder.readings(device_state, model_data)
       shedder.shed(reason)
