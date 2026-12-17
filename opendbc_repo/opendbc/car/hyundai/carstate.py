@@ -30,7 +30,7 @@ from opendbc.car.hyundai.ray_pedal import ray_pedal_enabled
 from opendbc.car.hyundai.ccnc_ev_stock import ev6_hda2_profile
 from opendbc.car.hyundai.values import is_blended, HyundaiFlags, HyundaiSafetyFlags, CAR, DBC, Buttons, CarControllerParams, niro_hda2_alpha_disables_bsm
 from opendbc.car.interfaces import CarStateBase
-from opendbc.car.dashboard_speed_limit import Status as LimitStatus, Tracker as LimitTracker, hyundai_canfd_sign, parser_expiry
+from opendbc.car.dashboard_speed_limit import Status as LimitStatus, Tracker as LimitTracker, hyundai_can_sign, hyundai_canfd_sign, parser_expiry
 
 ButtonType = structs.CarState.ButtonEvent.Type
 
@@ -157,6 +157,9 @@ class CarState(CarStateBase):
     self.ccnc_162_ts_ns = 0
     self.ccnc_1b5_ts_ns = 0
     self.dashboard_limit = LimitTracker()
+    # The refresh Elantra has a qualified camera sign source.
+    self.can_limit_sources = (not CP.flags & HyundaiFlags.CANFD and not is_blended(CP) and
+                              CP.carFingerprint != CAR.HYUNDAI_ELANTRA_HEV_2024)
     self.dashboard_stop_sign = None
     self.drive_mode = None
     self.ioniq6_bsm_sources = (Ioniq6BlindspotSources()
@@ -457,6 +460,9 @@ class CarState(CarStateBase):
                             if main or button in ENABLE_BUTTONS), False)
       ret.blockPcmEnable = not set_or_resume or ret.brakePressed or ret.gasPressed
 
+    if self.can_limit_sources:
+      self.update_can_dashboard_limit(cp)
+
     # low speed steer alert hysteresis logic (only for cars with steer cut off above 10 m/s)
     if ret.vEgo < (self.CP.minSteerSpeed + 2.) and self.CP.minSteerSpeed > 10.:
       self.low_speed_alert = True
@@ -680,6 +686,14 @@ class CarState(CarStateBase):
 
     return ret
 
+  def update_can_dashboard_limit(self, cp):
+    sample_ns, expiry = parser_expiry(cp, "Navi_HU", "SpeedLim_Nav_Clu")
+    if sample_ns <= self.dashboard_limit.observation.observed_ns or not cp.ts_nanos["CLU11"]["CF_Clu_SPEED_UNIT"]:
+      # Wait for real cluster units before interpreting the navigation value.
+      return
+    status, value_mps = hyundai_can_sign(int(cp.vl["Navi_HU"]["SpeedLim_Nav_Clu"]), self.is_metric)
+    self.dashboard_limit.update(sample_ns, status, value_mps, valid_until_ns=expiry)
+
   def get_can_parsers_canfd(self, CP):
     msgs = []
     if ev9_long_qualified(CP) or pe_long_qualified(CP):
@@ -883,11 +897,17 @@ class CarState(CarStateBase):
         "WHL_SPD11": ("WHL_SPD_FL", "WHL_SPD_FR", "WHL_SPD_RL", "WHL_SPD_RR"),
       }
 
+    if self.can_limit_sources:
+      # Optional on cars without navigation.
+      msgs.append(("Navi_HU", math.nan))
+      pt_signals = {**(pt_signals or {}), "Navi_HU": ("SpeedLim_Nav_Clu",)}
     parsers = {
       Bus.pt: CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, 0, signals=pt_signals),
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], cam_msgs, 2),
     }
 
+    if self.can_limit_sources:
+      parsers[Bus.pt].message_states[0x544].require_exact_size = True
     if ray_pedal_enabled(CP):
       parsers[Bus.party] = CANParser("hyundai_kia_ray_pedal", [("GAS_SENSOR", 50)], 0)
     return parsers

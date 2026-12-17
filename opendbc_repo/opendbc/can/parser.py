@@ -31,6 +31,7 @@ class MessageState:
   first_seen_nanos: int = 0
   last_warning_log_nanos: int = 0
   store_history: bool = True
+  require_exact_size: bool = False
 
   _raw_fields: tuple[tuple[int, int, int], ...] = field(init=False, default=())
   _raw_little: bool = field(init=False, default=False)
@@ -62,6 +63,9 @@ class MessageState:
       self.last_warning_log_nanos = last_update_nanos
 
   def parse(self, nanos: int, dat: bytes) -> bool:
+    if self.require_exact_size and len(dat) != self.size:
+      return False
+
     checksum_failed = False
     counter_failed = False
 
