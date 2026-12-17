@@ -22,16 +22,16 @@ def blindspot_alert(cs, sm, *, loud: bool, without_lateral: bool, lane_change_bl
     matching_signal = (bool(cs.leftBlinker) != bool(cs.rightBlinker) and
                        (cs.leftBlinker and cs.leftBlindspot or cs.rightBlinker and cs.rightBlindspot))
     standstill = bool(getattr(cs, 'standstill', False) or float(getattr(cs, 'vEgo', 1.0)) < 0.5)
-    if not (loud and (lane_change_blocked or side_detector_only and matching_signal and not (mute_at_standstill and standstill)) or
-            without_lateral and not sm['carControl'].latActive and matching_signal and
-            not (mute_at_standstill and standstill)):
+    lateral_active = sm['carControl'].latActive
+    unmuted = not (mute_at_standstill and standstill)
+    signal_warning = (lane_change_blocked or unmuted) if side_detector_only else lateral_active
+    if not matching_signal or not (loud and signal_warning or without_lateral and not lateral_active and unmuted):
       return None
   except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
     return None
   from openpilot.selfdrive.selfdrived.events import Alert, AlertSize, AlertStatus, AudibleAlert, Priority, VisualAlert
   alert = Alert("Car Detected in Blindspot", "", AlertStatus.userPrompt, AlertSize.small,
-                Priority.LOW, VisualAlert.none, AudibleAlert.warningSoft, .1)
-  # Independent of engagement's WARNING filter so the parked/offroad checks,
-  # not lateral activation, determine eligibility for this optional advisory.
+                Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1)
+  # Keep the advisory eligible for delivery while steering assistance is off.
   alert.alert_type, alert.event_type = ALERT_TYPE, EVENT_TYPE
   return alert
