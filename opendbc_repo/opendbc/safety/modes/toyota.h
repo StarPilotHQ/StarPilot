@@ -415,14 +415,15 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
     // factor for STEER_TORQUE_SENSOR->STEER_ANGLE and STEERING_LTA->STEER_ANGLE_CMD (1 / 0.0573)
     .max_angle = 1657,  // EPS only accepts up to 94.9461
     .angle_deg_to_can = 17.452007,
-    .angle_rate_up_lookup = {
-      {5., 25., 25.},
-      {0.3, 0.15, 0.15}
-    },
-    .angle_rate_down_lookup = {
-      {5., 25., 25.},
-      {0.36, 0.26, 0.26}
-    },
+    .frequency = 50U,  // STEERING_LTA is sent at 50 Hz
+  };
+
+  // NOTE: based off TOYOTA_RAV4_TSS2_2023 (the only LTA platform) to match openpilot.
+  // The LTA angle is the torque sensor angle, up to ~4 degrees off the true angle, which skews the lateral accel limit slightly
+  static const AngleSteeringParams TOYOTA_STEERING_PARAMS = {
+    .slip_factor = -0.0007860298321088328,  // calc_slip_factor(VM)
+    .steer_ratio = 14.3,
+    .wheelbase = 2.68986,
   };
 
   const int TOYOTA_LTA_MAX_MEAS_TORQUE = 1500;
@@ -519,7 +520,7 @@ static bool toyota_tx_hook(const CANPacket_t *msg) {
         }
       } else {
         // check angle rate limits and inactive angle
-        if (steer_angle_cmd_checks(lta_angle, steer_control_enabled, TOYOTA_ANGLE_STEERING_LIMITS)) {
+        if (steer_angle_cmd_checks_vm(lta_angle, steer_control_enabled, TOYOTA_ANGLE_STEERING_LIMITS, TOYOTA_STEERING_PARAMS)) {
           tx = false;
         }
 
