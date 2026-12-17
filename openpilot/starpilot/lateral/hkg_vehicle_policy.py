@@ -243,7 +243,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
         arc_weight = np.interp(demand, (.85, 1.65), (1., 0.))
         corrections = np.interp(abs(setpoint - measurement), (.08, .35), (0., 1.))
-        friction_scale *= 1.0 - .55 * speed_weight * arc_weight * corrections
+        shallow = np.interp(demand, (.40, 1.15), (1., 0.))
+        friction_scale *= 1.0 - speed_weight * max(.55 * arc_weight * corrections, .68 * shallow)
       return threshold, friction_scale
     if self.profile == 'kona_non_scc':
       return shaping.get_kona_non_scc_friction_threshold(speed, setpoint, jerk), 1
