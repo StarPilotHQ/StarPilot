@@ -809,7 +809,10 @@ class Car(VehicleKeepalive):
         getattr(self.aol_transport_feedback, 'mazda_restriction_native_ns', 0) == int(native.observedMonoTime))
       tesla_brake_pending = bool(not transport_reset and native is not None and
         getattr(feedback, 'tesla_brake_native_ns', 0) == int(native.observedMonoTime))
-      rejected = native_reset or (not tesla_brake_pending and not angle_arm_pending and not subaru_braked_main_pending and not subaru_paddle_pending and
+      pe_stop_pending = bool(not transport_reset and native is not None and
+        getattr(feedback, 'pe_stop_pending', False) and feedback.pe_stopped_native == native)
+      rejected = native_reset or (not pe_stop_pending and not tesla_brake_pending and not angle_arm_pending and
+        not subaru_braked_main_pending and not subaru_paddle_pending and
         not volkswagen_initial_wait and not volkswagen_reverse_pending and not honda_eps_pending and not mazda_restriction_pending and
         native_latch_rejected(self.CP, native, state=CS if angle_panda_ready else None))
       rejection_ns = now_ns if native_reset else int(native.observedMonoTime) if rejected and native is not None else 0

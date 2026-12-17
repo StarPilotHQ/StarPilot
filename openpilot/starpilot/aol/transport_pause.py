@@ -74,6 +74,8 @@ class TransportPauseFeedback(HondaTransportPause):
     self.cold_main_wait_ns = 0
     self.cold_main_source_ns = 0
     self.cold_main_sparse_waiting = False
+    self.pe_stopped_native = None
+    self.pe_stopped_brake_ns = 0
     self.ccnc_main_off_source_ns = 0
     self.cold_park_waiting = False
     self.lateral_only_baseline = False
@@ -983,6 +985,13 @@ class TransportPauseFeedback(HondaTransportPause):
 
     from opendbc.car.hyundai.values import CAR
 
+    # Card may see motion before the next Panda report. Only the identical
+    # report already validated at rest can bridge that interval.
+    pe_long = (cp.carFingerprint == CAR.HYUNDAI_IONIQ_5_PE and cp.openpilotLongitudinalControl and
+               qualified(cp, marked_only=True))
+    leaving_stop = (pe_long and self.pe_stopped_native is not None and not cs.standstill and .3 < cs.vEgoRaw < float("inf") and
+                    not axis.lateralActive and not axis.desiredLongitudinal and not axis.longitudinalActive and
+                    cs.canValid and not cs.canTimeout and not cs.accFaulted and not cs.steeringDisengage)
     ccnc_stop = bool((cs.standstill or 0 <= cs.vEgoRaw <= .3) and cp.openpilotLongitudinalControl and
       cp.carFingerprint in (CAR.KIA_EV9, CAR.HYUNDAI_IONIQ_5_PE) and not cs.accFaulted and not cs.steeringDisengage)
     combined_stop = bool(ccnc_stop and axis.desiredLongitudinal and axis.longitudinalActive)
@@ -990,9 +999,9 @@ class TransportPauseFeedback(HondaTransportPause):
     subaru_stop = cs.standstill and subaru_restriction(cp, cs)
     if (not (qualified(cp, marked_only=True) or mazda_qualified(cp, marked_only=True) or subaru_stop or ccnc_stop) or
       not subaru_stop_drive_gear(cp, cs.gearShifter, subaru_stop) or
-      not (temporary_restriction(cp, cs) or mazda_restriction(cp, cs) or subaru_stop) or cs.steerFaultTemporary or cs.steerFaultPermanent or
+      not (temporary_restriction(cp, cs) or mazda_restriction(cp, cs) or subaru_stop or leaving_stop) or cs.steerFaultTemporary or cs.steerFaultPermanent or
       not latched or self.failed or self.paused or self.pending_event or self.retention_started_ns or
-      not (self.lateral_only_baseline or ccnc_stop) or not self.lateral_inventory or not self.lateral_baseline_ns or
+      not (self.lateral_only_baseline or ccnc_stop or leaving_stop) or not self.lateral_inventory or not self.lateral_baseline_ns or
       not self.session or axis.sessionId != self.session or str(axis.faultReason) != 'none' or
       not producer or producer != self.availability_producer or
       axis.intentProducerSessionId != producer or axis.intentIntegrityEpoch != self.availability_epoch or
@@ -1007,8 +1016,18 @@ class TransportPauseFeedback(HondaTransportPause):
         any(event.immediateDisable or event.softDisable or event.userDisable and
             event.name not in (log.OnroadEvent.EventName.pcmDisable, log.OnroadEvent.EventName.pedalPressed) for event in sm['onroadEvents'])):
       return False
+    # A stopped brake can reach Panda before or after the host drops cruise.
+    # Keep only the existing lateral intent for one native freshness window.
+    stopped_brake = (ccnc_stop and pe_long and cs.standstill and
+                     cs.brakePressed and not cs.gasPressed and not axis.lateralActive)
+    if not stopped_brake:
+      self.pe_stopped_brake_ns = 0
+    elif (not self.pe_stopped_brake_ns and self.signature and self.signature[10:14] == (True, True, True, True) and
+          0 < self.signature[8] <= self.signature[2] <= now_ns <= self.signature[4]):
+      self.pe_stopped_brake_ns = now_ns
+    brake_handoff = stopped_brake and 0 < self.pe_stopped_brake_ns <= now_ns <= self.pe_stopped_brake_ns + SAFETY_MAX_AGE_NS
     native = _configured_transport_native(sm, cp, self.session, now_ns,
-      require_longitudinal=not pending_stop, allow_restricted_lateral=True)
+      require_longitudinal=not (pending_stop or brake_handoff), allow_restricted_lateral=True)
     if native is None and combined_stop:
       newer = _configured_transport_native(sm, cp, self.session, now_ns,
         require_longitudinal=False, allow_restricted_lateral=True)
@@ -1020,13 +1039,18 @@ class TransportPauseFeedback(HondaTransportPause):
       not axis.desiredLongitudinal and not axis.longitudinalActive and
       0 < self.lateral_source_ns <= now_ns <= self.lateral_source_ns + SAFETY_MAX_AGE_NS and
       0 < self.source_retention_started_ns <= now_ns <= self.source_retention_started_ns + SAFETY_MAX_AGE_NS)
-    return bool(native is not None and native.pandaInventory and
+    retained = bool((not leaving_stop or native == self.pe_stopped_native) and native is not None and native.pandaInventory and
       (native.requestedLateral or expired_request_off and not native.longitudinalAllowed) and
       (not native.lateralAllowed or subaru_stop and not axis.desiredLateral and not axis.lateralActive) and
       (pending_stop or not native.requestedLongitudinal and not combined_stop or
-       combined_stop and native.requestedLongitudinal and native.longitudinalAllowed) and
+       native.requestedLongitudinal and (brake_handoff or combined_stop and native.longitudinalAllowed)) and
       native.observedMonoTime >= self.lateral_native_ns and
       (native.pandaSerial, tuple(p.hardwareSerial for p in native.pandaInventory)) == self.lateral_inventory)
+
+    if pe_long and retained and (leaving_stop or cs.standstill) and not axis.desiredLongitudinal and not native.requestedLongitudinal:
+      self.pe_stopped_native = native
+      self.pe_stop_pending = True
+    return retained
 
   def _inactive_gear_source_gap(self, sm, cp, cs, axis, stamp, now_ns, *, latched, producer):
     from opendbc.car import structs
@@ -1121,6 +1145,7 @@ class TransportPauseFeedback(HondaTransportPause):
 
   def observe(self, sm, cp, cs, now_ns, *, latched=True, cancel_source_ns=0, brake_source_ns=0,
               gm_withdrawal_source_ns=0, intent_producer_session='', main_arm_ns=0, startup_calibration_pending=False, intent_paused=False):
+    self.pe_stop_pending = False
     self.ordinary_warning_qualified = False
     self.temporary_host_qualified = False
     self.subaru_main_retained_native_ns = 0
@@ -1146,6 +1171,8 @@ class TransportPauseFeedback(HondaTransportPause):
         self.mazda_restriction_ns = 0
         self.mazda_brake = (0, 0)
         self.hkg_eps_join_until_ns = 0
+        self.pe_stopped_native = None
+        self.pe_stopped_brake_ns = 0
         self.ccnc_main_off_source_ns = 0
         self.cold_park_waiting = False
         self.cold_main_sparse_waiting = False
