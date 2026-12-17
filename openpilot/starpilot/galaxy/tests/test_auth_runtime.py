@@ -4,6 +4,7 @@ import http.client
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import json
 from pathlib import Path
+import re
 import socket
 import tempfile
 import threading
@@ -141,6 +142,13 @@ class AuthRuntimeTest(unittest.TestCase):
     self.assertLess(len(packed), len(plain) / 2)
     self.assertNotEqual(compressed['ETag'], headers['ETag'])
     self.assertEqual(compressed['Vary'], 'Accept-Encoding')
+    status, index, index_headers = self.request('/')
+    self.assertEqual(status, 200)
+    self.assertEqual(index_headers['Cache-Control'], 'no-store')
+    revision = re.search(rb'\./(_assets/[a-f0-9]{24}/)', index)[1].decode()
+    status, versioned, versioned_headers = self.request('/' + revision + path.lstrip('/'))
+    self.assertEqual((status, versioned), (200, plain))
+    self.assertEqual(versioned_headers['Cache-Control'], 'private, max-age=31536000, immutable')
     self.assertEqual(self.request('/api/auth/session')[2]['Cache-Control'], 'no-store')
     self.assertEqual(self.request(path, headers={'Accept-Encoding': 'gzip;q=0'})[1], plain)
 

@@ -242,6 +242,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     evidence_source = EvidenceSource()
 
   monitor_source = monitor if monitor is not None else SystemMonitor(messages=evidence_source)
+  monitor_summary = monitor if monitor is not None else SystemMonitor(messages=evidence_source, include_processes=False)
   weather_source = None
   weather_lock = threading.Lock()
 
@@ -1066,13 +1067,16 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         result = weather_status()
         if self.require_session():
           self.json(200, result)
-      elif path == '/api/system/monitor':
+      elif path in ('/api/system/summary', '/api/system/monitor'):
         if not self.require_session():
           return
         try:
-          # CPU deltas and PID reuse tracking have one shared sample history.
-          with sample_lock:
-            result = monitor_source.sample()
+          if path.endswith('/summary'):
+            result = monitor_summary.sample()
+          else:
+            # CPU deltas and PID reuse tracking have one shared sample history.
+            with sample_lock:
+              result = monitor_source.sample()
         except OSError:
           self.json(503, {'error': 'System telemetry is unavailable'})
         else:

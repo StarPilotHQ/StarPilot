@@ -47,6 +47,8 @@ class ReverseProxy:
 class _LocalHTTPServer(ThreadingHTTPServer):
   """Bound idle browser connections without blocking other local requests."""
 
+  # Absorb bursts of page assets before the kernel drops incoming handshakes.
+  request_queue_size = 64
   MAX_CONNECTIONS = 32  # open sockets, one thread each
   MAX_ACTIVE_REQUESTS = 8  # requests being handled; idle keep-alive sockets don't count
   # comma's own services call back over loopback while a browser request waits on them.

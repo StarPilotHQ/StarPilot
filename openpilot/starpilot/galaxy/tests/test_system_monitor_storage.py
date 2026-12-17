@@ -33,6 +33,14 @@ class SystemMonitorStorageTest(unittest.TestCase):
                'stat': lambda path: SimpleNamespace(st_dev=self.devices[path])}
     return SystemMonitor(self.root, **(options | kwargs))
 
+  def test_summary_keeps_system_metrics_without_enumerating_processes(self):
+    with patch.object(Path, 'iterdir', side_effect=AssertionError('Unexpected process scan')):
+      summary = self.monitor(include_processes=False).sample()
+    self.assertEqual(summary['processes'], [])
+    self.assertEqual(summary['processCount'], 0)
+    self.assertEqual(summary['memory']['percent'], 75)
+    self.assertIsNotNone(summary['recordingStorage'])
+
   def test_c3_added_drive_and_reserved_space(self):
     sample = self.monitor().sample()
     self.assertEqual(self.calls, [Path('/data'), self.recordings])

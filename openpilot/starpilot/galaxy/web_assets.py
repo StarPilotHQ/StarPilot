@@ -70,4 +70,6 @@ class WebAssets:
     if compressed:
       headers['Content-Encoding'] = 'gzip'
     unchanged = handler.headers.get('If-None-Match') == etag
-    handler.respond(304 if unchanged else 200, b'' if unchanged else payload, content_type, asset_headers=headers)
+    cache_control = 'private, max-age=31536000, immutable' if versioned else None
+    handler.respond(304 if unchanged else 200, b'' if unchanged else payload, content_type,
+                    asset_headers=headers, cache_control=cache_control)

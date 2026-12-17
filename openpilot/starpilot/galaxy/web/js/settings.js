@@ -216,7 +216,7 @@ export class SettingsFeed {
       this.pollTimer = null
       if (this.active && this.generation === generation && !this.pending && !this.request && !this.saving)
         this.load(this.page, { keepData: true, quiet: true })
-    }, this.error ? 3000 : 1500)
+    }, this.error ? 3000 : this.page === "hub" ? 10000 : 1500)
   }
 
   async load(page = this.page, { keepData = page === this.page && this.data !== null, quiet = keepData } = {}) {

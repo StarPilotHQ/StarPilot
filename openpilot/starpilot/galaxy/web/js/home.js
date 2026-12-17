@@ -131,6 +131,7 @@ export function homeSummary(monitor, model, software) {
     model: {
       available: !!loaded,
       health: loaded ? shown(loaded.health).replaceAll("-", " ") : "Unavailable",
+      selected: loaded?.catalog?.find(model => model.id === loaded.requestedId)?.name,
       variant: loaded?.loadedId ? loaded.variant === "chestnut" ? "Big" : "Small" : "Identity unavailable",
       fallback: loaded?.fallbackReason === "chestnut-run-stalled" ? "Chestnut output stopped; Small restarted for this drive" :
         loaded?.fallbackReason === "chestnut-load-failed" ? "Small model after Chestnut load failure" : null,
@@ -165,7 +166,7 @@ export const Home = {
   },
   created() {
     const revoked = () => { this.stopFeeds(); this.unauthorized() }
-    this.monitorFeed = new MonitorFeed({ mode: this.mode, publish: (update) => Object.assign(this.monitor, update), unauthorized: revoked })
+    this.monitorFeed = new MonitorFeed({ mode: this.mode, summary: true, publish: (update) => Object.assign(this.monitor, update), unauthorized: revoked })
     this.modelFeed = new ModelStatusFeed({ publish: (update) => Object.assign(this.model, update), unauthorized: revoked })
     this.softwareFeed = new SoftwareStatusFeed({ includeHistory: false, publish: (update) => Object.assign(this.software, update), unauthorized: revoked })
     this.driveFeed = new DriveStatsFeed({ publish: (update) => Object.assign(this.drives, update), unauthorized: revoked })
@@ -217,7 +218,8 @@ export const Home = {
               <div><strong>{{ driving.last.duration }}</strong><span>duration</span></div>
               <div><strong>{{ driving.last.engaged }}</strong><span>engaged</span></div>
               <div><strong>{{ driving.last.average }}</strong><span>average speed</span></div></div>
-            <p class="gx-home__subtle">{{ driving.last.aol }} AOL steering only · {{ driving.last.aolDuration }}</p>
+            <p v-if="driving.last.aol === 'Unavailable'" class="gx-home__subtle">AOL steering only · Not measured</p>
+            <p v-else class="gx-home__subtle">{{ driving.last.aol }} AOL steering only · {{ driving.last.aolDuration }}</p>
             <div class="gx-home__attention"><span class="gx-home__model-tag"><i class="bi bi-cpu"></i> {{ driving.last.model }}</span><span><i class="bi bi-eye"></i> {{ driving.last.distracted === "Unavailable" ? "Attention data unavailable" : driving.last.distracted + " distracted " + (driving.last.distracted === "1" ? "moment" : "moments") }}</span>
               <span><i class="bi bi-exclamation-triangle"></i> {{ driving.last.unresponsive }} unresponsive {{ driving.last.unresponsive === "1" ? "moment" : "moments" }}</span></div>
           </template>
@@ -252,7 +254,7 @@ export const Home = {
             <p v-if="!driving.recent.length" class="gx-home__subtle">No saved drives yet.</p>
             <div v-for="drive in driving.recent" :key="drive.routeId" class="gx-home__drive" :class="{ 'is-ignored': drive.ignored }">
               <div><strong>{{ drive.date }}</strong><small>{{ drive.model }}</small></div>
-              <div><strong>{{ drive.complete || drive.partial ? drive.distance : drive.analysisLabel }}</strong><small v-if="drive.partial">{{ drive.analysisLabel }}</small><small>{{ drive.duration }} · {{ drive.engaged }} engaged</small><small>{{ drive.aol }} AOL steering only</small></div>
+              <div><strong>{{ drive.complete || drive.partial ? drive.distance : drive.analysisLabel }}</strong><small v-if="drive.partial">{{ drive.analysisLabel }}</small><small>{{ drive.duration }} · {{ drive.engaged }} engaged</small><small v-if="drive.aol === 'Unavailable'">AOL steering only · Not measured</small><small v-else>{{ drive.aol }} AOL steering only</small></div>
               <div><small>{{ drive.ignored ? 'Excluded from totals' : drive.complete ? 'Included in totals' : drive.partial ? 'Recorded portion included in totals' : drive.analysisLabel }}</small>
                 <button type="button" class="gx-home__link" :inert="drives.busy" :aria-busy="drives.busy || undefined" @click="ignoreDrive(drive)">
                   {{ drive.ignored ? 'Include in stats' : 'Ignore drive stats' }}</button></div>
@@ -315,6 +317,9 @@ export const Home = {
           <section class="gx-card gx-home__card">
             <div class="gx-section__header"><i class="bi bi-cpu"></i><h2 class="gx-section__title">Driving model</h2></div>
             <p v-if="!summary.model.available" role="status">Model identity unavailable.</p>
+            <template v-else-if="summary.model.variant === 'Identity unavailable' && summary.model.health === 'unavailable'">
+              <p v-if="summary.model.selected">Selected model: <strong>{{ summary.model.selected }}</strong></p>
+              <p>Waiting for the driving process to report its loaded model.</p></template>
             <template v-else><p>Reported health: <strong>{{ summary.model.health }}</strong></p>
               <p>Loaded variant: <strong>{{ summary.model.variant }}</strong></p>
               <small v-if="summary.model.fallback">{{ summary.model.fallback }}</small></template>

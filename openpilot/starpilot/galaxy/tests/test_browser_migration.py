@@ -42,7 +42,7 @@ assert.equal(updates, 3)
 await retireLegacyPhone({})
 ''')
 
-  def test_boot_opens_after_migration_timeout_or_failure(self):
+  def test_boot_opens_while_legacy_cleanup_is_pending_or_fails(self):
     self.run_node(r'''
 import assert from "node:assert/strict"
 import fs from "node:fs"
@@ -74,7 +74,6 @@ for (const mode of ["import-hangs", "cleanup-hangs", "import-rejects", "success"
       } })
     }
     assert.equal(name, "./app.js")
-    if (mode === "success") assert.equal(cleaned, true)
     appLoads++
     return makeModule({})
   } })
@@ -89,14 +88,8 @@ for (const mode of ["import-hangs", "cleanup-hangs", "import-rejects", "success"
   })
   await boot.evaluate()
   await new Promise(setImmediate)
-  if (mode.endsWith("hangs")) {
-    assert.equal(appLoads, 0)
-    const timeout = [...timers.values()].find(timer => timer.ms === 1500)
-    assert.ok(timeout, "timeout must include loading the migration module")
-    timeout.fn()
-    await new Promise(setImmediate)
-  }
   assert.equal(appLoads, 1, mode)
+  assert.equal(cleaned, mode === "success")
 }
 ''')
 

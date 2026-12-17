@@ -452,6 +452,7 @@ export const SoftwarePage = {
     updateBanner() {
       const request = this.operations?.request
       const progress = this.reportedProgress
+      if (!this.error && (this.initialChecking || this.metadataProgress)) return null
       const error = this.error || (request?.state === "failed" ? this.requestMessage(request) : "") ||
         (progress?.failed ? progress.detail || progress.label : "")
       if (error) return { tone: "danger", message: error }
@@ -474,8 +475,8 @@ export const SoftwarePage = {
     commitUrl() { return this.repositoryUrl && /^[0-9a-f]{7,40}$/.test(this.data?.installed.commit || "") ? `${this.repositoryUrl}/commit/${this.data.installed.commit}` : "" },
     pending() { return this.operations?.request?.state === "pending" },
     actionUnavailable() { return this.uncertain || this.pending || this.refreshingStatus || !!this.error || !this.operations?.parked },
-    actionDisabled() { return this.busy || !!this.restartState || this.actionUnavailable },
-    metadataActionDisabled() { return this.busy || this.uncertain || this.refreshingStatus || !!this.error || !this.operations?.parked },
+    actionDisabled() { return this.initialChecking || this.busy || !!this.restartState || this.actionUnavailable },
+    metadataActionDisabled() { return this.initialChecking || this.busy || this.uncertain || this.refreshingStatus || !!this.error || !this.operations?.parked },
     branchOptions() {
       const available = this.operations?.availableBranches || []
       return [...new Set([this.operations?.selectedTarget, this.data?.installed.branch, this.previousVersion?.branch, ...available].filter(branch => branch && branch !== "other:"))]
@@ -740,7 +741,7 @@ export const SoftwarePage = {
                 :style="updateProgress.percent !== null ? {width: updateProgress.percent + '%'} : {}"></div>
             </div><p v-if="updateProgress.detail" class="gx-note">{{ updateProgress.detail }}</p>
           </div>
-          <div v-if="!initialChecking && !updateProgress" class="gx-actions">
+          <div v-if="data && (!updateProgress || initialChecking || metadataProgress)" class="gx-actions">
             <button type="button" class="gx-btn gx-btn--tonal" :disabled="metadataActionDisabled || !operations?.canCheck" @click="feed.action('check')">Check for updates</button>
             <button v-if="operations?.canUpdateAnyway && operations.request.target === draftBranch" type="button" class="gx-btn" :disabled="actionDisabled" @click="feed.action('update-anyway', operations.request.target)">Update anyway</button>
             <button v-else type="button" class="gx-btn" :disabled="actionDisabled || !canUpdate" @click="askUpdate">{{ branchChanging ? 'Switch to ' + branchLabel(draftBranch) : 'Update' }}</button>

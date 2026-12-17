@@ -76,7 +76,7 @@ export const DeviceState = {
   computed: {
     label() { return STATES[this.state] || "State unavailable" },
     statusLabel() { return this.stale ? this.label + " · reconnecting" : this.label },
-    icon() { return this.stale ? "bi-wifi-off" : ({ parked: "bi-p-circle", driving: "bi-car-front", standby: "bi-moon" }[this.state] || "bi-question-circle") },
+    icon() { return ({ parked: "bi-p-circle", driving: "bi-car-front", standby: "bi-moon" }[this.state] || "bi-question-circle") },
   },
   created() { this.feed = new DeviceStateFeed({ publish: (update) => Object.assign(this.$data, update), unauthorized: this.unauthorized }) },
   mounted() {

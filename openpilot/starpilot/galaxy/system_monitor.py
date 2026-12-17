@@ -14,9 +14,10 @@ from openpilot.common.hardware.hw import Paths
 
 class SystemMonitor:
   def __init__(self, root=Path('/proc'), *, storage=Path('/data'), recording_storage=None, device_type=None, stat=os.stat, clock=time.monotonic,
-               wall_clock=time.time, disk_usage=shutil.disk_usage, page_size=None, messages=None,  # noqa: TID251 - Display capture date; intervals use monotonic.
+               wall_clock=time.time, disk_usage=shutil.disk_usage, page_size=None, messages=None, include_processes=True,  # noqa: TID251 - Display capture date; intervals use monotonic.
                boot_clock=lambda: time.clock_gettime(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))):
     self.messages, self.boot_clock = messages, boot_clock
+    self.include_processes = include_processes
     self.root = Path(root)
     self.storage = Path(storage)
     self.recording_storage = Path(Paths.log_root() if recording_storage is None else recording_storage)
@@ -156,7 +157,8 @@ class SystemMonitor:
       raise ValueError('Missing CPU counters')
 
     rows, process_ticks = [], {}
-    for path in sorted(self.root.iterdir()):
+    paths = sorted(self.root.iterdir()) if self.include_processes else ()
+    for path in paths:
       if not path.name.isdigit() or int(path.name) <= 0:
         continue
       try:
