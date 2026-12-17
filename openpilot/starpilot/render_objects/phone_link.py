@@ -15,7 +15,7 @@ REQUEST = struct.Struct("<4sBBHHIQ")
 REPLY = struct.Struct("<4sBBIQffH")
 ROW = np.dtype([("index", "<u2"), ("values", "<f2", 16)])
 MAX_ROWS = 120
-FRESH_NS = 300_000_000
+FRESH_NS = 400_000_000
 INTERVAL_NS = 66_666_667
 PROBE_NS = 500_000_000
 FAILOVER_NS = 4_000_000_000
@@ -24,6 +24,8 @@ BURST = 8
 COPIES = 2
 COPY_GAP_S = .003
 JPEG_QUALITY = 75
+SILENT = "Phone silent"
+ONLY = "phone only"
 
 
 def _encode(packed):
@@ -107,6 +109,7 @@ class PhoneLink:
     now = time.monotonic_ns()
     self.mode = "phone"
     self.reason = "starting"
+    self.only = False
     self._last_ok = now
     self._good = 0
     self._probe_next = 0
@@ -130,13 +133,30 @@ class PhoneLink:
     self._good = 0
     self._last_ok = time.monotonic_ns()
 
+  def set_only(self, only: bool) -> None:
+    if only == self.only:
+      return
+    self.only = only
+    if only:
+      self.mode = "phone"
+      self._good = 0
+      self._last_ok = time.monotonic_ns()
+      self.reason = ONLY
+    elif self.reason in (ONLY, SILENT):
+      self.reason = "fallback on"
+
   def _check(self, now):
     if self.mode == "phone" and now - self._last_ok > FAILOVER_NS:
-      self._switch("gpu", f"no replies {FAILOVER_NS // 1_000_000_000} s")
+      if self.only:
+        self.reason = SILENT
+      else:
+        self._switch("gpu", f"no replies {FAILOVER_NS // 1_000_000_000} s")
 
   def _answered(self, now, ok):
     if ok:
       self._last_ok = now
+      if self.only and self.reason == SILENT:
+        self.reason = ONLY
       if self.mode == "gpu":
         self._good += 1
         if self._good >= RECOVER_REPLIES:

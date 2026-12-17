@@ -29,7 +29,7 @@ from openpilot.starpilot.render_objects.cadence import MonitorCadence
 from openpilot.starpilot.render_objects.crossing import silhouettes
 from openpilot.starpilot.render_objects.detect import INPUT_H, INPUT_W, decode, nv12_input, observed_lamp
 from openpilot.starpilot.render_objects.geometry import Camera
-from openpilot.starpilot.render_objects.phone_link import FRESH_NS, PhoneLink
+from openpilot.starpilot.render_objects.phone_link import FRESH_NS, SILENT, PhoneLink
 
 ROOT = Path(__file__).resolve().parents[3]
 ASSETS = ROOT / "starpilot/assets/render_objects"
@@ -880,6 +880,8 @@ def _run_detector(pauses) -> None:
           phone = None
         if host and phone is None:
           phone = PhoneLink(host)
+        if phone is not None:
+          phone.set_only(not params.get_bool("PhoneOffloadFallback"))
       except Exception:
         cloudlog.exception("render_objectsd: phone configuration failed")
         if phone is not None:
@@ -1072,6 +1074,8 @@ def _run_detector(pauses) -> None:
               pending = None
               continue
           if phone.mode == "phone" and not try_phone:
+            if phone.reason == SILENT:
+              shed_note = _shed(now, shed_note, cloudlog)
             pending = None
             continue
         except Exception:
@@ -1096,6 +1100,8 @@ def _run_detector(pauses) -> None:
             sent = phone.submit(runner.host, eof_ns, drive_deadline)
             if phone.mode == "phone":
               if not sent:
+                if phone.reason == SILENT:
+                  shed_note = _shed(now, shed_note, cloudlog)
                 pending = None
               continue
           except Exception:

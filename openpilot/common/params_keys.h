@@ -451,6 +451,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ChestnutLoading", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION | CLEAR_ON_IGNITION_ON, BOOL}},
     {"PhoneOffload", {PERSISTENT, BOOL, "0"}},
     {"PhoneOffloadHost", {PERSISTENT | DONT_LOG, STRING, ""}},
+    {"PhoneOffloadFallback", {PERSISTENT, BOOL, "0"}},
     {"JetlinkMode", {PERSISTENT, INT, "0"}},
     {"JetlinkChargePhone", {PERSISTENT, BOOL, "0"}},
     {"JetlinkModel", {PERSISTENT, JSON}},

@@ -130,6 +130,7 @@ def test_params_default_off(tmp_path):
   params = Params(str(tmp_path))
   assert params.get_default_value("PhoneOffload") is False
   assert params.get_default_value("PhoneOffloadHost") == ""
+  assert params.get_default_value("PhoneOffloadFallback") is False
   params.put_bool("PhoneOffload", True, block=True)
   assert not daemon._phone_host(params)
   params.put("PhoneOffloadHost", "127.0.0.1:5601", block=True)
@@ -331,3 +332,23 @@ def test_every_part_is_sent_twice_and_a_lost_first_copy_still_completes(monkeypa
       order.append(i)
     assert len(order) == 2 * count
     assert order[:count] == list(range(count)) and order[count:] == list(range(count - 1, -1, -1))
+
+
+def test_phone_only_never_leaves_the_phone_and_says_when_it_is_silent(monkeypatch):
+  link, clock, jobs = _clocked(monkeypatch)
+  link.set_only(True)
+  assert link.reason == phone_link.ONLY
+  for _ in range(12):
+    _attempt(link, clock, jobs, False)
+  assert link.mode == "phone" and link.reason == phone_link.SILENT
+  assert link.health()["phone_reason"] == "Phone silent"
+  assert _attempt(link, clock, jobs, True) is not None
+  assert link.mode == "phone" and link.reason == phone_link.ONLY
+  link.set_only(False)
+  for _ in range(12):
+    _attempt(link, clock, jobs, False)
+  assert link.mode == "gpu"
+
+
+def test_replies_up_to_the_freshness_window_count(monkeypatch):
+  assert phone_link.FRESH_NS == 400_000_000
