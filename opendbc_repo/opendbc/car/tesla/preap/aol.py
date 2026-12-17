@@ -13,6 +13,11 @@ def no_pedal_acc_qualified(cp, *, marked_only=False):
 
 
 def _stock_qualified(cp, *, marked_only=False, no_pedal=False):
+  from opendbc.car.tesla.preap.cp_cache import cached
+  return cached(cp, ("stock", marked_only, no_pedal), lambda: _stock_qualified_uncached(cp, marked_only, no_pedal))
+
+
+def _stock_qualified_uncached(cp, marked_only, no_pedal):
   try:
     flags = int(cp.safetyConfigs[0].safetyParam)
     profile = flags ^ NO_PEDAL_ACC if no_pedal and flags & NO_PEDAL_ACC else flags
@@ -32,6 +37,11 @@ def _stock_qualified(cp, *, marked_only=False, no_pedal=False):
 
 
 def qualified(cp, *, marked_only=False):
+  from opendbc.car.tesla.preap.cp_cache import cached
+  return cached(cp, ("aol", marked_only), lambda: _qualified_uncached(cp, marked_only))
+
+
+def _qualified_uncached(cp, marked_only):
   from opendbc.car.tesla.preap.pedal_profile import qualified as pedal_qualified
   return (_stock_qualified(cp, marked_only=marked_only) or no_pedal_acc_qualified(cp, marked_only=marked_only) or
           (pedal_qualified(cp) and (not marked_only or cp.alternativeExperience == 32)))
