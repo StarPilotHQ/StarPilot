@@ -633,3 +633,36 @@ def test_phone_source_ignores_detector_core_load(monkeypatch):
   assert s.check(busy, None) == ""
   now[0] += daemon.CPU_HOLD_S
   assert s.check(busy, None) == "cpu"
+
+
+def test_a_lapsed_health_deadline_keeps_the_exchange_in_flight(monkeypatch):
+  link, clock, exchange = _clocked(monkeypatch)
+  end = clock[0] + phone_link.FRESH_NS
+  epoch = link.wait_ready()
+  permissions = []
+
+  def lapse(address, seq, packed, send_by, expires, allowed, info=None):
+    link.update(0, hold=False)
+    permissions.append(allowed())
+    return "head", clock[0], 5.
+
+  exchange.side_effect = lapse
+  link.update(end)
+  link.send(_frame(clock[0]), epoch)
+  assert permissions == [True]
+  assert link.health()["phone_replies"] == 1
+  assert link.update(end)[1] is not None
+
+
+def test_jpeg_planes_decode_back():
+  cv2 = pytest.importorskip("cv2")
+  packed = np.random.default_rng(0).integers(0, 255, (1, 6, 192, 320), dtype=np.uint8)
+  blob = phone_link._encode(packed)
+  sizes = struct.unpack_from("<III", blob)
+  offset = 12
+  shapes = [(384, 640), (192, 320), (192, 320)]
+  for size, shape in zip(sizes, shapes):
+    img = cv2.imdecode(np.frombuffer(blob[offset:offset + size], np.uint8), cv2.IMREAD_GRAYSCALE)
+    assert img.shape == shape
+    offset += size
+  assert offset == len(blob)

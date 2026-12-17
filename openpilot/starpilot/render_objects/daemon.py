@@ -1035,7 +1035,7 @@ def _run_detector(pauses) -> None:
       dm_done = False
       continue
     drive_deadline, hold = _health_deadline(sm, time.monotonic_ns())
-    mode, result = phone.update(drive_deadline) if phone is not None and runner is not None and runner.student else (None, None)
+    mode, result = phone.update(drive_deadline, hold=False) if phone is not None and runner is not None and runner.student else (None, None)
     if not drive_deadline:
       if phone is not None and active:
         shed_note = _shed(now, shed_note, cloudlog)

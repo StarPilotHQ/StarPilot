@@ -34,12 +34,16 @@ ONLY = "phone only"
 
 
 def _encode(packed):
-  from PIL import Image
+  from openpilot.starpilot.render_objects.detect import cv2
 
   z = packed[0]
   y = z[:4].reshape(2, 2, 192, 320).transpose(2, 0, 3, 1).reshape(384, 640)
   parts = []
   for plane in (y, z[4], z[5]):
+    if cv2 is not None:
+      parts.append(cv2.imencode(".jpg", np.ascontiguousarray(plane), [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])[1].tobytes())
+      continue
+    from PIL import Image
     data = BytesIO()
     Image.fromarray(plane).save(data, "JPEG", quality=JPEG_QUALITY)
     parts.append(data.getvalue())
@@ -230,12 +234,12 @@ class PhoneLink:
       self._ready.notify()
     self.sender.join(timeout=.5)
 
-  def update(self, deadline):
-    """Refresh permission to send and consume the latest reply, dropping in-flight work on a hold."""
+  def update(self, deadline, hold=True):
+    """Refresh permission to send and consume the latest reply. A hold also drops in-flight work; a lapsed health deadline only stops new sends."""
     with self._ready:
       now = time.monotonic_ns()
       if deadline <= now:
-        if self._deadline:
+        if self._deadline and hold:
           self._epoch += 1
         self._latest = None
       else:
