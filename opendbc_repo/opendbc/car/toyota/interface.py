@@ -259,7 +259,9 @@ class CarInterface(CarInterfaceBase):
       (rav4h_sdsu and candidate in (CAR.TOYOTA_RAV4H, CAR.TOYOTA_HIGHLANDER, CAR.TOYOTA_SIENNA)) or
       (eps8_filter and bool(ret.flags & ToyotaFlags.TSS2)) or
       (legacy_filter and candidate == CAR.TOYOTA_PRIUS_V) or
-      (advertised_filter and bool(ret.flags & ToyotaFlags.TSS2)) or not ret.flags & ToyotaFlags.LONG_FILTER and not advertised_filter)
+      (advertised_filter and bool(ret.flags & ToyotaFlags.TSS2)) or
+      (radar_filter and bool(ret.flags & (ToyotaFlags.TSS2 | ToyotaFlags.RADAR_ACC))) or
+      not ret.flags & ToyotaFlags.LONG_FILTER and not advertised_filter)
 
     if legacy_advert:
       ret.autoResumeSng = ret.openpilotLongitudinalControl and candidate in legacy_advert_filter.AUTO_RESUME_CARS
