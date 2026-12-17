@@ -146,7 +146,7 @@ class AppearanceOwner:
                           reason=streaming_blackout.DESCRIPTION if valid else "Repair the saved driving-screen layout first.")
     objects = FeatureRow(render_objects.KEY, render_objects.LABEL,
                          ("On" if render_objects.enabled(document) else "Off") if document is not None else "Unavailable",
-                         source=raw, choices=("Off", "On") if valid else (), default_value="Off",
+                         source=raw, choices=("Off", "On") if valid else (), default_value="On",
                          available=self.parked() and valid,
                          reason=render_objects.DESCRIPTION if valid else "Repair the saved driving-screen layout first.")
     return FeatureSettingsState("developer", "Developer", "Advanced display calibration for every vehicle.",
@@ -169,10 +169,7 @@ class AppearanceOwner:
       raw, document = self._motion_source()
       if document is None or request.expected != raw or request.value not in ("Off", "On"):
         return False
-      if request.value == "On":
-        document[render_objects.FIELD] = True
-      else:
-        document.pop(render_objects.FIELD, None)
+      document[render_objects.FIELD] = request.value == "On"
       result = commit_exact(self.params, key=PARAM_KEY, max_bytes=MAX_BYTES,
                             raw=json.dumps(document, separators=(',', ':')).encode(), expected=raw,
                             authorized=self.parked, temp_prefix='.appearance-')

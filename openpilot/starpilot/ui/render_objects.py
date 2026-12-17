@@ -3,7 +3,7 @@
 When on, a small road detector (render_objectsd) runs on the comma's GPU during drives and the 3D drive render draws
 what it finds: cars, people, cyclists, traffic lights, stop signs and hydrants. It is display only; nothing that
 drives the car reads it. It runs only while the driving model is on the Chestnut, so it never shares the GPU with
-the driving model. It is the ``renderObjects`` field of the OnroadCustomizations document; an absent field is off.
+the driving model. It is the ``renderObjects`` field of the OnroadCustomizations document; an absent field is on.
 """
 import json
 
@@ -17,8 +17,8 @@ DESCRIPTION = ("Runs a small road detector during drives and draws the cars, peo
 
 
 def enabled(document) -> bool:
-  """The saved choice: on only for a document that says so."""
-  return isinstance(document, dict) and document.get(FIELD) is True
+  """The saved choice: on unless the document says off."""
+  return isinstance(document, dict) and document.get(FIELD) is not False
 
 
 def saved(params) -> bool:
@@ -26,6 +26,8 @@ def saved(params) -> bool:
   from openpilot.starpilot.saved_source import read_saved
   try:
     raw, readable = read_saved(params, "OnroadCustomizations", 16384)
-    return bool(readable and raw) and enabled(json.loads(raw))
+    if not readable:
+      return False
+    return True if raw is None else bool(raw) and enabled(json.loads(raw))
   except (AttributeError, OSError, TypeError, ValueError, UnicodeError, RecursionError):
     return False
