@@ -61,8 +61,12 @@ def _unpack(data, seq, sent_ns):
   return packed
 
 
-def _exchange(address, seq, packed, send_by, expires, allowed=None):
+def _exchange(address, seq, packed, send_by, expires, allowed=None, info=None):
+  info = {} if info is None else info
+  t0 = time.monotonic_ns()
   blob = _encode(packed)
+  info["encode_ms"] = (time.monotonic_ns() - t0) / 1e6
+  info["why"] = "timeout"
   count = (len(blob) + PART - 1) // PART
   with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
     sock.setblocking(False)
@@ -73,13 +77,18 @@ def _exchange(address, seq, packed, send_by, expires, allowed=None):
         i = n if copy % 2 == 0 else count - 1 - n
         header = REQUEST.pack(b"SPO1", 1, 0, i, count, seq, sent)
         while True:
-          if time.monotonic_ns() >= send_by or (allowed is not None and not allowed()):
+          if allowed is not None and not allowed():
+            info["why"] = "hold"
+            return None
+          if time.monotonic_ns() >= send_by:
+            info["why"] = "stale"
             return None
           try:
             sock.send(header + blob[i * PART:(i + 1) * PART])
             break
           except BlockingIOError:
             if not select.select([], [sock], [], max(0, send_by - time.monotonic_ns()) / 1e9)[1]:
+              info["why"] = "stale"
               return None
         if n % BURST == BURST - 1:
           select.select([], [], [], .0005)
@@ -87,6 +96,7 @@ def _exchange(address, seq, packed, send_by, expires, allowed=None):
     while (left := expires - time.monotonic_ns()) > 0:
       if not select.select([sock], [], [], min(left / 1e9, .02))[0]:
         if allowed is not None and not allowed():
+          info["why"] = "hold"
           break
         continue
       data = sock.recv(REPLY.size + MAX_ROWS * ROW.itemsize + 1)
@@ -95,6 +105,17 @@ def _exchange(address, seq, packed, send_by, expires, allowed=None):
       if head is not None:
         return head, received, (received - sent) / 1e6
   return None
+
+
+def _thread_sched(tid):
+  try:
+    with open(f"/proc/self/task/{int(tid)}/stat") as f:
+      fields = f.read().rsplit(")", 1)[1].split()
+    with open(f"/proc/self/task/{int(tid)}/status") as f:
+      cpus = next(line.split(":", 1)[1].strip() for line in f if line.startswith("Cpus_allowed_list"))
+    return {"policy": {"0": "other", "3": "batch", "5": "idle"}.get(fields[38], fields[38]), "nice": int(fields[16]), "cpus": cpus}
+  except (OSError, TypeError, ValueError, IndexError, StopIteration):
+    return None
 
 
 class PhoneFrame(NamedTuple):
@@ -137,6 +158,7 @@ class PhoneSender(threading.Thread):
         continue
       if frame is not None:
         self.link.send(frame, epoch)
+      self.link.thread_cpu_ms = time.thread_time() * 1e3
 
 
 class PhoneLink:
@@ -162,6 +184,9 @@ class PhoneLink:
     self._good = 0
     self._probe_next = 0
     self._last_try = now
+    self.thread_cpu_ms = 0.
+    self._cpu_mark = 0.
+    self._window_reset()
 
     self.sender = PhoneSender(self, camera)
     self.sender.start()
@@ -250,6 +275,27 @@ class PhoneLink:
     else:
       self._good = 0
 
+  def _window_reset(self):
+    self._win = {"sent": 0, "replies": 0, "timeout": 0, "hold": 0, "stale": 0, "send_error": 0, "late": 0, "skipped_stale": 0}
+    self._win_rtt = []
+    self._win_encode = []
+    self._win_start = time.monotonic_ns()
+
+  def window(self):
+    with self._ready:
+      seconds = max(1e-9, (time.monotonic_ns() - self._win_start) / 1e9)
+      out = {f"phone_win_{k}": v for k, v in self._win.items()}
+      out["phone_win_sent_per_s"] = round(self._win["sent"] / seconds, 2)
+      out["phone_win_replies_per_s"] = round(self._win["replies"] / seconds, 2)
+      rtt = np.array(self._win_rtt) if self._win_rtt else None
+      out["phone_win_rtt_ms_p50_p95_max"] = None if rtt is None else [round(float(np.percentile(rtt, q)), 1) for q in (50, 95, 100)]
+      out["phone_win_encode_ms_p50"] = round(float(np.median(self._win_encode)), 1) if self._win_encode else None
+      out["phone_sender_sched"] = _thread_sched(getattr(self.sender, "native_id", None))
+      out["phone_sender_cpu_ms"] = round(self.thread_cpu_ms - self._cpu_mark, 1)
+      self._cpu_mark = self.thread_cpu_ms
+      self._window_reset()
+      return out
+
   def send(self, frame, epoch):
     def allowed():
       return epoch == self._epoch
@@ -257,21 +303,33 @@ class PhoneLink:
     expires = frame.eof_ns + FRESH_NS
     with self._ready:
       now = time.monotonic_ns()
-      if not allowed() or now >= self._deadline or not frame.eof_ns <= now < expires or now < self._gate():
+      if not allowed() or now >= self._deadline or now < self._gate():
+        return
+      if not frame.eof_ns <= now < expires:
+        self._win["skipped_stale"] += 1
         return
       self._seq = (self._seq + 1) & 0xffffffff or 1
       self._next = now + INTERVAL_NS
       self._probe_next = now + PROBE_NS
+      self._win["sent"] += 1
+    info = {}
     try:
-      result = _exchange(self.address, self._seq, frame.packed, expires, expires, allowed)
+      result = _exchange(self.address, self._seq, frame.packed, expires, expires, allowed, info=info)
     except Exception:
       result = None
+      info["why"] = "send_error"
     with self._ready:
+      if "encode_ms" in info and len(self._win_encode) < 1000:
+        self._win_encode.append(info["encode_ms"])
       if epoch != self._epoch:
+        self._win["hold"] += 1
         return
       now = time.monotonic_ns()
-      if now >= expires:
+      if now >= expires and result is not None:
         result = None
+        info["why"] = "late"
+      if result is None:
+        self._win[info.get("why", "timeout")] += 1
       self._answered(now, result is not None)
       if result is None:
         self._lost += 1
@@ -279,5 +337,8 @@ class PhoneLink:
         return
       head, self._received, self._rtt = result
       self._replies += 1
+      self._win["replies"] += 1
+      if len(self._win_rtt) < 1000:
+        self._win_rtt.append(self._rtt)
       if self.mode == "phone":
         self._latest = frame, head, self._rtt

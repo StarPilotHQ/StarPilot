@@ -873,6 +873,7 @@ def _run_detector(pauses) -> None:
       report.update(pauses.take())
       if phone is not None:
         report.update(phone.health())
+        report.update(phone.window())
       report.update(cores=list(_pin_threads(phone)))
       report.update(off_for_drive=shedder.off_for_drive, **shedder.readings(
         sm["deviceState"] if sm.seen["deviceState"] else None, sm["drivingModelData"] if sm.seen["drivingModelData"] else None))

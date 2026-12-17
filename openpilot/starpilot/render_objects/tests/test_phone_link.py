@@ -162,7 +162,7 @@ def test_latest_reply_owns_its_pixels_and_is_consumed_once(monkeypatch):
   encoder = Mock()
   encoder.encode.side_effect = lambda y, uv, out: out.fill(client.frame_id)
   monkeypatch.setattr(daemon, "_student_encoder", lambda: encoder)
-  monkeypatch.setattr(phone_link, "_exchange", lambda *args: (client.frame_id, time.monotonic_ns(), float(client.frame_id)))
+  monkeypatch.setattr(phone_link, "_exchange", lambda *args, **kwargs: (client.frame_id, time.monotonic_ns(), float(client.frame_id)))
   link = phone_link.PhoneLink("127.0.0.1", daemon._PhoneCamera)
   try:
     end = time.monotonic_ns() + 2_000_000_000
@@ -188,7 +188,7 @@ def test_health_hold_cancels_capture_exchange_and_handoff(monkeypatch):
   exchange.assert_not_called()
   permissions = []
 
-  def pause(address, seq, packed, send_by, expires, allowed):
+  def pause(address, seq, packed, send_by, expires, allowed, info=None):
     permissions.append(allowed())
     link.update(0)
     link.update(end)
@@ -209,7 +209,7 @@ def test_expiry_drops_late_results_and_retries_after_one_interval(monkeypatch):
   link.send(_frame(clock[0] - phone_link.FRESH_NS), epoch)
   exchange.assert_not_called()
 
-  def late(*args):
+  def late(*args, **kwargs):
     clock[0] += phone_link.FRESH_NS
     return "late", clock[0], 400.
 
@@ -475,7 +475,7 @@ def test_exchange_survives_a_lapsed_deadline_without_a_hold(monkeypatch):
   link.update(end)
   permissions = []
 
-  def slow(address, seq, packed, send_by, expires, allowed):
+  def slow(address, seq, packed, send_by, expires, allowed, info=None):
     clock[0] += 50_000_000
     permissions.append(allowed())
     return "head", clock[0], 50.
@@ -484,3 +484,15 @@ def test_exchange_survives_a_lapsed_deadline_without_a_hold(monkeypatch):
   link.send(_frame(clock[0]), epoch)
   assert permissions == [True]
   assert link.health()["phone_replies"] == 1
+
+
+def test_window_counts_reasons_and_resets(monkeypatch):
+  link, clock, exchange = _clocked(monkeypatch)
+  assert _attempt(link, clock, exchange, True) is not None
+  assert _attempt(link, clock, exchange, False) is None
+  link.send(_frame(clock[0] - phone_link.FRESH_NS), link._epoch)
+  win = link.window()
+  assert (win["phone_win_sent"], win["phone_win_replies"], win["phone_win_timeout"], win["phone_win_skipped_stale"]) == (2, 1, 1, 1)
+  assert win["phone_win_rtt_ms_p50_p95_max"] == [3., 3., 3.]
+  again = link.window()
+  assert (again["phone_win_sent"], again["phone_win_replies"], again["phone_win_rtt_ms_p50_p95_max"]) == (0, 0, None)
