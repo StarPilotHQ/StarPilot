@@ -236,12 +236,14 @@ class CANParser:
 
   @property
   def bus_timeout(self) -> bool:
-    ignore_alive = all(s.ignore_alive for s in self.message_states.values())
+    elapsed = self._last_update_nanos - self.last_nonempty_nanos
+    if elapsed <= 0 or all(s.ignore_alive for s in self.message_states.values()):
+      return False
     bus_timeout_threshold = 500 * 1_000_000
     for st in self.message_states.values():
-      if st.timeout_threshold > 0:
-        bus_timeout_threshold = min(bus_timeout_threshold, st.timeout_threshold)
-    return ((self._last_update_nanos - self.last_nonempty_nanos) > bus_timeout_threshold) and not ignore_alive
+      if 0 < st.timeout_threshold < bus_timeout_threshold:
+        bus_timeout_threshold = st.timeout_threshold
+    return elapsed > bus_timeout_threshold
 
   @property
   def can_valid(self) -> bool:
