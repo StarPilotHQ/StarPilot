@@ -44,7 +44,7 @@ class Tests(unittest.TestCase):
       'MAX_PAIR_SKEW_NS': 10,
       'MAX_RESULT_AGE_NS': 1000,
       'STOP_MAX_AGE_NS': 500,
-      '_driving_model_ready': lambda sm, now: self.health,
+      '_inference_ready': lambda sm, now: self.health,
       'StopEvidence': Evidence,
       'StopBox': Box,
       '_send': lambda pm, **kw: self.sent.append(kw),

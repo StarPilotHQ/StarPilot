@@ -131,6 +131,7 @@ def test_visual_warning_close_failure_still_drops_source():
 
 
 def test_native_pip_passes_only_qualified_visual_sides_without_replacing_oem_bsm():
+  from opendbc.car.structs import car as car_schema
   from openpilot.starpilot.ui import runtime_app
   from openpilot.starpilot.ui.presentation import Profile
   shell = runtime_app.StarShellSession.__new__(runtime_app.StarShellSession)
@@ -148,7 +149,7 @@ def test_native_pip_passes_only_qualified_visual_sides_without_replacing_oem_bsm
   vasm = SimpleNamespace(readable=True, valid=True, preferences=SimpleNamespace(enabled=True),
                          fingerprint="b" * 64)
   car = SimpleNamespace(leftBlinker=False, rightBlinker=False, leftBlindspot=False, rightBlindspot=True,
-                        canValid=True, gearShifter=runtime_app.car_schema.CarState.GearShifter.drive)
+                        canValid=True, gearShifter=car_schema.CarState.GearShifter.manumatic)
   state = SimpleNamespace(customization=default_document(), alert=SimpleNamespace(size=None), viewport_width=2160)
   with patch.object(runtime_app, "ui_state", SimpleNamespace(params=object(), sm=object(), started_frame=0)), \
        patch.object(runtime_app, "read_pip", return_value=saved), \
@@ -191,8 +192,8 @@ def test_native_pip_passes_only_qualified_visual_sides_without_replacing_oem_bsm
     assert shell.pip_renderer.render.call_args.args[2].right_blindspot
     shell.pip_warning.close.assert_not_called()
     shell.pip_renderer.deactivate.assert_not_called()
-  for valid, gear in ((False, runtime_app.car_schema.CarState.GearShifter.drive),
-                      (True, runtime_app.car_schema.CarState.GearShifter.park)):
+  for valid, gear in ((False, car_schema.CarState.GearShifter.manumatic),
+                      (True, car_schema.CarState.GearShifter.park)):
     car.canValid, car.gearShifter = valid, gear
     with patch.object(runtime_app, "ui_state", SimpleNamespace(params=object(), sm=object(), started_frame=0)), \
          patch.object(runtime_app, "display_message", return_value=car), \
