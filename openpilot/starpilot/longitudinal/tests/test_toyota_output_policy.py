@@ -141,14 +141,14 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
     self.assertIsNone(policy.target(3.5, 0.0, False, 3.5, leads=pulling))
     outputs = [require_value(policy.target(0.9, 0.5, False, 3.5 if i == 0 else 2.0, leads=pulling)) for i in range(200)]
-    self.assertAlmostEqual(outputs[0], 2.0, delta=0.01)
+    self.assertAlmostEqual(outputs[0], 1.5, delta=0.01)
     self.assertTrue(all(0.0 <= before - after <= 0.0081 for before, after in zip(outputs, outputs[1:], strict=False)))
-    self.assertAlmostEqual(outputs[99], 1.2, delta=0.01)
+    self.assertAlmostEqual(outputs[50], 1.1, delta=0.01)
     self.assertLess(outputs[-1], 1.0)
 
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
     policy.target(3.5, 0.0, False, 0.0, leads=pulling)
-    self.assertAlmostEqual(require_value(policy.target(0.9, 0.5, False, 2.0, leads=pulling)), 2.0, delta=0.01)
+    self.assertAlmostEqual(require_value(policy.target(0.9, 0.5, False, 2.0, leads=pulling)), 1.5, delta=0.01)
     for leads in ((Lead(True, 4.0, 0.0, 2.0, 1.5),), (Lead(True, 7.0, 0.0, 0.3, 0.0),), (Lead(True, 7.0, 0.0, 2.0, -1.0),),
                   (Lead(False, 0.0, 0.0, 0.0, 0.0),), (Lead(True, 7.0, 3.0, 2.0, 1.5),)):
       policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
@@ -157,7 +157,7 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
     self.assertIsNone(policy.target(3.5, 0.0, False, 0.0, leads=pulling))
     self.assertEqual(policy.target(0.9, 0.0, False, 3.5, leads=pulling), 1.0)
-    self.assertAlmostEqual(require_value(policy.target(0.9, 0.5, False, 1.0, leads=pulling)), 2.0, delta=0.01)
+    self.assertAlmostEqual(require_value(policy.target(0.9, 0.5, False, 1.0, leads=pulling)), 1.5, delta=0.01)
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
     policy.target(3.5, 0.0, False, 0.0, leads=pulling)
     policy.observe_go(0.5, 0.5, True, pulling)
@@ -177,6 +177,17 @@ class ToyotaOutputPolicyTests(unittest.TestCase):
       policy.target(3.5, 0.0, False, 0.0, leads=pulling)
       self.assertLess(require_value(policy.target(a_target, 0.5, should_stop, 2.0, leads=pulling)), 1.0)
       self.assertEqual(policy.kick, 0.0)
+
+  def test_corolla_gas_launch_cap_fades_out_by_30_kph(self):
+    policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))
+    for v, cap in ((0.0, 1.5), (15 / 3.6, 1.5), (22.5 / 3.6, 2.5)):
+      self.assertAlmostEqual(policy.capped(3.5, v), cap, delta=0.01)
+    self.assertEqual(policy.capped(-2.0, 2.0), -2.0)
+    self.assertEqual(policy.capped(1.2, 2.0), 1.2)
+    self.assertEqual(policy.capped(3.5, 30 / 3.6), 3.5)
+    hybrid = self.cp(CAR.TOYOTA_COROLLA_TSS2)
+    hybrid.flags |= ToyotaFlags.HYBRID.value
+    self.assertEqual(ToyotaOutputPolicy(hybrid).capped(3.5, 2.0), 3.5)
 
   def test_corolla_lead_creep_needs_a_confirmed_close_accelerating_lead(self):
     policy = ToyotaOutputPolicy(self.cp(CAR.TOYOTA_COROLLA_TSS2))

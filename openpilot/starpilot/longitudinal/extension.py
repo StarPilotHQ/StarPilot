@@ -174,8 +174,9 @@ class LongitudinalExtension:
                        CS.cruiseState.enabled and not CS.brakePressed and not CS.gasPressed and
                        not context.force_stop_braking and not self.toyota_output.hold_stopped_lead(CS.vEgo, context.leads))
       shaped = self.toyota_output.target(a_target, CS.vEgo, should_stop, last_output, leads=context.leads, release_brake=release_brake)
-      if shaped is not None:
-        return shaped
+      if shaped is None:
+        shaped = self.vehicle_target(a_target, CS.vEgo, should_stop) if self.vehicle_target is not None else a_target
+      return self.toyota_output.capped(shaped, CS.vEgo)
     return self.vehicle_target(a_target, CS.vEgo, should_stop) if self.vehicle_target is not None else a_target
 
   def prepare_pid(self, pid, a_target, error, CS, last_output, accel_limits, should_stop, context):
