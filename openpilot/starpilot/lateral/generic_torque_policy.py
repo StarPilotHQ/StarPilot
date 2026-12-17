@@ -143,7 +143,7 @@ class GenericTorquePolicy(HKGShapedTorquePolicy):
     if demand * smoothed <= 0.:
       smoothed = 0.
     # Anticipate path changes and damp measured rack motion without further delaying the path.
-    motion_correction = clip_scalar(.25 * jerk - .32 * self.measurement_filter.x, -.12, .12)
+    motion_correction = clip_scalar(.50 * jerk - .62 * self.measurement_filter.x, -.12, .12)
     return float(value + weight * (clip_scalar(smoothed - demand, -.14, .14) + motion_correction))
 
   def feedforward(self, value, setpoint, jerk, speed):
