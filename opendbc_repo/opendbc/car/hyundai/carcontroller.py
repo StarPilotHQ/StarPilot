@@ -149,6 +149,7 @@ class CarController(CarControllerBase):
     self.blended_stock_cancel_pending = False
     self.blended_longitudinal = None
     self.blended_previous_lateral = False
+    self.blended_lkas_counter = None
     self.blended_disengage_frame = None
     self.blended_camera_sent_frame = -5
     self.blended_camera_sent_counter = None
@@ -420,8 +421,12 @@ class CarController(CarControllerBase):
           self.blended_camera_sent_counter = None
       elif not factory_blended_standby:
         _projection_packet_index = len(can_sends) if _projection is not None else 0
+        # Panda counts host LKAS frames only, even while the camera handles standby.
+        counter = self.frame if self.blended_lkas_counter is None else self.blended_lkas_counter
+        if hdai_fca and self.CP.alternativeExperience == 32:
+          self.blended_lkas_counter = (counter + 1) % 16
         can_sends.extend(hyundaican.create_lkas11_can_canfd_blended(
-          self.packer, self.frame, self.CP, apply_torque, apply_steer_req, torque_fault, CS.lkas11,
+          self.packer, counter, self.CP, apply_torque, apply_steer_req, torque_fault, CS.lkas11,
           sys_warning, sys_state, CC.enabled, hud_control.leftLaneVisible, hud_control.rightLaneVisible,
           left_lane_warning, right_lane_warning, CS.msg_364))
         if _projection is not None:
