@@ -206,8 +206,9 @@ def update_stock(cs, can_parsers):
   cs.can_now_ns = cp_chassis._last_update_nanos
   current_stw = copy.copy(cp_chassis.vl["STW_ACTN_RQ"])
   stamp = cp_chassis.ts_nanos["STW_ACTN_RQ"]["SpdCtrlLvr_Stat"]
-  received = cs.echo_packer.make_can_msg("STW_ACTN_RQ", 0, current_stw)[1]
   if cs.pending_echo is not None:
+    # Packed only while one of our stalk frames is awaiting its echo: every frame, it cost card about 0.1 ms.
+    received = cs.echo_packer.make_can_msg("STW_ACTN_RQ", 0, current_stw)[1]
     expected, expires = cs.pending_echo
     if 0 < stamp <= cs.can_now_ns <= expires and received == expected:
       cs.echo_stamp_ns = stamp
