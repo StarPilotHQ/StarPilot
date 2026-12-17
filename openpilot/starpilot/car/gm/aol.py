@@ -4,7 +4,8 @@ import math
 from opendbc.car.gm.cancel_remap import aol_enabled, enabled as cancel_remap_enabled, supported as cancel_remap_supported
 
 from opendbc.car.structs import CarParams
-from opendbc.car.gm.values import CAR, GMFlags, control_flags, camera_acc_pedal_profile, is_volt_ascm_longitudinal, is_volt_flashed_profile
+from opendbc.car.gm.values import (CAR, GMFlags, VOLT_ASCM_CAMERA_BRAKE_BASE, control_flags, camera_acc_pedal_profile,
+                                  is_volt_ascm_longitudinal, is_volt_flashed_profile)
 from opendbc.car.gm.aol import GM_AOL_ALTERNATIVE_EXPERIENCE, GM_AOL_WORDS, qualified_gm
 from openpilot.starpilot.aol.policy import AolVehiclePolicy
 from openpilot.starpilot.aol.intent import AOL_TOGGLE, PAUSE_LATERAL, AolCardIntent
@@ -20,7 +21,7 @@ def policy_for(cp) -> AolVehiclePolicy:
 
 
 def native_profile_supported(model: int, param: int) -> bool:
-  return model == int(CarParams.SafetyModel.gm) and param in GM_AOL_WORDS
+  return model == int(CarParams.SafetyModel.gm) and VOLT_ASCM_CAMERA_BRAKE_BASE.get(param, param) in GM_AOL_WORDS
 
 
 def native_accepts_cp(cp, model: int, param: int) -> bool:
