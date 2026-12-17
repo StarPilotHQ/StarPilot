@@ -871,7 +871,7 @@ class CarController(CarControllerBase):
             can_sends.extend(hyundaicanfd.create_ioniq6_blindspot_status(self.ioniq6_bsm_counter, status, bus=self.CAN.ECAN))
             self.ioniq6_bsm_counter = (self.ioniq6_bsm_counter + 1) & 0xff
             self.ioniq6_bsm_last_can_ns = can_now_ns
-      elif not ccnc_non_lka and not ev9_long:
+      elif not (ccnc_non_lka or ev9_long or self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC):
         can_sends.extend(hyundaicanfd.create_fca_warning_light(self.packer, self.CAN, self.frame))
       if self.frame % 2 == 0:
         acc_enabled = CC.enabled
@@ -939,7 +939,8 @@ class CarController(CarControllerBase):
           can_sends.append(hyundaicanfd.create_niro_parked_acc_control(self.packer, self.CAN))
         else:
           can_sends.append(hyundaicanfd.create_acc_control(self.packer, self.CAN, acc_enabled, self.accel_last, accel, stop_request,
-                                                           CC.cruiseControl.override, set_speed_in_units, hud_control, **acc_options))
+                                                           CC.cruiseControl.override, set_speed_in_units, hud_control,
+                                                           camera_scc=bool(self.CP.flags & HyundaiFlags.CANFD_CAMERA_SCC), **acc_options))
         self.accel_last = accel
     else:
       # button presses
