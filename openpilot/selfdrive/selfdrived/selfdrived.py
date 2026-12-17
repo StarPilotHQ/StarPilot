@@ -2228,7 +2228,10 @@ class SelfdriveD:
     # Pre-AP pedal cruise is a full engagement with no independent AOL latch, like ordinary Ford cruise.
     from openpilot.starpilot.car.tesla.aol import early_native_long_withdrawal_supported as preap_long_withdrawal
     preap_pedal = preap_long_withdrawal(self.CP)
-    steering_override_allowed = (ordinary_ford or toyota_longitudinal or self.CP.brand == 'hyundai' or
+    from opendbc.car.gm.values import is_bolt_euv_longitudinal
+    # The regen paddle can drop native LONG while the driver is already steering.
+    steering_override_allowed = (ordinary_ford or toyota_longitudinal or is_bolt_euv_longitudinal(self.CP) or
+                                 self.CP.brand == 'hyundai' or
                                  volkswagen_long_qualified(self.CP, marked_only=True) or
                                  self.CP.openpilotLongitudinalControl and volkswagen_pq_qualified(self.CP, marked_only=True))
     # Paused Ford steering has no LAT grant to retain. The same ordinary
