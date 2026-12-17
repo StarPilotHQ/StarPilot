@@ -1,3 +1,5 @@
+import { requestJson } from "./startup.js"
+import { abortable } from "./polling.js"
 import { GxNotice } from "./notice.js"
 
 const SLUG = /^[A-Za-z0-9]{16}$/
@@ -5,11 +7,7 @@ const unsupported = (response) => response.status === 404 || response.status ===
 
 async function readName(device) {
   try {
-    const response = await fetch(`/${device.slug}/api/galaxy/device-name`, {
-      cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(5000),
-    })
-    if (!response.ok) return device
-    const data = await response.json()
+    const data = await requestJson(`/${device.slug}/api/galaxy/device-name`, { timeout: 5000 })
     if (typeof data.name === "string" && Array.from(data.name).length <= 40) return { ...device, name: data.name || device.name }
   } catch {}
   return device
@@ -37,9 +35,7 @@ export const DevicePicker = {
   methods: {
     async load() {
       try {
-        const response = await fetch("/_gateway/devices", { cache: "no-store", credentials: "same-origin" })
-        if (!response.ok) return
-        const data = await response.json()
+        const data = await requestJson("/_gateway/devices")
         this.activeSlug = SLUG.test(data?.activeSlug || "") ? data.activeSlug : ""
         this.devices = Array.isArray(data?.devices) ? data.devices.filter((device) => SLUG.test(device?.slug || "")).slice(0, 40) : []
         this.devices = await namedDevices(this.devices)
@@ -56,17 +52,19 @@ export const DevicePicker = {
       this.saving = true
       this.error = ""
       try {
-        let response = await fetch(`/${slug}/api/galaxy/device-name`, {
+        let signal = AbortSignal.timeout(5000)
+        let response = await abortable(signal, () => fetch(`/${slug}/api/galaxy/device-name`, {
           method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-          signal: AbortSignal.timeout(5000), body: JSON.stringify({ name }),
-        })
+          signal, body: JSON.stringify({ name }),
+        }))
         if (unsupported(response)) {
-          response = await fetch(`/_gateway/devices/${slug}/name`, {
+          signal = AbortSignal.timeout(7000)
+          response = await abortable(signal, () => fetch(`/_gateway/devices/${slug}/name`, {
             method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(7000), body: JSON.stringify({ name }),
-          })
+            signal, body: JSON.stringify({ name }),
+          }))
         }
-        const data = await response.json().catch(() => ({}))
+        const data = await abortable(signal, () => response.json().catch(() => ({})))
         if (!response.ok || typeof data.name !== "string") throw new Error(data.error || "Could not rename comma")
         this.devices = this.devices.map((device) => device.slug === slug ? { ...device, name: data.name } : device)
         if (this.editing === slug) this.editing = ""

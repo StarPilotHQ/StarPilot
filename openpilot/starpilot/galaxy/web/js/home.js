@@ -256,7 +256,7 @@ export const Home = {
               <div><strong>{{ drive.date }}</strong><small>{{ drive.model }}</small></div>
               <div><strong>{{ drive.complete || drive.partial ? drive.distance : drive.analysisLabel }}</strong><small v-if="drive.partial">{{ drive.analysisLabel }}</small><small>{{ drive.duration }} · {{ drive.engaged }} engaged</small><small v-if="drive.aol === 'Unavailable'">AOL steering only · Not measured</small><small v-else>{{ drive.aol }} AOL steering only</small></div>
               <div><small>{{ drive.ignored ? 'Excluded from totals' : drive.complete ? 'Included in totals' : drive.partial ? 'Recorded portion included in totals' : drive.analysisLabel }}</small>
-                <button type="button" class="gx-home__link" :inert="drives.busy" :aria-busy="drives.busy || undefined" @click="ignoreDrive(drive)">
+                <button type="button" class="gx-home__link" :disabled="drives.busy || !!drives.error" :aria-busy="drives.busy || undefined" @click="ignoreDrive(drive)">
                   {{ drive.ignored ? 'Include in stats' : 'Ignore drive stats' }}</button></div>
             </div>
             <GxNotice tone="danger" v-if="drives.error">{{ drives.error }}</GxNotice>

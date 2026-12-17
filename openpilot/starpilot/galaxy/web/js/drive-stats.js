@@ -1,3 +1,4 @@
+import { abortable } from "./polling.js"
 const ROUTE = /^[a-zA-Z0-9_+|.-]{1,128}$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const number = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0
@@ -129,35 +130,35 @@ export class DriveStatsFeed {
       this.controller = this.timeout = null
       this.busy = false
       this.status = this.data ? "ready" : "unavailable"
-      this.error = "Drive history timed out. Refresh to try again."
+      this.error = body === null ? "Reconnecting to drive history…" : "Drive history change timed out. Checking saved status…"
       this.emit()
       this.schedule(5000)
     }, 5000)
     try {
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
       const statsUrl = "./api/drives/stats?timezone=" + encodeURIComponent(timezone)
-      let response = await this.fetcher(body === null ? statsUrl : "./api/drives/ignore", {
+      let response = await abortable(controller.signal, () => this.fetcher(body === null ? statsUrl : "./api/drives/ignore", {
         credentials: "same-origin", cache: "no-store", signal: controller.signal,
         ...(body === null ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-      })
+      }))
       if (!this.active || generation !== this.generation || controller.signal.aborted) return null
       if (response.status === 401) { this.stop(); this.unauthorized(); return null }
       if (response.status === 503) {
-        const detail = await response.json().catch(() => null)
+        const detail = await abortable(controller.signal, () => response.json().catch(() => null))
         if (!this.active || generation !== this.generation || controller.signal.aborted) return null
         if (["setup_required", "access_unavailable"].includes(detail?.code)) {
           this.stop(); this.unauthorized(); return null
         }
       }
-      if (!response.ok) throw new Error("Drive history could not be updated. Refresh to try again.")
+      if (!response.ok) throw new Error("Drive history could not be updated. Checking saved status…")
       if (body !== null) {
-        response = await this.fetcher(statsUrl, { credentials: "same-origin", cache: "no-store", signal: controller.signal })
+        response = await abortable(controller.signal, () => this.fetcher(statsUrl, { credentials: "same-origin", cache: "no-store", signal: controller.signal }))
         if (response.status === 401) { this.stop(); this.unauthorized(); return null }
         if (!response.ok) throw new Error("Drive history could not be refreshed.")
       }
-      const data = await response.json()
+      const data = await abortable(controller.signal, () => response.json())
       if (!this.active || generation !== this.generation || controller.signal.aborted) return null
-      if (!validDriveStats(data)) throw new Error("Drive history is unavailable. Refresh to try again.")
+      if (!validDriveStats(data)) throw new Error("Drive history is unavailable. Reconnecting automatically…")
       this.data = data
       this.error = ""
       this.status = "ready"
@@ -166,7 +167,7 @@ export class DriveStatsFeed {
     } catch (error) {
       if (this.active && generation === this.generation) {
         this.status = this.data ? "ready" : "unavailable"
-        this.error = controller.signal.aborted ? "Drive history timed out. Refresh to try again." : error.message
+        this.error = error.message
         this.emit()
       }
       return null
@@ -176,7 +177,7 @@ export class DriveStatsFeed {
         this.controller = this.timeout = null
         this.busy = false
         this.emit()
-        this.schedule()
+        this.schedule(this.error ? 5000 : null)
       }
     }
   }
@@ -184,7 +185,7 @@ export class DriveStatsFeed {
   load() { return this.request() }
 
   ignore(routeId, ignored) {
-    if (!this.data?.recentDrives?.some((drive) => drive.routeId === routeId && drive.ignored !== ignored) ||
+    if (this.error || !this.data?.recentDrives?.some((drive) => drive.routeId === routeId && drive.ignored !== ignored) ||
         typeof ignored !== "boolean") return Promise.resolve(null)
     return this.request({ routeId, ignored })
   }

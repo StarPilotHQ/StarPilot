@@ -1,3 +1,4 @@
+import { abortable } from "./polling.js"
 import { EdgePreview, PREVIEW_SCENARIOS, previewScenario } from './uniden-preview.js'
 import { GalaxySelect } from './galaxy-select.js'
 import { GxDialog } from './dialog.js'
@@ -91,9 +92,10 @@ export const UnidenPanel = {
   beforeUnmount() { this.resizer?.disconnect(); this.stopUnloadGuard?.(); this.alive = false; this.epoch++; clearTimeout(this.timer); document.removeEventListener('visibilitychange', this.visibility) },
   methods: {
     async request(payload) {
-      const response = await fetch('./api/bluetooth/uniden', { method: 'POST', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(15000) })
-      const value = await response.json()
+      const signal = AbortSignal.timeout(15000)
+      const response = await abortable(signal, () => fetch('./api/bluetooth/uniden', { method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal }))
+      const value = await abortable(signal, () => response.json())
       if (response.status === 401) this.unauthorized?.()
       if (!response.ok) throw new Error(value.error || 'Detector unavailable')
       return value

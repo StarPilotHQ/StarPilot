@@ -2,7 +2,7 @@ import { WikiHelp } from './wiki-help.js'
 import { GxDialog } from "./dialog.js"
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
-import { connectionError } from "./polling.js"
+import { abortable, connectionError } from "./polling.js"
 import { GalaxySelect } from "./galaxy-select.js"
 import { reportSave } from "./save-feedback.js"
 import { bluetoothConnection } from "./bluetooth-notice.js"
@@ -51,7 +51,7 @@ export class ModelStatusFeed {
     this.request = request
     const timeout = this.later(() => request.abort(), this.timing.timeout)
     try {
-      const response = await this.fetcher("./api/models/status", { signal: request.signal, cache: "no-store" })
+      const response = await abortable(request.signal, () => this.fetcher("./api/models/status", { signal: request.signal, cache: "no-store" }))
       if (!this.active || generation !== this.generation || request.signal.aborted) return
       if (response.status === 401) {
         this.stop()
@@ -59,7 +59,7 @@ export class ModelStatusFeed {
         return
       }
       if (!response.ok) throw new Error("Model status is unavailable")
-      const data = await response.json()
+      const data = await abortable(request.signal, () => response.json())
       if (!this.active || generation !== this.generation || request.signal.aborted) return
       const states = ["unavailable", "loading", "identity-unavailable", "active", "stale", "failed"]
       const variants = [null, "small", "chestnut"]
@@ -292,10 +292,10 @@ export class ModelManagerFeed {
       this.poll = this.later(() => this.load(), 2000)
     }, 10000)
     try {
-      const response = await this.fetcher(`./api/models/${path}`, { signal: request.signal, cache: "no-store", credentials: "same-origin",
-        ...(payload ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}) })
+      const response = await abortable(request.signal, () => this.fetcher(`./api/models/${path}`, { signal: request.signal, cache: "no-store", credentials: "same-origin",
+        ...(payload ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}) }))
       if (!this.active || generation !== this.generation || request.signal.aborted) return null
-      const data = await response.json()
+      const data = await abortable(request.signal, () => response.json())
       if (!this.active || generation !== this.generation || request.signal.aborted) return null
       if (response.status === 401 || ["access_unavailable", "setup_required"].includes(data?.code)) {
         this.stop()

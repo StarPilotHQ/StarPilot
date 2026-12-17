@@ -3,7 +3,7 @@ import { GxCollapse } from './disclosure.js'
 import { isMapLink } from "./share-destination.js"
 import { GxNotice } from "./notice.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
-import { connectionError } from "./polling.js"
+import { abortable, connectionError } from "./polling.js"
 import { NavigationMap } from "./navigation-map.js"
 import { MapOperationsPanel } from "./map-operations.js"
 import { OfflineRoadMapsPanel } from "./offline-road-maps.js"
@@ -181,10 +181,10 @@ export class NavigationClient {
     this.suggestController = controller
     const timer = this.later(() => controller.abort(), 8000)
     try {
-      const response = await this.fetcher("./api/navigation/search", { method: "POST", credentials: "same-origin", cache: "no-store",
+      const response = await abortable(controller.signal, () => this.fetcher("./api/navigation/search", { method: "POST", credentials: "same-origin", cache: "no-store",
         signal: controller.signal, headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: text, searchId: this.autocompleteId, clientId: this.clientId, autocomplete: true }) })
-      const payload = await response.json().catch(() => null)
+        body: JSON.stringify({ query: text, searchId: this.autocompleteId, clientId: this.clientId, autocomplete: true }) }))
+      const payload = await abortable(controller.signal, () => response.json()).catch(() => null)
       if (sequence !== this.suggestSequence || !this.active) return []
       if (response.status === 401) { this.stop(); this.unauthorized(); return [] }
       if (!response.ok || !Array.isArray(payload?.results) || payload.results.length > 20 || !payload.results.every(validSearchResult)) {
@@ -236,12 +236,12 @@ export class NavigationClient {
     try {
       // Status polls name the route lines they already hold; the comma then leaves them out.
       const query = operation === "status" && this.data?.routeKey ? `?routeKey=${this.data.routeKey}` : ""
-      const response = await this.fetcher(`./api/navigation/${operation}${query}`, {
+      const response = await abortable(controller.signal, () => this.fetcher(`./api/navigation/${operation}${query}`, {
         credentials: "same-origin", cache: "no-store", signal: controller.signal,
         ...(body === null ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-      })
+      }))
       if (!this.active || generation !== this.generation) return null
-      const payload = await response.json()
+      const payload = await abortable(controller.signal, () => response.json())
       if (!this.active || generation !== this.generation) return null
       if (controller.signal.aborted) throw new Error("Navigation did not respond.")
       if (response.status === 401 || response.status === 503 && ["access_unavailable", "setup_required"].includes(payload?.code)) {

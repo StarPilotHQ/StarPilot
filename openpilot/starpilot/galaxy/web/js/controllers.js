@@ -1,3 +1,4 @@
+import { abortable } from "./polling.js"
 import { BluetoothTabs } from "./bluetooth-tabs.js"
 import { guardUnload } from "./unload-guard.js"
 import { GxNotice } from "./notice.js"
@@ -92,17 +93,17 @@ export class ControllersFeed {
     let accepted = false
     let failure = "Controller Buttons are unavailable. Reconnecting automatically…"
     try {
-      const response = await this.fetcher(payload === null ? "./api/controllers/status" : "./api/controllers/action", {
+      const response = await abortable(request.signal, () => this.fetcher(payload === null ? "./api/controllers/status" : "./api/controllers/action", {
         credentials: "same-origin", cache: "no-store", signal: request.signal,
         ...(payload === null ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
-      })
+      }))
       if (!this.active || generation !== this.generation || request.signal.aborted) return null
       if (response.status === 401) { this.stop(); this.unauthorized(); return null }
       if (response.status === 403) { failure = "Turn off the vehicle to change controller buttons."; throw new Error() }
       if (response.status === 409) { failure = "Controller settings changed. Reload them before saving."; throw new Error() }
       if (response.status === 429) { failure = "Controller is busy. Try again shortly."; throw new Error() }
       if (!response.ok) throw new Error()
-      const data = await response.json()
+      const data = await abortable(request.signal, () => response.json())
       if (!this.active || generation !== this.generation || request.signal.aborted) return null
       if (!validControllersStatus(data)) { failure = "Controller Buttons returned an unsupported status. Try again."; throw new Error() }
       this.status = data

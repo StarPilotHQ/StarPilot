@@ -1,7 +1,7 @@
 import { GxDialog } from "./dialog.js"
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
-import { connectionError } from "./polling.js"
+import { abortable, connectionError } from "./polling.js"
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
 import { SettingsPage } from "./settings.js"
 import { GalaxySelect } from "./galaxy-select.js"
@@ -79,10 +79,10 @@ export class VehicleSelectionFeed {
       this.schedulePoll()
     }, 8000)
     try {
-      const response = await this.fetcher(path, { credentials: "same-origin", cache: "no-store", signal: request.signal,
-        ...(body === null ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })
+      const response = await abortable(request.signal, () => this.fetcher(path, { credentials: "same-origin", cache: "no-store", signal: request.signal,
+        ...(body === null ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) }))
       if (!this.active || this.generation !== generation || this.request !== request || request.signal.aborted) return null
-      const result = await response.json()
+      const result = await abortable(request.signal, () => response.json())
       if (!this.active || this.generation !== generation || this.request !== request || request.signal.aborted) return null
       if (response.status === 401 || response.status === 503 && ["setup_required", "access_unavailable"].includes(result?.code)) {
         this.stop(); this.unauthorized(); return null

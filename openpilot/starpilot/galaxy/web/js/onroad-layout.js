@@ -4,7 +4,7 @@ import { GxCollapse } from './disclosure.js'
 import { ONROAD_LAYOUT_TEMPLATE } from "./onroad-layout-template.js"
 import { GxState } from "./state.js"
 import { guardUnload } from "./unload-guard.js"
-import { PollTimer, connectionError } from "./polling.js"
+import { abortable, PollTimer, connectionError } from "./polling.js"
 import { nextTick, reactive, watch } from "../vendor/vue/vue.esm-browser.js"
 import { LayoutPreviewFeed, PREVIEW_SCENES, PreviewQueue, previewScene, sceneHidesWidget } from "./layout-preview.js"
 import { LEAD_INFO, PROJECTION_WORDMARK, editorSnapshot, projectionPayload } from "./projection-layout.js"
@@ -132,16 +132,16 @@ export class OnroadLayoutFeed {
       request.abort()
       this.generation++
       this.request = this.timer = null
-      fail(saving ? "Saving timed out. Your edits are kept here, but the saved result is unknown. Reload before saving again." :
-        "Reading colors and layouts timed out. Try reloading.")
+      fail(saving ? "Saving timed out. Your edits are kept here while Galaxy checks the saved layout." :
+        "Reading colors and layouts timed out. Reconnecting automatically…")
     }, 5000)
     try {
-      const response = await this.fetcher(this.projection ? "./api/starport/layout" : "./api/ui/layout", {
+      const response = await abortable(request.signal, () => this.fetcher(this.projection ? "./api/starport/layout" : "./api/ui/layout", {
         credentials: "same-origin", cache: "no-store", signal: request.signal,
         ...(saving ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(this.projection ? projectionPayload(body, this.data.metadata) : body) } : {})
-      })
+      }))
       if (!this.active || generation !== this.generation) return
-      let data = await response.json().catch(() => null)
+      let data = await abortable(request.signal, () => response.json().catch(() => null))
       if (!this.active || generation !== this.generation) return
       if (response.status === 401 || ["access_unavailable", "setup_required"].includes(data?.code)) {
         this.stop(); this.unauthorized(); return

@@ -1,6 +1,6 @@
 import { markRaw } from "../vendor/vue/vue.esm-browser.js"
 import { GxNotice } from "./notice.js"
-import { PollTimer, connectionError } from "./polling.js"
+import { abortable, PollTimer, connectionError } from "./polling.js"
 import { RasterMap } from "./navigation-map.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
@@ -78,12 +78,12 @@ export class OfflineRoadsClient {
     const generation = ++this.generation, controller = this.controller = new AbortController()
     const deadline = this.later(() => controller.abort(), 10000)
     try {
-      const response = await this.fetcher("./api/navigation/offline", {
+      const response = await abortable(controller.signal, () => this.fetcher("./api/navigation/offline", {
         credentials: "same-origin", cache: "no-store",
         signal: controller.signal,
         ...(body === null ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-      })
-      const payload = await response.json().catch(() => null)
+      }))
+      const payload = await abortable(controller.signal, () => response.json().catch(() => null))
       if (!this.active || generation !== this.generation) return null
       if (controller.signal.aborted) throw new Error("Offline maps did not respond. Try again shortly.")
       if (response.status === 401 || ["access_unavailable", "setup_required"].includes(payload?.code)) {
@@ -93,7 +93,10 @@ export class OfflineRoadsClient {
       if (!validOffline(payload)) throw new Error("Offline maps returned an unexpected answer. Reload to try again.")
       return payload
     } catch (error) {
-      if (this.active && generation === this.generation) throw error
+      if (this.active && generation === this.generation) {
+        if (controller.signal.aborted) throw new Error(body ? "Waiting to confirm the offline map change…" : "Reconnecting to offline maps…")
+        throw error
+      }
       return null
     } finally { this.cancel(deadline) }
   }

@@ -1,6 +1,6 @@
 import { showAlphaWhy, closeAlphaWhy } from "./alpha-why.js"
 import { GxState } from "./state.js"
-import { PollTimer, connectionError } from "./polling.js"
+import { abortable, PollTimer, connectionError } from "./polling.js"
 import { GxNotice } from "./notice.js"
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
 import { GalaxySelect } from "./galaxy-select.js"
@@ -79,13 +79,13 @@ export class FavoritesFeed {
       if (!this.active || generation !== this.generation) return
       request.abort(); this.generation++; this.request = this.timer = null
       this.saving = false
-      fail(saving ? "Saving timed out. Reload to check which Quick Select were saved." : "Reading Quick Select timed out. Reload to try again.")
+      fail(saving ? "Saving timed out. Checking saved Quick Select automatically…" : "Reading Quick Select timed out. Reconnecting automatically…")
     }, 5000)
     try {
-      const response = await this.fetcher("./api/favorites/slots", { credentials: "same-origin", cache: "no-store", signal: request.signal,
-        ...(saving ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) })
+      const response = await abortable(request.signal, () => this.fetcher("./api/favorites/slots", { credentials: "same-origin", cache: "no-store", signal: request.signal,
+        ...(saving ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) }))
       if (!this.active || generation !== this.generation) return
-      const data = await response.json().catch(() => null)
+      const data = await abortable(request.signal, () => response.json().catch(() => null))
       if (!this.active || generation !== this.generation) return
       if (response.status === 401 || ["access_unavailable", "setup_required"].includes(data?.code)) { this.stop(); this.unauthorized(); return }
       if (response.status === 409) throw new Error("Quick Select changed on another screen. Reload before editing again.")

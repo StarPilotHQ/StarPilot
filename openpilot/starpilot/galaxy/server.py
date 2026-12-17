@@ -242,7 +242,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
     evidence_source = EvidenceSource()
 
   monitor_source = monitor if monitor is not None else SystemMonitor(messages=evidence_source)
-  monitor_summary = monitor if monitor is not None else SystemMonitor(messages=evidence_source, include_processes=False)
+  monitor_summary = SystemMonitor(messages=evidence_source, include_processes=False) if monitor is None else None
   weather_source = None
   weather_lock = threading.Lock()
 
@@ -1071,7 +1071,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         if not self.require_session():
           return
         try:
-          if path.endswith('/summary'):
+          if path.endswith('/summary') and monitor_summary is not None:
             result = monitor_summary.sample()
           else:
             # CPU deltas and PID reuse tracking have one shared sample history.

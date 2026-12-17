@@ -4,7 +4,7 @@ import { UnidenPanel } from './uniden.js'
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
 import { reportSave } from "./save-feedback.js"
-import { connectionError } from "./polling.js"
+import { abortable, connectionError } from "./polling.js"
 import { BluetoothTabs } from "./bluetooth-tabs.js"
 import { BluetoothDeviceList } from "./bluetooth-devices.js"
 import { GxDialog } from "./dialog.js"
@@ -129,10 +129,10 @@ export class BluetoothFeed {
       this.emit()
     }, timeout)
     try {
-      const response = await this.fetcher(url, { ...options, signal: request.signal, credentials: "same-origin", cache: "no-store" })
+      const response = await abortable(request.signal, () => this.fetcher(url, { ...options, signal: request.signal, credentials: "same-origin", cache: "no-store" }))
       if (!this.active || this.generation !== generation || this.request !== request || request.signal.aborted) return null
       if (response.status === 401) { this.stop(); this.unauthorized(); return null }
-      const data = await response.json().catch(() => { throw new Error("Galaxy could not reach Bluetooth. Refresh to reconnect.") })
+      const data = await abortable(request.signal, () => response.json()).catch(() => { throw new Error("Galaxy could not reach Bluetooth. Refresh to reconnect.") })
       if (!this.active || this.generation !== generation || this.request !== request || request.signal.aborted) return null
       if (response.status === 503 && ["setup_required", "access_unavailable"].includes(data?.code)) {
         this.stop(); this.unauthorized(); return null

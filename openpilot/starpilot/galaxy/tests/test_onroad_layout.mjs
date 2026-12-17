@@ -892,7 +892,7 @@ for (const status of [409, 503, 400]) {
 }
 const timeout = feedFixture(); timeout.feed.start(); await timeout.reply(0); timeout.feed.save(draft)
 const expire = timeout.timers.get(timeout.feed.timer); expire()
-assert.match(timeout.updates.at(-1).error, /result is unknown/)
+assert.match(timeout.updates.at(-1).error, /checks the saved layout/)
 assert.equal(timeout.requests[1].options.signal.aborted, true)
 await timeout.reply(1, { ...snapshot(), document: draft })
 assert.equal(timeout.feed.data.document.layouts.compact.max_speed.x, 0)
@@ -956,7 +956,7 @@ const appSource = readFileSync(new URL("../web/js/app.js", import.meta.url), "ut
 const editorSource = readFileSync(new URL("../web/js/onroad-layout.js", import.meta.url), "utf8")
 const catalog = JSON.parse(readFileSync(new URL("../web/data/catalog.json", import.meta.url), "utf8"))
 assert.ok(appSource.includes("['/theme_maker', '/theme_maker/starport', '/appearance'].includes(route.path)"))
-assert.ok(appSource.includes(':key="route.path" :projection="route.path ==='))
+assert.ok(appSource.includes(`:key="'layout:' + route.path" :projection="route.path ===`))
 assert.ok(appSource.includes('@target="go($event ==='))
 assert.match(appSource, /goFromMenu\(path\)/)
 assert.match(appSource, /requestLeave\(proceed, presentation\)/)

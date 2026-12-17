@@ -10,6 +10,10 @@ from urllib.parse import unquote
 from openpilot.starpilot.galaxy.http_server import static_asset
 
 
+def _identity(info):
+  return info.st_ino, info.st_mtime_ns, info.st_size
+
+
 @lru_cache(maxsize=4)
 def _revision(files):
   digest = hashlib.sha256()
@@ -25,8 +29,8 @@ class WebAssets:
     files = []
     for path in sorted(self.root.rglob('*')):
       if path.is_file() and path.resolve().is_relative_to(self.root):
-        info = path.stat()
-        files.append((path.relative_to(self.root).as_posix(), str(path), (info.st_ino, info.st_mtime_ns, info.st_size)))
+        files.append((path.relative_to(self.root).as_posix(), str(path), _identity(path.stat())))
+    self.identities = {relative: identity for relative, _, identity in files}
     self.prefix = '/_assets/' + _revision(tuple(files)) + '/'
 
   def serve(self, handler, path):
@@ -49,9 +53,14 @@ class WebAssets:
       info = target.stat()
       if not stat.S_ISREG(info.st_mode):
         raise FileNotFoundError
-      body, packed, content_type, plain_etag, packed_etag = static_asset(str(target), (info.st_ino, info.st_mtime_ns, info.st_size))
-      if target == self.root / 'index.html' and versioned:
-        raise FileNotFoundError
+      identity = _identity(info)
+      if versioned and self.identities.get(unquote(relative)) != identity:
+        handler.json(404, {'error': 'Galaxy was updated. Refresh this page.'})
+        return
+      body, packed, content_type, plain_etag, packed_etag = static_asset(str(target), identity)
+      if versioned and _identity(target.stat()) != identity:
+        handler.json(404, {'error': 'Galaxy was updated. Refresh this page.'})
+        return
       if path == '/':
         # Companion manifest downloads /index.html verbatim. Only browser navigation is rewritten.
         # Manifest and worker URLs stay stable so installed apps and push keep their identity.

@@ -3,7 +3,7 @@ import { GxCollapse } from './disclosure.js'
 import { requestJson } from "./startup.js"
 import { GxDialog } from "./dialog.js"
 import { GxState } from "./state.js"
-import { connectionError } from "./polling.js"
+import { abortable, connectionError } from "./polling.js"
 import { reactive, nextTick, defineAsyncComponent } from "../vendor/vue/vue.esm-browser.js"
 import { GalaxySettingRow, settingControl } from "./galaxy-setting-row.js"
 import { closeAlphaWhy } from "./alpha-why.js"
@@ -164,9 +164,9 @@ export class SettingsFeed {
       this.scheduleParkedRefresh()
     }, 4000)
     try {
-      const response = await operation(request.signal)
+      const response = await abortable(request.signal, () => operation(request.signal))
       if (!this.active || generation !== this.generation || request.signal.aborted) return null
-      const accessCode = response.status === 503 ? (await response.clone().json().catch(() => null))?.code : null
+      const accessCode = response.status === 503 ? (await abortable(request.signal, () => response.clone().json().catch(() => null)))?.code : null
       if (!this.active || generation !== this.generation || request.signal.aborted) return null
       if (response.status === 401 || ["access_unavailable", "setup_required"].includes(accessCode)) {
         this.stop()
@@ -179,7 +179,7 @@ export class SettingsFeed {
         throw error
       }
       if (!response.ok) throw new Error(response.status === 503 ? "The device could not read these preferences. Reconnecting automatically…" : "The device could not complete the settings request. Check your connection and try again.")
-      const data = await response.json().catch(() => { throw new Error("Galaxy could not load settings. Refresh to reconnect.") })
+      const data = await abortable(request.signal, () => response.json()).catch(() => { throw new Error("Galaxy could not load settings. Refresh to reconnect.") })
       if (!this.active || generation !== this.generation || request.signal.aborted) return null
       return data
     } catch (error) {
