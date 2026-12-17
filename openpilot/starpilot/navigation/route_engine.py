@@ -7,6 +7,7 @@ import math
 import numpy as np
 
 from openpilot.starpilot.navigation.owner import ValidationError, response_json
+from openpilot.starpilot.navigation.wire import maneuver_kind
 
 EARTH_RADIUS = 6371007.2
 MAX_POINTS = 20000
@@ -151,7 +152,7 @@ class NavigationRoute:
         primary = banners[0].get('primary', {}) if banners else {}
         text = str(primary.get('text') or maneuver.get('instruction', ''))[:256]
         self.steps.append(Step(offset, end, number(step['duration']), text,
-                               str(primary.get('type') or maneuver['type'])[:40],
+                               maneuver_kind(str(primary.get('type') or maneuver['type'])[:40], text, str(maneuver.get('instruction', ''))),
                                modifier(primary.get('modifier') or maneuver.get('modifier', 'none'))[:40],
                                lane_guidance(banners)))
         offset = end

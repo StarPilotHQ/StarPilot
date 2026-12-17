@@ -5,7 +5,8 @@ import math
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 
-from openpilot.starpilot.navigation.wire import PHONE_CONTROL_AGE_NS, PHONE_PASSED_SLACK_M, is_phone_navigation, navigation_state
+from openpilot.starpilot.navigation.wire import (PHONE_CONTROL_AGE_NS, PHONE_PASSED_SLACK_M, is_phone_navigation, maneuver_kind,
+                                                navigation_state)
 from openpilot.starpilot.navigation.slowdown import DEFAULT_SLOWDOWN_PERCENT, valid_slowdown_percent
 from openpilot.starpilot.lateral.signal_turn import SignalTurnEvidence
 
@@ -82,8 +83,12 @@ def within_turn_window(speed, distance):
   return math.isfinite(speed) and speed >= 0 and math.isfinite(distance) and 0 <= distance <= min(90., max(35., speed * 6.))
 
 
+def kind_of(maneuver) -> str:
+  return maneuver_kind(maneuver.maneuverType, getattr(maneuver, 'text', ''))
+
+
 def route_direction(instruction) -> int:
-  kind, modifier = instruction.maneuverType, instruction.maneuverModifier
+  kind, modifier = kind_of(instruction), instruction.maneuverModifier
   if kind in TURN_KINDS or kind in BRANCHES:
     if modifier in LEFT or (kind in BRANCHES and modifier == 'slightLeft'):
       return -1
@@ -99,13 +104,13 @@ def maneuver_key(nav):
   endpoint = None
   if not is_phone_navigation(nav) and math.isfinite(remaining) and remaining > 0 and remaining >= step.distanceMeters >= 0:
     endpoint = round(round(remaining - step.distanceMeters, 1) / 10.)
-  return (nav.sessionId, nav.startedMonoTime, step.maneuverType, route_direction(step), getattr(step, 'text', ''), endpoint)
+  return (nav.sessionId, nav.startedMonoTime, kind_of(step), route_direction(step), getattr(step, 'text', ''), endpoint)
 
 
 def turn_side(nav, instruction, cs) -> str:
   """The side the driver is signalling, when it is the instructed one. An arrow-only phone turn is confirmed
   at its junction but carries no side, so there the signal alone chooses it."""
-  if instruction.maneuverType != 'turn' or cs.leftBlinker == cs.rightBlinker:
+  if kind_of(instruction) != 'turn' or cs.leftBlinker == cs.rightBlinker:
     return ''
   side = 'left' if cs.leftBlinker else 'right'
   modifier = instruction.maneuverModifier
@@ -121,7 +126,7 @@ def turn_desire(sm, now_ns: int, current_desire, *, supported: bool, corolla: bo
   cs, cc, instruction = sm['carState'], sm['carControl'], nav.instruction
   distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=corolla)
   if (not cc.latActive or cs.standstill or cs.vEgo >= 14 or not within_turn_window(cs.vEgo, distance) or
-      instruction.maneuverType != 'turn'):
+      kind_of(instruction) != 'turn'):
     return current_desire
   side = turn_side(nav, instruction, cs)
   if side == 'left' and not cs.leftBlindspot:
@@ -132,7 +137,7 @@ def turn_desire(sm, now_ns: int, current_desire, *, supported: bool, corolla: bo
 
 
 def turn_target(maneuver, min_steer_speed: float, *, blank_side: bool = False, auto_drive: bool = False) -> float | None:
-  kind, modifier = maneuver.maneuverType, maneuver.maneuverModifier
+  kind, modifier = kind_of(maneuver), maneuver.maneuverModifier
   turn = kind in TURN_KINDS if auto_drive else kind == 'turn'
   target = TARGET_MPH.get(modifier or ('left' if blank_side else '')) if turn else None
   if modifier == 'uturn' or 'uturn' in kind or 'u-turn' in kind:
@@ -147,8 +152,8 @@ def turn_target(maneuver, min_steer_speed: float, *, blank_side: bool = False, a
 
 
 def approach_profile(maneuver) -> tuple[float, float]:
-  ordinary = maneuver.maneuverType in TURN_KINDS and maneuver.maneuverModifier in ('left', 'right')
-  if maneuver.maneuverType == 'arrive' and maneuver.maneuverModifier != 'uturn':
+  ordinary = kind_of(maneuver) in TURN_KINDS and maneuver.maneuverModifier in ('left', 'right')
+  if kind_of(maneuver) == 'arrive' and maneuver.maneuverModifier != 'uturn':
     return .6, 25.
   return (.75, 20.) if ordinary else (.45, 8.)
 
@@ -180,7 +185,7 @@ def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT
   distance = maneuver.distanceMeters if distance is None else distance
   if target is None or not math.isfinite(distance) or distance < 0:
     return None
-  direction = route_direction(maneuver) if auto_drive and model is not None and maneuver.maneuverType in TURN_KINDS else 0
+  direction = route_direction(maneuver) if auto_drive and model is not None and kind_of(maneuver) in TURN_KINDS else 0
   if direction:
     from openpilot.starpilot.longitudinal.corolla_turn_speed import MAX_LATERAL_ACCEL, MIN_CURVATURE, holdable_speed
     curvature = route_side_curvature(model, direction)
@@ -236,7 +241,7 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
 def approach_hold(nav, cs, now_ns: int, minimum: float) -> float | None:
   """Close to a routed turn the car may slow down but not speed up, except up to the turn speed itself."""
   step = nav.instruction
-  if step.maneuverType not in TURN_KINDS or not route_direction(step):
+  if kind_of(step) not in TURN_KINDS or not route_direction(step):
     return None
   distance = instruction_distance(nav, step, cs.vEgo, now_ns, advance=True)
   floor = turn_target(step, max(minimum, 0.), blank_side=True, auto_drive=True)
@@ -260,7 +265,7 @@ def route_turn_signal(sm, now_ns: int, *, corolla: bool) -> bool:
   if nav is None:
     return False
   cs, instruction = sm['carState'], nav.instruction
-  direction = route_direction(instruction) if instruction.maneuverType in TURN_KINDS else 0
+  direction = route_direction(instruction) if kind_of(instruction) in TURN_KINDS else 0
   signal = -1 if cs.leftBlinker and not cs.rightBlinker else (1 if cs.rightBlinker and not cs.leftBlinker else 0)
   distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=True)
   return bool(direction and signal == direction and math.isfinite(distance) and 0 <= distance <= ROUTE_SIGNAL_RANGE_M)
@@ -276,7 +281,7 @@ def lane_suggestion(nav, instruction, cs, cc, distance, model) -> int:
   from openpilot.starpilot.lateral.lane_change_preferences import DEFAULT_LANE_WIDTH_M
   from openpilot.starpilot.navigation.lane_change import marked_lane
   direction = route_direction(instruction)
-  turn = instruction.maneuverType in TURN_KINDS
+  turn = kind_of(instruction) in TURN_KINDS
   horizon = 1500. if cs.vEgo >= HIGHWAY_SPEED else (250. if turn else KEEP_DISTANCE_M)
   if (not direction or model is None or not cc.latActive or cs.leftBlinker or cs.rightBlinker or
       not cs.vEgo > 20 * CV.MPH_TO_MS or not max(6. * cs.vEgo, 35. if turn else KEEP_DISTANCE_M) < distance <= horizon or
@@ -297,7 +302,7 @@ def turn_cue(sm, CP, now_ns: int, *, auto_drive: bool = False, model=None) -> st
   try:
     cs, cc, instruction = sm['carState'], sm['carControl'], nav.instruction
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns, advance=corolla)
-    kind = instruction.maneuverType
+    kind = kind_of(instruction)
     lane = lane_suggestion(nav, instruction, cs, cc, distance, model) if corolla and auto_drive else 0
     if lane:
       return 'laneLeft' if lane < 0 else 'laneRight'
@@ -468,7 +473,7 @@ class TurnIntent:
   def select_route(self, sm, nav, direction, now_ns, current_desire, model_stop, stop_ahead):
     cs, step = sm['carState'], nav.instruction
     distance = instruction_distance(nav, step, cs.vEgo, now_ns, advance=True)
-    turn = step.maneuverType in TURN_KINDS
+    turn = kind_of(step) in TURN_KINDS
     horizon = 1500. if cs.vEgo >= HIGHWAY_SPEED else (250. if turn else KEEP_DISTANCE_M)
     self.approach_direction, self.approach_turn = direction, turn
     self.observe_override(cs, now_ns, distance)
