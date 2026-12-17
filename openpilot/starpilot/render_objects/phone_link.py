@@ -1,5 +1,6 @@
 """One outstanding SPO1 request for the display detector."""
 from io import BytesIO
+from collections import deque
 import os
 import select
 import socket
@@ -27,6 +28,7 @@ FAILOVER_NS = 4_000_000_000
 RECOVER_REPLIES = 8
 BURST = 8
 COPIES = 2
+LOSS_WINDOW = 40
 COPY_GAP_S = .003
 JPEG_QUALITY = 75
 SILENT = "Phone silent"
@@ -68,7 +70,7 @@ def _unpack(data, seq, sent_ns):
   return packed
 
 
-def _exchange(address, seq, packed, send_by, expires, allowed=None, info=None):
+def _exchange(address, seq, packed, send_by, expires, allowed=None, info=None, copies=1):
   info = {} if info is None else info
   t0 = time.monotonic_ns()
   blob = _encode(packed)
@@ -79,7 +81,7 @@ def _exchange(address, seq, packed, send_by, expires, allowed=None, info=None):
     sock.setblocking(False)
     sock.connect(address)
     sent = time.monotonic_ns()
-    for copy in range(COPIES):
+    for copy in range(copies):
       for n in range(count):
         i = n if copy % 2 == 0 else count - 1 - n
         header = REQUEST.pack(b"SPO1", 1, 0, i, count, seq, sent)
@@ -161,7 +163,7 @@ class PhoneSender(threading.Thread):
     except (AttributeError, OSError):
       pass
     try:
-      os.setpriority(os.PRIO_PROCESS, 0, 10)
+      os.setpriority(os.PRIO_PROCESS, 0, 0)
     except (AttributeError, OSError):
       pass
     try:
@@ -220,6 +222,8 @@ class PhoneLink:
     self._probe_next = 0
     self._last_try = now
     self.thread_cpu_ms = 0.
+    self.copies = 1
+    self._outcomes = deque(maxlen=LOSS_WINDOW)
     self._cpu_mark = 0.
     self._window_reset()
 
@@ -334,6 +338,7 @@ class PhoneLink:
       out["phone_win_rows_mean"] = round(float(np.mean(self._win_rows)), 1) if self._win_rows else None
       out["phone_win_logit_max"] = None if self._win_logit is None else round(self._win_logit, 2)
       out["phone_win_encode_ms_p50"] = round(float(np.median(self._win_encode)), 1) if self._win_encode else None
+      out["phone_win_copies"] = self.copies
       out["phone_sender_sched"] = _thread_sched(getattr(self.sender, "native_id", None))
       out["phone_sender_cpu_ms"] = round(self.thread_cpu_ms - self._cpu_mark, 1)
       self._cpu_mark = self.thread_cpu_ms
@@ -360,7 +365,7 @@ class PhoneLink:
       self._win["sent_wide"] += frame.wide
     info = {}
     try:
-      result = _exchange(self.address, self._seq, frame.packed, expires, expires, allowed, info=info)
+      result = _exchange(self.address, self._seq, frame.packed, expires, expires, allowed, info=info, copies=self.copies)
     except Exception:
       result = None
       info["why"] = "send_error"
@@ -376,6 +381,12 @@ class PhoneLink:
         info["why"] = "late"
       if result is None:
         self._win[info.get("why", "timeout")] += 1
+      self._outcomes.append(result is None and info.get("why", "timeout") == "timeout")
+      lost = sum(self._outcomes)
+      if lost >= 3:
+        self.copies = COPIES
+      elif lost <= 1:
+        self.copies = 1
       self._answered(now, result is not None)
       if result is None:
         self._lost += 1

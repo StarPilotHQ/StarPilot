@@ -122,7 +122,7 @@ def test_pinning_detector_threads_skips_phone_worker(monkeypatch):
     camera.assert_not_called()
     os.sched_param.assert_called_once_with(0)
     os.sched_setscheduler.assert_called_once_with(0, os.SCHED_OTHER, os.sched_param.return_value)
-    os.setpriority.assert_called_once_with(os.PRIO_PROCESS, 0, 10)
+    os.setpriority.assert_called_once_with(os.PRIO_PROCESS, 0, 0)
     os.sched_setaffinity.assert_called_once_with(0, range(8))
     os.sched_setaffinity.reset_mock()
     main = threading.get_native_id()
@@ -311,7 +311,7 @@ def test_health_hold_cancels_capture_exchange_and_handoff(monkeypatch):
   exchange.assert_not_called()
   permissions = []
 
-  def pause(address, seq, packed, send_by, expires, allowed, info=None):
+  def pause(address, seq, packed, send_by, expires, allowed, info=None, copies=1):
     permissions.append(allowed())
     link.update(0)
     link.update(end)
@@ -556,7 +556,7 @@ def test_every_part_is_sent_twice_and_a_lost_first_copy_still_completes(monkeypa
     frame = np.zeros(student.INPUT, np.uint8)
     frame[0, :, :, :] = np.array([40, 80, 120, 160, 100, 180])[:, None, None]
     now = time.monotonic_ns()
-    job = phone_link._exchange(("127.0.0.1", sock.getsockname()[1]), 7, frame, now + 1_000_000_000, now + 50_000_000)
+    job = phone_link._exchange(("127.0.0.1", sock.getsockname()[1]), 7, frame, now + 1_000_000_000, now + 50_000_000, copies=2)
     assert job is None
     order = []
     count = None
@@ -598,7 +598,7 @@ def test_exchange_survives_a_lapsed_deadline_without_a_hold(monkeypatch):
   link.update(end)
   permissions = []
 
-  def slow(address, seq, packed, send_by, expires, allowed, info=None):
+  def slow(address, seq, packed, send_by, expires, allowed, info=None, copies=1):
     clock[0] += 50_000_000
     permissions.append(allowed())
     return "head", clock[0], 50.
@@ -641,7 +641,7 @@ def test_a_lapsed_health_deadline_keeps_the_exchange_in_flight(monkeypatch):
   epoch = link.wait_ready()
   permissions = []
 
-  def lapse(address, seq, packed, send_by, expires, allowed, info=None):
+  def lapse(address, seq, packed, send_by, expires, allowed, info=None, copies=1):
     link.update(0, hold=False)
     permissions.append(allowed())
     return "head", clock[0], 5.
@@ -666,3 +666,22 @@ def test_jpeg_planes_decode_back():
     assert img.shape == shape
     offset += size
   assert offset == len(blob)
+
+
+def test_single_copy_until_recent_loss(monkeypatch):
+  link, clock, exchange = _clocked(monkeypatch)
+  assert link.copies == 1
+  for _ in range(3):
+    _attempt(link, clock, exchange, False)
+  assert link.copies == phone_link.COPIES
+  assert exchange.call_args.kwargs["copies"] == 1
+  _attempt(link, clock, exchange, True)
+  assert exchange.call_args.kwargs["copies"] == phone_link.COPIES
+  for _ in range(phone_link.LOSS_WINDOW):
+    _attempt(link, clock, exchange, True)
+  assert link.copies == 1
+  assert link.window()["phone_win_copies"] == 1
+
+
+def test_phone_only_needs_no_gpu_runner():
+  assert daemon.PHONE_ONLY.student and daemon.PHONE_ONLY.pieces == () and not daemon.PHONE_ONLY.busy

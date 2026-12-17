@@ -637,6 +637,19 @@ class RunStats:
     return out
 
 
+class _PhoneOnly:
+  """Stands in for the GPU runner when the phone is the only detector, so nothing loads on the comma GPU."""
+  student = True
+  host = None
+  pieces = ()
+  next = 0
+  busy = False
+  backend = "phone"
+
+
+PHONE_ONLY = _PhoneOnly()
+
+
 class _PhoneCamera:
   def __init__(self, stream=None):
     from openpilot.cereal.visionipc import VisionStreamType
@@ -967,6 +980,10 @@ def _run_detector(pauses) -> None:
           phone = PhoneLink(host, _PhoneCamera, lambda: _PhoneCamera(VisionStreamType.VISION_STREAM_WIDE_ROAD))
         if phone is not None:
           phone.set_only(not params.get_bool("PhoneOffloadFallback"))
+        if runner is None and phone is not None and phone.only:
+          runner = PHONE_ONLY
+        elif runner is PHONE_ONLY and (phone is None or not phone.only):
+          runner = None
       except Exception:
         cloudlog.exception("render_objectsd: phone configuration failed")
         if phone is not None:
