@@ -74,7 +74,7 @@ class Adjustment:
       self.previous = speed
     if not send_window or now - self.sent_at < STEP_NS:
       return None
-    self.retried |= retry
+    self.retried = retry
     self.expected = speed + (1 if target > speed else -1)
     self.sent_at = now
     self.awaiting = True

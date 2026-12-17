@@ -163,3 +163,22 @@ def test_ioniq_5_missed_step_does_not_retry_after_ownership_loss_or_near_target(
   assert adjustment.step(start, ('accepted',), start, 60, target) == Buttons.RES_ACCEL
   assert adjustment.step(start + 460_000_000, identity, 0, speed, target) is None
   assert adjustment.step(start + 500_000_000, ('accepted',), 0, 60, target) is None
+
+
+@pytest.mark.parametrize('direction, button', [(1, Buttons.RES_ACCEL), (-1, Buttons.SET_DECEL)])
+def test_ioniq_5_retry_is_per_confirmed_speed_step(direction, button):
+  adjustment = Adjustment(retry_missed_step=True)
+  start = 10_000_000_000
+  target = 80 + direction * 3
+  identity = ('accepted', target)
+
+  def step(ms, speed):
+    return adjustment.step(start + ms * 1_000_000, identity, start, speed, target)
+
+  assert step(0, 80) == button
+  assert step(460, 80) == button
+  assert step(530, 80 + direction) is None
+  assert step(670, 80 + direction) == button
+  assert step(1130, 80 + direction) == button
+  assert step(1590, 80 + direction) is None
+  assert step(1800, 80 + direction) is None
