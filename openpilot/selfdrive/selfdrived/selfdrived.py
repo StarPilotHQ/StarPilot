@@ -1310,13 +1310,15 @@ class SelfdriveD:
     alerts = self.events.create_alerts(self.state_machine.current_alert_types, [self.CP, CS, self.sm, self.is_metric,
                                                                                 soft_disable_time, pers])
     self._append_aol_steer_limit_alert(CS, alerts)
-    if getattr(self, 'aol_lag_takeover_alert', False) and not self.events.contains(ET.IMMEDIATE_DISABLE):
+    if (getattr(self, 'aol_lag_takeover_alert', False) or getattr(self, 'aol_native_takeover_alert', False)) and \
+       not self.events.contains(ET.IMMEDIATE_DISABLE):
       lag = Events(self.events.event_rules)
-      lag.add(EventName.selfdrivedLagging)
+      lag.add(EventName.selfdrivedLagging if self.aol_lag_takeover_alert else EventName.commIssue)
       # Steering is already withdrawn, irrespective of any old ordinary timer.
       alerts.extend(lag.create_alerts([ET.SOFT_DISABLE], [self.CP, CS, self.sm, self.is_metric, 0, pers]))
     if (getattr(self, 'aol_soft_takeover_alert', False) and
-        not getattr(self, 'aol_lag_takeover_alert', False) and not self.events.contains(ET.IMMEDIATE_DISABLE)):
+        not getattr(self, 'aol_lag_takeover_alert', False) and not getattr(self, 'aol_native_takeover_alert', False) and
+        not self.events.contains(ET.IMMEDIATE_DISABLE)):
       # AOL already withdrew steering while ordinary cruise was disabled.
       # Select the existing fault's takeover warning without starting LONG or
       # changing its event classification, threshold, or output decision.
@@ -2338,6 +2340,7 @@ class SelfdriveD:
     return dict(companion.samples) if companion is not None and self.aol_reconciled_sources else {}
 
   def step(self):
+    self.aol_native_takeover_alert = False
     self.aol_lag_takeover_alert = False
     self.aol_soft_takeover_alert = False
     self.aol_traction_driver_override = False
@@ -2621,6 +2624,17 @@ class SelfdriveD:
                        CS.canValid and not CS.canTimeout and
                        ordinary_lateral_requested(self.active, CS, self.CP) and
                        ordinary_axis_request_allowed(self.CP, CS)), native=native)
+    if (self.aol_replay and self.CP.carFingerprint == "FORD_F_150_LIGHTNING_MK1" and
+        self.active and source_current and previous.lateral_active and previous.longitudinal_active and
+        self.aol_fault_reason == 'none' and native is not None and
+        not (native.requestedLateral or native.requestedLongitudinal or native.lateralAllowed or native.longitudinalAllowed)):
+      decision = self.aol_axis_decision
+      # Notify a real withdrawal while the driver still has both axes selected.
+      # Leave the inactive output and the existing native negotiation intact.
+      self.aol_native_takeover_alert = bool(
+        decision.desired_lateral and decision.desired_longitudinal and
+        not decision.lateral_active and not decision.longitudinal_active and
+        self.ford_source_deadline_supported())
     if (self.aol_replay and source_current and not was_enabled and not self.enabled and
         previous.lateral_active and previous.native_acknowledged and not self.aol_axis_decision.lateral_active and
         self.aol_fault_reason == 'critical' and not self.aol_authority_lost and

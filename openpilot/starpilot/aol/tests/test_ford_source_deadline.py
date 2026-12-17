@@ -407,3 +407,30 @@ def test_ford_merge_reconciles_late_input_before_axis_decision(platform, gas, af
         assert not sd.events.contains(fixture.ET.ENABLE)
       if pulse == 'invalid_then_valid':
         assert axis.sourceCarStateMonoTime == 0 and not sd.conditional_car_state_valid
+
+
+
+@pytest.mark.parametrize('withdrawal', [False, True])
+def test_lightning_warns_when_native_zeroes_both_requested_axes(withdrawal):
+  case = fixture.IoniqAvailabilityTests(methodName='runTest')
+  with OpenpilotPrefix(), ExitStack() as cleanup:
+    cleanup.callback(case.doCleanups)
+    cp = profile(bluepilot=True, platform=CAR.FORD_F_150_LIGHTNING_MK1)
+    sd, _, drive = case._authority_callers(True, cp=cp, genuine_events=True)
+    cs = fixture.car_state()
+    cs.cruiseState.enabled = True
+    for tick in range(3):
+      axis, _, command = drive(tick, observed_state=cs, **settings('combined', 10_000_000_000 + tick * 10_000_000, tick + 1))
+    assert axis.lateralActive and axis.longitudinalActive and command.latActive
+    inputs = settings('combined', 10_030_000_000, 4)
+    inputs.update(native_request_lat=not withdrawal, native_request_long=not withdrawal, allowed=not withdrawal)
+    axis, state, command = drive(3, observed_state=cs, long_allowed=not withdrawal, panda_controls_allowed=True, **inputs)
+    assert command.latActive == (not withdrawal) and command.longActive == (not withdrawal)
+    assert axis.desiredLateral and axis.desiredLongitudinal
+    assert getattr(sd, "aol_native_takeover_alert", False) == withdrawal
+    if withdrawal:
+      assert state.alertType == 'commIssue/softDisable'
+      assert state.alertText1 == 'TAKE CONTROL IMMEDIATELY'
+      assert str(state.alertSound) == 'warningImmediate'
+      axis, _, command = drive(4, observed_state=cs, **settings('combined', 10_040_000_000, 5))
+      assert command.latActive and command.longActive
