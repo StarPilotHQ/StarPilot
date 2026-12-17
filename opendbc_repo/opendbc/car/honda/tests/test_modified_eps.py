@@ -124,7 +124,7 @@ def test_exact_modified_eps_full_cohort_joint_matcher_and_final_cp(candidate, ve
   assert cp.openpilotLongitudinalControl == stock.openpilotLongitudinalControl
   assert cp.pcmCruise == stock.pcmCruise
   expected = {
-    CAR.HONDA_ODYSSEY: (0.28, 0.08),
+    CAR.HONDA_ODYSSEY: (0.30, 0.10),
     CAR.HONDA_CLARITY: (0.8, 0.24),
     CAR.HONDA_CIVIC: (0.3, 0.1),
     CAR.HONDA_ACCORD: (0.3, 0.09),
