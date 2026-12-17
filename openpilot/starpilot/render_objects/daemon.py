@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.starpilot.render_objects import channel, student
+from openpilot.starpilot.render_objects.telemetry import Telemetry
 from openpilot.starpilot.render_objects.timings import Pipeline, MonitorPairs
 from openpilot.starpilot.render_objects.cadence import MonitorCadence
 from openpilot.starpilot.render_objects.crossing import silhouettes
@@ -33,6 +34,7 @@ from openpilot.starpilot.render_objects.phone_link import FRESH_NS, PhoneLink
 ROOT = Path(__file__).resolve().parents[3]
 ASSETS = ROOT / "starpilot/assets/render_objects"
 RECEIPT = ASSETS / "receipt.json"
+_telemetry = Telemetry()
 
 GPU_PRIORITY = 15           # lowest KGSL context priority, so driver monitoring and the warps preempt it
 PIECES_PER_FRAME = 3        # detector pieces run after each driver monitoring frame
@@ -129,6 +131,7 @@ def verified_pieces() -> list[tuple[Path, list[str]]]:
   if hashlib.sha256(raw).hexdigest() != "87b2ba5bc413acf831e61f5480ff819a5ae9f6932f0bb53c0f1f9b71b9cfeca3":
     raise ValueError("unrecognized display detector receipt")
   receipt = json.loads(raw)
+  _telemetry.set_model(raw)
   pieces = []
   for piece in receipt["pieces"]:
     path = ASSETS / piece["file"]
@@ -674,7 +677,7 @@ def _shed(now, next_note, cloudlog):
   if now < next_note:
     return next_note
   try:
-    channel.publish([], stamp_ns=time.monotonic_ns(), frame_id=-1, shed=True)
+    channel.publish([], stamp_ns=time.monotonic_ns(), frame_id=-1, shed=True, stats=_telemetry.snapshot())
   except Exception:
     cloudlog.exception("render_objectsd: shed publication failed")
   return now + 1.0
@@ -720,8 +723,9 @@ def _publish_fresh(seen, ego, frame_id, frame_camera, boxes, speed, *, drive_dea
   if drive_deadline is not None and time.monotonic_ns() > drive_deadline:
     return False
   # Positions are compensated to ego.clock. Preserve that time reference for consumers.
+  _telemetry.published(_telemetry.source)
   channel.publish(seen, stamp_ns=int(ego.clock * 1e9), frame_id=frame_id,
-                  age_s=max(0., ego.clock - ego.start), profiles=profiles)
+                  age_s=max(0., ego.clock - ego.start), profiles=profiles, stats=_telemetry.snapshot(len(seen)))
   return True
 
 
@@ -918,6 +922,7 @@ def _run_detector(pauses) -> None:
     if reason and not shedder.paused():
       readings = shedder.readings(device_state, model_data)
       shedder.shed(reason)
+      _telemetry.why = reason
       paused_info = {"reason": reason, "loaded": runner is not None, "view_active": active, "off_for_drive": shedder.off_for_drive, "pauses_10min": len(shedder.history),
                     "pause_s": shedder.pause_s, **readings}
       cloudlog.warning({"event": "render_objectsd_paused", **paused_info})
@@ -1057,6 +1062,8 @@ def _run_detector(pauses) -> None:
             continue
           if head is not None:
             deadline = min(drive_deadline, eof_ns + FRESH_NS - 1)
+            _telemetry.source = "phone"
+            _telemetry.phone(phone.health())
             _, published, _ = _finish(runner, pending, sm, head, None, deadline)
             if published:
               shed_note = 0.
@@ -1128,6 +1135,8 @@ def _run_detector(pauses) -> None:
         pending = None
         continue
       cls, reg = runner.result()
+      _telemetry.source = "gpu"
+      _telemetry.run_ms = gpu_s * 1000.
       decoded, published, object_count = _finish(runner, pending, sm, cls, reg, drive_deadline)
       stats.pipeline.result(ego.start, received, prepared, upload_s, gpu_s, step_end, ego.clock, decoded, published)
       stats.run(gpu_s, object_count, max(0., decoded - ego.start))

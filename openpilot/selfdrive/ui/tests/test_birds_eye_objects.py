@@ -1243,3 +1243,32 @@ def test_detector_session_ends_without_removing_radar(reason):
     packet(i)
     poll(i)
   assert layer.shown and not layer.failed
+
+
+def test_detector_stats_follow_the_latest_frame():
+  layer, reader, t = _layer()
+  assert layer.stats is None
+  stats = {"src": "gpu", "fps": 9.0, "n": 1, "why": "", "run": 22.0}
+  reader.frame = Frame(0, 1, False, (), stats=stats)
+  layer.update(10.0, True)
+  assert layer.stats == stats
+  reader.frame = None
+  layer.update(10.0, True)
+  assert layer.stats is None
+  reader.frame = Frame(0, 2, False, (), stats=stats)
+  layer.update(10.0, False)
+  assert layer.stats is None
+
+
+def test_detector_stats_are_drawn_in_a_corner_and_only_when_present():
+  drawn = []
+  renderer, _ = _renderer_with_scene()
+  renderer.text = SimpleNamespace(measure=lambda text, size: (len(text) * size * .5, size),
+                                  draw=lambda text, size, x, y, color: drawn.append((text, x, y)))
+  renderer._detector_stats(RECT)
+  assert not drawn
+  renderer.objects.stats = {"src": "phone", "fps": 12.0, "n": 2, "why": "", "rtt": 20.0, "lost": 0, "rep": 10}
+  renderer._detector_stats(RECT)
+  texts = [text for text, _, _ in drawn]
+  assert "Detector: Phone  12 fps  2 seen" in texts and any("Round trip 20 ms" in text for text in texts)
+  assert all(x < RECT.x + RECT.width / 2 and y < RECT.y + RECT.height / 2 for _, x, y in drawn)

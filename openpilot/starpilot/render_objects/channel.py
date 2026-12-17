@@ -12,6 +12,7 @@ import tempfile
 import time
 from typing import NamedTuple
 
+from openpilot.starpilot.render_objects import telemetry
 from openpilot.starpilot.render_objects.classes import CLASSES, TRAFFIC_LIGHT, VEHICLE
 
 from openpilot.starpilot.system.starport.projection_stream_lease import StreamLeaseReader, StreamLeaseWriter
@@ -59,9 +60,10 @@ class Frame(NamedTuple):
   objects: tuple[Seen, ...]
   age_s: float = 0.0
   profiles: tuple[Silhouette, ...] = ()
+  stats: dict | None = None
 
 
-def publish(objects, *, stamp_ns: int, frame_id: int, shed: bool = False, path: str | None = None, age_s: float = 0.0, profiles=()) -> None:
+def publish(objects, *, stamp_ns: int, frame_id: int, shed: bool = False, path: str | None = None, age_s: float = 0.0, profiles=(), stats: dict | None = None) -> None:
   objects = sorted(objects, key=lambda o: o.hint)
   path = path or default_path()
   body = {"v": VERSION, "t": int(stamp_ns), "f": int(frame_id), "shed": bool(shed), "age": round(age_s, 4),
@@ -71,6 +73,8 @@ def publish(objects, *, stamp_ns: int, frame_id: int, shed: bool = False, path: 
           "o": [[int(o.cls), round(float(o.score), 3), round(float(o.x), 2), round(float(o.y), 2)] for o in objects[:MAX_OBJECTS] if not o.hint]}
   if profiles:
     body["profiles"] = [[round(float(x), 4) for x in item] for item in profiles[:MAX_OBJECTS]]
+  if stats:
+    body["stats"] = stats
   tmp = f"{path}.{os.getpid()}.tmp"
   with open(tmp, "w") as f:
     json.dump(body, f, separators=(",", ":"))
@@ -123,7 +127,7 @@ def _parse(raw: bytes) -> Frame | None:
           box = Silhouette(*entry)
           if box.edge in (-1, 0, 1) and .4 <= box.score <= 1. and 4. <= box.x <= 45. and abs(box.y) < 32. and 2. < box.h < box.w < 4. * box.h:
             profiles.append(box)
-    return Frame(stamp, frame, shed, tuple(objects), age, tuple(profiles))
+    return Frame(stamp, frame, shed, tuple(objects), age, tuple(profiles), telemetry.clean(body.get("stats")))
   except (ValueError, KeyError, TypeError):
     return None
 

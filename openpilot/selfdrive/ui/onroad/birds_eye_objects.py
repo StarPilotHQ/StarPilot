@@ -34,6 +34,7 @@ class ObjectLayer:
     self._resuming = False
     self._capture_floor = None
     self.sample = None, 0.
+    self.stats = None
 
   def _yaw_rate(self) -> float | None:
     if self._gyro is None and self._gyro_factory is not None:
@@ -42,6 +43,7 @@ class ObjectLayer:
 
   def update(self, v_ego: float | None, active: bool) -> list[Shown]:
     self.sample = None, 0.
+    self.stats = None
     if self.failed:
       return []
     try:
@@ -57,6 +59,7 @@ class ObjectLayer:
         self._capture_floor = round(self.clock() * 1e9)
         self._resuming = False
       frame = self.reader.latest()
+      self.stats = None if frame is None else frame.stats
       if frame is not None and not frame.shed and self._capture_floor is not None:
         if frame.stamp_ns - round(frame.age_s * 1e9) < self._capture_floor:
           frame = None

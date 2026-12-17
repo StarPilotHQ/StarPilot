@@ -4876,7 +4876,17 @@ class BirdsEyeRenderer(Widget):
       self._map_vis = 0.0
       return []
 
+  def _detector_stats(self, rect) -> None:
+    stats = self.objects.stats
+    if not stats:
+      return
+    from openpilot.starpilot.render_objects.telemetry import lines
+    size = self._font_size(rect) * SUBLABEL_SCALE
+    for i, line in enumerate(lines(stats)):
+      self._outlined(line, size, rect.x + 12, rect.y + 12 + i * size * 1.2, (205, 220, 240))
+
   def _route_status(self, rect) -> None:
+    self._detector_stats(rect)
     if self._route_approximate:
       size = self._font_size(rect) * SUBLABEL_SCALE
       self._outlined("Approximate GPS route", size, rect.x + 12, rect.y + rect.height - size - 12, (245, 185, 91))
