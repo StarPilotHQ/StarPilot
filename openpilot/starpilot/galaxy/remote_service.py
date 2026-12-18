@@ -9,6 +9,7 @@ import threading
 
 from openpilot.starpilot.galaxy.remote import RemotePairing
 from openpilot.starpilot.galaxy.frpc_asset import bundled_frpc_path
+from openpilot.starpilot.galaxy.window_scaling import WindowScaling
 
 
 def frpc_binary() -> str | None:
@@ -18,15 +19,19 @@ def frpc_binary() -> str | None:
   return bundled_frpc_path() or shutil.which('frpc')
 
 
-def supervise_tunnel(stop: threading.Event, pairing: RemotePairing, *, remote_port: int = 8084, auth_port: int = 8083) -> None:
+def supervise_tunnel(stop: threading.Event, pairing: RemotePairing, *, remote_port: int = 8084, auth_port: int = 8083,
+                     scaling: WindowScaling | None = None, interval: float = 1) -> None:
+  scaling = scaling if scaling is not None else WindowScaling()
   process = None
   active_slug = None
   config_path = None
   try:
-    while not stop.wait(1):
+    while not stop.wait(interval):
+      # the tunnel keeps the window its handshake agreed on, so it reconnects when scaling turns off
+      reconnect = scaling.update()
       record = pairing.read()
       slug = record['slug'] if record else None
-      if process is not None and (slug != active_slug or process.poll() is not None):
+      if process is not None and (reconnect or slug != active_slug or process.poll() is not None):
         if process.poll() is None:
           process.terminate()
           try:
