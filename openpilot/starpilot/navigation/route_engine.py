@@ -159,6 +159,12 @@ class NavigationRoute:
       if self.total_distance < 1 or offset < 1:
         raise ValidationError('The route is empty')
       self.starts = [step.start for step in self.steps]
+      blocks = []
+      for i in range(0, len(self.points) - 1, 64):
+        xs, ys = zip(*self.points[i:i + 65], strict=True)
+        min_y, max_y = min(ys), max(ys)
+        blocks.append((i, min(i + 64, len(self.points) - 1), min(xs), max(xs), min_y, max_y, max(abs(min_y), abs(max_y))))
+      self._blocks = tuple(blocks)
       self._preview = [{'longitude': self.points[i][0], 'latitude': self.points[i][1]} for i in simplify(self.points)]
     except (KeyError, TypeError, IndexError, AttributeError):
       raise ValidationError('The map service returned an incomplete route') from None
@@ -167,13 +173,29 @@ class NavigationRoute:
     return self._preview
 
   def progress(self, position, speed: float | None, bearing: float | None = None) -> Progress:
-    best = (float('inf'), 0., 0)
-    for index, (a, b) in enumerate(zip(self.points, self.points[1:], strict=False)):
-      fraction, separation = project(a, b, position)
-      along = self.cumulative[index] + fraction * (self.cumulative[index + 1] - self.cumulative[index])
-      if separation < best[0]:
-        best = separation, along, index
-    separation, along, segment = best
+    px, py = float(position[0]), float(position[1])
+    abs_py = abs(py)
+    lat_scale = EARTH_RADIUS * math.pi / 180
+    blocks, points = self._blocks, self.points
+    # Lower-bound squared distance per 64-segment box; scan the nearest first to tighten pruning.
+    bounds = []
+    for _, _, min_x, max_x, min_y, max_y, max_abs_lat in blocks:
+      dx = min_x - px if px < min_x else (px - max_x if px > max_x else 0.)
+      dy = (min_y - py if py < min_y else (py - max_y if py > max_y else 0.)) * lat_scale
+      max_lat = max_abs_lat if max_abs_lat >= abs_py else abs_py
+      dx_m = dx * lat_scale * max(0., math.cos(math.radians(max_lat)) - 1e-14) if dx and max_lat < 90. else 0.
+      bounds.append(dx_m * dx_m + dy * dy)
+    nearest = min(range(len(bounds)), key=bounds.__getitem__)
+    separation, best_frac, segment, limit2 = float('inf'), 0., 0, float('inf')
+    for bi in (nearest, *(i for i in range(len(blocks)) if i != nearest)):
+      if bounds[bi] <= limit2:
+        for index in range(blocks[bi][0], blocks[bi][1]):
+          fraction, dist = project(points[index], points[index + 1], position)
+          if dist < separation or (dist == separation and index < segment):
+            separation, best_frac, segment = dist, fraction, index
+            lim = separation * (1. + 1e-9) + 1e-6
+            limit2 = lim * lim
+    along = self.cumulative[segment] + best_frac * (self.cumulative[segment + 1] - self.cumulative[segment])
     # Directions step lengths and geometry lengths can differ slightly.
     along *= self.steps[-1].end / max(self.cumulative[-1], 1.)
     index = min(len(self.steps) - 1, max(0, bisect_right(self.starts, along + .001) - 1))
