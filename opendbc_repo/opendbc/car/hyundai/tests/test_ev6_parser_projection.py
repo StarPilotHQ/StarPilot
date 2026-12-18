@@ -1,3 +1,5 @@
+import pytest
+
 from opendbc.can import CANPacker
 from opendbc.car import Bus, gen_empty_fingerprint, structs
 from opendbc.car.hyundai import carstate
@@ -6,12 +8,16 @@ from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.values import CAR, DBC
 
 
-def test_ev6_alpha_projects_unused_signals_without_changing_state(monkeypatch):
+@pytest.mark.parametrize("car", (CAR.KIA_EV6, CAR.GENESIS_GV60_EV_1ST_GEN))
+def test_alpha_projects_unused_signals_without_changing_state(monkeypatch, car):
   fp = gen_empty_fingerprint()
-  fp[2][0x50] = 16
-  fp[1].update({0x100: 32, 0x1CF: 8, 0x1BA: 24})
-  cp = CarInterface.get_params(CAR.KIA_EV6, fp, [structs.CarParams.CarFw(ecu='adas')], True, False, False)
-  assert cp.openpilotLongitudinalControl and cp.safetyConfigs[-1].safetyParam == 0x15
+  hda2 = car == CAR.KIA_EV6
+  if hda2:
+    fp[2][0x50] = 16
+  fp[int(hda2)].update({0x100: 32, 0x1CF: 8, 0x1BA: 24})
+  fw = [structs.CarParams.CarFw(ecu='adas')] if hda2 else []
+  cp = CarInterface.get_params(car, fp, fw, True, False, False)
+  assert cp.openpilotLongitudinalControl and cp.safetyConfigs[-1].safetyParam == (0x15 if hda2 else 0x0D)
   projected = CarInterface(cp)
   original = carstate.CANParser
 
@@ -38,7 +44,8 @@ def test_ev6_alpha_projects_unused_signals_without_changing_state(monkeypatch):
     frames.append(packer.make_can_msg('TCS', buses.ECAN, {'DriverBraking': tick == 12}))
     frames.append(packer.make_can_msg('CRUISE_BUTTONS', buses.ECAN, {'LDA_BTN': tick == 5}))
     frames.append(packer.make_can_msg('CAM_0x2a4', buses.CAM, {}))
-    if tick < 30:
+    # GV60 learns the MDPS frequency from the first second of samples.
+    if tick < (30 if hda2 else 120):
       frames.append(packer.make_can_msg('MDPS', buses.ECAN, {'MDPS_StrTqSnsrVal': tick, 'MDPS_LkaFailSta': tick == 8}))
     state = projected.update([(10_000_000_000 + tick * 10_000_000, frames)])
     expected = full.update([(10_000_000_000 + tick * 10_000_000, frames)])

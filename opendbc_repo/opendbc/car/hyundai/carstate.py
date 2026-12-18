@@ -807,7 +807,11 @@ class CarState(CarStateBase):
     cam_msgs.append(("ADAS_0x380", math.nan))
     pt_signals = None
     cam_signals = None
-    if ev6_eligible(CP) and CP.openpilotLongitudinalControl and not CP.pcmCruise and CP.safetyConfigs[-1].safetyParam in (0x15, 0x815):
+    gv60_camera_long = (CP.carFingerprint == CAR.GENESIS_GV60_EV_1ST_GEN and CP.openpilotLongitudinalControl and
+                        not CP.pcmCruise and not CP.flags & (HyundaiFlags.CANFD_ALT_BUTTONS | HyundaiFlags.CANFD_LKA_STEER_MSG) and
+                        len(CP.safetyConfigs) == 1 and CP.safetyConfigs[0].safetyParam in (0x0D, 0x80D))
+    if gv60_camera_long or (ev6_eligible(CP) and CP.openpilotLongitudinalControl and not CP.pcmCruise and
+                            CP.safetyConfigs[-1].safetyParam in (0x15, 0x815)):
       pt_signals = {
         "ACCELERATOR": ("ACCELERATOR_PEDAL", "GEAR"),
         "ADAS_CMD_50_50ms": ("BCW_LtIndSta", "BCW_RtIndSta"),
@@ -822,6 +826,8 @@ class CarState(CarStateBase):
         "TCS": ("DriverBraking", "ACCEnable", "ACC_REQ"),
         "WHEEL_SPEEDS": ("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"),
       }
+      if gv60_camera_long:
+        cam_signals = {"FR_CMR_02_100ms": pt_signals.pop("FR_CMR_02_100ms"), "ADAS_0x380": ("STOP_SIGN",)}
     elif CP.carFingerprint == CAR.HYUNDAI_TUCSON_HEV_2025:
       pt_signals = {
         "BLINKERS": ("LEFT_LAMP", "RIGHT_LAMP", "USE_ALT_LAMP", "LEFT_LAMP_ALT", "RIGHT_LAMP_ALT"),
