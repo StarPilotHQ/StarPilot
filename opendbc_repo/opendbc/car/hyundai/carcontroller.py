@@ -425,6 +425,11 @@ class CarController(CarControllerBase):
         counter = self.frame if self.blended_lkas_counter is None else self.blended_lkas_counter
         if hdai_fca and self.CP.alternativeExperience == 32:
           self.blended_lkas_counter = (counter + 1) % 16
+        # A zero-torque angle pause has no request mismatch. Preserve an actual camera or EPS fault.
+        if (torque_fault and not apply_torque and self.blended_hdai_stock and hdai_fca and self.CP.alternativeExperience == 32
+            and CS.out.canValid and not CS.out.canTimeout and not CS.out.steerFaultTemporary and not CS.out.steerFaultPermanent
+            and CS.lkas11.get("CF_Lkas_ToiFlt") == 0):
+          torque_fault = False
         can_sends.extend(hyundaican.create_lkas11_can_canfd_blended(
           self.packer, counter, self.CP, apply_torque, apply_steer_req, torque_fault, CS.lkas11,
           sys_warning, sys_state, CC.enabled, hud_control.leftLaneVisible, hud_control.rightLaneVisible,

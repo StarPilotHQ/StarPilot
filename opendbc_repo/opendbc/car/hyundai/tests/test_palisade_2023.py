@@ -270,7 +270,7 @@ def test_hdai_stock_cancel_releases_steering_before_cruise_state_updates():
     steer = next(data for address, data, bus in messages if address == 0x340 and bus == 0)
     assert bool(steer[3] & 8) == expect_request
     assert bool(actuators.torqueOutputCan) == expect_request
-    assert not steer[4] & 4  # Cancel is a neutral command, with no torque-fault indication.
+    assert not steer[3] & 0x10  # Cancel is a neutral command, with no torque-fault indication.
     assert not {address for address, _, _ in messages} & {0x420, 0x421, 0x38D}
 
 
@@ -300,3 +300,26 @@ def test_hdai_fca_stock_standby_leaves_steering_and_display_to_factory():
       assert counters == [previous]
     else:
       assert not counters
+
+
+def test_hdai_stock_neutral_angle_pause_preserves_request_cut_and_real_faults():
+  cp = params(release=True)
+  cp.flags |= HyundaiFlags.USE_FCA.value
+  cp.alternativeExperience = 32
+  ci = CarInterface(cp)
+  command = structs.CarControl(enabled=True, latActive=True)
+  for tick in range(12):
+    feed(ci, tick)
+  for tick, (camera_fault, eps_fault, torque) in enumerate(((0, False, 0.), (1, False, 0.), (0, True, 0.), (0, False, .2)), 12):
+    feed(ci, tick)
+    ci.CS.lkas11['CF_Lkas_ToiFlt'] = camera_fault
+    state = ci.CS.out
+    state.steeringAngleDeg = 120.
+    state.steerFaultTemporary = eps_fault
+    assert state.canValid
+    ci.CC.angle_limit_counter = 89
+    command.actuators.torque = torque
+    _, messages = ci.apply(command.as_reader(), 1_000_000_000 + tick * 10_000_000)
+    steer = next(data for address, data, bus in messages if address == 0x340 and bus == 0)
+    assert not steer[3] & 8
+    assert bool(steer[3] & 0x10) == bool(camera_fault or eps_fault or torque)
