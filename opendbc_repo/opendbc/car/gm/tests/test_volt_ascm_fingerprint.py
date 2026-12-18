@@ -52,12 +52,15 @@ def test_layout_alone_does_not_match(fingerprint, vin):
   assert car_helpers.can_fingerprint(receive(fingerprint), vin=vin)[0] is None
 
 
+@pytest.mark.parametrize('pedal', [False, True])
 @pytest.mark.parametrize('different', [None, 0x315, 0x320, 0xBE])
-def test_legacy_brake_bus_requires_the_recorded_f1_harness(fingerprint, different):
+def test_legacy_brake_bus_requires_the_recorded_f1_harness_and_pedal(fingerprint, different, pedal):
   for bus in (0, 2):
+    if pedal:
+      fingerprint[bus][0x201] = 6
     if different is not None:
       fingerprint[bus][different] = {0x315: 5, 0x320: 3, 0xBE: 6}[different]
-  assert volt_ascm_camera_brake_layout(fingerprint, VIN) == (different is None)
+  assert volt_ascm_camera_brake_layout(fingerprint, VIN) == (pedal and different is None)
   assert not volt_ascm_camera_brake_layout(fingerprint, '1G1RD6S50KU000001')
 
 

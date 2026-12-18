@@ -619,17 +619,18 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
       prefs.finalize(cp)
       prefs.configure_controller(ci)
       self.assertTrue(qualified_gm(cp))
-      self.assertEqual(ci.CC.volt_ascm_camera_brake, radar)
+      legacy_brake_bus = pedal and radar
+      self.assertEqual(ci.CC.volt_ascm_camera_brake, legacy_brake_bus)
       self.assertEqual(ci.CC.gm_auto_hold, auto_hold)
       self.assertEqual(is_volt_one_pedal(cp), one_pedal)
-      expected = 0xEA00 + int(pedal) + 2 * int(auto_hold) + 4 * int(one_pedal) if radar else stock_cp.safetyConfigs[0].safetyParam
+      expected = 0xEA01 + 2 * int(auto_hold) + 4 * int(one_pedal) if legacy_brake_bus else stock_cp.safetyConfigs[0].safetyParam
       self.assertEqual(cp.safetyConfigs[0].safetyParam, expected)
       command = structs.CarControl.new_message().as_reader()
       stock.update([(1_000_000_000, [])])
       ci.update([(1_000_000_000, [])])
       _, original = stock.apply(command, 1_000_000_000)
       _, candidate = ci.apply(command, 1_000_000_000)
-      self.assertEqual([(addr, data, 2 if addr == 0x315 and radar else bus) for addr, data, bus in original], candidate)
+      self.assertEqual([(addr, data, 2 if addr == 0x315 and legacy_brake_bus else bus) for addr, data, bus in original], candidate)
       self.assertTrue(any(addr == 0x315 for addr, _, _ in candidate))
 
   def test_f1_interceptor_keeps_acc_state_separate_from_actuation(self):

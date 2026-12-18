@@ -86,7 +86,7 @@ def volt_ascm_camera_brake_layout(fingerprint, vin):
   if not fingerprint or not volt_ascm_layout(fingerprint, vin):
     return False
   pt = fingerprint[CanBus.POWERTRAIN]
-  return pt.get(0xF1) == 6 and 0x315 not in pt and 0x320 not in pt
+  return pt.get(0x201) == 6 and pt.get(0xF1) == 6 and 0x315 not in pt and 0x320 not in pt
 
 
 # Frequent normal-bus frames observed on mirrored pedal installations. This is
