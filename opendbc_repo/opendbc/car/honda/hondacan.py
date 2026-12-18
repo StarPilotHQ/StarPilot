@@ -160,7 +160,18 @@ def create_acc_hud(packer, bus, CP, enabled, pcm_speed, pcm_accel, hud_control, 
     'SET_ME_X01_2': 1,
   }
 
-  if CP.flags & HondaFlags.BOSCH:
+  if CP.flags & HondaFlags.BOSCH_CANFD:
+    # CAN FD radar look-alike (openpilot longitudinal only): stock raises these while engaged with a lead or
+    # while not asking for acceleration
+    set_me_x01 = int(enabled and (bool(acc_hud_values['HUD_LEAD']) or (pcm_accel < 0.2)))
+    acc_hud_values['SET_ME_X01'] = set_me_x01
+    acc_hud_values['SET_ME_X01_2'] = set_me_x01
+
+  if CP.flags & HondaFlags.BOSCH_CANFD:
+    acc_hud_values['ACC_ON'] = int(enabled)
+    acc_hud_values['FCM_OFF'] = 0
+    acc_hud_values['FCM_OFF_2'] = 0
+  elif CP.flags & HondaFlags.BOSCH:
     acc_hud_values['ACC_ON'] = int(enabled)
     acc_hud_values['FCM_OFF'] = 1
     acc_hud_values['FCM_OFF_2'] = 1
@@ -246,6 +257,62 @@ def spam_buttons_command(packer, CAN, button_val, CP, *, cruise_setting=0, ambie
   return packer.make_can_msg("SCM_BUTTONS", bus, values)
 
 
+# Bosch CAN FD radar look-alikes, sent only while the radar is disabled for openpilot longitudinal
+
+def create_radar_hud_canfd(packer, bus, acc, acc_pulse=False):
+  values = {
+    # The stock radar only raises this bit in short (~2-6 s) bursts right after ACC engages/resumes,
+    # then drops it for the rest of the drive; it is never held for a whole engagement.
+    'CMBS_ENABLED_MAYBE': 1 if (acc and acc_pulse) else 0,
+    'ACC_ON': acc,
+    'SET_ME_X01': 0x01,
+    'SET_ME_X01_2': 0x01,
+  }
+  return packer.make_can_msg("RADAR_HUD_CANFD", bus, values)
+
+
+def create_canfd_supplemental(packer, bus):
+  values = {
+    'SET_ME_X01': 0x01,
+    'SET_ME_X41': 0x41,
+  }
+  return packer.make_can_msg("BOSCH_SUPPLEMENTAL_CANFD", bus, values)
+
+
+def create_canfd_5hz_radar_messages(packer, bus, radar_ref_cntr, lane_path_length=6, left_lane=0, right_lane=0):
+  commands = []
+
+  radar_lead_values = {
+    'CNTR_REF': radar_ref_cntr,
+    'SET_ME_X01': 0x01,
+    # stock radar transmits a constant 140 here (confirmed from logs); 120 causes a camera mismatch
+    'TARGET_SPEED_MAYBE': 140,
+    # stock: per-side lane-line detection status (3 = line present, 0 = none), in lockstep with the
+    # camera's LKAS_HUD LANE_LINES bits; the dash does not draw lane lines while both are 0.
+    'LEFT_LANE': left_lane,
+    'RIGHT_LANE': right_lane,
+    # stock: number of valid points in the current LANE_PATH sweep (6 = idle). The dash cross-checks
+    # this against the path's in-band 2047 terminator; a mismatch suppresses the lane-line rendering.
+    'LANE_PATH_LENGTH': lane_path_length,
+  }
+  commands.append(packer.make_can_msg('RADAR_LEAD', bus, radar_lead_values))
+
+  radar_lead2_values = {
+    'SET_ME_X88': 136,
+    'SET_ME_X78': 120,
+    'LEAD_DISTANCE_MAYBE': 0,
+  }
+  commands.append(packer.make_can_msg('RADAR_LEAD2', bus, radar_lead2_values))
+
+  return commands
+
+
+# Extended addresses whose checksum adds 10 instead of 3: the radarless camera/HUD messages and the
+# Bosch CAN FD radar look-alikes (LANE_PATH, HUD_OBJECTS, RADAR_LEAD2, RADAR_LEAD, BOSCH_SUPPLEMENTAL_CANFD)
+HIGH_EXTENDED_CHECKSUM_ADDRS = frozenset((0x6CD5554, 0x6CD5557, 0xF31AA54,
+                                          0x6CD5558, 0x6CD5559, 0xF31AA52, 0xF31AA5C, 0x1A45AA4E))
+
+
 def honda_checksum(address: int, sig, d: bytearray) -> int:
   s = 0
   extended = address > 0x7FF
@@ -260,5 +327,5 @@ def honda_checksum(address: int, sig, d: bytearray) -> int:
     s += (x & 0xF) + (x >> 4)
   s = 8 - s
   if extended:
-    s += 10 if address in (0x6CD5554, 0x6CD5557, 0xF31AA54) else 3
+    s += 10 if address in HIGH_EXTENDED_CHECKSUM_ADDRS else 3
   return s & 0xF

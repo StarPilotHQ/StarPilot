@@ -10,6 +10,7 @@ from opendbc.car.honda.accord_mvl_stock import AccordMvlStock, qualified as mvl_
 from opendbc.car.honda.modified_civic_steering import ModifiedCivicSteering
 from opendbc.car.honda.nidec_interceptor import NidecInterceptor, create_command, qualified as interceptor_qualified
 from opendbc.car.honda.bosch_longitudinal import BoschLongitudinal, qualified as bosch_long_qualified
+from opendbc.car.honda.canfd_longitudinal import CanfdBoschLongitudinal, CanfdRadarEmulator, qualified as canfd_long_qualified
 from opendbc.car.honda.values import CAR, CruiseButtons, HondaFlags, CarControllerParams
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.lateral import apply_steer_angle_limits_vm, get_max_angle_delta_vm
@@ -103,11 +104,18 @@ class CarController(CarControllerBase):
     self.packer = CANPacker(dbc_names[Bus.pt])
     self.params = CarControllerParams(CP)
     self.CAN = hondacan.CanBus(CP)
-    self.bosch_longitudinal = BoschLongitudinal(CP, self.params) if bosch_long_qualified(CP) else None
+    # Accord 11G (CAN FD) openpilot longitudinal: radar handover and look-alikes, and its own Bosch gas/brake split
+    self.canfd_long = canfd_long_qualified(CP)
+    self.canfd_radar = CanfdRadarEmulator() if self.canfd_long else None
+    if self.canfd_long:
+      self.bosch_longitudinal = CanfdBoschLongitudinal(CP, self.params)
+    else:
+      self.bosch_longitudinal = BoschLongitudinal(CP, self.params) if bosch_long_qualified(CP) else None
     self.bosch_learning_params = None
     self.nidec_interceptor = NidecInterceptor(CP) if interceptor_qualified(CP) else None
     self.interceptor_learning_params = None
-    self.accord_mvl_stock = AccordMvlStock() if mvl_stock_qualified(CP) else None
+    # camera SCM_BUTTONS takeover (auto-disables stock LKAS, blocks the driver's LKAS button while engaged)
+    self.accord_mvl_stock = AccordMvlStock() if (mvl_stock_qualified(CP) or self.canfd_long) else None
     self.tja_control = bool(CP.flags & HondaFlags.BOSCH_TJA_CONTROL)
     self.modified_civic_steering = (ModifiedCivicSteering() if CP.carFingerprint == CAR.HONDA_CIVIC_BOSCH and
                                     CP.flags & HondaFlags.EPS_MODIFIED and not CP.passive and not CP.dashcamOnly and not CP.notCar else None)
@@ -224,9 +232,16 @@ class CarController(CarControllerBase):
     can_sends = []
 
     # tester present - w/ no response (keeps radar disabled)
-    if self.CP.flags & HondaFlags.BOSCH and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS) and self.CP.openpilotLongitudinalControl:
+    if self.canfd_radar is not None:
+      # CAN FD: deferred radar disable once the relay is open, then tester present on the powertrain bus
+      can_sends.extend(self.canfd_radar.radar_disable(self.CAN, CS.canfd_radar, self.frame))
+    elif self.CP.flags & HondaFlags.BOSCH and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS) and self.CP.openpilotLongitudinalControl:
       if self.frame % 10 == 0:
         can_sends.append(make_tester_present_msg(0x18DAB0F1, 1, suppress_response=True))
+
+    # CAN FD radar look-alikes, mirrored onto the powertrain and camera buses (only once the radar is silent)
+    if self.canfd_radar is not None:
+      can_sends.extend(self.canfd_radar.look_alikes(self.packer, self.CAN, CC.enabled, CS.canfd_radar))
 
     # Send steering command.
     if self.angle_mode:
@@ -290,9 +305,14 @@ class CarController(CarControllerBase):
             self.gas = float(np.interp(accel, self.params.BOSCH_GAS_LOOKUP_BP, self.params.BOSCH_GAS_LOOKUP_V))
 
           stopping = actuators.longControlState == LongCtrlState.stopping
+          if self.canfd_long:
+            stopping = stopping and self.accel <= 0.0  # never flag standstill while accelerating
           self.stopping_counter = self.stopping_counter + 1 if stopping else 0
-          can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
-                                                        self.stopping_counter, self.CP, gas_force=gas_force, braking=braking))
+          # CAN FD: never overlap the stock radar's own ACC_CONTROL stream; ours starts within a few frames of the
+          # radar going silent (see the deferred radar disable above)
+          if not (self.canfd_long and CS.canfd_radar.stock_acc_alive):
+            can_sends.extend(hondacan.create_acc_commands(self.packer, self.CAN, CC.enabled, CC.longActive, self.accel, self.gas,
+                                                          self.stopping_counter, self.CP, gas_force=gas_force, braking=braking))
         else:
           apply_brake = np.clip(self.brake_last - wind_brake, 0.0, 1.0)
           apply_brake = int(np.clip(apply_brake * self.params.NIDEC_BRAKE_MAX, 0, self.params.NIDEC_BRAKE_MAX - 1))
@@ -308,9 +328,14 @@ class CarController(CarControllerBase):
             command = self.nidec_interceptor.update(CC, CS, gas, brake, wind_brake, brake_applied=apply_brake > 0)
             can_sends.append(create_command(self.packer, command, (self.frame // 2) % 16))
 
+    # CAN FD: ACC_HUD is a radar look-alike, phased to the radar's 10 Hz tick and only sent once the radar is silent
+    if self.canfd_long and CS.canfd_radar.hud_tick and not CS.canfd_radar.stock_acc_alive:
+      can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, actuators.accel,
+                                               hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud))
+
     # Send dashboard UI commands.
     if self.frame % 10 == 0:
-      if self.CP.openpilotLongitudinalControl:
+      if self.CP.openpilotLongitudinalControl and not self.canfd_long:
         # On Nidec, this also controls longitudinal positive acceleration
         can_sends.append(hondacan.create_acc_hud(self.packer, self.CAN.pt, self.CP, CC.enabled, pcm_speed, pcm_accel,
                                                  hud_control, hud_v_cruise, CS.is_metric, CS.acc_hud))
@@ -321,7 +346,7 @@ class CarController(CarControllerBase):
 
       if self.CP.openpilotLongitudinalControl:
         # TODO: combining with create_acc_hud block above will change message order and will need replay logs regenerated
-        if self.CP.flags & HondaFlags.BOSCH and not (self.CP.flags & HondaFlags.BOSCH_RADARLESS):
+        if self.CP.flags & HondaFlags.BOSCH and not (self.CP.flags & (HondaFlags.BOSCH_RADARLESS | HondaFlags.BOSCH_CANFD)):
           can_sends.append(hondacan.create_radar_hud(self.packer, self.CAN.pt))
         if self.CP.carFingerprint == CAR.HONDA_CIVIC_BOSCH:
           can_sends.append(hondacan.create_legacy_brake_command(self.packer, self.CAN.pt))

@@ -1,0 +1,336 @@
+"""openpilot longitudinal ("alpha long") for the Honda Accord 11G (Bosch CAN FD).
+
+Ported from eyezenheim2/opendbc e1fa4c95 (opendbc/car/honda). On CAN FD the radar sits on the powertrain bus,
+not behind the comma relay, so openpilot cannot simply block it: the radar is silenced over UDS, and openpilot
+then authors ACC_CONTROL plus the radar's other periodic messages (the "look-alikes") that the brake module, the
+camera and the dash expect from it.
+
+Startup order (see CarInterface.init and CarController):
+  1. init(), still in the ELM327 safety mode: clear stored DTCs only. Silencing the radar from here raced the
+     safety-mode switch, and whenever the switch took longer than ~110 ms after the radar went silent the brake
+     module latched CRUISE_FAULT (accFaulted) for the whole drive.
+  2. Car safety mode, relay open: CarController sends the extended-session and CommunicationControl requests until
+     the radar's own ACC_CONTROL stops (CanfdRadarTracker.stock_acc_alive).
+  3. Radar silent: openpilot's ACC_CONTROL and look-alikes start within a few frames, phased to the radar's tick
+     references (which keep running while its data messages are disabled), and tester present keeps it silent.
+"""
+import math
+
+import numpy as np
+
+from opendbc.car import ACCEL_MAX_TAKEOFF, ACCELERATION_DUE_TO_GRAVITY, make_tester_present_msg, structs
+from opendbc.car.common.pid import PIDController
+from opendbc.car.honda import hondacan
+from opendbc.car.honda.values import CAR, HondaFlags, HondaSafetyFlags
+
+LongCtrlState = structs.CarControl.Actuators.LongControlState
+
+CANFD_LONG_CARS = frozenset((CAR.HONDA_ACCORD_11G,))
+# hondaBosch words: BOSCH_CANFD | BOSCH_CANFD_MVL | BOSCH_LONG, optionally | ALT_BRAKE (panda: honda_mvl_long)
+CANFD_LONG_SAFETY_PARAM = int(HondaSafetyFlags.BOSCH_CANFD | HondaSafetyFlags.BOSCH_CANFD_MVL | HondaSafetyFlags.BOSCH_LONG)
+
+# UDS requests to the radar (0x18DAB0F1), allowed by the panda only in this profile
+RADAR_DIAG_ADDR = 0x18DAB0F1
+RADAR_EXT_DIAG_SESSION = b'\x02\x10\x03\x00\x00\x00\x00\x00'
+RADAR_COM_CONT_DISABLE = b'\x03\x28\x83\x03\x00\x00\x00\x00'  # disableRxAndTx, 0x80 suppresses the response
+
+# Radar MUX banks: 1-10, 17-26, 33-42, 49-58. Each bank is a fresh sweep of path points.
+RADAR_MUX_BANK_STARTS = (1, 17, 33, 49)
+# "no detection" sentinel the stock radar uses for an empty path point / object slot
+PATH_OFFSET_INVALID = 2047
+# RADAR_LEAD LANE_PATH_LENGTH for the idle sweep below (4 + 2 valid points)
+IDLE_LANE_PATH_LENGTH = 6
+
+
+def qualified(cp) -> bool:
+  return (cp.brand == "honda" and cp.carFingerprint in CANFD_LONG_CARS and
+          bool(cp.flags & HondaFlags.BOSCH) and bool(cp.flags & HondaFlags.BOSCH_CANFD) and
+          cp.openpilotLongitudinalControl and not cp.pcmCruise and
+          not cp.passive and not cp.dashcamOnly and not cp.notCar and
+          len(cp.safetyConfigs) == 1 and cp.safetyConfigs[0].safetyModel == structs.CarParams.SafetyModel.hondaBosch and
+          cp.safetyConfigs[0].safetyParam == (CANFD_LONG_SAFETY_PARAM | int(bool(cp.flags & HondaFlags.BOSCH_ALT_BRAKE))))
+
+
+class CanfdRadarTracker:
+  """CarState side: the radar's tick references, whether the stock radar is still transmitting, and whether the
+  comma relay is open.
+
+  The tick references keep running while the radar's data messages are disabled, so the look-alikes are phased to
+  the stock cadence off of them.
+
+  There is a one-frame (10 ms) delay between reading a tick in carstate and transmitting the response in
+  carcontroller. The stock radar sends each data message in the SAME frame as its tick, so each pulse fires one
+  frame BEFORE the next tick (counter == period - 1) and the +1 transmit delay lands it on the tick frame.
+    period (frames @100Hz): 0x710 = 100, 0x730 = 10, 0x750 = 2, RADAR_REFERENCE = 20
+  """
+
+  def __init__(self):
+    self.radar_ref_counter = 0
+    self.radar_5hz_tick_counter = 0
+    self.radar_5hz_tick = False
+    self.supp_tick_counter = 0
+    self.supp_tick = False
+    self.hud_tick_counter = 0
+    self.hud_tick = False
+    self.radar_50hz_tick_counter = 0
+    self.radar_50hz_tick = False
+
+    self.stock_acc_counter = 0
+    self.stock_acc_alive = True  # assumed alive until it has been silent for a few frames
+    self.camera_steer_counter = 0
+    self.camera_steer_seen = False
+    self.frames = 0
+    self.relay_open = False
+
+  @staticmethod
+  def _tick(seen: bool, counter: int) -> int:
+    return 0 if seen else counter + 1
+
+  def update(self, cp, cp_radar):
+    self.radar_ref_counter = cp.vl["RADAR_REFERENCE"]["COUNTER"]
+
+    # 5 Hz: RADAR_REFERENCE (0x3A1) is on the powertrain bus. RADAR_LEAD does not ride with the reference: stock
+    # sends it ~120 ms (12 frames) after, so fire at frame 11 (+1 transmit delay)
+    self.radar_5hz_tick_counter = self._tick(len(cp.vl_all["RADAR_REFERENCE"]["COUNTER"]) > 0, self.radar_5hz_tick_counter)
+    self.radar_5hz_tick = self.radar_5hz_tick_counter == 11
+
+    # 1 Hz: 0x710 -> BOSCH_SUPPLEMENTAL_CANFD
+    self.supp_tick_counter = self._tick(len(cp_radar.vl_all["RADAR_SUPP_TICK_REFERENCE"]["IGNORE"]) > 0, self.supp_tick_counter)
+    self.supp_tick = self.supp_tick_counter == 99
+
+    # 10 Hz: 0x730 -> RADAR_HUD_CANFD and ACC_HUD
+    self.hud_tick_counter = self._tick(len(cp_radar.vl_all["RADAR_HUD_TICK_REFERENCE"]["IGNORE"]) > 0, self.hud_tick_counter)
+    self.hud_tick = self.hud_tick_counter == 9
+
+    # 50 Hz: 0x750 -> LANE_PATH/HUD_OBJECTS
+    self.radar_50hz_tick_counter = self._tick(len(cp_radar.vl_all["RADAR_50HZ_TICK_REFERENCE"]["IGNORE"]) > 0,
+                                              self.radar_50hz_tick_counter)
+    self.radar_50hz_tick = self.radar_50hz_tick_counter == 1
+
+    # The stock radar transmits ACC_CONTROL every 2 frames, so 4 missed frames means it has been silenced; it is
+    # assumed alive until then so the replacement stream never overlaps it
+    self.frames += 1
+    self.stock_acc_counter = self._tick(len(cp.vl_all["ACC_CONTROL"]["COUNTER"]) > 0, self.stock_acc_counter)
+    self.stock_acc_alive = self.stock_acc_counter < 4
+
+    # While the relay is closed the camera's STEERING_CONTROL is physically visible on the PT bus; when the relay
+    # opens it disappears (openpilot's own 0xE4 TX is not parsed as RX). Fallback: assume the relay is open after
+    # 5 s of controls in case the camera was never seen.
+    seen = len(cp.vl_all["STEERING_CONTROL"]["COUNTER"]) > 0
+    self.camera_steer_seen = self.camera_steer_seen or seen
+    self.camera_steer_counter = self._tick(seen, self.camera_steer_counter)
+    self.relay_open = (self.camera_steer_seen and self.camera_steer_counter >= 5) or self.frames >= 500
+
+
+class CanfdRadarEmulator:
+  """CarController side: the deferred radar disable and the radar look-alikes."""
+
+  def __init__(self):
+    self.radar_disable_counter = 0
+    self.radar_mux = 0
+    # stock RADAR_HUD_CANFD raises its CMBS bit only for a short burst after ACC engages, in 10 Hz hud ticks
+    self.radar_hud_pulse = 0
+    self.last_acc_enabled = False
+
+  def radar_disable(self, CAN, radar: CanfdRadarTracker, frame: int):
+    if radar.stock_acc_alive:
+      # Silenced from here rather than CarInterface.init(), and only once the relay is confirmed open: with the
+      # relay open the stock radar keeps feeding the brake module right up to the switchover, and the replacement
+      # stream starts within a few frames of radar silence, well inside the fault threshold. Retried every 0.5 s.
+      if not radar.relay_open:
+        return []
+      sends = []
+      if self.radar_disable_counter % 50 == 0:
+        sends.append((RADAR_DIAG_ADDR, RADAR_EXT_DIAG_SESSION, CAN.pt))
+      elif self.radar_disable_counter % 50 == 5:
+        sends.append((RADAR_DIAG_ADDR, RADAR_COM_CONT_DISABLE, CAN.pt))
+      self.radar_disable_counter += 1
+      return sends
+    if frame % 10 == 0:
+      # tester present, no response: keeps the radar disabled
+      return [make_tester_present_msg(RADAR_DIAG_ADDR, CAN.pt, suppress_response=True)]
+    return []
+
+  def _advance_mux(self):
+    # Cycle through the stock radar's banks 1-10, 17-26, 33-42, 49-58, one step per transmitted frame so the sweep
+    # stays contiguous even when a tick is missed
+    if self.radar_mux >= 58:
+      self.radar_mux = 1
+    elif self.radar_mux == 10:
+      self.radar_mux = 17
+    elif self.radar_mux == 26:
+      self.radar_mux = 33
+    elif self.radar_mux == 42:
+      self.radar_mux = 49
+    else:
+      self.radar_mux += 1
+
+  def look_alikes(self, packer, CAN, enabled: bool, radar: CanfdRadarTracker):
+    """Radar messages the brake module, the camera (behind the relay) and the dash expect. Each is packed exactly
+    once so the counter/checksum advance once per cycle, then mirrored onto the powertrain and camera buses
+    (openpilot's own TX is not forwarded across the open relay). While the stock radar still transmits, it authors
+    all of these itself."""
+    if radar.stock_acc_alive:
+      return []
+    if enabled and not self.last_acc_enabled:
+      self.radar_hud_pulse = 30  # ~3 s at 10 Hz, matching the stock 2-6 s engage burst
+    self.last_acc_enabled = enabled
+
+    msgs = []
+    if radar.hud_tick:
+      msgs.append(hondacan.create_radar_hud_canfd(packer, CAN.pt, enabled, self.radar_hud_pulse > 0))
+      self.radar_hud_pulse = max(0, self.radar_hud_pulse - 1)
+    if radar.supp_tick:
+      msgs.append(hondacan.create_canfd_supplemental(packer, CAN.pt))
+    if radar.radar_50hz_tick:
+      self._advance_mux()
+      msgs.extend(create_canfd_50hz_radar_messages(packer, CAN.pt, self.radar_mux))
+    if radar.radar_5hz_tick:
+      msgs.extend(hondacan.create_canfd_5hz_radar_messages(packer, CAN.pt, radar.radar_ref_counter, IDLE_LANE_PATH_LENGTH))
+
+    sends = []
+    for addr, dat, _ in msgs:
+      sends.append((addr, dat, CAN.pt))
+      sends.append((addr, dat, CAN.camera))
+    return sends
+
+
+def _lane_path_offsets(radar_mux):
+  # The stock radar's empty path: within each MUX bank the first point has all four offsets valid (0), the second
+  # the first two, and the rest none, i.e. IDLE_LANE_PATH_LENGTH valid points.
+  pos = next((radar_mux - start for start in RADAR_MUX_BANK_STARTS if start <= radar_mux <= start + 9), 0)
+  if pos == 0:
+    return (0, 0, 0, 0)
+  if pos == 1:
+    return (0, 0, PATH_OFFSET_INVALID, PATH_OFFSET_INVALID)
+  return (PATH_OFFSET_INVALID,) * 4
+
+
+def create_canfd_50hz_radar_messages(packer, bus, radar_mux):
+  offsets = _lane_path_offsets(radar_mux)
+  lane_path_values = {
+    'MUX': radar_mux,
+    'PATH_OFFSET_1': offsets[0],
+    'PATH_OFFSET_2': offsets[1],
+    'PATH_OFFSET_3': offsets[2],
+    'PATH_OFFSET_4': offsets[3],
+  }
+  # Empty-object-slot sentinel the stock radar transmits (no lead/object): max distances, CAR_TYPE=-1.
+  hud_objects_values = {
+    'MUX': radar_mux,
+    'OBJECT_ID': 0,
+    'IS_LEAD_CAR': 0,
+    'CAR_TYPE': -1,
+    'ROTATION': -128,
+    'LONG_DIST': 196.9,
+    'LAT_DIST': 204.7,
+  }
+  return [packer.make_can_msg('LANE_PATH', bus, lane_path_values),
+          packer.make_can_msg('HUD_OBJECTS', bus, hud_objects_values)]
+
+
+def get_wind_brake_mps2(v_ego: float) -> float:
+  return float(np.interp(v_ego, [0.0, 13.4, 22.4, 31.3, 40.2], [0.000, 0.049, 0.136, 0.267, 0.441]))
+
+
+class CanfdBoschLongitudinal:
+  """Bosch gas/brake split for the Accord 11G, as in the source's Bosch path.
+
+  Same interface as BoschLongitudinal (observe_orientation, update, set_factors, bosch_gas_factor,
+  bosch_wind_factor), so StarPilot's BoschLearningParams persists the gas and wind factors."""
+
+  GAS_LEARN_SPEED = 50.0
+  WIND_LEARN_SPEED = 1000.0
+
+  def __init__(self, cp, params):
+    if not qualified(cp):
+      raise ValueError("Honda CAN FD longitudinal requires its admitted Accord 11G profile")
+    self.CP = cp
+    self.params = params
+    self.pitch = 0.0
+    self.accel = 0.0
+    self.gas = 0.0
+    self.last_gas = 0.0
+    self.last_applied_brake = 0.0
+    self.stop_ramp_free = False  # the driver just had the car: the next stop isn't held to the slow stopping ramp
+    self.gas_alpha = 0.0
+    # Low-speed extra brake: integrates the decel shortfall while asking to slow below 3 m/s
+    self.brake_pid = PIDController(k_p=0.0, k_i=1.0, pos_limit=0.0, neg_limit=-2.0, rate=50)
+    self.set_factors(1.0, 1.0)
+
+  def set_factors(self, gas, wind):
+    self.bosch_gas_factor = float(gas) if math.isfinite(gas) and 0.01 <= gas <= 3.0 else 1.0
+    self.bosch_wind_factor = float(wind) if math.isfinite(wind) and 0.1 <= wind <= 3.0 else 1.0
+    self.wind_factor_before_brake = self.bosch_wind_factor
+    self.gas_factor_before_gasmax = self.bosch_gas_factor
+    self.wind_factor_before_gasmax = self.bosch_wind_factor
+
+  def observe_orientation(self, orientation):
+    if len(orientation) == 3 and math.isfinite(orientation[1]):
+      self.pitch = orientation[1]
+
+  def update(self, CC, CS, accel):
+    """50 Hz. Returns (accel command, gas command, gas pedal force, braking)."""
+    actuators = CC.actuators
+    v_ego, a_ego = CS.out.vEgo, CS.out.aEgo
+    hill_brake = math.sin(self.pitch) * ACCELERATION_DUE_TO_GRAVITY
+    wind_brake = get_wind_brake_mps2(v_ego)
+
+    if CS.out.gasPressed or not CC.longActive:
+      # The driver has the car: the asked accel reads 0 while the driver speeds up, so the low-speed brake helper
+      # would keep adding brake (error 0 - aEgo) for the whole press and land all of it at once on release. Nothing
+      # builds up while overridden, and the stop after it isn't held to the slow stopping ramp below.
+      self.brake_pid.reset()
+      target_accel = accel
+      self.stop_ramp_free = True
+    elif accel < 1e-3 and v_ego < 3.0 and not (-1e-3 < v_ego < 1e-3):
+      brake_addon = self.brake_pid.update(error=accel - a_ego, speed=v_ego)
+      target_accel = min(accel, accel + brake_addon)
+    else:
+      if self.brake_pid.i < 0.0:
+        self.brake_pid.i = min(0.0, self.brake_pid.i + 0.02)  # release 1 m/s^2/s at 50 Hz
+      else:
+        self.brake_pid.reset()
+      target_accel = min(accel, accel + self.brake_pid.i)
+    if v_ego < 1e-3:
+      self.stop_ramp_free = False
+    if actuators.longControlState == LongCtrlState.stopping and not self.stop_ramp_free:
+      # the old stoppingDecelRate of 0.1 m/s^2/s at 50 Hz
+      target_accel = max(target_accel, self.last_applied_brake - 0.002)
+    self.last_applied_brake = target_accel
+    self.accel = float(np.clip(target_accel, self.params.BOSCH_ACCEL_MIN, ACCEL_MAX_TAKEOFF))
+    gas_pedal_force = target_accel + wind_brake * self.bosch_wind_factor + hill_brake + self.gas_alpha
+
+    # live-learn the gas pedal while openpilot controls gas
+    if actuators.longControlState == LongCtrlState.pid and not CS.out.gasPressed:
+      gas_error = accel - a_ego
+      if gas_error != 0.0 and gas_pedal_force > 0:
+        self.bosch_gas_factor = float(np.clip(self.bosch_gas_factor + gas_error / self.GAS_LEARN_SPEED * gas_pedal_force, 0.01, 3.0))
+      if (-0.5 < gas_pedal_force - self.gas_alpha < 0.1) and v_ego > 1.0:
+        self.gas_alpha = float(np.clip(self.gas_alpha + gas_error / self.GAS_LEARN_SPEED / 10.0, 0.0, 0.4))
+      if gas_error != 0.0 and not CS.out.brakePressed and v_ego > 0.0:
+        wind_adjust = 1 + wind_brake / self.WIND_LEARN_SPEED
+        self.bosch_wind_factor = float(np.clip(self.bosch_wind_factor * (wind_adjust if gas_error > 0 else 1.0 / wind_adjust), 0.1, 3.0))
+      if gas_pedal_force <= 0.0:  # don't reduce the wind factor while braking, allow increases
+        self.bosch_wind_factor = max(self.bosch_wind_factor, self.wind_factor_before_brake)
+      else:
+        self.wind_factor_before_brake = self.bosch_wind_factor
+      if gas_pedal_force >= self.params.BOSCH_ACCEL_MAX:  # don't increase either factor at accel max, allow decreases
+        self.bosch_gas_factor = min(self.bosch_gas_factor, self.gas_factor_before_gasmax)
+        self.bosch_wind_factor = min(self.bosch_wind_factor, self.wind_factor_before_gasmax)
+      else:
+        self.gas_factor_before_gasmax = self.bosch_gas_factor
+        self.wind_factor_before_gasmax = self.bosch_wind_factor
+
+    # Near a stop a negative target must never become a gas request: the hill and learned gas_alpha offsets
+    # (~0.27 each on the Accord 11G) can outweigh a gentle planner decel at crawl speed, dropping BRAKE_REQUEST
+    # and sending gas, and the car surges ~0.5 m/s^2 and stops twice. Applied after the learners.
+    if target_accel < 0.0 and v_ego < 3.0:
+      gas_pedal_force = min(gas_pedal_force, -1e-3)
+    self.gas = float(np.interp(gas_pedal_force * self.bosch_gas_factor,
+                               [0, self.params.BOSCH_GAS_LOOKUP_BP[1]], self.params.BOSCH_GAS_LOOKUP_V))
+
+    # limit the gas ramp to 60 units per frame, as stock; higher sometimes makes the powertrain ignore gas
+    self.gas = min(self.gas, max(60.0, self.last_gas + 60.0))
+    self.last_gas = self.gas
+    return self.accel, self.gas, gas_pedal_force, gas_pedal_force < 0.0
