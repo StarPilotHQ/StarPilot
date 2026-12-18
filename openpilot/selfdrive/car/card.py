@@ -1536,7 +1536,7 @@ class Car(VehicleKeepalive):
     self.volt_cc_now_mono_ns = now_ns
     return True
 
-  def volt_cc_plan_adjustment(self, after_ns: int) -> bool:
+  def volt_cc_plan_adjustment(self, after_ns: int, CS, curve_ceiling) -> bool:
     sm = self.sm
     name = 'longitudinalPlan'
     if not sm.seen.get(name, False) or not sm.alive[name] or not sm.valid[name]:
@@ -1548,7 +1548,14 @@ class Car(VehicleKeepalive):
     if now_ns - source_ns > 150_000_000:
       return False
     plan = sm[name]
-    return bool(plan.shouldStop or str(plan.longitudinalPlanSource) in ('lead0', 'lead1', 'lead2', 'e2e'))
+    source = str(plan.longitudinalPlanSource)
+    if source == 'e2e' and not (plan.hasLead or plan.shouldStop or plan.fcw) and plan.allowThrottle and curve_ceiling is None:
+      # E2E can own a steady cruise. Don't let a negative controller correction
+      # step SET below MAX when the plan loses less than 1 km/h over 2.5 s.
+      if (0. < CS.vCruise < 255. and 0. <= CS.vCruise - CS.vEgo * CV.MS_TO_KPH <= 2. * CV.MPH_TO_KPH and
+          plan.aTarget > -CV.KPH_TO_MS / 2.5):
+        return False
+    return bool(plan.shouldStop or source in ('lead0', 'lead1', 'lead2', 'e2e'))
 
   def volt_cc_curve_ceiling(self, after_ns: int):
     sm = self.sm
@@ -1619,8 +1626,8 @@ class Car(VehicleKeepalive):
         if getattr(self, 'slc_control_enabled', False) else None)
       if getattr(self.CI.CC, 'volt_cc_long', False):
         controller = self.CI.CC
-        controller.volt_cc_adjustment_active = self.volt_cc_plan_adjustment(after_ns)
         curve_ceiling = self.volt_cc_curve_ceiling(after_ns)
+        controller.volt_cc_adjustment_active = self.volt_cc_plan_adjustment(after_ns, CS, curve_ceiling)
         if curve_ceiling is not None:
           slc_ceiling = controller.volt_cc_speed_ceiling_mps
           controller.volt_cc_speed_ceiling_mps = curve_ceiling if slc_ceiling is None else min(slc_ceiling, curve_ceiling)
