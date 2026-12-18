@@ -334,6 +334,8 @@ class CarState(CarStateBase):
     if not hybrid and is_volt_longitudinal(self.CP):
       # Observe only actual resume/driver sources, using the finalized brake owner.
       alternate = alternate_gateway_brake or (
+        self.camera_pedal_profile is not None and self.camera_pedal_profile.topology == "ascm" and
+        self.camera_pedal_profile.brake_source == BrakeSource.F1) or (
         volt_camera_removed and bool(self.CP.flags & GMFlags.NO_ACCELERATOR_POS_MSG))
       c9 = self.CP.networkLocation == NetworkLocation.fwdCamera and not (
         control_word & (GMSafetyFlags.ASCM_INTERCEPT | GMSafetyFlags.SDGM) and
@@ -595,7 +597,7 @@ class CarState(CarStateBase):
     # This exact interceptor owner drives through pedal/regen; friction is secondary.
     # Retain the ECU bit for controller withdrawal and never hide a stock ACC fault.
     secondary_only = self.bolt_acc_pedal_secondary_friction and acc_state == AccState.OFF
-    ret.accFaulted = self.volt_ascm_pedal_reversed or acc_state == AccState.FAULTED or (friction_unavailable and not secondary_only)
+    ret.accFaulted = acc_state == AccState.FAULTED or (friction_unavailable and not secondary_only)
 
     ret.cruiseState.enabled = pt_cp.vl["AcceleratorPedal2"]["CruiseState"] != AccState.OFF
     if volt_camera_removed:

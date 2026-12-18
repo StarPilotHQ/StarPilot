@@ -633,12 +633,12 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
       self.assertEqual([(addr, data, 2 if addr == 0x315 and legacy_brake_bus else bus) for addr, data, bus in original], candidate)
       self.assertTrue(any(addr == 0x315 for addr, _, _ in candidate))
 
-  def test_ascm_reversed_pedal_tracks_block_resume_until_restart(self):
+  def test_ascm_reversed_pedal_tracks_do_not_fault_acc(self):
     from opendbc.car.gm.gmcan import pedal_crc
 
     for be in (False, True):
       ci = CarInterface(volt_ascm_pedal_params(be=be))
-      for counter, (first, second, corrupt, fault, pressed) in enumerate((
+      for counter, (first, second, corrupt, reversed_tracks, pressed) in enumerate((
         (592, 305, False, False, False),
         (305, 592, True, False, False),
         (305, 592, False, True, False),
@@ -648,7 +648,8 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         data = first.to_bytes(2, 'big') + second.to_bytes(2, 'big') + bytes([counter])
         data += bytes([pedal_crc(data) ^ int(corrupt)])
         ci.update([(1_000_000_000 + counter * 10_000_000, [(0x201, data, 0)])])
-        self.assertEqual(ci.CS.out.accFaulted, fault)
+        self.assertEqual(ci.CS.volt_ascm_pedal_reversed, reversed_tracks)
+        self.assertFalse(ci.CS.out.accFaulted)
         self.assertEqual(ci.CS.out.gasPressed, pressed)
 
   def test_f1_interceptor_keeps_acc_state_separate_from_actuation(self):
@@ -671,7 +672,10 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
       state.cruiseState.available = True
       command = structs.CarControl(enabled=True, longActive=True)
       command.actuators.accel = .5
-      for scenario in ('override', 'launch', 'brake', 'regen', 'fault', 'stale', 'disabled'):
+      for scenario in ('override', 'launch', 'brake', 'regen', 'fault', 'stale', 'disabled', 'sng', 'stale_plan', 'manual_resume'):
+        cs.volt_ascm_pedal_reversed = scenario in ('sng', 'stale_plan', 'manual_resume')
+        ci.CC.volt_sng = scenario != 'manual_resume'
+        ci.CC.volt_sng_plan_input = SimpleNamespace(update=lambda now, current=scenario != 'stale_plan': current)
         state.gasPressed = scenario == 'override'
         state.brakePressed = scenario == 'brake'
         state.regenBraking = scenario == 'regen'
@@ -685,8 +689,9 @@ class TestVoltCameraLaunchCurrentSchema(unittest.TestCase):
         ci.CC.frame = 0
         _, sends = ci.apply(command.as_reader(), now)
         frames = {a: data for a, data, _ in sends}
-        self.assertEqual(bool(frames[0x2CB][0] & 1), legacy and scenario in ('override', 'launch'), scenario)
-        self.assertEqual(bool(frames[0x370][2] & 0x80), scenario == 'launch' or legacy and scenario == 'override')
+        expected_acc = scenario in ('stale_plan', 'manual_resume') or (legacy and scenario in ('override', 'launch'))
+        self.assertEqual(bool(frames[0x2CB][0] & 1), expected_acc, scenario)
+        self.assertEqual(bool(frames[0x370][2] & 0x80), scenario in ('launch', 'sng', 'stale_plan', 'manual_resume') or legacy and scenario == 'override')
         self.assertEqual(frames[0x200], gmcan.create_pedal_command(ci.CC.packer_pt, 18 / 255 if scenario == 'launch' else 0, 0)[1])
         self.assertEqual(ci.CC.apply_gas, ci.CC.params.INACTIVE_REGEN)
         self.assertEqual(ci.CC.apply_brake, 0)

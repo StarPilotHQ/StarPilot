@@ -1116,6 +1116,7 @@ class CarController(CarControllerBase):
             self.apply_brake = max(self.apply_brake, one_pedal_brake)
 
         camera_pedal = 0.
+        launch_requested = False
         interceptor_resume = self.camera_pedal_profile is not None and self.volt_ascm_camera_brake
         if self.camera_pedal_profile is not None:
           sources = CS.camera_pedal_sources
@@ -1129,7 +1130,7 @@ class CarController(CarControllerBase):
           ready = status_ready and not CS.out.gasPressed
           if not interceptor_resume:
             status_ready = ready
-          launch = (ready and CC.enabled and CC.longActive and CC.cruiseControl.resume and
+          launch_requested = (ready and CC.enabled and CC.longActive and CC.cruiseControl.resume and
                     self.apply_gas > self.params.INACTIVE_REGEN and
                     CS.out.cruiseState.standstill and
                     (not self.camera_pedal_profile.volt or CS.out.standstill or
@@ -1139,10 +1140,13 @@ class CarController(CarControllerBase):
                     all(math.isfinite(speed) and 0 <= speed <=
                       (231 if self.camera_pedal_profile.volt and self.longitudinal_maneuver_mode else 34) * .0311
                       for speed in CS.camera_pedal_rear))
+          # Use Volt stop-and-go for an incompatible interceptor. Keep the
+          # launch cycle neutral on both buses so ACC gas cannot replace the pulse.
+          launch = launch_requested and not CS.volt_ascm_pedal_reversed
           if launch:
             camera_pedal = (float(np.interp(actuators.accel, [0., 1., 2.], [18. / 255., .11, .16]))
                             if self.camera_pedal_profile.volt and self.longitudinal_maneuver_mode else 18. / 255.)
-          if not ready or launch:
+          if not ready or launch_requested:
             self.apply_gas, self.apply_brake = self.params.INACTIVE_REGEN, 0
           if not launch:
             can_sends.append(gmcan.create_pedal_command(self.packer_pt, 0., idx))
@@ -1156,9 +1160,11 @@ class CarController(CarControllerBase):
         # The F1 ASCM interceptor supplies the launch pulse. Also dropping ACC here
         # takes the ECU out of standstill before Panda can accept the pulse.
         # Driver override keeps the ACC state only; all actuator demands stay neutral.
-        acc_engaged = CC.enabled and (interceptor_resume or not volt_sng_release(
-          self.CP, self.volt_sng, CC, CS, now_nanos,
-          plan_current=self.volt_sng_plan_input.update(now_nanos) if self.volt_sng and self.volt_sng_plan_input is not None else False))
+        acc_engaged = CC.enabled
+        if CC.enabled and (not interceptor_resume or CS.volt_ascm_pedal_reversed):
+          plan_current = self.volt_sng and self.volt_sng_plan_input is not None and self.volt_sng_plan_input.update(now_nanos)
+          if not interceptor_resume or launch_requested:
+            acc_engaged = not volt_sng_release(self.CP, self.volt_sng, CC, CS, now_nanos, plan_current=plan_current)
         if self.camera_pedal_profile is not None and not status_ready:
           acc_engaged = False
         if is_volt_sdgm_accepted_envelope(self.CP):
