@@ -1,7 +1,8 @@
 import unittest
 
 from opendbc.car import gen_empty_fingerprint
-from opendbc.car.ford.carcontroller import (LIGHTNING_REENGAGE_MAX_S, LIGHTNING_STOP_APPLY_JERK, LIGHTNING_STOP_CREEP_DECEL, LIGHTNING_STOP_CREEP_MAX_M,
+from opendbc.car.ford.carcontroller import (LIGHTNING_REENGAGE_MAX_S, LIGHTNING_REENGAGE_STOPPING_S, LIGHTNING_STOP_APPLY_JERK, LIGHTNING_STOP_CREEP_DECEL,
+                                           LIGHTNING_STOP_CREEP_MAX_M,
                                            LIGHTNING_STOP_CREEP_RELEASE_JERK, LIGHTNING_STOP_FINISH, LIGHTNING_STOP_HANDOVER_MAX_DECEL,
                                            LIGHTNING_STOP_HANDOVER_SPEED, LIGHTNING_STOP_REAPPLY_JERK, LIGHTNING_STOP_SETTLE_SPEED,
                                            LIGHTNING_STOP_TAPER_SPEED, CarController, LightningReengageCap, LightningStopProfile)
@@ -161,10 +162,22 @@ class TestLightningReengageCap(unittest.TestCase):
     self.assertEqual(outs[-1], -.46)
 
   def test_stopping_and_standstill_hand_back_to_the_stop_logic(self):
-    for kwargs in ({"stopping": True}, {"standstill": True}):
-      cap = self.engage()
-      self.assertEqual(self.run_cap(cap, -.46, .9, **kwargs), -.46)
-      self.assertEqual(self.run_cap(cap, -.46, .9), -.46)
+    cap = self.engage()
+    outs = [self.run_cap(cap, -.46, .4, stopping=True) for _ in range(int(LIGHTNING_REENGAGE_STOPPING_S / DT) + 2)]
+    self.assertEqual(outs[-1], -.46)
+    self.assertEqual(self.run_cap(cap, -.46, .4), -.46)
+    cap = self.engage()
+    self.assertEqual(self.run_cap(cap, -.46, .9, standstill=True), -.46)
+    self.assertEqual(self.run_cap(cap, -.46, .9), -.46)
+
+  def test_stopping_left_over_from_the_last_stop_does_not_cancel(self):
+    for active_first in (False, True):
+      cap = self.engage(.7)
+      if active_first:
+        self.run_cap(cap, -.03, .7)
+      for _ in range(int(.2 / DT)):
+        self.run_cap(cap, -.12, .7, stopping=True)
+      self.assertEqual(self.run_cap(cap, -.41, .73), -LIGHTNING_STOP_CREEP_DECEL)
 
   def test_continuous_engagement_never_arms(self):
     cap = LightningReengageCap()
