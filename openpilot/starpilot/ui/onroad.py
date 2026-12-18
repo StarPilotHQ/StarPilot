@@ -46,7 +46,6 @@ from openpilot.starpilot.ui.onroad_torque import TorqueBarWidget
 from openpilot.starpilot.ui.onroad_navigation import NavigationCard
 from openpilot.starpilot.ui.onroad_navigation_favorites import NavigationFavorites
 from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile
-from openpilot.starpilot.conditional_mode.policy import ModeChoice
 
 
 CameraLayer = Callable[[rl.Rectangle, OnroadState], None]
@@ -73,16 +72,15 @@ def driving_mode_description(state: OnroadState) -> str:
   if state.lateral_active and state.switchback_mode:
     return "Switchback Mode"
   if state.longitudinal_active:
+    if state.e2e_slowdown is not None or stop_active(state) or active_curve_curvature(state) is not None:
+      return "Slowing Down"
     if state.traffic_mode:
       return "Traffic Mode"
-    mode = state.conditional_effective
-    experimental = (mode.effective_experimental if mode is not None else
-                    state.experimental_enabled and state.conditional_configured in (None, ModeChoice.STOCK))
-    if experimental and state.e2e_slowdown is not None:
-      return f"E2E · {state.e2e_slowdown}"
     if boost_displayed(state):
-      return "E2E · Boost"
-    return "ACC - End to End" if experimental else "ACC - Chill" if mode is not None else "ACC"
+      return "Boosting"
+    if state.conditional_effective is not None and state.conditional_effective.effective_experimental:
+      return "Slowing Down"
+    return "Cruising" if state.lateral_active else "Speed Control Only"
   if state.lateral_active:
     return "Always On Lateral"
   if state.aol_latched and state.aol_armed_at_stop:
@@ -288,9 +286,16 @@ class OnroadView:
       return
     width, height = widget_size(state.customization, profile, MODE_WIDGET)
     x, y = position["x"] + center_shift, position["y"]
+    if profile == Profile.LARGE and (position["x"], y) == (640, 74):
+      if state.customization.get("centerSpeedDisplay") or not state.horizon_layout:
+        y = 344
+    elif profile == Profile.COMPACT and (x, y) == (154, 6) and self.rail_motion and self.rail_motion.floating:
+      # Follow the sign's eased motion without the sidebar overshoot.
+      x += 30 * self.rail_motion.pair / 64
+    left = x
     if slc_action_occludes(profile, state, (x, y, x + width, y + height)):
       return
-    size = 40 if profile == Profile.LARGE else 18
+    size = 64 if profile == Profile.LARGE else 18
     role = FontRole.SEMI_BOLD
     lines = [""]
     for word in driving_mode_description(state).split():
@@ -300,12 +305,12 @@ class OnroadView:
       else:
         lines[-1] = candidate
     line_height = self.fonts.measure(lines[0], role, size).height * 1.2
-    top = position["y"] + (height - len(lines) * line_height) / 2
+    top = y + (height - len(lines) * line_height) / 2
     color = rl.Color(*rgba(state.customization, "text", profile, MODE_WIDGET))
     shadow = rl.Color(0, 0, 0, min(color.a, 170))
     shadow_offset = 2 if profile == Profile.LARGE else 1
     for index, text in enumerate(lines):
-      x = position["x"] + center_shift + (width - self.fonts.measure(text, role, size).width) / 2
+      x = left + (width - self.fonts.measure(text, role, size).width) / 2
       ink_top, ink_bottom = self.fonts.vertical_ink(text, role, size)
       y = top + index * line_height + (line_height - ink_bottom + ink_top) / 2 - ink_top
       self.fonts.draw(text, role, size, x + shadow_offset, y + shadow_offset, shadow)

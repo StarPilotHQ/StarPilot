@@ -33,7 +33,7 @@ export function previewScene(scene) {
   const experimental = scene === "experimental" || Boolean(slowdown)
   return { lateral, longitudinal, experimental,
     border: off ? "#122839" : scene === "slc_pedal" ? "#919b95" : slowdown ? "#da6f25" : !longitudinal ? "#0abab5" : !lateral ? "#ff69b4" : "#167f40",
-    mode: off ? "Disengaged" : scene === "slc_pedal" ? "ACC - Override" : !longitudinal ? "Always On Lateral" : slowdown ? `E2E · ${slowdown}` : experimental ? "ACC - End to End" : "ACC - Chill" }
+    mode: off ? "Disengaged" : scene === "slc_pedal" ? "ACC - Override" : !longitudinal ? "Always On Lateral" : slowdown ? "Slowing Down" : !lateral ? "Speed Control Only" : "Cruising" }
 }
 
 export function sceneHidesWidget(scene, profile, id, layout = {}, widgets = {}, sprites = {}) {

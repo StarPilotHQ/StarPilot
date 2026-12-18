@@ -205,6 +205,7 @@ export const LayoutWidgetPreview = {
     roadNameSize() { return Math.max(18, Math.min(this.widget.width, this.widget.height) * .075) },
     sheet() {
       if (this.art?.url || this.profile !== 'compact') return this.art
+      if (this.widget.kind === 'driving_mode_descriptions') return undefined
       return sheets[this.scene] || (this.scene === 'general' ? sheets.engaged : undefined)
     },
     sprite() { return this.sheet?.url && previewSprite(this.widget, this.sheet.sprites?.sprites?.[this.widget.id]) },
@@ -213,9 +214,8 @@ export const LayoutWidgetPreview = {
     unidenSignal: signalColor,
     withAlpha,
     modeLines(scene, profile) {
-      const { mode, experimental } = previewScene(scene), aol = scene === "aol"
-      if (profile === "compact" && (aol || experimental)) return aol ? ["Always On", "Lateral"] : ["ACC -", "End to End"]
-      return [mode]
+      const { mode } = previewScene(scene)
+      return profile === "compact" && mode === "Speed Control Only" ? ["Speed Control", "Only"] : [mode]
     },
     pending(scene) { return scene === "general" || scene === "slc_pending" },
   },
@@ -231,7 +231,7 @@ export const LayoutWidgetPreview = {
       <g v-else-if="!native" data-preview-source="sketch">
       <template v-if="widget.kind === 'driving_mode_descriptions'">
         <text :x="widget.width / 2" :y="widget.height / 2" text-anchor="middle" dominant-baseline="middle"
-          :font-size="profile === 'large' ? 48 : 21" font-weight="600" style="filter: drop-shadow(2px 2px 1px #000000aa)">
+          :font-size="profile === 'large' ? 64 : 18" font-weight="600" style="filter: drop-shadow(2px 2px 1px #000000aa)">
           <tspan v-for="(line, index) in modeLines(scene, profile)" :key="index" :x="widget.width / 2"
             :y="widget.height / 2 + (index - (modeLines(scene, profile).length - 1) / 2) * 25">{{ line }}</tspan>
         </text>
@@ -257,7 +257,7 @@ export const LayoutWidgetPreview = {
       </g>
       <template v-else-if="widget.kind === 'clock'">
         <text :x="widget.width / 2" :y="widget.height / 2" text-anchor="middle" dominant-baseline="middle"
-          :font-size="profile === 'large' ? 48 : 21" font-weight="600"
+          :font-size="profile === 'large' ? 64 : 18" font-weight="600"
           style="filter: drop-shadow(2px 2px 1px #000000aa)">{{ clock24Hour ? '18:00' : '12:00 PM' }}</text>
       </template>
       <g v-else-if="widget.kind === 'now_playing' && widget.size === 'big'">

@@ -232,7 +232,7 @@ def test_large_traffic_display_requires_stable_recovery_after_profile_loss():
   for ms in range(50, 2050, 50):
     shown = frame(ms, lost if ms % 100 else active)
     assert shown.traffic_display == lost
-    assert driving_mode_description(shown) == 'E2E · Stopping'
+    assert driving_mode_description(shown) == 'Slowing Down'
   assert frame(2950, active).traffic_mode
   for display in (None, TrafficDisplay('paused', 'TRAFFIC PAUSED'), TrafficDisplay('off', 'TRAFFIC OFF')):
     frame(3000, lost)
