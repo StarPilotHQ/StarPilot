@@ -3,7 +3,6 @@ import pytest
 
 from opendbc.can import CANPacker, CANParser
 from opendbc.car import Bus, gen_empty_fingerprint, structs
-from opendbc.car.honda import canfd_longitudinal
 from opendbc.car.honda.canfd_longitudinal import (CanfdBoschLongitudinal, CanfdRadarTracker, RADAR_COM_CONT_DISABLE,
                                                   RADAR_DIAG_ADDR, RADAR_EXT_DIAG_SESSION, qualified)
 from opendbc.car.honda.interface import CarInterface
@@ -205,7 +204,7 @@ def test_longitudinal_gas_ramp_and_limits():
   assert gases[0] <= 60.0
   assert all(b - a <= 60.0 for a, b in zip(gases, gases[1:], strict=False))
   accel = lon.update(_cc(10.0), _CS(10.0), 10.0)[0]
-  assert accel == pytest.approx(canfd_longitudinal.ACCEL_MAX_TAKEOFF)
+  assert accel == pytest.approx(params.BOSCH_ACCEL_MAX)
   accel = lon.update(_cc(-10.0), _CS(10.0), -10.0)[0]
   assert accel == pytest.approx(params.BOSCH_ACCEL_MIN)
 
