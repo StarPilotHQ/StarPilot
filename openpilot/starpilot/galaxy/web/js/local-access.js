@@ -2,6 +2,7 @@ import { PollTimer, connectionError } from "./polling.js"
 import { requestJson } from "./startup.js"
 import { downloadCaptureZip } from "./log-help.js"
 import { reactive } from "../vendor/vue/vue.esm-browser.js"
+import { brandPreference } from "./brand.js"
 import { GxNotice } from "./notice.js"
 
 export function validLocalAccess(value) {
@@ -97,7 +98,7 @@ export const LocalAccess = {
   setup(props) {
     const state = reactive({ loading: false, data: null, error: "" })
     const feed = new LocalAccessFeed({ publish: update => Object.assign(state, update), onUnauthorized: props.onUnauthorized })
-    return { state, feed }
+    return { state, feed, brand: brandPreference }
   },
   mounted() { this.feed.start(this.mode) },
   watch: { mode(value) { this.feed.start(value) } },
@@ -106,7 +107,8 @@ export const LocalAccess = {
     <div class="gx-section__header"><i class="bi bi-router" aria-hidden="true"></i><span class="gx-section__title">Local access</span></div>
     <GxNotice v-if="state.error" tone="danger">{{ state.error }}</GxNotice>
     <template v-else-if="state.data?.available">
-      <p>Connect your phone to the Galaxy hotspot or the same network as your comma, then open an address below. No Internet or Galaxy password needed.</p>
+      <p v-if="!brand.isAviator">Connect your phone to the Galaxy hotspot or the same network as your comma, then open an address below. No Internet or Galaxy password needed.</p>
+      <p v-else>Connect your phone to the {{ brand.current.appName }} hotspot or the same network as your comma, then open an address below. No Internet or {{ brand.current.appName }} password needed.</p>
       <ul class="gx-stack"><li v-if="state.data.name"><a :href="state.data.name" target="_blank" rel="noopener" class="gx-btn gx-btn--tonal gx-wrap">This comma · {{ state.data.name }}</a></li><li v-for="address in state.data.addresses" :key="address.interface + address.url"><a :href="address.url" target="_blank" rel="noopener" class="gx-btn gx-btn--tonal gx-wrap">{{ address.label }} · {{ address.url }}</a></li></ul>
       <p v-if="state.data.name" class="gx-note">The first comma on a network is galaxy.local; the next ones become galaxy-2.local, galaxy-3.local, and so on.</p>
       <p class="gx-note">Use the full http:// address and bookmark it. Allow local-network access if prompted. Your Firestar Link uses Internet instead.</p>
