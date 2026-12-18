@@ -206,6 +206,28 @@ export class LogStageClient {
 }
 
 export async function captureZip(kind, { fetcher = (...args) => fetch(...args), unauthorized = () => {}, request = {} } = {}) {
+  if (kind === "starport") {
+    const response = await fetcher(BUNDLE_URL, {
+      signal: request.signal, cache: "no-store", credentials: "same-origin", redirect: "error",
+    })
+    if (response.status === 401) {
+      unauthorized()
+      return null
+    }
+    if (response.status !== 200) {
+      throw new Error(`StarPort ZIP unavailable (HTTP ${response.status}). Check the comma connection and try again.`)
+    }
+    const blob = await response.blob()
+    // The device writes a ZIP with no archive comment. Reject a truncated transfer before sharing it.
+    const header = await blob.slice(0, 4).arrayBuffer()
+    const end = await blob.slice(-22).arrayBuffer()
+    if (blob.size < 26 || new DataView(header).getUint32(0) !== 0x504b0304 || new DataView(end).getUint32(0) !== 0x504b0506) {
+      throw new Error("Incomplete StarPort ZIP. Try again.")
+    }
+    const disposition = response.headers.get("content-disposition") || ""
+    const name = /filename="(starpilot-starport-logs-\d{8}-\d{6}\.zip)"/i.exec(disposition)
+    return { blob, filename: name?.[1] || "starpilot-starport-logs.zip" }
+  }
   const controller = kind === "controller"
   const endpoint = controller ? "./api/controllers/log/capture" : "./api/local-access/capture"
   try {
@@ -232,15 +254,18 @@ export async function captureZip(kind, { fetcher = (...args) => fetch(...args), 
 
 export async function downloadCaptureZip(kind, options = {}) {
   const result = await captureZip(kind, options)
-  if (!result) return false
+  if (!result || options.request?.signal?.aborted) return false
   const url = URL.createObjectURL(result.blob)
   const link = document.createElement("a")
   link.href = url
   link.download = result.filename
   document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
   return true
 }
 
@@ -270,7 +295,6 @@ export const LogHelp = {
   computed: {
     topics() { return LOG_TOPICS },
     currentTopic() { return LOG_TOPICS.find(item => item.id === this.selected) || LOG_TOPICS[0] },
-    bundleUrl() { return BUNDLE_URL },
     currentNote() { return this.notes[this.selected] || "" },
     canSend() {
       if (!this.currentNote.trim()) return false
@@ -324,6 +348,7 @@ export const LogHelp = {
       }
     },
     selected(next) {
+      this.zipSignal?.abort()
       this.zipError = ""
       this.stage.error = ""
       if (next !== "starport") this.starportFeed.stop()
@@ -354,7 +379,7 @@ export const LogHelp = {
       await this.stageClient.stage(payload)
     },
     async saveZip() {
-      if (this.zipBusy || this.selected === "starport") return
+      if (this.zipBusy || this.stage.state === "staging") return
       this.zipSignal?.abort()
       const controller = new AbortController()
       this.zipSignal = controller
@@ -363,7 +388,7 @@ export const LogHelp = {
       try {
         await downloadCaptureZip(this.selected, { unauthorized: this.unauthorized, request: { signal: controller.signal } })
       } catch (error) {
-        if (error?.name !== "AbortError") this.zipError = error?.message || "Could not prepare diagnostic ZIP."
+        if (!controller.signal.aborted && error?.name !== "AbortError") this.zipError = error?.message || "Could not prepare diagnostic ZIP."
       } finally {
         if (this.zipSignal === controller) {
           this.zipSignal = null
@@ -479,10 +504,7 @@ export const LogHelp = {
                 <span>{{ stage.state === 'staging' ? (stage.message || 'Uploading logs') + '…' : currentTopic.cta }}</span>
               </button>
               <template v-if="!bluetooth">
-                <a v-if="selected === 'starport'" class="gx-btn gx-btn--tonal" :href="bundleUrl" download>
-                  <i class="bi bi-download" aria-hidden="true"></i><span>Download ZIP instead</span>
-                </a>
-                <button v-else type="button" class="gx-btn gx-btn--tonal" :disabled="zipBusy || stage.state === 'staging'" @click="saveZip">
+                <button type="button" class="gx-btn gx-btn--tonal" :disabled="zipBusy || stage.state === 'staging'" @click="saveZip">
                   <i class="bi bi-download" aria-hidden="true"></i><span>{{ zipBusy ? 'Preparing ZIP…' : 'Download ZIP instead' }}</span>
                 </button>
               </template>

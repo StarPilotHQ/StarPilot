@@ -128,6 +128,54 @@ try {
   assert.equal(okController, true)
   assert.deepEqual(clicked, ["starpilot-connection-logs.zip", "starpilot-controller-logs.zip"])
 
+  const originalFetch = globalThis.fetch
+  const urls = []
+  const name = "starpilot-starport-logs-20261217-233100.zip"
+  const archive = Buffer.from("UEsDBBQAAAAAAJS8kV1H3dx5AgAAAAIAAAAKAAAAUkVQT1JULnR4dG9rUEsBAhQAFAAAAAAAlLyRXUfd3HkCAAAAAgAAAAoAAAAAAAAAAAAAAIABAAAAAFJFUE9SVC50eHRQSwUGAAAAAAEAAQA4AAAAKgAAAAAA", "base64")
+  const zip = () => new Response(archive, {
+    headers: { "Content-Disposition": `attachment; filename="${name}"`, "Content-Type": "application/zip" },
+  })
+  const page = () => ({ selected: "starport", stage: { state: "idle" }, saveZip: LogHelp.methods.saveZip })
+  try {
+    globalThis.document.createElement = () => ({ click() { urls.push(this.href); clicked.push(this.download) }, remove() {} })
+    let requests = 0
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, "./api/starport/logs/bundle")
+      assert.equal(options.cache, "no-store")
+      assert.equal(options.redirect, "error")
+      requests++
+      return zip()
+    }
+    const first = page()
+    await Promise.all([first.saveZip(), first.saveZip()])
+    assert.equal(requests, 1)
+    await first.saveZip()
+    await page().saveZip()
+    assert.equal(requests, 3)
+    assert.equal(new Set(urls).size, 3)
+    assert.deepEqual(clicked.slice(2), [name, name, name])
+    globalThis.fetch = async () => new Response("", { status: 502 })
+    await first.saveZip()
+    assert.match(first.zipError, /502/)
+    assert.equal(first.zipBusy, false)
+    globalThis.fetch = async () => new Response(archive.subarray(0, -10))
+    await first.saveZip()
+    assert.match(first.zipError, /Incomplete/)
+    globalThis.fetch = zip
+    const cancelled = first.saveZip()
+    first.zipSignal.abort()
+    await cancelled
+    assert.equal(urls.length, 3)
+    await first.saveZip()
+    assert.equal(urls.length, 4)
+    assert.equal(first.zipError, "")
+    let expired = false
+    await captureZip("starport", { fetcher: async () => new Response("", { status: 401 }), unauthorized: () => { expired = true } })
+    assert.ok(expired)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+
   await assert.rejects(
     () => captureZip("connection", { fetcher: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ schemaVersion: 1, zipBase64: btoa("not-a-zip-header-at-all-123456") }) }) }),
     /Invalid diagnostic capture/,
