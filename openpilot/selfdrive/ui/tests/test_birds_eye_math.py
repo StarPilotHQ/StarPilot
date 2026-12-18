@@ -1336,3 +1336,18 @@ def test_full_view_gap_clears_lead_after_filtering():
     assert y + 32 + LABEL_PAD < top or x + 70 + LABEL_PAD < left or x - LABEL_PAD > left + 20
     if top == 130:
       assert abs(x + 35 - left - 10) < 1
+
+
+def test_fixed_live_view_keeps_far_road_and_adjacent_lanes():
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer
+  view = BirdsEyeRenderer(text=object())
+  view.panel = False
+  rect = SimpleNamespace(x=0., y=0., width=960., height=480.)
+  camera, _ = view._views(rect, view.config)
+  assert camera.x_max == 300.
+  assert camera.sin_pitch == pytest.approx(math.sin(math.radians(12.5)))
+  points = np.array([[0., -5., 0.], [0., 5., 0.], [-3.1, 0., 0.], [300., 0., 0.]])
+  left, right, rear, far = bem.car_to_widget(points, rect, view=camera)
+  assert 0. < left[0] < right[0] < rect.width
+  assert .65 < rear[1] / rect.height < .9
+  assert abs(far[1]) < .01
