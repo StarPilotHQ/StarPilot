@@ -88,7 +88,7 @@ from openpilot.starpilot.system.starport.projection_slc_action import SlcActionR
 from openpilot.starpilot.controllers.mode_actions import ModeActionPublisher, producer_available, authority as mode_action_authority
 from openpilot.starpilot.favorites.actions import (BOOKMARK, CYCLE_PERSONALITY, INCREASE_SPEED, DECREASE_SPEED, SET_SPEED,
                                                   FORCE_COAST, PULSE_GLIDE, DISENGAGE, TOGGLE_AOL, TRAFFIC, SWITCHBACK, SCREEN_OFF,
-                                                  END_NAVIGATION, end_navigation_action, mapped_actions)
+                                                  END_NAVIGATION, end_navigation_action, mapped_actions, saved_navigation_actions)
 from openpilot.starpilot.favorites.state import FavoriteAction
 from openpilot.starpilot.ui.tesla_speed_actions import TeslaSpeedActions
 from openpilot.starpilot.favorites.layout_actions import layout_actions
@@ -399,6 +399,19 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
   def _favorite_actions(self):
     return self._resolve_favorite_actions()
 
+  def _navigation_owner(self):
+    if not hasattr(self, "_quick_select_navigation"):
+      from openpilot.starpilot.navigation.owner import NavigationOwner
+      self._quick_select_navigation = NavigationOwner()
+    return self._quick_select_navigation
+
+  def controller_button_actions(self):
+    def authorized():
+      return (getattr(ui_state, "replay_clock", None) is None and not getattr(ui_state, "projection_read_only", False) and
+              (self._favorite_authority() or self._mode == ShellMode.HOME and not ui_state.started and self.confirmed_offroad()))
+
+    return self._favorite_actions() | saved_navigation_actions(self._navigation_owner(), authorized)
+
   def _favorite_render_actions(self, keys):
     return self._resolve_favorite_actions(keys)
 
@@ -453,10 +466,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       return self._favorite_authority() and not getattr(ui_state, "projection_read_only", False)
 
     if available and not getattr(ui_state, "projection_read_only", False):
-      if not hasattr(self, "_quick_select_navigation"):
-        from openpilot.starpilot.navigation.owner import NavigationOwner
-        self._quick_select_navigation = NavigationOwner()
-      actions[END_NAVIGATION] = end_navigation_action(self._quick_select_navigation, navigation_authorized)
+      actions[END_NAVIGATION] = end_navigation_action(self._navigation_owner(), navigation_authorized)
 
     from openpilot.starpilot.controllers.selfie import SelfieCapture, authority as selfie_authority
     from openpilot.starpilot.controllers.wheel_actions import cp_fingerprint, eligible

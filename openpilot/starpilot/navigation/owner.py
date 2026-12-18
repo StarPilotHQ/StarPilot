@@ -1075,6 +1075,16 @@ class NavigationOwner:
       self._searches.clear()
     return self._change(lambda doc: doc.update(destination=None, routeChoice=0), expected_revision, authorized)
 
+  def select_favorite(self, identity: str, expected_revision: str, authorized) -> dict:
+    def update(doc):
+      if not doc['enabled'] or not doc['token']:
+        raise ValidationError('Enable navigation before starting a route')
+      selected = next((place for place in doc['favorites'] if place['id'] == identity), None)
+      if selected is None:
+        raise ValidationError('Choose a saved place')
+      self._navigate(doc, destination(selected))
+    return self._change(update, expected_revision, authorized)
+
   def favorite(self, value: dict, expected_revision: str, authorized, label=None) -> dict:
     self._validate_favorite_label(label)
     return self._save_favorite(destination(value), expected_revision, authorized, label)

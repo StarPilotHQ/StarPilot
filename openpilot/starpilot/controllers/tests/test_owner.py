@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from unittest.mock import patch
 
 from openpilot.starpilot.controllers.owner import CONTROLLER_BINDINGS_PARAM, ControllerOwner
-from openpilot.starpilot.favorites.actions import SET_SPEED
+from openpilot.starpilot.favorites.actions import NAVIGATE_TO, SET_SPEED, saved_navigation_actions
 from openpilot.starpilot.favorites.state import FavoriteAction, FavoriteRequest, FavoriteResult, FavoriteSlot, FavoriteSnapshot
 
 
@@ -135,6 +135,46 @@ class TestControllerOwner(unittest.TestCase):
     self.configure(key=SET_SPEED)
     press()
     self.assertEqual(self.speed_calls, [45])
+
+  def test_bluetooth_button_routes_to_the_saved_place_by_identity(self):
+    from openpilot.starpilot.navigation.owner import NavigationOwner
+
+    navigation = NavigationOwner(self.params.root / "navigation", runtime_source=lambda: None,
+                                 transient_root=self.params.root / "boot")
+    settings = navigation.configure({"enabled": True, "token": "pk.fixture"}, "0", True)
+    for place in ({"name": "Coffee Shop", "latitude": 39, "longitude": -90},
+                  {"name": "Library", "latitude": 40, "longitude": -90}):
+      settings = navigation.favorite(place, settings["revision"], True)
+    coffee = next(place for place in settings["favorites"] if place["name"] == "Coffee Shop")
+    key = NAVIGATE_TO + coffee["id"]
+    self.owner.actions = lambda: saved_navigation_actions(navigation, lambda: self.available)
+    self.device["bus"] = 5
+    self.owner.set_devices([self.device])
+    self.available = False
+    self.assertIn({"key": key, "label": "Go to Coffee Shop", "section": "Navigation"}, self.owner.snapshot()["options"])
+    self.configure(key=key)
+    self.learn(3)
+
+    def press():
+      self.now += 1_000_000
+      self.owner.feed(Press(self.device["id"], 42, self.now))
+
+    press()  # Configuration is allowed, but the physical action has no authority yet.
+    self.assertIsNone(navigation.read()["destination"])
+    before_label = self.owner.actions()[key]
+    navigation.label_favorite(coffee["id"], "work", navigation.read()["revision"], True)
+    self.available = True
+    self.parked = False
+    self.assertFalse(before_label.invoke())
+    with patch("openpilot.starpilot.navigation.owner.response_json", side_effect=AssertionError("Saved place searched")):
+      press()
+    self.assertEqual(navigation.read()["destination"], coffee)
+    self.assertTrue(self.owner.snapshot()["lastPress"]["executed"])
+    navigation.remove_favorite(coffee["id"], navigation.read()["revision"], True)
+    navigation.clear(navigation.read()["revision"], True)
+    self.assertEqual(self.owner.snapshot()["slots"][3]["label"], "Saved destination unavailable")
+    press()
+    self.assertIsNone(navigation.read()["destination"])
 
   def test_learning_only_trusted_new_press_then_fresh_execution(self):
     self.configure()

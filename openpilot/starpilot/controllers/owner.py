@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from threading import RLock
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.starpilot.favorites.actions import SET_SPEED, TOGGLE_AOL
+from openpilot.starpilot.favorites.actions import NAVIGATE_TO, SET_SPEED, TOGGLE_AOL
 from openpilot.starpilot.favorites.state import FavoriteAction, FavoriteRequest, FavoriteResult, FavoriteSnapshot
 from openpilot.starpilot.saved_document import commit_exact
 from openpilot.starpilot.saved_source import read_saved
@@ -160,7 +160,8 @@ class ControllerOwner:
         key = document["slots"][index - 3]
         action = catalog.get(key) if key else None
         speed = document.get("speedValues", {}).get(str(index - 3))
-        slots.append({"index": index, "label": action.label if action else key or f"Button {index - 2}",
+        label = action.label if action else "Saved destination unavailable" if key and key.startswith(NAVIGATE_TO) else key
+        slots.append({"index": index, "label": label or f"Button {index - 2}",
                       "key": key, "available": _can_invoke(action, speed), **({"value": speed} if speed is not None else {})})
     options = [{"key": action.key, "label": action.label, "section": action.section} for action in
                sorted(catalog.values(), key=lambda item: (item.section.casefold(), item.label.casefold(), item.key))]

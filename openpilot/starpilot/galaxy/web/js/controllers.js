@@ -21,7 +21,7 @@ export function validControllersStatus(data) {
       typeof data.enabled !== "boolean" || typeof data.valid !== "boolean" || !HEX.test(data.revision) ||
       (data.speedUnit !== undefined && !["mph", "km/h"].includes(data.speedUnit)) ||
       !Array.isArray(data.devices) || data.devices.length > 32 || !Array.isArray(data.slots) || data.slots.length !== 13 ||
-      !Array.isArray(data.options) || data.options.length > 128 || !Array.isArray(data.bindings) || data.bindings.length > 128 ||
+      !Array.isArray(data.options) || data.options.length > 228 || !Array.isArray(data.bindings) || data.bindings.length > 128 ||
       typeof data.testing !== "boolean") return false
   if (!data.devices.every((device) => string(device?.id, 256) && device.id && string(device.name, 80) &&
       [3, 5].includes(device.bus))) return false
