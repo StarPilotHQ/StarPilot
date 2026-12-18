@@ -40,19 +40,26 @@ const std::string SPI_DEVICE = "/dev/spidev0.0";
 
 class LockEx {
 public:
-  LockEx(int fd_, std::recursive_mutex &m_) : fd(fd_), m(m_) {
-    { m.lock(); }
-    { flock(fd, LOCK_EX); }
+  LockEx(int fd_, std::recursive_mutex &m, bool best_effort) : fd(fd_), guard(m, std::defer_lock) {
+    if (best_effort) {
+      locked = guard.try_lock() && flock(fd, LOCK_EX | LOCK_NB) == 0;
+    } else {
+      guard.lock();
+      flock(fd, LOCK_EX);
+      locked = true;
+    }
   }
 
   ~LockEx() {
-    flock(fd, LOCK_UN);
-    m.unlock();
+    if (locked) flock(fd, LOCK_UN);
   }
+
+  explicit operator bool() const { return locked; }
 
 private:
   int fd;
-  std::recursive_mutex &m;
+  std::unique_lock<std::recursive_mutex> guard;
+  bool locked = false;
 };
 
 #define SPILOG(fn, fmt, ...) do {  \
@@ -191,6 +198,13 @@ static uint32_t random_id() {
   return rng();
 }
 
+int PandaSpiHandle::read_debug(unsigned char *data, uint16_t length, double deadline_ms) {
+  if (!connected || millis_since_boot() >= deadline_ms) return -1;
+  ControlPacket_t packet = {.request = 0xb6, .param1 = 0, .param2 = 0, .length = length};
+  return spi_transfer(0, random_id(), reinterpret_cast<uint8_t *>(&packet), sizeof(packet),
+                      data, length, deadline_ms, true);
+}
+
 // standard CRC-32, same as zlib's crc32()
 static uint32_t crc32(const uint8_t *data, uint32_t len) {
   static const auto table = [] {
@@ -301,14 +315,15 @@ int PandaSpiHandle::lltransfer(spi_ioc_transfer &t) {
 // One request and its response. Resends until the panda got the request and we got its response,
 // or the deadline. Every transfer either sees all of what the panda queued from its first byte, or
 // nothing it can mistake for a response. Returns the response length, or a negative SpiError
-int PandaSpiHandle::spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double deadline) {
+int PandaSpiHandle::spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data, uint16_t tx_len, uint8_t *rx_data, uint16_t max_rx_len, double deadline, bool best_effort) {
 
   static const auto poll = [] {
     std::array<uint8_t, SPI_BUF_SIZE> p;
     p.fill(SPI_POLL);
     return p;
   }();
-  LockEx lock(spi_fd, hw_lock);
+  LockEx lock(spi_fd, hw_lock, best_effort);
+  if (!lock) return SpiError::ACK_TIMEOUT;
 
 
   // the response is always read in one transfer of rx_len
@@ -328,7 +343,7 @@ int PandaSpiHandle::spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data
   auto xfer = [&](const uint8_t *tx, uint32_t len) {
     spi_ioc_transfer t = {.tx_buf = (uint64_t)tx, .rx_buf = (uint64_t)rx_buf, .len = len};
     int ret = lltransfer(t);
-    if (ret < 0) {
+    if (ret < 0 && !best_effort) {
       SPILOG(LOGE, "SPI: transfer failed");
     }
     return ret;
@@ -336,7 +351,7 @@ int PandaSpiHandle::spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data
 
   // when the panda last showed it's there. while it's quiet, we let go of the bus
   double alive = millis_since_boot();
-  while (true) {
+  while (!best_effort || millis_since_boot() < deadline) {
     // send the request, until the panda was ready for it. it's rebuilt every time,
     // since SPI_ERR_PROB corrupts tx_buf
     memcpy(tx_buf, &header, sizeof(header));
@@ -349,6 +364,7 @@ int PandaSpiHandle::spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data
       alive = millis_since_boot();
       // read until the response. if the panda is ready again, it never got the request
       do {
+        if (best_effort && millis_since_boot() >= deadline) return SpiError::ACK_TIMEOUT;
         int poll_ret;
         { poll_ret = xfer(poll.data(), rx_len); }
         if (poll_ret < 0) {
@@ -381,11 +397,12 @@ int PandaSpiHandle::spi_transfer(uint8_t endpoint, uint32_t id, uint8_t *tx_data
     }
 
     if (millis_since_boot() > deadline) {
-      SPILOG(LOGW, "SPI: timed out");
+      if (!best_effort) SPILOG(LOGW, "SPI: timed out");
       return SpiError::ACK_TIMEOUT;
     }
     if (millis_since_boot() > alive + SPI_SILENT_TIMEOUT) {
       return SpiError::SILENT;
     }
   }
+  return SpiError::ACK_TIMEOUT;
 }

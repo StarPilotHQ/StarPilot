@@ -475,10 +475,22 @@ void pandad_run(std::vector<Panda *> &pandas) {
   AolAxisNegotiator aol_negotiator(aol_registry);
   VolkswagenManualAolStartupPoll vw_startup_poll;
   bool retry_lightning_axis = false;
+  double last_can_publish_ms = 0.;
+  double last_debug_ms = 0.;
+  double last_gap_logged_ms = 0.;
   // Main loop: receive CAN first, then process lower priority panda and peripheral state.
   while (!do_exit) {
     if (!check_all_connected(pandas)) { break; }
+    const double can_started_ms = millis_since_boot();
     { can_recv(pandas, &pm); }
+    const double can_published_ms = millis_since_boot();
+    const double gap_ms = can_published_ms - last_can_publish_ms;
+    if (last_can_publish_ms > 0. && gap_ms >= 20. && can_published_ms - last_gap_logged_ms >= 1000.) {
+      LOGW("pandad CAN gap %.2f ms (receive %.2f ms, previous debug %.2f ms)",
+           gap_ms, can_published_ms - can_started_ms, last_debug_ms);
+      last_gap_logged_ms = can_published_ms;
+    }
+    last_can_publish_ms = can_published_ms;
 
     // Process peripheral state at 20 Hz
     if (rk.frame() % 5 == 0) {
@@ -582,10 +594,12 @@ void pandad_run(std::vector<Panda *> &pandas) {
       { send_peripheral_state(peripheral_panda, &pm); }
     }
 
-    // Forward logs from panda to cloudlog if available
+    // Debug reads share the CAN transport. Poll only in the remaining time before the next CAN tick.
+    const double debug_started_ms = millis_since_boot();
+    const double debug_deadline_ms = std::min(debug_started_ms + 2., rk.nextFrameTime() * 1000.);
     for (auto *panda : pandas) {
-      std::string log;
-      { log = panda->serial_read(); }
+      if (millis_since_boot() >= debug_deadline_ms) break;
+      const std::string log = panda->serial_read(debug_deadline_ms);
       if (!log.empty()) {
         if (log.find("Register 0x") != std::string::npos) {
           // Log register divergent faults as errors
@@ -595,6 +609,7 @@ void pandad_run(std::vector<Panda *> &pandas) {
         }
       }
     }
+    last_debug_ms = millis_since_boot() - debug_started_ms;
     { rk.keepTime(); }
   }
 

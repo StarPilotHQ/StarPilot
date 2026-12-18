@@ -11,6 +11,7 @@ public:
   bool monitorTime();
   inline uint64_t frame() const { return frame_; }
   inline double remaining() const { return remaining_; }
+  inline double nextFrameTime() const { return next_frame_time; }
 
 private:
   double interval;
