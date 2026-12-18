@@ -50,6 +50,12 @@ def configure_controller(CI, params):
   controller = CI.CC
   if controller is not None and cp.brand == "ford" and cp.openpilotLongitudinalControl:
     from opendbc.car.ford.values import CAR
+    if hasattr(controller, "ford_radar_inputs"):
+      from openpilot.starpilot.car.ford.bluepilot import FordRadarInputs
+      try:
+        controller.ford_radar_inputs = FordRadarInputs()
+      except OSError:
+        cloudlog.exception("Ford radar inputs unavailable")
     if cp.carFingerprint == CAR.FORD_MUSTANG_MACH_E_MK1:
       try:
         controller.brake_release_inputs = MachEBrakeReleaseInputs()

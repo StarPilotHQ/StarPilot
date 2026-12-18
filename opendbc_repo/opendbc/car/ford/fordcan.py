@@ -1,5 +1,6 @@
 import math
 from opendbc.car import CanBusBase
+from opendbc.car.ford.values import FORD_ANGLE_CARS
 
 
 class CanBus(CanBusBase):
@@ -28,9 +29,9 @@ def create_lka_msg(packer, CAN: CanBus, active=False, apply_angle=0., direction=
   Frequency is 33Hz.
   """
 
-  values = {}
+  values = {"LaRefAng_No_Req": 0., "LaCurvature_No_Calc": 0.}
   if transit:
-    values = {"LaRefAng_No_Req": 0., "LaCurvature_No_Calc": 0., "LdwActvIntns_D_Req": 3}
+    values["LdwActvIntns_D_Req"] = 3
   if active:
     # 5.8 degrees rounds outside native raw 24..4072 at 0.05 mrad/count.
     values = {
@@ -117,7 +118,8 @@ def create_lat_ctl2_msg(packer, CAN: CanBus, mode: int, path_offset: float, path
   return packer.make_can_msg("LateralMotionControl2", CAN.main, values)
 
 
-def create_acc_msg(packer, CAN: CanBus, long_active: bool, gas: float, accel: float, stopping: bool, brake_request, v_ego_kph: float):
+def create_acc_msg(packer, CAN: CanBus, long_active: bool, gas: float, accel: float, stopping: bool, brake_request, v_ego_kph: float,
+                   precharge_request=None):
   """
   Creates a CAN message for the Ford ACC Command.
 
@@ -126,6 +128,7 @@ def create_acc_msg(packer, CAN: CanBus, long_active: bool, gas: float, accel: fl
 
   Frequency is 50Hz.
   """
+  precharge = brake_request if precharge_request is None else precharge_request
   values = {
     "AccBrkTot_A_Rq": accel,                          # Brake total accel request: [-20|11.9449] m/s^2
     "Cmbb_B_Enbl": 1 if long_active else 0,           # Enabled: 0=No, 1=Yes
@@ -136,10 +139,9 @@ def create_acc_msg(packer, CAN: CanBus, long_active: bool, gas: float, accel: fl
     "AccResumEnbl_B_Rq": 1 if long_active else 0,
     # No observed acceleration seen from this signal alone
     "AccVeh_V_Trg": v_ego_kph,                        # Target speed: [0|255] km/h
-    # TODO: we may be able to improve braking response by utilizing pre-charging better
-    # When setting these two bits without AccBrkTot_A_Rq, an initial jerk is observed and car may be able to brake temporarily with AccPrpl_A_Rq
-    "AccBrkPrchg_B_Rq": 1 if brake_request else 0,            # Pre-charge brake request: 0=No, 1=Yes
-    "AccBrkDecel_B_Rq": 1 if brake_request else 0,            # Deceleration request: 0=Inactive, 1=Active
+    # Split pre-charge vs brake decel avoids initial brake tap and brake drag on release.
+    "AccBrkPrchg_B_Rq": 1 if precharge else 0,        # Pre-charge brake request: 0=No, 1=Yes
+    "AccBrkDecel_B_Rq": 1 if brake_request else 0,    # Deceleration request: 0=Inactive, 1=Active
     "AccStopStat_B_Rq": 1 if stopping else 0,
   }
   return packer.make_can_msg("ACCDATA", CAN.main, values)
@@ -207,6 +209,11 @@ def create_acc_ui_msg(packer, CAN: CanBus, CP, main_on: bool, enabled: bool, fcw
   values.update({
     "Tja_D_Stat": status,        # TJA status
   })
+  clean_cluster = CP.carFingerprint in FORD_ANGLE_CARS
+  if clean_cluster:
+    # BluePilot: clear stock IPMA TJA warning/text so bus-2 camera nags never leak onto the cluster.
+    values["TjaWarn_D_Rq"] = 0
+    values["TjaMsgTxt_D_Dsply"] = 0
 
   if CP.openpilotLongitudinalControl:
     values.update({
@@ -222,12 +229,14 @@ def create_acc_ui_msg(packer, CAN: CanBus, CP, main_on: bool, enabled: bool, fcw
   # Forwards FCW alert from IPMA
   if fcw_alert:
     values["FcwVisblWarn_B_Rq"] = 1  # FCW visible alert
+    if clean_cluster:
+      values["FcwAudioWarn_B_Rq"] = 1  # BluePilot: audible FCW warning alongside visual alert
 
   return packer.make_can_msg("ACCDATA_3", CAN.main, values)
 
 
 def create_lkas_ui_msg(packer, CAN: CanBus, main_on: bool, enabled: bool, steer_alert: bool, hud_control,
-                       stock_values: dict):
+                       stock_values: dict, bp_per_line: bool = False):
   """
   Creates a CAN message for the Ford IPC IPMA/LKAS status.
 
@@ -249,15 +258,21 @@ def create_lkas_ui_msg(packer, CAN: CanBus, main_on: bool, enabled: bool, steer_
   #
   # TODO: test suppress state
   if enabled:
-    lines = 0  # NoLeft_NoRight
-    if hud_control.leftLaneDepart:
-      lines += 4
-    elif hud_control.leftLaneVisible:
-      lines += 1
-    if hud_control.rightLaneDepart:
-      lines += 20
-    elif hud_control.rightLaneVisible:
-      lines += 5
+    if bp_per_line:
+      # BluePilot: render each lane line independently (Suppress=2/10 when a single line drops)
+      left = 4 if hud_control.leftLaneDepart else 1 if hud_control.leftLaneVisible else 2
+      right = 20 if hud_control.rightLaneDepart else 5 if hud_control.rightLaneVisible else 10
+      lines = left + right
+    else:
+      lines = 0  # NoLeft_NoRight
+      if hud_control.leftLaneDepart:
+        lines += 4
+      elif hud_control.leftLaneVisible:
+        lines += 1
+      if hud_control.rightLaneDepart:
+        lines += 20
+      elif hud_control.rightLaneVisible:
+        lines += 5
   elif main_on:
     lines = 0
   else:

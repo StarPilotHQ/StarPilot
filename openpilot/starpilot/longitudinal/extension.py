@@ -60,6 +60,11 @@ class LongitudinalExtension:
     self.ignore_cruise_standstill = bool(getattr(self.vehicle_policy, "ignore_cruise_standstill", False) or
       CP.autoResumeSng and toyota_resume_supported(CP) or
       getattr(startup_preferences, "toyota_sng", False) and toyota_sng_eligible(CP))
+    self.ford_pcm_resume = bool(
+      CP.brand == "ford" and CP.openpilotLongitudinalControl and CP.autoResumeSng and
+      not (CP.passive or CP.dashcamOnly or CP.notCar)
+    )
+    self._ford_resume_ticks = 0
 
   def qualify_resume(self, default, *, preferences, inputs):
     if self.resume_policy is None or not preferences.volt_sng:
@@ -79,6 +84,8 @@ class LongitudinalExtension:
       self.gm_start.reset()
     if reset_start and self.vehicle_stop is not None:
       self.vehicle_stop.reset()
+    if reset_start:
+      self._ford_resume_ticks = 0
 
   def transition(self, native_state, previous_state, active, CS, a_target, should_stop, accel_limits, *,
                  context):
@@ -128,6 +135,41 @@ class LongitudinalExtension:
                     not should_stop and not context.force_stop_braking and math.isfinite(a_target) and a_target >= 0.1 and
                     self.toyota_output.moving_lead_for_resume(context.leads))
       return LongCtrlState.pid if can_resume else LongCtrlState.stopping
+    if (self.ford_pcm_resume and active and CS.standstill and CS.cruiseState.standstill):
+      # On Ford OP-long platforms (Mach-E, Lightning, Aviator, etc.) openpilot owns ACCDATA (0x186).
+      # PCM holds EngBrakeData.AccStopMde_D_Rq == 3 (cruiseState.standstill) until openpilot clears
+      # AccStopStat_B_Rq and commands positive propulsion; require 0.12 s confirmation and no close
+      # stopped lead (< 5.2 m) so 1-3 frame E2E/radar blips never drop Auto-Hold while real departures
+      # and red-light queue crawl-ups stay crisp (Issues #26, #27, Drive 3b Seg 48).
+      leads_fresh = bool(context.leads)
+      stopped_close_lead = False
+      for ld in (context.leads or ()):
+        if not getattr(ld, 'present', False):
+          continue
+        d_rel = getattr(ld, 'distance_m', getattr(ld, 'dRel', None))
+        v_lead = getattr(ld, 'speed_mps', getattr(ld, 'vLead', None))
+        if d_rel is None or v_lead is None or not math.isfinite(d_rel) or not math.isfinite(v_lead):
+          stopped_close_lead = True
+          break
+        if d_rel < 5.2 and v_lead < 0.45:
+          stopped_close_lead = True
+          break
+      can_resume_now = (leads_fresh and not should_stop and not context.force_stop_braking and not stopped_close_lead and
+                        math.isfinite(a_target) and a_target >= 0.12 and
+                        CS.canValid and not CS.canTimeout and
+                        CS.cruiseState.available and CS.cruiseState.enabled and
+                        not CS.stockAeb and not CS.stockFcw and not CS.accFaulted and
+                        not CS.brakePressed and not CS.gasPressed and
+                        not CS.doorOpen and not CS.seatbeltUnlatched and
+                        not CS.steerFaultPermanent and
+                        CS.gearShifter in (car.CarState.GearShifter.drive, car.CarState.GearShifter.low,
+                                           car.CarState.GearShifter.sport))
+      if can_resume_now:
+        self._ford_resume_ticks = min(self._ford_resume_ticks + 1, 100)
+      else:
+        self._ford_resume_ticks = 0
+      return LongCtrlState.pid if self._ford_resume_ticks >= 12 else LongCtrlState.stopping
+    self._ford_resume_ticks = 0
     if (self.toyota_stopped_lead and self.toyota_output is not None and active and previous_state == LongCtrlState.stopping and
         state != LongCtrlState.off and not should_stop and not CS.brakePressed and
         self.toyota_output.hold_stopped_lead(CS.vEgo, context.leads)):
@@ -219,7 +261,8 @@ def create_extension(cp, startup_preferences=None):
   extension = LongitudinalExtension(cp, startup_preferences)
   if (extension.vehicle_policy is None and extension.toyota_output is None and extension.ioniq6_start is None and
       extension.bolt_mode is None and extension.stopping_policy is None and extension.stopping_decel_rate == 1.0 and
-      not extension.ignore_cruise_standstill and not extension.force_stop_distance_braking and not extension.toyota_pedal_resume):
+      not extension.ignore_cruise_standstill and not extension.force_stop_distance_braking and
+      not extension.toyota_pedal_resume and not extension.ford_pcm_resume):
     return None
   return extension
 
