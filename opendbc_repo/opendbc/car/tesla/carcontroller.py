@@ -55,16 +55,20 @@ class CarController(CarControllerBase):
 
     if self.filtered_turn_angle is None:
       self.filtered_turn_angle = target
-    # Follow changes in the target, with no additional angle once the wheel catches up.
+    # Lead turn-in only. Let the original target control the unwind.
     self.filtered_turn_angle += (target - self.filtered_turn_angle) / 6.0
     lead = target - self.filtered_turn_angle
     error = target - state.steeringAngleDeg
+    if lead * target <= 0.0 or lead * error <= 0.0:
+      self.turn_lead = 0.0
+      return target
+
     turn = float(np.clip((abs(target) - 12.0) / 30.0, 0.0, 1.0))
     speed = min(1.0, state.vEgo - 2.0, (10.0 - state.vEgo) / 3.0)
-    correction = min(abs(lead), abs(error) * 0.65, 12.0) if lead * error > 0.0 else 0.0
+    correction = min(abs(lead), abs(error) * 0.65, 12.0)
     desired = float(np.copysign(correction * turn * speed, lead))
     self.turn_lead += float(np.clip(desired - self.turn_lead, -0.6, 0.6))
-    if self.turn_lead * error <= 0.0:
+    if self.turn_lead * lead < 0.0:
       self.turn_lead = 0.0
     return target + self.turn_lead
 

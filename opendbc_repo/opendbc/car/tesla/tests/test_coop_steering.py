@@ -209,3 +209,19 @@ def test_model_y_turn_lead_tracks_motion_and_resets(direction):
     setattr(state, signal, original)
     assert controller._turn_target(target, state, True) == target
   assert controller._turn_target(0., state, False) == 0.
+
+
+@pytest.mark.parametrize("direction", (-1, 1))
+def test_model_y_unwind_follows_unmodified_target(direction):
+  controller = CarController(DBC[CAR.TESLA_MODEL_Y], get_safety_CP())
+  state = make_car_state(speed=5.0).out
+  state.canValid = True
+  state.steeringPressed = state.canTimeout = state.steerFaultTemporary = state.steerFaultPermanent = False
+  for angle in range(0, 180, 2):
+    state.steeringAngleDeg = direction * max(0, angle - 20)
+    controller._turn_target(direction * angle, state, True)
+  assert direction * controller.turn_lead > 0
+  for angle in range(178, -1, -2):
+    state.steeringAngleDeg = direction * (angle + 20)
+    target = direction * angle
+    assert controller._turn_target(target, state, True) == target
