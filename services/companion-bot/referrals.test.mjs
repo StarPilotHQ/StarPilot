@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {discover,reportDetails,pollReferrals,referralInteraction} from './referrals.mjs';
+import {discover,reportDetails,pollReferrals,referralInteraction,isReferral} from './referrals.mjs';
 import {supportTags} from './thread-tags.mjs';
 
 test('discovery flags relevant mentions even in requests and mixed driving reports',()=>{
@@ -155,13 +155,15 @@ test('new linked ticket mentions the original reporter and both maintainers once
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     if(opts.method==='GET' && url.endsWith('/channels/'+review))return Response.json({type:12,guild_id:guild});
     assert.ok(url.endsWith('/channels/1565235002734809168/threads'));
-    assert.equal(JSON.parse(opts.body).name,'🟠 Phone app — CarPlay audio disconnects');
+    assert.equal(JSON.parse(opts.body).name,'🟠 iOS — CarPlay audio disconnects');
     posts.push(JSON.parse(opts.body).message);
     return new Response('',{status:403});
   });
   for(const user of [reporter,nate]){
     rows.get('report:'+source).reporter=user;
-    await referralStore('/referrals/action',{json:()=>({action:'move',source,actor:nate})},store,env);
+    const click=action=>referralStore('/referrals/action',{json:()=>({action,value:'ios',source,actor:nate})},store,env);
+    assert.equal((await (await click('move')).json()).chooseType,true);
+    await click('reviewType');
   }
   for(const [index,ids] of [[0,[reporter,nate,di]],[1,[nate,di]]]){
     assert.deepEqual(posts[index].allowed_mentions,{parse:[],users:ids});
@@ -174,7 +176,7 @@ test('new linked ticket mentions the original reporter and both maintainers once
   }
 });
 
-test('ambiguous referrals wait for Sage to pick the phone platform before creating a thread',async t=>{
+test('review choices override detection and preserve the selected type during recovery',async t=>{
   const {referralStore}=await import('./referrals.mjs');
   const source='1574085782967292086',review='1575000066366644244',guild='1387432184121393333';
   const record={source,reporter:source,state:'pending',category:'Phone app',observed:'App disconnected'};
@@ -187,14 +189,29 @@ test('ambiguous referrals wait for Sage to pick the phone platform before creati
     posts.push(JSON.parse(options.body));
     throw Error('lost acknowledgement');
   });
-  const click=action=>referralStore('/referrals/action',{json:()=>({action,source,actor:source})},store,env);
-  assert.equal((await (await click('move')).json()).choosePlatform,true);
+  const click=(action,value)=>referralStore('/referrals/action',{json:()=>({action,value,source,actor:source})},store,env);
+  assert.equal((await (await click('move')).json()).chooseType,true);
+  assert.match((await (await click('reviewType','driving')).json()).message,/valid report type/);
   assert.equal(posts.length,0);
-  await click('android');
-  assert.equal(rows.get('report:'+source).platform,'android');
-  assert.equal(rows.get('report:'+source).state,'creating');
-  await click('move');
-  assert.equal(posts.length,1);
+  env.CONTROLLER_FORUM_TAG_ID='1574085782967292088';
+  env.STARPORT_FORUM_TAG_ID='1574085782967292089';
+  for(const [value,kind,platform,tags] of [
+    ['ios','connection','ios',[supportTags.iOS]],
+    ['android','connection','android',[supportTags.Android]],
+    ['galaxy','connection','ios',[supportTags.iOS,supportTags.Galaxy]],
+    ['starport','starport','android',[env.STARPORT_FORUM_TAG_ID]],
+    ['controller','controller','ios',[env.CONTROLLER_FORUM_TAG_ID]],
+  ]){
+    rows.set('report:'+source,record);
+    await click('reviewType',value);
+    const saved=rows.get('report:'+source);
+    assert.equal(saved.platform,platform);
+    assert.equal(saved.reportKind,kind);
+    assert.equal(saved.state,'creating');
+    assert.deepEqual(posts.at(-1).applied_tags,[supportTags.Open,...tags]);
+    await click('move');
+  }
+  assert.equal(posts.length,5);
 });
 
 test('lost acknowledgements recover the existing review card and Companion ticket',async t=>{
@@ -233,7 +250,7 @@ test('review thread replies are shared from acknowledgement through final card; 
     return Response.json({});
   });
   const env={COMPANION_REVIEW_THREAD_ID:review,DRIVING_SAMPLE_THREAD_ID:source,
-    REPORTS:{idFromName:name=>name,get:name=>({fetch:async()=>Response.json(name==='companion-bot-setup'?{id:'sage'}:{message:'Choose a platform',choosePlatform:true})})}};
+    REPORTS:{idFromName:name=>name,get:name=>({fetch:async()=>Response.json(name==='companion-bot-setup'?{id:'sage'}:{message:'Choose a report type',chooseType:true})})}};
   for(const inReview of [true,false]){
     const click={type:inReview?3:2,guild_id:guild,channel_id:inReview?review:source,member:{roles:['sage'],user:{id:source}},
       application_id:'app',token:'fixture',data:{custom_id:'refer:move:'+source}};
@@ -244,7 +261,10 @@ test('review thread replies are shared from acknowledgement through final card; 
     await done;
     assert.equal(Boolean(edits.at(-1).flags & 64),!inReview);
     assert.deepEqual(edits.at(-1).allowed_mentions,{parse:[]});
-    assert.equal(edits.at(-1).components[0].components[1].components.length,2);
+    const picker=edits.at(-1).components[0].components[1].components[0];
+    assert.equal(picker.custom_id,'refer:reviewType:'+source);
+    assert.ok(isReferral({type:3,data:picker}));
+    assert.deepEqual(picker.options.map(o=>o.value),['ios','android','galaxy','starport','controller']);
     click.member.roles=[];
     const denied=await (await referralInteraction(click,env,{})).json();
     assert.equal(denied.type,4);
