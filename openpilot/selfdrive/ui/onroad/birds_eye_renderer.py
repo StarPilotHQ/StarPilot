@@ -6367,15 +6367,14 @@ class BirdsEyeRenderer(Widget):
     text = bem.distance_label(lead.d_rel, self.metric)
     box_w, box_h = self.text.measure(text, size)
     pad = LABEL_PAD
-    x = float(screen[:, 0].max()) + 10 + pad
-    if x + box_w + pad > rect.x + rect.width - 8:
-      x = float(screen[:, 0].min()) - 10 - pad - box_w
-    y = min(max(float(screen[:, 1].mean()) - box_h / 2, rect.y + 4 + pad), rect.y + rect.height - box_h - 4 - pad)
-    if not self.panel:
-      # Keep the gap label clear of a car stopped alongside the lead.
-      x = min(rect.x + rect.width - box_w - pad, max(rect.x + pad, float(screen[:, 0].mean()) - box_w * 0.5))
-      y = max(rect.y + pad, float(screen[:, 1].min()) - box_h - pad)
-    x, y = self._label_position(previous, x, y)
+    if self.panel:
+      x = float(screen[:, 0].max()) + 10 + pad
+      if x + box_w + pad > rect.x + rect.width - 8:
+        x = float(screen[:, 0].min()) - 10 - pad - box_w
+      y = min(max(float(screen[:, 1].mean()) - box_h / 2, rect.y + 4 + pad), rect.y + rect.height - box_h - 4 - pad)
+      x, y = self._label_position(previous, x, y)
+    else:
+      x, y = self._gap_position(previous, screen, rect, box_w, box_h)
     if hard_brake:  # modelV2.meta.hardBrakePredicted: the nearest lead's distance pulses red
       pulse = 0.5 + 0.5 * math.sin(2 * math.pi * HARD_BRAKE_HZ * self.clock())
       rgb = tuple(round(c + (r - c) * pulse) for c, r in zip(rgb, STOP_RED, strict=True))
@@ -6385,6 +6384,26 @@ class BirdsEyeRenderer(Widget):
       box = rl.Rectangle(x - pad, y - pad, box_w + 2 * pad, box_h + 2 * pad)
       rl.draw_rectangle_rounded(box, 0.55, 6, _color((6, 15, 29), 212 * self.opacity))
       self.text.draw(text, size, x, y, _color(rgb, 255 * self.opacity))
+
+  def _gap_position(self, previous, screen, rect, width, height):
+    # Stay above nearby traffic. Ease beside the lead as it approaches the top edge.
+    pad = LABEL_PAD
+    left, right = float(screen[:, 0].min()), float(screen[:, 0].max())
+    top = float(screen[:, 1].min())
+    x_min, x_max = math.ceil(rect.x + pad), math.floor(rect.x + rect.width - width - pad)
+    y_min, y_max = math.ceil(rect.y + pad), math.floor(rect.y + rect.height - height - pad)
+    above = math.floor(top - height - pad - 4)
+    side = math.floor(left - width - pad - 9)
+    if side < x_min:
+      side = math.ceil(right + pad + 9)
+    x = float(screen[:, 0].mean()) - width * .5
+    blend = min(1., max(0., 1. - (above - y_min) / (height + 2 * pad)))
+    x += (side - x) * blend * blend * (3. - 2. * blend)
+    x, y = self._label_position(previous, min(x_max, max(x_min, x)), max(y_min, above))
+    # A sudden change of lead can leave the filtered badge across the new car.
+    if above < y_min:
+      x = min(x, side) if side < left else max(x, side)
+    return max(x_min, min(x_max, x)), max(y_min, min(y_max, above, y))
 
   def _label_position(self, previous: list[tuple[float, float]], x: float, y: float) -> tuple[float, float]:
     """Follow the car with a light filter, then snap to whole pixels, so a label neither jitters nor slides

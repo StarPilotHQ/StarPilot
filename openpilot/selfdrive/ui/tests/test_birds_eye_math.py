@@ -1319,3 +1319,20 @@ def test_a_faint_outer_lane_line_widens_the_fill_by_its_confidence_and_the_map_t
   assert 1.8 < right[0] < 5.4, 'half way there'
   anchor = SimpleNamespace(lines=((2, np.array([[0.0, 0.0], [0.0, 60.0]])),), segments=np.empty((0, 2, 2)))
   assert np.allclose(_map_cells(anchor, ground_z=-1.0).triangles[:, 2], -1.0)
+
+
+def test_full_view_gap_clears_lead_after_filtering():
+  from types import SimpleNamespace
+  import numpy as np
+  from openpilot.selfdrive.ui.onroad.birds_eye_renderer import BirdsEyeRenderer, LABEL_PAD
+  view = BirdsEyeRenderer(text=object())
+  rect = SimpleNamespace(x=20, y=10, width=480, height=240)
+  for left, top in [(240, 130), (240, 80), (240, 49), (28, 15), (470, 14), (240, 130)]:
+    previous, view._labels = view._labels, []
+    screen = np.array([[left, top], [left + 20, top + 18]])
+    x, y = view._gap_position(previous, screen, rect, 70, 32)
+    assert 20 + LABEL_PAD <= x <= 500 - LABEL_PAD - 70
+    assert 10 + LABEL_PAD <= y <= 250 - LABEL_PAD - 32
+    assert y + 32 + LABEL_PAD < top or x + 70 + LABEL_PAD < left or x - LABEL_PAD > left + 20
+    if top == 130:
+      assert abs(x + 35 - left - 10) < 1
