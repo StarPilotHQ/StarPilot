@@ -11,6 +11,7 @@ import math
 from collections import deque
 from dataclasses import dataclass, field
 
+from openpilot.starpilot.render_objects.classes import VEHICLE
 from openpilot.starpilot.render_objects.memory import in_view
 
 HISTORY_S = 1.0          # camera sightings kept for the motion fit
@@ -87,12 +88,14 @@ class DisplayTracks:
     self.bodies: dict[int, _Body] = {}
     self._by_track: dict[int, int] = {}
     self._next = 1
+    self._splits = {}
     self._pose = [0.0, 0.0, 0.0]  # our own x, y, heading in the ground frame
     self._clock: float | None = None
 
   def clear(self) -> None:
     self.bodies.clear()
     self._by_track.clear()
+    self._splits.clear()
     self._clock = None
     self._pose = [0.0, 0.0, 0.0]
 
@@ -200,6 +203,35 @@ class DisplayTracks:
         return True
     return False
 
+  def _handover_splits(self, info, now):
+    """One silhouette can fork into a coasting track and a fresh range at speed."""
+    self._splits = {k: v for k, v in self._splits.items() if k in info and v[0] in info and 0. <= now - v[1] < .7}
+    for tid, o in info.items():
+      if (not tid or tid in self._by_track or getattr(o, "cls", None) != VEHICLE or o.unseen > .02 or o.score < .8 or o.ray is None
+          or o.side or o.crossing or not 15. < o.x < 65. or abs(o.y) < 2.):
+        continue
+      for old, p in info.items():
+        if (old not in self._by_track or getattr(p, "cls", None) != VEHICLE or p.unseen > .1 or p.score < .7 or p.ray is None
+            or p.side or p.crossing or p.vx < 12. or abs(o.ray - p.ray) > .05
+            or abs(p.x - o.x) > 2. or abs(p.y - o.y) > .8):
+          continue
+        self._splits[old] = tid, now
+        break
+    retired = set()
+    for old, (new, _) in self._splits.items():
+      p, o = info[old], info[new]
+      if p.unseen > .14 and o.unseen < p.unseen - .1 and abs(p.y - o.y) < 2.:
+        key = self._by_track.get(old)
+        candidate = self.bodies.get(self._by_track.get(new))
+        if key in self.bodies and (candidate is None or candidate.shown_since is None):
+          if candidate is not None and candidate.key != key and candidate.track_id == new:
+            del self.bodies[candidate.key]
+            self._by_track = {t: k for t, k in self._by_track.items() if k != candidate.key}
+          self._by_track[new] = key
+        if key is not None and self._by_track.get(new) == key:
+          retired.add(old)
+    return retired
+
   def update(self, proposals, shown, now: float, v_ego: float | None, yaw_rate: float | None, leads=(), tracks=()):
     """proposals: [(alpha, (x, y, heading), track_id)] this frame. shown: the tracker's Shown list. tracks: its
     remembered objects, whose last raw sightings feed the motion fit. Returns [(alpha, (x, y, heading), key)]."""
@@ -209,9 +241,12 @@ class DisplayTracks:
     ph = self._pose[2]
     info = {o.track_id: o for o in shown}
     raw = {o.track_id: o for o in tracks}
+    retired = self._handover_splits(info, now) if v_ego is not None and v_ego > 22. else ()
     live = {}
     unclaimed = []
     for alpha, (x, y, h), tid in proposals:
+      if tid in retired:
+        continue
       key = self._by_track.get(tid) if tid else None
       if key is not None and key in self.bodies and key not in live:
         live[key] = (alpha, x, y, h, tid)
@@ -226,7 +261,9 @@ class DisplayTracks:
           continue
         px, py = b.wx + b.vx * (now - b.seen), b.wy + b.vy * (now - b.seen)
         d = math.hypot(wx - px, wy - py)
-        if d < best_d:
+        # A large range uncertainty is not evidence of a lane change.
+        across = abs((wy - py) * math.cos(ph + h) - (wx - px) * math.sin(ph + h))
+        if d < best_d and across < 1.8 + .015 * max(0., x):
           best, best_d = key, d
       if best is None:
         best = self._next
@@ -243,6 +280,7 @@ class DisplayTracks:
       if key in live:
         alpha, x, y, h, tid = live[key]
         o = info.get(tid)
+        replaced = b.track_id != tid
         b.track_id = tid
         wx, wy = self._to_world(x, y)
         r = raw.get(tid)
@@ -255,12 +293,23 @@ class DisplayTracks:
         if o is not None:
           b.score = max(b.score * 0.9, o.score)
         self._fit(b, now)
-        px, py = b.wx + b.vx * dt, b.wy + b.vy * dt
-        if b.shown_since is None or math.hypot(wx - px, wy - py) > MAX_STEP_M * 3:
+        # World position is always anchored at seen, including through a handover.
+        elapsed = now - b.seen
+        px, py = b.wx + b.vx * elapsed, b.wy + b.vy * elapsed
+        motorway = (v_ego is not None and v_ego > 22. and x > 12. and math.cos(h) > .9
+                    and b.moving and 0. < dt < .2 and elapsed < .25)
+        limit = max(14., .4 * x) if motorway else MAX_STEP_M * 3
+        if b.shown_since is None or (math.hypot(wx - px, wy - py) > limit and not replaced):
           b.wx, b.wy = wx, wy
         else:
           ex, ey = wx - px, wy - py
           k = POSITION_K if not b.moving else 0.8
+          if motorway:
+            # Propagate measured motion normally, but limit range corrections.
+            # A new monocular range can disagree by metres in a single tick.
+            correction = math.hypot(ex, ey)
+            if correction > 0.:
+              k = min(k, 7. * dt / correction)
           b.wx, b.wy = px + k * ex, py + k * ey
         if fresh or (r is None and o is not None and o.unseen < 0.01):
           # The tracker's own speed counts when it is clearly fast on two updates running and they agree.
@@ -304,10 +353,8 @@ class DisplayTracks:
             del self.bodies[key]
             self._by_track = {t: k for t, k in self._by_track.items() if k != key}
           continue
-        if b.moving:
-          b.wx += b.vx * dt
-          b.wy += b.vy * dt
-        x, y = self._to_car(b.wx, b.wy)
+        coast = gone if b.moving else 0.
+        x, y = self._to_car(b.wx + b.vx * coast, b.wy + b.vy * coast)
         if x < -5.0 or any(abs(x - lx) < LEAD_CLEAR[0] and abs(y - ly) < LEAD_CLEAR[1] for lx, ly, _ in leads):
           continue
         out.append((b.alpha * (1.0 - gone / HOLD_S), (x, y, _wrap(b.heading - ph)), key))

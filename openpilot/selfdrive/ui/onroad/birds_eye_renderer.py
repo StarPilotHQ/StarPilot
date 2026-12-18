@@ -846,6 +846,11 @@ class _Approach:
   checked: float
   opacity: float = 0.
   distance: float = 0.
+  asymmetric: bool = False
+  opposing_since: float | None = None
+  opposing_seen: float = -math.inf
+  opposing_alpha: float = 0.
+  island_length: float = 0.
 
 
 class MapCells(NamedTuple):
@@ -2599,13 +2604,14 @@ class BirdsEyeRenderer(Widget):
     reach, share = self._road_handoff(reach, share)
     self._map_lane_count = self._map_lanes()
     self._outer_fill = self._outer_lane_fill(scene)
+    self._traffic_widths = self._traffic_width(scene)
     style = self.road_style
     arrays, (reach, share, *eased) = self._settled(
       'road', (scene.grid, scene.path, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds,
                *scene.lane_ystds, *scene.edge_ystds), (reach, share, self._road_shoulder, self._fill_width, self._fill_amount))
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
            scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None,
-           self._map_vis > 0.0, self._street_base(scene), self._outer_fill, *eased, share)
+           self._map_vis > 0.0, self._street_base(scene), self._outer_fill, self._traffic_widths, *eased, share)
     def build():
       self._road_shown = ((scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds),
                           len(scene.lanes), len(scene.edges), len(scene.lane_ystds), self.clock())
@@ -2700,6 +2706,49 @@ class BirdsEyeRenderer(Widget):
 
     return share('outer_left', 1, 0, -1.), share('outer_right', 2, 3, 1.)
 
+  def _traffic_width(self, scene) -> tuple[float, float]:
+    """Extend asphalt past an outer stripe only with sustained traffic and a parallel road edge."""
+    if (not self._map_locked or self._map_vis < .9 or (scene.v_ego or 0.) < 22. or
+        len(scene.lanes) != 4 or len(scene.edges) != 2 or len(scene.lane_probs) < 4 or
+        min(scene.lane_probs[1:3]) < .65):
+      self._traffic_sides = {}
+      return 0., 0.
+    now = self.clock()
+    sides = getattr(self, '_traffic_sides', {})
+    self._traffic_sides = sides
+    result = []
+    for sign, inner, outer, edge in ((-1, 1, 0, 0), (1, 2, 3, 1)):
+      t, start, seen, width = sides.get(sign, (now, now, -math.inf, 0.))
+      dt = now - t
+      if not 0. <= dt <= .3:
+        dt, start, seen, width = 0., now, -math.inf, 0.
+      stripe = scene.lanes[outer]
+      gap = sign * np.interp((10., 25., 45.), scene.grid, scene.edges[edge] - stripe)
+      lane = sign * float(np.interp(18., scene.grid, stripe - scene.lanes[inner]))
+      if (scene.lane_probs[outer] > .35 and 2.75 < lane < 4.25 and 2.8 < min(gap)
+          and max(gap) < 8.8 and np.ptp(gap) < 1.5):
+        for o in self.objects.shown:
+          if (o.cls != VEHICLE or o.side or o.crossing or o.unseen > .21 or o.score < .75 or
+              o.vx < 8. or not 8. < o.x < 55.):
+            continue
+          offset = sign * (o.y - float(np.interp(o.x, scene.grid, stripe)))
+          if .85 < offset < min(gap) - .35:
+            if now - seen > .35:
+              start = now
+            seen = now
+            break
+      target = 0.
+      if now - seen < 1.2 and seen - start >= .24:
+        target = width
+        if 2.75 < lane < 4.25 and min(gap) > 2.5 and max(gap) < 9.:
+          measured = min(2 * lane, float(np.mean(gap)))
+          if abs(measured - width) > .35:
+            target = measured
+      width += max(-2. * dt, min(5. * dt, (target - width) * -math.expm1(-dt / .28)))
+      sides[sign] = now, start, seen, width
+      result.append(round(width, 1))
+    return tuple(result)
+
   def _road_pair(self, scene) -> list:
     """Fill the span between the outermost confident lane markings, or the road edges while the map is shown."""
     if self._fill_state is not None and self._fill_width > 0. and len(scene.edges) == 2:
@@ -2738,6 +2787,14 @@ class BirdsEyeRenderer(Widget):
     if self._outer_fill is None and self._map_vis <= 0. and len(scene.lanes) == 4 and len(scene.lane_probs) >= 4 and min(scene.lane_probs[1:3]) >= .5:
       left = self._shoulder_lane(left, scene.lanes[0], scene.lane_probs[0], -1.)
       right = self._shoulder_lane(right, scene.lanes[3], scene.lane_probs[3], 1.)
+    extra_l, extra_r = getattr(self, '_traffic_widths', (0., 0.))
+    if (extra_l or extra_r) and len(scene.lanes) == 4:
+      # Follow the current bend. Do not extrapolate the width into distant exits.
+      taper = np.clip((105. - scene.grid) / 45., 0., 1.)
+      if extra_l:
+        left = np.minimum(left, scene.lanes[0] - extra_l * taper)
+      if extra_r:
+        right = np.maximum(right, scene.lanes[3] + extra_r * taper)
     return [(left, stds[visible[0]]), (right, stds[visible[-1]])]
 
   @staticmethod
@@ -4684,7 +4741,7 @@ class BirdsEyeRenderer(Widget):
         self._vehicle_history[o.track_id] = now, cx - LEAD_LENGTH * .5, heading
       elif o.track_id < 0 and o.crossing:
         heading = self._crossing_angle(cx, cy, o.crossing)
-      elif o.crossing and cross_roads and (scene.v_ego or 0.) > 1.:
+      elif o.crossing and cross_roads and ((scene.v_ego or 0.) > 1. or self._approach is not None):
         cx, cy, heading = self._cross_street(o, cross_roads, (cx, cy, heading))
       elif (profile := self._profile_pose(o, now, scene.v_ego or 0.)) is not None:
         cx, cy, heading = profile
@@ -4716,6 +4773,14 @@ class BirdsEyeRenderer(Widget):
       # A clipped passing car may briefly split into nose and tail.
       # Do not paint two overlapping bodies as it exits behind us.
       heading = self._body_angles[o.track_id][3] if profile_gap else self._stable_facing(o, now, cx, cy, heading)
+      # At the stopped divider a short track often lacks enough range history
+      # for a speed fit. Use the observed flow only within the opposing lanes.
+      held = self._approach
+      if (held is not None and held.asymmetric and held.opposing_alpha > .5 and held.distance < .5
+          and abs(scene.v_ego or 0.) < .5 and not o.side and not o.crossing and o.face >= 0
+          and 1. < cx < held.island_length + 6. and -13. < cy < -4.5 and o.vx <= 0.
+          and (o.vx < -1. or abs(o.vy) < 1.) and math.cos(heading) > .9):
+        heading += math.pi
       cy, confidence = self._coasting_clearance(o, cx, cy, heading)
       if confidence <= .01:
         continue
@@ -4994,11 +5059,14 @@ class BirdsEyeRenderer(Widget):
     if tiles and self._map_vis > 0.0:
       self._map_tiles(placed, lateral, turn, x_max)
       _run(self._median_ops(x_max))
-      for section in (self._approach_strip(), self._exit_strip()):
+      approach = self._approach_strip()
+      for section in (approach, self._exit_strip()):
         if section is not None:
           points, weight = section
           from openpilot.starpilot.ui.birds_eye_map import STREET
           _run([_strip(points, _rgba(MAP_FILL[STREET], MAP_ALPHA * weight * self._map_vis * self.opacity))])
+      if approach is not None:
+        _run(self._opposing_surface(*approach))
     nav = self.navigation
     if nav is None or getattr(nav, 'arrived', False) or not getattr(nav, 'route', ()):
       return []
@@ -5467,9 +5535,47 @@ class BirdsEyeRenderer(Widget):
       arc_x = x0 + radius * np.sin(theta)
       arc_y = y0 - sign * radius * np.cos(theta)
       x = np.r_[-14., -7., arc_x, joint + slope * arc_y[-1]]
-      y = np.r_[sign * 2., sign * half, arc_y, arc_y[-1]] + offset
+      y = np.r_[sign * half, sign * half, arc_y, arc_y[-1]] + offset
       sides.append(np.column_stack((north + c * x - s * y, east + s * x + c * y)))
     return np.stack(sides, axis=1).reshape(-1, 2)
+
+  def _offset_queue(self, scene, segments):
+    """Fill a stopped approach with two adjacent queues on the passenger side.
+
+    The opposing carriageway may be separated. Preserve the observed left edge
+    and the map transform even when the tile contains only one centreline.
+    """
+    if len(scene.edges) != 2 or len(scene.lanes) != 4 or not len(segments):
+      return None
+    cars = [o for o in self.objects.shown if o.cls == VEHICLE and not o.side and not o.crossing and
+            3. < o.x < 15. and o.alpha > .75 and o.score > .7 and o.unseen < .3 and
+            abs(o.vx) < 2. and abs(o.vy) < 1.5]
+    if not any(2.3 < a.y < 4.1 and 4.9 < b.y < 7. and 2.1 < b.y - a.y < 4.2 and
+               abs(a.x - b.x) < 3.5 for a in cars for b in cars):
+      return None
+    left, right, inner_l, inner_r = [np.interp((0., 6., 12.), scene.grid, line)
+                                    for line in (*scene.edges, *scene.lanes[1:3])]
+    if not (np.all((-4.2 < left) & (left < -1.6)) and np.all((6.6 < right) & (right < 9.5))
+            and np.ptp(left) < 1. and np.ptp(right) < 1. and np.max(np.abs(inner_l + inner_r)) < 1.6):
+      return None
+    shift, turn = self._map_shift
+    c, s = math.cos(turn), math.sin(turn)
+    a, b = (segments @ np.array([[c, s], [-s, c]]) + [0., shift]).transpose(1, 0, 2)
+    dx, dy = (b - a).T
+    along = (np.minimum(a[:, 0], b[:, 0]) <= 6.) & (np.maximum(a[:, 0], b[:, 0]) >= 6.) & (abs(dy) < .2 * abs(dx))
+    if not np.any(along & (abs(a[:, 1]) < 4.) & (abs(b[:, 1]) < 4.)):
+      return None
+    across = (abs(dy) > np.maximum(12., 4. * abs(dx))) & (np.minimum(a[:, 1], b[:, 1]) < 2.) & (np.maximum(a[:, 1], b[:, 1]) > 12.)
+    slopes = dx[across] / dy[across]
+    joints = a[across, 0] - slopes * a[across, 1]
+    valid = np.flatnonzero((joints > 15.) & (joints < 36.))
+    if not len(valid):
+      return None
+    i = valid[np.argmin(joints[valid])]
+    centre = float(np.mean(left + right)) * .5
+    half = float(np.mean(right - left)) * .5
+    offset = centre - shift
+    return self._map_shift, -turn, offset, half, float(joints[i] + slopes[i] * centre), float(slopes[i])
 
   def _queue_alignment(self, scene, segments, dt, turning, weak, target):
     now = self.clock()
@@ -5485,16 +5591,34 @@ class BirdsEyeRenderer(Widget):
       if held is not None:
         held.checked = now
       measured = self._queue_street(scene, segments)
+      offset_queue = measured is None
+      if offset_queue:
+        measured = self._offset_queue(scene, segments)
       if measured is not None:
         fit, *geometry = measured
         if held is None:
           anchor, pose = self._map_placed[0]
-          self._approach = _Approach(anchor, self._queue_pavement(pose, *geometry), fit, now, now, now)
+          self._approach = _Approach(anchor, self._queue_pavement(pose, *geometry), fit, now, now, now, asymmetric=offset_queue)
           return target
         if abs(held.correction[0] - fit[0]) < 1.25 and abs(held.correction[1] - fit[1]) < .05:
           held.seen = now
     if held is None:
       return target
+    if held.asymmetric and stopped and not turning:
+      if not held.island_length:
+        queue = [o.x for o in self.objects.shown if o.cls == VEHICLE and 4. < o.x < 14. and
+                 abs(o.y) < 4. and not o.crossing and not o.side and abs(o.vx) < 1.5 and o.score > .75]
+        if queue:
+          held.island_length = max(queue) + LEAD_LENGTH + 1.
+      # A lane behind a divider requires several observations of oncoming motion.
+      if any(o.cls == VEHICLE and not o.crossing and not o.side and 1. < o.x < 23.
+             and -12. < o.y < -5. and o.vx < -3. and abs(o.vy) < .7 * abs(o.vx)
+             and o.score >= .55 and o.unseen < .21 for o in self.objects.shown):
+        if now - held.opposing_seen > .45:
+          held.opposing_since = now
+        held.opposing_seen = now
+      if held.opposing_since is not None and held.opposing_seen - held.opposing_since > .25:
+        held.opposing_alpha = min(1., held.opposing_alpha + dt / .6)
     held.distance += max(0., scene.v_ego) * dt
     # Keep the measured pavement fixed in world space as the queue moves.
     # Do not reattach it to the new street when the car turns.
@@ -5512,6 +5636,35 @@ class BirdsEyeRenderer(Widget):
       return target
     weight = held.opacity * max(0., min(1., (17. - held.distance) / 10.))
     return tuple(a + weight * (b - a) for a, b in zip(target, held.correction, strict=True))
+
+  def _opposing_surface(self, points, weight):
+    """Continue the stopped queue's world-space curb to the opposite lanes."""
+    held = self._approach
+    if held is None or not held.asymmetric or held.opposing_alpha <= 0.:
+      return []
+    start, other = points[:2]
+    width = np.linalg.norm(other - start)
+    if not 8. < width < 15.:
+      return []
+    across = (other - start) / width
+    forward = np.array([across[1], -across[0]])
+    length = float(np.dot(points[-2] - start, forward))
+    if length < 18.:
+      return []
+    # Two opposing lanes and a tapered central island. Stop before the crossing.
+    lane = min(3.8, width / 3.)
+    alpha = 255. * weight * held.opposing_alpha * self._map_vis * self.opacity
+    def band(lo, hi, end, rgb, taper=False):
+      x = np.array([0., end - 1., end - .35, end])
+      centre = start + x[:, None] * forward + .5 * (lo + hi) * across
+      half = (.5 * (hi - lo)) * across
+      if taper:
+        half = np.array([1., 1., .75, .2])[:, None] * half
+      return _strip(np.stack((centre - half, centre + half), axis=1).reshape(-1, 2), _rgba(rgb, alpha))
+    end = min(length - 6., 14. + held.island_length)
+    return [band(-2.85 * lane, .25 * lane, length, ROAD),
+            band(-.40 * lane, .26 * lane, end, (91, 98, 102), True),
+            band(-.34 * lane, .20 * lane, end - .2, (34, 62, 48), True)]
 
   def _approach_strip(self):
     held = self._approach

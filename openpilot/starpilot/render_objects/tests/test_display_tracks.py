@@ -155,3 +155,51 @@ def test_unseen_split_does_not_first_appear_while_coasting_toward_us():
     shown = [_shown(9, x, 0., -5., moving=True, unseen=t)]
     assert not d.update([(1., (x, 0., math.pi), 9)], shown, t, 29., 0., (), [_track(9, 0., 34., 0.)])
   assert d.update([(1., (10., 0., math.pi), 9)], [_shown(9, 10., 0., -5., moving=True)], .7, 29., 0.)
+
+
+def test_fast_handover_predicts_coasting_body_only_once():
+  d = DisplayTracks()
+  for i in range(30):
+    t = i * DT
+    out = d.update([(1., (28., 3.5, 0.), 1)], [_shown(1, 28., 3.5, vx=30., moving=True)], t, 30., 0.,
+                   tracks=[_track(1, t, 28., 3.5)])
+  key = out[0][2]
+  for i in range(30, 37):
+    out = d.update([], [], i * DT, 30., 0.)
+    assert abs(out[0][1][0] - 28.) < .1
+  t = 37 * DT
+  out = d.update([(1., (28., 3.5, 0.), 9)], [_shown(9, 28., 3.5, vx=30., moving=True)], t, 30., 0.,
+                 tracks=[_track(9, t, 28., 3.5)])
+  assert len(out) == 1 and out[0][2] == key and abs(out[0][1][0] - 28.) < .1
+
+
+def test_handover_does_not_move_a_car_one_lane_over():
+  d = DisplayTracks()
+  for i in range(22):
+    d.update([(1., (42., 3.6, 0.), 1)], [_shown(1, 42., 3.6)], i * DT, 0., 0.)
+  d.update([(1., (42., 7.2, 0.), 2)], [_shown(2, 42., 7.2)], 22 * DT, 0., 0.)
+  assert d._by_track[1] != d._by_track[2]
+
+
+def test_overlapping_highway_split_takes_over_before_second_body_appears():
+  from openpilot.starpilot.render_objects.memory import Shown
+  d = DisplayTracks()
+  last = None
+  for i in range(40):
+    t = DT * i
+    seen = []
+    if i <= 34:
+      age = max(0., (i - 28) * DT)
+      seen.append(Shown(VEHICLE, 36. + 29. * age, 9.7, 1., True, track_id=1, score=.91,
+                        unseen=age, vx=31., ray=.24))
+    if i >= 28:
+      seen.append(Shown(VEHICLE, max(31., 36. - 1.25 * (i - 28)), 9.6, 1., True, track_id=2,
+                        score=.94, vx=29., ray=.27))
+    proposals = [(1., (o.x, o.y, 0.), o.track_id) for o in seen]
+    tracks = [_track(o.track_id, t - o.unseen, o.x, o.y) for o in seen]
+    out = d.update(proposals, seen, t, 30., 0., tracks=tracks)
+    if i >= 27:
+      assert len(out) == 1 and out[0][2] == 1
+      if last is not None:
+        assert abs(out[0][1][0] - last) < 1.8
+      last = out[0][1][0]

@@ -1358,3 +1358,75 @@ def test_stopped_broadside_requires_distinct_recent_camera_frames():
   scene.v_ego = 0.
   assert sample(1.8) is None
   assert sample(2.5, ()) is None
+
+
+def test_motorway_surface_needs_parallel_edge_and_sustained_moving_vehicle():
+  import numpy as np
+  view, _ = _renderer_with_scene()
+  scene = view.scene
+  scene.v_ego = 28.
+  scene.lanes = [np.full_like(scene.grid, y) for y in (-5.4, -1.8, 1.8, 5.4)]
+  scene.lane_probs = np.ones(4)
+  scene.edges = [np.full_like(scene.grid, y) for y in (-9., 12.)]
+  scene.edge_stds = [1., 3.]
+  view._map_locked, view._map_vis = True, 1.
+  view.objects.shown = [Shown(VEHICLE, 26., 9.4, 1., True, score=.9, vx=28.)]
+  t = [1.]
+  view.clock = lambda: t[0]
+  def sample():
+    t[0] += .05
+    view._traffic_widths = view._traffic_width(scene)
+    return view._traffic_widths
+  assert all(sample() == (0., 0.) for _ in range(4))
+  for _ in range(45):
+    left, right = sample()
+  assert left == 0. and 6. <= right <= 6.7
+  assert view._road_pair(scene)[1][0][0] > 11.
+  assert scene.lanes[-1][0] == pytest.approx(5.4)
+  view.objects.shown = []
+  assert sample()[1] > 6.
+  for _ in range(130):
+    sample()
+  assert sample() == (0., 0.)
+  view.objects.shown = [Shown(VEHICLE, 26., 9.4, 1., True, score=.9, vx=28.)]
+  scene.edges[1][:] = 6.
+  assert all(sample() == (0., 0.) for _ in range(45))
+
+
+def test_offset_queue_needs_two_cars_and_a_cross_street():
+  view, segments = _stopped_queues()
+  scene = view.scene
+  scene.edges = [scene.grid * 0. - 3., scene.grid * 0. + 7.5]
+  assert view._offset_queue(scene, segments) is None
+  view.objects.shown.append(Shown(VEHICLE, 8., 5.8, 1., False, score=.9, track_id=3))
+  assert view._offset_queue(scene, segments[:1]) is None
+  fit, _, centre, half, joint, _ = view._offset_queue(scene, segments)
+  assert fit == view._map_shift and 18. < joint < 22.
+  assert centre - half == pytest.approx(-3.)
+  assert centre + half == pytest.approx(7.5)
+
+
+def test_divider_needs_sustained_oncoming_traffic_and_follows_approach():
+  view, segments = _stopped_queues()
+  scene = view.scene
+  scene.edges = [scene.grid * 0. - 3., scene.grid * 0. + 7.5]
+  view.objects.shown.append(Shown(VEHICLE, 8., 5.8, 1., False, score=.9, track_id=3))
+  t = [0.]
+  view.clock = lambda: t[0]
+  def step():
+    t[0] += .1
+    view._queue_alignment(scene, segments, .1, False, True, (0., 0.))
+  for _ in range(17):
+    step()
+  assert view._approach.asymmetric and view._approach.opacity == 1.
+  assert not view._opposing_surface(*view._approach_strip())
+  view.objects.shown.append(Shown(VEHICLE, 14., -7., 1., True, score=.85, vx=-8., track_id=4))
+  step()
+  assert not view._opposing_surface(*view._approach_strip())
+  for _ in range(10):
+    step()
+  assert view._approach.opposing_alpha == 1.
+  assert len(view._opposing_surface(*view._approach_strip())) == 3
+  view._map_locked = False
+  step()
+  assert view._approach is None
