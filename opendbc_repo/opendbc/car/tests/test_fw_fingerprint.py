@@ -10,11 +10,12 @@ from opendbc.car.can_definitions import CanData
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.structs import CarParams
 from opendbc.car.fingerprints import FW_VERSIONS
-from opendbc.car.fw_versions import FW_QUERY_CONFIGS, FUZZY_EXCLUDE_ECUS, VERSIONS, build_fw_dict, \
+from opendbc.car.fw_versions import FW_QUERY_CONFIGS, FW_VERSION_GROUPS, FUZZY_EXCLUDE_ECUS, VERSIONS, build_fw_dict, \
                                     match_fw_to_car, get_brand_ecu_matches, get_fw_versions, get_present_ecus
 from opendbc.car.vin import get_vin
 from opendbc.car.volkswagen.values import CAR as VOLKSWAGEN, VolkswagenFlags
 from opendbc.car.hyundai.values import CAR as HYUNDAI
+from opendbc.car.ford.values import CAR as FORD
 from opendbc.testing import parameterized
 
 CarFw = CarParams.CarFw
@@ -80,6 +81,7 @@ class TestFwFingerprint(unittest.TestCase):
     CP = CarParams()
     for _ in range(20):
       fw = []
+      group = random.choice(FW_VERSION_GROUPS.get(car_model, ({},)))
       for ecu, fw_versions in ecus.items():
         # Assume non-essential ECUs apply to all cars, so we catch cases where Car A with
         # missing ECUs won't match to Car B where only Car B has labeled non-essential ECUs
@@ -87,7 +89,8 @@ class TestFwFingerprint(unittest.TestCase):
           continue
 
         ecu_name, addr, sub_addr = ecu
-        fw.append(CarFw(ecu=ecu_name, fwVersion=random.choice(fw_versions), brand=brand,
+        version = group[ecu] if ecu in group else random.choice(fw_versions)
+        fw.append(CarFw(ecu=ecu_name, fwVersion=version, brand=brand,
                         address=addr, subAddress=0 if sub_addr is None else sub_addr))
       CP.carFw = fw
       _, matches = match_fw_to_car(CP.carFw, CP.carVin, allow_fuzzy=False)
@@ -98,6 +101,10 @@ class TestFwFingerprint(unittest.TestCase):
         continue  # removing non-essential ECUs can lose a match
       if brand == 'hyundai' and car_model in (HYUNDAI.KIA_XCEED_PHEV, HYUNDAI.KIA_CEED_PHEV) and len(matches) > 1:
         self.assertEqual(matches, {HYUNDAI.KIA_XCEED_PHEV, HYUNDAI.KIA_CEED_PHEV})
+      elif brand == 'ford' and car_model in (FORD.FORD_EXPLORER_MK6, FORD.LINCOLN_AVIATOR_MK2) and len(matches) > 1:
+        self.assertEqual(matches, {FORD.FORD_EXPLORER_MK6, FORD.LINCOLN_AVIATOR_MK2})
+      elif brand == 'ford' and car_model in (FORD.FORD_EXPEDITION_MK4, FORD.LINCOLN_NAVIGATOR_MK4) and len(matches) > 1:
+        self.assertEqual(matches, {FORD.FORD_EXPEDITION_MK4, FORD.LINCOLN_NAVIGATOR_MK4})
       elif meb_overlap and len(matches) > 1:
         self.assertIn(car_model, matches)
         generation = bool(VOLKSWAGEN(car_model).config.flags & VolkswagenFlags.MEB_GEN2)

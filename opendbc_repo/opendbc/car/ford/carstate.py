@@ -7,7 +7,7 @@ from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.ford.fordcan import CanBus
 from opendbc.car.ford.stock_cruise import FordStockCruiseButton
-from opendbc.car.ford.values import CAR, DBC, CarControllerParams, FordFlags
+from opendbc.car.ford.values import CAR, DBC, CarControllerParams, FordFlags, FORD_CD6_CARS, FORD_EV_CARS
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.dashboard_speed_limit import Tracker as LimitTracker, ford_sign, parser_expiry
 
@@ -40,6 +40,26 @@ class CarState(CarStateBase):
     self.lkas_available = False
     self.lkas_available_ts_nanos = 0
     self.lateral_motion_control = None
+    # Classic CAN EPS telemetry (0x417 TrailerAid_Data2, 0x3CC Lane_Assist_Data3, 0x082 EPAS_INFO, 0x07E)
+    self.lat_ctl_lim_stat = 0          # 0=None, 1=LimitClose, 2=LimitReached, 3=LimitWithDriverActive
+    self.lat_ctl_ste_stat = 0          # 0=Unavailable, 1=Available, 2=ContLatCtrl, 3=RampOut, 4=Denied
+    self.steer_drive_mode = 0          # 0x417 SelDrvMdeSte_D_Stat
+    self.chassis_drive_mode = 0        # 0x41E BrakeSysFeatures_3 SelDrvMdeChassis2_D_Rq
+    self.lat_ctl_telemetry_seen = False
+    self.eps_module_stat = 2           # 0x082 SteMdule_D_Stat (2=Normal_Op_Full_Assist)
+    self.eps_current_amps = 0.0        # 0x082 SteMdule_I_Est
+    self.eps_voltage_v = 0.0           # 0x082 SteMdule_U_Meas
+    self.la_act_avail = 0              # 0x3CC LaActAvail_D_Actl
+    self.la_act_deny = False           # 0x3CC LaActDeny_B_Actl
+    self.la_hands_off = False          # 0x3CC LaHandsOff_B_Actl
+    self.tja_hands_on_conf = False     # 0x3CC TjaHandsOnCnfdnc_B_Est
+    self.pinion_checksum_valid = True
+    self.engine_rpm = 0.0              # 0x204 EngVehicleSpThrottle EngAout_N_Actl
+    # Standstill RCM 0x091 yaw-rate bias tracker (zeros permanent sensor offset like -0.010 rad/s)
+    self._yaw_rate_bias = 0.0
+    self._yaw_standstill_frames = 0
+    self._yaw_standstill_accum = 0.0
+    self._abs_active_frames = 0
 
   def get_car_gps(self):
     return self.car_gps_tracker.get()
@@ -64,11 +84,34 @@ class CarState(CarStateBase):
     # car speed
     ret.vEgoRaw = cp.vl["BrakeSysFeatures"]["Veh_V_ActlBrk"] * CV.KPH_TO_MS
     ret.vEgo, ret.aEgo = self.update_speed_kf(ret.vEgoRaw)
-    ret.yawRate = cp.vl["Yaw_Data_FD1"]["VehYaw_W_Actl"]
     ret.standstill = cp.vl["DesiredTorqBrk"]["VehStop_D_Stat"] == 1
+    yaw_msg = cp.vl["Yaw_Data_FD1"]
+    raw_yaw = float(yaw_msg["VehYaw_W_Actl"])
+    yaw_qf_ok = int(yaw_msg.get("VehYawWActl_D_Qf", 3)) == 3
+    # Auto-zero permanent standstill RCM 0x091 yaw bias (e.g. -0.010 rad/s on CD6 Aviator)
+    # after >=1.5 s continuous standstill with valid QF=3 so non-pinion Fords get unbiased yaw curvature.
+    # Bounded to +-0.015 rad/s so yaw bias correction stays within Panda's 0.002 m^-1 curvature margin at 10 m/s.
+    if ret.standstill and yaw_qf_ok and abs(ret.vEgoRaw) < 0.05 and math.isfinite(raw_yaw) and abs(raw_yaw) <= 0.02:
+      self._yaw_standstill_frames += 1
+      if self._yaw_standstill_frames <= 150:
+        self._yaw_standstill_accum += raw_yaw
+        if self._yaw_standstill_frames == 150:
+          mean_bias = self._yaw_standstill_accum / 150.0
+          if 0.002 <= abs(mean_bias) <= 0.015:
+            self._yaw_rate_bias = mean_bias
+      else:
+        cand = 0.99 * self._yaw_rate_bias + 0.01 * raw_yaw
+        self._yaw_rate_bias = max(-0.015, min(0.015, cand)) if abs(cand) >= 0.0015 else 0.0
+    else:
+      self._yaw_standstill_frames = 0
+      self._yaw_standstill_accum = 0.0
+    ret.yawRate = raw_yaw - self._yaw_rate_bias
 
-    # gas pedal
-    ret.gasPressed = cp.vl["EngVehicleSpThrottle"]["ApedPos_Pc_ActlArb"] / 100. > 1e-6
+    # gas pedal & engine RPM (0x204 EngVehicleSpThrottle)
+    eng_throttle = cp.vl["EngVehicleSpThrottle"]
+    ret.gasPressed = eng_throttle["ApedPos_Pc_ActlArb"] / 100. > 1e-6
+    rpm_val = eng_throttle.get("EngAout_N_Actl", 0.0)
+    self.engine_rpm = float(rpm_val) if math.isfinite(rpm_val) else 0.0
 
     # brake pedal
     ret.brakePressed = cp.vl["EngBrakeData"]["BpedDrvAppl_D_Actl"] == 2
@@ -81,18 +124,63 @@ class CarState(CarStateBase):
         self.steering_angle_offset_deg = cp.vl["ParkAid_Data"]["ExtSteeringAngleReq2"] - initial_angle
       ret.steeringAngleDeg = initial_angle + self.steering_angle_offset_deg
     else:
-      ret.steeringAngleDeg = cp.vl["SteeringPinion_Data"]["StePinComp_An_Est"]
-    ret.steeringTorque = cp.vl["EPAS_INFO"]["SteeringColumnTorque"]
+      pinion = cp.vl["SteeringPinion_Data"]
+      ret.steeringAngleDeg = pinion["StePinComp_An_Est"]
+      # Passive Nexteer T3T6/CD6 0x07E checksum check (MM531A: ~(byte0 + byte1 + cnt) & 0xFF).
+      # Gated strictly to CD6 (matching Panda ford_bp_100hz) because non-CD6 gas variants may omit StePinAn_No_Cs.
+      if self.CP.carFingerprint in FORD_CD6_CARS and cp.ts_nanos["SteeringPinion_Data"]["StePinAn_No_Cs"] > 0:
+        rel_raw = int(round((pinion["StePinRelInit_An_Sns"] + 3200.0) * 10.0)) & 0xFFFF
+        cnt_raw = int(pinion["StePinAn_No_Cnt"]) & 0xF
+        expected_cs = (~(((rel_raw >> 8) + (rel_raw & 0xFF) + cnt_raw) & 0xFF)) & 0xFF
+        self.pinion_checksum_valid = int(pinion["StePinAn_No_Cs"]) == expected_cs
+      else:
+        self.pinion_checksum_valid = True
+    epas = cp.vl["EPAS_INFO"]
+    ret.steeringTorque = epas["SteeringColumnTorque"]
     ret.steeringPressed = self.update_steering_pressed(abs(ret.steeringTorque) > CarControllerParams.STEER_DRIVER_ALLOWANCE, 5)
-    ret.steerFaultTemporary = cp.vl["EPAS_INFO"]["EPAS_Failure"] == 1
-    ret.steerFaultPermanent = cp.vl["EPAS_INFO"]["EPAS_Failure"] in (2, 3)
+    ret.steerFaultTemporary = epas["EPAS_Failure"] == 1
+    ret.steerFaultPermanent = epas["EPAS_Failure"] in (2, 3)
+    self.eps_module_stat = int(epas["SteMdule_D_Stat"])
+    self.eps_current_amps = float(epas["SteMdule_I_Est"])
+    self.eps_voltage_v = float(epas["SteMdule_U_Meas"])
     ret.espDisabled = cp.vl["Cluster_Info1_FD1"]["DrvSlipCtlMde_D_Rq"] != 0  # 0 is default mode
-    # the PSCM stops lane assist (LaActAvail_D_Actl -> 0) when ABS is active
-    ret.espActive = bool(cp.vl["DesiredTorqBrk"]["AbsActv_B_Actl"])
+    # the PSCM stops lane assist (LaActAvail_D_Actl -> 0) when ABS is active.
+    # On Ford EVs (Mach-E / F-150 Lightning), blended regen/eBooster can briefly pulse AbsActv_B_Actl
+    # over road undulations with no cluster ESC light or PSCM dropout (Issue #19). Debounce 200 ms
+    # (20 frames @ 100 Hz) on EVs so brief bump blips don't false-disable while real ABS/ESC still trips promptly.
+    abs_active = bool(cp.vl["DesiredTorqBrk"]["AbsActv_B_Actl"])
+    if self.CP.carFingerprint in FORD_EV_CARS:
+      self._abs_active_frames = self._abs_active_frames + 1 if abs_active else 0
+      ret.espActive = self._abs_active_frames >= 20
+    else:
+      ret.espActive = abs_active
 
     if self.CP.flags & FordFlags.CANFD:
-      # this signal is always 0 on non-CAN FD cars
-      ret.steerFaultTemporary |= cp.vl["Lane_Assist_Data3_FD1"]["LatCtlSte_D_Stat"] not in (1, 2, 3)
+      lka3 = cp.vl["Lane_Assist_Data3_FD1"]
+      self.lat_ctl_ste_stat = int(lka3["LatCtlSte_D_Stat"])
+      self.lat_ctl_lim_stat = int(lka3["LatCtlLim_D_Stat"])
+      self.lat_ctl_telemetry_seen = True
+      ret.steerFaultTemporary |= self.lat_ctl_ste_stat not in (1, 2, 3)
+    elif not self.CP.flags & FordFlags.LKA_STEERING:
+      # Classic CAN T3T6/CD6: LatCtlSte_D_Stat and LatCtlLim_D_Stat are broadcast on 0x417 TrailerAid_Data2
+      # (event-driven 30 ms MDT + 1 Hz cyclic), while 0x3CC carries LKA/TJA availability and hands-on status.
+      if cp.ts_nanos["TrailerAid_Data2"]["LatCtlSte_D_Stat"] > 0:
+        trailer = cp.vl["TrailerAid_Data2"]
+        self.lat_ctl_telemetry_seen = True
+        self.lat_ctl_lim_stat = int(trailer["LatCtlLim_D_Stat"])
+        self.lat_ctl_ste_stat = int(trailer["LatCtlSte_D_Stat"])
+        self.steer_drive_mode = int(trailer["SelDrvMdeSte_D_Stat"])
+        if self.CP.carFingerprint in FORD_CD6_CARS:
+          # Classic CAN 0x417 LatCtlSte_D_Stat: 0=Inactive, 1=Available, 2=Active, 3=RampOut; >=4 is fault/denied
+          ret.steerFaultTemporary |= self.lat_ctl_ste_stat not in (0, 1, 2, 3)
+      if cp.ts_nanos["Lane_Assist_Data3_FD1"]["LaActAvail_D_Actl"] > 0:
+        lka3 = cp.vl["Lane_Assist_Data3_FD1"]
+        self.la_act_avail = int(lka3["LaActAvail_D_Actl"])
+        self.la_act_deny = bool(lka3["LaActDeny_B_Actl"])
+        self.la_hands_off = bool(lka3["LaHandsOff_B_Actl"])
+        self.tja_hands_on_conf = bool(lka3["TjaHandsOnCnfdnc_B_Est"])
+      if "BrakeSysFeatures_3" in cp.ts_nanos and cp.ts_nanos["BrakeSysFeatures_3"]["SelDrvMdeChassis2_D_Rq"] > 0:
+        self.chassis_drive_mode = int(cp.vl["BrakeSysFeatures_3"]["SelDrvMdeChassis2_D_Rq"])
     if self.CP.flags & FordFlags.LKA_STEERING:
       self.lkas_available_ts_nanos = cp.ts_nanos["Lane_Assist_Data3_FD1"]["LaActAvail_D_Actl"]
       self.lkas_available = (self.lkas_available_ts_nanos > 0 and
@@ -195,7 +283,9 @@ class CarState(CarStateBase):
   @staticmethod
   def get_can_parsers(CP):
     dbc_name = DBC[CP.carFingerprint][Bus.pt]
-    cam_messages = [("Traffic_RecognitnData", math.nan)] if "Traffic_RecognitnData" in CANDBC(dbc_name).name_to_msg else []
+    cam_messages = [("IPMA_Data", 1)]
+    if "Traffic_RecognitnData" in CANDBC(dbc_name).name_to_msg:
+      cam_messages.append(("Traffic_RecognitnData", math.nan))
     pt_messages = []
     if CP.flags & FordFlags.NEW_PORT:
       # Subscribe before the first update so the new ports cannot miss their first source frame.
@@ -222,6 +312,11 @@ class CarState(CarStateBase):
     if CP.flags & FordFlags.LKA_STEERING:
       pt_messages.append(("Lane_Assist_Data3_FD1", 30))
       cam_messages.append(("LateralMotionControl", 20))
+    elif not (CP.flags & FordFlags.CANFD):
+      # Optional Classic CAN EPS telemetry (0x417/0x41E are event-driven + 1 Hz cyclic; math.nan avoids false timeouts)
+      pt_messages += [("TrailerAid_Data2", math.nan), ("Lane_Assist_Data3_FD1", math.nan)]
+      if "BrakeSysFeatures_3" in CANDBC(dbc_name).name_to_msg:
+        pt_messages.append(("BrakeSysFeatures_3", math.nan))
     gps = get_car_gps_config(CP)
     if gps is not None:
       pt_messages += [(name, float("nan")) for name in gps.messages]

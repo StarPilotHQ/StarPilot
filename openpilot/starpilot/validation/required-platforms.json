@@ -422,6 +422,16 @@
       "source_declaration": "source_only"
     },
     {
+      "family": "ford",
+      "id": "LINCOLN_AVIATOR_MK2",
+      "source_declaration": "source_only"
+    },
+    {
+      "family": "ford",
+      "id": "LINCOLN_NAVIGATOR_MK4",
+      "source_declaration": "source_only"
+    },
+    {
       "family": "hyundai",
       "id": "GENESIS_G70",
       "source_declaration": "same_declaration"

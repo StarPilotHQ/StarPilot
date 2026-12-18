@@ -13,7 +13,8 @@ from opendbc.car.gm.pedal_capability import automatic_bolt_candidate
 from opendbc.car.gm.discovery import (automatic_trax_candidate, automatic_volt_ascm_candidate, automatic_volt_candidate,
                                      normal_bus0_topology as gm_normal_bus0_topology)
 from opendbc.car.gm.values import CAR as GM
-from opendbc.car.ford.discovery import (LIGHTNING_EPS_ADDRESS, lightning_eps_retry_bus,
+from opendbc.car.ford.discovery import (LIGHTNING_EPS_ADDRESS, ford_essential_ecu_count,
+                                       ford_normal_bus_layout_present, lightning_eps_retry_bus,
                                        normal_bus0_selection as ford_normal_bus0_selection,
                                        normal_bus0_queries as ford_normal_bus0_queries, normal_bus_query_brand)
 from opendbc.car.volvo.discovery import normal_bus_topology as volvo_normal_bus_topology, v60_bus_topology as volvo_v60_bus_topology
@@ -155,6 +156,9 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
     return packets
 
   start_time = time.monotonic()
+  full_scan = False
+  normal_brand = None
+  retried_lightning_eps = False
   if not skip_fw_query:
     if cached_params is not None and cached_params.brand != "mock" and len(cached_params.carFw) > 0 and \
        ((is_valid_vin(cached_params.carVin) and cached_params.carVin != VIN_UNKNOWN) or os.environ.get("REPLAY")) and not disable_fw_cache:
@@ -270,6 +274,7 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
         ecu_rx_addrs = get_present_ecus(can_recv, can_send, set_obd_multiplexing)
         car_fw = get_fw_versions_ordered(can_recv, can_send, set_obd_multiplexing, vin, ecu_rx_addrs)
       if (retry_bus := lightning_eps_retry_bus(car_fw)) is not None:
+        retried_lightning_eps = True
         set_obd_multiplexing(False)
         retry_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand='ford',
                                    normal_bus_only=True, query_bus=retry_bus, identification_address=LIGHTNING_EPS_ADDRESS)
@@ -298,6 +303,42 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
   can_recv()
   camera_cruise_messages: set[bytes] = set()
   car_fingerprint, finger = can_fingerprint(can_recv, vin=vin, camera_cruise_messages=camera_cruise_messages)
+
+  # Cold-wake Ford CAN-FD recovery (Issue #28): if a cold-starting Lightning/Ford missed the 0.12 s
+  # passive probe (falling into OBD mux full_scan, which can trigger a CAN2 error storm) or multiple
+  # ECUs were still waking (< 3 essential ECUs replied), now that OBD mux has been off during the 1-2 s
+  # CAN fingerprint window and live Ford bus traffic is confirmed, run one clean normal-bus Ford retry.
+  if (not skip_fw_query and not cached and len(fw_candidates) != 1 and ford_normal_bus0_queries() and
+      ford_normal_bus_layout_present(finger) and
+      (full_scan or (not retried_lightning_eps and ford_essential_ecu_count(car_fw) < 3))):
+    if vin == VIN_UNKNOWN:
+      vin_rx_addr, vin_rx_bus, retry_vin = get_vin(can_recv, can_send, (0,))
+      if is_valid_vin(retry_vin):
+        vin = retry_vin
+    cold_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand='ford', normal_bus_only=True)
+    def _fw_key(fw):
+      return (str(fw.brand), int(fw.bus), int(fw.address), int(fw.subAddress),
+              tuple(bytes(r) for r in fw.request), bytes(fw.fwVersion))
+    existing_fw_keys = {_fw_key(fw) for fw in car_fw}
+    for fw in cold_fw:
+      key = _fw_key(fw)
+      if key not in existing_fw_keys:
+        car_fw.append(fw)
+        existing_fw_keys.add(key)
+        if fw.responseAddress > 0:
+          ecu_rx_addrs.add((fw.responseAddress, fw.subAddress or None, fw.bus))
+    if (retry_bus := lightning_eps_retry_bus(car_fw)) is not None:
+      retry_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand='ford',
+                                 normal_bus_only=True, query_bus=retry_bus, identification_address=LIGHTNING_EPS_ADDRESS)
+      for fw in retry_fw:
+        key = _fw_key(fw)
+        if key not in existing_fw_keys:
+          car_fw.append(fw)
+          existing_fw_keys.add(key)
+          if fw.responseAddress > 0:
+            ecu_rx_addrs.add((fw.responseAddress, fw.subAddress or None, fw.bus))
+    exact_fw_match, fw_candidates = match_fw_to_car(car_fw, vin)
+    fw_query_time = time.monotonic() - start_time
 
   exact_match = True
   source = CarParams.FingerprintSource.can

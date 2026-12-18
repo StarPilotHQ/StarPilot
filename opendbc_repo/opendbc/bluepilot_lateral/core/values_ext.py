@@ -32,9 +32,11 @@ class FordSafetyFlagsSP:
 # FORD_HOST_ONLY_PLATFORMS lists the names with rows here that upstream opendbc's CAR doesn't have; any
 # name a host's CAR lacks must be on it (tests/test_platform_tables.py).
 FORD_HOST_ONLY_PLATFORMS: frozenset[str] = frozenset({
-  "FORD_EDGE_MK2",     # StarPilot
-  "FORD_MONDEO_MK5",   # BP7, StarPilot
-  "FORD_TRANSIT_MK5",  # StarPilot
+  "FORD_EDGE_MK2",          # StarPilot
+  "FORD_MONDEO_MK5",        # BP7, StarPilot
+  "FORD_TRANSIT_MK5",       # StarPilot
+  "LINCOLN_AVIATOR_MK2",    # Distinct CD6 Lincoln Aviator platform
+  "LINCOLN_NAVIGATOR_MK4",  # Distinct U553 Lincoln Navigator platform
 })
 # No pinion geometry row, so no STEER_ANGLE_CURVATURE (the setting no-ops and the yaw source is kept):
 FORD_NO_PINION_PLATFORMS: frozenset[str] = frozenset({
@@ -43,6 +45,9 @@ FORD_NO_PINION_PLATFORMS: frozenset[str] = frozenset({
   "FORD_EDGE_MK2",
   # LKA steering through Lane_Assist_Data1 alone: no BluePilot lateral at all
   "FORD_TRANSIT_MK5",
+  # Keep stock yaw curvature safely until Panda C pinion geometry adds dedicated rows
+  "LINCOLN_AVIATOR_MK2",
+  "LINCOLN_NAVIGATOR_MK4",
 })
 
 FORD_PINION_GEOMETRY_SHIFT = 1
@@ -148,6 +153,7 @@ ANGLE_GAIN_CANFD_BOF_CARS = frozenset({
   "FORD_F_150_MK14",
   "FORD_F_150_LIGHTNING_MK1",
   "FORD_EXPEDITION_MK4",
+  "LINCOLN_NAVIGATOR_MK4",
   "FORD_RANGER_MK2",
 })
 ANGLE_GAIN_CANFD_SUV_CARS = frozenset({
