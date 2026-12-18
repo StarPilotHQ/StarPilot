@@ -930,13 +930,28 @@ def test_map_tiles_reuse_their_ops_and_place_each_tile_by_cpu_transform(monkeypa
   assert view._tile_ops == {}, 'tiles no longer placed are let go'
 
 
+def test_traffic_lamps_and_contact_patches_follow_heading():
+  from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
+  view, _ = _renderer_with_scene()
+  params, _ = view._views(RECT, view.view_config())
+  mesh = ber._car_mesh(ber.LEAD_LENGTH, ber.LEAD_WIDTH, fine=False, traffic=True, shadow=True)
+  poses = [(25., 0., 0.), (25., 0., math.pi)]
+  _, visible, _ = view._car_frames(params, poses, mesh)
+  parts = np.asarray(mesh.parts)
+  assert visible[:, parts == ber.LIGHT].sum(axis=1).tolist() == [3, 0]
+  assert visible[:, parts == ber.HEADLIGHT].sum(axis=1).tolist() == [0, 2]
+  assert visible[:, :2].all() and tuple(parts[:2]) == (ber.PENUMBRA, ber.CONTACT)
+  assert np.allclose(mesh.centres[:2], 0.)
+
+
 def test_object_cars_batch_matches_the_per_face_fans():
   from openpilot.selfdrive.ui.onroad import birds_eye_renderer as ber
   view, _ = _renderer_with_scene()
   params, _ = view._views(RECT, view.view_config())
-  mesh = ber._car_mesh(ber.LEAD_LENGTH, ber.LEAD_WIDTH, fine=False)
+  mesh = ber._car_mesh(ber.LEAD_LENGTH, ber.LEAD_WIDTH, fine=False, traffic=True, shadow=True)
   poses = [(12.0, -3.5, 0.1), (25.0, 3.5, math.pi), (40.0, 0.0, 1.2)]
-  palettes = [((ber.OBJECT_CAR, a), (ber.LEAD_GLASS, a), (ber.LEAD_LIGHT, a)) for a in (240, 128, 0)]
+  palettes = [((ber.OBJECT_CAR, a), (ber.LEAD_GLASS, a), (ber.LEAD_LIGHT, a), ((16, 25, 37), a), ((236, 247, 255), a),
+               ((3, 8, 16), round(.19 * a)), ((3, 8, 16), round(.39 * a))) for a in (240, 128, 0)]
   cars, _ = view._cars(params, poses, mesh, palettes)
   want_points, want_colors = [], []
   for ops in cars:

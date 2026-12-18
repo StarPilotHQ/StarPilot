@@ -292,7 +292,7 @@ LEAD_LENGTH = 4.6
 LEAD_WIDTH = 1.9
 PATH_WIDTH = 1.7
 PATH_TAIL_WIDTH = 0.58  # share of its width the path keeps at its faded end
-LANE_WIDTH = 0.20
+LANE_WIDTH = 0.16
 EDGE_WIDTH = 0.20
 MODEL_LEAD_PROB = 0.5
 SMOOTHING = 0.55     # blend toward each new model frame
@@ -318,8 +318,8 @@ NAV_LANES_RANGE = (15.0, 55.0)
 NAV_BENDS = {'straight': 0.0, 'slightright': 0.6, 'right': 1.35, 'sharpright': 2.2, 'uturn': -2.8,
              'slightleft': -0.6, 'left': -1.35, 'sharpleft': -2.2}  # rad, right-positive
 NAV_NO_ARROW = {'arrive', 'depart', 'notification', 'new name', 'continue'}
-MAP_FILL = {0: (54, 57, 66), 1: (54, 57, 66), 2: (54, 57, 66), 3: (54, 57, 66), 4: (34, 37, 45)}       # the map's roads: the same asphalt as the model's
-MAP_EDGE = {0: (67, 71, 81), 1: (56, 60, 70), 2: MAP_FILL[2], 3: (53, 57, 67), 4: (34, 37, 45)}  # curbs, by class
+MAP_FILL = {0: (48, 63, 82), 1: (48, 63, 82), 2: (48, 63, 82), 3: (48, 63, 82), 4: (32, 44, 61)}
+MAP_EDGE = {0: (62, 81, 103), 1: (62, 81, 103), 2: (62, 81, 103), 3: MAP_FILL[3], 4: MAP_FILL[4]}
 MAP_EDGE_WIDTH = 0.22         # m of curb each side of a map road
 MAP_EDGE_KEY = 10             # layer key offset: road class + this is that class's curb layer
 MAP_ALPHA = 255
@@ -407,15 +407,15 @@ EDGE_LANE_GAP = (2.6, 4.6)  # m: an edge this far beyond the outermost lane line
 EDGE_LANE_STD = 0.5
 FILL_FAINT_PROB = 0.10  # below this an outer lane line adds nothing to the road fill
 LANE_HEADING_PROB = 0.3  # an ego lane line needs this probability to steer the lead glyph's heading
-LAT_ACTIVE_LANE = (105, 198, 143)  # ego lane lines while lateral control is active
+LAT_ACTIVE_LANE = (73, 220, 188)  # ego lane lines while lateral control is active
 LANE_CENTERING_LANE = (0, 176, 220)  # = lane_feedback.BLUE, while the lane-centering correction applies
 
 THROTTLE = ((140, 113, 224), (193, 153, 255))
 NO_THROTTLE = ((187, 166, 220), (212, 194, 237))
 
-BACKGROUND = (13, 17, 23)
-HORIZON = (22, 26, 34)
-ROAD = (54, 57, 66)                   # the road surface between the edges
+BACKGROUND = (9, 16, 28)
+HORIZON = (32, 51, 75)
+ROAD = MAP_FILL[0]                   # the road surface between the edges
 PANEL_FILL = (20, 21, 22, 235)
 PANEL_RADIUS = 28                     # px, the overlay panel's corner radius
 LINE_CAMERA_FLOOR = 24.0  # m: paint on the map street reaches at least this far
@@ -437,10 +437,10 @@ CURVE_SHOW_MARGIN = 1.0               # m/s: an uncontrolling curve shows only t
 STOP_RED = (240, 64, 56)
 HARD_BRAKE_HZ = 2.0
 GHOST_OUTLINE = 0.12                  # m, the lane-change ghost's outline width
-SHADOW_ALPHA = 70
-EGO_BODY, EGO_GLASS = (205, 212, 233), (39, 48, 72)
+SHADOW_ALPHA = 110
+EGO_BODY, EGO_GLASS = (219, 233, 255), (24, 43, 72)
 EGO_LIGHT, EGO_BRAKE = (174, 43, 60), (255, 57, 39)    # the ego's tail lights: idle (dim), braking (bright)
-LEAD_GLASS, LEAD_LIGHT = (64, 70, 87), (113, 37, 43)
+LEAD_GLASS, LEAD_LIGHT = (40, 60, 80), (158, 46, 54)
 BRAKE_LIGHT_ACCEL = -0.7              # m/s^2: the ego's tail lights also light below this measured or commanded deceleration
 BLINKER = (255, 168, 28)
 BLINKER_HZ = 1.5
@@ -452,7 +452,7 @@ PATH_GLOW_SPREAD, PATH_GLOW_ALPHA = 2.4, 0.22  # the path's halo: this many time
 SHADOW_GROW, SHADOW_SOFT, SHADOW_RADIUS = 0.12, 0.35, 0.55  # m: a car's soft shadow beyond its body, its blur, its corners
 GPU_SHADOW_ALPHA = 150
 # Detected objects (render_objectsd, a developer option). Cars are neutral so radar and model leads keep their colours.
-OBJECT_CAR = (174, 178, 183)
+OBJECT_CAR = (177, 199, 219)
 OBJECT_CAR_ALPHA = 1.0
 OBJECT_PERSON = (194, 198, 202)
 OBJECT_CYCLIST = (180, 187, 194)
@@ -1401,6 +1401,7 @@ def _end_ground(saved: _CMatrix) -> None:
 SKIRT, ROOF_HEIGHT = 0.3, 1.42  # meters above the road: the sills and the roof
 DECK_NOSE, DECK_COWL, DECK_REAR, DECK_TAIL = 0.66, 0.86, 0.9, 0.78  # the deck's height: nose, windscreen, rear window, tail
 BODY, GLASS, LIGHT = 0, 1, 2                  # a face's part: which palette entry colours it
+TRIM, HEADLIGHT, PENUMBRA, CONTACT = 3, 4, 5, 6
 AMBIENT, DIFFUSE = 0.56, 0.5                  # flat shading: a face is AMBIENT + DIFFUSE * max(0, normal . light)
 LIGHT_DIRECTION = np.array([-0.35, -0.3, 0.9]) / np.linalg.norm([-0.35, -0.3, 0.9])  # toward the light: above, behind, left
 
@@ -1455,7 +1456,7 @@ def _loft(rings: np.ndarray, parts) -> list:
 
 
 @lru_cache(maxsize=8)
-def _car_mesh(length: float, width: float, fine: bool = True) -> CarMesh:
+def _car_mesh(length: float, width: float, fine: bool = True, *, traffic=False, shadow=False) -> CarMesh:
   """A rounded low-poly car: a lofted body with a crowned top and flat bumpers, a narrower glass cabin on top with a
   raked windscreen and a body-colour roof, and a tail-light bar. Faces are in painter's order for a camera above:
   the body (convex, so any order), the lights on its tail, then the cabin."""
@@ -1476,8 +1477,25 @@ def _car_mesh(length: float, width: float, fine: bool = True) -> CarMesh:
     zs = [z for _, z in half] + [z for _, z in half[-2::-1]]
     return np.column_stack((np.full(len(ys), x[i]), ys, zs))
   body = np.array([body_ring(i) for i in range(len(u))])
-  faces = _loft(body, lambda i, b: BODY)
+  faces = []
+  if shadow:
+    # Project contact patches in the car batch so they follow the exact same pose and fade.
+    for part, margin in ((PENUMBRA, 0.24), (CONTACT, 0.06)):
+      l, r = hl + margin, hw + margin
+      faces.append(((-l, -r + .4, 0), (-l + .4, -r, 0), (l - .4, -r, 0), (l, -r + .4, 0),
+                    (l, r - .4, 0), (l - .4, r, 0), (-l + .4, r, 0), (-l, r - .4, 0), part))
+  if traffic:
+    for y in (-.94 * hw, .94 * hw):
+      for axle in (-.61 * hl, .61 * hl):
+        faces.append(((axle - .32, y, .34), (axle - .22, y, .01), (axle + .22, y, .01), (axle + .32, y, .34), TRIM))
+  faces += _loft(body, lambda i, b: BODY)
   faces += [(*body[0][::-1], BODY), (*body[-1], BODY)]
+  if traffic:
+    nose = hl + .01
+    faces.append(((nose, -.38, .34), (nose, .38, .34), (nose, .46, .50), (nose, -.46, .50), TRIM))
+    for sign in (-1, 1):
+      a, b = sign * .46 * w[-1], sign * .95 * w[-1]
+      faces.append(((nose, a, .54), (nose, b, .54), (nose, b, .68), (nose, a, .64), HEADLIGHT))
 
   back, end = x[0] - 0.01, w[0]
   bar = [(back, -0.82 * end, 0.6), (back, 0.82 * end, 0.6), (back, 0.82 * end, 0.67), (back, -0.82 * end, 0.67)]
@@ -1525,7 +1543,11 @@ def _car_mesh(length: float, width: float, fine: bool = True) -> CarMesh:
     normal = np.cross(points[2] - points[0], points[3] - points[1] if len(points) > 3 else points[1] - points[0])
     norm = np.linalg.norm(normal)
     normal = normal / norm if norm > 1e-12 else np.array([0.0, 0.0, 1.0])
-    normals.append(normal if normal @ (centre - (0.0, 0.0, 0.6)) > 0 else -normal)
+    if part in (PENUMBRA, CONTACT):
+      normal = np.array([0., 0., 1.])
+    elif normal @ (centre - (0., 0., .6)) < 0:
+      normal = -normal
+    normals.append(normal)
     centres.append(centre)
     parts.append(part)
   return CarMesh(np.array(vertices), tuple(parts), np.array(normals), np.array(centres), np.einsum('ij,ij->i', normals, centres), np.array(index), tuple(starts))
@@ -2141,6 +2163,14 @@ class BirdsEyeRenderer(Widget):
       # Freeze one building snapshot for all layers after the map pose has updated.
       self._tile_pass = object()
       self._buildings(view)
+      if not self.panel:
+        # Atmospheric depth under traffic, signs and text.
+        sky, near = (57, 83, 119), (5, 12, 25)
+        height = int(rect.height * 0.22)
+        rl.draw_rectangle_gradient_v(int(rect.x), int(rect.y), int(rect.width), int(rect.height * 0.30),
+                                     _color(sky, 135 * self.opacity), _color(sky, 0))
+        rl.draw_rectangle_gradient_v(int(rect.x), int(rect.y + rect.height) - height, int(rect.width), height,
+                                     _color(near, 0), _color(near, 65 * self.opacity))
       self.stats.mark("buildings")
       self._places(scene, rect, view)
       if scene.valid:
@@ -3615,6 +3645,9 @@ class BirdsEyeRenderer(Widget):
       if not (rect.x + px < cx < rect.x + rect.width - px) or cy - px < rect.y:
         continue
       fade = a * float(np.clip((view.x_max - x) / 25.0, 0.0, 1.0))
+      if not self.panel and kind not in (_scenery.BUS_STOP, _scenery.RAIL_CROSSING):
+        lateral = abs(cx - rect.x - rect.width * 0.5) / rect.width
+        fade *= max(0.0, min(1.0, (lateral - 0.18) / 0.08))
       if fade <= 0.02:
         continue
       rl.draw_rectangle(int(cx) - 1, int(cy + px / 2), 2, int(post), _color((176, 182, 192), 200 * fade))
@@ -4841,8 +4874,9 @@ class BirdsEyeRenderer(Widget):
     palettes = []
     for alpha, _ in self._object_cars:
       a = min(255, round(255 * OBJECT_CAR_ALPHA * alpha * self.opacity))
-      palettes.append(((OBJECT_CAR, a), (LEAD_GLASS, a), (LEAD_LIGHT, a)))
-    mesh = _car_mesh(LEAD_LENGTH, LEAD_WIDTH, fine=False)
+      palettes.append(((OBJECT_CAR, a), (LEAD_GLASS, a), (LEAD_LIGHT, a), ((16, 25, 37), a), ((236, 247, 255), a),
+                       ((3, 8, 16), round(.19 * a)), ((3, 8, 16), round(.39 * a))))
+    mesh = _car_mesh(LEAD_LENGTH, LEAD_WIDTH, fine=False, traffic=True, shadow=True)
     gpu = _gpu()
     if gpu is not None:
       positions, colors = self._car_triangles(view, poses, mesh, palettes)
@@ -4858,7 +4892,7 @@ class BirdsEyeRenderer(Widget):
     screen, visible, shade = BirdsEyeRenderer._car_frames(view, poses, mesh)
     corners, faces = _fan_triangles(mesh.starts)
     parts = np.asarray(mesh.parts)
-    table = np.array([[(*rgb, a) for rgb, a in palette] for palette in palettes], dtype=np.float64)  # (C, 3, 4)
+    table = np.array([[(*rgb, a) for rgb, a in palette] for palette in palettes], dtype=np.float64)  # (cars, materials, rgba)
     face_rgba = table[:, parts]
     k = np.where(parts == LIGHT, 1.0, np.round(shade * 64) / 64)
     rgb = np.floor(np.minimum(255.0, face_rgba[:, :, :3] * k[:, :, None]))
@@ -6286,13 +6320,14 @@ class BirdsEyeRenderer(Widget):
       lit = lead.braking or (scene.hard_brake and lead is leads[-1][0])
       shade = rgb if lead.radar else tuple(0.7 * c + 0.3 * road for c, road in zip(rgb, ROAD, strict=True))
       body = tuple(int(round(c / 8) * 8) for c in shade)  # coarse steps keep the colour cache warm as the distance changes
-      palettes.append(((body, round(alpha)), (LEAD_GLASS, round(alpha)), (EGO_BRAKE if lit else LEAD_LIGHT, round(alpha))))
+      palettes.append(((body, round(alpha)), (LEAD_GLASS, round(alpha)), (EGO_BRAKE if lit else LEAD_LIGHT, round(alpha)),
+                       ((16, 25, 37), round(alpha)), ((236, 247, 255), round(alpha))))
       rgbs.append(rgb)
     # Poses snap to LEAD_POSE_STEP, so a lead holding its place reuses last frame's projected body.
     poses = tuple((round(x / LEAD_POSE_STEP) * LEAD_POSE_STEP, round(y / LEAD_POSE_STEP) * LEAD_POSE_STEP, round(h, 3))
                   for _, (x, y, h) in leads)
     cars, screens = self._cached('lead_bodies', (id(view), poses, tuple(palettes)), lambda: self._cars(
-      view, poses, _car_mesh(LEAD_LENGTH, LEAD_WIDTH, fine=False), palettes), keep=(view,))
+      view, poses, _car_mesh(LEAD_LENGTH, LEAD_WIDTH, fine=False, traffic=True), palettes), keep=(view,))
     previous, self._labels = self._labels, []
     for (lead, _), rgb, ops, screen in zip(leads, rgbs, cars, screens, strict=True):
       if lead is self._lead_hint:
@@ -6316,7 +6351,7 @@ class BirdsEyeRenderer(Widget):
     if x + box_w + pad > rect.x + rect.width - 8:
       x = float(screen[:, 0].min()) - 10 - pad - box_w
     y = min(max(float(screen[:, 1].mean()) - box_h / 2, rect.y + 4 + pad), rect.y + rect.height - box_h - 4 - pad)
-    if not self.panel and lead.d_rel < 20.0:
+    if not self.panel:
       # Keep the gap label clear of a car stopped alongside the lead.
       x = min(rect.x + rect.width - box_w - pad, max(rect.x + pad, float(screen[:, 0].mean()) - box_w * 0.5))
       y = max(rect.y + pad, float(screen[:, 1].min()) - box_h - pad)
@@ -6324,7 +6359,12 @@ class BirdsEyeRenderer(Widget):
     if hard_brake:  # modelV2.meta.hardBrakePredicted: the nearest lead's distance pulses red
       pulse = 0.5 + 0.5 * math.sin(2 * math.pi * HARD_BRAKE_HZ * self.clock())
       rgb = tuple(round(c + (r - c) * pulse) for c, r in zip(rgb, STOP_RED, strict=True))
-    self._outlined(text, size, x, y, rgb)
+    if self.panel:
+      self._outlined(text, size, x, y, rgb)
+    else:
+      box = rl.Rectangle(x - pad, y - pad, box_w + 2 * pad, box_h + 2 * pad)
+      rl.draw_rectangle_rounded(box, 0.55, 6, _color((6, 15, 29), 212 * self.opacity))
+      self.text.draw(text, size, x, y, _color(rgb, 255 * self.opacity))
 
   def _label_position(self, previous: list[tuple[float, float]], x: float, y: float) -> tuple[float, float]:
     """Follow the car with a light filter, then snap to whole pixels, so a label neither jitters nor slides
