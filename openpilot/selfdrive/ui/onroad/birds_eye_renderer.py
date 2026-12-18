@@ -1710,6 +1710,7 @@ class BirdsEyeRenderer(Widget):
     self._fill_amount = 0.
     self._fill_width = 0.
     self._display_ranges = {}
+    self._island_tracks = {}
     self._divider = None
     self._curb_cars = {}
     self._car_visibility = {}
@@ -1914,7 +1915,7 @@ class BirdsEyeRenderer(Widget):
     if self._detector_active and not enabled:
       for cache in (self._lead_matches, self._lead_cars, self._vehicle_history, self._range_scale, self._closing_since,
                     self._turn_offsets, self._body_angles, self._profile_samples, self._parked_bodies, self._driveways,
-                    self._profiles, self._end_cars, self._parking_visibility, self._display_ranges, self._curb_cars,
+                    self._profiles, self._end_cars, self._parking_visibility, self._display_ranges, self._island_tracks, self._curb_cars,
                     self._car_visibility, self._stalls):
         cache.clear()
       self._lead_hint = self._end_distance = None
@@ -4709,6 +4710,30 @@ class BirdsEyeRenderer(Widget):
     return (15. < bumper < 60. and bumper < o.x < 1.6 * bumper and abs(heading) < .25 and
             abs(y) < 1.5 and abs(o.y - y) < 1.25 and abs(o.ray * bumper - y) < .6 and o.vx > -2.)
 
+  def _island_pose(self, scene, o, now, x, y, heading):
+    """Disambiguate a clipped car only inside a confirmed opposing carriageway."""
+    held = self._approach
+    if (held is None or not held.asymmetric or held.opposing_alpha <= .5 or held.distance >= .5
+        or scene.v_ego is None or not abs(scene.v_ego) < .5 or o.side or o.crossing or o.face < 0
+        or not (1. < x < held.island_length + 6. and -13. < y < -4.5)):
+      return x, y, heading
+    # Near the wide camera edge, losing the bumper can increase the
+    # apparent range even as the bearing sweeps out past the divider.
+    clipped = (o.ray is not None and o.ray < -.8 and o.score >= .65 and o.track_id
+               and 0. < o.vx < 2.5 and o.vy < -2. and now - held.opposing_seen < 1.6)
+    if clipped:
+      stamp, old_x, old_y, ray = self._island_tracks.get(o.track_id, (now, x, y, o.ray))
+      dt = now - stamp
+      if 0. < dt <= .25 and abs(y - old_y) < 2. and .7 < ray / o.ray < 1.3:
+        # The apparent bearing varies as 1 / range for a fixed lateral
+        # offset. Allow for a bend, without following the box off the road.
+        y = max(old_y - dt, min(old_y + dt, y))
+        x = min(x, old_x, max(old_x - 12. * dt, old_x * ray / o.ray))
+      self._island_tracks[o.track_id] = now, x, y, o.ray
+    if (clipped or (o.vx <= 0. and (o.vx < -1. or abs(o.vy) < 1.))) and math.cos(heading) > .9:
+      heading += math.pi
+    return x, y, heading
+
   def _object_car_poses(self, scene, view, leads) -> list[tuple[float, tuple]]:
     """(alpha, (x, y, heading)) of each remembered detected car that is not a drawn lead, far to near."""
     taken = [pose for lead, pose in leads if lead is not self._lead_hint]
@@ -4737,6 +4762,8 @@ class BirdsEyeRenderer(Widget):
     self._curb_cars = {k: p for k, p in self._curb_cars.items() if 0. <= now - p[0] <= .25 and k not in self._lead_cars}
     self._car_visibility = {k: p for k, p in self._car_visibility.items() if 0. <= now - p[1] <= .65}
     self._display_ranges = {k: p for k, p in self._display_ranges.items() if 0. <= now - p[0] <= .25}
+    if self._island_tracks:
+      self._island_tracks = {k: p for k, p in self._island_tracks.items() if 0. <= now - p[0] <= .25}
     if self._profiles:
       self._profiles = {k: p for k, p in self._profiles.items() if 0. <= now - p[0] <= .65 and k not in self._lead_cars}
       self._reconnect_profiles(now)
@@ -4820,14 +4847,7 @@ class BirdsEyeRenderer(Widget):
       # A clipped passing car may briefly split into nose and tail.
       # Do not paint two overlapping bodies as it exits behind us.
       heading = self._body_angles[o.track_id][3] if profile_gap else self._stable_facing(o, now, cx, cy, heading)
-      # At the stopped divider a short track often lacks enough range history
-      # for a speed fit. Use the observed flow only within the opposing lanes.
-      held = self._approach
-      if (held is not None and held.asymmetric and held.opposing_alpha > .5 and held.distance < .5
-          and abs(scene.v_ego or 0.) < .5 and not o.side and not o.crossing and o.face >= 0
-          and 1. < cx < held.island_length + 6. and -13. < cy < -4.5 and o.vx <= 0.
-          and (o.vx < -1. or abs(o.vy) < 1.) and math.cos(heading) > .9):
-        heading += math.pi
+      cx, cy, heading = self._island_pose(scene, o, now, cx, cy, heading)
       cy, confidence = self._coasting_clearance(o, cx, cy, heading)
       if confidence <= .01:
         continue

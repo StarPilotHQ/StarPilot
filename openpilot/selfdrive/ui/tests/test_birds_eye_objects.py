@@ -1456,6 +1456,17 @@ def test_divider_needs_sustained_oncoming_traffic_and_follows_approach():
     step()
   assert view._approach.opposing_alpha == 1.
   assert len(view._opposing_surface(*view._approach_strip())) == 3
+  car = Shown(VEHICLE, 4.5, -7.3, 1., True, score=.73, vx=1.9, vy=-3.3, ray=-1.19, track_id=5)
+  pose = (6.8, -7.3, 0.)
+  assert view._island_pose(scene, car, t[0], *pose) == (6.8, -7.3, math.pi)
+  nearer = Shown(VEHICLE, 5., -7.6, 1., True, score=.74, vx=1.5, vy=-3., ray=-1.3, track_id=5)
+  x, y, h = view._island_pose(scene, nearer, t[0] + .1, 7.4, -7.6, 0.)
+  assert 6. < x < 6.8 and -7.41 < y < -7.3 and h == math.pi
+  assert view._island_pose(scene, car, t[0] + 3., *pose) == pose
+  assert view._island_pose(scene, car, t[0], 6.8, -3., 0.) == (6.8, -3., 0.)
+  scene.v_ego = 3.
+  assert view._island_pose(scene, car, t[0], *pose) == pose
+  scene.v_ego = 0.
   view._map_locked = False
   step()
   assert view._approach is None
