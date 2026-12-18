@@ -161,7 +161,9 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
           # Smooth the path component while preserving road-bank and steering-offset compensation.
           future = self.future_lateral_accel
           filtered = path.update(future)
-          correction = (filtered if filtered * future > 0. else 0.) - future
+          # Smooth buildup without carrying a larger correction through an unwind or reversal.
+          limited = min(max(filtered, 0.), future) if future >= 0. else max(min(filtered, 0.), future)
+          correction = limited - future
           value += self.ev6_hda1_weight * float(np.clip(correction, -.22, .22))
         else:
           path.initialized = False
@@ -306,6 +308,8 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     if self.profile == 'kia_ev6':
       scale = (shaping.get_kia_ev6_low_speed_center_taper_scale(setpoint, speed) *
                shaping.get_kia_ev6_center_output_scale(setpoint, speed, self.future_lateral_accel))
+      if self.ev6_hda1_weight:
+        scale *= 1. - .18 * self.ev6_hda1_weight
       if self.ev6_hda2 and 7.5 < speed < 23.0 and not (self.steering_pressed or self.previous_pressed):
         speed_weight = np.interp(speed, (7.5, 10.5, 16.0, 23.0), (0.0, 1.0, 1.0, 0.0))
         demand = max(abs(setpoint), abs(self.future_lateral_accel))
