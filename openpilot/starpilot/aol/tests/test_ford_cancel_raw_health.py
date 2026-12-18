@@ -276,3 +276,29 @@ def test_physical_ford_cancel_survives_raw_before_event_and_native_echo(fault):
     joined = sample(cp, later + 5_000_000, 4, ack, combined=False, event=False, raw_controls=False)
     assert not invoke(cp, cs, feedback, joined, later+5_000_000)
     assert feedback.ford_cancel is None
+
+
+@pytest.mark.parametrize('fault', [None, 'no_override_event', 'override_not_flagged', 'override_disabling',
+  'stale_event', 'brake_also_pressed', 'lat_denied'])
+def test_ford_gas_override_plus_pcm_disable_retains_lateral(fault):
+  cp, cs, feedback, sm, native, now = fixture()
+  cs.gasPressed = True
+  cs.brakePressed = fault == 'brake_also_pressed'
+  if fault != 'no_override_event':
+    ev_ns = now - 30_000_001 if fault == 'stale_event' else sm.logMonoTime['onroadEvents']
+    ev = message('onroadEvents', ev_ns, 2)
+    ev.onroadEvents[0] = {
+      'name': 'gasPressedOverride',
+      'overrideLongitudinal': fault != 'override_not_flagged',
+      'userDisable': fault == 'override_disabling',
+    }
+    ev.onroadEvents[1] = {'name': 'pcmDisable', 'userDisable': True}
+    sm.messages['onroadEvents'] = ev.as_reader()
+    sm.logMonoTime['onroadEvents'] = ev_ns
+  if fault == 'lat_denied':
+    wire(sm, replace(native, lateralAllowed=False))
+  retained = feedback._native_long_withdrawal_lateral_current(
+    sm, cp, cs, sm['aolAxisState'], now, latched=True, producer='producer')
+  assert (retained is not None) == (fault is None)
+  if fault is None:
+    assert not invoke(cp, cs, feedback, sm, now)
