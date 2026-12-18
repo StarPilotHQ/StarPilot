@@ -206,3 +206,41 @@ class TestTrafficStatus(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+def test_large_traffic_display_requires_stable_recovery_after_profile_loss():
+  from openpilot.starpilot.ui.onroad import driving_mode_description
+  from openpilot.starpilot.ui.onroad_state import OnroadState, SpeedLimitObservation
+  from openpilot.starpilot.ui.traffic_status import TrafficDisplay
+
+  view = OnroadView.__new__(OnroadView)
+  view.fonts = NS(profile=Profile.LARGE)
+  view._large = mock.Mock()
+  view._compact = mock.Mock()
+  state = OnroadState(True, False, 0., 80., SpeedLimitObservation(), drive_frame=1, lead_detected=True,
+                      longitudinal_active=True, experimental_enabled=True, e2e_slowdown='Stopping', traffic_selected=True)
+  active = TrafficDisplay('active', 'TRAFFIC')
+  lost = TrafficDisplay('unavailable_profile', 'TRAFFIC PROFILE UNAVAILABLE')
+
+  def frame(ms, display, drive=1):
+    sample = replace(state, observed_ns=NOW + ms * 1_000_000, drive_frame=drive,
+                     traffic_mode=display == active, traffic_display=display)
+    view.render(sample)
+    return view._large.call_args.args[0]
+
+  assert frame(0, active).traffic_mode
+  for ms in range(50, 2050, 50):
+    shown = frame(ms, lost if ms % 100 else active)
+    assert shown.traffic_display == lost
+    assert driving_mode_description(shown) == 'E2E · Stopping'
+  assert frame(2950, active).traffic_mode
+  for display in (None, TrafficDisplay('paused', 'TRAFFIC PAUSED'), TrafficDisplay('off', 'TRAFFIC OFF')):
+    frame(3000, lost)
+    assert frame(3050, display).traffic_display == display
+    assert frame(3100, active).traffic_mode
+  frame(3200, lost)
+  assert frame(3250, active, drive=2).traffic_mode
+  view.fonts.profile = Profile.COMPACT
+  view.render(replace(state, traffic_display=lost))
+  view.render(replace(state, traffic_display=active, traffic_mode=True))
+  assert view._compact.call_args.args[0].traffic_mode

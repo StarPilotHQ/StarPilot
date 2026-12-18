@@ -223,7 +223,7 @@ class OnroadView:
     if state.camera_available and self.camera_layer is None:
       raise ValueError("Camera observation requires a camera renderer")
     if self.fonts.profile == Profile.LARGE:
-      self._large(state)
+      self._large(self._traffic_presentation(state))
       if uniden := getattr(self, "uniden", None):
         uniden.render_border(state, *(self.projection_viewport or (state.viewport_width, 1080)))
     else:
@@ -253,6 +253,23 @@ class OnroadView:
                     22 if large else 14, panel.x + 12, panel.y + (8 if large else 4))
     self.fonts.draw(' + '.join(flags), FontRole.SEMI_BOLD,
                     18 if large else 11, panel.x + 12, panel.y + (39 if large else 23))
+
+  _traffic_loss = None
+
+  def _traffic_presentation(self, state: OnroadState) -> OnroadState:
+    # Show profile loss immediately. Keep the badge, mode text and edge together
+    # while waiting for a second of recovery. Never hold an active indication.
+    display = state.traffic_display
+    if display is not None and display.state == 'unavailable_profile':
+      self._traffic_loss = (state.drive_frame, state.observed_ns, display)
+    elif display is not None and display.state == 'active' and self._traffic_loss is not None:
+      drive, lost_at, warning = self._traffic_loss
+      if drive == state.drive_frame and 0 <= state.observed_ns - lost_at < 1_000_000_000:
+        return replace(state, traffic_display=warning, traffic_mode=False)
+      self._traffic_loss = None
+    else:
+      self._traffic_loss = None
+    return state
 
   def _traffic_badge(self, state: OnroadState, y: int) -> None:
     if state.traffic_display is None or state.alert.size == AlertSize.FULL:
