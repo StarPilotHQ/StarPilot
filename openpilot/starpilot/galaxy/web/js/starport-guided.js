@@ -161,7 +161,7 @@ export const StarPortGuidedSetup = {
     choicesDisabled: { type: Boolean, default: false } },
   emits: ["choose-type", "choose-adapter", "choose-app", "use-car", "reset-handshake", "continue-ladder", "dismiss-suggestion", "pair-car", "done"],
   template: `
-    <section class="gx-card gx-guided" :data-phase="state.phase" aria-label="Guided StarPort setup">
+    <section class="gx-card gx-guided gx-card--featured" :data-phase="state.phase" aria-label="Guided StarPort setup">
       <ol class="gx-guided__steps" aria-label="Setup progress">
         <li v-for="(step, index) in state.steps" :key="step.id" class="gx-guided__step" :class="'is-' + step.state"
             :aria-current="step.state === 'current' ? 'step' : undefined">
@@ -176,9 +176,9 @@ export const StarPortGuidedSetup = {
       </header>
 
       <div v-if="state.choices.length" class="gx-guided__section">
-        <ul class="gx-starport-list gx-guided__options" role="radiogroup" aria-label="How your car connects">
+        <ul class="gx-starport-list gx-guided__options gx-list" role="radiogroup" aria-label="How your car connects">
           <li v-for="choice in state.choices" :key="choice.key" role="none">
-            <label class="gx-guided__option">
+            <label class="gx-guided__option gx-list-row">
               <input type="radio" name="starport-connection" :checked="choice.selected" :disabled="busy || choicesDisabled" @change="$emit('choose-type', choice.key)">
               <span class="gx-guided__tile" aria-hidden="true"><i :class="'bi bi-' + choice.icon"></i></span>
               <span class="gx-starport-row__text"><strong>{{ choice.title }}</strong><small>{{ choice.detail }}</small></span>
@@ -189,7 +189,7 @@ export const StarPortGuidedSetup = {
 
       <div v-if="state.adapter" class="gx-guided__section">
         <h3 class="gx-guided__subhead">Which adapter?</h3>
-        <div class="gx-guided__segmented" role="radiogroup" aria-label="Adapter model">
+        <div class="gx-guided__segmented gx-segmented gx-segmented--wrap" role="radiogroup" aria-label="Adapter model">
           <label v-for="option in state.adapter.options" :key="option.key" class="gx-btn gx-btn--tonal gx-guided__choice">
             <input class="gx-sr-only" type="radio" name="starport-adapter" :checked="option.selected" :disabled="busy || choicesDisabled" @change="$emit('choose-adapter', option.key)">{{ option.label }}
           </label>
@@ -199,7 +199,7 @@ export const StarPortGuidedSetup = {
 
       <div v-if="state.apps" class="gx-guided__section">
         <h3 class="gx-guided__subhead">Which app?</h3>
-        <div class="gx-guided__segmented" role="radiogroup" aria-label="Tablet app">
+        <div class="gx-guided__segmented gx-segmented gx-segmented--wrap" role="radiogroup" aria-label="Tablet app">
           <label v-for="option in state.apps.options" :key="option.key" class="gx-btn gx-btn--tonal gx-guided__choice">
             <input class="gx-sr-only" type="radio" name="starport-apps" :checked="option.selected" :disabled="busy || choicesDisabled" @change="$emit('choose-app', option.key)">{{ option.label }}
           </label>
@@ -209,8 +209,8 @@ export const StarPortGuidedSetup = {
 
       <div v-if="state.candidates.length" class="gx-guided__section">
         <h3 class="gx-guided__subhead">Paired cars</h3>
-        <ul class="gx-starport-list gx-guided__cars" aria-label="Paired cars that offer Android Auto">
-          <li v-for="car in state.candidates" :key="car.address" class="gx-starport-row">
+        <ul class="gx-starport-list gx-guided__cars gx-list" aria-label="Paired cars that offer Android Auto">
+          <li v-for="car in state.candidates" :key="car.address" class="gx-starport-row gx-list-row">
             <span class="gx-guided__tile" aria-hidden="true"><i class="bi bi-car-front"></i></span>
             <span class="gx-starport-row__text"><strong>{{ car.name }}</strong><small>Paired and offers Android Auto</small></span>
             <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy || choicesDisabled" @click="$emit('use-car', car.address)">Use</button>
@@ -224,8 +224,8 @@ export const StarPortGuidedSetup = {
       </div>
 
       <div v-if="state.progress.length" class="gx-guided__section">
-        <ol class="gx-starport-list gx-guided__checklist" aria-label="Connection progress">
-          <li v-for="step in state.progress" :key="step.id" class="gx-starport-row" :class="'is-' + step.state" :aria-current="step.state === 'active' || step.state === 'retry' ? 'step' : undefined">
+        <ol class="gx-starport-list gx-guided__checklist gx-list" aria-label="Connection progress">
+          <li v-for="step in state.progress" :key="step.id" class="gx-starport-row gx-list-row" :class="'is-' + step.state" :aria-current="step.state === 'active' || step.state === 'retry' ? 'step' : undefined">
             <span class="gx-guided__mark" aria-hidden="true">
               <i v-if="step.state === 'done'" class="bi bi-check-circle-fill"></i>
               <span v-else-if="step.state === 'active'" class="gx-spinner"></span>
@@ -242,10 +242,10 @@ export const StarPortGuidedSetup = {
         <button type="button" class="gx-btn gx-btn--tonal" :disabled="busy" @click="$emit('continue-ladder')">Continue</button>
       </div>
 
-      <details v-if="state.handshake.length" class="gx-starport-wiki" open>
+      <details v-if="state.handshake.length" class="gx-starport-wiki gx-disclosure" open>
         <summary>What we are trying<template v-if="state.round"> · {{ state.round }}</template></summary>
-        <ol class="gx-starport-list gx-guided__checklist" aria-label="Handshake options">
-          <li v-for="step in state.handshake" :key="step.id" class="gx-starport-row" :class="'is-' + step.state">
+        <ol class="gx-starport-list gx-guided__checklist gx-list" aria-label="Handshake options">
+          <li v-for="step in state.handshake" :key="step.id" class="gx-starport-row gx-list-row" :class="'is-' + step.state">
             <span class="gx-guided__mark" aria-hidden="true">
               <i v-if="step.state === 'worked'" class="bi bi-check-circle-fill"></i>
               <i v-else-if="step.state === 'failed'" class="bi bi-x-circle"></i>

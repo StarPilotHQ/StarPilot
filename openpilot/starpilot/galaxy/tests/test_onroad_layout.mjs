@@ -640,8 +640,8 @@ assert.equal(vm.selectedColors.text, "#ABCDEF80")
 // Driving scenes do not leave a CEM editing placeholder behind.
 assert.doesNotMatch(OnroadLayoutPage.template, /data-preview-source="cem-hint"/)
 // The Small screen shows the tap-areas chip under the layout instead of over it.
-assert.match(OnroadLayoutPage.template, /state\.profile !== 'compact'" class="gx-layout__stage-chip" aria-hidden="true"><i class="bi bi-grid-3x3-gap"><\/i>Tap areas/)
-assert.match(OnroadLayoutPage.template, /state\.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below"/)
+assert.match(OnroadLayoutPage.template, /state\.profile !== 'compact'" class="gx-layout__stage-chip gx-pill" aria-hidden="true"><i class="bi bi-grid-3x3-gap"><\/i>Tap areas/)
+assert.match(OnroadLayoutPage.template, /state\.profile === 'compact'" class="gx-layout__stage-chip gx-layout__stage-chip--below gx-pill"/)
 // One scene dropdown, grouped, with every scene exactly once.
 assert.deepEqual(vm.sceneGroups.map(group => group.label), ["Edit everything", "Preview driving scenario", "Preview Automatic End to End scenario", "Preview speed limit scenario"])
 assert.deepEqual(vm.sceneGroups.flatMap(group => group.scenes.map(scene => scene.id)).sort(), vm.scenes.map(scene => scene.id).sort())

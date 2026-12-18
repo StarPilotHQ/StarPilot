@@ -14,17 +14,11 @@
   <link rel="modulepreload" href="./js/app.js">
   <link rel="stylesheet" href="./vendor/bootstrap-icons/bootstrap-icons.min.css">
   <link rel="stylesheet" href="./css/galaxy.css">
-  <link rel="stylesheet" href="./css/galaxy-components.css">
-  <link rel="stylesheet" href="./css/log-help.css">
-  <link rel="stylesheet" href="./css/setup.css">
-  <link rel="stylesheet" href="./css/settings.css">
-  <link rel="stylesheet" href="./css/navigation.css">
-  <link rel="stylesheet" href="./css/flm.css">
 </head>
 <body>
   <div id="galaxy-bg" aria-hidden="true"></div>
   <section id="galaxy-boot" class="gx-boot" role="status">
-    <img class="gx-boot__logo" src="./assets/galaxy-icon.svg" width="160" height="160" alt="" /><h1>Galaxy</h1><div class="gx-boot__orbit" aria-hidden="true"></div><p>Plotting the stars...</p><button type="button" class="gx-icon-btn" aria-label="Refresh Galaxy" title="Refresh Galaxy" hidden><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></button>
+    <img class="gx-boot__logo" src="./assets/galaxy-icon.svg" width="160" height="160" alt="" /><h1>Galaxy</h1><div class="gx-boot__orbit gx-spinner gx-spinner--lg" aria-hidden="true"></div><p>Plotting the stars...</p><button type="button" class="gx-icon-btn" aria-label="Refresh Galaxy" title="Refresh Galaxy" hidden><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></button>
     <noscript>Enable JavaScript to open Galaxy.</noscript>
   </section>
   <div id="galaxy-app" v-cloak></div>

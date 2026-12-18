@@ -39,8 +39,7 @@ const controller = { version: 1, available: true, editable: true, enabled: false
         return route.fulfill({ json: { config, connected: config.enabled, alerts: [] } })
       }
       if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<meta name="viewport" content="width=device-width,initial-scale=1">
-        <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="/css/galaxy.css"><link rel="stylesheet" href="/css/settings.css">
-        <main class="gx-content"><div id="app"></div></main><script type="module">
+        <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="/css/galaxy.css"><main class="gx-content"><div id="app"></div></main><script type="module">
         import {createApp} from '/vendor/vue/vue.esm-browser.js'; import {BluetoothPage} from '/js/bluetooth.js';
         import {ControllersPage} from '/js/controllers.js';
         window.app = createApp({ components:{BluetoothPage,ControllersPage}, data:()=>({path:'/bluetooth', mode:'local'}),

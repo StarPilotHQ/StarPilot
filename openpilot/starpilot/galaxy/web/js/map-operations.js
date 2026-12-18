@@ -354,7 +354,7 @@ export const MapOperationsPanel = {
     },
   },
   template: `
-    <section class="gx-card gx-map-manager" :inert="busy" :aria-busy="busy || undefined">
+    <section class="gx-card gx-map-manager gx-card--flush-header" :inert="busy" :aria-busy="busy || undefined">
       <div class="gx-section__header"><i class="bi bi-map"></i><span class="gx-section__title">Speed Limit Maps</span></div>
       <div class="gx-map-manager__body">
         <p class="gx-note">Offline speed-limit and curve data. Download another region to add coverage. Previously downloaded regions stay available.</p>

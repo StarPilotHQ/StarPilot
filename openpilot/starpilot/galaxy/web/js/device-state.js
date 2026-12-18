@@ -85,7 +85,7 @@ export const DeviceState = {
     if (!document.hidden) this.feed.start()
   },
   beforeUnmount() { document.removeEventListener("visibilitychange", this.visibility); this.feed.stop() },
-  template: `<span class="gx-status-pill gx-device-state" role="status" :aria-label="statusLabel" :title="statusLabel + (connection ? ' · ' + connection : '')">
+  template: `<span class="gx-status-pill gx-device-state gx-pill" role="status" :aria-label="statusLabel" :title="statusLabel + (connection ? ' · ' + connection : '')">
     <i class="bi gx-device-state__icon" :class="[icon, { 'is-stale': stale || !state }]" aria-hidden="true"></i><span class="gx-device-state__label">{{ label }}</span>
   </span>`,
 }

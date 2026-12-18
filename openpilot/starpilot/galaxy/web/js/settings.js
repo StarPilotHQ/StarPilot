@@ -1,7 +1,7 @@
 import { WikiHelp } from './wiki-help.js'
 import { GxCollapse } from './disclosure.js'
 import { requestJson } from "./startup.js"
-import { GxDialog } from "./dialog.js"
+import { GxSaveDialog } from "./dialog.js"
 import { GxState } from "./state.js"
 import { abortable, connectionError } from "./polling.js"
 import { reactive, nextTick, defineAsyncComponent } from "../vendor/vue/vue.esm-browser.js"
@@ -342,7 +342,7 @@ const SettingsMode = {
 
 export const SettingsPage = {
   emits: ["nested"],
-  components: { SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage },
+  components: { SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage },
   props: {
     mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
     initialPage: { type: String, default: "hub" }, title: { type: String, default: "Toggles" },
@@ -663,9 +663,7 @@ export const SettingsPage = {
           </div>
           </Transition>
         </div>
-        <GxDialog v-if="state.pending" labelledby="gx-settings-confirm-title" @close="feed.cancel()"><h3 id="gx-settings-confirm-title">Confirm Saved Preference</h3><p>{{ state.pending.question }}</p>
-            <div class="gx-settings__controls gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="feed.cancel()">Cancel</button>
-              <button type="button" class="gx-btn" @click="feed.confirm()">Save</button></div></GxDialog>
+        <GxSaveDialog v-if="state.pending" labelledby="gx-settings-confirm-title" title="Confirm Saved Preference" :question="state.pending.question" @cancel="feed.cancel()" @save="feed.confirm()" />
       </template>
     </section>`,
 }

@@ -9,7 +9,7 @@ const assert = require('node:assert/strict')
     const parked = true
     page.on('pageerror', error => errors.push(error.message))
     await page.route('**/maintenance-test', route => route.fulfill({contentType:'text/html',body:
-      '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/galaxy.css"><link rel="stylesheet" href="css/setup.css"><link rel="stylesheet" href="css/settings.css"><main class="gx-content"><div id="test"></div></main>'}))
+      '<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="vendor/bootstrap-icons/bootstrap-icons.min.css"><link rel="stylesheet" href="css/galaxy.css"><main class="gx-content"><div id="test"></div></main>'}))
     await page.route('**/api/**', route => {
       const path = new URL(route.request().url()).pathname
       if (route.request().method() === 'POST') mutations.push({path,body:route.request().postDataJSON()})

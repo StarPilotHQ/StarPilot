@@ -440,7 +440,7 @@ assert.equal(ModelsPage.template.match(/v-if="pendingNextStart"> · saved change
   assert.equal(matchesSearch(row, 'tr series v8'), true)
   assert.equal(matchesSearch(row, 'v9'), false)
 
-  assert.match(ModelsPage.template, /<ul v-else class="gx-model-list" aria-label="Models">/)
+  assert.match(ModelsPage.template, /<ul v-else class="gx-model-list gx-list" aria-label="Models">/)
   assert.match(ModelsPage.template, /placeholder="Search models…"/)
   assert.deepEqual([true, false, undefined].map(requiresGpu => hardwareTag({ requiresGpu }).tone), ["egpu", "small", "unknown"])
 

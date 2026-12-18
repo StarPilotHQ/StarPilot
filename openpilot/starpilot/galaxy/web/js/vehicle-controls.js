@@ -1,4 +1,4 @@
-import { GxDialog } from "./dialog.js"
+import { GxSaveDialog } from "./dialog.js"
 import { GxState } from "./state.js"
 import { GxNotice } from "./notice.js"
 import { abortable, connectionError } from "./polling.js"
@@ -166,7 +166,7 @@ export class VehicleSelectionFeed {
 }
 
 export const VehicleControlsPage = {
-  components: { ToyotaToolsPage, GxDialog, GxState, GxNotice, SettingsPage, GalaxySelect },
+  components: { ToyotaToolsPage, GxSaveDialog, GxState, GxNotice, SettingsPage, GalaxySelect },
   props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
   setup(props) {
     const state = reactive({ status: "idle", data: null, pending: null, busy: false, error: "", query: "", make: "", manualSelectionOpen: false })
@@ -240,10 +240,7 @@ export const VehicleControlsPage = {
         </div></article>
         <ToyotaToolsPage :mode="mode" :unauthorized="unauthorized" />
         <SettingsPage ref="vehicleSettings" :mode="mode" :unauthorized="unauthorized" initial-page="vehicle" title="Vehicle settings" :show-preferences="false" />
-        <GxDialog v-if="state.pending" labelledby="gx-vehicle-controls-confirm-title" @close="feed.cancel()"><h3 id="gx-vehicle-controls-confirm-title">Confirm Vehicle Selection</h3><p>{{ state.pending.question }}</p>
-            <p>The choice takes effect after the next start.</p>
-            <div class="gx-settings__controls gx-actions"><button type="button" class="gx-btn gx-btn--tonal" @click="feed.cancel()">Cancel</button>
-              <button type="button" class="gx-btn" @click="feed.confirm()">Save</button></div></GxDialog>
+        <GxSaveDialog v-if="state.pending" labelledby="gx-vehicle-controls-confirm-title" title="Confirm Vehicle Selection" :question="state.pending.question" @cancel="feed.cancel()" @save="feed.confirm()"><p>The choice takes effect after the next start.</p></GxSaveDialog>
       </template>
     </section>`,
 }

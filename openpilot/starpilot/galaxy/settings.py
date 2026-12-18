@@ -680,67 +680,48 @@ class SettingsGateway:
       owner.wheel.tesla = owner.tesla_screen.controls = GalaxyTeslaControls(owner)
     return owner
 
-  def _pip_owner(self, ctx: AuthorityContext, *, live: bool = False,
-                 session_valid: Callable[[], bool] = lambda: True) -> PiPOwner:
-    def parked() -> bool:
+  def _same_vehicle_authority(self, ctx: AuthorityContext, *, live: bool,
+                              session_valid: Callable[[], bool], parked_only: bool = False) -> Callable[[], bool]:
+    def authorized() -> bool:
       if not session_valid():
         return False
       fresh = self.context.sample() if live else ctx
-      return fresh.cp_raw == ctx.cp_raw
+      return (not parked_only or fresh.parked) and fresh.cp_raw == ctx.cp_raw
+    return authorized
+
+  def _pip_owner(self, ctx: AuthorityContext, *, live: bool = False,
+                 session_valid: Callable[[], bool] = lambda: True) -> PiPOwner:
+    parked = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid)
     return PiPOwner(self.params, parked, lambda: False)
 
   def _appearance_owner(self, ctx: AuthorityContext, *, live: bool = False,
                         session_valid: Callable[[], bool] = lambda: True) -> AppearanceOwner:
-    def authorized() -> bool:
-      if not session_valid():
-        return False
-      fresh = self.context.sample() if live else ctx
-      return fresh.cp_raw == ctx.cp_raw
+    authorized = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid)
     return AppearanceOwner(self.params, authorized)
 
   def _sounds_owner(self, ctx: AuthorityContext, *, live: bool = False,
                     session_valid: Callable[[], bool] = lambda: True) -> SoundsOwner:
-    def authorized() -> bool:
-      if not session_valid():
-        return False
-      fresh = self.context.sample() if live else ctx
-      return fresh.cp_raw == ctx.cp_raw
+    authorized = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid)
     return SoundsOwner(self.params, authorized)
 
   def _power_owner(self, ctx: AuthorityContext, *, live: bool = False,
                    session_valid: Callable[[], bool] = lambda: True) -> PowerOwner:
-    def parked() -> bool:
-      if not session_valid():
-        return False
-      fresh = self.context.sample() if live else ctx
-      return fresh.parked and fresh.cp_raw == ctx.cp_raw
+    parked = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid, parked_only=True)
     return PowerOwner(self.params, parked)
 
   def _display_owner(self, ctx: AuthorityContext, *, live: bool = False,
                      session_valid: Callable[[], bool] = lambda: True) -> DisplayOwner:
-    def parked() -> bool:
-      if not session_valid():
-        return False
-      fresh = self.context.sample() if live else ctx
-      return fresh.cp_raw == ctx.cp_raw
+    parked = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid)
     return DisplayOwner(self.params, parked)
 
   def _sentry_owner(self, ctx: AuthorityContext, *, live: bool = False,
                     session_valid: Callable[[], bool] = lambda: True) -> SentryOwner:
-    def parked() -> bool:
-      if not session_valid():
-        return False
-      fresh = self.context.sample() if live else ctx
-      return fresh.cp_raw == ctx.cp_raw
+    parked = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid)
     return SentryOwner(self.params, parked)
 
   def _vasm_owner(self, ctx: AuthorityContext, *, live: bool = False,
                   session_valid: Callable[[], bool] = lambda: True) -> VASMOwner:
-    def parked() -> bool:
-      if not session_valid():
-        return False
-      fresh = self.context.sample() if live else ctx
-      return fresh.cp_raw == ctx.cp_raw
+    parked = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid)
     return VASMOwner(self.params, parked)
 
   def _device_settings_owner(self, ctx: AuthorityContext, *, live: bool = False,

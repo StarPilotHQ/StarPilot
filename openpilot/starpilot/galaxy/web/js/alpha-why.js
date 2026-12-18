@@ -45,7 +45,7 @@ export function showAlphaWhy(anchor, page = false, kind = "alpha") {
   const about = KINDS[kind] || KINDS.alpha
   closeAlphaWhy(false)
   const box = document.createElement("div")
-  box.className = "gx-alpha-why"
+  box.className = "gx-alpha-why gx-popover"
   box.setAttribute("popover", "manual")
   box.setAttribute("role", "dialog")
   box.setAttribute("aria-modal", "false")

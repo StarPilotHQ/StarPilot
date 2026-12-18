@@ -32,12 +32,12 @@ export const ChoiceGroup = {
           <span class="gx-choice__title">
             <i class="bi" :class="modelValue === option.value ? 'bi-check-circle-fill' : 'bi-circle'" aria-hidden="true"></i>
             <strong>{{ option.label }}</strong>
-            <span v-if="option.badge" class="gx-starport-pill gx-starport-pill--soon">{{ option.badge }}</span>
+            <span v-if="option.badge" class="gx-starport-pill gx-starport-pill--soon gx-pill gx-pill--dot">{{ option.badge }}</span>
           </span>
         </label>
       </div>
       <p v-if="selectedOption?.detail && !infoOpen" class="gx-choice__active-summary">{{ selectedOption.detail }}</p>
-      <div v-if="infoOpen" class="gx-choice__popover" role="region" :aria-label="label + ' details'">
+      <div v-if="infoOpen" class="gx-choice__popover gx-popover" role="region" :aria-label="label + ' details'">
         <div class="gx-choice__popover-head">
           <strong>{{ label }} options</strong>
           <button type="button" class="gx-icon-btn gx-choice__popover-close" aria-label="Close details" @click="infoOpen = false">
@@ -46,7 +46,7 @@ export const ChoiceGroup = {
         </div>
         <dl class="gx-choice__popover-list">
           <div v-for="option in options" :key="option.value" class="gx-choice__popover-item">
-            <dt><strong>{{ option.label }}</strong> <span v-if="option.badge" class="gx-starport-pill gx-starport-pill--soon">{{ option.badge }}</span></dt>
+            <dt><strong>{{ option.label }}</strong> <span v-if="option.badge" class="gx-starport-pill gx-starport-pill--soon gx-pill gx-pill--dot">{{ option.badge }}</span></dt>
             <dd>{{ option.detail }} <span v-if="option.limit" class="gx-choice__limit">{{ option.limit }}</span></dd>
           </div>
         </dl>
@@ -70,7 +70,7 @@ export const SourceCompare = {
   name: "SourceCompare",
   data() { return { rows: COMPARE_ROWS } },
   template: `
-    <details class="gx-starport-wiki"><summary>Compare Mapbox and Google</summary>
+    <details class="gx-starport-wiki gx-disclosure"><summary>Compare Mapbox and Google</summary>
       <div class="gx-compare" role="table" aria-label="Mapbox compared with Google">
         <div class="gx-compare__row gx-compare__row--head" role="row"><span role="columnheader">What you get</span><span role="columnheader">Mapbox</span><span role="columnheader">Google</span></div>
         <div v-for="row in rows" :key="row[0]" class="gx-compare__row" role="row">

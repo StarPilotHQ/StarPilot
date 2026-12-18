@@ -242,7 +242,7 @@ export const OfflineRoadMapsPanel = {
         <div>
           <div class="gx-navigation__step-title">
             <h3 class="gx-section__title">Offline Map Management</h3>
-            <span class="gx-starport-pill gx-starport-pill--danger">Mapbox only</span>
+            <span class="gx-starport-pill gx-starport-pill--danger gx-pill gx-pill--dot">Mapbox only</span>
           </div>
           <p class="gx-note">Saves Mapbox road lines on your comma so the map overlay keeps drawing roads with no cell signal. Google Maps tiles require internet and can't be saved offline, so these road lines always back them up. Downloads happen on Wi-Fi.</p>
         </div>
@@ -286,10 +286,10 @@ export const OfflineRoadMapsPanel = {
             <p v-if="notice" class="gx-note" role="status">{{ notice }}</p>
           </div>
         </div>
-        <ul v-if="data?.areas.length" class="gx-offline-roads__areas" aria-label="Saved offline areas">
-          <li v-for="area in data.areas" :key="area.id">
+        <ul v-if="data?.areas.length" class="gx-offline-roads__areas gx-list" aria-label="Saved offline areas">
+          <li v-for="area in data.areas" :key="area.id" class="gx-list-row">
             <div class="gx-offline-roads__area"><strong>{{ area.name }}</strong><small>{{ radiusLabel(area.radiusKm, metric) }} radius · {{ areaLabel(area) }}</small>
-              <div v-if="area.progress && area.progress.state !== 'complete'" class="gx-offline-roads__bar"><i :style="{ width: (area.progress.total ? area.progress.done / area.progress.total * 100 : 0) + '%', background: '#9d72ff' }"></i></div></div>
+              <div v-if="area.progress && area.progress.state !== 'complete'" class="gx-offline-roads__bar"><i :style="{ width: (area.progress.total ? area.progress.done / area.progress.total * 100 : 0) + '%', background: 'var(--primary)' }"></i></div></div>
             <div class="gx-navigation__actions">
               <button type="button" class="gx-btn gx-btn--tonal" @click="focus(area, area.radiusKm)">Show</button>
               <button v-if="confirmDelete !== area.id" type="button" class="gx-btn gx-btn--tonal" @click="confirmDelete = area.id">Delete</button>

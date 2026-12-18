@@ -32,17 +32,17 @@ const assert = require('node:assert/strict')
     assert.ok(layout.search.right <= layout.state.x, `${width}px: search and state do not overlap`)
     if (width < 768) {
       assert.ok(layout.state.width <= 24, 'mobile state stays minimal')
-      await page.getByRole('button', { name: 'Search toggles', exact: true }).click()
-      const search = page.getByRole('combobox', { name: 'Search toggles', exact: true })
+      await page.getByRole('button', { name: 'Search Galaxy', exact: true }).click()
+      const search = page.getByRole('combobox', { name: 'Search Galaxy', exact: true })
       await search.waitFor()
       await search.fill('wheel')
       await search.press('Escape')
-      await page.getByRole('button', { name: 'Search toggles', exact: true }).waitFor()
+      await page.getByRole('button', { name: 'Search Galaxy', exact: true }).waitFor()
       assert.equal(await page.locator('.gx-appbar__home').isVisible(), true)
     } else {
       assert.equal(await page.locator('.gx-device-state__label').isVisible(), true)
-      await page.getByRole('combobox', { name: 'Search toggles', exact: true }).fill('wheel')
-      await page.getByRole('combobox', { name: 'Search toggles', exact: true }).press('Escape')
+      await page.getByRole('combobox', { name: 'Search Galaxy', exact: true }).fill('wheel')
+      await page.getByRole('combobox', { name: 'Search Galaxy', exact: true }).press('Escape')
     }
   }
   assert.deepEqual(errors, [])

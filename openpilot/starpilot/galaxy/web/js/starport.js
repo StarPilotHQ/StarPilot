@@ -11,40 +11,9 @@ import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 import { GalaxySettingRow, switchRow } from "./galaxy-setting-row.js"
 import { StarPortGuidedSetup, guidedState, handshakeResettable } from "./starport-guided.js"
 
-export function uploadTimeout(bytes) {
-  return Math.max(180000, Math.ceil(bytes / (64 * 1024)) * 1000)
-}
-
-export function uploadPackage(path, options, progress, makeRequest = () => new XMLHttpRequest()) {
-  return new Promise((resolve, reject) => {
-    const xhr = makeRequest()
-    let settled = false
-    const abort = () => xhr.abort()
-    const finish = (callback, value) => {
-      if (settled) return
-      settled = true
-      options.signal?.removeEventListener("abort", abort)
-      callback(value)
-    }
-    xhr.open("POST", path)
-    xhr.withCredentials = true
-    xhr.timeout = options.timeout ?? uploadTimeout(options.body?.size || 0)
-    xhr.setRequestHeader("Content-Type", "application/octet-stream")
-    xhr.upload.onprogress = (event) => {
-      if (!settled && event.lengthComputable) progress({ loaded: event.loaded, total: event.total })
-    }
-    xhr.onload = () => finish(resolve, {
-      status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300,
-      json: async () => JSON.parse(xhr.responseText)
-    })
-    xhr.onerror = () => finish(reject, new Error("Upload interrupted. Check your connection and retry."))
-    xhr.ontimeout = () => finish(reject, new Error("Upload timed out. Check your connection and retry."))
-    xhr.onabort = () => finish(reject, new Error("Upload canceled."))
-    options.signal?.addEventListener("abort", abort, { once: true })
-    if (options.signal?.aborted) { finish(reject, new Error("Upload canceled.")); return }
-    xhr.send(options.body)
-  })
-}
+import { uploadPackage, uploadTimeout, packageInstallChecks, PackageChecks, PackageUploadProgress,
+  packageInstallComputed, packageInstallMethods, packageInstallState } from "./package-install.js"
+export { uploadPackage, uploadTimeout } from "./package-install.js"
 
 const ADDRESS = /^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/
 const ADAPTER_MODELS = { aawireless: "AAWireless", default: "Motorola MA1", unofficial: "Unofficial dongle" }
@@ -52,7 +21,7 @@ const HEAD_UNIT_APPS = { headunitpad: "HeadunitPad", openheadunit: "Open Headuni
 const HOTSPOT_LINK = `<a class="gx-link" href="#/galaxy">Galaxy Wi-Fi Hotspot</a>`
 const WIRED_STATUS = `<div v-if="wired" class="gx-note">
   <div class="gx-starport-status">
-    <span class="gx-starport-pill" :class="'gx-starport-pill--' + wiredStatus.tone" role="status">{{ wiredStatus.label }}</span>
+    <span class="gx-starport-pill gx-pill gx-pill--dot" :class="'gx-starport-pill--' + wiredStatus.tone" role="status">{{ wiredStatus.label }}</span>
     <a v-if="wiredJetlinkBusy" class="gx-link" href="#/manage_models">Turn off JetLink <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
   </div>
   <p>{{ wiredStatus.detail }}</p>
@@ -62,12 +31,12 @@ const CONNECT = `<button v-if="!runtime?.running" class="gx-btn gx-starport-cta"
 const CONNECTION_PROGRESS = `
   <div v-if="!showPairSteps" class="gx-starport-progress" :class="'gx-starport-progress--' + connectionProgress.tone" role="status" aria-live="polite" aria-atomic="true">
     <div class="gx-starport-progress__heading">
-      <span v-if="connectionProgress.active" class="gx-spinner gx-starport-orbit" aria-hidden="true"></span>
+      <span v-if="connectionProgress.active" class="gx-spinner gx-spinner--lg gx-starport-orbit" aria-hidden="true"></span>
       <i v-else :class="'bi bi-' + connectionProgress.icon" aria-hidden="true"></i>
       <div><small>{{ connectionProgress.eyebrow }}</small><strong>{{ connectionProgress.title }}</strong></div>
     </div>
     <p>{{ connectionProgress.detail }}</p>
-    <div v-if="connectionProgress.active" class="gx-starport-progress__track" aria-hidden="true"><span></span></div>
+    <div v-if="connectionProgress.active" class="gx-starport-progress__track gx-progress gx-progress--indeterminate" aria-hidden="true"><span class="gx-progress__fill"></span></div>
   </div>`
 const AUTO_CONNECT = `<GalaxySettingRow :row="switchRow('Automatic Connection', runtime?.auto_connect, 'Connect to your car whenever you start driving.')"
     :index="0" :busy="busy" :disabled="!setup.enabled || !setup.parked || !!pairing?.active"
@@ -93,33 +62,33 @@ const APP_SETUP = `
     </ol>
   </div>`
 const PAIR_UI = `
-            <ol v-if="adapterSetup" class="gx-starport-list" aria-label="Adapter pairing">
-              <li class="gx-starport-row">
+            <ol v-if="adapterSetup" class="gx-starport-list gx-list" aria-label="Adapter pairing">
+              <li class="gx-starport-row gx-list-row">
                 <i class="bi bi-usb-symbol" aria-hidden="true"></i>
                 <span class="gx-starport-row__text"><strong>Adapter</strong><small>{{ selected ? selected.name : 'Put it in pairing mode, then tap Find adapter.' }}</small></span>
-                <span class="gx-starport-pill" :class="selected ? 'gx-starport-pill--ready' : ''">{{ selected ? 'Paired' : 'Not paired' }}</span>
+                <span class="gx-starport-pill gx-pill gx-pill--dot" :class="selected ? 'gx-starport-pill--ready' : ''">{{ selected ? 'Paired' : 'Not paired' }}</span>
               </li>
-              <li v-if="selected" class="gx-starport-row">
+              <li v-if="selected" class="gx-starport-row gx-list-row">
                 <i class="bi bi-car-front" aria-hidden="true"></i>
                 <span class="gx-starport-row__text"><strong>Car (optional)</strong><small>{{ runtime?.companion_name || 'Only if your car keeps its own screen: open its Bluetooth pairing screen, then tap Pair car.' }}</small></span>
-                <span v-if="runtime?.companion_name" class="gx-starport-pill gx-starport-pill--ready">Paired</span>
+                <span v-if="runtime?.companion_name" class="gx-starport-pill gx-starport-pill--ready gx-pill gx-pill--dot">Paired</span>
                 <button v-else-if="!pairing?.active" type="button" class="gx-btn gx-btn--tonal" :disabled="!setup.parked || linked || pairWhenReady || !!pairingReason" @click="beginPairing('car')">Pair car</button>
               </li>
             </ol>
             <GxNotice v-if="!pairing?.active && runtime?.pairing_note" tone="warn">{{ runtime.pairing_note }}</GxNotice>
-            <ul v-if="!pairing?.active && receivers.length" class="gx-starport-list" aria-label="Paired cars">
-              <li v-for="car in receivers" :key="car.address" class="gx-starport-row">
+            <ul v-if="!pairing?.active && receivers.length" class="gx-starport-list gx-list" aria-label="Paired cars">
+              <li v-for="car in receivers" :key="car.address" class="gx-starport-row gx-list-row">
                 <i class="bi bi-car-front" aria-hidden="true"></i>
                 <span class="gx-starport-row__text"><strong>{{ car.name }}</strong><small>{{ selected?.address === car.address ? 'Used for Android Auto' : 'Paired' }}</small></span>
-                <span v-if="selected?.address === car.address" class="gx-starport-pill gx-starport-pill--ready"><i class="bi bi-check-lg"></i> Selected</span>
+                <span v-if="selected?.address === car.address" class="gx-starport-pill gx-starport-pill--ready gx-pill gx-pill--dot"><i class="bi bi-check-lg"></i> Selected</span>
                 <button v-else class="gx-btn gx-btn--tonal" :disabled="!setup.parked || linked" @click="useCar(car.address)">Use</button>
               </li>
             </ul>
-            <p v-else-if="!pairing?.active && selected" class="gx-starport-row"><i class="bi bi-car-front" aria-hidden="true"></i><span class="gx-starport-row__text"><strong>{{ selected.name }}</strong><small>Used for Android Auto</small></span></p>
+            <p v-else-if="!pairing?.active && selected" class="gx-starport-row gx-list-row"><i class="bi bi-car-front" aria-hidden="true"></i><span class="gx-starport-row__text"><strong>{{ selected.name }}</strong><small>Used for Android Auto</small></span></p>
             <p v-if="!pairing?.active && endReason === 'canceled'" class="gx-note" role="status">Pairing canceled. Start again when your {{ deviceWord }} is ready.</p>
             <p v-else-if="!pairing?.active && endReason" class="gx-note" role="status">The pairing window ended without choosing a {{ deviceWord }}. Try again when your {{ deviceWord === 'adapter' ? 'adapter is in pairing mode' : 'car’s pairing screen is open' }}.</p>
-            <ol v-if="showPairSteps" class="gx-starport-list" aria-label="Pairing progress">
-              <li v-for="step in pairSteps" :key="step.label" class="gx-starport-row" :class="'gx-starport-row--' + step.status" :aria-current="step.status === 'active' ? 'step' : undefined">
+            <ol v-if="showPairSteps" class="gx-starport-list gx-list" aria-label="Pairing progress">
+              <li v-for="step in pairSteps" :key="step.label" class="gx-starport-row gx-list-row" :class="'gx-starport-row--' + step.status" :aria-current="step.status === 'active' ? 'step' : undefined">
                 <i v-if="step.status === 'done'" class="bi bi-check-circle-fill gx-starport-ok" aria-hidden="true"></i>
                 <span v-else-if="step.status === 'active'" class="gx-spinner gx-starport-orbit gx-starport-orbit--small" aria-hidden="true"></span>
                 <i v-else class="bi bi-circle" aria-hidden="true"></i>
@@ -132,9 +101,9 @@ const PAIR_UI = `
             <p v-if="pairing?.state === 'connecting'" role="status">Connecting to {{ pairing.receiver?.name || 'the selected device' }}…</p>
             <p v-if="['paired', 'connected'].includes(pairing?.state)" role="status"><i class="bi bi-check-circle-fill gx-starport-ok"></i> {{ pairing.receiver?.name || 'Device' }} {{ pairing.state === 'connected' ? 'connected' : 'paired' }}.</p>
             <GxNotice tone="danger" v-if="pairing?.error">{{ pairing.error }}</GxNotice>
-            <ul v-if="pairing?.active && !deviceChosen" class="gx-starport-list" aria-label="Nearby devices">
-              <li v-if="!pairing.devices?.length && waitingForCar" class="gx-starport-row gx-note" role="status"><span class="gx-spinner" aria-hidden="true"></span>Nothing found yet. {{ deviceWord === 'adapter' ? 'Keep your adapter in pairing mode.' : 'Keep your car’s pairing screen open.' }}</li>
-              <li v-for="device in pairing.devices || []" :key="device.address" class="gx-starport-row">
+            <ul v-if="pairing?.active && !deviceChosen" class="gx-starport-list gx-list" aria-label="Nearby devices">
+              <li v-if="!pairing.devices?.length && waitingForCar" class="gx-starport-row gx-note gx-list-row" role="status"><span class="gx-spinner" aria-hidden="true"></span>Nothing found yet. {{ deviceWord === 'adapter' ? 'Keep your adapter in pairing mode.' : 'Keep your car’s pairing screen open.' }}</li>
+              <li v-for="device in pairing.devices || []" :key="device.address" class="gx-starport-row gx-list-row">
                 <i :class="device.starport ? 'bi bi-car-front' : 'bi bi-bluetooth'" aria-hidden="true"></i>
                 <span class="gx-starport-row__text"><strong>{{ device.name }}</strong><small>{{ device.starport ? 'StarPort ready' : 'Bluetooth device' }} · {{ device.connected ? 'Connected' : device.paired ? 'Paired before' : 'Nearby' }}</small></span>
                 <button class="gx-btn gx-btn--tonal" :disabled="deviceSelectionBlocked" @click="selectDevice(device.address)">{{ device.paired ? 'Connect' : 'Pair' }}</button>
@@ -158,7 +127,7 @@ const PAIR_UI = `
               <button v-if="!pairing?.active" class="gx-btn" :class="{ 'gx-btn--tonal': !!selected }" :disabled="pairWhenReady || !!pairingReason" @click="beginPairing"><span v-if="starting" class="gx-spinner" aria-hidden="true"></span><i v-else class="bi bi-search"></i> {{ starting ? 'Starting search…' : selected ? 'Pair another ' + findLabel : 'Find ' + findLabel }}</button>
               <button v-else class="gx-btn gx-btn--tonal" @click="cancelPairing">Cancel Search / Pairing</button>
             </div>
-            <details class="gx-starport-wiki"><summary>Stuck pairing? Pairing order and wireless adapters</summary>
+            <details class="gx-starport-wiki gx-disclosure"><summary>Stuck pairing? Pairing order and wireless adapters</summary>
               <ul>
                 <li><strong>Keep this page open while pairing</strong> so the car’s PIN or code doesn’t time out.</li>
                 <li><strong>Cars with built-in wireless Android Auto:</strong> open the car’s phone pairing screen, then tap <strong>Find car</strong> above. Choose your car, then confirm the code on both screens.</li>
@@ -536,20 +505,12 @@ export function importProblem(job, fileName = "", locale = undefined) {
 }
 
 export function installChecks(job, locale = undefined) {
-  const at = job?.state === "done" ? STAGES.length : STAGES.indexOf(job?.stage)
-  const ends = CHECKS.map((_, index) => STAGES.indexOf(index + 1 < CHECKS.length ? CHECKS[index + 1].stage : "done"))
-  let failed = -1
-  if (job?.state === "failed") {
-    failed = CHECKS.findIndex((check) => check.codes.includes(job.code))
-    if (failed < 0) failed = Math.max(0, ends.findIndex((end) => at < end))
+  const checks = packageInstallChecks(job, STAGES, CHECKS)
+  const last = checks.at(-1)
+  if (job?.state === "done" && formatDate(job.expires, undefined, locale)) {
+    last.label = `Certificate valid until ${formatDate(job.expires, { month: "long", day: "numeric", year: "numeric" }, locale)}`
   }
-  return CHECKS.map((check, index) => {
-    const label = index === CHECKS.length - 1 && job?.state === "done" && formatDate(job.expires, undefined, locale) ?
-      `Certificate valid until ${formatDate(job.expires, { month: "long", day: "numeric", year: "numeric" }, locale)}` : check.label
-    const status = failed >= 0 ? (index < failed ? "done" : index === failed ? "failed" : "pending") :
-      at >= ends[index] ? "done" : at >= STAGES.indexOf(check.stage) ? "active" : "pending"
-    return { label, status }
-  })
+  return checks
 }
 
 export function connectionProgress(runtime, { wired = false, app = "", selected = null } = {}) {
@@ -566,7 +527,7 @@ export function connectionProgress(runtime, { wired = false, app = "", selected 
 }
 
 export const StarPortPage = {
-  components: { WikiHelp, GxCollapse, GxState, GxIconButton, GxNotice, BluetoothNotice, GxDialog, GalaxySettingRow, StarPortGuidedSetup },
+  components: { PackageChecks, PackageUploadProgress, WikiHelp, GxCollapse, GxState, GxIconButton, GxNotice, BluetoothNotice, GxDialog, GalaxySettingRow, StarPortGuidedSetup },
   props: {
     mode: { type: String, required: true }, localAccess: { type: Boolean, required: true },
     unauthorized: { type: Function, required: true }
@@ -603,6 +564,7 @@ export const StarPortPage = {
     'setup.enabled'(enabled) { if (!enabled) this.pairWhenReady = false },
   },
   computed: {
+    ...packageInstallComputed,
     connectionProgress() { return connectionProgress(this.runtime, { wired: this.wired, app: this.app, selected: this.selected }) },
     canRespond() { return validPromptInput(this.pairing?.prompt, this.pairValue) },
     expiry() { return expiryInfo(this.setup?.identity) },
@@ -656,15 +618,6 @@ export const StarPortPage = {
     },
     wiredJetlinkBusy() { return this.wired && !!this.runtime?.wired_busy },
     download() { return downloadLink(this.setup?.download, this.setup?.downloadPending === true) },
-    uploadPercent() {
-      const { loaded, total } = this.uploadProgress || {}
-      return total > 0 ? Math.min(100, Math.round(100 * loaded / total)) : 0
-    },
-    downloadsHint() {
-      if (typeof navigator === "undefined") return ""
-      if (/iPhone|iPad|iPod/i.test(navigator.userAgent || "") || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) return "In Files, open Downloads."
-      return /Android/i.test(navigator.userAgent || "") ? "Open Downloads." : ""
-    },
     packageError() {
       if (!this.packageFile) return ""
       const preflight = packagePreflight(this.packageFile)
@@ -683,22 +636,10 @@ export const StarPortPage = {
       if (this.setup.import?.state === "running") return "Wait for the current package check to finish."
       return ""
     },
-    installState() {
-      const job = this.setup?.import
-      const current = this.installAttempted && job && job.started !== this.installBaseline
-      if (this.uploadProgress || this.installAttempted && this.busy && !current) return "uploading"
-      if (job?.state === "running") return "checking"
-      if (!current) return "choose"
-      if (job.state === "done" && this.setup.identity.installed) return "done"
-      return job.state === "failed" ? "failed" : "choose"
-    },
+    installState() { return packageInstallState(this, this.setup?.identity?.installed) },
     checks() { return installChecks(this.setup?.import) },
     problem() { return importProblem(this.setup?.import, this.installFileName) },
     hasPackage() { return !!(this.setup?.identity.installed || this.setup?.identity.expired || this.setup?.identity.error) },
-    onPhone() {
-      return typeof navigator !== "undefined" && (navigator.userAgentData?.mobile === true ||
-        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
-    },
     removeReason() {
       if (!this.setup) return "Load setup status first."
       if (this.setup.import?.state === "running") return "Wait for the current package check to finish."
@@ -757,6 +698,7 @@ export const StarPortPage = {
     },
   },
   methods: {
+    ...packageInstallMethods,
     switchRow,
     stopWaiting() { return this.waiting ? this.control("stop") : null },
     afterWaiting(next) {
@@ -853,15 +795,6 @@ export const StarPortPage = {
       const value = accepted && ["pin", "passkey"].includes(prompt.kind) ? this.pairValue : ""
       return this.feed.action("./api/starport/pairing/response", { prompt_id: prompt.id, accepted, value })
     },
-    openInstall() {
-      this.chooseAgain()
-      Object.assign(this, { installOpen: true, downloadStarted: false })
-    },
-    closeInstall() { this.installOpen = false },
-    markDownloadStarted() {
-      if (!this.busy && ["choose", "failed"].includes(this.installState)) this.chooseAgain()
-      this.downloadStarted = true
-    },
     chooseAgain() {
       this.packageSelection++
       Object.assign(this, { installAttempted: false, packageFile: null, packageMagicError: "", packageChecking: false })
@@ -922,10 +855,10 @@ export const StarPortPage = {
             <button v-if="supportReady && setup.installReady" type="button" class="gx-btn gx-btn--tonal" :aria-expanded="!supportCollapsed" aria-controls="gx-starport-support" @click="supportOpen = !supportOpen">{{ supportCollapsed ? 'Manage' : 'Hide' }}</button>
           </div>
           <GxCollapse><div id="gx-starport-support" v-show="!supportCollapsed" class="gx-step__body">
-            <p v-if="!setup.installReady" class="gx-starport-pill gx-starport-pill--expired" role="status">Not available on this build — the StarPort display and encoder are missing.</p>
+            <p v-if="!setup.installReady" class="gx-starport-pill gx-starport-pill--expired gx-pill gx-pill--dot" role="status">Not available on this build — the StarPort display and encoder are missing.</p>
             <template v-else>
               <div class="gx-starport-status">
-                <span class="gx-starport-pill" :class="'gx-starport-pill--' + expiry.level" role="status">{{ expiry.label }}</span>
+                <span class="gx-starport-pill gx-pill gx-pill--dot" :class="'gx-starport-pill--' + expiry.level" role="status">{{ expiry.label }}</span>
                 <button v-if="hasPackage" type="button" class="gx-icon-btn gx-recordings__danger" aria-label="Delete Package" :disabled="!!removeReason" :title="removeReason || 'Delete Package'" @click="openRemove"><i class="bi bi-trash3"></i></button>
                 <span v-if="setup.enabled && !setup.serviceReady" class="gx-note" role="status">Starting…</span>
                 <div class="gx-actions gx-starport-status__actions">
@@ -940,7 +873,7 @@ export const StarPortPage = {
                 <a class="gx-btn gx-btn--tonal" href="#/bluetooth">Open Bluetooth</a></div>
               <p v-if="setup.import?.state === 'running' && !installOpen" class="gx-note" role="status">Checking your package…</p>
             </template>
-            <details class="gx-starport-wiki"><summary>Stuck installing? Common problems</summary>
+            <details class="gx-starport-wiki gx-disclosure"><summary>Stuck installing? Common problems</summary>
               <ul>
                 <li><strong>The download button opens APKMirror instead:</strong> the comma couldn’t reach APKPure just now. Download the newest Android Auto release from APKMirror, or close this window and try again in a few minutes.</li>
                 <li><strong>“This is the APKMirror Installer app”:</strong> you downloaded the helper app. Go back to the Android Auto release page and use <strong>Download APK Bundle</strong> there.</li>
@@ -982,18 +915,18 @@ export const StarPortPage = {
             <p role="status">{{ runtime?.running && runtime.state !== 'streaming' ? connectionProgress.title : projecting ? 'Showing StarPilot on your car’s screen.' : wired ? wiredStatus.label : runtime?.auto_connect ? 'Connects automatically when you start driving.' : 'Ready to connect.' }}</p></div>
         </div>
         <div class="gx-step__body">
-          <p v-if="expiry.level === 'soon'" class="gx-starport-pill gx-starport-pill--soon" role="status">{{ expiry.label }}</p>
+          <p v-if="expiry.level === 'soon'" class="gx-starport-pill gx-starport-pill--soon gx-pill gx-pill--dot" role="status">{{ expiry.label }}</p>
           ${AUTO_CONNECT}
-          <ul v-if="wirelessHome" class="gx-starport-list" aria-label="Setup steps">
-            <li class="gx-starport-row"><i class="bi bi-shield-check" aria-hidden="true"></i>
+          <ul v-if="wirelessHome" class="gx-starport-list gx-list" aria-label="Setup steps">
+            <li class="gx-starport-row gx-list-row"><i class="bi bi-shield-check" aria-hidden="true"></i>
               <span class="gx-starport-row__text"><strong>1. Android Auto support</strong><small>{{ expiry.label }}</small></span>
-              <span class="gx-starport-pill" :class="supportReady ? 'gx-starport-pill--ready' : ''">{{ supportReady ? 'Ready' : 'Not ready' }}</span></li>
-            <li class="gx-starport-row"><i class="bi bi-bluetooth" aria-hidden="true"></i>
+              <span class="gx-starport-pill gx-pill gx-pill--dot" :class="supportReady ? 'gx-starport-pill--ready' : ''">{{ supportReady ? 'Ready' : 'Not ready' }}</span></li>
+            <li class="gx-starport-row gx-list-row"><i class="bi bi-bluetooth" aria-hidden="true"></i>
               <span class="gx-starport-row__text"><strong>2. {{ adapterSetup ? 'Adapter paired' : 'Car paired' }}</strong><small>{{ selected ? selected.name : 'Not paired yet.' }}</small></span>
-              <span class="gx-starport-pill" :class="selected ? 'gx-starport-pill--ready' : ''">{{ selected ? 'Paired' : 'Not paired' }}</span></li>
-            <li class="gx-starport-row"><i class="bi bi-car-front" aria-hidden="true"></i>
+              <span class="gx-starport-pill gx-pill gx-pill--dot" :class="selected ? 'gx-starport-pill--ready' : ''">{{ selected ? 'Paired' : 'Not paired' }}</span></li>
+            <li class="gx-starport-row gx-list-row"><i class="bi bi-car-front" aria-hidden="true"></i>
               <span class="gx-starport-row__text"><strong>3. Connect</strong><small>{{ projecting ? 'Showing on your car’s screen.' : runtime?.running ? connectionProgress.title : 'Tap Connect below.' }}</small></span>
-              <span class="gx-starport-pill" :class="projecting ? 'gx-starport-pill--ready' : ''">{{ projecting ? 'Connected' : runtime?.running ? 'In progress' : 'Waiting' }}</span></li>
+              <span class="gx-starport-pill gx-pill gx-pill--dot" :class="projecting ? 'gx-starport-pill--ready' : ''">{{ projecting ? 'Connected' : runtime?.running ? 'In progress' : 'Waiting' }}</span></li>
           </ul>
           ${WIRED_STATUS}
           ${APP_SETUP}
@@ -1069,7 +1002,7 @@ export const StarPortPage = {
             <h3 id="gx-starport-install-title">You’re all set</h3>
             <p class="gx-note">{{ expiry.label }}</p>
             <p v-if="!setup.enabled" class="gx-note">Turn on StarPort in step 1 to connect to your car.</p>
-            <ul class="gx-starport-checks"><li v-for="check in checks" :key="check.label" :class="'gx-starport-check--' + check.status">{{ check.label }}</li></ul>
+            <PackageChecks :checks="checks" />
             <button class="gx-btn gx-starport-cta" @click="closeInstall">Done</button>
           </div>
           <div v-else class="gx-stack">
@@ -1146,15 +1079,8 @@ export const StarPortPage = {
                     {{ setup.enabled ? 'Install' : 'Turn On and Install' }}
                   </button>
                   <small v-if="installState === 'choose' && uploadReason && packageFile && !packageError" class="gx-note" role="status">{{ uploadReason }}</small>
-                  <div v-if="installState === 'uploading'" role="status" aria-live="polite" class="gx-stack">
-                    <div class="gx-update-progress__track" role="progressbar" aria-label="Sending to your comma" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="uploadPercent">
-                      <div class="gx-update-progress__fill" :style="{ width: uploadPercent + '%' }"></div>
-                    </div>
-                    <small>Sending to your comma… {{ uploadPercent }}%</small>
-                  </div>
-                  <ul v-if="['checking', 'failed'].includes(installState)" class="gx-starport-checks" aria-live="polite">
-                    <li v-for="check in checks" :key="check.label" :class="'gx-starport-check--' + check.status">{{ check.label }}</li>
-                  </ul>
+                  <PackageUploadProgress v-if="installState === 'uploading'" :percent="uploadPercent" />
+                  <PackageChecks v-if="['checking', 'failed'].includes(installState)" :checks="checks" aria-live="polite" />
                   <GxNotice v-if="installState === 'failed'" tone="danger">
                     <p>{{ problem }}</p>
                     <template #actions><button class="gx-btn gx-btn--tonal" @click="chooseAgain">Choose Another File</button></template>

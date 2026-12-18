@@ -155,7 +155,7 @@ export const SentryEventsPage = {
       <header class="gx-settings__header gx-page-header"><div><h2>Sentry</h2>
         <p>Review parked events, configure motion monitoring, and choose what sends notifications.</p></div><WikiHelp /></header>
 
-      <div class="gx-tabs gx-model-mode gx-sentry__tabs" role="tablist" aria-label="Sentry views">
+      <div class="gx-tabs gx-model-mode gx-sentry__tabs gx-segmented" role="tablist" aria-label="Sentry views">
         <button v-for="item in ['events', 'settings', 'alerts']" :key="item" type="button" role="tab" :id="'sentry-tab-' + item" :aria-controls="'sentry-panel-' + item"
           :aria-selected="tab === item" :tabindex="tab === item ? 0 : -1" @click="tab = item" @keydown="tabKey">
           {{ item === 'events' ? 'Events' + (data ? ' (' + data.events.length + ')' : '') : item === 'settings' ? 'Settings' : 'Alerts' }}</button>
@@ -236,7 +236,7 @@ export const SentryEventsPage = {
                     </div>
                     <div class="gx-panel gx-sentry-event__meta">
                       <span v-if="event.kind === 'battery'">Battery {{ (event.voltage / 10).toFixed(1) }} V, turns off at {{ (event.cutoff / 10).toFixed(1) }} V</span>
-                      <div v-else-if="event.images?.length > 1 && !bluetooth" class="gx-tabs gx-model-mode gx-sentry-event__cameras" role="group" :aria-label="'Camera for ' + kinds[event.kind].label.toLowerCase() + ' event'">
+                      <div v-else-if="event.images?.length > 1 && !bluetooth" class="gx-tabs gx-model-mode gx-sentry-event__cameras gx-segmented" role="group" :aria-label="'Camera for ' + kinds[event.kind].label.toLowerCase() + ' event'">
                         <button v-for="name in event.images" :key="name" type="button" :aria-pressed="camera(event) === name" @click="cameras[event.eventId] = name">{{ cameraName(name) }}</button></div>
                       <span v-else-if="event.images?.length">{{ event.images.map(cameraName).join(' + ') }}</span>
                       <span v-else>No photo</span>
@@ -253,7 +253,7 @@ export const SentryEventsPage = {
 
       <GxDialog v-if="expanded" labelledby="sentry-photo-title" class="gx-sentry-photo" @close="expanded = null">
         <h3 id="sentry-photo-title">{{ kinds[expanded.event.kind].label }} · {{ systemTime(expanded.event.systemTimeMs) }}</h3>
-        <div v-if="expanded.event.images.length > 1" class="gx-tabs gx-model-mode" role="group" aria-label="Camera">
+        <div v-if="expanded.event.images.length > 1" class="gx-tabs gx-model-mode gx-segmented" role="group" aria-label="Camera">
           <button v-for="camera in expanded.event.images" :key="camera" type="button" :aria-pressed="expanded.camera === camera" @click="expanded.camera = camera">{{ cameraName(camera) }}</button></div>
         <div class="gx-live__frame"><BalancedImage :key="expanded.camera" :balance="expanded.camera === 'cabin'" :src="imageUrl(expanded.event, expanded.camera)" :alt="cameraName(expanded.camera) + ' camera, full frame'" class="gx-media" /></div>
         <div class="gx-dialog__actions"><button type="button" class="gx-btn" @click="expanded = null">Close</button></div>

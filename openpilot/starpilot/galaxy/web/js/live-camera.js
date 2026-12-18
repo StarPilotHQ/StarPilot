@@ -278,7 +278,7 @@ export const LiveCameraPage = {
       <p v-else-if="mode !== 'local'">The live camera is available on the connected device.</p>
       <template v-else>
         <section class="gx-card gx-panel gx-stack">
-          <div class="gx-tabs gx-model-mode gx-live__cameras" role="group" aria-label="Camera">
+          <div class="gx-tabs gx-model-mode gx-live__cameras gx-segmented" role="group" aria-label="Camera">
             <button v-for="option in cameras" :key="option.id" type="button" :aria-pressed="camera === option.id" :disabled="busy" @click="choose(option.id)">
               <i class="bi" :class="option.icon" aria-hidden="true"></i>{{ option.label }}</button>
           </div>
@@ -288,7 +288,7 @@ export const LiveCameraPage = {
               <span v-if="busy || checking" class="gx-spinner" aria-hidden="true"></span><i v-else class="bi bi-camera-video-off" aria-hidden="true"></i>
               <span>{{ placeholder }}</span>
             </div>
-            <span v-if="status === 'live'" class="gx-starport-pill gx-starport-pill--ready gx-live__badge gx-video-path" role="status">{{ statusLabel }}</span>
+            <span v-if="status === 'live'" class="gx-starport-pill gx-starport-pill--ready gx-live__badge gx-video-path gx-pill gx-pill--dot" role="status">{{ statusLabel }}</span>
           </div>
           <GxNotice v-if="error" tone="danger">{{ error }}</GxNotice>
           <GxNotice v-if="relayError" tone="warn">Relay unavailable: {{ relayError }}</GxNotice>
@@ -302,7 +302,7 @@ export const LiveCameraPage = {
             <div class="gx-row__info"><span class="gx-row__label">Always use the relay</span><span class="gx-row__desc">For testing the Cloudflare relay from home.</span></div>
             <label class="gx-switch"><input type="checkbox" role="switch" aria-label="Always use the relay" v-model="relayOnly" :disabled="active || checking" @change="refresh"><span class="gx-switch__track"></span><span class="gx-switch__thumb"></span></label>
           </div>
-          <details class="gx-starport-wiki"><summary>Where the video goes</summary>
+          <details class="gx-starport-wiki gx-disclosure"><summary>Where the video goes</summary>
             <p>Galaxy's remote link only carries the small setup message. The video itself is encrypted end to end between the comma and this browser.</p>
             <p>On the same network, video goes directly between your browser and the comma. Away from that network, video requires your Cloudflare relay.</p>
             <p>The relay runs on your own Cloudflare account, never through the Galaxy tunnel or a StarPilot server. Nobody else, including StarPilot, can watch or reach your cameras through it.</p>
@@ -311,7 +311,7 @@ export const LiveCameraPage = {
 
         <section class="gx-card gx-panel gx-stack">
           <div class="gx-section__header"><i class="bi bi-cloud" aria-hidden="true"></i><span class="gx-section__title">Cloudflare relay</span>
-            <span class="gx-starport-pill gx-live__pill" :class="info?.relay ? 'gx-starport-pill--ready' : ''" role="status">{{ info?.relay ? 'Saved' : 'Needed away from home' }}</span></div>
+            <span class="gx-starport-pill gx-live__pill gx-pill gx-pill--dot" :class="info?.relay ? 'gx-starport-pill--ready' : ''" role="status">{{ info?.relay ? 'Saved' : 'Needed away from home' }}</span></div>
           <p>The comma stops at 99.8% of Cloudflare's free allowance.</p>
           <GxNotice v-if="info?.relayError" tone="warn">{{ info.relayError }}</GxNotice>
           <template v-if="info?.relay && !replacing">
@@ -328,7 +328,7 @@ export const LiveCameraPage = {
             </div>
           </template>
           <template v-else>
-            <details class="gx-starport-wiki gx-navigation__guide" :open="!info?.relay"><summary>Set up your Cloudflare relay</summary>
+            <details class="gx-starport-wiki gx-navigation__guide gx-disclosure" :open="!info?.relay"><summary>Set up your Cloudflare relay</summary>
               <ol><li><strong>Create an account.</strong> Sign up free at <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener noreferrer">Cloudflare ↗</a>, or sign in if you already have one. No website or domain is needed.</li>
                 <li><strong>Open TURN Server.</strong> Go to <a href="https://dash.cloudflare.com/?to=/:account/realtime/turn" target="_blank" rel="noopener noreferrer">Realtime → TURN Server ↗</a>. If Cloudflare asks which account to use, pick yours.</li>
                 <li><strong>Activate Realtime if asked.</strong> The first time, Cloudflare shows <strong>Activate Cloudflare Realtime</strong>. It's a $0 plan: finish it, then press <strong>Continue to Realtime</strong>. Galaxy stops the relay before the free allowance runs out, so you won't be billed. Closing that window after it says <strong>Purchase complete</strong> is fine.</li>
@@ -349,7 +349,7 @@ export const LiveCameraPage = {
           </template>
           <GxNotice v-if="relayMessage" :tone="relayTone">{{ relayMessage }}
             <a v-if="relayTone !== 'success'" href="https://dash.cloudflare.com/?to=/:account/realtime/turn" target="_blank" rel="noopener noreferrer">Open TURN Server in Cloudflare</a></GxNotice>
-          <details class="gx-starport-wiki"><summary>About the relay and its cost</summary>
+          <details class="gx-starport-wiki gx-disclosure"><summary>About the relay and its cost</summary>
             <p>Galaxy keeps the API token on your comma and never shows it again. Each stream gets its own short-lived relay login.</p>
             <p>Everything you watch away from the comma's network goes through the relay: live video, route footage and replays. Cloudflare's Realtime plan costs $0 and includes 1,000 GB of relayed data each month. Only data past that is billed, at about $0.05 per GB.</p>
             <p>Galaxy counts what this comma sends through the relay, with a little extra for Cloudflare's overhead, and stops relaying at 998 GB until the 1st of next month (UTC). Live video, route footage and replays share this count. Viewing on the comma's network never counts. An hour of live video is roughly 1 GB; replays use a little more, and a minute of full-quality footage is about 37 MB.</p>
