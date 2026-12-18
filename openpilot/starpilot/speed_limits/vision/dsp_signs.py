@@ -115,6 +115,11 @@ class FrameNetworkCache:
     self.results = {}
     self.image = None
 
+  def __getattr__(self, name):
+    if name.startswith('__') and name.endswith('__'):
+      raise AttributeError(name)
+    return getattr(object.__getattribute__(self, 'network'), name)
+
   def setInput(self, image):
     self.image = image
 
@@ -234,9 +239,29 @@ class SelectiveSignals:
       self._joint._frame_classifier_crops = self._speed_cpu._frame_classifier_crops = {}
       self._joint._frame_regulatory_shapes = self._speed_cpu._frame_regulatory_shapes = {}
       self._joint._frame_detector_regions = self._speed_cpu._frame_detector_regions = {}
+    # Wrap shared DSP adapter workers before the stop screen so differing requested subsets reuse one IPC call.
+    original: dict[tuple[int, str], tuple[object, str, object]] = {}
+    holders = (
+      self._stop_screen.net, self._joint.net, self._speed_cpu,
+      getattr(self._stop_screen, '_stop_face_filter', None), getattr(self._joint, '_speed_face_filter', None),
+      getattr(self._joint, '_stop_face_filter', None), getattr(self._speed_cpu, '_speed_face_filter', None),
+    )
+    for holder in holders:
+      network = getattr(holder, 'net', None)
+      if isinstance(network, (JointDetector, FaceVerifier)) and getattr(network, 'worker', None) is not None:
+        obj, key = network, 'worker'
+      else:
+        obj, key = holder, 'net'
+      if obj is not None and (target := getattr(obj, key, None)) is not None:
+        original.setdefault((id(obj), key), (obj, key, target))
+    caches: dict[int, FrameNetworkCache] = {}
     try:
+      for obj, key, network in original.values():
+        setattr(obj, key, caches.setdefault(id(network), FrameNetworkCache(network)))
       return self._infer_all(image, on_stop_ready, coexistence=coexistence)
     finally:
+      for obj, key, network in original.values():
+        setattr(obj, key, network)
       self._frame_facts = None
       if cache_crops:
         self._joint._frame_classifier_crops = self._speed_cpu._frame_classifier_crops = None
@@ -265,12 +290,7 @@ class SelectiveSignals:
       result, _, _ = self._infer_speed(image, read_coexistence)
       return result, stops
 
-    face = self._joint._speed_face_filter
-    verifier_face = self._speed_cpu._speed_face_filter
-    sites = ((self._joint.net, 'net'), (self._speed_cpu, 'net'), (face, 'net'), (verifier_face, 'net'))
-    original = [(obj, key, getattr(obj, key)) for obj, key in sites]
     original_reader = self._joint.classifier_net
-    caches = {}
     readings = []
     stack_proposals = ()
     detector_proposals = ()
@@ -282,8 +302,6 @@ class SelectiveSignals:
     bounded_read = False
     pan_boxes = pan96.frame_boxes(self._pan, image)
     try:
-      for obj, name, network in original:
-        setattr(obj, name, caches.setdefault(network, FrameNetworkCache(network)))
       for index, reader in enumerate(contest):
         self._joint.classifier_net = self._speed_cpu.classifier_net = reader
         result, panel, from_pan = self._infer_speed(image, read_coexistence and not bounded_read, pan_boxes)
@@ -335,8 +353,6 @@ class SelectiveSignals:
               return None, stops
     finally:
       self._joint.classifier_net = self._speed_cpu.classifier_net = original_reader
-      for obj, name, network in original:
-        setattr(obj, name, network)
     values = {value.speed_limit_mph for value in readings}
     if readings and getattr(self, '_verify_stack_conflicts', False) and readings[0].confidence >= CHANGE_SINGLE_READ_MIN_CONFIDENCE:
       upper, lower_only = self._confirm_upper_value(image, readings[0], self._last_advisories, stack_proposals, contest, verified_pan)
