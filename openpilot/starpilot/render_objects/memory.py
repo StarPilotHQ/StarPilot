@@ -550,6 +550,14 @@ class ObjectMemory:
     return not (sustained or clear or consistent), sustained
 
   def _distance(self, o: Remembered, item, now: float, age_s: float, lag: float) -> float:
+    # A noisy range estimate can start a sideways drift that predicts a different
+    # car in the next lane. Check the last ego-compensated sighting as well.
+    if (o.cls == VEHICLE and self._v > 22. and o.sightings >= 3 and not o.crossing
+        and abs(o.vx) < .5 * self._v and abs(o.vy) > 3. and abs(item.y) < min(6., abs(o.ry))):
+      elapsed = now - o.last_seen + o.age_s - age_s
+      shift = item.y - o.ry
+      if shift * o.vy > 0 and abs(shift) > max(MERGE_LATERAL_M, 1. + 3.5 * elapsed):
+        return math.inf
     dy = o.y - item.y - o.vy * lag
     delta = abs(o.x - item.x - o.vx * lag)
     d = math.hypot(delta, dy)

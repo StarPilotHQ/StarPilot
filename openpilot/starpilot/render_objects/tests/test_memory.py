@@ -709,3 +709,22 @@ def test_merged_lateral_track_uses_newest_miss_state():
   memory.objects.extend([old,fresh])
   memory._merge()
   assert memory.objects == [old] and old.last_seen == .6 and not old.missed_lateral
+
+
+@pytest.mark.parametrize('speed,vx,vy,y,crossing,reject', [
+  (31., -3., -5., 1.7, 0., True),
+  (31., -3., 5., -1.7, 0., True),
+  (31., -3., -5., 3.4, 0., False),  # smaller lateral correction
+  (31., -24., -5., 1.7, 0., False),  # oncoming
+  (31., 28., -5., 1.7, 0., False),  # pacing
+  (12., -3., -5., 1.7, 0., False),
+  (31., -3., -5., 1.7, 1., False),
+])
+def test_highway_drift_does_not_claim_an_adjacent_car(speed, vx, vy, y, crossing, reject):
+  m = mem.ObjectMemory()
+  m.advance(100., speed, 0.)
+  side = math.copysign(1., y)
+  o = mem.Remembered(VEHICLE, 35., side * 3., .7, 99., 99.65, vx=vx, vy=vy,
+                     sightings=6, rx=37., ry=side * 4.9, crossing=crossing)
+  distance = m._distance(o, Seen(VEHICLE, .9, 34., y), 100., 0., 0.)
+  assert math.isinf(distance) == reject
