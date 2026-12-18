@@ -289,11 +289,50 @@ def get_toyota_corolla_tss2_gas_friction_threshold(v_ego: float, desired_lateral
   return get_standard_friction_threshold(v_ego) * (1.0 + gain * speed_weight * center_weight * calm_weight + curve_gain * curve_weight)
 
 
+class CenterReversals:
+  """Soften friction compensation only after repeated small, alternating requests."""
+
+  def __init__(self, dt):
+    self.dt = dt
+    self.reset()
+
+  def reset(self):
+    self.side = 0
+    self.age = 0.0
+    self.reversals = 0
+    self.blend = 0.0
+
+  def update(self, enabled, speed, setpoint, measured):
+    load = max(abs(setpoint), abs(measured))
+    if not enabled or not 12. < speed < 26. or load >= 0.45:
+      self.reset()
+      return 1.0
+
+    # Demand must cross both sides of the deadband. Ignore a single bend
+    # or a fast transient and expire the history on a steady request.
+    self.age += self.dt
+    if self.age > 5.0:
+      self.side = self.reversals = 0
+    if abs(setpoint) >= 0.04:
+      side = 1 if setpoint > 0. else -1
+      if side != self.side:
+        self.reversals = self.reversals + 1 if self.side and self.age >= 0.6 else 0
+        self.age = 0.0
+        self.side = side
+
+    target = float(self.reversals >= 2)
+    self.blend += (target - self.blend) * min(1., self.dt / 0.35)
+    speed_weight = min(1., (speed - 12.) / 3., (26. - speed) / 3.)
+    center_weight = min(1., (0.45 - load) / 0.25)
+    return 1. - 0.20 * self.blend * speed_weight * center_weight
+
+
 class CorollaTSS2GasTorquePolicy(CorollaTSS2TorquePolicy):
   def __init__(self, parent, CP):
     if not gas_cp(CP):
       raise ValueError("Corolla TSS2 gas policy does not match CarParams")
     super().__init__(parent, CP)
+    self.center_reversals = CenterReversals(self.dt)
     self.unwind_target = 0.0
     self.unwind_target_rate = 0.0
     self.unwind_blend = FirstOrderFilter(0.0, TOYOTA_COROLLA_TSS2_UNWIND_SMOOTH_BLEND_TAU, self.dt)
@@ -313,6 +352,7 @@ class CorollaTSS2GasTorquePolicy(CorollaTSS2TorquePolicy):
     measurement = measured_curvature * CS.vEgo**2
     future_desired_lateral_accel = desired_curvature * CS.vEgo**2
     if not active:
+      self.center_reversals.reset()
       parent.pid.reset()
       self.curvature_request_buffer.append(desired_curvature)
       self.previous_measurement = measurement
@@ -403,6 +443,9 @@ class CorollaTSS2GasTorquePolicy(CorollaTSS2TorquePolicy):
     ff, friction_threshold = auto_stages.apply_stages(parent, CS, setpoint, desired_lateral_jerk, ff, friction_threshold,
       active=active, limited=steer_limited_by_safety or curvature_limited, curvature_limited=curvature_limited)
     selected_friction = get_friction(error_with_lsf + JERK_GAIN * friction_jerk, lateral_accel_deadzone, friction_threshold, parent.torque_params)
+    enabled = not (CS.steeringPressed or getattr(CS, 'leftBlinker', False) or getattr(CS, 'rightBlinker', False) or
+                   getattr(CS, 'brakePressed', False))
+    selected_friction *= self.center_reversals.update(enabled, CS.vEgo, setpoint, measurement)
     ff += auto_stages.apply_selected_friction(parent, CS, setpoint, float(selected_friction),
       active=active, limited=steer_limited_by_safety or curvature_limited, curvature_limited=curvature_limited)
     if CS.vEgo < self.low_speed_reset_threshold:

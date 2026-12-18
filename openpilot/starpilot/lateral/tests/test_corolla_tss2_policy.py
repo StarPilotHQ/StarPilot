@@ -15,7 +15,7 @@ from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.starpilot.lateral.torque_extension import selected_policy
 from openpilot.starpilot.lateral.torque_shaping import INTERP_SPEEDS, KP_INTERP, KP
-from openpilot.starpilot.lateral.corolla_tss2_policy import CorollaTSS2GasTorquePolicy, CorollaTSS2TorquePolicy, gas_cp, supported_cp
+from openpilot.starpilot.lateral.corolla_tss2_policy import CenterReversals, CorollaTSS2GasTorquePolicy, CorollaTSS2TorquePolicy, gas_cp, supported_cp
 
 FIXTURE = Path(__file__).with_name('fixtures') / 'corolla_tss2_ba901b5f.json'
 GAS_FIXTURE = Path(__file__).with_name('fixtures') / 'corolla_tss2_gas.json'
@@ -148,3 +148,53 @@ def test_opposing_hand_release_restores_torque_within_a_second():
   assert abs(step(-math.copysign(70.0, free))) < 0.55
   restored = [step(0.0) for _ in range(110)][-1]
   assert abs(restored) > 0.6
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_center_reversals_require_repeated_requests_and_fade(sign):
+  guard = CenterReversals(0.01)
+
+  def hold(request, frames=150):
+    return [guard.update(True, 18., sign * request, 0.) for _ in range(frames)]
+
+  assert hold(0.12) == [1.] * 150
+  assert hold(-0.12) == [1.] * 150
+  assert hold(0.02) == [1.] * 150
+  ramp = hold(0.12)
+  assert 0.8 <= ramp[-1] < 0.81 < ramp[0] < 1.
+  assert all(a >= b for a, b in zip(ramp, ramp[1:]))
+  assert hold(0.12, 850)[-1] == pytest.approx(1.)
+
+
+@pytest.mark.parametrize("sample", [(False, 18., .1, 0.), (True, 12., .1, 0.), (True, 26., .1, 0.),
+                                    (True, 18., -.45, 0.), (True, 18., 0., .45)])
+def test_center_reversals_reset(sample):
+  guard = CenterReversals(.01)
+  for request in (.12, -.12, .12):
+    for _ in range(150):
+      scale = guard.update(True, 18., request, 0.)
+  assert scale < 1.
+  assert guard.update(*sample) == 1.
+  assert guard.update(True, 18., -.12, 0.) == 1.
+
+
+def test_center_reversals_reject_fast_noise():
+  guard = CenterReversals(.01)
+  for tick in range(600):
+    assert guard.update(True, 18., .08 if tick % 20 < 10 else -.08, 0.) == 1.
+
+
+@pytest.mark.parametrize("interrupt", ["steeringPressed", "leftBlinker", "rightBlinker", "brakePressed", "inactive"])
+def test_gas_policy_resets_reversal_history(interrupt):
+  _, controller, vm = controller_for()
+  guard = selected_policy(controller).center_reversals
+  cs = SimpleNamespace(vEgo=17., steeringAngleDeg=0., steeringPressed=False)
+  params = log.VehicleParameters.new_message()
+  for request in (.12, -.12, .12):
+    for _ in range(150):
+      controller.update(True, cs, vm, params, False, request / cs.vEgo**2, False, .37)
+  assert guard.blend > .9
+  setattr(cs, interrupt, True)
+  controller.update(interrupt != "inactive", cs, vm, params, False, .12 / cs.vEgo**2, False, .37)
+  assert guard.blend == 0.
+  assert guard.side == 0
