@@ -371,3 +371,43 @@ def test_environment_passes_the_google_key_only_while_google_is_chosen():
     settings["mapProvider"] = "mapbox"
     env = navtilesd._environment(sm, owner, True, 0)
   assert env.google_key == "" and env.token == "pk.test"
+
+
+def test_write_status_skips_fsync_while_durable_state_writes_still_sync(tmp_path):
+  from unittest.mock import patch
+  from openpilot.starpilot.navigation import offline_roads
+
+  root = tmp_path / "roads"
+  state = OfflineState(root)
+  payload = {"version": 1, "heartbeat": 1234.5, "network": "offline"}
+
+  # First write may durably sync the newly created parent directory once; steady-state writes must not sync.
+  state.write_status(payload)
+  assert state.status() == payload
+  assert not list(root.glob(".tmp-*"))
+
+  updated = {"version": 1, "heartbeat": 1236.5, "network": "wifi"}
+  with patch.object(offline_roads.os, "fsync", wraps=offline_roads.os.fsync) as fsync:
+    state.write_status(updated)
+    assert fsync.call_count == 0
+  assert state.status() == updated
+  assert not list(root.glob(".tmp-*"))
+
+  # Failed serialization cleans up its temporary file and leaves the prior status intact.
+  with pytest.raises(ValueError, match="Out of range float values"):
+    state.write_status({"heartbeat": float("nan")})
+  assert state.status() == updated
+  assert not list(root.glob(".tmp-*"))
+
+  # Durable callers (settings, areas, refresh, usage) keep both file and directory fsyncs.
+  with patch.object(offline_roads.os, "fsync", wraps=offline_roads.os.fsync) as fsync:
+    state.set_settings({"saveDriven": False})
+    assert fsync.call_count == 2
+    area = state.add_area({"latitude": 36.1, "longitude": -115.1, "radiusKm": 2})
+    assert fsync.call_count == 5  # new areas/ dir + area file + areas/ dir
+    state.mark_refreshed(area, 2000.0)
+    assert fsync.call_count == 7
+    usage = Usage(root, clock=lambda: 2000.0)
+    usage.add(1)
+    usage.flush()
+    assert fsync.call_count == 9
