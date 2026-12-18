@@ -30,7 +30,7 @@ disable_ecu_module = importlib.import_module('opendbc.car.disable_ecu')
 
 def classic_frames(ci, tick, *, main=0, lkas=0, button=0, engaged=False):
 
-  assert ci.CP.carFingerprint in (CAR.HYUNDAI_SONATA, CAR.HYUNDAI_SONATA_HYBRID)
+  assert ci.CP.carFingerprint in (CAR.HYUNDAI_SONATA, CAR.HYUNDAI_SONATA_HYBRID, CAR.KIA_STINGER_2022)
   packer = CANPacker('hyundai_can_generated')
 
   gas_name = 'E_EMS11' if ci.CP.carFingerprint == CAR.HYUNDAI_SONATA_HYBRID else 'EMS16'
@@ -522,3 +522,65 @@ def test_prepublication_classic_owner_preserves_real_boot_and_independent_axes(i
       case.doCleanups()
       if card is not None:
         card.vehicle_startup.close()
+
+
+def test_stinger_cluster_timeout_replaces_only_inactive_frames():
+  from opendbc.car import gen_empty_fingerprint
+  from opendbc.car.hyundai.ecu_startup import Outcome
+  from opendbc.car.hyundai.ordinary_classic_startup import OrdinaryClassicStartup
+
+  fp = gen_empty_fingerprint()
+  fp[0].update({0x391: 8, 0x38D: 8})
+  cp = CarInterface.get_params(CAR.KIA_STINGER_2022, fp, [], True, False, False)
+  owner = OrdinaryClassicStartup(cp, (list, list))
+  cp.safetyConfigs[0].safetyParam = 0xC04
+  cp.alternativeExperience = 32
+  ci = CarInterface(cp)
+  owner.ci = ci
+  owner.outcome = Outcome.SENT_UNCONFIRMED
+  owner.published = owner.handed_off = True
+  panda = SimpleNamespace(faults=[], safetyRxChecksInvalid=False, controlsAllowed=False)
+
+  for tick in range(-140, 270):
+    now = 10_000_000_000 + tick * 10_000_000
+    packets = classic_frames(ci, tick)
+    if tick > 20:
+      packets = [pkt for pkt in packets if pkt[0] not in (0x4F1, 0x52A)]
+    ci.update([(now, packets)])
+    if tick == 20:
+      assert owner.sources_current(ci, now)
+      assert not owner.cluster_loss_frames(ci, now, panda)
+    if tick < 41:
+      continue
+    assert not owner.sources_current(ci, now)
+    assert not owner.before_control(configured=True, sources_current=False, control_current=True)
+    if tick == 41:
+      panda.faults = [1]
+      assert not owner.cluster_loss_frames(ci, now, panda)
+      panda.faults = []
+      owner.handed_off = False
+      assert not owner.cluster_loss_frames(ci, now, panda)
+      owner.handed_off = True
+      cp.openpilotLongitudinalControl = False
+      assert not owner.cluster_loss_frames(ci, now, panda)
+      cp.openpilotLongitudinalControl = True
+    panda.safetyRxChecksInvalid = tick >= 120
+    frames = owner.cluster_loss_frames(ci, now, panda)
+    if tick > 240:
+      assert not frames
+      continue
+    expected = {0x340} if tick % 2 == 0 else {0x340, 0x420, 0x421, 0x389, 0x38D}
+    assert {addr for addr, _, bus in frames if bus == 0} == expected
+    for addr, data, bus in frames:
+      assert bus == 0
+      if addr == 0x340:
+        assert (int.from_bytes(data, 'little') >> 16) & 0xFFF == 1024
+        assert data[4] >> 4 == (tick - 41) % 16
+      elif addr == 0x421:
+        assert data[1] & 0xE0 == 0 and data[2:6] == bytes.fromhex('00ffe37f') and not data[6] & 0xC0
+        assert data[7] & 15 == ((tick - 41) // 2) % 15
+      elif addr == 0x389:
+        assert data[4] == 4
+      elif addr == 0x38D:
+        assert not data[1] and not data[2] & 16 and not data[3] & 128
+  assert ci.CC.frame == 0 and ci.CC.cluster_loss_ticks == 200

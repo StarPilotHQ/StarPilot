@@ -1780,15 +1780,21 @@ class Car(VehicleKeepalive):
 
     self.vehicle_startup.check()
     now_ns = time.monotonic_ns()
-    control_current = bool(self.sm.seen['carControl'] and self.sm.alive['carControl'] and self.sm.valid['carControl'] and
+    control_fresh = bool(self.sm.seen['carControl'] and self.sm.alive['carControl'] and
                            0 < int(self.sm.logMonoTime['carControl']) <= now_ns and
                            now_ns - int(self.sm.logMonoTime['carControl']) <= 150_000_000 and
                            0 < int(self.sm.recv_time['carControl'] * 1e9) <= now_ns and
                            now_ns - int(self.sm.recv_time['carControl'] * 1e9) <= 150_000_000)
+    control_current = control_fresh and self.sm.valid['carControl']
     if self.vehicle_startup.owner is not None and not self.vehicle_startup.before_control(
         configured=self.startup_panda_configured(), ci=self.CI,
         now_ns=time.clock_gettime_ns(time.CLOCK_BOOTTIME), control_current=control_current):
-      self.publish_sendcan([], valid=False)
+      from opendbc.car.hyundai.ordinary_classic_startup import OrdinaryClassicStartup
+      from openpilot.selfdrive.car.startup_panda import panda_identity_current
+      frames = []
+      if isinstance(startup_owner, OrdinaryClassicStartup) and control_fresh and panda_identity_current(self):
+        frames = startup_owner.cluster_loss_frames(self.CI, time.clock_gettime_ns(time.CLOCK_BOOTTIME), self.sm['pandaStates'][0])
+      self.publish_sendcan(frames, valid=False)
       return
 
     if getattr(self, 'ioniq6_long_selected', False) and not self.ioniq6_long_prearmed:

@@ -71,8 +71,7 @@ def startup_diagnostic_admission(self, *, cp=None, readiness_staged=False):
               all(ps.ignitionLine or ps.ignitionCan for ps in ignition_pandas))
 
 
-def startup_panda_configured(self, *, inactive_keepalive=False):
-  # Inactive keepalives carry no axis authority during the first native RX health tick.
+def panda_identity_current(self):
   now, boot = time.monotonic_ns(), time.clock_gettime_ns(time.CLOCK_BOOTTIME)
   sm = self.sm
   stamp, receipt = int(sm.logMonoTime['pandaStates']), int(sm.recv_time['pandaStates'] * 1e9)
@@ -82,9 +81,13 @@ def startup_panda_configured(self, *, inactive_keepalive=False):
               0 < receipt <= now and now - receipt <= 300_000_000 and
               len(pandas) == len(self.CP.safetyConfigs) and
               all(ps.safetyModel == cfg.safetyModel and ps.safetyParam == cfg.safetyParam and
-                  ps.alternativeExperience == self.CP.alternativeExperience and
-                  (not ps.safetyRxChecksInvalid or inactive_keepalive and self.gm_startup_keepalive())
+                  ps.alternativeExperience == self.CP.alternativeExperience
                   for ps, cfg in zip(pandas, self.CP.safetyConfigs, strict=True)))
+
+
+def startup_panda_configured(self, *, inactive_keepalive=False):
+  return panda_identity_current(self) and all(not ps.safetyRxChecksInvalid or inactive_keepalive and self.gm_startup_keepalive()
+                                              for ps in self.sm['pandaStates'])
 
 
 def update_startup_state_context(self, state, clock_pair_ns):
