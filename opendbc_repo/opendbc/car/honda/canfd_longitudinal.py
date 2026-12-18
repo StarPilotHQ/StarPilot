@@ -13,12 +13,18 @@ Startup order (see CarInterface.init and CarController):
      the radar's own ACC_CONTROL stops (CanfdRadarTracker.stock_acc_alive).
   3. Radar silent: openpilot's ACC_CONTROL and look-alikes start within a few frames, phased to the radar's tick
      references (which keep running while its data messages are disabled), and tester present keeps it silent.
+
+Engagement follows the handover (CanfdRadarTracker): cruise is unavailable until the handover is complete, and a
+handover that fails (the relay never opens, or the radar is still transmitting HANDOVER_TIMEOUT_FRAMES after it
+does) or is lost (the radar transmits again afterwards) latches a cruise fault for the drive. After a fault the
+radar is left to the car: no more disable requests or tester present, so it returns to stock operation.
 """
 import math
 
 import numpy as np
 
 from opendbc.car import ACCELERATION_DUE_TO_GRAVITY, make_tester_present_msg, structs
+from opendbc.car.carlog import carlog
 from opendbc.car.common.pid import PIDController
 from opendbc.car.honda import hondacan
 from opendbc.car.honda.values import CAR, HondaFlags, HondaSafetyFlags
@@ -41,6 +47,22 @@ PATH_OFFSET_INVALID = 2047
 # RADAR_LEAD LANE_PATH_LENGTH for the idle sweep below (4 + 2 valid points)
 IDLE_LANE_PATH_LENGTH = 6
 
+# Handover deadlines, in CarState frames (100 Hz). The radar normally goes silent ~0.1 s after the relay opens (the
+# first disable attempt); 3 s is six attempts, and past the panda's own relay check (~2 s after the safety mode is
+# set), which faults the panda if the stock radar's ACC_CONTROL is still on the bus. The relay opens as soon as the
+# car safety mode is set, a fraction of a second after CarState starts; 10 s without it means it never will.
+HANDOVER_TIMEOUT_FRAMES = 300
+RELAY_TIMEOUT_FRAMES = 1000
+# CarState frames with the camera never seen before the relay is assumed open (see CanfdRadarTracker.update)
+RELAY_ASSUME_OPEN_FRAMES = 500
+
+
+class HandoverFault:
+  NONE = ""
+  RELAY_CLOSED = "relay_closed"   # the camera's STEERING_CONTROL never left the PT bus
+  RADAR_ACTIVE = "radar_active"   # the radar kept transmitting after the disable attempts
+  RADAR_RETURNED = "radar_returned"  # the radar transmitted again after the handover
+
 
 def qualified(cp) -> bool:
   return (cp.brand == "honda" and cp.carFingerprint in CANFD_LONG_CARS and
@@ -52,8 +74,8 @@ def qualified(cp) -> bool:
 
 
 class CanfdRadarTracker:
-  """CarState side: the radar's tick references, whether the stock radar is still transmitting, and whether the
-  comma relay is open.
+  """CarState side: the radar's tick references, whether the stock radar is still transmitting, whether the comma
+  relay is open, and the handover state built from those: complete, or a fault latched for the drive.
 
   The tick references keep running while the radar's data messages are disabled, so the look-alikes are phased to
   the stock cadence off of them.
@@ -81,6 +103,10 @@ class CanfdRadarTracker:
     self.camera_steer_seen = False
     self.frames = 0
     self.relay_open = False
+
+    self.relay_open_frames = 0
+    self.handover_complete = False
+    self.handover_fault = HandoverFault.NONE
 
   @staticmethod
   def _tick(seen: bool, counter: int) -> int:
@@ -115,11 +141,39 @@ class CanfdRadarTracker:
 
     # While the relay is closed the camera's STEERING_CONTROL is physically visible on the PT bus; when the relay
     # opens it disappears (openpilot's own 0xE4 TX is not parsed as RX). Fallback: assume the relay is open after
-    # 5 s of controls in case the camera was never seen.
+    # 5 s in case the camera was never seen. A camera that is still on the PT bus means a closed relay, whatever
+    # the time.
     seen = len(cp.vl_all["STEERING_CONTROL"]["COUNTER"]) > 0
     self.camera_steer_seen = self.camera_steer_seen or seen
     self.camera_steer_counter = self._tick(seen, self.camera_steer_counter)
-    self.relay_open = (self.camera_steer_seen and self.camera_steer_counter >= 5) or self.frames >= 500
+    self.relay_open = ((self.camera_steer_seen and self.camera_steer_counter >= 5) or
+                       (not self.camera_steer_seen and self.frames >= RELAY_ASSUME_OPEN_FRAMES))
+
+    self._update_handover()
+
+  def _update_handover(self):
+    if self.handover_fault:
+      return
+    if self.handover_complete:
+      if self.stock_acc_alive:
+        self._fault(HandoverFault.RADAR_RETURNED)
+      return
+    if not self.relay_open:
+      if self.frames >= RELAY_TIMEOUT_FRAMES:
+        self._fault(HandoverFault.RELAY_CLOSED)
+      return
+    if not self.stock_acc_alive:
+      self.handover_complete = True
+      carlog.info("Honda CAN FD long: radar handover complete %.2f s after the relay opened", self.relay_open_frames / 100)
+      return
+    self.relay_open_frames += 1
+    if self.relay_open_frames >= HANDOVER_TIMEOUT_FRAMES:
+      self._fault(HandoverFault.RADAR_ACTIVE)
+
+  def _fault(self, fault):
+    self.handover_complete = False
+    self.handover_fault = fault
+    carlog.warning("Honda CAN FD long: radar handover fault: %s", fault)
 
 
 class CanfdRadarEmulator:
@@ -133,6 +187,10 @@ class CanfdRadarEmulator:
     self.last_acc_enabled = False
 
   def radar_disable(self, CAN, radar: CanfdRadarTracker, frame: int):
+    if radar.handover_fault:
+      # the handover failed or was lost: leave the radar to the car (no disable requests, no tester present), so it
+      # returns to stock operation
+      return []
     if radar.stock_acc_alive:
       # Silenced from here rather than CarInterface.init(), and only once the relay is confirmed open: with the
       # relay open the stock radar keeps feeding the brake module right up to the switchover, and the replacement
