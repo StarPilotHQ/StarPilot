@@ -48,15 +48,23 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
   from openpilot.starpilot.car.volkswagen.aol import (mqb_esc_state_current,
                                                      temporary_eps_restriction as volkswagen_temporary_eps_restriction)
   volkswagen_eps = cp.brand == 'volkswagen' and volkswagen_temporary_eps_restriction(cp, cs)
-  # MQB can publish an override/lane-change event alongside the last active axis before Card observes EPS.
-  mqb_event_successor = bool(volkswagen_eps and mqb_esc_state_current(cp, cs) and self.lateral_only_baseline and
+  # The G70 can publish the override release on the last active axis just before Card sees temporary EPS.
+  from opendbc.car.hyundai.classic_scc_aol import qualified as classic_scc_qualified
+  from opendbc.car.hyundai.values import CAR as HYUNDAI
+  g70_release = (cp.carFingerprint == HYUNDAI.GENESIS_G70 and classic_scc_qualified(cp, marked_only=True) and
+    cs.cruiseState.available and not cs.cruiseState.enabled and not cs.steeringPressed and not cs.steeringDisengage and
+    not cs.brakePressed and not cs.buttonEvents and not cs.accFaulted and not cs.vehicleSensorsInvalid and
+    not cs.doorOpen and str(cs.gearShifter) == 'drive' and
+    all(e.name in (log.OnroadEvent.EventName.gasPressedOverride, log.OnroadEvent.EventName.pcmDisable)
+        for e in sm['onroadEvents']))
+  event_successor = bool((g70_release or volkswagen_eps and mqb_esc_state_current(cp, cs)) and self.lateral_only_baseline and
     not axis.desiredLongitudinal and not axis.longitudinalActive and previous is not None and
     not previous[10] and not previous[12] and 0 < previous[6] < axis.faultEventMonoTime == event_ns <= stamp)
   # Prior ACTIVE identity in first temporary-EPS Card cycle: original source/output lease only;
   # No permission-deadline/baseline renewal.
   fresh_active_successor = bool(previous is not None and axis.sequence > self.sequence and
     previous[5] == 'none' and previous[9] and previous[11] and previous[13] and
-    (previous[6] == axis.faultEventMonoTime or mqb_event_successor) and
+    (previous[6] == axis.faultEventMonoTime or event_successor) and
     previous[14] == producer and previous[15] == self.availability_epoch and
     axis.sourceCarStateMonoTime >= previous[8] and stamp >= previous[2] and
     0 < previous[8] <= previous[2] <= now_ns <= previous[4] and
@@ -190,7 +198,7 @@ def temporary_steering_intent_current(self, sm, cp, cs, axis, stamp, now_ns, *, 
   native = _configured_transport_native(sm, cp, self.session, now_ns,
     require_longitudinal=not ford_alpha_eps or axis.longitudinalActive, allow_restricted_lateral=restricted_eps)
   if (native is None or not native.pandaInventory or
-      (stock_eps_user or mqb_event_successor) and (native.requestedLongitudinal or native.longitudinalAllowed) or
+      (stock_eps_user or event_successor) and (native.requestedLongitudinal or native.longitudinalAllowed) or
       held_original and not (native.requestedLateral and (native.lateralAllowed or
         restricted_eps and (ford_alpha_eps or hkg_angle_eps or not native.requestedLongitudinal and not native.longitudinalAllowed))) or
       axis.longitudinalActive and not native.longitudinalAllowed or
