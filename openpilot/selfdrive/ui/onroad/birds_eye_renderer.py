@@ -2596,27 +2596,41 @@ class BirdsEyeRenderer(Widget):
   def _road_draw(self, scene, reference: Reference) -> RoadDraw:
     """Road, edges and lane lines; rebuilt only when the geometry, the draw distance, the width reference or a
     setting changes. The camera is not part of the key: the ops are in meters."""
-    scene = self._with_map(scene)
     reach = round(max(scene.draw_distance, ROAD_MIN_REACH) * 2) / 2  # 0.5 m steps steady the cache key
     share = 0.0
     if ROAD_SOFT_ENDS:
       reach, share = self._road_fade(scene, reach)
-    reach, share = self._road_handoff(reach, share)
     self._map_lane_count = self._map_lanes()
     self._outer_fill = self._outer_lane_fill(scene)
-    self._traffic_widths = self._traffic_width(scene)
+    widths = self._traffic_width(scene)
+    can_fuse = (self._map_vis > 0. and len(scene.lanes) == 4 and len(scene.edges) == 2 and
+                len(scene.lane_probs) >= 4 and min(scene.lane_probs[1:3]) >= .5)
+    if not can_fuse:
+      self._eased.pop('map_fuse', None)
     style = self.road_style
-    arrays, (reach, share, *eased) = self._settled(
+    arrays, (reach, share, left, right, *eased) = self._settled(
       'road', (scene.grid, scene.path, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds,
-               *scene.lane_ystds, *scene.edge_ystds), (reach, share, self._road_shoulder, self._fill_width, self._fill_amount))
+               *scene.lane_ystds, *scene.edge_ystds), (reach, share, *widths, self._road_shoulder, self._fill_width, self._fill_amount))
+    self._traffic_widths = left, right
     key = (reference.key, self.opacity, style.get('laneLines'), tuple(map(id, arrays)), reach,
            scene.lat_active, scene.lane_centering_direction, self._map_lane_count, self._street_span is not None,
-           self._map_vis > 0.0, self._street_base(scene), self._outer_fill, self._traffic_widths, *eased, share)
+           self._map_vis > 0.0, self._street_base(scene), self._outer_fill, self._traffic_widths, *eased, share,
+           can_fuse, self._map_locked, self._map_vis >= .9, self._divider is not None,
+           self._settled_arrays['road'][2] if self._map_placed else None)
+    source = scene
     def build():
+      # Project map segments only when the road is actually rebuilt. Camera
+      # motion, tile placement, traffic and path updates still run every frame.
+      self._fuse_amount = 0.
+      scene = self._with_map(source)
+      self._road_fusion = self._fuse_amount
+      end, fade = self._road_handoff(reach, share)
       self._road_shown = ((scene.grid, *scene.lanes, *scene.edges, scene.lane_probs, scene.lane_stds, scene.edge_stds),
                           len(scene.lanes), len(scene.edges), len(scene.lane_ystds), self.clock())
-      return self._build_road(self._followed(scene), reference, reach, share)
-    return self._cached('road', key, build, keep=arrays)
+      return self._build_road(self._followed(scene), reference, end, fade)
+    road = self._cached('road', key, build, keep=arrays)
+    self._fuse_amount = self._road_fusion
+    return road
 
   def _measured_street(self, scene):
     """Keep the observed parking width on a stable, straight two-way street."""

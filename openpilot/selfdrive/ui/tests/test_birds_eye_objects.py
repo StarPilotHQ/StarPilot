@@ -1360,6 +1360,35 @@ def test_stopped_broadside_requires_distinct_recent_camera_frames():
   assert sample(2.5, ()) is None
 
 
+def test_cached_road_skips_map_projection_but_rebuilds_for_moving_tiles(monkeypatch):
+  view, _ = _renderer_with_scene()
+  scene = view.scene
+  scene.lane_probs[:] = .95
+  view._map_locked = True
+  view._map_vis = 1.
+  view._map_placed = [(object(), (10., 0., 0.))]
+  t = [1.]
+  view.clock = lambda: t[0]
+  calls = []
+  def project(source):
+    calls.append(t[0])
+    view._fuse_amount = .7
+    return source
+  monkeypatch.setattr(view, '_with_map', project)
+  ref = view._reference(RECT.height, view.config.x_max)
+  view._road_draw(scene, ref)
+  view._fuse_amount = 0.
+  t[0] += .05
+  view._road_draw(scene, ref)
+  assert len(calls) == 1 and view._fuse_amount == .7
+  t[0] += .21
+  view._road_draw(scene, ref)
+  assert len(calls) == 2
+  view._map_vis = 0.
+  view._road_draw(scene, ref)
+  assert len(calls) == 3
+
+
 def test_motorway_surface_needs_parallel_edge_and_sustained_moving_vehicle():
   import numpy as np
   view, _ = _renderer_with_scene()

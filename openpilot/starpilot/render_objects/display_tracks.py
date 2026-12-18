@@ -81,6 +81,8 @@ class _Body:
   agreed: bool = False
   fast: bool = False
   sigma: float = 0.0
+  cruise: tuple[float, float, float] | None = None
+  clear_since: float | None = None
 
 
 class DisplayTracks:
@@ -89,6 +91,7 @@ class DisplayTracks:
     self._by_track: dict[int, int] = {}
     self._next = 1
     self._splits = {}
+    self._conflicts = set()
     self._pose = [0.0, 0.0, 0.0]  # our own x, y, heading in the ground frame
     self._clock: float | None = None
 
@@ -96,6 +99,7 @@ class DisplayTracks:
     self.bodies.clear()
     self._by_track.clear()
     self._splits.clear()
+    self._conflicts.clear()
     self._clock = None
     self._pose = [0.0, 0.0, 0.0]
 
@@ -217,7 +221,23 @@ class DisplayTracks:
           continue
         self._splits[old] = tid, now
         break
-    retired = set()
+    # A new opposing track can be born on top of an established pacing
+    # car. Extrapolation alone is not a second independent sighting.
+    self._conflicts.intersection_update(info)
+    for tid, o in info.items():
+      if (not tid or tid in self._by_track or getattr(o, 'cls', None) != VEHICLE or
+          o.ray is None or o.unseen > .04):
+        continue
+      if o.crossing or o.side or o.vx >= -5. or not 4. < o.x < 55.:
+        self._conflicts.discard(tid)
+        continue
+      if any(p.track_id in self._by_track and getattr(p, 'cls', None) == VEHICLE and p.vx > 10. and p.unseen < .25 and
+             p.score >= .8 and p.ray is not None and abs(o.ray - p.ray) < .05 and
+             abs(o.x - p.x) < 2.5 and abs(o.y - p.y) < 1. for p in info.values()):
+        self._conflicts.add(tid)
+      else:
+        self._conflicts.discard(tid)
+    retired = self._conflicts.copy()
     for old, (new, _) in self._splits.items():
       p, o = info[old], info[new]
       if p.unseen > .14 and o.unseen < p.unseen - .1 and abs(p.y - o.y) < 2.:
@@ -274,6 +294,10 @@ class DisplayTracks:
       live[best] = (alpha, x, y, h, tid)
 
     blockers = [(x, y) for _, (x, y, _), _ in proposals] + [(x, y) for x, y, _ in leads]
+    highway = v_ego is not None and v_ego > 22.
+    foreground = [(o.x, o.y) for o in shown if getattr(o, 'cls', None) == VEHICLE and
+                  5. < o.x < 45. and o.unseen < .23 and o.score >= .84] if highway else []
+    foreground.extend((x, y) for x, y, _ in leads)
     out = []
     for key in list(self.bodies):
       b = self.bodies[key]
@@ -293,11 +317,27 @@ class DisplayTracks:
         if o is not None:
           b.score = max(b.score * 0.9, o.score)
         self._fit(b, now)
+        # Track the last supported ground velocity independently of the short range fit.
+        # Dropping below the fit threshold must not turn a pacing car into a parked one.
+        highway_car = (highway and o is not None and x > 12. and abs(math.cos(h)) > .9
+                       and not getattr(o, 'crossing', False) and not getattr(o, 'side', False))
+        if highway_car and o.unseen < .2 and o.score >= .68 and o.vx > 8. and abs(o.vy) < 5.:
+          c, s = math.cos(ph), math.sin(ph)
+          vx, vy = c * o.vx - s * o.vy, s * o.vx + c * o.vy
+          if b.cruise is not None and now - b.cruise[0] < .7:
+            _, old_x, old_y = b.cruise
+            k = -math.expm1(-dt / .35)
+            vx = old_x + max(-7. * dt, min(5. * dt, k * (vx - old_x)))
+            vy = old_y + max(-5. * dt, min(5. * dt, k * (vy - old_y)))
+          b.cruise = now, vx, vy
+        if not highway_car or (b.cruise is not None and now - b.cruise[0] > .7):
+          b.cruise = None
         # World position is always anchored at seen, including through a handover.
         elapsed = now - b.seen
-        px, py = b.wx + b.vx * elapsed, b.wy + b.vy * elapsed
-        motorway = (v_ego is not None and v_ego > 22. and x > 12. and math.cos(h) > .9
-                    and b.moving and 0. < dt < .2 and elapsed < .25)
+        vx, vy = b.cruise[1:] if b.cruise else (b.vx, b.vy)
+        px, py = b.wx + vx * elapsed, b.wy + vy * elapsed
+        motorway = (v_ego is not None and v_ego > 22. and x > 12. and (math.cos(h) > .9 or b.cruise is not None)
+                    and (b.moving or b.cruise is not None) and 0. < dt < .2 and elapsed < .25)
         limit = max(14., .4 * x) if motorway else MAX_STEP_M * 3
         if b.shown_since is None or (math.hypot(wx - px, wy - py) > limit and not replaced):
           b.wx, b.wy = wx, wy
@@ -309,7 +349,7 @@ class DisplayTracks:
             # A new monocular range can disagree by metres in a single tick.
             correction = math.hypot(ex, ey)
             if correction > 0.:
-              k = min(k, 7. * dt / correction)
+              k = min(k, (4. if b.cruise and x > 25. else 7.) * dt / correction)
           b.wx, b.wy = px + k * ex, py + k * ey
         if fresh or (r is None and o is not None and o.unseen < 0.01):
           # The tracker's own speed counts when it is clearly fast on two updates running and they agree.
@@ -333,6 +373,21 @@ class DisplayTracks:
         # the camera has already lost it. Only a recent sighting may reveal a new body.
         if b.shown_since is None and o is not None and o.unseen > .20:
           continue
+        # Behind a much clearer car, require independent sightings instead of
+        # counting frames that just carry the same box forward.
+        if highway_car and b.shown_since is None and (not clear or (x > 35. and b.score < .82)):
+          samples = [p[0] for p in b.history if now - p[0] <= .85]
+          if len(samples) < 3 or samples[-1] - samples[0] < .24:
+            continue
+          if x > 30. and b.score < .75 and not (b.agreed or b.moving) and samples[-1] - samples[0] < .55:
+            continue
+          if self._occluded(o.x, o.y, foreground):
+            b.clear_since = None
+            continue
+          if b.clear_since is None:
+            b.clear_since = now
+          if now - b.clear_since < .12:
+            continue
         if b.shown_since is None and ((age >= SHOW_AFTER_S and (known or x < NEAR_M)) or age >= KNOWN_AFTER_S or (clear and x < NEAR_M)):
           b.shown_since = now
         if b.shown_since is None:
@@ -343,7 +398,14 @@ class DisplayTracks:
           cx, cy = self._to_car(b.wx, b.wy)
           if in_view(cx, cy) and not self._occluded(cx, cy, blockers):
             fade *= max(0.0, 1.0 - (o.unseen - STALE_IN_VIEW_S) / STALE_FADE_S)
-        b.alpha = alpha * fade
+        level = alpha * fade
+        if highway_car and x > 18.:
+          if o.score < .7 and (self._occluded(o.x, o.y, foreground) or
+                              (o.unseen > .19 and abs(o.vy) > 2.5 and o.vx < .5 * v_ego)):
+            level = 0.
+          # Short gaps should not alternate a solid car with a translucent copy.
+          level = max(b.alpha - 4. * dt, min(level, b.alpha + 5. * dt))
+        b.alpha = level
         if b.alpha <= 0.01:
           continue
       else:
@@ -353,8 +415,9 @@ class DisplayTracks:
             del self.bodies[key]
             self._by_track = {t: k for t, k in self._by_track.items() if k != key}
           continue
-        coast = gone if b.moving else 0.
-        x, y = self._to_car(b.wx + b.vx * coast, b.wy + b.vy * coast)
+        coast = gone if b.moving or b.cruise else 0.
+        vx, vy = b.cruise[1:] if b.cruise else (b.vx, b.vy)
+        x, y = self._to_car(b.wx + vx * coast, b.wy + vy * coast)
         if x < -5.0 or any(abs(x - lx) < LEAD_CLEAR[0] and abs(y - ly) < LEAD_CLEAR[1] for lx, ly, _ in leads):
           continue
         out.append((b.alpha * (1.0 - gone / HOLD_S), (x, y, _wrap(b.heading - ph)), key))

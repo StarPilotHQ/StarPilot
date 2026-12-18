@@ -181,6 +181,47 @@ def test_handover_does_not_move_a_car_one_lane_over():
   assert d._by_track[1] != d._by_track[2]
 
 
+def test_opposing_split_needs_a_fresh_separate_bearing():
+  from openpilot.starpilot.render_objects.memory import Shown
+  d = DisplayTracks()
+  for i in range(36):
+    t = DT * i
+    seen = [Shown(VEHICLE, 20., -3.2, 1., True, track_id=1, score=.96, vx=26., ray=-.16)]
+    if i >= 20:
+      age = (i - 20) * DT
+      x = max(6., 19.4 - 43. * age)
+      seen.append(Shown(VEHICLE, x, -3.3, 1., True, track_id=2, score=.95, vx=-17.,
+                        ray=-3.3/x if i < 25 or i >= 30 else None, unseen=age if i < 25 else 0.))
+    out = d.update([(1., (o.x, o.y, 0.), o.track_id) for o in seen], seen, t, 26., 0.)
+    if 20 <= i < 30:
+      assert len(out) == 1 and out[0][2] == 1
+  assert len(out) == 2
+
+
+def test_distant_weak_echo_needs_a_separate_bearing():
+  from openpilot.starpilot.render_objects.memory import Shown
+  d = DisplayTracks()
+  for i in range(35):
+    t = DT * i
+    seen = [Shown(VEHICLE, x, y, 1., True, track_id=k, score=score, vx=29., ray=y/x)
+            for k, x, y, score in ((1, 20., 4., .96), (2, 32., 6., .5), (3, 32., -4., .6))]
+    out = d.update([(1., (o.x, o.y, 0.), o.track_id) for o in seen], seen, t, 29., 0.,
+                   tracks=[_track(o.track_id, t, o.x, o.y) for o in seen])
+    assert all(y < 5. for _, (_, y, _), _ in out)
+  assert sorted(y for _, (_, y, _), _ in out) == [-4., 4.]
+
+
+def test_missing_pacing_vehicle_does_not_slide_back_at_ego_speed():
+  d = DisplayTracks()
+  for i in range(24):
+    t = i * DT
+    seen = [_shown(1, 35., 3.6, vx=30., moving=True)]
+    d.update([(1., (35., 3.6, 0.), 1)], seen, t, 30., 0., tracks=[_track(1, t, 35., 3.6)])
+  for i in range(24, 30):
+    out = d.update([], [], i * DT, 30., 0.)
+    assert len(out) == 1 and abs(out[0][1][0] - 35.) < .1
+
+
 def test_overlapping_highway_split_takes_over_before_second_body_appears():
   from openpilot.starpilot.render_objects.memory import Shown
   d = DisplayTracks()
