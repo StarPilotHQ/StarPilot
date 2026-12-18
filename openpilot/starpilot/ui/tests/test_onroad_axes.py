@@ -163,6 +163,7 @@ class TestOnroadAxes(unittest.TestCase):
     current = self.state(True, False)
     self.assertFalse(current.aol_latched)
     self.assertTrue(current.lateral_active)
+    self.assertEqual(driving_mode_description(current), "Disengaged")
     self.assertEqual(rgba(axis_status_color(current)), (18, 40, 57, 255))
 
   def test_latch_display_requires_fresh_current_drive_valid_qualified_intent(self):
@@ -775,6 +776,7 @@ class TestOnroadAxes(unittest.TestCase):
       (OnroadAlert(size=AlertSize.SMALL, text1='Steering Paused'), (18, 40, 57, 255)),
       (OnroadAlert(size=AlertSize.MID), (18, 40, 57, 255)),
       (OnroadAlert(size=AlertSize.FULL), blue), (OnroadAlert(size=AlertSize.SMALL, critical=True), blue))]
+    cases.append((True, False, False, OnroadAlert(), (18, 40, 57, 255), False))
     cases = [(*case, False) for case in cases]
     cases += [(True, True, override, alert, color, None, True) for override, alert, color in (
       (False, OnroadAlert(), (201, 34, 49, 255)),
@@ -836,7 +838,10 @@ class TestOnroadAxes(unittest.TestCase):
           expected = compact_color
           self.assertEqual(rgba(border.call_args.args[3]), expected)
           if alert.size == AlertSize.NONE:
-            self.assertIn(driving_mode_description(state), [call.args[0] for call in view.fonts.draw.call_args_list])
+            drawn = [call.args[0] for call in view.fonts.draw.call_args_list]
+            self.assertIn(driving_mode_description(state), drawn)
+            if not longitudinal and (not lateral or latched is False) and not override:
+              self.assertIn("Disengaged", drawn)
 
   def test_driving_mode_text_uses_active_axes_and_effective_mode(self):
     # These manual ExperimentalMode projections use the explicitly selected stock family.
